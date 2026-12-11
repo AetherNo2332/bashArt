@@ -14,6 +14,7 @@ import (
 	"log"
 	"strings"
 	"yingce/backend/internal/agent/runlife"
+	runliestore "yingce/backend/internal/agent/runlife/store"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionskill"
 	"yingce/backend/internal/billing"
@@ -59,133 +60,191 @@ type cloudAgentRunDraft struct {
 	conversationFacts     *cloudAgentConversationFacts
 }
 
+// cloudAgentRunCreation is the request-scoped creation wiring. Identity,
+// parent sequencing, freeze order, prompt assembly and admission policy live in
+// runlife; domain snapshots and persistence stay with their owners. The struct
+// itself is composition, not a second run owner.
+type cloudAgentRunCreation struct {
+	service     *Host
+	draft       *cloudAgentRunDraft
+	reader      runliestore.CreationReader[cloudAgentRuntime]
+	parentState cloudAgentRuntime
+}
+
 func (s *Host) createCloudAgentRunScoped(ctx context.Context, userID string, req CloudAgentRequest, parentID string, scope *cloudAgentRunScope) (*CloudAgentRun, error) {
+	if s == nil {
+		return nil, runlife.ErrUnavailable
+	}
 	draft := &cloudAgentRunDraft{userID: userID, parentID: parentID, scope: scope, req: req, ids: correlation.IDsFrom(ctx)}
-	return runlife.Create(draft, runlife.Creation[cloudAgentRunDraft, *CloudAgentRun]{
-		Check: s.checkCloudAgentRunRequest, PrewarmBeforeIdentity: s.cloudAgentPrewarmBeforeFingerprint, Identify: s.identifyCloudAgentDraft,
-		Lookup: func(d *cloudAgentRunDraft) (runlife.Existing[*CloudAgentRun], error) {
-			ref, err := s.cloudAgentRunRefFor(d.userID, d.id)
-			if err != nil {
-				return runlife.Existing[*CloudAgentRun]{}, err
-			}
-			return runlife.Existing[*CloudAgentRun]{Fingerprint: ref.State.Fingerprint, Read: func() (*CloudAgentRun, error) { return s.CloudAgentRun(d.userID, ref.Identity.ID) }}, nil
-		}, Missing: func(err error) bool {
+	creation := cloudAgentRunCreation{service: s, draft: draft, reader: runliestore.CreationReader[cloudAgentRuntime]{Repo: s.repo, Decode: cloudAgentDecode}}
+	return creation.create()
+}
+func (c cloudAgentRunCreation) create() (*CloudAgentRun, error) {
+	return runlife.Create(c.draft, runlife.Creation[*cloudAgentRunDraft, *CloudAgentRun]{
+		Check: func(*cloudAgentRunDraft) error { return c.service.checkCloudAgentRunRequest(c.draft) },
+		PrewarmBeforeIdentity: func(*cloudAgentRunDraft) error {
+			return c.service.cloudAgentPrewarmBeforeFingerprint(c.draft)
+		},
+		Identify: func(*cloudAgentRunDraft) error { return c.identify() },
+		Lookup:   func(*cloudAgentRunDraft) (runlife.Existing[*CloudAgentRun], error) { return c.replay() },
+		Missing: func(err error) bool {
 			var appErr *kernel.AppError
 			return errors.As(err, &appErr) && appErr.Status == 404
 		},
-		Fingerprint: func(d *cloudAgentRunDraft) string { return d.fingerprint }, AdmitSDK: func(d *cloudAgentRunDraft) error { return agentSDKAdmissionEnabled(d.req) },
-		HasParent: func(d *cloudAgentRunDraft) bool { return d.parentID != "" }, Inherit: s.inheritCloudAgentParent, Freeze: s.freezeCloudAgentRunInputs, Prompt: s.buildCloudAgentRunPrompt, Admit: s.admitCloudAgentRun, IdempotencyConflict: agentIdempotencyConflict,
+		Fingerprint:         func(*cloudAgentRunDraft) string { return c.draft.fingerprint },
+		AdmitSDK:            func(*cloudAgentRunDraft) error { return agentSDKAdmissionEnabled(c.draft.req) },
+		HasParent:           func(*cloudAgentRunDraft) bool { return c.draft.parentID != "" },
+		Inherit:             func(*cloudAgentRunDraft) error { return c.inherit() },
+		Freeze:              func(*cloudAgentRunDraft) error { return c.freezeInputs() },
+		Prompt:              func(*cloudAgentRunDraft) error { return c.buildPrompt() },
+		Admit:               func(*cloudAgentRunDraft) (*CloudAgentRun, error) { return c.admit() },
+		IdempotencyConflict: agentIdempotencyConflict,
 	})
 }
-func (s *Host) identifyCloudAgentDraft(draft *cloudAgentRunDraft) error {
-	draft.id = cloudAgentID(draft.userID, draft.req.IdempotencyKey)
-	draft.conversationID = s.cloudAgentConversationIDFor(draft.userID, draft.id, draft.parentID)
-	draft.linkedParentID = draft.parentID
-	if draft.scope != nil && draft.scope.ConversationID != "" {
-		draft.conversationID = draft.scope.ConversationID
-		draft.linkedParentID = draft.scope.ParentID
+func (c cloudAgentRunCreation) identify() error {
+	facts := runlife.IdentityFacts{UserID: c.draft.userID, ParentID: c.draft.parentID, IdempotencyKey: c.draft.req.IdempotencyKey}
+	if c.draft.scope != nil && c.draft.scope.ConversationID != "" {
+		facts.HasScope = true
+		facts.ScopeConversationID, facts.ScopeParentID = c.draft.scope.ConversationID, c.draft.scope.ParentID
 	}
-	draft.fingerprint = cloudAgentFingerprint(draft.req, draft.parentID)
+	identity, err := runlife.IdentifyRun(facts, c.draft.req, runlife.IdentityPorts{ParentConversation: c.reader.ConversationID})
+	if err != nil {
+		return err
+	}
+	c.draft.id, c.draft.conversationID = identity.ID, identity.ConversationID
+	c.draft.linkedParentID, c.draft.fingerprint = identity.LinkedParentID, identity.Fingerprint
 	return nil
 }
-func (s *Host) inheritCloudAgentParent(draft *cloudAgentRunDraft) error {
-	userID, parentID := draft.userID, draft.parentID
-	parentRef, parentErr := s.cloudAgentRunRefFor(userID, parentID)
-	if parentErr != nil {
-		return parentErr
+func (c cloudAgentRunCreation) inherit() error {
+	userID, parentID := c.draft.userID, c.draft.parentID
+	parentRef, err := c.service.cloudAgentRunRefFor(userID, parentID)
+	if err != nil {
+		return err
 	}
-	if err := runlife.ValidateParent(runlife.ParentFacts{
-		SameScope:      agentBusinessScope(parentRef.State.Request) == agentBusinessScope(draft.req),
-		SameDefinition: !cloudAgentParentDefinitionMismatch(parentRef.State.Capabilities, draft.definition.ID), Status: parentRef.Identity.Status,
-		RequireContext: func() error {
-			return agentRequireIsolatedContext(parentRef.State.Context, userID, agentBusinessScope(draft.req))
+	var parentRun *CloudAgentRun
+	return runlife.InheritParent(runlife.ParentPorts{
+		Validate: func() error {
+			return runlife.ValidateParent(runlife.ParentFacts{
+				SameScope:      agentBusinessScope(parentRef.State.Request) == agentBusinessScope(c.draft.req),
+				SameDefinition: !cloudAgentParentDefinitionMismatch(parentRef.State.Capabilities, c.draft.definition.ID),
+				Status:         parentRef.Identity.Status,
+				RequireContext: func() error {
+					return agentRequireIsolatedContext(parentRef.State.Context, userID, agentBusinessScope(c.draft.req))
+				},
+			})
 		},
-	}); err != nil {
-		return err
-	}
-
-	superseded := s.cloudAgentParentCanBeSuperseded(userID, parentID)
-	parentRun, err := s.CloudAgentRun(userID, parentID, CloudAgentRunViewOptions{EventLimit: cloudAgentContinuationEventLimit})
-	if err != nil {
-		return err
-	}
-	if superseded {
-		if err := s.archiveSupersededCloudAgentParent(userID, parentID, parentRun); err != nil {
-			return err
-		}
-	} else if err := runlife.ValidateParentFinished(parentRun.Status, parentRun.CleanupPending); err != nil {
-		return err
-	}
-	parentExecution, err := s.repo.CloudAgent(userID, parentID)
-	if err != nil {
-		return err
-	}
-	parentState, err := cloudAgentDecode(parentExecution)
-	if err != nil {
-		return kernel.WrapAppError(409, "上一轮 Agent 历史记录不完整，无法继续对话；请新建对话", err)
-	}
-	if parentState.RunContext != nil {
-		draft.conversationFacts = parentState.RunContext.Conversation
-	}
-	if err := s.validateCloudAgentDraftSkillMount(draft, parentExecution, parentState); err != nil {
-		return err
-	}
-	draft.creativeAnchor = parentState.CreativeAnchor
-	draft.inheritedPlan = parentState.Plan
-	draft.inheritedUsage = cloudAgentInheritedTokenAnchor(&parentState, draft.req)
-	parentPrompt := parentState.Request.Prompt
-	if parentRef.LegacyTask != nil && strings.TrimSpace(parentRef.LegacyTask.Prompt) != "" {
-		parentPrompt = parentRef.LegacyTask.Prompt
-	}
-	history := parentState.TextHistory
-	if history == nil {
-		history = cloudAgentLegacyHistory(parentState.Canonical.Messages, parentPrompt)
-	}
-	text, context, err := cloudAgentContinuationReply(parentRef.LegacyTask, parentRun)
-	if err != nil {
-		return err
-	}
-	history = cloudAgentContinuationHistory(history, parentState, parentPrompt, text)
-	if strings.TrimSpace(context) != "" {
-		history = append(history, providerTextMessage{Role: "user", Content: context, AgentContextSource: "continuation"})
-	}
-	draft.history = history
-	return nil
+		Superseded: func() bool { return c.service.cloudAgentParentCanBeSuperseded(userID, parentID) },
+		Run: func() (runlife.ParentRunFacts, error) {
+			parentRun, err = c.service.CloudAgentRun(userID, parentID, CloudAgentRunViewOptions{EventLimit: cloudAgentContinuationEventLimit})
+			if err != nil {
+				return runlife.ParentRunFacts{}, err
+			}
+			return runlife.ParentRunFacts{Status: parentRun.Status, CleanupPending: parentRun.CleanupPending}, nil
+		},
+		Archive:   func() error { return c.archiveSupersededParent(userID, parentID, parentRun) },
+		Execution: func() (*model.CloudAgentExecution, error) { return c.reader.Row(userID, parentID) },
+		Decode: func(execution *model.CloudAgentExecution) error {
+			state, decodeErr := c.reader.State(execution)
+			if decodeErr != nil {
+				return decodeErr
+			}
+			c.parentState = state
+			if state.RunContext != nil {
+				c.draft.conversationFacts = state.RunContext.Conversation
+			}
+			return nil
+		},
+		Mount:   func(execution *model.CloudAgentExecution) error { return c.validateSkillMount(execution) },
+		Inherit: func() error { return c.inheritState() },
+		History: func() error { return c.inheritHistory(parentRef, parentRun) },
+	})
 }
-func (s *Host) archiveSupersededCloudAgentParent(userID, parentID string, parentRun *CloudAgentRun) error {
-	parentExecution, execErr := s.repo.CloudAgent(userID, parentID)
-	if execErr != nil {
-		return execErr
+func (c cloudAgentRunCreation) archiveSupersededParent(userID, parentID string, parentRun *CloudAgentRun) error {
+	execution, err := c.reader.Row(userID, parentID)
+	if err != nil {
+		return err
 	}
-	if !cloudAgentRunTerminal(parentExecution.Status) {
-		if err := s.terminateCloudAgent(parentExecution, "本轮使用旧版执行合同，已归档；请在新一轮继续对话"); err != nil {
-			return err
-		}
+	archived, err := runlife.ArchiveSupersededParent(execution, cloudAgentRunTerminal(execution.Status), func() error {
+		return c.service.terminateCloudAgent(execution, runlife.SupersededParentMessage)
+	})
+	if err != nil {
+		return err
+	}
+	if archived {
 		parentRun.Status = "failed"
 	}
 	log.Printf("agent run %s cannot resume after a contract change; archived and continuing in a new turn", parentID)
 	return nil
 }
-func (s *Host) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
+func (c cloudAgentRunCreation) validateSkillMount(execution *model.CloudAgentExecution) error {
+	current, err := sessionPresetSnapshots(c.parentState.Skills)
+	if err != nil {
+		return err
+	}
+	originID := ""
+	if c.draft.scope != nil {
+		originID = c.draft.scope.SkillMountParentID
+	}
+	return sessionskill.ValidateDraftMount(sessionskill.MountPorts{Read: func(userID, id string) (sessionskill.MountOrigin, error) {
+		run, err := c.reader.Row(userID, id)
+		if err != nil {
+			return sessionskill.MountOrigin{}, err
+		}
+		state, err := c.reader.State(run)
+		if err != nil {
+			return sessionskill.MountOrigin{}, err
+		}
+		skills, err := sessionPresetSnapshots(state.Skills)
+		return sessionskill.MountOrigin{Run: run, Skills: skills}, err
+	}}, c.draft.userID, originID, execution, current, c.draft.req)
+}
+func (c cloudAgentRunCreation) inheritState() error {
+	c.draft.creativeAnchor = c.parentState.CreativeAnchor
+	c.draft.inheritedPlan = c.parentState.Plan
+	c.draft.inheritedUsage = cloudAgentInheritedTokenAnchor(&c.parentState, c.draft.req)
+	return nil
+}
+func (c cloudAgentRunCreation) inheritHistory(parentRef *cloudAgentRunRef, parentRun *CloudAgentRun) error {
+	parentPrompt := c.parentState.Request.Prompt
+	if parentRef.LegacyTask != nil && strings.TrimSpace(parentRef.LegacyTask.Prompt) != "" {
+		parentPrompt = parentRef.LegacyTask.Prompt
+	}
+	history := c.parentState.TextHistory
+	if history == nil {
+		history = cloudAgentLegacyHistory(c.parentState.Canonical.Messages, parentPrompt)
+	}
+	text, context, err := cloudAgentContinuationReply(parentRef.LegacyTask, parentRun)
+	if err != nil {
+		return err
+	}
+	history = cloudAgentContinuationHistory(history, c.parentState, parentPrompt, text)
+	if strings.TrimSpace(context) != "" {
+		history = append(history, providerTextMessage{Role: "user", Content: context, AgentContextSource: "continuation"})
+	}
+	c.draft.history = history
+	return nil
+}
+func (c cloudAgentRunCreation) freezeInputs() error {
+	draft := c.draft
 	return runlife.FreezeInputs(runlife.FreezePorts{
 		History: draft.history, SetHistory: func(history []generation.TextMessage) { draft.history = history },
 		FreezeAnchor: func() error {
 			var err error
-			draft.creativeAnchor, err = canvasruntime.FreezeRunAnchor(s.repo, draft.userID, draft.canvas, draft.req.Prompt, draft.creativeAnchor, readprojection.Default())
+			draft.creativeAnchor, err = canvasruntime.FreezeRunAnchor(c.service.repo, draft.userID, draft.canvas, draft.req.Prompt, draft.creativeAnchor, readprojection.Default())
 			return err
 		},
 		Features: func() error {
-			draft.req.VisionEnabled = s.cloudAgentVisionEnabled(draft.req)
-			draft.req.ShortplayEnabled = s.cloudAgentShortplayCanvas(draft.userID, draft.canvas)
+			draft.req.VisionEnabled = c.service.cloudAgentVisionEnabled(draft.req)
+			draft.req.ShortplayEnabled = c.service.cloudAgentShortplayCanvas(draft.userID, draft.canvas)
 			return nil
 		},
-		Workspace: func() error { return s.freezeCloudAgentRunWorkspace(draft) },
+		Workspace: func() error { return c.freezeWorkspace() },
 		Preset: func() error {
 			var scopeSnapshots []cloudAgentSkill
 			if draft.scope != nil {
 				scopeSnapshots = draft.scope.PresetLookupSnapshots
 			}
-			snapshots, tools, err := s.cloudAgentPresetFreeze(cloudAgentPresetFreezeFacts{userID: draft.userID, parentID: draft.parentID, request: draft.req, skillSnapshots: draft.skillSnapshots, scopeSnapshots: scopeSnapshots, businessTools: draft.definition.BusinessTools})
+			snapshots, tools, err := c.service.cloudAgentPresetFreeze(cloudAgentPresetFreezeFacts{userID: draft.userID, parentID: draft.parentID, request: draft.req, skillSnapshots: draft.skillSnapshots, scopeSnapshots: scopeSnapshots, businessTools: draft.definition.BusinessTools})
 			if err != nil {
 				return err
 			}
@@ -195,7 +254,7 @@ func (s *Host) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
 		},
 		ValidatePrewarm: func() error { return validateCloudAgentPrewarmProgram(string(draft.req.Prewarm)) },
 		Context: func() error {
-			context, err := s.LoadAgentContextSnapshot(AgentContextScope{UserID: draft.userID, Business: agentBusinessScope(draft.req)}, AgentContextPolicy{MemoryPolicy: draft.definition.MemoryPolicy})
+			context, err := c.service.LoadAgentContextSnapshot(AgentContextScope{UserID: draft.userID, Business: agentBusinessScope(draft.req)}, AgentContextPolicy{MemoryPolicy: draft.definition.MemoryPolicy})
 			draft.contextSnapshot = context
 			if err != nil {
 				return err
@@ -204,7 +263,7 @@ func (s *Host) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
 			return nil
 		},
 		Search: func() error {
-			enabled, err := s.agentWebSearchEnabled()
+			enabled, err := c.service.agentWebSearchEnabled()
 			draft.req.WebSearchEnabled = enabled
 			return err
 		},
@@ -213,8 +272,8 @@ func (s *Host) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
 			draft.capabilities, draft.tools, err = compileAgentRunCapabilityDirectory(draft.definition, draft.req, len(draft.skillSnapshots) > 0)
 			return err
 		},
-		AdmitPrewarm: func() error { return s.cloudAgentPrewarmAdmit(draft) },
-		ModelTools:   func() error { return s.checkAgentModelToolSupport(draft.req, draft.id) },
+		AdmitPrewarm: func() error { return c.service.cloudAgentPrewarmAdmit(draft) },
+		ModelTools:   func() error { return c.service.checkAgentModelToolSupport(draft.req, draft.id) },
 		DirectoryIdentity: func() error {
 			tools, err := marshalAgentToolSchemas(draft.tools)
 			if err != nil {
@@ -225,12 +284,14 @@ func (s *Host) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
 		},
 		Summary: func() error {
 			var err error
-			draft.canvasSummary, err = canvasruntime.FreezeRunSummary(s.repo, draft.canvas, draft.req.ContextScope, draft.req.FocusNodeIDs)
+			draft.canvasSummary, err = canvasruntime.FreezeRunSummary(c.service.repo, draft.canvas, draft.req.ContextScope, draft.req.FocusNodeIDs)
 			return err
 		},
 	})
 }
-func (s *Host) freezeCloudAgentRunWorkspace(draft *cloudAgentRunDraft) error {
+
+func (c cloudAgentRunCreation) freezeWorkspace() error {
+	draft := c.draft
 	var selected []skills.SkillSelectionItem
 	return runlife.FreezeWorkspace(runlife.WorkspaceFreezePorts{
 		HasPrepared: draft.scope != nil && draft.scope.Workspace != nil, RequireWorkspace: agentBusinessScope(draft.req).Type == "canvas",
@@ -240,18 +301,26 @@ func (s *Host) freezeCloudAgentRunWorkspace(draft *cloudAgentRunDraft) error {
 		},
 		FreezeWorkspace: func() error {
 			var err error
-			draft.workspace, err = s.FreezeWorkspaceSnapshot(draft.userID, draft.req.CanvasID)
+			draft.workspace, err = c.service.FreezeWorkspaceSnapshot(draft.userID, draft.req.CanvasID)
 			return err
 		},
-		SelectSkills: func() error { var err error; selected, err = s.isolatedAgentSkillSelection(draft); return err },
+		SelectSkills: func() error { var err error; selected, err = c.skillSelection(); return err },
 		FreezeSkills: func() error {
 			var err error
-			draft.skillSnapshots, err = s.freezeRunSkillSnapshots(draft.userID, selected)
+			draft.skillSnapshots, err = c.service.freezeRunSkillSnapshots(draft.userID, selected)
 			return err
 		},
 	})
 }
-func (s *Host) buildCloudAgentRunPrompt(draft *cloudAgentRunDraft) error {
+func (c cloudAgentRunCreation) skillSelection() ([]skills.SkillSelectionItem, error) {
+	if c.service == nil || c.service.AgentSessionSkills == nil {
+		return nil, sessionskill.ErrUnavailable
+	}
+	return c.service.AgentSessionSkills.Isolated(c.draft.userID, c.draft.conversationID, c.draft.parentID, sessionSkillDefinition(c.draft.definition), c.draft.req)
+}
+
+func (c cloudAgentRunCreation) buildPrompt() error {
+	draft := c.draft
 	system, policy, err := compileCloudAgentPoliciesForRuntime(draft.req, draft.skillSnapshots, "", cloudAgentSkillRuntimeNative)
 	if err != nil {
 		return err
@@ -294,7 +363,7 @@ func (s *Host) buildCloudAgentRunPrompt(draft *cloudAgentRunDraft) error {
 			draft.canonical, err = projectCloudAgentRunContext(&view, draft.canonical)
 			return err
 		},
-		Prewarm: func() error { return s.prepareCloudAgentRunPrewarm(draft) },
+		Prewarm: func() error { return c.service.prepareCloudAgentRunPrewarm(draft) },
 		Fingerprint: func() error {
 			request, err := json.Marshal(draft.req)
 			if err != nil {
@@ -311,10 +380,12 @@ func (s *Host) buildCloudAgentRunPrompt(draft *cloudAgentRunDraft) error {
 			draft.resolvedFingerprint, err = runlife.ResolvedFingerprint(request, snapshots, capabilities)
 			return err
 		},
-		Budget: func() error { return s.checkCloudAgentRunContextBudget(draft) },
+		Budget: func() error { return c.checkBudget() },
 	})
 }
-func (s *Host) checkCloudAgentRunContextBudget(draft *cloudAgentRunDraft) error {
+
+func (c cloudAgentRunCreation) checkBudget() error {
+	draft := c.draft
 	toolTokens, err := cloudAgentToolDirectoryCost(draft.canonical.Tools, draft.id)
 	if err != nil {
 		return err
@@ -330,9 +401,11 @@ func (s *Host) checkCloudAgentRunContextBudget(draft *cloudAgentRunDraft) error 
 	for _, skill := range draft.skillSnapshots {
 		skillTokens += int(nativeSkillIndexContextBytes(skill))
 	}
-	return runlife.CheckInitialBudget(draft.id, projected, toolTokens, skillTokens, s.cloudAgentContextBudgetForRequest(draft.req).InputBudgetTokens)
+	return runlife.CheckInitialBudget(draft.id, projected, toolTokens, skillTokens, c.service.cloudAgentContextBudgetForRequest(draft.req).InputBudgetTokens)
 }
-func (s *Host) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun, error) {
+
+func (c cloudAgentRunCreation) admit() (*CloudAgentRun, error) {
+	draft := c.draft
 	var run *model.CloudAgentExecution
 	var task *model.Task
 	var input map[string]any
@@ -340,38 +413,38 @@ func (s *Host) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun, er
 	var runtimePolicy platform.RuntimePolicySetting
 	var limits cloudAgentStepLimits
 	var commit func() error
-	if s.CreateCloudAgentHoldingRun != nil {
+	if c.service.CreateCloudAgentHoldingRun != nil {
 		commit = func() error {
-			return s.CreateCloudAgentHoldingRun(run, task, prepare.Order, runtimePolicy, cloudAgentConversationSkillRows(run.ConversationID, draft.skillSnapshots))
+			return c.service.CreateCloudAgentHoldingRun(run, task, prepare.Order, runtimePolicy, cloudAgentConversationSkillRows(run.ConversationID, draft.skillSnapshots))
 		}
 	}
 	return runlife.Admit(runlife.AdmissionPorts[*CloudAgentRun]{
 		Begin: func() error {
 			var err error
-			limits, err = s.cloudAgentStepLimits()
+			limits, err = c.service.cloudAgentStepLimits()
 			if err != nil {
 				return err
 			}
-			input, err = s.cloudAgentHoldingInput(draft)
+			input, err = c.holdingInput()
 			return err
 		},
 		NewExecution: func() error {
 			state := draft.firstStepRuntime(limits)
 			var err error
-			run, err = s.newCloudAgentExecution(draft.userID, draft.id, draft.req.CanvasID, draft.linkedParentID, draft.conversationID, &state)
+			run, err = c.service.newCloudAgentExecution(draft.userID, draft.id, draft.req.CanvasID, draft.linkedParentID, draft.conversationID, &state)
 			return err
 		},
 		PrepareTask: func() error {
 			spec := runlife.HoldingTaskFor(draft.req, billing.CreditScale)
 			var err error
-			task, err = s.CreateTask(draft.userID, CreateTaskRequest{ProjectID: spec.ProjectID, Type: spec.Type, Operation: spec.Operation, Prompt: draft.req.Prompt, Model: draft.req.Model, LogicalModelID: draft.req.LogicalModelID, Input: input, TraceID: draft.ids.TraceID, RequestID: draft.ids.RequestID,
+			task, err = c.service.CreateTask(draft.userID, CreateTaskRequest{ProjectID: spec.ProjectID, Type: spec.Type, Operation: spec.Operation, Prompt: draft.req.Prompt, Model: draft.req.Model, LogicalModelID: draft.req.LogicalModelID, Input: input, TraceID: draft.ids.TraceID, RequestID: draft.ids.RequestID,
 				admission: &taskAdmission{ID: draft.id, AgentRunID: draft.id, MaxCharge: spec.MaxCharge, Status: model.TaskStatus(spec.Status), Stage: spec.Stage}, creationPrepare: prepare})
 			return err
 		},
-		Protect: func() error { return s.cloudAgentProtectHoldingTask(input, task, prepare) },
+		Protect: func() error { return c.protectHoldingTask(input, task, prepare) },
 		RuntimePolicy: func() (int, error) {
 			var err error
-			runtimePolicy, err = s.Platform().RuntimePolicy()
+			runtimePolicy, err = c.service.Platform().RuntimePolicy()
 			return runtimePolicy.Task.ActiveTaskLimit, err
 		},
 		Prepared: draft.scope != nil && draft.scope.Prepared != nil,
@@ -380,15 +453,21 @@ func (s *Host) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun, er
 			return agentRunOutput(cloudAgentRunIdentity{ID: run.ID, CanvasID: run.CanvasID, Status: run.Status, Model: draft.req.Model, CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt}, draft.state)
 		},
 		Commit: commit, CommitUnavailable: canvasapp.ErrUnavailable,
-		Read:        func() (*CloudAgentRun, error) { return s.CloudAgentRun(draft.userID, task.ID) },
-		Lookup:      func() (runlife.Existing[*CloudAgentRun], error) { return s.cloudAgentDraftReplay(draft) },
-		StaleRead:   func() (*CloudAgentRun, error) { return s.CloudAgentRun(draft.userID, draft.id) },
+		Read:        func() (*CloudAgentRun, error) { return c.service.CloudAgentRun(draft.userID, task.ID) },
+		Lookup:      func() (runlife.Existing[*CloudAgentRun], error) { return c.replay() },
+		StaleRead:   func() (*CloudAgentRun, error) { return c.service.CloudAgentRun(draft.userID, draft.id) },
 		Fingerprint: draft.fingerprint, Classify: cloudAgentClassifyStoreFailure, StaleParentMessage: repository.ErrCloudAgentStaleParent.Error(),
 	})
 }
-func (s *Host) cloudAgentRunStoreError(draft *cloudAgentRunDraft, runtimePolicy platform.RuntimePolicySetting, err error) (*CloudAgentRun, error) {
-	return runlife.ResolveStoreFailure(runlife.StoreFailurePorts[*CloudAgentRun]{Lookup: func() (runlife.Existing[*CloudAgentRun], error) { return s.cloudAgentDraftReplay(draft) }, StaleRead: func() (*CloudAgentRun, error) { return s.CloudAgentRun(draft.userID, draft.id) }, Fingerprint: draft.fingerprint, Classify: cloudAgentClassifyStoreFailure, ActiveTaskLimit: runtimePolicy.Task.ActiveTaskLimit, StaleParentMessage: repository.ErrCloudAgentStaleParent.Error()}, err)
+
+func (c cloudAgentRunCreation) replay() (runlife.Existing[*CloudAgentRun], error) {
+	ref, err := c.service.cloudAgentRunRefFor(c.draft.userID, c.draft.id)
+	if err != nil {
+		return runlife.Existing[*CloudAgentRun]{}, err
+	}
+	return runlife.Existing[*CloudAgentRun]{Fingerprint: ref.State.Fingerprint, Read: func() (*CloudAgentRun, error) { return c.service.CloudAgentRun(c.draft.userID, ref.Identity.ID) }}, nil
 }
+
 func (draft *cloudAgentRunDraft) firstStepRuntime(stepLimits cloudAgentStepLimits) cloudAgentRuntime {
 	req := draft.req
 	var workspace *WorkspaceSnapshot
@@ -424,93 +503,19 @@ func (draft *cloudAgentRunDraft) firstStepRuntime(stepLimits cloudAgentStepLimit
 	}
 }
 
-func (s *Host) isolatedAgentSkillSelection(draft *cloudAgentRunDraft) ([]skills.SkillSelectionItem, error) {
-	if s == nil || s.AgentSessionSkills == nil {
-		return nil, sessionskill.ErrUnavailable
-	}
-	return s.AgentSessionSkills.Isolated(draft.userID, draft.conversationID, draft.parentID, sessionSkillDefinition(draft.definition), draft.req)
-}
+// The shared message/skill paths still consume these narrow entrypoints. They
+// keep their signature while the creation policy lives in runlife.
 func sessionSkillDefinition(definition AgentDefinition) sessionskill.Definition {
 	return sessionskill.Definition{BusinessType: definition.BusinessType, DefaultSkillScopes: definition.DefaultSkillScopes, SkillIDs: definition.SkillIDs, AllowUserSkills: definition.AllowUserSkills}
-}
-func validateCloudAgentSkillMount(previous []cloudAgentSkill, request CloudAgentRequest) error {
-	projected := make([]sessionskill.Snapshot, 0, len(previous))
-	for _, item := range previous {
-		projected = append(projected, sessionskill.Snapshot{ID: item.ID, Source: item.Source})
-	}
-	return sessionskill.ValidateMount(projected, request.SkillIDs, request.SkillMountChange)
-}
-func (s *Host) validateCloudAgentDraftSkillMount(draft *cloudAgentRunDraft, parent *model.CloudAgentExecution, state cloudAgentRuntime) error {
-	current, err := sessionPresetSnapshots(state.Skills)
-	if err != nil {
-		return err
-	}
-	originID := ""
-	if draft.scope != nil {
-		originID = draft.scope.SkillMountParentID
-	}
-	return sessionskill.ValidateDraftMount(sessionskill.MountPorts{Read: func(userID, id string) (sessionskill.MountOrigin, error) {
-		row, err := s.repo.CloudAgent(userID, id)
-		if err != nil {
-			return sessionskill.MountOrigin{}, err
-		}
-		value, err := cloudAgentDecode(row)
-		if err != nil {
-			return sessionskill.MountOrigin{}, err
-		}
-		skills, err := sessionPresetSnapshots(value.Skills)
-		return sessionskill.MountOrigin{Run: row, Skills: skills}, err
-	}}, draft.userID, originID, parent, current, draft.req)
 }
 func (s *Host) agentDefinitionDefaultSkills(definition AgentDefinition) ([]skills.SkillSelectionItem, error) {
 	if s == nil || s.AgentSessionSkills == nil {
 		return nil, sessionskill.ErrUnavailable
 	}
-	return s.AgentSessionSkills.Defaults(sessionskill.Definition{BusinessType: definition.BusinessType, DefaultSkillScopes: definition.DefaultSkillScopes, SkillIDs: definition.SkillIDs, AllowUserSkills: definition.AllowUserSkills})
-}
-func (s *Host) cloudAgentConversationIDFor(userID, runID, parentID string) string {
-	if parentID == "" {
-		return runID
-	}
-	if parent, err := s.repo.CloudAgent(userID, parentID); err == nil {
-		return kernel.FirstNonEmpty(parent.ConversationID, parentID)
-	}
-	return parentID
+	return s.AgentSessionSkills.Defaults(sessionSkillDefinition(definition))
 }
 func agentSkillConversationRow(conversationID string, item skills.SkillSelectionItem, position int) model.AgentConversationSkill {
-	return model.AgentConversationSkill{
-		ConversationID: conversationID,
-		SkillID:        item.SkillID,
-		SkillVersionID: item.VersionID,
-		ContentHash:    item.ContentHash,
-		Source:         item.Source,
-		Position:       position,
-	}
-}
-func (s *Host) resolveRunSkills(userID, conversationID string, ids []string, newConversation bool) ([]cloudAgentSkill, error) {
-	if s == nil || s.AgentSessionSkills == nil {
-		return nil, sessionskill.ErrUnavailable
-	}
-	frozen, err := s.AgentSessionSkills.Resolve(userID, conversationID, ids, newConversation)
-	if err != nil {
-		return nil, err
-	}
-	return cloudAgentSkillsFromSession(frozen)
-}
-func cloudAgentSkillsFromSession(frozen []sessionskill.Snapshot) ([]cloudAgentSkill, error) {
-	raw, err := json.Marshal(frozen)
-	if err != nil {
-		return nil, err
-	}
-	var result []cloudAgentSkill
-	err = json.Unmarshal(raw, &result)
-	return result, err
-}
-func (s *Host) newConversationSkillSelection(userID string, ids []string) ([]skills.SkillSelectionItem, error) {
-	if s == nil || s.AgentSessionSkills == nil {
-		return nil, sessionskill.ErrUnavailable
-	}
-	return s.AgentSessionSkills.NewSelection(userID, ids)
+	return model.AgentConversationSkill{ConversationID: conversationID, SkillID: item.SkillID, SkillVersionID: item.VersionID, ContentHash: item.ContentHash, Source: item.Source, Position: position}
 }
 
 // The following adapters only bind domain owners and codec the single draft.
@@ -531,17 +536,11 @@ func cloudAgentBindDraftWorkspace(draft *cloudAgentRunDraft) {
 		draft.state.Workspace = &draft.workspace
 	}
 }
-func (s *Host) cloudAgentDraftReplay(draft *cloudAgentRunDraft) (runlife.Existing[*CloudAgentRun], error) {
-	ref, err := s.cloudAgentRunRefFor(draft.userID, draft.id)
-	if err != nil {
-		return runlife.Existing[*CloudAgentRun]{}, err
-	}
-	return runlife.Existing[*CloudAgentRun]{Fingerprint: ref.State.Fingerprint, Read: func() (*CloudAgentRun, error) { return s.CloudAgentRun(draft.userID, ref.Identity.ID) }}, nil
-}
 func cloudAgentClassifyStoreFailure(err error) runlife.StoreFailure {
 	return runlife.ClassifyStoreFailure(err, runlife.StoreErrors{QuestionPending: repository.ErrAgentMessageQuestionPending, StaleParent: repository.ErrCloudAgentStaleParent, Conflict: repository.ErrCreationConflict, ActiveLimit: repository.ErrActiveTaskLimit, Credits: repository.ErrInsufficientCredits, ModelUnavailable: repository.ErrLogicalModelUnavailable})
 }
-func (s *Host) cloudAgentHoldingInput(draft *cloudAgentRunDraft) (map[string]any, error) {
+func (c cloudAgentRunCreation) holdingInput() (map[string]any, error) {
+	draft := c.draft
 	history, err := json.Marshal(draft.history)
 	if err != nil {
 		return nil, err
@@ -554,7 +553,7 @@ func (s *Host) cloudAgentHoldingInput(draft *cloudAgentRunDraft) (map[string]any
 	if err != nil {
 		return nil, err
 	}
-	raw, err := runlife.EncodeHoldingInput(runlife.HoldingInput{Request: draft.req, History: history, State: state, Canonical: canonical, System: draft.system, Reasoning: draft.policy.ReasoningMode, OutputTokens: s.cloudAgentContextBudgetForRequest(draft.req).MaxOutputTokens})
+	raw, err := runlife.EncodeHoldingInput(runlife.HoldingInput{Request: draft.req, History: history, State: state, Canonical: canonical, System: draft.system, Reasoning: draft.policy.ReasoningMode, OutputTokens: c.service.cloudAgentContextBudgetForRequest(draft.req).MaxOutputTokens})
 	if err != nil {
 		return nil, err
 	}
@@ -567,8 +566,8 @@ func (s *Host) cloudAgentHoldingInput(draft *cloudAgentRunDraft) (map[string]any
 	input["agentRequests"] = map[string]any{"canonical": draft.canonical}
 	return input, nil
 }
-func (s *Host) cloudAgentProtectHoldingTask(input map[string]any, task *model.Task, prepare *creationTaskPreparation) error {
-	if err := s.SettingsSecrets.ProtectTaskSecrets(input); err != nil {
+func (c cloudAgentRunCreation) protectHoldingTask(input map[string]any, task *model.Task, prepare *creationTaskPreparation) error {
+	if err := c.service.SettingsSecrets.ProtectTaskSecrets(input); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(input)
