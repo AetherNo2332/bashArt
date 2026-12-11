@@ -301,10 +301,6 @@
       "to": "cmd/server/bootstrap/creation_catalog.go"
     },
     {
-      "from": "cmd/server/bootstrap/step16_eagle_runtime.go",
-      "to": "cmd/server/bootstrap/eagle_runtime.go"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_generation_ark.go",
       "to": "cmd/server/bootstrap/generation_ark_assets.go"
     },
