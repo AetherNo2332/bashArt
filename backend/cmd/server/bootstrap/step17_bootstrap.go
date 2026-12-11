@@ -201,13 +201,8 @@ func prepareStep17CanvasOperations(repo *repository.Repository, svc *Host) error
 func prepareStep17MediaFoundation(repo *repository.Repository, svc *Host) error {
 	media, err := newStep17MediaBindings(repo, svc, step17MediaHooks{
 		Snapshot:             svc.AgentMediaSnapshot,
-		Apply:                svc.ApplyAgentMediaCommit,
 		RecordCompletion:     svc.RecordAgentMediaCompletion,
 		RecordCanvasMutation: svc.RecordAgentMediaCanvasMutation,
-		StartRunner:          svc.StartAgentMediaRunner,
-		Terminate:            svc.TerminateAgentMedia,
-		FinishCleanup:        svc.FinishAgentMediaCleanup,
-		VerifyDirectory:      svc.VerifyAgentMediaDirectory,
 	})
 	if err != nil {
 		return err

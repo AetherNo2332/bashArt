@@ -173,6 +173,13 @@ func validSHA(value string) bool {
 	}
 	return true
 }
+
+// VisionStats projects one persisted inspection receipt without re-decoding
+// the checkpoint. It is the only receipt-to-budget projection.
+func VisionStats(receipt map[string]any) provider.VisionImageStats {
+	return visionStats(receipt)
+}
+
 func visionStats(receipt map[string]any) provider.VisionImageStats {
 	number := func(value any) int {
 		switch n := value.(type) {
@@ -181,6 +188,8 @@ func visionStats(receipt map[string]any) provider.VisionImageStats {
 		case int64:
 			return int(n)
 		case float64:
+			return int(n)
+		case float32:
 			return int(n)
 		}
 		return 0

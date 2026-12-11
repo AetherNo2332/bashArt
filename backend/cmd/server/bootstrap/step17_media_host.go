@@ -2,6 +2,8 @@ package bootstrap
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"yingce/backend/internal/agent/sessionprincipal"
 	sessionprincipalstore "yingce/backend/internal/agent/sessionprincipal/store"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -10,6 +12,8 @@ import (
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+
+	"gorm.io/gorm"
 )
 
 type step17MediaHost struct {
@@ -111,7 +115,8 @@ func (h *step17MediaHost) runtime(tx *repository.Repository, holdsStorage bool) 
 			transaction = step17MediaDraftTransaction{mediaTx}
 		}
 	}
-	return mediaflow.New(mediaflow.Dependencies{BoundTransaction: transaction, Runs: h.runs, Documents: documents, Billing: reads, Policy: reads, Resources: reads, Models: modelPort, Admission: &step17MediaAdmission{svc: h.svc, holdsStorage: holdsStorage}, References: references, Storyboard: &step17MediaStoryboard{repo: tx, svc: h.svc, documents: documents}, Runner: &step17MediaRunner{start: h.svc.StartAgentMediaRunner}, Cleanup: &step17MediaLifetime{svc: h.svc}, Directory: &step17MediaLifetime{svc: h.svc}, Generations: bound})
+	lifetime := &step17MediaLifetime{load: tx.CloudAgent, svc: h.svc}
+	return mediaflow.New(mediaflow.Dependencies{BoundTransaction: transaction, Runs: h.runs, Documents: documents, Billing: reads, Policy: reads, Resources: reads, Models: modelPort, Admission: &step17MediaAdmission{svc: h.svc, holdsStorage: holdsStorage}, References: references, Storyboard: &step17MediaStoryboard{repo: tx, svc: h.svc, documents: documents}, Runner: &step17MediaRunner{start: h.svc.StartAgentMediaRunner}, Cleanup: lifetime, Directory: lifetime, Generations: bound})
 }
 
 // Bind uses the foundation's original storage lock and CAS; this constructor
@@ -155,16 +160,6 @@ func (h *step17MediaHost) authorizeVersionRead(run mediaflow.Run) error {
 	_, err = commands.ReadSnapshot(context.Background(), p, run.CanvasID)
 	return err
 }
-func (h *step17MediaHost) Start(userID, runID string, run func(context.Context) error) error {
-	return h.hooks.StartRunner(userID, runID, run)
-}
-func (h *step17MediaHost) Terminate(run mediaflow.Run, message string) error {
-	return h.hooks.Terminate(run, message)
-}
-func (h *step17MediaHost) FinishCleanup(ctx context.Context, run mediaflow.Run) error {
-	return h.hooks.FinishCleanup(ctx, run)
-}
-func (h *step17MediaHost) Verify(run mediaflow.Run) error { return h.hooks.VerifyDirectory(run) }
 func (h *step17MediaHost) RecordCompletion(tx mediaflow.Transaction, run mediaflow.Run, taskID, before string) error {
 	bound, ok := tx.(*step17MediaTransaction)
 	if !ok || bound == nil {
@@ -182,6 +177,32 @@ func (h *step17MediaHost) EnsureBatch(tx mediaflow.Transaction, run mediaflow.Ru
 		return "", err
 	}
 	return batch.ID, nil
+}
+
+// CleanupBatch keeps submitted upstream media, cancels only unfinished work,
+// and restarts the same media runner after cleanup.
+func (h *step17MediaHost) CleanupBatch(ctx context.Context, run *model.CloudAgentExecution, state *cloudAgentRuntime, seen map[string]bool) (bool, error) {
+	if h == nil || h.repo == nil || h.svc == nil || run == nil || state == nil {
+		return false, mediaflow.ErrUnavailable
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return false, err
+	}
+	return mediaflow.CleanupBatch(ctx, raw, run.Status, seen, mediaflow.BatchCleanupPort{
+		Read: func(id string) (mediaflow.CleanupTask, error) {
+			task, err := h.repo.TaskForUser(run.UserID, id)
+			if err != nil {
+				return mediaflow.CleanupTask{}, err
+			}
+			return mediaflow.CleanupTask{Active: model.TaskStatusActive(task.Status), Terminal: cloudAgentTaskTerminal(task.Status)}, nil
+		},
+		Missing: func(err error) bool { return errors.Is(err, gorm.ErrRecordNotFound) },
+		Cancel: func(ctx context.Context, id, source string) error {
+			return h.svc.cancelCloudAgentCleanupTask(ctx, run.UserID, id, source)
+		},
+		Start: func() { h.svc.startCloudAgentMediaBatchRunner(run.UserID, run.ID) },
+	})
 }
 
 var _ mediaflow.GenerationHost = (*step17MediaHost)(nil)

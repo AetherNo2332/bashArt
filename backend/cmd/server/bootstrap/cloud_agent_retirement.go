@@ -162,16 +162,12 @@ type cloudAgentPreparedInput = map[string]any
 
 type cloudAgentPreparedMedia canvasruntime.PreparedMedia[pinnedLogicalRoute, cloudAgentMediaSelection, cloudAgentPreparedInput]
 
-const cloudAgentMediaQuoteLifetime = canvasruntime.MediaQuoteLifetime
-
 type cloudAgentCharacter struct {
 	AssetID       string
 	Name          string
 	VersionPolicy string
 	Card          projectapplication.CharacterCardSummary
 }
-
-type cloudAgentCharacterDefinitionArgs = projectagent.DefinitionArgs
 
 type cloudAgentCharacterCreateArgs struct {
 	NodeID                string
@@ -261,36 +257,7 @@ type cloudAgentVisionBatchBudget struct {
 }
 
 func cloudAgentVisionImageCost(inspection cloudAgentImageInspection) int {
-	return provider.VisionImageCost(cloudAgentVisionStats(inspection.Receipt))
-}
-
-func cloudAgentVisionNumber(value any) float64 {
-	switch raw := value.(type) {
-	case int:
-		return float64(raw)
-	case int64:
-		return float64(raw)
-	case float64:
-		return raw
-	case float32:
-		return float64(raw)
-	default:
-		return 0
-	}
-}
-
-func cloudAgentVisionStats(receipt map[string]any) provider.VisionImageStats {
-	bytes := int64(0)
-	if raw, ok := receipt["bytes"].(int64); ok {
-		bytes = raw
-	} else if raw, ok := receipt["bytes"].(float64); ok {
-		bytes = int64(raw)
-	}
-	return provider.VisionImageStats{
-		Bytes:  bytes,
-		Width:  cloudAgentVisionNumber(receipt["width"]),
-		Height: cloudAgentVisionNumber(receipt["height"]),
-	}
+	return provider.VisionImageCost(mediaflow.VisionStats(inspection.Receipt))
 }
 
 type cloudAgentInspectionProjection struct {
@@ -301,7 +268,7 @@ type cloudAgentInspectionProjection struct {
 func (h *cloudAgentInspectionProjection) Count() int { return len(h.inspections) }
 func (h *cloudAgentInspectionProjection) Fact(index int) mediaflow.InspectionProjectionFact {
 	inspection := h.inspections[index]
-	return mediaflow.InspectionProjectionFact{NodeID: stringValue(inspection.Receipt["nodeId"]), Title: stringValue(inspection.Receipt["title"]), SHA256: inspection.ResourceSHA, Stats: cloudAgentVisionStats(inspection.Receipt)}
+	return mediaflow.InspectionProjectionFact{NodeID: stringValue(inspection.Receipt["nodeId"]), Title: stringValue(inspection.Receipt["title"]), SHA256: inspection.ResourceSHA, Stats: mediaflow.VisionStats(inspection.Receipt)}
 }
 func (h *cloudAgentInspectionProjection) BeginBatch() {
 	h.batches = append(h.batches, []cloudAgentImageInspection{})
@@ -325,23 +292,6 @@ const (
 
 func cloudAgentImageInspectionBudget(imageNodes int) int {
 	return provider.VisionInspectionBudget(imageNodes)
-}
-
-type cloudAgentImageNodeProjection struct{ nodes []map[string]any }
-
-func (h cloudAgentImageNodeProjection) NodeCount() int { return len(h.nodes) }
-func (h cloudAgentImageNodeProjection) NodeKind(index int) string {
-	return stringValue(h.nodes[index]["type"])
-}
-func cloudAgentInspectedImageNodeCount(doc map[string]any) int {
-	return mediaflow.CountImageNodes(cloudAgentImageNodeProjection{nodes: creationMaps(doc["nodes"])})
-}
-
-func cloudAgentImageMessageNodeID(message map[string]any) string {
-	if nodes := cloudAgentImageMessageNodeIDs(message); len(nodes) > 0 {
-		return nodes[0]
-	}
-	return ""
 }
 
 func (s *Host) cloudAgentVisionEnabled(req CloudAgentRequest) bool {
@@ -509,14 +459,6 @@ func (s *Host) ResolveAgentCanvasSplitSelection(userID, token string) (runops.Sp
 	return runops.SplitSelection{LogicalModelID: selection.LogicalModelID, ChannelID: selection.ChannelID, ModelKey: selection.ChannelModelKey}, nil
 }
 
-func (s *Host) signCloudAgentSelection(payload string) (string, error) {
-	key, err := s.SettingsEncryptionKey()
-	if err != nil {
-		return "", err
-	}
-	return logicalmodel.SignSelectionPayload(payload, key), nil
-}
-
 type cloudAgentContextFrame = agentcontext.TaskFrame
 
 func (character *cloudAgentCharacter) domain() *projectagent.Character {
@@ -538,8 +480,6 @@ func cloudAgentContinuationChanges(source []cloudAgentContinuationEvent) ([]clou
 	changes, omitted := canvasruntime.ContinuationChanges(events)
 	return changes, omitted
 }
-
-func cloudAgentCapabilityGuide() string { return canvasruntime.CapabilityGuide() }
 
 func compileCloudAgentPolicies(req CloudAgentRequest, skills []cloudAgentSkill, canvasSummary string) (string, cloudAgentPolicySnapshot, error) {
 	return compileCloudAgentPoliciesForRuntime(req, skills, canvasSummary, cloudAgentSkillRuntimeNative)

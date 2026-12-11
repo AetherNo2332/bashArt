@@ -65,7 +65,7 @@ func (s *Host) finishCloudAgentCleanup(ctx context.Context, run *model.CloudAgen
 		},
 		CancelTasks: s.cancelCloudAgentCleanupTasks,
 		BatchCleanup: func(ctx context.Context, row *model.CloudAgentExecution, seen map[string]bool) (bool, error) {
-			return s.cleanupCloudAgentMediaBatch(ctx, row, &state, seen)
+			return (&step17MediaHost{repo: s.repo, svc: s}).CleanupBatch(ctx, row, &state, seen)
 		},
 		LegacyCleanup: func(row *model.CloudAgentExecution) error {
 			return s.executeCloudAgentMediaCall(row, &state, state.Calls[state.CallIndex])
@@ -90,7 +90,10 @@ func (s *Host) commitCloudAgentCleanup(run *model.CloudAgentExecution, state *cl
 		}
 	}
 	if mediaTask != nil {
-		if err := s.materializeCloudAgentStoryboardTask(mediaTask); err != nil {
+		if s.AgentStoryboardTasks == nil {
+			return mediaflow.ErrUnavailable
+		}
+		if err := (&step17MediaStoryboard{repo: s.repo, svc: s}).Materialize(mediaTask); err != nil {
 			return err
 		}
 	}
@@ -133,26 +136,6 @@ func (s *Host) commitCloudAgentCleanup(run *model.CloudAgentExecution, state *cl
 	})
 }
 
-func (s *Host) cleanupCloudAgentMediaBatch(ctx context.Context, run *model.CloudAgentExecution, state *cloudAgentRuntime, seen map[string]bool) (bool, error) {
-	raw, err := json.Marshal(state)
-	if err != nil {
-		return false, err
-	}
-	return mediaflow.CleanupBatch(ctx, raw, run.Status, seen, mediaflow.BatchCleanupPort{
-		Read: func(id string) (mediaflow.CleanupTask, error) {
-			task, err := s.repo.TaskForUser(run.UserID, id)
-			if err != nil {
-				return mediaflow.CleanupTask{}, err
-			}
-			return mediaflow.CleanupTask{Active: model.TaskStatusActive(task.Status), Terminal: cloudAgentTaskTerminal(task.Status)}, nil
-		},
-		Missing: func(err error) bool { return errors.Is(err, gorm.ErrRecordNotFound) },
-		Cancel: func(ctx context.Context, id, source string) error {
-			return s.cancelCloudAgentCleanupTask(ctx, run.UserID, id, source)
-		},
-		Start: func() { s.startCloudAgentMediaBatchRunner(run.UserID, run.ID) },
-	})
-}
 func (s *Host) cancelCloudAgentCleanupTask(ctx context.Context, userID, id, source string) error {
 	_, err := s.TaskApplication.CancelTaskWithIntent(ctx, userID, id, model.TaskCancellationIntent{Source: runlife.CleanupTaskIntent(source)})
 	return err
@@ -216,46 +199,6 @@ func (s *Host) StartAgentMediaRunner(userID, runID string, execute func(context.
 		}
 	}()
 	return nil
-}
-
-func (s *Host) VerifyAgentMediaDirectory(run mediaflow.Run) error {
-	if s == nil {
-		return mediaflow.ErrUnavailable
-	}
-	row, err := s.repo.CloudAgent(run.UserID, run.RunID)
-	if err != nil {
-		return err
-	}
-	state, err := cloudAgentDecode(row)
-	if err != nil {
-		return err
-	}
-	if err := s.verifyAgentCapabilityDirectory(&state); err != nil {
-		return s.stopIncompatibleAgentDirectory(row, &state, err)
-	}
-	return nil
-}
-
-func (s *Host) TerminateAgentMedia(run mediaflow.Run, message string) error {
-	if s == nil {
-		return mediaflow.ErrUnavailable
-	}
-	row, err := s.repo.CloudAgent(run.UserID, run.RunID)
-	if err != nil {
-		return err
-	}
-	return s.terminateCloudAgent(row, message)
-}
-
-func (s *Host) FinishAgentMediaCleanup(ctx context.Context, run mediaflow.Run) error {
-	if s == nil {
-		return mediaflow.ErrUnavailable
-	}
-	row, err := s.repo.CloudAgent(run.UserID, run.RunID)
-	if err != nil {
-		return err
-	}
-	return s.finishCloudAgentCleanup(ctx, row)
 }
 
 // Project only owned storyboard fields; keep canonical runtime objects live.
@@ -364,19 +307,6 @@ func (s *Host) registerCloudAgentStoryboardTask(tx *repository.Repository, run *
 		return err
 	}
 	return host.Register(run, canvasID, next, task)
-}
-func (s *Host) materializeCloudAgentStoryboardTask(task *model.Task) error {
-	if s == nil || s.AgentStoryboardTasks == nil {
-		return mediaflow.ErrUnavailable
-	}
-	host, err := s.AgentStoryboardTasks(s.repo)
-	if err != nil {
-		return err
-	}
-	if !mediaflow.StoryboardTasksAvailable(host) {
-		return mediaflow.ErrUnavailable
-	}
-	return host.Materialize(task)
 }
 
 // Shared checkpoint/wire adapters; domain decisions execute through injected owners.

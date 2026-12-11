@@ -127,6 +127,16 @@ func (r *Runtime) ControlBatchWithDispatch(run Run, call Call, facts DispatchFac
 	return r.controlBatch(run, call, &facts)
 }
 
+// ControlBatchFromState reads dispatch facts from the caller's in-memory state
+// proposal. It does not synthesize calls that the proposal never contained.
+func (r *Runtime) ControlBatchFromState(run Run, call Call, state json.RawMessage) error {
+	facts, err := DispatchFromCheckpoint(state)
+	if err != nil {
+		return err
+	}
+	return r.ControlBatchWithDispatch(run, call, facts)
+}
+
 func batchControlState(run Run, call Call, facts *DispatchFacts) (*mediaState, error) {
 	if facts == nil {
 		current, err := DispatchFromCheckpoint(run.Checkpoint)
