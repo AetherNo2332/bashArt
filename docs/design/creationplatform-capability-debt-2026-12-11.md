@@ -1,0 +1,81 @@
+# creationplatform 能力重合技术债台账（2026-12-11）
+
+> 性质：正式技术债登记。发现来源：[专项探查报告](./creationplatform-capability-overlap-recon-2026-12-11.md)（commit `15f4a40f3`）。
+> 状态：**待收敛**。以下条目全部未修复，任何阶段交付说明不得写成"已解决"。
+> 标注：**【事实】** 可由 `file:line` 复核；**【开放】** 需人工裁决；**【推断】** 基于事实的判断。
+
+## 裁决约束（用户 2026-12-11，收敛前必读）
+
+重复实现的根因归属**双向开放**：
+
+1. 可能是 `generation` / `task` 建包时，忘记把 `creationplatform` 侧的已有实现消除或迁入；
+2. 也可能是 `creationplatform` 保留了**尚未被搬入** `task` / `generation` 的先进逻辑。
+
+因此：
+
+- **禁止预设 generation / task 为权威方**，禁止"以能力包为准，直接删除 CP 侧"的机械收敛。
+- 每条债务收敛前必须做**逐项语义对比**：CP 实现处理了哪些能力包未覆盖的输入 / 约束 / 作用域，先补齐接收方，再删源方。
+- 若对比后发现 CP 侧逻辑更完整，收敛方向可以是"把 CP 逻辑搬入能力包"，而非"删 CP"。
+- 收敛必须同时补专项负例，锁定两侧行为等价或明确差异边界。
+
+## 债务总览
+
+| ID | 标题 | 等级 | 门禁 | 归属 | 退出阶段 |
+| --- | --- | --- | --- | --- | --- |
+| CPDT-01 | 视频操作推导双真相且口径已分叉 | P0 | 硬（行为一致性） | generation + creationplatform + 3 消费点 | 汇总前 |
+| CPDT-02 | 提交幂等回放第二套 + task 依赖倒挂 | P1 | 硬（幂等）+ 架构守卫 | task + creationplatform | 汇总前 |
+| CPDT-03 | legacy 参数键表手写漂移 | P2 | 软（字段一致性） | generation 目录 + creationplatform | 汇总前 |
+| CPDT-04 | 能力集合第三份定义 | P2 | 软（集合一致性） | generation + creationplatform | 汇总前 |
+
+## CPDT-01 视频操作推导双真相且口径已分叉（P0）
+
+- **现象【事实】**：`creationplatform.DeriveVideoOperation`（`backend/internal/creationplatform/operation.go:37-64`）按参考种类 / 角色推导操作名，不看模型能力；首尾帧一律归 `image_to_video`。`generation.SelectVideoOperation`（`backend/internal/generation/media_operation.go:20-44`）按 `operations/defaultOperation` 与参考数量选，普通图片归 `reference_to_video`。两者被同一文件的两条分支分别调用（`creationplatform/agentadapter/runops/video.go:24-29` 与 `:50-64`），另 `workbench/tasks.go:244`、`shortplay/service_image.go:229,256` 使用 CP 版。
+- **根因【开放】**：【推断】建包时两套并行保留；**必须先确认 CP 版带参考角色 / 首尾帧语义是否是 generation 版缺失的先进逻辑**，再决定合并方向。
+- **影响**：同一参考素材场景，不同入口会推出不同操作名，属用户可见行为分叉；现有测试只锁 canvas↔generation 字段镜像（`canvas/contract/catalog_test.go:20-55`），发现不了 CP 侧漂移。
+- **当前临时方案**：保持现状，禁止新增第三份推导。
+- **退出条件**：唯一来源确定；`SelectVideoOperation` 接受参考角色 / 首尾帧输入并覆盖 CP 版全部用例；3 个消费点改调同一门面；补"推导唯一来源"负例。
+- **门禁**：硬（行为一致性）。
+
+## CPDT-02 提交幂等回放第二套 + task 依赖倒挂（P1）
+
+- **现象【事实】**：CP 用 `PlatformSubmission` + `IdempotencyReplay`（`creationplatform/contract.go:130-140`、`rules.go:36-42`、`generation_runtime_rules.go:76-110,240-248`），提交路径直接 prepare + commit（`generation_runtime_rules.go:98-100`），绕过 `task.ControlService.Submit`。task 控制面另有 owner / consumer / target 作用域幂等（`task/controlplane.go:116-173,418-486`）。"同键同指纹回放、异指纹冲突、并发赢家"不变量两侧各写一份。
+- **依赖倒挂【事实】**：`task/idempotency.go:9` import `creationplatform`（错误码引用），已在 `backend/internal/architecture/capability_dependency_baseline.json:202-204` 登记为 O3 债务。方向与"一条规则一个来源"相反，会持续把根包合同拖进能力层。
+- **根因【开放】**：CP 幂等带业务归属 / 费用上限 / 业务键命名空间；**必须确认这些是否是 task 控制面尚未覆盖的场景**，是则迁入，否则删 CP 侧策略实现。
+- **当前临时方案**：保持现状；CP 保留业务数据（`PlatformSubmission`）与业务键命名空间。
+- **退出条件**：幂等判定策略唯一来源为 task；CP 保留业务数据 / 门面；`task/idempotency.go:9` 改中性错误类型后清 baseline 条目；补跨作用域幂等负例。
+- **门禁**：硬（幂等）+ 架构守卫（capability_dependency baseline 只降不升）。
+
+## CPDT-03 legacy 参数键表手写漂移（P2）
+
+- **现象【事实】**：`creationplatform/application/application_legacy_1.go:225-233` 的 `creationSafeConfig` 手写 16 键白名单；`task_intent_validation.go:65-71`、`submission_scope.go:25-41` 另有规格键清单。与 `generation.CapabilityOptions()`（`capability_catalog.go:70-90,94`，canvas 合同由 `catalog_test.go:20-55` 双向锁定）不一致：缺 `imageResolution / imageParameters / audio*`，多 `count` 等非能力键。
+- **根因【开放】**：`count` 是画布拆单数（目录明确 `ContractField:false`，`capability_catalog.go:78`），语义故意不同，不应混进模型能力；其余缺项【推断】为建包后新增能力未回流 CP 表。
+- **当前临时方案**：保持现状，禁止新增手写键表。
+- **退出条件**：CP 键表由 generation 目录派生；`count` 显式标为域字段；补"CP 参数键 ⊆ generation 目录"负例。
+- **门禁**：软（字段一致性）。
+
+## CPDT-04 能力集合第三份定义（P2）
+
+- **现象【事实】**：`creationplatform.Capability.Valid()`（`contract.go:29-35`）自行枚举 `text/image/video/audio`；generation 侧权威为 `NormalizeCapability`（`capability_match.go:14-22`）与目录（`capability_catalog.go:70-90`）。
+- **根因【开放】**：低风险重复；收敛前确认 CP 合同枚举是否承载了额外平台语义。
+- **当前临时方案**：保持现状。
+- **退出条件**：CP 委托 `generation.NormalizeCapability`，消除第三份集合定义。
+- **门禁**：软（集合一致性）。
+
+## 已排除的疑似重合（不登记为债）
+
+| 项 | 判定 | 证据 |
+| --- | --- | --- |
+| 第二套生成执行引擎 / 协议直连 | **不存在**；CP 最终走 `generation.Engine.Execute`（`step16_task_worker.go:88`） | 探查报告 §5 |
+| 状态机 / 终态 | CP 只有只读投影 `facts.go:74-112,144-186`，复用 `task.UpstreamSubmitted` 等判定（`store/facts.go:32-41`） | 探查报告 §3 |
+| worker 租约 | `run_actions.go:38-47` 的 45s lease 属 CreationRun 会话，非 task worker lease | 同上 |
+| 路由 / 计费触发 | CP 只做报价 / 上限，不解析渠道协议、不写计费状态 | 同上 |
+| `task_intent_validation.go` / `submission_scope.go` | 层级不同 / 创作域专属不变式，task 无等价规则 | 探查报告 §3.1 |
+| 图片操作推导 | `operation.go:32-35` 是 `imageop.DeriveImageOperation` 的薄封装 | 探查报告 §2 |
+
+## 收敛纪律
+
+1. 按 ID 逐条收敛，一次只动一条；每条单独 commit（中文 message + hash），默认不 push。
+2. **先补接收方能力，再删源方实现**；禁止反向。
+3. 收敛涉及 `generation` / `task` 能力包时，同步跑 `go test ./internal/architecture/...` 与 baseline 检查；baseline 只降不升。
+4. 用户裁决为"开放"的条目，若语义对比后判定 CP 逻辑更完整，需在债务条目下补记裁决依据与反向搬迁记录，不得静默处理。
+5. 汇总全量转绿后才可关闭债务；阶段专项通过不得关闭。
