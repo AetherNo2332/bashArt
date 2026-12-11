@@ -370,7 +370,10 @@ func (s *Host) CloudAgentRun(userID, id string, options ...CloudAgentRunViewOpti
 	if err != nil {
 		return nil, err
 	}
-	return cloudAgentExecutionOutput(s, userID, ref.Identity, ref.State, options...)
+	return cloudAgentExecutionOutput(cloudAgentOutputDeps{
+		run: s.repo.CloudAgent, task: s.repo.TaskForUser,
+		events: s.cloudAgentRunEventsForView, eventCount: s.cloudAgentRunEventCount,
+	}, userID, ref.Identity, ref.State, options...)
 }
 
 // CloudAgentRunIfChanged keeps idle event streams on a small indexed read.

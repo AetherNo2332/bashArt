@@ -19,8 +19,15 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-func cloudAgentExecutionOutput(s *Host, userID string, identity cloudAgentRunIdentity, initial cloudAgentState, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
-	run, err := s.repo.CloudAgent(userID, identity.ID)
+type cloudAgentOutputDeps struct {
+	run        func(string, string) (*model.CloudAgentExecution, error)
+	task       func(string, string) (*model.Task, error)
+	events     func(string, *model.CloudAgentExecution, *cloudAgentRuntime, int, int, ...bool) []cloudAgentEvent
+	eventCount func(string, *model.CloudAgentExecution, *cloudAgentRuntime) int
+}
+
+func cloudAgentExecutionOutput(deps cloudAgentOutputDeps, userID string, identity cloudAgentRunIdentity, initial cloudAgentState, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
+	run, err := deps.run(userID, identity.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -41,11 +48,11 @@ func cloudAgentExecutionOutput(s *Host, userID string, identity cloudAgentRunIde
 	if len(options) > 0 {
 		view = options[0]
 	}
-	out.Events, err = sessionEventValues(s.cloudAgentRunEventsForView(userID, run, &state, view.SinceSeq, view.EventLimit, view.FromStart))
+	out.Events, err = sessionEventValues(deps.events(userID, run, &state, view.SinceSeq, view.EventLimit, view.FromStart))
 	if err != nil {
 		return nil, err
 	}
-	out.SetEventPage(state.EventSeqBase, s.cloudAgentRunEventCount(userID, run, &state), view)
+	out.SetEventPage(state.EventSeqBase, deps.eventCount(userID, run, &state), view)
 	if approval := cloudAgentApprovalOutput(state.Approval); approval != nil {
 		out.Approval, err = json.Marshal(approval)
 		if err != nil {
@@ -59,7 +66,7 @@ func cloudAgentExecutionOutput(s *Host, userID string, identity cloudAgentRunIde
 	out.PendingDirectorPreview = cloudAgentPendingDirectorPreview(run, &state)
 	out.SkillRuntimeMode = kernel.FirstNonEmpty(state.SkillRuntimeMode, cloudAgentSkillRuntimeLegacy)
 	if stateErr == nil && state.ActiveTaskID != "" && (run.Status == "running" || run.Status == "queued") {
-		active, err := s.repo.TaskForUser(userID, state.ActiveTaskID)
+		active, err := deps.task(userID, state.ActiveTaskID)
 		if err != nil {
 			return nil, err
 		}
