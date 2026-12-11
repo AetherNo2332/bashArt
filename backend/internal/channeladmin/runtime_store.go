@@ -144,6 +144,17 @@ func encodeModels(rows []model.ChannelModel) (json.RawMessage, error) {
 	return json.Marshal(wire)
 }
 
+func encodeChannels(rows []model.ModelChannel) (json.RawMessage, error) {
+	var wire []channelSnapshot
+	if rows != nil {
+		wire = make([]channelSnapshot, 0, len(rows))
+	}
+	for _, r := range rows {
+		wire = append(wire, snapshotChannel(r))
+	}
+	return json.Marshal(wire)
+}
+
 // DecodeChannelModels restores the rows produced by EncodeCatalogModels.
 func DecodeChannelModels(raw json.RawMessage) ([]model.ChannelModel, error) {
 	return decodeModels(raw, nil)
