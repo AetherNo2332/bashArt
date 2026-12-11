@@ -138,7 +138,6 @@
     "cmd/server/bootstrap/step17_media_transaction.go",
     "cmd/server/bootstrap/step17_session_control.go",
     "cmd/server/bootstrap/step17_session_conversation.go",
-    "cmd/server/bootstrap/step17_session_principal.go",
     "cmd/server/bootstrap/step17_session_skill.go",
     "cmd/server/bootstrap/step17_session_skill_usage.go",
     "cmd/server/bootstrap/step17_storyboard_adapter.go",
@@ -173,7 +172,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 32348,
+  "total_lines": 32316,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",

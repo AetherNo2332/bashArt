@@ -7,6 +7,7 @@ import (
 	"yingce/backend/internal/agent/sessionevent"
 	"yingce/backend/internal/agent/sessionmemory/store"
 	"yingce/backend/internal/agent/sessionprincipal"
+	sessionprincipalstore "yingce/backend/internal/agent/sessionprincipal/store"
 	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
@@ -97,7 +98,7 @@ func prepareStep17AgentFoundation(repo *repository.Repository, svc *Host, dataDi
 		if tx == nil {
 			return nil, sessionprincipal.ErrUnavailable
 		}
-		return &step17SessionPrincipalStore{repo: tx}, nil
+		return sessionprincipalstore.New(tx), nil
 	}
 	svc.AgentCanvasCommandsForStore = func(tx *repository.Repository) (*commands.Service, error) {
 		host, err := newStep17CanvasHostForService(tx, svc)

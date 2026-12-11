@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/agent/sessionprincipal"
+	sessionprincipalstore "yingce/backend/internal/agent/sessionprincipal/store"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 	"yingce/backend/internal/canvas/commands"
@@ -151,7 +152,7 @@ func (h *step17StoryboardTasks) Register(run *model.CloudAgentExecution, canvasI
 			}
 		}
 	}
-	p, err := sessionprincipal.ForRun(&step17SessionPrincipalStore{repo}, run, identity.CapabilityRead, identity.CapabilityWrite)
+	p, err := sessionprincipal.ForRun(sessionprincipalstore.New(repo), run, identity.CapabilityRead, identity.CapabilityWrite)
 	if err != nil {
 		return err
 	}

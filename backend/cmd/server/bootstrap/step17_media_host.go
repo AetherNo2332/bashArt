@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"yingce/backend/internal/agent/sessionprincipal"
+	sessionprincipalstore "yingce/backend/internal/agent/sessionprincipal/store"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/identity"
@@ -142,7 +143,7 @@ func (h *step17MediaHost) authorizeVersionRead(run mediaflow.Run) error {
 	if err != nil {
 		return err
 	}
-	p, err := sessionprincipal.ForRun(&step17SessionPrincipalStore{repo: h.repo}, row, identity.CapabilityRead)
+	p, err := sessionprincipal.ForRun(sessionprincipalstore.New(h.repo), row, identity.CapabilityRead)
 	if err != nil {
 		return err
 	}
