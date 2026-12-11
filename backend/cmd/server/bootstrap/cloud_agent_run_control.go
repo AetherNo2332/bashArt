@@ -70,8 +70,8 @@ func (s *Host) decideCloudAgentApproval(userID, id, approvalID, parentID, decisi
 			return request
 		},
 		Commit: func(run *model.CloudAgentExecution, state *cloudAgentRuntime, request runops.DecisionRequest) error {
-			s.storageMu.Lock()
-			defer s.storageMu.Unlock()
+			s.StorageReservations().Lock()
+			defer s.StorageReservations().Unlock()
 			return s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 				runtime, err := s.AgentMediaForStore(repo)
 				if err != nil {
@@ -132,8 +132,8 @@ func (s *Host) decideCanvasOpApproval(userID, id, approvalID, decision, reason s
 	return runops.ApplyOpDecision(runops.OpDecisionPort{
 		Raw: raw, Status: run.Status, Request: request,
 		Mutate: func(changes []checkpointpatch.Change, event json.RawMessage) error {
-			s.storageMu.Lock()
-			defer s.storageMu.Unlock()
+			s.StorageReservations().Lock()
+			defer s.StorageReservations().Unlock()
 			return s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 				if err := cloudAgentApplyCheckpointChanges(state, changes); err != nil {
 					return err

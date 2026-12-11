@@ -56,7 +56,7 @@ func newTaskCore(o taskCoreOptions) (*taskapp.Runtime, error) {
 			return e
 		},
 		RequireWorkflow: s.RequireWorkflowPluginForUser, EnsureProject: s.ProjectRuntime.EnsureTaskProjectActive,
-		StoredLimit: s.StoredFileLimit, PendingBytes: s.PendingStorageBytes, ProtectSecrets: s.ProtectTaskSecretsRaw,
+		StoredLimit: s.StoredFileLimit, PendingBytes: func(userID string) int64 { return s.StorageReservations().PendingStorageBytes(userID) }, ProtectSecrets: s.ProtectTaskSecretsRaw,
 		DefaultCreateEffect: func(user, project string, raw json.RawMessage) (taskapp.TaskCreatedEffect, error) {
 			hook, e := s.EcommerceAgentRuntime.EcommerceCreateTaskHook(user, project, raw)
 			if e != nil || hook == nil {

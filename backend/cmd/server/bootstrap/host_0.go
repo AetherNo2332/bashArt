@@ -343,13 +343,12 @@ type Host struct {
 	*AgentOperationsRuntime
 	repo                   *repository.Repository
 	dataDir                string
-	storageMu              sync.Mutex
+	storageReservations    *storage.ReservationState
 	domainWorkerStarters   []func()
 	workerRuntimeMu        sync.Mutex
 	taskDispatcherWake     chan struct{}
 	agentConflictStreak    map[string]int
 	characterTaskMu        sync.Mutex
-	pendingStorage         map[string]int64
 	coordinator            *platform.Coordinator
 	platform               *platform.Service
 	taskBillingCoordinator *taskruntime.BillingCoordinator
@@ -401,7 +400,7 @@ type CreateTaskRequest struct {
 	workbenchKind string
 	// afterTaskCreate 只给内部调用方使用：在同一条任务创建事务内绑定业务记录。
 	afterTaskCreate repository.TaskCreateHook
-	// callerHoldsStorageMu 只给已经持有 Host.storageMu 的内部调用设置。
+	// callerHoldsStorageMu 只给已经持有 StorageReservations 锁的内部调用设置。
 	// 文件容量检查不能再锁一次，否则审批改参数会自锁。
 	callerHoldsStorageMu bool
 	ProjectID            string         `json:"projectId"`

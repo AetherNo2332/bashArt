@@ -1,7 +1,6 @@
 package bootstrap
 
 import (
-	"sync"
 	"time"
 
 	"yingce/backend/internal/channeladmin"
@@ -9,29 +8,6 @@ import (
 	"yingce/backend/internal/storage"
 	storagestore "yingce/backend/internal/storage/store"
 )
-
-// All pending operations use the host's original lock and map. No state is copied.
-type storageSharedState struct {
-	sync.Locker
-	host storagePendingHost
-}
-type storagePendingHost interface {
-	PendingStorageBytes(string) int64
-	AddPendingStorageBytes(string, int64)
-	DecreasePendingStorageBytes(string, int64)
-}
-
-func (s *storageSharedState) PendingStorageBytes(id string) int64 {
-	return s.host.PendingStorageBytes(id)
-}
-func (s *storageSharedState) AddPendingStorageBytes(id string, n int64) {
-	s.host.AddPendingStorageBytes(id, n)
-}
-func (s *storageSharedState) DecreasePendingStorageBytes(id string, n int64) {
-	s.host.DecreasePendingStorageBytes(id, n)
-}
-
-var _ storage.SharedQuotaState = (*storageSharedState)(nil)
 
 type storageRuntimePolicy struct{ svc *Host }
 
@@ -48,11 +24,11 @@ func newStorageRuntime(repo *repository.Repository, svc *Host) (*storage.Applica
 	if repo == nil || svc == nil || svc.Platform() == nil {
 		return nil, storage.ErrUnavailable
 	}
-	lock := svc.ResourceStorageLocker()
-	if storage.NilPort(lock) {
+	reservations := svc.StorageReservations()
+	if storage.NilPort(reservations) {
 		return nil, storage.ErrUnavailable
 	}
 	store := storagestore.New(repo)
 	return storage.NewApplication(storage.ApplicationDeps{Quota: store, Grants: store, Uploads: store, Locations: store,
-		Policy: storageRuntimePolicy{svc: svc}, Shared: &storageSharedState{Locker: lock, host: svc}, Settings: svc, Audit: channeladmin.New(repo, channeladmin.Deps{}), Admin: svc})
+		Policy: storageRuntimePolicy{svc: svc}, Shared: reservations, Settings: svc, Audit: channeladmin.New(repo, channeladmin.Deps{}), Admin: svc})
 }

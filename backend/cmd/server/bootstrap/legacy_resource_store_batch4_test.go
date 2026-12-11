@@ -77,7 +77,7 @@ func TestBatch4ResourceStoreSuccessCommitsObjectRecordAndQuota(t *testing.T) {
 	if !bytes.Equal(read, data) {
 		t.Fatal("opened object bytes changed")
 	}
-	if got := svc.pendingStorage[userID]; got != 0 {
+	if got := svc.StorageReservations().PendingStorageBytes(userID); got != 0 {
 		t.Fatalf("pending storage = %d, want 0", got)
 	}
 	if got := batch4DailyUploadBytes(t, db, userID); got != int64(len(data)) {
@@ -145,7 +145,7 @@ func TestBatch4ResourceStoreCancellationLeavesFailedRowPartialObjectAndReleasedQ
 	if len(payload) != partial {
 		t.Fatalf("partial object bytes = %d, want %d", len(payload), partial)
 	}
-	if got := svc.pendingStorage[userID]; got != 0 {
+	if got := svc.StorageReservations().PendingStorageBytes(userID); got != 0 {
 		t.Fatalf("pending storage = %d, want 0", got)
 	}
 	if got := batch4DailyUploadBytes(t, db, userID); got != 0 {
@@ -180,7 +180,7 @@ func TestBatch4ResourceStoreWriteFailureLeavesFailedRowNoObjectAndReleasedQuota(
 	if _, err := os.Stat(filepath.Join(blockedDataDir, "resources")); err == nil {
 		t.Fatal("resources directory unexpectedly exists under a file")
 	}
-	if got := svc.pendingStorage[userID]; got != 0 {
+	if got := svc.StorageReservations().PendingStorageBytes(userID); got != 0 {
 		t.Fatalf("pending storage = %d, want 0", got)
 	}
 	if got := batch4DailyUploadBytes(t, db, userID); got != 0 {
@@ -235,7 +235,7 @@ func TestBatch4ResourceStoreReadyRegistrationFailureRollsBackObjectRowAndQuota(t
 	if objectFiles != 0 {
 		t.Fatalf("object files = %d, want 0", objectFiles)
 	}
-	if got := svc.pendingStorage[userID]; got != 0 {
+	if got := svc.StorageReservations().PendingStorageBytes(userID); got != 0 {
 		t.Fatalf("pending storage = %d, want 0", got)
 	}
 	if got := batch4DailyUploadBytes(t, db, userID); got != 0 {

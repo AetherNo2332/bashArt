@@ -324,14 +324,16 @@ func (s *Host) ResourceStorageLocker() sync.Locker {
 	if s == nil {
 		return nil
 	}
-	return &s.storageMu
+	return s.StorageReservations()
 }
 
-func (s *Host) PendingStorageBytes(userID string) int64 { return s.pendingStorage[userID] }
-
-func (s *Host) AddPendingStorageBytes(userID string, size int64) {
-	if s.pendingStorage == nil {
-		s.pendingStorage = make(map[string]int64)
+// StorageReservations returns the single process-wide upload reservation state.
+func (s *Host) StorageReservations() *storage.ReservationState {
+	if s == nil {
+		return nil
 	}
-	s.pendingStorage[userID] += size
+	if s.storageReservations == nil {
+		s.storageReservations = storage.NewReservationState()
+	}
+	return s.storageReservations
 }

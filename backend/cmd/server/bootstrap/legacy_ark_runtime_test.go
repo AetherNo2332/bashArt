@@ -36,8 +36,8 @@ func arkTestHost(s *Host) *ark.Host {
 		NormalizePage:  normalizeAdminPage,
 		NewID:          newID,
 		NewRandomToken: randomToken,
-		LockStorage:    s.storageMu.Lock,
-		UnlockStorage:  s.storageMu.Unlock,
+		LockStorage:    s.StorageReservations().Lock,
+		UnlockStorage:  s.StorageReservations().Unlock,
 		Resource:       s.Resource,
 		ResourceURL:    s.ProviderResourceURL,
 		OpenResource: func(userID, id string) (*model.Resource, io.ReadCloser, error) {

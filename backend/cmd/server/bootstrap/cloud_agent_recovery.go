@@ -101,8 +101,8 @@ func (s *Host) commitCloudAgentCleanup(run *model.CloudAgentExecution, state *cl
 			return err
 		}
 	}
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
+	s.StorageReservations().Lock()
+	defer s.StorageReservations().Unlock()
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 		return runlife.CommitCleanup(decoded, runlife.CleanupCommitPort{
 			WriteMedia: func() (string, error) {

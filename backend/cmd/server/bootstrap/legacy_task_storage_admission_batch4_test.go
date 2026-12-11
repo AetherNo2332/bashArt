@@ -13,11 +13,11 @@ func TestRequireStoredFileCapacityForTaskDoesNotSelfLock(t *testing.T) {
 	injectStorageTestRuntime(t, svc)
 	policy := platform.DefaultRuntimePolicy()
 
-	svc.storageMu.Lock()
+	svc.StorageReservations().Lock()
 	locked := true
 	defer func() {
 		if locked {
-			svc.storageMu.Unlock()
+			svc.StorageReservations().Unlock()
 		}
 	}()
 
@@ -32,10 +32,10 @@ func TestRequireStoredFileCapacityForTaskDoesNotSelfLock(t *testing.T) {
 			t.Fatalf("requireStoredFileCapacityForTask() error = %v", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("requireStoredFileCapacityForTask() blocked while caller held storageMu")
+		t.Fatal("requireStoredFileCapacityForTask() blocked while caller held storage reservations")
 	}
 
-	svc.storageMu.Unlock()
+	svc.StorageReservations().Unlock()
 	locked = false
 }
 
@@ -76,7 +76,7 @@ func TestReserveUserStoredFileQuotaDoesNotOversubscribePendingStorage(t *testing
 	if successes != 1 || failures != 1 {
 		t.Fatalf("reservations: success=%d failure=%d, want 1/1", successes, failures)
 	}
-	if got := svc.pendingStorage[userID]; got != requested {
+	if got := svc.StorageReservations().PendingStorageBytes(userID); got != requested {
 		t.Fatalf("pending storage = %d, want %d", got, requested)
 	}
 }
@@ -92,7 +92,7 @@ func TestReserveUserStoredFileQuotaReleasesPendingAfterDailyFailure(t *testing.T
 	if _, err := svc.ReserveUserStoredFileQuota(userID, size, 100, 5, 100, "too large"); err == nil {
 		t.Fatal("reserveUserStoredFileQuota() error = nil, want daily quota rejection")
 	}
-	if got := svc.pendingStorage[userID]; got != 0 {
+	if got := svc.StorageReservations().PendingStorageBytes(userID); got != 0 {
 		t.Fatalf("pending storage after daily failure = %d, want 0", got)
 	}
 }

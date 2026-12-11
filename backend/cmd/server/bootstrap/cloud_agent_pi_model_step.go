@@ -387,7 +387,11 @@ func (s *Host) enqueueCloudAgentTask(run *model.CloudAgentExecution, state *clou
 		Exhausted:    func() error { return s.failCloudAgent(run, state, "Agent 累计预算已耗尽") },
 		PrepareMedia: func() (bool, error) { return s.prepareCloudAgentTaskEnqueueMedia(enqueue) },
 		Admit:        func(remaining int64) (bool, error) { return s.admitCloudAgentTaskEnqueue(enqueue, remaining) },
-		Atomic:       func(apply func() error) error { s.storageMu.Lock(); defer s.storageMu.Unlock(); return apply() },
+		Atomic: func(apply func() error) error {
+			s.StorageReservations().Lock()
+			defer s.StorageReservations().Unlock()
+			return apply()
+		},
 		Commit: func() error {
 			return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 				facts := cloudAgentTaskFacts{run: run, state: state, media: media, prepared: enqueue.prepared, approvalID: enqueue.approvalID,

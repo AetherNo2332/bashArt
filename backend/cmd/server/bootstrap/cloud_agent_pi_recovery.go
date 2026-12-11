@@ -308,8 +308,8 @@ func (s *Host) checkpointCloudAgentToolCall(run *model.CloudAgentExecution, stat
 	if budgetExhausted {
 		return s.failCloudAgent(run, state, cloudAgentImageInspectionBudgetMessage)
 	}
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
+	s.StorageReservations().Lock()
+	defer s.StorageReservations().Unlock()
 	tc := &cloudAgentToolCheckpoint{run: run, state: state, call: call, allowed: allowed, policy: policy, outside: outside, repo: s.repo}
 	checkpoint := func(dbRepo *repository.Repository) error {
 		tc.repo = dbRepo

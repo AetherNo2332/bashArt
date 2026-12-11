@@ -34,15 +34,6 @@ import (
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 )
 
-func (s *Host) DecreasePendingStorageBytes(userID string, size int64) {
-	remaining := s.pendingStorage[userID] - size
-	if remaining > 0 {
-		s.pendingStorage[userID] = remaining
-	} else {
-		delete(s.pendingStorage, userID)
-	}
-}
-
 func (s *Host) ResourceWorkerID() string { return s.workerID }
 
 func (s *Host) ResourceSigningKey() ([]byte, error) { return s.SettingsEncryptionKey() }
