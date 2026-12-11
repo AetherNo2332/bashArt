@@ -211,9 +211,6 @@ func cloudAgentToolSchemaValues(tools []map[string]any) []agentruntime.ToolSchem
 
 var cloudAgentHarnessMatchesSnapshot = agentruntime.HarnessMatchesSnapshot
 
-func (s *Host) cloudAgentHoldingTask(userID, runID, placeholderTaskID string) (*model.Task, error) {
-	return cloudAgentHoldingTaskFrom(s.repo, userID, runID, placeholderTaskID)
-}
 func cloudAgentHoldingTaskFrom(repo *repository.Repository, userID, runID, placeholderTaskID string) (*model.Task, error) {
 	var task *model.Task
 	err := agentruntime.RequireHoldingTask(runID, placeholderTaskID, agentruntime.HoldingTaskPorts{

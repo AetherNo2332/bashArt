@@ -61,12 +61,6 @@ func cloudAgentQueueGenerationNotice(state *cloudAgentRuntime, outcomes []cloudA
 	return nil
 }
 
-func (s *Host) settleCloudAgentPendingGenerations(run *model.CloudAgentExecution) (bool, error) {
-	if s == nil {
-		return false, mediaflow.ErrUnavailable
-	}
-	return cloudAgentMediaSettlement(s.AgentMedia, s, s.repo.CloudAgent).Settle(run)
-}
 func (s *Host) settleCloudAgentGenerationsAndReload(run *model.CloudAgentExecution) (*model.CloudAgentExecution, error) {
 	if s == nil {
 		return nil, mediaflow.ErrUnavailable

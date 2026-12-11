@@ -226,9 +226,6 @@ func (s *Host) sendAgentConversationMessage(userID, conversationID string, input
 func (s *Host) agentMessageReceipt(userID, conversationID, id string) (*AgentMessageReceipt, error) {
 	return s.AgentMessageRuntime.Receipt(userID, conversationID, id)
 }
-func (s *Host) requireAgentQueueOwner(userID, conversationID string) error {
-	return s.AgentMessageRuntime.RequireOwner(userID, conversationID)
-}
 func (s *Host) PrepareAgentMessageRun(ctx context.Context, userID string, request CloudAgentRequest, parentID, origin string) (message.Admission, error) {
 	var admission repository.CloudAgentAdmission
 	_, err := s.createCloudAgentRunScoped(ctx, userID, request, parentID, &cloudAgentRunScope{Prepared: &admission, SkillMountParentID: origin})
