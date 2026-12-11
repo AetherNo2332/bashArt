@@ -21,7 +21,7 @@ func shortplayAgentDomain(s *Host, repo *repository.Repository, domains ...*shor
 	if repo == nil || len(domains) == 0 || domains[0] == nil {
 		return nil, errors.New("shortplay: execution domain is not configured")
 	}
-	cmds, err := s.cloudAgentCanvasCommandService(repo)
+	cmds, err := cloudAgentCanvasCommandService(repo, s)
 	if err != nil {
 		return nil, err
 	}
