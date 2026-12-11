@@ -14,6 +14,7 @@ import (
 	"yingce/backend/internal/agent/pi"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agentprofiles"
+	"yingce/backend/internal/assets/adminstorage"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
@@ -99,9 +100,43 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 	if err := composeChannelRuntime(repo, svc); err != nil {
 		return err
 	}
-	if err := composeAdminDomains(repo, svc, dataDir); err != nil {
+	admin, err := newAdminRuntime(repo, adminOptions{
+		DataDir:             dataDir,
+		ChannelAdmin:        svc.ChannelRuntime.Legacy,
+		Auth:                svc.Auth(),
+		Analytics:           svc.AnalyticsApplication,
+		Credits:             svc.BillingApplication,
+		Groups:              svc.GroupService,
+		StorageLocker:       svc.ResourceStorageLocker(),
+		SkillDefaultsLocker: svc.AgentSkillDefaultsLocker(),
+		IndexContextBytes:   svc.AdminDefaultSkillIndexBytes,
+		SelectedSkills:      svc.AdminSelectedDefaultSkills,
+		RuntimePolicy:       svc.Platform().RuntimePolicy,
+		Media:               svc.ResourceService,
+		AppearanceReferences: func(ids []string) []adminstorage.ResourceReferencesGroup {
+			return adminAppearanceReferences(svc.AppearanceRuntime, ids)
+		},
+		KickDeletionJobs: func(limit int) {
+			svc.WorkerRuntime().GoTask(func() { svc.ResourceService.DrainResourceDeletionJobs(limit) })
+		},
+		PerformanceHost: svc,
+		Coordinator:     svc.PlatformCoordinator(),
+		UpdateManager:   svc.ConfiguredUpdateManager(),
+		SyncChannelModelNames: func(id string) error {
+			channel, err := repo.AdminSystemChannel(id)
+			if err != nil {
+				return err
+			}
+			return svc.ChannelRuntime.SyncChannelModelNames(channel.ID)
+		},
+		InvalidateRouteCatalog: svc.ModelRuntime.InvalidateRouteCatalog,
+	})
+	if err != nil {
 		return err
 	}
+	svc.AdminAccounts, svc.AgentDefaultSkills, svc.APICallRecording = admin.Users, admin.Skills, admin.Recording
+	svc.AdminAuditView, svc.AdminLoginLogService, svc.AdminResourceService = admin.Audit, admin.LoginLogs, admin.Storage
+	svc.AdminModelHealth, svc.AdminPerformance, svc.AdminUpdates = admin.Health, admin.Performance, admin.Updates
 	if err := composeContentRuntimes(repo, svc, dataDir); err != nil {
 		return err
 	}

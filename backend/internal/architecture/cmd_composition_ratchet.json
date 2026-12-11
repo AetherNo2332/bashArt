@@ -17,11 +17,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/admin_bootstrap.go:boundary:composeAdminDomains",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/admin_bootstrap.go:boundary:newAdminRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -29,61 +24,6 @@
     {
       "id": "cmd/server/bootstrap/admin_bootstrap.go:type:adminOptions:struct:1:cmd_god_struct",
       "max": 19,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminAccountStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminAuditAdapter",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminDefaultsStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminDefaultsTx",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminHealthChannels",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminHealthStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminLoginStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminRecordingStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminStorageStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminSystemStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:saveAdminLogWithinQuota",
-      "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -2607,16 +2547,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:adminAccountStore:cmd_receiver_methods",
-      "max": 7,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:adminStorageStore:cmd_receiver_methods",
-      "max": 10,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:appearanceMedia:cmd_receiver_methods",
       "max": 6,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -2849,61 +2779,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminAccountStore",
-      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminAccountStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminAuditAdapter",
-      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminAuditAdapter",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminDefaultsStore",
-      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminDefaultsStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminDefaultsTx",
-      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminDefaultsTx",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminHealthChannels",
-      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminHealthChannels",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminHealthStore",
-      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminHealthStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminLoginStore",
-      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminLoginStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminRecordingStore",
-      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminRecordingStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminStorageStore",
-      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminStorageStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminSystemStore",
-      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminSystemStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:saveAdminLogWithinQuota",
-      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:saveAdminLogWithinQuota",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step14_analytics_runtime.go:boundary:newStep14AnalyticsRuntime",
       "to": "cmd/server/bootstrap/analytics_runtime.go:boundary:newAnalyticsRuntime",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
@@ -2911,11 +2786,6 @@
     {
       "from": "cmd/server/bootstrap/step14_bootstrap.go:boundary:newStep14AdminRuntime",
       "to": "cmd/server/bootstrap/admin_bootstrap.go:boundary:newAdminRuntime",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_bootstrap.go:boundary:prepareStep14AdminDomains",
-      "to": "cmd/server/bootstrap/admin_bootstrap.go:boundary:composeAdminDomains",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {

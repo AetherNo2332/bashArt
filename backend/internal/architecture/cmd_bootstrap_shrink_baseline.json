@@ -4,7 +4,6 @@
     "cmd/server/bootstrap/access_groups.go",
     "cmd/server/bootstrap/access_transaction.go",
     "cmd/server/bootstrap/admin_bootstrap.go",
-    "cmd/server/bootstrap/admin_runtime.go",
     "cmd/server/bootstrap/agent_tool_catalog.go",
     "cmd/server/bootstrap/analytics_runtime.go",
     "cmd/server/bootstrap/appearance_runtime.go",
@@ -162,7 +161,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 29045,
+  "total_lines": 28541,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",
