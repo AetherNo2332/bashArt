@@ -1,13 +1,11 @@
 package ecommerceagent
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 
 	"yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/generation"
-	taskmod "yingce/backend/internal/task"
 )
 
 // PlanningBatchForGeneration reports whether a text generation task is an
@@ -37,37 +35,4 @@ func RunPlanningGeneration(ctx context.Context, input generation.Input, runText 
 		return nil, true, err
 	}
 	return map[string]interface{}{"mode": "text", "text": text}, true, nil
-}
-
-// PostProcessWorkbenchResult validates and normalizes one generation result in
-// place. Workbench rules stay on CreativeApplication; task normalization keeps
-// every JSON number token, including integers above 2^53.
-func (s *CreativeApplication) PostProcessWorkbenchResult(userID string, input generation.Input, result map[string]interface{}) error {
-	metadata, err := json.Marshal(input.Metadata)
-	if err != nil {
-		return err
-	}
-	raw, err := json.Marshal(result)
-	if err != nil {
-		return err
-	}
-	updated, err := s.ValidateWorkbenchResult(userID, WorkbenchInput{Metadata: metadata, Model: input.Config.Model}, raw)
-	if err != nil {
-		return err
-	}
-	var values map[string]interface{}
-	decoder := json.NewDecoder(bytes.NewReader(updated))
-	decoder.UseNumber()
-	if err := decoder.Decode(&values); err != nil {
-		return err
-	}
-	values, err = taskmod.NormalizeInput(values)
-	if err != nil {
-		return err
-	}
-	clear(result)
-	for key, value := range values {
-		result[key] = value
-	}
-	return nil
 }
