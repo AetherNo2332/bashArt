@@ -106,7 +106,7 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 		Auth:                svc.Auth(),
 		Analytics:           svc.AnalyticsApplication,
 		Credits:             svc.BillingApplication,
-		Groups:              svc.GroupService,
+		Groups:              adminGroups{svc.GroupService},
 		StorageLocker:       svc.ResourceStorageLocker(),
 		SkillDefaultsLocker: svc.AgentSkillDefaultsLocker(),
 		IndexContextBytes:   svc.AdminDefaultSkillIndexBytes,
