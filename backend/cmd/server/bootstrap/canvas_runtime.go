@@ -4,10 +4,12 @@ import (
 	"context"
 	"log"
 	"time"
+	"yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/canvas"
 	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/storage"
 	taskmod "yingce/backend/internal/task"
 	tasks "yingce/backend/internal/task/canvasbinding"
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
@@ -36,7 +38,29 @@ func newCanvasRuntime(repo *repository.Repository, svc *Host, hub *canvas.Realti
 	if e != nil {
 		return nil, e
 	}
-	output, e := canvasapp.NewOutputProcessor(resourceOutputAdapter{svc: svc})
+	host := &canvasHost{
+		secrets:       svc.SettingsSecrets,
+		storageLocker: svc.ResourceStorageLocker(),
+		quotaPolicy: func() (canvasQuotaValidators, error) {
+			policy, err := svc.Platform().RuntimePolicy()
+			if err != nil {
+				return canvasQuotaValidators{}, err
+			}
+			return canvasQuotaValidators{
+				Structured: func(usage repository.UserStorageUsage, kind string, creating bool, deltaBytes int64) error {
+					return taskmod.ValidateStructuredQuota(usage, kind, creating, deltaBytes, policy.Resource)
+				},
+				Replacement: func(usage repository.UserStorageUsage, kind string, count int, bytes int64) error {
+					return taskmod.ValidateStructuredReplacementQuota(usage, kind, count, bytes, policy.Resource)
+				},
+			}, nil
+		},
+		analytics: svc.AnalyticsApplication,
+		commands:  cs,
+		repo:      repo,
+		outputs:   &resourceOutputAdapter{},
+	}
+	output, e := canvasapp.NewOutputProcessor(host.outputs)
 	if e != nil {
 		return nil, e
 	}
@@ -52,13 +76,30 @@ func newCanvasRuntime(repo *repository.Repository, svc *Host, hub *canvas.Realti
 	if e = r.Sink.Register(r.Router); e != nil {
 		return nil, e
 	}
-	r.Host = canvasHost{svc: svc, repo: repo, commands: cs}
-	r.Domain = canvas.New(repo, r.Host)
+	r.Host = host
+	r.Domain = canvas.New(repo, host)
 	r.Storyboard, e = canvasapp.NewStoryboardApplication(storyboardHost{repo, svc, r})
 	if e != nil {
 		return nil, e
 	}
 	return r, nil
+}
+
+// BindResourceOwners completes the canvas graph after storage assembly. Canvas
+// must exist before resource because the resource delete hook calls back into
+// it, so resource-backed owners are bound once composeStorageDomains returns.
+func (r *canvasRuntime) BindResourceOwners(resources *resource.Service, storageApp *storage.Application) error {
+	if r == nil || resources == nil || storageApp == nil {
+		return canvasapp.ErrUnavailable
+	}
+	host, ok := r.Host.(*canvasHost)
+	if !ok || host == nil || host.outputs == nil {
+		return canvasapp.ErrUnavailable
+	}
+	host.resources = resources
+	host.outputs.resources = resources
+	host.outputs.storage = storageApp
+	return nil
 }
 
 func (r *canvasRuntime) StartWorkers() {

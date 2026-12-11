@@ -35,6 +35,7 @@ type canvasHost struct {
 	analytics     *analytics.Application
 	commands      *commands.Service
 	repo          *repository.Repository
+	outputs       *resourceOutputAdapter
 }
 
 var _ canvas.Host = canvasHost{}

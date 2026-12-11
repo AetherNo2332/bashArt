@@ -87,16 +87,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/analytics_runtime.go:boundary:analyticsMedia",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/analytics_runtime.go:boundary:analyticsStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/analytics_runtime.go:boundary:newAnalyticsRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1727,42 +1717,7 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/product_support_runtime.go:boundary:announcementSupportStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/product_support_runtime.go:boundary:feedbackSupportStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/product_support_runtime.go:boundary:feedbackUploadAdapter",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/product_support_runtime.go:boundary:newAnnouncementResourceDeps",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/product_support_runtime.go:boundary:newProductSupportRuntime",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/product_support_runtime.go:boundary:productSupportStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/product_support_runtime.go:boundary:referralSettingAudit",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/product_support_runtime.go:boundary:referralSupportStore",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -2862,16 +2817,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:analyticsStore:cmd_receiver_methods",
-      "max": 10,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:announcementSupportStore:cmd_receiver_methods",
-      "max": 23,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:appearanceMedia:cmd_receiver_methods",
       "max": 6,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -2962,11 +2907,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:feedbackSupportStore:cmd_receiver_methods",
-      "max": 6,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:generationHost:cmd_receiver_methods",
       "max": 30,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3004,11 +2944,6 @@
     {
       "id": "cmd/server/bootstrap:receiver:piModelExecutionHost:cmd_receiver_methods",
       "max": 10,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:referralSupportStore:cmd_receiver_methods",
-      "max": 12,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -3145,11 +3080,6 @@
       "id": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseStore",
       "max": 1,
       "reason": "S1-02a binds Pi claim/fail persistence in one package helper; same boundary rule and limit"
-    },
-    {
-      "id": "cmd/server/bootstrap/canvas_output.go:boundary:resourceOutputAdapter",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     }
   ],
   "moves": [
@@ -3216,16 +3146,6 @@
     {
       "from": "cmd/server/bootstrap/step14_analytics_runtime.go:boundary:newStep14AnalyticsRuntime",
       "to": "cmd/server/bootstrap/analytics_runtime.go:boundary:newAnalyticsRuntime",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_analytics_runtime.go:boundary:step14AnalyticsMedia",
-      "to": "cmd/server/bootstrap/analytics_runtime.go:boundary:analyticsMedia",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_analytics_runtime.go:boundary:step14AnalyticsStore",
-      "to": "cmd/server/bootstrap/analytics_runtime.go:boundary:analyticsStore",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -3306,11 +3226,6 @@
     {
       "from": "cmd/server/bootstrap/step15_canvas_host.go:boundary:step15CanvasHost.CanvasQuotaCheck",
       "to": "cmd/server/bootstrap/canvas_host.go:boundary:canvasHost.CanvasQuotaCheck",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_output.go:boundary:resourceOutputAdapter",
-      "to": "cmd/server/bootstrap/canvas_output.go:boundary:resourceOutputAdapter",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -4046,11 +3961,6 @@
     {
       "from": "cmd/server/bootstrap/step16_workflow_runtime.go:signature:step16WorkflowTransport.DownloadExternal",
       "to": "cmd/server/bootstrap/workflow_runtime.go:signature:workflowTransport.DownloadExternal",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap:receiver:step14AnalyticsStore:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:analyticsStore:cmd_receiver_methods",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
