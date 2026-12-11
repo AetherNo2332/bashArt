@@ -37,13 +37,9 @@
     "cmd/server/bootstrap/creation_runtime.go",
     "cmd/server/bootstrap/creation_store.go",
     "cmd/server/bootstrap/domain_bootstrap.go",
-    "cmd/server/bootstrap/drama_jobs_commit.go",
-    "cmd/server/bootstrap/drama_jobs_quota.go",
     "cmd/server/bootstrap/drama_jobs_runtime.go",
-    "cmd/server/bootstrap/drama_jobs_video.go",
     "cmd/server/bootstrap/drama_models.go",
     "cmd/server/bootstrap/drama_runtime.go",
-    "cmd/server/bootstrap/drama_tail_worker.go",
     "cmd/server/bootstrap/ecommerce_agent_runtime.go",
     "cmd/server/bootstrap/ecommerce_bootstrap.go",
     "cmd/server/bootstrap/ecommerce_catalog_runtime.go",
@@ -161,7 +157,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 28217,
+  "total_lines": 27850,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",

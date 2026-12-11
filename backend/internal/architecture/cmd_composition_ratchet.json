@@ -912,16 +912,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/drama_jobs_quota.go:boundary:createDramaJobTask",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/drama_jobs_runtime.go:boundary:dramaJobsHost",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/drama_jobs_runtime.go:boundary:dramaJobsOptions",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -2547,11 +2537,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:dramaJobsHost:cmd_receiver_methods",
-      "max": 18,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:dramaModels:cmd_receiver_methods",
       "max": 11,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -2831,16 +2816,6 @@
     {
       "from": "cmd/server/bootstrap/step15_creation_store.go:cmd_mixed_domains",
       "to": "cmd/server/bootstrap/creation_store.go:cmd_mixed_domains",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_drama_jobs_quota.go:boundary:createDramaJobTask",
-      "to": "cmd/server/bootstrap/drama_jobs_quota.go:boundary:createDramaJobTask",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_drama_jobs_runtime.go:boundary:dramaJobsHost",
-      "to": "cmd/server/bootstrap/drama_jobs_runtime.go:boundary:dramaJobsHost",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {

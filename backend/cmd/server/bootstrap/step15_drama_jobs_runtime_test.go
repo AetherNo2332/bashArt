@@ -3,7 +3,6 @@ package bootstrap
 import (
 	"context"
 	"errors"
-	"reflect"
 	"testing"
 
 	"yingce/backend/internal/drama"
@@ -52,8 +51,9 @@ func TestDramaJobsRejectsMissingDependenciesBeforeCommit(t *testing.T) {
 			if _, err := newDramaJobsHost(candidate); !errors.Is(err, drama.ErrTaskControlUnavailable) {
 				t.Fatalf("missing dependency accepted: %v", err)
 			}
-			host := &dramaJobsHost{options: candidate, coordinator: candidate.Coordinator}
-			assertDramaJobCommitUnavailable(t, host)
+			if _, err := drama.NewJobTasks(drama.JobTasksOptions{}); !errors.Is(err, drama.ErrTaskControlUnavailable) {
+				t.Fatalf("incomplete job task service accepted: %v", err)
+			}
 		})
 	}
 	analytics := svc.AnalyticsApplication
@@ -61,14 +61,12 @@ func TestDramaJobsRejectsMissingDependenciesBeforeCommit(t *testing.T) {
 	if _, err := newDramaJobsHost(options); !errors.Is(err, drama.ErrTaskControlUnavailable) {
 		t.Fatalf("missing analytics accepted: %v", err)
 	}
-	assertDramaJobCommitUnavailable(t, &dramaJobsHost{options: options, coordinator: options.Coordinator})
 	svc.AnalyticsApplication = analytics
 	resources := svc.ResourceService
 	svc.ResourceService = nil
 	if _, err := newDramaJobsHost(options); !errors.Is(err, drama.ErrTaskControlUnavailable) {
 		t.Fatalf("missing resources accepted: %v", err)
 	}
-	assertDramaJobCommitUnavailable(t, &dramaJobsHost{options: options, coordinator: options.Coordinator})
 	svc.ResourceService = resources
 	var count int64
 	if err := db.Model(&model.Task{}).Count(&count).Error; err != nil {
@@ -79,27 +77,9 @@ func TestDramaJobsRejectsMissingDependenciesBeforeCommit(t *testing.T) {
 	}
 }
 
-func assertDramaJobCommitUnavailable(t *testing.T, host *dramaJobsHost) {
-	t.Helper()
-	job := &model.DramaJob{ID: "unavailable-job", ProjectID: "project", Status: model.DramaJobQueued}
-	row := &model.Task{ID: "unavailable-task", UserID: "owner", ProjectID: "project"}
-	beforeJob, beforeRow := *job, *row
-	result, err := host.CommitJobTask(job, row, nil)
-	if result != nil || !errors.Is(err, drama.ErrTaskControlUnavailable) {
-		t.Fatalf("commit result=%v, error=%v", result, err)
-	}
-	if !reflect.DeepEqual(*job, beforeJob) || !reflect.DeepEqual(*row, beforeRow) {
-		t.Fatal("rejected commit modified input records")
-	}
-	if host.StartTail("resource", func() error { t.Fatal("unavailable host started work"); return nil }) {
-		t.Fatal("unavailable host accepted tail work")
-	}
-}
-
 func TestDramaJobsNilHostFailsClosed(t *testing.T) {
 	var host *dramaJobsHost
-	assertDramaJobCommitUnavailable(t, host)
-	if _, _, err := host.OpenResource("owner", "resource"); !errors.Is(err, drama.ErrTaskControlUnavailable) {
+	if err := host.Ports().Validate(); !errors.Is(err, drama.ErrTaskControlUnavailable) {
 		t.Fatal(err)
 	}
 }
@@ -110,11 +90,15 @@ func TestDramaJobsTailRejectsStoppedLifecycleWithoutLeakingSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tails, ok := host.Ports().Tails.(*drama.TailWorker)
+	if !ok {
+		t.Fatalf("tail port type = %T", host.Ports().Tails)
+	}
 	work := func() error { t.Fatal("stopped lifecycle executed tail work"); return nil }
-	if host.StartTail("not-started", work) {
+	if tails.StartTail("not-started", work) {
 		t.Fatal("worker accepted task before Start")
 	}
-	if len(host.tails.running) != 0 {
+	if tails.RunningCount() != 0 {
 		t.Fatal("rejected task leaked a running slot")
 	}
 	worker := svc.WorkerRuntime()
@@ -125,10 +109,10 @@ func TestDramaJobsTailRejectsStoppedLifecycleWithoutLeakingSlot(t *testing.T) {
 		}
 	})
 	worker.BeginDrain()
-	if host.StartTail("draining", work) {
+	if tails.StartTail("draining", work) {
 		t.Fatal("draining worker accepted tail task")
 	}
-	if len(host.tails.running) != 0 {
+	if tails.RunningCount() != 0 {
 		t.Fatal("draining task leaked a running slot")
 	}
 }
