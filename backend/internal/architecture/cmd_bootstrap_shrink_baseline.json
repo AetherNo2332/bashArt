@@ -87,7 +87,6 @@
     "cmd/server/bootstrap/project_runtime.go",
     "cmd/server/bootstrap/provider_catalog_runtime.go",
     "cmd/server/bootstrap/provider_http_transport.go",
-    "cmd/server/bootstrap/provider_proxy.go",
     "cmd/server/bootstrap/provider_transport_effects.go",
     "cmd/server/bootstrap/resource_runtime.go",
     "cmd/server/bootstrap/response_runtime.go",
@@ -170,7 +169,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 32016,
+  "total_lines": 32007,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",
@@ -379,10 +378,6 @@
     {
       "from": "cmd/server/bootstrap/step16_provider_transport_wire.go",
       "to": "cmd/server/bootstrap/provider_http_transport.go"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_proxy_runtime.go",
-      "to": "cmd/server/bootstrap/provider_proxy.go"
     },
     {
       "from": "cmd/server/bootstrap/step16_support_bootstrap.go",
