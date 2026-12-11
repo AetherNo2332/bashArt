@@ -63,7 +63,7 @@ func prepareStep17AgentFoundation(repo *repository.Repository, svc *Host, dataDi
 	if err != nil {
 		return err
 	}
-	control, err := sessioncontrolstore.New(repo, step17SessionControlHooks{
+	control, err := sessioncontrolstore.New(repo, sessioncontrolstore.Hooks{
 		RequireRun: svc.RequireAgentControlRun, Snapshot: svc.AgentControlSnapshot,
 		Authorize:  svc.AuthorizeAgentControlRun,
 		Apply:      svc.ApplyAgentControlDecision,

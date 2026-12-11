@@ -203,7 +203,7 @@ func newStep17AgentMessage(repo *repository.Repository, svc *Host) (*message.Ser
 		return nil, message.ErrUnavailable
 	}
 	host := &step17AgentMessageHost{svc: svc}
-	control, err := sessioncontrolstore.New(repo, step17SessionControlHooks{RequireRun: svc.RequireAgentControlRun, Snapshot: svc.AgentControlSnapshot, Authorize: svc.AuthorizeAgentControlRun, Apply: svc.ApplyAgentControlDecision, QueueError: func(err error) error { return message.Error(step17AgentMessageError(err)) }})
+	control, err := sessioncontrolstore.New(repo, sessioncontrolstore.Hooks{RequireRun: svc.RequireAgentControlRun, Snapshot: svc.AgentControlSnapshot, Authorize: svc.AuthorizeAgentControlRun, Apply: svc.ApplyAgentControlDecision, QueueError: func(err error) error { return message.Error(step17AgentMessageError(err)) }})
 	if err != nil {
 		return nil, err
 	}
