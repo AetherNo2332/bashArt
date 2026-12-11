@@ -93,9 +93,6 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 	if err := composeStorageDomains(repo, svc, dataDir); err != nil {
 		return err
 	}
-	if err := canvasRuntime.BindResourceOwners(svc.ResourceService, svc.StorageApplication); err != nil {
-		return err
-	}
 	if err := composeChannelRuntime(repo, svc); err != nil {
 		return err
 	}

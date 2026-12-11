@@ -3799,11 +3799,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step16_identity_runtime.go:boundary:step16AuthHost",
-      "to": "cmd/server/bootstrap/identity_runtime.go:boundary:authHost",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_library_runtime.go:boundary:newStep16LibraryRuntime",
       "to": "cmd/server/bootstrap/library_runtime.go:boundary:newLibraryRuntime",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
@@ -3826,11 +3821,6 @@
     {
       "from": "cmd/server/bootstrap/step16_plugin_runtime.go:boundary:newStep16PluginApplication",
       "to": "cmd/server/bootstrap/plugin_runtime.go:boundary:newPluginApplication",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_plugin_runtime.go:boundary:step16PluginStore",
-      "to": "cmd/server/bootstrap/plugin_runtime.go:boundary:pluginStore",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -4170,7 +4160,7 @@
     },
     {
       "from": "cmd/server/bootstrap:receiver:step16AuthHost:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:authHost:cmd_receiver_methods",
+      "to": "cmd/server/bootstrap:receiver:authPorts:cmd_receiver_methods",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -4222,11 +4212,6 @@
       "from": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseHost",
       "to": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseStore",
       "reason": "S1-02a replaces piLeaseHost with one package-level lease-store binder; same rule kind and limit"
-    },
-    {
-      "from": "cmd/server/bootstrap:receiver:authHost:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:authPorts:cmd_receiver_methods",
-      "reason": "S1-14-D semantic rename; same rule kind and unchanged limit"
     }
   ]
 }
