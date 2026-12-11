@@ -137,11 +137,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/canvas_output.go:boundary:resourceOutputAdapter",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/canvas_runtime.go:boundary:canvasRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1242,11 +1237,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/finance_runtime.go:boundary:financeStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/finance_runtime.go:boundary:newFinanceRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1612,11 +1602,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/identity_runtime.go:boundary:authHost",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/identity_runtime.go:boundary:newIdentityRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1698,11 +1683,6 @@
     },
     {
       "id": "cmd/server/bootstrap/plugin_runtime.go:boundary:newPluginApplication",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/plugin_runtime.go:boundary:pluginStore",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -2942,9 +2922,9 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:authHost:cmd_receiver_methods",
+      "id": "cmd/server/bootstrap:receiver:authPorts:cmd_receiver_methods",
       "max": 10,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+      "reason": "S1-14-D replaces authHost with authPorts; same receiver rule and method count"
     },
     {
       "id": "cmd/server/bootstrap:receiver:cancelHost:cmd_receiver_methods",
@@ -3023,11 +3003,6 @@
     },
     {
       "id": "cmd/server/bootstrap:receiver:feedbackSupportStore:cmd_receiver_methods",
-      "max": 6,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:financeStore:cmd_receiver_methods",
       "max": 6,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -4247,6 +4222,11 @@
       "from": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseHost",
       "to": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseStore",
       "reason": "S1-02a replaces piLeaseHost with one package-level lease-store binder; same rule kind and limit"
+    },
+    {
+      "from": "cmd/server/bootstrap:receiver:authHost:cmd_receiver_methods",
+      "to": "cmd/server/bootstrap:receiver:authPorts:cmd_receiver_methods",
+      "reason": "S1-14-D semantic rename; same rule kind and unchanged limit"
     }
   ]
 }
