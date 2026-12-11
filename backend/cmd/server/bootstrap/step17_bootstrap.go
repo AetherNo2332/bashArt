@@ -2,7 +2,9 @@ package bootstrap
 
 import (
 	"errors"
+	"log"
 	"yingce/backend/internal/agent/message"
+	"yingce/backend/internal/agent/sessionevent"
 	"yingce/backend/internal/agent/sessionmemory/store"
 	"yingce/backend/internal/agent/sessionprincipal"
 	"yingce/backend/internal/canvas/agentadapter"
@@ -76,10 +78,10 @@ func prepareStep17AgentFoundation(repo *repository.Repository, svc *Host, dataDi
 	if err != nil {
 		return err
 	}
-	events, err := newStep17SessionEvents(repo)
-	if err != nil {
-		return err
+	if repo == nil {
+		return sessionevent.ErrUnavailable
 	}
+	events := &sessionevent.Service{Store: repo, Log: log.Printf}
 	svc.AgentWorkspaceRuntime = workspace
 	svc.AgentSchedulerRuntime = scheduler
 	svc.AgentWakeRuntime = wake
