@@ -8,6 +8,7 @@ import (
 	"yingce/backend/internal/agent/message"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessioncontrol"
+	sessioncontrolstore "yingce/backend/internal/agent/sessioncontrol/store"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
@@ -202,11 +203,11 @@ func newStep17AgentMessage(repo *repository.Repository, svc *Host) (*message.Ser
 		return nil, message.ErrUnavailable
 	}
 	host := &step17AgentMessageHost{svc: svc}
-	control, err := newStep17SessionControl(repo, step17SessionControlHooks{RequireRun: svc.RequireAgentControlRun, Snapshot: svc.AgentControlSnapshot, Authorize: svc.AuthorizeAgentControlRun, Apply: svc.ApplyAgentControlDecision, QueueError: func(err error) error { return message.Error(step17AgentMessageError(err)) }})
+	control, err := sessioncontrolstore.New(repo, step17SessionControlHooks{RequireRun: svc.RequireAgentControlRun, Snapshot: svc.AgentControlSnapshot, Authorize: svc.AuthorizeAgentControlRun, Apply: svc.ApplyAgentControlDecision, QueueError: func(err error) error { return message.Error(step17AgentMessageError(err)) }})
 	if err != nil {
 		return nil, err
 	}
-	return message.New(&step17AgentMessageStore{repo: repo, interject: control.interjectInStore}, host, host, svc.WorkerRuntime(), func() (message.Policy, error) {
+	return message.New(&step17AgentMessageStore{repo: repo, interject: control.InterjectInStore}, host, host, svc.WorkerRuntime(), func() (message.Policy, error) {
 		p, err := svc.Platform().RuntimePolicy()
 		var v message.Policy
 		v.Task.ActiveTaskLimit = p.Task.ActiveTaskLimit

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"yingce/backend/internal/agent/message"
+	sessioncontrolstore "yingce/backend/internal/agent/sessioncontrol/store"
 	"yingce/backend/internal/agent/sessionevent"
 	"yingce/backend/internal/agent/sessionmemory/store"
 	"yingce/backend/internal/agent/sessionprincipal"
@@ -62,7 +63,7 @@ func prepareStep17AgentFoundation(repo *repository.Repository, svc *Host, dataDi
 	if err != nil {
 		return err
 	}
-	control, err := newStep17SessionControl(repo, step17SessionControlHooks{
+	control, err := sessioncontrolstore.New(repo, step17SessionControlHooks{
 		RequireRun: svc.RequireAgentControlRun, Snapshot: svc.AgentControlSnapshot,
 		Authorize:  svc.AuthorizeAgentControlRun,
 		Apply:      svc.ApplyAgentControlDecision,
