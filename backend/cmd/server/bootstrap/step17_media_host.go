@@ -181,7 +181,7 @@ func (h *step17MediaHost) EnsureBatch(tx mediaflow.Transaction, run mediaflow.Ru
 
 // CleanupBatch keeps submitted upstream media, cancels only unfinished work,
 // and restarts the same media runner after cleanup.
-func (h *step17MediaHost) CleanupBatch(ctx context.Context, run *model.CloudAgentExecution, state *cloudAgentRuntime, seen []string) (bool, error) {
+func (h *step17MediaHost) cleanupBatch(ctx context.Context, run *model.CloudAgentExecution, state *cloudAgentRuntime, seen []string) (bool, error) {
 	if h == nil || h.repo == nil || h.svc == nil || run == nil || state == nil {
 		return false, mediaflow.ErrUnavailable
 	}
