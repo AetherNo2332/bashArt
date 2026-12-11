@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
 	"yingce/backend/internal/agent/checkpointpatch"
+	agentcheckpoint "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/runlife"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionevent"
@@ -550,36 +550,9 @@ var workspaceView = agentworkspace.ViewOf
 var workspacePrompt = agentworkspace.SnapshotPrompt
 
 func cloudAgentCheckpointStateWithPatch(state *cloudAgentRuntime, updated json.RawMessage, changes []checkpointpatch.Change) (cloudAgentRuntime, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(updated, &fields); err != nil {
+	next, err := agentcheckpoint.ApplyChanges(*state, updated, changes)
+	if err != nil {
 		return cloudAgentRuntime{}, err
-	}
-	next := *state
-	value := reflect.ValueOf(&next).Elem()
-	touched := make(map[string]bool)
-	for _, change := range changes {
-		touched[change.Path[0]] = true
-	}
-	for index := 0; index < value.NumField(); index++ {
-		field := value.Type().Field(index)
-		key := strings.Split(field.Tag.Get("json"), ",")[0]
-		if !touched[key] || !value.Field(index).CanSet() {
-			continue
-		}
-		delete(touched, key)
-		item := fields[key]
-		if item == nil {
-			value.Field(index).SetZero()
-			continue
-		}
-		decoded := reflect.New(field.Type)
-		if err := json.Unmarshal(item, decoded.Interface()); err != nil {
-			return cloudAgentRuntime{}, err
-		}
-		value.Field(index).Set(decoded.Elem())
-	}
-	if len(touched) != 0 {
-		return cloudAgentRuntime{}, errors.New("Agent checkpoint patch contains an unsupported field")
 	}
 	// The request has process-local fields as well as checkpoint fields.
 	next.Request.ReadOnlyProfile = state.Request.ReadOnlyProfile

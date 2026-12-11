@@ -56,7 +56,7 @@ func (s *Host) claimPiAgent(owner, userScope string) (*PiAgentSnapshot, error) {
 		return nil, err
 	}
 	if pi.RecoveryTakeoverExhausted(*run, protected, time.Now()) {
-		err = runliestore.ControlMutator{Repo: s.repo, Codec: cloudAgentControlCodec{}}.MutateControl(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution) error {
+		err = runliestore.ControlMutator{Repo: s.repo, Codec: cloudAgentControlCodec()}.MutateControl(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution) error {
 			return failWorkerRecovery(current, "pi_worker_recovery_exhausted", "Pi worker 连续接管仍无进展，本轮已停止，请重试")
 		})
 		return nil, err
@@ -245,7 +245,7 @@ func (s *Host) PiFailRun(userID, runID, owner, reason string) error {
 	if message == "" {
 		message = "Pi worker 无法继续本轮（未提供原因）"
 	}
-	err = runliestore.ControlMutator{Repo: s.repo, Codec: cloudAgentControlCodec{}}.MutateControl(userID, runID, run.Revision, func(current *model.CloudAgentExecution) error {
+	err = runliestore.ControlMutator{Repo: s.repo, Codec: cloudAgentControlCodec()}.MutateControl(userID, runID, run.Revision, func(current *model.CloudAgentExecution) error {
 		current.Status = "failed"
 		current.FailureMessage = message
 		current.CleanupPending = true

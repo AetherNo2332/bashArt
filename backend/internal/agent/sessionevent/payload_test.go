@@ -65,3 +65,35 @@ func TestNormalizePayloadRejectsInvalidJSON(t *testing.T) {
 		t.Fatal("expected invalid JSON to fail")
 	}
 }
+
+func TestDecodePayloadKeepsIntegerKinds(t *testing.T) {
+	var payload map[string]any
+	if err := DecodePayload(json.RawMessage(`{"exact":42,"large":9007199254740993,"fraction":1.5}`), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if got := payload["exact"]; got != int(42) {
+		t.Fatalf("exact = %T(%v)", got, got)
+	}
+	switch large := payload["large"].(type) {
+	case int:
+		if int64(large) != 9007199254740993 {
+			t.Fatalf("large = %d", large)
+		}
+	case int64:
+		if large != 9007199254740993 {
+			t.Fatalf("large = %d", large)
+		}
+	default:
+		t.Fatalf("large = %T(%v)", large, large)
+	}
+	if got := payload["fraction"]; got != 1.5 {
+		t.Fatalf("fraction = %T(%v)", got, got)
+	}
+}
+
+func TestDecodePayloadRejectsNonObject(t *testing.T) {
+	var payload map[string]any
+	if err := DecodePayload(json.RawMessage(`[1,2]`), &payload); err == nil {
+		t.Fatal("expected array payload to fail")
+	}
+}

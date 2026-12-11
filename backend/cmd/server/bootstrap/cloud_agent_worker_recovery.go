@@ -54,7 +54,7 @@ func (h piRecoveryHost) VerifyStep(run *model.CloudAgentExecution, input PiWorke
 	return h.service.piWorkerRecoveryStepMatches(run.UserID, run.ID, run, input)
 }
 func (h piRecoveryHost) Mutate(userID, runID string, revision int64, apply func(*model.CloudAgentExecution, pi.RecoveryTransaction) error) error {
-	return runliestore.ControlMutator{Repo: h.service.repo, Codec: cloudAgentControlCodec{}}.MutateControlTx(userID, runID, revision, func(row *model.CloudAgentExecution, tx *repository.Repository) error {
+	return runliestore.ControlMutator{Repo: h.service.repo, Codec: cloudAgentControlCodec()}.MutateControlTx(userID, runID, revision, func(row *model.CloudAgentExecution, tx *repository.Repository) error {
 		return apply(row, piRecoveryTransaction{tx})
 	})
 }
@@ -116,7 +116,7 @@ func (s *Host) workerRecoverySweeper() pistore.SweepOwner {
 	return pistore.WorkerRecoverySweeper{
 		Recoveries: pistore.RecoverySweeper{
 			Repo:     s.repo,
-			Control:  runliestore.ControlMutator{Repo: s.repo, Codec: cloudAgentControlCodec{}},
+			Control:  runliestore.ControlMutator{Repo: s.repo, Codec: cloudAgentControlCodec()},
 			Fail:     failWorkerRecovery,
 			Conflict: func(err error) bool { return err == repository.ErrCreationConflict },
 		},

@@ -34,45 +34,11 @@ func cloudAgentBoundEventPayload(payload map[string]any) map[string]any {
 }
 
 func cloudAgentDecodeEventPayload(raw json.RawMessage) (map[string]any, error) {
-	decoder := json.NewDecoder(strings.NewReader(string(raw)))
-	decoder.UseNumber()
 	var payload map[string]any
-	if err := decoder.Decode(&payload); err != nil {
+	if err := sessionevent.DecodePayload(raw, &payload); err != nil {
 		return nil, err
 	}
-	normalized, _ := cloudAgentNormalizeEventNumbers(payload).(map[string]any)
-	return normalized, nil
-}
-
-// Event numbers retain int64 when int cannot represent them, unlike metrics.
-func cloudAgentNormalizeEventNumbers(value any) any {
-	switch typed := value.(type) {
-	case json.Number:
-		if number, err := typed.Int64(); err == nil {
-			if int64(int(number)) == number {
-				return int(number)
-			}
-			return number
-		}
-		if number, err := typed.Float64(); err == nil {
-			return number
-		}
-		return typed.String()
-	case map[string]any:
-		result := make(map[string]any, len(typed))
-		for key, item := range typed {
-			result[key] = cloudAgentNormalizeEventNumbers(item)
-		}
-		return result
-	case []any:
-		result := make([]any, len(typed))
-		for index, item := range typed {
-			result[index] = cloudAgentNormalizeEventNumbers(item)
-		}
-		return result
-	default:
-		return value
-	}
+	return payload, nil
 }
 
 // Historical in-process query result codec; no query or pricing decisions.

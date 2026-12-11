@@ -26,31 +26,27 @@ func retiredSubagentRuntime(raw string) bool { return runlife.RetiredCheckpoint(
 
 // retiredSubagentStore adapts Host persistence to the runlife retirement port.
 func (s *Host) retiredSubagentStore() runliestore.RetirementOwner {
-	return runliestore.NewRetirement(s.repo, cloudAgentControlCodec{},
+	return runliestore.NewRetirement(s.repo, cloudAgentControlCodec(),
 		func(run *model.CloudAgentExecution) error {
 			return appendWorkerEvent(run, "run_failed", map[string]any{"reason": runlife.RetiredReason, "text": runlife.RetiredMessage})
 		},
 		func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) })
 }
 
-// cloudAgentControlCodec adapts the checkpoint codec to the control mutator
-// without capturing Host: decode and save stay package-level functions.
-type cloudAgentControlCodec struct{}
+// cloudAgentStateCodec exposes the package checkpoint shape to the shared
+// typed control codec; decode and save stay package-level functions.
+type cloudAgentStateCodec struct{}
 
-// Decodable reports whether the control row can be decoded before the CAS
-// transaction; Upgrade re-decodes and saves it inside the same transaction.
-func (cloudAgentControlCodec) Decodable(run *model.CloudAgentExecution) bool {
-	_, err := cloudAgentDecode(run)
-	return err == nil
+func (cloudAgentStateCodec) Decode(run *model.CloudAgentExecution) (cloudAgentRuntime, error) {
+	return cloudAgentDecode(run)
 }
 
-// Upgrade persists the upgraded checkpoint through the transcript writer.
-func (cloudAgentControlCodec) Upgrade(run *model.CloudAgentExecution) error {
-	decoded, err := cloudAgentDecode(run)
-	if err != nil {
-		return err
-	}
-	return cloudAgentSave(run, &decoded)
+func (cloudAgentStateCodec) Encode(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	return cloudAgentSave(run, state)
+}
+
+func cloudAgentControlCodec() runliestore.TypedControlCodec[cloudAgentRuntime] {
+	return runliestore.TypedControlCodec[cloudAgentRuntime]{Codec: cloudAgentStateCodec{}}
 }
 func retiredSubagentExecutionError(run *model.CloudAgentExecution) error {
 	return runlife.RetiredExecutionError(run.WaitKind, json.RawMessage(run.StateJSON))
