@@ -109,9 +109,14 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 }
 
 func prepareTaskExecutionServices(svc *Host, repo *repository.Repository, dataDir string) error {
-	if err := composeGenerationExecution(repo, svc, dataDir); err != nil {
+	generationExecution, media, fallback, workflow, err := composeGenerationExecution(repo, svc, dataDir)
+	if err != nil {
 		return err
 	}
+	svc.TaskMediaRuntime = media
+	svc.GeneratedMediaFallback = fallback
+	svc.GenerationExecution = generationExecution
+	svc.WorkflowApplication = workflow
 	if err := composeSupportRuntime(repo, svc, dataDir); err != nil {
 		return err
 	}

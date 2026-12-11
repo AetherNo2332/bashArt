@@ -1182,16 +1182,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/generation_bootstrap.go:boundary:lateWorkflowTransport",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/generation_bootstrap.go:signature:lateWorkflowTransport.DownloadExternal",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/generation_consumers.go:boundary:execution",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1293,11 +1283,6 @@
     },
     {
       "id": "cmd/server/bootstrap/generation_runtime.go:boundary:generationRuntime",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/generation_runtime.go:boundary:newGenerationRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -2722,21 +2707,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/workflow_runtime.go:boundary:newWorkflowRuntime",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/workflow_runtime.go:boundary:workflowState",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/workflow_runtime.go:signature:workflowTransport.DownloadExternal",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:Host:cmd_receiver_methods",
       "max": 407,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3364,16 +3334,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step16_generation_bootstrap.go:boundary:step16LateWorkflowTransport",
-      "to": "cmd/server/bootstrap/generation_bootstrap.go:boundary:lateWorkflowTransport",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_generation_bootstrap.go:signature:step16LateWorkflowTransport.DownloadExternal",
-      "to": "cmd/server/bootstrap/generation_bootstrap.go:signature:lateWorkflowTransport.DownloadExternal",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_generation_consumers.go:boundary:step16Execution",
       "to": "cmd/server/bootstrap/generation_consumers.go:boundary:execution",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
@@ -3471,11 +3431,6 @@
     {
       "from": "cmd/server/bootstrap/step16_generation_runtime.go:boundary:generationHost",
       "to": "cmd/server/bootstrap/generation_runtime.go:boundary:generationHost",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_generation_runtime.go:boundary:newStep16GenerationRuntime",
-      "to": "cmd/server/bootstrap/generation_runtime.go:boundary:newGenerationRuntime",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -3806,21 +3761,6 @@
     {
       "from": "cmd/server/bootstrap/step16_timeline_runtime.go:boundary:newStep16TimelineRuntime",
       "to": "cmd/server/bootstrap/timeline_runtime.go:boundary:newTimelineRuntime",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_workflow_runtime.go:boundary:newStep16WorkflowRuntime",
-      "to": "cmd/server/bootstrap/workflow_runtime.go:boundary:newWorkflowRuntime",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_workflow_runtime.go:boundary:step16WorkflowState",
-      "to": "cmd/server/bootstrap/workflow_runtime.go:boundary:workflowState",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_workflow_runtime.go:signature:step16WorkflowTransport.DownloadExternal",
-      "to": "cmd/server/bootstrap/workflow_runtime.go:signature:workflowTransport.DownloadExternal",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {

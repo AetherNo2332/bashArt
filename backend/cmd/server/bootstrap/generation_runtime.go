@@ -33,24 +33,6 @@ type generationRuntime struct {
 }
 type generationHost struct{ runtime *generationRuntime }
 
-func newGenerationRuntime(svc *Host, runner *text.Runner, media *taskapp.MediaRuntime, workflow *workflowapp.Runtime) (*generationRuntime, error) {
-	if svc == nil || svc.HostRepository() == nil || svc.Platform() == nil || svc.PlatformCoordinator() == nil || svc.PluginApplication == nil || svc.ArkRuntime == nil || svc.MediaIngestor == nil || runner == nil || media == nil || workflow == nil {
-		return nil, generation.ErrExecutionUnavailable
-	}
-	r := &generationRuntime{svc: svc, text: runner, media: media, workflow: workflow}
-	effects := &transportEffects{svc: svc}
-	r.transport = transport.New(effects)
-	r.transport.Ingestor = svc.MediaIngestor
-	store := generationStore{svc: svc}
-	r.resolver = &transport.ConfigResolver{Store: store, Registry: svc.PluginApplication.ProtocolRegistry, Normalize: r.normalizeCapability}
-	r.hydrator = &transport.MediaHydrator{Store: svc.HostRepository(), Source: store}
-	r.style = &transport.StyleApplication{Store: store}
-	host := &generationHost{runtime: r}
-	r.engine = generation.NewEngine(generation.Deps{Media: host, Progress: host, Billing: host, Channel: host, Persist: host, Transport: r.transport, Lifecycle: host, Host: host, RegistryFn: svc.PluginApplication.ProtocolRegistry})
-	r.video = &transport.VideoRuntime{Client: r.transport, Engine: r.engine, Policy: defaultVideoPollPolicy}
-	r.legacy = r.legacyMediaRuntime()
-	return r, nil
-}
 func (r *generationRuntime) Engine() *generation.Engine {
 	if r == nil {
 		return nil
