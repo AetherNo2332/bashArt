@@ -31,10 +31,14 @@ type ApprovalDecisionRun[T any] struct {
 // validation, run authorization, decode, op routing, replay validation and the
 // caller's single checkpoint transaction. Media settings and the selected canvas
 // op stay behind Request/Commit/DecideOp ports.
+func approvalDecisionReady[T any](port ApprovalDecisionRun[T]) bool {
+	return port.ReleaseExpired != nil && port.Validate != nil && port.EnsureRun != nil && port.Load != nil &&
+		port.Decode != nil && port.IsOpApproval != nil && port.ParentApproval != nil && port.DecideOp != nil &&
+		port.Request != nil && port.Commit != nil
+}
+
 func DecideApproval[T any](scope ApprovalDecisionScope, port ApprovalDecisionRun[T]) error {
-	if port.ReleaseExpired == nil || port.Validate == nil || port.EnsureRun == nil || port.Load == nil ||
-		port.Decode == nil || port.IsOpApproval == nil || port.ParentApproval == nil || port.DecideOp == nil ||
-		port.Request == nil || port.Commit == nil {
+	if !approvalDecisionReady(port) {
 		return ErrUnavailable
 	}
 	if err := port.ReleaseExpired(); err != nil {
