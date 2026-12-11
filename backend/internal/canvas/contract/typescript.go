@@ -45,7 +45,30 @@ func TypeScriptDeclaration() string {
 	fmt.Fprintf(&out, "export const GENERATION_OPTION_FIELDS = %s as const;\n\n", encoded)
 	mirror, _ := json.MarshalIndent(GenerationOptionMirrorKeys(), "", "    ")
 	fmt.Fprintf(&out, "export const GENERATION_OPTION_MIRROR_KEYS = %s as const;\n", mirror)
+	writeAudioValueDomains(&out)
 	return out.String()
+}
+
+// writeAudioValueDomains 把 generation 目录里的渠道静态值域追加到同一份产物。
+// 音色表连展示元数据一起导出，前端不再维护 value → label/scene/language 的镜像映射。
+func writeAudioValueDomains(out *strings.Builder) {
+	out.WriteString("\nexport type AudioVoiceOption = { value: string; label: string; scene: string; language: string };\n")
+	for _, entry := range []struct {
+		name   string
+		values []string
+	}{
+		{"OPENAI_AUDIO_VOICE_IDS", generation.OpenAIAudioVoiceIDs()},
+		{"OPENAI_AUDIO_FORMAT_VALUES", generation.OpenAIAudioFormatValues()},
+		{"DOUBAO_AUDIO_FORMAT_VALUES", generation.DoubaoAudioFormatValues()},
+	} {
+		encoded, _ := json.Marshal(entry.values)
+		fmt.Fprintf(out, "export const %s = %s as const;\n", entry.name, encoded)
+	}
+	encoded, _ := json.MarshalIndent(generation.DoubaoAudioVoices(), "", "    ")
+	fmt.Fprintf(out, "export const DOUBAO_DEFAULT_AUDIO_VOICE = %q;\n", generation.DoubaoDefaultAudioVoice())
+	fmt.Fprintf(out, "export const DOUBAO_AUDIO_VOICES: AudioVoiceOption[] = %s;\n", encoded)
+	limits, _ := json.Marshal(generation.AudioSpeedLimits())
+	fmt.Fprintf(out, "export const AUDIO_SPEED_LIMITS = %s as const;\n", limits)
 }
 
 // GenerationOptionFields 把目录投影为产物里的字段清单。
