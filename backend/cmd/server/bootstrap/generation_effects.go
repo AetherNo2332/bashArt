@@ -4,12 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	stdlog "log"
 	"strconv"
-	"strings"
-	"time"
+
 	"yingce/backend/internal/analytics"
-	"yingce/backend/internal/analytics/recording"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/generation/polling"
 	"yingce/backend/internal/kernel"
@@ -96,51 +93,4 @@ func notifyTaskVideoPollEvent(ctx context.Context, _ string, event polling.Event
 		return
 	}
 	effects.Lifecycle.NotifyPoll(ctx, string(event), eventErr)
-}
-func (r *generationRuntime) NotifyPoll(ctx context.Context, event string, eventErr error) {
-	if !r.ready() {
-		return
-	}
-	metadata, _, ok := generation.ExecutionFromContext(ctx)
-	if !ok || metadata.TaskID == "" {
-		return
-	}
-	message, level := "上游视频查询暂时异常，将继续轮询原任务", "warn"
-	payload := ""
-	if eventErr != nil {
-		payload = eventErr.Error()
-	}
-	if event == string(polling.Recovered) {
-		message, level = "上游视频查询已恢复", "info"
-	}
-	_ = r.svc.ProjectLog(metadata.UserID, metadata.TaskID, level, message, payload)
-}
-func (r *generationRuntime) RecordProviderTask(ctx context.Context, id string, next time.Time) error {
-	if !r.ready() {
-		return generation.ErrExecutionUnavailable
-	}
-	metadata, _, ok := generation.ExecutionFromContext(ctx)
-	if !ok || metadata.TaskID == "" || strings.TrimSpace(id) == "" {
-		return nil
-	}
-	if err := r.svc.HostRepository().UpdateTaskProviderState(metadata.TaskID, id, "accepted", &next); err != nil {
-		return err
-	}
-	if metadata.BillingOrderID == "" {
-		return nil
-	}
-	return r.svc.HostRepository().UpdateBillingProviderRequestID(metadata.BillingOrderID, strings.TrimSpace(id))
-}
-func (r *generationRuntime) RecordTerminalFailure(ctx context.Context, failure generation.TerminalError) {
-	metadata, _, ok := generation.ExecutionFromContext(ctx)
-	if !ok || !r.ready() || r.svc.APICallRecording == nil {
-		return
-	}
-	probe := model.ApiCallLog{TaskID: metadata.TaskID, UserID: metadata.UserID, ChannelID: metadata.ChannelID, Capability: metadata.Capability, ProviderRequestID: kernel.FirstNonEmpty(failure.TaskID, metadata.ProviderRequestID)}
-	if probe.TaskID == "" && probe.ProviderRequestID == "" {
-		return
-	}
-	if err := r.svc.APICallRecording.MarkAPICallRootTerminalFailure(probe, recording.TerminalFailure{Status: failure.Status, Message: failure.Message}); err != nil {
-		stdlog.Printf("provider terminal state log update failed: task_id=%s provider_request_id=%s error=%v", probe.TaskID, probe.ProviderRequestID, err)
-	}
 }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"time"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/protocol"
 	"yingce/backend/internal/provider/legacymedia"
@@ -20,10 +19,10 @@ func (r *generationRuntime) legacyMediaRuntime() *legacymedia.Runtime {
 		PostJSON: postJSON, GetJSON: getJSON, PostBinary: postBinary, GetBinary: getBinary, GetExternalBinary: getExternalBinary,
 		PostGeminiJSON: postGeminiJSON, PostForm: postForm, DoJSON: doJSON,
 		GeneratedFileLimit: r.generatedFileLimit, FormatStorageLimit: storage.FormatStorageLimit,
-		PollingDeadline: providerPollingDeadline, ResumedProviderRequestID: generation.ExecutionProviderRequestID, WithProviderRequestKind: generation.WithExecutionRequestKind,
+		PollingDeadline: legacymedia.PollingDeadline, ResumedProviderRequestID: generation.ExecutionProviderRequestID, WithProviderRequestKind: generation.WithExecutionRequestKind,
 		RunDeclarative:       r.engine.RunDeclarative,
 		RecoverProtocolMedia: r.recoverProtocolMedia, MaxResponseBytes: transport.MaxResponseBytes,
-		FinishImageResult: r.finishLegacyImageResult, ValidateAudioBinding: validateLegacyAudioBinding,
+		FinishImageResult: r.finishLegacyImageResult, ValidateAudioBinding: legacymedia.ValidateAudioBinding,
 	}
 }
 
@@ -32,12 +31,6 @@ func (r *generationRuntime) generatedFileLimit(ctx context.Context) (int64, erro
 		return 0, generation.ErrExecutionUnavailable
 	}
 	return r.transport.Effects.ResponseLimit(ctx)
-}
-func providerPollingDeadline(ctx context.Context) time.Time {
-	if deadline, ok := ctx.Deadline(); ok {
-		return deadline
-	}
-	return time.Now().Add(time.Hour)
 }
 func (r *generationRuntime) finishLegacyImageResult(ctx context.Context, config generation.Config, references []protocol.MediaReference) (map[string]interface{}, error) {
 	if r == nil || r.legacy == nil || r.transport == nil || r.transport.Ingestor == nil || r.media == nil {

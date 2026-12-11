@@ -6,6 +6,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/provider/transport"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/generationstore"
 	taskmod "yingce/backend/internal/task"
 	taskapp "yingce/backend/internal/task/application"
 	workflowapp "yingce/backend/internal/tools/workflow/application"
@@ -19,7 +20,14 @@ func composeGenerationExecution(repo *repository.Repository, svc *Host, dataDir 
 	if repo == nil || svc == nil || svc.PluginApplication == nil || svc.StorageApplication == nil {
 		return nil, nil, nil, nil, generation.ErrExecutionUnavailable
 	}
-	if svc.HostRepository() == nil || svc.Platform() == nil || svc.PlatformCoordinator() == nil || svc.ArkRuntime == nil || svc.MediaIngestor == nil {
+	if svc.HostRepository() == nil || svc.Platform() == nil || svc.PlatformCoordinator() == nil || svc.ArkRuntime == nil || svc.MediaIngestor == nil || svc.ChannelRuntime == nil || svc.ResourceService == nil {
+		return nil, nil, nil, nil, generation.ErrExecutionUnavailable
+	}
+	store := generationstore.New(repo, svc.ChannelRuntime, svc.ResourceService, func() (int64, error) {
+		policy, err := svc.Platform().RuntimePolicy()
+		return policy.Resource.ResourceUploadMB, err
+	})
+	if !store.Ready() {
 		return nil, nil, nil, nil, generation.ErrExecutionUnavailable
 	}
 	// Phase one: the single transport/engine pair, built before workflow so the
@@ -27,12 +35,10 @@ func composeGenerationExecution(repo *repository.Repository, svc *Host, dataDir 
 	execution := &generationRuntime{svc: svc}
 	execution.transport = transport.New(&transportEffects{svc: svc})
 	execution.transport.Ingestor = svc.MediaIngestor
-	store := generationStore{svc: svc}
 	execution.resolver = &transport.ConfigResolver{Store: store, Registry: svc.PluginApplication.ProtocolRegistry, Normalize: execution.normalizeCapability}
 	execution.hydrator = &transport.MediaHydrator{Store: svc.HostRepository(), Source: store}
 	execution.style = &transport.StyleApplication{Store: store}
-	host := &generationHost{runtime: execution}
-	execution.engine = generation.NewEngine(generation.Deps{Media: host, Progress: host, Billing: host, Channel: host, Persist: host, Transport: execution.transport, Lifecycle: host, Host: host, RegistryFn: svc.PluginApplication.ProtocolRegistry})
+	execution.engine = generation.NewEngine(execution.generationPorts())
 	execution.video = &transport.VideoRuntime{Client: execution.transport, Engine: execution.engine, Policy: defaultVideoPollPolicy}
 
 	gemini, err := newGeminiCache(repo, svc.PlatformCoordinator())

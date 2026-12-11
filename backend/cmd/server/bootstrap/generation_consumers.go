@@ -9,7 +9,12 @@ import (
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
+	"yingce/backend/internal/provider"
 )
+
+// apiURL stays as the bootstrap-local alias consumed by the shared provider
+// HTTP transport until that file is owned by the provider transport slice.
+func apiURL(base, path string) string { return provider.APIURL(base, path) }
 
 func execution(svc *Host) (*generationRuntime, error) {
 	if svc == nil {

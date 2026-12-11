@@ -26,9 +26,10 @@ type Engine struct {
 	deps Deps
 }
 
-// NewEngine 构造生成域引擎。
+// NewEngine 构造生成域引擎。旧测试夹具仍通过 Deps.Host 提供聚合端口；
+// 生产组合根应注入拆分后的窄端口。
 func NewEngine(deps Deps) *Engine {
-	return &Engine{deps: deps}
+	return &Engine{deps: deps.withCompatibilityHost()}
 }
 
 // ProtocolRegistry 返回当前有效的协议注册表快照。
@@ -62,7 +63,7 @@ func (e *Engine) withRegistry(ctx context.Context) context.Context {
 	return WithProtocolRegistry(ctx, e.ProtocolRegistry())
 }
 
-// Execute 执行一次完整的画布生成任务编排：
+// Execute 执行一次完整的画布生成任务编排。
 // 输入解码 -> 提示词/工具替换 -> 渠道解析 -> 能力与流式配置 -> 工作流或标准生成预检 -> 媒体水合 -> 模式执行。
 func (e *Engine) Execute(ctx context.Context, req ExecuteRequest) (map[string]interface{}, error) {
 	ctx = e.withRegistry(ctx)
@@ -75,31 +76,25 @@ func (e *Engine) Execute(ctx context.Context, req ExecuteRequest) (map[string]in
 		return nil, err
 	}
 	applyTextExecutionCapabilities(&input)
-	if e != nil && e.deps.Host != nil {
-		cleanup, streamErr := e.deps.Host.ConfigureTextStreaming(ctx, req.TaskType, req.UserID, &input)
-		if streamErr != nil {
-			return nil, streamErr
-		}
-		if cleanup != nil {
-			defer cleanup()
-		}
-		if isWorkflow(e.deps.Host, input.Config.InterfaceType) {
-			return e.deps.Host.RunWorkflow(ctx, req.UserID, input)
-		}
-		if input.Mode == "image" && input.Metadata != nil {
-			if err := e.deps.Host.ApplyStyleProfile(req.UserID, req.ProjectID, &input); err != nil {
-				return nil, err
-			}
-		}
+	cleanup, err := e.configureTextStreaming(ctx, req, &input)
+	if err != nil {
+		return nil, err
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	if e.runsWorkflow(input) {
+		return e.deps.Workflow.RunWorkflow(ctx, req.UserID, input)
+	}
+	if err := e.applyInputStyle(req, &input); err != nil {
+		return nil, err
 	}
 	if err := e.ValidatePreFlight(ctx, input); err != nil {
 		return nil, err
 	}
 	skipHydration := e.resumedProviderRequestID(ctx) != ""
-	if e != nil && e.deps.Host != nil {
-		if err := e.deps.Host.ValidateCapabilityAndAssets(ctx, req.UserID, &input, skipHydration); err != nil {
-			return nil, err
-		}
+	if err := e.validateCapabilities(ctx, req.UserID, &input, skipHydration); err != nil {
+		return nil, err
 	}
 	if !skipHydration {
 		if err := e.prepareMedia(ctx, req.UserID, &input); err != nil {
@@ -109,16 +104,41 @@ func (e *Engine) Execute(ctx context.Context, req ExecuteRequest) (map[string]in
 	return e.RunMode(ctx, req.UserID, input, promptTemplateOp)
 }
 
-// RunMode 按模式分派执行：优先在域内直跑声明式适配器，否则交由宿主执行遗留手写协议。
+func (e *Engine) configureTextStreaming(ctx context.Context, req ExecuteRequest, input *Input) (func(), error) {
+	if e == nil || e.deps.Streaming == nil {
+		return nil, nil
+	}
+	return e.deps.Streaming.ConfigureTextStreaming(ctx, req.TaskType, req.UserID, input)
+}
+
+func (e *Engine) runsWorkflow(input Input) bool {
+	return e != nil && e.deps.Workflow != nil && e.deps.Workflow.IsWorkflowInterface(input.Config.InterfaceType)
+}
+
+func (e *Engine) applyInputStyle(req ExecuteRequest, input *Input) error {
+	if e == nil || e.deps.Style == nil || input.Mode != "image" || input.Metadata == nil {
+		return nil
+	}
+	return e.deps.Style.ApplyStyleProfile(req.UserID, req.ProjectID, input)
+}
+
+func (e *Engine) validateCapabilities(ctx context.Context, userID string, input *Input, skipHydration bool) error {
+	if e == nil || e.deps.Validate == nil {
+		return nil
+	}
+	return e.deps.Validate.ValidateCapabilityAndAssets(ctx, userID, input, skipHydration)
+}
+
+// RunMode 按模式分派执行：优先在域内直跑声明式适配器，否则交由遗留协议执行器。
 func (e *Engine) RunMode(ctx context.Context, userID string, input Input, promptTemplateOperation string) (map[string]interface{}, error) {
 	ctx = e.withRegistry(ctx)
-	if e != nil && e.deps.Host != nil && e.deps.Host.ShouldUseLegacyMode(ctx, input) {
-		return e.deps.Host.RunLegacyMode(ctx, userID, input, promptTemplateOperation)
+	if e != nil && e.deps.Legacy != nil && e.deps.Legacy.ShouldUseLegacyMode(ctx, input) {
+		return e.deps.Legacy.RunLegacyMode(ctx, userID, input, promptTemplateOperation)
 	}
 	if adapter, ok := DeclarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok && (input.Mode == "image" || input.Mode == "video" || input.Mode == "audio" || input.Mode == "text") {
 		result, err := e.RunProtocolAdapterTaskWithPolicy(ctx, input, adapter, e.DeclarativePollPolicy(ctx, input.Mode, AsyncPollTransientRetries()))
-		if err == nil && input.Mode == "text" && e != nil && e.deps.Host != nil {
-			err = e.deps.Host.PostProcessTextResult(userID, input, promptTemplateOperation, result)
+		if err == nil && input.Mode == "text" && e != nil && e.deps.PostProcess != nil {
+			err = e.deps.PostProcess.PostProcessTextResult(userID, input, promptTemplateOperation, result)
 		}
 		return result, err
 	}
@@ -127,8 +147,8 @@ func (e *Engine) RunMode(ctx context.Context, userID string, input Input, prompt
 			return nil, fmt.Errorf("%s 视频插件未安装", label)
 		}
 	}
-	if e != nil && e.deps.Host != nil {
-		return e.deps.Host.RunLegacyMode(ctx, userID, input, promptTemplateOperation)
+	if e != nil && e.deps.Legacy != nil {
+		return e.deps.Legacy.RunLegacyMode(ctx, userID, input, promptTemplateOperation)
 	}
 	return nil, fmt.Errorf("未配置模式 %s 的兼容执行器（接口 %s）", input.Mode, input.Config.InterfaceType)
 }
@@ -187,9 +207,9 @@ func decodeExecuteInput(req ExecuteRequest) (Input, error) {
 
 func (e *Engine) prepareInputAndConfig(req ExecuteRequest, input *Input) (string, error) {
 	promptTemplateOp := ""
-	if e != nil && e.deps.Host != nil {
+	if e != nil && e.deps.Prompt != nil {
 		var err error
-		promptTemplateOp, err = e.deps.Host.PreparePrompt(req.UserID, input)
+		promptTemplateOp, err = e.deps.Prompt.PreparePrompt(req.UserID, input)
 		if err != nil {
 			return "", err
 		}
@@ -197,8 +217,8 @@ func (e *Engine) prepareInputAndConfig(req ExecuteRequest, input *Input) (string
 	if strings.TrimSpace(input.Prompt) == "" {
 		return "", errors.New("prompt is required")
 	}
-	if e != nil && e.deps.Host != nil {
-		resolved, err := e.deps.Host.ResolveConfig(input.Config)
+	if e != nil && e.deps.Config != nil {
+		resolved, err := e.deps.Config.ResolveConfig(input.Config)
 		if err != nil {
 			return "", err
 		}
@@ -220,18 +240,11 @@ func applyTextExecutionCapabilities(input *Input) {
 
 func (e *Engine) prepareMedia(ctx context.Context, userID string, input *Input) error {
 	policy := MediaHydrationPolicyFor(ctx, *input)
-	if e != nil && e.deps.Host != nil {
-		return e.deps.Host.HydrateAndPrepareMedia(ctx, userID, input, policy)
+	if e != nil && e.deps.Prepare != nil {
+		return e.deps.Prepare.HydrateAndPrepareMedia(ctx, userID, input, policy)
 	}
 	if e != nil && e.deps.Media != nil {
 		return e.deps.Media.HydrateGenerationMedia(userID, input, policy.PreferURL)
 	}
 	return nil
-}
-
-func isWorkflow(host ExecutionHost, interfaceType string) bool {
-	if host != nil {
-		return host.IsWorkflowInterface(interfaceType)
-	}
-	return IsWorkflowInterface(interfaceType)
 }
