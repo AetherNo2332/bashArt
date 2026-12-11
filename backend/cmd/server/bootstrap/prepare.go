@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"time"
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/conversation"
@@ -78,12 +79,13 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 		return err
 	}
 	svc.PlaybackRuntime, svc.VideoProcessingRuntime, svc.MediaBillingRuntime = playbackRuntime, processingRuntime, mediaBillingRuntime
-	projectRuntime, err := newProjectRuntime(repo, svc)
+	characterLocker := &sync.Mutex{}
+	projectRuntime, err := newProjectRuntime(repo, svc, characterLocker)
 	if err != nil {
 		return err
 	}
 	svc.ProjectRuntime, svc.ProjectLegacy = projectRuntime, projectmod.NewService(repo)
-	svc.ProjectWriterForStore = newProjectWriterForStore(svc)
+	svc.ProjectWriterForStore = newProjectWriterForStore(svc, characterLocker)
 	if err := prepareExtractedDomains(repo, svc); err != nil {
 		return err
 	}
@@ -108,7 +110,7 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 		Credits:             svc.BillingApplication,
 		Groups:              adminGroups{svc.GroupService},
 		StorageLocker:       svc.ResourceStorageLocker(),
-		SkillDefaultsLocker: svc.AgentSkillDefaultsLocker(),
+		SkillDefaultsLocker: &sync.Mutex{},
 		IndexContextBytes:   svc.AdminDefaultSkillIndexBytes,
 		SelectedSkills:      svc.AdminSelectedDefaultSkills,
 		RuntimePolicy:       svc.Platform().RuntimePolicy,

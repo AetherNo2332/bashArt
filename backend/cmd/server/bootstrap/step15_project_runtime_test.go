@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 
 	"gorm.io/gorm"
@@ -15,7 +16,7 @@ type projectStorageFailure struct{ detail string }
 func (e *projectStorageFailure) Error() string { return e.detail }
 
 func TestNewStep15ProjectRuntimeRejectsNilRepository(t *testing.T) {
-	runtime, err := newProjectRuntime(nil, &Host{})
+	runtime, err := newProjectRuntime(nil, &Host{}, &sync.Mutex{})
 	if err == nil || runtime != nil {
 		t.Fatalf("nil repository accepted: runtime=%v err=%v", runtime, err)
 	}

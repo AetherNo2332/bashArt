@@ -43,8 +43,6 @@ func (s *Host) WakeTaskDispatcher() { s.wakeTaskDispatcher() }
 
 func (s *Host) Projects() *projectmod.Service { return s.ProjectLegacy }
 
-func (s *Host) ProjectCharacterTaskLocker() sync.Locker { return &s.characterTaskMu }
-
 func (s *Host) ProjectLog(userID, taskID, level, message, detail string) error {
 	if s == nil || s.repo == nil {
 		return taskapp.ErrUnavailable
@@ -257,13 +255,6 @@ func (s *Host) appendAdminAudit(actor *model.User, action, targetType, targetID,
 
 func newAdminAuditEvent(actor *model.User, action, targetType, targetID, summary string, metadata any) (*model.AdminAuditEvent, error) {
 	return channeladmin.NewAdminAuditEvent(actor, action, targetType, targetID, summary, metadata)
-}
-
-func (s *Host) AgentSkillDefaultsLocker() sync.Locker {
-	if s == nil {
-		return nil
-	}
-	return &s.agentSkillDefaultsMu
 }
 
 func (s *Host) ConfigureUpdateManager(manager updateadmin.UpdateManager) {

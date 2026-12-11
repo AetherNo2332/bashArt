@@ -90,6 +90,8 @@ type projectTestHost struct {
 	repo *repository.Repository
 }
 
+var projectTestCharacterLocker sync.Mutex
+
 var _ projectapp.Host = projectTestHost{}
 
 func (h projectTestHost) TasksWithOptions(userID string, query projectapp.TaskQuery) ([]taskmod.Summary, error) {
@@ -104,7 +106,7 @@ func (h projectTestHost) EnsureDramaCanvasBudget(projectID string) error {
 	}
 	return h.svc.DramaApplication.CheckCanvasBudget(projectID)
 }
-func (h projectTestHost) CharacterTaskLocker() sync.Locker { return &h.svc.characterTaskMu }
+func (h projectTestHost) CharacterTaskLocker() sync.Locker { return &projectTestCharacterLocker }
 func (h projectTestHost) Log(userID, taskID, level, message, detail string) error {
 	return h.svc.ProjectLog(userID, taskID, level, message, detail)
 }

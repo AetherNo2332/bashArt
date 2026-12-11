@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"gorm.io/driver/sqlite"
@@ -121,7 +122,7 @@ func configureDramaExportTestService(t *testing.T, repo *repository.Repository, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.ProjectRuntime, err = newProjectRuntime(repo, svc)
+	svc.ProjectRuntime, err = newProjectRuntime(repo, svc, &sync.Mutex{})
 	if err != nil {
 		t.Fatal(err)
 	}

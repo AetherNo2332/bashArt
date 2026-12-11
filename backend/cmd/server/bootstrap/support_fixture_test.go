@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"path/filepath"
+	"sync"
 	"testing"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/repository"
@@ -35,7 +36,7 @@ func newStep16SupportTestService(t *testing.T) (*repository.Repository, *Host, s
 	if err := composeFoundation(repo, svc, dataDir); err != nil {
 		t.Fatal(err)
 	}
-	svc.ProjectRuntime, err = newProjectRuntime(repo, svc)
+	svc.ProjectRuntime, err = newProjectRuntime(repo, svc, &sync.Mutex{})
 	if err != nil {
 		t.Fatal(err)
 	}

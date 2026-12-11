@@ -581,7 +581,7 @@ func injectAdminDefaultsTestRuntime(t *testing.T, svc *Host) *Host {
 		svc.AgentSessionSkills = runtime
 	}
 	store := step14TestAdminDefaultsStore{Repository: svc.repo}
-	domain, err := defaults.New(defaults.Options{Store: store, Transactions: store, Locker: svc.AgentSkillDefaultsLocker(), IndexContextBytes: svc.AdminDefaultSkillIndexBytes, SelectedSkills: svc.AdminSelectedDefaultSkills})
+	domain, err := defaults.New(defaults.Options{Store: store, Transactions: store, Locker: &sync.Mutex{}, IndexContextBytes: svc.AdminDefaultSkillIndexBytes, SelectedSkills: svc.AdminSelectedDefaultSkills})
 	if err != nil {
 		t.Fatal(err)
 	}

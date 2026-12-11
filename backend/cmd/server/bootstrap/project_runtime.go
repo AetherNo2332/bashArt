@@ -1,12 +1,14 @@
 package bootstrap
 
 import (
+	"sync"
+
 	projectadapters "yingce/backend/internal/project/adapters"
 	projectapp "yingce/backend/internal/project/application"
 	"yingce/backend/internal/repository"
 )
 
-func newProjectRuntime(repo *repository.Repository, svc *Host) (*projectapp.Runtime, error) {
+func newProjectRuntime(repo *repository.Repository, svc *Host, characterLocker sync.Locker) (*projectapp.Runtime, error) {
 	if repo == nil || svc == nil {
 		return nil, projectapp.ErrUnavailable
 	}
@@ -14,14 +16,14 @@ func newProjectRuntime(repo *repository.Repository, svc *Host) (*projectapp.Runt
 		Tasks:             svc.TaskApplication,
 		Decrypt:           svc.SettingsSecrets.DecryptTaskInputJSON,
 		EnsureDramaBudget: svc.DramaApplication,
-		CharacterLocker:   svc.ProjectCharacterTaskLocker(),
+		CharacterLocker:   characterLocker,
 		Root:              svc.HostRepository(),
 		Repair:            svc.ResourceService,
 	})
 }
 
 // The transaction store changes; the process-wide host authorities remain shared.
-func newProjectWriterForStore(svc *Host) func(*repository.Repository) (*projectapp.Runtime, error) {
+func newProjectWriterForStore(svc *Host, characterLocker sync.Locker) func(*repository.Repository) (*projectapp.Runtime, error) {
 	if svc == nil {
 		return func(*repository.Repository) (*projectapp.Runtime, error) {
 			return nil, projectapp.ErrUnavailable
@@ -31,7 +33,7 @@ func newProjectWriterForStore(svc *Host) func(*repository.Repository) (*projecta
 		Tasks:             svc.TaskApplication,
 		Decrypt:           svc.SettingsSecrets.DecryptTaskInputJSON,
 		EnsureDramaBudget: svc.DramaApplication,
-		CharacterLocker:   svc.ProjectCharacterTaskLocker(),
+		CharacterLocker:   characterLocker,
 		Root:              svc.HostRepository(),
 		Repair:            svc.ResourceService,
 	})
