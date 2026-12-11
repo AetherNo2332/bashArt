@@ -1,52 +1,56 @@
-package bootstrap
+package eagle
 
 import (
 	"context"
 	"errors"
-	"yingce/backend/internal/assets/eagle"
 )
 
-type eagleRuntime struct{ client *eagle.Client }
+// Runtime binds one Eagle client to the plugin handler port. Composition used
+// to own this adapter inside cmd/server/bootstrap; it keeps the nil guard so a
+// half-installed plugin reports an error instead of panicking.
+type Runtime struct{ client *Client }
 
-func newEagleRuntime() *eagleRuntime {
-	return &eagleRuntime{client: eagle.NewClient(nil)}
+// NewRuntime returns a runtime over the default loopback Eagle client.
+func NewRuntime() *Runtime {
+	return &Runtime{client: NewClient(nil)}
 }
-func (s *eagleRuntime) EagleLibrary(rawBaseURL string) (*eagle.Library, error) {
+
+func (s *Runtime) EagleLibrary(rawBaseURL string) (*Library, error) {
 	if s == nil || s.client == nil {
 		return nil, errors.New("Eagle runtime unavailable")
 	}
 	return s.client.Library(context.Background(), rawBaseURL)
 }
 
-func (s *eagleRuntime) EagleItems(rawBaseURL string, query eagle.ItemQuery) ([]eagle.Item, error) {
+func (s *Runtime) EagleItems(rawBaseURL string, query ItemQuery) ([]Item, error) {
 	if s == nil || s.client == nil {
 		return nil, errors.New("Eagle runtime unavailable")
 	}
 	return s.client.Items(context.Background(), rawBaseURL, query)
 }
 
-func (s *eagleRuntime) OpenEagleItemFile(rawBaseURL string, itemID string) (*eagle.File, error) {
+func (s *Runtime) OpenEagleItemFile(rawBaseURL string, itemID string) (*File, error) {
 	if s == nil || s.client == nil {
 		return nil, errors.New("Eagle runtime unavailable")
 	}
 	return s.client.OpenItemFile(context.Background(), rawBaseURL, itemID)
 }
 
-func (s *eagleRuntime) AddEagleItem(rawBaseURL string, request eagle.AddItemRequest) (*eagle.CreatedItem, error) {
+func (s *Runtime) AddEagleItem(rawBaseURL string, request AddItemRequest) (*CreatedItem, error) {
 	if s == nil || s.client == nil {
 		return nil, errors.New("Eagle runtime unavailable")
 	}
 	return s.client.AddItem(context.Background(), rawBaseURL, request)
 }
 
-func (s *eagleRuntime) CreateEagleFolder(rawBaseURL string, name string, parentID string) error {
+func (s *Runtime) CreateEagleFolder(rawBaseURL string, name string, parentID string) error {
 	if s == nil || s.client == nil {
 		return errors.New("Eagle runtime unavailable")
 	}
 	return s.client.CreateFolder(context.Background(), rawBaseURL, name, parentID)
 }
 
-func (s *eagleRuntime) OpenEagleItemThumbnail(rawBaseURL string, itemID string) (*eagle.File, error) {
+func (s *Runtime) OpenEagleItemThumbnail(rawBaseURL string, itemID string) (*File, error) {
 	if s == nil || s.client == nil {
 		return nil, errors.New("Eagle runtime unavailable")
 	}
