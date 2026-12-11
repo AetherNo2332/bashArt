@@ -67,7 +67,7 @@ func newService(repo *repository.Repository, dataDir string) *Host {
 	repo = repo.WithCanvasChangeNotifier(func(change repository.CanvasChange) {
 		canvasRealtime.PublishCanvasChange(change)
 	})
-	service := &Host{repo: repo, dataDir: dataDir, storageReservations: storage.NewReservationState(), memoryDoc: document.New(repo), taskDispatcherWake: make(chan struct{}, 1), coordinator: coordinator, runtimeErr: err, workerID: kernel.NewID(), observability: observability.NewAggregator(4096), observabilityExporter: observability.NewConfiguredExporter()}
+	service := &Host{repo: repo, dataDir: dataDir, storageReservations: storage.NewReservationState(), process: platform.NewProcess(), memoryDoc: document.New(repo), taskDispatcherWake: make(chan struct{}, 1), coordinator: coordinator, runtimeErr: err, workerID: kernel.NewID(), observability: observability.NewAggregator(4096), observabilityExporter: observability.NewConfiguredExporter()}
 	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
 	service.repo.SetStructuredWriteQuota(func(_ *repository.Repository, _, _ string, _, _ int64) error { return canvasapp.ErrUnavailable })
 	service.taskBillingCoordinator = taskruntime.NewBillingCoordinator(service.repo)
@@ -91,13 +91,9 @@ func (s *Host) taskBilling() *taskruntime.BillingCoordinator {
 }
 
 func (s *Host) StartWorker() {
-	runtime := s.backgroundWorkers()
-	ctx, started := runtime.Start()
+	ctx, started := s.processRuntime().Start()
 	if !started {
 		return
-	}
-	for _, start := range s.domainWorkerStarters {
-		start()
 	}
 	if err := s.AgentOperationsRuntime.Start(); err != nil {
 		slog.Error("agent tools start failed", "error", err)
@@ -125,31 +121,38 @@ func (s *Host) RecordObservability(event observability.Event) {
 	}
 }
 
-func (s *Host) BeginDrain() { s.backgroundWorkers().BeginDrain() }
+func (s *Host) BeginDrain() { s.processRuntime().BeginDrain() }
 
 func (s *Host) StopWorker(ctx context.Context) error {
-	err := s.backgroundWorkers().Stop(ctx)
+	err := s.processRuntime().Stop(ctx)
 	if s.observabilityExporter != nil {
 		s.observabilityExporter.CloseContext(ctx)
 	}
 	return err
 }
 
-func (s *Host) IsDraining() bool { return s.backgroundWorkers().IsDraining() }
+func (s *Host) IsDraining() bool { return s.processRuntime().IsDraining() }
 
-func (s *Host) ActiveWorkerTasks() int64 { return s.backgroundWorkers().ActiveTaskCount() }
+func (s *Host) ActiveWorkerTasks() int64 { return s.processRuntime().ActiveTaskCount() }
+
+func (s *Host) processRuntime() *platform.Process {
+	if s == nil {
+		return platform.NewProcess()
+	}
+	s.platformMu.Lock()
+	defer s.platformMu.Unlock()
+	if s.process == nil {
+		s.process = platform.NewProcess()
+	}
+	return s.process
+}
 
 func (s *Host) backgroundWorkers() *platform.Worker {
-	s.workerRuntimeMu.Lock()
-	defer s.workerRuntimeMu.Unlock()
-	if s.workers == nil {
-		s.workers = &platform.Worker{}
-	}
-	return s.workers
+	return s.processRuntime().Worker()
 }
 
 func (s *Host) runWorkerLoop(fn func(context.Context)) bool {
-	return s.backgroundWorkers().GoLoop(fn)
+	return s.processRuntime().GoLoop(fn)
 }
 
 func stringValue(value any) string {

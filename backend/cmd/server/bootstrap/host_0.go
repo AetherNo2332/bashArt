@@ -344,8 +344,8 @@ type Host struct {
 	repo                   *repository.Repository
 	dataDir                string
 	storageReservations    *storage.ReservationState
-	domainWorkerStarters   []func()
-	workerRuntimeMu        sync.Mutex
+	process                *platform.Process
+	platformMu             sync.Mutex
 	taskDispatcherWake     chan struct{}
 	characterTaskMu        sync.Mutex
 	coordinator            *platform.Coordinator
@@ -361,7 +361,6 @@ type Host struct {
 	pluginRuntimeErr error
 	workerID         string
 	MediaIngestor    *assets.MediaIngestor
-	workers          *platform.Worker
 	updateManager    updateadmin.UpdateManager
 	sms              *sms.Service
 	canvas           *canvas.Service

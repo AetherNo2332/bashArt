@@ -124,8 +124,8 @@ func (s *Host) Platform() *platform.Service {
 	if s == nil {
 		return platform.New(nil, nil, nil)
 	}
-	s.workerRuntimeMu.Lock()
-	defer s.workerRuntimeMu.Unlock()
+	s.platformMu.Lock()
+	defer s.platformMu.Unlock()
 	if s.platform == nil {
 		s.platform = platform.New(s.repo, s.coordinator, platformHost{svc: s})
 	}
