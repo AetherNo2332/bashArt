@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
+	"yingce/backend/internal/access/modelaccess"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/plugincenter"
 	"yingce/backend/internal/provider"
@@ -29,7 +30,7 @@ func composeFoundation(repo *repository.Repository, svc *Host, dataDir string) e
 		return err
 	}
 	svc.GroupService = groups
-	access, err := newModelAccess(groups, func(access *logicalmodel.Access, raw json.RawMessage, kind, operation string) (json.RawMessage, error) {
+	access, err := modelaccess.NewAccessProjector(groups, func(access *logicalmodel.Access, raw json.RawMessage, kind, operation string) (json.RawMessage, error) {
 		if svc.TaskApplication == nil {
 			return nil, taskapp.ErrUnavailable
 		}

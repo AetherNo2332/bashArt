@@ -8,6 +8,7 @@ import (
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/accessstore"
 )
 
 type step17MediaModels struct {
@@ -35,9 +36,9 @@ func (h *step17MediaModels) access(userID string, system bool) (*logicalmodel.Ac
 	var snapshot *modelaccess.GroupAccess
 	var err error
 	if system {
-		snapshot, err = modelaccess.SystemAccessFromStore(groupStore{h.repo})
+		snapshot, err = modelaccess.SystemAccessFromStore(accessstore.New(h.repo))
 	} else {
-		snapshot, err = modelaccess.UserAccessFromStore(groupStore{h.repo}, userID)
+		snapshot, err = modelaccess.UserAccessFromStore(accessstore.New(h.repo), userID)
 	}
 	if err != nil {
 		return nil, err

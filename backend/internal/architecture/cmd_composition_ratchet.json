@@ -2,11 +2,6 @@
   "version": 1,
   "allowances": [
     {
-      "id": "cmd/server/bootstrap/access_groups.go:boundary:groupStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/access_groups.go:boundary:newGroupRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3706,11 +3701,6 @@
     {
       "from": "cmd/server/bootstrap/step16_access_groups.go:boundary:newStep16GroupRuntime",
       "to": "cmd/server/bootstrap/access_groups.go:boundary:newGroupRuntime",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_access_groups.go:boundary:step16GroupStore",
-      "to": "cmd/server/bootstrap/access_groups.go:boundary:groupStore",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {

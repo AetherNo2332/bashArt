@@ -9,6 +9,7 @@ import (
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/accessstore"
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 )
 
@@ -28,7 +29,7 @@ func (h *step17CanvasHost) commandValidation(ctx context.Context, tx *repository
 	if runtime == nil {
 		return v, logicalmodel.ErrRuntimeUnavailable
 	}
-	snapshot, err := modelaccess.SystemAccessFromStore(groupStore{store})
+	snapshot, err := modelaccess.SystemAccessFromStore(accessstore.New(store))
 	if err != nil {
 		return v, err
 	}

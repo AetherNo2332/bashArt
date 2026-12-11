@@ -9,6 +9,7 @@ import (
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/accessstore"
 	taskapp "yingce/backend/internal/task/application"
 )
 
@@ -73,7 +74,7 @@ func TestStep16TransactionModelAccessDoesNotReadRoot(t *testing.T) {
 		if err := runtime.RequireChannelForUser(user.ID, "root-only"); err == nil || errors.Is(err, forbiddenRoot) {
 			t.Fatalf("tx denial = %v", err)
 		}
-		access, err := modelaccess.UserAccessFromStore(groupStore{tx}, user.ID)
+		access, err := modelaccess.UserAccessFromStore(accessstore.New(tx), user.ID)
 		if err != nil {
 			return err
 		}

@@ -8,6 +8,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/accessstore"
 	taskapp "yingce/backend/internal/task/application"
 )
 
@@ -38,7 +39,7 @@ func newTransactionModelRuntime(repo *repository.Repository, deps logicalmodel.R
 		}
 		return access, nil
 	}
-	store := groupStore{repo}
+	store := accessstore.New(repo)
 	deps.UserAccess = func(user string) (*logicalmodel.Access, error) {
 		snapshot, err := modelaccess.UserAccessFromStore(store, user)
 		if err != nil {

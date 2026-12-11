@@ -77,7 +77,6 @@
     "cmd/server/bootstrap/library_runtime.go",
     "cmd/server/bootstrap/media_ingest.go",
     "cmd/server/bootstrap/media_runtime.go",
-    "cmd/server/bootstrap/model_access.go",
     "cmd/server/bootstrap/model_bootstrap.go",
     "cmd/server/bootstrap/model_runtime.go",
     "cmd/server/bootstrap/payment_runtime.go",
@@ -169,7 +168,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 31989,
+  "total_lines": 31892,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",
@@ -290,10 +289,6 @@
     {
       "from": "cmd/server/bootstrap/step16_access_groups.go",
       "to": "cmd/server/bootstrap/access_groups.go"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_access_models.go",
-      "to": "cmd/server/bootstrap/model_access.go"
     },
     {
       "from": "cmd/server/bootstrap/step16_access_transaction.go",
