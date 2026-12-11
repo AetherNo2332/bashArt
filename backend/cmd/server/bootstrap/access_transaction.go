@@ -22,21 +22,6 @@ type accessTaskStore struct {
 	State   func(string, string) (json.RawMessage, error)
 }
 
-func newAccessTaskStore(repo *repository.Repository) accessTaskStore {
-	return accessTaskStore{
-		Next:    repo.NextPrefixedID,
-		Create:  repo.CreateRouteAttempt,
-		Channel: repo.SystemChannel,
-		State: func(channel, key string) (json.RawMessage, error) {
-			m, err := repo.ChannelModelByKey(channel, key)
-			if err != nil {
-				return nil, err
-			}
-			return encodeChannelModel(*m)
-		},
-	}
-}
-
 func (s accessTaskStore) NextPrefixedID(prefix string) (string, error) { return s.Next(prefix) }
 func (s accessTaskStore) CreateRouteAttempt(row *model.RouteAttempt) error {
 	return s.Create(row)
@@ -59,7 +44,18 @@ func newTransactionModelRuntime(repo *repository.Repository, deps logicalmodel.R
 	if repo == nil {
 		return nil, logicalmodel.ErrRuntimeUnavailable
 	}
-	store := newAccessTaskStore(repo)
+	store := accessTaskStore{
+		Next:    repo.NextPrefixedID,
+		Create:  repo.CreateRouteAttempt,
+		Channel: repo.SystemChannel,
+		State: func(channel, key string) (json.RawMessage, error) {
+			m, err := repo.ChannelModelByKey(channel, key)
+			if err != nil {
+				return nil, err
+			}
+			return encodeChannelModel(*m)
+		},
+	}
 	deps.CreditPolicy = func() (billing.CreditPolicy, error) { return billing.LoadCreditPolicy(repo) }
 	deps.Coordinator = nil
 	deps.FeatureEnabled = platform.New(repo, nil, nil).FeatureEnabled
