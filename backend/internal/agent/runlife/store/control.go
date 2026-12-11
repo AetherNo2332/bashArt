@@ -2,6 +2,7 @@ package store
 
 import (
 	"yingce/backend/internal/agent/runlife"
+	"yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -11,6 +12,26 @@ import (
 type ControlCodec interface {
 	Decodable(*model.CloudAgentExecution) bool
 	Upgrade(*model.CloudAgentExecution) error
+}
+
+// TypedControlCodec adapts a typed checkpoint codec to the control-plane CAS
+// and legacy upgrade without caching decoded state between the probe and the
+// transaction.
+type TypedControlCodec[T any] struct {
+	Codec runtime.CheckpointCodec[T]
+}
+
+func (c TypedControlCodec[T]) Decodable(run *model.CloudAgentExecution) bool {
+	_, err := c.Codec.Decode(run)
+	return err == nil
+}
+
+func (c TypedControlCodec[T]) Upgrade(run *model.CloudAgentExecution) error {
+	state, err := c.Codec.Decode(run)
+	if err != nil {
+		return err
+	}
+	return c.Codec.Encode(run, &state)
 }
 
 // ControlMutator owns the shared control-plane CAS write. It holds only the
