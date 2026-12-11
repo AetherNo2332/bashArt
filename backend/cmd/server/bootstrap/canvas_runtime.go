@@ -4,13 +4,16 @@ import (
 	"context"
 	"log"
 	"time"
+
 	"yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/canvas"
 	canvasapp "yingce/backend/internal/canvas/application"
+	canvasadapters "yingce/backend/internal/canvas/application/adapters"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/storage"
 	taskmod "yingce/backend/internal/task"
+	taskapp "yingce/backend/internal/task/application"
 	tasks "yingce/backend/internal/task/canvasbinding"
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 )
@@ -24,8 +27,6 @@ type canvasRuntime struct {
 	Router     *taskmod.SinkRouter
 	Hub        *canvas.RealtimeHub
 	Storyboard *canvasapp.StoryboardApplication
-	Submitter  *canvasSubmitter
-	Options    tasks.ServiceOptions
 	svc        *Host
 	repo       *repository.Repository
 }
@@ -65,9 +66,24 @@ func newCanvasRuntime(repo *repository.Repository, svc *Host, hub *canvas.Realti
 		return nil, e
 	}
 	r := &canvasRuntime{Commands: cs, Hub: hub, svc: svc, repo: repo}
-	r.Submitter = &canvasSubmitter{svc: svc, repo: repo, enabled: func() bool { return r.Commands != nil }}
-	r.Options = canvasTaskOptions(svc, output)
-	r.Tasks = tasks.NewService(repo, cs, r.Submitter, r.Options)
+	application, e := canvasadapters.NewRuntime(canvasadapters.RuntimeOptions{
+		Repo:                   repo,
+		Commands:               cs,
+		Coordinator:            svc.Platform().Coordinator,
+		Preparer:               creationTasks{svc: svc, Runtime: func() *taskapp.Runtime { return svc.TaskApplication }},
+		Principal:              svc,
+		Settings:               svc,
+		Policy:                 svc.Platform(),
+		PrepareStoryboardInput: svc.PrepareCanvasStoryboardInput,
+		Output:                 output,
+		Enabled:                func() bool { return r.Commands != nil },
+		Wake:                   svc.WakeTaskDispatcher,
+		CommandService:         func(tx *repository.Repository) (*commands.Service, error) { return strictCanvasCommands(tx, svc) },
+	})
+	if e != nil {
+		return nil, e
+	}
+	r.Tasks = tasks.NewService(repo, cs, application.TaskSubmitter, application.TaskOptions)
 	r.Sink, e = canvasadapter.NewResultSink(canvasadapter.SinkOptions{Repository: repo, Materializer: r.Tasks})
 	if e != nil {
 		return nil, e
@@ -78,7 +94,7 @@ func newCanvasRuntime(repo *repository.Repository, svc *Host, hub *canvas.Realti
 	}
 	r.Host = host
 	r.Domain = canvas.New(repo, host)
-	r.Storyboard, e = canvasapp.NewStoryboardApplication(storyboardHost{repo, svc, r})
+	r.Storyboard, e = canvasapp.NewStoryboardApplicationWithOptions(application.Storyboard)
 	if e != nil {
 		return nil, e
 	}
