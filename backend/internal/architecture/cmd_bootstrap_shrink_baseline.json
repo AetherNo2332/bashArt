@@ -256,10 +256,6 @@
       "to": "cmd/server/bootstrap/generation_bootstrap.go"
     },
     {
-      "from": "cmd/server/bootstrap/step16_generation_codec.go",
-      "to": "cmd/server/bootstrap/generation_codec.go"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_generation_consumers.go",
       "to": "cmd/server/bootstrap/generation_consumers.go"
     },
@@ -272,20 +268,12 @@
       "to": "cmd/server/bootstrap/generation_effects.go"
     },
     {
-      "from": "cmd/server/bootstrap/step16_generation_host.go",
-      "to": "cmd/server/bootstrap/generation_host.go"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_generation_legacy.go",
       "to": "cmd/server/bootstrap/generation_legacy_media.go"
     },
     {
       "from": "cmd/server/bootstrap/step16_generation_runtime.go",
       "to": "cmd/server/bootstrap/generation_runtime.go"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_generation_store.go",
-      "to": "cmd/server/bootstrap/generation_store.go"
     },
     {
       "from": "cmd/server/bootstrap/step16_generation_text.go",
