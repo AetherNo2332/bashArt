@@ -12,14 +12,11 @@ import (
 	"yingce/backend/internal/agent/pi"
 	pistore "yingce/backend/internal/agent/pi/store"
 	runliestore "yingce/backend/internal/agent/runlife/store"
-	"yingce/backend/internal/agent/sessionprincipal"
 	"yingce/backend/internal/agent/sessiontools"
 	agentworker "yingce/backend/internal/agent/worker"
 	"yingce/backend/internal/agentprofiles"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/runops"
-	"yingce/backend/internal/canvas/commands"
-	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
@@ -80,13 +77,9 @@ func (s *Host) piTerminalRunAfterLeaseFailure(userID, runID, owner string) (*mod
 }
 
 func (s *Host) PiAgentSnapshot(userID, runID, owner string) (*PiAgentSnapshot, error) {
-	run, err := s.piAgentLeasedRun(userID, runID, owner)
+	run, err := pi.LeasedRunForSnapshot(piLeaseStore(s), userID, runID, owner)
 	if err != nil {
-		var terminal bool
-		run, terminal = s.piTerminalRunAfterLeaseFailure(userID, runID, owner)
-		if !terminal {
-			return nil, err
-		}
+		return nil, err
 	}
 	return s.piAgentSnapshot(run)
 }
@@ -209,9 +202,6 @@ func (s *Host) PiFailRun(userID, runID, owner, reason string) error {
 var generationContinuationInstructionLimit = message.InstructionLimit
 var cloudAgentGenerationContinuationPrompt = message.ContinuationPrompt
 
-func (s *Host) generationContinuationRequest(batch model.AgentGenerationBatch) (CloudAgentRequest, error) {
-	return s.AgentMessageRuntime.ContinuationRequest(batch)
-}
 func (s *Host) detachTerminatedGenerationBatch(tx cloudAgentToolStore, userID, runID string) error {
 	if tx == nil {
 		return nil
@@ -278,33 +268,6 @@ func (s *Host) AgentOperationTerminal(userID, runID, owner string) (*model.Cloud
 }
 
 type AgentRunGrant = agentworker.AgentRunGrant
-
-func (s *Host) cloudAgentPrincipal(repo *repository.Repository, run *model.CloudAgentExecution, caps ...identity.Capability) (identity.Principal, error) {
-	if s == nil || repo == nil || s.AgentPrincipalStoreForStore == nil {
-		return identity.Principal{}, sessionprincipal.ErrUnavailable
-	}
-	port, err := s.AgentPrincipalStoreForStore(repo)
-	if err != nil {
-		return identity.Principal{}, err
-	}
-	return sessionprincipal.ForRun(port, run, caps...)
-}
-func (s *Host) cloudAgentRunPrincipal(repo *repository.Repository, state *cloudAgentRuntime, userID string, caps ...identity.Capability) (identity.Principal, error) {
-	if s == nil || repo == nil || state == nil || s.AgentPrincipalStoreForStore == nil {
-		return identity.Principal{}, sessionprincipal.ErrUnavailable
-	}
-	port, err := s.AgentPrincipalStoreForStore(repo)
-	if err != nil {
-		return identity.Principal{}, err
-	}
-	return sessionprincipal.ForState(port, userID, state.RuntimeRunID, caps...)
-}
-func (s *Host) cloudAgentCanvasCommandService(repo *repository.Repository) (*commands.Service, error) {
-	if s == nil || repo == nil || s.AgentCanvasCommandsForStore == nil {
-		return nil, sessionprincipal.ErrUnavailable
-	}
-	return s.AgentCanvasCommandsForStore(repo)
-}
 
 type cloudAgentToolOutsideReads struct {
 	inspectionResult any
