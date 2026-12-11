@@ -3,8 +3,8 @@ package bootstrap
 import (
 	"context"
 	"time"
-	"yingce/backend/internal/auth"
 
+	"yingce/backend/internal/auth"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/plugincenter"
 	pluginapp "yingce/backend/internal/plugincenter/application"
@@ -13,94 +13,134 @@ import (
 	"yingce/backend/internal/sms"
 )
 
-var _ auth.Host = authHost{}
-
-type authHost struct {
-	svc *Host
+// authPorts binds the auth capability to composition owners through typed
+// function fields, so the capability never holds the bootstrap Host.
+type authPorts struct {
+	requireAdmin      func(*model.User) error
+	encrypt           func(string) (string, error)
+	decrypt           func(string) (string, error)
+	encryptionKey     func() ([]byte, error)
+	brandName         func() string
+	ensureSignupBonus func(string) error
+	bindReferral      func(string, string)
+	recordActivity    func(string, string, int)
+	allowRequest      func(context.Context, string, int, time.Duration) (bool, error)
+	retryAfter        func(context.Context, string, time.Duration) time.Duration
 }
 
-func (h authHost) RequireAdmin(user *model.User) error {
-	if h.svc == nil {
+var _ auth.Host = authPorts{}
+
+func (p authPorts) RequireAdmin(user *model.User) error {
+	if p.requireAdmin == nil {
 		return secret.ErrUnavailable
 	}
-	return h.svc.RequireAdmin(user)
+	return p.requireAdmin(user)
 }
 
-func (h authHost) EncryptSecret(value string) (string, error) {
-	if h.svc == nil {
+func (p authPorts) EncryptSecret(value string) (string, error) {
+	if p.encrypt == nil {
 		return "", secret.ErrUnavailable
 	}
-	return h.svc.EncryptSettingSecret(value)
+	return p.encrypt(value)
 }
 
-func (h authHost) DecryptSecret(value string) (string, error) {
-	if h.svc == nil {
+func (p authPorts) DecryptSecret(value string) (string, error) {
+	if p.decrypt == nil {
 		return "", secret.ErrUnavailable
 	}
-	return h.svc.DecryptSettingSecret(value)
+	return p.decrypt(value)
 }
 
-func (h authHost) SettingsEncryptionKey() ([]byte, error) {
-	if h.svc == nil {
+func (p authPorts) SettingsEncryptionKey() ([]byte, error) {
+	if p.encryptionKey == nil {
 		return nil, secret.ErrUnavailable
 	}
-	return h.svc.ResourceSigningKey()
+	return p.encryptionKey()
 }
 
-func (h authHost) BrandName() string {
-	if h.svc == nil {
+func (p authPorts) BrandName() string {
+	if p.brandName == nil {
 		return auth.DefaultBrandName
 	}
-	if h.svc.AppearanceRuntime == nil {
-		return auth.DefaultBrandName
-	}
-	return h.svc.AppearanceRuntime.BrandName()
+	return p.brandName()
 }
 
-func (h authHost) EnsureSignupBonus(userID string) error {
-	if h.svc == nil || h.svc.BillingApplication == nil {
+func (p authPorts) EnsureSignupBonus(userID string) error {
+	if p.ensureSignupBonus == nil {
 		return secret.ErrUnavailable
 	}
-	return h.svc.BillingApplication.EnsureSignupBonus(userID)
+	return p.ensureSignupBonus(userID)
 }
 
-func (h authHost) BindReferral(inviteeID string, code string) {
-	if h.svc != nil && h.svc.ReferralSupport != nil {
-		h.svc.ReferralSupport.BindReferral(inviteeID, code)
+func (p authPorts) BindReferral(inviteeID, code string) {
+	if p.bindReferral != nil {
+		p.bindReferral(inviteeID, code)
 	}
 }
 
-func (h authHost) RecordActivity(userID string, event string, count int) {
-	if h.svc != nil && h.svc.AnalyticsApplication != nil {
-		h.svc.AnalyticsApplication.RecordActivity(userID, event, count)
+func (p authPorts) RecordActivity(userID, event string, count int) {
+	if p.recordActivity != nil {
+		p.recordActivity(userID, event, count)
 	}
 }
 
-func (h authHost) AllowRequest(ctx context.Context, key string, limit int, window time.Duration) (bool, error) {
-	if h.svc == nil {
+func (p authPorts) AllowRequest(ctx context.Context, key string, limit int, window time.Duration) (bool, error) {
+	if p.allowRequest == nil {
 		return false, secret.ErrUnavailable
 	}
-	return h.svc.Platform().AllowRequest(ctx, key, limit, window)
+	return p.allowRequest(ctx, key, limit, window)
 }
 
-func (h authHost) RequestRetryAfter(ctx context.Context, key string, window time.Duration) time.Duration {
-	if h.svc == nil {
+func (p authPorts) RequestRetryAfter(ctx context.Context, key string, window time.Duration) time.Duration {
+	if p.retryAfter == nil {
 		return 0
 	}
-	return h.svc.Platform().RequestRetryAfter(ctx, key, window)
+	return p.retryAfter(ctx, key, window)
 }
 
 func newIdentityRuntime(repo *repository.Repository, svc *Host, plugins *pluginapp.Service) (*auth.Service, *sms.Service, error) {
 	if repo == nil || svc == nil || plugins == nil {
 		return nil, nil, secret.ErrUnavailable
 	}
-	host := authHost{svc: svc}
-	delivery := sms.New(repo, host, func(id string) (bool, error) {
+	// Appearance, billing, referral and analytics are installed after this
+	// composition step; the port resolves those owners when auth calls them.
+	platformService := svc.Platform()
+	ports := authPorts{
+		requireAdmin:  svc.RequireAdmin,
+		encrypt:       svc.EncryptSettingSecret,
+		decrypt:       svc.DecryptSettingSecret,
+		encryptionKey: svc.ResourceSigningKey,
+		brandName: func() string {
+			if svc.AppearanceRuntime == nil {
+				return auth.DefaultBrandName
+			}
+			return svc.AppearanceRuntime.BrandName()
+		},
+		ensureSignupBonus: func(userID string) error {
+			if svc.BillingApplication == nil {
+				return secret.ErrUnavailable
+			}
+			return svc.BillingApplication.EnsureSignupBonus(userID)
+		},
+		bindReferral: func(inviteeID, code string) {
+			if svc.ReferralSupport != nil {
+				svc.ReferralSupport.BindReferral(inviteeID, code)
+			}
+		},
+		recordActivity: func(userID, event string, count int) {
+			if svc.AnalyticsApplication != nil {
+				svc.AnalyticsApplication.RecordActivity(userID, event, count)
+			}
+		},
+		allowRequest: platformService.AllowRequest,
+		retryAfter:   platformService.RequestRetryAfter,
+	}
+	delivery := sms.New(repo, ports, func(id string) (bool, error) {
 		raw, err := plugins.PluginsRaw()
 		if err != nil {
 			return false, err
 		}
-		items, err := decodePluginViews(raw)
+		items, err := plugincenter.DecodePluginViews(raw)
 		if err != nil {
 			return false, err
 		}
@@ -111,7 +151,7 @@ func newIdentityRuntime(repo *repository.Repository, svc *Host, plugins *plugina
 		state, err := plugins.PluginState(nil, id)
 		return state.EffectiveEnabled, err
 	})
-	domain := auth.New(repo, host, nil)
+	domain := auth.New(repo, ports, nil)
 	domain.SetSMSDelivery(delivery)
 	return domain, delivery, nil
 }
