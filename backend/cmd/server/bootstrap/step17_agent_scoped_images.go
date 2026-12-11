@@ -2,98 +2,27 @@ package bootstrap
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/agent/vision"
-	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
-	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/provider"
 	"yingce/backend/internal/repository"
 )
 
-type step17AgentImageStore struct {
-	repo      *repository.Repository
-	character func(*repository.Repository, string, string, json.RawMessage) (string, error)
-}
-
-func (s *step17AgentImageStore) ScopedResource(userID, id string) (vision.ScopedResource, error) {
-	v, err := s.repo.ResourceForUser(userID, id)
-	if err != nil {
-		return vision.ScopedResource{}, err
-	}
-	return vision.ScopedResource{Status: string(v.Status), MimeType: v.MimeType, Size: v.Size, Width: v.Width, Height: v.Height}, nil
-}
-func (s *step17AgentImageStore) ScopeKeys(userID, business, id string) (map[string]bool, error) {
-	authorized := map[string]bool{}
-	if business != "canvas" {
-		return authorized, nil
-	}
-	canvas, _, doc, err := s.repo.CanvasDocumentMap(userID, id)
-	if err != nil {
-		return nil, err
-	}
-	nodes, _ := doc["nodes"].([]any)
-	for _, value := range nodes {
-		node, _ := value.(map[string]any)
-		meta, _ := node["metadata"].(map[string]any)
-		key, _ := meta["storageKey"].(string)
-		if strings.HasPrefix(key, "resource:") {
-			authorized[key] = true
-		}
-		if s.character != nil {
-			raw, err := json.Marshal(node)
-			if err != nil {
-				return nil, err
-			}
-			key, err := s.character(s.repo, userID, canvas.ProjectID, raw)
-			if err == nil && key != "" {
-				authorized[key] = true
-			}
-		}
-	}
-	return authorized, nil
-}
-
-var _ vision.ScopedStore = (*step17AgentImageStore)(nil)
-
 // Character resolution and readiness checks stay in the existing owners;
-// this host only supplies the current store and projects the resulting key.
+// canvasruntime only supplies the current store and projects the resulting key.
 func step17AgentCharacterImageKey(tx *repository.Repository, userID, projectID string, raw json.RawMessage) (string, error) {
-	if tx == nil {
-		return "", vision.ErrScopedUnavailable
-	}
-	var node map[string]any
-	if err := json.Unmarshal(raw, &node); err != nil {
-		return "", err
-	}
-	if !canvasruntime.CloudAgentCharacterNode(node) {
-		return "", nil
-	}
-	reference, _, err := canvasruntime.MediaReference(tx, userID, projectID, raw, step17MediaCharacterHost{})
-	if err != nil {
-		return "", err
-	}
-	var result struct {
-		StorageKey string `json:"storageKey"`
-	}
-	if err := json.Unmarshal(reference, &result); err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(result.StorageKey), nil
+	return canvasruntime.CharacterImageKey(tx, userID, projectID, raw, step17MediaCharacterHost{})
 }
 
 func newStep17AgentImages(repo *repository.Repository, character func(*repository.Repository, string, string, json.RawMessage) (string, error)) (*vision.ScopedRuntime, error) {
-	if repo == nil || character == nil {
-		return nil, vision.ErrScopedUnavailable
-	}
-	store := &step17AgentImageStore{repo: repo, character: character}
-	return vision.NewScopedRuntime(store, store), nil
+	return canvasruntime.ScopedImages(repo, character)
 }
 
 func cloudAgentCanonicalImageKeys(canonical *canonicalAgentRequest) []string {
@@ -214,69 +143,11 @@ func projectUnboundPiHistoricalImages(canonical canonicalAgentRequest, historica
 	for image, value := range historical {
 		values[vision.HistoricalImage{Key: image.key, Caption: image.caption}] = value
 	}
-	projected, err := vision.ProjectHistoricalMessages(mediaJSON(canonical.Messages), values, authorized)
-	if err != nil {
-		return canonical, err
-	}
-	canonical.Messages, err = vision.ApplyProjection(canonical.Messages, projected, piVisionTranscriptHost())
-	return canonical, err
+	return canvasruntime.ProjectHistoricalImages(canonical, values, authorized)
 }
 
 func projectCloudAgentVisionRequest(canonical canonicalAgentRequest, budget cloudAgentVisionBatchBudget, delivered ...map[string]string) (canonicalAgentRequest, []cloudAgentImageInspection) {
-	projection, err := vision.ProjectMessages(mediaJSON(canonical.Messages), vision.Budget{MaxImages: budget.MaxImages, MaxCost: budget.MaxCost}, delivered...)
-	images := mediaDecode[[]cloudAgentImageInspection](projection.Inspections, err)
-	canonical.Messages = applyCloudAgentVisionProjection(canonical.Messages, projection, nil)
-	return canonical, images
-}
-
-// piVisionTranscriptHost keeps the host's concrete message values intact while
-// vision owns only the positional projection rules.
-func piVisionTranscriptHost() vision.TranscriptHost[map[string]any] {
-	return vision.TranscriptHost[map[string]any]{
-		Clone: func(message map[string]any) map[string]any {
-			clone := make(map[string]any, len(message))
-			for key, value := range message {
-				clone[key] = value
-			}
-			if parts, ok := message["content"].([]any); ok {
-				clone["content"] = append([]any(nil), parts...)
-			}
-			return clone
-		},
-		PartCount: func(message map[string]any) int {
-			parts, _ := message["content"].([]any)
-			return len(parts)
-		},
-		ReplacePart: func(message map[string]any, index int, content json.RawMessage) (map[string]any, error) {
-			parts, ok := message["content"].([]any)
-			if !ok || index < 0 || index >= len(parts) {
-				return nil, fmt.Errorf("vision part index %d is not a content part", index)
-			}
-			var part map[string]any
-			if err := logicalmodel.DecodeStateJSON(content, &part); err != nil {
-				return nil, err
-			}
-			parts[index] = part
-			return message, nil
-		},
-		DecodeMessage: func(raw json.RawMessage) (map[string]any, error) {
-			var message map[string]any
-			err := logicalmodel.DecodeStateJSON(raw, &message)
-			return message, err
-		},
-	}
-}
-
-// Decode only newly generated values; retain concrete types in the source transcript.
-func applyCloudAgentVisionProjection(messages []map[string]any, projection vision.MessageProjection, err error) []map[string]any {
-	if err != nil {
-		panic(err)
-	}
-	next, err := vision.ApplyProjection(messages, projection, piVisionTranscriptHost())
-	if err != nil {
-		panic(err)
-	}
-	return next
+	return canvasruntime.ProjectVisionRequest(canonical, budget.MaxImages, budget.MaxCost, delivered...)
 }
 
 // Groups survive process recovery. A comparison is admitted as a unit.
@@ -305,7 +176,7 @@ func cloudAgentFlushPendingImages(state *cloudAgentRuntime) bool {
 		return false
 	}
 	for _, batch := range planCloudAgentVisionBatches(inspections, state.VisionBatchBudget) {
-		state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "user", "content": cloudAgentImageContentParts(batch...)})
+		state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "user", "content": canvasruntime.VisionContentParts(batch...)})
 	}
 	return true
 }
@@ -390,7 +261,7 @@ func (s *Host) piProjectVisionTail(run *model.CloudAgentExecution, state *cloudA
 			if err != nil {
 				return err
 			}
-			nodes = cloudAgentVisionNodesFromDoc(doc)
+			nodes = canvasruntime.VisionNodesFromDoc(doc)
 			projectID = canvas.ProjectID
 			return nil
 		},
@@ -430,7 +301,7 @@ func (s *Host) piProjectVisionTail(run *model.CloudAgentExecution, state *cloudA
 			if err != nil {
 				return err
 			}
-			next, err := vision.ApplyProjection(canonical.Messages, vision.MessageProjection{AppendMessages: projected.AppendMessages}, piVisionTranscriptHost())
+			next, err := vision.ApplyProjection(canonical.Messages, vision.MessageProjection{AppendMessages: projected.AppendMessages}, canvasruntime.VisionTranscriptHost())
 			if err != nil {
 				return err
 			}
@@ -449,14 +320,6 @@ func (s *Host) piProjectVisionTail(run *model.CloudAgentExecution, state *cloudA
 	return refs, err
 }
 
-func cloudAgentVisionNodesFromDoc(doc map[string]any) map[string]map[string]any {
-	nodes := map[string]map[string]any{}
-	for _, node := range creationMaps(doc["nodes"]) {
-		nodes[stringField(node, "id")] = node
-	}
-	return nodes
-}
-
 func (s *Host) verifyPiVisionGroup(userID, projectID string, group cloudAgentVisionGroup, nodes map[string]map[string]any, maxBytes int64, state *cloudAgentRuntime) string {
 	return pi.VerifyVisionGroup(piVisionGroupFacts(group), maxBytes, cloudAgentMaxImageInspectionsPerRun, pi.VisionVerificationPorts{Count: state.cloudAgentImageInspectionCount, ValidateSize: provider.ValidateVisionImageSize, Read: func(nodeID string) (pi.VisionBinding, error) {
 		raw, _, err := canvasruntime.ReadMediaReference(s.repo, userID, projectID, mediaJSON(nodes[nodeID]))
@@ -473,18 +336,12 @@ func (s *Host) verifyPiVisionGroup(userID, projectID string, group cloudAgentVis
 }
 
 func (s *Host) cloudAgentVisionReferences(req CloudAgentRequest) (generation.TextReferenceConfig, error) {
-	if s == nil || s.repo == nil || req.ChannelID == "" || req.ChannelModelKey == "" {
+	if s == nil || s.repo == nil {
 		return generation.TextReferenceConfig{}, kernel.BadAuthRequest("看图需要指定支持图片输入的渠道模型")
 	}
-	channelModel, err := s.repo.ChannelModelByKey(req.ChannelID, req.ChannelModelKey)
-	if err != nil || channelModel == nil || analytics.NormalizeCapability(channelModel.Capability) != "text" {
-		return generation.TextReferenceConfig{}, kernel.BadAuthRequest("看图渠道模型不可用")
-	}
-	config, err := agentNormalizedCapability(s.ModelRuntime, channelModel)
-	if err != nil || config == nil || config.Text == nil || !textVisionSupported(config.Text) {
-		return generation.TextReferenceConfig{}, kernel.BadAuthRequest("当前模型未声明图片输入能力")
-	}
-	return config.Text.References, nil
+	return runops.ResolveVisionReferences(s.repo, func(item *model.ChannelModel) (*generation.ModelCapabilityConfig, error) {
+		return agentNormalizedCapability(s.ModelRuntime, item)
+	}, textVisionSupported, req.ChannelID, req.ChannelModelKey)
 }
 
 func (state *cloudAgentRuntime) markCanvasImageInspection(nodeID string, attached bool, signature string) {
@@ -591,7 +448,7 @@ func (state *cloudAgentRuntime) cloudAgentRecordImageDeliverySHA(canonical canon
 	if state.DeliveredImageSHAs == nil {
 		state.DeliveredImageSHAs = map[string]string{}
 	}
-	for nodeID, sha := range deliveredImageSHA256(canonical) {
+	for nodeID, sha := range canvasruntime.DeliveredImageSHA256(canonical.Messages) {
 		state.DeliveredImageSHAs[nodeID] = sha
 	}
 	if state.DeliveredImageComparisons == nil {
@@ -739,13 +596,7 @@ func (state *cloudAgentRuntime) noteCanvasImageAttachment(nodeID, signature stri
 	}
 	state.cloudAgentNoteImageDelivery(nodeID)
 }
-func deliveredImageSHA256(canonical canonicalAgentRequest) map[string]string {
-	result, err := vision.DeliveredImageSHA256(mediaJSON(canonical.Messages))
-	if err != nil {
-		panic(err)
-	}
-	return result
-}
+
 func cloudAgentImageContentParts(inspections ...cloudAgentImageInspection) []any {
-	return mediaDecode[[]any](vision.ContentParts(mediaJSON(inspections)))
+	return canvasruntime.VisionContentParts(inspections...)
 }

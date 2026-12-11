@@ -23,6 +23,11 @@ type step17StoryboardTasks struct {
 	svc  *Host
 }
 
+func step17StoryboardText(value any) string {
+	text, _ := value.(string)
+	return text
+}
+
 func newStep17StoryboardTasks(svc *Host) func(*repository.Repository) (mediaflow.StoryboardTaskHost, error) {
 	return func(repo *repository.Repository) (mediaflow.StoryboardTaskHost, error) {
 		if svc == nil || repo == nil || svc.AgentCanvasCommandsForStore == nil || svc.AgentMediaForStore == nil {
