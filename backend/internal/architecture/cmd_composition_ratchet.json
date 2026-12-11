@@ -137,82 +137,12 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/canvas_runtime.go:type:canvasRuntime:struct:1:cmd_god_struct",
-      "max": 12,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/canvas_storyboard.go:boundary:canvasRuntime.SubmitStoryboardInTx",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/canvas_storyboard.go:boundary:frozenStoryboard",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/canvas_storyboard.go:boundary:frozenStoryboard.Commit",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/canvas_storyboard.go:boundary:storyboardHost",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/canvas_storyboard.go:cmd_mixed_domains",
-      "max": 2,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/canvas_storyboard.go:signature:canvasRuntime.SubmitStoryboardInTx",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/canvas_storyboard.go:signature:frozenStoryboard.Prepare",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/canvas_storyboard.go:signature:storyboardHost.SubmitStoryboard",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/canvas_task.go:boundary:canvasSubmitter",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/canvas_task.go:boundary:canvasSubmitter.Commit",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/canvas_task.go:boundary:canvasTaskOptions",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/canvas_task.go:boundary:commitCanvasControlBinding",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/canvas_task.go:boundary:validateCanvasPreparedSelection",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/canvas_task.go:cmd_mixed_domains",
-      "max": 3,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/canvas_task.go:signature:canvasSubmitter.Prepare",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -2932,11 +2862,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:storyboardHost:cmd_receiver_methods",
-      "max": 7,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:taskLifecycle:cmd_receiver_methods",
       "max": 6,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3104,83 +3029,13 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step15_canvas_runtime.go:type:step15CanvasRuntime:struct:1:cmd_god_struct",
-      "to": "cmd/server/bootstrap/canvas_runtime.go:type:canvasRuntime:struct:1:cmd_god_struct",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step15_canvas_storyboard.go:boundary:step15CanvasRuntime.SubmitStoryboardInTx",
       "to": "cmd/server/bootstrap/canvas_storyboard.go:boundary:canvasRuntime.SubmitStoryboardInTx",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step15_canvas_storyboard.go:boundary:step15FrozenStoryboard",
-      "to": "cmd/server/bootstrap/canvas_storyboard.go:boundary:frozenStoryboard",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_storyboard.go:boundary:step15FrozenStoryboard.Commit",
-      "to": "cmd/server/bootstrap/canvas_storyboard.go:boundary:frozenStoryboard.Commit",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_storyboard.go:boundary:step15StoryboardHost",
-      "to": "cmd/server/bootstrap/canvas_storyboard.go:boundary:storyboardHost",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_storyboard.go:cmd_mixed_domains",
-      "to": "cmd/server/bootstrap/canvas_storyboard.go:cmd_mixed_domains",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step15_canvas_storyboard.go:signature:step15CanvasRuntime.SubmitStoryboardInTx",
       "to": "cmd/server/bootstrap/canvas_storyboard.go:signature:canvasRuntime.SubmitStoryboardInTx",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_storyboard.go:signature:step15FrozenStoryboard.Prepare",
-      "to": "cmd/server/bootstrap/canvas_storyboard.go:signature:frozenStoryboard.Prepare",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_storyboard.go:signature:step15StoryboardHost.SubmitStoryboard",
-      "to": "cmd/server/bootstrap/canvas_storyboard.go:signature:storyboardHost.SubmitStoryboard",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_task.go:boundary:commitCanvasControlBinding",
-      "to": "cmd/server/bootstrap/canvas_task.go:boundary:commitCanvasControlBinding",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_task.go:boundary:step15CanvasSubmitter",
-      "to": "cmd/server/bootstrap/canvas_task.go:boundary:canvasSubmitter",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_task.go:boundary:step15CanvasSubmitter.Commit",
-      "to": "cmd/server/bootstrap/canvas_task.go:boundary:canvasSubmitter.Commit",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_task.go:boundary:step15CanvasTaskOptions",
-      "to": "cmd/server/bootstrap/canvas_task.go:boundary:canvasTaskOptions",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_task.go:boundary:validateCanvasPreparedSelection",
-      "to": "cmd/server/bootstrap/canvas_task.go:boundary:validateCanvasPreparedSelection",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_task.go:cmd_mixed_domains",
-      "to": "cmd/server/bootstrap/canvas_task.go:cmd_mixed_domains",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_task.go:signature:step15CanvasSubmitter.Prepare",
-      "to": "cmd/server/bootstrap/canvas_task.go:signature:canvasSubmitter.Prepare",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -3741,11 +3596,6 @@
     {
       "from": "cmd/server/bootstrap:receiver:step15CanvasHost:cmd_receiver_methods",
       "to": "cmd/server/bootstrap:receiver:canvasHost:cmd_receiver_methods",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap:receiver:step15StoryboardHost:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:storyboardHost:cmd_receiver_methods",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
