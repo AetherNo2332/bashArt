@@ -2,14 +2,13 @@ package bootstrap
 
 import (
 	"encoding/json"
-	"errors"
-	"gorm.io/gorm"
 	"strings"
 	"yingce/backend/internal/agent/pi"
 	agentpreset "yingce/backend/internal/agent/preset"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionpreset"
 	"yingce/backend/internal/agent/sessionskill"
+	sessionskillstore "yingce/backend/internal/agent/sessionskill/store"
 	agentskill "yingce/backend/internal/agent/skill"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -17,33 +16,13 @@ import (
 	"yingce/backend/internal/skills"
 )
 
-type step17SessionSkillStore struct{ repo *repository.Repository }
-
-var _ sessionskill.Store = (*step17SessionSkillStore)(nil)
 var _ sessionskill.Library = (*skills.Service)(nil)
 
 func newStep17SessionSkill(repo *repository.Repository, library *skills.Service) (*sessionskill.Service, error) {
 	if repo == nil || library == nil {
 		return nil, sessionskill.ErrUnavailable
 	}
-	return &sessionskill.Service{Store: &step17SessionSkillStore{repo: repo}, Library: library, Usage: &step17SessionUsageStore{repo: repo}}, nil
-}
-
-func (s *step17SessionSkillStore) Missing(err error) bool {
-	return errors.Is(err, gorm.ErrRecordNotFound)
-}
-func (s *step17SessionSkillStore) EnabledAgentSkillDefaults() ([]model.AgentSkillDefault, error) {
-	return s.repo.EnabledAgentSkillDefaults()
-}
-func (s *step17SessionSkillStore) SkillVersion(id string) (*model.SkillVersion, error) {
-	return s.repo.SkillVersion(id)
-}
-func (s *step17SessionSkillStore) Skill(id string) (*model.Skill, error) { return s.repo.Skill(id) }
-func (s *step17SessionSkillStore) SkillFiles(id string) ([]model.SkillFile, error) {
-	return s.repo.SkillFiles(id)
-}
-func (s *step17SessionSkillStore) AgentConversationSkills(id string) ([]model.AgentConversationSkill, error) {
-	return s.repo.AgentConversationSkills(id)
+	return &sessionskill.Service{Store: sessionskillstore.New(repo), Library: library, Usage: sessionskillstore.NewUsage(repo)}, nil
 }
 
 func cloudAgentToolNameSet(req CloudAgentRequest) map[string]bool {
