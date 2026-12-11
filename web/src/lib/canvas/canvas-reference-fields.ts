@@ -266,7 +266,8 @@ function addNodeInput(nodes: CanvasNodeData[], source: CanvasNodeData, target: C
     const sources = new Set([...current.flatMap((binding) => (binding.nodeId ? [binding.nodeId] : [])), source.id]);
     if (policy.max && sources.size > policy.max) return nodes;
     if (createsCycle(nodes, source.id, target.id)) return nodes;
-    const mediaType = kind.kind === "character" ? "image" : kind.kind;
+    // character 与 shortplay-asset 在参考图里都按图片参与生成，合同 mediaType 没有独立取值。
+    const mediaType = kind.kind === "character" || kind.kind === "shortplay-asset" ? "image" : kind.kind;
     const binding: ReferenceBinding = { id: `node:${source.id}`, nodeId: source.id, mediaType, role, order: current.length, resolution: "latest" };
     return nodes.map((node) => (node.id === target.id ? withBindings(node, [...current, binding], spec) : node));
 }

@@ -1,5 +1,5 @@
-import { DEFAULT_STORYBOARD_COLUMNS } from "@/lib/canvas/canvas-storyboard-columns";
-import { getDefaultSize, getManifestType } from "@/lib/canvas/capability-manifest";
+import { DEFAULT_STORYBOARD_COLUMNS } from "@/lib/canvas/canvas-storyboard-column-defaults";
+import { getNodeDefaultSize, getNodeLabel } from "@/lib/canvas/canvas-node-spec";
 import { CanvasNodeType } from "@/types/canvas";
 import type { CanvasNodeMetadata } from "@/types/canvas";
 
@@ -13,14 +13,17 @@ type CanvasNodeSpec = {
 type CanvasNodeDefaults = { width: number; height: number; title: string };
 
 /**
- * 默认尺寸与标题的唯一来源是 capability manifest（defaultSize / label）。
- * manifest 缺条目时直接抛错：用字面量兜底等于把同一份数据在另一处再写一遍。
+ * 默认尺寸与标题的唯一来源是 capability manifest 的 label/defaultSize。
+ *
+ * 这里读的是同源投影的节点小表（`canvas-node-spec.ts`），不是全量 golden：
+ * 常量层只渲染标题与默认尺寸，静态引入 540KB 字段表会把整张表拖进首屏模块图。
+ * 小表缺条目时直接抛错：用字面量兜底等于把同一份数据在另一处再写一遍。
  */
 function nodeDefaults(type: CanvasNodeType): CanvasNodeDefaults {
-    const size = getDefaultSize(type);
-    const capability = getManifestType(type);
-    if (!size || !capability) throw new Error(`canvas capability manifest 缺少内置节点类型：${type}`);
-    return { width: size.width, height: size.height, title: capability.label };
+    const size = getNodeDefaultSize(type);
+    const label = getNodeLabel(type);
+    if (!size || !label) throw new Error(`canvas node spec 缺少内置节点类型：${type}`);
+    return { width: size.width, height: size.height, title: label };
 }
 
 export const NODE_DEFAULT_SIZE: Record<CanvasNodeType, CanvasNodeDefaults> = {

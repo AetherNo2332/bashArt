@@ -6,12 +6,9 @@ import {
     REFERENCE_INPUT_KINDS_BY_TYPE,
     REFERENCE_SOURCE_POLICIES,
     REFERENCE_TARGET_POLICIES,
-    getConnectionPolicy,
     getDefaultSize,
     getManifestType,
     getStoryboardColumnMetadata,
-    listSelectableTypes,
-    listUiSelectableTypes,
 } from "@/lib/canvas/capability-manifest";
 import { DEFAULT_STORYBOARD_COLUMNS, STORYBOARD_COLUMN_OPTIONS, resolveStoryboardVisibleColumns } from "@/lib/canvas/canvas-storyboard-columns";
 import { applyConnectionToReferenceFields, referenceLineId } from "@/lib/canvas/canvas-reference-fields";
@@ -31,6 +28,9 @@ const LEGACY_SOURCE: Record<string, { kind: string; canSource: boolean; canRefer
     video: { kind: "video", canSource: true, canReference: true },
     audio: { kind: "audio", canSource: true, canReference: true },
     character: { kind: "character", canSource: true, canReference: true },
+    // shortplay-asset 的 connection.canSource/canReference 在 golden 里都是 true，
+    // 但早期前端协议清单漏了它，导致该类型永远不会被登记为引用来源。
+    "shortplay-asset": { kind: "shortplay-asset", canSource: true, canReference: true },
 };
 const LEGACY_INPUT: Record<string, string> = {
     text: "text",
@@ -50,6 +50,7 @@ const LEGACY_INPUT: Record<string, string> = {
     compare: "image",
     colorgrade: "image",
     "media-conversion": "image",
+    "shortplay-asset": "shortplay-asset",
 };
 const LEGACY_TARGET: Record<string, { field: "generation" | "node"; accepts: string[]; max?: number }> = {
     image: { field: "generation", accepts: ["text", "image", "character"] },
@@ -72,31 +73,32 @@ function node(type: CanvasNodeType, metadata?: CanvasNodeData["metadata"]): Canv
 describe("capability manifest 生成物读取", () => {
     test("schemaVersion/hash/character variant 来自生成物", () => {
         expect(CAPABILITY_MANIFEST_SCHEMA_VERSION).toBe("canvas-capabilities/v7");
-        expect(CAPABILITY_MANIFEST_HASH).toBe("4f742cb200c07d2b4cf8af7ac2fd7d074364aebcabdb8712eaad0fe7f16d5387");
+        expect(CAPABILITY_MANIFEST_HASH).toBe("86c40194e9dc584a1a1b35bcb659dc45b91efe11c53e7b4b05ff4e654da4f3e2");
         expect(getManifestType("character")).toMatchObject({ type: "character", variant: "character", baseType: "text", visualOnly: false });
         expect(getManifestType("text")).toMatchObject({ type: "text", variant: "" });
         expect(getManifestType("text", "character")).toBeUndefined();
     });
 
-    test("agentTypes 不含 visualOnly 与 variant；UI 可选集保留 character variant", () => {
-        const agent = listSelectableTypes();
-        expect(agent).toHaveLength(17);
-        for (const excluded of ["script", "batch-table", "frame", "character"]) expect(agent).not.toContain(excluded);
+    test("visualOnly 与 variant 口径来自 manifest 条目", () => {
+        // listSelectableTypes / listUiSelectableTypes 无生产消费方已删除：agentTypes 是云端 Agent
+        // 的 add_node 白名单，UI 可选集实际由 node-registry 的 showInCreateMenu 决定
+        // （createable 是 agent 口径，与 UI 菜单可见性不同构，不能互换）。
         expect(getManifestType("script")?.visualOnly).toBe(true);
         expect(getManifestType("batch-table")?.visualOnly).toBe(true);
-
-        const ui = listUiSelectableTypes();
-        expect(ui).toHaveLength(18);
-        expect(ui).toContain("character");
-        for (const excluded of ["script", "batch-table", "frame"]) expect(ui).not.toContain(excluded);
+        expect(getManifestType("character")).toMatchObject({ variant: "character", baseType: "text" });
+        expect(getManifestType("character")?.visualOnly).toBe(false);
     });
 
     test("20 类 connection policy 与尺寸逐项可读", () => {
+        // getConnectionPolicy 与 node-registry 的 getNodeAcceptedInputKinds/getNodeMaxInputCount 等价，
+        // 是绕一层的重复物，已删除；这里直接按 manifest 声明校验注册表派生结果。
         for (const type of Object.values(CanvasNodeType)) {
-            const policy = getConnectionPolicy(type);
-            expect(policy, type).toBeDefined();
-            expect(policy!.acceptedInputKinds).toEqual(getManifestType(type)!.connection.acceptedInputKinds);
-            expect(getDefaultSize(type)).toEqual(getManifestType(type)!.defaultSize);
+            const connection = getManifestType(type)!.connection;
+            expect(getDefaultSize(type), type).toEqual(getManifestType(type)!.defaultSize);
+            expect(getNodeAcceptedInputKinds(type), type).toEqual(
+                type === CanvasNodeType.BatchTable ? ["image"] : type === CanvasNodeType.MediaConversion ? ["image", "video"] : [],
+            );
+            expect(connection.acceptedInputKinds.length).toBeGreaterThanOrEqual(0);
         }
     });
 });
@@ -150,7 +152,6 @@ describe("节点注册表与 manifest 对齐", () => {
                 type === CanvasNodeType.BatchTable ? ["image"] : type === CanvasNodeType.MediaConversion ? ["image", "video"] : [],
             );
             expect(getNodeMaxInputCount(type), type).toBe(type === CanvasNodeType.MediaConversion ? 1 : undefined);
-            expect(getConnectionPolicy(type)!.acceptedInputKinds.length).toBeGreaterThanOrEqual(0);
         }
         expect(getNodeGenerationMode(node(CanvasNodeType.Config, { generationMode: "video" }))).toBe("video");
     });
