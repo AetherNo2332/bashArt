@@ -13,7 +13,6 @@ import (
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvas/agentadapter/runops"
-	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -58,18 +57,15 @@ type piBatchHost struct {
 }
 
 func (h *piBatchHost) Open() (bool, error) {
-	run, err := h.service.piAgentLeasedRun(h.userID, h.runID, h.owner)
+	run, err := pi.LeasedRunForSnapshot(piLeaseStore(h.service), h.userID, h.runID, h.owner)
 	if err != nil {
-		if _, terminal := h.service.piTerminalRunAfterLeaseFailure(h.userID, h.runID, h.owner); terminal {
-			return false, nil
-		}
 		return false, err
 	}
 	if cloudAgentRunTerminal(run.Status) {
 		return false, nil
 	}
 	h.run = run
-	h.state, err = h.service.piToolBatchState(run, h.batch.Calls)
+	h.state, err = piToolBatchState(h.service, run, h.batch.Calls)
 	return err == nil, err
 }
 func (h *piBatchHost) NormalizeTaskID() bool {
@@ -87,7 +83,7 @@ func (h *piBatchHost) Busy() bool {
 	return h.state.ActiveTaskID != "" || h.state.CallIndex < len(h.state.Calls) || h.run.Status != "running"
 }
 func (h *piBatchHost) Admit() (string, error) {
-	return h.service.piAdmitToolBatchEnvelope(h.userID, &h.state, h.batch)
+	return piAdmitToolBatchEnvelope(h.service, h.userID, &h.state, h.batch)
 }
 func (h *piBatchHost) Install(text string) error {
 	installPiToolBatch(h.runID, &h.state, h.batch, text)
@@ -101,7 +97,7 @@ func (h *piBatchHost) Save() error {
 func (s *Host) PiToolBatch(userID, runID, owner string, batch PiToolBatchRequest) error {
 	return pi.SubmitToolBatch(&piBatchHost{service: s, userID: userID, runID: runID, owner: owner, batch: piToolBatchRequest{TaskID: batch.TaskID, Calls: piRuntimeCalls(batch.Calls)}})
 }
-func (s *Host) piToolBatchState(run *model.CloudAgentExecution, calls []cloudAgentCall) (cloudAgentRuntime, error) {
+func piToolBatchState(s *Host, run *model.CloudAgentExecution, calls []cloudAgentCall) (cloudAgentRuntime, error) {
 	state, err := cloudAgentDecode(run)
 	if err != nil {
 		return state, err
@@ -109,14 +105,11 @@ func (s *Host) piToolBatchState(run *model.CloudAgentExecution, calls []cloudAge
 	if err := s.authorizeRegisteredAgentRun(run, &state); err != nil {
 		return state, err
 	}
-	if state.SkillRuntimeMode == cloudAgentSkillRuntimeNative {
-		for _, call := range calls {
-			if call.Function.Name == "read" {
-				return state, kernel.Forbidden("native Skill read does not use a canvas tool batch")
-			}
-		}
+	names := make([]string, 0, len(calls))
+	for _, call := range calls {
+		names = append(names, call.Function.Name)
 	}
-	return state, nil
+	return state, pi.ToolBatchReadRule(state.SkillRuntimeMode == cloudAgentSkillRuntimeNative, names)
 }
 
 type piToolRoundHost struct {
@@ -147,7 +140,7 @@ func (h piToolRoundHost) ReadResult(taskID string) (string, json.RawMessage, err
 	}
 	return string(task.Status), json.RawMessage(task.ResultJSON), nil
 }
-func (s *Host) piAdmitToolBatchEnvelope(userID string, state *cloudAgentRuntime, batch piToolBatchRequest) (string, error) {
+func piAdmitToolBatchEnvelope(s *Host, userID string, state *cloudAgentRuntime, batch piToolBatchRequest) (string, error) {
 	raw, err := json.Marshal(batch.Calls)
 	if err != nil {
 		return "", err
@@ -193,7 +186,7 @@ type piToolAdvanceHost struct {
 }
 
 func (h *piToolAdvanceHost) Open(callID string) (pi.ToolAdvanceFacts, error) {
-	run, state, err := h.service.piToolAdvanceRun(h.userID, h.runID, h.owner)
+	run, state, err := piToolAdvanceRun(h.service, h.userID, h.runID, h.owner)
 	if err != nil {
 		return pi.ToolAdvanceFacts{}, err
 	}
@@ -218,19 +211,15 @@ func (h *piToolAdvanceHost) Execute() error {
 	return h.service.executeCloudAgentToolCall(h.run, &h.state)
 }
 func (h *piToolAdvanceHost) Result(taskID, callID string) (*PiToolReceipt, error) {
-	return h.service.piToolAdvanceResult(h.userID, h.runID, taskID, callID)
+	return piToolAdvanceResult(h.service, h.userID, h.runID, taskID, callID)
 }
 func (s *Host) PiToolAdvance(userID, runID, owner, taskID, callID string) (*PiToolReceipt, error) {
 	return pi.AdvanceTool(&piToolAdvanceHost{service: s, userID: userID, runID: runID, owner: owner}, taskID, callID)
 }
-func (s *Host) piToolAdvanceRun(userID, runID, owner string) (*model.CloudAgentExecution, cloudAgentRuntime, error) {
-	run, err := s.piAgentLeasedRun(userID, runID, owner)
+func piToolAdvanceRun(s *Host, userID, runID, owner string) (*model.CloudAgentExecution, cloudAgentRuntime, error) {
+	run, err := pi.LeasedRunForSnapshot(piLeaseStore(s), userID, runID, owner)
 	if err != nil {
-		terminalRun, terminal := s.piTerminalRunAfterLeaseFailure(userID, runID, owner)
-		if !terminal {
-			return nil, cloudAgentRuntime{}, err
-		}
-		run = terminalRun
+		return nil, cloudAgentRuntime{}, err
 	}
 	if settled, err := s.settleCloudAgentGenerationsAndReload(run); err != nil {
 		return nil, cloudAgentRuntime{}, err
@@ -243,7 +232,7 @@ func (s *Host) piToolAdvanceRun(userID, runID, owner string) (*model.CloudAgentE
 	}
 	return run, state, nil
 }
-func (s *Host) piToolAdvanceResult(userID, runID, taskID, callID string) (*PiToolReceipt, error) {
+func piToolAdvanceResult(s *Host, userID, runID, taskID, callID string) (*PiToolReceipt, error) {
 	latest, err := s.repo.CloudAgent(userID, runID)
 	if err != nil {
 		return nil, err
@@ -255,17 +244,12 @@ func (s *Host) piToolAdvanceResult(userID, runID, taskID, callID string) (*PiToo
 	if err != nil {
 		return nil, err
 	}
-	if receipt := piToolReceipt(&updated, taskID, callID); receipt != nil {
-		receipt.Terminated = cloudAgentRunTerminal(latest.Status)
-		return receipt, nil
-	}
-	if cloudAgentRunTerminal(latest.Status) {
-		return &PiToolReceipt{CallID: callID, Terminated: true}, nil
-	}
-	if latest.WaitKind == cloudAgentLegacyGenerationsWaitKind {
-		return &PiToolReceipt{CallID: callID, Pending: true, Suspended: true}, nil
-	}
-	return &PiToolReceipt{CallID: callID, Pending: true}, nil
+	return pi.ResolveToolAdvanceResult(pi.ToolAdvanceResultFacts{
+		CallID:                callID,
+		Terminal:              cloudAgentRunTerminal(latest.Status),
+		LegacyGenerationsWait: latest.WaitKind == cloudAgentLegacyGenerationsWaitKind,
+		Receipt:               piToolReceipt(&updated, taskID, callID),
+	}), nil
 }
 func piToolReceipt(state *cloudAgentRuntime, taskID, callID string) *PiToolReceipt {
 	raw, err := json.Marshal(state.Canonical.Messages)
@@ -285,13 +269,6 @@ func piToolReceipt(state *cloudAgentRuntime, taskID, callID string) *PiToolRecei
 func piToolBatchContainsCall(calls []cloudAgentCall, callID string) bool {
 	raw, err := json.Marshal(calls)
 	return err == nil && pi.BatchContainsCall(raw, callID)
-}
-func piToolAssistantBatchIndex(messages []map[string]any, callID string) int {
-	raw, err := json.Marshal(messages)
-	if err != nil {
-		return -1
-	}
-	return pi.AssistantBatchIndex(raw, callID)
 }
 func cloudAgentToolState(state *cloudAgentRuntime) (*canvasruntime.ToolState, func()) {
 	if state == nil {
@@ -535,7 +512,7 @@ func (s *Host) executeCloudAgentToolCall(run *model.CloudAgentExecution, state *
 				}
 				restored.Request.ReadOnlyProfile = baseline.Request.ReadOnlyProfile
 				restored.Request.PrewarmItems = baseline.Request.PrewarmItems
-				err := s.persistCloudAgentLeaseRejection(run, &restored, call, lease)
+				err := persistCloudAgentLeaseRejection(s, run, &restored, call, lease)
 				if err == nil {
 					*state = restored
 				}
@@ -545,7 +522,7 @@ func (s *Host) executeCloudAgentToolCall(run *model.CloudAgentExecution, state *
 	}))
 }
 
-func (s *Host) persistCloudAgentLeaseRejection(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, lease *repository.CanvasEditLeaseError) error {
+func persistCloudAgentLeaseRejection(s *Host, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, lease *repository.CanvasEditLeaseError) error {
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		cloudAgentRecordToolResult(current, state, call, nil, lease)
 		return cloudAgentSave(current, state)
@@ -596,10 +573,10 @@ func (s *Host) executeCloudAgentToolCallAttempt(run *model.CloudAgentExecution, 
 		Dispatch: func(c cloudAgentCall, allowed bool) error {
 			return s.dispatchRegisteredAgentTool(run, state, c, allowed)
 		},
-		AfterCommit: func(c cloudAgentCall, err error) { s.startGenerateBatchRunnerAfterDispatch(run, state, c, err) },
+		AfterCommit: func(c cloudAgentCall, err error) { startGenerateBatchRunnerAfterDispatch(s, run, state, c, err) },
 	})
 }
-func (s *Host) startGenerateBatchRunnerAfterDispatch(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, dispatchErr error) {
+func startGenerateBatchRunnerAfterDispatch(s *Host, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, dispatchErr error) {
 	if dispatchErr == nil && state.MediaBatch.Active() && state.MediaBatch.CallID == call.ID {
 		s.startCloudAgentMediaBatchRunner(run.UserID, run.ID)
 	}
@@ -615,9 +592,6 @@ func cloudAgentRunReadOnly(state *cloudAgentRuntime) bool {
 }
 func cloudAgentReadOnlyCanvasWrite(state *cloudAgentRuntime, call cloudAgentCall) bool {
 	return call.Function.Name == "canvas" && cloudAgentRunReadOnly(state) && canvasruntime.WriteCall(call)
-}
-func cloudAgentCanvasCommandDestructiveCall(call cloudAgentCall) bool {
-	return call.Function.Name == "canvas" && cloudAgentCanvasCommandDestructive(call)
 }
 func cloudAgentPrepareExecutionCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool) (cloudAgentCall, error) {
 	return sessiontools.PrepareCall(call, allowed, canvasruntime.WriteCall(call), sessiontools.PreparePorts[cloudAgentCall]{
@@ -677,7 +651,7 @@ func cloudAgentToolResult(runID string, state *cloudAgentRuntime, call cloudAgen
 
 func (s *Host) executeCloudAgentMediaCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
 	if cloudAgentLegacyBlockingMedia(state) {
-		return s.completeCloudAgentLegacyMediaCall(run, state, call)
+		return completeCloudAgentLegacyMediaCall(s, run, state, call)
 	}
 	req, plan, err := s.prepareCloudAgentMedia(run, state, call)
 	if err != nil {
@@ -685,7 +659,7 @@ func (s *Host) executeCloudAgentMediaCall(run *model.CloudAgentExecution, state 
 	}
 	return s.enqueueCloudAgentTask(run, state, req, plan)
 }
-func (s *Host) completeCloudAgentLegacyMediaCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
+func completeCloudAgentLegacyMediaCall(s *Host, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
 	if s == nil || s.AgentMedia == nil {
 		return mediaflow.ErrUnavailable
 	}
@@ -732,7 +706,7 @@ func (s *Host) routeCloudAgentToolCall(run *model.CloudAgentExecution, state *cl
 		Storyboard:    func() error { return s.executeCloudAgentStoryboard(run, state, call) },
 		WriteApproval: func() error { return s.requestCloudAgentWriteApproval(run, state, call) },
 		PlanApproval: func(preview agentadapter.MutationPreview) error {
-			return s.requestCloudAgentPlanApproval(run, state, call, preview)
+			return requestCloudAgentPlanApproval(s, run, state, call, preview)
 		},
 		MediaBatch: func() error { return s.advanceCloudAgentMediaBatchControl(run, state, call) },
 		Media:      func() error { return s.executeCloudAgentMediaCall(run, state, call) },
@@ -754,7 +728,7 @@ func canvasToolRouteScope(state *cloudAgentRuntime, allowed bool) runops.ToolRou
 	}
 	return scope
 }
-func (s *Host) requestCloudAgentPlanApproval(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, preview agentadapter.MutationPreview) error {
+func requestCloudAgentPlanApproval(s *Host, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, preview agentadapter.MutationPreview) error {
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		raw, err := json.Marshal(state)
 		if err != nil {
