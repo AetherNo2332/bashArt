@@ -2,119 +2,19 @@ package bootstrap
 
 import (
 	"encoding/json"
-	"errors"
-	"gorm.io/gorm"
 	"reflect"
 	"strings"
 	"time"
+
 	"yingce/backend/internal/canvas/commands"
 	cp "yingce/backend/internal/creationplatform/application"
+	cpstore "yingce/backend/internal/creationplatform/store"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
-	taskmod "yingce/backend/internal/task"
 	taskapp "yingce/backend/internal/task/application"
 )
 
-type creationStore struct {
-	*repository.Repository
-	svc *Host
-}
-
-var _ cp.RunStore = creationStore{}
-
-type creationStoreError struct{ cause, semantic error }
-
-func (e creationStoreError) Error() string { return e.cause.Error() }
-func (e creationStoreError) Unwrap() error { return e.cause }
-func (e creationStoreError) Is(target error) bool {
-	return target == e.semantic || errors.Is(e.cause, target)
-}
-func creationError(err error) error {
-	if err == nil {
-		return nil
-	}
-	for _, pair := range [][2]error{{gorm.ErrRecordNotFound, cp.ErrRunNotFound}, {repository.ErrCreationConflict, cp.ErrCreationConflict}, {repository.ErrInsufficientCredits, cp.ErrInsufficientCredits}, {repository.ErrActiveTaskLimit, cp.ErrActiveTaskLimit}, {repository.ErrLogicalModelUnavailable, cp.ErrLogicalModelUnavailable}, {repository.ErrBillingChargeLimit, cp.ErrBillingChargeLimit}} {
-		if errors.Is(err, pair[0]) {
-			return creationStoreError{err, pair[1]}
-		}
-	}
-	return err
-}
-
-func (s creationStore) CreationRun(user, id string) (*model.CreationRun, error) {
-	v, e := s.Repository.CreationRun(user, id)
-	return v, creationError(e)
-}
-func (s creationStore) CreationRunByClientKey(user, key string) (*model.CreationRun, error) {
-	v, e := s.Repository.CreationRunByClientKey(user, key)
-	return v, creationError(e)
-}
-func (s creationStore) CreateCreationRun(v *model.CreationRun) error {
-	return creationError(s.Repository.CreateCreationRun(v))
-}
-func (s creationStore) MutateCreationRun(user, id string, fn func(*model.CreationRun, cp.RunTx) error) error {
-	return creationError(s.Repository.MutateCreationRun(user, id, func(run *model.CreationRun, tx *repository.Repository) error {
-		return fn(run, creationStore{tx, s.svc})
-	}))
-}
-func (s creationStore) CreationSubmission(user, run, id string) (*model.CreationSubmission, error) {
-	v, e := s.Repository.CreationSubmission(user, run, id)
-	return v, creationError(e)
-}
-func (s creationStore) CanvasProjectForUser(user, id string) (*model.CanvasProject, error) {
-	v, e := s.Repository.CanvasProjectForUser(user, id)
-	return v, creationError(e)
-}
-func (s creationStore) CanvasDocument(user, id string) (*model.CanvasProject, json.RawMessage, error) {
-	v, e := s.CanvasProjectForUser(user, id)
-	if e != nil {
-		return nil, nil, e
-	}
-	raw, e := s.Repository.CanvasDocumentJSON(v)
-	return v, raw, e
-}
-func (s creationStore) ValidateCreationStorage(user string, creating bool, delta int64) error {
-	usage, e := s.Repository.UserStorageUsage(user)
-	if e != nil {
-		return e
-	}
-	_, bytes, e := s.Repository.CreationStorageUsage(user)
-	if e != nil {
-		return e
-	}
-	policy, e := s.svc.Platform().RuntimePolicy()
-	if e != nil {
-		return e
-	}
-	return taskmod.ValidateStructuredQuota(usage, "canvas", creating, bytes+delta, policy.Resource)
-}
-func (s creationStore) ValidateCanvasStorage(user string, creating bool, bytes int64) error {
-	usage, e := s.Repository.UserStorageUsage(user)
-	if e != nil {
-		return e
-	}
-	policy, e := s.svc.Platform().RuntimePolicy()
-	if e != nil {
-		return e
-	}
-	return taskmod.ValidateStructuredQuota(usage, "canvas", creating, bytes, policy.Resource)
-}
-func (s creationStore) CommitCreationTask(task *model.Task, order *model.BillingOrder, policy platform.RuntimePolicySetting) error {
-	usage, e := s.Repository.UserStorageUsage(task.UserID)
-	if e != nil {
-		return e
-	}
-	bytes := int64(len(task.Prompt) + len(task.InputJSON) + len(task.Error))
-	if e = taskmod.ValidateTaskQuota(usage, bytes, policy.Resource); e != nil {
-		return e
-	}
-	if order != nil {
-		return creationError(s.Repository.CreateTaskWithCreditReservation(task, order, policy.Task.ActiveTaskLimit))
-	}
-	return creationError(s.Repository.CreateTaskWithActiveLimit(task, policy.Task.ActiveTaskLimit))
-}
 func strictCanvasCommands(repo *repository.Repository, svc *Host) (*commands.Service, error) {
 	host, err := newStep17CanvasHostForService(repo, svc)
 	if err != nil {
@@ -122,20 +22,7 @@ func strictCanvasCommands(repo *repository.Repository, svc *Host) (*commands.Ser
 	}
 	return host.strictCommands(repo)
 }
-func (s creationStore) CreateCreationCanvas(principal identity.Principal, id, title string, raw json.RawMessage) error {
-	cs, e := strictCanvasCommands(s.Repository, s.svc)
-	if e != nil {
-		return e
-	}
-	var doc commands.Document
-	if e = json.Unmarshal(raw, &doc); e != nil {
-		return e
-	}
-	_, e = cs.CommitDocumentInTx(s.Repository, commands.DocumentCommitRequest{Principal: principal, CanvasID: id, ClientID: "program:creation", Surface: repository.CanvasChangeSurfaceProgram, Actor: repository.CanvasChangeActorBrowser, LeaseHolder: repository.LeaseHolder{Kind: repository.LeaseHolderBrowser}, AllowCreate: true, Mutate: func(*repository.Repository, *model.CanvasProject, commands.Document, time.Time) (commands.DocumentCommitMutation, error) {
-		return commands.DocumentCommitMutation{Document: doc, Title: &title}, nil
-	}})
-	return creationError(e)
-}
+
 func canvasComparable(doc commands.Document) commands.Document {
 	out := commands.Document{}
 	for k, v := range doc {
@@ -146,57 +33,6 @@ func canvasComparable(doc commands.Document) commands.Document {
 		}
 	}
 	return out
-}
-func (s creationStore) SaveCreationCanvas(project *model.CanvasProject, before, after json.RawMessage) error {
-	var old, next commands.Document
-	if e := json.Unmarshal(before, &old); e != nil {
-		return e
-	}
-	if e := json.Unmarshal(after, &next); e != nil {
-		return e
-	}
-	principal, e := s.svc.TaskPrincipal(project.UserID)
-	if e != nil {
-		return e
-	}
-	cs, e := strictCanvasCommands(s.Repository, s.svc)
-	if e != nil {
-		return e
-	}
-	revision := project.Revision
-	result, e := cs.CommitDocumentInTx(s.Repository, commands.DocumentCommitRequest{Principal: principal, CanvasID: project.ID, ClientID: "program:bridge", Surface: repository.CanvasChangeSurfaceAgent, Actor: repository.CanvasChangeActorAgent, ActorKind: commands.ActorKindAgent, LeaseHolder: repository.LeaseHolder{Kind: repository.LeaseHolderAgent}, ExpectedRevision: &revision, PreserveHistory: true, HistoryReason: "automatic", Mutate: func(_ *repository.Repository, current *model.CanvasProject, doc commands.Document, now time.Time) (commands.DocumentCommitMutation, error) {
-		if !reflect.DeepEqual(canvasComparable(doc), canvasComparable(old)) {
-			return commands.DocumentCommitMutation{}, repository.ErrCreationConflict
-		}
-		if reflect.DeepEqual(canvasComparable(next), canvasComparable(doc)) {
-			return commands.DocumentCommitMutation{NoOp: true}, nil
-		}
-		delete(next, "revision")
-		delete(next, "remoteContentHash")
-		next["id"], next["updatedAt"] = current.ID, now.Format(time.RFC3339Nano)
-		m := commands.DocumentCommitMutation{Document: next, PreserveTitle: true}
-		if title, ok := next["title"].(string); ok {
-			v := strings.TrimSpace(title)
-			m.Title = &v
-			m.PreserveTitle = false
-		}
-		if projectID, ok := next["projectId"].(string); ok {
-			v := strings.TrimSpace(projectID)
-			m.ProjectID = &v
-		}
-		return m, nil
-	}})
-	if errors.Is(e, repository.ErrCanvasRevisionConflict) {
-		e = repository.ErrCreationConflict
-	}
-	if e != nil {
-		return creationError(e)
-	}
-	if !result.NoOp && result.Row != nil {
-		project.Title, project.ProjectID = result.Row.Title, result.Row.ProjectID
-		project.Revision, project.UpdatedAt = result.Row.Revision, result.Row.UpdatedAt
-	}
-	return nil
 }
 
 type creationCanvas struct {
@@ -210,9 +46,31 @@ func (h creationCanvas) TaskPrincipal(user string) (identity.Principal, error) {
 func (h creationCanvas) ValidateCanvasMediaAssets(user string, raw json.RawMessage) error {
 	return h.validate(user, raw)
 }
+
+// Commands and Comparable bind the canvas wiring to the creation store without
+// moving Host state into the store package.
+func (h creationCanvas) Commands(repo *repository.Repository) (*commands.Service, error) {
+	return strictCanvasCommands(repo, h.svc)
+}
+func (h creationCanvas) Comparable(doc commands.Document) commands.Document {
+	return canvasComparable(doc)
+}
+
 func newCreationApplication(repo *repository.Repository, svc *Host, validate func(string, json.RawMessage) error) (*cp.Application, error) {
 	if repo == nil || svc == nil || validate == nil {
 		return nil, cp.ErrApplicationUnavailable
 	}
-	return cp.NewApplication(cp.ApplicationOptions{Store: creationStore{repo, svc}, Prepare: creationTasks{svc: svc, Runtime: func() *taskapp.Runtime { return svc.TaskApplication }}, Secrets: svc, Policy: svc.Platform(), Canvas: creationCanvas{svc, validate}, Locker: svc.ResourceStorageLocker(), References: cp.NewReferenceService(platformResources{repo}), Wake: svc.WakeTaskDispatcher})
+	canvas := creationCanvas{svc: svc, validate: validate}
+	store, err := cpstore.NewCreationStore(cpstore.CreationStoreOptions{
+		Repository: repo, Principal: svc, Policy: svc.Platform(),
+		Canvas: canvas, References: cpstore.NewResources(repo),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return cp.NewApplication(cp.ApplicationOptions{
+		Store: store, Prepare: creationTasks{svc: svc, Runtime: func() *taskapp.Runtime { return svc.TaskApplication }},
+		Secrets: svc, Policy: svc.Platform(), Canvas: canvas, Locker: svc.ResourceStorageLocker(),
+		References: store.ReferenceService(), Wake: svc.WakeTaskDispatcher,
+	})
 }
