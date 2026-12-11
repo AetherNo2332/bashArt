@@ -221,10 +221,6 @@
       "to": "cmd/server/bootstrap/canvas_storyboard.go"
     },
     {
-      "from": "cmd/server/bootstrap/step15_canvas_task.go",
-      "to": "cmd/server/bootstrap/canvas_task.go"
-    },
-    {
       "from": "cmd/server/bootstrap/step15_content_bootstrap.go",
       "to": "cmd/server/bootstrap/content_bootstrap.go"
     },
