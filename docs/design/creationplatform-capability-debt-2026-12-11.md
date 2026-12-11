@@ -24,14 +24,29 @@
 4. **特例保留**：`submission_scope.go`（审批范围）、`CreationRun` 会话 lease、报价/费用授权等创作域专属不变式，能力包无对应规则，保持现状（见"已排除"表）。
 5. 收敛必须补专项负例，锁定两侧行为等价或明确差异边界。
 
-## 债务总览
+## 分层复核后的定性（2026-12-11，见 `model-capability-layering-recon-2026-12-11.md` §6）
+
+专项分层探查把"model 能力"拆成四层事实：字段目录（generation 唯一真相）、值域配置（channeladmin 写 + model 持久化，单向消费）、判定口径（generation）、协议选择（logicalmodel/provider）。多数看似重合处其实是**分层消费**，不是第二份真相。目标分层见分层报告 §6.1（task 为独立控制面，不与 model 能力线交叉；creationplatform 定位为域编排 / 合同适配层，非能力包）。
+
+据此，本台账条目重新定性：
+
+| ID | 原定性 | 分层复核后定性 | 处理 |
+| --- | --- | --- | --- |
+| CPDT-01 | 视频操作推导双真相 | **维持**——真能力重合，且口径已分叉 | P0 收敛（见分层报告 §6.2） |
+| CPDT-02 | 幂等第二套 + 依赖倒挂 | **降级**——CP 幂等属业务键作用域（域职责），与 task 控制面作用域不同；真正要处理的仅是 `task/idempotency.go:9` 错误码依赖倒挂（O3 baseline） | 幂等保持现状；仅按既有 O3 baseline 处理依赖，不单独立债 |
+| CPDT-03 | legacy 键表漂移 | **维持**——真能力重合 | P2 收敛 |
+| CPDT-04 | 能力集合第三份 | **维持**——真能力重合（第四份手写） | P1 收敛 |
+
+**已排除的"疑似重合"以分层报告 §6.2「保持」表为准**：报价/费用授权、状态只读投影、CreationRun lease、参考资源归属、审批范围校验、图片操作薄封装、指纹委托均为域职责或合理薄封装，不下沉、不算债。
+
+## 债务总览（分层复核后）
 
 | ID | 标题 | 等级 | 门禁 | 归属 | 退出阶段 |
 | --- | --- | --- | --- | --- | --- |
-| CPDT-01 | 视频操作推导双真相且口径已分叉 | P0 | 硬（行为一致性） | generation + creationplatform + 3 消费点 | 汇总前 |
-| CPDT-02 | 提交幂等回放第二套 + task 依赖倒挂 | P1 | 硬（幂等）+ 架构守卫 | task + creationplatform | 汇总前 |
+| CPDT-01 | 视频操作推导双真相且口径已分叉 | P0 | 硬（行为一致性） | generation + creationplatform + 消费点 | 汇总前 |
 | CPDT-03 | legacy 参数键表手写漂移 | P2 | 软（字段一致性） | generation 目录 + creationplatform | 汇总前 |
-| CPDT-04 | 能力集合第三份定义 | P2 | 软（集合一致性） | generation + creationplatform | 汇总前 |
+| CPDT-04 | 能力集合第四份定义 | P2 | 软（集合一致性） | generation + creationplatform | 汇总前 |
+| O3 | `task/idempotency.go:9` 错误码依赖 creationplatform | P1 | 架构守卫（baseline 只降不升） | task | 按既有 baseline |
 
 ## CPDT-01 视频操作推导双真相且口径已分叉（P0）
 
@@ -42,14 +57,12 @@
 - **退出条件**：唯一来源确定；`SelectVideoOperation` 接受参考角色 / 首尾帧输入并覆盖 CP 版全部用例；3 个消费点改调同一门面；补"推导唯一来源"负例。
 - **门禁**：硬（行为一致性）。
 
-## CPDT-02 提交幂等回放第二套 + task 依赖倒挂（P1）
+## CPDT-02 幂等回放 —— 分层复核后撤销本条（P1）
 
-- **现象【事实】**：CP 用 `PlatformSubmission` + `IdempotencyReplay`（`creationplatform/contract.go:130-140`、`rules.go:36-42`、`generation_runtime_rules.go:76-110,240-248`），提交路径直接 prepare + commit（`generation_runtime_rules.go:98-100`），绕过 `task.ControlService.Submit`。task 控制面另有 owner / consumer / target 作用域幂等（`task/controlplane.go:116-173,418-486`）。"同键同指纹回放、异指纹冲突、并发赢家"不变量两侧各写一份。
-- **依赖倒挂【事实】**：`task/idempotency.go:9` import `creationplatform`（错误码引用），已在 `backend/internal/architecture/capability_dependency_baseline.json:202-204` 登记为 O3 债务。方向与"一条规则一个来源"相反，会持续把根包合同拖进能力层。
-- **根因【开放】**：CP 幂等带业务归属 / 费用上限 / 业务键命名空间；**必须确认这些是否是 task 控制面尚未覆盖的场景**，是则迁入，否则删 CP 侧策略实现。
-- **当前临时方案**：保持现状；CP 保留业务数据（`PlatformSubmission`）与业务键命名空间。
-- **退出条件**：幂等判定策略唯一来源为 task；CP 保留业务数据 / 门面；`task/idempotency.go:9` 改中性错误类型后清 baseline 条目；补跨作用域幂等负例。
-- **门禁**：硬（幂等）+ 架构守卫（capability_dependency baseline 只降不升）。
+- **分层复核结论（2026-12-11）**：原定性"幂等第二套"**撤销**。分层探查确认 CP 的 `PlatformSubmission` + `IdempotencyReplay` 是**业务键作用域**的幂等（带业务归属 / 费用上限 / 业务键命名空间），与 task 控制面 owner / consumer / target 作用域的幂等**作用域不同、职责不同**，属 creationplatform 域职责（见分层报告 §6.2「保持」表），不是能力重复。
+- **保留的唯一债务 = O3 依赖倒挂【事实】**：`task/idempotency.go:9` import `creationplatform`（仅错误码引用），已在 `backend/internal/architecture/capability_dependency_baseline.json:202-204` 登记为 O3 债务。与幂等策略无关，是错误码类型归属问题。
+- **处理**：幂等双实现保持现状，不下沉、不合并；`task/idempotency.go:9` 改中性错误类型后清 baseline 条目，按既有 O3 baseline 流程走，不单独立 CPDT。
+- **门禁**：架构守卫（capability_dependency baseline 只降不升），非幂等硬门禁。
 
 ## CPDT-03 legacy 参数键表手写漂移（P2）
 
