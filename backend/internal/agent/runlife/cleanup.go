@@ -1,6 +1,9 @@
 package runlife
 
-import "context"
+import (
+	"context"
+	"yingce/backend/internal/model"
+)
 
 type CleanupTask struct {
 	ID                    string
@@ -10,6 +13,15 @@ type CleanupTasks struct {
 	Read    func(string) (CleanupTask, error)
 	Missing func(error) bool
 	Cancel  func(context.Context, string, string) error
+}
+
+// CleanupTaskIntent maps the cleanup source to the existing task cancellation
+// intent so both HTTP cancellation and the watchdog share one projection.
+func CleanupTaskIntent(source string) model.TaskCancellationIntent {
+	if source == "parent_cancelled" {
+		return model.TaskCancellationParentCancelled
+	}
+	return model.TaskCancellationParentFailed
 }
 
 func CancelCleanupTasks(ctx context.Context, status string, ids []string, port CleanupTasks) (map[string]bool, error) {

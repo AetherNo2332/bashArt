@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/runlife"
+	runliestore "yingce/backend/internal/agent/runlife/store"
 	agentRuntime "yingce/backend/internal/agent/runtime"
 	agentscheduler "yingce/backend/internal/agent/scheduler"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
@@ -153,11 +154,7 @@ func (s *Host) cleanupCloudAgentMediaBatch(ctx context.Context, run *model.Cloud
 	})
 }
 func (s *Host) cancelCloudAgentCleanupTask(ctx context.Context, userID, id, source string) error {
-	intent := model.TaskCancellationParentFailed
-	if source == "parent_cancelled" {
-		intent = model.TaskCancellationParentCancelled
-	}
-	_, err := s.TaskApplication.CancelTaskWithIntent(ctx, userID, id, model.TaskCancellationIntent{Source: intent})
+	_, err := s.TaskApplication.CancelTaskWithIntent(ctx, userID, id, model.TaskCancellationIntent{Source: runlife.CleanupTaskIntent(source)})
 	return err
 }
 
@@ -171,12 +168,7 @@ func (s *Host) cancelCloudAgentCleanupTasks(ctx context.Context, run *model.Clou
 			return runlife.CleanupTask{ID: task.ID, Cancellable: task.Status == model.TaskStatusQueued || task.Status == model.TaskStatusRunning, Terminal: cloudAgentTaskTerminal(task.Status)}, nil
 		}, Missing: func(err error) bool { return errors.Is(err, gorm.ErrRecordNotFound) },
 		Cancel: func(ctx context.Context, id, source string) error {
-			intent := model.TaskCancellationParentFailed
-			if source == "parent_cancelled" {
-				intent = model.TaskCancellationParentCancelled
-			}
-			_, err := s.TaskApplication.CancelTaskWithIntent(ctx, run.UserID, id, model.TaskCancellationIntent{Source: intent})
-			return err
+			return s.cancelCloudAgentCleanupTask(ctx, run.UserID, id, source)
 		},
 	})
 }
@@ -635,38 +627,22 @@ func (s *Host) recordCloudAgentOperationTimeoutReceipt(op *model.AgentToolOperat
 	return s.AgentOperationsRuntime.RecordTimeout(op)
 }
 
-type cloudAgentReceiptExistsError struct {
-}
-
-func (e *cloudAgentReceiptExistsError) Error() string {
-	return "tool receipt already exists"
-}
-
 func (s *Host) AgentOperationTimeoutReceipt(op *model.AgentToolOperation) bool {
 	if op == nil {
 		return false
 	}
-	run, err := s.repo.CloudAgent(op.UserID, op.RunID)
-	if err != nil || !agentscheduler.TimeoutRunEligible(run.Status) {
-		return false
-	}
-	written := false
-	_ = s.repo.MutateCloudAgent(op.UserID, op.RunID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-		state, err := cloudAgentDecode(current)
-		if err != nil {
-			return err
-		}
-		if !agentscheduler.TimeoutCallEligible(agentOperationView(&state, op.TaskID, op.CallID), op) {
-			return &cloudAgentReceiptExistsError{}
-		}
-		cloudAgentRecordToolResult(current, &state, state.Calls[state.CallIndex], nil, kernel.BadAuthRequest("工具执行超时：本次调用未完成，如需继续请重新提交"))
-		if err := cloudAgentSave(current, &state); err != nil {
-			return err
-		}
-		written = true
-		return nil
-	})
-	return written
+	return runliestore.TimeoutReceipt[cloudAgentRuntime]{
+		Repo: s.repo, UserID: op.UserID, RunID: op.RunID,
+		Decode:      cloudAgentDecode,
+		RunEligible: agentscheduler.TimeoutRunEligible,
+		CallEligible: func(state *cloudAgentRuntime) bool {
+			return agentscheduler.TimeoutCallEligible(agentOperationView(state, op.TaskID, op.CallID), op)
+		},
+		Record: func(current *model.CloudAgentExecution, state *cloudAgentRuntime) {
+			cloudAgentRecordToolResult(current, state, state.Calls[state.CallIndex], nil, kernel.BadAuthRequest("工具执行超时：本次调用未完成，如需继续请重新提交"))
+		},
+		Save: cloudAgentSave,
+	}.Write(op)
 }
 
 type cloudAgentMediaWritebackError struct {

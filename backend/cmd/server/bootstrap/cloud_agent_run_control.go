@@ -5,13 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"gorm.io/gorm"
 	"log"
-	"strings"
 	"time"
 	"yingce/backend/internal/agent/checkpointpatch"
 	agentinterjection "yingce/backend/internal/agent/interjection"
 	"yingce/backend/internal/agent/runlife"
+	runliestore "yingce/backend/internal/agent/runlife/store"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessioncontrol"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -28,92 +27,79 @@ import (
 
 func (s *Host) DecideCloudAgentApproval(userID, id, approvalID, decision, reason string, mediaSettings ...*CloudAgentMediaSettings) error {
 	defer s.AgentOperationsRuntime.Wake()
-	for attempt := 0; attempt < cloudAgentInterjectionAttempts; attempt++ {
-		err := s.decideCloudAgentApproval(userID, id, approvalID, "", decision, reason, mediaSettings...)
-		if !errors.Is(err, repository.ErrCreationConflict) {
-			return err
-		}
-	}
-	return cpapp.CreationConflict("审批状态正在更新，请重试")
+	return runlife.RetryConflict(cloudAgentInterjectionAttempts, func() error {
+		return s.decideCloudAgentApproval(userID, id, approvalID, "", decision, reason, mediaSettings...)
+	}, func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) }, cpapp.CreationConflict("审批状态正在更新，请重试"))
 }
 func (s *Host) DecideCloudAgentOpApproval(userID, id, parentID, opID, decision, reason string) error {
 	defer s.AgentOperationsRuntime.Wake()
 	if parentID == "" || !plan.IsOpApprovalID(opID) {
 		return kernel.BadAuthRequest("逐项审批必须绑定当前审批卡")
 	}
-	for attempt := 0; attempt < cloudAgentInterjectionAttempts; attempt++ {
-		err := s.decideCloudAgentApproval(userID, id, opID, parentID, decision, reason)
-		if !errors.Is(err, repository.ErrCreationConflict) {
-			return err
-		}
-	}
-	return cpapp.CreationConflict("审批状态正在更新，请重试")
+	return runlife.RetryConflict(cloudAgentInterjectionAttempts, func() error {
+		return s.decideCloudAgentApproval(userID, id, opID, parentID, decision, reason)
+	}, func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) }, cpapp.CreationConflict("审批状态正在更新，请重试"))
 }
 func (s *Host) decideCloudAgentApproval(userID, id, approvalID, parentID, decision, reason string, mediaSettings ...*CloudAgentMediaSettings) error {
-	if err := s.repo.ReleaseExpiredCloudAgentResourceLeases(time.Now().UTC()); err != nil {
-		return err
-	}
-	settings, err := cloudAgentApprovalDecisionArgs(decision, reason, mediaSettings)
-	if err != nil {
-		return err
-	}
-	if _, err := s.CloudAgentRun(userID, id); err != nil {
-		return err
-	}
-	run, err := s.repo.CloudAgent(userID, id)
-	if err != nil {
-		return err
-	}
-	state, err := cloudAgentDecodeForExecution(run)
-	if err != nil {
-		return err
-	}
-	if plan.IsOpApprovalID(approvalID) {
-		if state.Approval == nil || parentID == "" || state.Approval.ID != parentID {
-			return cpapp.CreationConflict("逐项审批所属卡片已过期")
-		}
-		return s.decideCanvasOpApproval(userID, id, approvalID, decision, reason, run, &state)
-	}
-	request := runops.DecisionRequest{ApprovalID: approvalID, Decision: decision, Reason: reason, HasSettings: settings != nil, Permitted: state.Approval != nil && cloudAgentCallPermitted(&state, state.Approval.Call)}
-	if settings != nil {
-		request.SettingsHash = cpapp.CreationHash(settings)
-	}
-	raw, err := json.Marshal(&state)
-	if err != nil {
-		return err
-	}
-	replay, err := runops.ValidateApprovalDecision(raw, run.Status, request)
-	if err != nil || replay {
-		return err
-	}
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
-	return s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
-		runtime, err := s.AgentMediaForStore(repo)
-		if err != nil {
+	var settings *CloudAgentMediaSettings
+	return runops.DecideApproval(runops.ApprovalDecisionScope{ApprovalID: approvalID, ParentID: parentID, Decision: decision, Reason: reason}, runops.ApprovalDecisionRun[cloudAgentRuntime]{
+		ReleaseExpired: func() error { return s.repo.ReleaseExpiredCloudAgentResourceLeases(time.Now().UTC()) },
+		Validate: func() error {
+			var err error
+			settings, err = runops.DecisionSettings(decision, reason, mediaSettings)
 			return err
-		}
-		return runops.ApplyApprovalDecision(request, runops.DecisionCommit{
-			Settings: func() error { return s.updateCloudAgentMediaApproval(runtime, run, &state, *settings) },
-			Read:     func() (json.RawMessage, error) { return json.Marshal(&state) },
-			Apply:    func(changes []checkpointpatch.Change) error { return cloudAgentApplyCheckpointChanges(&state, changes) },
-			Status: func(status string) {
-				current.Status = status
-				if status == "rejected" {
-					current.FailureMessage = ""
-				}
-			},
-			Release: func(id string) error { return repo.ReleaseCloudAgentResourceLeases(userID, id) },
-			Event: func(raw json.RawMessage) error {
-				var payload map[string]any
-				if err := json.Unmarshal(raw, &payload); err != nil {
+		},
+		EnsureRun:    func() error { _, err := s.CloudAgentRun(userID, id); return err },
+		Load:         func() (*model.CloudAgentExecution, error) { return s.repo.CloudAgent(userID, id) },
+		Decode:       cloudAgentDecodeForExecution,
+		IsOpApproval: plan.IsOpApprovalID,
+		ParentApproval: func(state *cloudAgentRuntime) string {
+			if state.Approval == nil {
+				return ""
+			}
+			return state.Approval.ID
+		},
+		DecideOp: func(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+			return s.decideCanvasOpApproval(userID, id, approvalID, decision, reason, run, state)
+		},
+		Request: func(state *cloudAgentRuntime) runops.DecisionRequest {
+			request := runops.DecisionRequest{ApprovalID: approvalID, Decision: decision, Reason: reason, HasSettings: settings != nil, Permitted: state.Approval != nil && cloudAgentCallPermitted(state, state.Approval.Call)}
+			if settings != nil {
+				request.SettingsHash = cpapp.CreationHash(settings)
+			}
+			return request
+		},
+		Commit: func(run *model.CloudAgentExecution, state *cloudAgentRuntime, request runops.DecisionRequest) error {
+			s.storageMu.Lock()
+			defer s.storageMu.Unlock()
+			return s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+				runtime, err := s.AgentMediaForStore(repo)
+				if err != nil {
 					return err
 				}
-				state.event(id, "approval_decided", payload)
-				return nil
-			},
-			Save: func() error { return cloudAgentSave(current, &state) },
-		})
+				return runops.ApplyApprovalDecision(request, runops.DecisionCommit{
+					Settings: func() error { return s.updateCloudAgentMediaApproval(runtime, run, state, *settings) },
+					Read:     func() (json.RawMessage, error) { return json.Marshal(state) },
+					Apply:    func(changes []checkpointpatch.Change) error { return cloudAgentApplyCheckpointChanges(state, changes) },
+					Status: func(status string) {
+						current.Status = status
+						if status == "rejected" {
+							current.FailureMessage = ""
+						}
+					},
+					Release: func(id string) error { return repo.ReleaseCloudAgentResourceLeases(userID, id) },
+					Event: func(raw json.RawMessage) error {
+						var payload map[string]any
+						if err := json.Unmarshal(raw, &payload); err != nil {
+							return err
+						}
+						state.event(id, "approval_decided", payload)
+						return nil
+					},
+					Save: func() error { return cloudAgentSave(current, state) },
+				})
+			})
+		},
 	})
 }
 func (s *Host) CancelCloudAgent(ctx context.Context, userID, id string) error {
@@ -138,123 +124,69 @@ func (s *Host) CancelCloudAgent(ctx context.Context, userID, id string) error {
 	})
 }
 func (s *Host) decideCanvasOpApproval(userID, id, approvalID, decision, reason string, run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
-	request := runops.OpDecisionRequest{ID: approvalID, Decision: decision, Reason: reason, Permitted: state.Approval != nil && cloudAgentCallPermitted(state, state.Approval.Call)}
 	raw, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
-	replay, err := runops.ValidateOpDecision(raw, run.Status, request)
-	if err != nil || replay {
-		return err
-	}
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
-	return s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-		changes, event, err := runops.OpDecisionChanges(raw, request)
-		if err != nil {
-			return err
-		}
-		if err := cloudAgentApplyCheckpointChanges(state, changes); err != nil {
-			return err
-		}
-		var payload map[string]any
-		if err := json.Unmarshal(event, &payload); err != nil {
-			return err
-		}
-		state.event(id, "approval_decided", payload)
-		return cloudAgentSave(current, state)
+	request := runops.OpDecisionRequest{ID: approvalID, Decision: decision, Reason: reason, Permitted: state.Approval != nil && cloudAgentCallPermitted(state, state.Approval.Call)}
+	return runops.ApplyOpDecision(runops.OpDecisionPort{
+		Raw: raw, Status: run.Status, Request: request,
+		Mutate: func(changes []checkpointpatch.Change, event json.RawMessage) error {
+			s.storageMu.Lock()
+			defer s.storageMu.Unlock()
+			return s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+				if err := cloudAgentApplyCheckpointChanges(state, changes); err != nil {
+					return err
+				}
+				var payload map[string]any
+				if err := json.Unmarshal(event, &payload); err != nil {
+					return err
+				}
+				state.event(id, "approval_decided", payload)
+				return cloudAgentSave(current, state)
+			})
+		},
 	})
 }
-func requireCanvasPlanOpsDecided(state *plan.PlanState) error {
-	return runops.RequirePlanDecisions(state)
-}
-func cloudAgentApprovalDecisionArgs(decision, reason string, mediaSettings []*CloudAgentMediaSettings) (*CloudAgentMediaSettings, error) {
-	var settings *CloudAgentMediaSettings
-	if len(mediaSettings) == 1 {
-		settings = mediaSettings[0]
-	}
-	if err := runops.ValidateDecisionArguments(decision, reason, len(mediaSettings), settings != nil); err != nil {
-		return nil, err
-	}
-	return settings, nil
-}
 func (s *Host) persistCloudAgentCancellation(userID, id string, run *model.CloudAgentExecution) error {
-	state, decodeErr := cloudAgentDecode(run)
-	return runlife.PersistCancellation(func() error {
-		return s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-			firstCancellation := current.Status != "cancelled"
-			current.Status = "cancelled"
-			current.CleanupPending = true
-			if decodeErr == nil {
-				current.CanvasID, current.ActiveTaskID, current.MediaTaskID = state.Request.CanvasID, state.ActiveTaskID, cloudAgentPendingGenerationIndexID(&state)
-				if firstCancellation {
-					state.event(id, "run_cancelled", map[string]any{"source": "user_request", "activeTaskId": state.ActiveTaskID, "mediaTaskId": state.MediaTaskID, "text": "用户取消接口已接收请求，正在取消关联任务"})
-					if saveErr := cloudAgentSave(current, &state); saveErr != nil {
-						log.Printf("[cloud-agent] cancellation event unavailable for run %s: checkpoint rejected", id)
-					}
-				}
-			} else {
-				log.Printf("[cloud-agent] cancellation event unavailable for run %s: invalid transcript", id)
-			}
-			return nil
-		})
-	}, func() (*model.CloudAgentExecution, error) { return s.repo.CloudAgent(userID, id) }, func(current *model.CloudAgentExecution) bool { return current.Status == "cancelled" }, func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) })
+	return runliestore.PersistCancellation(runliestore.CancelPersist[cloudAgentRuntime]{
+		Repo: s.repo, UserID: userID, RunID: id, Run: run,
+		Decode: cloudAgentDecode,
+		Apply: func(current *model.CloudAgentExecution, state *cloudAgentRuntime) {
+			current.CanvasID, current.ActiveTaskID, current.MediaTaskID = state.Request.CanvasID, state.ActiveTaskID, cloudAgentPendingGenerationIndexID(state)
+		},
+		Event: func(current *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+			state.event(id, "run_cancelled", map[string]any{"source": "user_request", "activeTaskId": state.ActiveTaskID, "mediaTaskId": state.MediaTaskID, "text": "用户取消接口已接收请求，正在取消关联任务"})
+			return cloudAgentSave(current, state)
+		},
+		Log:      log.Printf,
+		Conflict: func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) },
+	})
 }
 func (s *Host) loadCloudAgentForCancel(userID, id string) (*model.CloudAgentExecution, error) {
-	run, err := s.repo.CloudAgent(userID, id)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		task, taskErr := s.repo.TaskForUser(userID, id)
-		if errors.Is(taskErr, gorm.ErrRecordNotFound) {
-			return nil, kernel.NotFound("Agent 运行不存在")
-		}
-		if taskErr != nil {
-			return nil, taskErr
-		}
-		if task.Operation != cloudAgentOperation {
-			return nil, kernel.NotFound("Agent 运行不存在")
-		}
-		if _, err = s.CloudAgentRun(userID, id); err != nil {
-			return nil, err
-		}
-		run, err = s.repo.CloudAgent(userID, id)
-	}
-	return run, err
+	return runliestore.CancelLoader{Repo: s.repo, Operation: cloudAgentOperation, Ensure: func(userID, id string) error {
+		_, err := s.CloudAgentRun(userID, id)
+		return err
+	}}.Load(userID, id)
 }
 func (s *Host) cloudAgentParentCanBeSuperseded(userID, parentID string) bool {
-	execution, err := s.repo.CloudAgent(userID, parentID)
-	if err != nil {
-		return false
-	}
-	state, err := cloudAgentDecode(execution)
-	if err != nil {
-		return false
-	}
-	if validateCloudAgentExecutionPolicy(&state) == nil {
-		return false
-	}
-	if strings.TrimSpace(state.ActiveTaskID) == "" {
-		return true
-	}
-	task, err := s.repo.TaskForUser(userID, state.ActiveTaskID)
-	if err != nil {
-		return true
-	}
-	return !model.TaskStatusActive(task.Status)
+	return runliestore.ParentSupersede[cloudAgentRuntime]{
+		Repo:         s.repo,
+		Decode:       cloudAgentDecode,
+		PolicyValid:  func(state cloudAgentRuntime) bool { return validateCloudAgentExecutionPolicy(&state) == nil },
+		ActiveTaskID: func(state cloudAgentRuntime) string { return state.ActiveTaskID },
+		TaskActive:   model.TaskStatusActive,
+	}.CanSupersede(userID, parentID)
 }
 
 const (
-	cloudAgentPermissionSource        = "permission"
-	cloudAgentPermissionHistoryMemory = 32
+	cloudAgentPermissionSource = "permission"
 )
 
 type cloudAgentPermissionChange = sessioncontrol.PermissionChange
 type CloudAgentPermissionResult = sessioncontrol.PermissionResult
 
 func cloudAgentValidPermissionMode(mode string) bool { return sessioncontrol.ValidPermission(mode) }
-func cloudAgentPermissionLabel(mode string) string   { return sessioncontrol.PermissionLabel(mode) }
-func cloudAgentPermissionNoticeText(from, to string) string {
-	return sessioncontrol.NoticeText(from, to)
-}
 func cloudAgentStartPermissionMode(state *cloudAgentRuntime) string {
 	if state == nil {
 		return ""
@@ -263,12 +195,6 @@ func cloudAgentStartPermissionMode(state *cloudAgentRuntime) string {
 }
 func cloudAgentCacheRequest(state *cloudAgentRuntime) CloudAgentRequest {
 	return sessioncontrol.CacheRequest(state.Request, state.StartPermissionMode)
-}
-func cloudAgentPermissionRequestSeen(state *cloudAgentRuntime, requestID string) bool {
-	return sessioncontrol.PermissionRequestSeen(state.PermissionChanges, requestID)
-}
-func cloudAgentQueuePermissionNotice(state *cloudAgentRuntime, from, to, requestID string) {
-	state.PendingInterjections = sessioncontrol.QueuePermissionNotice(state.PendingInterjections, from, to, requestID)
 }
 func (s *Host) ChangeCloudAgentPermission(userID, id, mode, requestID string) (*CloudAgentPermissionResult, error) {
 	if s == nil {
@@ -291,24 +217,6 @@ func cloudAgentInterjectionContent(item cloudAgentInterjection) string {
 func cloudAgentInterjectionSource(item cloudAgentInterjection) string {
 	return sessioncontrol.InterjectionSource(item)
 }
-func cloudAgentAcceptsInterjection(status string) bool {
-	return agentinterjection.Accepting(status)
-}
-func cloudAgentInterjectionConflict(reason kernel.ErrorReason, message string) error {
-	return &kernel.AppError{Status: 409, Code: 409, Reason: reason, Message: message, Retryable: reason == kernel.ReasonAgentRunStateBusy}
-}
-func cloudAgentInterjectionSeen(state *cloudAgentRuntime, messageID string) bool {
-	if state == nil {
-		return false
-	}
-	return agentinterjection.Seen(state.PendingInterjections, state.InterjectionIDs, messageID)
-}
-func cloudAgentRememberInterjectionID(state *cloudAgentRuntime, messageID string) {
-	if state == nil {
-		return
-	}
-	state.InterjectionIDs = agentinterjection.Remember(state.InterjectionIDs, messageID)
-}
 func (s *Host) InterjectCloudAgent(userID, id, messageID, text string) (int, error) {
 	if s == nil {
 		return 0, sessioncontrol.ErrUnavailable
@@ -328,28 +236,27 @@ func cloudAgentStepBudgetExhausted(state *cloudAgentRuntime) bool {
 	return sessioncontrol.StepBudgetExhausted(agentruntime.CallLimits(state.callLimits()), state.Request, state.Step)
 }
 func cloudAgentApplyInterjectionDelivery(runID string, state *cloudAgentRuntime, drop bool, reason string) bool {
-	if state == nil || len(state.PendingInterjections) == 0 {
+	if state == nil {
 		return false
 	}
-	delivery := sessioncontrol.Deliver(state.PendingInterjections, state.InterjectionIDs, drop, reason)
-	for index, event := range delivery.Events {
-		if !drop {
-			message := delivery.Messages[index]
-			state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "user", "content": message.Content, cloudAgentContextSourceKey: message.Source})
-		}
-		payload := map[string]any{"messageId": event.MessageID, "text": event.Text}
-		if event.Dropped {
-			payload["reason"] = event.Reason
-		}
-		state.event(runID, event.Kind, payload)
-	}
-	state.InterjectionIDs = delivery.RecentIDs
-	state.PendingInterjections = nil
-	if delivery.ResetCompletion {
-		state.CompletionNudgeAttempt, state.CompletionNudges, state.CompletionNudgeFingerprint = 0, 0, ""
-		state.Canonical.ToolChoice = "auto"
-	}
-	return true
+	return runlife.DeliverInterjections(state.PendingInterjections, state.InterjectionIDs, drop, reason, runlife.InterjectionApply{
+		Message: func(content, source string) {
+			state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "user", "content": content, cloudAgentContextSourceKey: source})
+		},
+		Event: func(event runlife.InterjectionEvent) {
+			payload := map[string]any{"messageId": event.MessageID, "text": event.Text}
+			if event.Dropped {
+				payload["reason"] = event.Reason
+			}
+			state.event(runID, event.Kind, payload)
+		},
+		Recent: func(ids []string) { state.InterjectionIDs = ids },
+		Clear:  func() { state.PendingInterjections = nil },
+		ResetCompletion: func() {
+			state.CompletionNudgeAttempt, state.CompletionNudges, state.CompletionNudgeFingerprint = 0, 0, ""
+			state.Canonical.ToolChoice = "auto"
+		},
+	})
 }
 func agentMediaLibrary(s *Host, tx *repository.Repository) (runops.MediaLibrary, error) {
 	if s == nil || tx == nil || s.AgentCanvasMediaLibraryForStore == nil {
