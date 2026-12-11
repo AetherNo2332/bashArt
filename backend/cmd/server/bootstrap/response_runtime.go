@@ -1,48 +1,15 @@
 package bootstrap
 
 import (
-	"errors"
-
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/policysettings/responseinterception"
 	"yingce/backend/internal/provider"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/responseinterceptionstore"
 	taskruntime "yingce/backend/internal/task/runtime"
-
-	"gorm.io/gorm"
 )
-
-type responseInterceptionStore struct {
-	repo *repository.Repository
-}
-
-var _ responseinterception.Store = responseInterceptionStore{}
-
-func (s responseInterceptionStore) Load() (*responseinterception.Record, error) {
-	if s.repo == nil {
-		return nil, kernel.NewAppError(503, responseinterception.UnavailableMessage)
-	}
-	row, err := s.repo.SystemSetting(responseinterception.SettingKey)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &responseinterception.Record{ValueJSON: row.ValueJSON, UpdatedBy: row.UpdatedBy, CreatedAt: row.CreatedAt}, nil
-}
-
-func (s responseInterceptionStore) Save(value responseinterception.Record) error {
-	if s.repo == nil {
-		return kernel.NewAppError(503, responseinterception.UnavailableMessage)
-	}
-	return s.repo.SaveSystemSetting(&model.SystemSetting{
-		Key: responseinterception.SettingKey, ValueJSON: value.ValueJSON,
-		UpdatedBy: value.UpdatedBy, CreatedAt: value.CreatedAt,
-	})
-}
 
 type responseInterceptionHost struct {
 	admin *channeladmin.Service
@@ -80,7 +47,7 @@ func newResponseInterceptionRuntime(repo *repository.Repository) *responseinterc
 	if repo == nil {
 		return responseinterception.New(nil, nil)
 	}
-	return responseinterception.New(responseInterceptionStore{repo: repo}, responseInterceptionHost{
+	return responseinterception.New(responseinterceptionstore.New(repo), responseInterceptionHost{
 		admin: channeladmin.New(repo, channeladmin.Deps{}),
 	})
 }
