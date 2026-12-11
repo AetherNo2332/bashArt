@@ -109,17 +109,9 @@ func (s *Host) TaskWorkerDelivery() task.WorkerDelivery {
 	return s.taskWorkerDelivery
 }
 
-func (s *Host) wakeTaskDispatcher() {
-	if s == nil || s.taskDispatcherWake == nil {
-		return
-	}
-	select {
-	case s.taskDispatcherWake <- struct{}{}:
-	default:
-	}
-}
+func (s *Host) wakeTaskDispatcher() { s.processRuntime().Wake() }
 
-func (s *Host) TaskDispatcherWake() <-chan struct{} { return s.taskDispatcherWake }
+func (s *Host) TaskDispatcherWake() <-chan struct{} { return s.processRuntime().WakeChannel() }
 
 func (s *Host) GenerationEngine() *generation.Engine {
 	if s == nil || s.GenerationExecution == nil {

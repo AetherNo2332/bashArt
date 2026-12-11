@@ -346,7 +346,6 @@ type Host struct {
 	storageReservations    *storage.ReservationState
 	process                *platform.Process
 	platformMu             sync.Mutex
-	taskDispatcherWake     chan struct{}
 	coordinator            *platform.Coordinator
 	platform               *platform.Service
 	taskBillingCoordinator *taskruntime.BillingCoordinator

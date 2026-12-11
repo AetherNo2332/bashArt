@@ -12,10 +12,11 @@ type Process struct {
 	mu       sync.Mutex
 	workers  *Worker
 	starters []func()
+	wake     chan struct{}
 }
 
 func NewProcess() *Process {
-	return &Process{workers: &Worker{}}
+	return &Process{workers: &Worker{}, wake: make(chan struct{}, 1)}
 }
 
 // Worker returns the single worker runtime, creating it for test literals.
@@ -103,4 +104,34 @@ func (p *Process) GoLoop(fn func(context.Context)) bool {
 		return false
 	}
 	return p.Worker().GoLoop(fn)
+}
+
+// Wake nudges the task dispatcher without blocking. The channel is owned by the
+// process runtime so the composition root does not carry a second wake state.
+func (p *Process) Wake() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.wake == nil {
+		p.wake = make(chan struct{}, 1)
+	}
+	wake := p.wake
+	p.mu.Unlock()
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
+func (p *Process) WakeChannel() <-chan struct{} {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.wake == nil {
+		p.wake = make(chan struct{}, 1)
+	}
+	return p.wake
 }
