@@ -81,7 +81,7 @@ func (s *Host) createCloudAgentRunScoped(ctx context.Context, userID string, req
 }
 func (c cloudAgentRunCreation) create() (*CloudAgentRun, error) {
 	draft := c.draft
-	return runlife.Create(draft, runlife.Creation[*cloudAgentRunDraft, *CloudAgentRun]{
+	return runlife.Create(draft, runlife.Creation[cloudAgentRunDraft, *CloudAgentRun]{
 		Check: func(*cloudAgentRunDraft) error { return c.service.checkCloudAgentRunRequest(draft) },
 		PrewarmBeforeIdentity: func(*cloudAgentRunDraft) error {
 			return c.service.cloudAgentPrewarmBeforeFingerprint(draft)
