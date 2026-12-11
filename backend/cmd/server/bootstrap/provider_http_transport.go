@@ -61,7 +61,7 @@ func postStreamingBinary(ctx context.Context, config providerConfig, path string
 	if err != nil {
 		return nil, "", fmt.Errorf("序列化上游请求失败：%w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL(config.BaseURL, path), bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, provider.APIURL(config.BaseURL, path), bytes.NewReader(data))
 	if err != nil {
 		return nil, "", err
 	}
@@ -76,7 +76,7 @@ func postJSON(ctx context.Context, config providerConfig, path string, body inte
 	if err != nil {
 		return fmt.Errorf("序列化上游请求失败：%w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL(config.BaseURL, path), bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, provider.APIURL(config.BaseURL, path), bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
@@ -86,7 +86,7 @@ func postJSON(ctx context.Context, config providerConfig, path string, body inte
 	return doJSON(req, target)
 }
 func postForm(ctx context.Context, config providerConfig, path string, contentType string, body io.Reader, target interface{}) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL(config.BaseURL, path), body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, provider.APIURL(config.BaseURL, path), body)
 	if err != nil {
 		return err
 	}
@@ -96,7 +96,7 @@ func postForm(ctx context.Context, config providerConfig, path string, contentTy
 	return doJSON(req, target)
 }
 func getJSON(ctx context.Context, config providerConfig, path string, target interface{}) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL(config.BaseURL, path), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, provider.APIURL(config.BaseURL, path), nil)
 	if err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func postBinary(ctx context.Context, config providerConfig, path string, body in
 	if err != nil {
 		return nil, "", fmt.Errorf("序列化上游请求失败：%w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL(config.BaseURL, path), bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, provider.APIURL(config.BaseURL, path), bytes.NewReader(data))
 	if err != nil {
 		return nil, "", err
 	}
@@ -119,7 +119,7 @@ func postBinary(ctx context.Context, config providerConfig, path string, body in
 	return doBinary(req)
 }
 func getBinary(ctx context.Context, config providerConfig, path string) ([]byte, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL(config.BaseURL, path), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, provider.APIURL(config.BaseURL, path), nil)
 	if err != nil {
 		return nil, "", err
 	}

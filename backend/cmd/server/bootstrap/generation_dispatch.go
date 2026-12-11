@@ -13,15 +13,6 @@ import (
 	taskmod "yingce/backend/internal/task"
 )
 
-func (s *generationRuntime) processWorkflowGenerationTask(ctx context.Context, userID string, input generation.Input) (map[string]interface{}, error) {
-	if !s.ready() {
-		return nil, generation.ErrExecutionUnavailable
-	}
-	return s.workflow.DispatchTask(ctx, userID, input, func(userID string, input *generation.Input) error {
-		return s.hydrator.Hydrate(userID, input, generation.MediaHydrationPolicy{})
-	})
-}
-
 func (s *generationRuntime) processTextGenerationTask(ctx context.Context, userID string, input generation.Input, promptTemplateOperation string) (map[string]interface{}, error) {
 	if !s.ready() {
 		return nil, generation.ErrExecutionUnavailable
