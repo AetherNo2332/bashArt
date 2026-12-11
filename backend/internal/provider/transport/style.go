@@ -26,6 +26,11 @@ type styleExecutionPlanDocument struct {
 	Prompt          string `json:"prompt"`
 }
 
+// ApplyStyleProfile adapts style application to the generation style port.
+func (s *StyleApplication) ApplyStyleProfile(userID string, projectID string, input *generation.Input) error {
+	return s.Apply(userID, projectID, input)
+}
+
 func (s *StyleApplication) Apply(userID string, taskProjectID string, input *generation.Input) error {
 	if s.Ready() != nil || input == nil {
 		return generation.ErrExecutionUnavailable

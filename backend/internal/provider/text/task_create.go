@@ -8,6 +8,11 @@ import (
 	"yingce/backend/internal/protocol"
 )
 
+// ExecuteProtocolTextCreate adapts the text runner to the generation protocol port.
+func (r Runner) ExecuteProtocolTextCreate(ctx context.Context, input generation.Input, spec protocol.RequestSpec) ([]byte, *protocol.Result, error) {
+	return r.ExecuteProtocolCreateRequest(ctx, input, spec)
+}
+
 func (r Runner) ExecuteProtocolCreateRequest(ctx context.Context, input generation.Input, spec protocol.RequestSpec) ([]byte, *protocol.Result, error) {
 	wire := ""
 	if input.Mode == "text" {
