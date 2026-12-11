@@ -2,34 +2,47 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 
 	"yingce/backend/internal/agent/runlife"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
-// Retirement adapts the composition root's persistence callbacks to the
-// runlife retirement port without keeping a Host or repository field itself.
+// Retirement adapts repository persistence to the runlife retirement port
+// without keeping a Host: candidates read the repository directly and control
+// writes go through the shared ControlMutator.
 type Retirement struct {
-	Candidates   func(after string, limit int) ([]runlife.RetiredCandidate[*model.CloudAgentExecution], error)
-	Mutate       func(userID, runID string, revision int64, mutate func(*model.CloudAgentExecution) error) error
-	Append       func(run *model.CloudAgentExecution) error
+	Repo         *repository.Repository
+	Control      ControlMutator
+	Append       func(*model.CloudAgentExecution) error
 	ConflictFunc func(error) bool
+}
+
+func NewRetirement(repo *repository.Repository, codec ControlCodec, appendEvent func(*model.CloudAgentExecution) error, conflict func(error) bool) Retirement {
+	return Retirement{Repo: repo, Control: ControlMutator{Repo: repo, Codec: codec}, Append: appendEvent, ConflictFunc: conflict}
 }
 
 var _ runlife.RetirementStore = Retirement{}
 
 func (r Retirement) RetiredCandidates(after string, limit int) ([]runlife.RetiredCandidate[*model.CloudAgentExecution], error) {
-	if r.Candidates == nil {
+	if r.Repo == nil {
 		return nil, runlife.ErrUnavailable
 	}
-	return r.Candidates(after, limit)
+	rows, err := r.Repo.RetiredSubagentCandidates(after, limit)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]runlife.RetiredCandidate[*model.CloudAgentExecution], 0, len(rows))
+	for index := range rows {
+		row := &rows[index]
+		result = append(result, runlife.RetiredCandidate[*model.CloudAgentExecution]{ID: row.ID, WaitKind: row.WaitKind, LegacyFamily: row.LegacyFamily, Checkpoint: json.RawMessage(row.StateJSON), Value: &row.CloudAgentExecution})
+	}
+	return result, nil
 }
 
 func (r Retirement) MutateRetired(userID, runID string, revision int64, mutate func(*model.CloudAgentExecution) error) error {
-	if r.Mutate == nil {
-		return runlife.ErrUnavailable
-	}
-	return r.Mutate(userID, runID, revision, mutate)
+	return r.Control.MutateControl(userID, runID, revision, mutate)
 }
 
 func (r Retirement) AppendRetiredEvent(run *model.CloudAgentExecution) error {
