@@ -81,6 +81,8 @@ func TestCloudAgentContextBudgetUsesLogicalRouteSafeIntersection(t *testing.T) {
 
 }
 
+// TestFitCloudAgentModelContextUsesTokenBudget keeps the bootstrap adapter chain
+// covered; the pure FitModelContext rule lives in internal/agent/context.
 func TestFitCloudAgentModelContextUsesTokenBudget(t *testing.T) {
 
 	request := canonicalAgentRequest{Messages: []map[string]any{{"role": "user", "content": strings.Repeat("中文", 5000)}}}
@@ -97,4 +99,33 @@ func TestFitCloudAgentModelContextUsesTokenBudget(t *testing.T) {
 
 	}
 
+}
+
+// TestFitCloudAgentModelContextRemovesWholeToolRound covers the bootstrap
+// adapter's Role/Remove path and unknown-field retention; the pure rule is
+// covered in internal/agent/context/fit_migration_test.go.
+func TestFitCloudAgentModelContextRemovesWholeToolRound(t *testing.T) {
+	request := canonicalAgentRequest{Messages: []map[string]any{
+		{"role": "user", "content": "goal"},
+		{"role": "assistant", "content": "call"},
+		{"role": "tool", "content": strings.Repeat("中文", 5000)},
+		{"role": "user", "content": "continue", "providerField": 17},
+		{"role": "assistant", "content": "next"},
+		{"role": "user", "content": "tail"},
+	}}
+	if err := fitCloudAgentModelContext(&request, 1_000); err != nil {
+		t.Fatalf("bridge should remove the oversized tool round: %v", err)
+	}
+	if len(request.Messages) != 4 {
+		t.Fatalf("messages = %d, want 4", len(request.Messages))
+	}
+	if role, content := request.Messages[1]["role"], request.Messages[1]["content"]; role != "user" || content != "continue" {
+		t.Fatalf("second message = %v/%v, want user/continue", role, content)
+	}
+	if request.Messages[1]["providerField"] != 17 {
+		t.Fatalf("unknown field lost after trim: %#v", request.Messages[1])
+	}
+	if content := request.Messages[3]["content"]; content != "tail" {
+		t.Fatalf("tail = %v, want tail", content)
+	}
 }
