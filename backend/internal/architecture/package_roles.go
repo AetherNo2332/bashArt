@@ -45,7 +45,7 @@ var packageRoles = map[string]string{
 	"ark": roleCapability, "assets": roleCapability, "audit": roleCapability,
 	"auth": roleCapability, "authz": roleCapability, "billing": roleCapability,
 	"channeladmin": roleCapability, "durablejob": roleCapability, "emailidentity": roleCapability,
-	"emailtpl": roleCapability, "eventbus": roleCapability, "generation": roleCapability, "hostupdate": roleCapability,
+	"emailtpl": roleCapability, "eventbus": roleCapability, "eventsync": roleCapability, "generation": roleCapability, "hostupdate": roleCapability,
 	"identity": roleCapability, "inspirations": roleCapability, "jianying": roleCapability,
 	"logicalmodel": roleCapability, "payment": roleCapability, "policysettings": roleCapability,
 	"poselibrary": roleCapability, "production": roleCapability, "prompts": roleCapability,
