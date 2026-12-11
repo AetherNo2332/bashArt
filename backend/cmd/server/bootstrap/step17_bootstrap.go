@@ -3,7 +3,9 @@ package bootstrap
 import (
 	"errors"
 	"yingce/backend/internal/agent/message"
+	"yingce/backend/internal/agent/sessionmemory/store"
 	"yingce/backend/internal/agent/sessionprincipal"
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvas/agentadapter/runops"
@@ -88,7 +90,7 @@ func prepareStep17AgentFoundation(repo *repository.Repository, svc *Host, dataDi
 	svc.AgentCanvasDocumentPortForStore = canvas.DocumentPortForStore
 	svc.CreateCloudAgentHoldingRun = canvas.CreateHoldingRun
 	svc.AgentSessionSkills = sessionSkills
-	svc.AgentSessionMemoryAdmin = &step17SessionMemoryStore{repo: repo}
+	svc.AgentSessionMemoryAdmin = store.NewAdmin(repo)
 	svc.AgentPrincipalStoreForStore = func(tx *repository.Repository) (sessionprincipal.Store, error) {
 		if tx == nil {
 			return nil, sessionprincipal.ErrUnavailable
@@ -108,7 +110,7 @@ func prepareStep17AgentFoundation(repo *repository.Repository, svc *Host, dataDi
 	svc.AgentSessionHistory = history
 	svc.AgentOperationsRuntime = operations
 	svc.AgentSessionEvents = events
-	svc.AgentPresencePublisher = &step17SessionPresence{hub: svc.CanvasRealtimeHub()}
+	svc.AgentPresencePublisher = agentadapter.NewSessionPresence(svc.CanvasRealtimeHub())
 	return prepareStep17CanvasOperations(repo, svc)
 }
 

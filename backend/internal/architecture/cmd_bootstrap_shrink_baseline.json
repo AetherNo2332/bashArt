@@ -139,8 +139,6 @@
     "cmd/server/bootstrap/step17_session_control.go",
     "cmd/server/bootstrap/step17_session_conversation.go",
     "cmd/server/bootstrap/step17_session_events.go",
-    "cmd/server/bootstrap/step17_session_memory.go",
-    "cmd/server/bootstrap/step17_session_presence.go",
     "cmd/server/bootstrap/step17_session_principal.go",
     "cmd/server/bootstrap/step17_session_skill.go",
     "cmd/server/bootstrap/step17_session_skill_usage.go",
@@ -176,7 +174,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 32584,
+  "total_lines": 32513,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",
