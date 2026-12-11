@@ -347,7 +347,6 @@ type Host struct {
 	domainWorkerStarters   []func()
 	workerRuntimeMu        sync.Mutex
 	taskDispatcherWake     chan struct{}
-	agentConflictStreak    map[string]int
 	characterTaskMu        sync.Mutex
 	coordinator            *platform.Coordinator
 	platform               *platform.Service
