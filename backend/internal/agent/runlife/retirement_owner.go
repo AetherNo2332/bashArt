@@ -13,7 +13,6 @@ type RetirementStore interface {
 	MutateRetired(userID, runID string, revision int64, mutate func(*model.CloudAgentExecution) error) error
 	AppendRetiredEvent(run *model.CloudAgentExecution) error
 	Conflict(error) bool
-	Sweep(context.Context) (int, error)
 }
 
 // StopRetiredRun preserves the legacy retirement write: terminal rows stay

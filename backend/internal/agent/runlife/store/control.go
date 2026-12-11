@@ -6,10 +6,11 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-// ControlCodec converts control rows to and from their runtime payload.
+// ControlCodec probes and upgrades the runtime checkpoint payload without
+// exposing a dynamic state type to the persistence owner.
 type ControlCodec interface {
-	Decode(*model.CloudAgentExecution) (any, error)
-	Save(*model.CloudAgentExecution, any) error
+	Decodable(*model.CloudAgentExecution) bool
+	Upgrade(*model.CloudAgentExecution) error
 }
 
 // ControlMutator owns the shared control-plane CAS write. It holds only the
@@ -43,13 +44,9 @@ func (m ControlMutator) MutateControlTx(userID, runID string, revision int64, mu
 	if err != nil {
 		return err
 	}
-	if _, legacyErr := m.Codec.Decode(row); row.CheckpointVersion < model.CloudAgentCheckpointVersion && legacyErr == nil {
+	if row.CheckpointVersion < model.CloudAgentCheckpointVersion && m.Codec.Decodable(row) {
 		return m.Repo.MutateCloudAgent(userID, runID, revision, func(run *model.CloudAgentExecution, repo *repository.Repository) error {
-			state, err := m.Codec.Decode(run)
-			if err != nil {
-				return err
-			}
-			if err := m.Codec.Save(run, state); err != nil {
+			if err := m.Codec.Upgrade(run); err != nil {
 				return err
 			}
 			return mutate(run, repo)

@@ -6,6 +6,7 @@ import (
 	"time"
 	"yingce/backend/internal/agent/checkpointpatch"
 	"yingce/backend/internal/agent/pi"
+	runliestore "yingce/backend/internal/agent/runlife/store"
 	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
@@ -22,28 +23,6 @@ type PiWorkerRecoveryView = pi.WorkerRecoveryView
 var workerRecoveryView = pi.RecoveryView
 var recoveryBusinessIdentity = pi.RecoveryBusinessIdentity
 
-// Upgrade valid legacy checkpoints through the existing transcript writer.
-// Damaged checkpoints still use the control-only terminal path.
-func (s *Host) mutatePiControl(userID, runID string, revision int64, fn func(*model.CloudAgentExecution, *repository.Repository) error) error {
-	row, err := s.repo.CloudAgentControlRow(userID, runID)
-	if err != nil {
-		return err
-	}
-	_, legacyDecodeErr := cloudAgentDecode(row)
-	if row.CheckpointVersion < model.CloudAgentCheckpointVersion && legacyDecodeErr == nil {
-		return s.repo.MutateCloudAgent(userID, runID, revision, func(run *model.CloudAgentExecution, repo *repository.Repository) error {
-			state, err := cloudAgentDecode(run)
-			if err != nil {
-				return err
-			}
-			if err = cloudAgentSave(run, &state); err != nil {
-				return err
-			}
-			return fn(run, repo)
-		})
-	}
-	return s.repo.MutateCloudAgentControl(userID, runID, revision, fn)
-}
 func appendWorkerEvent(run *model.CloudAgentExecution, kind string, payload map[string]any) error {
 	sequence := run.EventCount + 1
 	event := cloudAgentEvent{EventID: fmt.Sprintf("%s:%d", run.ID, sequence), RunID: run.ID, Seq: sequence, Type: kind, Payload: payload, CreatedAt: time.Now().UTC()}
@@ -73,7 +52,7 @@ func (h piRecoveryHost) VerifyStep(run *model.CloudAgentExecution, input PiWorke
 	return h.service.piWorkerRecoveryStepMatches(run.UserID, run.ID, run, input)
 }
 func (h piRecoveryHost) Mutate(userID, runID string, revision int64, apply func(*model.CloudAgentExecution, pi.RecoveryTransaction) error) error {
-	return h.service.mutatePiControl(userID, runID, revision, func(row *model.CloudAgentExecution, tx *repository.Repository) error {
+	return runliestore.ControlMutator{Repo: h.service.repo, Codec: cloudAgentControlCodec{}}.MutateControlTx(userID, runID, revision, func(row *model.CloudAgentExecution, tx *repository.Repository) error {
 		return apply(row, piRecoveryTransaction{tx})
 	})
 }
@@ -138,7 +117,7 @@ func (h piRecoverySweepHost) Protected(run model.CloudAgentExecution) (bool, err
 	return h.service.repo.WorkerRecoveryProtectedWait(run)
 }
 func (h piRecoverySweepHost) Mutate(run model.CloudAgentExecution, apply func(*model.CloudAgentExecution) error) error {
-	return h.service.mutatePiControl(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error { return apply(current) })
+	return runliestore.ControlMutator{Repo: h.service.repo, Codec: cloudAgentControlCodec{}}.MutateControl(run.UserID, run.ID, run.Revision, apply)
 }
 func (h piRecoverySweepHost) Fail(run *model.CloudAgentExecution, reason, message string) error {
 	return failWorkerRecovery(run, reason, message)

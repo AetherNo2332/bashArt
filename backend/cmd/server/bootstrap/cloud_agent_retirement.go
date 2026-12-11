@@ -25,7 +25,7 @@ import (
 func retiredSubagentRuntime(raw string) bool { return runlife.RetiredCheckpoint(json.RawMessage(raw)) }
 
 // retiredSubagentStore adapts Host persistence to the runlife retirement port.
-func (s *Host) retiredSubagentStore() runlife.RetirementStore {
+func (s *Host) retiredSubagentStore() runliestore.RetirementOwner {
 	return runliestore.NewRetirement(s.repo, cloudAgentControlCodec{},
 		func(run *model.CloudAgentExecution) error {
 			return appendWorkerEvent(run, "run_failed", map[string]any{"reason": runlife.RetiredReason, "text": runlife.RetiredMessage})
@@ -37,14 +37,19 @@ func (s *Host) retiredSubagentStore() runlife.RetirementStore {
 // without capturing Host: decode and save stay package-level functions.
 type cloudAgentControlCodec struct{}
 
-// Decode upgrades and decodes the current control row.
-func (cloudAgentControlCodec) Decode(run *model.CloudAgentExecution) (any, error) {
-	return cloudAgentDecode(run)
+// Decodable reports whether the control row can be decoded before the CAS
+// transaction; Upgrade re-decodes and saves it inside the same transaction.
+func (cloudAgentControlCodec) Decodable(run *model.CloudAgentExecution) bool {
+	_, err := cloudAgentDecode(run)
+	return err == nil
 }
 
-// Save persists the upgraded checkpoint through the transcript writer.
-func (cloudAgentControlCodec) Save(run *model.CloudAgentExecution, state any) error {
-	decoded := state.(cloudAgentRuntime)
+// Upgrade persists the upgraded checkpoint through the transcript writer.
+func (cloudAgentControlCodec) Upgrade(run *model.CloudAgentExecution) error {
+	decoded, err := cloudAgentDecode(run)
+	if err != nil {
+		return err
+	}
 	return cloudAgentSave(run, &decoded)
 }
 func retiredSubagentExecutionError(run *model.CloudAgentExecution) error {

@@ -25,6 +25,15 @@ func NewRetirement(repo *repository.Repository, codec ControlCodec, appendEvent 
 
 var _ runlife.RetirementStore = Retirement{}
 
+// RetirementOwner adds the caller-consumed sweep entrypoint; the minimal
+// runlife.RetirementStore stays free of the high-level sweep operation.
+type RetirementOwner interface {
+	runlife.RetirementStore
+	Sweep(context.Context) (int, error)
+}
+
+var _ RetirementOwner = Retirement{}
+
 func (r Retirement) RetiredCandidates(after string, limit int) ([]runlife.RetiredCandidate[*model.CloudAgentExecution], error) {
 	if r.Repo == nil {
 		return nil, runlife.ErrUnavailable
