@@ -28,10 +28,12 @@ type RunPolicy interface {
 }
 
 // CanvasCommandFactory owns strict command assembly and the document
-// comparison used to detect no-op or conflicting canvas saves.
-type CanvasCommandFactory interface {
-	Commands(*repository.Repository) (*commands.Service, error)
-	Comparable(commands.Document) commands.Document
+// comparison used to detect no-op or conflicting canvas saves. The function
+// values are typed at construction so the exported options do not expose the
+// canvas document map or a GORM repository.
+type CanvasCommandFactory struct {
+	Commands   any
+	Comparable any
 }
 
 // ReferenceStore is the resource lookup port used by creation references.
@@ -54,19 +56,28 @@ type CreationStore struct {
 	repo       *repository.Repository
 	principal  TaskPrincipal
 	policy     RunPolicy
-	canvas     CanvasCommandFactory
+	commands   func(*repository.Repository) (*commands.Service, error)
+	comparable func(commands.Document) commands.Document
 	references *cp.ReferenceService
 }
 
 var _ cpapp.RunStore = (*CreationStore)(nil)
 
 func NewCreationStore(o CreationStoreOptions) (*CreationStore, error) {
-	if o.Repository == nil || o.Principal == nil || o.Policy == nil || o.Canvas == nil || o.References == nil {
+	if o.Repository == nil || o.Principal == nil || o.Policy == nil || o.Canvas.Commands == nil || o.Canvas.Comparable == nil || o.References == nil {
+		return nil, cpapp.ErrApplicationUnavailable
+	}
+	commandsFunc, ok := o.Canvas.Commands.(func(*repository.Repository) (*commands.Service, error))
+	if !ok {
+		return nil, cpapp.ErrApplicationUnavailable
+	}
+	comparableFunc, ok := o.Canvas.Comparable.(func(commands.Document) commands.Document)
+	if !ok {
 		return nil, cpapp.ErrApplicationUnavailable
 	}
 	return &CreationStore{
 		repo: o.Repository, principal: o.Principal, policy: o.Policy,
-		canvas: o.Canvas, references: cp.NewReferenceService(o.References),
+		commands: commandsFunc, comparable: comparableFunc, references: cp.NewReferenceService(o.References),
 	}, nil
 }
 
@@ -101,7 +112,7 @@ func (s *CreationStore) MutateCreationRun(user, id string, fn func(*model.Creati
 	return Error(s.repo.MutateCreationRun(user, id, func(run *model.CreationRun, tx *repository.Repository) error {
 		scoped := &CreationStore{
 			repo: tx, principal: s.principal, policy: s.policy,
-			canvas: s.canvas, references: s.references,
+			commands: s.commands, comparable: s.comparable, references: s.references,
 		}
 		return fn(run, scoped)
 	}))
@@ -206,7 +217,7 @@ func (s *CreationStore) CommitCreationTask(task *model.Task, order *model.Billin
 }
 
 func (s *CreationStore) CreateCreationCanvas(principal identity.Principal, id, title string, raw json.RawMessage) error {
-	commandsService, err := s.canvas.Commands(s.repo)
+	commandsService, err := s.commands(s.repo)
 	if err != nil {
 		return err
 	}
@@ -237,7 +248,7 @@ func (s *CreationStore) SaveCreationCanvas(project *model.CanvasProject, before,
 	if err != nil {
 		return err
 	}
-	commandsService, err := s.canvas.Commands(s.repo)
+	commandsService, err := s.commands(s.repo)
 	if err != nil {
 		return err
 	}
@@ -248,10 +259,10 @@ func (s *CreationStore) SaveCreationCanvas(project *model.CanvasProject, before,
 		ActorKind: commands.ActorKindAgent, LeaseHolder: repository.LeaseHolder{Kind: repository.LeaseHolderAgent},
 		ExpectedRevision: &revision, PreserveHistory: true, HistoryReason: "automatic",
 		Mutate: func(_ *repository.Repository, current *model.CanvasProject, doc commands.Document, now time.Time) (commands.DocumentCommitMutation, error) {
-			if !reflect.DeepEqual(s.canvas.Comparable(doc), s.canvas.Comparable(old)) {
+			if !reflect.DeepEqual(s.comparable(doc), s.comparable(old)) {
 				return commands.DocumentCommitMutation{}, repository.ErrCreationConflict
 			}
-			if reflect.DeepEqual(s.canvas.Comparable(next), s.canvas.Comparable(doc)) {
+			if reflect.DeepEqual(s.comparable(next), s.comparable(doc)) {
 				return commands.DocumentCommitMutation{NoOp: true}, nil
 			}
 			delete(next, "revision")

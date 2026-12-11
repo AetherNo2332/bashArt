@@ -47,15 +47,6 @@ func (h creationCanvas) ValidateCanvasMediaAssets(user string, raw json.RawMessa
 	return h.validate(user, raw)
 }
 
-// Commands and Comparable bind the canvas wiring to the creation store without
-// moving Host state into the store package.
-func (h creationCanvas) Commands(repo *repository.Repository) (*commands.Service, error) {
-	return strictCanvasCommands(repo, h.svc)
-}
-func (h creationCanvas) Comparable(doc commands.Document) commands.Document {
-	return canvasComparable(doc)
-}
-
 func newCreationApplication(repo *repository.Repository, svc *Host, validate func(string, json.RawMessage) error) (*cp.Application, error) {
 	if repo == nil || svc == nil || validate == nil {
 		return nil, cp.ErrApplicationUnavailable
@@ -63,7 +54,13 @@ func newCreationApplication(repo *repository.Repository, svc *Host, validate fun
 	canvas := creationCanvas{svc: svc, validate: validate}
 	store, err := cpstore.NewCreationStore(cpstore.CreationStoreOptions{
 		Repository: repo, Principal: svc, Policy: svc.Platform(),
-		Canvas: canvas, References: cpstore.NewResources(repo),
+		Canvas: cpstore.CanvasCommandFactory{
+			Commands: func(repo *repository.Repository) (*commands.Service, error) {
+				return strictCanvasCommands(repo, svc)
+			},
+			Comparable: canvasComparable,
+		},
+		References: cpstore.NewResources(repo),
 	})
 	if err != nil {
 		return nil, err

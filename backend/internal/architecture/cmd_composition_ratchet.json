@@ -3005,16 +3005,6 @@
       "id": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseStore",
       "max": 1,
       "reason": "S1-02a binds Pi claim/fail persistence in one package helper; same boundary rule and limit"
-    },
-    {
-      "id": "cmd/server/bootstrap/creation_store.go:boundary:creationCanvas.Commands",
-      "max": 1,
-      "reason": "creationCanvas.Commands carries the same GORM boundary as the removed creationStore"
-    },
-    {
-      "id": "cmd/server/bootstrap/creation_store.go:signature:creationCanvas.Comparable",
-      "max": 1,
-      "reason": "creationCanvas.Comparable carries the same canvas document codec as the removed creationStore signature"
     }
   ],
   "moves": [
@@ -3907,16 +3897,6 @@
       "from": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseHost",
       "to": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseStore",
       "reason": "S1-02a replaces piLeaseHost with one package-level lease-store binder; same rule kind and limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/creation_store.go:boundary:creationStore",
-      "to": "cmd/server/bootstrap/creation_store.go:boundary:creationCanvas.Commands",
-      "reason": "S1-13-C semantic move; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/creation_store.go:signature:creationStore.MutateCreationRun",
-      "to": "cmd/server/bootstrap/creation_store.go:signature:creationCanvas.Comparable",
-      "reason": "S1-13-C semantic move; same rule kind and unchanged limit"
     }
   ]
 }
