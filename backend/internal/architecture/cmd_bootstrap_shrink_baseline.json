@@ -49,14 +49,11 @@
     "cmd/server/bootstrap/foundation_bootstrap.go",
     "cmd/server/bootstrap/generation_ark_assets.go",
     "cmd/server/bootstrap/generation_bootstrap.go",
-    "cmd/server/bootstrap/generation_codec.go",
     "cmd/server/bootstrap/generation_consumers.go",
     "cmd/server/bootstrap/generation_dispatch.go",
     "cmd/server/bootstrap/generation_effects.go",
-    "cmd/server/bootstrap/generation_host.go",
     "cmd/server/bootstrap/generation_legacy_media.go",
     "cmd/server/bootstrap/generation_runtime.go",
-    "cmd/server/bootstrap/generation_store.go",
     "cmd/server/bootstrap/generation_text.go",
     "cmd/server/bootstrap/host_0.go",
     "cmd/server/bootstrap/host_1.go",
@@ -152,7 +149,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 24624,
+  "total_lines": 24273,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",
