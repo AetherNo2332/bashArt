@@ -317,10 +317,6 @@ func cloudAgentRouteCapacities(routes []logicalmodel.CachedLogicalRoute, normali
 	return agentruntime.LogicalRouteCapacities(cloudAgentRouteFacts(routes), cloudAgentRouteCapacityResolver(routes, normalize))
 }
 
-func cloudAgentRouteIntersectionBudget(routes []logicalmodel.CachedLogicalRoute, normalize func(*model.ChannelModel) (*generation.ModelCapabilityConfig, error), stepOutput ...int) (cloudAgentContextBudget, bool) {
-	return agentruntime.LogicalRouteIntersectionBudget(cloudAgentRouteFacts(routes), cloudAgentRouteCapacityResolver(routes, normalize), stepOutput...)
-}
-
 var cloudAgentEstimatedTokens = agentruntime.EstimatedTokens
 
 func cloudAgentRequestEstimatedTokens(request *canonicalAgentRequest) (int, error) {
