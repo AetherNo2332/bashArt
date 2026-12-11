@@ -38,7 +38,7 @@ type piHistoricalFinishHost struct {
 }
 
 func (h piHistoricalFinishHost) HistoricalFinish(runID string) (*pi.HistoricalFinishState, error) {
-	previous, err := piHistoricalRunState(h.service, h.current, runID, h.states)
+	previous, err := h.service.piHistoricalRunState(h.current, runID, h.states)
 	if err != nil || previous == nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (h piHistoricalFinishHost) HistoricalFinish(runID string) (*pi.HistoricalFi
 		return piToolReceipt(previous, previous.PiToolBatchTaskID, callID)
 	}), nil
 }
-func piHistoricalRunState(s *Host, current *model.CloudAgentExecution, runID string, states map[string]*cloudAgentRuntime) (*cloudAgentRuntime, error) {
+func (s *Host) piHistoricalRunState(current *model.CloudAgentExecution, runID string, states map[string]*cloudAgentRuntime) (*cloudAgentRuntime, error) {
 	if previous, loaded := states[runID]; loaded {
 		return previous, nil
 	}
@@ -161,7 +161,7 @@ func (s *Host) settleCloudAgentToolResult(tc *cloudAgentToolCheckpoint, current 
 	readLoop := errors.As(toolErr, &loop)
 	return sessiontools.Settle(sessiontools.Settlement{Name: call.Function.Name, ToolError: toolErr,
 		Write: canvasruntime.WriteCall(call), ReadLoop: readLoop, BusinessError: toolErr == nil || cloudAgentToolErrorIsBusiness(toolErr), BatchPending: cloudAgentGenerateBatchPending(state, call)}, sessiontools.SettlementPorts{
-		Observe:    func() { observeCloudAgentDispatchedTool(s, run, state, call, toolErr) },
+		Observe:    func() { s.observeCloudAgentDispatchedTool(run, state, call, toolErr) },
 		Invalidate: func() { cloudAgentInvalidateReadCache(state) },
 		ReadLoop: func() error {
 			cloudAgentRecordToolResult(current, state, call, result, toolErr)
@@ -182,12 +182,12 @@ func (s *Host) settleCloudAgentToolResult(tc *cloudAgentToolCheckpoint, current 
 			current.Status = "completed"
 			return saveCloudAgentToolCheckpoint(current, state, outcome)
 		},
-		Finish:  func() (bool, error) { return settleCloudAgentFinishRun(s, tc, current, result) },
+		Finish:  func() (bool, error) { return s.settleCloudAgentFinishRun(tc, current, result) },
 		Receipt: func() { cloudAgentRecordToolResult(current, state, call, result, toolErr) },
 		Save:    func() error { return saveCloudAgentToolCheckpoint(current, state, outcome) },
 	})
 }
-func observeCloudAgentDispatchedTool(s *Host, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, err error) {
+func (s *Host) observeCloudAgentDispatchedTool(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, err error) {
 	status, reason := observability.StatusCompleted, ""
 	if err != nil {
 		status = observability.StatusFailed
@@ -204,7 +204,7 @@ func saveCloudAgentToolCheckpoint(current *model.CloudAgentExecution, state *clo
 	}
 	return cloudAgentSave(current, state)
 }
-func settleCloudAgentFinishRun(s *Host, tc *cloudAgentToolCheckpoint, current *model.CloudAgentExecution, result any) (bool, error) {
+func (s *Host) settleCloudAgentFinishRun(tc *cloudAgentToolCheckpoint, current *model.CloudAgentExecution, result any) (bool, error) {
 	run, state, call := tc.run, tc.state, tc.call
 	return sessiontools.Finish(sessiontools.FinishFacts{Accepted: sessiontools.FinishAccepted(result), Exhausted: sessiontools.FinishExhausted(result), Continuation: tc.finishContinuation != nil && tc.finishBatch != nil}, sessiontools.FinishPorts{
 		Arm: func() error {
