@@ -367,15 +367,14 @@ type Host struct {
 	canvasRealtime   *canvas.RealtimeHub
 	// 以下为云端 Agent 运行时：独立 Node Worker（agent/）领取运行，后端负责调度、
 	// 画布命令、工具操作与消息队列。
-	agentSkillDefaultsMu  sync.Mutex
-	canvasCommands        *commands.Service
-	canvasTasks           *tasks.Service
-	canvasResultSink      *canvasadapter.ResultSink
-	canvasResultRouter    *taskmod.SinkRouter
-	observability         *observability.Aggregator
-	observabilityExporter *observability.Exporter
-	mediaBatches          *mediaflow.BatchCoordinator
-	memoryDoc             *document.Service
+	agentSkillDefaultsMu sync.Mutex
+	canvasCommands       *commands.Service
+	canvasTasks          *tasks.Service
+	canvasResultSink     *canvasadapter.ResultSink
+	canvasResultRouter   *taskmod.SinkRouter
+	observability        *observability.Runtime
+	mediaBatches         *mediaflow.BatchCoordinator
+	memoryDoc            *document.Service
 }
 
 const taskLogPayloadLimit = 4000
