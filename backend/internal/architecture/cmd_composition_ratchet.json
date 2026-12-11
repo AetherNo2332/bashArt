@@ -2257,11 +2257,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:step17BusinessRead:cmd_receiver_methods",
-      "max": 10,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:step17CanvasDirectorOperation:cmd_receiver_methods",
       "max": 7,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -2274,16 +2269,6 @@
     {
       "id": "cmd/server/bootstrap:receiver:step17CanvasHost:cmd_receiver_methods",
       "max": 8,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:step17CanvasMediaLibrary:cmd_receiver_methods",
-      "max": 10,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:step17CanvasNodes:cmd_receiver_methods",
-      "max": 12,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -2304,16 +2289,6 @@
     {
       "id": "cmd/server/bootstrap:receiver:step17MediaTransaction:cmd_receiver_methods",
       "max": 15,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:step17StoryboardExecution:cmd_receiver_methods",
-      "max": 6,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:step17StoryboardSplit:cmd_receiver_methods",
-      "max": 6,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -2350,6 +2325,11 @@
       "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:cloudAgentRunCreation",
       "max": 1,
       "reason": "S1-03 replaces the dead Host.cloudAgentRunStoreError boundary with one run-creation binder; same rule kind and limit"
+    },
+    {
+      "id": "cmd/server/bootstrap/step17_storyboard_execution.go:cmd_mixed_domains",
+      "max": 2,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     }
   ],
   "moves": [
