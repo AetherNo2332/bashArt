@@ -44,7 +44,7 @@ func newTransactionModelRuntime(repo *repository.Repository, deps logicalmodel.R
 	if repo == nil {
 		return nil, logicalmodel.ErrRuntimeUnavailable
 	}
-	store := accessTaskStore{
+	accessTasks := accessTaskStore{
 		Next:    repo.NextPrefixedID,
 		Create:  repo.CreateRouteAttempt,
 		Channel: repo.SystemChannel,
@@ -60,7 +60,7 @@ func newTransactionModelRuntime(repo *repository.Repository, deps logicalmodel.R
 	deps.Coordinator = nil
 	deps.FeatureEnabled = platform.New(repo, nil, nil).FeatureEnabled
 	deps.CreateDirectAttempt = func(t *model.Task) (*model.RouteAttempt, error) {
-		return taskapp.CreateDirectAttempt(store, t)
+		return taskapp.CreateDirectAttempt(accessTasks, t)
 	}
 	var runtime *logicalmodel.Runtime
 	project := func(snapshot *modelaccess.GroupAccess) (*logicalmodel.Access, error) {
@@ -69,7 +69,7 @@ func newTransactionModelRuntime(repo *repository.Repository, deps logicalmodel.R
 			if runtime == nil {
 				return nil, logicalmodel.ErrRuntimeUnavailable
 			}
-			selection, err := taskapp.NewSystemSelection(store, runtime.NormalizedChannelModelCapabilityRaw)
+			selection, err := taskapp.NewSystemSelection(accessTasks, runtime.NormalizedChannelModelCapabilityRaw)
 			if err != nil {
 				return nil, err
 			}
