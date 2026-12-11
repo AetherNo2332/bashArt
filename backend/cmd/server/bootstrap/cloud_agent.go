@@ -371,7 +371,7 @@ func (s *Host) CloudAgentRun(userID, id string, options ...CloudAgentRunViewOpti
 		return nil, err
 	}
 	return cloudAgentExecutionOutput(cloudAgentOutputDeps{
-		run: s.repo.CloudAgent, task: s.repo.TaskForUser,
+		run: s.repo.CloudAgent, task: s.repo.TaskForUser, orders: s.repo.BillingOrdersByTaskIDs,
 		events: s.cloudAgentRunEventsForView, eventCount: s.cloudAgentRunEventCount,
 	}, userID, ref.Identity, ref.State, options...)
 }

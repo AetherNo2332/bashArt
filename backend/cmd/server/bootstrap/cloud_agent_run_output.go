@@ -24,6 +24,7 @@ type cloudAgentOutputDeps struct {
 	task       func(string, string) (*model.Task, error)
 	events     func(string, *model.CloudAgentExecution, *cloudAgentRuntime, int, int, ...bool) []cloudAgentEvent
 	eventCount func(string, *model.CloudAgentExecution, *cloudAgentRuntime) int
+	orders     func(string, []string) ([]model.BillingOrder, error)
 }
 
 func cloudAgentExecutionOutput(deps cloudAgentOutputDeps, userID string, identity cloudAgentRunIdentity, initial cloudAgentState, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
@@ -78,7 +79,7 @@ func cloudAgentExecutionOutput(deps cloudAgentOutputDeps, userID string, identit
 	if err != nil {
 		return nil, err
 	}
-	orders, err := s.repo.BillingOrdersByTaskIDs(userID, state.TaskIDs)
+	orders, err := deps.orders(userID, state.TaskIDs)
 	if err != nil {
 		return nil, err
 	}
