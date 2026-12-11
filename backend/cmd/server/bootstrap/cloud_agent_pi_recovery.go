@@ -218,31 +218,7 @@ func piRunContextMessages(state *cloudAgentRuntime) []PiRunContextMessage {
 const piStalledLeasePeriods = 6
 const piUnclaimedRunTimeout = 30 * time.Minute
 
-func (s *Host) SweepStalledPiAgentRuns() (int, error) {
-	cutoff := time.Now().UTC().Add(-piStalledLeasePeriods * piAgentLeaseDuration)
-	runs, err := s.repo.StalledPiAgentRuns(cutoff, 50)
-	if err != nil {
-		return 0, err
-	}
-	return s.sweepPiRuns(runs, "pi_worker_stalled",
-		"Pi worker 长时间未推进本轮（租约过期且无进展），已停止；请检查 agent 服务日志后重试")
-}
-func (s *Host) SweepUnclaimedPiAgentRuns() (int, error) {
-	cutoff := time.Now().Add(-piUnclaimedRunTimeout)
-	runs, err := s.repo.UnclaimedPiAgentRuns(cutoff, 50)
-	if err != nil {
-		return 0, err
-	}
-	return s.sweepPiRuns(runs, "pi_worker_unavailable",
-		"本轮长时间没有 Pi worker 领取，已停止；请确认 agent 服务已启动且 CANVAS_AGENT_INTERNAL_TOKEN 与后端一致，然后重试")
-}
-
-type piStalledSweepHost struct{ service *Host }
-
-func (h piStalledSweepHost) Mutate(run model.CloudAgentExecution, apply func(*model.CloudAgentExecution) error) error {
-	return h.service.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error { return apply(current) })
-}
-func (h piStalledSweepHost) Fail(current *model.CloudAgentExecution, reason, message string) error {
+func stalledFail(current *model.CloudAgentExecution, reason, message string) error {
 	state, err := cloudAgentDecode(current)
 	if err != nil {
 		return err
@@ -252,12 +228,6 @@ func (h piStalledSweepHost) Fail(current *model.CloudAgentExecution, reason, mes
 	current.CleanupPending = true
 	state.event(current.ID, "run_failed", map[string]any{"text": message, "reason": reason})
 	return cloudAgentSave(current, &state)
-}
-func (h piStalledSweepHost) Conflict(err error) bool {
-	return errors.Is(err, repository.ErrCreationConflict)
-}
-func (s *Host) sweepPiRuns(runs []model.CloudAgentExecution, reason, message string) (int, error) {
-	return pi.SweepStalled(piStalledSweepHost{s}, runs, reason, message)
 }
 func (s *Host) PiFailRun(userID, runID, owner, reason string) error {
 	run, err := s.piAgentLeaseRow(userID, runID, owner, false)

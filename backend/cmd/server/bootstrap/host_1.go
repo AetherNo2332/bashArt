@@ -96,7 +96,8 @@ func (s *Host) StartWorker() {
 	if err := s.AgentMessageRuntime.Start(); err != nil {
 		slog.Error("agent messages start failed", "error", err)
 	}
-	if err := watchdog.Start(s.WorkerRuntime(), watchdog.Binding{Retired: s.retiredSubagentStore().Sweep, Recoveries: s.SweepWorkerRecoveries, Stalled: s.SweepStalledPiAgentRuns, Unclaimed: s.SweepUnclaimedPiAgentRuns, Generations: s.SettlePendingCloudAgentGenerations, Cleanups: s.DrainPendingPiAgentCleanups}); err != nil {
+	sweeper := s.workerRecoverySweeper()
+	if err := watchdog.Start(s.WorkerRuntime(), watchdog.Binding{Retired: s.retiredSubagentStore().Sweep, Recoveries: sweeper.SweepRecoveries, Stalled: sweeper.SweepStalled, Unclaimed: sweeper.SweepUnclaimed, Generations: s.SettlePendingCloudAgentGenerations, Cleanups: s.DrainPendingPiAgentCleanups}); err != nil {
 		slog.Error("agent watchdog start failed", "error", err)
 	}
 	_ = ctx

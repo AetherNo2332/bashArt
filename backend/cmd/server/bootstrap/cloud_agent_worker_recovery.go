@@ -2,10 +2,12 @@ package bootstrap
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 	"yingce/backend/internal/agent/checkpointpatch"
 	"yingce/backend/internal/agent/pi"
+	pistore "yingce/backend/internal/agent/pi/store"
 	runliestore "yingce/backend/internal/agent/runlife/store"
 	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -108,23 +110,22 @@ func piScheduleWorkerRecovery(current *model.CloudAgentExecution, repo *reposito
 	return pi.ScheduleWorkerRecovery(current, piRecoveryTransaction{repo}, input, worker, epoch, now)
 }
 
-type piRecoverySweepHost struct{ service *Host }
-
-func (h piRecoverySweepHost) Runs(after string, limit int) ([]model.CloudAgentExecution, error) {
-	return h.service.repo.WorkerRecoveryRuns(after, limit)
-}
-func (h piRecoverySweepHost) Protected(run model.CloudAgentExecution) (bool, error) {
-	return h.service.repo.WorkerRecoveryProtectedWait(run)
-}
-func (h piRecoverySweepHost) Mutate(run model.CloudAgentExecution, apply func(*model.CloudAgentExecution) error) error {
-	return runliestore.ControlMutator{Repo: h.service.repo, Codec: cloudAgentControlCodec{}}.MutateControl(run.UserID, run.ID, run.Revision, apply)
-}
-func (h piRecoverySweepHost) Fail(run *model.CloudAgentExecution, reason, message string) error {
-	return failWorkerRecovery(run, reason, message)
-}
-func (h piRecoverySweepHost) Conflict(err error) bool { return err == repository.ErrCreationConflict }
-func (s *Host) SweepWorkerRecoveries() (int, error) {
-	return pi.SweepRecoveries(piRecoverySweepHost{s})
+// workerRecoverySweeper composes the recovery and stalled sweep owners so the
+// watchdog keeps one narrow binding and bootstrap holds no owner type.
+func (s *Host) workerRecoverySweeper() pistore.SweepOwner {
+	return pistore.WorkerRecoverySweeper{
+		Recoveries: pistore.RecoverySweeper{
+			Repo:     s.repo,
+			Control:  runliestore.ControlMutator{Repo: s.repo, Codec: cloudAgentControlCodec{}},
+			Fail:     failWorkerRecovery,
+			Conflict: func(err error) bool { return err == repository.ErrCreationConflict },
+		},
+		Stalled: pistore.StalledSweeper{
+			Repo:     s.repo,
+			Fail:     stalledFail,
+			Conflict: func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) },
+		},
+	}
 }
 
 // Approval adapters expose only this call's facts and checkpoint codec. All

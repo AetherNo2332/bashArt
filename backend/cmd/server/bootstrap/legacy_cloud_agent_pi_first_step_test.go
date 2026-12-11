@@ -403,7 +403,7 @@ func TestPiCleanupDrainRefundsUnstartedRun(t *testing.T) {
 		t.Fatalf("前置：占位预留应仍未结，实际 %d 笔", len(orders))
 	}
 
-	swept, err := s.SweepUnclaimedPiAgentRuns()
+	swept, err := s.workerRecoverySweeper().SweepUnclaimed()
 	if err != nil {
 		t.Fatalf("清扫未领取运行失败: %v", err)
 	}
