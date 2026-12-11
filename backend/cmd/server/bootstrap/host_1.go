@@ -91,7 +91,7 @@ func (s *Host) taskBilling() *taskruntime.BillingCoordinator {
 }
 
 func (s *Host) StartWorker() {
-	ctx, started := s.processRuntime().Start()
+	ctx, started := hostProcess(s).Start()
 	if !started {
 		return
 	}
@@ -121,21 +121,21 @@ func (s *Host) RecordObservability(event observability.Event) {
 	}
 }
 
-func (s *Host) BeginDrain() { s.processRuntime().BeginDrain() }
+func (s *Host) BeginDrain() { hostProcess(s).BeginDrain() }
 
 func (s *Host) StopWorker(ctx context.Context) error {
-	err := s.processRuntime().Stop(ctx)
+	err := hostProcess(s).Stop(ctx)
 	if s.observabilityExporter != nil {
 		s.observabilityExporter.CloseContext(ctx)
 	}
 	return err
 }
 
-func (s *Host) IsDraining() bool { return s.processRuntime().IsDraining() }
+func (s *Host) IsDraining() bool { return hostProcess(s).IsDraining() }
 
-func (s *Host) ActiveWorkerTasks() int64 { return s.processRuntime().ActiveTaskCount() }
+func (s *Host) ActiveWorkerTasks() int64 { return hostProcess(s).ActiveTaskCount() }
 
-func (s *Host) processRuntime() *platform.Process {
+func hostProcess(s *Host) *platform.Process {
 	if s == nil {
 		return platform.NewProcess()
 	}
@@ -148,11 +148,11 @@ func (s *Host) processRuntime() *platform.Process {
 }
 
 func (s *Host) backgroundWorkers() *platform.Worker {
-	return s.processRuntime().Worker()
+	return hostProcess(s).Worker()
 }
 
 func (s *Host) runWorkerLoop(fn func(context.Context)) bool {
-	return s.processRuntime().GoLoop(fn)
+	return hostProcess(s).GoLoop(fn)
 }
 
 func stringValue(value any) string {
