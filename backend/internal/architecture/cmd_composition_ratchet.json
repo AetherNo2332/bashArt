@@ -1797,16 +1797,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/task_cancellation.go:boundary:cancellationInput",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_cancellation.go:boundary:cancellationStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/task_cancellation.go:boundary:configureTaskCancellation",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1862,41 +1852,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/task_lifecycle.go:boundary:cancelHost",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_lifecycle.go:boundary:retryHost",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_lifecycle.go:boundary:taskLifecycle",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_lifecycle.go:signature:retryHost.CappedRetryBillingOrder",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_lifecycle.go:signature:retryHost.PrepareLogicalRetry",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_lifecycle.go:signature:retryHost.RequireCustomChannels",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_lifecycle.go:signature:retryHost.RequireTaskFeatures",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/task_media_provider.go:boundary:mediaPrepareVideoQuery",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1928,11 +1883,6 @@
     },
     {
       "id": "cmd/server/bootstrap/task_media_registration.go:signature:mediaAssetHost.DecodeCheckpoint",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_media_runtime.go:boundary:mediaBilling",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -1972,17 +1922,7 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/task_terminal.go:boundary:ensureFailedAttempt",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/task_terminal.go:boundary:newTaskTerminal",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_terminal.go:boundary:taskTerminalHost",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -2003,16 +1943,6 @@
     },
     {
       "id": "cmd/server/bootstrap/task_worker.go:boundary:taskWorkerOptions",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_worker.go:boundary:taskWorkerStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_worker.go:boundary:workerHost",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -2055,11 +1985,6 @@
       "id": "cmd/server/bootstrap:receiver:authPorts:cmd_receiver_methods",
       "max": 10,
       "reason": "S1-14-D replaces authHost with authPorts; same receiver rule and method count"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:cancelHost:cmd_receiver_methods",
-      "max": 7,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
       "id": "cmd/server/bootstrap:receiver:canvasHost:cmd_receiver_methods",
@@ -2112,11 +2037,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:retryHost:cmd_receiver_methods",
-      "max": 10,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:step17AgentMessageStore:cmd_receiver_methods",
       "max": 33,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -2162,18 +2082,8 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:taskLifecycle:cmd_receiver_methods",
-      "max": 6,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:transportEffects:cmd_receiver_methods",
       "max": 6,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:workerHost:cmd_receiver_methods",
-      "max": 11,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -2529,16 +2439,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step16_task_host_cancellation.go:boundary:step16CancellationInput",
-      "to": "cmd/server/bootstrap/task_cancellation.go:boundary:cancellationInput",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_host_cancellation.go:boundary:step16CancellationStore",
-      "to": "cmd/server/bootstrap/task_cancellation.go:boundary:cancellationStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_task_host_cancellation.go:boundary:step16TaskCancellationOptions",
       "to": "cmd/server/bootstrap/task_cancellation.go:boundary:taskCancellationOptions",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
@@ -2569,53 +2469,8 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step16_task_host_lifecycle.go:boundary:step16CancelHost",
-      "to": "cmd/server/bootstrap/task_lifecycle.go:boundary:cancelHost",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_host_lifecycle.go:boundary:step16RetryHost",
-      "to": "cmd/server/bootstrap/task_lifecycle.go:boundary:retryHost",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_host_lifecycle.go:boundary:step16TaskLifecycle",
-      "to": "cmd/server/bootstrap/task_lifecycle.go:boundary:taskLifecycle",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_host_lifecycle.go:signature:step16RetryHost.CappedRetryBillingOrder",
-      "to": "cmd/server/bootstrap/task_lifecycle.go:signature:retryHost.CappedRetryBillingOrder",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_host_lifecycle.go:signature:step16RetryHost.PrepareLogicalRetry",
-      "to": "cmd/server/bootstrap/task_lifecycle.go:signature:retryHost.PrepareLogicalRetry",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_host_lifecycle.go:signature:step16RetryHost.RequireCustomChannels",
-      "to": "cmd/server/bootstrap/task_lifecycle.go:signature:retryHost.RequireCustomChannels",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_host_lifecycle.go:signature:step16RetryHost.RequireTaskFeatures",
-      "to": "cmd/server/bootstrap/task_lifecycle.go:signature:retryHost.RequireTaskFeatures",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_host_terminal.go:boundary:ensureStep16FailedAttempt",
-      "to": "cmd/server/bootstrap/task_terminal.go:boundary:ensureFailedAttempt",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_task_host_terminal.go:boundary:newStep16TaskTerminal",
       "to": "cmd/server/bootstrap/task_terminal.go:boundary:newTaskTerminal",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_host_terminal.go:boundary:step16TaskTerminalHost",
-      "to": "cmd/server/bootstrap/task_terminal.go:boundary:taskTerminalHost",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -2669,11 +2524,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step16_task_media_runtime.go:boundary:step16MediaBilling",
-      "to": "cmd/server/bootstrap/task_media_runtime.go:boundary:mediaBilling",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_task_media_runtime.go:boundary:step16TaskMediaOptions",
       "to": "cmd/server/bootstrap/task_media_runtime.go:boundary:taskMediaOptions",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
@@ -2686,16 +2536,6 @@
     {
       "from": "cmd/server/bootstrap/step16_task_worker.go:boundary:step16TaskWorkerOptions",
       "to": "cmd/server/bootstrap/task_worker.go:boundary:taskWorkerOptions",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_worker.go:boundary:step16TaskWorkerStore",
-      "to": "cmd/server/bootstrap/task_worker.go:boundary:taskWorkerStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_worker.go:boundary:step16WorkerHost",
-      "to": "cmd/server/bootstrap/task_worker.go:boundary:workerHost",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -2734,33 +2574,13 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap:receiver:step16CancelHost:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:cancelHost:cmd_receiver_methods",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap:receiver:step16GenerationRuntime:cmd_receiver_methods",
       "to": "cmd/server/bootstrap:receiver:generationRuntime:cmd_receiver_methods",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap:receiver:step16RetryHost:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:retryHost:cmd_receiver_methods",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap:receiver:step16TaskLifecycle:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:taskLifecycle:cmd_receiver_methods",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap:receiver:step16TransportEffects:cmd_receiver_methods",
       "to": "cmd/server/bootstrap:receiver:transportEffects:cmd_receiver_methods",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap:receiver:step16WorkerHost:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:workerHost:cmd_receiver_methods",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
