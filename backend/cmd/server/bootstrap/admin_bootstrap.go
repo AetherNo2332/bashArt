@@ -73,8 +73,15 @@ type adminRuntime struct {
 	AuditWriter systeminfo.AuditPort
 }
 
+func adminOptionsReady(o adminOptions) bool {
+	return o.ChannelAdmin != nil && o.Auth != nil && o.Analytics != nil &&
+		!nilAdminRuntime(o.StorageLocker) && !nilAdminRuntime(o.SkillDefaultsLocker) &&
+		!nilAdminRuntime(o.Coordinator) && o.RuntimePolicy != nil &&
+		o.SyncChannelModelNames != nil && o.InvalidateRouteCatalog != nil
+}
+
 func newAdminRuntime(repo *repository.Repository, o adminOptions) (*adminRuntime, error) {
-	if repo == nil || o.ChannelAdmin == nil || o.Auth == nil || o.Analytics == nil || nilAdminRuntime(o.StorageLocker) || nilAdminRuntime(o.SkillDefaultsLocker) || nilAdminRuntime(o.Coordinator) || o.RuntimePolicy == nil || o.SyncChannelModelNames == nil || o.InvalidateRouteCatalog == nil {
+	if repo == nil || !adminOptionsReady(o) {
 		return nil, errors.New("admin runtime: required authority missing")
 	}
 	store := adminstore.New(repo)
