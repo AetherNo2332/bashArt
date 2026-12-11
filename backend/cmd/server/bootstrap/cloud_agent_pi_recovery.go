@@ -4,15 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"gorm.io/gorm"
-	"log"
 	"strings"
 	"time"
 	"unicode/utf8"
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/message"
 	"yingce/backend/internal/agent/pi"
-	"yingce/backend/internal/agent/runlife"
+	pistore "yingce/backend/internal/agent/pi/store"
 	runliestore "yingce/backend/internal/agent/runlife/store"
 	"yingce/backend/internal/agent/sessionprincipal"
 	"yingce/backend/internal/agent/sessiontools"
@@ -37,73 +35,48 @@ func (s *Host) ClaimPiAgentForWorker(owner, userScope string) (*PiAgentSnapshot,
 	return s.claimPiAgent(owner, userScope)
 }
 func (s *Host) claimPiAgent(owner, userScope string) (*PiAgentSnapshot, error) {
-	if owner == "" {
-		return nil, kernel.BadAuthRequest("Pi worker ID is required")
-	}
-	policy, err := s.AgentSchedulerConfig()
-	if err != nil {
-		return nil, err
-	}
-	run, err := s.repo.ClaimPiAgentFair(owner, time.Now().UTC().Add(piAgentLeaseDuration), policy, userScope)
+	run, err := pi.ClaimRun(piLeaseStore(s), owner, userScope)
 	if err != nil || run == nil {
-		return nil, err
-	}
-	if retiredSubagentExecutionError(run) != nil {
-		return nil, runlife.StopRetiredRun(s.retiredSubagentStore(), run)
-	}
-	protected, err := s.repo.WorkerRecoveryProtectedWait(*run)
-	if err != nil {
-		return nil, err
-	}
-	if pi.RecoveryTakeoverExhausted(*run, protected, time.Now()) {
-		err = runliestore.ControlMutator{Repo: s.repo, Codec: cloudAgentControlCodec()}.MutateControl(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution) error {
-			return failWorkerRecovery(current, "pi_worker_recovery_exhausted", "Pi worker 连续接管仍无进展，本轮已停止，请重试")
-		})
 		return nil, err
 	}
 	return s.piAgentSnapshot(run)
 }
 
-type piLeaseHost struct{ service *Host }
+// piLeaseStore binds repository persistence and package callbacks to the Pi
+// lease owner; it is not a Host method so the owner keeps no Host capture.
+func piLeaseStore(s *Host) *pistore.LeaseStore {
+	if s == nil {
+		return nil
+	}
+	return &pistore.LeaseStore{
+		Repo:         s.repo,
+		Scheduler:    s.AgentSchedulerRuntime,
+		Retirement:   s.retiredSubagentStore(),
+		Control:      runliestore.ControlMutator{Repo: s.repo, Codec: cloudAgentControlCodec()},
+		Retired:      retiredSubagentExecutionError,
+		FailRecovery: failWorkerRecovery,
+		FailFatal: func(run *model.CloudAgentExecution, message string) error {
+			return appendWorkerEvent(run, "run_failed", map[string]any{
+				"text": "Agent 运行无法继续：" + message, "reason": "pi_worker_fatal",
+			})
+		},
+		Detach:   s.repo.DetachAgentGenerationBatchBySourceRun,
+		Conflict: func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) },
+	}
+}
 
-func (h piLeaseHost) Read(userID, runID string, hydrate bool) (*model.CloudAgentExecution, error) {
-	if hydrate {
-		return h.service.repo.CloudAgent(userID, runID)
-	}
-	return h.service.repo.CloudAgentControlRow(userID, runID)
-}
-func (h piLeaseHost) Missing(err error) bool { return errors.Is(err, gorm.ErrRecordNotFound) }
-func (h piLeaseHost) CheckRetired(run *model.CloudAgentExecution) error {
-	if err := retiredSubagentExecutionError(run); err != nil {
-		if stopErr := runlife.StopRetiredRun(h.service.retiredSubagentStore(), run); stopErr != nil {
-			return stopErr
-		}
-		return err
-	}
-	return nil
-}
-func (h piLeaseHost) Lease(userID, id string) (*model.CloudAgentPiSession, error) {
-	return h.service.repo.CloudAgentPiLease(userID, id)
-}
-func (h piLeaseHost) Session(userID, id string) (*model.CloudAgentPiSession, error) {
-	session, _, err := h.service.repo.CloudAgentPiSession(userID, id)
-	return session, err
-}
-func (h piLeaseHost) Renew(userID, runID, worker string, epoch int64, expiry time.Time) (bool, error) {
-	return h.service.repo.RenewPiAgentLease(userID, runID, worker, epoch, expiry)
-}
 func (s *Host) RenewPiAgentLease(userID, runID, owner string) error {
-	return pi.RenewRunLease(piLeaseHost{s}, userID, runID, owner)
+	return pi.RenewRunLease(piLeaseStore(s), userID, runID, owner)
 }
 func (s *Host) piAgentLeasedRun(userID, runID, owner string) (*model.CloudAgentExecution, error) {
-	return s.piAgentLeaseRow(userID, runID, owner, true)
+	return pi.LeasedRun(piLeaseStore(s), userID, runID, owner, true)
 }
 func (s *Host) piAgentLeaseRow(userID, runID, owner string, hydrate bool) (*model.CloudAgentExecution, error) {
-	return pi.LeasedRun(piLeaseHost{s}, userID, runID, owner, hydrate)
+	return pi.LeasedRun(piLeaseStore(s), userID, runID, owner, hydrate)
 }
 
 func (s *Host) piTerminalRunAfterLeaseFailure(userID, runID, owner string) (*model.CloudAgentExecution, bool) {
-	return pi.TerminalRunAfterLeaseFailure(piLeaseHost{s}, userID, runID, owner)
+	return pi.TerminalRunAfterLeaseFailure(piLeaseStore(s), userID, runID, owner)
 }
 
 func (s *Host) PiAgentSnapshot(userID, runID, owner string) (*PiAgentSnapshot, error) {
@@ -230,36 +203,7 @@ func stalledFail(current *model.CloudAgentExecution, reason, message string) err
 	return cloudAgentSave(current, &state)
 }
 func (s *Host) PiFailRun(userID, runID, owner, reason string) error {
-	run, err := s.piAgentLeaseRow(userID, runID, owner, false)
-	if err != nil {
-		var terminal bool
-		run, terminal = s.piTerminalRunAfterLeaseFailure(userID, runID, owner)
-		if !terminal {
-			return err
-		}
-	}
-	if cloudAgentRunTerminal(run.Status) {
-		return nil
-	}
-	message := kernel.TruncateRunes(strings.TrimSpace(reason), 300)
-	if message == "" {
-		message = "Pi worker 无法继续本轮（未提供原因）"
-	}
-	err = runliestore.ControlMutator{Repo: s.repo, Codec: cloudAgentControlCodec()}.MutateControl(userID, runID, run.Revision, func(current *model.CloudAgentExecution) error {
-		current.Status = "failed"
-		current.FailureMessage = message
-		current.CleanupPending = true
-		return appendWorkerEvent(current, "run_failed", map[string]any{
-			"text": "Agent 运行无法继续：" + message, "reason": "pi_worker_fatal",
-		})
-	})
-	if err != nil {
-		return err
-	}
-	if detachErr := s.repo.DetachAgentGenerationBatchBySourceRun(userID, runID); detachErr != nil {
-		log.Printf("[cloud-agent] detach generation batch for failed run %s: %v", runID, detachErr)
-	}
-	return nil
+	return pi.FailRun(piLeaseStore(s), userID, runID, owner, reason)
 }
 
 var generationContinuationInstructionLimit = message.InstructionLimit

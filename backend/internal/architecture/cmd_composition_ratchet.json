@@ -647,11 +647,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseHost",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:cmd_mixed_domains",
       "max": 2,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3112,11 +3107,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:piLeaseHost:cmd_receiver_methods",
-      "max": 6,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:piModelExecutionHost:cmd_receiver_methods",
       "max": 10,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3265,6 +3255,11 @@
       "id": "cmd/server/bootstrap:receiver:workerHost:cmd_receiver_methods",
       "max": 11,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseStore",
+      "max": 1,
+      "reason": "S1-02a binds Pi claim/fail persistence in one package helper; same boundary rule and limit"
     }
   ],
   "moves": [
@@ -4312,6 +4307,11 @@
       "from": "cmd/server/bootstrap:receiver:step16WorkerHost:cmd_receiver_methods",
       "to": "cmd/server/bootstrap:receiver:workerHost:cmd_receiver_methods",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseHost",
+      "to": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseStore",
+      "reason": "S1-02a replaces piLeaseHost with one package-level lease-store binder; same rule kind and limit"
     }
   ]
 }
