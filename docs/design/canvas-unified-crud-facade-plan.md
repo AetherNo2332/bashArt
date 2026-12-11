@@ -2,7 +2,7 @@
 
 > 状态：**方案定稿，未实施**。2026-12-03 用户已裁决 §6 四项：**A1 / B1 / C1 / D1**；本文按定稿口径描述，未改生产代码、未提交、未 push。
 > 上游决策：`canvas-json-source-three-surface-facade-plan.md`（三面门面化；真相源口径已由 R1–R4 改为 S1 字段行表，JSON 降为导出投影）。真相源切换总施工入口见 `canvas-structured-source-cutover-plan.md`（刀 1–4）：写路径 / B1 账本 / patch 直读 S1 字段行，GET / 历史 / 分享 / 备份读 assemble 投影，pre-launch 不保留 `payload_json` 列。
-> 相关：`canvas-sync-three-surface-facade-view.md`（本文的同步细化，接管落地路径）、`canvas-sync-freshness-event-bus-design.md`（**已退役为调研档案**，Higgsfield 对标 / CSLM 量化 / 三座桥等事实结论继续有效，落地路径以本文及同步细化为准）。
+> 相关：`canvas-sync-three-surface-facade-view.md`（本文的同步细化，接管落地路径）、`canvas-sync-freshness-event-bus-design.md`（**已退役为调研档案**，CSLM 量化 / 三座桥等事实结论继续有效，落地路径以本文及同步细化为准）。
 > patch 口径补充（2026-12-03 用户裁决）：patch 生成层与合并层已退役、投递层换为字段变更集 `Receipt.Changes` 三面通用、前端为不持副本的「操作面」按需读投影；详见 `canvas-patch-retirement-operation-surface.md`（本文涉及 patch 的表述按此口径理解）。
 > 所有结论带 `文件:行号` 证据；数字来自只读核查（定稿时 HEAD `14403c71f`，原核查 `37fdafaf7`）。
 
@@ -33,7 +33,7 @@
 
 也就是说：**发送频率、批量窗口、去重策略都可以由前端编辑面自由决定**；内核只保证"同一请求幂等 + 过期请求拒绝 + 变更可回执"。这与基线方案的判断一致——压力来自写后全量回读和整份落库（此为 R1–R4 前现状；结构化真相源阶段后写路径/账本/patch 直读 S1 字段行，GET/历史/分享/备份读 assemble 投影，详见 cutover-plan），不是来自"前端持有状态机"。
 
-⚠️ 一个真实约束：`commands.Service.Execute` 有进程级 `s.mu.Lock()`（`:519`）串行化写入。当前实测写频率 0.2–0.83/s 完全够用；若前端要学 Higgsfield 的 16ms 高频写，必须先做并发压测，不能默认可放宽。
+⚠️ 一个真实约束：`commands.Service.Execute` 有进程级 `s.mu.Lock()`（`:519`）串行化写入。当前实测写频率 0.2–0.83/s 完全够用；若前端要把写频率提升到 16ms 批量窗口级别，必须先做并发压测，不能默认可放宽。
 
 ## 2. 目标结构与依赖方向
 

@@ -1,8 +1,9 @@
-# Canvas 冲突策略声明化与逻辑时钟收敛施工单（2026-12-10）
+# Canvas 冲突策略、逻辑时钟与 Agent 撤销收敛施工单（2026-12-10）
 
-> 状态：已收口。基线 HEAD `eb6abdd55`（M1/M2/M3 已落地），终审基线 HEAD `5532b75d5`。
+> 状态：§0–§7 已收口（基线 HEAD `eb6abdd55`，终审 `5532b75d5`）；§8 为 2026-12-10 深夜新开批次，待派发。
 > 前提：纯新项目 fresh cut，无历史画布数据兼容负担（沿用 `canvas-three-facade-field-contract-completion-2026-12-10.md` 已确认前提）。
 > 本文只定义"还能派什么"，已完成项如实登记、不重复派工。
+> 论证纪律：结论只从本仓库代码、测试、既有裁决推出，不引入外部产品对标。
 
 ## 0. 结论先行：三点主张的现状核对
 
@@ -161,3 +162,87 @@
 - **非本批 FAIL**：`TestCloudAgentPrevisCameraRecipesMatchFrontendGolden` 读取 `app/testdata/previs_camera_recipes.json` 失败（系统找不到路径）。该测试与 testdata 均不在本批写集，本批未改、不作为 P1/P2 验收阻塞。
 - **证据缺口**：事件套件注明 `P2-D2-09/D2-15' browser-UI evidence gap harness`——真实 `useCanvasProjectLifecycle` 未挂载，真实 Web Locks + 双标签 UI 未由该 harness 证明；现有替代证据为 install-chain test 与 real-wiring script。登记为既有证据边界，不宣称浏览器 UI 双标签验收。
 - **代码 GAP**：本批未发现；不因上述非本批失败扩大写集。
+
+---
+
+## 8. R1 砍掉 Agent 撤销（2026-12-10 深夜新开，待派发）
+
+> 产品裁决：只有**前端动作**需要撤销（`commands/history.go` 的 clientID/operationID CAS 栈，保留不动）；**Agent/后端运行造成的画布修改不再支持撤销**——新值直接覆盖即可。据此删除整条 Agent 撤销链，但**保留 mutation 记录的审计/新鲜度用途**（见 §8.3 不可碰）。
+> 证据口径：全部来自当前 HEAD `590db4f91` 只读侦察（file:line）。
+
+### 8.1 裁决依据
+
+- Agent 撤销是严格 CAS 语义：`runops/undo.go:34,105` fold 快照链 + 冲突检测，"被后续编辑过"即 `AgentUndoConflict` 拒绝（`:117`）——不是覆盖式，语义重、成功率低。
+- 它与"新值覆盖即可"的产品定位冲突：保留它就要为每个写工具维护 8MB 上限的 Before/AfterJSON 双快照（`canvas_mutation_record.go:45-66`）和 6 个版本状态位，成本高。
+- 前端撤销（`commands/history.go:65-68` `Undo`/`Redo`）走独立路径，不依赖 Agent 撤销链，删除后者不影响前者。
+
+### 8.2 R1 写集（删除/收窄，精确路径）
+
+| # | 路径 | 动作 |
+|---|---|---|
+| 1 | `backend/internal/canvas/agentadapter/runops/undo.go`、`undo_operation.go` | **整文件删除**（撤销算法 + UndoOperation/UndoTransaction 接口） |
+| 2 | `backend/internal/canvas/agentadapter/canvasruntime/history_tools.go` | **整文件删除**（`canvas_undo`/`canvas_redo` 工具实现） |
+| 3 | `backend/cmd/server/bootstrap/step17_canvas_undo.go` | **整文件删除**（`step17CanvasUndo` 撤销事务适配） |
+| 4 | `backend/cmd/server/bootstrap/cloud_agent_run_control.go` | 删 `UndoCloudAgentRun`(`:443-447`)、`RecordAgentCanvasUndo`(`:449-461`)、`CloudAgentUndoResult` 别名（在 `cloud_agent_preflight.go:230`） |
+| 5 | `backend/cmd/server/bootstrap/host_0.go` | 删 `AgentCanvasUndo` 字段（`:339`） |
+| 6 | `backend/cmd/server/bootstrap/step17_bootstrap.go` | 删 `svc.AgentCanvasUndo = newStep17CanvasUndo(...)` 装配（`:180`） |
+| 7 | `backend/cmd/server/agent_execution_adapter.go` | 删 `UndoCloudAgentRun` 适配（`:91-92`） |
+| 8 | `backend/internal/handler/agent_execution_ports.go` | 删 `UndoCloudAgentRun` 接口方法（`:51`） |
+| 9 | `backend/internal/handler/agent.go` | 删 `POST /agent/runs/:id/undo` 路由（`:335-369`）；核对 `storage_guard.go` 是否需同步移除登记 |
+| 10 | `backend/internal/canvas/agentadapter/canvasruntime/canvas_mutation_record.go` | **收窄**：保留 mutation 元信息记录，停写 `BeforeJSON`/`AfterJSON`/`BeforeSnapshotHash`/`AfterSnapshotHash`/`HasSubmittedTask`、去掉 `not_undoable` 状态分支（`:45-66`） |
+| 11 | `backend/internal/model/cloud_agent.go` | `CloudAgentCanvasMutation`(`:91-105`)：删 4 个快照字段 + `HasSubmittedTask` + `UndoneAt`；`Status` 去掉 undone 语义（保留 applied/已提交等审计值，按实际枚举收窄） |
+| 12 | `backend/internal/repository/cloud_agent.go` | 删 undo/redo 专用查询与状态变更：`CloudAgentCanvasMutationForUndo`(`:627`)、`ForRedo`(`:636`)、`MarkCloudAgentCanvasMutationUndone`(`:643`) 及其 reapply 对应方法；保留 `CloudAgentCanvasMutationChain`/`Latest...ForCanvas`（审计日志用） |
+| 13 | Agent 工具注册链：`backend/internal/agent/registry/definitions.go:89`、`registry/catalog.go:43`、`agent/receipt/receipt.go:34-35`、`canvasruntime/session_dispatch.go:13-14,71`、`tool_categories.go:22`、`tool_compile.go:329`、`tool_receipt.go:115-116`、`tool_support.go:80,113`、`write_preview.go:44` | 从各处枚举/分支中移除 `canvas_undo`/`canvas_redo`；**重新导出工具 schema**：`cd backend && go run ./cmd/export-agent-tool-schema`，同步 `agent/harness` 制品（CI 会比对） |
+| 14 | 前端：`web/src/services/api/agent.ts:210-212` `undoAgentRun`、`web/src/services/agent/panel-adapters.ts:53-54` `undoRun?`、`web/src/components/canvas/agent/canvas-agent-adapter.tsx:105-107`、`web/src/components/agent/agent-panel.tsx:751-755,973` | 删撤销 API、适配器方法、UI 入口（`AgentRunUndoAction`/`undoOffer`） |
+| 15 | 前端独立模块：`web/src/lib/agent/agent-run-undo.ts`、`web/src/lib/canvas/agent-run-undo.ts` | 若仅为 Agent run 撤销服务则**整文件删除**；先核实是否有其他引用 |
+| 16 | 测试：`backend/cmd/server/bootstrap/legacy_cloud_agent_undo_test.go`、`backend/internal/handler/agent_undo_test.go`、`agent_undo_conflict_test.go`、`web/src/lib/canvas/agent-run-undo.test.ts` | 随实现删除/收窄 |
+
+#### 8.2.1 首派复核新增的写集（2026-12-10 深夜，穷尽 grep 补全）
+
+首派子 agent 按纪律停下，报告 §8.2 遗漏以下真实消费者。逐项复核属实，**全部纳入 R1 写集**：
+
+| # | 路径 | 动作 |
+|---|---|---|
+| 17 | `backend/internal/service/aliases_types.go:71` | 删 `CloudAgentUndoResult = runops.UndoResult` 别名（删 `undo.go` 后此行编译失败，必须同批改） |
+| 18 | `backend/internal/repository/cloud_agent_resource_lease.go:94,103` | `CloudAgentCanvasMutationChain` / `Latest...ForCanvas` 的状态过滤 `[]string{"applied","not_undoable"}`——remove `not_undoable` 值后改为只过滤 `applied`（**保持这两个方法的功能**，它们支撑写路径新鲜度/租约判定，不是撤销） |
+| 19 | `backend/internal/kernel/agent_errors.go:11,18-20` | 删 `ReasonAgentUndoConflict` 常量 + `AgentUndoConflict()` 构造函数 |
+| 20 | `backend/internal/apierr/reasons_agent.go:10`、`reasons_http.go:44` | 删 `agent_undo_conflict` 错误码注册；**注意** apierr 有完整性/CI 守卫（错误码枚举与契约同步），删后跑全量 backend test 确认无 baseline 失配，若有则同步基线 |
+| 21 | Agent 工具注册链补充：`backend/internal/agent/registry/definitions.go:89`、`registry/catalog.go:43`、`agent/receipt/receipt.go:34-35`（已在 §8.2 #13）**外加** `canvasruntime/canvas_tool_rules.go:12`、`session_dispatch.go:13-14,71`、`tool_categories.go:22`、`tool_compile.go:329`、`tool_receipt.go:115-116`、`tool_support.go:80,113`、`write_preview.go:44` | 全部移除 `canvas_undo`/`canvas_redo` 枚举行（§8.2 #13 已列此处做完整锚点，避免漏改） |
+| 22 | `backend/internal/handler/openapi.yaml` | 删除 `POST /agent/runs/{id}/undo` 路由定义（handler 路由见 §8.2 #9）；`handler/openapi_contract_test.go` 要求规范无未注册路由 |
+| 23 | `backend/internal/architecture/cmd_bootstrap_shrink_baseline.json`、`cmd_composition_ratchet.json` | 若删除 bootstrap 文件/函数导致基线条目失效（冻结值 > 实际值属允许的下调，但条目引用不存在的符号可能报错），跑 architecture 守卫测试，按结果收紧/删除对应条目 |
+| 24 | `backend/cmd/server/bootstrap/cloud_agent_preflight.go:230`、`cloud_agent_run_control.go:461` | §8.2 #4 已列，补锚点：两个文件同时含 `CloudAgentUndoResult` 别名与 `canvas_undone` 事件发射（`run_control.go:461`），一并删除 |
+| 25 | `backend/internal/canvas/agentadapter/canvasruntime/canvas_mutation_record.go` | §8.2 #10 已列；补：`not_undoable` 状态赋值（`:50,67`）删除后，`CloudAgentCanvasMutation.Status` 只保留 `applied` |
+| 26 | 迁移：新增 `backend/internal/database/migrations_<new>_remove_agent_undo.go`，迁移号 **122**（当前最大 `canvasSnapshotBaselineMigrationVersion=121`，见 `migrations.go`；**不是** 115），checksum 自定义 | 在 fresh cut 语义下删除 `before_json/after_json/before_snapshot_hash/after_snapshot_hash/has_submitted_task/undone_at` 列；`status` 列保留（审计值 applied）；更新 `CurrentSchemaVersion` 链尾、`schema.go` / `migrations_agent.go` 的模型注册不变（表仍在） |
+| 27 | 前端完整集：`web/src/lib/agent/agent-run-undo.ts`、`web/src/lib/canvas/agent-run-undo.ts`、`web/src/lib/canvas/agent-run-undo.test.ts`、`web/src/lib/agent/agent-tool-presentation.ts:23-24,99-100,180`、`web/src/lib/canvas/agent-approval-presentation.ts:48,167`、`web/src/lib/agent/conversation-events.ts`、`web/src/lib/canvas/cloud-agent-events.ts:7,94`、`web/src/services/agent-canvas-sync.ts:24,71`、`web/src/components/agent/agent-chat-ui.tsx`、`agent-panel-controls.tsx`、`web/src/components/canvas/canvas-cloud-agent-chat-ui.tsx`、`web/src/services/api/error-codes.ts` | 全部移除撤销相关的工具展示、事件类型（`canvas_undone`）、错误码映射、UI 入口；§8.2 #14/#15 已列部分，此处补全 |
+| 28 | CI 契约：`scripts/verify-agent-canvas-parity.py:413,457-476`（`undo_restores_middle_node_order` / `multi_step_undo_redo_branch` 等场景） | 删除/改写撤销测试场景；该脚本是 quality.yml 门禁，CI 会跑 |
+| 29 | 测试全集：`backend/cmd/server/bootstrap/legacy_cloud_agent_undo_test.go`、`backend/internal/handler/agent_undo_test.go`、`agent_undo_conflict_test.go`、`backend/internal/canvas/agentadapter/runops/*undo*test.go`、`agentreceipt/receipt_test.go:43`、所有含 `canvas_undo`/`canvas_redo` 场景的测试 | 随实现删除/收窄 |
+
+> 写集全量约 **40+ 文件**，横跨后端生产/迁移/测试、前端展示/API/UI、CI 脚本、契约与架构基线。首派已验证：这是单次重构，不是"删几个文件"。派发时用 `git grep`（而非本文清单）作为最终核对源，逐个符号清零生产代码引用。
+
+### 8.3 不可碰清单（删除撤销时最容易误伤的安全契约）
+
+| 项 | 原因 |
+|---|---|
+| `web/src/lib/canvas/**` 的 `canvas` 命令 snapshotHash 校验（如 `canvas_board.go:95`、`canvas_layout.go:155`、`canvas_drawing.go:157`、`canvas_batch_table.go:202`、`canvas_command_write.go:35`） | **所有写工具的 fail-closed 新鲜度契约**（stale_snapshot → 拒绝写），与撤销无关。删了会让 Agent 在过期画布上覆盖他人修改 |
+| `cloud_mutation_plan.go:prepareCloudAgentCanvasMutation` 与 plan 里的 `BeforeSnapshotHash` | 写前校验 + 写后回执用，属写路径安全，不是撤销锚点。只停"落库到 mutation 表的快照字段"，不动 plan 自身 |
+| `CloudAgentCanvasMutation` 表本身、mutation chain / `canvas log` 审计（`canvas_read_rules.go:416-430`） | 审计与运行追踪用途；v75 之后迁移号不得挪用，删列需新迁移号（fresh cut 可删列但要有迁移） |
+| `commands/history.go` 前端 Undo/Redo、`web/src/pages/canvas/use-canvas-operation-history.ts` 前端撤销栈 | 用户明确保留的前端动作撤销 |
+| 事件链 consumer / install / authority-probe / lifecycle | D2 收口安全缝 |
+| `field_merge.go` strict/eligible 分流 | D2 安全载体 |
+| `docs/design/pr9-step18-final-composition.md` | 并发 session 写集（若仍存在），禁止触碰 |
+
+### 8.4 验收
+
+1. `cd backend && go test ./internal/canvas/... ./internal/handler/... ./cmd/server/... -count=1` 全绿；`go vet ./...`。
+2. `cd web && bun run typecheck` 0 error；相关 bun test 全绿。
+3. `go run ./cmd/export-agent-tool-schema` 产出的 `agent/harness` 制品与仓库一致（CI 契约）。
+4. 前端不再有 Agent run 撤销入口；`POST /agent/runs/:id/undo` 返回 404；前端动作撤销（Ctrl+Z / 操作历史）仍可用。
+5. Agent 写工具的 stale_snapshot 拒绝行为保持不变（抽查 `canvas_apply_ops` 过期 hash 仍被拒）。
+6. `git diff --check` 干净。
+
+### 8.5 派发纪律
+
+- 本批 R1 **串行单 agent**（写集跨后端多目录 + schema + 前端 + 工具制品，并行易冲突）。
+- 接单 agent 完成全部验收后自行 `git add` 限定写集（显式列路径，不用 `git add -A`）+ `git commit`（中文 message，说明"移除 Agent 画布撤销链，保留 mutation 审计与写路径新鲜度校验"），报告 commit hash；默认不 push。
+- 写集以 §8.2 + §8.2.1 为基线，但**最终核对源是 `git grep`**：逐个符号（`UndoResult`/`UndoOperation`/`canvas_undo`/`canvas_redo`/`canvas_undone`/`not_undoable`/`UndoneAt`/`undoAgentRun`/`agent_undo_conflict` 等）清零生产代码引用；发现未列消费者属预期内，按同类规则一并清理即可，不必停下。
+- 唯二需要**停下报告**的情形：① 写工具的 snapshotHash fail-closed 校验与撤销锚点无法干净分离；② 删除快照字段/错误码导致 architecture baseline 或 apierr 完整性守卫无法在不改语义的前提下通过。这两种交主 agent 裁决。
