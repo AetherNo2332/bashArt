@@ -7,6 +7,7 @@ import (
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/taskstore"
 	taskmod "yingce/backend/internal/task"
 	taskapp "yingce/backend/internal/task/application"
 	timelineapp "yingce/backend/internal/timeline/application"
@@ -71,7 +72,7 @@ func composeTaskRuntime(o taskBootstrapOptions) error {
 	// resolve this same core; the caller's configured repository is never replaced.
 	s.TaskApplication = core
 	s.TimelineApplication = timeline
-	s.TaskHookAdapter = taskEffect
+	s.TaskHookAdapter = taskstore.TaskEffect
 	s.CommitTransactionTask = commitTransactionTask
 	// Service.StartWorker invokes starters only after Worker.Start succeeds.
 	// Run them again after Stop/Start; a lifetime once would strand both loops.

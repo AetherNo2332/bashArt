@@ -2767,26 +2767,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/task_store.go:boundary:completionTx",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_store.go:boundary:taskEffect",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_store.go:boundary:taskStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_store.go:boundary:taskTx",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/task_terminal.go:boundary:ensureFailedAttempt",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -2808,11 +2788,6 @@
     },
     {
       "id": "cmd/server/bootstrap/task_transaction.go:boundary:commitTransactionTask",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_transaction.go:boundary:transactionTaskStore",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -3969,11 +3944,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step16_task_host_transaction.go:boundary:step16TransactionTaskStore",
-      "to": "cmd/server/bootstrap/task_transaction.go:boundary:transactionTaskStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_task_media_provider.go:boundary:step16MediaPrepareVideoQuery",
       "to": "cmd/server/bootstrap/task_media_provider.go:boundary:mediaPrepareVideoQuery",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
@@ -4021,26 +3991,6 @@
     {
       "from": "cmd/server/bootstrap/step16_task_media_runtime.go:boundary:step16TaskMediaOptions",
       "to": "cmd/server/bootstrap/task_media_runtime.go:boundary:taskMediaOptions",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_store.go:boundary:step16CompletionTx",
-      "to": "cmd/server/bootstrap/task_store.go:boundary:completionTx",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_store.go:boundary:step16TaskEffect",
-      "to": "cmd/server/bootstrap/task_store.go:boundary:taskEffect",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_store.go:boundary:step16TaskStore",
-      "to": "cmd/server/bootstrap/task_store.go:boundary:taskStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_store.go:boundary:step16TaskTx",
-      "to": "cmd/server/bootstrap/task_store.go:boundary:taskTx",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {

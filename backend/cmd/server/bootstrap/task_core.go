@@ -12,6 +12,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/taskstore"
 	taskapp "yingce/backend/internal/task/application"
 	taskruntime "yingce/backend/internal/task/runtime"
 	"yingce/backend/internal/tools"
@@ -64,7 +65,7 @@ func newTaskCore(o taskCoreOptions) (*taskapp.Runtime, error) {
 			if s.EcommerceTaskHookFactory == nil {
 				return nil, taskapp.ErrUnavailable
 			}
-			return taskEffect(s.EcommerceTaskHookFactory(hook)), nil
+			return taskstore.TaskEffect(s.EcommerceTaskHookFactory(hook)), nil
 		},
 		DefaultPlatformEffect: func(t *model.Task) (taskapp.TaskCreatedEffect, error) {
 			hook, e := s.EcommerceAgentRuntime.EcommercePlatformTaskHook(t)
@@ -74,7 +75,7 @@ func newTaskCore(o taskCoreOptions) (*taskapp.Runtime, error) {
 			if s.EcommerceTaskHookFactory == nil {
 				return nil, taskapp.ErrUnavailable
 			}
-			return taskEffect(s.EcommerceTaskHookFactory(hook)), nil
+			return taskstore.TaskEffect(s.EcommerceTaskHookFactory(hook)), nil
 		},
 		AdmissionTask: func(user string, a taskapp.Admission) *model.Task {
 			return queue.TaskForAdmission(repo, user, queue.TaskAdmission{ID: a.ID, AgentRunID: a.AgentRunID})
@@ -82,7 +83,7 @@ func newTaskCore(o taskCoreOptions) (*taskapp.Runtime, error) {
 		MapCreateError: taskCreateError, RecordActivity: s.AnalyticsApplication.RecordActivity, Log: s.ProjectLog, Wake: o.Wake,
 		SubmitResolved: func(req taskapp.ResolvedSubmission) (*model.Task, error) { return resolvedSubmission(s, req) },
 	}
-	return taskapp.NewRuntime(taskapp.Dependencies{Store: taskStore{Repository: repo, svc: s, media: o.Media}, Models: s.ModelRuntime, Lock: locker, Grants: o.Grants, Effects: e, Terminal: o.Terminal})
+	return taskapp.NewRuntime(taskapp.Dependencies{Store: newTaskStore(taskstore.NewTaskStore(repo), s, o.Media), Models: s.ModelRuntime, Lock: locker, Grants: o.Grants, Effects: e, Terminal: o.Terminal})
 }
 func taskPolicy(p platform.RuntimePolicySetting) taskapp.Policy {
 	t, r := p.Task, p.Resource

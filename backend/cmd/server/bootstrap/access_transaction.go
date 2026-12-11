@@ -53,7 +53,7 @@ func newTransactionModelRuntime(repo *repository.Repository, deps logicalmodel.R
 			if err != nil {
 				return nil, err
 			}
-			return encodeChannelModel(*m)
+			return logicalmodel.EncodeChannelModelState(*m)
 		},
 	}
 	deps.CreditPolicy = func() (billing.CreditPolicy, error) { return billing.LoadCreditPolicy(repo) }

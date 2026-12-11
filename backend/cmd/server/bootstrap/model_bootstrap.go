@@ -12,6 +12,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/policysettings/secret"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/taskstore"
 	"yingce/backend/internal/service"
 	taskapp "yingce/backend/internal/task/application"
 )
@@ -59,7 +60,7 @@ func modelDependencies(repo *repository.Repository, svc *Host) logicalmodel.Runt
 			return channeladmin.NewAdminAuditEvent(actor, action, kind, id, summary, raw)
 		},
 		CreateDirectAttempt: func(t *model.Task) (*model.RouteAttempt, error) {
-			return taskapp.CreateDirectAttempt(taskStore{Repository: repo}, t)
+			return taskapp.CreateDirectAttempt(taskstore.NewTaskStore(repo), t)
 		}, FailureFacts: taskRouteFailureFacts,
 	}
 }

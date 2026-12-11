@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository/taskstore"
 	taskapp "yingce/backend/internal/task/application"
 	shortplayadapter "yingce/backend/internal/taskadapters/shortplay"
 )
@@ -23,11 +24,11 @@ func (h taskSupportHost) CreateTaskWithCommit(user string, raw json.RawMessage, 
 	}
 	applied := false
 	authority := taskapp.SubmissionAuthority{AfterTaskCreate: func(_ context.Context, port taskapp.StoreTxPort, task *model.Task) error {
-		tx, ok := port.(taskTx)
-		if !ok || tx.repo == nil {
+		repo, ok := taskstore.RepoFromTxPort(port)
+		if !ok {
 			return taskapp.ErrUnavailable
 		}
-		if err := effect(tx.repo, task); err != nil {
+		if err := effect(repo, task); err != nil {
 			return err
 		}
 		applied = true

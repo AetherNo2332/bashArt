@@ -10,6 +10,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/repository/accessstore"
+	"yingce/backend/internal/repository/taskstore"
 	taskapp "yingce/backend/internal/task/application"
 )
 
@@ -92,7 +93,7 @@ func TestStep16TransactionModelAccessDoesNotReadRoot(t *testing.T) {
 		if prepared.Quote.AmountMicrocredits != 80 {
 			t.Fatalf("tx quote = %#v, want 200 x 0.8 x 0.5", prepared.Quote)
 		}
-		selected, err := taskapp.NewSystemSelection(taskStore{Repository: tx}, runtime.NormalizedChannelModelCapabilityRaw)
+		selected, err := taskapp.NewSystemSelection(taskstore.NewTaskStore(tx), runtime.NormalizedChannelModelCapabilityRaw)
 		if err != nil {
 			return err
 		}
