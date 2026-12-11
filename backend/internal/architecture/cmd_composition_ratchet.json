@@ -222,11 +222,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/channel_runtime.go:boundary:channelStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/channel_runtime.go:boundary:newChannelRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1577,11 +1572,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/model_runtime.go:boundary:modelStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/model_runtime.go:boundary:newModelRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -2747,11 +2737,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:channelStore:cmd_receiver_methods",
-      "max": 12,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:cloudAgentCLICheckpoint:cmd_receiver_methods",
       "max": 10,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -2819,11 +2804,6 @@
     {
       "id": "cmd/server/bootstrap:receiver:libraryStore:cmd_receiver_methods",
       "max": 10,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:modelStore:cmd_receiver_methods",
-      "max": 27,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -3074,11 +3054,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step14_channel_runtime.go:boundary:step14ChannelStore",
-      "to": "cmd/server/bootstrap/channel_runtime.go:boundary:channelStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step14_model_bootstrap.go:boundary:prepareStep14ModelDomain",
       "to": "cmd/server/bootstrap/model_bootstrap.go:boundary:composeModelRuntime",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
@@ -3091,11 +3066,6 @@
     {
       "from": "cmd/server/bootstrap/step14_model_runtime.go:boundary:newStep14ModelRuntime",
       "to": "cmd/server/bootstrap/model_runtime.go:boundary:newModelRuntime",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_model_runtime.go:boundary:step14ModelStore",
-      "to": "cmd/server/bootstrap/model_runtime.go:boundary:modelStore",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -3761,16 +3731,6 @@
     {
       "from": "cmd/server/bootstrap/step16_timeline_runtime.go:boundary:newStep16TimelineRuntime",
       "to": "cmd/server/bootstrap/timeline_runtime.go:boundary:newTimelineRuntime",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap:receiver:step14ChannelStore:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:channelStore:cmd_receiver_methods",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap:receiver:step14ModelStore:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:modelStore:cmd_receiver_methods",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
