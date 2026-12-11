@@ -14,6 +14,7 @@ import (
 	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/commands"
 
+	piStore "yingce/backend/internal/agent/pi/store"
 	agentstream "yingce/backend/internal/agent/stream"
 	"yingce/backend/internal/generation"
 
@@ -167,7 +168,7 @@ func (s *Host) ConfigureGenerationTextStreaming(ctx context.Context, taskType, u
 			return err
 		},
 		AppendAgent: func(owner, taskID, kind, delta string) error {
-			return agentstream.Append(cloudAgentStreamPort{s}, owner, taskID, kind, delta)
+			return agentstream.Append(piStore.StreamStore{Repo: s.repo, Codec: cloudAgentStreamCodec{}}, owner, taskID, kind, delta)
 		},
 		Warn: func(owner, taskID string, err error) {
 			_ = s.ProjectLog(owner, taskID, "warn", "文本流持久化已降级", err.Error())

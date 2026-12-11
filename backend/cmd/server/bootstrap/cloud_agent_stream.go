@@ -52,26 +52,9 @@ func (cloudAgentStreamCodec) Update(current *model.CloudAgentExecution, plan fun
 	return cloudAgentSave(current, &state)
 }
 
-// cloudAgentStreamPort keeps the composition root's existing construction
-// seam; the persistence and retry rules live in pi/store and stream.
-type cloudAgentStreamPort struct{ service *Host }
-
-func cloudAgentStreamStore(s *Host) piStore.StreamStore {
-	return piStore.StreamStore{Repo: s.repo, Codec: cloudAgentStreamCodec{}}
-}
-func (p cloudAgentStreamPort) ActiveRun(userID, taskID string) (agentstream.Run, error) {
-	return cloudAgentStreamStore(p.service).ActiveRun(userID, taskID)
-}
-func (p cloudAgentStreamPort) Update(run agentstream.Run, plan func(agentstream.Draft) agentstream.Delta) error {
-	return cloudAgentStreamStore(p.service).Update(run, plan)
-}
-func (cloudAgentStreamPort) Missing(err error) bool  { return piStore.StreamStore{}.Missing(err) }
-func (cloudAgentStreamPort) Conflict(err error) bool { return piStore.StreamStore{}.Conflict(err) }
-func (cloudAgentStreamPort) ConflictError() error    { return piStore.StreamStore{}.ConflictError() }
-
 func newCloudAgentStreamPublisher(s *Host, userID, taskID, kind string) *text.Publisher {
 	return text.NewPublisher(text.PublisherOptions{Append: func(delta string) error {
-		return agentstream.Append(cloudAgentStreamPort{s}, userID, taskID, kind, delta)
+		return agentstream.Append(piStore.StreamStore{Repo: s.repo, Codec: cloudAgentStreamCodec{}}, userID, taskID, kind, delta)
 	}, Warn: func(err error) { _ = s.ProjectLog(userID, taskID, "warn", "文本流持久化已降级", err.Error()) }})
 }
 func CloudAgentToolSchemaArtifact() (json.RawMessage, error) {
@@ -605,7 +588,7 @@ func cloudAgentEscalateTruncatedStep(runID string, state *cloudAgentRuntime) {
 	}
 }
 
-func cloudAgentCorrectStep(s *Host, run *model.CloudAgentExecution, state *cloudAgentRuntime, request agentruntime.RecoveryRequest, ignoreApplyError bool) error {
+func (s *Host) correctCloudAgentStep(run *model.CloudAgentExecution, state *cloudAgentRuntime, request agentruntime.RecoveryRequest, ignoreApplyError bool) error {
 	var current *model.CloudAgentExecution
 	return pi.CorrectStepOutput(run.ID, request, pi.StepRecoveryPorts{
 		Mutate: func(apply func() error) error {
@@ -621,11 +604,11 @@ func cloudAgentCorrectStep(s *Host, run *model.CloudAgentExecution, state *cloud
 }
 
 func (s *Host) correctCloudAgentOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime, violation string) error {
-	return cloudAgentCorrectStep(s, run, state, agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryInvalidOutput, Detail: violation, MaxOutputBytes: cloudAgentMaxOutputBytes, Limits: agentruntime.CallLimits(state.callLimits())}, false)
+	return s.correctCloudAgentStep(run, state, agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryInvalidOutput, Detail: violation, MaxOutputBytes: cloudAgentMaxOutputBytes, Limits: agentruntime.CallLimits(state.callLimits())}, false)
 }
 
 func (s *Host) correctCloudAgentTruncatedCalls(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
-	return cloudAgentCorrectStep(s, run, state, agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryTruncatedArguments}, false)
+	return s.correctCloudAgentStep(run, state, agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryTruncatedArguments}, false)
 }
 
 // cloudAgentEmptyModelOutput 判断模型任务是不是「上游成功、但正文与工具调用都为空」。
@@ -640,7 +623,7 @@ func cloudAgentStreamStalled(task *model.Task) bool {
 	return task != nil && agentruntime.StreamStalled(cloudAgentFailureFacts(task))
 }
 func (s *Host) correctCloudAgentEmptyOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
-	return cloudAgentCorrectStep(s, run, state, agentruntime.RecoveryRequest{Kind: "empty_output"}, true)
+	return s.correctCloudAgentStep(run, state, agentruntime.RecoveryRequest{Kind: "empty_output"}, true)
 }
 func cloudAgentToolCallSummary(call cloudAgentCall) string {
 	var args struct {
