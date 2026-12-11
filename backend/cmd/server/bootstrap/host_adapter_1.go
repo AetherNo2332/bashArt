@@ -34,7 +34,7 @@ import (
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 )
 
-func (s *Host) ResourceWorkerID() string { return s.workerID }
+func (s *Host) ResourceWorkerID() string { return s.processRuntime().Identity() }
 
 func (s *Host) ResourceSigningKey() ([]byte, error) { return s.SettingsEncryptionKey() }
 

@@ -354,10 +354,8 @@ type Host struct {
 	// narrow port over *task.ControlService; nil keeps targeted submissions
 	// fail-closed while legacy untargeted submissions keep working.
 	taskControl      taskControlGrantor
-	runtimeErr       error
 	pluginRuntime    *plugincenter.Runtime
 	pluginRuntimeErr error
-	workerID         string
 	MediaIngestor    *assets.MediaIngestor
 	updateManager    updateadmin.UpdateManager
 	sms              *sms.Service

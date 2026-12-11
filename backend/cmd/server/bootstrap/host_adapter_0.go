@@ -137,7 +137,7 @@ func (s *Host) ValidateRuntime() error {
 	if s.pluginRuntimeErr != nil {
 		return s.pluginRuntimeErr
 	}
-	return s.runtimeErr
+	return s.processRuntime().Error()
 }
 
 func (s *Host) Close() error {
