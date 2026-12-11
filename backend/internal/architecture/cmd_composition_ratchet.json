@@ -1367,23 +1367,8 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/library_runtime.go:boundary:libraryProjection",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/library_runtime.go:boundary:libraryStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/library_runtime.go:boundary:newLibraryRuntime",
       "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/library_runtime.go:cmd_mixed_domains",
-      "max": 2,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -1507,27 +1492,7 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/resource_runtime.go:boundary:newResourceStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/resource_runtime.go:boundary:resourcePolicy",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/resource_runtime.go:boundary:resourceQuota",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/resource_runtime.go:boundary:resourceSettings",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/resource_runtime.go:boundary:resourceStore",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -2238,16 +2203,6 @@
     },
     {
       "id": "cmd/server/bootstrap/storage_bootstrap.go:boundary:composeStorageDomains",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/storage_migration_runtime.go:boundary:legacyMigrationHost",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/storage_migration_runtime.go:boundary:legacyMigrationStore",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -3146,21 +3101,6 @@
     {
       "from": "cmd/server/bootstrap/step16_library_runtime.go:boundary:newStep16LibraryRuntime",
       "to": "cmd/server/bootstrap/library_runtime.go:boundary:newLibraryRuntime",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_library_runtime.go:boundary:step16LibraryProjection",
-      "to": "cmd/server/bootstrap/library_runtime.go:boundary:libraryProjection",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_library_runtime.go:boundary:step16LibraryStore",
-      "to": "cmd/server/bootstrap/library_runtime.go:boundary:libraryStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_library_runtime.go:cmd_mixed_domains",
-      "to": "cmd/server/bootstrap/library_runtime.go:cmd_mixed_domains",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {

@@ -44,20 +44,6 @@ func (p storageRuntimePolicy) StoragePolicy() (storage.Policy, error) {
 		Runtime: storage.RuntimePolicy{TransferTimeout: time.Duration(value.Storage.TransferTimeoutSeconds) * time.Second, AccessURLTTL: time.Duration(value.Storage.AccessURLTTLSeconds) * time.Second, ProviderAccessURLTTL: time.Duration(value.Storage.ProviderAccessURLTTLSeconds) * time.Second, MaxBufferedUploadSize: value.Storage.NonSeekableBufferMB * 1024 * 1024, ErrorBodyLimit: value.Storage.ErrorBodyKB * 1024}}, nil
 }
 
-// resource_runtime still maps upload reservation failures through this table
-// and builds storageMappedError directly; keep both shims until S1-14-F owns
-// the resource store.
-func mapStorageError(err error) error { return storagestore.MapError(err) }
-
-type storageMappedError struct {
-	cause  error
-	target error
-}
-
-func (e *storageMappedError) Error() string        { return e.cause.Error() }
-func (e *storageMappedError) Unwrap() error        { return e.cause }
-func (e *storageMappedError) Is(target error) bool { return target == e.target }
-
 func newStorageRuntime(repo *repository.Repository, svc *Host) (*storage.Application, error) {
 	if repo == nil || svc == nil || svc.Platform() == nil {
 		return nil, storage.ErrUnavailable
