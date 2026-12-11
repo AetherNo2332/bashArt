@@ -99,7 +99,10 @@ func (h projectTestHost) DecryptTaskInputJSON(raw string) (string, error) {
 	return h.svc.DecryptTaskInputJSON(raw)
 }
 func (h projectTestHost) EnsureDramaCanvasBudget(projectID string) error {
-	return h.svc.ProjectEnsureDramaCanvasBudget(projectID)
+	if h.svc == nil || h.svc.DramaApplication == nil {
+		return errors.New("drama runtime unavailable")
+	}
+	return h.svc.DramaApplication.CheckCanvasBudget(projectID)
 }
 func (h projectTestHost) CharacterTaskLocker() sync.Locker { return &h.svc.characterTaskMu }
 func (h projectTestHost) Log(userID, taskID, level, message, detail string) error {

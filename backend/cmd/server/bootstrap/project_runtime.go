@@ -1,12 +1,12 @@
 package bootstrap
 
 import (
+	"context"
 	"yingce/backend/internal/model"
 	projectadapters "yingce/backend/internal/project/adapters"
 	projectapp "yingce/backend/internal/project/application"
 	projectstore "yingce/backend/internal/project/store"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 	taskmod "yingce/backend/internal/task"
 	taskapp "yingce/backend/internal/task/application"
 )
@@ -25,12 +25,16 @@ func newProjectRuntime(repo *repository.Repository, svc *Host) (*projectapp.Runt
 	options := projectadapters.Options{
 		Origin: repo,
 		Tasks: func(userID string, query projectapp.TaskQuery) ([]taskmod.Summary, error) {
-			return svc.TasksWithOptions(userID, service.TaskListOptions{Limit: query.Limit, ProjectID: query.ProjectID, ActiveOnly: query.ActiveOnly, WorkbenchKind: query.WorkbenchKind})
+			return projectadapters.TaskSummaries(svc.TaskApplication, userID, query)
 		},
-		Decrypt:           svc.SettingsSecrets.DecryptTaskInputJSON,
-		EnsureDramaBudget: svc.ProjectEnsureDramaCanvasBudget,
-		CharacterLocker:   svc.ProjectCharacterTaskLocker(),
-		Repair:            svc.RepairResourceDimensions,
+		Decrypt: svc.SettingsSecrets.DecryptTaskInputJSON,
+		EnsureDramaBudget: func(projectID string) error {
+			return projectadapters.EnsureDramaBudget(svc.DramaApplication, projectID)
+		},
+		CharacterLocker: svc.ProjectCharacterTaskLocker(),
+		Repair: func(ctx context.Context, resource *model.Resource) bool {
+			return projectadapters.RepairResource(svc.ResourceService, ctx, resource)
+		},
 	}
 	// Project logs keep the process-wide root repository; the scoped repository
 	// only owns project transactions.
