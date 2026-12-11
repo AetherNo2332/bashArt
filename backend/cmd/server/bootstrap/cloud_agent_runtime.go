@@ -22,6 +22,7 @@ import (
 	"yingce/backend/internal/agentcontext"
 	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/observability"
