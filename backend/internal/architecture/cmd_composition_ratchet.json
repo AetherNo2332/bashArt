@@ -2348,7 +2348,7 @@
     },
     {
       "id": "cmd/server/bootstrap:receiver:Host:cmd_receiver_methods",
-      "max": 388,
+      "max": 372,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -2478,7 +2478,7 @@
     },
     {
       "id": "cmd/server/bootstrap:receiver:step17MediaHost:cmd_receiver_methods",
-      "max": 10,
+      "max": 7,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
