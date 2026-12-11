@@ -86,9 +86,11 @@ node scripts/canvas-capability-guard.mjs --gate --base origin/main
 
 ## 当前问题清单
 
-首次扫描 1642 个生产文件，门禁命中 **95 处**（15 条基线），报告项 19 条。
+首次扫描 1642 个生产文件，门禁命中 **95 处**（15 条基线），报告项 19 条（当时口径下 10 个死访问器 + 2 条覆盖缺口 + 7 个未消费标志）。
 
 **已修复一批（95 → 30 处，基线 15 → 9 条）**：尺寸与标签双写 41 处、类型清单镜像 1 处、能力分派 switch 1 处、合同字段深取 2 处全部消除；另有 1 处真实缺陷（`edgePresentation` 的 optional 漏项）被顺带修掉。剩下 30 处已逐项论证不该改，理由见下文各节标注。
+
+**报告项口径修正（19 → 17 条）**：死访问器 10 → 8（`getDocumentFields` 已接线、`getVisibleFields` 经 `isFieldVisible` 传递可达）、覆盖缺口 2 条里 `character` 假阳性消失。这两处都是守卫自身的误报，已连同断言一并修正。
 
 以下按「该谁改」分组，同时保留已修与不修的判断依据。
 
@@ -153,31 +155,42 @@ node scripts/canvas-capability-guard.mjs --gate --base origin/main
 直取会让 `referenceFieldsVersion` 的迁移逻辑被绕过——`canvas-reference-migration-issues.ts` 自己就在做迁移检测，
 却也在直取字段，属于典型的「迁移工具自己也绕门面」。
 
-### 六、声明层访问器无生产调用方（10 个，报告项）
+### 六、声明层访问器无生产调用方（8 个，报告项）
 
-`capability-manifest.ts` 导出的这些函数在生产代码里 0 调用：
+`capability-manifest.ts` 导出的这些函数按可达性闭包判定为 0 调用：
 
-- 字段面：`getVisibleFields`、`getEditableFields`、`getDocumentFieldSpec`、`getDocumentFields`、`getDocumentMergePolicy`
+- 字段面：`getEditableFields`、`getDocumentFieldSpec`、`getDocumentMergePolicy`
 - 连接与选择：`getConnectionPolicy`、`listSelectableTypes`、`listUiSelectableTypes`
 - 任务与分镜：`isTaskResultPath`、`getStoryboardColumnMetadata`
 
-有调用方的只有 10 个（`getFieldSpec`、`getFieldEnum`、`isFieldVisible`、`isFieldEditable`、`getDefaultSize`、
-`getTaskContract`、`isTaskResultKey`、`getStoryboardVisibleColumnEnum`、`getManifestType` 等）。
+`getDocumentFields` 已由 `services/user-data-sync.ts` 消费（optional 字段集合改从声明派生）；
+`getVisibleFields` 由 `isFieldVisible` 调用，而后者有 3 处生产调用（`canvas-node.tsx:183`、
+`canvas-config-node-panel.tsx:181/183`），属传递可达。
 
-结论要分两种看：`getVisibleFields`/`getEditableFields` 无人用，说明**字段可见性与可编辑性仍由各 UI 组件各自判断**，
+结论要分两种看：`getEditableFields` 无人用，说明**字段可编辑性仍由各 UI 组件各自判断**，
 这正是「判断散落」的根；而 `getConnectionPolicy` 无人用，说明连线策略仍在调用方自己拼。
 这两组应先接 UI，不是先删声明。
+
+> 可达性口径：早期版本跳过声明文件本身，把仅在声明文件内被复用的访问器一律判死，
+> 于是 `getVisibleFields` 被误报（它由 `isFieldVisible` 调用）。这是反向误报——
+> 会诱导删掉唯一在用的访问器。现按"被活函数调用才活"的传递闭包判定。
 
 ### 七、前端协议覆盖缺口（2 条，报告项）
 
 | 协议 | golden 有而前端未覆盖 | 前端有而 golden 未声明 |
 | --- | --- | --- |
 | `REFERENCE_TARGET_TYPES` | `batch-table` | 无 |
-| `REFERENCE_SOURCE_TYPES` | `batch-table`、`shortplay-asset` | `character` |
+| `REFERENCE_SOURCE_TYPES` | `batch-table`、`shortplay-asset` | 无 |
 
 `batch-table` 在 golden 里 `canSource=true`、`canTarget=true`，但前端两个清单都没收；
-`shortplay-asset` 同理 `canSource=true` 未收。`character` 是 variant 条目（`baseType=text`），
-前端把它当 base type 收进 source 清单——这正是声明文件注释里警告过的口径。
+`shortplay-asset` 同理 `canSource=true` 未收。
+
+`batch-table` 的目标侧缺项是**有意收窄**：`canvas-reference-fields.ts:87` 与 `:161` 两处显式排除它，
+因为批量表的行引用不是画布节点 ID。来源侧缺 `shortplay-asset` 才是真实缺口。
+
+> 早期版本把 `character` 报成"前端有而 golden 未声明"，属守卫口径错误：
+> 它只比对了 `variant === ""` 的 base 条目，而 `character` 是 variant 条目（`baseType=text`）
+> 且 `canSource=true`，前端声明是对的。现按全部条目比对，该假缺口已消失。
 
 另有一处更硬的缺口：`builtin-nodes.tsx` 的 `FRONTEND_INPUT_KINDS` 只含 `image/video/audio/text`，
 而 golden 里 `shortplay-asset` 的 `inputKind` 就是 `shortplay-asset`——该类型的 inputKind **前端不可消费**，装配时静默回落。

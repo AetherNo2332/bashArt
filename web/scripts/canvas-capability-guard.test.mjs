@@ -229,18 +229,27 @@ test("范围隔离：services、pages/settings、lib/other 中的任何命中形
     assert.equal(rules("pages/canvas/x.ts", everything).length, 6);
 });
 
-test("死访问器报告恰好是当前 9 个无调用方访问器，且 id 统一为 capability-dead-accessor", () => {
+test("死访问器按可达性闭包报告：8 个无调用方访问器，声明文件内被活访问器复用的不算死", () => {
     const dead = findDeadAccessors({ srcRoot });
-    // getDocumentFields 已由 services/user-data-sync.ts 消费（optional 字段集合改从声明派生），
-    // 不再出现在死访问器列表里。
+    // getDocumentFields 已由 services/user-data-sync.ts 消费；
+    // getVisibleFields 由 isFieldVisible 调用，而 isFieldVisible 有生产调用方，属传递可达。
     assert.deepEqual(
         dead.map((row) => row.name),
-        ["getDocumentFieldSpec", "getDocumentMergePolicy", "isTaskResultPath", "listSelectableTypes", "listUiSelectableTypes", "getConnectionPolicy", "getVisibleFields", "getEditableFields", "getStoryboardColumnMetadata"],
+        ["getDocumentFieldSpec", "getDocumentMergePolicy", "isTaskResultPath", "listSelectableTypes", "listUiSelectableTypes", "getConnectionPolicy", "getEditableFields", "getStoryboardColumnMetadata"],
     );
     for (const row of dead) assert.equal(row.id, "capability-dead-accessor");
+    assert.ok(!dead.some((row) => row.name === "getVisibleFields"), "getVisibleFields 经 isFieldVisible 传递可达，不得判死");
 });
 
-test("覆盖缺口报告恰好 2 条：目标类型缺 batch-table，来源类型缺 batch-table 与 shortplay-asset", () => {
+test("死访问器闭包只沿调用方向传播：内部复用 getManifestType 不足以让访问器变活", () => {
+    const dead = new Set(findDeadAccessors({ srcRoot }).map((row) => row.name));
+    // getEditableFields 与 getConnectionPolicy 都读 getManifestType（活函数），但自己无调用方，
+    // 必须仍在死名单里；否则规则会被"内部复用"整体掏空。
+    assert.ok(dead.has("getEditableFields"));
+    assert.ok(dead.has("getConnectionPolicy"));
+});
+
+test("覆盖缺口报告恰好 2 条：目标类型缺 batch-table，来源类型缺 batch-table 与 shortplay-asset（variant 条目计入，不报假缺口）", () => {
     const gaps = findCoverageGaps({ srcRoot, golden });
     assert.deepEqual(
         gaps.map((row) => [row.id, row.label]),
@@ -253,7 +262,9 @@ test("覆盖缺口报告恰好 2 条：目标类型缺 batch-table，来源类�
     assert.match(target.detail, /batch-table/);
     assert.match(source.detail, /batch-table/);
     assert.match(source.detail, /shortplay-asset/);
-    assert.match(source.detail, /character/);
+    // character 是 variant 条目（baseType=text）且 canSource=true，前端已声明，
+    // 早期版本只比 base 条目把它误报成"前端有而 golden 未声明"。
+    assert.doesNotMatch(source.detail, /character/);
 });
 
 test("未消费字段标志按 FIELD_FLAGS 声明顺序恰好是 duplicable、searchable、secret、wrap、reference、maxRunes、maxItems", () => {
@@ -380,8 +391,9 @@ test("空基线下门禁命中数固定：尺寸 2、成员 2、合同深取 26�
     // 空基线不冻结任何存量：30 条命中全部逐条上报，放行数为 0。
     assert.equal(result.violations.length, 30);
     assert.equal(result.allowedCount, 0);
-    // 报告项 = 9 条死访问器 + 2 条覆盖缺口 + 7 条未消费标志。
-    assert.equal(result.reports.length, 9 + 2 + 7);
+    // 报告项 = 8 条死访问器 + 2 条覆盖缺口 + 7 条未消费标志。
+    // getVisibleFields 不再计入死访问器（经 isFieldVisible 传递可达），character 不再计为覆盖缺口。
+    assert.equal(result.reports.length, 8 + 2 + 7);
 });
 
 test("listSourceFiles 只收 ts/tsx 源码：共 1642 个，且不含 node_modules、dist 与测试文件", () => {

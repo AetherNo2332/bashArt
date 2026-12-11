@@ -297,21 +297,53 @@ export function scanProject({ srcRoot } = {}) {
     return { fileCount: files.length, findings, golden, nodeTypeEnum };
 }
 
-/** 声明层访问器无人调用：说明声明式能力没接上 UI。 */
+/**
+ * 声明层访问器无人调用：说明声明式能力没接上 UI。
+ *
+ * 可达性按传递闭包算：A 只在声明文件里被 B 调用、B 有真实生产调用方时，A 是活的。
+ * 早期版本跳过声明文件本身，把 getVisibleFields（由 isFieldVisible 调用）判成死，
+ * 属反向误报——比漏报更糟，因为它会诱导删掉唯一在用的访问器。
+ */
 export function findDeadAccessors({ srcRoot }) {
-    const declaration = readFileSync(path.join(srcRoot, DECLARATION_FILE), "utf8");
+    const declaration = stripComments(readFileSync(path.join(srcRoot, DECLARATION_FILE), "utf8"));
     const exported = [...declaration.matchAll(/export function (\w+)/g)].map((row) => row[1]);
-    const used = new Set();
+    const live = new Set();
     for (const file of listSourceFiles(srcRoot)) {
         const relative = path.relative(srcRoot, file).split(path.sep).join("/");
         if (relative === DECLARATION_FILE) continue;
         const source = stripComments(readFileSync(file, "utf8"));
         for (const name of exported) {
-            if (used.has(name)) continue;
-            if (new RegExp("\\b" + name + "\\b").test(source)) used.add(name);
+            if (live.has(name)) continue;
+            if (new RegExp("\\b" + name + "\\b").test(source)) live.add(name);
         }
     }
-    return exported.filter((name) => !used.has(name)).map((name) => ({ id: "capability-dead-accessor", name, detail: name + " 无生产调用方" }));
+    // 声明文件内部调用：bodyOf 用「到下一个 export function 之前」近似函数体，
+    // 足以判定同一模块内的转发关系，不引入 AST 依赖。
+    const bodyOf = (name) => {
+        const start = declaration.indexOf("export function " + name + "(");
+        if (start < 0) return "";
+        const rest = declaration.slice(start + 1);
+        const next = rest.search(/export (function|const|type) /);
+        return next < 0 ? declaration.slice(start) : declaration.slice(start, start + 1 + next);
+    };
+    // 方向必须是"被活函数调用才活"：活函数 A 的函数体里出现 B，说明 B 有调用方。
+    // 反过来（A 调用了活函数 B 就算 A 活）会让每个内部复用 getManifestType 的访问器都变活，
+    // 规则随即失效——那正是首次尝试的错误方向。
+    let grew = true;
+    while (grew) {
+        grew = false;
+        for (const name of [...live]) {
+            const body = bodyOf(name);
+            for (const callee of exported) {
+                if (live.has(callee) || callee === name) continue;
+                if (new RegExp("\\b" + callee + "\\b").test(body)) {
+                    live.add(callee);
+                    grew = true;
+                }
+            }
+        }
+    }
+    return exported.filter((name) => !live.has(name)).map((name) => ({ id: "capability-dead-accessor", name, detail: name + " 无生产调用方" }));
 }
 
 /** 前端协议覆盖范围 vs golden 声明：有差异就要确认是有意收窄还是遗漏。 */
@@ -322,8 +354,10 @@ export function findCoverageGaps({ srcRoot, golden }) {
         const match = new RegExp("const " + name + " = \\[([^\\]]+)\\] as const").exec(declaration);
         return match ? [...match[1].matchAll(/"([^"]+)"/g)].map((row) => row[1]) : [];
     };
-    const baseEntries = golden.golden.types.filter((entry) => entry.variant === "");
-    const withFlag = (flag) => new Set(baseEntries.filter((entry) => entry.connection?.[flag]).map((entry) => entry.type));
+    // variant 条目（如 character/character）也是可引用的独立类型，必须计入比对：
+    // 只取 base 条目会让「前端声明了 character」被判成"golden 未声明"，方向刚好反了。
+    const allEntries = golden.golden.types;
+    const withFlag = (flag) => new Set(allEntries.filter((entry) => entry.connection?.[flag]).map((entry) => entry.type));
     const compare = (label, declared, goldenSet) => {
         const missing = [...goldenSet].filter((value) => !declared.includes(value)).sort();
         const extra = declared.filter((value) => !goldenSet.has(value)).sort();
