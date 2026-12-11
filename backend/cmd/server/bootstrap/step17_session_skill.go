@@ -1,7 +1,6 @@
 package bootstrap
 
 import (
-	"encoding/json"
 	"strings"
 	"yingce/backend/internal/agent/pi"
 	agentpreset "yingce/backend/internal/agent/preset"
@@ -19,10 +18,7 @@ import (
 var _ sessionskill.Library = (*skills.Service)(nil)
 
 func newStep17SessionSkill(repo *repository.Repository, library *skills.Service) (*sessionskill.Service, error) {
-	if repo == nil || library == nil {
-		return nil, sessionskill.ErrUnavailable
-	}
-	return &sessionskill.Service{Store: sessionskillstore.New(repo), Library: library, Usage: sessionskillstore.NewUsage(repo)}, nil
+	return sessionskillstore.NewService(repo, library)
 }
 
 func cloudAgentToolNameSet(req CloudAgentRequest) map[string]bool {
@@ -68,13 +64,7 @@ func (s *Host) sessionPresetEngine() *sessionpreset.Engine {
 	return &sessionpreset.Engine{Files: files, Tools: cloudAgentPresetCompiler{visionEnabled: s.cloudAgentVisionEnabled}, Programs: cloudAgentPresetPrograms{}}
 }
 func sessionPresetSnapshots(snapshots []cloudAgentSkill) ([]sessionskill.Snapshot, error) {
-	raw, err := json.Marshal(snapshots)
-	if err != nil {
-		return nil, err
-	}
-	var result []sessionskill.Snapshot
-	err = json.Unmarshal(raw, &result)
-	return result, err
+	return sessionskill.SnapshotsFromFrozen(snapshots)
 }
 
 type sessionPresetNoFiles struct{}
@@ -118,12 +108,8 @@ func (s *Host) cloudAgentPresetFreeze(facts cloudAgentPresetFreezeFacts) ([]clou
 	if err != nil {
 		return nil, nil, err
 	}
-	raw, err := json.Marshal(frozen)
+	snapshots, err := sessionskill.FrozenFromSnapshots(frozen)
 	if err != nil {
-		return nil, nil, err
-	}
-	var snapshots []cloudAgentSkill
-	if err := json.Unmarshal(raw, &snapshots); err != nil {
 		return nil, nil, err
 	}
 	return snapshots, cloudAgentPresetTrimBusinessTools(facts.businessTools, facts.request), nil
@@ -293,39 +279,13 @@ type cloudAgentSkill = sessionskill.FrozenSkill
 const cloudAgentSkillEntryPath = agentskill.EntryPath
 
 func (s *Host) cloudAgentSkills(userID string, ids []string) ([]cloudAgentSkill, error) {
-	snapshots := []cloudAgentSkill{}
-	for _, id := range ids {
-		snapshot, err := s.cloudAgentUserSkillSnapshot(userID, id)
-		if err != nil {
-			return nil, err
-		}
-		snapshots = append(snapshots, snapshot.skill)
+	if len(ids) == 0 {
+		return []cloudAgentSkill{}, nil
 	}
-	return snapshots, nil
-}
-func (s *Host) cloudAgentUserSkillSnapshot(userID, id string) (cloudAgentSkillSnapshot, error) {
 	if s == nil || s.AgentSessionSkills == nil {
-		return cloudAgentSkillSnapshot{}, sessionskill.ErrUnavailable
+		return nil, sessionskill.ErrUnavailable
 	}
-	frozen, err := s.AgentSessionSkills.UserSnapshot(userID, id)
-	if err != nil {
-		return cloudAgentSkillSnapshot{}, err
-	}
-	raw, err := json.Marshal(frozen.Skill)
-	if err != nil {
-		return cloudAgentSkillSnapshot{}, err
-	}
-	var snapshot cloudAgentSkill
-	if err := json.Unmarshal(raw, &snapshot); err != nil {
-		return cloudAgentSkillSnapshot{}, err
-	}
-	return cloudAgentSkillSnapshot{skill: snapshot, fileCount: frozen.FileCount, totalBytes: frozen.TotalBytes}, nil
-}
-
-type cloudAgentSkillSnapshot struct {
-	skill      cloudAgentSkill
-	fileCount  int
-	totalBytes int64
+	return s.AgentSessionSkills.FrozenSkills(userID, ids)
 }
 
 const (
@@ -352,29 +312,18 @@ func nativeSkillPromptIdentity(prompt string, skills []cloudAgentSkill) string {
 	}
 	return agentskill.PromptIdentity(prompt, names)
 }
-func nativeSkillName(displayName, skillID string) string { return agentskill.NativeName(skillID) }
-func nativeSkillResolvedName(skill cloudAgentSkill) string {
-	return kernel.FirstNonEmpty(strings.TrimSpace(skill.NativeName), agentskill.NativeName(skill.ID))
-}
+func nativeSkillName(displayName, skillID string) string   { return agentskill.NativeName(skillID) }
+func nativeSkillResolvedName(skill cloudAgentSkill) string { return skill.ResolvedNativeName() }
 func nativeSkillEntryDigest(skill cloudAgentSkill) (string, int64, error) {
-	return agentskill.EntryDigest(nativeSkillResolvedName(skill), skill.Name, skill.Description, skill.Instruction)
+	return skill.EntryDigest()
 }
-func normalizePiSkillEntry(skill cloudAgentSkill) (string, error) {
-	return agentskill.NormalizeEntry(nativeSkillResolvedName(skill), skill.Name, skill.Description, skill.Instruction)
-}
-func nativeSkillIndexContextBytes(skill cloudAgentSkill) int64 {
-	return agentskill.IndexContextBytes(kernel.FirstNonEmpty(skill.NativeName, agentskill.NativeName(skill.ID)), skill.Name, skill.Description)
-}
+func normalizePiSkillEntry(skill cloudAgentSkill) (string, error) { return skill.NormalizeEntry() }
+func nativeSkillIndexContextBytes(skill cloudAgentSkill) int64    { return skill.IndexContextBytes() }
 func nativeSkillSelection(skill cloudAgentSkill) agentskill.NativeSelection {
-	value := agentskill.NativeSelection{ID: skill.ID, NativeName: skill.NativeName, Name: skill.Name, Description: skill.Description,
-		VersionID: skill.VersionID, Version: skill.Version, VersionLabel: skill.VersionLabel, Hash: skill.Hash, Instruction: skill.Instruction, NativeFiles: skill.NativeFiles}
-	for path, hash := range skill.Files {
-		value.Files = append(value.Files, PiSkillFile{Path: path, SHA256: hash})
-	}
-	return value
+	return skill.NativeSelection()
 }
 func makePiSkillSnapshot(skill cloudAgentSkill) (PiSkillSnapshot, error) {
-	return agentskill.MakeNativeSnapshot(nativeSkillSelection(skill))
+	return skill.NativeSnapshot()
 }
 func normalizeNativeSkillReadPath(value string) (string, error) {
 	result, err := agentskill.NormalizeReadPath(value)
@@ -395,28 +344,14 @@ func (s *Host) freezeRunSkillSnapshots(userID string, resolved []skills.SkillSel
 	if s == nil || s.AgentSessionSkills == nil {
 		return nil, sessionskill.ErrUnavailable
 	}
-	frozen, err := s.AgentSessionSkills.Freeze(userID, resolved)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := json.Marshal(frozen)
-	if err != nil {
-		return nil, err
-	}
-	var result []cloudAgentSkill
-	err = json.Unmarshal(raw, &result)
-	return result, err
+	return s.AgentSessionSkills.FreezeFrozen(userID, resolved)
 }
 func (s *Host) cloudAgentFrozenSkillFile(userID string, skill cloudAgentSkill, path string) (*skills.SkillPackageFileContent, error) {
 	if s == nil || s.AgentSessionSkills == nil {
 		return nil, sessionskill.ErrUnavailable
 	}
-	return s.AgentSessionSkills.FrozenFile(userID, sessionskill.Snapshot{Source: skill.Source, ID: skill.ID, VersionID: skill.VersionID, Version: skill.Version, Hash: skill.Hash}, path)
+	return s.AgentSessionSkills.FrozenFile(userID, skill.Snapshot(), path)
 }
 func cloudAgentConversationSkillRows(conversationID string, snapshots []cloudAgentSkill) []model.AgentConversationSkill {
-	rows := make([]model.AgentConversationSkill, 0, len(snapshots))
-	for position, snapshot := range snapshots {
-		rows = append(rows, agentSkillConversationRow(conversationID, skills.SkillSelectionItem{SkillID: snapshot.ID, VersionID: snapshot.VersionID, ContentHash: snapshot.Hash, Source: snapshot.Source}, position))
-	}
-	return rows
+	return sessionskill.FrozenConversationRows(conversationID, snapshots)
 }

@@ -27,7 +27,7 @@ func cloudAgentSkillUsageFromEvents(events []cloudAgentEvent) *CloudAgentSkillUs
 }
 
 func (s *Host) AdminDefaultSkillIndexBytes(id, name, description string) int64 {
-	return nativeSkillIndexContextBytes(cloudAgentSkill{ID: id, Name: name, Description: description})
+	return cloudAgentSkill{ID: id, Name: name, Description: description}.IndexContextBytes()
 }
 
 func (s *Host) AdminSelectedDefaultSkills(business, definitionID string) ([]defaults.SelectedSkill, error) {

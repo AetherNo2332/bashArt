@@ -5,11 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"gorm.io/gorm"
-	"strings"
 	"time"
-	"yingce/backend/internal/agent/conversation"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionconversation"
+	"yingce/backend/internal/agent/sessionskill"
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
@@ -68,7 +67,7 @@ func (s *Host) cloudAgentExecutionOutput(userID string, identity cloudAgentRunId
 			out.ActiveMessage = message
 		}
 	}
-	out.Skills, err = cloudAgentPublicSkillValues(cloudAgentRunPublicSkills(state.Skills))
+	out.Skills, err = cloudAgentPublicSkillValues(sessionskill.PublicSkills(state.Skills))
 	if err != nil {
 		return nil, err
 	}
@@ -100,16 +99,6 @@ func cloudAgentPendingDirectorPreviewFields(run *model.CloudAgentExecution, prev
 }
 func cloudAgentRunActiveMessage(state *cloudAgentRuntime, active *model.Task) map[string]string {
 	return agentruntime.ActiveRunMessage(active.ID, state.ActiveTextDraft, active.TextDraft)
-}
-func cloudAgentRunPublicSkills(skills []cloudAgentSkill) []cloudAgentSkill {
-	out := make([]cloudAgentSkill, 0, len(skills))
-	for _, skill := range skills {
-		skill.Instruction = ""
-		skill.Files = nil
-		skill.NativeFiles = nil
-		out = append(out, skill)
-	}
-	return out
 }
 func cloudAgentRunSpentCredits(spent float64, orders map[string]model.BillingOrder) float64 {
 	values := make([]agentruntime.CreditOrder, 0, len(orders))
@@ -393,23 +382,6 @@ func (s *Host) CloudAgentConversationRuns(userID, conversationID, after string, 
 	return s.AgentSessionHistory.Runs(userID, conversationID, after, limit)
 }
 
-func (s *Host) cloudAgentConversationCreateRequest(run *model.CloudAgentExecution, state *cloudAgentRuntime, args cloudAgentConversationCreateArgs, name, prompt string) (CloudAgentRequest, error) {
-	if state == nil || run == nil {
-		return CloudAgentRequest{}, sessionconversation.ErrUnavailable
-	}
-	return sessionconversation.CreateRequest(cloudAgentFocusResolver{s}, run.UserID, run.ID, state.Request, args, name, prompt)
-}
-func cloudAgentConversationSelectModel(req *CloudAgentRequest, args cloudAgentConversationCreateArgs) {
-	sessionconversation.SelectModel(req, args)
-}
-func cloudAgentConversationMessageText(raw string) (string, error) {
-	text, err := conversation.MessageText(raw)
-	if err != nil {
-		return "", kernel.BadAuthRequest(err.Error())
-	}
-	return text, nil
-}
-
 const AgentSDKContractVersion = agentruntime.SDKContractVersion
 
 type AgentBusinessScope = agentruntime.BusinessScope
@@ -538,8 +510,6 @@ func (r cloudAgentFocusResolver) ResolveFocusTitles(userID, scopeID string, titl
 	return r.svc.cloudAgentResolveConversationFocusTitles(userID, scopeID, titles)
 }
 
-type cloudAgentConversationCreateArgs = sessionconversation.CreateArgs
-
 // Raw codecs preserve the existing skill objects and fail instead of dropping
 // an unencodable payload from the public view.
 func cloudAgentPublicSkillValues(skills []cloudAgentSkill) ([]json.RawMessage, error) {
@@ -557,39 +527,37 @@ func cloudAgentPublicSkillValues(skills []cloudAgentSkill) ([]json.RawMessage, e
 	return result, nil
 }
 
+type cloudAgentFocusSearch struct {
+	svc              *Host
+	userID, canvasID string
+	doc              map[string]any
+}
+
+func (f cloudAgentFocusSearch) Lookup(title string) ([]sessionconversation.FocusCandidate, error) {
+	raw, err := json.Marshal(map[string]any{"query": title})
+	if err != nil {
+		return nil, err
+	}
+	call := cloudAgentCall{ID: "conv-focus"}
+	call.Function.Name = "canvas_search_nodes"
+	call.Function.Arguments = string(raw)
+	result, err := canvasRuleResult(canvasruntime.SearchNodes(f.svc.repo, f.userID, f.canvasID, canvasReadPortJSON(f.doc), call, readprojection.Default()))
+	if err != nil {
+		return nil, err
+	}
+	payload, _ := result.(map[string]any)
+	nodes := creationMaps(payload["nodes"])
+	candidates := make([]sessionconversation.FocusCandidate, 0, len(nodes))
+	for _, node := range nodes {
+		candidates = append(candidates, sessionconversation.FocusCandidate{ID: stringField(node, "id"), Name: stringField(node, "title")})
+	}
+	return candidates, nil
+}
+
 func (s *Host) cloudAgentResolveConversationFocusTitles(userID, canvasID string, titles []string) ([]string, error) {
 	_, _, doc, err := s.repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
-	resolved := make([]string, 0, len(titles))
-	for _, title := range titles {
-		raw, err := json.Marshal(map[string]any{"query": title})
-		if err != nil {
-			return nil, err
-		}
-		call := cloudAgentCall{ID: "conv-focus"}
-		call.Function.Name = "canvas_search_nodes"
-		call.Function.Arguments = string(raw)
-		result, err := canvasRuleResult(canvasruntime.SearchNodes(s.repo, userID, canvasID, canvasReadPortJSON(doc), call, readprojection.Default()))
-		if err != nil {
-			return nil, err
-		}
-		payload, _ := result.(map[string]any)
-		var ids, names []string
-		for _, node := range creationMaps(payload["nodes"]) {
-			names = append(names, stringField(node, "title"))
-			if stringField(node, "title") == title {
-				ids = append(ids, stringField(node, "id"))
-			}
-		}
-		if len(ids) == 0 {
-			return nil, kernel.BadAuthRequest("找不到标题为「" + title + "」的节点；候选：" + strings.Join(names, "、"))
-		}
-		if len(ids) > 1 {
-			return nil, kernel.BadAuthRequest("标题「" + title + "」有歧义，请写完整后再试；候选 ID：" + strings.Join(ids, "、"))
-		}
-		resolved = append(resolved, ids[0])
-	}
-	return resolved, nil
+	return sessionconversation.ResolveFocusTitles(cloudAgentFocusSearch{svc: s, userID: userID, canvasID: canvasID, doc: doc}, titles)
 }

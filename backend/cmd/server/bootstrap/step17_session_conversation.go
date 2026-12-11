@@ -15,26 +15,21 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-type step17SessionConversationHost struct{ svc *Host }
-
-func (h *step17SessionConversationHost) ConversationBinding(userID string, selector agentruntime.AgentConversationSelector) (model.AgentConversationBinding, error) {
-	return h.svc.ResolveAgentConversationBinding(userID, selector)
-}
-func (h *step17SessionConversationHost) PublicScope(scope agentruntime.BusinessScope) agentruntime.BusinessScope {
-	return cloudAgentPublicBusinessScope(scope)
-}
-func (h *step17SessionConversationHost) RunJSON(userID, id string) (json.RawMessage, error) {
-	view, err := h.svc.CloudAgentRun(userID, id)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(view)
-}
 func newStep17SessionHistory(repo *repository.Repository, svc *Host) (*sessionconversation.History, error) {
 	if repo == nil || svc == nil {
 		return nil, sessionconversation.ErrUnavailable
 	}
-	host := &step17SessionConversationHost{svc: svc}
+	host := sessionconversation.HistoryPorts{
+		Binding: svc.ResolveAgentConversationBinding,
+		Scope:   cloudAgentPublicBusinessScope,
+		RunJSONFn: func(userID, id string) (json.RawMessage, error) {
+			view, err := svc.CloudAgentRun(userID, id)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(view)
+		},
+	}
 	return &sessionconversation.History{Store: sessionconversationstore.NewHistory(repo), Binding: host, Reader: host, ContextVersion: profiles.ContextContractVersion, Family: sessionconversationstore.NewFamily(repo)}, nil
 }
 
