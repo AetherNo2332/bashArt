@@ -224,24 +224,8 @@
       "to": "cmd/server/bootstrap/creation_store.go"
     },
     {
-      "from": "cmd/server/bootstrap/step15_drama_jobs_commit.go",
-      "to": "cmd/server/bootstrap/drama_jobs_commit.go"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_drama_jobs_media.go",
-      "to": "cmd/server/bootstrap/drama_jobs_video.go"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_drama_jobs_quota.go",
-      "to": "cmd/server/bootstrap/drama_jobs_quota.go"
-    },
-    {
       "from": "cmd/server/bootstrap/step15_drama_jobs_runtime.go",
       "to": "cmd/server/bootstrap/drama_jobs_runtime.go"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_drama_jobs_tail.go",
-      "to": "cmd/server/bootstrap/drama_tail_worker.go"
     },
     {
       "from": "cmd/server/bootstrap/step15_drama_models.go",
