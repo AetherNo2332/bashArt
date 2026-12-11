@@ -323,10 +323,6 @@
       "to": "cmd/server/bootstrap/provider_http_transport.go"
     },
     {
-      "from": "cmd/server/bootstrap/step16_support_bootstrap.go",
-      "to": "cmd/server/bootstrap/support_bootstrap.go"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_task_bootstrap.go",
       "to": "cmd/server/bootstrap/task_bootstrap.go"
     },
