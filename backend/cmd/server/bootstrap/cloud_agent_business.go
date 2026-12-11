@@ -1,12 +1,14 @@
 package bootstrap
 
 import (
-	"yingce/backend/internal/drama"
-
+	"context"
 	"encoding/json"
 	"errors"
-	"gorm.io/gorm"
+	"fmt"
 	"strings"
+
+	"gorm.io/gorm"
+
 	"yingce/backend/internal/agent/capabilitiesview"
 	"yingce/backend/internal/agent/capability"
 	"yingce/backend/internal/agent/checkpointpatch"
@@ -15,43 +17,27 @@ import (
 	"yingce/backend/internal/agent/sessionmemory"
 	"yingce/backend/internal/agent/sessionpresence"
 	"yingce/backend/internal/agent/sessionprewarm"
-	"yingce/backend/internal/agentmemory"
 	"yingce/backend/internal/agentmemory/document"
 	"yingce/backend/internal/agentprofiles"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/canvas/agentadapter"
-	"yingce/backend/internal/canvas/agentadapter/runops"
-	"yingce/backend/internal/kernel"
-	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
-	"yingce/backend/internal/tools"
-
-	"context"
-	"fmt"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/contract"
 	"yingce/backend/internal/canvascommand/facade"
+	"yingce/backend/internal/drama"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
+	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
+	"yingce/backend/internal/tools"
 )
 
-func (s *Host) agentBusinessOwner(userID string, req CloudAgentRequest) (*model.CanvasProject, error) {
-	definition, err := s.ResolveAgentDefinition(agentBusinessScope(req).Type, req.AgentDefinitionID)
-	if err != nil {
-		return nil, err
-	}
-	return s.authorizeAgentDefinition(definition, userID, req)
-}
 func (s *Host) authorizeAgentDefinition(definition AgentDefinition, userID string, req CloudAgentRequest) (*model.CanvasProject, error) {
-	if err := capability.AuthorizeUserSkills(definition.AllowUserSkills, req.SkillIDs); err != nil {
-		return nil, err
-	}
-	if definition.authorize == nil {
-		return nil, agentregistry.ErrUnavailable
-	}
-	return definition.authorize(s, userID, req)
+	return agentregistry.AuthorizeDefinition(definition.AllowUserSkills, req.SkillIDs, definition.authorize != nil, s, definition.authorize, userID, req)
 }
 func agentBuiltinObjectAuthorizer(businessType string) agentObjectAuthorizer {
 	switch businessType {
@@ -83,8 +69,6 @@ func (s *Host) authorizePlatformAgent(userID string, req CloudAgentRequest) (*mo
 	return nil, platform.AuthorizeAgent(userID, scope.Type, scope.ID)
 }
 
-type AgentCanvasPresence = canvas.AgentPresence
-
 var cloudAgentPresenceNodeIDs = func(call cloudAgentCall) []string { return sessionpresence.NodeIDs(call.Function.Arguments) }
 
 func cloudAgentPresencePhase(name string) string {
@@ -107,20 +91,14 @@ func (s *Host) publishCloudAgentIdle(userID, runID, canvasID string) {
 const cloudAgentMemoryContextSource = sessionmemory.ContextSource
 
 type agentMemoryOperation = document.Operation
-type AgentMemoryDocChange = document.Change
 type cloudAgentMemorySnapshot = sessionmemory.Snapshot
 
 const (
 	agentMemoryOutcomeApplied   = document.OutcomeApplied
 	agentMemoryOutcomePending   = document.OutcomePending
 	agentMemoryOutcomeUnchanged = document.OutcomeUnchanged
-	agentMemoryCallsPerRun      = document.CallsPerRun
-	agentMemoryReasonMaxRunes   = document.ReasonMaxRunes
-	agentMemoryOpsMax           = document.OpsMax
-	agentMemoryEntryMaxRunes    = document.EntryMaxRunes
 )
 
-var agentMemoryValidateText = agentmemory.ValidateText
 var agentMemorySnapshotText = document.SnapshotText
 var agentMemoryNudge = document.ShouldNudge
 
@@ -164,79 +142,52 @@ func (s *Host) DecideAgentMemoryRevision(userID, revisionID string, req AgentMem
 	return s.memoryDocuments().Decide(userID, revisionID, req)
 }
 
-type (
-	AgentModelRequirements     = agentprofiles.ModelRequirements
-	AgentContextCompactionAPI  = agentprofiles.ContextCompactionAPI
-	AgentPanelControlsView     = agentprofiles.PanelControlsView
-	AgentPanelCapabilitiesView = agentprofiles.PanelCapabilitiesView
-	AgentWebSearchFeatureView  = agentprofiles.WebSearchFeatureView
-	AgentFeaturesView          = agentprofiles.FeaturesView
-	AgentCreditsBudgetView     = agentprofiles.CreditsBudgetView
-	AgentStepsBudgetView       = agentprofiles.StepsBudgetView
-	AgentGenerationBudgetView  = agentprofiles.GenerationBudgetView
-	AgentBudgetsView           = agentprofiles.BudgetsView
-)
 type AgentCapabilitiesView = capabilitiesview.AgentCapabilitiesView
 
 var defaultAgentProfiles = capabilitiesview.DefaultProfiles
 
-type agentProfilePromptSource = capabilitiesview.PromptSource
-
-var profilePromptSource = capabilitiesview.ProfilePromptSource
-
-func (s *Host) agentCapabilitiesProjection() *capabilitiesview.Service {
-	return &capabilitiesview.Service{
+func (s *Host) agentCapabilitiesProjection() (*capabilitiesview.Service, error) {
+	return capabilitiesview.NewService(capabilitiesview.DefinitionSource[AgentDefinition]{
 		NormalizeScope: NormalizeAgentBusinessScope,
 		PublicScope:    PublicAgentBusinessScope,
-		ResolveDefinition: func(business, id string) (agentprofiles.Definition, error) {
-			d, err := s.ResolveAgentDefinition(business, id)
-			return d.definition(), err
+		BusinessScope:  agentBusinessScope,
+		Resolve: func(business, id string) (AgentDefinition, error) {
+			return s.ResolveAgentDefinition(business, id)
 		},
-		AuthorizeDefinition: func(id, userID string, req CloudAgentRequest) error {
-			d, err := s.ResolveAgentDefinition(agentBusinessScope(req).Type, id)
-			if err != nil {
-				return err
-			}
-			_, err = s.authorizeAgentDefinition(d, userID, req)
-			return err
+		Project: func(definition AgentDefinition) agentprofiles.Definition {
+			return definition.definition()
 		},
-		CompileDirectory: func(id string, req CloudAgentRequest, skills bool) (capability.Snapshot, []json.RawMessage, error) {
-			d, err := s.ResolveAgentDefinition(agentBusinessScope(req).Type, id)
+		Authorize: func(definition AgentDefinition, userID string, req CloudAgentRequest) (*model.CanvasProject, error) {
+			return s.authorizeAgentDefinition(definition, userID, req)
+		},
+		Compile: func(definition AgentDefinition, req CloudAgentRequest, skills bool) (capability.Snapshot, []json.RawMessage, error) {
+			capabilities, tools, err := compileAgentRunCapabilityDirectory(definition, req, skills)
 			if err != nil {
-				return capability.Snapshot{}, nil, err
-			}
-			caps, tools, err := compileAgentRunCapabilityDirectory(d, req, skills)
-			if err != nil {
-				return caps, nil, err
+				return capabilities, nil, err
 			}
 			raw := make([]json.RawMessage, 0, len(tools))
 			for _, tool := range tools {
-				v, err := json.Marshal(tool)
+				encoded, err := json.Marshal(tool)
 				if err != nil {
-					return caps, nil, err
+					return capabilities, nil, err
 				}
-				raw = append(raw, v)
+				raw = append(raw, encoded)
 			}
-			return caps, raw, nil
+			return capabilities, raw, nil
 		},
 		DefaultSkills: s.AgentSkillDefaultsForBusiness, Availability: s.AgentAvailability, WebSearchEnabled: s.agentWebSearchEnabled,
 		CapabilitySet: func() capabilitiesview.CapabilitySet {
 			v := canvasruntime.CapabilitySetInfo()
 			return capabilitiesview.CapabilitySet{Version: v.Version, Hash: v.Hash, Nodes: v.Nodes}
 		},
-	}
+	})
 }
 func (s *Host) AgentCapabilities(userID string, scope AgentBusinessScope, id string) (*AgentCapabilitiesView, error) {
-	return s.agentCapabilitiesProjection().AgentCapabilities(userID, scope, id)
-}
-func agentPanelSurface(s *Host, d AgentDefinition, scope AgentBusinessScope, modes []string) (AgentPanelCapabilitiesView, AgentFeaturesView, AgentBudgetsView) {
-	return capabilitiesview.PanelSurface(s.agentCapabilitiesProjection(), d.definition(), scope, modes)
-}
-func agentPanelSurfaceFromProfile(s *Host, p agentprofiles.Profile) (AgentPanelCapabilitiesView, AgentFeaturesView, AgentBudgetsView) {
-	return capabilitiesview.PanelFromProfile(s.agentCapabilitiesProjection(), p)
-}
-func agentPanelSurfaceFromDefinition(s *Host, d AgentDefinition, scope AgentBusinessScope, modes []string) (AgentPanelCapabilitiesView, AgentFeaturesView, AgentBudgetsView) {
-	return capabilitiesview.PanelFromDefinition(s.agentCapabilitiesProjection(), d.definition(), scope, modes)
+	projection, err := s.agentCapabilitiesProjection()
+	if err != nil {
+		return nil, err
+	}
+	return projection.AgentCapabilities(userID, scope, id)
 }
 
 type AgentDefinition struct {
@@ -290,12 +241,6 @@ func newAgentRegistry(definitions []AgentDefinition, additionalTools []agentTool
 		return nil, err
 	}
 	return &agentDefinitionRegistry{core: core, latest: core.Latest(), versions: core.Versions(), tools: agentRegistryPayloads(tools)}, nil
-}
-func (registry *agentDefinitionRegistry) add(definition AgentDefinition) error {
-	return agentregistry.AddDefinition(registry.core, definition, agentRegistryTools(registry.tools, nil), agentRegistryBindings())
-}
-func agentDefinitionMeta(definition AgentDefinition) agentprofiles.DefinitionMeta {
-	return definition.definition().Meta()
 }
 func (definition AgentDefinition) definition() agentprofiles.Definition {
 	return agentprofiles.Definition{
@@ -354,9 +299,6 @@ func agentRegistryBindings() agentregistry.Bindings[AgentDefinition, agentToolRe
 func agentMemoryScope(scope AgentContextScope) scopememory.Scope {
 	return scopememory.Scope{UserID: scope.UserID, Type: scope.Business.Type, ID: scope.Business.ID}
 }
-func (s *Host) loadAgentScopeMemory(scope AgentContextScope) (model.AgentScopeMemory, []model.AgentMemoryEntry, error) {
-	return s.AgentScopeMemoryRuntime.Load(agentMemoryScope(scope))
-}
 func (s *Host) agentScopeMemorySnapshot(scope AgentContextScope) (cloudAgentMemorySnapshot, error) {
 	v, err := s.AgentScopeMemoryRuntime.Freeze(agentMemoryScope(scope))
 	return cloudAgentMemorySnapshot{Source: v.Source, Mode: v.Mode, Revision: v.Revision, Text: v.Text}, err
@@ -364,11 +306,7 @@ func (s *Host) agentScopeMemorySnapshot(scope AgentContextScope) (cloudAgentMemo
 func (s *Host) agentWriteScopeMemory(scope AgentContextScope, runID, callID string, ops []document.Operation, reason string) (document.WriteOutcome, *document.CapacityDetail, error) {
 	return s.AgentScopeMemoryRuntime.Write(agentMemoryScope(scope), runID, callID, ops, reason)
 }
-func (s *Host) tryAgentScopeMemoryWrite(scope AgentContextScope, runID, callID string, ops []document.Operation, reason string) (document.WriteOutcome, *document.CapacityDetail, error) {
-	return s.AgentScopeMemoryRuntime.TryWrite(agentMemoryScope(scope), runID, callID, ops, reason)
-}
 
-type agentWebSearchSource = tools.WebSearchSource
 type agentWebSearchResult = tools.WebSearchResult
 
 func (s *Host) agentWebSearch(query string) (*agentWebSearchResult, error) {
@@ -379,92 +317,77 @@ func (s *Host) cloudAgentHandleMemoryUpdate(_ *repository.Repository, userID, ru
 	if state == nil {
 		return nil, kernel.BadAuthRequest("当前运行状态无效")
 	}
-	writer := sessionmemory.WriteFunc(func(req sessionmemory.WriteRequest) (document.WriteOutcome, *document.CapacityDetail, error) {
-		return s.writeCloudAgentMemory(req.UserID, req.RunID, state, req.CallID, req.Operations, req.Reason)
-	})
-	update, err := sessionmemory.Update(writer, &sessionmemory.RunView{ReadOnly: state.Request.ReadOnlyProfile, Mode: state.Request.MemoryMode, WriteCalls: state.MemoryWriteCalls, Scoped: state.Context != nil}, userID, runID, call.ID, call.Function.Arguments)
-	state.MemoryWriteCalls = update.WriteCalls
-	if update.Event != nil {
-		payload, encodeErr := cloudAgentMemoryWireMap(update.Event)
-		if encodeErr != nil {
-			return nil, encodeErr
-		}
-		state.event(runID, "memory_updated", payload)
+	port := cloudAgentScopeMemoryWriter{service: s, state: state, userID: userID, runID: runID}
+	wire, err := sessionmemory.ApplyUpdate(port, port, userID, runID, call.ID, call.Function.Arguments)
+	if wire.Capacity != nil {
+		return cloudAgentMemoryWirePayload(wire.Capacity), err
 	}
-	if update.Capacity != nil {
-		payload, encodeErr := cloudAgentMemoryWireMap(update.Capacity)
-		if encodeErr != nil {
-			return nil, encodeErr
-		}
-		return payload, err
+	if wire.Result != nil {
+		return cloudAgentMemoryWirePayload(wire.Result), err
 	}
-	if update.Result == nil {
-		return nil, err
-	}
-	payload, encodeErr := cloudAgentMemoryWireMap(update.Result)
-	if encodeErr != nil {
-		return nil, encodeErr
-	}
-	return payload, err
-}
-func (s *Host) writeCloudAgentMemory(userID, runID string, state *cloudAgentRuntime, callID string, ops []document.Operation, reason string) (document.WriteOutcome, *document.CapacityDetail, error) {
-	if s == nil || state == nil {
-		return document.WriteOutcome{}, nil, sessionmemory.ErrUnavailable
-	}
-	writer := sessionmemory.AuthorizedWriter{User: s.memoryDocuments(), Scoped: state.Context != nil, Scope: cloudAgentScopeMemoryWriter{service: s, state: state, userID: userID}}
-	return writer.WriteMemory(sessionmemory.WriteRequest{UserID: userID, RunID: runID, CallID: callID, Operations: ops, Reason: reason, Scoped: state.Context != nil})
-}
-func cloudAgentMemoryWireMap(value any) (map[string]any, error) {
-	switch typed := value.(type) {
-	case *sessionmemory.ToolResult:
-		fields := map[string]any{"status": typed.Status, "usage": typed.Usage, "changes": cloudAgentSessionMemoryChanges(typed.Changes), "text": typed.Text}
-		if typed.Duplicates > 0 {
-			fields["duplicates"] = typed.Duplicates
-		}
-		return fields, nil
-	case *sessionmemory.CapacityResult:
-		entries := make([]map[string]any, 0, len(typed.Entries))
-		for _, item := range typed.Entries {
-			entries = append(entries, map[string]any{"id": item.ID, "section": item.Section, "text": item.Text})
-		}
-		return map[string]any{"usage": typed.Usage, "overBy": typed.OverBy, "entries": entries, "guidance": typed.Guidance}, nil
-	case *sessionmemory.UpdatedEvent:
-		return map[string]any{"status": typed.Status, "revisionId": typed.RevisionID, "summary": typed.Summary, "changes": cloudAgentSessionMemoryChanges(typed.Changes), "charCount": typed.CharCount, "capacity": typed.Capacity, "callId": typed.CallID, "text": typed.Text}, nil
-	default:
-		return nil, sessionmemory.ErrUnavailable
-	}
+	return nil, err
 }
 
+// cloudAgentMemoryWirePayload restores the map shape the receipt scrubber and
+// model transcript expect; the owner keeps the exact wire fields and ordering.
+func cloudAgentMemoryWirePayload(raw json.RawMessage) map[string]any {
+	if len(raw) == 0 {
+		return nil
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil
+	}
+	return payload
+}
+
+// cloudAgentScopeMemoryWriter is both the scoped writer and the run-local port
+// memory_update mutates. It stays one adapter so no new Host-bearing type is
+// introduced in bootstrap.
 type cloudAgentScopeMemoryWriter struct {
 	service *Host
 	state   *cloudAgentRuntime
 	userID  string
+	runID   string
 }
 
+func (w cloudAgentScopeMemoryWriter) WriteMemory(req sessionmemory.WriteRequest) (document.WriteOutcome, *document.CapacityDetail, error) {
+	if w.service == nil || w.state == nil {
+		return document.WriteOutcome{}, nil, sessionmemory.ErrUnavailable
+	}
+	writer := sessionmemory.AuthorizedWriter{User: w.service.memoryDocuments(), Scoped: w.state.Context != nil, Scope: w}
+	return writer.WriteMemory(req)
+}
+func (w cloudAgentScopeMemoryWriter) MemoryRunView() sessionmemory.RunView {
+	return sessionmemory.RunView{ReadOnly: w.state.Request.ReadOnlyProfile, Mode: w.state.Request.MemoryMode, WriteCalls: w.state.MemoryWriteCalls, Scoped: w.state.Context != nil}
+}
+func (w cloudAgentScopeMemoryWriter) SetMemoryWriteCalls(calls int) { w.state.MemoryWriteCalls = calls }
+func (w cloudAgentScopeMemoryWriter) EmitMemoryUpdated(raw json.RawMessage) error {
+	if w.state == nil {
+		return sessionmemory.ErrUnavailable
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return err
+	}
+	w.state.event(w.runID, "memory_updated", payload)
+	return nil
+}
 func (w cloudAgentScopeMemoryWriter) RequireIsolatedMemory() error {
 	return agentRequireIsolatedContext(w.state.Context, w.userID, agentBusinessScope(w.state.Request))
 }
 func (w cloudAgentScopeMemoryWriter) ScopeMemorySource() string { return w.state.Context.Memory.Source }
 func (w cloudAgentScopeMemoryWriter) RequireBusinessOwner() error {
-	_, err := w.service.agentBusinessOwner(w.userID, w.state.Request)
+	request := w.state.Request
+	definition, err := w.service.ResolveAgentDefinition(agentBusinessScope(request).Type, request.AgentDefinitionID)
+	if err != nil {
+		return err
+	}
+	_, err = w.service.authorizeAgentDefinition(definition, w.userID, request)
 	return err
 }
 func (w cloudAgentScopeMemoryWriter) WriteScopeMemory(req sessionmemory.WriteRequest) (document.WriteOutcome, *document.CapacityDetail, error) {
 	return w.service.agentWriteScopeMemory(w.state.Context.Scope, req.RunID, req.CallID, req.Operations, req.Reason)
-}
-func cloudAgentSessionMemoryChanges(changes []sessionmemory.Change) []any {
-	items := make([]any, 0, len(changes))
-	for _, change := range changes {
-		item := map[string]any{"kind": change.Kind, "id": change.ID, "section": change.Section}
-		if change.Before != "" {
-			item["before"] = change.Before
-		}
-		if change.After != "" {
-			item["after"] = change.After
-		}
-		items = append(items, item)
-	}
-	return items
 }
 
 func (s *Host) cloudAgentPrewarmBeforeFingerprint(draft *cloudAgentRunDraft) error {
@@ -474,17 +397,7 @@ func (s *Host) cloudAgentPrewarmBeforeFingerprint(draft *cloudAgentRunDraft) err
 }
 
 func (s *Host) cloudAgentPrewarmAdmit(draft *cloudAgentRunDraft) error {
-	compiled := cloudAgentToolNameSet(draft.req)
-	var names, readOnly []string
-	for name := range compiled {
-		names = append(names, name)
-	}
-	for _, item := range draft.req.PrewarmItems {
-		if runops.ReadToolReadOnly(item.Tool) {
-			readOnly = append(readOnly, item.Tool)
-		}
-	}
-	return sessionprewarm.Admit(&draft.req, draft.prewarmDeclared, names, readOnly)
+	return sessionprewarm.AdmitRequest(&draft.req, draft.prewarmDeclared, cloudAgentToolNameSet(draft.req), runops.ReadToolReadOnly)
 }
 
 func (s *Host) cloudAgentPrewarmExecute(userID string, req CloudAgentRequest, program string, items []CloudAgentPrewarmTool, strict bool, skills []cloudAgentSkill) ([]map[string]any, map[string]cloudAgentCachedToolResult, *cloudAgentCanvasReadLedger, error) {
@@ -492,16 +405,9 @@ func (s *Host) cloudAgentPrewarmExecute(userID string, req CloudAgentRequest, pr
 	session := runops.PrewarmSession[*cloudAgentRuntime]{
 		Current: &cloudAgentRuntime{RuntimeRunID: "prewarm", SkillRuntimeMode: cloudAgentSkillRuntimeNative, Request: req, Skills: skills, Decisions: map[string]string{}},
 		Clone: func(state *cloudAgentRuntime) (*cloudAgentRuntime, error) {
-			raw, err := json.Marshal(state)
-			if err != nil {
-				return nil, err
-			}
-			next := &cloudAgentRuntime{}
-			if err := json.Unmarshal(raw, next); err != nil {
-				return nil, err
-			}
-			next.Request.ReadOnlyProfile, next.Request.PrewarmItems = state.Request.ReadOnlyProfile, state.Request.PrewarmItems
-			return next, nil
+			return sessionprewarm.CloneJSON(state, func(next, current *cloudAgentRuntime) {
+				next.Request.ReadOnlyProfile, next.Request.PrewarmItems = current.Request.ReadOnlyProfile, current.Request.PrewarmItems
+			})
 		},
 		Execute: func(state *cloudAgentRuntime, item CloudAgentPrewarmTool, id string) (sessionprewarm.StagedRead, error) {
 			call := cloudAgentCall{ID: id}
@@ -574,16 +480,9 @@ func (s *Host) prepareCloudAgentRunPrewarm(draft *cloudAgentRunDraft) error {
 		return err
 	}
 	draft.prewarmSnapshotHashes = state.ServerSnapshotHashes
-	if len(records) == 0 {
-		return nil
-	}
-	last := len(draft.canonical.Messages)
-	if last > 0 && stringField(draft.canonical.Messages[last-1], "role") == "user" {
-		last--
-	}
-	messages := append([]map[string]any{}, draft.canonical.Messages[:last]...)
-	messages = append(messages, records...)
-	draft.canonical.Messages = append(messages, draft.canonical.Messages[last:]...)
+	draft.canonical.Messages = sessionprewarm.InsertMessages(draft.canonical.Messages, records, func(message map[string]any) bool {
+		return stringField(message, "role") == "user"
+	})
 	return nil
 }
 
