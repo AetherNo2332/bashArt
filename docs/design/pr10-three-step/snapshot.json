@@ -1,0 +1,14 @@
+{
+  "base_commit": "484570d11bbd349b220d98d039b562d63beae164",
+  "snapshot_date": "2026-12-11",
+  "production_files": 169,
+  "production_physical_lines": 32126,
+  "explicit_host_methods": 411,
+  "step_production_files": 51,
+  "test_files": 635,
+  "legacy_test_files": 601,
+  "test_function_count": 2355,
+  "composition_allowance_entries": 659,
+  "status": "planning baseline, not acceptance",
+  "host_field_and_capture_inventory": "S1-00 must record AST declaration/symbol identity separately from promoted methods and method values"
+}
