@@ -36,11 +36,8 @@
     "cmd/server/bootstrap/cloud_agent_stream.go",
     "cmd/server/bootstrap/cloud_agent_worker_recovery.go",
     "cmd/server/bootstrap/content_bootstrap.go",
-    "cmd/server/bootstrap/creation_catalog.go",
-    "cmd/server/bootstrap/creation_reads.go",
     "cmd/server/bootstrap/creation_runtime.go",
     "cmd/server/bootstrap/creation_store.go",
-    "cmd/server/bootstrap/creation_workbench.go",
     "cmd/server/bootstrap/domain_bootstrap.go",
     "cmd/server/bootstrap/drama_jobs_commit.go",
     "cmd/server/bootstrap/drama_jobs_quota.go",
@@ -166,7 +163,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 30967,
+  "total_lines": 30602,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",

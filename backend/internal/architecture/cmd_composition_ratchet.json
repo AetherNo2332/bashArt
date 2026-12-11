@@ -1017,57 +1017,12 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/creation_catalog.go:boundary:creationCatalog",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/creation_reads.go:boundary:platformAccounts",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/creation_reads.go:boundary:platformControl",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/creation_reads.go:boundary:platformEventStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/creation_reads.go:boundary:platformResources",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/creation_reads.go:boundary:platformSubmissions",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/creation_reads.go:boundary:platformTasks",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/creation_runtime.go:boundary:creationGenerationStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/creation_runtime.go:boundary:newCreationRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
       "id": "cmd/server/bootstrap/creation_store.go:boundary:creationCanvas",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/creation_store.go:boundary:creationStore",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -1083,22 +1038,7 @@
     },
     {
       "id": "cmd/server/bootstrap/creation_store.go:cmd_mixed_domains",
-      "max": 3,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/creation_store.go:signature:creationStore.MutateCreationRun",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/creation_workbench.go:boundary:creationWorkbench",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/creation_workbench.go:signature:creationWorkbench.ResolveWorkbenchTask",
-      "max": 1,
+      "max": 2,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -2862,11 +2802,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:creationStore:cmd_receiver_methods",
-      "max": 12,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:dramaJobsHost:cmd_receiver_methods",
       "max": 18,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3314,43 +3249,8 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step15_creation_reads.go:boundary:platformAccounts",
-      "to": "cmd/server/bootstrap/creation_reads.go:boundary:platformAccounts",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_creation_reads.go:boundary:platformControl",
-      "to": "cmd/server/bootstrap/creation_reads.go:boundary:platformControl",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_creation_reads.go:boundary:platformEventStore",
-      "to": "cmd/server/bootstrap/creation_reads.go:boundary:platformEventStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_creation_reads.go:boundary:platformSubmissions",
-      "to": "cmd/server/bootstrap/creation_reads.go:boundary:platformSubmissions",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_creation_reads.go:boundary:platformTasks",
-      "to": "cmd/server/bootstrap/creation_reads.go:boundary:platformTasks",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_creation_reads.go:boundary:step15PlatformResources",
-      "to": "cmd/server/bootstrap/creation_reads.go:boundary:platformResources",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step15_creation_runtime.go:boundary:newStep15CreationRuntime",
       "to": "cmd/server/bootstrap/creation_runtime.go:boundary:newCreationRuntime",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_creation_runtime.go:boundary:step15GenerationStore",
-      "to": "cmd/server/bootstrap/creation_runtime.go:boundary:creationGenerationStore",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -3364,11 +3264,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step15_creation_store.go:boundary:step15CreationStore",
-      "to": "cmd/server/bootstrap/creation_store.go:boundary:creationStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step15_creation_store.go:boundary:step15StrictCanvasCommands",
       "to": "cmd/server/bootstrap/creation_store.go:boundary:strictCanvasCommands",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
@@ -3376,21 +3271,6 @@
     {
       "from": "cmd/server/bootstrap/step15_creation_store.go:cmd_mixed_domains",
       "to": "cmd/server/bootstrap/creation_store.go:cmd_mixed_domains",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_creation_store.go:signature:step15CreationStore.MutateCreationRun",
-      "to": "cmd/server/bootstrap/creation_store.go:signature:creationStore.MutateCreationRun",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_creation_workbench.go:boundary:step15Workbench",
-      "to": "cmd/server/bootstrap/creation_workbench.go:boundary:creationWorkbench",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_creation_workbench.go:signature:step15Workbench.ResolveWorkbenchTask",
-      "to": "cmd/server/bootstrap/creation_workbench.go:signature:creationWorkbench.ResolveWorkbenchTask",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -3476,11 +3356,6 @@
     {
       "from": "cmd/server/bootstrap/step16_bootstrap.go:boundary:prepareStep16Foundation",
       "to": "cmd/server/bootstrap/foundation_bootstrap.go:boundary:composeFoundation",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_creation_catalog.go:boundary:step16CreationCatalog",
-      "to": "cmd/server/bootstrap/creation_catalog.go:boundary:creationCatalog",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -3966,11 +3841,6 @@
     {
       "from": "cmd/server/bootstrap:receiver:step15CanvasHost:cmd_receiver_methods",
       "to": "cmd/server/bootstrap:receiver:canvasHost:cmd_receiver_methods",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap:receiver:step15CreationStore:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:creationStore:cmd_receiver_methods",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
