@@ -632,67 +632,7 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.admitCloudAgentRun",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.agentDefinitionDefaultSkills",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.buildCloudAgentRunPrompt",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.checkCloudAgentRunContextBudget",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.cloudAgentDraftReplay",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.cloudAgentHoldingInput",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.cloudAgentRunStoreError",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.freezeCloudAgentRunInputs",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.freezeCloudAgentRunWorkspace",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.identifyCloudAgentDraft",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.inheritCloudAgentParent",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.isolatedAgentSkillSelection",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.validateCloudAgentDraftSkillMount",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -2655,6 +2595,11 @@
       "id": "cmd/server/bootstrap/support_runtime.go:boundary:composeSupportRuntime",
       "max": 1,
       "reason": "S1-14-H moves composeSupportRuntime into support_runtime; same boundary rule and limit"
+    },
+    {
+      "id": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:cloudAgentRunCreation",
+      "max": 1,
+      "reason": "S1-03 replaces the dead Host.cloudAgentRunStoreError boundary with one run-creation binder; same rule kind and limit"
     }
   ],
   "moves": [
@@ -3322,6 +3267,11 @@
       "from": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseHost",
       "to": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseStore",
       "reason": "S1-02a replaces piLeaseHost with one package-level lease-store binder; same rule kind and limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:Host.cloudAgentRunStoreError",
+      "to": "cmd/server/bootstrap/cloud_agent_run_create.go:boundary:cloudAgentRunCreation",
+      "reason": "S1-03 semantic move; same rule kind and unchanged limit"
     }
   ]
 }
