@@ -156,7 +156,6 @@
     "cmd/server/bootstrap/task_media_provider.go",
     "cmd/server/bootstrap/task_media_registration.go",
     "cmd/server/bootstrap/task_media_runtime.go",
-    "cmd/server/bootstrap/task_media_store.go",
     "cmd/server/bootstrap/task_model_state_codec.go",
     "cmd/server/bootstrap/task_runtime.go",
     "cmd/server/bootstrap/task_store.go",
@@ -168,7 +167,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 31769,
+  "total_lines": 31662,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",

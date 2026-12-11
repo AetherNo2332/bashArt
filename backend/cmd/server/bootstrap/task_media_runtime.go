@@ -10,6 +10,7 @@ import (
 	resourceapi "yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/taskstore"
 	"yingce/backend/internal/storage"
 	taskapp "yingce/backend/internal/task/application"
 	taskruntime "yingce/backend/internal/task/runtime"
@@ -32,7 +33,7 @@ func (b mediaBilling) CheckRetryEligibility(id string) error {
 	err := b.svc.TaskBillingRuntime().CheckRetryEligibility(id)
 	// Preserve the underlying identity and expose the media semantic sentinel.
 	if errors.Is(err, taskruntime.ErrBillingReview) {
-		return &mediaStoreError{err, taskapp.ErrMediaBillingReview}
+		return taskstore.WrapError(err, taskapp.ErrMediaBillingReview)
 	}
 	return err
 }
@@ -102,7 +103,7 @@ func newTaskMediaRuntime(o taskMediaOptions) (*taskapp.MediaRuntime, *resourceap
 		ResourceActivity: func(user string) { s.AnalyticsApplication.RecordActivity(user, "resource", 1) }, StartPlayback: s.PlaybackRuntime.MaybeStartPlaybackTranscode,
 		ResolveConfig: o.ResolveConfig, HydrateProviderRequestID: o.HydrateProviderRequestID, PrepareVideoQuery: o.PrepareVideoQuery,
 	}
-	runtime, err = taskapp.NewMediaRuntime(taskapp.MediaDependencies{Store: mediaStore{repo}, Resources: s.ResourceService, Quota: s.StorageApplication, Billing: mediaBilling{s}, Lifecycle: o.Lifecycle, Effects: effects, Fallback: fallback, Ingestor: o.Ingestor, DataDir: o.DataDir})
+	runtime, err = taskapp.NewMediaRuntime(taskapp.MediaDependencies{Store: taskstore.New(repo), Resources: s.ResourceService, Quota: s.StorageApplication, Billing: mediaBilling{s}, Lifecycle: o.Lifecycle, Effects: effects, Fallback: fallback, Ingestor: o.Ingestor, DataDir: o.DataDir})
 	if err != nil {
 		return nil, nil, err
 	}
