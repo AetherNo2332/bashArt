@@ -49,7 +49,6 @@
     "cmd/server/bootstrap/drama_models.go",
     "cmd/server/bootstrap/drama_runtime.go",
     "cmd/server/bootstrap/drama_tail_worker.go",
-    "cmd/server/bootstrap/eagle_runtime.go",
     "cmd/server/bootstrap/ecommerce_agent_runtime.go",
     "cmd/server/bootstrap/ecommerce_bootstrap.go",
     "cmd/server/bootstrap/ecommerce_catalog_runtime.go",
@@ -167,7 +166,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 31048,
+  "total_lines": 30967,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",

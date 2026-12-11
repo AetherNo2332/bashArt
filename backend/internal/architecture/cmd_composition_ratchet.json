@@ -1732,11 +1732,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/provider_catalog_runtime.go:boundary:catalogStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/provider_catalog_runtime.go:boundary:newProviderCatalog",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -2887,11 +2882,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:eagleRuntime:cmd_receiver_methods",
-      "max": 6,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:ecommerceAgentStore:cmd_receiver_methods",
       "max": 21,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3699,11 +3689,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step16_provider_catalog_runtime.go:boundary:step16CatalogStore",
-      "to": "cmd/server/bootstrap/provider_catalog_runtime.go:boundary:catalogStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_provider_transport_effects.go:boundary:step16TransportEffects",
       "to": "cmd/server/bootstrap/provider_transport_effects.go:boundary:transportEffects",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
@@ -4001,11 +3986,6 @@
     {
       "from": "cmd/server/bootstrap:receiver:step16CancelHost:cmd_receiver_methods",
       "to": "cmd/server/bootstrap:receiver:cancelHost:cmd_receiver_methods",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap:receiver:step16EagleRuntime:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:eagleRuntime:cmd_receiver_methods",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
