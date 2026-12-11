@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"sync/atomic"
-	"yingce/backend/cmd/server/bootstrap"
 
 	"yingce/backend/internal/buildinfo"
 	"yingce/backend/internal/database"
@@ -13,11 +12,19 @@ import (
 	"gorm.io/gorm"
 )
 
+// systemRuntimePort is the lifecycle surface health checks need. The bootstrap
+// composition root satisfies it; tests may pass a smaller fake.
+type systemRuntimePort interface {
+	BeginDrain()
+	ActiveWorkerTasks() int64
+	ValidateRuntime() error
+}
+
 type systemStatus struct {
 	streamContext context.Context
 	stopStreams   context.CancelFunc
 	db            *gorm.DB
-	service       *bootstrap.Host
+	service       systemRuntimePort
 	started       atomic.Bool
 	draining      atomic.Bool
 }
@@ -39,7 +46,7 @@ type systemStatusChecks struct {
 	Schema   bool `json:"schema"`
 }
 
-func newSystemStatus(db *gorm.DB, svc *bootstrap.Host) *systemStatus {
+func newSystemStatus(db *gorm.DB, svc systemRuntimePort) *systemStatus {
 	streamContext, stopStreams := context.WithCancel(context.Background())
 	return &systemStatus{db: db, service: svc, streamContext: streamContext, stopStreams: stopStreams}
 }
