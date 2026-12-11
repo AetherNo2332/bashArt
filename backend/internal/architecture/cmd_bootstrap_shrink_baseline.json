@@ -430,10 +430,6 @@
       "to": "cmd/server/bootstrap/task_media_runtime.go"
     },
     {
-      "from": "cmd/server/bootstrap/step16_task_media_store.go",
-      "to": "cmd/server/bootstrap/task_media_store.go"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_task_store.go",
       "to": "cmd/server/bootstrap/task_store.go"
     },

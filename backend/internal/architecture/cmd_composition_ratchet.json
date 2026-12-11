@@ -4099,11 +4099,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step16_task_media_store.go:boundary:step16MediaStore",
-      "to": "cmd/server/bootstrap/task_media_store.go:boundary:mediaStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_task_store.go:boundary:step16CompletionTx",
       "to": "cmd/server/bootstrap/task_store.go:boundary:completionTx",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
@@ -4166,11 +4161,6 @@
     {
       "from": "cmd/server/bootstrap/step16_timeline_runtime.go:boundary:newStep16TimelineRuntime",
       "to": "cmd/server/bootstrap/timeline_runtime.go:boundary:newTimelineRuntime",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_timeline_runtime.go:boundary:step16TimelineStore",
-      "to": "cmd/server/bootstrap/timeline_runtime.go:boundary:timelineStore",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -4251,11 +4241,6 @@
     {
       "from": "cmd/server/bootstrap:receiver:step16LibraryStore:cmd_receiver_methods",
       "to": "cmd/server/bootstrap:receiver:libraryStore:cmd_receiver_methods",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap:receiver:step16MediaStore:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:mediaStore:cmd_receiver_methods",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
