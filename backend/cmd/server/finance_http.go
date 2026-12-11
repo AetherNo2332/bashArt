@@ -4,16 +4,31 @@ import (
 	"bytes"
 	"encoding/json"
 	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/channeladmin"
+	"yingce/backend/internal/channeladmin/health"
 	"yingce/backend/internal/handler"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
 
-type financeHTTP struct{ *bootstrap.Host }
+type financeModelRead interface {
+	AdminAllChannelModels(*model.User) ([]json.RawMessage, error)
+	AdminChannelModelHealth(*model.User, string) (*health.AdminChannelModelHealthReport, error)
+}
+
+type financeModelMutation interface {
+	RepriceAdminChannelModels(*model.User, string, []channeladmin.ChannelModelRepriceRequest) (int, error)
+	RepriceAdminAllChannelModels(*model.User, []channeladmin.ChannelModelRepriceRequest) (int, error)
+}
+
+type financeHTTP struct {
+	read     financeModelRead
+	mutation financeModelMutation
+}
 
 func newFinancePorts(svc *bootstrap.Host) handler.FinancePorts {
-	models := &financeHTTP{Host: svc}
+	models := &financeHTTP{read: svc.AdminModelHealth, mutation: svc.ChannelRuntime}
 	return handler.FinancePorts{
 		Identity: svc, Wallet: svc.BillingApplication, CreditPolicy: svc.BillingApplication,
 		Redemption: svc.BillingApplication, Orders: svc.BillingApplication,
@@ -23,7 +38,10 @@ func newFinancePorts(svc *bootstrap.Host) handler.FinancePorts {
 }
 
 func (h *financeHTTP) AdminAllChannelModels(actor *model.User) ([]handler.FinanceModelListItem, error) {
-	rows, err := h.Host.AdminAllChannelModels(actor)
+	if h == nil || h.read == nil {
+		return nil, channeladmin.ErrRuntimeUnavailable
+	}
+	rows, err := h.read.AdminAllChannelModels(actor)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +75,10 @@ func (h *financeHTTP) AdminAllChannelModels(actor *model.User) ([]handler.Financ
 }
 
 func (h *financeHTTP) AdminChannelModelHealth(actor *model.User, channelID string) (*handler.FinanceModelHealthReport, error) {
-	report, err := h.Host.AdminChannelModelHealth(actor, channelID)
+	if h == nil || h.read == nil {
+		return nil, channeladmin.ErrRuntimeUnavailable
+	}
+	report, err := h.read.AdminChannelModelHealth(actor, channelID)
 	if err != nil || report == nil {
 		return nil, err
 	}
@@ -100,7 +121,10 @@ func (h *financeHTTP) RepriceAdminChannelModels(actor *model.User, channelID str
 	if err != nil {
 		return 0, err
 	}
-	return h.Host.RepriceAdminChannelModels(actor, channelID, items)
+	if h == nil || h.mutation == nil {
+		return 0, channeladmin.ErrRuntimeUnavailable
+	}
+	return h.mutation.RepriceAdminChannelModels(actor, channelID, items)
 }
 
 func (h *financeHTTP) RepriceAdminAllChannelModels(actor *model.User, rows []handler.FinanceModelReprice) (int, error) {
@@ -108,5 +132,8 @@ func (h *financeHTTP) RepriceAdminAllChannelModels(actor *model.User, rows []han
 	if err != nil {
 		return 0, err
 	}
-	return h.Host.RepriceAdminAllChannelModels(actor, items)
+	if h == nil || h.mutation == nil {
+		return 0, channeladmin.ErrRuntimeUnavailable
+	}
+	return h.mutation.RepriceAdminAllChannelModels(actor, items)
 }
