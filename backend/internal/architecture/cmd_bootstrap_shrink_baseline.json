@@ -168,10 +168,6 @@
       "to": "cmd/server/bootstrap/storage_bootstrap.go"
     },
     {
-      "from": "cmd/server/bootstrap/step14_admin_runtime.go",
-      "to": "cmd/server/bootstrap/admin_runtime.go"
-    },
-    {
       "from": "cmd/server/bootstrap/step14_analytics_runtime.go",
       "to": "cmd/server/bootstrap/analytics_runtime.go"
     },
