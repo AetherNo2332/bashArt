@@ -37,7 +37,7 @@ var _ ControlCodec = TypedControlCodec[string]{}
 func TestTypedControlCodecDecodableProbesWithoutEncoding(t *testing.T) {
 	failure := errors.New("damaged legacy checkpoint")
 	broken := &typedControlCodecStub{decodeErr: failure}
-	brokenAdapter := TypedControlCodec[string]{Codec: broken}
+	brokenAdapter := FromCheckpointCodec[string](broken)
 	if brokenAdapter.Decodable(&model.CloudAgentExecution{}) {
 		t.Fatal("damaged legacy checkpoint was reported decodable")
 	}
@@ -45,7 +45,7 @@ func TestTypedControlCodecDecodableProbesWithoutEncoding(t *testing.T) {
 		t.Fatalf("probe calls = decode %d, encode %d", broken.decodeCalls, broken.encodeCalls)
 	}
 	healthy := &typedControlCodecStub{state: "legacy"}
-	healthyAdapter := TypedControlCodec[string]{Codec: healthy}
+	healthyAdapter := FromCheckpointCodec[string](healthy)
 	if !healthyAdapter.Decodable(&model.CloudAgentExecution{}) {
 		t.Fatal("healthy legacy checkpoint was reported undecodable")
 	}
@@ -56,7 +56,7 @@ func TestTypedControlCodecDecodableProbesWithoutEncoding(t *testing.T) {
 
 func TestTypedControlCodecUpgradeReDecodesAndEncodes(t *testing.T) {
 	codec := &typedControlCodecStub{state: "legacy"}
-	adapter := TypedControlCodec[string]{Codec: codec}
+	adapter := FromCheckpointCodec[string](codec)
 	if !adapter.Decodable(&model.CloudAgentExecution{}) {
 		t.Fatal("healthy legacy checkpoint was reported undecodable")
 	}
@@ -74,7 +74,7 @@ func TestTypedControlCodecUpgradeReDecodesAndEncodes(t *testing.T) {
 func TestTypedControlCodecUpgradeSkipsEncodeOnDecodeFailure(t *testing.T) {
 	failure := errors.New("damaged legacy checkpoint")
 	codec := &typedControlCodecStub{decodeErr: failure}
-	adapter := TypedControlCodec[string]{Codec: codec}
+	adapter := FromCheckpointCodec[string](codec)
 	if err := adapter.Upgrade(&model.CloudAgentExecution{}); !errors.Is(err, failure) {
 		t.Fatalf("upgrade error = %v", err)
 	}

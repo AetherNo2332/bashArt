@@ -14,24 +14,37 @@ type ControlCodec interface {
 	Upgrade(*model.CloudAgentExecution) error
 }
 
-// TypedControlCodec adapts a typed checkpoint codec to the control-plane CAS
-// and legacy upgrade without caching decoded state between the probe and the
-// transaction.
+// TypedControlCodec adapts typed decode/encode functions to the control-plane
+// CAS and legacy upgrade without caching decoded state between the probe and
+// the transaction. Function fields keep the host state type out of exported
+// method signatures.
 type TypedControlCodec[T any] struct {
-	Codec runtime.CheckpointCodec[T]
+	Decode func(*model.CloudAgentExecution) (T, error)
+	Encode func(*model.CloudAgentExecution, *T) error
+}
+
+// FromCheckpointCodec adapts the runtime codec contract to the control mutator.
+func FromCheckpointCodec[T any](codec runtime.CheckpointCodec[T]) TypedControlCodec[T] {
+	return TypedControlCodec[T]{Decode: codec.Decode, Encode: codec.Encode}
 }
 
 func (c TypedControlCodec[T]) Decodable(run *model.CloudAgentExecution) bool {
-	_, err := c.Codec.Decode(run)
+	if c.Decode == nil {
+		return false
+	}
+	_, err := c.Decode(run)
 	return err == nil
 }
 
 func (c TypedControlCodec[T]) Upgrade(run *model.CloudAgentExecution) error {
-	state, err := c.Codec.Decode(run)
+	if c.Decode == nil || c.Encode == nil {
+		return runlife.ErrUnavailable
+	}
+	state, err := c.Decode(run)
 	if err != nil {
 		return err
 	}
-	return c.Codec.Encode(run, &state)
+	return c.Encode(run, &state)
 }
 
 // ControlMutator owns the shared control-plane CAS write. It holds only the

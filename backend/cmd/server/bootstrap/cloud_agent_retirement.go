@@ -33,20 +33,13 @@ func (s *Host) retiredSubagentStore() runliestore.RetirementOwner {
 		func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) })
 }
 
-// cloudAgentStateCodec exposes the package checkpoint shape to the shared
+// cloudAgentControlCodec binds the package checkpoint functions to the shared
 // typed control codec; decode and save stay package-level functions.
-type cloudAgentStateCodec struct{}
-
-func (cloudAgentStateCodec) Decode(run *model.CloudAgentExecution) (cloudAgentRuntime, error) {
-	return cloudAgentDecode(run)
-}
-
-func (cloudAgentStateCodec) Encode(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
-	return cloudAgentSave(run, state)
-}
-
 func cloudAgentControlCodec() runliestore.TypedControlCodec[cloudAgentRuntime] {
-	return runliestore.TypedControlCodec[cloudAgentRuntime]{Codec: cloudAgentStateCodec{}}
+	return runliestore.TypedControlCodec[cloudAgentRuntime]{
+		Decode: cloudAgentDecode,
+		Encode: cloudAgentSave,
+	}
 }
 func retiredSubagentExecutionError(run *model.CloudAgentExecution) error {
 	return runlife.RetiredExecutionError(run.WaitKind, json.RawMessage(run.StateJSON))
