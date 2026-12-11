@@ -18,7 +18,7 @@ import type { CanvasNodeGenerationMode } from "@/types/canvas";
 import { CanvasNodeType, type CanvasAssistantSession, type CanvasConnection, type CanvasImageGenerationType, type CanvasNodeData, type CanvasNodeMetadata, type CanvasVideoEditOperation } from "@/types/canvas";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
-import { generationOptionString, generationSpecMetadata, readNodeGenerationSpec, resolveGenerationSelection } from "@/lib/canvas/generation-contract";
+import { generationOptionString, generationSpecMetadata, readNodeGenerationSpec, resolveGenerationSelection, specFromConfig, type GenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import { withReferenceImageSize, type ImageDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { sha256Hex } from "@/lib/sha256";
 
@@ -204,9 +204,25 @@ export function audioExtension(mimeType?: string) {
     return "mp3";
 }
 
-export function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[]): CanvasNodeMetadata {
+/**
+ * 结果节点的合同投影：只写 spec 与镜像键。
+ *
+ * composerContent / model 不在这里写：编辑器原文与模型标识由各调用点按自己的语义保留，
+ * 工厂若代写会把风格化后的模型提示词覆盖回编辑器原文，也会清掉调用点刚写入的 model。
+ */
+function resultSpecMetadata(spec: GenerationSpec): CanvasNodeMetadata {
+    const projected = generationSpecMetadata(spec) as Record<string, unknown>;
+    delete projected.composerContent;
+    delete projected.model;
+    return projected as CanvasNodeMetadata;
+}
+
+export function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[], prompt = ""): CanvasNodeMetadata {
+    // prompt 由调用点传入最终提交给模型的提示词；count 是拆单数，不属于合同选项。
+    const spec = specFromConfig("image", prompt, config, [], "append-sources");
     return {
         ...generationWorkflowMetadata(config),
+        ...resultSpecMetadata(spec),
         generationType: type,
         model: config.model,
         producedModelCandidate: producedModelCandidateForGeneration(config),
@@ -243,9 +259,11 @@ export function nodeReferenceImage(node: CanvasNodeData): ReferenceImage | null 
     };
 }
 
-export function buildAudioGenerationMetadata(config: AiConfig): CanvasNodeMetadata {
+export function buildAudioGenerationMetadata(config: AiConfig, prompt = ""): CanvasNodeMetadata {
+    const spec = specFromConfig("audio", prompt, config, [], "append-sources");
     return {
         ...generationWorkflowMetadata(config),
+        ...resultSpecMetadata(spec),
         model: config.model,
         producedModelCandidate: producedModelCandidateForGeneration(config),
         audioVoice: config.audioVoice,
@@ -315,6 +333,33 @@ function resolveVideoEditOperation(
     return resolveVideoOperation(input, storedOperation) as CanvasVideoEditOperation;
 }
 
+function videoResultBindings(
+    context:
+        | {
+              referenceImages: ReferenceImage[];
+              referenceVideos: ReferenceVideo[];
+              referenceAudios: ReferenceAudio[];
+          }
+        | undefined,
+    startFrame: string | undefined,
+    endFrame: string | undefined,
+): ReferenceBinding[] {
+    if (!context) return [];
+    const bindings: ReferenceBinding[] = [];
+    context.referenceImages.forEach((image, index) => {
+        // 首尾帧是图片引用的两种角色，不能折叠成普通 reference，否则下游重建连线会丢角色。
+        const role = image.id === startFrame ? "first-frame" : image.id === endFrame ? "last-frame" : "reference";
+        bindings.push({ id: `image:${image.id || index}`, nodeId: image.id || `image:${index}`, mediaType: "image", role, order: bindings.length, resolution: "latest" });
+    });
+    context.referenceVideos.forEach((video, index) => {
+        bindings.push({ id: `video:${video.id || index}`, nodeId: video.id || `video:${index}`, mediaType: "video", role: "reference", order: bindings.length, resolution: "latest" });
+    });
+    context.referenceAudios.forEach((audio, index) => {
+        bindings.push({ id: `audio:${audio.id || index}`, nodeId: audio.id || `audio:${index}`, mediaType: "audio", role: "reference", order: bindings.length, resolution: "latest" });
+    });
+    return bindings;
+}
+
 export function buildVideoGenerationMetadata(
     node: CanvasNodeData | undefined,
     context?: {
@@ -323,16 +368,18 @@ export function buildVideoGenerationMetadata(
         referenceAudios: ReferenceAudio[];
     },
     config?: AiConfig,
+    prompt = "",
 ): CanvasNodeMetadata {
     const metadata = node?.metadata;
     const referenceImageIds = new Set((context?.referenceImages || []).map((image) => image.id));
     // 工作流视频把已连接媒体交给字段映射处理，不再把历史首尾帧选择当成硬约束。
-    // 工作流视频把已连接媒体交给字段映射处理，不再把历史首尾帧选择当成硬约束。
     const workflowVideo = node?.type === CanvasNodeType.Config && (config?.taskWorkflowProvider === "runninghub" || isCanvasWorkflowProvider(metadata));
     const startFrame = workflowVideo ? undefined : requireConnectedVideoFrame(metadata?.videoStartFrameNodeId, "首帧", referenceImageIds);
     const endFrame = workflowVideo ? undefined : requireConnectedVideoFrame(metadata?.videoEndFrameNodeId, "尾帧", referenceImageIds);
+    const spec = config ? specFromConfig("video", prompt, config, videoResultBindings(context, startFrame, endFrame), "prompt-only") : undefined;
     return {
         ...(config ? generationWorkflowMetadata(config) : {}),
+        ...(spec ? resultSpecMetadata(spec) : {}),
         videoEditOperation: resolveVideoEditOperation(node, context),
         videoCameraMoveId: metadata?.videoCameraMoveId,
         videoCameraMovePrompt: metadata?.videoCameraMovePrompt,

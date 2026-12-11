@@ -45,7 +45,7 @@ export async function executeVideoGeneration({
     const videoId = reuseSourceNode ? nodeId : nanoid();
     const versionRootId = isExistingVideoNode && sourceNode ? sourceNode.metadata?.versionOfNodeId || sourceNode.id : undefined;
     const parent = sourceNode?.position || { x: 0, y: 0 };
-    const videoGenerationMetadata = buildVideoGenerationMetadata(sourceNode, generationContext, generationConfig);
+    const videoGenerationMetadata = buildVideoGenerationMetadata(sourceNode, generationContext, generationConfig, effectivePrompt);
     // 原位重新生成沿用用户起的名称（命名标记随旧 metadata 一起保留）；新建的结果节点仍按提示词命名。
     const keptVideoTitle = reuseSourceNode ? manualNodeTitle(sourceNode) : undefined;
     const videoNode: CanvasNodeData = {
@@ -188,7 +188,7 @@ export async function executeAudioGeneration({
             ...(keptAudioTitle ? { manualTitle: true } : {}),
             ...canvasGenerationPromptMetadata(prompt, effectivePrompt),
             status: NODE_STATUS_LOADING,
-            ...buildAudioGenerationMetadata(generationConfig),
+            ...buildAudioGenerationMetadata(generationConfig, effectivePrompt),
             ...skillMetadata,
         },
     };

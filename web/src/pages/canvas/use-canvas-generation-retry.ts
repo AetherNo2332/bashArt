@@ -23,7 +23,6 @@ import {
     createGenerationRetryContext,
     findRetrySourceNode,
     generationReferenceUrls,
-    generationWorkflowMetadata,
     isGenerationCanceled,
     canvasImageReferenceLimitError,
     resetGenerationTaskMetadata,
@@ -213,7 +212,7 @@ export function useCanvasGenerationRetry({
                                       ...item,
                                       metadata: {
                                           ...item.metadata,
-                                          ...buildImageGenerationMetadata("edit", config, 1, [reference]),
+                                          ...buildImageGenerationMetadata("edit", config, 1, [reference], prompt),
                                           ...(retryContext.clientOperationId ? { retryOf: retryContext.retryOf, attemptGroupId: retryContext.attemptGroupId, taskClientOperationId: retryContext.clientOperationId } : {}),
                                           prompt,
                                           status: "loading",
@@ -540,7 +539,7 @@ export function useCanvasGenerationRetry({
                     return;
                 }
                 if (node.type === CanvasNodeType.Video) {
-                    const videoGenerationMetadata = buildVideoGenerationMetadata(node, videoContext, generationConfig);
+                    const videoGenerationMetadata = buildVideoGenerationMetadata(node, videoContext, generationConfig, mediaPrompt);
                     setNodes((current) =>
                         current.map((item) =>
                             item.id === node.id
@@ -590,7 +589,7 @@ export function useCanvasGenerationRetry({
                     return;
                 }
                 if (node.type === CanvasNodeType.Audio) {
-                    setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, prompt, ...buildAudioGenerationMetadata(generationConfig) } } : item)));
+                    setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, prompt, ...buildAudioGenerationMetadata(generationConfig, prompt) } } : item)));
                     await runAndConsumeRetry({
                         projectId,
                         nodeId: node.id,
@@ -622,7 +621,7 @@ export function useCanvasGenerationRetry({
                     const providerPrompt = normalizeEmotionPromptForProvider(mediaPrompt);
                     const mask = emotionProviderMask(editPlan, { id: `${emotionSource.id}-emotion-mask`, name: "emotion-mask.png", type: "image/png", dataUrl: artifacts.maskDataUrl });
                     if (editPlan.notice) message.info(editPlan.notice);
-                    const generationMetadata = { ...buildImageGenerationMetadata("edit", emotionConfig, 1, [sourceReference]), size: `${artifacts.imageWidth}x${artifacts.imageHeight}` };
+                    const generationMetadata = { ...buildImageGenerationMetadata("edit", emotionConfig, 1, [sourceReference], providerPrompt), size: `${artifacts.imageWidth}x${artifacts.imageHeight}` };
                     setNodes((current) =>
                         current.map((item) =>
                             item.id === node.id
@@ -658,17 +657,12 @@ export function useCanvasGenerationRetry({
 
                 const generationMetadata = savedImageMetadata?.generationType
                     ? {
+                          ...buildImageGenerationMetadata(savedImageMetadata.generationType, generationConfig, savedImageMetadata.count || 1, retryImages, mediaPrompt),
                           generationType: savedImageMetadata.generationType,
-                          model: generationConfig.model,
-                          producedModelCandidate: producedModelCandidateForGeneration(generationConfig),
-                          size: generationConfig.size,
-                          quality: generationConfig.quality,
-                          transparentBackground: generationConfig.transparentBackground,
                           count: savedImageMetadata.count || 1,
                           references: savedImageMetadata.references,
-                          ...generationWorkflowMetadata(generationConfig),
                       }
-                    : buildImageGenerationMetadata(useReferenceImages ? "edit" : "generation", generationConfig, 1, retryImages);
+                    : buildImageGenerationMetadata(useReferenceImages ? "edit" : "generation", generationConfig, 1, retryImages, mediaPrompt);
                 setNodes((current) =>
                     current.map((item) =>
                         item.id === node.id
