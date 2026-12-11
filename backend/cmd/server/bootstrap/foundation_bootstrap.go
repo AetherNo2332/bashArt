@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/plugincenter"
+	"yingce/backend/internal/provider"
 	"yingce/backend/internal/repository"
 	taskapp "yingce/backend/internal/task/application"
 )
@@ -22,7 +23,7 @@ func composeFoundation(repo *repository.Repository, svc *Host, dataDir string) e
 		return err
 	}
 	svc.PluginApplication = plugins
-	svc.ProxyPolicy = newProxyRuntime(plugins.ProtocolRegistry)
+	svc.ProxyPolicy = &provider.ProxyPolicy{Registry: plugins.ProtocolRegistry}
 	groups, err := newGroupRuntime(repo, svc)
 	if err != nil {
 		return err
