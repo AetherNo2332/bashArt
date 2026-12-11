@@ -17,8 +17,8 @@ type CleanupTasks struct {
 
 // CleanupTaskIntent maps the cleanup source to the existing task cancellation
 // intent so both HTTP cancellation and the watchdog share one projection.
-func CleanupTaskIntent(source string) model.TaskCancellationIntent {
-	if source == "parent_cancelled" {
+func CleanupTaskIntent(source string) string {
+	if source == model.TaskCancellationParentCancelled {
 		return model.TaskCancellationParentCancelled
 	}
 	return model.TaskCancellationParentFailed
