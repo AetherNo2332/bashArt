@@ -528,30 +528,11 @@ func cloudAgentPublicSkillValues(skills []cloudAgentSkill) ([]json.RawMessage, e
 }
 
 type cloudAgentFocusSearch struct {
-	svc              *Host
-	userID, canvasID string
-	doc              map[string]any
+	lookup func(string) ([]sessionconversation.FocusCandidate, error)
 }
 
 func (f cloudAgentFocusSearch) Lookup(title string) ([]sessionconversation.FocusCandidate, error) {
-	raw, err := json.Marshal(map[string]any{"query": title})
-	if err != nil {
-		return nil, err
-	}
-	call := cloudAgentCall{ID: "conv-focus"}
-	call.Function.Name = "canvas_search_nodes"
-	call.Function.Arguments = string(raw)
-	result, err := canvasRuleResult(canvasruntime.SearchNodes(f.svc.repo, f.userID, f.canvasID, canvasReadPortJSON(f.doc), call, readprojection.Default()))
-	if err != nil {
-		return nil, err
-	}
-	payload, _ := result.(map[string]any)
-	nodes := creationMaps(payload["nodes"])
-	candidates := make([]sessionconversation.FocusCandidate, 0, len(nodes))
-	for _, node := range nodes {
-		candidates = append(candidates, sessionconversation.FocusCandidate{ID: stringField(node, "id"), Name: stringField(node, "title")})
-	}
-	return candidates, nil
+	return f.lookup(title)
 }
 
 func (s *Host) cloudAgentResolveConversationFocusTitles(userID, canvasID string, titles []string) ([]string, error) {
@@ -559,5 +540,25 @@ func (s *Host) cloudAgentResolveConversationFocusTitles(userID, canvasID string,
 	if err != nil {
 		return nil, err
 	}
-	return sessionconversation.ResolveFocusTitles(cloudAgentFocusSearch{svc: s, userID: userID, canvasID: canvasID, doc: doc}, titles)
+	lookup := func(title string) ([]sessionconversation.FocusCandidate, error) {
+		raw, err := json.Marshal(map[string]any{"query": title})
+		if err != nil {
+			return nil, err
+		}
+		call := cloudAgentCall{ID: "conv-focus"}
+		call.Function.Name = "canvas_search_nodes"
+		call.Function.Arguments = string(raw)
+		result, err := canvasRuleResult(canvasruntime.SearchNodes(s.repo, userID, canvasID, canvasReadPortJSON(doc), call, readprojection.Default()))
+		if err != nil {
+			return nil, err
+		}
+		payload, _ := result.(map[string]any)
+		nodes := creationMaps(payload["nodes"])
+		candidates := make([]sessionconversation.FocusCandidate, 0, len(nodes))
+		for _, node := range nodes {
+			candidates = append(candidates, sessionconversation.FocusCandidate{ID: stringField(node, "id"), Name: stringField(node, "title")})
+		}
+		return candidates, nil
+	}
+	return sessionconversation.ResolveFocusTitles(cloudAgentFocusSearch{lookup: lookup}, titles)
 }
