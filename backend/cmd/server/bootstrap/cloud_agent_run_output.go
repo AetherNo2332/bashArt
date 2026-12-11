@@ -19,7 +19,7 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-func (s *Host) cloudAgentExecutionOutput(userID string, identity cloudAgentRunIdentity, initial cloudAgentState, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
+func cloudAgentExecutionOutput(s *Host, userID string, identity cloudAgentRunIdentity, initial cloudAgentState, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
 	run, err := s.repo.CloudAgent(userID, identity.ID)
 	if err != nil {
 		return nil, err
@@ -83,6 +83,16 @@ func cloudAgentPendingDirectorPreview(run *model.CloudAgentExecution, state *clo
 		return nil
 	}
 	return cloudAgentPendingDirectorPreviewFields(run, state.DirectorPreview)
+}
+
+// cloudAgentApprovalOutput redacts prepared media before the public run view.
+func cloudAgentApprovalOutput(approval *cloudAgentApproval) *cloudAgentApproval {
+	if approval == nil {
+		return nil
+	}
+	copy := *approval
+	copy.Prepared = approval.Prepared.publicView()
+	return &copy
 }
 func cloudAgentPendingDirectorPreviewFields(run *model.CloudAgentExecution, preview *canvasruntime.DirectorPreview) *CloudAgentPendingDirectorPreview {
 	if run == nil || preview == nil || run.WaitKind != canvasruntime.DirectorPreviewWaitKind || run.WaitID != preview.RequestID || cloudAgentRunTerminal(run.Status) {

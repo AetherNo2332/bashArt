@@ -205,15 +205,6 @@ func (p *cloudAgentPreparedMedia) publicView() *cloudAgentPreparedMedia {
 	return (*cloudAgentPreparedMedia)(p.domain().PublicView())
 }
 
-func cloudAgentApprovalOutput(approval *cloudAgentApproval) *cloudAgentApproval {
-	if approval == nil {
-		return nil
-	}
-	copy := *approval
-	copy.Prepared = approval.Prepared.publicView()
-	return &copy
-}
-
 func cloudAgentMediaDependencyHash(doc map[string]any, args cloudAgentMediaArgs) (string, error) {
 	return canvasruntime.MediaDependencyHash(mediaJSON(doc), mediaDependencyArgs(args))
 }

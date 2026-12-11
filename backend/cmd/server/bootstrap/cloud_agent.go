@@ -4,17 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"gorm.io/gorm"
-	"log/slog"
 	"time"
+
+	"yingce/backend/internal/agent/checkpointpatch"
 	"yingce/backend/internal/agent/runlife"
+	runliestore "yingce/backend/internal/agent/runlife/store"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessioncontrol"
 	"yingce/backend/internal/agent/sessionmemory"
-	agentwake "yingce/backend/internal/agent/wake"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
-	canvasapp "yingce/backend/internal/canvas/application"
-	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -64,40 +62,64 @@ func cloudAgentQueueGenerationNotice(state *cloudAgentRuntime, outcomes []cloudA
 }
 
 func (s *Host) settleCloudAgentPendingGenerations(run *model.CloudAgentExecution) (bool, error) {
-	if run == nil {
+	if s == nil {
 		return false, mediaflow.ErrUnavailable
 	}
+	return cloudAgentMediaSettlement(s.AgentMedia, s, s.repo.CloudAgent).Settle(run)
+}
+func (s *Host) settleCloudAgentGenerationsAndReload(run *model.CloudAgentExecution) (*model.CloudAgentExecution, error) {
+	if s == nil {
+		return nil, mediaflow.ErrUnavailable
+	}
+	return cloudAgentMediaSettlement(s.AgentMedia, s, s.repo.CloudAgent).SettleAndReload(run)
+}
+func (s *Host) SettlePendingCloudAgentGenerations() (int, error) {
+	if s == nil {
+		return 0, mediaflow.ErrUnavailable
+	}
+	return cloudAgentMediaSettlement(s.AgentMedia, s, s.repo.CloudAgent).SettleAll(20)
+}
+
+// cloudAgentMediaSnapshotter keeps Host out of the settlement adapter.
+type cloudAgentMediaSnapshotter interface {
+	AgentMediaSnapshot(*model.CloudAgentExecution) (mediaflow.Run, error)
+}
+
+// cloudAgentMediaSettlement binds the single checkpoint codec and row reload to
+// the media settlement owner without carrying Host into a boundary type.
+func cloudAgentMediaSettlement(runtime *mediaflow.Runtime, snapshotter cloudAgentMediaSnapshotter, reload func(string, string) (*model.CloudAgentExecution, error)) mediaflow.Settlement {
+	return mediaflow.Settlement{
+		Runtime: runtime,
+		Source: cloudAgentMediaSettlementSource{
+			pending:  cloudAgentPendingGenerationExists,
+			snapshot: snapshotter.AgentMediaSnapshot,
+			reload:   reload,
+		},
+		Conflict: func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) },
+	}
+}
+
+type cloudAgentMediaSettlementSource struct {
+	pending  func(*model.CloudAgentExecution) (bool, error)
+	snapshot func(*model.CloudAgentExecution) (mediaflow.Run, error)
+	reload   func(string, string) (*model.CloudAgentExecution, error)
+}
+
+func (s cloudAgentMediaSettlementSource) Pending(run *model.CloudAgentExecution) (bool, error) {
+	return s.pending(run)
+}
+func (s cloudAgentMediaSettlementSource) Snapshot(run *model.CloudAgentExecution) (mediaflow.Run, error) {
+	return s.snapshot(run)
+}
+func (s cloudAgentMediaSettlementSource) Reload(userID, runID string) (*model.CloudAgentExecution, error) {
+	return s.reload(userID, runID)
+}
+func cloudAgentPendingGenerationExists(run *model.CloudAgentExecution) (bool, error) {
 	state, err := cloudAgentDecode(run)
 	if err != nil {
 		return false, err
 	}
-	if len(state.PendingGenerations) == 0 {
-		return false, nil
-	}
-	if s == nil || s.AgentMedia == nil {
-		return false, mediaflow.ErrUnavailable
-	}
-	snapshot, err := s.AgentMediaSnapshot(run)
-	if err != nil {
-		return false, err
-	}
-	return s.AgentMedia.SettlePending(snapshot)
-}
-func (s *Host) settleCloudAgentGenerationsAndReload(run *model.CloudAgentExecution) (*model.CloudAgentExecution, error) {
-	changed, err := s.settleCloudAgentPendingGenerations(run)
-	if errors.Is(err, repository.ErrCreationConflict) {
-		return nil, nil
-	}
-	if err != nil || !changed {
-		return nil, err
-	}
-	return s.repo.CloudAgent(run.UserID, run.ID)
-}
-func (s *Host) SettlePendingCloudAgentGenerations() (int, error) {
-	if s == nil || s.AgentMedia == nil {
-		return 0, mediaflow.ErrUnavailable
-	}
-	return s.AgentMedia.SettleAllPending(20)
+	return len(state.PendingGenerations) > 0, nil
 }
 
 // These methods keep the existing canonical checkpoint and row-CAS authority
@@ -106,8 +128,7 @@ func (s *Host) RequireAgentControlRun(userID, runID string) error {
 	if s == nil || s.repo == nil {
 		return sessioncontrol.ErrUnavailable
 	}
-	_, err := s.cloudAgentRunRefFor(userID, runID)
-	return err
+	return runliestore.NewRunReader(s.repo, cloudAgentDecode, cloudAgentRootFacts, cloudAgentExecutionRequest, cloudAgentProjectRead).Require(userID, runID)
 }
 
 func (s *Host) ResolveAgentConversationBinding(userID string, selector AgentConversationSelector) (model.AgentConversationBinding, error) {
@@ -118,52 +139,51 @@ func (s *Host) ResolveAgentConversationBinding(userID string, selector AgentConv
 }
 
 func (s *Host) AgentControlSnapshot(run *model.CloudAgentExecution, operation string) (sessioncontrol.Run, error) {
-	if s == nil || run == nil {
+	if s == nil {
 		return sessioncontrol.Run{}, sessioncontrol.ErrUnavailable
 	}
-	state, err := cloudAgentDecode(run)
-	if err != nil {
-		return sessioncontrol.Run{}, err
-	}
-	raw, err := json.Marshal(&state)
-	if err != nil {
-		return sessioncontrol.Run{}, err
-	}
-	return sessioncontrol.Run{Status: run.Status, Checkpoint: raw,
-		PermissionAllowed:     agentRunPermissionPermitted(&state, "request_approval"),
-		AutoPermissionAllowed: agentRunPermissionPermitted(&state, "auto")}, nil
+	return sessioncontrol.SnapshotRun(run, operation, cloudAgentControlRunCodec(s))
 }
 
 func (s *Host) AuthorizeAgentControlRun(run *model.CloudAgentExecution) error {
-	if s == nil || run == nil {
+	if s == nil {
 		return sessioncontrol.ErrUnavailable
 	}
-	state, err := cloudAgentDecode(run)
-	if err != nil {
-		return err
-	}
-	return s.authorizeRegisteredAgentRun(run, &state)
+	return sessioncontrol.AuthorizeRun(run, cloudAgentControlRunCodec(s))
 }
 
 func (s *Host) ApplyAgentControlDecision(run *model.CloudAgentExecution, decision sessioncontrol.Decision) error {
-	if s == nil || run == nil {
+	if s == nil {
 		return sessioncontrol.ErrUnavailable
 	}
-	state, err := cloudAgentDecode(run)
-	if err != nil {
-		return err
+	return sessioncontrol.ApplyDecision(run, decision, cloudAgentControlRunCodec(s))
+}
+
+// cloudAgentRunAuthorizer keeps Host out of the control codec adapter.
+type cloudAgentRunAuthorizer interface {
+	authorizeRegisteredAgentRun(*model.CloudAgentExecution, *cloudAgentRuntime) error
+}
+
+// cloudAgentControlRunCodec binds the canonical checkpoint and registered-run
+// authorization to the session-control owner without changing either.
+func cloudAgentControlRunCodec(authorizer cloudAgentRunAuthorizer) sessioncontrol.RunCodec[cloudAgentRuntime] {
+	return sessioncontrol.RunCodec[cloudAgentRuntime]{
+		Decode:            cloudAgentDecode,
+		PermissionAllowed: agentRunPermissionPermitted,
+		Authorize:         authorizer.authorizeRegisteredAgentRun,
+		ApplyChanges: func(state *cloudAgentRuntime, changes []checkpointpatch.Change) error {
+			return cloudAgentApplyCheckpointChanges(state, changes)
+		},
+		Event: func(run *model.CloudAgentExecution, state *cloudAgentRuntime, kind string, raw json.RawMessage) error {
+			var payload map[string]any
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				return err
+			}
+			state.event(run.ID, kind, payload)
+			return nil
+		},
+		Save: cloudAgentSave,
 	}
-	if err := cloudAgentApplyCheckpointChanges(&state, decision.Changes); err != nil {
-		return err
-	}
-	for _, event := range decision.Events {
-		var payload map[string]any
-		if err := json.Unmarshal(event.Payload, &payload); err != nil {
-			return err
-		}
-		state.event(run.ID, event.Kind, payload)
-	}
-	return cloudAgentSave(run, &state)
 }
 
 func (s *Host) AgentMediaSnapshot(run *model.CloudAgentExecution) (mediaflow.Run, error) {
@@ -178,8 +198,7 @@ func (s *Host) AgentMediaSnapshot(run *model.CloudAgentExecution) (mediaflow.Run
 	if err != nil {
 		return mediaflow.Run{}, err
 	}
-	return mediaflow.Run{Identity: mediaflow.Identity{UserID: run.UserID, RunID: run.ID, Revision: run.Revision},
-		CanvasID: state.Request.CanvasID, ConversationID: run.ConversationID, Status: run.Status, Checkpoint: raw}, nil
+	return mediaflow.NewRun(run, state.Request.CanvasID, raw), nil
 }
 
 func (s *Host) ApplyAgentMediaCommit(run *model.CloudAgentExecution, commit mediaflow.Commit) error {
@@ -190,47 +209,45 @@ func (s *Host) ApplyAgentMediaCommit(run *model.CloudAgentExecution, commit medi
 	if err != nil {
 		return err
 	}
-	if err := cloudAgentApplyCheckpointChanges(&state, commit.Changes); err != nil {
-		return err
-	}
-	for _, receipt := range commit.Receipts {
-		var result any
-		if len(receipt.Result) > 0 {
-			if err := json.Unmarshal(receipt.Result, &result); err != nil {
+	return mediaflow.ApplyCommit(commit, mediaflow.CommitPorts{
+		ApplyChanges: func(changes []checkpointpatch.Change) error {
+			return cloudAgentApplyCheckpointChanges(&state, changes)
+		},
+		Receipt: func(call mediaflow.Call, raw json.RawMessage, cause error) error {
+			var result any
+			if len(raw) > 0 {
+				if err := json.Unmarshal(raw, &result); err != nil {
+					return err
+				}
+			}
+			cloudAgentRecordToolResult(run, &state, call, result, cause)
+			return nil
+		},
+		Event: func(kind string, raw json.RawMessage) error {
+			var payload map[string]any
+			if err := json.Unmarshal(raw, &payload); err != nil {
 				return err
 			}
-		}
-		cloudAgentRecordToolResult(run, &state, receipt.Call, result, receipt.Cause)
-	}
-	for _, event := range commit.Events {
-		var payload map[string]any
-		if err := json.Unmarshal(event.Payload, &payload); err != nil {
-			return err
-		}
-		state.event(run.ID, event.Kind, payload)
-	}
-	if len(commit.GenerationOutcomes) > 0 {
-		var outcomes []cloudAgentGenerationOutcome
-		if err := json.Unmarshal(commit.GenerationOutcomes, &outcomes); err != nil {
-			return err
-		}
-		if err := cloudAgentQueueGenerationNotice(&state, outcomes); err != nil {
-			return err
-		}
-	}
-	if commit.InvalidateCanvasRead {
-		cloudAgentInvalidateReadCache(&state)
-	}
-	if commit.Resume {
-		run.RuntimePhase, run.WaitKind, run.WaitID, run.WaitReason = "", "", "", ""
-	}
-	if commit.Status != "" {
-		run.Status = commit.Status
-	}
-	if commit.FailureMessage != "" {
-		run.FailureMessage = commit.FailureMessage
-	}
-	return cloudAgentSave(run, &state)
+			state.event(run.ID, kind, payload)
+			return nil
+		},
+		GenerationOutcomes: func(outcomes []mediaflow.GenerationOutcome) error {
+			return cloudAgentQueueGenerationNotice(&state, outcomes)
+		},
+		InvalidateCanvasRead: func() { cloudAgentInvalidateReadCache(&state) },
+		ApplyRun: func(commit mediaflow.Commit) {
+			if commit.Resume {
+				run.RuntimePhase, run.WaitKind, run.WaitID, run.WaitReason = "", "", "", ""
+			}
+			if commit.Status != "" {
+				run.Status = commit.Status
+			}
+			if commit.FailureMessage != "" {
+				run.FailureMessage = commit.FailureMessage
+			}
+		},
+		Save: func() error { return cloudAgentSave(run, &state) },
+	})
 }
 
 // A run is one immutable, durable model turn backed by a normal task. Subsequent
@@ -277,11 +294,6 @@ func validateCloudAgentPrompt(value string, maxRunes int) error {
 // 而不是继续传 *model.Task —— 新 run 根本没有任务行可传。
 type cloudAgentRunIdentity = runlife.ReadIdentity
 
-func cloudAgentTaskIdentity(task *model.Task) cloudAgentRunIdentity {
-	identity := runlife.ReadIdentity{ID: task.ID, CanvasID: task.ProjectID, Status: string(task.Status), Model: task.Model, CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt}
-	return runlife.RootReadIdentity(identity)
-}
-
 func agentRunOutput(identity cloudAgentRunIdentity, state cloudAgentState) (*CloudAgentRun, error) {
 	skills, err := cloudAgentPublicSkillValues(state.Skills)
 	if err != nil {
@@ -299,105 +311,45 @@ func agentRunOutput(identity cloudAgentRunIdentity, state cloudAgentState) (*Clo
 	return view, nil
 }
 
-// The host retains the only state codec and authoritative rows. The read owner
-// receives identity facts and decode errors, never a copied checkpoint.
-type cloudAgentReadHost struct {
-	service   *Host
-	task      *model.Task
-	input     cloudAgentState
-	execution cloudAgentRuntime
+// The read owner returns identity facts and decode errors; the host keeps the
+// only state codec and authoritative rows.
+func cloudAgentRootFacts(state cloudAgentState) (int, string) {
+	return state.Version, state.Request.IdempotencyKey
 }
 
-func (h *cloudAgentReadHost) Missing(err error) bool { return errors.Is(err, gorm.ErrRecordNotFound) }
-func (h *cloudAgentReadHost) Root(userID, id string) (runlife.RootTaskRead, error) {
-	task, err := h.service.repo.TaskForUser(userID, id)
-	if err != nil {
-		return runlife.RootTaskRead{}, err
-	}
-	if task == nil {
-		return runlife.RootTaskRead{}, runlife.ErrUnavailable
-	}
-	h.task = task
-	var input struct {
-		Agent cloudAgentState `json:"cloudAgent"`
-	}
-	decodeErr := json.Unmarshal([]byte(task.InputJSON), &input)
-	h.input = input.Agent
-	return runlife.RootTaskRead{Identity: runlife.ReadIdentity{ID: task.ID, CanvasID: task.ProjectID, Status: string(task.Status), Model: task.Model, CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt}, Operation: task.Operation, InputVersion: input.Agent.Version, IdempotencyKey: input.Agent.Request.IdempotencyKey, DecodeError: decodeErr}, nil
+func cloudAgentExecutionRequest(state cloudAgentRuntime) CloudAgentRequest {
+	return state.Request
 }
-func (h *cloudAgentReadHost) Execution(userID, id string) (runlife.ExecutionRead, error) {
-	run, err := h.service.repo.CloudAgent(userID, id)
-	if err != nil {
-		return runlife.ExecutionRead{}, err
-	}
-	if run == nil {
-		return runlife.ExecutionRead{}, runlife.ErrUnavailable
-	}
-	state, decodeErr := cloudAgentDecode(run)
-	h.execution = state
-	return runlife.ExecutionRead{Identity: runlife.ReadIdentity{ID: run.ID, CanvasID: run.CanvasID, Status: run.Status, CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt}, Request: state.Request, DecodeError: decodeErr}, nil
-}
-func (h *cloudAgentReadHost) project(decision runlife.ReadDecision) cloudAgentState {
+
+func cloudAgentProjectRead(decision runlife.ReadDecision, input cloudAgentState, execution cloudAgentRuntime) cloudAgentState {
 	switch decision.Source {
 	case runlife.ReadRootInput:
-		return h.input
+		return input
 	case runlife.ReadMinimal:
 		return cloudAgentState{Version: 1, Request: CloudAgentRequest{CanvasID: decision.Identity.CanvasID}}
 	}
-	state := h.execution
-	value := cloudAgentState{Version: 1, SkillRuntimeMode: state.SkillRuntimeMode, Request: state.Request, ParentID: state.ParentID, Fingerprint: state.Fingerprint, CreativeAnchor: state.CreativeAnchor, Skills: state.Skills, Policy: state.Policy}
+	value := cloudAgentState{Version: 1, SkillRuntimeMode: execution.SkillRuntimeMode, Request: execution.Request, ParentID: execution.ParentID, Fingerprint: execution.Fingerprint, CreativeAnchor: execution.CreativeAnchor, Skills: execution.Skills, Policy: execution.Policy}
 	if decision.Source == runlife.ReadExecution {
-		value.Rules, value.Context, value.Capabilities = state.Rules, state.Context, state.Capabilities
+		value.Rules, value.Context, value.Capabilities = execution.Rules, execution.Context, execution.Capabilities
 	}
 	return value
 }
-func (s *Host) cloudAgentTask(userID, id string) (*model.Task, cloudAgentState, error) {
-	if s == nil || s.repo == nil {
-		return nil, cloudAgentState{}, runlife.ErrUnavailable
-	}
-	host := &cloudAgentReadHost{service: s}
-	decision, err := runlife.ReadLegacyRun(host, userID, id)
-	if err != nil {
-		return nil, host.input, err
-	}
-	return host.task, host.project(decision), nil
-}
 
-// cloudAgentRunRef 是"读一次运行"的统一结果。
-//
-// LegacyTask 只在"执行记录尚不存在、需要从旧根任务引导"时有值；
-// 阶段 2 之后的新 run（Go 只建 run + 预授权 + 不可变快照，不建根任务）它为 nil。
-type cloudAgentRunRef struct {
-	UserID     string
-	Identity   cloudAgentRunIdentity
-	LegacyTask *model.Task
-	State      cloudAgentState
-}
+// cloudAgentRunRef is the runlife read result projected into the bootstrap
+// state shape. LegacyTask is only set when a root task seeds the execution.
+type cloudAgentRunRef = runliestore.RunRef[cloudAgentState]
 
-// cloudAgentRunRefFor 解析一次运行，同时兼容两种形态。
-//
-// 顺序刻意是**旧路径优先**：只要根任务还在，行为与迁移前逐字段一致
-// （含终态损坏 runtime 的只读降级、幂等键校验与 ProjectID 校验）。
-// 只有当根任务路径失败时，才回退到"以执行记录为权威"的读取 ——
-// 那正是阶段 2 之后的新 run 形态。
-//
-// 因此这一步是**严格增量**的：既有可读运行的行为一个都不变，
-// 而此前必然 404 的"没有根任务的 run"开始可读。删除根任务（阶段 2 第 3 步）
-// 只需删掉这里的旧路径分支，不必再动调用方。
+// cloudAgentRunRefFor resolves one run, preserving the legacy-root-first read
+// order and the execution-authoritative fallback for newer runs.
 func (s *Host) cloudAgentRunRefFor(userID, id string) (*cloudAgentRunRef, error) {
 	if s == nil || s.repo == nil {
 		return nil, runlife.ErrUnavailable
 	}
-	host := &cloudAgentReadHost{service: s}
-	decision, err := runlife.ReadRun(host, userID, id)
+	ref, err := runliestore.NewRunReader(s.repo, cloudAgentDecode, cloudAgentRootFacts, cloudAgentExecutionRequest, cloudAgentProjectRead).Resolve(userID, id)
 	if err != nil {
 		return nil, err
 	}
-	ref := &cloudAgentRunRef{UserID: userID, Identity: decision.Identity, State: host.project(decision)}
-	if decision.Legacy {
-		ref.LegacyTask = host.task
-	}
-	return ref, nil
+	return &ref, nil
 }
 
 func cloudAgentTaskTerminal(status model.TaskStatus) bool {
@@ -409,28 +361,30 @@ func cloudAgentRunTerminal(status string) bool {
 }
 
 func (s *Host) CloudAgentRun(userID, id string, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
-	ref, err := s.cloudAgentRunRefFor(userID, id)
+	if s == nil || s.repo == nil {
+		return nil, runlife.ErrUnavailable
+	}
+	ref, err := runliestore.NewRunReader(s.repo, cloudAgentDecode, cloudAgentRootFacts, cloudAgentExecutionRequest, cloudAgentProjectRead).LoadReadable(userID, id, func(task *model.Task, state cloudAgentState) error {
+		return s.ensureCloudAgentExecution(task, state)
+	})
 	if err != nil {
 		return nil, err
 	}
-	if err := runlife.EnsureReadableExecution(ref.LegacyTask != nil, func() error { _, err := s.repo.CloudAgent(userID, id); return err }, func(err error) bool { return errors.Is(err, gorm.ErrRecordNotFound) }, func() error { return s.ensureCloudAgentExecution(ref.LegacyTask, ref.State) }); err != nil {
-		return nil, err
-	}
-	return s.cloudAgentExecutionOutput(userID, ref.Identity, ref.State, options...)
+	return cloudAgentExecutionOutput(s, userID, ref.Identity, ref.State, options...)
 }
 
 // CloudAgentRunIfChanged keeps idle event streams on a small indexed read.
 // The persisted revision, not a process-local notification, is authoritative
 // across instances and after missed/disconnected notifications.
 func (s *Host) CloudAgentRunIfChanged(userID, id string, revision int64, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
-	current, err := s.repo.CloudAgentRevision(userID, id)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, kernel.NotFound("Agent 运行不存在")
+	if s == nil {
+		return nil, runlife.ErrUnavailable
 	}
+	changed, err := runliestore.NewRunReader(s.repo, cloudAgentDecode, cloudAgentRootFacts, cloudAgentExecutionRequest, cloudAgentProjectRead).ChangedSince(userID, id, revision)
 	if err != nil {
 		return nil, err
 	}
-	if current == revision {
+	if !changed {
 		return nil, nil
 	}
 	return s.CloudAgentRun(userID, id, options...)
@@ -525,20 +479,9 @@ func cloudAgentContinuationHistory(history []providerTextMessage, state cloudAge
 	return runlife.ContinuationHistory(history, messages, state.HistoryIncludesCurrent, len(state.TextHistory), prompt, reply)
 }
 
-// SaveLegacyCanvasDocument uses the same revision/history writer as creation.
-func (s *Host) SaveLegacyCanvasDocument(userID, id string, before, after json.RawMessage) error {
-	if s == nil || s.AgentCanvasDocuments == nil {
-		return canvasapp.ErrUnavailable
-	}
-	return s.AgentCanvasDocuments.SaveLegacyCanvasDocument(userID, id, before, after)
-}
-
-func (s *Host) workspaceSnapshotForUser(userID, canvasID string) (*model.AgentWorkspaceSnapshot, error) {
-	return s.AgentWorkspaceRuntime.SnapshotForUser(userID, canvasID)
-}
 func (s *Host) StartAgentWakeListener() {
-	if err := s.AgentWakeRuntime.Start(); err != nil {
-		slog.Error("agent wake start failed", "error", err)
+	if s != nil {
+		s.AgentWakeRuntime.StartAndLog()
 	}
 }
 func (s *Host) RestartAgentWakeListener(ctx context.Context) error {
@@ -547,7 +490,6 @@ func (s *Host) RestartAgentWakeListener(ctx context.Context) error {
 func (s *Host) StopAgentWakeListener(ctx context.Context) error {
 	return s.AgentWakeRuntime.Stop(ctx)
 }
-func (s *Host) currentAgentWakeHub() *agentwake.Hub { return s.AgentWakeRuntime.Current() }
 func (s *Host) AgentWakeSubscription(scope string) (<-chan model.AgentWakeEvent, int64, <-chan struct{}, func()) {
 	return s.AgentWakeRuntime.Subscribe(scope)
 }

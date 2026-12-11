@@ -62,6 +62,17 @@ type RunStore interface {
 	MutateRun(Identity, func(Transaction) error) error
 }
 
+// NewRun binds one decoded checkpoint to its durable run identity.
+func NewRun(run *model.CloudAgentExecution, canvasID string, checkpoint json.RawMessage) Run {
+	return Run{
+		Identity:       Identity{UserID: run.UserID, RunID: run.ID, Revision: run.Revision},
+		CanvasID:       canvasID,
+		ConversationID: run.ConversationID,
+		Status:         run.Status,
+		Checkpoint:     checkpoint,
+	}
+}
+
 // Transaction is tied to the same storage/quota lock and CAS transaction as
 // node updates, approval leases, billing reservation and task insertion.
 type Transaction interface {
