@@ -16,7 +16,7 @@ import { formatBytes, getDataUrlByteSize } from "@/lib/image-utils";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { producedModelLabel } from "@/lib/canvas/produced-model";
-import { nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
+import { generationOptionString, nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { useEffectiveConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata, type CanvasWorkspaceMode, type ViewportTransform } from "@/types/canvas";
@@ -818,7 +818,7 @@ function InfoRow({ label, value }: { label: string; value: ReactNode }) {
     );
 }
 
-function nodeGenerationRows(node: CanvasNodeData, producedModelText: string) {
+export function nodeGenerationRows(node: CanvasNodeData, producedModelText: string) {
     const metadata = node.metadata;
     if (!metadata) return [] as Array<{ label: string; value: string }>;
     const rows: Array<{ label: string; value: string }> = [];
@@ -840,11 +840,19 @@ function nodeGenerationRows(node: CanvasNodeData, producedModelText: string) {
     };
 
     add("产出模型", producedModelText);
-    add("生成尺寸", metadata.size);
-    add("分辨率", metadata.vquality || metadata.quality);
-    add("秒数", metadata.seconds ? `${metadata.seconds} 秒` : undefined);
-    add("生成声音", metadata.generateAudio === undefined ? undefined : metadata.generateAudio === "true" ? "开启" : "关闭");
-    add("水印", metadata.watermark === undefined ? undefined : metadata.watermark === "true" ? "开启" : "关闭");
+    // 生成选项经过门面读取：合同优先，显式 "false" / "0" 不会被陈旧平铺镜像顶掉；
+    // 只有门面返回 undefined 才是「未设置」，此时整行省略。
+    const nodeSize = generationOptionString(node, "size");
+    const nodeVquality = generationOptionString(node, "vquality");
+    const nodeQuality = generationOptionString(node, "quality");
+    const nodeSeconds = generationOptionString(node, "seconds");
+    const nodeGenerateAudio = generationOptionString(node, "generateAudio");
+    const nodeWatermark = generationOptionString(node, "watermark");
+    add("生成尺寸", nodeSize);
+    add("分辨率", nodeVquality || nodeQuality);
+    add("秒数", nodeSeconds ? `${nodeSeconds} 秒` : undefined);
+    add("生成声音", nodeGenerateAudio === undefined ? undefined : nodeGenerateAudio === "true" ? "开启" : "关闭");
+    add("水印", nodeWatermark === undefined ? undefined : nodeWatermark === "true" ? "开启" : "关闭");
     if (metadata.references?.length) {
         const referenceNames = metadata.references
             .slice(0, 3)

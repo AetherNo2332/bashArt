@@ -22,6 +22,7 @@ import { type CanvasTheme } from "@/lib/canvas-theme";
 import { fitImageMaterialNodeSize, fitImageNodeSize, fitVideoNodeToSource } from "@/lib/canvas/canvas-node-size";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { isCanvasImageActive, prepareCanvasImage, subscribeCanvasImageActivity } from "@/services/canvas-image-loader";
+import { generationOptionString } from "@/lib/canvas/generation-contract";
 import { isDirectMediaStorageKey, peekCachedResourceObjectUrl } from "@/services/resource-blob-cache";
 import { getResourceAccess, refreshResource, resourceIdFromStorageKey, resolveResourceAccessURL } from "@/services/api/resources";
 import { DirectTaskMediaCleanedError, resolveDirectImageReference } from "@/services/task-media-delivery";
@@ -215,9 +216,13 @@ export function inferVideoHasAudio(metadata: CanvasNodeData["metadata"]): boolea
     // Generated nodes from older saves may not have `hasAudio` yet. In that
     // case an explicit generation setting is the only persisted signal we
     // have; leave all other videos in the unknown state.
-    const value = metadata?.generateAudio?.trim().toLowerCase();
-    if (["false", "0", "off", "no", "disabled"].includes(value || "")) return false;
-    if (["true", "1", "on", "yes", "enabled"].includes(value || "")) return true;
+    const option = generationOptionString({ metadata }, "generateAudio");
+    // 合同/布尔平铺键经门面读取；历史存档里还有 on/off、0/1、yes/no 等非布尔写法，
+    // 门面按合同类型判为未设置，这里只对这部分遗留 token 保留原判断，不引入默认值回落。
+    const legacy = option === undefined && typeof metadata?.generateAudio === "string" ? metadata.generateAudio.trim().toLowerCase() : "";
+    const value = (option ?? legacy).toLowerCase();
+    if (["false", "0", "off", "no", "disabled"].includes(value)) return false;
+    if (["true", "1", "on", "yes", "enabled"].includes(value)) return true;
     return undefined;
 }
 

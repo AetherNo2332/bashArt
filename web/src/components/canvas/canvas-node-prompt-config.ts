@@ -4,7 +4,7 @@ import { type CanvasNodeData, CanvasNodeType } from "@/types/canvas";
 import { Video } from "lucide-react";
 import { type AiConfig, defaultConfig } from "@/stores/use-config-store";
 import { type ModelRequirements, resolveCompatibleModel, resolveModelGenerationDefaults } from "@/lib/model-selection";
-import { canonicalGenerationMetadata } from "@/lib/canvas/generation-contract";
+import { canonicalGenerationMetadata, generationOptionString } from "@/lib/canvas/generation-contract";
 import { resolveCanvasGenerationModel } from "@/lib/canvas/canvas-project-generation";
 import { withReferenceImageSize, type ImageDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { normalizeVideoDuration, normalizeVideoResolution } from "@/lib/video-generation-options";
@@ -29,27 +29,30 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
     const preferredModel = resolveCanvasGenerationModel(globalConfig, node.metadata?.model, mode) || resolveCanvasGenerationModel(globalConfig, defaultModel, mode) || fallbackModel;
     // 与 buildGenerationConfig 使用同一规则，面板显示的尺寸就是提交的尺寸。
     if (mode === "image") node = withReferenceImageSize(globalConfig, node, preferredModel, referenceImage);
-    const model = resolveCompatibleModel(globalConfig, preferredModel, mode === "image" ? { ...requirements, imageSize: node.metadata?.size || globalConfig.size || defaultConfig.size } : requirements) || preferredModel;
+    // 节点侧生成参数统一经 generation-contract 门面读取：真源是 generationSpec.options，
+    // 平铺键只是迁移期兜底；显式 false / 0 / 空串都算「已设置」，不会像 || 链那样回落。
+    const option = (flatKey: string) => generationOptionString(node, flatKey);
+    const model = resolveCompatibleModel(globalConfig, preferredModel, mode === "image" ? { ...requirements, imageSize: option("size") || globalConfig.size || defaultConfig.size } : requirements) || preferredModel;
     const defaults = resolveModelGenerationDefaults(
         globalConfig,
         model,
         mode === "image" ? "image" : mode === "video" ? "video" : undefined,
         mode === "image"
             ? {
-                  size: node.metadata?.size,
-                  imageResolution: node.metadata?.imageResolution,
-                  imageParameters: node.metadata?.imageParameters,
-                  quality: node.metadata?.quality,
-                  transparentBackground: node.metadata?.transparentBackground,
-                  videoWatermark: node.metadata?.watermark,
+                  size: option("size"),
+                  imageResolution: option("imageResolution"),
+                  imageParameters: option("imageParameters"),
+                  quality: option("quality"),
+                  transparentBackground: option("transparentBackground"),
+                  videoWatermark: option("watermark"),
                   count: String(node.metadata?.count || globalConfig.canvasImageCount || globalConfig.count || defaultConfig.count),
               }
             : {
-                  size: node.metadata?.size,
-                  videoSeconds: node.metadata?.seconds,
-                  vquality: node.metadata?.vquality,
-                  videoGenerateAudio: node.metadata?.generateAudio,
-                  videoWatermark: node.metadata?.watermark,
+                  size: option("size"),
+                  videoSeconds: option("seconds"),
+                  vquality: option("vquality"),
+                  videoGenerateAudio: option("generateAudio"),
+                  videoWatermark: option("watermark"),
               },
         {
             size: globalConfig.size || defaultConfig.size,
@@ -77,22 +80,11 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
         videoGenerateAudio: defaults.videoGenerateAudio ?? globalConfig.videoGenerateAudio ?? defaultConfig.videoGenerateAudio,
         videoWatermark: defaults.videoWatermark ?? globalConfig.videoWatermark ?? defaultConfig.videoWatermark,
         videoArkPrivateAssetUpload: node.metadata?.arkPrivateAssetUpload ?? globalConfig.videoArkPrivateAssetUpload ?? defaultConfig.videoArkPrivateAssetUpload,
-        audioVoice: node.metadata?.audioVoice ?? globalConfig.audioVoice ?? defaultConfig.audioVoice,
-        audioFormat: node.metadata?.audioFormat || globalConfig.audioFormat || defaultConfig.audioFormat,
-        audioSpeed: node.metadata?.audioSpeed || globalConfig.audioSpeed || defaultConfig.audioSpeed,
-        audioLanguage: node.metadata?.audioLanguage || globalConfig.audioLanguage || defaultConfig.audioLanguage,
-        audioDialect: node.metadata?.audioDialect || globalConfig.audioDialect || defaultConfig.audioDialect,
-        audioInstructions: node.metadata?.audioInstructions || globalConfig.audioInstructions || defaultConfig.audioInstructions,
-        audioEmotionControlMethod: node.metadata?.audioEmotionControlMethod || globalConfig.audioEmotionControlMethod || defaultConfig.audioEmotionControlMethod,
-        audioEmotionRandom: node.metadata?.audioEmotionRandom || globalConfig.audioEmotionRandom || defaultConfig.audioEmotionRandom,
-        audioEmotionHappy: node.metadata?.audioEmotionHappy || globalConfig.audioEmotionHappy || defaultConfig.audioEmotionHappy,
-        audioEmotionAngry: node.metadata?.audioEmotionAngry || globalConfig.audioEmotionAngry || defaultConfig.audioEmotionAngry,
-        audioEmotionSad: node.metadata?.audioEmotionSad || globalConfig.audioEmotionSad || defaultConfig.audioEmotionSad,
-        audioEmotionAfraid: node.metadata?.audioEmotionAfraid || globalConfig.audioEmotionAfraid || defaultConfig.audioEmotionAfraid,
-        audioEmotionDisgusted: node.metadata?.audioEmotionDisgusted || globalConfig.audioEmotionDisgusted || defaultConfig.audioEmotionDisgusted,
-        audioEmotionMelancholic: node.metadata?.audioEmotionMelancholic || globalConfig.audioEmotionMelancholic || defaultConfig.audioEmotionMelancholic,
-        audioEmotionSurprised: node.metadata?.audioEmotionSurprised || globalConfig.audioEmotionSurprised || defaultConfig.audioEmotionSurprised,
-        audioEmotionCalm: node.metadata?.audioEmotionCalm || globalConfig.audioEmotionCalm || defaultConfig.audioEmotionCalm,
+        // 音频只产出后端白名单的 4 项；语言、方言、情绪参数后端不接收，不再写入节点配置。
+        audioVoice: option("audioVoice") ?? globalConfig.audioVoice ?? defaultConfig.audioVoice,
+        audioFormat: option("audioFormat") || globalConfig.audioFormat || defaultConfig.audioFormat,
+        audioSpeed: option("audioSpeed") || globalConfig.audioSpeed || defaultConfig.audioSpeed,
+        audioInstructions: option("audioInstructions") || globalConfig.audioInstructions || defaultConfig.audioInstructions,
         count: defaults.count ?? String(node.metadata?.count || (mode === "image" ? globalConfig.canvasImageCount || globalConfig.count : globalConfig.count) || defaultConfig.count),
     };
 }
@@ -104,18 +96,11 @@ export function promptPlaceholder(mode: CanvasNodeGenerationMode, hasImageConten
     return hasTextContent ? "请输入你想要将本段文本修改成什么" : "请输入你想要生成的文本内容";
 }
 
-export function videoConfigPatch(key: keyof AiConfig, value: string) {
-    if (key === "videoSeconds") return { seconds: value };
-    if (key === "videoGenerateAudio") return { generateAudio: value };
-    if (key === "videoWatermark") return { watermark: value };
-    if (key === "videoArkPrivateAssetUpload") return { arkPrivateAssetUpload: value };
-    return { [key]: value };
-}
-
 export function audioConfigPatch(key: CanvasAudioSettingKey, value: string) {
     if (key === "audioVoice") return { audioVoice: value };
     if (key === "audioFormat") return { audioFormat: value };
     if (key === "audioSpeed") return { audioSpeed: value };
     if (key === "audioInstructions") return { audioInstructions: value };
-    return { [key]: value };
+    // 面板只渲染上面 4 项；语言/方言/情绪键不再有控件，返回空补丁而不是写入失效参数。
+    return {};
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { buildNodeConfig, videoConfigPatch } from "../src/components/canvas/canvas-node-prompt-config";
+import { buildNodeConfig } from "../src/components/canvas/canvas-node-prompt-config";
 import { applyNodeConfigPatch } from "../src/lib/canvas/canvas-project-domain";
 import { buildGenerationConfig } from "../src/lib/canvas/canvas-project-generation";
 import { prepareBackendGenerationTask } from "../src/services/api/generation-task";
@@ -62,7 +62,8 @@ describe("generation-task ark asset references", () => {
         const requirements = { capability: "video" } as const;
         expect(buildNodeConfig(config, node, "video", requirements).videoArkPrivateAssetUpload).toBe(globalValue);
 
-        const edited = applyNodeConfigPatch(node, videoConfigPatch("videoArkPrivateAssetUpload", nodeValue));
+        // 视频面板改走节点元数据补丁；arkPrivateAssetUpload 不是合同选项，applyNodeConfigPatch 会原样保留。
+        const edited = applyNodeConfigPatch(node, { arkPrivateAssetUpload: nodeValue });
         expect(buildNodeConfig(config, edited, "video", requirements).videoArkPrivateAssetUpload).toBe(nodeValue);
 
         const task = await prepareBackendGenerationTask({

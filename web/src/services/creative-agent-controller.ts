@@ -6,6 +6,7 @@ import { assertCreativeBriefSpecifications, creativeNodeId, creativeProposalOps,
 import { CREATIVE_AGENT_SYSTEM_PROMPT, CREATIVE_AGENT_TOOLS, parseCreativeToolArguments } from "@/lib/creation/creative-agent-tools";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { submittedProducedModel } from "@/lib/canvas/produced-model";
+import { generationOptionNumber, generationOptionString } from "@/lib/canvas/generation-contract";
 import { getActiveSessionScope, isSessionScopeActive } from "@/lib/user-scope";
 import { logicalModelIDForConfig, modelDisplayName, resolveModelRequestConfig, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
 import { creationRuns, type CreationGuard, type CreationRun, type CreationRunDetail, type CreationStatus, type CreationSubmission } from "./api/creation-runs";
@@ -531,7 +532,14 @@ export class CreativeAgentController {
             const version = Math.max(proposal.version, this.run!.approvedProposalVersion || 0) + 1;
             const nodeIds = (proposal.extra as { nodeIds?: Record<string, string> } | undefined)?.nodeIds || Object.fromEntries(proposal.workflow.nodes.map((node) => [node.ref, creativeNodeId(this.run!.id, proposal.version, node.ref)]));
             const operations: CanvasOperation[] = Object.values(nodeIds).map((id) => { const current = snapshot.nodes.find((node) => node.id === id); if (!current) throw new Error("原方案节点已被删除，请核对方案后继续"); return { type: "update_node", id, metadata: { ...current.metadata } }; });
-            const nextProposal = { ...proposal, version, extra: { ...(proposal.extra as Record<string, unknown> || {}), nodeIds }, generationItems: proposal.generationItems.map((item) => item.ref === ref ? { ...item, model: String(node.metadata?.model || item.model), size: node.metadata?.size || item.size, seconds: node.metadata?.seconds ? Number(node.metadata.seconds) : item.seconds, quality: (item.mode === "video" ? node.metadata?.vquality : node.metadata?.quality) || item.quality } : item) };
+            const nextProposal = { ...proposal, version, extra: { ...(proposal.extra as Record<string, unknown> || {}), nodeIds }, generationItems: proposal.generationItems.map((item) => {
+                if (item.ref !== ref) return item;
+                // 生成选项经门面读取；秒数 0 与显式关闭都算已设置，缺失才保留方案里的旧值。
+                const size = generationOptionString(node, "size");
+                const seconds = generationOptionNumber(node, "seconds");
+                const quality = generationOptionString(node, item.mode === "video" ? "vquality" : "quality");
+                return { ...item, model: String(node.metadata?.model || item.model), size: size || item.size, seconds: seconds ?? item.seconds, quality: quality || item.quality };
+            }) };
             assertCreativeBriefSpecifications(nextProposal, this.state.brief);
             this.state = { ...this.state, proposal: nextProposal, operations, pendingPayment: undefined, planning: undefined, pendingRedo: { ref, attempt: media.attempt + 1, proposalVersion: version } };
             await this.save("running");

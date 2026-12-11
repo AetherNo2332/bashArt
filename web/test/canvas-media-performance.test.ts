@@ -232,7 +232,8 @@ describe("video canvas controls", () => {
         expect(videoPlayerSource).not.toContain("onMouseDownCapture={stopCanvasControlInteraction}");
         expect(videoPlayerSource).not.toContain("onClickCapture={stopCanvasControlClick}");
         expect(canvasNodeContentSource).toMatch(/hasAudio=\{inferVideoHasAudio\(node.metadata\)\}\s+autoPlay\s+preload="metadata"/);
-        expect(canvasNodeContentSource).toContain('if (["false", "0", "off", "no", "disabled"].includes(value || "")) return false;');
+        expect(canvasNodeContentSource).toContain('generationOptionString({ metadata }, "generateAudio")');
+        expect(canvasNodeContentSource).toContain('["false", "0", "off", "no", "disabled"].includes(value)');
     });
 
     test("recognizes an explicitly empty audio track list", () => {
