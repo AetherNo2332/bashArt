@@ -1892,11 +1892,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/settings_runtime.go:boundary:settingsStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/step17_agent_message.go:boundary:newStep17AgentMessage",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3157,11 +3152,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:settingsStore:cmd_receiver_methods",
-      "max": 8,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:shortplayRuntime:cmd_receiver_methods",
       "max": 9,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3411,11 +3401,6 @@
     {
       "from": "cmd/server/bootstrap/step14_settings_runtime.go:boundary:newStep14SettingsRuntime",
       "to": "cmd/server/bootstrap/settings_runtime.go:boundary:newSettingsRuntime",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step14_settings_runtime.go:boundary:step14SettingsStore",
-      "to": "cmd/server/bootstrap/settings_runtime.go:boundary:settingsStore",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -4251,11 +4236,6 @@
     {
       "from": "cmd/server/bootstrap:receiver:step14ModelStore:cmd_receiver_methods",
       "to": "cmd/server/bootstrap:receiver:modelStore:cmd_receiver_methods",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap:receiver:step14SettingsStore:cmd_receiver_methods",
-      "to": "cmd/server/bootstrap:receiver:settingsStore:cmd_receiver_methods",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
