@@ -49,7 +49,6 @@ function manifestAcceptedInputKinds(kinds: string[] | undefined, fallback: Canva
  */
 const BUILTIN_NODE_TRAITS = {
     [CanvasNodeType.Image]: {
-        label: "图片",
         icon: <ImageIcon />,
         minSize: MEDIA_NODE_MIN_SIZE,
         keepAspectRatio: (node: CanvasNodeData) => !node.metadata?.freeResize,
@@ -59,7 +58,6 @@ const BUILTIN_NODE_TRAITS = {
         inputKind: "image",
     },
     [CanvasNodeType.Text]: {
-        label: "文本",
         icon: <Type />,
         minSize: DEFAULT_MIN_SIZE,
         showInCreateMenu: true,
@@ -68,7 +66,6 @@ const BUILTIN_NODE_TRAITS = {
         inputKind: "text",
     },
     [CanvasNodeType.Drawing]: {
-        label: "绘图",
         icon: <Pencil />,
         minSize: DEFAULT_MIN_SIZE,
         showInCreateMenu: true,
@@ -77,14 +74,12 @@ const BUILTIN_NODE_TRAITS = {
         inputKind: "image",
     },
     [CanvasNodeType.Submap]: {
-        label: "子画布",
         icon: <PanelTop />,
         minSize: { width: 640, height: 260 },
         showInCreateMenu: true,
         showOutputConnection: false,
     },
     [CanvasNodeType.Script]: {
-        label: "分镜脚本",
         icon: <Clapperboard />,
         // 分镜脚本的表格布局需要更宽的下限；高度仍由内容动态撑开（见 canvas-node.tsx）。
         minSize: { width: 800, height: DEFAULT_MIN_SIZE.height },
@@ -93,7 +88,6 @@ const BUILTIN_NODE_TRAITS = {
         inputKind: "text",
     },
     [CanvasNodeType.Skill]: {
-        label: "技能",
         icon: <Blocks />,
         minSize: DEFAULT_MIN_SIZE,
         // 技能节点由技能库插入，不占创建菜单格位。
@@ -103,7 +97,6 @@ const BUILTIN_NODE_TRAITS = {
         inputKind: "text",
     },
     [CanvasNodeType.Config]: {
-        label: "生成配置",
         icon: <Settings2 />,
         minSize: DEFAULT_MIN_SIZE,
         // 生成配置由连线时自动创建。
@@ -113,7 +106,6 @@ const BUILTIN_NODE_TRAITS = {
         // 不设 inputKind：配置节点本身不是参考素材，不参与容量计数。
     },
     [CanvasNodeType.Video]: {
-        label: "视频",
         icon: <Video />,
         minSize: MEDIA_NODE_MIN_SIZE,
         keepAspectRatio: () => true,
@@ -123,7 +115,6 @@ const BUILTIN_NODE_TRAITS = {
         inputKind: "video",
     },
     [CanvasNodeType.Audio]: {
-        label: "音频",
         icon: <Music2 />,
         minSize: DEFAULT_MIN_SIZE,
         showInCreateMenu: true,
@@ -132,7 +123,6 @@ const BUILTIN_NODE_TRAITS = {
         inputKind: "audio",
     },
     [CanvasNodeType.Frame]: {
-        label: "背板",
         // 背板在列表里就叫「背板」，不是「背板节点」——显式钉住，避免被 label 派生改写。
         listLabel: "背板",
         icon: <PanelTop />,
@@ -141,7 +131,6 @@ const BUILTIN_NODE_TRAITS = {
         // 背板只是视觉容器，既不是素材也不参与计数。
     },
     [CanvasNodeType.Markdown]: {
-        label: "Markdown",
         icon: <FileText />,
         minSize: DEFAULT_MIN_SIZE,
         showInCreateMenu: true,
@@ -151,7 +140,6 @@ const BUILTIN_NODE_TRAITS = {
         // 不设 generationMode：它是展示节点，自身不发起生成。
     },
     [CanvasNodeType.Svg]: {
-        label: "SVG",
         icon: <Shapes />,
         minSize: DEFAULT_MIN_SIZE,
         showInCreateMenu: true,
@@ -160,7 +148,6 @@ const BUILTIN_NODE_TRAITS = {
         inputKind: "text",
     },
     [CanvasNodeType.Html]: {
-        label: "HTML",
         icon: <Code />,
         minSize: DEFAULT_MIN_SIZE,
         showInCreateMenu: true,
@@ -168,7 +155,6 @@ const BUILTIN_NODE_TRAITS = {
         inputKind: "text",
     },
     [CanvasNodeType.Panorama]: {
-        label: "全景",
         icon: <Globe />,
         minSize: MEDIA_NODE_MIN_SIZE,
         showInCreateMenu: true,
@@ -176,7 +162,6 @@ const BUILTIN_NODE_TRAITS = {
         inputKind: "image",
     },
     [CanvasNodeType.Compare]: {
-        label: "对比",
         icon: <Columns2 />,
         minSize: MEDIA_NODE_MIN_SIZE,
         showInCreateMenu: true,
@@ -184,15 +169,13 @@ const BUILTIN_NODE_TRAITS = {
         inputKind: "image",
     },
     [CanvasNodeType.Chart]: {
-        label: "图表",
         icon: <ChartColumn />,
         minSize: DEFAULT_MIN_SIZE,
         showInCreateMenu: true,
         inputKind: "text",
     },
-    [CanvasNodeType.BatchTable]: { label: "批量创作表", icon: <Table2 />, minSize: { width: 1080, height: 420 }, showInCreateMenu: true, acceptsInputKind: "image", inputKind: "text", resourceKind: () => null },
+    [CanvasNodeType.BatchTable]: { icon: <Table2 />, minSize: { width: 1080, height: 420 }, showInCreateMenu: true, acceptsInputKind: "image", inputKind: "text", resourceKind: () => null },
     [CanvasNodeType.MediaConversion]: {
-        label: "转换",
         icon: <ArrowRightLeft />,
         minSize: { width: 400, height: 360 },
         showInCreateMenu: true,
@@ -205,7 +188,6 @@ const BUILTIN_NODE_TRAITS = {
         inputKind: "image",
     },
     [CanvasNodeType.ShortplayAsset]: {
-        label: "资产卡",
         icon: <ImageIcon />,
         minSize: DEFAULT_MIN_SIZE,
         // 资产卡由短剧详情页的「投送」或提取后注入落进集画布，不占创建菜单格位。
@@ -215,7 +197,6 @@ const BUILTIN_NODE_TRAITS = {
         inputKind: "image",
     },
     [CanvasNodeType.ColorGrade]: {
-        label: "调色",
         icon: <Palette />,
         minSize: MEDIA_NODE_MIN_SIZE,
         showInCreateMenu: true,
@@ -225,7 +206,7 @@ const BUILTIN_NODE_TRAITS = {
         resourceKind: () => "image",
         inputKind: "image",
     },
-} satisfies Record<string, Omit<CanvasNodeDefinition, "type" | "defaultTitle" | "defaultSize" | "defaultMetadata">>;
+} satisfies Record<string, Omit<CanvasNodeDefinition, "type" | "label" | "defaultTitle" | "defaultSize" | "defaultMetadata">>;
 
 export const BUILTIN_NODE_DEFINITIONS: CanvasNodeDefinition[] = (Object.keys(BUILTIN_NODE_TRAITS) as CanvasNodeType[]).map((type) => {
     const spec = NODE_SPECS[type];
@@ -238,7 +219,7 @@ export const BUILTIN_NODE_DEFINITIONS: CanvasNodeDefinition[] = (Object.keys(BUI
         type,
         ...trait,
         // manifest.label 已覆盖所有内置类型；UI 专有显示（图标、颜色、listLabel）仍来自 trait。
-        label: capability.label || traitValue(trait, "label") || type,
+        label: capability.label,
         inputKind: manifestInputKind(capability.inputKind, traitValue(trait, "inputKind")),
         generationMode: manifestGenerationMode(capability.generationMode, traitValue(trait, "generationMode")),
         // 只有既有 trait 声明目标容量时才收敛；不给其它类型新增目标限制，避免改变连线校验结果。

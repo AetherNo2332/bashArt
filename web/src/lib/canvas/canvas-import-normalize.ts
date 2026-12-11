@@ -1,10 +1,12 @@
 import { isCanvasTextReferenceSource } from "@/lib/canvas/canvas-node-inputs";
+import { REFERENCE_TARGET_POLICIES } from "@/lib/canvas/capability-manifest";
 import type { CanvasConnection, CanvasNodeData, CanvasNodeMetadata } from "@/types/canvas";
 
-const REFERENCE_TARGET_TYPES = new Set<string>(["image", "video", "audio", "config", "svg", "html", "chart", "panorama", "compare", "colorgrade", "media-conversion"]);
-
+// 目标类型集合直接取自 capability-manifest 的参考字段协议，键集即 REFERENCE_TARGET_TYPES，
+// 不再本地重写一份。Object.hasOwn 与原 Set.has 同口径：只认自有键，外部文档带来的
+// "constructor" / "__proto__" 之类类型字符串不会被原型链误判成参考目标。
 export function isCanvasReferenceFieldTarget(node: CanvasNodeData | undefined) {
-    return Boolean(node && REFERENCE_TARGET_TYPES.has(node.type));
+    return Boolean(node && Object.hasOwn(REFERENCE_TARGET_POLICIES, node.type));
 }
 
 /**

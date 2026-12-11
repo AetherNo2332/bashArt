@@ -4,6 +4,7 @@ import { createCanvasNode, createStoryboardRow } from "@/lib/canvas/canvas-proje
 import { FRAME_HEADER_HEIGHT, FRAME_PADDING } from "@/lib/canvas/canvas-frame";
 import { findAvailableGenerationGroupPosition } from "@/lib/canvas/canvas-generation-layout";
 import { projectReferenceConnections, referenceFieldsEnabled } from "@/lib/canvas/canvas-reference-fields";
+import { getManifestType } from "@/lib/canvas/capability-manifest";
 import { readNodeGenerationSpec, validateGenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import { createDefaultTracks, DEFAULT_VIDEO_TRACK_ID } from "@/lib/timeline/timeline-tracks";
 import { DRAMA_CAST_KIND_LABEL, dramaCastDisplayName } from "@/lib/drama/drama-format";
@@ -237,30 +238,23 @@ export function dramaSegmentPrompt(segment: DramaSegment) {
         .join("\n\n");
 }
 
+/** 参考绑定的媒体类别来自 manifest inputKind；值域与 ReferenceBinding.mediaType 同口径。 */
+const REFERENCE_MEDIA_TYPES = new Set<ReferenceBinding["mediaType"]>(["text", "image", "video", "audio"]);
+
+/**
+ * 节点作为参考来源的媒体类别。
+ *
+ * 角色卡是 text 的 variant，manifest 的 inputKind 是 "character"（超出参考绑定值域），
+ * 所以按短剧投送的口径先映射成图片，再回落到 manifest inputKind。
+ * 未声明类型（插件节点）、visualOnly 节点与非参考类别返回 undefined，与原 switch 的
+ * default 分支一致。
+ */
 function dramaReferenceMediaType(node: CanvasNodeData): ReferenceBinding["mediaType"] | undefined {
     if (node.metadata?.workflowKind === "character") return "image";
-    switch (node.type) {
-        case CanvasNodeType.Text:
-        case CanvasNodeType.Markdown:
-        case CanvasNodeType.Skill:
-        case CanvasNodeType.Svg:
-        case CanvasNodeType.Html:
-        case CanvasNodeType.Chart:
-            return "text";
-        case CanvasNodeType.Audio:
-            return "audio";
-        case CanvasNodeType.Video:
-            return "video";
-        case CanvasNodeType.Image:
-        case CanvasNodeType.Drawing:
-        case CanvasNodeType.Panorama:
-        case CanvasNodeType.Compare:
-        case CanvasNodeType.ColorGrade:
-        case CanvasNodeType.MediaConversion:
-            return "image";
-        default:
-            return undefined;
-    }
+    const capability = getManifestType(node.type);
+    if (!capability || capability.visualOnly) return undefined;
+    const kind = capability.inputKind as ReferenceBinding["mediaType"];
+    return REFERENCE_MEDIA_TYPES.has(kind) ? kind : undefined;
 }
 
 function pushUnique(map: Map<string, string[]>, targetId: string, sourceId: string) {
@@ -313,12 +307,14 @@ export function materializeDramaSegmentReferences(nodes: CanvasNodeData[], conne
             referenceTextNodeIds: textIds.length ? textIds : undefined,
         };
         try {
-            const spec = metadata.generationSpec ? validateGenerationSpec(metadata.generationSpec) : readNodeGenerationSpec({ ...node, metadata });
+            // 合同读取统一走门面：已有 spec 时校验，缺失时按节点模式与旧平铺字段派生。
+            const spec = readNodeGenerationSpec({ ...node, metadata });
             const bindings: ReferenceBinding[] = [
                 ...mediaIds.map((nodeId, order) => ({ id: `node:${nodeId}`, nodeId, mediaType: dramaReferenceMediaType(byId.get(nodeId)!)!, role: "reference" as const, order, resolution: "latest" as const })),
                 ...textIds.map((nodeId, index) => ({ id: `node:${nodeId}`, nodeId, mediaType: "text" as const, role: "source-text" as const, order: mediaIds.length + index, resolution: "latest" as const })),
                 ...(frame ? [{ id: `node:${frame}`, nodeId: frame, mediaType: "image" as const, role: "first-frame" as const, order: mediaIds.length + textIds.length, resolution: "latest" as const }] : []),
             ];
+            // 写入的是经门面校验过的整份 spec；门面只提供"按 patch 同步"，不能整体替换绑定列表，故直接赋值。
             metadata.generationSpec = validateGenerationSpec({ ...spec, referenceBindings: bindings });
         } catch {
             failed = true;

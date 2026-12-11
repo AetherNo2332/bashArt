@@ -156,6 +156,8 @@ export function instantiateSubmapPreset({ submap, preset, allocateId }: { submap
             ...node.metadata,
             ...(textReferenceIds?.length ? { referenceTextNodeIds: textReferenceIds } : {}),
         };
+        // 只重写"确实已存合同"的节点：门面 readNodeGenerationSpec 会按节点类型派生新合同，
+        // 用在这里会给无合同的模板子节点凭空写入 spec。门面暂无"只读已存合同"的访问器。
         const spec = metadata.generationSpec;
         if (spec) {
             const bindings: ReferenceBinding[] = (textReferenceIds || []).map((nodeId, order) => ({
@@ -176,6 +178,7 @@ export function instantiateSubmapPreset({ submap, preset, allocateId }: { submap
                     resolution: "latest",
                 });
             }
+            // 写入的是经门面校验过的整份 spec；门面没有"整体替换绑定列表"的端口，故直接赋值。
             metadata.generationSpec = validateGenerationSpec({ ...spec, referenceBindings: bindings });
         }
         children[index] = { ...node, metadata };

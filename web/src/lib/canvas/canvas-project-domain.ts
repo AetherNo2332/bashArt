@@ -101,6 +101,7 @@ export function storyboardRowVideoPrompt(row: Pick<StoryboardRow, "videoMotionPr
 export function syncStoryboardVideoNode(node: CanvasNodeData, metadata: CanvasNodeMetadata): CanvasNodeData {
     const hasCommittedMedia = Boolean(node.metadata?.content || node.metadata?.storageKey);
     const nextMetadata: CanvasNodeMetadata = hasCommittedMedia && node.metadata?.prompt !== undefined ? { ...metadata, prompt: node.metadata.prompt } : metadata;
+    // 只在节点已存合同时同步：门面读取会为旧平铺字段派生新合同，这里必须保持"无合同就无合同"。
     if (!node.metadata?.generationSpec) return { ...node, metadata: nextMetadata };
     const synced = synchronizeGenerationSpec(
         { ...node, metadata: nextMetadata },

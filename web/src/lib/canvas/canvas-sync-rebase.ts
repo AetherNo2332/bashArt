@@ -69,6 +69,8 @@ export function rebaseCanvasLocalEdits(baseline: CanvasProject | undefined, remo
                 const key = field as "prompt" | "composerContent" | "content";
                 if (typeof incoming.metadata?.[key] === "string" && typeof edited.metadata?.[key] === "string") metadata[key] = text(old?.metadata?.[key], incoming.metadata[key], edited.metadata[key]) as string;
             }
+            // 三方合并要按字段比较 before/other/current 的原始 spec（只合并 prompt，保留其余字段），
+            // 门面只提供整份 spec 的读/校验/投影，没有字段级合并端口，因此这里保留深取。
             if (metadata.generationSpec && incoming.metadata?.generationSpec && edited.metadata?.generationSpec) {
                 metadata.generationSpec = { ...metadata.generationSpec, prompt: text(old?.metadata?.generationSpec?.prompt, incoming.metadata.generationSpec.prompt, edited.metadata.generationSpec.prompt) as string };
             }

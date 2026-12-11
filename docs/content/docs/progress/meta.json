@@ -1,4 +1,4 @@
 {
   "title": "进度与验收",
-  "pages": ["pending-test", "admin-ui-capability-audit"]
+  "pages": ["pending-test", "admin-ui-capability-audit", "canvas-capability-guard"]
 }

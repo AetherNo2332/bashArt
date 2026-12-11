@@ -67,6 +67,8 @@ function remapMetadata(metadata: CanvasNodeMetadata | undefined, mapping: Readon
         if (mapped) result[field] = mapped;
         else if (dropExternal) delete result[field];
     }
+    // result 是待序列化的快照 metadata（Record），不是带 type 的 CanvasNodeData，
+    // 只把绑定里的 nodeId 重映射到 localId，因此按结构读写而不经类型派生门面。
     const generationSpec = result.generationSpec;
     if (generationSpec && typeof generationSpec === "object" && !Array.isArray(generationSpec)) {
         const spec = generationSpec as Record<string, unknown>;
@@ -109,6 +111,9 @@ function assertSnapshotReferences(nodes: UserSubmapPresetNode[], ids: ReadonlySe
             if (typeof value !== "string") throw new Error(`节点 ${node.localId} 的 ${field} 必须是字符串`);
             check(node, field, value);
         }
+        // 快照来自用户上传的模板 JSON，这里只断言"合同是对象且绑定可解析"并给出节点级报错；
+        // 门面 validateGenerationSpec 要求完整合同（version/mode/options/textInputMode），
+        // 直接套用会把历史上只存了部分字段的模板判为无效，因此保留结构校验。
         if (metadata.generationSpec !== undefined && !isRecord(metadata.generationSpec)) throw new Error(`节点 ${node.localId} 的 generationSpec 必须是对象`);
         const generationSpec = isRecord(metadata.generationSpec) ? metadata.generationSpec : undefined;
         assertBindingList(node, "generationSpec.referenceBindings", generationSpec?.referenceBindings, check);
@@ -228,6 +233,8 @@ export function snapshotRefIds(snapshot: UserSubmapPresetSnapshot): string[] {
             if (typeof value === "string" && ids.has(value)) refs.push(value);
         }
         const bindings: string[] = [];
+        // 这里读的是已序列化的模板快照（Record，不是带 type 的 CanvasNodeData），
+        // 门面按节点类型派生/校验，套不进来；只取绑定里的 nodeId 做自包含检查。
         const generationSpec = metadata.generationSpec;
         if (generationSpec && typeof generationSpec === "object") bindingNodeIds((generationSpec as Record<string, unknown>).referenceBindings, bindings);
         bindingNodeIds(metadata.inputBindings, bindings);

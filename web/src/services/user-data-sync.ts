@@ -12,6 +12,7 @@ import { projectCanvasReferenceConnections } from "@/lib/canvas/canvas-reference
 import { canvasEdgePresentationFromConnections, type CanvasEdgePresentationMap } from "@/lib/canvas/canvas-edge-presentation";
 import { rebaseCanvasLocalEdits } from "@/lib/canvas/canvas-sync-rebase";
 import { fenceRejectedTaskTimestampMutation, repairLegacyTaskIdFence } from "@/lib/canvas/canvas-task-mutation";
+import { getDocumentFields } from "@/lib/canvas/capability-manifest";
 import { StaleSessionScopeError, type SessionScope } from "@/lib/session-scope";
 import { getActiveSessionScope, getActiveUserScope, isSessionScopeActive } from "@/lib/user-scope";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
@@ -198,7 +199,14 @@ export function repairPendingCanvasMutationRequest(request: CanvasOperationsRequ
     return changed ? { ...request, operations } : request;
 }
 
-const SERVER_OPTIONAL_OPERATION_FIELDS = new Set<string>(["projectId", "starterMode", "appearance", "timeline"]);
+// optional 语义来自 manifest 顶层 documentFields 声明（Optional: 省略 wire 值或基线时按 JSON null 兼容）。
+// 这里不再维护第二份字面量：漏掉一个声明字段会把服务端本会接受的请求误判成必然拒绝，
+// 从而改写一条可能已提交的请求摘要。
+const SERVER_OPTIONAL_OPERATION_FIELDS = new Set<string>(
+    getDocumentFields()
+        .filter((field) => field.optional === true)
+        .map((field) => field.path),
+);
 
 function isGuaranteedServerRejectedRequest(request: CanvasOperationsRequest): boolean {
     const firstOp = request.operations[0];

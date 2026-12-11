@@ -42,6 +42,8 @@ export function canvasReferenceMigrationIssues(nodes: CanvasNodeData[], choices:
                 row.textNodeIds?.forEach((id) => add(id, location, "参考文本"));
             });
         } else {
+            // scope kind 必须与后端 references 一致：存在 generationSpec 即 "generation"，否则 "node"。
+            // 这是存在性判断而非按类型派生（config 也属于 generation 作用域），门面暂无该访问器。
             const spec = metadata?.generationSpec;
             if (choices[`${spec ? "generation" : "node"}:${node.id}`] === "connections") continue;
             (spec?.referenceBindings ?? metadata?.inputBindings)?.forEach((binding) =>

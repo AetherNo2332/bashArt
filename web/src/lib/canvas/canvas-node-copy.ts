@@ -177,6 +177,9 @@ export function isolateCopiedNodeMetadata(node: CanvasNodeData, idMap: ReadonlyM
     metadata.previsDepthVideoNodeId = remapReference(node.metadata?.previsDepthVideoNodeId, idMap);
     metadata.previsNormalNodeId = remapReference(node.metadata?.previsNormalNodeId, idMap);
 
+    // 门面 readNodeGenerationSpec 只对 image/video/audio 返回 spec；config 等生成目标也会存
+    // generationSpec（reference-fields 的 withBindings），复制时必须一并重映射其绑定，
+    // 因此这里按"存在即复制"读原始字段，而不是按节点类型派生。门面暂无类型无关的已存 spec 访问器。
     const generationSpec = node.metadata?.generationSpec;
     if (generationSpec) {
         const referenceBindings = generationSpec.referenceBindings
@@ -186,8 +189,10 @@ export function isolateCopiedNodeMetadata(node: CanvasNodeData, idMap: ReadonlyM
                 return nodeId ? [{ ...binding, nodeId }] : [];
             })
             .map((binding, order) => ({ ...binding, order }));
+        // 写入的是经门面校验过的整份 spec；门面没有"整体替换绑定列表"的端口，故直接赋值。
         metadata.generationSpec = validateGenerationSpec({ ...generationSpec, referenceBindings });
     }
+    // inputBindings 是"node"作用域目标的声明输入，与生成 spec 互斥存在；同样需要按存在复制。
     if (node.metadata?.inputBindings) {
         metadata.inputBindings = node.metadata.inputBindings
             .flatMap((binding) => {

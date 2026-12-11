@@ -1,0 +1,50 @@
+{
+    "version": 1,
+    "allowances": [
+        {
+            "id": "capability-contract-deep-access:lib/canvas/canvas-node-copy.ts",
+            "max": 5,
+            "reason": "直接深取合同字段，应经 generation-contract 门面"
+        },
+        {
+            "id": "capability-contract-deep-access:lib/canvas/canvas-project-domain.ts",
+            "max": 1,
+            "reason": "直接深取合同字段，应经 generation-contract 门面"
+        },
+        {
+            "id": "capability-contract-deep-access:lib/canvas/canvas-reference-migration-issues.ts",
+            "max": 2,
+            "reason": "直接深取合同字段，应经 generation-contract 门面"
+        },
+        {
+            "id": "capability-contract-deep-access:lib/canvas/canvas-submap-presets.ts",
+            "max": 2,
+            "reason": "直接深取合同字段，应经 generation-contract 门面"
+        },
+        {
+            "id": "capability-contract-deep-access:lib/canvas/canvas-submap-snapshots.ts",
+            "max": 7,
+            "reason": "直接深取合同字段，应经 generation-contract 门面"
+        },
+        {
+            "id": "capability-contract-deep-access:lib/canvas/canvas-sync-rebase.ts",
+            "max": 8,
+            "reason": "直接深取合同字段，应经 generation-contract 门面"
+        },
+        {
+            "id": "capability-contract-deep-access:lib/canvas/drama-canvas-projection.ts",
+            "max": 1,
+            "reason": "直接深取合同字段，应经 generation-contract 门面"
+        },
+        {
+            "id": "capability-size-mirror:pages/canvas/list-mode-generator.ts",
+            "max": 2,
+            "reason": "NODE_DEFAULT_SIZE 手写 width/height 与 manifest defaultSize 重复声明"
+        },
+        {
+            "id": "capability-type-membership:lib/canvas/canvas-sync-rebase.ts",
+            "max": 2,
+            "reason": "内联类型清单做 includes 判断，应走 manifest 能力字段"
+        }
+    ]
+}

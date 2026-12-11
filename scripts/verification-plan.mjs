@@ -104,6 +104,7 @@ export function buildVerificationPlan({
     for (const script of ["typecheck", "lint", "test"])
       add(`web:${script}`, "web", "bun", ["run", script], why);
     add("web:architecture", "web", "bun", ["run", "architecture:check", "--", "--base", base], why);
+    add("web:capability", "web", "bun", ["run", "capability:check", "--", "--base", base], why);
     add(
       "web:format",
       "web",
