@@ -52,9 +52,6 @@ type cloudAgentPiTaskStore interface {
 func (s *Host) validatePiNativeRawRead(store cloudAgentPiTaskStore, userID string, state *cloudAgentRuntime, transcript []model.CloudAgentMessageRecord, callID string, isError bool) error {
 	return pi.ValidateNativeRawRead(pi.Messages(transcript), state.PiAssistantCheckpointTaskID, agentTaskProjectID(state.Request), callID, isError, piNativeReadPorts(store, userID, state))
 }
-func piVerifyNativeReadRejection(store cloudAgentPiTaskStore, userID string, state *cloudAgentRuntime, block piNativeReadBlock, callID string, isError bool) error {
-	return pi.VerifyNativeReadRejection(block, state.PiAssistantCheckpointTaskID, agentTaskProjectID(state.Request), callID, isError, piNativeReadPorts(store, userID, state))
-}
 func piNativeReadPorts(store cloudAgentPiTaskStore, userID string, state *cloudAgentRuntime) pi.NativeReadPorts {
 	return pi.NativeReadPorts{StrictArguments: cloudAgentStrictArgumentObjectError, Accepted: func(stop string) bool {
 		return cloudAgentStepStopDisposition(state, stop) == agentruntime.CloudAgentStepDispositionAccept
@@ -65,14 +62,6 @@ func piNativeReadPorts(store cloudAgentPiTaskStore, userID string, state *cloudA
 		}
 		return pi.NativeReadTask{Succeeded: task.Status == model.TaskStatusSucceeded, ProjectID: task.ProjectID, Result: json.RawMessage(task.ResultJSON)}, nil
 	}}
-}
-func piNativeReadRawArguments(block piNativeReadBlock, isError bool) (string, bool) {
-	return pi.NativeReadRawArguments(block, isError, cloudAgentStrictArgumentObjectError)
-}
-func piNativeReadMatchesBilledCall(state *cloudAgentRuntime, task *model.Task, callID, raw string) bool {
-	return pi.NativeReadMatchesBilledCall(json.RawMessage(task.ResultJSON), callID, raw, func(stop string) bool {
-		return cloudAgentStepStopDisposition(state, stop) == agentruntime.CloudAgentStepDispositionAccept
-	})
 }
 
 type agentToolExecutor func(*Host, *model.CloudAgentExecution, *cloudAgentRuntime, cloudAgentCall, bool) error
@@ -222,13 +211,7 @@ var cloudAgentToolDispatcher = agenttool.NewDispatcher[cloudAgentToolDispatchReq
 	Route("conversation_send", dispatchCloudAgentConversationConsumer).
 	Fallback(dispatchCloudAgentToolFallback)
 
-func cloudAgentDispatchTool(request cloudAgentToolDispatchRequest) error {
-	return request.service.dispatchRegisteredAgentTool(request.run, request.state, request.call, request.allowed)
-}
 func dispatchCloudAgentConversationConsumer(request cloudAgentToolDispatchRequest) (bool, error) {
-	return true, request.service.dispatchRegisteredAgentTool(request.run, request.state, request.call, request.allowed)
-}
-func dispatchCloudAgentRegisteredConsumer(request cloudAgentToolDispatchRequest) (bool, error) {
 	return true, request.service.dispatchRegisteredAgentTool(request.run, request.state, request.call, request.allowed)
 }
 func dispatchCloudAgentToolFallback(request cloudAgentToolDispatchRequest) (bool, error) {
@@ -328,26 +311,26 @@ func (s *Host) checkAgentModelToolSupport(req CloudAgentRequest, runID string) e
 	return nil
 }
 func (s *Host) cloudAgentModelSupportsTools(req CloudAgentRequest) bool {
-	if text := s.cloudAgentChannelTextCapability(req); text != nil && text.ToolCallingSupported != nil && !*text.ToolCallingSupported {
-		return false
+	facts := agenttool.ModelToolSupportFacts{}
+	if text := s.cloudAgentChannelTextCapability(req); text != nil {
+		facts.ChannelDeclared = text.ToolCallingSupported
 	}
 	logicalID := strings.TrimSpace(req.LogicalModelID)
 	if logicalID == "" {
-		return true
+		return agenttool.ModelSupportsTools(facts)
 	}
 	catalog, err := agentRouteCatalog(s.ModelRuntime)
 	if err != nil || catalog == nil {
-		return true
+		return agenttool.ModelSupportsTools(facts)
 	}
 	for _, route := range catalog.Models[logicalID].Routes {
 		channelModel := route.ChannelModel
 		config, err := agentNormalizedCapability(s.ModelRuntime, &channelModel)
-		if err == nil && config != nil && config.Text != nil &&
-			config.Text.ToolCallingSupported != nil && !*config.Text.ToolCallingSupported {
-			return false
+		if err == nil && config != nil && config.Text != nil {
+			facts.Routes = append(facts.Routes, agenttool.ModelRouteSupport{ToolCallingSupported: config.Text.ToolCallingSupported})
 		}
 	}
-	return true
+	return agenttool.ModelSupportsTools(facts)
 }
 func agentCapabilityDirectoryHash(snapshot AgentCapabilitySnapshot, tools []map[string]any) (string, error) {
 	schemas, err := marshalAgentToolSchemas(tools)
@@ -616,52 +599,56 @@ func (s *Host) PiBeginContextCompaction(userID, runID, owner string, input PiCon
 	if err != nil {
 		return nil, err
 	}
-	start, err := s.piStartCompactionSource(run, entries, input)
+	state, err := cloudAgentDecode(run)
 	if err != nil {
 		return nil, err
 	}
-	state, budget, source, native, nativeFallback := start.state, start.budget, start.source, start.native, start.nativeFallback
-	operationID := cloudAgentPiCompactionOperationID(session.ID, runID, input, source.SourceDigest)
-	existing, found := cloudAgentPiCompactionEntryForOperation(entries, operationID)
-	facts := pi.CompactionStartFacts{RunID: runID, OperationID: operationID, Session: piCompactionSession(session), Count: state.ContextCompactionCount, Limit: cloudAgentMaxCompactionsPerRun, HasActive: state.ContextCompaction != nil}
-	if found {
-		facts.Existing = &existing
+	budget := s.cloudAgentContextBudgetForRequest(state.Request)
+	checkpoint, err := piStateCheckpoint(&state)
+	if err != nil {
+		return nil, err
+	}
+	facts := pi.CompactionStartOperationFacts{
+		RunID: runID, Input: input,
+		KeepRecentTokens: budget.KeepRecentTokens, SummaryOutputTokens: budget.SummaryOutputTokens,
+		Rules: pi.CompactionRules{KeepPairs: cloudAgentContextKeepPairs, IsTransient: isTransientAgentContextSource},
+		Count: state.ContextCompactionCount, Limit: cloudAgentMaxCompactionsPerRun,
+		HasActive: state.ContextCompaction != nil, Checkpoint: checkpoint,
 	}
 	if state.ContextCompaction != nil {
 		facts.ActiveOperation = state.ContextCompaction.PiOperationID
 	}
-	return pi.BeginCompaction(input, facts, pi.CompactionStartPorts{
-		Prepare: func() error {
-			for _, message := range source.Messages {
-				if cloudAgentIsDeliveredInterjection(message, &state) {
-					message[cloudAgentContextSourceKey] = "user_interjection"
-				}
+	rows := make([]pi.EntryRow, 0, len(entries))
+	for _, entry := range entries {
+		rows = append(rows, pi.EntryRow{EntryID: entry.EntryID, ParentID: entry.ParentID, EntryJSON: entry.EntryJSON})
+	}
+	return pi.CompactionStartOwner{Facts: facts, Ports: pi.CompactionStartOperationPorts{
+		LoadSession: func() (pi.CompactionSession, []pi.EntryRow, error) { return piCompactionSession(session), rows, nil },
+		Interjection: func(message pi.CompactionMessageView) bool {
+			return cloudAgentIsDeliveredInterjection(map[string]any{"role": message.Role, cloudAgentContextSourceKey: message.Source, "content": message.Content}, &state)
+		},
+		Fallback: func(projected agentruntime.Checkpoint, messages json.RawMessage) (agentcontextowner.Checkpoint, error) {
+			var value []map[string]any
+			if err := json.Unmarshal(messages, &value); err != nil {
+				return agentcontextowner.Checkpoint{}, err
 			}
-			checkpoint, err := piStateCheckpoint(&state)
-			if err != nil {
+			state.Canonical.Messages = value
+			return cloudAgentFallbackCheckpoint(&state), nil
+		},
+		Prepare: func(patch pi.CompactionStartPatch) error {
+			if err := piAdoptCheckpoint(patch.Checkpoint, piCheckpointTarget("contextCompaction", &state.ContextCompaction)); err != nil {
 				return err
 			}
-			sourceRaw, err := json.Marshal(source)
-			if err != nil {
+			state.ContextCompaction.PiNative = patch.Native
+			var messages []map[string]any
+			if err := json.Unmarshal(patch.Messages, &messages); err != nil {
 				return err
 			}
-			messages, err := json.Marshal(source.Messages)
-			if err != nil {
-				return err
-			}
-			plan, err := pi.RequestCompactionCheckpoint(checkpoint, input, piCompactionSession(session), operationID, sourceRaw, messages, native, nativeFallback, budget.SummaryOutputTokens, func(projected agentruntime.Checkpoint) (agentcontextowner.Checkpoint, error) {
-				state.Canonical.Messages = source.Messages
-				return cloudAgentFallbackCheckpoint(&state), nil
-			})
-			if err != nil {
-				return err
-			}
-			if err := piAdoptCheckpoint(plan.Checkpoint, piCheckpointTarget("contextCompaction", &state.ContextCompaction)); err != nil {
-				return err
-			}
-			state.ContextCompaction.PiNative = plan.Native
-			state.Canonical.Messages = source.Messages
-			raw, err := json.Marshal(plan.Event)
+			state.Canonical.Messages = messages
+			return nil
+		},
+		Event: func(event pi.CompactionRequestedEvent) error {
+			raw, err := json.Marshal(event)
 			if err != nil {
 				return err
 			}
@@ -670,7 +657,6 @@ func (s *Host) PiBeginContextCompaction(userID, runID, owner string, input PiCon
 				return err
 			}
 			state.event(runID, "context_compaction_requested", payload)
-
 			return nil
 		},
 		Save: func() error {
@@ -678,47 +664,10 @@ func (s *Host) PiBeginContextCompaction(userID, runID, owner string, input PiCon
 				return cloudAgentSave(current, &state)
 			})
 		},
-		View: func() (*pi.CompactionView, error) { return s.PiContextCompaction(userID, runID, owner, operationID) },
-	})
-}
-
-// piStartCompaction holds what PiBeginContextCompaction derives from the active
-// branch before it checks the session and records the request.
-type piStartCompaction struct {
-	state          cloudAgentRuntime
-	budget         cloudAgentContextBudget
-	source         cloudAgentPiCompactionSource
-	native         *cloudAgentPiNativeCompaction
-	nativeFallback string
-}
-
-// piStartCompactionSource projects the active branch into the compaction source
-// and validates Pi's optional native preparation against it.
-func (s *Host) piStartCompactionSource(run *model.CloudAgentExecution, entries []model.CloudAgentPiEntry, input PiContextCompactionStart) (piStartCompaction, error) {
-	var start piStartCompaction
-	branch, err := cloudAgentPiActiveBranch(entries, input.ActiveLeafID)
-	if err != nil {
-		return start, kernel.BadAuthRequest("Pi 压缩活动分支无效")
-	}
-	start.state, err = cloudAgentDecode(run)
-	if err != nil {
-		return start, err
-	}
-	start.budget = s.cloudAgentContextBudgetForRequest(start.state.Request)
-	start.source, err = cloudAgentPiCompactionSourceForBranch(branch, input.ActiveLeafID, start.budget.KeepRecentTokens)
-	if err != nil {
-		return start, kernel.BadAuthRequest("Pi 压缩上下文无效")
-	}
-	start.native, start.nativeFallback, err = piNativeCompactionForStart(input, &start.source, branch)
-	return start, err
-}
-
-// piNativeCompactionForStart validates Pi's optional native preparation. An
-// invalid preparation is advisory and falls back to deterministic Go cutting.
-func piNativeCompactionForStart(input PiContextCompactionStart, source *cloudAgentPiCompactionSource, branch []cloudAgentPiCompactionEntry) (*cloudAgentPiNativeCompaction, string, error) {
-	return pi.PrepareNativeStart(input.Preparation, func() (*pi.NativeCompaction, error) {
-		return cloudAgentPrepareNativeCompaction(input.Preparation, input.TokensBefore, source, branch)
-	})
+		View: func(operationID string) (*pi.CompactionView, error) {
+			return s.PiContextCompaction(userID, runID, owner, operationID)
+		},
+	}}.Run()
 }
 
 func (s *Host) PiContextCompaction(userID, runID, owner, operationID string) (*PiContextCompactionView, error) {
@@ -760,81 +709,61 @@ func (s *Host) PiCommitContextCompaction(userID, runID, owner, operationID strin
 	if cloudAgentRunTerminal(run.Status) {
 		return 0, kernel.Forbidden("Agent 运行已结束")
 	}
-	entry, details, err := validatePiCompactionCommitEntry(operationID, input)
+	var current *model.CloudAgentExecution
+	var state cloudAgentRuntime
+	var store *repository.Repository
+	outcome, err := pi.CompactionCommitOwner{
+		Facts: pi.CompactionCommitOperationFacts{RunID: runID, OperationID: operationID, Input: input},
+		Ports: pi.CompactionCommitOperationPorts{
+			Session: func() (pi.CompactionSession, []pi.EntryRow, error) {
+				session, entries, err := s.repo.CloudAgentPiSession(userID, run.ConversationID)
+				if err != nil {
+					return pi.CompactionSession{}, nil, err
+				}
+				rows := make([]pi.EntryRow, 0, len(entries))
+				for _, entry := range entries {
+					rows = append(rows, pi.EntryRow{EntryID: entry.EntryID, ParentID: entry.ParentID, EntryJSON: entry.EntryJSON})
+				}
+				return piCompactionSession(session), rows, nil
+			},
+			Mutate: func(apply func() error) error {
+				return s.repo.MutateCloudAgent(userID, runID, run.Revision, func(row *model.CloudAgentExecution, repo *repository.Repository) error {
+					decoded, err := cloudAgentDecode(row)
+					if err != nil {
+						return err
+					}
+					current, state, store = row, decoded, repo
+					return apply()
+				})
+			},
+			Boundary: func() (*pi.CompactionBoundary, error) { return piCompactionBoundary(state.ContextCompaction), nil },
+			Expected: func(entry pi.CompactionCommitEntry) (agentcontext.Checkpoint, string, string, error) {
+				c := state.ContextCompaction
+				if c == nil {
+					return agentcontext.Checkpoint{}, "", "", pi.ErrOwnerUnavailable
+				}
+				return pi.ExpectedCompactionCheckpoint(c.PiNative, c.PiFallbackCheckpoint, c.PiFallbackReason, entry)
+			},
+			ReloadSession: func() (pi.CompactionSession, error) {
+				session, _, err := store.CloudAgentPiSession(userID, current.ConversationID)
+				if err != nil {
+					return pi.CompactionSession{}, err
+				}
+				return piCompactionSession(session), nil
+			},
+			Append: func(session pi.CompactionSession, entry pi.CompactionCommitEntry, raw json.RawMessage) (int64, error) {
+				row := model.CloudAgentPiEntry{SessionID: session.ID, EntryID: entry.ID, ParentID: *entry.ParentID, UserID: userID, RunID: runID, EntryJSON: string(raw)}
+				return store.AppendCloudAgentPiSessionEntries(userID, current.ConversationID, runID, input.SessionRevision, entry.ID, []model.CloudAgentPiEntry{row})
+			},
+			Apply: func(checkpoint agentcontext.Checkpoint, mode, reason string) error {
+				return applyCloudAgentContextCheckpoint(runID, current, &state, checkpoint, mode, reason, false)
+			},
+		},
+	}.Run()
 	if err != nil {
 		return 0, err
 	}
-	session, entries, err := s.repo.CloudAgentPiSession(userID, run.ConversationID)
-	if err != nil {
-		return 0, err
-	}
-	if existing, ok := cloudAgentPiCompactionEntryForOperation(entries, operationID); ok {
-		return piCompactionCommitReplay(existing, entry, details, session.Revision)
-	}
-	var updatedRevision int64
-	err = s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
-		return piCommitCompactionInState(current, repo, piCompactionCommit{userID: userID, runID: runID, operationID: operationID, input: input, entry: entry, details: details, updatedRevision: &updatedRevision})
-	})
-	if err != nil {
-		return 0, err
-	}
-	return updatedRevision, nil
-}
-
-// validatePiCompactionCommitEntry decodes the compaction entry Pi wants to
-// append and checks its identity, digest and checkpoint contract.
-func validatePiCompactionCommitEntry(operationID string, input PiContextCompactionCommit) (piCompactionEntry, piCompactionDetails, error) {
-	return pi.ValidateCompactionCommitEntry(operationID, input)
-}
-
-// piCompactionCommitReplay accepts an identical retry of an already appended
-// compaction entry and rejects a retry whose content differs.
-func piCompactionCommitReplay(existing, entry piCompactionEntry, details piCompactionDetails, revision int64) (int64, error) {
-	return pi.CompactionCommitReplay(existing, entry, details, revision)
-}
-
-// piCommitCompactionInState runs inside the checkpoint transaction: it checks
-// the entry against the server source, appends it to the Pi session and
-// applies the checkpoint to the run.
-func piCommitCompactionInState(current *model.CloudAgentExecution, store cloudAgentPiCompactionStore, commit piCompactionCommit) error {
-	state, err := cloudAgentDecode(current)
-	if err != nil {
-		return err
-	}
-	revision, err := pi.CommitCompaction(commit.runID, commit.operationID, piCompactionBoundary(state.ContextCompaction), commit.input, commit.entry, commit.details, pi.CompactionCommitPorts{
-		Expected: func(entry pi.CompactionCommitEntry) (agentcontext.Checkpoint, string, string, error) {
-			return piCompactionCommitExpected(&state, entry)
-		},
-		Session: func() (pi.CompactionSession, error) {
-			session, _, err := store.CloudAgentPiSession(commit.userID, current.ConversationID)
-			if err != nil {
-				return pi.CompactionSession{}, err
-			}
-			return piCompactionSession(session), nil
-		},
-		Append: func(session pi.CompactionSession, entry pi.CompactionCommitEntry) (int64, error) {
-			row := model.CloudAgentPiEntry{SessionID: session.ID, EntryID: entry.ID, ParentID: *entry.ParentID, UserID: commit.userID, RunID: commit.runID, EntryJSON: string(commit.input.Entry)}
-			return store.AppendCloudAgentPiSessionEntries(commit.userID, current.ConversationID, commit.runID, commit.input.SessionRevision, entry.ID, []model.CloudAgentPiEntry{row})
-		},
-		Apply: func(checkpoint agentcontext.Checkpoint, mode, reason string) error {
-			return applyCloudAgentContextCheckpoint(commit.runID, current, &state, checkpoint, mode, reason, false)
-		},
-	})
-	if err != nil {
-		return err
-	}
-	*commit.updatedRevision = revision
-	return nil
-}
-
-// piCompactionCommitExpected returns the completed native result or the
-// deterministic server fallback checkpoint.
-func piCompactionCommitExpected(state *cloudAgentRuntime, entry piCompactionEntry) (agentcontext.Checkpoint, string, string, error) {
-	c := state.ContextCompaction
-	if c == nil {
-		return agentcontext.Checkpoint{}, "", "", pi.ErrOwnerUnavailable
-	}
-	return pi.ExpectedCompactionCheckpoint(c.PiNative, c.PiFallbackCheckpoint, c.PiFallbackReason, entry)
+	return outcome.Revision, nil
 }
 
 type PiTurnDecision = pi.TurnDecision
@@ -1075,22 +1004,20 @@ func (s *Host) PiModelStepAck(userID, runID, owner, taskID string) error {
 	if err != nil {
 		return err
 	}
-	if state.ActiveTaskID == "" {
-		return nil
-	}
-	if state.ActiveTaskID != taskID {
-		return kernel.Forbidden("模型任务与当前 Pi 步骤不匹配")
-	}
-	task, err := s.repo.TaskForUser(userID, taskID)
-	if err != nil {
-		return err
-	}
-	if !cloudAgentTaskTerminal(task.Status) {
-		return kernel.BadAuthRequest("模型任务尚未结束")
-	}
-	return s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
-		s.recordCloudAgentTokenAnchorWithRepository(repo, userID, &state)
-		state.ActiveTaskID = ""
-		return cloudAgentSave(current, &state)
+	return pi.AckModelStep(pi.ModelStepAckFacts{RunStatus: run.Status, ActiveTaskID: state.ActiveTaskID, TaskID: taskID}, pi.ModelStepAckPorts{
+		Task: func(id string) (pi.ModelStepTaskState, error) {
+			task, err := s.repo.TaskForUser(userID, id)
+			if err != nil {
+				return pi.ModelStepTaskState{}, err
+			}
+			return pi.ModelStepTaskState{Status: string(task.Status)}, nil
+		},
+		Clear: func() error {
+			return s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+				s.recordCloudAgentTokenAnchorWithRepository(repo, userID, &state)
+				state.ActiveTaskID = ""
+				return cloudAgentSave(current, &state)
+			})
+		},
 	})
 }

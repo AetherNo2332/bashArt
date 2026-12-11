@@ -11,7 +11,6 @@ import (
 	"strings"
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/pi"
-	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessiontask"
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -229,15 +228,6 @@ func piModelStepCheckDisclosure(state *cloudAgentRuntime, request piModelStepReq
 	}
 	return pi.ValidateToolDisclosure(piDisclosureHost{state}, pi.ToolDisclosure{Policy: state.Canonical.SystemPrompt, Canonical: canonical, NextNames: cloudAgentNextAdvertisedToolNames(state), Advertised: state.AdvertisedToolNames, Frozen: state.Capabilities != nil && state.Capabilities.DirectoryVersion == agentCapabilityDirectoryVersion, RoundComplete: state.CallIndex >= len(state.Calls)}, request.Canonical.SystemPrompt, requested)
 }
-func piModelStepMatchesFrozenTools(state *cloudAgentRuntime, requested []map[string]any) error {
-	request := piModelStepRequest{}
-	request.Canonical.Tools = requested
-	request.Canonical.SystemPrompt = state.Canonical.SystemPrompt
-	return piModelStepCheckDisclosure(state, request)
-}
-func piModelStepRequestedToolsDisclosed(state *cloudAgentRuntime, request piModelStepRequest) error {
-	return piModelStepCheckDisclosure(state, request)
-}
 func (s *Host) piModelStepTaskInput(run *model.CloudAgentExecution, state *cloudAgentRuntime, request *piModelStepRequest) (map[string]any, cloudAgentContextBudget, error) {
 	request.Canonical.PromptCacheKey = cloudAgentPromptCacheKeyForRequest(state.Request.CanvasID, cloudAgentPromptCacheIdentity(cloudAgentCacheRequest(state), state.Policy), state.Canonical.SystemPrompt, request.Canonical.Tools)
 	request.Canonical.Messages = append(request.Canonical.Messages, state.callLimitFacts())
@@ -350,45 +340,23 @@ func (s *Host) PiModelStepView(userID, runID, owner, taskID string) (*PiModelSte
 	if err != nil {
 		return nil, err
 	}
-	if state.ActiveTaskID != taskID && state.LastStepTaskID != taskID {
-		return nil, kernel.Forbidden("模型任务不属于当前 Pi 步骤")
-	}
-	task, err := s.repo.TaskForUser(userID, taskID)
-	if err != nil {
-		return nil, err
-	}
-	if cloudAgentTaskTerminal(task.Status) && cloudAgentStepTimedOut(task) {
-		if err := s.failCloudAgentStepTimeout(run, &state, task); err != nil {
-			return nil, err
+	var task *model.Task
+	return pi.ResolveModelStepView(pi.ModelStepViewFacts{
+		ActiveTaskID: state.ActiveTaskID, LastStepTaskID: state.LastStepTaskID,
+		AssistantCheckpointTaskID: state.PiAssistantCheckpointTaskID, ToolBatchTaskID: state.PiToolBatchTaskID,
+		ActiveTextDraft: state.ActiveTextDraft, MaxOutputBytes: cloudAgentMaxOutputBytes, CallLimits: state.callLimits(),
+	}, taskID, func(id string) (pi.ModelStepTaskView, error) {
+		var err error
+		task, err = s.repo.TaskForUser(userID, id)
+		if err != nil {
+			return pi.ModelStepTaskView{}, err
 		}
-		text, _ := cloudAgentModelFailure(task)
-		return &PiModelStepView{TaskID: task.ID, Status: "failed", Error: text}, nil
-	}
-	if task.Status == model.TaskStatusSucceeded && state.PiAssistantCheckpointTaskID != taskID && state.PiToolBatchTaskID != taskID {
-		var output struct {
-			Calls  []cloudAgentCall `json:"toolCalls"`
-			Legacy []cloudAgentCall `json:"tool_calls"`
-		}
-		if err := json.Unmarshal([]byte(task.ResultJSON), &output); err != nil {
-			return nil, err
-		}
-		if message := agentruntime.OutputViolation("", max(len(output.Calls), len(output.Legacy)), cloudAgentMaxOutputBytes, state.callLimits()); message != "" {
-			if err := s.failCloudAgent(run, &state, message); err != nil {
-				return nil, err
-			}
-			return &PiModelStepView{TaskID: task.ID, Status: "failed", Error: message}, nil
-		}
-	}
-	draft := state.ActiveTextDraft
-	if draft == "" {
-		draft = task.TextDraft
-	}
-	view := &PiModelStepView{TaskID: task.ID, Status: string(task.Status), TextDraft: draft}
-	if cloudAgentTaskTerminal(task.Status) {
-		view.Result = json.RawMessage(task.ResultJSON)
-		view.Error = task.Error
-	}
-	return view, nil
+		return pi.ModelStepTaskView{ID: task.ID, Status: string(task.Status), TextDraft: task.TextDraft, ResultJSON: task.ResultJSON, Error: task.Error}, nil
+	}, pi.ModelStepViewPorts{
+		FailTimeout: func() error { return s.failCloudAgentStepTimeout(run, &state, task) },
+		FailureText: func() (string, string) { return cloudAgentModelFailure(task) },
+		FailRun:     func(message string) error { return s.failCloudAgent(run, &state, message) },
+	})
 }
 
 type cloudAgentTaskEnqueue struct {

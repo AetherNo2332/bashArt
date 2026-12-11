@@ -4,11 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"gorm.io/gorm"
 	"strings"
 	"sync"
 	agentcapability "yingce/backend/internal/agent/capability"
 	agentctx "yingce/backend/internal/agent/context"
+	"yingce/backend/internal/agent/pi"
+	piStore "yingce/backend/internal/agent/pi/store"
 	agentregistry "yingce/backend/internal/agent/registry"
 	"yingce/backend/internal/agent/runlife"
 	agentruntime "yingce/backend/internal/agent/runtime"
@@ -31,37 +32,43 @@ import (
 	toolkit "yingce/backend/internal/tools"
 )
 
+// cloudAgentStreamCodec binds the stream owner's delta plan to one run
+// checkpoint. Decode, event append and save stay in the same CAS callback.
+type cloudAgentStreamCodec struct{}
+
+func (cloudAgentStreamCodec) Update(current *model.CloudAgentExecution, plan func(agentstream.Draft) agentstream.Delta) error {
+	state, err := cloudAgentDecode(current)
+	if err != nil {
+		return err
+	}
+	delta := plan(agentstream.Draft{ActiveTaskID: state.ActiveTaskID, Status: current.Status, Text: state.ActiveTextDraft})
+	if delta.Text == "" {
+		return nil
+	}
+	state.event(current.ID, delta.Kind, map[string]any{"messageId": delta.MessageID, "text": delta.Text})
+	if delta.AppendText {
+		state.ActiveTextDraft += delta.Text
+	}
+	return cloudAgentSave(current, &state)
+}
+
+// cloudAgentStreamPort keeps the composition root's existing construction
+// seam; the persistence and retry rules live in pi/store and stream.
 type cloudAgentStreamPort struct{ service *Host }
 
+func cloudAgentStreamStore(s *Host) piStore.StreamStore {
+	return piStore.StreamStore{Repo: s.repo, Codec: cloudAgentStreamCodec{}}
+}
 func (p cloudAgentStreamPort) ActiveRun(userID, taskID string) (agentstream.Run, error) {
-	run, err := p.service.repo.CloudAgentForActiveTask(userID, taskID)
-	if err != nil {
-		return agentstream.Run{}, err
-	}
-	return agentstream.Run{UserID: run.UserID, ID: run.ID, Status: run.Status, Revision: run.Revision}, nil
+	return cloudAgentStreamStore(p.service).ActiveRun(userID, taskID)
 }
 func (p cloudAgentStreamPort) Update(run agentstream.Run, plan func(agentstream.Draft) agentstream.Delta) error {
-	return p.service.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-		state, err := cloudAgentDecode(current)
-		if err != nil {
-			return err
-		}
-		delta := plan(agentstream.Draft{ActiveTaskID: state.ActiveTaskID, Status: current.Status, Text: state.ActiveTextDraft})
-		if delta.Text == "" {
-			return nil
-		}
-		state.event(run.ID, delta.Kind, map[string]any{"messageId": delta.MessageID, "text": delta.Text})
-		if delta.AppendText {
-			state.ActiveTextDraft += delta.Text
-		}
-		return cloudAgentSave(current, &state)
-	})
+	return cloudAgentStreamStore(p.service).Update(run, plan)
 }
-func (cloudAgentStreamPort) Missing(err error) bool { return errors.Is(err, gorm.ErrRecordNotFound) }
-func (cloudAgentStreamPort) Conflict(err error) bool {
-	return errors.Is(err, repository.ErrCreationConflict)
-}
-func (cloudAgentStreamPort) ConflictError() error { return repository.ErrCreationConflict }
+func (cloudAgentStreamPort) Missing(err error) bool  { return piStore.StreamStore{}.Missing(err) }
+func (cloudAgentStreamPort) Conflict(err error) bool { return piStore.StreamStore{}.Conflict(err) }
+func (cloudAgentStreamPort) ConflictError() error    { return piStore.StreamStore{}.ConflictError() }
+
 func newCloudAgentStreamPublisher(s *Host, userID, taskID, kind string) *text.Publisher {
 	return text.NewPublisher(text.PublisherOptions{Append: func(delta string) error {
 		return agentstream.Append(cloudAgentStreamPort{s}, userID, taskID, kind, delta)
@@ -598,22 +605,27 @@ func cloudAgentEscalateTruncatedStep(runID string, state *cloudAgentRuntime) {
 	}
 }
 
-func (s *Host) correctCloudAgentOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime, violation string) error {
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-		if err := runlife.ApplyOutputRecovery(run.ID, cloudAgentRecoveryPorts(state), agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryInvalidOutput, Detail: violation, MaxOutputBytes: cloudAgentMaxOutputBytes, Limits: agentruntime.CallLimits(state.callLimits())}); err != nil {
-			return err
-		}
-		return cloudAgentSave(current, state)
+func cloudAgentCorrectStep(s *Host, run *model.CloudAgentExecution, state *cloudAgentRuntime, request agentruntime.RecoveryRequest, ignoreApplyError bool) error {
+	var current *model.CloudAgentExecution
+	return pi.CorrectStepOutput(run.ID, request, pi.StepRecoveryPorts{
+		Mutate: func(apply func() error) error {
+			return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(row *model.CloudAgentExecution, _ *repository.Repository) error {
+				current = row
+				return apply()
+			})
+		},
+		Recovery:         cloudAgentRecoveryPorts(state),
+		Save:             func() error { return cloudAgentSave(current, state) },
+		IgnoreApplyError: ignoreApplyError,
 	})
 }
 
+func (s *Host) correctCloudAgentOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime, violation string) error {
+	return cloudAgentCorrectStep(s, run, state, agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryInvalidOutput, Detail: violation, MaxOutputBytes: cloudAgentMaxOutputBytes, Limits: agentruntime.CallLimits(state.callLimits())}, false)
+}
+
 func (s *Host) correctCloudAgentTruncatedCalls(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-		if err := runlife.ApplyOutputRecovery(run.ID, cloudAgentRecoveryPorts(state), agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryTruncatedArguments}); err != nil {
-			return err
-		}
-		return cloudAgentSave(current, state)
-	})
+	return cloudAgentCorrectStep(s, run, state, agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryTruncatedArguments}, false)
 }
 
 // cloudAgentEmptyModelOutput 判断模型任务是不是「上游成功、但正文与工具调用都为空」。
@@ -627,14 +639,8 @@ func cloudAgentEmptyModelOutput(task *model.Task) bool {
 func cloudAgentStreamStalled(task *model.Task) bool {
 	return task != nil && agentruntime.StreamStalled(cloudAgentFailureFacts(task))
 }
-func cloudAgentApplyOutputRecovery(runID string, state *cloudAgentRuntime, kind string) {
-	_ = runlife.ApplyOutputRecovery(runID, cloudAgentRecoveryPorts(state), agentruntime.RecoveryRequest{Kind: kind})
-}
 func (s *Host) correctCloudAgentEmptyOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-		cloudAgentApplyOutputRecovery(run.ID, state, "empty_output")
-		return cloudAgentSave(current, state)
-	})
+	return cloudAgentCorrectStep(s, run, state, agentruntime.RecoveryRequest{Kind: "empty_output"}, true)
 }
 func cloudAgentToolCallSummary(call cloudAgentCall) string {
 	var args struct {
