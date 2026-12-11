@@ -8,14 +8,13 @@ import (
 
 	"yingce/backend/internal/model"
 	projectapp "yingce/backend/internal/project/application"
-	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
 )
 
 // Options names each authority the composition root supplies. A nil function
 // keeps the original unavailable behavior instead of inventing a default.
 type Options struct {
-	Repo              *repository.Repository
+	Origin            OriginReader
 	Tasks             func(string, projectapp.TaskQuery) ([]taskmod.Summary, error)
 	Decrypt           func(string) (string, error)
 	EnsureDramaBudget func(string) error

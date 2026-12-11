@@ -6,7 +6,16 @@ import (
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	projectapp "yingce/backend/internal/project/application"
 )
+
+// OriginReader is the minimal canvas read port the origin validator needs. It
+// deliberately avoids the full repository surface so the project runtime only
+// depends on the two reads it actually performs.
+type OriginReader interface {
+	CanvasProjectForUser(userID, canvasID string) (*model.CanvasProject, error)
+	CanvasDocumentJSON(project *model.CanvasProject) (json.RawMessage, error)
+}
 
 // ClientAssetPayload keeps the canvas asset wire shape owned by the canvas
 // package instead of copying it into the project ports.
@@ -17,11 +26,14 @@ func (h Host) ClientAssetPayload(asset model.Asset) json.RawMessage {
 // ValidateCharacterRepresentationOrigin checks the origin node against the
 // canvas document, so no canvas document enters the project ports.
 func (h Host) ValidateCharacterRepresentationOrigin(userID, canvasID, nodeID, resourceID string) error {
-	canvasProject, err := h.options.Repo.CanvasProjectForUser(userID, canvasID)
+	if h.options.Origin == nil {
+		return projectapp.ErrUnavailable
+	}
+	canvasProject, err := h.options.Origin.CanvasProjectForUser(userID, canvasID)
 	if err != nil || nodeID == "" {
 		return kernel.WrapAppError(400, "角色形象来源画布不可访问或缺少节点标识", err)
 	}
-	raw, err := h.options.Repo.CanvasDocumentJSON(canvasProject)
+	raw, err := h.options.Origin.CanvasDocumentJSON(canvasProject)
 	if err != nil {
 		return kernel.WrapAppError(400, "角色形象来源画布不可访问或缺少节点标识", err)
 	}
