@@ -22,6 +22,15 @@ var RoutedFromState = routedFromState
 var ChannelModelFromState = channelModelFromWire
 var PriceTierFromState = priceTierFromState
 
+// EncodeRoutedState serializes a routed model through the explicit state wire
+// so hidden persistence fields survive without the public JSON projection.
+func EncodeRoutedState(r *RoutedModel) (json.RawMessage, error) {
+	if r == nil {
+		return nil, nil
+	}
+	return encodeRoutedState(r)
+}
+
 func DecodeCatalogState(raw json.RawMessage) (*ModelCatalogResponse, error) {
 	var wire catalogStateWire
 	if err := decodeRuntimeJSON(raw, &wire); err != nil {

@@ -30,8 +30,8 @@ func (e *storeError) Unwrap() error        { return e.cause }
 func (e *storeError) Is(target error) bool { return target == e.target }
 
 // WrapError keeps cause reachable through errors.Unwrap while reporting target
-// from errors.Is. It marks task media sentinels that do not originate from a
-// repository error.
+// from errors.Is. It marks task application sentinels that do not originate
+// from a repository error.
 func WrapError(err, target error) error {
 	if err == nil {
 		return nil
