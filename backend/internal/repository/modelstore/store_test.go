@@ -70,7 +70,7 @@ func TestMarshalGraphsKeepsRevisionState(t *testing.T) {
 		t.Fatal(err)
 	}
 	graph := wire["logical"]
-	if graph == nil || graph.RevisionState == nil || graph.RevisionState.CapabilitySpecJSON != `{"kind":"image"}` || graph.RevisionState.DefaultOptionsJSON != `{"size":"1024"}` {
+	if graph.RevisionState == nil || graph.RevisionState.CapabilitySpecJSON != `{"kind":"image"}` || graph.RevisionState.DefaultOptionsJSON != `{"size":"1024"}` {
 		t.Fatalf("revision state lost: %+v", graph)
 	}
 	if len(graph.Models) != 1 || graph.Models[0].CapabilityJSON != `{"kind":"image"}` {

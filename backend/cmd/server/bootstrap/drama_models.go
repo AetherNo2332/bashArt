@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/drama"
 	dramastore "yingce/backend/internal/drama/store"
 	"yingce/backend/internal/kernel"
@@ -53,7 +54,7 @@ func (h *dramaModels) CapabilityRaw(choice drama.ModelChoice) (json.RawMessage, 
 	if err != nil {
 		return nil, err
 	}
-	state, err := marshalChannelModel(row)
+	state, err := channeladmin.EncodeChannelState(*row)
 	if err != nil {
 		return nil, err
 	}
