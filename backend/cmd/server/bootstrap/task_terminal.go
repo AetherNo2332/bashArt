@@ -85,12 +85,12 @@ func ensureFailedAttempt(o taskTerminalOptions, t model.Task, cause error) {
 	} else if strings.TrimSpace(metadata.ProviderRequestID) != "" {
 		path, code = "/task/provider-state", "provider_state_unlogged"
 	}
-	row := model.ApiCallLog{UserID: metadata.UserID, TraceID: metadata.TraceID, RequestID: metadata.RequestID, ChannelID: metadata.ChannelID, TaskID: metadata.TaskID, BillingOrderID: metadata.BillingOrderID, Source: "backend-task", Capability: metadata.Capability, Operation: metadata.Operation, RequestKind: "create", Billable: false, APIFormat: "internal", Method: "INTERNAL", Path: path, Model: metadata.Model, Status: model.ApiCallStatusFailed, StatusCode: status, DurationMs: now.Sub(started).Milliseconds(), ProviderRequestID: metadata.ProviderRequestID, ErrorCode: code, Error: kernel.TruncateRunes(step16VisibleLogError(cause), 2000), StartedAt: started, CreatedAt: now}
+	row := model.ApiCallLog{UserID: metadata.UserID, TraceID: metadata.TraceID, RequestID: metadata.RequestID, ChannelID: metadata.ChannelID, TaskID: metadata.TaskID, BillingOrderID: metadata.BillingOrderID, Source: "backend-task", Capability: metadata.Capability, Operation: metadata.Operation, RequestKind: "create", Billable: false, APIFormat: "internal", Method: "INTERNAL", Path: path, Model: metadata.Model, Status: model.ApiCallStatusFailed, StatusCode: status, DurationMs: now.Sub(started).Milliseconds(), ProviderRequestID: metadata.ProviderRequestID, ErrorCode: code, Error: kernel.TruncateRunes(visibleLogError(cause), 2000), StartedAt: started, CreatedAt: now}
 	if err := o.Service.LogAPICall(row); err != nil {
 		log.Printf("provider attempt log write failed: task_id=%s error=%v", t.ID, err)
 	}
 }
-func step16VisibleLogError(err error) string {
+func visibleLogError(err error) string {
 	if err == nil {
 		return ""
 	}

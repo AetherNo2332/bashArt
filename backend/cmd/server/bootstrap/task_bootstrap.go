@@ -55,9 +55,9 @@ func composeTaskRuntime(o taskBootstrapOptions) error {
 		}
 		switch t.Type {
 		case model.TaskTypeTimelineTranscription:
-			return step16TimelineExecutionError(timeline.ProcessTimelineTranscription(t, ctx))
+			return timelineExecutionError(timeline.ProcessTimelineTranscription(t, ctx))
 		case model.TaskTypeTimelineRender:
-			return step16TimelineExecutionError(timeline.ProcessTimelineRender(t, ctx))
+			return timelineExecutionError(timeline.ProcessTimelineRender(t, ctx))
 		}
 		return taskapp.ErrUnavailable
 	}
@@ -86,7 +86,7 @@ func composeTaskRuntime(o taskBootstrapOptions) error {
 	return nil
 }
 
-func step16TimelineExecutionError(err error) error {
+func timelineExecutionError(err error) error {
 	if errors.Is(err, timelineapp.ErrTaskStateConflict) {
 		return errors.Join(taskapp.ErrExecutionStateConflict, err)
 	}

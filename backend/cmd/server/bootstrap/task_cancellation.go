@@ -41,14 +41,14 @@ func configureTaskCancellation(o taskCancellationOptions) error {
 		Supports: func(id string) bool { return o.Generation().Engine().SupportsCancellation(context.Background(), id) },
 		Cancel: func(ctx context.Context, raw json.RawMessage, id string) error {
 			var input generation.Input
-			if err := decodeStep16TaskWire(raw, &input); err != nil {
+			if err := decodeTaskWire(raw, &input); err != nil {
 				return err
 			}
 			return o.Generation().Engine().CancelProviderTask(ctx, input, id)
 		},
 		Query: func(ctx context.Context, raw json.RawMessage, id string) (generation.CancellationOutcome, string, error) {
 			var input generation.Input
-			if err := decodeStep16TaskWire(raw, &input); err != nil {
+			if err := decodeTaskWire(raw, &input); err != nil {
 				return "", "", err
 			}
 			return o.Generation().Engine().QueryProviderCancellation(ctx, input, id)
@@ -64,7 +64,7 @@ func cancellationInput(s *Host, get func() *generationRuntime, t *model.Task) (j
 		return nil, "", err
 	}
 	var input generation.Input
-	if err := decodeStep16TaskWire(json.RawMessage(decrypted), &input); err != nil {
+	if err := decodeTaskWire(json.RawMessage(decrypted), &input); err != nil {
 		return nil, "", err
 	}
 	input.Config, err = get().ResolveConfig(input.Config)

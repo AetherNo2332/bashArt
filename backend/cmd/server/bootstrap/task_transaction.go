@@ -8,7 +8,7 @@ import (
 	taskapp "yingce/backend/internal/task/application"
 )
 
-func step16TaskRouteFailureFacts(err error) logicalmodel.FailureFacts {
+func taskRouteFailureFacts(err error) logicalmodel.FailureFacts {
 	code, _ := platform.ChannelSlotFailureDetails(err)
 	return taskapp.RouteFailureFactsWithAdmission(err, taskapp.RouteAdmissionFailure{Code: code})
 }
@@ -26,7 +26,7 @@ func commitTransactionTask(repo *repository.Repository, t *model.Task, order *mo
 		record = records[0]
 	}
 	store := transactionTaskStore{taskStore: taskStore{Repository: repo}, records: records}
-	return taskapp.CommitTransactionTask(store, t, order, step16TaskPolicy(p), taskEffect(hook), record)
+	return taskapp.CommitTransactionTask(store, t, order, taskPolicy(p), taskEffect(hook), record)
 }
 
 type transactionTaskStore struct {

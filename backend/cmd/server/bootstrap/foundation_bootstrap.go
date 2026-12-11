@@ -22,13 +22,13 @@ func composeFoundation(repo *repository.Repository, svc *Host, dataDir string) e
 		return err
 	}
 	svc.PluginApplication = plugins
-	svc.ProxyPolicy = newStep16ProxyRuntime(plugins.ProtocolRegistry)
+	svc.ProxyPolicy = newProxyRuntime(plugins.ProtocolRegistry)
 	groups, err := newGroupRuntime(repo, svc)
 	if err != nil {
 		return err
 	}
 	svc.GroupService = groups
-	access, err := newStep16ModelAccess(groups, func(access *logicalmodel.Access, raw json.RawMessage, kind, operation string) (json.RawMessage, error) {
+	access, err := newModelAccess(groups, func(access *logicalmodel.Access, raw json.RawMessage, kind, operation string) (json.RawMessage, error) {
 		if svc.TaskApplication == nil {
 			return nil, taskapp.ErrUnavailable
 		}

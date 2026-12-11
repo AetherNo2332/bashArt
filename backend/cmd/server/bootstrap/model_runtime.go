@@ -23,210 +23,210 @@ func newModelRuntime(repo *repository.Repository, coordinator *platform.Coordina
 	deps.Store = modelStore{repo}
 	deps.VersionCache = platform.NewBoundedReadCache[string, int64](1, 1024, 1, 250*time.Millisecond)
 	if coordinator != nil {
-		deps.Coordinator = step14ModelCoordinator{coordinator}
+		deps.Coordinator = modelCoordinator{coordinator}
 	}
 	return logicalmodel.NewRuntime(deps)
 }
 
-type step14ModelError struct{ cause, domain error }
+type modelError struct{ cause, domain error }
 
-func (e step14ModelError) Error() string        { return e.cause.Error() }
-func (e step14ModelError) Unwrap() error        { return e.cause }
-func (e step14ModelError) Is(target error) bool { return target == e.domain }
+func (e modelError) Error() string        { return e.cause.Error() }
+func (e modelError) Unwrap() error        { return e.cause }
+func (e modelError) Is(target error) bool { return target == e.domain }
 
-func step14StoreError(err error) error {
+func storeError(err error) error {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		return step14ModelError{err, logicalmodel.ErrNotFound}
+		return modelError{err, logicalmodel.ErrNotFound}
 	case errors.Is(err, repository.ErrInsufficientCredits):
-		return step14ModelError{err, logicalmodel.ErrInsufficientCredits}
+		return modelError{err, logicalmodel.ErrInsufficientCredits}
 	case errors.Is(err, repository.ErrBillingChargeLimit):
-		return step14ModelError{err, logicalmodel.ErrBillingChargeLimit}
+		return modelError{err, logicalmodel.ErrBillingChargeLimit}
 	case errors.Is(err, repository.ErrLogicalModelInUse):
-		return step14ModelError{err, logicalmodel.ErrLogicalModelInUse}
+		return modelError{err, logicalmodel.ErrLogicalModelInUse}
 	default:
 		return err
 	}
 }
 
-type step14ModelCoordinator struct{ coordinator *platform.Coordinator }
+type modelCoordinator struct{ coordinator *platform.Coordinator }
 
-var _ logicalmodel.CoordinatorPort = step14ModelCoordinator{}
+var _ logicalmodel.CoordinatorPort = modelCoordinator{}
 
-func (s step14ModelCoordinator) Enabled() bool {
+func (s modelCoordinator) Enabled() bool {
 	return s.coordinator != nil && s.coordinator.HasRedis()
 }
 
-func (s step14ModelCoordinator) RouteCatalogVersion(ctx context.Context) (int64, error) {
+func (s modelCoordinator) RouteCatalogVersion(ctx context.Context) (int64, error) {
 	return s.coordinator.RouteCatalogVersion(ctx)
 }
 
-func (s step14ModelCoordinator) BumpRouteCatalogVersion(ctx context.Context) error {
+func (s modelCoordinator) BumpRouteCatalogVersion(ctx context.Context) error {
 	return s.coordinator.BumpRouteCatalogVersion(ctx)
 }
 
-func (s step14ModelCoordinator) RouteBlockedUntil(ctx context.Context, key string) (time.Time, error) {
+func (s modelCoordinator) RouteBlockedUntil(ctx context.Context, key string) (time.Time, error) {
 	return s.coordinator.RouteBlockedUntil(ctx, key)
 }
 
-func (s step14ModelCoordinator) BlockRoute(ctx context.Context, key string, until time.Time) error {
+func (s modelCoordinator) BlockRoute(ctx context.Context, key string, until time.Time) error {
 	return s.coordinator.BlockRoute(ctx, key, until)
 }
 
 func (s modelStore) PublicModelAvailabilityLogs(ctx context.Context, filter logicalmodel.AvailabilityFilter) ([]model.ApiCallLog, error) {
 	value, err := s.repo.WithContext(ctx).PublicModelAvailabilityLogs(repository.PublicModelAvailabilityFilter{From: filter.From, To: filter.To, ChannelIDs: filter.ChannelIDs})
-	return value, step14StoreError(err)
+	return value, storeError(err)
 }
 
 func (s modelStore) ReserveBillingOrder(ctx context.Context, order *model.BillingOrder) error {
-	return step14StoreError(s.repo.WithContext(ctx).ReserveBillingOrder(order))
+	return storeError(s.repo.WithContext(ctx).ReserveBillingOrder(order))
 }
 
 func (s modelStore) BillingOrder(ctx context.Context, id string) (*model.BillingOrder, error) {
 	value, err := s.repo.WithContext(ctx).BillingOrder(id)
-	return value, step14StoreError(err)
+	return value, storeError(err)
 }
 
 func (s modelStore) ChannelModels(ctx context.Context, channelID string, includeDisabled bool) (json.RawMessage, error) {
 	value, err := s.repo.WithContext(ctx).ChannelModels(channelID, includeDisabled)
 	if err != nil {
-		return nil, step14StoreError(err)
+		return nil, storeError(err)
 	}
-	return marshalStep14ChannelModels(value)
+	return marshalChannelModels(value)
 }
 
 func (s modelStore) ChannelModelByID(ctx context.Context, channelID string, id string) (json.RawMessage, error) {
 	value, err := s.repo.WithContext(ctx).ChannelModelByID(channelID, id)
 	if err != nil {
-		return nil, step14StoreError(err)
+		return nil, storeError(err)
 	}
-	return marshalStep14ChannelModel(value)
+	return marshalChannelModel(value)
 }
 
 func (s modelStore) ChannelModelByKey(ctx context.Context, channelID string, modelKey string) (json.RawMessage, error) {
 	value, err := s.repo.WithContext(ctx).ChannelModelByKey(channelID, modelKey)
 	if err != nil {
-		return nil, step14StoreError(err)
+		return nil, storeError(err)
 	}
-	return marshalStep14ChannelModel(value)
+	return marshalChannelModel(value)
 }
 
 func (s modelStore) LogicalModels(ctx context.Context, includeDisabled bool) ([]model.LogicalModel, error) {
 	value, err := s.repo.WithContext(ctx).LogicalModels(includeDisabled)
-	return value, step14StoreError(err)
+	return value, storeError(err)
 }
 
 func (s modelStore) LogicalModel(ctx context.Context, id string) (*model.LogicalModel, error) {
 	value, err := s.repo.WithContext(ctx).LogicalModel(id)
-	return value, step14StoreError(err)
+	return value, storeError(err)
 }
 
 func (s modelStore) LogicalModelRevision(ctx context.Context, id string) (*model.LogicalModelRevision, error) {
 	value, err := s.repo.WithContext(ctx).LogicalModelRevision(id)
-	return value, step14StoreError(err)
+	return value, storeError(err)
 }
 
 func (s modelStore) LogicalModelRoutes(ctx context.Context, revisionID string, includeDisabled bool) ([]model.LogicalModelRoute, error) {
 	value, err := s.repo.WithContext(ctx).LogicalModelRoutes(revisionID, includeDisabled)
-	return value, step14StoreError(err)
+	return value, storeError(err)
 }
 
 func (s modelStore) LogicalModelRoute(ctx context.Context, id string) (*model.LogicalModelRoute, error) {
 	value, err := s.repo.WithContext(ctx).LogicalModelRoute(id)
-	return value, step14StoreError(err)
+	return value, storeError(err)
 }
 
 func (s modelStore) ChannelModelsByIDs(ctx context.Context, ids []string) (json.RawMessage, error) {
 	value, err := s.repo.WithContext(ctx).ChannelModelsByIDs(ids)
 	if err != nil {
-		return nil, step14StoreError(err)
+		return nil, storeError(err)
 	}
-	return marshalStep14ChannelModels(value)
+	return marshalChannelModels(value)
 }
 
 func (s modelStore) SystemChannelsByIDs(ctx context.Context, ids []string, includeDisabled bool) ([]model.ModelChannel, error) {
 	value, err := s.repo.WithContext(ctx).SystemChannelsByIDs(ids, includeDisabled)
-	return value, step14StoreError(err)
+	return value, storeError(err)
 }
 
 func (s modelStore) ChannelModel(ctx context.Context, id string) (json.RawMessage, error) {
 	value, err := s.repo.WithContext(ctx).ChannelModel(id)
 	if err != nil {
-		return nil, step14StoreError(err)
+		return nil, storeError(err)
 	}
-	return marshalStep14ChannelModel(value)
+	return marshalChannelModel(value)
 }
 
 func (s modelStore) LogicalModelGraphs(ctx context.Context, items []model.LogicalModel, includeDisabled bool) (json.RawMessage, error) {
 	value, err := s.repo.WithContext(ctx).LogicalModelGraphs(items, includeDisabled)
 	if err != nil {
-		return nil, step14StoreError(err)
+		return nil, storeError(err)
 	}
-	return marshalStep14Graphs(value)
+	return marshalGraphs(value)
 }
 
 func (s modelStore) CreateRouteAttempt(ctx context.Context, item *model.RouteAttempt) error {
-	return step14StoreError(s.repo.WithContext(ctx).CreateRouteAttempt(item))
+	return storeError(s.repo.WithContext(ctx).CreateRouteAttempt(item))
 }
 
 func (s modelStore) SaveRouteAttempt(ctx context.Context, item *model.RouteAttempt) error {
-	return step14StoreError(s.repo.WithContext(ctx).SaveRouteAttempt(item))
+	return storeError(s.repo.WithContext(ctx).SaveRouteAttempt(item))
 }
 
 func (s modelStore) MarkRouteAttemptDispatching(ctx context.Context, id string) error {
-	return step14StoreError(s.repo.WithContext(ctx).MarkRouteAttemptDispatching(id))
+	return storeError(s.repo.WithContext(ctx).MarkRouteAttemptDispatching(id))
 }
 
 func (s modelStore) RouteAttempts(ctx context.Context, taskID string, routeRun int) ([]model.RouteAttempt, error) {
 	value, err := s.repo.WithContext(ctx).RouteAttempts(taskID, routeRun)
-	return value, step14StoreError(err)
+	return value, storeError(err)
 }
 
 func (s modelStore) SwitchTaskLogicalRoute(ctx context.Context, taskID string, expectedRouteID string, routeID string, inputJSON string, billingOrderID string, channelID string, channelModelID string, replacement *model.BillingOrder, cost model.BillingCostSnapshot) error {
-	return step14StoreError(s.repo.WithContext(ctx).SwitchTaskLogicalRoute(taskID, expectedRouteID, routeID, inputJSON, billingOrderID, channelID, channelModelID, replacement, cost))
+	return storeError(s.repo.WithContext(ctx).SwitchTaskLogicalRoute(taskID, expectedRouteID, routeID, inputJSON, billingOrderID, channelID, channelModelID, replacement, cost))
 }
 
 func (s modelStore) SaveLogicalModelBundle(ctx context.Context, item *model.LogicalModel, revision *model.LogicalModelRevision, routes []model.LogicalModelRoute, creating bool) error {
-	return step14StoreError(s.repo.WithContext(ctx).SaveLogicalModelBundle(item, revision, routes, creating))
+	return storeError(s.repo.WithContext(ctx).SaveLogicalModelBundle(item, revision, routes, creating))
 }
 
 func (s modelStore) ArchiveLogicalModel(ctx context.Context, id string, audit *model.AdminAuditEvent, now time.Time) error {
-	return step14StoreError(s.repo.WithContext(ctx).ArchiveLogicalModel(id, audit, now))
+	return storeError(s.repo.WithContext(ctx).ArchiveLogicalModel(id, audit, now))
 }
 
 func (s modelStore) NextPrefixedID(ctx context.Context, prefix string) (string, error) {
 	value, err := s.repo.WithContext(ctx).NextPrefixedID(prefix)
-	return value, step14StoreError(err)
+	return value, storeError(err)
 }
 
 func (s modelStore) SystemChannels(ctx context.Context, includeDisabled bool) ([]model.ModelChannel, error) {
 	value, err := s.repo.WithContext(ctx).SystemChannels(includeDisabled)
-	return value, step14StoreError(err)
+	return value, storeError(err)
 }
 
 func (s modelStore) SystemChannel(ctx context.Context, id string) (*model.ModelChannel, error) {
 	value, err := s.repo.WithContext(ctx).SystemChannel(id)
-	return value, step14StoreError(err)
+	return value, storeError(err)
 }
 
 func (s modelStore) AdminSystemChannel(ctx context.Context, id string) (*model.ModelChannel, error) {
 	value, err := s.repo.WithContext(ctx).AdminSystemChannel(id)
-	return value, step14StoreError(err)
+	return value, storeError(err)
 }
 
 func (s modelStore) UpdateTaskProviderState(ctx context.Context, id string, providerRequestID string, pollStage string, nextPollAt *time.Time) error {
-	return step14StoreError(s.repo.WithContext(ctx).UpdateTaskProviderState(id, providerRequestID, pollStage, nextPollAt))
+	return storeError(s.repo.WithContext(ctx).UpdateTaskProviderState(id, providerRequestID, pollStage, nextPollAt))
 }
 
-type step14ChannelModelWire struct {
+type channelModelPayload struct {
 	Record         model.ChannelModel
 	CapabilityJSON string
 	Deleted        bool
 	DeletedAt      time.Time
-	Tiers          []step14PriceTierWire
+	Tiers          []priceTierPayload
 }
 
-type step14PriceTierWire struct {
+type priceTierPayload struct {
 	Record       model.ChannelModelPriceTier
 	SelectorJSON string
 	Cost         model.CreditCostPricing
@@ -234,55 +234,55 @@ type step14PriceTierWire struct {
 	DeletedAt    time.Time
 }
 
-type step14GraphWire struct {
+type graphPayload struct {
 	Revision      *model.LogicalModelRevision
-	RevisionState *step14RevisionWire
+	RevisionState *revisionPayload
 	Routes        []model.LogicalModelRoute
-	Models        []step14ChannelModelWire
+	Models        []channelModelPayload
 }
 
-func step14ChannelWire(r model.ChannelModel) step14ChannelModelWire {
-	w := step14ChannelModelWire{Record: r, CapabilityJSON: r.CapabilityConfigJSON, Deleted: r.DeletedAt.Valid, DeletedAt: r.DeletedAt.Time}
+func channelPayload(r model.ChannelModel) channelModelPayload {
+	w := channelModelPayload{Record: r, CapabilityJSON: r.CapabilityConfigJSON, Deleted: r.DeletedAt.Valid, DeletedAt: r.DeletedAt.Time}
 	for _, t := range r.PriceTiers {
-		w.Tiers = append(w.Tiers, step14PriceTierWire{Record: t, SelectorJSON: t.SelectorJSON, Cost: t.CostPricing, Deleted: t.DeletedAt.Valid, DeletedAt: t.DeletedAt.Time})
+		w.Tiers = append(w.Tiers, priceTierPayload{Record: t, SelectorJSON: t.SelectorJSON, Cost: t.CostPricing, Deleted: t.DeletedAt.Valid, DeletedAt: t.DeletedAt.Time})
 	}
 	return w
 }
 
-func marshalStep14ChannelModel(r *model.ChannelModel) (json.RawMessage, error) {
+func marshalChannelModel(r *model.ChannelModel) (json.RawMessage, error) {
 	if r == nil {
 		return json.RawMessage("null"), nil
 	}
-	return json.Marshal(step14ChannelWire(*r))
+	return json.Marshal(channelPayload(*r))
 }
 
-func marshalStep14ChannelModels(rows []model.ChannelModel) (json.RawMessage, error) {
-	wire := make([]step14ChannelModelWire, 0, len(rows))
+func marshalChannelModels(rows []model.ChannelModel) (json.RawMessage, error) {
+	wire := make([]channelModelPayload, 0, len(rows))
 	for _, r := range rows {
-		wire = append(wire, step14ChannelWire(r))
+		wire = append(wire, channelPayload(r))
 	}
 	return json.Marshal(wire)
 }
 
-func marshalStep14Graphs(rows map[string]*repository.LogicalModelGraph) (json.RawMessage, error) {
-	wire := make(map[string]*step14GraphWire, len(rows))
+func marshalGraphs(rows map[string]*repository.LogicalModelGraph) (json.RawMessage, error) {
+	wire := make(map[string]*graphPayload, len(rows))
 	for id, g := range rows {
 		if g == nil {
 			continue
 		}
-		w := &step14GraphWire{Revision: g.Revision, Routes: g.Routes}
+		w := &graphPayload{Revision: g.Revision, Routes: g.Routes}
 		if g.Revision != nil {
-			w.RevisionState = &step14RevisionWire{*g.Revision, g.Revision.CapabilitySpecJSON, g.Revision.DefaultOptionsJSON}
+			w.RevisionState = &revisionPayload{*g.Revision, g.Revision.CapabilitySpecJSON, g.Revision.DefaultOptionsJSON}
 		}
 		for _, r := range g.ChannelModels {
-			w.Models = append(w.Models, step14ChannelWire(r))
+			w.Models = append(w.Models, channelPayload(r))
 		}
 		wire[id] = w
 	}
 	return json.Marshal(wire)
 }
 
-type step14RevisionWire struct {
+type revisionPayload struct {
 	Record                                 model.LogicalModelRevision
 	CapabilitySpecJSON, DefaultOptionsJSON string
 }

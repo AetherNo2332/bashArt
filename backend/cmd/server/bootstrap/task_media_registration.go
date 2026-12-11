@@ -25,7 +25,7 @@ func (h mediaAssetHost) DecodeCheckpoint(t *model.Task) (*taskmod.MediaCheckpoin
 		return nil, err
 	}
 	var c taskmod.MediaCheckpoint
-	if err := decodeStep16MediaJSON(json.RawMessage(raw), &c); err != nil {
+	if err := decodeMediaJSON(json.RawMessage(raw), &c); err != nil {
 		return nil, err
 	}
 	return &c, nil

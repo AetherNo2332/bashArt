@@ -27,7 +27,7 @@ func (r step15MediaTestRegistry) ProtocolRegistry() *protocol.Registry { return 
 // must keep resolving it per call instead of capturing a nil instance.
 func TestStep15MediaProbeResolvesResourcesPerCall(t *testing.T) {
 	calls := 0
-	probe := step15MediaProbe{resources: func() *resource.Service {
+	probe := mediaProbe{resources: func() *resource.Service {
 		calls++
 		return nil
 	}}
@@ -43,7 +43,7 @@ func TestStep15MediaProbeResolvesResourcesPerCall(t *testing.T) {
 }
 
 func TestStep15MediaProbeWithoutResolverFailsClosed(t *testing.T) {
-	if _, err := (step15MediaProbe{}).ProbeStoredResourceMedia(context.Background(), &model.Resource{}); !errors.Is(err, billing.ErrMediaEstimatorUnavailable) {
+	if _, err := (mediaProbe{}).ProbeStoredResourceMedia(context.Background(), &model.Resource{}); !errors.Is(err, billing.ErrMediaEstimatorUnavailable) {
 		t.Fatalf("probe error = %v, want %v", err, billing.ErrMediaEstimatorUnavailable)
 	}
 }

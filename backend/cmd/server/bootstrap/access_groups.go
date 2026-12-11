@@ -12,39 +12,39 @@ type groupStore struct{ *repository.Repository }
 
 var _ modelaccess.GroupStore = groupStore{}
 
-type step16GroupStoreError struct{ cause, kind error }
+type groupStoreError struct{ cause, kind error }
 
-func (e step16GroupStoreError) Error() string { return e.cause.Error() }
-func (e step16GroupStoreError) Unwrap() error { return e.cause }
-func (e step16GroupStoreError) Is(target error) bool {
+func (e groupStoreError) Error() string { return e.cause.Error() }
+func (e groupStoreError) Unwrap() error { return e.cause }
+func (e groupStoreError) Is(target error) bool {
 	return target == e.kind || errors.Is(e.cause, target)
 }
-func step16GroupError(err error) error {
+func groupError(err error) error {
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return step16GroupStoreError{err, modelaccess.ErrGroupNotFound}
+		return groupStoreError{err, modelaccess.ErrGroupNotFound}
 	}
 	if errors.Is(err, repository.ErrUserGroupInUse) {
-		return step16GroupStoreError{err, modelaccess.ErrGroupInUse}
+		return groupStoreError{err, modelaccess.ErrGroupInUse}
 	}
 	return err
 }
 func (s groupStore) User(id string) (*model.User, error) {
 	v, e := s.Repository.User(id)
-	return v, step16GroupError(e)
+	return v, groupError(e)
 }
 func (s groupStore) UserGroup(id string) (*model.UserGroup, error) {
 	v, e := s.Repository.UserGroup(id)
-	return v, step16GroupError(e)
+	return v, groupError(e)
 }
 func (s groupStore) UserGroupByCode(code string) (*model.UserGroup, error) {
 	v, e := s.Repository.UserGroupByCode(code)
-	return v, step16GroupError(e)
+	return v, groupError(e)
 }
 func (s groupStore) DeleteUserGroup(id, code string) error {
-	return step16GroupError(s.Repository.DeleteUserGroup(id, code))
+	return groupError(s.Repository.DeleteUserGroup(id, code))
 }
 func (s groupStore) UserGroupCounts() ([]modelaccess.GroupCount, error) {
 	counts, err := s.Repository.UserGroupUserCounts()

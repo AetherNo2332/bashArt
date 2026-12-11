@@ -12,7 +12,7 @@ import (
 	taskapp "yingce/backend/internal/task/application"
 )
 
-func decodeStep16MediaJSON(raw json.RawMessage, target any) error {
+func decodeMediaJSON(raw json.RawMessage, target any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	if err := decoder.Decode(target); err != nil {
@@ -35,7 +35,7 @@ func mediaResolveConfig(get func() *generationRuntime) func(json.RawMessage) (js
 			return nil, taskapp.ErrMediaUnavailable
 		}
 		var config generation.Config
-		if err := decodeStep16MediaJSON(raw, &config); err != nil {
+		if err := decodeMediaJSON(raw, &config); err != nil {
 			return nil, err
 		}
 		config, err := get().ResolveConfig(config)
@@ -52,7 +52,7 @@ func mediaPrepareVideoQuery(get func() *generationRuntime) func(context.Context,
 		}
 		runtime := get()
 		var input generation.Input
-		if err := decodeStep16MediaJSON(raw, &input); err != nil {
+		if err := decodeMediaJSON(raw, &input); err != nil {
 			return nil, err
 		}
 		config, err := runtime.ResolveConfig(input.Config)

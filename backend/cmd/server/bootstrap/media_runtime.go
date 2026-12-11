@@ -78,13 +78,13 @@ func (h processingModels) ProcessingModel(channelID, key string) (videoprocessin
 	return selected, nil
 }
 
-type step15MediaProbe struct {
+type mediaProbe struct {
 	// prepare assigns ResourceService after newMediaRuntime, so resolve
 	// it per probe instead of capturing nil at construction.
 	resources func() *resource.Service
 }
 
-func (h step15MediaProbe) ProbeStoredResourceMedia(ctx context.Context, row *model.Resource) (transcode.ProbeResult, error) {
+func (h mediaProbe) ProbeStoredResourceMedia(ctx context.Context, row *model.Resource) (transcode.ProbeResult, error) {
 	if h.resources == nil {
 		return transcode.ProbeResult{}, billing.ErrMediaEstimatorUnavailable
 	}
@@ -107,7 +107,7 @@ func newMediaRuntime(repo *repository.Repository, svc *Host, dataDir string) (*t
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	estimate, err := billing.NewMediaEstimator(repo, step15MediaProbe{resources: func() *resource.Service { return svc.ResourceService }})
+	estimate, err := billing.NewMediaEstimator(repo, mediaProbe{resources: func() *resource.Service { return svc.ResourceService }})
 	if err != nil {
 		return nil, nil, nil, err
 	}

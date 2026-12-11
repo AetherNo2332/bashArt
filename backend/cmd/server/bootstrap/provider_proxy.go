@@ -5,6 +5,6 @@ import (
 	"yingce/backend/internal/provider"
 )
 
-func newStep16ProxyRuntime(registry func() *protocol.Registry) *provider.ProxyPolicy {
+func newProxyRuntime(registry func() *protocol.Registry) *provider.ProxyPolicy {
 	return &provider.ProxyPolicy{Registry: registry}
 }

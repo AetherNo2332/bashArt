@@ -19,22 +19,22 @@ func (s creationGenerationStore) PlatformSubmissionForTask(user, id string) (*mo
 	if errors.Is(e, gorm.ErrRecordNotFound) {
 		return nil, cp.ErrReferenceNotFound
 	}
-	return v, step15CreationError(e)
+	return v, creationError(e)
 }
 
-type step15GenerationSlot struct{ cp.GenerationGateway }
-type step15CreationRuntime struct {
+type generationSlot struct{ cp.GenerationGateway }
+type creationRuntime struct {
 	Platform *cp.Service
 	Gateway  *cpapp.GenerationRuntime
 	Run      *cpapp.Application
 	start    func()
 }
 
-func newCreationRuntime(repo *repository.Repository, svc *Host, run *cpapp.Application) (*step15CreationRuntime, error) {
+func newCreationRuntime(repo *repository.Repository, svc *Host, run *cpapp.Application) (*creationRuntime, error) {
 	if repo == nil || svc == nil || run == nil {
 		return nil, cpapp.ErrApplicationUnavailable
 	}
-	slot := &step15GenerationSlot{}
+	slot := &generationSlot{}
 	core := cp.NewService(platformSubmissions{repo, svc}, platformTasks{repo, svc}, platformEventStore{repo, svc}, platformControl{repo, svc}, platformAccounts{repo, svc}, slot)
 	taskPorts := creationTasks{svc: svc, Runtime: func() *taskapp.Runtime { return svc.TaskApplication }}
 	gen, e := cpapp.NewGenerationRuntime(cpapp.GenerationOptions{Store: creationGenerationStore{repo}, Prepare: taskPorts, Commit: taskPorts, Catalog: creationCatalog{svc}, References: cp.NewReferenceService(platformResources{repo}), Secrets: svc, Core: core, Workbench: creationWorkbench{svc, repo}})
@@ -57,10 +57,10 @@ func newCreationRuntime(repo *repository.Repository, svc *Host, run *cpapp.Appli
 			}
 		})
 	}
-	return &step15CreationRuntime{Platform: core, Gateway: gen, Run: run, start: start}, nil
+	return &creationRuntime{Platform: core, Gateway: gen, Run: run, start: start}, nil
 }
 
-func (r *step15CreationRuntime) StartWorkers() {
+func (r *creationRuntime) StartWorkers() {
 	if r != nil && r.start != nil {
 		r.start()
 	}

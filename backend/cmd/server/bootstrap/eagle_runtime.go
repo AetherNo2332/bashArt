@@ -8,7 +8,7 @@ import (
 
 type eagleRuntime struct{ client *eagle.Client }
 
-func newStep16EagleRuntime() *eagleRuntime {
+func newEagleRuntime() *eagleRuntime {
 	return &eagleRuntime{client: eagle.NewClient(nil)}
 }
 func (s *eagleRuntime) EagleLibrary(rawBaseURL string) (*eagle.Library, error) {

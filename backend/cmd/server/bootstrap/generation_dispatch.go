@@ -22,7 +22,7 @@ func (s *generationRuntime) processWorkflowGenerationTask(ctx context.Context, u
 	if err := generation.ValidateWorkflowProviderPromptLength(input); err != nil {
 		return nil, err
 	}
-	if err := validateStep16WorkflowConfig(input.Mode, input.Config); err != nil {
+	if err := validateWorkflowConfig(input.Mode, input.Config); err != nil {
 		return nil, err
 	}
 	// 工作流参数由工作流字段定义校验，普通模型能力配置不能覆盖它们。
@@ -114,7 +114,7 @@ func (s *generationRuntime) postProcessWorkbenchResult(userID string, input gene
 	return nil
 }
 
-func validateStep16WorkflowConfig(mode string, config generation.Config) error {
+func validateWorkflowConfig(mode string, config generation.Config) error {
 	raw, err := json.Marshal(config)
 	if err != nil {
 		return err

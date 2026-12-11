@@ -106,8 +106,8 @@ func (d *canvasSubmitter) Commit(ctx context.Context, tx *repository.Repository,
 
 	return tx.InsertPlatformSubmission(canvas.PlatformSubmission(prepared.Task))
 }
-func (d *canvasSubmitter) Wake() { d.svc.WakeTaskDispatcher() }
-func step15Trim(v any) string    { s, _ := v.(string); return strings.TrimSpace(s) }
+func (d *canvasSubmitter) Wake()   { d.svc.WakeTaskDispatcher() }
+func trimStringValue(v any) string { s, _ := v.(string); return strings.TrimSpace(s) }
 
 func canvasTaskOptions(svc *Host, output *canvasapp.OutputProcessor) tasks.ServiceOptions {
 	options := tasks.ServiceOptions{PrepareStoryboardInput: svc.PrepareCanvasStoryboardInput, PrepareOutput: output.PrepareCanvasTaskOutput, ValidateOutputs: func(ctx context.Context, tx *repository.Repository, owner string, count int, bytes int64) error {
@@ -137,13 +137,13 @@ func (d *canvasSubmitter) resolveCanvasSelection(task *model.Task, prepared cpap
 	}
 	if task.LogicalModelID == "" {
 		cfg, _ := input["config"].(map[string]any)
-		task.ChannelModelID, task.Model, task.Provider = prepared.ChannelModelID, step15Trim(cfg["model"]), "managed"
+		task.ChannelModelID, task.Model, task.Provider = prepared.ChannelModelID, trimStringValue(cfg["model"]), "managed"
 		if selection.ChannelID == "" {
-			channel, e := d.repo.SystemChannel(step15Trim(cfg["channelId"]))
+			channel, e := d.repo.SystemChannel(trimStringValue(cfg["channelId"]))
 			if e != nil || !channel.Enabled || channel.Scope != model.ChannelScopeSystem {
 				return kernel.InvalidModelSelection("所选渠道已停用")
 			}
-			item, e := d.repo.ChannelModelByKey(channel.ID, step15Trim(cfg["model"]))
+			item, e := d.repo.ChannelModelByKey(channel.ID, trimStringValue(cfg["model"]))
 			if e != nil || !item.Enabled {
 				return kernel.InvalidModelSelection("所选模型已停用")
 			}

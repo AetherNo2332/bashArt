@@ -38,7 +38,7 @@ func newTaskCore(o taskCoreOptions) (*taskapp.Runtime, error) {
 	e := taskapp.CreationEffects{NewID: kernel.NewID, Draining: s.IsDraining,
 		Policy: func(ctx context.Context) (taskapp.Policy, error) {
 			p, e := platform.New(repo.WithContext(ctx), s.PlatformCoordinator(), nil).RuntimePolicy()
-			return step16TaskPolicy(p), e
+			return taskPolicy(p), e
 		},
 		FeatureEnabled: s.Platform().FeatureEnabled, RequireFeatures: s.RequireTaskGenerationFeaturesRaw,
 		ModelAccess:           s.ModelUserAccess,
@@ -79,16 +79,16 @@ func newTaskCore(o taskCoreOptions) (*taskapp.Runtime, error) {
 		AdmissionTask: func(user string, a taskapp.Admission) *model.Task {
 			return queue.TaskForAdmission(repo, user, queue.TaskAdmission{ID: a.ID, AgentRunID: a.AgentRunID})
 		},
-		MapCreateError: step16TaskCreateError, RecordActivity: s.AnalyticsApplication.RecordActivity, Log: s.ProjectLog, Wake: o.Wake,
+		MapCreateError: taskCreateError, RecordActivity: s.AnalyticsApplication.RecordActivity, Log: s.ProjectLog, Wake: o.Wake,
 		SubmitResolved: func(req taskapp.ResolvedSubmission) (*model.Task, error) { return resolvedSubmission(s, req) },
 	}
 	return taskapp.NewRuntime(taskapp.Dependencies{Store: taskStore{Repository: repo, svc: s, media: o.Media}, Models: s.ModelRuntime, Lock: locker, Grants: o.Grants, Effects: e, Terminal: o.Terminal})
 }
-func step16TaskPolicy(p platform.RuntimePolicySetting) taskapp.Policy {
+func taskPolicy(p platform.RuntimePolicySetting) taskapp.Policy {
 	t, r := p.Task, p.Resource
 	return taskapp.Policy{ActiveTaskLimit: t.ActiveTaskLimit, Resource: taskapp.ResourcePolicy{StoredFileGB: r.StoredFileGB, DailyUploadMB: r.DailyUploadMB, GeneratedFileMB: r.GeneratedFileMB, StructuredDataMB: r.StructuredDataMB, TaskDataGB: r.TaskDataGB, AssetCount: r.AssetCount, CanvasCount: r.CanvasCount, TaskCount: r.TaskCount}, Timeouts: taskapp.Timeouts{AgentStepTimeoutSeconds: t.AgentStepTimeoutSeconds, DefaultTimeoutMinutes: t.DefaultTimeoutMinutes, VideoTimeoutMinutes: t.VideoTimeoutMinutes, ImageTimeoutMinutes: t.ImageTimeoutMinutes, AudioTimeoutMinutes: t.AudioTimeoutMinutes, TextTimeoutMinutes: t.TextTimeoutMinutes}}
 }
-func step16TaskCreateError(err error, limit int) (error, bool) {
+func taskCreateError(err error, limit int) (error, bool) {
 	message := ""
 	switch {
 	case errors.Is(err, repository.ErrActiveTaskLimit):
@@ -105,7 +105,7 @@ func step16TaskCreateError(err error, limit int) (error, bool) {
 }
 func prepareEcommerceTask(s *Host, intent taskapp.TaskIntent, raw json.RawMessage) (json.RawMessage, error) {
 	var input map[string]any
-	if err := decodeStep16TaskWire(raw, &input); err != nil {
+	if err := decodeTaskWire(raw, &input); err != nil {
 		return nil, err
 	}
 	metadata, _ := input["metadata"].(map[string]any)

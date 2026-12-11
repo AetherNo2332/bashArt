@@ -53,7 +53,7 @@ func (h *dramaModels) CapabilityRaw(choice drama.ModelChoice) (json.RawMessage, 
 	if err != nil {
 		return nil, err
 	}
-	state, err := marshalStep14ChannelModel(row)
+	state, err := marshalChannelModel(row)
 	if err != nil {
 		return nil, err
 	}

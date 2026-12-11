@@ -62,7 +62,7 @@ func (h retryHost) PrepareLogicalRetry(t *model.Task, input map[string]any) erro
 	raw, retryErr := h.svc.ModelRuntime.PrepareLogicalTaskRetryRaw(t, raw)
 	if len(raw) > 0 {
 		var next map[string]any
-		if e := decodeStep16TaskWire(raw, &next); e != nil {
+		if e := decodeTaskWire(raw, &next); e != nil {
 			return e
 		}
 		clear(input)
@@ -78,7 +78,7 @@ func (h retryHost) RequireCustomChannels(input map[string]any) error {
 	base, _ := config["baseUrl"].(string)
 	key, _ := config["apiKey"].(string)
 	protocolID, _ := config["interfaceType"].(string)
-	if isStep16Workflow(protocolID) || channel != "" || generation.SystemChannelIDFromBaseURL(base) != "" || base == "" || key == "" {
+	if isWorkflow(protocolID) || channel != "" || generation.SystemChannelIDFromBaseURL(base) != "" || base == "" || key == "" {
 		return nil
 	}
 	return h.svc.Platform().RequireFeature(platform.FeatureCustomChannels)

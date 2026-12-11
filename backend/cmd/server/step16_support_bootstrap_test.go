@@ -40,50 +40,50 @@ func newStep16SupportTestService(t *testing.T) (*repository.Repository, *bootstr
 	svc := newAppService(repository.New(db), dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
 	repo := svc.HostRepository()
-	settings, err := newStep14SettingsRuntime(repo, svc, dataDir)
+	settings, err := newSettingsRuntime(repo, svc, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc.SettingsSecrets, svc.OSSSettings, svc.AgentSearchSettings = settings.Secrets, settings.OSS, settings.Search
-	if err := prepareStep16Foundation(repo, svc, dataDir); err != nil {
+	if err := prepareFoundation(repo, svc, dataDir); err != nil {
 		t.Fatal(err)
 	}
-	svc.ProjectRuntime, err = newStep15ProjectRuntime(repo, svc)
+	svc.ProjectRuntime, err = newProjectRuntime(repo, svc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareStep14ModelDomain(repo, svc); err != nil {
+	if err := prepareModelRuntime(repo, svc); err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareStep14ChannelDomain(repo, svc); err != nil {
+	if err := prepareChannelRuntime(repo, svc); err != nil {
 		t.Fatal(err)
 	}
 	return repo, svc, dataDir
 }
 
 func TestStep16SupportRejectsMissingAuthorityWithoutPublishing(t *testing.T) {
-	if err := prepareStep16Support(nil, nil, t.TempDir()); !errors.Is(err, libraryapp.ErrUnavailable) {
+	if err := prepareSupportRuntime(nil, nil, t.TempDir()); !errors.Is(err, libraryapp.ErrUnavailable) {
 		t.Fatalf("missing host error = %v", err)
 	}
 	repo, svc, dataDir := newStep16SupportTestService(t)
 	project := svc.ProjectRuntime
 	svc.ProjectRuntime = nil
-	if err := prepareStep16Support(repo, svc, dataDir); !errors.Is(err, libraryapp.ErrUnavailable) {
+	if err := prepareSupportRuntime(repo, svc, dataDir); !errors.Is(err, libraryapp.ErrUnavailable) {
 		t.Fatalf("missing project error = %v", err)
 	}
 	svc.ProjectRuntime = project
-	if err := prepareStep16Support(&repository.Repository{}, svc, dataDir); !errors.Is(err, libraryapp.ErrUnavailable) {
+	if err := prepareSupportRuntime(&repository.Repository{}, svc, dataDir); !errors.Is(err, libraryapp.ErrUnavailable) {
 		t.Fatalf("foreign repository error = %v", err)
 	}
 	channel := svc.ChannelRuntime
 	svc.ChannelRuntime = nil
-	if err := prepareStep16Support(repo, svc, dataDir); !errors.Is(err, channeladmin.ErrRuntimeUnavailable) {
+	if err := prepareSupportRuntime(repo, svc, dataDir); !errors.Is(err, channeladmin.ErrRuntimeUnavailable) {
 		t.Fatalf("missing channel error = %v", err)
 	}
 	svc.ChannelRuntime = channel
 	legacy := channel.Legacy
 	channel.Legacy = nil
-	if err := prepareStep16Support(repo, svc, dataDir); !errors.Is(err, channeladmin.ErrRuntimeUnavailable) {
+	if err := prepareSupportRuntime(repo, svc, dataDir); !errors.Is(err, channeladmin.ErrRuntimeUnavailable) {
 		t.Fatalf("invalid channel owner error = %v", err)
 	}
 	channel.Legacy = legacy
@@ -94,7 +94,7 @@ func TestStep16SupportRejectsMissingAuthorityWithoutPublishing(t *testing.T) {
 
 func TestStep16SupportInstallsRealOwnersAndRetainsThem(t *testing.T) {
 	repo, svc, dataDir := newStep16SupportTestService(t)
-	if err := prepareStep16Support(repo, svc, dataDir); err != nil {
+	if err := prepareSupportRuntime(repo, svc, dataDir); err != nil {
 		t.Fatal(err)
 	}
 	library, catalog := svc.LibraryApplication, svc.ProviderCatalogApplication
@@ -104,7 +104,7 @@ func TestStep16SupportInstallsRealOwnersAndRetainsThem(t *testing.T) {
 	if svc.TimelineApplication != nil {
 		t.Fatal("support bootstrap installed a timeline outside task composition")
 	}
-	if err := prepareStep16Support(repo, svc, dataDir); err != nil {
+	if err := prepareSupportRuntime(repo, svc, dataDir); err != nil {
 		t.Fatal(err)
 	}
 	if svc.LibraryApplication != library || svc.ProviderCatalogApplication != catalog {

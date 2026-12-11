@@ -100,7 +100,7 @@ func newIdentityRuntime(repo *repository.Repository, svc *Host, plugins *plugina
 		if err != nil {
 			return false, err
 		}
-		items, err := step16DecodePluginViews(raw)
+		items, err := decodePluginViews(raw)
 		if err != nil {
 			return false, err
 		}

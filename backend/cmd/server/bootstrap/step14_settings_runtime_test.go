@@ -12,7 +12,7 @@ import (
 func TestStep14SettingsLocationsResolveStorageAtCall(t *testing.T) {
 	calls := 0
 	var installed *storage.Application
-	locations := step14SettingsLocations{storage: func() *storage.Application {
+	locations := settingsLocations{storage: func() *storage.Application {
 		calls++
 		return installed
 	}}

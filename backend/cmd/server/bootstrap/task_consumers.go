@@ -18,7 +18,7 @@ func (h taskSupportHost) CreateTaskWithCommit(user string, raw json.RawMessage, 
 		return nil, taskapp.ErrUnavailable
 	}
 	var intent taskapp.TaskIntent
-	if err := decodeStep16TaskWire(raw, &intent); err != nil {
+	if err := decodeTaskWire(raw, &intent); err != nil {
 		return nil, err
 	}
 	applied := false

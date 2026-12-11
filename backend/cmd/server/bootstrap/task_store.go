@@ -55,9 +55,9 @@ func (s taskStore) ChannelModelState(channel, key string) (json.RawMessage, erro
 	if err != nil {
 		return nil, err
 	}
-	return step16EncodeChannelModel(*m)
+	return encodeChannelModel(*m)
 }
-func step16EncodeChannelModel(m model.ChannelModel) (json.RawMessage, error) {
+func encodeChannelModel(m model.ChannelModel) (json.RawMessage, error) {
 	w := logicalmodel.StateChannelWire{Record: m, CapabilityJSON: m.CapabilityConfigJSON, Deleted: m.DeletedAt.Valid, DeletedAt: m.DeletedAt.Time}
 	if m.PriceTiers != nil {
 		w.Tiers = make([]logicalmodel.StateTierWire, len(m.PriceTiers))

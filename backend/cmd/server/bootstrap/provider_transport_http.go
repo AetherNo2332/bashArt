@@ -196,7 +196,7 @@ func mediaBytes(media providerMedia) ([]byte, string, error) {
 func providerTransportForContext(ctx context.Context) (generation.Transport, error) {
 	_, effects, ok := generation.ExecutionFromContext(ctx)
 	if effects.SuppressTransportEffects {
-		return step16StandaloneTransport, nil
+		return standaloneTransport, nil
 	}
 	if effects.HTTP != nil {
 		return effects.HTTP, nil
@@ -204,10 +204,10 @@ func providerTransportForContext(ctx context.Context) (generation.Transport, err
 	if ok {
 		return nil, generation.ErrExecutionUnavailable
 	}
-	return step16StandaloneTransport, nil
+	return standaloneTransport, nil
 }
 
-var step16StandaloneTransport = &transport.Client{Ingestor: assets.NewMediaIngestor("", 0)}
+var standaloneTransport = &transport.Client{Ingestor: assets.NewMediaIngestor("", 0)}
 
 func doBinary(req *http.Request) ([]byte, string, error) {
 	if req == nil {

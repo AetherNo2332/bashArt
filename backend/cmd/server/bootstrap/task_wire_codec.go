@@ -8,7 +8,7 @@ import (
 	"yingce/backend/internal/logicalmodel"
 )
 
-func decodeStep16TaskWire(raw json.RawMessage, target any) error {
+func decodeTaskWire(raw json.RawMessage, target any) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	if err := d.Decode(target); err != nil {
@@ -22,16 +22,16 @@ func decodeStep16TaskWire(raw json.RawMessage, target any) error {
 	}
 	return nil
 }
-func step16EncodeRouted(r *logicalmodel.RoutedModel) (json.RawMessage, error) {
+func encodeRoutedModel(r *logicalmodel.RoutedModel) (json.RawMessage, error) {
 	if r == nil {
 		return nil, nil
 	}
-	channel, err := step16EncodeChannelModel(r.ChannelModel)
+	channel, err := encodeChannelModel(r.ChannelModel)
 	if err != nil {
 		return nil, err
 	}
 	var cm logicalmodel.StateChannelWire
-	if err := decodeStep16TaskWire(channel, &cm); err != nil {
+	if err := decodeTaskWire(channel, &cm); err != nil {
 		return nil, err
 	}
 	w := logicalmodel.StateRoutedWire{Record: *r, Logical: logicalmodel.StateLogicalWire{Record: r.LogicalModel, RevisionSequence: r.LogicalModel.RevisionSequence, LegacyModelIDsJSON: r.LogicalModel.LegacyModelIDsJSON, ArchivedAt: r.LogicalModel.ArchivedAt}, Revision: logicalmodel.StateRevisionWire{Record: r.Revision, CapabilitySpecJSON: r.Revision.CapabilitySpecJSON, DefaultOptionsJSON: r.Revision.DefaultOptionsJSON}, Channel: cm}

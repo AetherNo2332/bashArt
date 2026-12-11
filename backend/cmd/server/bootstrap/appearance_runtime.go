@@ -18,23 +18,23 @@ var _ appearance.Store = appearanceStore{}
 
 func (s appearanceStore) SystemSetting(key string) (*model.SystemSetting, error) {
 	value, err := s.Repository.SystemSetting(key)
-	return value, step15AppearanceError(err)
+	return value, appearanceError(err)
 }
 func (s appearanceStore) Resource(id string) (*model.Resource, error) {
 	value, err := s.Repository.Resource(id)
-	return value, step15AppearanceError(err)
+	return value, appearanceError(err)
 }
 
-type step15AppearanceMappedError struct{ cause error }
+type appearanceMappedError struct{ cause error }
 
-func (e step15AppearanceMappedError) Error() string { return e.cause.Error() }
-func (e step15AppearanceMappedError) Unwrap() error { return e.cause }
-func (e step15AppearanceMappedError) Is(target error) bool {
+func (e appearanceMappedError) Error() string { return e.cause.Error() }
+func (e appearanceMappedError) Unwrap() error { return e.cause }
+func (e appearanceMappedError) Is(target error) bool {
 	return target == appearance.ErrRecordNotFound
 }
-func step15AppearanceError(err error) error {
+func appearanceError(err error) error {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return step15AppearanceMappedError{cause: err}
+		return appearanceMappedError{cause: err}
 	}
 	return err
 }
@@ -93,7 +93,7 @@ func newAppearanceRuntime(repo *repository.Repository, svc *Host, dataDir string
 	return runtime, drawing, nil
 }
 
-func step15AdminAppearanceReferences(runtime *appearance.Service, ids []string) []adminstorage.ResourceReferencesGroup {
+func adminAppearanceReferences(runtime *appearance.Service, ids []string) []adminstorage.ResourceReferencesGroup {
 	groups := runtime.ResourceReferenceGroups(ids)
 	result := make([]adminstorage.ResourceReferencesGroup, 0, len(groups))
 	for _, group := range groups {

@@ -139,4 +139,4 @@ func configureTaskWorker(o taskWorkerOptions) error {
 	}
 	return r.ConfigureLifecycle(taskLifecycle{repo: o.Repository, svc: s, runtime: r, Replay: o.Replay})
 }
-func isStep16Workflow(id string) bool { return workflowtools.IsRunningHubInterface(id) }
+func isWorkflow(id string) bool { return workflowtools.IsRunningHubInterface(id) }

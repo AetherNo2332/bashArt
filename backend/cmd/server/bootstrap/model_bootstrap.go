@@ -53,17 +53,17 @@ func modelDependencies(repo *repository.Repository, svc *Host) logicalmodel.Runt
 			return adapter.Metadata().TextWire
 		},
 		ValidateThinking: service.ValidateThinkingLevelRequest, ValidateWorkflow: service.ValidateWorkflowProviderConfigRaw,
-		ProtectTaskSecrets: step14ProtectTaskSecrets(svc.SettingsSecrets), DecryptTaskInputJSON: step14DecryptTaskInputJSON(svc.SettingsSecrets),
-		EstimateTaskBilling: step14EstimateTaskBilling(svc.MediaBillingRuntime), RequireAdmin: channeladmin.RequireAdmin,
+		ProtectTaskSecrets: protectTaskSecrets(svc.SettingsSecrets), DecryptTaskInputJSON: decryptTaskInputJSON(svc.SettingsSecrets),
+		EstimateTaskBilling: estimateMediaTaskBilling(svc.MediaBillingRuntime), RequireAdmin: channeladmin.RequireAdmin,
 		AppendAudit: svc.AppendAdminAuditRaw, NewAudit: func(actor *model.User, action, kind, id, summary string, raw json.RawMessage) (*model.AdminAuditEvent, error) {
 			return channeladmin.NewAdminAuditEvent(actor, action, kind, id, summary, raw)
 		},
 		CreateDirectAttempt: func(t *model.Task) (*model.RouteAttempt, error) {
 			return taskapp.CreateDirectAttempt(taskStore{Repository: repo}, t)
-		}, FailureFacts: step16TaskRouteFailureFacts,
+		}, FailureFacts: taskRouteFailureFacts,
 	}
 }
-func step14ProtectTaskSecrets(secrets *secret.Service) func(json.RawMessage) (json.RawMessage, error) {
+func protectTaskSecrets(secrets *secret.Service) func(json.RawMessage) (json.RawMessage, error) {
 	return func(raw json.RawMessage) (json.RawMessage, error) {
 		if secrets == nil {
 			return nil, secret.ErrUnavailable
@@ -72,7 +72,7 @@ func step14ProtectTaskSecrets(secrets *secret.Service) func(json.RawMessage) (js
 	}
 }
 
-func step14DecryptTaskInputJSON(secrets *secret.Service) func(string) (string, error) {
+func decryptTaskInputJSON(secrets *secret.Service) func(string) (string, error) {
 	return func(raw string) (string, error) {
 		if secrets == nil {
 			return "", secret.ErrUnavailable
@@ -81,7 +81,7 @@ func step14DecryptTaskInputJSON(secrets *secret.Service) func(string) (string, e
 	}
 }
 
-func step14EstimateTaskBilling(estimator *billing.MediaEstimator) func(string, json.RawMessage, string) billing.TokenEstimate {
+func estimateMediaTaskBilling(estimator *billing.MediaEstimator) func(string, json.RawMessage, string) billing.TokenEstimate {
 	return func(user string, raw json.RawMessage, capability string) billing.TokenEstimate {
 		if estimator == nil {
 			return billing.TokenEstimate{}
@@ -90,7 +90,7 @@ func step14EstimateTaskBilling(estimator *billing.MediaEstimator) func(string, j
 	}
 }
 
-func decodeStep14ModelValue(raw json.RawMessage, value any) error {
+func decodeModelValue(raw json.RawMessage, value any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	if err := decoder.Decode(value); err != nil {

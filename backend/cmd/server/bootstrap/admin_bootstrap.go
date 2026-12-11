@@ -29,15 +29,15 @@ func composeAdminDomains(repo *repository.Repository, svc *Host, dataDir string)
 	}
 	runtime, err := newAdminRuntime(repo, adminOptions{
 		DataDir: dataDir, ChannelAdmin: svc.ChannelRuntime.Legacy, Auth: svc.Auth(), Analytics: svc.AnalyticsApplication,
-		Credits: svc.BillingApplication, Groups: step14AdminGroups{svc.GroupService}, StorageLocker: svc.ResourceStorageLocker(), SkillDefaultsLocker: svc.AgentSkillDefaultsLocker(),
+		Credits: svc.BillingApplication, Groups: adminGroups{svc.GroupService}, StorageLocker: svc.ResourceStorageLocker(), SkillDefaultsLocker: svc.AgentSkillDefaultsLocker(),
 		IndexContextBytes: svc.AdminDefaultSkillIndexBytes, SelectedSkills: svc.AdminSelectedDefaultSkills,
 		RuntimePolicy: svc.Platform().RuntimePolicy, Media: svc.ResourceService, AppearanceReferences: func(ids []string) []adminstorage.ResourceReferencesGroup {
-			return step15AdminAppearanceReferences(svc.AppearanceRuntime, ids)
+			return adminAppearanceReferences(svc.AppearanceRuntime, ids)
 		},
 		KickDeletionJobs: func(limit int) {
 			svc.WorkerRuntime().GoTask(func() { svc.ResourceService.DrainResourceDeletionJobs(limit) })
 		},
-		PerformanceHost: step14PerformanceHost{validate: svc.ValidateRuntime, activeWorkers: svc.ActiveWorkerTasks, clearCaches: svc.ClearAdminMemoryCaches},
+		PerformanceHost: performanceHost{validate: svc.ValidateRuntime, activeWorkers: svc.ActiveWorkerTasks, clearCaches: svc.ClearAdminMemoryCaches},
 		Coordinator:     svc.PlatformCoordinator(), UpdateManager: svc.ConfiguredUpdateManager(),
 		SyncChannelModelNames: func(id string) error {
 			channel, err := repo.AdminSystemChannel(id)
@@ -56,41 +56,41 @@ func composeAdminDomains(repo *repository.Repository, svc *Host, dataDir string)
 	return nil
 }
 
-// step14AdminGroups scopes the account group checks to the existing group service;
+// adminGroups scopes the account group checks to the existing group service;
 // no second group store or Host aggregate is retained.
-type step14AdminGroups struct{ groups *modelaccess.GroupService }
+type adminGroups struct{ groups *modelaccess.GroupService }
 
-func (g step14AdminGroups) RequireExistingUserGroup(code string) (string, error) {
+func (g adminGroups) RequireExistingUserGroup(code string) (string, error) {
 	if g.groups == nil {
 		return "", modelaccess.ErrGroupsUnavailable
 	}
 	return g.groups.RequireExistingUserGroup(code)
 }
-func (g step14AdminGroups) NormalizeUserGroupCode(code string) string {
+func (g adminGroups) NormalizeUserGroupCode(code string) string {
 	return modelaccess.NormalizeUserGroupCode(code)
 }
 
-// step14PerformanceHost scopes systeminfo to the three runtime facts it needs;
+// performanceHost scopes systeminfo to the three runtime facts it needs;
 // the admin runtime no longer receives the whole Host aggregate.
-type step14PerformanceHost struct {
+type performanceHost struct {
 	validate      func() error
 	activeWorkers func() int64
 	clearCaches   func() int
 }
 
-func (h step14PerformanceHost) ValidateRuntime() error {
+func (h performanceHost) ValidateRuntime() error {
 	if h.validate == nil {
 		return errors.New("runtime validation unavailable")
 	}
 	return h.validate()
 }
-func (h step14PerformanceHost) ActiveWorkerTasks() int64 {
+func (h performanceHost) ActiveWorkerTasks() int64 {
 	if h.activeWorkers == nil {
 		return 0
 	}
 	return h.activeWorkers()
 }
-func (h step14PerformanceHost) ClearAdminMemoryCaches() int {
+func (h performanceHost) ClearAdminMemoryCaches() int {
 	if h.clearCaches == nil {
 		return 0
 	}
@@ -119,7 +119,7 @@ type adminOptions struct {
 	SyncChannelModelNames  func(string) error
 	InvalidateRouteCatalog func()
 }
-type step14AdminRuntime struct {
+type adminRuntime struct {
 	Users       *accounts.Service
 	Skills      *defaults.Service
 	Recording   *recording.Service
@@ -132,7 +132,7 @@ type step14AdminRuntime struct {
 	AuditWriter systeminfo.AuditPort
 }
 
-func newAdminRuntime(repo *repository.Repository, o adminOptions) (*step14AdminRuntime, error) {
+func newAdminRuntime(repo *repository.Repository, o adminOptions) (*adminRuntime, error) {
 	if repo == nil || o.ChannelAdmin == nil || o.Auth == nil || o.Analytics == nil || nilAdminRuntime(o.StorageLocker) || nilAdminRuntime(o.SkillDefaultsLocker) || nilAdminRuntime(o.Coordinator) || o.RuntimePolicy == nil || o.SyncChannelModelNames == nil || o.InvalidateRouteCatalog == nil {
 		return nil, errors.New("admin runtime: required authority missing")
 	}
@@ -171,5 +171,5 @@ func newAdminRuntime(repo *repository.Repository, o adminOptions) (*step14AdminR
 	if e != nil {
 		return nil, e
 	}
-	return &step14AdminRuntime{Users: users, Skills: skills, Recording: recordingService, Audit: auditView, LoginLogs: loginLogs, Storage: storageService, Health: healthService, Performance: performance, Updates: updateadmin.New(o.UpdateManager), AuditWriter: audit}, nil
+	return &adminRuntime{Users: users, Skills: skills, Recording: recordingService, Audit: auditView, LoginLogs: loginLogs, Storage: storageService, Health: healthService, Performance: performance, Updates: updateadmin.New(o.UpdateManager), AuditWriter: audit}, nil
 }

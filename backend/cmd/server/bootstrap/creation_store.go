@@ -24,20 +24,20 @@ type creationStore struct {
 
 var _ cp.RunStore = creationStore{}
 
-type step15CreationStoreError struct{ cause, semantic error }
+type creationStoreError struct{ cause, semantic error }
 
-func (e step15CreationStoreError) Error() string { return e.cause.Error() }
-func (e step15CreationStoreError) Unwrap() error { return e.cause }
-func (e step15CreationStoreError) Is(target error) bool {
+func (e creationStoreError) Error() string { return e.cause.Error() }
+func (e creationStoreError) Unwrap() error { return e.cause }
+func (e creationStoreError) Is(target error) bool {
 	return target == e.semantic || errors.Is(e.cause, target)
 }
-func step15CreationError(err error) error {
+func creationError(err error) error {
 	if err == nil {
 		return nil
 	}
 	for _, pair := range [][2]error{{gorm.ErrRecordNotFound, cp.ErrRunNotFound}, {repository.ErrCreationConflict, cp.ErrCreationConflict}, {repository.ErrInsufficientCredits, cp.ErrInsufficientCredits}, {repository.ErrActiveTaskLimit, cp.ErrActiveTaskLimit}, {repository.ErrLogicalModelUnavailable, cp.ErrLogicalModelUnavailable}, {repository.ErrBillingChargeLimit, cp.ErrBillingChargeLimit}} {
 		if errors.Is(err, pair[0]) {
-			return step15CreationStoreError{err, pair[1]}
+			return creationStoreError{err, pair[1]}
 		}
 	}
 	return err
@@ -45,27 +45,27 @@ func step15CreationError(err error) error {
 
 func (s creationStore) CreationRun(user, id string) (*model.CreationRun, error) {
 	v, e := s.Repository.CreationRun(user, id)
-	return v, step15CreationError(e)
+	return v, creationError(e)
 }
 func (s creationStore) CreationRunByClientKey(user, key string) (*model.CreationRun, error) {
 	v, e := s.Repository.CreationRunByClientKey(user, key)
-	return v, step15CreationError(e)
+	return v, creationError(e)
 }
 func (s creationStore) CreateCreationRun(v *model.CreationRun) error {
-	return step15CreationError(s.Repository.CreateCreationRun(v))
+	return creationError(s.Repository.CreateCreationRun(v))
 }
 func (s creationStore) MutateCreationRun(user, id string, fn func(*model.CreationRun, cp.RunTx) error) error {
-	return step15CreationError(s.Repository.MutateCreationRun(user, id, func(run *model.CreationRun, tx *repository.Repository) error {
+	return creationError(s.Repository.MutateCreationRun(user, id, func(run *model.CreationRun, tx *repository.Repository) error {
 		return fn(run, creationStore{tx, s.svc})
 	}))
 }
 func (s creationStore) CreationSubmission(user, run, id string) (*model.CreationSubmission, error) {
 	v, e := s.Repository.CreationSubmission(user, run, id)
-	return v, step15CreationError(e)
+	return v, creationError(e)
 }
 func (s creationStore) CanvasProjectForUser(user, id string) (*model.CanvasProject, error) {
 	v, e := s.Repository.CanvasProjectForUser(user, id)
-	return v, step15CreationError(e)
+	return v, creationError(e)
 }
 func (s creationStore) CanvasDocument(user, id string) (*model.CanvasProject, json.RawMessage, error) {
 	v, e := s.CanvasProjectForUser(user, id)
@@ -111,9 +111,9 @@ func (s creationStore) CommitCreationTask(task *model.Task, order *model.Billing
 		return e
 	}
 	if order != nil {
-		return step15CreationError(s.Repository.CreateTaskWithCreditReservation(task, order, policy.Task.ActiveTaskLimit))
+		return creationError(s.Repository.CreateTaskWithCreditReservation(task, order, policy.Task.ActiveTaskLimit))
 	}
-	return step15CreationError(s.Repository.CreateTaskWithActiveLimit(task, policy.Task.ActiveTaskLimit))
+	return creationError(s.Repository.CreateTaskWithActiveLimit(task, policy.Task.ActiveTaskLimit))
 }
 func strictCanvasCommands(repo *repository.Repository, svc *Host) (*commands.Service, error) {
 	host, err := newStep17CanvasHostForService(repo, svc)
@@ -134,9 +134,9 @@ func (s creationStore) CreateCreationCanvas(principal identity.Principal, id, ti
 	_, e = cs.CommitDocumentInTx(s.Repository, commands.DocumentCommitRequest{Principal: principal, CanvasID: id, ClientID: "program:creation", Surface: repository.CanvasChangeSurfaceProgram, Actor: repository.CanvasChangeActorBrowser, LeaseHolder: repository.LeaseHolder{Kind: repository.LeaseHolderBrowser}, AllowCreate: true, Mutate: func(*repository.Repository, *model.CanvasProject, commands.Document, time.Time) (commands.DocumentCommitMutation, error) {
 		return commands.DocumentCommitMutation{Document: doc, Title: &title}, nil
 	}})
-	return step15CreationError(e)
+	return creationError(e)
 }
-func step15CanvasComparable(doc commands.Document) commands.Document {
+func canvasComparable(doc commands.Document) commands.Document {
 	out := commands.Document{}
 	for k, v := range doc {
 		switch k {
@@ -165,10 +165,10 @@ func (s creationStore) SaveCreationCanvas(project *model.CanvasProject, before, 
 	}
 	revision := project.Revision
 	result, e := cs.CommitDocumentInTx(s.Repository, commands.DocumentCommitRequest{Principal: principal, CanvasID: project.ID, ClientID: "program:bridge", Surface: repository.CanvasChangeSurfaceAgent, Actor: repository.CanvasChangeActorAgent, ActorKind: commands.ActorKindAgent, LeaseHolder: repository.LeaseHolder{Kind: repository.LeaseHolderAgent}, ExpectedRevision: &revision, PreserveHistory: true, HistoryReason: "automatic", Mutate: func(_ *repository.Repository, current *model.CanvasProject, doc commands.Document, now time.Time) (commands.DocumentCommitMutation, error) {
-		if !reflect.DeepEqual(step15CanvasComparable(doc), step15CanvasComparable(old)) {
+		if !reflect.DeepEqual(canvasComparable(doc), canvasComparable(old)) {
 			return commands.DocumentCommitMutation{}, repository.ErrCreationConflict
 		}
-		if reflect.DeepEqual(step15CanvasComparable(next), step15CanvasComparable(doc)) {
+		if reflect.DeepEqual(canvasComparable(next), canvasComparable(doc)) {
 			return commands.DocumentCommitMutation{NoOp: true}, nil
 		}
 		delete(next, "revision")
@@ -190,7 +190,7 @@ func (s creationStore) SaveCreationCanvas(project *model.CanvasProject, before, 
 		e = repository.ErrCreationConflict
 	}
 	if e != nil {
-		return step15CreationError(e)
+		return creationError(e)
 	}
 	if !result.NoOp && result.Row != nil {
 		project.Title, project.ProjectID = result.Row.Title, result.Row.ProjectID

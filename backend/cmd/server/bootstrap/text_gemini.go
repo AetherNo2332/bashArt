@@ -42,7 +42,7 @@ func newGeminiCache(repo *repository.Repository, coordinator geminicache.Coordin
 }
 
 // Capture Config directly: its private transport settings never cross JSON.
-func newStep16GeminiExecution(runtime *geminicache.Runtime, client *transport.Client, engine *generation.Engine) func(context.Context, generation.Input, protocol.RequestSpec) ([]byte, error) {
+func newGeminiExecution(runtime *geminicache.Runtime, client *transport.Client, engine *generation.Engine) func(context.Context, generation.Input, protocol.RequestSpec) ([]byte, error) {
 	return func(ctx context.Context, input generation.Input, spec protocol.RequestSpec) ([]byte, error) {
 		if runtime == nil || client == nil || engine == nil {
 			return nil, geminicache.ErrUnavailable

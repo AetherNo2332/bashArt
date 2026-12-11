@@ -13,11 +13,11 @@ import (
 	workflowapp "yingce/backend/internal/tools/workflow/application"
 )
 
-type step16WorkflowPlugins struct{ runtime *pluginapp.Service }
+type workflowPlugins struct{ runtime *pluginapp.Service }
 
-var _ workflowapp.PluginPort = step16WorkflowPlugins{}
+var _ workflowapp.PluginPort = workflowPlugins{}
 
-func (p step16WorkflowPlugins) WorkflowPluginState(userID, id string) (workflowapp.PluginState, error) {
+func (p workflowPlugins) WorkflowPluginState(userID, id string) (workflowapp.PluginState, error) {
 	if p.runtime == nil {
 		return workflowapp.PluginState{}, pluginapp.ErrUnavailable
 	}
@@ -28,7 +28,7 @@ func (p step16WorkflowPlugins) WorkflowPluginState(userID, id string) (workflowa
 	state, err := p.runtime.PluginState(actor, id)
 	return workflowapp.PluginState{PlatformAvailable: state.PlatformAvailable, EffectiveEnabled: state.EffectiveEnabled}, err
 }
-func (p step16WorkflowPlugins) RequirePluginForUser(userID, id string) error {
+func (p workflowPlugins) RequirePluginForUser(userID, id string) error {
 	if p.runtime == nil {
 		return pluginapp.ErrUnavailable
 	}
@@ -43,7 +43,7 @@ func newWorkflowRuntime(repo *repository.Repository, svc *Host, plugins *plugina
 	if repo == nil || svc == nil || plugins == nil {
 		return nil, workflowapp.ErrUnavailable
 	}
-	return workflowapp.New(workflowapp.Dependencies{Transport: transport, State: workflowState{repo}, Plugins: step16WorkflowPlugins{plugins}, PollPolicy: policy, Log: svc.ProjectLog})
+	return workflowapp.New(workflowapp.Dependencies{Transport: transport, State: workflowState{repo}, Plugins: workflowPlugins{plugins}, PollPolicy: policy, Log: svc.ProjectLog})
 }
 
 // Explicit policy callback is supplied from the one generation lifecycle owner.

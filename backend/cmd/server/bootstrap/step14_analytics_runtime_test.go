@@ -18,7 +18,7 @@ func TestStep14AnalyticsRuntimeRejectsMissingHost(t *testing.T) {
 }
 
 func TestStep14AnalyticsFailureSemanticsPreservesLargeNumericCode(t *testing.T) {
-	semantics := step14AnalyticsSemantics()
+	semantics := analyticsSemantics()
 	code, message := semantics.FailureDetails(json.RawMessage(`{"error":{"code":9007199254740993,"message":"invalid size"}}`))
 	if code != "9007199254740993" || message != "invalid size" {
 		t.Fatalf("provider failure=%q %q", code, message)

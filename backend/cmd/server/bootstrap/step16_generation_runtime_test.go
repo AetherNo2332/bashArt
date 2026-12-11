@@ -47,7 +47,7 @@ func TestStep16ProviderTransportKeepsArkSuppression(t *testing.T) {
 		t.Fatalf("unconfigured execution error=%v", err)
 	}
 	client, err := providerTransportForContext(generation.WithoutExecutionEffects(ctx))
-	if err != nil || client != step16StandaloneTransport {
+	if err != nil || client != standaloneTransport {
 		t.Fatalf("suppressed transport=%T error=%v", client, err)
 	}
 }

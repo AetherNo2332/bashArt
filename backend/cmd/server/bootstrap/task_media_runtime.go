@@ -32,7 +32,7 @@ func (b mediaBilling) CheckRetryEligibility(id string) error {
 	err := b.svc.TaskBillingRuntime().CheckRetryEligibility(id)
 	// Preserve the underlying identity and expose the media semantic sentinel.
 	if errors.Is(err, taskruntime.ErrBillingReview) {
-		return &step16MediaStoreError{err, taskapp.ErrMediaBillingReview}
+		return &mediaStoreError{err, taskapp.ErrMediaBillingReview}
 	}
 	return err
 }
@@ -48,7 +48,7 @@ func (b mediaBilling) SettleBilling(id, request string) error {
 func (b mediaBilling) MarkBillingUncertain(id, reason string) error {
 	return b.svc.TaskBillingRuntime().MarkBillingUncertain(id, reason)
 }
-func step16MissingMediaDependency(value any) bool {
+func missingMediaDependency(value any) bool {
 	if value == nil {
 		return true
 	}
@@ -62,12 +62,12 @@ func step16MissingMediaDependency(value any) bool {
 func newTaskMediaRuntime(o taskMediaOptions) (*taskapp.MediaRuntime, *resourceapi.GeneratedFallback, error) {
 	s, repo := o.Service, o.Repository
 	for _, value := range []any{s, repo, o.Lifecycle, o.ResolveConfig, o.HydrateProviderRequestID, o.PrepareVideoQuery} {
-		if step16MissingMediaDependency(value) {
+		if missingMediaDependency(value) {
 			return nil, nil, taskapp.ErrMediaUnavailable
 		}
 	}
 	for _, value := range []any{s.ResourceService, s.StorageApplication, s.ProjectRuntime, s.AnalyticsApplication, s.PlaybackRuntime, s.VideoProcessingRuntime, s.SettingsSecrets} {
-		if step16MissingMediaDependency(value) {
+		if missingMediaDependency(value) {
 			return nil, nil, taskapp.ErrMediaUnavailable
 		}
 	}

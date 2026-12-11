@@ -6,19 +6,19 @@ import (
 	"yingce/backend/internal/logicalmodel"
 )
 
-type step16ModelSelection func(*logicalmodel.Access, json.RawMessage, string, string) (json.RawMessage, error)
-type step16ModelAccess struct {
+type modelSelectionResolver func(*logicalmodel.Access, json.RawMessage, string, string) (json.RawMessage, error)
+type modelAccess struct {
 	groups    *modelaccess.GroupService
-	selection step16ModelSelection
+	selection modelSelectionResolver
 }
 
-func newStep16ModelAccess(groups *modelaccess.GroupService, selection step16ModelSelection) (*step16ModelAccess, error) {
+func newModelAccess(groups *modelaccess.GroupService, selection modelSelectionResolver) (*modelAccess, error) {
 	if groups == nil || selection == nil {
 		return nil, modelaccess.ErrGroupsUnavailable
 	}
-	return &step16ModelAccess{groups, selection}, nil
+	return &modelAccess{groups, selection}, nil
 }
-func (h *step16ModelAccess) access(snapshot *modelaccess.GroupAccess) *logicalmodel.Access {
+func (h *modelAccess) access(snapshot *modelaccess.GroupAccess) *logicalmodel.Access {
 	if h == nil || snapshot == nil {
 		return nil
 	}
@@ -28,7 +28,7 @@ func (h *step16ModelAccess) access(snapshot *modelaccess.GroupAccess) *logicalmo
 	}
 	return access
 }
-func (h *step16ModelAccess) ModelUserAccess(userID string) (*logicalmodel.Access, error) {
+func (h *modelAccess) ModelUserAccess(userID string) (*logicalmodel.Access, error) {
 	if h == nil || h.groups == nil || h.selection == nil {
 		return nil, modelaccess.ErrGroupsUnavailable
 	}
@@ -38,7 +38,7 @@ func (h *step16ModelAccess) ModelUserAccess(userID string) (*logicalmodel.Access
 	}
 	return h.access(snapshot), nil
 }
-func (h *step16ModelAccess) ModelSystemAccess() (*logicalmodel.Access, error) {
+func (h *modelAccess) ModelSystemAccess() (*logicalmodel.Access, error) {
 	if h == nil || h.groups == nil || h.selection == nil {
 		return nil, modelaccess.ErrGroupsUnavailable
 	}

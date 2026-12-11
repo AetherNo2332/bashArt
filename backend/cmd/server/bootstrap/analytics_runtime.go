@@ -121,7 +121,7 @@ func (h analyticsMedia) PrepareStoredResourceDelivery(owner string, row *model.R
 	return h.svc.ResourceService.PrepareStoredResourceDelivery(owner, row, options, rangeHeader)
 }
 
-func step14AnalyticsSemantics() analytics.ApplicationSemantics {
+func analyticsSemantics() analytics.ApplicationSemantics {
 	return analytics.ApplicationSemantics{
 		CreditCost: billing.BillingCreditCost,
 		FailureDetails: func(raw json.RawMessage) (string, string) {
@@ -144,5 +144,5 @@ func newAnalyticsRuntime(repo *repository.Repository, svc *Host) (*analytics.App
 		return nil, analytics.ErrUnavailable
 	}
 	store := &analyticsStore{Repository: repo}
-	return analytics.NewApplication(analytics.ApplicationDeps{Overview: store, Logs: store, Pricing: store, Activity: store, Media: analyticsMedia{svc: svc}, RequireAdmin: channeladmin.RequireAdmin, Semantics: step14AnalyticsSemantics()})
+	return analytics.NewApplication(analytics.ApplicationDeps{Overview: store, Logs: store, Pricing: store, Activity: store, Media: analyticsMedia{svc: svc}, RequireAdmin: channeladmin.RequireAdmin, Semantics: analyticsSemantics()})
 }

@@ -1,17 +1,17 @@
 package bootstrap
 
-var DecodeStep16TaskWire = decodeStep16TaskWire
+var DecodeTaskWire = decodeTaskWire
 var EnsureBuiltinWorkbenchCatalog = ensureBuiltinWorkbenchCatalog
 var NewAppService = newAppService
 var NewPaymentRuntime = newPaymentRuntime
-var NewStep14SettingsRuntime = newSettingsRuntime
-var NewStep15ProjectRuntime = newProjectRuntime
-var NewStep16EagleRuntime = newStep16EagleRuntime
-var PrepareStep14ChannelDomain = composeChannelRuntime
-var PrepareStep14ModelDomain = composeModelRuntime
-var PrepareStep16Foundation = composeFoundation
-var PrepareStep16Support = composeSupportRuntime
+var NewSettingsRuntime = newSettingsRuntime
+var NewProjectRuntime = newProjectRuntime
+var NewEagleRuntime = newEagleRuntime
+var PrepareChannelRuntime = composeChannelRuntime
+var PrepareModelRuntime = composeModelRuntime
+var PrepareFoundation = composeFoundation
+var PrepareSupportRuntime = composeSupportRuntime
 var PrepareTaskServices = prepareTaskServices
-var Step16CreateEcommercePlanningTask = createEcommercePlanningTask
+var CreateEcommercePlanningTask = createEcommercePlanningTask
 
-type Step16EagleRuntime = eagleRuntime
+type EagleRuntime = eagleRuntime

@@ -178,7 +178,7 @@ func (h *generationHost) ResolveConfig(config generation.Config) (generation.Con
 }
 
 func (h *generationHost) IsWorkflowInterface(interfaceType string) bool {
-	return isStep16WorkflowInterface(interfaceType)
+	return isWorkflowInterface(interfaceType)
 }
 
 func (h *generationHost) ConfigureTextStreaming(ctx context.Context, taskType, userID string, input *generation.Input) (func(), error) {
@@ -300,7 +300,7 @@ func validateLegacyAudioBinding(input canvasGenerationInput) error {
 	return nil
 }
 
-func isStep16WorkflowInterface(value string) bool {
+func isWorkflowInterface(value string) bool {
 	_, ok := workflowtools.WorkflowPluginIDForInterface(value)
 	return ok
 }

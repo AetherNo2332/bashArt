@@ -44,7 +44,7 @@ func newPluginApplication(repo *repository.Repository, svc *Host, runtime *plugi
 		}})
 }
 
-func step16DecodePluginViews(raw json.RawMessage) ([]plugincenter.PluginView, error) {
+func decodePluginViews(raw json.RawMessage) ([]plugincenter.PluginView, error) {
 	var items []plugincenter.PluginView
 	err := json.Unmarshal(raw, &items)
 	return items, err

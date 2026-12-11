@@ -8,9 +8,9 @@ import (
 
 // The pointer slot is resolved lazily to allow the one terminal/worker runtime
 // and media runtime to be composed without manufacturing a second authority.
-type step16MediaLifecycle struct{ Runtime func() *taskapp.Runtime }
+type mediaLifecycle struct{ Runtime func() *taskapp.Runtime }
 
-func (h step16MediaLifecycle) runtime() (*taskapp.Runtime, error) {
+func (h mediaLifecycle) runtime() (*taskapp.Runtime, error) {
 	if h.Runtime == nil {
 		return nil, taskapp.ErrMediaUnavailable
 	}
@@ -20,14 +20,14 @@ func (h step16MediaLifecycle) runtime() (*taskapp.Runtime, error) {
 	}
 	return r, nil
 }
-func (h step16MediaLifecycle) SaveMediaCompletion(t *model.Task, raw json.RawMessage) error {
+func (h mediaLifecycle) SaveMediaCompletion(t *model.Task, raw json.RawMessage) error {
 	r, e := h.runtime()
 	if e != nil {
 		return e
 	}
 	return r.SaveTaskCompletionWithinStorageQuota(t, raw, nil, false)
 }
-func (h step16MediaLifecycle) ResultPersistenceFailure(t *model.Task, cause error) error {
+func (h mediaLifecycle) ResultPersistenceFailure(t *model.Task, cause error) error {
 	r, e := h.runtime()
 	if e != nil {
 		return e
@@ -35,7 +35,7 @@ func (h step16MediaLifecycle) ResultPersistenceFailure(t *model.Task, cause erro
 	_, e = r.HandleResultPersistenceFailure(t, cause)
 	return e
 }
-func (h step16MediaLifecycle) MediaSuccess(t *model.Task, settle func() error) error {
+func (h mediaLifecycle) MediaSuccess(t *model.Task, settle func() error) error {
 	r, e := h.runtime()
 	if e != nil {
 		return e

@@ -10,26 +10,26 @@ import (
 )
 
 type timelineStore struct{ repo *repository.Repository }
-type step16TimelineError struct{ cause error }
+type timelineError struct{ cause error }
 
-func (e step16TimelineError) Error() string        { return e.cause.Error() }
-func (e step16TimelineError) Unwrap() error        { return e.cause }
-func (e step16TimelineError) Is(target error) bool { return target == timelineapp.ErrTaskStateConflict }
-func step16TimelineStoreError(err error) error {
+func (e timelineError) Error() string        { return e.cause.Error() }
+func (e timelineError) Unwrap() error        { return e.cause }
+func (e timelineError) Is(target error) bool { return target == timelineapp.ErrTaskStateConflict }
+func timelineStoreError(err error) error {
 	if errors.Is(err, repository.ErrTaskStateConflict) {
-		return step16TimelineError{err}
+		return timelineError{err}
 	}
 	return err
 }
 func (s timelineStore) SaveCompletion(task *model.Task, expected model.TaskStatus) error {
-	return step16TimelineStoreError(s.repo.SaveTaskCompletion(task, expected, nil))
+	return timelineStoreError(s.repo.SaveTaskCompletion(task, expected, nil))
 }
 func (s timelineStore) UpdateTerminal(id, owner string, expected, status model.TaskStatus, stage, message string, at time.Time) (bool, error) {
 	ok, err := s.repo.UpdateTaskTerminalState(id, owner, expected, status, stage, message, at)
-	return ok, step16TimelineStoreError(err)
+	return ok, timelineStoreError(err)
 }
 func (s timelineStore) UpdateProgress(id, owner, stage string, value int) error {
-	return step16TimelineStoreError(s.repo.UpdateTaskProgressForLease(id, owner, stage, value))
+	return timelineStoreError(s.repo.UpdateTaskProgressForLease(id, owner, stage, value))
 }
 func newTimelineRuntime(repo *repository.Repository, svc *Host, submit timelineapp.SubmissionPort) (*timelineapp.Service, error) {
 	if repo == nil || svc == nil || svc.ResourceService == nil {

@@ -206,7 +206,7 @@ func (h *step13HTTP) CreateEcommercePlanningTaskRaw(userID, projectID string, ra
 		return nil, kernel.BadAuthRequest("任务请求包含多余 JSON 内容")
 	}
 	req.TraceID, req.RequestID = traceID, requestID
-	return step16CreateEcommercePlanningTask(h.Host, userID, projectID, req)
+	return createEcommercePlanningTask(h.Host, userID, projectID, req)
 }
 
 var _ handler.EcommerceSkillInstallPort = (*step13HTTP)(nil)

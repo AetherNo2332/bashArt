@@ -13,14 +13,14 @@ import (
 )
 
 type libraryStore struct{ repo *repository.Repository }
-type step16LibraryMappedError struct{ cause error }
+type libraryMappedError struct{ cause error }
 
-func (e step16LibraryMappedError) Error() string        { return e.cause.Error() }
-func (e step16LibraryMappedError) Unwrap() error        { return e.cause }
-func (e step16LibraryMappedError) Is(target error) bool { return target == libraryapp.ErrNotFound }
-func step16LibraryError(err error) error {
+func (e libraryMappedError) Error() string        { return e.cause.Error() }
+func (e libraryMappedError) Unwrap() error        { return e.cause }
+func (e libraryMappedError) Is(target error) bool { return target == libraryapp.ErrNotFound }
+func libraryError(err error) error {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return step16LibraryMappedError{err}
+		return libraryMappedError{err}
 	}
 	return err
 }
@@ -32,9 +32,9 @@ func (s libraryStore) UserAssetsPage(user string, page, size int, f assets.UserA
 }
 func (s libraryStore) UserAssetFacets(user, status string) ([]libraryapp.Facet, []libraryapp.Facet, []libraryapp.Facet, error) {
 	a, b, c, e := s.repo.UserAssetFacets(user, status)
-	return step16LibraryFacets(a), step16LibraryFacets(b), step16LibraryFacets(c), e
+	return libraryFacets(a), libraryFacets(b), libraryFacets(c), e
 }
-func step16LibraryFacets(rows []repository.UserAssetFacetRow) []libraryapp.Facet {
+func libraryFacets(rows []repository.UserAssetFacetRow) []libraryapp.Facet {
 	out := make([]libraryapp.Facet, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, libraryapp.Facet{Key: r.Key, Count: r.Count})
@@ -46,7 +46,7 @@ func (s libraryStore) AssetFolders(user string) ([]model.AssetFolder, error) {
 }
 func (s libraryStore) AssetFolderForUser(user, id string) (*model.AssetFolder, error) {
 	v, e := s.repo.AssetFolderForUser(user, id)
-	return v, step16LibraryError(e)
+	return v, libraryError(e)
 }
 func (s libraryStore) AssetFolderNameExists(user, key, exclude string) (bool, error) {
 	return s.repo.AssetFolderNameExists(user, key, exclude)
@@ -61,10 +61,10 @@ func (s libraryStore) UpdateAssetFolder(v *model.AssetFolder) error {
 	return s.repo.UpdateAssetFolder(v)
 }
 func (s libraryStore) DeleteAssetFolder(user, id string) error {
-	return step16LibraryError(s.repo.DeleteAssetFolder(user, id))
+	return libraryError(s.repo.DeleteAssetFolder(user, id))
 }
 func (s libraryStore) MoveUserAssetsToFolder(user string, ids []string, folder string) error {
-	return step16LibraryError(s.repo.MoveUserAssetsToFolder(user, ids, folder))
+	return libraryError(s.repo.MoveUserAssetsToFolder(user, ids, folder))
 }
 
 type libraryProjection struct{ svc *Host }

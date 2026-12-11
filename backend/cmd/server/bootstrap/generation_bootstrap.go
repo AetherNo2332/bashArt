@@ -55,7 +55,7 @@ func composeGenerationExecution(repo *repository.Repository, svc *Host, dataDir 
 	}
 	media, fallback, err := newTaskMediaRuntime(taskMediaOptions{
 		DataDir: dataDir, Service: svc, Repository: repo, Ingestor: svc.MediaIngestor,
-		Lifecycle:     step16MediaLifecycle{Runtime: func() *taskapp.Runtime { return svc.TaskApplication }},
+		Lifecycle:     mediaLifecycle{Runtime: func() *taskapp.Runtime { return svc.TaskApplication }},
 		ResolveConfig: mediaResolveConfig(get), PrepareVideoQuery: mediaPrepareVideoQuery(get),
 		HydrateProviderRequestID: func(t *model.Task) { taskmod.HydrateProviderRequestID(repo, t) },
 	})
@@ -66,7 +66,7 @@ func composeGenerationExecution(repo *repository.Repository, svc *Host, dataDir 
 	if err != nil {
 		return err
 	}
-	cached = newStep16GeminiExecution(gemini, execution.Transport(), execution.Engine())
+	cached = newGeminiExecution(gemini, execution.Transport(), execution.Engine())
 	svc.TaskMediaRuntime = media
 	svc.GeneratedMediaFallback = fallback
 	svc.GenerationExecution = execution

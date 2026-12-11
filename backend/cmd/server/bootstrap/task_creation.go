@@ -39,9 +39,9 @@ func (a creationTasks) PrepareCreationTask(user string, req cpapp.TaskRequest, a
 	if err != nil {
 		return cpapp.PreparedTask{}, err
 	}
-	return step16PreparedCreation(prepared)
+	return preparedCreation(prepared)
 }
-func step16PreparedCreation(p taskapp.PreparedTask) (cpapp.PreparedTask, error) {
+func preparedCreation(p taskapp.PreparedTask) (cpapp.PreparedTask, error) {
 	v := p.Preparation
 	out := cpapp.PreparedTask{Task: p.Task, Order: v.Order, PinnedRoute: v.PinnedRoute, ChannelID: v.ChannelID, ChannelModelID: v.ChannelModelID, ChannelUpdatedAt: v.ChannelUpdatedAt, ModelUpdatedAt: v.ModelUpdatedAt}
 	var err error
@@ -88,7 +88,7 @@ func resolvedSubmission(svc *Host, req taskapp.ResolvedSubmission) (*model.Task,
 			if err != nil {
 				return cpapp.PreparedTask{}, err
 			}
-			return step16PreparedCreation(p)
+			return preparedCreation(p)
 		},
 		Commit: func(t *model.Task, o *model.BillingOrder, s *model.PlatformSubmission, d *model.DramaJob) error {
 			if d != nil {

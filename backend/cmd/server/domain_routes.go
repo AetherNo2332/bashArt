@@ -113,7 +113,7 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 		Payment:        handler.PaymentPorts{Identity: svc, Payments: svc.PaymentApplication},
 		TaskWrite:      handler.TaskWritePorts{Identity: svc, Tasks: boundary},
 		SystemProxy:    handler.SystemProxyPorts{Identity: svc, Proxy: boundary},
-		Plugins:        handler.PluginPorts{Access: svc, Management: boundary, Eagle: newStep16EagleRuntime()},
+		Plugins:        handler.PluginPorts{Access: svc, Management: boundary, Eagle: newEagleRuntime()},
 		Projects:       handler.ProjectPorts{Identity: svc, Core: boundary, Assets: boundary},
 		Library:        handler.LibraryPorts{Identity: svc, Library: boundary},
 		TaskRead:       handler.TaskReadPorts{Identity: svc, Media: svc},
