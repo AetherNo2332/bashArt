@@ -24,7 +24,7 @@ func newStep16SupportTestService(t *testing.T) (*repository.Repository, *Host, s
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := newAppService(repository.New(db), dataDir)
+	svc := New(repository.New(db), dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
 	repo := svc.HostRepository()
 	settings, err := newSettingsRuntime(repo, svc, dataDir)

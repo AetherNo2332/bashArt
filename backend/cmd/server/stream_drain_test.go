@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/handler"
@@ -138,7 +139,7 @@ func TestServerDrainClosesRealSSERoutesAndFinishesOrdinaryWrite(t *testing.T) {
 
 	repo := repository.New(db)
 	dataDir := t.TempDir()
-	svc := newAppService(repo, dataDir)
+	svc := bootstrap.New(repo, dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
 	if err := prepareTaskServices(svc, repo, dataDir); err != nil {
 		t.Fatal(err)
@@ -476,7 +477,7 @@ func prepareDrainProcessDatabase(t *testing.T, path string, dataDir string) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := newAppService(repository.New(db), dataDir)
+	svc := bootstrap.New(repository.New(db), dataDir)
 	if err := prepareTaskServices(svc, svc.HostRepository(), dataDir); err != nil {
 		_ = svc.Close()
 		t.Fatal(err)

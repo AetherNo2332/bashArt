@@ -32,7 +32,7 @@ func newStep15RepositoryAuthorityFixture(t *testing.T) (*repository.Repository, 
 		t.Fatal(err)
 	}
 	original := repository.New(db)
-	svc := newAppService(original, t.TempDir())
+	svc := New(original, t.TempDir())
 	t.Cleanup(func() { _ = svc.Close() })
 	configured := svc.HostRepository()
 	if configured == nil || configured == original || configured != svc.HostRepository() {

@@ -937,11 +937,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/drama_runtime.go:boundary:dramaPlatform",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/drama_runtime.go:boundary:newDramaRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1367,17 +1362,7 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/media_ingest.go:boundary:newAppService",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/media_runtime.go:boundary:newMediaRuntime",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/media_runtime.go:boundary:processingModels",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -2532,11 +2517,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:dramaWorker:cmd_receiver_methods",
-      "max": 6,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:generationHost:cmd_receiver_methods",
       "max": 30,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -2824,11 +2804,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step15_drama_runtime.go:boundary:dramaPlatform",
-      "to": "cmd/server/bootstrap/drama_runtime.go:boundary:dramaPlatform",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step15_drama_runtime.go:boundary:newStep15DramaRuntime",
       "to": "cmd/server/bootstrap/drama_runtime.go:boundary:newDramaRuntime",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
@@ -2846,11 +2821,6 @@
     {
       "from": "cmd/server/bootstrap/step15_media_runtime.go:boundary:newStep15MediaRuntime",
       "to": "cmd/server/bootstrap/media_runtime.go:boundary:newMediaRuntime",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_media_runtime.go:boundary:step15ProcessingModels",
-      "to": "cmd/server/bootstrap/media_runtime.go:boundary:processingModels",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {

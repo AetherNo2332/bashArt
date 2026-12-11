@@ -11,6 +11,7 @@ import (
 
 	"context"
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/handler"
@@ -45,7 +46,7 @@ func TestCanvasAPIDomainPorts(t *testing.T) {
 	}
 	repo := repository.New(db)
 	dataDir := t.TempDir()
-	svc := newAppService(repo, dataDir)
+	svc := bootstrap.New(repo, dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
 	if err := prepareTaskServices(svc, repo, dataDir); err != nil {
 		t.Fatal(err)

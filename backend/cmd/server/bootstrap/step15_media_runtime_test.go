@@ -9,9 +9,7 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
-	"yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/billing"
-	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 	"yingce/backend/internal/provider/videoprocessing"
@@ -27,10 +25,10 @@ func (r step15MediaTestRegistry) ProtocolRegistry() *protocol.Registry { return 
 // must keep resolving it per call instead of capturing a nil instance.
 func TestStep15MediaProbeResolvesResourcesPerCall(t *testing.T) {
 	calls := 0
-	probe := mediaProbe{resources: func() *resource.Service {
+	probe := billing.NewLateMediaProbe(func() billing.MediaProbe {
 		calls++
 		return nil
-	}}
+	})
 	if calls != 0 {
 		t.Fatalf("resolver calls after construction = %d, want 0", calls)
 	}
@@ -43,7 +41,7 @@ func TestStep15MediaProbeResolvesResourcesPerCall(t *testing.T) {
 }
 
 func TestStep15MediaProbeWithoutResolverFailsClosed(t *testing.T) {
-	if _, err := (mediaProbe{}).ProbeStoredResourceMedia(context.Background(), &model.Resource{}); !errors.Is(err, billing.ErrMediaEstimatorUnavailable) {
+	if _, err := billing.NewLateMediaProbe(nil).ProbeStoredResourceMedia(context.Background(), &model.Resource{}); !errors.Is(err, billing.ErrMediaEstimatorUnavailable) {
 		t.Fatalf("probe error = %v, want %v", err, billing.ErrMediaEstimatorUnavailable)
 	}
 }
@@ -81,11 +79,11 @@ func TestStep15ProcessingModelsResolvesModelRuntimePerCall(t *testing.T) {
 	}
 
 	calls := 0
-	models := processingModels{
-		repo:         repo,
-		registry:     step15MediaTestRegistry{registry: registry},
-		modelRuntime: func() *logicalmodel.Runtime { calls++; return nil },
-	}
+	models := videoprocessing.NewChannelModelLookup(videoprocessing.ChannelModelLookupOptions{
+		Store:      repo,
+		Registry:   step15MediaTestRegistry{registry: registry},
+		Normalizer: func() videoprocessing.CapabilityNormalizer { calls++; return nil },
+	})
 	if calls != 0 {
 		t.Fatalf("resolver calls after construction = %d, want 0", calls)
 	}

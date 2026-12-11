@@ -138,10 +138,8 @@ func validateDramaJobsWorker(worker drama.WorkerPort) error {
 		return drama.ErrTaskControlUnavailable
 	}
 	// A nonnil interface can wrap an adapter whose lifecycle was never wired.
-	if host, ok := worker.(*dramaWorker); ok {
-		if host.worker == nil || host.wake == nil || host.dispatch == nil {
-			return drama.ErrTaskControlUnavailable
-		}
+	if host, ok := worker.(*drama.WorkerAdapter); ok && !host.Available() {
+		return drama.ErrTaskControlUnavailable
 	}
 	return nil
 }

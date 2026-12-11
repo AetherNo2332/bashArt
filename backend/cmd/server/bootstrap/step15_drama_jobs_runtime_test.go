@@ -12,13 +12,13 @@ import (
 )
 
 func TestDramaJobsRejectsIncompleteWorker(t *testing.T) {
-	var typedNil *dramaWorker
+	var typedNil *drama.WorkerAdapter
 	for _, worker := range []drama.WorkerPort{
 		nil,
 		typedNil,
-		&dramaWorker{},
-		&dramaWorker{worker: &platform.Worker{}, wake: make(chan struct{}, 1)},
-		&dramaWorker{worker: &platform.Worker{}, dispatch: func() {}},
+		&drama.WorkerAdapter{},
+		drama.NewWorkerAdapter(drama.WorkerOptions{Lifecycle: &platform.Worker{}}),
+		drama.NewWorkerAdapter(drama.WorkerOptions{Lifecycle: &platform.Worker{}, Dispatch: func() {}}),
 	} {
 		if err := validateDramaJobsWorker(worker); !errors.Is(err, drama.ErrTaskControlUnavailable) {
 			t.Fatalf("incomplete worker accepted: %T, error=%v", worker, err)
@@ -29,7 +29,7 @@ func TestDramaJobsRejectsIncompleteWorker(t *testing.T) {
 func TestDramaJobsRejectsMissingDependenciesBeforeCommit(t *testing.T) {
 	svc, db, _ := newDramaExportTestService(t)
 	options := dramaExportTestJobOptions(svc, repository.New(db))
-	var typedNilWorker *dramaWorker
+	var typedNilWorker *drama.WorkerAdapter
 	var typedNilCoordinator *platform.Coordinator
 	for _, test := range []struct {
 		name   string
@@ -39,7 +39,7 @@ func TestDramaJobsRejectsMissingDependenciesBeforeCommit(t *testing.T) {
 		{"repository", func(o *dramaJobsOptions) { o.Repository = nil }},
 		{"worker", func(o *dramaJobsOptions) { o.Worker = nil }},
 		{"typed nil worker", func(o *dramaJobsOptions) { o.Worker = typedNilWorker }},
-		{"empty worker adapter", func(o *dramaJobsOptions) { o.Worker = &dramaWorker{} }},
+		{"empty worker adapter", func(o *dramaJobsOptions) { o.Worker = &drama.WorkerAdapter{} }},
 		{"coordinator", func(o *dramaJobsOptions) { o.Coordinator = typedNilCoordinator }},
 		{"ffmpeg callback", func(o *dramaJobsOptions) { o.FFmpegBinary = nil }},
 		{"probe callback", func(o *dramaJobsOptions) { o.ProbeAudio = nil }},

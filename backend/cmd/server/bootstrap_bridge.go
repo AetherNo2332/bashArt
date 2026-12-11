@@ -4,7 +4,6 @@ import "yingce/backend/cmd/server/bootstrap"
 
 var decodeTaskWire = bootstrap.DecodeTaskWire
 var ensureBuiltinWorkbenchCatalog = bootstrap.EnsureBuiltinWorkbenchCatalog
-var newAppService = bootstrap.NewAppService
 var newPaymentRuntime = bootstrap.NewPaymentRuntime
 var newSettingsRuntime = bootstrap.NewSettingsRuntime
 var newProjectRuntime = bootstrap.NewProjectRuntime
