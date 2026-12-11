@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test";
 
 import manifestJson from "@/lib/canvas/canvas-capability.generated.json";
 import {
-    getEditableFields,
     getFieldEnum,
     getFieldSpec,
     getManifestType,
@@ -78,18 +77,17 @@ describe("browser facade 字段契约来自 capability manifest", () => {
         expect(isFieldVisible("config", "workflowProvider")).toBe(true);
     });
 
-    test("可编辑字段严格是 Editable && Writable", () => {
-        const text = getEditableFields("text").map((field) => field.path);
-        expect(text).toContain("metadata.composerContent");
-        expect(text).not.toContain("metadata.content"); // content 可就地编辑但 writable=false，仅 patch 通道不可写
-
-        for (const field of [...getEditableFields("config"), ...getEditableFields("video")]) {
-            expect(field.editable && field.writable).toBe(true);
-        }
-        expect(getEditableFields("config").map((field) => field.path)).toContain("metadata.generationMode");
-        expect(getEditableFields("config").map((field) => field.path)).toContain("metadata.workflowProvider");
-        expect(isFieldEditable("text", "metadata.content")).toBe(false);
+    test("可编辑判定严格是 Editable && Writable", () => {
+        // getEditableFields 的 editable && writable 过滤把 UI 就地编辑的 text/markdown.content 排除在外，
+        // 与 isFieldEditable 同一份判据却口径不同，已删除；可编辑面统一读 isFieldEditable。
         expect(isFieldEditable("text", "metadata.composerContent")).toBe(true);
+        expect(isFieldEditable("text", "metadata.content")).toBe(false); // content 可就地编辑但 writable=false，仅 patch 通道不可写
+        expect(isFieldEditable("config", "metadata.generationMode")).toBe(true);
+        expect(isFieldEditable("config", "metadata.workflowProvider")).toBe(true);
+        for (const [type, field] of [["config", "metadata.generationMode"], ["video", "metadata.videoEditOperation"]] as const) {
+            const spec = getFieldSpec(type, field)!;
+            expect(spec.editable && spec.writable).toBe(true);
+        }
         expect(getFieldSpec("text", "metadata.content")!.editable).toBe(true); // UI 就地编辑读 Fields.Editable
     });
 
@@ -110,13 +108,13 @@ describe("browser facade 字段契约来自 capability manifest", () => {
 
         expect(getManifestType("character")).toMatchObject({ variant: "character", baseType: "text" });
         expect(getVisibleFields("character", "character").map((field) => field.path)).toEqual(["metadata.locked"]);
-        expect(getEditableFields("character", "character")).toEqual([]);
+        expect(isFieldEditable("character", "metadata.locked", "character")).toBe(false);
         expect(getManifestType("script")?.visualOnly).toBe(true);
 
         const pluginType = "vendor:custom-node";
         expect(getFieldSpec(pluginType, "metadata.content")).toBeUndefined();
         expect(getVisibleFields(pluginType)).toEqual([]);
-        expect(getEditableFields(pluginType)).toEqual([]);
+        expect(isFieldEditable(pluginType, "metadata.content")).toBe(false);
         expect(getFieldEnum(pluginType, "metadata.content")).toBeUndefined();
     });
 

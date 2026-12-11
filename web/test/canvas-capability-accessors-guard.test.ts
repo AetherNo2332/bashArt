@@ -4,17 +4,15 @@ import manifestJson from "../src/lib/canvas/canvas-capability.generated.json";
 import {
     CAPABILITY_MANIFEST_HASH,
     CAPABILITY_MANIFEST_SCHEMA_VERSION,
-    getDocumentFieldSpec,
-    getDocumentMergePolicy,
-    getEditableFields,
+    getDocumentFields,
     getFieldEnum,
     getFieldSpec,
     getManifestType,
     getStoryboardVisibleColumnEnum,
     getTaskContract,
     getVisibleFields,
+    isFieldEditable,
     isTaskResultKey,
-    isTaskResultPath,
 } from "@/lib/canvas/capability-manifest";
 
 type GoldenField = {
@@ -89,7 +87,7 @@ function goldenFields(entry: GoldenType, face: "visible" | "editable"): GoldenFi
 describe("三面访问器与 capability golden 对齐", () => {
     test("版本、hash 与声明存在性对齐 v7 golden", () => {
         expect(golden.schemaVersion).toBe("canvas-capabilities/v7");
-        expect(golden.hash).toBe("4f742cb200c07d2b4cf8af7ac2fd7d074364aebcabdb8712eaad0fe7f16d5387");
+        expect(golden.hash).toBe("86c40194e9dc584a1a1b35bcb659dc45b91efe11c53e7b4b05ff4e654da4f3e2");
         expect(CAPABILITY_MANIFEST_SCHEMA_VERSION).toBe(golden.schemaVersion);
         expect(CAPABILITY_MANIFEST_HASH).toBe(golden.hash);
         expect(golden.documentFields.idCounters?.mergePolicy).toBe("high-water");
@@ -97,12 +95,14 @@ describe("三面访问器与 capability golden 对齐", () => {
         expect(golden.taskContract.resultMergePolicy).toBe("task-fence");
     });
 
-    test("document field 与 task contract 三面访问器从 golden 读取声明", () => {
-        expect(getDocumentFieldSpec("idCounters")?.mergePolicy).toBe(golden.documentFields.idCounters?.mergePolicy);
-        expect(getDocumentMergePolicy("idCounters")).toBe("high-water");
-        expect(getDocumentMergePolicy("title")).toBe("exact-cas");
-        expect(getDocumentFieldSpec("edgePresentation")?.optional).toBe(true);
-        expect(getDocumentFieldSpec("title")?.optional).toBeUndefined();
+    test("document field 与 task contract 访问器从 golden 读取声明", () => {
+        // getDocumentFieldSpec / getDocumentMergePolicy / isTaskResultPath 无生产消费方已删除；
+        // 剩下的声明口是 getDocumentFields（按 order 排序）与 isTaskResultKey（key 粒度）。
+        const fields = getDocumentFields();
+        expect(fields.map((field) => field.path).sort()).toEqual(Object.values(golden.documentFields).map((field) => field.path).sort());
+        expect(fields.find((field) => field.path === "idCounters")?.mergePolicy).toBe(golden.documentFields.idCounters?.mergePolicy);
+        expect(fields.find((field) => field.path === "edgePresentation")?.optional).toBe(true);
+        expect(fields.find((field) => field.path === "title")?.optional).toBeUndefined();
 
         expect(getTaskContract()).toEqual(golden.taskContract);
         const contract = getTaskContract();
@@ -110,8 +110,6 @@ describe("三面访问器与 capability golden 对齐", () => {
         for (const key of contract.resultKeys) expect(isTaskResultKey(key)).toBe(true);
         expect(isTaskResultKey(`${contract.prefix}Anything`)).toBe(true);
         expect(isTaskResultKey("custom")).toBe(false);
-        expect(isTaskResultPath(`${contract.metadataPrefix}status`)).toBe(true);
-        expect(isTaskResultPath("title")).toBe(false);
 
         contract.resultKeys.push("__guard_mutation__");
         expect(getTaskContract().resultKeys).toEqual(golden.taskContract.resultKeys);
@@ -120,7 +118,6 @@ describe("三面访问器与 capability golden 对齐", () => {
     test("普通类型 video：可见/可写字段面与 videoEditOperation 枚举逐字段一致", () => {
         const entry = goldenType("video");
         expect(getVisibleFields("video")).toEqual(goldenFields(entry, "visible"));
-        expect(getEditableFields("video")).toEqual(goldenFields(entry, "editable"));
 
         const field = goldenField(entry, "metadata.videoEditOperation");
         expect(field.enum).toBeDefined();
@@ -128,7 +125,7 @@ describe("三面访问器与 capability golden 对齐", () => {
         expect(getFieldEnum("video", "metadata.videoEditOperation")).toEqual(field.enum);
         expect(getFieldSpec("video", "metadata.videoEditOperation")).toEqual(field);
         expect(getVisibleFields("video").some((item) => item.path === field.path)).toBe(true);
-        expect(getEditableFields("video").some((item) => item.path === field.path)).toBe(true);
+        expect(isFieldEditable("video", field.path)).toBe(true);
 
         const copy = getFieldEnum("video", "metadata.videoEditOperation")!;
         copy.push("__guard_mutation__");
@@ -140,7 +137,6 @@ describe("三面访问器与 capability golden 对齐", () => {
         expect(entry.variant).toBe("character");
         expect(getManifestType("character", "character")?.variant).toBe("character");
         expect(getVisibleFields("character", "character")).toEqual(goldenFields(entry, "visible"));
-        expect(getEditableFields("character", "character")).toEqual(goldenFields(entry, "editable"));
 
         const field = goldenField(entry, "metadata.locked");
         expect(field.enum).toBeUndefined();
@@ -151,7 +147,6 @@ describe("三面访问器与 capability golden 对齐", () => {
     test("普通类型 config：generationMode/workflowProvider 枚举与 golden 一致", () => {
         const entry = goldenType("config");
         expect(getVisibleFields("config")).toEqual(goldenFields(entry, "visible"));
-        expect(getEditableFields("config")).toEqual(goldenFields(entry, "editable"));
 
         for (const path of ["metadata.generationMode", "metadata.workflowProvider"]) {
             const field = goldenField(entry, path);
@@ -164,7 +159,6 @@ describe("三面访问器与 capability golden 对齐", () => {
     test("script：visibleColumns 字段面与 patchFields 枚举回退口径一致", () => {
         const entry = goldenType("script");
         expect(getVisibleFields("script")).toEqual(goldenFields(entry, "visible"));
-        expect(getEditableFields("script")).toEqual(goldenFields(entry, "editable"));
 
         const field = goldenField(entry, "metadata.storyboard.visibleColumns");
         expect(field.path).toBe("metadata.storyboard.visibleColumns");
@@ -176,6 +170,6 @@ describe("三面访问器与 capability golden 对齐", () => {
         expect(patchEnum).toBeDefined();
         expect(getStoryboardVisibleColumnEnum()).toEqual(patchEnum);
         expect(getVisibleFields("script").some((item) => item.path === field.path)).toBe(true);
-        expect(getEditableFields("script").some((item) => item.path === field.path)).toBe(false);
+        expect(isFieldEditable("script", field.path)).toBe(false);
     });
 });

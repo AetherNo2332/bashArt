@@ -35,6 +35,10 @@ func cloudAgentGenerationSpec(a GenerationSpecInput, refs map[string]any, resolv
 		for key, value := range resolvedConfig {
 			config[key] = value
 		}
+		// 写回路径拿到的任务配置必然带 count：admission 按插件声明的默认值回填了它。
+		// 但 count 是画布拆单数，不是模型能力选项，不属于 generationSpec.options，
+		// 因此回填合同前显式剔除，否则已存节点仍会带上前端合同字段表里没有的键。
+		delete(config, "count")
 		var err error
 		options, err = contract.OptionsFromTaskConfig(a.Mode, config)
 		if err != nil {
@@ -79,9 +83,10 @@ func cloudAgentGenerationSpec(a GenerationSpecInput, refs map[string]any, resolv
 	return spec, spec.Validate()
 }
 
+// count 是画布拆单数，由节点 metadata.count 承载：画布按它拆出多个独立 task。
+// 它不是模型能力选项，因此不能写进 generationSpec.options —— 前端的合同字段表
+// （GENERATION_OPTION_FIELDS）已不含 count，多出的键会让整张节点读取失败。
 func cloudAgentApplyImageGenerationOptions(options *contract.Options, a GenerationSpecInput) {
-	count := 1
-	options.Count = &count
 	if a.Quality != "" {
 		options.Quality = &a.Quality
 	}

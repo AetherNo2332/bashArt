@@ -9,7 +9,6 @@ export type Options = {
     imageResolution?: string;
     imageParameters?: string;
     quality?: string;
-    count?: number;
     transparentBackground?: boolean;
     durationSeconds?: number;
     resolution?: string;
@@ -18,8 +17,6 @@ export type Options = {
     audioVoice?: string;
     audioFormat?: string;
     audioSpeed?: string;
-    audioLanguage?: string;
-    audioDialect?: string;
     audioInstructions?: string;
 };
 
@@ -44,150 +41,225 @@ export type GenerationSpec = {
     textInputMode: "prompt-only" | "append-sources";
 };
 
+export type GenerationOptionControl = "select" | "text" | "text-with-options" | "textarea" | "number" | "switch" | "size-picker" | "parameters" | "hidden";
+
 export const GENERATION_OPTION_FIELDS = [
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "size-picker",
         "kind": "string",
         "modes": [
             "image",
             "video"
         ],
         "name": "size",
-        "node": "size",
         "task": "size"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "select",
         "kind": "string",
         "modes": [
             "image"
         ],
         "name": "imageResolution",
-        "node": "imageResolution",
         "task": "imageResolution"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "parameters",
         "kind": "string",
         "modes": [
             "image"
         ],
         "name": "imageParameters",
-        "node": "imageParameters",
         "task": "imageParameters"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "select",
         "kind": "string",
         "modes": [
             "image"
         ],
         "name": "quality",
-        "node": "quality",
         "task": "quality"
     },
     {
-        "kind": "number",
-        "modes": [
-            "image"
-        ],
-        "name": "count",
-        "node": "count",
-        "task": "count"
-    },
-    {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "switch",
         "kind": "boolean",
         "modes": [
             "image"
         ],
         "name": "transparentBackground",
-        "node": "transparentBackground",
         "task": "transparentBackground"
     },
     {
+        "constraint": {
+            "min": 0,
+            "max": 86400,
+            "step": 1,
+            "allowEmpty": false
+        },
+        "control": "number",
         "kind": "number",
         "modes": [
             "video"
         ],
         "name": "durationSeconds",
-        "node": "seconds",
         "task": "videoSeconds"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "select",
         "kind": "string",
         "modes": [
             "video"
         ],
         "name": "resolution",
-        "node": "vquality",
         "task": "vquality"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "switch",
         "kind": "boolean",
         "modes": [
             "video"
         ],
         "name": "generateAudio",
-        "node": "generateAudio",
         "task": "videoGenerateAudio"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "switch",
         "kind": "boolean",
         "modes": [
             "video"
         ],
         "name": "watermark",
-        "node": "watermark",
         "task": "videoWatermark"
     },
     {
+        "constraint": {
+            "allowEmpty": true
+        },
+        "control": "text-with-options",
         "kind": "string",
         "modes": [
             "audio"
         ],
         "name": "audioVoice",
-        "node": "audioVoice",
         "task": "audioVoice"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "select",
         "kind": "string",
         "modes": [
             "audio"
         ],
         "name": "audioFormat",
-        "node": "audioFormat",
         "task": "audioFormat"
     },
     {
+        "constraint": {
+            "min": 0.25,
+            "max": 4,
+            "step": 0.05,
+            "allowEmpty": false
+        },
+        "control": "number",
         "kind": "string",
         "modes": [
             "audio"
         ],
         "name": "audioSpeed",
-        "node": "audioSpeed",
         "task": "audioSpeed"
     },
     {
-        "kind": "string",
-        "modes": [
-            "audio"
-        ],
-        "name": "audioLanguage",
-        "node": "audioLanguage",
-        "task": "audioLanguage"
-    },
-    {
-        "kind": "string",
-        "modes": [
-            "audio"
-        ],
-        "name": "audioDialect",
-        "node": "audioDialect",
-        "task": "audioDialect"
-    },
-    {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "textarea",
         "kind": "string",
         "modes": [
             "audio"
         ],
         "name": "audioInstructions",
-        "node": "audioInstructions",
         "task": "audioInstructions"
     }
 ] as const;
+
+export const GENERATION_OPTION_MIRROR_KEYS = {
+    "audioFormat": {
+        "key": "audioFormat",
+        "type": "string"
+    },
+    "audioInstructions": {
+        "key": "audioInstructions",
+        "type": "string"
+    },
+    "audioSpeed": {
+        "key": "audioSpeed",
+        "type": "string"
+    },
+    "audioVoice": {
+        "key": "audioVoice",
+        "type": "string"
+    },
+    "durationSeconds": {
+        "key": "seconds",
+        "type": "string"
+    },
+    "generateAudio": {
+        "key": "generateAudio",
+        "type": "string"
+    },
+    "imageParameters": {
+        "key": "imageParameters",
+        "type": "string"
+    },
+    "imageResolution": {
+        "key": "imageResolution",
+        "type": "string"
+    },
+    "quality": {
+        "key": "quality",
+        "type": "string"
+    },
+    "resolution": {
+        "key": "vquality",
+        "type": "string"
+    },
+    "size": {
+        "key": "size",
+        "type": "string"
+    },
+    "transparentBackground": {
+        "key": "transparentBackground",
+        "type": "string"
+    },
+    "watermark": {
+        "key": "watermark",
+        "type": "string"
+    }
+} as const;
