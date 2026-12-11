@@ -8,7 +8,6 @@ import (
 	"time"
 	"unicode/utf8"
 	"yingce/backend/internal/agent/checkpointpatch"
-	agentcheckpoint "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/runlife"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionevent"
@@ -550,7 +549,7 @@ var workspaceView = agentworkspace.ViewOf
 var workspacePrompt = agentworkspace.SnapshotPrompt
 
 func cloudAgentCheckpointStateWithPatch(state *cloudAgentRuntime, updated json.RawMessage, changes []checkpointpatch.Change) (cloudAgentRuntime, error) {
-	next, err := agentcheckpoint.ApplyChanges(*state, updated, changes)
+	next, err := checkpointpatch.ApplyChanges(*state, updated, changes)
 	if err != nil {
 		return cloudAgentRuntime{}, err
 	}

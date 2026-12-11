@@ -1,20 +1,18 @@
-package context
+package checkpointpatch
 
 import (
 	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
-
-	"yingce/backend/internal/agent/checkpointpatch"
 )
 
 // ApplyChanges copies state, projects the changed top-level JSON fields, and
 // returns the updated value. It is the only struct-level compatibility
-// projection; field tags and zero-value deletion follow the existing
-// checkpointpatch semantics. Process-local untagged fields are the caller's
-// responsibility and are not touched.
-func ApplyChanges[T any](state T, updated json.RawMessage, changes []checkpointpatch.Change) (T, error) {
+// projection; field tags and zero-value deletion follow the patch semantics.
+// Process-local untagged fields are the caller's responsibility and are not
+// touched.
+func ApplyChanges[T any](state T, updated json.RawMessage, changes []Change) (T, error) {
 	var zero T
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(updated, &fields); err != nil {

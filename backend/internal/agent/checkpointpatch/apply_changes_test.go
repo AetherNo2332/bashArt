@@ -1,10 +1,8 @@
-package context
+package checkpointpatch
 
 import (
 	"encoding/json"
 	"testing"
-
-	"yingce/backend/internal/agent/checkpointpatch"
 )
 
 type applyChangesNested struct {
@@ -22,7 +20,7 @@ type applyChangesTarget struct {
 func TestApplyChangesCopiesAndProjectsTouchedFields(t *testing.T) {
 	nested := &applyChangesNested{Value: "old"}
 	state := applyChangesTarget{Title: "old", Count: 2, Nested: nested, Local: "process", Plain: "local"}
-	next, err := ApplyChanges(state, json.RawMessage(`{"title":"new","count":9,"nested":null}`), []checkpointpatch.Change{
+	next, err := ApplyChanges(state, json.RawMessage(`{"title":"new","count":9,"nested":null}`), []Change{
 		{Path: []string{"title"}},
 		{Path: []string{"count"}},
 		{Path: []string{"nested"}},
@@ -44,7 +42,7 @@ func TestApplyChangesCopiesAndProjectsTouchedFields(t *testing.T) {
 func TestApplyChangesZeroesAbsentTouchedField(t *testing.T) {
 	nested := &applyChangesNested{Value: "keep"}
 	state := applyChangesTarget{Title: "old", Count: 5, Nested: nested}
-	next, err := ApplyChanges(state, json.RawMessage(`{"count":7}`), []checkpointpatch.Change{
+	next, err := ApplyChanges(state, json.RawMessage(`{"count":7}`), []Change{
 		{Path: []string{"title"}},
 		{Path: []string{"count"}},
 	})
@@ -60,7 +58,7 @@ func TestApplyChangesZeroesAbsentTouchedField(t *testing.T) {
 }
 
 func TestApplyChangesRejectsUnsupportedField(t *testing.T) {
-	_, err := ApplyChanges(applyChangesTarget{}, json.RawMessage(`{}`), []checkpointpatch.Change{
+	_, err := ApplyChanges(applyChangesTarget{}, json.RawMessage(`{}`), []Change{
 		{Path: []string{"missing"}},
 	})
 	if err == nil {
@@ -69,7 +67,7 @@ func TestApplyChangesRejectsUnsupportedField(t *testing.T) {
 }
 
 func TestApplyChangesRejectsFieldDecodeFailure(t *testing.T) {
-	_, err := ApplyChanges(applyChangesTarget{}, json.RawMessage(`{"count":"not-a-number"}`), []checkpointpatch.Change{
+	_, err := ApplyChanges(applyChangesTarget{}, json.RawMessage(`{"count":"not-a-number"}`), []Change{
 		{Path: []string{"count"}},
 	})
 	if err == nil {
