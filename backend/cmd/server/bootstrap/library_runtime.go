@@ -1,147 +1,15 @@
 package bootstrap
 
 import (
-	"encoding/json"
-	"errors"
-	"gorm.io/gorm"
-	"yingce/backend/internal/assets"
 	libraryapp "yingce/backend/internal/assets/library/application"
-	"yingce/backend/internal/canvas"
-	"yingce/backend/internal/model"
-	projectapp "yingce/backend/internal/project/application"
+	projectadapters "yingce/backend/internal/project/adapters"
 	"yingce/backend/internal/repository"
+	librarystore "yingce/backend/internal/repository/librarystore"
 )
-
-type libraryStore struct{ repo *repository.Repository }
-type libraryMappedError struct{ cause error }
-
-func (e libraryMappedError) Error() string        { return e.cause.Error() }
-func (e libraryMappedError) Unwrap() error        { return e.cause }
-func (e libraryMappedError) Is(target error) bool { return target == libraryapp.ErrNotFound }
-func libraryError(err error) error {
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return libraryMappedError{err}
-	}
-	return err
-}
-
-var _ libraryapp.Store = libraryStore{}
-
-func (s libraryStore) UserAssetsPage(user string, page, size int, f assets.UserAssetPageFilter) ([]model.Asset, int64, error) {
-	return s.repo.UserAssetsPage(user, page, size, repository.UserAssetPageFilter{Kind: f.Kind, Category: f.Category, FolderID: f.FolderID, Uncategorized: f.Uncategorized, Status: f.Status, Query: f.Query})
-}
-func (s libraryStore) UserAssetFacets(user, status string) ([]libraryapp.Facet, []libraryapp.Facet, []libraryapp.Facet, error) {
-	a, b, c, e := s.repo.UserAssetFacets(user, status)
-	return libraryFacets(a), libraryFacets(b), libraryFacets(c), e
-}
-func libraryFacets(rows []repository.UserAssetFacetRow) []libraryapp.Facet {
-	out := make([]libraryapp.Facet, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, libraryapp.Facet{Key: r.Key, Count: r.Count})
-	}
-	return out
-}
-func (s libraryStore) AssetFolders(user string) ([]model.AssetFolder, error) {
-	return s.repo.AssetFolders(user)
-}
-func (s libraryStore) AssetFolderForUser(user, id string) (*model.AssetFolder, error) {
-	v, e := s.repo.AssetFolderForUser(user, id)
-	return v, libraryError(e)
-}
-func (s libraryStore) AssetFolderNameExists(user, key, exclude string) (bool, error) {
-	return s.repo.AssetFolderNameExists(user, key, exclude)
-}
-func (s libraryStore) NextAssetFolderPosition(user string) (int, error) {
-	return s.repo.NextAssetFolderPosition(user)
-}
-func (s libraryStore) CreateAssetFolder(v *model.AssetFolder) error {
-	return s.repo.CreateAssetFolder(v)
-}
-func (s libraryStore) UpdateAssetFolder(v *model.AssetFolder) error {
-	return s.repo.UpdateAssetFolder(v)
-}
-func (s libraryStore) DeleteAssetFolder(user, id string) error {
-	return libraryError(s.repo.DeleteAssetFolder(user, id))
-}
-func (s libraryStore) MoveUserAssetsToFolder(user string, ids []string, folder string) error {
-	return libraryError(s.repo.MoveUserAssetsToFolder(user, ids, folder))
-}
-
-type libraryProjection struct{ svc *Host }
-
-func (h libraryProjection) ListPayload(asset model.Asset) json.RawMessage {
-	return canvas.ClientAssetListPayload(asset)
-}
-func (h libraryProjection) CharacterPayload(userID string, asset model.Asset, raw json.RawMessage) json.RawMessage {
-	if h.svc == nil || h.svc.ProjectRuntime == nil {
-		return raw
-	}
-	card, err := h.svc.ProjectRuntime.CharacterCard(userID, &asset)
-	if err != nil {
-		return raw
-	}
-	var payload map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &payload); err != nil || payload == nil {
-		return raw
-	}
-	var data map[string]json.RawMessage
-	if err := json.Unmarshal(payload["data"], &data); err != nil || data == nil {
-		data = make(map[string]json.RawMessage)
-	}
-	fields := struct {
-		Definition            json.RawMessage `json:"definition"`
-		Version               int             `json:"version"`
-		VisualStatus          string          `json:"visualStatus"`
-		VoiceStatus           string          `json:"voiceStatus"`
-		CoverStorageKey       string          `json:"coverStorageKey,omitempty"`
-		VoiceName             *string         `json:"voiceName,omitempty"`
-		VoiceSampleStorageKey string          `json:"voiceSampleStorageKey,omitempty"`
-	}{Definition: card.Definition, Version: card.Version, VisualStatus: card.VisualStatus, VoiceStatus: card.VoiceStatus}
-	if cover := characterCoverResourceID(card); cover != "" {
-		fields.CoverStorageKey = "resource:" + cover
-	}
-	if card.Voice != nil {
-		fields.VoiceName = &card.Voice.Profile.Name
-		if card.Voice.Profile.SampleResourceID != "" {
-			fields.VoiceSampleStorageKey = "resource:" + card.Voice.Profile.SampleResourceID
-		}
-	}
-	patch, err := json.Marshal(fields)
-	if err != nil {
-		return raw
-	}
-	var updates map[string]json.RawMessage
-	if err := json.Unmarshal(patch, &updates); err != nil {
-		return raw
-	}
-	for key, value := range updates {
-		data[key] = value
-	}
-	payload["data"], err = json.Marshal(data)
-	if err != nil {
-		return raw
-	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return raw
-	}
-	return encoded
-}
-
-func characterCoverResourceID(card projectapp.CharacterCardSummary) string {
-	for _, role := range []string{"turnaround_sheet", "primary", "front"} {
-		for _, representation := range card.Representations {
-			if representation.Role == role && representation.ResourceID != "" {
-				return representation.ResourceID
-			}
-		}
-	}
-	return ""
-}
 
 func newLibraryRuntime(repo *repository.Repository, svc *Host) (*libraryapp.Service, error) {
 	if repo == nil || svc == nil {
 		return nil, libraryapp.ErrUnavailable
 	}
-	return libraryapp.New(libraryStore{repo}, libraryProjection{svc}, svc.ResourceStorageLocker())
+	return libraryapp.New(librarystore.New(repo), projectadapters.NewLibraryProjection(svc.ProjectRuntime), svc.ResourceStorageLocker())
 }
