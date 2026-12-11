@@ -1,123 +1,48 @@
 package bootstrap
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+
 	"yingce/backend/internal/ecommerceagent"
-	ecommerceapp "yingce/backend/internal/ecommercecatalog/application"
+	"yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/generation"
-	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/prompts"
-	taskmod "yingce/backend/internal/task"
-	workflowapp "yingce/backend/internal/tools/workflow/application"
+	"yingce/backend/internal/provider/text"
 )
 
-type EcommerceDraft = ecommerceapp.EcommerceDraft
-
 func (s *generationRuntime) processWorkflowGenerationTask(ctx context.Context, userID string, input generation.Input) (map[string]interface{}, error) {
-	if err := s.workflow.RequireWorkflowPluginForInterface(input.Config.InterfaceType); err != nil {
-		return nil, err
+	if !s.ready() {
+		return nil, generation.ErrExecutionUnavailable
 	}
-	if err := generation.ValidateWorkflowProviderPromptLength(input); err != nil {
-		return nil, err
-	}
-	if err := validateWorkflowConfig(input.Mode, input.Config); err != nil {
-		return nil, err
-	}
-	// 工作流参数由工作流字段定义校验，普通模型能力配置不能覆盖它们。
-	if generation.ExecutionProviderRequestID(ctx) == "" {
-		if err := s.hydrator.Hydrate(userID, &input, generation.MediaHydrationPolicy{}); err != nil {
-			return nil, err
-		}
-	}
-	raw, err := s.workflow.Run(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	var result map[string]any
-	err = logicalmodel.DecodeStateJSON(raw, &result)
-	return result, err
+	return s.workflow.DispatchTask(ctx, userID, input, func(userID string, input *generation.Input) error {
+		return s.hydrator.Hydrate(userID, input, generation.MediaHydrationPolicy{})
+	})
 }
 
 func (s *generationRuntime) processTextGenerationTask(ctx context.Context, userID string, input generation.Input, promptTemplateOperation string) (map[string]interface{}, error) {
-	if input.AgentRequests != nil {
-		resolved, err := generation.ResolveAgentResourcePlaceholders(input, true)
-		if err != nil {
-			return nil, err
-		}
-		return s.text.RunAgentToolTask(ctx, resolved)
+	if !s.ready() {
+		return nil, generation.ErrExecutionUnavailable
 	}
-	var result map[string]interface{}
-	var err error
-	if draft, ok := ecommercePlanningBatchable(input); ok {
-		result, err = s.runEcommercePlanningBatches(ctx, input, draft)
-	} else {
-		result, err = s.text.RunTextTask(ctx, input)
-	}
-	if err == nil {
-		err = s.postProcessWorkbenchResult(userID, input, result)
-	}
-	if err == nil && promptTemplateOperation != "" {
-		err = prompts.ValidatePromptTemplateResult(promptTemplateOperation, result)
-	}
-	return result, err
-}
-
-func ecommercePlanningBatchable(input generation.Input) (EcommerceDraft, bool) {
-	raw, _ := json.Marshal(input.Metadata)
-	return ecommerceagent.PlanningBatchEligible(input.Mode, input.AgentRequests != nil, raw)
-}
-
-func (s *generationRuntime) runEcommercePlanningBatches(ctx context.Context, input generation.Input, draft EcommerceDraft) (map[string]interface{}, error) {
-	request := ecommerceagent.PlanningBatchInput{Prompt: input.Prompt, Outline: ecommerceagent.DetailOutline(input.Metadata, draft.Count), Count: draft.Count}
-	text, err := ecommerceagent.RunPlanningBatches(ctx, request, func(ctx context.Context, prompt string) (string, error) {
-		batch := input
-		batch.Prompt = prompt
-		batch.StreamText, batch.OnTextDelta, batch.OnReasoningDelta = false, nil, nil
-		result, err := s.text.RunTextTask(ctx, batch)
-		return generation.StringField(result, "text"), err
+	return s.text.DispatchTask(ctx, userID, input, promptTemplateOperation, text.DispatchHooks{
+		Plan: func(ctx context.Context, input generation.Input) (map[string]interface{}, bool, error) {
+			return ecommerceagent.RunPlanningGeneration(ctx, input, s.text.RunTextTask)
+		},
+		PostProcess: s.svc.PostProcessWorkbenchResult,
+		Validate:    prompts.ValidatePromptTemplateResult,
 	})
-	if err != nil {
-		return nil, err
-	}
-	return map[string]interface{}{"mode": "text", "text": text}, nil
 }
 
+// postProcessWorkbenchResult stays on the generation host contract; workbench
+// validation and number-preserving normalization live in the ecommerce domain.
 func (s *generationRuntime) postProcessWorkbenchResult(userID string, input generation.Input, result map[string]any) error {
-	metadata, err := json.Marshal(input.Metadata)
-	if err != nil {
-		return err
+	if s == nil || s.svc == nil {
+		return generation.ErrExecutionUnavailable
 	}
-	raw, err := json.Marshal(result)
-	if err != nil {
-		return err
-	}
-	updated, err := s.svc.ValidateWorkbenchResult(userID, ecommerceagent.WorkbenchInput{Metadata: metadata, Model: input.Config.Model}, raw)
-	if err != nil {
-		return err
-	}
-	var values map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(updated))
-	decoder.UseNumber()
-	if err := decoder.Decode(&values); err != nil {
-		return err
-	}
-	values, err = taskmod.NormalizeInput(values)
-	if err != nil {
-		return err
-	}
-	clear(result)
-	for key, value := range values {
-		result[key] = value
-	}
-	return nil
+	return s.svc.PostProcessWorkbenchResult(userID, input, result)
 }
 
-func validateWorkflowConfig(mode string, config generation.Config) error {
-	raw, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-	return workflowapp.ValidateWorkflowProviderConfigRaw(mode, raw)
+// ecommercePlanningBatchable stays on the generation host contract; the
+// ecommerce domain owns the eligibility rules and draft shape.
+func ecommercePlanningBatchable(input generation.Input) (ecommercecatalog.Draft, bool) {
+	return ecommerceagent.PlanningBatchForGeneration(input)
 }

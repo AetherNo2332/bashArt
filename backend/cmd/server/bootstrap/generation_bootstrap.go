@@ -1,57 +1,49 @@
 package bootstrap
 
 import (
-	"context"
-	"net/http"
+	resourceapi "yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/protocol"
+	"yingce/backend/internal/provider/transport"
 	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
 	taskapp "yingce/backend/internal/task/application"
+	workflowapp "yingce/backend/internal/tools/workflow/application"
 )
 
-type lateWorkflowTransport struct {
-	get func() *generationRuntime
-}
-
-func (p lateWorkflowTransport) Do(ctx context.Context, req *http.Request) ([]byte, string, error) {
-	if p.get == nil || p.get() == nil {
-		return nil, "", generation.ErrExecutionUnavailable
-	}
-	return p.get().Transport().Do(ctx, req)
-}
-
-func (p lateWorkflowTransport) DownloadExternal(ctx context.Context, config generation.Config, url string) ([]byte, string, error) {
-	if p.get == nil || p.get() == nil {
-		return nil, "", generation.ErrExecutionUnavailable
-	}
-	return p.get().Transport().DownloadExternal(ctx, config, url)
-}
-
-// composeGenerationExecution constructs each execution authority exactly once. Task
-// core is installed afterwards; lifecycle callbacks resolve it on invocation.
-func composeGenerationExecution(repo *repository.Repository, svc *Host, dataDir string) error {
+// composeGenerationExecution constructs each execution authority exactly once
+// and returns typed values. The caller publishes them on Host, so composition
+// constructors never mutate shared fields. Task core is installed afterwards;
+// lifecycle callbacks resolve it on invocation.
+func composeGenerationExecution(repo *repository.Repository, svc *Host, dataDir string) (*generationRuntime, *taskapp.MediaRuntime, *resourceapi.GeneratedFallback, *workflowapp.Runtime, error) {
 	if repo == nil || svc == nil || svc.PluginApplication == nil || svc.StorageApplication == nil {
-		return generation.ErrExecutionUnavailable
+		return nil, nil, nil, nil, generation.ErrExecutionUnavailable
 	}
-	var execution *generationRuntime
-	get := func() *generationRuntime { return execution }
+	if svc.HostRepository() == nil || svc.Platform() == nil || svc.PlatformCoordinator() == nil || svc.ArkRuntime == nil || svc.MediaIngestor == nil {
+		return nil, nil, nil, nil, generation.ErrExecutionUnavailable
+	}
+	// Phase one: the single transport/engine pair, built before workflow so the
+	// workflow runtime receives the same instance instead of a late lookup.
+	execution := &generationRuntime{svc: svc}
+	execution.transport = transport.New(&transportEffects{svc: svc})
+	execution.transport.Ingestor = svc.MediaIngestor
+	store := generationStore{svc: svc}
+	execution.resolver = &transport.ConfigResolver{Store: store, Registry: svc.PluginApplication.ProtocolRegistry, Normalize: execution.normalizeCapability}
+	execution.hydrator = &transport.MediaHydrator{Store: svc.HostRepository(), Source: store}
+	execution.style = &transport.StyleApplication{Store: store}
+	host := &generationHost{runtime: execution}
+	execution.engine = generation.NewEngine(generation.Deps{Media: host, Progress: host, Billing: host, Channel: host, Persist: host, Transport: execution.transport, Lifecycle: host, Host: host, RegistryFn: svc.PluginApplication.ProtocolRegistry})
+	execution.video = &transport.VideoRuntime{Client: execution.transport, Engine: execution.engine, Policy: defaultVideoPollPolicy}
+
 	gemini, err := newGeminiCache(repo, svc.PlatformCoordinator())
 	if err != nil {
-		return err
+		return nil, nil, nil, nil, err
 	}
-	var cached func(context.Context, generation.Input, protocol.RequestSpec) ([]byte, error)
-	cachedLate := func(ctx context.Context, input generation.Input, spec protocol.RequestSpec) ([]byte, error) {
-		if cached == nil {
-			return nil, generation.ErrExecutionUnavailable
-		}
-		return cached(ctx, input, spec)
-	}
-	runner := newGenerationTextRunner(get, svc.AgentTextHooks(), cachedLate)
-	workflow, err := newWorkflowRuntime(repo, svc, svc.PluginApplication, lateWorkflowTransport{get}, defaultVideoPollPolicy)
+	get := func() *generationRuntime { return execution }
+	runner := newGenerationTextRunner(get, svc.AgentTextHooks(), newGeminiExecution(gemini, execution.Transport(), execution.Engine()))
+	workflow, err := newWorkflowRuntime(repo, svc.PluginApplication, execution.Transport(), defaultVideoPollPolicy, svc.ProjectLog)
 	if err != nil {
-		return err
+		return nil, nil, nil, nil, err
 	}
 	media, fallback, err := newTaskMediaRuntime(taskMediaOptions{
 		DataDir: dataDir, Service: svc, Repository: repo, Ingestor: svc.MediaIngestor,
@@ -60,16 +52,14 @@ func composeGenerationExecution(repo *repository.Repository, svc *Host, dataDir 
 		HydrateProviderRequestID: func(t *model.Task) { taskmod.HydrateProviderRequestID(repo, t) },
 	})
 	if err != nil {
-		return err
+		return nil, nil, nil, nil, err
 	}
-	execution, err = newGenerationRuntime(svc, runner, media, workflow)
-	if err != nil {
-		return err
+	// Phase two: attach text, media and workflow, then build the legacy runtime
+	// over the same transport/engine and media authority.
+	execution.text, execution.media, execution.workflow = runner, media, workflow
+	execution.legacy = execution.legacyMediaRuntime()
+	if !execution.ready() {
+		return nil, nil, nil, nil, generation.ErrExecutionUnavailable
 	}
-	cached = newGeminiExecution(gemini, execution.Transport(), execution.Engine())
-	svc.TaskMediaRuntime = media
-	svc.GeneratedMediaFallback = fallback
-	svc.GenerationExecution = execution
-	svc.WorkflowApplication = workflow
-	return nil
+	return execution, media, fallback, workflow, nil
 }
