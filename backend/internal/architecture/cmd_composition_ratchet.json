@@ -1402,11 +1402,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/payment_runtime.go:boundary:paymentStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/plugin_runtime.go:boundary:newPluginApplication",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -2212,18 +2207,13 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/support_bootstrap.go:boundary:composeSupportRuntime",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/support_runtime.go:boundary:newSupportRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
       "id": "cmd/server/bootstrap/support_runtime.go:cmd_mixed_domains",
-      "max": 3,
+      "max": 2,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -2562,11 +2552,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:paymentStore:cmd_receiver_methods",
-      "max": 42,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:piBatchHost:cmd_receiver_methods",
       "max": 9,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -2584,11 +2569,6 @@
     {
       "id": "cmd/server/bootstrap:receiver:retryHost:cmd_receiver_methods",
       "max": 10,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:shortplayRuntime:cmd_receiver_methods",
-      "max": 9,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -2690,6 +2670,11 @@
       "id": "cmd/server/bootstrap/cloud_agent_pi_recovery.go:boundary:piLeaseStore",
       "max": 1,
       "reason": "S1-02a binds Pi claim/fail persistence in one package helper; same boundary rule and limit"
+    },
+    {
+      "id": "cmd/server/bootstrap/support_runtime.go:boundary:composeSupportRuntime",
+      "max": 1,
+      "reason": "S1-14-H moves composeSupportRuntime into support_runtime; same boundary rule and limit"
     }
   ],
   "moves": [
@@ -3075,7 +3060,7 @@
     },
     {
       "from": "cmd/server/bootstrap/step16_support_bootstrap.go:boundary:prepareStep16Support",
-      "to": "cmd/server/bootstrap/support_bootstrap.go:boundary:composeSupportRuntime",
+      "to": "cmd/server/bootstrap/support_runtime.go:boundary:composeSupportRuntime",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {

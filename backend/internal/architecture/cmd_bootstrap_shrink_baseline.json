@@ -134,7 +134,6 @@
     "cmd/server/bootstrap/storage_bootstrap.go",
     "cmd/server/bootstrap/storage_migration_runtime.go",
     "cmd/server/bootstrap/storage_runtime.go",
-    "cmd/server/bootstrap/support_bootstrap.go",
     "cmd/server/bootstrap/support_runtime.go",
     "cmd/server/bootstrap/task_bootstrap.go",
     "cmd/server/bootstrap/task_cancellation.go",
@@ -157,7 +156,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 27850,
+  "total_lines": 27526,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",
