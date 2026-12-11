@@ -119,5 +119,6 @@ func DeliveredImageSHA256(messages []map[string]any) map[string]string {
 }
 
 func VisionContentParts(inspections ...ImageInspection) []any {
-	return visionValue[[]any](vision.ContentParts(visionRaw(inspections)), nil)
+	raw, err := vision.ContentParts(visionRaw(inspections))
+	return visionValue[[]any](raw, err)
 }
