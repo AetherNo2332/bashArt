@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"sync"
 
+	"yingce/backend/internal/access/modelaccess"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/analytics/recording"
 	"yingce/backend/internal/assets/adminstorage"
@@ -71,6 +72,18 @@ type adminRuntime struct {
 	Performance *systeminfo.AdminService
 	Updates     *updateadmin.Service
 	AuditWriter systeminfo.AuditPort
+}
+
+type adminGroups struct{ groups *modelaccess.GroupService }
+
+func (g adminGroups) RequireExistingUserGroup(code string) (string, error) {
+	if g.groups == nil {
+		return "", modelaccess.ErrGroupsUnavailable
+	}
+	return g.groups.RequireExistingUserGroup(code)
+}
+func (g adminGroups) NormalizeUserGroupCode(code string) string {
+	return modelaccess.NormalizeUserGroupCode(code)
 }
 
 func allTrue(values ...bool) bool {
