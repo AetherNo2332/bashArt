@@ -230,20 +230,12 @@
       "to": "cmd/server/bootstrap/content_bootstrap.go"
     },
     {
-      "from": "cmd/server/bootstrap/step15_creation_reads.go",
-      "to": "cmd/server/bootstrap/creation_reads.go"
-    },
-    {
       "from": "cmd/server/bootstrap/step15_creation_runtime.go",
       "to": "cmd/server/bootstrap/creation_runtime.go"
     },
     {
       "from": "cmd/server/bootstrap/step15_creation_store.go",
       "to": "cmd/server/bootstrap/creation_store.go"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_creation_workbench.go",
-      "to": "cmd/server/bootstrap/creation_workbench.go"
     },
     {
       "from": "cmd/server/bootstrap/step15_drama_jobs_commit.go",
@@ -292,10 +284,6 @@
     {
       "from": "cmd/server/bootstrap/step16_bootstrap.go",
       "to": "cmd/server/bootstrap/foundation_bootstrap.go"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_creation_catalog.go",
-      "to": "cmd/server/bootstrap/creation_catalog.go"
     },
     {
       "from": "cmd/server/bootstrap/step16_generation_ark.go",
