@@ -2862,11 +2862,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/text_replay.go:boundary:textReplayStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/timeline_runtime.go:boundary:newTimelineRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3174,11 +3169,6 @@
     {
       "id": "cmd/server/bootstrap:receiver:taskLifecycle:cmd_receiver_methods",
       "max": 6,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:textReplayStore:cmd_receiver_methods",
-      "max": 8,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -4101,11 +4091,6 @@
     {
       "from": "cmd/server/bootstrap/step16_text_replay.go:boundary:newStep16TextReplay",
       "to": "cmd/server/bootstrap/text_replay.go:boundary:newTextReplay",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_text_replay.go:boundary:textReplayStore",
-      "to": "cmd/server/bootstrap/text_replay.go:boundary:textReplayStore",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
