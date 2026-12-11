@@ -21,7 +21,7 @@ func newProjectRuntime(repo *repository.Repository, svc *Host) (*projectapp.Runt
 		return nil, projectapp.ErrUnavailable
 	}
 	host := projectadapters.New(projectadapters.Options{
-		Repo: repo,
+		Origin: repo,
 		Tasks: func(userID string, query projectapp.TaskQuery) ([]taskmod.Summary, error) {
 			return svc.TasksWithOptions(userID, service.TaskListOptions{Limit: query.Limit, ProjectID: query.ProjectID, ActiveOnly: query.ActiveOnly, WorkbenchKind: query.WorkbenchKind})
 		},
