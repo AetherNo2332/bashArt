@@ -65,7 +65,11 @@ func (s *Host) finishCloudAgentCleanup(ctx context.Context, run *model.CloudAgen
 		},
 		CancelTasks: s.cancelCloudAgentCleanupTasks,
 		BatchCleanup: func(ctx context.Context, row *model.CloudAgentExecution, seen map[string]bool) (bool, error) {
-			return (&step17MediaHost{repo: s.repo, svc: s}).CleanupBatch(ctx, row, &state, step17Seen{valuesMap: seen})
+			seenIDs := make([]string, 0, len(seen))
+			for id := range seen {
+				seenIDs = append(seenIDs, id)
+			}
+			return (&step17MediaHost{repo: s.repo, svc: s}).CleanupBatch(ctx, row, &state, seenIDs)
 		},
 		LegacyCleanup: func(row *model.CloudAgentExecution) error {
 			return s.executeCloudAgentMediaCall(row, &state, state.Calls[state.CallIndex])

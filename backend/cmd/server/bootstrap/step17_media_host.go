@@ -181,15 +181,7 @@ func (h *step17MediaHost) EnsureBatch(tx mediaflow.Transaction, run mediaflow.Ru
 
 // CleanupBatch keeps submitted upstream media, cancels only unfinished work,
 // and restarts the same media runner after cleanup.
-type step17SeenPort interface {
-	values() map[string]bool
-}
-
-type step17Seen struct{ valuesMap map[string]bool }
-
-func (s step17Seen) values() map[string]bool { return s.valuesMap }
-
-func (h *step17MediaHost) CleanupBatch(ctx context.Context, run *model.CloudAgentExecution, state *cloudAgentRuntime, seen step17SeenPort) (bool, error) {
+func (h *step17MediaHost) CleanupBatch(ctx context.Context, run *model.CloudAgentExecution, state *cloudAgentRuntime, seen []string) (bool, error) {
 	if h == nil || h.repo == nil || h.svc == nil || run == nil || state == nil {
 		return false, mediaflow.ErrUnavailable
 	}
@@ -197,7 +189,11 @@ func (h *step17MediaHost) CleanupBatch(ctx context.Context, run *model.CloudAgen
 	if err != nil {
 		return false, err
 	}
-	return mediaflow.CleanupBatch(ctx, raw, run.Status, seen.values(), mediaflow.BatchCleanupPort{
+	seenMap := make(map[string]bool, len(seen))
+	for _, id := range seen {
+		seenMap[id] = true
+	}
+	return mediaflow.CleanupBatch(ctx, raw, run.Status, seenMap, mediaflow.BatchCleanupPort{
 		Read: func(id string) (mediaflow.CleanupTask, error) {
 			task, err := h.repo.TaskForUser(run.UserID, id)
 			if err != nil {
