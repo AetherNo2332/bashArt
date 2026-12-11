@@ -160,6 +160,12 @@ func DecodeChannelModels(raw json.RawMessage) ([]model.ChannelModel, error) {
 	return decodeModels(raw, nil)
 }
 
+// EncodeCatalogModel serializes one catalog model row for the drama capability
+// projection.
+func EncodeCatalogModel(row model.ChannelModel) (json.RawMessage, error) {
+	return json.Marshal(snapshotModel(row))
+}
+
 // EncodeChannelStates serializes channel rows with hidden credentials and
 // soft-delete fields for the channel runtime store port.
 func EncodeChannelStates(rows []model.ModelChannel) (json.RawMessage, error) {

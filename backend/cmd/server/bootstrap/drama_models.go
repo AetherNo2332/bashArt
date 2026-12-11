@@ -54,7 +54,7 @@ func (h *dramaModels) CapabilityRaw(choice drama.ModelChoice) (json.RawMessage, 
 	if err != nil {
 		return nil, err
 	}
-	state, err := channeladmin.EncodeChannelState(*row)
+	state, err := channeladmin.EncodeCatalogModel(*row)
 	if err != nil {
 		return nil, err
 	}
