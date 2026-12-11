@@ -15,14 +15,37 @@ import (
 // accessTaskStore keeps transaction model runtime work on the supplied
 // transaction repository. Attempt creation and channel-selection reads must
 // never reach the root bootstrap task store or Host.
-type accessTaskStore struct{ *repository.Repository }
+type accessTaskStore struct {
+	Next    func(string) (string, error)
+	Create  func(*model.RouteAttempt) error
+	Channel func(string) (*model.ModelChannel, error)
+	State   func(string, string) (json.RawMessage, error)
+}
 
-func (s accessTaskStore) ChannelModelState(channel, key string) (json.RawMessage, error) {
-	m, err := s.Repository.ChannelModelByKey(channel, key)
-	if err != nil {
-		return nil, err
+func newAccessTaskStore(repo *repository.Repository) accessTaskStore {
+	return accessTaskStore{
+		Next:    repo.NextPrefixedID,
+		Create:  repo.CreateRouteAttempt,
+		Channel: repo.SystemChannel,
+		State: func(channel, key string) (json.RawMessage, error) {
+			m, err := repo.ChannelModelByKey(channel, key)
+			if err != nil {
+				return nil, err
+			}
+			return encodeChannelModel(*m)
+		},
 	}
-	return encodeChannelModel(*m)
+}
+
+func (s accessTaskStore) NextPrefixedID(prefix string) (string, error) { return s.Next(prefix) }
+func (s accessTaskStore) CreateRouteAttempt(row *model.RouteAttempt) error {
+	return s.Create(row)
+}
+func (s accessTaskStore) SystemChannel(id string) (*model.ModelChannel, error) {
+	return s.Channel(id)
+}
+func (s accessTaskStore) ChannelModelState(channel, key string) (json.RawMessage, error) {
+	return s.State(channel, key)
 }
 
 var (
@@ -36,11 +59,12 @@ func newTransactionModelRuntime(repo *repository.Repository, deps logicalmodel.R
 	if repo == nil {
 		return nil, logicalmodel.ErrRuntimeUnavailable
 	}
+	store := newAccessTaskStore(repo)
 	deps.CreditPolicy = func() (billing.CreditPolicy, error) { return billing.LoadCreditPolicy(repo) }
 	deps.Coordinator = nil
 	deps.FeatureEnabled = platform.New(repo, nil, nil).FeatureEnabled
 	deps.CreateDirectAttempt = func(t *model.Task) (*model.RouteAttempt, error) {
-		return taskapp.CreateDirectAttempt(accessTaskStore{Repository: repo}, t)
+		return taskapp.CreateDirectAttempt(store, t)
 	}
 	var runtime *logicalmodel.Runtime
 	project := func(snapshot *modelaccess.GroupAccess) (*logicalmodel.Access, error) {
@@ -49,7 +73,7 @@ func newTransactionModelRuntime(repo *repository.Repository, deps logicalmodel.R
 			if runtime == nil {
 				return nil, logicalmodel.ErrRuntimeUnavailable
 			}
-			selection, err := taskapp.NewSystemSelection(accessTaskStore{Repository: repo}, runtime.NormalizedChannelModelCapabilityRaw)
+			selection, err := taskapp.NewSystemSelection(store, runtime.NormalizedChannelModelCapabilityRaw)
 			if err != nil {
 				return nil, err
 			}
