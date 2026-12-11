@@ -1,7 +1,7 @@
-// Package channelstore adapts repository channel persistence to the provider
-// catalog store port. Decoding the catalog creation wire and encoding the
-// public model projection stay here so the channeladmin capability never
-// imports repository.
+// Package channelstore adapts repository channel persistence to the
+// channeladmin catalog and runtime store ports. Encoding and decoding the
+// persistence wire stays here so the channeladmin capability never imports
+// repository.
 package channelstore
 
 import (

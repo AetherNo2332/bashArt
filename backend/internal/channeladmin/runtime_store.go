@@ -50,6 +50,12 @@ func decodeSnapshot(raw json.RawMessage, target any) error {
 	}
 	return nil
 }
+
+// DecodeSnapshot decodes one JSON value and rejects trailing data. Adapters
+// outside the capability use it so the wire stays owned here.
+func DecodeSnapshot(raw json.RawMessage, target any) error {
+	return decodeSnapshot(raw, target)
+}
 func snapshotChannel(r model.ModelChannel) channelSnapshot {
 	return channelSnapshot{Record: r, APIKey: r.APIKey, SecretKey: r.SecretKey, HeadersJSON: r.HeadersJSON, RetiredModelsJSON: r.RetiredModelsJSON, PublicAlias: r.PublicAlias, DeletedAt: r.DeletedAt.Time, Deleted: r.DeletedAt.Valid}
 }
@@ -136,6 +142,22 @@ func encodeModels(rows []model.ChannelModel) (json.RawMessage, error) {
 		wire = append(wire, snapshotModel(r))
 	}
 	return json.Marshal(wire)
+}
+
+// DecodeChannelModels restores the rows produced by EncodeCatalogModels.
+func DecodeChannelModels(raw json.RawMessage) ([]model.ChannelModel, error) {
+	return decodeModels(raw, nil)
+}
+
+// EncodeChannelStates serializes channel rows with hidden credentials and
+// soft-delete fields for the channel runtime store port.
+func EncodeChannelStates(rows []model.ModelChannel) (json.RawMessage, error) {
+	return encodeChannels(rows)
+}
+
+// EncodeChannelState serializes one channel row for AdminSystemChannel.
+func EncodeChannelState(row model.ModelChannel) (json.RawMessage, error) {
+	return json.Marshal(snapshotChannel(row))
 }
 func (s *runtimeStore) NextPrefixedID(prefix string) (string, error) {
 	return s.port.NextPrefixedID(prefix)

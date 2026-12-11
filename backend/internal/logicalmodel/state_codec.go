@@ -14,6 +14,7 @@ type StateRevisionWire = revisionWire
 type StateRoutedWire = routedStateWire
 type StateChannelWire = channelModelWire
 type StateTierWire = priceTierWire
+type StateGraphWire = graphWire
 type CachedLogicalModel = cachedLogicalModel
 type CachedLogicalRoute = cachedLogicalRoute
 type CatalogSnapshot = routeCatalogSnapshot

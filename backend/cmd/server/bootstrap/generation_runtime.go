@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"yingce/backend/internal/ark"
+	"yingce/backend/internal/channeladmin/adapters"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
@@ -164,7 +165,7 @@ func (r *generationRuntime) normalizeVideoScreenSpec(profile *generation.VideoCa
 	if err != nil {
 		return nil, err
 	}
-	raw, err = normalizeChannelVideoScreenSpec(raw, modelName)
+	raw, err = adapters.NormalizeVideoScreenSpec(raw, modelName)
 	if err != nil {
 		return nil, err
 	}

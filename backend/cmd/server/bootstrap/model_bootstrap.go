@@ -1,16 +1,11 @@
 package bootstrap
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
 	"yingce/backend/internal/analytics"
-	"yingce/backend/internal/billing"
 	"yingce/backend/internal/channeladmin"
-	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/policysettings/secret"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/repository/taskstore"
 	"yingce/backend/internal/service"
@@ -54,8 +49,8 @@ func modelDependencies(repo *repository.Repository, svc *Host) logicalmodel.Runt
 			return adapter.Metadata().TextWire
 		},
 		ValidateThinking: service.ValidateThinkingLevelRequest, ValidateWorkflow: service.ValidateWorkflowProviderConfigRaw,
-		ProtectTaskSecrets: protectTaskSecrets(svc.SettingsSecrets), DecryptTaskInputJSON: decryptTaskInputJSON(svc.SettingsSecrets),
-		EstimateTaskBilling: estimateMediaTaskBilling(svc.MediaBillingRuntime), RequireAdmin: channeladmin.RequireAdmin,
+		ProtectTaskSecrets: svc.SettingsSecrets.ProtectTaskSecretsRaw, DecryptTaskInputJSON: svc.SettingsSecrets.DecryptTaskInputJSON,
+		EstimateTaskBilling: svc.MediaBillingRuntime.EstimateTaskBillingRaw, RequireAdmin: channeladmin.RequireAdmin,
 		AppendAudit: svc.AppendAdminAuditRaw, NewAudit: func(actor *model.User, action, kind, id, summary string, raw json.RawMessage) (*model.AdminAuditEvent, error) {
 			return channeladmin.NewAdminAuditEvent(actor, action, kind, id, summary, raw)
 		},
@@ -63,43 +58,4 @@ func modelDependencies(repo *repository.Repository, svc *Host) logicalmodel.Runt
 			return taskapp.CreateDirectAttempt(taskstore.NewTaskStore(repo), t)
 		}, FailureFacts: taskRouteFailureFacts,
 	}
-}
-func protectTaskSecrets(secrets *secret.Service) func(json.RawMessage) (json.RawMessage, error) {
-	return func(raw json.RawMessage) (json.RawMessage, error) {
-		if secrets == nil {
-			return nil, secret.ErrUnavailable
-		}
-		return secrets.ProtectTaskSecretsRaw(raw)
-	}
-}
-
-func decryptTaskInputJSON(secrets *secret.Service) func(string) (string, error) {
-	return func(raw string) (string, error) {
-		if secrets == nil {
-			return "", secret.ErrUnavailable
-		}
-		return secrets.DecryptTaskInputJSON(raw)
-	}
-}
-
-func estimateMediaTaskBilling(estimator *billing.MediaEstimator) func(string, json.RawMessage, string) billing.TokenEstimate {
-	return func(user string, raw json.RawMessage, capability string) billing.TokenEstimate {
-		if estimator == nil {
-			return billing.TokenEstimate{}
-		}
-		return estimator.EstimateTaskBillingRaw(user, raw, capability)
-	}
-}
-
-func decodeModelValue(raw json.RawMessage, value any) error {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	if err := decoder.Decode(value); err != nil {
-		return err
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return kernel.BadAuthRequest("模型参数格式无效")
-	}
-	return nil
 }
