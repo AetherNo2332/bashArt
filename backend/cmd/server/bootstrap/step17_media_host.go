@@ -116,7 +116,7 @@ func (h *step17MediaHost) runtime(tx *repository.Repository, holdsStorage bool) 
 		}
 	}
 	lifetime := &step17MediaLifetime{load: tx.CloudAgent, svc: h.svc}
-	return mediaflow.New(mediaflow.Dependencies{BoundTransaction: transaction, Runs: h.runs, Documents: documents, Billing: reads, Policy: reads, Resources: reads, Models: modelPort, Admission: &step17MediaAdmission{svc: h.svc, holdsStorage: holdsStorage}, References: references, Storyboard: &step17MediaStoryboard{repo: tx, svc: h.svc, documents: documents}, Runner: &step17MediaRunner{start: h.svc.StartAgentMediaRunner}, Cleanup: lifetime, Directory: lifetime, Generations: bound})
+	return mediaflow.New(mediaflow.Dependencies{BoundTransaction: transaction, Runs: h.runs, Documents: documents, Billing: reads, Policy: reads, Resources: reads, Models: modelPort, Admission: &step17MediaAdmission{svc: h.svc, holdsStorage: holdsStorage}, References: references, Storyboard: &step17MediaStoryboard{repo: tx, svc: h.svc, documents: documents}, Runner: &step17MediaRunner{start: h.svc.mediaBatches.Start}, Cleanup: lifetime, Directory: lifetime, Generations: bound})
 }
 
 // Bind uses the foundation's original storage lock and CAS; this constructor

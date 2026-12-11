@@ -365,7 +365,7 @@ func TestCloudAgentNodeModelApprovalRecovery(t *testing.T) {
 				}
 				restarted := New(s.repo, s.dataDir)
 				prepareAgentTestHost(t, restarted)
-				restarted.mediaBatchClosed = true
+				restarted.closeCloudAgentMediaBatches()
 				run, state = agentMediaBatchState(t, restarted, run.ID)
 				if err := restarted.executeCloudAgentToolCall(run, &state); err != nil {
 					t.Fatal(err)

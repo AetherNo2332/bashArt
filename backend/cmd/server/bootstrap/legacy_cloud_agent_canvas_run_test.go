@@ -43,9 +43,7 @@ func canvasRunFixtureDoc() map[string]any {
 func canvasRunFixture(t *testing.T) (*Host, *gorm.DB, string) {
 	t.Helper()
 	s, db, _ := agentMediaFixture(t)
-	s.mediaBatchMu.Lock()
-	s.mediaBatchClosed = true
-	s.mediaBatchMu.Unlock()
+	s.closeCloudAgentMediaBatches()
 	doc := canvasRunFixtureDoc()
 	canvasRow, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
 	if err != nil {

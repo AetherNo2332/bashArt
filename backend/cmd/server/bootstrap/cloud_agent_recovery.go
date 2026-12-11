@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"log/slog"
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/runlife"
 	runliestore "yingce/backend/internal/agent/runlife/store"
@@ -161,50 +160,6 @@ func (s *Host) cancelCloudAgentCleanupTasks(ctx context.Context, run *model.Clou
 }
 
 // Media runtime lifecycle adapters share the original recovery and cancellation authority.
-func (s *Host) StartAgentMediaRunner(userID, runID string, execute func(context.Context) error) error {
-	if s == nil || runID == "" || execute == nil {
-		return mediaflow.ErrUnavailable
-	}
-	key := "batch:" + runID
-	ctx, cancel := context.WithCancel(context.Background())
-	s.mediaBatchMu.Lock()
-	if s.mediaBatchClosed {
-		s.mediaBatchMu.Unlock()
-		cancel()
-		// A control verb may commit its state just as the host closes; refusing
-		// the runner would turn a successful checkpoint into a failed request.
-		return nil
-	}
-	if s.mediaBatchWaiters == nil {
-		s.mediaBatchWaiters = make(map[string]context.CancelFunc)
-	}
-	if _, exists := s.mediaBatchWaiters[key]; exists {
-		s.mediaBatchMu.Unlock()
-		cancel()
-		return nil
-	}
-	s.mediaBatchWaiters[key] = cancel
-	s.mediaBatchWg.Add(1)
-	s.mediaBatchMu.Unlock()
-	go func() {
-		defer func() {
-			cancel()
-			s.mediaBatchMu.Lock()
-			delete(s.mediaBatchWaiters, key)
-			s.mediaBatchMu.Unlock()
-			s.mediaBatchWg.Done()
-		}()
-		if err := execute(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("Agent media runner failed", "run", runID, "error", err)
-			if run, readErr := s.repo.CloudAgent(userID, runID); readErr == nil {
-				message, _ := agentRuntime.UserFailureMessage(runID, err)
-				_ = s.terminateCloudAgent(run, message)
-			}
-		}
-	}()
-	return nil
-}
-
 // Project only owned storyboard fields; keep canonical runtime objects live.
 func cloudAgentApplyStoryboardCommit(current *model.CloudAgentExecution, state *cloudAgentRuntime, commit runops.StoryboardCommit) error {
 	var payload map[string]any

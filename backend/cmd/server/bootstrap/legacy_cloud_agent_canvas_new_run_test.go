@@ -142,9 +142,7 @@ func canvasNewRunFixture(t *testing.T) (*Host, *gorm.DB) {
 	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("project_id", "new-run-project").Error; err != nil {
 		t.Fatal(err)
 	}
-	s.mediaBatchMu.Lock()
-	s.mediaBatchClosed = true
-	s.mediaBatchMu.Unlock()
+	s.closeCloudAgentMediaBatches()
 	return s, db
 }
 

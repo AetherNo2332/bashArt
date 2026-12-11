@@ -18,6 +18,7 @@ import (
 	"yingce/backend/internal/agentmemory/document"
 
 	"yingce/backend/internal/canvas"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 
 	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/commands"
@@ -25,6 +26,7 @@ import (
 
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/model"
 
 	"yingce/backend/internal/observability"
 
@@ -69,6 +71,12 @@ func newService(repo *repository.Repository, dataDir string) *Host {
 	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
 	service.repo.SetStructuredWriteQuota(func(_ *repository.Repository, _, _ string, _, _ int64) error { return canvasapp.ErrUnavailable })
 	service.taskBillingCoordinator = taskruntime.NewBillingCoordinator(service.repo)
+	service.mediaBatches = mediaflow.NewBatchCoordinator(mediaflow.BatchCoordinatorDeps{
+		Load: service.repo.CloudAgent,
+		Terminate: func(run *model.CloudAgentExecution, message string) error {
+			return service.terminateCloudAgent(run, message)
+		},
+	})
 	service.canvasRealtime = canvasRealtime
 	configureHostFoundation(service, service.repo)
 	return service

@@ -560,11 +560,11 @@ func cloudAgentCheckpointStateWithPatch(state *cloudAgentRuntime, updated json.R
 }
 
 func (s *Host) closeCloudAgentMediaBatches() {
-	s.mediaBatchMu.Lock()
-	s.mediaBatchClosed = true
-	for _, cancel := range s.mediaBatchWaiters {
-		cancel()
+	if s == nil {
+		return
 	}
-	s.mediaBatchMu.Unlock()
-	s.mediaBatchWg.Wait()
+	if s.mediaBatches == nil {
+		s.mediaBatches = mediaflow.NewBatchCoordinator(mediaflow.BatchCoordinatorDeps{})
+	}
+	s.mediaBatches.Close()
 }

@@ -1163,7 +1163,7 @@
     },
     {
       "id": "cmd/server/bootstrap/host_0.go:type:Host:struct:1:cmd_god_struct",
-      "max": 142,
+      "max": 139,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -2163,7 +2163,7 @@
     },
     {
       "id": "cmd/server/bootstrap:receiver:Host:cmd_receiver_methods",
-      "max": 369,
+      "max": 368,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {

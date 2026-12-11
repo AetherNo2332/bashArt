@@ -375,10 +375,7 @@ type Host struct {
 	canvasResultRouter    *taskmod.SinkRouter
 	observability         *observability.Aggregator
 	observabilityExporter *observability.Exporter
-	mediaBatchMu          sync.Mutex
-	mediaBatchWg          sync.WaitGroup
-	mediaBatchWaiters     map[string]context.CancelFunc
-	mediaBatchClosed      bool
+	mediaBatches          *mediaflow.BatchCoordinator
 	memoryDoc             *document.Service
 }
 
