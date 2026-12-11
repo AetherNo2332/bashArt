@@ -320,7 +320,24 @@ func (s *Host) cloudAgentHandleMemoryUpdate(_ *repository.Repository, userID, ru
 	writer := sessionmemory.AuthorizedWriter{
 		User:   s.memoryDocuments(),
 		Scoped: state.Context != nil,
-		Scope:  cloudAgentMemoryScopeWriter{service: s, state: state, userID: userID},
+		Scope: cloudAgentMemoryScopeWriter{
+			requireIsolated: func() error {
+				return agentRequireIsolatedContext(state.Context, userID, agentBusinessScope(state.Request))
+			},
+			source: state.Context.Memory.Source,
+			requireOwner: func() error {
+				request := state.Request
+				definition, err := s.ResolveAgentDefinition(agentBusinessScope(request).Type, request.AgentDefinitionID)
+				if err != nil {
+					return err
+				}
+				_, err = s.authorizeAgentDefinition(definition, userID, request)
+				return err
+			},
+			write: func(req sessionmemory.WriteRequest) (document.WriteOutcome, *document.CapacityDetail, error) {
+				return s.agentWriteScopeMemory(state.Context.Scope, req.RunID, req.CallID, req.Operations, req.Reason)
+			},
+		},
 	}
 	runState := cloudAgentMemoryRunState{state: state, runID: runID}
 	wire, err := sessionmemory.ApplyUpdate(writer, runState, userID, runID, call.ID, call.Function.Arguments)
@@ -346,30 +363,21 @@ func cloudAgentMemoryWirePayload(raw json.RawMessage) map[string]any {
 	return payload
 }
 
-// cloudAgentMemoryScopeWriter is the scoped authorization surface. User
-// document writes stay on document.Service and the run counter/event sink stays
-// on cloudAgentMemoryRunState, so each bootstrap adapter stays narrow.
+// cloudAgentMemoryScopeWriter is the scoped authorization surface. It carries
+// closures rather than *Host so the adapter does not pass the repository across
+// a boundary; user writes still go through document.Service.
 type cloudAgentMemoryScopeWriter struct {
-	service *Host
-	state   *cloudAgentRuntime
-	userID  string
+	requireIsolated func() error
+	source          string
+	requireOwner    func() error
+	write           func(sessionmemory.WriteRequest) (document.WriteOutcome, *document.CapacityDetail, error)
 }
 
-func (w cloudAgentMemoryScopeWriter) RequireIsolatedMemory() error {
-	return agentRequireIsolatedContext(w.state.Context, w.userID, agentBusinessScope(w.state.Request))
-}
-func (w cloudAgentMemoryScopeWriter) ScopeMemorySource() string { return w.state.Context.Memory.Source }
-func (w cloudAgentMemoryScopeWriter) RequireBusinessOwner() error {
-	request := w.state.Request
-	definition, err := w.service.ResolveAgentDefinition(agentBusinessScope(request).Type, request.AgentDefinitionID)
-	if err != nil {
-		return err
-	}
-	_, err = w.service.authorizeAgentDefinition(definition, w.userID, request)
-	return err
-}
+func (w cloudAgentMemoryScopeWriter) RequireIsolatedMemory() error { return w.requireIsolated() }
+func (w cloudAgentMemoryScopeWriter) ScopeMemorySource() string    { return w.source }
+func (w cloudAgentMemoryScopeWriter) RequireBusinessOwner() error  { return w.requireOwner() }
 func (w cloudAgentMemoryScopeWriter) WriteScopeMemory(req sessionmemory.WriteRequest) (document.WriteOutcome, *document.CapacityDetail, error) {
-	return w.service.agentWriteScopeMemory(w.state.Context.Scope, req.RunID, req.CallID, req.Operations, req.Reason)
+	return w.write(req)
 }
 
 type cloudAgentMemoryRunState struct {
