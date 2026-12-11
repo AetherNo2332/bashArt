@@ -43,10 +43,6 @@ func (s *Host) WakeTaskDispatcher() { s.wakeTaskDispatcher() }
 
 func (s *Host) Projects() *projectmod.Service { return s.ProjectLegacy }
 
-func (s *Host) ProjectDecryptTaskInputJSON(raw string) (string, error) {
-	return s.DecryptTaskInputJSON(raw)
-}
-
 func (s *Host) ProjectEnsureDramaCanvasBudget(projectID string) error {
 	if s == nil || s.DramaApplication == nil {
 		return errors.New("drama runtime unavailable")
