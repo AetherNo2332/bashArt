@@ -24,7 +24,7 @@ type cloudAgentOutputDeps struct {
 	task       func(string, string) (*model.Task, error)
 	events     func(string, *model.CloudAgentExecution, *cloudAgentRuntime, int, int, ...bool) []cloudAgentEvent
 	eventCount func(string, *model.CloudAgentExecution, *cloudAgentRuntime) int
-	orders     func(string, []string) ([]model.BillingOrder, error)
+	orders     func(string, []string) (map[string]model.BillingOrder, error)
 }
 
 func cloudAgentExecutionOutput(deps cloudAgentOutputDeps, userID string, identity cloudAgentRunIdentity, initial cloudAgentState, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
