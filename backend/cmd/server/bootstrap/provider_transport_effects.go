@@ -2,9 +2,7 @@ package bootstrap
 
 import (
 	"context"
-	"errors"
 	"log"
-	"net/http"
 	"strings"
 	"time"
 	"yingce/backend/internal/generation"
@@ -12,6 +10,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/provider"
+	"yingce/backend/internal/provider/transport"
 	taskmod "yingce/backend/internal/task"
 	taskapp "yingce/backend/internal/task/application"
 )
@@ -51,83 +50,17 @@ func (h *transportEffects) RecordRequest(ctx context.Context, metadata generatio
 	if effects.SuppressTransportEffects {
 		return
 	}
-	req, startedAt, statusCode, responseBody, requestErr := observation.Request, observation.StartedAt, observation.StatusCode, observation.Body, observation.Err
-	status, errorCode, errorText, requestKind := providerRequestOutcome(req, statusCode, responseBody, requestErr)
-	if status == model.ApiCallStatusSucceeded && (requestKind == "create" || requestKind == "poll") && (metadata.Capability == "image" || metadata.Capability == "video") {
+	callLog, channelSlotFailure := transport.CallLogBuilder{Ports: transport.CallLogPorts{
+		RequestPayload: platform.RequestPayloadForLog, SanitizePayload: platform.SanitizeAPICallPayload, SlotFailureDetails: platform.ChannelSlotFailureDetails,
+	}}.Build(metadata, observation)
+	if callLog.Status == model.ApiCallStatusSucceeded && (callLog.RequestKind == "create" || callLog.RequestKind == "poll") && (metadata.Capability == "image" || metadata.Capability == "video") {
 		if engine := h.svc.GenerationEngine(); engine != nil {
-			engine.SyncProgress(metadata.TaskID, responseBody)
+			engine.SyncProgress(metadata.TaskID, observation.Body)
 		}
 	}
-	callLog := providerCallLogFor(req, metadata, startedAt, statusCode, status, errorCode, errorText, requestKind, responseBody)
-	channelSlotFailure := false
-	if code, message := platform.ChannelSlotFailureDetails(requestErr); code != "" {
-		channelSlotFailure = true
-		callLog.ErrorCode = code
-		callLog.Error = message
-	}
-	applyProviderCallLogVideoSeconds(&callLog, req, metadata, requestKind)
-	h.svc.EnrichAPICallLog(&callLog, responseBody)
-	callLog.Error = withUserVisibleLogError(requestErr, callLog.Error)
+	h.svc.EnrichAPICallLog(&callLog, observation.Body)
+	callLog.Error = withUserVisibleLogError(observation.Err, callLog.Error)
 	h.logProviderCall(metadata, callLog, channelSlotFailure)
-}
-func providerRequestOutcome(req *http.Request, statusCode int, responseBody []byte, requestErr error) (model.ApiCallStatus, string, string, string) {
-	status := model.ApiCallStatusSucceeded
-	errorCode := ""
-	errorText := ""
-	if requestErr != nil || statusCode < 200 || statusCode >= 300 {
-		status = model.ApiCallStatusFailed
-		errorCode, errorText = providerRequestErrorDetails(requestErr)
-	} else if businessCode, businessMessage, failed := provider.ResponseBusinessFailure(responseBody); failed {
-		status = model.ApiCallStatusFailed
-		errorCode = businessCode
-		errorText = businessMessage
-	}
-	requestKind := generation.ExecutionRequestKind(req.Context())
-	if requestKind == "" {
-		requestKind = provider.RequestKind(req.Method, req.URL.Path)
-	}
-	return status, errorCode, errorText, requestKind
-}
-func providerCallLogFor(req *http.Request, metadata generation.ExecutionMetadata, startedAt time.Time, statusCode int, status model.ApiCallStatus, errorCode string, errorText string, requestKind string, responseBody []byte) model.ApiCallLog {
-	apiFormat := "openai"
-	if req.Header.Get("x-goog-api-key") != "" {
-		apiFormat = "gemini"
-	}
-	return model.ApiCallLog{
-		UserID: metadata.UserID, TraceID: metadata.TraceID, RequestID: metadata.RequestID, ChannelID: metadata.ChannelID, TaskID: metadata.TaskID, BillingOrderID: metadata.BillingOrderID,
-		Source: "backend-task", Capability: metadata.Capability, Operation: metadata.Operation,
-		RequestKind: requestKind, Billable: provider.RequestIsBillable(req.Method, requestKind),
-		APIFormat: apiFormat, Method: req.Method, Path: req.URL.Path, Model: metadata.Model,
-		Status: status, StatusCode: statusCode, DurationMs: time.Since(startedAt).Milliseconds(),
-		ErrorCode: errorCode, Error: errorText, ConcurrencyLimit: metadata.ConcurrencyLimit, UpstreamURL: req.URL.Scheme + "://" + req.URL.Host + req.URL.Path,
-		ProviderRequestID: metadata.ProviderRequestID, RequestContentType: req.Header.Get("Content-Type"), RequestBody: platform.RequestPayloadForLog(req), ResponseBody: platform.SanitizeAPICallPayload(responseBody, ""),
-	}
-}
-func applyProviderCallLogVideoSeconds(callLog *model.ApiCallLog, req *http.Request, metadata generation.ExecutionMetadata, requestKind string) {
-	if requestKind != "create" || metadata.Capability != "video" {
-		return
-	}
-	callLog.VideoSeconds = metadata.VideoSeconds
-	if callLog.VideoSeconds > 0 {
-		return
-	}
-	if strings.Contains(strings.ToLower(metadata.Model), "seedance") || strings.Contains(req.URL.Path, "/contents/generations/tasks") {
-		callLog.VideoSeconds = 5
-		return
-	}
-	callLog.VideoSeconds = 6
-}
-func providerRequestErrorDetails(err error) (string, string) {
-	if err == nil {
-		return "", ""
-	}
-	if errors.Is(err, context.Canceled) {
-		return "request_cancelled", "任务取消，中断上游请求"
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "upstream_timeout", "等待上游响应超时"
-	}
-	return "", provider.SafeLogError(err)
 }
 func withUserVisibleLogError(requestErr error, stored string) string {
 	stored = strings.TrimSpace(stored)
