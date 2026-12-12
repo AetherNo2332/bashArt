@@ -92,7 +92,7 @@
 | --- | --- |
 | 实体级 CAS（主路径） | 同实体不同字段并发会冲突重放，但复用 `CanvasEntityVersion`、正确性/撤销最简单，符合 C1 低频大批次 |
 | 字段级 CAS（有条件） | 复用已有 `fieldMerges` 钩子（`service.go:454-456`）+ 非结构字段判定（`field_merge.go:155-170`）；拓扑/顺序/`generationSpec` 等结构字段仍走实体级 |
-| 乐观合并 | 与结构字段互依赖、generationSpec 镜像写耦合，风险最高，不推荐 |
+| 乐观合并 | 与结构字段互依赖、generationSpec 镜像写耦合，风险最高，不推荐（canvas 生成合同 cutover 后平铺镜像键已删除，镜像写耦合不再存在；结构字段互依赖风险仍在） |
 
 ### 2.4 patch 与账本口径
 

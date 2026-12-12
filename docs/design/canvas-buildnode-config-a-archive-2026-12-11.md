@@ -39,5 +39,5 @@
 
 - `canvas-config-node-panel.tsx` 删除私有 `buildNodeConfig` / `buildModelNodeConfig` 及 `:130` 的死变量与仅为它计算的 `requirements`；组件主体保持原样。
 - B 版 `buildNodeConfig` 由 `canvas-node-prompt-config.ts` 导出，并经 `canvas-node-prompt-panel.tsx` 的 re-export 提供给既有调用方；新增调用直接从 `canvas-node-prompt-config` 导入，避免经 panel 产生循环依赖。
-- 节点侧生成参数统一读 `generation-contract` 的 `generationOptionString`/`generationOption`（真源 `generationSpec.options`，平铺键仅作迁移兜底）；`count` 是拆单数，仍读 `metadata.count`。
-- `videoConfigPatch` 删除；视频设置面板的 `videoSeconds` / `videoGenerateAudio` / `videoWatermark` 改写成 `seconds` / `generateAudio` / `watermark` 平铺键补丁，由 `applyNodeConfigPatch → synchronizeGenerationSpec` 写入合同；`videoArkPrivateAssetUpload` 写 `arkPrivateAssetUpload`（非合同字段，保留在 metadata）。
+- 节点侧生成参数统一读 `generation-contract` 的 `generationOptionString`/`generationOption`（唯一真相 `generationSpec.options`；cutover 后平铺镜像键已删除，无平铺兜底、不回填旧键）；`count` 是拆单数，仍读 `metadata.count`。
+- `videoConfigPatch` 删除；视频设置面板的 `videoSeconds` / `videoGenerateAudio` / `videoWatermark` 改写成 `seconds` / `generateAudio` / `watermark`，由 `applyNodeConfigPatch → synchronizeGenerationSpec` 写入 `generationSpec`（cutover 单一真相，不再保留平铺镜像键双写）；`videoArkPrivateAssetUpload` 写 `arkPrivateAssetUpload`（非合同字段，保留在 metadata）。

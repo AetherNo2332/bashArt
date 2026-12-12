@@ -11,7 +11,7 @@
 
 | 类别 | 内容 | 现状真相源 | 获取方式 |
 | --- | --- | --- | --- |
-| ① 合同骨架 | 字段清单、限制、镜像键 | 后端 `backend/internal/canvas/contract` → `go generate` → `web/src/lib/canvas/generation-contract.generated.ts`（`Do not edit`） | 编译期固化，已是单一真相 |
+| ① 合同骨架 | 字段清单、限制（cutover 后平铺镜像键已删除，`generationSpec` 为单一真相） | 后端 `backend/internal/canvas/contract` → `go generate` → `web/src/lib/canvas/generation-contract.generated.ts`（`Do not edit`） | 编译期固化，已是单一真相 |
 | ② 渠道静态值域 | 豆包音色表、OpenAI 音色/格式、速度范围 | 前端硬编码 `web/src/lib/doubao-audio-voices.ts`、`model-capabilities.ts:181-185` | 无，纯写死（P3 要收后端） |
 | ③ 用户配置值域 | 每渠道模型实际开放值、价格档 | 后端 DB `ChannelModel.CapabilityConfigJSON` | `wallet.ts` 下发一次进 store，非反复查询（保持不动） |
 
