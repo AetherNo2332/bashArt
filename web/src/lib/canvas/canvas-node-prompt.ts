@@ -1,6 +1,6 @@
 import { getNodeResourceKind } from "@/lib/canvas/node-registry";
 import type { CanvasNodeData, CanvasNodeMetadata } from "@/types/canvas";
-import { synchronizeGenerationSpec } from "@/lib/canvas/generation-contract";
+import { synchronizeGenerationSettings } from "@/lib/canvas/generation-contract";
 
 export type WriteCanvasNodePromptOptions = {
     metadata?: CanvasNodeMetadata;
@@ -29,8 +29,8 @@ export function writeCanvasNodePrompt(node: CanvasNodeData, prompt: string, opti
     const promptTemplateMetadata = clearPromptTemplate
         ? { promptTemplateOperation: undefined, promptTemplateVariables: undefined }
         : {};
-    // 显式提交草稿补丁，否则已有 generationSpec 会把旧提示词投影回编辑框。
-    return synchronizeGenerationSpec(
+    // 显式提交草稿补丁，否则已有 generationSettings 会把旧提示词投影回编辑框。
+    return synchronizeGenerationSettings(
         { ...node, metadata },
         canvasNodeHasCommittedContent(node)
             ? { ...promptTemplateMetadata, composerContent: prompt }

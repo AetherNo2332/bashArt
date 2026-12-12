@@ -72,7 +72,7 @@ func TestAddNodeCopyProvenanceRemapsSelfReferencesPerCopy(t *testing.T) {
 }
 
 func TestAddNodeCopyProvenanceRemapsReferencesAcrossBatch(t *testing.T) {
-	d := fixture(t, `{"id":"canvas","nodes":[{"id":"source-a","type":"text","title":"A","position":{"x":0,"y":0},"metadata":{"content":"A","referenceSetId":"source-b","pluginNodeId":"source-a","extension":{"peerNodeId":"source-a"},"videoFrameSourceNodeId":"source-b","batchInputNodeIds":["source-a","source-b","external"],"generationSpec":{"referenceBindings":[{"nodeId":"source-b"}]},"inputBindings":[{"nodeId":"source-b"}]}},{"id":"source-b","type":"text","title":"B","position":{"x":100,"y":0},"metadata":{"content":"B"}}],"connections":[]}`)
+	d := fixture(t, `{"id":"canvas","nodes":[{"id":"source-a","type":"text","title":"A","position":{"x":0,"y":0},"metadata":{"content":"A","referenceSetId":"source-b","pluginNodeId":"source-a","extension":{"peerNodeId":"source-a"},"videoFrameSourceNodeId":"source-b","batchInputNodeIds":["source-a","source-b","external"],"generationSettings":{"referenceBindings":[{"nodeId":"source-b"}]},"inputBindings":[{"nodeId":"source-b"}]}},{"id":"source-b","type":"text","title":"B","position":{"x":100,"y":0},"metadata":{"content":"B"}}],"connections":[]}`)
 	contentA, contentB := "A", "B"
 	result, err := Plan(d, command(
 		Operation{Type: "add_node", ID: "copy-a", NodeType: "text", Content: &contentA, CopiedFromNodeID: "source-a"},
@@ -95,9 +95,9 @@ func TestAddNodeCopyProvenanceRemapsReferencesAcrossBatch(t *testing.T) {
 	if len(inputIDs) != 3 || inputIDs[0] != "copy-a" || inputIDs[1] != "copy-b" || inputIDs[2] != "external" {
 		t.Fatalf("declared batch inputs were not remapped: %#v", metadata)
 	}
-	for _, field := range []string{"generationSpec", "inputBindings"} {
+	for _, field := range []string{"generationSettings", "inputBindings"} {
 		container := metadata[field]
-		if field == "generationSpec" {
+		if field == "generationSettings" {
 			container = container.(map[string]any)["referenceBindings"]
 		}
 		if maps(container)[0]["nodeId"] != "copy-b" {

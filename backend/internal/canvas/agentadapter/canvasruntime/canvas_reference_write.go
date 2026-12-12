@@ -108,7 +108,7 @@ func canvasCommandCloneNode(source map[string]any, id, title string, keepScope, 
 	if !keepReferences {
 		remove = append(remove,
 			"referenceNodeIds", "referenceTextNodeIds", "videoStartFrameNodeId", "videoEndFrameNodeId",
-			"generationSpec", "inputBindings", "referenceBindings", "assetBindings",
+			"generationSettings", "inputBindings", "referenceBindings", "assetBindings",
 		)
 	}
 	for _, key := range remove {

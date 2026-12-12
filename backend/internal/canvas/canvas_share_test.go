@@ -85,7 +85,7 @@ func TestPublicCanvasProjectKeepsSubmapRelationsAndScope(t *testing.T) {
 			{"id":"submap-1","type":"submap","title":"镜头","position":{"x":0,"y":0},"width":320,"height":240,"metadata":{"collapsed":true,"workflowId":"storyboard","workflowVersion":1}},
 			{"id":"submap-1__text-1","type":"text","scopeId":"submap-1","title":"台词","position":{"x":20,"y":40},"width":180,"height":80,"metadata":{"content":"第一句"}},
 			{"id":"submap-1__image-1","type":"image","scopeId":"submap-1","title":"首帧","position":{"x":20,"y":140},"width":180,"height":120,"metadata":{}},
-			{"id":"submap-1__video-1","type":"video","scopeId":"submap-1","title":"视频","position":{"x":240,"y":140},"width":180,"height":120,"metadata":{"referenceNodeIds":["submap-1__image-1"],"referenceTextNodeIds":["submap-1__text-1"],"videoStartFrameNodeId":"submap-1__image-1","derivedFromNodeIds":["submap-1__image-1"],"generationSpec":{"referenceBindings":[{"id":"private-binding","nodeId":"submap-1__image-1","role":"first-frame","mediaType":"image","assetId":"private-asset","resourceId":"private-resource"},{"id":"private-asset-only","role":"reference","mediaType":"image","assetId":"private-asset"}]}}}
+			{"id":"submap-1__video-1","type":"video","scopeId":"submap-1","title":"视频","position":{"x":240,"y":140},"width":180,"height":120,"metadata":{"referenceNodeIds":["submap-1__image-1"],"referenceTextNodeIds":["submap-1__text-1"],"videoStartFrameNodeId":"submap-1__image-1","derivedFromNodeIds":["submap-1__image-1"],"generationSettings":{"referenceBindings":[{"id":"private-binding","nodeId":"submap-1__image-1","role":"first-frame","mediaType":"image","assetId":"private-asset","resourceId":"private-resource"},{"id":"private-asset-only","role":"reference","mediaType":"image","assetId":"private-asset"}]}}}
 		],"connections":[]
 	}`
 	public, _, err := publicCanvasProjectFromMap(&model.CanvasProject{ID: "p"}, decodeCanvasServiceTestDoc(t, payload), "share-token")
@@ -99,7 +99,7 @@ func TestPublicCanvasProjectKeepsSubmapRelationsAndScope(t *testing.T) {
 			t.Fatalf("public payload lost %q: %s", expected, text)
 		}
 	}
-	if strings.Contains(text, "private-") || strings.Contains(text, `"generationSpec"`) {
+	if strings.Contains(text, "private-") || strings.Contains(text, `"generationSettings"`) {
 		t.Fatalf("public payload retained private generation settings: %s", text)
 	}
 }

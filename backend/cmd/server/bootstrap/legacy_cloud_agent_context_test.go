@@ -49,7 +49,7 @@ func TestCloudAgentContextCompactionPreservesNodeExecutionFacts(t *testing.T) {
 			"generation": map[string]any{
 				"taskId": "task-1", "generationId": "generation-1", "approvalId": "approval-1",
 				"taskSubmitted": true, "submissionOutcome": "accepted", "phase": "execution",
-				"diagnosticId": "diag-1", "fieldPath": "generationSpec.options.durationSeconds",
+				"diagnosticId": "diag-1", "fieldPath": "generationSettings.options.durationSeconds",
 				"cancellationSource": "user_request", "writebackReason": "node_deleted",
 				"billing": map[string]any{"orderId": "order-1", "status": "settled"},
 			},
@@ -78,7 +78,7 @@ func TestCloudAgentContextCompactionPreservesNodeExecutionFacts(t *testing.T) {
 	for key, want := range map[string]any{
 		"taskId": "task-1", "generationId": "generation-1", "approvalId": "approval-1", "taskSubmitted": true,
 		"submissionOutcome": "accepted", "phase": "execution", "diagnosticId": "diag-1",
-		"fieldPath": "generationSpec.options.durationSeconds", "cancellationSource": "user_request", "writebackReason": "node_deleted",
+		"fieldPath": "generationSettings.options.durationSeconds", "cancellationSource": "user_request", "writebackReason": "node_deleted",
 	} {
 		if generation[key] != want {
 			t.Fatalf("generation.%s = %#v, want %#v", key, generation[key], want)

@@ -15,7 +15,7 @@ func TestGenerationModelRejectsMalformedSelectionWithoutMutation(t *testing.T) {
 				"modelSelection": map[string]any{"kind": "channel", "channelId": "channel", "modelKey": "old"},
 				"options":        map[string]any{}, "referenceBindings": []any{}, "textInputMode": "prompt-only",
 			}
-			if err := d.ApplyPatch(node, map[string]any{"generationSpec": spec}); err != nil {
+			if err := d.ApplyPatch(node, map[string]any{"generationSettings": spec}); err != nil {
 				t.Fatal(err)
 			}
 		}

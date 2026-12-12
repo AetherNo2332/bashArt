@@ -14,7 +14,7 @@ import { batchReferenceHandleY } from "@/lib/canvas/canvas-batch-table";
 import { reconcileImageBatchRoot } from "@/lib/canvas/canvas-image-batch-retry";
 import { scopedLocalStorage } from "@/lib/user-scope";
 import type { GenerationTask } from "@/services/api/task-center";
-import { storedNodeGenerationSpec, synchronizeGenerationSpec } from "@/lib/canvas/generation-contract";
+import { storedNodeGenerationSettings, synchronizeGenerationSettings } from "@/lib/canvas/generation-contract";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeTypeId, type ConnectionHandle, type Position, type StoryboardColumn, type StoryboardRow } from "@/types/canvas";
 
 export function createCanvasNode(type: CanvasNodeTypeId, position: Position, metadata?: CanvasNodeMetadata, id = `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`): CanvasNodeData {
@@ -101,9 +101,9 @@ export function storyboardRowVideoPrompt(row: Pick<StoryboardRow, "videoMotionPr
 export function syncStoryboardVideoNode(node: CanvasNodeData, metadata: CanvasNodeMetadata): CanvasNodeData {
     const hasCommittedMedia = Boolean(node.metadata?.content || node.metadata?.storageKey);
     const nextMetadata: CanvasNodeMetadata = hasCommittedMedia && node.metadata?.prompt !== undefined ? { ...metadata, prompt: node.metadata.prompt } : metadata;
-    // 只在节点已存合同时同步：readNodeGenerationSpec 会为旧平铺字段派生新合同，这里必须保持"无合同就无合同"。
-    if (!storedNodeGenerationSpec(node)) return { ...node, metadata: nextMetadata };
-    const synced = synchronizeGenerationSpec(
+    // 只在节点已存合同时同步：readNodeGenerationSettings 会为旧平铺字段派生新合同，这里必须保持"无合同就无合同"。
+    if (!storedNodeGenerationSettings(node)) return { ...node, metadata: nextMetadata };
+    const synced = synchronizeGenerationSettings(
         { ...node, metadata: nextMetadata },
         {
             ...(hasCommittedMedia ? {} : { prompt: nextMetadata.prompt }),
@@ -283,7 +283,7 @@ const NODE_MODEL_GENERATION_PARAMS: ReadonlyArray<keyof CanvasNodeMetadata> = [
 export function applyNodeConfigPatch(node: CanvasNodeData, patch: Partial<CanvasNodeMetadata>) {
     const safePatch = patch || {};
     const nextPatch = resetGenerationParamsOnModelSwitch(node, safePatch);
-    const next = synchronizeGenerationSpec(node, nextPatch);
+    const next = synchronizeGenerationSettings(node, nextPatch);
     const spec = node.type === CanvasNodeType.Video ? NODE_DEFAULT_SIZE[CanvasNodeType.Video] : NODE_DEFAULT_SIZE[CanvasNodeType.Image];
     const size =
         typeof safePatch.size === "string" && !node.metadata?.content && !node.metadata?.manualSize ? (node.type === CanvasNodeType.Image ? imageNodeSizeFromRatio(safePatch.size) : nodeSizeFromRatio(safePatch.size, spec.width, spec.height)) : null;

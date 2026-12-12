@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { buildNodeGenerationContext } from "../src/components/canvas/canvas-node-generation";
 import { attachNodeToStoryboardRow, createCanvasNode, createStoryboardRow, storyboardRowVideoPrompt, syncStoryboardVideoNode } from "../src/lib/canvas/canvas-project-domain";
-import { nodeGenerationPrompt, synchronizeGenerationSpec } from "../src/lib/canvas/generation-contract";
+import { nodeGenerationPrompt, synchronizeGenerationSettings } from "../src/lib/canvas/generation-contract";
 import { CanvasNodeType } from "../src/types/canvas";
 
 describe("storyboard row video prompt assembly", () => {
@@ -35,7 +35,7 @@ describe("storyboard row video prompt assembly", () => {
         expect(storyboardRowVideoPrompt(missingVisualRow)).toBe("");
     });
 
-    test("attaching a storyboard row to a video node syncs dialogue, audio effects, references and generationSpec", () => {
+    test("attaching a storyboard row to a video node syncs dialogue, audio effects, references and generationSettings", () => {
         const row = createStoryboardRow(5, {
             id: "shot-5",
             durationSeconds: 8,
@@ -59,7 +59,7 @@ describe("storyboard row video prompt assembly", () => {
             ...createCanvasNode(CanvasNodeType.Image, { x: -400, y: 0 }, { content: "data:image/png;base64,AA==" }),
             id: "era-frame",
         };
-        const existingVideo = synchronizeGenerationSpec(createCanvasNode(CanvasNodeType.Video, { x: 600, y: 0 }, { composerContent: "旧提示词", seconds: "5" }), { composerContent: "旧提示词", seconds: "5" });
+        const existingVideo = synchronizeGenerationSettings(createCanvasNode(CanvasNodeType.Video, { x: 600, y: 0 }, { composerContent: "旧提示词", seconds: "5" }), { composerContent: "旧提示词", seconds: "5" });
 
         const nextNodes = attachNodeToStoryboardRow([eraFrame, script, existingVideo], {
             fromNodeId: script.id,
@@ -72,11 +72,11 @@ describe("storyboard row video prompt assembly", () => {
         expect(updatedVideo.title).toBe("镜头 5 · 视频");
         expect(updatedVideo.metadata?.composerContent).toBe(expectedComposer);
         expect(nodeGenerationPrompt(updatedVideo)).toBe(expectedComposer);
-        expect(updatedVideo.metadata?.generationSpec?.options.durationSeconds).toBe(8);
+        expect(updatedVideo.metadata?.generationSettings?.options.durationSeconds).toBe(8);
     });
 
     test("syncStoryboardVideoNode preserves committed prompt snapshot when updating an existing generated video", () => {
-        const committed = synchronizeGenerationSpec(
+        const committed = synchronizeGenerationSettings(
             createCanvasNode(
                 CanvasNodeType.Video,
                 { x: 0, y: 0 },
@@ -99,7 +99,7 @@ describe("storyboard row video prompt assembly", () => {
         expect(synced.metadata?.prompt).toBe("首版已提交提示词");
         expect(synced.metadata?.composerContent).toBe("新版运动\n台词/旁白：你好");
         expect(nodeGenerationPrompt(synced)).toBe("新版运动\n台词/旁白：你好");
-        expect(synced.metadata?.generationSpec?.options.durationSeconds).toBe(10);
+        expect(synced.metadata?.generationSettings?.options.durationSeconds).toBe(10);
     });
 
     test("storyboard row handle feeds structured shot text to non-media targets without polluting image or video nodes", () => {

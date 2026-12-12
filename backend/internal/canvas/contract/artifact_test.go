@@ -37,7 +37,7 @@ func compareGenerationContractArtifact(path string, generated string) error {
 }
 
 // TestGenerationContractArtifactMatchesDeclaration 守住产物与 Go 契约的一致性：
-// 改动 Options/GenerationSpec 或反射产物格式后忘记重新生成时，这个用例必须失败。
+// 改动 Options/GenerationSettings 或反射产物格式后忘记重新生成时，这个用例必须失败。
 //
 // 更新方式：WRITE_GENERATION_CONTRACT_ARTIFACT=1 go test ./internal/canvas/contract -run TestGenerationContractArtifactMatchesDeclaration -count=1
 func TestGenerationContractArtifactMatchesDeclaration(t *testing.T) {

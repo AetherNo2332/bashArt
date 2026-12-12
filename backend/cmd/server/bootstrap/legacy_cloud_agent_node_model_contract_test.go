@@ -21,7 +21,7 @@ func TestCloudAgentNodeModelDiscoveryContract(t *testing.T) {
 				t.Fatalf("%s 的模型合同与写入协议不一致: %+v", item["type"], field)
 			}
 		}
-		if raw := fields["generationSpec"]; raw != nil {
+		if raw := fields["generationSettings"]; raw != nil {
 			field := raw.(map[string]any)
 			properties, _ := field["properties"].(map[string]any)
 			if properties["modelSelection"] != nil || !strings.Contains(stringValue(field["description"]), "同级 model") {
@@ -37,7 +37,7 @@ func TestCloudAgentNodeModelUnavailableReadCannotClear(t *testing.T) {
 			s, db, _, doc := agentNodeModelFixture(t)
 			node := creationMaps(doc["nodes"])[0]
 			meta := cloudAgentNodeMetadata(node)
-			spec := meta["generationSpec"].(map[string]any)
+			spec := meta["generationSettings"].(map[string]any)
 			switch status {
 			case "logical":
 				spec["modelSelection"] = map[string]any{"kind": "logical", "logicalModelId": "logical-keep"}

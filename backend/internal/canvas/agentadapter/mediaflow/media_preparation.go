@@ -108,7 +108,7 @@ func (r *Runtime) prepareResolved(run Run, state *mediaState, call Call, args Ar
 	if err != nil {
 		return TaskRequest{}, Plan{}, err
 	}
-	spec, err := generationSpec(args, refs, nil)
+	spec, err := generationSettings(args, refs, nil)
 	if err != nil {
 		return TaskRequest{}, Plan{}, err
 	}
@@ -246,20 +246,20 @@ func extraOptions(config map[string]any, a Args) {
 		config["videoArkPrivateAssetUpload"] = strconv.FormatBool(*a.VideoArkPrivateAssetUpload)
 	}
 }
-func generationSpec(a Args, refs, config map[string]any) (contract.GenerationSpec, error) {
+func generationSettings(a Args, refs, config map[string]any) (contract.GenerationSettings, error) {
 	references, err := json.Marshal(refs)
 	if err != nil {
-		return contract.GenerationSpec{}, err
+		return contract.GenerationSettings{}, err
 	}
 	resolved, err := json.Marshal(config)
 	if err != nil {
-		return contract.GenerationSpec{}, err
+		return contract.GenerationSettings{}, err
 	}
-	raw, err := canvasruntime.GenerationSpec(canvasruntime.GenerationSpecInput{Mode: a.Mode, Prompt: a.Prompt, ChannelID: a.ChannelID, ChannelModelKey: a.ChannelModelKey, LogicalModelID: a.LogicalModelID, Size: a.Size, Quality: a.Quality, ImageResolution: a.ImageResolution, Duration: a.Duration, VideoGenerateAudio: a.VideoGenerateAudio, ReferenceNodeIDs: a.ReferenceNodeIDs, ReferenceTransientIDs: a.ReferenceTransientIDs, SourceNodeID: a.SourceNodeID, ResolvedBindings: a.ResolvedBindings}, references, resolved)
+	raw, err := canvasruntime.GenerationSettings(canvasruntime.GenerationSettingsInput{Mode: a.Mode, Prompt: a.Prompt, ChannelID: a.ChannelID, ChannelModelKey: a.ChannelModelKey, LogicalModelID: a.LogicalModelID, Size: a.Size, Quality: a.Quality, ImageResolution: a.ImageResolution, Duration: a.Duration, VideoGenerateAudio: a.VideoGenerateAudio, ReferenceNodeIDs: a.ReferenceNodeIDs, ReferenceTransientIDs: a.ReferenceTransientIDs, SourceNodeID: a.SourceNodeID, ResolvedBindings: a.ResolvedBindings}, references, resolved)
 	if err != nil {
-		return contract.GenerationSpec{}, err
+		return contract.GenerationSettings{}, err
 	}
-	var spec contract.GenerationSpec
+	var spec contract.GenerationSettings
 	err = json.Unmarshal(raw, &spec)
 	return spec, err
 }
@@ -322,7 +322,7 @@ func (r *Runtime) prepareSelection(run Run, state *mediaState, call Call, args A
 	return args, nil
 }
 
-func (r *Runtime) prepareTaskInput(args Args, characters []Character, refs map[string]any, spec contract.GenerationSpec) (map[string]any, string, error) {
+func (r *Runtime) prepareTaskInput(args Args, characters []Character, refs map[string]any, spec contract.GenerationSettings) (map[string]any, string, error) {
 	config := spec.Options.TaskConfig()
 	extraOptions(config, args)
 	if args.ChannelID != "" {

@@ -30,7 +30,7 @@ func cloudAgentConnectionOperationDisabled(opType string) bool {
 
 func cloudAgentConnectionOpsDisabledError(path, opType string) error {
 	return cloudAgentFieldError(path+".type", "connection_ops_disabled", fmt.Sprintf(
-		"画布参数 %s.type=%s 已停用（connection_ops_disabled）：连线由服务端按引用字段派生，请改用 generationSpec.referenceBindings、metadata.inputBindings、分镜行 assetBindings，或 storyboard 的 set_references／bind_output／unbind_output",
+		"画布参数 %s.type=%s 已停用（connection_ops_disabled）：连线由服务端按引用字段派生，请改用 generationSettings.referenceBindings、metadata.inputBindings、分镜行 assetBindings，或 storyboard 的 set_references／bind_output／unbind_output",
 		path, opType))
 }
 
@@ -91,9 +91,9 @@ func cloudAgentDocumentNode(doc map[string]any, id string) map[string]any {
 	return nil
 }
 
-// cloudAgentGenerationSpecDeclaresReferences 只回答"这份生成合同是否声明了引用"：非法的
+// cloudAgentGenerationSettingsDeclaresReferences 只回答"这份生成合同是否声明了引用"：非法的
 // 生成合同由节点能力校验拒绝，不在这里下结论。
-func cloudAgentGenerationSpecDeclaresReferences(value any) bool {
+func cloudAgentGenerationSettingsDeclaresReferences(value any) bool {
 	if value == nil {
 		return false
 	}
@@ -109,7 +109,7 @@ func cloudAgentGenerationSpecDeclaresReferences(value any) bool {
 }
 
 // cloudAgentCanvasOpsWriteReferences 判断 canvas_apply_ops 这批操作是否写入声明式引用字段：
-// metadata.inputBindings 只在引用合同下有意义；generationSpec 只有在"新合同声明引用"或
+// metadata.inputBindings 只在引用合同下有意义；generationSettings 只有在"新合同声明引用"或
 // "覆盖掉节点已有的引用声明"时才算引用变更，纯规格调整（时长、画幅）不在这里拦截。
 func cloudAgentCanvasOpsWriteReferences(doc map[string]any, ops []agentCanvasOp) bool {
 	for _, op := range ops {
@@ -119,15 +119,15 @@ func cloudAgentCanvasOpsWriteReferences(doc map[string]any, ops []agentCanvasOp)
 		if _, exists := op.Patch["inputBindings"]; exists {
 			return true
 		}
-		value, exists := op.Patch["generationSpec"]
+		value, exists := op.Patch["generationSettings"]
 		if !exists {
 			continue
 		}
-		if cloudAgentGenerationSpecDeclaresReferences(value) {
+		if cloudAgentGenerationSettingsDeclaresReferences(value) {
 			return true
 		}
 		if node := cloudAgentDocumentNode(doc, op.ID); node != nil {
-			if cloudAgentGenerationSpecDeclaresReferences(cloudAgentNodeMetadata(node)["generationSpec"]) {
+			if cloudAgentGenerationSettingsDeclaresReferences(cloudAgentNodeMetadata(node)["generationSettings"]) {
 				return true
 			}
 		}

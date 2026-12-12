@@ -5,7 +5,7 @@ import { FRAME_HEADER_HEIGHT, FRAME_PADDING } from "@/lib/canvas/canvas-frame";
 import { findAvailableGenerationGroupPosition } from "@/lib/canvas/canvas-generation-layout";
 import { projectReferenceConnections, referenceFieldsEnabled } from "@/lib/canvas/canvas-reference-fields";
 import { getManifestType } from "@/lib/canvas/capability-manifest";
-import { readNodeGenerationSpec, replaceGenerationBindings, type ReferenceBinding } from "@/lib/canvas/generation-contract";
+import { readNodeGenerationSettings, replaceGenerationBindings, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import { createDefaultTracks, DEFAULT_VIDEO_TRACK_ID } from "@/lib/timeline/timeline-tracks";
 import { DRAMA_CAST_KIND_LABEL, dramaCastDisplayName } from "@/lib/drama/drama-format";
 import type { DramaCast, DramaCastKind, DramaEpisode, DramaSegment, DramaShot, DramaTake } from "@/services/api/drama";
@@ -268,7 +268,7 @@ function pushUnique(map: Map<string, string[]>, targetId: string, sourceId: stri
  * 参考图按连线顺序写 referenceNodeIds，文本写 referenceTextNodeIds；
  * videoStartFrameNodeId 已经声明的首帧由该字段自己表达，不重复塞进普通引用。
  *
- * 4AI 的生成节点还需 generationSpec.referenceBindings：服务端只从它生成引用边，
+ * 4AI 的生成节点还需 generationSettings.referenceBindings：服务端只从它生成引用边，
  * 生成链路也只从它读取参考输入；只写 metadata 数组会让短剧投送在保存后丢连线。
  * 旧格式画布保持原连线，避免在迁移前改变行为。
  */
@@ -308,7 +308,7 @@ export function materializeDramaSegmentReferences(nodes: CanvasNodeData[], conne
         };
         try {
             // 合同读取统一走门面：已有 spec 时校验，缺失时按节点模式与旧平铺字段派生。
-            const spec = readNodeGenerationSpec({ ...node, metadata });
+            const spec = readNodeGenerationSettings({ ...node, metadata });
             const bindings: ReferenceBinding[] = [
                 ...mediaIds.map((nodeId, order) => ({ id: `node:${nodeId}`, nodeId, mediaType: dramaReferenceMediaType(byId.get(nodeId)!)!, role: "reference" as const, order, resolution: "latest" as const })),
                 ...textIds.map((nodeId, index) => ({ id: `node:${nodeId}`, nodeId, mediaType: "text" as const, role: "source-text" as const, order: mediaIds.length + index, resolution: "latest" as const })),

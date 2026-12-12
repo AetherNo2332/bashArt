@@ -280,7 +280,7 @@ func TestPreviewConflictRequiresChoice(t *testing.T) {
 			map[string]any{"id": "image-2", "type": "image", "metadata": map[string]any{"storageKey": "resource:frame-2"}},
 			map[string]any{"id": "video-1", "type": "video", "metadata": map[string]any{
 				"referenceNodeIds": []any{"image-1"},
-				"generationSpec": map[string]any{
+				"generationSettings": map[string]any{
 					"version": 1, "mode": "video", "prompt": "p", "options": map[string]any{}, "textInputMode": "prompt-only",
 					"referenceBindings": []any{map[string]any{"id": "node:image-1:reference", "nodeId": "image-1", "mediaType": "image", "role": "reference", "order": 0, "resolution": "latest"}},
 				},

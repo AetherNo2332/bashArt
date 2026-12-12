@@ -138,7 +138,7 @@ func TestCloudAgentNodeProjectionHostUnknownVideoRules(t *testing.T) {
 		t.Fatalf("unknown video model exposed an unverified ratio: %q %v", value, ok)
 	}
 	node["metadata"] = map[string]any{
-		"generationSpec": map[string]any{
+		"generationSettings": map[string]any{
 			"mode":           "video",
 			"modelSelection": map[string]any{"kind": "channel", "channelId": "c", "modelKey": "m"},
 		},

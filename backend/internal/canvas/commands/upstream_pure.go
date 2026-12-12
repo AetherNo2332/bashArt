@@ -2781,7 +2781,7 @@ func (p *planner) canvasRemapCopiedAddReferences(metadata map[string]any, idMap 
 	if emotion, ok := metadata["emotionEdit"].(map[string]any); ok {
 		p.canvasRemapCopiedReferenceID(emotion, "sourceNodeId", idMap)
 	}
-	if spec, ok := metadata["generationSpec"].(map[string]any); ok {
+	if spec, ok := metadata["generationSettings"].(map[string]any); ok {
 		p.canvasRemapCopiedBindings(spec["referenceBindings"], idMap)
 	}
 	p.canvasRemapCopiedBindings(metadata["inputBindings"], idMap)

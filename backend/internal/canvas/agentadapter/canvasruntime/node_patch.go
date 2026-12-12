@@ -74,9 +74,9 @@ func normalizeCloudAgentNodeModelPatch(node map[string]any, d capability.Descrip
 			normalized["model"] = ""
 		}
 	}
-	if spec, ok := normalized["generationSpec"].(map[string]any); ok {
+	if spec, ok := normalized["generationSettings"].(map[string]any); ok {
 		if _, exists := spec["modelSelection"]; exists {
-			return nil, nil, cloudAgentModelQueryRequired("generationSpec.modelSelection", "Agent 不能直接写模型身份；请在 model 字段传入 model_list 的 selectionId")
+			return nil, nil, cloudAgentModelQueryRequired("generationSettings.modelSelection", "Agent 不能直接写模型身份；请在 model 字段传入 model_list 的 selectionId")
 		}
 		meta, _ := node["metadata"].(map[string]any)
 		if selection := cloudAgentStoredNodeSelection(meta); selection != nil {
@@ -96,7 +96,7 @@ func cloudAgentNodeModelPatchSchema(key string, definition map[string]any) map[s
 	switch key {
 	case "model":
 		definition = map[string]any{"type": "string", "description": "原样复制 model_list 返回的 selectionId；空字符串清除显式选择，省略则保留。不得传渠道编号、模型键或模型名。"}
-	case "generationSpec":
+	case "generationSettings":
 		if properties, ok := definition["properties"].(map[string]any); ok {
 			delete(properties, "modelSelection")
 		}

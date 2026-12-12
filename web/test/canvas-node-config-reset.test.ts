@@ -44,13 +44,13 @@ describe("applyNodeConfigPatch 模型切换清理生成参数", () => {
             model: "default::gpt-image-2",
             size: "1:1",
             count: 2,
-            generationSpec: { version: 1, mode: "image", prompt: "一只猫", options: { size: "1:1" }, referenceBindings: [], textInputMode: "append-sources" },
+            generationSettings: { version: 1, mode: "image", prompt: "一只猫", options: { size: "1:1" }, referenceBindings: [], textInputMode: "append-sources" },
         });
         const next = applyNodeConfigPatch(node, { model: "default::grok-imagine-video" });
         expect(next.metadata?.count).toBe(2);
-        expect(next.metadata?.generationSpec?.options?.size).toBeUndefined();
+        expect(next.metadata?.generationSettings?.options?.size).toBeUndefined();
         // count 不是合同字段：合同里不该出现它，张数只由节点 metadata.count 承载。
-        expect(next.metadata?.generationSpec?.options?.count).toBeUndefined();
+        expect(next.metadata?.generationSettings?.options?.count).toBeUndefined();
     });
 
     test("视频参数随模型切换一并清理", () => {
@@ -88,8 +88,8 @@ describe("applyNodeConfigPatch 模型切换清理生成参数", () => {
         const switched = applyNodeConfigPatch(node, { model: "default::grok-imagine-video" });
         const edited = applyNodeConfigPatch(switched, { count: 4 });
         expect(edited.metadata?.count).toBe(4);
-        // count 是画布拆单数，不是模型能力选项：它不进 generationSpec.options。
-        expect(edited.metadata?.generationSpec?.options?.count).toBeUndefined();
+        // count 是画布拆单数，不是模型能力选项：它不进 generationSettings.options。
+        expect(edited.metadata?.generationSettings?.options?.count).toBeUndefined();
     });
 
     test("同一模型标识的参数调整不受影响", () => {

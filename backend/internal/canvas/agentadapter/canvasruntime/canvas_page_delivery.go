@@ -42,8 +42,8 @@ func (page *cloudAgentCanvasPage) deliveredSemanticField(item, node map[string]a
 	switch key {
 	case "model":
 		return cloudAgentDeliveredModelSelection(item)
-	case "generationSpec":
-		return cloudAgentDeliveredGenerationSpec(node, value)
+	case "generationSettings":
+		return cloudAgentDeliveredGenerationSettings(node, value)
 	case "size", "params":
 		if page.read.Models != nil {
 			entry := canvasCommandNode{Node: node, Descriptor: descriptor, Projection: page.read.Models.projection}

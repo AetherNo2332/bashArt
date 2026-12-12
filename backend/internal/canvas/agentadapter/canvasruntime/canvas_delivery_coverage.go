@@ -16,7 +16,7 @@ func cloudAgentDeliveredNodeCoverage(node map[string]any, keys []string) bool {
 			covered[field.Path] = true
 		}
 		if key == "model" {
-			for _, name := range []string{"model", "channelId", "channelModelKey", "logicalModelId", "generationSpec.modelSelection"} {
+			for _, name := range []string{"model", "channelId", "channelModelKey", "logicalModelId", "generationSettings.modelSelection"} {
 				covered["metadata."+name] = true
 			}
 		}

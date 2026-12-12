@@ -7,9 +7,9 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-// GenerationSpecInput contains only the choices consumed by the persisted codec.
+// GenerationSettingsInput contains only the choices consumed by the persisted codec.
 // Prepared tasks, credentials and runtime state never cross this boundary.
-type GenerationSpecInput struct {
+type GenerationSettingsInput struct {
 	Mode, Prompt, ChannelID, ChannelModelKey, LogicalModelID string
 	Size, Quality, ImageResolution                           string
 	Duration                                                 int

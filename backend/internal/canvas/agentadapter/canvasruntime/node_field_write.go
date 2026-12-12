@@ -114,7 +114,7 @@ func canvasNodeStoreImageParams(node map[string]any, parameters map[string]any) 
 	}
 	metadata := cloudAgentNodeMetadata(node)
 	metadata["imageParameters"] = string(encoded)
-	if spec, ok := metadata["generationSpec"].(map[string]any); ok {
+	if spec, ok := metadata["generationSettings"].(map[string]any); ok {
 		options, _ := spec["options"].(map[string]any)
 		if options == nil {
 			options = map[string]any{}

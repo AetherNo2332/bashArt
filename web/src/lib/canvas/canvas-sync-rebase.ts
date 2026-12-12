@@ -73,8 +73,8 @@ export function rebaseCanvasLocalEdits(baseline: CanvasProject | undefined, remo
             }
             // 三方合并要按字段比较 before/other/current 的原始 spec（只合并 prompt，保留其余字段），
             // 门面只提供整份 spec 的读/校验/投影，没有字段级合并端口，因此这里保留深取。
-            if (metadata.generationSpec && incoming.metadata?.generationSpec && edited.metadata?.generationSpec) {
-                metadata.generationSpec = { ...metadata.generationSpec, prompt: text(old?.metadata?.generationSpec?.prompt, incoming.metadata.generationSpec.prompt, edited.metadata.generationSpec.prompt) as string };
+            if (metadata.generationSettings && incoming.metadata?.generationSettings && edited.metadata?.generationSettings) {
+                metadata.generationSettings = { ...metadata.generationSettings, prompt: text(old?.metadata?.generationSettings?.prompt, incoming.metadata.generationSettings.prompt, edited.metadata.generationSettings.prompt) as string };
             }
             // 真实写 richText 的是 text 与 markdown（编辑器只对这两类打开富文本），script 从不写。
             // 这里暂不能改读 manifest 声明：golden 的 fields 里没有 richText（它只是 text 的

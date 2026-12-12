@@ -6,7 +6,7 @@ import { createCanvasNode, removeCanvasNodes } from "@/lib/canvas/canvas-project
 import { projectReferenceConnections, pruneReferenceFields } from "@/lib/canvas/canvas-reference-fields";
 import { fitSubmapToChildren } from "@/lib/canvas/canvas-submap-layout";
 import { getSubmapChildIds, isSubmapNode } from "@/lib/canvas/canvas-submap";
-import { replaceGenerationBindings, storedNodeGenerationSpec, synchronizeGenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
+import { replaceGenerationBindings, storedNodeGenerationSettings, synchronizeGenerationSettings, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeMetadata } from "@/types/canvas";
 
 /**
@@ -91,7 +91,7 @@ export type InstantiatedSubmapPreset = {
  * - ID 走调用方的顺序发号器，复合前缀 `${submapId}__${type}`，与后端发号同语义。
  * - 坐标按后端 cloudAgentSubmapChildPosition 的三列网格现算，不问模型。
  * - prompt / seconds / startFrame 与文本引用顺序同时写入旧平铺字段和
- *   generationSpec.referenceBindings：前者供关系投影与 Agent 文档读，后者是目标
+ *   generationSettings.referenceBindings：前者供关系投影与 Agent 文档读，后者是目标
  *   画布真实生成输入的连接投影真源。
  */
 export function instantiateSubmapPreset({ submap, preset, allocateId }: { submap: CanvasNodeData; preset: SubmapPreset; allocateId: (prefix: string) => string }): InstantiatedSubmapPreset {
@@ -119,7 +119,7 @@ export function instantiateSubmapPreset({ submap, preset, allocateId }: { submap
         // clampSubmapChildPositions 的 min/max 口径一致，所以直接覆写为网格左上角。
         node.position = position;
         node.scopeId = submap.id;
-        if (child.seconds) node = synchronizeGenerationSpec(node, { seconds: child.seconds });
+        if (child.seconds) node = synchronizeGenerationSettings(node, { seconds: child.seconds });
         if (child.prompt) node = writeCanvasNodePrompt(node, child.prompt);
         children.push(node);
     });
@@ -134,7 +134,7 @@ export function instantiateSubmapPreset({ submap, preset, allocateId }: { submap
     }
 
     // 连线顺序 = 槽位顺序：@文本N 的 N 由目标节点 referenceTextNodeIds 与
-    // generationSpec.referenceBindings 的数组序决定。
+    // generationSettings.referenceBindings 的数组序决定。
     const referenceFields = new Map<string, string[]>();
     for (const edge of preset.connections) {
         const source = preset.children.find((child) => child.localId === edge.from)!;
@@ -156,9 +156,9 @@ export function instantiateSubmapPreset({ submap, preset, allocateId }: { submap
             ...node.metadata,
             ...(textReferenceIds?.length ? { referenceTextNodeIds: textReferenceIds } : {}),
         };
-        // 只重写"确实已存合同"的节点：readNodeGenerationSpec 会按节点类型派生新合同，
+        // 只重写"确实已存合同"的节点：readNodeGenerationSettings 会按节点类型派生新合同，
         // 用在这里会给无合同的模板子节点凭空写入 spec。
-        if (storedNodeGenerationSpec({ metadata })) {
+        if (storedNodeGenerationSettings({ metadata })) {
             const bindings: ReferenceBinding[] = (textReferenceIds || []).map((nodeId, order) => ({
                 id: `node:${nodeId}`,
                 nodeId,

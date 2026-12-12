@@ -12,7 +12,7 @@ func imageParamsField() Field {
 		Path: "metadata.imageParameters", Kind: KindMap, Label: "创作参数", Order: 55,
 		Writable: true, Projected: true, Description: "当前模型允许 Agent 编辑的创作参数；服务端参数由写投影保留",
 		Read: func(node map[string]any) (any, bool) {
-			value, ok := readPath(node, "metadata.generationSpec.options.imageParameters")
+			value, ok := readPath(node, "metadata.generationSettings.options.imageParameters")
 			if !ok {
 				value, ok = readPath(node, "metadata.imageParameters")
 			}

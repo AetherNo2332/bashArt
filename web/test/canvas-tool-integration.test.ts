@@ -26,7 +26,7 @@ for (const type of ["style", "nine_grid"]) {
                 node = JSON.parse(JSON.stringify(node)) as CanvasNodeData;
                 const metadata = canonicalGenerationMetadata(node, "image");
                 expect(metadata.composerContent).toBe(prompt);
-                expect(metadata.generationSpec?.prompt).toBe(prompt);
+                expect(metadata.generationSettings?.prompt).toBe(prompt);
                 if (content) expect(node.metadata?.prompt).toBe("原始生成记录");
                 return metadata.composerContent!;
             };

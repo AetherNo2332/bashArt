@@ -77,17 +77,17 @@ func TestAgentParityDatabaseAssetBindingRejectsCharacterCard(t *testing.T) {
 func TestAgentParityGenerationSourceTextUsesSourceCapability(t *testing.T) {
 	for _, kind := range []string{"text", "markdown"} {
 		t.Run(kind, func(t *testing.T) {
-			spec, err := cloudAgentGenerationSpec(cloudAgentMediaArgs{Mode: "image", SourceNodeID: "source", ChannelID: "channel", ChannelModelKey: "model", Prompt: "draft"}, nil, nil)
+			spec, err := cloudAgentGenerationSettings(cloudAgentMediaArgs{Mode: "image", SourceNodeID: "source", ChannelID: "channel", ChannelModelKey: "model", Prompt: "draft"}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			doc := map[string]any{"nodes": []map[string]any{{"id": "source", "type": kind, "metadata": map[string]any{"content": "source body"}}, {"id": "target", "type": "image", "metadata": map[string]any{"generationSpec": spec}}}}
+			doc := map[string]any{"nodes": []map[string]any{{"id": "source", "type": kind, "metadata": map[string]any{"content": "source body"}}, {"id": "target", "type": "image", "metadata": map[string]any{"generationSettings": spec}}}}
 			if err := storyboardAdapter().ReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err != nil {
 				t.Fatalf("source-text rejected for %s: %v", kind, err)
 			}
 			// Accepting a text source must not grant it media-reference permission.
 			spec.ReferenceBindings[0].Role = "reference"
-			cloudAgentNodeMetadata(creationMaps(doc["nodes"])[1])["generationSpec"] = spec
+			cloudAgentNodeMetadata(creationMaps(doc["nodes"])[1])["generationSettings"] = spec
 			if err := storyboardAdapter().ReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err == nil {
 				t.Fatal("ordinary text source gained media-reference permission")
 			}
@@ -97,10 +97,10 @@ func TestAgentParityGenerationSourceTextUsesSourceCapability(t *testing.T) {
 
 func TestAgentParityGenerationReferenceCharacter(t *testing.T) {
 	for _, mode := range []string{"image", "video"} {
-		doc := parityDocument(t, `{"nodes":[{"id":"hero","type":"text","metadata":{"workflowKind":"character","characterAssetId":"asset"}},{"id":"target","type":"image","metadata":{"generationSpec":{"version":1,"mode":"image","prompt":"draft","options":{},"referenceBindings":[{"id":"hero-ref","nodeId":"hero","mediaType":"image","role":"reference","order":0,"resolution":"latest"}],"textInputMode":"prompt-only"}}}]}`)
+		doc := parityDocument(t, `{"nodes":[{"id":"hero","type":"text","metadata":{"workflowKind":"character","characterAssetId":"asset"}},{"id":"target","type":"image","metadata":{"generationSettings":{"version":1,"mode":"image","prompt":"draft","options":{},"referenceBindings":[{"id":"hero-ref","nodeId":"hero","mediaType":"image","role":"reference","order":0,"resolution":"latest"}],"textInputMode":"prompt-only"}}}]}`)
 		target := creationMaps(doc["nodes"])[1]
 		target["type"] = mode
-		cloudAgentNodeMetadata(target)["generationSpec"].(map[string]any)["mode"] = mode
+		cloudAgentNodeMetadata(target)["generationSettings"].(map[string]any)["mode"] = mode
 		if err := storyboardAdapter().ReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err != nil {
 			t.Fatalf("valid character reference rejected for %s: %v", mode, err)
 		}
@@ -112,11 +112,11 @@ func TestAgentParityStoryboardVideoDurationAndCanonicalOptions(t *testing.T) {
 		t.Run(map[bool]string{false: "legacy", true: "canonical"}[canonical], func(t *testing.T) {
 			meta := map[string]any{"prompt": "previous submitted prompt", "composerContent": "old draft", "seconds": "5"}
 			if canonical {
-				spec, err := cloudAgentGenerationSpec(cloudAgentMediaArgs{Mode: "video", Duration: 5, ChannelID: "channel", ChannelModelKey: "model", Prompt: "old draft"}, nil, nil)
+				spec, err := cloudAgentGenerationSettings(cloudAgentMediaArgs{Mode: "video", Duration: 5, ChannelID: "channel", ChannelModelKey: "model", Prompt: "old draft"}, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
-				meta["generationSpec"] = spec
+				meta["generationSettings"] = spec
 			}
 			row := map[string]any{"id": "shot", "shotNumber": 1.0, "durationSeconds": 10.0, "videoMotionPrompt": "new row prompt"}
 			nodes := []map[string]any{{"id": "board", "type": "script", "metadata": map[string]any{"storyboard": map[string]any{"rows": []map[string]any{row}}}}, {"id": "video", "type": "video", "metadata": meta}}
@@ -128,11 +128,11 @@ func TestAgentParityStoryboardVideoDurationAndCanonicalOptions(t *testing.T) {
 				t.Fatalf("row attachment did not preserve submitted prompt and update the next prompt: %#v", meta)
 			}
 			if canonical {
-				// 已存合同的节点：时长只落在 generationSpec.options，扁平 seconds 不再是持久化字段。
+				// 已存合同的节点：时长只落在 generationSettings.options，扁平 seconds 不再是持久化字段。
 				if _, flat := meta["seconds"]; flat {
 					t.Fatalf("seconds must not come back as a flat node field: %#v", meta)
 				}
-				raw, _ := json.Marshal(meta["generationSpec"])
+				raw, _ := json.Marshal(meta["generationSettings"])
 				spec, err := contract.Decode(raw)
 				if err != nil || spec.Options.DurationSeconds == nil || *spec.Options.DurationSeconds != 10 || spec.Prompt != "new row prompt" {
 					t.Fatalf("canonical next-generation prompt/duration out of sync: %v", err)

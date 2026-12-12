@@ -39,7 +39,7 @@ type ModelSelection struct {
 // directions, so a canvas-only value cannot re-enter the contract.
 //
 // The canvas fan-out count is deliberately absent: it decides how many tasks the canvas
-// creates, is carried by node metadata.count, and never enters generationSpec.options.
+// creates, is carried by node metadata.count, and never enters generationSettings.options.
 type Options struct {
 	Size                  *string `json:"size,omitempty" task:"size" modes:"image,video"`
 	ImageResolution       *string `json:"imageResolution,omitempty" task:"imageResolution" modes:"image"`
@@ -63,7 +63,7 @@ type Options struct {
 //
 // Count is deliberately absent. It never described a model capability — it tells the canvas
 // how many tasks to fan out — so it stays a canvas node field and never enters
-// generationSpec.options.
+// generationSettings.options.
 var LegacyNodeOptionKeys = map[string]string{
 	"Size":                  "size",
 	"ImageResolution":       "imageResolution",
@@ -91,7 +91,7 @@ type ReferenceBinding struct {
 	Resolution  string `json:"resolution" enum:"latest,snapshot"`
 }
 
-type GenerationSpec struct {
+type GenerationSettings struct {
 	Version           int                `json:"version"`
 	Mode              string             `json:"mode" enum:"image,video,audio"`
 	Prompt            string             `json:"prompt"`
@@ -122,15 +122,15 @@ func (s ModelSelection) Validate() error {
 	return nil
 }
 
-func (s GenerationSpec) Validate() error {
+func (s GenerationSettings) Validate() error {
 	if s.Version != GenerationVersion {
-		return invalid("generationSpec.version", "生成合同版本不受支持")
+		return invalid("generationSettings.version", "生成合同版本不受支持")
 	}
 	if s.Mode != "image" && s.Mode != "video" && s.Mode != "audio" {
-		return invalid("generationSpec.mode", "未知生成模式")
+		return invalid("generationSettings.mode", "未知生成模式")
 	}
 	if utf8.RuneCountInString(s.Prompt) > MaxPromptRunes {
-		return invalid("generationSpec.prompt", "提示词超过长度限制")
+		return invalid("generationSettings.prompt", "提示词超过长度限制")
 	}
 	if s.ModelSelection != nil {
 		if err := s.ModelSelection.Validate(); err != nil {
@@ -138,7 +138,7 @@ func (s GenerationSpec) Validate() error {
 		}
 	}
 	if s.TextInputMode != "prompt-only" && s.TextInputMode != "append-sources" {
-		return invalid("generationSpec.textInputMode", "未知文本输入模式")
+		return invalid("generationSettings.textInputMode", "未知文本输入模式")
 	}
 	value, typ := reflect.ValueOf(s.Options), reflect.TypeOf(s.Options)
 	for i := 0; i < typ.NumField(); i++ {
@@ -199,16 +199,16 @@ func (s GenerationSpec) Validate() error {
 	return nil
 }
 
-func Decode(data []byte) (GenerationSpec, error) {
-	var spec GenerationSpec
+func Decode(data []byte) (GenerationSettings, error) {
+	var spec GenerationSettings
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&spec); err != nil {
-		return spec, invalid("generationSpec", err.Error())
+		return spec, invalid("generationSettings", err.Error())
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return spec, invalid("generationSpec", "必须是单个对象")
+		return spec, invalid("generationSettings", "必须是单个对象")
 	}
 	return spec, spec.Validate()
 }
@@ -285,7 +285,7 @@ func (o Options) TaskConfig() map[string]any {
 //
 // Option values are deliberately absent. They are model-capability decisions resolved at
 // generation admission, so mirroring them onto the node created a second, stale truth.
-func (s GenerationSpec) NodeMetadata() (map[string]any, error) {
+func (s GenerationSettings) NodeMetadata() (map[string]any, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
@@ -297,7 +297,7 @@ func (s GenerationSpec) NodeMetadata() (map[string]any, error) {
 	if err := json.Unmarshal(encoded, &stored); err != nil {
 		return nil, err
 	}
-	result := map[string]any{"generationSpec": stored, "prompt": s.Prompt, "composerContent": s.Prompt}
+	result := map[string]any{"generationSettings": stored, "prompt": s.Prompt, "composerContent": s.Prompt}
 	if selection := s.ModelSelection; selection != nil {
 		if selection.Kind == "logical" {
 			result["logicalModelId"] = selection.LogicalModelID
@@ -318,7 +318,7 @@ func (s GenerationSpec) NodeMetadata() (map[string]any, error) {
 // newly-added generation input cannot silently bypass admission.
 func NodeGenerationProjection(metadata map[string]any) (map[string]any, error) {
 	result := map[string]any{}
-	if raw, exists := metadata["generationSpec"]; exists {
+	if raw, exists := metadata["generationSettings"]; exists {
 		encoded, err := json.Marshal(raw)
 		if err != nil {
 			return nil, err
@@ -327,21 +327,21 @@ func NodeGenerationProjection(metadata map[string]any) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		result["generationSpec"] = spec
+		result["generationSettings"] = spec
 	}
 	// Explicit, hand-written allow-list. It used to be extended from the Options node tags,
 	// which is exactly the mapping that was removed: option values are no longer node
 	// metadata, so any key that still carries one falls through to extensions below and
 	// keeps invalidating prepared generations until the legacy document is migrated.
 	known := map[string]struct{}{
-		"generationSpec": {}, "prompt": {}, "composerContent": {}, "model": {},
+		"generationSettings": {}, "prompt": {}, "composerContent": {}, "model": {},
 		"logicalModelId": {}, "channelId": {}, "channelModelKey": {},
 		"videoStartFrameNodeId": {}, "videoEndFrameNodeId": {},
 		"videoEditOperation": {}, "referenceNodeIds": {},
 	}
 	for key, value := range metadata {
 		if _, exists := known[key]; exists {
-			if key != "generationSpec" {
+			if key != "generationSettings" {
 				result[key] = value
 			}
 			continue

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "canvas-capabilities/v7",
-  "hash": "86c40194e9dc584a1a1b35bcb659dc45b91efe11c53e7b4b05ff4e654da4f3e2",
+  "hash": "1c24d4cc9c2a44304856cf9ef90b9652c13053a76d68486ead85956d637b9006",
   "nodes": {
     "audio": {
       "label": "音频",

@@ -64,7 +64,7 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 		return nil, err
 	}
 	for _, op := range args.Ops {
-		if op.Type == "update_node" && op.Patch["generationSpec"] != nil {
+		if op.Type == "update_node" && op.Patch["generationSettings"] != nil {
 			if err := canvasRuleReferenceError(references.ValidateGenerationReferences(doc, op.ID, nil)); err != nil {
 				return nil, err
 			}

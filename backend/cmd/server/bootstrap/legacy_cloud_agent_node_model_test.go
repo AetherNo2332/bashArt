@@ -83,7 +83,7 @@ func agentNodeModelFixture(t *testing.T) (*Host, *gorm.DB, string, map[string]an
 			"id": "video-1", "type": "video", "title": "镜头",
 			"metadata": map[string]any{
 				"composerContent": "窗边的猫", "model": "channel::seedance-test",
-				"generationSpec": map[string]any{
+				"generationSettings": map[string]any{
 					"version": 1, "mode": "video", "prompt": "窗边的猫",
 					"modelSelection": map[string]any{"kind": "channel", "channelId": "channel", "modelKey": "seedance-test"},
 					"options":        map[string]any{}, "referenceBindings": []any{}, "textInputMode": "prompt-only",
@@ -142,7 +142,7 @@ func TestCloudAgentNodeModelCommandWritesAndClear(t *testing.T) {
 				t.Fatal(err)
 			}
 			meta = cloudAgentNodeMetadata(creationMaps(cleared.Document["nodes"])[0])
-			spec, _ := meta["generationSpec"].(map[string]any)
+			spec, _ := meta["generationSettings"].(map[string]any)
 			if meta["model"] != nil || spec["modelSelection"] != nil {
 				t.Fatalf("显式清空被镜像恢复: %+v", meta)
 			}
@@ -180,13 +180,13 @@ func TestCloudAgentNodeModelRejectsInvalidSelectionAtomically(t *testing.T) {
 	}
 }
 
-func TestCloudAgentNodeModelGenerationSpecBoundary(t *testing.T) {
+func TestCloudAgentNodeModelGenerationSettingsBoundary(t *testing.T) {
 	s, _, token, doc := agentNodeModelFixture(t)
 	models := newCloudAgentNodeModels(s, s.repo, "user")
 	node := creationMaps(doc["nodes"])[0]
 	d, _ := cloudAgentNodeCapabilityForNode(node)
 	meta := cloudAgentNodeMetadata(node)
-	stored := meta["generationSpec"].(map[string]any)
+	stored := meta["generationSettings"].(map[string]any)
 	stored["modelSelection"] = map[string]any{"kind": "logical", "logicalModelId": "keep-logical"}
 	delete(meta, "model")
 	meta["logicalModelId"] = "keep-logical"
@@ -198,21 +198,21 @@ func TestCloudAgentNodeModelGenerationSpecBoundary(t *testing.T) {
 	if view["modelInfo"].(map[string]any)["status"] != "logical" || view["model"] != nil {
 		t.Fatalf("逻辑模型被静默转换: %+v", view)
 	}
-	spec := view["generationSpec"].(map[string]any)
+	spec := view["generationSettings"].(map[string]any)
 	if spec["modelSelection"] != nil {
 		t.Fatal("读取泄露了内部模型身份")
 	}
-	if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"generationSpec": spec}, models); err != nil {
+	if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"generationSettings": spec}, models); err != nil {
 		t.Fatal(err)
 	}
-	preserved := cloudAgentNodeMetadata(node)["generationSpec"].(map[string]any)["modelSelection"].(map[string]any)
+	preserved := cloudAgentNodeMetadata(node)["generationSettings"].(map[string]any)["modelSelection"].(map[string]any)
 	if preserved["logicalModelId"] != "keep-logical" {
 		t.Fatal("参数编辑改变了逻辑模型")
 	}
-	if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"generationSpec": stored}, models); err == nil {
+	if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"generationSettings": stored}, models); err == nil {
 		t.Fatal("嵌套模型身份绕过了句柄准入")
 	}
-	if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"generationSpec": spec, "model": token}, models); err != nil {
+	if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"generationSettings": spec, "model": token}, models); err != nil {
 		t.Fatal(err)
 	}
 	if cloudAgentNodeMetadata(node)["model"] != "channel::seedance-test" || cloudAgentNodeMetadata(node)["logicalModelId"] != nil {
@@ -284,7 +284,7 @@ func TestCloudAgentNodeModelApprovalRecovery(t *testing.T) {
 				// necessarily changes the document.
 				meta := cloudAgentNodeMetadata(creationMaps(doc["nodes"])[0])
 				delete(meta, "model")
-				delete(meta["generationSpec"].(map[string]any), "modelSelection")
+				delete(meta["generationSettings"].(map[string]any), "modelSelection")
 				canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
 				if err != nil {
 					t.Fatal(err)

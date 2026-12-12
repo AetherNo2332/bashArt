@@ -353,7 +353,7 @@ func cloudAgentReadSetTargetFieldHashes(node map[string]any) map[string]string {
 
 func cloudAgentReadSetStoredFieldHash(field capability.Field, node map[string]any, key string) string {
 	metadata, _ := node["metadata"].(map[string]any)
-	spec, _ := metadata["generationSpec"].(map[string]any)
+	spec, _ := metadata["generationSettings"].(map[string]any)
 	options, _ := spec["options"].(map[string]any)
 	stored := cloudAgentReadSetFieldValueHash(field, node)
 	switch key {

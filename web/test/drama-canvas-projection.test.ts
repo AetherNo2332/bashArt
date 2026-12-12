@@ -10,9 +10,9 @@ function node(id: string, type: CanvasNodeType, metadata: CanvasNodeData["metada
 }
 
 const videoSpec = (prompt = "") => ({ version: 1, mode: "video", prompt, options: {}, referenceBindings: [], textInputMode: "prompt-only" });
-// cutover 后生成节点都带合同：测试中的视频节点显式提供，引用才会写进 generationSpec。
+// cutover 后生成节点都带合同：测试中的视频节点显式提供，引用才会写进 generationSettings。
 function videoNode(id: string, metadata: CanvasNodeData["metadata"] = {}): CanvasNodeData {
-    return node(id, CanvasNodeType.Video, { generationSpec: videoSpec(String(metadata?.composerContent || "")), ...metadata });
+    return node(id, CanvasNodeType.Video, { generationSettings: videoSpec(String(metadata?.composerContent || "")), ...metadata });
 }
 
 function connection(fromNodeId: string, toNodeId: string, id = `conn-${fromNodeId}`): CanvasConnection {
@@ -20,7 +20,7 @@ function connection(fromNodeId: string, toNodeId: string, id = `conn-${fromNodeI
 }
 
 describe("短剧投送引用物化", () => {
-    test("参考图、文本和首帧分别写入字段与 generationSpec", () => {
+    test("参考图、文本和首帧分别写入字段与 generationSettings", () => {
         const nodes = [
             node("text-1", CanvasNodeType.Text, { content: "台词" }),
             node("image-1", CanvasNodeType.Image),
@@ -40,7 +40,7 @@ describe("短剧投送引用物化", () => {
         expect(video.metadata?.referenceNodeIds).toEqual(["image-1"]);
         expect(video.metadata?.referenceTextNodeIds).toEqual(["text-1"]);
         expect(video.metadata?.videoStartFrameNodeId).toBe("image-2");
-        expect(video.metadata?.generationSpec?.referenceBindings.map((binding) => [binding.nodeId, binding.role, binding.order])).toEqual([
+        expect(video.metadata?.generationSettings?.referenceBindings.map((binding) => [binding.nodeId, binding.role, binding.order])).toEqual([
             ["image-1", "reference", 0],
             ["text-1", "source-text", 1],
             ["image-2", "first-frame", 2],
@@ -57,7 +57,7 @@ describe("短剧投送引用物化", () => {
         const video = result.nodes.find((item) => item.id === "video-1")!;
 
         expect(video.metadata?.referenceNodeIds).toEqual(["image-2", "image-1"]);
-        expect(video.metadata?.generationSpec?.referenceBindings.map((binding) => binding.nodeId)).toEqual(["image-2", "image-1", "image-3"]);
+        expect(video.metadata?.generationSettings?.referenceBindings.map((binding) => binding.nodeId)).toEqual(["image-2", "image-1", "image-3"]);
     });
 
     test("旧格式文档原样返回", () => {
@@ -68,7 +68,7 @@ describe("短剧投送引用物化", () => {
 
         expect(result.nodes).toBe(nodes);
         expect(result.connections).toBe(connections);
-        expect(result.nodes[1].metadata?.generationSpec).toBeUndefined();
+        expect(result.nodes[1].metadata?.generationSettings).toBeUndefined();
     });
 
     test("剧情段整组投送后视频引用自身首帧和参考图", () => {
@@ -122,7 +122,7 @@ describe("短剧投送引用物化", () => {
         expect(video.metadata?.referenceNodeIds).toEqual(frames.slice(0, 2));
         expect(video.metadata?.videoStartFrameNodeId).toBe(frames[2]);
         expect(video.metadata?.referenceNodeIds).not.toContain(frames[2]);
-        expect(video.metadata?.generationSpec?.referenceBindings.map((binding) => binding.role)).toEqual(["reference", "reference", "first-frame"]);
+        expect(video.metadata?.generationSettings?.referenceBindings.map((binding) => binding.role)).toEqual(["reference", "reference", "first-frame"]);
         expect(result.connections).toHaveLength(3);
     });
 

@@ -29,7 +29,7 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
     const preferredModel = resolveCanvasGenerationModel(globalConfig, node.metadata?.model, mode) || resolveCanvasGenerationModel(globalConfig, defaultModel, mode) || fallbackModel;
     // 与 buildGenerationConfig 使用同一规则，面板显示的尺寸就是提交的尺寸。
     if (mode === "image") node = withReferenceImageSize(globalConfig, node, preferredModel, referenceImage);
-    // 节点侧生成参数统一经 generation-contract 门面读取：真源是 generationSpec.options，
+    // 节点侧生成参数统一经 generation-contract 门面读取：真源是 generationSettings.options，
     // 平铺键只是迁移期兜底；显式 false / 0 / 空串都算「已设置」，不会像 || 链那样回落。
     const option = (flatKey: string) => generationOptionString(node, flatKey);
     const model = resolveCompatibleModel(globalConfig, preferredModel, mode === "image" ? { ...requirements, imageSize: option("size") || globalConfig.size || defaultConfig.size } : requirements) || preferredModel;

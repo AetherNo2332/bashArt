@@ -2,7 +2,7 @@ import { nanoid } from "nanoid";
 
 import { attachNodeToStoryboardRow } from "@/lib/canvas/canvas-project-domain";
 import { REFERENCE_INPUT_KINDS_BY_TYPE, REFERENCE_SOURCE_POLICIES, REFERENCE_TARGET_POLICIES, type CanvasReferenceInputKind } from "@/lib/canvas/capability-manifest";
-import { canvasGenerationMode, readNodeGenerationSpec, validateGenerationSpec, type GenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
+import { canvasGenerationMode, readNodeGenerationSettings, validateGenerationSettings, type GenerationSettings, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
 
 /**
@@ -85,12 +85,12 @@ function twinKey(edge: Pick<CanvasConnection, "fromNodeId" | "toNodeId" | "fromH
 /** Mirrors backend references.scopesFor; batch rows keep their own cell projection. */
 function ownerScoped(node: CanvasNodeData) {
     if (node.type === "batch-table") return false;
-    return node.type === "script" || node.metadata?.generationSpec != null || node.metadata?.inputBindings !== undefined;
+    return node.type === "script" || node.metadata?.generationSettings != null || node.metadata?.inputBindings !== undefined;
 }
 
 function declaredBindings(node: CanvasNodeData): ReferenceBinding[] | undefined {
     const metadata = node.metadata;
-    if (metadata?.generationSpec != null) return Array.isArray(metadata.generationSpec.referenceBindings) ? metadata.generationSpec.referenceBindings : [];
+    if (metadata?.generationSettings != null) return Array.isArray(metadata.generationSettings.referenceBindings) ? metadata.generationSettings.referenceBindings : [];
     return metadata?.inputBindings;
 }
 
@@ -211,19 +211,19 @@ export function projectCanvasReferenceConnections<T extends { nodes: CanvasNodeD
     return connections === project.connections ? project : { ...project, connections };
 }
 
-function withBindings(node: CanvasNodeData, bindings: ReferenceBinding[], spec?: GenerationSpec): CanvasNodeData {
+function withBindings(node: CanvasNodeData, bindings: ReferenceBinding[], spec?: GenerationSettings): CanvasNodeData {
     const ordered = bindings.map((binding, order) => ({ ...binding, order }));
-    if (spec) return { ...node, metadata: { ...node.metadata, generationSpec: validateGenerationSpec({ ...spec, referenceBindings: ordered }) } };
+    if (spec) return { ...node, metadata: { ...node.metadata, generationSettings: validateGenerationSettings({ ...spec, referenceBindings: ordered }) } };
     return { ...node, metadata: { ...node.metadata, inputBindings: ordered } };
 }
 
 // A generation target without a stored contract gets one derived from its current fields, as the editor does on prompt edits.
-function targetSpec(node: CanvasNodeData): GenerationSpec | undefined {
-    if (node.metadata?.generationSpec != null) return validateGenerationSpec(node.metadata.generationSpec);
-    if (node.type !== "config") return readNodeGenerationSpec(node);
+function targetSpec(node: CanvasNodeData): GenerationSettings | undefined {
+    if (node.metadata?.generationSettings != null) return validateGenerationSettings(node.metadata.generationSettings);
+    if (node.type !== "config") return readNodeGenerationSettings(node);
     const mode = canvasGenerationMode(node.metadata?.generationMode || "image");
     if (!mode) return undefined;
-    return validateGenerationSpec({ version: 1, mode, prompt: node.metadata?.composerContent || node.metadata?.prompt || "", options: {}, referenceBindings: [], textInputMode: "prompt-only" });
+    return validateGenerationSettings({ version: 1, mode, prompt: node.metadata?.composerContent || node.metadata?.prompt || "", options: {}, referenceBindings: [], textInputMode: "prompt-only" });
 }
 
 // Declared input edges must stay acyclic, otherwise the next server reconcile rejects the whole document.
@@ -254,9 +254,9 @@ function addNodeInput(nodes: CanvasNodeData[], source: CanvasNodeData, target: C
     if (!policy || !kind || !policy.accepts.includes(kind.kind)) return nodes;
     const role = kind.kind === "text" ? "source-text" : "reference";
     if (role === "reference" ? !kind.canReference : !kind.canSource) return nodes;
-    let spec: GenerationSpec | undefined;
+    let spec: GenerationSettings | undefined;
     try {
-        spec = target.metadata?.inputBindings !== undefined && target.metadata?.generationSpec == null ? undefined : policy.field === "generation" ? targetSpec(target) : undefined;
+        spec = target.metadata?.inputBindings !== undefined && target.metadata?.generationSettings == null ? undefined : policy.field === "generation" ? targetSpec(target) : undefined;
     } catch {
         return nodes;
     }
@@ -303,7 +303,7 @@ function removeInput(nodes: CanvasNodeData[], edge: CanvasConnection): CanvasNod
     }
     const current = declaredBindings(target);
     if (!current?.some((binding) => binding.nodeId === source.id)) return nodes;
-    const spec = target.metadata?.generationSpec != null ? validateGenerationSpec(target.metadata.generationSpec) : undefined;
+    const spec = target.metadata?.generationSettings != null ? validateGenerationSettings(target.metadata.generationSettings) : undefined;
     return nodes.map((node) =>
         node.id === target.id
             ? withBindings(
@@ -375,7 +375,7 @@ export function pruneReferenceFields(nodes: CanvasNodeData[], removedIds: Set<st
         const current = node.type === "script" ? undefined : declaredBindings(node);
         if (!current?.some((binding) => binding.nodeId && removedIds.has(binding.nodeId))) return node;
         changed = true;
-        const spec = node.metadata?.generationSpec != null ? validateGenerationSpec(node.metadata.generationSpec) : undefined;
+        const spec = node.metadata?.generationSettings != null ? validateGenerationSettings(node.metadata.generationSettings) : undefined;
         return withBindings(
             node,
             current.filter((binding) => !binding.nodeId || !removedIds.has(binding.nodeId)),

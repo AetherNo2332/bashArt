@@ -40,7 +40,7 @@ func TestNodeProjectionWithoutHostSelectedRatioRequiresCapability(t *testing.T) 
 			node := map[string]any{
 				"type": mode,
 				"metadata": map[string]any{
-					"generationSpec": map[string]any{
+					"generationSettings": map[string]any{
 						"mode":           mode,
 						"modelSelection": map[string]any{"kind": "channel", "channelId": "c", "modelKey": "m"},
 					},

@@ -16,7 +16,7 @@ func referenceBindingField() PatchField {
 	return objectField(map[string]PatchField{"id": stringField(120), "nodeId": stringField(120), "resourceId": stringField(120), "transientId": stringField(120), "mediaType": enumString("image", "video", "audio", "text"), "role": enumString("reference", "source-text", "first-frame", "last-frame", "mask"), "order": integerField(0, 10000), "resolution": enumString("latest", "snapshot")}, "id", "mediaType", "role", "order", "resolution")
 }
 
-func generationSpecField() PatchField {
+func generationSettingsField() PatchField {
 	options := map[string]PatchField{}
 	for _, key := range []string{"size", "quality", "resolution", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions"} {
 		options[key] = stringField(16000)

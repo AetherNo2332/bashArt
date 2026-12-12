@@ -45,7 +45,7 @@ const GENERATED_OWNERS = new Map([
     ["canvas-document-contract.generated.json", DECLARATION_FILE],
     ["canvas-node-spec.generated.json", "lib/canvas/canvas-node-spec.ts"],
 ]);
-/** 合同门面：generationSpec / inputBindings / referenceFieldsVersion 的合法深取方。 */
+/** 合同门面：generationSettings / inputBindings / referenceFieldsVersion 的合法深取方。 */
 const CONTRACT_OWNER_FILES = new Set(["lib/canvas/generation-contract.ts", "lib/canvas/canvas-reference-fields.ts"]);
 /** 只在这些目录里判断“节点能力”，避免把模型能力、素材类型等其他域算进来。 */
 const CAPABILITY_SCOPE = ["lib/canvas/", "pages/canvas/", "components/canvas/", "constant/"];
@@ -55,7 +55,7 @@ const MEDIA_KINDS = new Set(["image", "video", "audio", "text", "character"]);
 /** 能力类别值域：switch 的 return 全落在这里才算“能力分派”，否则视为 UI 分派。 */
 const ABILITY_KINDS = new Set(["text", "image", "video", "audio", "character"]);
 /** 合同字段：必须经门面读取的 metadata 深取键。 */
-const CONTRACT_FIELDS = ["generationSpec", "inputBindings", "referenceFieldsVersion"];
+const CONTRACT_FIELDS = ["generationSettings", "inputBindings", "referenceFieldsVersion"];
 
 export const GATE_RULES = Object.freeze([
     { id: "capability-size-mirror", why: "节点默认尺寸已由 manifest defaultSize 声明；手写 width/height 字面量会与生成物漂移。" },

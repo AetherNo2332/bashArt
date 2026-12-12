@@ -7,7 +7,7 @@ import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
 /**
  * 面板读点迁移到 generation-contract 门面后的守卫。
  *
- * 平铺键只是迁移期读取源：节点一旦存了 generationSpec，面板读到的必须是合同值，
+ * 平铺键只是迁移期读取源：节点一旦存了 generationSettings，面板读到的必须是合同值，
  * 而不是被陈旧镜像覆盖。config 节点不参与 canonicalGenerationMetadata 的镜像投影
  * （它没有生成模式），所以这里能直接暴露「读平铺键 vs 读合同」的差别。
  */
@@ -30,7 +30,7 @@ function audioSpec(options: Record<string, unknown>) {
 describe("面板生成参数经门面读取合同真源", () => {
     test("config 节点：已存合同的音频参数优先于陈旧平铺键", () => {
         const node = configNode({
-            generationSpec: audioSpec({ audioVoice: "contract-voice", audioFormat: "wav" }),
+            generationSettings: audioSpec({ audioVoice: "contract-voice", audioFormat: "wav" }),
             audioVoice: "stale-voice",
             audioFormat: "mp3",
         });
@@ -47,7 +47,7 @@ describe("面板生成参数经门面读取合同真源", () => {
             position: { x: 0, y: 0 },
             width: 320,
             height: 180,
-            metadata: { generationSpec: audioSpec({ audioVoice: "contract-voice" }), audioVoice: "stale-voice" },
+            metadata: { generationSettings: audioSpec({ audioVoice: "contract-voice" }), audioVoice: "stale-voice" },
         };
         expect(buildNodeConfig(defaultConfig, node, "audio", { capability: "audio" }).audioVoice).toBe("contract-voice");
     });

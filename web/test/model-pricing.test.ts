@@ -107,7 +107,7 @@ describe("model request pricing", () => {
         });
         for (const size of ["auto", "1024x1024", "2048x2048"]) {
             const spec = { version: 1, mode: "image", prompt: "", options: { quality: "auto", size }, referenceBindings: [], textInputMode: "append-sources" };
-            const node: CanvasNodeData = { id: "image-1", type: CanvasNodeType.Image, title: "Image", position: { x: 0, y: 0 }, width: 400, height: 400, metadata: { model: config.model, quality: "auto", size, generationSpec: spec } };
+            const node: CanvasNodeData = { id: "image-1", type: CanvasNodeType.Image, title: "Image", position: { x: 0, y: 0 }, width: 400, height: 400, metadata: { model: config.model, quality: "auto", size, generationSettings: spec } };
             const requirements: ModelRequirements = { capability: "image", options: { quality: "auto", size } };
             const panel = buildNodeConfig(config, node, "image", requirements);
             const generation = buildGenerationConfig(config, node, "image", requirements);

@@ -22,7 +22,7 @@ func TestReplaySizeFieldWriteKeepsCanonicalGenerationContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	meta := cloudAgentNodeMetadata(creationMaps(plan.Document["nodes"])[0])
-	spec := meta["generationSpec"].(map[string]any)
+	spec := meta["generationSettings"].(map[string]any)
 	options := spec["options"].(map[string]any)
 	// 编辑地址仍是扁平键，但它只把值送进合同；节点不再持久化这份镜像。
 	if _, flat := meta["size"]; flat {
@@ -48,7 +48,7 @@ func TestReplayParamsReadWritePreservesHiddenValues(t *testing.T) {
 			meta := cloudAgentNodeMetadata(node)
 			meta["model"] = "channel::image-semantic"
 			meta["imageParameters"] = `{"transparentBackground":false,"outputFormat":"png"}`
-			spec := meta["generationSpec"].(map[string]any)
+			spec := meta["generationSettings"].(map[string]any)
 			spec["mode"] = "image"
 			spec["modelSelection"] = map[string]any{"kind": "channel", "channelId": "channel", "modelKey": "image-semantic"}
 			spec["options"] = map[string]any{"imageParameters": meta["imageParameters"]}
@@ -155,7 +155,7 @@ func TestReplaySizeReadRejectsCanonicalChanges(t *testing.T) {
 			if _, err := cloudAgentReadCanvasCommand(s.repo, "user", state, canvasCommandCall(t, "cat ./video-1/size.txt", ""), s); err != nil {
 				t.Fatal(err)
 			}
-			spec := cloudAgentNodeMetadata(creationMaps(doc["nodes"])[0])["generationSpec"].(map[string]any)
+			spec := cloudAgentNodeMetadata(creationMaps(doc["nodes"])[0])["generationSettings"].(map[string]any)
 			if change == "modelSelection" {
 				spec["modelSelection"].(map[string]any)["modelKey"] = "concurrent-model"
 			} else {
@@ -185,7 +185,7 @@ func TestReplayUnknownPixelsDoNotAuthorizeEmptySizeRead(t *testing.T) {
 			node["type"] = "image"
 			meta := cloudAgentNodeMetadata(node)
 			delete(meta, "size")
-			spec := meta["generationSpec"].(map[string]any)
+			spec := meta["generationSettings"].(map[string]any)
 			spec["mode"] = "image"
 			spec["options"].(map[string]any)["size"] = "1234x5678"
 			canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
@@ -219,7 +219,7 @@ func TestReplayMalformedSizeDoesNotAuthorizeEmptyRead(t *testing.T) {
 				node := creationMaps(doc["nodes"])[0]
 				meta := cloudAgentNodeMetadata(node)
 				delete(meta, "size")
-				spec := meta["generationSpec"].(map[string]any)
+				spec := meta["generationSettings"].(map[string]any)
 				spec["options"].(map[string]any)["size"] = size
 				canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
 				if err != nil {
@@ -294,7 +294,7 @@ func replayImageTransitionFixture(t *testing.T) (*Host, *gorm.DB, map[string]any
 	}
 	meta["model"] = "channel::old-image"
 	meta["imageParameters"] = `{"transparentBackground":false,"outputFormat":"png"}`
-	spec := meta["generationSpec"].(map[string]any)
+	spec := meta["generationSettings"].(map[string]any)
 	spec["mode"] = "image"
 	spec["modelSelection"] = map[string]any{"kind": "channel", "channelId": "channel", "modelKey": "old-image"}
 	spec["options"] = map[string]any{"imageParameters": meta["imageParameters"]}

@@ -110,7 +110,7 @@ func Plan(doc Document, req Command, ctx ValidationContext) (PlanResult, error) 
 		if err = validateManagedMedia(protected, next, []Operation{op}); err != nil {
 			return result, err
 		}
-		if op.Type == "update_node" && op.Patch["generationSpec"] != nil {
+		if op.Type == "update_node" && op.Patch["generationSettings"] != nil {
 			if err = p.validateCanvasGenerationReferences(next, op.ID); err != nil {
 				return result, err
 			}

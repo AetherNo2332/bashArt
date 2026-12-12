@@ -32,7 +32,7 @@ func (h *nodeCodecProjectionHost) VideoAspectRatioWrite(node json.RawMessage, wi
 
 func nodeCodecSelectedNode() map[string]any {
 	return map[string]any{"type": "image", "metadata": map[string]any{
-		"generationSpec": map[string]any{
+		"generationSettings": map[string]any{
 			"mode": "image", "modelSelection": map[string]any{"kind": "channel", "channelId": "c", "modelKey": "m"},
 		},
 	}}

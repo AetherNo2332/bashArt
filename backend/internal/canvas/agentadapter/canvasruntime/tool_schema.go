@@ -200,7 +200,7 @@ func decodeCloudAgentCanvasArgs(raw string) (agentCanvasArgs, error) {
 			if !legacyConnection {
 				for _, key := range []string{"fromNodeId", "toNodeId"} {
 					if _, exists := rawFields[key]; exists {
-						return args, cloudAgentFieldError(path+"."+key, "unexpected_field", fmt.Sprintf("画布参数 %s.%s 不再属于 canvas_apply_ops：引用请写入 generationSpec.referenceBindings、metadata.inputBindings 或分镜行 assetBindings", path, key))
+						return args, cloudAgentFieldError(path+"."+key, "unexpected_field", fmt.Sprintf("画布参数 %s.%s 不再属于 canvas_apply_ops：引用请写入 generationSettings.referenceBindings、metadata.inputBindings 或分镜行 assetBindings", path, key))
 					}
 				}
 			}

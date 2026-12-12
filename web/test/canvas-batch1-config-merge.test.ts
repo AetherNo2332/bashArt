@@ -29,7 +29,7 @@ describe("批次1：A 落档删除后 B 是唯一 buildNodeConfig", () => {
     test("B 版按合同读取节点显式值（含 Ark 私有素材平铺键）", () => {
         const video = node(CanvasNodeType.Video, {
             arkPrivateAssetUpload: "true",
-            generationSpec: spec("video", { generateAudio: false }),
+            generationSettings: spec("video", { generateAudio: false }),
             generateAudio: "true",
         });
         const config = buildNodeConfig({ ...defaultConfig, videoGenerateAudio: "true" }, video, "video", { capability: "video" });
@@ -39,7 +39,7 @@ describe("批次1：A 落档删除后 B 是唯一 buildNodeConfig", () => {
 });
 
 describe("批次1：视频设置补丁写合同", () => {
-    test("videoSeconds/videoGenerateAudio/videoWatermark 映射为镜像键后进入 generationSpec", () => {
+    test("videoSeconds/videoGenerateAudio/videoWatermark 映射为镜像键后进入 generationSettings", () => {
         const patched = applyNodeConfigPatch(node(CanvasNodeType.Video), { seconds: "0", generateAudio: "false", watermark: "true" });
         expect(generationOptionString(patched, "seconds")).toBe("0");
         expect(generationOptionString(patched, "generateAudio")).toBe("false");
@@ -50,7 +50,7 @@ describe("批次1：视频设置补丁写合同", () => {
 describe("批次1：全部读点走门面后保持显式值优先", () => {
     test("工具栏：显式 false 显示关闭，显式 true 不被陈旧镜像翻掉，未设置才省略", () => {
         const video = node(CanvasNodeType.Video, {
-            generationSpec: spec("video", { durationSeconds: 6, resolution: "1080p", generateAudio: false, watermark: true }),
+            generationSettings: spec("video", { durationSeconds: 6, resolution: "1080p", generateAudio: false, watermark: true }),
             generateAudio: "true",
             watermark: "false",
         });
@@ -63,7 +63,7 @@ describe("批次1：全部读点走门面后保持显式值优先", () => {
 
     test("生成配置：合同显式 false / 0 优先于全局默认值与陈旧平铺键", () => {
         const video = node(CanvasNodeType.Video, {
-            generationSpec: spec("video", { durationSeconds: 0, generateAudio: false }),
+            generationSettings: spec("video", { durationSeconds: 0, generateAudio: false }),
             generateAudio: "true",
             seconds: "6",
         });
@@ -74,9 +74,9 @@ describe("批次1：全部读点走门面后保持显式值优先", () => {
     });
 
     test("参考图尺寸与视频音频推断也读合同", () => {
-        const image = node(CanvasNodeType.Image, { generationSpec: spec("image", { size: "16:9" }), size: "1:1" });
+        const image = node(CanvasNodeType.Image, { generationSettings: spec("image", { size: "16:9" }), size: "1:1" });
         expect(followsReferenceImageSize(image)).toBe(false);
-        expect(inferVideoHasAudio({ generationSpec: spec("video", { generateAudio: false }), generateAudio: "true" })).toBe(false);
+        expect(inferVideoHasAudio({ generationSettings: spec("video", { generateAudio: false }), generateAudio: "true" })).toBe(false);
         // 平铺键（含 on/off 等遗留写法）不再被读取，没有合同就是未知。
         expect(inferVideoHasAudio({ generateAudio: "on" })).toBeUndefined();
     });

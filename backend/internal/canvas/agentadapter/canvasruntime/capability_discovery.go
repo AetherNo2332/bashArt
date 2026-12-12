@@ -11,7 +11,7 @@ func ReferenceContractNotes() []string {
 		"分镜共享素材用 storyboard 的 set_references、add_references、remove_references；读取项目基调和目标表，确认拆镜方案后用 write_rows 写回原表。",
 		"分镜行素材写该行 assetBindings；镜头产物归属用 storyboard 的 bind_output／unbind_output 声明已有产物，不重写产物内容。",
 		"characters 中的 characterImageNodeId／characterAssetId 也属于引用字段，不能绕过历史画布迁移门禁；只有角色名字或描述不代表关联资产。",
-		"普通媒体草稿写 generationSpec.referenceBindings；compare、panorama、config 等无生成合同的输入节点写 metadata.inputBindings；引用元素沿用同一个 ReferenceBinding 结构。",
+		"普通媒体草稿写 generationSettings.referenceBindings；compare、panorama、config 等无生成合同的输入节点写 metadata.inputBindings；引用元素沿用同一个 ReferenceBinding 结构。",
 		"托管归属标记（managedBy／referenceOwnerNodeId／referenceBindingId）只由服务端写入，通用 patch 不接受 connections 或这些字段。",
 	}
 }

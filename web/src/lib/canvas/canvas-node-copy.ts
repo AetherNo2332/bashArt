@@ -1,5 +1,5 @@
 import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
-import { nodeInputBindings, replaceGenerationBindings, storedNodeGenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
+import { nodeInputBindings, replaceGenerationBindings, storedNodeGenerationSettings, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata, type StoryboardRow } from "@/types/canvas";
 
 const COPY_TITLE_SUFFIX = /^(.*)_copy(\d+)$/i;
@@ -177,7 +177,7 @@ export function isolateCopiedNodeMetadata(node: CanvasNodeData, idMap: ReadonlyM
     metadata.previsDepthVideoNodeId = remapReference(node.metadata?.previsDepthVideoNodeId, idMap);
     metadata.previsNormalNodeId = remapReference(node.metadata?.previsNormalNodeId, idMap);
 
-    // 合同按"存在即复制"处理：config 等生成目标也会存 generationSpec，按节点类型派生会漏掉它们。
+    // 合同按"存在即复制"处理：config 等生成目标也会存 generationSettings，按节点类型派生会漏掉它们。
     // 绑定重映射后整体写回，落到哪个字段由门面按协议决定。
     const remapBindings = (bindings: ReferenceBinding[]) =>
         bindings.flatMap((binding) => {
@@ -185,9 +185,9 @@ export function isolateCopiedNodeMetadata(node: CanvasNodeData, idMap: ReadonlyM
             const nodeId = remapReference(binding.nodeId, idMap);
             return nodeId ? [{ ...binding, nodeId }] : [];
         });
-    const copiedGenerationSpec = storedNodeGenerationSpec(node);
+    const copiedGenerationSettings = storedNodeGenerationSettings(node);
     const copiedInputBindings = nodeInputBindings(node);
-    const copiedBindings = copiedGenerationSpec?.referenceBindings ?? copiedInputBindings;
+    const copiedBindings = copiedGenerationSettings?.referenceBindings ?? copiedInputBindings;
     if (copiedBindings) {
         // 整体写回：绑定落在哪个合同字段由门面按协议决定，调用方不再逐字段赋值。
         Object.assign(metadata, replaceGenerationBindings({ ...node, metadata }, remapBindings(copiedBindings)).metadata);

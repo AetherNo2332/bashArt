@@ -154,7 +154,7 @@ func (d Descriptor) ValidatePatch(patch map[string]any) error {
 			return fmt.Errorf("富文本与正文不能冲突")
 		}
 	}
-	if raw, exists := patch["generationSpec"]; exists {
+	if raw, exists := patch["generationSettings"]; exists {
 		encoded, _ := json.Marshal(raw)
 		spec, _ := contract.Decode(encoded)
 		if d.GenerationMode != "" && spec.Mode != d.GenerationMode {
@@ -168,7 +168,7 @@ func (d Descriptor) ValidatePatch(patch map[string]any) error {
 		for key, value := range patch {
 			// prompt describes the asset; content/composer carries reference tokens
 			// for the next generation and is already checked against spec.Prompt.
-			if expected, exists := mirrors[key]; exists && key != "generationSpec" && key != "prompt" && fmt.Sprint(value) != fmt.Sprint(expected) {
+			if expected, exists := mirrors[key]; exists && key != "generationSettings" && key != "prompt" && fmt.Sprint(value) != fmt.Sprint(expected) {
 				return fmt.Errorf("生成合同与字段 %s 不能冲突", key)
 			}
 		}
@@ -193,7 +193,7 @@ func (d Descriptor) ApplyPatch(node map[string]any, patch map[string]any) error 
 	if engine, exists := patch["drawingEngine"]; exists && (metadata["drawingId"] != nil || metadata["drawingDocument"] != nil) && currentEngine != engine {
 		return fmt.Errorf("已绑定绘图文档不能更换引擎")
 	}
-	spec, err := updatedGenerationSpec(d, node, patch)
+	spec, err := updatedGenerationSettings(d, node, patch)
 	if err != nil {
 		return err
 	}

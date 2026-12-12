@@ -31,7 +31,7 @@ export type ReferenceBinding = {
     resolution: "latest" | "snapshot";
 };
 
-export type GenerationSpec = {
+export type GenerationSettings = {
     version: number;
     mode: "image" | "video" | "audio";
     prompt: string;

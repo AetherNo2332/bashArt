@@ -277,17 +277,17 @@ func canvasRunNodeOptions(entry canvasCommandNode) (canvasRunOptions, int, error
 	meta, _ := entry.Node["metadata"].(map[string]any)
 	out := canvasRunOptions{}
 	duration := 0
-	if raw, exists := meta["generationSpec"]; exists && raw != nil {
+	if raw, exists := meta["generationSettings"]; exists && raw != nil {
 		encoded, err := json.Marshal(raw)
 		if err != nil {
 			return out, 0, err
 		}
 		spec, err := contract.Decode(encoded)
 		if err != nil {
-			return out, 0, canvasCommandError("command", "invalid_value", fmt.Sprintf("%s 的 generationSpec 无法解析：%s", entry.Path, err.Error()))
+			return out, 0, canvasCommandError("command", "invalid_value", fmt.Sprintf("%s 的 generationSettings 无法解析：%s", entry.Path, err.Error()))
 		}
 		if spec.Mode != strings.ToLower(entry.Type) {
-			return out, 0, canvasCommandError("command", "invalid_value", fmt.Sprintf("%s 的 generationSpec 模式 %s 与节点类型 %s 不一致", entry.Path, spec.Mode, entry.Type))
+			return out, 0, canvasCommandError("command", "invalid_value", fmt.Sprintf("%s 的 generationSettings 模式 %s 与节点类型 %s 不一致", entry.Path, spec.Mode, entry.Type))
 		}
 		if spec.ModelSelection != nil {
 			switch spec.ModelSelection.Kind {

@@ -73,7 +73,7 @@ func (r *Runtime) projectMediaNode(tx Transaction, document Document, doc, refs 
 			return err
 		}
 	}
-	spec, err := generationSpec(a, refs, input.Config)
+	spec, err := generationSettings(a, refs, input.Config)
 	if err != nil {
 		return err
 	}

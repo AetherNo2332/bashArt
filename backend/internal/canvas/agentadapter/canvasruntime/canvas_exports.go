@@ -195,7 +195,7 @@ var (
 	CloudAgentCanvasTextInputIDs            = cloudAgentCanvasTextInputIDs
 	CloudAgentCollapseIndexPrompt           = cloudAgentCollapseIndexPrompt
 	CloudAgentCoveredStoredObject           = cloudAgentCoveredStoredObject
-	CloudAgentDeliveredGenerationSpec       = cloudAgentDeliveredGenerationSpec
+	CloudAgentDeliveredGenerationSettings   = cloudAgentDeliveredGenerationSettings
 	CloudAgentDeliveredModelSelection       = cloudAgentDeliveredModelSelection
 	CloudAgentDeliveredNodeCoverage         = cloudAgentDeliveredNodeCoverage
 	CloudAgentDropDuplicateComposerContent  = cloudAgentDropDuplicateComposerContent

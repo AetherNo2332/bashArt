@@ -262,7 +262,7 @@ func canvasCommandFields(entry canvasCommandNode) []canvasCommandField {
 			Key: key, Kind: canvasCommandFieldKind(field.Kind), Extension: canvasCommandFieldKindExtension(field.Kind), Label: field.Label,
 			Writable: field.Writable || field.Editable, Reference: field.Reference, Field: &copied,
 		})
-		if key == "model" || key == "generationSpec" {
+		if key == "model" || key == "generationSettings" {
 			if patch, ok := entry.Descriptor.PatchFields[key]; ok {
 				fields[len(fields)-1].Field = nil
 				fields[len(fields)-1].Patch = &patch

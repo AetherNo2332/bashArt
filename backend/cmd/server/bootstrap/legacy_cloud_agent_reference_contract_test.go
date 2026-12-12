@@ -17,7 +17,7 @@ import (
 )
 
 // Task 8：模型可见合同不再包含画布连线操作。连线改由服务端按引用字段派生，
-// Agent 只能写 generationSpec.referenceBindings、metadata.inputBindings、
+// Agent 只能写 generationSettings.referenceBindings、metadata.inputBindings、
 // 行 assetBindings 或 storyboard 的语义动作。
 var agentReferenceContractLegacyOps = []string{"connect_nodes", "update_connection", "delete_connection"}
 
@@ -441,9 +441,9 @@ func TestAgentReferenceContractSnapshotDrift(t *testing.T) {
 	// 纯规划：合法改名与非法连线同批时整个批次不落地。
 	nodes := []map[string]any{
 		{"id": "image-1", "type": "image", "title": "参考图"},
-		{"id": "video-1", "type": "video", "title": "视频镜头", "metadata": map[string]any{"generationSpec": map[string]any{"mode": "video"}}},
+		{"id": "video-1", "type": "video", "title": "视频镜头", "metadata": map[string]any{"generationSettings": map[string]any{"mode": "video"}}},
 	}
-	doc, err := creationDocument(`{"nodes":[{"id":"image-1","type":"image","title":"参考图"},{"id":"video-1","type":"video","title":"视频镜头","metadata":{"generationSpec":{"mode":"video"}}}],"connections":[]}`)
+	doc, err := creationDocument(`{"nodes":[{"id":"image-1","type":"image","title":"参考图"},{"id":"video-1","type":"video","title":"视频镜头","metadata":{"generationSettings":{"mode":"video"}}}],"connections":[]}`)
 	if err != nil {
 		t.Fatal(err)
 	}

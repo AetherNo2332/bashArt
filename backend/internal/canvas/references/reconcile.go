@@ -37,7 +37,7 @@ func scopesFor(nodes []map[string]any) []Scope {
 				out = append(out, Scope{Kind: "batch-row", NodeID: id, RowID: str(r["id"])})
 			}
 		default:
-			if m["generationSpec"] != nil {
+			if m["generationSettings"] != nil {
 				out = append(out, Scope{Kind: "generation", NodeID: id})
 			} else if _, ok := m["inputBindings"]; ok {
 				out = append(out, Scope{Kind: "node", NodeID: id})

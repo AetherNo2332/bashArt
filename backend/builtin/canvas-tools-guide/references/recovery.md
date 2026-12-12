@@ -10,7 +10,7 @@
 | 节点/行/列不存在 | 精读实际节点、行或列；目标确已删除就停下说明，不按旧 ID 猜补一个 |
 | invalidRowIds / duplicateRowIds | 按完整列表修正本批行选择；读写都拒绝不存在或重复的行，写入整批不生效 |
 | 引用字段错误或容量不足 | 按回执的 field/issue 检查 nodeId、role、order、优先级与实际容量；不擅自清空用户已有输入、不改 metadata 绕过校验 |
-| connection_ops_disabled | 连线操作已停用：改用 `generationSpec.referenceBindings`、`metadata.inputBindings`、行 `assetBindings` 或 `set_references`／`bind_output`／`unbind_output`，不要重试旧的边操作 |
+| connection_ops_disabled | 连线操作已停用：改用 `generationSettings.referenceBindings`、`metadata.inputBindings`、行 `assetBindings` 或 `set_references`／`bind_output`／`unbind_output`，不要重试旧的边操作 |
 | 引用重复 | 核对真实 nodeId 与角色；已满足目标则无需再写，不能靠换 ID 重复声明 |
 | 权限不足、锁定、只读、审批拒绝、预算不足 | 说明具体阻碍；不能换工具绕过或擅自升级权限、预算和模式 |
 | 待审批 | 按回执等待授权，不当成功，不重复申请相同动作 |

@@ -104,7 +104,7 @@ describe("submap 删除、复制与引用", () => {
                 metadata: {
                     videoStartFrameNodeId: "submap-1__image-1",
                     referenceTextNodeIds: ["submap-1__text-1", "text-9"],
-                    generationSpec: {
+                    generationSettings: {
                         version: 1,
                         mode: "video",
                         prompt: "",
@@ -130,7 +130,7 @@ describe("submap 删除、复制与引用", () => {
         expect(copy.find((node) => node.id === "submap-2__image-1")?.metadata?.referenceNodeIds).toEqual(["submap-2__text-1"]);
         expect(copy.find((node) => node.id === "submap-2__video-1")?.metadata?.videoStartFrameNodeId).toBe("submap-2__image-1");
         expect(copy.find((node) => node.id === "submap-2__video-1")?.metadata?.referenceTextNodeIds).toEqual(["submap-2__text-1"]);
-        expect(copy.find((node) => node.id === "submap-2__video-1")?.metadata?.generationSpec?.referenceBindings.map((binding) => binding.nodeId)).toEqual(["submap-2__text-1", "submap-2__image-1"]);
+        expect(copy.find((node) => node.id === "submap-2__video-1")?.metadata?.generationSettings?.referenceBindings.map((binding) => binding.nodeId)).toEqual(["submap-2__text-1", "submap-2__image-1"]);
         expect(sources[2].metadata?.referenceNodeIds).toEqual(["submap-1__text-1", "image-9"]);
     });
 

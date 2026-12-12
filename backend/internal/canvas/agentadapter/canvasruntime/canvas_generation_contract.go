@@ -5,7 +5,7 @@ import (
 	"yingce/backend/internal/canvas/contract"
 )
 
-func cloudAgentGenerationSpec(a GenerationSpecInput, refs map[string]any, resolvedConfig map[string]any) (contract.GenerationSpec, error) {
+func cloudAgentGenerationSettings(a GenerationSettingsInput, refs map[string]any, resolvedConfig map[string]any) (contract.GenerationSettings, error) {
 	selection := &contract.ModelSelection{Kind: "channel", ChannelID: a.ChannelID, ModelKey: a.ChannelModelKey}
 	if a.LogicalModelID != "" {
 		selection = &contract.ModelSelection{Kind: "logical", LogicalModelID: a.LogicalModelID}
@@ -36,13 +36,13 @@ func cloudAgentGenerationSpec(a GenerationSpecInput, refs map[string]any, resolv
 			config[key] = value
 		}
 		// 写回路径拿到的任务配置必然带 count：admission 按插件声明的默认值回填了它。
-		// 但 count 是画布拆单数，不是模型能力选项，不属于 generationSpec.options，
+		// 但 count 是画布拆单数，不是模型能力选项，不属于 generationSettings.options，
 		// 因此回填合同前显式剔除，否则已存节点仍会带上前端合同字段表里没有的键。
 		delete(config, "count")
 		var err error
 		options, err = contract.OptionsFromTaskConfig(a.Mode, config)
 		if err != nil {
-			return contract.GenerationSpec{}, err
+			return contract.GenerationSettings{}, err
 		}
 	}
 	byID := map[string]contract.ReferenceBinding{}
@@ -60,7 +60,7 @@ func cloudAgentGenerationSpec(a GenerationSpecInput, refs map[string]any, resolv
 	for _, id := range a.ReferenceNodeIDs {
 		binding, exists := byID[id]
 		if !exists {
-			return contract.GenerationSpec{}, BadAuthRequest("生成引用未解析，不能保存不完整生成规格")
+			return contract.GenerationSettings{}, BadAuthRequest("生成引用未解析，不能保存不完整生成规格")
 		}
 		binding.Order = len(bindings)
 		bindings = append(bindings, binding)
@@ -79,14 +79,14 @@ func cloudAgentGenerationSpec(a GenerationSpecInput, refs map[string]any, resolv
 			}
 		}
 	}
-	spec := contract.GenerationSpec{Version: contract.GenerationVersion, Mode: a.Mode, Prompt: a.Prompt, ModelSelection: selection, Options: options, ReferenceBindings: bindings, TextInputMode: "prompt-only"}
+	spec := contract.GenerationSettings{Version: contract.GenerationVersion, Mode: a.Mode, Prompt: a.Prompt, ModelSelection: selection, Options: options, ReferenceBindings: bindings, TextInputMode: "prompt-only"}
 	return spec, spec.Validate()
 }
 
 // count 是画布拆单数，由节点 metadata.count 承载：画布按它拆出多个独立 task。
-// 它不是模型能力选项，因此不能写进 generationSpec.options —— 前端的合同字段表
+// 它不是模型能力选项，因此不能写进 generationSettings.options —— 前端的合同字段表
 // （GENERATION_OPTION_FIELDS）已不含 count，多出的键会让整张节点读取失败。
-func cloudAgentApplyImageGenerationOptions(options *contract.Options, a GenerationSpecInput) {
+func cloudAgentApplyImageGenerationOptions(options *contract.Options, a GenerationSettingsInput) {
 	if a.Quality != "" {
 		options.Quality = &a.Quality
 	}

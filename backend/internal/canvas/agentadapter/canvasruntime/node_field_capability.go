@@ -69,7 +69,7 @@ type canvasNodeModelSelection struct {
 
 func canvasNodeModelSelectionOf(node map[string]any) canvasNodeModelSelection {
 	metadata, _ := node["metadata"].(map[string]any)
-	spec, _ := metadata["generationSpec"].(map[string]any)
+	spec, _ := metadata["generationSettings"].(map[string]any)
 	selection, _ := spec["modelSelection"].(map[string]any)
 	return canvasNodeModelSelection{
 		kind:      strings.TrimSpace(stringValue(selection["kind"])),
@@ -83,7 +83,7 @@ func canvasNodeModelSelectionOf(node map[string]any) canvasNodeModelSelection {
 // 让老节点的「比例字符串」仍能按 image/video 语义处理。
 func canvasNodeGenerationOptions(node map[string]any) (map[string]any, string) {
 	metadata, _ := node["metadata"].(map[string]any)
-	spec, _ := metadata["generationSpec"].(map[string]any)
+	spec, _ := metadata["generationSettings"].(map[string]any)
 	options, _ := spec["options"].(map[string]any)
 	if options == nil {
 		options = map[string]any{}

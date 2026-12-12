@@ -176,7 +176,7 @@ func buildShotSubmap(script, row map[string]any, byID map[string]map[string]any,
 		metadata["referenceNodeIds"] = stringListAsAny(assetIDs)
 		metadata["seconds"] = secondsString(row["durationSeconds"])
 		metadata["videoStartFrameNodeId"] = imageID
-		spec := object(metadata["generationSpec"])
+		spec := object(metadata["generationSettings"])
 		if seconds := int(number(row["durationSeconds"])); seconds > 0 {
 			options := object(spec["options"])
 			options["durationSeconds"] = seconds
@@ -219,7 +219,7 @@ func shotMediaNode(id, scopeID, nodeType, title string, index int, textIDs []str
 		"position": map[string]any{"x": x, "y": y}, "width": 720.0, "height": 405.0,
 		"metadata": map[string]any{
 			"status": "idle", "prompt": "", "referenceTextNodeIds": stringListAsAny(textIDs),
-			"generationSpec": map[string]any{
+			"generationSettings": map[string]any{
 				"version": 1, "mode": mode, "prompt": specPrompt, "options": options,
 				"referenceBindings": shotReferenceBindings(bindings), "textInputMode": "append-sources",
 			},

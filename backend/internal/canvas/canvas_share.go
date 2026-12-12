@@ -293,7 +293,7 @@ func publicCanvasNode(value any, token string, allowedResources map[string]bool)
 		publicMetadata[key] = scrubPublicCanvasValue(value)
 	}
 	bindings := metadata["inputBindings"]
-	if spec, ok := metadata["generationSpec"].(map[string]any); ok {
+	if spec, ok := metadata["generationSettings"].(map[string]any); ok {
 		bindings = spec["referenceBindings"]
 	}
 	if publicBindings := publicCanvasNodeBindings(bindings); len(publicBindings) > 0 {

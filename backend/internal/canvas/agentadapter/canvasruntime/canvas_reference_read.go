@@ -124,7 +124,7 @@ func (r *cloudAgentReferenceReader) resolve(scope references.Scope) map[string]a
 func cloudAgentNodeReferenceView(repo *repository.Repository, userID, canvasID string, doc, node map[string]any, hosts ...ReferenceAvailabilityHost) map[string]any {
 	meta, _ := node["metadata"].(map[string]any)
 	scope := references.Scope{Kind: "node", NodeID: stringValue(node["id"])}
-	if meta["generationSpec"] != nil {
+	if meta["generationSettings"] != nil {
 		scope.Kind = "generation"
 	}
 	if stringValue(node["type"]) == "script" {

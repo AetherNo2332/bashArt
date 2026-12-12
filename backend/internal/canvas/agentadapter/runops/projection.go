@@ -123,7 +123,7 @@ func ProjectionSelection(node json.RawMessage) (canvasruntime.NodeModelSelection
 		return canvasruntime.NodeModelSelection{}, err
 	}
 	metadata, _ := decoded["metadata"].(map[string]any)
-	spec, _ := metadata["generationSpec"].(map[string]any)
+	spec, _ := metadata["generationSettings"].(map[string]any)
 	selection, _ := spec["modelSelection"].(map[string]any)
 	return canvasruntime.NodeModelSelection{Kind: strings.TrimSpace(stringValue(selection["kind"])), LogicalID: strings.TrimSpace(stringValue(selection["logicalModelId"])), ChannelID: strings.TrimSpace(stringValue(selection["channelId"])), ModelKey: strings.TrimSpace(stringValue(selection["modelKey"]))}, nil
 }

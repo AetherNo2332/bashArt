@@ -18,7 +18,7 @@ import type { CanvasNodeGenerationMode } from "@/types/canvas";
 import { CanvasNodeType, type CanvasAssistantSession, type CanvasConnection, type CanvasImageGenerationType, type CanvasNodeData, type CanvasNodeMetadata, type CanvasVideoEditOperation } from "@/types/canvas";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
-import { generationOptionString, readNodeGenerationSpec, resolveGenerationSelection, specFromConfig, type GenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
+import { generationOptionString, readNodeGenerationSettings, resolveGenerationSelection, specFromConfig, type GenerationSettings, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import { withReferenceImageSize, type ImageDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { sha256Hex } from "@/lib/sha256";
 
@@ -210,8 +210,8 @@ export function audioExtension(mimeType?: string) {
  * composerContent / model 与各平铺参数都由调用点按自己的语义直接写：编辑器原文和模型标识
  * 不能被工厂覆盖，提交参数属于调用点的写入语义，不再从 spec 二次派生第二份镜像。
  */
-function resultSpecMetadata(spec: GenerationSpec): CanvasNodeMetadata {
-    return { generationSpec: spec };
+function resultSpecMetadata(spec: GenerationSettings): CanvasNodeMetadata {
+    return { generationSettings: spec };
 }
 
 export function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[], prompt = ""): CanvasNodeMetadata {
@@ -472,15 +472,15 @@ export function generationWorkflowMetadata(config: AiConfig): Pick<CanvasNodeMet
 }
 
 export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | undefined, mode: CanvasNodeGenerationMode, requirements?: ModelRequirements, displayOnly = false, referenceImage?: ImageDimensions): AiConfig {
-    const generationSpec = node ? readNodeGenerationSpec(node) : undefined;
-    const selection = generationSpec?.mode === mode ? generationSpec.modelSelection : undefined;
+    const generationSettings = node ? readNodeGenerationSettings(node) : undefined;
+    const selection = generationSettings?.mode === mode ? generationSettings.modelSelection : undefined;
     const selectedModel = resolveGenerationSelection(config, selection);
     if (selection && !selectedModel && !displayOnly) throw new Error("节点选择的模型或渠道已不可用，请重新选择模型后生成");
     // 选项读点全部走 generationOptionString（spec 优先，缺失才回落平铺镜像），不再把 spec 派生
     // 的平铺镜像整体回写到本地节点副本。这里只按合同清掉陈旧的 model 身份：逻辑模型或无选择时
     // 清掉旧物理渠道串，避免它被后续 storedModel 误读。count 是拆单数、不属合同，仍按节点原值读取。
-    if (node && generationSpec?.mode === mode) {
-        const specSelection = generationSpec.modelSelection;
+    if (node && generationSettings?.mode === mode) {
+        const specSelection = generationSettings.modelSelection;
         const specModel = specSelection?.kind === "channel" ? encodeChannelModel(specSelection.channelId, specSelection.modelKey) : undefined;
         node = { ...node, metadata: { ...node.metadata, model: specModel } };
     }

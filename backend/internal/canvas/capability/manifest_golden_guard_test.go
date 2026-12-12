@@ -16,7 +16,7 @@ import (
 // 同版本、同 hash、逐字段一致，并携带 P1 的 mergePolicy 与 taskContract 声明。
 const (
 	manifestGuardSchemaVersion = "canvas-capabilities/v7"
-	manifestGuardHash          = "86c40194e9dc584a1a1b35bcb659dc45b91efe11c53e7b4b05ff4e654da4f3e2"
+	manifestGuardHash          = "1c24d4cc9c2a44304856cf9ef90b9652c13053a76d68486ead85956d637b9006"
 )
 
 func manifestGuardGoldenPath(t *testing.T) string {

@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	canvasNodeAspectRatioFieldPath = "metadata.generationSpec.options.size"
-	canvasNodeImageParamsFieldPath = "metadata.generationSpec.options.imageParameters"
+	canvasNodeAspectRatioFieldPath = "metadata.generationSettings.options.size"
+	canvasNodeImageParamsFieldPath = "metadata.generationSettings.options.imageParameters"
 	// canvasNodeParamSchemaDescriptionRunes 只裁 schema 里的描述文本，不影响参数值。
 	canvasNodeParamSchemaDescriptionRunes = 200
 )
@@ -195,7 +195,7 @@ func (p *canvasNodeFieldProjection) imageParamRead(node map[string]any) (map[str
 // readCanvasNodeRawImageParameters 读完整参数袋，供写侧保留 Agent 不暴露的服务端参数。
 func readCanvasNodeRawImageParameters(node map[string]any) (map[string]any, error) {
 	metadata, _ := node["metadata"].(map[string]any)
-	spec, _ := metadata["generationSpec"].(map[string]any)
+	spec, _ := metadata["generationSettings"].(map[string]any)
 	options, _ := spec["options"].(map[string]any)
 	value, exists := options["imageParameters"]
 	if !exists {

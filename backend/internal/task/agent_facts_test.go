@@ -13,7 +13,7 @@ func TestCloudAgentTaskDiagnosticProjectsDurableExecutionFacts(t *testing.T) {
 	repo, db := taskTestRepo(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	diagnostic := model.TaskExecutionDiagnostic{
-		Code: "invalid_duration", Phase: "preparation", FieldPath: "generationSpec.options.durationSeconds",
+		Code: "invalid_duration", Phase: "preparation", FieldPath: "generationSettings.options.durationSeconds",
 		TaskSubmitted: false, SubmissionOutcome: "not_submitted", RetryClass: "correct_input",
 		SafeMessage: "视频时长不受支持", DiagnosticID: "diag-1",
 	}
@@ -41,7 +41,7 @@ func TestCloudAgentTaskDiagnosticProjectsDurableExecutionFacts(t *testing.T) {
 		"taskId": task.ID, "taskStatus": string(model.TaskStatusFailed),
 		"nodeId": "video-node", "taskSubmitted": false, "submissionOutcome": "not_submitted",
 		"phase": "preparation", "diagnosticCode": "invalid_duration",
-		"fieldPath": "generationSpec.options.durationSeconds", "retryClass": "correct_input", "error": "视频时长不受支持",
+		"fieldPath": "generationSettings.options.durationSeconds", "retryClass": "correct_input", "error": "视频时长不受支持",
 		"cancellationSource": model.TaskCancellationUserRequest,
 	} {
 		if got := facts[key]; got != want {

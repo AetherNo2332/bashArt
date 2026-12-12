@@ -60,7 +60,7 @@ export { buildNodeConfig } from "./canvas-node-prompt-config";
  * 视频设置面板键 → 节点元数据补丁。
  *
  * seconds / generateAudio / watermark 是 generation-contract 的平铺镜像键，
- * applyNodeConfigPatch → synchronizeGenerationSpec 会把它们写进 generationSpec.options；
+ * applyNodeConfigPatch → synchronizeGenerationSettings 会把它们写进 generationSettings.options；
  * arkPrivateAssetUpload 不是合同选项，保留在节点平铺键上。
  */
 function videoOptionPatch(key: keyof AiConfig, value: string): Partial<CanvasNodeMetadata> {
@@ -214,7 +214,7 @@ export function CanvasNodePromptPanel({
         options: modelRequestOptions(
             {
                 ...globalConfig,
-                // 节点参数经门面读取（真源 generationSpec.options）；count 是拆单数，仍读 metadata.count。
+                // 节点参数经门面读取（真源 generationSettings.options）；count 是拆单数，仍读 metadata.count。
                 size: nodeSize || globalConfig.size,
                 quality: nodeQuality || globalConfig.quality,
                 count: String(node.metadata?.count || globalConfig.count),

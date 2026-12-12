@@ -49,7 +49,7 @@ type CapabilityOptionConstraint struct {
 
 // CapabilityOption 是目录中的一条选项。
 //
-// ContractField 表示该选项进入画布生成合同（generationSpec.options）。目录里有两类非合同
+// ContractField 表示该选项进入画布生成合同（generationSettings.options）。目录里有两类非合同
 // 字段：fpsBand 是视频处理模型的计费档位，只由服务端写入配置参与计价，永远不是用户选项；
 // count 是画布拆单数，由节点 metadata.count 承载（画布按它拆出多个独立 task），同样不是
 // 模型能力选项。两者都保留在目录里，因为路由匹配与参数袋默认值回填依赖它们。

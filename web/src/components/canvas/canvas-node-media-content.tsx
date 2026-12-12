@@ -213,7 +213,7 @@ export function VideoNodeContent({ node, theme, mediaActive = false, onMediaPlay
 
 export function inferVideoHasAudio(metadata: CanvasNodeData["metadata"]): boolean | undefined {
     if (typeof metadata?.hasAudio === "boolean") return metadata.hasAudio;
-    // 生成设置只认 generationSpec.options.generateAudio；没有合同就是未知，不读平铺键。
+    // 生成设置只认 generationSettings.options.generateAudio；没有合同就是未知，不读平铺键。
     const value = generationOptionString({ metadata }, "generateAudio")?.toLowerCase();
     if (value === "false") return false;
     if (value === "true") return true;

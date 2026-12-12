@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { canvasConnectionError } from "../src/lib/canvas/canvas-connection-policy";
 import { assertCanvasImageReferenceLimit, buildGenerationConfig, canvasImageReferenceLimitError, resolveCanvasGenerationModel } from "../src/lib/canvas/canvas-project-generation";
-import { readNodeGenerationSpec, synchronizeGenerationSpec } from "../src/lib/canvas/generation-contract";
+import { readNodeGenerationSettings, synchronizeGenerationSettings } from "../src/lib/canvas/generation-contract";
 import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
 import { audioModelForConnectionInput, groupModelsByDisplayName, inferVideoOperation, modelCompatibilityError, modelGroupReferenceLimits, modelPromptLengthError, resolveCompatibleModel, resolveModelGenerationDefaults, resolveModelVideoBooleanOptions } from "../src/lib/model-selection";
 import { defaultConfig, normalizeModelOptionValue, type AiConfig, type ModelChannel } from "../src/stores/use-config-store";
@@ -56,7 +56,7 @@ function node(id: string, type: CanvasNodeType, generationMode?: "image" | "vide
 
 describe("逻辑模型选择", () => {
 
-    test("generationSpec 的显式 false 和 0 覆盖陈旧镜像及全局默认", () => {
+    test("generationSettings 的显式 false 和 0 覆盖陈旧镜像及全局默认", () => {
         const config = policyConfig();
         config.videoSeconds = "9";
         config.videoGenerateAudio = "true";
@@ -68,7 +68,7 @@ describe("逻辑模型选择", () => {
                 seconds: "15",
                 generateAudio: "true",
                 watermark: "true",
-                generationSpec: {
+                generationSettings: {
                     version: 1,
                     mode: "video",
                     prompt: "canonical prompt",
@@ -94,7 +94,7 @@ describe("逻辑模型选择", () => {
             metadata: {
                 seconds: "6",
                 generateAudio: "false",
-                generationSpec: {
+                generationSettings: {
                     version: 1,
                     mode: "video",
                     prompt: "before",
@@ -105,8 +105,8 @@ describe("逻辑模型选择", () => {
             },
         };
 
-        const edited = synchronizeGenerationSpec(original, { seconds: "9", generateAudio: "true", composerContent: "after" });
-        const spec = readNodeGenerationSpec(edited);
+        const edited = synchronizeGenerationSettings(original, { seconds: "9", generateAudio: "true", composerContent: "after" });
+        const spec = readNodeGenerationSettings(edited);
 
         expect(spec?.prompt).toBe("after");
         expect(spec?.options.durationSeconds).toBe(9);
@@ -122,7 +122,7 @@ describe("逻辑模型选择", () => {
             ...node("video", CanvasNodeType.Video),
             metadata: {
                 model: "relay::cinema-image",
-                generationSpec: {
+                generationSettings: {
                     version: 1,
                     mode: "video",
                     prompt: "logical selection",

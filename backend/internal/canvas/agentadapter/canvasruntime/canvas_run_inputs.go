@@ -68,7 +68,7 @@ func cloudAgentCanvasTextInputIDs(node map[string]any) []string {
 }
 
 func cloudAgentCanvasSpecBindings(meta map[string]any) []contract.ReferenceBinding {
-	raw, exists := meta["generationSpec"]
+	raw, exists := meta["generationSettings"]
 	if !exists || raw == nil {
 		return nil
 	}

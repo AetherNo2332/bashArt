@@ -13,7 +13,7 @@ function fixtureProject(): CanvasProject {
         updatedAt: "2026-12-02T00:00:00.000Z",
         nodes: [
             { id: "node-1", type: "text", title: "节点一", position: { x: 0, y: 0 }, width: 320, height: 200, metadata: { prompt: "第一版" } },
-            { id: "node-2", type: "image", title: "节点二", position: { x: 8, y: 8 }, width: 240, height: 160, metadata: { generationSpec: { id: "旧世代" } } },
+            { id: "node-2", type: "image", title: "节点二", position: { x: 8, y: 8 }, width: 240, height: 160, metadata: { generationSettings: { id: "旧世代" } } },
         ],
         connections: [
             { id: "edge-1", fromNodeId: "node-1", toNodeId: "node-2" },

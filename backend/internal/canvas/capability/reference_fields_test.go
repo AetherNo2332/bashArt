@@ -22,7 +22,7 @@ func TestReferenceFieldsContract(t *testing.T) {
 	}
 	for _, kind := range []string{"image", "video", "audio", "config"} {
 		d, _ := registry.Resolve(kind)
-		if _, ok := d.PatchFields["generationSpec"]; !ok {
+		if _, ok := d.PatchFields["generationSettings"]; !ok {
 			t.Fatalf("%s lost generation contract", kind)
 		}
 		if _, ok := d.PatchFields["inputBindings"]; ok {

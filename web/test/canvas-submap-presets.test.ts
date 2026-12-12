@@ -95,10 +95,10 @@ describe("submap 预置实例化", () => {
         const { children } = instantiateSubmapPreset({ submap: submap(), preset: getSubmapPreset("storyboard")!, allocateId: sequentialAllocator() });
         const image = children.find((node) => node.type === CanvasNodeType.Image)!;
         const video = children.find((node) => node.type === CanvasNodeType.Video)!;
-        expect(image.metadata?.generationSpec?.prompt).toBe("@文本1");
-        expect(video.metadata?.generationSpec?.prompt).toBe("@文本1\n@文本2\n台词/旁白：@文本3");
+        expect(image.metadata?.generationSettings?.prompt).toBe("@文本1");
+        expect(video.metadata?.generationSettings?.prompt).toBe("@文本1\n@文本2\n台词/旁白：@文本3");
         expect(video.metadata?.seconds).toBe("4");
-        expect(video.metadata?.generationSpec?.options.durationSeconds).toBe(4);
+        expect(video.metadata?.generationSettings?.options.durationSeconds).toBe(4);
         expect(video.metadata?.videoStartFrameNodeId).toBe(image.id);
     });
 
@@ -114,8 +114,8 @@ describe("submap 预置实例化", () => {
         const { children } = instantiateSubmapPreset({ submap: submap(), preset: getSubmapPreset("storyboard")!, allocateId: sequentialAllocator() });
         const image = children.find((node) => node.type === CanvasNodeType.Image)!;
         const video = children.find((node) => node.type === CanvasNodeType.Video)!;
-        expect(image.metadata?.generationSpec?.referenceBindings.map((binding) => [binding.nodeId, binding.role])).toEqual([["submap-1__text-1", "source-text"]]);
-        expect(video.metadata?.generationSpec?.referenceBindings.map((binding) => [binding.nodeId, binding.role])).toEqual([
+        expect(image.metadata?.generationSettings?.referenceBindings.map((binding) => [binding.nodeId, binding.role])).toEqual([["submap-1__text-1", "source-text"]]);
+        expect(video.metadata?.generationSettings?.referenceBindings.map((binding) => [binding.nodeId, binding.role])).toEqual([
             ["submap-1__text-1", "source-text"],
             ["submap-1__text-2", "source-text"],
             ["submap-1__text-3", "source-text"],
@@ -204,7 +204,7 @@ describe("submap 预置反复切换不发号递增", () => {
                 height: 240,
                 metadata: {
                     referenceTextNodeIds: ["submap-1__text-1"],
-                    generationSpec: {
+                    generationSettings: {
                         version: 1,
                         mode: "video",
                         prompt: "",
@@ -226,7 +226,7 @@ describe("submap 预置反复切换不发号递增", () => {
         })!;
         const nextExternal = cleared.nodes.find((node) => node.id === "video-9")!;
         expect(nextExternal.metadata?.referenceTextNodeIds).toEqual([]);
-        expect(nextExternal.metadata?.generationSpec?.referenceBindings).toEqual([]);
+        expect(nextExternal.metadata?.generationSettings?.referenceBindings).toEqual([]);
     });
 });
 
@@ -247,13 +247,13 @@ describe("submap 预置编辑与整组复制", () => {
         }));
         const originalVideo = nodes.find((node) => node.id === "submap-1__video-1")!;
         const copiedVideo = copies.find((node) => node.id === "submap-2__video-1")!;
-        expect(originalVideo.metadata?.generationSpec?.referenceBindings.map((binding) => binding.nodeId)).toEqual(["submap-1__text-1", "submap-1__text-2", "submap-1__text-3", "submap-1__image-1"]);
-        expect(copiedVideo.metadata?.generationSpec?.referenceBindings.map((binding) => binding.nodeId)).toEqual(["submap-2__text-1", "submap-2__text-2", "submap-2__text-3", "submap-2__image-1"]);
+        expect(originalVideo.metadata?.generationSettings?.referenceBindings.map((binding) => binding.nodeId)).toEqual(["submap-1__text-1", "submap-1__text-2", "submap-1__text-3", "submap-1__image-1"]);
+        expect(copiedVideo.metadata?.generationSettings?.referenceBindings.map((binding) => binding.nodeId)).toEqual(["submap-2__text-1", "submap-2__text-2", "submap-2__text-3", "submap-2__image-1"]);
         expect(copiedVideo.metadata?.referenceTextNodeIds).toEqual(["submap-2__text-1", "submap-2__text-2", "submap-2__text-3"]);
         expect(copiedVideo.metadata?.videoStartFrameNodeId).toBe("submap-2__image-1");
-        expect(copies.find((node) => node.id === "submap-2__image-1")?.metadata?.generationSpec?.prompt).toBe("edited image prompt");
+        expect(copies.find((node) => node.id === "submap-2__image-1")?.metadata?.generationSettings?.prompt).toBe("edited image prompt");
 
         const metadata: CanvasNodeMetadata = copiedVideo.metadata!;
-        expect(metadata.generationSpec?.referenceBindings[3].role).toBe("first-frame");
+        expect(metadata.generationSettings?.referenceBindings[3].role).toBe("first-frame");
     });
 });

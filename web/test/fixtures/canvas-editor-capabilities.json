@@ -71,8 +71,8 @@
                 "generationResultPlacement": {
                     "path": "metadata.generationResultPlacement"
                 },
-                "generationSpec": {
-                    "path": "metadata.generationSpec"
+                "generationSettings": {
+                    "path": "metadata.generationSettings"
                 },
                 "generationType": {
                     "path": "metadata.generationType"
@@ -406,8 +406,8 @@
                 "generationResultPlacement": {
                     "path": "metadata.generationResultPlacement"
                 },
-                "generationSpec": {
-                    "path": "metadata.generationSpec"
+                "generationSettings": {
+                    "path": "metadata.generationSettings"
                 },
                 "generationType": {
                     "path": "metadata.generationType"
@@ -720,8 +720,8 @@
                 "generationResultPlacement": {
                     "path": "metadata.generationResultPlacement"
                 },
-                "generationSpec": {
-                    "path": "metadata.generationSpec"
+                "generationSettings": {
+                    "path": "metadata.generationSettings"
                 },
                 "generationType": {
                     "path": "metadata.generationType"
@@ -1400,8 +1400,8 @@
                 "generationResultPlacement": {
                     "path": "metadata.generationResultPlacement"
                 },
-                "generationSpec": {
-                    "path": "metadata.generationSpec"
+                "generationSettings": {
+                    "path": "metadata.generationSettings"
                 },
                 "generationType": {
                     "path": "metadata.generationType"

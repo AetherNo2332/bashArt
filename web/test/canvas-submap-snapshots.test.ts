@@ -64,7 +64,7 @@ function sourceNodes(): CanvasNodeData[] {
             "submap-1__image-1",
             CanvasNodeType.Image,
             {
-                generationSpec: {
+                generationSettings: {
                     version: 1,
                     mode: "image",
                     prompt: "油画风格",
@@ -83,7 +83,7 @@ function sourceNodes(): CanvasNodeData[] {
             "submap-1__video-1",
             CanvasNodeType.Video,
             {
-                generationSpec: videoSpec,
+                generationSettings: videoSpec,
                 referenceTextNodeIds: ["submap-1__text-1"],
                 videoStartFrameNodeId: "submap-1__image-1",
             },
@@ -119,13 +119,13 @@ describe("exportSubmapSnapshot", () => {
 
         const image = snapshot.nodes[1];
         expect(image.localId).toBe("image-1");
-        expect(image.metadata?.generationSpec?.prompt).toBe("油画风格");
-        expect(image.metadata?.generationSpec?.referenceBindings.map((binding) => [binding.id, binding.nodeId])).toEqual([["node:text-1", "text-1"]]);
+        expect(image.metadata?.generationSettings?.prompt).toBe("油画风格");
+        expect(image.metadata?.generationSettings?.referenceBindings.map((binding) => [binding.id, binding.nodeId])).toEqual([["node:text-1", "text-1"]]);
         expect(image.metadata?.videoStartFrameNodeId).toBe("text-2");
         expect(image.metadata?.videoEndFrameNodeId).toBeUndefined();
 
         const video = snapshot.nodes[3];
-        expect(video.metadata?.generationSpec?.referenceBindings.map((binding) => [binding.id, binding.nodeId, binding.order])).toEqual([
+        expect(video.metadata?.generationSettings?.referenceBindings.map((binding) => [binding.id, binding.nodeId, binding.order])).toEqual([
             ["node:text-1", "text-1", 0],
             ["node:image-1", "image-1", 1],
         ]);
@@ -157,7 +157,7 @@ describe("instantiateSubmapSnapshot", () => {
             expect(image.metadata?.videoStartFrameNodeId).toBe(`${scopeId}__text-2`);
             expect(video.metadata?.videoStartFrameNodeId).toBe(image.id);
             expect(video.metadata?.referenceTextNodeIds).toEqual([text.id]);
-            expect(video.metadata?.generationSpec?.referenceBindings.map((binding) => [binding.id, binding.nodeId])).toEqual([
+            expect(video.metadata?.generationSettings?.referenceBindings.map((binding) => [binding.id, binding.nodeId])).toEqual([
                 [`node:${scopeId}__text-1`, `${scopeId}__text-1`],
                 [`node:${scopeId}__image-1`, `${scopeId}__image-1`],
             ]);
@@ -240,13 +240,13 @@ describe("用户模板契约边界", () => {
     test("生成绑定与输入绑定必须自包含且结构合法", () => {
         for (const mutate of [
             (node: NonNullable<UserSubmapPresetSnapshot["nodes"][number]>) => {
-                node.metadata = { generationSpec: { referenceBindings: [{ nodeId: "text-9" }] } };
+                node.metadata = { generationSettings: { referenceBindings: [{ nodeId: "text-9" }] } };
             },
             (node: NonNullable<UserSubmapPresetSnapshot["nodes"][number]>) => {
                 node.metadata = { inputBindings: [{ nodeId: "text-9" }] };
             },
             (node: NonNullable<UserSubmapPresetSnapshot["nodes"][number]>) => {
-                node.metadata = { generationSpec: { referenceBindings: "bad" } };
+                node.metadata = { generationSettings: { referenceBindings: "bad" } };
             },
             (node: NonNullable<UserSubmapPresetSnapshot["nodes"][number]>) => {
                 node.metadata = { inputBindings: ["bad"] };

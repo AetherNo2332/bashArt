@@ -9,7 +9,7 @@ import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata } from "..
 type Mode = "image" | "video" | "audio";
 
 function expectMirrorConsistency(metadata: CanvasNodeMetadata, mode: Mode) {
-    const spec = metadata.generationSpec!;
+    const spec = metadata.generationSettings!;
     for (const field of GENERATION_OPTION_FIELDS) {
         if (!(field.modes as readonly string[]).includes(mode)) continue;
         const expected = spec.options[field.name as keyof typeof spec.options];
@@ -38,13 +38,13 @@ function videoNode(frameIds: string[] = []): CanvasNodeData {
     };
 }
 
-describe("批次2：结果节点写入 generationSpec", () => {
+describe("批次2：结果节点写入 generationSettings", () => {
     test("image 结果带合同，count 是拆单数不进 options，平铺镜像与 options 一致", () => {
         const metadata = buildImageGenerationMetadata("generation", { ...defaultConfig, size: "16:9", quality: "high" }, 7, [], "final image prompt");
-        expect(metadata.generationSpec?.mode).toBe("image");
-        expect(metadata.generationSpec?.prompt).toBe("final image prompt");
-        expect(metadata.generationSpec?.textInputMode).toBe("append-sources");
-        expect(metadata.generationSpec?.options).not.toHaveProperty("count");
+        expect(metadata.generationSettings?.mode).toBe("image");
+        expect(metadata.generationSettings?.prompt).toBe("final image prompt");
+        expect(metadata.generationSettings?.textInputMode).toBe("append-sources");
+        expect(metadata.generationSettings?.options).not.toHaveProperty("count");
         expect(metadata.count).toBe(7);
         expect(metadata.composerContent).toBeUndefined();
         expectMirrorConsistency(metadata, "image");
@@ -53,8 +53,8 @@ describe("批次2：结果节点写入 generationSpec", () => {
     test("audio 结果带合同且保留调用点专有平铺键", () => {
         const config = { ...defaultConfig, audioVoice: "alloy", audioFormat: "wav", audioSpeed: "1.5", audioInstructions: "calm" };
         const metadata = buildAudioGenerationMetadata(config, "final audio prompt");
-        expect(metadata.generationSpec?.mode).toBe("audio");
-        expect(metadata.generationSpec?.prompt).toBe("final audio prompt");
+        expect(metadata.generationSettings?.mode).toBe("audio");
+        expect(metadata.generationSettings?.prompt).toBe("final audio prompt");
         expect(metadata.audioVoice).toBe("alloy");
         expect(metadata.audioFormat).toBe("wav");
         expectMirrorConsistency(metadata, "audio");
@@ -71,10 +71,10 @@ describe("批次2：结果节点写入 generationSpec", () => {
             referenceAudios: [],
         };
         const metadata = buildVideoGenerationMetadata(node, context, { ...defaultConfig, videoSeconds: "6" }, "final video prompt");
-        expect(metadata.generationSpec?.mode).toBe("video");
-        expect(metadata.generationSpec?.prompt).toBe("final video prompt");
-        expect(metadata.generationSpec?.textInputMode).toBe("prompt-only");
-        expect(metadata.generationSpec?.referenceBindings.map((binding) => [binding.nodeId, binding.role])).toEqual([
+        expect(metadata.generationSettings?.mode).toBe("video");
+        expect(metadata.generationSettings?.prompt).toBe("final video prompt");
+        expect(metadata.generationSettings?.textInputMode).toBe("prompt-only");
+        expect(metadata.generationSettings?.referenceBindings.map((binding) => [binding.nodeId, binding.role])).toEqual([
             ["first", "first-frame"],
             ["last", "last-frame"],
             ["clip", "reference"],

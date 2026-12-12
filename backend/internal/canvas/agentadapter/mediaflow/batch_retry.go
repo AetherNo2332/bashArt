@@ -109,7 +109,7 @@ func retrySibling(doc map[string]any, document Document, run Run, item *cloudAge
 	}
 	slot := layout.FreeSlot(width, height, lane, layoutNodes, &layout.Position{X: x + width + 24, Y: y}, 24)
 	siblingID := agentruntime.ExecutionID(run.UserID, fmt.Sprintf("%s:retry:%s:%d", run.RunID, item.NodeID, item.Attempts+1))
-	sibling := map[string]any{"id": siblingID, "type": original["type"], "title": kernel.TruncateRunes(text(original["title"]), 200) + fmt.Sprintf(" · 重试%d", item.Attempts+1), "position": map[string]any{"x": slot.X, "y": slot.Y}, "width": width, "height": height, "metadata": map[string]any{"status": "idle", "content": "", "agentDraftRunId": run.RunID, "generationSpec": meta["generationSpec"]}}
+	sibling := map[string]any{"id": siblingID, "type": original["type"], "title": kernel.TruncateRunes(text(original["title"]), 200) + fmt.Sprintf(" · 重试%d", item.Attempts+1), "position": map[string]any{"x": slot.X, "y": slot.Y}, "width": width, "height": height, "metadata": map[string]any{"status": "idle", "content": "", "agentDraftRunId": run.RunID, "generationSettings": meta["generationSettings"]}}
 	doc["nodes"] = append(objects(doc["nodes"]), sibling)
 	edges := objects(doc["connections"])
 	for _, edge := range objects(doc["connections"]) {

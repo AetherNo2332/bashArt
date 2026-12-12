@@ -151,7 +151,7 @@ func completeBuiltinEditableFields(d *Descriptor) {
 		add("emotionEdit", "metadata.emotionEdit", "表情编辑区域", emotionEditField())
 	}
 	if d.Connection.CanTarget && d.Type != "batch-table" {
-		if _, hasGeneration := d.PatchFields["generationSpec"]; !hasGeneration {
+		if _, hasGeneration := d.PatchFields["generationSettings"]; !hasGeneration {
 			add("inputBindings", "metadata.inputBindings", "引用输入", arrayField(referenceBindingField(), 100))
 		}
 	}
@@ -162,7 +162,7 @@ func completeBuiltinEditableFields(d *Descriptor) {
 	}
 	addEditorFeatureFields(d, add)
 	// Only optional author/configuration fields support deletion. Geometry,
-	// identities, reference contracts and generationSpec retain strict types.
+	// identities, reference contracts and generationSettings retain strict types.
 	for _, key := range []string{"content", "prompt", "composerContent", "richText", "model", "size", "quality", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "count", "textCount", "generationType", "generationResultPlacement", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "audioEmotionControlMethod", "audioEmotionRandom", "audioEmotionHappy", "audioEmotionAngry", "audioEmotionSad", "audioEmotionAfraid", "audioEmotionDisgusted", "audioEmotionMelancholic", "audioEmotionSurprised", "audioEmotionCalm", "videoCameraMoveId", "videoCameraMovePrompt", "promptTemplateOperation", "promptTemplateVariables", "runningHubWorkflowId", "runningHubWorkflowKind", "workflowTitle", "workflowParameters", "cameraControl", "portraitTexture", "assetCategory"} {
 		if field, ok := d.PatchFields[key]; ok {
 			field.Resettable = true
@@ -219,7 +219,7 @@ func addGenerationEditableFields(d *Descriptor, add func(string, string, string,
 	add("cameraControl", "metadata.cameraControl", "摄影机控制", cameraControlField())
 	add("portraitTexture", "metadata.portraitTexture", "人像质感", portraitTextureField())
 	if d.Type != "text" {
-		add("generationSpec", "metadata.generationSpec", "生成合同", generationSpecField())
+		add("generationSettings", "metadata.generationSettings", "生成合同", generationSettingsField())
 	}
 }
 

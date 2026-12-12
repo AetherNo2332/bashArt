@@ -36,7 +36,7 @@ func (m *cloudAgentNodeModels) project(node map[string]any) (map[string]any, err
 	for _, key := range []string{"channelId", "channelModelKey", "logicalModelId"} {
 		delete(meta, key)
 	}
-	if spec, ok := meta["generationSpec"].(map[string]any); ok {
+	if spec, ok := meta["generationSettings"].(map[string]any); ok {
 		delete(spec, "modelSelection")
 	}
 	return projected, nil

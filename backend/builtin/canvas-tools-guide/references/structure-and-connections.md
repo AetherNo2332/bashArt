@@ -20,7 +20,7 @@ Agent 不连接、不改接、不断开连线：`canvas_apply_ops` 没有边操�
 
 | 输入 | 写入字段 |
 | --- | --- |
-| 普通媒体草稿（image/video/audio） | `update_node` 的 `patch.generationSpec.referenceBindings`，元素是现有 `ReferenceBinding` |
+| 普通媒体草稿（image/video/audio） | `update_node` 的 `patch.generationSettings.referenceBindings`，元素是现有 `ReferenceBinding` |
 | compare、panorama、config 等无生成合同的输入节点 | `update_node` 的 `patch.inputBindings`，同一个 `ReferenceBinding` 结构 |
 | 分镜所有镜头共享的引用 | 使用 storyboard 的 `set_references` 的 `references`（真实节点 ID 或唯一完整名称） |
 | 某些镜头的素材 | `storyboard` 的 `set_assets`，用 `rowId` 或 `rowIds` 选择 |

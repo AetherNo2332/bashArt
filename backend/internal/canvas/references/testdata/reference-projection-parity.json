@@ -31,7 +31,7 @@
           "id": "target",
           "type": "image",
           "metadata": {
-            "generationSpec": {
+            "generationSettings": {
               "version": 1,
               "mode": "image",
               "prompt": "",
@@ -126,7 +126,7 @@
           "id": "clip",
           "type": "video",
           "metadata": {
-            "generationSpec": {
+            "generationSettings": {
               "version": 1,
               "mode": "video",
               "prompt": "",
@@ -483,7 +483,7 @@
           "id": "target",
           "type": "image",
           "metadata": {
-            "generationSpec": {
+            "generationSettings": {
               "version": 1,
               "mode": "image",
               "prompt": "",

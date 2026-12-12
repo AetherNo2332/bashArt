@@ -58,7 +58,7 @@ func (m *NodeModels) Projection() *NodeFieldProjection {
 }
 
 func (m *NodeModels) transition(node map[string]any) (bool, error) {
-	return transitionCanvasNodeGenerationSpec(m.projection, node)
+	return transitionCanvasNodeGenerationSettings(m.projection, node)
 }
 
 func (p *NodeFieldProjection) ModelDisplayName(selectionID string) string {
@@ -187,7 +187,7 @@ func cloudAgentNodeModelMode(node map[string]any, d capability.Descriptor, patch
 }
 
 func cloudAgentStoredNodeSelection(meta map[string]any) map[string]any {
-	if spec, exists := meta["generationSpec"].(map[string]any); exists {
+	if spec, exists := meta["generationSettings"].(map[string]any); exists {
 		selection, _ := spec["modelSelection"].(map[string]any)
 		return selection
 	}

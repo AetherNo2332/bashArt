@@ -25,8 +25,8 @@ func canvasCommandDeliveredStoredField(entry canvasCommandNode, key string, deli
 		meta, _ := entry.ReadNode["metadata"].(map[string]any)
 		return cloudAgentDeliveredModelSelection(map[string]any{"modelInfo": meta["modelInfo"]})
 	}
-	if key == "generationSpec" {
-		return cloudAgentDeliveredGenerationSpec(entry.Node, delivered)
+	if key == "generationSettings" {
+		return cloudAgentDeliveredGenerationSettings(entry.Node, delivered)
 	}
 	if entry.Projection != nil {
 		switch key {
@@ -52,11 +52,11 @@ func canvasCommandDeliveredStoredField(entry canvasCommandNode, key string, deli
 }
 
 // Model identity is retained by normalizeCloudAgentNodeModelPatch, so a full
-// generationSpec read may omit that one service-owned selection. No other
+// generationSettings read may omit that one service-owned selection. No other
 // sanitized or truncated property grants a replacement read.
-func cloudAgentDeliveredGenerationSpec(node map[string]any, delivered any) bool {
+func cloudAgentDeliveredGenerationSettings(node map[string]any, delivered any) bool {
 	metadata, _ := node["metadata"].(map[string]any)
-	stored, ok := metadata["generationSpec"].(map[string]any)
+	stored, ok := metadata["generationSettings"].(map[string]any)
 	if !ok {
 		return false
 	}

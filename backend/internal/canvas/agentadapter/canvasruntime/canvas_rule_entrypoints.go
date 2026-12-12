@@ -85,7 +85,7 @@ func PreviewBuildBoard(repo *repository.Repository, userID, canvasID string, cal
 	return cloudAgentPreviewBuildBoard(repo, userID, canvasID, call)
 }
 
-func GenerationSpec(input GenerationSpecInput, references, resolvedConfig json.RawMessage) (json.RawMessage, error) {
+func GenerationSettings(input GenerationSettingsInput, references, resolvedConfig json.RawMessage) (json.RawMessage, error) {
 	var refs, config map[string]any
 	if len(references) > 0 {
 		if err := json.Unmarshal(references, &refs); err != nil {
@@ -97,7 +97,7 @@ func GenerationSpec(input GenerationSpecInput, references, resolvedConfig json.R
 			return nil, err
 		}
 	}
-	spec, err := cloudAgentGenerationSpec(input, refs, config)
+	spec, err := cloudAgentGenerationSettings(input, refs, config)
 	if err != nil {
 		return nil, err
 	}

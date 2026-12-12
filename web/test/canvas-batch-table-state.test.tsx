@@ -4,7 +4,7 @@ import { App } from "antd";
 
 import { createCanvasStateWriter } from "@/lib/canvas/canvas-editor-state";
 import { batchRowInputChanged } from "@/lib/canvas/canvas-batch-references";
-import { readNodeGenerationSpec, specFromConfig } from "@/lib/canvas/generation-contract";
+import { readNodeGenerationSettings, specFromConfig } from "@/lib/canvas/generation-contract";
 import { buildGenerationConfig } from "@/lib/canvas/canvas-project-generation";
 import { batchGenerationRows, removeLastBatchReferenceColumn, reorderBatchReferenceColumns } from "@/lib/canvas/canvas-batch-table";
 import { patchCanvasBatchTableData, prepareCanvasBatchTableGeneration } from "@/lib/canvas/canvas-batch-table-state";
@@ -131,14 +131,14 @@ describe("batch table state transitions", () => {
         const state = fixture();
         state.output.metadata = {
             ...state.output.metadata,
-            generationSpec: specFromConfig("image", "stale prompt", { ...defaultConfig, size: "1:1", imageResolution: "1K", imageParameters: JSON.stringify({ ratio: "1:1" }), quality: "low", transparentBackground: "false" }),
+            generationSettings: specFromConfig("image", "stale prompt", { ...defaultConfig, size: "1:1", imageResolution: "1K", imageParameters: JSON.stringify({ ratio: "1:1" }), quality: "low", transparentBackground: "false" }),
         };
         const settings = { ...defaultConfig, size: "3:2", imageResolution: "4K", imageParameters: JSON.stringify({ ratio: "3:2" }), quality: "high", transparentBackground: "true" };
         const candidate = prepare(state, state.nodes, settings);
         const output = candidate.nodes.find((node) => node.id === state.output.id)!;
         // cutover 后 prepare 清掉陈旧合同，不再从平铺字段派生；选项由 settings 决定。
-        expect(output.metadata?.generationSpec).toBeUndefined();
-        expect(readNodeGenerationSpec(output)).toBeUndefined();
+        expect(output.metadata?.generationSettings).toBeUndefined();
+        expect(readNodeGenerationSettings(output)).toBeUndefined();
         expect(buildGenerationConfig(settings, output, "image")).toMatchObject({
             size: "3:2",
             imageResolution: "4K",

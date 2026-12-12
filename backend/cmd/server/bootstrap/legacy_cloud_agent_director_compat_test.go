@@ -110,12 +110,12 @@ func prepareCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID
 func applyCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder cloudAgentMutationRecorder, isolated ...bool) (any, error) {
 	return (*Host)(nil).applyCloudAgentAssetBinding(repo, userID, canvasID, call, policy, recorder, isolated...)
 }
-func cloudAgentGenerationSpec(a cloudAgentMediaArgs, refs, resolvedConfig map[string]any) (contract.GenerationSpec, error) {
-	raw, err := canvasruntime.GenerationSpec(canvasruntime.GenerationSpecInput{Mode: a.Mode, Prompt: a.Prompt, ChannelID: a.ChannelID, ChannelModelKey: a.ChannelModelKey, LogicalModelID: a.LogicalModelID, Size: a.Size, Quality: a.Quality, ImageResolution: a.ImageResolution, Duration: a.Duration, VideoGenerateAudio: a.VideoGenerateAudio, ReferenceNodeIDs: a.ReferenceNodeIDs, ReferenceTransientIDs: a.ReferenceTransientIDs, SourceNodeID: a.SourceNodeID, ResolvedBindings: a.ResolvedBindings}, mediaJSON(refs), mediaJSON(resolvedConfig))
+func cloudAgentGenerationSettings(a cloudAgentMediaArgs, refs, resolvedConfig map[string]any) (contract.GenerationSettings, error) {
+	raw, err := canvasruntime.GenerationSettings(canvasruntime.GenerationSettingsInput{Mode: a.Mode, Prompt: a.Prompt, ChannelID: a.ChannelID, ChannelModelKey: a.ChannelModelKey, LogicalModelID: a.LogicalModelID, Size: a.Size, Quality: a.Quality, ImageResolution: a.ImageResolution, Duration: a.Duration, VideoGenerateAudio: a.VideoGenerateAudio, ReferenceNodeIDs: a.ReferenceNodeIDs, ReferenceTransientIDs: a.ReferenceTransientIDs, SourceNodeID: a.SourceNodeID, ResolvedBindings: a.ResolvedBindings}, mediaJSON(refs), mediaJSON(resolvedConfig))
 	if err != nil {
-		return contract.GenerationSpec{}, err
+		return contract.GenerationSettings{}, err
 	}
-	var spec contract.GenerationSpec
+	var spec contract.GenerationSettings
 	err = json.Unmarshal(raw, &spec)
 	return spec, err
 }

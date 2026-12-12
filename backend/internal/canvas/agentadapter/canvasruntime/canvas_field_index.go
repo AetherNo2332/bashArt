@@ -19,7 +19,7 @@ import (
 
 // canvasShellModelFieldPath 是 model 字段的唯一判据：与生成合同的 descriptor.Path 一致。
 // 读边界只凭它认出模型字段，不在多处散落 "model" 字面量。
-const canvasShellModelFieldPath = "metadata.generationSpec.modelSelection"
+const canvasShellModelFieldPath = "metadata.generationSettings.modelSelection"
 
 // canvasShellFieldSuffix 是 Kind → 扩展名的 app 入口（06 §2）。规则本身在
 // internal/canvas/agentadapter；新增字段只声明 Kind，后缀自动确定。

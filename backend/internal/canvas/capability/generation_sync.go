@@ -9,11 +9,11 @@ import (
 	"yingce/backend/internal/canvas/contract"
 )
 
-func updatedGenerationSpec(d Descriptor, node, patch map[string]any) (*contract.GenerationSpec, error) {
+func updatedGenerationSettings(d Descriptor, node, patch map[string]any) (*contract.GenerationSettings, error) {
 	if err := validateGenerationModelPatch(d, patch); err != nil {
 		return nil, err
 	}
-	if raw, exists := patch["generationSpec"]; exists {
+	if raw, exists := patch["generationSettings"]; exists {
 		encoded, _ := json.Marshal(raw)
 		spec, err := contract.Decode(encoded)
 		return &spec, err
@@ -22,7 +22,7 @@ func updatedGenerationSpec(d Descriptor, node, patch map[string]any) (*contract.
 		return nil, nil
 	}
 	meta, _ := node["metadata"].(map[string]any)
-	raw, exists := meta["generationSpec"]
+	raw, exists := meta["generationSettings"]
 	if !exists {
 		return nil, nil
 	}
@@ -57,7 +57,7 @@ func updatedGenerationSpec(d Descriptor, node, patch map[string]any) (*contract.
 //
 // 选项值不再是节点持久化字段，但 size/seconds 这类平铺键仍是编辑地址：面板、CLI
 // edit 和分镜适配器都用它们表达「改哪个选项」。所以它们仍然是合同变更，只是落地
-// 位置从节点字段换成了 generationSpec.options。
+// 位置从节点字段换成了 generationSettings.options。
 func generationPatchChangesSpec(d Descriptor, patch map[string]any) bool {
 	_ = d
 	edits := generationOptionEditKeys()
@@ -80,11 +80,11 @@ type optionEditKey struct {
 
 // generationOptionEditKeys 把画布平铺编辑键翻译回合同选项。
 //
-// 平铺键不再是节点持久化的值镜像——写路径最后会把它们删掉，真相只在 generationSpec。
+// 平铺键不再是节点持久化的值镜像——写路径最后会把它们删掉，真相只在 generationSettings。
 // 键名来自合同冻结快照 LegacyNodeOptionKeys，不在这里另写一份表：新增选项只要在
 // 合同里声明，编辑地址与迁移读取会一起跟上。
 //
-// count 不在快照里，因为它是画布拆单数而不是模型能力，永远不进 generationSpec.options。
+// count 不在快照里，因为它是画布拆单数而不是模型能力，永远不进 generationSettings.options。
 func generationOptionEditKeys() map[string]optionEditKey {
 	typ := reflect.TypeOf(contract.Options{})
 	keys := make(map[string]optionEditKey, len(contract.LegacyNodeOptionKeys))
@@ -104,7 +104,7 @@ func generationOptionEditKeys() map[string]optionEditKey {
 //
 // 进入 options 的两条路径：参数袋（params）与平铺编辑键。平铺键在这里被翻译成
 // task 选项，写路径随后删除节点上的平铺副本，所以不存在第二份持久化真相。
-func generationPatchedOptions(spec contract.GenerationSpec, patch map[string]any) (contract.Options, error) {
+func generationPatchedOptions(spec contract.GenerationSettings, patch map[string]any) (contract.Options, error) {
 	config := spec.Options.TaskConfig()
 	if value, exists := patch["params"]; exists {
 		encoded, err := json.Marshal(value)
@@ -165,7 +165,7 @@ func generationModelSelection(value any) *contract.ModelSelection {
 //
 // 它同时清掉历史上由 node tag 摊平的选项镜像。节点不再持有这些值，残留的平铺键
 // 只会是过期副本；count 不在清理范围内，它仍是决定拆几个 task 的画布字段。
-func applyGenerationMirrors(node map[string]any, spec contract.GenerationSpec) {
+func applyGenerationMirrors(node map[string]any, spec contract.GenerationSettings) {
 	mirrors, _ := spec.NodeMetadata()
 	metadata, _ := node["metadata"].(map[string]any)
 	for _, key := range []string{"logicalModelId", "channelId", "channelModelKey", "model"} {

@@ -358,7 +358,7 @@ func TestCloudAgentReadSetEmptySpec(t *testing.T) {
 // 投影失败必须报具体原因，不静默回落到「当作未变化」。
 func TestCloudAgentReadSetProjectionFailure(t *testing.T) {
 	doc := cloudAgentReadSetDoc()
-	cloudAgentReadSetNode(t, doc, "n1")["metadata"].(map[string]any)["generationSpec"] = map[string]any{"version": 1, "mode": "not-a-mode"}
+	cloudAgentReadSetNode(t, doc, "n1")["metadata"].(map[string]any)["generationSettings"] = map[string]any{"version": 1, "mode": "not-a-mode"}
 	_, err := cloudAgentReadSetHash(doc, cloudAgentReadSetSpec{TargetNodeIDs: []string{"n1"}, EdgeScope: cloudAgentReadSetEdgeNone})
 	if err == nil {
 		t.Fatal("生成参数无效时应当报错")

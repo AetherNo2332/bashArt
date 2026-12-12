@@ -48,7 +48,7 @@ function imageNode(id: string, metadata?: CanvasNodeMetadata, width = 340, heigh
     if (typeof metadata?.size === "string") options.size = metadata.size;
     if (typeof metadata?.quality === "string") options.quality = metadata.quality;
     const spec = { version: 1, mode: "image", prompt: "", options, referenceBindings: [], textInputMode: "append-sources" };
-    return { id, type: CanvasNodeType.Image, title: id, position: { x: 0, y: 0 }, width, height, metadata: { ...metadata, generationSpec: spec } as CanvasNodeMetadata };
+    return { id, type: CanvasNodeType.Image, title: id, position: { x: 0, y: 0 }, width, height, metadata: { ...metadata, generationSettings: spec } as CanvasNodeMetadata };
 }
 
 describe("图生图默认跟随参考图比例", () => {

@@ -24,7 +24,7 @@ summary 必填，为最终答复全文。可选 continuation 仅限本轮已提�
 
 ## canvas
 
-画布目录命令，先用 help 查用法；节点字段路径为 ./<节点ID>/<字段>.<ext>，子节点为 ./<submapID>/<localId>/<字段>.<ext>。ls --types 查类型，cat 读字段，new/dup/mv/rm/edit/sed 或 heredoc 写画布，run 按节点字段生成并走批次审批。写入前先读目标字段，由服务端核对读取依据；锁定节点拒写，rm 始终审批。model.txt 只接受 model_list 返回的完整 selectionId，空字符串清除显式选择；modelInfo.json 只读，说明可用、未选择、逻辑模型或不可用状态。generationSpec 不写 modelSelection，换模使用 model.txt。dup 子树重映射内部引用、不复制外部引用。支持 &&、;、换行及 cat/head/tail 管道，失败整条回滚，不支持 ||。preset 仅 list；模板保存、删除走页面。
+画布目录命令，先用 help 查用法；节点字段路径为 ./<节点ID>/<字段>.<ext>，子节点为 ./<submapID>/<localId>/<字段>.<ext>。ls --types 查类型，cat 读字段，new/dup/mv/rm/edit/sed 或 heredoc 写画布，run 按节点字段生成并走批次审批。写入前先读目标字段，由服务端核对读取依据；锁定节点拒写，rm 始终审批。model.txt 只接受 model_list 返回的完整 selectionId，空字符串清除显式选择；modelInfo.json 只读，说明可用、未选择、逻辑模型或不可用状态。generationSettings 不写 modelSelection，换模使用 model.txt。dup 子树重映射内部引用、不复制外部引用。支持 &&、;、换行及 cat/head/tail 管道，失败整条回滚，不支持 ||。preset 仅 list；模板保存、删除走页面。
 
 ## canvas_read_batch_table
 
@@ -64,7 +64,7 @@ nodeId 读取当前画布图片或角色卡图，以真实字节附图。摘要�
 
 ## canvas_apply_ops
 
-基于服务端记录的读取依据原子编辑，先读需要修改的目标字段。add_node 只填 nodeType、title/content/x/y，其他字段用 update_node.patch，先查 canvas_list_node_types。patch.model 原样传 model_list 的 selectionId，空字符串清除显式选择；不接受模型名、渠道编号或模型键。generationSpec 不写 modelSelection，省略时保留当前模型；同时修改模型用同级 patch.model。delete_node 保留素材。set_parent 的 parentId 空串解除归属。replace_text 要求 match 唯一。排序传全部 ID 各一次。引用写 generationSpec.referenceBindings/inputBindings，分镜用专用工具。归档或恢复用 usageStatus=archived/active。不写任意 metadata、托管标记、任务状态或 URL。use_media_version 切换已有版本，extract_media_version 用已有 versionId 和新 nodeId 生成独立节点，两者无生成费。生成中切换版本后，新结果仅进历史。
+基于服务端记录的读取依据原子编辑，先读需要修改的目标字段。add_node 只填 nodeType、title/content/x/y，其他字段用 update_node.patch，先查 canvas_list_node_types。patch.model 原样传 model_list 的 selectionId，空字符串清除显式选择；不接受模型名、渠道编号或模型键。generationSettings 不写 modelSelection，省略时保留当前模型；同时修改模型用同级 patch.model。delete_node 保留素材。set_parent 的 parentId 空串解除归属。replace_text 要求 match 唯一。排序传全部 ID 各一次。引用写 generationSettings.referenceBindings/inputBindings，分镜用专用工具。归档或恢复用 usageStatus=archived/active。不写任意 metadata、托管标记、任务状态或 URL。use_media_version 切换已有版本，extract_media_version 用已有 versionId 和新 nodeId 生成独立节点，两者无生成费。生成中切换版本后，新结果仅进历史。
 
 ## canvas_arrange_nodes
 

@@ -29,17 +29,17 @@ func cloudAgentNodeByID(nodes []map[string]any, id string) map[string]any {
 	return nil
 }
 
-// canvasNodeGenerationOptionsForWrite 取（必要时创建）generationSpec.options 容器。
+// canvasNodeGenerationOptionsForWrite 取（必要时创建）generationSettings.options 容器。
 func canvasNodeGenerationOptionsForWrite(node map[string]any) map[string]any {
 	metadata, ok := node["metadata"].(map[string]any)
 	if !ok {
 		metadata = map[string]any{}
 		node["metadata"] = metadata
 	}
-	spec, ok := metadata["generationSpec"].(map[string]any)
+	spec, ok := metadata["generationSettings"].(map[string]any)
 	if !ok {
 		spec = map[string]any{}
-		metadata["generationSpec"] = spec
+		metadata["generationSettings"] = spec
 	}
 	options, ok := spec["options"].(map[string]any)
 	if !ok {
@@ -49,12 +49,12 @@ func canvasNodeGenerationOptionsForWrite(node map[string]any) map[string]any {
 	return options
 }
 
-// transitionCanvasNodeGenerationSpec 是模型切换后的 options 归一接线。
+// transitionCanvasNodeGenerationSettings 是模型切换后的 options 归一接线。
 //
 // 4AI 收敛版：不重放 shortplay 那一整套 generationDefaultsCandidate 候选栈，
 // 只用同一份 canvasNodeFieldProjection 按新模型的 v3 口径（selectionId 派生展示名）
 // 重算比例；能力未知时保持原值，不改 prompt / model / 参考绑定。
-func transitionCanvasNodeGenerationSpec(projection *NodeFieldProjection, node map[string]any) (bool, error) {
+func transitionCanvasNodeGenerationSettings(projection *NodeFieldProjection, node map[string]any) (bool, error) {
 	mode := canvasNodeGenerationMode(node)
 	if mode != "image" && mode != "video" {
 		return false, nil

@@ -226,7 +226,7 @@ test("G7 能力分派 switch：内置类型且返回值全落能力值域才命�
 });
 
 test("G8 合同字段深取：普通文件三种写法都命中，两个合同门面豁免", () => {
-    for (const field of ["generationSpec", "inputBindings", "referenceFieldsVersion"]) {
+    for (const field of ["generationSettings", "inputBindings", "referenceFieldsVersion"]) {
         const optional = "const spec = node.metadata?." + field + ";";
         assert.deepEqual(
             findings("lib/canvas/x.ts", optional).map((finding) => [finding.rule, finding.line, finding.detail]),
@@ -238,13 +238,13 @@ test("G8 合同字段深取：普通文件三种写法都命中，两个合同�
         findings("lib/canvas/x.ts", "const bindings = node.metadata.inputBindings;").map((finding) => [finding.rule, finding.line]),
         [["capability-contract-deep-access", 1]],
     );
-    assert.deepEqual(rules("lib/canvas/generation-contract.ts", "const spec = node.metadata?.generationSpec;"), []);
+    assert.deepEqual(rules("lib/canvas/generation-contract.ts", "const spec = node.metadata?.generationSettings;"), []);
     assert.deepEqual(rules("lib/canvas/canvas-reference-fields.ts", "const bindings = node.metadata.inputBindings;"), []);
 });
 
 test("范围隔离：services、pages/settings、lib/other 中的任何命中形态都返回空数组", () => {
     const everything = [
-        "const a = node.metadata?.generationSpec;",
+        "const a = node.metadata?.generationSettings;",
         "const b = node.metadata.inputBindings;",
         'const NODE_TYPES = ["image","video","audio","config"];',
         "const c = { width: 720, height: 405 };",

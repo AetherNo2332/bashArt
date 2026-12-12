@@ -11,7 +11,7 @@ import (
 
 func cloudAgentMediaBatchNodePrompt(node map[string]any) string {
 	meta, _ := node["metadata"].(map[string]any)
-	if raw, exists := meta["generationSpec"]; exists {
+	if raw, exists := meta["generationSettings"]; exists {
 		if encoded, err := json.Marshal(raw); err == nil {
 			if spec, err := contract.Decode(encoded); err == nil && strings.TrimSpace(spec.Prompt) != "" {
 				return strings.TrimSpace(spec.Prompt)
