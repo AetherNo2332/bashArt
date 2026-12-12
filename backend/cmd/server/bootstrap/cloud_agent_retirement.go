@@ -1,14 +1,20 @@
 package bootstrap
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
+
+	"yingce/backend/internal/agent/checkpointpatch"
+	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/runlife"
+	runliestore "yingce/backend/internal/agent/runlife/store"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/canvas/layout"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/logicalmodel"
 	projectagent "yingce/backend/internal/project/agentadapter"
 	projectapplication "yingce/backend/internal/project/application"
@@ -18,38 +24,22 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-const retiredSubagentReason = runlife.RetiredReason
-const retiredSubagentMessage = runlife.RetiredMessage
-
-func retiredSubagentRuntime(raw string) bool { return runlife.RetiredCheckpoint(json.RawMessage(raw)) }
-func (s *Host) stopRetiredSubagentRun(run *model.CloudAgentExecution) error {
-	return s.mutatePiControl(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-		if !runlife.RetireStatus(current.Status) {
-			return nil
-		}
-		current.Status = "failed"
-		current.FailureMessage = retiredSubagentMessage
-		current.CleanupPending = true
-		current.NextRecoveryAt = nil
-		current.RecoveryStatus = "exhausted"
-		return appendWorkerEvent(current, "run_failed", map[string]any{"reason": retiredSubagentReason, "text": retiredSubagentMessage})
-	})
+func retirementOwner(repo *repository.Repository) runliestore.RetirementOwner {
+	return runliestore.NewRetirement(repo, cloudAgentControlCodec(), appendRetiredSubagentEvent,
+		func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) })
 }
-func (s *Host) SweepRetiredSubagentRuns(ctx context.Context) (int, error) {
-	return runlife.SweepRetired(ctx, runlife.Retirement[*model.CloudAgentExecution]{
-		Candidates: func(after string, limit int) ([]runlife.RetiredCandidate[*model.CloudAgentExecution], error) {
-			rows, err := s.repo.RetiredSubagentCandidates(after, limit)
-			if err != nil {
-				return nil, err
-			}
-			result := make([]runlife.RetiredCandidate[*model.CloudAgentExecution], 0, len(rows))
-			for index := range rows {
-				row := &rows[index]
-				result = append(result, runlife.RetiredCandidate[*model.CloudAgentExecution]{ID: row.ID, WaitKind: row.WaitKind, LegacyFamily: row.LegacyFamily, Checkpoint: json.RawMessage(row.StateJSON), Value: &row.CloudAgentExecution})
-			}
-			return result, nil
-		}, Stop: s.stopRetiredSubagentRun, Conflict: func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) },
-	})
+
+func appendRetiredSubagentEvent(run *model.CloudAgentExecution) error {
+	return appendWorkerEvent(run, "run_failed", map[string]any{"reason": runlife.RetiredReason, "text": runlife.RetiredMessage})
+}
+
+// cloudAgentControlCodec binds the package checkpoint functions to the shared
+// typed control codec; decode and save stay package-level functions.
+func cloudAgentControlCodec() runliestore.TypedControlCodec[cloudAgentRuntime] {
+	return runliestore.TypedControlCodec[cloudAgentRuntime]{
+		Decode: cloudAgentDecode,
+		Encode: cloudAgentSave,
+	}
 }
 func retiredSubagentExecutionError(run *model.CloudAgentExecution) error {
 	return runlife.RetiredExecutionError(run.WaitKind, json.RawMessage(run.StateJSON))
@@ -74,68 +64,6 @@ func cloudAgentPromptReferences(refs map[string]any) agenttool.MediaPromptRefere
 	}
 }
 
-func (s *Host) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) (CreateTaskRequest, *cloudAgentMediaPlan, error) {
-	args, provided, err := mediaflow.ValidateCallArguments(call.Function.Arguments)
-	if err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	if err := s.preflightCloudAgentMediaSelection(run, call, args, provided); err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
-	if err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	if s == nil || s.AgentMedia == nil {
-		return CreateTaskRequest{}, nil, mediaflow.ErrUnavailable
-	}
-	request, plan, err := s.AgentMedia.Prepare(snapshot, call)
-	if err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	return s.cloudAgentMediaLegacyPreparation(request, plan)
-}
-
-// preflightCloudAgentMediaSelection keeps argument and selection failures ahead
-// of run-state reads. An omitted selection may still be filled by the project
-// default inside Prepare, so it is only rejected when no runtime can resolve it.
-func (s *Host) preflightCloudAgentMediaSelection(run *model.CloudAgentExecution, call cloudAgentCall, args mediaflow.Args, provided bool) error {
-	if !provided && s != nil && s.AgentMedia != nil {
-		return nil
-	}
-	if s == nil || s.AgentMedia == nil {
-		if err := mediaflow.ValidateSelectionInput(call.Function.Arguments, args); err != nil {
-			return err
-		}
-		return mediaflow.ErrUnavailable
-	}
-	userID := ""
-	if run != nil {
-		userID = run.UserID
-	}
-	_, err := s.AgentMedia.ValidateSelection(userID, call.Function.Arguments, args, false)
-	return err
-}
-
-func (s *Host) prepareCloudAgentResolvedMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, a cloudAgentMediaArgs) (CreateTaskRequest, *cloudAgentMediaPlan, error) {
-	snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
-	if err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	if s == nil || s.AgentMedia == nil {
-		return CreateTaskRequest{}, nil, mediaflow.ErrUnavailable
-	}
-	args, err := cloudAgentMediaDomainArgs(a)
-	if err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	request, plan, err := s.AgentMedia.PrepareResolved(snapshot, call, args)
-	if err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	return s.cloudAgentMediaLegacyPreparation(request, plan)
-}
-
 func cloudAgentMediaOperationSnapshot(run *model.CloudAgentExecution, state *cloudAgentRuntime) (mediaflow.Run, error) {
 	if run == nil || state == nil {
 		return mediaflow.Run{}, mediaflow.ErrUnavailable
@@ -147,21 +75,43 @@ func cloudAgentMediaOperationSnapshot(run *model.CloudAgentExecution, state *clo
 	return mediaflow.Run{Identity: mediaflow.Identity{UserID: run.UserID, RunID: run.ID, Revision: run.Revision}, CanvasID: state.Request.CanvasID, ConversationID: run.ConversationID, Status: run.Status, Checkpoint: raw}, nil
 }
 
-func (s *Host) cloudAgentMediaLegacyPreparation(request mediaflow.TaskRequest, plan mediaflow.Plan) (CreateTaskRequest, *cloudAgentMediaPlan, error) {
+func mediaTaskForCall(runtime *mediaflow.Runtime, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) (CreateTaskRequest, *cloudAgentMediaPlan, error) {
+	userID := ""
+	if run != nil {
+		userID = run.UserID
+	}
+	request, plan, err := runtime.PrepareCall(userID, call, func() (mediaflow.Run, error) {
+		return cloudAgentMediaOperationSnapshot(run, state)
+	})
+	if err != nil {
+		return CreateTaskRequest{}, nil, err
+	}
+	return decodeMediaTask(request, plan)
+}
+
+func decodeMediaTask(request mediaflow.TaskRequest, plan mediaflow.Plan) (CreateTaskRequest, *cloudAgentMediaPlan, error) {
 	var input map[string]any
 	if err := json.Unmarshal(request.Input, &input); err != nil {
 		return CreateTaskRequest{}, nil, err
 	}
-	next := &cloudAgentMediaPlan{service: s, CallID: plan.CallID, CurrentTitle: plan.CurrentTitle, CurrentVersion: plan.CurrentVersion, Consumers: plan.Consumers}
-	if err := cloudAgentMediaAdoptDomainArgs(&next.Args, plan.Args); err != nil {
+	next, err := decodeCloudAgentMediaPlan(plan)
+	if err != nil {
 		return CreateTaskRequest{}, nil, err
+	}
+	return CreateTaskRequest{ProjectID: request.ProjectID, Type: request.Type, Operation: request.Operation, Prompt: request.Prompt, LogicalModelID: request.LogicalModelID, Model: request.Model, Input: input}, next, nil
+}
+
+func decodeCloudAgentMediaPlan(plan mediaflow.Plan) (*cloudAgentMediaPlan, error) {
+	next := &cloudAgentMediaPlan{CallID: plan.CallID, CurrentTitle: plan.CurrentTitle, CurrentVersion: plan.CurrentVersion, Consumers: plan.Consumers}
+	if err := cloudAgentMediaAdoptDomainArgs(&next.Args, plan.Args); err != nil {
+		return nil, err
 	}
 	if len(plan.TransientReferences) > 0 {
 		if err := json.Unmarshal(plan.TransientReferences, &next.TransientReferences); err != nil {
-			return CreateTaskRequest{}, nil, err
+			return nil, err
 		}
 	}
-	return CreateTaskRequest{ProjectID: request.ProjectID, Type: request.Type, Operation: request.Operation, Prompt: request.Prompt, LogicalModelID: request.LogicalModelID, Model: request.Model, Input: input}, next, nil
+	return next, nil
 }
 
 type cloudAgentMediaArgs = canvasruntime.MediaArgs[cloudAgentPreparedMedia]
@@ -172,16 +122,12 @@ type cloudAgentPreparedInput = map[string]any
 
 type cloudAgentPreparedMedia canvasruntime.PreparedMedia[pinnedLogicalRoute, cloudAgentMediaSelection, cloudAgentPreparedInput]
 
-const cloudAgentMediaQuoteLifetime = canvasruntime.MediaQuoteLifetime
-
 type cloudAgentCharacter struct {
 	AssetID       string
 	Name          string
 	VersionPolicy string
 	Card          projectapplication.CharacterCardSummary
 }
-
-type cloudAgentCharacterDefinitionArgs = projectagent.DefinitionArgs
 
 type cloudAgentCharacterCreateArgs struct {
 	NodeID                string
@@ -203,7 +149,7 @@ type cloudAgentCharacterCreatePlan struct {
 	AudioResourceID string
 	VoiceName       string
 	Position        layout.Position
-	Preview         cloudAgentApprovalPreview
+	Preview         agentadapter.MutationPreview
 }
 
 func mediaDependencyArgs(a cloudAgentMediaArgs) canvasruntime.MediaDependencyInput {
@@ -217,15 +163,6 @@ func (p *cloudAgentPreparedMedia) domain() *canvasruntime.PreparedMedia[pinnedLo
 
 func (p *cloudAgentPreparedMedia) publicView() *cloudAgentPreparedMedia {
 	return (*cloudAgentPreparedMedia)(p.domain().PublicView())
-}
-
-func cloudAgentApprovalOutput(approval *cloudAgentApproval) *cloudAgentApproval {
-	if approval == nil {
-		return nil
-	}
-	copy := *approval
-	copy.Prepared = approval.Prepared.publicView()
-	return &copy
 }
 
 func cloudAgentMediaDependencyHash(doc map[string]any, args cloudAgentMediaArgs) (string, error) {
@@ -265,35 +202,13 @@ func validateCloudAgentPreparedAdmission(repo *repository.Repository, userID str
 	return canvasruntime.ValidatePreparedMediaAdmission(repo, userID, prepared.domain(), task, order, mediaJSON(doc), mediaDependencyArgs(args), projectagent.CharacterReadHost{})
 }
 
-type cloudAgentVisionCache struct {
-	Version   int            `json:"version"`
-	SHA256    string         `json:"sha256"`
-	Stale     bool           `json:"stale"`
-	Summary   map[string]any `json:"summary"`
-	UpdatedAt string         `json:"updatedAt,omitempty"`
-}
-
 type cloudAgentVisionBatchBudget struct {
 	MaxImages int `json:"maxImages"`
 	MaxCost   int `json:"maxCost"`
 }
 
 func cloudAgentVisionImageCost(inspection cloudAgentImageInspection) int {
-	return provider.VisionImageCost(cloudAgentVisionStats(inspection.Receipt))
-}
-
-func cloudAgentVisionStats(receipt map[string]any) provider.VisionImageStats {
-	bytes := int64(0)
-	if raw, ok := receipt["bytes"].(int64); ok {
-		bytes = raw
-	} else if raw, ok := receipt["bytes"].(float64); ok {
-		bytes = int64(raw)
-	}
-	return provider.VisionImageStats{
-		Bytes:  bytes,
-		Width:  cloudAgentVisionNumber(receipt["width"]),
-		Height: cloudAgentVisionNumber(receipt["height"]),
-	}
+	return provider.VisionImageCost(mediaflow.VisionStats(inspection.Receipt))
 }
 
 type cloudAgentInspectionProjection struct {
@@ -304,7 +219,7 @@ type cloudAgentInspectionProjection struct {
 func (h *cloudAgentInspectionProjection) Count() int { return len(h.inspections) }
 func (h *cloudAgentInspectionProjection) Fact(index int) mediaflow.InspectionProjectionFact {
 	inspection := h.inspections[index]
-	return mediaflow.InspectionProjectionFact{NodeID: stringValue(inspection.Receipt["nodeId"]), Title: stringValue(inspection.Receipt["title"]), SHA256: inspection.ResourceSHA, Stats: cloudAgentVisionStats(inspection.Receipt)}
+	return mediaflow.InspectionProjectionFact{NodeID: stringValue(inspection.Receipt["nodeId"]), Title: stringValue(inspection.Receipt["title"]), SHA256: inspection.ResourceSHA, Stats: mediaflow.VisionStats(inspection.Receipt)}
 }
 func (h *cloudAgentInspectionProjection) BeginBatch() {
 	h.batches = append(h.batches, []cloudAgentImageInspection{})
@@ -330,55 +245,52 @@ func cloudAgentImageInspectionBudget(imageNodes int) int {
 	return provider.VisionInspectionBudget(imageNodes)
 }
 
-type cloudAgentImageNodeProjection struct{ nodes []map[string]any }
-
-func (h cloudAgentImageNodeProjection) NodeCount() int { return len(h.nodes) }
-func (h cloudAgentImageNodeProjection) NodeKind(index int) string {
-	return stringValue(h.nodes[index]["type"])
-}
-func cloudAgentInspectedImageNodeCount(doc map[string]any) int {
-	return mediaflow.CountImageNodes(cloudAgentImageNodeProjection{nodes: creationMaps(doc["nodes"])})
-}
-
-func cloudAgentImageMessageNodeID(message map[string]any) string {
-	if nodes := cloudAgentImageMessageNodeIDs(message); len(nodes) > 0 {
-		return nodes[0]
+func visionEnabledFor(repo *repository.Repository, models *logicalmodel.Runtime) func(CloudAgentRequest) bool {
+	return func(req CloudAgentRequest) bool {
+		return runops.VisionEnabled(repo, func(item *model.ChannelModel) (*generation.ModelCapabilityConfig, error) {
+			return agentNormalizedCapability(models, item)
+		}, req.ChannelID, req.ChannelModelKey)
 	}
-	return ""
 }
 
-func (s *Host) cloudAgentVisionEnabled(req CloudAgentRequest) bool {
-	_, err := s.cloudAgentVisionReferences(req)
-	return err == nil
-}
-
-func (s *Host) prepareCloudAgentImageInspection(userID, canvasID string, state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
-	if s == nil || s.AgentMedia == nil || state == nil {
+func inspectCheckpointImage(runtime *mediaflow.Runtime, userID, canvasID string, state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
+	if runtime == nil || state == nil {
 		return nil, mediaflow.ErrUnavailable
 	}
-	raw, err := json.Marshal(state)
+	result, err := runtime.InspectImage(userID, canvasID, call, func() (json.RawMessage, error) {
+		return json.Marshal(state)
+	}, func(changes []checkpointpatch.Change) error {
+		return cloudAgentApplyCheckpointChanges(state, changes)
+	})
 	if err != nil {
 		return nil, err
 	}
-	result, commit, err := s.AgentMedia.InspectImage(mediaflow.Run{Identity: mediaflow.Identity{UserID: userID}, CanvasID: canvasID, Checkpoint: raw}, call)
+	inspection, err := decodeCloudAgentImageInspection(result)
 	if err != nil {
 		return nil, err
 	}
-	if err := cloudAgentApplyCheckpointChanges(state, commit.Changes); err != nil {
-		return nil, err
-	}
+	return inspection, nil
+}
+
+func decodeCloudAgentImageInspection(result mediaflow.Inspection) (cloudAgentImageInspection, error) {
 	var inspection cloudAgentImageInspection
 	if err := json.Unmarshal(result.Receipt, &inspection.Receipt); err != nil {
-		return nil, err
+		return cloudAgentImageInspection{}, err
 	}
 	if len(result.Summary) > 0 {
 		if err := json.Unmarshal(result.Summary, &inspection.Summary); err != nil {
-			return nil, err
+			return cloudAgentImageInspection{}, err
 		}
 	}
 	inspection.ImageURL, inspection.ResourceSHA, inspection.CacheKey = result.ImageURL, result.ResourceSHA, result.CacheKey
 	return inspection, nil
 }
+
+// Shared checkpoint and wire conversion; rules and IO execute in their owners.
+type cloudAgentCreativeAnchor = canvasruntime.CreativeAnchor
+type cloudAgentReferenceAnchor = canvasruntime.ReferenceAnchor
+
+const cloudAgentRuntimeReferenceAnchorVersion = 3
 
 type cloudAgentVisualAnchorProjection struct{ state *cloudAgentRuntime }
 
@@ -462,4 +374,56 @@ func cloudAgentDescribeImageBatch(state *cloudAgentRuntime, receipt map[string]a
 	}
 	host := &cloudAgentBatchDescription{cloudAgentInspectionProjection: cloudAgentInspectionProjection{inspections: state.PendingImageInspections}, receipt: receipt}
 	mediaflow.DescribeInspectionBatch(host)
+}
+
+type cloudAgentContextFrame = agentcontext.TaskFrame
+
+func (character *cloudAgentCharacter) domain() *projectagent.Character {
+	return mediaDecode[*projectagent.Character](json.Marshal(character))
+}
+
+func cloudAgentContinuationChanges(source []cloudAgentContinuationEvent) ([]cloudAgentContinuationChange, int) {
+	events := make([]canvasruntime.HandoffEvent, 0, len(source))
+	for _, event := range source {
+		if event.Type != "canvas_updated" {
+			continue
+		}
+		actions := make([]canvasruntime.HandoffAction, 0)
+		for _, action := range creationMaps(event.Payload["actions"]) {
+			actions = append(actions, canvasruntime.HandoffAction{NodeID: stringValue(action["nodeId"]), TargetNodeID: stringValue(action["targetNodeId"]), Title: stringValue(action["title"]), TargetTitle: stringValue(action["targetTitle"])})
+		}
+		events = append(events, canvasruntime.HandoffEvent{Type: event.Type, Operation: stringValue(event.Payload["operation"]), Actions: actions})
+	}
+	changes, omitted := canvasruntime.ContinuationChanges(events)
+	return changes, omitted
+}
+
+func compileCloudAgentPolicies(req CloudAgentRequest, skills []cloudAgentSkill, canvasSummary string) (string, cloudAgentPolicySnapshot, error) {
+	return compileCloudAgentPoliciesForRuntime(req, skills, canvasSummary, cloudAgentSkillRuntimeNative)
+}
+func compileCloudAgentPoliciesForRuntime(req CloudAgentRequest, skills []cloudAgentSkill, canvasSummary, skillMode string) (string, cloudAgentPolicySnapshot, error) {
+	return canvasruntime.CompileSessionPolicies(req, canvasruntime.CapabilitySetVersion, canvasruntime.CapabilitySetHash(), estimateCloudAgentTokens)
+}
+
+func checkpointFacade(factory func(*repository.Repository, runops.FacadeScope, *runops.FacadeState) (runops.FacadePorts, error), repo *repository.Repository, userID, runID string, state *cloudAgentRuntime, call cloudAgentCall, policy cloudAgentFacadePolicy) (*runops.CommandSession, *runops.FacadeState, json.RawMessage, error) {
+	if state == nil {
+		return nil, nil, nil, runops.ErrUnavailable
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return runops.NewFacadeSessionFromCheckpoint(cloudAgentFacadeScope(userID, runID, state, call, policy), raw, func(scope runops.FacadeScope, owned *runops.FacadeState) (runops.FacadePorts, error) {
+		if factory == nil {
+			return runops.FacadePorts{}, runops.ErrUnavailable
+		}
+		return factory(repo, scope, owned)
+	})
+}
+
+func cloudAgentFacadeScope(userID, runID string, state *cloudAgentRuntime, call cloudAgentCall, policy cloudAgentFacadePolicy) runops.FacadeScope {
+	if runID == "" {
+		runID = state.RuntimeRunID
+	}
+	return runops.FacadeScope{UserID: userID, CanvasID: state.Request.CanvasID, RunID: runID, PermissionMode: state.Request.PermissionMode, Call: call, Step: state.Step, CallIndex: state.CallIndex, Policy: policy}
 }

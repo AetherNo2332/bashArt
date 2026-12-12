@@ -34,7 +34,7 @@ func legacyFixtureNewStep16TaskCore(o legacyFixtureStep16TaskCoreOptions) (*task
 	if !ok || locker == nil {
 		return nil, taskapp.ErrUnavailable
 	}
-	e := taskapp.CreationEffects{NewID: kernel.NewID, Draining: s.IsDraining,
+	e := taskapp.CreationEffects{NewID: kernel.NewID, Draining: s.Process.IsDraining,
 		Policy: func(ctx context.Context) (taskapp.Policy, error) {
 			p, e := platform.New(repo.WithContext(ctx), s.PlatformCoordinator(), nil).RuntimePolicy()
 			return legacyFixtureStep16TaskPolicy(p), e
@@ -59,7 +59,7 @@ func legacyFixtureNewStep16TaskCore(o legacyFixtureStep16TaskCoreOptions) (*task
 			return e
 		},
 		RequireWorkflow: func(user, protocol string) error { return s.RequireWorkflowPluginForUser(user, protocol) }, EnsureProject: s.ProjectRuntime.EnsureTaskProjectActive,
-		StoredLimit: s.StoredFileLimit, PendingBytes: s.PendingStorageBytes, ProtectSecrets: s.ProtectTaskSecretsRaw,
+		StoredLimit: s.StoredFileLimit, PendingBytes: func(userID string) int64 { return s.StorageReservations().PendingStorageBytes(userID) }, ProtectSecrets: s.ProtectTaskSecretsRaw,
 		DefaultCreateEffect: func(user, project string, raw json.RawMessage) (taskapp.TaskCreatedEffect, error) {
 			hook, e := s.EcommerceAgentRuntime.EcommerceCreateTaskHook(user, project, raw)
 			if e != nil || hook == nil {

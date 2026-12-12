@@ -11,9 +11,26 @@ import (
 	"yingce/backend/internal/platform"
 )
 
+func TestZeroHostSharesWorkerAndDispatcher(t *testing.T) {
+	svc := &Host{}
+	worker := svc.Process.Worker()
+	worker.Start()
+	defer worker.Stop(context.Background())
+	svc.Process.Wake()
+	select {
+	case <-svc.Process.WakeChannel():
+	default:
+		t.Fatal("dispatcher lost wake before first receive")
+	}
+	svc.Process.BeginDrain()
+	if !worker.IsDraining() || svc.Process.Worker() != worker {
+		t.Fatal("drain did not reach the original worker")
+	}
+}
+
 func TestTaskWritesAreRejectedDuringDrain(t *testing.T) {
 	svc, _ := newTimelineTaskTestService(t)
-	runtime := svc.WorkerRuntime()
+	runtime := svc.Process.Worker()
 	runtime.Start()
 	runtime.BeginDrain()
 

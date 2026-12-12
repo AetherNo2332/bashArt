@@ -249,3 +249,40 @@ func cmdBootstrapRevisionForTest(t *testing.T, rev string) string {
 	}
 	return filepath.Join(dir, "backend")
 }
+
+func TestCmdBootstrapShrinkRenameEvidence(t *testing.T) {
+	const old = "cmd/server/bootstrap/step17_old.go"
+	const next = "cmd/server/bootstrap/runtime.go"
+	previous := CmdBootstrapShrinkBaseline{Version: 1, Files: []string{old}, TotalLines: 100}
+	valid := CmdBootstrapShrinkBaseline{Version: 1, Files: []string{next}, TotalLines: 100, Renames: []CmdBootstrapRename{{From: old, To: next}}}
+	if got := CompareCmdBootstrapShrinkBaselines(previous, valid); len(got) != 0 {
+		t.Fatalf("valid rename rejected: %+v", got)
+	}
+	historical := CmdBootstrapShrinkBaseline{Version: 1, Files: []string{next}, TotalLines: 100, Renames: []CmdBootstrapRename{{From: old, To: next}}}
+	if got := CompareCmdBootstrapShrinkBaselines(historical, historical); len(got) != 0 {
+		t.Fatalf("historical rename revalidated: %+v", got)
+	}
+	replayed := CmdBootstrapShrinkBaseline{Version: 1, Files: []string{old}, TotalLines: 100, Renames: []CmdBootstrapRename{{From: old, To: next}}}
+	if got := CompareCmdBootstrapShrinkBaselines(historical, replayed); !hasRule(got, cmdBootstrapShrinkFileRule) {
+		t.Fatalf("replayed rename must not justify the old path: %+v", got)
+	}
+	for _, tc := range []struct {
+		name    string
+		current CmdBootstrapShrinkBaseline
+		rule    string
+	}{
+		{"missing evidence", CmdBootstrapShrinkBaseline{Version: 1, Files: []string{next}, TotalLines: 100}, cmdBootstrapShrinkFileRule},
+		{"source retained", CmdBootstrapShrinkBaseline{Version: 1, Files: []string{old, next}, TotalLines: 100, Renames: []CmdBootstrapRename{{From: old, To: next}}}, cmdBootstrapShrinkStaleRule},
+		{"target existed", CmdBootstrapShrinkBaseline{Version: 1, Files: []string{next}, TotalLines: 100, Renames: []CmdBootstrapRename{{From: "cmd/server/bootstrap/keep.go", To: next}}}, cmdBootstrapShrinkStaleRule},
+		{"step target", CmdBootstrapShrinkBaseline{Version: 1, Files: []string{"cmd/server/bootstrap/step18_runtime.go"}, TotalLines: 100, Renames: []CmdBootstrapRename{{From: old, To: "cmd/server/bootstrap/step18_runtime.go"}}}, cmdBootstrapShrinkStaleRule},
+		{"duplicate", CmdBootstrapShrinkBaseline{Version: 1, Files: []string{next}, TotalLines: 100, Renames: []CmdBootstrapRename{{From: old, To: next}, {From: old, To: next}}}, cmdBootstrapShrinkStaleRule},
+		{"line growth", CmdBootstrapShrinkBaseline{Version: 1, Files: []string{next}, TotalLines: 101, Renames: []CmdBootstrapRename{{From: old, To: next}}}, cmdBootstrapShrinkLinesRule},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := CompareCmdBootstrapShrinkBaselines(previous, tc.current)
+			if !hasRule(got, tc.rule) {
+				t.Fatalf("want %s, got %+v", tc.rule, got)
+			}
+		})
+	}
+}

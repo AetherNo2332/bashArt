@@ -93,41 +93,42 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 	feed.StartSyncWorker()
 	skillCatalog := skills.New(repo, dataDir, runLoop)
 	skillCatalog.StartSyncWorker(context.Background())
-	cmds, _ := svc.CanvasCommandServices()
-	canvasDomain := svc.Canvas()
+	cmds := svc.CanvasCommands
+	canvasDomain := svc.CanvasService
 	promptCatalog := prompts.New(repo, admin)
 	runtime := svc.Platform()
 	execution := agentExecutionAdapter{Host: svc}
 	boundary := handlerBoundaryAdapter{Host: svc}
-	ecommercePorts, resourcePorts := newStep13HTTPPorts(svc)
+	ecommercePorts, resourcePorts := newCommerceHTTPPorts(svc)
+	smsChannels, _ := svc.AuthApplication.SMSDelivery().(handler.SMSChannelPort)
 	return handler.CanvasAPIPorts{
-		Final:     newStep15HTTPPorts(svc),
-		Admin:     newStep14HTTPPorts(svc),
+		Final:     newContentHTTPPorts(svc),
+		Admin:     newAdminHTTPPorts(svc),
 		Ecommerce: ecommercePorts, Resources: resourcePorts,
 		Announcement: handler.AnnouncementPorts{Identity: svc, Announcements: svc.AnnouncementSupport},
 		Feedback:     handler.FeedbackPorts{Identity: svc, Feedback: svc.FeedbackSupport},
 		Referral:     handler.ReferralPorts{Identity: svc, Referral: svc.ReferralSupport},
 		Shortplay:    svc.ShortplayService, Diagnostics: svc.DiagnosticService,
-		Finance:        newFinancePorts(svc),
+		Finance:        newFinancePorts(svc.AuthApplication, svc.BillingApplication, svc.ChannelRuntime, svc.AdminModelHealth),
 		Ark:            handler.ArkPorts{Identity: svc, Overview: svc.ArkRuntime, Groups: svc.ArkRuntime, Assets: svc.ArkRuntime, Sessions: svc.ArkRuntime, AdminGroups: svc.ArkRuntime, Review: svc.ArkRuntime, Settings: svc.ArkRuntime},
 		Payment:        handler.PaymentPorts{Identity: svc, Payments: svc.PaymentApplication},
 		TaskWrite:      handler.TaskWritePorts{Identity: svc, Tasks: boundary},
 		SystemProxy:    handler.SystemProxyPorts{Identity: svc, Proxy: boundary},
-		Plugins:        handler.PluginPorts{Access: svc, Management: boundary, Eagle: newStep16EagleRuntime()},
+		Plugins:        handler.PluginPorts{Access: svc, Management: boundary, Eagle: newEagleRuntime()},
 		Projects:       handler.ProjectPorts{Identity: svc, Core: boundary, Assets: boundary},
 		Library:        handler.LibraryPorts{Identity: svc, Library: boundary},
 		TaskRead:       handler.TaskReadPorts{Identity: svc, Media: svc},
 		CustomRelay:    handler.CustomRelayPorts{Identity: svc, Messages: svc},
 		Agent:          handler.AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: catalog.Count(), SupportedToolNames: catalog.SupportedToolNames()},
-		Platform:       handler.PlatformPorts{Features: runtime, Policy: runtime, Runtime: runtime, Creation: svc.CreationPlatform(), CustomRelay: runtime, SystemProxy: runtime},
+		Platform:       handler.PlatformPorts{Features: runtime, Policy: runtime, Runtime: runtime, Creation: svc.CreationPlatformRuntime, CustomRelay: runtime, SystemProxy: runtime},
 		Prompts:        handler.PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
 		UserData:       handler.UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: boundary, Storyboard: svc, Prompts: promptCatalog},
 		CanvasHistory:  canvasDomain,
 		CanvasShots:    canvasDomain,
 		CanvasShares:   canvasDomain,
-		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtimeHub()),
+		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtime),
 		CanvasCLI:      svc,
-		Auth:           handler.AuthPorts{Auth: svc.Auth(), Runtime: runtime, Session: svc},
+		Auth:           handler.AuthPorts{Auth: svc.AuthApplication, Runtime: runtime, Session: svc},
 		Workbench: handler.WorkbenchPorts{Catalog: workbench.New(repo, admin, svc, workbench.FeatureGateFunc(func(kind string) error {
 			feature := platform.FeatureImageWorkbench
 			if kind == workbench.KindVideo {
@@ -139,7 +140,7 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 		Tools:         tools.New(repo, repo),
 		Skills:        skillCatalog,
 		AdminSkills:   skills.NewAdminService(skillCatalog, admin),
-		Notifications: handler.NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: step16NotificationIdentity{identity: svc.Auth()}, Runtime: runtime},
+		Notifications: handler.NotificationPorts{Verification: svc.AuthApplication, SMS: smsChannels, Identity: notificationIdentity{identity: svc.AuthApplication}, Runtime: runtime},
 		PoseLibrary: poselibrary.New(repo, dataDir, admin, func(userID string, input poselibrary.ResourceImportRequest) (*model.Resource, error) {
 			return svc.UploadResourceFile(userID, input.FileName, int64(len(input.Data)), "image", input.Width, input.Height, 0, bytes.NewReader(input.Data), input.UploadIdentity)
 		}),

@@ -13,6 +13,20 @@ type TimeoutDecision struct {
 	EventPayload                json.RawMessage
 }
 
+// TimeoutTransition clears approval but deliberately retains active task/call
+// identity: cleanup uses those bindings to settle children and reserved usage.
+type TimeoutTransition struct {
+	Decision      TimeoutDecision
+	ClearApproval bool
+	Event         RuntimeEvent
+}
+
+func PlanStepTimeout(taskID, text, reason string) TimeoutTransition {
+	decision := FailStepTimeout(taskID, text, reason)
+	return TimeoutTransition{Decision: decision, ClearApproval: true,
+		Event: RuntimeEvent{Kind: "run_failed", Payload: decision.EventPayload}}
+}
+
 func FailStepTimeout(taskID, text, reason string) TimeoutDecision {
 	raw, _ := json.Marshal(struct {
 		Reason string `json:"reason"`

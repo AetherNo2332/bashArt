@@ -84,7 +84,7 @@ func TestPrepareOfficialGeminiAgentCacheCreatesAndReusesStablePrefix(t *testing.
 	if err := db.AutoMigrate(&model.SystemSetting{}, &model.ApiCallLog{}, &model.CloudAgentGeminiCache{}); err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := newStep16GeminiCache(repository.New(db), nil)
+	runtime, err := newGeminiCache(repository.New(db), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestPrepareOfficialGeminiAgentCacheCreatesAndReusesStablePrefix(t *testing.
 	if spec.Body.(map[string]any)["systemInstruction"] == nil {
 		t.Fatal("prepare mutated the original request spec")
 	}
-	execute := newStep16GeminiExecution(runtime, client, engine)
+	execute := newGeminiExecution(runtime, client, engine)
 	if _, err := execute(ctx, input, spec); err != nil {
 		t.Fatalf("executeProtocolRequest() error = %v", err)
 	}

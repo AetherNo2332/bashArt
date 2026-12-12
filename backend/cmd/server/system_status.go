@@ -4,10 +4,10 @@ import (
 	"context"
 	"net/http"
 	"sync/atomic"
-	"yingce/backend/cmd/server/bootstrap"
 
 	"yingce/backend/internal/buildinfo"
 	"yingce/backend/internal/database"
+	"yingce/backend/internal/platform"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -17,7 +17,8 @@ type systemStatus struct {
 	streamContext context.Context
 	stopStreams   context.CancelFunc
 	db            *gorm.DB
-	service       *bootstrap.Host
+	process       *platform.Process
+	validate      func() error
 	started       atomic.Bool
 	draining      atomic.Bool
 }
@@ -39,9 +40,9 @@ type systemStatusChecks struct {
 	Schema   bool `json:"schema"`
 }
 
-func newSystemStatus(db *gorm.DB, svc *bootstrap.Host) *systemStatus {
+func newSystemStatus(db *gorm.DB, process *platform.Process, validate func() error) *systemStatus {
 	streamContext, stopStreams := context.WithCancel(context.Background())
-	return &systemStatus{db: db, service: svc, streamContext: streamContext, stopStreams: stopStreams}
+	return &systemStatus{db: db, process: process, validate: validate, streamContext: streamContext, stopStreams: stopStreams}
 }
 
 func (s *systemStatus) markStarted() { s.started.Store(true) }
@@ -49,9 +50,7 @@ func (s *systemStatus) markStarted() { s.started.Store(true) }
 func (s *systemStatus) beginDrain() {
 	s.draining.Store(true)
 	s.stopStreams()
-	if s.service != nil {
-		s.service.BeginDrain()
-	}
+	s.process.BeginDrain()
 }
 
 func (s *systemStatus) drainEventStreams(c *gin.Context) {
@@ -77,10 +76,8 @@ func (s *systemStatus) snapshot(ctx context.Context) systemStatusSnapshot {
 		Build:    buildinfo.Current(),
 		Schema:   database.SchemaStatus{Expected: database.CurrentSchemaVersion},
 	}
-	if s.service != nil {
-		snapshot.ActiveWorkerTasks = s.service.ActiveWorkerTasks()
-		snapshot.Checks.Runtime = s.service.ValidateRuntime() == nil
-	}
+	snapshot.ActiveWorkerTasks = s.process.ActiveTaskCount()
+	snapshot.Checks.Runtime = s.process != nil && s.validate != nil && s.validate() == nil
 	if s.db != nil {
 		snapshot.Checks.Database = s.db.WithContext(ctx).Exec("SELECT 1").Error == nil
 		if schema, err := database.ReadSchemaStatus(s.db); err == nil {

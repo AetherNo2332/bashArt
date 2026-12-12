@@ -9,6 +9,7 @@ import (
 
 const StepTimeoutMessage = "画布 Agent 单步模型调用超时"
 const StepOperation = "cloud_agent_step"
+const StepBoostFallbackOutputTokens = 32_768
 const MaxEmptyOutputNudges = 2
 const MaxEmptyOutputEscalations = 1
 const MaxStreamStallRetries = 1
@@ -91,7 +92,7 @@ func StepOutputBudget(tokens int, boosted bool) int {
 		return tokens
 	}
 	if tokens <= 0 {
-		return 32768
+		return StepBoostFallbackOutputTokens
 	}
 	return min(tokens, MaxRuntimeAgentStepOutputTokens)
 }

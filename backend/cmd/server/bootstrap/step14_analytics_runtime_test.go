@@ -9,16 +9,16 @@ import (
 )
 
 func TestStep14AnalyticsRuntimeRejectsMissingHost(t *testing.T) {
-	if _, err := newStep14AnalyticsRuntime(nil, nil); !errors.Is(err, analytics.ErrUnavailable) {
+	if _, err := newAnalyticsRuntime(nil, nil); !errors.Is(err, analytics.ErrUnavailable) {
 		t.Fatalf("missing runtime=%v", err)
 	}
-	if _, err := (step14AnalyticsMedia{}).OpenStoredResourceRange("owner", &model.Resource{}, ""); !errors.Is(err, analytics.ErrUnavailable) {
+	if _, err := (analyticsMedia{}).OpenStoredResourceRange("owner", &model.Resource{}, ""); !errors.Is(err, analytics.ErrUnavailable) {
 		t.Fatalf("missing resource=%v", err)
 	}
 }
 
 func TestStep14AnalyticsFailureSemanticsPreservesLargeNumericCode(t *testing.T) {
-	semantics := step14AnalyticsSemantics()
+	semantics := analyticsSemantics()
 	code, message := semantics.FailureDetails(json.RawMessage(`{"error":{"code":9007199254740993,"message":"invalid size"}}`))
 	if code != "9007199254740993" || message != "invalid size" {
 		t.Fatalf("provider failure=%q %q", code, message)

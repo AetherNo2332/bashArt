@@ -31,9 +31,18 @@ var cmdBootstrapStepFile = regexp.MustCompile(`^step[0-9]+(_|\.)`)
 // CmdBootstrapShrinkBaseline freezes the recursive production inventory and its
 // total physical lines. Paths are backend-relative; blank and comment lines count.
 type CmdBootstrapShrinkBaseline struct {
-	Version    int      `json:"version"`
-	Files      []string `json:"files"`
-	TotalLines int      `json:"total_lines"`
+	Version    int                  `json:"version"`
+	Files      []string             `json:"files"`
+	TotalLines int                  `json:"total_lines"`
+	Renames    []CmdBootstrapRename `json:"renames,omitempty"`
+}
+
+// CmdBootstrapRename records a reviewed, one-revision path migration. The old
+// path must already be absent from the current inventory and the target must be
+// a domain name (never another step-numbered file).
+type CmdBootstrapRename struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // TargetsMet reports the terminal milestone without relaxing either ratchet.
@@ -59,19 +68,53 @@ func validateCmdBootstrapShrinkBaseline(b CmdBootstrapShrinkBaseline) error {
 	}
 	seen := make(map[string]bool, len(b.Files))
 	for _, file := range b.Files {
-		if !strings.HasPrefix(file, cmdBootstrapShrinkDir+"/") || !strings.HasSuffix(file, ".go") ||
-			strings.HasSuffix(file, "_test.go") || strings.ContainsAny(file, `\\:*?[`) || path.Clean(file) != file {
+		if !validCmdBootstrapPath(file) {
 			return fmt.Errorf("invalid cmd bootstrap shrink file %q", file)
-		}
-		for _, part := range strings.Split(strings.TrimPrefix(file, cmdBootstrapShrinkDir+"/"), "/") {
-			if cmdBootstrapExcludedDir(part) {
-				return fmt.Errorf("excluded cmd bootstrap shrink file %q", file)
-			}
 		}
 		if seen[file] {
 			return fmt.Errorf("duplicate cmd bootstrap shrink file %q", file)
 		}
 		seen[file] = true
+	}
+	return validateCmdBootstrapRenames(b.Renames)
+}
+
+func validCmdBootstrapPath(file string) bool {
+	if !strings.HasPrefix(file, cmdBootstrapShrinkDir+"/") || !strings.HasSuffix(file, ".go") ||
+		strings.HasSuffix(file, "_test.go") || strings.ContainsAny(file, `\\:*?[`) || path.Clean(file) != file {
+		return false
+	}
+	for _, part := range strings.Split(strings.TrimPrefix(file, cmdBootstrapShrinkDir+"/"), "/") {
+		if cmdBootstrapExcludedDir(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateCmdBootstrapRenames(renames []CmdBootstrapRename) error {
+	froms, tos := make(map[string]bool, len(renames)), make(map[string]bool, len(renames))
+	for _, rename := range renames {
+		if !validCmdBootstrapPath(rename.From) || !validCmdBootstrapPath(rename.To) || rename.From == rename.To {
+			return fmt.Errorf("invalid cmd bootstrap rename %q -> %q", rename.From, rename.To)
+		}
+		if cmdBootstrapStepFile.MatchString(path.Base(rename.To)) {
+			return fmt.Errorf("cmd bootstrap rename target must not be step-numbered: %q", rename.To)
+		}
+		if froms[rename.From] || tos[rename.To] {
+			return fmt.Errorf("duplicate cmd bootstrap rename %q -> %q", rename.From, rename.To)
+		}
+		froms[rename.From], tos[rename.To] = true, true
+	}
+	for from := range froms {
+		if tos[from] {
+			return fmt.Errorf("chained cmd bootstrap rename source %q", from)
+		}
+	}
+	for to := range tos {
+		if froms[to] {
+			return fmt.Errorf("chained cmd bootstrap rename target %q", to)
+		}
 	}
 	return nil
 }
@@ -170,11 +213,38 @@ func CompareCmdBootstrapShrinkBaselines(previous, current CmdBootstrapShrinkBase
 			return []Finding{{ID: cmdBootstrapShrinkDir + ":baseline", Rule: cmdBootstrapShrinkStaleRule, Detail: err.Error()}}
 		}
 	}
-	known := make(map[string]bool, len(previous.Files))
+	previousFiles := make(map[string]bool, len(previous.Files))
 	for _, file := range previous.Files {
-		known[file] = true
+		previousFiles[file] = true
 	}
-	for _, file := range missingFiles(current.Files, known) {
+	currentFiles := make(map[string]bool, len(current.Files))
+	for _, file := range current.Files {
+		currentFiles[file] = true
+	}
+	// Renames are one-shot evidence: a pair already recorded by the previous
+	// baseline is history and grants nothing here. Only pairs new to this
+	// revision are validated and may justify a new path.
+	previousRenames := make(map[[2]string]bool, len(previous.Renames))
+	for _, rename := range previous.Renames {
+		previousRenames[[2]string{rename.From, rename.To}] = true
+	}
+	renameTargets := make(map[string]bool, len(current.Renames))
+	for _, rename := range current.Renames {
+		if previousRenames[[2]string{rename.From, rename.To}] {
+			continue
+		}
+		valid := previousFiles[rename.From] && !currentFiles[rename.From] && !previousFiles[rename.To] && currentFiles[rename.To]
+		if !valid {
+			out = append(out, Finding{ID: cmdBootstrapShrinkDir + ":rename", Rule: cmdBootstrapShrinkStaleRule,
+				Detail: fmt.Sprintf("invalid bootstrap rename %q -> %q; old path must exist and be deleted, target must be new", rename.From, rename.To)})
+			continue
+		}
+		renameTargets[rename.To] = true
+	}
+	for _, file := range missingFiles(current.Files, previousFiles) {
+		if renameTargets[file] {
+			continue
+		}
 		out = append(out, Finding{ID: file, Rule: cmdBootstrapShrinkFileRule, Value: 1,
 			Detail: "new bootstrap production file; inventory may only shrink"})
 		if cmdBootstrapStepFile.MatchString(path.Base(file)) {

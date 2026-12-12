@@ -8,25 +8,25 @@ import (
 	"yingce/backend/internal/policysettings/secret"
 )
 
-type step16NotificationIdentity struct{ identity *auth.Service }
+type notificationIdentity struct{ identity *auth.Service }
 
-var _ handler.NotificationIdentityPort = step16NotificationIdentity{}
+var _ handler.NotificationIdentityPort = notificationIdentity{}
 
-func (h step16NotificationIdentity) CurrentUser(cookie string) (*model.User, error) {
+func (h notificationIdentity) CurrentUser(cookie string) (*model.User, error) {
 	if h.identity == nil {
 		return nil, secret.ErrUnavailable
 	}
 	return h.identity.CurrentUser(cookie)
 }
 
-func (h step16NotificationIdentity) RecordRejectedLogin(method string, ctx auth.LoginContext, status int) error {
+func (h notificationIdentity) RecordRejectedLogin(method string, ctx auth.LoginContext, status int) error {
 	if h.identity == nil {
 		return secret.ErrUnavailable
 	}
 	return h.identity.RecordRejectedLogin(method, ctx, status)
 }
 
-func (h step16NotificationIdentity) RequireAdmin(actor *model.User) error {
+func (h notificationIdentity) RequireAdmin(actor *model.User) error {
 	if h.identity == nil {
 		return secret.ErrUnavailable
 	}

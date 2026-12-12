@@ -103,7 +103,7 @@ func (s *financeTestStore) ConsumptionLedger(userID string, from, to time.Time) 
 }
 
 func newFinanceTestRuntime(repo *repository.Repository, svc *Host) (*billing.Application, error) {
-	if repo == nil || svc == nil || svc.Platform() == nil || svc.Platform().Coordinator == nil || svc.Auth() == nil || svc.WorkerRuntime() == nil {
+	if repo == nil || svc == nil || svc.Platform() == nil || svc.Platform().Coordinator == nil || svc.AuthApplication == nil || svc.Process.Worker() == nil {
 		return nil, billing.ErrUnavailable
 	}
 	store := &financeTestStore{Repository: repo}
@@ -125,9 +125,9 @@ func newFinanceTestRuntime(repo *repository.Repository, svc *Host) (*billing.App
 			return repo.AppendAdminAudit(event)
 		},
 		EncryptSecret: svc.EncryptSettingSecret, DecryptSecret: svc.DecryptSettingSecret,
-		StartWorker:        svc.WorkerRuntime().GoLoop,
+		StartWorker:        svc.Process.Worker().GoLoop,
 		AcquireReportLease: svc.Platform().Coordinator.Acquire,
-		Mail:               svc.Auth(), SanitizeNote: taskmod.UserFacingError, PublicSiteURL: financeTestPublicSiteURL,
+		Mail:               svc.AuthApplication, SanitizeNote: taskmod.UserFacingError, PublicSiteURL: financeTestPublicSiteURL,
 	})
 }
 
@@ -145,12 +145,12 @@ func injectFinanceTestRuntime(t *testing.T, svc *Host) *Host {
 	if svc == nil || svc.repo == nil {
 		t.Fatal("finance fixture requires repository")
 	}
-	if svc.coordinator == nil {
+	if svc.PlatformCoordinator() == nil {
 		coordinator, err := platform.NewCoordinator("sqlite")
 		if err != nil {
 			t.Fatal(err)
 		}
-		svc.coordinator = coordinator
+		svc.platform = platform.New(svc.repo, coordinator, platformHost{svc: svc})
 	}
 	if svc.dataDir == "" {
 		svc.dataDir = t.TempDir()

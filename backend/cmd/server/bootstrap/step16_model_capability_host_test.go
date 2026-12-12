@@ -8,7 +8,7 @@ import (
 
 func TestStep16GenerationAutoDLUsesPackagedScreenSpec(t *testing.T) {
 	_, svc, _ := newStep16SupportTestService(t)
-	runtime := &step16GenerationRuntime{svc: svc}
+	runtime := &generationRuntime{svc: svc}
 	profile := generation.DefaultModelCapabilityConfigForModel("autodl-comfyui", "minimax_h3_zm_u24")
 	profile.Video.Resolutions = []string{"480p横", "768p(1:1)"}
 	profile.Video.DefaultResolution = "768p(1:1)"

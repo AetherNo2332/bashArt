@@ -80,7 +80,7 @@ func TestCloudAgentModelQueryContract(t *testing.T) {
 
 	}
 
-	selection, err := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
+	selection, err := s.AgentMedia.ResolveSelection("user", candidate.SelectionID)
 
 	if err != nil || selection.ChannelModelKey != "seedance-test" {
 
@@ -1363,7 +1363,7 @@ func TestCloudAgentFourCombinationOnlyOneBillableTier(t *testing.T) {
 
 		for _, candidate := range result.Models {
 
-			selection, err := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
+			selection, err := s.AgentMedia.ResolveSelection("user", candidate.SelectionID)
 
 			if err == nil && selection.ChannelModelID == "combo-video" {
 
@@ -1572,7 +1572,7 @@ func TestCloudAgentSparseImagePresetQueryMatchesSubmit(t *testing.T) {
 
 	for _, candidate := range missing.Models {
 
-		selection, resolveErr := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
+		selection, resolveErr := s.AgentMedia.ResolveSelection("user", candidate.SelectionID)
 
 		if resolveErr == nil && selection.ChannelModelID == "sparse-image" {
 
@@ -1652,7 +1652,7 @@ func TestCloudAgentSparseImagePresetQueryMatchesSubmit(t *testing.T) {
 
 	for _, candidate := range valid.Models {
 
-		selection, resolveErr := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
+		selection, resolveErr := s.AgentMedia.ResolveSelection("user", candidate.SelectionID)
 
 		if resolveErr == nil && selection.ChannelModelID == "sparse-image" {
 
@@ -2066,7 +2066,7 @@ func TestCloudAgentSparsePresetRealPrepareRejects(t *testing.T) {
 
 	}
 
-	request, _, prepErr := s.prepareCloudAgentInternalMedia(run, &state, agentMediaCall(args), args)
+	request, prepErr := prepareCloudAgentInternalMediaForTest(s, run, &state, agentMediaCall(args), args)
 
 	if prepErr != nil {
 

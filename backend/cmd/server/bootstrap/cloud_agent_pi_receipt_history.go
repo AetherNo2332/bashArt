@@ -7,14 +7,16 @@ import (
 	"time"
 	"yingce/backend/internal/agent/checkpointpatch"
 	"yingce/backend/internal/agent/pi"
+	pistore "yingce/backend/internal/agent/pi/store"
 	agentprewarm "yingce/backend/internal/agent/prewarm"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	agentscheduler "yingce/backend/internal/agent/scheduler"
 	"yingce/backend/internal/agent/sessiontools"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/readprojection"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/canvascommand/execute"
-	"yingce/backend/internal/canvascommand/facade"
 	"yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -24,25 +26,6 @@ import (
 )
 
 type PiHistoricalToolReceipt = pi.HistoricalToolReceipt
-
-func piCheckpointAssistantEntryID(input PiMessageCheckpoint) string {
-	return pi.CheckpointAssistantEntryID(input)
-}
-
-type piHistoricalFinishEnvelope struct {
-	ID      string `json:"id"`
-	Type    string `json:"type"`
-	Message struct {
-		Role      string `json:"role"`
-		Timestamp int64  `json:"timestamp"`
-		Content   []struct {
-			Type      string          `json:"type"`
-			ID        string          `json:"id"`
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments"`
-		} `json:"content"`
-	} `json:"message"`
-}
 
 func (s *Host) piHistoricalFinishReceipts(current *model.CloudAgentExecution, entries []PiAgentSessionEntry) ([]PiHistoricalToolReceipt, error) {
 	return pi.RecoverHistoricalFinishReceipts(current.ID, entries, piHistoricalFinishHost{service: s, current: current, states: map[string]*cloudAgentRuntime{}})
@@ -59,18 +42,13 @@ func (h piHistoricalFinishHost) HistoricalFinish(runID string) (*pi.HistoricalFi
 	if err != nil || previous == nil {
 		return nil, err
 	}
-	view := &pi.HistoricalFinishState{AssistantEntryID: previous.PiToolBatchAssistantEntryID}
+	calls := make([]pi.HistoricalFinishCall, 0, len(previous.Calls))
 	for _, call := range previous.Calls {
-		item := pi.HistoricalFinishCall{ID: call.ID, Name: call.Function.Name, Arguments: call.Function.Arguments}
-		if receipt := piToolReceipt(previous, previous.PiToolBatchTaskID, call.ID); receipt != nil {
-			item.Receipt = &pi.HistoricalToolReceipt{Result: receipt.Result, IsError: receipt.IsError}
-		}
-		view.Calls = append(view.Calls, item)
+		calls = append(calls, pi.HistoricalFinishCall{ID: call.ID, Name: call.Function.Name, Arguments: call.Function.Arguments})
 	}
-	return view, nil
-}
-func cloudAgentFinishArgumentsEquivalent(callArguments string, recorded json.RawMessage) bool {
-	return pi.FinishArgumentsEquivalent(callArguments, recorded)
+	return pi.HistoricalFinishView(previous.PiToolBatchAssistantEntryID, calls, func(callID string) *pi.ToolReceipt {
+		return piToolReceipt(previous, previous.PiToolBatchTaskID, callID)
+	}), nil
 }
 func (s *Host) piHistoricalRunState(current *model.CloudAgentExecution, runID string, states map[string]*cloudAgentRuntime) (*cloudAgentRuntime, error) {
 	if previous, loaded := states[runID]; loaded {
@@ -84,7 +62,10 @@ func (s *Host) piHistoricalRunState(current *model.CloudAgentExecution, runID st
 		}
 		return nil, err
 	}
-	if row.Engine != "pi" || !cloudAgentRunTerminal(row.Status) || kernel.FirstNonEmpty(row.ConversationID, row.ID) != kernel.FirstNonEmpty(current.ConversationID, current.ID) {
+	if !pi.HistoricalRunEligible(
+		pi.HistoricalRunFacts{Engine: row.Engine, Status: row.Status, ID: row.ID, ConversationID: row.ConversationID},
+		pi.HistoricalRunFacts{ID: current.ID, ConversationID: current.ConversationID},
+	) {
 		states[runID] = nil
 		return nil, nil
 	}
@@ -94,9 +75,6 @@ func (s *Host) piHistoricalRunState(current *model.CloudAgentExecution, runID st
 	}
 	states[runID] = &decoded
 	return &decoded, nil
-}
-func piMissingHistoricalFinishCalls(entries []PiAgentSessionEntry) map[string]bool {
-	return pi.MissingHistoricalFinishCalls(entries)
 }
 
 type PiRuntimePhaseRequest = agentscheduler.RuntimePhaseRequest
@@ -116,39 +94,18 @@ func (s *Host) PiControl(userID, runID, owner string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if control.PendingInterjections == nil {
-		return json.Marshal(struct {
-			Status string `json:"status"`
-		}{Status: control.Status})
-	}
-	return json.Marshal(struct {
-		Status                   string                      `json:"status"`
-		PendingInterjections     []PiPendingInterjection     `json:"pendingInterjections"`
-		PendingContextCompaction *PiPendingContextCompaction `json:"pendingContextCompaction"`
-	}{control.Status, control.PendingInterjections, control.PendingContextCompaction})
+	return pi.EncodeControlResponse(control.Status, control.PendingInterjections, control.PendingContextCompaction)
 }
 func (s *Host) PiToolAdvanceAsync(userID, runID, owner, taskID, callID string) (*PiToolReceipt, error) {
 	v, err := s.AgentOperationsRuntime.PiToolAdvanceAsync(userID, runID, owner, taskID, callID)
-	return agentOperationReceiptFromOwner(v), err
-}
-func agentOperationReceiptToOwner(v *PiToolReceipt) *agentscheduler.ToolReceipt {
-	if v == nil {
-		return nil
-	}
-	return &agentscheduler.ToolReceipt{Suspended: v.Suspended, OperationID: v.OperationID, CallID: v.CallID, Pending: v.Pending, Result: v.Result, IsError: v.IsError, Terminated: v.Terminated}
-}
-func agentOperationReceiptFromOwner(v *agentscheduler.ToolReceipt) *PiToolReceipt {
-	if v == nil {
-		return nil
-	}
-	return &PiToolReceipt{Suspended: v.Suspended, OperationID: v.OperationID, CallID: v.CallID, Pending: v.Pending, Result: v.Result, IsError: v.IsError, Terminated: v.Terminated}
+	return sessiontools.OperationReceiptToPi(v), err
 }
 func agentOperationView(state *cloudAgentRuntime, taskID, callID string) agentscheduler.OperationView {
-	calls := make([]agentscheduler.OperationCall, 0, len(state.Calls))
+	calls := make([]sessiontools.OperationCall, 0, len(state.Calls))
 	for _, call := range state.Calls {
-		calls = append(calls, agentscheduler.OperationCall{ID: call.ID, Name: call.Function.Name})
+		calls = append(calls, sessiontools.OperationCall{ID: call.ID, Name: call.Function.Name})
 	}
-	return agentscheduler.OperationView{BatchTaskID: state.PiToolBatchTaskID, CallIndex: state.CallIndex, Calls: calls, Receipt: agentOperationReceiptToOwner(piToolReceipt(state, taskID, callID))}
+	return sessiontools.OperationView(state.PiToolBatchTaskID, state.CallIndex, calls, piToolReceipt(state, taskID, callID))
 }
 func (s *Host) AgentOperationView(run *model.CloudAgentExecution, taskID, callID string) (agentscheduler.OperationView, error) {
 	state, err := cloudAgentDecode(run)
@@ -159,7 +116,7 @@ func (s *Host) AgentOperationView(run *model.CloudAgentExecution, taskID, callID
 }
 func (s *Host) AgentOperationAdvance(userID, runID, owner, taskID, callID string) (*agentscheduler.ToolReceipt, error) {
 	v, err := s.PiToolAdvance(userID, runID, owner, taskID, callID)
-	return agentOperationReceiptToOwner(v), err
+	return sessiontools.OperationReceiptFromPi(v), err
 }
 func (s *Host) AgentOperationAppendEvent(userID, runID, kind string, raw json.RawMessage) error {
 	run, err := s.repo.CloudAgent(userID, runID)
@@ -203,7 +160,7 @@ func (s *Host) settleCloudAgentToolResult(tc *cloudAgentToolCheckpoint, current 
 	var loop *cloudAgentReadLoopError
 	readLoop := errors.As(toolErr, &loop)
 	return sessiontools.Settle(sessiontools.Settlement{Name: call.Function.Name, ToolError: toolErr,
-		Write: cloudAgentWriteCall(call), ReadLoop: readLoop, BusinessError: toolErr == nil || cloudAgentToolErrorIsBusiness(toolErr), BatchPending: cloudAgentGenerateBatchPending(state, call)}, sessiontools.SettlementPorts{
+		Write: canvasruntime.WriteCall(call), ReadLoop: readLoop, BusinessError: toolErr == nil || cloudAgentToolErrorIsBusiness(toolErr), BatchPending: cloudAgentGenerateBatchPending(state, call)}, sessiontools.SettlementPorts{
 		Observe:    func() { s.observeCloudAgentDispatchedTool(run, state, call, toolErr) },
 		Invalidate: func() { cloudAgentInvalidateReadCache(state) },
 		ReadLoop: func() error {
@@ -239,7 +196,7 @@ func (s *Host) observeCloudAgentDispatchedTool(run *model.CloudAgentExecution, s
 	s.RecordObservability(observability.Event{TaskID: run.ActiveTaskID, RunID: run.ID, TraceID: cloudAgentRuntimeTraceID(state), Kind: observability.KindTool, ToolType: call.Function.Name, Status: status, StartedAt: time.Now().UTC(), EndedAt: time.Now().UTC(), Reason: reason})
 }
 func cloudAgentGenerateBatchPending(state *cloudAgentRuntime, call cloudAgentCall) bool {
-	return state != nil && call.Function.Name == "canvas" && state.MediaBatch.active() && state.MediaBatch.CallID == call.ID
+	return state != nil && call.Function.Name == "canvas" && state.MediaBatch.Active() && state.MediaBatch.CallID == call.ID
 }
 func saveCloudAgentToolCheckpoint(current *model.CloudAgentExecution, state *cloudAgentRuntime, outcome cloudAgentToolOutcome) error {
 	if outcome.toolErr == nil && outcome.canvasPlanState != nil {
@@ -249,27 +206,20 @@ func saveCloudAgentToolCheckpoint(current *model.CloudAgentExecution, state *clo
 }
 func (s *Host) settleCloudAgentFinishRun(tc *cloudAgentToolCheckpoint, current *model.CloudAgentExecution, result any) (bool, error) {
 	run, state, call := tc.run, tc.state, tc.call
-	return sessiontools.Finish(sessiontools.FinishFacts{Accepted: cloudAgentFinishRunAccepted(result), Exhausted: cloudAgentFinishRunExhausted(result), Continuation: tc.finishContinuation != nil && tc.finishBatch != nil}, sessiontools.FinishPorts{
+	return sessiontools.Finish(sessiontools.FinishFacts{Accepted: sessiontools.FinishAccepted(result), Exhausted: sessiontools.FinishExhausted(result), Continuation: tc.finishContinuation != nil && tc.finishBatch != nil}, sessiontools.FinishPorts{
 		Arm: func() error {
 			raw, err := json.Marshal(state.Request)
 			if err != nil {
 				return err
 			}
-			batch, err := tc.repo.ArmAgentGenerationBatch(run.UserID, tc.finishBatch.ID, tc.finishContinuation.When, tc.finishContinuation.Instruction, string(raw))
+			batch, err := pistore.ArmFinishContinuation(tc.repo, run.UserID, tc.finishBatch.ID, tc.finishContinuation.When, tc.finishContinuation.Instruction, raw)
 			if err == nil {
 				tc.finishBatch = batch
 			}
 			return err
 		},
 		DetachCollecting: func() error {
-			if tc.repo == nil {
-				return nil
-			}
-			batch, err := tc.repo.AgentGenerationBatchBySourceRun(run.UserID, run.ID)
-			if err == nil && batch.Status == model.AgentGenerationBatchCollecting {
-				return tc.repo.DetachAgentGenerationBatch(run.UserID, batch.ID)
-			}
-			return nil
+			return pistore.DetachCollecting(tc.repo, run.UserID, run.ID)
 		},
 		Complete: func() error { return cloudAgentCompleteByFinishRun(current, state, run.ID, call, result) },
 		Observe: func() {
@@ -288,26 +238,6 @@ func (s *Host) settleCloudAgentFinishRun(tc *cloudAgentToolCheckpoint, current *
 // CLI retains only the shared checkpoint codec and existing tool dispatch seam.
 // Session admission, Begin patch policy and persistence are canvas/cmd owned.
 type cloudAgentCLICodec struct{ service *Host }
-type cloudAgentCLIEnvelope struct {
-	Row        *model.CloudAgentExecution      `json:"row"`
-	Journal    []model.CloudAgentEventRecord   `json:"journal"`
-	Transcript []model.CloudAgentMessageRecord `json:"transcript"`
-}
-
-func cloudAgentCLIEnvelopeDecode(raw json.RawMessage) (*model.CloudAgentExecution, error) {
-	var envelope cloudAgentCLIEnvelope
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return nil, err
-	}
-	if envelope.Row == nil {
-		return nil, runops.ErrUnavailable
-	}
-	envelope.Row.Journal, envelope.Row.Transcript = envelope.Journal, envelope.Transcript
-	return envelope.Row, nil
-}
-func cloudAgentCLIEnvelopeEncode(row *model.CloudAgentExecution) (json.RawMessage, error) {
-	return json.Marshal(cloudAgentCLIEnvelope{Row: row, Journal: row.Journal, Transcript: row.Transcript})
-}
 
 func (s *Host) AgentCanvasCLIBindings() (runops.CLICodec, canvasruntime.CLIHost, error) {
 	if s == nil || s.repo == nil {
@@ -320,9 +250,13 @@ func (c cloudAgentCLICodec) NewCheckpoint(seed runops.CLISeed, initial json.RawM
 	if c.service == nil {
 		return nil, runops.ErrUnavailable
 	}
-	row, err := cloudAgentCLIEnvelopeDecode(initial)
+	envelope, err := pi.DecodeCLIEnvelope(initial)
 	if err != nil {
 		return nil, err
+	}
+	row := envelope.RowRecord()
+	if row == nil {
+		return nil, runops.ErrUnavailable
 	}
 	state, err := cloudAgentCLIInitialState(seed)
 	if err != nil {
@@ -331,15 +265,19 @@ func (c cloudAgentCLICodec) NewCheckpoint(seed runops.CLISeed, initial json.RawM
 	if err = cloudAgentSave(row, state); err != nil {
 		return nil, err
 	}
-	return cloudAgentCLIEnvelopeEncode(row)
+	return pi.EncodeCLIEnvelope(row)
 }
 func (c cloudAgentCLICodec) OpenCheckpoint(raw json.RawMessage) (runops.CLIStagedExecution, error) {
 	if c.service == nil {
 		return nil, runops.ErrUnavailable
 	}
-	row, err := cloudAgentCLIEnvelopeDecode(raw)
+	envelope, err := pi.DecodeCLIEnvelope(raw)
 	if err != nil {
 		return nil, err
+	}
+	row := envelope.RowRecord()
+	if row == nil {
+		return nil, runops.ErrUnavailable
 	}
 	state, err := cloudAgentDecodeForExecution(row)
 	if err != nil {
@@ -356,12 +294,11 @@ type cloudAgentCLICheckpoint struct {
 
 func (h *cloudAgentCLICheckpoint) RunID() string { return h.run.ID }
 func (h *cloudAgentCLICheckpoint) Approval() (*runops.CLIApproval, error) {
-	if h.state.Approval == nil {
-		return nil, nil
+	raw, err := json.Marshal(h.state)
+	if err != nil {
+		return nil, err
 	}
-	approval := h.state.Approval
-	raw, err := json.Marshal(approval.Preview)
-	return &runops.CLIApproval{ID: approval.ID, Decision: approval.Decision, Call: approval.Call, Preview: raw}, err
+	return runops.CLIApprovalFromCheckpoint(raw)
 }
 func (h *cloudAgentCLICheckpoint) Checkpoint() (json.RawMessage, error) { return json.Marshal(h.state) }
 func (h *cloudAgentCLICheckpoint) ApplyCheckpoint(changes []checkpointpatch.Change) error {
@@ -381,9 +318,13 @@ func (h *cloudAgentCLICheckpoint) CanonicalContent(id string) string {
 	return canvasruntime.CanvasCLICanonicalToolContent(h.state.Canonical.Messages, id)
 }
 func (h *cloudAgentCLICheckpoint) Export(current json.RawMessage) (json.RawMessage, error) {
-	row, err := cloudAgentCLIEnvelopeDecode(current)
+	envelope, err := pi.DecodeCLIEnvelope(current)
 	if err != nil {
 		return nil, err
+	}
+	row := envelope.RowRecord()
+	if row == nil {
+		return nil, runops.ErrUnavailable
 	}
 	// Dispatch commits canonical receipts through its own row CAS. Close must
 	// serialize that current durable checkpoint, never replay an earlier in-memory
@@ -395,7 +336,7 @@ func (h *cloudAgentCLICheckpoint) Export(current json.RawMessage) (json.RawMessa
 	if err = cloudAgentSave(row, &currentState); err != nil {
 		return nil, err
 	}
-	return cloudAgentCLIEnvelopeEncode(row)
+	return pi.EncodeCLIEnvelope(row)
 }
 
 func (s *Host) ExecuteCanvasCommand(userID, canvasID, sessionID, command string) (canvas.CLIResult, error) {
@@ -410,28 +351,17 @@ type cloudAgentCanvasReadLedger = canvasruntime.CanvasReadLedger
 type cloudAgentCanvasWriteContext = canvasruntime.WriteContext
 type cloudAgentProjectionMode = canvasruntime.CloudAgentProjectionMode
 type cloudAgentImageInspection = canvasruntime.ImageInspection
-type cloudAgentCanvasReadOptions = canvasruntime.CanvasReadOptions
 
-const cloudAgentReadFreshnessVersion = canvasruntime.CloudAgentReadFreshnessVersion
 const cloudAgentProjectionIndex = canvasruntime.CloudAgentProjectionIndex
 const cloudAgentProjectionPage = canvasruntime.CloudAgentProjectionPage
 const cloudAgentProjectionDetail = canvasruntime.CloudAgentProjectionDetail
 
-var canvasShellError = canvasruntime.CanvasShellError
-var cloudAgentCanvasReadView = canvasruntime.CloudAgentCanvasReadView
 var cloudAgentCanvasHash = canvasruntime.CloudAgentCanvasHash
-var cloudAgentCanvasContent = canvasruntime.CloudAgentCanvasContent
 var cloudAgentMediaContentHash = canvasruntime.CloudAgentMediaContentHash
-var validateCloudAgentReferenceMigration = canvasruntime.ValidateCloudAgentReferenceMigration
-var cloudAgentRecordDeliveredRevisions = canvasruntime.CloudAgentRecordDeliveredRevisions
-var resolveCloudAgentCanvasCommandApproval = canvasruntime.ResolveCloudAgentCanvasCommandApproval
-var prepareCloudAgentCanvasCommandPlan = canvasruntime.PrepareCloudAgentCanvasCommandPlan
 
-var cloudAgentCanvasStatePageSelected = canvasReadAdapter().PageSelected
-var cloudAgentCanvasState = canvasReadAdapter().State
-var cloudAgentCanvasStateWithRelated = canvasReadAdapter().WithRelated
+var cloudAgentCanvasState = readprojection.Adapter().State
+var cloudAgentCanvasStateWithRelated = readprojection.Adapter().WithRelated
 
-type CanvasCLIResult = canvas.CLIResult
 type CloudAgentPrewarmTool = agentprewarm.Tool
 type CloudAgentSkillMountChange = agentprewarm.MountChange
 type CloudAgentPrewarmProgram = canvasruntime.CloudAgentPrewarmProgram
@@ -443,19 +373,51 @@ var validateCloudAgentPrewarmProgram = runops.ValidatePrewarmProgram
 
 // Shared checkpoint/wire adapters; domain decisions execute through injected owners.
 func (s *Host) readCanvasCommandFacade(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
-	session, owned, before, err := s.canvasFacadeSession(repo, userID, state, call, platform.RuntimePolicySetting{})
+	session, owned, before, err := checkpointFacade(s.AgentCanvasFacadeForStore, repo, userID, "", state, call, platform.RuntimePolicySetting{})
 	if err != nil {
 		return nil, err
 	}
-	receipt, err := facade.New(session.Container()).Read(context.Background(), session.Context(), toFacadeCall(call))
+	current, err := json.Marshal(state)
 	if err != nil {
 		return nil, err
 	}
-	if err = applyCanvasFacadeEffects(state, before, owned); err != nil {
+	raw, effect, err := runops.ReadFacadeOperation(context.Background(), session, owned, before, current, call)
+	if err != nil {
 		return nil, err
 	}
-	result, _ := receiptToApp(receipt, nil)
-	return result, nil
+	if err = cloudAgentApplyCheckpointChanges(state, effect.Changes); err != nil {
+		return nil, err
+	}
+	for _, event := range effect.Events {
+		state.event(event.RunID, event.Kind, canvasReadPortObject(event.Payload))
+	}
+	return canvasRuleResult(raw, nil)
+}
+
+type canvasFacadeTransactionBinding struct {
+	open    func() (*runops.CommandSession, *runops.FacadeState, json.RawMessage, error)
+	current func() (json.RawMessage, error)
+	stage   func(runops.FacadeEffect) error
+}
+
+func (p canvasFacadeTransactionBinding) Session() (*runops.CommandSession, *runops.FacadeState, json.RawMessage, error) {
+	return p.open()
+}
+func (p canvasFacadeTransactionBinding) CurrentCheckpoint() (json.RawMessage, error) {
+	return p.current()
+}
+func (p canvasFacadeTransactionBinding) StageEffects(e runops.FacadeEffect) error { return p.stage(e) }
+
+type canvasFacadeOperationBinding struct {
+	transaction func(func(runops.FacadeTransaction) error) error
+	publish     func(runops.FacadeEffect) error
+}
+
+func (p canvasFacadeOperationBinding) WithTransaction(f func(runops.FacadeTransaction) error) error {
+	return p.transaction(f)
+}
+func (p canvasFacadeOperationBinding) PublishFacadeEffects(e runops.FacadeEffect) error {
+	return p.publish(e)
 }
 
 func (s *Host) runCanvasCommandFacade(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, repo *repository.Repository, policy platform.RuntimePolicySetting) (any, *plan.PlanState, error) {
@@ -465,47 +427,66 @@ func (s *Host) runCanvasCommandFacade(run *model.CloudAgentExecution, state *clo
 	// Only the shared codec stages runtime effects; command rules never receive a runtime copy.
 	staged := *state
 	staged.Events = append([]cloudAgentEvent(nil), state.Events...)
-	var receipt execute.Receipt
-	var cursor *plan.PlanState
-	err := repo.Transaction(func(tx *repository.Repository) error {
-		session, owned, before, err := s.canvasFacadeSession(tx, run.UserID, state, call, policy, run.ID)
-		if err != nil {
-			return err
-		}
-		view := runops.CommandView{Cursor: state.CanvasPlanState}
-		if state.Approval != nil {
-			view.ApprovalDecision, view.ApprovalCallHash = state.Approval.Decision, state.Approval.CallHash
-		}
-		receipt, cursor, err = runops.ExecuteCommand(context.Background(), facade.New(session.Container()), session.Context(), call, view)
-		if err != nil {
-			return err
-		}
-		// Apply against current shared state inside the transaction, including canonical CAS.
-		staged = *state
-		staged.Events = append([]cloudAgentEvent(nil), state.Events...)
-		return applyCanvasFacadeEffects(&staged, before, owned)
-	})
+	view := runops.CommandView{Cursor: state.CanvasPlanState}
+	if state.Approval != nil {
+		view.ApprovalDecision, view.ApprovalCallHash = state.Approval.Decision, state.Approval.CallHash
+	}
+	operation := canvasFacadeOperationBinding{
+		transaction: func(apply func(runops.FacadeTransaction) error) error {
+			return repo.Transaction(func(tx *repository.Repository) error {
+				return apply(canvasFacadeTransactionBinding{
+					open: func() (*runops.CommandSession, *runops.FacadeState, json.RawMessage, error) {
+						return checkpointFacade(s.AgentCanvasFacadeForStore, tx, run.UserID, run.ID, state, call, policy)
+					},
+					current: func() (json.RawMessage, error) { return json.Marshal(state) },
+					stage: func(effect runops.FacadeEffect) error {
+						staged = *state
+						staged.Events = append([]cloudAgentEvent(nil), state.Events...)
+						if err := cloudAgentApplyCheckpointChanges(&staged, effect.Changes); err != nil {
+							return err
+						}
+						for _, event := range effect.Events {
+							staged.event(event.RunID, event.Kind, canvasReadPortObject(event.Payload))
+						}
+						return nil
+					},
+				})
+			})
+		},
+		publish: func(runops.FacadeEffect) error {
+			state.Events, state.CanvasRead, state.MediaBatch, state.ServerSnapshotHashes = staged.Events, staged.CanvasRead, staged.MediaBatch, staged.ServerSnapshotHashes
+			return nil
+		},
+	}
+	result, err := runops.ExecuteFacadeOperation(context.Background(), operation, call, view)
 	if err != nil {
 		return nil, nil, err
 	}
-	state.Events, state.CanvasRead, state.MediaBatch, state.ServerSnapshotHashes = staged.Events, staged.CanvasRead, staged.MediaBatch, staged.ServerSnapshotHashes
-	return receipt, cursor, nil
+	var receipt execute.Receipt
+	if err := json.Unmarshal(result.Receipt, &receipt); err != nil {
+		return nil, nil, err
+	}
+	return receipt, result.Cursor, nil
 }
-
-var canvasCommandCompileFacade = runops.CompileFacade
 
 var toFacadeCall = runops.ToFacadeCall
 
-var fromFacadeCall = runops.FromFacadeCall
+type cloudAgentFinishRunContinuation = agentruntime.FinishContinuation
 
-func receiptToApp(receipt execute.Receipt, program *cloudAgentCanvasProgram) (any, []cloudAgentCanvasOpOutcome) {
-	raw, outcomes, err := runops.FacadeReceipt(receipt, program)
-	if err != nil {
-		panic(err)
+func cloudAgentFinishRunAlreadyRequested(state *cloudAgentRuntime) bool {
+	if state == nil {
+		return false
 	}
-	var value map[string]any
-	if err = json.Unmarshal(raw, &value); err != nil {
-		panic(err)
+	limit := min(state.CallIndex, len(state.Calls))
+	for _, call := range state.Calls[:max(0, limit)] {
+		if call.Function.Name == "finish_run" {
+			return true
+		}
 	}
-	return value, outcomes
+	return false
 }
+func cloudAgentFinishRunArguments(call cloudAgentCall) (string, *cloudAgentFinishRunContinuation, error) {
+	return agentruntime.FinishRunArguments(call.Function.Arguments, cloudAgentMaxOutputBytes)
+}
+
+var cloudAgentFinishRunExhausted = sessiontools.FinishExhausted

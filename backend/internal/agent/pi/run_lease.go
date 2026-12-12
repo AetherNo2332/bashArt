@@ -76,6 +76,20 @@ func TerminalRunAfterLeaseFailure(port LeasePort, userID, runID, owner string) (
 	}
 	return run, true
 }
+
+// LeasedRunForSnapshot keeps the live-lease requirement for snapshots, but a
+// lease that lapsed while the run reached a terminal state still yields the
+// terminal row. Any other lease failure is returned unchanged.
+func LeasedRunForSnapshot(port LeasePort, userID, runID, owner string) (*model.CloudAgentExecution, error) {
+	run, err := LeasedRun(port, userID, runID, owner, true)
+	if err != nil {
+		if terminalRun, terminal := TerminalRunAfterLeaseFailure(port, userID, runID, owner); terminal {
+			return terminalRun, nil
+		}
+		return nil, err
+	}
+	return run, nil
+}
 func RenewRunLease(port LeasePort, userID, runID, owner string) error {
 	run, err := LeasedRun(port, userID, runID, owner, false)
 	if err != nil {

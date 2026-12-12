@@ -23,7 +23,7 @@ func TestApplicationPluginUsesUserStateUnderPlatformAvailability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := injectStep16PluginTestRuntime(t, &Host{repo: repository.New(db), pluginRuntime: center})
+	svc := injectStep16PluginTestRuntime(t, withPluginRuntimeTestState(&Host{repo: repository.New(db)}, center))
 	user := &model.User{ID: "user-1", Role: model.UserRoleUser}
 	admin := &model.User{ID: "admin-1", Role: model.UserRoleAdmin}
 
@@ -116,7 +116,7 @@ func TestEditorShellReportsPlatformAvailableWithoutPlatformState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := injectStep16PluginTestRuntime(t, &Host{repo: repository.New(db), pluginRuntime: center})
+	svc := injectStep16PluginTestRuntime(t, withPluginRuntimeTestState(&Host{repo: repository.New(db)}, center))
 	user := &model.User{ID: "user-1", Role: model.UserRoleUser}
 
 	states, err := svc.PluginStatesForUser(user)

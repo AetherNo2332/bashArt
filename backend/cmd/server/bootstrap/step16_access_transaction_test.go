@@ -9,6 +9,8 @@ import (
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/accessstore"
+	"yingce/backend/internal/repository/taskstore"
 	taskapp "yingce/backend/internal/task/application"
 )
 
@@ -41,7 +43,7 @@ func TestStep16TransactionModelAccessDoesNotReadRoot(t *testing.T) {
 		t.Fatalf("root access = %v, %v", root, err)
 	}
 	forbiddenRoot := errors.New("root membership callback reached")
-	deps := step14ModelDependencies(repo, svc)
+	deps := modelDependencies(repo, svc)
 	deps.UserAccess = func(string) (*logicalmodel.Access, error) { return nil, forbiddenRoot }
 	deps.SystemAccess = func() (*logicalmodel.Access, error) { return nil, forbiddenRoot }
 	rollback := errors.New("rollback tx fixture")
@@ -63,7 +65,7 @@ func TestStep16TransactionModelAccessDoesNotReadRoot(t *testing.T) {
 		if err := tx.Save(tier); err != nil {
 			return err
 		}
-		runtime, err := newStep16TransactionModelRuntime(tx, deps)
+		runtime, err := newTransactionModelRuntime(tx, deps)
 		if err != nil {
 			return err
 		}
@@ -73,7 +75,7 @@ func TestStep16TransactionModelAccessDoesNotReadRoot(t *testing.T) {
 		if err := runtime.RequireChannelForUser(user.ID, "root-only"); err == nil || errors.Is(err, forbiddenRoot) {
 			t.Fatalf("tx denial = %v", err)
 		}
-		access, err := modelaccess.UserAccessFromStore(step16GroupStore{tx}, user.ID)
+		access, err := modelaccess.UserAccessFromStore(accessstore.New(tx), user.ID)
 		if err != nil {
 			return err
 		}
@@ -91,7 +93,7 @@ func TestStep16TransactionModelAccessDoesNotReadRoot(t *testing.T) {
 		if prepared.Quote.AmountMicrocredits != 80 {
 			t.Fatalf("tx quote = %#v, want 200 x 0.8 x 0.5", prepared.Quote)
 		}
-		selected, err := taskapp.NewSystemSelection(step16TaskStore{Repository: tx}, runtime.NormalizedChannelModelCapabilityRaw)
+		selected, err := taskapp.NewSystemSelection(taskstore.NewTaskStore(tx), runtime.NormalizedChannelModelCapabilityRaw)
 		if err != nil {
 			return err
 		}
@@ -125,9 +127,9 @@ func TestStep16TransactionSystemAccessDoesNotReadRoot(t *testing.T) {
 	if err := svc.EnsureDefaultUserGroup(); err != nil {
 		t.Fatal(err)
 	}
-	deps := step14ModelDependencies(repo, svc)
+	deps := modelDependencies(repo, svc)
 	deps.SystemAccess = func() (*logicalmodel.Access, error) { t.Fatal("root system callback reached"); return nil, nil }
-	runtime, err := newStep16TransactionModelRuntime(repo, deps)
+	runtime, err := newTransactionModelRuntime(repo, deps)
 	if err != nil {
 		t.Fatal(err)
 	}

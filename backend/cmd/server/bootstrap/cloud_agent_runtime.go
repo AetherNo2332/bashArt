@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,7 +20,9 @@ import (
 	agentscheduler "yingce/backend/internal/agent/scheduler"
 	agentworkspace "yingce/backend/internal/agent/workspace"
 	"yingce/backend/internal/agentcontext"
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/observability"
@@ -57,15 +58,15 @@ type cloudAgentCachedToolResult = canvasruntime.CachedToolResult
 type cloudAgentReadLoopError = canvasruntime.ReadLoopError
 
 type cloudAgentApproval struct {
-	Prepared  *cloudAgentPreparedMedia  `json:"prepared,omitempty"`
-	ModelName string                    `json:"modelName,omitempty"`
-	ID        string                    `json:"approvalId"`
-	Call      cloudAgentCall            `json:"call"`
-	CallHash  string                    `json:"callHash,omitempty"`
-	Preview   cloudAgentApprovalPreview `json:"preview"`
-	Decision  string                    `json:"decision,omitempty"`
-	Reason    string                    `json:"reason,omitempty"`
-	QuoteHash string                    `json:"quoteHash,omitempty"`
+	Prepared  *cloudAgentPreparedMedia     `json:"prepared,omitempty"`
+	ModelName string                       `json:"modelName,omitempty"`
+	ID        string                       `json:"approvalId"`
+	Call      cloudAgentCall               `json:"call"`
+	CallHash  string                       `json:"callHash,omitempty"`
+	Preview   agentadapter.MutationPreview `json:"preview"`
+	Decision  string                       `json:"decision,omitempty"`
+	Reason    string                       `json:"reason,omitempty"`
+	QuoteHash string                       `json:"quoteHash,omitempty"`
 }
 type cloudAgentRuntime struct {
 	Capabilities      *AgentCapabilitySnapshot `json:"capabilities,omitempty"`
@@ -133,7 +134,7 @@ type cloudAgentRuntime struct {
 	Calls              []cloudAgentCall              `json:"calls"`
 	CallIndex          int                           `json:"callIndex"`
 	// DirectorPreview 是 director preview 等待浏览器视口回传的持久挂起点。
-	DirectorPreview *cloudAgentDirectorPreview `json:"directorPreview,omitempty"`
+	DirectorPreview *canvasruntime.DirectorPreview `json:"directorPreview,omitempty"`
 	// ToolRepairs is counted per tool so reads do not reset write-argument repairs.
 	ToolRepairs map[string]cloudAgentToolRepair `json:"toolRepairs,omitempty"`
 	// EnvironmentConflicts 按工具名记录画布并发冲突（过期快照 / 节点被用户占用），与 ToolRepairs 分开计数。
@@ -155,7 +156,7 @@ type cloudAgentRuntime struct {
 	TruncatedStepEscalated int `json:"truncatedStepEscalated,omitempty"`
 	// EscalationRestore 保存"升级之前"的 ForceThinkingOff / BoostStepOutputBudget，
 	// 重试被接受（或撞上别的失败阶梯）后复位，避免一次截断让本轮余下所有步骤都受开关影响。
-	EscalationRestore *cloudAgentEscalationRestore `json:"escalationRestore,omitempty"`
+	EscalationRestore *agentruntime.EscalationRestore `json:"escalationRestore,omitempty"`
 	// ForceThinkingOff 让本步请求强制关闭上游思考：思考模型偶发把整个输出预算花在推理上，
 	// 结果正文与工具调用皆空（实测 output_tokens 正好等于 maxOutputTokens）。
 	ForceThinkingOff bool `json:"forceThinkingOff,omitempty"`
@@ -549,39 +550,22 @@ var workspaceView = agentworkspace.ViewOf
 var workspacePrompt = agentworkspace.SnapshotPrompt
 
 func cloudAgentCheckpointStateWithPatch(state *cloudAgentRuntime, updated json.RawMessage, changes []checkpointpatch.Change) (cloudAgentRuntime, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(updated, &fields); err != nil {
+	next, err := checkpointpatch.ApplyChanges(*state, updated, changes)
+	if err != nil {
 		return cloudAgentRuntime{}, err
-	}
-	next := *state
-	value := reflect.ValueOf(&next).Elem()
-	touched := make(map[string]bool)
-	for _, change := range changes {
-		touched[change.Path[0]] = true
-	}
-	for index := 0; index < value.NumField(); index++ {
-		field := value.Type().Field(index)
-		key := strings.Split(field.Tag.Get("json"), ",")[0]
-		if !touched[key] || !value.Field(index).CanSet() {
-			continue
-		}
-		delete(touched, key)
-		item := fields[key]
-		if item == nil {
-			value.Field(index).SetZero()
-			continue
-		}
-		decoded := reflect.New(field.Type)
-		if err := json.Unmarshal(item, decoded.Interface()); err != nil {
-			return cloudAgentRuntime{}, err
-		}
-		value.Field(index).Set(decoded.Elem())
-	}
-	if len(touched) != 0 {
-		return cloudAgentRuntime{}, errors.New("Agent checkpoint patch contains an unsupported field")
 	}
 	// The request has process-local fields as well as checkpoint fields.
 	next.Request.ReadOnlyProfile = state.Request.ReadOnlyProfile
 	next.Request.PrewarmItems = state.Request.PrewarmItems
 	return next, nil
+}
+
+func (s *Host) closeCloudAgentMediaBatches() {
+	if s == nil {
+		return
+	}
+	if s.mediaBatches == nil {
+		s.mediaBatches = mediaflow.NewBatchCoordinator(mediaflow.BatchCoordinatorDeps{})
+	}
+	s.mediaBatches.Close()
 }

@@ -38,12 +38,12 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *bootstrap.Host, dataDirs
 		if err != nil {
 			t.Fatal(err)
 		}
-		canvasDomain = svc.Canvas()
+		canvasDomain = svc.CanvasService
 		if canvasDomain == nil || svc.LibraryApplication == nil || svc.ShortplayService == nil || svc.DiagnosticService == nil {
 			t.Fatal("handler integration bootstrap did not install required domain owners")
 		}
 		events = canvas.NewEventReader(cmds)
-		notifications = NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: step16NotificationIdentity{identity: svc.Auth()}, Runtime: svc.Platform()}
+		notifications = NotificationPorts{Verification: svc.AuthApplication, SMS: hostSMS(svc), Identity: step16NotificationIdentity{identity: svc.AuthApplication}, Runtime: svc.Platform()}
 	}
 	toolCatalog, err := bootstrap.ToolCatalog()
 	if err != nil {
@@ -72,15 +72,15 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *bootstrap.Host, dataDirs
 		Projects:       ProjectPorts{Identity: svc, Core: boundaryTestAdapter{Host: svc}, Assets: boundaryTestAdapter{Host: svc}},
 		Library:        LibraryPorts{Identity: svc, Library: boundaryTestAdapter{Host: svc}},
 		CustomRelay:    CustomRelayPorts{Identity: svc, Messages: svc},
-		Platform:       PlatformPorts{Features: svc.Platform(), Policy: svc.Platform(), Runtime: svc.Platform(), Creation: svc.CreationPlatform(), CustomRelay: svc.Platform(), SystemProxy: svc.Platform()},
+		Platform:       PlatformPorts{Features: svc.Platform(), Policy: svc.Platform(), Runtime: svc.Platform(), Creation: svc.CreationPlatformRuntime, CustomRelay: svc.Platform(), SystemProxy: svc.Platform()},
 		Prompts:        PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
 		UserData:       UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: boundaryTestAdapter{Host: svc}, Storyboard: svc, Prompts: promptCatalog},
 		CanvasHistory:  canvasDomain,
 		CanvasShots:    canvasDomain,
 		CanvasShares:   canvasDomain,
-		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtimeHub()),
+		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtime),
 		CanvasCLI:      svc,
-		Auth:           AuthPorts{Auth: svc.Auth(), Runtime: svc.Platform(), Session: svc},
+		Auth:           AuthPorts{Auth: svc.AuthApplication, Runtime: svc.Platform(), Session: svc},
 		Workbench: WorkbenchPorts{Catalog: workbench.New(repo, nil, svc, workbench.FeatureGateFunc(func(kind string) error {
 			feature := platform.FeatureImageWorkbench
 			if kind == workbench.KindVideo {

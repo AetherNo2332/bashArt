@@ -68,7 +68,7 @@ func attachStep16MediaCompletionFixture(t *testing.T, s *Host) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	owner, e := legacyFixtureNewStep16TaskCore(legacyFixtureStep16TaskCoreOptions{Service: s, Repository: s.repo, Store: step16MediaCompletionStore{step16TimelineTaskStore{Repository: s.repo, svc: s, media: func() *taskapp.MediaRuntime { return s.TaskMediaRuntime }}}, Terminal: terminal, Media: func() *taskapp.MediaRuntime { return s.TaskMediaRuntime }, Grants: step16TaskFixtureGrants{s}, Wake: s.WakeTaskDispatcher})
+	owner, e := legacyFixtureNewStep16TaskCore(legacyFixtureStep16TaskCoreOptions{Service: s, Repository: s.repo, Store: step16MediaCompletionStore{step16TimelineTaskStore{Repository: s.repo, svc: s, media: func() *taskapp.MediaRuntime { return s.TaskMediaRuntime }}}, Terminal: terminal, Media: func() *taskapp.MediaRuntime { return s.TaskMediaRuntime }, Grants: step16TaskFixtureGrants{s}, Wake: s.Process.Wake})
 	if e != nil {
 		t.Fatal(e)
 	}

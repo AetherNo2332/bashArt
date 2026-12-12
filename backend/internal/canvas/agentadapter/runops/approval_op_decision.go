@@ -92,6 +92,31 @@ func OpDecisionChanges(raw json.RawMessage, request OpDecisionRequest) ([]checkp
 		{Path: []string{"approval"}, Before: fields["approval"], After: nextApproval},
 	}, event, nil
 }
+
+// OpDecisionPort applies one op decision to the caller's single checkpoint
+// transaction after replay and stale-card validation.
+type OpDecisionPort struct {
+	Raw     json.RawMessage
+	Status  string
+	Request OpDecisionRequest
+	Mutate  func([]checkpointpatch.Change, json.RawMessage) error
+}
+
+func ApplyOpDecision(p OpDecisionPort) error {
+	if len(p.Raw) == 0 || p.Mutate == nil {
+		return ErrUnavailable
+	}
+	replay, err := ValidateOpDecision(p.Raw, p.Status, p.Request)
+	if err != nil || replay {
+		return err
+	}
+	changes, event, err := OpDecisionChanges(p.Raw, p.Request)
+	if err != nil {
+		return err
+	}
+	return p.Mutate(changes, event)
+}
+
 func ValidateDecisionArguments(decision, reason string, count int, hasSettings bool) error {
 	if count > 1 {
 		return kernel.BadAuthRequest("只能提交一组生成参数")

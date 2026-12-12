@@ -207,6 +207,14 @@ type Runtime struct {
 }
 
 func New(store Store, enabled bool) *Runtime { return &Runtime{store: store, enabled: enabled} }
+
+// StartAndLog starts the listener for callers whose port has no error channel.
+func (r *Runtime) StartAndLog() {
+	if err := r.Start(); err != nil {
+		slog.Error("agent wake start failed", "error", err)
+	}
+}
+
 func (r *Runtime) Start() error {
 	if r == nil || nilWakePort(r.store) {
 		return ErrUnavailable

@@ -82,7 +82,7 @@ func adminResourceReferences(v repository.ResourceReferenceSnapshot, resources [
 	return result
 }
 func (s *Host) collectRedisPerformance(ctx context.Context) systeminfo.SystemPerformanceRedis {
-	return step14TestAdminCoordinator{source: s.coordinator}.Snapshot(ctx)
+	return step14TestAdminCoordinator{source: s.PlatformCoordinator()}.Snapshot(ctx)
 }
 
 // These bridges keep original same-package app tests exercising the actual

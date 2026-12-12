@@ -2,6 +2,7 @@ package architecture
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,6 +151,22 @@ func TestFunctionSizeAndComplexityGuardCatchesNewDebt(t *testing.T) {
 		if !hasRule(findings, rule) {
 			t.Errorf("missed %s: %+v", rule, findings)
 		}
+	}
+}
+
+func TestLargeFileWithSmallFunctionsHasNoFileLineLimit(t *testing.T) {
+	var body strings.Builder
+	body.WriteString("package canvas\n")
+	for i := 0; i < 250; i++ {
+		fmt.Fprintf(&body, "func value%d() int {\nreturn %d\n}\n", i, i)
+	}
+	root := testBackend(t, map[string]string{"internal/canvas/large.go": body.String()})
+	findings, err := Check(root, Baseline{Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("file length alone must not create architecture debt: %+v", findings)
 	}
 }
 

@@ -135,7 +135,7 @@ func TestCloudAgentMediaApprovalReusesPreparedInputsAfterModelRetry(t *testing.T
 
 	retried := state.Approval.Call
 	retried.ID = "media-call-retry"
-	_, plan, err := s.prepareCloudAgentMedia(run, &state, retried)
+	_, plan, err := mediaTaskForCall(s.AgentMedia, run, &state, retried)
 	if err != nil {
 		t.Fatalf("layout-only edit plus regenerated tool-call ID must reuse prepared media: %v", err)
 	}

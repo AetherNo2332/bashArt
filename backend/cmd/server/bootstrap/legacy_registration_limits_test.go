@@ -8,7 +8,8 @@ import (
 )
 
 func TestRequestRetryAfterMatchesWindow(t *testing.T) {
-	s := &Host{coordinator: platform.NewCoordinatorWithRedis(nil, "registration-test")}
+	s := &Host{}
+	s.platform = platform.New(nil, platform.NewCoordinatorWithRedis(nil, "registration-test"), platformHost{svc: s})
 	ctx := context.Background()
 	if ok, err := s.Platform().AllowRequest(ctx, "email-code:test", 1, time.Hour); err != nil || !ok {
 		t.Fatal(err)
@@ -20,7 +21,7 @@ func TestRequestRetryAfterMatchesWindow(t *testing.T) {
 	if wait < 59*time.Minute || wait > time.Hour {
 		t.Fatalf("wrong wait: %v", wait)
 	}
-	if s.coordinator.LocalRateCount() != 1 {
+	if s.PlatformCoordinator().LocalRateCount() != 1 {
 		t.Fatal("rejection consumed quota")
 	}
 }

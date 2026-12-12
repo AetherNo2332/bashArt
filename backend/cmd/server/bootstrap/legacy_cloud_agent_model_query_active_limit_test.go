@@ -52,7 +52,7 @@ func TestCloudAgentModelQueryWhenActiveTaskLimitReached(t *testing.T) {
 		t.Fatalf("initial query has no priced candidate: %+v", first)
 	}
 	candidate := first.Models[0]
-	resolved, err := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
+	resolved, err := s.AgentMedia.ResolveSelection("user", candidate.SelectionID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestCloudAgentModelQueryWhenActiveTaskLimitReached(t *testing.T) {
 	if err != nil || quote == nil || quote.AmountMicrocredits != candidate.Quote.AmountMicrocredits {
 		t.Fatalf("shared quote differs: %+v %v want %d", quote, err, candidate.Quote.AmountMicrocredits)
 	}
-	request, _, prepErr := s.prepareCloudAgentInternalMedia(run, &state, agentMediaCall(typed), typed)
+	request, prepErr := prepareCloudAgentInternalMediaForTest(s, run, &state, agentMediaCall(typed), typed)
 	if prepErr != nil {
 		t.Fatalf("prepare at active limit failed: %v", prepErr)
 	}
@@ -136,7 +136,7 @@ func TestCloudAgentModelQueryWhenActiveTaskLimitReached(t *testing.T) {
 	}
 	released := generate
 	released.SelectionID, released.ChannelID, released.ChannelModelKey = "", resolved.ChannelID, resolved.ChannelModelKey
-	releasedRequest, _, releasedErr := s.prepareCloudAgentInternalMedia(run, &state, agentMediaCall(released), released)
+	releasedRequest, releasedErr := prepareCloudAgentInternalMediaForTest(s, run, &state, agentMediaCall(released), released)
 	if releasedErr != nil {
 		t.Fatalf("prepare after release failed: %v", releasedErr)
 	}

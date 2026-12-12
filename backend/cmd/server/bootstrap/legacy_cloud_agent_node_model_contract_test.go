@@ -100,7 +100,7 @@ func TestCloudAgentNodeModelPostgresTransaction(t *testing.T) {
 	if err := db.Create(&model.ChannelModel{ID: "pg-video", ChannelID: "channel", ModelKey: "pg-video", Capability: "video", Enabled: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "pg-video"})
+	token, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "pg-video"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -141,6 +141,7 @@ type mediaState struct {
 	resume               bool
 	invalidate           bool
 	encodingError        error
+	dispatchChanges      []checkpointpatch.Change
 }
 
 var ownedFields = []string{
@@ -183,6 +184,7 @@ func (s *mediaState) commit() (Commit, error) {
 		return Commit{}, err
 	}
 	c := Commit{Events: s.events, Receipts: s.receipts, Resume: s.resume, InvalidateCanvasRead: s.invalidate}
+	c.Changes = append(c.Changes, s.dispatchChanges...)
 	for _, key := range ownedFields {
 		if reflect.DeepEqual(beforeView[key], afterView[key]) {
 			continue

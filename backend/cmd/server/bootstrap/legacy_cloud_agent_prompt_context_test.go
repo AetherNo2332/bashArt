@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/agent/stream"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 func TestCloudAgentPromptContextKeepsUserTextAndFactBoundaries(t *testing.T) {
@@ -176,7 +180,7 @@ func TestCloudAgentAnchorDoesNotInferReferenceRequirement(t *testing.T) {
 	canvas := &model.CanvasProject{ID: "anchor-canvas", UserID: "user"}
 	seedAppCanvasDoc(t, db, canvas, `{"nodes":[{"id":"image-1","type":"image","title":"候选图"}]}`)
 	for _, prompt := range []string{"不要用参考图，只修正标点", "请解释图生视频是什么意思", "只改台词，不改变风格"} {
-		anchor, err := cloudAgentCreativeAnchorForCanvas(s.repo, "user", canvas, prompt, nil)
+		anchor, err := canvasruntime.CreativeAnchorForCanvas(s.repo, "user", canvas, prompt, nil, canvasReadProjection())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -238,15 +242,21 @@ func TestCloudAgentRecoveryProducesFactsWithoutChangingGoal(t *testing.T) {
 			s, _, root := reliableAgentRoot(t)
 			run, state := agentInterjectionState(t, s, root.ID)
 			original := cloudAgentLatestUserInstruction(state.Canonical.Messages)
-			var err error
+			var request agentruntime.RecoveryRequest
 			switch kind {
 			case cloudAgentContextEmptyOutput:
-				err = s.correctCloudAgentEmptyOutput(run, &state)
+				request.Kind = agentruntime.RecoveryEmptyOutput
 			case cloudAgentContextInvalidOutput:
-				err = s.correctCloudAgentOutput(run, &state, "超过协议限制")
+				request = agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryInvalidOutput, Detail: "超过协议限制", MaxOutputBytes: cloudAgentMaxOutputBytes, Limits: agentruntime.CallLimits(state.callLimits())}
 			case cloudAgentContextTruncatedArguments:
-				err = s.correctCloudAgentTruncatedCalls(run, &state)
+				request.Kind = agentruntime.RecoveryTruncatedArguments
 			}
+			err := s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(row *model.CloudAgentExecution, _ *repository.Repository) error {
+				if err := stream.CorrectOutput(run.ID, cloudAgentRecoveryPorts(&state), request); err != nil {
+					return err
+				}
+				return cloudAgentSave(row, &state)
+			})
 			if err != nil {
 				t.Fatal(err)
 			}

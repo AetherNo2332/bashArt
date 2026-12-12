@@ -67,7 +67,7 @@ func TestAdminAnalyticsFinanceUsesSettledSnapshotsAndDeduplicates(t *testing.T) 
 	if err := db.AutoMigrate(&model.BillingOrder{}, &model.ApiCallLog{}, &model.Task{}, &model.UserDailyActivity{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := newStep14AnalyticsRuntime(repository.New(db), &Host{})
+	svc, err := newAnalyticsRuntime(repository.New(db), &Host{})
 	if err != nil {
 		t.Fatal(err)
 	}

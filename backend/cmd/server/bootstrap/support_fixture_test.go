@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"path/filepath"
+	"sync"
 	"testing"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/repository"
@@ -24,25 +25,25 @@ func newStep16SupportTestService(t *testing.T) (*repository.Repository, *Host, s
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := newAppService(repository.New(db), dataDir)
+	svc := New(repository.New(db), dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
 	repo := svc.HostRepository()
-	settings, err := newStep14SettingsRuntime(repo, svc, dataDir)
+	settings, err := newSettingsRuntime(repo, svc, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc.SettingsSecrets, svc.OSSSettings, svc.AgentSearchSettings = settings.Secrets, settings.OSS, settings.Search
-	if err := prepareStep16Foundation(repo, svc, dataDir); err != nil {
+	if err := composeFoundation(repo, svc, dataDir); err != nil {
 		t.Fatal(err)
 	}
-	svc.ProjectRuntime, err = newStep15ProjectRuntime(repo, svc)
+	svc.ProjectRuntime, err = newProjectRuntime(repo, svc, &sync.Mutex{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareStep14ModelDomain(repo, svc); err != nil {
+	if err := composeModelRuntime(repo, svc); err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareStep14ChannelDomain(repo, svc); err != nil {
+	if err := composeChannelRuntime(repo, svc); err != nil {
 		t.Fatal(err)
 	}
 	return repo, svc, dataDir

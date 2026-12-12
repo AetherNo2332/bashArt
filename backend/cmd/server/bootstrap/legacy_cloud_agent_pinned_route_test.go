@@ -425,11 +425,7 @@ func setupMultiRouteLogicalBatchFixture(t *testing.T, count int) (*Host, *gorm.D
 
 	s, db, _ := setupMultiRouteLogicalAgentFixture(t)
 
-	s.mediaBatchMu.Lock()
-
-	s.mediaBatchClosed = true
-
-	s.mediaBatchMu.Unlock()
+	s.closeCloudAgentMediaBatches()
 
 	project, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 

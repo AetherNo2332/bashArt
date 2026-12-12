@@ -70,8 +70,32 @@ func NormalizeCloudAgentStopReason(raw string) string {
 	}
 }
 
+// ResponsesStopFacts 是 Responses 协议解析出的两个原始字段。
+// 只承载协议值，不判断失败：failed/cancelled 由 CloudAgentResponsesStatusFailed 单独处理。
+type ResponsesStopFacts struct {
+	Status           string
+	IncompleteReason string
+}
+
 // CloudAgentResponsesStopReason 取 Responses 协议的终止原因。
 // 非流式取 `status` + `incomplete_details.reason`；流式拿不到 response 时由调用方传事件名兜底。
+// 调用方负责把 map 里的两个字段投影成 typed facts，归一化仍走 NormalizeCloudAgentStopReason。
+func CloudAgentResponsesStopReason(facts ResponsesStopFacts) string {
+	status := strings.ToLower(strings.TrimSpace(facts.Status))
+	switch status {
+	case "incomplete":
+		// `incomplete_details.reason` 才是截断与内容过滤的区分点（如 max_output_tokens / content_filter）。
+		if reason := strings.TrimSpace(facts.IncompleteReason); reason != "" {
+			return reason
+		}
+		return "incomplete"
+	case "completed":
+		return "completed"
+	default:
+		// failed/cancelled/queued/in_progress 不是"说完了"：原样返回，交给归一化落到 unknown。
+		return status
+	}
+}
 
 // CloudAgentStopReasonTruncated 判断这次终止是否"输出被截断"。
 // 只有输出上限截断才允许走关思考 / 放大输出预算的恢复阶梯，也才禁止把正文当最终答复。
@@ -106,11 +130,23 @@ func CloudAgentStopReasonLabel(kind, raw string) string {
 	}
 }
 
-// CloudAgentApplyStopReason 把原始终止原因与归一化结果写进上游结果契约。
-// 两个键始终写：拿不到原因时记 unknown，避免下游把"不知道"读成"正常结束"。
+// StopReason 是一次终止原因的归一结果：Raw 是上游原文，Kind 是内部词表。
+// 结果契约与事件载荷都从这里取值，避免各自再调一次归一函数。
+type StopReason struct {
+	Raw  string `json:"raw"`
+	Kind string `json:"kind"`
+}
 
-// CloudAgentApplyStopFacts 把"上游给没给终结信号"的三个解析事实写进结果契约。
-// 它们与 stopReasonKind 分开：kind 是语义归一化，这三个是解析侧的原始事实。
+// ResolveStopReason 把原始终止原因收敛成 typed facts：原文 trim，kind 走统一词表。
+// 拿不到原因时 Kind 记 unknown，避免下游把"不知道"读成"正常结束"。
+func ResolveStopReason(raw string) StopReason {
+	raw = strings.TrimSpace(raw)
+	return StopReason{Raw: raw, Kind: NormalizeCloudAgentStopReason(raw)}
+}
+
+// 结果契约的 wire 键仍由 bootstrap 从 StopReason 与 StepStopFacts 逐字段投影：
+// stopReason/stopReasonKind 来自 StopReason，terminalEventSeen/stopReasonPresent/streamDoneSeen
+// 来自 StepStopFacts（解析事实与语义归一化分开，不能从 kind 反推）。
 
 // CloudAgentResponsesStatusFailed 判断 Responses 的终态是不是"这次调用本身没成功"。
 // failed/cancelled 不属于"内容不完整"，而是上游调用失败：按 parser error 处理，
@@ -252,10 +288,58 @@ func CloudAgentEscalateTruncatedStep(state *StopRetryState) {
 
 }
 
-// CloudAgentStopReasonPayload 组装 step 级终止原因事件载荷。
+// StopReasonPayload 是 `model_step_stop` 事件的 typed 载荷。
 // 只放枚举、计数与短标识：事件载荷有 128KiB 上限，且这些读数要能在事件流里直接聚合。
 // 长度一律按字节（textBytes/reasoningBytes），与项目其它读数口径一致；
 // 三个终结信号事实来自 parser（见 StepStopFacts），不从 kind 反推。
+type StopReasonPayload struct {
+	Step              int    `json:"step"`
+	TaskID            string `json:"taskId"`
+	StopReason        string `json:"stopReason"`
+	StopReasonKind    string `json:"stopReasonKind"`
+	TerminalEventSeen bool   `json:"terminalEventSeen"`
+	StopReasonPresent bool   `json:"stopReasonPresent"`
+	StreamDoneSeen    bool   `json:"streamDoneSeen"`
+	Truncated         bool   `json:"truncated"`
+	PartialAnswer     bool   `json:"partialAnswer"`
+	Disposition       string `json:"disposition"`
+	TextBytes         int    `json:"textBytes"`
+	ReasoningBytes    int    `json:"reasoningBytes"`
+	ToolCalls         int    `json:"toolCalls"`
+}
+
+// StopReasonPayloadInput 是 `model_step_stop` 的 typed 输入。
+// Reason.Kind 必须是已归一的词表（见 ResolveStopReason）；Disposition 由
+// CloudAgentStepStopDisposition 判定后传入，这里只做载荷投影。
+type StopReasonPayloadInput struct {
+	Step           int
+	TaskID         string
+	Reason         StopReason
+	Disposition    string
+	Facts          StepStopFacts
+	TextBytes      int
+	ReasoningBytes int
+	ToolCalls      int
+}
+
+// CloudAgentStopReasonPayload 组装 step 级终止原因事件载荷。
+func CloudAgentStopReasonPayload(input StopReasonPayloadInput) StopReasonPayload {
+	return StopReasonPayload{
+		Step:              input.Step,
+		TaskID:            input.TaskID,
+		StopReason:        input.Reason.Raw,
+		StopReasonKind:    input.Reason.Kind,
+		TerminalEventSeen: input.Facts.TerminalEventSeen,
+		StopReasonPresent: input.Facts.StopReasonPresent,
+		StreamDoneSeen:    input.Facts.StreamDoneSeen,
+		Truncated:         CloudAgentStopReasonTruncated(input.Reason.Kind),
+		PartialAnswer:     CloudAgentStopReasonPartialAnswer(input.Reason.Kind),
+		Disposition:       input.Disposition,
+		TextBytes:         input.TextBytes,
+		ReasoningBytes:    input.ReasoningBytes,
+		ToolCalls:         input.ToolCalls,
+	}
+}
 
 // CloudAgentStopReasonPartialAnswer 表示"响应有效但可能不完整"：目前只有 context_limit。
 // 官方对它的措辞是 "The response is still valid but was limited by context window"，

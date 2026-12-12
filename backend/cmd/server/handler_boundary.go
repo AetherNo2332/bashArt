@@ -28,7 +28,7 @@ var (
 	_ handler.ProjectAssetPort     = handlerBoundaryAdapter{}
 	_ handler.CharacterLibraryPort = handlerBoundaryAdapter{}
 	_ handler.PluginAccessPort     = (*bootstrap.Host)(nil)
-	_ handler.EaglePort            = (*step16EagleRuntime)(nil)
+	_ handler.EaglePort            = (*eagleRuntime)(nil)
 )
 
 func handlerBoundaryJSON[T any](value T, err error) (json.RawMessage, error) {
@@ -51,7 +51,7 @@ func (a handlerBoundaryAdapter) SubmitTaskRaw(userID string, raw json.RawMessage
 		return nil, taskapp.ErrUnavailable
 	}
 	var request taskapp.TaskIntent
-	if err := decodeStep16TaskWire(raw, &request); err != nil {
+	if err := decodeTaskWire(raw, &request); err != nil {
 		return nil, err
 	}
 	request.TraceID, request.RequestID = traceID, requestID

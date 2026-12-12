@@ -27,7 +27,7 @@ func (s *AdminService) ClearAdminRuntimeCache(ctx context.Context, actor *model.
 	for _, group := range groups {
 		result.DeletedKeys += group.DeletedKeys
 	}
-	result.MemoryEntries = s.deps.Host.ClearAdminMemoryCaches()
+	result.MemoryEntries = s.deps.Runtime.ClearCaches()
 	raw, err := json.Marshal(struct {
 		DeletedKeys   int64 `json:"deletedKeys"`
 		MemoryEntries int   `json:"memoryEntries"`

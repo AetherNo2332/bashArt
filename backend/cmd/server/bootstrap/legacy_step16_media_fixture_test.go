@@ -167,7 +167,7 @@ func injectStep16MediaFixture(t *testing.T, s *Host) *Host {
 			return taskapp.MediaPolicy{GeneratedFileMB: p.Resource.GeneratedFileMB}, e
 		},
 		Encrypt: s.EncryptSettingSecret, Decrypt: s.DecryptSettingSecret, DecryptInput: s.DecryptTaskInputJSON, SigningKey: s.SettingsEncryptionKey,
-		RequireAdmin: s.RequireAdmin, IsDraining: s.IsDraining, Log: s.ProjectLog, LogAPICall: s.LogAPICall, RunTask: s.WorkerRuntime().GoTask,
+		RequireAdmin: s.RequireAdmin, IsDraining: s.Process.IsDraining, Log: s.ProjectLog, LogAPICall: s.LogAPICall, RunTask: s.Process.Worker().GoTask,
 		MediaProject: func(v *model.Task) (string, error) { return taskmod.MediaTaskProject(s.repo, v) }, RegisterRecovered: func(v model.Task) error { return step16RegisterFixtureMedia(s.repo, s, v) }, AudioDuration: func(v model.Task) (int64, error) { return taskmod.AudioOutputDuration(s.repo, v) },
 		FinalizeTurnaround: func(v model.Task, raw json.RawMessage) error {
 			_, e := s.ProjectRuntime.FinalizeCharacterTurnaroundTask(v, raw)

@@ -105,7 +105,7 @@ func TestSweepStalledPiAgentRunsSetsCleanupPending(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.SweepStalledPiAgentRuns(); err != nil {
+	if _, err := s.workerRecoverySweeper().SweepStalled(); err != nil {
 		t.Fatalf("看门狗失败: %v", err)
 	}
 	swept, _ := reloadPiRun(t, s, run.ID)
@@ -131,7 +131,7 @@ func TestSweepStalledIgnoresNeverClaimedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	swept, err := s.SweepStalledPiAgentRuns()
+	swept, err := s.workerRecoverySweeper().SweepStalled()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestSweepUnclaimedPiAgentRunsFailsWithDistinctReason(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	swept, err := s.SweepUnclaimedPiAgentRuns()
+	swept, err := s.workerRecoverySweeper().SweepUnclaimed()
 	if err != nil {
 		t.Fatalf("未领取清扫失败: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestSweepUnclaimedIgnoresRecentRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	swept, err := s.SweepUnclaimedPiAgentRuns()
+	swept, err := s.workerRecoverySweeper().SweepUnclaimed()
 	if err != nil {
 		t.Fatal(err)
 	}

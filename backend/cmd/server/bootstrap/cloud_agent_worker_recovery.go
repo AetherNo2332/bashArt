@@ -2,10 +2,14 @@ package bootstrap
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 	"yingce/backend/internal/agent/checkpointpatch"
 	"yingce/backend/internal/agent/pi"
+	pistore "yingce/backend/internal/agent/pi/store"
+	runliestore "yingce/backend/internal/agent/runlife/store"
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvas/agentadapter/runops"
@@ -21,28 +25,6 @@ type PiWorkerRecoveryView = pi.WorkerRecoveryView
 var workerRecoveryView = pi.RecoveryView
 var recoveryBusinessIdentity = pi.RecoveryBusinessIdentity
 
-// Upgrade valid legacy checkpoints through the existing transcript writer.
-// Damaged checkpoints still use the control-only terminal path.
-func (s *Host) mutatePiControl(userID, runID string, revision int64, fn func(*model.CloudAgentExecution, *repository.Repository) error) error {
-	row, err := s.repo.CloudAgentControlRow(userID, runID)
-	if err != nil {
-		return err
-	}
-	_, legacyDecodeErr := cloudAgentDecode(row)
-	if row.CheckpointVersion < model.CloudAgentCheckpointVersion && legacyDecodeErr == nil {
-		return s.repo.MutateCloudAgent(userID, runID, revision, func(run *model.CloudAgentExecution, repo *repository.Repository) error {
-			state, err := cloudAgentDecode(run)
-			if err != nil {
-				return err
-			}
-			if err = cloudAgentSave(run, &state); err != nil {
-				return err
-			}
-			return fn(run, repo)
-		})
-	}
-	return s.repo.MutateCloudAgentControl(userID, runID, revision, fn)
-}
 func appendWorkerEvent(run *model.CloudAgentExecution, kind string, payload map[string]any) error {
 	sequence := run.EventCount + 1
 	event := cloudAgentEvent{EventID: fmt.Sprintf("%s:%d", run.ID, sequence), RunID: run.ID, Seq: sequence, Type: kind, Payload: payload, CreatedAt: time.Now().UTC()}
@@ -72,7 +54,7 @@ func (h piRecoveryHost) VerifyStep(run *model.CloudAgentExecution, input PiWorke
 	return h.service.piWorkerRecoveryStepMatches(run.UserID, run.ID, run, input)
 }
 func (h piRecoveryHost) Mutate(userID, runID string, revision int64, apply func(*model.CloudAgentExecution, pi.RecoveryTransaction) error) error {
-	return h.service.mutatePiControl(userID, runID, revision, func(row *model.CloudAgentExecution, tx *repository.Repository) error {
+	return runliestore.ControlMutator{Repo: h.service.repo, Codec: cloudAgentControlCodec()}.MutateControlTx(userID, runID, revision, func(row *model.CloudAgentExecution, tx *repository.Repository) error {
 		return apply(row, piRecoveryTransaction{tx})
 	})
 }
@@ -128,23 +110,22 @@ func piScheduleWorkerRecovery(current *model.CloudAgentExecution, repo *reposito
 	return pi.ScheduleWorkerRecovery(current, piRecoveryTransaction{repo}, input, worker, epoch, now)
 }
 
-type piRecoverySweepHost struct{ service *Host }
-
-func (h piRecoverySweepHost) Runs(after string, limit int) ([]model.CloudAgentExecution, error) {
-	return h.service.repo.WorkerRecoveryRuns(after, limit)
-}
-func (h piRecoverySweepHost) Protected(run model.CloudAgentExecution) (bool, error) {
-	return h.service.repo.WorkerRecoveryProtectedWait(run)
-}
-func (h piRecoverySweepHost) Mutate(run model.CloudAgentExecution, apply func(*model.CloudAgentExecution) error) error {
-	return h.service.mutatePiControl(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error { return apply(current) })
-}
-func (h piRecoverySweepHost) Fail(run *model.CloudAgentExecution, reason, message string) error {
-	return failWorkerRecovery(run, reason, message)
-}
-func (h piRecoverySweepHost) Conflict(err error) bool { return err == repository.ErrCreationConflict }
-func (s *Host) SweepWorkerRecoveries() (int, error) {
-	return pi.SweepRecoveries(piRecoverySweepHost{s})
+// workerRecoverySweeper composes the recovery and stalled sweep owners so the
+// watchdog keeps one narrow binding and bootstrap holds no owner type.
+func (s *Host) workerRecoverySweeper() pistore.SweepOwner {
+	return pistore.WorkerRecoverySweeper{
+		Recoveries: pistore.RecoverySweeper{
+			Repo:     s.repo,
+			Control:  runliestore.ControlMutator{Repo: s.repo, Codec: cloudAgentControlCodec()},
+			Fail:     failWorkerRecovery,
+			Conflict: func(err error) bool { return err == repository.ErrCreationConflict },
+		},
+		Stalled: pistore.StalledSweeper{
+			Repo:     s.repo,
+			Fail:     stalledFail,
+			Conflict: func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) },
+		},
+	}
 }
 
 // Approval adapters expose only this call's facts and checkpoint codec. All
@@ -192,13 +173,13 @@ func (s *Host) cloudAgentApprovalBinding(current *model.CloudAgentExecution, tx 
 		State: runops.ApprovalStatePort{
 			Checkpoint: func() (json.RawMessage, error) { return json.Marshal(state) },
 			Apply:      func(changes []checkpointpatch.Change) error { return cloudAgentApplyCheckpointChanges(state, changes) },
-			CanvasOperations: func(c cloudAgentCall) (cloudAgentApprovalPreview, error) {
+			CanvasOperations: func(c cloudAgentCall) (agentadapter.MutationPreview, error) {
 				policy, err := s.Platform().RuntimePolicy()
 				if err != nil {
-					return cloudAgentApprovalPreview{}, err
+					return agentadapter.MutationPreview{}, err
 				}
 				if err := s.prepareCanvasOpApproval(run, current, state, c, policy, tx); err != nil {
-					return cloudAgentApprovalPreview{}, err
+					return agentadapter.MutationPreview{}, err
 				}
 				return state.Approval.Preview, nil
 			},
@@ -267,7 +248,7 @@ func (s *Host) cloudAgentAutoApprovalBinding(run *model.CloudAgentExecution, sta
 				}
 				state.Calls[state.CallIndex] = draft.Preparation.Call
 				state.AutoPreparedMedia = &prepared
-				state.AutoPreparedCallHash = cloudAgentApprovalCallHash(draft.Preparation.Call)
+				state.AutoPreparedCallHash = canvasruntime.ApprovalCallHash(draft.Preparation.Call)
 				return cloudAgentSave(current, state)
 			})
 		},
@@ -280,7 +261,7 @@ func (s *Host) cloudAgentAutoApprovalBinding(run *model.CloudAgentExecution, sta
 			if err != nil {
 				return err
 			}
-			request, plan, err := s.cloudAgentMediaLegacyPreparation(media.Request, media.Plan)
+			request, plan, err := decodeMediaTask(media.Request, media.Plan)
 			if err != nil {
 				return err
 			}
@@ -331,15 +312,15 @@ func saveCanvasAgentPort(s *Host, tx *repository.Repository, row *model.CanvasPr
 	}
 	return runops.SaveCanvasDocument(port, row, before, desired, reconcile)
 }
-func (s *Host) applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, writeCtx *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
+func (s *Host) applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, writeCtx *cloudAgentCanvasWriteContext, recorder ...canvasruntime.MutationRecorder) (any, error) {
 	return canvasRuleResult(canvasruntime.ApplyCanvasWithContext(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, writeCtx, recorder...))
 }
-func (s *Host) applyCloudAgentBatchTableMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+func (s *Host) applyCloudAgentBatchTableMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...canvasruntime.MutationRecorder) (any, error) {
 	return canvasRuleResult(canvasruntime.ApplyBatchTableMutation(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, recorder...))
 }
-func (s *Host) applyCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+func (s *Host) applyCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...canvasruntime.MutationRecorder) (any, error) {
 	return canvasRuleLegacyArrangeResult(canvasruntime.ApplyArrangeNodes(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, recorder...))
 }
-func (s *Host) applyCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+func (s *Host) applyCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...canvasruntime.MutationRecorder) (any, error) {
 	return canvasRuleResult(canvasruntime.ApplyBuildBoard(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, recorder...))
 }

@@ -14,7 +14,7 @@ import (
 func TestStep15DramaRuntimeRejectsMissingProjectRuntime(t *testing.T) {
 	svc := &Host{}
 	svc.ModelRuntime = &logicalmodel.Runtime{}
-	runtime, err := newStep15DramaRuntime(step15DramaOptions{
+	runtime, err := newDramaRuntime(dramaOptions{
 		Service: svc, Repository: &repository.Repository{}, Coordinator: &platform.Coordinator{},
 		Generation: &cp.GenerationRuntime{}, Skills: &skills.Service{},
 	})

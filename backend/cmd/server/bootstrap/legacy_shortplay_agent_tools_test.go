@@ -2,6 +2,8 @@ package bootstrap
 
 import (
 	"testing"
+	runops "yingce/backend/internal/canvas/agentadapter/runops"
+	"yingce/backend/internal/repository"
 
 	"yingce/backend/internal/shortplay"
 )
@@ -22,7 +24,7 @@ func TestCloudAgentListShortplayAssetsReadsBoundProject(t *testing.T) {
 	call.Function.Name = "shortplay_list_assets"
 	call.Function.Arguments = `{"query":"青禾","kind":"character"}`
 
-	raw, err := cloudAgentListShortplayAssets(svc.repo, "owner", state, call)
+	raw, err := cloudAgentListShortplayAssets(mustShortplayPort(t, svc, svc.repo), "owner", state, call)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,11 +42,20 @@ func TestCloudAgentListShortplayAssetsReadsBoundProject(t *testing.T) {
 
 	// 自由画布返回 linked=false，不报错。
 	seedShortplayCanvas(t, db, "owner", "", "free-agent", nil)
-	freeRaw, err := cloudAgentListShortplayAssets(svc.repo, "owner", &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "free-agent"}}, call)
+	freeRaw, err := cloudAgentListShortplayAssets(mustShortplayPort(t, svc, svc.repo), "owner", &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "free-agent"}}, call)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if free, _ := freeRaw.(map[string]any); free["linked"] != false {
 		t.Fatalf("free canvas = %#v", freeRaw)
 	}
+}
+
+func mustShortplayPort(t *testing.T, s *Host, repo *repository.Repository) runops.BusinessReadPort {
+	t.Helper()
+	port, err := agentBusinessRead(s, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return port
 }

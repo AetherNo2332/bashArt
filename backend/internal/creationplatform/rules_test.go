@@ -8,8 +8,8 @@ import (
 func quoteRequest() GenerationRequest {
 	return GenerationRequest{
 		ContractVersion: ContractVersion, Capability: CapabilityImage,
-		Model:   ModelSelection{ChannelID: "channel", ModelKey: "model"},
-		Prompt:  "海边日落", Business: BusinessRef{Application: "canvas", ProjectID: "project-1"},
+		Model:  ModelSelection{ChannelID: "channel", ModelKey: "model"},
+		Prompt: "海边日落", Business: BusinessRef{Application: "canvas", ProjectID: "project-1"},
 		IdempotencyKey: "key-1", TraceID: "trace-1",
 		Cost: CostAuthorization{QuoteHash: "quoted"},
 	}

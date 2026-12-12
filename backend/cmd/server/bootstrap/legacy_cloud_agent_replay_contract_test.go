@@ -138,9 +138,16 @@ func TestReplayPresetUsesFrozenVersionAndDoesNotPrewarmContinuation(t *testing.T
 	}
 	draft := &cloudAgentRunDraft{userID: "user", conversationID: "child", req: agentTestRequest(), scope: &cloudAgentRunScope{PresetLookupSnapshots: frozen}}
 	draft.req.TaskProfile = "edit"
-	if err := s.cloudAgentPresetFreeze(draft); err != nil {
+	snapshots, tools, err := s.cloudAgentPresetFreeze(cloudAgentPresetFreezeFacts{
+		userID: draft.userID, parentID: draft.parentID, request: draft.req,
+		skillSnapshots: draft.skillSnapshots, scopeSnapshots: draft.scope.PresetLookupSnapshots,
+		businessTools: draft.definition.BusinessTools,
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
+	draft.skillSnapshots = snapshots
+	draft.definition.BusinessTools = tools
 	if len(draft.skillSnapshots) != 1 || draft.skillSnapshots[0].VersionID != frozen[0].VersionID {
 		t.Fatal("recipe source snapshot drifted")
 	}

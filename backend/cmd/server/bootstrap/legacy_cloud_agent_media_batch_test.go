@@ -16,9 +16,7 @@ func agentMediaBatchFixture(t *testing.T, extraNodes ...map[string]any) (*Host, 
 	t.Helper()
 	s, db, _ := agentMediaFixture(t)
 	// 执行器由测试逐步推进，避免后台 goroutine 与断言抢同一份检查点。
-	s.mediaBatchMu.Lock()
-	s.mediaBatchClosed = true
-	s.mediaBatchMu.Unlock()
+	s.closeCloudAgentMediaBatches()
 	_, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)

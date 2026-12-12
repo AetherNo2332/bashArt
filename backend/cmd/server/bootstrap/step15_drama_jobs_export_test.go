@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"gorm.io/driver/sqlite"
@@ -28,15 +29,15 @@ func newDramaExportTestRuntime(t *testing.T) (*drama.Runtime, *gorm.DB, string) 
 	t.Helper()
 	svc, db, dataDir := newDramaExportTestService(t)
 	repo := repository.New(db)
-	creationRun, err := newStep15CreationApplication(repo, svc, svc.Canvas().ValidateCanvasMediaAssets)
+	creationRun, err := newCreationApplication(repo, svc, svc.CanvasService.ValidateCanvasMediaAssets)
 	if err != nil {
 		t.Fatal(err)
 	}
-	creation, err := newStep15CreationRuntime(repo, svc, creationRun)
+	creation, err := newCreationRuntime(repo, svc, creationRun)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := newStep15DramaRuntime(step15DramaOptions{
+	runtime, err := newDramaRuntime(dramaOptions{
 		Service: svc, Repository: repo, Coordinator: svc.PlatformCoordinator(),
 		Generation: creation.Gateway, Skills: skills.New(repo, dataDir, nil),
 		Jobs: dramaExportTestJobOptions(svc, repo),
@@ -85,7 +86,7 @@ func newDramaExportTestService(t *testing.T) (*Host, *gorm.DB, string) {
 func dramaExportTestJobOptions(svc *Host, repo *repository.Repository) dramaJobsOptions {
 	return dramaJobsOptions{
 		Service: svc, Repository: repo, Coordinator: svc.PlatformCoordinator(),
-		Worker:              &dramaWorker{worker: svc.WorkerRuntime(), wake: make(chan struct{}, 1), dispatch: svc.WakeTaskDispatcher},
+		Worker:              drama.NewWorkerAdapter(drama.WorkerOptions{Lifecycle: svc.Process.Worker(), Dispatch: svc.Process.Wake}),
 		FFmpegBinary:        func() (string, error) { return "", errors.New("export must not execute ffmpeg") },
 		ProbeAudio:          func(context.Context, string) (bool, error) { return false, errors.New("export must not probe audio") },
 		ResolveVoiceProfile: svc.ProjectRuntime.ResolveVoiceProfile,
@@ -94,20 +95,20 @@ func dramaExportTestJobOptions(svc *Host, repo *repository.Repository) dramaJobs
 
 func configureDramaExportTestService(t *testing.T, repo *repository.Repository, svc *Host, dataDir string) {
 	t.Helper()
-	settings, err := newStep14SettingsRuntime(repo, svc, dataDir)
+	settings, err := newSettingsRuntime(repo, svc, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc.SettingsSecrets, svc.OSSSettings, svc.AgentSearchSettings = settings.Secrets, settings.OSS, settings.Search
-	svc.AnalyticsApplication, err = newStep14AnalyticsRuntime(repo, svc)
+	svc.AnalyticsApplication, err = newAnalyticsRuntime(repo, svc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.AppearanceRuntime, svc.DrawingRuntime, err = newStep15AppearanceRuntime(repo, svc, dataDir)
+	svc.AppearanceRuntime, svc.DrawingRuntime, err = newAppearanceRuntime(repo, svc, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.PlaybackRuntime, svc.VideoProcessingRuntime, svc.MediaBillingRuntime, err = newStep15MediaRuntime(repo, svc, dataDir)
+	svc.PlaybackRuntime, svc.VideoProcessingRuntime, svc.MediaBillingRuntime, err = newMediaRuntime(repo, svc, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,11 +122,11 @@ func configureDramaExportTestService(t *testing.T, repo *repository.Repository, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.ProjectRuntime, err = newStep15ProjectRuntime(repo, svc)
+	svc.ProjectRuntime, err = newProjectRuntime(repo, svc, &sync.Mutex{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareStep14ModelDomain(repo, svc); err != nil {
+	if err := composeModelRuntime(repo, svc); err != nil {
 		t.Fatal(err)
 	}
 }

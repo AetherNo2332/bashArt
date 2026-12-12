@@ -3,6 +3,7 @@ package generation
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -494,6 +495,19 @@ func StringField(payload map[string]interface{}, key string) string {
 // MetadataString 读取 metadata map 中的可选字符串值并去首尾空格。
 func MetadataString(metadata map[string]interface{}, key string) string {
 	return strings.TrimSpace(StringField(metadata, key))
+}
+
+// MetadataStringValues 把 metadata 中的 map 值归一化为去空格的字符串表。
+func MetadataStringValues(value interface{}) map[string]string {
+	result := map[string]string{}
+	values, ok := value.(map[string]interface{})
+	if !ok {
+		return result
+	}
+	for key, item := range values {
+		result[key] = strings.TrimSpace(fmt.Sprint(item))
+	}
+	return result
 }
 
 // DataURL 编码二进制载荷为 data URL。

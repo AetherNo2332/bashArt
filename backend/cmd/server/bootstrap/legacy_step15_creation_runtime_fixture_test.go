@@ -44,7 +44,7 @@ func legacyFixtureNewStep15CreationRuntime(repo *repository.Repository, svc *Hos
 	slot.GenerationGateway = gen
 	svc.CreationCatalog = legacyFixtureStep16CreationCatalog{svc}
 	start := func() {
-		svc.WorkerRuntime().GoLoop(func(ctx context.Context) {
+		svc.Process.Worker().GoLoop(func(ctx context.Context) {
 			ticker := time.NewTicker(time.Hour)
 			defer ticker.Stop()
 			for {

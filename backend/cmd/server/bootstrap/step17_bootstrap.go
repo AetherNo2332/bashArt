@@ -2,8 +2,14 @@ package bootstrap
 
 import (
 	"errors"
+	"log"
 	"yingce/backend/internal/agent/message"
+	sessioncontrolstore "yingce/backend/internal/agent/sessioncontrol/store"
+	"yingce/backend/internal/agent/sessionevent"
+	"yingce/backend/internal/agent/sessionmemory/store"
 	"yingce/backend/internal/agent/sessionprincipal"
+	sessionprincipalstore "yingce/backend/internal/agent/sessionprincipal/store"
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvas/agentadapter/runops"
@@ -57,7 +63,7 @@ func prepareStep17AgentFoundation(repo *repository.Repository, svc *Host, dataDi
 	if err != nil {
 		return err
 	}
-	control, err := newStep17SessionControl(repo, step17SessionControlHooks{
+	control, err := sessioncontrolstore.New(repo, sessioncontrolstore.Hooks{
 		RequireRun: svc.RequireAgentControlRun, Snapshot: svc.AgentControlSnapshot,
 		Authorize:  svc.AuthorizeAgentControlRun,
 		Apply:      svc.ApplyAgentControlDecision,
@@ -74,10 +80,10 @@ func prepareStep17AgentFoundation(repo *repository.Repository, svc *Host, dataDi
 	if err != nil {
 		return err
 	}
-	events, err := newStep17SessionEvents(repo)
-	if err != nil {
-		return err
+	if repo == nil {
+		return sessionevent.ErrUnavailable
 	}
+	events := &sessionevent.Service{Store: repo, Log: log.Printf}
 	svc.AgentWorkspaceRuntime = workspace
 	svc.AgentSchedulerRuntime = scheduler
 	svc.AgentWakeRuntime = wake
@@ -88,12 +94,12 @@ func prepareStep17AgentFoundation(repo *repository.Repository, svc *Host, dataDi
 	svc.AgentCanvasDocumentPortForStore = canvas.DocumentPortForStore
 	svc.CreateCloudAgentHoldingRun = canvas.CreateHoldingRun
 	svc.AgentSessionSkills = sessionSkills
-	svc.AgentSessionMemoryAdmin = &step17SessionMemoryStore{repo: repo}
+	svc.AgentSessionMemoryAdmin = store.NewAdmin(repo)
 	svc.AgentPrincipalStoreForStore = func(tx *repository.Repository) (sessionprincipal.Store, error) {
 		if tx == nil {
 			return nil, sessionprincipal.ErrUnavailable
 		}
-		return &step17SessionPrincipalStore{repo: tx}, nil
+		return sessionprincipalstore.New(tx), nil
 	}
 	svc.AgentCanvasCommandsForStore = func(tx *repository.Repository) (*commands.Service, error) {
 		host, err := newStep17CanvasHostForService(tx, svc)
@@ -108,7 +114,7 @@ func prepareStep17AgentFoundation(repo *repository.Repository, svc *Host, dataDi
 	svc.AgentSessionHistory = history
 	svc.AgentOperationsRuntime = operations
 	svc.AgentSessionEvents = events
-	svc.AgentPresencePublisher = &step17SessionPresence{hub: svc.CanvasRealtimeHub()}
+	svc.AgentPresencePublisher = agentadapter.NewSessionPresence(svc.CanvasRealtime)
 	return prepareStep17CanvasOperations(repo, svc)
 }
 
@@ -170,13 +176,12 @@ func prepareStep17CanvasOperations(repo *repository.Repository, svc *Host) error
 	}
 	svc.AgentCanvasDirectorRuns = step17CanvasDirectorReader{repo: repo}
 	svc.AgentCanvasDirector = newStep17CanvasDirectorOperation(repo, step17CanvasDirectorHooks{
-		Snapshot:      svc.AgentCanvasDirectorSnapshot,
-		Apply:         svc.ApplyAgentCanvasDirectorCommit,
-		Preview:       svc.PrepareAgentCanvasDirectorPreview,
-		BusinessError: svc.AgentCanvasDirectorBusinessError,
-		Wake:          svc.WakeAgentCanvasDirector,
+		Snapshot:       snapshotDirectorExecution,
+		Apply:          applyDirectorCommit,
+		canvasForStore: svc.AgentCanvasDirectorForStore,
+		BusinessError:  cloudAgentToolErrorIsBusiness,
+		Wake:           func() { svc.AgentOperationsRuntime.Wake() },
 	})
-	svc.AgentCanvasSplitModels = newStep17CanvasSplitModels(repo, svc.ResolveAgentCanvasSplitSelection)
 	svc.AgentCanvasNodeHosts = newStep17CanvasNodeHosts(step17CanvasNodeHooks{
 		Resolve: svc.ResolveAgentCanvasNodeSelection,
 		Issue:   svc.IssueAgentCanvasNodeSelection,
@@ -194,18 +199,14 @@ func prepareStep17CanvasOperations(repo *repository.Repository, svc *Host) error
 func prepareStep17MediaFoundation(repo *repository.Repository, svc *Host) error {
 	media, err := newStep17MediaBindings(repo, svc, step17MediaHooks{
 		Snapshot:             svc.AgentMediaSnapshot,
-		Apply:                svc.ApplyAgentMediaCommit,
 		RecordCompletion:     svc.RecordAgentMediaCompletion,
 		RecordCanvasMutation: svc.RecordAgentMediaCanvasMutation,
-		StartRunner:          svc.StartAgentMediaRunner,
-		Terminate:            svc.TerminateAgentMedia,
-		FinishCleanup:        svc.FinishAgentMediaCleanup,
-		VerifyDirectory:      svc.VerifyAgentMediaDirectory,
 	})
 	if err != nil {
 		return err
 	}
 	svc.AgentMedia = media.Runtime
+	svc.AgentCanvasSplitModels = newStep17CanvasSplitModels(repo, media.Runtime.ResolveSplitSelection)
 	svc.AgentMediaForStore = media.ForStore
 	svc.AgentMediaDraftForStore = media.DraftForStore
 	return nil

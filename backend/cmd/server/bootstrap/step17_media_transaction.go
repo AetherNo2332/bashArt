@@ -1,7 +1,6 @@
 package bootstrap
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"time"
@@ -15,17 +14,12 @@ import (
 	taskmod "yingce/backend/internal/task"
 )
 
-// These hooks only access shared checkpoint/canonical and original lifecycle
-// authority. All media decisions execute in mediaflow or the cmd adapters.
+// These hooks only access shared checkpoint/canonical authority. Lifecycle,
+// dispatch and writeback execute in mediaflow or the media adapters.
 type step17MediaHooks struct {
 	Snapshot             func(*model.CloudAgentExecution) (mediaflow.Run, error)
-	Apply                func(*model.CloudAgentExecution, mediaflow.Commit) error
 	RecordCompletion     func(*repository.Repository, *model.CloudAgentExecution, string, string) error
 	RecordCanvasMutation func(*repository.Repository, *model.CloudAgentExecution, canvasruntime.Mutation) error
-	StartRunner          func(string, string, func(context.Context) error) error
-	Terminate            func(mediaflow.Run, string) error
-	FinishCleanup        func(context.Context, mediaflow.Run) error
-	VerifyDirectory      func(mediaflow.Run) error
 }
 
 type step17MediaTransaction struct {

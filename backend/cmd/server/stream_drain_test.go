@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/handler"
@@ -29,7 +30,7 @@ import (
 )
 
 func TestServerDrainClosesSubscriptionsAndFinishesOrdinaryRequest(t *testing.T) {
-	status := newSystemStatus(nil, nil)
+	status := newSystemStatus(nil, nil, nil)
 	router := gin.New()
 	router.Use(status.drainEventStreams)
 	for _, path := range []string{"/internal-agent/events", "/api/agent/runs/:id/events", "/api/tasks/:id/text-events"} {
@@ -138,7 +139,7 @@ func TestServerDrainClosesRealSSERoutesAndFinishesOrdinaryWrite(t *testing.T) {
 
 	repo := repository.New(db)
 	dataDir := t.TempDir()
-	svc := newAppService(repo, dataDir)
+	svc := bootstrap.New(repo, dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
 	if err := prepareTaskServices(svc, repo, dataDir); err != nil {
 		t.Fatal(err)
@@ -146,7 +147,7 @@ func TestServerDrainClosesRealSSERoutesAndFinishesOrdinaryWrite(t *testing.T) {
 	handler.ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { handler.ConfigureRuntime(nil) })
 
-	status := newSystemStatus(db, svc)
+	status := newSystemStatus(db, &svc.Process, svc.ValidateRuntime)
 	router := gin.New()
 	router.Use(status.drainEventStreams)
 	api := router.Group("/api")
@@ -476,7 +477,7 @@ func prepareDrainProcessDatabase(t *testing.T, path string, dataDir string) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := newAppService(repository.New(db), dataDir)
+	svc := bootstrap.New(repository.New(db), dataDir)
 	if err := prepareTaskServices(svc, svc.HostRepository(), dataDir); err != nil {
 		_ = svc.Close()
 		t.Fatal(err)

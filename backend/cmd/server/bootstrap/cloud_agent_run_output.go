@@ -6,20 +6,29 @@ import (
 	"fmt"
 	"gorm.io/gorm"
 	"time"
-	"yingce/backend/internal/agent/conversation"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionconversation"
+	"yingce/backend/internal/agent/sessionskill"
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/canvas/agentadapter/readprojection"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/repository"
 )
 
-func (s *Host) cloudAgentExecutionOutput(userID string, identity cloudAgentRunIdentity, initial cloudAgentState, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
-	run, err := s.repo.CloudAgent(userID, identity.ID)
+type cloudAgentOutputDeps struct {
+	run        func(string, string) (*model.CloudAgentExecution, error)
+	task       func(string, string) (*model.Task, error)
+	events     func(string, *model.CloudAgentExecution, *cloudAgentRuntime, int, int, ...bool) []cloudAgentEvent
+	eventCount func(string, *model.CloudAgentExecution, *cloudAgentRuntime) int
+	orders     func(string, []string) (map[string]model.BillingOrder, error)
+}
+
+func cloudAgentExecutionOutput(deps cloudAgentOutputDeps, userID string, identity cloudAgentRunIdentity, initial cloudAgentState, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
+	run, err := deps.run(userID, identity.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -40,11 +49,11 @@ func (s *Host) cloudAgentExecutionOutput(userID string, identity cloudAgentRunId
 	if len(options) > 0 {
 		view = options[0]
 	}
-	out.Events, err = sessionEventValues(s.cloudAgentRunEventsForView(userID, run, &state, view.SinceSeq, view.EventLimit, view.FromStart))
+	out.Events, err = sessionEventValues(deps.events(userID, run, &state, view.SinceSeq, view.EventLimit, view.FromStart))
 	if err != nil {
 		return nil, err
 	}
-	out.SetEventPage(state.EventSeqBase, s.cloudAgentRunEventCount(userID, run, &state), view)
+	out.SetEventPage(state.EventSeqBase, deps.eventCount(userID, run, &state), view)
 	if approval := cloudAgentApprovalOutput(state.Approval); approval != nil {
 		out.Approval, err = json.Marshal(approval)
 		if err != nil {
@@ -58,7 +67,7 @@ func (s *Host) cloudAgentExecutionOutput(userID string, identity cloudAgentRunId
 	out.PendingDirectorPreview = cloudAgentPendingDirectorPreview(run, &state)
 	out.SkillRuntimeMode = kernel.FirstNonEmpty(state.SkillRuntimeMode, cloudAgentSkillRuntimeLegacy)
 	if stateErr == nil && state.ActiveTaskID != "" && (run.Status == "running" || run.Status == "queued") {
-		active, err := s.repo.TaskForUser(userID, state.ActiveTaskID)
+		active, err := deps.task(userID, state.ActiveTaskID)
 		if err != nil {
 			return nil, err
 		}
@@ -66,11 +75,11 @@ func (s *Host) cloudAgentExecutionOutput(userID string, identity cloudAgentRunId
 			out.ActiveMessage = message
 		}
 	}
-	out.Skills, err = cloudAgentPublicSkillValues(cloudAgentRunPublicSkills(state.Skills))
+	out.Skills, err = cloudAgentPublicSkillValues(sessionskill.PublicSkills(state.Skills))
 	if err != nil {
 		return nil, err
 	}
-	orders, err := s.repo.BillingOrdersByTaskIDs(userID, state.TaskIDs)
+	orders, err := deps.orders(userID, state.TaskIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +92,17 @@ func cloudAgentPendingDirectorPreview(run *model.CloudAgentExecution, state *clo
 	}
 	return cloudAgentPendingDirectorPreviewFields(run, state.DirectorPreview)
 }
-func cloudAgentPendingDirectorPreviewFields(run *model.CloudAgentExecution, preview *cloudAgentDirectorPreview) *CloudAgentPendingDirectorPreview {
+
+// cloudAgentApprovalOutput redacts prepared media before the public run view.
+func cloudAgentApprovalOutput(approval *cloudAgentApproval) *cloudAgentApproval {
+	if approval == nil {
+		return nil
+	}
+	copy := *approval
+	copy.Prepared = approval.Prepared.publicView()
+	return &copy
+}
+func cloudAgentPendingDirectorPreviewFields(run *model.CloudAgentExecution, preview *canvasruntime.DirectorPreview) *CloudAgentPendingDirectorPreview {
 	if run == nil || preview == nil || run.WaitKind != canvasruntime.DirectorPreviewWaitKind || run.WaitID != preview.RequestID || cloudAgentRunTerminal(run.Status) {
 		return nil
 	}
@@ -98,16 +117,6 @@ func cloudAgentPendingDirectorPreviewFields(run *model.CloudAgentExecution, prev
 }
 func cloudAgentRunActiveMessage(state *cloudAgentRuntime, active *model.Task) map[string]string {
 	return agentruntime.ActiveRunMessage(active.ID, state.ActiveTextDraft, active.TextDraft)
-}
-func cloudAgentRunPublicSkills(skills []cloudAgentSkill) []cloudAgentSkill {
-	out := make([]cloudAgentSkill, 0, len(skills))
-	for _, skill := range skills {
-		skill.Instruction = ""
-		skill.Files = nil
-		skill.NativeFiles = nil
-		out = append(out, skill)
-	}
-	return out
 }
 func cloudAgentRunSpentCredits(spent float64, orders map[string]model.BillingOrder) float64 {
 	values := make([]agentruntime.CreditOrder, 0, len(orders))
@@ -216,7 +225,7 @@ func validateCloudAgentRuntimeAutoMedia(_ *model.CloudAgentExecution, state *clo
 	if current.Function.Name != "generate_media" {
 		return errors.New("Agent runtime auto media preparation is not attached to a media call")
 	}
-	if state.AutoPreparedCallHash != cloudAgentApprovalCallHash(current) {
+	if state.AutoPreparedCallHash != canvasruntime.ApprovalCallHash(current) {
 		return errors.New("Agent runtime auto media preparation does not match current call")
 	}
 	return nil
@@ -226,7 +235,7 @@ func validateCloudAgentExecutionPolicy(state *cloudAgentRuntime) error {
 }
 func validateCloudAgentPolicySnapshot(snapshot cloudAgentPolicySnapshot) error {
 	view := cloudAgentPolicyValidation(snapshot)
-	if err := agentruntime.ValidatePolicyHeader(view, cloudAgentCompilerVersion, cloudAgentCapabilitySetVersion); err != nil {
+	if err := agentruntime.ValidatePolicyHeader(view, cloudAgentCompilerVersion, canvasruntime.CapabilitySetVersion); err != nil {
 		return err
 	}
 	system, media, err := prompts.LoadAgentPolicies()
@@ -238,7 +247,7 @@ func validateCloudAgentPolicySnapshot(snapshot cloudAgentPolicySnapshot) error {
 		return fmt.Errorf("load general Agent policy: %w", err)
 	}
 	return agentruntime.ValidatePolicyCompatibility(view, agentruntime.CurrentPolicy{
-		Compiler: cloudAgentCompilerVersion, CapabilityVersion: cloudAgentCapabilitySetVersion, CapabilityHash: cloudAgentCapabilitySetHash(),
+		Compiler: cloudAgentCompilerVersion, CapabilityVersion: canvasruntime.CapabilitySetVersion, CapabilityHash: canvasruntime.CapabilitySetHash(),
 		System:  agentruntime.PolicyIdentity{ID: system.ID, Version: system.Version, Hash: system.Hash},
 		General: agentruntime.PolicyIdentity{ID: general.ID, Version: general.Version, Hash: general.Hash},
 		Media:   agentruntime.PolicyIdentity{ID: media.ID, Version: media.Version, Hash: media.Hash}, Profiles: cloudAgentCurrentPolicyProfiles(),
@@ -391,23 +400,6 @@ func (s *Host) CloudAgentConversationRuns(userID, conversationID, after string, 
 	return s.AgentSessionHistory.Runs(userID, conversationID, after, limit)
 }
 
-func (s *Host) cloudAgentConversationCreateRequest(run *model.CloudAgentExecution, state *cloudAgentRuntime, args cloudAgentConversationCreateArgs, name, prompt string) (CloudAgentRequest, error) {
-	if state == nil || run == nil {
-		return CloudAgentRequest{}, sessionconversation.ErrUnavailable
-	}
-	return sessionconversation.CreateRequest(cloudAgentFocusResolver{s}, run.UserID, run.ID, state.Request, args, name, prompt)
-}
-func cloudAgentConversationSelectModel(req *CloudAgentRequest, args cloudAgentConversationCreateArgs) {
-	sessionconversation.SelectModel(req, args)
-}
-func cloudAgentConversationMessageText(raw string) (string, error) {
-	text, err := conversation.MessageText(raw)
-	if err != nil {
-		return "", kernel.BadAuthRequest(err.Error())
-	}
-	return text, nil
-}
-
 const AgentSDKContractVersion = agentruntime.SDKContractVersion
 
 type AgentBusinessScope = agentruntime.BusinessScope
@@ -536,8 +528,6 @@ func (r cloudAgentFocusResolver) ResolveFocusTitles(userID, scopeID string, titl
 	return r.svc.cloudAgentResolveConversationFocusTitles(userID, scopeID, titles)
 }
 
-type cloudAgentConversationCreateArgs = sessionconversation.CreateArgs
-
 // Raw codecs preserve the existing skill objects and fail instead of dropping
 // an unencodable payload from the public view.
 func cloudAgentPublicSkillValues(skills []cloudAgentSkill) ([]json.RawMessage, error) {
@@ -553,4 +543,40 @@ func cloudAgentPublicSkillValues(skills []cloudAgentSkill) ([]json.RawMessage, e
 		result = append(result, raw)
 	}
 	return result, nil
+}
+
+type cloudAgentFocusSearch struct {
+	lookup func(string) ([]sessionconversation.FocusCandidate, error)
+}
+
+func (f cloudAgentFocusSearch) Lookup(title string) ([]sessionconversation.FocusCandidate, error) {
+	return f.lookup(title)
+}
+
+func (s *Host) cloudAgentResolveConversationFocusTitles(userID, canvasID string, titles []string) ([]string, error) {
+	_, _, doc, err := s.repo.CanvasDocumentMap(userID, canvasID)
+	if err != nil {
+		return nil, err
+	}
+	lookup := func(title string) ([]sessionconversation.FocusCandidate, error) {
+		raw, err := json.Marshal(map[string]any{"query": title})
+		if err != nil {
+			return nil, err
+		}
+		call := cloudAgentCall{ID: "conv-focus"}
+		call.Function.Name = "canvas_search_nodes"
+		call.Function.Arguments = string(raw)
+		result, err := canvasRuleResult(canvasruntime.SearchNodes(s.repo, userID, canvasID, canvasReadPortJSON(doc), call, readprojection.Default()))
+		if err != nil {
+			return nil, err
+		}
+		payload, _ := result.(map[string]any)
+		nodes := creationMaps(payload["nodes"])
+		candidates := make([]sessionconversation.FocusCandidate, 0, len(nodes))
+		for _, node := range nodes {
+			candidates = append(candidates, sessionconversation.FocusCandidate{ID: stringField(node, "id"), Name: stringField(node, "title")})
+		}
+		return candidates, nil
+	}
+	return sessionconversation.ResolveFocusTitles(cloudAgentFocusSearch{lookup: lookup}, titles)
 }

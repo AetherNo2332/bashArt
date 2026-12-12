@@ -93,7 +93,11 @@ func TestShortplayAgentCheckpointRollsBackAssetAndCanvas(t *testing.T) {
 	call.Function.Arguments = `{"action":"create","kind":"character","name":"回滚角色"}`
 	rollback := errors.New("checkpoint rejected")
 	err := svc.repo.Transaction(func(tx *repository.Repository) error {
-		if _, err := applyCloudAgentShortplayAsset(tx, "owner", "sp-rollback-c1", call, RuntimePolicySetting{}, svc.ShortplayService); err != nil {
+		port, err := agentBusinessRead(svc, tx)
+		if err != nil {
+			return err
+		}
+		if _, err := applyCloudAgentShortplayAsset(port, "owner", "sp-rollback-c1", call); err != nil {
 			return err
 		}
 		_, _, doc, err := tx.CanvasDocumentMap("owner", "sp-rollback-c1")

@@ -48,7 +48,7 @@ func newSQLiteTestDB(t *testing.T) *gorm.DB {
 func startDeletionTestWorkers(t *testing.T, svc *Host) {
 	t.Helper()
 	// 只启用生命周期跟踪，不启动生成、支付等无关的周期 worker。
-	svc.backgroundWorkers().Start()
+	svc.Process.Worker().Start()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

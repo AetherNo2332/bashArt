@@ -71,7 +71,7 @@ func (s Snapshot) Watermark() CanvasWatermark {
 var OperationTypes = []string{"add_node", "update_node", "delete_node", "duplicate_node", "select_node_version", "use_media_version", "extract_media_version", "set_parent", "connect_nodes", "delete_connection", "update_connection", "replace_text", "reorder_nodes", "reorder_connections", "reorder_rows", "edit_drawing", "edit_storyboard", "bind_storyboard_output", "edit_batch_table", "edit_image_batch", "create_previs_scene", "edit_previs_scene", "delete_previs_scene", "bind_asset", "bind_resource", "bind_character", "rename_canvas", "delete_canvas", "edit_canvas_settings", "edit_timeline", "migrate_references"}
 
 type Snapshot struct {
-	Protocol          int              `json:"protocolVersion"`
+	Protocol int `json:"protocolVersion"`
 	CanvasWatermark
 	Document          Document         `json:"document"`
 	EntityVersions    map[string]int64 `json:"entityVersions"`
@@ -86,7 +86,7 @@ type Snapshot struct {
 const ActorKindAgent = "agent"
 
 type Receipt struct {
-	Protocol          int              `json:"protocolVersion"`
+	Protocol int `json:"protocolVersion"`
 	CanvasWatermark
 	OperationID       string           `json:"operationId"`
 	ClientID          string           `json:"clientId"`
@@ -136,6 +136,7 @@ func (r Receipt) MarshalJSON() ([]byte, error) {
 		Reset:             r.Reset,
 	})
 }
+
 type CreateCanvasRequest struct {
 	OperationID       string      `json:"operationId"`
 	ClientID          string      `json:"clientId"`

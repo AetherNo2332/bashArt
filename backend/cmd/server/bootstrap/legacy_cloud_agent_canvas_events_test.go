@@ -135,7 +135,7 @@ func TestCloudAgentCanvasPatchesPersistDraftSubmissionAndAllTerminalStates(t *te
 			if draftRev < 1 || subRev != draftRev+1 || compRev != subRev+1 {
 				t.Fatalf("discontinuous Agent revision: draft=%v submit=%v complete=%v", draft["revision"], submission["revision"], completion["revision"])
 			}
-			history, err := s.Canvas().CanvasHistory("user", "agent-canvas")
+			history, err := s.CanvasService.CanvasHistory("user", "agent-canvas")
 			if err != nil || len(history.Snapshots) == 0 || history.CurrentRevision != compRev {
 				t.Fatalf("Agent save did not retain history/revision: %+v %v", history, err)
 			}
@@ -177,15 +177,15 @@ func TestCloudAgentMediaImageSourceHasActionableCorrection(t *testing.T) {
 	s, _, args := agentMediaFixture(t)
 	run, state := agentMediaRun(t, s, args, "request_approval")
 	args.SourceNodeID = "cat"
-	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, args)); err == nil || !strings.Contains(err.Error(), "referenceNodeIds") {
+	if _, _, err := mediaTaskForCall(s.AgentMedia, run, &state, agentMediaPublicCall(t, s, args)); err == nil || !strings.Contains(err.Error(), "referenceNodeIds") {
 		t.Fatalf("image source must point to the correct field: %v", err)
 	}
 	args.ReferenceNodeIDs = []string{"hero"}
-	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, args)); err == nil || !strings.Contains(err.Error(), "sourceNodeId 仅接受可作为文本输入") {
+	if _, _, err := mediaTaskForCall(s.AgentMedia, run, &state, agentMediaPublicCall(t, s, args)); err == nil || !strings.Contains(err.Error(), "sourceNodeId 仅接受可作为文本输入") {
 		t.Fatalf("nonduplicate image source must also be rejected: %v", err)
 	}
 	args.SourceNodeID = ""
-	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, args)); err != nil {
+	if _, _, err := mediaTaskForCall(s.AgentMedia, run, &state, agentMediaPublicCall(t, s, args)); err != nil {
 		t.Fatalf("reference-only image-to-video should be valid: %v", err)
 	}
 }

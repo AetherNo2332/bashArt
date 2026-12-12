@@ -55,6 +55,28 @@ description: 当前项目已实现功能的手工验证清单与未确认边界
 - 未验证：未运行 `bun run build`，未做浏览器验收（SSE 断线重连与游标续传的真实链路）。
 - 未验证：通用引擎（`web/src/lib/event-sync`）目前仍无生产消费者，上述后端改动只由既有 `canvas-event-consumer` 80 例编排测试与后端包测试覆盖，没有端到端实测。
 
+## Phase 2 B2 续批 + B3a 合流（2026-12-11）
+
+- B2 已真实删除 13 个候选生产文件（pressure、pi native compaction、pi snapshot、context compaction、historical images、vision tail、empty output、pi checkpoint、context budget、context frame、step timeout、pi compaction、pi skill file）；合并 B3a 后 bootstrap 178 文件 / 33,141 行 / Host 426 方法。B2 候选最终 17/17 全部删除（含 preflight、usage_anchor、output_recovery 三批），不能用 B3a 迁出的 8 个 store 文件替代这部分 Agent 职责归位。
+- B3a 已把 `step15_drama_store*` / `step15_project_store*` 共 8 文件迁至 `internal/{drama,project}/store`，并加入 `composeDramaRuntime` / `composeProjectRuntime`；这两个 compose 入口当前只是转发包装，不代表 Host 装配已解耦。G5 删除 8 条路径，composition 删除 4 条已失效额度，总行数按 B2+B3a 合流实测重算为 33,141。
+- 架构守卫已移除单文件 600 行硬限制；函数长度/圈复杂度、G5 总体收缩、O3、协议 map 与边界约束保持。
+- B3a 第二批 7 个提交已整批合入：step14 实例注入、project host 窄端口、media/channel/settings 晚绑定修复；合流 177 文件 / 33,100 行，删除 6 条剩余 stale 额度并清理 80 行零引用别名。受控 rename 守卫与映射内 step 债务重命名见下。
+- B2 最后三批已收口：删除 `cloud_agent_preflight.go`（270 行）、`cloud_agent_usage_anchor.go`（606 行）、`cloud_agent_output_recovery.go`（547 行）；组合根 174 文件 / 32,584 行 / Host 418 方法 / 678 条 composition allowance。prewarm/read/node/director/stop/lease 归 `runops`，preflight 归 `mediaflow`，usage 归 `agent/runtime`，generation batch 归 `sessiontask`，runtime context 归 `canvasruntime`，read projection 归 `readprojection`，recovery ports 归 `runlife`；新增 test-only shims，不新增 bootstrap 生产文件。
+- B2 行为约束：租约快照/恢复、director 审批端口、生成终态 fast path、画布读取 media_versions 分支与 wire JSON 键保持；`handler.AgentApprovalPort` 由 `cmd/server` 适配器满足。完整 bootstrap 仍有 9 个既有失败（pristine HEAD 复现），业务全量回归未跑。
+- 已知未通过：`TestCloudAgentAskUserFormPayload`（`maxRounds` 类型退化）、`TestCloudAgentPlanUpdateAndPending`（`pendingTitles` 类型退化），以及 B3a 报告的 shortplay 绑定/回滚用例；`P2-B1-VERIFY` 的 mediaflow 原子性/回放负例仍未执行。不得据编译或五项快检宣称通过。
+- 本阶段只运行 VM3 五项快速必检；业务全量、PostgreSQL/Redis、Provider、SSE 与跨账号/租约/幂等验收留待 bootstrap 拆空后统一执行。
+- 受控 rename 守卫已落地并完成 B3a 实测映射的三批语义重命名：61 个 `step13–16` 生产文件、215 条 composition 债务 ID；重命名批次完成时 G5 177 文件 / 33,093 行，composition 701 条 allowance / 215 条 move；B2 收口后为 174 文件 / 32,584 行、678 条 allowance。守卫要求旧路径/旧 ID 删除、目标非 step、一次性证据、文件与行数不增长、额度 max 不增。
+- 重命名实测偏差：`step15GenerationStore` → `creationGenerationStore`（避免与 step16 同名）、`step15Workbench` → `creationWorkbench`（避免与 `internal/workbench` 导入冲突）；`step16AuthHost` 改名同步调整测试 fixture 别名。
+- 剩余 step 命名：14 个未入 B3a 映射的生产文件（`step15_drama_jobs_{commit,media,tail}`、`step16_access_models`、`step16_eagle_runtime`、`step16_generation_{ark,codec,dispatch,effects,legacy}`、`step16_provider_transport_wire`、`step16_proxy_runtime`、`step16_task_host_wire`、`step16_task_media_lifecycle`）与 68 个 step 标识符（wire/error/helper 等）尚未重命名，需下一版映射后再动；不得为凑数改文件名。
+- 本批验证：完整 `go test ./internal/architecture`、`go run ./cmd/check-architecture-baseline --base origin/main`、`go build ./cmd/server/bootstrap`、`go vet ./cmd/server/bootstrap` 通过；各批 VM3 五项快检已通过，最终版本提交的 VM3 与业务全量回归仍待执行。
+
+## Phase 2 第一批 · 兼容投影与领域归位（未完成）
+
+- 历史结果类型投影集中到既有兼容边界；视觉和上下文仅替换变化部分，保留原消息对象及具体数字类型。新增纯规则测试与迁移后的视觉测试尚未执行。
+- 媒体 dispatch 附件与批次控制使用同一事务的比较式 patch；新增身份、revision、调用正文、游标、并发获胜状态、回放和失败回滚负例均未执行，不能据静态检查关闭硬门禁。
+- Context、Pi、恢复及画布规则已部分接入领域 owner，但仅实际删除 `cloud_agent_stuck.go`，bootstrap 200→199；至少 18 文件迁出的退出目标尚差 17 文件。剩余操作 owner、事务绑定和 ToolState 双向同步见 `docs/design/phase2-b1-b2-first-batch.md`。
+- 本批仅执行 VM3 五项快速检查；最终提交结果待施工记录补齐。业务全量、PostgreSQL/Redis/Provider 烟测和媒体专项行为测试未运行。
+
 ## bootstrap 防膨胀守卫（G5–G8）
 
 - Step 18 兼容与 fixture 现场已固定为 `9dfaaf359`，VM3 的格式、架构测试、跨版本基线、vet、build 五项快速必检通过；build 临时目录使用 VM3 内存盘。未执行业务全量测试。
@@ -612,7 +634,7 @@ description: 当前项目已实现功能的手工验证清单与未确认边界
 - [ ] 让 Agent 搜索节点、精读正文、读缓存重放（同参重复读）：命中提示与错误重放（含字段级与 rowId 类错误）与之前一致。
 - [ ] 让 Agent 填错工具参数、一批里塞多个写入调用：准入拒绝原因、写入失败后同批取消的提示与之前一致。
 - [ ] 让 Agent 拆镜（首次审批、批准后提交）与生成回写：审批预览、提交回执、生成摘要与版本采用提示与之前一致。
-- [ ] 撤销一次 Agent 运行：链上有生成任务或快照不完整时拒绝，画布刚被编辑或节点被租约锁定时提示冲突，正常路径恢复到运行前。
+- [x] Agent 画布撤销入口已按远端契约退役；运行 mutation 审计与写入新鲜度检查保留。
 
 ## Agent 技术债偿还（第四批）
 
@@ -620,7 +642,7 @@ description: 当前项目已实现功能的手工验证清单与未确认边界
 - [ ] 让 Agent 填错工具参数（缺字段、类型错、多余字段）：回执里的报错与示例和之前一致，模型能据此改对。
 - [ ] Agent 连线到不兼容节点（角色卡连文本、视频连图片生成、配音连多个角色卡）：拒绝原因与之前一致；连接分镜行和媒体转换节点正常。
 - [ ] 运行中插话、发问题，以及让 Agent 拉起子代理（并发与总数到上限时）：排队、拒绝和重放回执与之前一致。
-- [ ] 撤销一次 Agent 运行：画布之后被编辑过时提示冲突，未被编辑时恢复到运行前。
+- [x] Agent 画布撤销入口已按远端契约退役；运行 mutation 审计与写入新鲜度检查保留。
 
 ## Agent 技术债偿还（第三批）
 
@@ -653,7 +675,7 @@ description: 当前项目已实现功能的手工验证清单与未确认边界
 
 ## Agent 架构守卫
 
-- 已实现：`backend/internal/architecture` 用 AST 检查云端 Agent 代码（app 的 `cloud_agent*.go`、`agent_*.go`，handler 的 `agent*.go`、`internal_agent.go`，以及 `agentcontext`、`agentmemory`）：单文件不超过 600 行、函数和闭包不超过 120 行、圈复杂度不超过 20，域包不得 import app/service，导出 API 不暴露非类型化 map。CI 的 Backend tests（rest）在全量测试前单独运行。
+- 已实现：`backend/internal/architecture` 用 AST 检查云端 Agent 代码（app 的 `cloud_agent*.go`、`agent_*.go`，handler 的 `agent*.go`、`internal_agent.go`，以及 `agentcontext`、`agentmemory`）：单文件行数硬上限已于 2026-12-11 取消；函数和闭包不超过 120 行、圈复杂度不超过 20，域包不得 import app/service，导出 API 不暴露非类型化 map。CI 的 Backend tests（rest）在全量测试前单独运行。
 - 已实现：存量 183 条登记在 `baseline.json`（超大文件 11、长函数 43、高复杂度 109、导出 map 20），每条为精确 ID 和冻结值；新增或增长失败，改善后不下调也失败。
 - [ ] 在 PR 上故意让一个 Agent 函数超过 120 行或复杂度超过 20，确认 CI 的「Check Agent architecture」失败并列出该函数；改回后通过。
 - [ ] 拆分 `cloud_agent_runtime.go` 的 `executeCloudAgentToolCallAttempt` 后，按失败信息下调或删除对应基线条目，确认工具调用、审批、重试与生成任务行为不变。

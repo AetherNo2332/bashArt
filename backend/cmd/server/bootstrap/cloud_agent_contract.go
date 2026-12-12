@@ -8,9 +8,14 @@ import (
 	"strconv"
 	"yingce/backend/internal/agent/checkpointpatch"
 	agentcontext "yingce/backend/internal/agent/context"
+	"yingce/backend/internal/agent/conversation"
+	"yingce/backend/internal/agent/pi"
+	agentreceiptcontract "yingce/backend/internal/agent/receipt"
 	"yingce/backend/internal/agent/runlife"
 	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/agent/sessionconversation"
 	"yingce/backend/internal/agent/sessionevent"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -21,13 +26,150 @@ const (
 	cloudAgentPhaseAwaitingFirstStep   = "awaiting_first_step"
 	cloudAgentHoldingOperation         = agentruntime.HoldingOperation
 	cloudAgentContractSnapshotVersion  = 1
+	cloudAgentStepOperation            = agentruntime.StepOperation
+	cloudAgentMaxOutputBytes           = agentcontext.MaxOutputBytes
+	cloudAgentRuntimeContextMarker     = agentcontext.RuntimeContextMarker
+	cloudAgentContextSourceKey         = agentcontext.ContextSourceKey
 )
+
+type cloudAgentTokenAnchor = agentruntime.TokenAnchor
+
+func cloudAgentAnchorSelection(request CloudAgentRequest) agentruntime.ModelSelection {
+	return agentruntime.SelectionFor(request)
+}
+func cloudAgentInheritedTokenAnchor(parent *cloudAgentRuntime, request CloudAgentRequest) *cloudAgentTokenAnchor {
+	if parent == nil {
+		return nil
+	}
+	return agentruntime.InheritTokenAnchor(parent.TokenAnchor, cloudAgentAnchorSelection(parent.Request), cloudAgentAnchorSelection(request))
+}
+func cloudAgentRequestSignature(state *cloudAgentRuntime, canonical canonicalAgentRequest, channelID, model string) string {
+	if state == nil {
+		return ""
+	}
+	tools, _ := json.Marshal(canonical.Tools)
+	return agentruntime.RequestSignature(cloudAgentAnchorSelection(state.Request), channelID, model, canonical.SystemPrompt, tools)
+}
+func cloudAgentStepSignature(state *cloudAgentRuntime) string {
+	if state == nil {
+		return ""
+	}
+	return cloudAgentRequestSignature(state, state.Canonical, "", "")
+}
+func cloudAgentExpireTokenAnchor(runID string, state *cloudAgentRuntime) {
+	if state == nil {
+		return
+	}
+	result := agentruntime.PlanAnchorExpiry(state.TokenAnchor, agentruntime.AnchorExpiryRequest{Selection: cloudAgentAnchorSelection(state.Request), LastModel: state.LastStepModel, LastChannelID: state.LastStepChannelID})
+	state.TokenAnchor = result.Decision.Anchor
+	cloudAgentApplyUsageEvents(runID, state, result)
+}
+func cloudAgentExpireTokenAnchorForSelection(runID string, state *cloudAgentRuntime) {
+	if state == nil {
+		return
+	}
+	result := agentruntime.PlanAnchorExpiry(state.TokenAnchor, agentruntime.AnchorExpiryRequest{Selection: cloudAgentAnchorSelection(state.Request)})
+	state.TokenAnchor = result.Decision.Anchor
+	cloudAgentApplyUsageEvents(runID, state, result)
+}
+func cloudAgentExpireTokenAnchorForRequest(runID string, state *cloudAgentRuntime, _ int, _ string, model, channelID string) {
+	if state == nil {
+		return
+	}
+	transition, changed := agentruntime.ExpireTokenAnchor(state.TokenAnchor, model, channelID)
+	if changed {
+		state.event(runID, "context_transition", map[string]any{"kind": transition.Kind, "reason": transition.Reason, "text": transition.Text})
+	}
+}
+func cloudAgentPendingGenerationIndexID(state *cloudAgentRuntime) string {
+	if len(state.PendingGenerations) == 0 {
+		return ""
+	}
+	return state.PendingGenerations[0].TaskID
+}
 
 type cloudAgentHarnessPart = agentcontext.HarnessPart
 type cloudAgentHarnessSnapshot = agentruntime.HarnessSnapshot
 type cloudAgentContractSnapshot = agentruntime.ContractSnapshot
 
 var cloudAgentTextDigest = agentruntime.TextDigest
+
+type PiAgentToolSpec = pi.ToolSpec
+type PiPendingContextCompaction = pi.PendingContextCompaction
+type PiPendingInterjection = pi.PendingInterjection
+type PiAgentSessionEntry = pi.SessionEntry
+type PiAgentModelLimits = cloudAgentContextBudget
+type PiRunContextMessage = pi.RunContextMessage
+type PiAgentSnapshot = pi.Snapshot
+
+// Pi compaction wire contract. The worker submits only boundary metadata and
+// the server rebuilds message bodies from the Pi session tree.
+const cloudAgentPiCompactionProtocol = "canvas-pi-compaction/v1"
+
+type PiContextCompactionStart = pi.CompactionStart
+type PiContextCompactionView = pi.CompactionView
+type PiContextCompactionCommit = pi.CompactionCommitRequest
+
+type piCompactionEntry = pi.CompactionCommitEntry
+type piCompactionDetails = pi.CompactionDetails
+
+type cloudAgentPiCompactionStore interface {
+	CloudAgentPiSession(userID, conversationID string) (*model.CloudAgentPiSession, []model.CloudAgentPiEntry, error)
+	AppendCloudAgentPiSessionEntries(userID, conversationID, runID string, expectedRevision int64, activeLeafID string, entries []model.CloudAgentPiEntry) (int64, error)
+}
+
+func piCompactionSession(session *model.CloudAgentPiSession) pi.CompactionSession {
+	return pi.CompactionSession{ID: session.ID, ActiveRunID: session.ActiveRunID, ActiveLeafID: session.ActiveLeafID, Revision: session.Revision}
+}
+func piCompactionBoundary(c *cloudAgentContextCompaction) *pi.CompactionBoundary {
+	if c == nil {
+		return nil
+	}
+	return &pi.CompactionBoundary{OperationID: c.PiOperationID, SourceLeafID: c.PiSourceLeafID, FirstKeptEntryID: c.PiFirstKeptEntryID, SourceDigest: c.PiSourceDigest, SessionRevision: c.PiSessionRevision, TokensBefore: c.PiTokensBefore}
+}
+func cloudAgentPiCompactionOperationID(sessionID, runID string, input PiContextCompactionStart, sourceDigest string) string {
+	return pi.CompactionOperationID(sessionID, runID, input, sourceDigest)
+}
+func cloudAgentPiCompactionEntryForOperation(entries []model.CloudAgentPiEntry, operationID string) (piCompactionEntry, bool) {
+	raw := make([]json.RawMessage, 0, len(entries))
+	for _, entry := range entries {
+		raw = append(raw, json.RawMessage(entry.EntryJSON))
+	}
+	return pi.FindCompactionEntry(raw, operationID)
+}
+
+// piCompactionCommit carries one compaction commit into its checkpoint
+// transaction; updatedRevision receives the appended session revision.
+type piCompactionCommit struct {
+	userID, runID, operationID string
+	input                      PiContextCompactionCommit
+	entry                      piCompactionEntry
+	details                    piCompactionDetails
+	updatedRevision            *int64
+}
+
+type AgentContextScope = agentcontext.ContextScope
+type AgentContextPolicy = agentcontext.ContextPolicy
+type AgentContextSnapshot = agentcontext.ContextSnapshot
+
+type agentUserInstructionSnapshot = agentcontext.UserInstructionSnapshot
+type agentUserInstructionsPayload = agentcontext.UserInstructionsPayload
+
+const agentUserInstructionsPrefix = agentcontext.UserInstructionsPrefix
+
+var renderAgentUserInstructions = agentcontext.RenderUserInstructions
+var agentRequireIsolatedContext = agentcontext.RequireIsolated
+
+const (
+	cloudAgentConversationMessageMaxRunes = conversation.MessageMaxRunes
+	cloudAgentConversationSummaryRunes    = conversation.SummaryRunes
+	cloudAgentConversationNameMaxRunes    = conversation.NameMaxRunes
+	cloudAgentConversationDirectoryLimit  = sessionconversation.DirectoryLimit
+	cloudAgentConversationEventLimit      = sessionconversation.EventLimit
+)
+
+type cloudAgentConversationCreation = sessionconversation.Creation
+type cloudAgentConversationFacts = sessionconversation.Facts
 
 func cloudAgentAwaitingFirstStep(state *cloudAgentRuntime) bool {
 	return agentruntime.AwaitingFirstStep(cloudAgentFirstStepView(state))
@@ -68,12 +210,7 @@ func cloudAgentToolSchemaValues(tools []map[string]any) []agentruntime.ToolSchem
 }
 
 var cloudAgentHarnessMatchesSnapshot = agentruntime.HarnessMatchesSnapshot
-var cloudAgentHarnessEqual = agentruntime.HarnessEqual
-var cloudAgentOptionalTextEqual = agentruntime.OptionalTextEqual
 
-func (s *Host) cloudAgentHoldingTask(userID, runID, placeholderTaskID string) (*model.Task, error) {
-	return cloudAgentHoldingTaskFrom(s.repo, userID, runID, placeholderTaskID)
-}
 func cloudAgentHoldingTaskFrom(repo *repository.Repository, userID, runID, placeholderTaskID string) (*model.Task, error) {
 	var task *model.Task
 	err := agentruntime.RequireHoldingTask(runID, placeholderTaskID, agentruntime.HoldingTaskPorts{
@@ -380,4 +517,178 @@ func cloudAgentTranscriptValues(state *cloudAgentRuntime) ([]json.RawMessage, []
 		history = append(history, raw)
 	}
 	return canonical, history, nil
+}
+
+type cloudAgentContextPressure = agentcontext.Pressure
+
+func cloudAgentProjectedInputTokens(pressure cloudAgentContextPressure, state *cloudAgentRuntime) (int, string) {
+	var anchor *agentruntime.TokenAnchor
+	if state != nil {
+		anchor = state.TokenAnchor
+	}
+	return agentruntime.ProjectedInputTokens(pressure.EstimatedInputTokens, anchor)
+}
+
+func cloudAgentMetricInput(state *cloudAgentRuntime, actual ...canonicalAgentRequest) *agentcontext.MetricInput {
+	if state == nil {
+		return nil
+	}
+	canonical := state.Canonical
+	if len(actual) > 0 {
+		canonical = actual[0]
+	}
+	facts := &agentcontext.MetricInput{CompactionMessages: contextMetricJSON(state.Canonical.Messages), Messages: contextMetricJSON(canonical.Messages), Tools: contextMetricJSON(canonical.Tools), Envelope: contextMetricJSON(canonical), SystemPrompt: canonical.SystemPrompt, Anchor: state.TokenAnchor, Step: state.Step, OutputTokens: state.StepLimits.OutputTokens, Timeout: state.StepLimits.Timeout, SystemSegments: state.Policy.SystemSegments}
+	for _, section := range state.SystemPromptSections {
+		facts.Sections = append(facts.Sections, agentcontext.MetricSection{ID: section.ID, Label: section.Label, Text: section.Text})
+	}
+	if len(actual) == 0 && len(state.LastStepBreakdown) > 0 {
+		facts.FrozenBreakdown = contextMetricJSON(state.LastStepBreakdown)
+	}
+	return facts
+}
+
+var estimateCloudAgentTokens = agentcontext.EstimateTokens
+
+func (s *Host) cloudAgentContextPressure(canonical canonicalAgentRequest, prompt string, request CloudAgentRequest) cloudAgentContextPressure {
+	if s == nil || s.repo == nil {
+		return agentcontext.RequestPressure(nil, cloudAgentBudgetSelection(request), contextMetricJSON(canonical), prompt)
+	}
+	return agentcontext.RequestPressure(s.newCloudAgentBudgetHost(), cloudAgentBudgetSelection(request), contextMetricJSON(canonical), prompt)
+}
+
+func canonicalAgentRequestFromInput(input map[string]any) (canonicalAgentRequest, bool) {
+	requests, ok := input["agentRequests"].(map[string]any)
+	if !ok {
+		return canonicalAgentRequest{}, false
+	}
+	if requests["canonical"] == nil {
+		return canonicalAgentRequest{}, false
+	}
+	raw, err := json.Marshal(requests["canonical"])
+	if err != nil {
+		return canonicalAgentRequest{}, false
+	}
+	var canonical canonicalAgentRequest
+	if json.Unmarshal(raw, &canonical) != nil {
+		return canonicalAgentRequest{}, false
+	}
+	return canonical, true
+}
+
+var (
+	errPiNativePreparationInvalid  = pi.ErrPreparationInvalid
+	errPiNativePreparationTooLarge = pi.ErrPreparationTooLarge
+)
+
+// The expanded preparation and model call receipts survive worker loss. Node
+// supplies only boundary metadata; Go rebuilds message bodies from the Pi tree.
+type cloudAgentPiNativeCompaction = pi.NativeCompaction
+
+type cloudAgentPiNativeCall = pi.NativeCall
+
+type piNativePreparationFileOps = pi.PreparationFileOps
+
+type piNativePreparationMetadata = pi.PreparationMetadata
+
+type piNativePreparation = pi.NativePreparation
+
+type PiNativeCompactionModelRequest = pi.NativeModelRequest
+
+type PiNativeCompactionModelView = pi.NativeModelView
+
+type PiNativeCompactionComplete = pi.NativeComplete
+
+const cloudAgentContextCompactionOperation = agentcontext.CompactionOperation
+const (
+	cloudAgentMaxCompactionsPerRun = agentcontext.MaxCompactionsPerRun
+	cloudAgentContextKeepPairs     = agentcontext.KeepContextPairs
+)
+
+type cloudAgentContextCompaction = pi.ContextCompaction
+type cloudAgentPressureReading = agentcontext.PressureReading
+
+const cloudAgentRereadTargetMessage = canvasruntime.CloudAgentRereadTargetMessage
+
+var cloudAgentScrubModelValue = agentreceiptcontract.ScrubModelValue[any]
+
+const cloudAgentAdmissionBatchCancel = canvasruntime.CloudAgentAdmissionBatchCancel
+
+var cloudAgentAdmissionError = canvasruntime.CloudAgentAdmissionError
+
+const cloudAgentAdmissionInvalidOutput = canvasruntime.CloudAgentAdmissionInvalidOutput
+const cloudAgentAdmissionPermission = canvasruntime.CloudAgentAdmissionPermission
+const cloudAgentAdmissionSingleWrite = canvasruntime.CloudAgentAdmissionSingleWrite
+
+var cloudAgentAppendActivatedCategory = canvasruntime.CloudAgentAppendActivatedCategory
+var cloudAgentCanvasCommandDestructive = canvasruntime.CloudAgentCanvasCommandDestructive
+var cloudAgentCanvasCommandReadOnlyError = canvasruntime.CloudAgentCanvasCommandReadOnlyError
+var cloudAgentCanvasSummaryFromRaw = canvasruntime.CloudAgentCanvasSummaryFromRaw
+var cloudAgentCategoryChildren = canvasruntime.CloudAgentCategoryChildren
+var cloudAgentFieldError = canvasruntime.CloudAgentFieldError
+var cloudAgentIsToolCategory = canvasruntime.CloudAgentIsToolCategory
+var cloudAgentJSONArgumentError = canvasruntime.CloudAgentJSONArgumentError
+var cloudAgentLegacyStoryboardTool = canvasruntime.CloudAgentLegacyStoryboardTool
+var cloudAgentMissingRequiredArguments = canvasruntime.CloudAgentMissingRequiredArguments
+var cloudAgentProjectNodeFields = canvasruntime.CloudAgentProjectNodeFields
+var cloudAgentReceiptForAgent = canvasruntime.CloudAgentReceiptForAgent
+var cloudAgentReferenceMigrationRequired = canvasruntime.CloudAgentReferenceMigrationRequired
+var cloudAgentSafeToolError = canvasruntime.CloudAgentSafeToolError
+var cloudAgentScopedTools = canvasruntime.CloudAgentScopedTools
+var cloudAgentSelectAdvertisedTools = canvasruntime.CloudAgentSelectAdvertisedTools
+
+const cloudAgentToolAttemptLimit = canvasruntime.CloudAgentToolAttemptLimit
+
+var cloudAgentToolCategory = canvasruntime.CloudAgentToolCategory
+
+const cloudAgentToolDisclosureVersion = canvasruntime.CloudAgentToolDisclosureVersion
+const cloudAgentToolErrorCallSkipped = canvasruntime.CloudAgentToolErrorCallSkipped
+const cloudAgentToolErrorInvalidModelOutput = canvasruntime.CloudAgentToolErrorInvalidModelOutput
+
+var cloudAgentToolErrorIsBusiness = canvasruntime.CloudAgentToolErrorIsBusiness
+var cloudAgentToolErrorLabel = canvasruntime.CloudAgentToolErrorLabel
+
+const cloudAgentToolErrorPermission = canvasruntime.CloudAgentToolErrorPermission
+const cloudAgentToolErrorSchemaError = canvasruntime.CloudAgentToolErrorSchemaError
+const cloudAgentToolErrorStateConflict = canvasruntime.CloudAgentToolErrorStateConflict
+const cloudAgentToolErrorUnknown = canvasruntime.CloudAgentToolErrorUnknown
+const cloudAgentToolErrorUpstream = canvasruntime.CloudAgentToolErrorUpstream
+
+var cloudAgentToolNames = canvasruntime.CloudAgentToolNames
+var cloudAgentToolStringSchema = canvasruntime.CloudAgentToolStringSchema
+var cloudAgentToolText = canvasruntime.CloudAgentToolText
+var cloudAgentToolsNamed = canvasruntime.CloudAgentToolsNamed
+var cloudAgentVisibleTools = canvasruntime.CloudAgentVisibleTools
+var cloudAgentVisibleToolsForCategories = canvasruntime.CloudAgentVisibleToolsForCategories
+var errCloudAgentSnapshotConflict = canvasruntime.ErrCloudAgentSnapshotConflict
+var validateCloudAgentToolArguments = canvasruntime.ValidateCloudAgentToolArguments
+
+type cloudAgentCallAdmission = canvasruntime.CloudAgentCallAdmission
+type cloudAgentToolRepair = canvasruntime.CloudAgentToolRepair
+type cloudAgentEnvironmentConflict = canvasruntime.CloudAgentEnvironmentConflict
+type cloudAgentArgumentError = canvasruntime.ArgumentError
+type cloudAgentFieldArgumentError = canvasruntime.FieldArgumentError
+
+var cloudAgentStrictArgumentObjectError = canvasruntime.CloudAgentStrictArgumentObjectError
+
+const cloudAgentPrewarmResultBudgetSize = 256 << 10
+
+func cloudAgentNodeTypesFiltered(nodeType string) (map[string]any, error) {
+	raw, err := canvasruntime.NodeTypesFiltered(canvasruntime.NodeTypes(), nodeType)
+	if err != nil {
+		return nil, err
+	}
+	var result map[string]any
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+func cloudAgentNodeTypes() map[string]any { return canvasReadPortObject(canvasruntime.NodeTypes()) }
+
+func (state *cloudAgentRuntime) callLimitFacts() map[string]any {
+	limits := state.callLimits()
+	limits.StepsPerRun = limits.StepLimit(state.Request.Budget.MaxSteps)
+	return canvasruntime.RuntimeContextMessage(canvasruntime.RuntimeContext{
+		Kind: canvasruntime.RuntimeContextCallLimits, CallLimits: &limits, ReadToolCalls: state.ReadToolCalls,
+	})
 }

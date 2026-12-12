@@ -79,14 +79,14 @@ func TestAdminSystemPerformanceReportsSQLiteWithoutRedis(t *testing.T) {
 func TestClearAdminRuntimeCacheRejectsUnknownScopeAndAuditsLocalClear(t *testing.T) {
 	svc, db := newSystemPerformanceTestService(t)
 	admin := &model.User{ID: "admin-1", Role: model.UserRoleAdmin}
-	if ok, err := svc.coordinator.Allow(context.Background(), "user-1", 10, time.Hour); err != nil || !ok {
+	if ok, err := svc.PlatformCoordinator().Allow(context.Background(), "user-1", 10, time.Hour); err != nil || !ok {
 		t.Fatalf("seed local rate cache: ok=%v err=%v", ok, err)
 	}
 
 	if _, err := svc.ClearAdminRuntimeCache(context.Background(), admin, AdminCacheClearRequest{Scope: "all"}); authStatus(err) != 400 {
 		t.Fatalf("unknown scope error = %#v, want 400", err)
 	}
-	if svc.coordinator.LocalRateCount() != 1 {
+	if svc.PlatformCoordinator().LocalRateCount() != 1 {
 		t.Fatal("invalid scope changed local runtime cache")
 	}
 
@@ -107,8 +107,8 @@ func TestClearAdminRuntimeCacheRejectsUnknownScopeAndAuditsLocalClear(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.DeletedKeys != 1 || svc.coordinator.LocalRateCount() != 0 {
-		t.Fatalf("local clear result = %#v, remaining = %d", result, svc.coordinator.LocalRateCount())
+	if result.DeletedKeys != 1 || svc.PlatformCoordinator().LocalRateCount() != 0 {
+		t.Fatalf("local clear result = %#v, remaining = %d", result, svc.PlatformCoordinator().LocalRateCount())
 	}
 	if result.MemoryEntries != 2 {
 		t.Fatalf("memory entries = %d, want 2", result.MemoryEntries)
@@ -128,7 +128,7 @@ func TestClearAdminRuntimeCacheRejectsUnknownScopeAndAuditsLocalClear(t *testing
 func TestClearAdminRuntimeCacheUsesRedisWhitelist(t *testing.T) {
 	client := startSystemPerformanceRedis(t)
 	svc, db := newSystemPerformanceTestService(t)
-	svc.coordinator = platform.NewCoordinatorWithRedis(client, "system-performance-test")
+	svc.platform = platform.New(svc.repo, platform.NewCoordinatorWithRedis(client, "system-performance-test"), platformHost{svc: svc})
 	injectAdminPerformanceTestRuntime(t, svc)
 	admin := &model.User{ID: "admin-redis", Role: model.UserRoleAdmin}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -193,9 +193,9 @@ func newSystemPerformanceTestService(t *testing.T) (*Host, *gorm.DB) {
 		t.Cleanup(func() { _ = sqlDB.Close() })
 	}
 	svc := &Host{
-		repo:        repository.New(db),
-		dataDir:     dataDir,
-		coordinator: platform.NewCoordinatorWithRedis(nil, "local-test"),
+		repo:     repository.New(db),
+		dataDir:  dataDir,
+		platform: platform.New(repository.New(db), platform.NewCoordinatorWithRedis(nil, "local-test"), platformHost{}),
 	}
 	return injectAdminPerformanceTestRuntime(t, svc), db
 }

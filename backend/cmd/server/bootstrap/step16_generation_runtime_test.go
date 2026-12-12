@@ -11,7 +11,7 @@ import (
 )
 
 func TestStep16GenerationUnconfiguredFailsClosed(t *testing.T) {
-	for _, runtime := range []*step16GenerationRuntime{nil, {}} {
+	for _, runtime := range []*generationRuntime{nil, {}} {
 		if _, err := runtime.RunMode(context.Background(), generation.Input{Mode: "text"}); !errors.Is(err, generation.ErrExecutionUnavailable) {
 			t.Fatalf("RunMode error=%v", err)
 		}
@@ -29,8 +29,8 @@ func TestStep16GenerationUnconfiguredFailsClosed(t *testing.T) {
 }
 
 func TestStep16TextLateBindingDoesNotIssueRequests(t *testing.T) {
-	for _, get := range []func() *step16GenerationRuntime{nil, func() *step16GenerationRuntime { return nil }} {
-		runner := newStep16GenerationTextRunner(get, text.Host{}, nil)
+	for _, get := range []func() *generationRuntime{nil, func() *generationRuntime { return nil }} {
+		runner := newGenerationTextRunner(get, text.Host{}, nil)
 		config := generation.Config{BaseURL: "https://provider.example"}
 		if err := runner.Host.PostJSON(context.Background(), config, "/submit", nil, nil); !errors.Is(err, generation.ErrExecutionUnavailable) {
 			t.Fatalf("PostJSON error=%v", err)
@@ -47,7 +47,7 @@ func TestStep16ProviderTransportKeepsArkSuppression(t *testing.T) {
 		t.Fatalf("unconfigured execution error=%v", err)
 	}
 	client, err := providerTransportForContext(generation.WithoutExecutionEffects(ctx))
-	if err != nil || client != step16StandaloneTransport {
+	if err != nil || client != standaloneTransport {
 		t.Fatalf("suppressed transport=%T error=%v", client, err)
 	}
 }

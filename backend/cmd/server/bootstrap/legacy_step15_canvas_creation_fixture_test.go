@@ -19,8 +19,8 @@ func injectCanvasCreationTestRuntime(t *testing.T, svc *Host) {
 	if svc == nil || svc.repo == nil {
 		t.Fatal("canvas/creation fixture requires repository")
 	}
-	if svc.Canvas() == nil {
-		hub := svc.CanvasRealtimeHub()
+	if svc.CanvasService == nil {
+		hub := svc.CanvasRealtime
 		if hub == nil {
 			hub = canvas.NewRealtimeHub(nil)
 		}
@@ -35,7 +35,7 @@ func injectCanvasCreationTestRuntime(t *testing.T, svc *Host) {
 		svc.SubmitCanvasStoryboardInTx = runtime.SubmitStoryboardInTx
 	}
 	if svc.CreationApplication == nil {
-		run, err := legacyFixtureNewStep15CreationApplication(svc.repo, svc, svc.Canvas().ValidateCanvasMediaAssets)
+		run, err := legacyFixtureNewStep15CreationApplication(svc.repo, svc, svc.CanvasService.ValidateCanvasMediaAssets)
 		if err != nil {
 			t.Fatal(err)
 		}

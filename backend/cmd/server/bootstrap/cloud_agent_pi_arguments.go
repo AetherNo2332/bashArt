@@ -7,13 +7,16 @@ import (
 	"fmt"
 	"strings"
 	agentcapability "yingce/backend/internal/agent/capability"
+	agentcontextowner "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/pi"
 	agentregistry "yingce/backend/internal/agent/registry"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/agentcontext"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	projectagent "yingce/backend/internal/project/agentadapter"
 	"yingce/backend/internal/repository"
 )
 
@@ -42,30 +45,23 @@ func piHasRejectedArgumentState(state *cloudAgentRuntime, index int) bool {
 
 type piNativeReadBlock = pi.NativeReadBlock
 
-func (s *Host) validatePiNativeRawRead(repo *repository.Repository, userID string, state *cloudAgentRuntime, transcript []model.CloudAgentMessageRecord, callID string, isError bool) error {
-	return pi.ValidateNativeRawRead(pi.Messages(transcript), state.PiAssistantCheckpointTaskID, agentTaskProjectID(state.Request), callID, isError, piNativeReadPorts(repo, userID, state))
+type cloudAgentPiTaskStore interface {
+	TaskForUser(userID, id string) (*model.Task, error)
 }
-func piVerifyNativeReadRejection(repo *repository.Repository, userID string, state *cloudAgentRuntime, block piNativeReadBlock, callID string, isError bool) error {
-	return pi.VerifyNativeReadRejection(block, state.PiAssistantCheckpointTaskID, agentTaskProjectID(state.Request), callID, isError, piNativeReadPorts(repo, userID, state))
+
+func (s *Host) validatePiNativeRawRead(store cloudAgentPiTaskStore, userID string, state *cloudAgentRuntime, transcript []model.CloudAgentMessageRecord, callID string, isError bool) error {
+	return pi.ValidateNativeRawRead(pi.Messages(transcript), state.PiAssistantCheckpointTaskID, agentTaskProjectID(state.Request), callID, isError, piNativeReadPorts(store, userID, state))
 }
-func piNativeReadPorts(repo *repository.Repository, userID string, state *cloudAgentRuntime) pi.NativeReadPorts {
+func piNativeReadPorts(store cloudAgentPiTaskStore, userID string, state *cloudAgentRuntime) pi.NativeReadPorts {
 	return pi.NativeReadPorts{StrictArguments: cloudAgentStrictArgumentObjectError, Accepted: func(stop string) bool {
-		return cloudAgentStepStopDisposition(state, stop) == cloudAgentStepDispositionAccept
+		return cloudAgentStepStopDisposition(state, stop) == agentruntime.CloudAgentStepDispositionAccept
 	}, Task: func(id string) (pi.NativeReadTask, error) {
-		task, err := repo.TaskForUser(userID, id)
+		task, err := store.TaskForUser(userID, id)
 		if err != nil {
 			return pi.NativeReadTask{}, err
 		}
 		return pi.NativeReadTask{Succeeded: task.Status == model.TaskStatusSucceeded, ProjectID: task.ProjectID, Result: json.RawMessage(task.ResultJSON)}, nil
 	}}
-}
-func piNativeReadRawArguments(block piNativeReadBlock, isError bool) (string, bool) {
-	return pi.NativeReadRawArguments(block, isError, cloudAgentStrictArgumentObjectError)
-}
-func piNativeReadMatchesBilledCall(state *cloudAgentRuntime, task *model.Task, callID, raw string) bool {
-	return pi.NativeReadMatchesBilledCall(json.RawMessage(task.ResultJSON), callID, raw, func(stop string) bool {
-		return cloudAgentStepStopDisposition(state, stop) == cloudAgentStepDispositionAccept
-	})
 }
 
 type agentToolExecutor func(*Host, *model.CloudAgentExecution, *cloudAgentRuntime, cloudAgentCall, bool) error
@@ -128,7 +124,7 @@ func (definition AgentDefinition) toolVersionLookup() agentcapability.ToolVersio
 	return agentregistry.VersionLookup(agentRegistryTools(definition.toolRegistrations(), nil))
 }
 func compileAgentRunCapabilityDirectory(definition AgentDefinition, req CloudAgentRequest, hasSkills bool) (AgentCapabilitySnapshot, []map[string]any, error) {
-	capabilities, raw, err := agentregistry.CompileDirectory(agentRegistryDefinition(definition), AgentCapabilityAdmission{VisionEnabled: req.VisionEnabled, HasSkills: hasSkills}, req.ReadOnlyProfile, agentRegistryTools(definition.toolRegistrations(), &req), cloudAgentWrite)
+	capabilities, raw, err := agentregistry.CompileDirectory(agentRegistryDefinition(definition), AgentCapabilityAdmission{VisionEnabled: req.VisionEnabled, HasSkills: hasSkills}, req.ReadOnlyProfile, agentRegistryTools(definition.toolRegistrations(), &req), canvasruntime.WriteTool)
 	if err != nil {
 		return capabilities, nil, err
 	}
@@ -215,13 +211,7 @@ var cloudAgentToolDispatcher = agenttool.NewDispatcher[cloudAgentToolDispatchReq
 	Route("conversation_send", dispatchCloudAgentConversationConsumer).
 	Fallback(dispatchCloudAgentToolFallback)
 
-func cloudAgentDispatchTool(request cloudAgentToolDispatchRequest) error {
-	return request.service.dispatchRegisteredAgentTool(request.run, request.state, request.call, request.allowed)
-}
 func dispatchCloudAgentConversationConsumer(request cloudAgentToolDispatchRequest) (bool, error) {
-	return true, request.service.dispatchRegisteredAgentTool(request.run, request.state, request.call, request.allowed)
-}
-func dispatchCloudAgentRegisteredConsumer(request cloudAgentToolDispatchRequest) (bool, error) {
 	return true, request.service.dispatchRegisteredAgentTool(request.run, request.state, request.call, request.allowed)
 }
 func dispatchCloudAgentToolFallback(request cloudAgentToolDispatchRequest) (bool, error) {
@@ -321,26 +311,26 @@ func (s *Host) checkAgentModelToolSupport(req CloudAgentRequest, runID string) e
 	return nil
 }
 func (s *Host) cloudAgentModelSupportsTools(req CloudAgentRequest) bool {
-	if text := s.cloudAgentChannelTextCapability(req); text != nil && text.ToolCallingSupported != nil && !*text.ToolCallingSupported {
-		return false
+	facts := agenttool.ModelToolSupportFacts{}
+	if text := s.cloudAgentChannelTextCapability(req); text != nil {
+		facts.ChannelDeclared = text.ToolCallingSupported
 	}
 	logicalID := strings.TrimSpace(req.LogicalModelID)
 	if logicalID == "" {
-		return true
+		return agenttool.ModelSupportsTools(facts)
 	}
 	catalog, err := agentRouteCatalog(s.ModelRuntime)
 	if err != nil || catalog == nil {
-		return true
+		return agenttool.ModelSupportsTools(facts)
 	}
 	for _, route := range catalog.Models[logicalID].Routes {
 		channelModel := route.ChannelModel
 		config, err := agentNormalizedCapability(s.ModelRuntime, &channelModel)
-		if err == nil && config != nil && config.Text != nil &&
-			config.Text.ToolCallingSupported != nil && !*config.Text.ToolCallingSupported {
-			return false
+		if err == nil && config != nil && config.Text != nil {
+			facts.Routes = append(facts.Routes, agenttool.ModelRouteSupport{ToolCallingSupported: config.Text.ToolCallingSupported})
 		}
 	}
-	return true
+	return agenttool.ModelSupportsTools(facts)
 }
 func agentCapabilityDirectoryHash(snapshot AgentCapabilitySnapshot, tools []map[string]any) (string, error) {
 	schemas, err := marshalAgentToolSchemas(tools)
@@ -407,7 +397,8 @@ func (s *Host) stopIncompatibleAgentDirectory(run *model.CloudAgentExecution, st
 	return cause
 }
 
-type cloudAgentSchemaHost struct{}
+type cloudAgentSchemaHost = canvasruntime.SessionSchemas
+type cloudAgentModelSchemas struct{}
 type cloudAgentToolPolicy struct{}
 
 var _ canvasruntime.SchemaHost = cloudAgentSchemaHost{}
@@ -416,7 +407,7 @@ var _ canvasruntime.ToolPolicy = cloudAgentToolPolicy{}
 func cloudAgentToolRequest(req CloudAgentRequest) canvasruntime.ToolRequest {
 	return canvasruntime.ToolRequest{
 		Environment: &canvasruntime.ToolEnvironment{
-			Schemas: cloudAgentSchemaHost{},
+			Schemas: canvasruntime.SessionSchemas{ModelSchemaPort: cloudAgentModelSchemas{}},
 			Policy:  cloudAgentToolPolicy{},
 		},
 		ContextScope:      append([]string(nil), req.ContextScope...),
@@ -438,40 +429,11 @@ func cloudAgentSchemaJSON(value any) json.RawMessage {
 	}
 	return raw
 }
-func (cloudAgentSchemaHost) DirectorToolSchema(readOnly bool) json.RawMessage {
-	return cloudAgentSchemaJSON(cloudAgentDirectorToolSchema(readOnly))
-}
-func (cloudAgentSchemaHost) DirectorContracts(schema json.RawMessage) json.RawMessage {
-	var parameters map[string]any
-	if err := json.Unmarshal(schema, &parameters); err != nil {
-		panic(fmt.Errorf("decode registered director schema: %w", err))
-	}
-	if parameters == nil {
-		panic("registered director schema must contain a JSON object")
-	}
-	cloudAgentDirectorContracts(parameters)
-	return cloudAgentSchemaJSON(parameters)
-}
-func (cloudAgentSchemaHost) ModelListDescription() string {
+func (cloudAgentModelSchemas) ModelListDescription() string {
 	return cloudAgentModelListDescription()
 }
-func (cloudAgentSchemaHost) ModelListSchema() json.RawMessage {
+func (cloudAgentModelSchemas) ModelListSchema() json.RawMessage {
 	return cloudAgentSchemaJSON(cloudAgentModelListSchema())
-}
-func (cloudAgentSchemaHost) ShortplayAssetSchema() json.RawMessage {
-	return cloudAgentSchemaJSON(cloudAgentShortplayAssetSchema())
-}
-func (cloudAgentSchemaHost) CharacterCreateSchema() json.RawMessage {
-	return projectagent.CreateSchema()
-}
-func (cloudAgentSchemaHost) BatchTablePatchSchema() json.RawMessage {
-	return cloudAgentSchemaJSON(cloudAgentBatchTablePatchSchema())
-}
-func (cloudAgentSchemaHost) PatchSchema() json.RawMessage {
-	return cloudAgentSchemaJSON(canvasruntime.CloudAgentPatchSchema())
-}
-func (cloudAgentSchemaHost) BatchProductionTools() json.RawMessage {
-	return canvasruntime.BatchProductionTools()
 }
 func (cloudAgentToolPolicy) Allowed(req canvasruntime.ToolRequest, name string) bool {
 	for _, tool := range canvasruntime.CompileCloudAgentTools(req) {
@@ -485,7 +447,7 @@ func (cloudAgentToolPolicy) SupportedToolNames() []string {
 	return CloudAgentSupportedToolNames()
 }
 func (cloudAgentToolPolicy) WriteCall(call canvasruntime.Call) bool {
-	return cloudAgentWriteCall(cloudAgentPolicyCall(call))
+	return canvasruntime.WriteCall(cloudAgentPolicyCall(call))
 }
 func (cloudAgentToolPolicy) ReadCall(call canvasruntime.Call) bool {
 	return cloudAgentReadCall(cloudAgentPolicyCall(call))
@@ -494,11 +456,568 @@ func (cloudAgentToolPolicy) ReadOnlyTool(name string) bool {
 	return cloudAgentReadToolReadOnly(name)
 }
 func (cloudAgentToolPolicy) CanvasWriteTool(name string) bool {
-	return cloudAgentCanvasWriteTool(name)
+	return canvasruntime.CanvasWriteTool(name)
 }
 func cloudAgentPolicyCall(call canvasruntime.Call) cloudAgentCall {
 	return cloudAgentCall{
 		ID: call.ID, Type: call.Type, ThoughtSignature: call.ThoughtSignature,
 		Function: call.Function,
 	}
+}
+
+const (
+	cloudAgentCompletionNudgeLimit    = agentruntime.CompletionNudgeLimit
+	cloudAgentCompletionBlockedReason = agentruntime.CompletionBlockedReason
+	cloudAgentCompletionTruncatedKind = agentruntime.CompletionTruncatedKind
+)
+
+type cloudAgentCompletionBlocker = agentruntime.CompletionBlocker
+type cloudAgentCompletionBlock = agentruntime.CompletionBlock
+
+func cloudAgentCompletionFacts(state *cloudAgentRuntime) agentruntime.CompletionFacts {
+	var facts agentruntime.CompletionFacts
+	if state == nil {
+		return facts
+	}
+	facts.PendingImages = state.VisionRequestTail && (len(state.VisionQueue) > 0 || len(state.PendingImageInspections) > 0)
+	for _, item := range state.PendingInterjections {
+		if item.Source != cloudAgentPermissionSource && item.Source != cloudAgentGenerationSource {
+			facts.PendingInterjection = true
+			break
+		}
+	}
+	return facts
+}
+func cloudAgentCompletionBlockers(state *cloudAgentRuntime) []cloudAgentCompletionBlocker {
+	if state == nil {
+		return nil
+	}
+	return agentruntime.CompletionBlockers(cloudAgentCompletionFacts(state))
+}
+func cloudAgentEvaluateCompletion(state *cloudAgentRuntime) cloudAgentCompletionBlock {
+	return agentruntime.EvaluateCompletion(cloudAgentCompletionFacts(state))
+}
+func cloudAgentBlockTruncatedCompletion(block cloudAgentCompletionBlock, stopKind string) cloudAgentCompletionBlock {
+	return agentruntime.BlockTruncatedCompletion(block, agentruntime.CloudAgentStopReasonTruncated(stopKind))
+}
+
+var cloudAgentCompletionHasBlocker = agentruntime.CompletionHasBlocker
+var cloudAgentCompletionBlockerText = agentruntime.CompletionBlockerText
+var cloudAgentCompletionExhaustedMessage = agentruntime.CompletionExhaustedMessage
+
+func cloudAgentNoteCompletionBlocked(state *cloudAgentRuntime, fingerprint string) (int, bool) {
+	value := agentruntime.CompletionNudgeState{Fingerprint: state.CompletionNudgeFingerprint, Attempt: state.CompletionNudgeAttempt, Total: state.CompletionNudges}
+	attempt, exhausted := value.NoteBlocked(fingerprint)
+	state.CompletionNudgeFingerprint, state.CompletionNudgeAttempt, state.CompletionNudges = value.Fingerprint, value.Attempt, value.Total
+	return attempt, exhausted
+}
+func cloudAgentCompletionPayload(block cloudAgentCompletionBlock, text string) map[string]any {
+	return map[string]any{
+		"blockers":    block.Blockers,
+		"attempt":     block.Attempt,
+		"maxAttempts": block.MaxAttempts,
+		"fingerprint": block.Fingerprint,
+		"text":        text,
+	}
+}
+func cloudAgentCompletionBlockedNudge(runID string, state *cloudAgentRuntime, block cloudAgentCompletionBlock) {
+	text := cloudAgentCompletionBlockerText(block) + "；已将阻塞原因返回 Agent。"
+	state.event(runID, "completion_blocked", cloudAgentCompletionPayload(block, text))
+	state.Canonical.Messages = append(state.Canonical.Messages, canvasruntime.RuntimeContextMessage(canvasruntime.RuntimeContext{
+		Kind: canvasruntime.RuntimeContextCompletionBlocked, Detail: cloudAgentCompletionBlockerText(block),
+	}))
+}
+func cloudAgentFinishRun(tc *cloudAgentToolCheckpoint, current *model.CloudAgentExecution, call cloudAgentCall) (any, error) {
+	summary, continuation, err := cloudAgentFinishRunArguments(call)
+	if err != nil {
+		return nil, err
+	}
+	if continuation != nil {
+		if tc.repo == nil || current == nil {
+			return nil, cloudAgentFieldError("continuation", "unavailable", "当前运行无法登记生成续接")
+		}
+		batch, lookupErr := tc.repo.AgentGenerationBatchBySourceRun(current.UserID, current.ID)
+		if lookupErr != nil || batch.ExpectedTasks == 0 {
+			return nil, cloudAgentFieldError("continuation", "no_generation_batch", "本轮没有成功提交的生成任务，不能登记 all_generations_terminal 续接")
+		}
+		if batch.Status == model.AgentGenerationBatchDetached {
+			return nil, cloudAgentFieldError("continuation", "detached", "本轮生成批次已结束且未登记续接")
+		}
+		// 续接提示词由后端拼装，必须与运行提示词共用同一长度预算；否则指令合法
+		// 但拼装后必然 400，source run 已 completed，内部项只能被停派。
+		if limit := generationContinuationInstructionLimit(batch.ExpectedTasks); runeCount(continuation.Instruction) > limit {
+			return nil, cloudAgentFieldError("continuation.instruction", "too_long",
+				fmt.Sprintf("continuation.instruction 过长：本批次 %d 个任务最多 %d 字（续接提示词与运行提示词共用 %d 字上限）", batch.ExpectedTasks, limit, cloudAgentPromptMaxRunes))
+		}
+		tc.finishBatch = batch
+	}
+	tc.finishContinuation = continuation
+	state := tc.state
+	transition := agentruntime.PlanFinishRequest(agentruntime.CompletionNudgeState{Fingerprint: state.CompletionNudgeFingerprint, Attempt: state.CompletionNudgeAttempt, Total: state.CompletionNudges}, agentruntime.FinishRequest{Summary: summary, AlreadyRequested: cloudAgentFinishRunAlreadyRequested(state), Facts: cloudAgentCompletionFacts(state)})
+	state.CompletionNudgeFingerprint, state.CompletionNudgeAttempt, state.CompletionNudges = transition.Next.Fingerprint, transition.Next.Attempt, transition.Next.Total
+	if transition.Event != nil {
+		payload := contextMetricResult(json.Marshal(transition.Event))
+		payload["blockers"] = transition.Event.Blockers
+		state.event(current.ID, "completion_blocked", payload)
+	}
+	result := contextMetricResult(json.Marshal(transition.Receipt))
+	// Preserve the legacy in-process blocker slice consumed before wire encoding.
+	if len(transition.Receipt.Blockers) > 0 {
+		result["blockers"] = transition.Receipt.Blockers
+	}
+	return result, nil
+}
+func cloudAgentCompleteByFinishRun(current *model.CloudAgentExecution, state *cloudAgentRuntime, runID string, call cloudAgentCall, result any) error {
+	summary := cloudAgentToolCallSummary(call)
+	if receipt, ok := result.(map[string]any); ok {
+		receipt["runId"], receipt["finalMessageId"] = runID, call.ID
+		receipt["committed"], receipt["terminalStatus"] = true, "completed"
+	}
+	cloudAgentRecordToolResult(current, state, call, result, nil)
+	// 同批剩下的调用与"纯文本收尾"的路径一样收成回执：本轮已经结束，它们不会被执行。
+	skipRemainingCloudAgentCalls(runID, state)
+	if summary != "" {
+		state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "assistant", "content": summary})
+		state.event(runID, "assistant_message", map[string]any{"messageId": call.ID, "text": summary, "final": true, "via": "finish_run"})
+	}
+	current.Status = "completed"
+	return cloudAgentSave(current, state)
+}
+
+// Pi compaction start, view and commit adapters. Requests pass the leased-run
+// gate first, then commit the checkpoint inside the run transaction.
+
+func (s *Host) PiBeginContextCompaction(userID, runID, owner string, input PiContextCompactionStart) (*PiContextCompactionView, error) {
+	run, err := s.piAgentLeasedRun(userID, runID, owner)
+	if err != nil {
+		return nil, err
+	}
+	if err := pi.ValidateCompactionStart(input); err != nil {
+		return nil, err
+	}
+	session, entries, err := s.repo.CloudAgentPiSession(userID, run.ConversationID)
+	if err != nil {
+		return nil, err
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return nil, err
+	}
+	budget := s.cloudAgentContextBudgetForRequest(state.Request)
+	checkpoint, err := piStateCheckpoint(&state)
+	if err != nil {
+		return nil, err
+	}
+	facts := pi.CompactionStartOperationFacts{
+		RunID: runID, Input: input,
+		KeepRecentTokens: budget.KeepRecentTokens, SummaryOutputTokens: budget.SummaryOutputTokens,
+		Rules: pi.CompactionRules{KeepPairs: cloudAgentContextKeepPairs, IsTransient: isTransientAgentContextSource},
+		Count: state.ContextCompactionCount, Limit: cloudAgentMaxCompactionsPerRun,
+		HasActive: state.ContextCompaction != nil, Checkpoint: checkpoint,
+	}
+	if state.ContextCompaction != nil {
+		facts.ActiveOperation = state.ContextCompaction.PiOperationID
+	}
+	rows := make([]pi.EntryRow, 0, len(entries))
+	for _, entry := range entries {
+		rows = append(rows, pi.EntryRow{EntryID: entry.EntryID, ParentID: entry.ParentID, EntryJSON: entry.EntryJSON})
+	}
+	return pi.CompactionStartOwner{Facts: facts, Ports: pi.CompactionStartOperationPorts{
+		LoadSession: func() (pi.CompactionSession, []pi.EntryRow, error) { return piCompactionSession(session), rows, nil },
+		Interjection: func(message pi.CompactionMessageView) bool {
+			return cloudAgentIsDeliveredInterjection(map[string]any{"role": message.Role, cloudAgentContextSourceKey: message.Source, "content": message.Content}, &state)
+		},
+		Fallback: func(projected agentruntime.Checkpoint, messages json.RawMessage) (agentcontextowner.Checkpoint, error) {
+			var value []map[string]any
+			if err := json.Unmarshal(messages, &value); err != nil {
+				return agentcontextowner.Checkpoint{}, err
+			}
+			state.Canonical.Messages = value
+			return cloudAgentFallbackCheckpoint(&state), nil
+		},
+		Prepare: func(patch pi.CompactionStartPatch) error {
+			if err := piAdoptCheckpoint(patch.Checkpoint, piCheckpointTarget("contextCompaction", &state.ContextCompaction)); err != nil {
+				return err
+			}
+			state.ContextCompaction.PiNative = patch.Native
+			var messages []map[string]any
+			if err := json.Unmarshal(patch.Messages, &messages); err != nil {
+				return err
+			}
+			state.Canonical.Messages = messages
+			return nil
+		},
+		Event: func(event pi.CompactionRequestedEvent) error {
+			raw, err := json.Marshal(event)
+			if err != nil {
+				return err
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				return err
+			}
+			state.event(runID, "context_compaction_requested", payload)
+			return nil
+		},
+		Save: func() error {
+			return s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+				return cloudAgentSave(current, &state)
+			})
+		},
+		View: func(operationID string) (*pi.CompactionView, error) {
+			return s.PiContextCompaction(userID, runID, owner, operationID)
+		},
+	}}.Run()
+}
+
+func (s *Host) PiContextCompaction(userID, runID, owner, operationID string) (*PiContextCompactionView, error) {
+	run, err := s.piAgentLeasedRun(userID, runID, owner)
+	if err != nil {
+		return nil, err
+	}
+	if cloudAgentRunTerminal(run.Status) {
+		return &PiContextCompactionView{OperationID: operationID, Status: run.Status}, nil
+	}
+	session, entries, err := s.repo.CloudAgentPiSession(userID, run.ConversationID)
+	if err != nil {
+		return nil, err
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return nil, err
+	}
+	checkpoint, err := piStateCheckpoint(&state)
+	if err != nil {
+		return nil, err
+	}
+	rawEntries := make([]json.RawMessage, 0, len(entries))
+	for _, entry := range entries {
+		rawEntries = append(rawEntries, json.RawMessage(entry.EntryJSON))
+	}
+	var native *pi.NativeCompaction
+	if state.ContextCompaction != nil {
+		native = state.ContextCompaction.PiNative
+	}
+	return pi.ResolveCompactionView(checkpoint, operationID, rawEntries, session.Revision, native)
+}
+
+func (s *Host) PiCommitContextCompaction(userID, runID, owner, operationID string, input PiContextCompactionCommit) (int64, error) {
+	run, err := s.piAgentLeasedRun(userID, runID, owner)
+	if err != nil {
+		return 0, err
+	}
+	if cloudAgentRunTerminal(run.Status) {
+		return 0, kernel.Forbidden("Agent 运行已结束")
+	}
+	var current *model.CloudAgentExecution
+	var state cloudAgentRuntime
+	var store *repository.Repository
+	outcome, err := pi.CompactionCommitOwner{
+		Facts: pi.CompactionCommitOperationFacts{RunID: runID, OperationID: operationID, Input: input},
+		Ports: pi.CompactionCommitOperationPorts{
+			Session: func() (pi.CompactionSession, []pi.EntryRow, error) {
+				session, entries, err := s.repo.CloudAgentPiSession(userID, run.ConversationID)
+				if err != nil {
+					return pi.CompactionSession{}, nil, err
+				}
+				rows := make([]pi.EntryRow, 0, len(entries))
+				for _, entry := range entries {
+					rows = append(rows, pi.EntryRow{EntryID: entry.EntryID, ParentID: entry.ParentID, EntryJSON: entry.EntryJSON})
+				}
+				return piCompactionSession(session), rows, nil
+			},
+			Mutate: func(apply func() error) error {
+				return s.repo.MutateCloudAgent(userID, runID, run.Revision, func(row *model.CloudAgentExecution, repo *repository.Repository) error {
+					decoded, err := cloudAgentDecode(row)
+					if err != nil {
+						return err
+					}
+					current, state, store = row, decoded, repo
+					return apply()
+				})
+			},
+			Boundary: func() (*pi.CompactionBoundary, error) { return piCompactionBoundary(state.ContextCompaction), nil },
+			Expected: func(entry pi.CompactionCommitEntry) (agentcontext.Checkpoint, string, string, error) {
+				c := state.ContextCompaction
+				if c == nil {
+					return agentcontext.Checkpoint{}, "", "", pi.ErrOwnerUnavailable
+				}
+				return pi.ExpectedCompactionCheckpoint(c.PiNative, c.PiFallbackCheckpoint, c.PiFallbackReason, entry)
+			},
+			ReloadSession: func() (pi.CompactionSession, error) {
+				session, _, err := store.CloudAgentPiSession(userID, current.ConversationID)
+				if err != nil {
+					return pi.CompactionSession{}, err
+				}
+				return piCompactionSession(session), nil
+			},
+			Append: func(session pi.CompactionSession, entry pi.CompactionCommitEntry, raw json.RawMessage) (int64, error) {
+				row := model.CloudAgentPiEntry{SessionID: session.ID, EntryID: entry.ID, ParentID: *entry.ParentID, UserID: userID, RunID: runID, EntryJSON: string(raw)}
+				return store.AppendCloudAgentPiSessionEntries(userID, current.ConversationID, runID, input.SessionRevision, entry.ID, []model.CloudAgentPiEntry{row})
+			},
+			Apply: func(checkpoint agentcontext.Checkpoint, mode, reason string) error {
+				return applyCloudAgentContextCheckpoint(runID, current, &state, checkpoint, mode, reason, false)
+			},
+		},
+	}.Run()
+	if err != nil {
+		return 0, err
+	}
+	return outcome.Revision, nil
+}
+
+type PiTurnDecision = pi.TurnDecision
+type piNoToolTurnOutput struct {
+	Text              string           `json:"text"`
+	Reasoning         string           `json:"reasoning"`
+	ToolCalls         []cloudAgentCall `json:"toolCalls"`
+	LegacyCalls       []cloudAgentCall `json:"tool_calls"`
+	StopReasonKind    string           `json:"stopReasonKind"`
+	StopReason        string           `json:"stopReason"`
+	TerminalEventSeen bool             `json:"terminalEventSeen"`
+	StopReasonPresent bool             `json:"stopReasonPresent"`
+	StreamDoneSeen    bool             `json:"streamDoneSeen"`
+}
+
+func (s *Host) piNoToolTurnResult(userID, taskID string) (piNoToolTurnOutput, string, error) {
+	var result piNoToolTurnOutput
+	task, err := s.repo.TaskForUser(userID, taskID)
+	if err != nil {
+		return result, "", err
+	}
+	if task.Status != model.TaskStatusSucceeded {
+		return result, "", kernel.BadAuthRequest("模型步骤尚未成功")
+	}
+	if err := json.Unmarshal([]byte(task.ResultJSON), &result); err != nil {
+		return result, "", err
+	}
+	stopKind := strings.TrimSpace(result.StopReasonKind)
+	if stopKind == "" {
+		stopKind = agentruntime.NormalizeCloudAgentStopReason(result.StopReason)
+	}
+	return result, stopKind, nil
+}
+func (s *Host) PiNoToolTurn(userID, runID, owner, taskID string) (*PiTurnDecision, error) {
+	run, err := s.piAgentLeasedRun(userID, runID, owner)
+	if err != nil {
+		var terminal bool
+		run, terminal = s.piTerminalRunAfterLeaseFailure(userID, runID, owner)
+		if !terminal {
+			return nil, err
+		}
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return nil, err
+	}
+	if cloudAgentRunTerminal(run.Status) {
+		return &PiTurnDecision{Status: run.Status}, nil
+	}
+	limits, err := s.cloudAgentStepLimits()
+	if err != nil {
+		return nil, err
+	}
+	state.CallLimits = limits.CallLimits
+	if replay, err := pi.AdmitNoToolTurn(pi.NoToolTurnFacts{Status: run.Status, RecordedTaskID: state.PiNoToolTaskID, RecordedNudge: state.PiNoToolNudge, ActiveTaskID: state.ActiveTaskID, PendingCalls: state.CallIndex < len(state.Calls), LastTaskID: state.LastStepTaskID}, taskID); err != nil || replay != nil {
+		return replay, err
+	}
+	result, stopKind, err := s.piNoToolTurnResult(userID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	callCount := max(len(result.ToolCalls), len(result.LegacyCalls))
+	if err := pi.ValidateNoToolResult(callCount, cloudAgentStepStopDisposition(&state, stopKind)); err != nil {
+		return nil, err
+	}
+	decision := &PiTurnDecision{}
+	err = s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+		value, err := pi.CompleteNoToolTurn(pi.CompletionPort{
+			RecordStop: func() error {
+				state.event(runID, "model_step_stop", runops.StopReasonEventPayload(state.Step, taskID, result.StopReason, stopKind, cloudAgentStepStopDisposition(&state, stopKind), agentruntime.StepStopFacts{TerminalEventSeen: result.TerminalEventSeen, StopReasonPresent: result.StopReasonPresent, StreamDoneSeen: result.StreamDoneSeen}, len(result.Text), len(result.Reasoning), callCount))
+				return nil
+			},
+			Retry: func() (PiTurnDecision, error) {
+				state.PiNoToolTaskID = taskID
+				state.PiNoToolNudge = "上一模型步骤因输出长度限制被截断；本次已关闭思考并使用可用输出预算重试。请完整处理尚未完成的用户请求，不要重复本轮已经成功的画布操作。"
+				cloudAgentEscalateTruncatedStep(runID, &state)
+				return PiTurnDecision{Status: "continue", Nudge: state.PiNoToolNudge}, cloudAgentSave(current, &state)
+			},
+			FailStop: func() (PiTurnDecision, error) {
+				message := agentruntime.CloudAgentStepStopFailureMessage(stopKind)
+				current.Status = "failed"
+				current.FailureMessage = kernel.TruncateRunes(message, 1000)
+				state.PiNoToolTaskID = taskID
+				state.PiNoToolNudge = ""
+				cloudAgentDropInterjections(runID, "本轮已结束："+kernel.TruncateRunes(message, 120), &state)
+				state.event(runID, "run_failed", map[string]any{"text": message, "reason": agentruntime.CloudAgentStepStopFailureReason(stopKind), "stopReason": result.StopReason, "stopReasonKind": stopKind})
+				return PiTurnDecision{Status: "failed"}, cloudAgentSave(current, &state)
+			},
+			AppendAssistant: func() (cloudAgentCompletionBlock, error) {
+				state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "assistant", "content": result.Text})
+				state.PiNoToolTaskID = taskID
+				completion := cloudAgentBlockTruncatedCompletion(cloudAgentEvaluateCompletion(&state), result.StopReasonKind)
+				state.event(runID, "assistant_message", map[string]any{"messageId": taskID, "text": result.Text, "final": completion.Final})
+				return completion, nil
+			},
+			Observe: func() error {
+				state.cloudAgentRecordImageObservations(result.Text, false)
+				state.cloudAgentSyncVisualAnchor()
+				return nil
+			},
+			Complete:        func() error { current.Status = "completed"; return nil },
+			BudgetExhausted: func() bool { return cloudAgentStepBudgetExhausted(&state) },
+			Attempt:         func() int { return state.CompletionNudgeAttempt },
+			NoteBlocked:     func(fingerprint string) (int, bool) { return cloudAgentNoteCompletionBlocked(&state, fingerprint) },
+			FailBlocked: func(completion cloudAgentCompletionBlock) error {
+				return cloudAgentFailBlockedCompletion(current, &state, runID, completion)
+			},
+			Nudge: func(completion cloudAgentCompletionBlock) (string, error) {
+				cloudAgentCompletionBlockedNudge(runID, &state, completion)
+				last := state.Canonical.Messages[len(state.Canonical.Messages)-1]
+				state.PiNoToolNudge = stringField(last, "content")
+				return state.PiNoToolNudge, nil
+			},
+			Save: func() error { return cloudAgentSave(current, &state) },
+		}, cloudAgentStepStopDisposition(&state, stopKind))
+		*decision = value
+		return err
+	})
+	if err == nil && cloudAgentRunTerminal(decision.Status) {
+		s.publishCloudAgentIdle(userID, runID, state.Request.CanvasID)
+	}
+	return decision, err
+}
+
+func piModelStepFingerprint(request piModelStepRequest) (string, error) {
+	encoded, err := json.Marshal(request)
+	if err != nil {
+		return "", err
+	}
+	return cloudAgentTextDigest(string(encoded)), nil
+}
+func (s *Host) PiFailModelStep(userID, runID, owner, taskID string) error {
+	_, err := s.PiFailModelStepResult(userID, runID, owner, taskID)
+	return err
+}
+func (s *Host) PiFailModelStepResult(userID, runID, owner, taskID string) (*PiTurnDecision, error) {
+	run, err := s.piAgentLeasedRun(userID, runID, owner)
+	if err != nil {
+		var terminal bool
+		run, terminal = s.piTerminalRunAfterLeaseFailure(userID, runID, owner)
+		if !terminal {
+			return nil, err
+		}
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return nil, err
+	}
+	task, err := s.repo.TaskForUser(userID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if replay, err := pi.AdmitFailure(pi.FailureAdmission{Status: run.Status, ActiveTaskID: state.ActiveTaskID, FailureTaskID: state.PiModelFailureTaskID, FailureNudge: state.PiModelFailureNudge, FailureMessage: run.FailureMessage, TaskID: taskID, TaskStatus: string(task.Status), TaskError: task.Error, ContextOverflow: piModelTaskContextOverflow(task)}); err != nil || replay != nil {
+		return replay, err
+	}
+	if cloudAgentStepTimedOut(task) {
+		return &PiTurnDecision{Status: "failed"}, s.failCloudAgentStepTimeout(run, &state, task)
+	}
+	decision := &PiTurnDecision{}
+	err = s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		value, err := pi.CommitModelFailure(piFailureCommitHost{current: current, state: &state, runID: runID, taskID: taskID, task: task})
+		*decision = value
+		return err
+	})
+	return decision, err
+}
+
+type piFailureCommitHost struct {
+	current       *model.CloudAgentExecution
+	state         *cloudAgentRuntime
+	runID, taskID string
+	task          *model.Task
+}
+
+func (h piFailureCommitHost) RestoreRetry() (pi.FailureRetry, error) {
+	cloudAgentRestoreEscalationSwitches(h.state)
+	return pi.FailureRetry{EmptyNudged: h.state.EmptyOutputNudged, EmptyEscalated: h.state.EmptyOutputEscalated, StallRetried: h.state.StreamStallRetried, ForceThinkingOff: h.state.ForceThinkingOff, BoostOutput: h.state.BoostStepOutputBudget}, nil
+}
+func (h piFailureCommitHost) Facts() pi.FailureFacts {
+	return pi.FailureFacts{ContextOverflow: piModelTaskContextOverflow(h.task), TruncatedArguments: cloudAgentTruncatedToolArguments(h.task), EmptyOutput: cloudAgentEmptyModelOutput(h.task), StreamStalled: cloudAgentStreamStalled(h.task), TruncatedNudge: pi.AssistantText(canvasruntime.RuntimeContextMessage(canvasruntime.RuntimeContext{Kind: canvasruntime.RuntimeContextTruncatedArguments})["content"]), EmptyNudge: pi.AssistantText(canvasruntime.RuntimeContextMessage(canvasruntime.RuntimeContext{Kind: canvasruntime.RuntimeContextEmptyOutput})["content"]), StallNudge: pi.AssistantText(canvasruntime.RuntimeContextMessage(canvasruntime.RuntimeContext{Kind: canvasruntime.RuntimeContextStreamStalled})["content"])}
+}
+func (h piFailureCommitHost) Recover(retry pi.FailureRetry, decision PiTurnDecision, clearActive bool) error {
+	checkpoint, err := piStateCheckpoint(h.state)
+	if err != nil {
+		return err
+	}
+	next, err := pi.ApplyFailureRecovery(checkpoint, h.taskID, retry, decision, clearActive)
+	if err != nil {
+		return err
+	}
+	fields := []piCheckpointField{
+		piCheckpointTarget("emptyOutputNudged", &h.state.EmptyOutputNudged), piCheckpointTarget("emptyOutputEscalated", &h.state.EmptyOutputEscalated),
+		piCheckpointTarget("streamStallRetried", &h.state.StreamStallRetried), piCheckpointTarget("forceThinkingOff", &h.state.ForceThinkingOff),
+		piCheckpointTarget("boostStepOutputBudget", &h.state.BoostStepOutputBudget), piCheckpointTarget("piModelFailureTaskId", &h.state.PiModelFailureTaskID),
+		piCheckpointTarget("piModelFailureNudge", &h.state.PiModelFailureNudge),
+	}
+	if decision.Status == "continue" {
+		fields = append(fields, piCheckpointTarget("calls", &h.state.Calls), piCheckpointTarget("callIndex", &h.state.CallIndex))
+		if clearActive {
+			fields = append(fields, piCheckpointTarget("activeTaskId", &h.state.ActiveTaskID), piCheckpointTarget("piModelStepFingerprint", &h.state.PiModelStepFingerprint))
+		}
+	}
+	if err := piAdoptCheckpoint(next, fields...); err != nil {
+		return err
+	}
+	if decision.Status == "continue" {
+		h.state.event(h.runID, "model_failure_recovered", map[string]any{"text": decision.Nudge, "reason": decision.Reason, "taskId": h.taskID})
+	}
+	return nil
+}
+func (h piFailureCommitHost) Fail() error {
+	h.current.Status = "failed"
+	text, reason := cloudAgentModelFailure(h.task)
+	h.current.FailureMessage = kernel.TruncateRunes(text, 1000)
+	cloudAgentDropInterjections(h.runID, "本轮已结束："+kernel.TruncateRunes(text, 120), h.state)
+	h.state.event(h.runID, "run_failed", map[string]any{"text": text, "reason": reason, "taskId": h.taskID})
+	return nil
+}
+func (h piFailureCommitHost) Save() error { return cloudAgentSave(h.current, h.state) }
+func piModelTaskContextOverflow(task *model.Task) bool {
+	if task == nil {
+		return false
+	}
+	return pi.ModelTaskContextOverflow(string(task.Status), task.Error)
+}
+func (s *Host) PiModelStepAck(userID, runID, owner, taskID string) error {
+	run, err := s.piAgentLeasedRun(userID, runID, owner)
+	if err != nil {
+		if _, terminal := s.piTerminalRunAfterLeaseFailure(userID, runID, owner); terminal {
+			return nil
+		}
+		return err
+	}
+	if cloudAgentRunTerminal(run.Status) {
+		return nil
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return err
+	}
+	return pi.AckModelStep(pi.ModelStepAckFacts{RunStatus: run.Status, ActiveTaskID: state.ActiveTaskID, TaskID: taskID}, pi.ModelStepAckPorts{
+		Task: func(id string) (pi.ModelStepTaskState, error) {
+			task, err := s.repo.TaskForUser(userID, id)
+			if err != nil {
+				return pi.ModelStepTaskState{}, err
+			}
+			return pi.ModelStepTaskState{Status: string(task.Status)}, nil
+		},
+		Clear: func() error {
+			return s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+				s.recordCloudAgentTokenAnchorWithRepository(repo, userID, &state)
+				state.ActiveTaskID = ""
+				return cloudAgentSave(current, &state)
+			})
+		},
+	})
 }

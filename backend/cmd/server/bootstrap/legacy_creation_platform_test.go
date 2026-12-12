@@ -16,6 +16,7 @@ import (
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
 
@@ -52,7 +53,9 @@ func newPlatformImageFixtureOn(t *testing.T, db *gorm.DB) *platformImageFixture 
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := injectFinanceTestRuntime(t, &Host{repo: repository.New(db), dataDir: t.TempDir(), coordinator: platformTestCoordinator(t, db.Dialector.Name())})
+	svc := &Host{repo: repository.New(db), dataDir: t.TempDir()}
+	svc.platform = platform.New(svc.repo, platformTestCoordinator(t, db.Dialector.Name()), platformHost{svc: svc})
+	svc = injectFinanceTestRuntime(t, svc)
 	injectResourceTestRuntime(t, svc)
 	injectStep16TimelineTaskOwner(t, svc)
 	calls, failStatus := &atomic.Int32{}, &atomic.Int32{}
@@ -158,7 +161,7 @@ func platformErrorCode(err error) cp.ErrorCode {
 
 func TestPlatformImageSubmitViaGoReachesWorkerAndStoredResource(t *testing.T) {
 	f := newPlatformImageFixture(t)
-	platform := f.svc.CreationPlatform()
+	platform := f.svc.CreationPlatformRuntime
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name string
@@ -243,7 +246,7 @@ func TestPlatformRejectsInvalidModelBeforeProviderCall(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newPlatformImageFixture(t)
-			platform := f.svc.CreationPlatform()
+			platform := f.svc.CreationPlatformRuntime
 			if tc.setup != nil {
 				tc.setup(f)
 			}
@@ -268,7 +271,7 @@ func TestPlatformRejectsInvalidModelBeforeProviderCall(t *testing.T) {
 
 func TestPlatformRejectsForeignReferenceAndForeignReads(t *testing.T) {
 	f := newPlatformImageFixture(t)
-	platform := f.svc.CreationPlatform()
+	platform := f.svc.CreationPlatformRuntime
 	ctx := context.Background()
 	foreign := f.systemRequest("foreign-ref")
 	foreign.References = []cp.ReferenceResource{{ResourceID: "ref-b", Kind: "image"}}
@@ -319,7 +322,7 @@ func TestPlatformLegacyTaskEntryStillWorks(t *testing.T) {
 		t.Fatalf("legacy task: %+v %v", stored, err)
 	}
 	// 平台快照只覆盖经平台提交的任务；旧入口任务仍由 /api/tasks 读取。
-	if _, err := f.svc.CreationPlatform().Task(context.Background(), cp.Caller{UserID: "user-a"}, task.ID); platformErrorCode(err) != cp.CodeNotFound {
+	if _, err := f.svc.CreationPlatformRuntime.Task(context.Background(), cp.Caller{UserID: "user-a"}, task.ID); platformErrorCode(err) != cp.CodeNotFound {
 		t.Fatalf("legacy tasks are not platform tasks: %v", err)
 	}
 }

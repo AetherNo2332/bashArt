@@ -34,12 +34,12 @@ func (s *AdminService) AdminSystemPerformance(ctx context.Context, actor *model.
 		RedisConnected:    redisStats.Connected,
 	}
 	if !statusInputs.DatabaseError && statusInputs.DatabaseConnected && statusInputs.DiskAvailable && statusInputs.DiskWritable {
-		statusInputs.RuntimeValid = s.deps.Host.ValidateRuntime() == nil
+		statusInputs.RuntimeValid = s.deps.Runtime.Validate() == nil
 	}
 	status := observability.OverallStatus(statusInputs)
 	return &AdminSystemPerformance{
 		CollectedAt: time.Now(), Status: status,
-		Host:   SystemPerformanceHost{Hostname: hostname, OS: runtime.GOOS, Arch: runtime.GOARCH, CPUCores: runtime.NumCPU(), GOMAXPROCS: runtime.GOMAXPROCS(0), ProcessID: os.Getpid(), UptimeSeconds: int64(time.Since(systemProcessStartedAt).Seconds()), Goroutines: runtime.NumGoroutine(), ActiveWorkerTasks: s.deps.Host.ActiveWorkerTasks(), LoadAverage: load, LoadAverageAvailable: loadAvailable},
+		Host:   SystemPerformanceHost{Hostname: hostname, OS: runtime.GOOS, Arch: runtime.GOARCH, CPUCores: runtime.NumCPU(), GOMAXPROCS: runtime.GOMAXPROCS(0), ProcessID: os.Getpid(), UptimeSeconds: int64(time.Since(systemProcessStartedAt).Seconds()), Goroutines: runtime.NumGoroutine(), ActiveWorkerTasks: s.deps.Runtime.ActiveTasks(), LoadAverage: load, LoadAverageAvailable: loadAvailable},
 		Memory: memory, Disk: disk, Database: databaseStats, Redis: redisStats, Build: buildinfo.Current(),
 	}, nil
 }

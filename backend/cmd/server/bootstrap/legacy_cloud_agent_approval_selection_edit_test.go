@@ -57,7 +57,7 @@ func TestCloudAgentApprovalSpecEditPreservesSelection(t *testing.T) {
 				if batch {
 					ids = nil
 					for _, item := range state.MediaBatch.Items {
-						ids = append(ids, item.taskID())
+						ids = append(ids, item.TaskID())
 					}
 				}
 				for i, id := range ids {
@@ -192,7 +192,7 @@ func TestCloudAgentApprovalSpecEditRequotesPinnedRoute(t *testing.T) {
 			if batch {
 				ids = nil
 				for _, item := range state.MediaBatch.Items {
-					ids = append(ids, item.taskID())
+					ids = append(ids, item.TaskID())
 				}
 			}
 			for i, id := range ids {
@@ -295,7 +295,7 @@ func TestCloudAgentApprovalSpecEditChangesVideoDuration(t *testing.T) {
 			_, state = agentMediaBatchState(t, s, run.ID)
 			id := state.MediaTaskID
 			if batch {
-				id = state.MediaBatch.Items[0].taskID()
+				id = state.MediaBatch.Items[0].TaskID()
 			}
 			task, err := s.repo.TaskForUser("user", id)
 			if err != nil || task.Model != "seedance-test" {

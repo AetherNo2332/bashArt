@@ -8,6 +8,47 @@
 - 修正守卫自身两处误报：仅在声明文件内被复用的访问器不再被判为"无调用方"（`getVisibleFields` 由 `isFieldVisible` 调用且后者有生产调用方），覆盖缺口比对计入 variant 条目（`character` 不再被误报为"golden 未声明"）。报告项 19 → 17 条。
 - 升级无需操作；剩余 30 处合同字段直取与 8 个未接线的声明访问器已登记为待决策清单，见进度文档。
 
+## v1.8.3(d73f464)
+
+- B2 收口：删除最后 3 个候选 `cloud_agent_preflight.go`（270 行）、`cloud_agent_usage_anchor.go`（606 行）、`cloud_agent_output_recovery.go`（547 行），17/17 候选全部迁出；组合根净降至 174 文件 / 32,584 行 / Host 418 方法 / 678 条 composition allowance。
+- 域归位：prewarm/compiled read/node models/canvas read 归 `runops`，preflight execution 归 `mediaflow`，usage store/events 归 `agent/runtime`，generation batch 归 `sessiontask`，runtime context 归 `canvasruntime`，read projection 归 `readprojection`，stop/director/lease 归 `runops`，recovery ports 归 `runlife`；新增 test-only shims，不新增 bootstrap 生产文件。
+- 行为约束保留：租约快照/恢复、director 审批端口、生成终态 fast path、画布读取 media_versions 分支与 wire JSON 键；`handler.AgentApprovalPort` 由 `cmd/server` 适配器继续满足。
+- 测试：build/vet、目标域测试与测试包编译通过；完整 bootstrap 仍有 9 个既有失败（已在 pristine HEAD 复现），业务全量回归未跑。
+- 未完成：14 个未入映射的 step 生产文件、68 个 step 标识符待第二版映射；`P2-B1-VERIFY`、AskUserForm/PlanUpdate、B3a shortplay 用例未关闭。
+
+## v1.8.3(88b603e)
+
+- 受控语义重命名守卫落地：G5 新增 `renames` 文件路径证据，composition 新增 `moves` 债务 ID 转移；两者都按一次性消费处理，要求旧路径/旧 ID 删除、目标非 step、映射唯一不可重放、文件数与总行数不增长、等价额度 max 不增。
+- 按 B3a 实测映射分三批完成 61 个 `step13–16` 生产文件与 215 条 composition 债务 ID 的语义重命名；bootstrap 仍为 177 文件 / 33,093 行 / Host 426 方法 / 701 条 allowance，未新增或回加额度。
+- 实测偏差：`step15GenerationStore` 与 `step16GenerationStore` 目标同名，按职责改为 `creationGenerationStore`；`step15Workbench` 与 `internal/workbench` 导入冲突，改为 `creationWorkbench`；`step16AuthHost` 改名时同步重命名测试 fixture 别名。
+- 未完成：B2 剩 `output_recovery`、`usage_anchor`、`preflight`；仍有 14 个未入映射的 step 生产文件与 69 个 step 标识符待后续映射；`P2-B1-VERIFY`、AskUserForm/PlanUpdate 类型退化与 B3a shortplay 用例仍待处理；业务全量回归未跑。
+
+## v1.8.3(7e6fd17)
+
+- B2 删除 `pi_turn`，组合根生产文件 178→177；B3a 第二批 7 个提交整批合入：step14 实例注入、project host 窄端口、media/channel/settings 晚绑定修复，新增 `internal/project/adapters` 与相关晚绑定测试。
+- 合流实测 177 文件 / 33,100 行 / Host 426；G5 删除 6 条剩余已解额度，并清理 80 行零引用别名，总行数不增长。
+- 未完成：B2 剩 `output_recovery`、`usage_anchor`、`preflight` 三个候选；受控 rename 守卫与 step 符号清理未开始；`P2-B1-VERIFY`、AskUserForm/PlanUpdate 类型退化与 B3a shortplay 用例仍待处理。
+
+## v1.8.3(f41fb79)
+
+- B2 续批删除 13 个 Step 时代 bootstrap 候选文件，合流 B3a 后生产文件 178、总行数 33,141、Host 方法 426；G5 清单与组合根棘轮继续只收紧。
+- B3a 将 8 个 drama/project 持久化适配文件迁至 `internal/{drama,project}/store`，新增 `composeDramaRuntime` / `composeProjectRuntime` 转发入口，并恢复 project runtime 的 nil 仓储校验；compose 包装不代表 Host 装配已解耦。
+- 架构守卫移除单文件 600 行硬限制，保留函数长度与圈复杂度约束；B2 剩余 `pi_turn`、`output_recovery`、`usage_anchor`、`preflight` 四个候选。
+- 未完成：`P2-B1-VERIFY` 行为负例、`TestCloudAgentAskUserFormPayload` / `TestCloudAgentPlanUpdateAndPending` 类型退化与 B3a shortplay 绑定用例；全量业务回归待 bootstrap 拆空后统一执行。
+
+## v1.8.3(2d5fe0f)
+
+- 组合根继续拆空：删除 9 个 Step 时代 `cmd/server/bootstrap` 文件，生产文件 200→190、总行数 35,828→34,666、Host 方法 475→434；`cmd_bootstrap_shrink` 与组合根棘轮只收紧。
+- 新增并接线域契约：`checkpointpatch`、Pi checkpoint/compaction/native owner、Vision `ApplyProjection`、conversation handoff、runtime stop reason/route budget、runops facade，以及 tool/usage/pi checkpoint 窄存储接口。
+- 架构守卫移除单文件 600 行硬限制，保留函数长度与圈复杂度约束；拆解期验证仍只跑 VM3 五项快速必检，全量业务回归待 bootstrap 拆空后统一执行。
+- 未完成：P2-B2-REMAINDER 剩余 8 个候选文件；`P2-B1-VERIFY` 的 mediaflow 行为负例尚未执行，未据编译结果宣称通过。
+
+## v1.8.3(1b05eca)
+
+- 将 Agent 工具结果的历史类型投影集中到单一兼容边界，保留报价整数精度、模型约束和既有容器形状；视觉与上下文投影保留未改动消息的原始对象。
+- 媒体批次 dispatch 附件与批次控制改为同事务比较式提交，并补充调用正文、游标、并发状态及回放保护；新增行为负例尚未执行，验收状态见施工记录。
+- Context、Pi、恢复与画布规则部分归入各自能力包，删除旧调度包装文件和重复 DTO，收紧组合根架构债务。本批实际删除 1 个 bootstrap 生产文件，尚未达到第一批至少 18 文件的退出目标。
+
 ## v1.8.3(9dfaaf3)
 
 - 固定 Step 18 的工具结果类型、事件载荷与领域装配 fixture 修复，保留 PREVIS 测试数据路径契约。

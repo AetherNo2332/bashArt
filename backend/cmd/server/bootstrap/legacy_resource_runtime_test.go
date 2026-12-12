@@ -249,7 +249,7 @@ func (p resourceTestPolicy) ResourcePolicy() (resource.Policy, error) {
 }
 
 func newResourceTestRuntime(repo *repository.Repository, svc *Host, dataDir string) (*resource.Service, error) {
-	if svc == nil || repo == nil || svc.Platform() == nil || svc.StorageApplication == nil || svc.Canvas() == nil {
+	if svc == nil || repo == nil || svc.Platform() == nil || svc.StorageApplication == nil || svc.CanvasService == nil {
 		return nil, resource.ErrUnavailable
 	}
 	if svc.GeneratedMediaFallback == nil {
@@ -270,10 +270,10 @@ func newResourceTestRuntime(repo *repository.Repository, svc *Host, dataDir stri
 	}
 	runtime, err := resource.New(resource.Dependencies{
 		Store: newResourceTestStore(repo, svc), Settings: resourceTestSettings{repo: repo, host: svc}, Quota: resourceTestQuota{host: svc}, Policy: resourceTestPolicy{host: svc},
-		Locker: svc.ResourceStorageLocker(), Worker: svc.WorkerRuntime(), DataDir: dataDir, WorkerID: svc.ResourceWorkerID(),
-		SigningKey: svc.ResourceSigningKey, RuntimeSetting: svc.StorageSettingWithRuntimePolicy, OpenPlayback: svc.OpenResourcePlaybackRange,
+		Locker: svc.ResourceStorageLocker(), Worker: svc.Process.Worker(), DataDir: dataDir, WorkerID: svc.Process.Identity(),
+		SigningKey: svc.SettingsEncryptionKey, RuntimeSetting: svc.StorageSettingWithRuntimePolicy, OpenPlayback: svc.OpenResourcePlaybackRange,
 		StartPlayback: svc.MaybeStartPlaybackTranscode, Activity: svc.RecordResourceActivity, AppearanceReferences: svc.ResourceAppearanceReferences,
-		CleanupAnnouncementDrafts: func() { svc.AnnouncementSupport.CleanupStaleAnnouncementImageDrafts() }, DeleteArchivedAsset: svc.Canvas().DeleteUserAsset,
+		CleanupAnnouncementDrafts: func() { svc.AnnouncementSupport.CleanupStaleAnnouncementImageDrafts() }, DeleteArchivedAsset: svc.CanvasService.DeleteUserAsset,
 		RecordStorageResult: func(key string, err error) {
 			svc.GeneratedMediaFallback.RecordResourceStorageResult(key, err)
 		}, LogAPICall: svc.LogAPICall, PutObjectContext: func(ctx context.Context, setting storage.Settings, key, mime string, size int64, body io.Reader) (string, error) {
@@ -315,7 +315,7 @@ func injectResourceTestRuntime(t *testing.T, svc *Host) *Host {
 	// implementations for legacy Service literals; none are dummy ports.
 	svc.Platform()
 	injectCanvasCreationTestRuntime(t, svc)
-	svc.WorkerRuntime()
+	svc.Process.Worker()
 	if svc.APICallRecording == nil {
 		injectAdminRecordingTestRuntime(t, svc)
 	}

@@ -13,7 +13,7 @@ func TestCloudAgentVisionRefreshAfterSummarySendsStoredPixels(t *testing.T) {
 	s, _, pixels := cloudAgentVisionFixture(t)
 	state := cloudAgentRuntime{Request: agentTestRequest()}
 	state.Request.VisionEnabled = true
-	firstResult, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state,
+	firstResult, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state,
 		cloudAgentStoryboardCall(t, "canvas_inspect_image", "first", map[string]any{"nodeId": "cat"}))
 	if err != nil {
 		t.Fatal(err)
@@ -23,7 +23,7 @@ func TestCloudAgentVisionRefreshAfterSummarySendsStoredPixels(t *testing.T) {
 	state.ImageInspectionReads = map[string]int{first.CacheKey: 1}
 	canonical := canonicalAgentRequest{ToolChoice: "auto", Messages: []map[string]any{{"role": "user", "content": cloudAgentImageContentParts(first)}}}
 	state.cloudAgentRecordImageDeliverySHA(canonical)
-	summaryResult, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state,
+	summaryResult, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state,
 		cloudAgentStoryboardCall(t, "canvas_inspect_image", "save", map[string]any{
 			"nodeId": "cat", "sha256": first.ResourceSHA,
 			"summary": map[string]any{"short": "red pixel", "detailed": map[string]any{"subjects": []any{"pixel"}}},
@@ -32,11 +32,11 @@ func TestCloudAgentVisionRefreshAfterSummarySendsStoredPixels(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved := summaryResult.(cloudAgentImageInspection)
-	policy, err := s.Platform().RuntimePolicy()
+	runtime, err := s.AgentMediaForStore(s.repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.persistCloudAgentVisionCache(s.repo, "user", "agent-canvas", saved, policy); err != nil {
+	if err := s.persistCloudAgentVisionCache(runtime, "user", "agent-canvas", saved); err != nil {
 		t.Fatal(err)
 	}
 	encoded, _ := json.Marshal(saved.Receipt)
@@ -47,7 +47,7 @@ func TestCloudAgentVisionRefreshAfterSummarySendsStoredPixels(t *testing.T) {
 		}}},
 		map[string]any{"role": "tool", "tool_call_id": "save", "content": string(encoded)},
 	)
-	cachedResult, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state,
+	cachedResult, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state,
 		cloudAgentStoryboardCall(t, "canvas_inspect_image", "cached", map[string]any{"nodeId": "cat"}))
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func TestCloudAgentVisionRefreshAfterSummarySendsStoredPixels(t *testing.T) {
 		t.Fatalf("ordinary read must explicitly identify cached text without claiming pixels: %+v", cached.Receipt)
 	}
 	state.markCanvasImageInspection("cat", false, "")
-	result, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state,
+	result, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state,
 		cloudAgentStoryboardCall(t, "canvas_inspect_image", "reinspect", map[string]any{"nodeId": "cat", "refresh": true}))
 	if err != nil {
 		t.Fatal(err)
@@ -111,28 +111,12 @@ func TestCloudAgentVisionRefreshAfterSummarySendsStoredPixels(t *testing.T) {
 		t.Fatal("model projection mutated the durable image and summary records")
 	}
 	state.markCanvasImageInspection("cat", true, stringValue(reinspect.Receipt["contentSignature"]))
-	limited, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state,
+	limited, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state,
 		cloudAgentStoryboardCall(t, "canvas_inspect_image", "third", map[string]any{"nodeId": "cat", "refresh": true}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if blocked := limited.(cloudAgentImageInspection); blocked.ImageURL != "" || blocked.Receipt["imageAttached"] != false || blocked.Receipt["repeat"] != true {
 		t.Fatalf("explicit refresh must retain the per-image limit: %+v", blocked.Receipt)
-	}
-}
-
-func TestVisionProjectionAdmitsSingleImageRefreshAfterSavedSummary(t *testing.T) {
-	sha := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	image := cloudAgentImageInspection{ResourceSHA: sha, ImageURL: "resource:cat", Receipt: map[string]any{
-		"nodeId": "cat", "sha256": sha, "purpose": "inspect", "forceImage": true,
-		"comparisonId": "step:refresh", "repeat": true, "imageAttached": true,
-	}}
-	canonical := canonicalAgentRequest{Messages: []map[string]any{
-		{"role": "tool", "content": `{"nodeId":"cat","sha256":"` + sha + `","imageAttached":false,"visionCache":{"short":"old observation"}}`},
-		{"role": "user", "content": cloudAgentImageContentParts(image)},
-	}}
-	_, batch := projectCloudAgentVisionRequest(canonical, cloudAgentVisionBatchBudget{MaxImages: 1, MaxCost: 16}, map[string]string{"cat": sha}, nil)
-	if len(batch) != 1 || batch[0].ImageURL != image.ImageURL {
-		t.Fatalf("inspect refresh must bypass saved summary and old SHA delivery: %+v", batch)
 	}
 }

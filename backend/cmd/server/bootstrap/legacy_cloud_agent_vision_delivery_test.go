@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/generation"
 
 	"bytes"
@@ -116,7 +117,7 @@ func cloudAgentVisionInput(t *testing.T, s *Host, nodes ...string) legacyFixture
 
 		call := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-"+node, map[string]any{"nodeId": node})
 
-		result, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, call)
+		result, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, call)
 
 		if err != nil {
 
@@ -538,7 +539,7 @@ func TestCloudAgentVisionRejectsInvalidResources(t *testing.T) {
 
 			call := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect", map[string]any{"nodeId": "cat"})
 
-			if _, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, call); err == nil {
+			if _, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, call); err == nil {
 
 				t.Fatal("inspection accepted invalid resource")
 
@@ -618,7 +619,7 @@ func TestCloudAgentVisionLimitsAndUnconfirmedState(t *testing.T) {
 
 	call := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect", map[string]any{"nodeId": "hero"})
 
-	inspection, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, call)
+	inspection, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, call)
 
 	if err != nil {
 
@@ -642,7 +643,7 @@ func TestCloudAgentVisionLimitsAndUnconfirmedState(t *testing.T) {
 
 	}
 
-	anchor, err := cloudAgentCreativeAnchorForCanvas(s.repo, "user", canvas, "描述实际背景", &inherited)
+	anchor, err := canvasruntime.CreativeAnchorForCanvas(s.repo, "user", canvas, "描述实际背景", &inherited, canvasReadProjection())
 
 	if err != nil {
 
@@ -672,7 +673,7 @@ func TestCloudAgentVisionRefreshCannotBypassPerImageLimit(t *testing.T) {
 
 	firstCall := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-1", map[string]any{"nodeId": "cat"})
 
-	first, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, firstCall)
+	first, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, firstCall)
 
 	if err != nil {
 
@@ -684,7 +685,7 @@ func TestCloudAgentVisionRefreshCannotBypassPerImageLimit(t *testing.T) {
 
 	secondCall := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-2", map[string]any{"nodeId": "cat"})
 
-	second, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, secondCall)
+	second, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, secondCall)
 
 	if err != nil {
 
@@ -696,7 +697,7 @@ func TestCloudAgentVisionRefreshCannotBypassPerImageLimit(t *testing.T) {
 
 	refreshCall := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-refresh", map[string]any{"nodeId": "cat", "refresh": true})
 
-	refreshed, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, refreshCall)
+	refreshed, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, refreshCall)
 
 	if err != nil {
 
@@ -744,7 +745,7 @@ func TestCloudAgentVisionRepeatReadGuidesWithoutAttaching(t *testing.T) {
 
 	firstCall := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-1", map[string]any{"nodeId": "cat"})
 
-	first, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, firstCall)
+	first, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, firstCall)
 
 	if err != nil {
 
@@ -766,7 +767,7 @@ func TestCloudAgentVisionRepeatReadGuidesWithoutAttaching(t *testing.T) {
 
 	repeatCall := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-repeat", map[string]any{"nodeId": "cat"})
 
-	second, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, repeatCall)
+	second, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, repeatCall)
 
 	if err != nil {
 
@@ -814,7 +815,7 @@ func TestCloudAgentVisionRepeatReadAttachesWhenImageNeverDelivered(t *testing.T)
 
 	firstCall := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-1", map[string]any{"nodeId": "cat"})
 
-	first, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, firstCall)
+	first, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, firstCall)
 
 	if err != nil {
 
@@ -830,7 +831,7 @@ func TestCloudAgentVisionRepeatReadAttachesWhenImageNeverDelivered(t *testing.T)
 
 	repeatCall := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-2", map[string]any{"nodeId": "cat"})
 
-	second, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, repeatCall)
+	second, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, repeatCall)
 
 	if err != nil {
 
@@ -860,7 +861,7 @@ func TestCloudAgentVisionHasPerRunInspectionBudget(t *testing.T) {
 
 	call := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-last", map[string]any{"nodeId": "cat", "refresh": true})
 
-	result, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, call)
+	result, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, call)
 
 	if err != nil {
 
@@ -878,7 +879,7 @@ func TestCloudAgentVisionHasPerRunInspectionBudget(t *testing.T) {
 
 	blockedCall := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-blocked", map[string]any{"nodeId": "cat", "refresh": true})
 
-	if _, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, blockedCall); !errors.Is(err, errCloudAgentImageInspectionBudget) {
+	if _, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, blockedCall); !errors.Is(err, errCloudAgentImageInspectionBudget) {
 
 		t.Fatalf("expected image inspection budget error, got %v", err)
 
@@ -1156,7 +1157,7 @@ func TestCloudAgentVisionRepeatReadStopsOnlyAtBudget(t *testing.T) {
 
 	firstCall := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-1", map[string]any{"nodeId": "cat"})
 
-	first, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, firstCall)
+	first, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, firstCall)
 
 	if err != nil {
 
@@ -1174,7 +1175,7 @@ func TestCloudAgentVisionRepeatReadStopsOnlyAtBudget(t *testing.T) {
 
 	repeatCall := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-repeat", map[string]any{"nodeId": "cat"})
 
-	if _, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, repeatCall); !errors.Is(err, errCloudAgentImageInspectionBudget) {
+	if _, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, repeatCall); !errors.Is(err, errCloudAgentImageInspectionBudget) {
 
 		t.Fatalf("重复识图也要受本轮识图额度兜底：%v", err)
 

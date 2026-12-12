@@ -7,7 +7,8 @@ import (
 
 func TestPrepareRejectsDifferentAuthorityAfterPreparation(t *testing.T) {
 	repo := &repository.Repository{}
-	host := &Host{repo: repo, dataDir: "configured", prepared: true}
+	host := &Host{repo: repo, dataDir: "configured"}
+	host.Process.MarkPrepared()
 	if err := Prepare(host, repo, "configured"); err != nil {
 		t.Fatalf("same prepared graph: %v", err)
 	}

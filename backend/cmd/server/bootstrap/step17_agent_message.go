@@ -2,12 +2,10 @@ package bootstrap
 
 import (
 	"context"
-	"errors"
-	"gorm.io/gorm"
 	"time"
 	"yingce/backend/internal/agent/message"
-	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessioncontrol"
+	sessioncontrolstore "yingce/backend/internal/agent/sessioncontrol/store"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
@@ -22,34 +20,7 @@ type step17AgentMessageStore struct {
 var _ message.Store = (*step17AgentMessageStore)(nil)
 
 func step17AgentMessageError(err error) error {
-	if errors.Is(err, repository.ErrActiveTaskLimit) {
-		return step17Classify(message.ErrActiveTaskLimit, err)
-	}
-	if errors.Is(err, repository.ErrAgentMessageQuestionPending) {
-		return step17Classify(message.ErrAgentMessageQuestionPending, err)
-	}
-	if errors.Is(err, repository.ErrAgentMessageQueueFull) {
-		return step17Classify(message.ErrAgentMessageQueueFull, err)
-	}
-	if errors.Is(err, repository.ErrAgentMessageStorageLimit) {
-		return step17Classify(message.ErrAgentMessageStorageLimit, err)
-	}
-	if errors.Is(err, repository.ErrCloudAgentStaleParent) {
-		return step17Classify(message.ErrCloudAgentStaleParent, err)
-	}
-	if errors.Is(err, repository.ErrCreationConflict) {
-		return step17Classify(message.ErrCreationConflict, err)
-	}
-	if errors.Is(err, repository.ErrInsufficientCredits) {
-		return step17Classify(message.ErrInsufficientCredits, err)
-	}
-	if errors.Is(err, repository.ErrLogicalModelUnavailable) {
-		return step17Classify(message.ErrLogicalModelUnavailable, err)
-	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return step17Classify(message.ErrNotFound, err)
-	}
-	return err
+	return sessioncontrolstore.ClassifyMessageError(err)
 }
 func (s *step17AgentMessageStore) AgentGenerationBatch(userID, id string) (*model.AgentGenerationBatch, error) {
 	v, err := s.repo.AgentGenerationBatch(userID, id)
@@ -176,37 +147,25 @@ func (s *step17AgentMessageStore) ValidateGrowth(userID string, incoming int64, 
 	return taskmod.ValidateTaskDataGrowthQuota(usage, incoming, platform.RuntimeResourcePolicy{TaskDataGB: policy.Resource.TaskDataGB})
 }
 
-type step17AgentMessageHost struct{ svc *Host }
-
-var _ message.AdmissionPort = (*step17AgentMessageHost)(nil)
-var _ message.ScopePort = (*step17AgentMessageHost)(nil)
-
-func (h *step17AgentMessageHost) PrepareMessageRun(ctx context.Context, userID string, request agentruntime.CloudAgentRequest, parentID, skillOrigin string) (message.Admission, error) {
-	v, err := h.svc.PrepareAgentMessageRun(ctx, userID, request, parentID, skillOrigin)
-	return v, step17AgentMessageError(err)
-}
-func (h *step17AgentMessageHost) FrozenRunRequest(run *model.CloudAgentExecution) (agentruntime.CloudAgentRequest, error) {
-	return h.svc.FrozenAgentMessageRequest(run)
-}
-func (h *step17AgentMessageHost) NormalizeAgentRequestScope(userID string, request *agentruntime.CloudAgentRequest) error {
-	return h.svc.NormalizeAgentRequestScope(userID, request)
-}
-func (h *step17AgentMessageHost) AuthorizeMessage(userID string, request agentruntime.CloudAgentRequest) (string, error) {
-	return h.svc.AuthorizeAgentMessage(userID, request)
-}
-func (h *step17AgentMessageHost) ValidateRequest(request *agentruntime.CloudAgentRequest, inherited bool) error {
-	return h.svc.ValidateAgentMessageRequest(request, inherited)
-}
 func newStep17AgentMessage(repo *repository.Repository, svc *Host) (*message.Service, error) {
-	if repo == nil || svc == nil || svc.WorkerRuntime() == nil || svc.Platform() == nil {
+	if repo == nil || svc == nil || svc.Process.Worker() == nil || svc.Platform() == nil {
 		return nil, message.ErrUnavailable
 	}
-	host := &step17AgentMessageHost{svc: svc}
-	control, err := newStep17SessionControl(repo, step17SessionControlHooks{RequireRun: svc.RequireAgentControlRun, Snapshot: svc.AgentControlSnapshot, Authorize: svc.AuthorizeAgentControlRun, Apply: svc.ApplyAgentControlDecision, QueueError: func(err error) error { return message.Error(step17AgentMessageError(err)) }})
+	host := message.HostPorts{
+		PrepareFn: func(ctx context.Context, userID string, request message.Request, parentID, skillOrigin string) (message.Admission, error) {
+			v, err := svc.PrepareAgentMessageRun(ctx, userID, request, parentID, skillOrigin)
+			return v, step17AgentMessageError(err)
+		},
+		FrozenFn:    svc.FrozenAgentMessageRequest,
+		NormalizeFn: svc.NormalizeAgentRequestScope,
+		AuthorizeFn: svc.AuthorizeAgentMessage,
+		ValidateFn:  svc.ValidateAgentMessageRequest,
+	}
+	control, err := sessioncontrolstore.New(repo, sessioncontrolstore.Hooks{RequireRun: svc.RequireAgentControlRun, Snapshot: svc.AgentControlSnapshot, Authorize: svc.AuthorizeAgentControlRun, Apply: svc.ApplyAgentControlDecision, QueueError: func(err error) error { return message.Error(step17AgentMessageError(err)) }})
 	if err != nil {
 		return nil, err
 	}
-	return message.New(&step17AgentMessageStore{repo: repo, interject: control.interjectInStore}, host, host, svc.WorkerRuntime(), func() (message.Policy, error) {
+	return message.New(&step17AgentMessageStore{repo: repo, interject: control.InterjectInStore}, host, host, svc.Process.Worker(), func() (message.Policy, error) {
 		p, err := svc.Platform().RuntimePolicy()
 		var v message.Policy
 		v.Task.ActiveTaskLimit = p.Task.ActiveTaskLimit

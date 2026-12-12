@@ -16,6 +16,14 @@ import (
 	"yingce/backend/internal/sms"
 )
 
+func hostSMS(svc *bootstrap.Host) *sms.Service {
+	if svc == nil || svc.AuthApplication == nil {
+		return nil
+	}
+	delivery, _ := svc.AuthApplication.SMSDelivery().(*sms.Service)
+	return delivery
+}
+
 type step16NotificationIdentity struct{ identity *auth.Service }
 
 func installStep16IdentityFixture(t *testing.T, repo *repository.Repository, svc *bootstrap.Host) {
@@ -32,14 +40,14 @@ func installStep16IdentityFixture(t *testing.T, repo *repository.Repository, svc
 	}
 	plugins := svc.PluginApplication
 	if plugins == nil {
-		runtime := svc.PluginRuntime()
+		runtime := svc.PluginState.Runtime()
 		if runtime == nil {
 			var err error
 			runtime, err = plugincenter.New(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
-			svc.ConfigurePluginRuntime(runtime, nil)
+			svc.PluginState.Set(runtime, nil)
 		}
 		var err error
 		plugins, err = newStep16PluginApplication(repo, svc, runtime)
@@ -48,17 +56,17 @@ func installStep16IdentityFixture(t *testing.T, repo *repository.Repository, svc
 		}
 		svc.PluginApplication = plugins
 	}
-	if svc.Auth() != nil {
-		if svc.SMS() == nil {
+	if svc.AuthApplication != nil {
+		if hostSMS(svc) == nil {
 			t.Fatal("identity fixture requires the installed auth/SMS pair")
 		}
 		return
 	}
-	identity, delivery, err := newStep16IdentityRuntime(repo, svc, plugins)
+	identity, _, err := newStep16IdentityRuntime(repo, svc, plugins)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.ConfigureIdentity(identity, delivery)
+	svc.AuthApplication = identity
 }
 
 var _ NotificationIdentityPort = step16NotificationIdentity{}
@@ -112,7 +120,7 @@ func (h step16AuthHost) SettingsEncryptionKey() ([]byte, error) {
 	if h.svc == nil {
 		return nil, secret.ErrUnavailable
 	}
-	return h.svc.ResourceSigningKey()
+	return h.svc.SettingsEncryptionKey()
 }
 
 func (h step16AuthHost) BrandName() string {

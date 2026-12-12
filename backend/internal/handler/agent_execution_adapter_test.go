@@ -8,6 +8,7 @@ import (
 	"io"
 
 	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/service"
 )
 
@@ -15,6 +16,13 @@ import (
 // Embedding retains the unchanged, strongly typed authorization and write ports.
 type agentTestExecutionAdapter struct {
 	*bootstrap.Host
+}
+
+func (a agentTestExecutionAdapter) SubmitCloudAgentDirectorPreview(userID, runID, requestID, resourceID, message string) error {
+	if a.Host == nil {
+		return runops.ErrUnavailable
+	}
+	return runops.SubmitDirectorOperation(a.Host.AgentCanvasDirector, userID, runID, requestID, resourceID, message)
 }
 
 var (

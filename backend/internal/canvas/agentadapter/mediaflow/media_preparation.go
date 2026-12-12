@@ -16,22 +16,45 @@ import (
 	"yingce/backend/internal/kernel"
 )
 
-// ValidateCallArguments decodes a media tool call without touching run state so
-// argument failures keep precedence over missing runtime dependencies.
-func ValidateCallArguments(raw string) (Args, bool, error) {
+func decodeCallArguments(raw string) (Args, error) {
 	var args Args
 	if err := agenttool.DecodeJSONObject(raw, &args); err != nil {
-		return args, true, cloudAgentJSONArgumentError(err)
+		return args, cloudAgentJSONArgumentError(err)
 	}
 	args.ChannelModelID = ""
 	args.Mode = strings.ToLower(strings.TrimSpace(args.Mode))
-	provided := cloudAgentModelSelectionProvided(raw) || args.LogicalModelID != "" || args.ChannelID != "" || args.ChannelModelKey != ""
-	return args, provided, nil
+	return args, nil
 }
 
-// ValidateSelectionInput checks selection shape without resolving the id.
-func ValidateSelectionInput(raw string, args Args) error {
-	return validateCloudAgentModelSelectionInput(raw, &args)
+// PrepareCall checks public arguments and explicit selections before reading a
+// checkpoint. An omitted selection can still be resolved from run or project state.
+func (r *Runtime) PrepareCall(userID string, call Call, snapshot func() (Run, error)) (TaskRequest, Plan, error) {
+	raw := call.Function.Arguments
+	args, err := decodeCallArguments(raw)
+	if err != nil {
+		return TaskRequest{}, Plan{}, err
+	}
+	provided := cloudAgentModelSelectionProvided(raw) || args.LogicalModelID != "" || args.ChannelID != "" || args.ChannelModelKey != ""
+	if provided || r == nil {
+		if _, err := r.ValidateSelection(userID, raw, args, false); err != nil {
+			return TaskRequest{}, Plan{}, err
+		}
+	}
+	if snapshot == nil {
+		return TaskRequest{}, Plan{}, ErrUnavailable
+	}
+	run, err := snapshot()
+	if err != nil {
+		return TaskRequest{}, Plan{}, err
+	}
+	if run.UserID != userID {
+		return TaskRequest{}, Plan{}, ErrUnavailable
+	}
+	state, err := decodeState(run.Checkpoint)
+	if err != nil {
+		return TaskRequest{}, Plan{}, err
+	}
+	return r.prepareCall(run, state, call, args)
 }
 
 func (r *Runtime) Prepare(run Run, call Call) (TaskRequest, Plan, error) {
@@ -42,13 +65,15 @@ func (r *Runtime) Prepare(run Run, call Call) (TaskRequest, Plan, error) {
 	if err != nil {
 		return TaskRequest{}, Plan{}, err
 	}
-	var args Args
-	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
-		return TaskRequest{}, Plan{}, cloudAgentJSONArgumentError(err)
+	args, err := decodeCallArguments(call.Function.Arguments)
+	if err != nil {
+		return TaskRequest{}, Plan{}, err
 	}
-	args.ChannelModelID = ""
-	args.Mode = strings.ToLower(strings.TrimSpace(args.Mode))
-	args, err = r.deps.Storyboard.ResolveArguments(run, call, args)
+	return r.prepareCall(run, state, call, args)
+}
+
+func (r *Runtime) prepareCall(run Run, state *mediaState, call Call, args Args) (TaskRequest, Plan, error) {
+	args, err := r.deps.Storyboard.ResolveArguments(run, call, args)
 	if err != nil {
 		return TaskRequest{}, Plan{}, err
 	}

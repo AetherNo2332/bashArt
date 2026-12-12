@@ -1,39 +1,12 @@
 package bootstrap
 
 import (
-	"yingce/backend/internal/generation"
-	"yingce/backend/internal/provider"
-
 	"strings"
-
 	"testing"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 )
-
-func TestCloudAgentContextBudgetKeepsModelWindowAndOutputSeparate(t *testing.T) {
-
-	budget := cloudAgentContextBudgetFor(1_000_000, 64_000, "channel-model")
-
-	if budget.ContextWindowTokens != 1_000_000 || budget.MaxOutputTokens != 64_000 {
-
-		t.Fatalf("budget = %#v", budget)
-
-	}
-
-	if budget.InputBudgetTokens <= 900_000 || budget.CompactAtTokens >= budget.InputBudgetTokens {
-
-		t.Fatalf("input budget did not preserve large model window: %#v", budget)
-
-	}
-
-	if budget.Source != "channel-model" {
-
-		t.Fatalf("source = %q", budget.Source)
-
-	}
-
-}
 
 func TestCloudAgentContextBudgetUsesChannelModelCapability(t *testing.T) {
 
@@ -108,20 +81,8 @@ func TestCloudAgentContextBudgetUsesLogicalRouteSafeIntersection(t *testing.T) {
 
 }
 
-func TestCloudAgentEstimatedTokensIsConservativeForChinese(t *testing.T) {
-
-	english := cloudAgentEstimatedTokens([]byte(strings.Repeat("word ", 1000)))
-
-	chinese := cloudAgentEstimatedTokens([]byte(strings.Repeat("中文", 1000)))
-
-	if chinese <= english {
-
-		t.Fatalf("Chinese estimate = %d, English estimate = %d", chinese, english)
-
-	}
-
-}
-
+// TestFitCloudAgentModelContextUsesTokenBudget keeps the bootstrap adapter chain
+// covered; the pure FitModelContext rule lives in internal/agent/context.
 func TestFitCloudAgentModelContextUsesTokenBudget(t *testing.T) {
 
 	request := canonicalAgentRequest{Messages: []map[string]any{{"role": "user", "content": strings.Repeat("中文", 5000)}}}
@@ -140,152 +101,31 @@ func TestFitCloudAgentModelContextUsesTokenBudget(t *testing.T) {
 
 }
 
-// textRouteWithWindow 构造一条逻辑模型可用 text 路由，其渠道模型声明了窗口与输出预留。
-
-func textRouteWithWindow(t *testing.T, window, reservedOutput int) cachedLogicalRoute {
-
-	t.Helper()
-
-	profile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceChatCompletion), "text-model")
-
-	if profile == nil || profile.Text == nil {
-
-		t.Fatal("text capability profile expected")
-
+// TestFitCloudAgentModelContextRemovesWholeToolRound covers the bootstrap
+// adapter's Role/Remove path and unknown-field retention; the pure rule is
+// covered in internal/agent/context/fit_migration_test.go.
+func TestFitCloudAgentModelContextRemovesWholeToolRound(t *testing.T) {
+	request := canonicalAgentRequest{Messages: []map[string]any{
+		{"role": "user", "content": "goal"},
+		{"role": "assistant", "content": "call"},
+		{"role": "tool", "content": strings.Repeat("中文", 5000)},
+		{"role": "user", "content": "continue", "providerField": 17},
+		{"role": "assistant", "content": "next"},
+		{"role": "user", "content": "tail"},
+	}}
+	if err := fitCloudAgentModelContext(&request, 1_000); err != nil {
+		t.Fatalf("bridge should remove the oversized tool round: %v", err)
 	}
-
-	profile.Text.ContextWindowTokens = window
-
-	profile.Text.MaxOutputTokens = reservedOutput
-
-	return cachedLogicalRoute{
-
-		CapabilitySpec: CapabilitySpec{Version: 1, Capability: "text"},
-
-		ChannelModel: model.ChannelModel{
-
-			Capability: "text",
-
-			Protocol: model.ChannelInterfaceChatCompletion,
-
-			ModelKey: "text-model",
-
-			CapabilityConfigJSON: mustEncodeModelCapabilityConfig(t, profile),
-		},
+	if len(request.Messages) != 4 {
+		t.Fatalf("messages = %d, want 4", len(request.Messages))
 	}
-
-}
-
-// TestCloudAgentRouteIntersectionBudgetUsesPerRouteInputCapacity 覆盖
-
-// TestCloudAgentContextBudgetUsesLogicalRouteSafeIntersection 漏掉的**交叉**组合：
-
-// 上面那个用例里最小窗口与最小输出恰好落在同一条路由上，所以"分别取两个最小值"
-
-// 与"逐条算可用输入再取最小值"给出相同结果，缺陷不会被发现。
-
-//
-
-// 512k/64k 与 1M/16k 才暴露问题：分别取最小值得到 512000-16000-20480 = 475520，
-
-// 而 512k 那条路由实际只能吃 512000-64000-20480 = 427520。按 475520 装配的请求
-
-// 最终落到 512k 路由上就会被上游拒绝——这正是"路由交集"要防的事。
-
-func TestCloudAgentRouteIntersectionBudgetUsesPerRouteInputCapacity(t *testing.T) {
-
-	routes := []cachedLogicalRoute{
-
-		textRouteWithWindow(t, 512_000, 64_000),
-
-		textRouteWithWindow(t, 1_000_000, 16_000),
+	if role, content := request.Messages[1]["role"], request.Messages[1]["content"]; role != "user" || content != "continue" {
+		t.Fatalf("second message = %v/%v, want user/continue", role, content)
 	}
-
-	budget, ok := cloudAgentRouteIntersectionBudget(routes, normalizeBudgetTextModel)
-
-	if !ok {
-
-		t.Fatal("two declared text routes must produce a budget")
-
+	if request.Messages[1]["providerField"] != 17 {
+		t.Fatalf("unknown field lost after trim: %#v", request.Messages[1])
 	}
-
-	const smallestRouteCapacity = 512_000 - 64_000 - 20_480 // overhead(512k) = 512000/25
-
-	if budget.InputBudgetTokens > smallestRouteCapacity {
-
-		t.Fatalf("input budget %d exceeds the smallest route's real capacity %d",
-
-			budget.InputBudgetTokens, smallestRouteCapacity)
-
+	if content := request.Messages[3]["content"]; content != "tail" {
+		t.Fatalf("tail = %v, want tail", content)
 	}
-
-	if budget.InputBudgetTokens != smallestRouteCapacity {
-
-		t.Fatalf("input budget = %d, want %d (the smallest route's capacity)",
-
-			budget.InputBudgetTokens, smallestRouteCapacity)
-
-	}
-
-	// 预算必须自洽：窗口 - 输出预留 - overhead == 输入预算。
-
-	if got := budget.ContextWindowTokens - budget.ReservedOutputTokens - budget.OverheadTokens; got != budget.InputBudgetTokens {
-
-		t.Fatalf("budget is internally inconsistent: %d-%d-%d = %d, want %d",
-
-			budget.ContextWindowTokens, budget.MaxOutputTokens, budget.OverheadTokens, got, budget.InputBudgetTokens)
-
-	}
-
-	if budget.ContextWindowTokens != 512_000 || budget.ReservedOutputTokens != 64_000 || budget.MaxOutputTokens != 16_000 {
-
-		t.Fatalf("budget must come from the constraining route, got window=%d reserve=%d",
-
-			budget.ContextWindowTokens, budget.MaxOutputTokens)
-
-	}
-
-	if !budget.Configured {
-
-		t.Fatal("a budget derived from declared windows must be marked configured")
-
-	}
-
-}
-
-// TestCloudAgentRouteIntersectionBudgetOrderIndependent：结果不得依赖路由缓存顺序。
-
-func TestCloudAgentRouteIntersectionBudgetOrderIndependent(t *testing.T) {
-
-	forward := []cachedLogicalRoute{
-
-		textRouteWithWindow(t, 512_000, 64_000),
-
-		textRouteWithWindow(t, 1_000_000, 16_000),
-	}
-
-	reverse := []cachedLogicalRoute{forward[1], forward[0]}
-
-	first, okFirst := cloudAgentRouteIntersectionBudget(forward, normalizeBudgetTextModel)
-
-	second, okSecond := cloudAgentRouteIntersectionBudget(reverse, normalizeBudgetTextModel)
-
-	if !okFirst || !okSecond {
-
-		t.Fatal("both orders must produce a budget")
-
-	}
-
-	if first != second {
-
-		t.Fatalf("route order changed the budget: %+v vs %+v", first, second)
-
-	}
-
-}
-
-// These fixtures contain text-only contracts. Exercise the actual pure provider
-// normalization rule; production supplies its configured model runtime instead.
-func normalizeBudgetTextModel(item *model.ChannelModel) (*generation.ModelCapabilityConfig, error) {
-	return provider.NormalizedChannelModelCapability(item)
 }

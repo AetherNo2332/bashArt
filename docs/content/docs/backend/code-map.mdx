@@ -154,7 +154,7 @@ description: 从产品功能快速定位主要代码入口
 - `backend/internal/model/agent_admission.go`、`repository/agent_admission.go`：后台配额、数据库串行化准入、用户与画布公平性；`database/migrations.go`：迁移60、61。
 - `app/agent_worker_auth.go`、`repository/agent_worker.go`、`handler/internal_agent.go`：Worker 引导/撤销、用户作用域、短期授权与当前租约验证；`handler/admin_agent_workers.go`：管理员身份管理。
 - `internal/observability/exporter.go`：Agent 运行与工具事件的进程内聚合及可选 OTLP 导出。
-- `internal/architecture`：后端架构守卫（AST）。扫描后端全部生产 Go 代码，限制单文件 600 行、函数与闭包 120 行、圈复杂度 20，并按调用链检查依赖方向（依赖违规不能登记例外）；云端 Agent 文件另外要求导出 API 不暴露非类型化 map。存量在 `baseline.json` 精确登记，只能下调或删除。
+- `internal/architecture`：后端架构守卫（AST）。扫描后端全部生产 Go 代码，不设置单文件行数硬上限，限制函数与闭包 120 行、圈复杂度 20，并按调用链检查依赖方向（依赖违规不能登记例外）；云端 Agent 文件另外要求导出 API 不暴露非类型化 map。存量在 `baseline.json` 精确登记，只能下调或删除。
 - `handler/openapi_contract_test.go` 与 `openapi-route-baseline.txt`：公共路由合同（规范里不得有未注册路由，未写入规范的路由按精确基线登记）、`CloudAgentRequest` 与运行读取查询的字段守卫；工具 schema 制品测试继续保留。
 - `scripts/release-metadata.mjs`：唯一 VERSION 的发布派生与精确日志边界；`scripts/verify-production-agent-smoke.py`：隔离生产编排、确定性模型、审批和 SSE 验收入口。
 
@@ -272,7 +272,7 @@ Pi worker 的坏参数恢复见本页「Agent 工具参数恢复」。`cloud_age
 | Patch 历史、生成任务和重试控制 | `web/src/pages/canvas/use-canvas-history.ts`、`use-canvas-generation.ts`、`use-canvas-generation-executor.ts`、`use-canvas-generation-retry.ts` |
 | 文本、图片、视频和音频生成执行 | `web/src/pages/canvas/canvas-*-generation-executor*.ts` |
 | 云端 Agent、助手面板和全局快捷键控制 | `web/src/components/agent/agent-panel.tsx`（由 `web/src/components/agent/agent-panel-host.tsx` 在 `web/src/layouts/user-layout.tsx` 全局挂载）；画布上下文、开合、停靠偏好与一次性投递在 `web/src/stores/use-global-agent-store.ts`，停靠/浮动外壳在 `web/src/lib/agent/agent-panel-dock.ts`、`web/src/components/agent/use-agent-panel-layout.ts`；`web/src/pages/canvas/use-canvas-assistant-visibility.ts`、`use-canvas-keyboard.ts`；画布操作契约在 `web/src/lib/canvas/canvas-operation-contract.ts` |
-| Agent 共同编辑：在线状态、增量合并与撤销 | 后端 `backend/internal/app/cloud_agent_presence.go` 发布 Agent 在线与编辑节点，`backend/internal/app/cloud_agent_undo.go` 撤销单次运行；前端 `web/src/components/canvas/canvas-agent-presence.tsx` 显示 Agent 正在编辑的节点，`web/src/services/agent-canvas-sync.ts` 在 realtime `canvas_changed` 后增量合并 |
+| Agent 共同编辑：在线状态、增量合并与撤销 | 后端 `backend/internal/app/cloud_agent_presence.go` 发布 Agent 在线与编辑节点；Agent 画布撤销入口已退役，保留 mutation 审计与写入新鲜度；前端 `web/src/components/canvas/canvas-agent-presence.tsx` 显示 Agent 正在编辑的节点，`web/src/services/agent-canvas-sync.ts` 在 realtime `canvas_changed` 后增量合并 |
 | Agent 导演工具与自动打开导演台 | 后端 `backend/internal/app/cloud_agent_director_tool.go`（单一 `director` 工具、审批门控、预演等待与回传）、`cloud_agent_director_preview_list.go`（账号级待录索引与画布授权复核）；前端 `web/src/lib/canvas/agent-director-launch.ts`、`agent-director-recovery.ts`、`web/src/pages/canvas/use-agent-director-launch.ts` 处理 `director_open`、跨页恢复和已上传待回传重试 |
 | 素材引用字段与连线同步 | `web/src/lib/canvas/canvas-reference-fields.ts`：`referenceFieldsVersion = 1` 的画布中把 `inputBindings` / `storyboard.referenceNodeIds` 投影为连线，用户连线、删线时同步字段 |
 | 媒体版本历史 | 前端 `web/src/lib/canvas/canvas-media-versions.ts`；后端 `backend/internal/canvas/mediaversions/history.go` 实现同一规则（共享夹具 `testdata/parity.json` 校验一致），任务回写与 Agent 工具都读写节点 `metadata.mediaVersions` |

@@ -77,11 +77,8 @@ func run(ctx context.Context) error {
 
 	repo := repository.New(db)
 	addr := env("CANVAS_BACKEND_ADDR", ":8080")
-	svc := newAppService(repo, dataDir)
+	svc := bootstrap.New(repo, dataDir)
 	repo = svc.HostRepository()
-	if updaterToken := strings.TrimSpace(os.Getenv("CANVAS_UPDATER_TOKEN")); updaterToken != "" {
-		svc.ConfigureUpdateManager(updaterclient.New(env("CANVAS_UPDATER_SOCKET", "/run/open-ai-canvas-updater/updater.sock"), updaterToken))
-	}
 	defer svc.Close()
 	if err := svc.ValidateRuntime(); err != nil {
 		return err
@@ -94,6 +91,9 @@ func run(ctx context.Context) error {
 	}
 	if err := bootstrap.Prepare(svc, repo, dataDir); err != nil {
 		return err
+	}
+	if updaterToken := strings.TrimSpace(os.Getenv("CANVAS_UPDATER_TOKEN")); updaterToken != "" {
+		svc.AdminUpdates.ConfigureUpdateManager(updaterclient.New(env("CANVAS_UPDATER_SOCKET", "/run/open-ai-canvas-updater/updater.sock"), updaterToken))
 	}
 	handler.ConfigureTaskCenter(svc.TaskCenter)
 	domains, err := newCanvasAPIDomains(repo, dataDir, svc)
@@ -110,7 +110,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	handler.ConfigureRuntime(svc.Platform())
-	status := newSystemStatus(db, svc)
+	status := newSystemStatus(db, &svc.Process, svc.ValidateRuntime)
 	r.Use(corsMiddleware, status.drainEventStreams)
 	api := r.Group("/api")
 	registerSystemStatusRoutes(api, status)

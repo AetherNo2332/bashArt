@@ -35,8 +35,9 @@ func TestClaimNextTaskUsesControlSourceWhenWired(t *testing.T) {
 		Task: &model.Task{ID: "control-task", LeaseOwner: "worker-1"}, Controlled: true,
 	}}
 	s, _ := newTimelineTaskTestService(t)
-	s.taskWorkerDelivery = runtime
-	if err := legacyFixtureConfigureStep16TaskWorker(step16TaskFixtureWorkerOptions(s)); err != nil {
+	options := step16TaskFixtureWorkerOptions(s)
+	options.Delivery = runtime
+	if err := legacyFixtureConfigureStep16TaskWorker(options); err != nil {
 		t.Fatal(err)
 	}
 	coordinator := s.taskWorker()

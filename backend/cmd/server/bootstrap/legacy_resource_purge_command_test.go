@@ -49,7 +49,7 @@ func TestPurgeProjectedCanvasResourceReleasesCommandIndexes(t *testing.T) {
 	if err := db.First(&resource, "id = ?", "r1").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Canvas().PurgeUserAsset("user-1", "asset-1"); err != nil {
+	if err := svc.CanvasService.PurgeUserAsset("user-1", "asset-1"); err != nil {
 		t.Fatalf("purge must not be blocked by canvas references: %v", err)
 	}
 	for _, check := range []struct {
@@ -87,7 +87,7 @@ func TestPurgeProjectedCanvasResourceReleasesCommandIndexes(t *testing.T) {
 
 func TestDeleteProjectedCanvasResourceNamesCurrentContent(t *testing.T) {
 	svc, db, path := projectedCanvasPurgeFixture(t)
-	err := svc.Canvas().DeleteUserAsset("user-1", "asset-1")
+	err := svc.CanvasService.DeleteUserAsset("user-1", "asset-1")
 	if err == nil || !strings.Contains(err.Error(), "画布当前内容") {
 		t.Fatalf("normal delete must refuse and name the current canvas content: %v", err)
 	}

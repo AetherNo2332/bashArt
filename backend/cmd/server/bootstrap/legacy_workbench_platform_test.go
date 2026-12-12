@@ -46,7 +46,7 @@ func TestWorkbenchSubmitsThroughPlatform(t *testing.T) {
 		t.Fatalf("workbench task: %+v", task)
 	}
 	f.runQueued(t)
-	snapshot, err := f.svc.CreationPlatform().Task(context.Background(), cp.Caller{UserID: "user-a"}, task.ID)
+	snapshot, err := f.svc.CreationPlatformRuntime.Task(context.Background(), cp.Caller{UserID: "user-a"}, task.ID)
 	if err != nil {
 		t.Fatalf("workbench task must be a platform task: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestWorkbenchSubmitsThroughPlatform(t *testing.T) {
 	if snapshot.Execution != cp.ExecutionSucceeded || snapshot.Billing.Status != cp.BillingSettled || len(snapshot.Result.Resources) != 1 {
 		t.Fatalf("workbench snapshot: %+v", snapshot)
 	}
-	aggregate, err := f.svc.CreationPlatform().BillingAggregate(context.Background(), cp.Caller{UserID: "user-a"}, cp.BusinessRef{Application: "ecommerce", ProjectID: "batch-0001"})
+	aggregate, err := f.svc.CreationPlatformRuntime.BillingAggregate(context.Background(), cp.Caller{UserID: "user-a"}, cp.BusinessRef{Application: "ecommerce", ProjectID: "batch-0001"})
 	if err != nil || aggregate.TaskCount != 1 || aggregate.ChargedMicrocredits != 100_000 {
 		t.Fatalf("batch aggregate: %+v %v", aggregate, err)
 	}

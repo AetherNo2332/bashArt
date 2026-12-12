@@ -176,7 +176,7 @@ func TestDeleteAssetKeepsResourceSharedByIndependentAsset(t *testing.T) {
 		}
 	}
 
-	if err := svc.Canvas().DeleteUserAsset("user-1", target.ID); err != nil {
+	if err := svc.CanvasService.DeleteUserAsset("user-1", target.ID); err != nil {
 		t.Fatalf("DeleteUserAsset() error = %v", err)
 	}
 
@@ -210,7 +210,7 @@ func TestDeleteAssetStillRejectsLiveCanvasResourceReference(t *testing.T) {
 		}
 	}
 
-	err := svc.Canvas().DeleteUserAsset("user-1", asset.ID)
+	err := svc.CanvasService.DeleteUserAsset("user-1", asset.ID)
 	if err == nil || !strings.Contains(err.Error(), "画布「仍在使用的画布」") {
 		t.Fatalf("DeleteUserAsset() error = %v, want live canvas reference", err)
 	}
@@ -275,7 +275,7 @@ func TestDeleteGeneratedAssetTaskReferences(t *testing.T) {
 			if err != nil || len(remaining) != 1 {
 				t.Fatalf("automatic cleanup must keep task output: resources=%v, error=%v", remaining, err)
 			}
-			err = svc.Canvas().DeleteUserAsset("user-1", asset.ID)
+			err = svc.CanvasService.DeleteUserAsset("user-1", asset.ID)
 			if (err != nil) != tc.block {
 				t.Fatalf("DeleteUserAsset() = %v, want blocked=%v", err, tc.block)
 			}
@@ -325,7 +325,7 @@ func TestPurgeConfirmedAssetIgnoresTaskReferences(t *testing.T) {
 	}
 
 	// 用户确认的彻底删除不受任务引用拦截；任务记录本身保留，其中的媒体链接随之失效。
-	if err := svc.Canvas().PurgeUserAsset("user-1", asset.ID); err != nil {
+	if err := svc.CanvasService.PurgeUserAsset("user-1", asset.ID); err != nil {
 		t.Fatalf("PurgeUserAsset() error = %v", err)
 	}
 	for _, check := range []struct {

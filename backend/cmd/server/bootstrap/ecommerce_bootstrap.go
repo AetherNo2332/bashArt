@@ -25,7 +25,7 @@ import (
 // of them. Deferred callbacks capture the local instances, never an old embedded
 // pointer or a second control authority. Constructors do not start workers.
 func prepareEcommerceDomains(repo *repository.Repository, svc *Host, dataDir string) (func(), error) {
-	if repo == nil || svc == nil || svc.Platform() == nil || svc.WorkerRuntime() == nil {
+	if repo == nil || svc == nil || svc.Platform() == nil || svc.Process.Worker() == nil {
 		return nil, kernel.NewAppError(503, "电商组合根依赖未配置")
 	}
 	if svc.EcommerceCatalogRuntime != nil || svc.EcommerceAgentRuntime != nil || svc.EcommerceCreativeApplication != nil {
@@ -41,7 +41,7 @@ func prepareEcommerceDomains(repo *repository.Repository, svc *Host, dataDir str
 			}
 			return svc.OpenResource(owner, id)
 		},
-		RunLoop: svc.WorkerRuntime().GoLoop,
+		RunLoop: svc.Process.Worker().GoLoop,
 		RetrieveKnowledge: func(raw json.RawMessage) (*catalogapp.KnowledgeRetrieval, error) {
 			if creative == nil {
 				return nil, catalogapp.ErrUnavailable
@@ -138,13 +138,13 @@ func ecommerceAgentDependencies(svc *Host, creative func() *ecommerceagent.Creat
 		RequireUserAccess:                   func(user string) error { _, err := svc.ModelUserAccess(user); return err },
 		RequireChannelForUser:               svc.ModelRuntime.RequireChannelForUser,
 		ResolveLogicalModelRaw:              svc.ModelRuntime.ResolveLogicalModelRaw,
-		ResolveProviderSnapshot:             func(raw json.RawMessage) (json.RawMessage, error) { return step16ResolveProviderSnapshot(svc, raw) },
+		ResolveProviderSnapshot:             func(raw json.RawMessage) (json.RawMessage, error) { return resolveProviderSnapshot(svc, raw) },
 		NormalizedChannelModelCapabilityRaw: svc.ModelRuntime.NormalizedChannelModelCapabilityRaw,
 		RunTextJSON: func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
-			return step16RunTextJSON(svc, ctx, raw)
+			return runTextJSON(svc, ctx, raw)
 		},
 		PostProviderForm: func(ctx context.Context, raw json.RawMessage, path, contentType string, body []byte) (json.RawMessage, error) {
-			return step16PostProviderForm(svc, ctx, raw, path, contentType, body)
+			return postProviderForm(svc, ctx, raw, path, contentType, body)
 		},
 		NewEcommerceBillingDraft: svc.NewEcommerceBillingDraft,
 		MarkBillingRunning: func(id string) error {

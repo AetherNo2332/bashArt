@@ -45,7 +45,7 @@ func TestDramaPlatformSubmitsInGoWithBusinessAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.runQueued(t)
-	snapshot, err := f.svc.CreationPlatform().Task(context.Background(), cp.Caller{UserID: "user-a"}, task.ID)
+	snapshot, err := f.svc.CreationPlatformRuntime.Task(context.Background(), cp.Caller{UserID: "user-a"}, task.ID)
 	if err != nil {
 		t.Fatalf("drama task must be a platform task: %v", err)
 	}
@@ -70,7 +70,8 @@ func TestDramaPlatformJobReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 重启后的调度器只读到未更新的作业行（TaskID 为空、无历次提交），用同样的输入再次提交。
-	restartedService := &Host{repo: f.svc.repo, dataDir: f.svc.dataDir, coordinator: f.svc.coordinator}
+	restartedService := &Host{repo: f.svc.repo, dataDir: f.svc.dataDir}
+	restartedService.platform = f.svc.platform
 	injectStep16TimelineTaskOwner(t, restartedService)
 	if restartedService.TaskApplication == f.svc.TaskApplication {
 		t.Fatal("restarted scheduler must construct a new task cancellation owner")
@@ -121,7 +122,7 @@ func TestDramaPlatformBudgetAggregation(t *testing.T) {
 	if _, err := run.createTaskWith(run.submitting, run.settings.Models.Image, "image", "text_to_image", "黑发少年", dramaImageInput()); err != nil {
 		t.Fatal(err)
 	}
-	aggregate, err := f.svc.CreationPlatform().BillingAggregate(context.Background(), cp.Caller{UserID: "user-a"}, cp.BusinessRef{Application: "drama", ProjectID: "drama-project"})
+	aggregate, err := f.svc.CreationPlatformRuntime.BillingAggregate(context.Background(), cp.Caller{UserID: "user-a"}, cp.BusinessRef{Application: "drama", ProjectID: "drama-project"})
 	if err != nil {
 		t.Fatal(err)
 	}

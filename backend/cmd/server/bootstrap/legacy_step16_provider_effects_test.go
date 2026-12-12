@@ -29,19 +29,19 @@ func (h step16FixtureTransportEffects) ResponseLimit(context.Context) (int64, er
 	return kernel.Megabytes(policy.Resource.GeneratedFileMB), err
 }
 func (h step16FixtureTransportEffects) CircuitOpen(ctx context.Context, id string) (bool, error) {
-	if h.s == nil || h.s.coordinator == nil {
+	if h.s == nil || h.s.PlatformCoordinator() == nil {
 		return false, nil
 	}
-	return h.s.coordinator.CircuitOpen(ctx, id)
+	return h.s.PlatformCoordinator().CircuitOpen(ctx, id)
 }
 func (h step16FixtureTransportEffects) AcquireChannelSlot(ctx context.Context, id, slot string, timeout time.Duration) (func(), int, error) {
-	if h.s == nil || h.s.coordinator == nil {
+	if h.s == nil || h.s.PlatformCoordinator() == nil {
 		return nil, 0, nil
 	}
 	return h.s.Platform().AcquireChannelSlot(ctx, id, slot, timeout)
 }
 func (h step16FixtureTransportEffects) RecordChannelResult(ctx context.Context, id string, failed bool) error {
-	if h.s == nil || h.s.coordinator == nil {
+	if h.s == nil || h.s.PlatformCoordinator() == nil {
 		return nil
 	}
 	return h.s.Platform().RecordChannelResult(ctx, id, failed)

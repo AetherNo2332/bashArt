@@ -16,7 +16,7 @@ import (
 // 审查 F1：平台任务重试必须沿用提交时的单次费用上限，涨价超过上限时拒绝而不是按新价冻结。
 func TestPlatformRetryKeepsCostCap(t *testing.T) {
 	f := newPlatformImageFixture(t)
-	p := f.svc.CreationPlatform()
+	p := f.svc.CreationPlatformRuntime
 	caller := cp.Caller{UserID: "user-a"}
 	req := f.systemRequest("retry-cap")
 	req.Cost.MaxMicrocredits = ptr[int64](100_000)
@@ -64,7 +64,7 @@ func TestPlatformRetryKeepsCostCap(t *testing.T) {
 // 旧状态不能配上终态 revision，否则 SDK 从该 revision 续读会永久错过终态。
 func TestPlatformSnapshotRevisionNeverNewerThanState(t *testing.T) {
 	f := newPlatformImageFixture(t)
-	p := f.svc.CreationPlatform()
+	p := f.svc.CreationPlatformRuntime
 	caller := cp.Caller{UserID: "user-a"}
 	receipt, err := p.Submit(context.Background(), caller, f.systemRequest("torn-read"))
 	if err != nil {
@@ -120,7 +120,7 @@ func TestPlatformQuoteStableAcrossDifferentPriceRoutes(t *testing.T) {
 		}
 	}
 	modelHostForTest(t, f.svc).ModelRuntime.InvalidateRouteCatalog()
-	p := f.svc.CreationPlatform()
+	p := f.svc.CreationPlatformRuntime
 	caller := cp.Caller{UserID: "user-a"}
 	for attempt := 0; attempt < 24; attempt++ {
 		req := f.systemRequest(fmt.Sprintf("multi-route-%d", attempt))
@@ -154,7 +154,7 @@ func TestPlatformSameKeyLoserReplaysWinnerWhenPrepareRejects(t *testing.T) {
 	if _, err := f.svc.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
-	p := f.svc.CreationPlatform()
+	p := f.svc.CreationPlatformRuntime
 	caller := cp.Caller{UserID: "user-a"}
 	req := f.systemRequest("prepare-loser")
 	// 屏障：输家完成“查幂等记录（不存在）”之后、进入准备阶段之前，让赢家完整提交。
@@ -187,7 +187,7 @@ func TestPlatformSameKeyLoserReplaysWinnerWhenPrepareRejects(t *testing.T) {
 // 审查 F8：读取清理水位与读取事件之间若发生清理，返回的页会静默缺失中间事件；必须要求重新读取快照。
 func TestPlatformEventsDetectPruneBetweenWatermarkAndRead(t *testing.T) {
 	f := newPlatformImageFixture(t)
-	p := f.svc.CreationPlatform()
+	p := f.svc.CreationPlatformRuntime
 	caller := cp.Caller{UserID: "user-a"}
 	receipt, err := p.Submit(context.Background(), caller, f.systemRequest("prune-race"))
 	if err != nil {

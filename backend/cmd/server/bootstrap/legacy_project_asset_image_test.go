@@ -21,7 +21,7 @@ func TestConfirmChapterVisualAssetsKeepImageDefinitions(t *testing.T) {
 		t.Run(string(category), func(t *testing.T) {
 			svc, db := newProjectWorkflowV2TestService(t)
 			project, unit := seedWorkflowProject(t, db)
-			candidates, err := svc.Projects().CreateProjectAssetCandidates("user-1", project.ID, projectmod.CreateAssetCandidatesRequest{
+			candidates, err := svc.ProjectLegacy.CreateProjectAssetCandidates("user-1", project.ID, projectmod.CreateAssetCandidatesRequest{
 				Source: projectmod.AssetCandidateSourceChapterCharacter,
 				Candidates: []projectmod.AssetCandidateInput{{UnitID: unit.ID, Name: "藏书阁", Category: string(category),
 					Details: map[string]any{"description": "木质书架与旧书", "prompt": "古风藏书阁，柔和光线"}}},
@@ -99,7 +99,7 @@ func seedProjectVisualAsset(t *testing.T, category model.AssetCategory) (*Host, 
 	t.Helper()
 	svc, db := newProjectWorkflowV2TestService(t)
 	project, unit := seedWorkflowProject(t, db)
-	candidates, err := svc.Projects().CreateProjectAssetCandidates("user-1", project.ID, projectmod.CreateAssetCandidatesRequest{
+	candidates, err := svc.ProjectLegacy.CreateProjectAssetCandidates("user-1", project.ID, projectmod.CreateAssetCandidatesRequest{
 		Source:     projectmod.AssetCandidateSourceChapterCharacter,
 		Candidates: []projectmod.AssetCandidateInput{{UnitID: unit.ID, Name: "铜印", Category: string(category), Details: map[string]any{"description": "磨损铜印", "prompt": "古代铜印特写"}}},
 	})

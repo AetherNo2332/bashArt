@@ -391,7 +391,7 @@ func (s *ecommerceCatalogTestSkills) DiscoverGitHubSkills(ctx context.Context, u
 func injectEcommerceCatalogTestRuntime(t *testing.T, s *Host) {
 	t.Helper()
 	runtime, err := newEcommerceCatalogTestRuntime(s.repo, s.dataDir, catalogapp.Host{
-		RequireFeature: func() error { return s.Platform().RequireFeature(FeatureEcommerce) }, RequireAdmin: s.RequireAdmin, OpenResource: s.OpenResource, RunLoop: s.runWorkerLoop,
+		RequireFeature: func() error { return s.Platform().RequireFeature(FeatureEcommerce) }, RequireAdmin: s.RequireAdmin, OpenResource: s.OpenResource, RunLoop: s.Process.GoLoop,
 		RetrieveKnowledge: func(raw json.RawMessage) (*catalogapp.KnowledgeRetrieval, error) {
 			if s.EcommerceCreativeApplication == nil {
 				return nil, catalogapp.ErrUnavailable

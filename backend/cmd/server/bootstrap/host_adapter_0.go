@@ -13,14 +13,12 @@ import (
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/channeladmin"
 
-	updateadmin "yingce/backend/internal/hostupdate/admin"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 
 	"yingce/backend/internal/policysettings/secret"
 	"yingce/backend/internal/policysettings/websearch"
-	projectmod "yingce/backend/internal/project"
 
 	"yingce/backend/internal/repository"
 
@@ -38,23 +36,6 @@ func (s *Host) BillingFailureRequiresReview(orderID, taskID string, err error) b
 	}
 	return s.taskBilling().BillingFailureRequiresReview(orderID, taskID, err)
 }
-
-func (s *Host) WakeTaskDispatcher() { s.wakeTaskDispatcher() }
-
-func (s *Host) Projects() *projectmod.Service { return s.ProjectLegacy }
-
-func (s *Host) ProjectDecryptTaskInputJSON(raw string) (string, error) {
-	return s.DecryptTaskInputJSON(raw)
-}
-
-func (s *Host) ProjectEnsureDramaCanvasBudget(projectID string) error {
-	if s == nil || s.DramaApplication == nil {
-		return errors.New("drama runtime unavailable")
-	}
-	return s.DramaApplication.CheckCanvasBudget(projectID)
-}
-
-func (s *Host) ProjectCharacterTaskLocker() sync.Locker { return &s.characterTaskMu }
 
 func (s *Host) ProjectLog(userID, taskID, level, message, detail string) error {
 	if s == nil || s.repo == nil {
@@ -135,10 +116,10 @@ func (s *Host) Platform() *platform.Service {
 	if s == nil {
 		return platform.New(nil, nil, nil)
 	}
-	s.workerRuntimeMu.Lock()
-	defer s.workerRuntimeMu.Unlock()
+	s.platformMu.Lock()
+	defer s.platformMu.Unlock()
 	if s.platform == nil {
-		s.platform = platform.New(s.repo, s.coordinator, platformHost{svc: s})
+		s.platform = platform.New(s.repo, nil, platformHost{svc: s})
 	}
 	return s.platform
 }
@@ -147,10 +128,10 @@ func (s *Host) ValidateRuntime() error {
 	if s == nil {
 		return errors.New("bootstrap host required")
 	}
-	if s.pluginRuntimeErr != nil {
-		return s.pluginRuntimeErr
+	if err := s.PluginState.Err(); err != nil {
+		return err
 	}
-	return s.runtimeErr
+	return s.Process.Error()
 }
 
 func (s *Host) Close() error {
@@ -163,10 +144,11 @@ func (s *Host) Close() error {
 			return err
 		}
 	}
-	if s.coordinator == nil || !s.coordinator.HasRedis() {
+	coordinator := s.PlatformCoordinator()
+	if coordinator == nil || !coordinator.HasRedis() {
 		return nil
 	}
-	return s.coordinator.Redis().Close()
+	return coordinator.Redis().Close()
 }
 
 type OSSSettingRequest = settingsapp.OSSSettingRequest
@@ -270,27 +252,6 @@ func newAdminAuditEvent(actor *model.User, action, targetType, targetID, summary
 	return channeladmin.NewAdminAuditEvent(actor, action, targetType, targetID, summary, metadata)
 }
 
-func (s *Host) AgentSkillDefaultsLocker() sync.Locker {
-	if s == nil {
-		return nil
-	}
-	return &s.agentSkillDefaultsMu
-}
-
-func (s *Host) ConfigureUpdateManager(manager updateadmin.UpdateManager) {
-	s.updateManager = manager
-	if s.AdminUpdates != nil {
-		s.AdminUpdates.ConfigureUpdateManager(manager)
-	}
-}
-
-func (s *Host) ConfiguredUpdateManager() updateadmin.UpdateManager {
-	if s == nil {
-		return nil
-	}
-	return s.updateManager
-}
-
 func (s *Host) ClearAdminMemoryCaches() int {
 	count := 0
 	if s.TextReplayApplication != nil {
@@ -306,7 +267,7 @@ func (s *Host) PlatformCoordinator() *platform.Coordinator {
 	if s == nil {
 		return nil
 	}
-	return s.coordinator
+	return s.Platform().Coordinator
 }
 
 func (s *Host) DecryptTaskInputJSON(raw string) (string, error) {
@@ -335,14 +296,16 @@ func (s *Host) ResourceStorageLocker() sync.Locker {
 	if s == nil {
 		return nil
 	}
-	return &s.storageMu
+	return s.StorageReservations()
 }
 
-func (s *Host) PendingStorageBytes(userID string) int64 { return s.pendingStorage[userID] }
-
-func (s *Host) AddPendingStorageBytes(userID string, size int64) {
-	if s.pendingStorage == nil {
-		s.pendingStorage = make(map[string]int64)
+// StorageReservations returns the single process-wide upload reservation state.
+func (s *Host) StorageReservations() *storage.ReservationState {
+	if s == nil {
+		return nil
 	}
-	s.pendingStorage[userID] += size
+	if s.storageReservations == nil {
+		s.storageReservations = storage.NewReservationState()
+	}
+	return s.storageReservations
 }

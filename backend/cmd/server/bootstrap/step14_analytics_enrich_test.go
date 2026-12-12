@@ -25,7 +25,7 @@ func step14AnalyticsEnrichmentTestRuntime(t *testing.T) *analytics.Application {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	app, err := newStep14AnalyticsRuntime(repository.New(db), &Host{})
+	app, err := newAnalyticsRuntime(repository.New(db), &Host{})
 	if err != nil {
 		t.Fatal(err)
 	}

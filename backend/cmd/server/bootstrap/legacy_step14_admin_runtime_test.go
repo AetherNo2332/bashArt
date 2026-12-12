@@ -581,7 +581,7 @@ func injectAdminDefaultsTestRuntime(t *testing.T, svc *Host) *Host {
 		svc.AgentSessionSkills = runtime
 	}
 	store := step14TestAdminDefaultsStore{Repository: svc.repo}
-	domain, err := defaults.New(defaults.Options{Store: store, Transactions: store, Locker: svc.AgentSkillDefaultsLocker(), IndexContextBytes: svc.AdminDefaultSkillIndexBytes, SelectedSkills: svc.AdminSelectedDefaultSkills})
+	domain, err := defaults.New(defaults.Options{Store: store, Transactions: store, Locker: &sync.Mutex{}, IndexContextBytes: svc.AdminDefaultSkillIndexBytes, SelectedSkills: svc.AdminSelectedDefaultSkills})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -601,7 +601,7 @@ func injectAdminStorageTestRuntime(t *testing.T, svc *Host) *Host {
 		injectAdminRecordingTestRuntime(t, svc)
 	}
 
-	domain, err := adminstorage.New(adminstorage.Options{Store: step14TestAdminStorageStore{Repository: svc.repo}, Locker: svc.ResourceStorageLocker(), Media: svc.ResourceService, AppearanceReferences: svc.AdminAppearanceResourceReferences, KickDeletionJobs: func(n int) { svc.WorkerRuntime().GoTask(func() { svc.ResourceService.DrainResourceDeletionJobs(n) }) }})
+	domain, err := adminstorage.New(adminstorage.Options{Store: step14TestAdminStorageStore{Repository: svc.repo}, Locker: svc.ResourceStorageLocker(), Media: svc.ResourceService, AppearanceReferences: svc.AdminAppearanceResourceReferences, KickDeletionJobs: func(n int) { svc.Process.Worker().GoTask(func() { svc.ResourceService.DrainResourceDeletionJobs(n) }) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -631,7 +631,13 @@ func injectAdminRecordingTestRuntime(t *testing.T, svc *Host) *Host {
 func injectAdminPerformanceTestRuntime(t *testing.T, svc *Host) *Host {
 
 	t.Helper()
-	domain, err := systeminfo.NewAdminService(systeminfo.AdminOptions{Store: step14TestAdminSystemStore{Repository: svc.repo}, Coordinator: step14TestAdminCoordinator{source: svc.coordinator}, Host: svc, Audit: step14TestAdminAuditAdapter{domain: channeladmin.New(svc.repo, channeladmin.Deps{})}, DataDir: svc.dataDir})
+	domain, err := systeminfo.NewAdminService(systeminfo.AdminOptions{
+		Store:       step14TestAdminSystemStore{Repository: svc.repo},
+		Coordinator: step14TestAdminCoordinator{source: svc.PlatformCoordinator()},
+		Runtime:     systeminfo.RuntimePorts{Validate: svc.ValidateRuntime, ActiveTasks: svc.Process.ActiveTaskCount, ClearCaches: svc.ClearAdminMemoryCaches},
+		Audit:       step14TestAdminAuditAdapter{domain: channeladmin.New(svc.repo, channeladmin.Deps{})},
+		DataDir:     svc.dataDir,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

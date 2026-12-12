@@ -2,7 +2,8 @@
 //
 // 这里是画布 Agent 的窄端口、DTO 与纯规则落点：画布节点读取、命令词法与命令表、
 // 字段文件编解码、审批载荷、命令投影幂等都在本包定义。app 只保留与 Agent 运行
-// 状态机耦合的薄转发，通过端口注入本包；本包不 import internal/app 或 internal/agent。
+// 状态机耦合的薄转发，通过端口注入本包；本包不 import internal/app，internal/agent
+// 仅允许 sessionpresence 消费侧适配器（sessionpresence.go）导入。
 //
 // 迁移边界（Phase 2 · Stage 2）：
 //   - 已收：canvas shell 命令表与词法、文本过滤/格式化、字段文件编解码、

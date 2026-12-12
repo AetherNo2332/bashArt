@@ -68,7 +68,7 @@ func TestCloudAgentNodeProjectionHostRawPreservesParameterValidation(t *testing.
 
 func TestCloudAgentNodeModelNarrowHostRetainsAdmission(t *testing.T) {
 	s, db, _ := agentMediaFixture(t)
-	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "video-cm"})
+	token, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "video-cm"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,7 +20,7 @@ func TestSweepStalledPiAgentRunsTerminatesAbandonedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	swept, err := s.SweepStalledPiAgentRuns()
+	swept, err := s.workerRecoverySweeper().SweepStalled()
 	if err != nil {
 		t.Fatalf("看门狗失败: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestSweepStalledPiAgentRunsTerminatesAbandonedRun(t *testing.T) {
 	}
 
 	// 幂等：再次清扫不应重复处理。
-	again, err := s.SweepStalledPiAgentRuns()
+	again, err := s.workerRecoverySweeper().SweepStalled()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestSweepStalledPiAgentRunsLeavesActiveRunAlone(t *testing.T) {
 		Updates(map[string]any{"lease_expires_at": fresh, "status": "running"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	swept, err := s.SweepStalledPiAgentRuns()
+	swept, err := s.workerRecoverySweeper().SweepStalled()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"yingce/backend/internal/agent/checkpointpatch"
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/generation"
@@ -34,10 +36,27 @@ type inspectionContext struct {
 	call                      Call
 }
 
-func (r *Runtime) InspectImage(run Run, call Call) (Inspection, Commit, error) {
-	if r == nil {
-		return Inspection{}, Commit{}, ErrUnavailable
+// InspectImage stages the inspection changes before handing its receipt back to
+// the caller. Applying the changes does not persist the run.
+func (r *Runtime) InspectImage(userID, canvasID string, call Call, snapshot func() (json.RawMessage, error), apply func([]checkpointpatch.Change) error) (Inspection, error) {
+	if r == nil || snapshot == nil || apply == nil {
+		return Inspection{}, ErrUnavailable
 	}
+	raw, err := snapshot()
+	if err != nil {
+		return Inspection{}, err
+	}
+	result, commit, err := r.inspectImage(Run{Identity: Identity{UserID: userID}, CanvasID: canvasID, Checkpoint: raw}, call)
+	if err != nil {
+		return Inspection{}, err
+	}
+	if err := apply(commit.Changes); err != nil {
+		return Inspection{}, err
+	}
+	return result, nil
+}
+
+func (r *Runtime) inspectImage(run Run, call Call) (Inspection, Commit, error) {
 	state, err := decodeState(run.Checkpoint)
 	if err != nil {
 		return Inspection{}, Commit{}, err
@@ -141,14 +160,7 @@ func (r *Runtime) validateInspectionResource(run Run, c *inspectionContext) erro
 	if err := json.Unmarshal(raw, &config); err != nil {
 		return err
 	}
-	if config == nil || config.Text == nil {
-		return kernel.BadAuthRequest("当前模型未声明图片输入能力")
-	}
-	supported := config.Text.References.MaxImages > 0
-	if config.Text.VisionSupported != nil {
-		supported = *config.Text.VisionSupported
-	}
-	if !supported {
+	if config == nil || !runops.TextVisionSupported(config.Text) {
 		return kernel.BadAuthRequest("当前模型未声明图片输入能力")
 	}
 	budget, err := runops.ResolveVisionBudget(config)

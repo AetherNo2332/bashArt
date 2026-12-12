@@ -55,8 +55,8 @@ func TestCommitUserUploadQuotaKeepsDailyUsageWithoutPendingStorage(t *testing.T)
 		t.Fatal(err)
 	}
 	svc.CommitUserUploadQuota("user-1", 49<<20)
-	if svc.pendingStorage["user-1"] != 0 {
-		t.Fatalf("pending storage = %d", svc.pendingStorage["user-1"])
+	if svc.StorageReservations().PendingStorageBytes("user-1") != 0 {
+		t.Fatalf("pending storage = %d", svc.StorageReservations().PendingStorageBytes("user-1"))
 	}
 	usage, err := svc.repo.DailyUploadBytes("user-1", day)
 	if err != nil {

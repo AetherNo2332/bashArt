@@ -95,7 +95,7 @@ func TestCLIRegisterReceiptSameSourceAsAgent(t *testing.T) {
 // 命令先挂起为 waiting_approval，画布保持原样；逐 op + 整卡批准后同一会话续接才落库。
 func TestCLIWriteGoesThroughSameApprovalGate(t *testing.T) {
 	s, _ := canvasCommandFixture(t)
-	s.coordinator = platform.NewCoordinatorWithRedis(nil, "canvas-cli-approval-test")
+	s.platform = platform.New(s.repo, platform.NewCoordinatorWithRedis(nil, "canvas-cli-approval-test"), platformHost{svc: s})
 
 	read, err := s.ExecuteCanvasCommand("user", "agent-canvas", "", `tool canvas_get_state {"view":"edit","connections":"incident","nodeIds":["image-9"]}`)
 	if err != nil || read.Status != "ok" {

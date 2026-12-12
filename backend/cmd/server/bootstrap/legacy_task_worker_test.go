@@ -14,7 +14,7 @@ import (
 // the production dispatcher. It is test-only: production claims through start()
 // with a platform slot and never calls this wrapper.
 func (w *taskWorkerCoordinator) processNextTask() error {
-	claim, err := w.service.TaskApplication.ClaimWorkerTask(context.Background(), w.service.workerID+":"+newID())
+	claim, err := w.service.TaskApplication.ClaimWorkerTask(context.Background(), w.service.Process.Identity()+":"+newID())
 	if err != nil || claim.Task == nil {
 		return err
 	}

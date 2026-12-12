@@ -7,7 +7,6 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -33,7 +32,7 @@ func TestCanvasCommandServicesStrictRequiresRepository(t *testing.T) {
 	if _, _, err := service.CanvasCommandServicesStrict(); !errors.Is(err, commands.ErrRepositoryRequired) {
 		t.Fatalf("nil repository error = %v, want ErrRepositoryRequired", err)
 	}
-	cmds, tasks := service.CanvasCommandServices()
+	cmds, tasks := service.CanvasCommands, service.CanvasTasks
 	if cmds != nil || tasks != nil {
 		t.Fatal("uninjected authorities must not be constructed")
 	}
@@ -48,12 +47,12 @@ func TestCanvasCommandServicesStrictWiresAuthorizerAndSink(t *testing.T) {
 	if cmds == nil || tasks == nil {
 		t.Fatal("strict services are nil")
 	}
-	if service.Canvas() == nil {
+	if service.CanvasService == nil {
 		t.Fatal("canvas runtime not installed")
 	}
-	sink, err := service.CanvasTaskResultSink()
-	if err != nil || sink == nil {
-		t.Fatalf("result sink = %v, %v", sink, err)
+	sink := service.CanvasResultSink
+	if sink == nil {
+		t.Fatal("result sink is nil")
 	}
 	if service.canvasResultRouter == nil {
 		t.Fatal("result router not retained")
@@ -62,14 +61,14 @@ func TestCanvasCommandServicesStrictWiresAuthorizerAndSink(t *testing.T) {
 
 func TestCanvasCommandServicesDenyAllWhenStrictConstructionFails(t *testing.T) {
 	service := &Host{}
-	cmds, _ := service.CanvasCommandServices()
+	cmds := service.CanvasCommands
 	if cmds != nil {
 		t.Fatal("uninjected command service must be nil")
 	}
 	if _, _, err := service.CanvasCommandServicesStrict(); !errors.Is(err, commands.ErrRepositoryRequired) {
 		t.Fatalf("strict construction error = %v, want ErrRepositoryRequired", err)
 	}
-	if _, err := service.CanvasTaskResultSink(); !errors.Is(err, canvasapp.ErrUnavailable) {
-		t.Fatalf("uninjected result sink: %v", err)
+	if service.CanvasResultSink != nil {
+		t.Fatal("uninjected result sink must be nil")
 	}
 }

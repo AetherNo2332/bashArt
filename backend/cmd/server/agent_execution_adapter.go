@@ -7,10 +7,20 @@ import (
 	"fmt"
 	"io"
 	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 
 	"yingce/backend/internal/handler"
 	"yingce/backend/internal/service"
 )
+
+// SubmitCloudAgentDirectorPreview keeps handler.AgentApprovalPort satisfied now
+// that the bootstrap Host no longer owns the director submission method.
+func (a agentExecutionAdapter) SubmitCloudAgentDirectorPreview(userID, runID, requestID, resourceID, message string) error {
+	if a.Host == nil {
+		return runops.ErrUnavailable
+	}
+	return runops.SubmitDirectorOperation(a.Host.AgentCanvasDirector, userID, runID, requestID, resourceID, message)
+}
 
 // agentExecutionAdapter serializes legacy service values at the HTTP port boundary.
 // Embedding retains the unchanged, strongly typed authorization and write ports.

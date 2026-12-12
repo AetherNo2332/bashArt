@@ -157,6 +157,10 @@ type CapabilitySet struct {
 	Nodes         []string
 }
 
+// CapabilitySetVersion is the canonical capability registry version shared by
+// policy headers and tool contracts.
+const CapabilitySetVersion = capability.SetVersion
+
 func CapabilitySetInfo() CapabilitySet {
 	return CapabilitySet{Version: capability.SetVersion, Hash: canvasCapabilityRegistry.Hash(), Nodes: cloudAgentNodeTypeNames()}
 }

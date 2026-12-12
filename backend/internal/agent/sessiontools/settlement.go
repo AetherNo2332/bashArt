@@ -55,6 +55,18 @@ func Settle(f Settlement, p SettlementPorts) error {
 	return p.Save()
 }
 
+// FinishAccepted and FinishExhausted own the finish_run result predicates so the
+// adapter only supplies values and persistence effects.
+func FinishAccepted(result any) bool {
+	detail, ok := result.(map[string]any)
+	return ok && detail["completionBlocked"] != true
+}
+
+func FinishExhausted(result any) bool {
+	detail, ok := result.(map[string]any)
+	return ok && detail["exhausted"] == true
+}
+
 type FinishFacts struct{ Accepted, Exhausted, Continuation bool }
 type FinishPorts struct {
 	Arm              func() error

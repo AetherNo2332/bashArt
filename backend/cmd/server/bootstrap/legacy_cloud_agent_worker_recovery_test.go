@@ -188,7 +188,7 @@ func TestWorkerRecoveryExhaustionSurvivesRenewedLease(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	swept, err := s.SweepWorkerRecoveries()
+	swept, err := s.workerRecoverySweeper().SweepRecoveries()
 	if err != nil || swept != 1 {
 		t.Fatalf("sweep %d %v", swept, err)
 	}
@@ -231,7 +231,7 @@ func TestWorkerRecoveryHealthyTaskAndApprovalWaitDoNotSpendCrashBudget(t *testin
 			if row.Status == "failed" || row.RecoveryAttempts != 4 {
 				t.Fatalf("normal %s wait killed: status=%s attempts=%d", phase, row.Status, row.RecoveryAttempts)
 			}
-			if n, err := s.SweepWorkerRecoveries(); err != nil || n != 0 {
+			if n, err := s.workerRecoverySweeper().SweepRecoveries(); err != nil || n != 0 {
 				t.Fatalf("normal wait swept: %d %v", n, err)
 			}
 		})
@@ -323,7 +323,7 @@ func TestWorkerRecoverySweepDoesNotStarveBehindHundredHealthyWaits(t *testing.T)
 	if err := db.Model(&model.CloudAgentExecution{}).Where("id = ?", run.ID).Updates(map[string]any{"recovery_status": "reconciling", "recovery_started_at": target, "recovery_attempts": 1}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if count, err := s.SweepWorkerRecoveries(); err != nil || count != 1 {
+	if count, err := s.workerRecoverySweeper().SweepRecoveries(); err != nil || count != 1 {
 		t.Fatalf("eligible run starved: count=%d err=%v", count, err)
 	}
 	row, _ := s.repo.CloudAgentControlRow("user", run.ID)

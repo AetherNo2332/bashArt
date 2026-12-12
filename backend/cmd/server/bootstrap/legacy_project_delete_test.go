@@ -50,9 +50,9 @@ func newProjectDeleteTestService(t *testing.T) (*Host, *gorm.DB) {
 	}
 	repo := repository.New(db)
 	svc := attachProjectTestRuntime(t, &Host{repo: repo})
-	// Host.Canvas() 直接返回 s.canvas；DeleteUserCanvasProject 走 canvas.Service，
+	// Host.CanvasService 直接持有 canvas.Service；DeleteUserCanvasProject 走 canvas.Service，
 	// 只装 repo 会让 s.repo 为 nil 而在域包内 panic。
-	svc.canvas = canvas.New(repo, nil)
+	svc.CanvasService = canvas.New(repo, nil)
 	return svc, db
 }
 
@@ -170,7 +170,7 @@ func TestDeleteUserCanvasProjectDetachesTaskScope(t *testing.T) {
 		}
 	}
 
-	if err := service.Canvas().DeleteUserCanvasProject("user-1", canvas.ID); err != nil {
+	if err := service.CanvasService.DeleteUserCanvasProject("user-1", canvas.ID); err != nil {
 		t.Fatal(err)
 	}
 	var storedCanvas model.CanvasProject

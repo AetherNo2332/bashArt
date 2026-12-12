@@ -48,10 +48,10 @@ type CoordinatorPort interface {
 	Snapshot(context.Context) SystemPerformanceRedis
 	ClearRuntime(context.Context) ([]AdminCacheClearGroupResult, error)
 }
-type RuntimeHost interface {
-	ValidateRuntime() error
-	ActiveWorkerTasks() int64
-	ClearAdminMemoryCaches() int
+type RuntimePorts struct {
+	Validate    func() error
+	ActiveTasks func() int64
+	ClearCaches func() int
 }
 type AuditPort interface {
 	AppendAdminAudit(*model.User, string, string, string, string, json.RawMessage) error
@@ -59,7 +59,7 @@ type AuditPort interface {
 type AdminOptions struct {
 	Store       Store
 	Coordinator CoordinatorPort
-	Host        RuntimeHost
+	Runtime     RuntimePorts
 	Audit       AuditPort
 	DataDir     string
 }
@@ -84,7 +84,7 @@ func (s *AdminService) ready() error {
 	if s == nil {
 		return kernel.NewAppError(503, "系统性能服务未配置")
 	}
-	for _, port := range []any{s.deps.Store, s.deps.Coordinator, s.deps.Host, s.deps.Audit} {
+	for _, port := range []any{s.deps.Store, s.deps.Coordinator, s.deps.Runtime.Validate, s.deps.Runtime.ActiveTasks, s.deps.Runtime.ClearCaches, s.deps.Audit} {
 		if nilAdminPort(port) {
 			return kernel.NewAppError(503, "系统性能服务未配置")
 		}

@@ -34,7 +34,7 @@ func testCloudAgentModelQueryRevocation(t *testing.T, change, permission string)
 		t.Fatalf("initial query: %#v", out)
 	}
 	candidate := catalog.Models[0]
-	selection, err := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
+	selection, err := s.AgentMedia.ResolveSelection("user", candidate.SelectionID)
 	if err != nil || selection.ChannelModelID != "video-cm" {
 		t.Fatalf("initial selection does not identify the target record: %+v %v", selection, err)
 	}

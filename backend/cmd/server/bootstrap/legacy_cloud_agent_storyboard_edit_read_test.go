@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/model"
@@ -144,7 +145,7 @@ func TestStoryboardReadSelectionCoverage(t *testing.T) {
 	prefix := row["imageGenerationPrompt"].(string)
 	args := row["nextReads"].(map[string]any)["imageGenerationPrompt"].(map[string]any)["arguments"]
 	for {
-		page, err := cloudAgentContentRead(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_read_content", "content", args))
+		page, err := canvasRuleResult(canvasruntime.ContentRead(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_read_content", "content", args), canvasReadProjection()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,7 +242,7 @@ func TestStoryboardReadFullExactContinuation(t *testing.T) {
 		t.Fatalf("continuation skips source runes: %v", args)
 	}
 	for {
-		page, err := cloudAgentContentRead(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_read_content", "full-content", args))
+		page, err := canvasRuleResult(canvasruntime.ContentRead(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_read_content", "full-content", args), canvasReadProjection()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -328,7 +329,7 @@ func TestStoryboardReadFullExhaustedTextBudget(t *testing.T) {
 				t.Fatalf("wrong %s continuation offset: %v", field, args)
 			}
 			for {
-				page, err := cloudAgentContentRead(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_read_content", "exhausted-content", args))
+				page, err := canvasRuleResult(canvasruntime.ContentRead(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_read_content", "exhausted-content", args), canvasReadProjection()))
 				if err != nil {
 					t.Fatal(err)
 				}

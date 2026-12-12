@@ -67,8 +67,7 @@ func TestProviderTerminalStatusReleasesBillingReservation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s.coordinator = coordinator
-			s.platform = platform.New(s.repo, s.coordinator, platformHost{svc: s})
+			s.platform = platform.New(s.repo, coordinator, platformHost{svc: s})
 			creates, polls := 0, 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")

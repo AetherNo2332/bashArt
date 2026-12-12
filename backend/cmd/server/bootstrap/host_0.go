@@ -82,7 +82,6 @@ import (
 	"yingce/backend/internal/referral"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
-	"yingce/backend/internal/sms"
 	"yingce/backend/internal/storage/settingsapp"
 	taskmod "yingce/backend/internal/task"
 	tasks "yingce/backend/internal/task/canvasbinding"
@@ -233,7 +232,6 @@ type taskControlGrantor interface {
 var errTaskControlUnavailable = errors.New("canvas task control: grantor is not configured")
 
 type Host struct {
-	prepared   bool
 	TaskCenter *taskcenter.Service
 	*CreationApplication
 	CreationCatalog
@@ -342,45 +340,28 @@ type Host struct {
 	*AgentOperationsRuntime
 	repo                   *repository.Repository
 	dataDir                string
-	storageMu              sync.Mutex
-	domainWorkerStarters   []func()
-	workerRuntimeMu        sync.Mutex
-	taskDispatcherWake     chan struct{}
-	agentConflictStreak    map[string]int
-	characterTaskMu        sync.Mutex
-	pendingStorage         map[string]int64
-	coordinator            *platform.Coordinator
+	storageReservations    *storage.ReservationState
+	Process                platform.Process
+	platformMu             sync.Mutex
 	platform               *platform.Service
 	taskBillingCoordinator *taskruntime.BillingCoordinator
-	taskWorkerDelivery     taskmod.WorkerDelivery
 	// taskControl authorizes declared task targets at submission time. It is a
 	// narrow port over *task.ControlService; nil keeps targeted submissions
 	// fail-closed while legacy untargeted submissions keep working.
-	taskControl      taskControlGrantor
-	runtimeErr       error
-	pluginRuntime    *plugincenter.Runtime
-	pluginRuntimeErr error
-	workerID         string
-	MediaIngestor    *assets.MediaIngestor
-	workers          *platform.Worker
-	updateManager    updateadmin.UpdateManager
-	sms              *sms.Service
-	canvas           *canvas.Service
-	canvasRealtime   *canvas.RealtimeHub
+	taskControl    taskControlGrantor
+	PluginState    *plugincenter.RuntimeState
+	MediaIngestor  *assets.MediaIngestor
+	CanvasService  *canvas.Service
+	CanvasRealtime *canvas.RealtimeHub
 	// 以下为云端 Agent 运行时：独立 Node Worker（agent/）领取运行，后端负责调度、
 	// 画布命令、工具操作与消息队列。
-	agentSkillDefaultsMu  sync.Mutex
-	canvasCommands        *commands.Service
-	canvasTasks           *tasks.Service
-	canvasResultSink      *canvasadapter.ResultSink
-	canvasResultRouter    *taskmod.SinkRouter
-	observability         *observability.Aggregator
-	observabilityExporter *observability.Exporter
-	mediaBatchMu          sync.Mutex
-	mediaBatchWg          sync.WaitGroup
-	mediaBatchWaiters     map[string]context.CancelFunc
-	mediaBatchClosed      bool
-	memoryDoc             *document.Service
+	CanvasCommands     *commands.Service
+	CanvasTasks        *tasks.Service
+	CanvasResultSink   *canvasadapter.ResultSink
+	canvasResultRouter *taskmod.SinkRouter
+	observability      *observability.Runtime
+	mediaBatches       *mediaflow.BatchCoordinator
+	memoryDoc          *document.Service
 }
 
 const taskLogPayloadLimit = 4000
@@ -400,7 +381,7 @@ type CreateTaskRequest struct {
 	workbenchKind string
 	// afterTaskCreate 只给内部调用方使用：在同一条任务创建事务内绑定业务记录。
 	afterTaskCreate repository.TaskCreateHook
-	// callerHoldsStorageMu 只给已经持有 Host.storageMu 的内部调用设置。
+	// callerHoldsStorageMu 只给已经持有 StorageReservations 锁的内部调用设置。
 	// 文件容量检查不能再锁一次，否则审批改参数会自锁。
 	callerHoldsStorageMu bool
 	ProjectID            string         `json:"projectId"`
