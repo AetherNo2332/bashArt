@@ -16,10 +16,10 @@ import (
 
 func withPluginRuntimeTestState(svc *Host, runtime *plugincenter.Runtime) *Host {
 	if svc != nil {
-		if svc.pluginState == nil {
-			svc.pluginState = plugincenter.NewRuntimeState()
+		if svc.PluginState == nil {
+			svc.PluginState = plugincenter.NewRuntimeState()
 		}
-		svc.ConfigurePluginRuntime(runtime, nil)
+		svc.PluginState.Set(runtime, nil)
 	}
 	return svc
 }
@@ -77,7 +77,7 @@ func (s *Host) PluginsForUser(actor *model.User) ([]plugincenter.PluginView, err
 
 func injectStep16PluginTestRuntime(t *testing.T, s *Host) *Host {
 	t.Helper()
-	runtime, err := legacyFixtureNewStep16PluginApplication(s.repo, s, s.PluginRuntime())
+	runtime, err := legacyFixtureNewStep16PluginApplication(s.repo, s, s.PluginState.Runtime())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func injectStep16PluginTestRuntime(t *testing.T, s *Host) *Host {
 }
 func (s *Host) ensurePaymentPluginLifecycle(next protocol.Manifest) error {
 	if s.PluginApplication == nil {
-		value, err := legacyFixtureNewStep16PluginApplication(s.repo, s, s.PluginRuntime())
+		value, err := legacyFixtureNewStep16PluginApplication(s.repo, s, s.PluginState.Runtime())
 		if err != nil {
 			return err
 		}
@@ -101,7 +101,7 @@ func (s *Host) ensurePaymentPluginLifecycle(next protocol.Manifest) error {
 }
 func (s *Host) ensurePaymentPluginCanBeRemoved(id string) error {
 	if s.PluginApplication == nil {
-		value, err := legacyFixtureNewStep16PluginApplication(s.repo, s, s.PluginRuntime())
+		value, err := legacyFixtureNewStep16PluginApplication(s.repo, s, s.PluginState.Runtime())
 		if err != nil {
 			return err
 		}
@@ -117,11 +117,11 @@ func (s step16CatalogTestReader) ProtocolRegistry() *protocol.Registry {
 	return s.runtime.RegistrySnapshot()
 }
 func (s *Host) PluginProviderCatalog(scope, capability string, include bool) []plugincenter.ProviderCatalogItem {
-	return plugincenter.ProviderCatalog(step16CatalogTestReader{s.PluginRuntime()}, scope, capability, include)
+	return plugincenter.ProviderCatalog(step16CatalogTestReader{s.PluginState.Runtime()}, scope, capability, include)
 }
 func (s *Host) InstallPlugin(data []byte, name string) (plugincenter.PluginView, error) {
 	if s.PluginApplication == nil {
-		value, err := legacyFixtureNewStep16PluginApplication(s.repo, s, s.PluginRuntime())
+		value, err := legacyFixtureNewStep16PluginApplication(s.repo, s, s.PluginState.Runtime())
 		if err != nil {
 			return plugincenter.PluginView{}, err
 		}

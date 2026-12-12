@@ -349,7 +349,7 @@ type Host struct {
 	// narrow port over *task.ControlService; nil keeps targeted submissions
 	// fail-closed while legacy untargeted submissions keep working.
 	taskControl    taskControlGrantor
-	pluginState    *plugincenter.RuntimeState
+	PluginState    *plugincenter.RuntimeState
 	MediaIngestor  *assets.MediaIngestor
 	CanvasService  *canvas.Service
 	CanvasRealtime *canvas.RealtimeHub

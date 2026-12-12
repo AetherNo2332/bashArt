@@ -15,7 +15,7 @@ import (
 // Cyclic consumers use checked late lookup against these same instances.
 func composeFoundation(repo *repository.Repository, svc *Host, dataDir string) error {
 	runtime, err := plugincenter.New(dataDir)
-	svc.ConfigurePluginRuntime(runtime, err)
+	svc.PluginState.Set(runtime, err)
 	if err != nil {
 		return err
 	}

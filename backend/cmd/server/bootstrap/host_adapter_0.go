@@ -128,7 +128,7 @@ func (s *Host) ValidateRuntime() error {
 	if s == nil {
 		return errors.New("bootstrap host required")
 	}
-	if err := s.pluginState.Err(); err != nil {
+	if err := s.PluginState.Err(); err != nil {
 		return err
 	}
 	return s.Process.Error()

@@ -34,7 +34,7 @@ func TestProtocolTextMultimodalGeminiTaskRouting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.ConfigurePluginRuntime(center, nil)
+	svc.PluginState.Set(center, nil)
 	userID := testGroupUserID(svc)
 	if err := db.Create(&model.CreditAccount{UserID: userID, AvailableMicrocredits: 1_000_000}).Error; err != nil {
 		t.Fatal(err)

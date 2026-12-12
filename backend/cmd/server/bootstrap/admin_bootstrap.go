@@ -54,7 +54,7 @@ type adminOptions struct {
 	Media                  adminstorage.MediaPort
 	AppearanceReferences   func([]string) []adminstorage.ResourceReferencesGroup
 	KickDeletionJobs       func(int)
-	PerformanceHost        systeminfo.RuntimeHost
+	Performance            systeminfo.RuntimePorts
 	Coordinator            systeminfo.CoordinatorSource
 	UpdateManager          updateadmin.UpdateManager
 	SyncChannelModelNames  func(string) error
@@ -145,7 +145,7 @@ func newAdminRuntime(repo *repository.Repository, o adminOptions) (*adminRuntime
 	if err != nil {
 		return nil, err
 	}
-	performance, err := systeminfo.NewAdminService(systeminfo.AdminOptions{Store: store, Coordinator: coordinator, Host: o.PerformanceHost, Audit: audit, DataDir: o.DataDir})
+	performance, err := systeminfo.NewAdminService(systeminfo.AdminOptions{Store: store, Coordinator: coordinator, Runtime: o.Performance, Audit: audit, DataDir: o.DataDir})
 	if err != nil {
 		return nil, err
 	}

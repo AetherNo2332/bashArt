@@ -25,6 +25,7 @@ import (
 	providertext "yingce/backend/internal/provider/text"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/skills"
+	"yingce/backend/internal/systeminfo"
 	"yingce/backend/internal/tools"
 	"yingce/backend/internal/workbench"
 )
@@ -121,8 +122,8 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 		KickDeletionJobs: func(limit int) {
 			svc.Process.Worker().GoTask(func() { svc.ResourceService.DrainResourceDeletionJobs(limit) })
 		},
-		PerformanceHost: svc,
-		Coordinator:     svc.PlatformCoordinator(),
+		Performance: systeminfo.RuntimePorts{Validate: svc.ValidateRuntime, ActiveTasks: svc.Process.ActiveTaskCount, ClearCaches: svc.ClearAdminMemoryCaches},
+		Coordinator: svc.PlatformCoordinator(),
 		SyncChannelModelNames: func(id string) error {
 			channel, err := repo.AdminSystemChannel(id)
 			if err != nil {

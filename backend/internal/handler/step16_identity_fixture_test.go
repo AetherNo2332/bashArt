@@ -40,14 +40,14 @@ func installStep16IdentityFixture(t *testing.T, repo *repository.Repository, svc
 	}
 	plugins := svc.PluginApplication
 	if plugins == nil {
-		runtime := svc.PluginRuntime()
+		runtime := svc.PluginState.Runtime()
 		if runtime == nil {
 			var err error
 			runtime, err = plugincenter.New(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
-			svc.ConfigurePluginRuntime(runtime, nil)
+			svc.PluginState.Set(runtime, nil)
 		}
 		var err error
 		plugins, err = newStep16PluginApplication(repo, svc, runtime)

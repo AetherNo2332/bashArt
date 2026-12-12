@@ -19,7 +19,6 @@ import (
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
-	"yingce/backend/internal/plugincenter"
 	"yingce/backend/internal/policysettings/secret"
 
 	"yingce/backend/internal/provider/text"
@@ -47,17 +46,6 @@ func (s *Host) ProtectTaskSecretsRaw(raw json.RawMessage) (json.RawMessage, erro
 		return nil, secret.ErrUnavailable
 	}
 	return s.SettingsSecrets.ProtectTaskSecretsRaw(raw)
-}
-
-func (s *Host) PluginRuntime() *plugincenter.Runtime {
-	if s == nil {
-		return nil
-	}
-	return s.pluginState.Runtime()
-}
-
-func (s *Host) ConfigurePluginRuntime(runtime *plugincenter.Runtime, err error) {
-	s.pluginState.Set(runtime, err)
 }
 
 func (s *Host) ConfigureMediaIngestor(ingestor *assets.MediaIngestor) { s.MediaIngestor = ingestor }

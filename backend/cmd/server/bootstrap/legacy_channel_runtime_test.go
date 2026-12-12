@@ -34,8 +34,8 @@ func (h channelFixtureRegistry) ProtocolRegistry() *protocol.Registry {
 		if h.svc.PluginApplication != nil {
 			return h.svc.PluginApplication.ProtocolRegistry()
 		}
-		if h.svc.PluginRuntime() != nil {
-			return h.svc.PluginRuntime().RegistrySnapshot()
+		if h.svc.PluginState.Runtime() != nil {
+			return h.svc.PluginState.Runtime().RegistrySnapshot()
 		}
 	}
 	return generation.LoadOfficialFallbackRegistry()

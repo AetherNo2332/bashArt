@@ -116,7 +116,7 @@ func TestPluginsForUserKeepsOfficialApplicationsAndHidesManagedPlugins(t *testin
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc.ConfigurePluginRuntime(plugincenter.NewSnapshot([]pluginRecord{
+	svc.PluginState.Set(plugincenter.NewSnapshot([]pluginRecord{
 		{Source: "bundled", Metadata: protocol.Metadata{ID: "bundled", Name: "系统协议", Version: "1"}},
 
 		{Source: "uploaded", Metadata: protocol.Metadata{ID: "uploaded", Name: "自定义协议", Version: "1"}},
@@ -124,7 +124,7 @@ func TestPluginsForUserKeepsOfficialApplicationsAndHidesManagedPlugins(t *testin
 		{Source: "bundled", Metadata: protocol.Metadata{ID: WorkflowPluginRunningHub, Name: "官方应用", Version: "1"}},
 	}, nil), nil)
 
-	plugins, err := legacyFixtureNewStep16PluginApplication(svc.repo, svc, svc.PluginRuntime())
+	plugins, err := legacyFixtureNewStep16PluginApplication(svc.repo, svc, svc.PluginState.Runtime())
 	if err != nil {
 		t.Fatal(err)
 	}
