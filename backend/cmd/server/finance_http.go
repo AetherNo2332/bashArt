@@ -23,7 +23,7 @@ func newFinancePorts(svc *bootstrap.Host) handler.FinancePorts {
 	return handler.FinancePorts{
 		Identity: svc, Wallet: svc.BillingApplication, CreditPolicy: svc.BillingApplication,
 		Redemption: svc.BillingApplication, Orders: svc.BillingApplication,
-		IdentitySettings: svc.Auth(), EmailSettings: svc.Auth(),
+		IdentitySettings: svc.AuthApplication, EmailSettings: svc.AuthApplication,
 		ModelRead: models, ModelImport: models, ModelMutation: models, ModelBatch: models,
 	}
 }

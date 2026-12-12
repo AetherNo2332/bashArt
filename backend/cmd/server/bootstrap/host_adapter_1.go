@@ -10,7 +10,6 @@ import (
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/assets/resource"
 
-	"yingce/backend/internal/auth"
 	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/commands"
 
@@ -66,13 +65,6 @@ func (s *Host) SetDomainWorkerStarters(starters ...func()) {
 
 func (s *Host) AddDomainWorkerStarters(starters ...func()) {
 	s.processRuntime().AddStarters(starters...)
-}
-
-func (s *Host) Auth() *auth.Service {
-	if s == nil {
-		return nil
-	}
-	return s.AuthApplication
 }
 
 func (s *Host) SMS() *sms.Service {

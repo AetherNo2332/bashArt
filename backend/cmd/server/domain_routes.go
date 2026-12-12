@@ -127,7 +127,7 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 		CanvasShares:   canvasDomain,
 		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtimeHub()),
 		CanvasCLI:      svc,
-		Auth:           handler.AuthPorts{Auth: svc.Auth(), Runtime: runtime, Session: svc},
+		Auth:           handler.AuthPorts{Auth: svc.AuthApplication, Runtime: runtime, Session: svc},
 		Workbench: handler.WorkbenchPorts{Catalog: workbench.New(repo, admin, svc, workbench.FeatureGateFunc(func(kind string) error {
 			feature := platform.FeatureImageWorkbench
 			if kind == workbench.KindVideo {
@@ -139,7 +139,7 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 		Tools:         tools.New(repo, repo),
 		Skills:        skillCatalog,
 		AdminSkills:   skills.NewAdminService(skillCatalog, admin),
-		Notifications: handler.NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: notificationIdentity{identity: svc.Auth()}, Runtime: runtime},
+		Notifications: handler.NotificationPorts{Verification: svc.AuthApplication, SMS: svc.SMS(), Identity: notificationIdentity{identity: svc.AuthApplication}, Runtime: runtime},
 		PoseLibrary: poselibrary.New(repo, dataDir, admin, func(userID string, input poselibrary.ResourceImportRequest) (*model.Resource, error) {
 			return svc.UploadResourceFile(userID, input.FileName, int64(len(input.Data)), "image", input.Width, input.Height, 0, bytes.NewReader(input.Data), input.UploadIdentity)
 		}),

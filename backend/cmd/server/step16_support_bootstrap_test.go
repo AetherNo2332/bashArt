@@ -137,7 +137,7 @@ func TestStep16SupportInstallsRealOwnersAndRetainsThem(t *testing.T) {
 
 func TestStep16NotificationIdentityUsesInstalledAuthOwner(t *testing.T) {
 	repo, svc, _ := newStep16SupportTestService(t)
-	identity := notificationIdentity{identity: svc.Auth()}
+	identity := notificationIdentity{identity: svc.AuthApplication}
 	if identity.identity == nil || identity.identity != svc.AuthApplication {
 		t.Fatal("notification identity does not use the installed auth owner")
 	}

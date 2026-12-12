@@ -105,7 +105,7 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 	admin, err := newAdminRuntime(repo, adminOptions{
 		DataDir:             dataDir,
 		ChannelAdmin:        svc.ChannelRuntime.Legacy,
-		Auth:                svc.Auth(),
+		Auth:                svc.AuthApplication,
 		Analytics:           svc.AnalyticsApplication,
 		Credits:             svc.BillingApplication,
 		Groups:              adminGroups{svc.GroupService},

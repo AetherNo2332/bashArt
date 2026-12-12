@@ -22,7 +22,7 @@ func newFinanceRuntime(repo *repository.Repository, svc *Host) (*billing.Applica
 	if feature == nil || feature.Coordinator == nil {
 		return nil, billing.ErrUnavailable
 	}
-	mail := svc.Auth()
+	mail := svc.AuthApplication
 	if mail == nil {
 		return nil, billing.ErrUnavailable
 	}
