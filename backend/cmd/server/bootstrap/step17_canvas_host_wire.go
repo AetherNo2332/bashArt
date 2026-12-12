@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
@@ -48,7 +49,7 @@ func newStep17CanvasBindings(repo *repository.Repository, svc *Host) (*step17Can
 	}
 	bindings := &step17CanvasBindings{
 		Documents: application, DocumentPort: host,
-		CreateHoldingRun: host.createHoldingRun,
+		CreateHoldingRun: runops.NewHoldingRunCreator(host.repo, host.storage),
 		DocumentPortForStore: func(tx *repository.Repository) (canvasapp.AgentDocumentPort, error) {
 			return newStep17CanvasHostForService(tx, svc)
 		},
