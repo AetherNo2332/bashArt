@@ -156,7 +156,7 @@ buildGenerationSubmission(node, context) -> Submission {
    - **批次 2**：spec 职责净化（prompt 回内容域；`modelSelection` 画布读点切设定域门面）。**连线声明归 `inputBindings` 从本批移出**——施工实测发现 `declaredBindings` 当前优先读 `generationSettings.referenceBindings`，它是生成绑定的真相（`canvas-reference-fields.ts:93,216`、`references/reconcile.go:40`、`canvas_run_inputs.go:83`）；在冻结函数建好前硬切会丢生成绑定，故挪到批次 5 一并做。
    - **批次 3**：暴露面扁平化在代码侧收口（agent patch 协议 + 前端 manifest + capability 门统一扁平字段，新建 `writeNodeContent`/`writeGenerationSetting` 门面）。
    - **批次 4**：`composerContent` 合并进 `metadata.prompt` + 双写调用收口（17 处生产调用）。
-   - **批次 5**：平铺字段移除 + `buildGenerationSubmission`/`renderWirePayload` 冻结函数落地（按 §5.1 警戒，保留编辑键翻译表）+ **连线声明归 `inputBindings`**（批次 2 移入：冻结函数接管生成绑定后，`generationSettings.referenceBindings` 不再承担画布连线声明，`declaredBindings` 改读 `inputBindings`）。
+   - **批次 5**：平铺字段移除 + `buildGenerationSubmission`/`renderWirePayload` 冻结函数落地（按 §5.1 警戒，保留编辑键翻译表）+ **连线声明归 `inputBindings`**（批次 2 移入：冻结函数接管生成绑定后，`generationSettings.referenceBindings` 不再承担画布连线声明，`declaredBindings` 改读 `inputBindings`）+ **版本快照写回收口**（批次 4 移入：`backend/internal/canvas/mediaversions/history.go:462` 的 `GenerationKeys` 快照/取出逻辑仍把提交词写回 `metadata.prompt`，须由冻结函数统一产出，画布不回写提交词）。
    - **批次 6**：文档 / 基线只降不升 / 技术债落档 / 全量验收。
    - 每批 lint + test + commit；test 因 legacy 移除而红灯的，按 §8 记录技术债原因，不留旁路。
 5. **串行纪律**：一次只派一个施工 agent、只改一个批次写集，禁止并行写同一批文件；每批 commit 后再派下一批。
