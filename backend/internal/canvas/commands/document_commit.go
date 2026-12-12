@@ -362,7 +362,7 @@ func persistDocumentCreateArtifacts(tx *repository.Repository, ownerID string, r
 	receipt := Receipt{
 		Protocol: ProtocolVersion, CanvasWatermark: NewCanvasWatermark(row.ID, "", row.Revision, 0),
 		OperationID: opID,
-		ClientID: req.ClientID, ActorID: req.Principal.ID, ActorKind: req.ActorKind,
+		ClientID:    req.ClientID, ActorID: req.Principal.ID, ActorKind: req.ActorKind,
 		Changes: changes, Inverse: &inverse,
 	}
 	hasCmdSchema, err := tx.HasCommandSchema()
@@ -474,7 +474,7 @@ func persistDocumentUpdateArtifacts(tx *repository.Repository, ownerID string, r
 		Protocol: ProtocolVersion, CanvasWatermark: NewCanvasWatermark(row.ID, epoch.Epoch, row.Revision, epoch.EventSeq),
 		OperationID: opID, ClientID: req.ClientID, ActorID: req.Principal.ID,
 		ActorKind: req.ActorKind,
-		Changes: plan.Changes, Inverse: &inverse,
+		Changes:   plan.Changes, Inverse: &inverse,
 		EntityVersions: expected, EntityGenerations: gens,
 	}
 	encoded, err := canonical(receipt)

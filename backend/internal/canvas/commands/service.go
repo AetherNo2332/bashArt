@@ -561,7 +561,7 @@ func (s *Service) Execute(ctx context.Context, p identity.Principal, req Command
 			out = Receipt{
 				Protocol: ProtocolVersion, CanvasWatermark: NewCanvasWatermark(row.ID, epoch.Epoch, row.Revision, epoch.EventSeq),
 				OperationID: req.OperationID, ClientID: req.ClientID, ActorID: p.ID,
-				Changes: plan.Changes,
+				Changes:        plan.Changes,
 				EntityVersions: map[string]int64{}, EntityGenerations: map[string]int64{},
 			}
 			encoded, err := canonical(out)
