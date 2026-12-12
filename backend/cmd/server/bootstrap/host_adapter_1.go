@@ -27,7 +27,6 @@ import (
 
 	"yingce/backend/internal/sms"
 
-	"yingce/backend/internal/task"
 	taskapp "yingce/backend/internal/task/application"
 	tasks "yingce/backend/internal/task/canvasbinding"
 
@@ -99,15 +98,6 @@ func (s *Host) ConfigurePluginRuntime(runtime *plugincenter.Runtime, err error) 
 }
 
 func (s *Host) ConfigureMediaIngestor(ingestor *assets.MediaIngestor) { s.MediaIngestor = ingestor }
-
-func (s *Host) SetTaskWorkerDelivery(d task.WorkerDelivery) { s.taskWorkerDelivery = d }
-
-func (s *Host) TaskWorkerDelivery() task.WorkerDelivery {
-	if s == nil {
-		return nil
-	}
-	return s.taskWorkerDelivery
-}
 
 func (s *Host) wakeTaskDispatcher() { s.processRuntime().Wake() }
 

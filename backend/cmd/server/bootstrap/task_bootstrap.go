@@ -7,6 +7,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/repository/taskstore"
+	taskmod "yingce/backend/internal/task"
 	taskapp "yingce/backend/internal/task/application"
 	timelineapp "yingce/backend/internal/timeline/application"
 )
@@ -19,6 +20,7 @@ type taskBootstrapOptions struct {
 	Generation          func() *generationRuntime
 	AgentOperation      func(*model.Task) bool
 	AgentTimeoutMessage string
+	Delivery            taskmod.WorkerDelivery
 }
 
 func composeTaskRuntime(o taskBootstrapOptions) error {
@@ -52,7 +54,7 @@ func composeTaskRuntime(o taskBootstrapOptions) error {
 		}
 		return taskapp.ErrUnavailable
 	}
-	if err := configureTaskWorker(taskWorkerOptions{Repository: repo, Service: s, Runtime: core, Generation: o.Generation, Media: media, Timeline: runTimeline, Replay: replay, AgentOperation: o.AgentOperation, AgentTimeoutMessage: o.AgentTimeoutMessage}); err != nil {
+	if err := configureTaskWorker(taskWorkerOptions{Repository: repo, Service: s, Runtime: core, Generation: o.Generation, Media: media, Timeline: runTimeline, Replay: replay, AgentOperation: o.AgentOperation, AgentTimeoutMessage: o.AgentTimeoutMessage, Delivery: o.Delivery}); err != nil {
 		return err
 	}
 	if err := configureTaskCancellation(taskCancellationOptions{Repository: repo, Service: s, Runtime: core, Generation: o.Generation}); err != nil {
@@ -94,7 +96,7 @@ func validateTaskBootstrap(o taskBootstrapOptions) error {
 	if s.TaskMediaRuntime == nil || s.TextReplayApplication == nil || s.PluginApplication == nil || s.ResourceService == nil {
 		return taskapp.ErrUnavailable
 	}
-	if o.AgentOperation == nil || o.AgentTimeoutMessage == "" {
+	if o.AgentOperation == nil || o.AgentTimeoutMessage == "" || o.Delivery == nil {
 		return taskapp.ErrUnavailable
 	}
 	return nil

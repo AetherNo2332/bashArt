@@ -10,6 +10,7 @@ import (
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/repository/taskstore"
+	taskmod "yingce/backend/internal/task"
 	taskapp "yingce/backend/internal/task/application"
 	taskworker "yingce/backend/internal/taskadapters/worker"
 )
@@ -24,11 +25,12 @@ type taskWorkerOptions struct {
 	Replay              func() *taskapp.ReplayService
 	AgentOperation      func(*model.Task) bool
 	AgentTimeoutMessage string
+	Delivery            taskmod.WorkerDelivery
 }
 
 func configureTaskWorker(o taskWorkerOptions) error {
 	s, r := o.Service, o.Runtime
-	if s == nil || r == nil || o.Repository == nil || o.Generation == nil || o.Media == nil || o.Timeline == nil || o.Replay == nil {
+	if s == nil || r == nil || o.Repository == nil || o.Generation == nil || o.Media == nil || o.Timeline == nil || o.Replay == nil || o.Delivery == nil {
 		return taskapp.ErrUnavailable
 	}
 	effects := taskapp.ExecutionEffects{DecryptInput: s.DecryptTaskInputJSON,
@@ -113,7 +115,7 @@ func configureTaskWorker(o taskWorkerOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := r.ConfigureWorker(taskapp.WorkerDependencies{Store: taskstore.NewWorkerStore(o.Repository), Host: host, Delivery: s.TaskWorkerDelivery(), Effects: effects, MaxSlots: platform.MaxChannelConcurrencyLimit}); err != nil {
+	if err := r.ConfigureWorker(taskapp.WorkerDependencies{Store: taskstore.NewWorkerStore(o.Repository), Host: host, Delivery: o.Delivery, Effects: effects, MaxSlots: platform.MaxChannelConcurrencyLimit}); err != nil {
 		return err
 	}
 	lifecycle, err := composeTaskLifecycle(o.Repository, s, r, o.Replay)

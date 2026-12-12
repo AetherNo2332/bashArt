@@ -78,7 +78,7 @@ func step16TaskFixtureWorkerOptions(s *Host) legacyFixtureStep16TaskWorkerOption
 				return errors.Join(taskapp.ErrExecutionStateConflict, err)
 			}
 			return err
-		}, AgentOperation: func(t *model.Task) bool { return taskmod.HasAgentOrigin(t.InputJSON) }, AgentTimeoutMessage: "Agent 单步执行超时"}
+		}, AgentOperation: func(t *model.Task) bool { return taskmod.HasAgentOrigin(t.InputJSON) }, AgentTimeoutMessage: "Agent 单步执行超时", Delivery: legacyFixtureTaskDelivery{}}
 }
 
 func step16CommitFixtureTransaction(repo *repository.Repository, t *model.Task, o *model.BillingOrder, p platform.RuntimePolicySetting, hook repository.TaskCreateHook, records ...*model.PlatformSubmission) error {

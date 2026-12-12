@@ -348,7 +348,6 @@ type Host struct {
 	coordinator            *platform.Coordinator
 	platform               *platform.Service
 	taskBillingCoordinator *taskruntime.BillingCoordinator
-	taskWorkerDelivery     taskmod.WorkerDelivery
 	// taskControl authorizes declared task targets at submission time. It is a
 	// narrow port over *task.ControlService; nil keeps targeted submissions
 	// fail-closed while legacy untargeted submissions keep working.

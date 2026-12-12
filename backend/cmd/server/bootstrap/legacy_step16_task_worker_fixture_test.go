@@ -8,9 +8,20 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
+	taskmod "yingce/backend/internal/task"
 	taskapp "yingce/backend/internal/task/application"
 	workflowtools "yingce/backend/internal/tools/workflow"
 )
+
+type legacyFixtureTaskDelivery struct{}
+
+func (legacyFixtureTaskDelivery) TaskForExecution(context.Context, taskmod.ExecutionLease) (taskmod.ExecutionTask, error) {
+	return taskmod.ExecutionTask{}, taskmod.ErrLeaseNotHeld
+}
+
+func (legacyFixtureTaskDelivery) Route(context.Context, taskmod.ExecutionLease, taskmod.ResultEnvelope) error {
+	return taskmod.ErrSinkRouterUnavailable
+}
 
 type legacyFixtureStep16TaskWorkerStore struct{ *repository.Repository }
 
@@ -80,11 +91,12 @@ type legacyFixtureStep16TaskWorkerOptions struct {
 	AgentOperation      func(*model.Task) bool
 	AgentTimeoutMessage string
 	ProcessGeneration   func(context.Context, model.Task) (json.RawMessage, json.RawMessage, error)
+	Delivery            taskmod.WorkerDelivery
 }
 
 func legacyFixtureConfigureStep16TaskWorker(o legacyFixtureStep16TaskWorkerOptions) error {
 	s, r := o.Service, o.Runtime
-	if s == nil || r == nil || o.Repository == nil || o.Generation == nil || o.Media == nil || o.Timeline == nil || o.Replay == nil {
+	if s == nil || r == nil || o.Repository == nil || o.Generation == nil || o.Media == nil || o.Timeline == nil || o.Replay == nil || o.Delivery == nil {
 		return taskapp.ErrUnavailable
 	}
 	effects := taskapp.ExecutionEffects{DecryptInput: s.DecryptTaskInputJSON,
@@ -151,7 +163,7 @@ func legacyFixtureConfigureStep16TaskWorker(o legacyFixtureStep16TaskWorkerOptio
 			}
 		},
 	}
-	if err := r.ConfigureWorker(taskapp.WorkerDependencies{Store: legacyFixtureStep16TaskWorkerStore{o.Repository}, Host: legacyFixtureStep16WorkerHost{s, o.Generation, o.AgentOperation, o.AgentTimeoutMessage}, Delivery: s.TaskWorkerDelivery(), Effects: effects, MaxSlots: platform.MaxChannelConcurrencyLimit}); err != nil {
+	if err := r.ConfigureWorker(taskapp.WorkerDependencies{Store: legacyFixtureStep16TaskWorkerStore{o.Repository}, Host: legacyFixtureStep16WorkerHost{s, o.Generation, o.AgentOperation, o.AgentTimeoutMessage}, Delivery: o.Delivery, Effects: effects, MaxSlots: platform.MaxChannelConcurrencyLimit}); err != nil {
 		return err
 	}
 	return r.ConfigureLifecycle(legacyFixtureStep16TaskLifecycle{repo: o.Repository, svc: s, runtime: r, Replay: o.Replay})
