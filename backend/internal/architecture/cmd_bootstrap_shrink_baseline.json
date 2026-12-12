@@ -93,7 +93,6 @@
     "cmd/server/bootstrap/step17_canvas_director_canvas.go",
     "cmd/server/bootstrap/step17_canvas_director_operation.go",
     "cmd/server/bootstrap/step17_canvas_facade.go",
-    "cmd/server/bootstrap/step17_canvas_facade_read.go",
     "cmd/server/bootstrap/step17_canvas_host.go",
     "cmd/server/bootstrap/step17_canvas_host_document.go",
     "cmd/server/bootstrap/step17_canvas_host_models.go",
@@ -148,7 +147,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 23354,
+  "total_lines": 22444,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",
