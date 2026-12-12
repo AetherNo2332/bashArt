@@ -18,11 +18,14 @@ import (
 type RuntimeOptions struct {
 	Origin            *repository.Repository
 	Tasks             TaskSummaryOwner
+	TasksFunc         func() TaskSummaryOwner
 	Decrypt           func(string) (string, error)
 	EnsureDramaBudget DramaBudgetOwner
+	DramaBudgetFunc   func() DramaBudgetOwner
 	CharacterLocker   sync.Locker
 	Root              *repository.Repository
 	Repair            ResourceRepairOwner
+	RepairFunc        func() ResourceRepairOwner
 }
 
 // NewRuntime assembles the project runtime over one repository. Project reads
@@ -53,18 +56,42 @@ func (options RuntimeOptions) hostOptions(repo *repository.Repository) Options {
 	return Options{
 		Origin: origin,
 		Tasks: func(userID string, query projectapp.TaskQuery) ([]taskmod.Summary, error) {
-			return TaskSummaries(options.Tasks, userID, query)
+			return TaskSummaries(options.taskOwner(), userID, query)
 		},
 		Decrypt: options.Decrypt,
 		EnsureDramaBudget: func(projectID string) error {
-			return EnsureDramaBudget(options.EnsureDramaBudget, projectID)
+			return EnsureDramaBudget(options.dramaBudgetOwner(), projectID)
 		},
 		CharacterLocker: options.CharacterLocker,
 		LogPorts:        projectLogPorts(options.Root),
 		Repair: func(ctx context.Context, resource *model.Resource) bool {
-			return RepairResource(options.Repair, ctx, resource)
+			return RepairResource(options.repairOwner(), ctx, resource)
 		},
 	}
+}
+
+// The process owners may be installed after the project runtime is built.
+// These accessors resolve the provider at call time without changing the
+// scoped repository or the root task-log authority.
+func (options RuntimeOptions) taskOwner() TaskSummaryOwner {
+	if options.TasksFunc != nil {
+		return options.TasksFunc()
+	}
+	return options.Tasks
+}
+
+func (options RuntimeOptions) dramaBudgetOwner() DramaBudgetOwner {
+	if options.DramaBudgetFunc != nil {
+		return options.DramaBudgetFunc()
+	}
+	return options.EnsureDramaBudget
+}
+
+func (options RuntimeOptions) repairOwner() ResourceRepairOwner {
+	if options.RepairFunc != nil {
+		return options.RepairFunc()
+	}
+	return options.Repair
 }
 
 // projectLogPorts binds task logs to the process-wide root repository. Log rows

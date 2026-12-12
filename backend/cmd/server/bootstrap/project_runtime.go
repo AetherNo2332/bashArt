@@ -13,12 +13,12 @@ func newProjectRuntime(repo *repository.Repository, svc *Host, characterLocker s
 		return nil, projectapp.ErrUnavailable
 	}
 	return projectadapters.NewRuntime(repo, projectadapters.RuntimeOptions{
-		Tasks:             svc.TaskApplication,
-		Decrypt:           svc.SettingsSecrets.DecryptTaskInputJSON,
-		EnsureDramaBudget: svc.DramaApplication,
-		CharacterLocker:   characterLocker,
-		Root:              svc.HostRepository(),
-		Repair:            svc.ResourceService,
+		TasksFunc:       func() projectadapters.TaskSummaryOwner { return svc.TaskApplication },
+		Decrypt:         svc.SettingsSecrets.DecryptTaskInputJSON,
+		DramaBudgetFunc: func() projectadapters.DramaBudgetOwner { return svc.DramaApplication },
+		CharacterLocker: characterLocker,
+		Root:            svc.HostRepository(),
+		RepairFunc:      func() projectadapters.ResourceRepairOwner { return svc.ResourceService },
 	})
 }
 
@@ -30,11 +30,11 @@ func newProjectWriterForStore(svc *Host, characterLocker sync.Locker) func(*repo
 		}
 	}
 	return projectadapters.WriterForStore(projectadapters.RuntimeOptions{
-		Tasks:             svc.TaskApplication,
-		Decrypt:           svc.SettingsSecrets.DecryptTaskInputJSON,
-		EnsureDramaBudget: svc.DramaApplication,
-		CharacterLocker:   characterLocker,
-		Root:              svc.HostRepository(),
-		Repair:            svc.ResourceService,
+		TasksFunc:       func() projectadapters.TaskSummaryOwner { return svc.TaskApplication },
+		Decrypt:         svc.SettingsSecrets.DecryptTaskInputJSON,
+		DramaBudgetFunc: func() projectadapters.DramaBudgetOwner { return svc.DramaApplication },
+		CharacterLocker: characterLocker,
+		Root:            svc.HostRepository(),
+		RepairFunc:      func() projectadapters.ResourceRepairOwner { return svc.ResourceService },
 	})
 }
