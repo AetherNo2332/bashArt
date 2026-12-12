@@ -103,7 +103,7 @@ func configureTaskWorker(o taskWorkerOptions) error {
 		},
 		Wake:                s.WakeTaskDispatcher,
 		WakeChannel:         s.TaskDispatcherWake,
-		WorkerID:            s.ResourceWorkerID,
+		WorkerID:            s.Process.Identity,
 		WithTask:            func(ctx context.Context, t model.Task) context.Context { return o.Generation().WithTask(ctx, t) },
 		AgentOperation:      o.AgentOperation,
 		AgentTimeoutMessage: o.AgentTimeoutMessage,

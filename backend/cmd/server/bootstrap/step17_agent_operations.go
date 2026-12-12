@@ -24,5 +24,5 @@ func newStep17AgentOperations(repo *repository.Repository, svc *Host) (*agentsch
 		AppendEventFn:    svc.AgentOperationAppendEvent,
 		TimeoutReceiptFn: svc.AgentOperationTimeoutReceipt,
 	}
-	return agentscheduler.NewOperations(agentschedulerstore.NewOperations(repo), host, host, svc.Process.Worker(), svc.ResourceWorkerID()), nil
+	return agentscheduler.NewOperations(agentschedulerstore.NewOperations(repo), host, host, svc.Process.Worker(), svc.Process.Identity()), nil
 }

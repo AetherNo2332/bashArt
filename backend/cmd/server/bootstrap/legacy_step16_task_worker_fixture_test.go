@@ -60,7 +60,7 @@ func (h legacyFixtureStep16WorkerHost) Wake() { h.svc.WakeTaskDispatcher() }
 func (h legacyFixtureStep16WorkerHost) WakeChannel() <-chan struct{} {
 	return h.svc.TaskDispatcherWake()
 }
-func (h legacyFixtureStep16WorkerHost) WorkerID() string { return h.svc.ResourceWorkerID() }
+func (h legacyFixtureStep16WorkerHost) WorkerID() string { return h.svc.Process.Identity() }
 func (h legacyFixtureStep16WorkerHost) ExecutionContext(ctx context.Context, t model.Task) context.Context {
 	metadata, _, _ := generation.ExecutionFromContext(ctx)
 	ctx = h.generation().WithTask(ctx, t)

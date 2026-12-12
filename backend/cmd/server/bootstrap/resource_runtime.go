@@ -37,7 +37,7 @@ func newResourceRuntime(repo *repository.Repository, svc *Host, dataDir string) 
 	})
 	runtime, err := resource.New(resource.Dependencies{
 		Store: store, Settings: settings, Quota: resourceadapters.NewQuota(svc), Policy: resourcePolicy{host: svc},
-		Locker: svc.ResourceStorageLocker(), Worker: svc.Process.Worker(), DataDir: dataDir, WorkerID: svc.ResourceWorkerID(),
+		Locker: svc.ResourceStorageLocker(), Worker: svc.Process.Worker(), DataDir: dataDir, WorkerID: svc.Process.Identity(),
 		SigningKey: svc.SettingsEncryptionKey, RuntimeSetting: svc.StorageSettingWithRuntimePolicy, OpenPlayback: svc.OpenResourcePlaybackRange,
 		StartPlayback: svc.MaybeStartPlaybackTranscode, Activity: svc.RecordResourceActivity, AppearanceReferences: svc.ResourceAppearanceReferences,
 		CleanupAnnouncementDrafts: svc.AnnouncementSupport.CleanupStaleAnnouncementImageDrafts, DeleteArchivedAsset: svc.CanvasService.DeleteUserAsset,

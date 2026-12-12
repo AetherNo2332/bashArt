@@ -30,8 +30,6 @@ import (
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 )
 
-func (s *Host) ResourceWorkerID() string { return s.processRuntime().Identity() }
-
 func (s *Host) EncryptSettingSecret(value string) (string, error) {
 	if s == nil || s.SettingsSecrets == nil {
 		return "", secret.ErrUnavailable
