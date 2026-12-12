@@ -24,17 +24,6 @@ function canvasOptionKey(name: string): keyof CanvasNodeMetadata | undefined {
     return OPTION_MIRROR_KEYS[name]?.key as keyof CanvasNodeMetadata | undefined;
 }
 
-/**
- * 把合同值投影成画布平铺键上的值，类型由产物的 mirror type 决定。
- *
- * 画布自有键（count）保留 number；历史平铺镜像沿用旧 wire format 的字符串（"true" / "6"），
- * 因为下游读取方仍按字符串比较。字段名不参与判断。
- */
-function mirrorValue(name: string, value: unknown) {
-    if (value === undefined) return undefined;
-    return OPTION_MIRROR_KEYS[name]?.type === "string" ? String(value) : value;
-}
-
 function fieldError(path: string, message: string): never {
     throw new Error(`生成参数 ${path}：${message}`);
 }
@@ -324,10 +313,21 @@ export function nodeGenerationPrompt(node: Pick<CanvasNodeData, "type" | "metada
     return typeof metadata.composerContent === "string" ? metadata.composerContent : typeof metadata.prompt === "string" ? metadata.prompt : "";
 }
 
+/**
+ * 合同的节点 identity 投影：只写合同本体、编辑器提示词与模型标识。
+ *
+ * 平铺选项键不再从合同派生：提交参数由写入方按自身语义直接写，首屏几何读已有的
+ * metadata.size；选项 reader 统一走 generationOption* / nodeGenerationPrompt。
+ */
+function specIdentityMetadata(spec: GenerationSpec): CanvasNodeMetadata {
+    const model = spec.modelSelection?.kind === "channel" ? encodeChannelModel(spec.modelSelection.channelId, spec.modelSelection.modelKey) : undefined;
+    return { generationSpec: spec, composerContent: spec.prompt, model } as CanvasNodeMetadata;
+}
+
 export function canonicalGenerationMetadata(node: CanvasNodeData, mode: string): CanvasNodeMetadata {
     if (!canvasGenerationMode(mode)) return { ...node.metadata };
     const spec = readNodeGenerationSpec(node);
-    return spec?.mode === mode ? { ...node.metadata, ...generationSpecMetadata(spec) } : { ...node.metadata };
+    return spec?.mode === mode ? { ...node.metadata, ...specIdentityMetadata(spec) } : { ...node.metadata };
 }
 
 export function resolveGenerationSelection(config: AiConfig, selection: ModelSelection | undefined): string {
@@ -361,32 +361,6 @@ export function specFromConfig(mode: GenerationSpec["mode"], prompt: string, con
     return validateGenerationSpec({ version: GENERATION_CONTRACT_VERSION, mode, prompt, modelSelection: selectionForConfig(config), options, referenceBindings, textInputMode });
 }
 
-/**
- * 合同的节点 metadata 投影：合同本体、可见提示词、模型身份，以及一份平铺镜像。
- *
- * 平铺镜像存在的原因是一处已被验证的闭环：buildGenerationConfig 与面板配置会把它合并进
- * 节点副本，再用 metadata.size / seconds / vquality 等覆盖节点上的陈旧值；若这里不投影，
- * 陈旧平铺值会反过来盖住 generationSpec.options（见 canvas-model-policy 的「显式 false 和 0
- * 覆盖陈旧镜像」用例）。这些读取方不在本文件写域内，所以镜像暂时保留。
- *
- * 它不是第二份真源：选项的唯一真源始终是 generationSpec.options，节点上的历史平铺键只是
- * 迁移读取源（readNodeGenerationSpec / 后端 contract.LegacyNodeOptionKeys）。真正的收敛点是
- * 让上述读取方直接读 generationSpec.options，届时本投影可缩到三项并删掉镜像。
- */
-export function generationSpecMetadata(spec: GenerationSpec): CanvasNodeMetadata {
-    // model is always projected, including undefined. This clears a stale
-    // physical-channel mirror when the canonical contract selects a logical model.
-    const result: Record<string, unknown> = { generationSpec: spec, composerContent: spec.prompt, model: undefined };
-    for (const field of GENERATION_OPTION_FIELDS) {
-        if (!(field.modes as readonly string[]).includes(spec.mode)) continue;
-        const key = canvasOptionKey(field.name);
-        if (!key) continue;
-        result[key] = mirrorValue(field.name, spec.options[field.name as keyof Options]);
-    }
-    if (spec.modelSelection?.kind === "channel") result.model = encodeChannelModel(spec.modelSelection.channelId, spec.modelSelection.modelKey);
-    return result as CanvasNodeMetadata;
-}
-
 export function synchronizeGenerationSpec(node: CanvasNodeData, patch: Partial<CanvasNodeMetadata> = {}): CanvasNodeData {
     const metadata = { ...node.metadata, ...patch };
     if (!canvasGenerationMode(node.type)) return { ...node, metadata };
@@ -410,7 +384,16 @@ export function synchronizeGenerationSpec(node: CanvasNodeData, patch: Partial<C
         delete (metadata as Record<string, unknown>).channelId;
         delete (metadata as Record<string, unknown>).channelModelKey;
     }
-    return { ...node, metadata: { ...metadata, ...generationSpecMetadata(validateGenerationSpec(next)) } };
+    const validated = validateGenerationSpec(next);
+    // 平铺键不再从合同派生；只清掉合同已删除的选项对应的 legacy 键，避免选项门面从陈旧镜像回落。
+    const metadataRecord = metadata as Record<string, unknown>;
+    for (const field of GENERATION_OPTION_FIELDS) {
+        if (!(field.modes as readonly string[]).includes(validated.mode)) continue;
+        if (validated.options[field.name as keyof Options] !== undefined) continue;
+        const key = canvasOptionKey(field.name);
+        if (key) delete metadataRecord[key];
+    }
+    return { ...node, metadata: { ...metadata, ...specIdentityMetadata(validated) } };
 }
 
 /**

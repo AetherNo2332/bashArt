@@ -11,7 +11,7 @@ import { defaultPriceTier, skuSelectorFromForm } from "../src/pages/admin/compon
 import { prepareBackendGenerationTask } from "../src/services/api/generation-task";
 import { defaultConfig, createModelChannel, encodeChannelModel } from "../src/stores/use-config-store";
 import type { ChannelModel } from "../src/services/api/wallet";
-import { specFromConfig, generationSpecMetadata, synchronizeGenerationSpec } from "../src/lib/canvas/generation-contract";
+import { specFromConfig, synchronizeGenerationSpec } from "../src/lib/canvas/generation-contract";
 import type { CanvasNodeData } from "../src/types/canvas";
 
 const parameters: ImageParameter[] = [
@@ -209,7 +209,8 @@ describe("plugin image parameters across model configuration and generation", ()
         expect(imageParameterRequest(image, config)).toEqual({ imageResolution: "large", creativeAmount: 0, rawMode: false });
         expect(normalizeImageParameters([parameters[0]], config.imageParameters)).toEqual({ imageResolution: "small" });
         const spec = specFromConfig("image", "portrait", config);
-        const metadata = generationSpecMetadata(spec);
+        // 提交参数由写入方按自身语义直接写，不再从 spec 派生平铺镜像。
+        const metadata = { generationSpec: spec, imageParameters: config.imageParameters } as CanvasNodeData["metadata"];
         expect(metadata.imageParameters).toBe(config.imageParameters);
         const node = { id: "node", type: "image", metadata } as CanvasNodeData;
         const changed = synchronizeGenerationSpec(node, { model: encodeChannelModel("other", "model") });

@@ -1,6 +1,6 @@
 import { type GenerationTask } from "@/services/api/task-center";
 import { backendProviderConfig, logicalModelIDForConfig, runBackendGenerationTask, type GenerationTaskDependencies } from "@/services/api/generation-task";
-import { configuredModelMatchesCapability, defaultConfig, normalizeModelOptionValue, normalizeRunningHubCapability, type AiConfig, type WorkflowFieldMapping } from "@/stores/use-config-store";
+import { configuredModelMatchesCapability, defaultConfig, encodeChannelModel, normalizeModelOptionValue, normalizeRunningHubCapability, type AiConfig, type WorkflowFieldMapping } from "@/stores/use-config-store";
 import { resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { resolveMediaUrl, resolveVideoMediaUrl } from "@/services/file-storage";
 import { resourceIdFromStorageKey } from "@/services/api/resources";
@@ -18,7 +18,7 @@ import type { CanvasNodeGenerationMode } from "@/types/canvas";
 import { CanvasNodeType, type CanvasAssistantSession, type CanvasConnection, type CanvasImageGenerationType, type CanvasNodeData, type CanvasNodeMetadata, type CanvasVideoEditOperation } from "@/types/canvas";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
-import { generationOptionString, generationSpecMetadata, readNodeGenerationSpec, resolveGenerationSelection, specFromConfig, type GenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
+import { generationOptionString, readNodeGenerationSpec, resolveGenerationSelection, specFromConfig, type GenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import { withReferenceImageSize, type ImageDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { sha256Hex } from "@/lib/sha256";
 
@@ -205,16 +205,13 @@ export function audioExtension(mimeType?: string) {
 }
 
 /**
- * 结果节点的合同投影：只写 spec 与镜像键。
+ * 结果节点只写合同本体。
  *
- * composerContent / model 不在这里写：编辑器原文与模型标识由各调用点按自己的语义保留，
- * 工厂若代写会把风格化后的模型提示词覆盖回编辑器原文，也会清掉调用点刚写入的 model。
+ * composerContent / model 与各平铺参数都由调用点按自己的语义直接写：编辑器原文和模型标识
+ * 不能被工厂覆盖，提交参数属于调用点的写入语义，不再从 spec 二次派生第二份镜像。
  */
 function resultSpecMetadata(spec: GenerationSpec): CanvasNodeMetadata {
-    const projected = generationSpecMetadata(spec) as Record<string, unknown>;
-    delete projected.composerContent;
-    delete projected.model;
-    return projected as CanvasNodeMetadata;
+    return { generationSpec: spec };
 }
 
 export function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[], prompt = ""): CanvasNodeMetadata {
@@ -226,7 +223,10 @@ export function buildImageGenerationMetadata(type: CanvasImageGenerationType, co
         generationType: type,
         model: config.model,
         producedModelCandidate: producedModelCandidateForGeneration(config),
+        // 提交参数由写入方按自身语义直接写，不从 spec 二次派生平铺镜像。
         size: config.size,
+        imageResolution: config.imageResolution,
+        imageParameters: config.imageParameters,
         quality: config.quality,
         transparentBackground: config.transparentBackground,
         count,
@@ -380,6 +380,16 @@ export function buildVideoGenerationMetadata(
     return {
         ...(config ? generationWorkflowMetadata(config) : {}),
         ...(spec ? resultSpecMetadata(spec) : {}),
+        // 提交参数由写入方按自身语义直接写，不从 spec 二次派生平铺镜像。
+        ...(config
+            ? {
+                  size: config.size,
+                  seconds: config.videoSeconds,
+                  vquality: config.vquality,
+                  generateAudio: config.videoGenerateAudio,
+                  watermark: config.videoWatermark,
+              }
+            : {}),
         videoEditOperation: resolveVideoEditOperation(node, context),
         videoCameraMoveId: metadata?.videoCameraMoveId,
         videoCameraMovePrompt: metadata?.videoCameraMovePrompt,
@@ -466,10 +476,14 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
     const selection = generationSpec?.mode === mode ? generationSpec.modelSelection : undefined;
     const selectedModel = resolveGenerationSelection(config, selection);
     if (selection && !selectedModel && !displayOnly) throw new Error("节点选择的模型或渠道已不可用，请重新选择模型后生成");
-    // C 类收窄：下面的选项读点已全部走 generationOptionString（spec 优先，缺失才回落平铺镜像），
-    // 不再需要把 spec 的平铺镜像整体回写到本地节点副本。这里只从 spec 清掉陈旧的 model 身份，
-    // 为批次 4 删除平铺投影铺路；count 是拆单数、不属合同，仍按节点原值读取。
-    if (node && generationSpec?.mode === mode) node = { ...node, metadata: { ...node.metadata, model: generationSpecMetadata(generationSpec).model } };
+    // 选项读点全部走 generationOptionString（spec 优先，缺失才回落平铺镜像），不再把 spec 派生
+    // 的平铺镜像整体回写到本地节点副本。这里只按合同清掉陈旧的 model 身份：逻辑模型或无选择时
+    // 清掉旧物理渠道串，避免它被后续 storedModel 误读。count 是拆单数、不属合同，仍按节点原值读取。
+    if (node && generationSpec?.mode === mode) {
+        const specSelection = generationSpec.modelSelection;
+        const specModel = specSelection?.kind === "channel" ? encodeChannelModel(specSelection.channelId, specSelection.modelKey) : undefined;
+        node = { ...node, metadata: { ...node.metadata, model: specModel } };
+    }
     // 只有独立 Config 节点读取工作流元数据；普通图片/视频/音频节点始终按基础模型生成。
     const workflowProvider = mode !== "text" && node?.type === CanvasNodeType.Config && resolveCanvasWorkflowProvider(node.metadata) === "runninghub" ? "runninghub" : "model";
     const defaultModel = mode === "image" ? config.imageModel : mode === "video" ? config.videoModel : mode === "audio" ? config.audioModel : config.textModel;
