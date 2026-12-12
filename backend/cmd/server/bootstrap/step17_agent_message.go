@@ -148,7 +148,7 @@ func (s *step17AgentMessageStore) ValidateGrowth(userID string, incoming int64, 
 }
 
 func newStep17AgentMessage(repo *repository.Repository, svc *Host) (*message.Service, error) {
-	if repo == nil || svc == nil || svc.WorkerRuntime() == nil || svc.Platform() == nil {
+	if repo == nil || svc == nil || svc.Process.Worker() == nil || svc.Platform() == nil {
 		return nil, message.ErrUnavailable
 	}
 	host := message.HostPorts{
@@ -165,7 +165,7 @@ func newStep17AgentMessage(repo *repository.Repository, svc *Host) (*message.Ser
 	if err != nil {
 		return nil, err
 	}
-	return message.New(&step17AgentMessageStore{repo: repo, interject: control.InterjectInStore}, host, host, svc.WorkerRuntime(), func() (message.Policy, error) {
+	return message.New(&step17AgentMessageStore{repo: repo, interject: control.InterjectInStore}, host, host, svc.Process.Worker(), func() (message.Policy, error) {
 		p, err := svc.Platform().RuntimePolicy()
 		var v message.Policy
 		v.Task.ActiveTaskLimit = p.Task.ActiveTaskLimit

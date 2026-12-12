@@ -88,8 +88,8 @@ func configureTaskWorker(o taskWorkerOptions) error {
 		},
 	}
 	host, err := taskworker.NewHost(taskworker.HostOptions{
-		RunLoop: func(run func(context.Context)) bool { return s.WorkerRuntime().GoLoop(run) },
-		RunTask: func(run func()) bool { return s.WorkerRuntime().GoTask(run) },
+		RunLoop: func(run func(context.Context)) bool { return s.Process.Worker().GoLoop(run) },
+		RunTask: func(run func()) bool { return s.Process.Worker().GoTask(run) },
 		AcquireSlot: func(ctx context.Context, limit int) (taskapp.WorkerLease, bool, error) {
 			v, ok, e := s.PlatformCoordinator().AcquireLease(ctx, "workers", limit, time.Minute)
 			if e != nil || !ok {

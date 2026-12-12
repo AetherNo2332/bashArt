@@ -30,7 +30,7 @@ type legacyFixtureStep15CanvasRuntime struct {
 }
 
 func legacyFixtureNewStep15CanvasRuntime(repo *repository.Repository, svc *Host, hub *canvas.RealtimeHub) (*legacyFixtureStep15CanvasRuntime, error) {
-	if repo == nil || svc == nil || hub == nil || svc.Platform() == nil || svc.WorkerRuntime() == nil {
+	if repo == nil || svc == nil || hub == nil || svc.Platform() == nil || svc.Process.Worker() == nil {
 		return nil, canvasapp.ErrUnavailable
 	}
 	cs, e := legacyFixtureStep15StrictCanvasCommands(repo, svc)
@@ -66,7 +66,7 @@ func (r *legacyFixtureStep15CanvasRuntime) StartWorkers() {
 	if r == nil || r.svc == nil || r.Tasks == nil {
 		return
 	}
-	r.svc.WorkerRuntime().GoLoop(func(ctx context.Context) {
+	r.svc.Process.Worker().GoLoop(func(ctx context.Context) {
 		_ = r.repo.RecoverCanvasMaterializationJobs()
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
@@ -79,7 +79,7 @@ func (r *legacyFixtureStep15CanvasRuntime) StartWorkers() {
 			}
 		}
 	})
-	r.svc.WorkerRuntime().GoLoop(func(ctx context.Context) {
+	r.svc.Process.Worker().GoLoop(func(ctx context.Context) {
 		cleanup := func() {
 			deleted, e := r.CleanupCanvasMutationReceipts(ctx)
 			if e != nil && ctx.Err() == nil {

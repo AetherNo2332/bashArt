@@ -53,7 +53,7 @@ var composeTaskLifecycle = func(repo *repository.Repository, s *Host, runtime *t
 		CancelActiveTask:            runtime.CancelActiveTask,
 		Replay:                      replay,
 		Log:                         s.ProjectLog,
-		RunTask:                     func(run func()) bool { return s.WorkerRuntime().GoTask(run) },
+		RunTask:                     func(run func()) bool { return s.Process.Worker().GoTask(run) },
 		RequestProviderCancellation: runtime.RequestProviderCancellation,
 		RefundBilling: func(id, reason string) error {
 			return s.TaskBillingRuntime().RefundBilling(id, reason)

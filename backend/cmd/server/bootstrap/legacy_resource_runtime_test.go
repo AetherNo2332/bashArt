@@ -270,7 +270,7 @@ func newResourceTestRuntime(repo *repository.Repository, svc *Host, dataDir stri
 	}
 	runtime, err := resource.New(resource.Dependencies{
 		Store: newResourceTestStore(repo, svc), Settings: resourceTestSettings{repo: repo, host: svc}, Quota: resourceTestQuota{host: svc}, Policy: resourceTestPolicy{host: svc},
-		Locker: svc.ResourceStorageLocker(), Worker: svc.WorkerRuntime(), DataDir: dataDir, WorkerID: svc.ResourceWorkerID(),
+		Locker: svc.ResourceStorageLocker(), Worker: svc.Process.Worker(), DataDir: dataDir, WorkerID: svc.ResourceWorkerID(),
 		SigningKey: svc.SettingsEncryptionKey, RuntimeSetting: svc.StorageSettingWithRuntimePolicy, OpenPlayback: svc.OpenResourcePlaybackRange,
 		StartPlayback: svc.MaybeStartPlaybackTranscode, Activity: svc.RecordResourceActivity, AppearanceReferences: svc.ResourceAppearanceReferences,
 		CleanupAnnouncementDrafts: func() { svc.AnnouncementSupport.CleanupStaleAnnouncementImageDrafts() }, DeleteArchivedAsset: svc.CanvasService.DeleteUserAsset,
@@ -315,7 +315,7 @@ func injectResourceTestRuntime(t *testing.T, svc *Host) *Host {
 	// implementations for legacy Service literals; none are dummy ports.
 	svc.Platform()
 	injectCanvasCreationTestRuntime(t, svc)
-	svc.WorkerRuntime()
+	svc.Process.Worker()
 	if svc.APICallRecording == nil {
 		injectAdminRecordingTestRuntime(t, svc)
 	}

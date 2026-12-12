@@ -79,7 +79,7 @@ func newCreationRuntime(repo *repository.Repository, svc *Host, run *cpapp.Appli
 	slot.GenerationGateway = gen
 	svc.CreationCatalog = catalog
 	start := func() {
-		svc.WorkerRuntime().GoLoop(func(ctx context.Context) {
+		svc.Process.Worker().GoLoop(func(ctx context.Context) {
 			ticker := time.NewTicker(time.Hour)
 			defer ticker.Stop()
 			for {

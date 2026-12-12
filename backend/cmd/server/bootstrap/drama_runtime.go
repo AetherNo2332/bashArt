@@ -23,7 +23,7 @@ func newDramaRuntime(o dramaOptions) (*drama.Runtime, error) {
 		return nil, drama.ErrRuntimeUnavailable
 	}
 	store := dramastore.New(o.Repository)
-	worker := drama.NewWorkerAdapter(drama.WorkerOptions{Lifecycle: o.Service.WorkerRuntime(), Dispatch: o.Service.WakeTaskDispatcher})
+	worker := drama.NewWorkerAdapter(drama.WorkerOptions{Lifecycle: o.Service.Process.Worker(), Dispatch: o.Service.WakeTaskDispatcher})
 	o.Jobs.Service, o.Jobs.Repository, o.Jobs.Worker, o.Jobs.Coordinator = o.Service, o.Repository, worker, o.Coordinator
 	jobs, err := newDramaJobsHost(o.Jobs)
 	if err != nil {

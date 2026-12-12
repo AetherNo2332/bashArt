@@ -26,7 +26,7 @@ func newFinanceRuntime(repo *repository.Repository, svc *Host) (*billing.Applica
 	if mail == nil {
 		return nil, billing.ErrUnavailable
 	}
-	worker := svc.WorkerRuntime()
+	worker := svc.Process.Worker()
 	if worker == nil {
 		return nil, billing.ErrUnavailable
 	}

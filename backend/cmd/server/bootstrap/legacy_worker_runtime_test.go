@@ -13,7 +13,7 @@ import (
 
 func TestTaskWritesAreRejectedDuringDrain(t *testing.T) {
 	svc, _ := newTimelineTaskTestService(t)
-	runtime := svc.WorkerRuntime()
+	runtime := svc.Process.Worker()
 	runtime.Start()
 	runtime.BeginDrain()
 

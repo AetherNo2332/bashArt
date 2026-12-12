@@ -66,7 +66,7 @@ func attachDramaIntegrationRuntime(t *testing.T, svc *Host) *drama.Runtime {
 	if svc.ProjectRuntime == nil {
 		attachProjectTestRuntime(t, svc)
 	}
-	worker := &dramaIntegrationWorker{worker: svc.WorkerRuntime(), wake: make(chan struct{}, 1), dispatch: svc.WakeTaskDispatcher}
+	worker := &dramaIntegrationWorker{worker: svc.Process.Worker(), wake: make(chan struct{}, 1), dispatch: svc.WakeTaskDispatcher}
 	jobs, err := newDramaIntegrationJobs(dramaIntegrationOptions{
 		Service: svc, Repository: svc.repo, Worker: worker, Coordinator: svc.PlatformCoordinator(),
 		FFmpegBinary: renderFfmpegBinary, ProbeAudio: probeHasAudioStream, ResolveVoiceProfile: svc.ProjectRuntime.ResolveVoiceProfile,

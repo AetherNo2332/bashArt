@@ -53,8 +53,6 @@ func (s *Host) ProtectTaskSecretsRaw(raw json.RawMessage) (json.RawMessage, erro
 	return s.SettingsSecrets.ProtectTaskSecretsRaw(raw)
 }
 
-func (s *Host) WorkerRuntime() *platform.Worker { return s.processRuntime().Worker() }
-
 func (s *Host) PluginRuntime() *plugincenter.Runtime {
 	if s == nil {
 		return nil

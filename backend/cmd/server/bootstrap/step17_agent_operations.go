@@ -8,7 +8,7 @@ import (
 )
 
 func newStep17AgentOperations(repo *repository.Repository, svc *Host) (*agentscheduler.Operations, error) {
-	if repo == nil || svc == nil || svc.WorkerRuntime() == nil {
+	if repo == nil || svc == nil || svc.Process.Worker() == nil {
 		return nil, agentscheduler.ErrUnavailable
 	}
 	host := agentscheduler.HostPorts{
@@ -24,5 +24,5 @@ func newStep17AgentOperations(repo *repository.Repository, svc *Host) (*agentsch
 		AppendEventFn:    svc.AgentOperationAppendEvent,
 		TimeoutReceiptFn: svc.AgentOperationTimeoutReceipt,
 	}
-	return agentscheduler.NewOperations(agentschedulerstore.NewOperations(repo), host, host, svc.WorkerRuntime(), svc.ResourceWorkerID()), nil
+	return agentscheduler.NewOperations(agentschedulerstore.NewOperations(repo), host, host, svc.Process.Worker(), svc.ResourceWorkerID()), nil
 }

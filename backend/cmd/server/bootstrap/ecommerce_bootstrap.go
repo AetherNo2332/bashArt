@@ -25,7 +25,7 @@ import (
 // of them. Deferred callbacks capture the local instances, never an old embedded
 // pointer or a second control authority. Constructors do not start workers.
 func prepareEcommerceDomains(repo *repository.Repository, svc *Host, dataDir string) (func(), error) {
-	if repo == nil || svc == nil || svc.Platform() == nil || svc.WorkerRuntime() == nil {
+	if repo == nil || svc == nil || svc.Platform() == nil || svc.Process.Worker() == nil {
 		return nil, kernel.NewAppError(503, "电商组合根依赖未配置")
 	}
 	if svc.EcommerceCatalogRuntime != nil || svc.EcommerceAgentRuntime != nil || svc.EcommerceCreativeApplication != nil {
@@ -41,7 +41,7 @@ func prepareEcommerceDomains(repo *repository.Repository, svc *Host, dataDir str
 			}
 			return svc.OpenResource(owner, id)
 		},
-		RunLoop: svc.WorkerRuntime().GoLoop,
+		RunLoop: svc.Process.Worker().GoLoop,
 		RetrieveKnowledge: func(raw json.RawMessage) (*catalogapp.KnowledgeRetrieval, error) {
 			if creative == nil {
 				return nil, catalogapp.ErrUnavailable

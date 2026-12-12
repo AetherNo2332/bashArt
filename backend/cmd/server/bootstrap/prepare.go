@@ -119,7 +119,7 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 			return adminAppearanceReferences(svc.AppearanceRuntime, ids)
 		},
 		KickDeletionJobs: func(limit int) {
-			svc.WorkerRuntime().GoTask(func() { svc.ResourceService.DrainResourceDeletionJobs(limit) })
+			svc.Process.Worker().GoTask(func() { svc.ResourceService.DrainResourceDeletionJobs(limit) })
 		},
 		PerformanceHost: svc,
 		Coordinator:     svc.PlatformCoordinator(),

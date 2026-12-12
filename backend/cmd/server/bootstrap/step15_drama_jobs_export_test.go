@@ -86,7 +86,7 @@ func newDramaExportTestService(t *testing.T) (*Host, *gorm.DB, string) {
 func dramaExportTestJobOptions(svc *Host, repo *repository.Repository) dramaJobsOptions {
 	return dramaJobsOptions{
 		Service: svc, Repository: repo, Coordinator: svc.PlatformCoordinator(),
-		Worker:              drama.NewWorkerAdapter(drama.WorkerOptions{Lifecycle: svc.WorkerRuntime(), Dispatch: svc.WakeTaskDispatcher}),
+		Worker:              drama.NewWorkerAdapter(drama.WorkerOptions{Lifecycle: svc.Process.Worker(), Dispatch: svc.WakeTaskDispatcher}),
 		FFmpegBinary:        func() (string, error) { return "", errors.New("export must not execute ffmpeg") },
 		ProbeAudio:          func(context.Context, string) (bool, error) { return false, errors.New("export must not probe audio") },
 		ResolveVoiceProfile: svc.ProjectRuntime.ResolveVoiceProfile,

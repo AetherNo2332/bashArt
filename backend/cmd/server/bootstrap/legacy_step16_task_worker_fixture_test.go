@@ -40,10 +40,10 @@ type legacyFixtureStep16WorkerHost struct {
 }
 
 func (h legacyFixtureStep16WorkerHost) RunLoop(run func(context.Context)) bool {
-	return h.svc.WorkerRuntime().GoLoop(run)
+	return h.svc.Process.Worker().GoLoop(run)
 }
 func (h legacyFixtureStep16WorkerHost) RunTask(run func()) bool {
-	return h.svc.WorkerRuntime().GoTask(run)
+	return h.svc.Process.Worker().GoTask(run)
 }
 func (h legacyFixtureStep16WorkerHost) AcquireSlot(ctx context.Context, limit int) (taskapp.WorkerLease, bool, error) {
 	v, ok, e := h.svc.PlatformCoordinator().AcquireLease(ctx, "workers", limit, time.Minute)

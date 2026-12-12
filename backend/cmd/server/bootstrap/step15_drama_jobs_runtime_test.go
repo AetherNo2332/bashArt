@@ -101,7 +101,7 @@ func TestDramaJobsTailRejectsStoppedLifecycleWithoutLeakingSlot(t *testing.T) {
 	if tails.RunningCount() != 0 {
 		t.Fatal("rejected task leaked a running slot")
 	}
-	worker := svc.WorkerRuntime()
+	worker := svc.Process.Worker()
 	worker.Start()
 	t.Cleanup(func() {
 		if err := worker.Stop(context.Background()); err != nil {

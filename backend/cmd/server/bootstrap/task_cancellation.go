@@ -25,7 +25,7 @@ func configureTaskCancellation(o taskCancellationOptions) error {
 	}
 	s := o.Service
 	return o.Runtime.ConfigureCancellation(taskstore.NewProviderCancellationStore(o.Repository), s.TaskBillingRuntime(), taskapp.CancellationEffects{
-		RunLoop: s.WorkerRuntime().GoLoop, WorkerID: s.ResourceWorkerID(),
+		RunLoop: s.Process.Worker().GoLoop, WorkerID: s.ResourceWorkerID(),
 		Hydrate: func(t *model.Task) { taskmod.HydrateProviderRequestID(o.Repository, t) },
 		Input: func(t *model.Task) (json.RawMessage, string, error) {
 			if o.Generation() == nil {

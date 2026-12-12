@@ -75,9 +75,9 @@ func (r shortplayTestRuntime) Submit(userID, shortplayID string, req shortplay.T
 	})
 }
 func (r shortplayTestRuntime) RunWorker(fn func(context.Context)) {
-	r.service.WorkerRuntime().GoLoop(fn)
+	r.service.Process.Worker().GoLoop(fn)
 }
-func (r shortplayTestRuntime) IsDraining() bool { return r.service.WorkerRuntime().IsDraining() }
+func (r shortplayTestRuntime) IsDraining() bool { return r.service.Process.Worker().IsDraining() }
 
 func injectShortplayTestDomain(t *testing.T, svc *Host) {
 	t.Helper()

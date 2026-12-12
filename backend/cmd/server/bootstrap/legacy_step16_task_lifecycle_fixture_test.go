@@ -128,7 +128,7 @@ func (h legacyFixtureStep16CancelHost) Log(u, t, l, m, p string) error {
 	return h.svc.ProjectLog(u, t, l, m, p)
 }
 func (h legacyFixtureStep16CancelHost) RunWorkerTask(run func()) bool {
-	return h.svc.WorkerRuntime().GoTask(run)
+	return h.svc.Process.Worker().GoTask(run)
 }
 func (h legacyFixtureStep16CancelHost) RequestProviderCancellation(ctx context.Context, t *model.Task) error {
 	return h.runtime.RequestProviderCancellation(ctx, t)

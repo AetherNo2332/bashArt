@@ -23,7 +23,7 @@ func prepareExtractedDomains(repo *repository.Repository, svc *Host) error {
 		return err
 	}
 	svc.ArkRuntime = arkRuntime
-	arkStart, err := newArkMaintenanceStarter(arkRuntime, svc.WorkerRuntime().GoLoop)
+	arkStart, err := newArkMaintenanceStarter(arkRuntime, svc.Process.Worker().GoLoop)
 	if err != nil {
 		return err
 	}
@@ -36,7 +36,7 @@ func prepareExtractedDomains(repo *repository.Repository, svc *Host) error {
 	if err != nil {
 		return err
 	}
-	support, err := newSupportRuntime(repo, cmds, svc.WorkerRuntime(), taskSupportHost{svc})
+	support, err := newSupportRuntime(repo, cmds, svc.Process.Worker(), taskSupportHost{svc})
 	if err != nil {
 		return err
 	}
@@ -56,7 +56,7 @@ func prepareExtractedDomains(repo *repository.Repository, svc *Host) error {
 		PluginState: svc.PaymentPluginState, PluginManifest: svc.PaymentPluginManifest,
 		AfterStorageGranted: func(order *model.PaymentOrder) { svc.StorageApplication.AfterStorageOrderGranted(order) },
 		ReferralCommission:  func(order *model.PaymentOrder) { svc.ReferralSupport.GrantReferralCommission(order) },
-		StartWorker:         svc.WorkerRuntime().GoLoop,
+		StartWorker:         svc.Process.Worker().GoLoop,
 	})
 	if err != nil {
 		return err

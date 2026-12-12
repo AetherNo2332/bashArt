@@ -601,7 +601,7 @@ func injectAdminStorageTestRuntime(t *testing.T, svc *Host) *Host {
 		injectAdminRecordingTestRuntime(t, svc)
 	}
 
-	domain, err := adminstorage.New(adminstorage.Options{Store: step14TestAdminStorageStore{Repository: svc.repo}, Locker: svc.ResourceStorageLocker(), Media: svc.ResourceService, AppearanceReferences: svc.AdminAppearanceResourceReferences, KickDeletionJobs: func(n int) { svc.WorkerRuntime().GoTask(func() { svc.ResourceService.DrainResourceDeletionJobs(n) }) }})
+	domain, err := adminstorage.New(adminstorage.Options{Store: step14TestAdminStorageStore{Repository: svc.repo}, Locker: svc.ResourceStorageLocker(), Media: svc.ResourceService, AppearanceReferences: svc.AdminAppearanceResourceReferences, KickDeletionJobs: func(n int) { svc.Process.Worker().GoTask(func() { svc.ResourceService.DrainResourceDeletionJobs(n) }) }})
 	if err != nil {
 		t.Fatal(err)
 	}

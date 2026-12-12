@@ -103,7 +103,7 @@ func (s *financeTestStore) ConsumptionLedger(userID string, from, to time.Time) 
 }
 
 func newFinanceTestRuntime(repo *repository.Repository, svc *Host) (*billing.Application, error) {
-	if repo == nil || svc == nil || svc.Platform() == nil || svc.Platform().Coordinator == nil || svc.AuthApplication == nil || svc.WorkerRuntime() == nil {
+	if repo == nil || svc == nil || svc.Platform() == nil || svc.Platform().Coordinator == nil || svc.AuthApplication == nil || svc.Process.Worker() == nil {
 		return nil, billing.ErrUnavailable
 	}
 	store := &financeTestStore{Repository: repo}
@@ -125,7 +125,7 @@ func newFinanceTestRuntime(repo *repository.Repository, svc *Host) (*billing.App
 			return repo.AppendAdminAudit(event)
 		},
 		EncryptSecret: svc.EncryptSettingSecret, DecryptSecret: svc.DecryptSettingSecret,
-		StartWorker:        svc.WorkerRuntime().GoLoop,
+		StartWorker:        svc.Process.Worker().GoLoop,
 		AcquireReportLease: svc.Platform().Coordinator.Acquire,
 		Mail:               svc.AuthApplication, SanitizeNote: taskmod.UserFacingError, PublicSiteURL: financeTestPublicSiteURL,
 	})

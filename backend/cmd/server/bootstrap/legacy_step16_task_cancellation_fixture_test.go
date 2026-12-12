@@ -30,7 +30,7 @@ func legacyFixtureConfigureStep16TaskCancellation(o legacyFixtureStep16TaskCance
 	}
 	s := o.Service
 	return o.Runtime.ConfigureCancellation(legacyFixtureStep16CancellationStore{o.Repository}, s.TaskBillingRuntime(), taskapp.CancellationEffects{
-		RunLoop: s.WorkerRuntime().GoLoop, WorkerID: s.ResourceWorkerID(),
+		RunLoop: s.Process.Worker().GoLoop, WorkerID: s.ResourceWorkerID(),
 		Hydrate: func(t *model.Task) { taskmod.HydrateProviderRequestID(o.Repository, t) },
 		Input: func(t *model.Task) (json.RawMessage, string, error) {
 			return legacyFixtureStep16CancellationInput(s, o.Generation, t)
