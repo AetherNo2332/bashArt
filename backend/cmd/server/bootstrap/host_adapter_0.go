@@ -19,7 +19,6 @@ import (
 
 	"yingce/backend/internal/policysettings/secret"
 	"yingce/backend/internal/policysettings/websearch"
-	projectmod "yingce/backend/internal/project"
 
 	"yingce/backend/internal/repository"
 
@@ -39,8 +38,6 @@ func (s *Host) BillingFailureRequiresReview(orderID, taskID string, err error) b
 }
 
 func (s *Host) WakeTaskDispatcher() { s.wakeTaskDispatcher() }
-
-func (s *Host) Projects() *projectmod.Service { return s.ProjectLegacy }
 
 func (s *Host) ProjectLog(userID, taskID, level, message, detail string) error {
 	if s == nil || s.repo == nil {
