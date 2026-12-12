@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,7 +81,7 @@ func TestCloudAgentCanvasReadArgumentRepairContinuesRun(t *testing.T) {
 	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user"}
 	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"note","type":"text","content":"saved content"}]}`)
 	beforeJSON := mustAppCanvasJSON(t, s.repo, &canvas)
-	root, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

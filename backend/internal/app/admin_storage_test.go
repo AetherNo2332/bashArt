@@ -133,3 +133,25 @@ func TestAdminStorageRejectsNonAdminAndInvalidFilters(t *testing.T) {
 		t.Fatal("expected non-admin stats to be rejected")
 	}
 }
+
+func TestRequireStorageWritableReturnsUntypedNilWhenWritable(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(&model.User{}, &model.Resource{}, &model.UserStorageGrant{}, &model.UserStorageState{}, &model.SystemSetting{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{ID: "user-1", Username: "creator", Role: model.UserRoleUser, Status: model.UserStatusActive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := New(repository.New(db), t.TempDir())
+	if err := svc.RequireStorageWritable("user-1"); err != nil {
+		t.Fatalf("RequireStorageWritable(user-1) = %#v, want untyped nil when under limit", err)
+	}
+}

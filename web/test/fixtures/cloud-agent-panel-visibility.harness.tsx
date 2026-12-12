@@ -32,6 +32,7 @@ const React = await import("react");
 const { act } = React;
 const { createRoot } = await import("react-dom/client");
 const storage = await import("@/services/agent/conversation-storage");
+const userDataSync = await import("@/services/user-data-sync");
 const skillsApi = await import("@/services/api/skills");
 const { setActiveUserScope } = await import("@/lib/user-scope");
 const { useUserStore } = await import("@/stores/use-user-store");
@@ -69,7 +70,12 @@ mock.module("@/components/ai/ai-message-markdown", () => ({ AIMessageMarkdown: (
 mock.module("@/components/agent/agent-live2d-avatar", () => ({ Live2DAvatar: () => null }));
 mock.module("@/components/ui/fluid-orb", () => ({ FluidOrb: () => null }));
 mock.module("@/services/api/skills", () => ({ ...skillsApi, listSkillPresets: async () => ({ presets: [] }), listSkills: async () => ({ skills: [] }), listAddedSkills: async () => ({ skills: [] }), addSkill: silent }));
-mock.module("@/services/user-data-sync", () => ({ saveRemoteUserDataNow: async () => {}, refreshCanvasAfterAgent: async () => {} }));
+mock.module("@/services/user-data-sync", () => ({
+    ...userDataSync,
+    saveRemoteUserDataNow: async () => {},
+    refreshCanvasAfterAgent: async () => {},
+    runCanvasEventCatchUp: async () => {},
+}));
 
 const savedConversation: AgentConversationRecord = {
     id: "conversation-one",

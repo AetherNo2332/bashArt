@@ -110,17 +110,21 @@ type cloudAgentRuntime struct {
 	// RunContext 是 Run 级不可变事实快照（用户指令、画布目录、短剧目标）；Pi 与 Go 每步从这里重建。
 	RunContext *cloudAgentRunContextSnapshot `json:"runContext,omitempty"`
 	// SystemPromptSections 是上一步 SDK 实际物化的系统提示分段（含 <skills>/<cwd>），仅用于计量。
-	SystemPromptSections []PiSystemPromptSection  `json:"systemPromptSections,omitempty"`
-	RuntimeRunID         string                   `json:"-"`
-	SkillRuntimeMode     string                   `json:"skillRuntimeMode,omitempty"`
-	Request              CloudAgentRequest        `json:"request"`
-	Policy               cloudAgentPolicySnapshot `json:"policy"`
-	ParentID             string                   `json:"parentId,omitempty"`
-	Fingerprint          string                   `json:"fingerprint,omitempty"`
-	ResolvedFingerprint  string                   `json:"resolvedFingerprint,omitempty"`
-	CreativeAnchor       cloudAgentCreativeAnchor `json:"creativeAnchor,omitempty"`
-	TextHistory          []providerTextMessage    `json:"textHistory,omitempty"`
-	Skills               []cloudAgentSkill        `json:"skills"`
+	SystemPromptSections []PiSystemPromptSection `json:"systemPromptSections,omitempty"`
+	RuntimeRunID         string                  `json:"-"`
+	// RuntimeTraceID/RuntimeRequestID 是创建 run 的请求关联标识，随 checkpoint 冻结，
+	// 用来把后续步骤与 Worker 侧的观测事件接回同一次 HTTP 请求；实体 ID 不能冒充 trace。
+	RuntimeTraceID      string                   `json:"runtimeTraceId,omitempty"`
+	RuntimeRequestID    string                   `json:"runtimeRequestId,omitempty"`
+	SkillRuntimeMode    string                   `json:"skillRuntimeMode,omitempty"`
+	Request             CloudAgentRequest        `json:"request"`
+	Policy              cloudAgentPolicySnapshot `json:"policy"`
+	ParentID            string                   `json:"parentId,omitempty"`
+	Fingerprint         string                   `json:"fingerprint,omitempty"`
+	ResolvedFingerprint string                   `json:"resolvedFingerprint,omitempty"`
+	CreativeAnchor      cloudAgentCreativeAnchor `json:"creativeAnchor,omitempty"`
+	TextHistory         []providerTextMessage    `json:"textHistory,omitempty"`
+	Skills              []cloudAgentSkill        `json:"skills"`
 	// Memory 是建 run 时冻结的长期记忆快照（只读参考数据）；本轮内的修改只体现在工具回执里。
 	Memory            cloudAgentMemorySnapshot `json:"memory,omitempty"`
 	SkillReads        map[string]bool          `json:"skillReads,omitempty"`
@@ -357,7 +361,8 @@ func (s *Service) ensureCloudAgentExecution(task *model.Task, initial cloudAgent
 	}
 	state := cloudAgentRuntime{Context: initial.Context, Capabilities: initial.Capabilities, Request: initial.Request, SkillRuntimeMode: initial.SkillRuntimeMode, Policy: initial.Policy, ParentID: initial.ParentID, Fingerprint: initial.Fingerprint, CreativeAnchor: initial.CreativeAnchor, TextHistory: input.TextHistory, Skills: initial.Skills, Canonical: canonical, ActiveTaskID: task.ID, TaskIDs: []string{task.ID}, Step: 1, Decisions: map[string]string{}, Plan: initial.Plan, Events: []CloudAgentEvent{}, StepLimits: stepLimits}
 	state.CallLimits = stepLimits.CallLimits
-	s.RecordObservability(observability.Event{TaskID: task.ID, RunID: task.ID, TraceID: task.ID, Kind: observability.KindTask, Status: observability.StatusRunning, StartedAt: time.Now().UTC(), Model: stringValue(input.Config["model"]), PromptVersion: state.Fingerprint})
+	state.RuntimeTraceID, state.RuntimeRequestID = task.TraceID, task.RequestID
+	s.RecordObservability(observability.Event{TaskID: task.ID, RunID: task.ID, TraceID: task.TraceID, Kind: observability.KindTask, Status: observability.StatusRunning, StartedAt: time.Now().UTC(), Model: stringValue(input.Config["model"]), PromptVersion: state.Fingerprint})
 	for _, name := range advertisedNames {
 		if cloudAgentIsToolCategory(name) {
 			state.DisclosureVersion = cloudAgentToolDisclosureVersion
@@ -522,6 +527,15 @@ func validateCloudAgentCalls(calls []cloudAgentCall) error {
 	return nil
 }
 
+// cloudAgentRuntimeTraceID 只返回入口层绑定的 trace；缺失时留空，由观测聚合器
+// 按 run 生成稳定回退，不用实体 ID 冒充 trace。
+func cloudAgentRuntimeTraceID(state *cloudAgentRuntime) string {
+	if state == nil {
+		return ""
+	}
+	return state.RuntimeTraceID
+}
+
 func (s *Service) terminateCloudAgent(run *model.CloudAgentExecution, message string) error {
 	if run == nil {
 		return errors.New(message)
@@ -533,7 +547,7 @@ func (s *Service) terminateCloudAgent(run *model.CloudAgentExecution, message st
 }
 
 func (s *Service) failCloudAgent(run *model.CloudAgentExecution, state *cloudAgentRuntime, message string) error {
-	s.RecordObservability(observability.Event{TaskID: run.ActiveTaskID, RunID: run.ID, TraceID: run.ID, Kind: observability.KindTask, Status: observability.StatusFailed, EndedAt: time.Now().UTC(), Reason: message})
+	s.RecordObservability(observability.Event{TaskID: run.ActiveTaskID, RunID: run.ID, TraceID: cloudAgentRuntimeTraceID(state), Kind: observability.KindTask, Status: observability.StatusFailed, EndedAt: time.Now().UTC(), Reason: message})
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		current.Status = "failed"
 		current.FailureMessage = truncateRunes(message, 1000)

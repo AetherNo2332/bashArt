@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -10,7 +11,7 @@ import (
 
 func seedTransferChannel(t *testing.T, svc *Service, admin *model.User) string {
 	t.Helper()
-	channel, err := svc.CreateSystemChannel(admin, ChannelRequest{
+	channel, err := svc.CreateSystemChannel(context.Background(), admin, ChannelRequest{
 		Name: "迁移渠道", BaseURL: "https://8.8.8.8/v1", APIKey: "secret-api-key", SecretKey: "secret-sk",
 		Headers: []OutboundHeader{{Name: "X-Token", Value: "secret-header"}}, ProxyURL: stringPtr("http://user:secret-proxy@8.8.4.4:8080"),
 	})
@@ -73,7 +74,7 @@ func TestImportSystemChannelsCreatesDisabledAndKeepsExistingSecrets(t *testing.T
 	// 新环境：渠道新建为停用、无密钥，模型与价格档完整还原。
 	target, _ := newChannelModelTestService(t)
 	target.dataDir = t.TempDir()
-	result, err := target.ImportSystemChannels(admin, payload)
+	result, err := target.ImportSystemChannels(context.Background(), admin, payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func TestImportSystemChannelsCreatesDisabledAndKeepsExistingSecrets(t *testing.T
 
 	// 已有环境：按名称合并，保留原有密钥，价格按文件更新。
 	payload.Channels[0].Models[0].PriceTiers[0].UnitPriceMicrocredits = 200000
-	result, err = source.ImportSystemChannels(admin, payload)
+	result, err = source.ImportSystemChannels(context.Background(), admin, payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestImportSystemChannelsCreatesDisabledAndKeepsExistingSecrets(t *testing.T
 		t.Fatalf("merged models = %#v", merged)
 	}
 
-	if _, err := target.ImportSystemChannels(admin, SystemChannelExport{Format: "other", Version: 1}); err == nil {
+	if _, err := target.ImportSystemChannels(context.Background(), admin, SystemChannelExport{Format: "other", Version: 1}); err == nil {
 		t.Fatal("foreign file accepted")
 	}
 }

@@ -48,7 +48,7 @@ func (s *Service) SubmitPrevis(ctx context.Context, p identity.Principal, req Pr
 		if err = json.Unmarshal(raw, &normalized); err != nil {
 			return nil, nil, err
 		}
-		prepared, err := s.submitter.Prepare(ctx, p, TaskRequest{Mode: "previs", Type: model.TaskTypePrevisRender, Prompt: "白模预演", Input: normalized})
+		prepared, err := s.submitter.Prepare(ctx, p, TaskRequest{Mode: "previs", Type: model.TaskTypePrevisRender, Prompt: "白模预演", CanvasID: req.Command.CanvasID, Input: normalized})
 		if err != nil {
 			return nil, nil, err
 		}

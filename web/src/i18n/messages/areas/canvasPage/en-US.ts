@@ -202,8 +202,14 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
     },
     syncStatus: {
         syncing: "Syncing canvas",
-        synced: "Synced",
+        synced: "Saved to cloud",
         notSynced: "Not synced yet",
+        pendingLocal: "Changes waiting to save",
+        submitting: "Submitting",
+        catchingUp: "Syncing cloud updates",
+        resetting: "Aligning cloud canvas",
+        conflict: "Sync conflict",
+        sessionOnly: "Synced in this session only; not persisted",
     },
     selectionToolbar: {
         ariaLabel: "Multi-select layout tools",

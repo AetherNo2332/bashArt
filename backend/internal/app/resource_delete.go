@@ -21,20 +21,12 @@ func (s *Service) deleteUserAssetWithResources(userID string, assetID string, pu
 }
 
 func (s *Service) deleteUserAssetsWithResources(userID string, ids []string, purge bool) error {
-	if strings.TrimSpace(userID) == "" || len(ids) == 0 || len(ids) > 1000 {
+	if strings.TrimSpace(userID) == "" {
 		return BadAuthRequest("每次删除须提供 1–1000 个素材 ID 和有效用户")
 	}
-	assetIDs := make([]string, 0, len(ids))
-	seen := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		id = strings.TrimSpace(id)
-		if id == "" {
-			return BadAuthRequest("素材 ID 不能为空")
-		}
-		if _, exists := seen[id]; !exists {
-			seen[id] = struct{}{}
-			assetIDs = append(assetIDs, id)
-		}
+	assetIDs, err := assets.NormalizeAssetDeletionIDs(ids)
+	if err != nil {
+		return err
 	}
 	assetRecords, err := s.repo.AssetsForUserIDs(userID, assetIDs)
 	if err != nil {
@@ -46,15 +38,16 @@ func (s *Service) deleteUserAssetsWithResources(userID string, ids []string, pur
 	// 删除语义（产品约定，勿收紧）：
 	//   - purge=true 是用户在素材库确认后的「彻底删除」（单个 DELETE、批量删除、清空回收站），
 	//     不因画布、任务、项目或画布历史快照仍引用而拒绝；旧引用随之失效，画布保存时由
-	//     由统一 operations 提交前的资源完整性校验修复断链。
+	//     统一 operations 提交前的资源完整性校验修复断链。
 	//   - purge=false 是内部普通删除：回收站（archived）素材同样直接删除，其余素材保留引用保护。
 	//   - 无论哪种，被其他素材复用的资源与物理对象都保留，物理删除一律经 Outbox 异步执行。
-	deleteReferencedResources := purge
-	if !purge {
-		if len(assetRecords) != 1 {
-			return BadAuthRequest("普通删除仅支持单个素材")
-		}
-		deleteReferencedResources = assetRecords[0].Status == model.AssetVersionStatusArchived
+	statuses := make([]string, 0, len(assetRecords))
+	for _, asset := range assetRecords {
+		statuses = append(statuses, string(asset.Status))
+	}
+	deleteReferencedResources, err := assets.AssetDeletionPolicy(purge, statuses, string(model.AssetVersionStatusArchived))
+	if err != nil {
+		return err
 	}
 	versions, representations, err := s.repo.AssetsResourceRecords(assetIDs)
 	if err != nil {
@@ -87,10 +80,8 @@ func (s *Service) deleteUserAssetsWithResources(userID string, ids []string, pur
 		return err
 	}
 	ownedIDs := make([]string, 0, len(resources))
-	ownedIDSet := make(map[string]struct{}, len(resources))
 	for _, resource := range resources {
 		ownedIDs = append(ownedIDs, resource.ID)
-		ownedIDSet[resource.ID] = struct{}{}
 	}
 
 	usages := make([]resourceUsage, 0)
@@ -106,72 +97,20 @@ func (s *Service) deleteUserAssetsWithResources(userID string, ids []string, pur
 		}
 	}
 	if len(ownedIDs) > 0 {
-		var snapshot repository.ResourceReferenceSnapshot
-		var snapshotErr error
-		if deleteReferencedResources {
-			// 彻底删除只需要知道哪些资源仍被「其他素材」复用（这些资源要保留），不扫描任务和画布。
-			snapshot, snapshotErr = s.repo.OtherAssetResourceReferences(userID, assetIDs)
-			if snapshotErr == nil {
-				// 短剧表直接持有的媒体同样保留：素材记录只是它在素材库里的入口。
-				var dramaReferences []repository.ResourceDirectReference
-				dramaReferences, snapshotErr = s.repo.DramaResourceReferences(userID, ownedIDs)
-				snapshot.Direct = append(snapshot.Direct, dramaReferences...)
-			}
-		} else {
-			snapshot, snapshotErr = s.repo.ResourceReferenceSnapshotExcludingAssets(userID, assetIDs, ownedIDs)
-		}
+		snapshot, snapshotErr := s.resourceReferenceSnapshot(userID, assetIDs, ownedIDs, deleteReferencedResources)
 		if snapshotErr != nil {
 			return snapshotErr
 		}
-		sharedAssetResourceIDs := map[string]struct{}{}
-		for _, reference := range snapshot.Direct {
-			if _, exists := ownedIDSet[reference.ResourceID]; exists {
-				if reference.Kind == "素材" || reference.Kind == repository.DramaResourceReferenceKind {
-					sharedAssetResourceIDs[reference.ResourceID] = struct{}{}
-					continue
-				}
-				if !deleteReferencedResources {
-					usages = append(usages, resourceUsage{Kind: reference.Kind, ID: reference.ID, Title: reference.Title})
-				}
-			}
-		}
-		for _, document := range snapshot.Documents {
-			// 已结束任务的输出和日志仅记录生成历史，不构成素材占用。
-			// 仅在素材删除时放行；孤儿清理仍保留尚未入库的任务产物。
-			switch document.TaskStatus {
-			case model.TaskStatusSucceeded, model.TaskStatusFailed, model.TaskStatusCancelled:
-				if document.Kind == "任务日志" || document.Kind == "任务结果" {
-					continue
-				}
-				if document.Kind == "任务" {
-					document.SecondaryJSON = ""
-				}
-			}
-			referencedIDs := documentReferencedResourceIDs(document.PrimaryJSON, ownedIDSet)
-			for resourceID := range documentReferencedResourceIDs(document.SecondaryJSON, ownedIDSet) {
-				referencedIDs[resourceID] = struct{}{}
-			}
-			if len(referencedIDs) > 0 {
-				if document.Kind == "素材" {
-					for resourceID := range referencedIDs {
-						sharedAssetResourceIDs[resourceID] = struct{}{}
-					}
-					continue
-				}
-				if !deleteReferencedResources {
-					usages = append(usages, resourceUsage{Kind: document.Kind, ID: document.ID, Title: document.Title})
-				}
-			}
-		}
-		if len(sharedAssetResourceIDs) > 0 {
-			deletableOwnedIDs := ownedIDs[:0]
-			for _, resourceID := range ownedIDs {
-				if _, shared := sharedAssetResourceIDs[resourceID]; !shared {
-					deletableOwnedIDs = append(deletableOwnedIDs, resourceID)
-				}
-			}
-			ownedIDs = deletableOwnedIDs
-		}
+		arbitration := assets.ArbitrateReferenceSnapshot(snapshot, assets.ArbitrationOptions{
+			OwnedIDs:                 ownedIDs,
+			AssetKinds:               []string{"素材", repository.DramaResourceReferenceKind},
+			DeleteReferenced:         deleteReferencedResources,
+			FinishedTaskStatuses:     []string{string(model.TaskStatusSucceeded), string(model.TaskStatusFailed), string(model.TaskStatusCancelled)},
+			IgnoredFinishedTaskKinds: []string{"任务日志", "任务结果"},
+			TaskKind:                 "任务",
+		})
+		usages = append(usages, arbitration.Usages...)
+		ownedIDs = arbitration.DeletableIDs
 	}
 	if message := resourceOccupiedMessage(usages); message != "" {
 		return BadAuthRequest(message)
@@ -229,37 +168,47 @@ func resourceDeletionJobs(userID string, physicalObjects map[string]*model.Resou
 	return jobs
 }
 
-type resourceUsage struct {
-	Kind  string
-	ID    string
-	Title string
-}
+type resourceUsage = assets.ResourceUsage
 
 func resourceOccupiedMessage(usages []resourceUsage) string {
-	seen := map[string]struct{}{}
-	labels := make([]string, 0, len(usages))
-	for _, usage := range usages {
-		key := usage.Kind + "\x00" + usage.ID
-		if _, exists := seen[key]; exists {
-			continue
+	return assets.OccupiedMessage(usages)
+}
+
+// resourceReferenceSnapshot 把仓库查询结果映射成 assets 的仲裁输入：
+// 彻底删除只关心仍被其它素材/短剧持有的资源，普通删除还要扫描任务与画布文档。
+func (s *Service) resourceReferenceSnapshot(userID string, assetIDs []string, ownedIDs []string, deleteReferenced bool) (assets.ReferenceSnapshot, error) {
+	var stored repository.ResourceReferenceSnapshot
+	var err error
+	if deleteReferenced {
+		stored, err = s.repo.OtherAssetResourceReferences(userID, assetIDs)
+		if err == nil {
+			// 短剧表直接持有的媒体同样保留：素材记录只是它在素材库里的入口。
+			var dramaReferences []repository.ResourceDirectReference
+			dramaReferences, err = s.repo.DramaResourceReferences(userID, ownedIDs)
+			stored.Direct = append(stored.Direct, dramaReferences...)
 		}
-		seen[key] = struct{}{}
-		title := strings.TrimSpace(usage.Title)
-		if title == "" {
-			title = usage.ID
-		}
-		title = truncateRunes(title, 32)
-		labels = append(labels, usage.Kind+"「"+title+"」")
+	} else {
+		stored, err = s.repo.ResourceReferenceSnapshotExcludingAssets(userID, assetIDs, ownedIDs)
 	}
-	if len(labels) == 0 {
-		return ""
+	if err != nil {
+		return assets.ReferenceSnapshot{}, err
 	}
-	sort.Strings(labels)
-	visible := labels
-	if len(visible) > 3 {
-		visible = append(append([]string{}, visible[:3]...), fmt.Sprintf("等 %d 处", len(labels)))
+	snapshot := assets.ReferenceSnapshot{
+		Direct:    make([]assets.DirectReference, 0, len(stored.Direct)),
+		Documents: make([]assets.DocumentReference, 0, len(stored.Documents)),
 	}
-	return "素材仍被" + strings.Join(visible, "、") + "引用，请先在对应画布、任务或业务记录中解除引用后再删除"
+	for _, reference := range stored.Direct {
+		snapshot.Direct = append(snapshot.Direct, assets.DirectReference{
+			ResourceID: reference.ResourceID, Kind: reference.Kind, ID: reference.ID, Title: reference.Title,
+		})
+	}
+	for _, document := range stored.Documents {
+		snapshot.Documents = append(snapshot.Documents, assets.DocumentReference{
+			Kind: document.Kind, ID: document.ID, Title: document.Title, TaskStatus: string(document.TaskStatus),
+			PrimaryJSON: document.PrimaryJSON, SecondaryJSON: document.SecondaryJSON,
+		})
+	}
+	return snapshot, nil
 }
 
 func collectOwnedAssetDocumentReferences(raw string, resourceIDs map[string]struct{}) error {

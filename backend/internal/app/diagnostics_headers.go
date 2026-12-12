@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+
+	"yingce/backend/internal/redact"
 )
 
 // A header key only counts when ":" or "=" follows it. The upstream form that
@@ -15,7 +17,7 @@ var (
 )
 
 func redactDiagnosticHeaders(value string) string {
-	return redactDiagnosticBareHeaders(redactDiagnosticQuotedHeaders(value))
+	return redact.Text(redactDiagnosticBareHeaders(redactDiagnosticQuotedHeaders(value)))
 }
 
 func redactDiagnosticQuotedHeaders(value string) string {
@@ -34,13 +36,13 @@ func redactDiagnosticQuotedHeaders(value string) string {
 		decoder := json.NewDecoder(strings.NewReader(rest))
 		var field json.RawMessage
 		if err := decoder.Decode(&field); err == nil {
-			result.WriteString(`"[REDACTED]"`)
+			result.WriteString(`"` + redact.Placeholder + `"`)
 			last = match[1] + int(decoder.InputOffset())
 			continue
 		}
 		// Not a JSON value (truncated or hand-written log line): fall back to
 		// dropping the rest of the line so the value cannot survive.
-		result.WriteString("[REDACTED]")
+		result.WriteString(redact.Placeholder)
 		newline := strings.IndexAny(rest, "\r\n")
 		if newline < 0 {
 			last = len(value)
@@ -64,7 +66,7 @@ func redactDiagnosticBareHeaders(value string) string {
 			continue
 		}
 		result.WriteString(value[last:match[4]])
-		result.WriteString("[REDACTED]")
+		result.WriteString(redact.Placeholder)
 		last = match[5]
 	}
 	result.WriteString(value[last:])

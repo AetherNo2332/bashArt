@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -101,7 +102,7 @@ func TestCloudAgentCanvasReferencesAreProjectedOnlyAtModelStep(t *testing.T) {
 	next := agentTestRequest()
 	next.IdempotencyKey = "canvas-reference-next"
 	next.Prompt = "继续分析画布素材"
-	child, err := s.CreateCloudAgentRun("user", next, root.ID)
+	child, err := s.CreateCloudAgentRun(context.Background(), "user", next, root.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +214,7 @@ func TestCloudAgentContinuationUsesNewGoalAndPreservesDeliveredCorrection(t *tes
 	next := agentTestRequest()
 	next.IdempotencyKey = "prompt-governance-followup"
 	next.Prompt = "继续，用英文解释"
-	child, err := s.CreateCloudAgentRun("user", next, root.ID)
+	child, err := s.CreateCloudAgentRun(context.Background(), "user", next, root.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

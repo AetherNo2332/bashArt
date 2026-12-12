@@ -2,13 +2,18 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"gorm.io/gorm"
+	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 func TestProviderTaskRecoveryContextSurvivesClientCancellation(t *testing.T) {
@@ -133,5 +138,155 @@ func TestRetryableProtocolMediaDownload(t *testing.T) {
 		if retryableProtocolMediaDownload(err) {
 			t.Fatalf("retryableProtocolMediaDownload(%v) = true", err)
 		}
+	}
+}
+
+func newProviderRecoveryTestService(t *testing.T) (*Service, *gorm.DB) {
+	t.Helper()
+	db := newSQLiteTestDB(t)
+	if err := db.AutoMigrate(&model.ApiCallLog{}, &model.Task{}, &model.BillingOrder{}, &model.AdminAuditEvent{}); err != nil {
+		t.Fatal(err)
+	}
+	return &Service{repo: repository.New(db), dataDir: t.TempDir()}, db
+}
+
+func seedProviderRecoveryLog(t *testing.T, db *gorm.DB, id string, capability string, taskID string) {
+	t.Helper()
+	if err := db.Create(&model.ApiCallLog{ID: id, UserID: "user-1", TaskID: taskID, Capability: capability, ProviderRequestID: "provider-" + id, CreatedAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedProviderRecoveryTask(t *testing.T, db *gorm.DB, id string, status model.TaskStatus) {
+	t.Helper()
+	if err := db.Create(&model.Task{ID: id, UserID: "user-1", Type: "canvas_video", Status: status, CreatedAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdminQueryFailedVideoTaskJoinsAuditFailure(t *testing.T) {
+	svc, db := newProviderRecoveryTestService(t)
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
+	seedProviderRecoveryLog(t, db, "audit-query-log", "video", "")
+	if err := db.Migrator().DropTable(&model.AdminAuditEvent{}); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := svc.AdminQueryFailedVideoTask(context.Background(), admin, "audit-query-log", "")
+	if err == nil {
+		t.Fatal("query succeeded without an audit write")
+	}
+	if result != nil {
+		t.Fatalf("result = %+v, want nil", result)
+	}
+	if !strings.Contains(err.Error(), "AdminAuditEvent") && !strings.Contains(err.Error(), "audit") && !strings.Contains(err.Error(), "no such table") {
+		t.Fatalf("audit failure not joined into returned error: %v", err)
+	}
+}
+
+func TestAdminRecoverVideoByURLJoinsAuditFailure(t *testing.T) {
+	svc, db := newProviderRecoveryTestService(t)
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
+	seedProviderRecoveryLog(t, db, "audit-url-log", "video", "audit-url-task")
+	seedProviderRecoveryTask(t, db, "audit-url-task", model.TaskStatusSucceeded)
+	if err := db.Migrator().DropTable(&model.AdminAuditEvent{}); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := svc.AdminRecoverVideoByURL(context.Background(), admin, "audit-url-log", "https://example.org/video.mp4", "")
+	if err == nil {
+		t.Fatal("recovery succeeded without an audit write")
+	}
+	if !strings.Contains(err.Error(), "AdminAuditEvent") && !strings.Contains(err.Error(), "audit") && !strings.Contains(err.Error(), "no such table") {
+		t.Fatalf("audit failure not joined into returned error: %v", err)
+	}
+	if result == nil {
+		t.Fatal("business result discarded when only the audit write failed")
+	}
+}
+
+func TestAdminRecoverVideoByURLAuditUsesCorrelationAndRedactsURL(t *testing.T) {
+	svc, db := newProviderRecoveryTestService(t)
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
+	seedProviderRecoveryLog(t, db, "correlated-url-log", "video", "correlated-url-task")
+	seedProviderRecoveryTask(t, db, "correlated-url-task", model.TaskStatusSucceeded)
+	ctx := correlation.WithRequest(context.Background(), correlation.IDs{RequestID: "req-recovery-1", TraceID: "trace-recovery-1"})
+
+	if _, err := svc.AdminRecoverVideoByURL(ctx, admin, "correlated-url-log", "https://user:password@example.org/video.mp4?token=url-secret", ""); err != nil {
+		t.Fatal(err)
+	}
+	var event model.AdminAuditEvent
+	if err := db.Where("action = ? AND target_id = ?", "api_log.recover_video_url", "correlated-url-log").First(&event).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(event.MetadataJSON, `"audit_request_id":"req-recovery-1"`) || !strings.Contains(event.MetadataJSON, `"audit_trace_id":"trace-recovery-1"`) {
+		t.Fatalf("audit correlation missing: %s", event.MetadataJSON)
+	}
+	for _, leaked := range []string{"password", "url-secret", "example.org"} {
+		if strings.Contains(event.MetadataJSON, leaked) {
+			t.Fatalf("audit leaked %q: %s", leaked, event.MetadataJSON)
+		}
+	}
+}
+
+func TestAdminBatchQueryFailedVideoTasksRedactsItemAndAuditErrors(t *testing.T) {
+	svc, db := newProviderRecoveryTestService(t)
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
+	seedProviderRecoveryLog(t, db, "batch-text-log", "text", "")
+	if err := db.Migrator().DropTable(&model.AdminAuditEvent{}); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := svc.AdminBatchQueryFailedVideoTasks(context.Background(), admin, []string{"batch-text-log", "missing-log"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Errors) == 0 {
+		t.Fatal("batch did not report audit failures")
+	}
+	for _, item := range result.Items {
+		if strings.Contains(item.Error, "https://") || strings.Contains(item.Error, "token=") || strings.Contains(item.Error, "no such table") {
+			t.Fatalf("batch item leaked sensitive error text: %q", item.Error)
+		}
+	}
+	for _, entry := range result.Errors {
+		if strings.Contains(entry, "https://") || strings.Contains(entry, "token=") {
+			t.Fatalf("batch audit error leaked sensitive text: %q", entry)
+		}
+	}
+}
+
+func TestRecoveryBatchErrorTextRedactsURLsAndSecrets(t *testing.T) {
+	got := recoveryBatchErrorText(errors.New("request https://user:password@example.org/v1?token=abc failed with api_key=xyz"))
+	for _, leaked := range []string{"password", "example.org", "token=abc", "api_key=xyz"} {
+		if strings.Contains(got, leaked) {
+			t.Fatalf("batch error leaked %q: %s", leaked, got)
+		}
+	}
+	if !strings.Contains(got, "[REDACTED]") {
+		t.Fatalf("batch error missing placeholder: %s", got)
+	}
+}
+
+func TestRecoveryAuditMetadataRoundTripsJSON(t *testing.T) {
+	svc, db := newProviderRecoveryTestService(t)
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
+	seedProviderRecoveryLog(t, db, "metadata-log", "video", "metadata-task")
+	seedProviderRecoveryTask(t, db, "metadata-task", model.TaskStatusSucceeded)
+	ctx := correlation.WithRequest(context.Background(), correlation.IDs{RequestID: "req-metadata", TraceID: "trace-metadata"})
+
+	if _, err := svc.AdminQueryFailedVideoTask(ctx, admin, "metadata-log", "provider-supplied"); err != nil {
+		t.Fatal(err)
+	}
+	var event model.AdminAuditEvent
+	if err := db.Where("action = ? AND target_id = ?", "api_log.query_provider_task", "metadata-log").First(&event).Error; err != nil {
+		t.Fatal(err)
+	}
+	var metadata map[string]any
+	if err := json.Unmarshal([]byte(event.MetadataJSON), &metadata); err != nil {
+		t.Fatalf("audit metadata is not JSON: %v %s", err, event.MetadataJSON)
+	}
+	if metadata["apiCallLogId"] != "metadata-log" || metadata["outcome"] != "succeeded" {
+		t.Fatalf("audit metadata = %+v", metadata)
 	}
 }

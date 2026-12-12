@@ -28,6 +28,7 @@ const React = await import("react");
 const { act } = React;
 const { createRoot } = await import("react-dom/client");
 const storage = await import("@/services/agent/conversation-storage");
+const userDataSync = await import("@/services/user-data-sync");
 const skillsApi = await import("@/services/api/skills");
 const agentChatUI = await import("@/components/agent/agent-chat-ui");
 const { setActiveUserScope } = await import("@/lib/user-scope");
@@ -68,10 +69,12 @@ mock.module("@/services/api/skills", () => ({
     addSkill: silent,
 }));
 mock.module("@/services/user-data-sync", () => ({
+    ...userDataSync,
     saveRemoteUserDataNow: async () => {
         if (preparationFailure) throw preparationFailure;
     },
     refreshCanvasAfterAgent: async () => {},
+    runCanvasEventCatchUp: async () => {},
 }));
 const mockedStorage = {
     loadDocument: async (identity: { userScope: string }) => {

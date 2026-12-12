@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"gorm.io/gorm"
 	"maps"
 	"strings"
 	"yingce/backend/internal/kernel"
@@ -198,18 +197,6 @@ func (h creationHost) RequireStorageCapacity(userID, taskType string) error {
 func (h creationHost) EnsureProjectActive(userID, projectID string) error {
 	return h.service.ensureTaskProjectActive(userID, projectID)
 }
-func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, operation, workbenchKind string, input map[string]any) error {
-	return taskRuleError(taskmod.RequireGenerationFeatures(admissionHost{service: s}, userID, projectID, taskType, operation, workbenchKind, input))
-}
-
-// admissionHost 把 Service 的电商归属与功能开关接到 task 的准入端口。
-type admissionHost struct{ service *Service }
-
-func (h admissionHost) EcommerceProjectOwned(userID, projectID, ecommerceID string) (bool, error) {
-	return h.service.taskEcommerceProjectOwned(userID, projectID, ecommerceID)
-}
-
-func (h admissionHost) RequireFeature(name string) error { return h.service.RequireFeature(name) }
 
 // taskRuleError 把 task 的业务拒绝映射回既有 AppError，HTTP 状态与 reason 不变。
 func taskRuleError(err error) error {
@@ -234,24 +221,6 @@ type mentionHost struct{ service *Service }
 func (h mentionHost) ResolveToolMentionTokens(userID, mode, prompt string) error {
 	_, err := h.service.ResolveToolMentionTokens(userID, mode, prompt)
 	return err
-}
-
-func (s *Service) taskEcommerceProjectOwned(userID, projectID, ecommerceID string) (bool, error) {
-	ecommerce := false
-	if ecommerceID != "" {
-		if _, err := s.repo.EcommerceProject(userID, ecommerceID); err != nil {
-			return false, NotFound("电商项目不存在")
-		}
-		ecommerce = true
-	}
-	if projectID = strings.TrimSpace(projectID); projectID != "" && projectID != ecommerceID {
-		if _, err := s.repo.EcommerceProject(userID, projectID); err == nil {
-			ecommerce = true
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return false, err
-		}
-	}
-	return ecommerce, nil
 }
 
 // resolveTaskModelSelection 根据请求实际携带的模型选择决定路由方式。

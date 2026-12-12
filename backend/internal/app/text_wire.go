@@ -2,16 +2,15 @@ package app
 
 // 声明式文本插件的线格式按插件声明的 create / agent 路径识别（protocol.TextWireForPath），
 // 不按协议 ID：deepseek-chat、kimi-chat 等插件和 chat-completion 共用同一套流式解析、
-// 思考参数、输出上限、工具选择和用量统计。
+// 思考参数、输出上限、工具选择和用量统计。线格式规则本体在 internal/provider/text。
 
 import (
 	"context"
 	"errors"
-	"net/http"
-	"strings"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
+	"yingce/backend/internal/provider/text"
 )
 
 func declaredTextWire(ctx context.Context, interfaceType string) string {
@@ -57,11 +56,7 @@ func streamUsageOptionRejected(err error) bool {
 
 // StreamUsageOptionRejectedResponse 是同一判断的响应形态，供系统代理在转发前识别。
 func StreamUsageOptionRejectedResponse(statusCode int, body []byte) bool {
-	if statusCode != http.StatusBadRequest && statusCode != http.StatusUnprocessableEntity {
-		return false
-	}
-	text := strings.ToLower(string(body))
-	return strings.Contains(text, "stream_options") || strings.Contains(text, "include_usage")
+	return text.StreamUsageOptionRejectedResponse(statusCode, body)
 }
 
 // executeTextWireStream 执行宿主已知线格式的声明式流式请求。Chat Completions 上游明确拒收

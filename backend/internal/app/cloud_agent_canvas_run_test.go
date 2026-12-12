@@ -73,7 +73,7 @@ func canvasRunStart(t *testing.T, s *Service, call cloudAgentCall, maxGeneration
 	req.PermissionMode = "request_approval"
 	req.Budget.MaxGenerationTasks = maxGenerations
 	req.Budget.MaxVideoSeconds = 60
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

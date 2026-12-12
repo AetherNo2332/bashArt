@@ -1,5 +1,5 @@
 import { http, apiBaseURL, compactApiParams, ApiError } from "@/services/api/request";
-import { consumeTaskTextStream, createTaskTextStreamParser } from "@/services/api/task-text-stream";
+import { createSSETransport, type SSEHandle } from "@/services/event-bus/sse-transport";
 import { createAgentClient, AgentRequestError } from "@/sdk/agent/client";
 import { agentWebTransport } from "@/sdk/agent/http-transport";
 import type { AgentBusinessScope, AgentCapabilities, AgentConversationQueue, AgentEvent as SDKAgentEvent, AgentQueuedMessage, AgentRunRequest, AgentRunSnapshot, AgentUISettings } from "@/sdk/agent/contract";
@@ -235,6 +235,19 @@ export async function executeCanvasCliCommand(canvasId: string, command: string,
     });
 }
 
+type AgentStreamAttempt = { status?: number; invalid: boolean; messageError?: unknown };
+
+function streamURL(url: string, cursor: number): string {
+    const hashIndex = url.indexOf("#");
+    const hash = hashIndex >= 0 ? url.slice(hashIndex) : "";
+    const withoutHash = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
+    const queryIndex = withoutHash.indexOf("?");
+    const path = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
+    const params = new URLSearchParams(queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : "");
+    params.set("after", String(cursor));
+    return `${path}?${params.toString()}${hash}`;
+}
+
 export function subscribeAgentEvents(
     runId: string,
     onEvent: (event: AgentEvent) => void,
@@ -245,154 +258,166 @@ export function subscribeAgentEvents(
     let cursor = Number.isSafeInteger(options.after) && (options.after as number) > 0 ? (options.after as number) : 0;
     let lastActiveMessageKey = "";
     let lastStatusKey = "";
+    let failures = 0;
+    let connectedAt = 0;
+    let generation = 0;
+    let currentAttempt: AgentStreamAttempt | undefined;
+    let finished = false;
+    let disconnected = false;
+    let handle: SSEHandle | undefined;
     const emit = (type: string, payload: Record<string, unknown>) => {
-        if (controller.signal.aborted) return;
+        if (finished || controller.signal.aborted) return;
         onEvent({ eventId: `${runId}:snapshot:${++localSeq}`, runId, seq: 0, type, payload, localSeq, createdAt: new Date().toISOString() });
     };
-    void (async () => {
-        let failures = 0;
-        while (!controller.signal.aborted) {
-            let terminal = false;
-            let retryAfterMs = 0;
-            const attempt = new AbortController();
-            const abortAttempt = () => attempt.abort();
-            controller.signal.addEventListener("abort", abortAttempt, { once: true });
-            let watchdog: ReturnType<typeof setTimeout>;
-            const touch = () => {
-                clearTimeout(watchdog);
-                watchdog = setTimeout(abortAttempt, options.timeoutMs ?? 45_000);
-            };
-            touch();
-            options.onConnectionChange?.(failures ? "reconnecting" : "connecting");
+    const streamFailure = () => {
+        const attempt = currentAttempt;
+        if (attempt?.invalid) return new AgentStreamError(attempt.status ?? 0);
+        if (attempt?.messageError instanceof Error) return attempt.messageError;
+        if (attempt?.status !== undefined && attempt.status >= 400) return new AgentStreamError(attempt.status);
+        return new Error("Agent 连接已中断，运行仍保留，可重新连接");
+    };
+    const disconnect = (error: unknown) => {
+        if (finished) return;
+        finished = true;
+        handle?.close();
+        if (!disconnected) {
+            disconnected = true;
+            options.onConnectionChange?.("disconnected");
+        }
+        options.onError?.(error);
+    };
+    const finish = () => {
+        if (finished) return;
+        finished = true;
+        handle?.close();
+    };
+    const timeoutMs = options.timeoutMs ?? 45_000;
+    const transport = createSSETransport({
+        fetch: async (input, init) => {
+            const attempt: AgentStreamAttempt = { invalid: false };
+            const attemptGeneration = ++generation;
+            currentAttempt = attempt;
+            const isCurrent = () => attemptGeneration === generation && !finished;
+            const headers = { ...(init?.headers as Record<string, string> | undefined), "Last-Event-ID": String(cursor) };
+            const response = await fetch(streamURL(String(input), cursor), { ...init, headers });
+            if (!isCurrent()) {
+                // A superseded attempt may only release its own body.
+                await response.body?.cancel().catch(() => undefined);
+                throw new Error("Agent event attempt superseded");
+            }
+            attempt.status = response.status;
+            if (!response.ok) return response;
+            const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+            if (!response.body || !contentType.includes("text/event-stream")) {
+                // A successful 2xx without an event stream is a transient/incompatible
+                // answer, not a fatal auth/routing failure: retry within the consumer budget.
+                attempt.invalid = true;
+                await response.body?.cancel().catch(() => undefined);
+                throw new Error("Agent 事件流格式无效，稍后重试");
+            }
+            const body = response.body.pipeThrough(
+                new TransformStream<Uint8Array, Uint8Array>({
+                    transform(chunk, controller) {
+                        // Comment heartbeats (`: heartbeat`) never reach onMessage.
+                        if (isCurrent() && connectedAt > 0 && Date.now() - connectedAt >= 30_000) failures = 0;
+                        controller.enqueue(chunk);
+                    },
+                }),
+            );
+            return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+        },
+        heartbeatTimeoutMs: timeoutMs,
+        connectTimeoutMs: timeoutMs,
+        maxRetries: Number.POSITIVE_INFINITY,
+        backoffBaseMs: 1_000,
+        backoffMaxMs: 15_000,
+        jitter: 0.25,
+        retryAfterCapMs: 300_000,
+    });
+    const query = new URLSearchParams({ after: String(cursor) });
+    if (options.canvasId) {
+        query.set("scopeType", "canvas");
+        query.set("scopeId", options.canvasId);
+    }
+    handle = transport.subscribe({
+        url: `${String(apiBaseURL).replace(/\/+$/, "")}/agent/runs/${encodeURIComponent(runId)}/events?${query}`,
+        cursor: String(cursor),
+        headers: { Accept: "text/event-stream", "Last-Event-ID": String(cursor) },
+        signal: controller.signal,
+        onMessage(message) {
+            if (finished) return;
             try {
-                const query = new URLSearchParams({ after: String(cursor) });
-                if (options.canvasId) {
-                    query.set("scopeType", "canvas");
-                    query.set("scopeId", options.canvasId);
-                }
-                const response = await fetch(`${String(apiBaseURL).replace(/\/+$/, "")}/agent/runs/${encodeURIComponent(runId)}/events?${query}`, {
-                    credentials: "include",
-                    signal: attempt.signal,
-                    headers: { Accept: "text/event-stream", "Last-Event-ID": String(cursor) },
-                });
-                if (!response.ok) {
-                    const error = new AgentStreamError(response.status);
-                    const header = response.headers.get("retry-after");
-                    if (header) retryAfterMs = Math.max(0, /^\d+(\.\d+)?$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now()) || 0;
-                    if (retryAfterMs > 300_000) {
-                        await response.body?.cancel();
-                        options.onConnectionChange?.("disconnected");
-                        options.onError?.(error);
-                        return;
+                const value: unknown = JSON.parse(message.data);
+                if (message.event === "agent_event") {
+                    const event = value as AgentEvent;
+                    if (event.runId !== runId || !Number.isSafeInteger(event.seq) || event.seq <= cursor) return;
+                    cursor = event.seq;
+                    failures = 0;
+                    onEvent({ ...event, localSeq: ++localSeq });
+                } else if (message.event === "run_snapshot") {
+                    const run = value as AgentRun;
+                    if (run.id !== runId) return;
+                    if (run.activeMessage) {
+                        const messageKey = `${run.activeMessage.messageId}\u0000${run.activeMessage.text}`;
+                        if (messageKey !== lastActiveMessageKey) {
+                            lastActiveMessageKey = messageKey;
+                            // 快照里的 activeMessage 是**还在流式生成**的草稿，不是本轮最终答复：
+                            // 显式带 final=false，否则前端会按"缺省即结论"（升级前口径）把它当成最终回复。
+                            emit("assistant_message", { ...run.activeMessage, final: false });
+                        }
                     }
-                    await response.body?.cancel();
-                    if (response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status)) {
-                        options.onConnectionChange?.("disconnected");
-                        options.onError?.(error);
-                        return;
+                    const statusPayload = {
+                        status: run.status,
+                        revision: run.revision,
+                        cleanupPending: run.cleanupPending,
+                        failureMessage: run.failureMessage,
+                        skillRuntimeMode: run.skillRuntimeMode,
+                        skills: run.skills,
+                        spentCredits: run.spentCredits,
+                        step: run.step,
+                        approval: run.approval,
+                        contextCompaction: run.contextCompaction,
+                        waitKind: run.waitKind,
+                        waitId: run.waitId,
+                        pendingDirectorPreview: run.pendingDirectorPreview,
+                    };
+                    const statusKey = JSON.stringify(statusPayload);
+                    if (statusKey !== lastStatusKey) {
+                        lastStatusKey = statusKey;
+                        emit("run_status", statusPayload);
                     }
-                    throw error;
+                    if (!run.cleanupPending && ["completed", "failed", "cancelled", "rejected"].includes(run.status)) finish();
+                } else if (message.event === "error") {
+                    throw new Error("Agent 状态读取失败");
                 }
-                if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) throw new AgentStreamError(response.status);
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-                const parser = createTaskTextStreamParser();
-                const connectedAt = Date.now();
-                touch();
-                const cancelReader = () => {
-                    void reader.cancel().catch(() => undefined);
-                };
-                attempt.signal.addEventListener("abort", cancelReader, { once: true });
-                try {
-                    while (!controller.signal.aborted && !attempt.signal.aborted) {
-                        const { value, done } = await reader.read();
-                        if (value?.length) touch();
-                        consumeTaskTextStream(
-                            parser,
-                            decoder.decode(value, { stream: !done }),
-                            (item) => {
-                                if (item.event === "agent_event") {
-                                    const event = item.data as AgentEvent;
-                                    if (event.runId !== runId || !Number.isSafeInteger(event.seq) || event.seq <= cursor) return;
-                                    cursor = event.seq;
-                                    failures = 0;
-                                    options.onConnectionChange?.("connected");
-                                    onEvent({ ...event, localSeq: ++localSeq });
-                                } else if (item.event === "run_snapshot") {
-                                    const run = item.data as AgentRun;
-                                    if (run.id !== runId) return;
-                                    options.onConnectionChange?.("connected");
-                                    if (run.activeMessage) {
-                                        const messageKey = `${run.activeMessage.messageId}\u0000${run.activeMessage.text}`;
-                                        if (messageKey !== lastActiveMessageKey) {
-                                            lastActiveMessageKey = messageKey;
-                                            // 快照里的 activeMessage 是**还在流式生成**的草稿，不是本轮最终答复：
-                                            // 显式带 final=false，否则前端会按"缺省即结论"（升级前口径）把它当成最终回复。
-                                            emit("assistant_message", { ...run.activeMessage, final: false });
-                                        }
-                                    }
-                                    const statusPayload = {
-                                        status: run.status,
-                                        revision: run.revision,
-                                        cleanupPending: run.cleanupPending,
-                                        failureMessage: run.failureMessage,
-                                        skillRuntimeMode: run.skillRuntimeMode,
-                                        skills: run.skills,
-                                        spentCredits: run.spentCredits,
-                                        step: run.step,
-                                        approval: run.approval,
-                                        contextCompaction: run.contextCompaction,
-                                        waitKind: run.waitKind,
-                                        waitId: run.waitId,
-                                        pendingDirectorPreview: run.pendingDirectorPreview,
-                                    };
-                                    const statusKey = JSON.stringify(statusPayload);
-                                    if (statusKey !== lastStatusKey) {
-                                        lastStatusKey = statusKey;
-                                        emit("run_status", statusPayload);
-                                    }
-                                    terminal = !run.cleanupPending && ["completed", "failed", "cancelled", "rejected"].includes(run.status);
-                                } else if (item.event === "error") throw new Error("Agent 状态读取失败");
-                            },
-                            done,
-                        );
-                        // A repeated initial snapshot is not a healthy connection.
-                        // Sustained heartbeat traffic or advancing events reset the budget.
-                        if (Date.now() - connectedAt >= 30_000 && value?.length) failures = 0;
-                        if (done || terminal) break;
-                    }
-                } finally {
-                    attempt.signal.removeEventListener("abort", cancelReader);
-                    await reader.cancel().catch(() => undefined);
-                    reader.releaseLock();
-                }
-                if (terminal) return;
-                throw new Error("Agent 连接已中断，运行仍保留，可重新连接");
             } catch (error) {
-                if (controller.signal.aborted) return;
-                if (++failures >= 5) {
-                    options.onConnectionChange?.("disconnected");
-                    options.onError?.(error);
+                if (currentAttempt) currentAttempt.messageError = error;
+                throw error;
+            }
+        },
+        onConnectionChange(state) {
+            if (finished) return;
+            if (state === "reconnecting") {
+                failures += 1;
+                if (failures >= 5) {
+                    disconnect(streamFailure());
                     return;
                 }
-            } finally {
-                clearTimeout(watchdog!);
-                controller.signal.removeEventListener("abort", abortAttempt);
-                attempt.abort();
+                options.onConnectionChange?.(state);
+                return;
             }
-            options.onConnectionChange?.("reconnecting");
-            await new Promise<void>((resolve) => {
-                const finish = () => {
-                    clearTimeout(timer);
-                    controller.signal.removeEventListener("abort", finish);
-                    resolve();
-                };
-                const backoff = Math.min(1000 * 2 ** failures, 15000) * (0.75 + Math.random() * 0.5);
-                const timer = setTimeout(finish, Math.max(backoff, Math.min(retryAfterMs, 300_000)));
-                controller.signal.addEventListener("abort", finish, { once: true });
-                if (controller.signal.aborted) finish();
-            });
-        }
-    })();
-    return () => controller.abort();
+            if (state === "disconnected") disconnected = true;
+            if (state === "connected") connectedAt = Date.now();
+            options.onConnectionChange?.(state);
+        },
+        onError() {
+            if (finished) return;
+            disconnect(new AgentStreamError(currentAttempt?.status ?? 0));
+        },
+    });
+    return () => {
+        finished = true;
+        handle?.close();
+        controller.abort();
+    };
 }

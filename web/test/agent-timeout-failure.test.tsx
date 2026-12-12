@@ -6,7 +6,12 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import type { AgentEvent } from "@/services/api/agent";
 
 const event = (type: string, payload: Record<string, unknown>, runId = "ag-timeout-123"): AgentEvent => ({
-    type, payload, runId, seq: 1, eventId: `${runId}:1`, createdAt: "2026-10-06T15:00:00Z",
+    type,
+    payload,
+    runId,
+    seq: 1,
+    eventId: `${runId}:1`,
+    createdAt: "2026-10-06T15:00:00Z",
 });
 
 test("timeout failure events and restored snapshots retain the same run identity", () => {

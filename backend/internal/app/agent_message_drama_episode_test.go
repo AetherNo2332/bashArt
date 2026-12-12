@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -24,7 +25,7 @@ func TestAgentMessageDramaEpisodeDelivery(t *testing.T) {
 	request := agentTestRequest()
 	request.Scope = &AgentBusinessScope{Type: "drama", ID: "drama-project"}
 	request.CanvasID, request.ContextScope, request.DramaEpisodeID = "", nil, "episode-1"
-	root, err := s.CreateCloudAgentRun("user", request, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", request, "")
 	if err != nil {
 		t.Fatal(err)
 	}

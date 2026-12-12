@@ -5,7 +5,7 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import { createAgentCanvasSync } from "@/services/agent-canvas-sync";
 import { canvasRealtimeConnected } from "@/services/canvas-realtime";
 import { undoAgentRun } from "@/services/api/agent";
-import { refreshCanvasAfterAgent, saveRemoteUserDataNow } from "@/services/user-data-sync";
+import { refreshCanvasAfterAgent, runCanvasEventCatchUp, saveRemoteUserDataNow } from "@/services/user-data-sync";
 import type { AgentPanelAdapter, AgentPanelBindings, AgentPanelPrefill } from "@/services/agent/panel-adapters";
 import { settleAgentPrefill, takeAgentPrefill, useGlobalAgentStore } from "@/stores/use-global-agent-store";
 import type { AgentPromptEditorProps } from "@/components/agent/agent-prompt-editor";
@@ -39,7 +39,8 @@ function useCanvasAgentBindings(): AgentPanelBindings {
         }
         const sync = createAgentCanvasSync({
             canvasId,
-            refresh: () => refreshCanvasAfterAgent(canvasId),
+            // 普通 Agent 内容通知与 WS 通知统一走命令事件追赶；显式 undo/restore 仍保留权威恢复路径。
+            refresh: () => runCanvasEventCatchUp(canvasId),
             realtimeConnected: () => canvasRealtimeConnected(canvasId),
             onError: () => {},
         });

@@ -1,6 +1,10 @@
 package app
 
-import "testing"
+import (
+	"testing"
+
+	taskmod "yingce/backend/internal/task"
+)
 
 func TestProviderProgressFromResponse(t *testing.T) {
 	tests := []struct {
@@ -30,12 +34,12 @@ func TestProviderProgressFromResponse(t *testing.T) {
 
 func TestTaskUsesUpstreamReportedProgress(t *testing.T) {
 	for _, taskType := range []string{"canvas_image", "canvas_video", "video_shot"} {
-		if !taskUsesUpstreamReportedProgress(taskType) {
+		if !taskmod.UsesUpstreamReportedProgress(taskType) {
 			t.Fatalf("task type %q should use upstream progress", taskType)
 		}
 	}
 	for _, taskType := range []string{"canvas_text", "canvas_audio", "text_generation"} {
-		if taskUsesUpstreamReportedProgress(taskType) {
+		if taskmod.UsesUpstreamReportedProgress(taskType) {
 			t.Fatalf("task type %q should keep internal progress", taskType)
 		}
 	}

@@ -109,7 +109,7 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 	// by a real prewarm, without carrying a retired snapshot token.
 	request.Prewarm = "ls"
 	request.Budget.MaxCredits = 1
-	run, err := svc.CreateCloudAgentRun("claim-user", request, "")
+	run, err := svc.CreateCloudAgentRun(context.Background(), "claim-user", request, "")
 	if err != nil {
 		t.Fatal(err)
 	}

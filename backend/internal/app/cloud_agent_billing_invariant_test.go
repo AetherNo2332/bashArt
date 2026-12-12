@@ -75,7 +75,7 @@ func agentRunFixture(t *testing.T) (*Service, *gorm.DB) {
 func TestReservationInvariantHoldsAcrossRunLifecycle(t *testing.T) {
 	s, db := agentRunFixture(t)
 
-	created, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	created, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatalf("建 run 失败: %v", err)
 	}
@@ -105,14 +105,14 @@ func TestReservationInvariantHoldsAcrossRunLifecycle(t *testing.T) {
 func TestRepeatedRunCreationDoesNotDoubleReserve(t *testing.T) {
 	s, db := agentRunFixture(t)
 
-	first, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	first, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertReservationInvariant(t, db, "user")
 
 	for attempt := 0; attempt < 3; attempt++ {
-		repeat, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+		repeat, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 		if err != nil {
 			t.Fatalf("第 %d 次重投失败: %v", attempt+1, err)
 		}
@@ -136,13 +136,13 @@ func TestRepeatedRunCreationDoesNotDoubleReserve(t *testing.T) {
 func TestDifferentIdempotencyKeysReserveIndependently(t *testing.T) {
 	s, db := agentRunFixture(t)
 
-	first, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	first, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	secondReq := agentTestRequest()
 	secondReq.IdempotencyKey = "agent-test-key-2"
-	second, err := s.CreateCloudAgentRun("user", secondReq, "")
+	second, err := s.CreateCloudAgentRun(context.Background(), "user", secondReq, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestConcurrentRunCreationReservesExactlyOnce(t *testing.T) {
 	for index := 0; index < workers; index++ {
 		go func() {
 			<-start
-			run, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+			run, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 			if err != nil {
 				results <- result{err: err}
 				return
@@ -233,7 +233,7 @@ func TestConcurrentRunCreationReservesExactlyOnce(t *testing.T) {
 // 重复取消（包括并发）不得把预留释放两次 —— 那会让账户预留额变成负数或与订单对不上。
 func TestCancelCloudAgentAlreadyCleanedDoesNotReopenCleanup(t *testing.T) {
 	s, db := agentRunFixture(t)
-	created, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	created, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestCancelCloudAgentAlreadyCleanedDoesNotReopenCleanup(t *testing.T) {
 func TestConcurrentCancelReleasesReservationExactlyOnce(t *testing.T) {
 	s, db := agentRunFixture(t)
 
-	created, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	created, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

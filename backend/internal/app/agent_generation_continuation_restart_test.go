@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -12,7 +13,7 @@ func TestGenerationContinuationRestartArmedReadyQueuedAndDuplicateSettlement(t *
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	req.Budget.MaxGenerationTasks, req.Budget.MaxVideoSeconds = 1, 12
-	source, err := s.CreateCloudAgentRun("user", req, "")
+	source, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

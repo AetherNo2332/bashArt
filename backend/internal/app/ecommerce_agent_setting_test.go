@@ -36,7 +36,7 @@ func TestEcommerceAgentTaskRejectsStalePlanningModel(t *testing.T) {
 		t.Fatalf("setting = %#v, %v", setting, err)
 	}
 	for _, stage := range []string{"planning", "product-understanding", "creative-directions"} {
-		_, err := svc.CreateTask("user", CreateTaskRequest{Type: "canvas_text", Prompt: "plan", LogicalModelID: "outdated-model", Input: map[string]any{
+		_, err := svc.CreateTask("user", CreateTaskRequest{ProjectID: project.ID, Type: "canvas_text", Prompt: "plan", LogicalModelID: "outdated-model", Input: map[string]any{
 			"mode": "text", "prompt": "plan", "metadata": map[string]any{"source": "ecommerce-agent", "stage": stage, "ecommerceProjectId": project.ID},
 		}})
 		if err == nil || !strings.Contains(err.Error(), "管理员更新") {
@@ -128,7 +128,7 @@ func TestEcommerceStageSettingDrivesAgentModels(t *testing.T) {
 		t.Fatalf("resolved stage models = %#v, %v", setting, err)
 	}
 	task := func(stage, modelKey string) error {
-		_, err := svc.CreateTask("user", CreateTaskRequest{Type: "canvas_text", Prompt: "analyze", Input: map[string]any{"mode": "text", "prompt": "analyze", "config": map[string]any{"channelId": "stage-channel", "model": modelKey}, "metadata": map[string]any{"source": "ecommerce-agent", "stage": stage, "ecommerceProjectId": project.ID}}})
+		_, err := svc.CreateTask("user", CreateTaskRequest{ProjectID: project.ID, Type: "canvas_text", Prompt: "analyze", Input: map[string]any{"mode": "text", "prompt": "analyze", "config": map[string]any{"channelId": "stage-channel", "model": modelKey}, "metadata": map[string]any{"source": "ecommerce-agent", "stage": stage, "ecommerceProjectId": project.ID}}})
 		return err
 	}
 	if err := task("creative-directions", "planner-b"); err == nil || !strings.Contains(err.Error(), "管理员更新") {

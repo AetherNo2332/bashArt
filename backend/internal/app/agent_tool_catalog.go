@@ -1,18 +1,13 @@
 package app
 
 import (
-	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	toolkit "yingce/backend/internal/tools"
 )
 
-// AgentToolSchemaArtifact is the exported catalog used by offline documentation
-// and parameter-contract fixtures. It does not participate in worker admission.
-type AgentToolSchemaArtifact struct {
-	SchemaVersion string           `json:"schemaVersion"`
-	Tools         []map[string]any `json:"tools"`
-}
-
-func CloudAgentToolSchemaArtifact() AgentToolSchemaArtifact { return backendToolArtifact() }
+// 目录装配规则在 internal/tools；这里直接使用该包类型，避免在 agent 作用域
+// 重新导出带未类型化 map 的协议类型。
+func CloudAgentToolSchemaArtifact() toolkit.AgentToolSchemaArtifact { return backendToolArtifact() }
 
 func CloudAgentToolCount() int { return len(backendToolArtifact().Tools) }
 
@@ -33,27 +28,13 @@ func cloudAgentSchemaArtifactRequests() []CloudAgentRequest {
 	return []CloudAgentRequest{canvas, drama}
 }
 
-func cloudAgentUnionTools(requests []CloudAgentRequest) []map[string]any {
-	union := []map[string]any{}
-	seen := map[string]bool{}
+func backendToolArtifact() toolkit.AgentToolSchemaArtifact {
+	requests := cloudAgentSchemaArtifactRequests()
+	toolLists := make([][]map[string]any, 0, len(requests))
 	for _, request := range requests {
-		for _, tool := range cloudAgentTools(request) {
-			name, _ := cloudAgentToolSchemaIdentity(tool)
-			if seen[name] {
-				continue
-			}
-			seen[name] = true
-			union = append(union, tool)
-		}
+		toolLists = append(toolLists, cloudAgentTools(request))
 	}
-	return union
-}
-
-func backendToolArtifact() AgentToolSchemaArtifact {
-	return AgentToolSchemaArtifact{
-		SchemaVersion: cloudAgentToolSchemaVersion,
-		Tools:         append(cloudAgentUnionTools(cloudAgentSchemaArtifactRequests()), nativeSkillReadToolSchema()),
-	}
+	return toolkit.CompileAgentToolSchemaArtifact(cloudAgentToolSchemaVersion, toolLists, nativeSkillReadToolSchema())
 }
 
 func builtinAgentToolRegistry() map[string]agentToolRegistration {
@@ -137,8 +118,5 @@ func builtinAgentToolPolicy(name string) agentToolRegistration {
 }
 
 func agentCapabilityConfigurationError(message, tool string) error {
-	err := kernel.NewAppError(422, message)
-	err.Reason = "agent_capability_configuration_invalid"
-	err.Details = map[string]any{"tool": tool}
-	return err
+	return toolkit.NewAgentCapabilityConfigurationError(message, tool)
 }

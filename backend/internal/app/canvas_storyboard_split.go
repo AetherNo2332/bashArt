@@ -21,6 +21,21 @@ import (
 // 分镜拆镜脚本的统一入口：画布按钮和 Agent 都从这里提交。服务端从画布组装提示词、冻结重拆范围，
 // 任务结束后由画布任务写回（commands.ApplyStoryboardSplit），调用方不直接写分镜行。
 
+// withLegacyCanvasScopes keeps not-yet-migrated canvas task consumers working
+// with an authz-minted principal. canvasTaskSubmitter and task/canvasbinding
+// still read legacy Scopes, so the aliases are derived from the minted
+// capabilities (never from userID) and are removed once those consumers read
+// Capabilities directly (ID-08 exit).
+func withLegacyCanvasScopes(principal identity.Principal) identity.Principal {
+	if principal.HasCapability(identity.CapabilityRead) {
+		principal.Scopes = append(principal.Scopes, "canvas.read")
+	}
+	if principal.HasCapability(identity.CapabilityWrite) {
+		principal.Scopes = append(principal.Scopes, "canvas.write", "generation.submit")
+	}
+	return principal
+}
+
 // CanvasStoryboardSplitRequest 是调用方能给的全部输入；剧情、风格、角色与衔接镜头都由服务端读取。
 type CanvasStoryboardSplitRequest struct {
 	NodeID              string         `json:"nodeId"`
@@ -47,7 +62,10 @@ type CanvasStoryboardSplitResult struct {
 	Partial bool          `json:"partial"`
 }
 
-func (s *Service) SplitCanvasStoryboard(userID, canvasID string, req CanvasStoryboardSplitRequest) (result *CanvasStoryboardSplitResult, err error) {
+func (s *Service) SplitCanvasStoryboard(ctx context.Context, userID, canvasID string, req CanvasStoryboardSplitRequest) (result *CanvasStoryboardSplitResult, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	defer func() {
 		var command *commands.Error
 		if errors.As(err, &command) {
@@ -65,11 +83,11 @@ func (s *Service) SplitCanvasStoryboard(userID, canvasID string, req CanvasStory
 		}
 	}()
 	if !req.QuoteOnly && req.OperationID != "" {
-		if replay, found, err := s.storyboardSplitReplay(userID, canvasID, req); found || err != nil {
+		if replay, found, err := s.storyboardSplitReplay(ctx, userID, canvasID, req); found || err != nil {
 			return replay, err
 		}
 	}
-	plan, err := s.prepareCanvasStoryboardSplit(userID, canvasID, req, nil)
+	plan, err := s.prepareCanvasStoryboardSplit(ctx, userID, canvasID, req, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +100,7 @@ func (s *Service) SplitCanvasStoryboard(userID, canvasID string, req CanvasStory
 	if err := s.verifyStoryboardQuote(req.QuoteHash, plan.quoteKey); err != nil {
 		return nil, err
 	}
-	handle, err := plan.submit(s.repo, s)
+	handle, err := plan.submit(ctx, s.repo, s)
 	if err != nil {
 		return nil, creationError(err)
 	}
@@ -100,7 +118,7 @@ type canvasStoryboardSplitPlan struct {
 	quoteKey   string
 }
 
-func (s *Service) prepareCanvasStoryboardSplit(userID, canvasID string, req CanvasStoryboardSplitRequest, admission *taskAdmission) (*canvasStoryboardSplitPlan, error) {
+func (s *Service) prepareCanvasStoryboardSplit(ctx context.Context, userID, canvasID string, req CanvasStoryboardSplitRequest, admission *taskAdmission) (*canvasStoryboardSplitPlan, error) {
 	if strings.TrimSpace(req.NodeID) == "" {
 		return nil, BadAuthRequest("缺少分镜节点")
 	}
@@ -111,9 +129,19 @@ func (s *Service) prepareCanvasStoryboardSplit(userID, canvasID string, req Canv
 	if clientID == "" {
 		clientID = "storyboard-split"
 	}
-	principal := identity.Principal{ID: userID, OwnerID: userID, Role: "owner", ClientID: clientID, Scopes: identity.OwnerScopes()}
-	cs, _ := s.CanvasCommandServices()
-	snapshot, err := cs.ReadSnapshot(context.Background(), principal, canvasID)
+	// 主体只能由 authz 铸造；统一走 app 的 TaskPrincipal，账号缺失或不可用时
+	// fail closed，不在这里从 userID 反推 owner 主体。
+	principal, err := s.TaskPrincipal(userID)
+	if err != nil {
+		return nil, err
+	}
+	principal = withLegacyCanvasScopes(principal)
+	principal.ClientID = clientID
+	cs, _, err := s.CanvasCommandServicesStrict()
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := cs.ReadSnapshot(ctx, principal, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +176,7 @@ func (s *Service) prepareCanvasStoryboardSplit(userID, canvasID string, req Canv
 	meta["storyboardRequestHash"] = storyboardSplitRequestHash(req)
 	frozenRequest := plan.Submission.Task
 	frozenRequest.Input = frozenInput
-	plan.Prepared, err = (&canvasTaskSubmitter{s: s, admission: admission}).Prepare(context.Background(), principal, frozenRequest)
+	plan.Prepared, err = (&canvasTaskSubmitter{s: s, admission: admission}).Prepare(ctx, principal, frozenRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -190,10 +218,13 @@ func (d *frozenStoryboardSubmitter) Commit(ctx context.Context, tx *repository.R
 	return (&canvasTaskSubmitter{s: d.service}).Commit(ctx, tx, prepared)
 }
 func (d *frozenStoryboardSubmitter) Wake() { /* The enclosing transaction owns the wake. */ }
-func (p *canvasStoryboardSplitPlan) submit(repo *repository.Repository, s *Service) (tasks.TaskHandle, error) {
-	cs := commands.NewService(repo, commands.ServiceOptions{Validation: s.CanvasCommandValidation})
+func (p *canvasStoryboardSplitPlan) submit(ctx context.Context, repo *repository.Repository, s *Service) (tasks.TaskHandle, error) {
+	cs, err := newStrictCanvasCommands(repo, s.CanvasCommandValidation)
+	if err != nil {
+		return tasks.TaskHandle{}, err
+	}
 	ts := tasks.NewService(repo, cs, &frozenStoryboardSubmitter{service: s, plan: p}, s.CanvasTaskOptions())
-	return ts.Submit(context.Background(), p.Principal, p.Submission)
+	return ts.Submit(ctx, p.Principal, p.Submission)
 }
 
 type storyboardQuoteClaims struct {
@@ -246,14 +277,23 @@ func (s *Service) verifyStoryboardQuote(token, key string) error {
 func storyboardSplitRequestHash(req CanvasStoryboardSplitRequest) string {
 	return creationHash([]any{req.NodeID, req.RowIDs, req.Request, req.ShotCount, req.ShotDurationSeconds, req.SkillContext, req.LogicalModelID, creationSafeConfig(req.Config)})
 }
-func (s *Service) storyboardSplitReplay(userID, canvasID string, req CanvasStoryboardSplitRequest) (*CanvasStoryboardSplitResult, bool, error) {
+func (s *Service) storyboardSplitReplay(ctx context.Context, userID, canvasID string, req CanvasStoryboardSplitRequest) (*CanvasStoryboardSplitResult, bool, error) {
 	client := strings.TrimSpace(req.ClientID)
 	if client == "" {
 		client = "storyboard-split"
 	}
-	principal := identity.Principal{ID: userID, OwnerID: userID, Role: "owner", ClientID: client, Scopes: identity.OwnerScopes()}
-	cs, _ := s.CanvasCommandServices()
-	snapshot, err := cs.ReadSnapshot(context.Background(), principal, canvasID)
+	// 回放与提交共用同一个 authz 铸造入口；主体缺失时不能继续读取绑定。
+	principal, err := s.TaskPrincipal(userID)
+	if err != nil {
+		return nil, false, err
+	}
+	principal = withLegacyCanvasScopes(principal)
+	principal.ClientID = client
+	cs, _, err := s.CanvasCommandServicesStrict()
+	if err != nil {
+		return nil, false, err
+	}
+	snapshot, err := cs.ReadSnapshot(ctx, principal, canvasID)
 	if err != nil {
 		return nil, false, err
 	}

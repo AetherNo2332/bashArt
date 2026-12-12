@@ -1,16 +1,14 @@
-// 管理后台的 API 调用日志：分页、详情、CSV 导出、媒体预览与上游响应摘要补全。
+// 管理后台的 API 调用日志：分页、详情、CSV 导出与媒体预览。
 //
-// 日志只保存脱敏后的请求摘要；上游响应体中的媒体通过资源访问合同读取，不暴露原始地址。
+// 日志只保存脱敏后的请求摘要；展示修饰、报文剥离与 CSV 列格式在
+// internal/analytics，app 只负责仓储查询和权限边界。
 
 package app
 
 import (
-	"bytes"
-	"encoding/csv"
-	"strconv"
 	"strings"
-	"time"
 
+	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -31,11 +29,8 @@ func (s *Service) AdminAPICallLogs(actor *model.User, query APICallLogQuery) (*A
 	if err := s.decorateAPICallLogs(logs); err != nil {
 		return nil, err
 	}
-	for index := range logs {
-		// 原始报文只允许通过详情接口按单条读取。
-		logs[index].RequestBody = ""
-		logs[index].ResponseBody = ""
-	}
+	// 原始报文只允许通过详情接口按单条读取。
+	analytics.StripLogBodies(logs)
 	page, limit := query.Page, query.Limit
 	if page <= 0 {
 		page = 1
@@ -46,105 +41,57 @@ func (s *Service) AdminAPICallLogs(actor *model.User, query APICallLogQuery) (*A
 	return &APICallLogPage{Logs: logs, Total: total, Page: page, Limit: limit}, nil
 }
 
+// decorateAPICallLogs 加载展示所需的只读引用并交给 analytics 填充；渠道只读取
+// 名称，不读取或返回密钥。
 func (s *Service) decorateAPICallLogs(logs []model.ApiCallLog) error {
-	// 历史日志允许读取逻辑删除渠道的名称，但不读取或返回渠道密钥。
 	channels, err := s.repo.HistoricalSystemChannelReferences()
 	if err != nil {
 		return err
-	}
-	channelNames := make(map[string]string, len(channels))
-	for _, channel := range channels {
-		channelNames[channel.ID] = channel.Name
 	}
 	users, err := s.repo.Users()
 	if err != nil {
 		return err
 	}
-	userByID := make(map[string]model.User, len(users))
-	for _, user := range users {
-		userByID[user.ID] = user
-	}
-	billingOrderIDs := make([]string, 0, len(logs))
-	seenBillingOrderIDs := make(map[string]struct{}, len(logs))
-	taskIDs := make([]string, 0, len(logs))
-	seenTaskIDs := make(map[string]struct{}, len(logs))
-	for _, log := range logs {
-		if log.Billable && log.BillingOrderID != "" {
-			if _, exists := seenBillingOrderIDs[log.BillingOrderID]; !exists {
-				seenBillingOrderIDs[log.BillingOrderID] = struct{}{}
-				billingOrderIDs = append(billingOrderIDs, log.BillingOrderID)
-			}
-		}
-		if (log.Capability != "image" && log.Capability != "video" && log.Capability != "audio") || log.TaskID == "" {
-			continue
-		}
-		if _, exists := seenTaskIDs[log.TaskID]; exists {
-			continue
-		}
-		seenTaskIDs[log.TaskID] = struct{}{}
-		taskIDs = append(taskIDs, log.TaskID)
-	}
+	orderIDs, taskIDs := analytics.LogReferences(logs)
 	tasks, err := s.repo.APICallLogTasks(taskIDs)
 	if err != nil {
 		return err
 	}
-	taskByID := make(map[string]model.Task, len(tasks))
-	for _, task := range tasks {
-		taskByID[task.ID] = task
-	}
-	billingOrderByID, err := s.repo.BillingOrdersByIDs(billingOrderIDs)
+	orders, err := s.repo.BillingOrdersByIDs(orderIDs)
 	if err != nil {
 		return err
 	}
-	for index := range logs {
-		if logs[index].StartedAt.IsZero() {
-			logs[index].StartedAt = logs[index].CreatedAt
-		}
-		if logs[index].ChannelID == "" {
-			logs[index].ChannelName = "自定义渠道"
-		} else if name := channelNames[logs[index].ChannelID]; name != "" {
-			logs[index].ChannelName = name
-		} else {
-			logs[index].ChannelName = "已删除渠道"
-		}
-		if user, exists := userByID[logs[index].UserID]; exists {
-			logs[index].UserDisplayName = user.DisplayName
-			logs[index].UserAccount = user.Username
-		}
-		if logs[index].Billable {
-			if order, exists := billingOrderByID[logs[index].BillingOrderID]; exists && order.UserID == logs[index].UserID {
-				logs[index].BillingAvailable = true
-				logs[index].BillingStatus = order.Status
-				if order.ChannelID == logs[index].ChannelID {
-					logs[index].CreditCostConfigured = order.CostPricing.Configured
-					cost, costErr := billingCreditCost(order)
-					if costErr != nil {
-						return costErr
-					}
-					logs[index].CreditCostMicrocredits = cost
-				}
-				// 预授权与实收分列：只有已结算订单才有实收，其余状态不能把预授权额当成扣费额。
-				logs[index].BillingReservedAmount = order.ReservedAmountMicrocredits
-				if order.Status == model.BillingStatusSettled {
-					settled := order.ActualAmountMicrocredits
-					logs[index].BillingSettledAmount = &settled
-				}
-			}
-		}
-		if task, exists := taskByID[logs[index].TaskID]; exists && task.UserID == logs[index].UserID {
-			logs[index].TaskStatus = task.Status
-			logs[index].MediaStage = task.MediaStage
-			previewURL, previewKind := taskMediaPreview(task.ResultJSON, task.Type)
-			if canvasResourceID(previewURL) != "" {
-				logs[index].MediaPreviewURL = "/api/admin/api-logs/" + logs[index].ID + "/media"
-				logs[index].MediaPreviewKind = previewKind
-			} else if strings.HasPrefix(previewURL, "https://") || strings.HasPrefix(previewURL, "http://") {
-				logs[index].MediaPreviewURL = previewURL
-				logs[index].MediaPreviewKind = previewKind
-			}
-		}
+	return analytics.DecorateLogs(logs, analytics.Decoration{
+		ChannelNames: channelNameRefs(channels),
+		Users:        userRefs(users),
+		Tasks:        taskRefs(tasks),
+		Orders:       orders,
+	}, analyticsDependencies())
+}
+
+func channelNameRefs(channels []model.ModelChannel) map[string]string {
+	names := make(map[string]string, len(channels))
+	for _, channel := range channels {
+		names[channel.ID] = channel.Name
 	}
-	return nil
+	return names
+}
+
+func userRefs(users []model.User) map[string]analytics.UserRef {
+	refs := make(map[string]analytics.UserRef, len(users))
+	for _, user := range users {
+		refs[user.ID] = analytics.UserRef{DisplayName: user.DisplayName, Username: user.Username}
+	}
+	return refs
+}
+
+func taskRefs(tasks []model.Task) map[string]analytics.TaskRef {
+	refs := make(map[string]analytics.TaskRef, len(tasks))
+	for _, task := range tasks {
+		previewURL, previewKind := taskMediaPreview(task.ResultJSON, task.Type)
+		refs[task.ID] = analytics.TaskRef{UserID: task.UserID, Status: task.Status, MediaStage: task.MediaStage, PreviewURL: previewURL, PreviewKind: previewKind}
+	}
+	return refs
 }
 
 // 管理员媒体读取必须同时校验日志、任务和资源归属，不能绕过用户资源边界按资源 ID 任意读取。
@@ -234,38 +181,7 @@ func (s *Service) AdminAPICallLogsCSV(actor *model.User, query APICallLogQuery) 
 	if err := s.decorateAPICallLogs(logs); err != nil {
 		return nil, err
 	}
-	var buffer bytes.Buffer
-	buffer.WriteString("\xEF\xBB\xBF")
-	writer := csv.NewWriter(&buffer)
-	_ = writer.Write([]string{"时间", "用户", "用户账号", "渠道", "模型", "能力", "状态", "轮询次数", "耗时毫秒", "输入Token", "输出Token", "缓存Token", "预授权(微积分)", "实收(微积分)", "积分计费状态", "成本价格(微积分)", "上游估算费用(微单位)", "币种", "错误码", "错误"})
-	for _, log := range logs {
-		startedAt := log.StartedAt
-		if startedAt.IsZero() {
-			startedAt = log.CreatedAt
-		}
-		reservedAmount, settledAmount, billingStatus := "", "", ""
-		if log.BillingAvailable {
-			reservedAmount = strconv.FormatInt(log.BillingReservedAmount, 10)
-			if log.BillingSettledAmount != nil {
-				settledAmount = strconv.FormatInt(*log.BillingSettledAmount, 10)
-			}
-			billingStatus = string(log.BillingStatus)
-		}
-		upstreamCost := ""
-		creditCost := ""
-		if log.CreditCostMicrocredits != nil {
-			creditCost = strconv.FormatInt(*log.CreditCostMicrocredits, 10)
-		}
-		if log.CostAvailable {
-			upstreamCost = strconv.FormatInt(log.EstimatedCostMicros, 10)
-		}
-		_ = writer.Write([]string{startedAt.UTC().Format(time.RFC3339), log.UserDisplayName, log.UserAccount, log.ChannelName, log.Model, log.Capability, string(log.Status), strconv.Itoa(log.PollCount), strconv.FormatInt(log.DurationMs, 10), strconv.FormatInt(log.InputTokens, 10), strconv.FormatInt(log.OutputTokens, 10), strconv.FormatInt(log.CachedTokens, 10), reservedAmount, settledAmount, billingStatus, creditCost, upstreamCost, log.Currency, log.ErrorCode, log.Error})
-	}
-	writer.Flush()
-	if err := writer.Error(); err != nil {
-		return nil, err
-	}
-	return buffer.Bytes(), nil
+	return analytics.APICallLogsCSV(logs)
 }
 
 func (s *Service) AdminAnalyticsCSV(actor *model.User, query AnalyticsQuery) ([]byte, error) {
@@ -281,27 +197,5 @@ func (s *Service) AdminAnalyticsCSV(actor *model.User, query AnalyticsQuery) ([]
 	if err != nil {
 		return nil, err
 	}
-	var buffer bytes.Buffer
-	buffer.WriteString("\xEF\xBB\xBF")
-	writer := csv.NewWriter(&buffer)
-	_ = writer.Write([]string{"时间", "用户ID", "渠道ID", "任务ID", "能力", "请求阶段", "模型", "状态", "状态码", "耗时毫秒", "输入Token", "输出Token", "缓存Token", "媒体数量", "视频秒数", "收入(微积分)", "成本(微积分)", "利润(微积分)", "错误类型"})
-	for _, log := range logs {
-		revenue, cost, profit := "", "", ""
-		if record, exists := records[log.ID]; exists {
-			revenue = strconv.FormatInt(record.Revenue, 10)
-			if record.Cost != nil {
-				cost = strconv.FormatInt(*record.Cost, 10)
-				profit = strconv.FormatInt(record.Revenue-*record.Cost, 10)
-			}
-		}
-		inputTokens, outputTokens, cachedTokens := "", "", ""
-		if log.UsageAvailable {
-			inputTokens = strconv.FormatInt(log.InputTokens, 10)
-			outputTokens = strconv.FormatInt(log.OutputTokens, 10)
-			cachedTokens = strconv.FormatInt(log.CachedTokens, 10)
-		}
-		_ = writer.Write([]string{log.CreatedAt.Format(time.RFC3339), log.UserID, log.ChannelID, log.TaskID, log.Capability, log.RequestKind, log.Model, string(log.Status), strconv.Itoa(log.StatusCode), strconv.FormatInt(log.DurationMs, 10), inputTokens, outputTokens, cachedTokens, strconv.Itoa(log.MediaCount), strconv.Itoa(log.VideoSeconds), revenue, cost, profit, classifyAPICallError(log)})
-	}
-	writer.Flush()
-	return buffer.Bytes(), writer.Error()
+	return analytics.AnalyticsCSV(logs, records)
 }

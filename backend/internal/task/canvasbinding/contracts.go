@@ -16,6 +16,9 @@ type TaskRequest struct {
 	Prompt         string         `json:"prompt"`
 	LogicalModelID string         `json:"logicalModelId,omitempty"`
 	Input          map[string]any `json:"input,omitempty"`
+	// CanvasID is the explicit control-plane target for a canvas task. It is
+	// always taken from the command, never derived from ProjectID.
+	CanvasID string `json:"canvasId,omitempty"`
 }
 type Consumer struct {
 	Kind         string `json:"kind,omitempty"`
@@ -51,6 +54,10 @@ type PreparedTask struct {
 	ChannelID        string
 	ChannelUpdatedAt time.Time
 	ModelUpdatedAt   time.Time
+	// ControlBinding is the control-plane authority row that must be written in
+	// the same transaction as Task. Nil means a legacy submission without a
+	// registered target; it must not be fabricated at commit time.
+	ControlBinding *model.TaskControlBinding
 }
 type TaskSubmitter interface {
 	Prepare(context.Context, identity.Principal, TaskRequest) (PreparedTask, error)

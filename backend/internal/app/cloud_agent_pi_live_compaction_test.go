@@ -138,7 +138,7 @@ func TestPiNativeCompactionLiveGPUStack(t *testing.T) {
 					go func() {
 						workerMu.Lock()
 						defer workerMu.Unlock()
-						if e := s.ProcessNextTask(); e != nil {
+						if e := s.taskWorker().processNextTask(); e != nil {
 							workerErrors <- e
 						}
 					}()
@@ -242,7 +242,7 @@ func TestPiNativeCompactionLiveGPUStack(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = s.ProcessNextTask(); err != nil {
+			if err = s.taskWorker().processNextTask(); err != nil {
 				t.Fatal(err)
 			}
 			view, err := s.PiModelStepView("user", run.ID, run.LeaseOwner, step.TaskID)

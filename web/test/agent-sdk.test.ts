@@ -148,6 +148,51 @@ test("SDK bounds idle SSE attempts and preserves cancellation", async () => {
     expect(attempts).toBe(3);
 });
 
+test("SDK preserves a reader failure instead of reporting a timeout", async () => {
+    const original = new TypeError("socket read failed");
+    const client = createAgentClient({
+        maxRetries: 0,
+        transport: {
+            async request() {
+                throw new Error("unused");
+            },
+            async openEvents() {
+                return new Response(
+                    new ReadableStream({
+                        start(controller) {
+                            setTimeout(() => controller.error(original), 2);
+                        },
+                    }),
+                    { headers: { "content-type": "text/event-stream" } },
+                );
+            },
+        },
+    });
+    await expect(client.readEvents("run", () => {})).rejects.toBe(original);
+});
+
+test("SDK late responses cannot overwrite the current attempt metadata", async () => {
+    let calls = 0;
+    let resolveOld!: (response: Response) => void;
+    const client = createAgentClient({
+        maxRetries: 1,
+        retryDelayMs: () => 0,
+        transport: {
+            async request() {
+                throw new Error("unused");
+            },
+            async openEvents() {
+                calls++;
+                if (calls === 1) return new Promise<Response>((resolve) => (resolveOld = resolve));
+                setTimeout(() => resolveOld(new Response("", { status: 401 })), 2);
+                return new Response(new ReadableStream({ start() {} }), { headers: { "content-type": "text/event-stream" } });
+            },
+        },
+    });
+    await expect(client.readEvents("run", () => {}, { idleTimeoutMs: 20 })).rejects.toMatchObject({ reason: "agent_stream_timeout" });
+    expect(calls).toBe(2);
+});
+
 test("SDK SSE returns long Retry-After waits without reconnecting early", async () => {
     let attempts = 0;
     const client = createAgentClient({

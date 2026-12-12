@@ -4,13 +4,8 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"errors"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"net/url"
 	"os"
-	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -19,8 +14,6 @@ import (
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
-
-var errInvalidGeneratedDataURL = errors.New("生成内容 data URL 无效")
 
 type ResourceStream = assets.ResourceStream
 
@@ -105,28 +98,11 @@ func validatePublicResourceBaseURL(raw string) (*url.URL, error) {
 }
 
 func normalizeResourceKind(kind string, mimeType string) string {
-	kind = strings.ToLower(strings.TrimSpace(kind))
-	switch kind {
-	case "image", "video", "audio", "file":
-		return kind
-	}
-	if strings.HasPrefix(mimeType, "image/") {
-		return "image"
-	}
-	if strings.HasPrefix(mimeType, "video/") {
-		return "video"
-	}
-	if strings.HasPrefix(mimeType, "audio/") {
-		return "audio"
-	}
-	return "file"
+	return assets.NormalizeResourceKind(kind, mimeType)
 }
 
 func ossObjectKey(setting ossSettingValue, userID string, kind string, fileName string, mimeType string, now time.Time) string {
-	ext := resourceFileExtension(fileName, mimeType, kind)
-	name := newID()
-	parts := []string{setting.PathPrefix, "users", safeObjectSegment(userID), kind, now.Format("2006/01/02"), name + ext}
-	return strings.Trim(strings.Join(nonEmptySegments(parts), "/"), "/")
+	return assets.OSSObjectKey(setting.PathPrefix, userID, kind, fileName, mimeType, now, newID())
 }
 
 func normalizeSingleByteRange(value string) string {
@@ -150,28 +126,6 @@ func decimalDigits(value string) bool {
 	return true
 }
 
-func safeObjectSegment(value string) string {
-	value = strings.TrimSpace(value)
-	value = strings.Map(func(r rune) rune {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			return r
-		}
-		return '-'
-	}, value)
-	return strings.Trim(value, "-")
-}
-
 func firstNonEmpty(values ...string) string {
 	return kernel.FirstNonEmpty(values...)
-}
-
-func nonEmptySegments(values []string) []string {
-	result := make([]string, 0, len(values))
-	for _, value := range values {
-		value = strings.Trim(strings.TrimSpace(path.Clean("/"+value)), "/")
-		if value != "" && value != "." {
-			result = append(result, value)
-		}
-	}
-	return result
 }

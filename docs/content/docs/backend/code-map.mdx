@@ -337,7 +337,7 @@ HTTP 请求 -> handler -> service（稳定导入面 / 别名）-> app（组合�
 | `prompts` | 提示词模板、用户定制、风格档案、JSON 抽取 | **已抽出**：`internal/prompts` |
 | `auth` | 登录注册、OAuth、邮件验证码、LibTV/TapNow 导入 | **已抽出**：`internal/auth` |
 | `canvas` | 画布公开分享、媒体引用守卫、用户画布/素材库同步 | **已抽出**：`internal/canvas` |
-| `assets` | 资源 URL/引用解析、流式交付类型 | **部分抽出**：`internal/assets`；OSS/配额/转码仍在 `app` |
+| `assets` | 资源 URL/引用解析、流式交付、引用生命周期仲裁、生成媒体落盘策略、素材库归一化与 Eagle 适配 | **部分抽出**：`internal/assets`（含 `eagle/`）；`internal/storage` 承接配额/位置/迁移纯规则；HTTP/DB 编排与出站调用仍在 `app` |
 | `agentcontext` | Agent 上下文检查点的编码、解析与压缩提示词（provider 中立，不含触发与调度） | **已抽出**：`internal/agentcontext`；触发、暂停与恢复在 `app/cloud_agent_context_compaction.go` |
 | `poselibrary` | 站点姿势库：导入解析、图片同步与本地文件、用户目录、后台维护 | **新建**：`internal/poselibrary`；`app/pose_library_bridge.go` 注入管理员校验与审计，并负责选用时复制为用户资源 |
 
@@ -361,7 +361,7 @@ HTTP 请求 -> handler -> service（稳定导入面 / 别名）-> app（组合�
 | 技能库 | `handler/skills.go` | `internal/skills`、`repository/skills.go`；在线编辑在 `skills/skill_packages_edit.go`，乐观锁写入在 `repository/skill_packages.go` 的 `AddSkillVersionIfCurrent` |
 | 提示词模板 | `handler/auth.go`、`handler/user_data.go` | `internal/prompts` |
 | 用户风格库 | `handler/style_profile.go` | `internal/prompts`、`repository/style_profile.go` |
-| 用量分析 | `handler/admin_analytics.go` | `internal/app/analytics.go`、`repository/analytics.go` |
+| 用量分析 | `handler/admin_analytics.go` | `internal/analytics`（只读聚合、KPI/趋势、日志脱敏与 CSV 投影）、`repository/analytics.go` |
 
 登录恢复仅初始化当前账号缓存与增量同步会话，不再自动读取 `GET /api/user-data/snapshot`。画布库通过分页摘要加载，打开、导出、重命名时按 ID 读取完整画布，引用素材通过批量 ID 接口读取；旧快照接口仍保留供显式调用。实现见 `internal/canvas/user_data_page.go` 和前端 `services/user-data-sync.ts`。用户库素材写入（`UpsertUserAsset` / `ReplaceUserAssets`）在 `internal/canvas/user_asset_document.go` 校验 SPA 合同：`kind`、`coverUrl`、`tags` 字符串数组，以及按类型完整的 `data`。不完整 payload 在入库时拒绝；GET 仍返回已保存的原始 JSON。上游异构 JSON 的可选字符串仍走 `stringField`；任务 ID 等关键字段走 `firstJSONString`，数字 ID 不再被当成“缺字段”。
 
@@ -411,3 +411,10 @@ HTTP 请求 -> handler -> service（稳定导入面 / 别名）-> app（组合�
 ### 参考素材发送方式
 
 `backend/internal/app/media_transport.go` 管理渠道策略的事务保存、配置继承和请求兼容校验；`provider_media_hydration.go` 按图片、视频、音频分别准备归属校验后的签名 URL 或 Base64。`web/src/pages/admin/components/media-transport-fields.tsx` 提供渠道默认及模型覆盖的共同设置控件。
+
+## 域包拆分：provider / payment / analytics（Wave B/C）
+
+- 模型供应商：`internal/provider` 承接协议 DTO、错误映射、URL/版本前缀、鉴权与请求分类、媒体输入重写、价格档/提交键与取消动作；文本线格式、思考链、SSE/agent 流解析与回放在 `internal/provider/text`；catalog 视图与纯映射在 `internal/providercatalog`。Ark 私有资产适配仍在 `app/provider_ark_private_assets.go`，`provider` 不 import `ark`。
+- 支付：`internal/payment` 承接订单创建/关单、回调验签与幂等入账、商品/配置归一化、对账比较、CSV 导出与领域错误；持久化、钱包入账与设置存储经 Port 注入，app 保留 Service/HTTP/审计编排。
+- 统计：`internal/analytics` 承接只读概览、KPI/趋势、财务报表、API 调用日志脱敏/增强与 CSV 投影；不 import `task`/`repository`，积分成本函数与供应商错误语义由 app 注入。
+- 资源与 Agent：`internal/assets`（投递、生命周期、落盘、素材库、Eagle）、`internal/storage`（配额、位置、迁移）、`internal/agentprofiles`（定义注册表、能力视图）、`internal/tools`（工具目录）与 `internal/tools/workflow`（RunningHub 字段/校验/插件/产物）。

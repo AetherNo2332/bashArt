@@ -42,7 +42,7 @@ func TestAgentContextIsolation(t *testing.T) {
 	firstReq.Prompt = "CANVAS_A_HISTORY_MARKER"
 	firstReq.PermissionMode = "auto"
 	enableScopeMemoryForTest(t, s)
-	first, err := s.CreateCloudAgentRun("user", firstReq, "")
+	first, err := s.CreateCloudAgentRun(context.Background(), "user", firstReq, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestAgentContextIsolation(t *testing.T) {
 			if scope.Type == "drama" {
 				req.CanvasID = ""
 			}
-			run, err := s.CreateCloudAgentRun("user", req, "")
+			run, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,7 +92,7 @@ func TestAgentContextIsolation(t *testing.T) {
 	}
 	s.agentDefinitions = nil
 	firstReq.Prompt, firstReq.IdempotencyKey = "new run with default policy", "agent-context-default-off"
-	off, err := s.CreateCloudAgentRun("user", firstReq, "")
+	off, err := s.CreateCloudAgentRun(context.Background(), "user", firstReq, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func agentContextModelInput(t *testing.T, s *Service, runID string) string {
 func TestAgentPreferenceSnapshot(t *testing.T) {
 	s, db := agentRunFixture(t)
 	req := agentTestRequest()
-	first, err := s.CreateCloudAgentRun("user", req, "")
+	first, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,19 +141,19 @@ func TestAgentPreferenceSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.IdempotencyKey = "agent-context-zh"
-	second, err := s.CreateCloudAgentRun("user", req, "")
+	second, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.UpdateAgentSharedPreferences("user", AgentSharedPreferences{Revision: 1, Language: "ja-JP"}); err != nil {
 		t.Fatal(err)
 	}
-	replayed, err := s.CreateCloudAgentRun("user", req, "")
+	replayed, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil || replayed.ID != second.ID {
 		t.Fatalf("retry lost the original run: %+v %v", replayed, err)
 	}
 	req.IdempotencyKey = "agent-context-ja"
-	third, err := s.CreateCloudAgentRun("user", req, "")
+	third, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestAgentPreferenceSnapshot(t *testing.T) {
 	// conversation must not become a new isolated run.
 	completePiRunWithAssistantForTest(t, s, first.ID, "old assistant history")
 	req.IdempotencyKey = "agent-context-fresh-child"
-	child, err := s.CreateCloudAgentRun("user", req, first.ID)
+	child, err := s.CreateCloudAgentRun(context.Background(), "user", req, first.ID)
 	if err != nil || child.ConversationID != first.ConversationID {
 		t.Fatalf("isolated continuation lost the conversation: %+v %v", child, err)
 	}
@@ -219,7 +219,7 @@ func TestAgentPreferenceSnapshot(t *testing.T) {
 		t.Fatalf("legacy history unavailable: %v", err)
 	}
 	req.IdempotencyKey = "agent-context-legacy-child"
-	if _, err := s.CreateCloudAgentRun("user", req, first.ID); err == nil || !strings.Contains(err.Error(), "上下文合同") {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", req, first.ID); err == nil || !strings.Contains(err.Error(), "上下文合同") {
 		t.Fatalf("legacy history did not receive a clear continuation rejection: %v", err)
 	}
 }

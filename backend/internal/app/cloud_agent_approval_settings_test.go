@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -263,7 +264,7 @@ func TestCloudAgentConversationKeepsRecentRounds(t *testing.T) {
 	for round := 0; round < 15; round++ {
 		req := agentTestRequest()
 		req.IdempotencyKey = fmt.Sprintf("long-conversation-%d", round)
-		run, err := s.CreateCloudAgentRun("user", req, parent)
+		run, err := s.CreateCloudAgentRun(context.Background(), "user", req, parent)
 		if err != nil {
 			t.Fatalf("round %d failed: %v", round+1, err)
 		}
@@ -361,7 +362,7 @@ func TestCloudAgentConversationKeepsRecentRounds(t *testing.T) {
 	}
 	req := agentTestRequest()
 	req.IdempotencyKey = "long-conversation-trim-bytes"
-	child, err := s.CreateCloudAgentRun("user", req, parent)
+	child, err := s.CreateCloudAgentRun(context.Background(), "user", req, parent)
 	if err != nil {
 		t.Fatalf("oversize history should trim not fail: %v", err)
 	}

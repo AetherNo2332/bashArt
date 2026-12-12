@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -13,7 +14,7 @@ import (
 func TestCloudAgentContinuesAfterContractChange(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "test"}, `{"nodes":[]}`)
-	root, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +38,7 @@ func TestCloudAgentContinuesAfterContractChange(t *testing.T) {
 	req := agentTestRequest()
 	req.Prompt = "继续刚才的任务"
 	req.IdempotencyKey = "contract-change-continuation"
-	child, err := s.CreateCloudAgentRun("user", req, root.ID)
+	child, err := s.CreateCloudAgentRun(context.Background(), "user", req, root.ID)
 	if err != nil {
 		t.Fatalf("contract change must not block the conversation: %v", err)
 	}

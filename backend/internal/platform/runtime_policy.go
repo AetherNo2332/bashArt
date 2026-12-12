@@ -3,13 +3,12 @@ package platform
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"strings"
 	"time"
 	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/policysettings"
 )
 
 const runtimePolicySettingKey = "runtime_policy"
@@ -370,10 +369,7 @@ func (s *Service) UpdateRuntimePolicySetting(actor *model.User, value RuntimePol
 		return nil, err
 	}
 
-	s.concurrencyCache.Clear()
-	if s.runtimePolicyCache != nil {
-		s.runtimePolicyCache.Clear()
-	}
+	s.clearPolicyCaches()
 	if err := s.appendAdminAudit(actor, "runtime_policy.update", "system_setting", runtimePolicySettingKey, "更新资源与请求策略", map[string]any{"before": before, "after": value}); err != nil {
 		return nil, err
 	}
@@ -392,10 +388,7 @@ func (s *Service) ResetRuntimePolicySetting(actor *model.User) (*PublicRuntimePo
 		return nil, err
 	}
 
-	s.concurrencyCache.Clear()
-	if s.runtimePolicyCache != nil {
-		s.runtimePolicyCache.Clear()
-	}
+	s.clearPolicyCaches()
 	after := DefaultRuntimePolicy()
 	if err := s.appendAdminAudit(actor, "runtime_policy.reset", "system_setting", runtimePolicySettingKey, "重置资源与请求策略", map[string]any{"before": before, "after": after}); err != nil {
 		return nil, err
@@ -408,19 +401,27 @@ func (s *Service) readRuntimePolicy() (*model.SystemSetting, RuntimePolicySettin
 	if err != nil {
 		return nil, RuntimePolicySetting{}, err
 	}
-	if setting == nil {
-		value := DefaultRuntimePolicy()
-		return nil, value, validateRuntimePolicy(value)
+	var raw []byte
+	if setting != nil {
+		raw = []byte(setting.ValueJSON)
 	}
-	value := DefaultRuntimePolicy()
-	if strings.TrimSpace(setting.ValueJSON) == "" || json.Unmarshal([]byte(setting.ValueJSON), &value) != nil {
-		return nil, RuntimePolicySetting{}, errors.New("资源与请求策略配置格式无效")
-	}
-	normalizeAgentRuntimeLimits(&value.Task)
-	if err := validateRuntimePolicy(value); err != nil {
+	value, err := runtimePolicyDefinition.Decode(context.Background(), raw)
+	if err != nil {
 		return nil, RuntimePolicySetting{}, err
 	}
 	return setting, value, nil
+}
+
+// runtimePolicyDefinition is the registered policysettings contract for the
+// runtime_policy row: defaults, normalization and the existing range checks.
+var runtimePolicyDefinition = policysettings.Definition[RuntimePolicySetting]{
+	Key:       runtimePolicySettingKey,
+	Default:   DefaultRuntimePolicy,
+	Normalize: func(value *RuntimePolicySetting) { normalizeAgentRuntimeLimits(&value.Task) },
+	Validate: func(_ context.Context, value RuntimePolicySetting) error {
+		return validateRuntimePolicy(value)
+	},
+	AuditAction: "runtime_policy.update",
 }
 
 func validateRuntimePolicy(value RuntimePolicySetting) error {

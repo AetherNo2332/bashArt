@@ -56,17 +56,22 @@ func saveChannelMediaTransport(repo *repository.Repository, id, actor string, va
 // The channel and its transport policy commit together; omitted policy preserves the old value.
 func (s *Service) saveChannelWithMediaTransport(channel *model.ModelChannel, actor string, value *ReferenceMediaTransport, create bool) error {
 	return s.repo.Transaction(func(repo *repository.Repository) error {
-		var err error
-		if create {
-			err = repo.Create(channel)
-		} else {
-			err = repo.Save(channel)
-		}
-		if err != nil {
-			return err
-		}
-		return saveChannelMediaTransport(repo, channel.ID, actor, value)
+		return saveChannelWithMediaTransportInTransaction(repo, channel, actor, value, create)
 	})
+}
+
+// saveChannelWithMediaTransportInTransaction 写入调用方已开启的事务，渠道与传输策略必须一起提交。
+func saveChannelWithMediaTransportInTransaction(repo *repository.Repository, channel *model.ModelChannel, actor string, value *ReferenceMediaTransport, create bool) error {
+	var err error
+	if create {
+		err = repo.Create(channel)
+	} else {
+		err = repo.Save(channel)
+	}
+	if err != nil {
+		return err
+	}
+	return saveChannelMediaTransport(repo, channel.ID, actor, value)
 }
 
 func (s *Service) decorateChannelMediaTransport(public *PublicModelChannel) error {

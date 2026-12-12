@@ -8,21 +8,22 @@ import (
 	"yingce/backend/internal/model"
 )
 
-// CurrentSchemaVersion adds tasks.canvas_id (v117) and backfills it from
-// canvas_task_bindings / legacy canvas-as-project rows. project_id remains for
-// the dual-read migration window and is not rewritten here.
-const CurrentSchemaVersion int64 = 117
-
 const taskCanvasScopeChecksum = "sha256:task-canvas-scope-v117-20261205"
 
 func init() {
 	schemaMigrations = append(schemaMigrations, migration{
-		version:  CurrentSchemaVersion,
+		version:  taskCanvasScopeMigrationVersion,
 		name:     "task_canvas_scope",
 		checksum: taskCanvasScopeChecksum,
 		apply:    migrateTaskCanvasScope,
 	})
 }
+
+// taskCanvasScopeMigrationVersion adds tasks.canvas_id (v117) and backfills it
+// from canvas_task_bindings / legacy canvas-as-project rows. project_id remains
+// for the dual-read migration window and is not rewritten here. It is pinned so
+// later schema versions never renumber the applied v117 record.
+const taskCanvasScopeMigrationVersion int64 = 117
 
 func migrateTaskCanvasScope(tx *gorm.DB) error {
 	if err := tx.AutoMigrate(&model.Task{}); err != nil {

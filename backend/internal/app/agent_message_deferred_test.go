@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"testing"
 
 	"yingce/backend/internal/model"
@@ -31,7 +32,7 @@ func TestAgentMessageDeferredWaitsForTargetActivation(t *testing.T) {
 	}
 	req := agentTestRequest()
 	req.IdempotencyKey, req.Prompt = "activate-target", "用户开启下一轮"
-	child, err := s.CreateCloudAgentRun("user", req, root.ID)
+	child, err := s.CreateCloudAgentRun(context.Background(), "user", req, root.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

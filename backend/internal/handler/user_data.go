@@ -662,7 +662,7 @@ func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, service.BadAuthRequest("拆镜请求格式错误"))
 			return
 		}
-		result, err := svc.SplitCanvasStoryboard(user.ID, c.Param("id"), req)
+		result, err := svc.SplitCanvasStoryboard(c.Request.Context(), user.ID, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
