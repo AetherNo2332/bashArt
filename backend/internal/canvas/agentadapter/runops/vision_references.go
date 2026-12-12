@@ -8,6 +8,21 @@ import (
 	"yingce/backend/internal/repository"
 )
 
+func TextVisionSupported(config *generation.TextCapabilityConfig) bool {
+	if config == nil {
+		return false
+	}
+	if config.VisionSupported != nil {
+		return *config.VisionSupported
+	}
+	return config.References.MaxImages > 0
+}
+
+func VisionEnabled(repo *repository.Repository, resolve func(*model.ChannelModel) (*generation.ModelCapabilityConfig, error), channelID, modelKey string) bool {
+	_, err := ResolveVisionReferences(repo, resolve, TextVisionSupported, channelID, modelKey)
+	return err == nil
+}
+
 // ResolveVisionReferences validates the configured text model and returns its
 // image reference limits. Capability normalization stays with the caller's
 // existing model runtime; the gate itself is owned here.

@@ -46,7 +46,7 @@ func storyboardMediaCall(t *testing.T, args map[string]any) cloudAgentCall {
 func storyboardMediaPrepare(t *testing.T, s *Host, args map[string]any) (CreateTaskRequest, *cloudAgentMediaPlan, error) {
 	t.Helper()
 	state := cloudAgentRuntime{Request: agentTestRequest()}
-	return s.prepareCloudAgentMedia(&model.CloudAgentExecution{ID: "storyboard-run", UserID: "user"}, &state, storyboardMediaCall(t, args))
+	return mediaTaskForCall(s.AgentMedia, &model.CloudAgentExecution{ID: "storyboard-run", UserID: "user"}, &state, storyboardMediaCall(t, args))
 }
 
 func TestCloudAgentStoryboardApprovalSubmitsItsOwnBindingOnce(t *testing.T) {

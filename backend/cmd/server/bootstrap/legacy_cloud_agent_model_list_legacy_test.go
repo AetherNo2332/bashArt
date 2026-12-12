@@ -61,7 +61,7 @@ func (s *Host) cloudAgentModelList(userID string, intent *ModelRequestIntent) (a
 }
 
 func (s *Host) legacySelectionItem(userID string, item map[string]any, selection cloudAgentSelection) map[string]any {
-	if token, err := s.issueCloudAgentSelectionID(userID, selection); err == nil && token != "" {
+	if token, err := s.AgentMedia.IssueSelection(userID, selection); err == nil && token != "" {
 		item["selectionId"] = token
 	}
 	return item

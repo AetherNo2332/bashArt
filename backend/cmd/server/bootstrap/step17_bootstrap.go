@@ -182,7 +182,6 @@ func prepareStep17CanvasOperations(repo *repository.Repository, svc *Host) error
 		BusinessError:  cloudAgentToolErrorIsBusiness,
 		Wake:           func() { svc.AgentOperationsRuntime.Wake() },
 	})
-	svc.AgentCanvasSplitModels = newStep17CanvasSplitModels(repo, svc.ResolveAgentCanvasSplitSelection)
 	svc.AgentCanvasNodeHosts = newStep17CanvasNodeHosts(step17CanvasNodeHooks{
 		Resolve: svc.ResolveAgentCanvasNodeSelection,
 		Issue:   svc.IssueAgentCanvasNodeSelection,
@@ -207,6 +206,7 @@ func prepareStep17MediaFoundation(repo *repository.Repository, svc *Host) error 
 		return err
 	}
 	svc.AgentMedia = media.Runtime
+	svc.AgentCanvasSplitModels = newStep17CanvasSplitModels(repo, media.Runtime.ResolveSplitSelection)
 	svc.AgentMediaForStore = media.ForStore
 	svc.AgentMediaDraftForStore = media.DraftForStore
 	return nil

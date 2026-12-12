@@ -10,7 +10,7 @@ import (
 
 func TestCloudAgentBatchSelectionCredential(t *testing.T) {
 	s, _ := agentMediaBatchFixture(t)
-	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: agentSelectionRecordID(t, s, "channel", "seedance-test")})
+	token, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: agentSelectionRecordID(t, s, "channel", "seedance-test")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestCloudAgentBatchSelectionCredential(t *testing.T) {
 
 func TestCloudAgentBatchSelectionRejectsInvalidCredentials(t *testing.T) {
 	s, _ := agentMediaBatchFixture(t)
-	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: agentSelectionRecordID(t, s, "channel", "seedance-test")})
+	token, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: agentSelectionRecordID(t, s, "channel", "seedance-test")})
 	if err != nil {
 		t.Fatal(err)
 	}

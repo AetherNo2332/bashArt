@@ -69,17 +69,6 @@ func ValidateReferences(mode string, raw json.RawMessage) error {
 	}
 	return validateCloudAgentMediaReferences(mode, refs)
 }
-func (r *Runtime) PrepareResolved(run Run, call Call, args Args) (TaskRequest, Plan, error) {
-	if r == nil {
-		return TaskRequest{}, Plan{}, ErrUnavailable
-	}
-	state, err := decodeState(run.Checkpoint)
-	if err != nil {
-		return TaskRequest{}, Plan{}, err
-	}
-	return r.prepareResolved(run, state, call, args)
-}
-
 func (r *Runtime) EditBoundApproval(run Run, settings CloudAgentMediaSettings) (Commit, error) {
 	if r == nil || missing(r.deps.BoundTransaction) {
 		return Commit{}, ErrUnavailable

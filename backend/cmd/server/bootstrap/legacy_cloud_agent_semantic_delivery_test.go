@@ -301,7 +301,7 @@ func replayImageTransitionFixture(t *testing.T) (*Host, *gorm.DB, map[string]any
 	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
-	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "next-image"})
+	token, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "next-image"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,6 +25,6 @@ func prepareCloudAgentInternalMediaForTest(s *Host, run *model.CloudAgentExecuti
 	if err != nil {
 		return CreateTaskRequest{}, err
 	}
-	req, _, err := s.cloudAgentMediaLegacyPreparation(request, plan)
+	req, _, err := decodeMediaTask(request, plan)
 	return req, err
 }

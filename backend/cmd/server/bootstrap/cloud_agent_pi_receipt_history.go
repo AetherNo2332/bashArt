@@ -373,12 +373,7 @@ var validateCloudAgentPrewarmProgram = runops.ValidatePrewarmProgram
 
 // Shared checkpoint/wire adapters; domain decisions execute through injected owners.
 func (s *Host) readCanvasCommandFacade(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
-	session, owned, before, err := s.canvasFacadeSession(userID, state, call, platform.RuntimePolicySetting{}, cloudAgentFacadeStoreFunc(func(scope runops.FacadeScope, owned *runops.FacadeState) (runops.FacadePorts, error) {
-		if s.AgentCanvasFacadeForStore == nil {
-			return runops.FacadePorts{}, runops.ErrUnavailable
-		}
-		return s.AgentCanvasFacadeForStore(repo, scope, owned)
-	}))
+	session, owned, before, err := checkpointFacade(s.AgentCanvasFacadeForStore, repo, userID, "", state, call, platform.RuntimePolicySetting{})
 	if err != nil {
 		return nil, err
 	}
@@ -441,12 +436,7 @@ func (s *Host) runCanvasCommandFacade(run *model.CloudAgentExecution, state *clo
 			return repo.Transaction(func(tx *repository.Repository) error {
 				return apply(canvasFacadeTransactionBinding{
 					open: func() (*runops.CommandSession, *runops.FacadeState, json.RawMessage, error) {
-						return s.canvasFacadeSession(run.UserID, state, call, policy, cloudAgentFacadeStoreFunc(func(scope runops.FacadeScope, owned *runops.FacadeState) (runops.FacadePorts, error) {
-							if s.AgentCanvasFacadeForStore == nil {
-								return runops.FacadePorts{}, runops.ErrUnavailable
-							}
-							return s.AgentCanvasFacadeForStore(tx, scope, owned)
-						}), run.ID)
+						return checkpointFacade(s.AgentCanvasFacadeForStore, tx, run.UserID, run.ID, state, call, policy)
 					},
 					current: func() (json.RawMessage, error) { return json.Marshal(state) },
 					stage: func(effect runops.FacadeEffect) error {

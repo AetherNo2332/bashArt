@@ -262,7 +262,7 @@ func (c cloudAgentRunCreation) freeze() error {
 			return err
 		},
 		Features: func() error {
-			draft.req.VisionEnabled = c.service.cloudAgentVisionEnabled(draft.req)
+			draft.req.VisionEnabled = visionEnabledFor(c.service.repo, c.service.ModelRuntime)(draft.req)
 			draft.req.ShortplayEnabled = c.service.cloudAgentShortplayCanvas(draft.userID, draft.canvas)
 			return nil
 		},

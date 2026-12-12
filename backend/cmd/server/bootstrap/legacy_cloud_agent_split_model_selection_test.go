@@ -56,11 +56,11 @@ func TestCloudAgentSplitSelectionCredentialGates(t *testing.T) {
 	if err := db.Create(&model.ChannelModel{ID: "cm-image", ChannelID: "channel", ModelKey: "gpt-image-2", Capability: "image", Protocol: model.ChannelInterfaceChatCompletion, CapabilityConfigJSON: imageCapability, BillingMode: "fixed_request", UnitPriceMicrocredits: 0, PriceConfigured: true, Enabled: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	imageToken, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "cm-image", ChannelID: "channel", ChannelModelKey: "gpt-image-2"})
+	imageToken, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "cm-image", ChannelID: "channel", ChannelModelKey: "gpt-image-2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	textToken, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "cm", ChannelID: "channel", ChannelModelKey: "text-test"})
+	textToken, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "cm", ChannelID: "channel", ChannelModelKey: "text-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestCloudAgentSplitSelectionMixedCredentialsRejected(t *testing.T) {
 			sqlDB.Close()
 		}
 	}()
-	validToken, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "cm"})
+	validToken, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "cm"})
 	if err != nil {
 		t.Fatal(err)
 	}

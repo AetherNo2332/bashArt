@@ -261,7 +261,7 @@ func (s *Host) cloudAgentAutoApprovalBinding(run *model.CloudAgentExecution, sta
 			if err != nil {
 				return err
 			}
-			request, plan, err := s.cloudAgentMediaLegacyPreparation(media.Request, media.Plan)
+			request, plan, err := decodeMediaTask(media.Request, media.Plan)
 			if err != nil {
 				return err
 			}

@@ -15,7 +15,7 @@ func TestCloudAgentMediaLegacyCanvasRequiresMigration(t *testing.T) {
 			before := agentCanvasPayload(t, s, "agent-canvas")
 			if stage == "prepare" {
 				run, state := agentMediaPiRun(t, s, db, args, "auto")
-				_, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, args))
+				_, _, err := mediaTaskForCall(s.AgentMedia, run, &state, agentMediaPublicCall(t, s, args))
 				agentAssertMigrationRequired(t, err)
 			} else {
 				args.DraftRunID = "prepared-before-undo"

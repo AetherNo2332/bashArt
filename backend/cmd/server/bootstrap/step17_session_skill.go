@@ -61,7 +61,7 @@ func (s *Host) sessionPresetEngine() *sessionpreset.Engine {
 	if s != nil && s.AgentSessionSkills != nil {
 		files = s.AgentSessionSkills
 	}
-	return &sessionpreset.Engine{Files: files, Tools: cloudAgentPresetCompiler{visionEnabled: s.cloudAgentVisionEnabled}, Programs: cloudAgentPresetPrograms{}}
+	return &sessionpreset.Engine{Files: files, Tools: cloudAgentPresetCompiler{visionEnabled: visionEnabledFor(s.repo, s.ModelRuntime)}, Programs: cloudAgentPresetPrograms{}}
 }
 func sessionPresetSnapshots(snapshots []cloudAgentSkill) ([]sessionskill.Snapshot, error) {
 	return sessionskill.SnapshotsFromFrozen(snapshots)

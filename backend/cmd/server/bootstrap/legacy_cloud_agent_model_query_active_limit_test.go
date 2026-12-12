@@ -52,7 +52,7 @@ func TestCloudAgentModelQueryWhenActiveTaskLimitReached(t *testing.T) {
 		t.Fatalf("initial query has no priced candidate: %+v", first)
 	}
 	candidate := first.Models[0]
-	resolved, err := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
+	resolved, err := s.AgentMedia.ResolveSelection("user", candidate.SelectionID)
 	if err != nil {
 		t.Fatal(err)
 	}

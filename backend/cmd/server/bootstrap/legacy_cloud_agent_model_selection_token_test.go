@@ -37,7 +37,7 @@ func TestCloudAgentModelListIssuesResolvableSelectionID(t *testing.T) {
 		if strings.TrimSpace(token) == "" {
 			t.Fatalf("目录项缺少 selectionId：%+v", item)
 		}
-		selection, err := s.resolveCloudAgentSelectionID("user", token)
+		selection, err := s.AgentMedia.ResolveSelection("user", token)
 		if err != nil {
 			t.Fatalf("自己签发的 selectionId 解不开：%v", err)
 		}
@@ -60,41 +60,41 @@ func TestCloudAgentSelectionRecordIdentity(t *testing.T) {
 	if err := db.Create(&model.ChannelModel{ID: "video-cm-2", ChannelID: "channel", ModelKey: "seedance-test-2", DisplayName: "视频测试", Capability: "video", Protocol: model.ChannelInterfaceVolcengineArkVideo, CapabilityConfigJSON: "{}", BillingMode: "per_second", PriceConfigured: true, Enabled: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	first, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "video-cm"})
+	first, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "video-cm"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "video-cm-2"})
+	second, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "video-cm-2"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first == second {
 		t.Fatal("不同记录签出了相同句柄")
 	}
-	one, err := s.resolveCloudAgentSelectionID("user", first)
+	one, err := s.AgentMedia.ResolveSelection("user", first)
 	if err != nil || one.ChannelModelKey != "seedance-test" {
 		t.Fatalf("第一条记录解析错误：%+v %v", one, err)
 	}
-	two, err := s.resolveCloudAgentSelectionID("user", second)
+	two, err := s.AgentMedia.ResolveSelection("user", second)
 	if err != nil || two.ChannelModelKey != "seedance-test-2" {
 		t.Fatalf("第二条记录解析错误：%+v %v", two, err)
 	}
 	if err := db.Model(&model.ChannelModel{}).Where("id = ?", "video-cm").Update("display_name", "改名后的视频").Error; err != nil {
 		t.Fatal(err)
 	}
-	if still, err := s.resolveCloudAgentSelectionID("user", first); err != nil || still.ChannelModelID != "video-cm" {
+	if still, err := s.AgentMedia.ResolveSelection("user", first); err != nil || still.ChannelModelID != "video-cm" {
 		t.Fatalf("改名改变了记录身份：%+v %v", still, err)
 	}
 	if err := db.Delete(&model.ChannelModel{}, "id = ?", "video-cm-2").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.resolveCloudAgentSelectionID("user", second); err == nil {
+	if _, err := s.AgentMedia.ResolveSelection("user", second); err == nil {
 		t.Fatal("已删除记录的旧句柄仍然可用")
 	}
 	if err := db.Create(&model.ChannelModel{ID: "video-cm-3", ChannelID: "channel", ModelKey: "seedance-test-2", DisplayName: "视频测试", Capability: "video", Protocol: model.ChannelInterfaceVolcengineArkVideo, CapabilityConfigJSON: "{}", BillingMode: "per_second", PriceConfigured: true, Enabled: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.resolveCloudAgentSelectionID("user", second); err == nil {
+	if _, err := s.AgentMedia.ResolveSelection("user", second); err == nil {
 		t.Fatal("同键重建的记录被旧句柄选中")
 	}
 }
@@ -103,11 +103,11 @@ func TestCloudAgentSelectionRecordIdentity(t *testing.T) {
 // 给出可识别的重新查询原因。
 func TestCloudAgentSelectionIDRejectsForgeryAndCrossUser(t *testing.T) {
 	s, _, _ := agentMediaFixture(t)
-	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "video-cm"})
+	token, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "video-cm"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.resolveCloudAgentSelectionID("user", token); err != nil {
+	if _, err := s.AgentMedia.ResolveSelection("user", token); err != nil {
 		t.Fatalf("合法凭证应解开：%v", err)
 	}
 	payload, signature, _ := strings.Cut(token, ".")
@@ -125,7 +125,7 @@ func TestCloudAgentSelectionIDRejectsForgeryAndCrossUser(t *testing.T) {
 	}
 	for _, item := range cases {
 		t.Run(item.name, func(t *testing.T) {
-			_, err := s.resolveCloudAgentSelectionID(item.user, item.token)
+			_, err := s.AgentMedia.ResolveSelection(item.user, item.token)
 			var fieldErr *cloudAgentFieldArgumentError
 			if !errors.As(err, &fieldErr) || fieldErr.Field != "selectionId" {
 				t.Fatalf("应回 selectionId 字段级错误：%v", err)
@@ -137,7 +137,7 @@ func TestCloudAgentSelectionIDRejectsForgeryAndCrossUser(t *testing.T) {
 // 归一化：只给 selectionId 也能通过校验，并且填回当前的渠道与模型键供下游使用。
 func TestCloudAgentModelSelectionAcceptsSelectionID(t *testing.T) {
 	s, _, _ := agentMediaFixture(t)
-	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "video-cm"})
+	token, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "video-cm"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestCloudAgentModelSelectionAcceptsSelectionID(t *testing.T) {
 // 旧三字段、旧版本句柄、与 selectionId 混用都必须返回可识别的重新查询原因。
 func TestCloudAgentSelectionRejectsInvalidAndLegacy(t *testing.T) {
 	s, _, _ := agentMediaFixture(t)
-	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "video-cm"})
+	token, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "video-cm"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestCloudAgentSelectionRejectsInvalidAndLegacy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.resolveCloudAgentSelectionID("user", encoded+"."+signature); err == nil || !strings.Contains(cloudAgentSafeToolError(err), "旧版") {
+	if _, err := s.AgentMedia.ResolveSelection("user", encoded+"."+signature); err == nil || !strings.Contains(cloudAgentSafeToolError(err), "旧版") {
 		t.Fatalf("旧版本句柄应要求重新查询：%v", err)
 	}
 }
@@ -198,7 +198,7 @@ func TestCloudAgentSelectionRejectsInvalidAndLegacy(t *testing.T) {
 // 与旧契约混用、类型不对都必须拒绝（不静默选一个）。
 func TestCloudAgentModelSelectionRejectsSelectionIDConflicts(t *testing.T) {
 	s, _, _ := agentMediaFixture(t)
-	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "video-cm"})
+	token, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "video-cm"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestCloudAgentModelSelectionRejectsSelectionIDConflicts(t *testing.T) {
 		t.Run(item.name, func(t *testing.T) {
 			call := cloudAgentCall{ID: "selection-call"}
 			call.Function.Name, call.Function.Arguments = "generate_media", item.raw
-			_, _, err := s.prepareCloudAgentMedia(nil, nil, call)
+			_, _, err := mediaTaskForCall(s.AgentMedia, nil, nil, call)
 			var argumentErr *cloudAgentArgumentError
 			if !errors.As(err, &argumentErr) {
 				t.Fatalf("应是可纠正的参数错误：%v", err)

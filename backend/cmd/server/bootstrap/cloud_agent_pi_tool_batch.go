@@ -653,7 +653,7 @@ func (s *Host) executeCloudAgentMediaCall(run *model.CloudAgentExecution, state 
 	if cloudAgentLegacyBlockingMedia(state) {
 		return s.completeCloudAgentLegacyMediaCall(run, state, call)
 	}
-	req, plan, err := s.prepareCloudAgentMedia(run, state, call)
+	req, plan, err := mediaTaskForCall(s.AgentMedia, run, state, call)
 	if err != nil {
 		return s.cloudAgentMediaError(run, state, "admission", false, false, err)
 	}

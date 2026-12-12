@@ -73,7 +73,7 @@ func TestCloudAgentNodeModelRoundTrip(t *testing.T) {
 func agentNodeModelFixture(t *testing.T) (*Host, *gorm.DB, string, map[string]any) {
 	t.Helper()
 	s, db, _ := agentMediaFixture(t)
-	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "video-cm"})
+	token, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "video-cm"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestCloudAgentNodeModelCommandWritesAndClear(t *testing.T) {
 			if err := db.Create(record).Error; err != nil {
 				t.Fatal(err)
 			}
-			token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: record.ID})
+			token, err := s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: record.ID})
 			if err != nil {
 				t.Fatal(err)
 			}

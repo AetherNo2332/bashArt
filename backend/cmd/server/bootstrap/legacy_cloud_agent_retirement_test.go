@@ -44,7 +44,7 @@ func TestReplayRetiredSubagentSweepAndCleanupAreIdempotent(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			count, err := runlife.SweepRetiredRuns(context.Background(), s.retiredSubagentStore())
+			count, err := runlife.SweepRetiredRuns(context.Background(), retirementOwner(s.repo))
 			if err != nil || count != 1 {
 				t.Fatalf("sweep=%d: %v", count, err)
 			}
@@ -55,7 +55,7 @@ func TestReplayRetiredSubagentSweepAndCleanupAreIdempotent(t *testing.T) {
 			if stopped.Status != "failed" || !stopped.CleanupPending || stopped.NextRecoveryAt != nil {
 				t.Fatalf("retired run is still eligible or lacks durable cleanup: %+v", stopped)
 			}
-			count, err = runlife.SweepRetiredRuns(context.Background(), s.retiredSubagentStore())
+			count, err = runlife.SweepRetiredRuns(context.Background(), retirementOwner(s.repo))
 			if err != nil || count != 0 {
 				t.Fatalf("duplicate sweep=%d: %v", count, err)
 			}
@@ -103,7 +103,7 @@ func TestReplayRetiredSubagentStopRejectsStaleRevision(t *testing.T) {
 	if err := db.Model(&model.CloudAgentExecution{}).Where("id = ?", run.ID).Update("revision", stale.Revision+1).Error; err != nil {
 		t.Fatal(err)
 	}
-	err = runlife.StopRetiredRun(s.retiredSubagentStore(), stale)
+	err = runlife.StopRetiredRun(retirementOwner(s.repo), stale)
 	if !errors.Is(err, repository.ErrCreationConflict) {
 		t.Fatalf("stale sweep overwrote peer: %v", err)
 	}

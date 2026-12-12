@@ -3,6 +3,8 @@ package mediaflow
 import (
 	"errors"
 	"strings"
+
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/logicalmodel"
 )
 
@@ -71,20 +73,21 @@ func (s *Runtime) resolveCloudAgentSelectionRecord(userID, channelModelID string
 	return Selection{ChannelModelID: record.ID, ChannelID: record.ChannelID, ChannelModelKey: record.ModelKey}, nil
 }
 
-func (s *Runtime) signCloudAgentSelection(payload string) (string, error) {
-	key, err := s.deps.Models.SigningKey()
-	if err != nil {
-		return "", err
-	}
-	return logicalmodel.SignSelectionPayload(payload, key), nil
-}
-
 func (r *Runtime) ResolveSelection(userID, token string) (Selection, error) {
 	if r == nil || missing(r.deps.Models) {
 		return Selection{}, ErrUnavailable
 	}
 	return r.resolveCloudAgentSelectionID(userID, token)
 }
+
+func (r *Runtime) ResolveSplitSelection(userID, token string) (runops.SplitSelection, error) {
+	selection, err := r.ResolveSelection(userID, token)
+	if err != nil {
+		return runops.SplitSelection{}, err
+	}
+	return runops.SplitSelection{LogicalModelID: selection.LogicalModelID, ChannelID: selection.ChannelID, ModelKey: selection.ChannelModelKey}, nil
+}
+
 func (r *Runtime) ResolveSelectionRecord(userID, recordID string) (Selection, error) {
 	if r == nil || missing(r.deps.Models) {
 		return Selection{}, ErrUnavailable

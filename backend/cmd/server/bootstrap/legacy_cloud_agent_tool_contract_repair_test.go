@@ -121,7 +121,7 @@ func TestCloudAgentVisionSummarySubmissionBypassesReadGuard(t *testing.T) {
 	s, _, _ := cloudAgentVisionFixture(t)
 	state := cloudAgentRuntime{Request: agentTestRequest()}
 	state.Request.VisionEnabled = true
-	first, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, cloudAgentStoryboardCall(t, "canvas_inspect_image", "first", map[string]any{"nodeId": "cat"}))
+	first, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, cloudAgentStoryboardCall(t, "canvas_inspect_image", "first", map[string]any{"nodeId": "cat"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,11 +131,11 @@ func TestCloudAgentVisionSummarySubmissionBypassesReadGuard(t *testing.T) {
 	state.Canonical.Messages = []map[string]any{{"role": "user", "content": cloudAgentImageContentParts(image)}}
 	summary := map[string]any{"short": "red pixel", "detailed": map[string]any{"subjects": []any{"pixel"}}}
 	call := cloudAgentStoryboardCall(t, "canvas_inspect_image", "save", map[string]any{"nodeId": "cat", "sha256": image.ResourceSHA, "summary": summary})
-	if _, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, call); err == nil {
+	if _, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, call); err == nil {
 		t.Fatal("durable history alone cannot prove that an image reached the model")
 	}
 	state.cloudAgentRecordImageDeliverySHA(state.Canonical)
-	result, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, call)
+	result, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, call)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestCloudAgentVisionSummarySubmissionBypassesReadGuard(t *testing.T) {
 	if err := s.persistCloudAgentVisionCache(runtime, "user", "agent-canvas", saved); err != nil {
 		t.Fatal(err)
 	}
-	again, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, cloudAgentStoryboardCall(t, "canvas_inspect_image", "cached", map[string]any{"nodeId": "cat"}))
+	again, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, cloudAgentStoryboardCall(t, "canvas_inspect_image", "cached", map[string]any{"nodeId": "cat"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,13 +159,13 @@ func TestCloudAgentVisionSummarySubmissionBypassesReadGuard(t *testing.T) {
 	}
 	state.Canonical.Messages = nil
 	state.DeliveredImageSHAs = nil
-	if _, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, call); err == nil {
+	if _, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, call); err == nil {
 		t.Fatal("accepted an observation without a delivered image")
 	}
 	args := map[string]any{"nodeId": "cat", "sha256": strings.Repeat("a", 64), "summary": summary}
 	raw, _ := json.Marshal(args)
 	call.Function.Arguments = string(raw)
-	if _, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, call); err == nil {
+	if _, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, call); err == nil {
 		t.Fatal("accepted stale SHA")
 	}
 }

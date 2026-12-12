@@ -48,7 +48,7 @@ func piLeaseStore(s *Host) *pistore.LeaseStore {
 	return &pistore.LeaseStore{
 		Repo:         s.repo,
 		Scheduler:    s.AgentSchedulerRuntime,
-		Retirement:   s.retiredSubagentStore(),
+		Retirement:   retirementOwner(s.repo),
 		Control:      runliestore.ControlMutator{Repo: s.repo, Codec: cloudAgentControlCodec()},
 		Retired:      retiredSubagentExecutionError,
 		FailRecovery: failWorkerRecovery,
@@ -323,7 +323,7 @@ func (s *Host) checkpointCloudAgentToolCall(run *model.CloudAgentExecution, stat
 }
 func (s *Host) readCloudAgentToolOutsideCheckpoint(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool) (reads cloudAgentToolOutsideReads, budgetExhausted bool) {
 	if allowed && call.Function.Name == "canvas_inspect_image" && state.Request.VisionEnabled {
-		reads.inspectionResult, reads.inspectionErr = s.prepareCloudAgentImageInspection(run.UserID, state.Request.CanvasID, state, call)
+		reads.inspectionResult, reads.inspectionErr = inspectCheckpointImage(s.AgentMedia, run.UserID, state.Request.CanvasID, state, call)
 		if errors.Is(reads.inspectionErr, errCloudAgentImageInspectionBudget) {
 			return reads, true
 		}

@@ -384,7 +384,7 @@ func TestCloudAgentVisionBudgetFollowsCanvasImageCount(t *testing.T) {
 	state := cloudAgentRuntime{Request: agentTestRequest(), ImageInspectCalls: cloudAgentMinImageInspectionCallsPerRun}
 	state.Request.VisionEnabled = true
 	call := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-cat", map[string]any{"nodeId": "cat"})
-	if _, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, call); err != nil {
+	if _, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, call); err != nil {
 		t.Fatalf("32-node canvas must still have budget left: %v", err)
 	}
 
@@ -394,7 +394,7 @@ func TestCloudAgentVisionBudgetFollowsCanvasImageCount(t *testing.T) {
 		t.Fatalf("32-node canvas must raise the budget above the minimum, got %d", limit)
 	}
 	state.ImageInspectCalls = limit
-	_, err = s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, call)
+	_, err = inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, call)
 	if !errors.Is(err, errCloudAgentImageInspectionBudget) {
 		t.Fatalf("expected budget exhaustion at the dynamic limit, got %v", err)
 	}
@@ -414,7 +414,7 @@ func TestCloudAgentVisionReusesConfirmedObservationAndAllowsRefresh(t *testing.T
 	}
 	before := state.ImageInspectCalls
 	call := cloudAgentStoryboardCall(t, "canvas_inspect_image", "inspect-cat", map[string]any{"nodeId": "cat"})
-	result, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, call)
+	result, err := inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, call)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +435,7 @@ func TestCloudAgentVisionReusesConfirmedObservationAndAllowsRefresh(t *testing.T
 		t.Fatalf("observation reuse must not consume the inspection budget: %d -> %d", before, state.ImageInspectCalls)
 	}
 	refresh := cloudAgentStoryboardCall(t, "canvas_inspect_image", "refresh-cat", map[string]any{"nodeId": "cat", "refresh": true})
-	result, err = s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, refresh)
+	result, err = inspectCheckpointImage(s.AgentMedia, "user", "agent-canvas", &state, refresh)
 	if err != nil {
 		t.Fatal(err)
 	}

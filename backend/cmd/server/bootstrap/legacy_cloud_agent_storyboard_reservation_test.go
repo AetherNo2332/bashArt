@@ -74,7 +74,7 @@ func TestCloudAgentStoryboardRowQueryCreatesReservedTask(t *testing.T) {
 	if duration <= 0 {
 		t.Fatalf("storyboard row duration missing: %s", raw)
 	}
-	resolved, err := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
+	resolved, err := s.AgentMedia.ResolveSelection("user", candidate.SelectionID)
 	if err != nil {
 		t.Fatal(err)
 	}

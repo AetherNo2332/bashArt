@@ -14,6 +14,7 @@ import (
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/platform"
 	taskmod "yingce/backend/internal/task"
 
@@ -343,7 +344,10 @@ func (s *Host) ResolveAgentCanvasNodeSelection(tx *repository.Repository, userID
 	if err != nil {
 		return runops.NodeSelection{}, err
 	}
-	selection, err := s.resolveCloudAgentSelectionID(userID, token, runtime)
+	if runtime == nil {
+		runtime = s.AgentMedia
+	}
+	selection, err := runtime.ResolveSelection(userID, token)
 	return runops.NodeSelection{LogicalModelID: selection.LogicalModelID, ChannelModelID: selection.ChannelModelID, ChannelID: selection.ChannelID, ModelKey: selection.ChannelModelKey}, err
 }
 
@@ -351,7 +355,11 @@ func (s *Host) IssueAgentCanvasNodeSelection(userID, id string) (string, error) 
 	if s == nil {
 		return "", runops.ErrUnavailable
 	}
-	return s.issueCloudAgentSelectionID(userID, cloudAgentSelection{ChannelModelID: id})
+	key, err := s.SettingsEncryptionKey()
+	if err != nil {
+		return "", err
+	}
+	return logicalmodel.IssueSelectionToken(userID, id, key)
 }
 
 func cloudAgentCanvasEventRecorder(runID string, state *cloudAgentRuntime) canvasruntime.MutationRecorder {

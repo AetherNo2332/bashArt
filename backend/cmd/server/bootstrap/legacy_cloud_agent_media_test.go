@@ -321,13 +321,13 @@ func TestCloudAgentMediaReferenceAndSnapshotGuards(t *testing.T) {
 	if err := db.Model(&model.Resource{}).Where("id = ?", "ref-one").Update("status", "uploading").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, a)); err == nil {
+	if _, _, err := mediaTaskForCall(s.AgentMedia, run, &state, agentMediaPublicCall(t, s, a)); err == nil {
 		t.Fatal("unready asset accepted")
 	}
 	if err := db.Model(&model.Resource{}).Where("id = ?", "ref-one").Update("user_id", "other").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, a)); err == nil {
+	if _, _, err := mediaTaskForCall(s.AgentMedia, run, &state, agentMediaPublicCall(t, s, a)); err == nil {
 		t.Fatal("cross-user asset accepted")
 	}
 }
@@ -397,7 +397,7 @@ func TestCloudAgentMediaRejectAndInvalidModelDoNotCreateTasks(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			s, db, a := agentMediaFixture(t)
 			if scenario == "invalid-model" {
-				a.SelectionID, _ = s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "video-cm"})
+				a.SelectionID, _ = s.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "video-cm"})
 				if err := db.Delete(&model.ChannelModel{}, "id = ?", "video-cm").Error; err != nil {
 					t.Fatal(err)
 				}
@@ -475,7 +475,7 @@ func TestCloudAgentMediaRejectAndInvalidModelDoNotCreateTasks(t *testing.T) {
 func TestCloudAgentMediaChangedCanvasRollsBackAdmission(t *testing.T) {
 	s, db, a := agentMediaFixture(t)
 	run, state := agentMediaPiRun(t, s, db, a, "auto")
-	req, plan, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, a))
+	req, plan, err := mediaTaskForCall(s.AgentMedia, run, &state, agentMediaPublicCall(t, s, a))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +515,7 @@ func TestCloudAgentMediaFillsMissingSnapshotHash(t *testing.T) {
 	want := a.SnapshotHash
 	a.SnapshotHash = ""
 	run, state := agentMediaPiRun(t, s, db, a, "auto", "fill-missing-snapshot")
-	_, plan, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, a))
+	_, plan, err := mediaTaskForCall(s.AgentMedia, run, &state, agentMediaPublicCall(t, s, a))
 	if err != nil {
 		t.Fatalf("missing snapshotHash should be filled from current canvas: %v", err)
 	}
@@ -810,7 +810,7 @@ func TestCloudAgentAutoMediaSubmitsWithoutApproval(t *testing.T) {
 	// Admission failures are still non-billed tool failures and do not create an
 	// approval or a draft task.
 	invalidService, invalidDB, invalidArgs := agentMediaFixture(t)
-	invalidArgs.SelectionID, _ = invalidService.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "video-cm"})
+	invalidArgs.SelectionID, _ = invalidService.AgentMedia.IssueSelection("user", cloudAgentSelection{ChannelModelID: "video-cm"})
 	if err := invalidDB.Delete(&model.ChannelModel{}, "id = ?", "video-cm").Error; err != nil {
 		t.Fatal(err)
 	}
@@ -872,11 +872,11 @@ func TestCloudAgentMediaPromptCountsUnicodeCharacters(t *testing.T) {
 	run, state := agentMediaPiRun(t, s, db, a, "auto")
 	const mentions = "@图片1 @图片2"
 	a.Prompt = strings.Repeat("镜", 16000-len([]rune(mentions))) + mentions
-	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, a)); err != nil {
+	if _, _, err := mediaTaskForCall(s.AgentMedia, run, &state, agentMediaPublicCall(t, s, a)); err != nil {
 		t.Fatal(err)
 	}
 	a.Prompt += "头"
-	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, a)); err == nil || !strings.Contains(err.Error(), "16001") {
+	if _, _, err := mediaTaskForCall(s.AgentMedia, run, &state, agentMediaPublicCall(t, s, a)); err == nil || !strings.Contains(err.Error(), "16001") {
 		t.Fatal("missing exact character count")
 	}
 }
