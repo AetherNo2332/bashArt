@@ -48,7 +48,7 @@ func TestCanvasCommandServicesStrictWiresAuthorizerAndSink(t *testing.T) {
 	if cmds == nil || tasks == nil {
 		t.Fatal("strict services are nil")
 	}
-	if service.Canvas() == nil {
+	if service.CanvasService == nil {
 		t.Fatal("canvas runtime not installed")
 	}
 	sink, err := service.CanvasTaskResultSink()

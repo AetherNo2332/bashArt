@@ -65,7 +65,7 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 	if svc.AnalyticsApplication == nil {
 		return errors.New("analytics runtime unavailable")
 	}
-	canvasRuntime, err := newCanvasRuntime(repo, svc, svc.CanvasRealtimeHub())
+	canvasRuntime, err := newCanvasRuntime(repo, svc, svc.CanvasRealtime)
 	if err != nil {
 		return err
 	}

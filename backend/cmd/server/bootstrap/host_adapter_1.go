@@ -173,7 +173,7 @@ func (s *Host) CanvasCommandServicesStrict() (*commands.Service, *tasks.Service,
 	if s.repo == nil {
 		return nil, nil, commands.ErrRepositoryRequired
 	}
-	if s.canvasCommands == nil || s.canvasTasks == nil || s.canvasResultSink == nil || s.canvasResultRouter == nil || s.canvas == nil {
+	if s.canvasCommands == nil || s.canvasTasks == nil || s.canvasResultSink == nil || s.canvasResultRouter == nil || s.CanvasService == nil {
 		return nil, nil, canvasapp.ErrUnavailable
 	}
 	return s.canvasCommands, s.canvasTasks, nil

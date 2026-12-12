@@ -38,11 +38,11 @@ func newStep15RepositoryAuthorityFixture(t *testing.T) (*repository.Repository, 
 	if configured == nil || configured == original || configured != svc.HostRepository() {
 		t.Fatal("composition root did not receive the single configured repository")
 	}
-	runtime, err := newCanvasRuntime(configured, svc, svc.CanvasRealtimeHub())
+	runtime, err := newCanvasRuntime(configured, svc, svc.CanvasRealtime)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.repo != configured || runtime.Hub != svc.CanvasRealtimeHub() {
+	if runtime.repo != configured || runtime.Hub != svc.CanvasRealtime {
 		t.Fatal("canvas bundle replaced repository or realtime authority")
 	}
 	return original, runtime

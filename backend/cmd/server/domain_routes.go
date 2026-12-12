@@ -103,7 +103,7 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 	skillCatalog := skills.New(repo, dataDir, runLoop)
 	skillCatalog.StartSyncWorker(context.Background())
 	cmds, _ := svc.CanvasCommandServices()
-	canvasDomain := svc.Canvas()
+	canvasDomain := svc.CanvasService
 	promptCatalog := prompts.New(repo, admin)
 	runtime := svc.Platform()
 	execution := agentExecutionAdapter{Host: svc}
@@ -134,7 +134,7 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 		CanvasHistory:  canvasDomain,
 		CanvasShots:    canvasDomain,
 		CanvasShares:   canvasDomain,
-		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtimeHub()),
+		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtime),
 		CanvasCLI:      svc,
 		Auth:           handler.AuthPorts{Auth: svc.AuthApplication, Runtime: runtime, Session: svc},
 		Workbench: handler.WorkbenchPorts{Catalog: workbench.New(repo, admin, svc, workbench.FeatureGateFunc(func(kind string) error {

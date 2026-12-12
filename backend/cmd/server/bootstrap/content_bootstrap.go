@@ -9,10 +9,10 @@ import (
 
 // Install content runtimes after model, resources and their host authorities.
 func composeContentRuntimes(repo *repository.Repository, svc *Host, dataDir string) error {
-	if svc == nil || svc.Canvas() == nil || svc.ResourceService == nil || svc.StorageApplication == nil {
+	if svc == nil || svc.CanvasService == nil || svc.ResourceService == nil || svc.StorageApplication == nil {
 		return errors.New("content dependencies unavailable")
 	}
-	runApp, err := newCreationApplication(repo, svc, svc.Canvas().ValidateCanvasMediaAssets)
+	runApp, err := newCreationApplication(repo, svc, svc.CanvasService.ValidateCanvasMediaAssets)
 	if err != nil {
 		return err
 	}

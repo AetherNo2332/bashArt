@@ -82,7 +82,7 @@ func newService(repo *repository.Repository, dataDir string) *Host {
 			return service.terminateCloudAgent(run, message)
 		},
 	})
-	service.canvasRealtime = canvasRealtime
+	service.CanvasRealtime = canvasRealtime
 	configureHostFoundation(service, service.repo)
 	return service
 }
@@ -169,14 +169,14 @@ func (s *Host) SetCanvasRuntime(cmds *commands.Service, ts *tasks.Service, sink 
 	if (value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface) && value.IsNil() {
 		return canvasapp.ErrUnavailable
 	}
-	if s.canvasCommands != nil || s.canvasTasks != nil || s.canvasResultSink != nil || s.canvas != nil {
+	if s.canvasCommands != nil || s.canvasTasks != nil || s.canvasResultSink != nil || s.CanvasService != nil {
 		return errors.New("canvas runtime already installed")
 	}
-	if s.canvasRealtime != nil && s.canvasRealtime != hub {
+	if s.CanvasRealtime != nil && s.CanvasRealtime != hub {
 		return errors.New("canvas realtime authority differs")
 	}
 	s.canvasCommands, s.canvasTasks, s.canvasResultSink, s.canvasResultRouter = cmds, ts, sink, router
-	s.canvas, s.canvasHost, s.canvasRealtime = domain, host, hub
+	s.CanvasService, s.canvasHost, s.CanvasRealtime = domain, host, hub
 	return nil
 }
 
@@ -192,20 +192,6 @@ func (s *Host) AgentTextHooks() text.Host {
 		StrictToolsCompatibilityError: isAgentStrictToolsCompatibilityError, RememberStrictToolsRejected: cloudAgentRememberStrictToolsRejected,
 		StopReasons: text.StopReasonHooks{ApplyStopReason: runops.ApplyStopReason, ApplyStopFacts: runops.ApplyStopFacts,
 			ResponsesStopReason: runops.ResponsesStopReason, ResponsesStatusFailed: agentruntime.CloudAgentResponsesStatusFailed}}
-}
-
-func (s *Host) Canvas() *canvas.Service {
-	if s == nil {
-		return nil
-	}
-	return s.canvas
-}
-
-func (s *Host) CanvasRealtimeHub() *canvas.RealtimeHub {
-	if s == nil {
-		return nil
-	}
-	return s.canvasRealtime
 }
 
 func (s *Host) GrantTaskTarget(ctx context.Context, p identity.Principal, target taskmod.TargetRef) (identity.Grant, error) {

@@ -114,7 +114,7 @@ func prepareStep17AgentFoundation(repo *repository.Repository, svc *Host, dataDi
 	svc.AgentSessionHistory = history
 	svc.AgentOperationsRuntime = operations
 	svc.AgentSessionEvents = events
-	svc.AgentPresencePublisher = agentadapter.NewSessionPresence(svc.CanvasRealtimeHub())
+	svc.AgentPresencePublisher = agentadapter.NewSessionPresence(svc.CanvasRealtime)
 	return prepareStep17CanvasOperations(repo, svc)
 }
 

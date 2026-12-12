@@ -48,7 +48,7 @@ func TestPurgeAssetsBatchSharedResourcesAndHistory(t *testing.T) {
 	if err := db.Exec("CREATE TRIGGER fail_batch_resource_delete BEFORE DELETE ON resources BEGIN SELECT RAISE(ABORT, 'forced failure'); END;").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Canvas().PurgeUserAssets("user-1", []string{"first", "second"}); err == nil {
+	if err := svc.CanvasService.PurgeUserAssets("user-1", []string{"first", "second"}); err == nil {
 		t.Fatal("expected rollback")
 	}
 	assertCount(&model.Asset{}, 3)
@@ -61,7 +61,7 @@ func TestPurgeAssetsBatchSharedResourcesAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := svc.Canvas().PurgeUserAssets("user-1", []string{"first", " second ", "first"}); err != nil {
+	if err := svc.CanvasService.PurgeUserAssets("user-1", []string{"first", " second ", "first"}); err != nil {
 		t.Fatal(err)
 	}
 	assertCount(&model.Asset{}, 1)

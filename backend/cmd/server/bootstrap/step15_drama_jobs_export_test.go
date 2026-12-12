@@ -29,7 +29,7 @@ func newDramaExportTestRuntime(t *testing.T) (*drama.Runtime, *gorm.DB, string) 
 	t.Helper()
 	svc, db, dataDir := newDramaExportTestService(t)
 	repo := repository.New(db)
-	creationRun, err := newCreationApplication(repo, svc, svc.Canvas().ValidateCanvasMediaAssets)
+	creationRun, err := newCreationApplication(repo, svc, svc.CanvasService.ValidateCanvasMediaAssets)
 	if err != nil {
 		t.Fatal(err)
 	}

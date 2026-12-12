@@ -135,7 +135,7 @@ func TestCloudAgentCanvasPatchesPersistDraftSubmissionAndAllTerminalStates(t *te
 			if draftRev < 1 || subRev != draftRev+1 || compRev != subRev+1 {
 				t.Fatalf("discontinuous Agent revision: draft=%v submit=%v complete=%v", draft["revision"], submission["revision"], completion["revision"])
 			}
-			history, err := s.Canvas().CanvasHistory("user", "agent-canvas")
+			history, err := s.CanvasService.CanvasHistory("user", "agent-canvas")
 			if err != nil || len(history.Snapshots) == 0 || history.CurrentRevision != compRev {
 				t.Fatalf("Agent save did not retain history/revision: %+v %v", history, err)
 			}

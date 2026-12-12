@@ -249,7 +249,7 @@ func (p resourceTestPolicy) ResourcePolicy() (resource.Policy, error) {
 }
 
 func newResourceTestRuntime(repo *repository.Repository, svc *Host, dataDir string) (*resource.Service, error) {
-	if svc == nil || repo == nil || svc.Platform() == nil || svc.StorageApplication == nil || svc.Canvas() == nil {
+	if svc == nil || repo == nil || svc.Platform() == nil || svc.StorageApplication == nil || svc.CanvasService == nil {
 		return nil, resource.ErrUnavailable
 	}
 	if svc.GeneratedMediaFallback == nil {
@@ -273,7 +273,7 @@ func newResourceTestRuntime(repo *repository.Repository, svc *Host, dataDir stri
 		Locker: svc.ResourceStorageLocker(), Worker: svc.WorkerRuntime(), DataDir: dataDir, WorkerID: svc.ResourceWorkerID(),
 		SigningKey: svc.SettingsEncryptionKey, RuntimeSetting: svc.StorageSettingWithRuntimePolicy, OpenPlayback: svc.OpenResourcePlaybackRange,
 		StartPlayback: svc.MaybeStartPlaybackTranscode, Activity: svc.RecordResourceActivity, AppearanceReferences: svc.ResourceAppearanceReferences,
-		CleanupAnnouncementDrafts: func() { svc.AnnouncementSupport.CleanupStaleAnnouncementImageDrafts() }, DeleteArchivedAsset: svc.Canvas().DeleteUserAsset,
+		CleanupAnnouncementDrafts: func() { svc.AnnouncementSupport.CleanupStaleAnnouncementImageDrafts() }, DeleteArchivedAsset: svc.CanvasService.DeleteUserAsset,
 		RecordStorageResult: func(key string, err error) {
 			svc.GeneratedMediaFallback.RecordResourceStorageResult(key, err)
 		}, LogAPICall: svc.LogAPICall, PutObjectContext: func(ctx context.Context, setting storage.Settings, key, mime string, size int64, body io.Reader) (string, error) {
