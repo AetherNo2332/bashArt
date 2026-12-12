@@ -24,8 +24,6 @@ import (
 
 	"yingce/backend/internal/provider/text"
 
-	"yingce/backend/internal/sms"
-
 	taskapp "yingce/backend/internal/task/application"
 	tasks "yingce/backend/internal/task/canvasbinding"
 
