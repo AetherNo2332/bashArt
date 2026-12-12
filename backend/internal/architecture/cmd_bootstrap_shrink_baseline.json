@@ -147,7 +147,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 22441,
+  "total_lines": 22435,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",

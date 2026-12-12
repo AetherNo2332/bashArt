@@ -16,6 +16,9 @@ import (
 
 func withPluginRuntimeTestState(svc *Host, runtime *plugincenter.Runtime) *Host {
 	if svc != nil {
+		if svc.pluginState == nil {
+			svc.pluginState = plugincenter.NewRuntimeState()
+		}
 		svc.ConfigurePluginRuntime(runtime, nil)
 	}
 	return svc

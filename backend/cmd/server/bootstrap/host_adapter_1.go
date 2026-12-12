@@ -94,12 +94,6 @@ func (s *Host) PluginRuntime() *plugincenter.Runtime {
 }
 
 func (s *Host) ConfigurePluginRuntime(runtime *plugincenter.Runtime, err error) {
-	if s == nil {
-		return
-	}
-	if s.pluginState == nil {
-		s.pluginState = plugincenter.NewRuntimeState()
-	}
 	s.pluginState.Set(runtime, err)
 }
 
