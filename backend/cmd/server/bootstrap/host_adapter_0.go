@@ -13,7 +13,6 @@ import (
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/channeladmin"
 
-	updateadmin "yingce/backend/internal/hostupdate/admin"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
@@ -256,12 +255,6 @@ func (s *Host) appendAdminAudit(actor *model.User, action, targetType, targetID,
 
 func newAdminAuditEvent(actor *model.User, action, targetType, targetID, summary string, metadata any) (*model.AdminAuditEvent, error) {
 	return channeladmin.NewAdminAuditEvent(actor, action, targetType, targetID, summary, metadata)
-}
-
-func (s *Host) ConfigureUpdateManager(manager updateadmin.UpdateManager) {
-	if s != nil && s.AdminUpdates != nil {
-		s.AdminUpdates.ConfigureUpdateManager(manager)
-	}
 }
 
 func (s *Host) ClearAdminMemoryCaches() int {

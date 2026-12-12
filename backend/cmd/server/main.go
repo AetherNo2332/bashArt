@@ -93,7 +93,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	if updaterToken := strings.TrimSpace(os.Getenv("CANVAS_UPDATER_TOKEN")); updaterToken != "" {
-		svc.ConfigureUpdateManager(updaterclient.New(env("CANVAS_UPDATER_SOCKET", "/run/open-ai-canvas-updater/updater.sock"), updaterToken))
+		svc.AdminUpdates.ConfigureUpdateManager(updaterclient.New(env("CANVAS_UPDATER_SOCKET", "/run/open-ai-canvas-updater/updater.sock"), updaterToken))
 	}
 	handler.ConfigureTaskCenter(svc.TaskCenter)
 	domains, err := newCanvasAPIDomains(repo, dataDir, svc)
