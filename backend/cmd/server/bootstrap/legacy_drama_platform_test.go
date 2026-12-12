@@ -70,7 +70,8 @@ func TestDramaPlatformJobReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 重启后的调度器只读到未更新的作业行（TaskID 为空、无历次提交），用同样的输入再次提交。
-	restartedService := &Host{repo: f.svc.repo, dataDir: f.svc.dataDir, coordinator: f.svc.coordinator}
+	restartedService := &Host{repo: f.svc.repo, dataDir: f.svc.dataDir}
+	restartedService.platform = f.svc.platform
 	injectStep16TimelineTaskOwner(t, restartedService)
 	if restartedService.TaskApplication == f.svc.TaskApplication {
 		t.Fatal("restarted scheduler must construct a new task cancellation owner")

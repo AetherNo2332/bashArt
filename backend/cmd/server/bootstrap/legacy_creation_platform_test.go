@@ -16,6 +16,7 @@ import (
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
 
@@ -52,7 +53,9 @@ func newPlatformImageFixtureOn(t *testing.T, db *gorm.DB) *platformImageFixture 
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := injectFinanceTestRuntime(t, &Host{repo: repository.New(db), dataDir: t.TempDir(), coordinator: platformTestCoordinator(t, db.Dialector.Name())})
+	svc := &Host{repo: repository.New(db), dataDir: t.TempDir()}
+	svc.platform = platform.New(svc.repo, platformTestCoordinator(t, db.Dialector.Name()), platformHost{svc: svc})
+	svc = injectFinanceTestRuntime(t, svc)
 	injectResourceTestRuntime(t, svc)
 	injectStep16TimelineTaskOwner(t, svc)
 	calls, failStatus := &atomic.Int32{}, &atomic.Int32{}

@@ -345,7 +345,6 @@ type Host struct {
 	storageReservations    *storage.ReservationState
 	process                *platform.Process
 	platformMu             sync.Mutex
-	coordinator            *platform.Coordinator
 	platform               *platform.Service
 	taskBillingCoordinator *taskruntime.BillingCoordinator
 	// taskControl authorizes declared task targets at submission time. It is a

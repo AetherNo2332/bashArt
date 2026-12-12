@@ -29,8 +29,7 @@ func TestProtocolTextMultimodalGeminiTaskRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.dataDir = t.TempDir()
-	svc.coordinator = platform.NewCoordinatorWithRedis(nil, "protocol-text-multimodal")
-	svc.platform = platform.New(svc.repo, svc.coordinator, platformHost{svc: svc})
+	svc.platform = platform.New(svc.repo, platform.NewCoordinatorWithRedis(nil, "protocol-text-multimodal"), platformHost{svc: svc})
 	center, err := newPluginRuntime(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

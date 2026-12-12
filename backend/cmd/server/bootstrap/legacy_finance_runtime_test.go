@@ -145,12 +145,12 @@ func injectFinanceTestRuntime(t *testing.T, svc *Host) *Host {
 	if svc == nil || svc.repo == nil {
 		t.Fatal("finance fixture requires repository")
 	}
-	if svc.coordinator == nil {
+	if svc.PlatformCoordinator() == nil {
 		coordinator, err := platform.NewCoordinator("sqlite")
 		if err != nil {
 			t.Fatal(err)
 		}
-		svc.coordinator = coordinator
+		svc.platform = platform.New(svc.repo, coordinator, platformHost{svc: svc})
 	}
 	if svc.dataDir == "" {
 		svc.dataDir = t.TempDir()

@@ -14,7 +14,7 @@ import (
 func canvasOpApprovalFixture(t *testing.T) (*Host, *model.CloudAgentExecution, *cloudAgentRuntime, []byte) {
 	t.Helper()
 	s, db := canvasCommandFixture(t)
-	s.coordinator = platform.NewCoordinatorWithRedis(nil, "canvas-op-approval-test")
+	s.platform = platform.New(s.repo, platform.NewCoordinatorWithRedis(nil, "canvas-op-approval-test"), platformHost{svc: s})
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	created, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")

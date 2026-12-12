@@ -631,7 +631,7 @@ func injectAdminRecordingTestRuntime(t *testing.T, svc *Host) *Host {
 func injectAdminPerformanceTestRuntime(t *testing.T, svc *Host) *Host {
 
 	t.Helper()
-	domain, err := systeminfo.NewAdminService(systeminfo.AdminOptions{Store: step14TestAdminSystemStore{Repository: svc.repo}, Coordinator: step14TestAdminCoordinator{source: svc.coordinator}, Host: svc, Audit: step14TestAdminAuditAdapter{domain: channeladmin.New(svc.repo, channeladmin.Deps{})}, DataDir: svc.dataDir})
+	domain, err := systeminfo.NewAdminService(systeminfo.AdminOptions{Store: step14TestAdminSystemStore{Repository: svc.repo}, Coordinator: step14TestAdminCoordinator{source: svc.PlatformCoordinator()}, Host: svc, Audit: step14TestAdminAuditAdapter{domain: channeladmin.New(svc.repo, channeladmin.Deps{})}, DataDir: svc.dataDir})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ func canvasPlanStateFixture(t *testing.T, ledger *canvasruntime.CanvasReadLedger
 	t.Helper()
 	s, db := canvasCommandFixture(t)
 	// 检查点事务会解析运行时策略；测试 Service 是字面量，需补上无 Redis 的协调器。
-	s.coordinator = platform.NewCoordinatorWithRedis(nil, "canvas-plan-state-test")
+	s.platform = platform.New(s.repo, platform.NewCoordinatorWithRedis(nil, "canvas-plan-state-test"), platformHost{svc: s})
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	created, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")

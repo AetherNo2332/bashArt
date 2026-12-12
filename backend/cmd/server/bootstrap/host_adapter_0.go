@@ -125,7 +125,7 @@ func (s *Host) Platform() *platform.Service {
 	s.platformMu.Lock()
 	defer s.platformMu.Unlock()
 	if s.platform == nil {
-		s.platform = platform.New(s.repo, s.coordinator, platformHost{svc: s})
+		s.platform = platform.New(s.repo, nil, platformHost{svc: s})
 	}
 	return s.platform
 }
@@ -150,10 +150,11 @@ func (s *Host) Close() error {
 			return err
 		}
 	}
-	if s.coordinator == nil || !s.coordinator.HasRedis() {
+	coordinator := s.PlatformCoordinator()
+	if coordinator == nil || !coordinator.HasRedis() {
 		return nil
 	}
-	return s.coordinator.Redis().Close()
+	return coordinator.Redis().Close()
 }
 
 type OSSSettingRequest = settingsapp.OSSSettingRequest
@@ -286,7 +287,7 @@ func (s *Host) PlatformCoordinator() *platform.Coordinator {
 	if s == nil {
 		return nil
 	}
-	return s.coordinator
+	return s.Platform().Coordinator
 }
 
 func (s *Host) DecryptTaskInputJSON(raw string) (string, error) {

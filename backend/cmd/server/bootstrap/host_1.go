@@ -69,7 +69,7 @@ func newService(repo *repository.Repository, dataDir string) *Host {
 	repo = repo.WithCanvasChangeNotifier(func(change repository.CanvasChange) {
 		canvasRealtime.PublishCanvasChange(change)
 	})
-	service := &Host{repo: repo, dataDir: dataDir, storageReservations: storage.NewReservationState(), process: platform.NewProcess(), memoryDoc: document.New(repo), coordinator: coordinator, observability: observability.NewRuntime(4096)}
+	service := &Host{repo: repo, dataDir: dataDir, storageReservations: storage.NewReservationState(), process: platform.NewProcess(), memoryDoc: document.New(repo), observability: observability.NewRuntime(4096)}
 	service.processRuntime().SetError(err)
 	service.processRuntime().SetIdentity(kernel.NewID())
 	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})

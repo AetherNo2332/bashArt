@@ -61,7 +61,8 @@ func TestPlatformEventsResumeAndReplay(t *testing.T) {
 		cursor := submitted.NextCursor
 
 		// 进程重启：新的 Service 只共享数据库，worker 完成任务。
-		restarted := &Host{repo: f.svc.repo, dataDir: f.svc.dataDir, coordinator: f.svc.coordinator}
+		restarted := &Host{repo: f.svc.repo, dataDir: f.svc.dataDir}
+		restarted.platform = f.svc.platform
 		injectFinanceTestRuntime(t, restarted)
 		injectStep16TimelineTaskOwner(t, restarted)
 		if restarted.TaskApplication == f.svc.TaskApplication {
