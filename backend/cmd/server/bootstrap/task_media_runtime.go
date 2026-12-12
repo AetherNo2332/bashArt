@@ -74,7 +74,7 @@ func newTaskMediaRuntime(o taskMediaOptions) (*taskapp.MediaRuntime, *resourceap
 			return taskapp.MediaPolicy{GeneratedFileMB: p.Resource.GeneratedFileMB}, e
 		},
 		Encrypt: s.EncryptSettingSecret, Decrypt: s.DecryptSettingSecret, DecryptInput: s.DecryptTaskInputJSON, SigningKey: s.SettingsEncryptionKey,
-		RequireAdmin: s.RequireAdmin, IsDraining: s.IsDraining, Log: s.ProjectLog, LogAPICall: s.LogAPICall,
+		RequireAdmin: s.RequireAdmin, IsDraining: s.Process.IsDraining, Log: s.ProjectLog, LogAPICall: s.LogAPICall,
 		RunTask:           s.Process.Worker().GoTask,
 		MediaProject:      func(t *model.Task) (string, error) { return mediaProject(repo, t) },
 		RegisterRecovered: func(t model.Task) error { return registerRecoveredMedia(repo, s, runtime, t) },

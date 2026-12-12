@@ -22,7 +22,7 @@ func TestZeroHostSharesWorkerAndDispatcher(t *testing.T) {
 	default:
 		t.Fatal("dispatcher lost wake before first receive")
 	}
-	svc.BeginDrain()
+	svc.Process.BeginDrain()
 	if !worker.IsDraining() || svc.Process.Worker() != worker {
 		t.Fatal("drain did not reach the original worker")
 	}

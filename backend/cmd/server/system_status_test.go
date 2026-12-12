@@ -21,7 +21,7 @@ func TestSystemReadinessTracksStartupAndDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := bootstrap.New(repository.New(db), t.TempDir())
-	status := newSystemStatus(db, svc)
+	status := newSystemStatus(db, &svc.Process, svc.ValidateRuntime)
 	router := gin.New()
 	registerSystemStatusRoutes(router.Group("/api"), status)
 
@@ -41,7 +41,7 @@ func TestSystemReadinessRejectsMissingSchemaVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := bootstrap.New(repository.New(db), t.TempDir())
-	status := newSystemStatus(db, svc)
+	status := newSystemStatus(db, &svc.Process, svc.ValidateRuntime)
 	status.markStarted()
 	router := gin.New()
 	registerSystemStatusRoutes(router.Group("/api"), status)

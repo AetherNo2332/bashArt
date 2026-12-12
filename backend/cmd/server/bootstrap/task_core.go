@@ -33,7 +33,7 @@ func newTaskCore(o taskCoreOptions) (*taskapp.Runtime, error) {
 	if !ok || locker == nil {
 		return nil, taskapp.ErrUnavailable
 	}
-	e := taskapp.CreationEffects{NewID: kernel.NewID, Draining: s.IsDraining,
+	e := taskapp.CreationEffects{NewID: kernel.NewID, Draining: s.Process.IsDraining,
 		Policy: func(ctx context.Context) (taskapp.Policy, error) {
 			p, e := platform.New(repo.WithContext(ctx), s.PlatformCoordinator(), nil).RuntimePolicy()
 			return taskstore.PolicyFromRuntime(p), e

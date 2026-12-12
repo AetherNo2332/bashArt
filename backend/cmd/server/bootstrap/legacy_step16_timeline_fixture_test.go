@@ -41,7 +41,7 @@ func legacyFixtureNewStep16TimelineRuntime(repo *repository.Repository, svc *Hos
 	if repo == nil || svc == nil || svc.ResourceService == nil {
 		return nil, timelineapp.ErrUnavailable
 	}
-	return timelineapp.New(legacyFixtureStep16TimelineStore{repo}, svc.ResourceService, submit, timelineapp.Effects{Draining: svc.IsDraining,
+	return timelineapp.New(legacyFixtureStep16TimelineStore{repo}, svc.ResourceService, submit, timelineapp.Effects{Draining: svc.Process.IsDraining,
 		RequireTranscription: func() error { return svc.Platform().RequireFeature(platform.FeatureTimelineTranscription) },
 		Policy:               func() error { _, err := svc.Platform().RuntimePolicy(); return err },
 		Log:                  svc.ProjectLog})

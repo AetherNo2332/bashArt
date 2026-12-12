@@ -122,8 +122,6 @@ func (s *Host) RecordObservability(event observability.Event) {
 	s.observability.Record(event)
 }
 
-func (s *Host) BeginDrain() { s.Process.BeginDrain() }
-
 func (s *Host) StopWorker(ctx context.Context) error {
 	err := s.Process.Stop(ctx)
 	if s.observability != nil {
@@ -131,10 +129,6 @@ func (s *Host) StopWorker(ctx context.Context) error {
 	}
 	return err
 }
-
-func (s *Host) IsDraining() bool { return s.Process.IsDraining() }
-
-func (s *Host) ActiveWorkerTasks() int64 { return s.Process.ActiveTaskCount() }
 
 func stringValue(value any) string {
 	text := strings.TrimSpace(fmt.Sprint(value))

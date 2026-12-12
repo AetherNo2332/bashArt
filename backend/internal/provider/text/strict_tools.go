@@ -1,11 +1,5 @@
 package text
 
-import "yingce/backend/internal/generation"
-
-func StrictToolsEnabled(config *generation.ModelCapabilityConfig, rejected bool) bool {
-	return !rejected && config != nil && config.Text != nil && config.Text.StrictTools != nil && *config.Text.StrictTools
-}
-
 func ApplyStrictTools(body map[string]interface{}, enabled bool) {
 	if !enabled || body == nil {
 		return

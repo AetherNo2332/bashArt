@@ -21,7 +21,7 @@ var composeTaskLifecycle = func(repo *repository.Repository, s *Host, runtime *t
 		return nil, taskapp.ErrUnavailable
 	}
 	retry := lifecycleadapter.NewRetryHost(lifecycleadapter.RetryOptions{
-		Draining:     s.IsDraining,
+		Draining:     s.Process.IsDraining,
 		DecryptInput: s.DecryptTaskInputJSON,
 		RequireTaskFeatures: func(u, p, t, o, w string, raw json.RawMessage) error {
 			return s.RequireTaskGenerationFeaturesRaw(u, p, t, o, w, raw)

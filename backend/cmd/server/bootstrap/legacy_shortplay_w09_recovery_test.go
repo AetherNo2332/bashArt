@@ -190,7 +190,7 @@ func TestW09DirectExtractDrainDoesNotClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.BeginDrain()
+	svc.Process.BeginDrain()
 	if _, err := shortplayDomain(t, svc).RunExtractOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestW09DrainStopsNewTicks(t *testing.T) {
 		t.Fatalf("queue audio = %#v, %v", audio, err)
 	}
 
-	svc.BeginDrain()
+	svc.Process.BeginDrain()
 	shortplayDomain(t, svc).TickExtract(context.Background())
 	shortplayDomain(t, svc).TickAssetAudio(context.Background())
 
@@ -287,7 +287,7 @@ func TestW09DrainStopsNewTicks(t *testing.T) {
 
 // TestW09CancelledWorkerContextStopsDispatch 注入「tick 已进入、worker ctx 已被取消」：
 // BeginDrain 会 cancel worker ctx，已进入的 tick 必须在下次领取前观察到取消，不得再领取或派发。
-// 三类 tick 各测一遍；现状（修复前）为红：三个 tick 只检查 s.IsDraining()，从不读 ctx。
+// 三类 tick 各测一遍；现状（修复前）为红：三个 tick 只检查 s.Process.IsDraining()，从不读 ctx。
 func TestW09CancelledWorkerContextStopsDispatch(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -475,7 +475,7 @@ func TestW09InFlightSubmitCompletesAfterDrain(t *testing.T) {
 	svc.SetShortplayTaskHook(func(userID string, req CreateTaskRequest) (*model.Task, error) {
 		submits++
 		// 提交已经开始，此刻收到 SIGTERM：BeginDrain 置标记并取消 worker ctx。
-		svc.BeginDrain()
+		svc.Process.BeginDrain()
 		task := &model.Task{
 			ID: "task-w09-inflight", UserID: userID, ProjectID: req.ProjectID,
 			Type: req.Type, Operation: req.Operation, Prompt: req.Prompt, Status: model.TaskStatusRunning,

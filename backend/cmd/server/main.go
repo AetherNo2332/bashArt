@@ -110,7 +110,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	handler.ConfigureRuntime(svc.Platform())
-	status := newSystemStatus(db, svc)
+	status := newSystemStatus(db, &svc.Process, svc.ValidateRuntime)
 	r.Use(corsMiddleware, status.drainEventStreams)
 	api := r.Group("/api")
 	registerSystemStatusRoutes(api, status)

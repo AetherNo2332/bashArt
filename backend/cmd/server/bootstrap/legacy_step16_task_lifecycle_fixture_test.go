@@ -45,7 +45,7 @@ type legacyFixtureStep16RetryHost struct {
 	legacyFixtureStep16TaskLifecycle
 }
 
-func (h legacyFixtureStep16RetryHost) Draining() bool { return h.svc.IsDraining() }
+func (h legacyFixtureStep16RetryHost) Draining() bool { return h.svc.Process.IsDraining() }
 func (h legacyFixtureStep16RetryHost) DecryptInput(raw string) (string, error) {
 	return h.svc.DecryptTaskInputJSON(raw)
 }
