@@ -72,7 +72,7 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *bootstrap.Host, dataDirs
 		Projects:       ProjectPorts{Identity: svc, Core: boundaryTestAdapter{Host: svc}, Assets: boundaryTestAdapter{Host: svc}},
 		Library:        LibraryPorts{Identity: svc, Library: boundaryTestAdapter{Host: svc}},
 		CustomRelay:    CustomRelayPorts{Identity: svc, Messages: svc},
-		Platform:       PlatformPorts{Features: svc.Platform(), Policy: svc.Platform(), Runtime: svc.Platform(), Creation: svc.CreationPlatform(), CustomRelay: svc.Platform(), SystemProxy: svc.Platform()},
+		Platform:       PlatformPorts{Features: svc.Platform(), Policy: svc.Platform(), Runtime: svc.Platform(), Creation: svc.CreationPlatformRuntime, CustomRelay: svc.Platform(), SystemProxy: svc.Platform()},
 		Prompts:        PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
 		UserData:       UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: boundaryTestAdapter{Host: svc}, Storyboard: svc, Prompts: promptCatalog},
 		CanvasHistory:  canvasDomain,
