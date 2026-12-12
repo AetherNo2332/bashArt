@@ -47,13 +47,19 @@ func makeCanvasNodeProjectedWriteError(key string, err error) error {
 // 这个函数只校验和归一，不落库：调用方拿返回值走各自的 Field.Write / ApplyPatch。
 func (p *canvasNodeFieldProjection) normalizeProjectedWrites(node map[string]any, written map[string]bool, inputs, baseParams map[string]any) (map[string]any, error) {
 	normalized := map[string]any{}
-	if written["size"] {
+	if written["size"] || written["ratio"] {
+		// 暴露面同时接受 ratio 与 size，代码侧统一落到 options.size。
 		// The local contract stores both ratio intent and pixel presets in
 		// options.size. It has no options.ratio field.
 		raw := stringValue(inputs["size"])
+		key := "size"
+		if written["ratio"] {
+			raw = stringValue(inputs["ratio"])
+			key = "ratio"
+		}
 		ratio, err := p.aspectRatioWrite(node, raw)
 		if err != nil {
-			return nil, makeCanvasNodeProjectedWriteError("size", err)
+			return nil, makeCanvasNodeProjectedWriteError(key, err)
 		}
 		normalized["size"] = ratio
 	}

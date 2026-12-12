@@ -2,9 +2,66 @@ package canvasruntime
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 	"yingce/backend/internal/canvas/capability"
 )
+
+// writeNodeContent 是内容域唯一写入门面。暴露面的 prompt/content/composerContent 都是
+// 扁平 key；具体落在哪个物理字段由这里决定，批次 4 合并时只改这一处。
+func writeNodeContent(node map[string]any, key string, value any) error {
+	switch key {
+	case "prompt", "content", "composerContent":
+	default:
+		return cloudAgentFieldError(key, "unexpected_field", "字段不属于内容域")
+	}
+	meta := cloudAgentNodeMetadata(node)
+	if value == nil {
+		meta[key] = ""
+		return nil
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	var stored any
+	if err := json.Unmarshal(encoded, &stored); err != nil {
+		return err
+	}
+	meta[key] = stored
+	return nil
+}
+
+// writeGenerationSetting 是设定域唯一写入门面。ratio/size 等扁平 key 在这里翻译成
+// generationSettings.options，agent 与前端共用一个翻译口径。
+func writeGenerationSetting(node map[string]any, key string, value any) error {
+	if key == "modelSelection" {
+		return cloudAgentModelQueryRequired("modelSelection", "Agent 不能直接写模型身份；请在 model 字段传入 model_list 的 selectionId")
+	}
+	if !capability.IsGenerationOptionKey(key) {
+		return cloudAgentFieldError(key, "unexpected_field", "字段不属于设定域")
+	}
+	mode := canvasNodeGenerationMode(node)
+	if err := capability.WriteGenerationOption(node, key, value, mode); err != nil {
+		return cloudAgentFieldError(key, "invalid_value", err.Error())
+	}
+	return nil
+}
+
+// splitCloudAgentPatchKeys 把暴露面 patch 分成 descriptor 直写字段与域门面字段。
+func splitCloudAgentPatchKeys(normalized map[string]any) (map[string]any, []string) {
+	ordinary := map[string]any{}
+	domainKeys := []string{}
+	for key, value := range normalized {
+		if key == "content" || key == "prompt" || key == "composerContent" || capability.IsGenerationOptionKey(key) {
+			domainKeys = append(domainKeys, key)
+			continue
+		}
+		ordinary[key] = value
+	}
+	sort.Strings(domainKeys)
+	return ordinary, domainKeys
+}
 
 func applyCloudAgentNodePatch(node map[string]any, d capability.Descriptor, patch map[string]any, models *cloudAgentNodeModels) error {
 	normalized, record, err := normalizeCloudAgentNodeModelPatch(node, d, patch, models)
@@ -22,8 +79,27 @@ func applyCloudAgentNodePatch(node map[string]any, d capability.Descriptor, patc
 			return err
 		}
 	}
-	if err := d.ApplyPatch(staged, normalized); err != nil {
+	// 先按完整契约校验（含跨字段一致性），再按域门面分发写入。
+	if err := d.ValidatePatch(normalized); err != nil {
 		return cloudAgentFieldError("patch", "invalid_value", err.Error())
+	}
+	// 暴露面 key → 域门面：内容域与设定域不再经 descriptor 的 metadata 路径直写。
+	ordinary, domainKeys := splitCloudAgentPatchKeys(normalized)
+	if len(ordinary) > 0 {
+		if err := d.ApplyPatch(staged, ordinary); err != nil {
+			return cloudAgentFieldError("patch", "invalid_value", err.Error())
+		}
+	}
+	for _, key := range domainKeys {
+		if key == "content" || key == "prompt" || key == "composerContent" {
+			if err := writeNodeContent(staged, key, normalized[key]); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := writeGenerationSetting(staged, key, normalized[key]); err != nil {
+			return err
+		}
 	}
 	if _, changed := patch["model"]; changed {
 		meta := cloudAgentNodeMetadata(staged)

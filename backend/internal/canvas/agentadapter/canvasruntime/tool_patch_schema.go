@@ -6,7 +6,9 @@ import (
 	"sort"
 )
 
-var cloudAgentPatchCommonFields = map[string]bool{"title": true, "content": true, "prompt": true, "composerContent": true}
+// composerContent 暂留到批次 4：它是当前 agent 写草稿的唯一路径，物理合并进 prompt 前
+// 不能先从协议移除。generationSettings 不再作为对象暴露；ratio/size 是扁平设定域 key。
+var cloudAgentPatchCommonFields = map[string]bool{"title": true, "content": true, "prompt": true, "composerContent": true, "ratio": true}
 
 func cloudAgentPatchSchema() map[string]any {
 	properties := map[string]any{}
@@ -24,6 +26,10 @@ func cloudAgentPatchSchema() map[string]any {
 			continue
 		}
 		for key, field := range descriptor.PatchFields {
+			// 设定域的代码侧路径不进入 agent patch 协议；扁平 ratio/size 由门面翻译。
+			if key == "generationSettings" {
+				continue
+			}
 			property := field.JSONSchema()
 			kind := property["type"]
 			if !cloudAgentPatchCommonFields[key] {

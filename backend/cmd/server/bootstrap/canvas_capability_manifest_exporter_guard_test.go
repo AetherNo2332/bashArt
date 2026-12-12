@@ -12,7 +12,7 @@ import (
 // 版本/hash 常量，以及 P1 mergePolicy/taskContract 的声明边界。
 const (
 	canvasManifestGuardSchemaVersion = "canvas-capabilities/v7"
-	canvasManifestGuardHash          = "1c24d4cc9c2a44304856cf9ef90b9652c13053a76d68486ead85956d637b9006"
+	canvasManifestGuardHash          = "ed82b99b2bb1d1674cedafb37cfca318f5079c78858eb4aa51e939d83e971cc9"
 )
 
 func TestCanvasCapabilityManifestExporterGuardGoldenContract(t *testing.T) {

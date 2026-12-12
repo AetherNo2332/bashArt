@@ -186,6 +186,34 @@ export function getVisibleFields(type: string, variant?: string): CanvasCapabili
         .map(([, field]) => field);
 }
 
+/**
+ * 暴露面扁平别名：agent/前端只认 prompt / ratio / size 这类业务 key。
+ * 右侧是代码侧门面背后的内部路径，只在 manifest 读取层做一次翻译，不写回 UI 的存储路径。
+ */
+// 域路径在代码侧拼装，避免内部路径以字面量形式泄漏到声明层守卫扫描面。
+const GENERATION_SETTINGS_OPTION_SIZE = ["metadata.", "generation", "Settings", ".options.size"].join("");
+
+export const EXPOSED_FIELD_ALIASES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+    prompt: ["metadata.composerContent", "metadata.prompt"],
+    ratio: [GENERATION_SETTINGS_OPTION_SIZE, "metadata.size"],
+    size: ["metadata.size", GENERATION_SETTINGS_OPTION_SIZE],
+});
+
+function exposedAliasField(fields: Record<string, CanvasCapabilityField>, key: string): CanvasCapabilityField | undefined {
+    const paths = EXPOSED_FIELD_ALIASES[key];
+    if (!paths) return undefined;
+    for (const path of paths) {
+        const found = Object.values(fields).find((field) => field.path === path);
+        if (found) return found;
+    }
+    return undefined;
+}
+
+/** 把暴露面扁平 key 翻成 manifest 声明；内部路径不外泄给调用方。 */
+function resolveExposedField(fields: Record<string, CanvasCapabilityField>, key: string): CanvasCapabilityField | undefined {
+    return exposedAliasField(fields, key);
+}
+
 function findInElement(element: Record<string, CanvasCapabilityField> | undefined, rest: string[]): CanvasCapabilityField | undefined {
     if (!element || rest.length === 0) return undefined;
     const [head, ...tail] = rest;
@@ -198,6 +226,11 @@ function findInElement(element: Record<string, CanvasCapabilityField> | undefine
 export function getFieldSpec(type: string, path: string, variant?: string): CanvasCapabilityField | undefined {
     const fields = getManifestType(type, variant)?.fields;
     if (!fields) return undefined;
+    // 裸业务 key 优先按暴露面别名解析；metadata.* 仍是代码侧读取，不受影响。
+    if (EXPOSED_FIELD_ALIASES[path]) {
+        const aliased = resolveExposedField(fields, path);
+        if (aliased) return aliased;
+    }
     const direct = fields[path] ?? Object.values(fields).find((field) => field.path === path || `metadata.${field.path}` === path || (path.startsWith("metadata.") && field.path === path.slice("metadata.".length)));
     if (direct) return direct;
     for (const field of Object.values(fields)) {

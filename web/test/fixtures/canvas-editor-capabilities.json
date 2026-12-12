@@ -104,6 +104,9 @@
                 "quality": {
                     "path": "metadata.quality"
                 },
+                "ratio": {
+                    "path": "metadata.generationSettings.options.size"
+                },
                 "referenceSetId": {
                     "path": "metadata.referenceSetId"
                 },
@@ -436,6 +439,9 @@
                 "quality": {
                     "path": "metadata.quality"
                 },
+                "ratio": {
+                    "path": "metadata.generationSettings.options.size"
+                },
                 "runningHubWorkflowId": {
                     "path": "metadata.runningHubWorkflowId"
                 },
@@ -767,6 +773,9 @@
                 },
                 "quality": {
                     "path": "metadata.quality"
+                },
+                "ratio": {
+                    "path": "metadata.generationSettings.options.size"
                 },
                 "referenceSetId": {
                     "path": "metadata.referenceSetId"
@@ -1254,6 +1263,9 @@
                 "quality": {
                     "path": "metadata.quality"
                 },
+                "ratio": {
+                    "path": "metadata.generationSettings.options.size"
+                },
                 "referenceSetId": {
                     "path": "metadata.referenceSetId"
                 },
@@ -1450,6 +1462,9 @@
                 },
                 "quality": {
                     "path": "metadata.quality"
+                },
+                "ratio": {
+                    "path": "metadata.generationSettings.options.size"
                 },
                 "referenceSetId": {
                     "path": "metadata.referenceSetId"

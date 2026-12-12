@@ -3,6 +3,8 @@ package canvasruntime
 import (
 	"encoding/json"
 	"testing"
+
+	"yingce/backend/internal/canvas/capability"
 )
 
 // cloudAgentImageSpecOptions 把云端 Agent 的图片生成合同投影成节点实际持久化的形状。
@@ -34,6 +36,40 @@ func cloudAgentImageSpecOptions(t *testing.T, resolvedConfig map[string]any) map
 		t.Fatalf("反序列化 generationSettings 失败: %v", err)
 	}
 	return stored.Options
+}
+
+// TestFlatPatchRoutesToDomainFacades 守住批次3暴露面口径：agent 写 prompt/ratio 时看到的是
+// 扁平字段，落库分别是内容域 prompt 与设定域 options.size，不产生两层嵌套 patch。
+func TestFlatPatchRoutesToDomainFacades(t *testing.T) {
+	d, ok := capability.BuiltinRegistry().Resolve("image")
+	if !ok {
+		t.Fatal("image descriptor missing")
+	}
+	node := map[string]any{
+		"type": "image",
+		"metadata": map[string]any{
+			"status": "idle", "generationMode": "image", "prompt": "old", "composerContent": "old",
+			"generationSettings": map[string]any{
+				"version": 1, "mode": "image", "prompt": "old", "options": map[string]any{},
+				"referenceBindings": []any{}, "textInputMode": "prompt-only",
+			},
+		},
+	}
+	if err := applyCloudAgentNodePatch(node, d, map[string]any{"prompt": "new", "ratio": "9:16"}, nil); err != nil {
+		t.Fatalf("flat patch failed: %v", err)
+	}
+	meta := cloudAgentNodeMetadata(node)
+	if meta["prompt"] != "new" {
+		t.Fatalf("prompt 未走内容域门面: %#v", meta["prompt"])
+	}
+	if _, exists := meta["ratio"]; exists {
+		t.Fatal("ratio 不应作为平铺镜像写回画布")
+	}
+	spec := meta["generationSettings"].(map[string]any)
+	options := spec["options"].(map[string]any)
+	if options["size"] != "9:16" {
+		t.Fatalf("ratio 未走设定域门面: %#v", options)
+	}
 }
 
 // TestCloudAgentImageSpecOptionsExcludeCanvasCount 守住跨语言合同口径：count 是画布拆单数，

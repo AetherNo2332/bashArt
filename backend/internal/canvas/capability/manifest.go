@@ -227,6 +227,11 @@ func manifestStrings(values []string) []string {
 func manifestPatchFieldsOf(fields map[string]PatchField) map[string]map[string]any {
 	out := make(map[string]map[string]any, len(fields))
 	for key, field := range fields {
+		// 暴露面只认扁平业务 key；generationSettings 是门面背后的代码侧域路径，
+		// 不再通过 manifest.patchFields 教前端/agent 写两层对象。
+		if key == "generationSettings" {
+			continue
+		}
 		out[key] = field.JSONSchema()
 	}
 	return out

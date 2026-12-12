@@ -1,6 +1,9 @@
 package capability
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 func boundedNumber(min, max float64) PatchField {
 	return PatchField{Kind: patchKindNumber, Min: &min, Max: &max}
@@ -163,12 +166,17 @@ func completeBuiltinEditableFields(d *Descriptor) {
 	addEditorFeatureFields(d, add)
 	// Only optional author/configuration fields support deletion. Geometry,
 	// identities, reference contracts and generationSettings retain strict types.
-	for _, key := range []string{"content", "prompt", "composerContent", "richText", "model", "size", "quality", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "count", "textCount", "generationType", "generationResultPlacement", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "audioEmotionControlMethod", "audioEmotionRandom", "audioEmotionHappy", "audioEmotionAngry", "audioEmotionSad", "audioEmotionAfraid", "audioEmotionDisgusted", "audioEmotionMelancholic", "audioEmotionSurprised", "audioEmotionCalm", "videoCameraMoveId", "videoCameraMovePrompt", "promptTemplateOperation", "promptTemplateVariables", "runningHubWorkflowId", "runningHubWorkflowKind", "workflowTitle", "workflowParameters", "cameraControl", "portraitTexture", "assetCategory"} {
+	for _, key := range []string{"content", "prompt", "composerContent", "ratio", "richText", "model", "size", "quality", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "count", "textCount", "generationType", "generationResultPlacement", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "audioEmotionControlMethod", "audioEmotionRandom", "audioEmotionHappy", "audioEmotionAngry", "audioEmotionSad", "audioEmotionAfraid", "audioEmotionDisgusted", "audioEmotionMelancholic", "audioEmotionSurprised", "audioEmotionCalm", "videoCameraMoveId", "videoCameraMovePrompt", "promptTemplateOperation", "promptTemplateVariables", "runningHubWorkflowId", "runningHubWorkflowKind", "workflowTitle", "workflowParameters", "cameraControl", "portraitTexture", "assetCategory"} {
 		if field, ok := d.PatchFields[key]; ok {
 			field.Resettable = true
 			d.PatchFields[key] = field
 		}
 	}
+	appendPublicDetailFields(d)
+}
+
+// appendPublicDetailFields 只把可暴露的 metadata 路径追加到 detailFields。
+func appendPublicDetailFields(d *Descriptor) {
 	// Detail projection is still an allow-list: only declared editable fields are exposed.
 	keys := make([]string, 0, len(d.PatchFields))
 	for key := range d.PatchFields {
@@ -177,10 +185,15 @@ func completeBuiltinEditableFields(d *Descriptor) {
 	sort.Strings(keys)
 	for _, key := range keys {
 		field := d.PatchFields[key]
-		if len(field.Path) > 9 && field.Path[:9] == "metadata." {
+		if isPublicDetailPath(field.Path) {
 			d.DetailFields = append(d.DetailFields, field.Path[9:])
 		}
 	}
+}
+
+// isPublicDetailPath 过滤只存在于代码侧门面背后的域路径。
+func isPublicDetailPath(path string) bool {
+	return len(path) > 9 && path[:9] == "metadata." && !strings.HasPrefix(path, "metadata.generationSettings.")
 }
 
 func emotionEditField() PatchField {
@@ -201,6 +214,9 @@ func addGenerationEditableFields(d *Descriptor, add func(string, string, string,
 	for _, key := range []string{"model", "size", "quality", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "audioEmotionControlMethod", "audioEmotionRandom", "audioEmotionHappy", "audioEmotionAngry", "audioEmotionSad", "audioEmotionAfraid", "audioEmotionDisgusted", "audioEmotionMelancholic", "audioEmotionSurprised", "audioEmotionCalm", "videoCameraMoveId", "videoCameraMovePrompt", "promptTemplateOperation"} {
 		add(key, "metadata."+key, key, stringField(maxAgentNodeContentRunes))
 	}
+	// ratio 是暴露面的业务 key；内部仍是 generationSettings.options.size，
+	// 由 writeGenerationSetting 门面翻译，不新增画布平铺字段。
+	add("ratio", "metadata.generationSettings.options.size", "画幅比例", stringField(240))
 	add("generationMode", "metadata.generationMode", "生成模式", enumString("text", "image", "video", "audio"))
 	if d.GenerationMode != "" {
 		add("generationMode", "metadata.generationMode", "生成模式", enumString(d.GenerationMode))

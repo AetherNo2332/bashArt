@@ -72,6 +72,57 @@ func generationPatchChangesSpec(d Descriptor, patch map[string]any) bool {
 	return false
 }
 
+// IsGenerationOptionKey 判断暴露面的扁平 key 是否属于设定域。
+//
+// ratio 是 size 的业务别名：模型协议把比例叫 size，但 agent/前端看到的是 ratio。
+// 别名只存在于暴露面到门面的翻译里，不写回画布的平铺镜像。
+func IsGenerationOptionKey(key string) bool {
+	if key == "ratio" {
+		return true
+	}
+	_, ok := generationOptionEditKeys()[key]
+	return ok
+}
+
+// WriteGenerationOption 是设定域唯一写入口：patch 的扁平 key 在这里翻译成合同选项，
+// 再统一走 mirror 收口。历史平铺键只作为编辑地址存在，不会被持久化为镜像。
+func WriteGenerationOption(node map[string]any, key string, value any, mode string) error {
+	if key == "ratio" {
+		key = "size"
+	}
+	edits := generationOptionEditKeys()
+	edit, ok := edits[key]
+	if !ok {
+		return fmt.Errorf("不支持的设定域字段 %s", key)
+	}
+	if !strings.Contains(","+edit.modes+",", ","+mode+",") {
+		return fmt.Errorf("字段 %s 不适用于当前生成模式", key)
+	}
+	meta, _ := node["metadata"].(map[string]any)
+	spec := contract.GenerationSettings{Version: contract.GenerationVersion, Mode: mode, TextInputMode: "prompt-only", ReferenceBindings: []contract.ReferenceBinding{}}
+	if raw, exists := meta["generationSettings"]; exists {
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			return err
+		}
+		spec, err = contract.Decode(encoded)
+		if err != nil {
+			return err
+		}
+	}
+	patch := map[string]any{key: value}
+	options, err := generationPatchedOptions(spec, patch)
+	if err != nil {
+		return err
+	}
+	spec.Options = options
+	if err := spec.Validate(); err != nil {
+		return err
+	}
+	applyGenerationMirrors(node, spec)
+	return nil
+}
+
 // optionEditKey 描述一个画布平铺编辑键如何落到合同选项上。
 type optionEditKey struct {
 	task  string
