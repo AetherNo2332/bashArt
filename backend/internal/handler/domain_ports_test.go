@@ -43,7 +43,7 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *bootstrap.Host, dataDirs
 			t.Fatal("handler integration bootstrap did not install required domain owners")
 		}
 		events = canvas.NewEventReader(cmds)
-		notifications = NotificationPorts{Verification: svc.AuthApplication, SMS: svc.SMS(), Identity: step16NotificationIdentity{identity: svc.AuthApplication}, Runtime: svc.Platform()}
+		notifications = NotificationPorts{Verification: svc.AuthApplication, SMS: hostSMS(svc), Identity: step16NotificationIdentity{identity: svc.AuthApplication}, Runtime: svc.Platform()}
 	}
 	toolCatalog, err := bootstrap.ToolCatalog()
 	if err != nil {

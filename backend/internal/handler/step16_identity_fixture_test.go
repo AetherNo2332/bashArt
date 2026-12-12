@@ -16,6 +16,14 @@ import (
 	"yingce/backend/internal/sms"
 )
 
+func hostSMS(svc *bootstrap.Host) *sms.Service {
+	if svc == nil || svc.AuthApplication == nil {
+		return nil
+	}
+	delivery, _ := svc.AuthApplication.SMSDelivery().(*sms.Service)
+	return delivery
+}
+
 type step16NotificationIdentity struct{ identity *auth.Service }
 
 func installStep16IdentityFixture(t *testing.T, repo *repository.Repository, svc *bootstrap.Host) {
@@ -49,7 +57,7 @@ func installStep16IdentityFixture(t *testing.T, repo *repository.Repository, svc
 		svc.PluginApplication = plugins
 	}
 	if svc.AuthApplication != nil {
-		if svc.SMS() == nil {
+		if hostSMS(svc) == nil {
 			t.Fatal("identity fixture requires the installed auth/SMS pair")
 		}
 		return

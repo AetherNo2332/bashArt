@@ -65,14 +65,6 @@ func (s *Host) AddDomainWorkerStarters(starters ...func()) {
 	s.processRuntime().AddStarters(starters...)
 }
 
-func (s *Host) SMS() *sms.Service {
-	if s == nil || s.AuthApplication == nil {
-		return nil
-	}
-	delivery, _ := s.AuthApplication.SMSDelivery().(*sms.Service)
-	return delivery
-}
-
 func (s *Host) PluginRuntime() *plugincenter.Runtime {
 	if s == nil {
 		return nil
