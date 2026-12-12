@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"yingce/backend/internal/canvas/contract"
+	"yingce/backend/internal/canvas/references"
 	"yingce/backend/internal/model"
 )
 
@@ -81,13 +82,13 @@ func TestAgentParityGenerationSourceTextUsesSourceCapability(t *testing.T) {
 				t.Fatal(err)
 			}
 			doc := map[string]any{"nodes": []map[string]any{{"id": "source", "type": kind, "metadata": map[string]any{"content": "source body"}}, {"id": "target", "type": "image", "metadata": map[string]any{"generationSpec": spec}}}}
-			if err := validateCloudAgentGenerationReferences(doc, "target"); err != nil {
+			if err := cloudAgentReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err != nil {
 				t.Fatalf("source-text rejected for %s: %v", kind, err)
 			}
 			// Accepting a text source must not grant it media-reference permission.
 			spec.ReferenceBindings[0].Role = "reference"
 			cloudAgentNodeMetadata(creationMaps(doc["nodes"])[1])["generationSpec"] = spec
-			if err := validateCloudAgentGenerationReferences(doc, "target"); err == nil {
+			if err := cloudAgentReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err == nil {
 				t.Fatal("ordinary text source gained media-reference permission")
 			}
 		})
@@ -100,7 +101,7 @@ func TestAgentParityGenerationReferenceCharacter(t *testing.T) {
 		target := creationMaps(doc["nodes"])[1]
 		target["type"] = mode
 		cloudAgentNodeMetadata(target)["generationSpec"].(map[string]any)["mode"] = mode
-		if err := validateCloudAgentGenerationReferences(doc, "target"); err != nil {
+		if err := cloudAgentReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err != nil {
 			t.Fatalf("valid character reference rejected for %s: %v", mode, err)
 		}
 	}

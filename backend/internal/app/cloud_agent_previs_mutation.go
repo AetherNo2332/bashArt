@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"yingce/backend/internal/canvas/previs"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -211,7 +213,7 @@ func cloudAgentPrevisPatchOperationSchema() map[string]any {
 		"horizon":              map[string]any{"type": "boolean"},
 		"worldEnabled":         map[string]any{"type": "boolean"},
 		"params":               map[string]any{"type": "object"},
-		"count":                map[string]any{"type": "integer", "minimum": 1, "maximum": cloudAgentPrevisArrayMax},
+		"count":                map[string]any{"type": "integer", "minimum": 1, "maximum": previs.ArrayMax},
 		"pattern":              map[string]any{"type": "string", "enum": []string{"line", "grid", "ring", "scatter"}},
 		"spacing":              map[string]any{"type": "number", "minimum": 0.2, "maximum": 500},
 		"columns":              map[string]any{"type": "integer", "minimum": 1, "maximum": 30},
@@ -226,6 +228,20 @@ func cloudAgentPrevisPatchOperationSchema() map[string]any {
 		"subjectId":            map[string]any{"type": "string", "maxLength": 80},
 	}
 	return map[string]any{"type": "object", "properties": properties, "required": []string{"type", "id"}, "additionalProperties": false}
+}
+
+// cloudAgentPrevisError converts previs rule rejections into the app request
+// error. Plain validation errors keep their message type; everything else is a
+// bad auth request.
+func cloudAgentPrevisError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var validation *previs.ValidationError
+	if errors.As(err, &validation) && !validation.Plain {
+		return BadAuthRequest(validation.Message)
+	}
+	return err
 }
 
 func cloudAgentPrevisValidateText(value, label string, maxRunes int, required bool) error {
@@ -416,13 +432,6 @@ func cloudAgentPrevisOptionalVec3(value *[]float64, label string) error {
 		return nil
 	}
 	return cloudAgentPrevisValidateVec3(*value, label)
-}
-
-func cloudAgentPrevisTextPointer(value *string, label string, maxRunes int) error {
-	if value == nil {
-		return nil
-	}
-	return cloudAgentPrevisValidateText(*value, label, maxRunes, false)
 }
 
 func cloudAgentPrevisCanvas(repo *repository.Repository, userID, canvasID string) (*model.CanvasProject, map[string]any, error) {

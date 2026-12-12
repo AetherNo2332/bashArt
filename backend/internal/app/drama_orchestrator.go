@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 )
 
@@ -111,7 +113,7 @@ type dramaRun struct {
 	casts      []model.DramaCast
 	castByID   map[string]*model.DramaCast
 	active     map[string]bool
-	// running 是各并发池（见 dramaDispatchPool）正在运行的作业数。
+	// running 是各并发池（见 dramadomain.PoolFor）正在运行的作业数。
 	running map[string]int
 	newJobs []model.DramaJob
 	// imageSizes 缓存本轮调度中“期望画幅 → 模型尺寸参数”的换算，避免每张参考图重复读取能力合同。
@@ -206,7 +208,7 @@ func (r *dramaRun) syncJobs() error {
 		if job.Status == model.DramaJobQueued || job.Status == model.DramaJobRunning {
 			r.active[dramaJobKey(job.Kind, job.EpisodeID, job.ShotID, job.CastID)] = true
 			if job.Status == model.DramaJobRunning {
-				r.running[dramaDispatchPool(job.Kind)]++
+				r.running[dramadomain.PoolFor(job.Kind)]++
 			}
 		}
 	}
@@ -217,6 +219,11 @@ func (r *dramaRun) syncJobs() error {
 type dramaSyncDeferred struct{ err error }
 
 func (e *dramaSyncDeferred) Error() string { return e.err.Error() }
+
+// dramaPendingBilling 表示任务已结束但订单还没结算或退回：作业保持运行，下一轮再读。
+type dramaPendingBilling struct{ orderID string }
+
+func (e *dramaPendingBilling) Error() string { return "任务计费订单尚未结算：" + e.orderID }
 
 func (r *dramaRun) syncRunningJob(job *model.DramaJob) error {
 	task, err := r.taskFor(job)
@@ -295,7 +302,7 @@ func (e *dramaJobContinued) Error() string { return "作业继续运行：" + e.
 
 // taskCost 是任务实际扣费：已结算记实收（不含差额退回），已退回记 0。
 // 订单还没结算时返回 dramaPendingBilling，由调用方推迟到下一轮；待人工核对（uncertain）或任务结束超过
-// dramaBillingSettleGrace 仍未结算时按冻结额记，避免作业无限等待。读账单出错同样推迟，不按 0 记账。
+// dramadomain.BillingSettleGrace 仍未结算时按冻结额记，避免作业无限等待。读账单出错同样推迟，不按 0 记账。
 func (r *dramaRun) taskCost(task *model.Task) (int64, error) {
 	if task.BillingOrderID == "" {
 		return 0, nil
@@ -307,11 +314,11 @@ func (r *dramaRun) taskCost(task *model.Task) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	charged, held, settled := dramaOrderSpend(*order)
+	charged, held, settled := dramadomain.OrderSpend(*order)
 	if settled {
 		return charged, nil
 	}
-	if order.Status != model.BillingStatusUncertain && time.Since(dramaTaskFinishedAt(task)) < dramaBillingSettleGrace {
+	if order.Status != model.BillingStatusUncertain && time.Since(dramadomain.TaskFinishedAt(task)) < dramadomain.BillingSettleGrace {
 		return 0, &dramaPendingBilling{orderID: order.ID}
 	}
 	return held, nil
@@ -411,7 +418,7 @@ type dramaPlanPayload struct {
 func (r *dramaRun) plan() error {
 	p := r.production
 	if p.Stage == model.DramaStageBible {
-		r.enqueue(model.DramaJobBible, "", "", "", dramaPriorityBible, "建立作品圣经：角色、场景与风格", nil)
+		r.enqueue(model.DramaJobBible, "", "", "", dramadomain.PriorityBible, "建立作品圣经：角色、场景与风格", nil)
 		return nil
 	}
 	chapters, err := r.s.repo.DramaChapterSummaries(r.project.ID)
@@ -432,7 +439,7 @@ func (r *dramaRun) plan() error {
 				runes += chapters[end].WordCount
 				end++
 			}
-			r.enqueue(model.DramaJobPlan, "", "", "", dramaPriorityPlan, fmt.Sprintf("分集规划：第 %d-%d 章", p.PlanCursor+1, end), dramaPlanPayload{Start: p.PlanCursor, End: end})
+			r.enqueue(model.DramaJobPlan, "", "", "", dramadomain.PriorityPlan, fmt.Sprintf("分集规划：第 %d-%d 章", p.PlanCursor+1, end), dramaPlanPayload{Start: p.PlanCursor, End: end})
 		}
 	}
 	if err := r.planCastImages(); err != nil {
@@ -479,11 +486,93 @@ func (r *dramaRun) plan() error {
 	}
 	for _, segment := range segments {
 		number := numberByEpisode[segment.EpisodeID]
-		r.enqueue(model.DramaJobSegmentPrompt, segment.EpisodeID, segment.ID, "", segmentPriority(dramaRankPrompt, number, segment.SegmentIndex), fmt.Sprintf("第 %d 集第 %d 段 视频提示词", number, segment.SegmentIndex+1), nil)
+		r.enqueue(model.DramaJobSegmentPrompt, segment.EpisodeID, segment.ID, "", dramadomain.SegmentPriority(dramadomain.RankPrompt, number, segment.SegmentIndex), fmt.Sprintf("第 %d 集第 %d 段 视频提示词", number, segment.SegmentIndex+1), nil)
 		allDone = false
 	}
 	if allDone {
 		p.Status, p.Stage = model.DramaStatusCompleted, model.DramaStageDone
+	}
+	return nil
+}
+
+// dramaDispatchWaits 说明已排队的作业为什么还没提交，判断与 dispatch 同源：作品状态、账号同时任务上限、
+// 本池同时生成数，以及池内排在它前面的作业。返回的函数对下一轮调度就会提交的作业给出空串。
+func (s *Service) dramaDispatchWaits(p *model.DramaProduction) (func(job DramaJobView) string, error) {
+	settings := parseDramaSettings(p.SettingsJSON)
+	jobs, err := s.repo.DramaJobsByStatus(p.ProjectID, model.DramaJobQueued, model.DramaJobRunning)
+	if err != nil {
+		return nil, err
+	}
+	running := map[string]int{}
+	queued := make([]model.DramaJob, 0, len(jobs))
+	for _, job := range jobs {
+		if job.Status == model.DramaJobRunning {
+			running[dramadomain.PoolFor(job.Kind)]++
+		} else {
+			queued = append(queued, job)
+		}
+	}
+	dramadomain.SortJobsForDispatch(queued)
+	ahead := make(map[string]int, len(queued))
+	seen := map[string]int{}
+	for _, job := range queued {
+		pool := dramadomain.PoolFor(job.Kind)
+		ahead[job.ID] = seen[pool]
+		seen[pool]++
+	}
+	policy, err := s.RuntimePolicy()
+	if err != nil {
+		return nil, err
+	}
+	active, err := s.repo.ActiveTaskCountForUser(p.UserID)
+	if err != nil {
+		return nil, err
+	}
+	productionWait := dramadomain.ProductionWait(p)
+	limit := policy.Task.ActiveTaskLimit
+	return func(job DramaJobView) string {
+		position, ok := ahead[job.ID]
+		if job.Status != model.DramaJobQueued || !ok {
+			return ""
+		}
+		if productionWait != "" {
+			return productionWait
+		}
+		if limit > 0 && active >= int64(limit) {
+			return fmt.Sprintf("等待账号空位：同时排队或运行的任务已达 %d 个上限（含画布等其他任务），有任务完成后自动提交", limit)
+		}
+		pool := dramadomain.PoolFor(job.Kind)
+		if settings.Concurrency-running[pool] > position {
+			return ""
+		}
+		label := dramadomain.PoolLabel(pool)
+		if position == 0 {
+			return fmt.Sprintf("等待作品空位：%s同时生成 %d 个已满，完成一个后提交", label, settings.Concurrency)
+		}
+		return fmt.Sprintf("等待作品空位：%s同时生成 %d 个已满，前面还有 %d 项排队", label, settings.Concurrency, position)
+	}, nil
+}
+
+// fillDramaJobWaits 为排队中的作业补上等待原因；没有排队作业时不读库。
+func (s *Service) fillDramaJobWaits(p *model.DramaProduction, views ...*DramaJobView) error {
+	needed := false
+	for _, view := range views {
+		if view != nil && view.Status == model.DramaJobQueued {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		return nil
+	}
+	wait, err := s.dramaDispatchWaits(p)
+	if err != nil {
+		return err
+	}
+	for _, view := range views {
+		if view != nil {
+			view.Wait = wait(*view)
+		}
 	}
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"io"
 	"testing"
+	"yingce/backend/internal/ecommerceagent"
 
 	"yingce/backend/internal/model"
 )
@@ -94,7 +95,7 @@ func TestEcommerceStreamingDownloadPreservesBytesAndOwnership(t *testing.T) {
 func TestEcommercePartialDirectionsNeverInventMissingObservations(t *testing.T) {
 	draft := EcommerceDraft{Count: 9, Ratio: "9:16"}
 	raw := `{"brief":{"category":"便携榨汁机","structure":["透明杯身"]},"recommendations":[{"label":"unfinished`
-	recovered, ok := ecommerceRecoverDirections(raw, draft)
+	recovered, ok := ecommerceagent.RecoverDirections(raw, draft)
 	if !ok || len(recovered.Recommendations) != 4 || len(recovered.Brief.Structure) != 1 {
 		t.Fatal("complete observation not recovered", recovered)
 	}
@@ -104,7 +105,7 @@ func TestEcommercePartialDirectionsNeverInventMissingObservations(t *testing.T) 
 		}
 	}
 	for _, bad := range []string{`{"brief":{"category":"榨汁`, `{"recommendations":[]}`, `{"brief":{"category":"未知"},"recommendations":[`} {
-		if _, ok := ecommerceRecoverDirections(bad, draft); ok {
+		if _, ok := ecommerceagent.RecoverDirections(bad, draft); ok {
 			t.Fatal("unfinished or unknown observations accepted", bad)
 		}
 	}

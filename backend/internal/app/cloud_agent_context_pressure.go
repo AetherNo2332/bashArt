@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"yingce/backend/internal/agentcontext"
+	agentcontext "yingce/backend/internal/agent/context"
 )
 
 // cloudAgentContextPressure 是"这次请求还能装多少输入"的读数。

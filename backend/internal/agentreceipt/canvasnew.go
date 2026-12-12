@@ -2,12 +2,11 @@ package agentreceipt
 
 // canvas new 回执投影：把 new 落点写入 output 的内部字段信封拆成
 // writtenFields / defaultFields，正文与显式值不再回显给模型（避免重复计费）。
-// 这是回执层里最重的一块专用投影，因此下沉到独立契约包。
+// 字段信封的解析与截断规则在 internal/agent/receipt；本文件只做 execute
+// 具体类型到中性回执结构的适配。
 
 import (
-	"encoding/json"
-	"strings"
-
+	"yingce/backend/internal/agent/receipt"
 	"yingce/backend/internal/canvascommand/execute"
 )
 
@@ -17,15 +16,7 @@ const NewFieldMarker = "@@canvas-new-fields@@"
 // NewFieldReceiptRunes 是 Agent 视界单个默认字段值的截断长度。
 const NewFieldReceiptRunes = 60
 
-type newFieldEntry struct {
-	Name     string `json:"name"`
-	Value    string `json:"value,omitempty"`
-	Explicit bool   `json:"explicit,omitempty"`
-}
-
-type newFieldEnvelope struct {
-	Fields []newFieldEntry `json:"fields"`
-}
+var canvasFieldEnvelope = receipt.FieldEnvelope{Marker: NewFieldMarker, MaxRunes: NewFieldReceiptRunes}
 
 // NewReceiptProjector 只认 canvas 命令回执：把 new 的内部字段信封投影成
 // writtenFields / defaultFields。没带信封的回执交回通用链路。
@@ -77,69 +68,28 @@ func projectNewReceipt(toolName string, value any) (any, bool) {
 
 // NewReceiptMap 把一条 output 拆成「首行 + writtenFields + defaultFields」。
 func NewReceiptMap(out map[string]any, output string) map[string]any {
-	projected, written, defaults := NewReceiptFields(output)
-	out["output"] = projected
-	if len(written) > 0 {
-		out["writtenFields"] = written
+	projected := receipt.ProjectFields(output, canvasFieldEnvelope)
+	out["output"] = projected.Output
+	if len(projected.Written) > 0 {
+		out["writtenFields"] = projected.Written
 	}
-	if len(defaults) > 0 {
-		out["defaultFields"] = defaults
+	if len(projected.Defaults) > 0 {
+		out["defaultFields"] = projected.Defaults
 	}
 	return out
 }
 
 // NewReceiptFields 剥掉输出里的内部信封，返回面向模型的首行与两份清单。
 func NewReceiptFields(output string) (string, []string, []string) {
-	var written, defaults []string
-	kept := make([]string, 0, 1)
-	for _, line := range strings.Split(output, "\n") {
-		if !strings.HasPrefix(line, NewFieldMarker) {
-			kept = append(kept, line)
-			continue
-		}
-		envelope := newFieldEnvelope{}
-		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, NewFieldMarker)), &envelope); err != nil {
-			continue
-		}
-		for _, field := range envelope.Fields {
-			name := strings.TrimSpace(field.Name)
-			if name == "" || name == "title" || strings.HasPrefix(name, "title.") || strings.Contains(name, "=") {
-				continue
-			}
-			if field.Explicit {
-				written = append(written, name)
-				continue
-			}
-			value := strings.TrimSpace(strings.ReplaceAll(field.Value, "\r", ""))
-			value = strings.ReplaceAll(value, "\n", " / ")
-			if value == "" {
-				continue
-			}
-			defaults = append(defaults, name+"="+truncate(value, NewFieldReceiptRunes))
-		}
-	}
-	return strings.TrimSpace(strings.Join(kept, "\n")), written, defaults
+	projected := receipt.ProjectFields(output, canvasFieldEnvelope)
+	return projected.Output, projected.Written, projected.Defaults
 }
 
 // NewReceiptHasEnvelope 递归报告值里是否带 new 字段信封。
 func NewReceiptHasEnvelope(value any) bool {
 	switch typed := value.(type) {
-	case string:
-		return strings.Contains(typed, NewFieldMarker)
 	case execute.Receipt:
 		return NewReceiptHasEnvelope(typed.Output) || NewReceiptHasEnvelope(typed.Steps)
-	case map[string]any:
-		for _, item := range typed {
-			if NewReceiptHasEnvelope(item) {
-				return true
-			}
-		}
-	case []any:
-		for _, item := range typed {
-			if NewReceiptHasEnvelope(item) {
-				return true
-			}
-		}
 	case []execute.OpResult:
 		for _, item := range typed {
 			if NewReceiptHasEnvelope(item.Output) {
@@ -147,7 +97,7 @@ func NewReceiptHasEnvelope(value any) bool {
 			}
 		}
 	}
-	return false
+	return receipt.HasEnvelope(value, NewFieldMarker)
 }
 
 // projectNewStepValue 递归投影 program 批量回执：steps 里可能是结构体、
@@ -196,4 +146,11 @@ func projectNewStepValue(value any) any {
 	default:
 		return value
 	}
+}
+
+func stringValue(value any) string {
+	if text, ok := value.(string); ok {
+		return text
+	}
+	return ""
 }

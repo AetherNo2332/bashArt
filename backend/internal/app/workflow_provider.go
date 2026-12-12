@@ -1,9 +1,12 @@
 // RunningHub 的云端工作流协议适配集中在这里：提交流程、上传媒体、组装节点输入。
 //
 // 同一协议的其余部分按职责拆分在：
-//   - workflow_provider_field.go   字段定义的兼容解析
-//   - workflow_provider_values.go  画布参数到节点取值的换算
+//   - workflow_provider_field.go   字段定义的兼容解析（类型已归 internal/generation）
+//   - workflow_provider_values.go  管理端字段采集与取值规则的窄转发
 //   - workflow_provider_outputs.go 轮询、输出下载与错误码翻译
+//
+// 字段取值换算、严格校验、插件登记与提交/产物解析的规则在 internal/tools/workflow；
+// 本文件只做 I/O 编排与任务状态写回。
 
 package app
 
@@ -21,11 +24,11 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	workflowtools "yingce/backend/internal/tools/workflow"
 )
 
 func isRunningHubInterface(value string) bool {
-	pluginID, ok := workflowPluginIDForInterface(strings.ToLower(strings.TrimSpace(value)))
-	return ok && pluginID == WorkflowPluginRunningHub
+	return workflowtools.IsRunningHubInterface(value)
 }
 
 func isWorkflowProviderInterface(value string) bool {
@@ -101,102 +104,95 @@ func (s *Service) recordWorkflowProviderRequest(ctx context.Context, requestID s
 
 func (s *Service) runRunningHubWorkflow(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
 	root := runningHubRootURL(input.Config.BaseURL)
-	apiKey := runningHubAPIKey(input.Config)
 	if resumed := resumedProviderRequestID(ctx); resumed != "" {
 		return s.pollRunningHubWorkflow(ctx, input.Config, root, resumed, input.Mode)
 	}
-	workflowID := strings.TrimSpace(input.Config.WorkflowID)
-	webappID := strings.TrimSpace(input.Config.WebappID)
-	if workflowID == "" {
-		workflowID = strings.TrimSpace(input.Config.Model)
-	}
-	mappingWorkflow := input.Config.WorkflowJSON
-	if webappID == "" && len(mappingWorkflow) == 0 && workflowID != "" {
-		// 获取当前 API 工作流既用于旧配置的字段推断，也用于删除缺失的可选媒体默认值。
-		// 某些兼容网关没有该接口，失败时仍允许仅依赖用户已经保存的字段映射提交。
-		if fetched, fetchErr := s.fetchRunningHubWorkflowJSON(ctx, root, input.Config, workflowID); fetchErr == nil {
-			mappingWorkflow = fetched
-		}
-	}
-	workflowFields := input.Config.WorkflowFields
-	if len(workflowFields) == 0 && len(mappingWorkflow) > 0 {
-		var inferErr error
-		workflowFields, inferErr = workflowFieldsFromManagement(mappingWorkflow, input.Mode)
-		if inferErr != nil {
-			return nil, inferErr
-		}
-	}
-	workflowFields = workflowFieldsForMode(workflowFields, input.Mode)
-	if err := validateWorkflowMediaInputs(workflowFields, input); err != nil {
+	workflowID, webappID := workflowtools.RunningHubWorkflowTargets(input.Config)
+	mappingWorkflow := s.runningHubMappingWorkflow(ctx, root, input, workflowID, webappID)
+	workflowFields, err := runningHubWorkflowFields(mappingWorkflow, input)
+	if err != nil {
 		return nil, err
 	}
-	files := map[string]string{}
-	for _, media := range append(append(append([]providerMedia{}, input.ReferenceImages...), input.ReferenceVideos...), input.ReferenceAudios...) {
-		name, err := s.uploadRunningHubMedia(ctx, root, input.Config, media)
-		if err != nil {
-			return nil, err
-		}
-		files[media.ID] = name
+	files, err := s.uploadRunningHubWorkflowMedia(ctx, root, input)
+	if err != nil {
+		return nil, err
 	}
-	if input.Mask != nil {
-		name, err := s.uploadRunningHubMedia(ctx, root, input.Config, *input.Mask)
-		if err != nil {
-			return nil, err
-		}
-		files[input.Mask.ID] = name
-	}
-	nodeInfo, err := runningHubNodeInfoWithWorkflow(workflowFields, files, input, mappingWorkflow)
+	nodeInfo, err := workflowtools.RunningHubNodeInfo(workflowFields, files, input, mappingWorkflow)
 	if err != nil {
 		return nil, err
 	}
 	// 旧条目可能保存了全部默认字段，却没有把文本节点绑定到任务 Prompt。只在没有任何显式
 	// Prompt 映射时回退，并替换同节点同字段的默认值，避免 nodeInfoList 出现互相冲突的重复项。
-	if !workflowFieldsBindPrompt(workflowFields) {
-		nodeInfo = upsertRunningHubNodeInfo(nodeInfo, runningHubPromptFallback(mappingWorkflow, input.Prompt))
+	if !workflowtools.WorkflowFieldsBindPrompt(workflowFields) {
+		nodeInfo = workflowtools.UpsertRunningHubNodeInfo(nodeInfo, workflowtools.RunningHubPromptFallback(mappingWorkflow, input.Prompt))
 	}
-	body := map[string]any{"apiKey": apiKey}
-	endpoint := root + "/task/openapi/create"
-	if webappID != "" {
-		body["webappId"] = webappID
-		endpoint = root + "/task/openapi/ai-app/run"
-	} else {
-		body["workflowId"] = workflowID
+	taskID, err := s.submitRunningHubWorkflow(ctx, root, input.Config, workflowID, webappID, nodeInfo)
+	if err != nil {
+		return nil, err
 	}
-	if len(nodeInfo) > 0 {
-		body["nodeInfoList"] = nodeInfo
+	s.recordRunningHubSubmitted(ctx, taskID)
+	return s.pollRunningHubWorkflow(ctx, input.Config, root, taskID, input.Mode)
+}
+
+// runningHubMappingWorkflow 在旧配置没有保存工作流 JSON 时拉取一次，用于字段推断与
+// 删除缺失的可选媒体默认值；兼容网关没有该接口时仍允许按已保存映射提交。
+func (s *Service) runningHubMappingWorkflow(ctx context.Context, root string, input canvasGenerationInput, workflowID string, webappID string) map[string]interface{} {
+	if webappID != "" || len(input.Config.WorkflowJSON) > 0 || workflowID == "" {
+		return input.Config.WorkflowJSON
 	}
+	if fetched, err := s.fetchRunningHubWorkflowJSON(ctx, root, input.Config, workflowID); err == nil {
+		return fetched
+	}
+	return input.Config.WorkflowJSON
+}
+
+func runningHubWorkflowFields(mappingWorkflow map[string]interface{}, input canvasGenerationInput) ([]WorkflowField, error) {
+	workflowFields := input.Config.WorkflowFields
+	if len(workflowFields) == 0 && len(mappingWorkflow) > 0 {
+		var err error
+		workflowFields, err = workflowFieldsFromManagement(mappingWorkflow, input.Mode)
+		if err != nil {
+			return nil, err
+		}
+	}
+	workflowFields = workflowtools.WorkflowFieldsForMode(workflowFields, input.Mode)
+	if err := workflowtools.ValidateWorkflowMediaInputs(workflowFields, input); err != nil {
+		return nil, err
+	}
+	return workflowFields, nil
+}
+
+func (s *Service) uploadRunningHubWorkflowMedia(ctx context.Context, root string, input canvasGenerationInput) (map[string]string, error) {
+	files := map[string]string{}
+	media := append(append(append([]providerMedia{}, input.ReferenceImages...), input.ReferenceVideos...), input.ReferenceAudios...)
+	if input.Mask != nil {
+		media = append(media, *input.Mask)
+	}
+	for _, item := range media {
+		name, err := s.uploadRunningHubMedia(ctx, root, input.Config, item)
+		if err != nil {
+			return nil, err
+		}
+		files[item.ID] = name
+	}
+	return files, nil
+}
+
+func (s *Service) submitRunningHubWorkflow(ctx context.Context, root string, config providerConfig, workflowID string, webappID string, nodeInfo []map[string]any) (string, error) {
+	path, body := workflowtools.RunningHubSubmitRequest(config, workflowID, webappID, nodeInfo)
 	var submitted map[string]any
-	if err := s.runningHubJSON(ctx, input.Config, endpoint, body, &submitted); err != nil {
-		return nil, fmt.Errorf("RunningHub 工作流提交失败：%w", err)
+	if err := s.runningHubJSON(ctx, config, root+path, body, &submitted); err != nil {
+		return "", fmt.Errorf("RunningHub 工作流提交失败：%w", err)
 	}
-	code, validCode := runningHubPayloadCode(submitted)
-	if !validCode {
-		// 部分 RunningHub 兼容网关省略 code，但已经返回 taskId，按成功提交处理。
-		validCode = runningHubTaskID(submitted) != ""
-		code = 0
-	}
-	if !validCode || code != 0 {
-		return nil, fmt.Errorf("RunningHub 工作流提交失败：%s", runningHubWorkflowFailureMessage(submitted))
-	}
-	taskID := runningHubTaskID(submitted)
-	if taskID == "" {
-		return nil, errors.New("RunningHub 未返回 taskId")
-	}
+	return workflowtools.ValidateRunningHubSubmit(submitted)
+}
+
+func (s *Service) recordRunningHubSubmitted(ctx context.Context, taskID string) {
 	if err := s.recordWorkflowProviderRequest(ctx, taskID, "submitted", nil); err != nil {
 		// 上游已经接受请求；继续轮询可在后续状态写入恢复后保住结果和 taskId。
 		metadata, _ := ctx.Value(providerAnalyticsKey{}).(providerAnalyticsContext)
 		_ = s.log(metadata.UserID, metadata.TaskID, "error", "RunningHub 请求状态保存失败", taskID+"："+err.Error())
 	}
-	return s.pollRunningHubWorkflow(ctx, input.Config, root, taskID, input.Mode)
-}
-
-func runningHubWorkflowFailureMessage(response map[string]any) string {
-	message := runningHubFailureMessage(response)
-	normalized := strings.ToLower(message)
-	if strings.Contains(message, "企业版余额不足") || (strings.Contains(normalized, "enterprise") && strings.Contains(normalized, "balance")) {
-		return message + "；工作流提交固定使用积分 API Key，请确认提交 Key 不是企业级素材上传 Key"
-	}
-	return message
 }
 
 func (s *Service) fetchRunningHubWorkflowJSON(ctx context.Context, root string, config providerConfig, workflowID string) (map[string]interface{}, error) {
@@ -285,20 +281,7 @@ func (s *Service) uploadRunningHubMedia(ctx context.Context, root string, config
 	if err := json.Unmarshal(data, &rawResponse); err != nil {
 		return "", errors.New("RunningHub 上传响应不是有效 JSON")
 	}
-	code, validCode := runningHubPayloadCode(rawResponse)
-	if !validCode {
-		// 上传接口有少量代理只返回 data.fileName；文件名存在即可视为成功。
-		validCode = runningHubFileName(rawResponse) != ""
-		code = 0
-	}
-	if !validCode || code != 0 {
-		return "", fmt.Errorf("RunningHub 上传素材失败：%s", runningHubFailureMessage(rawResponse))
-	}
-	fileName := runningHubFileName(rawResponse)
-	if fileName == "" {
-		return "", fmt.Errorf("RunningHub 上传素材失败：%s", runningHubFailureMessage(rawResponse))
-	}
-	return fileName, nil
+	return workflowtools.ValidateRunningHubUpload(rawResponse)
 }
 
 func runningHubUploadAuthFailure(err error) string {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -276,19 +277,10 @@ func (s *Service) PiFailModelStepResult(userID, runID, owner, taskID string) (*P
 // Return a stable internal classification; raw provider errors must not become
 // Pi messages or public lifecycle payloads. Pi owns the compact-and-retry limit.
 func piModelTaskContextOverflow(task *model.Task) bool {
-	if task.Status != model.TaskStatusFailed {
+	if task == nil {
 		return false
 	}
-	text := strings.ToLower(task.Error)
-	if strings.Contains(text, "rate limit") || strings.Contains(text, "tokens per minute") {
-		return false
-	}
-	for _, marker := range []string{"context_length_exceeded", "model_context_window_exceeded", "maximum context length", "context window exceeded", "context window exceeds limit", "prompt is too long", "input is too long", "exceeds the context window", "range of input length should be", "configured context size"} {
-		if strings.Contains(text, marker) {
-			return true
-		}
-	}
-	return false
+	return pi.ModelTaskContextOverflow(string(task.Status), task.Error)
 }
 
 func (s *Service) PiModelStepAck(userID, runID, owner, taskID string) error {
@@ -329,5 +321,5 @@ func (s *Service) PiModelStepAck(userID, runID, owner, taskID string) error {
 // samePiFailure 只用于失败上报的幂等重投判定：运行上记录的失败文案就是该步骤
 // 任务错误截断后的结果，两者相同说明这次上报已经落库。
 func samePiFailure(recorded, taskError string) bool {
-	return truncateRunes(taskError, 1000) == recorded
+	return pi.SameFailure(recorded, taskError)
 }

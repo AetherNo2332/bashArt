@@ -3,7 +3,7 @@ package app
 import (
 	"encoding/json"
 	"strconv"
-	"strings"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 )
 
@@ -94,52 +94,24 @@ func (s *Service) cloudAgentMediaModelDefaults(userID string, a cloudAgentMediaA
 }
 
 func applyCloudAgentMediaCatalogDefaults(a *cloudAgentMediaArgs, defaults map[string]any) error {
-	if a == nil || defaults == nil {
+	if a == nil {
 		return nil
 	}
-	if strings.TrimSpace(a.Size) == "" {
-		a.Size = stringValue(defaults["size"])
+	current := generation.MediaDefaults{
+		Mode:               a.Mode,
+		Size:               a.Size,
+		Quality:            a.Quality,
+		DurationSeconds:    a.Duration,
+		VideoGenerateAudio: a.VideoGenerateAudio,
 	}
-	if strings.TrimSpace(a.Quality) == "" {
-		key := "quality"
-		if a.Mode == "video" {
-			key = "vquality"
-		}
-		a.Quality = stringValue(defaults[key])
+	filled, err := generation.ApplyMediaCatalogDefaults(current, defaults)
+	if err != nil {
+		return err
 	}
+	a.Size, a.Quality = filled.Size, filled.Quality
 	if a.Mode == "video" {
-		if a.Duration == 0 {
-			switch value := defaults["videoSeconds"].(type) {
-			case int:
-				a.Duration = value
-			case int32:
-				a.Duration = int(value)
-			case int64:
-				a.Duration = int(value)
-			case float64:
-				if value != float64(int(value)) {
-					return BadAuthRequest("模型目录返回的默认视频时长无效")
-				}
-				a.Duration = int(value)
-			case json.Number:
-				seconds, err := value.Int64()
-				if err != nil {
-					return BadAuthRequest("模型目录返回的默认视频时长无效")
-				}
-				a.Duration = int(seconds)
-			case string:
-				seconds, err := strconv.Atoi(strings.TrimSpace(value))
-				if err != nil {
-					return BadAuthRequest("模型目录返回的默认视频时长无效")
-				}
-				a.Duration = seconds
-			}
-		}
-		if a.VideoGenerateAudio == nil {
-			if value, ok := defaults["videoGenerateAudio"].(bool); ok {
-				a.VideoGenerateAudio = &value
-			}
-		}
+		a.Duration = filled.DurationSeconds
+		a.VideoGenerateAudio = filled.VideoGenerateAudio
 	}
 	return nil
 }

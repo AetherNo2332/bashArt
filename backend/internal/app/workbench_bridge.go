@@ -109,7 +109,12 @@ func (s *Service) SetWorkbenchPresetEnabled(actor *model.User, id string, enable
 
 func (s *Service) CreateWorkbenchTask(userID string, req WorkbenchTaskInput, traceID, requestID string) (*model.Task, error) {
 	projectID := strings.TrimSpace(req.EcommerceProjectID)
-	if err := s.requireTaskGenerationFeatures(userID, "", "canvas_"+req.Kind, "", req.Kind, map[string]any{"metadata": map[string]any{"ecommerceProjectId": projectID}}); err != nil {
+	if projectID != "" {
+		if err := s.requireOwnedEcommerceProject(userID, projectID); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.requireTaskGenerationFeatures(userID, projectID, "canvas_"+req.Kind, "", req.Kind, nil); err != nil {
 		return nil, err
 	}
 	if req.Kind != WorkbenchKindImage && req.Kind != WorkbenchKindVideo {

@@ -4,6 +4,17 @@
 > 基线 HEAD `f840ae65b`（`replay-4ai-base`）。方法：3 路只读子 agent（后端推送形态 / 前端契约 / 守卫机制）+ 主 agent 交叉复核；codegraph 已 sync（373 文件变更），用 `query/explore/callers/impact` 辅助取证。
 > 用户构想（本文要验证并收敛）：事件总线不只 canvas 用，ecommerce/drama 等都能用；总线立门面、下挂 SSE 等实现子模块；把业务域前后端信息交互按总线规则固定下来，配架构守卫让新业务域包开发更规范简单。
 
+> **施工状态回填（2026-12-06）**：本文档作为 PR189 侦察基线纳入施工（施工合同 §1 PR189 行：「已合并文档不等于已实施」；合同入库文档 `pr189-implementation-contract.md` §11 登记为 R4）；头部「**只读侦察 + 可评审提案**」状态措辞按原文保留。本提案尚未经 E0 契约裁决落库定稿，引用本文 §1–§3 草案须先过施工合同对应阶段的审查与独立复审。
+>
+> **双基线**：原侦察基线 HEAD `f840ae65b`（`replay-4ai-base`）不在本仓库对象库中，本机无法复核，仅作历史基线登记。现施工基线为 `6a19bbe6a31d24ab56f75b7bada559a4d99f4005`（分支 `codex/pr189-implementation`；根 `VERSION` 现值 `v1.8.3(1b6d378)`）。
+>
+> **回填裁决登记（来源=PR189 施工合同；编号对应合同入库文档 §11 裁决登记）**：
+> ① Agent wake 纳入/排除冲突统一为**本轮排除**——§0 第 3 条、§2 前端红线、§3 反模式警告中「不碰 Agent 事件体系」的红线表述原样保留；§1 表中 wake SSE「是（订阅层）」的归类按本裁决以排除为准执行（来源：合同 §7；合同 §4 并规定通用事件层不解释 Agent wake；入库文档 §11 登记为 R1）。
+> ② 确认水位至少含 canvasId、documentEpoch、eventSeq、revision 四要素，收到通知只更新目标水位、投影完整安装后才推进确认水位（来源：合同 §6）；游标在通用层为不透明值，canvas revision/eventSeq 与 task 文本 sequence 的含义由各域定义（来源：合同 §4）——本文 §1 Envelope 草案与 §2 Cursor/契约草案定稿时以此为准（入库文档 §4/§6 固化同一语义，Envelope 完整字段表待 D1 确认）。
+> ③ B6 字节冻结**已退役，不复活**，行为合同继续测试；本文相关排除表述原样保留（来源：合同 §7；入库文档 §11 登记为 R2）。
+>
+> **后续施工**：按施工合同入库文档 `docs/design/pr189-implementation-contract.md` 的 §9 阶段表（D0–D5）施工与独立复审（来源：施工合同 §8 阶段划分；入库文档 §9 阶段表与 §9.3 独立复审纪律，D0 文档亦须复审，§11 登记为 R3）；§0/§2/§3/§5 红线表述（不碰 Agent 事件、不造第二 route、既有 post-commit notifier 为单条业务发布路径）原样保留。
+
 ## 0. 结论先行
 
 **可行，但要收窄抽象边界**：能统一的只有**根能力**（传输帧 / 游标续传 / 订阅与扇出 / scope / 去重 / 心跳 / 埋点）；**业务语义**（事件名、payload 结构、post-commit 事务语义、AI delta 流、Agent wake）必须留在各域包，不能塞进门面。若把语义也吞掉，会与已定稿的统一 CRUD `Receipt.Changes` 单条投递 route 冲突，等于造第二套 route。
@@ -131,11 +142,14 @@ if !hasFields(Envelope, "type","scope","seq","eventId") -> finding
 
 **E2 与上一份性能报告的依赖**：性能报告 P0「前端接 `Receipt.Changes` + 按需读投影」是 E2 的前置业务条件——总线只提供通道，业务侧仍要先能消费 changes，否则迁到总线也还是全量拉。
 
+> **E↔D 映射（2026-12-06 回填）**：本节 E0–E4 与施工合同 D0–D5 的对应关系合同未明示，映射待 D0 审查确认；阶段划分、收口闸门与独立复审一律以施工合同入库文档 `docs/design/pr189-implementation-contract.md` §9 阶段表（D0–D5 与独立复审）为准。
+
 ## 5. 与既有裁决的关系
 
 - **不推翻 A1/B1/C1/D1/C'①**：总线是投递通道层，不改 CRUD 内核、不改 agent 读账本前置门、不改低频大批次策略。
 - **不造第二 route**：`Receipt.Changes` 仍由内核产出、notifier 投递，总线只是它的承载通道；禁止在总线里再做一遍 diff/shrink/covers。
 - **与事件总线档案的关系**：`canvas-sync-freshness-event-bus-design.md`（已退役调研档案）§3.7 曾提议 `canvas-event-bus.ts` + `service/aliases_canvas_events.go`，当时因与统一 CRUD 单 route 冲突被合并；本文把它抬升为跨业务域基础设施，但严格限定在"传输 + 订阅语义"层，语义不进门面，不构成复活冲突。
+- **回填裁决登记（2026-12-06）**：本轮回填另登记三条施工合同裁决——① Agent wake 纳入/排除冲突统一为本轮排除（来源：合同 §7）；② 确认水位至少含 canvasId/documentEpoch/eventSeq/revision 四要素、游标在通用层为不透明值（来源：合同 §4/§6）；③ B6 字节冻结已退役不复活、行为合同继续测试（来源：合同 §7）。编号对应合同入库文档 §11：①=R1、③=R2；②为语义口径，见入库文档 §4/§6。详见文首「施工状态回填」。
 
 ## 6. 边界声明
 

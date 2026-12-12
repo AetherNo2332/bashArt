@@ -10,6 +10,17 @@ import (
 	"yingce/backend/internal/repository"
 )
 
+// processNextTask drives one queued task through the same claim + fence path as
+// the production dispatcher. It is test-only: production claims through start()
+// with a platform slot and never calls this wrapper.
+func (w *taskWorkerCoordinator) processNextTask() error {
+	task, err := w.service.repo.ClaimNextTask(w.service.workerID+":"+newID(), 45*time.Second)
+	if err != nil || task == nil {
+		return err
+	}
+	return w.processClaimedTask(task, nil)
+}
+
 // 续租必须比"这条任务的执行时限"活得更久：否则父 context 到点时，续租请求会被自己的
 // 执行时限取消，失败后被误判成"租约失效"（任务停在 running，租约过期后被别的 worker 重跑）。
 func TestTaskLeaseRenewContextSurvivesExecutionDeadline(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/capability"
 )
 
@@ -19,22 +20,10 @@ import (
 // 读边界只凭它认出模型字段，不在多处散落 "model" 字面量。
 const canvasShellModelFieldPath = "metadata.generationSpec.modelSelection"
 
-// canvasShellFieldSuffix 是 Kind → 扩展名的唯一实现（06 §2）。新增字段只声明 Kind，
-// 后缀自动确定；不存在第二张后缀映射表。
+// canvasShellFieldSuffix 是 Kind → 扩展名的 app 入口（06 §2）。规则本身在
+// internal/canvas/agentadapter；新增字段只声明 Kind，后缀自动确定。
 func canvasShellFieldSuffix(kind string) (string, bool) {
-	switch kind {
-	case capability.KindString:
-		return ".txt", true
-	case capability.KindNumber:
-		return ".num", true
-	case capability.KindBoolean:
-		return ".bool", true
-	case capability.KindStrings:
-		return ".list", true
-	case capability.KindMap, capability.KindCollection:
-		return ".json", true
-	}
-	return "", false
+	return agentadapter.FieldSuffix(kind)
 }
 
 // canvasShellProductSuffix 是媒体节点类型 → 只读产物后缀。产物不属于 Field 声明，

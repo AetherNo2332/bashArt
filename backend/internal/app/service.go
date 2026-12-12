@@ -11,11 +11,14 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"yingce/backend/internal/access/modelaccess"
 	"yingce/backend/internal/agentmemory/document"
 	"yingce/backend/internal/auth"
+	"yingce/backend/internal/authz"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/inspirations"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -30,6 +33,7 @@ import (
 	"yingce/backend/internal/sms"
 	taskmod "yingce/backend/internal/task"
 	tasks "yingce/backend/internal/task/canvasbinding"
+	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 	"yingce/backend/internal/tools"
 	"yingce/backend/internal/workbench"
 )
@@ -63,6 +67,11 @@ type Service struct {
 	taskRouteExecutor        *taskRouteExecutor
 	taskWorkerCoordinator    *taskWorkerCoordinator
 	taskLifecycleCoordinator *taskLifecycleCoordinator
+	taskWorkerDelivery       taskmod.WorkerDelivery
+	// taskControl authorizes declared task targets at submission time. It is a
+	// narrow port over *task.ControlService; nil keeps targeted submissions
+	// fail-closed while legacy untargeted submissions keep working.
+	taskControl              taskControlGrantor
 	runtimeErr               error
 	pluginRuntime            *pluginRuntime
 	pluginRuntimeErr         error
@@ -107,6 +116,10 @@ type Service struct {
 	canvasCommands           *commands.Service
 	canvasTasks              *tasks.Service
 	canvasCommandMode        bool
+	canvasCommandErr         error
+	canvasResultSink         *canvasadapter.ResultSink
+	canvasResultSinkErr      error
+	canvasResultRouter       *taskmod.SinkRouter
 	observability            *observability.Aggregator
 	observabilityExporter    *observability.Exporter
 	mediaBatchMu             sync.Mutex
@@ -145,10 +158,21 @@ const (
 	TaskRouteWorkflow      = "workflow"
 )
 
+// taskControlSpec is the internal, non-JSON declaration of a task's
+// control-plane target and consumer. Nil means a legacy submission that must
+// not write a binding; a non-nil spec requires authorization before commit.
+type taskControlSpec struct {
+	Target   taskmod.TargetRef
+	Consumer taskmod.ConsumerKind
+}
+
 type CreateTaskRequest struct {
 	creationPrepare *creationTaskPreparation
 	admission       *taskAdmission
-	workbenchKind   string
+	// control is only settable inside this package. It declares the real target
+	// of a submission so the caller never has to infer one from ProjectID.
+	control       *taskControlSpec
+	workbenchKind string
 	// afterTaskCreate 只给内部调用方使用：在同一条任务创建事务内绑定业务记录。
 	afterTaskCreate repository.TaskCreateHook
 	// callerHoldsStorageMu 只给已经持有 Service.storageMu 的内部调用设置。
@@ -178,6 +202,39 @@ type TaskListOptions struct {
 
 func New(repo *repository.Repository, dataDir string) *Service {
 	return newService(repo, dataDir)
+}
+
+// SetTaskControl wires the control-plane grantor used by targeted submissions.
+// Callers pass the process-wide *task.ControlService so submissions, worker
+// fences, and grants share one authority. A nil grantor fails targeted
+// submissions closed; it never falls back to a local authorization decision.
+func (s *Service) SetTaskControl(g taskControlGrantor) { s.taskControl = g }
+
+var (
+	errTaskPrincipalUnavailable = errors.New("task principal: repository is unavailable")
+	errTaskPrincipalAccount     = errors.New("task principal: active account is required")
+)
+
+// TaskPrincipal mints the server-side principal for a task owner. It is the
+// single app-level entry point: disabled, unknown, or unsupported accounts fail
+// closed, and callers never assemble owners or capabilities themselves.
+//
+// It lives here rather than in task_creation.go because that file already sits
+// at the 600-line architecture limit; the function is still the single task
+// identity mapping for every consumer.
+func (s *Service) TaskPrincipal(userID string) (identity.Principal, error) {
+	if s == nil || s.repo == nil {
+		return identity.Principal{}, errTaskPrincipalUnavailable
+	}
+	user, err := s.repo.User(userID)
+	if err != nil || user == nil {
+		return identity.Principal{}, errTaskPrincipalAccount
+	}
+	facts, err := modelaccess.AccountFacts(user, modelaccess.DefaultCapabilities())
+	if err != nil {
+		return identity.Principal{}, err
+	}
+	return authz.NewFactory().User(facts)
 }
 
 // memoryDocuments 返回记忆文档服务；空 Service（纯登录校验测试）也只做参数校验。
@@ -369,10 +426,6 @@ func (s *Service) CancelTask(ctx context.Context, userID string, id string) (*mo
 
 func (s *Service) TaskLogs(userID string, id string) ([]model.TaskLog, error) {
 	return s.repo.TaskLogs(userID, id)
-}
-
-func (s *Service) ProcessNextTask() error {
-	return s.taskWorker().processNextTask()
 }
 
 func shotIDs(prefix string, count int) []string {

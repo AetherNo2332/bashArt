@@ -1,0 +1,232 @@
+# app 拆解波次台账（2026-12-07 实测）
+
+> 性质：施工台账。约束来自 [app 拆除与抽包/拆包的先后顺序](app-teardown-vs-extraction-ordering.md) 与 [app 拆空规划](app-composition-root-cutover-plan.md)。
+> 实测口径：`backend/internal/app` 生产 Go 文件（排除 `_test.go`），`git` HEAD `ffd3db759`。
+> 用法：每波开工前重测本表；每波结束报告新增/删除的 app 生产文件与清单变化。
+
+## 0. 本 PR 的交付边界（2026-12-07 用户裁决）
+
+**本 PR 只做侦查、能力包创建、门面收窄和 DTO/公共协议定义。消费者迁移、测试补齐和行为验收都留给 PR 合入后的主仓库维护者。**
+
+| 做 | 不做 |
+| --- | --- |
+| 新建或扩展能力包（`internal/<domain>`） | 把 canvas/ecommerce/drama/shortplay/cloud agent 等消费者切到新包 |
+| 定义 DTO、公共协议、类型、错误语义、授权/幂等契约 | 端到端打通消费链路、替换旧调用点 |
+| 在 `app` 里把对应实现收为门面或删除无调用包装 | 为迁移而改造消费者内部状态机或数据结构 |
+| 侦查调用点、依赖和风险，登记迁移债务与退出阶段 | 补齐迁移所需测试、跑全量验收或证明消费者行为 |
+| 允许后续开发者修改本 PR 产出的包、门面和 DTO | 把当前形态当成不可改的最终实现 |
+
+因此下面各波的退出条件按“包、门面、DTO/协议成立”判定，不再要求 `app` 文件数下降、消费者迁移完成或测试补齐。`app_shrink` 仍然硬拦新增生产文件，但**不设缩减数量目标**；它只防止在 app 里继续做增量实现。测试只需如实记录“未跑/未补齐”，不作为本 PR 的交付条件。
+
+## 1. 当前基线
+
+| 指标 | 值 | 说明 |
+| --- | --- | --- |
+| `internal/app` 生产文件 | 624 | 全部是待拆解对象，不是可长期保留的组合根 |
+| 直接 import `internal/model` | 382 | 业务编排直接持有持久化实体 |
+| 直接 import `internal/repository` | 188 | 业务编排直接持有 GORM 仓储 |
+| 直接 import `internal/database` | 0 | 这一层已收口 |
+| app 生产文件清单 | 624 | 唯一门禁是不得新增 `internal/app` 生产 `.go` 文件；行数、导出声明和测试文件不参与守卫 |
+
+**根因**：`app` 同时承担组合根、业务编排和持久化适配，`model`/`repository` 因此成为业务代码的直接依赖。拆包必须与 app 拆除同批完成，否则新包会复制同一套耦合。
+
+## 2. 域簇实测
+
+按文件名首段归簇，仅统计生产文件：
+
+| 域簇 | 文件 | import model | import repository | 波次 |
+| --- | ---: | ---: | ---: | --- |
+| cloud | 261 | 109 | 104 | W6（B5，最后拆，内部再分子批） |
+| ecommerce | 51 | 42 | 6 | W5c（B4） |
+| provider | 34 | 18 | 2 | W4（B4，media/recovery 同批） |
+| drama | 30 | 26 | 7 | W5b（B4） |
+| agent | 23 | 16 | 9 | W7（B5 后，与 cloud 分开） |
+| task | 21 | 18 | 4 | W0（B2，当前活跃） |
+| shortplay | 14 | 11 | 11 | W5a（B4） |
+| model | 14 | 10 | 2 | W7 |
+| channel | 13 | 11 | 5 | W3（B4，先拆，守卫红项最多之一） |
+| admin | 12 | 12 | 9 | W3 |
+| canvas | 10 | 5 | 4 | W2（B3） |
+| project | 9 | 8 | 3 | W7 |
+| creation | 9 | 7 | 3 | W7 |
+| resource | 8 | 6 | 1 | W4（与 assets 能力合并） |
+| payment | 8 | 6 | 2 | W4 |
+| ark | 7 | 6 | 4 | W1（B1） |
+| text | 7 | 4 | 1 | W5c |
+| generation | 3 | 1 | 0 | W1（B1） |
+| billing | 2 | 1 | 1 | W4 |
+| 其余单文件簇 | 50 | 约 38 | 约 12 | 按归属并入 W3–W7，不单独开波 |
+
+> 文件数、`import model`、`import repository` 是判断边界是否成立的依据；不统计行数，行数与“该不该留在 app”无关。
+
+## 3. 波次与退出条件
+
+每波 = 新域包/DTO/协议 + `app` 对应实现收为门面或删除无调用包装 + 守卫登记，同片完成。**同一时刻只允许一波写代码。** 消费者迁移与测试补齐不在本 PR 范围（见 §0）。
+
+| 波 | 范围 | 前置 | 退出条件（全部满足） |
+| --- | --- | --- | --- |
+| W0 | B2 task 尾：R6d-2 worker、R6d-3 submit、R6d-4 teardown、R6e、R6f | R6d-1 已提交 | `internal/task` 控制面协议与实现可编译、可被消费者调用；`app` 内对应实现收为门面；迁移缺口登记为债务（`TASK-CONTROL-WIRING-01`、`TASK-DELIVERY-01` 等保持开放） |
+| W1 | B1 generation + ark | W0 | `internal/generation`、`internal/ark` 的 DTO/协议与实现成立；`app/model_capability*`、`app/ark*` 收为门面或删除无调用包装 |
+| W2 | B3 canvas | W1 | canvas 能力包/协议成立；`app/canvas_*` 收为门面；旧 `canvas/tasks` 直写路径登记为迁移债务 |
+| W3 | B4a channel + admin | W2 | `internal/channeladmin` 成立；`admin_*`、`channel_*` 超限文件收为门面 |
+| W4 | B4b provider + media/recovery + resource + payment + billing | W3 | 对应能力包与协议成立；计费/恢复的 fail-closed 语义成立；旧直写登记为迁移债务 |
+| W5a | B4c shortplay | W4 | shortplay 适配器协议与实现成立；生产 materializer 接线登记为迁移债务 |
+| W5b | B4c drama | W5a | drama 同上 |
+| W5c | B4c ecommerce + text | W5b | ecommerce/text 能力包与协议成立；materializer 闭环登记为迁移债务 |
+| W6 | B5 cloud_agent（内部按 conversation / run / storyboard / media / tools 分子批） | W5c | cloud agent 子域能力包与协议成立；`app` 内实现收为门面 |
+| W7 | agent / model / project / creation / 残余单文件簇 | W6 | 能力包与协议成立；剩余 `app` 文件登记为 PR 后迁移范围 |
+
+## 4. 各波待迁出文件
+
+守卫是文件清单门禁：唯一硬规则是 `internal/app` 不得新增生产文件，行数、导出声明和测试文件都不参与判定。下表是各波计划迁出的 app 生产文件，迁出后从 `app_shrink_baseline.json` 删除对应条目：
+
+| 波 | 文件 |
+| --- | --- |
+| W0 | `task_media_recovery.go` |
+| W2 | `canvas_storyboard_split.go`、`canvas_task_submitter.go` |
+| W3 | `admin_audit.go`、`admin_channels.go`、`channel_models.go`、`channel_presentation.go`、`channel_transfer.go`（已迁出实现，app 只剩门面，文件仍占清单） |
+| W4 | `provider_task_recovery.go`、`media_transport.go`、`errors.go`、`diagnostics.go`、`diagnostics_headers.go` |
+| W6 | `cloud_agent.go`、`cloud_agent_conversation.go`、`cloud_agent_run_create.go`、`cloud_agent_run_state.go`、`cloud_agent_runtime.go`、`cloud_agent_storyboard_split.go` |
+
+每波只允许删除自己文件的清单条目，不得新增。
+
+## 5. 每波报告模板
+
+```markdown
+### W<n> <范围>
+
+- 起始 / 结束 HEAD：
+- app 生产文件：<前> → <后>
+- app import model：<前> → <后>
+- app import repository：<前> → <后>
+- app 生产文件数：<前> → <后>
+- 新域包：
+- 删除的 app 实现：
+- service 别名改指：
+- 真实执行命令与输出：
+- 未通过项与债务 ID：
+- 是否触碰其他写域：否
+```
+
+## 6. 边界
+
+- 本台账只记录拆解顺序与指标，不替代各域施工文档的契约、错误语义和迁移细节。
+- 波次可因真实依赖调整顺序，但不得跳过多域并行；调整必须在施工文档和本台账同一提交更新。
+- 守卫只硬拦新增生产文件，不统计行数、导出声明或测试文件。代码迁出后从 `app_shrink_baseline.json` 删除对应文件，保持清单单调收缩。
+
+## 7. 并行写域矩阵（2026-12-07）
+
+`internal/app` 是同一个 Go package，同 worktree 内两个 agent 各改一半会互相编译失败。因此并行施工必须满足：
+
+1. 每个波次在**独立 git worktree + 独立分支**施工，从同一基线 HEAD 检出；
+2. 写域互斥，任何文件只能有一个 owner；
+3. 共享文件由调度方（主 agent）在合并时统一修改，子 agent 只报告需要的变更；
+4. 每个分支自行提交，不 push；调度方按波次顺序合并、跑全量构建、改版本号。
+
+### 7.0 两级派发（2026-12-07 用户裁决）
+
+主 agent 不再把整个波次交给一个 W 负责人单线施工。固定形态是两级：
+
+| 角色 | 只做什么 | 不做什么 |
+| --- | --- | --- |
+| 主 agent（调度方） | 划定波次、分配互斥写域、合并、改共享文件、汇总验证 | 不在单个上下文里逐个文件施工 |
+| W 负责人 | 拆分本波写域、派自己的子 agent、裁定本波契约、合并本波分支 | 不一个人从读代码做到全波收尾 |
+| 施工子 agent | 只改一个互斥写域，初步落地、能编译、提交、报告 | 不碰其他写域，不改共享文件，不追求全绿 |
+
+规则：
+
+1. **W 负责人必须先分包再动手。** 接单后第一件事是输出写域拆分表（文件/包、owner、串行或并行），然后按表派发。
+2. **一个子 agent 一个写域。** 同一文件只能有一个 owner；`internal/app` 同一包内互不重叠的文件才可以并行。
+3. **能并行就并行，重叠就串行。** 写域无交集同时派；涉及共享 DTO、门面、`app/service.go` 或同一批文件时严格串行，后一片等前一片提交。
+4. **负责人只做集成。** 合并子分支、解冲突、改共享文件、跑本波窄测与构建；不重复读子 agent 已读过的整片代码。
+5. **压缩即警报。** 负责人在一个波次内多次触发上下文压缩，说明分包失败：停止施工，写断点，把剩余工作拆给新子 agent。
+6. **子 agent 报告模板固定。** 改动文件、契约变化、待调度方变更、验证命令与真实结果、未完成项与债务 ID；缺一项视为未交付。
+
+### 7.1 共享文件（仅调度方）
+
+| 文件 | 原因 |
+| --- | --- |
+| `VERSION`、`CHANGELOG.md` | 多分支同时 bump 必冲突 |
+| `docs/**`、`AGENTS.md` | 施工记录与口径由调度方统一写 |
+| `backend/internal/architecture/package_roles.go` | 新包登记集中在一处，避免相邻行冲突 |
+| `backend/internal/architecture/app_shrink_baseline.json` | 各波删除已迁出文件，合并时统一处理 |
+| `backend/internal/service/**` | handler 稳定导入面，别名改指必须一次完成 |
+| `backend/cmd/server/**` | 唯一组合根，当前由 W0/task 线占用 |
+| `go.mod`、`go.sum` | 依赖变更全局生效 |
+
+子 agent 需要在上述文件做的改动，以“待调度方变更清单”形式报告：精确路径、行、期望值。
+
+### 7.2 当前可并行的波次
+
+| 波 | 分支 / worktree | 独占写域 | 明确不碰 |
+| --- | --- | --- | --- |
+| W0 task | 主 worktree（其他会话） | `backend/internal/app/task_*`、`task_worker.go`、`internal/task/**`、`internal/identity/worker/**`、`cmd/server/task_runtime.go` | 其他域；共享文件由调度方提交 |
+| W1 generation + ark | `codex/w1-generation-ark` | `backend/internal/app/model_capability*.go`、`ark_portrait*.go`、`generation_engine*.go`、`generation_bridge.go`、`generation_registry_bridge.go`；新增 `internal/ark/**`；扩展 `internal/generation/**` | `agent_generation_*`、`cloud_agent_generation_*`（属 cloud/agent）；`app/service.go` 仅允许删除本域字段 |
+| W3 channel + admin | `codex/w3-channel-admin` | `backend/internal/app/admin_*.go`（除 `admin_agent_skill_defaults.go` 待定）、`channel_*.go`；新增 `internal/channeladmin/**` | `ark_portrait_admin_review.go`（属 W1）、`app/service.go` 仅允许删除本域字段 |
+
+上述写域是 W 负责人的总写域，不是单个施工者的写域。负责人必须按 §7.0 再拆成 2–4 个互斥子片派发；例如 W1 可拆为“`internal/generation` 契约”“`internal/ark` 实现”“app 门面收窄”三片，`internal/ark` 与 `internal/generation` 可并行，app 门面收窄必须等前两片提交。
+
+W2 canvas、W4 provider/media/recovery、W5 drama/shortplay/ecommerce 与 W0 的 task 提交/适配器写域重叠，必须等 W0 收口后再并行。
+
+### 7.3 合并顺序
+
+1. 先合并 W0（task 尾），因为它占用 `cmd/server` 与 `internal/service`。
+2. W1 与 W3 之间无依赖，按完成顺序合并；两者的 `app/service.go`、`package_roles.go`、`app_shrink_baseline.json` 冲突由调度方手工取并集。
+3. 每次合并后跑 `go build ./...`、`go test ./internal/architecture`、受影响包窄测；失败项按债务登记，不回滚对方已完成的净减。
+4. 全部分支合并后统一 bump `VERSION` 与 `CHANGELOG`，避免多次 bump。
+
+## 8. W0b 断点（2026-12-07，未闭环）
+
+task 控制面 worker/delivery 切片由一个子 agent 承担，范围过大（契约 + app worker 改造 + 组合根注入 + 四个 consumer 路由），已按用户裁决停在断点，交给专门的 task 并行会话接手。
+
+> 接手单：[task 控制面接手单](task-control-plane-handoff-2026-12-07.md)。下面的坐标与缺口以该接手单为准。
+
+- 分支 / worktree：`codex/w0b-task-worker` / `F:\Trae projects\.waves\w0b-task-worker`
+- 断点提交：`59bf9dbf0`（`wip(task): 控制面接线 - worker/delivery 契约与领取后围栏断点（未闭环）`）
+- 断点收尾：`ade4126ad`（`wip(task): 控制面接线 - 断点整理，统一 consumer 字面量与时间线注释`），工作区已干净，`go build ./...` 通过
+
+> 2026-12-07 更新：这两个提交已移植到施工 worktree `F:\Trae projects\open-ai-canvas-pr3`（分支 `codex/pr3-takeover`），对应 `eb33754b9` 与 `196907d15`，移植后 `go build ./...` 通过。后续 T1–T4 在 pr3 worktree 串行推进；`.waves/w0b-task-worker` 仅作历史存档，不再施工。T1 的落点侦察与 T1/T1b 拆分见接手单 §7。
+- 已完成：
+  - `internal/task/worker_delivery.go` 新增 `WorkerDelivery`、`WorkerBindingRepository`、`LeaseFromTask`、`DeliveryLeaseFromTask`、`FenceTask`、`DeliverTerminal`、`FenceClaimed`、`FinishClaimed`；
+  - `internal/task/contract.go` 增加 `IsTerminalStatus`、`ErrLeaseBinding`、`ErrWorkerRuntimeUnavailable`、`ErrResultNotTerminal`；
+  - `app/task_worker.go` 在 `processClaimedTask` 的终态分支统一走 `FinishClaimed`，`app.Service` 新增 `SetTaskWorkerDelivery`；
+  - `cmd/server/task_runtime.go` 暴露 `TaskForExecution` 窄方法；
+  - `cmd/server/main.go` 的 `prepareTaskServices` 已调用 `svc.SetTaskWorkerDelivery(taskRuntime)`，注入点存在。
+- 未完成（不得视为可合并）：
+  - 注入点虽已存在，但生产提交仍走 `app.CreateTask`，不生成 `TaskControlBinding`；`FenceClaimed` 读不到 binding 时按兼容路径返回 `fenced=false`，所以投递在生产实际上不会触发。真正缺口是提交侧未接控制面（`TASK-CONTROL-WIRING-01`），不是注入缺失；
+  - `FinishClaimed` 的 consumer 在 `app/task_worker.go` 里硬编码为 `canvas`，drama/shortplay/ecommerce 的终态仍不会投递；
+  - `ProcessNextTask` 从 `app.Service` 删除后，生产已无调用方，但未全量复核测试引用；
+  - `ClaimNext(workerID)` 仍未绑定 worker grant，`TASK-WORKER-01/02` 未关闭；
+  - 未跑 `go test ./internal/task ./internal/app` 全量，只确认 `go build ./...` 通过（两次：断点提交与收尾提交）。
+- 接手顺序：先把提交侧接到 `task.ControlService.Submit` 并落 `TaskControlBinding`，再让 `FinishClaimed` 从 binding 读取 consumer、去掉 `canvas` 硬编码，然后补 worker grant 绑定，最后删除 `app` 内的临时硬编码；不要在这个断点上继续加 app 生产文件。
+
+## 9. 本轮已完成波次
+
+| 波 | 状态 | 提交 | 说明 |
+| --- | --- | --- | --- |
+| W3 channel + admin | 已合入 `codex/pr3-takeover` | `76df5311e` + `8447f2afb` | `internal/channeladmin` 新包；5 个 app 文件收为门面；`package_roles` 登记与 baseline 清理由调度方完成 |
+| 守卫形态 | 已合入 | `189079114` + `b7a0609f8` | app-shrink 改为纯文件清单门禁，移除行数与导出指标 |
+| W0b task worker/delivery | 已移植到 W0 施工分支 | `eb33754b9` + `196907d15`（`codex/pr3-takeover`） | 原 `59bf9dbf0` + `ade4126ad` 仅作存档；后续 T1–T4 在 pr3 worktree 串行推进，见 §8 与 [接手单](task-control-plane-handoff-2026-12-07.md) |
+| W9 systeminfo | 已合入 `codex/pr3-takeover` | `ca9c6c01a` + `d316ac793` | `internal/systeminfo` 新包；包角色登记与 app 清单下调由调度方完成 |
+| W11 timeline | 已合入 `codex/pr3-takeover` | `e1717db53`（merge `c14400a0e`） | `internal/timeline` 新包承接渲染计划；`app/timeline_render_plan.go` 收为门面，复杂度额度以 `baseline-moves.json` 迁到新包 |
+| W10 billing/video | 已合入 `codex/pr3-takeover` | `094d1328b`（merge `bae0366ba`） | 视频计费落 `internal/billing/video`，`internal/billing` 作为域门面；token 计费复杂度额度随函数迁移 |
+| W8 appearance | 已合入 `codex/pr3-takeover` | `938d98948`（merge `efac62d2d`） | `internal/appearance` 新包；6 个 app 文件收窄为门面，5 条行数/复杂度额度删除 |
+| W1 generation + ark | 已合入 `codex/pr3-takeover` | `6485fee33`（merge `21b287584`） | `internal/ark` 新包 + `internal/generation` 能力契约；app 删除 5 个生产文件，6 条额度删除、1 条下调 |
+
+本轮合并顺序 W11 → W10 → W8 → W1，唯一冲突是 `backend/internal/service/aliases_types.go` 的 import 块（W3 的 `channeladmin` 与 W1 的 `ark`/`generation` 取并集）。四个分支写域互不重叠，没有文件级冲突。
+
+## 10. 本轮技术债登记（2026-12-07）
+
+本 PR 只交付包、门面、DTO/协议；下面各项在合入后由主仓库维护者按专项处理，不作为本 PR 的交付条件。
+
+| ID | 问题 | 影响 | 承接阶段 |
+| --- | --- | --- | --- |
+| W1-ARK-01 | `ark` 控制面用独立 `outbound` 客户端，不继承 provider 的熔断、并发槽与审计 | 方舟私有资产调用的限流与可观测性与主链路不一致 | ark 专项 |
+| W1-ARK-02 | `ark.EnsureAsset` / `SyncResource` 在域包内没有单测 | 资产同步回归风险只在 app 侧测试覆盖 | ark 专项 |
+| W1-ARK-03 | `ark_portraits_test.go` 仍是 app 侧测试，未随包迁移 | 域包行为验证依赖 app 测试夹具 | ark 专项 |
+| W1-ARK-WIRING-01 | `cmd/server` 仍经 app 惰性 `ark.New`，未在组合根显式装配 | 组合根看不到 ark 依赖，拆除 app 时需重新接线 | 组合根收口 |
+| W1-GEN-02 | `NormalizeAutoDLVideoScreenSpec` 仍从 app 读插件包 | generation 契约对 app 有反向依赖，拆包时需下沉插件读取 | generation 专项 |
+| W1-GEN-03 | `generation.CapabilityView` 别名只有一处使用 | 别名层是否保留待消费者迁移后确认 | generation 专项 |
+| W10-BILLING-01 | `internal/billing` 目前只有 video 子域 | credit/order/payment/settlement 仍在 app，billing 尚不是完整域 | billing 专项 |
+| W8-APPEARANCE-01 | `appearance` 仍直接依赖 `model.SystemSetting` / `model.Resource`，资源上传、鉴权与存储读写留在 app 门面 | 域包只覆盖规则与校验，持久化边界未下沉 | appearance 专项 |
+| W9-SYSTEMINFO-01 | linux/darwin 采集仅交叉编译，未真实运行 | 非 Windows 平台指标正确性未验证 | 平台验证 |

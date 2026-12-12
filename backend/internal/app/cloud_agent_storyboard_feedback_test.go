@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -80,7 +81,7 @@ func TestStoryboardServerFreshnessContinuesNextModelStep(t *testing.T) {
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	req.IdempotencyKey = "storyboard-snapshot-continuation"
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

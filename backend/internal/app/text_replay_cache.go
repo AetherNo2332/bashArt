@@ -7,6 +7,7 @@ import (
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
+	"yingce/backend/internal/provider/text"
 )
 
 type textReplayCacheKey struct {
@@ -29,16 +30,12 @@ func (s *Service) CachedTaskTextReplay(ctx context.Context, userID, taskID strin
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	value, err := s.textReplayReadCache.Get(ctx, textReplayCacheKey{userID, taskID, after}, func(ctx context.Context) (*TextReplayResult, int, error) {
-		reader := &Service{repo: s.repo.WithContext(ctx)}
-		value, err := reader.TaskTextReplay(userID, taskID, after)
+		repo := s.repo.WithContext(ctx)
+		replay, err := text.LoadReplay(ctx, textReplayStore{repo: repo}, userID, taskID, after)
 		if err != nil {
 			return nil, 0, err
 		}
-		bytes := 512 + len(value.TextDraft) + len(value.FinalText) + len(value.Error) + len(value.Stage)
-		for _, delta := range value.Deltas {
-			bytes += 256 + len(delta.Content) + len(delta.ID) + len(delta.UserID) + len(delta.TaskID)
-		}
-		return value, bytes, nil
+		return textReplayResultFromDomain(replay), text.EstimateReplayBytes(replay), nil
 	})
 	if errors.Is(err, platform.ErrReadCacheBusy) {
 		return nil, &AppError{Status: 503, Code: 503, Message: "任务状态查询繁忙，请稍后重试", Retryable: true}

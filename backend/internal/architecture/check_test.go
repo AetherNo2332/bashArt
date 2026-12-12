@@ -216,6 +216,98 @@ func TestBaselineRejectsBlanketOrDuplicateExceptions(t *testing.T) {
 	}
 }
 
+// capability 不得回流 business_domain / agent / repository；agent 不得回流
+// business_domain。capability 之间、agent -> capability 仍然允许。
+func TestCapabilityDependencyRules(t *testing.T) {
+	root := testBackend(t, map[string]string{
+		"internal/task/bad.go": `package task
+import (
+	_ "yingce/backend/internal/canvas"
+	_ "yingce/backend/internal/repository"
+	_ "yingce/backend/internal/agentcontext"
+	_ "yingce/backend/internal/generation"
+)
+`,
+		"internal/agentcontext/bad.go": "package agentcontext\nimport _ \"yingce/backend/internal/platform\"\n",
+		"internal/agentcontext/ok.go":  "package agentcontext\nimport _ \"yingce/backend/internal/task\"\n",
+		"internal/canvas/ok.go":        "package canvas\nimport _ \"yingce/backend/internal/repository\"\n",
+	})
+	findings, err := ScanCapabilityDependencies(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"internal/task/bad.go->yingce/backend/internal/canvas":           "capability_dependency",
+		"internal/task/bad.go->yingce/backend/internal/repository":       "capability_dependency",
+		"internal/task/bad.go->yingce/backend/internal/agentcontext":     "capability_dependency",
+		"internal/agentcontext/bad.go->yingce/backend/internal/platform": "agent_domain_dependency",
+	}
+	if len(findings) != len(want) {
+		t.Fatalf("want %d O3 findings, got %+v", len(want), findings)
+	}
+	for _, finding := range findings {
+		if want[finding.ID] != finding.Rule {
+			t.Errorf("unexpected finding %+v", finding)
+		}
+	}
+}
+
+func TestCapabilityDependencyBaselineValidation(t *testing.T) {
+	valid := `{"version":1,"allowances":[{"id":"internal/task/x.go->yingce/backend/internal/repository","reason":"existing"}]}`
+	if _, err := DecodeCapabilityDependencyBaseline([]byte(valid)); err != nil {
+		t.Fatalf("valid baseline rejected: %v", err)
+	}
+	for _, body := range []string{
+		`{"version":0}`,
+		`{"version":1,"allowances":[{"id":"","reason":"r"}]}`,
+		`{"version":1,"allowances":[{"id":"internal/task/*.go->yingce/backend/internal/repository","reason":"r"}]}`,
+		`{"version":1,"allowances":[{"id":"internal/task/x.go->yingce/backend/internal/repository","reason":" "}]}`,
+		`{"version":1,"allowances":[{"id":"internal/task/x.go->yingce/backend/internal/repository","reason":"r"},{"id":"internal/task/x.go->yingce/backend/internal/repository","reason":"r"}]}`,
+		`{"version":1,"allowances":[{"id":"internal/task/x.go","reason":"r"}]}`,
+	} {
+		if _, err := DecodeCapabilityDependencyBaseline([]byte(body)); err == nil {
+			t.Errorf("invalid capability baseline accepted: %s", body)
+		}
+	}
+}
+
+// internal/agent 与 internal/drama 是新拆包，必须从零负债开始：基线里出现任一侧
+// 都直接拒绝，而不是留待后续清理。
+func TestCapabilityDependencyBaselineRejectsAgentAndDramaDebt(t *testing.T) {
+	for _, body := range []string{
+		`{"version":1,"allowances":[{"id":"internal/agent/runtime/x.go->yingce/backend/internal/repository","reason":"r"}]}`,
+		`{"version":1,"allowances":[{"id":"internal/drama/rules/x.go->yingce/backend/internal/repository","reason":"r"}]}`,
+		`{"version":1,"allowances":[{"id":"internal/task/x.go->yingce/backend/internal/agent/runtime","reason":"r"}]}`,
+		`{"version":1,"allowances":[{"id":"internal/task/x.go->yingce/backend/internal/drama/rules","reason":"r"}]}`,
+	} {
+		_, err := DecodeCapabilityDependencyBaseline([]byte(body))
+		if err == nil || !strings.Contains(err.Error(), "agent/drama must start with zero O3 debt") {
+			t.Errorf("agent/drama debt accepted: %s (%v)", body, err)
+		}
+	}
+}
+
+func TestCapabilityDependencyBaselineRatchet(t *testing.T) {
+	root := testBackend(t, map[string]string{
+		"internal/task/legacy.go": "package task\nimport _ \"yingce/backend/internal/repository\"\n",
+	})
+	findings, err := ScanCapabilityDependencies(root)
+	if err != nil || len(findings) != 1 {
+		t.Fatalf("scan = %+v, %v", findings, err)
+	}
+	baseline := CapabilityDependencyBaseline{Version: 1, Allowances: []CapabilityDependencyAllowance{{ID: findings[0].ID, Reason: "existing"}}}
+	if checked, err := CheckCapabilityDependencies(root, baseline); err != nil || len(checked) != 0 {
+		t.Fatalf("baselined debt must pass: %+v, %v", checked, err)
+	}
+	if checked, _ := CheckCapabilityDependencies(root, CapabilityDependencyBaseline{Version: 1}); len(checked) != 1 || checked[0].Rule != "capability_dependency" {
+		t.Fatalf("new debt must fail: %+v", checked)
+	}
+	baseline.Allowances = append(baseline.Allowances, CapabilityDependencyAllowance{ID: "internal/ark/gone.go->yingce/backend/internal/platform", Reason: "resolved"})
+	if checked, _ := CheckCapabilityDependencies(root, baseline); len(checked) != 1 || checked[0].Rule != "capability_dependency_stale" {
+		t.Fatalf("resolved entry must be stale: %+v", checked)
+	}
+}
+
 // 工作区检查：新增或增长的超标、已改善却没下调的基线都会失败。没有重新生成基线的开关：
 // 存量只能下调或删除，新代码必须满足上限。
 func TestWorkspaceArchitecture(t *testing.T) {
@@ -233,5 +325,25 @@ func TestWorkspaceArchitecture(t *testing.T) {
 	}
 	if len(findings) > 0 {
 		t.Fatal("backend architecture check failed:\n" + FormatFindings(findings))
+	}
+}
+
+// O3 工作区检查：capability/agent 的跨角色违例只能通过独立基线登记，且基线
+// 必须逐条对应现存 import；新增或 stale 都会失败。
+func TestCapabilityDependencyArchitecture(t *testing.T) {
+	body, err := os.ReadFile("capability_dependency_baseline.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := DecodeCapabilityDependencyBaseline(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings, err := CheckCapabilityDependencies(filepath.Join("..", ".."), baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) > 0 {
+		t.Fatal("capability dependency check failed:\n" + FormatFindings(findings))
 	}
 }

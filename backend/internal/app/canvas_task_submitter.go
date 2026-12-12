@@ -3,16 +3,30 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+	"yingce/backend/internal/correlation"
+	canvascmd "yingce/backend/internal/canvas/commands"
+	canvasmaterializer "yingce/backend/internal/canvas/materializer"
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
+	taskmod "yingce/backend/internal/task"
 	tasks "yingce/backend/internal/task/canvasbinding"
 )
+
+// taskControlGrantor is the narrow control-plane port used to authorize a
+// declared task target at submission time. *task.ControlService implements it;
+// app never mints grants itself.
+type taskControlGrantor interface {
+	GrantForTarget(ctx context.Context, principal identity.Principal, target taskmod.TargetRef) (identity.Grant, error)
+}
+
+var errTaskControlUnavailable = errors.New("canvas task control: grantor is not configured")
 
 type canvasTaskSubmitter struct {
 	s         *Service
@@ -59,8 +73,10 @@ func (d *canvasTaskSubmitter) Prepare(ctx context.Context, p identity.Principal,
 	if err != nil {
 		return tasks.PreparedTask{}, err
 	}
+	control := canvasTaskControl(req.CanvasID)
 	preparation := &creationTaskPreparation{}
-	task, err := d.s.CreateTask(p.OwnerID, CreateTaskRequest{Type: typ, Operation: req.Operation, Prompt: req.Prompt, LogicalModelID: req.LogicalModelID, Input: input, admission: d.admission, creationPrepare: preparation})
+	ids := correlation.IDsFrom(ctx)
+	task, err := d.s.CreateTask(p.OwnerID, CreateTaskRequest{Type: typ, Operation: req.Operation, Prompt: req.Prompt, LogicalModelID: req.LogicalModelID, Input: input, admission: d.admission, creationPrepare: preparation, control: control, TraceID: ids.TraceID, RequestID: ids.RequestID})
 	if err != nil {
 		return tasks.PreparedTask{}, err
 	}
@@ -92,6 +108,13 @@ func (d *canvasTaskSubmitter) Prepare(ctx context.Context, p identity.Principal,
 		return tasks.PreparedTask{}, err
 	}
 	selection.Task, selection.BillingOrder, selection.ActiveTaskLimit = *task, preparation.Order, policy.Task.ActiveTaskLimit
+	if control != nil {
+		binding, err := d.canvasControlBinding(ctx, p, task, *control)
+		if err != nil {
+			return tasks.PreparedTask{}, err
+		}
+		selection.ControlBinding = binding
+	}
 	return selection, nil
 }
 func (d *canvasTaskSubmitter) Commit(ctx context.Context, tx *repository.Repository, prepared tasks.PreparedTask) error {
@@ -127,8 +150,52 @@ func (d *canvasTaskSubmitter) Commit(ctx context.Context, tx *repository.Reposit
 	if err := tx.CommitPreparedTask(&prepared.Task, prepared.BillingOrder, policy.Task.ActiveTaskLimit); err != nil {
 		return err
 	}
+	// 控制面绑定必须与任务、冻结和平台提交同一事务：插入失败整体回滚。
+	if prepared.ControlBinding != nil {
+		if prepared.ControlBinding.TaskID != prepared.Task.ID {
+			return taskmod.ErrControlBindingTask
+		}
+		if err := tx.CreateTaskControlBinding(prepared.ControlBinding); err != nil {
+			return err
+		}
+	}
 	// 画布任务同时登记为平台任务：与任务、冻结和画布绑定同一事务，结果放置与版本仍由画布任务服务负责。
 	return tx.InsertPlatformSubmission(canvasPlatformSubmission(prepared.Task))
+}
+
+// canvasTaskControl declares the control-plane target and consumer for one
+// submission. The canvas ID comes from the command, never from ProjectID.
+func canvasTaskControl(canvasID string) *taskControlSpec {
+	canvasID = strings.TrimSpace(canvasID)
+	if canvasID == "" {
+		return nil
+	}
+	return &taskControlSpec{
+		Target:   taskmod.TargetRef{Kind: identity.ResourceKind("canvas"), ID: canvasID},
+		Consumer: taskmod.ConsumerKind("canvas"),
+	}
+}
+
+// canvasControlBinding mints the durable binding row for a declared canvas
+// target. The grant comes only from the injected control plane; a missing
+// grantor, a caller owner that disagrees with the minted server principal, or a
+// failed authorization rejects the submission before any task row is written.
+func (d *canvasTaskSubmitter) canvasControlBinding(ctx context.Context, p identity.Principal, task *model.Task, spec taskControlSpec) (*model.TaskControlBinding, error) {
+	if d.s == nil || d.s.taskControl == nil {
+		return nil, errTaskControlUnavailable
+	}
+	principal, err := d.s.TaskPrincipal(p.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	if p.Owner.Valid() && p.Owner != principal.Owner {
+		return nil, taskmod.ErrControlBindingOwner
+	}
+	grant, err := d.s.taskControl.GrantForTarget(ctx, principal, spec.Target)
+	if err != nil {
+		return nil, err
+	}
+	return taskmod.NewControlBinding(task, principal.Owner, spec.Target, spec.Consumer, grant, time.Now())
 }
 func prepareCanvasSystemChannelSelection(s *Service, task *model.Task, normalized map[string]any, preparation *creationTaskPreparation, selection *tasks.PreparedTask) error {
 	cfg, _ := normalized["config"].(map[string]any)
@@ -179,7 +246,7 @@ func unsafeCanvasTaskInput(v any) bool {
 }
 
 func (s *Service) CanvasTaskOptions() tasks.ServiceOptions {
-	return tasks.ServiceOptions{PrepareStoryboardInput: prepareCanvasStoryboardInput, PrepareOutput: s.prepareCanvasTaskOutput, ValidateOutputs: func(ctx context.Context, tx *repository.Repository, owner string, count int, bytes int64) error {
+	options := tasks.ServiceOptions{PrepareStoryboardInput: prepareCanvasStoryboardInput, PrepareOutput: s.prepareCanvasTaskOutput, ValidateOutputs: func(ctx context.Context, tx *repository.Repository, owner string, count int, bytes int64) error {
 		domain := platform.New(tx, s.coordinator, platformHost{svc: s})
 		policy, err := domain.RuntimePolicy()
 		if err != nil {
@@ -194,6 +261,12 @@ func (s *Service) CanvasTaskOptions() tasks.ServiceOptions {
 		}
 		return validateStructuredStorageQuotaWithPolicy(usage, "asset", true, bytes, policy.Resource)
 	}}
+	options.MaterializerFactory = func(repo *repository.Repository, cs *canvascmd.Service, materializer tasks.MaterializerOptions) tasks.MaterializerPort {
+		return canvasmaterializer.New(repo, cs, canvasmaterializer.Options{
+			PrepareOutput: materializer.PrepareOutput, ValidateOutputs: materializer.ValidateOutputs,
+		})
+	}
+	return options
 }
 func (s *Service) startCanvasMaterializer() {
 	if s.canvasTasks == nil {

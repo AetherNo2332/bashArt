@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/model"
+	projectmod "yingce/backend/internal/project"
 )
 
 // 资产来源：媒体导入合成/画布产物自动同步。画布产物用 canvas 以便素材面板分组。
@@ -133,8 +134,8 @@ func (s *Service) LinkProjectAsset(userID string, projectID string, req LinkProj
 	if category == "" {
 		category = asset.Category
 	}
-	if err := assignableAssetCategory(category, asset.Category); err != nil {
-		return ProjectAssetSummary{}, err
+	if err := projectmod.AssignableAssetCategory(category, asset.Category); err != nil {
+		return ProjectAssetSummary{}, BadAuthRequest(err.Error())
 	}
 	folderID, err := s.resolveProjectAssetFolderID(projectID, req.FolderID)
 	if err != nil {
@@ -319,8 +320,8 @@ func (s *Service) UpdateProjectAsset(userID string, projectID string, assetID st
 	}
 	if req.Category != nil {
 		category := model.AssetCategory(strings.TrimSpace(*req.Category))
-		if err := assignableAssetCategory(category, asset.Category); err != nil {
-			return ProjectAssetSummary{}, err
+		if err := projectmod.AssignableAssetCategory(category, asset.Category); err != nil {
+			return ProjectAssetSummary{}, BadAuthRequest(err.Error())
 		}
 		asset.Category = category
 		asset.UpdatedAt = time.Now()
@@ -445,7 +446,7 @@ func (s *Service) ConfirmProjectAssetCandidate(userID string, projectID string, 
 		if candidate.Category == model.AssetCategoryCharacter {
 			kind = "entity"
 			var characterPayload string
-			characterPayload, marshalErr = characterAssetPayload(assetID, versionID, candidate.Name, json.RawMessage(candidate.DetailsJSON), now, now)
+			characterPayload, marshalErr = projectmod.CharacterAssetPayload(assetID, versionID, candidate.Name, json.RawMessage(candidate.DetailsJSON), now, now)
 			payload = []byte(characterPayload)
 		} else {
 			if projectVisualCategory(candidate.Category) {
@@ -554,23 +555,20 @@ func containsString(values []string, target string) bool {
 	return false
 }
 
-func validAssetCategory(category model.AssetCategory) bool {
-	switch category {
-	case model.AssetCategoryCharacter, model.AssetCategoryEnvironment, model.AssetCategoryProp, model.AssetCategoryMaterial, model.AssetCategoryOther, model.AssetCategoryArk:
-		return true
-	default:
-		return false
-	}
-}
+// 镜头与素材候选请求已随规则迁入 internal/project；service 门面继续使用同一组类型名。
+type CreateProjectShotRequest = projectmod.CreateProjectShotRequest
+type ShotRevisionInput = projectmod.ShotRevisionInput
+type ReplaceProjectUnitShotsRequest = projectmod.ReplaceProjectUnitShotsRequest
+type ReplaceProjectUnitShotInput = projectmod.ReplaceProjectUnitShotInput
+type LinkShotAssetRequest = projectmod.LinkShotAssetRequest
+type AssetCandidateInput = projectmod.AssetCandidateInput
+type CreateAssetCandidatesRequest = projectmod.CreateAssetCandidatesRequest
 
-// assignableAssetCategory 校验用户请求的目标分类。方舟认证分类只由认证结果写入，
-// 已在该分类的素材可以保持原样，但不能把未认证素材手动改成方舟认证。
-func assignableAssetCategory(next model.AssetCategory, current model.AssetCategory) error {
-	if !validAssetCategory(next) {
-		return BadAuthRequest("不支持的资产业务分类")
-	}
-	if next == model.AssetCategoryArk && current != model.AssetCategoryArk {
-		return BadAuthRequest("方舟认证分类由认证结果自动设置，不能手动选择")
-	}
-	return nil
+const assetCandidateSourceChapterCharacter = projectmod.AssetCandidateSourceChapterCharacter
+
+// voiceProfileSummary 把声音档案行投影成资产面板摘要；非法兼容列表按空处理。
+func voiceProfileSummary(profile model.VoiceProfile) VoiceProfileSummary {
+	compatible := []string{}
+	_ = json.Unmarshal([]byte(profile.CompatibleModelsJSON), &compatible)
+	return VoiceProfileSummary{ID: profile.ID, Name: profile.Name, Provider: profile.Provider, VoiceKey: profile.VoiceKey, Language: profile.Language, Timbre: profile.Timbre, SampleResourceID: profile.SampleResourceID, CompatibleModels: compatible, Status: profile.Status}
 }

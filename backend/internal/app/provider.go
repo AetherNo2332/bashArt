@@ -12,6 +12,7 @@ import (
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/provider"
 )
 
 var sseFrameBoundaryPattern = regexp.MustCompile(`\r?\n\r?\n`)
@@ -183,39 +184,11 @@ func systemChannelIDFromBaseURL(baseURL string) string {
 }
 
 func openAIImageInputURL(media providerMedia) (string, error) {
-	value := strings.TrimSpace(media.DataURL)
-	if strings.HasPrefix(value, "data:image/") {
-		return value, nil
-	}
-	if strings.HasPrefix(value, "data:") {
-		return "", errors.New("参考图片 MIME 类型无效，请重新读取或上传图片")
-	}
-	value = strings.TrimSpace(media.URL)
-	if strings.HasPrefix(value, "data:image/") || isPublicMediaURL(value) {
-		return value, nil
-	}
-	if strings.HasPrefix(value, "data:") {
-		return "", errors.New("参考图片 MIME 类型无效，请重新读取或上传图片")
-	}
-	return "", errors.New("OpenAI 文本多模态参考图片需要公网 URL 或 base64 data URL")
+	return provider.OpenAIImageInputURL(media)
 }
 
 func openAIVideoInputURL(media providerMedia) (string, error) {
-	value := strings.TrimSpace(media.DataURL)
-	if strings.HasPrefix(value, "data:video/") {
-		return value, nil
-	}
-	if strings.HasPrefix(value, "data:") {
-		return "", errors.New("参考视频 MIME 类型无效，请重新读取或上传视频")
-	}
-	value = strings.TrimSpace(media.URL)
-	if strings.HasPrefix(value, "data:video/") || isPublicMediaURL(value) {
-		return value, nil
-	}
-	if strings.HasPrefix(value, "data:") {
-		return "", errors.New("参考视频 MIME 类型无效，请重新读取或上传视频")
-	}
-	return "", errors.New("文本多模态参考视频需要公网 URL 或 base64 data URL")
+	return provider.OpenAIVideoInputURL(media)
 }
 
 func firstNonEmptyString(values ...string) string {

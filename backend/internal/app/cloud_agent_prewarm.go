@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	agentprewarm "yingce/backend/internal/agent/prewarm"
 )
 
 // 预执行（prewarm）：run 首条模型请求发出前，由服务端按创建方（人类前端或父会话
@@ -65,44 +67,7 @@ const (
 //
 // Arguments 在解码时统一归一化为规范 JSON 对象串：模型经 conversation_create 传对象，
 // 服务端/前端也可传规范字符串，两种形态进入指纹（cloudAgentFingerprint）前必然一致。
-type CloudAgentPrewarmTool struct {
-	Tool      string `json:"tool"`
-	Arguments string `json:"arguments"`
-}
-
-func (t *CloudAgentPrewarmTool) UnmarshalJSON(data []byte) error {
-	var raw struct {
-		Tool      string          `json:"tool"`
-		Arguments json.RawMessage `json:"arguments"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	t.Tool = strings.TrimSpace(raw.Tool)
-	arguments := strings.TrimSpace(string(raw.Arguments))
-	if arguments == "" || arguments == "null" {
-		t.Arguments = "{}"
-		return nil
-	}
-	// 模型传对象；服务端/前端兼容规范 JSON 字符串形态。
-	var object map[string]any
-	if err := json.Unmarshal(raw.Arguments, &object); err != nil {
-		var text string
-		if stringErr := json.Unmarshal(raw.Arguments, &text); stringErr != nil {
-			return fmt.Errorf("预执行参数 arguments 必须是 JSON 对象")
-		}
-		object = map[string]any{}
-		if err := json.Unmarshal([]byte(strings.TrimSpace(text)), &object); err != nil {
-			return fmt.Errorf("预执行参数 arguments 必须是 JSON 对象")
-		}
-	}
-	canonical, err := marshalJSONNoHTMLEscape(object)
-	if err != nil {
-		return err
-	}
-	t.Arguments = string(canonical)
-	return nil
-}
+type CloudAgentPrewarmTool = agentprewarm.Tool
 
 // cloudAgentPrewarmAllowed 是预执行工具白名单：与 cloudAgentReadToolReadOnly 同集。
 // 云端 Agent 的只读边界只有这一个，预执行不另设第二套口径。
@@ -117,48 +82,17 @@ func cloudAgentPrewarmAllowed(name string) bool {
 // 它取代了"每轮都带一份 prewarm 清单"的做法：清单每轮重传等于让同一份 SKILL.md 每轮
 // 读一遍、注入一遍（同一份正文付三次钱：执行、注入、再被裁剪后重读）。挂载变更是稀疏
 // 事件，就该用稀疏的表达。
-type CloudAgentSkillMountChange struct {
-	Added   []string `json:"added"`
-	Removed []string `json:"removed"`
-}
+type CloudAgentSkillMountChange = agentprewarm.MountChange
 
 // cloudAgentSkillMountDiff 算两轮挂载增量，顺序沿用 next / previous 的出现顺序，
 // 让日志与事件展示稳定。
 func cloudAgentSkillMountDiff(previous, next []string) (added, removed []string) {
-	before := make(map[string]bool, len(previous))
-	for _, id := range previous {
-		before[id] = true
-	}
-	after := make(map[string]bool, len(next))
-	for _, id := range next {
-		after[id] = true
-	}
-	for _, id := range next {
-		if !before[id] {
-			added = append(added, id)
-		}
-	}
-	for _, id := range previous {
-		if !after[id] {
-			removed = append(removed, id)
-		}
-	}
-	return added, removed
+	return agentprewarm.MountDiff(previous, next)
 }
 
 // cloudAgentStringSetContains 判断 want 的每一项都在 have 里（子集判据，不看顺序）。
-// 空 want 恒成立：没声明新增就不会补读。
 func cloudAgentStringSetContains(have, want []string) bool {
-	set := make(map[string]bool, len(have))
-	for _, id := range have {
-		set[id] = true
-	}
-	for _, id := range want {
-		if !set[id] {
-			return false
-		}
-	}
-	return true
+	return agentprewarm.StringSetContains(have, want)
 }
 
 // validateCloudAgentPrewarm 校验并就地归一化预执行程序。
@@ -203,12 +137,7 @@ func cloudAgentPrewarmToolCovered(items []CloudAgentPrewarmTool, tool string) bo
 // 配方条目与创建方显式清单撞车时 validateCloudAgentPrewarm 的重复项校验会直接报错，
 // 所以并入前先去重。
 func cloudAgentPrewarmHasItem(prewarm []CloudAgentPrewarmTool, item CloudAgentPrewarmTool) bool {
-	for _, existing := range prewarm {
-		if existing.Tool == item.Tool && existing.Arguments == item.Arguments {
-			return true
-		}
-	}
-	return false
+	return agentprewarm.HasItem(prewarm, item.Tool, item.Arguments)
 }
 
 // cloudAgentPrewarmExecute 在 run 创建路径上执行预执行项。

@@ -186,7 +186,7 @@ func ecommerceStyleChoiceBase(selection ecommerceStyleSelection) (ecommerceStore
 	default:
 		base = directions[index]
 		recommendation := ecommerceStoredRecommendation(base)
-		return base, recommendation, &recommendation, ecommerceWorkbenchDirectionModes[index%len(ecommerceWorkbenchDirectionModes)], "edited"
+		return base, recommendation, &recommendation, ecommerceagent.WorkbenchDirectionModes[index%len(ecommerceagent.WorkbenchDirectionModes)], "edited"
 	}
 }
 
@@ -238,12 +238,12 @@ func (s *Service) ecommerceStyleStrategy(userID string, item *model.EcommerceCre
 	if err != nil {
 		return nil, err
 	}
-	analysis := runEcommerceProductAnalysis(ecommerceProductCategory(knowledgeRequest), req, knowledge)
-	input := ecommerceDirectionInput{Seed: ecommerceDirectionSeed{Name: rec.Label, Summary: rec.Style, Mode: mode}}
+	analysis := ecommerceagent.RunProductAnalysis(ecommerceagent.ProductCategory(knowledgeRequest), req, knowledge)
+	input := ecommerceagent.DirectionInput{Seed: ecommerceagent.DirectionSeed{Name: rec.Label, Summary: rec.Style, Mode: mode}}
 	if rec.VisualSystem != nil {
 		input.Palette, input.Lighting, input.Layout = rec.VisualSystem.Palette, rec.VisualSystem.Lighting, rec.VisualSystem.Layout
 	}
-	planEcommerceDirectionInputs([]ecommerceDirectionInput{input}, knowledge, analysis, "creative-directions")[0].attach(strategy)
+	ecommerceagent.PlanDirectionInputs([]ecommerceagent.DirectionInput{input}, knowledge, analysis, "creative-directions")[0].Attach(strategy)
 	return strategy, nil
 }
 

@@ -94,7 +94,7 @@ func agentMediaRun(t *testing.T, s *Service, a cloudAgentMediaArgs, permission s
 	}
 	req.PermissionMode = permission
 	req.Budget.MaxGenerationTasks, req.Budget.MaxVideoSeconds = 2, 24
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func agentMediaPiRun(t *testing.T, s *Service, db *gorm.DB, a cloudAgentMediaArg
 	}
 	req.PermissionMode = permission
 	req.Budget.MaxGenerationTasks, req.Budget.MaxVideoSeconds = 2, 24
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

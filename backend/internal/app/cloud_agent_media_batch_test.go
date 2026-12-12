@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -57,7 +58,7 @@ func agentMediaBatchRun(t *testing.T, s *Service, args map[string]any, maxGenera
 	req.PermissionMode = "auto"
 	req.Budget.MaxGenerationTasks = maxGenerations
 	req.Budget.MaxVideoSeconds = 60
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

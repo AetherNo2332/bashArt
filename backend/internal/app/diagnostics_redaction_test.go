@@ -43,7 +43,7 @@ func TestDiagnosticRedactionMultiValueCookie(t *testing.T) {
 			t.Fatalf("multi value cookie leaked %q: %q", leaked, got)
 		}
 	}
-	if !strings.Contains(got, "Cookie: [REDACTED]") {
+	if !strings.Contains(got, "Cookie=[REDACTED]") {
 		t.Fatalf("multi value cookie = %q", got)
 	}
 	if !strings.Contains(got, "request failed") {
@@ -59,7 +59,7 @@ func TestDiagnosticRedactionDigestAuthorization(t *testing.T) {
 			t.Fatalf("digest authorization leaked %q: %q", leaked, got)
 		}
 	}
-	if got != "Authorization: [REDACTED]" {
+	if got != "Authorization=[REDACTED]" {
 		t.Fatalf("digest authorization = %q", got)
 	}
 }
@@ -71,8 +71,11 @@ func TestDiagnosticRedactionURLUserinfo(t *testing.T) {
 			t.Fatalf("url userinfo leaked %q: %q", leaked, got)
 		}
 	}
-	if !strings.Contains(got, "https://example.org/path") {
-		t.Fatalf("url host or path lost: %q", got)
+	if strings.Contains(got, "example.org") {
+		t.Fatalf("url host survived: %q", got)
+	}
+	if !strings.Contains(got, "[REDACTED]") {
+		t.Fatalf("url was not replaced with the shared placeholder: %q", got)
 	}
 	if !strings.Contains(got, "request failed") {
 		t.Fatalf("line context lost: %q", got)
@@ -133,8 +136,8 @@ func TestExportDiagnosticBundleRedactsHeaderShapes(t *testing.T) {
 	if err := json.Unmarshal([]byte(files["manifest.json"]), &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.RedactionVersion != 2 {
-		t.Fatalf("redactionVersion = %d, want 2", manifest.RedactionVersion)
+	if manifest.RedactionVersion != 3 {
+		t.Fatalf("redactionVersion = %d, want 3", manifest.RedactionVersion)
 	}
 	all := files["manifest.json"] + files["client/events.jsonl"]
 	for _, leaked := range []string{"fixture-credential", "query-secret", "fragment-secret", "fixture-nonce", "fixture-cookie-one", "fixture-cookie-two", "fixture-cookie-three"} {

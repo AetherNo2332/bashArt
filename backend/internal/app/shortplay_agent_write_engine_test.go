@@ -86,7 +86,7 @@ func TestCloudAgentShortplayPlaceTwiceRefreshesSameCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ids := shortplayIntList(episode.AssetIDsJSON); len(ids) != 1 {
+	if ids := shortplay.SplitEpisodeNumbersJSON(episode.AssetIDsJSON); len(ids) != 1 {
 		t.Fatalf("episode asset ids = %v", ids)
 	}
 }

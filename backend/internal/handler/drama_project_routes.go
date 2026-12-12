@@ -5,7 +5,22 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerDramaProjectRoutes(r *gin.RouterGroup, svc *service.Service) {
+// dramaProjectService 是作品创建、列表、设置与草稿路由消费的窄接口。
+type dramaProjectService interface {
+	dramaAuth
+	ListDramas(userID string, req service.DramaListRequest) (map[string]any, error)
+	DramaAssetSchemes() service.DramaAssetSchemeCatalog
+	DramaModelCatalog(userID string) (service.DramaModelCatalog, error)
+	EstimateDrama(userID string, req service.DramaEstimateRequest) (service.DramaEstimate, error)
+	CreateDrama(userID string, req service.CreateDramaRequest) (service.DramaSummary, error)
+	DramaDraft(userID string, projectID string) (service.DramaDraftView, error)
+	SaveDramaDraft(userID string, projectID string, req service.CreateDramaRequest) (service.DramaSummary, error)
+	DeleteDrama(userID string, projectID string) error
+	DramaSummary(userID string, projectID string) (service.DramaSummary, error)
+	UpdateDramaSettings(userID string, projectID string, req service.UpdateDramaSettingsRequest) (service.DramaSummary, error)
+}
+
+func registerDramaProjectRoutes(r *gin.RouterGroup, svc dramaProjectService) {
 	r.GET("/dramas", dramaRoute(svc, 0, func(c *gin.Context, userID string) (any, error) {
 		page, err := parsePositiveQueryInt(c.Query("page"), 1)
 		if err != nil {

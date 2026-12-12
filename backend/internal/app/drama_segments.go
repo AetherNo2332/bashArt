@@ -5,8 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 	"unicode/utf8"
+
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
 )
@@ -56,105 +57,18 @@ func (s *Service) fillDramaSegmentViews(projectID string, p *model.DramaProducti
 	return s.fillDramaSegmentWaits(settings, p, detail, rows, castByID)
 }
 
-// dramaSegmentDraft 是一个剧情段的镜头分组与撰写素材；预览与撰写任务共用。
-type dramaSegmentDraft struct {
-	view  DramaSegmentView
-	input production.SegmentPromptInput
-	shots []model.DramaShot
-}
+// dramaSegmentDraft 是一个剧情段的镜头分组与撰写素材；分段规则本体在 internal/drama。
+type dramaSegmentDraft = dramadomain.SegmentDraft
 
 // buildDramaSegmentDrafts 按镜头的 SegmentIndex 分段。参考图编号依次为角色、道具、场景，各自按首次出场顺序排列；
 // 用户为某段手动指定过参考图时（rows 里 reference_cast_ids_json 非空），按用户给的顺序与集合编号。
 func buildDramaSegmentDrafts(settings DramaSettings, meta dramaBibleMeta, shots []model.DramaShot, castByID map[string]model.DramaCast, rows []model.DramaSegment) []dramaSegmentDraft {
-	overrides := map[int][]string{}
-	images := map[int][]model.DramaReferenceImage{}
-	for _, row := range rows {
-		if strings.TrimSpace(row.ReferenceCastIDsJSON) != "" {
-			overrides[row.SegmentIndex] = decodeStringList(row.ReferenceCastIDsJSON)
-		}
-		var extra []model.DramaReferenceImage
-		_ = json.Unmarshal([]byte(row.ReferenceImagesJSON), &extra)
-		images[row.SegmentIndex] = extra
-	}
-	groups := [][]model.DramaShot{}
-	for _, shot := range shots {
-		if len(groups) > 0 && groups[len(groups)-1][0].SegmentIndex == shot.SegmentIndex {
-			groups[len(groups)-1] = append(groups[len(groups)-1], shot)
-			continue
-		}
-		groups = append(groups, []model.DramaShot{shot})
-	}
-	drafts := make([]dramaSegmentDraft, 0, len(groups))
-	for position, group := range groups {
-		view := DramaSegmentView{Index: group[0].SegmentIndex, Title: firstNonEmpty(group[0].SegmentTitle, group[0].Scene, "剧情段"), ShotIDs: []string{}, Request: DramaSegmentRequest{References: []DramaSegmentReference{}}}
-		characterIDs, propIDs, sceneIDs := []string{}, []string{}, []string{}
-		lookForCharacter := dramaSegmentCharacterLooks(group, castByID)
-		input := production.SegmentPromptInput{Index: position, Count: len(groups), Title: view.Title, AspectRatio: settings.AspectRatio, Style: settings.StylePrompt, VisualRules: meta.VisualRules, Language: settings.Language, PauseMs: settings.Storyboard.DialoguePauseMs(), CharsPerSecond: settings.Storyboard.CharsPerSecond(), Independent: settings.parallelVideo(), Performance: settings.Storyboard.Performance, CameraMotion: settings.Storyboard.CameraMotion}
-		for _, shot := range group {
-			view.ShotIDs = append(view.ShotIDs, shot.ID)
-			view.DurationMs += shot.DurationMs
-			for _, id := range decodeStringList(shot.CastIDsJSON) {
-				// 角色选了造型时，参考图与外观用造型行；否则用角色本体。
-				if lookID, ok := lookForCharacter[id]; ok {
-					id = lookID
-				}
-				if _, ok := castByID[id]; ok && !containsString(characterIDs, id) {
-					characterIDs = append(characterIDs, id)
-				}
-			}
-			for _, id := range decodeStringList(shot.PropIDsJSON) {
-				if _, ok := castByID[id]; ok && !containsString(propIDs, id) {
-					propIDs = append(propIDs, id)
-				}
-			}
-			if _, ok := castByID[shot.SceneCastID]; ok && !containsString(sceneIDs, shot.SceneCastID) {
-				sceneIDs = append(sceneIDs, shot.SceneCastID)
-			}
-			input.Shots = append(input.Shots, production.SegmentShot{Scene: shot.Scene, ShotSize: shot.ShotSize, Camera: shot.Camera, ImagePrompt: shot.ImagePrompt, Action: shot.Action, VideoPrompt: shot.VideoPrompt, Speaker: shot.Speaker, Dialogue: shot.Dialogue, DurationMs: shot.DurationMs, Transition: settings.Storyboard.EffectiveTransition(shot.Transition, shot.Position == 0)})
-		}
-		referenceIDs := dramaSegmentReferenceSelection(&view, characterIDs, propIDs, sceneIDs, overrides, castByID)
-		appendDramaSegmentCastReferences(&view, &input, referenceIDs, castByID)
-		for _, extra := range images[view.Index] {
-			label := fmt.Sprintf("参考图%d", len(view.Request.References)+1)
-			view.Request.References = append(view.Request.References, DramaSegmentReference{ResourceID: extra.ResourceID, Label: label, Kind: "image", Name: extra.Name})
-			input.References = append(input.References, production.SegmentReference{Label: label, Kind: "image", Name: extra.Name, Detail: "用户指定的参考图片"})
-		}
-		drafts = append(drafts, dramaSegmentDraft{view: view, input: input, shots: group})
-	}
-	return drafts
+	return dramadomain.BuildSegmentDrafts(settings, meta, shots, castByID, rows)
 }
 
 // buildDramaSegmentViews 合并分段与已保存的提示词：改写优先，其次是模型撰写的版本。
 func buildDramaSegmentViews(settings DramaSettings, meta dramaBibleMeta, shots []model.DramaShot, castByID map[string]model.DramaCast, rows []model.DramaSegment) []DramaSegmentView {
-	rowByIndex := map[int]model.DramaSegment{}
-	for _, row := range rows {
-		rowByIndex[row.SegmentIndex] = row
-	}
-	drafts := buildDramaSegmentDrafts(settings, meta, shots, castByID, rows)
-	views := make([]DramaSegmentView, 0, len(drafts))
-	for _, draft := range drafts {
-		view := draft.view
-		view.AudioReferenceMode = "auto"
-		view.PromptStatus = "none"
-		if row, ok := rowByIndex[view.Index]; ok {
-			if strings.TrimSpace(row.AudioCastIDsJSON) != "" {
-				view.AudioReferenceMode = "custom"
-			}
-			view.ID, view.Revision, view.UpdatedAt = row.ID, row.Revision, row.UpdatedAt.Format(time.RFC3339)
-			view.Generated, view.PromptError = strings.TrimSpace(row.VideoPrompt), row.PromptError
-			view.VideoStatus, view.VideoResourceID, view.TailFrameResourceID, view.VideoError = row.VideoStatus, row.VideoResourceID, row.TailFrameResourceID, row.VideoError
-			view.VideoSeconds = row.VideoSeconds
-			view.VideoModel = segmentVideoChoice(row, settings.Models.Video)
-			view.PromptStatus = firstNonEmpty(row.PromptStatus, "queued")
-			if override := strings.TrimSpace(row.VideoPromptOverride); override != "" {
-				view.VideoPrompt, view.Custom = override, true
-			} else {
-				view.VideoPrompt = view.Generated
-			}
-		}
-		views = append(views, view)
-	}
-	return views
+	return dramadomain.BuildSegmentViews(settings, meta, shots, castByID, rows)
 }
 
 // RequestDramaSegmentPrompts 让文本模型（重新）撰写指定剧情段的完整视频提示词；不影响已有的手动改写。
@@ -202,7 +116,7 @@ func (s *Service) UpdateDramaSegment(userID string, projectID string, episodeID 
 	if err != nil {
 		return err
 	}
-	if !req.hasChanges() {
+	if !req.HasChanges() {
 		return BadAuthRequest("没有要保存的修改")
 	}
 	shots, err := s.repo.DramaShots(episode.ID)
@@ -273,11 +187,7 @@ func (s *Service) dramaSegmentReferenceIDs(projectID string, ids []string) ([]st
 
 // dramaShotCastIDs 返回镜头引用的全部设定：出场角色、关键道具与场景。
 func dramaShotCastIDs(shot model.DramaShot) []string {
-	ids := append(decodeStringList(shot.CastIDsJSON), decodeStringList(shot.PropIDsJSON)...)
-	if shot.SceneCastID != "" {
-		ids = append(ids, shot.SceneCastID)
-	}
-	return ids
+	return dramadomain.ShotCastIDs(shot)
 }
 
 func (s *Service) fillDramaSegmentProviderStages(userID string, detail *DramaEpisodeDetail) error {
@@ -303,7 +213,7 @@ func (s *Service) fillDramaSegmentProviderStages(userID string, detail *DramaEpi
 func (s *Service) fillDramaSegmentRequests(settings DramaSettings, p *model.DramaProduction, detail *DramaEpisodeDetail, rows []model.DramaSegment, castByID map[string]model.DramaCast) error {
 	drafts := buildDramaSegmentDrafts(settings, parseDramaBibleMeta(p.BibleJSON), detail.Shots, castByID, rows)
 	for i, draft := range drafts {
-		if i >= len(rows) || rows[i].SegmentIndex != draft.view.Index {
+		if i >= len(rows) || rows[i].SegmentIndex != draft.View.Index {
 			return errors.New("剧情段记录与镜头分组不一致")
 		}
 		var previous *model.DramaSegment
@@ -315,9 +225,9 @@ func (s *Service) fillDramaSegmentRequests(settings DramaSettings, p *model.Dram
 			request.Warning = prepareErr.Error()
 			// 视频模型下线、时长超限等会让预演在列参考图前返回。镜头里的设定引用仍在，照常列出并标为未发送；
 			// 否则制作台看起来像资产引用丢了，在参考面板勾选候选还会把本段存成只含该项的手动列表。
-			if len(request.References) < len(draft.view.Request.References) {
-				request.References = make([]DramaSegmentReference, 0, len(draft.view.Request.References))
-				for _, reference := range draft.view.Request.References {
+			if len(request.References) < len(draft.View.Request.References) {
+				request.References = make([]DramaSegmentReference, 0, len(draft.View.Request.References))
+				for _, reference := range draft.View.Request.References {
 					if reference.CastID != "" {
 						reference.ResourceID = castByID[reference.CastID].ImageResourceID
 					}
@@ -329,41 +239,6 @@ func (s *Service) fillDramaSegmentRequests(settings DramaSettings, p *model.Dram
 		detail.Segments[i].Request = request
 	}
 	return nil
-}
-
-func dramaSegmentCharacterLooks(group []model.DramaShot, castByID map[string]model.DramaCast) map[string]string {
-	// lookForCharacter 把本段某角色映射到本段镜头选用的造型行；一段里同一角色取第一个出现的造型。
-	lookForCharacter := map[string]string{}
-	for _, shot := range group {
-		for _, lookID := range decodeStringList(shot.LookCastIDsJSON) {
-			look, ok := castByID[lookID]
-			if ok && look.ParentID != "" {
-				if _, set := lookForCharacter[look.ParentID]; !set {
-					lookForCharacter[look.ParentID] = lookID
-				}
-			}
-		}
-	}
-	return lookForCharacter
-}
-
-func appendDramaSegmentCastReferences(view *DramaSegmentView, input *production.SegmentPromptInput, referenceIDs []string, castByID map[string]model.DramaCast) {
-	for _, id := range referenceIDs {
-		cast := castByID[id]
-		label := fmt.Sprintf("参考图%d", len(view.Request.References)+1)
-		// 造型行：名称写“角色·造型”，声线沿用所属角色本体。
-		name, voice := cast.Name, cast.VoiceInstructions
-		if cast.ParentID != "" {
-			if base, ok := castByID[cast.ParentID]; ok {
-				voice = base.VoiceInstructions
-			}
-			if cast.LookName != "" {
-				name = cast.Name + "·" + cast.LookName
-			}
-		}
-		view.Request.References = append(view.Request.References, DramaSegmentReference{CastID: cast.ID, Label: label, Kind: cast.Kind, Name: name})
-		input.References = append(input.References, production.SegmentReference{Label: label, Kind: cast.Kind, Name: name, Detail: firstNonEmpty(cast.Appearance, cast.Description), Voice: voice})
-	}
 }
 
 func (s *Service) dramaSegmentUpdateReferenceFields(userID, projectID, episodeID string, index int, req UpdateDramaSegmentRequest) (map[string]any, error) {
@@ -435,23 +310,4 @@ func (s *Service) fillDramaSegmentWaits(settings DramaSettings, p *model.DramaPr
 		view.VideoWait = firstNonEmpty(dramaVideoWaitReason(settings, p, &detail.Episode, rows, i, detail.Shots, lookup), "排队中，等待调度提交")
 	}
 	return nil
-}
-
-func dramaSegmentReferenceSelection(view *DramaSegmentView, characterIDs, propIDs, sceneIDs []string, overrides map[int][]string, castByID map[string]model.DramaCast) []string {
-	referenceIDs := append(append(characterIDs, propIDs...), sceneIDs...)
-	view.ReferenceMode = "auto"
-	if custom, ok := overrides[view.Index]; ok {
-		view.ReferenceMode = "custom"
-		referenceIDs = []string{}
-		for _, id := range custom {
-			if _, exists := castByID[id]; exists && !containsString(referenceIDs, id) {
-				referenceIDs = append(referenceIDs, id)
-			}
-		}
-	}
-	return referenceIDs
-}
-
-func (req UpdateDramaSegmentRequest) hasChanges() bool {
-	return req.VideoPromptOverride != nil || req.ReferenceCastIDs != nil || req.AutoReferences || req.ReferenceImages != nil || req.AudioCastIDs != nil || req.AutoAudioReferences
 }

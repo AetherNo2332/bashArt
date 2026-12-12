@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
 )
@@ -28,76 +30,27 @@ func encodeDramaRevision(revision int64) string {
 }
 
 func dramaPromptReady(segment model.DramaSegment) bool {
-	return strings.TrimSpace(segment.VideoPromptOverride) != "" || (segment.PromptStatus == model.DramaMediaReady && strings.TrimSpace(segment.VideoPrompt) != "")
+	return dramadomain.PromptReady(segment)
 }
 
 func dramaSegmentVideoDone(segment model.DramaSegment) bool {
-	return segment.VideoStatus == model.DramaMediaReady && segment.VideoResourceID != "" && segment.TailFrameResourceID != ""
+	return dramadomain.SegmentVideoDone(segment)
 }
 
 // dramaVideoWaitReason 说明第 index 段视频为何还不能提交；空串表示调度会提交它。调度与详情页共用。
 func dramaVideoWaitReason(settings DramaSettings, p *model.DramaProduction, e *model.DramaEpisode, segments []model.DramaSegment, index int, shots []model.DramaShot, lookup func(string) (model.DramaCast, bool)) string {
-	if wait := dramaProductionWait(p); wait != "" {
-		return wait
-	}
-	switch {
-	case e.Stage == model.DramaEpisodeQueued || e.Stage == model.DramaEpisodeScript:
-		return "等待本集剧本完成"
-	case dramaMediaHeld(settings, e):
-		return "本集尚未放行生图"
-	case settings.ReviewMode == DramaReviewSample && !p.SampleApproved && e.Number != 1:
-		return "等待确认第 1 集样片"
-	}
-	if index > 0 && !settings.parallelVideo() && !dramaSegmentVideoDone(segments[index-1]) {
-		return "等待上一段视频生成（需要它的最后一帧）"
-	}
-	if !dramaPromptReady(segments[index]) {
-		return "等待本段视频提示词撰写完成"
-	}
-	// 未生成的参考图在自动生图或已放行时会被调度排队，同样要等。
-	requested := settings.MediaMode != DramaMediaManual || p.AssetsReleased
-	if names := dramaReferencesInProgress(segments[index].SegmentIndex, shots, lookup, requested); len(names) > 0 {
-		return "等待参考图生成：" + strings.Join(names, "、")
-	}
-	return ""
-}
-
-// dramaReferencesInProgress 返回本段引用、仍在生成的参考图名称。等它们能提升角色一致性；
-// 失败、锁定或从未请求的参考图不再等待，提交时改用文字设定（见 prepareDramaSegment）。
-func dramaReferencesInProgress(segmentIndex int, shots []model.DramaShot, lookup func(string) (model.DramaCast, bool), unrequestedQueued bool) []string {
-	names := []string{}
-	seen := map[string]bool{}
-	for _, shot := range shots {
-		if shot.SegmentIndex != segmentIndex {
-			continue
-		}
-		for _, id := range dramaShotCastIDs(shot) {
-			cast, ok := lookup(id)
-			if !ok || seen[id] || cast.Locked {
-				continue
-			}
-			seen[id] = true
-			if cast.ImageStatus == model.DramaMediaQueued || cast.ImageStatus == model.DramaMediaRunning || (cast.ImageStatus == "" && unrequestedQueued) {
-				names = append(names, cast.Name)
-			}
-		}
-	}
-	return names
+	return dramadomain.VideoWaitReason(settings, p, e, segments, index, shots, lookup)
 }
 
 func segmentVideoChoice(segment model.DramaSegment, fallback DramaModelChoice) DramaModelChoice {
-	var choice DramaModelChoice
-	if json.Unmarshal([]byte(segment.VideoModelJSON), &choice) == nil && !choice.Empty() {
-		return choice
-	}
-	return fallback
+	return dramadomain.SegmentVideoChoice(segment, fallback)
 }
 
 // prepareDramaSegment is shared by the request preview and provider submission.
 // Reference numbering remains stable even when a model cannot accept every image.
 // 返回值依次是请求预演、随请求发送的参考图与参考音频（任务输入的媒体项）。
 func (s *Service) prepareDramaSegment(settings DramaSettings, draft dramaSegmentDraft, segment model.DramaSegment, previous *model.DramaSegment, casts map[string]model.DramaCast) (DramaSegmentRequest, []any, []any, error) {
-	if settings.parallelVideo() {
+	if settings.ParallelVideo() {
 		// 并行出片：每段只按参考图独立生成，不带上一段尾帧，也就不依赖上一段完成。
 		previous = nil
 	}
@@ -107,8 +60,8 @@ func (s *Service) prepareDramaSegment(settings DramaSettings, draft dramaSegment
 		return DramaSegmentRequest{AspectRatio: settings.AspectRatio, References: []DramaSegmentReference{}, AudioReferences: []DramaSegmentAudioReference{}}, nil, nil, err
 	}
 	screen := profile.screen(settings.AspectRatio, profile.effectiveResolution(settings.VideoResolution))
-	request := DramaSegmentRequest{Seconds: production.SnapVideoSeconds(draft.view.DurationMs, profile.Durations), MaxVideoSeconds: profile.maxSeconds(), AspectRatio: settings.AspectRatio, Size: screen.Size, Resolution: screen.Resolution, PromptMaxChars: profile.PromptMaxChars, GenerateAudio: profile.GenerateAudio, References: []DramaSegmentReference{}, AudioReferences: []DramaSegmentAudioReference{}, ModelMaxAudios: profile.MaxAudios}
-	if draft.view.DurationMs > int64(request.MaxVideoSeconds)*1000 {
+	request := DramaSegmentRequest{Seconds: production.SnapVideoSeconds(draft.View.DurationMs, profile.Durations), MaxVideoSeconds: profile.maxSeconds(), AspectRatio: settings.AspectRatio, Size: screen.Size, Resolution: screen.Resolution, PromptMaxChars: profile.PromptMaxChars, GenerateAudio: profile.GenerateAudio, References: []DramaSegmentReference{}, AudioReferences: []DramaSegmentAudioReference{}, ModelMaxAudios: profile.MaxAudios}
+	if draft.View.DurationMs > int64(request.MaxVideoSeconds)*1000 {
 		return request, nil, nil, errors.New("剧情段超过所选视频模型的时长上限，请调整分镜时长或重新改编")
 	}
 	if profile.video != nil {
@@ -149,19 +102,19 @@ func (s *Service) prepareDramaSegment(settings DramaSettings, draft dramaSegment
 		capacity = 0
 	}
 	// 自动取参考图时按“每段最多参考图”收紧，人物排在最前，优先保证角色一致；手动指定的段只受模型上限约束。
-	settingLimited := draft.view.ReferenceMode != "custom" && settings.ReferenceLimit > 0 && settings.ReferenceLimit < capacity
+	settingLimited := draft.View.ReferenceMode != "custom" && settings.ReferenceLimit > 0 && settings.ReferenceLimit < capacity
 	if settingLimited {
 		capacity = settings.ReferenceLimit
 	}
 	request.ReferenceCapacity, request.ModelMaxImages = max(capacity, 0), profile.MaxImages
-	if request.Operation == "text_to_video" && len(draft.view.Request.References) > 0 {
+	if request.Operation == "text_to_video" && len(draft.View.Request.References) > 0 {
 		request.Warning = "所选视频模型不支持参考图生视频，本段按文生视频生成，人物、道具与场景只按文字设定"
 	}
 	request, refs, header, missing, overflow, err := s.prepareDramaSegmentImages(request, draft, casts, capacity, settingLimited, refs, header)
 	if err != nil {
 		return request, nil, nil, err
 	}
-	audios, err := s.dramaSegmentAudioReferences(&request, profile, draft.shots, casts, len(refs) > 0, segment.AudioCastIDsJSON)
+	audios, err := s.dramaSegmentAudioReferences(&request, profile, draft.Shots, casts, len(refs) > 0, segment.AudioCastIDsJSON)
 	if err != nil {
 		return request, nil, nil, err
 	}
@@ -176,7 +129,7 @@ func (s *Service) prepareDramaSegment(settings DramaSettings, draft dramaSegment
 			notes = append(notes, "参考图未就绪，本段按文字设定生成："+strings.Join(missing, "、")+"；重新生成参考图后再生成本段，形象更一致")
 		}
 		if request.ReferenceLimited {
-			notes = append(notes, fmt.Sprintf("本段引用 %d 个设定，按每段最多 %d 张参考图发送，其余按文字设定；可在生成依据里手动调整", len(draft.view.Request.References), settings.ReferenceLimit))
+			notes = append(notes, fmt.Sprintf("本段引用 %d 个设定，按每段最多 %d 张参考图发送，其余按文字设定；可在生成依据里手动调整", len(draft.View.Request.References), settings.ReferenceLimit))
 		}
 		if len(overflow) > 0 {
 			notes = append(notes, fmt.Sprintf("超出视频模型参考图上限（%d 张，含首帧），按文字设定生成：%s", profile.MaxImages, strings.Join(overflow, "、")))
@@ -352,12 +305,12 @@ func (r *dramaRun) submitSegmentVideo(job *model.DramaJob) (*model.Task, bool, e
 	}
 	var previous *model.DramaSegment
 	for i := range rows {
-		if rows[i].ID == segment.ID && i > 0 && !r.settings.parallelVideo() {
+		if rows[i].ID == segment.ID && i > 0 && !r.settings.ParallelVideo() {
 			previous = &rows[i-1]
 		}
 	}
 	for _, draft := range buildDramaSegmentDrafts(r.settings, r.meta, shots, casts, rows) {
-		if draft.view.Index != segment.SegmentIndex {
+		if draft.View.Index != segment.SegmentIndex {
 			continue
 		}
 		request, refs, audios, err := r.s.prepareDramaSegment(r.settings, draft, *segment, previous, casts)
@@ -490,7 +443,7 @@ func dramaVideoJobReplayable(job model.DramaJob) bool {
 func (s *Service) prepareDramaSegmentImages(request DramaSegmentRequest, draft dramaSegmentDraft, casts map[string]model.DramaCast, capacity int, settingLimited bool, refs []any, header []string) (DramaSegmentRequest, []any, []string, []string, []string, error) {
 	// 没随请求发送的参考图按原因分开列出：未就绪的点名，超出上限的说明是哪种上限。
 	var missing, overflow []string
-	for _, reference := range draft.view.Request.References {
+	for _, reference := range draft.View.Request.References {
 		if reference.CastID == "" {
 			if err := s.prepareDramaCustomImage(reference, &capacity, settingLimited, &request, &refs, &header, &overflow); err != nil {
 				return request, nil, nil, nil, nil, err

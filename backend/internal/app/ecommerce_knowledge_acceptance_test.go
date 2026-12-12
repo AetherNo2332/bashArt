@@ -58,7 +58,7 @@ type acceptanceRecord struct {
 func acceptanceRecordFrom(name string, response *EcommerceCreativeDirectionsResponse) acceptanceRecord {
 	record := acceptanceRecord{Product: name, Category: response.ProductCategory, Evidence: response.Evidence}
 	for i, direction := range response.Directions {
-		strategy := direction.strategy
+		strategy := direction.Strategy
 		basis, _ := strategy["knowledgeBasis"].([]map[string]string)
 		skills, _ := strategy["skills"].(map[string]any)
 		item := acceptanceDirection{Name: direction.Name, Mode: stringValue(strategy["mode"]), Summary: direction.Summary, KnowledgeBasis: basis, VisualLock: stringValue(strategy["visualLock"])}
@@ -278,6 +278,7 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
 	base, db := knowledgeTestService(t)
 	svc := New(base.repo, base.dataDir)
+	svc.SetTaskControl(testTaskControlGrantor{})
 	t.Cleanup(func() { _ = svc.Close() })
 	if _, err := svc.EnsureBuiltinEcommerceKnowledge(); err != nil {
 		t.Fatal(err)
@@ -355,7 +356,7 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s admission: %v", stage, err)
 		}
-		if err := svc.ProcessNextTask(); err != nil {
+		if err := svc.taskWorker().processNextTask(); err != nil {
 			t.Fatalf("%s worker: %v", stage, err)
 		}
 		stored, err := svc.repo.Task(task.ID)
@@ -454,7 +455,7 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.ProcessNextTask(); err != nil {
+	if err := svc.taskWorker().processNextTask(); err != nil {
 		t.Fatalf("%v (cause: %v)", err, errors.Unwrap(err))
 	}
 	restarted := New(svc.repo, svc.dataDir)

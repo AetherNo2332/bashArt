@@ -21,7 +21,7 @@ func collectingGenerationContinuationFixture(t *testing.T) (*Service, *gorm.DB, 
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	req.Budget.MaxGenerationTasks, req.Budget.MaxVideoSeconds = 1, 12
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestGenerationContinuationInstructionSharesPromptBudget(t *testing.T) {
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	req.Budget.MaxGenerationTasks, req.Budget.MaxVideoSeconds = 1, 12
-	source, err := s.CreateCloudAgentRun("user", req, "")
+	source, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestContinuationScanRotatesFailedBatchesSoLaterAccountsAdvance(t *testing.T
 	seedAgentContinuationAccount(t, db, "user-b", "canvas-b")
 	reqB := agentTestRequest()
 	reqB.CanvasID, reqB.IdempotencyKey = "canvas-b", "scan-user-b-root"
-	rootB, err := s.CreateCloudAgentRun("user-b", reqB, "")
+	rootB, err := s.CreateCloudAgentRun(context.Background(), "user-b", reqB, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +390,7 @@ func TestDispatchContinuesAfterContinuationQuotaRejection(t *testing.T) {
 	seedAgentContinuationAccount(t, db, "user-b", "canvas-b")
 	reqB := agentTestRequest()
 	reqB.CanvasID, reqB.IdempotencyKey = "canvas-b", "user-b-root-key"
-	rootB, err := s.CreateCloudAgentRun("user-b", reqB, "")
+	rootB, err := s.CreateCloudAgentRun(context.Background(), "user-b", reqB, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +484,7 @@ func queueReadyContinuationForUser(t *testing.T, s *Service, db *gorm.DB, args c
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	req.Budget.MaxGenerationTasks, req.Budget.MaxVideoSeconds = 1, 12
-	source, err := s.CreateCloudAgentRun(userID, req, "")
+	source, err := s.CreateCloudAgentRun(context.Background(), userID, req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

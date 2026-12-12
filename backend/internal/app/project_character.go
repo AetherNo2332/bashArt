@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/model"
+	projectmod "yingce/backend/internal/project"
 )
 
 type CreateProjectCharacterRequest struct {
@@ -193,13 +194,13 @@ func (s *Service) CreateCharacter(userID string, req CreateCharacterRequest) (Ch
 	if name == "" {
 		return CharacterAssetSummary{}, BadAuthRequest("角色名称不能为空")
 	}
-	definition, err := normalizedCharacterDefinition(req.Definition)
+	definition, err := projectmod.NormalizedCharacterDefinition(req.Definition)
 	if err != nil {
-		return CharacterAssetSummary{}, err
+		return CharacterAssetSummary{}, BadAuthRequest(err.Error())
 	}
 	now := time.Now()
 	assetID, versionID := newID(), newID()
-	payload, err := characterAssetPayload(assetID, versionID, name, definition, now, now)
+	payload, err := projectmod.CharacterAssetPayload(assetID, versionID, name, definition, now, now)
 	if err != nil {
 		return CharacterAssetSummary{}, err
 	}
@@ -243,9 +244,9 @@ func (s *Service) UpdateCharacter(userID string, assetID string, req UpdateProje
 	if name == "" {
 		return CharacterAssetSummary{}, BadAuthRequest("角色名称不能为空")
 	}
-	definition, err := normalizedCharacterDefinition(req.Definition)
+	definition, err := projectmod.NormalizedCharacterDefinition(req.Definition)
 	if err != nil {
-		return CharacterAssetSummary{}, err
+		return CharacterAssetSummary{}, BadAuthRequest(err.Error())
 	}
 	if _, err := s.createNextCharacterVersion("", asset, name, string(definition), nil, nil, false); err != nil {
 		return CharacterAssetSummary{}, err
@@ -307,14 +308,14 @@ func (s *Service) CreateProjectCharacter(userID string, projectID string, req Cr
 	if name == "" {
 		return ProjectCharacterDetail{}, BadAuthRequest("角色名称不能为空")
 	}
-	definition, err := normalizedCharacterDefinition(req.Definition)
+	definition, err := projectmod.NormalizedCharacterDefinition(req.Definition)
 	if err != nil {
-		return ProjectCharacterDetail{}, err
+		return ProjectCharacterDetail{}, BadAuthRequest(err.Error())
 	}
 	now := time.Now()
 	assetID := newID()
 	versionID := newID()
-	payload, err := characterAssetPayload(assetID, versionID, name, definition, now, now)
+	payload, err := projectmod.CharacterAssetPayload(assetID, versionID, name, definition, now, now)
 	if err != nil {
 		return ProjectCharacterDetail{}, err
 	}
@@ -355,9 +356,9 @@ func (s *Service) UpdateProjectCharacter(userID string, projectID string, assetI
 	if name == "" {
 		return ProjectCharacterDetail{}, BadAuthRequest("角色名称不能为空")
 	}
-	definition, err := normalizedCharacterDefinition(req.Definition)
+	definition, err := projectmod.NormalizedCharacterDefinition(req.Definition)
 	if err != nil {
-		return ProjectCharacterDetail{}, err
+		return ProjectCharacterDetail{}, BadAuthRequest(err.Error())
 	}
 	if _, err := s.createNextCharacterVersion(projectID, asset, name, string(definition), nil, nil, false); err != nil {
 		return ProjectCharacterDetail{}, err
@@ -652,7 +653,7 @@ func (s *Service) prepareNextCharacterVersion(asset *model.Asset, name string, d
 		voice.CreatedAt = now
 		voice.UpdatedAt = now
 	}
-	payload, err := characterAssetPayload(asset.ID, next.ID, name, json.RawMessage(definitionJSON), asset.CreatedAt, now)
+	payload, err := projectmod.CharacterAssetPayload(asset.ID, next.ID, name, json.RawMessage(definitionJSON), asset.CreatedAt, now)
 	if err != nil {
 		return model.Asset{}, model.AssetVersion{}, nil, nil, err
 	}
@@ -740,7 +741,7 @@ func (s *Service) characterAssetDetail(userID string, asset *model.Asset) (Chara
 	if err != nil {
 		return CharacterAssetSummary{}, err
 	}
-	storageKey, previewText, source, durationMs := projectAssetPreview(asset.PayloadJSON)
+	storageKey, previewText, source, durationMs := projectmod.AssetPreview(asset.PayloadJSON)
 	return CharacterAssetSummary{Asset: ProjectAssetSummary{ID: asset.ID, Title: asset.Title, MediaType: asset.Kind, Category: asset.Category, Status: asset.Status, PrimaryVersionID: asset.PrimaryVersionID, VersionCount: len(versions), Usages: []string{}, StorageKey: storageKey, PreviewText: previewText, DurationMs: durationMs, UpdatedAt: asset.UpdatedAt, Source: source, Character: &card}, Character: card}, nil
 }
 
@@ -768,7 +769,7 @@ func (s *Service) characterRepresentationsForInputs(userID string, inputs []Char
 	result := make([]model.AssetRepresentation, 0, len(inputs))
 	for _, input := range inputs {
 		role := strings.TrimSpace(input.Role)
-		if !validCharacterRepresentationRole(role) {
+		if !projectmod.ValidCharacterRepresentationRole(role) {
 			return nil, BadAuthRequest("不支持的角色形象视角")
 		}
 		if _, exists := roles[role]; exists {
@@ -832,8 +833,7 @@ func (s *Service) characterVoiceForResource(userID, resourceID, voiceName, instr
 	return &model.CharacterVoiceBinding{ID: newID(), VoiceProfileID: profile.ID, Instructions: strings.TrimSpace(instructions), CreatedAt: now, UpdatedAt: now}, nil
 }
 
-// renameSampleVoiceProfile 让同一段样本复用的声音档案跟随用户最新给的名字
-// （例如画布上把「生成音频」改名为「杨过·声音」后重新绑定）。
+// renameSampleVoiceProfile 让同一段样本复用的声音档案跟随用户最新给的名字（例如画布上把「生成音频」改名为「杨过·声音」后重新绑定）。
 func (s *Service) renameSampleVoiceProfile(userID string, profile *model.VoiceProfile, voiceName string) error {
 	voiceName = truncateRunes(strings.TrimSpace(voiceName), 160)
 	if profile == nil || profile.Provider != "user_upload" || voiceName == "" || voiceName == profile.Name {

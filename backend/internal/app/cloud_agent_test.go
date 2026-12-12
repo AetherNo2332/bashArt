@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -25,7 +26,7 @@ func TestCloudAgentRunSurvivesTaskInputCompaction(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	req := agentTestRequest()
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,18 +45,18 @@ func TestCloudAgentRunSurvivesTaskInputCompaction(t *testing.T) {
 	if _, err := s.CloudAgentRun("other", root.ID); err == nil {
 		t.Fatal("compacted run leaked to another user")
 	}
-	duplicate, err := s.CreateCloudAgentRun("user", req, "")
+	duplicate, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil || duplicate.ID != root.ID {
 		t.Fatalf("compacted run lost idempotency: %v", err)
 	}
 	changed := req
 	changed.Prompt = "不同请求"
-	if _, err := s.CreateCloudAgentRun("user", changed, ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", changed, ""); err == nil {
 		t.Fatal("compacted run accepted conflicting idempotency key")
 	}
 	next := req
 	next.IdempotencyKey = "agent-next-after-compaction"
-	continued, err := s.CreateCloudAgentRun("user", next, root.ID)
+	continued, err := s.CreateCloudAgentRun(context.Background(), "user", next, root.ID)
 	if err != nil {
 		t.Fatalf("compacted run cannot continue: %v", err)
 	}
@@ -78,7 +79,7 @@ func TestCloudAgentLegacyRunSurvivesTaskInputCompaction(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	req := agentTestRequest()
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,12 +118,12 @@ func TestCloudAgentLegacyRunSurvivesTaskInputCompaction(t *testing.T) {
 	if err != nil || finished.Status != "completed" {
 		t.Fatalf("legacy compacted run became unreadable: %v", err)
 	}
-	if _, err := s.CreateCloudAgentRun("user", req, ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", req, ""); err == nil {
 		t.Fatal("legacy run without fingerprint accepted idempotency replay")
 	}
 	next := req
 	next.IdempotencyKey = "agent-next-after-legacy"
-	_, err = s.CreateCloudAgentRun("user", next, root.ID)
+	_, err = s.CreateCloudAgentRun(context.Background(), "user", next, root.ID)
 	var appErr *AppError
 	if !errors.As(err, &appErr) || appErr.Reason != "agent_context_new_conversation_required" {
 		t.Fatalf("legacy compacted run must remain read-only: %v", err)
@@ -134,7 +135,7 @@ func TestCloudAgentTerminalRunWithOlderCapabilityCanContinueOnCurrentContract(t 
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	parentRequest := agentTestRequest()
 	parentRequest.IdempotencyKey = "older-capability-parent"
-	parent, err := s.CreateCloudAgentRun("user", parentRequest, "")
+	parent, err := s.CreateCloudAgentRun(context.Background(), "user", parentRequest, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +165,7 @@ func TestCloudAgentTerminalRunWithOlderCapabilityCanContinueOnCurrentContract(t 
 	childRequest := agentTestRequest()
 	childRequest.Prompt = "继续操作"
 	childRequest.IdempotencyKey = "current-capability-child"
-	child, err := s.CreateCloudAgentRun("user", childRequest, parent.ID)
+	child, err := s.CreateCloudAgentRun(context.Background(), "user", childRequest, parent.ID)
 	if err != nil {
 		t.Fatalf("terminal historical run cannot continue: %v", err)
 	}
@@ -199,7 +200,7 @@ func TestCloudAgentActiveRunWithOlderCapabilityIsTerminatedWithoutResume(t *test
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	req := agentTestRequest()
 	req.IdempotencyKey = "older-active-contract"
-	run, err := s.CreateCloudAgentRun("user", req, "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +259,7 @@ func TestCloudAgentRejectsRetiredDirectorWorkflowBeforeTaskCreation(t *testing.T
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	req := agentTestRequest()
 	req.Workflow = "image_to_director"
-	if _, err := s.CreateCloudAgentRun("user", req, ""); err == nil || !strings.Contains(err.Error(), "图片转导演台工作流已下线") {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", req, ""); err == nil || !strings.Contains(err.Error(), "图片转导演台工作流已下线") {
 		t.Fatalf("retired workflow must be rejected with an actionable explanation: %v", err)
 	}
 	var count int64
@@ -289,12 +290,12 @@ func TestCloudAgentAdmissionAndContinuation(t *testing.T) {
 	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "test"}
 	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"n","type":"text","metadata":{"content":"剧情片段","secret":"do-not-send"}}]}`)
 	req := agentTestRequest()
-	if _, err := s.CreateCloudAgentRun("other", req, ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "other", req, ""); err == nil {
 		t.Fatal("foreign canvas accepted")
 	}
 	low := req
 	low.Budget.MaxCredits = 0.000001
-	if _, err := s.CreateCloudAgentRun("user", low, ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", low, ""); err == nil {
 		t.Fatal("over-budget accepted")
 	}
 	var count int64
@@ -302,11 +303,11 @@ func TestCloudAgentAdmissionAndContinuation(t *testing.T) {
 	if count != 0 {
 		t.Fatal("rejected request created a task")
 	}
-	run, err := s.CreateCloudAgentRun("user", req, "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	duplicate, err := s.CreateCloudAgentRun("user", req, "")
+	duplicate, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil || duplicate.ID != run.ID {
 		t.Fatalf("idempotency failed: %v", err)
 	}
@@ -316,7 +317,7 @@ func TestCloudAgentAdmissionAndContinuation(t *testing.T) {
 	}
 	changed := req
 	changed.Prompt = "different"
-	if _, err := s.CreateCloudAgentRun("user", changed, ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", changed, ""); err == nil {
 		t.Fatal("key reuse accepted")
 	}
 	if _, err := s.CloudAgentRun("other", run.ID); err == nil {
@@ -324,11 +325,11 @@ func TestCloudAgentAdmissionAndContinuation(t *testing.T) {
 	}
 	next := req
 	next.IdempotencyKey = "agent-next-key"
-	if _, err := s.CreateCloudAgentRun("user", next, run.ID); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", next, run.ID); err == nil {
 		t.Fatal("running parent accepted")
 	}
 	completePiRunWithAssistantForTest(t, s, run.ID, "可信回复")
-	continued, err := s.CreateCloudAgentRun("user", next, run.ID)
+	continued, err := s.CreateCloudAgentRun(context.Background(), "user", next, run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +380,7 @@ func TestCloudAgentAdmissionAcceptsTokenPricingWithQuotedChargeLimit(t *testing.
 	}
 	request := agentTestRequest()
 	request.Budget.MaxCredits = 100_000
-	run, err := s.CreateCloudAgentRun("user", request, "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", request, "")
 	if err != nil {
 		t.Fatalf("token-priced Agent request was rejected: %v", err)
 	}
@@ -430,7 +431,7 @@ func TestPiModelStepUsesGoWorkerAndPersistsProviderResponse(t *testing.T) {
 	}
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	request := agentTestRequest()
-	run, err := s.CreateCloudAgentRun("user", request, "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", request, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +455,7 @@ func TestPiModelStepUsesGoWorkerAndPersistsProviderResponse(t *testing.T) {
 	if reservation.Status != model.TaskStatusHolding {
 		t.Fatalf("Pi placeholder became claimable or was overwritten: %s", reservation.Status)
 	}
-	if err := s.ProcessNextTask(); err != nil {
+	if err := s.taskWorker().processNextTask(); err != nil {
 		t.Fatal(err)
 	}
 	var task model.Task
@@ -474,7 +475,7 @@ func TestCloudAgentConcurrentIdempotencyReservesOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := s.CreateCloudAgentRun("user", agentTestRequest(), ""); err != nil {
+			if _, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), ""); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -501,7 +502,7 @@ func TestCloudAgentToolLoopPersistsApprovalAndAppliesCanvasWrite(t *testing.T) {
 	req := agentTestRequest()
 	req.ReasoningMode = "deep"
 	req.PermissionMode = "request_approval"
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -640,7 +641,7 @@ func TestCloudAgentCanvasMissingTargetIsRecoverableWithoutWrite(t *testing.T) {
 	beforeJSON := mustAppCanvasJSON(t, s.repo, &canvas)
 	req := agentTestRequest()
 	req.PermissionMode = "request_approval"
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

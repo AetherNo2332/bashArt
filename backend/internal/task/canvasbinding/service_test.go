@@ -12,16 +12,35 @@ import (
 	"reflect"
 	"testing"
 	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/canvas/materializer"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
-type stubSubmitter struct{ calls, wakes int }
+// testMaterializerOptions wires the real canvas-domain materializer into the
+// capability facade. The composition root owns this wiring in production; the
+// facade itself must not import the canvas domain.
+func testMaterializerOptions() ServiceOptions {
+	return ServiceOptions{MaterializerFactory: func(repo *repository.Repository, cs *commands.Service, options MaterializerOptions) MaterializerPort {
+		return materializer.New(repo, cs, materializer.Options{PrepareOutput: options.PrepareOutput, ValidateOutputs: options.ValidateOutputs})
+	}}
+}
+
+// testMaterializer returns the canvas-domain engine behind the facade.
+func testMaterializer(repo *repository.Repository, cs *commands.Service) *materializer.Service {
+	return materializer.New(repo, cs)
+}
+
+type stubSubmitter struct {
+	calls, wakes int
+	canvasID     string
+}
 
 func (s *stubSubmitter) Prepare(_ context.Context, p identity.Principal, req TaskRequest) (PreparedTask, error) {
 	s.calls++
+	s.canvasID = req.CanvasID
 	return PreparedTask{Task: model.Task{ID: fmt.Sprintf("task-%d", s.calls), UserID: p.OwnerID, Type: "canvas_" + req.Mode, Prompt: req.Prompt, Status: model.TaskStatusQueued, InputJSON: `{}`}}, nil
 }
 func (s *stubSubmitter) Commit(_ context.Context, tx *repository.Repository, p PreparedTask) error {
@@ -68,7 +87,7 @@ func seedTaskFixture(t *testing.T, db *gorm.DB) (*Service, *gorm.DB, *repository
 		t.Fatal(err)
 	}
 	submitter := &stubSubmitter{}
-	svc := NewService(repo, cs, submitter)
+	svc := NewService(repo, cs, submitter, testMaterializerOptions())
 	req := SubmitRequest{Command: commands.Command{Protocol: 1, CanvasID: snap.CanvasID, DocumentEpoch: snap.DocumentEpoch, ClientID: "client", OperationID: "submit", BaseRevision: snap.Revision}, TargetNodeID: "target", Task: TaskRequest{Mode: "text", Prompt: "hello"}}
 	return svc, db, repo, cs, p, req, submitter
 }
@@ -108,6 +127,18 @@ func TestSubmitKeepsCanvasProjectCompatAndWritesCanvasID(t *testing.T) {
 	// 迁移期 dual-write：旧消费点仍按 ProjectID 取画布，新的列表/回填读 CanvasID。
 	if value.ProjectID != req.Command.CanvasID || value.CanvasID != req.Command.CanvasID {
 		t.Fatalf("task scope = project:%q canvas:%q", value.ProjectID, value.CanvasID)
+	}
+}
+
+// The control-plane target comes from the command, never from ProjectID, so the
+// submitter must receive the exact canvas ID of this submission.
+func TestSubmitPassesCommandCanvasTargetToSubmitter(t *testing.T) {
+	s, _, _, _, p, req, stub := taskFixture(t)
+	if _, err := s.Submit(context.Background(), p, req); err != nil {
+		t.Fatal(err)
+	}
+	if stub.canvasID != req.Command.CanvasID {
+		t.Fatalf("prepared canvas target = %q, want %q", stub.canvasID, req.Command.CanvasID)
 	}
 }
 
@@ -182,7 +213,7 @@ func TestMaterializerWithoutWindowAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Simulate a new host instance: no browser, no original service cache.
-	resumed := NewService(repo, cs, &stubSubmitter{})
+	resumed := NewService(repo, cs, &stubSubmitter{}, testMaterializerOptions())
 	if err = resumed.Materialize(context.Background(), h.TaskID); err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	agentqueue "yingce/backend/internal/agent/queue"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -44,9 +45,7 @@ func (s *Service) startAgentMessages() {
 	})
 }
 func (s *Service) DispatchAgentMessages(limit int) (int, error) {
-	if limit < 1 || limit > 100 {
-		limit = 64
-	}
+	limit = agentqueue.NormalizeDispatchLimit(limit)
 	// 续接入队是尽力而为：某个账号的批次因配额/存储被拒时，它的批次保持 ready
 	// 等下一周期，但普通消息和其它账号的续接必须继续派发。真实错误仍然返回给
 	// 调用方记录。
@@ -129,7 +128,7 @@ func (s *Service) dispatchAgentConversation(userID, conversationID string) (bool
 	err = json.Unmarshal([]byte(message.RequestJSON), &stored)
 	var admission repository.CloudAgentAdmission
 	if err == nil {
-		_, err = s.createCloudAgentRunScoped(userID, stored.CloudAgentRequest, message.DispatchParentID, &cloudAgentRunScope{Prepared: &admission, SkillMountParentID: stored.SkillMountParentID})
+		_, err = s.createCloudAgentRunScoped(context.Background(), userID, stored.CloudAgentRequest, message.DispatchParentID, &cloudAgentRunScope{Prepared: &admission, SkillMountParentID: stored.SkillMountParentID})
 	}
 	if err == nil && admission.Execution == nil {
 		err = creationConflict("消息身份已被其他请求使用，请核对原运行")
@@ -177,8 +176,7 @@ func (s *Service) recoverAgentMessageClaim(message model.AgentQueuedMessage, cau
 		}
 		var next *time.Time
 		if transient {
-			delay := time.Duration(1<<min(row.Attempts, 6)) * time.Second
-			at := time.Now().UTC().Add(delay)
+			at := time.Now().UTC().Add(agentqueue.RetryDelay(row.Attempts))
 			next = &at
 		} else if row.Kind != model.AgentQueuedMessageGenerationContinuation || requiresNewConversation {
 			q.Paused = true

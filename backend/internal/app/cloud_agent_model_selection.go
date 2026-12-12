@@ -1,10 +1,11 @@
 package app
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 )
 
@@ -132,29 +133,15 @@ func (s *Service) cloudAgentMediaModelName(a cloudAgentMediaArgs) (string, error
 }
 
 func cloudAgentModelSelectionProvided(raw string) bool {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &fields); err != nil || fields == nil {
-		return true
-	}
-	for _, field := range []string{"selectionId", "logicalModelId", "channelId", "channelModelKey"} {
-		if _, ok := fields[field]; ok {
-			return true
-		}
-	}
-	return false
+	return logicalmodel.SelectionProvided(raw)
 }
 
 func splitCloudAgentChannelModel(value string) (string, string, bool) {
-	channelID, channelModelKey, ok := strings.Cut(strings.TrimSpace(value), "::")
-	channelID, channelModelKey = strings.TrimSpace(channelID), strings.TrimSpace(channelModelKey)
-	return channelID, channelModelKey, ok && channelID != "" && channelModelKey != ""
+	return logicalmodel.SplitChannelModel(value)
 }
 
 func cloudAgentModeLabel(mode string) string {
-	if mode == "video" {
-		return "视频"
-	}
-	return "图片"
+	return logicalmodel.ModeLabel(mode)
 }
 
 // validateCloudAgentModelSelection 校验并**归一化**模型选择。
@@ -192,31 +179,12 @@ func (s *Service) validateCloudAgentModelSelection(userID, raw string, a *cloudA
 // firstCloudAgentLegacySelectionField 返回旧选择字段中第一个被显式给出的字段名，
 // 用于把旧调用引导到重新查询；null 与空串不算显式选择。
 func firstCloudAgentLegacySelectionField(raw string) string {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
-		return ""
-	}
-	for _, field := range []string{"logicalModelId", "channelId", "channelModelKey"} {
-		value, exists := fields[field]
-		if !exists {
-			continue
-		}
-		var text *string
-		if err := json.Unmarshal(value, &text); err == nil && text != nil && strings.TrimSpace(*text) != "" {
-			return field
-		}
-	}
-	return ""
+	return logicalmodel.FirstLegacySelectionField(raw)
 }
 
 // firstCloudAgentLegacySelectionFieldIn 是 map 版本的旧字段探测，供分镜等非媒体入参使用。
 func firstCloudAgentLegacySelectionFieldIn(fields map[string]any) string {
-	for _, field := range []string{"logicalModelId", "channelId", "channelModelKey"} {
-		if value := strings.TrimSpace(stringValue(fields[field])); value != "" {
-			return field
-		}
-	}
-	return ""
+	return logicalmodel.FirstLegacySelectionFieldIn(fields)
 }
 
 // validateCloudAgentResolvedSelection 校验服务端已解析的选择恰好是一种完整形态。
@@ -238,28 +206,13 @@ func validateCloudAgentResolvedSelection(a *cloudAgentMediaArgs) error {
 // validateCloudAgentModelSelectionFields checks the presence and JSON type of
 // each raw model-selection field before the decoded selection is interpreted.
 func validateCloudAgentModelSelectionFields(raw string) error {
-	// Go's JSON decoder accepts null for string fields; the tool contract does
-	// not. Check presence/type before interpreting the decoded selection.
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
-		return cloudAgentJSONArgumentError(err)
+	err := logicalmodel.ValidateSelectionFields(raw)
+	if err == nil {
+		return nil
 	}
-	if value, exists := fields["selectionId"]; exists {
-		var text *string
-		if err := json.Unmarshal(value, &text); err != nil || text == nil {
-			return cloudAgentFieldError("selectionId", "type_mismatch", "selectionId 必须是字符串，不能为 null")
-		}
+	var issue *logicalmodel.SelectionFieldIssue
+	if errors.As(err, &issue) {
+		return cloudAgentFieldError(issue.Field, issue.Reason, issue.Message)
 	}
-	for _, field := range []string{"selectionId", "logicalModelId", "channelId", "channelModelKey"} {
-		if value, exists := fields[field]; exists {
-			var text *string
-			if err := json.Unmarshal(value, &text); err != nil || text == nil {
-				return cloudAgentFieldError(field, "type_mismatch", "模型选择字段必须是字符串，不能为 null")
-			}
-			if *text != "" && strings.TrimSpace(*text) == "" {
-				return cloudAgentFieldError(field, "invalid_value", "模型选择字段不能仅包含空白字符")
-			}
-		}
-	}
-	return nil
+	return cloudAgentJSONArgumentError(err)
 }

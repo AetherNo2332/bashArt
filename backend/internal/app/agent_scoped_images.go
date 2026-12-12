@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"strings"
+
+	"yingce/backend/internal/provider"
 )
 
 func cloudAgentCanonicalImageKeys(canonical *canonicalAgentRequest) []string {
@@ -57,10 +59,10 @@ func (s *Service) cloudAgentAuthorizedImageReferences(userID string, req CloudAg
 			return nil, BadAuthRequest("当前业务未授权图片，请重新读取当前画布中绑定的图片")
 		}
 		resource, err := s.repo.ResourceForUser(userID, strings.TrimPrefix(key, "resource:"))
-		if err != nil || resource.Status != "ready" || !strings.HasPrefix(strings.ToLower(resource.MimeType), "image/") {
+		if err != nil || resource.Status != "ready" || !provider.IsVisionImageMimeType(resource.MimeType) {
 			return nil, BadAuthRequest("看图资源不可用、尚未就绪或不属于当前用户")
 		}
-		if err := validateCloudAgentImageResourceSize(resource.Size, limits.MaxImageBytes); err != nil {
+		if err := provider.ValidateVisionImageSize(resource.Size, limits.MaxImageBytes); err != nil {
 			return nil, err
 		}
 		refs = append(refs, providerMedia{StorageKey: key, MimeType: resource.MimeType, Bytes: resource.Size, Width: resource.Width, Height: resource.Height})

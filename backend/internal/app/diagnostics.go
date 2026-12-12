@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
@@ -18,7 +17,7 @@ import (
 
 const (
 	diagnosticSchemaVersion    = 1
-	diagnosticRedactionVersion = 2
+	diagnosticRedactionVersion = 3
 	diagnosticMaxWindow        = 24 * time.Hour
 	diagnosticMaxClientEvents  = observability.DiagnosticMaxClientEvents
 	diagnosticMaxBundleBytes   = 10 << 20
@@ -464,91 +463,7 @@ func redactDiagnosticText(value string, limit int) string {
 	if value == "" {
 		return ""
 	}
-	value = redactDiagnosticHeaders(value)
-	for _, marker := range []string{"x-goog-api-key", "x-canvas-upstream-headers", "api_key", "api-key", "apikey", "access_key", "access-key", "secret_key", "secret-key", "password", "token="} {
-		value = redactDiagnosticMarker(value, marker)
-	}
-	return truncateRunes(redactDiagnosticURLs(value), limit)
-}
-
-func redactDiagnosticMarker(value string, marker string) string {
-	searchFrom := 0
-	for searchFrom < len(value) {
-		lower := strings.ToLower(value)
-		index := strings.Index(lower[searchFrom:], strings.ToLower(marker))
-		if index < 0 {
-			break
-		}
-		index += searchFrom
-		end := index + len(marker)
-		for end < len(value) && isDiagnosticSeparator(value[end]) {
-			end++
-		}
-		valueEnd := end
-		for valueEnd < len(value) && !isDiagnosticValueDelimiter(value[valueEnd]) {
-			valueEnd++
-		}
-		if valueEnd == end {
-			searchFrom = end
-			continue
-		}
-		value = value[:end] + "[REDACTED]" + value[valueEnd:]
-		searchFrom = end + len("[REDACTED]")
-	}
-	return value
-}
-
-func redactDiagnosticURLs(value string) string {
-	searchFrom := 0
-	for searchFrom < len(value) {
-		startHTTP := strings.Index(value[searchFrom:], "http://")
-		startHTTPS := strings.Index(value[searchFrom:], "https://")
-		start := -1
-		if startHTTP >= 0 {
-			start = startHTTP
-		}
-		if startHTTPS >= 0 && (start < 0 || startHTTPS < start) {
-			start = startHTTPS
-		}
-		if start < 0 {
-			break
-		}
-		start += searchFrom
-		end := start
-		for end < len(value) && !isDiagnosticURLDelimiter(value[end]) {
-			end++
-		}
-		raw := value[start:end]
-		parsed, err := url.Parse(raw)
-		if err != nil {
-			searchFrom = end
-			continue
-		}
-		parsed.RawQuery = ""
-		parsed.User = nil
-		parsed.Fragment = ""
-		safe := parsed.String()
-		value = value[:start] + safe + value[end:]
-		searchFrom = start + len(safe)
-	}
-	return value
-}
-
-func isDiagnosticSeparator(value byte) bool {
-	return value == ' ' || value == 9 || value == ':' || value == '='
-}
-
-func isDiagnosticValueDelimiter(value byte) bool {
-	switch value {
-	case ' ', 9, 13, 10, ',', ';', '"', 39, '<', '>', '}', ']':
-		return true
-	default:
-		return false
-	}
-}
-
-func isDiagnosticURLDelimiter(value byte) bool {
-	return value == ' ' || value == 9 || value == 13 || value == 10 || value == '"' || value == 39 || value == '<' || value == '>'
+	return truncateRunes(redactDiagnosticHeaders(value), limit)
 }
 
 func boundedDiagnosticInt(value int, min int, max int) int {

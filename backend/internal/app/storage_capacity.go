@@ -1,65 +1,38 @@
 // 账号文件容量：全局基础容量 + 已购扩容，以及超额后的宽限期与只读判定。
+//
+// 纯判定（容量收敛、超额、只读、赠送参数校验）在 internal/storage；本文件只负责
+// 读取运行时策略、观察超额起点并维护进程内缓存。
 
 package app
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
-	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/storage"
 )
+
+type AccountFileStorageUsage = storage.AccountFileStorageUsage
+type AdminStorageGrantRequest = storage.AdminStorageGrantRequest
+type RevokeStorageGrantRequest = storage.RevokeStorageGrantRequest
+type AdminUserStorage = storage.AdminUserStorage
 
 const (
-	// 超出容量后先只拦截新上传和生成；宽限期结束后账号进入只读。
-	storageOverLimitGracePeriod = 7 * 24 * time.Hour
-	// 单账号有效容量上限，防止扩容记录累加溢出或误配置。
-	maxUserStoredFileBytes = int64(1) << 50
-	maxStorageGrantBytes   = int64(100_000) << 30
-	maxStorageGrantDays    = 3650
-	storageStatusCacheTTL  = 15 * time.Second
-	storageStatusCacheSize = 4096
+	storageStatusCacheTTL  = storage.StorageStatusCacheTTL
+	storageStatusCacheSize = storage.StorageStatusCacheSize
 )
-
-type AccountFileStorageUsage struct {
-	UsedBytes      int64      `json:"usedBytes"`
-	TotalBytes     int64      `json:"totalBytes"`
-	BaseBytes      int64      `json:"baseBytes"`
-	PurchasedBytes int64      `json:"purchasedBytes"`
-	NextExpiresAt  *time.Time `json:"nextExpiresAt,omitempty"`
-	OverLimit      bool       `json:"overLimit"`
-	OverLimitSince *time.Time `json:"overLimitSince,omitempty"`
-	ReadOnlyAt     *time.Time `json:"readOnlyAt,omitempty"`
-	ReadOnly       bool       `json:"readOnly"`
-}
 
 type storageStatusEntry struct {
 	value   AccountFileStorageUsage
 	expires time.Time
 }
 
-type AdminStorageGrantRequest struct {
-	Bytes        int64  `json:"bytes"`
-	DurationDays int    `json:"durationDays"`
-	Note         string `json:"note"`
-}
-
-type RevokeStorageGrantRequest struct {
-	Reason string `json:"reason"`
-}
-
 func validStorageGrantSize(bytes int64, days int) error {
-	if bytes <= 0 || bytes > maxStorageGrantBytes || bytes%(int64(1)<<30) != 0 {
-		return BadAuthRequest("扩容容量必须是 1-100000 GB 的整数")
-	}
-	if days < 0 || days > maxStorageGrantDays {
-		return BadAuthRequest(fmt.Sprintf("扩容有效期必须是 0-%d 天（0 表示永久）", maxStorageGrantDays))
-	}
-	return nil
+	return storage.ValidStorageGrantSize(bytes, days)
 }
 
 // storedFileLimit 是所有账号文件容量判断的唯一入口。
@@ -69,14 +42,7 @@ func (s *Service) storedFileLimit(userID string, policy RuntimePolicySetting) (i
 	if err != nil {
 		return 0, err
 	}
-	return capStoredFileLimit(base + purchased), nil
-}
-
-func capStoredFileLimit(value int64) int64 {
-	if value < 0 || value > maxUserStoredFileBytes {
-		return maxUserStoredFileBytes
-	}
-	return value
+	return storage.CapStoredFileLimit(base + purchased), nil
 }
 
 // AccountFileStorageUsage 总是实时计算并刷新只读判定缓存，用户清理或扩容后刷新用量即可解除限制。
@@ -103,37 +69,37 @@ func (s *Service) computeAccountStorageStatus(userID string, now time.Time, obse
 	if err != nil {
 		return nil, err
 	}
-	base := gigabytes(policy.Resource.StoredFileGB)
-	usage := &AccountFileStorageUsage{
-		UsedBytes: used, BaseBytes: base, PurchasedBytes: purchased,
-		TotalBytes: capStoredFileLimit(base + purchased), NextExpiresAt: nextExpiry,
-	}
-	usage.OverLimit = usage.UsedBytes > usage.TotalBytes
 	state, err := s.repo.UserStorageState(userID)
 	if err != nil {
 		return nil, err
 	}
+	var since *time.Time
+	if state != nil {
+		since = state.OverLimitSince
+	}
+	snapshot := storage.AccountStorageSnapshot{
+		UsedBytes: used, BaseBytes: gigabytes(policy.Resource.StoredFileGB),
+		PurchasedBytes: purchased, NextExpiresAt: nextExpiry, OverLimitSince: since, Now: now,
+	}
+	usage := storage.ComputeAccountStorageUsage(snapshot)
 	if !usage.OverLimit {
 		if observe && state != nil && state.OverLimitSince != nil {
 			if err := s.repo.ClearUserStorageOverLimit(userID, now); err != nil {
 				return nil, err
 			}
 		}
-		return usage, nil
+		return &usage, nil
 	}
 	if (state == nil || state.OverLimitSince == nil) && observe {
 		if state, err = s.repo.MarkUserStorageOverLimit(userID, now); err != nil {
 			return nil, err
 		}
+		if state != nil {
+			snapshot.OverLimitSince = state.OverLimitSince
+			usage = storage.ComputeAccountStorageUsage(snapshot)
+		}
 	}
-	if state != nil && state.OverLimitSince != nil {
-		since := *state.OverLimitSince
-		readOnlyAt := since.Add(storageOverLimitGracePeriod)
-		usage.OverLimitSince = &since
-		usage.ReadOnlyAt = &readOnlyAt
-		usage.ReadOnly = !now.Before(readOnlyAt)
-	}
-	return usage, nil
+	return &usage, nil
 }
 
 func (s *Service) cachedStorageStatus(userID string) (AccountFileStorageUsage, error) {
@@ -176,14 +142,10 @@ func (s *Service) RequireStorageWritable(userID string) error {
 	if err != nil {
 		return err
 	}
-	if !usage.ReadOnly {
-		return nil
+	if err := storage.StorageReadOnlyError(usage, formatStorageLimit(usage.TotalBytes)); err != nil {
+		return err
 	}
-	details := map[string]any{"usedBytes": usage.UsedBytes, "totalBytes": usage.TotalBytes}
-	if usage.ReadOnlyAt != nil {
-		details["readOnlyAt"] = usage.ReadOnlyAt.UTC().Format(time.RFC3339)
-	}
-	return kernel.StorageReadOnly(fmt.Sprintf("账号文件已超出 %s 容量且宽限期已结束，当前为只读状态。请删除素材腾出空间或购买存储空间", formatStorageLimit(usage.TotalBytes)), details)
+	return nil
 }
 
 func (s *Service) UserStorageGrants(actor *model.User) ([]model.UserStorageGrant, error) {
@@ -191,11 +153,6 @@ func (s *Service) UserStorageGrants(actor *model.User) ([]model.UserStorageGrant
 		return nil, Unauthorized("请先登录")
 	}
 	return s.repo.UserStorageGrants(actor.ID, 100)
-}
-
-type AdminUserStorage struct {
-	Usage  AccountFileStorageUsage  `json:"usage"`
-	Grants []model.UserStorageGrant `json:"grants"`
 }
 
 func (s *Service) AdminUserStorage(actor *model.User, userID string) (*AdminUserStorage, error) {

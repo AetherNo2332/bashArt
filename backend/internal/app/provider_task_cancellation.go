@@ -11,6 +11,7 @@ import (
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/provider"
 	"yingce/backend/internal/repository"
 )
 
@@ -114,8 +115,9 @@ func (s *Service) reconcileProviderCancellation(ctx context.Context, task *model
 		return s.repo.UpdateTaskProviderCancellation(task.ID, model.ProviderCancelStatusRequested, model.ProviderCancelStatusRequested, safeProviderLogError(err), &next, nil)
 	}
 
-	switch outcome {
-	case providerCancellationConfirmed:
+	action := provider.CancellationActionFor(outcome)
+	switch {
+	case action == provider.CancellationRefund && outcome == providerCancellationConfirmed:
 		if err := billing.RefundBilling(task.BillingOrderID, "上游已确认取消"); err != nil {
 			return s.deferProviderCancellation(task, "上游已取消，但积分退回失败："+err.Error())
 		}
@@ -124,7 +126,7 @@ func (s *Service) reconcileProviderCancellation(ctx context.Context, task *model
 			return err
 		}
 		_ = s.log(task.UserID, task.ID, "info", "上游已确认取消，积分已退回", providerStatus)
-	case providerCancellationSucceeded:
+	case action == provider.CancellationSettle:
 		errorText := "取消请求发出前上游已完成，费用已结算"
 		var billingErr error
 		if err := billing.SettleBilling(task.BillingOrderID, task.ProviderRequestID); err != nil {
@@ -141,7 +143,7 @@ func (s *Service) reconcileProviderCancellation(ctx context.Context, task *model
 		if billingErr != nil {
 			return billingErr
 		}
-	case providerCancellationFailed:
+	case action == provider.CancellationRefund && outcome == providerCancellationFailed:
 		errorText := "上游任务已失败，取消状态无法确认，积分已退回"
 		if err := billing.RefundBilling(task.BillingOrderID, errorText); err != nil {
 			return s.deferProviderCancellation(task, "上游任务已失败，但积分退回失败："+err.Error())

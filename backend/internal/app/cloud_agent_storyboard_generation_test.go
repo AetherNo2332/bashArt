@@ -62,7 +62,7 @@ func TestCloudAgentStoryboardApprovalSubmitsItsOwnBindingOnce(t *testing.T) {
 	req := agentTestRequest()
 	req.PermissionMode = "request_approval"
 	req.Budget.MaxGenerationTasks, req.Budget.MaxVideoSeconds = 2, 24
-	view, err := s.CreateCloudAgentRun("user", req, "")
+	view, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

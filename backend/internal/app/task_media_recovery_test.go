@@ -140,6 +140,25 @@ func TestMediaRecoveryDownloadFailureResumesSameTaskAfterRestart(t *testing.T) {
 	}
 }
 
+func TestAdminRecoverTaskMediaReturnsAuditFailure(t *testing.T) {
+	s, db := newMediaRecoveryTestService(t)
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
+	log := model.ApiCallLog{ID: "audit-log", UserID: "media-user", TaskID: "audit-task", Capability: "image"}
+	if err := db.Create(&log).Error; err != nil {
+		t.Fatal(err)
+	}
+	task := model.Task{ID: "audit-task", UserID: "media-user", Type: "canvas_image", Status: model.TaskStatusFailed, MediaRecoveryJSON: "checkpoint", CreatedAt: time.Now()}
+	if err := db.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrator().DropTable(&model.AdminAuditEvent{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AdminRecoverTaskMedia(context.Background(), admin, log.ID, ""); err == nil {
+		t.Fatal("media recovery succeeded without an audit write")
+	}
+}
+
 func TestMediaRecoveryUploadFailureReusesStagedFileAndResource(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
 	s, db := newMediaRecoveryTestService(t)

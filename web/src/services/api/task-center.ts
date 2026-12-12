@@ -1,9 +1,10 @@
 import { generationErrorMessage } from "@/lib/generation-error";
+import { StaleSessionScopeError, type SessionScope } from "@/lib/session-scope";
 import { http, apiBaseURL, type BackendEnvelope } from "@/services/api/request";
 import { consumeTaskTextStream, createTaskTextStreamParser, type TaskTextStreamEvent } from "@/services/api/task-text-stream";
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 import { observeGenerationTaskStatus, observeGenerationTaskStatuses } from "@/services/generation-completion-tracker";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { getActiveSessionScope, getActiveUserScope, isSessionScopeActive } from "@/lib/user-scope";
 
 export type { BackendEnvelope } from "@/services/api/request";
 
@@ -164,9 +165,12 @@ export type GenerationTaskPageRequest = {
 
 type GenerationTaskPage<T> = { tasks: T[]; nextCursor?: string };
 type GenerationTaskListOptions = { projectId?: string; activeOnly?: boolean };
-type GenerationTaskListDependencies = {
+export type GenerationTaskListDependencies = {
     listBackend?(limit: number, options?: GenerationTaskListOptions, signal?: AbortSignal): Promise<GenerationTask[]>;
     listBackendPage?(request: GenerationTaskPageRequest, signal?: AbortSignal): Promise<GenerationTaskPage<GenerationTask>>;
+};
+export type GenerationTaskQueryDependencies = {
+    get(id: string, options?: { signal?: AbortSignal }): Promise<GenerationTask>;
 };
 
 const defaultGenerationTaskListDependencies: GenerationTaskListDependencies = {
@@ -178,15 +182,32 @@ const defaultGenerationTaskListDependencies: GenerationTaskListDependencies = {
     }),
 };
 
+const defaultGenerationTaskQueryDependencies: GenerationTaskQueryDependencies = {
+    get: (id, options) => http.get<GenerationTask>(`/tasks/${encodeURIComponent(id)}`, { signal: options?.signal }),
+};
+
+/**
+ * 任务中心在请求发起时捕获一次会话快照，响应返回后再与当前会话比较。
+ * scope 只用于浏览器侧丢弃迟到响应，绝不作为后端授权输入；后端仍以登录 Cookie/Principal 判定 owner。
+ */
+function captureTaskCenterScope(): SessionScope | null {
+    return getActiveSessionScope();
+}
+
+function assertTaskCenterScope(scope: SessionScope | null) {
+    if (scope && !isSessionScopeActive(scope)) throw new StaleSessionScopeError();
+}
+
 export async function listGenerationTasks(limit = 30, options?: { projectId?: string; activeOnly?: boolean }, dependencies: GenerationTaskListDependencies = defaultGenerationTaskListDependencies, signal?: AbortSignal) {
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const scope = captureTaskCenterScope();
     const boundedLimit = Number.isFinite(limit) ? Math.max(1, Math.min(10_000, Math.trunc(limit))) : 30;
     const baseRequest = {
         limit: Math.min(100, boundedLimit),
         ...(options?.projectId ? { projectId: options.projectId } : {}),
         activeOnly: options?.activeOnly === true,
     } satisfies GenerationTaskPageRequest;
-    const backendPageReader =
+    const pageReader =
         dependencies.listBackendPage ??
         (async (page: GenerationTaskPageRequest, pageSignal?: AbortSignal) => ({
             tasks:
@@ -199,8 +220,15 @@ export async function listGenerationTasks(limit = 30, options?: { projectId?: st
                     pageSignal,
                 )) ?? [],
         }));
+    const backendPageReader = async (page: GenerationTaskPageRequest, pageSignal?: AbortSignal) => {
+        assertTaskCenterScope(scope);
+        const response = await pageReader(page, pageSignal);
+        assertTaskCenterScope(scope);
+        return response;
+    };
     const backendTasks = await collectGenerationTaskPages(backendPageReader, baseRequest, boundedLimit, signal);
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    assertTaskCenterScope(scope);
     observeGenerationTaskStatuses(backendTasks);
     return backendTasks
         .filter((task) => !options?.projectId || task.projectId === options.projectId)
@@ -225,8 +253,11 @@ async function collectGenerationTaskPages<T>(readPage: (request: GenerationTaskP
     return items.slice(0, limit);
 }
 
-export function queryGenerationTask(id: string, options?: { signal?: AbortSignal }) {
-    return http.get<GenerationTask>(`/tasks/${encodeURIComponent(id)}`, { signal: options?.signal }).then(observedTask);
+export async function queryGenerationTask(id: string, options?: { signal?: AbortSignal }, dependencies: GenerationTaskQueryDependencies = defaultGenerationTaskQueryDependencies) {
+    const scope = captureTaskCenterScope();
+    const task = await dependencies.get(id, options);
+    assertTaskCenterScope(scope);
+    return observedTask(task);
 }
 
 /** 所有任务读取都汇入完成跟踪，生成完成提醒不依赖某个页面是否还在轮询。 */
@@ -385,7 +416,7 @@ export function queryFailedVideoProviderTask(id: string) {
 }
 
 export function refreshGenerationTaskStatus(id: string, options?: { signal?: AbortSignal }) {
-    return http.get<GenerationTask>(`/tasks/${encodeURIComponent(id)}`, { signal: options?.signal }).then(observedTask);
+    return queryGenerationTask(id, options);
 }
 
 export function deleteGenerationTask(id: string) {
@@ -393,7 +424,9 @@ export function deleteGenerationTask(id: string) {
 }
 
 export async function listTaskLogs(id: string) {
+    const scope = captureTaskCenterScope();
     const raw = await http.get<Array<{ level?: unknown; message?: unknown; payload?: unknown; createdAt?: unknown }>>(`/tasks/${encodeURIComponent(id)}/logs`);
+    assertTaskCenterScope(scope);
     return raw.map((log, index) => projectBackendSafeTaskLog(id, log, index));
 }
 
@@ -498,6 +531,8 @@ export async function waitForGenerationTask(id: string, options?: WaitForGenerat
                 consecutiveFailures = 0;
                 options?.onTaskUpdate?.(task);
             } catch (error) {
+                // 会话已切换时重试没有意义，直接让调用方停止旧账号的等待循环。
+                if (error instanceof StaleSessionScopeError) throw error;
                 lastQueryError = error;
                 consecutiveFailures += 1;
                 // 连续失败说明查询通道已不可用，继续轮询只会空转到整体超时；

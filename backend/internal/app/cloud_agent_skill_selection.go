@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	agentskill "yingce/backend/internal/agent/skill"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/skills"
@@ -304,7 +305,7 @@ func (s *Service) freezeRunSkillSnapshots(userID string, resolved []skills.Skill
 			}
 			return nil, err
 		}
-		if version.ContentHash != item.ContentHash {
+		if err := agentskill.RequireVersion(item.VersionID, item.ContentHash, version.ID, version.ContentHash); err != nil {
 			return nil, kernel.AgentSkillDefaultsInvalid(fmt.Sprintf("默认技能 %s 的内容已更新，请联系管理员重新配置", item.SkillID), map[string]any{"skillId": item.SkillID})
 		}
 		if _, err := s.skillDomain().GlobalSkillPackageFilesAtVersion(item.SkillID, item.VersionID, item.ContentHash); err != nil {
@@ -349,7 +350,7 @@ func (s *Service) cloudAgentFrozenSkillFile(userID string, skill cloudAgentSkill
 	if skill.Source == skills.SkillSourceGlobal || skill.Source == "workspace" {
 		return s.skillDomain().GlobalSkillPackageFileAtVersion(skill.ID, firstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
 	}
-	return s.SkillPackageFileAtVersion(userID, skill.ID, firstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
+	return s.skillDomain().SkillPackageFileAtVersion(userID, skill.ID, firstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
 }
 
 func (s *Service) cloudAgentUserSkillSnapshotAtSelection(userID string, item skills.SkillSelectionItem) (cloudAgentSkillSnapshot, error) {
@@ -364,12 +365,12 @@ func (s *Service) cloudAgentUserSkillSnapshotAtSelection(userID string, item ski
 		if err != nil {
 			return cloudAgentSkillSnapshot{}, err
 		}
-		if current.skill.VersionID != item.VersionID || current.skill.Hash != item.ContentHash {
+		if err := agentskill.RequireVersion(item.VersionID, item.ContentHash, current.skill.VersionID, current.skill.Hash); err != nil {
 			return cloudAgentSkillSnapshot{}, creationConflict("技能在读取时已更新，请重试")
 		}
 		return current, nil
 	}
-	files, err := s.SkillPackageFilesAtVersion(userID, item.SkillID, item.VersionID, item.ContentHash)
+	files, err := s.skillDomain().SkillPackageFilesAtVersion(userID, item.SkillID, item.VersionID, item.ContentHash)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
@@ -385,7 +386,7 @@ func (s *Service) cloudAgentUserSkillSnapshotAtSelection(userID string, item ski
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
-	entry, err := s.SkillPackageFileAtVersion(userID, item.SkillID, item.VersionID, item.ContentHash, cloudAgentSkillEntryPath)
+	entry, err := s.skillDomain().SkillPackageFileAtVersion(userID, item.SkillID, item.VersionID, item.ContentHash, cloudAgentSkillEntryPath)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}

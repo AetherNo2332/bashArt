@@ -3,9 +3,10 @@ package app
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
+
+	agentpreset "yingce/backend/internal/agent/preset"
 )
 
 // 技能配方（preset）：技能包里可选的 presets.json。一个技能可以声明多份配方，份数
@@ -36,9 +37,9 @@ import (
 // 《技能配方编写指南》自检清单）。
 
 const (
-	cloudAgentPresetFileName = "presets.json"
+	cloudAgentPresetFileName = agentpreset.FileName
 	// 配方文件的版本门：版本号不符整份跳过（回落全量），不做向前兼容猜测。
-	cloudAgentPresetFileVersion = 1
+	cloudAgentPresetFileVersion = agentpreset.FileVersion
 	// 刻意不设配方文件体积上限：配方份数 = 子工序种类，工序数是业务规模而不是需要
 	// 平台裁量的风险。按字节数设门时的实际后果是"加一个工序就整份失配"——8647 字节
 	// 的短剧配方撞上 8192 上限后，14 份配方全部静默回落基础集，子会话拿不到写画布的
@@ -61,31 +62,14 @@ const (
 // cloudAgentApplyMainSessionPreset）——主流程需要什么由技能说了算，也正因为如此，
 // "主流程不需要某个扩展工具"时配方不写它就能省掉那份 schema 上下文。每份配方文件
 // 至多一份，多份即作者错误。
-type cloudAgentPreset struct {
-	Name        string                  `json:"name"`
-	Title       string                  `json:"title,omitempty"`
-	MainSession bool                    `json:"mainSession,omitempty"`
-	Tools       []string                `json:"tools"`
-	NodeTypes   []string                `json:"nodeTypes,omitempty"`
-	Prewarm     []CloudAgentPrewarmTool `json:"prewarm,omitempty"`
-}
+type cloudAgentPreset = agentpreset.Preset
 
-type cloudAgentPresetFile struct {
-	Version int                `json:"version"`
-	Presets []cloudAgentPreset `json:"presets"`
-}
+type cloudAgentPresetFile = agentpreset.File
 
 // cloudAgentParsePresetFile 解析配方文件；版本不符与语法错误都返回 error，由调用方
 // 降级为"这份技能没有配方"，不阻断建 run。
 func cloudAgentParsePresetFile(raw string) (cloudAgentPresetFile, error) {
-	var parsed cloudAgentPresetFile
-	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &parsed); err != nil {
-		return cloudAgentPresetFile{}, err
-	}
-	if parsed.Version != cloudAgentPresetFileVersion {
-		return cloudAgentPresetFile{}, fmt.Errorf("配方文件版本不支持：%d", parsed.Version)
-	}
-	return parsed, nil
+	return agentpreset.ParseFile(raw)
 }
 
 // (s *Service) cloudAgentResolvePreset 按配方名在技能清单里查找：按 skillIDs 顺序取第一份
@@ -95,51 +79,24 @@ func cloudAgentParsePresetFile(raw string) (cloudAgentPresetFile, error) {
 // 未命中或任何技能的配方文件不可读都返回 reason（供注入消息说明去向），调用方据此
 // 回落全量工具，建 run 不受影响。
 func (s *Service) cloudAgentResolvePreset(userID string, snapshots []cloudAgentSkill, name string) (preset *cloudAgentPreset, sourceSkill string, reason string) {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return nil, "", ""
 	}
-	// 没挂任何技能时也要给出去向：创建方传了配方名却静默无效，比报错更难排查。
-	if len(snapshots) == 0 {
-		return nil, "", "本会话没有挂载任何技能（配方只能声明在挂载的技能里）"
-	}
-	var notes []string
+	candidates := make([]agentpreset.Candidate, 0, len(snapshots))
 	for _, snapshot := range snapshots {
-		skillID := snapshot.ID
 		file, err := s.cloudAgentFrozenSkillFile(userID, snapshot, cloudAgentPresetFileName)
 		if err != nil || file == nil || file.Binary {
 			continue
 		}
-		parsed, err := cloudAgentParsePresetFile(file.Content)
-		if err != nil {
-			notes = append(notes, skillID+" 的配方文件无法解析")
-			continue
-		}
-		for index := range parsed.Presets {
-			if strings.TrimSpace(parsed.Presets[index].Name) != name {
-				continue
-			}
-			found := parsed.Presets[index]
-			return &found, skillID, ""
-		}
+		candidates = append(candidates, agentpreset.Candidate{SkillID: snapshot.ID, Content: file.Content})
 	}
-	if len(notes) > 0 {
-		return nil, "", strings.Join(notes, "；")
-	}
-	return nil, "", "挂载技能里没有名为「" + name + "」的配方"
+	return agentpreset.Resolve(candidates, name)
 }
 
 // cloudAgentUnknownDeclaredTools 返回声明里平台没有的工具名（声明顺序、去空去重）。
 // 它只用于报错文案：存在性校验由 validateCloudAgentDeclaredTools 承载，这里不裁剪。
 func cloudAgentUnknownDeclaredTools(declared []string) []string {
-	full := cloudAgentPlatformToolNames()
-	out := make([]string, 0, len(declared))
-	for _, name := range cloudAgentPresetToolNames(declared) {
-		if !full[name] {
-			out = append(out, name)
-		}
-	}
-	return out
+	return agentpreset.UnknownToolNames(declared, cloudAgentPlatformToolNames())
 }
 
 // cloudAgentOrderDeclaredTools 把声明清单按平台全集顺序归一。编译输出顺序由
@@ -152,15 +109,7 @@ func cloudAgentOrderDeclaredTools(declared []string) []string {
 	// 清单），而本函数与"审批后媒体等待协程"共享同一条建 run / 恢复路径——首建尖峰落在谁身上
 	// 会改变两个写者（手动推进 vs 后台等待协程）的先后。本函数调用次数极少（每次建 run 两三回），
 	// 记忆化在这里没有收益，保持纯局部派生：既不依赖全局缓存状态，也不给并发路径引入尖峰。
-	order := make(map[string]int, 64)
-	// 4AI 的 CloudAgentSupportedToolNames 是平台全集的稳定顺序表，等价 shortplay 的
-	// cloudAgentToolNames()（后者定义在已退役的 cloud_agent_tool_profiles.go）。
-	for index, name := range CloudAgentSupportedToolNames() {
-		order[name] = index
-	}
-	ordered := append([]string(nil), declared...)
-	sort.SliceStable(ordered, func(i, j int) bool { return order[ordered[i]] < order[ordered[j]] })
-	return ordered
+	return agentpreset.OrderToolNames(declared, CloudAgentSupportedToolNames())
 }
 
 // cloudAgentPresetPrewarmCommands 把配方声明的预读展开成**画布命令清单**：每条一条
@@ -353,10 +302,7 @@ func (s *Service) cloudAgentApplyPreset(userID string, req *CloudAgentRequest, l
 
 // cloudAgentMainSessionSource 是一份命中的主会话配方及其来源技能。
 func cloudAgentPresetNameList(names []string, limit int) string {
-	if len(names) <= limit {
-		return strings.Join(names, "、")
-	}
-	return strings.Join(names[:limit], "、") + " 等 " + strconv.Itoa(len(names)) + " 个"
+	return agentpreset.NameList(names, limit)
 }
 
 // cloudAgentToolGateReason 说明一个声明工具为什么在本轮编译不出来。它只用于
@@ -365,16 +311,5 @@ func cloudAgentPresetNameList(names []string, limit int) string {
 // 4AI 没有 shortplay 的 agenttool.Of Policy 表，禁止为文案造第二张门控注册表。
 
 func cloudAgentUnavailablePresetTools(compiled map[string]bool, declared, prewarm []string) []string {
-	var unavailable []string
-	for _, tool := range declared {
-		if !compiled[tool] && !cloudAgentPresetContains(unavailable, tool) {
-			unavailable = append(unavailable, tool)
-		}
-	}
-	for _, tool := range prewarm {
-		if !compiled[tool] && !cloudAgentPresetContains(unavailable, tool) {
-			unavailable = append(unavailable, tool)
-		}
-	}
-	return unavailable
+	return agentpreset.Unavailable(compiled, declared, prewarm)
 }

@@ -2,34 +2,34 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
+	agentcapability "yingce/backend/internal/agent/capability"
 	"yingce/backend/internal/kernel"
 )
 
 const (
-	cloudAgentToolSchemaTotalBudget   = 128000
-	cloudAgentToolSchemaPerToolBudget = 12000
-	agentCapabilityDirectoryVersion   = 2
+	cloudAgentToolSchemaTotalBudget   = agentcapability.ToolSchemaTotalBudget
+	cloudAgentToolSchemaPerToolBudget = agentcapability.ToolSchemaPerToolBudget
+	agentCapabilityDirectoryVersion   = agentcapability.DirectoryVersion
 )
 
 func cloudAgentToolDirectoryCost(tools []map[string]any, runID string) (int, error) {
-	raw, err := json.Marshal(tools)
+	schemas, err := marshalAgentToolSchemas(tools)
 	if err != nil {
 		return 0, agentCapabilityConfigurationError("工具目录无法序列化", "")
 	}
-	for _, tool := range tools {
-		encoded, _ := json.Marshal(tool)
-		if len(encoded) > cloudAgentToolSchemaPerToolBudget {
-			name, _ := cloudAgentToolSchemaIdentity(tool)
-			return 0, agentCapabilityBudgetError(runID, "tool_bytes", name, len(encoded), cloudAgentToolSchemaPerToolBudget, 0)
-		}
+	tokens, err := agentcapability.DirectoryCost(schemas)
+	if err == nil {
+		return tokens, nil
 	}
-	if len(raw) > cloudAgentToolSchemaTotalBudget {
-		return 0, agentCapabilityBudgetError(runID, "directory_bytes", "", len(raw), cloudAgentToolSchemaTotalBudget, 0)
+	var budget *agentcapability.BudgetError
+	if errors.As(err, &budget) {
+		return 0, agentCapabilityBudgetError(runID, budget.Budget, budget.Tool, budget.Actual, budget.Limit, budget.ToolTokens)
 	}
-	return cloudAgentEstimatedTokens(raw), nil
+	return 0, agentCapabilityConfigurationError("工具目录无法序列化", "")
 }
 
 func agentCapabilityBudgetError(runID, budget, tool string, actual, limit, toolTokens int) error {
@@ -87,13 +87,21 @@ func (s *Service) cloudAgentModelSupportsTools(req CloudAgentRequest) bool {
 }
 
 func agentCapabilityDirectoryHash(snapshot AgentCapabilitySnapshot, tools []map[string]any) (string, error) {
-	snapshot.DirectoryHash = ""
-	raw, err := json.Marshal(struct {
-		Capabilities AgentCapabilitySnapshot `json:"capabilities"`
-		Tools        []map[string]any        `json:"tools"`
-	}{snapshot, tools})
+	schemas, err := marshalAgentToolSchemas(tools)
 	if err != nil {
 		return "", err
 	}
-	return cloudAgentTextDigest(string(raw)), nil
+	return agentcapability.DirectoryHash(snapshot, schemas)
+}
+
+func marshalAgentToolSchemas(tools []map[string]any) ([]json.RawMessage, error) {
+	schemas := make([]json.RawMessage, 0, len(tools))
+	for _, tool := range tools {
+		encoded, err := json.Marshal(tool)
+		if err != nil {
+			return nil, err
+		}
+		schemas = append(schemas, encoded)
+	}
+	return schemas, nil
 }

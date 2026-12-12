@@ -1,10 +1,10 @@
 package app
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 
+	"yingce/backend/internal/agentprofiles"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -27,13 +27,15 @@ type AgentDefinition struct {
 
 type agentObjectAuthorizer func(*Service, string, CloudAgentRequest) (*model.CanvasProject, error)
 
-type agentDefinitionVersion struct {
-	ID      string
-	Version int
-}
+// agentDefinitionVersion aliases the shared registry key so the tool registry
+// and this adapter read the same version index.
+type agentDefinitionVersion = agentprofiles.DefinitionKey
 
+// agentDefinitionRegistry keeps the executable payload (tool map and object
+// authorizer) next to the shared version index. Registry rules live in
+// internal/agentprofiles; this adapter only binds app-owned hooks.
 type agentDefinitionRegistry struct {
-	defaults map[string]string
+	core     *agentprofiles.DefinitionRegistry[AgentDefinition]
 	latest   map[string]AgentDefinition
 	versions map[agentDefinitionVersion]AgentDefinition
 	tools    map[string]agentToolRegistration
@@ -86,29 +88,33 @@ func newAgentDefinitionRegistry(definitions []AgentDefinition) (*agentDefinition
 }
 
 func newAgentRegistry(definitions []AgentDefinition, additionalTools []agentToolRegistration) (*agentDefinitionRegistry, error) {
-	registry := &agentDefinitionRegistry{
-		defaults: map[string]string{}, latest: map[string]AgentDefinition{}, versions: map[agentDefinitionVersion]AgentDefinition{},
-		tools: maps.Clone(agentToolRegistry),
-	}
+	registry := &agentDefinitionRegistry{tools: maps.Clone(agentToolRegistry)}
 	for _, tool := range additionalTools {
 		tool.order = len(registry.tools)
 		if err := registerAgentTool(registry.tools, tool); err != nil {
 			return nil, err
 		}
 	}
+	core, err := agentprofiles.NewDefinitionRegistry([]AgentDefinition(nil), agentDefinitionMeta, cloneAgentDefinition)
+	if err != nil {
+		return nil, err
+	}
+	registry.core = core
+	registry.latest = core.Latest()
+	registry.versions = core.Versions()
 	for _, definition := range definitions {
 		if err := registry.add(definition); err != nil {
 			return nil, err
 		}
 	}
-	for _, definition := range registry.latest {
-		if registry.defaults[definition.BusinessType] == "" {
-			return nil, fmt.Errorf("missing default Agent definition for %q", definition.BusinessType)
-		}
+	if err := core.ValidateDefaults(); err != nil {
+		return nil, err
 	}
 	return registry, nil
 }
 
+// add binds app-owned tool and authorizer hooks before the shared registry
+// applies its version, conflict and default rules.
 func (registry *agentDefinitionRegistry) add(definition AgentDefinition) error {
 	definition.tools = registry.tools
 	if err := validateAgentDefinition(definition); err != nil {
@@ -117,23 +123,20 @@ func (registry *agentDefinitionRegistry) add(definition AgentDefinition) error {
 	if definition.authorize == nil {
 		definition.authorize = agentBuiltinObjectAuthorizer(definition.BusinessType)
 	}
-	key := agentDefinitionVersion{ID: definition.ID, Version: definition.Version}
-	previous := registry.latest[definition.ID]
-	if registry.versions[key].ID != "" || (previous.ID != "" && previous.BusinessType != definition.BusinessType) {
-		return fmt.Errorf("duplicate or conflicting Agent definition %q v%d", definition.ID, definition.Version)
+	return registry.core.Add(definition)
+}
+
+func agentDefinitionMeta(definition AgentDefinition) agentprofiles.DefinitionMeta {
+	return definition.definition().Meta()
+}
+
+func (definition AgentDefinition) definition() agentprofiles.Definition {
+	return agentprofiles.Definition{
+		ID: definition.ID, Version: definition.Version, BusinessType: definition.BusinessType, IsDefault: definition.IsDefault,
+		BusinessTools: definition.BusinessTools, SkillIDs: definition.SkillIDs, DefaultSkillScopes: definition.DefaultSkillScopes,
+		AllowUserSkills: definition.AllowUserSkills, MemoryPolicy: definition.MemoryPolicy,
+		InteractionPolicy: definition.InteractionPolicy, ReadOnly: definition.ReadOnly,
 	}
-	if definition.IsDefault {
-		if existing := registry.defaults[definition.BusinessType]; existing != "" && existing != definition.ID {
-			return fmt.Errorf("duplicate default Agent definitions for %q", definition.BusinessType)
-		}
-		registry.defaults[definition.BusinessType] = definition.ID
-	}
-	definition = cloneAgentDefinition(definition)
-	registry.versions[key] = definition
-	if previous.Version < definition.Version {
-		registry.latest[definition.ID] = definition
-	}
-	return nil
 }
 
 func cloneAgentDefinition(definition AgentDefinition) AgentDefinition {
@@ -151,26 +154,21 @@ func (s *Service) agentDefinitionRegistry() *agentDefinitionRegistry {
 }
 
 func (s *Service) ResolveAgentDefinition(businessType, definitionID string) (AgentDefinition, error) {
-	registry := s.agentDefinitionRegistry()
-	if definitionID == "" {
-		definitionID = registry.defaults[businessType]
-	}
-	definition := registry.latest[definitionID]
-	if definition.ID == "" || definition.BusinessType != businessType {
+	definition, ok := s.agentDefinitionRegistry().core.Resolve(businessType, definitionID)
+	if !ok {
 		err := kernel.BadAuthRequest("该业务未注册所选 Agent 配置")
 		err.Reason = "agent_definition_unavailable"
 		return AgentDefinition{}, err
 	}
-	return cloneAgentDefinition(definition), nil
+	return definition, nil
 }
 
 func (s *Service) resolveFrozenAgentDefinition(snapshot *AgentCapabilitySnapshot) (AgentDefinition, error) {
-	key := agentDefinitionVersion{ID: snapshot.DefinitionID, Version: snapshot.DefinitionVersion}
-	definition := s.agentDefinitionRegistry().versions[key]
-	if definition.ID == "" || definition.BusinessType != snapshot.BusinessType {
+	definition, ok := s.agentDefinitionRegistry().core.Frozen(snapshot.DefinitionID, snapshot.DefinitionVersion)
+	if !ok || definition.BusinessType != snapshot.BusinessType {
 		err := kernel.NewAppError(409, "本轮冻结的 Agent 配置版本不可用")
 		err.Reason = "agent_definition_version_unavailable"
 		return AgentDefinition{}, err
 	}
-	return cloneAgentDefinition(definition), nil
+	return definition, nil
 }

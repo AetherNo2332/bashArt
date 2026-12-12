@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/provider"
 )
 
 // Groups survive process recovery. A comparison is admitted as a unit.
@@ -197,7 +198,7 @@ func (s *Service) verifyPiVisionGroup(userID, projectID string, group cloudAgent
 		if err != nil || stringField(ref, "storageKey") != item.ImageURL {
 			return fmt.Sprintf("本组未附图：节点 %s 的图片已更换、解绑或不可用。需要观察时请重新读取目标节点。", nodeID)
 		}
-		if size, ok := ref["bytes"].(int64); !ok || validateCloudAgentImageResourceSize(size, maxBytes) != nil {
+		if size, ok := ref["bytes"].(int64); !ok || provider.ValidateVisionImageSize(size, maxBytes) != nil {
 			return fmt.Sprintf("本组未附图：节点 %s 超出当前渠道图片大小限制或大小不可用。", nodeID)
 		}
 	}

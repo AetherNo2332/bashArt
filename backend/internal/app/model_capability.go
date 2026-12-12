@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -41,14 +40,7 @@ const (
 )
 
 func DecodeModelCapabilityConfig(raw string) (*ModelCapabilityConfig, error) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, nil
-	}
-	var value ModelCapabilityConfig
-	if err := json.Unmarshal([]byte(raw), &value); err != nil {
-		return nil, err
-	}
-	return &value, nil
+	return generation.DecodeModelCapabilityConfig(raw)
 }
 
 // normalizedChannelModelCapability 从持久化记录恢复渠道模型的权威能力合同。
@@ -128,7 +120,7 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 	if input == nil || input.Video == nil {
 		return nil, BadAuthRequest("请配置视频模型能力参数")
 	}
-	video := applyModelSpecificVideoCapability(input.Video, protocol, modelName)
+	video := generation.ApplyModelSpecificVideoCapability(input.Video, protocol, modelName)
 	if strings.TrimSpace(protocol) == "autodl-comfyui" {
 		var err error
 		video, err = normalizeAutoDLVideoScreenSpec(video, modelName)
@@ -143,48 +135,19 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 	return value, nil
 }
 
-// normalizeLegacyImageResolutionConfig projects legacy values only for protocols whose
-// shipped contracts prove that these exact quality values represented resolution tiers.
-// The projection is in-memory; persisted capabilities and historical task inputs are untouched.
+// normalizeLegacyImageResolutionConfig 保留 app 内旧调用点；规则归 internal/generation。
 func normalizeLegacyImageResolutionConfig(protocol string, image *ImageCapabilityConfig) {
-	if image == nil || image.Resolution.Supported || !image.Quality.Supported {
-		return
-	}
-	allowed := legacyImageResolutionTiers(protocol)
-	if len(allowed) == 0 {
-		return
-	}
-	values := make([]string, 0, len(image.Quality.Values))
-	for _, value := range image.Quality.Values {
-		value = strings.ToLower(strings.TrimSpace(value))
-		if !allowed[value] {
-			return
-		}
-		values = append(values, value)
-	}
-	defaultValue := strings.ToLower(strings.TrimSpace(image.Quality.Default))
-	if len(values) == 0 || !allowed[defaultValue] || !containsCapabilityString(values, defaultValue) {
-		return
-	}
-	image.Resolution = ImageResolutionConfig{Supported: true, Values: values, Default: defaultValue}
-	image.Quality = ImageQualityConfig{Supported: false, Values: []string{}, Default: "auto"}
+	generation.NormalizeLegacyImageResolutionConfig(protocol, image)
 }
 
+// legacyImageResolutionProtocol 保留 app 内旧调用点；规则归 internal/generation。
 func legacyImageResolutionProtocol(protocol string) bool {
-	return len(legacyImageResolutionTiers(protocol)) > 0
+	return generation.LegacyImageResolutionProtocol(protocol)
 }
 
-func legacyImageResolutionTiers(protocol string) map[string]bool {
-	switch strings.TrimSpace(protocol) {
-	case string(model.ChannelInterfaceGrokImage):
-		return map[string]bool{"1k": true, "2k": true}
-	case "agnes-image":
-		return map[string]bool{"1k": true, "2k": true, "4k": true}
-	case "km-kemei-seedream":
-		return map[string]bool{"1k": true, "1.5k": true, "2k": true}
-	default:
-		return nil
-	}
+// legacyImageSizeValues 保留 app 内旧调用点；基础预设归 internal/generation。
+func legacyImageSizeValues() []string {
+	return generation.LegacyImageSizeValues()
 }
 
 // normalizeLegacyImageResolutionRequest adapts only old request fields for the same
@@ -210,203 +173,9 @@ func normalizeLegacyImageResolutionRequest(protocol string, capability *ModelCap
 	return legacy
 }
 
-func applyModelSpecificVideoCapability(profile *VideoCapabilityConfig, protocol string, modelName string) *VideoCapabilityConfig {
-	if profile == nil || model.ChannelInterfaceType(strings.TrimSpace(protocol)) != model.ChannelInterfaceAgnesVideo {
-		return profile
-	}
-	normalizedModel := strings.ToLower(strings.TrimSpace(modelName))
-	if normalizedModel != "agnes-video-2.5" && normalizedModel != "agnes-video-2.5-flash" {
-		return profile
-	}
-	value := *profile
-	value.References = profile.References
-	flash := normalizedModel == "agnes-video-2.5-flash"
-	value.References.MaxImages = 9
-	value.References.MaxVideos = 3
-	value.References.MaxAudios = 3
-	value.References.MaxVideoBytes = 200 * 1024 * 1024
-	value.References.MaxVideoDuration = 15
-	value.References.MaxAudioBytes = 15 * 1024 * 1024
-	value.References.MaxAudioDuration = 15
-	if flash {
-		value.References.MaxImages = 5
-		value.References.MaxVideos = 0
-		value.References.MaxVideoBytes = 0
-		value.References.MaxVideoDuration = 0
-	}
-	value.Duration = VideoDurationConfig{Selection: "range", Min: 4, Max: 12, Step: 1, Default: 5}
-	value.Ratios = []string{"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
-	value.DefaultRatio = "16:9"
-	value.Resolutions = []string{"720P", "960P", "2K"}
-	if flash {
-		value.Resolutions = []string{"720P"}
-	}
-	value.DefaultResolution = "720P"
-	value.GenerateAudio = VideoBooleanConfig{Supported: false, Default: false}
-	value.Watermark = VideoBooleanConfig{Supported: false, Default: false}
-	value.Operations = []string{"text_to_video", "image_to_video", "reference_to_video", "audio_to_video"}
-	value.DefaultOperation = "text_to_video"
-	return &value
-}
-
-// CapabilitySpecFromModelCapabilityConfig 将渠道模型的真实供应能力投影为路由能力规格。
-// 渠道模型能力参数是唯一事实来源，前台模型供应线路直接引用该规格。
+// CapabilitySpecFromModelCapabilityConfig 保留 app 内调用面；投影规则归 internal/generation。
 func CapabilitySpecFromModelCapabilityConfig(config *ModelCapabilityConfig, capability string) (CapabilitySpec, error) {
-	spec := CapabilitySpec{Version: 1, Capability: capability, Inputs: map[string]InputConstraint{}, Options: map[string]OptionConstraint{}}
-	// 音频模型当前没有可编辑的渠道能力 JSON，使用空能力规格表示“无额外路由约束”。
-	if capability == "audio" {
-		return spec, nil
-	}
-	if config == nil {
-		switch capability {
-		case "text":
-			return spec, BadAuthRequest("渠道文本模型尚未配置能力参数")
-		case "image":
-			return spec, BadAuthRequest("渠道图片模型尚未配置能力参数")
-		case "video":
-			return spec, BadAuthRequest("渠道视频模型尚未配置能力参数")
-		default:
-			return spec, BadAuthRequest("渠道模型尚未配置能力参数")
-		}
-	}
-	switch capability {
-	case "text":
-		if config.Text == nil {
-			return spec, BadAuthRequest("渠道文本模型尚未配置能力参数")
-		}
-		addInputConstraint(spec.Inputs, "image", 0, config.Text.References.MaxImages)
-		addInputConstraint(spec.Inputs, "video", 0, config.Text.References.MaxVideos)
-	case "image":
-		if config.Image == nil {
-			return spec, BadAuthRequest("渠道图片模型尚未配置能力参数")
-		}
-		image := config.Image
-		addInputConstraint(spec.Inputs, "image", 0, image.References.MaxImages)
-		if image.References.MaskSupported {
-			addInputConstraint(spec.Inputs, "mask", 0, 1)
-		}
-		if image.Size.Parameter != "none" {
-			spec.Options["size"] = imageSizeOptionConstraint(image.Size)
-			spec.ImageSize = capabilityImageSizeFromConfig(image.Size)
-			if image.Parameters != nil && !image.Resolution.Supported {
-				size := image.Size
-				size.Presets = activeImageSizePresets(image)
-				spec.ImageSize = capabilityImageSizeFromConfig(size)
-			}
-		}
-		if image.Resolution.Supported {
-			spec.Options["imageResolution"] = anyValues(image.Resolution.Values)
-		}
-		if image.Quality.Supported {
-			spec.Options["quality"] = anyValues(image.Quality.Values)
-		}
-		if image.TransparentBackground.Supported {
-			spec.Options["transparentBackground"] = boolValues(true)
-		} else {
-			spec.Options["transparentBackground"] = boolValues(false)
-		}
-		spec.Options["count"] = numericRange(1, float64(image.MaxOutputs), 1)
-		if image.Parameters != nil {
-			spec.Options = imageParameterConstraints(image.Parameters)
-			spec.ImageParameters = publicImageParameters(image.Parameters)
-		}
-	case "video":
-		if config.Video == nil {
-			return spec, BadAuthRequest("渠道视频模型尚未配置能力参数")
-		}
-		video := config.Video
-		spec.Operations = append([]string(nil), video.Operations...)
-		addInputConstraint(spec.Inputs, "image", video.References.MinImages, video.References.MaxImages)
-		addInputConstraint(spec.Inputs, "video", 0, video.References.MaxVideos)
-		addInputConstraint(spec.Inputs, "audio", 0, video.References.MaxAudios)
-		if video.Duration.Selection == "enum" {
-			values := make([]any, 0, len(video.Duration.Values))
-			for _, value := range video.Duration.Values {
-				values = append(values, value)
-			}
-			spec.Options["videoSeconds"] = OptionConstraint{Values: values}
-		} else {
-			spec.Options["videoSeconds"] = numericRange(float64(video.Duration.Min), float64(video.Duration.Max), float64(video.Duration.Step))
-		}
-		if len(video.Ratios) > 0 {
-			spec.Options["size"] = anyValues(video.Ratios)
-		}
-		if len(video.Resolutions) > 0 {
-			spec.Options["vquality"] = anyValues(video.Resolutions)
-		}
-		if video.Processing != nil {
-			// 处理类模型的 videoSeconds 是服务端测得的源时长，fpsBand 只用于价格档选择。
-			spec.Options["videoSeconds"] = numericRange(1, float64(videoProcessingMaxSourceSeconds(video.Processing)), 1)
-			spec.Options["fpsBand"] = anyValues(videoProcessingFPSBands)
-		}
-		if video.GenerateAudio.Supported {
-			spec.Options["videoGenerateAudio"] = boolValues(true)
-		} else {
-			spec.Options["videoGenerateAudio"] = boolValues(false)
-		}
-		if video.Watermark.Supported {
-			spec.Options["videoWatermark"] = boolValues(true)
-		} else {
-			spec.Options["videoWatermark"] = boolValues(false)
-		}
-	default:
-		return spec, BadAuthRequest("未知模型能力类型")
-	}
-	return spec, nil
-}
-
-// imageSizeOptionConstraint 保留可见的标准尺寸/比例，同时用 * 表示允许自定义。
-// * 不能替代标准值，否则管理端只能看到一个没有业务含义的通配符。
-func imageSizeOptionConstraint(size ImageSizeConfig) OptionConstraint {
-	values := make([]string, 0, len(size.Values)+1)
-	seen := make(map[string]struct{}, len(size.Values)+1)
-	for _, value := range size.Values {
-		value = strings.TrimSpace(value)
-		if value == "" || value == "*" {
-			continue
-		}
-		if _, exists := seen[value]; exists {
-			continue
-		}
-		seen[value] = struct{}{}
-		values = append(values, value)
-	}
-	if size.AllowCustom {
-		if len(values) == 0 {
-			for _, value := range legacyImageSizeValues() {
-				seen[value] = struct{}{}
-				values = append(values, value)
-			}
-		}
-		values = append(values, "*")
-	}
-	return anyValues(values)
-}
-
-func capabilityImageSizeFromConfig(size ImageSizeConfig) *CapabilityImageSize {
-	if size.Parameter == "" || size.Parameter == "none" {
-		return nil
-	}
-	result := &CapabilityImageSize{Parameter: size.Parameter, AllowCustom: size.AllowCustom}
-	for _, preset := range size.Presets {
-		tier := strings.ToLower(strings.TrimSpace(preset.Tier))
-		ratio := strings.TrimSpace(preset.Ratio)
-		value := strings.TrimSpace(preset.Size)
-		if ratio == "" || value == "" {
-			continue
-		}
-		result.Presets = append(result.Presets, CapabilityImageSizePreset{
-			Size: value, Tier: tier, Ratio: ratio, Width: preset.Width, Height: preset.Height,
-		})
-	}
-	return result
-}
-
-func addInputConstraint(inputs map[string]InputConstraint, name string, min int, max int) {
-	if min <= 0 && max <= 0 {
-		return
-	}
-	inputs[name] = InputConstraint{Min: min, Max: max}
+	return generation.CapabilitySpecFromModelCapabilityConfig(config, capability)
 }
 
 func normalizeTextModelCapability(input *ModelCapabilityConfig, transport *ReferenceMediaTransport, protocol string, registries []*protocolcontract.Registry) (*ModelCapabilityConfig, error) {

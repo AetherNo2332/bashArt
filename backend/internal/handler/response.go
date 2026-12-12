@@ -7,8 +7,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"yingce/backend/internal/apierr"
 	cp "yingce/backend/internal/creationplatform"
+	"yingce/backend/internal/redact"
+	"yingce/backend/internal/retrypolicy"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -27,7 +31,14 @@ func fail(c *gin.Context, status int, err error) {
 	if err != nil && strings.TrimSpace(err.Error()) != "" {
 		message = err.Error()
 	}
-	writeFailure(c, status, status, service.ReasonForStatus(status), message)
+	projection := apierr.HTTPProjection(status, status, string(service.ReasonForStatus(status)), message, nil, statusDecision(status))
+	writeProjection(c, projection)
+}
+
+// statusDecision 让已确认可公开的通用失败按冻结的重试事实分类：
+// 408/425/429/5xx 视为可重试读，其余 4xx 终止。未分类错误仍由 failInternal 固定 terminal。
+func statusDecision(status int) retrypolicy.Decision {
+	return retrypolicy.Decide(retrypolicy.OperationRead, retrypolicy.Facts{StatusCode: status, Source: "handler_status"})
 }
 
 func failService(c *gin.Context, err error) {
@@ -38,50 +49,26 @@ func failService(c *gin.Context, err error) {
 	var cooldown *service.EmailCodeCooldownError
 	if errors.As(err, &cooldown) {
 		c.Header("Retry-After", strconv.Itoa(cooldown.Seconds))
-		writeFailure(c, http.StatusTooManyRequests, service.CodeRateLimited, service.ReasonRateLimited, cooldown.Error())
+		projection := apierr.HTTPProjection(http.StatusTooManyRequests, service.CodeRateLimited, string(service.ReasonRateLimited), cooldown.Error(), nil, retrypolicy.Decision{
+			Disposition: retrypolicy.Retryable,
+			Retryable:   true,
+			RetryAfter:  time.Duration(cooldown.Seconds) * time.Second,
+			Source:      "email_code_cooldown",
+		})
+		writeProjection(c, projection)
 		return
 	}
 	var modelErr *service.ModelError
 	if errors.As(err, &modelErr) && modelErr.AppError != nil && validErrorStatus(modelErr.Status) {
-		writeAppError(c, modelErr.AppError)
+		writeProjection(c, apierr.ProjectWithDetails(modelErr.AppError, modelErr.Details))
 		return
 	}
 	var appErr *service.AppError
 	if errors.As(err, &appErr) && validErrorStatus(appErr.Status) {
-		writeAppError(c, appErr)
+		writeProjection(c, apierr.Project(appErr))
 		return
 	}
 	failInternal(c, http.StatusInternalServerError, err)
-}
-
-func writeAppError(c *gin.Context, appErr *service.AppError) {
-	code := appErr.Code
-	if code == 0 {
-		code = appErr.Status
-	}
-	reason := appErr.Reason
-	if reason == "" {
-		reason = service.ReasonForStatus(appErr.Status)
-	}
-	message := strings.TrimSpace(appErr.Message)
-	if message == "" {
-		message = safeInternalErrorMessage(appErr.Status)
-	}
-	if appErr.Status >= http.StatusInternalServerError {
-		diagnosticErr := appErr.Cause
-		if diagnosticErr == nil {
-			diagnosticErr = appErr
-		}
-		logHandlerError(c, appErr.Status, diagnosticErr)
-	}
-	body := gin.H{"code": code, "data": nil, "msg": message}
-	if reason != "" {
-		body["reason"] = reason
-	}
-	if len(appErr.Details) > 0 {
-		body["details"] = appErr.Details
-	}
-	c.JSON(appErr.Status, body)
 }
 
 // failInternal 保留真实 HTTP 状态，但绝不把未分类错误原文写入响应。
@@ -90,15 +77,40 @@ func failInternal(c *gin.Context, status int, err error) {
 		status = http.StatusInternalServerError
 	}
 	logHandlerError(c, status, err)
-	writeFailure(c, status, status, service.ReasonForStatus(status), safeInternalErrorMessage(status))
+	projection := apierr.HTTPProjection(status, status, string(service.ReasonForStatus(status)), safeInternalErrorMessage(status), nil, retrypolicy.Decision{Disposition: retrypolicy.Terminal, Source: "unclassified"})
+	writeProjection(c, projection)
 }
 
-func writeFailure(c *gin.Context, status int, code int, reason service.ErrorReason, message string) {
-	body := gin.H{"code": code, "data": nil, "msg": message}
-	if reason != "" {
-		body["reason"] = reason
+func writeProjection(c *gin.Context, projection apierr.Projection) {
+	message := strings.TrimSpace(projection.Message)
+	if message == "" {
+		message = safeInternalErrorMessage(projection.Status)
 	}
-	c.JSON(status, body)
+	if projection.Status >= http.StatusInternalServerError {
+		diagnosticErr := projection.Cause
+		if diagnosticErr == nil {
+			diagnosticErr = errors.New(message)
+		}
+		logHandlerError(c, projection.Status, diagnosticErr)
+	}
+	body := gin.H{
+		"code":             projection.Code,
+		"data":             nil,
+		"msg":              message,
+		"reasonSurface":    string(projection.Surface),
+		"retryDisposition": string(projection.RetryDisposition),
+		"retryable":        projection.Retryable,
+	}
+	if projection.Reason != "" {
+		body["reason"] = projection.Reason
+	}
+	if projection.RetryAfter > 0 {
+		body["retryAfterMs"] = projection.RetryAfter.Milliseconds()
+	}
+	if len(projection.Details) > 0 {
+		body["details"] = projection.Details
+	}
+	c.JSON(projection.Status, body)
 }
 
 func validErrorStatus(status int) bool {
@@ -168,15 +180,5 @@ func logHandlerError(c *gin.Context, status int, err error) {
 }
 
 func redactHandlerError(err error) string {
-	text := err.Error()
-	for _, prefix := range []string{"postgres://", "postgresql://"} {
-		if start := strings.Index(text, prefix); start >= 0 {
-			end := start
-			for end < len(text) && text[end] != ' ' && text[end] != '"' && text[end] != '\'' {
-				end++
-			}
-			text = text[:start] + "[dsn]" + text[end:]
-		}
-	}
-	return text
+	return redact.Text(err.Error())
 }

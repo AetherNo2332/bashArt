@@ -3,7 +3,8 @@ import { projectImageParameters, imageParametersForSpec } from "./image-paramete
 import { getModelCatalog, type CapabilitySpec, type ModelCatalogResponse, type OptionConstraint, type PublicChannelCatalog, type PublicLogicalModel } from "@/services/api/logical-models";
 import { localForageStorage } from "@/lib/localforage-storage";
 import { appQueryClient } from "@/lib/query-client";
-import { scopedLocalStorage, setActiveUserScope, withUserScopedPersistenceSuppressed } from "@/lib/user-scope";
+import { beginUserSession, scopedLocalStorage, setActiveUserScope, withUserScopedPersistenceSuppressed } from "@/lib/user-scope";
+import type { SessionScope } from "@/lib/session-scope";
 import { CANVAS_STORE_KEY, flushCanvasStorePersistence, useCanvasStore, withCanvasStorePersistenceSuppressed } from "@/stores/canvas/use-canvas-store";
 import { CANVAS_HISTORY_STORE_KEY, useCanvasHistoryStore } from "@/stores/canvas/use-canvas-history-store";
 import { ASSET_STORE_KEY, flushAssetStorePersistence, useAssetStore, withAssetStorePersistenceSuppressed } from "@/stores/use-asset-store";
@@ -21,14 +22,30 @@ import { withGenerationConsumersPaused } from "@/services/generation-consumer-li
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 import { useGlobalAgentStore } from "@/stores/use-global-agent-store";
 
-export async function switchUserStorageScope(userId?: string | null) {
+export async function switchUserStorageScope(userId?: string | null, scope?: SessionScope) {
     await withGenerationConsumersPaused(async () => {
         await withRemoteUserDataSyncExclusive(async () => {
             await Promise.all([flushCanvasStorePersistence(), flushAssetStorePersistence()]);
             resetRemoteUserDataSync();
             clearResourceAccessCache();
             clearResourceBlobCache();
-            setActiveUserScope(userId);
+            setActiveUserScope(scope?.userId ?? userId);
+        });
+    });
+}
+
+let sessionFlushInstalled = false;
+
+/**
+ * pagehide 是移动端和 bfcache 场景唯一可靠的离场时机。
+ * 这里只做尽力而为的本地落盘，不改变“服务端已保存”的语义。
+ */
+export function installUserSessionFlush() {
+    if (sessionFlushInstalled || typeof window === "undefined") return;
+    sessionFlushInstalled = true;
+    window.addEventListener("pagehide", () => {
+        void Promise.all([flushCanvasStorePersistence(), flushAssetStorePersistence()]).catch((error) => {
+            console.warn("页面离场时本地状态落盘失败", error);
         });
     });
 }
@@ -39,10 +56,11 @@ export async function applyUserSession(payload: AuthSessionPayload) {
     const generation = ++sessionGeneration;
     const previousUserId = useUserStore.getState().user?.id || "";
     const nextUserId = payload.user?.id || "";
+    const scope = beginUserSession(nextUserId);
     useUserStore.getState().setHydrated(false);
     // Query key 不携带用户 ID；身份变化时必须取消并清空旧账号请求，避免跨账号复用内存数据。
     if (previousUserId !== nextUserId) appQueryClient.clear();
-    await switchUserStorageScope(payload.user?.id);
+    await switchUserStorageScope(payload.user?.id, scope);
     // 切换存储 scope 时 user store 仍保留旧身份；此处只能先检查 generation。
     if (!isCurrentGeneration(generation)) return;
     withCanvasStorePersistenceSuppressed(() =>
@@ -61,7 +79,7 @@ export async function applyUserSession(payload: AuthSessionPayload) {
     installRemoteUserDataAutoSync();
     try {
         // 缓存恢复和同步基线必须先于工作区开放，防止生成/编辑抢跑，或被初始化误记为已同步。
-        await hydrateUserSessionData(payload, generation);
+        await hydrateUserSessionData(payload, generation, scope);
     } catch (error) {
         if (isCurrentSession(generation, nextUserId)) console.warn("用户工作区后台初始化失败，基础页面仍可继续", error);
     } finally {
@@ -80,7 +98,7 @@ function resetUserScopedMemory() {
     useGlobalAgentStore.getState().reset();
 }
 
-async function hydrateUserSessionData(payload: AuthSessionPayload, generation: number) {
+async function hydrateUserSessionData(payload: AuthSessionPayload, generation: number, scope: SessionScope) {
     const startedAt = performance.now();
     const userId = payload.user?.id || "";
     const [canvas, canvasHistory, assets, plugins] = await Promise.allSettled([
@@ -109,7 +127,7 @@ async function hydrateUserSessionData(payload: AuthSessionPayload, generation: n
     if (!persistedCreationPreferences) useCreationPreferencesStore.setState({ preferences: {} });
 
     if (userId) {
-        await initializeRemoteUserDataSession(userId);
+        await initializeRemoteUserDataSession(userId, scope);
     } else {
         resetRemoteUserDataSync();
     }

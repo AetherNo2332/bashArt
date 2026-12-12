@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"yingce/backend/internal/apierr"
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/service"
 
@@ -33,7 +34,7 @@ func RegisterCreationPlatformRoutes(r *gin.RouterGroup, svc *service.Service) {
 		if req.TraceID == "" {
 			req.TraceID = TraceID(c)
 		}
-		receipt, err := service.CreationPlatformFor(svc).Submit(c.Request.Context(), caller, req)
+		receipt, err := svc.CreationPlatform().Submit(c.Request.Context(), caller, req)
 		if err != nil {
 			failPlatform(c, err)
 			return
@@ -45,7 +46,7 @@ func RegisterCreationPlatformRoutes(r *gin.RouterGroup, svc *service.Service) {
 		if !authenticated {
 			return
 		}
-		catalog, err := service.CreationPlatformFor(svc).Models(c.Request.Context(), caller, cp.Capability(c.Query("capability")))
+		catalog, err := svc.CreationPlatform().Models(c.Request.Context(), caller, cp.Capability(c.Query("capability")))
 		if err != nil {
 			failPlatform(c, err)
 			return
@@ -63,7 +64,7 @@ func RegisterCreationPlatformRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failPlatform(c, cp.NewError(cp.CodeInvalidRequest, "请求格式错误"))
 			return
 		}
-		quote, err := service.CreationPlatformFor(svc).Quote(c.Request.Context(), caller, req)
+		quote, err := svc.CreationPlatform().Quote(c.Request.Context(), caller, req)
 		if err != nil {
 			failPlatform(c, err)
 			return
@@ -75,7 +76,7 @@ func RegisterCreationPlatformRoutes(r *gin.RouterGroup, svc *service.Service) {
 		if !authenticated {
 			return
 		}
-		balance, err := service.CreationPlatformFor(svc).Balance(c.Request.Context(), caller)
+		balance, err := svc.CreationPlatform().Balance(c.Request.Context(), caller)
 		if err != nil {
 			failPlatform(c, err)
 			return
@@ -88,7 +89,7 @@ func RegisterCreationPlatformRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		business := cp.BusinessRef{Application: c.Query("application"), ProjectID: c.Query("projectId")}
-		aggregate, err := service.CreationPlatformFor(svc).BillingAggregate(c.Request.Context(), caller, business)
+		aggregate, err := svc.CreationPlatform().BillingAggregate(c.Request.Context(), caller, business)
 		if err != nil {
 			failPlatform(c, err)
 			return
@@ -106,7 +107,7 @@ func RegisterCreationPlatformRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		query := cp.EventQuery{TaskID: c.Query("taskId"), Application: c.Query("application"), ProjectID: c.Query("projectId"), After: c.Query("after"), Limit: limit}
-		page, err := service.CreationPlatformFor(svc).Events(c.Request.Context(), caller, query)
+		page, err := svc.CreationPlatform().Events(c.Request.Context(), caller, query)
 		if err != nil {
 			failPlatform(c, err)
 			return
@@ -121,7 +122,7 @@ func RegisterCreationPlatformRoutes(r *gin.RouterGroup, svc *service.Service) {
 		if !authenticated {
 			return
 		}
-		snapshot, err := service.CreationPlatformFor(svc).Task(c.Request.Context(), caller, c.Param("id"))
+		snapshot, err := svc.CreationPlatform().Task(c.Request.Context(), caller, c.Param("id"))
 		if err != nil {
 			failPlatform(c, err)
 			return
@@ -139,7 +140,7 @@ func platformTaskAction(group *gin.RouterGroup, svc *service.Service, name strin
 		if !authenticated {
 			return
 		}
-		snapshot, err := pick(service.CreationPlatformFor(svc))(c.Request.Context(), caller, c.Param("id"))
+		snapshot, err := pick(svc.CreationPlatform())(c.Request.Context(), caller, c.Param("id"))
 		if err != nil {
 			failPlatform(c, err)
 			return
@@ -164,18 +165,18 @@ func failPlatform(c *gin.Context, err error) {
 		failService(c, err)
 		return
 	}
-	status := platformErr.HTTPStatus()
-	if status >= http.StatusInternalServerError {
-		logHandlerError(c, status, err)
-	}
-	body := gin.H{"code": status, "data": nil, "msg": platformErr.Message, "reason": platformErr.Code}
-	details := gin.H{"retryable": platformErr.Retryable}
-	if platformErr.TaskID != "" {
-		details["taskId"] = platformErr.TaskID
-	}
+	projection := apierr.Project(platformErr)
 	if requestID := RequestID(c); requestID != "" {
-		details["requestId"] = requestID
+		projection.Details = platformDetails(projection.Details, "requestId", requestID)
 	}
-	body["details"] = details
-	c.JSON(status, body)
+	projection.Details = platformDetails(projection.Details, "retryable", projection.Retryable)
+	writeProjection(c, projection)
+}
+
+func platformDetails(details map[string]any, key string, value any) map[string]any {
+	if details == nil {
+		details = map[string]any{}
+	}
+	details[key] = value
+	return details
 }

@@ -13,7 +13,7 @@ func TestCanvasSubmitIsPlatformTaskInSameTransaction(t *testing.T) {
 	s, db := storyboardSplitTestService(t)
 	config := map[string]any{"channelId": "channel", "model": "text-test"}
 	quote := splitQuote(t, s, config)
-	result, err := s.SplitCanvasStoryboard("user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", Config: config, QuoteHash: quote, OperationID: "split-all"})
+	result, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", Config: config, QuoteHash: quote, OperationID: "split-all"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestCanvasSubmitIsPlatformTaskInSameTransaction(t *testing.T) {
 		t.Fatalf("binding=%d submission=%d, want 1/1", bindings, submissions)
 	}
 	// 同一画布操作重放走画布命令回执，不再新建任务或平台记录。
-	again, err := s.SplitCanvasStoryboard("user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", Config: config, QuoteHash: quote, OperationID: "split-all"})
+	again, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", Config: config, QuoteHash: quote, OperationID: "split-all"})
 	if err != nil || again.TaskID != result.TaskID {
 		t.Fatalf("replayed canvas operation: %+v %v", again, err)
 	}
@@ -55,7 +55,7 @@ func TestCanvasSubmitRollsBackWithPlatformRecord(t *testing.T) {
 	defer dropTrigger()
 	config := map[string]any{"channelId": "channel", "model": "text-test"}
 	quote := splitQuote(t, s, config)
-	if _, err := s.SplitCanvasStoryboard("user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", Config: config, QuoteHash: quote, OperationID: "split-fail"}); err == nil {
+	if _, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", Config: config, QuoteHash: quote, OperationID: "split-fail"}); err == nil {
 		t.Fatal("canvas submit must fail when the platform record cannot be written")
 	}
 	for _, check := range []struct {
@@ -72,7 +72,7 @@ func TestCanvasSubmitRollsBackWithPlatformRecord(t *testing.T) {
 
 func splitQuote(t *testing.T, s *Service, config map[string]any) string {
 	t.Helper()
-	quote, err := s.SplitCanvasStoryboard("user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", Config: config, QuoteOnly: true})
+	quote, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", Config: config, QuoteOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}

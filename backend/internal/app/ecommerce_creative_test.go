@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"yingce/backend/internal/ecommerceskills"
 )
 
 func TestEcommerceCreativeParametersPersistAndValidate(t *testing.T) {
@@ -85,7 +87,7 @@ func TestEcommerceUploadedSkillReadsReferencedMethods(t *testing.T) {
 }
 
 func TestEcommerceSkillReferencesStayInPackage(t *testing.T) {
-	got := ecommerceSkillReferences("refs/copy.md", "[escape](../../secret.md) [external](https://example.com/a.md) [absolute](/tmp/a.md) [local](../tone.md#voice) `script.py` `detail.txt` 输出 `analysis.md`", map[string]bool{"refs/detail.txt": true})
+	got := ecommerceskills.References("refs/copy.md", "[escape](../../secret.md) [external](https://example.com/a.md) [absolute](/tmp/a.md) [local](../tone.md#voice) `script.py` `detail.txt` 输出 `analysis.md`", map[string]bool{"refs/detail.txt": true})
 	if strings.Join(got, ",") != "tone.md,refs/detail.txt" {
 		t.Fatalf("unexpected references: %v", got)
 	}

@@ -70,7 +70,7 @@ func TestDramaSegmentReferenceControls(t *testing.T) {
 		castByID[cast.ID] = cast
 	}
 	drafts := buildDramaSegmentDrafts(DramaSettings{}, dramaBibleMeta{}, detail.Shots, castByID, rows)
-	if !strings.Contains(production.SegmentVideoPrompt(drafts[0].input), "夜景参考（参考图1）") {
+	if !strings.Contains(production.SegmentVideoPrompt(drafts[0].Input), "夜景参考（参考图1）") {
 		t.Fatal("prompt writer must receive custom reference numbering")
 	}
 	refs, err := svc.repo.DramaResourceReferences("usr-drama", []string{imageID})

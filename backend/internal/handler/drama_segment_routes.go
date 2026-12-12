@@ -6,7 +6,17 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerDramaSegmentRoutes(r *gin.RouterGroup, svc *service.Service) {
+// dramaSegmentService 是剧情段提示词、视频生成与采用路由消费的窄接口。
+type dramaSegmentService interface {
+	dramaAuth
+	GenerateDramaSegments(userID, projectID, episodeID string, req service.GenerateDramaSegmentsRequest) (map[string]any, error)
+	RequestDramaSegmentPrompts(userID string, projectID string, episodeID string, req service.GenerateDramaSegmentsRequest) (map[string]any, error)
+	ReprocessDramaSegmentVideo(userID, projectID, episodeID string, index int) (map[string]any, error)
+	UpdateDramaSegment(userID string, projectID string, episodeID string, index int, req service.UpdateDramaSegmentRequest) error
+	AdoptDramaSegmentVideo(userID, projectID, episodeID string, index int, req service.AdoptDramaSegmentVideoRequest) (map[string]any, error)
+}
+
+func registerDramaSegmentRoutes(r *gin.RouterGroup, svc dramaSegmentService) {
 	r.POST("/dramas/:id/episodes/:episodeId/segments/generate", dramaRoute(svc, 16<<10, func(c *gin.Context, userID string) (any, error) {
 		var req service.GenerateDramaSegmentsRequest
 		if err := bindDramaJSON(c, &req); err != nil {

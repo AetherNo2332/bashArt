@@ -1,13 +1,13 @@
 package app
 
 import (
-	"encoding/json"
-
+	agentworkspace "yingce/backend/internal/agent/workspace"
+	"yingce/backend/internal/agentprofiles"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
 
-const agentContextVersion = 2
+const agentContextVersion = agentprofiles.ContextContractVersion
 
 type AgentContextScope struct {
 	UserID   string             `json:"userId"`
@@ -30,7 +30,8 @@ func (scope AgentContextScope) memoryKey() model.AgentScopeMemoryKey {
 }
 
 func (s *Service) LoadAgentContextSnapshot(scope AgentContextScope, policy AgentContextPolicy) (AgentContextSnapshot, error) {
-	if scope.Business.ID == "" || scope.Business.Type == "" {
+	durable := agentworkspace.Scope{OwnerID: scope.UserID, BusinessType: scope.Business.Type, BusinessID: scope.Business.ID}
+	if err := durable.Validate(); err != nil {
 		return AgentContextSnapshot{}, BadAuthRequest("Agent 上下文缺少明确业务范围")
 	}
 	prefs, err := s.AgentSharedPreferences(scope.UserID)
@@ -50,24 +51,20 @@ func (s *Service) LoadAgentContextSnapshot(scope AgentContextScope, policy Agent
 }
 
 func agentSharedPreferencesPrompt(prefs AgentSharedPreferences) string {
-	values := prefs
-	values.Revision = 0
-	if values == (AgentSharedPreferences{}) {
-		return ""
-	}
-	raw, _ := json.Marshal(struct {
-		Language  string `json:"language,omitempty"`
-		Tone      string `json:"tone,omitempty"`
-		Verbosity string `json:"verbosity,omitempty"`
-		Format    string `json:"format,omitempty"`
-	}{prefs.Language, prefs.Tone, prefs.Verbosity, prefs.Format})
-	return "\n\n账户共享输出偏好：" + string(raw) +
-		"。本轮用户明确要求的语言和格式优先。输出偏好不授予业务数据、工具、权限或费用授权。\n"
+	return agentprofiles.SharedPreferencesPrompt(agentprofiles.SharedPreferences{
+		Language: prefs.Language, Tone: prefs.Tone, Verbosity: prefs.Verbosity, Format: prefs.Format,
+	})
 }
 
 func agentRequireIsolatedContext(snapshot *AgentContextSnapshot, userID string, scope AgentBusinessScope) error {
-	if snapshot != nil && snapshot.Version == agentContextVersion && snapshot.Scope == (AgentContextScope{UserID: userID, Business: scope}) {
-		return nil
+	if snapshot != nil {
+		isolated := agentprofiles.ContextSnapshotScope{
+			Version: snapshot.Version, UserID: snapshot.Scope.UserID,
+			BusinessType: snapshot.Scope.Business.Type, BusinessID: snapshot.Scope.Business.ID,
+		}
+		if isolated.MatchesIsolatedContext(userID, scope.Type, scope.ID) {
+			return nil
+		}
 	}
 	err := kernel.NewAppError(409, "该会话使用旧版或无效的上下文合同，请新建会话")
 	err.Reason = "agent_context_new_conversation_required"

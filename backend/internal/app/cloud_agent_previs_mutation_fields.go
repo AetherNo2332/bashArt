@@ -85,16 +85,6 @@ func cloudAgentPrevisGroundPosition(transform map[string]any, locked bool) {
 	}
 }
 
-func cloudAgentPrevisGroundVec3(position []any, locked bool) {
-	if len(position) != 3 {
-		return
-	}
-	y := numberValue(position[1], 0)
-	if locked || math.IsNaN(y) || math.IsInf(y, 0) || y < -0.005 {
-		position[1] = 0.0
-	}
-}
-
 func cloudAgentPrevisApplyName(item map[string]any, value *string, label string) error {
 	if value == nil {
 		return nil

@@ -1,32 +1,11 @@
 package app
 
-// cloudAgentVideoOperation 按参考素材在所选模型声明的操作里挑一个：普通参考图与首尾帧是不同角色，
-// 普通图优先 reference_to_video，模型只支持 image_to_video 时沿用原来的首帧语义。
-// 首尾帧由调用方提前确定为 image_to_video，不经过这里。operations 为空表示模型未限制操作，与 MatchCapability 一致。
+import "yingce/backend/internal/generation"
+
+// cloudAgentVideoOperation keeps the Agent-facing name; the reference-to-
+// operation rules live in the generation capability.
 func cloudAgentVideoOperation(operations []string, defaultOperation string, images, videos, audios int) string {
-	var candidates []string
-	switch {
-	case videos > 0:
-		candidates = []string{"reference_to_video"}
-	case images > 0:
-		candidates = []string{"reference_to_video", "image_to_video"}
-	case audios > 0:
-		candidates = []string{"audio_to_video", "reference_to_video"}
-	default:
-		candidates = []string{"text_to_video"}
-	}
-	if len(operations) == 0 {
-		return candidates[0]
-	}
-	if containsCapabilityString(candidates, defaultOperation) && containsCapabilityString(operations, defaultOperation) {
-		return defaultOperation
-	}
-	for _, operation := range candidates {
-		if containsCapabilityString(operations, operation) {
-			return operation
-		}
-	}
-	return ""
+	return generation.SelectVideoOperation(operations, defaultOperation, images, videos, audios)
 }
 
 // cloudAgentVideoCatalogMatches 让 Agent 的模型目录只列出能处理当前参考素材的视频模型。

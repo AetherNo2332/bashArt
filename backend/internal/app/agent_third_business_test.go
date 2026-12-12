@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -56,10 +57,10 @@ func TestAgentSDKThirdBusinessReadAndRecovery(t *testing.T) {
 	req := agentTestRequest()
 	req.Scope, req.CanvasID, req.ContextScope = &scope, "", nil
 	req.Prompt = "读取 chapter-1"
-	if _, err := s.CreateCloudAgentRun("foreign", req, ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "foreign", req, ""); err == nil {
 		t.Fatal("new business object authorizer did not run")
 	}
-	created, err := s.CreateCloudAgentRun("user", req, "")
+	created, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
