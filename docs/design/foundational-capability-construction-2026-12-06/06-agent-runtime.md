@@ -1,5 +1,8 @@
 # S6 Agent 运行时能力施工文档
 
+> **现状校正（2026-12-11）**：本文是 S6 施工合同快照，「`internal/app` 只保留组合根」已完结——该目录于 step 18（`9aada8da2`）删除。Agent 运行时现落在 `backend/internal/agent/**`（根 `doc.go` + `ports.go` 与 45 个子包：runtime、pi、tool、receipt、context、memory、profiles 等），画像在 `backend/internal/agentprofiles`。包规则：Agent 根包与全部子包不得 import business_domain（守卫 `agent_domain_dependency`），导出 API 不得暴露非类型化 map（`untyped_protocol_map`）。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 > 上位总纲：[基础能力前置总纲](../foundational-capability-prerequisites.md)
 > 侦察依据：[Agent 与插件](../foundational-capability-recon-2026-12-06/06-agent-plugin.md)、[前端平台](../foundational-capability-recon-2026-12-06/05-frontend-platform.md)
 > 施工编排：[基础能力施工分工编排](README.md)

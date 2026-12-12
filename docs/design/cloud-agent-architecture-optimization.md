@@ -1,5 +1,9 @@
 # 云端 Agent 架构优化方案
 
+> **现状校正（2026-12-11）**：审查基线与证据表（§E1–E24）指向 `backend/internal/app/cloud_agent_*.go`，该目录已于 step 18（`9aada8da2`）删除；对应实现现位于 `backend/internal/agent/**`（runtime、pi、tool、receipt、context 等子包），画布/媒体适配在 `backend/internal/canvas/**` 与 `backend/internal/assets/**`。文中行号与链接按史实保留，不可作为当前坐标。
+> `internal/service` 已直接别名到域包与能力包门面（`aliases_*.go` 共 16 个文件），不再经 `app` 转发。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)，验证口径见 [验证手册](./verification-playbook-2026-12-11.md)。
+
 状态：架构治理已实施第一阶段；本文同时保留审查基线、目标结构和未完成验收项。
 
 审查基线：当前工作区，包含本轮开始前已有的未提交修复。结论来自实际入口、调用链、类型、持久化逻辑与相邻测试的静态核对；真实模型、收费生成、数据库迁移和压力测试仍需按文末清单验收。历史审查报告仅作为线索，不能替代当前代码。本文中的性能影响、条件触发场景和验收目标不代表已发生的线上事故或已达到的指标。

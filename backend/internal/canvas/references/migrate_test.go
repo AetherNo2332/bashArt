@@ -196,9 +196,19 @@ func TestReferenceMigrationEdgeOnly(t *testing.T) {
 	if decoded.ModelSelection == nil || decoded.ModelSelection.Kind != "logical" || decoded.ModelSelection.LogicalModelID != "model-1" {
 		t.Fatalf("历史模型选择没有被保留：%+v", decoded.ModelSelection)
 	}
-	if decoded.Options.Count == nil || *decoded.Options.Count != 2 || decoded.Options.Size == nil || *decoded.Options.Size != "1024x1024" ||
+	// 模型能力选项从冻结的历史键表读回；count 不在其中——它始终是画布字段
+	// （决定拆几个 task），迁移后留在 metadata.count 上，不进 options。
+	if decoded.Options.Size == nil || *decoded.Options.Size != "1024x1024" ||
 		decoded.Options.TransparentBackground == nil || !*decoded.Options.TransparentBackground {
 		t.Fatalf("历史生成参数没有被保留：%+v", decoded.Options)
+	}
+	// count 已不是合同字段：Decode 会因 DisallowUnknownFields 拒绝它，这里再显式断言
+	// 序列化后的 options 里没有该键，避免将来有人把它加回合同。
+	if options := obj(spec["options"]); options["count"] != nil {
+		t.Fatalf("count 不应进入 generationSpec.options：%v", options["count"])
+	}
+	if count := number(meta(migrationNode(t, got.Document, "product"))["count"]); count != 2 {
+		t.Fatalf("count 应保留为画布字段：%v", meta(migrationNode(t, got.Document, "product"))["count"])
 	}
 	if prompt := str(meta(migrationNode(t, got.Document, "product"))["prompt"]); prompt != "镜头一已提交" {
 		t.Fatalf("迁移改写了已提交提示词镜像：%q", prompt)

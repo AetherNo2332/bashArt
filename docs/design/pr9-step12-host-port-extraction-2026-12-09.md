@@ -1,5 +1,12 @@
 # PR #9 Step 12：宿主依赖模块抽取记录
 
+> **现状校正（2026-12-11）**：本文是 Step 12 的施工记录，正文中的 `backend/internal/app/*` 坐标属于搬迁前状态。
+> `internal/app` 已于 step 18（`9aada8da2`）删除；该批搬出的宿主/仓储适配现留在 `cmd/server/bootstrap/`（受 G5–G8 棘轮：文件清单与总行数只减不增，终态 20 文件 / 2,500 行）。
+> 「宿主依赖归 app」的叙述已失效：唯一组合根是 `backend/cmd/server`，`internal/service` 直接别名到域包与能力包门面（16 个 `aliases_*.go`）。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
+> **口径更新（2026-12-11）**：本文是已完成批次的施工记录；其中“业务测试延后/统一验收”属当时的用户要求，不再作为现行口径。现行规则见 `AGENTS.md` §10.11：重构必须同批迁移或改写搬迁、改契约触及的测试，可以另派测试子 agent。
+
 基点：`d3abd56a080cc9638aeaaea64ce1e623041d6483`，工作树 `codex/composition-guard-wiring`。施工参考为 `.local/ref-docs/service-extraction-host-port-playbook-2026-12-09.md`；参考材料的旧快照行号不作为当前代码证据。
 
 ## 职责与接线

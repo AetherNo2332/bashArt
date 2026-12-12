@@ -17,15 +17,35 @@ const DEFAULT_MIN_SIZE = { width: 220, height: 160 } as const;
  * manifest 暂缺字段：text/script 的客户端文本生成模式、config 的 metadata 派生模式、
  * shortplay-asset 的图片素材计数口径——保留 trait 兜底，待 B1 扩展。
  */
+// 前端 CanvasNodeInputKind 值域比 manifest.inputKind 窄：manifest 还有 character、
+// shortplay-asset 与空串。窄值域本身是有意的（计数只看媒体类别），但回落不能静默——
+// 静默会让「manifest 新增了输入类别、前端没跟上」永远不被发现。
 const FRONTEND_INPUT_KINDS = new Set<string>(["image", "video", "audio", "text"]);
 const FRONTEND_GENERATION_MODES = new Set<string>(["text", "image", "video", "audio"]);
+
+/**
+ * manifest 有、前端值域故意不收的输入类别：回落为 trait 声明是设计决定，不是漂移。
+ *
+ * character 是 variant 条目，shortplay-asset 由短剧投送注入且按图片计——
+ * 两者都在 trait 里写了自己的 inputKind，落到图片/角色口径是正确的。
+ */
+const INTENTIONAL_INPUT_KIND_FALLBACKS = new Set<string>(["character", "shortplay-asset"]);
+
+/** 声明值超出前端值域时回落；已知有意的类别静默，未知类别告警后回落。 */
+function fallbackWithNotice(kind: string, fallback: CanvasNodeInputKind | undefined): CanvasNodeInputKind | undefined {
+    if (!INTENTIONAL_INPUT_KIND_FALLBACKS.has(kind)) {
+        console.warn(`[canvas] manifest inputKind「${kind}」超出前端值域，已回落为 ${fallback ?? "未计数"}；如需按新类别计数，请扩展 CanvasNodeInputKind`);
+    }
+    return fallback;
+}
 
 function traitValue<K extends keyof CanvasNodeDefinition>(trait: unknown, key: K): CanvasNodeDefinition[K] | undefined {
     return (trait as Partial<CanvasNodeDefinition>)[key];
 }
 
 function manifestInputKind(kind: string | undefined, fallback: CanvasNodeInputKind | undefined): CanvasNodeInputKind | undefined {
-    return kind && FRONTEND_INPUT_KINDS.has(kind) ? (kind as CanvasNodeInputKind) : fallback;
+    if (!kind) return fallback;
+    return FRONTEND_INPUT_KINDS.has(kind) ? (kind as CanvasNodeInputKind) : fallbackWithNotice(kind, fallback);
 }
 
 function manifestGenerationMode(mode: string | undefined, fallback: CanvasNodeDefinition["generationMode"]): CanvasNodeDefinition["generationMode"] {
@@ -35,6 +55,7 @@ function manifestGenerationMode(mode: string | undefined, fallback: CanvasNodeDe
 function manifestAcceptedInputKinds(kinds: string[] | undefined, fallback: CanvasNodeDefinition["acceptsInputKind"]): CanvasNodeDefinition["acceptsInputKind"] {
     if (!kinds) return fallback;
     const accepted = kinds.filter((kind): kind is CanvasNodeInputKind => FRONTEND_INPUT_KINDS.has(kind));
+    for (const kind of kinds) if (!FRONTEND_INPUT_KINDS.has(kind)) fallbackWithNotice(kind, fallback as CanvasNodeInputKind | undefined);
     if (!accepted.length) return fallback;
     return !Array.isArray(fallback) && fallback !== undefined && accepted.length === 1 ? accepted[0] : accepted;
 }

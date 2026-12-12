@@ -99,7 +99,7 @@
     {"id":"internal/canvas/commands/upstream_pure.go:func:planner.validateCanvasStoryboardReferences:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/canvas/commands/upstream_pure.go:func:planner.validateCanvasTldrawRecords:complexity","max":44,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/canvas/connection/policy.go:func:Validate:complexity","max":43,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/contract/generation.go:func:GenerationSpec.Validate:complexity","max":50,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
+    {"id":"internal/canvas/contract/generation.go:func:GenerationSpec.Validate:complexity","max":48,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/canvas/layout/layout.go:func:Flow:complexity","max":28,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/canvas/mediaversions/service.go:func:CheckAdmission:complexity","max":37,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/canvas/operations.go:func:applyCanvasOperations:complexity","max":68,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},

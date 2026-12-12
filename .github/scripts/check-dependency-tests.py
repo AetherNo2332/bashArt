@@ -8,7 +8,8 @@ REQUIRED = {
     ("canvas", "TestRepairAssetBytesPostgres"),
     ("repository", "TestCanvasRevision/postgres"),
     ("platform", "TestRuntimeCoordinatorRedisLeasePreservesLongestTTL"),
-    ("app", "TestClearAdminRuntimeCacheUsesRedisWhitelist"),
+    # internal/app 已删除（step 18），该测试现在位于 cmd/server/bootstrap。
+    ("bootstrap", "TestClearAdminRuntimeCacheUsesRedisWhitelist"),
     ("handler", "TestAgentWakeSQLiteDefaultPoll"),
     ("handler", "TestAgentWakePostgresDefaultNotify"),
     ("handler", "TestAgentWakeNotifyUsesOneListenerPostgres"),

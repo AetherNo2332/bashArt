@@ -6,7 +6,7 @@ import { createCanvasNode, removeCanvasNodes } from "@/lib/canvas/canvas-project
 import { projectReferenceConnections, pruneReferenceFields } from "@/lib/canvas/canvas-reference-fields";
 import { fitSubmapToChildren } from "@/lib/canvas/canvas-submap-layout";
 import { getSubmapChildIds, isSubmapNode } from "@/lib/canvas/canvas-submap";
-import { synchronizeGenerationSpec, validateGenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
+import { replaceGenerationBindings, storedNodeGenerationSpec, synchronizeGenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeMetadata } from "@/types/canvas";
 
 /**
@@ -156,10 +156,9 @@ export function instantiateSubmapPreset({ submap, preset, allocateId }: { submap
             ...node.metadata,
             ...(textReferenceIds?.length ? { referenceTextNodeIds: textReferenceIds } : {}),
         };
-        // 只重写"确实已存合同"的节点：门面 readNodeGenerationSpec 会按节点类型派生新合同，
-        // 用在这里会给无合同的模板子节点凭空写入 spec。门面暂无"只读已存合同"的访问器。
-        const spec = metadata.generationSpec;
-        if (spec) {
+        // 只重写"确实已存合同"的节点：readNodeGenerationSpec 会按节点类型派生新合同，
+        // 用在这里会给无合同的模板子节点凭空写入 spec。
+        if (storedNodeGenerationSpec({ metadata })) {
             const bindings: ReferenceBinding[] = (textReferenceIds || []).map((nodeId, order) => ({
                 id: `node:${nodeId}`,
                 nodeId,
@@ -178,8 +177,7 @@ export function instantiateSubmapPreset({ submap, preset, allocateId }: { submap
                     resolution: "latest",
                 });
             }
-            // 写入的是经门面校验过的整份 spec；门面没有"整体替换绑定列表"的端口，故直接赋值。
-            metadata.generationSpec = validateGenerationSpec({ ...spec, referenceBindings: bindings });
+            Object.assign(metadata, replaceGenerationBindings({ ...node, metadata }, bindings).metadata);
         }
         children[index] = { ...node, metadata };
         projectedTargetIds.add(node.id);

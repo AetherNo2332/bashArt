@@ -12,8 +12,14 @@
  * - 与 generation-contract.generated.ts 分工明确：后者是生成入参/输出合同的独立单一事实源，
  *   有自己的导出链与 CI 比对；本模块只读 capability golden 的节点能力/字段枚举与
  *   顶层 documentFields / taskContract 冲突声明，两者不合并生成链。
+ * - 两份生成物同源不同层：canvas-capability.generated.json 是节点能力全量表（画布路由用），
+ *   canvas-document-contract.generated.json 只含 schemaVersion/hash/documentFields/taskContract
+ *   （首屏 user-data-sync 用）。导出器在同一次 BuildManifest 里投影两者，后端守卫测试
+ *   逐字段比对，避免出现两份声明。
  */
+import documentContractJson from "./canvas-document-contract.generated.json";
 import manifestJson from "./canvas-capability.generated.json";
+import { getNodeSpecEntry } from "./canvas-node-spec";
 
 export type CanvasCapabilityConnection = {
     canGraphSource: boolean;
@@ -100,34 +106,37 @@ type CapabilityManifest = {
     schemaVersion: string;
     hash: string;
     agentTypes: string[];
+    types: CanvasCapabilityType[];
+};
+
+/**
+ * 首屏子集：顶层 documentFields / taskContract 的独立导出投影。
+ *
+ * 首屏（application.tsx -> user-session -> user-data-sync）只用到 getDocumentFields()，
+ * 没必要为它静态拉入 21 个节点类型的字段表（约 537KB）。两个产物由导出器在同一次
+ * BuildManifest 里投影，后端有守卫测试逐字段比对，因此不是第二份真相。
+ */
+type CanvasDocumentContract = {
+    schemaVersion: string;
+    hash: string;
     documentFields: Record<string, CanvasCapabilityField>;
     taskContract: CanvasTaskContract;
-    types: CanvasCapabilityType[];
 };
 
 // JSON 推断出的字面量类型过大；这里一次性收窄为显式契约，后续读取全部走契约字段。
 const manifest = manifestJson as unknown as CapabilityManifest;
+const documentContract = documentContractJson as unknown as CanvasDocumentContract;
 
 export const CAPABILITY_MANIFEST_SCHEMA_VERSION = manifest.schemaVersion;
 export const CAPABILITY_MANIFEST_HASH = manifest.hash;
 
-/** 顶层 set_field 的声明口：字段白名单、optional 语义与合并策略都从这里读。 */
-export function getDocumentFieldSpec(name: string): CanvasCapabilityField | undefined {
-    return manifest.documentFields?.[name];
-}
-
 export function getDocumentFields(): CanvasCapabilityField[] {
-    return Object.values(manifest.documentFields ?? {}).sort((left, right) => left.order - right.order || left.path.localeCompare(right.path));
+    return Object.values(documentContract.documentFields ?? {}).sort((left, right) => left.order - right.order || left.path.localeCompare(right.path));
 }
 
-/** 未声明字段按后端 default 走 exact-cas。 */
-export function getDocumentMergePolicy(name: string): CanvasMergePolicy {
-    return getDocumentFieldSpec(name)?.mergePolicy ?? "exact-cas";
-}
-
-/** 返回副本，调用方修改不会污染 golden 读取。 */
+/** 返回副本，调用方修改不会污染生成物读取。 */
 export function getTaskContract(): CanvasTaskContract {
-    const contract = manifest.taskContract;
+    const contract = documentContract.taskContract;
     return { ...contract, resultKeys: [...(contract.resultKeys ?? [])] };
 }
 
@@ -137,29 +146,9 @@ export function isTaskResultKey(key: string): boolean {
     return key.startsWith(contract.prefix) || contract.resultKeys.includes(key);
 }
 
-/** 节点 dotted path 是否落在 manifest 声明的任务结果命名空间。 */
-export function isTaskResultPath(path: string): boolean {
-    const contract = getTaskContract();
-    return path.startsWith(contract.metadataPrefix) && isTaskResultKey(path.slice(contract.metadataPrefix.length));
-}
-
 /** 按 type + 可选 variant 读取；variant 省略时允许直接读 variant 条目（如 "character"）。 */
 export function getManifestType(type: string, variant?: string): CanvasCapabilityType | undefined {
     return manifest.types.find((entry) => entry.type === type && (variant === undefined || entry.variant === variant));
-}
-
-/** Agent 可添加的节点类型：严格取 manifest.agentTypes 口径（不含 visualOnly、不含 character variant）。 */
-export function listSelectableTypes(): string[] {
-    return [...manifest.agentTypes];
-}
-
-/** UI 可选节点类型：非 visualOnly 的 base type + character variant，全部按 manifest 条目判定。 */
-export function listUiSelectableTypes(): string[] {
-    return manifest.types.filter((entry) => !entry.visualOnly).map((entry) => entry.type);
-}
-
-export function getConnectionPolicy(type: string, variant?: string): CanvasCapabilityConnection | undefined {
-    return getManifestType(type, variant)?.connection;
 }
 
 export function getDefaultSize(type: string, variant?: string): { width: number; height: number } | undefined {
@@ -181,6 +170,10 @@ function byFieldOrder(left: [string, CanvasCapabilityField], right: [string, Can
     return left[1].order - right[1].order || left[0].localeCompare(right[0]);
 }
 
+function byFieldOrderOf(left: CanvasCapabilityField, right: CanvasCapabilityField): number {
+    return left.order - right.order || left.path.localeCompare(right.path);
+}
+
 /**
  * 可见字段：manifest 声明的 Fields.Projected/Summary 为真，或名字被 summaryFields/detailFields 列出。
  * 只返回 fields 中真实声明的字段；列在 summary/detail 但没有字段声明的名字由 UI 专有层保留并注释。
@@ -189,14 +182,6 @@ export function getVisibleFields(type: string, variant?: string): CanvasCapabili
     const entry = getManifestType(type, variant);
     return declaredFields(entry)
         .filter(([key, field]) => field.projected || field.summary || fieldListed(key, field, entry?.summaryFields) || fieldListed(key, field, entry?.detailFields))
-        .sort(byFieldOrder)
-        .map(([, field]) => field);
-}
-
-/** 可写字段面：Fields.Editable && Writable（不含只可读/只在 UI 编辑的字段，如 text.content）。 */
-export function getEditableFields(type: string, variant?: string): CanvasCapabilityField[] {
-    return declaredFields(getManifestType(type, variant))
-        .filter(([, field]) => field.editable && field.writable)
         .sort(byFieldOrder)
         .map(([, field]) => field);
 }
@@ -232,6 +217,35 @@ export function getFieldEnum(type: string, path: string, variant?: string): stri
     const values = getFieldSpec(type, path, variant)?.enum;
     return values ? [...values] : undefined;
 }
+
+/** 可搜索字段面：按类型读 manifest 声明 searchable 的字段（读路径由声明给出）。 */
+export function getSearchableFields(type: string, variant?: string): CanvasCapabilityField[] {
+    return declaredFields(getManifestType(type, variant))
+        .map(([, field]) => field)
+        .filter((field) => field.searchable)
+        .sort(byFieldOrderOf);
+}
+
+/**
+ * 全部类型声明为 reference 的字段键（去掉 metadata. 前缀）。
+ *
+ * 未在 manifest 声明的插件节点没有自己的引用字段面，引用重映射按这份并集兜底，
+ * 否则插件节点的引用会在快照里静默丢失。
+ */
+export const REFERENCE_FIELD_KEYS: Readonly<{ arrays: readonly string[]; scalars: readonly string[] }> = Object.freeze(
+    (() => {
+        const arrays = new Set<string>();
+        const scalars = new Set<string>();
+        for (const entry of manifest.types) {
+            for (const field of Object.values(entry.fields ?? {})) {
+                if (!field.reference) continue;
+                const key = field.path.startsWith("metadata.") ? field.path.slice("metadata.".length) : field.path;
+                (field.kind === "strings" ? arrays : scalars).add(key);
+            }
+        }
+        return { arrays: [...arrays].sort(), scalars: [...scalars].sort() };
+    })(),
+);
 
 export function isFieldVisible(type: string, path: string, variant?: string): boolean {
     const spec = getFieldSpec(type, path, variant);
@@ -271,20 +285,26 @@ export function getStoryboardVisibleColumnEnum(): string[] | undefined {
 }
 
 /** 参考字段边的输入类别——与生成输入的 InputKind 同口径，来自 manifest.inputKind。 */
-export type CanvasReferenceInputKind = "text" | "image" | "video" | "audio" | "character";
+export type CanvasReferenceInputKind = "text" | "image" | "video" | "audio" | "character" | "shortplay-asset";
 export type ReferenceSourcePolicy = { kind: CanvasReferenceInputKind; canSource: boolean; canReference: boolean };
 export type ReferenceTargetPolicy = { field: "generation" | "node"; accepts: CanvasReferenceInputKind[]; max?: number };
 
 /** 参考字段协议覆盖范围：哪些类型可作为源 / 注册输入类别 / 作为连线目标，属于前端协议，不随 manifest 扩张。 */
-const REFERENCE_SOURCE_TYPES = ["text", "markdown", "skill", "svg", "html", "image", "video", "audio", "character"] as const;
+const REFERENCE_SOURCE_TYPES = ["text", "markdown", "skill", "svg", "html", "image", "video", "audio", "character", "shortplay-asset"] as const;
 const REFERENCE_INPUT_TYPES = [...REFERENCE_SOURCE_TYPES, "chart", "script", "batch-table", "drawing", "panorama", "compare", "colorgrade", "media-conversion"] as const;
 const REFERENCE_TARGET_TYPES = ["image", "video", "audio", "config", "svg", "html", "chart", "panorama", "compare", "colorgrade", "media-conversion"] as const;
 const GENERATION_TARGET_TYPES = new Set<string>(["image", "video", "audio", "config"]);
-const REFERENCE_INPUT_KIND_SET = new Set<string>(["text", "image", "video", "audio", "character"]);
+const REFERENCE_INPUT_KIND_SET = new Set<string>(["text", "image", "video", "audio", "character", "shortplay-asset"]);
 
-function requireManifestType(type: string): CanvasCapabilityType {
-    const entry = getManifestType(type);
-    if (!entry) throw new Error(`canvas capability manifest 缺少类型：${type}`);
+/**
+ * 参考字段三张表只需要 inputKind 与 connection，两者都在节点小表里。
+ * 这里读 canvas-node-spec.ts 而不是全量 golden：首屏 canvas-reference-fields.ts
+ * 依赖这三张表，若仍从全量读，整个 540KB 字段表会被拖进首屏模块图。
+ * 小表与全量由后端同一次 BuildManifest 投影，manifest_node_spec_test.go 逐字段比对。
+ */
+function requireNodeSpecEntry(type: string) {
+    const entry = getNodeSpecEntry(type);
+    if (!entry) throw new Error(`canvas capability node spec 缺少类型：${type}`);
     return entry;
 }
 
@@ -297,7 +317,7 @@ function requireReferenceKind(type: string, value: string): CanvasReferenceInput
 export const REFERENCE_SOURCE_POLICIES: Readonly<Record<string, ReferenceSourcePolicy>> = Object.freeze(
     Object.fromEntries(
         REFERENCE_SOURCE_TYPES.map((type) => {
-            const entry = requireManifestType(type);
+            const entry = requireNodeSpecEntry(type);
             return [
                 type,
                 {
@@ -312,14 +332,14 @@ export const REFERENCE_SOURCE_POLICIES: Readonly<Record<string, ReferenceSourceP
 
 /** INPUT_KINDS 的值来自 manifest；覆盖范围固定为 storyboard scopes 可绑定的 17 类。 */
 export const REFERENCE_INPUT_KINDS_BY_TYPE: Readonly<Record<string, CanvasReferenceInputKind>> = Object.freeze(
-    Object.fromEntries(REFERENCE_INPUT_TYPES.map((type) => [type, requireReferenceKind(type, requireManifestType(type).inputKind)])),
+    Object.fromEntries(REFERENCE_INPUT_TYPES.map((type) => [type, requireReferenceKind(type, requireNodeSpecEntry(type).inputKind)])),
 );
 
 /** TARGETS 的 accepts/max 来自 manifest.connection；field（generation/node）是前端连线归属，manifest 暂缺字段，待 B1 扩展。 */
 export const REFERENCE_TARGET_POLICIES: Readonly<Record<string, ReferenceTargetPolicy>> = Object.freeze(
     Object.fromEntries(
         REFERENCE_TARGET_TYPES.map((type) => {
-            const entry = requireManifestType(type);
+            const entry = requireNodeSpecEntry(type);
             const max = entry.connection.maxInputCount || undefined;
             return [
                 type,

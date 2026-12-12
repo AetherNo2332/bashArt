@@ -384,4 +384,45 @@ describe("event-bus SSE transport", () => {
         expect(messages).toEqual([]);
         expect(scheduler.pending()).toHaveLength(0);
     });
+
+    test("cursorFrom 覆盖帧 id 并驱动 after 与 Last-Event-ID", async () => {
+        const scheduler = createScheduler();
+        const { fetchImpl, calls } = fetchRecorder((call) => (call === 1 ? new Response('id: 1\nevent: agent_event\ndata: {"seq":5}\n\n', { headers: { "content-type": "text/event-stream" } }) : new Response("", { status: 500 })));
+        const transport = createSSETransport({ fetch: fetchImpl, schedule: scheduler.schedule, clear: scheduler.clear, backoffBaseMs: 500, random: () => 0 });
+        const handle = transport.subscribe({
+            url: "/api/agent/runs/run-1/events",
+            cursorFrom: (message) => (message.event === "agent_event" ? String((JSON.parse(message.data) as { seq: number }).seq) : undefined),
+            onMessage: () => undefined,
+        });
+
+        await waitFor(() => handle.cursor() === "5", "authoritative cursor from payload");
+        await waitFor(() => scheduler.pending().some((task) => task.delay === 400), "retry timer");
+        scheduler.runNext();
+        await waitFor(() => calls.length === 2, "reconnect with the authoritative cursor");
+        expect(new URL(calls[1].url, "http://local.invalid").searchParams.get("after")).toBe("5");
+        expect((calls[1].init.headers as Record<string, string>)["Last-Event-ID"]).toBe("5");
+        handle.close();
+        expect(scheduler.pending()).toHaveLength(0);
+    });
+
+    test("cursorFrom 返回 undefined 或更旧的值时保留游标，不清零也不回退", async () => {
+        const scheduler = createScheduler();
+        let override: string | undefined;
+        const { fetchImpl } = fetchRecorder(() => new Response("id: 20\ndata: one\n\n", { headers: { "content-type": "text/event-stream" } }));
+        const transport = createSSETransport({ fetch: fetchImpl, schedule: scheduler.schedule, clear: scheduler.clear });
+        const handle = transport.subscribe({
+            url: "/api/events",
+            cursor: "9",
+            cursorFrom: () => override,
+            onMessage: () => undefined,
+        });
+
+        await waitFor(() => scheduler.pending().length > 0, "stream consumed");
+        expect(handle.cursor()).toBe("9");
+        override = "3";
+        scheduler.runNext();
+        await waitFor(() => handle.cursor() === "9", "older override rejected");
+        handle.close();
+        expect(scheduler.pending()).toHaveLength(0);
+    });
 });

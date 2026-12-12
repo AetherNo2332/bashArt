@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -47,7 +48,12 @@ func newProjectDeleteTestService(t *testing.T) (*Host, *gorm.DB) {
 	if err := database.MigrateCanvasCommands(db); err != nil {
 		t.Fatal(err)
 	}
-	return attachProjectTestRuntime(t, &Host{repo: repository.New(db)}), db
+	repo := repository.New(db)
+	svc := attachProjectTestRuntime(t, &Host{repo: repo})
+	// Host.Canvas() 直接返回 s.canvas；DeleteUserCanvasProject 走 canvas.Service，
+	// 只装 repo 会让 s.repo 为 nil 而在域包内 panic。
+	svc.canvas = canvas.New(repo, nil)
+	return svc, db
 }
 
 func TestDeleteProjectUnlinksCanvasAndKeepsIndependentRecords(t *testing.T) {

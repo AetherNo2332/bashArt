@@ -1,5 +1,10 @@
 # 画布同步架构：Higgsfield 对标、压力量化与新鲜度/事件总线设计评估
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：「必须留外壳（`internal/app`）」与全部 `backend/internal/app/cloud_agent_*.go` 引用；`internal/app` 已删除（step 18），对应实现在 `backend/internal/agent/**` 与 `backend/internal/canvas/**`。
+> 本文已由 `event-layer-contract.md` 与 `canvas-frontend-event-consumption.md` 取代，仅作调研档案。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 日期：2026-12-03
 > 状态：**已退役为调研档案**（2026-12-03 用户裁决 D1：与统一 CRUD 合并，只留一份落地方案）。原为「调研 + 设计评估（未实施）」。
 > 证据来源：外部产品前端 bundle 实测、官方帮助中心与 MCP 工具文档（**历史归档，详见下方失效声明**）；本地代码逐行核查（文件:行号随文标注）

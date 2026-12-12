@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/agent/sessionprincipal"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -192,19 +193,31 @@ func TestCloudAgentRunPrincipalLoadsRunAndFailsClosed(t *testing.T) {
 	if principal.Actor != (identity.ActorRef{Kind: identity.ActorAgent, ID: f.run.ID}) {
 		t.Fatalf("actor = %+v", principal.Actor)
 	}
+	// 前两类是授权拒绝，必须回稳定的 403；缺 runtime 是装配缺失，生产与夹具都回
+	// ErrUnavailable。两者都必须 fail closed，但只有前者是 403。
 	for _, denied := range []struct {
-		name  string
-		state *cloudAgentRuntime
-		user  string
+		name   string
+		state  *cloudAgentRuntime
+		user   string
+		status int
 	}{
-		{name: "missing run", state: &cloudAgentRuntime{RuntimeRunID: "other-run"}, user: f.run.UserID},
-		{name: "foreign user", state: state, user: "other-user"},
-		{name: "missing runtime", state: nil, user: f.run.UserID},
+		{name: "missing run", state: &cloudAgentRuntime{RuntimeRunID: "other-run"}, user: f.run.UserID, status: 403},
+		{name: "foreign user", state: state, user: "other-user", status: 403},
+		{name: "missing runtime", state: nil, user: f.run.UserID, status: 0},
 	} {
 		principal, err := cloudAgentRunPrincipal(f.repo, denied.state, denied.user, identity.CapabilityRead)
-		var appErr *AppError
-		if err == nil || principal.Actor.Valid() || !errors.As(err, &appErr) || appErr.Status != 403 {
+		if err == nil || principal.Actor.Valid() {
 			t.Fatalf("%s minted principal: %+v err=%v", denied.name, principal, err)
+		}
+		if denied.status == 0 {
+			if !errors.Is(err, sessionprincipal.ErrUnavailable) {
+				t.Fatalf("%s must fail closed as unavailable, got %v", denied.name, err)
+			}
+			continue
+		}
+		var appErr *AppError
+		if !errors.As(err, &appErr) || appErr.Status != denied.status {
+			t.Fatalf("%s expected stable forbidden error, got %v", denied.name, err)
 		}
 	}
 }

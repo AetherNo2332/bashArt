@@ -1,6 +1,6 @@
 // Package production 承载短剧自动制作的纯逻辑：提示词编译、模型输出解析、
 // 时长对齐和角色归并。它不访问数据库、不调用模型，便于独立测试；
-// 调度与持久化由 internal/app 的组合根完成。
+// 调度与持久化由 cmd/server 的组合根完成。
 package production
 
 import (

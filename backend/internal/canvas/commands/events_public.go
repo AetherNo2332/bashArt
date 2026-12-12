@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/eventsync"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -196,15 +197,17 @@ func (s *Service) readCanvasEventPage(tx *repository.Repository, p identity.Prin
 // canvasEventCatchUpState 对一页事件做追赶分类（设计 §3.5 映射）。
 // missingOrStale 判定路径保留但现状恒不可达：命令事件没有任何清理/保留期
 // （设计 D1-4），rows[0].Sequence 即当前可追溯下界，水位之前不会缺行。
+// 缺口判定本身下沉到 eventsync.PageHasGap，与 L3 适配器共用同一份规则；
+// 本函数只负责把它映射成本域枚举，不再内联比较条件。
 func canvasEventCatchUpState(rows []model.CanvasCommandEvent, watermark repository.CanvasEventsWatermark, after int64) CanvasEventCatchUpState {
-	switch {
-	case len(rows) == 0 && watermark.EventSeq > after:
-		return CanvasEventCatchUpMissingOrStale
-	case len(rows) > 0 && rows[0].Sequence > after+1:
-		return CanvasEventCatchUpMissingOrStale
-	default:
-		return CanvasEventCatchUpContiguous
+	firstRowSeq := int64(0)
+	if len(rows) > 0 {
+		firstRowSeq = rows[0].Sequence
 	}
+	if eventsync.PageHasGap(after, watermark.EventSeq, len(rows), firstRowSeq) {
+		return CanvasEventCatchUpMissingOrStale
+	}
+	return CanvasEventCatchUpContiguous
 }
 
 // authoritativeCanvasEventReset 用权威画布状态构建公共 reset 参照；

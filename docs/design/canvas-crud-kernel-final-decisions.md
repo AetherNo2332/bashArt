@@ -1,5 +1,11 @@
 # 画布 CRUD 内核定稿：task 独立、内核包化与 C'① 信任模型
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：`backend/internal/app/*adapter.go` 行与「agent 侧读账本/审批在 `internal/app` adapter」的落点；现为 `backend/internal/agent/**`。
+> 已过时：文中 `internal/canvas/tasks` 路径；该路径不存在，任务绑定用 `canvas/commands` + `canvas/application` + `task/canvasbinding`。
+> 已过时：`UpsertCanvasProject` 符号不存在；写入口是 `Repository.UpsertCanvasDocument` / `Repository.DeleteCanvasProject`，投影 `projectCanvasWrite`。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 日期：2026-12-03。状态：**架构裁决定稿 + 只读侦察证据，未改生产代码、未提交、未 push**。**顺序已改为真相源先于内核、内核后三面 adaptor，见 cutover-plan 刀 1–4**；本文 C 阶段编号仅作阶段号引用，施工按刀 1→4。
 > 前置：`canvas-unified-crud-facade-plan.md`（A1/B1/C1/D1）、`canvas-crud-kernel-audit.md`（三子 agent 审计）。本文记录用户本轮新裁决与两项侦察结论，是把 A' 补裁决收敛后的定稿。
 > 侦察方法：两个只读子 agent（commands 来源 / 两链开销），主 agent 复核依赖方向与上游 diff。

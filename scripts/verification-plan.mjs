@@ -257,12 +257,13 @@ export function buildVerificationPlan({
         continue;
       }
       for (const pkg of closure) {
-        if (pkg === policy.module + "/internal/app")
+        // internal/app 已删除（step 18）；集成测试整体迁入 cmd/server/bootstrap。
+        if (pkg === policy.module + "/cmd/server/bootstrap")
           add(
             "backend:app:" + owner.group,
             "backend",
             "go",
-            ["test", "-count=1", "./internal/app", "-run", owner.pattern],
+            ["test", "-count=1", "./cmd/server/bootstrap", "-run", owner.pattern],
             file,
           );
         else

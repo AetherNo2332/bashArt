@@ -1,5 +1,8 @@
 # S9b Web 展示与生命周期施工
 
+> **现状校正（2026-12-11）**：本文是 S9b 施工合同快照，只覆盖前端展示层。当前用户工作台统一 `StudioNavigation`，后台复用 `AdminShell` / `AdminPageFrame`，主题 token 在 `web/src/styles/studio-primitives.css`、`studio-theme.css` 与 `web/src/lib/app-theme.ts`。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 > 日期：2026-12-06
 > 工作树：`F:\Trae projects\open-ai-canvas-pr3`
 > 分支 / 基线：`codex/pr3-takeover` / `827416222`

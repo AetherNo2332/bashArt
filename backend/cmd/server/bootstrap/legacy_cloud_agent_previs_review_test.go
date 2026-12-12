@@ -74,9 +74,10 @@ func TestCloudAgentDirectorApplyPatchReturnsReview(t *testing.T) {
 	if _, result, err := applyCloudAgentDirectorMutation(s.repo, run.UserID, run.CanvasID, run.ID, call, policy, nil, s); err != nil {
 		t.Fatal(err)
 	} else {
+		// director 结果与模型看到的一致：经 canvasRuleResult 的 JSON 往返，
+		// 嵌套集合是 []any，不是 Go 侧的具体切片类型。
 		fields := result.(map[string]any)
-		reviews, _ := fields["review"].([]map[string]any)
-		if len(reviews) == 0 || !strings.Contains(stringValue(fields["reviewGuide"]), "references/shots.md") {
+		if reviewCount(fields["review"]) == 0 || !strings.Contains(stringValue(fields["reviewGuide"]), "references/shots.md") {
 			t.Fatalf("director apply result must carry review and Skill guide: %#v", fields)
 		}
 	}
@@ -86,8 +87,21 @@ func TestCloudAgentDirectorApplyPatchReturnsReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	fields := result.(map[string]any)
-	if reviews, _ := fields["review"].([]map[string]any); len(reviews) == 0 {
+	// apply 走 canvasRuleResult 的 JSON 往返，read 直接返回 Go 值：两条路径的
+	// review 分别是 []any 与 []map[string]any，断言只关心它非空。
+	if reviewCount(fields["review"]) == 0 {
 		t.Fatalf("director read must carry the same review after apply: %#v", fields)
+	}
+}
+
+func reviewCount(value any) int {
+	switch reviews := value.(type) {
+	case []any:
+		return len(reviews)
+	case []map[string]any:
+		return len(reviews)
+	default:
+		return 0
 	}
 }
 

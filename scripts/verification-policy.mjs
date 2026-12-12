@@ -64,11 +64,12 @@ export const policy = {
       pattern: "^(TestEcommerceGenerationEntry|TestEcommerceWorkbench)",
     },
     {
-      directory: "backend/internal/canvas/tasks",
-      importPath: "yingce/backend/internal/canvas/tasks",
+      // canvas/tasks 已迁到 task/canvasbinding（task 是全局唯一控制面）。
+      directory: "backend/internal/task/canvasbinding",
+      importPath: "yingce/backend/internal/task/canvasbinding",
       group: "canvas-agent",
-      pattern:
-        "^(TestCanvasSubmit|TestCloudAgentMediaBatch|TestCloudAgentAdmission)",
+      // 集成组在 cmd/server/bootstrap 内执行，pattern 必须命中该包测试名。
+      pattern: "^(TestCanvasSubmit|TestCloudAgentAdmission|TestCanvasMedia)",
     },
     {
       directory: "backend/internal/jianying",
@@ -130,10 +131,8 @@ export const policy = {
   backendShared: [
     "backend/go.mod",
     "backend/go.sum",
-    "backend/internal/app/service.go",
     "backend/internal/database/",
     "backend/internal/model/",
-    "backend/internal/app/task_",
     // Worker grants are a control-plane security boundary; keep cross-process
     // acceptance until a narrower, independently audited scope is available.
     "backend/internal/identity/worker/",

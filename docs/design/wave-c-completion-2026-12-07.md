@@ -1,5 +1,11 @@
 # Wave C 收口与 ABC 第一波总验收（2026-12-07）
 
+> **现状校正（2026-12-11）**：本文件是历史施工快照，保留当时的批次、数字与证据，不再作为现状依据。
+> 「`internal/app` 是迁移债务容器 / 待清零 / 现有 624 个生产文件」已被 step 18（提交 `9aada8da2`）推翻：`backend/internal/app` 目录已删除，`app_shrink_baseline.json` 现为 `{"version":2,"target":0,"files":[]}`，语义是「不得再出现该目录的生产文件」。
+> 「service 是 app 的别名层」同样失效：`internal/service` 现直接别名到域包与能力包门面（`aliases_*.go` 共 16 个文件）。
+> 角色划分改由 `backend/internal/architecture/package_roles.go` 登记：foundation 13 包 / 115 文件、capability 43 / 700、business_domain 11 / 730、agent 5 / 247；未登记的新顶层包直接失败。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 仓库：`AetherNo2332/bashArt`
 > PR：`#4`
 > Wave B 代码基线：`0ae95267f7b63cf696956fccb60bf431ec027410`（`<WAVEB_HEAD>`）
@@ -17,7 +23,7 @@
 | C1a | `codex/wave-c1a-provider` | `f3c325e7a` | 扩展 `internal/provider`（协议/错误/URL/请求/媒体/规则/取消）与 `internal/providercatalog/view.go` | `provider*.go`（13） |
 
 - 合并顺序：C3 → C2 → C1b → C1a；四路均以 `<WAVEB_HEAD>` 为起点，写域零重叠。
-- `internal/app` 生产文件数保持 **624**，未新增/删除文件；`app_shrink_baseline.json` 保持 624 条。
+- `internal/app` 生产文件数保持 **624**（历史值；该目录已于 step 18 删除），未新增/删除文件；`app_shrink_baseline.json` 保持 624 条。
 - 未触碰 `provider_ark_private_assets.go`（`provider` 不 import `ark`）、`billing*`/`finance*`、`task_*`、`admin_api_call_log.go`、Wave D/E 文件。
 
 ## 2. 包边界
@@ -53,7 +59,7 @@
   - C1b：删除 `provider_agent_protocol.go:canonicalAgentContent:complexity`、`expandCanonicalAgentRequest:complexity`。
   - C1a：删除 `provider_http_client.go:file_lines`、`doBinaryWithConsumer:complexity/lines`、`recordProviderRequest:complexity`。
   - 本波新增 0 条；`baseline-moves.json` 无变更。
-- `app_shrink_baseline.json`：624 条不变。
+- `app_shrink_baseline.json`：624 条不变（历史值；现为 target 0 / files []）。
 - `internal/service/**`、`cmd/server/**`、`go.mod`：无变更。
 - `VERSION` / `CHANGELOG.md`：ABC 总收口统一 bump。
 
@@ -99,7 +105,7 @@
 
 - 四个横切/基础域门面已可被后续消费者直接 import：`assets`、`storage`、`agentprofiles`、`tools`、`provider`、`provider/text`、`providercatalog`、`payment`、`analytics`。
 - 依赖方向满足守卫：新包 0 `app`/`handler`/`service`/`repository` 直接依赖；`storage` 不反向依赖 `assets`/`task`；`provider` 不依赖 `ark`/`billing`；`payment` 不依赖 `billing`；`analytics` 不依赖 `task`/`repository`。
-- `internal/app` 只减不增：Wave B 相关 21 文件 `+475 / -2872`，Wave C 相关 41 文件 `+877 / -4953`；ABC 合计 **62 文件、+1352 / -7825（净减 6473 行）**，文件清单保持 624。
+- `internal/app` 只减不增：Wave B 相关 21 文件 `+475 / -2872`，Wave C 相关 41 文件 `+877 / -4953`；ABC 合计 **62 文件、+1352 / -7825（净减 6473 行）**，文件清单保持 624（历史值；该目录已于 step 18 删除）。
 - 新包合计 **77 文件、+14085 行**（含单测与契约测试）。
 - 移交专题 D（`drama`/`shortplay`/`ecommerce`/`project`/`creation`）与专题 E（`cloud_*`/剩余 `agent_*`）的前置门面已就位；消费迁移与端口适配器仍属后续阶段。
 

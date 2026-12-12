@@ -1,5 +1,8 @@
 # PR3 前端平台能力缺口侦察
 
+> **现状校正（2026-12-11）**：本文是 2026-12-06 的只读侦察快照，只覆盖前端。前端能力边界现状见 `web/src/services/**`、`web/src/stores/**`、`web/src/lib/**`；架构守卫是 `web/scripts/architecture-guard.mjs`。文中对后端 `app` 的引用属当时坐标。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 - 侦察对象：`F:\Trae projects\open-ai-canvas-pr3`
 - 分支：`codex/pr3-takeover`
 - HEAD：`827416222`

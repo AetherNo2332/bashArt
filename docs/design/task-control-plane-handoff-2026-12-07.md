@@ -1,5 +1,10 @@
 # task 控制面接手单（2026-12-07）
 
+> **现状校正（2026-12-11）**：本文是 2026-12-07 的接手单，「生产提交仍走 `app.Service.CreateTask`」是当时断点。
+> `internal/app` 已于 step 18 删除，任务提交现走 `internal/task/application`；`TaskControlBinding` 缺失的兼容路径已由 `internal/task` 控制面收口。
+> 文中「未跑 `go test ./internal/task ./internal/app`」的验证口径已失效（`./internal/app` 不存在），当前验证见 verification-playbook-2026-12-11.md。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 性质：交接单。上游契约见 [task 控制面施工文档](task-control-plane-construction.md)，波次台账见 [app 拆解波次](app-dismantling-waves-2026-12-07.md) §8。
 > 结论先行：W0b 的 worker/delivery 切片不是“注入缺失”，而是**提交侧还没接控制面**，导致没有 `TaskControlBinding`，围栏与投递在生产永远不会触发。
 
@@ -13,7 +18,7 @@
 | 断点提交 | `59bf9dbf0` |
 | 收尾提交 | `ade4126ad`（清理未提交改动，工作区干净） |
 | 编译状态 | `cd backend; go build ./...` 通过（断点与收尾各一次） |
-| 测试状态 | 未跑 `go test ./internal/task ./internal/app`，不要当成已验证 |
+| 测试状态 | 未跑 `go test ./internal/task ./internal/app`（`./internal/app` 已于 step 18 删除），不要当成已验证 |
 | 合并状态 | **不可直接合并**，只是断点 |
 
 ## 2. 已完成且可保留
@@ -29,7 +34,7 @@
 
 ### 3.1 提交侧没有生成 binding
 
-生产提交仍走 `app.Service.CreateTask(userID, ...)`（`backend/internal/app/task_creation.go`），只写 `tasks` 行，不写 `TaskControlBinding`。`FenceClaimed` 读不到 binding 时按兼容路径返回 `fenced=false`，所以：
+生产提交仍走 `app.Service.CreateTask(userID, ...)`（历史路径 `backend/internal/app/task_creation.go`，该目录已删除；现为 `internal/task/application`），只写 `tasks` 行，不写 `TaskControlBinding`。`FenceClaimed` 读不到 binding 时按兼容路径返回 `fenced=false`，所以：
 
 - 围栏不生效；
 - `FinishClaimed` 直接返回，`SinkRouter.Route` 不被调用；
@@ -73,11 +78,11 @@
 
 ## 5. 硬约束
 
-- 不得新增 `backend/internal/app` 生产 `.go` 文件；新实现进 `internal/task/**` 或对应适配器。
+- 不得新增 `backend/internal/app` 生产 `.go` 文件（该目录已于 step 18 删除，`app_shrink` 守卫现拦截其重现）；新实现进 `internal/task/**` 或对应适配器。
 - 共享文件（`VERSION`、`CHANGELOG.md`、`docs/**`、`package_roles.go`、两份 baseline、`internal/service/**`、`go.mod`）由调度方合并时统一改。
 - 只 `git add -- <精确路径>`，禁止 `git add -A`。
-- 允许测试红，但不得放宽守卫、不得往 `app_shrink_baseline.json` 加文件。
-- 每次提交后可继续下一片；不要求全绿，只要求 `go build ./...` 通过并如实记录失败项。
+- 本片搬迁或改契约触及的测试同批迁移/改写并跑通专项（`AGENTS.md` §10.11），可单独派测试子 agent；其余未触及测试可以暂红。不得放宽守卫、不得往 `app_shrink_baseline.json` 加文件。
+- 每次提交后可继续下一片；不要求全绿，但要求 `go build ./...` 与本片专项通过，失败项如实记录并登记债务。
 
 ## 6. 接手时的第一件事
 
@@ -107,4 +112,4 @@ T1 不是“给 `POST /tasks` 加一个入口”，而是**在任务落库的同
 | T1 | 无（只交付能力） | 在 `internal/task` 提供 binding 构造器与 `GrantForTarget`，在 `internal/repository` 提供同事务写入方法 |
 | T1b | canvas、cloud agent、ecommerce、shortplay | 由 PR 合入后的主仓库维护者完成：各消费者在 `CreateTaskRequest` 声明真实 target/consumer 并落 binding |
 
-**2026-12-07 交付边界裁决：** 本 PR 只负责侦查、能力包创建、门面收窄和 DTO/公共协议定义；消费者迁移、测试补齐和行为验收全部留给 PR 合入后的主仓库维护者。因此 T1 不再接 canvas，只交付可被后续开发者直接使用的公共契约。台账见 `app-dismantling-waves-2026-12-07.md` §0。
+**交付边界裁决（2026-12-07，测试口径按 2026-12-11 裁决更新）：** 建包批次只负责侦查、能力包创建、门面收窄和 DTO/公共协议定义；消费者行为迁移和行为验收留给后续消费者专项批次。搬迁或改契约触及的测试同批改（`AGENTS.md` §10.11），不留给后续维护者。因此 T1 不再接 canvas，只交付可被后续开发者直接使用的公共契约。台账见 `app-dismantling-waves-2026-12-07.md` §0。

@@ -1,5 +1,8 @@
 # 服务动态更新设计
 
+> **现状校正（2026-12-11）**：部署编排现状：`docker-compose.deploy.yml` = postgres、redis、migrate、backend、agent、web、docs；`docker-compose.local.yml` = backend、web、agent、docs；`docker-compose.dev.yml` = backend、web、docs（无 agent）；根 `docker-compose.yml` 的 agent 在 `profiles: ["pi"]` 下。默认服务器方案是 `scripts/install-server-image.sh` + 官方 Release + `docker-compose.deploy.yml` + Host Updater；`scripts/install-server.sh` 不安装更新器。本文的 `migrate-schema` 唯一入口与 Host Updater 边界仍成立。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 ## 目标与边界
 
 动态更新面向使用官方 Docker Compose 部署的自托管实例。管理员可在后台查看当前版本、GitHub Release 新版本和更新日志，并发起一次受控升级。升级必须满足：同一时刻只有一个更新任务、数据库和数据目录有可恢复备份、迁移失败不启动新服务、健康检查失败自动恢复旧镜像、业务 Backend 不直接持有 Docker Socket。

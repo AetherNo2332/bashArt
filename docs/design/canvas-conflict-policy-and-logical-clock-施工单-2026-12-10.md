@@ -1,5 +1,10 @@
 # Canvas 冲突策略、逻辑时钟与 Agent 撤销收敛施工单（2026-12-10）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：文中 `internal/app` 与 `cloud_agent_*` 引用（正文已自注「已归零」）；目录已删除，冲突策略与撤销收敛现在 `backend/internal/agent/**` 与 `canvas/commands`。
+> 仍有效：`EventWatermark`/`CanvasWatermark` 四要素与「changes 不直接安装」口径。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 状态：§0–§7 已收口（基线 HEAD `eb6abdd55`，终审 `5532b75d5`）；§8 为 2026-12-10 深夜新开批次，待派发。
 > 前提：纯新项目 fresh cut，无历史画布数据兼容负担（沿用 `canvas-three-facade-field-contract-completion-2026-12-10.md` 已确认前提）。
 > 本文只定义"还能派什么"，已完成项如实登记、不重复派工。
@@ -27,7 +32,7 @@
 ### 0.2 F1 终审后的口径修正（2026-12-10）
 
 - "changes 不直接安装"的历史表述**已不成立**，后续不要沿用。`canvas-event-consumer.ts:949-971` 逐事件 `applyChanges(projected, event.changes)`；`:983-1000` 聚合本页 delta 并经 `acceptProjection` 传入；`user-data-sync.ts:526-545` 转交 listener；`install-canvas-projection-event.ts:132-211` 以 `applyCanvasChangeSet` 做字段级增量安装并保护本地脏字段。正确口径是：**P 仍由 consumer 规范化投影产出，changes 走字段级增量安装，不是仅诊断/核对；WS 仍只作水位信号**。
-- F1 未发现新增旁路：没有新写路径绕过 `CommitDocument` / `UpsertCanvasProject` / `DeleteCanvasProject`，N7 历史重放仍未接生产写核。
+- F1 未发现新增旁路：没有新写路径绕过 `CommitDocument` / `UpsertCanvasDocument`（原文写作 `UpsertCanvasProject`，该符号不存在）/ `DeleteCanvasProject`，N7 历史重放仍未接生产写核。
 - 施工单 §2.1 中 `operations.go:616-620` 的 idCounters 行号已漂移，实际落点是 `operations_field_fence.go:13-27`；复核时以 §0.1 与本节为准。
 
 ## 1. 背景与目标
@@ -145,7 +150,7 @@
 - **P1 PASS**：`capability/conflict_policy.go:41-90` 声明 `TaskContract`/document fields；`capability/merge_policy.go:10-24` 定义策略枚举；`capability/field_contract.go:53-62` 让 `Field` 携带 `MergePolicy/FencePath/TimestampPath`；`capability/manifest.go:19-40,84-112` 与 `capability/registry.go:251-293,443-457` 把声明进导出面与 hash。写核 `operations.go:83-87,287-304,596-665` 与 `operations_field_fence.go:12-96` 均从 capability 读取策略，旧的 `task/idCounters` 字面判断和 `mergeTaskTimestamp bool` 调用参数已删除；前端 `capability-manifest.ts:86-144` 与 `canvas-sync-rebase.ts:12-15,82-103` 从同一 manifest task contract 推导 rebase。`canvas-capability.generated.json:2-3,23-227` 为 `canvas-capabilities/v7`，hash/字段/taskContract 同源。
 - **P2 PASS**：`commands/contracts.go:13-96` 定义 `EventWatermark`/`CanvasWatermark` 与唯一构造函数；`commands/events_public.go:65-79,148-158,214-244` 与 `operations_apply.go:39-46` 通过 `NewCanvasWatermark`/`NewEventWatermark`/`NewCanvasEvent` 出口，AST 守卫 `commands/watermark_test.go:57-107` 禁止散拼水位字段。扁平 JSON 字节、`CanvasEvent` 白名单、no-op/restore/跨 epoch 不变量分别由 `commands/watermark_test.go:17-55,109-165` 与 `web/test/canvas-event-watermark-dto.test.ts:12-37` 锁定。口径以 §0.1/§3 P2 与本登记为准：`eventSeq` 不从 `revision` 派生，§1 的早期目标表述作废。
 - **事件链/changes PASS**：`canvas-event-consumer.ts:949-1000` 逐事件 `applyChanges(projected, event.changes)` 并仅按本页聚合 delta；`user-data-sync.ts:526-555` 转交 `acceptProjection`，由 `install-canvas-projection-event.ts:127-211` 用 `applyCanvasChangeSet` 做字段级增量安装并保护本地脏字段。WS/receipt 只作水位与 ACK 等值信号，不直接安装；`F3-1` 测试用毒药 `receipt.changes` 验证不落 store。
-- **BYPASS 未发现**：顶层 `set_field` 白名单、node 字段门、task 结果范围均从 capability manifest 读取；未发现三面写绕过 `CommitDocument` / `UpsertCanvasProject` / `DeleteCanvasProject`，N7 后端历史重放仍冻结、未接生产写核。
+- **BYPASS 未发现**：顶层 `set_field` 白名单、node 字段门、task 结果范围均从 capability manifest 读取；未发现三面写绕过 `CommitDocument` / `UpsertCanvasDocument`（原文 `UpsertCanvasProject` 不存在）/ `DeleteCanvasProject`，N7 后端历史重放仍冻结、未接生产写核。
 
 ### 7.3 验收结果
 
@@ -225,7 +230,7 @@
 |---|---|
 | `web/src/lib/canvas/**` 的 `canvas` 命令 snapshotHash 校验（如 `canvas_board.go:95`、`canvas_layout.go:155`、`canvas_drawing.go:157`、`canvas_batch_table.go:202`、`canvas_command_write.go:35`） | **所有写工具的 fail-closed 新鲜度契约**（stale_snapshot → 拒绝写），与撤销无关。删了会让 Agent 在过期画布上覆盖他人修改 |
 | `cloud_mutation_plan.go:prepareCloudAgentCanvasMutation` 与 plan 里的 `BeforeSnapshotHash` | 写前校验 + 写后回执用，属写路径安全，不是撤销锚点。只停"落库到 mutation 表的快照字段"，不动 plan 自身 |
-| `CloudAgentCanvasMutation` 表本身、mutation chain / `canvas log` 审计（`canvas_read_rules.go:416-430`） | 审计与运行追踪用途；v75 之后迁移号不得挪用，删列需新迁移号（fresh cut 可删列但要有迁移） |
+| `CloudAgentCanvasMutation` 表本身、mutation chain / `canvas log` 审计（`canvas_read_rules.go:416-430`） | 审计与运行追踪用途；已用迁移号不得挪用（当时写作「v75 之后」；2026-12-11 实测 fork Agent 运行时到 v78），删列需新迁移号（fresh cut 可删列但要有迁移） |
 | `commands/history.go` 前端 Undo/Redo、`web/src/pages/canvas/use-canvas-operation-history.ts` 前端撤销栈 | 用户明确保留的前端动作撤销 |
 | 事件链 consumer / install / authority-probe / lifecycle | D2 收口安全缝 |
 | `field_merge.go` strict/eligible 分流 | D2 安全载体 |

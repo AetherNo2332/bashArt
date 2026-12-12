@@ -1,6 +1,10 @@
 package connection
 
-import "fmt"
+import (
+	"fmt"
+
+	"yingce/backend/internal/canvas/capability"
+)
 
 // InputKind returns the media kind a node contributes when it is used as a
 // connection source. Character is a canvas variant of a text node.
@@ -65,13 +69,18 @@ func validateManualMode(lookup map[string]Node, fromKind string, to Node, edges 
 	return nil
 }
 
-// GraphInputLimit is the hard graph-input cap that applies independently of
-// the selected generation model's reference limits.
-func GraphInputLimit(nodeType string) int {
-	if nodeType == "media-conversion" {
-		return 1
+// MaxInputCountForNode is the single reader of the capability-declared input
+// cap: the maximum number of distinct upstream source nodes a target node may
+// hold, with 0 meaning unlimited. It resolves type+workflowKind variants (for
+// example the character card) before falling back to the base type, so the
+// editor matrix, the canvas command planner and the cloud Agent tool path all
+// enforce the same declared limit instead of per-caller hardcoded copies.
+func MaxInputCountForNode(nodeType, workflowKind string) int {
+	descriptor, ok := capability.BuiltinRegistry().ResolveNode(nodeType, workflowKind)
+	if !ok {
+		return 0
 	}
-	return 0
+	return descriptor.Connection.MaxInputCount
 }
 
 func characterInputCount(lookup map[string]Node, edges []Edge, candidate Edge) int {

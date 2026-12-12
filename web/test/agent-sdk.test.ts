@@ -225,7 +225,8 @@ test("SDK resumes SSE with durable seq and aborts only its subscription", async 
             cursors.push(Number(call.headers?.["Last-Event-ID"]));
             const seq = cursors.length === 1 ? 4 : 5;
             const event = { eventId: `run:${seq}`, runId: "run/1", seq, type: "reply", payload: {}, createdAt: "" };
-            const bytes = encoder.encode(`: heartbeat\r\n\r\nid: ${seq}\r\nevent: agent\r\ndata: ${JSON.stringify(event)}\r\n\r\n`);
+            // 帧名必须是生产协议的 agent_event：游标白名单只接受这一种帧。
+            const bytes = encoder.encode(`: heartbeat\r\n\r\nid: ${seq}\r\nevent: agent_event\r\ndata: ${JSON.stringify(event)}\r\n\r\n`);
             return new Response(
                 new ReadableStream({
                     start(stream) {

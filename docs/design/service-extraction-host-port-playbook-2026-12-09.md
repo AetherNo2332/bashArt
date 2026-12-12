@@ -1,5 +1,10 @@
 # service 从 app 拆出：宿主/仓储窄端口抽取施工手册（2026-12-09）
 
+> **现状校正（2026-12-11）**：本文是抽取手册，其「适用对象」——`backend/internal/app/<主题>*.go`——已不存在（step 18 删除该目录）。
+> 手册的窄端口/组合根原则仍然有效：唯一组合根是 `backend/cmd/server`，宿主适配留在 `cmd/server/bootstrap/`（G5–G8 棘轮：文件清单与总行数只减不增），`internal/service` 只是别名层（16 个文件，禁止新增函数）。
+> 后续若有同类抽取，落点从 `internal/app` 改为 `cmd/server/bootstrap` 或对应域包。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > **性质**：施工手册（怎么做）。**不改生产代码、不改基线、不派发施工**；供后续专项批次按此执行。
 > **证据基线**：HEAD `86fc8bbf3`，实测见 [四路侦察报告](service-extraction-recon-2026-12-09.md)。示例坐标均为当前快照，施工前在目标分支复核。
 > **上游裁决**：[app 拆空规划](app-composition-root-cutover-plan.md) §1/§3.2（三层分类、Port 注入、cmd 唯一组合根）、[拆除与抽包顺序](app-teardown-vs-extraction-ordering.md)（抽包与拆 app 同批）、[消费者迁移债务登记](capability-consumer-migration-debt-2026-12-09.md) `CM-BE-00/01/02`。本文不重开裁决。

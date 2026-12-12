@@ -127,6 +127,31 @@ func TestClassifyCatchUp(t *testing.T) {
 	}
 }
 
+// ClaimedSeq 是消费端自称位点（ReadAfter 回填请求 cursor），不是服务端 ack：
+// 改变它不得影响 gap / 追平 / 分类，否则调用方会把"自称"读成"已确认"。
+func TestClaimedSeqDoesNotAffectCatchUp(t *testing.T) {
+	base := Watermark{Epoch: "e1", HeadSeq: 12, EarliestSeq: 9}
+	for _, claimed := range []int64{0, 5, 12, 99} {
+		watermark := base
+		watermark.ClaimedSeq = claimed
+		if HasGap("9", watermark) {
+			t.Fatalf("claimed=%d must not create a gap", claimed)
+		}
+		if !CaughtUp("e1", "12", watermark) {
+			t.Fatalf("claimed=%d must not decide caught-up", claimed)
+		}
+		if got := ClassifyCatchUp("e1", "9", watermark); got != CatchUpContiguous {
+			t.Fatalf("claimed=%d classify = %q, want contiguous", claimed, got)
+		}
+		if got := ClassifyCatchUp("e1", "7", watermark); got != CatchUpMissingOrStale {
+			t.Fatalf("claimed=%d classify = %q, want missingOrStale", claimed, got)
+		}
+		if CaughtUp("e1", "11", watermark) {
+			t.Fatalf("claimed=%d must not cover a real head gap", claimed)
+		}
+	}
+}
+
 func TestCaughtUpCoversWatermark(t *testing.T) {
 	tests := []struct {
 		name      string

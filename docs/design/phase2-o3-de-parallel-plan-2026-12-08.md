@@ -1,5 +1,10 @@
 # Phase 2 并行施工总图 · O3 守卫 + 专题 D + 专题 E + `app` 清零
 
+> **现状校正（2026-12-11）**：本文是 Phase 2 的施工总图，「`app` 清零」目标已由 step 18 完成——`backend/internal/app` 已删除，`app_shrink_baseline.json` 为 `target: 0`、`files: []`。
+> 文中「剩余 224 app 文件」「624 -> 0」是 2026-12-08 的进度值，不是现状。
+> 角色划分现由 `package_roles.go` 登记（foundation 13 / capability 43 / business_domain 11 / agent 5）；能力包与 agent 包不得 import 业务域，债务登记在 `capability_dependency_baseline.json`（target=64）。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 日期：2026-12-08
 > 分支：`codex/phase2-o3-de`（基线 `c231578e6`）
 > 子方案：
@@ -24,7 +29,7 @@ flowchart LR
     E0["Stage 1F · E0: cloud_* 261 + agent_* 23 四向清点 + ark 7 条清零"]
     D5["Stage 2A · D5: handler 窄口 + service/aliases 改指"]
     E1["Stage 2B · E1/E2: 落盘 internal/agent + 业务适配器归位 domain"]
-    E3["Stage 3 · E3: cmd/server 直装 + 剩余 224 app 文件清零 (624 -> 0)"]
+    E3["Stage 3 · E3: cmd/server 直装 + 剩余 224 app 文件清零 (624 -> 0)（2026-12-08 进度值；已由 step 18 完成）"]
 
     S0 --> D0
     S0 --> D1

@@ -1,5 +1,8 @@
 # Cloud Agent Tool 回执契约规范化提案
 
+> **现状校正（2026-12-11）**：文末开放问题「回执契约层放在现有 app 包的子目录还是独立包」已有答案：`internal/app` 已删除（step 18，`9aada8da2`），回执契约落在 `backend/internal/agent/receipt/**`。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 > 状态：设计提案，未实施。本文讨论云端 Agent 工具回执（tool receipt）的形态设计与分层归属，供讨论与后续拆分参考，不涉及具体代码改动。
 >
 > 术语：回执指工具执行结束后返回给模型的 `tool` 消息正文。它同时被写入会话 transcript、CLI 终端和前端事件流，是模型决定下一步动作的主要依据。

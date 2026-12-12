@@ -1,6 +1,10 @@
 package connection
 
-import "testing"
+import (
+	"testing"
+
+	"yingce/backend/internal/canvas/capability"
+)
 
 func TestManualInputsRejectInvalidGraphAssociations(t *testing.T) {
 	nodes := []Node{
@@ -54,11 +58,28 @@ func TestManualInputsLimitAudioCharactersAndConversionInputs(t *testing.T) {
 	if err := ValidateManualInputs(nodes, edges, Edge{From: "hero-2", To: "voice"}); err == nil {
 		t.Fatal("audio target accepted two character inputs")
 	}
-	if got := GraphInputLimit("media-conversion"); got != 1 {
-		t.Fatalf("conversion input limit = %d", got)
-	}
-	if got := GraphInputLimit("image"); got != 0 {
-		t.Fatalf("image input limit = %d", got)
+	// The cap must come from the capability declaration, not a per-caller copy.
+	for _, tc := range []struct {
+		nodeType string
+		want     int
+	}{
+		{nodeType: "media-conversion", want: 1},
+		{nodeType: "image", want: 0},
+		{nodeType: "audio", want: 1},
+		{nodeType: "compare", want: 2},
+		{nodeType: "panorama", want: 1},
+		{nodeType: "colorgrade", want: 1},
+	} {
+		declared, ok := capability.BuiltinRegistry().Resolve(tc.nodeType)
+		if !ok {
+			t.Fatalf("capability %q is not registered", tc.nodeType)
+		}
+		if declared.Connection.MaxInputCount != tc.want {
+			t.Fatalf("capability %q declares maxInputCount=%d, want %d", tc.nodeType, declared.Connection.MaxInputCount, tc.want)
+		}
+		if got := MaxInputCountForNode(tc.nodeType, ""); got != declared.Connection.MaxInputCount {
+			t.Fatalf("MaxInputCountForNode(%q) = %d, want the declared %d", tc.nodeType, got, declared.Connection.MaxInputCount)
+		}
 	}
 	if err := ValidateManualInputs(nodes, []Edge{{From: "image-1", To: "convert"}}, Edge{From: "image-2", To: "convert"}); err != nil {
 		t.Fatalf("manual input rules should leave distinct-count enforcement to the caller: %v", err)

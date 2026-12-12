@@ -1,5 +1,9 @@
 # 基础能力前置总纲：拆包与应用拆分前的共享合同层
 
+> **现状校正（2026-12-11）**：本文是 2026-12-06 的总纲快照。「让 `internal/app` 消失」的目标已达成（step 18，`9aada8da2`；`app_shrink_baseline.json` = `target:0` / `files:[]`），文中列出的基础能力包均已落地：`apierr`、`correlation`、`redact`、`durablejob`、`assets`、`config`、`policysettings`、`auth`、`authz`、`identity`、`observability`、`kernel`、`outbound`、`protocol`、`storage`、`eventbus`、`eventsync`、`retrypolicy`、`logging`。
+> 文中债务清单的 `backend/internal/app/...` 行号证据属当时坐标，已随目录删除失效。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)，验证口径见 [验证手册](./verification-playbook-2026-12-11.md)。
+
 > 日期：2026-12-06（2026-12-07 补执行状态与文档组索引）
 > 工作树：`F:\Trae projects\open-ai-canvas-pr3`
 > 分支：`codex/pr3-takeover`；当前 HEAD 以 `git rev-parse HEAD` 为准（断点坐标见 [基础能力线断点报告](foundational-capability-construction-2026-12-06/BREAKPOINT-2026-12-06.md)）

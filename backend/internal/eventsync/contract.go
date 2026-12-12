@@ -48,12 +48,17 @@ type SnapshotQuery struct {
 
 // Watermark 是对齐判定所需的权威水位；字段由各域填充，门面不解释其业务含义。
 type Watermark struct {
-	ScopeKey     string
-	HeadSeq      int64
-	EarliestSeq  int64
-	ConfirmedSeq int64
-	Epoch        string
-	Gap          bool
+	ScopeKey string
+	HeadSeq  int64
+	// Revision 是服务端权威 revision（canvas 四要素之一）；域未提供时为 0，
+	// 不参与排序比较，只用于对齐展示与等值归属。
+	Revision    int64
+	EarliestSeq int64
+	// ClaimedSeq 是消费端自称的续传位点（ReadAfter 回填请求 cursor），
+	// 不是服务端确认：Head 恒为 0，门面不据此推进任何确认水位。
+	ClaimedSeq int64
+	Epoch      string
+	Gap        bool
 }
 
 // CatchUpState 是领域无关的追赶分类，取值与 canvas/commands 的既有枚举一致。

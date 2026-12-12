@@ -235,7 +235,7 @@ func TestTypedRichTextAndSubtitles(t *testing.T) {
 
 func TestGenerationSpecUsesCredentialFreeSharedContract(t *testing.T) {
 	d, _ := BuiltinRegistry().Resolve("image")
-	spec := map[string]any{"version": 1.0, "mode": "image", "prompt": "draft", "modelSelection": map[string]any{"kind": "logical", "logicalModelId": "model-1"}, "options": map[string]any{"count": 2.0, "transparentBackground": true}, "referenceBindings": []any{}, "textInputMode": "prompt-only"}
+	spec := map[string]any{"version": 1.0, "mode": "image", "prompt": "draft", "modelSelection": map[string]any{"kind": "logical", "logicalModelId": "model-1"}, "options": map[string]any{"transparentBackground": true}, "referenceBindings": []any{}, "textInputMode": "prompt-only"}
 	if err := d.ValidatePatch(map[string]any{"generationSpec": spec}); err != nil {
 		t.Fatal(err)
 	}
@@ -244,8 +244,31 @@ func TestGenerationSpecUsesCredentialFreeSharedContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	meta := node["metadata"].(map[string]any)
-	if meta["composerContent"] != "draft" || meta["count"] != float64(2) || meta["transparentBackground"] != "true" || meta["prompt"] != "submitted" || meta["content"] != "resource:result" {
-		t.Fatalf("spec options not mirrored safely: %#v", meta)
+	// 生成合同是选项值的唯一落点：节点上不再有 size/transparentBackground 之类
+	// 的平铺镜像，否则同一份选项会有两个会各自漂移的真相。
+	stored := meta["generationSpec"].(map[string]any)
+	options := stored["options"].(map[string]any)
+	if options["transparentBackground"] != true {
+		t.Fatalf("spec options not preserved in the contract: %#v", stored)
+	}
+	// count 是画布拆单数，不是合同字段：带 options.count 的合同必须被拒绝。
+	counted := map[string]any{"version": 1.0, "mode": "image", "prompt": "draft", "options": map[string]any{"count": 2.0}, "referenceBindings": []any{}, "textInputMode": "prompt-only"}
+	err := d.ValidatePatch(map[string]any{"generationSpec": counted})
+	if err == nil {
+		t.Fatal("options.count 是画布字段，不能被生成合同接受")
+	}
+	// 白名单声明删除后，patch 在 ValidatePatch 阶段就被 schema 拒掉，
+	// 不再等到 contract.Decode 才发现未知字段。
+	if !strings.Contains(err.Error(), "字段 generationSpec.options 不支持子字段 count") {
+		t.Fatalf("options.count 应在 ValidatePatch 阶段被 schema 拒绝，实际: %v", err)
+	}
+	for _, key := range []string{"count", "transparentBackground"} {
+		if _, exists := meta[key]; exists {
+			t.Fatalf("flat option mirror %q came back: %#v", key, meta)
+		}
+	}
+	if meta["composerContent"] != "draft" || meta["prompt"] != "submitted" || meta["content"] != "resource:result" {
+		t.Fatalf("prompt or result mirror drifted: %#v", meta)
 	}
 	spec["apiKey"] = "secret"
 	if err := d.ValidatePatch(map[string]any{"generationSpec": spec}); err == nil {
@@ -329,11 +352,13 @@ func TestConversionNoopPreservesCompletedResult(t *testing.T) {
 	}
 }
 
-func TestLegacyMediaEditsSynchronizeCanonicalSpecAtomically(t *testing.T) {
+func TestMediaEditsSynchronizeCanonicalSpecAtomically(t *testing.T) {
 	d, _ := BuiltinRegistry().Resolve("video")
 	spec := map[string]any{"version": 1.0, "mode": "video", "prompt": "old", "options": map[string]any{"durationSeconds": 5.0, "generateAudio": true}, "referenceBindings": []any{}, "textInputMode": "prompt-only"}
 	node := map[string]any{"metadata": map[string]any{"generationSpec": spec, "content": "resource:video", "prompt": "submitted"}}
-	if err := d.ApplyPatch(node, map[string]any{"content": "new", "seconds": "10", "generateAudio": "false"}); err != nil {
+	// 选项值只能经生成合同修改；节点上已经没有 seconds/generateAudio 之类的平铺字段。
+	next := map[string]any{"version": 1.0, "mode": "video", "prompt": "new", "options": map[string]any{"durationSeconds": 10.0, "generateAudio": false}, "referenceBindings": []any{}, "textInputMode": "prompt-only"}
+	if err := d.ApplyPatch(node, map[string]any{"content": "new", "generationSpec": next}); err != nil {
 		t.Fatal(err)
 	}
 	meta := node["metadata"].(map[string]any)
@@ -342,8 +367,14 @@ func TestLegacyMediaEditsSynchronizeCanonicalSpecAtomically(t *testing.T) {
 	if updated["prompt"] != "new" || options["durationSeconds"] != 10.0 || options["generateAudio"] != false || meta["content"] != "resource:video" || meta["prompt"] != "submitted" {
 		t.Fatalf("canonical draft drifted: %#v", meta)
 	}
+	for _, key := range []string{"seconds", "generateAudio"} {
+		if _, exists := meta[key]; exists {
+			t.Fatalf("flat option mirror %q came back: %#v", key, meta)
+		}
+	}
 	before, _ := json.Marshal(node)
-	if err := d.ApplyPatch(node, map[string]any{"title": "changed", "seconds": "bad"}); err == nil {
+	invalid := map[string]any{"version": 1.0, "mode": "video", "prompt": "new", "options": map[string]any{"durationSeconds": -1.0}, "referenceBindings": []any{}, "textInputMode": "prompt-only"}
+	if err := d.ApplyPatch(node, map[string]any{"title": "changed", "generationSpec": invalid}); err == nil {
 		t.Fatal("invalid canonical duration accepted")
 	}
 	after, _ := json.Marshal(node)

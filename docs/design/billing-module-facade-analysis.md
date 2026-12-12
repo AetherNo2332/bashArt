@@ -1,8 +1,13 @@
 # 财务计费内聚与门面/SDK 设计分析（2026-12-05 实测）
 
+> **现状校正（2026-12-11）**：本文是 2026-12-05 的内聚分析，结论已兑现——`internal/billing` 是 capability 包，内部按账务对象分 `credit` / `order` / `video` 三个子包。
+> 文中「迁移期经 app 别名层」已失效：`internal/service` 现直接别名到 `billing` 门面（16 个 `aliases_*.go`），`internal/app` 已删除。
+> 「由 app 装配」的历史措辞与文中 app 文件计数均为快照，唯一组合根是 `backend/cmd/server`。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 只读分析，未改生产代码、未提交、未 push。与 `module-extraction-opportunities-codegraph-survey.md` §3D 配套，本文回答「是否应内聚成独立模块、门面形态、复合根如何落地」。
 > 证据源：`.codegraph/codegraph.db`（`node:sqlite` 只读聚合，脚本 `F:/tmp/cg-billing.mjs`）、源码逐行核对、git history、本地 `F:/Trae projects/open-ai-canvas4AI` fork。
-> **口径对齐（2026-12-07 审计 §12 / 12-08 设计；见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）**：本文 2026-12-05 原文中的「app 组合根」为历史快照；现行唯一组合根是 `cmd/server`，`internal/app` 是迁移债务容器、终态清零，业务包直接 import 能力包门面。下文涉及「由 app 装配」处已按现行口径标注，实测证据与原始裁决保留。
+> **口径对齐（2026-12-07 审计 §12 / 12-08 设计；见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）**：本文 2026-12-05 原文中的「app 组合根」为历史快照；现行唯一组合根是 `cmd/server`，`internal/app` 是迁移债务容器、终态清零（2026-12-11 补记：该目录已在 step 18 删除），业务包直接 import 能力包门面。下文涉及「由 app 装配」处已按现行口径标注，实测证据与原始裁决保留。
 
 ## 0. 结论先行
 
@@ -172,7 +177,7 @@ func SnapshotCost(order *model.BillingOrder, tier *model.ChannelModelPriceTier, 
 | 复合根要素 | 落地形态 |
 | --- | --- |
 | **组合（composite）** | `billing` 内部组合 `credit`（额度/账变）、`order`（下单/快照）、`payment`（通道适配，复用 `internal/payment`）、`settlement`（结算/退款/核对）；四者之间只通过包内类型与 `Port` 协作，外部不可见 |
-| **单一入口（facade）** | 只导出 `billing.New` + `*billing.Service`；`handler` / `creation` / `ecommerce` / `provider` / `canvas` / `platform` 统一消费这一个入口（迁移期经 app 别名层，终态业务包直接 import `billing` 门面） |
+| **单一入口（facade）** | 只导出 `billing.New` + `*billing.Service`；`handler` / `creation` / `ecommerce` / `provider` / `canvas` / `platform` 统一消费这一个入口（原文「迁移期经 app 别名层」已失效：2026-12-11 起 service 直接别名到 `billing` 门面；终态业务包直接 import `billing` 门面） |
 | **由组合根装配（wiring）** | 目标形态：`cmd/server` 一次性构造 `billing.New(repoAdapter)` 并注入，`taskBilling()` 退化为返回该字段、消除延迟创建分支；`newService`（`service.go:215-223`）是迁移期 app 装配现状（历史快照，随 app 清零移除） |
 | **不持有组合根** | billing 不 import app / service / handler；不做权限/HTTP/路由；写库经 `Port`，与「域包不得回头 import app/service」纪律一致 |
 
@@ -187,7 +192,7 @@ cd "F:/Trae projects/open-ai-canvas/backend"
 
 | 序 | 动作 | 编译/测试命令 | 验收 |
 | --- | --- | --- | --- |
-| 0 | 冻结基线：确认当前全绿 | `go build -p 1 ./... && go test -p 1 ./internal/app/... ./internal/taskruntime/... ./internal/architecture/...` | 全绿；记录基线 |
+| 0 | 冻结基线：确认当前全绿 | `go build -p 1 ./... && go test -p 1 ./internal/app/... ./internal/taskruntime/... ./internal/architecture/...`（2026-12-11：`./internal/app/...` 已删除，改跑 `./internal/billing/...` 与 `./internal/architecture/...`） | 全绿；记录基线 |
 | 1 | 建 `internal/billing` 骨架：只搬**纯函数**（`Estimate*` / `QuoteAmount` / `CreditAmount` / `RequestedQuantity` / `FailureRequiresReview`），登记 `package_roles.go`；**不动调用点** | 同上 | 新包独立可编译；架构守卫通过；零生产调用点变更 |
 | 2 | 迁 `taskruntime.BillingCoordinator` 策略入 `billing.Service`（含 `Port` 9 方法、`ErrReviewRequired`）；`taskruntime` 只留 `BillingLifecycle` 接口；`task_billing.go` 改为包装 `*billing.Service`；`taskruntime/billing_test.go` 随迁 | `go test -p 1 ./internal/billing/... ./internal/taskruntime/... ./internal/app/...` | 9 方法语义逐条对齐；fail-closed / 脱敏 / audio-duration 测试全绿 |
 | 3 | 压平多余一层：`finance_estimates.go:115-133` 的 5 个 Service 方法改为直持 `*billing.Service`；`taskBilling()` 去掉延迟创建分支（`service.go:226-232`） | `go test -p 1 ./internal/app/...` | 21 处生产 `s.taskBilling()` 调用点零语义变更 |

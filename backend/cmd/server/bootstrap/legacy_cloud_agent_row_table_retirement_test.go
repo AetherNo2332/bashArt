@@ -8,7 +8,8 @@ import (
 // U3 语义级退役守卫（2026-12-01）。
 //
 // legacy 在 2026-11-18（commit 21f30f265，schema v118 / 系统策略 v38）整段退役了
-// 通用行表机制；判据见 docs/design/audit/11-storyboard-submap-equivalence.md §6：
+// 通用行表机制；判据见 docs/design/script-row-table-consolidation-2026-12-11.md §1（判据）
+// 与 §11（submap 与 script 并存、拆镜保留）：不得回迁行表路线。退役范围：
 // 节点类型 script/storyboard/batch-table、行级 actions 四件套、工具参数 rowId、
 // 读侧工具 canvas_read_text/canvas_search。4AI 基座仍维护这条路线，上游同步若按
 // theirs 整体取，旧形态会悄悄回到能力面而现有测试不会失败。
@@ -20,7 +21,7 @@ import (
 // ④ 生产工具目录与运行时 schema 不得出现已退役工具名；
 // ⑤ 承接面（canvas 命令、storyboard 工具与其 split/九宫格语义）必须仍在场。
 //
-// 失败时不要改这条用例：先按 §6 判据表核对。确需恢复某项能力，先在
+// 失败时不要改这条用例：先按 script-row-table-consolidation-2026-12-11.md §1 判据核对。确需恢复某项能力，先在
 // 09-submap-model.md §0.1 记一条新决策，严禁「实现先回来、事后补理由」。
 func TestRetiredRowTableSurfaceStaysRetired(t *testing.T) {
 	// ① 行表节点类型退出 Agent 可见面。storyboard 在 legacy 是行表旧名，本仓

@@ -60,7 +60,8 @@ func BuiltinRegistry() *Registry {
 			// U3 语义级退役（2026-12-01）：行表节点类型退出 Agent 可见面。
 			// 保留 descriptor 本体、Types()/Resolve() 与全部声明字段，兼容既有画布与
 			// 冻结的 tool schema enum；模型不得再通过 canvas new / 发现面创建行表。
-			// 判据见 docs/design/audit/11-storyboard-submap-equivalence.md §6。
+			// 判据见 docs/design/script-row-table-consolidation-2026-12-11.md §1（batch-table
+			// 退役、script 收敛为唯一行表）：不得回迁行表路线。
 			Type: "batch-table", Version: "1", Label: "批量创作表", DefaultWidth: 1280, DefaultHeight: 560,
 			VisualOnly:  true,
 			Purpose:     "面向电商批量换装和创意生图的结构化任务表；每行绑定最多十组画布图片、可用 @参考图1 等位置引用编写独立提示词，也可设置全局提示词覆盖各行，并追踪生成结果。",

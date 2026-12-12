@@ -1102,13 +1102,6 @@ func (p *planner) canvasDrawingRecords(wrapper map[string]any) (map[string]map[s
 	return result, nil
 }
 
-func (p *planner) canvasGraphMaxInputs(kind string) int {
-	if kind == "media-conversion" {
-		return 1
-	}
-	return 0
-}
-
 func (p *planner) canvasInteger(value any) (int, bool) {
 	switch number := value.(type) {
 	case int:
@@ -3936,7 +3929,7 @@ func (p *planner) validateCanvasConnection(nodes []map[string]any, fromID, toID 
 	if err := p.canvasManualGraphInputError(nodes, from, to, fromKind, connections); err != nil {
 		return err
 	}
-	if maxInputs := p.canvasGraphMaxInputs(toCapability.Type); maxInputs > 0 {
+	if maxInputs := toCapability.Connection.MaxInputCount; maxInputs > 0 {
 		inputIDs := map[string]bool{}
 		for _, edge := range connections {
 			if p.stringValue(edge["toNodeId"]) == toID {

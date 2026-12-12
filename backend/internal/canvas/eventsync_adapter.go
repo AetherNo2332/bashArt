@@ -40,6 +40,10 @@ var (
 	ErrCanvasEventDeleted = errors.New("eventsync/canvas: canvas is deleted")
 	// ErrCanvasEventScope 表示 ScopeKey 不是本适配器约定的编码，拒绝跨画布误读。
 	ErrCanvasEventScope = errors.New("eventsync/canvas: invalid scope key")
+	// ErrCanvasEventEpochRequired 对齐公共读面的 canvas_events_epoch_required：
+	// after>0 的续传必须能确定当前文档世代，不能跨世代比较游标。SeqKey 与
+	// ReadQuery.Epoch 都为空时拒绝读取，绝不退化为"不校验世代"。
+	ErrCanvasEventEpochRequired = errors.New("eventsync/canvas: epoch is required when resuming from a cursor")
 )
 
 // CanvasEventSyncLog 实现 eventsync.Log，绑定仓库实例但不绑定具体画布：
@@ -112,6 +116,10 @@ func canvasEventSyncLimit(limit int) int {
 
 // ReadAfter 在单一 CommandTransaction 内取权威水位 + 可追溯下界 + 事件页，
 // 保证三者同一视图。gap/epochMismatch 时不返回半页投影，只给出 reset 信号。
+//
+// 世代硬规则：after>0 时世代必须可确定——取 ReadQuery.Epoch，缺省回退
+// ScopeKey 的 epoch 段；两者都空则返回 ErrCanvasEventEpochRequired，
+// 与公共读面 validateCanvasEventQuery 的判定逐条一致。
 func (l *CanvasEventSyncLog) ReadAfter(ctx context.Context, q eventsync.ReadQuery) (eventsync.Page, error) {
 	ownerID, canvasID, keyEpoch, err := decodeCanvasScope(q.Key)
 	if err != nil {
@@ -121,6 +129,10 @@ func (l *CanvasEventSyncLog) ReadAfter(ctx context.Context, q eventsync.ReadQuer
 	epoch := q.Epoch
 	if epoch == "" {
 		epoch = keyEpoch
+	}
+	// 与公共读面同源：续传不得在世代未知时进行（after==0 的冷启动不要求世代）。
+	if after > 0 && epoch == "" {
+		return eventsync.Page{}, ErrCanvasEventEpochRequired
 	}
 	limit := canvasEventSyncLimit(q.Limit)
 
@@ -137,12 +149,15 @@ func (l *CanvasEventSyncLog) ReadAfter(ctx context.Context, q eventsync.ReadQuer
 		if err != nil {
 			return err
 		}
+		// 四要素齐全：canvasId 由 ScopeKey 承载，Revision 取 canvas_projects
+		// 权威行（与公共读面 events_public.go 同源）。
 		authority := eventsync.Watermark{
-			ScopeKey:     string(q.Key),
-			HeadSeq:      watermark.EventSeq,
-			EarliestSeq:  earliest,
-			ConfirmedSeq: after,
-			Epoch:        watermark.Epoch,
+			ScopeKey:    string(q.Key),
+			HeadSeq:     watermark.EventSeq,
+			Revision:    watermark.Canvas.Revision,
+			EarliestSeq: earliest,
+			ClaimedSeq:  after,
+			Epoch:       watermark.Epoch,
 		}
 		out.Watermark = authority
 
@@ -156,18 +171,20 @@ func (l *CanvasEventSyncLog) ReadAfter(ctx context.Context, q eventsync.ReadQuer
 		if err != nil {
 			return err
 		}
-		// 镜像 commands.canvasEventCatchUpState 的 missingOrStale 判定：
-		// 零行但权威水位已越过游标，或本页首行与游标之间缺行，都必须 reset。
-		switch {
-		case len(rows) == 0 && watermark.EventSeq > after,
-			len(rows) > 0 && rows[0].Sequence > after+1:
+		// missingOrStale 判定与 commands.canvasEventCatchUpState 共用同一份规则
+		// （eventsync.PageHasGap）：零行但权威水位已越过游标，或本页首行与游标
+		// 之间缺行，都必须 reset，绝不返回半页投影。
+		firstRowSeq := int64(0)
+		if len(rows) > 0 {
+			firstRowSeq = rows[0].Sequence
+		}
+		if eventsync.PageHasGap(after, watermark.EventSeq, len(rows), firstRowSeq) {
 			authority.Gap = true
 			out.Watermark = authority
 			out.CatchUp = eventsync.CatchUpMissingOrStale
 			return nil
-		default:
-			out.CatchUp = eventsync.CatchUpContiguous
 		}
+		out.CatchUp = eventsync.CatchUpContiguous
 
 		for i := range rows {
 			envelope, err := canvasEventEnvelope(ownerID, canvasID, &rows[i])
@@ -206,12 +223,13 @@ func (l *CanvasEventSyncLog) Head(ctx context.Context, key eventsync.ScopeKey) (
 			return err
 		}
 		out = eventsync.Watermark{
-			ScopeKey:     string(key),
-			HeadSeq:      watermark.EventSeq,
-			EarliestSeq:  earliest,
-			ConfirmedSeq: 0,
-			Epoch:        watermark.Epoch,
-			Gap:          watermark.EventSeq > 0 && earliest == 0,
+			ScopeKey:    string(key),
+			HeadSeq:     watermark.EventSeq,
+			Revision:    watermark.Canvas.Revision,
+			EarliestSeq: earliest,
+			ClaimedSeq:  0,
+			Epoch:       watermark.Epoch,
+			Gap:         watermark.EventSeq > 0 && earliest == 0,
 		}
 		return nil
 	})

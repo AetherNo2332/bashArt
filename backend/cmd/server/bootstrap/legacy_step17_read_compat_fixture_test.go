@@ -61,32 +61,19 @@ func applyCloudAgentArrangeNodes(service *Host, repo *repository.Repository, use
 func applyCloudAgentBuildBoard(service *Host, repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
 	return canvasRuleResult(canvasruntime.ApplyBuildBoard(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: service}, recorder...))
 }
+// 夹具必须原样返回生产 payload：逐字段重建会把 rows 收窄成 []map[string]any、
+// 给 index 档补上生产不返回的 rows，并丢掉 index 摘要键，断言就测不到真实合同。
+// 数字因此与生产一致是 float64，rows 是 []any。
 func cloudAgentStoryboardState(board map[string]any, offset int, mode cloudAgentProjectionMode, rows ...int) map[string]any {
 	raw, err := canvasruntime.StoryboardState(canvasReadPortJSON(board), offset, mode, rows...)
 	if err != nil {
 		panic(err)
 	}
-	var value struct {
-		VisibleColumns   []any            `json:"visibleColumns"`
-		ReferenceNodeIDs []string         `json:"referenceNodeIds"`
-		Rows             []map[string]any `json:"rows"`
-		TotalRows        int              `json:"totalRows"`
-		NextOffset       int              `json:"nextOffset"`
-		HasMore          bool             `json:"hasMore"`
-		RowIDSource      string           `json:"rowIdSource,omitempty"`
-	}
+	var value map[string]any
 	if err := json.Unmarshal(raw, &value); err != nil {
 		panic(err)
 	}
-	result := map[string]any{
-		"visibleColumns": value.VisibleColumns, "referenceNodeIds": value.ReferenceNodeIDs,
-		"rows": value.Rows, "totalRows": value.TotalRows, "nextOffset": value.NextOffset,
-		"hasMore": value.HasMore,
-	}
-	if value.RowIDSource != "" {
-		result["rowIdSource"] = value.RowIDSource
-	}
-	return result
+	return value
 }
 func cloudAgentConnectionComposer(script, row map[string]any, nodes []map[string]any, prompt string) string {
 	value, err := canvasruntime.ConnectionComposer(canvasReadPortJSON(script), canvasReadPortJSON(row), canvasReadPortJSON(nodes), prompt)

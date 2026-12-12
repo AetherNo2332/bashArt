@@ -24,7 +24,7 @@ func generationSpecField() PatchField {
 	for _, key := range []string{"transparentBackground", "generateAudio", "watermark"} {
 		options[key] = PatchField{Kind: patchKindBoolean}
 	}
-	options["count"] = integerField(1, 100)
+	// count 是画布拆单数（metadata.count），不是模型能力，contract.Options 已无该字段。
 	options["durationSeconds"] = integerField(0, 86400)
 	selection := objectField(map[string]PatchField{"kind": enumString("logical", "channel"), "logicalModelId": stringField(240), "channelId": stringField(240), "modelKey": stringField(240)}, "kind")
 	binding := referenceBindingField()

@@ -124,15 +124,22 @@ func TestAgentParityStoryboardVideoDurationAndCanonicalOptions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if meta["seconds"] != "10" || meta["prompt"] != "previous submitted prompt" || meta["composerContent"] != "new row prompt" || row["videoNodeId"] != "video" {
-				t.Fatalf("row attachment did not preserve submitted prompt and update the next duration/prompt: %#v", meta)
+			if meta["prompt"] != "previous submitted prompt" || meta["composerContent"] != "new row prompt" || row["videoNodeId"] != "video" {
+				t.Fatalf("row attachment did not preserve submitted prompt and update the next prompt: %#v", meta)
 			}
 			if canonical {
+				// 已存合同的节点：时长只落在 generationSpec.options，扁平 seconds 不再是持久化字段。
+				if _, flat := meta["seconds"]; flat {
+					t.Fatalf("seconds must not come back as a flat node field: %#v", meta)
+				}
 				raw, _ := json.Marshal(meta["generationSpec"])
 				spec, err := contract.Decode(raw)
 				if err != nil || spec.Options.DurationSeconds == nil || *spec.Options.DurationSeconds != 10 || spec.Prompt != "new row prompt" {
 					t.Fatalf("canonical next-generation prompt/duration out of sync: %v", err)
 				}
+			} else if meta["seconds"] != "10" {
+				// 无合同的旧节点仍走扁平编辑字段：这是历史文档的迁移入口，不是新写入路径。
+				t.Fatalf("legacy node did not receive the flat duration edit: %#v", meta)
 			}
 		})
 	}

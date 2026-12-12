@@ -330,6 +330,31 @@ describe("model request pricing", () => {
         expect(priceTierSummaryLabel(tiers.slice(0, 1), "video")).toBe("0 积分/百万视频 Token");
     });
 
+    test("计费数量对负数/0/NaN 回落 1，绝不取绝对值（-3 不能按 3 收费）", () => {
+        const fixedConfig = systemConfig({
+            capability: "image",
+            tiers: [{ selector: {}, billingMode: "fixed_request", unitPriceMicrocredits: 1_000_000 }],
+        });
+        const perSecondConfig = systemConfig({
+            capability: "video",
+            tiers: [{ selector: {}, billingMode: "per_second", unitPriceMicrocredits: 1_000_000 }],
+        });
+        // 单价 1 积分/单位：非法数量一律按 1 计；若仍取绝对值，-3 会被按 3 收费。
+        const fixedCost = (count?: string | number) =>
+            requestCreditCost({ channelMode: "remote", modelCosts: resolveModelChannel(fixedConfig, fixedConfig.model).modelCosts, model: "image-model", capability: "image", config: fixedConfig, requirements: { capability: "image", input: { textCount: 1, imageCount: 0, characterCount: 0, videoCount: 0, audioCount: 0 } }, count });
+        const perSecondCost = (seconds?: string | number) =>
+            requestCreditCost({ channelMode: "remote", modelCosts: resolveModelChannel(perSecondConfig, perSecondConfig.model).modelCosts, model: "agnes-video-2.5", capability: "video", config: perSecondConfig, requirements: textVideoRequirements, seconds });
+
+        for (const bad of [-3, "-3", -1, 0, "0", "abc", NaN]) {
+            expect(fixedCost(bad)).toBe(1);
+            expect(perSecondCost(bad)).toBe(1);
+        }
+        expect(fixedCost(3)).toBe(3);
+        expect(fixedCost("2.9")).toBe(2);
+        expect(perSecondCost(6)).toBe(6);
+        expect(perSecondCost("5.9")).toBe(5);
+    });
+
     test("builds a direct system-video quote without inventing a logical model ID", () => {
         const config = systemConfig({ tiers: [{ selector: {}, billingMode: "token", unitPriceMicrocredits: 0 }] });
         const requirements = { ...textVideoRequirements, options: { videoGenerateAudio: false, vquality: "1080p" } };

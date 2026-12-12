@@ -24,8 +24,12 @@ func TestReplaySizeFieldWriteKeepsCanonicalGenerationContract(t *testing.T) {
 	meta := cloudAgentNodeMetadata(creationMaps(plan.Document["nodes"])[0])
 	spec := meta["generationSpec"].(map[string]any)
 	options := spec["options"].(map[string]any)
-	if meta["size"] != "9:16" || options["size"] != "9:16" || options["ratio"] != nil {
-		t.Fatalf("size mirror diverged: %+v", meta)
+	// 编辑地址仍是扁平键，但它只把值送进合同；节点不再持久化这份镜像。
+	if _, flat := meta["size"]; flat {
+		t.Fatalf("size must not come back as a flat node field: %+v", meta)
+	}
+	if options["size"] != "9:16" || options["ratio"] != nil {
+		t.Fatalf("size option diverged: %+v", spec)
 	}
 }
 

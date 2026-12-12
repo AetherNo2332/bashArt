@@ -1,10 +1,15 @@
 # 拆包哲学与特例层归位施工：基础能力模块 × 通用门面
 
+> **现状校正（2026-12-11）**：本文是拆包哲学与特例层归位的规划文档，§哲学总纲（判别式 D/S/M、不设顶层中间层）仍然有效。
+> 全部实例推导已完成：`taskruntime` → `internal/task/runtime`，`canvas/tasks`（30 文件）→ `internal/task/canvasbinding`，`internal/app` 于 step 18 删除；文中 `app/task_billing.go`、`app/task_terminal.go` 等坐标已不存在。
+> 文中「service 22 文件 / 827 行 / 679 别名 / 686 处 `app.` 引用」为 2026-12-05 实测快照；现 `internal/service` 为 16 个文件，直接别名到域包/能力包门面。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 阅读顺序：先读 **§哲学总纲**（普适原则），再读 §0–§9 的实例推导。后者是前者的应用场景，不是主题；换一套业务（drama / ecommerce / 未来的电商产品型）时照总纲推导，不照抄具体包名。
 
 > 状态：**规划方案，未实施**。本文只新增文档，不改生产代码、不改配置/测试、不在主工作区 `git add/commit/push`。
 > 定位：是 `app-composition-root-cutover-plan.md`（PR #185，已追加三层裁决 commit）的**施工细分**，只覆盖 B1–B4a 里「特例中间层处置」这一条主线；cutover 文档的其余批次（ark/drama/ecommerce/cloud_agent/capability 跨端契约）不在本文范围。
-> 订正（同 PR 第 5 个 commit）：本文旧稿「service 21 文件」为笔误，已订正为实测 **22 文件 / 827 行 / 0 func / 679 别名 / 686 处 `app.` 引用**，与 cutover 主体文档口径统一；仅数字订正，裁决与施工细节不变。
+> 订正（同 PR 第 5 个 commit）：本文旧稿「service 21 文件」为笔误，已订正为实测 **22 文件 / 827 行 / 0 func / 679 别名 / 686 处 `app.` 引用**（2026-12-05 快照；2026-12-11 现为 16 个文件、直接别名到域包门面），与 cutover 主体文档口径统一；仅数字订正，裁决与施工细节不变。
 > 证据基线：`replay-4ai-base` / HEAD `6a461bdfd`；4AI `origin/main = 54d3f9f6`；codegraph `4,788 files / 81,897 nodes / 291,783 edges`。四份只读洞察报告在 `request-logs/2026-12-05/`（gitignore），本文收敛其结论并统一数字口径。
 > 输入报告：`container-minimal-shape.md`（容器形态）、`billing-ownership-paradox.md`（计费悖论）、`canvastasks-split-check.md`（canvas 逐处切分）、`previs-emotion-deadcode-check.md`（死代码核实），以及更早的 `taskruntime-elimination-check.md` / `canvas-tasks-elimination-check.md` / `intermediate-layer-genesis-and-upstream.md`。
 

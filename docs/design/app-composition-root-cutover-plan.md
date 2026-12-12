@@ -1,12 +1,18 @@
 # app 拆空规划方案（2026-12-05）
 
+> **现状校正（2026-12-11）**：本文件是历史施工快照，保留当时的批次、数字与证据，不再作为现状依据。
+> 「`internal/app` 是迁移债务容器 / 待清零 / 现有 624 个生产文件」已被 step 18（提交 `9aada8da2`）推翻：`backend/internal/app` 目录已删除，`app_shrink_baseline.json` 现为 `{"version":2,"target":0,"files":[]}`，语义是「不得再出现该目录的生产文件」。
+> 「service 是 app 的别名层」同样失效：`internal/service` 现直接别名到域包与能力包门面（`aliases_*.go` 共 16 个文件）。
+> 角色划分改由 `backend/internal/architecture/package_roles.go` 登记：foundation 13 包 / 115 文件、capability 43 / 700、business_domain 11 / 730、agent 5 / 247；未登记的新顶层包直接失败。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 状态：**执行计划**。拆空 `app` 已是既定目标；本文只做规划与批次落点，不改生产代码。本文是 4AI 上游 PR #185 的**主体文档**，同 PR 另含追加的两份：`special-case-layer-cutover-implementation.md`（拆包哲学 + 特例层施工）与 `architecture-overview-facade-narrow-testing-roadmap.md`（架构全貌 + 窄测试路线）。
 > 证据基线：主工作区 `replay-4ai-base` / HEAD `6a461bdfd`；4AI `origin/main = 54d3f9f6`；codegraph `4,788 files / 81,897 nodes / 291,783 edges`，`[OK] Index is up to date`。
 > 输入边界：只读引用 `docs/design/` 下的在途文档，**不修改它们**，尤其不碰并发的 `local-first-agent-product-plan.md`。用户裁决见 `composition-root-and-capability-placement.md` §0/§1；本文是该裁决的施工细化，不重开裁决。
 > 修订一（同 PR 追加 commit，不撤回重发）：分层从「业务域包 / 模块门面域包」二元改为**三层**——业务编排 / 特例中间层（消费者侧）/ 基础能力（单调）；generation、billing 归位基础能力；编排留业务模块、不新设 usecase 层；补 capability 门面化对 canvas 前端的跨端契约影响。
 > 修订二（同 PR 追加 commit）：按后续 11 份侦察/洞察报告把**特例中间层从「正式一层」更正为「拆解归位、不设顶层包」**（判别式 D/S/M；见 `special-case-layer-cutover-implementation.md`）；统一 service 双口径；去重表补施工文档；补 P5 门面形态原则（跨包必过门面 / 越窄越好 / 业务语义互不透明）、B2/B4a 细化引用与上游同型结论。本文与同 PR 施工文档冲突时，**以施工文档为准**。
 > 修订三（本次，同 PR 第 5 个 commit）：两份文档统一 service 数字口径——施工文档旧稿「21 文件」订正为实测 **22 文件 / 827 行 / 0 func / 679 别名 / 686 处 `app.` 引用**，本文随之移除「以本口径为准」的旧对照注记。仅数字订正，裁决、边界与分批路线不变。
-> **口径对齐（2026-12-07 审计 §12 / 12-08 设计；见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）**：本文标题「app 拆空规划」与 §0「app 必须拆空、真组合根在 `cmd/server`」的结论仍成立；补充现行口径——`internal/app` 不是架构必需，是迁移债务容器、终态清零；`cmd/server` 是唯一组合根、基础能力装配归它；能力/功能独立成包 + 门面消费，业务包直接 import 能力包门面；目录三分（业务域 / 能力域 / `internal/agent`）+ `foundation/protocol`，O3 依赖方向守卫。文中 2026-12-05/12-06 的文件数与实测均为历史快照。
+> **口径对齐（2026-12-07 审计 §12 / 12-08 设计；见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）**：本文标题「app 拆空规划」与 §0「app 必须拆空、真组合根在 `cmd/server`」的结论仍成立；补充现行口径——`internal/app` 不是架构必需，是迁移债务容器、终态清零（2026-12-11 补记：清零已在 step 18 完成，该目录已删除）；`cmd/server` 是唯一组合根、基础能力装配归它；能力/功能独立成包 + 门面消费，业务包直接 import 能力包门面；目录三分（业务域 / 能力域 / `internal/agent`）+ `foundation/protocol`，O3 依赖方向守卫。文中 2026-12-05/12-06 的文件数与实测均为历史快照。
 
 ## 2026-12-06 裁决
 
@@ -16,7 +22,7 @@
 
 ## 2026-12-07 施工台账
 
-- 实测基线：`internal/app` 634 个生产 Go 文件，其中 386 个直接 import `internal/model`、196 个直接 import `internal/repository`；这是层边界立不起来的根因。
+- 实测基线（2026-12-07 历史值；该目录已于 step 18 删除）：`internal/app` 634 个生产 Go 文件，其中 386 个直接 import `internal/model`、196 个直接 import `internal/repository`；这是层边界立不起来的根因。
 - 拆解波次、每波退出指标与守卫红项归属见 [app 拆解波次台账](app-dismantling-waves-2026-12-07.md)。
 - 同一时刻只允许一波写代码；task / canvas / generation / billing / drama / ecommerce 严格串行，避免 DTO 与门面写集重合。
 - R6d 代码由 task 线写入，提交与版本 bump 由调度方统一执行，避免同一 worktree 内多会话并发提交。
@@ -150,7 +156,7 @@ service（纯别名门面：handler 入口不变，目标由 app.X 改为域包.
 | 1 · 切规则与契约 | 纯函数、状态机、DTO、错误消息先迁入 `internal/<domain>`；保持 wire 兼容与 JSON round-trip。 | 不复制 app 私有 helper；`generation` 不 import app/service（`generation/doc.go:4`）。 |
 | 2 · 切 runtime 循环 | drama 租约循环 → `dramaruntime`；task 调度 → `task/runtime`；cloud_agent run 循环 → `cloudagent` 内部 runtime；通过 `Store/Lease/Publisher` 窄端口访问底座。 | runtime 是业务编排的子域，不是第二套 CRUD；不得回迁 subagent 层级。 |
 | 3 · 端口注入 | 底座（repository / identity / config / outbound）与基础能力（provider / generation / billing / media）由 `service.New`（cmd 组合根）适配注入；特例组合由消费侧中间层的窄 Port 承载。 | 禁止把 `*repository.Repository` 直接注入域包；计费 Port 定义在消费侧 `taskruntime/terminal.go:19-20`（`BillingLifecycle`），实现由组合根注入，不把编排塞进 `billing`。 |
-| 4 · 消费门面 | 业务包与特例中间层只用 `task.Facade`、`canvas.Read/Mutate/Subscribe`、`generation.*`、`billing.Service`、`assets.Decide/ResolveAccess`；不直接消费 cmd，不 import service/app。 | 画布写入必须经统一 CRUD 内核，不自建 `UpsertCanvasProject` 旁路；task 查询不塞进 canvas 门面；不新设 usecase 层转发编排。 |
+| 4 · 消费门面 | 业务包与特例中间层只用 `task.Facade`、`canvas.Read/Mutate/Subscribe`、`generation.*`、`billing.Service`、`assets.Decide/ResolveAccess`；不直接消费 cmd，不 import service/app。 | 画布写入必须经统一 CRUD 内核（当前入口是 `Repository.UpsertCanvasDocument` / `Repository.DeleteCanvasProject`，投影函数 `projectCanvasWrite` 在 `repository/canvas_command_projection.go`；原文的 `UpsertCanvasProject` 并不存在），不自建写旁路；task 查询不塞进 canvas 门面；不新设 usecase 层转发编排。 |
 | 5 · 测试随包搬迁 | 测试文件随实现迁移并按新 group 改测试名前缀，旧 app 测试不再覆盖已迁走逻辑。 | 先补契约测试再窄跑；不允许「别名掩盖字段丢失」。 |
 
 ### 3.3 分批细则

@@ -523,7 +523,6 @@ function terminalTaskError(task: GenerationTask) {
 }
 
 export type WaitForGenerationTaskOptions = {
-    textEventsSource?: "task" | "agent";
     signal?: AbortSignal;
     intervalMs?: number;
     timeoutMs?: number;
@@ -599,9 +598,8 @@ async function waitForGenerationTaskTextEvents(id: string, options: WaitForGener
     const intervalMs = options.intervalMs || 1000;
     let lastTask = options.initialTask;
     let lastEventId = 0;
-    // Agent subscriptions replay from cursor 0; an existing draft must not be
-    // prepended to the same persisted deltas when reopening a conversation.
-    let fullText = options.textEventsSource === "agent" ? "" : lastTask?.textDraft || "";
+    // 已有草稿先落到文本里，重开对话时同一批增量不会被当成新内容重复拼接。
+    let fullText = lastTask?.textDraft || "";
     let lastStreamError: unknown;
     if (!lastTask) {
         try {
@@ -619,7 +617,7 @@ async function waitForGenerationTaskTextEvents(id: string, options: WaitForGener
     const remainingMs = timeoutMs - (Date.now() - startedAt);
     if (remainingMs <= 0) throw taskTextStreamTimeoutError(lastStreamError);
     const base = String(apiBaseURL).replace(/\/+$/, "");
-    const path = options.textEventsSource === "agent" ? `/agent/runs/${encodeURIComponent(id)}/events` : `/tasks/${encodeURIComponent(id)}/text-events`;
+    const path = `/tasks/${encodeURIComponent(id)}/text-events`;
     return new Promise<GenerationTask>((resolve, reject) => {
         let settled = false;
         let confirmingTerminal = false;
@@ -712,7 +710,7 @@ async function waitForGenerationTaskTextEvents(id: string, options: WaitForGener
                 attemptMessageError = undefined;
                 let response: Response;
                 try {
-                    response = await fetch(rewriteTaskTextStreamCursor(String(input), lastEventId), { ...init, headers: withoutLastEventId(init?.headers) });
+                    response = await fetch(String(input), init);
                 } catch (error) {
                     // 连接被 transport 主动终止（watchdog/close）不代表网络错误，不覆盖失败文案。
                     if (generation === attemptGeneration && !init?.signal?.aborted) attemptStreamError = error;
@@ -784,6 +782,17 @@ async function waitForGenerationTaskTextEvents(id: string, options: WaitForGener
                 }
                 if (message.event === "error") throw new Error(typeof payload.message === "string" ? payload.message : "任务文本流不可用");
             };
+            // 权威续传游标来自 delta 载荷的 sequence（旧服务端回落到帧 id），
+            // 由共享 transport 负责写进 ?after= 与 Last-Event-ID。
+            const cursorFrom = (message: SSEMessage): string | undefined => {
+                if (message.event !== "delta") return undefined;
+                try {
+                    const sequence = numberValue(asTaskTextStreamRecord(JSON.parse(message.data)).sequence) || taskTextStreamSequence(message.id);
+                    return sequence > 0 ? String(sequence) : undefined;
+                } catch {
+                    return undefined;
+                }
+            };
             const onMessage = (message: SSEMessage) => {
                 if (settled) return;
                 try {
@@ -804,6 +813,7 @@ async function waitForGenerationTaskTextEvents(id: string, options: WaitForGener
             handle = transport.subscribe({
                 url: `${base}${path}`,
                 signal: options.signal,
+                cursorFrom,
                 onMessage,
                 onConnectionChange: (state) => {
                     if (state !== "reconnecting" || settled || confirmingTerminal) return;
@@ -835,29 +845,6 @@ async function waitForGenerationTaskTextEvents(id: string, options: WaitForGener
         timeoutTimer = setTimeout(() => rejectTask(taskTextStreamTimeoutError(lastStreamError)), remainingMs);
         startStream();
     });
-}
-
-function rewriteTaskTextStreamCursor(url: string, lastEventId: number) {
-    const hashIndex = url.indexOf("#");
-    const hash = hashIndex >= 0 ? url.slice(hashIndex) : "";
-    const withoutHash = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
-    const queryIndex = withoutHash.indexOf("?");
-    const path = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
-    const params = new URLSearchParams(queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : "");
-    if (lastEventId > 0) params.set("after", String(lastEventId));
-    else params.delete("after");
-    const query = params.toString();
-    return `${path}${query ? `?${query}` : ""}${hash}`;
-}
-
-function withoutLastEventId(headers: HeadersInit | undefined): Record<string, string> {
-    const result: Record<string, string> = {};
-    if (!headers) return result;
-    const entries: Array<[string, string]> = headers instanceof Headers ? [...headers.entries()] : Array.isArray(headers) ? headers : Object.entries(headers);
-    for (const [name, value] of entries) {
-        if (name.toLowerCase() !== "last-event-id") result[name] = value;
-    }
-    return result;
 }
 
 function taskTextStreamSequence(id: string | undefined) {

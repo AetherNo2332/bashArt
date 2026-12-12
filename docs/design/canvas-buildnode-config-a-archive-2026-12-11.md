@@ -1,5 +1,7 @@
 # A 版 buildNodeConfig 落档（删除前存档，2026-12-11）
 
+> **口径更新（2026-12-12 画布节点数据模型定稿，优先于下文存档口径）**：权威真相见 `docs/design/canvas-node-data-model-2026-12-12.md`。本文「删除后的唯一实现」中「唯一真相 `generationSpec.options`；cutover 后平铺镜像键已删除、无平铺兜底、不回填旧键」及「`synchronizeGenerationSpec` 写入 `generationSpec`（cutover 单一真相，不再保留平铺镜像键双写）」已被取代：设定域改名 `generationSettings`；读取走内容域 / 设定域门面、冻结走 `buildGenerationSubmission`；平铺字段从**画布存储**移除、wire payload 由冻结函数按需渲染（不是简单删除）。A/B 差异与行号保留为删除前历史证据，不随新口径改写。
+
 ## 结论
 
 `web/src/components/canvas/canvas-config-node-panel.tsx` 里私有的 `buildNodeConfig`（HEAD `ed05070aa` 时起始于 `:478`，辅助函数 `buildModelNodeConfig` 起始于 `:544`）是**死代码**：唯一调用点 `:130` 的 `const config = buildNodeConfig(...)` 的结果在全文件零引用。本文件在删除前完整记录 A 版实现与 A/B 差异；删除后 `web/src/components/canvas/canvas-node-prompt-config.ts:25` 导出的 B 版 `buildNodeConfig` 为唯一实现。

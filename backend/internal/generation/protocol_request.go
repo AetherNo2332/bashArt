@@ -168,8 +168,6 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 			"audioFormat":       input.Config.AudioFormat,
 			"audioSpeed":        input.Config.AudioSpeed,
 			"audioInstructions": input.Config.AudioInstructions,
-			"audioLanguage":     input.Config.AudioLanguage,
-			"audioDialect":      input.Config.AudioDialect,
 			"count":             input.Config.Count,
 		},
 	}

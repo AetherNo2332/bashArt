@@ -127,7 +127,7 @@ import { isFrameNode } from "@/lib/canvas/canvas-frame";
 import { exportCanvasSubmap } from "@/lib/canvas/canvas-export";
 import { deriveStoryboardPipelineProgress } from "@/lib/canvas/canvas-storyboard-progress";
 import { CanvasOperationChangeToast, CanvasMergeStatusToast, CanvasUploadStatusToast } from "./canvas-project-feedback";
-import { getGenerationCount } from "@/lib/canvas/canvas-project-generation";
+import { normalizeGenerationCount } from "@/lib/generation-batch-limit";
 import { canvasReferenceImageDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { cancelGenerationTask } from "@/services/api/task-center";
 import { CanvasTopBar, type CanvasProjectView } from "./canvas-project-top-bar";
@@ -2522,7 +2522,7 @@ function CanvasViewportPage() {
                     size: effectiveConfig.size,
                     quality: effectiveConfig.quality,
                     transparentBackground: effectiveConfig.transparentBackground,
-                    count: getGenerationCount(effectiveConfig.canvasImageCount || effectiveConfig.count),
+                    count: normalizeGenerationCount(effectiveConfig.canvasImageCount || effectiveConfig.count),
                 },
             );
             imageNode.title = "图片生成";

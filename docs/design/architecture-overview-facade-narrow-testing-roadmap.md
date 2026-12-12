@@ -1,9 +1,14 @@
 # 架构全貌 + 门面收口 → 窄模块专项测试路线图（2026-12-05）
 
+> **现状校正（2026-12-11）**：本文是 2026-12-05 的索引与路线图，「app 拆空 + capability 注册表」目标均已达成——`internal/app` 已删除，角色登记在 `package_roles.go`。
+> 文中「`backendShared` 含 `app/service.go`、`app/task_`」与「app 分片」验证口径已失效：`scripts/go-test-shard.mjs` 仍按 `./internal/app` 取测试列表，`go list ./internal/app` 会报 directory not found，四 app 分片不能再作为有效验收口径。
+> 「五个门面接进生产 + 逐包缩 `backendShared`」的路线已由能力包/域包拆分取代，测试组织改为按包专项 + 架构守卫。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 只读侦察 + 总纲，未改生产代码、未 git add/commit/push。当前分支 `replay-4ai-base` / HEAD `6a461bdfd`。
 > 本文是**索引与收口**：把今天已产出的十几份细分文档串成一张图、一条路线。细分边界与证据以各自文档为准，本文不重复论证。
 > 14:35 追加两个架构裁决（组合根定位、capability 规则归属）见 `composition-root-and-capability-placement.md`；本文 §1/§3 的「门面收口」按其裁决细化为「app 拆空 + capability 注册表」。
-> **口径对齐（2026-12-07 审计 §12 / 12-08 设计；见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）**：`internal/app` 是迁移债务容器、终态清零；`cmd/server` 是唯一组合根，基础能力装配归它；业务包直接 import 能力包门面；目录三分（业务域 / 能力域 / `internal/agent`）+ `foundation/protocol` 底座，O3 依赖方向守卫。本文 §1/§3 把 app 称作「组合根」的措辞为 2026-12-05 历史快照，现行口径按本节理解。
+> **口径对齐（2026-12-07 审计 §12 / 12-08 设计；见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）**：`internal/app` 已于 step 18 删除（原文「迁移债务容器、终态清零」为当时口径）；`cmd/server` 是唯一组合根，基础能力装配归它；业务包直接 import 能力包门面；目录三分（业务域 / 能力域 / `internal/agent`）+ `foundation/protocol` 底座，O3 依赖方向守卫。本文 §1/§3 把 app 称作「组合根」的措辞为 2026-12-05 历史快照，现行口径按本节理解。
 > codegraph 索引新鲜：4,788 文件 / 81,897 节点 / 291,783 边，`[OK] up to date`。
 
 ## 0. 结论先行
@@ -69,8 +74,8 @@
 | 域包窄映射表 | `scripts/verification-policy.mjs:5` `policy.packages` | 已登记 17 个 `directory → group + pattern` | 只覆盖域包子目录，app 内 628 文件零映射 |
 | 精确跑测试 | `verification-plan.mjs:264-268` | 命中 owner 后 `go test ./internal/app -run <owner.pattern>` | pattern 按测试名前缀，抽包时测试须同步更名/搬迁才能命中 |
 | app 文件预留映射口 | `verification-policy.mjs` `appFiles: {}`（注释「Add only audited exact file -> integration group mappings」） | 空字典 | 未填；app 内聚低、跨文件调用多，难审计，不宜大规模填 |
-| 全量触发器 | `verification-plan.mjs:239-241` | `backendShared` 命中即 `global()` | `backendShared` 含 `app/service.go`、`app/task_`、`model/`、`database/`、`identity/worker/` |
-| app 分片 | `scripts/go-test-shard.mjs` | 按测试名排序取模分 4 片 + rest | 机械分片，非主题分片；只跑单片仍是 1/4 app 测试 |
+| 全量触发器 | `verification-plan.mjs:239-241` | `backendShared` 命中即 `global()` | `backendShared` 含 `app/service.go`、`app/task_`（历史项；`internal/app` 已删除）、`model/`、`database/`、`identity/worker/` |
+| app 分片 | `scripts/go-test-shard.mjs` | 按测试名排序取模分 4 片 + rest | 机械分片，非主题分片；只跑单片仍是 1/4 app 测试（2026-12-11 失效：脚本仍按 `./internal/app` 取列表，该目录已删除） |
 | 不命中即全量 | `verification-plan.mjs:250-252` | `!owner` → `global()` | app 普通文件改动全部落这里 |
 
 **因果链**：app 内文件没有 directory owner（owner 都是 `internal/<域包>/`）→ `!owner` 命中 → `global()` → 全量回归。所以「总是跑全量」不是测试框架笨，是**app 这个迁移债务容器没有边界**的直接后果（2026-12-05 快照当时称其为「组合根没有边界」；现行组合根已收口到 `cmd/server`）。门面收口把主题簇抽成域包后，它们自然获得 directory → group 映射，affected 模式自动能窄跑。

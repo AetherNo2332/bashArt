@@ -933,12 +933,13 @@ func TestCloudAgentStoryboardPrecisionAndPermission(t *testing.T) {
 	}}
 	result := cloudAgentStoryboardState(storyboard, 0, cloudAgentProjectionDetail)
 	raw, _ := json.Marshal(result)
-	if !strings.Contains(string(raw), strings.Repeat("切镜指令", 500)) || strings.Contains(string(raw), "do-not-expose") || result["nextOffset"] != 1 {
+	if !strings.Contains(string(raw), strings.Repeat("切镜指令", 500)) || strings.Contains(string(raw), "do-not-expose") || result["nextOffset"] != float64(1) {
 		t.Fatal("storyboard context missing full prompt, pagination or privacy boundary")
 	}
 	next := cloudAgentStoryboardState(storyboard, 1, cloudAgentProjectionDetail)
-	nextRows := next["rows"].([]map[string]any)
-	if next["hasMore"] != false || nextRows[0]["rowId"] != "shot-2" || nextRows[0]["id"] != nil {
+	nextRows := next["rows"].([]any)
+	firstNext := nextRows[0].(map[string]any)
+	if next["hasMore"] != false || firstNext["rowId"] != "shot-2" || firstNext["id"] != nil {
 		t.Fatal("storyboard pagination failed")
 	}
 	req := agentTestRequest()

@@ -1,5 +1,10 @@
 # Canvas N6 / P4 裁决定稿与上行 diff 收敛施工单（2026-12-10）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：文中对 `internal/app` 的引用与 W1–W3 的当日完成口径；`internal/app` 已删除。
+> 仍有效：P4「无生产消费者」裁决与 N6 双键结论。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 状态：裁决定稿，进入施工。裁决基于代码与 git 溯源，不用历史印象替代现状。
 > 关联：`canvas-field-native-write-design-2026-12-09.md`（§5/§8/§11）、`canvas-unified-action-behavior-module-design-2026-12-09.md`（P1–P6）、`canvas-unified-crud-facade-plan.md`（A1，12-03 定稿）、`canvas-write-receipt-canvas-event-chain-design-2026-12-10.md`（D3/D5）。
 

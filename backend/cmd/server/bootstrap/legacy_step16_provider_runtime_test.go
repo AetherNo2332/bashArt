@@ -261,6 +261,13 @@ func generationEngineForContext(ctx context.Context) *generation.Engine {
 	return defaultTestGenerationEngine
 }
 
+// executeCachedAgentForTest mirrors the production cachedLate hook: the request
+// body is executed through the engine rather than silently dropped. A nil hook
+// panics at the call site, so the fixture must install a real one.
+func executeCachedAgentForTest(ctx context.Context, input generation.Input, spec protocol.RequestSpec) ([]byte, error) {
+	return generationEngineForContext(ctx).ExecuteProtocolRequest(ctx, input.Config, spec)
+}
+
 type step16TestLifecycle struct{}
 
 func (step16TestLifecycle) ResumedProviderRequestID(ctx context.Context) string {
@@ -447,7 +454,7 @@ func providerTextRunner() text.Runner {
 	return text.Runner{Host: text.Host{
 		PostJSON: legacyFixturePostJSON, PostStream: legacyFixturePostStreamingBinary,
 		ExecuteProtocol: executeProtocolRequest, ExecuteStream: executeProtocolBinaryRequestWithConsumer,
-		DeclarativeTask: runDeclarativeProtocolTask, ExecuteCachedAgent: nil,
+		DeclarativeTask: runDeclarativeProtocolTask, ExecuteCachedAgent: executeCachedAgentForTest,
 		ImageInputURL: openAIImageInputURL, VideoInputURL: openAIVideoInputURL,
 		ResponsePayloads: analytics.ProviderResponsePayloads,
 		ApplyStrictTools: applyAgentStrictTools, StripStrictTools: stripAgentStrictTools,

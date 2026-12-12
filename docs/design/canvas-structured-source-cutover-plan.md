@@ -1,5 +1,10 @@
 # 结构化真相源切换总流程：R1–R4 裁决 + 先真相源后内核后三面
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：文中 `app/cloud_agent_*` 与 `internal/app` 路径；`internal/app` 已删除，写核在 `backend/internal/canvas/commands`，三面适配在 `backend/internal/agent/**`。
+> 仍有效：R1–R4 裁决（字段行真相源、JSON 降为导出投影）。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 状态：**裁决定稿，施工流程已排程**。2026-12-03。本文是画布真相源从「整份 `payload_json`」切换到「S1 字段行表」的**总施工入口**。
 > 上游裁决依据：`canvas-structured-source-evaluation.md`（评估，含改造面/复用度/粒度论证）。
 > 关联现行文档：`canvas-unified-crud-facade-plan.md`（A1/B1/C1/D1）、`canvas-crud-kernel-final-decisions.md`（task 独立 / C'① / 两链开销）、`canvas-crud-kernel-audit.md`、`canvas-crud-db-write-optimization.md`、`canvas-json-source-three-surface-facade-plan.md`（三面门面）、`canvas-sync-three-surface-facade-view.md`（变更集投递形态）、`canvas-patch-retirement-operation-surface.md`（patch 退役 + 前端操作面定稿）。

@@ -1,5 +1,10 @@
 # 通用业务域事件总线：门面 + 实现子模块 + 契约规则 + 架构守卫（提案）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：「后端至少有 4 处各写一遍 SSE 游标」与 `app/task_text_stream.go`、`app/agent_wake_notify.go` 路径；`internal/app` 已删除，`eventbus/frame` 现由 6 个 handler 文件消费，API 为 `WriteSSE`/`NewSSEWriter`/`ReadCursor`（无 `WriteComment`）。
+> 已过时：`canvas-realtime-client.ts` 等裸连接示例；现由 `services/event-bus/{sse,ws}-transport` 统一，`eslint` 禁裸 `EventSource`/`WebSocket`。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 2026-12-05。状态：**只读侦察 + 可评审提案**，未改生产代码、未提交、未 push。
 > 基线 HEAD `f840ae65b`（`replay-4ai-base`）。方法：3 路只读子 agent（后端推送形态 / 前端契约 / 守卫机制）+ 主 agent 交叉复核；codegraph 已 sync（373 文件变更），用 `query/explore/callers/impact` 辅助取证。
 > 用户构想（本文要验证并收敛）：事件总线不只 canvas 用，ecommerce/drama 等都能用；总线立门面、下挂 SSE 等实现子模块；把业务域前后端信息交互按总线规则固定下来，配架构守卫让新业务域包开发更规范简单。
@@ -40,6 +45,8 @@
 归类说明：**a=AI token 增量流、b=业务状态变更事件、c=唤醒/控制信号、d=上游透传或文件流**。只有 a/b/c 的部分机制值得进总线，d 完全排除。
 
 ### 门面接口草案（`backend/internal/eventbus/`）
+
+> **已被实现取代（2026-12-11）**：本节草案的 `Scope{Type,ID}` 与缺 `Revision` 的 `Envelope` 已作废。实际契约见 `backend/internal/eventbus/contract/types.go`：`Scope{User,Domain,ID,Epoch}` + `Envelope{ID,Type,Scope,Seq,Revision,Payload}`；规范说明见 `docs/design/event-layer-contract.md` §3。
 
 ```go
 package eventbus

@@ -5,7 +5,7 @@ import { FRAME_HEADER_HEIGHT, FRAME_PADDING } from "@/lib/canvas/canvas-frame";
 import { findAvailableGenerationGroupPosition } from "@/lib/canvas/canvas-generation-layout";
 import { projectReferenceConnections, referenceFieldsEnabled } from "@/lib/canvas/canvas-reference-fields";
 import { getManifestType } from "@/lib/canvas/capability-manifest";
-import { readNodeGenerationSpec, validateGenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
+import { readNodeGenerationSpec, replaceGenerationBindings, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import { createDefaultTracks, DEFAULT_VIDEO_TRACK_ID } from "@/lib/timeline/timeline-tracks";
 import { DRAMA_CAST_KIND_LABEL, dramaCastDisplayName } from "@/lib/drama/drama-format";
 import type { DramaCast, DramaCastKind, DramaEpisode, DramaSegment, DramaShot, DramaTake } from "@/services/api/drama";
@@ -314,8 +314,8 @@ export function materializeDramaSegmentReferences(nodes: CanvasNodeData[], conne
                 ...textIds.map((nodeId, index) => ({ id: `node:${nodeId}`, nodeId, mediaType: "text" as const, role: "source-text" as const, order: mediaIds.length + index, resolution: "latest" as const })),
                 ...(frame ? [{ id: `node:${frame}`, nodeId: frame, mediaType: "image" as const, role: "first-frame" as const, order: mediaIds.length + textIds.length, resolution: "latest" as const }] : []),
             ];
-            // 写入的是经门面校验过的整份 spec；门面只提供"按 patch 同步"，不能整体替换绑定列表，故直接赋值。
-            metadata.generationSpec = validateGenerationSpec({ ...spec, referenceBindings: bindings });
+            // 派生语义留在调用方：视频节点确实需要从平铺字段补齐合同，门面不替它决定。
+            Object.assign(metadata, replaceGenerationBindings({ ...node, metadata }, bindings, spec).metadata);
         } catch {
             failed = true;
         }

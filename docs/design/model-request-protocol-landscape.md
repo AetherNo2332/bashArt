@@ -1,5 +1,8 @@
 # LLM、Image、Video 主流请求协议全景与影策兼容性调查
 
+> **现状校正（2026-12-11）**：本文是 2026-08-31 的协议调查快照。§14 证据中的 `backend/internal/service/provider.go` 已不存在——`internal/service` 现只剩 `aliases_*.go` 别名层（16 个文件）；画布任务到 `GenerationRequest` 的转换在 `backend/internal/task/**` 与 `backend/internal/protocol/**`。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 > 调查快照：2026-08-31
 > 文档性质：协议调研与现状审计，不是最终统一协议设计稿
 > 目标：为后续“影策通用生成请求标准底座”和 provider 插件体系提供事实清单、差异维度与验收边界。
@@ -529,7 +532,7 @@ if model name contains minimax/h3
 - `backend/internal/protocol/types.go`：当前统一请求、媒体 role、任务结果合同；
 - `backend/internal/protocol/manifest.go`：声明式字段映射、固定数组路径、media projection 和 JSON-only runtime；
 - `backend/internal/protocol/builtin.go`：现有 OpenAI/Claude/Gemini/图片/视频内置 adapter；
-- `backend/internal/service/provider.go`：画布任务到 `GenerationRequest` 的转换和 role 解析；
+- `backend/internal/service/provider.go`（2026-12-11：文件已不存在，`internal/service` 只剩别名层；转换逻辑在 `backend/internal/task/**` 与 `backend/internal/protocol/**`）：画布任务到 `GenerationRequest` 的转换和 role 解析；
 - `web/src/services/api/video-reference-roles.ts`：前端首帧、尾帧、参考图角色推断；
 - `web/src/services/api/video-provider-minimax.ts`：前端旧 MiniMax 直连 payload；
 - `web/src/services/api/video-provider-seedance.ts`：Seedance 两类入口及全模态素材映射；

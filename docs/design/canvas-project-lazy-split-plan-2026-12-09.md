@@ -1,5 +1,10 @@
 # canvas 项目页巨块 `project-*.js` 懒加载拆分专项施工方案（2026-12-09）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：文中 `project.tsx` 的 import 清单与体积为当日快照，拆分已部分落地。
+> 拆分纪律（页面编排层不直接拼装后端协议）仍有效。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 范围：只做 `web/src/pages/canvas/project.tsx` 的静态 import 懒加载化与必要的同模块解耦。本文不修改生产/测试代码。
 > 下文 `project.tsx` 默认指 `web/src/pages/canvas/project.tsx`；其他文件均写全路径。
 > 开工前复核：`git status` 存在其他同事的未提交改动（`web/src/i18n/locales.ts`、`web/src/lib/canvas/canvas-generation-task-sync.ts`、`web/src/stores/use-locale-store.ts`、`web/test/i18n-catalogs.test.ts` 等）；目标 md 不存在。施工时不要带上这些文件。

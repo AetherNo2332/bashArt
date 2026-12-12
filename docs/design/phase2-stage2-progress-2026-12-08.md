@@ -1,5 +1,9 @@
 # Phase 2 · Stage 2 进度记录（2026-12-08）
 
+> **现状校正（2026-12-11）**：本文是 Stage 2 未完成时的进度快照，「Stage 2 未完成」不再成立（后续由 step 16/18 收口）。
+> 文中 `node scripts/go-test-shard.mjs 1..4` 与 `./internal/app` 全量测试已失效：`internal/app` 目录已删除，分片脚本仍按 `./internal/app` 取测试列表，`go list ./internal/app` 会报 directory not found。当前验证口径见 verification-playbook-2026-12-11.md。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 分支：`codex/phase2-o3-de` · 起点 `82296f82b` · 工作树 `D:\DevProjects\bashArt\.waves\phase2-o3-de`
 > 状态：**Stage 2 未完成**，尚未达到可提交 GPT 审核的里程碑；Stage 3 未开始。
 

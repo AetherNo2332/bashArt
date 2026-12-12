@@ -462,16 +462,6 @@ func registerInternalAgentToolRoutes(group *gin.RouterGroup, svc AgentWorkerTool
 	})
 }
 
-func firstAgentCursor(c *gin.Context) string {
-	if value := c.GetHeader("Last-Event-ID"); value != "" {
-		return value
-	}
-	if value := c.Query("after"); value != "" {
-		return value
-	}
-	return "0"
-}
-
 func internalAgentOwner(c *gin.Context) string {
 	workerID := strings.TrimSpace(c.GetHeader("X-Agent-Worker-ID"))
 	epoch := strings.TrimSpace(c.GetHeader("X-Agent-Session-Epoch"))

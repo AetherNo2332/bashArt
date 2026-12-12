@@ -4,6 +4,10 @@
 // §3 消费管道（单飞+40ms 合并批+50 页有界工作片）、§4 应用纪律（ignoredDetails 分类消费 D2-24）、
 // §5 ACK（I-5：命中不跳过安装，仅触发回执侧收尾）、§6 状态机/reset（§6.5 草稿保护三谓词由接线缝求值）、
 // §7 六审计点+deps 注入、§9 旧链保留、§13 D2-21/23/24/26/27/28。
+// W7（事件追赶内核回流，docs/design/event-layer-contract.md §6/§7/§11）：分页与位点推进、按页水位（完成页顶层四要素/
+// 非完成页末事件+不倒退守卫）、逐事件 applied/ignored/blocked、零事件完成页收口与协议异常、stale/degraded 结果语义
+// 全部由 web/src/lib/event-sync 的 createEventSync 承担（commitPerPage=true）；本文件只留画布域协议（两键配对/CAS/
+// 基线链/投影缝/reset 五步/诊断/通知单飞），不再自建第二套水位或分页循环。
 //
 // 定稿登记（SA-13b 报告同步）：
 // - 两键（R1，PAIRING 域=本模块专有）：确认检查点键 CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY（单记录={四要素, generation,
@@ -39,205 +43,63 @@
 // - 旧链零触碰：refreshRemoteCanvas/rebaseCanvasLocalEdits/refreshCanvasAfterAgent 导出面与行为原样；
 //   本模块不清空、不改写 journal。
 
-import { applyCanvasChangeSet, mergeCanvasChangeSets, type CanvasChangeSet, type CanvasChangeSetApplication } from "@/lib/canvas/canvas-changes";
-import { canvasContentHash, sameCanvasContent } from "@/lib/canvas/canvas-content";
+import { applyCanvasChangeSet } from "@/lib/canvas/canvas-changes";
+import { canvasContentHash } from "@/lib/canvas/canvas-content";
 import { normalizeCanvasProject } from "@/lib/canvas/canvas-document-normalization";
 import { projectCanvasReferenceConnections } from "@/lib/canvas/canvas-reference-fields";
+import { createEventSync, EventSyncBlockedError, EventSyncPageInconsistentError } from "@/lib/event-sync";
+import type { LocksPort as EventSyncLocksPort, ResetRequest as EventSyncResetRequest } from "@/lib/event-sync";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { getActiveUserScope } from "@/lib/user-scope";
-import { getCanvasEventPage, type CanvasEventPageDto, type CanvasEventPageQuery, type CanvasWatermarkDto } from "@/services/api/canvas-events";
-import { ApiError } from "@/services/api/request";
-import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
+import { getCanvasEventPage, type CanvasEventDto, type CanvasEventPageDto, type CanvasEventPageQuery } from "@/services/api/canvas-events";
+import { commitCanvasPage, commitUnderLock, readCanvasEventPage, reduceCanvasEvent, resolveCatchUpBaseline, type CanvasCatchUpRun } from "@/services/canvas-event-sync/adapter";
+// W10：域协议类型/错误/等值判定已下沉到 canvas-event-sync/contracts；本文件只留域编排与两键配对存储实现。
+import {
+    CanvasCatchUpAbortedError,
+    checkpointIdentity,
+    isAbortError,
+    isSeamAborted,
+    type CanvasBaselineGeneration,
+    type CanvasBaselinePair,
+    type CanvasCatchUpContext,
+    type CanvasCatchUpProjectionInput,
+    type CanvasCommitInput,
+    type CanvasCommitResult,
+    type CanvasConfirmCheckpoint,
+    type CanvasConfirmPairStore,
+    type CanvasEventConsumerDeps,
+    type CanvasPairLocks,
+    type CanvasPairLoad,
+    type CanvasProject,
+    type CanvasTargetWatermark,
+} from "@/services/canvas-event-sync/contracts";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 
 /** 切片 A 冻结 DTO 面（D1 §3.3/3.4 json tag 镜像）：本模块只复用不复制本地副本；可空性以切片 A 为准。 */
 export type { CanvasEventDto, CanvasEventPageDto, CanvasEventPageQuery, CanvasEventResetDto, CanvasEventWatermarkDto, CanvasWatermarkDto, CatchUpState } from "@/services/api/canvas-events";
-
-/** 权威水位（§2）：服务端时点事实四要素，客户端不推进、不持久；直接复用 DTO 单一定义。 */
-export type CanvasAuthoritativeWatermark = CanvasWatermarkDto;
-
-/** 确认水位（§2/R1）：已完整安装的投影进度四要素；原子整体推进。 */
-export type CanvasConfirmWatermark = CanvasAuthoritativeWatermark;
-
-/** 基线锚点（R1）：确认基线世代的 (builtAtSeq, contentHash)；匹配与排序一律以 builtAtSeq 为准（contentHash 非单调，R5-E）。 */
-export type CanvasCheckpointBaselineAnchor = { builtAtSeq: number; contentHash: string };
-
-/**
- * 确认基线世代（R1 v2 信封条目）：anchored=false=旧链写入/旧数组迁移世代（builtAtSeq 无事件语义，永不参与锚点匹配——
- * 协调者 B3：显式标志区分，不以魔法数字 0 兼任两义）；anchored=true=事件锚定世代（配对提交产物）。
- */
-export type CanvasBaselineGeneration = { remoteContentHash: string; builtAtSeq: number; content: CanvasProject; anchored: boolean };
-
-/** v2 信封单画布条目：保留前两代（有界深度 2）。 */
-export type CanvasBaselinePair = { current: CanvasBaselineGeneration | null; previous: CanvasBaselineGeneration | null };
-
-/** 确认检查点记录（R1 单记录整对原子提交）：四要素水位 W + 基线锚点 + 提交代次（R5-C CAS 令牌）同记录。 */
-export type CanvasConfirmCheckpoint = CanvasAuthoritativeWatermark & { generation: number; baseline: CanvasCheckpointBaselineAnchor };
-
-/** 目标水位（§2）：通知/响应即推进的进度提示，内存即可；各来源单一 max()，旧响应不回退（D2-20）。observedAt 是本端观察时间，不属于权威水位。 */
-export type CanvasTargetWatermark = { documentEpoch: string; revision: number; eventSeq: number; observedAt: number } | null;
-
-/**
- * §5 journal 协作（本模块对其只读+一个收尾触发；journal 恒为草稿源（裁决 D2-9），本模块绝不清空或改写 journal）。
- * - inFlightMutationIds：该画布 journal 在飞 mutationId 等值集合（§5 ACK 匹配；多批含 sentMutationIds，D2-7；只等值比较、绝不解析格式 D2-8）；
- * - onSelfAck：ACK 命中触发的回执侧收尾（§5-I-5/D2-16：消费永不因命中跳过安装；收尾=调用方既有回执复核/重放排程，
- *   原 mutationId+原请求体，收尾粒度单条/单批，禁止整条丢 journal）。
- * §6.5 草稿保护三谓词由接线缝（acceptProjection 实现方）求值（其持有 journal/确认基线/store 三方数据）。
- */
-export type CanvasEventJournalHook = {
-    inFlightMutationIds(canvasId: string): readonly string[];
-    onSelfAck?(canvasId: string, matchedOperationIds: readonly string[]): void;
-};
-
-/** 投影验收输入：kind="reset" 供调用方做进度文案迁移（§6.4-⑤）；watermark=本投影配对的确认水位 W。 */
-export type CanvasCatchUpProjectionInput = {
-    canvasId: string;
-    /**
-     * 纯远端投影 P（R2-①：在确认基线上应用事件链/reset 文档、经统一规范化与同一投影管线的结果，恒不含渲染 store 本地混入）。
-     * incremental 附事件行 revision/updatedAt 盖章（哈希口径排除该二字段与 viewport，不影响配对锚）。
-     * 草稿保留合并（§6.5 谓词为真时）由调用方在 store 落点执行；基线层恒=纯 P（三态不混同）。
-     */
-    projected: CanvasProject;
-    /** 投影前 store 实时内容（草稿合并的 local 输入与视口连续性来源）；null=该画布未在本标签页打开。 */
-    previous: CanvasProject | null;
-    kind: "incremental" | "reset";
-    watermark: CanvasAuthoritativeWatermark;
-    /**
-     * 本次 P 所属事件页的同源同序 delta（§3.2 E2）：页内逐事件 changes 按 mergeCanvasChangeSets 折叠。
-     * 只覆盖构造本次 P 的那一页，不跨页累积、不取顶层水位；reset 路径与零事件页缺省（调用方走全量安装）。
-     */
-    changes?: CanvasChangeSet;
-};
-
-/** 内存纯远端基线读取钩子（R4 重建基链兜底）：返回确认基线层（acknowledgedProjects）视图；渲染 store 永远不是合法基源。 */
-export type CanvasConfirmBaselineHook = { remoteContentHash?: string; content?: CanvasProject; builtAtSeq?: number } | null;
-
-/** R5-A 锁 seam：生产=navigator.locks 独占适配器；测试=语义等价的真实互斥实现（D2-28 禁止顺序旧值桩冒充并发证据）。 */
-export type CanvasPairLocks = {
-    request<T>(name: string, callback: () => Promise<T>): Promise<T>;
-};
-
-/** R5-C CAS 预期：{expectedGeneration, expectedIdentity}，请求前捕获、锁内对新鲜读重验。 */
-export type CanvasCommitExpectation = { generation: number; identity: string };
-
-/** 提交结果：committed=整对成立；rejected-stale=CAS 失配丢弃（两键零触碰）；persisted=false=R5-B 降级（会话内存确认，展示层不得呈现为已持久）。 */
-export type CanvasCommitResult = {
-    status: "committed" | "rejected-stale";
-    persisted: boolean;
-    generation?: number;
-    checkpoint?: CanvasConfirmCheckpoint;
-};
-
-/** R3 加载校验产物：checkpoint=仅当锚点命中配对（失配=null→R4）；paired=配对世代；survivor=幸存最佳世代（R4 重建基候选）；degraded=R5-B。 */
-export type CanvasPairLoad = {
-    checkpoint: CanvasConfirmCheckpoint | null;
-    paired: CanvasBaselineGeneration | null;
-    survivor: CanvasBaselineGeneration | null;
-    expected: CanvasCommitExpectation;
-    degraded: boolean;
-};
-
-/** 提交输入：runSeam=条件 (b)(c) 验收缝，锁内居于基线写与检查点写之间；缝异常=检查点不写（崩溃窗口闭合语义），异常原样上抛。 */
-export type CanvasCommitInput = {
-    canvasId: string;
-    expected: CanvasCommitExpectation;
-    watermark: CanvasAuthoritativeWatermark;
-    content: CanvasProject;
-    contentHash: string;
-    builtAtSeq: number;
-    /** 调用方会话守卫：等锁/读写之间切换账号、取消或 dispose 时中止，禁止旧任务继续落盘。 */
-    guard?: () => void;
-    runSeam?: () => Promise<void>;
-};
-
-/** 确认配对持久存储（两键、全读改写经 R5-A 锁）：缺省实现=createCanvasConfirmPairStore。 */
-export type CanvasConfirmPairStore = {
-    load(canvasId: string, guard?: () => void): Promise<CanvasPairLoad>;
-    commit(input: CanvasCommitInput): Promise<CanvasCommitResult>;
-    persistenceAvailable(): boolean;
-};
-
-/** 事件页抓取（两参冻结签名，signal 在 query 内；切片 A getCanvasEventPage 同型）。 */
-export type CanvasEventFetcher = (canvasId: string, query: CanvasEventPageQuery) => Promise<CanvasEventPageDto>;
-
-/**
- * 消费入口依赖（§7 deps 全注入）。冻结七项：fetcher/now/scope/epochProvider/apply/persist/abortSignal；
- * journal/acceptProjection/confirmBaselineAnchor 为 §5-I-5/§2(c)/R1-R2/R4 必需的可选协作钩子（缺省语义见各字段注释）。
- */
-export type CanvasEventConsumerDeps = {
-    /** 事件页抓取；缺省=切片 A getCanvasEventPage。 */
-    fetcher?: CanvasEventFetcher;
-    /** 时钟（可注入 mock）：目标水位观察时间等。 */
-    now?: () => number;
-    /** 当前账号 scope：§7 审计点①入口捕获、②③④⑤写入前复查的比对基准（活值读取）。 */
-    scope: () => string;
-    /** sessionEpoch 活值访问器；本模块入口捕获值后全程比较（B 定稿闭包注入，理由见文件头登记）。 */
-    epochProvider: () => number;
-    /** 变更集投影纯函数（§4）；缺省=切片 A applyCanvasChangeSet。返回值含 ignoredDetails，必须被消费（D2-24）。 */
-    apply?: (project: CanvasProject, changes: CanvasChangeSet) => CanvasChangeSetApplication;
-    /** 确认配对持久存储；缺省=本模块加锁访问器（R5-A/B/C 内建；scope 取自 deps.scope）。 */
-    persist?: CanvasConfirmPairStore;
-    /** 外部中止：切号/切画布=循环退出而非 throw 泄漏（§7⑥）。 */
-    abortSignal?: AbortSignal;
-    /**
-     * BC1 消费侧串行执行缝：40ms 合并批计时轮与收尾合并续跑轮统一经此排入调用方共享串行队列
-     * （生产接线=withRemoteUserDataSyncExclusive 与保存同 tail——通知调度不得绕过共用 tail 并发写 store）。
-     * 缺省=直接执行（兼容测试与无队列环境）；consumer 不反向 import 同步层，本缝不引入额外锁
-     * （互斥语义由注入方保证；计时轮经 execute 缝=单次入队，不存在已持 tail 再入队的嵌套死锁路径）。
-     */
-    serialize?: (task: () => Promise<void>) => Promise<void>;
-    /** §5 ACK 匹配与回执侧收尾触发的 journal 协作；缺省=无在飞记录。 */
-    journal?: CanvasEventJournalHook;
-    /**
-     * 投影验收缝（§2 条件 (b)(c)，§6）：调用方完成确认基线层内容提交（内存层=纯 P）+store 落点（§6.5 谓词为真经既有过渡单点合并保留草稿）
-     * +本地持久 flush+编辑面监听同步；resolve=编辑面同步完成。缺省时投影结果无处落地，本模块拒绝推进并抛配置错误（接线层必须注入）。
-     * 严禁在缝内调用任何基线/检查点持久函数（B2 防嵌套死锁：缝运行于锁内临界区）。
-     */
-    acceptProjection?: (input: CanvasCatchUpProjectionInput) => Promise<void>;
-    /** R4 重建基链第 3 兜底=内存纯远端基线读取；渲染 store 内容不是合法基源（协调者补充令②硬性纪律）。 */
-    confirmBaselineAnchor?: (canvasId: string) => CanvasConfirmBaselineHook;
-    /**
-     * A′ 恢复前提（D2-29，裁决 m-6e2a768dcc03）权威引导读缝：无配对/幸存世代/内存基线时的**最后兜底**——
-     * 生产接线=权威 GET 画布文档（直调 API，不读渲染 store、不依赖 acknowledgedProjects 播种）。
-     * 引导内容经与加载路径同一管线（normalize→reference 投影）后作为 R4 重建基；缺省=未注入——
-     * 无合法基线且未注入/返回 null/抛错=fail-fast：抛 CanvasEventBootstrapRequiredError（两键零写、store/journal 不改，
-     * 调用方 warn+下次触发重试）。常规增量（有配对/锚）不得触发（计量 diagnostics.bootstrapReads=0 钉住）。
-     */
-    bootstrapProject?: (canvasId: string) => Promise<CanvasProject | null>;
-};
-
-/** A′ 引导失败原因（诊断口径固定，勿与网络错误混流）。 */
-export type CanvasEventBootstrapFailureReason = "bootstrap-injection-missing" | "bootstrap-read-failed" | "bootstrap-returned-null";
-
-/**
- * A′ 恢复前提（D2-29）：无合法远端基线且权威引导未成立→不得推进完成确认。可观测错误——
- * 两键零写、store/journal 不改、事件网络零消费；调用方 warn+下次触发重试（触发点机制承接）。
- */
-export class CanvasEventBootstrapRequiredError extends Error {
-    readonly reason: CanvasEventBootstrapFailureReason;
-    constructor(canvasId: string, reason: CanvasEventBootstrapFailureReason, cause?: unknown) {
-        super(`画布事件恢复缺少合法权威基线（canvas=${canvasId}，reason=${reason}）；等待下次触发重试`);
-        this.name = "CanvasEventBootstrapRequiredError";
-        this.reason = reason;
-        this.cause = cause;
-    }
-}
-
-/** 云端画布已删除（R13/D1-13：404+entity_deleted，与真正不存在不可区分=无侧信道；不发明 403 分支）。 */
-export class CanvasRemoteDeletedError extends Error {
-    constructor(canvasId: string) {
-        super(`云端画布已删除：${canvasId}`);
-        this.name = "CanvasRemoteDeletedError";
-    }
-}
-
-/** 缝内代次失效哨兵：检查点不写（基线已写时处于「锚点命中 previous」可回退窗口），运行静默退出。 */
-class CanvasCatchUpAbortedError extends Error {
-    constructor() {
-        super("画布事件消费代次已切换");
-        this.name = "CanvasCatchUpAbortedError";
-    }
-}
+// 公开面不变：域协议类型与错误类现由 canvas-event-sync/contracts 定义，本模块继续再导出（导入方无需改路径）。
+export type {
+    CanvasAuthoritativeWatermark,
+    CanvasBaselineGeneration,
+    CanvasBaselinePair,
+    CanvasCatchUpProjectionInput,
+    CanvasCheckpointBaselineAnchor,
+    CanvasConfirmBaselineHook,
+    CanvasConfirmCheckpoint,
+    CanvasConfirmPairStore,
+    CanvasConfirmWatermark,
+    CanvasCommitExpectation,
+    CanvasCommitInput,
+    CanvasCommitResult,
+    CanvasEventBootstrapFailureReason,
+    CanvasEventConsumerDeps,
+    CanvasEventFetcher,
+    CanvasEventJournalHook,
+    CanvasPairLoad,
+    CanvasPairLocks,
+    CanvasTargetWatermark,
+} from "@/services/canvas-event-sync/contracts";
+export { CanvasEventBootstrapRequiredError, CanvasRemoteDeletedError } from "@/services/canvas-event-sync/contracts";
 
 /** 存储读/写失败内部信号：触发 R5-B 降级判定（与缝异常、网络异常区分）。 */
 class CanvasEventStorageError extends Error {
@@ -469,13 +331,6 @@ function parseCheckpointMap(raw: string | null): Record<string, unknown> {
     }
     return {};
 }
-
-/** R5-C 持久身份摘要：五元组等值串接；epoch 仅原样参与等值比较，绝不解析/排序（R5-E）。 */
-function checkpointIdentity(record: CanvasConfirmCheckpoint | null): string {
-    if (!record) return "";
-    return `${record.canvasId}|${record.documentEpoch}|${record.eventSeq}|${record.baseline.builtAtSeq}|${record.baseline.contentHash}`;
-}
-
 async function readRawPair(kv: CanvasKeyValue, canvasId: string): Promise<{ checkpointRaw: CanvasConfirmCheckpoint | null; envelope: CanvasBaselineEnvelope }> {
     const [checkpointRaw, envelopeRaw] = await Promise.all([kv.getItem(CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY), kv.getItem(CANVAS_EVENT_CONFIRM_BASELINES_KEY)]);
     let checkpoint: CanvasConfirmCheckpoint | null = null;
@@ -580,6 +435,33 @@ export function createCanvasConfirmPairStore(options: { locks?: CanvasPairLocks 
         return { status: "committed", persisted: true, generation: checkpoint.generation, checkpoint };
     }
 
+    /**
+     * 引擎锁内提交（R5-A Web Locks 不可重入）：调用方已持 pairLockName(scope)，此处绝不再取锁。
+     * 与 commit 共用同一 R5-B 承接：存储写失败=该 scope 持久写入关闭 + 会话镜像（persisted:false）。
+     */
+    async function commitLocked(input: CanvasCommitInput, scopeAtRequest?: string): Promise<CanvasCommitResult> {
+        // 引擎路径由引擎持锁，scopeAtRequest 省略=调用时捕获；自取锁入口传入等锁前捕获值。
+        const scope = scopeAtRequest ?? scopeOf();
+        const kv = persistentKeyValue(() => scope);
+        const assertScope = () => {
+            if (scopeOf() !== scope) throw new CanvasCatchUpAbortedError();
+        };
+        if (locks && !degradedScopes.has(scope)) {
+            try {
+                return await commitPersisted(kv, input, scope, assertScope);
+            } catch (error) {
+                if (isSeamAborted(error)) throw error;
+                if (!(error instanceof CanvasEventStorageError)) throw error;
+                // R5-B：存储不可写→该 scope 确认持久写入关闭，降级会话内存镜像（缝已行进到的阶段不重跑）。
+                warnDegradedOnce(scope, "storage-write-failed");
+                degradedScopes.add(scope);
+                return commitMirror(scope, input, false);
+            }
+        }
+        if (!locks) warnDegradedOnce(scope, "locks-unavailable");
+        return commitMirror(scope, input, false);
+    }
+
     return {
         async load(canvasId: string, guard?: () => void): Promise<CanvasPairLoad> {
             const scope = scopeOf();
@@ -621,31 +503,15 @@ export function createCanvasConfirmPairStore(options: { locks?: CanvasPairLocks 
         },
         async commit(input: CanvasCommitInput): Promise<CanvasCommitResult> {
             const scope = scopeOf();
-            const kv = persistentKeyValue(() => scope);
-            const assertScope = () => {
-                if (scopeOf() !== scope) throw new CanvasCatchUpAbortedError();
-            };
-            if (locks && !degradedScopes.has(scope)) {
-                try {
-                    return await locks.request(pairLockName(scope), () => commitPersisted(kv, input, scope, assertScope));
-                } catch (error) {
-                    if (isSeamAborted(error)) throw error;
-                    if (!(error instanceof CanvasEventStorageError)) throw error;
-                    // R5-B：存储不可写→该 scope 确认持久写入关闭，降级会话内存镜像（缝已行进到的阶段不重跑）。
-                    warnDegradedOnce(scope, "storage-write-failed");
-                    degradedScopes.add(scope);
-                    return commitMirror(scope, input, false);
-                }
-            }
-            if (!locks) warnDegradedOnce(scope, "locks-unavailable");
-            return commitMirror(scope, input, false);
+            // R5-A 自取锁入口（窄读/外部调用方）：scope 必须在等锁前捕获，锁放行后由 assertScope
+            // 检出期间的账号切换（旧口径 P1-D2-01），锁内序列全部下沉到 commitLocked。
+            if (locks && !degradedScopes.has(scope)) return locks.request(pairLockName(scope), () => commitLocked(input, scope));
+            return commitLocked(input, scope);
         },
+        commitLocked,
+        locks: () => locks,
         persistenceAvailable,
     };
-}
-
-function isSeamAborted(error: unknown) {
-    return error instanceof CanvasCatchUpAbortedError;
 }
 
 // ===== 存储所有权模型（BC3 改道裁决：隔离存储所有权，弃用租约草案）=====
@@ -659,33 +525,7 @@ function isSeamAborted(error: unknown) {
 // 无锁时一致性：LEGACY 照旧磁盘读写闭环（core-recheck 回归面）；PAIRING 关闭+降级可观测（R5-B）。
 // confirmBaselineAnchor（内存 acknowledgedProjects）仅为 R4 构造基链 bootstrap 读取，不构成配对有效性
 // （配对有效性只由 PAIRING 域两键+锚点规则判定）。
-
 // ===== 消费上下文与入口 =====
-
-type CanvasCatchUpContext = {
-    deps: CanvasEventConsumerDeps;
-    /** 目标水位（§2）内存态；各来源单一 max()（D2-20）。 */
-    target: CanvasTargetWatermark;
-    /** 「需 reset 核对」标记（§6.1 catchingUp 派生原料之一）：异 epoch 通知/重复 ignored 失败置位，完成/reset 收口清除。 */
-    resetCheckRequired: boolean;
-    /** ignored 数据承载未安装连续失败计数（D2-24 权威核对触发）。 */
-    ignoredFailureStreak: number;
-    /** 顺序项忽略诊断累计（D2-24：可观测、非阻塞）。 */
-    ignoredOrderTotal: number;
-    /** A′ 权威引导读计数（D2-29 计量：常规增量（有配对/锚）必为 0——测试钉住）。 */
-    bootstrapReads: number;
-    /** R5-B 降级态（B4：展示层不得呈现为已持久）。 */
-    degraded: boolean;
-    /** 最近一次成功提交的检查点（展示/测试钩子；持久真相以存储为准）。 */
-    lastCommitted: CanvasConfirmCheckpoint | null;
-    /** 单飞在途追赶（§3.2）。 */
-    flight: Promise<void> | null;
-    /** 在飞期间到达的通知合并位：flight 收尾后补一轮核对。 */
-    mergeQueued: boolean;
-    timer: ReturnType<typeof setTimeout> | null;
-    aborter: AbortController | null;
-    disposed: boolean;
-};
 
 const catchUpContexts = new Map<string, CanvasCatchUpContext>();
 
@@ -694,10 +534,7 @@ const catchUpContexts = new Map<string, CanvasCatchUpContext>();
  * 任何不确定（无确认检查点 / hint 缺 epoch 或缺 eventSeq / seq 非安全整数 / 异 epoch）一律 false=保守排程权威核对。
  * 零副作用：只读入参；不碰 store / 网络 / 检查点；D5 不变——changes 字段仍不安装，判定只用 epoch+seq 水位。
  */
-export function isWatermarkCovered(
-    hint: { revision?: number; documentEpoch?: string; eventSeq?: number },
-    lastCommitted: CanvasConfirmCheckpoint | null,
-): boolean {
+export function isWatermarkCovered(hint: { revision?: number; documentEpoch?: string; eventSeq?: number }, lastCommitted: CanvasConfirmCheckpoint | null): boolean {
     if (!lastCommitted) return false;
     if (typeof hint.documentEpoch !== "string" || !hint.documentEpoch) return false;
     if (hint.documentEpoch !== lastCommitted.documentEpoch) return false;
@@ -860,18 +697,135 @@ export async function readCanvasEventConfirmCheckpoint(canvasId: string, scope =
     return (await createCanvasConfirmPairStore({ scopeProvider: () => scope }).load(canvasId)).checkpoint;
 }
 
+// ===== L2 引擎接线（web/src/lib/event-sync）：通用协议回流，域内只留画布语义 =====
+// 回流清单（本文件对应实现已删除）：
+// - 分页循环/位点推进 → 引擎 pump（commitPerPage=true：页边界即确认点，批量窗口不得跨页）；
+// - 按页水位（完成页顶层四要素 / 非完成页末事件，带不倒退守卫）→ 引擎 commitWatermark/resolveCompletionCursor；
+// - 逐事件 applied/ignored/blocked 分类与 blocked 整批丢弃 → 引擎 applyBatch + EventSyncBlockedError；
+// - 零事件完成页协议异常 → 引擎 EventSyncPageInconsistentError（本文件只做旧文案映射）；
+// - rejected-stale / persisted:false → 引擎 CommitOutcome stale/degraded。
+// 留在域内：两键配对存储/CAS/两代轮转/锚点、基线链（配对→幸存→内存锚→引导）、投影安装缝与锁内次序、
+// ignoredDetails 明细与失败连续计数、reset 五步（同锁同 CAS）、通知单飞与诊断。
+
+/** 引擎隔离键版本（domain/subject/schemaVersion 拼 scopeKey；域内不解析）。 */
+const CANVAS_EVENT_SYNC_SCHEMA_VERSION = "canvas-project-v1";
+
+/** 失败映射：abort/切代静默退出；零事件页协议异常与 blocked 保留既有文案；其余原样上抛。 */
+function handleCatchUpFailure(run: CanvasCatchUpRun, error: unknown): void {
+    if (isSeamAborted(error) || isAbortError(error)) return;
+    if (error instanceof EventSyncPageInconsistentError) throw new Error("画布事件页与权威水位不一致");
+    if (error instanceof EventSyncBlockedError) {
+        // D2-24：数据承载类未安装=本页不确认；连续失败→置 reset 核对标记（禁止静默已同步）。
+        run.context.ignoredFailureStreak += 1;
+        if (run.context.ignoredFailureStreak >= IGNORED_FAILURE_STREAK_FOR_RESET_CHECK) run.context.resetCheckRequired = true;
+        const blocked = run.blocked;
+        throw new Error("画布事件数据承载变更未安装（canvas=" + run.canvasId + " eventSeq=" + (blocked ? blocked.eventSeq : "") + " ignored=" + (blocked ? blocked.ignored : "") + "）");
+    }
+    throw error;
+}
+
+/**
+ * 四态 reset 域接管（引擎 onResetRequired，已在 lockKey 锁回调内）：§6.4 五步 + 同 CAS。
+ * reset 参照取自适配器留存的画布页 DTO（引擎 Page 不解释 reset 文档）。
+ */
+async function resetCanvasCatchUp(run: CanvasCatchUpRun, request: EventSyncResetRequest<CanvasEventDto>): Promise<void> {
+    const page = request.page ? run.lastPage.dto : null;
+    if (!page) return; // 缺 reset 参照=服务端异常形态：静默退出保留确认位点
+    const committed = await applyResetCatchUp(run, page);
+    if (committed) {
+        run.context.resetCheckRequired = false;
+        run.context.ignoredFailureStreak = 0;
+    }
+}
+
+/**
+ * reset 五步（§6.4，保留草稿重装；reset≠清空创作；§6.5 草稿谓词与过渡合并由验收缝在 store 落点执行；journal 恒为草稿源）。
+ * R5-D：与普通页提交同一锁+同一 CAS——迟到旧 epoch 的 reset 携带过期 expected 在锁内被拒（两键/内存/store 不回退）。
+ * 返回是否成立：false=缺 reset 参照或 CAS 过期（静默保留确认位点）。
+ */
+async function applyResetCatchUp(run: CanvasCatchUpRun, page: CanvasEventPageDto): Promise<boolean> {
+    const reset = page.reset;
+    if (!reset) return false;
+    // ① 中止在途追赶：本趟剩余页作废（此后 return；确认位点之前的页不确认，重装后由新基线覆盖）。
+    // ② reset document（与既有全量 GET 原始文档 JSON 一致）走既有规范化管线+同一投影=纯远端新确认基线（§4 单点规范化）。
+    if (!reset.document || typeof reset.document !== "object") return false;
+    const live = run.liveProject(run.canvasId);
+    const newBaseline = projectCanvasReferenceConnections(normalizeCanvasProject(reset.document));
+    const contentHash = await canvasContentHash(newBaseline);
+    if (!run.deps.acceptProjection) throw new Error("画布事件消费缺少投影验收注入（acceptProjection）");
+    const input: CanvasCatchUpProjectionInput = {
+        canvasId: run.canvasId,
+        projected: { ...newBaseline, revision: reset.revision },
+        previous: live,
+        kind: "reset",
+        // ③ 草稿保护：谓词（§6.5 三取或）为真→验收缝以新基线为 remote 走既有过渡单点合并落 store，journal 保留待重放由服务端终裁；全假→直接安装。
+        watermark: { canvasId: run.canvasId, documentEpoch: reset.documentEpoch, revision: reset.revision, eventSeq: reset.eventSeq },
+    };
+    let result: CanvasCommitResult;
+    try {
+        result = await commitUnderLock(run.persist, {
+            canvasId: run.canvasId,
+            expected: run.expected.value,
+            watermark: input.watermark,
+            content: newBaseline,
+            contentHash,
+            builtAtSeq: reset.eventSeq,
+            guard: run.assertActive,
+            runSeam: async () => {
+                if (!run.sessionAlive()) throw new CanvasCatchUpAbortedError();
+                input.previous = run.liveProject(run.canvasId) ?? input.previous;
+                await run.deps.acceptProjection?.(input);
+                if (!run.sessionAlive()) throw new CanvasCatchUpAbortedError(); // 审计点⑤/③：重装后、确认切换前复查。
+            },
+        });
+    } catch (error) {
+        if (isSeamAborted(error)) return false;
+        throw error;
+    }
+    if (result.status === "rejected-stale") {
+        console.debug("迟到 reset 被 CAS 拒绝（过期代结果，两键零触碰），重新向服务端核对", { canvasId: run.canvasId, eventSeq: reset.eventSeq });
+        return false;
+    }
+    run.expected.value = { generation: result.generation!, identity: checkpointIdentity(result.checkpoint!) };
+    // ④ 确认水位切换为 reset DTO 四要素+新基线锚（原子整体；崩溃一致性次序=先基线后检查点，见 store commit 序列）。
+    // ⑤ 进度文案迁移：由验收缝消费 kind="reset" 按既有口径处理（本模块不新造文案，展示层归切片 C）。
+    return true;
+}
+
+/**
+ * 消费唯一一轮（单飞由 consumeCanvasEvents 保证）：加载配对→R4 基链→交给 L2 引擎逐页追赶。
+ * 静默退出（零写回、不 throw）：代次切换/abort、画布未打开、跨画布响应、CAS 过期丢弃。
+ * 画布已删除=CanvasRemoteDeletedError；网络/协议/blocked=原样抛出（已持久位点保留，下轮自该位点续追）。
+ */
 async function runCatchUp(canvasId: string, deps: CanvasEventConsumerDeps, context: CanvasCatchUpContext, signal: AbortSignal) {
-    // 审计点①：入口捕获 epoch+scope+canvasId 三元组（canvasId=入参恒等；两处活值在此定格为比较基准）。
+    // 审计点①：入口捕获 epoch+scope+canvasId 三元组（两处活值在此定格为比较基准）。
     const entryEpoch = deps.epochProvider();
     const entryScope = deps.scope();
     const sessionAlive = () => !signal.aborted && deps.epochProvider() === entryEpoch && deps.scope() === entryScope;
-    const fetch = deps.fetcher ?? defaultFetcher;
-    const applyChanges = deps.apply ?? applyCanvasChangeSet;
-    const persist = deps.persist ?? createCanvasConfirmPairStore({ scopeProvider: deps.scope });
-    // R3 加载校验（锁内）：逐代哈希校验+锚点匹配+previous 提升；CAS 预期=新鲜持久记录（R5-C 请求前捕获）。
     const assertActive = () => {
         if (!sessionAlive()) throw new CanvasCatchUpAbortedError();
     };
+    const persist = deps.persist ?? createCanvasConfirmPairStore({ scopeProvider: deps.scope });
+    const run: CanvasCatchUpRun = {
+        canvasId,
+        deps,
+        context,
+        signal,
+        fetchPage: deps.fetcher ?? defaultFetcher,
+        applyChanges: deps.apply ?? applyCanvasChangeSet,
+        persist,
+        expected: { value: { generation: 0, identity: "" } },
+        epoch: { value: "" },
+        hasPair: { value: false },
+        requiresInstall: true,
+        blocked: null,
+        lastPage: { dto: null },
+        // 渲染 store 读取以端口注入（适配器不 import store：前端架构守卫冻结 services→stores 存量边，只减不增）。
+        liveProject: (id) => useCanvasStore.getState().openProject(id),
+        sessionAlive,
+        assertActive,
+    };
+    // R3 加载校验（锁内）：逐代哈希校验+锚点匹配+previous 提升；CAS 预期=新鲜持久记录（R5-C 请求前捕获）。
     let loaded: CanvasPairLoad;
     try {
         loaded = await persist.load(canvasId, assertActive);
@@ -881,249 +835,37 @@ async function runCatchUp(canvasId: string, deps: CanvasEventConsumerDeps, conte
     }
     if (!sessionAlive()) return; // 审计点①补：首个 await 后复查（读取期间恰逢切换/中止=零网络零写回）。
     context.degraded = loaded.degraded;
-    const expectedRef: { value: CanvasCommitExpectation } = { value: loaded.expected };
-    // 有效配对才携带确认位点；零有效配对→R4（after=0 全量重建，全程保草稿：不清 journal、不覆盖 store 未落盘编辑、不触碰在途请求）。
-    let confirm = loaded.checkpoint;
-    let after = confirm?.eventSeq ?? 0;
+    run.expected.value = loaded.expected;
+    run.epoch.value = loaded.checkpoint?.documentEpoch ?? "";
+    run.hasPair.value = loaded.checkpoint !== null;
     // 无有效配对=首次恢复/重建：即使零事件或幂等页，也必须把权威基线和编辑面实际安装一次后才推进确认。
-    let requiresAuthoritativeInstall = loaded.checkpoint === null;
-    // R2-① P 构造基=配对确认基线内容；R4 基链（A′ 裁决 m-6e2a768dcc03/D2-29）=幸存世代＞内存纯远端基线＞权威引导读——
-    // 空壳永久排除出可确认基链（纯事件流不独立提供创建元数据）；恒不取渲染 store（协调者补充令②）。
-    let baseline: CanvasProject | null = loaded.paired?.content ?? loaded.survivor?.content ?? deps.confirmBaselineAnchor?.(canvasId)?.content ?? null;
-    if (!baseline) {
-        // A′ 引导 fail-fast：入循环前基链必须合法成立——无合法基线且未注入/返回 null/抛错=可观测错误，
-        // 此时零网络消费、两键零写、store/journal 不改（调用方 warn+下次触发重试）。
-        if (!deps.bootstrapProject) throw new CanvasEventBootstrapRequiredError(canvasId, "bootstrap-injection-missing");
-        let bootstrapped: CanvasProject | null = null;
-        try {
-            bootstrapped = await deps.bootstrapProject(canvasId);
-        } catch (error) {
-            throw new CanvasEventBootstrapRequiredError(canvasId, "bootstrap-read-failed", error);
-        }
-        // 审计点覆盖：bootstrap await 前后复查（代次切换/abort=静默退出零写回）。
-        if (!sessionAlive()) return;
-        if (!bootstrapped) throw new CanvasEventBootstrapRequiredError(canvasId, "bootstrap-returned-null");
-        // 引导内容经与加载路径同一管线（§4 规范化单点+同一投影）后作为重建基。
-        baseline = projectCanvasReferenceConnections(normalizeCanvasProject(bootstrapped));
-        context.bootstrapReads += 1;
-    }
-    // fail-fast 后基链恒合法（显式收窄标注，杜绝循环推断）；循环内 base=本页构造基（首次=引导/配对基，后续=上页确认基）。
-    let base: CanvasProject = baseline;
-    let pages = 0;
-    while (pages < CANVAS_EVENT_CATCH_UP_PAGE_LIMIT) {
-        // 审计点⑥：切号/切画布 abort=循环退出而非 throw 泄漏（交错矩阵 #9「旧代零写回」同一守卫）。
-        if (!sessionAlive()) return;
-        // §3.2：after=0 初始全量投影不带 epoch；after>0 必带确认 epoch（D1 §3.2 参数规则）；AbortSignal 全程（§7）。
-        const query: CanvasEventPageQuery = confirm && after > 0 ? { after, epoch: confirm.documentEpoch, signal } : { after: 0, signal };
-        let page: CanvasEventPageDto;
-        try {
-            page = await fetch(canvasId, query);
-        } catch (error) {
-            // 审计点⑥：abort/代次切换静默退出；已持久确认位点保留，由触发点重试（§3.2）。
-            if (!sessionAlive() || isAbortError(error)) return;
-            if (isEntityDeletedError(error)) throw new CanvasRemoteDeletedError(canvasId);
-            throw error;
-        }
-        pages += 1;
-        // 归属校验（D1 §4 代次钩子）：响应必须属于当前画布；跨画布迟到响应=零写回静默丢弃。
-        if (page.canvasId !== canvasId) return;
-        noteAuthoritativeTarget(context, page, deps);
-        if (page.catchUpState !== "contiguous") {
-            // 三 reset 态（epochMismatch/missingOrStale/resetRequired）→§6.4 五步（R5-D：同锁同 CAS），本趟在此终止。
-            if (!page.reset) return;
-            const committed = await applyResetCatchUp(canvasId, page, deps, persist, expectedRef, sessionAlive);
-            if (committed) {
-                context.resetCheckRequired = false;
-                context.ignoredFailureStreak = 0;
-            }
-            return;
-        }
-        const live = useCanvasStore.getState().openProject(canvasId);
-        if (!live) return; // 画布未在本标签页打开：零写回退出，重开后再触发（§8 初始订阅）。
-        // 审计点②：每页应用前复查（不等→静默丢弃本页，零写回）。
-        if (!sessionAlive()) return;
-        // 审计点④：journal 交互前复查；在飞集合仅用于 ACK 收尾触发（I-5：命中绝不跳过安装，应用幂等兜底）。
-        const inFlight = deps.journal?.inFlightMutationIds(canvasId) ?? [];
-        if (!sessionAlive()) return;
-        const matched: string[] = [];
-        // E2：delta 严格按本次页的事件序列聚合——每页新数组，不跨页累积、不取顶层水位。
-        const pageChanges: CanvasChangeSet[] = [];
-        let projected = base;
-        for (const event of page.events) {
-            if (event.operationId && inFlight.includes(event.operationId)) matched.push(event.operationId);
-            pageChanges.push(event.changes);
-            const application = applyChanges(projected, event.changes);
-            // D2-24 分类处置（禁止一律当成功、禁止凭汇总猜类型）：数据承载类（entities/fields/recreated）未安装→本页非「完整安装」，
-            // 按页确认不得推进，按可观测失败处置（抛出→下次触发重试本页；同步状态不得显示已同步；连续失败→reset 核对标记触发权威核对）。
-            // ignoredDetails 缺失（注入假件旧形态）=保守全按数据承载处理。
-            const details = application.ignoredDetails;
-            const dataBearing = details ? details.entities + details.fields + details.recreated : application.ignored;
-            if (dataBearing > 0) {
-                context.ignoredFailureStreak += 1;
-                if (context.ignoredFailureStreak >= IGNORED_FAILURE_STREAK_FOR_RESET_CHECK) context.resetCheckRequired = true;
-                throw new Error(`画布事件数据承载变更未安装（canvas=${canvasId} eventSeq=${event.eventSeq} ignored=${application.ignored}）`);
-            }
-            // 顺序项类（order）=可证明无数据承载：逐类放行、不阻塞确认推进，计入诊断（可观测、非阻塞）。
-            if (details && details.order > 0) {
-                context.ignoredOrderTotal += details.order;
-                console.debug("画布事件顺序项忽略（可证明无数据承载）", { canvasId, eventSeq: event.eventSeq, order: details.order });
-            }
-            projected = application.project;
-        }
-        if (page.events.length > 0) context.ignoredFailureStreak = 0;
-        const lastEvent = page.events[page.events.length - 1];
-        // 零行≠完成（§3.2）：contiguous 下服务端不应给出「水位超前却无行」（应判 missingOrStale）；防御性终止不越界。
-        if (page.events.length === 0 && page.eventSeq > after) throw new Error("画布事件页与权威水位不一致");
-        const completed = page.nextCursor === null;
-        // 完成收口（D2-6'/D2-21）：唯安装范围确已追至顶层权威（分页达 nextCursor==null）且零行核对通过，此时才允许写顶层四要素为确认。
-        if (completed && page.eventSeq < after) return; // 防御：权威落后于工作位点=异常序，保留确认位点（水位单调）。
-        // 确认水位 W（D2-6'/D2-21）：按页=本页最后已安装事件行四要素（不得取响应顶层拼接）；完成点=顶层四要素。
-        const watermark: CanvasAuthoritativeWatermark | null = completed ? toAuthoritativeWatermark(page) : lastEvent ? { canvasId, documentEpoch: lastEvent.documentEpoch, revision: lastEvent.revision, eventSeq: lastEvent.eventSeq } : null;
-        if (!watermark) return; // contiguous 零行且 nextCursor 非空=服务端不可达形态：保守退出（不推进、不解析游标）。
-        // E2：仅本页事件同源同序折叠；零事件页=undefined（投影缝走全量安装），不继承上一页或顶层水位。
-        const changes = page.events.length > 0 ? mergeCanvasChangeSets(pageChanges) : undefined;
-        // P 出口统一管线（§4 规范化单点+R2-① 与加载路径同一投影）：normalize→reference 投影→哈希（与世代校验/锚点同口径）。
-        const pFinal = projectCanvasReferenceConnections(normalizeCanvasProject(projected));
-        const contentHash = await canvasContentHash(pFinal);
-        const contentChanged = page.events.length > 0 && !sameCanvasContent(pFinal, base);
-        const installRequired = contentChanged || (completed && requiresAuthoritativeInstall);
-        if (installRequired && !deps.acceptProjection) throw new Error("画布事件消费缺少投影验收注入（acceptProjection）");
-        if (!sessionAlive()) return; // 审计点③：确认写入前复查（防切代后把旧代基线写回新账号）。
-        const projectionInput: CanvasCatchUpProjectionInput | null = installRequired
-            ? {
-                  canvasId,
-                  // 事件行 revision/occurredAt 盖章=安装完成后的服务端事实（哈希口径排除该二字段，不影响配对锚）。
-                  projected: { ...pFinal, revision: lastEvent?.revision ?? watermark.revision, updatedAt: lastEvent?.occurredAt ?? pFinal.updatedAt },
-                  previous: live,
-                  kind: contentChanged ? "incremental" : "reset",
-                  watermark,
-                  changes,
-              }
-            : null;
-        let result: CanvasCommitResult;
-        try {
-            result = await persist.commit({
-                canvasId,
-                expected: expectedRef.value,
-                watermark,
-                content: pFinal,
-                contentHash,
-                builtAtSeq: watermark.eventSeq,
-                guard: assertActive,
-                // 缝=条件 (b)(c)：锁内、基线写后、检查点写前；代次哨兵=静默退出（基线已写时处于可回退窗口），其余缝异常=检查点不写、原样上抛。
-                runSeam: projectionInput
-                    ? async () => {
-                          if (!sessionAlive()) throw new CanvasCatchUpAbortedError();
-                          // 锁/哈希等待期间页面可能已有新编辑；安装前重新读取最新 store，旧 previous 只作兜底。
-                          projectionInput.previous = useCanvasStore.getState().openProject(canvasId) ?? projectionInput.previous;
-                          await deps.acceptProjection?.(projectionInput);
-                          if (!sessionAlive()) throw new CanvasCatchUpAbortedError(); // 审计点⑤：落盘与编辑面同步后、检查点写前复查。
-                      }
-                    : undefined,
-            });
-        } catch (error) {
-            if (isSeamAborted(error)) return;
-            throw error;
-        }
-        if (result.status === "rejected-stale") {
-            // R5-C：过期结果丢弃——两键零触碰、store/内存/journal 零污染（B1：暂存计算未发生可见安装）；下轮触发重新服务端核对。
-            console.debug("画布事件检查点提交被 CAS 拒绝（结果过期），两键零触碰，等待重新核对", { canvasId, eventSeq: watermark.eventSeq });
-            return;
-        }
-        const checkpoint = result.checkpoint!;
-        expectedRef.value = { generation: result.generation!, identity: checkpointIdentity(checkpoint) };
-        confirm = checkpoint;
-        context.lastCommitted = checkpoint;
-        context.degraded = context.degraded || !result.persisted;
-        // 下一页构造基=本页确认基线（R2-①：链式建立在确认基线上，恒不回流渲染 store）。
-        base = pFinal;
-        after = watermark.eventSeq;
-        // §5-I-5/D2-16：ACK 收尾触发恒在「安装+检查点持久」之后；单批命中不整条丢 journal（收尾集合=命中子集）。
-        if (matched.length && sessionAlive()) deps.journal?.onSelfAck?.(canvasId, matched);
-        if (completed) {
-            context.resetCheckRequired = false;
-            context.ignoredFailureStreak = 0;
-            requiresAuthoritativeInstall = false;
-            break;
-        }
-    }
-    // pages 达到上限（D2-6' 有界工作片）：让位下一触发点；确认检查点已逐页持久，续跑自持久位点不丢进展。
-}
-
-/**
- * reset 路径（§6.4 五步，保留草稿重装；reset≠清空创作；§6.5 草稿谓词与过渡合并由验收缝在 store 落点执行；journal 恒为草稿源）。
- * R5-D：与普通页提交同一锁+同一 CAS——迟到旧 epoch reset 携带过期 expected 在锁内被拒（两键/内存/store 不回退）。
- */
-async function applyResetCatchUp(canvasId: string, page: CanvasEventPageDto, deps: CanvasEventConsumerDeps, persist: CanvasConfirmPairStore, expectedRef: { value: CanvasCommitExpectation }, sessionAlive: () => boolean): Promise<boolean> {
-    const reset = page.reset;
-    if (!reset) return false;
-    // ① 中止在途追赶：本趟剩余页作废（此后 return；确认位点之前的页不确认，重装后由新基线覆盖）。
-    // ② reset document（与既有全量 GET 原始文档 JSON 一致）走既有规范化管线+同一投影=纯远端新确认基线（§4 单点规范化）。
-    if (!reset.document || typeof reset.document !== "object") return false;
-    const live = useCanvasStore.getState().openProject(canvasId);
-    const newBaseline = projectCanvasReferenceConnections(normalizeCanvasProject(reset.document));
-    const contentHash = await canvasContentHash(newBaseline);
-    if (!deps.acceptProjection) throw new Error("画布事件消费缺少投影验收注入（acceptProjection）");
-    const input: CanvasCatchUpProjectionInput = {
-        canvasId,
-        projected: { ...newBaseline, revision: reset.revision },
-        previous: live,
-        kind: "reset",
-        // ③ 草稿保护：谓词（§6.5 三取或）为真→验收缝以新基线为 remote 走既有过渡单点合并落 store，journal 保留待重放由服务端终裁；全假→直接安装。
-        watermark: { canvasId, documentEpoch: reset.documentEpoch, revision: reset.revision, eventSeq: reset.eventSeq },
-    };
-    let result: CanvasCommitResult;
+    run.requiresInstall = loaded.checkpoint === null;
+    const baseline = await resolveCatchUpBaseline(run, loaded);
+    if (!baseline) return;
+    const pairLocks = persist.locks ? persist.locks() : resolvePairLocks();
+    // R5-A：引擎与两键存储共用同一把 scope 锁（lockKey=pairLockName(entryScope)，跨标签页兼容）。
+    // 无锁能力时保留直通端口：提交仍走 store 的 R5-B 会话镜像（persisted:false → 引擎 degraded），
+    // 不得因「无锁」跳过提交——那会连镜像确认/续追位点一起丢（readCanvasEventConfirmCheckpoint 会话内仍须可读）。
+    const engineLocks: EventSyncLocksPort = pairLocks ?? { request: (_key, callback) => callback() };
+    const sync = createEventSync<CanvasProject, CanvasEventDto>({
+        domain: "canvas",
+        subject: canvasId,
+        schemaVersion: CANVAS_EVENT_SYNC_SCHEMA_VERSION,
+        // log.head 省略：页响应自带顶层权威水位，每次触发只发一次事件页请求（既有计量口径）。
+        log: { readAfter: (cursor) => readCanvasEventPage(run, cursor) },
+        reduce: (base, event) => reduceCanvasEvent(run, base, event),
+        commit: (input) => commitCanvasPage(run, input),
+        locks: engineLocks,
+        lockKey: pairLockName(entryScope),
+        // 页边界即确认点：批量窗口不得跨页（D2-6'/D2-22 有界工作片按页持久）。
+        commitPerPage: true,
+        maxPages: CANVAS_EVENT_CATCH_UP_PAGE_LIMIT,
+        onResetRequired: (request) => resetCanvasCatchUp(run, request),
+    });
     try {
-        result = await persist.commit({
-            canvasId,
-            expected: expectedRef.value,
-            watermark: input.watermark,
-            content: newBaseline,
-            contentHash,
-            builtAtSeq: reset.eventSeq,
-            guard: () => {
-                if (!sessionAlive()) throw new CanvasCatchUpAbortedError();
-            },
-            runSeam: async () => {
-                if (!sessionAlive()) throw new CanvasCatchUpAbortedError();
-                input.previous = useCanvasStore.getState().openProject(canvasId) ?? input.previous;
-                await deps.acceptProjection?.(input);
-                if (!sessionAlive()) throw new CanvasCatchUpAbortedError(); // 审计点⑤/③：重装后、确认切换前复查。
-            },
-        });
+        // 基线由域注入（不走 snapshot：canvas 适配器 ErrCanvasEventSnapshotUnsupported）。
+        await sync.resume({ seq: loaded.checkpoint?.eventSeq ?? 0, revision: loaded.checkpoint?.revision }, { state: baseline, epoch: run.epoch.value });
     } catch (error) {
-        if (isSeamAborted(error)) return false;
-        throw error;
+        handleCatchUpFailure(run, error);
     }
-    if (result.status === "rejected-stale") {
-        console.debug("迟到 reset 被 CAS 拒绝（过期代结果，两键零触碰），重新向服务端核对", { canvasId, eventSeq: reset.eventSeq });
-        return false;
-    }
-    expectedRef.value = { generation: result.generation!, identity: checkpointIdentity(result.checkpoint!) };
-    // ④ 确认水位切换为 reset DTO 四要素+新基线锚（原子整体；崩溃一致性次序=先基线后检查点，见 commit 序列）。
-    // ⑤ 进度文案迁移：由验收缝消费 kind="reset" 按既有口径处理（本模块不新造文案，展示层归切片 C）。
-    return true;
-}
-
-function noteAuthoritativeTarget(context: CanvasCatchUpContext, page: CanvasEventPageDto, deps: CanvasEventConsumerDeps) {
-    const target = context.target;
-    if (target && target.documentEpoch === page.documentEpoch) {
-        if (page.eventSeq <= target.eventSeq) return;
-    }
-    // 异 epoch 响应=服务端裁决收口（本端点事务性读取：contiguous 页恒同请求 epoch，异 epoch 只出现于初始投影/换代响应），整体替换为目标；
-    // 通知路径的异 epoch 迟到才走「只置标记」（D2-20）——两条路径的裁决来源不同。
-    context.target = { documentEpoch: page.documentEpoch, revision: page.revision, eventSeq: page.eventSeq, observedAt: (deps.now ?? Date.now)() };
-}
-
-function toAuthoritativeWatermark(page: CanvasEventPageDto): CanvasAuthoritativeWatermark {
-    return { canvasId: page.canvasId, documentEpoch: page.documentEpoch, revision: page.revision, eventSeq: page.eventSeq };
-}
-
-function isAbortError(error: unknown) {
-    return (error instanceof DOMException && error.name === "AbortError") || (error instanceof Error && error.name === "AbortError");
-}
-
-// R13/D1-13：跨账号越权读=404+entity_deleted、与真正不存在不可区分（无侧信道）；只匹配该既定口径，不发明 403 分支。
-function isEntityDeletedError(error: unknown) {
-    return error instanceof ApiError && error.status === 404 && error.reason === "entity_deleted";
 }

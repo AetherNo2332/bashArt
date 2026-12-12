@@ -1,5 +1,10 @@
 # 域级 Tool 全集与域下选级：架构裁决落档（2026-12-09）
 
+> **现状校正（2026-12-11）**：本文的裁决（域级 Tool 全集 + 域下选级）仍然有效，但取证坐标已漂移。
+> 文中 `backend/internal/app/cloud_agent_tools.go`、`app/agent_tool_catalog.go`、`app/agent_tool_registry.go` 等文件已随 `internal/app` 删除；对应实现现留在 `cmd/server/bootstrap/`（例如 `CloudAgentSupportedToolNames` 在 `cmd/server/bootstrap/cloud_agent_stream.go`、`agent_tool_catalog.go`）。
+> 「云端 Agent 在 `internal/app/cloud_agent_*.go`」的定位已失效：Agent 运行时是第三根 `backend/internal/agent/**`。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 性质：**裁决落档（ADR 性质）**。只记录用户裁决、演进轨迹与只读影响面取证；**不改任何生产代码**，不派发施工。
 > 裁决日期：2026-12-09。裁决人：用户（原话要点见下）。
 > 取证口径：`codegraph sync` 已执行（索引 5,414 文件 / 91,907 节点 / 322,586 边）；只读 grep / Read 取证，未写源码。
@@ -54,7 +59,7 @@
 
 | # | 平台全集当前落点（现状证据） | 改成域级后的方向（建议，非已实现） |
 | --- | --- | --- |
-| 1 | **稳定顺序表 / 全集函数**：`backend/internal/app/cloud_agent_tools.go:116-137` `CloudAgentSupportedToolNames()`，注释明写"平台支持的工具全集：覆盖每个受支持业务的目录并集"；代表性请求来自 `backend/internal/app/agent_tool_catalog.go:16-29`（canvas + drama）。 | 该函数失去"平台全集"语义。方向：按域提供 `SupportedToolNames(domain)` 或从域注册表派生；不再有全局并集顺序表。canvas/drama 之外是否都要建域全集（platform/ecommerce/shortplay）**待核对**（现状 `cloudAgentSchemaArtifactRequests()` 仅覆盖 canvas/drama）。 |
+| 1 | **稳定顺序表 / 全集函数**：`backend/internal/app/cloud_agent_tools.go:116-137`（历史路径；现为 `cmd/server/bootstrap/cloud_agent_stream.go`）`CloudAgentSupportedToolNames()`，注释明写"平台支持的工具全集：覆盖每个受支持业务的目录并集"；代表性请求来自 `backend/internal/app/agent_tool_catalog.go:16-29`（历史路径；现为 `cmd/server/bootstrap/agent_tool_catalog.go`）（canvas + drama）。 | 该函数失去"平台全集"语义。方向：按域提供 `SupportedToolNames(domain)` 或从域注册表派生；不再有全局并集顺序表。canvas/drama 之外是否都要建域全集（platform/ecommerce/shortplay）**待核对**（现状 `cloudAgentSchemaArtifactRequests()` 仅覆盖 canvas/drama）。 |
 | 2 | **配方归一**：`backend/internal/app/cloud_agent_skill_preset.go:145-164` `cloudAgentOrderDeclaredTools()` 把声明清单按平台全集顺序排序，注释强调"不分裂缓存桶"；调用点 `cloud_agent_main_session_preset.go:135,227`、`cloud_agent_preset_tools.go:64`、`cloud_agent_skill_preset.go:315`。 | 归一参照系从平台全集改为**所属域全集**；配方需带域归属，跨域声明应 fail closed。现有"冻结清单顺序恒等于编译输出顺序"不变量要按域重新证明。 |
 | 3 | **运行时注册与冻结**：`backend/internal/app/agent_tool_registry.go:17-28` `agentToolRegistration{order, businesses, platform, schema, readOnlySchema, execute}`；`agent_tool_catalog.go:40-60` `builtinAgentToolRegistry()` 从 `backendToolArtifact().Tools` 建**全局**注册表；`readOnlySchema` 变体接口已存在（`:47-51,165,182-183`）。 | 注册表按域拆分或按域命名空间索引；`readOnlySchema` 从"平台只读变体"升级为"域内 schema 变体"的现成雏形。通用注册/校验逻辑（能力包）与域声明（策略）分离，沿用 §9 D3。 |
 | 4 | **缓存键**：`backend/internal/app/cloud_agent_tools.go:78-89` `cloudAgentPromptCacheKeyForRequest()` 对 `{system, tools}` 做 sha256 字节哈希，**不含配方名**；另 `cloudAgentPromptCacheIdentity()`（同文件 `:66-76`）含 policy hash / capabilitySetHash 等。 | 字节哈希算法本身可保留，但必须**按域隔离键空间**（域 ID 进前缀或哈希输入），否则不同域若产生相同 system+tools 字节会串桶；配方名仍不建议进键。 |

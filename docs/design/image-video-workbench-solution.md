@@ -1,5 +1,8 @@
 # 生图与视频方案
 
+> **现状校正（2026-12-11）**：文末代码索引中的 `backend/internal/app/task_creation.go` 已随 `internal/app` 删除（step 18，`9aada8da2`）；任务创建现落在 `backend/internal/task/**`，路由仍由 `backend/internal/handler` 挂载。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 ## 1. 目标与范围
 
 为普通用户提供两个独立入口：

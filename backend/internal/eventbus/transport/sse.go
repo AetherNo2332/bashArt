@@ -21,14 +21,7 @@ var errSSEReplayPagination = errors.New("eventbus: replay pagination did not con
 // ParseCursor reads ?after= and Last-Event-ID under the supplied explicit
 // policy. Invalid cursors must be rejected before SSE headers are written.
 func ParseCursor(r *http.Request, policy contract.CursorMergePolicy) (contract.Cursor, error) {
-	if r == nil {
-		return "", contract.ErrInvalidCursor
-	}
-	query := ""
-	if r.URL != nil {
-		query = r.URL.Query().Get(frame.SSECursorQuery)
-	}
-	return contract.MergeCursor(query, r.Header.Get(frame.SSECursorHeader), policy)
+	return frame.ReadCursor(r, policy)
 }
 
 // SSEConfig configures the generic SSE transport. The scope itself is supplied

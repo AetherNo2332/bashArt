@@ -1,5 +1,10 @@
 # Canvas D2 收口与 D3/D4/D5 归档裁决（2026-12-10）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：`canvas-event-consumer.ts:949-1020` 等行号（现 871 行）；W10 已把适配层抽到 `web/src/services/canvas-event-sync/`。
+> 仍有效：D2 收口结论与 D3/D4/D5 归档裁决。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 状态：已收口、已 push（2026-12-10 18:40，`3c29e92cc..8d3119cbb` → `bashart/codex/local-changes-bundle-pr9`，快进 20 commits）。
 > 本文是对 `pr189-implementation-contract.md` / `pr189-d2-independent-review.md` 的接管口裁决，不追溯改写历史 PASS/BLOCKED 印章。
 

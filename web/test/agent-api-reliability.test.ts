@@ -18,6 +18,8 @@ writeFileSync(join(dir, "agent-http-transport.ts"), readFileSync(new URL("sdk/ag
 writeFileSync(
     join(dir, "agent.ts"),
     readFileSync(new URL("services/api/agent.ts", root), "utf8")
+        // 共享游标规则是真实模块，直接指向源码而非再造一份替身。
+        .replace('"@/lib/agent/agent-event-cursor"', JSON.stringify(fileURLToPath(new URL("lib/agent/agent-event-cursor.ts", root))))
         .replace('"@/services/api/request"', JSON.stringify(requestPath))
         .replace('"@/services/api/task-text-stream"', JSON.stringify(fileURLToPath(new URL("services/api/task-text-stream.ts", root))))
         .replace('"@/services/event-bus"', JSON.stringify(fileURLToPath(new URL("services/event-bus/index.ts", root))))

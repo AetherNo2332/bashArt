@@ -1,5 +1,10 @@
 # Phase 2 · Stage 0 + Stage 1 收口记录（2026-12-08）
 
+> **现状校正（2026-12-11）**：本文是 Stage 0/1 的收口快照，记录的 `app_shrink_baseline.json` 计数（624 → 606）已被后续波次覆盖，现为 `target: 0`、`files: []`。
+> O3 守卫的结论仍然成立并已落地：`capability_dependency` 系列规则现拦截 capability/agent 包 import 业务域，债务在 `capability_dependency_baseline.json`（target=64，只能降）。
+> 「Stage 2/3 未执行」是当时状态；后续已由 step 16/18 完成。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 仓库：`AetherNo2332/bashArt`
 > PR：`#4`
 > 集成工作树：`D:\DevProjects\bashArt\.waves\phase2-o3-de`
@@ -37,7 +42,7 @@
 
 合并后 Coordinator 动作：
 - `capability_dependency_baseline.json` 83 → **76**（ark 5、task 2；无新增）。
-- `app_shrink_baseline.json` 624 → **606**（ecommerce 18 个文件删除，按 HEAD 重新生成）。
+- `app_shrink_baseline.json` 624 → **606**（2026-12-08 快照；ecommerce 18 个文件删除，按 HEAD 重新生成。2026-12-11 现为 target 0 / files []）。
 - `baseline.json`：`project.go:file_lines` 658→651、`UpdateProject:complexity` 25→24、删除 `project_workflow.go:file_lines`。
 - `cmd/server`：短剧 materializer 接线；task control claim / worker grant 装配（默认 legacy）。
 - `.env.example`：新增 `CANVAS_TASK_CLAIM_MODE`、`CANVAS_TASK_WORKER_GRANT_KEY`、`CANVAS_TASK_WORKER_ID`、`CANVAS_TASK_WORKER_CONSUMERS`、`CANVAS_TASK_WORKER_GRANT_TTL`、`CANVAS_TASK_WORKER_GRANT_ACCEPTED_KEYS` 说明。

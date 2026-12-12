@@ -1,5 +1,8 @@
 # 用户诊断包设计
 
+> **现状校正（2026-12-11）**：文中「后端实现」列的 `backend/internal/service/diagnostics.go` 已不存在——`internal/service` 现只剩 `aliases_*.go` 别名层；诊断包后端在 `backend/internal/observability/**`（`diagnostics.go`、`diagnostic_bundle.go`、`persistence/diagnostic.go`）、`backend/internal/handler/diagnostics.go` 与 `backend/internal/repository/diagnostics.go`。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 本文定义影策“导出诊断包”功能的产品流程、前端采集、后端聚合、链路关联、安全脱敏和实施边界。第一阶段 MVP 已实现安全下载脱敏诊断包；提示词、截图、自动上传和异步大包等增强能力仍按后续阶段规划。
 
 ## 目标
@@ -202,8 +205,9 @@ type ClientDiagnosticEvent = {
 
 ```text
 backend/internal/handler/diagnostics.go
-backend/internal/service/diagnostics.go
+backend/internal/service/diagnostics.go   # 2026-12-11：该文件已不存在（internal/service 只剩别名层）
 backend/internal/repository/diagnostics.go
+# 2026-12-11 现状：聚合与脱敏在 backend/internal/observability/（diagnostics.go、diagnostic_bundle.go、persistence/diagnostic.go）
 ```
 
 - Handler：绑定请求、获取当前用户、设置 ZIP 响应头并输出二进制内容。

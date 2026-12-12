@@ -1,5 +1,8 @@
 # PR3 基础能力缺口侦察报告
 
+> **现状校正（2026-12-11）**：本文是 2026-12-06 的持久作业侦察快照。侦察建议的 claim/lease/attempt/terminal 原语已落地为 `backend/internal/durablejob`；运行时 worker 在 `backend/internal/platform/worker_runtime.go`；文中 `app/*.go` 证据路径已随 `internal/app` 删除（step 18，`9aada8da2`）。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 > 日期：2026-12-06  
 > 工作树：`F:\Trae projects\open-ai-canvas-pr3`  
 > HEAD：`827416222ce323d81f3d33a60f33cc6d049719c3`  

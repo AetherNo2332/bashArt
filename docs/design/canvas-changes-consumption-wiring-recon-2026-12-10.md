@@ -1,5 +1,10 @@
 # 画布 changes 接线差距复核与施工定稿（2026-12-10）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：`canvas-event-consumer.ts` 的行号（`:697`、`:698-715` 等）在 W7/W10 重构后已漂移，现文件 871 行；判定语义未变。
+> 仍有效：E-A/E-B 结论与「receipt 只作等值证据、不直接安装」口径。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 触发：用户指出「后端 `Receipt.Changes` 已投递、前端 client 也存了 `state.change.changes`，但业务侧零消费，仍按 revision 全量回读 + 30s/2s 轮询；12-05 报告 §5 的 P0 至今未落地」。
 > 性质：**接线（wiring）差距，不是架构差距**。后端内核与前端类型层均已就位，缺的是把已投递的 changes 接到消费路径上。
 > 上游：`canvas-perf-opportunities-recon.md` §5 P0（12-05 原始诉求）、`canvas-write-receipt-canvas-event-chain-design-2026-12-10.md`（D1–D5 裁决）、`canvas-field-native-write-design-2026-12-09.md`。

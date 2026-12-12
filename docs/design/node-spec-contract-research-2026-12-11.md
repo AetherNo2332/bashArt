@@ -1,5 +1,7 @@
 # 画布节点 spec 的三层缺口：声明 → 门面 → 消费
 
+> **口径更新（2026-12-12 画布节点数据模型定稿，进一步取代下方 cutover 口径）**：权威真相见 `docs/design/canvas-node-data-model-2026-12-12.md`。下方口径更新块中的「读取统一走 `generationSpec` 单一真相」「平铺镜像键随批次整体删除」「spec 是提交快照合同」均已过时：设定域改名 `generationSettings`（画布可编辑设定属性，快照归 `task`），读取走内容域 / 设定域门面、冻结走 `buildGenerationSubmission`；平铺字段从**画布存储**移除、wire payload 由冻结函数按需渲染（不是简单删除）。下方块与全部侦察结论保留为 2026-12-11/12 历史证据，执行以新数据模型为准。
+
 日期：2026-12-11  
 状态：研究结论，未改动业务代码  
 范围：`web/src/lib/canvas/canvas-capability.generated.json`（schemaVersion `canvas-capabilities/v7`，21 个 type 条目 = 20 base + 1 variant，473 个字段声明）→ `capability-manifest.ts`（声明门面）→ `generation-contract.ts`（合同门面）→ 各消费者

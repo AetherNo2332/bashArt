@@ -1,5 +1,8 @@
 # S4 资源引用 / 生命周期 / representation 施工文档
 
+> **现状校正（2026-12-11）**：本文是 S4 施工合同快照。落地包为 `backend/internal/assets/**`（含 `adminstorage`、`library`、`resource`）与 `backend/internal/storage/**`；`internal/app` 已删除（step 18，`9aada8da2`），文中 `app/resource_*.go`、`asset_library.go` 等证据路径失效。§迁移编号「不复用上游 v75+」口径已被 v78 取代：fork 运行时迁移固定 v78，新迁移在其后编号。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 > 上位总纲：[基础能力前置总纲](../foundational-capability-prerequisites.md)
 > 侦察依据：[资源生命周期侦察](../foundational-capability-recon-2026-12-06/02-resource-lifecycle.md)
 > 施工编排：[基础能力施工分工编排](README.md)
@@ -497,7 +500,7 @@ go test ./internal/database -run 'Migration|MediaVersion|Resource' -count=1
 | S5 配置/策略 | 容量策略仍读现有 runtime policy | 不新增 env/feature 开关；不绕过 policy |
 | task 控制面 | task/task log/result 只作为引用源 | 不改任务状态机、ExecutionLease、结果路由 |
 | 媒体本地优先 | 只统计服务端对象；浏览器本地对象不在 S4 容量内 | 不实现上传/摄取/缓存 |
-| 迁移编号 | 新增表/字段/回填的迁移函数 | 编号和顺序由汇总阶段统一分配；不复用上游 v75+ 编号 |
+| 迁移编号 | 新增表/字段/回填的迁移函数 | 编号和顺序由汇总阶段统一分配；不复用上游已用号（原文「v75+」为当日边界；2026-12-11 实测 fork Agent 运行时到 v78、上游到 v77） |
 
 汇总阶段责任：
 

@@ -1,5 +1,10 @@
 # Canvas 能力包契约导出与前端消费：侦察定稿（C1）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：文中 `internal/app` 导出路径与「前端消费后端能力清单」的落点；`internal/app` 已删除，导出在 `cmd/export-agent-tool-schema` 与各能力包。
+> 前端消费面现状见权威文档 §7。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 侦察日期：2026-12-10。本轮只读，未改代码、未 commit/push。
 > 上游裁决：`t8-penguin-canvas-design-borrowing-2026-12-09.md`（机器可读 manifest 条件性项）、`canvas-field-native-write-design-2026-12-09.md` §11（字段行原生化）。
 

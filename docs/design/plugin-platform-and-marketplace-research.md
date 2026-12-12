@@ -1,5 +1,8 @@
 # 插件机制现状、对外回应与插件市场演进调研
 
+> **现状校正（2026-12-11）**：本文是 2026-09-06 的调研快照。§E6–E12 与验收命令引用的 `backend/internal/service/plugin_management.go`、`protocol_plugins.go`、`protocol_registry.go` 均已不存在——`internal/service` 现只剩 `aliases_*.go` 别名层（16 个文件）；插件管理落在 `backend/internal/plugincenter/**`，支付插件在 `backend/internal/payment/**`，声明式协议在 `backend/internal/protocol/**`。文中 `go test ./internal/service -run ...` 需改到上述包。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 > 状态：调研与建议，未实施；不是现有能力承诺。
 > 基线：2026-09-06，本地工作区 HEAD `df94c3bd`。未修改运行时代码、部署、数据库或现有用户文件。
 > 范围：影策内部的 Provider、应用/UI、编辑器与支付插件。旧版 Codex App 连接插件已删除，不再作为扩展系统的一部分。
@@ -288,6 +291,7 @@ API Key 由宿主保管。凡需代签名或供应商请求的能力，应通过
 go test ./internal/protocol -run 'Test(ParsePluginPackage|DeclarativeManifest|ManifestAgentMapsRequestAndResponse|ManifestMapsSynchronousTextResponse)' -count=1
 go test ./internal/payment -run 'TestRPCProvider' -count=1
 go test ./internal/service -run 'Test(ApplicationPluginUsesUserStateUnderPlatformAvailability|UploadedManifestCannotClaimUserActivationScope|ArtCritiqueIsUserToggleableApplication|PaymentPluginUpgradeBlockedByActiveOrders|PaymentPluginRemovalAllowedAfterOrdersFinish)$' -count=1
+# 2026-12-11：`internal/service` 现只剩别名层，这些用例应改到 `./internal/plugincenter/...` 与 `./internal/payment/...`
 ```
 
 分别验证已有包合同/声明式映射、支付 RPC 合同/错误处理、应用启用策略/支付生命周期守卫。服务测试使用测试内存数据库或临时目录，没有迁移用户数据库。

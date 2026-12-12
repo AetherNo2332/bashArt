@@ -1,5 +1,10 @@
 # 前端业务真相副本退场：门槛复核（第二批侦察）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：§3「`backend/internal/app/` 当前未提交改动」等拆空并行判定；`internal/app` 已删除。
+> 仍有效：四处语义（草稿保护/账号切换写回/agent 冲突重放/写后 gap）仍不可强删。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 状态：**只读侦察 + 主 agent 复核结论**，2026-12-09 19:44。未改任何文件、未 commit / push。
 > 性质：`frontend-write-aggregation-vs-truth-copy-2026-12-09.md` 的**配套门槛复核**，纳入同一专项体系。第一批（journal 解耦 + draft 归位）已施工，本文复核第二批（删 `acknowledgedProjects`/rebase + 拿 hydrate 加速收益）的触发条件。
 > 侦察 agent：history-s1-scout（历史投影）、d2-rebase-scout（D2 事件链）；主 agent 逐条复核关键证据。

@@ -1,5 +1,10 @@
 # 专题 F · `eventbus` 通用事件通道施工与并行隔离方案
 
+> **现状校正（2026-12-11）**：本文是 eventbus 施工方案，文中引用的 `backend/internal/app/service.go`、`app/agent_wake_notify.go`、`app/text_replay_cache.go` 等坐标已失效（`internal/app` 已删除）。
+> 对应实现现分布在 `internal/eventbus/{bus,contract,frame,transport}`、`internal/task/application/replay_cache.go` 与 `cmd/server/bootstrap/`；eventbus 的竖切四层是各能力包内部子包**互不相同**的一个实例，不是全仓模板。
+> 「canvas WS + Redis 发布点」叙述仍成立，只是宿主接线位置改为 `cmd/server/bootstrap`。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 日期：2026-12-08
 > 分支：`codex/topic-f-eventbus`（工作树 `D:\DevProjects\bashArt\.waves\topic-f-eventbus`，基线 `c231578e6`）
 > 上游依据整理自：
@@ -31,12 +36,12 @@
 PR #4 + Wave A/B/C 合入后，以下重复机制仍在各域独立实现：
 
 ### 2.1 后端传输与游标散落点
-- **canvas WS + Redis**：`backend/internal/canvas/realtime.go:162-171`（`PublishCanvasChange`）、`backend/internal/app/service.go:258`（post-commit 通知触发点）；Redis pub/sub 失败仅日志告警，靠客户端低频核对兜底。
-- **task 文本 SSE + 进程缓存**：`backend/internal/handler/routes.go:266-327`（`after` / `Last-Event-ID` 双解析取策略 + SSE 写帧）与 `backend/internal/app/text_replay_cache.go:28`（`CachedTaskTextReplay`）。
+- **canvas WS + Redis**：`backend/internal/canvas/realtime.go:162-171`（`PublishCanvasChange`）、`backend/internal/app/service.go:258`（历史路径；该目录已删除，post-commit 通知触发点现随宿主接线在 `cmd/server/bootstrap/`）；Redis pub/sub 失败仅日志告警，靠客户端低频核对兜底。
+- **task 文本 SSE + 进程缓存**：`backend/internal/handler/routes.go:266-327`（`after` / `Last-Event-ID` 双解析取策略 + SSE 写帧）与 `backend/internal/app/text_replay_cache.go:28`（历史路径；`CachedTaskTextReplay` 现为 `internal/task/application/replay_cache.go`）。
 - **agent 运行/内部/唤醒 SSE**：
   - `backend/internal/handler/agent.go:25,456-478`（`registerAgentEventStreamRoute`：`Last-Event-ID` / `?after=`）
   - `backend/internal/handler/internal_agent.go:457`（`Last-Event-ID` header 优先）
-  - `backend/internal/handler/agent_wake_stream.go:31-40` 与 `backend/internal/app/agent_wake_notify.go:97-99`（`AgentWakeSubscription`）
+  - `backend/internal/handler/agent_wake_stream.go:31-40` 与 `backend/internal/app/agent_wake_notify.go:97-99`（历史路径；现随 Agent 唤醒接线在 `cmd/server/bootstrap/` 与 `internal/agent/**`）
 - **电商 agent SSE**：`backend/internal/handler/ecommerce_agent_stream_routes.go:15-28`（独立 SSE 心跳与取消）。
 - **明确排除（不入总线）**：`handler/custom_proxy.go`、`handler/system_proxy_stream.go`（上游 SSE 透传）、`handler/drama_routes.go`、`handler/ecommerce_skill_catalog_routes.go`（静态/归档下载流）。
 

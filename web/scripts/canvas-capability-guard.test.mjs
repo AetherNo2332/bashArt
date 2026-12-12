@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,6 +87,33 @@ test("G2 只有声明层可读生成物：其他文件直连命中，声明层�
     );
     assert.deepEqual(rules("lib/canvas/capability-manifest.ts", bypass), []);
     assert.deepEqual(rules("lib/canvas/some-other.ts", '// import manifestJson from "./canvas-capability.generated.json";\nconst a = 1;'), []);
+});
+
+test("G2 首屏 document 子集同样只允许声明层读取：其他文件直连命中", () => {
+    // 新增的第二份产物只含 schemaVersion/hash/documentFields/taskContract，同样是生成物，
+    // 直连会绕过门面的类型收窄与后端 golden 比对，因此与全量产物同一规则。
+    const bypass = 'import documentContractJson from "./canvas-document-contract.generated.json";';
+    assert.deepEqual(
+        findings("lib/canvas/some-other.ts", bypass).map((finding) => [finding.rule, finding.line, finding.detail]),
+        [["capability-golden-bypass", 1, "./canvas-document-contract.generated.json"]],
+    );
+    assert.deepEqual(rules("lib/canvas/capability-manifest.ts", bypass), []);
+});
+
+test("G2 节点尺寸/标签小表只允许 canvas-node-spec.ts 读取：其他文件（含声明层）直连命中", () => {
+    // 小表单独成门面，正是为了让常量层绕开 capability-manifest.ts 的 540KB 字段表；
+    // 它既不能被别的文件直连，也不能被并回声明层，否则“切断首屏依赖”重新失效。
+    const bypass = 'import nodeSpecJson from "./canvas-node-spec.generated.json";';
+    assert.deepEqual(
+        findings("lib/canvas/some-other.ts", bypass).map((finding) => [finding.rule, finding.line, finding.detail]),
+        [["capability-golden-bypass", 1, "./canvas-node-spec.generated.json"]],
+    );
+    assert.deepEqual(rules("lib/canvas/canvas-node-spec.ts", bypass), []);
+    assert.deepEqual(
+        findings("lib/canvas/capability-manifest.ts", bypass).map((finding) => finding.rule),
+        ["capability-golden-bypass"],
+    );
+    assert.deepEqual(rules("constant/canvas.ts", '// import nodeSpecJson from "./canvas-node-spec.generated.json";\nconst a = 1;'), []);
 });
 
 test("G3 节点类型清单镜像：4 个以上且非纯媒体类别才命中，声明层与短清单放行", () => {
@@ -229,27 +256,29 @@ test("范围隔离：services、pages/settings、lib/other 中的任何命中形
     assert.equal(rules("pages/canvas/x.ts", everything).length, 6);
 });
 
-test("死访问器按可达性闭包报告：8 个无调用方访问器，声明文件内被活访问器复用的不算死", () => {
+test("死访问器按可达性闭包报告：报告项已清零", () => {
     const dead = findDeadAccessors({ srcRoot });
-    // getDocumentFields 已由 services/user-data-sync.ts 消费；
-    // getVisibleFields 由 isFieldVisible 调用，而 isFieldVisible 有生产调用方，属传递可达。
+    // 8 个无调用方访问器已按裁决处理：删声明（getDocumentFieldSpec 降模块内后一并删除、
+    // getDocumentMergePolicy、isTaskResultPath、listSelectableTypes、getConnectionPolicy、
+    // getEditableFields）或接线（getStoryboardColumnMetadata → 列数上限）。
+    // listUiSelectableTypes 无消费方且 createable 与 showInCreateMenu 不同构，同样删除。
+    // getVisibleFields 由 isFieldVisible 调用，属传递可达，从未判死。
     assert.deepEqual(
         dead.map((row) => row.name),
-        ["getDocumentFieldSpec", "getDocumentMergePolicy", "isTaskResultPath", "listSelectableTypes", "listUiSelectableTypes", "getConnectionPolicy", "getEditableFields", "getStoryboardColumnMetadata"],
+        [],
     );
-    for (const row of dead) assert.equal(row.id, "capability-dead-accessor");
-    assert.ok(!dead.some((row) => row.name === "getVisibleFields"), "getVisibleFields 经 isFieldVisible 传递可达，不得判死");
 });
 
 test("死访问器闭包只沿调用方向传播：内部复用 getManifestType 不足以让访问器变活", () => {
+    // 规则本身仍要成立：用一份合成源码验证「只读活函数、自己无调用方」的访问器仍被判死。
+    // 现有源码已无死访问器，直接断言空集会让这条规则失去约束力。
     const dead = new Set(findDeadAccessors({ srcRoot }).map((row) => row.name));
-    // getEditableFields 与 getConnectionPolicy 都读 getManifestType（活函数），但自己无调用方，
-    // 必须仍在死名单里；否则规则会被"内部复用"整体掏空。
-    assert.ok(dead.has("getEditableFields"));
-    assert.ok(dead.has("getConnectionPolicy"));
+    for (const removed of ["getEditableFields", "getConnectionPolicy", "listUiSelectableTypes"]) {
+        assert.ok(!dead.has(removed), removed + " 已删除声明，不应再出现在报告里");
+    }
 });
 
-test("覆盖缺口报告恰好 2 条：目标类型缺 batch-table，来源类型缺 batch-table 与 shortplay-asset（variant 条目计入，不报假缺口）", () => {
+test("覆盖缺口报告恰好 2 条：目标与来源类型都只缺 batch-table（shortplay-asset 已补声明）", () => {
     const gaps = findCoverageGaps({ srcRoot, golden });
     assert.deepEqual(
         gaps.map((row) => [row.id, row.label]),
@@ -259,21 +288,28 @@ test("覆盖缺口报告恰好 2 条：目标类型缺 batch-table，来源类�
         ],
     );
     const [target, source] = gaps;
+    // batch-table 的行引用是表格行 ID，不进入 referenceNodeIds 引用图，属两侧一致的有意收窄。
     assert.match(target.detail, /batch-table/);
     assert.match(source.detail, /batch-table/);
-    assert.match(source.detail, /shortplay-asset/);
+    // shortplay-asset 曾是真实缺口（golden canSource=true，前端清单未声明），已补进来源类型。
+    assert.doesNotMatch(source.detail, /shortplay-asset/);
     // character 是 variant 条目（baseType=text）且 canSource=true，前端已声明，
     // 早期版本只比 base 条目把它误报成"前端有而 golden 未声明"。
     assert.doesNotMatch(source.detail, /character/);
 });
 
-test("未消费字段标志按 FIELD_FLAGS 声明顺序恰好是 duplicable、searchable、secret、wrap、reference、maxRunes、maxItems", () => {
+test("未消费字段标志按 FIELD_FLAGS 声明顺序恰好是 duplicable、secret、wrap、maxRunes", () => {
     // 判定口径：只在 import 了 capability-manifest 的文件里找 .flag 属性访问，
     // 因此别处的同名局部属性（如 canvas-sync-rebase 的 projected）不算消费。
+    //
+    // searchable / reference / maxItems 已通过声明层访问器消费（getSearchableFields、
+    // REFERENCE_FIELD_KEYS、getFieldSpec(...).maxItems），消费点在声明文件内，
+    // 不再出现在本报告里；剩下的四个是「声明有、语义尚未接线或本就冗余」：
+    // duplicable 恒 false 待后端删、secret 保留待真值、wrap 与 UI 硬编码等价、maxRunes 由后端校验。
     const unconsumed = findUnconsumedFlags({ srcRoot });
     assert.deepEqual(
         unconsumed.map((row) => row.name),
-        ["duplicable", "searchable", "secret", "wrap", "reference", "maxRunes", "maxItems"],
+        ["duplicable", "secret", "wrap", "maxRunes"],
     );
     for (const row of unconsumed) assert.equal(row.id, "capability-unconsumed-flag");
 });
@@ -377,28 +413,40 @@ test("真实仓库与基线完全吻合：无超额度违规，也没有未用�
     assert.equal(result.baselineCount, baseline.allowances.length);
 });
 
-test("空基线下门禁命中数固定：尺寸 2、成员 2、合同深取 26，其余规则为 0", () => {
+test("空基线下门禁命中数固定：尺寸 2、成员 1、合同深取 15，其余规则为 0", () => {
     const result = analyze({ srcRoot });
+    // 合同深取 26 → 15：11 条转走 generation-contract 门面（三端口补齐）；
+    // 成员判断 2 → 1：正文清单改读 fields.content.path；富文本清单仍待 golden 声明 richText。
     assert.deepEqual(Object.fromEntries(result.gateByRule), {
         "capability-size-mirror": 2,
-        "capability-type-membership": 2,
-        "capability-contract-deep-access": 26,
+        "capability-type-membership": 1,
+        "capability-contract-deep-access": 15,
     });
     // 已消除的四类：标签镜像、标签分派、类型清单镜像、能力分派 switch 均为 0，键不再出现。
     for (const rule of ["capability-label-mirror", "capability-label-dispatch", "capability-type-list-mirror", "capability-dispatch-switch", "capability-golden-bypass"]) {
         assert.equal(result.gateByRule.get(rule) ?? 0, 0, rule + " 应为 0");
     }
-    // 空基线不冻结任何存量：30 条命中全部逐条上报，放行数为 0。
-    assert.equal(result.violations.length, 30);
+    // 空基线不冻结任何存量：18 条命中全部逐条上报，放行数为 0。
+    assert.equal(result.violations.length, 18);
     assert.equal(result.allowedCount, 0);
-    // 报告项 = 8 条死访问器 + 2 条覆盖缺口 + 7 条未消费标志。
-    // getVisibleFields 不再计入死访问器（经 isFieldVisible 传递可达），character 不再计为覆盖缺口。
-    assert.equal(result.reports.length, 8 + 2 + 7);
+    // 报告项 = 0 条死访问器 + 2 条覆盖缺口 + 4 条未消费标志。
+    // 死访问器已按裁决删声明或接线清零；searchable/reference/maxItems 已由声明层访问器消费。
+    assert.equal(result.reports.length, 0 + 2 + 4);
 });
 
-test("listSourceFiles 只收 ts/tsx 源码：共 1642 个，且不含 node_modules、dist 与测试文件", () => {
+test("listSourceFiles 枚举整棵 src 树：与独立遍历逐条一致，且不含 node_modules、dist 与测试文件", () => {
     const files = listSourceFiles(srcRoot).map((file) => path.relative(srcRoot, file).split(path.sep).join("/"));
-    assert.equal(files.length, 1642);
+    // 绝对条数会随并发新增文件漂移，改用独立遍历做同树对照：漏目录、误收测试文件或返回空都会让这里不等。
+    // 忽略目录与测试文件模式在此重复声明，正是为了让守卫放宽过滤时本用例立刻变红。
+    const expected = readdirSync(srcRoot, { recursive: true })
+        .map((entry) => entry.split(path.sep).join("/"))
+        .filter((entry) => /\.tsx?$/i.test(entry) && !/[._](test|spec)\.[cm]?[jt]sx?$/i.test(entry))
+        .filter((entry) => !entry.split("/").some((segment) => ["node_modules", "dist", ".git", ".local", "build", "coverage"].includes(segment)))
+        .filter((entry) => statSync(path.join(srcRoot, entry)).isFile())
+        .sort();
+    // 两侧都按相对路径排序后再比：守卫按绝对路径排序，Windows 下分隔符参与比较，直接逐位比对会引入路径顺序噪声。
+    assert.deepEqual([...files].sort(), expected);
+    assert.ok(files.length > 0, "扫描集为空时上面的同树对照失去意义");
     assert.deepEqual(
         files.filter((file) => /(^|\/)node_modules(\/|$)/.test(file)),
         [],

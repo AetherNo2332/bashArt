@@ -1,5 +1,10 @@
 # Task 控制面重构交接断点（2026-12-06）
 
+> **现状校正（2026-12-11）**：本文是 2026-12-06 的交接断点，其中的守卫与文件计数均为历史快照。
+> `internal/app` 已于 step 18 删除；`app_shrink_baseline.json` 现为 `{"version":2,"target":0,"files":[]}`，不再是「v2，1146 个文件，其中生产 634」。
+> 「`app/canvas_*` 与 `canvas/tasks` 旧实现退出」已完成：画布写入口现为 `Repository.UpsertCanvasDocument` / `DeleteCanvasProject`，task 画布适配在 `internal/task/canvasbinding`。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 本文件是 PR #3 系列重构的**交接断点**，只记录"做到哪、证据是什么、下一步谁做"。施工细节、契约语义与债务定义以 [task 控制面施工文档](task-control-plane-construction.md) 为准；app 拆空的总规划见 [app 组合根拆空规划](app-composition-root-cutover-plan.md)。
 
 ## 1. 断点坐标
@@ -50,7 +55,7 @@
 
 ### 2.5 架构守卫
 
-- `internal/app` 收缩守卫：`internal/app:file:new` 硬拦新增生产文件；守卫只看生产文件清单，不统计行数、导出声明或测试文件。清单 `architecture/app_shrink_baseline.json`（v2，1146 个文件，其中生产 634）取自已提交内容而非工作区。
+- `internal/app` 收缩守卫：`internal/app:file:new` 硬拦新增生产文件；守卫只看生产文件清单，不统计行数、导出声明或测试文件。清单 `architecture/app_shrink_baseline.json`（当时为 v2，1146 个文件，其中生产 634；2026-12-11 现为 `target: 0`、`files: []`）取自已提交内容而非工作区。
 - 额度改善后未下调、文件删除后条目残留都会报 `stale_baseline`，但只作 advisory；新增文件或新增额度仍失败。
 - 同轮把输出整形与用户可读错误分类下沉到 `internal/task`，`app` 两个文件净减约 450 行，作为"只减不增"的第一个真实样本。
 
@@ -114,7 +119,7 @@
 ### 5.4 当前硬约束
 
 - `CAPABILITY-APP-SHRINK-01` 已收敛为文件清单门禁：B2 不得新增 app 生产文件；还债方式是把接线移到 `cmd/server` 或域包，不是往 `app_shrink_baseline.json` 加文件。
-- 每片结束必须报告 `git diff --stat -- backend/internal/app`；净增即视为未达切片退出条件，登记债务后才能进入下一片。
+- 每片结束必须报告 `git diff --stat -- backend/internal/app`（该目录已于 step 18 删除）；净增即视为未达切片退出条件，登记债务后才能进入下一片。
 - 每片只跑本片窄检查；全量测试、构建和跨包 sweep 留到汇总阶段。
 
 ## 6. 协作与提交纪律

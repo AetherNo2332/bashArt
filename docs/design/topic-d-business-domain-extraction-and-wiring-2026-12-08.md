@@ -1,5 +1,10 @@
 # 专题 D · 业务域拆包、消费侧 Wiring 与 Task 控制面收尾施工方案
 
+> **现状校正（2026-12-11）**：本文是专题 D 的施工方案，「截至 `c231578e6`，`backend/internal/app` 仍存留 624 个生产文件」是 2026-12-08 快照。
+> `internal/app` 已于 step 18（`9aada8da2`）删除；文中「app 文件预留映射口 / app 分片」的验证手段随之失效。
+> 拆包结论已落地：业务域现为 11 个包 / 730 个生产文件（`canvas`、`drama`、`shortplay`、`ecommerce*`、`project`、`creationplatform`、`platform`、`canvascommand`），能力包 43 个 / 700 文件。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 日期：2026-12-08
 > 分支：`codex/phase2-o3-de`（基线 `c231578e6`）
 > 前置依赖：**O3 能力包依赖方向守卫（Stage 0）合入后执行**
@@ -9,7 +14,7 @@
 
 ## 1. 范围与定位
 
-波 A / B / C 已完成通用能力（`billing`、`ark`、`tools`、`provider`、`agentcontext`、`agentmemory`、`agentprofiles` 等）与 `task` 控制面 `canvas` 段的 0→1 闭环；截至 `c231578e6`，`backend/internal/app` 仍存留 **624** 个生产 `.go` 文件，其中三大垂直业务域与创作/项目域文件及消费侧胶水占比如下：
+波 A / B / C 已完成通用能力（`billing`、`ark`、`tools`、`provider`、`agentcontext`、`agentmemory`、`agentprofiles` 等）与 `task` 控制面 `canvas` 段的 0→1 闭环；截至 `c231578e6`，`backend/internal/app` 仍存留 **624**（历史值；该目录已于 step 18 删除）个生产 `.go` 文件，其中三大垂直业务域与创作/项目域文件及消费侧胶水占比如下：
 
 | 专题切片 | 涉及 `internal/app` 存量 | 目标核心域包（已建 / 待建） | 相关 `taskadapters` | 相关 `internal/service` 别名 |
 | --- | --- | --- | --- | --- |

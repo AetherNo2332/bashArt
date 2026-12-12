@@ -1,5 +1,11 @@
 # Wave 0 基线红灯对照记录（2026-12-07）
 
+> **现状校正（2026-12-11）**：本文件是历史施工快照，保留当时的批次、数字与证据，不再作为现状依据。
+> 「`internal/app` 是迁移债务容器 / 待清零 / 现有 624 个生产文件」已被 step 18（提交 `9aada8da2`）推翻：`backend/internal/app` 目录已删除，`app_shrink_baseline.json` 现为 `{"version":2,"target":0,"files":[]}`，语义是「不得再出现该目录的生产文件」。
+> 「service 是 app 的别名层」同样失效：`internal/service` 现直接别名到域包与能力包门面（`aliases_*.go` 共 16 个文件）。
+> 角色划分改由 `backend/internal/architecture/package_roles.go` 登记：foundation 13 包 / 115 文件、capability 43 / 700、business_domain 11 / 730、agent 5 / 247；未登记的新顶层包直接失败。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 仓库：`AetherNo2332/bashArt`
 > PR：`#4`
 > 基线：`codex/pr3-takeover` / `319d401dcc24e4978523deda850f1d3398dbb2c6`
@@ -12,7 +18,7 @@
 | 构建 | `go build -p 1 ./...` | 通过，退出码 0，约 396 秒 |
 | 架构守卫 | `go test -count=1 ./internal/architecture` | 通过，`ok yingce/backend/internal/architecture 8.092s` |
 | 基线差额检查 | `go run ./cmd/check-architecture-baseline --base 319d401dcc24e4978523deda850f1d3398dbb2c6` | 失败，4 条既有 `baseline_change` 发现 |
-| `app` 文件清单 | 读取 `app_shrink_baseline.json` | 624 条，符合 PR 基线 |
+| `app` 文件清单 | 读取 `app_shrink_baseline.json` | 624 条（2026-12-07 历史值；现为 target 0 / files []），符合 PR 基线 |
 
 `check-architecture-baseline` 的失败项均来自既有 `baseline-moves.json` 证据，与 Wave A 写域无关：
 

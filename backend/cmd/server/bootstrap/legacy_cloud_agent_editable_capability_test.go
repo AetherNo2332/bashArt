@@ -45,7 +45,7 @@ func TestCloudAgentPreciseEditableProjectionPrunesServiceFields(t *testing.T) {
 func TestCloudAgentStructuredReadIncludesEditableCollections(t *testing.T) {
 	row := map[string]any{"id": "row-1", "shotNumber": 1.0, "durationSeconds": 5.0, "plotDescription": "Shot", "mustHave": []any{"costume"}, "optionalDetails": []any{"smoke"}, "characters": []any{map[string]any{"characterName": "Alice", "characterDescription": "Hero"}}, "imagePromptTemplateVariables": map[string]any{"subject": "Alice"}, "sourceStartMs": 0.0, "sourceEndMs": 1000.0}
 	view := cloudAgentStoryboardState(map[string]any{"rows": []any{row}}, 0, cloudAgentProjectionDetail)
-	read := view["rows"].([]map[string]any)[0]
+	read := view["rows"].([]any)[0].(map[string]any)
 	if read["mustHave"] == nil || read["imagePromptTemplateVariables"] == nil || read["sourceEndMs"] != 1000.0 {
 		t.Fatalf("editorial fields missing from precise read: %#v", read)
 	}

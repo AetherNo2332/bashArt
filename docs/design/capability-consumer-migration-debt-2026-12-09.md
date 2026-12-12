@@ -1,5 +1,10 @@
 # 能力包消费者迁移债务登记机制（2026-12-09）
 
+> **现状校正（2026-12-11）**：本文的登记机制（人读统筹 + 三份机器基线互引）仍然有效，但其中与 `internal/app` 相关的计数已过时。
+> `app_shrink_baseline.json` 现为 `{"version":2,"target":0,"files":[]}`，不是「589 文件」也不是「624/625」；`internal/app` 目录已删除。
+> `internal/service` 已直接别名到域包/能力包门面（16 个文件），不再经 `app` 转发，`CM-MIG-BE-01`（service 别名改指）已随 step 18 完成。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > **性质**：机制设计 + 首批债务登记。**不改生产代码、不改任何基线、不迁消费者、不派发施工**。
 > **触发**：用户诉求「建包只是暂时不迁消费者但是需要登记消费者的技术债位置，后续专门做消费者包重构时一次性把所有能力包的消费处全部安排迁移」。补齐 `AGENTS.md` §10.10「侦查调用点并登记迁移债务」目前缺少统一落点的缺口。
 > **证据口径**：HEAD `c3ec25c13f9ea6f1e6f03f0f9fc941437cffee5c`（2026-12-08 16:11）。写作期间工作区另有并发 session 的未提交改动（`web/**` event-bus 及其他文件），本文引用的所有消费点文件均不在其写域；取证用 Glob/Grep/Read + 既有审计文档，未修改任何被读文件。**§4 全部条目均为当前快照，需消费者专项批次核对**。
@@ -14,7 +19,7 @@
 | 1 | 建立**双批次契约**：建包批次只做「包 + 门面 + DTO + 债务登记」，消费者迁移专项批次统一排期、按能力包分组、一次性把所有能力包的全部消费处迁到门面。 |
 | 2 | 本文 §2 的登记表是**人读的唯一统筹入口**；三份基线是**机器门禁事实源**。两者用 ID 互引，**不复制内容、不重复维护**。 |
 | 3 | 首批登记 **22 条**：后端 17 条（接线层 3 组 + O3 基线按来源包聚合 14 组），前端 5 条（配置双真相 2 组 + 公共层反依赖 1 组 + 重复纯规则 2 组）。 |
-| 4 | 审计快照与当前 HEAD 存在计数漂移（service 652→621、handler 711→827、O3 46→66、app-shrink 624→589、前端 `agentDefinitionId` 7→11），**一律双口径登记、标「待核对」，不擅自改写审计结论**。 |
+| 4 | 审计快照与当前 HEAD 存在计数漂移（service 652→621、handler 711→827、O3 46→66、app-shrink 624→589→0、前端 `agentDefinitionId` 7→11），**一律双口径登记、标「待核对」，不擅自改写审计结论**。 |
 | 5 | 本文不迁任何消费者；所有坐标标注「当前快照，需消费者专项批次核对」。 |
 
 ---
@@ -23,15 +28,16 @@
 
 ### 1.1 建包批次（能力包成型批次）
 
-沿用 `AGENTS.md:314-322` §10.10 的交付边界，并**把债务登记升级为强制交付物**：
+沿用 `AGENTS.md` §10.10 的交付边界，并**把债务登记升级为强制交付物**：
 
 | 做 | 不做 |
 | --- | --- |
 | 新建/扩展能力包；定义 DTO、协议、类型、错误与授权语义；把 `app` 实现收为门面或删无调用包装 | 不把 canvas / ecommerce / drama / shortplay / cloud agent 等消费者切到新包 |
 | 侦查调用点（grep + `codegraph impact`）并**随包登记消费者债务** | 不替换旧调用点、不端到端打通、不为迁移改造消费者状态机 |
-| 登记门面符号、目标导入路径、旧路径类型、批次归属、退出条件 | 不补齐迁移测试、不跑全量验收 |
+| 登记门面符号、目标导入路径、旧路径类型、批次归属、退出条件 | 不跑未迁移消费者的全量验收 |
+| 同批迁移/改写建包搬迁或改契约触及的测试（`AGENTS.md` §10.11） | 把测试留给消费者迁移批次 |
 
-**登记时机**：门面/DTO 落盘即登记，**先登记后合入**。一个建包 PR 若没有对应债务条目，视为交付不完整；波次退出条件仍是「包、门面、DTO/协议成立」（`AGENTS.md:322`），债务登记是附加的必交物，不把迁移完成度算进建包批次。
+**登记时机**：门面/DTO 落盘即登记，**先登记后合入**。一个建包 PR 若没有对应债务条目，视为交付不完整；波次退出条件仍是「包、门面、DTO/协议成立 + 本批测试同批改完」（`AGENTS.md` §10.10），债务登记是附加的必交物，不把迁移完成度算进建包批次。
 
 ### 1.2 消费者迁移专项批次
 
@@ -94,8 +100,8 @@
 | 基线 | 机器语义 | 与本表的关系 | 去重/同步规则 |
 | --- | --- | --- | --- |
 | `backend/internal/architecture/capability_dependency_baseline.json` | O3 AST 守卫的 allowance 清单，HEAD 实测 **66 条**；只减不增 + stale 报错 + `internal/agent/*` 零豁免 | 本表 `CM-BE-*` 的 O3 组按**来源包聚合 14 条**，每条关联一组 baseline ID；baseline 的 `reason` 不复制 | 消一条违例必须同 PR 删对应 allowance，否则 `capability_dependency_stale` 红；删了 allowance 未销账则本表补销账 |
-| `backend/internal/architecture/app_shrink_baseline.json` | 文件级冻结清单，HEAD 实测 **589 文件**（12-07 审计记 624/625，快照漂移）；只禁新增，删空仅告警 | 本表登记**消费点坐标**而非文件清单；只按路径互引，不复制 589 条文件名 | app 文件数下降不作为本表销账依据；本表销账也不自动改 app-shrink（后者靠独立清零波次） |
-| `web/scripts/architecture-baseline.json` | 前端 import 规则 allowance，HEAD 实测 **132 条**；`lib/services → stores` 冻结 | 本表 `CM-FE-03` 等只登记**消费点 + 对应 baseline ID**（如 `src/lib/agent/model-requirements.ts:3:@/stores/use-config-store`），不重列 132 条 | 迁完同 PR 删对应 allowance；`eslint no-restricted-imports` 绿才算退出 |
+| `backend/internal/architecture/app_shrink_baseline.json` | 文件级冻结清单（12-09 时为 HEAD 实测 **589 文件**，12-07 审计记 624/625；2026-12-11 现为 `target: 0`、`files: []`，即禁止再出现该目录生产文件） | 本表登记**消费点坐标**而非文件清单；只按路径互引，不复制 589 条文件名 | app 文件数下降不作为本表销账依据；本表销账也不自动改 app-shrink（后者靠独立清零波次） |
+| `web/scripts/architecture-baseline.json` | 前端 import 规则 allowance，`version=2` 共 **128 条**（额度合计 132，等价旧格式行号条目 132 条）；`lib/services → stores` 冻结 | 本表 `CM-FE-03` 等只登记**消费点 + 对应 baseline ID**（如 `src/lib/agent/model-requirements.ts:@/stores/use-config-store`），不重列 128 条 | 迁完同 PR 删对应 allowance 或下调 `max`；`eslint no-restricted-imports` 绿才算退出 |
 | `D-FE-*` / 12-07 审计债务表 | 历史审计条目 | 本表用 `关联 ID` 引用，编号不复用 | 已销账的 `D-FE-15/19` 不重新登记；`D-FE-10/11/12/13/14` 以本表为排期载体 |
 
 **冲突裁决**：基线允许但本表未登记 → 补登记；本表销账但基线未删 → 以基线 stale 红为准，必须补删；基线收紧但本表仍挂账 → 补销账记录。三份基线之间互不复制（O3 管依赖方向、app-shrink 管文件数、前端基线管 import 规则）。

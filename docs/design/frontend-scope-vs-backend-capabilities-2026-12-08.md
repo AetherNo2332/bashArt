@@ -1,5 +1,10 @@
 # 前端 scope 治理 vs 直接消费后端能力（2026-12-08）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 现状：前端依赖方向由 `web/scripts/architecture-guard.mjs` 守卫，存量冻结在 `web/scripts/architecture-baseline.json`（只降不升）。
+> 已过时：文中对后端模块落点的路径描述；`internal/app` 已删除，能力包与消费域包划分见现状文档 §2。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 性质：架构侦察 + 方向裁决。**不改生产代码、不派发施工**。
 > 触发：用户提出「后端已有 identity 等模块实现，前端有些功能不必做太复杂，可考虑直接消费后端后续建起来的能力包」。
 > 证据口径：codegraph sync + 前后端代码对照。

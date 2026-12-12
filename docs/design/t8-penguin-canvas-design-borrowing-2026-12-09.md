@@ -1,5 +1,10 @@
 # T8-penguin-canvas 设计借鉴专项调研（2026-12-09）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：文中对 `internal/app` 与 `cloud_agent_*` 的引用；`internal/app` 已删除。
+> 仍有效：① 值得借鉴 / ② 已具备 / ③ 不适用 的三分裁决框架。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 调研目标：判断开源项目 `T8mars/T8-penguin-canvas` 是否还有值得影策 / open-ai-canvas 学习的设计，并按「① 值得借鉴 / ② 我们已具备 / ③ 不适用或叙事陷阱」逐项裁决。
 > 方法：GitHub Tree API 拉取 `main` 全树（4506 blob，`truncated=false`），用 raw / contents API 读取候选源码；下文上游证据均给 `raw.githubusercontent.com/T8mars/T8-penguin-canvas/main/<path>#L<line>` 链接，本项目证据给工作区相对 `file:line`。**只调研，未改任何生产 / 测试代码，未改其他 md，未 commit/push。**
 > 边界：调研对象是开源仓库源码（React 19 + Vite + xyflow 12 + Electron + Tailwind），**不是线上 zzai 的 rsbuild 站点**；不把线上行为当仓库源码事实。仓库内 `nginx.conf` / Docker 配置不作为本项目生产依据，应用层与部署层建议分开写，不推断部署方细节。

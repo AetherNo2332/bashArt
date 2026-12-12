@@ -953,16 +953,26 @@ func legacyGenerationSpec(node map[string]any) (contract.GenerationSpec, error) 
 	return spec, nil
 }
 
+// legacyOptions 把历史扁平元数据读回生成合同。
+//
+// 节点已经不再持有任何选项镜像，所以这里不能再用 tag 反查键名。它读的是
+// contract.LegacyNodeOptionKeys 这份冻结快照：历史文档只迁移一次，快照不随契约演化。
+// count 不在快照里——它始终是画布字段（决定拆几个 task），不是模型能力选项，
+// 因此迁移后留在 metadata.count 上，不进 options。
 func legacyOptions(mode string, metadata map[string]any) contract.Options {
 	options := contract.Options{}
 	value := reflect.ValueOf(&options).Elem()
 	typ := reflect.TypeOf(options)
 	for index := 0; index < typ.NumField(); index++ {
 		field := typ.Field(index)
+		nodeKey, legacy := contract.LegacyNodeOptionKeys[field.Name]
+		if !legacy {
+			continue
+		}
 		if !strings.Contains(","+field.Tag.Get("modes")+",", ","+mode+",") {
 			continue
 		}
-		raw, exists := metadata[field.Tag.Get("node")]
+		raw, exists := metadata[nodeKey]
 		if !exists || raw == nil || fmt.Sprint(raw) == "" {
 			continue
 		}

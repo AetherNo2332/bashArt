@@ -1,5 +1,10 @@
 # 前端「写侧聚合 vs 业务真相副本」边界专项
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：与 `internal/app` 拆空并行/隔离的写域判定；`internal/app` 已删除，写核在 `backend/internal/canvas/commands`。
+> 仍有效：前端只持「确认缓存 + 在途操作 + 水位」的边界结论。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 状态：只读侦察 + 主 agent 复核，**未改生产代码、未 commit / push**。2026-12-09。
 > 触发：用户裁决——「前端持有副本服务于：前端先管理前端该管的内容 + 一些 CRUD 前端聚合去重后再发后端」；并修正主 agent 上一轮把「业务真相副本退场」误述为「取消前端状态」的说法。
 > 定稿依据：`canvas-patch-retirement-operation-surface.md` §1.1（交互态 vs 业务数据）、`canvas-structured-source-cutover-plan.md` 刀 4、`canvas-frontend-event-consumption.md` D2。

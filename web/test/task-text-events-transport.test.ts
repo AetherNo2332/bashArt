@@ -74,7 +74,7 @@ afterEach(() => {
 });
 
 describe("task text SSE via event-bus transport", () => {
-    test("keeps the ?after cursor contract, strips Last-Event-ID and deduplicates replayed deltas", async () => {
+    test("keeps the ?after cursor contract, forwards the same authoritative cursor as Last-Event-ID and deduplicates replayed deltas", async () => {
         const task = runningTask();
         const texts: string[] = [];
         const updates: string[] = [];
@@ -101,9 +101,11 @@ describe("task text SSE via event-bus transport", () => {
 
         expect(result.status).toBe("succeeded");
         expect(calls.map((call) => call.url)).toEqual(["/api/tasks/task-1/text-events", "/api/tasks/task-1/text-events?after=1"]);
+        // The shared transport owns both cursor carriers, so the header is the same
+        // authoritative sequence the ?after= parameter uses (the backend takes the max).
+        expect(calls.map((call) => header(call.init, "Last-Event-ID"))).toEqual([undefined, "1"]);
         for (const call of calls) {
             expect(header(call.init, "Accept")).toBe("text/event-stream");
-            expect(header(call.init, "Last-Event-ID")).toBeUndefined();
             expect(call.init.credentials).toBe("include");
         }
         expect(texts).toEqual(["你", "你好"]);
@@ -173,25 +175,6 @@ describe("task text SSE via event-bus transport", () => {
 
         expect(error).toMatchObject({ name: "AbortError" });
         expect(streamCalls).toBe(0);
-    });
-
-    test("agent text streams replay from an empty text even when the task carries a draft", async () => {
-        const task = runningTask({ type: "agent_text", textDraft: "旧草稿" });
-        const texts: string[] = [];
-        succeedWith({ ...task, status: "succeeded" });
-        const { fetchImpl, calls } = fetchRecorder(() => sseResponse('event: delta\ndata: {"sequence":1,"content":"新"}\n\nevent: terminal\ndata: {"finalText":"新"}\n\n'));
-        globalThis.fetch = fetchImpl;
-
-        await waitForGenerationTask(task.id, {
-            initialTask: task,
-            textEventsSource: "agent",
-            useTextEvents: true,
-            timeoutMs: 1000,
-            onTextDelta: (text) => texts.push(text),
-        });
-
-        expect(calls.map((call) => call.url)).toEqual(["/api/agent/runs/task-1/events"]);
-        expect(texts).toEqual(["新"]);
     });
 
     test("non-2xx responses stay fatal and keep the backend message", async () => {

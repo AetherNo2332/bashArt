@@ -19,6 +19,7 @@ import type {
     AgentUISettings,
 } from "./contract";
 import type { AgentTransport, AgentTransportRequest } from "./transport";
+import { agentEventCursor, agentEventFrame } from "@/lib/agent/agent-event-cursor";
 import { createSSETransport, type SSEHandle, type SSEMessage } from "@/services/event-bus";
 
 export class AgentRequestError extends Error {
@@ -48,18 +49,6 @@ type StreamAttempt = {
     invalid: boolean;
     failure?: unknown;
 };
-
-/** The SSE transport owns retry timing, but the Agent cursor stays authoritative. */
-function streamURL(url: string, cursor: number): string {
-    const hashIndex = url.indexOf("#");
-    const hash = hashIndex >= 0 ? url.slice(hashIndex) : "";
-    const withoutHash = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
-    const queryIndex = withoutHash.indexOf("?");
-    const path = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
-    const params = new URLSearchParams(queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : "");
-    params.set("after", String(cursor));
-    return `${path}?${params.toString()}${hash}`;
-}
 
 function parseRetryAfter(header: string | null): number {
     if (!header) return 0;
@@ -211,10 +200,8 @@ export function createAgentClient<R extends AgentRunSnapshot = AgentRunSnapshot>
                     const attemptGeneration = ++generation;
                     currentAttempt = attempt;
                     const isCurrent = () => attemptGeneration === generation && !settled;
-                    const path = streamURL(String(input), cursor);
-                    const headers = { ...(init?.headers as Record<string, string> | undefined), "Last-Event-ID": String(cursor) };
                     try {
-                        const response = await options.transport.openEvents({ method: "GET", path, headers, signal: init?.signal ?? undefined });
+                        const response = await options.transport.openEvents({ method: "GET", path: String(input), headers: init?.headers as Record<string, string> | undefined, signal: init?.signal ?? undefined });
                         if (!isCurrent()) {
                             // A superseded attempt may only release its own body.
                             await response.body?.cancel().catch(() => undefined);
@@ -273,9 +260,11 @@ export function createAgentClient<R extends AgentRunSnapshot = AgentRunSnapshot>
             });
             opts.signal?.addEventListener("abort", onAbort, { once: true });
             handle = transport.subscribe({
-                url: scopedPath(`${runPath(runId)}/events?after=${cursor}`),
+                url: scopedPath(`${runPath(runId)}/events`),
                 cursor: String(cursor),
-                headers: { Accept: "text/event-stream", "Last-Event-ID": String(cursor) },
+                // 权威续传游标是运行事件的 seq；帧类型白名单与 runId/序号校验统一由
+                // lib/agent/agent-event-cursor 判定，避免与 onMessage 的口径分叉。
+                cursorFrom: (message: SSEMessage) => agentEventCursor({ frameEvent: message.event, data: message.data, runId, currentCursor: cursor }),
                 signal: opts.signal,
                 onMessage(message: SSEMessage) {
                     try {
@@ -288,10 +277,11 @@ export function createAgentClient<R extends AgentRunSnapshot = AgentRunSnapshot>
                             return;
                         }
                         if (message.event === "error") throw new Error("Agent event read failed");
-                        const event = value as AgentEvent;
-                        if (event.runId === runId && Number.isSafeInteger(event.seq) && event.seq > cursor) {
-                            onEvent(event);
-                            cursor = event.seq;
+                        // 与 cursorFrom 同一判定：只有白名单帧、匹配的 runId 与更新的 seq 才投递。
+                        const accepted = agentEventFrame({ frameEvent: message.event, data: value, runId, currentCursor: cursor });
+                        if (accepted) {
+                            onEvent(accepted.event);
+                            cursor = accepted.seq;
                             failures = 0;
                         }
                     } catch (error) {

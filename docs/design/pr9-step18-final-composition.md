@@ -1,5 +1,10 @@
 # PR #9 Step 18：最终组合根与验收
 
+> **现状校正（2026-12-11）**：本文正是删除 `internal/app` 的收尾记录，结论仍然成立；文中「bootstrap 198 个生产文件 / 35,344 行」是 step 18 当时的快照。
+> 现状态：`app_shrink_baseline.json` 为 `{"version":2,"target":0,"files":[]}`；`cmd/server/bootstrap` 现有 199 个非测试 `.go` 文件，由 `cmd_bootstrap_shrink_baseline.json` 冻结，只减不增。
+> `internal/service` 已直接别名到域包/能力包门面（16 个 `aliases_*.go`），不再经 `app` 转发。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 起点为 `51b98a9aba60af9221dde4731e90fc56b663e5a8`，沿用原工作树，禁止 push。本文件记录施工事实；退出条件必须由最终提交在 VM3 的实际结果确认。
 
 ## 目标与责任
@@ -53,7 +58,7 @@ Step 18 实现提交 `9aada8da2`，已由 merge `6ee3a1fce` 合入本地 `codex/
 | 17 | agent runtime、canvas runtime | `agent/capabilitiesview|message|wake`、`canvas/agentadapter/{runops,mediaflow,canvasruntime}` | 真归类：83 个原文件按通用能力 / 画布适配拆分 |
 | 18 | 最后 34 个 cloud agent 生产文件 + 597 个测试 | **双轨**：89 个新 owner 文件进 `internal/agent/{pi,context,budget,runlife}`；34 个 `cloud_agent_*.go` 与 `service.go` 以 R051–R090 相似度 rename 到 `cmd/server/bootstrap/`，测试统一改 `legacy_*_test.go` | **部分机械搬运**：`internal/app` 债务容器改名为 `cmd/server/bootstrap`，未逐项归入业务域 |
 
-Step 18 的量化事实：删除 app 文件 635 个（生产 38 + 测试 597），其中 624 个被识别为 rename 且目标为 `cmd/server/bootstrap`。`bootstrap` 现有 198 个生产文件 / 35,344 行、599 个 `legacy_*_test.go`。`app_shrink` 守卫只核对 `internal/app` 文件清单，**不校验迁入包是否语义归属正确**，因此"app=0"不能单独证明"逻辑已分门别类"。
+Step 18 的量化事实：删除 app 文件 635 个（生产 38 + 测试 597），其中 624 个被识别为 rename 且目标为 `cmd/server/bootstrap`。`bootstrap` 现有 198 个生产文件 / 35,344 行、599 个 `legacy_*_test.go`（step 18 当时快照；2026-12-11 实测 199 个非测试文件）。`app_shrink` 守卫只核对 `internal/app` 文件清单，**不校验迁入包是否语义归属正确**，因此"app=0"不能单独证明"逻辑已分门别类"。
 
 另需注意：提交 `aba98d41e` 删除了 `fileLineLimit = 600` 与 `baseline.json` 中 15 条 `file_lines` 条目（含 step 18 搬入的两个 601 行文件），且同步改写 `AGENTS.md` 为"文件按功能职责组织、不设物理行数上限"。该改动消除了对搬运文件的硬性拆分压力，但使函数 120 行 / 复杂度 20 成为唯一残余代码体量门禁。
 

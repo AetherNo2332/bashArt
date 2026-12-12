@@ -19,7 +19,6 @@ type Trait struct {
 	Blocked             bool     `json:"blocked,omitempty"`
 	AcceptedInputKinds  []string `json:"acceptedInputKinds,omitempty"`
 	AcceptedSourceTypes []string `json:"acceptedSourceTypes,omitempty"`
-	MaxInputCount       int      `json:"maxInputCount,omitempty"`
 }
 
 var Builtins = func() map[string]Trait {
@@ -118,14 +117,16 @@ func Validate(nodes []Node, edges []Edge, candidate Edge) error {
 		if batchText && source.InputKind != "text" || !batchText && (!slices.Contains(target.AcceptedInputKinds, source.InputKind) || len(target.AcceptedSourceTypes) > 0 && !slices.Contains(target.AcceptedSourceTypes, from.Type)) {
 			return fmt.Errorf("目标节点不接受该来源类型")
 		}
+	}
+	if maximum := MaxInputCountForNode(to.Type, to.WorkflowKind); maximum > 0 {
 		ids := map[string]bool{from.ID: true}
 		for _, e := range edges {
 			if e.To == to.ID {
 				ids[e.From] = true
 			}
 		}
-		if target.MaxInputCount > 0 && len(ids) > target.MaxInputCount {
-			return fmt.Errorf("目标节点最多连接 %d 个输入", target.MaxInputCount)
+		if len(ids) > maximum {
+			return fmt.Errorf("目标节点最多连接 %d 个输入", maximum)
 		}
 	}
 	input := Inputs(nodes, edges, candidate)

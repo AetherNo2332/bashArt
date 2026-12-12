@@ -1,5 +1,8 @@
 # 短信渠道插件与登录注册策略方案
 
+> **现状校正（2026-12-11）**：文中 `backend/internal/app/payment_plugins.go` 已随 `internal/app` 删除（step 18，`9aada8da2`）；插件宿主现位于 `backend/internal/plugincenter/**`，支付运行时在 `backend/internal/payment/**`。本文仍是未实施的设计提案。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 状态：设计提案，未实施。本文不表示接口、数据库或页面已交付。
 
 ## 1. 目标与默认决策

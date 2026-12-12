@@ -1,5 +1,10 @@
 # 基于统一 CRUD 门面的画布增量同步形态
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：表格「必须留外壳（`internal/app`）」一列；`internal/app` 已删除，读集规范推导与 stale 判定现在 `backend/internal/agent/**`。
+> 增量同步落点已收口到 `backend/internal/canvas/commands` + 事件链，以契约 §6/§8 为准。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 状态：**同步细化文档，跟随统一 CRUD 门面提案，未实施**。2026-12-03。
 > 定位：本文是 `canvas-unified-crud-facade-plan.md`（唯一基座）的**同步细化**，不再是「给另一方案的补充观点」。增量同步的落点与归属已收口到统一 CRUD 内核 `canvas/commands.Service.Execute` + 三面薄 adapter 之下，本文只讲同步这一面的确定形态。
 > 与基线方案 `canvas-sync-freshness-event-bus-design.md` 的关系：其 CSLM 压力模型、三座桥、patch envelope、`origin`/`seq`/`mutationId` 去重等**调研与量化结论继续有效**；本文**接管其落地路径**——把「缺的三座桥」映射为统一 CRUD 内核与 adapter 的既有能力/明确落点，不再另起一套 route。

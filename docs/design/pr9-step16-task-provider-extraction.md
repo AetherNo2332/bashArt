@@ -1,8 +1,13 @@
 # PR #9 Step 16：任务与 Provider 执行领域抽取
 
+> **现状校正（2026-12-11）**：本文是 Step 16 的施工记录，「`internal/app` 从 168 收紧至 119」是当时快照。
+> `internal/app` 已于 step 18（`9aada8da2`）整体删除；本批迁出的规则现在 `internal/task/{application,runtime,canvasbinding}` 与 `internal/provider/{bailian,legacymedia,text,transport,videoprocessing}`。
+> 「task 归 app 编排」已失效：task 是 capability 包，`taskadapters/{canvas,drama,ecommerce,shortplay,taskcenter,workergrant}` 承载各消费域绑定。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 ## 范围与目标
 
-沿用 `codex/composition-guard-wiring` 工作树，以 Step 15 提交 `1d81b76cf490b83778cb31e690f827948c6ebbc3` 为起点。迁出 49 个非 Agent / Service 生产文件，使 `internal/app` 从 168 个收紧至 119 个；handler 具体 Service 依赖继续为 0。本批只做本地提交，不 push。
+沿用 `codex/composition-guard-wiring` 工作树，以 Step 15 提交 `1d81b76cf490b83778cb31e690f827948c6ebbc3` 为起点。迁出 49 个非 Agent / Service 生产文件，使 `internal/app` 从 168 个收紧至 119 个（当时快照；该目录已于 step 18 删除）；handler 具体 Service 依赖继续为 0。本批只做本地提交，不 push。
 
 | 原 app 文件组 | 数量 | 规则与状态归属 |
 | --- | ---: | --- |

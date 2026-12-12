@@ -1,5 +1,8 @@
 # 故障隔离统一包设计：foundation 层 runner + 控制反转（2026-12-09）
 
+> **现状校正（2026-12-11）**：文中 `backend/internal/app/task_worker.go`、`service.go`、`video_transcode.go` 等路径已随 `internal/app` 删除（step 18，`9aada8da2`）；`Worker.GoLoop` / `GoTask` 现位于 `backend/internal/platform/worker_runtime.go`。文首「落地须与 app 拆空同批协调」的前提已结束。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 > 性质：设计裁决与施工边界。本文只定义目标形态、证据与守卫口径，不改生产代码。
 > 输入：本轮对单进程故障域、panic 边界与统一入口的调研；与 `app-composition-root-cutover-plan.md`、`special-case-layer-cutover-implementation.md` 的拆空/门面原则一致。
 > 边界：不新建 capability 包；不触碰并发 session 的写集；落地须与 app 拆空同批协调，避免 `internal/app` 写集冲突。

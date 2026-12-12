@@ -101,8 +101,6 @@ type Config struct {
 	AudioFormat           string                    `json:"audioFormat"`
 	AudioSpeed            string                    `json:"audioSpeed"`
 	AudioInstructions     string                    `json:"audioInstructions"`
-	AudioLanguage         string                    `json:"audioLanguage"`
-	AudioDialect          string                    `json:"audioDialect"`
 	SystemPrompt          string                    `json:"systemPrompt"`
 	CapabilityConfig      *ModelCapabilityConfig    `json:"capabilityConfig"`
 	WorkflowID            string                    `json:"workflowId"`

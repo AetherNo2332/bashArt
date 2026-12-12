@@ -1,5 +1,9 @@
 # PR #9 Step 17：Agent 运行时与业务工具抽取
 
+> **现状校正（2026-12-11）**：本文是 step 17 的施工记录，保留当日边界与数字，不随代码漂移回改。
+> 已过时：首段「不能以 app≤45 作为停止条件」的约束——`internal/app` 已于 step 18 删除，该目标已达成；下文所有「原 app 文件」列均为历史坐标，现文件在 `backend/internal/agent/**` 与各域包。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 起点：`2e5045c809d772839a1b377fccea19b7ca6e5975`。沿用 `.waves/pr9-composition-guard`，禁止 push；最终范围为本步全部 83 个原始源文件真实迁出，不能以 app≤45 作为停止条件；Pi/Run/Recovery/Context 与 Service 的后续边界和完整验收按主方最新总台账执行。
 
 ## 责任边界

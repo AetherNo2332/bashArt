@@ -1,6 +1,6 @@
 {
   "schemaVersion": "canvas-capabilities/v7",
-  "hash": "4f742cb200c07d2b4cf8af7ac2fd7d074364aebcabdb8712eaad0fe7f16d5387",
+  "hash": "86c40194e9dc584a1a1b35bcb659dc45b91efe11c53e7b4b05ff4e654da4f3e2",
   "agentTypes": [
     "audio",
     "chart",
@@ -618,12 +618,6 @@
                 "audioVoice": {
                   "maxLength": 16000,
                   "type": "string"
-                },
-                "count": {
-                  "maximum": 100,
-                  "minimum": 1,
-                  "multipleOf": 1,
-                  "type": "number"
                 },
                 "durationSeconds": {
                   "maximum": 86400,
@@ -4412,12 +4406,6 @@
                   "maxLength": 16000,
                   "type": "string"
                 },
-                "count": {
-                  "maximum": 100,
-                  "minimum": 1,
-                  "multipleOf": 1,
-                  "type": "number"
-                },
                 "durationSeconds": {
                   "maximum": 86400,
                   "minimum": 0,
@@ -7599,12 +7587,6 @@
                 "audioVoice": {
                   "maxLength": 16000,
                   "type": "string"
-                },
-                "count": {
-                  "maximum": 100,
-                  "minimum": 1,
-                  "multipleOf": 1,
-                  "type": "number"
                 },
                 "durationSeconds": {
                   "maximum": 86400,
@@ -16128,12 +16110,6 @@
                 "audioVoice": {
                   "maxLength": 16000,
                   "type": "string"
-                },
-                "count": {
-                  "maximum": 100,
-                  "minimum": 1,
-                  "multipleOf": 1,
-                  "type": "number"
                 },
                 "durationSeconds": {
                   "maximum": 86400,

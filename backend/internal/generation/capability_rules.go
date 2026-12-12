@@ -300,25 +300,26 @@ func CanonicalModelOptionName(capability, value string) string {
 }
 
 // IsCapabilityOptionFor 判断字段是否属于指定能力维度的路由约束。
+//
+// 判定完全从 capability_catalog.go 的目录派生：字段适用哪些模式是目录的事实，不在这里
+// 再写一份 switch。text 维度恒为 false —— systemPrompt 是请求内容，不是供应线路能力维度，
+// 目录里也没有 text 条目。
 func IsCapabilityOptionFor(capability string, name string) bool {
-	switch NormalizeCapabilityValue(capability) {
-	case "image":
-		return name == "size" || name == "quality" || name == "imageResolution" || name == "transparentBackground" || name == "count"
-	case "video":
-		return name == "size" || name == "videoSeconds" || name == "vquality" || name == "videoGenerateAudio" || name == "videoWatermark" || name == "fpsBand"
-	case "audio":
-		return name == "audioVoice" || name == "audioFormat" || name == "audioSpeed" || name == "audioInstructions"
-	case "text":
-		// systemPrompt 是请求内容，不是供应线路能力维度，不能参与路由匹配。
-		return false
-	default:
+	if NormalizeCapabilityValue(capability) == "text" {
 		return false
 	}
+	option, ok := CapabilityOptionFor(strings.TrimSpace(name))
+	return ok && capabilityOptionAppliesTo(option, capability)
 }
 
 // IsProviderCapabilityOption 判断字段是否属于任一供应线路能力维度。
 func IsProviderCapabilityOption(name string) bool {
-	return IsCapabilityOptionFor("image", name) || IsCapabilityOptionFor("video", name) || IsCapabilityOptionFor("audio", name) || IsCapabilityOptionFor("text", name)
+	for _, capability := range []string{"image", "video", "audio"} {
+		if IsCapabilityOptionFor(capability, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // ApplyModelSpecificVideoCapability 应用按模型名的特例修正（当前为 Agnes 2.5 系列）。

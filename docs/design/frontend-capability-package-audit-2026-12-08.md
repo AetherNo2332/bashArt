@@ -1,5 +1,10 @@
 # 前端公共消费能力包审计与裁决（2026-12-08）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：`cloud_agent_*` 文件与「后端 24 个生产 previs 文件」的路径口径；`internal/app` 已删除，相关实现现在 `backend/internal/agent/**`。
+> 现状：Agent 面板唯一实现 `components/agent/agent-panel.tsx`，经 `services/agent/panel-config.ts` + `configs/*` + `panel-adapters.ts` 声明，禁止复制聊天组件。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 性质：架构裁决 + 侦察基线。**本文不改生产代码、不派发施工**。
 > 触发：用户问「前端有没有类似后端的抽取公共消费的能力模块和能力包的可能性」。
 > 证据口径：4 路只读侦察（generation/task、agent/skill/plugin、事件/媒体/存储、跨页面 UI/状态），主 agent 对每路的决定性断言独立复核；**codegraph 图依赖交叉排查**（12-08 增量 219 + 25 文件，5200 文件 / 89197 节点 / 315027 边）；git 工作区保留上一批 B1 反向依赖清理的 21 个改动 + 4 个新文件（全绿，未提交）。

@@ -1,5 +1,5 @@
 import { canonicalize } from "json-canonicalize";
-import { getTaskContract, isTaskResultKey } from "@/lib/canvas/capability-manifest";
+import { getFieldSpec, getTaskContract, isTaskResultKey } from "@/lib/canvas/capability-manifest";
 import { mergeSequentialCounters } from "@/lib/canvas/canvas-node-id";
 import { projectCanvasReferenceConnections } from "@/lib/canvas/canvas-reference-fields";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
@@ -65,7 +65,9 @@ export function rebaseCanvasLocalEdits(baseline: CanvasProject | undefined, remo
         if (baseline && edited) {
             const text = (before: unknown, other: unknown, current: unknown) => (typeof other === "string" && typeof current === "string" && (before === undefined || typeof before === "string") ? mergeCanvasText(before || "", other, current) : current);
             const metadata = { ...node.metadata };
-            for (const field of ["prompt", "composerContent", ...(["text", "script", "markdown"].includes(node.type) ? ["content"] : [])] as const) {
+            // 正文落在 metadata.content 的节点才合并 content：script 的正文在 composerContent
+            // （manifest fields.content.path），按类型清单内联判断会把它算成 content 的写者。
+            for (const field of ["prompt", "composerContent", ...(getFieldSpec(node.type, "content")?.path === "metadata.content" ? ["content"] : [])] as const) {
                 const key = field as "prompt" | "composerContent" | "content";
                 if (typeof incoming.metadata?.[key] === "string" && typeof edited.metadata?.[key] === "string") metadata[key] = text(old?.metadata?.[key], incoming.metadata[key], edited.metadata[key]) as string;
             }
@@ -74,7 +76,11 @@ export function rebaseCanvasLocalEdits(baseline: CanvasProject | undefined, remo
             if (metadata.generationSpec && incoming.metadata?.generationSpec && edited.metadata?.generationSpec) {
                 metadata.generationSpec = { ...metadata.generationSpec, prompt: text(old?.metadata?.generationSpec?.prompt, incoming.metadata.generationSpec.prompt, edited.metadata.generationSpec.prompt) as string };
             }
-            if (["text", "script"].includes(node.type) && incoming.metadata?.richText?.type === "doc" && edited.metadata?.richText?.type === "doc" && !equal(incoming.metadata.richText, edited.metadata.richText)) {
+            // 真实写 richText 的是 text 与 markdown（编辑器只对这两类打开富文本），script 从不写。
+            // 这里暂不能改读 manifest 声明：golden 的 fields 里没有 richText（它只是 text 的
+            // patchFields 与 taskContract.resultKeys），等价化会让判定恒为 false、静默关掉合并。
+            // 依赖后端把 richText 声明进 text/markdown 的 fields 后再收敛。
+            if (["text", "markdown"].includes(node.type) && incoming.metadata?.richText?.type === "doc" && edited.metadata?.richText?.type === "doc" && !equal(incoming.metadata.richText, edited.metadata.richText)) {
                 const base = old?.metadata?.richText;
                 const before = base?.type === "doc" ? base : { type: "doc", content: (old?.metadata?.content || "").split("\n").map((line) => ({ type: "paragraph", ...(line ? { content: [{ type: "text", text: line }] } : {}) })) };
                 Object.assign(metadata, mergeCanvasRichText(before, incoming.metadata.richText, edited.metadata.richText));

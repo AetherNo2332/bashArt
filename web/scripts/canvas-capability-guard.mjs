@@ -32,6 +32,19 @@ const TEST_FILE_RE = /[._](test|spec)\.[cm]?[jt]sx?$/i;
 /** 声明层门面：只有这个文件可以读生成物、可以写节点类型清单。 */
 const DECLARATION_FILE = "lib/canvas/capability-manifest.ts";
 const DECLARATION_FILES = new Set([DECLARATION_FILE]);
+
+/**
+ * 生成物 -> 唯一允许读取它的门面。
+ *
+ * 全量能力表与首屏 document 子集都归 capability-manifest.ts；节点尺寸/标签小表
+ * 归 canvas-node-spec.ts。小表单独成门面，正是为了让常量层不必经由 capability-manifest.ts
+ * 静态拉入 540KB 字段表；因此它的读取方也必须单独登记，不能被并回声明层。
+ */
+const GENERATED_OWNERS = new Map([
+    ["canvas-capability.generated.json", DECLARATION_FILE],
+    ["canvas-document-contract.generated.json", DECLARATION_FILE],
+    ["canvas-node-spec.generated.json", "lib/canvas/canvas-node-spec.ts"],
+]);
 /** 合同门面：generationSpec / inputBindings / referenceFieldsVersion 的合法深取方。 */
 const CONTRACT_OWNER_FILES = new Set(["lib/canvas/generation-contract.ts", "lib/canvas/canvas-reference-fields.ts"]);
 /** 只在这些目录里判断“节点能力”，避免把模型能力、素材类型等其他域算进来。 */
@@ -221,10 +234,12 @@ export function scanSource(relative, rawSource, context) {
         findings.push({ rule: "capability-size-mirror", file: relative, line: lineOf(source, match.index), detail: match[1] + "x" + match[2] + " = manifest " + types.join("/") + ".defaultSize" });
     }
 
-    // G2 直连生成物。
+    // G2 直连生成物。三份生成物（全量能力表 / 首屏 document 子集 / 节点尺寸标签小表）
+    // 各自只允许对应的门面读取，否则类型收窄与后端 golden 比对会失效。
     for (const imported of extractImports(source)) {
-        if (!/canvas-capability\.generated\.json$/.test(imported.specifier)) continue;
-        if (isDeclaration) continue;
+        const basename = imported.specifier.split("/").pop();
+        const owner = GENERATED_OWNERS.get(basename);
+        if (!owner || relative === owner) continue;
         findings.push({ rule: "capability-golden-bypass", file: relative, line: imported.line, detail: imported.specifier });
     }
 
@@ -379,7 +394,10 @@ export function findCoverageGaps({ srcRoot, golden }) {
 // 只收「声明层内部也没有访问器」的纯数据标志：projected / summary / editable / writable
 // 在 capability-manifest.ts 内部被 getVisibleFields / getEditableFields 读取，它们的问题
 // 是访问器没人调用（capability-dead-accessor），不是标志本身没人读，重复报会掩盖真因。
-const FIELD_FLAGS = ["duplicable", "searchable", "secret", "wrap", "reference", "maxRunes", "maxItems"];
+// searchable / reference / maxItems 已由声明层访问器消费（getSearchableFields、REFERENCE_FIELD_KEYS、
+// getFieldSpec(...).maxItems），消费点在声明文件内，按本规则口径不算「声明层之外无消费」，
+// 与 projected / summary / editable / writable 同理不再单列。
+const FIELD_FLAGS = ["duplicable", "secret", "wrap", "maxRunes"];
 const DECLARATION_IMPORT_RE = /from\s+["'][^"']*capability-manifest["']/;
 export function findUnconsumedFlags({ srcRoot }) {
     const consumed = new Set();

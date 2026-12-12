@@ -1,4 +1,5 @@
-import { getStoryboardVisibleColumnEnum } from "@/lib/canvas/capability-manifest";
+import { getStoryboardColumnMetadata, getStoryboardVisibleColumnEnum } from "@/lib/canvas/capability-manifest";
+import { DEFAULT_STORYBOARD_COLUMNS } from "@/lib/canvas/canvas-storyboard-column-defaults";
 import type { StoryboardColumn } from "@/types/canvas";
 
 /**
@@ -13,7 +14,8 @@ import type { StoryboardColumn } from "@/types/canvas";
  * manifest 暂缺 enum storyboardColumnLabels/DefaultColumnNames/LegacyDefaultColumnSets，
  * 待后端声明；中文标签、默认六列与 legacy 集按 M1 注释口径保留为 UI 协议，避免收敛时改变显示。
  */
-export const DEFAULT_STORYBOARD_COLUMNS: readonly StoryboardColumn[] = ["shotNumber", "durationSeconds", "plotDescription", "shotSize", "motion", "assets"];
+// 默认列定义在纯常量文件里（无 manifest 依赖），此处 re-export 保持既有导出面不变。
+export { DEFAULT_STORYBOARD_COLUMNS };
 
 /**
  * 旧版本写入节点 metadata 的默认集合：读取时归一到当前默认，避免旧默认锁死新默认。
@@ -78,5 +80,9 @@ export function storyboardColumnLabel(column: StoryboardColumn) {
 export function resolveStoryboardVisibleColumns(columns?: readonly StoryboardColumn[] | null): StoryboardColumn[] {
     if (!columns?.length) return [...DEFAULT_STORYBOARD_COLUMNS];
     const isLegacyDefault = LEGACY_DEFAULT_STORYBOARD_COLUMN_SETS.some((legacy) => legacy.length === columns.length && legacy.every((column) => columns.includes(column)));
-    return isLegacyDefault ? [...DEFAULT_STORYBOARD_COLUMNS] : [...columns];
+    if (isLegacyDefault) return [...DEFAULT_STORYBOARD_COLUMNS];
+    // 列数上限来自 manifest 的 visibleColumns.maxItems：手选超限会被后端拒绝写回，
+    // 前端先截断，避免用户勾选后保存整份失败。
+    const maxColumns = getStoryboardColumnMetadata().visibleColumnsField?.maxItems;
+    return maxColumns && columns.length > maxColumns ? [...columns].slice(0, maxColumns) : [...columns];
 }

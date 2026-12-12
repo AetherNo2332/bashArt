@@ -1,11 +1,17 @@
 # app 拆除与抽包/拆包的先后顺序：PR #4 取证与裁决建议
 
+> **现状校正（2026-12-11）**：本文件是历史施工快照，保留当时的批次、数字与证据，不再作为现状依据。
+> 「`internal/app` 是迁移债务容器 / 待清零 / 现有 624 个生产文件」已被 step 18（提交 `9aada8da2`）推翻：`backend/internal/app` 目录已删除，`app_shrink_baseline.json` 现为 `{"version":2,"target":0,"files":[]}`，语义是「不得再出现该目录的生产文件」。
+> 「service 是 app 的别名层」同样失效：`internal/service` 现直接别名到域包与能力包门面（`aliases_*.go` 共 16 个文件）。
+> 角色划分改由 `backend/internal/architecture/package_roles.go` 登记：foundation 13 包 / 115 文件、capability 43 / 700、business_domain 11 / 730、agent 5 / 247；未登记的新顶层包直接失败。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 日期：2026-12-07
 > 性质：分析报告 + 落地建议；不改生产代码、不改配置/测试、不 push。
 > 证据基线：主工作区 `replay-4ai-base` / HEAD `d2a9b092a`；PR #4 = `AetherNo2332/bashArt#4`，head `codex/pr3-takeover` / `828e8fd42`，base `bashart/main` / `6a19bbe6a`，`merge-base = 6a19bbe6a`；384 个改动文件。
 > 一手材料：`docs/design/app-composition-root-cutover-plan.md`、`foundational-capability-prerequisites.md`、`foundational-capability-construction-2026-12-06/BREAKPOINT-2026-12-06.md`（均在 PR #4 head 中，本地 worktree `F:/Trae projects/open-ai-canvas-pr3`）。
 > 取证方式：本地 `git diff 6a19bbe6a..codex/pr3-takeover` 与源码通读；GitHub 动态页无法直取，故以本地 worktree 的同 SHA 对象为准。
-> **口径对齐（2026-12-07 审计 §12 / 12-08 设计；见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）**：本文是 2026-12-07 的历史取证与分析。现行口径：`internal/app` 是迁移债务容器、终态清零；`cmd/server` 是唯一组合根、基础能力装配归它；能力/功能独立成包 + 门面消费，业务包直接 import 能力包门面；目录三分（业务域 / 能力域 / `internal/agent`）+ `foundation/protocol`，O3 依赖方向守卫。下文引用的「app 只做组合根」是 12-06 文档原文快照，非现行口径。
+> **口径对齐（2026-12-07 审计 §12 / 12-08 设计；见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）**：本文是 2026-12-07 的历史取证与分析。现行口径：`internal/app` 是迁移债务容器、终态清零（2026-12-11 补记：该目录已在 step 18 删除）；`cmd/server` 是唯一组合根、基础能力装配归它；能力/功能独立成包 + 门面消费，业务包直接 import 能力包门面；目录三分（业务域 / 能力域 / `internal/agent`）+ `foundation/protocol`，O3 依赖方向守卫。下文引用的「app 只做组合根」是 12-06 文档原文快照，非现行口径。
 
 ## 0. 结论先行
 

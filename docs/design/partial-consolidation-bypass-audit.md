@@ -1,5 +1,10 @@
 # 半收口旁路审计：抽包/门面只做一半的当前树扫描（2026-12-05）
 
+> **现状校正（2026-12-11）**：本文是 2026-12-05 的旁路审计快照，条目针对当时的 `internal/app` 树；该目录已删除，因此下列「旁路」坐标多数已不适用。
+> 其中画布写出口一句提到 `UpsertCanvasProject`，该符号不存在：当前写入口是 `Repository.UpsertCanvasDocument` / `Repository.DeleteCanvasProject`，投影函数 `projectCanvasWrite` 在 `repository/canvas_command_projection.go`。
+> 审计方法论（多路只读取证 + 去重分类）仍可复用；结论需按当前树重跑。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 只读侦察 + 去重分类。**未改生产代码、未 git add/commit/push**。当前分支 `replay-4ai-base` / HEAD `6a461bdfd`。
 > 方法：4 路只读子 agent 并行（codegraph DB 聚合、AST 结构归一化、git 历史、前端/Agent 面）＋主 agent 稀疏 grep/Read 复核。
 > codegraph 状态：4,788 文件 / 81,897 节点 / 291,783 边，`[OK] Index is up to date`。
@@ -71,7 +76,7 @@
 - 计费三套协调器（`finance_estimates.go:115` → `task_billing.go:26` → `taskruntime/billing.go:38`）：合法单 return 门面链，Billing 分析的验收项。
 - `s.repo.TaskForUser(` 51/31、`s.repo.CanvasProjectForUser(` 30/22：task/canvas 门面计划的存量冻结项。
 - 3 组 app ↔ `canvas/commands/upstream_pure.go` 逐字重复：守卫文档的基准信号，不重复报。
-- 画布写出口：未发现新旁路（`CreateCreationCanvas` 是 `UpsertCanvasProject` 单行透传），保持「已干净、零容忍」判定。
+- 画布写出口：未发现新旁路（`CreateCreationCanvas` 是画布写入口的单行透传；该写入口现为 `Repository.UpsertCanvasDocument`，原文的 `UpsertCanvasProject` 并不存在），保持「已干净、零容忍」判定。
 - 媒体触点与 3 组 localforage store：PR #179 §2.6 已盘点。
 - schema v30（`cloud_agent_tools.go:62`、`TOOL_SCHEMA.json:2`）vs 测试断言 v32（`cloud_agent_generation_prompt_contract_test.go:63,93`）：4AI `5f35052cb` 提案已列 P0，本次不重复开任务。
 - `ecommerce_agent_provider.go:297` 直连 `/chat/completions`：独立进程评估 + 能力文档已覆盖。

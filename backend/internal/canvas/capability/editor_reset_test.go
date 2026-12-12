@@ -74,7 +74,7 @@ func TestEditorWorkflowAndTemplateFields(t *testing.T) {
 func TestEditorResetUpdatesGenerationContract(t *testing.T) {
 	d, _ := BuiltinRegistry().Resolve("image")
 	node := map[string]any{"metadata": d.Metadata("")}
-	spec := map[string]any{"version": 1.0, "mode": "image", "prompt": "draft", "modelSelection": map[string]any{"kind": "logical", "logicalModelId": "old"}, "options": map[string]any{"count": 2.0, "size": "16:9"}, "referenceBindings": []any{}, "textInputMode": "prompt-only"}
+	spec := map[string]any{"version": 1.0, "mode": "image", "prompt": "draft", "modelSelection": map[string]any{"kind": "logical", "logicalModelId": "old"}, "options": map[string]any{"size": "16:9"}, "referenceBindings": []any{}, "textInputMode": "prompt-only"}
 	if err := d.ApplyPatch(node, map[string]any{"generationSpec": spec}); err != nil {
 		t.Fatal(err)
 	}

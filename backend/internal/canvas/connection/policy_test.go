@@ -50,3 +50,31 @@ func TestModeAndDistinctInputLimits(t *testing.T) {
 		t.Fatalf("config video mode rejected audio: %v", err)
 	}
 }
+
+// The distinct-input cap must come from the capability declaration so the
+// editor matrix, the canvas planner and the cloud Agent tool path agree. The
+// old hardcoded copy only knew media-conversion and returned 0 (unlimited)
+// for every other declared node.
+func TestDeclaredInputLimitAppliesToEditorPath(t *testing.T) {
+	nodes := []Node{
+		{ID: "text-1", Type: "text"},
+		{ID: "text-2", Type: "text"},
+		{ID: "voice", Type: "audio"},
+		{ID: "image-1", Type: "image"},
+		{ID: "image-2", Type: "image"},
+		{ID: "image-3", Type: "image"},
+		{ID: "compare", Type: "compare"},
+	}
+	// audio declares MaxInputCount 1, so a second distinct source is rejected.
+	if err := Validate(nodes, []Edge{{From: "text-1", To: "voice"}}, Edge{From: "text-2", To: "voice"}); err == nil {
+		t.Fatal("audio accepted two distinct inputs despite declaring maxInputCount 1")
+	}
+	// compare declares MaxInputCount 2: two is legal, three is not.
+	if err := Validate(nodes, []Edge{{From: "image-1", To: "compare"}}, Edge{From: "image-2", To: "compare"}); err != nil {
+		t.Fatalf("compare rejected its declared second input: %v", err)
+	}
+	edges := []Edge{{From: "image-1", To: "compare"}, {From: "image-2", To: "compare"}}
+	if err := Validate(nodes, edges, Edge{From: "image-3", To: "compare"}); err == nil {
+		t.Fatal("compare accepted three distinct inputs despite declaring maxInputCount 2")
+	}
+}

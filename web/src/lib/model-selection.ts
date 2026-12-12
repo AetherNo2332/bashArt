@@ -2,7 +2,7 @@ import { defaultImageCapabilityConfig, modelCapabilityConfigFor, normalizeImageV
 import { videoResolutionComparisonKey, videoResolutionStorageValue } from "@/lib/video-generation-options";
 import { imageParameterRequest, imageParameterDefaults, imageParameterAccepts } from "./image-parameters";
 import { imageSizePresets } from "@/lib/image-size-presets";
-import { currentGenerationBatchLimit } from "./generation-batch-limit";
+import { normalizeGenerationCount } from "./generation-batch-limit";
 import { modelOptionName, PUBLIC_MODEL_CATALOG_ID, resolveModelChannel, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 
 export type ModelInputSummary = {
@@ -205,16 +205,6 @@ export function modelRequestOptions(config: AiConfig, capability: ModelCapabilit
                 audioVoice: config.audioVoice,
                 audioFormat: config.audioFormat,
                 audioSpeed: Number(config.audioSpeed),
-                audioEmotionControlMethod: config.audioEmotionControlMethod,
-                audioEmotionRandom: config.audioEmotionRandom === "true",
-                audioEmotionHappy: Number(config.audioEmotionHappy),
-                audioEmotionAngry: Number(config.audioEmotionAngry),
-                audioEmotionSad: Number(config.audioEmotionSad),
-                audioEmotionAfraid: Number(config.audioEmotionAfraid),
-                audioEmotionDisgusted: Number(config.audioEmotionDisgusted),
-                audioEmotionMelancholic: Number(config.audioEmotionMelancholic),
-                audioEmotionSurprised: Number(config.audioEmotionSurprised),
-                audioEmotionCalm: Number(config.audioEmotionCalm),
             };
         default:
             return {};
@@ -388,7 +378,8 @@ export function resolveModelGenerationDefaults(
         return {
             ...normalized,
             // 画布与创作页的张数是拆单数，不能被单模型 maxOutputs(=1) 压回 1。
-            count: String(Math.max(1, Math.min(currentGenerationBatchLimit(), Math.floor(Math.abs(Number(source("count") ?? normalized.count)) || 1)))),
+            // 负数/0/NaN 按非法输入回落 1，不取绝对值（-3 不能变成 3 张）。
+            count: String(normalizeGenerationCount(source("count") ?? normalized.count)),
         };
     }
 

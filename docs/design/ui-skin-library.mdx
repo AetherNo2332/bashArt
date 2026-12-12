@@ -1,12 +1,15 @@
 # UI 皮肤库架构设计
 
+> **现状校正（2026-12-11）**：表中「服务端校验在 `backend/internal/app/appearance_skins.go`」已过时——`internal/app` 已删除（step 18，`9aada8da2`），校验现在 `backend/internal/appearance/skins.go`。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 本文是 [站点及外观与皮肤主题设计合同](./site-appearance-and-skins.mdx) 第 3 节的后续设计，回答一个问题：在 [UI 设计系统规范](../ui-design-system.md) 定下全站尺度之后，皮肤库应该允许改什么、怎样保证任何一套皮肤都不会破坏这些规则。
 
 ## 1. 现状
 
 | 部分 | 位置 | 说明 |
 | --- | --- | --- |
-| 皮肤数据 | `system_settings.appearance.skinThemes`，服务端校验在 `backend/internal/app/appearance_skins.go` | 每套皮肤 = 浅色 50 色 + 深色 50 色 + 17 项组件参数 + 主按钮填充 |
+| 皮肤数据 | `system_settings.appearance.skinThemes`，服务端校验在 `backend/internal/app/appearance_skins.go`（2026-12-11：现为 `backend/internal/appearance/skins.go`） | 每套皮肤 = 浅色 50 色 + 深色 50 色 + 17 项组件参数 + 主按钮填充 |
 | 前端映射 | `web/src/lib/skin-themes.ts` | `skinCSSVariables` 写 `:root` 变量，`getSkinAntOverrides` 生成 antd token |
 | 基线 | `web/src/styles/globals.css`、`web/src/lib/app-theme.ts` | 经典主题不注入变量，直接使用这里的默认值 |
 | 区域 token | `--user-*`（用户工作台）、`--admin-*`（后台）、`--workspace-*` / 画布 `canvas-theme.ts`、`--auth-*`（登录） | 四套区域 token 各自定义了一部分颜色，皮肤只覆盖其中一部分 |

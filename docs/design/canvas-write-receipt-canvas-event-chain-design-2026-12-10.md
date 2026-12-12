@@ -1,5 +1,10 @@
 # 写响应 Receipt 收窄到 CanvasEvent 口径与事件链联动设计（侦察/定稿 2026-12-10）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：`canvas-event-consumer.ts:949-954` 等行号在 W7/W10 后已漂移（现 871 行）。
+> 仍有效：D3（receipt 不直接安装）、D5（WS `canvas_changed` 仅作水位信号）。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 基线：当前工作区 P0 未提交改动（N1 三项 + N2-4 + N3 install delta 能力）。本文只定稿方案与施工边界；**consumer / user-data-sync / listener / lifecycle 一整条事件链在本文落盘后才允许改动**。
 > 上游文档：`canvas-field-native-write-design-2026-12-09.md` §8/§11（N2-4、N3-b）、`canvas-unified-action-behavior-module-design-2026-12-09.md`（U1–U5）、`canvas-frontend-event-consumption.md`（D2 事件消费协议）。
 

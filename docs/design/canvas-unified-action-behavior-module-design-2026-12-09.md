@@ -1,5 +1,10 @@
 # canvas 统一动作行为模块：设计定稿
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：「与 `internal/app` 拆空写域隔离」的排程理由；`internal/app` 已删除。
+> 已过时：`canvas-action-coordinator.ts` 的接线预期；P4 的 coordinator 门面至今无生产消费者，见 `canvas-n6-p4-decisions-and-upstream-diff-convergence-2026-12-10.md`。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 状态：**设计定稿（U1–U5 已裁决，进入施工）；定稿轮只读文档、未改代码、未 commit / push**。2026-12-09。
 > 触发：用户已裁决「方向成立 → 先出文档 → 审完施工」，并对 §7 五点逐项拍板（见 §7 定稿 + §7.1 边界裁决）。本文是「字段粒度单一事实源」走到头的答案，不是新开一条写核。
 > **U1–U5 裁决结论**：U1 `CanvasCommandEvent` 增 `ActionJSON` 列（落在 `models_canvas_commands.go:56-64` 的 `canvas_command_events` 表，与 `EventJSON` 同行同事务）；U2 复用 `CanvasSnapshot` 改语义、不建新表；U3 Browser **必须**落 action 意图（不补 ActorHistory，ActorHistory 仅 undo 游标）；U4 后端 P1/P2 先行、前端 P3 并行、P4 硬等 D2 PASS；U5 undo 保持纯前端交互态，日志仅供审计回看。

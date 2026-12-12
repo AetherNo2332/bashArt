@@ -1,7 +1,13 @@
 # 可先成包的能力候选（2026-12-07 对齐版）
 
+> **现状校正（2026-12-11）**：本文件是 2026-12-07 的候选清单，候选已全部落地——`internal/app` 于 step 18 删除，能力/业务域拆分按 `package_roles.go` 登记（capability 43 包 / business_domain 11 包 / agent 5 包）。
+> 文中「task 控制面 = `internal/task` + `task/runtime` + `task/canvasbinding`」现为 `internal/task/{application,runtime,canvasbinding}`；`cloudagent` 现为 `internal/agent/**` 第三根（根 `doc.go`+`ports.go`，45 个直接子包）。
+> 正文的 `app/appearance*.go`、`app/logical_model*.go` 等逐文件坐标是 2026-12-07 的取证位置，`internal/app` 已删除，对应实现现为 `internal/appearance`、`internal/logicalmodel`。
+> 「先抽包、消费者后迁」的交付边界仍按 `AGENTS.md` §10.10/§10.11 执行。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 性质：候选清单，不是新方案。上游已有方案：[基础能力前置总纲](foundational-capability-prerequisites.md)、[施工分工编排](foundational-capability-construction-2026-12-06/README.md)、[app 拆解波次](app-dismantling-waves-2026-12-07.md)、[组合根切换计划](app-composition-root-cutover-plan.md)、[generation 能力合并分析](generation-capability-consolidation-analysis.md)。
-> 交付边界：按 AGENTS.md §10.10，本 PR 只做侦查、建包、门面收窄、DTO/协议。消费者迁移与测试留给 PR 后维护者。
+> 交付边界：按 AGENTS.md §10.10，建包批次只做侦查、建包、门面收窄、DTO/协议，消费者行为迁移留给后续专项批次；按 §10.11，本片搬迁或改契约触及的测试同批迁移/改写（可单独派测试子 agent），不留给后续维护者。
 > 本文只回答一件事：**在既有方案之外，还有哪些簇可以现在就成包**。已覆盖的项只列出处，不重复设计。
 
 ## 1. 已被方案覆盖，不要重复立项
@@ -101,4 +107,4 @@
 - `app` 内零逻辑别名或透传门面，不保留第二份规则。
 - `package_roles.go` 登记（由调度方合并时统一改）。
 - 迁移债务清单：调用点、归属模块、退出条件。
-- 如实写“测试未补齐/未跑”，不声称通过。
+- 本片搬迁或改契约触及的测试同批迁移/改写并跑通专项（可单独派测试子 agent）；确实无法覆盖的项写明“未跑”并登记债务，不声称通过。

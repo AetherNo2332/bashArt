@@ -121,7 +121,7 @@ func TestCloudAgentProjectionModes(t *testing.T) {
 	if _, hasRows := index["rows"]; hasRows {
 		t.Fatal("index projection must not copy rows")
 	}
-	if index["totalRows"] != 12 || index["firstShotNumber"] != "1" || index["lastShotNumber"] != "12" {
+	if index["totalRows"] != float64(12) || index["firstShotNumber"] != "1" || index["lastShotNumber"] != "12" {
 		t.Fatalf("index summary missing scale: %+v", index)
 	}
 	if index["readRowsWith"] == nil {
@@ -130,7 +130,7 @@ func TestCloudAgentProjectionModes(t *testing.T) {
 
 	page := cloudAgentStoryboardState(storyboard.(map[string]any), 0, cloudAgentProjectionPage)
 	pageRows := page["rows"].([]any)
-	if len(pageRows) != cloudAgentPageRows || page["nextOffset"] != cloudAgentPageRows {
+	if len(pageRows) != cloudAgentPageRows || page["nextOffset"] != float64(cloudAgentPageRows) {
 		t.Fatalf("page size/pagination wrong: %d rows, nextOffset=%v", len(pageRows), page["nextOffset"])
 	}
 	for _, value := range pageRows {
@@ -607,7 +607,7 @@ func TestCloudAgentStoryboardReadRows(t *testing.T) {
 
 	page := cloudAgentStoryboardState(storyboard, 0, cloudAgentProjectionDetail, 5)
 	pageRows := page["rows"].([]any)
-	if len(pageRows) != 5 || page["nextOffset"] != 5 {
+	if len(pageRows) != 5 || page["nextOffset"] != float64(5) {
 		t.Fatalf("rows=5 must return five rows and paginate: %d rows, next=%v", len(pageRows), page["nextOffset"])
 	}
 	for _, value := range pageRows {

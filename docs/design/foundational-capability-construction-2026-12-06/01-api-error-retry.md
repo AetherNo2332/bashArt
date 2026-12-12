@@ -1,5 +1,8 @@
 # S1 API 错误 / reason / 重试施工合同（2026-12-06）
 
+> **现状校正（2026-12-11）**：本文是 S1 施工合同快照。落地包为 `backend/internal/apierr`、`backend/internal/retrypolicy`、`backend/internal/kernel`（错误码）；`internal/app` 已删除（step 18，`9aada8da2`），文中 `app/errors.go` 等证据路径失效。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 > 上位总纲：[基础能力前置总纲](../foundational-capability-prerequisites.md)
 > 侦察依据：[运维合同](../foundational-capability-recon-2026-12-06/04-ops-contracts.md)、[codegraph 交叉扫描](../foundational-capability-recon-2026-12-06/07-codegraph-crosscut.md)、[前端平台](../foundational-capability-recon-2026-12-06/05-frontend-platform.md)
 > 施工编排：[基础能力施工分工编排](README.md)

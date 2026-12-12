@@ -1,5 +1,8 @@
 # 专题 E · 第三顶级目录 `backend/internal/agent/`、`cloud_agent` 四向分流与 `app` 清零施工方案
 
+> **现状校正（2026-12-11）**：本文是 2026-12-08 的施工方案快照，目标已达成：`backend/internal/agent/` 已建立（根包 3 个生产文件 + 45 个子包），`internal/app` 已删除（step 18，`9aada8da2`），`app_shrink_baseline.json` 为 `target:0` / `files:[]`。§3「`internal/app` 全量清零 624 → 0」与「剩余 224 文件处置映射」为当时计划，已完成。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)，验证口径见 [验证手册](./verification-playbook-2026-12-11.md)。
+
 > 日期：2026-12-08
 > 分支：`codex/phase2-o3-de`（基线 `c231578e6`）
 > 上游裁决：[agent-cloudagent-capability-split-audit-2026-12-07.md](./agent-cloudagent-capability-split-audit-2026-12-07.md) §9.3、§11、§12.4–§12.5（**F1–F5**）；其中 **F1 已被 2026-12-09 裁决取代**，见 [domain-level-tool-schema-variants-2026-12-09.md](./domain-level-tool-schema-variants-2026-12-09.md)（§1 第 1 条已更新，F2–F5 不变）

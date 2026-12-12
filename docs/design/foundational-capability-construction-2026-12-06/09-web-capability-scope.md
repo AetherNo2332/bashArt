@@ -1,5 +1,8 @@
 # S9a Web 能力与 scope 施工文档
 
+> **现状校正（2026-12-11）**：本文是 S9a 施工合同快照，只覆盖前端。前端 scope/能力边界现由 `web/src/services/**`、`web/src/stores/**` 与 `web/scripts/architecture-guard.mjs` 约束；完整测试唯一调度入口是 `bun run test`（`web/scripts/run-tests.mjs`），无 pretest。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 > 上位总纲：[基础能力前置总纲](../foundational-capability-prerequisites.md) §2.1、§5 F9
 > 编排：[基础能力施工分工编排](README.md) §2、§4、§5
 > 串行裁决：本面主要落点不是文件锁；跨面接线可做最小改动并登记，完成本面当前阶段即停。

@@ -1,5 +1,8 @@
 # 基础能力施工分工编排（2026-12-06）
 
+> **现状校正（2026-12-11）**：本文是 2026-12-06 的施工编排快照，「S1/S5/S3/S2 已落地首批、S8 起仍为规划」为当时状态。当前对应包均已存在：`apierr`、`correlation`、`redact`、`durablejob`、`assets`、`config`、`policysettings`、`observability`、`eventbus`、`eventsync`、`logging`；`internal/app` 已删除（step 18，`9aada8da2`）。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)；验证口径见 [验证手册](../verification-playbook-2026-12-11.md)。
+
 > 上位总纲：[基础能力前置总纲](../foundational-capability-prerequisites.md)
 > 侦察文档组：[基础能力缺口侦察文档组](../foundational-capability-recon-2026-12-06/README.md)
 > 断点报告：[基础能力线断点报告（2026-12-06）](BREAKPOINT-2026-12-06.md)

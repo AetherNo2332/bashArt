@@ -180,6 +180,9 @@ func TestResumableVideoDeadlineUsesResolvedSystemChannelProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := New(repository.New(db), t.TempDir())
+	// 走系统渠道就要解析渠道协议，裸 New 没有 ChannelRuntime；装配与其它
+	// channel 夹具同源，避免这里成为第 119 处漏注入。
+	injectChannelTestRuntime(t, svc)
 	task := model.Task{ID: "task-system", Type: "canvas_video", ProviderRequestID: "provider-task-1"}
 	if !svc.shouldDeferVideoProviderTask(task, string(input), context.DeadlineExceeded) {
 		t.Fatal("system-channel task must use the resolved model protocol when deciding query-only recovery")

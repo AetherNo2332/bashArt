@@ -1,5 +1,8 @@
 # 基础能力线断点报告（2026-12-06）
 
+> **现状校正（2026-12-11）**：本文是 2026-12-06 的断点报告，记录当时的 app-shrink 硬阻塞与解决过程。该阻塞已彻底结束：`internal/app` 于 step 18（`9aada8da2`）删除，`app_shrink_baseline.json` 为 `target:0` / `files:[]`，守卫规则 ID 为 `app_shrink_file_new` / `app_shrink_target`。文中冲突测量与 HEAD 坐标按史实保留。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)；验证口径见 [验证手册](../verification-playbook-2026-12-11.md)。
+
 > 上位总纲：[基础能力前置总纲](../foundational-capability-prerequisites.md)
 > 施工编排：[基础能力施工分工编排](README.md)
 > 侦察文档组：[基础能力缺口侦察文档组](../foundational-capability-recon-2026-12-06/README.md)

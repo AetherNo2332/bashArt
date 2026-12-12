@@ -1,5 +1,10 @@
 # 画布 Agent 节点与内容操作
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：`backend/internal/app/cloud_agent_tools.go`、`cloud_agent_runtime.go` 等路径；`internal/app` 已删除，现为 `backend/internal/agent/**`（当前 45 个子包）。
+> 仍有效：工具受校验、以当前用户/画布/权限模式为边界的操作模型。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 本次开发目标是让 Agent 可以通过受校验的工具，执行核心画布上用户可编辑的节点、连线和内容操作。所有操作仍以当前用户、当前画布和运行的权限模式为边界。实现位于 `codex/canvas-agent-parity`，基线 `b277b753`；本地验收项目与既有 3030 项目隔离。
 
 ## 已实现范围

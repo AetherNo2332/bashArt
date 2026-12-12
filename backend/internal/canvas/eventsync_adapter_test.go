@@ -123,7 +123,8 @@ func TestCanvasEventSyncReadAfterMapsContinuousPage(t *testing.T) {
 		}
 	}
 	if page.Watermark.HeadSeq != 3 || page.Watermark.EarliestSeq != 1 ||
-		page.Watermark.ConfirmedSeq != 0 || page.Watermark.Epoch != "epoch-1" || page.Watermark.Gap {
+		page.Watermark.ClaimedSeq != 0 || page.Watermark.Revision != 1 ||
+		page.Watermark.Epoch != "epoch-1" || page.Watermark.Gap {
 		t.Fatalf("watermark = %+v", page.Watermark)
 	}
 	if page.CatchUp != eventsync.CatchUpContiguous || page.HasMore || page.NextCursor != "" {
@@ -163,7 +164,7 @@ func TestCanvasEventSyncCursorContinuation(t *testing.T) {
 	if second.HasMore || second.NextCursor != "" || second.CatchUp != eventsync.CatchUpContiguous {
 		t.Fatalf("second page tail = %+v", second)
 	}
-	if second.Watermark.ConfirmedSeq != 2 || second.Watermark.EarliestSeq != 1 {
+	if second.Watermark.ClaimedSeq != 2 || second.Watermark.EarliestSeq != 1 {
 		t.Fatalf("second watermark = %+v", second.Watermark)
 	}
 }
@@ -245,8 +246,9 @@ func TestCanvasEventSyncHeadSnapshotAndScopeGuards(t *testing.T) {
 	if head.HeadSeq != 3 || head.EarliestSeq != 1 || head.Epoch != "epoch-1" || head.Gap {
 		t.Fatalf("head = %+v", head)
 	}
-	if head.ConfirmedSeq != 0 {
-		t.Fatalf("head must not invent a confirmed cursor: %+v", head)
+	// ClaimedSeq 只是消费端自称位点，Head 没有 cursor，必须恒为 0。
+	if head.ClaimedSeq != 0 {
+		t.Fatalf("head must not invent a claimed cursor: %+v", head)
 	}
 
 	if _, err := f.log.Snapshot(context.Background(), eventsync.SnapshotQuery{Key: ScopeKeyForCanvas("owner", "canvas-1", "")}); !errors.Is(err, ErrCanvasEventSnapshotUnsupported) {
@@ -257,6 +259,50 @@ func TestCanvasEventSyncHeadSnapshotAndScopeGuards(t *testing.T) {
 	}
 	if _, err := f.log.ReadAfter(context.Background(), eventsync.ReadQuery{Key: ScopeKeyForCanvas("intruder", "canvas-1", "epoch-1")}); err == nil {
 		t.Fatal("cross-owner scope must not read the canvas")
+	}
+}
+
+// 四要素：canvasId 由 ScopeKey 承载，其余三要素必须取自权威行与世代行，
+// 不得从事件行反推。Revision 与 GET 画布/公共读面同源（canvas_projects）。
+func TestCanvasEventSyncWatermarkCarriesRevisionAndClaimedSeq(t *testing.T) {
+	f := newCanvasEventSyncFixture(t)
+	f.seedCanvas(t, "owner", "canvas-1", "epoch-1", 3)
+	f.seedEvent(t, "owner", "canvas-1", "epoch-1", 1, 10, "")
+	f.seedEvent(t, "owner", "canvas-1", "epoch-1", 2, 11, "")
+	f.seedEvent(t, "owner", "canvas-1", "epoch-1", 3, 12, "")
+
+	const canvasRevision int64 = 7
+	if err := f.db.Model(&model.CanvasProject{}).Where("id = ?", "canvas-1").
+		Update("revision", canvasRevision).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	head, err := f.log.Head(context.Background(), ScopeKeyForCanvas("owner", "canvas-1", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head.Revision != canvasRevision || head.HeadSeq != 3 || head.Epoch != "epoch-1" {
+		t.Fatalf("head four elements = %+v", head)
+	}
+	if head.ClaimedSeq != 0 {
+		t.Fatalf("head must not claim a cursor: %+v", head)
+	}
+
+	page, err := f.log.ReadAfter(context.Background(), eventsync.ReadQuery{
+		Key: ScopeKeyForCanvas("owner", "canvas-1", "epoch-1"), After: "2", Epoch: "epoch-1", Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Watermark.Revision != canvasRevision || page.Watermark.Epoch != "epoch-1" {
+		t.Fatalf("page watermark must mirror the authoritative row: %+v", page.Watermark)
+	}
+	if page.Watermark.ClaimedSeq != 2 {
+		t.Fatalf("ReadAfter must echo the requested cursor as claimed seq: %+v", page.Watermark)
+	}
+	// ClaimedSeq 不参与追平判定：请求游标 2 落后 head 3 时仍不得算追平。
+	if eventsync.CaughtUp("epoch-1", eventsync.Cursor("2"), page.Watermark) {
+		t.Fatal("claimed seq must not be treated as confirmed progress")
 	}
 }
 
@@ -273,5 +319,48 @@ func TestCanvasEventSyncDeletedCanvas(t *testing.T) {
 	}
 	if _, err := f.log.Head(context.Background(), ScopeKeyForCanvas("owner", "canvas-1", "")); !errors.Is(err, ErrCanvasEventDeleted) {
 		t.Fatalf("head deleted canvas error = %v", err)
+	}
+}
+
+// 世代硬规则：after>0 的续传必须能确定世代，与公共读面
+// validateCanvasEventQuery 的 canvas_events_epoch_required 同源。
+func TestCanvasEventSyncResumeRequiresEpoch(t *testing.T) {
+	f := newCanvasEventSyncFixture(t)
+	f.seedCanvas(t, "owner", "canvas-1", "epoch-1", 3)
+	f.seedEvent(t, "owner", "canvas-1", "epoch-1", 1, 10, "")
+	f.seedEvent(t, "owner", "canvas-1", "epoch-1", 2, 11, "")
+	f.seedEvent(t, "owner", "canvas-1", "epoch-1", 3, 12, "")
+
+	// q.Epoch 与 ScopeKey epoch 皆空：硬拒绝，不得退化为"不校验世代"。
+	page, err := f.log.ReadAfter(context.Background(), eventsync.ReadQuery{
+		Key: ScopeKeyForCanvas("owner", "canvas-1", ""), After: "2", Limit: 10,
+	})
+	if !errors.Is(err, ErrCanvasEventEpochRequired) {
+		t.Fatalf("resume without epoch error = %v, want ErrCanvasEventEpochRequired", err)
+	}
+	if len(page.Events) != 0 || page.NextCursor != "" {
+		t.Fatalf("rejected resume must not return a page: %+v", page)
+	}
+
+	// 世代由 ScopeKey 提供同样合法：规则是"必须能确定世代"，不是"必须写在 q.Epoch"。
+	fromKey, err := f.log.ReadAfter(context.Background(), eventsync.ReadQuery{
+		Key: ScopeKeyForCanvas("owner", "canvas-1", "epoch-1"), After: "2", Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fromKey.Events) != 1 || fromKey.Events[0].Seq != 3 || fromKey.CatchUp != eventsync.CatchUpContiguous {
+		t.Fatalf("scope-carried epoch page = %+v", fromKey)
+	}
+
+	// after==0 的冷启动不要求世代，与公共读面一致。
+	boot, err := f.log.ReadAfter(context.Background(), eventsync.ReadQuery{
+		Key: ScopeKeyForCanvas("owner", "canvas-1", ""), Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(boot.Events) != 3 || boot.CatchUp != eventsync.CatchUpContiguous {
+		t.Fatalf("bootstrap page = %+v", boot)
 	}
 }

@@ -1,5 +1,11 @@
 # 画布统一 CRUD 门面：收敛三面写入支路的提案
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：文中对 `internal/app` 与 `canvas_realtime.go` 的引用；两者均已不存在。
+> 已过时：`UpsertCanvasProject` 符号不存在；写入口是 `Repository.UpsertCanvasDocument` / `Repository.DeleteCanvasProject`，投影 `projectCanvasWrite`。
+> 仍有效：A1/B1/C1/D1 四项裁决与统一写核门面形态。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 状态：**方案定稿，未实施**。2026-12-03 用户已裁决 §6 四项：**A1 / B1 / C1 / D1**；本文按定稿口径描述，未改生产代码、未提交、未 push。
 > 上游决策：`canvas-json-source-three-surface-facade-plan.md`（三面门面化；真相源口径已由 R1–R4 改为 S1 字段行表，JSON 降为导出投影）。真相源切换总施工入口见 `canvas-structured-source-cutover-plan.md`（刀 1–4）：写路径 / B1 账本 / patch 直读 S1 字段行，GET / 历史 / 分享 / 备份读 assemble 投影，pre-launch 不保留 `payload_json` 列。
 > 相关：`canvas-sync-three-surface-facade-view.md`（本文的同步细化，接管落地路径）、`canvas-sync-freshness-event-bus-design.md`（**已退役为调研档案**，CSLM 量化 / 三座桥等事实结论继续有效，落地路径以本文及同步细化为准）。

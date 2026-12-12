@@ -1,5 +1,8 @@
 # 自适应多图识图设计
 
+> **现状校正（2026-12-11）**：本文是 Agent 识图链路的方案稿，未标文件路径。识图实现现落在 `backend/internal/agent/vision/**`（`projection.go`、`scoped.go`、`scoped_runtime.go`），模型能力字段在 `backend/internal/providercatalog/model_capability.go`；结论仍按当前代码核对。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 ## 目标
 
 识图工具允许一次运行处理多张图片，同时避免把未知供应商上限、上下文窗口和大图片 payload 直接暴露为运行失败。系统按模型和渠道动态形成小批次，成功后复用视觉摘要，失败时只对可重试的容量错误拆分批次；任何不可恢复错误都必须终止运行，不能再次被租约领取。

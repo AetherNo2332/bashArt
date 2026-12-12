@@ -1,5 +1,10 @@
 # service 从 app 拆出：四路侦察报告（2026-12-09）
 
+> **现状校正（2026-12-11）**：本文是 service 拆出的侦察快照，结论已被 step 18 兑现——`internal/service` 现直接别名到域包/能力包门面（`aliases_types.go`、`aliases_funcs.go`、`aliases_consts.go` 等 16 个文件），不再有 `app.X` 别名目标。
+> 文中「app 生产文件 546 / target 546」「12-07 审计 624/625」「12-09 债务表 589」「剩余强绑定 377 个生产文件」全部是历史计数：`internal/app` 已删除，`app_shrink_baseline.json` 为 `target: 0`、`files: []`。
+> 「service 是 handler 的稳定导入面、0 个 func 的纯别名层」这一定性仍然成立。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > **性质**：只读侦察汇总。**不改生产代码、不改任何基线、不迁消费者、不派发施工**。
 > **证据基线**：HEAD `86fc8bbf3`，分支 `codex/local-changes-bundle-pr9`，工作区 `F:/Trae projects/open-ai-canvas-pr3`。取证用 Glob/Grep/Read + git，四路子 agent 并行、写域互不重叠。
 > **并发边界**：工作区另有 `web/**`（i18n / canvas 懒加载）等未提交改动属其他 session，本文全程未读未写；其他 worktree 仅只读计数 bridge，未修改。
@@ -236,7 +241,7 @@ main.go:42:run
 | --- | --- | --- | --- |
 | `generation.NewEngine` 生产调用 | `app-composition-root-cutover-plan.md:91` 记 0 | `app/generation_bridge.go:18` 有 1 处 | 历史快照；施工前在目标分支重取 |
 | `main.go:78` 装配 | 同文档 `:28,59` 记 `service.New(repo,dataDir)` | 当前是 `newAppService(repo,dataDir)`，间接调用 `service.New` | 历史快照 |
-| app 生产文件 | 12-07 审计 624/625，12-09 债务表 589 | 546，target 546 | 并列登记，不改写审计结论 |
+| app 生产文件 | 12-07 审计 624/625，12-09 债务表 589 | 546，target 546（历史计数；2026-12-11 现为 target 0 / files []） | 并列登记，不改写审计结论 |
 | service `app.` 数 | 686 / 652 / 621 | 620（另一正则 619） | 口径漂移，全部保留 |
 | bridge 数 | 用户转述「17→0」 | HEAD 17，可见 worktree 16–18 | **待对方工作树核对**，不作为本文基线 |
 | 「22 文件」 | 12-09 债务表有时指债务条目 | service 生产文件确为 22 | 同数字不同语义，勿混用 |

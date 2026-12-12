@@ -1,5 +1,7 @@
 # 画布能力层 / 值域收敛：接手施工单（2026-12-11）
 
+> **口径更新（2026-12-12 画布节点数据模型定稿，优先于下文施工单口径）**：权威真相见 `docs/design/canvas-node-data-model-2026-12-12.md`。本文 §0.1「cutover 后平铺镜像键已删除、`generationSpec` 为单一真相」与 §2 P2「`storedNodeGenerationSpec` 只读 `metadata.generationSpec`」已被取代：设定域改名 `generationSettings`（画布可编辑设定属性，不再是"提交快照合同"），读取走内容域 / 设定域门面、冻结走 `buildGenerationSubmission`；平铺字段（size / quality / audioVoice 等）从**画布存储**移除，wire payload 由冻结函数按需渲染，不是简单删除；暴露面保持扁平业务字段（`prompt` / `ratio`），不出现 `metadata.*` / `generationSpec.options.*` 内部路径。下文表述保留为 2026-12-11 施工历史证据，执行以新数据模型为准。
+
 > 基线分支：`codex/local-changes-bundle-pr9`，HEAD `ca9e3f5ed`。
 > 性质：给接手方的可执行施工单，只列写集、验收与纪律；不派发、不改业务代码。
 > 现状权威：`architecture-current-state-2026-12-11.md`；事件层见 `event-layer-contract.md`；节点 spec 缺口论证见 `node-spec-contract-research-2026-12-11.md`。

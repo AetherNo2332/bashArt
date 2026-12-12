@@ -1,5 +1,8 @@
 # 基础能力缺口侦察文档组（2026-12-06）
 
+> **现状校正（2026-12-11）**：本组是 2026-12-06 的只读侦察快照。文中「`internal/app` 只做组合根、最终目标是消失」已达成：该目录于 step 18（`9aada8da2`）删除。侦察列出的缺口大多已有对应包（`apierr`、`correlation`、`redact`、`durablejob`、`assets`、`config`、`policysettings`、`observability`、`eventbus`、`eventsync` 等），结论按当前代码复核。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)；验证口径见 [验证手册](../verification-playbook-2026-12-11.md)。
+
 > 总纲：[基础能力前置总纲](../foundational-capability-prerequisites.md)
 > 基线：`pr3` / `codex/pr3-takeover` / `827416222`
 > 性质：只读侦察报告组，不是生产代码改动，也不是施工合同本身。

@@ -1,5 +1,10 @@
 # canvas 前端优化施工规划（2026-12-08）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：「单文件 ≤600 行、函数 ≤120 行、圈复杂度 ≤20」的规模基线；前端守卫 `web/scripts/architecture-guard.mjs` 至今只锁依赖方向，不检查行数与复杂度。
+> 现状：存量冻结在 `web/scripts/architecture-baseline.json`（当前 128 条 allowances），只降不升。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 范围更新（2026-12-08 11:10）：经全局审计确认，结构问题是**全前端**的，canvas 只是最严重的点。本文 §10 新增全前端审计与扩展规划；B2 架构守卫从一开始就要按全前端设计，不能只圈 canvas。
 >
 > 性质：施工规划 + 侦察基线。**本文不自行实施**，按批次派发。
@@ -90,7 +95,7 @@ B5 lib/canvas 碎片治理（独立，低优先）
 对标后端 `internal/architecture`，在 `web/scripts/` 新建 AST 守卫，纳入 `quality.yml` 的 web 分区：
 
 1. **依赖方向**：`lib/**` 不得 import `components/**`、`pages/**`；`components/**` 不得 import `pages/**`；`services/**` 不得 import `components/**`。允许 `import type` 也要拦——方向违规与是否运行时无关。
-2. **规模基线**：单文件 ≤600 行、函数（含闭包）≤120 行、圈复杂度 ≤20。存量登记 `web/scripts/architecture-baseline.json`，精确 ID + 冻结值 + 原因；**只能下调或删除**，新增/增长失败。不追行数指标本身，只做棘轮。
+2. **规模基线**：单文件 ≤600 行、函数（含闭包）≤120 行、圈复杂度 ≤20。存量登记 `web/scripts/architecture-baseline.json`，身份（文件 + module specifier，不含行号）+ 额度 `max` + 原因；**只能下调或删除**，新增键与放宽额度都失败。不追行数指标本身，只做棘轮。
 3. **例外登记**：router 引用页面、editor 域的既有反向依赖，走显式 baseline 条目，不新建第二套规则。
 
 **为什么先做 B1**：B1 清零后基线才能冻结在干净水位，避免把 12 处违规写进 baseline。

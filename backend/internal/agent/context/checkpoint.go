@@ -2,7 +2,7 @@
 // provider 中立的记忆对象；持久化检查点规则校验消息/事件窗口的身份、序号与水位。
 //
 // 它只做编码、解码、提示词组装与纯窗口规则，不依赖 HTTP、Web、repository 或 app：
-// 压缩触发、持久化写入、恢复调度与降级由 backend/internal/app 决定，这里只保证
+// 压缩触发、持久化写入、恢复调度与降级由 backend/cmd/server/bootstrap 决定，这里只保证
 // "检查点长什么样、窗口何时自洽"是稳定合同。
 package context
 
@@ -21,7 +21,7 @@ const (
 	Version = 1
 	// ThresholdBytes / ThresholdHistoryMessages 是"渠道没有配置模型上下文窗口"时的字节/条数
 	// 兜底线（本项目 V2 上下文计量的口径）。它们必须由这里唯一定义：后端把同一组数字申报给
-	// 界面（见 backend/internal/app/cloud_agent_context_pressure.go），压缩触发与压力展示
+	// 界面（见 backend/cmd/server/bootstrap/cloud_agent_context_pressure.go），压缩触发与压力展示
 	// 不能各说各话，否则会出现"界面显示还没到线、后台已经开始压"。
 	ThresholdBytes           = 48 << 10
 	ThresholdHistoryMessages = 16

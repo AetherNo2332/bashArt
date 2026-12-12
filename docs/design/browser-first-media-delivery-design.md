@@ -1,12 +1,15 @@
 # 浏览器优先的媒体下发与可选云同步（本地优先 + opt-in 备份）
 
+> **现状校正（2026-12-11）**：上方 2026-12-07 口径对齐段中的「`internal/app` 是迁移债务容器、终态清零」已完结——该目录已删除（step 18，`9aada8da2`）。文中 `cloud_agent_*.go`、`canvas_bridge.go` 等证据路径同样失效，媒体链现位于 `backend/internal/assets/**`、`backend/internal/canvas/**`、`backend/internal/agent/**`。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 > 状态：**裁决全部已定（含 §5 四项开关语义），设计草案**。2026-12-05。  
 > 范围：**仅浏览器前端 + 服务器后端**；Wails / 桌面壳本次不纳入（用户明确）。  
 > 前置：`docs/design/desktop-media-residency.md`（降压分析，已从 shortplay 分支回迁）、`canvas-structured-source-cutover-plan.md`（R1–R4 字段行真相源，裁决已定但代码未落地）。  
 > 证据：2026-12-05 四路只读子 agent 当前工作树取证；未改生产代码、未提交、未 push。
 
 > **2026-12-08 口径修订（裁决更新，以此为准）**：本文是设计取证与原始裁决，保留不改。① 验收口径修订为 **「direct 分支零字节 + store 分支明确标注」**（原「默认态全量零字节」因 CORS / 鉴权两道卡点不可达；TTL 不再是卡点，后端兜底为长期存储）。② 新增「指针 = 签过名的 media 内容」三态模型（纯前端 / 后端兜底 / 已清理）。③ **§3.3 / §5 裁决 3 的「24h 缓冲、不计配额、到期自动删」作废**——后端兜底改为长期存储、不限时间、计入用户配额，且必须消费/扩充现成能力包（`storeResourceWithWriter` / `storage` / `upload_quota` / `resource_delete` / `assets.ResolveAccess` + 307），不自造媒体存储实现。执行排期、现状基线与验收清单见 `docs/design/browser-first-media-execution-plan-2026-12-08.md`。
-> **口径对齐（2026-12-07 审计 §12 / 12-08 设计，仅针对 app 组合根表述）**：本文 2026-12-05 原文中的「app 组合根之一 / 复合根之一」为历史快照；现行唯一组合根是 `cmd/server`，`internal/app` 是迁移债务容器、终态清零，媒体决策收口到 `assets` 门面并由业务包直接消费（见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）。其余裁决与证据保留。
+> **口径对齐（2026-12-07 审计 §12 / 12-08 设计，仅针对 app 组合根表述）**：本文 2026-12-05 原文中的「app 组合根之一 / 复合根之一」为历史快照；现行唯一组合根是 `cmd/server`（`internal/app` 已于 step 18 删除，原文「迁移债务容器、终态清零」为当时口径），媒体决策收口到 `assets` 门面并由业务包直接消费（见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）。其余裁决与证据保留。
 
 ---
 
@@ -132,7 +135,7 @@
 
 ## 2.5 统一媒体模块边界（复合根之一）
 
-> 历史快照（2026-12-05）：标题中的「复合根之一」与下文「app 组合根之一」指当时 app 内的装配单元；现行唯一组合根在 `cmd/server`，`app` 是迁移债务容器、终态清零，媒体决策收口到 `assets` 门面（见文首口径对齐注记）。
+> 历史快照（2026-12-05）：标题中的「复合根之一」与下文「app 组合根之一」指当时 app 内的装配单元；现行唯一组合根在 `cmd/server`（`internal/app` 已于 step 18 删除，原文「迁移债务容器、终态清零」为当时口径），媒体决策收口到 `assets` 门面（见文首口径对齐注记）。
 
 用户裁决：多媒体相关服务作为 app 组合根之一（历史快照；现行口径：组合根在 `cmd/server`，app 终态清零），模块化标准化，梳理清与四类出口的关系。**不新增包罗万象的大 service**——项目已有三个现成归属点，缺的是把它们串成单一决策入口。
 

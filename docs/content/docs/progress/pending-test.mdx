@@ -3,6 +3,58 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## 画布节点 spec 三层缺口（能力声明收紧）
+
+- 三个合同端口补齐（`web/src/lib/canvas/generation-contract.ts`）：`storedNodeGenerationSpec`（只读 `metadata.generationSpec`，类型无关、不派生）、`nodeInputBindings`（只读 `metadata.inputBindings`，不回退 `referenceNodeIds`）、`replaceGenerationBindings`（按协议决定写 `generationSpec.referenceBindings` 还是 `inputBindings`，`spec` 由调用方显式传入用于派生场景）。五处深取（`canvas-node-copy`、`canvas-project-domain`、`canvas-reference-migration-issues`、`canvas-submap-presets`、`drama-canvas-projection`）改走门面。
+- `capability-contract-deep-access` 26 → **15**（解锁 10 处独立表达式，剩余 15 条全部是 B 类永久保留：三方合并 8 条 + 快照 JSON 结构校验 7 条）。`capability-type-membership` 2 → **1**。`web/scripts/canvas-capability-baseline.json` 条目由 9 条降到 4 条。
+- 8 个无生产调用方的声明访问器按裁决清零（守卫报告项 0 条）：删声明 `getDocumentMergePolicy`、`isTaskResultPath`、`listSelectableTypes`、`listUiSelectableTypes`、`getConnectionPolicy`、`getEditableFields`、`getDocumentFieldSpec`（降模块内后一并删除）；`getStoryboardColumnMetadata` 接线到分镜列数上限。
+- **实测推翻研究报告 Q3 倾向**：`createable` 与 `showInCreateMenu` 有 7 处取值相反（前者是 agent `add_node` 白名单口径，后者是 UI 菜单可见性），不能统一；`listUiSelectableTypes` 因此无消费方而删除。`getEditableFields` 的 `editable && writable` 过滤恰好排除 UI 就地编辑的 `text/markdown.content`，与 `isFieldEditable` 判据重复但口径不同，故删声明而非接线。
+- 声明接线：`REFERENCE_FIELD_KEYS`（全类型 `reference` 字段并集，供快照与插件节点兜底）+ `getSearchableFields`（搜索正文按 `searchable` 声明读取，`script` 正确读 `composerContent`）；`canvas-submap-snapshots` 的引用字段清单与 `maxItems` 上限、`canvas-storyboard-columns` 的列数上限改读声明；`canvas-sync-rebase:68` 正文清单改读 `getFieldSpec(type,"content").path`（**顺带修掉 script 读 `metadata.content` 的空值误判**）。
+- `shortplay-asset` 补进 `REFERENCE_SOURCE_TYPES` / `REFERENCE_INPUT_KIND_SET`（真实缺口：golden `canSource/canReference` 均为 true，此前该类型永远不会被登记为引用来源，`reconcileOwners` 整类跳过）。守卫来源类型缺口的 `shortplay-asset` 消除（该条 detail 只剩 `batch-table` 的有意收窄，缺口条数仍为 2）。
+- `FRONTEND_INPUT_KINDS` 静默回落改为显式：已知有意的类别（`character`、`shortplay-asset`）静默回落，未知类别 `console.warn` 后回落，行为不变。
+- 守卫口径同批修正：`FIELD_FLAGS` 移除已由声明层访问器消费的 `searchable`/`reference`/`maxItems`（与 `projected`/`summary`/`editable`/`writable` 同理），未消费标志报告 7 条 → 4 条。
+- **未落地的两项（依赖后端，已由子 agent 实测为硬阻塞）**：① `richText` 进 `fields` —— 现有 `Field` 无法同时满足「object 语义」「`Editable: true`」「不打断 `document.Render`」；只要进 `Writable`/`Editable`，所有带富文本的 text/markdown 节点在 agent `cat` 时都会报 `E_TYPE`。故 `canvas-sync-rebase:77` 保留类型清单（**已把清单从 `["text","script"]` 修正为 `["text","markdown"]`**，script 从不写 richText），并在 baseline 登记 1 条。② 删 `script` 的 `content` patch key —— 该别名被 5 个域外包的生产代码当作正式正文入口读取（`canvas_content.go:49` 还有显式分支），删除会打断 3 个包的测试与 `canvas-editor-capabilities.json` fixture。
+- 自动验证：`bun x tsc --noEmit` 退出码 0；画布能力守卫退出码 0（深取 15 / 成员 1 / 尺寸 2，基线 18 冻结 4 条，报告项仅剩 2 覆盖缺口 + 4 未消费标志）；`bun test scripts/canvas-capability-guard.test.mjs` **23 pass**；`bun test test/canvas-capability-manifest.test.ts test/canvas-capability-accessors-guard.test.ts test/canvas-facade-field-contract.test.ts test/canvas-enum-contract.test.ts` **31 pass**；受影响画布测试 34 pass；前端全量 **4246 pass / 10 fail**，10 个失败全部落在 `application-bootstrap.test.mjs`（`import.meta` 环境语法错误）、`canvas-write-receipt-dto.test.ts`（依赖并发会话正在改的 `canvas-events.ts`）、`ci-image-release.test.mjs`（docker 网络超时），均不涉及画布能力层，改动前已存在。
+- 未验证：未运行 `bun run build`，未做浏览器验收（拖线写绑定、模板往返、短剧投送的真实链路）。
+- [ ] 浏览器人工确认：新建 image/video/audio 节点首次拖入参考图后刷新仍保留绑定；子图模板导出→实例化往返；短剧段投送后参考图连线正确。
+- [ ] 后端补 `richText` 的 object Kind 声明后，把 `canvas-sync-rebase:77` 改为读 `isFieldEditable` 并删除 baseline 该条。
+- [ ] 裁决 `script` 的 `content` patch key 去留：若删，需同步改写 5 个域外包的生产文件与 editor fixture。
+
+## 事件层收敛 · 画布事件同步通用层
+
+- 新增 `docs/design/event-layer-contract.md`：三层水位规范名（authoritative/target/confirmed）、Cursor 唯一编码、四态、世代硬规则、缺口清单与准入判据（含"协议缺口必须回流 L2、领域语义留 L4"）。`canvas-frontend-event-consumption.md`、`eventsync-unified-module-施工单-2026-12-11.md`、`universal-event-bus-module-proposal.md` 已按该契约修订词汇。
+- 修复 L3 适配器世代硬规则缺陷：`CanvasEventSyncLog.ReadAfter` 在 `after>0` 且 `ReadQuery.Epoch` 与 `ScopeKey` 都取不到 epoch 时，此前会跳过世代比对继续读，现返回 `ErrCanvasEventEpochRequired`，与公共读面 `canvas_events_epoch_required` 判定逐条一致；`after=0` 冷启动仍不要求世代。新增 `TestCanvasEventSyncResumeRequiresEpoch` 覆盖拒绝、ScopeKey 合法、冷启动放行三态。
+- gap 判定单点化：新增 `eventsync.PageHasGap` 纯函数（9 列表驱动用例），`canvas/commands` 的 `canvasEventCatchUpState` 与画布 L3 适配器 `ReadAfter` 两处内联条件改为调用同一函数，删除两处 switch 分支。此前两条路径各写一份同一规则，改一侧即可能对同一页给出不同结论。
+- 通用读面补齐四要素并正名：`eventsync.Watermark` 增 `Revision`（取 `canvas_projects.revision`），`ConfirmedSeq` 更名 `ClaimedSeq`（自称位点，非服务端 ack，不再被误读为应答）；适配器 `Head`/`ReadAfter` 与前端 TS 镜像同步。前端 S2 `Freshness.observed` 更名 `authoritative`，内部 `observedCursor` 同步改名，语义不变。
+- 自动验证：`go test ./internal/eventsync ./internal/canvas/...`、`go vet`、改动文件 `gofmt -l` 干净、`go test ./internal/architecture` 通过；前端 `bun test src/lib/event-sync` 11 pass、`bun run typecheck` 0 error。未运行后端全量测试。
+- 前端通用层补齐提交协议（工序 W6/W6.5/W6.6）：`persist` 端口删除、`commit` 必填（CAS/generation/两键原子写归域，引擎只管锁范围与结果语义）；`reduce` 必须显式返回 `applied/ignored/blocked`，存在 `blocked` 即整批丢弃、零提交、不推进确认；新增 `commitPerPage` 逐页提交（页边界即确认点，三类页尾——有事件/全 ignored/零事件完成页——都提交）；`onError` 与 `Freshness.lastError` 承接调度器路径失败（不再形成未处理拒绝）；完成页取页顶层四要素并带"不得倒退"守卫；零事件页权威超前抛 `EventSyncPageInconsistentError`。
+- canvas 追赶内核已迁回通用层（工序 W7）：`canvas-event-consumer.ts` 的 `runCatchUp` 现在只做"加载配对 → R4 基链 → `createEventSync({ commitPerPage: true })`"，删除了 50 页分页循环、逐事件应用循环、按页水位拼接、`applyResetCatchUp` 旧签名与内联锁序列；两键配对存储/CAS/两代轮转/锚点、基线链、投影安装缝、`ignoredDetails` 明细、reset 五步、通知单飞与诊断仍留在域内。通用层为此新增：`log.head` 与 `log.snapshot` 改为可选（canvas 适配器不支持 snapshot，且页响应自带权威水位，避免每次触发多发一次 GET）、`InitialState` 基线注入、`CommitInput.previousState/completed`、`CommitOutcome.state` 回交、`onResetRequired` 域接管四态 reset、`commitLocked` + `locks()` 端口（规避 Web Locks 不可重入自锁）、载荷泛型 `P`。
+- 自动验证：画布 5 个测试文件（`canvas-event-consumer` 80 例 + 其余 4 文件 49 例）合计 **129 pass / 0 fail**，且**测试文件零改动**；`event-sync` 37 pass；`bun run typecheck` 0 error；改动文件 Prettier 干净；`agent-canvas-realtime` 与 `user-data-sync-message` 9 pass；后端 `internal/eventsync` 与 `internal/canvas/commands` 通过。
+- 复核中额外删除两处：`run.pageChanges` 跨回调累加器（页 delta 直接取自 `input.events`）、`run.after` 与"完成页权威落后"域内补丁（经实测该分支不可达——引擎 `resolveCompletionCursor` 已保证顶层 seq 不低于读取位点；停用后 129 例仍全绿，故删除而非保留死代码）。
+- 前端架构守卫：迁移使 `canvas-event-consumer.ts` 的 store import 行号由 50/51 下移到 66/67，已同步 `web/scripts/architecture-baseline.json` 两条基线 ID（等价替换，未新增豁免）。守卫在 HEAD 上原本就失败 14 条（`canvas-sync-rebase.ts`、`user-data-sync.ts` 的陈旧条目），本次已恢复为同样的 14 条，未扩大。
+- 未决：消费端仍净增约 168 行（删除 226 行、新增 382 行，其中注释 98 行）；新增主要是域适配器（`toEnginePage`/`readCanvasEventPage`/`commitCanvasPage`/`resolveCatchUpBaseline` 等）与证据注释。若要求消费端净减，需另立工序把适配器下沉为独立模块。未运行 `bun run build` 与浏览器验收。
+- [ ] 浏览器人工确认：多标签同画布追赶、WS 通知丢失 30s 后自愈、切换账号或画布期间的零写回。
+- [ ] 真实 PostgreSQL/Redis 与多实例：事件读面分页、换代后续传、公共读面 reset 分支。
+- 前端 SSE 续传游标来源单点化（工序 W8）：`sse-transport.ts` 新增 `SSESubscribeRequest.cursorFrom?(message)` 端口与 `advanceCursor` 数字游标只前进守卫，`dispatch()` 的游标推进改为"有 `cursorFrom` 就取其返回值并走单调守卫，否则退回帧 `id:`"。删除物：`sdk/agent/client.ts` 与 `services/api/agent.ts` 两个逐字相同的 `streamURL`、`services/api/task-center.ts` 的 `rewriteTaskTextStreamCursor` 与 `withoutLastEventId`，三个消费者改为只声明游标来源（task-center 取 `payload.sequence`、两个 agent 客户端取 `event.seq` 并校验 `runId` 与 `isSafeInteger`），不再各自手写 URL 重写与 header 注入。
+- 报文变化（已裁决接受）：`task-center` 原先主动剥离 `Last-Event-ID`，改由 transport 单点注入后该 header 会与 `?after=` 同时出现且同源同值；后端 `taskTextEventCursor` 对两者取较大值，故游标结果等价。不为此加"只发 query"开关——那会让游标载体重新分叉。
+- 自动验证：`bun test test/agent-api-reliability.test.ts test/task-text-events-transport.test.ts test/agent-sdk.test.ts` 55 pass、`bun test src/services/event-bus` 3 pass、`bun test test/event-bus test/canvas-realtime-client.test.ts test/core-recheck-task-reconnect.test.ts` 93 pass（合计 151 例 0 fail）；`bun run typecheck` 退出码 0；`bun run architecture:check` 扫描 1552 文件、132 条基线未增。测试改动：`test/event-bus/sse-transport.test.ts` 新增 2 例（`cursorFrom` 覆盖帧 id 并驱动 `after` 与 `Last-Event-ID`、`cursorFrom` 返回 undefined 或更旧值时保留游标），`test/task-text-events-transport.test.ts` 断言由"header 为 undefined"改为"header 为同一个权威 sequence"，断言强度不降。
+- 后端 SSE 帧与游标解析回流 `eventbus/frame`（工序 W9）：新增 `frame/cursor.go`（`ErrNumericCursorRequired` 单一文案、`ReadCursor` 单一读取点、`ReadMaxNumericCursor`/`ReadHeaderFirstNumericCursor` 两个语义入口、`NumericCursor`/`SequenceCursor` 区分"可选 id"与"必写 id"）与 `frame/cursor_test.go`（8 例，钉住两策略合并/拒绝、id 行语义、`WriteJSONSequence` 省略零 id 但保留 `event:` 行）。`frame/sse.go` 增 `WriteJSON`/`WriteJSONSequence`，`transport.ParseCursor` 改为委托，消除第三份重复。删除物：`taskTextEventCursor` 21 行函数体、`firstAgentCursor` 整个函数、`writeTaskTextSSE`、`writeAgentSSE`、`agentWakeSSE.write` 手写拼接与 `agentWakeSSE.flush`（deadline 归 `SSEWriter`）、三处 `": heartbeat\\n\\n"` 字面量。净减 63 行。
+- W9 语义差异：`CursorHeaderFirst` 的非法值不再静默变 0（原由调用方 `ParseInt` 失败转 400，外部行为等价）；`agent.go` 心跳失败仍不中断流（刻意保留原 `_, _ =` 语义，未借重构收紧）。
+- 自动验证：`gofmt -l internal/eventbus internal/handler` 无输出、`go vet` exit 0、`go test ./internal/eventbus/...` 四包全 ok、`go test ./internal/architecture` ok 16.0s；`go test ./internal/handler/...` 仅 `TestAgentGenerationContinuationRealPiDynamicBatch` 失败，已实测为缺 `agent/dist/src/runner.js` 构建产物的环境前置条件，与本次改动无关。W9 专项 17 例全 PASS（SSE 游标/快照/心跳/写失败保位/relay 帧边界），Postgres 相关 5 例因无 DSN 跳过（既有条件）。
+- canvas 消费适配器下沉（工序 W10）：`canvas-event-consumer.ts` 由 **1297 行降到 871 行（净减 426 行，−32.8%）**，适配层抽为两个真实新文件 `web/src/services/canvas-event-sync/contracts.ts`（257 行，域协议形状 + 错误哨兵 + 纯判定）与 `adapter.ts`（268 行，`toCanvasEnvelope`/`toEnginePage`/`toCanvasWatermark`/`readCanvasEventPage`/`reduceCanvasEvent`/`commitUnderLock`/`commitCanvasPage`/`resolveCatchUpBaseline`/`noteAuthoritativeTarget`）。consumer 通过 `export type {...} from` 与 `export {...} from` 保持公开面不变，因此**测试文件零改动**。
+- W10 未下沉的三类（各自理由）：`handleCatchUpFailure` 与 reset 五步（`resetCanvasCatchUp`/`applyResetCatchUp`）读写 `run.context` 的失败/reset 状态机，且与 `IGNORED_FAILURE_STREAK_FOR_RESET_CHECK` 常量同属一处，下沉会把状态机一分为二；`runCatchUp` 是会话入口（构造 run、R3 加载、基链解析、引擎装配、失败映射），属编排而非翻译；`createCanvasConfirmPairStore` 及两键存储实现属持久层而非适配层。
+- W10 新增端口 `CanvasCatchUpRun.liveProject`：适配器不再直读 `useCanvasStore`，改由 consumer 注入 `(id) => useCanvasStore.getState().openProject(id)`。因此 consumer 的 `services→stores` 实际用量从 2 降到 1，按只减不增规则把基线该条 `max: 2 → 1`，**未新增任何豁免条目**。主 agent 另删除子 agent 遗留的 3 个无人调用导出工厂（`canvasEventEngineLog`/`Reduce`/`Commit`），删除后 typecheck 与全部测试仍通过。
+- W10 遗留风险（已知，非缺陷）：新模块用 `CanvasChangeSetApplication["project"]` 而非 `import type { CanvasProject } from "@/stores/canvas/use-canvas-store"`，以避免新文件再拉一条 `services→stores` 边（架构守卫按 `file:specifier` 冻结且只减不增）。两者当前结构完全一致（`canvas-changes.ts` 自身即从 store 取该类型），但若将来分叉不会报错。**建议后续把 `CanvasProject` 收敛到 `lib` 单一出处。**
+- W10 自动验证：`bun test test/canvas-event-consumer.test.ts` **80 pass / 472 expect**（与改动前逐字一致）、其余 6 个画布测试文件 58 pass / 510 expect、`bun test src/lib/event-sync` 37 pass、`bun run typecheck` 退出码 0、`bun run architecture:check` 扫描 1554 文件 / 冻结 131 条 / 零新增违规、三个改动文件 Prettier 干净。
+- 契约 §10 三项未决验证全部结案（2026-12-11，只读取证 + 主 agent 抽查复核）：**V-2 已验证安全**——后端 HTTP DTO 结构上无 `eventId`，前端 canvas 路径从不使用它去重（引擎全文只在 `EventSyncBlockedError` 文案里读，纯诊断），`DedupWindow` 的唯一宿主 `createEventBusClient` 零调用点；跨端去重靠已提交水位 `eventSeq`，主键 `(canvas_id, sequence)` 保证画布内唯一且换代不归零。**V-3 已验证安全（带前瞻条件）**——事件表零清理路径，`EarliestSeq` 恒为首行；但安全性前提是"只做前缀清理"，按 `created_at` 中段清理会让 `PageHasGap` 漏报。**V-4 已验证安全**——幂等由纯函数 `applyCanvasChangeSet`、`mergeCursorMax` 单调推进、锁内 CAS、内容哈希比对四重保证，不依赖 `eventId`；两处非严格幂等（`ignoredOrderTotal` 重复计数、`onSelfAck` 每次提交恰一次）仅在可观测性层面。
+- 为固定 V-3 的前瞻条件，`backend/internal/eventsync/classify_test.go` 补两个用例：`middle hole inside page is not detected`（把"中段缺行无法发现"这个已知盲区钉成可回归契约，防止有人误以为 gap 判定能覆盖任意删除）与 `prefix pruning still reports gap`（前缀清理仍正确报缺口）。`go test ./internal/eventsync -run TestPageHasGap` 11 例全 PASS，gofmt 干净。
+- Agent 事件游标判定单点化（工序 W11）：W8 收走了游标**载体**（`?after=`/`Last-Event-ID`/重连 URL 重写），但两个 Agent 客户端仍各自维护**游标来源的判定规则**且口径相反——`services/api/agent.ts` 用白名单（`!== "agent_event"` 即不推进）、`sdk/agent/client.ts` 用黑名单（`=== "run_snapshot" \|\| === "error"` 才不推进）。今天等价，但将来新增一种带 `seq` 的帧类型时会漂移：白名单不推进、黑名单会推进。新增 `web/src/lib/agent/agent-event-cursor.ts`：`AGENT_EVENT_FRAME` 常量 + `agentEventFrame`（纯函数，返回 `{event, seq}` 供 `onMessage` 复用、避免二次解析）+ `agentEventCursor`（解析原始帧文本，失败只表示本帧不推进）。**采用白名单**（更安全一侧）。两处 `cursorFrom` 各缩为一行调用，两处 `onMessage` 也改为调用同一函数，内联的 `JSON.parse` + `runId`/安全整数/单调三重校验全部删除。
+- W11 测试夹具修正（如实记录）：`web/test/agent-sdk.test.ts:229` 原先用 `event: agent` 这个**生产中不存在**的虚构帧名驱动游标推进，白名单下会被拒绝；已改为生产协议帧名 `agent_event`。后端实际只发三种帧（`agent.go:492` `agent_event`、`:499` `run_snapshot`、`:461` `error`），故这是让夹具对齐真实协议，不是放宽断言——`seen).toEqual([4, 5])` 与 `cursors).toEqual([3, 4])` 未改动。新增用例 9 额外加了源码级守卫（两文件必须含 `agentEventCursor(`/`agentEventFrame(`，且不得残留 `Number.isSafeInteger(event.seq)` 或 `JSON.parse(message.data) as AgentEvent`），属强度提升。
+- W11 自动验证：`bun test test/agent-api-reliability.test.ts test/agent-sdk.test.ts test/agent-event-cursor.test.ts` **51 pass / 182 expect**（原两文件 42 例/140 expect 数量未变，新增 9 例/42 expect）；`bun run typecheck` 退出码 0；`bun run architecture:check` 扫描 1555 文件、冻结 131 条、零新增违规；下游 `agent-conversation-controller` + `cloud-agent-history` + `canvas-event-consumer` 125 例全绿；6 个改动文件 Prettier 干净。
+- W11 遗留（已知，未做）：`services/api/task-center.ts:789` 另有独立 `cursorFrom`（任务文本流，白名单 `delta` + 回落帧 id）。它与 Agent 游标口径不同（允许回落 `message.id`），合并前需先裁决"是否允许回落帧 id"，不建议顺手做。
+- 未验证：未运行 `bun run build`，未做浏览器验收（SSE 断线重连与游标续传的真实链路）。
+- 未验证：通用引擎（`web/src/lib/event-sync`）目前仍无生产消费者，上述后端改动只由既有 `canvas-event-consumer` 80 例编排测试与后端包测试覆盖，没有端到端实测。
+
 ## bootstrap 防膨胀守卫（G5–G8）
 
 - Step 18 兼容与 fixture 现场已固定为 `9dfaaf359`，VM3 的格式、架构测试、跨版本基线、vet、build 五项快速必检通过；build 临时目录使用 VM3 内存盘。未执行业务全量测试。
@@ -11,6 +63,24 @@ description: 当前项目已实现功能的手工验证清单与未确认边界
 - 初始债务 786 项：结构体 15、接收者 75、协议 map 47、GORM 边界 599、多域仓储混编 50。Host 为 144 字段、475 方法，后续抽取必须下调或删除对应额度。
 - [ ] 最终守卫提交在 VM3 通过五项快速必检，回执记录精确提交与计数。
 - [ ] B1–B4 完成后，统一运行业务全量、跨账号/租约/幂等/计费、PostgreSQL/Redis、SIGTERM 与 SSE 验收；当前快速检查不代表这些路径通过。
+
+## bootstrap 夹具漏注入债务（Host 字面量构造）
+
+- 现状实测（2026-12-11）：`Host` 结构体 143 个字段，`backend/cmd/server/bootstrap` 内 **116 处** `&Host{...}` 字面量只填少数几个字段。`Host` 是 struct 而非 interface，漏注入字段编译期不报错，运行时才 panic。
+- 已复现的两个 HEAD 既有 panic：
+  - `TestPiNativeCompactionWorkerPreservesPromptAndSettlesOnce`：`legacy_step16_provider_runtime_test.go:446` 写 `ExecuteCachedAgent: nil`，而 `internal/provider/text/task_declarative_agent.go:52` 在 `knownWire` 时无条件调用 `r.Host.ExecuteCachedAgent`。
+  - `TestDeleteUserCanvasProjectDetachesTaskScope`：`legacy_project_delete_test.go:50` 只注入 `repo`，`host_1.go:176` 的 `Host.Canvas()` 返回零值 `s.canvas`（nil），`internal/canvas/user_data.go:371` 调 `s.repo` 即 panic。
+- 共同根因不是这两个用例，而是夹具构造方式：逐处补 panic 无法阻止第 117 处再漏。
+- 本轮已修上述两处（`executeCachedAgentForTest` 真实执行 + `canvas.New(repo, nil)` 注入），二者单测已转绿。
+- 同族另有 5 项 HEAD 既有失败，本轮一并修掉（先在 `7839f1109` 独立 worktree 上复跑确认与本轮无关）：
+  - `TestPiMixedMalformedBatchPreservesSuccessfulWriteAcrossRestart`：`legacy_cloud_agent_pi_invalid_arguments_test.go:237` 的 `&Host{repo, dataDir}` 重建实例缺 `AgentMedia`，报 "Agent media dependency is not configured"。改为重建后调用 `injectAgentRunTestOwners` 重新装配 Step17 端口。
+  - `TestCloudAgentRunPrincipalLoadsRunAndFailsClosed`：把「缺 runtime」错当授权拒绝断言 403，实际生产与夹具都回 `sessionprincipal.ErrUnavailable`。断言改为：授权拒绝（缺 run / 越权用户）回稳定 403，装配缺失回 `ErrUnavailable`，两者都必须 fail closed。
+  - `TestCloudAgentProjectionModes`、`TestCloudAgentStoryboardReadRows`、`TestCloudAgentStoryboardPrecisionAndPermission`、`TestCloudAgentStructuredReadIncludesEditableCollections`：测试夹具 `cloudAgentStoryboardState`（`legacy_step17_read_compat_fixture_test.go:64`）把生产 JSON 逐字段重建进窄 struct，导致 `rows` 被收窄成 `[]map[string]any`、index 档多出生产不返回的 `rows`、并丢掉 index 摘要键。夹具改为原样返回生产 payload，断言同步对齐 `[]any` 与 `float64`。
+  - `TestCloudAgentDirectorApplyPatchReturnsReview`：apply 走 `canvasRuleResult` 的 JSON 往返（`review` 是 `[]any`），read 直接返回 Go 值（`review` 是 `[]map[string]any`）。改用类型无关的 `reviewCount` 断言非空。
+- 上述修复都只改测试侧，未动生产代码；`go vet ./cmd/server/bootstrap` exit 0，相关用例单独复跑全绿。
+- 与上文 Host 拆解计划（144 字段 / 475 方法）的关系：统一夹具构造函数需要 `Host` 先有明确的必填字段集，否则会把“所有字段都必填”固化成新约束。因此本项排在 Host 抽取之后处理，抽取期间新增夹具仍须显式确认所依赖字段非零。
+- [ ] 确定 `Host` 必填字段集后，提供统一测试构造函数，替换 116 处字面量构造。
+- [ ] 替换完成前，`go test ./cmd/server/bootstrap` 不作为后端全绿证据。
 
 ## PR #9 · 最终组合根清零（Step 18）
 

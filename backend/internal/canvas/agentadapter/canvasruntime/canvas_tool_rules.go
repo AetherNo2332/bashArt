@@ -107,7 +107,7 @@ func validateCloudAgentConnection(nodes []map[string]any, fromID, toID string, e
 	if err := cloudAgentManualGraphInputError(nodes, from, to, connections); err != nil {
 		return err
 	}
-	if maxInputs := connection.GraphInputLimit(toCapability.Type); maxInputs > 0 {
+	if maxInputs := toCapability.Connection.MaxInputCount; maxInputs > 0 {
 		inputIDs := map[string]bool{}
 		for _, edge := range connections {
 			if stringValue(edge["toNodeId"]) == toID {

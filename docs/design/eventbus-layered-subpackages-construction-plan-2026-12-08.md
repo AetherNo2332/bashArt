@@ -1,5 +1,11 @@
 # 专题 F 续 · `eventbus` 分层子包、统一 SSE 心跳与双端规矩
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：状态行「后端拆包施工未实施」；`eventbus/{bus,contract,frame,transport}` 与 `eventsync`（无子包：`contract/cursor/classify/facade`）均已落地。
+> 已过时：路径 A 消费者清单含 `canvas_realtime.go`（已不存在），且把 `ecommerce_agent_stream_routes.go` 计作已接入；该文件仍手写帧。
+> 已过时：`go run ./cmd/check-architecture-baseline --base origin/main` 已改由 CI 架构守卫执行。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 日期：2026-12-08
 > 状态：**命名与规矩已定稿；后端拆包施工未实施，前端门面与守卫已落地**。本文是后续后端拆分与前端适配的唯一契约来源。
 > 基线：`928f26a07`（PR #6 `d0b6d626` + PR #7 `928f26a07` 已合流）

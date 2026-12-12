@@ -1,10 +1,18 @@
 # canvas 前端事件消费与三态同步设计（PR189 D2）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：正文「三态」指本地编辑三态（pending_local/in_flight/catching_up）；追赶分类现为四态 `epochMismatch/missingOrStale/contiguous/resetRequired`（契约 §4），二者不是同一层概念。
+> 已过时：`canvas-event-consumer.ts` 的规模与行号（当时约 1297 行）；W10 后为 871 行，适配器在 `web/src/services/canvas-event-sync/{adapter,contracts}.ts`。
+> 仍有效：三层水位命名（权威/目标/确认）已由契约 §2 固化，`observed` 名称已废弃。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 日期：2026-12-06
 > 状态：**D2 设计定稿（含实现期修订 D2-29/30）；实现已按本设计实施，当前处于整阶段独立复审的修复轮（BLOCKED→修复→复核），D2 未 PASS**。本文固化 D2（前端编辑与事件消费）的水位模型、消费管道、三态状态机、退场路径与测试义务；实现随 D2 提交复审。
 > 基线 commit：`00bcbb6726dc2fdb37ff8bc36ee3f221f1c30d87`（D1 闭合 head，分支 codex/pr189-implementation）。
 > 来源：施工合同入库文档 §7/§8-D2、用户统一口径 R-D2-1..R-D2-4（协调轮 2026-12-06，登记于实施会话本地台账）、D1 公共读面设计文档 §4（契约预留）、前端现状侦察证据链（实施会话本地稿，不入库）。
 > 纪律：D2 后端零改动（明确边界）；不新造业务真相源/通用业务合并引擎；不复活浏览器侧裁决；排除项沿用施工合同 §7 与入库文档 §5。
+>
+> **词汇修订（2026-12-11）**：本文 §2 的 **权威 / 目标 / 确认** 为规范名（见 `docs/design/event-layer-contract.md` §2）。S2 通用层的 `observed` 装的正是权威 head，其"仅进度提示"注释作废；已于 2026-12-11 更名 `authoritative`，语义不变。
 
 ## 1. 范围与非目标
 

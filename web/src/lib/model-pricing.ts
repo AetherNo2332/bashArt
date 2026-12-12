@@ -190,7 +190,10 @@ export function referenceVideoQuoteBreakdown(reference: LogicalModelQuote["refer
 }
 
 function creditAmount(billingMode: "fixed_request" | "per_second", unitPriceMicrocredits: number, count?: string | number, seconds?: string | number) {
-    const quantity = billingMode === "per_second" ? Math.max(1, Math.floor(Math.abs(Number(seconds)) || 1)) : Math.max(1, Math.floor(Math.abs(Number(count)) || 1));
+    // 计费数量是自然量：负数、0、NaN、非数字一律按 1 计，绝不取绝对值。
+    // 否则 -3 个 / -3 秒会被静默改写成 3 个 / 3 秒，向用户展示放大的报价。
+    const raw = Math.floor(Number(billingMode === "per_second" ? seconds : count));
+    const quantity = Number.isFinite(raw) && raw >= 1 ? raw : 1;
     return (unitPriceMicrocredits / 1_000_000) * quantity;
 }
 

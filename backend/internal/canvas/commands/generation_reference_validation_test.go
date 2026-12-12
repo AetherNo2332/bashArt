@@ -32,7 +32,8 @@ func TestGenerationReferenceCharacterDraft(t *testing.T) {
 						spec["prompt"] = "after"
 					}
 					if edit == "options" {
-						spec["options"] = map[string]any{"count": float64(1)}
+						// count 是画布拆单数，不是合同字段：这里改的是模型能力选项。
+						spec["options"] = map[string]any{"quality": "high"}
 						if mode == "video" {
 							spec["options"] = map[string]any{"durationSeconds": float64(5)}
 						}

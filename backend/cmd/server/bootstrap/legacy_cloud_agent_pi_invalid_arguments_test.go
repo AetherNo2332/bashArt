@@ -235,6 +235,9 @@ func TestPiMixedMalformedBatchPreservesSuccessfulWriteAcrossRestart(t *testing.T
 	beforeJSON := mustAppCanvasJSON(t, s.repo, before)
 	// Reconstruct the service, then resume only the missing malformed call.
 	restarted := &Host{repo: repository.New(db), dataDir: s.dataDir}
+	// 重建的 Host 必须重新装配 Step17 端口：Pi 恢复路径要用 media、principal 与
+	// canvas 命令 owner，裸字面量会让「重启后仍能续跑」这条断言测不到真实链路。
+	injectAgentRunTestOwners(t, restarted)
 	if err := restarted.PiToolBatch("user", run.ID, run.LeaseOwner, batch); err != nil {
 		t.Fatal(err)
 	}

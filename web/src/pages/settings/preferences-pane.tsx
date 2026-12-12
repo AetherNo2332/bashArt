@@ -11,6 +11,7 @@ import { SettingsRow } from "@/components/ui/product/settings-row";
 import { switchLocale } from "@/i18n";
 import { SUPPORTED_LOCALES, type AppLocale } from "@/i18n/locales";
 import { playGenerationSuccessSound } from "@/services/notification-sound";
+import { MAX_GENERATION_BATCH, normalizeGenerationCount } from "@/lib/generation-batch-limit";
 import { defaultConfig, useConfigStore } from "@/stores/use-config-store";
 import { useLocaleStore } from "@/stores/use-locale-store";
 import { useNotificationPreferencesStore } from "@/stores/use-notification-preferences-store";
@@ -117,7 +118,7 @@ export function PreferencesPane() {
                             control={
                                 <InputNumber
                                     min={1}
-                                    max={15}
+                                    max={MAX_GENERATION_BATCH}
                                     precision={0}
                                     aria-label={t("settings.preferences.imageCount")}
                                     className="w-full"
@@ -134,6 +135,11 @@ export function PreferencesPane() {
     );
 }
 
-function normalizeImageCount(value: string) {
-    return String(Math.max(1, Math.min(15, Math.floor(Math.abs(Number(value)) || Number(defaultConfig.canvasImageCount)))));
+// 设置页默认张数：空输入、0 与非数字回落到 defaultConfig.canvasImageCount，其余（含负数）
+// 统一交给 normalizeGenerationCount，负数按非法输入回落 1，不再取绝对值。
+// 这里是账号级默认值，上限固定为硬上限，不随当前账号并发数缩小。
+export function normalizeImageCount(value: string) {
+    const parsed = Number(value.trim());
+    if (!Number.isFinite(parsed) || parsed === 0) return String(normalizeGenerationCount(defaultConfig.canvasImageCount, MAX_GENERATION_BATCH));
+    return String(normalizeGenerationCount(parsed, MAX_GENERATION_BATCH));
 }

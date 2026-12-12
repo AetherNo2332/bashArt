@@ -3,6 +3,7 @@ package frame
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -101,6 +102,22 @@ func (w *SSEWriter) Write(p []byte) (n int, err error) {
 // The caller supplies single-line ID and Event values.
 func (w *SSEWriter) WriteFrame(frame SSEFrame) error {
 	return WriteSSE(w, frame)
+}
+
+// WriteJSON marshals value and flushes one frame with the supplied id. Streams
+// that carry a JSON payload share this entry point so framing, the write
+// deadline and the flush stay in one place.
+func (w *SSEWriter) WriteJSON(id contract.Cursor, event string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return w.WriteFrame(SSEFrame{ID: id, Event: event, Data: data})
+}
+
+// WriteJSONSequence is WriteJSON for an optional numeric replay sequence.
+func (w *SSEWriter) WriteJSONSequence(sequence int64, event string, value any) error {
+	return w.WriteJSON(NumericCursor(sequence), event, value)
 }
 
 // WriteHeartbeat writes the standard SSE comment. For an upstream SSE relay,

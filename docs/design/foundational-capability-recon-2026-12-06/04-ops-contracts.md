@@ -1,5 +1,8 @@
 # PR3 运维基础能力缺口侦察：错误、关联、日志、审计与可观测性
 
+> **现状校正（2026-12-11）**：本文是 2026-12-06 的只读侦察快照。错误/关联/脱敏/审计/可观测性现落在 `backend/internal/apierr`、`backend/internal/correlation`、`backend/internal/redact`、`backend/internal/audit`、`backend/internal/observability`（含 `persistence`）、`backend/internal/logging`、`backend/internal/kernel`；文中 `app/*.go` 证据路径已随 `internal/app` 删除（step 18，`9aada8da2`）。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 - 日期：2026-12-06
 - 工作树：`F:\Trae projects\open-ai-canvas-pr3`
 - 分支：`codex/pr3-takeover`

@@ -20,6 +20,21 @@ describe("canvas audio settings", () => {
         expect(html).not.toContain('aria-label="声音指令"');
     });
 
+    test("renders the four routed audio fields for a channel audio model", () => {
+        const openai = { ...defaultConfig, interfaceType: "openai-audio", model: "tts-1", audioModel: "tts-1", channels: [createModelChannel({ id: "openai", models: ["tts-1"], interfaceType: "openai-audio" })], audioVoice: "", audioFormat: "", audioSpeed: "" };
+        const html = renderToStaticMarkup(<AudioSettingsPanel config={openai} theme={theme} onConfigChange={() => {}} />);
+        // 音色是可输入 + 候选提示，不能退化成封闭下拉。
+        expect(html).toContain('aria-label="渠道音色 ID"');
+        expect(html).toContain("<datalist");
+        expect(html).toContain('aria-label="音频格式"');
+        expect(html).toContain('aria-label="语速"');
+        expect(html).toContain('aria-label="声音指令"');
+        expect(html).toContain("1x 为正常语速");
+        // 豆包专属文案不应出现在普通渠道音频模型上。
+        expect(html).not.toContain("豆包提示词写法");
+        expect(html).not.toContain("@Audio1");
+    });
+
     test("keeps explicit empty node voice instead of inheriting global voice", () => {
         const global = { ...config, audioVoice: "global-speaker" };
         const node = { id: "audio", type: CanvasNodeType.Audio, metadata: { generationSpec: { version: 1, mode: "audio", prompt: "", options: { audioVoice: "" }, referenceBindings: [], textInputMode: "prompt-only" } } } as CanvasNodeData;

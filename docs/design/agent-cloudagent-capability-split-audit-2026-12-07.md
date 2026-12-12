@@ -1,5 +1,12 @@
 # Agent / Cloud Agent 拆包细分审计与能力分包设计（2026-12-07 侦察）
 
+> **现状校正（2026-12-11）**：本文是 2026-12-07 的侦察与设计审计，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：文中「app 624 个生产文件 / 14.4 万行」「仍在 app」「`app/service.go:254-291`」等坐标；`internal/app` 已于 step 18 删除（`app_shrink_baseline.json` = `target: 0`），Agent 运行时在 `backend/internal/agent/**`（根 `doc.go`+`ports.go`，45 个直接子包）。
+> 已过时：工具合同制品测试路径 `cloud_agent_tool_schema_artifact_test.go`，现为 `backend/cmd/server/bootstrap/legacy_cloud_agent_tool_schema_artifact_test.go`。
+> 已过时：画布写入口写作 `UpsertCanvasProject`；该符号不存在，实际是 `Repository.UpsertCanvasDocument`（`repository/repository_assets_canvases.go:130`）/ `Repository.DeleteCanvasProject`（`:203`），投影 `projectCanvasWrite`（`repository/canvas_command_projection.go`）。
+> 仍有效：§12 终态裁决的目录三分（业务域 / 能力域 / `internal/agent`）与 §9.4 O3 依赖方向守卫设计；F1 平台全集已被 12-09 裁决取代（见文内更新）。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 性质：设计审计 + 规划草案。**不改生产代码、不派发施工**。
 > 触发：用户怀疑最近两三天的拆 app 文档只提了 agent/cloudagent 拆包，缺乏细分审计与规划。
 > 证据口径：7 路只读侦察；codegraph 全量重建 5095 文件 / 87306 节点 / 310214 边；git HEAD `319d401dc`（工作区干净）。

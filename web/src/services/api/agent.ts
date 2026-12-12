@@ -1,3 +1,4 @@
+import { agentEventCursor, agentEventFrame } from "@/lib/agent/agent-event-cursor";
 import { http, apiBaseURL, compactApiParams, ApiError, isRetryableStatus } from "@/services/api/request";
 import { createSSETransport, type SSEHandle } from "@/services/event-bus";
 import { createAgentClient, AgentRequestError } from "@/sdk/agent/client";
@@ -228,17 +229,6 @@ export async function executeCanvasCliCommand(canvasId: string, command: string,
 
 type AgentStreamAttempt = { status?: number; invalid: boolean; messageError?: unknown };
 
-function streamURL(url: string, cursor: number): string {
-    const hashIndex = url.indexOf("#");
-    const hash = hashIndex >= 0 ? url.slice(hashIndex) : "";
-    const withoutHash = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
-    const queryIndex = withoutHash.indexOf("?");
-    const path = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
-    const params = new URLSearchParams(queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : "");
-    params.set("after", String(cursor));
-    return `${path}?${params.toString()}${hash}`;
-}
-
 export function subscribeAgentEvents(
     runId: string,
     onEvent: (event: AgentEvent) => void,
@@ -289,8 +279,7 @@ export function subscribeAgentEvents(
             const attemptGeneration = ++generation;
             currentAttempt = attempt;
             const isCurrent = () => attemptGeneration === generation && !finished;
-            const headers = { ...(init?.headers as Record<string, string> | undefined), "Last-Event-ID": String(cursor) };
-            const response = await fetch(streamURL(String(input), cursor), { ...init, headers });
+            const response = await fetch(String(input), init);
             if (!isCurrent()) {
                 // A superseded attempt may only release its own body.
                 await response.body?.cancel().catch(() => undefined);
@@ -325,26 +314,29 @@ export function subscribeAgentEvents(
         jitter: 0.25,
         retryAfterCapMs: 300_000,
     });
-    const query = new URLSearchParams({ after: String(cursor) });
+    const query = new URLSearchParams();
     if (options.canvasId) {
         query.set("scopeType", "canvas");
         query.set("scopeId", options.canvasId);
     }
+    const queryString = query.toString();
     handle = transport.subscribe({
-        url: `${String(apiBaseURL).replace(/\/+$/, "")}/agent/runs/${encodeURIComponent(runId)}/events?${query}`,
+        // 游标由 transport 统一注入 ?after= 与 Last-Event-ID，这里只带范围参数。
+        url: `${String(apiBaseURL).replace(/\/+$/, "")}/agent/runs/${encodeURIComponent(runId)}/events${queryString ? `?${queryString}` : ""}`,
         cursor: String(cursor),
-        headers: { Accept: "text/event-stream", "Last-Event-ID": String(cursor) },
+        // 权威续传游标是运行事件的 seq，不是帧 id；帧类型白名单与 runId/序号校验统一由
+        // lib/agent/agent-event-cursor 判定。游标写入 URL/请求头由 transport 单点负责。
+        cursorFrom: (message) => agentEventCursor({ frameEvent: message.event, data: message.data, runId, currentCursor: cursor }),
         signal: controller.signal,
         onMessage(message) {
             if (finished) return;
             try {
                 const value: unknown = JSON.parse(message.data);
-                if (message.event === "agent_event") {
-                    const event = value as AgentEvent;
-                    if (event.runId !== runId || !Number.isSafeInteger(event.seq) || event.seq <= cursor) return;
-                    cursor = event.seq;
+                const accepted = agentEventFrame({ frameEvent: message.event, data: value, runId, currentCursor: cursor });
+                if (accepted) {
+                    cursor = accepted.seq;
                     failures = 0;
-                    onEvent({ ...event, localSeq: ++localSeq });
+                    onEvent({ ...accepted.event, localSeq: ++localSeq });
                 } else if (message.event === "run_snapshot") {
                     const run = value as AgentRun;
                     if (run.id !== runId) return;

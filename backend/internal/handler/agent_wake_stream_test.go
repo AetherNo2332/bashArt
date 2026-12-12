@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/internal/eventbus/frame"
 	"yingce/backend/internal/model"
 )
 
@@ -106,7 +107,7 @@ func TestAgentWakePortReadBoundaryAndFailurePreserveCursor(t *testing.T) {
 		}
 		return []model.AgentWakeEvent{{Sequence: 4, UserID: "owner", Kind: "visible"}, {Sequence: 6, Kind: "future"}}, nil
 	}}
-	stream := agentWakeSSE{ctx: ctx, svc: wake, after: 3, scope: "owner", controller: http.NewResponseController(ctx.Writer)}
+	stream := agentWakeSSE{ctx: ctx, svc: wake, after: 3, scope: "owner", writer: frame.NewSSEWriter(ctx.Writer)}
 	full, err := stream.page(4)
 	if err != nil || full || stream.after != 4 || !strings.Contains(result.Body.String(), "id: 4\n") || strings.Contains(result.Body.String(), "future") || strings.Contains(result.Body.String(), "owner") {
 		t.Fatalf("boundary page: full=%v err=%v after=%d body=%s", full, err, stream.after, result.Body)
@@ -170,7 +171,7 @@ func TestAgentWakePortFailedWriteKeepsCursorAndHeartbeatFormat(t *testing.T) {
 	writeErr := errors.New("client disconnected")
 	writer := &agentWakeFailedWriter{header: make(http.Header), err: writeErr}
 	ctx, _ := gin.CreateTestContext(writer)
-	stream := agentWakeSSE{ctx: ctx, after: 3, controller: http.NewResponseController(ctx.Writer)}
+	stream := agentWakeSSE{ctx: ctx, after: 3, writer: frame.NewSSEWriter(ctx.Writer)}
 	if err := stream.write(model.AgentWakeEvent{Sequence: 8}); !errors.Is(err, writeErr) || stream.after != 3 {
 		t.Fatalf("failed event advanced cursor: err=%v after=%d", err, stream.after)
 	}
@@ -179,7 +180,7 @@ func TestAgentWakePortFailedWriteKeepsCursorAndHeartbeatFormat(t *testing.T) {
 	}
 	result := httptest.NewRecorder()
 	ctx, _ = gin.CreateTestContext(result)
-	stream.ctx, stream.controller = ctx, http.NewResponseController(ctx.Writer)
+	stream.ctx, stream.writer = ctx, frame.NewSSEWriter(ctx.Writer)
 	if err := stream.sendHeartbeat(); err != nil || result.Body.String() != ": heartbeat\n\n" || stream.after != 3 || !result.Flushed {
 		t.Fatalf("heartbeat changed cursor or frame: err=%v after=%d body=%q", err, stream.after, result.Body.String())
 	}

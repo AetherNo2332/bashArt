@@ -1,15 +1,14 @@
 package handler
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	cp "yingce/backend/internal/creationplatform"
+	"yingce/backend/internal/eventbus/frame"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -224,27 +223,7 @@ func RegisterTaskRoutes(r *gin.RouterGroup, ports TaskWritePorts, runtime Runtim
 }
 
 func taskTextEventCursor(c *gin.Context) (int64, error) {
-	queryRaw, headerRaw := c.Query("after"), c.GetHeader("Last-Event-ID")
-	var cursor int64
-	for _, item := range []struct {
-		name string
-		raw  string
-	}{
-		{name: "after", raw: queryRaw},
-		{name: "Last-Event-ID", raw: headerRaw},
-	} {
-		if item.raw == "" {
-			continue
-		}
-		value, err := strconv.ParseInt(item.raw, 10, 64)
-		if err != nil || value < 0 {
-			return 0, errors.New("after 或 Last-Event-ID 必须是非负整数")
-		}
-		if value > cursor {
-			cursor = value
-		}
-	}
-	return cursor, nil
+	return frame.ReadMaxNumericCursor(c.Request)
 }
 
 func streamTaskTextEvents(c *gin.Context, svc TaskTextReplayPort, userID string, taskID string, after int64, replay *service.TextReplayResult) {
@@ -257,10 +236,11 @@ func streamTaskTextEvents(c *gin.Context, svc TaskTextReplayPort, userID string,
 		return
 	}
 	c.Writer.Flush()
+	writer := frame.NewSSEWriter(c.Writer)
 	lastStatus := replay.Status
 	lastStage := replay.Stage
 	lastProgress := replay.Progress
-	writeTaskTextSSE(c, "progress", 0, map[string]any{"status": replay.Status, "stage": replay.Stage, "progress": replay.Progress})
+	_ = writer.WriteJSONSequence(0, "progress", map[string]any{"status": replay.Status, "stage": replay.Stage, "progress": replay.Progress})
 
 	pollTicker := time.NewTicker(750 * time.Millisecond)
 	heartbeatTicker := time.NewTicker(15 * time.Second)
@@ -268,46 +248,33 @@ func streamTaskTextEvents(c *gin.Context, svc TaskTextReplayPort, userID string,
 	defer heartbeatTicker.Stop()
 	for {
 		for _, delta := range replay.Deltas {
-			writeTaskTextSSE(c, "delta", delta.Sequence, map[string]any{"sequence": delta.Sequence, "content": delta.Content})
+			_ = writer.WriteJSONSequence(delta.Sequence, "delta", map[string]any{"sequence": delta.Sequence, "content": delta.Content})
 			after = delta.Sequence
 		}
 		if replay.Complete {
-			writeTaskTextSSE(c, "terminal", 0, replay)
+			_ = writer.WriteJSONSequence(0, "terminal", replay)
 			return
 		}
 		select {
 		case <-c.Request.Context().Done():
 			return
 		case <-heartbeatTicker.C:
-			if _, err := fmt.Fprint(c.Writer, ": heartbeat\n\n"); err != nil {
+			if err := writer.WriteHeartbeat(); err != nil {
 				return
 			}
-			c.Writer.Flush()
 		case <-pollTicker.C:
 		}
 		next, err := svc.CachedTaskTextReplay(c.Request.Context(), userID, taskID, after)
 		if err != nil {
-			writeTaskTextSSE(c, "error", 0, map[string]string{"message": "任务文本流不可用"})
+			_ = writer.WriteJSONSequence(0, "error", map[string]string{"message": "任务文本流不可用"})
 			return
 		}
 		if next.Status != lastStatus || next.Stage != lastStage || next.Progress != lastProgress {
-			writeTaskTextSSE(c, "progress", 0, map[string]any{"status": next.Status, "stage": next.Stage, "progress": next.Progress})
+			_ = writer.WriteJSONSequence(0, "progress", map[string]any{"status": next.Status, "stage": next.Stage, "progress": next.Progress})
 			lastStatus, lastStage, lastProgress = next.Status, next.Stage, next.Progress
 		}
 		replay = next
 	}
-}
-
-func writeTaskTextSSE(c *gin.Context, event string, id int64, value any) {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return
-	}
-	if id > 0 {
-		_, _ = fmt.Fprintf(c.Writer, "id: %d\n", id)
-	}
-	_, _ = fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event, data)
-	c.Writer.Flush()
 }
 
 func registerTimelineTaskRoutes(r *gin.RouterGroup, ports TaskWritePorts, runtime RuntimePolicyReader) {

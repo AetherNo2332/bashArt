@@ -1,7 +1,7 @@
 import { useId } from "react";
-import { Input, InputNumber, Radio } from "antd";
+import { Input, InputNumber, Select } from "antd";
 import { ImageSettingsTheme } from "@/components/image-settings-panel";
-import { audioFormatOptionsForConfig, audioSpeedLabel, audioVoiceOptionsForConfig, isDoubaoAudioConfig, normalizeAudioFormatForConfig, normalizeAudioSpeedValue, normalizeAudioVoiceForConfig } from "@/lib/audio-generation";
+import { audioCapabilityForConfig, audioFormatOptionsForConfig, audioSpeedLabel, isDoubaoAudioConfig, normalizeAudioFormatForConfig, normalizeAudioSpeedValue, normalizeAudioVoiceForConfig } from "@/lib/audio-generation";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { CanvasAudioSettingKey } from "@/components/canvas/canvas-audio-settings-popover";
@@ -10,71 +10,78 @@ type AudioSettingsPanelProps = { config: AiConfig; onConfigChange: (key: CanvasA
 
 export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[var(--panel-width-compact)] space-y-4" }: AudioSettingsPanelProps) {
     const listId = useId();
+    const profile = audioCapabilityForConfig(config);
     const doubao = isDoubaoAudioConfig(config);
     const voice = normalizeAudioVoiceForConfig(config, config.audioVoice);
-    const voices = audioVoiceOptionsForConfig(config);
-    const currentVoice = voices.some((item) => item.value === voice) ? voices : [{ value: voice, label: voice || "不指定音色" }, ...voices];
     const formats = audioFormatOptionsForConfig(config);
     const format = normalizeAudioFormatForConfig(config, config.audioFormat);
     const speed = normalizeAudioSpeedValue(config.audioSpeed);
-    const selectVoice = (value: string) => onConfigChange("audioVoice", value);
+    const legendClass = "mb-2 text-xs";
     return (
         <ImageSettingsTheme theme={theme}>
             <section className={className} style={{ color: theme.node.text }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} aria-label="音频生成参数">
                 {showTitle ? <h3 className="text-base font-semibold">音频设置</h3> : null}
                 <fieldset className="space-y-2">
-                    <legend className="mb-2 text-xs" style={{ color: theme.node.muted }}>
+                    <legend className={legendClass} style={{ color: theme.node.muted }}>
                         音色
                     </legend>
                     {doubao ? (
-                        <>
-                            <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                                无参考素材时按提示词生成；可连接最多 3 段音频或 1 张图片，图片与音频不能混用。
-                            </p>
-                            <Input aria-label="豆包音色 ID" value={voice} allowClear placeholder="留空按提示词生成，或输入可用的音色 ID" onChange={(event) => selectVoice(event.target.value.trim())} />
-                            <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                                仅填写当前模型已开通的音色或复刻音色 ID；不自动套用旧版音色列表。图片参考模式不使用此音色。
-                            </p>
-                        </>
-                    ) : (
-                        <>
-                            <Input aria-label="渠道音色 ID" value={config.audioVoice || ""} list={listId} placeholder="输入渠道音色 ID" onChange={(event) => selectVoice(event.target.value)} />
-                            <datalist id={listId}>
-                                {currentVoice.map((item) => (
-                                    <option value={item.value} key={item.value}>
-                                        {item.label}
-                                    </option>
-                                ))}
-                            </datalist>
-                            <Radio.Group aria-label="常用音色" value={voice} onChange={(event) => selectVoice(event.target.value)} options={currentVoice} className="flex flex-wrap gap-2" />
-                        </>
-                    )}
+                        <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
+                            无参考素材时按提示词生成；可连接最多 3 段音频或 1 张图片，图片与音频不能混用。
+                        </p>
+                    ) : null}
+                    {/* 音色是可自由填写的 ID，候选表只做输入提示，不做封闭枚举。 */}
+                    <Input
+                        aria-label={doubao ? "豆包音色 ID" : "渠道音色 ID"}
+                        value={config.audioVoice || ""}
+                        list={listId}
+                        allowClear
+                        placeholder={doubao ? "留空按提示词生成，或输入可用的音色 ID" : "输入渠道音色 ID"}
+                        onChange={(event) => onConfigChange("audioVoice", event.target.value)}
+                    />
+                    <datalist id={listId}>
+                        {profile.voice.options.map((value) => (
+                            <option value={value} key={value} />
+                        ))}
+                    </datalist>
+                    {doubao ? (
+                        <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
+                            仅填写当前模型已开通的音色或复刻音色 ID；不自动套用旧版音色列表。图片参考模式不使用此音色。
+                        </p>
+                    ) : null}
                 </fieldset>
                 <fieldset>
-                    <legend className="mb-2 text-xs" style={{ color: theme.node.muted }}>
+                    <legend className={legendClass} style={{ color: theme.node.muted }}>
                         音频格式
                     </legend>
-                    <Radio.Group aria-label="音频格式" value={format} options={formats} onChange={(event) => onConfigChange("audioFormat", event.target.value)} className="flex flex-wrap gap-2" />
+                    <Select aria-label="音频格式" value={format} options={formats} className="w-full" onChange={(value) => onConfigChange("audioFormat", value)} />
                 </fieldset>
                 <fieldset className="space-y-2">
-                    <legend className="mb-2 text-xs" style={{ color: theme.node.muted }}>
+                    <legend className={legendClass} style={{ color: theme.node.muted }}>
                         语速
                     </legend>
-                    <Radio.Group aria-label="常用语速" value={speed} options={["0.75", "1", "1.25", "1.5"].map((value) => ({ value, label: audioSpeedLabel(value) }))} onChange={(event) => onConfigChange("audioSpeed", event.target.value)} />
                     <InputNumber
-                        aria-label="自定义语速"
-                        min={0.25}
-                        max={4}
-                        step={0.05}
+                        aria-label="语速"
+                        min={profile.speed.min}
+                        max={profile.speed.max}
+                        step={profile.speed.step}
                         value={Number(speed)}
                         className="w-full"
                         onChange={(value) => {
                             if (value !== null) onConfigChange("audioSpeed", normalizeAudioSpeedValue(String(value)));
                         }}
                     />
-                    {doubao ? <p className="text-xs leading-5" style={{ color: theme.node.muted }}>1x 为正常语速。情绪克制、低声不等于慢速；提示词也不要重复要求放慢或拖长尾音。</p> : null}
+                    <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
+                        {`${audioSpeedLabel(String(profile.speed.default))} 为正常语速，可填 ${profile.speed.min}–${profile.speed.max}。`}
+                        {doubao ? "情绪克制、低声不等于慢速；提示词也不要重复要求放慢或拖长尾音。" : ""}
+                    </p>
                 </fieldset>
-                {doubao ? (
+                {profile.instructions.supported ? (
+                    <label className="flex flex-col gap-2 text-xs" style={{ color: theme.node.muted }}>
+                        声音指令
+                        <Input.TextArea aria-label="声音指令" rows={3} value={config.audioInstructions || ""} placeholder="例如：自然、温暖的旁白" onChange={(event) => onConfigChange("audioInstructions", event.target.value)} />
+                    </label>
+                ) : (
                     <details className="space-y-2 text-xs" style={{ color: theme.node.muted }}>
                         <summary className="cursor-pointer">豆包提示词写法</summary>
                         <p className="leading-5">在节点的提示词输入框中写声音要求和台词，不是在这里填写。以下为写法建议，效果需试听确认。</p>
@@ -84,11 +91,6 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         <p className="leading-5">参考图片：最多连接 1 张图片，写清要说的台词；不要与参考音频混用。</p>
                         <p className="leading-5">当前豆包协议没有独立发送声音指令、语言和方言参数；这些要求写入节点提示词，不保证每项都能精确执行。</p>
                     </details>
-                ) : (
-                    <label className="flex flex-col gap-2 text-xs" style={{ color: theme.node.muted }}>
-                        声音指令
-                        <Input.TextArea aria-label="声音指令" rows={3} value={config.audioInstructions || ""} placeholder="例如：自然、温暖的旁白" onChange={(event) => onConfigChange("audioInstructions", event.target.value)} />
-                    </label>
                 )}
             </section>
         </ImageSettingsTheme>

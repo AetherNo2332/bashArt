@@ -53,26 +53,57 @@ func updatedGenerationSpec(d Descriptor, node, patch map[string]any) (*contract.
 	return &spec, nil
 }
 
+// generationPatchChangesSpec 只认仍然承载生成合同的编辑键。
+//
+// 选项值不再是节点持久化字段，但 size/seconds 这类平铺键仍是编辑地址：面板、CLI
+// edit 和分镜适配器都用它们表达「改哪个选项」。所以它们仍然是合同变更，只是落地
+// 位置从节点字段换成了 generationSpec.options。
 func generationPatchChangesSpec(d Descriptor, patch map[string]any) bool {
+	_ = d
+	edits := generationOptionEditKeys()
 	for key := range patch {
 		if key == "params" || key == "content" || key == "model" {
 			return true
 		}
-		field, ok := d.PatchFields[key]
-		if !ok {
-			continue
-		}
-		for _, nodeKey := range generationOptionNodeFields() {
-			if field.Path == "metadata."+nodeKey {
-				return true
-			}
+		if _, ok := edits[key]; ok {
+			return true
 		}
 	}
 	return false
 }
 
+// optionEditKey 描述一个画布平铺编辑键如何落到合同选项上。
+type optionEditKey struct {
+	task  string
+	modes string
+}
+
+// generationOptionEditKeys 把画布平铺编辑键翻译回合同选项。
+//
+// 平铺键不再是节点持久化的值镜像——写路径最后会把它们删掉，真相只在 generationSpec。
+// 键名来自合同冻结快照 LegacyNodeOptionKeys，不在这里另写一份表：新增选项只要在
+// 合同里声明，编辑地址与迁移读取会一起跟上。
+//
+// count 不在快照里，因为它是画布拆单数而不是模型能力，永远不进 generationSpec.options。
+func generationOptionEditKeys() map[string]optionEditKey {
+	typ := reflect.TypeOf(contract.Options{})
+	keys := make(map[string]optionEditKey, len(contract.LegacyNodeOptionKeys))
+	for index := 0; index < typ.NumField(); index++ {
+		field := typ.Field(index)
+		flat, ok := contract.LegacyNodeOptionKeys[field.Name]
+		if !ok {
+			continue
+		}
+		keys[flat] = optionEditKey{task: field.Tag.Get("task"), modes: field.Tag.Get("modes")}
+	}
+	return keys
+}
+
 // Convert the editing view into the contract's task-option representation in
-// one place, before updating either the canonical spec or legacy mirrors.
+// one place, before updating the canonical spec.
+//
+// 进入 options 的两条路径：参数袋（params）与平铺编辑键。平铺键在这里被翻译成
+// task 选项，写路径随后删除节点上的平铺副本，所以不存在第二份持久化真相。
 func generationPatchedOptions(spec contract.GenerationSpec, patch map[string]any) (contract.Options, error) {
 	config := spec.Options.TaskConfig()
 	if value, exists := patch["params"]; exists {
@@ -82,19 +113,19 @@ func generationPatchedOptions(spec contract.GenerationSpec, patch map[string]any
 		}
 		config["imageParameters"] = string(encoded)
 	}
-	typ := reflect.TypeOf(contract.Options{})
-	for index := 0; index < typ.NumField(); index++ {
-		field := typ.Field(index)
-		if !strings.Contains(","+field.Tag.Get("modes")+",", ","+spec.Mode+",") {
+	for key, edit := range generationOptionEditKeys() {
+		value, exists := patch[key]
+		if !exists {
 			continue
 		}
-		if value, exists := patch[field.Tag.Get("node")]; exists {
-			if value == nil || value == "" {
-				delete(config, field.Tag.Get("task"))
-			} else {
-				config[field.Tag.Get("task")] = value
-			}
+		if !strings.Contains(","+edit.modes+",", ","+spec.Mode+",") {
+			continue
 		}
+		if value == nil || value == "" {
+			delete(config, edit.task)
+			continue
+		}
+		config[edit.task] = value
 	}
 	return contract.OptionsFromTaskConfig(spec.Mode, config)
 }
@@ -130,22 +161,17 @@ func generationModelSelection(value any) *contract.ModelSelection {
 	return &contract.ModelSelection{Kind: "channel", ChannelID: channel, ModelKey: key}
 }
 
-func generationOptionNodeFields() []string {
-	typ := reflect.TypeOf(contract.Options{})
-	keys := make([]string, 0, typ.NumField())
-	for index := 0; index < typ.NumField(); index++ {
-		keys = append(keys, typ.Field(index).Tag.Get("node"))
-	}
-	return keys
-}
-
+// applyGenerationMirrors 把生成合同写回节点：合同本体、提示词、模型身份和生成模式。
+//
+// 它同时清掉历史上由 node tag 摊平的选项镜像。节点不再持有这些值，残留的平铺键
+// 只会是过期副本；count 不在清理范围内，它仍是决定拆几个 task 的画布字段。
 func applyGenerationMirrors(node map[string]any, spec contract.GenerationSpec) {
 	mirrors, _ := spec.NodeMetadata()
 	metadata, _ := node["metadata"].(map[string]any)
 	for _, key := range []string{"logicalModelId", "channelId", "channelModelKey", "model"} {
 		delete(metadata, key)
 	}
-	for _, key := range generationOptionNodeFields() {
+	for _, key := range contract.LegacyNodeOptionKeys {
 		delete(metadata, key)
 	}
 	for key, value := range mirrors {

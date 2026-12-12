@@ -291,17 +291,9 @@ export function useCanvasGenerationExecutor({
                                   }
                                 : undefined,
                         operation: sourceNode?.metadata?.videoEditOperation,
+                        // 音频指纹只覆盖后端 audio 白名单的 4 项：voice/format/speed 已在 options 内，
+                        // 这里补 instructions。语言、方言、情绪参数后端不接收，不进指纹。
                         audioInstructions: generationConfig.audioInstructions,
-                        audioEmotionControlMethod: generationConfig.audioEmotionControlMethod,
-                        audioEmotionRandom: generationConfig.audioEmotionRandom,
-                        audioEmotionHappy: generationConfig.audioEmotionHappy,
-                        audioEmotionAngry: generationConfig.audioEmotionAngry,
-                        audioEmotionSad: generationConfig.audioEmotionSad,
-                        audioEmotionAfraid: generationConfig.audioEmotionAfraid,
-                        audioEmotionDisgusted: generationConfig.audioEmotionDisgusted,
-                        audioEmotionMelancholic: generationConfig.audioEmotionMelancholic,
-                        audioEmotionSurprised: generationConfig.audioEmotionSurprised,
-                        audioEmotionCalm: generationConfig.audioEmotionCalm,
                         promptTemplateOperation: sourceNode?.metadata?.promptTemplateOperation,
                         promptTemplateVariables: sourceNode?.metadata?.promptTemplateVariables,
                         context: generationContext,

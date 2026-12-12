@@ -11,10 +11,12 @@ import {
 } from "./verification-plan.mjs";
 import { policy as verificationPolicy } from "./verification-policy.mjs";
 
+// 集成测试实际执行包是 cmd/server/bootstrap（internal/app 已删除）。
+const bootstrapImport = "yingce/backend/cmd/server/bootstrap";
 const graph = [
   { importPath: "yingce/backend/internal/generation/polling", imports: [] },
   {
-    importPath: "yingce/backend/internal/app",
+    importPath: bootstrapImport,
     imports: ["yingce/backend/internal/generation/polling"],
   },
 ];
@@ -60,7 +62,7 @@ test("Agent contracts, runtime and lockfiles retain cross-process coverage", () 
   }
 });
 test("Canvas capability manifest artifact guard stays in tool contract group", () => {
-  const check = plan(["backend/internal/app/service.go"]).selectedChecks.find(
+  const check = plan(["backend/internal/task/canvasbinding/service.go"]).selectedChecks.find(
     (c) => c.id === "backend:tool-contract",
   );
   assert.ok(check, "backend:tool-contract missing");
@@ -145,7 +147,7 @@ test("batch 2 domain migrations retain package and app integration checks", () =
   );
   const batchGraph = [
     ...packages.map((importPath) => ({ importPath, imports: [] })),
-    { importPath: "yingce/backend/internal/app", imports: packages },
+    { importPath: bootstrapImport, imports: packages },
   ];
   for (const [dir, group, appTest] of domains) {
     const mapped = verificationPolicy.packages.find(
@@ -179,7 +181,7 @@ test("batch 3 domain packages select their app contract groups", () => {
       imports: [],
     },
     {
-      importPath: "yingce/backend/internal/app",
+      importPath: bootstrapImport,
       imports: [
         "yingce/backend/internal/providercatalog",
         "yingce/backend/internal/workbench",
@@ -244,15 +246,15 @@ test("batch 6 domain packages select their app integration groups", () => {
       imports: [],
     },
     {
-      importPath: "yingce/backend/internal/canvas/tasks",
+      importPath: "yingce/backend/internal/task/canvasbinding",
       imports: [],
     },
     {
-      importPath: "yingce/backend/internal/app",
+      importPath: bootstrapImport,
       imports: [
         "yingce/backend/internal/production",
         "yingce/backend/internal/ecommerceagent",
-        "yingce/backend/internal/canvas/tasks",
+        "yingce/backend/internal/task/canvasbinding",
       ],
     },
   ];
@@ -270,10 +272,10 @@ test("batch 6 domain packages select their app integration groups", () => {
       tests: ["TestEcommerceGenerationEntryKeepsReplayOnOriginalProject"],
     },
     {
-      file: "backend/internal/canvas/tasks/contracts.go",
-      packageID: "backend:package:yingce/backend/internal/canvas/tasks",
+      file: "backend/internal/task/canvasbinding/contracts.go",
+      packageID: "backend:package:yingce/backend/internal/task/canvasbinding",
       appID: "backend:app:canvas-agent",
-      tests: ["TestCloudAgentMediaBatchMixedOutcomesStayIndependentAndReplaySafe"],
+      tests: ["TestCanvasSubmitIsPlatformTaskInSameTransaction"],
     },
   ];
   for (const current of cases) {
@@ -295,9 +297,9 @@ test("batch 6 domain packages select their app integration groups", () => {
 });
 test("shared, workflow, unknown app, mixed stacks", () => {
   for (const file of [
-    "backend/internal/app/service.go",
+    "backend/internal/database/migrations.go",
     ".github/workflows/quality.yml",
-    "backend/internal/app/unknown.go",
+    "backend/internal/unknown/a.go",
   ])
     assert.ok(ids(plan([file])).includes("backend:full"));
   const p = plan(["web/src/a.ts", "backend/internal/unknown/a.go"]);
@@ -311,7 +313,7 @@ test("RenameAndDeleteSelectBothOwners", () => {
       {
         status: "R100",
         oldPath: "web/a.test.ts",
-        path: "backend/internal/app/x.go",
+        path: "backend/internal/unknown/x.go",
       },
       { status: "D", path: "agent/x.ts" },
     ],

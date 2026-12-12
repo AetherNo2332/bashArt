@@ -1,5 +1,10 @@
 # service 从 app 拆出：模块债务清单与批次建议（2026-12-09）
 
+> **现状校正（2026-12-11）**：本文是 `CM-MIG-BE-01` 的模块侧展开，批次建议已由 step 16/18 执行完毕。
+> 文中「`backend/internal/app/<主题>*.go`」作为待迁对象的表述已失效：该目录已删除，残留的宿主适配在 `cmd/server/bootstrap/`（受 G5–G8 棘轮约束），规则实现已进 `internal/task`、`internal/provider`、`internal/agent` 等包。
+> 债务状态机的登记口径仍以 capability-consumer-migration-debt-2026-12-09.md 为准（该文同样带现状校正）。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > **性质**：债务登记 + 批次建议。**不改生产代码、不改基线、不派发施工**。
 > **证据基线**：HEAD `86fc8bbf3`；四路取证见 [侦察报告](service-extraction-recon-2026-12-09.md)，范式见 [施工手册](service-extraction-host-port-playbook-2026-12-09.md)。
 > **与既有债务表的关系**：本文是 `CM-MIG-BE-01`（service 别名改指）的**模块侧展开**，不替代 [消费者迁移债务登记](capability-consumer-migration-debt-2026-12-09.md)。所有 `CM-*` 条目的状态机、销账规则、基线互引仍以该文为准；本文只给「哪些主题先做、需要什么 Port、怎么验收」。

@@ -3,7 +3,6 @@ package handler
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/internal/eventbus/frame"
 	"yingce/backend/internal/service"
 )
 
@@ -451,6 +451,7 @@ func registerAgentEventStreamRoute(r *gin.RouterGroup, users CurrentUserReader, 
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
 		c.Header("X-Accel-Buffering", "no")
+		writer := frame.NewSSEWriter(c.Writer)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		revision := run.Revision
@@ -462,7 +463,7 @@ func registerAgentEventStreamRoute(r *gin.RouterGroup, users CurrentUserReader, 
 				return
 			}
 			if run != nil {
-				after, err = writeAgentRunFrame(c, run, after)
+				after, err = writeAgentRunFrame(writer, run, after)
 				if err != nil {
 					return
 				}
@@ -471,8 +472,8 @@ func registerAgentEventStreamRoute(r *gin.RouterGroup, users CurrentUserReader, 
 					return
 				}
 			} else if time.Since(lastWrite) >= 15*time.Second {
-				_, _ = fmt.Fprint(c.Writer, ": heartbeat\n\n")
-				c.Writer.Flush()
+				// 心跳失败沿用原有语义：不中断流，下一轮状态写入失败时才退出。
+				_ = writer.WriteHeartbeat()
 				lastWrite = time.Now()
 			}
 			select {
@@ -485,32 +486,15 @@ func registerAgentEventStreamRoute(r *gin.RouterGroup, users CurrentUserReader, 
 	})
 }
 
-func writeAgentRunFrame(c *gin.Context, run *agentRunFrame, after int64) (int64, error) {
+func writeAgentRunFrame(writer *frame.SSEWriter, run *agentRunFrame, after int64) (int64, error) {
 	for _, event := range run.Events {
 		if event.Seq > after {
-			if err := writeAgentSSE(c, "agent_event", event.Seq, event.Raw); err != nil {
+			if err := writer.WriteJSONSequence(event.Seq, "agent_event", event.Raw); err != nil {
 				return after, err
 			}
 			after = event.Seq
 		}
 	}
 	// State observations have no SSE id and never advance the replay cursor.
-	return after, writeAgentSSE(c, "run_snapshot", 0, run.Snapshot)
-}
-
-func writeAgentSSE(c *gin.Context, event string, id int64, value any) error {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	if id > 0 {
-		if _, err := fmt.Fprintf(c.Writer, "id: %d\n", id); err != nil {
-			return err
-		}
-	}
-	if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event, data); err != nil {
-		return err
-	}
-	c.Writer.Flush()
-	return nil
+	return after, writer.WriteJSONSequence(0, "run_snapshot", run.Snapshot)
 }
