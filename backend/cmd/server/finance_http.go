@@ -2,18 +2,24 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/channeladmin"
+	"yingce/backend/internal/channeladmin/health"
 	"yingce/backend/internal/handler"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
 
-type financeHTTP struct{ *bootstrap.Host }
+type financeHTTP struct {
+	channels *channeladmin.Runtime
+	health   *health.Service
+}
 
 func newFinancePorts(svc *bootstrap.Host) handler.FinancePorts {
-	models := &financeHTTP{Host: svc}
+	models := &financeHTTP{channels: svc.ChannelRuntime, health: svc.AdminModelHealth}
 	return handler.FinancePorts{
 		Identity: svc, Wallet: svc.BillingApplication, CreditPolicy: svc.BillingApplication,
 		Redemption: svc.BillingApplication, Orders: svc.BillingApplication,
@@ -23,7 +29,10 @@ func newFinancePorts(svc *bootstrap.Host) handler.FinancePorts {
 }
 
 func (h *financeHTTP) AdminAllChannelModels(actor *model.User) ([]handler.FinanceModelListItem, error) {
-	rows, err := h.Host.AdminAllChannelModels(actor)
+	if h == nil || h.health == nil {
+		return nil, channeladmin.ErrRuntimeUnavailable
+	}
+	rows, err := h.health.AdminAllChannelModels(actor)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +66,10 @@ func (h *financeHTTP) AdminAllChannelModels(actor *model.User) ([]handler.Financ
 }
 
 func (h *financeHTTP) AdminChannelModelHealth(actor *model.User, channelID string) (*handler.FinanceModelHealthReport, error) {
-	report, err := h.Host.AdminChannelModelHealth(actor, channelID)
+	if h == nil || h.health == nil {
+		return nil, channeladmin.ErrRuntimeUnavailable
+	}
+	report, err := h.health.AdminChannelModelHealth(actor, channelID)
 	if err != nil || report == nil {
 		return nil, err
 	}
@@ -69,6 +81,83 @@ func (h *financeHTTP) AdminChannelModelHealth(actor *model.User, channelID strin
 		result.Items = append(result.Items, handler.FinanceModelHealth(item))
 	}
 	return result, nil
+}
+
+func (h *financeHTTP) AdminChannelModels(actor *model.User, channelID string) ([]model.ChannelModel, error) {
+	if h == nil || h.channels == nil {
+		return nil, channeladmin.ErrRuntimeUnavailable
+	}
+	return h.channels.AdminChannelModels(actor, channelID)
+}
+
+func (h *financeHTTP) SetAdminChannelModelEnabled(actor *model.User, channelID, id string, enabled bool) (json.RawMessage, error) {
+	if h == nil || h.health == nil {
+		return nil, channeladmin.ErrRuntimeUnavailable
+	}
+	return h.health.SetAdminChannelModelEnabled(actor, channelID, id, enabled)
+}
+
+func (h *financeHTTP) PreviewAdminChannelModels(ctx context.Context, actor *model.User, channelID string) ([]string, error) {
+	if h == nil || h.channels == nil {
+		return nil, channeladmin.ErrRuntimeUnavailable
+	}
+	return h.channels.PreviewAdminChannelModels(ctx, actor, channelID)
+}
+
+func (h *financeHTTP) ImportAdminChannelModels(ctx context.Context, actor *model.User, channelID string, selected []string) (*channeladmin.AdminChannelModelFetchResult, error) {
+	if h == nil || h.channels == nil {
+		return nil, channeladmin.ErrRuntimeUnavailable
+	}
+	return h.channels.ImportAdminChannelModels(ctx, actor, channelID, selected)
+}
+
+func (h *financeHTTP) TestAdminChannelModel(ctx context.Context, actor *model.User, channelID string, req channeladmin.ChannelModelRequest) (*channeladmin.AdminChannelModelTestResult, error) {
+	if h == nil || h.channels == nil {
+		return nil, channeladmin.ErrRuntimeUnavailable
+	}
+	return h.channels.TestAdminChannelModel(ctx, actor, channelID, req)
+}
+
+func (h *financeHTTP) DeleteAdminChannelModels(actor *model.User, channelID string, ids []string) (int64, error) {
+	if h == nil || h.channels == nil {
+		return 0, channeladmin.ErrRuntimeUnavailable
+	}
+	return h.channels.DeleteAdminChannelModels(actor, channelID, ids)
+}
+
+func (h *financeHTTP) SaveAdminChannelModel(actor *model.User, channelID, id string, req channeladmin.ChannelModelRequest) (*model.ChannelModel, error) {
+	if h == nil || h.channels == nil {
+		return nil, channeladmin.ErrRuntimeUnavailable
+	}
+	return h.channels.SaveAdminChannelModel(actor, channelID, id, req)
+}
+
+func (h *financeHTTP) UpdateAdminChannelModelSort(actor *model.User, channelID, modelID string, req channeladmin.ChannelModelSortRequest) error {
+	if h == nil || h.channels == nil {
+		return channeladmin.ErrRuntimeUnavailable
+	}
+	return h.channels.UpdateAdminChannelModelSort(actor, channelID, modelID, req)
+}
+
+func (h *financeHTTP) DeleteAdminChannelModel(actor *model.User, channelID, id string) error {
+	if h == nil || h.channels == nil {
+		return channeladmin.ErrRuntimeUnavailable
+	}
+	return h.channels.DeleteAdminChannelModel(actor, channelID, id)
+}
+
+func (h *financeHTTP) UpdateAdminChannelModelsProtocol(actor *model.User, channelID string, ids []string, protocolID string) (int, error) {
+	if h == nil || h.channels == nil {
+		return 0, channeladmin.ErrRuntimeUnavailable
+	}
+	return h.channels.UpdateAdminChannelModelsProtocol(actor, channelID, ids, protocolID)
+}
+
+func (h *financeHTTP) UpdateAdminAllChannelModelsProtocol(actor *model.User, ids []string, protocolID string) (int, error) {
+	if h == nil || h.channels == nil {
+		return 0, channeladmin.ErrRuntimeUnavailable
+	}
+	return h.channels.UpdateAdminAllChannelModelsProtocol(actor, ids, protocolID)
 }
 
 func financeRepriceRequests(rows []handler.FinanceModelReprice) ([]service.ChannelModelRepriceRequest, error) {
@@ -100,7 +189,10 @@ func (h *financeHTTP) RepriceAdminChannelModels(actor *model.User, channelID str
 	if err != nil {
 		return 0, err
 	}
-	return h.Host.RepriceAdminChannelModels(actor, channelID, items)
+	if h == nil || h.channels == nil {
+		return 0, channeladmin.ErrRuntimeUnavailable
+	}
+	return h.channels.RepriceAdminChannelModels(actor, channelID, items)
 }
 
 func (h *financeHTTP) RepriceAdminAllChannelModels(actor *model.User, rows []handler.FinanceModelReprice) (int, error) {
@@ -108,5 +200,8 @@ func (h *financeHTTP) RepriceAdminAllChannelModels(actor *model.User, rows []han
 	if err != nil {
 		return 0, err
 	}
-	return h.Host.RepriceAdminAllChannelModels(actor, items)
+	if h == nil || h.channels == nil {
+		return 0, channeladmin.ErrRuntimeUnavailable
+	}
+	return h.channels.RepriceAdminAllChannelModels(actor, items)
 }
