@@ -169,13 +169,13 @@ func (s *Host) SetCanvasRuntime(cmds *commands.Service, ts *tasks.Service, sink 
 	if (value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface) && value.IsNil() {
 		return canvasapp.ErrUnavailable
 	}
-	if s.canvasCommands != nil || s.canvasTasks != nil || s.canvasResultSink != nil || s.CanvasService != nil {
+	if s.CanvasCommands != nil || s.CanvasTasks != nil || s.canvasResultSink != nil || s.CanvasService != nil {
 		return errors.New("canvas runtime already installed")
 	}
 	if s.CanvasRealtime != nil && s.CanvasRealtime != hub {
 		return errors.New("canvas realtime authority differs")
 	}
-	s.canvasCommands, s.canvasTasks, s.canvasResultSink, s.canvasResultRouter = cmds, ts, sink, router
+	s.CanvasCommands, s.CanvasTasks, s.canvasResultSink, s.canvasResultRouter = cmds, ts, sink, router
 	s.CanvasService, s.canvasHost, s.CanvasRealtime = domain, host, hub
 	return nil
 }

@@ -89,7 +89,7 @@ func (h *step17MediaStoryboard) Materialize(task *model.Task) error {
 	if err := h.repo.EnqueueCanvasMaterialization(task.ID); err != nil {
 		return err
 	}
-	_, runtime := h.svc.CanvasCommandServices()
+	runtime := h.svc.CanvasTasks
 	if runtime == nil {
 		return mediaflow.ErrUnavailable
 	}

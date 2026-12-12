@@ -159,13 +159,6 @@ func (s *Host) NormalizeAgentConversationSelector(userID string, selector AgentC
 	return selector, nil
 }
 
-func (s *Host) CanvasCommandServices() (*commands.Service, *tasks.Service) {
-	if s == nil {
-		return nil, nil
-	}
-	return s.canvasCommands, s.canvasTasks
-}
-
 func (s *Host) CanvasCommandServicesStrict() (*commands.Service, *tasks.Service, error) {
 	if s == nil {
 		return nil, nil, canvasapp.ErrUnavailable
@@ -173,10 +166,10 @@ func (s *Host) CanvasCommandServicesStrict() (*commands.Service, *tasks.Service,
 	if s.repo == nil {
 		return nil, nil, commands.ErrRepositoryRequired
 	}
-	if s.canvasCommands == nil || s.canvasTasks == nil || s.canvasResultSink == nil || s.canvasResultRouter == nil || s.CanvasService == nil {
+	if s.CanvasCommands == nil || s.CanvasTasks == nil || s.canvasResultSink == nil || s.canvasResultRouter == nil || s.CanvasService == nil {
 		return nil, nil, canvasapp.ErrUnavailable
 	}
-	return s.canvasCommands, s.canvasTasks, nil
+	return s.CanvasCommands, s.CanvasTasks, nil
 }
 
 func (s *Host) CanvasTaskResultSink() (*canvasadapter.ResultSink, error) {

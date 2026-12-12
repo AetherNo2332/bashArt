@@ -122,7 +122,7 @@ func TestSplitCanvasStoryboardResplitsRangeServerSide(t *testing.T) {
 	if err := s.repo.EnqueueCanvasMaterialization(result.TaskID); err != nil {
 		t.Fatal(err)
 	}
-	_, ts := s.CanvasCommandServices()
+	ts := s.CanvasTasks
 	if err := ts.Materialize(context.Background(), result.TaskID); err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestSplitCanvasStoryboardWritebackErrorsAreTerminal(t *testing.T) {
 			if err := s.repo.EnqueueCanvasMaterialization(handle.TaskID); err != nil {
 				t.Fatal(err)
 			}
-			_, ts := s.CanvasCommandServices()
+			ts := s.CanvasTasks
 			if err := ts.Materialize(context.Background(), handle.TaskID); err != nil {
 				t.Fatal(err)
 			}

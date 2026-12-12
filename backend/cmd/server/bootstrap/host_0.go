@@ -355,8 +355,8 @@ type Host struct {
 	CanvasRealtime *canvas.RealtimeHub
 	// 以下为云端 Agent 运行时：独立 Node Worker（agent/）领取运行，后端负责调度、
 	// 画布命令、工具操作与消息队列。
-	canvasCommands     *commands.Service
-	canvasTasks        *tasks.Service
+	CanvasCommands     *commands.Service
+	CanvasTasks        *tasks.Service
 	canvasResultSink   *canvasadapter.ResultSink
 	canvasResultRouter *taskmod.SinkRouter
 	observability      *observability.Runtime

@@ -33,7 +33,7 @@ func TestCanvasCommandServicesStrictRequiresRepository(t *testing.T) {
 	if _, _, err := service.CanvasCommandServicesStrict(); !errors.Is(err, commands.ErrRepositoryRequired) {
 		t.Fatalf("nil repository error = %v, want ErrRepositoryRequired", err)
 	}
-	cmds, tasks := service.CanvasCommandServices()
+	cmds, tasks := service.CanvasCommands, service.CanvasTasks
 	if cmds != nil || tasks != nil {
 		t.Fatal("uninjected authorities must not be constructed")
 	}
@@ -62,7 +62,7 @@ func TestCanvasCommandServicesStrictWiresAuthorizerAndSink(t *testing.T) {
 
 func TestCanvasCommandServicesDenyAllWhenStrictConstructionFails(t *testing.T) {
 	service := &Host{}
-	cmds, _ := service.CanvasCommandServices()
+	cmds := service.CanvasCommands
 	if cmds != nil {
 		t.Fatal("uninjected command service must be nil")
 	}

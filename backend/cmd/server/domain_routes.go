@@ -102,7 +102,7 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 	feed.StartSyncWorker()
 	skillCatalog := skills.New(repo, dataDir, runLoop)
 	skillCatalog.StartSyncWorker(context.Background())
-	cmds, _ := svc.CanvasCommandServices()
+	cmds := svc.CanvasCommands
 	canvasDomain := svc.CanvasService
 	promptCatalog := prompts.New(repo, admin)
 	runtime := svc.Platform()
