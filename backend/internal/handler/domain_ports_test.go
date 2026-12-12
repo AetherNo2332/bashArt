@@ -38,7 +38,7 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *bootstrap.Host, dataDirs
 		if err != nil {
 			t.Fatal(err)
 		}
-		canvasDomain = svc.Canvas()
+		canvasDomain = svc.CanvasService
 		if canvasDomain == nil || svc.LibraryApplication == nil || svc.ShortplayService == nil || svc.DiagnosticService == nil {
 			t.Fatal("handler integration bootstrap did not install required domain owners")
 		}
@@ -78,7 +78,7 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *bootstrap.Host, dataDirs
 		CanvasHistory:  canvasDomain,
 		CanvasShots:    canvasDomain,
 		CanvasShares:   canvasDomain,
-		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtimeHub()),
+		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtime),
 		CanvasCLI:      svc,
 		Auth:           AuthPorts{Auth: svc.AuthApplication, Runtime: svc.Platform(), Session: svc},
 		Workbench: WorkbenchPorts{Catalog: workbench.New(repo, nil, svc, workbench.FeatureGateFunc(func(kind string) error {

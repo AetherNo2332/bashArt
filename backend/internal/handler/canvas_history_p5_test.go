@@ -58,7 +58,7 @@ func newCanvasHistoryP5TestRouter(t *testing.T) (*gin.Engine, *gorm.DB) {
 		_ = sqlDB.Close()
 	})
 	router := gin.New()
-	RegisterCanvasHistoryRoutes(router.Group("/api"), svc, svc.Canvas(), svc.Platform())
+	RegisterCanvasHistoryRoutes(router.Group("/api"), svc, svc.CanvasService, svc.Platform())
 	return router, db
 }
 

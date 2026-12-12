@@ -62,7 +62,7 @@ func TestCanvasHistoryHTTPContract(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 	router := gin.New()
-	RegisterCanvasHistoryRoutes(router.Group("/api"), svc, svc.Canvas(), svc.Platform())
+	RegisterCanvasHistoryRoutes(router.Group("/api"), svc, svc.CanvasService, svc.Platform())
 	call := func(method, path, body, cookie string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(method, path, strings.NewReader(body))
 		if body != "" {
