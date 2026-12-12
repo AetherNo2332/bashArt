@@ -145,7 +145,7 @@ describe("Agent approval presentation", () => {
         expect(JSON.stringify(fallback)).not.toContain("private");
     });
     it("retains asset binding, history and character approval operations", () => {
-        const operations = ["bind_asset", "canvas_undo", "canvas_redo", "create_character"];
+        const operations = ["bind_asset", "create_character"];
         const view = agentApprovalPresentation({ preview: { kind: "canvas_mutation", title: "确认操作", description: "批准后写入", items: operations.map((operation) => ({ operation, summary: "确认操作" })) } });
         expect(view.source).toBe("server");
         expect(view.items.map((item) => item.operation)).toEqual(operations);

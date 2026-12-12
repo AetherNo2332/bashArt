@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 
+import { ensureLocaleResources, i18n } from "../src/i18n";
 import { getHomeGreeting } from "../src/pages/create/home-greeting";
 
 test("本地时段在清晨、上午、午间、下午、晚间和深夜的边界切换", () => {
@@ -45,19 +46,26 @@ test("随机模板都在同一个主标题中保留星期、时段和用户名�
     expect(last.salutation).toBe("午后好");
 });
 
-test("星期和时段遵循明确指定的六种界面语言", () => {
-    const now = new Date(2026, 11, 4, 15);
-    for (const [locale, weekday, salutation] of [
-        ["zh-CN", "周五", "下午好"],
-        ["en-US", "Friday", "Good afternoon"],
-        ["fr-FR", "vendredi", "Bon après-midi"],
-        ["de-DE", "Freitag", "Guten Nachmittag"],
-        ["ja-JP", "金曜日", "こんにちは"],
-        ["ko-KR", "금요일", "좋은 오후예요"],
-    ] as const) {
-        const greeting = getHomeGreeting(now, 0, locale);
-        expect(greeting.weekday, locale).toBe(weekday);
-        expect(greeting.salutation, locale).toBe(salutation);
+test("星期和时段遵循明确指定的六种界面语言", async () => {
+    // 按需加载契约下只有当前语言有 bundle；显式指定语言前须先挂载，测后移除以免污染单例。
+    const extra = ["en-US", "fr-FR", "de-DE", "ja-JP", "ko-KR"] as const;
+    try {
+        await Promise.all(["zh-CN", ...extra].map((code) => ensureLocaleResources(code as never)));
+        const now = new Date(2026, 11, 4, 15);
+        for (const [locale, weekday, salutation] of [
+            ["zh-CN", "周五", "下午好"],
+            ["en-US", "Friday", "Good afternoon"],
+            ["fr-FR", "vendredi", "Bon après-midi"],
+            ["de-DE", "Freitag", "Guten Nachmittag"],
+            ["ja-JP", "金曜日", "こんにちは"],
+            ["ko-KR", "금요일", "좋은 오후예요"],
+        ] as const) {
+            const greeting = getHomeGreeting(now, 0, locale);
+            expect(greeting.weekday, locale).toBe(weekday);
+            expect(greeting.salutation, locale).toBe(salutation);
+        }
+    } finally {
+        for (const code of extra) i18n.removeResourceBundle(code, "translation");
     }
 });
 

@@ -21,7 +21,8 @@
 | **D5 · 通用消费侧 Wiring** | 其余散落域胶水（`pose`/`inspiration`/`skill`/`feedback`/`notifications`/`login_logs`/`profile`/`referral` 等） | 已存在领域包：`poselibrary`、`inspirations`、`skills`、`platform`、`identity`、`generation`、`workflow` | — | `aliases_{pose_library,inspiration_feed,skill_curation,feedback,notifications,login_logs,profile,referral}.go` 等 |
 
 > [!IMPORTANT]
-> 本专题坚持 **`refactor-playbook` P3 落点原则**：只抽“真实存在多域/多端复用，或本身即独立产品子系统（如 `drama`/`shortplay`/`ecommerce*`）”的代码；不按前缀机械 1:1 建包。同时严格遵守 F1（工具平台超集、`TOOL_SCHEMA.json` 唯一事实源）与 O3（业务域只能单向依赖 `capability` / `agent` / `foundation`，不得形成环形回引）。
+> 本专题坚持 **`refactor-playbook` P3 落点原则**：只抽“真实存在多域/多端复用，或本身即独立产品子系统（如 `drama`/`shortplay`/`ecommerce*`）”的代码；不按前缀机械 1:1 建包。同时遵守 O3（业务域只能单向依赖 `capability` / `agent` / `foundation`，不得形成环形回引）。
+> **F1 口径更新（2026-12-09）**：旧 F1 的“工具平台超集、`TOOL_SCHEMA.json` 唯一事实源”已被 [域级裁决](./domain-level-tool-schema-variants-2026-12-09.md) 取代——平台全集不存在，改为每业务域一份 tool 全集、域下事务按域选级、允许域级 schema 变体。`drama`/`ecommerce*` 等域拆包时，tool 全集与 schema 变体声明归各自域包；通用注册 / 编译机制仍归 `internal/agent/`，O3 方向不变。tool 体系改造是后续独立施工批次，本专题不据此改代码。
 
 ---
 

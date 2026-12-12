@@ -3,7 +3,17 @@ import localforage from "localforage";
 import { renderToStaticMarkup } from "react-dom/server";
 import { apiClient } from "../src/services/api/request";
 import { setActiveUserScope } from "../src/lib/user-scope";
-import { applyAgentCanvasChange, resetRemoteUserDataSync, syncRemoteUserData } from "../src/services/user-data-sync";
+import { resetRemoteUserDataSync, syncRemoteUserData } from "../src/services/user-data-sync";
+import { canvasAppearanceForTheme, DEFAULT_CANVAS_BACKGROUND_MODE, normalizeCanvasAppearance } from "../src/lib/canvas/canvas-appearance";
+import { applyCanvasChangeSet } from "../src/lib/canvas/canvas-changes";
+import { canvasContentHash } from "../src/lib/canvas/canvas-content";
+import { installCanvasProjectionEvent } from "../src/pages/canvas/install-canvas-projection-event";
+import {
+    consumeCanvasEvents,
+    createCanvasConfirmPairStore,
+    type CanvasEventConsumerDeps,
+    type CanvasPairLocks,
+} from "../src/services/canvas-event-consumer";
 import { createCanvasRealtimeClient, type CanvasRealtimeSnapshot } from "../src/services/canvas-realtime-client";
 import { createAgentCanvasSync } from "../src/services/agent-canvas-sync";
 import { CanvasAgentPresenceMarkers } from "../src/components/canvas/canvas-agent-presence";
@@ -96,27 +106,101 @@ afterEach(async () => {
     else Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
 });
 
-test("Agent 改节点 A、本地未保存地改节点 B：增量合并后两者都在", async () => {
+// 新链消费 harness：真实 consumeCanvasEvents + installCanvasProjectionEvent + 真实 store；外部边界仅替身事件页/时钟/persist。
+// 用于验证普通 Agent 内容通知（canvas_changed / Agent 写入）经消费链安装后收敛，替代已删除的 applyAgentCanvasChange 旧链调用。
+class BarrierMutex implements CanvasPairLocks {
+    private tail: Promise<unknown> = Promise.resolve();
+    request<T>(name: string, callback: () => Promise<T>): Promise<T> {
+        void name;
+        const run = this.tail.then(callback) as Promise<T>;
+        this.tail = run.then(
+            () => undefined,
+            () => undefined,
+        );
+        return run;
+    }
+}
+
+type AgentCatchUpInput = { afterCalls: number[]; installs: number };
+// baseline = 已确认基线（install 的 previous），doc = 权威引导读返回的目标投影；store 当前值=页面草稿（install 的 editor）。
+async function consumeAgentChanges(baseline: CanvasProject, doc: CanvasProject): Promise<AgentCatchUpInput> {
+    const locks = new BarrierMutex();
+    const pairStore = createCanvasConfirmPairStore({ locks, scopeProvider: () => scope });
+    const afterCalls: number[] = [];
+    let installs = 0;
+    const deps: CanvasEventConsumerDeps = {
+        scope: () => scope,
+        epochProvider: () => 1,
+        now: () => 1_000,
+        // 零行 contiguous 页（eventSeq=0）：无有效配对时经 bootstrapProject 权威引导重建一次安装；
+        // 检查点确认后重复消费=幂等零安装。与 production install chain harness 同形态。
+        fetcher: async (_id, query) => {
+            afterCalls.push(query.after ?? 0);
+            return {
+                canvasId: "canvas",
+                documentEpoch: "e1",
+                revision: 0,
+                eventSeq: 0,
+                events: [],
+                nextCursor: null,
+                catchUpState: "contiguous",
+            };
+        },
+        apply: applyCanvasChangeSet,
+        persist: pairStore,
+        bootstrapProject: async () => structuredClone(doc),
+        acceptProjection: async (input) => {
+            installs += 1;
+            const { snapshot } = installCanvasProjectionEvent({
+                previous: baseline,
+                project: input.projected,
+                fallbackTheme: "light",
+                editor: {
+                    nodes: input.previous?.nodes ?? [],
+                    connections: input.previous?.connections ?? [],
+                    chatSessions: input.previous?.chatSessions ?? [],
+                    activeChatId: input.previous?.activeChatId ?? null,
+                    canvasAppearance: input.previous?.appearance ? normalizeCanvasAppearance(input.previous.appearance, "light") : canvasAppearanceForTheme("light"),
+                    backgroundMode: input.previous?.backgroundMode ?? DEFAULT_CANVAS_BACKGROUND_MODE,
+                    showImageInfo: input.previous?.showImageInfo ?? false,
+                    referenceFieldsVersion: input.previous?.referenceFieldsVersion,
+                },
+            });
+            const next: CanvasProject = {
+                ...(input.previous ?? doc),
+                ...snapshot,
+                appearance: snapshot.canvasAppearance,
+                remoteContentHash: await canvasContentHash(input.projected),
+            };
+            useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === "canvas" ? next : item)) }));
+            await flushCanvasStorePersistence();
+        },
+    };
+    await consumeCanvasEvents("canvas", deps);
+    return { afterCalls, installs };
+}
+
+test("Agent 改节点 A、本地未保存地改节点 B：新链收敛后 A 采用事件投影、B 保留本地草稿", async () => {
+    const baseline = structuredClone(remote);
     useCanvasStore.setState({ projects: [{ ...live(), nodes: live().nodes.map((item) => (item.id === "b" ? { ...item, title: "本地 B" } : item)) }] });
     agentWrite("a", "Agent A");
-    const merged = await applyAgentCanvasChange(live(), { revision: 2 });
-    expect(titles(merged)).toEqual({ a: "Agent A", b: "本地 B" });
+    const result = await consumeAgentChanges(baseline, structuredClone(remote));
+    expect(result.installs).toBeGreaterThanOrEqual(1);
     expect(titles(live())).toEqual({ a: "Agent A", b: "本地 B" });
-    expect(live().revision).toBe(2);
 });
 
-test("断线期间两次 Agent 写入：重连后按 revision 一次补齐，已覆盖的旧 revision 不再读取", async () => {
+test("断线期间两次 Agent 写入：新链按权威引导一次补齐最终内容，重复消费不再安装", async () => {
+    const baseline = structuredClone(remote);
     agentWrite("a", "Agent A1");
     agentWrite("b", "Agent B2");
-    const merged = await applyAgentCanvasChange(live(), { revision: 3 });
-    expect(titles(merged)).toEqual({ a: "Agent A1", b: "Agent B2" });
-    expect(merged.revision).toBe(3);
-    const before = reads;
-    // A late/out-of-order announcement for an included revision is a no-op.
-    await applyAgentCanvasChange(live(), { revision: 2 });
-    await applyAgentCanvasChange(live(), { revision: 3 });
-    expect(reads).toBe(before);
-    await expect(applyAgentCanvasChange(live(), { revision: 0 })).rejects.toThrow();
+    const first = await consumeAgentChanges(baseline, structuredClone(remote));
+    expect(titles(live())).toEqual({ a: "Agent A1", b: "Agent B2" });
+    expect(first.afterCalls[0]).toBe(0);
+    expect(first.installs).toBeGreaterThanOrEqual(1);
+    // 重复消费：检查点已确认且事件流无新行 -> 不重复安装（旧 revision 不重复读取的等价语义）。
+    const again = await consumeAgentChanges(baseline, structuredClone(remote));
+    expect(again.installs).toBe(0);
+    expect(titles(live())).toEqual({ a: "Agent A1", b: "Agent B2" });
 });
 
 class Socket {

@@ -1,0 +1,334 @@
+/**
+ * 只读消费后端导出的 canvas-capability.generated.json（B2 golden，CI artifact 比对）。
+ *
+ * 生成物是节点能力数据的单一事实源；这里只做类型化读取，以及把 manifest 数据投影为
+ * 前端参考字段 / 节点注册表的协议口径。模块零副作用，不写 store、不发请求、不改生成物。
+ *
+ * 口径纪律：
+ * - `character` 在 manifest 里是 variant 条目（type = "character", variant = "character"，
+ *   baseType = "text"），不能把它当成 base type 直接并入可选类型；
+ * - `script` / `batch-table` / `frame` 是 visualOnly，进全量 types 但不进 agentTypes；
+ * - manifest 只覆盖 builtin，plugin 侧字符串类型仍由 types/canvas.ts 的扩展联合承载；
+ * - 与 generation-contract.generated.ts 分工明确：后者是生成入参/输出合同的独立单一事实源，
+ *   有自己的导出链与 CI 比对；本模块只读 capability golden 的节点能力/字段枚举与
+ *   顶层 documentFields / taskContract 冲突声明，两者不合并生成链。
+ */
+import manifestJson from "./canvas-capability.generated.json";
+
+export type CanvasCapabilityConnection = {
+    canGraphSource: boolean;
+    canGraphTarget: boolean;
+    canSource: boolean;
+    canTarget: boolean;
+    canReference: boolean;
+    acceptedInputKinds: string[];
+    rejectedInputKinds: string[];
+    maxInputCount: number;
+};
+
+/**
+ * 与后端 ManifestField（capability/manifest.go）逐字段对齐；只做类型化读取。
+ * 必选项是 golden 中每个字段（含 element 子项）实际都带的值，其余是 omitempty 项。
+ */
+export type CanvasMergePolicy = "exact-cas" | "lww-timestamp" | "high-water" | "task-fence";
+
+export type CanvasCapabilityField = {
+    path: string;
+    kind: string;
+    label: string;
+    description?: string;
+    order: number;
+    addressName?: string;
+    maxRunes?: number;
+    bounds?: { min: number; max: number; exclusiveMin: boolean };
+    maxItems?: number;
+    enum?: string[];
+    element?: Record<string, CanvasCapabilityField>;
+    mergePolicy?: CanvasMergePolicy;
+    optional?: boolean;
+    fencePath?: string;
+    timestampPath?: string;
+    writable: boolean;
+    editable: boolean;
+    duplicable: boolean;
+    projected: boolean;
+    summary: boolean;
+    searchable: boolean;
+    secret: boolean;
+    reference: boolean;
+    wrap: boolean;
+    default?: unknown;
+};
+
+/** legacy PatchFields JSON schema 的只读投影：只为读取 fields 尚未声明的枚举（如 visibleColumns.items.enum）。 */
+type CanvasCapabilityPatchFieldSchema = {
+    enum?: Array<string | null>;
+    items?: { enum?: string[] };
+};
+
+export type CanvasCapabilityType = {
+    type: string;
+    variant: string;
+    baseType?: string;
+    version: string;
+    label: string;
+    visualOnly: boolean;
+    inputKind: string;
+    generationMode: string;
+    connection: CanvasCapabilityConnection;
+    defaultSize: { width: number; height: number };
+    summaryFields: string[];
+    detailFields: string[];
+    fields?: Record<string, CanvasCapabilityField>;
+    patchFields?: Record<string, CanvasCapabilityPatchFieldSchema>;
+};
+
+/** 与后端 ManifestTaskContract 逐字段对齐的任务仲裁 contract。 */
+export type CanvasTaskContract = {
+    metadataPrefix: string;
+    fencePath: string;
+    timestampPath: string;
+    prefix: string;
+    resultKeys: string[];
+    progressPath: string;
+    timestampMergePolicy: CanvasMergePolicy;
+    resultMergePolicy: CanvasMergePolicy;
+    fenceFieldPath: string;
+};
+
+type CapabilityManifest = {
+    schemaVersion: string;
+    hash: string;
+    agentTypes: string[];
+    documentFields: Record<string, CanvasCapabilityField>;
+    taskContract: CanvasTaskContract;
+    types: CanvasCapabilityType[];
+};
+
+// JSON 推断出的字面量类型过大；这里一次性收窄为显式契约，后续读取全部走契约字段。
+const manifest = manifestJson as unknown as CapabilityManifest;
+
+export const CAPABILITY_MANIFEST_SCHEMA_VERSION = manifest.schemaVersion;
+export const CAPABILITY_MANIFEST_HASH = manifest.hash;
+
+/** 顶层 set_field 的声明口：字段白名单、optional 语义与合并策略都从这里读。 */
+export function getDocumentFieldSpec(name: string): CanvasCapabilityField | undefined {
+    return manifest.documentFields?.[name];
+}
+
+export function getDocumentFields(): CanvasCapabilityField[] {
+    return Object.values(manifest.documentFields ?? {}).sort((left, right) => left.order - right.order || left.path.localeCompare(right.path));
+}
+
+/** 未声明字段按后端 default 走 exact-cas。 */
+export function getDocumentMergePolicy(name: string): CanvasMergePolicy {
+    return getDocumentFieldSpec(name)?.mergePolicy ?? "exact-cas";
+}
+
+/** 返回副本，调用方修改不会污染 golden 读取。 */
+export function getTaskContract(): CanvasTaskContract {
+    const contract = manifest.taskContract;
+    return { ...contract, resultKeys: [...(contract.resultKeys ?? [])] };
+}
+
+/** metadata key 是否属于 manifest 声明的任务结果命名空间。 */
+export function isTaskResultKey(key: string): boolean {
+    const contract = getTaskContract();
+    return key.startsWith(contract.prefix) || contract.resultKeys.includes(key);
+}
+
+/** 节点 dotted path 是否落在 manifest 声明的任务结果命名空间。 */
+export function isTaskResultPath(path: string): boolean {
+    const contract = getTaskContract();
+    return path.startsWith(contract.metadataPrefix) && isTaskResultKey(path.slice(contract.metadataPrefix.length));
+}
+
+/** 按 type + 可选 variant 读取；variant 省略时允许直接读 variant 条目（如 "character"）。 */
+export function getManifestType(type: string, variant?: string): CanvasCapabilityType | undefined {
+    return manifest.types.find((entry) => entry.type === type && (variant === undefined || entry.variant === variant));
+}
+
+/** Agent 可添加的节点类型：严格取 manifest.agentTypes 口径（不含 visualOnly、不含 character variant）。 */
+export function listSelectableTypes(): string[] {
+    return [...manifest.agentTypes];
+}
+
+/** UI 可选节点类型：非 visualOnly 的 base type + character variant，全部按 manifest 条目判定。 */
+export function listUiSelectableTypes(): string[] {
+    return manifest.types.filter((entry) => !entry.visualOnly).map((entry) => entry.type);
+}
+
+export function getConnectionPolicy(type: string, variant?: string): CanvasCapabilityConnection | undefined {
+    return getManifestType(type, variant)?.connection;
+}
+
+export function getDefaultSize(type: string, variant?: string): { width: number; height: number } | undefined {
+    const size = getManifestType(type, variant)?.defaultSize;
+    return size ? { width: size.width, height: size.height } : undefined;
+}
+
+function declaredFields(entry: CanvasCapabilityType | undefined): Array<[string, CanvasCapabilityField]> {
+    return entry?.fields ? Object.entries(entry.fields) : [];
+}
+
+/** 与后端 kernelFieldListed 同口径：summaryFields/detailFields 里的名字可能是字段 key、path 或 metadata.path。 */
+function fieldListed(fieldKey: string, field: CanvasCapabilityField, listed: string[] | undefined): boolean {
+    const barePath = field.path.startsWith("metadata.") ? field.path.slice("metadata.".length) : field.path;
+    return Boolean(listed?.some((name) => name === fieldKey || name === barePath || name === field.path || name === `metadata.${fieldKey}` || name === `metadata.${field.path}`));
+}
+
+function byFieldOrder(left: [string, CanvasCapabilityField], right: [string, CanvasCapabilityField]): number {
+    return left[1].order - right[1].order || left[0].localeCompare(right[0]);
+}
+
+/**
+ * 可见字段：manifest 声明的 Fields.Projected/Summary 为真，或名字被 summaryFields/detailFields 列出。
+ * 只返回 fields 中真实声明的字段；列在 summary/detail 但没有字段声明的名字由 UI 专有层保留并注释。
+ */
+export function getVisibleFields(type: string, variant?: string): CanvasCapabilityField[] {
+    const entry = getManifestType(type, variant);
+    return declaredFields(entry)
+        .filter(([key, field]) => field.projected || field.summary || fieldListed(key, field, entry?.summaryFields) || fieldListed(key, field, entry?.detailFields))
+        .sort(byFieldOrder)
+        .map(([, field]) => field);
+}
+
+/** 可写字段面：Fields.Editable && Writable（不含只可读/只在 UI 编辑的字段，如 text.content）。 */
+export function getEditableFields(type: string, variant?: string): CanvasCapabilityField[] {
+    return declaredFields(getManifestType(type, variant))
+        .filter(([, field]) => field.editable && field.writable)
+        .sort(byFieldOrder)
+        .map(([, field]) => field);
+}
+
+function findInElement(element: Record<string, CanvasCapabilityField> | undefined, rest: string[]): CanvasCapabilityField | undefined {
+    if (!element || rest.length === 0) return undefined;
+    const [head, ...tail] = rest;
+    const child = element[head];
+    if (!child) return undefined;
+    return tail.length === 0 ? child : findInElement(child.element, tail);
+}
+
+/** 按字段 key、完整 path 或集合元素 path 读取声明；plugin 类型/manifest 未声明的字段返回 undefined。 */
+export function getFieldSpec(type: string, path: string, variant?: string): CanvasCapabilityField | undefined {
+    const fields = getManifestType(type, variant)?.fields;
+    if (!fields) return undefined;
+    const direct = fields[path] ?? Object.values(fields).find((field) => field.path === path || `metadata.${field.path}` === path || (path.startsWith("metadata.") && field.path === path.slice("metadata.".length)));
+    if (direct) return direct;
+    for (const field of Object.values(fields)) {
+        const prefixes = [field.path, field.path.startsWith("metadata.") ? field.path.slice("metadata.".length) : `metadata.${field.path}`];
+        for (const prefix of prefixes) {
+            if (path.startsWith(`${prefix}.`)) {
+                const nested = findInElement(field.element, path.slice(prefix.length + 1).split("."));
+                if (nested) return nested;
+            }
+        }
+    }
+    return undefined;
+}
+
+/** 枚举值来自 manifest；返回副本，调用方改动不会污染 golden 读取。 */
+export function getFieldEnum(type: string, path: string, variant?: string): string[] | undefined {
+    const values = getFieldSpec(type, path, variant)?.enum;
+    return values ? [...values] : undefined;
+}
+
+export function isFieldVisible(type: string, path: string, variant?: string): boolean {
+    const spec = getFieldSpec(type, path, variant);
+    return Boolean(spec && getVisibleFields(type, variant).some((field) => field.path === spec.path));
+}
+
+export function isFieldEditable(type: string, path: string, variant?: string): boolean {
+    const spec = getFieldSpec(type, path, variant);
+    return Boolean(spec?.editable && spec.writable);
+}
+
+/**
+ * script 的字段面与 visibleColumns 容量来自 manifest；中文标签、默认列与 legacy 集
+ * manifest 暂缺字段（storyboard column labels / default sets / legacy sets），待 B1 扩展，
+ * 仍由前端 UI 协议维护（canvas-storyboard-columns.ts）。列值集合见 getStoryboardVisibleColumnEnum。
+ */
+export function getStoryboardColumnMetadata() {
+    const script = getManifestType("script");
+    return {
+        summaryFields: [...(script?.summaryFields ?? [])],
+        detailFields: [...(script?.detailFields ?? [])],
+        visibleColumnsField: script?.fields?.visibleColumns,
+    };
+}
+
+/**
+ * 剧情列值集合：优先走 M1 的 getFieldEnum（fields.visibleColumns.enum，B1 扩展后自动生效）；
+ * 当前 golden 未在 fields 声明该 enum，实际声明在 patchFields.visibleColumns.items.enum
+ * （后端 storyboard_columns.go 的 storyboardColumnNames 生成物），顺序即后端列顺序。
+ * manifest 暂缺 enum storyboardColumnLabels/DefaultColumnNames/LegacyDefaultColumnSets，待后端声明。
+ */
+export function getStoryboardVisibleColumnEnum(): string[] | undefined {
+    const fromFields = getFieldEnum("script", "metadata.storyboard.visibleColumns");
+    if (fromFields?.length) return fromFields;
+    const fromPatch = getManifestType("script")?.patchFields?.visibleColumns?.items?.enum;
+    return fromPatch ? [...fromPatch] : undefined;
+}
+
+/** 参考字段边的输入类别——与生成输入的 InputKind 同口径，来自 manifest.inputKind。 */
+export type CanvasReferenceInputKind = "text" | "image" | "video" | "audio" | "character";
+export type ReferenceSourcePolicy = { kind: CanvasReferenceInputKind; canSource: boolean; canReference: boolean };
+export type ReferenceTargetPolicy = { field: "generation" | "node"; accepts: CanvasReferenceInputKind[]; max?: number };
+
+/** 参考字段协议覆盖范围：哪些类型可作为源 / 注册输入类别 / 作为连线目标，属于前端协议，不随 manifest 扩张。 */
+const REFERENCE_SOURCE_TYPES = ["text", "markdown", "skill", "svg", "html", "image", "video", "audio", "character"] as const;
+const REFERENCE_INPUT_TYPES = [...REFERENCE_SOURCE_TYPES, "chart", "script", "batch-table", "drawing", "panorama", "compare", "colorgrade", "media-conversion"] as const;
+const REFERENCE_TARGET_TYPES = ["image", "video", "audio", "config", "svg", "html", "chart", "panorama", "compare", "colorgrade", "media-conversion"] as const;
+const GENERATION_TARGET_TYPES = new Set<string>(["image", "video", "audio", "config"]);
+const REFERENCE_INPUT_KIND_SET = new Set<string>(["text", "image", "video", "audio", "character"]);
+
+function requireManifestType(type: string): CanvasCapabilityType {
+    const entry = getManifestType(type);
+    if (!entry) throw new Error(`canvas capability manifest 缺少类型：${type}`);
+    return entry;
+}
+
+function requireReferenceKind(type: string, value: string): CanvasReferenceInputKind {
+    if (!REFERENCE_INPUT_KIND_SET.has(value)) throw new Error(`canvas capability manifest 类型 ${type} 的 inputKind 超出参考字段口径：${value}`);
+    return value as CanvasReferenceInputKind;
+}
+
+/** SOURCE_KINDS 的值来自 manifest；9 个键由参考字段协议固定。 */
+export const REFERENCE_SOURCE_POLICIES: Readonly<Record<string, ReferenceSourcePolicy>> = Object.freeze(
+    Object.fromEntries(
+        REFERENCE_SOURCE_TYPES.map((type) => {
+            const entry = requireManifestType(type);
+            return [
+                type,
+                {
+                    kind: requireReferenceKind(type, entry.inputKind),
+                    canSource: entry.connection.canSource,
+                    canReference: entry.connection.canReference,
+                },
+            ];
+        }),
+    ),
+);
+
+/** INPUT_KINDS 的值来自 manifest；覆盖范围固定为 storyboard scopes 可绑定的 17 类。 */
+export const REFERENCE_INPUT_KINDS_BY_TYPE: Readonly<Record<string, CanvasReferenceInputKind>> = Object.freeze(
+    Object.fromEntries(REFERENCE_INPUT_TYPES.map((type) => [type, requireReferenceKind(type, requireManifestType(type).inputKind)])),
+);
+
+/** TARGETS 的 accepts/max 来自 manifest.connection；field（generation/node）是前端连线归属，manifest 暂缺字段，待 B1 扩展。 */
+export const REFERENCE_TARGET_POLICIES: Readonly<Record<string, ReferenceTargetPolicy>> = Object.freeze(
+    Object.fromEntries(
+        REFERENCE_TARGET_TYPES.map((type) => {
+            const entry = requireManifestType(type);
+            const max = entry.connection.maxInputCount || undefined;
+            return [
+                type,
+                {
+                    field: (GENERATION_TARGET_TYPES.has(type) ? "generation" : "node") as "generation" | "node",
+                    accepts: entry.connection.acceptedInputKinds.map((kind) => requireReferenceKind(type, kind)),
+                    ...(max === undefined ? {} : { max }),
+                },
+            ];
+        }),
+    ),
+);

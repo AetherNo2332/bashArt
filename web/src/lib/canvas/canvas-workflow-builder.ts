@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 
-import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
+import { getDefaultSize, getManifestType } from "@/lib/canvas/capability-manifest";
 import { workflowStarterPrompt } from "@/lib/prompts";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata } from "@/types/canvas";
 import type { AiConfig } from "@/stores/use-config-store";
@@ -201,7 +201,8 @@ function nodeTypeForWorkflowKind(kind: CanvasWorkflowNodeKind) {
 }
 
 function nodeSize(type: CanvasNodeType, kind: CanvasWorkflowNodeKind, width?: number, height?: number) {
-    const defaults = NODE_DEFAULT_SIZE[type];
+    // 尺寸来自 capability manifest；workflow 专有覆盖（角色卡/三视图/分镜视频/styleboard/story_input）保持不动。
+    const defaults = getDefaultSize(type) ?? { width: 0, height: 0 };
     const preferred = kind === "character_cards" || kind === "character_three_view"
         ? { width: 560, height: 380 }
         : kind === "storyboard_video"
@@ -219,10 +220,9 @@ function workflowKindForNode(kind: CanvasWorkflowNodeKind): CanvasNodeMetadata["
 }
 
 function generationModeForNode(type: CanvasNodeType) {
-    if (type === CanvasNodeType.Image) return "image" as const;
-    if (type === CanvasNodeType.Video) return "video" as const;
-    if (type === CanvasNodeType.Audio) return "audio" as const;
-    return undefined;
+    // manifest.generationMode 只覆盖真正发起生成的类型；text/script 为空，沿用既有"不生成"口径。
+    const mode = getManifestType(type)?.generationMode;
+    return mode === "image" || mode === "video" || mode === "audio" ? mode : undefined;
 }
 
 function generationModelForNode(type: CanvasNodeType, config: AiConfig) {

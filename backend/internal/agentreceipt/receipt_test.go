@@ -40,7 +40,7 @@ func TestDefaultRegistryKeepsCanvasProjector(t *testing.T) {
 	if _, handled := NewReceiptProjector()("canvas", execute.Receipt{Output: "text\n" + NewFieldMarker + `{"fields":[]}`}); !handled {
 		t.Fatal("canvas projector no longer handles canvas receipts")
 	}
-	if Classify("canvas") != FamilyCompound || Classify("canvas_undo") != FamilyWrite || Classify("canvas_apply_ops") != FamilyWrite {
+	if Classify("canvas") != FamilyCompound || Classify("canvas_bind_asset") != FamilyWrite || Classify("canvas_apply_ops") != FamilyWrite {
 		t.Fatal("Classify() compatibility drifted")
 	}
 }

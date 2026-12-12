@@ -10,8 +10,7 @@ import (
 // and revision CAS own freshness. Approval hashes never see injected tokens.
 var ServerTokenArgKeys = map[string]string{
 	"canvas_build_board": "snapshotHash", "canvas_bind_asset": "snapshotHash",
-	"canvas_edit_batch_table": "snapshotHash", "canvas_undo": "snapshotHash",
-	"canvas_redo": "snapshotHash", "canvas_arrange_nodes": "snapshotHash",
+	"canvas_edit_batch_table": "snapshotHash", "canvas_arrange_nodes": "snapshotHash",
 	"storyboard": "snapshotHash", "generate_media": "snapshotHash",
 }
 
@@ -51,7 +50,6 @@ const (
 	WriteBuildBoard
 	WriteOps
 	WriteBind
-	WriteHistory
 	WriteDirector
 	WriteArrange
 	WriteTable
@@ -68,8 +66,6 @@ func ClassifyWriteTool(name string, write bool) SessionWriteTool {
 		return WriteOps
 	case "canvas_bind_asset":
 		return WriteBind
-	case "canvas_undo", "canvas_redo":
-		return WriteHistory
 	case "director":
 		if write {
 			return WriteDirector

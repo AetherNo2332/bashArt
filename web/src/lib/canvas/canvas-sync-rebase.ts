@@ -1,4 +1,5 @@
 import { canonicalize } from "json-canonicalize";
+import { getTaskContract, isTaskResultKey } from "@/lib/canvas/capability-manifest";
 import { mergeSequentialCounters } from "@/lib/canvas/canvas-node-id";
 import { projectCanvasReferenceConnections } from "@/lib/canvas/canvas-reference-fields";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
@@ -7,6 +8,11 @@ import { mergeCanvasRichText, mergeCanvasText } from "@/lib/canvas/canvas-text-m
 const equal = (a: unknown, b: unknown) => canonicalize(a) === canonicalize(b);
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
 const identified = (items: unknown[]): items is { id: string }[] => items.every((item) => record(item) && typeof item.id === "string");
+
+/** 可测 helper：任务结果 key 的判定完全来自 capability manifest 的 task contract。 */
+export function isCanvasTaskResultKey(key: string): boolean {
+    return isTaskResultKey(key);
+}
 
 // Reapply authored fields to a fresh server baseline. Non-text scalar edits
 // keep the current editor's value; authored text uses the common baseline below.
@@ -73,20 +79,26 @@ export function rebaseCanvasLocalEdits(baseline: CanvasProject | undefined, remo
             }
             node = { ...node, title: text(old?.title, incoming.title, edited.title) as string, metadata: node.metadata || Object.keys(metadata).length ? metadata : undefined };
         }
-        const oldTask = old?.metadata?.taskId;
-        const remoteTask = incoming.metadata?.taskId;
-        const remoteTime = Date.parse(incoming.metadata?.taskUpdatedAt || "");
-        const localTime = Date.parse(node.metadata?.taskUpdatedAt || "");
-        if (remoteTask === oldTask && !(remoteTask && remoteTask === node.metadata?.taskId && Number.isFinite(remoteTime) && (!Number.isFinite(localTime) || remoteTime > localTime))) return node;
+        const task = getTaskContract();
+        const fenceKey = task.fencePath.slice(task.metadataPrefix.length);
+        const timestampKey = task.timestampPath.slice(task.metadataPrefix.length);
+        const oldMeta = old?.metadata as unknown as Record<string, unknown> | undefined;
+        const remoteMeta = incoming.metadata as unknown as Record<string, unknown> | undefined;
+        const localMeta = node.metadata as unknown as Record<string, unknown> | undefined;
+        const oldTask = oldMeta?.[fenceKey];
+        const remoteTask = remoteMeta?.[fenceKey];
+        const remoteTime = Date.parse(String(remoteMeta?.[timestampKey] ?? ""));
+        const localTime = Date.parse(String(localMeta?.[timestampKey] ?? ""));
+        if (remoteTask === oldTask && !(remoteTask && remoteTask === localMeta?.[fenceKey] && Number.isFinite(remoteTime) && (!Number.isFinite(localTime) || remoteTime > localTime))) return node;
         // Task bindings/results follow the server; authored title, prompt and
         // geometry still survive a task replacement or newer terminal result.
-        const metadata = { ...node.metadata };
-        const keys = new Set([...Object.keys(metadata), ...Object.keys(incoming.metadata || {})]);
+        const metadata = { ...node.metadata } as Record<string, unknown>;
+        const keys = new Set([...Object.keys(metadata), ...Object.keys(remoteMeta ?? {})]);
         for (const key of keys) {
-            if (!key.startsWith("task") && !["status", "content", "storageKey", "assetId", "richText"].includes(key)) continue;
-            const value = incoming.metadata?.[key as keyof typeof incoming.metadata];
-            if (value === undefined) delete (metadata as Record<string, unknown>)[key];
-            else (metadata as Record<string, unknown>)[key] = value;
+            if (!isCanvasTaskResultKey(key)) continue;
+            const value = remoteMeta?.[key];
+            if (value === undefined) delete metadata[key];
+            else metadata[key] = value;
         }
         return { ...node, metadata };
     });

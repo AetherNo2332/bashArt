@@ -36,8 +36,15 @@ func RegisterCanvasHistoryRoutes(r *gin.RouterGroup, identity CurrentUserReader,
 			failService(c, err)
 			return
 		}
+		// The response shape is unchanged: project is still a full document JSON.
+		// Its source moves to the assembled+replayed projection; the compatibility
+		// payload copy is used only when that projection is unavailable.
+		project := json.RawMessage(snapshot.PayloadJSON)
+		if snapshot.ProjectJSON != "" {
+			project = json.RawMessage(snapshot.ProjectJSON)
+		}
 		c.Header("Cache-Control", "private, no-store")
-		ok(c, gin.H{"snapshot": snapshot, "project": json.RawMessage(snapshot.PayloadJSON)})
+		ok(c, gin.H{"snapshot": snapshot, "project": project})
 	})
 
 	r.POST("/canvas-projects/:id/history/:snapshotId/restore", func(c *gin.Context) {

@@ -98,10 +98,6 @@ func (a agentExecutionAdapter) ChangeCloudAgentPermission(userID, id, mode, requ
 	return agentExecutionJSON(a.Host.ChangeCloudAgentPermission(userID, id, mode, requestID))
 }
 
-func (a agentExecutionAdapter) UndoCloudAgentRun(userID, runID, reason string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Host.UndoCloudAgentRun(userID, runID, reason))
-}
-
 func (a agentExecutionAdapter) PiControl(userID, runID, owner string) (json.RawMessage, error) {
 	return a.Host.PiControl(userID, runID, owner)
 }

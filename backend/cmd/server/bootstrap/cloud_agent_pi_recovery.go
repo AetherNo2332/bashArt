@@ -364,9 +364,6 @@ func (s *Host) runCloudAgentCheckpointTool(tc *cloudAgentToolCheckpoint, current
 				bind: func(c cloudAgentCall, bound bool) (json.RawMessage, error) {
 					return canvasWriteJSON(s.applyCloudAgentAssetBinding(repo, run.UserID, state.Request.CanvasID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state), bound))
 				},
-				history: func(c cloudAgentCall) (json.RawMessage, error) {
-					return canvasWriteJSON(s.applyCloudAgentHistory(repo, run.UserID, state.Request.CanvasID, run.ID, state, c, policy))
-				},
 				director: func(c cloudAgentCall) (runops.DirectorWriteResult, error) {
 					plan, value, err := s.applyCloudAgentDirectorMutation(repo, run.UserID, state.Request.CanvasID, run.ID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state))
 					raw, err := canvasWriteJSON(value, err)

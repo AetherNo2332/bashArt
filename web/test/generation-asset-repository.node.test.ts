@@ -288,36 +288,26 @@ test("browser generation asset writes use the storage-level Web Locks boundary",
     }
 });
 
-test("competing browser generation asset writes serialize in-process when Web Locks are unavailable", async () => {
+test("competing browser generation asset writes fail closed before entering storage without Web Locks", async () => {
     const originalWindow = (globalThis as { window?: unknown }).window;
     const originalDocument = (globalThis as { document?: unknown }).document;
     const originalNavigator = (globalThis as { navigator?: unknown }).navigator;
     Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
     Object.defineProperty(globalThis, "document", { configurable: true, value: {} });
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
-    const events: string[] = [];
+    let entered = 0;
 
     try {
-        await Promise.all([
+        const compete = () =>
             withGenerationAssetStorageLock(
                 "account-no-web-locks",
                 async () => {
-                    events.push("start:1");
-                    await new Promise((resolve) => setTimeout(resolve, 20));
-                    events.push("end:1");
+                    entered += 1;
                 },
                 { requireCrossRealmLock: true },
-            ),
-            withGenerationAssetStorageLock(
-                "account-no-web-locks",
-                async () => {
-                    events.push("start:2");
-                    events.push("end:2");
-                },
-                { requireCrossRealmLock: true },
-            ),
-        ]);
-        assert.deepEqual(events, ["start:1", "end:1", "start:2", "end:2"]);
+            );
+        await Promise.all([assert.rejects(compete(), /跨标签存储锁/), assert.rejects(compete(), /跨标签存储锁/)]);
+        assert.equal(entered, 0, "neither competing generation write may enter the critical section without a cross-tab lock");
     } finally {
         if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
         else Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });

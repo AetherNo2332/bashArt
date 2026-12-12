@@ -3,12 +3,14 @@ package canvas
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/google/uuid"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/canvas/capability"
+	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/canvas/references"
 	"yingce/backend/internal/canvas/snapshots"
 	"yingce/backend/internal/kernel"
@@ -20,6 +22,7 @@ import (
 
 const canvasHistoryLimit = snapshots.CanvasHistoryLimit
 const canvasHistoryInterval = snapshots.CanvasHistoryInterval
+const canvasHistoryReplayLimit = 1000
 
 // 这些原因代表不可重建的审计前像，必须绕过自动快照的 5 分钟节流。
 func canvasHistoryForceCapture(reason string) bool {
@@ -38,7 +41,7 @@ func SaveDocumentMapWithHistory(repo *repository.Repository, before *model.Canva
 		}
 		afterDoc = result.Document
 	}
-	snapshot, resourceIDs, err := snapshots.BuildSnapshot(before, beforeDoc, *after, afterDoc, reason)
+	snapshot, resourceIDs, err := snapshots.BuildSnapshot(before, beforeDoc, *after, afterDoc, reason, snapshots.SnapshotEventSeq(repo, after.UserID, after.ID))
 	if err != nil {
 		return err
 	}
@@ -107,7 +110,49 @@ func (s *Service) CanvasHistorySnapshot(userID string, canvasID, snapshotID stri
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, kernel.NewAppError(http.StatusNotFound, "历史版本不存在或已过期，请刷新历史列表")
 	}
-	return item, err
+	if err != nil {
+		return nil, err
+	}
+	attachHistoryProjection(s.repo, project, item)
+	return item, nil
+}
+
+// attachHistoryProjection assembles the explicit field-row baseline and replays
+// action events after its anchor. Any failure leaves ProjectJSON empty so the
+// caller degrades to the compatibility payload copy instead of returning 500.
+func attachHistoryProjection(repo *repository.Repository, project *model.CanvasProject, item *model.CanvasSnapshot) {
+	if item.BaselineJSON == "" {
+		return
+	}
+	baseline, err := snapshots.DecodeCanvasSnapshotBaseline(item.BaselineJSON)
+	if err != nil {
+		slog.Warn("canvas history baseline decode failed; degrading to payload copy", "canvasID", project.ID, "snapshotID", item.ID, "error", err)
+		return
+	}
+	rows, err := repo.CommandEvents(project.UserID, project.ID, baseline.EventSeq, canvasHistoryReplayLimit)
+	if err != nil {
+		slog.Warn("canvas history action log query failed; degrading to payload copy", "canvasID", project.ID, "snapshotID", item.ID, "error", err)
+		return
+	}
+	events := make([]commands.ActionEvent, 0, len(rows))
+	for _, row := range rows {
+		// Pre-epoch baselines have no sequence anchor: keep only events created
+		// strictly after the snapshot so the replay starts at the baseline point.
+		if baseline.EventSeq == 0 && !row.CreatedAt.After(item.CreatedAt) {
+			continue
+		}
+		events = append(events, commands.ActionEvent{
+			CanvasID: row.CanvasID, Sequence: row.Sequence, OwnerID: row.OwnerID,
+			Epoch: row.Epoch, OperationID: row.OperationID,
+			EventJSON: row.EventJSON, ActionJSON: row.ActionJSON, CreatedAt: row.CreatedAt,
+		})
+	}
+	raw, err := commands.ReplaySnapshotBaseline(baseline, events)
+	if err != nil {
+		slog.Warn("canvas history action replay failed; degrading to payload copy", "canvasID", project.ID, "snapshotID", item.ID, "error", err)
+		return
+	}
+	item.ProjectJSON = string(raw)
 }
 
 func (s *Service) RestoreCanvasHistory(userID string, canvasID, snapshotID string, revision *int64) (UserDataSummary, error) {
@@ -125,8 +170,14 @@ func (s *Service) RestoreCanvasHistory(userID string, canvasID, snapshotID strin
 	if err != nil {
 		return UserDataSummary{}, err
 	}
+	// Prefer the assembled+replayed projection; legacy snapshots fall back to
+	// the compatibility payload copy. CanvasHistorySnapshot already attached it.
+	source := item.ProjectJSON
+	if source == "" {
+		source = item.PayloadJSON
+	}
 	var payload map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(item.PayloadJSON), &payload); err != nil {
+	if err := json.Unmarshal([]byte(source), &payload); err != nil {
 		return UserDataSummary{}, err
 	}
 	// Restore document content while retaining its present ownership and business association.

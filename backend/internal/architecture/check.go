@@ -244,8 +244,14 @@ type CapabilityDependencyAllowance struct {
 // repository and agent -> business_domain imports. It is separate from
 // baseline.json because those imports are not size debt and can never be
 // accepted for new code.
+//
+// Target is an optional decreasing sentinel on the violation count. When
+// present, the current O3 count must be <= Target; the value may only be
+// lowered. Older baselines without the field stay valid, so historical Git
+// revisions remain readable without a version bump.
 type CapabilityDependencyBaseline struct {
 	Version    int                             `json:"version"`
+	Target     *int                            `json:"target,omitempty"`
 	Allowances []CapabilityDependencyAllowance `json:"allowances"`
 }
 
@@ -269,6 +275,9 @@ func DecodeCapabilityDependencyBaseline(body []byte) (CapabilityDependencyBaseli
 			return baseline, fmt.Errorf("invalid or duplicate capability dependency allowance %q", row.ID)
 		}
 		seen[row.ID] = true
+	}
+	if err := validateTargetSentinel(baseline.Target, len(baseline.Allowances), "capability dependency"); err != nil {
+		return baseline, err
 	}
 	return baseline, nil
 }
@@ -300,9 +309,12 @@ func EncodeCapabilityDependencyBaseline(baseline CapabilityDependencyBaseline) (
 	allowances := make([]CapabilityDependencyAllowance, len(baseline.Allowances))
 	copy(allowances, baseline.Allowances)
 	sort.Slice(allowances, func(i, j int) bool { return allowances[i].ID < allowances[j].ID })
-	encoded := CapabilityDependencyBaseline{Version: 1, Allowances: allowances}
+	encoded := CapabilityDependencyBaseline{Version: 1, Target: baseline.Target, Allowances: allowances}
 	if encoded.Allowances == nil {
 		encoded.Allowances = []CapabilityDependencyAllowance{}
+	}
+	if err := validateTargetSentinel(encoded.Target, len(encoded.Allowances), "capability dependency"); err != nil {
+		return nil, err
 	}
 	for _, row := range encoded.Allowances {
 		if err := validateCapabilityDependencyID(row.ID); err != nil {
@@ -331,41 +343,9 @@ func ScanCapabilityDependencies(backendRoot string) ([]Finding, error) {
 	return findings, nil
 }
 
-// CheckCapabilityDependencies applies the O3 ratchet: an unlisted import fails
-// and an entry whose import disappeared is stale, matching the size baseline's
-// "only down" semantics.
-func CheckCapabilityDependencies(backendRoot string, baseline CapabilityDependencyBaseline) ([]Finding, error) {
-	current, err := ScanCapabilityDependencies(backendRoot)
-	if err != nil {
-		return nil, err
-	}
-	allowed := make(map[string]bool, len(baseline.Allowances))
-	for _, row := range baseline.Allowances {
-		allowed[row.ID] = true
-	}
-	seen := make(map[string]bool, len(current))
-	findings := []Finding{}
-	for _, finding := range current {
-		seen[finding.ID] = true
-		if !allowed[finding.ID] {
-			findings = append(findings, finding)
-		}
-	}
-	for _, row := range baseline.Allowances {
-		if !seen[row.ID] {
-			findings = append(findings, Finding{
-				ID: row.ID, Rule: "capability_dependency_stale", Value: 1,
-				Detail: "remove the resolved capability dependency baseline entry; O3 debt may only shrink",
-			})
-		}
-	}
-	sort.Slice(findings, func(i, j int) bool { return findings[i].ID < findings[j].ID })
-	return findings, nil
-}
-
-// CompareCapabilityDependencyBaselines rejects new entries even when the code
-// and its allowance change together. Removing entries is the point of the
-// ratchet and is always allowed.
+// CompareCapabilityDependencyBaselines rejects new entries and any raised or
+// removed target even when the code and its allowance change together.
+// Removing entries and lowering the target is the point of the ratchet.
 func CompareCapabilityDependencyBaselines(previous, current CapabilityDependencyBaseline) []Finding {
 	old := make(map[string]bool, len(previous.Allowances))
 	for _, row := range previous.Allowances {
@@ -380,6 +360,8 @@ func CompareCapabilityDependencyBaselines(previous, current CapabilityDependency
 			})
 		}
 	}
+	sort.Slice(findings, func(i, j int) bool { return findings[i].ID < findings[j].ID })
+	findings = append(findings, compareCapabilityTarget(previous, current)...)
 	sort.Slice(findings, func(i, j int) bool { return findings[i].ID < findings[j].ID })
 	return findings
 }

@@ -15,7 +15,6 @@ import (
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
-	"yingce/backend/internal/canvas/agentadapter/runops"
 	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/channeladmin"
 	creationplatform "yingce/backend/internal/creationplatform/application"
@@ -68,7 +67,6 @@ type (
 	CloudAgentRequest                      = agentruntime.CloudAgentRequest
 	CloudAgentRunViewOptions               = agentruntime.CloudAgentRunViewOptions
 	CloudAgentMediaSettings                = mediaflow.CloudAgentMediaSettings
-	CloudAgentUndoResult                   = runops.UndoResult
 	CloudAgentCapabilitySet                = canvasruntime.CapabilitySet
 	APICallLogPage                         = analytics.LogPage
 	APICallLogQuery                        = analytics.LogQuery

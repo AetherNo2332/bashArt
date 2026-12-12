@@ -58,8 +58,6 @@ const cases: [string, ToolCall["arguments"], boolean][] = [
   ["canvas_read_content", { nodeId: "n", field: "content", offset: 0, limit: 16000 }, true],
   ["canvas_read_content", { nodeId: "n", field: "content", offset: -1 }, false],
   ["canvas_bind_asset", { nodeId: "n", assetId: "a" }, true],
-  ["canvas_undo", {}, true],
-  ["canvas_redo", { taskId: "forbidden" }, false],
   ["web_search", { query: "最新影视制作资讯" }, true],
   ["web_search", { query: "" }, false],
   ["web_search", { query: "a".repeat(501) }, false],

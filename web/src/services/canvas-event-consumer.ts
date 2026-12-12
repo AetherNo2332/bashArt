@@ -36,25 +36,25 @@
 // - B2/死锁防护（改道后口径）：PAIRING 两键公开持锁函数（load/commit）互不互调，锁内仅走无锁私有路径；验收缝（runSeam）
 //   运行于锁内临界区——缝内禁止调用 PAIRING 域任何持久函数；缝内允许 LEGACY 域直写（persistConfirmedCanvasBaselines=
 //   旧链 direct localforage 路径，与配对锁域零交集，无嵌套取锁）。
-// - 旧链零触碰：refreshRemoteCanvas/rebaseCanvasLocalEdits/applyAgentCanvasChange/refreshCanvasAfterAgent 导出面与行为原样；
+// - 旧链零触碰：refreshRemoteCanvas/rebaseCanvasLocalEdits/refreshCanvasAfterAgent 导出面与行为原样；
 //   本模块不清空、不改写 journal。
 
-import { applyCanvasChangeSet, type CanvasChangeSet, type CanvasChangeSetApplication } from "@/lib/canvas/canvas-changes";
+import { applyCanvasChangeSet, mergeCanvasChangeSets, type CanvasChangeSet, type CanvasChangeSetApplication } from "@/lib/canvas/canvas-changes";
 import { canvasContentHash, sameCanvasContent } from "@/lib/canvas/canvas-content";
 import { normalizeCanvasProject } from "@/lib/canvas/canvas-document-normalization";
 import { projectCanvasReferenceConnections } from "@/lib/canvas/canvas-reference-fields";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { getActiveUserScope } from "@/lib/user-scope";
-import { getCanvasEventPage, type CanvasEventPageDto, type CanvasEventPageQuery } from "@/services/api/canvas-events";
+import { getCanvasEventPage, type CanvasEventPageDto, type CanvasEventPageQuery, type CanvasWatermarkDto } from "@/services/api/canvas-events";
 import { ApiError } from "@/services/api/request";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 
 /** 切片 A 冻结 DTO 面（D1 §3.3/3.4 json tag 镜像）：本模块只复用不复制本地副本；可空性以切片 A 为准。 */
-export type { CanvasEventDto, CanvasEventPageDto, CanvasEventPageQuery, CanvasEventResetDto, CatchUpState } from "@/services/api/canvas-events";
+export type { CanvasEventDto, CanvasEventPageDto, CanvasEventPageQuery, CanvasEventResetDto, CanvasEventWatermarkDto, CanvasWatermarkDto, CatchUpState } from "@/services/api/canvas-events";
 
-/** 权威水位（§2）：服务端时点事实四要素，客户端不推进、不持久。 */
-export type CanvasAuthoritativeWatermark = { canvasId: string; documentEpoch: string; revision: number; eventSeq: number };
+/** 权威水位（§2）：服务端时点事实四要素，客户端不推进、不持久；直接复用 DTO 单一定义。 */
+export type CanvasAuthoritativeWatermark = CanvasWatermarkDto;
 
 /** 确认水位（§2/R1）：已完整安装的投影进度四要素；原子整体推进。 */
 export type CanvasConfirmWatermark = CanvasAuthoritativeWatermark;
@@ -74,7 +74,7 @@ export type CanvasBaselinePair = { current: CanvasBaselineGeneration | null; pre
 /** 确认检查点记录（R1 单记录整对原子提交）：四要素水位 W + 基线锚点 + 提交代次（R5-C CAS 令牌）同记录。 */
 export type CanvasConfirmCheckpoint = CanvasAuthoritativeWatermark & { generation: number; baseline: CanvasCheckpointBaselineAnchor };
 
-/** 目标水位（§2）：通知/响应即推进的进度提示，内存即可；各来源单一 max()，旧响应不回退（D2-20）。 */
+/** 目标水位（§2）：通知/响应即推进的进度提示，内存即可；各来源单一 max()，旧响应不回退（D2-20）。observedAt 是本端观察时间，不属于权威水位。 */
 export type CanvasTargetWatermark = { documentEpoch: string; revision: number; eventSeq: number; observedAt: number } | null;
 
 /**
@@ -102,6 +102,11 @@ export type CanvasCatchUpProjectionInput = {
     previous: CanvasProject | null;
     kind: "incremental" | "reset";
     watermark: CanvasAuthoritativeWatermark;
+    /**
+     * 本次 P 所属事件页的同源同序 delta（§3.2 E2）：页内逐事件 changes 按 mergeCanvasChangeSets 折叠。
+     * 只覆盖构造本次 P 的那一页，不跨页累积、不取顶层水位；reset 路径与零事件页缺省（调用方走全量安装）。
+     */
+    changes?: CanvasChangeSet;
 };
 
 /** 内存纯远端基线读取钩子（R4 重建基链兜底）：返回确认基线层（acknowledgedProjects）视图；渲染 store 永远不是合法基源。 */
@@ -532,6 +537,7 @@ export function createCanvasConfirmPairStore(options: { locks?: CanvasPairLocks 
         input.guard?.();
         const kv = mirrorKeyValue(scope);
         const { checkpointRaw, envelope } = await readRawPair(kv, input.canvasId);
+        input.guard?.();
         const entry = envelope.canvases[input.canvasId] ?? { current: null, previous: null };
         const generation: CanvasBaselineGeneration = { remoteContentHash: input.contentHash, builtAtSeq: input.builtAtSeq, content: input.content, anchored: true };
         await kv.setItem(CANVAS_EVENT_CONFIRM_BASELINES_KEY, serializeEnvelope({ version: 2, canvases: { ...envelope.canvases, [input.canvasId]: { current: generation, previous: entry.current } } }));
@@ -684,6 +690,22 @@ type CanvasCatchUpContext = {
 const catchUpContexts = new Map<string, CanvasCatchUpContext>();
 
 /**
+ * E-B/W2（2026-12-10 水位等值早退）纯判定：仅当能证明「帧水位 ≤ 已确认水位且同 documentEpoch」时返回 true。
+ * 任何不确定（无确认检查点 / hint 缺 epoch 或缺 eventSeq / seq 非安全整数 / 异 epoch）一律 false=保守排程权威核对。
+ * 零副作用：只读入参；不碰 store / 网络 / 检查点；D5 不变——changes 字段仍不安装，判定只用 epoch+seq 水位。
+ */
+export function isWatermarkCovered(
+    hint: { revision?: number; documentEpoch?: string; eventSeq?: number },
+    lastCommitted: CanvasConfirmCheckpoint | null,
+): boolean {
+    if (!lastCommitted) return false;
+    if (typeof hint.documentEpoch !== "string" || !hint.documentEpoch) return false;
+    if (hint.documentEpoch !== lastCommitted.documentEpoch) return false;
+    if (typeof hint.eventSeq !== "number" || !Number.isSafeInteger(hint.eventSeq)) return false;
+    return hint.eventSeq <= lastCommitted.eventSeq;
+}
+
+/**
  * 通知入口（§3.1 去 actor 特判：frontend/agent/program 任意面同一判据）。
  * 零副作用纪律（§2）：回调内只做目标水位 max 推进/标记 + 合并排程；零 await、零网络、零 store 写入。
  * D2-20 观察时点限定：epoch 不按字符串比较——异 epoch 迟到通知不覆盖已知更新世代，只置「需 reset 核对」标记。
@@ -705,6 +727,10 @@ export function notifyCanvasEventChange(canvasId: string, hint: { revision?: num
             context.resetCheckRequired = true;
         }
     }
+    // E-B/W2 水位已覆盖则跳过事件页往返（纯 AS-IS 早退）：上面 target/reset 标记已按原逻辑推进，早退不回退任何水位。
+    // 仅省「零事件的事件页 GET」：只有同 epoch 且帧 seq ≤ 已确认 seq 才成立；reset 需求 / 异 epoch（上已置标记）/
+    // 无 seq / 无确认检查点 / flight 在途（保留合并逻辑）一律照常排程权威核对，真实新事件绝不跳过。
+    if (!context.resetCheckRequired && !context.flight && isWatermarkCovered(hint, context.lastCommitted)) return;
     scheduleCatchUpRun(canvasId, context);
 }
 
@@ -920,9 +946,12 @@ async function runCatchUp(canvasId: string, deps: CanvasEventConsumerDeps, conte
         const inFlight = deps.journal?.inFlightMutationIds(canvasId) ?? [];
         if (!sessionAlive()) return;
         const matched: string[] = [];
+        // E2：delta 严格按本次页的事件序列聚合——每页新数组，不跨页累积、不取顶层水位。
+        const pageChanges: CanvasChangeSet[] = [];
         let projected = base;
         for (const event of page.events) {
             if (event.operationId && inFlight.includes(event.operationId)) matched.push(event.operationId);
+            pageChanges.push(event.changes);
             const application = applyChanges(projected, event.changes);
             // D2-24 分类处置（禁止一律当成功、禁止凭汇总猜类型）：数据承载类（entities/fields/recreated）未安装→本页非「完整安装」，
             // 按页确认不得推进，按可观测失败处置（抛出→下次触发重试本页；同步状态不得显示已同步；连续失败→reset 核对标记触发权威核对）。
@@ -951,6 +980,8 @@ async function runCatchUp(canvasId: string, deps: CanvasEventConsumerDeps, conte
         // 确认水位 W（D2-6'/D2-21）：按页=本页最后已安装事件行四要素（不得取响应顶层拼接）；完成点=顶层四要素。
         const watermark: CanvasAuthoritativeWatermark | null = completed ? toAuthoritativeWatermark(page) : lastEvent ? { canvasId, documentEpoch: lastEvent.documentEpoch, revision: lastEvent.revision, eventSeq: lastEvent.eventSeq } : null;
         if (!watermark) return; // contiguous 零行且 nextCursor 非空=服务端不可达形态：保守退出（不推进、不解析游标）。
+        // E2：仅本页事件同源同序折叠；零事件页=undefined（投影缝走全量安装），不继承上一页或顶层水位。
+        const changes = page.events.length > 0 ? mergeCanvasChangeSets(pageChanges) : undefined;
         // P 出口统一管线（§4 规范化单点+R2-① 与加载路径同一投影）：normalize→reference 投影→哈希（与世代校验/锚点同口径）。
         const pFinal = projectCanvasReferenceConnections(normalizeCanvasProject(projected));
         const contentHash = await canvasContentHash(pFinal);
@@ -966,6 +997,7 @@ async function runCatchUp(canvasId: string, deps: CanvasEventConsumerDeps, conte
                   previous: live,
                   kind: contentChanged ? "incremental" : "reset",
                   watermark,
+                  changes,
               }
             : null;
         let result: CanvasCommitResult;

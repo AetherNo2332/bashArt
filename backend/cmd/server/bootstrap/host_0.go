@@ -336,7 +336,6 @@ type Host struct {
 	AgentCanvasDirectorForStore     func(*repository.Repository) (runops.DirectorCanvas, error)
 	AgentCanvasMediaLibraryForStore func(*repository.Repository) (runops.MediaLibrary, error)
 	AgentCanvasSplitModels          func(string) runops.SplitModelReader
-	AgentCanvasUndo                 runops.UndoOperation
 	AgentCanvasNodeHosts            func(*repository.Repository, string) (canvasruntime.NodeModelHost, canvasruntime.NodeProjectionHost, error)
 	*AgentMessageRuntime
 	AgentImageRuntime *vision.ScopedRuntime

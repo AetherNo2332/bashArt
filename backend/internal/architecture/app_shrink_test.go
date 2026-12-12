@@ -149,6 +149,9 @@ func TestAppShrinkBaselineMatchesHEAD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if baseline.Target == nil {
+		t.Fatal("committed app shrink baseline must carry a decreasing target sentinel")
+	}
 	root, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
 		t.Fatalf("git root: %v", err)
@@ -186,5 +189,93 @@ func writeAppFile(t *testing.T, root, name, body string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(name)), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAppShrinkTargetRejectsCountAboveTarget(t *testing.T) {
+	root := testBackend(t, map[string]string{
+		"internal/app/a.go": "package app\n",
+		"internal/app/b.go": "package app\n",
+	})
+	target := 1
+	baseline := AppShrinkBaseline{
+		Version: appShrinkBaselineVersion, Target: &target,
+		Files: []string{"internal/app/a.go", "internal/app/b.go"},
+	}
+	report, err := CheckAppShrinkReport(root, baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Findings) != 1 || report.Findings[0].Rule != appShrinkTargetRule ||
+		report.Findings[0].Value != 2 || report.Findings[0].Limit != 1 {
+		t.Fatalf("count above target must fail with actual/limit: %+v", report.Findings)
+	}
+	if len(report.Warnings) != 0 {
+		t.Fatalf("count equal to none of the advisories expected: %+v", report.Warnings)
+	}
+}
+
+func TestAppShrinkTargetAdvisoryWhenBelowTarget(t *testing.T) {
+	root := testBackend(t, map[string]string{"internal/app/a.go": "package app\n"})
+	target := 2
+	baseline := AppShrinkBaseline{
+		Version: appShrinkBaselineVersion, Target: &target,
+		Files: []string{"internal/app/a.go"},
+	}
+	report, err := CheckAppShrinkReport(root, baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Findings) != 0 {
+		t.Fatalf("being below the target is not a failure: %+v", report.Findings)
+	}
+	if len(report.Warnings) != 1 || report.Warnings[0].Rule != appShrinkTargetLooseRule {
+		t.Fatalf("loose target must be reported as advisory: %+v", report.Warnings)
+	}
+}
+
+func TestCompareAppShrinkBaselinesTargetOnlyDecreases(t *testing.T) {
+	two, one, three := 2, 1, 3
+	previous := AppShrinkBaseline{Version: appShrinkBaselineVersion, Target: &two, Files: []string{"internal/app/a.go"}}
+	for _, tc := range []struct {
+		name     string
+		previous AppShrinkBaseline
+		current  AppShrinkBaseline
+		fail     bool
+	}{
+		{"lower", previous, AppShrinkBaseline{Version: appShrinkBaselineVersion, Target: &one, Files: previous.Files}, false},
+		{"same", previous, AppShrinkBaseline{Version: appShrinkBaselineVersion, Target: &two, Files: previous.Files}, false},
+		{"raise", previous, AppShrinkBaseline{Version: appShrinkBaselineVersion, Target: &three, Files: previous.Files}, true},
+		{"removed", previous, AppShrinkBaseline{Version: appShrinkBaselineVersion, Files: previous.Files}, true},
+		{"first introduction", AppShrinkBaseline{Version: appShrinkBaselineVersion}, AppShrinkBaseline{Version: appShrinkBaselineVersion, Target: &three}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := CompareAppShrinkBaselines(tc.previous, tc.current)
+			if (len(got) > 0) != tc.fail {
+				t.Fatalf("findings: %+v", got)
+			}
+			if tc.fail && got[0].Rule != appShrinkTargetLoosenedRule {
+				t.Fatalf("wrong rule: %+v", got)
+			}
+		})
+	}
+}
+
+func TestDecodeAppShrinkBaselineTarget(t *testing.T) {
+	baseline, err := DecodeAppShrinkBaseline([]byte(`{"version":2,"target":0,"files":[]}`))
+	if err != nil || baseline.Target == nil || *baseline.Target != 0 {
+		t.Fatalf("zero target must be accepted: %+v, %v", baseline, err)
+	}
+	legacy, err := DecodeAppShrinkBaseline([]byte(`{"version":2,"files":[]}`))
+	if err != nil || legacy.Target != nil {
+		t.Fatalf("missing target must stay backward compatible: %+v, %v", legacy, err)
+	}
+	for _, body := range []string{
+		`{"version":2,"target":-1,"files":[]}`,
+		`{"version":2,"target":1,"files":[]}`,
+	} {
+		if _, err := DecodeAppShrinkBaseline([]byte(body)); err == nil {
+			t.Errorf("invalid app shrink target accepted: %s", body)
+		}
 	}
 }

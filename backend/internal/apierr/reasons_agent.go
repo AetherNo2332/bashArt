@@ -7,7 +7,6 @@ func init() {
 		sharedSpec("agent_skill_defaults_revision_conflict", "kernel", false, "Agent 默认技能 revision 冲突", SurfaceHTTP),
 		sharedSpec("agent_skill_defaults_invalid", "kernel", false, "Agent 默认技能无效", SurfaceHTTP),
 		sharedSpec("agent_workspace_revision_conflict", "kernel", false, "Agent Workspace revision 冲突", SurfaceHTTP),
-		sharedSpec("agent_undo_conflict", "kernel", false, "Agent 撤销冲突", SurfaceHTTP),
 		sharedSpec("agent_run_finished", "kernel", false, "Agent 运行已结束", SurfaceHTTP),
 		sharedSpec("agent_approval_not_permitted", "kernel", false, "Agent 审批不被当前权限允许", SurfaceHTTP),
 		sharedSpec("agent_interjection_run_finished", "kernel", false, "插话时本轮已结束", SurfaceHTTP),

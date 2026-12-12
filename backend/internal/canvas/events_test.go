@@ -33,7 +33,7 @@ func TestEventReaderMintsReadOnlyIdentityAndPreservesQuery(t *testing.T) {
 		if id != "canvas" || q.After != 7 || q.Epoch != "epoch" || q.Limit != 20 {
 			t.Fatalf("unexpected query: %s %+v", id, q)
 		}
-		return commands.CanvasEventPage{CanvasID: id, EventSeq: 9}, nil
+		return commands.CanvasEventPage{CanvasWatermark: commands.NewCanvasWatermark(id, "", 0, 9)}, nil
 	}))
 	page, err := reader.CanvasEventPage(ctx, actor, "canvas", 7, " epoch ", 20)
 	if err != nil || page.EventSeq != 9 || !called {

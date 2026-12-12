@@ -318,16 +318,13 @@ func (c *cloudAgentToolCompiler) addStoryboardPlanTool(req CloudAgentRequest) {
 }
 
 // addStoryboardIndependentTools adds the tools that registered alongside the
-// storyboard tool but do not depend on it: undo/redo, asset binding and the
-// model catalog. 分镜表开关关闭时它们必须照常提供。
+// storyboard tool but do not depend on it: asset binding and the model catalog.
+// 分镜表开关关闭时它们必须照常提供。
 func (c *cloudAgentToolCompiler) addStoryboardIndependentTools(req CloudAgentRequest) {
 	str := cloudAgentToolStringSchema
 	c.add("model_list", c.schemas.ModelListDescription(), decodeToolSchema[map[string]any](c.schemas.ModelListSchema()), "mode")
 	if req.ReadOnlyProfile {
 		return
-	}
-	for _, name := range []string{"canvas_undo", "canvas_redo"} {
-		c.add(name, "撤销或重做本次运行的最新画布变更；画布有后续修改时返回冲突。已提交生成任务和费用不可撤销。", map[string]any{})
 	}
 	c.add("shortplay_asset", cloudAgentToolText("shortplay_asset"), decodeToolSchema[map[string]any](c.schemas.ShortplayAssetSchema()), "action")
 	c.add("canvas_bind_asset", "用当前用户素材库的 assetId 替换匹配类型节点的内容；先读取画布并查询素材，不接受任意 URL。运行中的生成节点不能替换。", map[string]any{"nodeId": str("目标节点 ID"), "assetId": str("素材库 ID")}, "nodeId", "assetId")

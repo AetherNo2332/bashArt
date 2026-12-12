@@ -1,5 +1,5 @@
 import { http, apiBaseURL, compactApiParams, ApiError, isRetryableStatus } from "@/services/api/request";
-import { createSSETransport, type SSEHandle } from "@/services/event-bus/index";
+import { createSSETransport, type SSEHandle } from "@/services/event-bus";
 import { createAgentClient, AgentRequestError } from "@/sdk/agent/client";
 import { agentWebTransport } from "@/sdk/agent/http-transport";
 import type { AgentBusinessScope, AgentCapabilities, AgentConversationQueue, AgentEvent as SDKAgentEvent, AgentQueuedMessage, AgentRunRequest, AgentRunSnapshot, AgentUISettings } from "@/sdk/agent/contract";
@@ -45,8 +45,6 @@ export type AgentApprovalPreviewOperation =
     | "edit_storyboard"
     | "edit_drawing"
     | "bind_asset"
-    | "canvas_undo"
-    | "canvas_redo"
     | "create_character"
     | "plan_step"
     | "director_read"
@@ -203,13 +201,6 @@ export function listAgentConversationRuns(conversationId: string, options: { aft
 
 export function cancelAgentRun(runId: string, canvasId?: string) {
     return canvasAgentClient(canvasId).cancelRun(runId).catch(rethrowAgentApiError);
-}
-
-export type AgentRunUndoResult = { revision: number; restoredNodeIds: string[] };
-
-/** 撤销一次已结束运行的全部画布修改；冲突时抛出 reason 为 agent_undo_conflict 的 ApiError。 */
-export function undoAgentRun(runId: string, input: { reason?: string } = {}, signal?: AbortSignal) {
-    return http.post<AgentRunUndoResult>(`/agent/runs/${encodeURIComponent(runId)}/undo`, { reason: input.reason?.trim() || undefined }, { signal, timeout: 30_000 });
 }
 
 export async function decideAgentApproval(runId: string, approvalId: string, decision: "approve" | "reject", reason?: string, signal?: AbortSignal, mediaSettings?: AgentMediaSettings, canvasId?: string) {

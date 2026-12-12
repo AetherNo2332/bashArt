@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import localforage from "localforage";
 import { setActiveUserScope } from "../src/lib/user-scope";
 import { canvasContentHash } from "../src/lib/canvas/canvas-content";
-import type { CanvasChangeSet, CanvasChangeSetApplication } from "../src/lib/canvas/canvas-changes";
+import { applyCanvasChangeSet, mergeCanvasChangeSets, type CanvasChangeSet, type CanvasChangeSetApplication } from "../src/lib/canvas/canvas-changes";
 import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
 import { ApiError } from "../src/services/api/request";
 import { flushCanvasStorePersistence, useCanvasStore, type CanvasProject } from "../src/stores/canvas/use-canvas-store";
@@ -32,6 +32,7 @@ import {
     getCanvasTargetWatermark,
     hasCanvasEventResetCheck,
     isCanvasEventPersistenceDegraded,
+    isWatermarkCovered,
     notifyCanvasEventChange,
     readCanvasEventConfirmCheckpoint,
     type CanvasCatchUpProjectionInput,
@@ -190,6 +191,15 @@ function expectNoPairWrites(scopePrefix: string = scope) {
 }
 async function hashOf(project: CanvasProject) {
     return canvasContentHash(project);
+}
+
+/** §3.3 同源性比较口径：事件盖章（revision/updatedAt）与视口连续性字段不参与字段终态比对。 */
+function stableFields(project: CanvasProject) {
+    const stable: Record<string, unknown> = { ...project };
+    delete stable.revision;
+    delete stable.updatedAt;
+    delete stable.viewport;
+    return stable;
 }
 
 // ===== harness =====
@@ -1210,6 +1220,25 @@ test("R5-B 无锁能力：确认持久写入关闭（两键磁盘零写）+缝�
     expect(h2.fetchLog[0]).toEqual({ after: 1, epoch: "e1" });
 });
 
+test("P1-D2-01 residue / R5-B mirror guard after read: baseline zero write", async () => {
+    configureCanvasPairLocks(null);
+    const store = createCanvasConfirmPairStore({ scopeProvider: () => scope });
+    const doc = titled("MIRROR-GUARD-AFTER-READ");
+    const aborted = new Error("session switched after pair read");
+    let guardCalls = 0;
+    const guard = () => {
+        guardCalls += 1;
+        if (guardCalls === 2) throw aborted;
+    };
+    await expect(store.commit({ ...storeCommitArgs("canvas", doc, 1), contentHash: await hashOf(doc), guard })).rejects.toBe(aborted);
+    expect(guardCalls).toBe(2);
+    expectNoPairWrites();
+    const reloaded = await store.load("canvas");
+    expect(reloaded.paired).toBeNull();
+    expect(reloaded.survivor).toBeNull();
+    expect(reloaded.checkpoint).toBeNull();
+});
+
 test("R5-B 存储不可写：基线写失败→该 scope 持久关闭（跨运行生效）、镜像承接、两键磁盘零写", async () => {
     const h1 = harness({ pages: [pageFixture({ events: [eventFixture(1)], nextCursor: null, eventSeq: 1, revision: 1 })], disk: { failKeyIncludes: "baseline", failOnce: false } });
     await consumeCanvasEvents("canvas", h1.deps);
@@ -1691,4 +1720,189 @@ test("A′⒟ 有配对/有锚时引导读必零调用：常规增量与钩子�
     // 幸存世代承接证据：提交轮转后 previous=幸存代（基链 lineage），bootstrap 缺位。
     expect(readEnvelopeDisk().canvases["canvas"]!.previous!.content.title).toBe("SURVIVOR-BASE");
     expect(readCheckpointDisk()["canvas"]).toMatchObject({ eventSeq: 7, generation: 2 });
+});
+
+// ===== S3/E1-E2：页级 delta 聚合与投影缝同源性（设计 §3.2/§3.3） =====
+
+test("S3/E2 页内逐事件 changes 聚合终态：acceptProjection 收到同源同序 delta，应用到 previous 与 pFinal 字段终态一致", async () => {
+    const first: CanvasChangeSet = {
+        entities: [{ key: "node:a", value: node("a", "A1") }],
+        fields: { title: { value: "A" } },
+        nodeOrder: ["a", "b"],
+        recreatedEntities: { "node:a": true },
+    };
+    const second: CanvasChangeSet = {
+        entities: [{ key: "node:a", value: node("a", "A2") }, { key: "node:b", delete: true }],
+        fields: { title: { value: "B" }, backgroundMode: { value: "grid" } },
+        nodeOrder: ["a", "b"],
+        recreatedEntities: { "node:a": true, "node:b": true },
+    };
+    const third: CanvasChangeSet = { entities: [], fields: { title: { value: "C" } }, connectionOrder: [] };
+    const h = harness({
+        pages: [pageFixture({ events: [eventFixture(1, { changes: first }), eventFixture(2, { changes: second }), eventFixture(3, { changes: third })], eventSeq: 3, revision: 3, nextCursor: null })],
+        apply: applyCanvasChangeSet,
+    });
+    await consumeCanvasEvents("canvas", h.deps);
+
+    expect(h.projections).toHaveLength(1);
+    const input = h.projections[0]!;
+    expect(input.changes).toEqual(mergeCanvasChangeSets([first, second, third]));
+    expect(input.changes?.entities.map((item) => item.key)).toEqual(["node:a", "node:a", "node:b"]);
+    expect(input.changes?.fields?.title).toEqual({ value: "C" }); // A→B→C 只把终态交给 install。
+    expect(input.changes?.nodeOrder).toEqual(["a", "b"]);
+    expect(input.changes?.recreatedEntities).toEqual({ "node:a": true, "node:b": true });
+    expect(input.projected.title).toBe("C");
+    expect(input.projected.nodes.map((item) => item.id)).toEqual(["a"]);
+    // §3.3 同源性：同一份 changes 应用到 previous（排除盖章字段）==consumer 的 pFinal 字段终态。
+    expect(stableFields(applyCanvasChangeSet(input.previous!, input.changes!).project)).toEqual(stableFields(input.projected));
+});
+
+test("S3/E2 跨页不累积：每页 changes 仅含本页事件，逐页同源性与 pFinal 一致", async () => {
+    const pageOne: CanvasChangeSet = { entities: [], fields: { title: { value: "PAGE-1" }, backgroundMode: { value: "grid" } } };
+    const pageTwo: CanvasChangeSet = { entities: [{ key: "node:b", value: node("b", "PAGE-2-B") }], fields: { title: { value: "PAGE-2" } } };
+    const h = harness({
+        server: { events: [{ seq: 1, changes: pageOne }, { seq: 2, changes: pageTwo }], pageSize: 1 },
+        apply: applyCanvasChangeSet,
+    });
+    await consumeCanvasEvents("canvas", h.deps);
+
+    expect(h.projections).toHaveLength(2);
+    expect(h.projections[0]!.changes).toEqual(pageOne);
+    expect(h.projections[1]!.changes).toEqual(pageTwo);
+    expect(h.projections[1]!.changes?.fields?.backgroundMode).toBeUndefined(); // 上一页字段未被重复携带。
+    expect(h.projections[0]!.changes?.fields?.title).toEqual({ value: "PAGE-1" });
+    expect(h.projections[1]!.changes?.fields?.title).toEqual({ value: "PAGE-2" });
+    for (const input of h.projections) {
+        expect(stableFields(applyCanvasChangeSet(input.previous!, input.changes!).project)).toEqual(stableFields(input.projected));
+    }
+});
+
+test("S3/E2 reset 路径不传 changes；零事件权威安装页 changes=undefined", async () => {
+    const ignoredDelta: CanvasChangeSet = { entities: [], fields: { title: { value: "RESET-EVENT" } } };
+    const hReset = harness({
+        pages: [
+            pageFixture({ catchUpState: "resetRequired", eventSeq: 9, revision: 9, nextCursor: null, events: [eventFixture(9, { changes: ignoredDelta })], reset: resetFixture() }),
+        ],
+        apply: applyCanvasChangeSet,
+    });
+    await consumeCanvasEvents("canvas", hReset.deps);
+    expect(hReset.projections).toHaveLength(1);
+    expect(hReset.projections[0]!.kind).toBe("reset");
+    expect(hReset.projections[0]!.changes).toBeUndefined();
+    expect(Object.hasOwn(hReset.projections[0]!, "changes")).toBe(false); // reset 整份安装，不构造页级 delta。
+    expect(hReset.projections[0]!.projected.title).toBe("T");
+
+    disposeCanvasEventCatchUps("canvas");
+    disk.clear();
+    const hEmpty = harness({ pages: [pageFixture({ events: [], eventSeq: 0, revision: 0, nextCursor: null })], apply: applyCanvasChangeSet });
+    await consumeCanvasEvents("canvas", hEmpty.deps);
+    expect(hEmpty.projections).toHaveLength(1);
+    expect(hEmpty.projections[0]!.changes).toBeUndefined(); // 空页传 undefined，install 走全量路径。
+    expect(Object.hasOwn(hEmpty.projections[0]!, "changes")).toBe(true);
+});
+
+// ===== E-B/W2（2026-12-10）通知入口水位已覆盖早退：只省零事件页 GET，权威安装缝不变 =====
+
+test("E-B/W2 纯函数 isWatermarkCovered 边界：仅同 epoch 且 seq≤确认位点返回 true，其余一律 false", () => {
+    const committed: CanvasConfirmCheckpoint = { canvasId: "canvas", documentEpoch: "e1", revision: 2, eventSeq: 2, generation: 1, baseline: { builtAtSeq: 2, contentHash: "h2" } };
+    expect(isWatermarkCovered({ documentEpoch: "e1", eventSeq: 2 }, committed)).toBe(true);
+    expect(isWatermarkCovered({ documentEpoch: "e1", eventSeq: 1, revision: 9 }, committed)).toBe(true);
+    expect(isWatermarkCovered({ documentEpoch: "e1", eventSeq: 3 }, committed)).toBe(false);
+    expect(isWatermarkCovered({ documentEpoch: "e2", eventSeq: 1 }, committed)).toBe(false);
+    expect(isWatermarkCovered({ documentEpoch: "e1" }, committed)).toBe(false);
+    expect(isWatermarkCovered({ eventSeq: 1 }, committed)).toBe(false);
+    expect(isWatermarkCovered({ documentEpoch: "e1", eventSeq: Number.MAX_SAFE_INTEGER + 1 }, committed)).toBe(false);
+    expect(isWatermarkCovered({ documentEpoch: "e1", eventSeq: 1 }, null)).toBe(false);
+});
+
+test("E-B/W2(a) 同 epoch 且 hint.seq <= lastCommitted.seq → 早退：零 fetch / 零 store 写入 / 零检查点推进 / 零 changes 应用", async () => {
+    const h = harness({ server: { events: [{ seq: 1 }, { seq: 2 }], pageSize: 200 } });
+    await consumeCanvasEvents("canvas", h.deps);
+    const checkpointBefore = readCheckpointDisk()["canvas"];
+    expect(checkpointBefore).toMatchObject({ documentEpoch: "e1", eventSeq: 2 });
+    const pairBefore = JSON.stringify([disk.get(checkpointDiskKey()) ?? null, disk.get(baselineDiskKey()) ?? null]);
+    const titleBefore = live()?.title;
+    const fetchBefore = h.fetchLog.length;
+    const projectionsBefore = h.projections.length;
+    const appliedBefore = h.applied.length;
+
+    notifyCanvasEventChange("canvas", { revision: 2, documentEpoch: "e1", eventSeq: 2 }); // 恰等于确认位点
+    notifyCanvasEventChange("canvas", { documentEpoch: "e1", eventSeq: 1 }); // 陈旧迟到帧
+    expect(h.fetchLog).toHaveLength(fetchBefore); // 回调同步零网络
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80); // 跨过合并批窗口仍不排程
+
+    expect(h.fetchLog).toHaveLength(fetchBefore);
+    expect(h.projections).toHaveLength(projectionsBefore);
+    expect(h.applied).toHaveLength(appliedBefore);
+    expect(JSON.stringify([disk.get(checkpointDiskKey()) ?? null, disk.get(baselineDiskKey()) ?? null])).toBe(pairBefore);
+    expect(readCheckpointDisk()["canvas"]).toEqual(checkpointBefore); // 检查点代次/水位均未推进
+    expect(live()?.title).toBe(titleBefore); // store 未被写入
+    expect(hasCanvasEventResetCheck("canvas")).toBe(false);
+    expect(getCanvasTargetWatermark("canvas")?.eventSeq).toBe(2); // target 单调不回退
+});
+
+test("E-B/W2(b) hint.seq > lastCommitted.seq → 照常排程权威核对（真实新事件不跳过）", async () => {
+    const h = harness({ server: { events: [{ seq: 1 }], pageSize: 200 } });
+    await consumeCanvasEvents("canvas", h.deps);
+    expect(readCheckpointDisk()["canvas"]).toMatchObject({ eventSeq: 1 });
+    const before = h.fetchLog.length;
+    notifyCanvasEventChange("canvas", { revision: 2, documentEpoch: "e1", eventSeq: 2 });
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+    expect(h.fetchLog.length).toBeGreaterThan(before);
+    expect(h.fetchLog[before]).toEqual({ after: 1, epoch: "e1" });
+});
+
+test("E-B/W2(c) 异 documentEpoch（D2-20）→ 置 reset 标记，帧 seq 虽被覆盖仍排程权威核对", async () => {
+    const h = harness({ server: { events: [{ seq: 1 }], pageSize: 200 } });
+    await consumeCanvasEvents("canvas", h.deps);
+    const before = h.fetchLog.length;
+    notifyCanvasEventChange("canvas", { documentEpoch: "e2", eventSeq: 1 });
+    expect(hasCanvasEventResetCheck("canvas")).toBe(true);
+    expect(getCanvasTargetWatermark("canvas")).toMatchObject({ documentEpoch: "e1", eventSeq: 1 }); // 不被异 epoch 覆盖
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+    expect(h.fetchLog.length).toBeGreaterThan(before);
+    expect(h.fetchLog[before]).toEqual({ after: 1, epoch: "e1" });
+    expect(hasCanvasEventResetCheck("canvas")).toBe(false); // 完成收口清标记
+});
+
+test("E-B/W2(d) resetCheckRequired=true 时即便帧水位被覆盖也必须排程（早退例外）", async () => {
+    const h = harness({ pages: [pageFixture({ events: [eventFixture(1)], eventSeq: 1, revision: 1, nextCursor: null })] });
+    await consumeCanvasEvents("canvas", h.deps);
+    expect(readCheckpointDisk()["canvas"]).toMatchObject({ eventSeq: 1 });
+    // 异 epoch 置位 reset 标记；其后的权威核对因预置页耗尽而失败，标记保留（不完成收口）。
+    notifyCanvasEventChange("canvas", { documentEpoch: "e2", eventSeq: 1 });
+    expect(hasCanvasEventResetCheck("canvas")).toBe(true);
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+    expect(hasCanvasEventResetCheck("canvas")).toBe(true);
+
+    const before = h.fetchLog.length;
+    notifyCanvasEventChange("canvas", { documentEpoch: "e1", eventSeq: 1 }); // 同 epoch 且 seq 已被确认覆盖
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+    expect(h.fetchLog.length).toBeGreaterThan(before); // 有 reset 需求→不得早退
+});
+
+test("E-B/W2(e) lastCommitted=null / hint 无 seq / seq 非安全整数 / 无 epoch → 一律保守排程", async () => {
+    const noCommit = harness({ pages: [new Error("首次核对失败，零提交")] });
+    await consumeCanvasEvents("canvas", noCommit.deps).catch(() => undefined);
+    expect(getCanvasCatchUpDiagnostics("canvas")?.lastCommitted).toBeNull();
+    const beforeNoCommit = noCommit.fetchLog.length;
+    notifyCanvasEventChange("canvas", { documentEpoch: "e1", eventSeq: 1 });
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+    expect(noCommit.fetchLog.length).toBeGreaterThan(beforeNoCommit);
+
+    disposeCanvasEventCatchUps("canvas");
+    disk.clear();
+    useCanvasStore.setState({ projects: [canvasFixture()] });
+    const h = harness({ server: { events: [{ seq: 1 }], pageSize: 200 } });
+    await consumeCanvasEvents("canvas", h.deps);
+    for (const hint of [
+        { documentEpoch: "e1" },
+        { documentEpoch: "e1", eventSeq: Number.MAX_SAFE_INTEGER + 1 },
+        { eventSeq: 1 },
+    ]) {
+        const before = h.fetchLog.length;
+        notifyCanvasEventChange("canvas", hint);
+        await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+        expect(h.fetchLog.length).toBeGreaterThan(before);
+    }
 });

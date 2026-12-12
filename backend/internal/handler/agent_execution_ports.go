@@ -48,7 +48,6 @@ type AgentRunControlPort interface {
 type AgentRunStatePort interface {
 	AgentRunReader
 	CancelCloudAgent(context.Context, string, string) error
-	UndoCloudAgentRun(userID, runID, reason string) (json.RawMessage, error)
 }
 
 type AgentApprovalPort interface {

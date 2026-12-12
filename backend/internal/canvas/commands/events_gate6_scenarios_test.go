@@ -296,9 +296,9 @@ func TestGate6_TxnMergeSingleNotificationHidesNoEvents(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			body, err := canonical(Receipt{Protocol: ProtocolVersion, CanvasID: snap.CanvasID, DocumentEpoch: next.Epoch,
+			body, err := canonical(Receipt{Protocol: ProtocolVersion, CanvasWatermark: NewCanvasWatermark(snap.CanvasID, next.Epoch, after.Revision, next.EventSeq),
 				OperationID: step.operationID, ClientID: "client", ActorID: "owner",
-				Revision: after.Revision, EventSeq: next.EventSeq, Changes: changes, EntityVersions: map[string]int64{}})
+				Changes: changes, EntityVersions: map[string]int64{}})
 			if err != nil {
 				return err
 			}
@@ -357,8 +357,8 @@ func TestGate6_GapInjectedSequenceHoleClassifiesMissingOrStale(t *testing.T) {
 	svc, db, _, snap := commandFixture(t)
 	p := ownerContext().Principal
 	repo := repository.New(db)
-	body, err := canonical(Receipt{Protocol: ProtocolVersion, CanvasID: snap.CanvasID, DocumentEpoch: snap.DocumentEpoch,
-		OperationID: "gate6-hole", ClientID: "client", ActorID: "owner", Revision: 3, EventSeq: 3,
+	body, err := canonical(Receipt{Protocol: ProtocolVersion, CanvasWatermark: NewCanvasWatermark(snap.CanvasID, snap.DocumentEpoch, 3, 3),
+		OperationID: "gate6-hole", ClientID: "client", ActorID: "owner",
 		Changes:        ChangeSet{Entities: []EntityChange{{Key: "node:a", Value: map[string]any{"id": "a", "metadata": map[string]any{"content": "空洞后的写"}}}}},
 		EntityVersions: map[string]int64{}})
 	if err != nil {

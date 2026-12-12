@@ -1,7 +1,6 @@
 package bootstrap
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 	"yingce/backend/internal/model"
@@ -67,44 +66,6 @@ func TestAgentParityDatabaseAssetOwnershipAndReadOnlyData(t *testing.T) {
 	for _, item := range listing.Assets {
 		if item.AssetID == "foreign-asset" {
 			t.Fatal("foreign asset leaked")
-		}
-	}
-}
-
-func TestAgentParityDatabaseHistoryRedoAndConflict(t *testing.T) {
-	s, db, _, _ := creationTestService(t)
-	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user"}
-	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[],"connections":[]}`)
-	run, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy, err := s.Platform().RuntimePolicy()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
-	before := cloudAgentCanvasHash(doc)
-	call := parityCall("canvas_apply_ops", map[string]any{"ops": []any{map[string]any{"type": "add_node", "id": "note", "nodeType": "text", "content": "Original"}}})
-	if _, err := applyCloudAgentCanvas(s, s.repo, "user", canvas.ID, call, policy, cloudAgentMutationRecorderForRun(run.ID)); err != nil {
-		t.Fatal(err)
-	}
-	_, _, afterDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
-	after := cloudAgentCanvasHash(afterDoc)
-	state := &cloudAgentRuntime{Request: agentTestRequest()}
-	if _, err := applyCloudAgentHistory(s.repo, "other", canvas.ID, run.ID, state, parityCall("canvas_undo", map[string]any{"snapshotHash": after}), policy, s); err == nil {
-		t.Fatal("foreign undo accepted")
-	}
-	if _, err := applyCloudAgentHistory(s.repo, "user", canvas.ID, run.ID, state, parityCall("canvas_undo", map[string]any{"snapshotHash": "stale"}), policy, s); err == nil {
-		t.Fatal("stale undo accepted")
-	}
-	for _, step := range []struct{ name, hash, want string }{{"canvas_undo", after, before}, {"canvas_redo", before, after}, {"canvas_undo", after, before}} {
-		result, err := applyCloudAgentHistory(s.repo, "user", canvas.ID, run.ID, state, parityCall(step.name, map[string]any{"snapshotHash": step.hash}), policy, s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if result.(map[string]any)["snapshotHash"] != step.want {
-			t.Fatalf("%s did not restore expected content", step.name)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 import type { Asset } from "@/stores/use-asset-store";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { compactApiParams, http } from "@/services/api/request";
+import type { CanvasEventDto } from "@/services/api/canvas-events";
 import type { CanvasReferenceMigrationChoice, CanvasReferenceMigrationPreview } from "@/lib/canvas/canvas-reference-migration";
 import type { CanvasShotMigrationPreview, CanvasShotMigrationResult, CanvasShotMigrationRollbackResult } from "@/lib/canvas/canvas-shot-migration";
 
@@ -200,7 +201,7 @@ export function getRemoteCanvasProject(id: string, knownProject?: CanvasProject)
 }
 
 export function applyRemoteCanvasOperations(id: string, request: CanvasOperationsRequest) {
-    return http.patch<{ project: RemoteUserDataSummary & { revision: number }; mutationId: string }>(
+    return http.patch<{ project: RemoteUserDataSummary & { revision: number }; mutationId: string; receipt?: CanvasEventDto }>(
         `/canvas-projects/${encodeURIComponent(id)}/operations`,
         { ...request, clientCapabilities: Array.from(new Set([...(request.clientCapabilities || []), CANVAS_CLIENT_CAPABILITY_REFERENCE_FIELDS])) },
         { timeout: 15_000 },

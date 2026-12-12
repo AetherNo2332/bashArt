@@ -85,9 +85,9 @@ export function buildVerificationPlan({
       "go",
       [
         "test",
-        "./internal/app",
+        "./cmd/server/bootstrap",
         "-run",
-        "^(TestCloudAgent(PatchSchema|ToolsFollowCanvasCapabilityRegistry|FunctionSchemasAreWellFormed|ToolArgumentValidation)|TestAgent(ToolSchemaArtifactMatchesRuntime|CapabilityDirectorySizes|DefinitionRegistry))",
+        "^(TestCloudAgent(PatchSchema|ToolsFollowCanvasCapabilityRegistry|FunctionSchemasAreWellFormed|ToolArgumentValidation)|TestAgent(ToolSchemaArtifactMatchesRuntime|CapabilityDirectorySizes|DefinitionRegistry)|TestCanvasCapabilityManifestArtifact)",
         "-count=1",
       ],
       why,

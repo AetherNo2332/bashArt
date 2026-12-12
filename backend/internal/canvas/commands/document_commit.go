@@ -268,10 +268,11 @@ func commitCreateDocument(tx *repository.Repository, ownerID string, req Documen
 	if epoch != nil {
 		epochID, eventSeq = epoch.Epoch, epoch.EventSeq
 	}
+	wm := NewCanvasWatermark(row.ID, epochID, row.Revision, eventSeq)
 	tx.RecordCanvasChange(repository.CanvasChange{
-		UserID: ownerID, CanvasID: row.ID, Revision: row.Revision,
+		UserID: ownerID, CanvasID: wm.CanvasID, Revision: wm.Revision,
 		Actor: actor, Surface: surface, OperationID: opID,
-		DocumentEpoch: epochID, EventSeq: eventSeq, ChangesJSON: changesJSON,
+		DocumentEpoch: wm.DocumentEpoch, EventSeq: wm.EventSeq, ChangesJSON: changesJSON,
 	})
 	if mutation.AfterWrite != nil {
 		if err := mutation.AfterWrite(tx, row, beforeDoc, nextDoc, receipt); err != nil {
@@ -319,8 +320,9 @@ func commitUpdateDocument(tx *repository.Repository, ownerID string, req Documen
 		changes := Diff(beforeDoc, nextDoc)
 		inverse := Diff(nextDoc, beforeDoc)
 		receipt = Receipt{
-			Protocol: ProtocolVersion, CanvasID: row.ID, OperationID: opID, ClientID: req.ClientID,
-			ActorID: req.Principal.ID, ActorKind: req.ActorKind, Revision: row.Revision,
+			Protocol: ProtocolVersion, CanvasWatermark: NewCanvasWatermark(row.ID, "", row.Revision, 0),
+			OperationID: opID, ClientID: req.ClientID,
+			ActorID: req.Principal.ID, ActorKind: req.ActorKind,
 			Changes: changes, Inverse: &inverse,
 		}
 	}
@@ -358,9 +360,10 @@ func persistDocumentCreateArtifacts(tx *repository.Repository, ownerID string, r
 	changes := Diff(beforeDoc, nextDoc)
 	inverse := Diff(nextDoc, beforeDoc)
 	receipt := Receipt{
-		Protocol: ProtocolVersion, CanvasID: row.ID, OperationID: opID,
+		Protocol: ProtocolVersion, CanvasWatermark: NewCanvasWatermark(row.ID, "", row.Revision, 0),
+		OperationID: opID,
 		ClientID: req.ClientID, ActorID: req.Principal.ID, ActorKind: req.ActorKind,
-		Revision: row.Revision, Changes: changes, Inverse: &inverse,
+		Changes: changes, Inverse: &inverse,
 	}
 	hasCmdSchema, err := tx.HasCommandSchema()
 	if err != nil || !hasCmdSchema {
@@ -391,8 +394,7 @@ func persistDocumentCreateArtifacts(tx *repository.Repository, ownerID string, r
 	if err := tx.SaveCommandResources(ownerID, row.ID, epoch.Epoch, opID, resourceIDs(nextDoc), resourceIDs(nextDoc)); err != nil {
 		return nil, Receipt{}, err
 	}
-	receipt.DocumentEpoch = epoch.Epoch
-	receipt.EventSeq = epoch.EventSeq
+	receipt.CanvasWatermark = NewCanvasWatermark(row.ID, epoch.Epoch, row.Revision, epoch.EventSeq)
 	expected, gens := map[string]int64{}, map[string]int64{}
 	for key, v := range versions {
 		expected[key] = v.Version
@@ -404,9 +406,14 @@ func persistDocumentCreateArtifacts(tx *repository.Repository, ownerID string, r
 	if err != nil {
 		return nil, Receipt{}, err
 	}
+	actionJSON, err := commitActionIntent(req, beforeDoc, opID, 0, receipt)
+	if err != nil {
+		return nil, Receipt{}, err
+	}
+	wm := receipt.Watermark()
 	if err := tx.InsertCommandEvent(&model.CanvasCommandEvent{
-		CanvasID: row.ID, Sequence: epoch.EventSeq, OwnerID: ownerID,
-		Epoch: epoch.Epoch, OperationID: opID, EventJSON: encoded, CreatedAt: now,
+		CanvasID: wm.CanvasID, Sequence: wm.EventSeq, OwnerID: ownerID,
+		Epoch: wm.DocumentEpoch, OperationID: opID, EventJSON: encoded, ActionJSON: actionJSON, CreatedAt: now,
 	}); err != nil {
 		return nil, Receipt{}, err
 	}
@@ -464,9 +471,9 @@ func persistDocumentUpdateArtifacts(tx *repository.Repository, ownerID string, r
 	}
 	inverse := plan.Inverse
 	receipt := Receipt{
-		Protocol: ProtocolVersion, CanvasID: row.ID, DocumentEpoch: epoch.Epoch,
+		Protocol: ProtocolVersion, CanvasWatermark: NewCanvasWatermark(row.ID, epoch.Epoch, row.Revision, epoch.EventSeq),
 		OperationID: opID, ClientID: req.ClientID, ActorID: req.Principal.ID,
-		ActorKind: req.ActorKind, Revision: row.Revision, EventSeq: epoch.EventSeq,
+		ActorKind: req.ActorKind,
 		Changes: plan.Changes, Inverse: &inverse,
 		EntityVersions: expected, EntityGenerations: gens,
 	}
@@ -474,9 +481,16 @@ func persistDocumentUpdateArtifacts(tx *repository.Repository, ownerID string, r
 	if err != nil {
 		return nil, Receipt{}, nil, err
 	}
+	// row.Revision is still the post-write revision here; commitActionIntent
+	// derives the pre-write CAS baseline from it before the restore below.
+	actionJSON, err := commitActionIntent(req, beforeDoc, opID, row.Revision-1, receipt)
+	if err != nil {
+		return nil, Receipt{}, nil, err
+	}
+	wm := receipt.Watermark()
 	event := model.CanvasCommandEvent{
-		CanvasID: row.ID, Sequence: epoch.EventSeq, OwnerID: ownerID,
-		Epoch: epoch.Epoch, OperationID: opID, EventJSON: encoded, CreatedAt: now,
+		CanvasID: wm.CanvasID, Sequence: wm.EventSeq, OwnerID: ownerID,
+		Epoch: wm.DocumentEpoch, OperationID: opID, EventJSON: encoded, ActionJSON: actionJSON, CreatedAt: now,
 	}
 	// Restore row.Revision before SaveCanvasCommandRow checks CAS against prior.Revision.
 	row.Revision = prior.Revision

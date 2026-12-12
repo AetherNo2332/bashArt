@@ -10,6 +10,7 @@ import { agentConnectionEntranceDelay, prefersReducedMotion } from "@/lib/canvas
 import { batchCellAnchor, type BatchScroll } from "@/lib/canvas/canvas-batch-references";
 import { subscribeCanvasGraphicsViewportPreview, subscribeCanvasNodeDragPreview, subscribeCanvasSelectionPreview, type CanvasNodeDragPreview } from "@/lib/canvas/canvas-live-viewport";
 import { calculateCanvasPreviewTransform, sameCanvasViewport, shouldRebaseCanvasRaster } from "@/lib/canvas/canvas-leafer-viewport";
+import { resolveCanvasLeaferViewportCommit } from "@/lib/canvas/canvas-leafer-viewport-commit";
 import { offsetSelectedNodeBounds } from "@/lib/canvas/canvas-selection";
 import { CANVAS_CONNECTION_STROKE_WIDTH, type CanvasTheme } from "@/lib/canvas-theme";
 import type { CanvasDisplayConnection, CanvasNodeData, ConnectionHandle, Position, SelectionBox, ViewportTransform } from "@/types/canvas";
@@ -169,14 +170,22 @@ export function CanvasLeaferGraphicsLayer(props: CanvasLeaferGraphicsLayerProps)
         const container = props.containerRef.current;
         if (!underlay || !overlay || !container) return;
         viewportRef.current = props.viewport;
-        const hadPreview = hasScenePreview(underlay, overlay);
-        if (hadPreview || !sameCanvasViewport(props.viewport, rasterViewportRef.current)) {
+        const action = resolveCanvasLeaferViewportCommit(props.viewport, rasterViewportRef.current, hasScenePreview(underlay, overlay));
+        if (action === "rebase") {
+            // 缩放越界：缓存栅格已不可用，必须重建并重绘 backing store。
             syncViewport(props.viewport, containerSizeRef.current.width, containerSizeRef.current.height, underlay, overlay, props);
+            rasterViewportRef.current = props.viewport;
+            forceSceneRender(underlay, overlay);
+            resetScenePreview(underlay, overlay);
+            return;
         }
-        rasterViewportRef.current = props.viewport;
-        // 新视口先同步到真实 DPR backing store，再撤销交互期的合成变换，避免出现跳帧。
-        if (hadPreview) forceSceneRender(underlay, overlay);
-        resetScenePreview(underlay, overlay);
+        if (action === "preview") {
+            // 纯视口提交：保持 raster viewport 与连接路径不变，仅把已有栅格映射到真实视口。
+            // 避免 forceRender(undefined, true) 对全部连接做一次全量重绘。
+            applyScenePreview(props.viewport, rasterViewportRef.current, underlay, overlay);
+            return;
+        }
+        if (action === "reset") resetScenePreview(underlay, overlay);
     }, [props.containerRef, props.viewport]);
 
     useLayoutEffect(() => {

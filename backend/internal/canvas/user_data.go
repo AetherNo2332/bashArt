@@ -37,6 +37,9 @@ type UserDataSummary struct {
 	UpdatedAt time.Time        `json:"updatedAt"`
 	Revision  int64            `json:"revision,omitempty"`
 	SaveAudit *CanvasSaveAudit `json:"-"`
+	// Receipt 只由 ApplyUserCanvasOperations 填充并供写响应顶层的 receipt 使用；
+	// json:"-" 保证它不混入 summary/project 等其他消费面。
+	Receipt *commands.CanvasEvent `json:"-"`
 }
 
 type CanvasSaveAudit struct {

@@ -2199,48 +2199,6 @@ paths:
       responses:
         "200":
           description: 信封 data.accepted
-  /agent/runs/{id}/undo:
-    parameters:
-      - $ref: "#/components/parameters/AgentRunID"
-    post:
-      tags: [agent]
-      summary: 撤销当前用户一次已结束 Agent 运行的全部画布修改
-      description: 只恢复本次运行改过的节点、连线和画布字段，其他人之后对别的节点的修改保留；撤销作为一次新修订写入。本次运行提交过生成任务时拒绝，不会取消任务或退款。
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              properties:
-                reason:
-                  type: string
-                  maxLength: 2000
-      responses:
-        "200":
-          description: 信封 data 为 { revision, restoredNodeIds }：撤销后的画布 revision 与被恢复（删除或还原）的节点 ID
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  code: {type: integer, enum: [0]}
-                  msg: {type: string}
-                  data:
-                    type: object
-                    required: [revision, restoredNodeIds]
-                    properties:
-                      revision: {type: integer, format: int64}
-                      restoredNodeIds:
-                        type: array
-                        items: {type: string}
-        "400":
-          description: 请求无效、快照未完整保留或本次运行已提交生成任务
-        "404":
-          description: 运行不存在或不属于当前用户，或本次运行没有可撤销的画布修改
-        "409":
-          description: reason=agent_undo_conflict 表示本次运行改过的内容之后又被编辑过，画布未改动，details.ids 为冲突的节点/连线/字段；运行仍在进行时返回 reason=conflict
   /agent/runs/{id}/approvals/{approvalId}/decision:
     parameters:
       - $ref: "#/components/parameters/AgentRunID"
@@ -7035,15 +6993,6 @@ components:
             minimum: 1,
             description: 列表中读到的恢复版本；当前内容也必须匹配应用后快照,
           }
-    AgentCanvasUndoReceipt:
-      type: object
-      required: [runId, canvasId, stepId, expectedRevision]
-      properties:
-        runId: { type: string, description: 产生本次画布变更的原运行ID }
-        canvasId: { type: string, description: 产生本次变更的画布 }
-        stepId: { type: string }
-        expectedRevision:
-          { type: integer, format: int64, minimum: 1, description: 服务端读取到的当前画布修订号；撤销按此做 CAS }
     AgentCanvasUpdatedPayload:
       type: object
       required: [canvasId, operation, callId]
@@ -7056,11 +7005,6 @@ components:
         changes: { type: object, additionalProperties: true }
         actions:
           { type: array, items: { type: object, additionalProperties: true } }
-        undo:
-          nullable: true
-          allOf:
-            - $ref: "#/components/schemas/AgentCanvasUndoReceipt"
-          description: 仅有完整快照的未提交收费普通写入携带；不能替代服务端最新变更和完整哈希校验
     CloudAgentRequest:
       type: object
       additionalProperties: false

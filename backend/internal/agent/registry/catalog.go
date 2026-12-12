@@ -40,7 +40,7 @@ func BuiltinTool(name string) BuiltinPolicy {
 		p.Gate, p.WriteOnly = "shortplay", true
 	case "model_list", "director", "canvas_list_node_types", "canvas_list_assets", "canvas_read_content", "canvas_search_nodes", "canvas_get_state", "canvas_read_batch_table", "canvas":
 		p.Gate = "canvas"
-	case "canvas_undo", "canvas_redo", "canvas_bind_asset", "canvas_create_character", "canvas_edit_batch_table", "canvas_apply_ops", "canvas_arrange_nodes", "generate_media", "media_batch_control", "canvas_build_board", "canvas_preflight":
+	case "canvas_bind_asset", "canvas_create_character", "canvas_edit_batch_table", "canvas_apply_ops", "canvas_arrange_nodes", "generate_media", "media_batch_control", "canvas_build_board", "canvas_preflight":
 		p.Gate, p.WriteOnly = "canvas", true
 	case "conversation_status":
 		p.Gate, p.Conversation = "canvas", true

@@ -2,6 +2,7 @@ package runops
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,6 +30,37 @@ type DirectorTransition struct {
 type PreviewResource struct {
 	ID, Status, MimeType string
 	Size                 int64
+}
+
+func RunFinished(status string) bool {
+	switch status {
+	case "completed", "failed", "cancelled", "rejected":
+		return true
+	}
+	return false
+}
+
+func creationMaps(value any) []map[string]any {
+	result := []map[string]any{}
+	switch items := value.(type) {
+	case []any:
+		for _, item := range items {
+			if m, ok := item.(map[string]any); ok {
+				result = append(result, m)
+			}
+		}
+	case []map[string]any:
+		return items
+	}
+	return result
+}
+
+func stringValue(value any) string {
+	text := strings.TrimSpace(fmt.Sprint(value))
+	if text == "<nil>" {
+		return ""
+	}
+	return text
 }
 
 func DirectorReceipt(preview *canvasruntime.DirectorPreview, status string) json.RawMessage {

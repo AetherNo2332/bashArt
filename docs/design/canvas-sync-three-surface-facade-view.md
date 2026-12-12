@@ -2,7 +2,7 @@
 
 > 状态：**同步细化文档，跟随统一 CRUD 门面提案，未实施**。2026-12-03。
 > 定位：本文是 `canvas-unified-crud-facade-plan.md`（唯一基座）的**同步细化**，不再是「给另一方案的补充观点」。增量同步的落点与归属已收口到统一 CRUD 内核 `canvas/commands.Service.Execute` + 三面薄 adapter 之下，本文只讲同步这一面的确定形态。
-> 与基线方案 `canvas-sync-freshness-event-bus-design.md` 的关系：其 Higgsfield 对标、CSLM 压力模型、三座桥、patch envelope、`origin`/`seq`/`mutationId` 去重等**调研与量化结论继续有效**；本文**接管其落地路径**——把「缺的三座桥」映射为统一 CRUD 内核与 adapter 的既有能力/明确落点，不再另起一套 route。
+> 与基线方案 `canvas-sync-freshness-event-bus-design.md` 的关系：其 CSLM 压力模型、三座桥、patch envelope、`origin`/`seq`/`mutationId` 去重等**调研与量化结论继续有效**；本文**接管其落地路径**——把「缺的三座桥」映射为统一 CRUD 内核与 adapter 的既有能力/明确落点，不再另起一套 route。
 > 上游决策：`canvas-json-source-three-surface-facade-plan.md`（三面门面化；真相源口径已由 R1–R4 改为 S1 字段行表，JSON 降为导出投影）。真相源切换总施工入口见 `canvas-structured-source-cutover-plan.md`（刀 1–4）：写路径 / B1 账本 / patch 直读 S1 字段行，GET / 历史 / 分享 / 备份读 assemble 投影，pre-launch 不保留 `payload_json` 列。
 > 证据锚点随文标注；基线数字来自当前 HEAD `37fdafaf7` 只读核查。本文未改任何生产代码。
 
@@ -110,4 +110,4 @@ surface: "program" | "agent" | "frontend"   // 投递该变更集时依据的字
 - 本文只改本设计文档的裁决状态（A1/B1/C1/D1 落点）；未改生产代码、配置、测试。
 - patch 生成层与合并层退役口径见 `canvas-patch-retirement-operation-surface.md`；本轮同步修正本文 §0/§1/§2/§4/§5/§6 表述，§3 读账本前置门与前端形态正交、原文不动。
 - **未提交、未 push**；当前工作区并发 session 对 `cloud_agent_canvas_command*.go`、`local-first-agent-product-plan.md` 等的改动，本文未触碰。
-- **基线方案 `canvas-sync-freshness-event-bus-design.md` 已按 D1 退役为调研档案**（本轮只加状态说明与作废标注，事实/量化章节未动）：其 Higgsfield 实证、CSLM 量化、§3.2/§3.3 判断继续有效；落地路径以本文 + `canvas-unified-crud-facade-plan.md` 为准。
+- **基线方案 `canvas-sync-freshness-event-bus-design.md` 已按 D1 退役为调研档案**（本轮只加状态说明与作废标注，事实/量化章节未动）：其 CSLM 量化、§3.2/§3.3 判断继续有效；落地路径以本文 + `canvas-unified-crud-facade-plan.md` 为准。

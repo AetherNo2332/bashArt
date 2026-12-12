@@ -1,20 +1,49 @@
 import { ChartColumn, Clapperboard, Code, Columns2, FileText, Globe, Image as ImageIcon, Music2, PanelTop, Palette, Pencil, Settings2, Shapes, Table2, Type, Video, ArrowRightLeft, Blocks } from "lucide-react";
 
 import { NODE_SPECS } from "@/constant/canvas";
+import { getDefaultSize, getManifestType } from "@/lib/canvas/capability-manifest";
 import { MEDIA_NODE_MIN_SIZE } from "@/lib/canvas/canvas-node-size";
-import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
+import { CanvasNodeType, type CanvasGenerationMode, type CanvasNodeData } from "@/types/canvas";
 
-import type { CanvasNodeDefinition } from "../node-definition";
+import type { CanvasNodeDefinition, CanvasNodeInputKind } from "../node-definition";
 import { registerNodeDefinitions } from "../node-registry";
 
 /** 非媒体节点的拉伸下限 */
 const DEFAULT_MIN_SIZE = { width: 220, height: 160 } as const;
 
 /**
+ * 能力数据（尺寸 / inputKind / generationMode / acceptsInputKind / maxInputCount）来自
+ * canvas-capability.generated.json；这里只保留前端协议能表达的子集与 UI 专有字段。
+ * manifest 暂缺字段：text/script 的客户端文本生成模式、config 的 metadata 派生模式、
+ * shortplay-asset 的图片素材计数口径——保留 trait 兜底，待 B1 扩展。
+ */
+const FRONTEND_INPUT_KINDS = new Set<string>(["image", "video", "audio", "text"]);
+const FRONTEND_GENERATION_MODES = new Set<string>(["text", "image", "video", "audio"]);
+
+function traitValue<K extends keyof CanvasNodeDefinition>(trait: unknown, key: K): CanvasNodeDefinition[K] | undefined {
+    return (trait as Partial<CanvasNodeDefinition>)[key];
+}
+
+function manifestInputKind(kind: string | undefined, fallback: CanvasNodeInputKind | undefined): CanvasNodeInputKind | undefined {
+    return kind && FRONTEND_INPUT_KINDS.has(kind) ? (kind as CanvasNodeInputKind) : fallback;
+}
+
+function manifestGenerationMode(mode: string | undefined, fallback: CanvasNodeDefinition["generationMode"]): CanvasNodeDefinition["generationMode"] {
+    return mode && FRONTEND_GENERATION_MODES.has(mode) ? () => mode as CanvasGenerationMode : fallback;
+}
+
+function manifestAcceptedInputKinds(kinds: string[] | undefined, fallback: CanvasNodeDefinition["acceptsInputKind"]): CanvasNodeDefinition["acceptsInputKind"] {
+    if (!kinds) return fallback;
+    const accepted = kinds.filter((kind): kind is CanvasNodeInputKind => FRONTEND_INPUT_KINDS.has(kind));
+    if (!accepted.length) return fallback;
+    return !Array.isArray(fallback) && fallback !== undefined && accepted.length === 1 ? accepted[0] : accepted;
+}
+
+/**
  * 每种内置节点的自有特征。
  *
- * 尺寸、默认标题与初始 metadata 不在这里重复——它们的数据源是 constant/canvas.ts 的
- * NODE_SPECS，下方装配时统一读取。
+ * 尺寸来自 capability manifest 生成物；默认标题与初始 metadata 数据源是 constant/canvas.ts
+ * 的 NODE_SPECS，下方装配时统一读取。能力字段（inputKind/generationMode 等）同样从 manifest 派生。
  *
  * 内置节点保持集中定义；第三方节点通过同一 registry 以命名空间 ID 动态注册。
  */
@@ -200,13 +229,25 @@ const BUILTIN_NODE_TRAITS = {
 
 export const BUILTIN_NODE_DEFINITIONS: CanvasNodeDefinition[] = (Object.keys(BUILTIN_NODE_TRAITS) as CanvasNodeType[]).map((type) => {
     const spec = NODE_SPECS[type];
+    const trait = BUILTIN_NODE_TRAITS[type];
+    const capability = getManifestType(type);
+    if (!capability) throw new Error(`capability manifest 缺少内置节点类型：${type}`);
+    const traitAccepted = traitValue(trait, "acceptsInputKind");
+    const maxInputCount = traitValue(trait, "maxInputCount") !== undefined ? capability.connection.maxInputCount || undefined : undefined;
     return {
         type,
-        ...BUILTIN_NODE_TRAITS[type],
+        ...trait,
+        // manifest.label 已覆盖所有内置类型；UI 专有显示（图标、颜色、listLabel）仍来自 trait。
+        label: capability.label || traitValue(trait, "label") || type,
+        inputKind: manifestInputKind(capability.inputKind, traitValue(trait, "inputKind")),
+        generationMode: manifestGenerationMode(capability.generationMode, traitValue(trait, "generationMode")),
+        // 只有既有 trait 声明目标容量时才收敛；不给其它类型新增目标限制，避免改变连线校验结果。
+        acceptsInputKind: traitAccepted === undefined ? undefined : manifestAcceptedInputKinds(capability.connection.acceptedInputKinds, traitAccepted),
+        maxInputCount,
         defaultTitle: spec.title,
-        defaultSize: { width: spec.width, height: spec.height },
+        defaultSize: getDefaultSize(type) ?? { width: spec.width, height: spec.height },
         defaultMetadata: spec.metadata,
-    };
+    } as CanvasNodeDefinition;
 });
 
 registerNodeDefinitions(BUILTIN_NODE_DEFINITIONS);

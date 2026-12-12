@@ -377,29 +377,6 @@ func cloudAgentReadDirector(repo *repository.Repository, userID string, state *c
 	return canvasRuleResult(owner.Read(userID, state.Request.CanvasID, call))
 }
 
-// Shared checkpoint/wire adapters; domain decisions execute through injected owners.
-func (s *Host) UndoCloudAgentRun(userID, runID, reason string) (*runops.UndoResult, error) {
-	if s == nil {
-		return nil, runops.ErrUnavailable
-	}
-	return runops.UndoRunCanvas(s.AgentCanvasUndo, userID, runID, reason)
-}
-func (s *Host) RecordAgentCanvasUndo(row *model.CloudAgentExecution, event json.RawMessage) error {
-	if s == nil || row == nil {
-		return runops.ErrUnavailable
-	}
-	state, err := cloudAgentDecode(row)
-	if err != nil {
-		return err
-	}
-	var payload map[string]any
-	if err = json.Unmarshal(event, &payload); err != nil {
-		return err
-	}
-	state.event(row.ID, "canvas_undone", payload)
-	return cloudAgentSave(row, &state)
-}
-
 // Shared checkpoint and wire conversion; rules and IO execute in their owners.
 type cloudAgentPendingDirectorBinding struct{ service *Host }
 

@@ -1,3 +1,4 @@
+import { SSE_PROTOCOL } from "./frame";
 import type { SSEConnectionState } from "./sse-transport";
 
 export type WebSocketLike = {
@@ -12,6 +13,7 @@ export type WebSocketLike = {
 
 export type WSTransportOptions = {
     createSocket?: (url: string) => WebSocketLike;
+    onSocket?: (socket: WebSocketLike) => void;
     heartbeatTimeoutMs?: number;
     connectTimeoutMs?: number;
     backoffBaseMs?: number;
@@ -54,11 +56,13 @@ function detach(socket: WebSocketLike): void {
 
 export function createWSTransport(options: WSTransportOptions = {}): { connect(request: WSConnectRequest): WSHandle } {
     const createSocket = options.createSocket ?? defaultCreateSocket;
-    const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 45_000;
-    const connectTimeoutMs = options.connectTimeoutMs ?? heartbeatTimeoutMs;
-    const backoffBaseMs = options.backoffBaseMs ?? 500;
-    const backoffMaxMs = options.backoffMaxMs ?? 30_000;
-    const jitter = typeof options.jitter === "number" && Number.isFinite(options.jitter) ? Math.min(1, Math.max(0, options.jitter)) : 0.2;
+    const onSocket = options.onSocket;
+    const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? SSE_PROTOCOL.watchdogMs;
+    // 建连超时默认与 watchdog 同源；显式 heartbeat 覆盖时仍沿用该覆盖值。
+    const connectTimeoutMs = options.connectTimeoutMs ?? (options.heartbeatTimeoutMs ?? SSE_PROTOCOL.watchdogMs);
+    const backoffBaseMs = options.backoffBaseMs ?? SSE_PROTOCOL.retryBaseMs;
+    const backoffMaxMs = options.backoffMaxMs ?? SSE_PROTOCOL.retryMaxMs;
+    const jitter = typeof options.jitter === "number" && Number.isFinite(options.jitter) ? Math.min(1, Math.max(0, options.jitter)) : SSE_PROTOCOL.retryJitter;
     const schedule = options.schedule ?? ((callback, delay) => setTimeout(callback, delay));
     const clear = options.clear ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
     const random = options.random ?? Math.random;
@@ -212,6 +216,7 @@ export function createWSTransport(options: WSTransportOptions = {}): { connect(r
                     return;
                 }
                 socket = current;
+                onSocket?.(current);
                 armConnectTimeout(current);
                 current.onopen = () => {
                     if (closed || socket !== current) return;

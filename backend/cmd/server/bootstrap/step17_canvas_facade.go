@@ -195,9 +195,9 @@ func (w step17CanvasFacadeWriter) SaveDocument(tx *repository.Repository, row *m
 }
 
 type canvasWriteReads struct {
-	board, ops, history func(cloudAgentCall) (json.RawMessage, error)
-	bind                func(cloudAgentCall, bool) (json.RawMessage, error)
-	director            func(cloudAgentCall) (runops.DirectorWriteResult, error)
+	board, ops func(cloudAgentCall) (json.RawMessage, error)
+	bind       func(cloudAgentCall, bool) (json.RawMessage, error)
+	director   func(cloudAgentCall) (runops.DirectorWriteResult, error)
 }
 
 func (p canvasWriteReads) BuildBoard(c cloudAgentCall) (json.RawMessage, error) { return p.board(c) }
@@ -205,7 +205,6 @@ func (p canvasWriteReads) Ops(c cloudAgentCall) (json.RawMessage, error)        
 func (p canvasWriteReads) Bind(c cloudAgentCall, bound bool) (json.RawMessage, error) {
 	return p.bind(c, bound)
 }
-func (p canvasWriteReads) History(c cloudAgentCall) (json.RawMessage, error) { return p.history(c) }
 func (p canvasWriteReads) Director(c cloudAgentCall) (runops.DirectorWriteResult, error) {
 	return p.director(c)
 }

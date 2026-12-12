@@ -1,204 +1,1000 @@
 {
   "version": 1,
   "allowances": [
-    {"id":"cmd/migrate-channel-model-price-tiers/main.go:func:buildImage2Plan:complexity","max":34,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"cmd/migrate-channel-model-price-tiers/main.go:func:deleteLegacySKURecords.func1:complexity","max":23,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"cmd/migrate-schema/main.go:func:main:complexity","max":29,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"cmd/server/main.go:func:run:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/assets/access.go:func:ResolveAccess:complexity","max":28,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/auth/auth.go:func:Service.Register:complexity","max":38,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/auth/auth.go:func:Service.Register:lines","max":128,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/auth/libtv_adapter.go:func:adaptLibTVDetail:complexity","max":39,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/auth/libtv_adapter.go:func:adaptLibTVDetail:lines","max":163,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/auth/linuxdo.go:func:Service.CompleteLinuxDOLogin:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/auth/tapnow_adapter.go:func:adaptTapNowDetail:complexity","max":47,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/auth/tapnow_adapter.go:func:adaptTapNowDetail:lines","max":199,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/auth/verification.go:func:Service.StartVerification:complexity","max":50,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/auth/verification.go:func:Service.StartVerification:lines","max":135,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/billing/video/tokens.go:func:ArkVideoBillingDimensions:complexity","max":31,"reason":"由 app/video_token_billing.go 迁入的存量复杂度，见 baseline-moves.json；拆分分支后同步下调或删除本条"},
-    {"id":"internal/canvas/agentadapter/canvasruntime/canvas_batch_table.go:func:batchTableNodeFromDocument:complexity","max":30,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/agentadapter/canvasruntime/canvas_batch_table.go:func:prepareCloudAgentBatchTableEdit:complexity","max":66,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/agentadapter/canvasruntime/canvas_batch_table.go:func:prepareCloudAgentBatchTableEdit:lines","max":165,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/agentadapter/canvasruntime/canvas_generation_contract.go:func:cloudAgentGenerationSpec:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/agentadapter/canvasruntime/media_character_create.go:func:prepareCloudAgentCharacterCreate:complexity","max":29,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/agentadapter/canvasruntime/tool_repair.go:func:cloudAgentTrackToolRepair:complexity","max":26,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/agentadapter/canvasruntime/tool_schema.go:func:decodeCloudAgentCanvasArgs:complexity","max":43,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/agentadapter/previs/scene.go:func:Adapter.preview:complexity","max":25,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/canvas_asset_guard.go:func:Service.ValidateCanvasMediaAssets:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/capability/descriptor.go:func:Descriptor.ValidatePatch:complexity","max":24,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/capability/descriptor.go:func:normalizeFieldSchema:complexity","max":58,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/capability/editable.go:func:completeBuiltinEditableFields:complexity","max":41,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/capability/editable.go:func:completeBuiltinEditableFields:lines","max":145,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/capability/projection.go:func:PatchField.projectValue:complexity","max":35,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/capability/registry.go:func:NewRegistry:complexity","max":36,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/capability/structured.go:func:validateRichText:complexity","max":42,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/batch_document.go:func:ApplyGeneratedBatchDocument:complexity","max":45,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/batch_document.go:func:ApplyGeneratedBatchDocument:lines","max":153,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/editor_characters.go:func:loadCharacterBinding:complexity","max":35,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/editor_features.go:func:validateEditorFeatureReferences:complexity","max":66,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/editor_features.go:func:validateEditorFeatureReferences:lines","max":137,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/editor_image_batch.go:func:planner.editImageBatch:complexity","max":33,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/editor_resources.go:func:planner.bindResource:complexity","max":30,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/field_merge.go:func:validateFieldBaselines:complexity","max":33,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/history.go:func:Service.RestoreVersion.func1:complexity","max":31,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/history.go:func:Service.RestoreVersion:lines","max":129,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/history.go:func:Service.changeHistory.func1:complexity","max":39,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/history.go:func:Service.changeHistory.func1:lines","max":136,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/history.go:func:Service.changeHistory:lines","max":151,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/host_mutation.go:func:Service.ExecuteHostPolicy.func1:complexity","max":30,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/host_mutation.go:func:Service.ExecuteHostPolicy:lines","max":128,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/native_connections.go:func:planner.nativeConnectionRow:complexity","max":32,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/native_drawing.go:func:planner.applyNativeDrawing:complexity","max":41,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/native_previs.go:func:planner.editNativePrevis:complexity","max":36,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/native_previs.go:func:planner.validateNativePrevisReferences:complexity","max":26,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/planner.go:func:ApplyChanges:complexity","max":25,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/planner.go:func:Plan:complexity","max":75,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/planner.go:func:Plan:lines","max":213,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/planner.go:func:relatedReadSet:complexity","max":65,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/planner.go:func:relatedReadSet:lines","max":132,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/previs_result.go:func:PreparePrevisRender:complexity","max":32,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/service.go:func:Service.Create.func1:complexity","max":23,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/service.go:func:Service.Execute.func1:complexity","max":35,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/service.go:func:Service.persist:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/service.go:func:Service.validation:complexity","max":51,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/service.go:func:Service.validation:lines","max":188,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/storyboard_result.go:func:ApplyGeneratedStoryboard:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/storyboard_split_repair.go:func:RepairStoryboardSplitPayload:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/structured.go:func:planner.applyOperation:complexity","max":57,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/structured.go:func:planner.applyOperation:lines","max":131,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/structured.go:func:planner.bindAsset:complexity","max":23,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/structured.go:func:planner.editBatchTable:complexity","max":63,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/structured.go:func:planner.editBatchTable:lines","max":158,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/structured.go:func:planner.editStoryboard:complexity","max":23,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/timeline.go:func:planner.editTimeline:complexity","max":39,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/timeline.go:func:validateTimeline:complexity","max":29,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/timeline.go:func:validateTimelinePatch:complexity","max":29,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.applyCanvasCanvasPlanInPlace:complexity","max":78,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.applyCanvasCanvasPlanInPlace:lines","max":218,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.applyCanvasExtendedOp:complexity","max":52,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.applyCanvasExtendedOp:lines","max":171,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.batchTableNodeFromDocument:complexity","max":32,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasAttachStoryboardEdge:complexity","max":36,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasCleanReferenceObject:complexity","max":28,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasCopyGraph:complexity","max":40,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasCopyGraph:lines","max":150,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasManualGraphInputError:complexity","max":26,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasPrevisApplyObjectPatch:complexity","max":64,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasPrevisApplyObjectPatch:lines","max":181,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasPrevisApplyPatchOperation:complexity","max":126,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasPrevisApplyPatchOperation:lines","max":405,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasPrevisValidateScene:complexity","max":81,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasPrevisValidateScene:lines","max":222,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasResetCopiedMetadata:complexity","max":24,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasTLValue:complexity","max":64,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.canvasTLValue:lines","max":121,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.editCanvasDrawingDocument:complexity","max":80,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.editCanvasDrawingDocument:lines","max":235,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.validateCanvasBatchRowPatch:complexity","max":23,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.validateCanvasDrawingValue:complexity","max":29,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.validateCanvasStoryboardReferences:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/commands/upstream_pure.go:func:planner.validateCanvasTldrawRecords:complexity","max":44,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/connection/policy.go:func:Validate:complexity","max":43,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/contract/generation.go:func:GenerationSpec.Validate:complexity","max":50,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/layout/layout.go:func:Flow:complexity","max":28,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/mediaversions/service.go:func:CheckAdmission:complexity","max":37,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/operations.go:func:applyCanvasOperations:complexity","max":71,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/operations.go:func:applyCanvasOperations:lines","max":192,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/references/migrate.go:func:applyMigrationPlan:complexity","max":43,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/references/migrate.go:func:collectMigrationPlans:complexity","max":34,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/references/migrate.go:func:collectMigrationPlans:lines","max":129,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/references/migrate.go:func:describeMigrationPlan:complexity","max":36,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/references/migrate.go:func:describeMigrationPlan:lines","max":145,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/references/reconcile.go:func:Reconcile:complexity","max":30,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/references/reconcile.go:func:Reconcile:lines","max":125,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/references/resolve.go:func:resolveIndexed:complexity","max":97,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/references/resolve.go:func:resolveIndexed:lines","max":261,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/canvas/repair_asset_bytes.go:func:RepairAssetBytes.func1:complexity","max":23,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/repair_resources.go:func:RepairCanvasResources:complexity","max":27,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/canvas/user_asset_client_payload.go:func:ClientAssetPayload:complexity","max":30,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/database/migrations.go:func:migrateDramaSegmentProduction:complexity","max":27,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/database/migrations_lessons_memory.go:func:migrateOwnerLessons:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/database/migrations_media_versions.go:func:migrateCanvasMediaVersions:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/database/schema.go:func:migrateLogicalRoutesToChannelModels:complexity","max":32,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/generation/resource_placeholders.go:func:ResolveResourcePlaceholders.func1:complexity","max":34,"reason":"Step 11 资源占位符解析迁往 generation，沿用或降低原有度量；见 baseline-moves.json"},
-    {"id":"internal/generation/resource_placeholders.go:func:ResolveResourcePlaceholders:lines","max":141,"reason":"Step 11 资源占位符解析迁往 generation，沿用或降低原有度量；见 baseline-moves.json"},
-    {"id":"internal/handler/auth.go:func:proxySystemRequestPath:complexity","max":47,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/handler/auth.go:func:proxySystemRequestPath:lines","max":193,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/handler/plugin.go:func:RegisterPluginRoutes:lines","max":216,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/handler/project_asset_routes.go:func:registerProjectAssetRoutes:lines","max":209,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/handler/routes.go:func:RegisterTaskRoutes:lines","max":165,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/handler/security.go:func:authorizeCustomRelay:complexity","max":60,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/handler/security.go:func:authorizeSystemProxy:complexity","max":34,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/hostupdate/version.go:func:compareParsedVersions:complexity","max":27,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/observability/aggregator.go:func:Aggregator.Snapshot:complexity","max":39,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/platform/runtime_policy.go:func:validateRuntimePolicy:complexity","max":67,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/platform/runtime_policy.go:func:validateRuntimePolicy:lines","max":124,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/plugincenter/registry.go:func:Runtime.Install:complexity","max":27,"reason":"Step 11 插件运行时职责迁出，原分支与额度不增长；见 baseline-moves.json"},
-    {"id":"internal/plugincenter/reload.go:func:Runtime.reload:complexity","max":50,"reason":"Step 11 插件运行时职责迁出，原分支与额度不增长；见 baseline-moves.json"},
-    {"id":"internal/plugincenter/reload.go:func:Runtime.reload:lines","max":181,"reason":"Step 11 插件运行时职责迁出，原分支与额度不增长；见 baseline-moves.json"},
-    {"id":"internal/plugincenter/runtime.go:func:Runtime.bootstrapBuiltInPlugins:complexity","max":33,"reason":"Step 11 插件运行时职责迁出，原分支与额度不增长；见 baseline-moves.json"},
-    {"id":"internal/plugincenter/runtime.go:func:Runtime.bootstrapBuiltInPlugins:lines","max":123,"reason":"Step 11 插件运行时职责迁出，原分支与额度不增长；见 baseline-moves.json"},
-    {"id":"internal/production/segment_prompt.go:func:SegmentVideoPrompt:complexity","max":50,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/production/segment_prompt.go:func:SegmentVideoPrompt:lines","max":154,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/production/storyboard_import.go:func:parseStoryboardTable:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/production/storyboard_import.go:func:storyboardRow:complexity","max":35,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/prompts/style_profile.go:func:ValidateStyleProfileJSON:complexity","max":53,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/protocol/builtin_agnes.go:func:buildAgnesV25Body:complexity","max":43,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/protocol/expression.go:func:evaluateManifestOperator:complexity","max":118,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/protocol/expression.go:func:evaluateManifestOperator:lines","max":371,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/protocol/image_parameters.go:func:ImageParameter.Accepts:complexity","max":23,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/protocol/image_parameters.go:func:ResolveImageParameters:complexity","max":31,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/protocol/image_parameters.go:func:ValidateImageParameters:complexity","max":27,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/protocol/manifest.go:func:ValidateManifest:complexity","max":68,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/protocol/manifest.go:func:ValidateManifest:lines","max":126,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/protocol/manifest_adapter.go:func:manifestAdapter.parse:complexity","max":28,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/protocol/manifest_request.go:func:applyManifestTransform:complexity","max":52,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/protocol/package.go:func:readPluginPackage:complexity","max":25,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/provider/bailian/discovery.go:func:Discovery.getExtendedModels:lines","max":294,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/providercatalog/catalog.go:func:normalizeProvider:complexity","max":25,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/agent_admission.go:func:Repository.ClaimPiAgentFair.func1:complexity","max":34,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/agent_admission.go:func:Repository.ClaimPiAgentFair.func1:lines","max":144,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/repository/agent_admission.go:func:Repository.ClaimPiAgentFair:lines","max":151,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/repository/canvas_history.go:func:Repository.CaptureCanvasSnapshot:complexity","max":26,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/cloud_agent.go:func:Repository.MutateCloudAgent.func1:complexity","max":52,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/cloud_agent.go:func:Repository.MutateCloudAgent.func1:lines","max":154,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/repository/cloud_agent.go:func:Repository.MutateCloudAgent:lines","max":156,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/repository/cloud_agent_pi_session.go:func:Repository.AppendCloudAgentPiSessionEntries:complexity","max":34,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/finance_billing.go:func:Repository.RestoreRefundedBillingOrder.func1:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/finance_billing.go:func:Repository.settleBillingOrder.func1:complexity","max":49,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/finance_billing.go:func:Repository.settleBillingOrder.func1:lines","max":208,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/repository/finance_billing.go:func:Repository.settleBillingOrder:lines","max":235,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/repository/logical_models.go:func:Repository.SwitchTaskLogicalRoute.func1:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/payment.go:func:Repository.CompletePaymentOrder.func1:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/payment.go:func:Repository.CreatePaymentOrderWithProductReservation.func1:complexity","max":24,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/repository_projects.go:func:Repository.DeleteProject.func1:complexity","max":23,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/repository_shots_workflows.go:func:Repository.RegisterWorkflowTaskOutput.func1:complexity","max":30,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/resource_cleanup.go:func:Repository.DeleteDetachedResources.func1:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/resource_reference.go:func:Repository.DeleteAssetsAndResources.func1:complexity","max":23,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/resource_reference.go:func:Repository.ResourceReferenceSnapshotExcludingAssets:complexity","max":60,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/resource_reference.go:func:Repository.ResourceReferenceSnapshotExcludingAssets:lines","max":285,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/repository/skill_curation.go:func:Repository.SkillCuration:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/skills/skill_curation.go:func:Service.UpdateSkillCuration.func1:complexity","max":33,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/skills/skill_packages_archive.go:func:normalizeSkillArchiveRoot:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/skills/skill_packages_edit.go:func:applySkillFileOperation:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/skills/skill_packages_files.go:func:validateSkillPackageSnapshot:complexity","max":25,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/skills/skill_packages_import.go:func:parseSkillUploadArchives:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/skills/skills_builtin.go:func:loadBuiltinSkillPackagesFromFS:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/skills/skills_builtin.go:func:parseBuiltinSkillMetadata:complexity","max":26,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/sms/service.go:func:validateTemplates:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/task/canvasbinding/emotion.go:func:CompositeEmotion:complexity","max":25,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/task/canvasbinding/generate/main.go:func:ts:complexity","max":23,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/task/canvasbinding/previs.go:func:Service.SubmitPrevis.func1:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/task/canvasbinding/service.go:func:Service.Submit.func1:complexity","max":61,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/task/canvasbinding/service.go:func:Service.Submit.func1:lines","max":206,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/task/canvasbinding/service.go:func:Service.Submit:lines","max":238,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/task/canvasbinding/structured.go:func:validateConsumer:complexity","max":38,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/timeline/render_plan.go:func:BuildRenderFFmpegArgs:complexity","max":23,"reason":"由 app/timeline_render_plan.go 迁入的存量复杂度，见 baseline-moves.json；拆分分支后同步下调或删除本条"},
-    {"id":"internal/workbench/catalog.go:func:normalizeCatalogConfig:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/workbench/tasks.go:func:Service.ResolveTask:complexity","max":52,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/workbench/tasks.go:func:Service.ResolveTask:lines","max":150,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
-    {"id":"internal/workbench/tasks.go:func:validateTaskCapabilities:complexity","max":24,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"payment-plugins/bill.go:func:trustedDownloadURLWithPolicy:complexity","max":23,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"payment-plugins/epay.go:func:EpayProvider.VerifyNotification:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"}
+    {
+      "id": "cmd/migrate-channel-model-price-tiers/main.go:func:buildImage2Plan:complexity",
+      "max": 34,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "cmd/migrate-channel-model-price-tiers/main.go:func:deleteLegacySKURecords.func1:complexity",
+      "max": 23,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "cmd/migrate-schema/main.go:func:main:complexity",
+      "max": 29,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "cmd/server/main.go:func:run:complexity",
+      "max": 21,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/assets/access.go:func:ResolveAccess:complexity",
+      "max": 28,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/auth/auth.go:func:Service.Register:complexity",
+      "max": 38,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/auth/auth.go:func:Service.Register:lines",
+      "max": 128,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/auth/libtv_adapter.go:func:adaptLibTVDetail:complexity",
+      "max": 39,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/auth/libtv_adapter.go:func:adaptLibTVDetail:lines",
+      "max": 163,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/auth/linuxdo.go:func:Service.CompleteLinuxDOLogin:complexity",
+      "max": 21,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/auth/tapnow_adapter.go:func:adaptTapNowDetail:complexity",
+      "max": 47,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/auth/tapnow_adapter.go:func:adaptTapNowDetail:lines",
+      "max": 199,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/auth/verification.go:func:Service.StartVerification:complexity",
+      "max": 50,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/auth/verification.go:func:Service.StartVerification:lines",
+      "max": 135,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/billing/video/tokens.go:func:ArkVideoBillingDimensions:complexity",
+      "max": 31,
+      "reason": "由 app/video_token_billing.go 迁入的存量复杂度，见 baseline-moves.json；拆分分支后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/agentadapter/canvasruntime/canvas_batch_table.go:func:batchTableNodeFromDocument:complexity",
+      "max": 30,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/agentadapter/canvasruntime/canvas_batch_table.go:func:prepareCloudAgentBatchTableEdit:complexity",
+      "max": 66,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/agentadapter/canvasruntime/canvas_batch_table.go:func:prepareCloudAgentBatchTableEdit:lines",
+      "max": 165,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/agentadapter/canvasruntime/canvas_generation_contract.go:func:cloudAgentGenerationSpec:complexity",
+      "max": 22,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/agentadapter/canvasruntime/media_character_create.go:func:prepareCloudAgentCharacterCreate:complexity",
+      "max": 29,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/agentadapter/canvasruntime/tool_repair.go:func:cloudAgentTrackToolRepair:complexity",
+      "max": 26,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/agentadapter/canvasruntime/tool_schema.go:func:decodeCloudAgentCanvasArgs:complexity",
+      "max": 43,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/agentadapter/previs/scene.go:func:Adapter.preview:complexity",
+      "max": 25,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/canvas_asset_guard.go:func:Service.ValidateCanvasMediaAssets:complexity",
+      "max": 22,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/capability/descriptor.go:func:Descriptor.ValidatePatch:complexity",
+      "max": 24,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/capability/descriptor.go:func:normalizeFieldSchema:complexity",
+      "max": 58,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/capability/editable.go:func:completeBuiltinEditableFields:complexity",
+      "max": 41,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/capability/editable.go:func:completeBuiltinEditableFields:lines",
+      "max": 145,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/capability/projection.go:func:PatchField.projectValue:complexity",
+      "max": 35,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/capability/registry.go:func:NewRegistry:complexity",
+      "max": 36,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/capability/structured.go:func:validateRichText:complexity",
+      "max": 42,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/batch_document.go:func:ApplyGeneratedBatchDocument:complexity",
+      "max": 45,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/batch_document.go:func:ApplyGeneratedBatchDocument:lines",
+      "max": 153,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/editor_characters.go:func:loadCharacterBinding:complexity",
+      "max": 35,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/editor_features.go:func:validateEditorFeatureReferences:complexity",
+      "max": 66,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/editor_features.go:func:validateEditorFeatureReferences:lines",
+      "max": 137,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/editor_image_batch.go:func:planner.editImageBatch:complexity",
+      "max": 33,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/editor_resources.go:func:planner.bindResource:complexity",
+      "max": 30,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/field_merge.go:func:validateFieldBaselines:complexity",
+      "max": 33,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/history.go:func:Service.RestoreVersion.func1:complexity",
+      "max": 31,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/history.go:func:Service.RestoreVersion:lines",
+      "max": 129,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/history.go:func:Service.changeHistory.func1:complexity",
+      "max": 39,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/history.go:func:Service.changeHistory.func1:lines",
+      "max": 136,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/history.go:func:Service.changeHistory:lines",
+      "max": 151,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/host_mutation.go:func:Service.ExecuteHostPolicy.func1:complexity",
+      "max": 30,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/host_mutation.go:func:Service.ExecuteHostPolicy:lines",
+      "max": 128,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/native_connections.go:func:planner.nativeConnectionRow:complexity",
+      "max": 32,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/native_drawing.go:func:planner.applyNativeDrawing:complexity",
+      "max": 41,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/native_previs.go:func:planner.editNativePrevis:complexity",
+      "max": 36,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/native_previs.go:func:planner.validateNativePrevisReferences:complexity",
+      "max": 26,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/planner.go:func:ApplyChanges:complexity",
+      "max": 25,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/planner.go:func:Plan:complexity",
+      "max": 75,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/planner.go:func:Plan:lines",
+      "max": 213,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/planner.go:func:relatedReadSet:complexity",
+      "max": 65,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/planner.go:func:relatedReadSet:lines",
+      "max": 132,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/previs_result.go:func:PreparePrevisRender:complexity",
+      "max": 32,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/service.go:func:Service.Create.func1:complexity",
+      "max": 23,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/service.go:func:Service.Execute.func1:complexity",
+      "max": 35,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/service.go:func:Service.persist:complexity",
+      "max": 22,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/service.go:func:Service.validation:complexity",
+      "max": 51,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/service.go:func:Service.validation:lines",
+      "max": 188,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/storyboard_result.go:func:ApplyGeneratedStoryboard:complexity",
+      "max": 22,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/storyboard_split_repair.go:func:RepairStoryboardSplitPayload:complexity",
+      "max": 21,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/structured.go:func:planner.applyOperation:complexity",
+      "max": 57,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/structured.go:func:planner.applyOperation:lines",
+      "max": 131,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/structured.go:func:planner.bindAsset:complexity",
+      "max": 23,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/structured.go:func:planner.editBatchTable:complexity",
+      "max": 63,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/structured.go:func:planner.editBatchTable:lines",
+      "max": 158,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/structured.go:func:planner.editStoryboard:complexity",
+      "max": 23,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/timeline.go:func:planner.editTimeline:complexity",
+      "max": 39,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/timeline.go:func:validateTimeline:complexity",
+      "max": 29,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/timeline.go:func:validateTimelinePatch:complexity",
+      "max": 29,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.applyCanvasCanvasPlanInPlace:complexity",
+      "max": 78,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.applyCanvasCanvasPlanInPlace:lines",
+      "max": 218,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.applyCanvasExtendedOp:complexity",
+      "max": 52,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.applyCanvasExtendedOp:lines",
+      "max": 171,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.batchTableNodeFromDocument:complexity",
+      "max": 32,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasAttachStoryboardEdge:complexity",
+      "max": 36,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasCleanReferenceObject:complexity",
+      "max": 28,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasCopyGraph:complexity",
+      "max": 40,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasCopyGraph:lines",
+      "max": 150,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasManualGraphInputError:complexity",
+      "max": 26,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasPrevisApplyObjectPatch:complexity",
+      "max": 64,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasPrevisApplyObjectPatch:lines",
+      "max": 181,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasPrevisApplyPatchOperation:complexity",
+      "max": 126,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasPrevisApplyPatchOperation:lines",
+      "max": 405,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasPrevisValidateScene:complexity",
+      "max": 81,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasPrevisValidateScene:lines",
+      "max": 222,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasResetCopiedMetadata:complexity",
+      "max": 24,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasTLValue:complexity",
+      "max": 64,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.canvasTLValue:lines",
+      "max": 121,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.editCanvasDrawingDocument:complexity",
+      "max": 80,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.editCanvasDrawingDocument:lines",
+      "max": 235,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.validateCanvasBatchRowPatch:complexity",
+      "max": 23,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.validateCanvasDrawingValue:complexity",
+      "max": 29,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.validateCanvasStoryboardReferences:complexity",
+      "max": 21,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/commands/upstream_pure.go:func:planner.validateCanvasTldrawRecords:complexity",
+      "max": 44,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/connection/policy.go:func:Validate:complexity",
+      "max": 43,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/contract/generation.go:func:GenerationSpec.Validate:complexity",
+      "max": 50,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/layout/layout.go:func:Flow:complexity",
+      "max": 28,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/mediaversions/service.go:func:CheckAdmission:complexity",
+      "max": 37,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/operations.go:func:applyCanvasOperations:complexity",
+      "max": 68,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/operations.go:func:applyCanvasOperations:lines",
+      "max": 187,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/references/migrate.go:func:applyMigrationPlan:complexity",
+      "max": 43,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/references/migrate.go:func:collectMigrationPlans:complexity",
+      "max": 34,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/references/migrate.go:func:collectMigrationPlans:lines",
+      "max": 129,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/references/migrate.go:func:describeMigrationPlan:complexity",
+      "max": 36,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/references/migrate.go:func:describeMigrationPlan:lines",
+      "max": 145,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/references/reconcile.go:func:Reconcile:complexity",
+      "max": 30,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/references/reconcile.go:func:Reconcile:lines",
+      "max": 125,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/references/resolve.go:func:resolveIndexed:complexity",
+      "max": 97,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/references/resolve.go:func:resolveIndexed:lines",
+      "max": 261,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/repair_asset_bytes.go:func:RepairAssetBytes.func1:complexity",
+      "max": 23,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/repair_resources.go:func:RepairCanvasResources:complexity",
+      "max": 27,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/canvas/user_asset_client_payload.go:func:ClientAssetPayload:complexity",
+      "max": 30,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/database/migrations.go:func:migrateDramaSegmentProduction:complexity",
+      "max": 27,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/database/migrations_lessons_memory.go:func:migrateOwnerLessons:complexity",
+      "max": 21,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/database/migrations_media_versions.go:func:migrateCanvasMediaVersions:complexity",
+      "max": 22,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/database/schema.go:func:migrateLogicalRoutesToChannelModels:complexity",
+      "max": 32,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/generation/resource_placeholders.go:func:ResolveResourcePlaceholders.func1:complexity",
+      "max": 34,
+      "reason": "Step 11 资源占位符解析迁往 generation，沿用或降低原有度量；见 baseline-moves.json"
+    },
+    {
+      "id": "internal/generation/resource_placeholders.go:func:ResolveResourcePlaceholders:lines",
+      "max": 141,
+      "reason": "Step 11 资源占位符解析迁往 generation，沿用或降低原有度量；见 baseline-moves.json"
+    },
+    {
+      "id": "internal/handler/auth.go:func:proxySystemRequestPath:complexity",
+      "max": 47,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/handler/auth.go:func:proxySystemRequestPath:lines",
+      "max": 193,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/handler/plugin.go:func:RegisterPluginRoutes:lines",
+      "max": 216,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/handler/project_asset_routes.go:func:registerProjectAssetRoutes:lines",
+      "max": 209,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/handler/routes.go:func:RegisterTaskRoutes:lines",
+      "max": 165,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/handler/security.go:func:authorizeCustomRelay:complexity",
+      "max": 60,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/handler/security.go:func:authorizeSystemProxy:complexity",
+      "max": 34,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/hostupdate/version.go:func:compareParsedVersions:complexity",
+      "max": 27,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/observability/aggregator.go:func:Aggregator.Snapshot:complexity",
+      "max": 39,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/platform/runtime_policy.go:func:validateRuntimePolicy:complexity",
+      "max": 67,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/platform/runtime_policy.go:func:validateRuntimePolicy:lines",
+      "max": 124,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/plugincenter/registry.go:func:Runtime.Install:complexity",
+      "max": 27,
+      "reason": "Step 11 插件运行时职责迁出，原分支与额度不增长；见 baseline-moves.json"
+    },
+    {
+      "id": "internal/plugincenter/reload.go:func:Runtime.reload:complexity",
+      "max": 50,
+      "reason": "Step 11 插件运行时职责迁出，原分支与额度不增长；见 baseline-moves.json"
+    },
+    {
+      "id": "internal/plugincenter/reload.go:func:Runtime.reload:lines",
+      "max": 181,
+      "reason": "Step 11 插件运行时职责迁出，原分支与额度不增长；见 baseline-moves.json"
+    },
+    {
+      "id": "internal/plugincenter/runtime.go:func:Runtime.bootstrapBuiltInPlugins:complexity",
+      "max": 33,
+      "reason": "Step 11 插件运行时职责迁出，原分支与额度不增长；见 baseline-moves.json"
+    },
+    {
+      "id": "internal/plugincenter/runtime.go:func:Runtime.bootstrapBuiltInPlugins:lines",
+      "max": 123,
+      "reason": "Step 11 插件运行时职责迁出，原分支与额度不增长；见 baseline-moves.json"
+    },
+    {
+      "id": "internal/production/segment_prompt.go:func:SegmentVideoPrompt:complexity",
+      "max": 50,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/production/segment_prompt.go:func:SegmentVideoPrompt:lines",
+      "max": 154,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/production/storyboard_import.go:func:parseStoryboardTable:complexity",
+      "max": 21,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/production/storyboard_import.go:func:storyboardRow:complexity",
+      "max": 35,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/prompts/style_profile.go:func:ValidateStyleProfileJSON:complexity",
+      "max": 53,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/protocol/builtin_agnes.go:func:buildAgnesV25Body:complexity",
+      "max": 43,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/protocol/expression.go:func:evaluateManifestOperator:complexity",
+      "max": 118,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/protocol/expression.go:func:evaluateManifestOperator:lines",
+      "max": 371,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/protocol/image_parameters.go:func:ImageParameter.Accepts:complexity",
+      "max": 23,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/protocol/image_parameters.go:func:ResolveImageParameters:complexity",
+      "max": 31,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/protocol/image_parameters.go:func:ValidateImageParameters:complexity",
+      "max": 27,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/protocol/manifest.go:func:ValidateManifest:complexity",
+      "max": 68,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/protocol/manifest.go:func:ValidateManifest:lines",
+      "max": 126,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/protocol/manifest_adapter.go:func:manifestAdapter.parse:complexity",
+      "max": 28,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/protocol/manifest_request.go:func:applyManifestTransform:complexity",
+      "max": 52,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/protocol/package.go:func:readPluginPackage:complexity",
+      "max": 25,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/provider/bailian/discovery.go:func:Discovery.getExtendedModels:lines",
+      "max": 294,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/providercatalog/catalog.go:func:normalizeProvider:complexity",
+      "max": 25,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/agent_admission.go:func:Repository.ClaimPiAgentFair.func1:complexity",
+      "max": 34,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/agent_admission.go:func:Repository.ClaimPiAgentFair.func1:lines",
+      "max": 144,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/agent_admission.go:func:Repository.ClaimPiAgentFair:lines",
+      "max": 151,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/canvas_history.go:func:Repository.CaptureCanvasSnapshot:complexity",
+      "max": 26,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/cloud_agent.go:func:Repository.MutateCloudAgent.func1:complexity",
+      "max": 52,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/cloud_agent.go:func:Repository.MutateCloudAgent.func1:lines",
+      "max": 154,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/cloud_agent.go:func:Repository.MutateCloudAgent:lines",
+      "max": 156,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/cloud_agent_pi_session.go:func:Repository.AppendCloudAgentPiSessionEntries:complexity",
+      "max": 34,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/finance_billing.go:func:Repository.RestoreRefundedBillingOrder.func1:complexity",
+      "max": 22,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/finance_billing.go:func:Repository.settleBillingOrder.func1:complexity",
+      "max": 49,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/finance_billing.go:func:Repository.settleBillingOrder.func1:lines",
+      "max": 208,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/finance_billing.go:func:Repository.settleBillingOrder:lines",
+      "max": 235,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/logical_models.go:func:Repository.SwitchTaskLogicalRoute.func1:complexity",
+      "max": 22,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/payment.go:func:Repository.CompletePaymentOrder.func1:complexity",
+      "max": 21,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/payment.go:func:Repository.CreatePaymentOrderWithProductReservation.func1:complexity",
+      "max": 24,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/repository_projects.go:func:Repository.DeleteProject.func1:complexity",
+      "max": 23,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/repository_shots_workflows.go:func:Repository.RegisterWorkflowTaskOutput.func1:complexity",
+      "max": 30,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/resource_cleanup.go:func:Repository.DeleteDetachedResources.func1:complexity",
+      "max": 21,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/resource_reference.go:func:Repository.DeleteAssetsAndResources.func1:complexity",
+      "max": 23,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/resource_reference.go:func:Repository.ResourceReferenceSnapshotExcludingAssets:complexity",
+      "max": 60,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/resource_reference.go:func:Repository.ResourceReferenceSnapshotExcludingAssets:lines",
+      "max": 285,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/repository/skill_curation.go:func:Repository.SkillCuration:complexity",
+      "max": 21,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/skills/skill_curation.go:func:Service.UpdateSkillCuration.func1:complexity",
+      "max": 33,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/skills/skill_packages_archive.go:func:normalizeSkillArchiveRoot:complexity",
+      "max": 21,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/skills/skill_packages_edit.go:func:applySkillFileOperation:complexity",
+      "max": 21,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/skills/skill_packages_files.go:func:validateSkillPackageSnapshot:complexity",
+      "max": 25,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/skills/skill_packages_import.go:func:parseSkillUploadArchives:complexity",
+      "max": 22,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/skills/skills_builtin.go:func:loadBuiltinSkillPackagesFromFS:complexity",
+      "max": 22,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/skills/skills_builtin.go:func:parseBuiltinSkillMetadata:complexity",
+      "max": 26,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/sms/service.go:func:validateTemplates:complexity",
+      "max": 21,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/task/canvasbinding/emotion.go:func:CompositeEmotion:complexity",
+      "max": 25,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/task/canvasbinding/generate/main.go:func:ts:complexity",
+      "max": 23,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/task/canvasbinding/previs.go:func:Service.SubmitPrevis.func1:complexity",
+      "max": 22,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/task/canvasbinding/service.go:func:Service.Submit.func1:complexity",
+      "max": 61,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/task/canvasbinding/service.go:func:Service.Submit.func1:lines",
+      "max": 206,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/task/canvasbinding/service.go:func:Service.Submit:lines",
+      "max": 238,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/task/canvasbinding/structured.go:func:validateConsumer:complexity",
+      "max": 38,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/timeline/render_plan.go:func:BuildRenderFFmpegArgs:complexity",
+      "max": 23,
+      "reason": "由 app/timeline_render_plan.go 迁入的存量复杂度，见 baseline-moves.json；拆分分支后同步下调或删除本条"
+    },
+    {
+      "id": "internal/workbench/catalog.go:func:normalizeCatalogConfig:complexity",
+      "max": 22,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/workbench/tasks.go:func:Service.ResolveTask:complexity",
+      "max": 52,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/workbench/tasks.go:func:Service.ResolveTask:lines",
+      "max": 150,
+      "reason": "存量长函数：拆出步骤，行数下降后同步下调或删除本条"
+    },
+    {
+      "id": "internal/workbench/tasks.go:func:validateTaskCapabilities:complexity",
+      "max": 24,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "payment-plugins/bill.go:func:trustedDownloadURLWithPolicy:complexity",
+      "max": 23,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    },
+    {
+      "id": "payment-plugins/epay.go:func:EpayProvider.VerifyNotification:complexity",
+      "max": 21,
+      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
+    }
   ]
 }

@@ -58,8 +58,6 @@ type canvasVideoNodeCapability = canvasruntime.VideoNodeCapability
 
 var acceptedSemanticRatio = canvasruntime.AcceptedSemanticRatio
 
-type CloudAgentUndoResult = runops.UndoResult
-
 func creationObjects(value any) (map[string]map[string]any, error) {
 	return cpapp.DecodeObjects(value)
 }

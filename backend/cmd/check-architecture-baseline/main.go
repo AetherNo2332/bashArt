@@ -54,7 +54,7 @@ func run(base string, writeCapability bool) error {
 		return err
 	}
 	findings = append(findings, appFindings...)
-	capabilityFindings, err := checkCapabilityDependencies(backend, base)
+	capabilityFindings, capabilityWarnings, err := checkCapabilityDependencies(backend, base)
 	if err != nil {
 		return err
 	}
@@ -79,7 +79,9 @@ func run(base string, writeCapability bool) error {
 		return err
 	}
 	findings = append(findings, cmdCompositionFindings...)
-	return reportFindings(findings, appWarnings)
+	allWarnings := append(appWarnings, capabilityWarnings...)
+	return reportFindings(findings, allWarnings)
+
 }
 
 // checkStandardBaselines compares the size/complexity baseline with the
@@ -179,49 +181,64 @@ func checkAppShrink(backend, base string) ([]architecture.Finding, []architectur
 
 // checkCapabilityDependencies applies the O3 ratchet. A base without the file
 // predates the rule, so the first introduction only checks the current tree;
-// after that, new entries fail and removals stay allowed.
-func checkCapabilityDependencies(backend, base string) ([]architecture.Finding, error) {
+// after that, new entries, raised targets and removed targets fail, while
+// removals and target reductions stay allowed.
+func checkCapabilityDependencies(backend, base string) ([]architecture.Finding, []architecture.Finding, error) {
 	body, err := os.ReadFile(filepath.Join(backend, "internal/architecture/capability_dependency_baseline.json"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	current, err := architecture.DecodeCapabilityDependencyBaseline(body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	findings := []architecture.Finding{}
 	previousBody, showErr := exec.Command("git", "show", base+":backend/internal/architecture/capability_dependency_baseline.json").Output()
 	if showErr == nil {
 		previous, decodeErr := architecture.DecodeCapabilityDependencyBaseline(previousBody)
 		if decodeErr != nil {
-			return nil, decodeErr
+			return nil, nil, decodeErr
 		}
 		findings = append(findings, architecture.CompareCapabilityDependencyBaselines(previous, current)...)
 	} else if exec.Command("git", "cat-file", "-e", base+":backend/internal/architecture/capability_dependency_baseline.json").Run() == nil {
-		return nil, fmt.Errorf("base capability dependency baseline unavailable: %s", base)
+		return nil, nil, fmt.Errorf("base capability dependency baseline unavailable: %s", base)
 	}
-	checked, err := architecture.CheckCapabilityDependencies(backend, current)
+	report, err := architecture.CheckCapabilityDependenciesReport(backend, current)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return append(findings, checked...), nil
+	return append(findings, report.Findings...), report.Warnings, nil
 }
 
 // writeCapabilityDependencyBaseline regenerates only the O3 baseline. Reasons
 // keep the original rule and target so reviewers can map each entry to the
 // migration that must delete it. Agent and drama entries are rejected by the
-// encoder, so the new roots stay at zero debt.
+// encoder, so the new roots stay at zero debt. The target is taken from the
+// real scan and may never be raised: a generator that sees more debt than the
+// committed target fails instead of silently loosening the gate.
 func writeCapabilityDependencyBaseline() error {
 	backend, err := backendRoot()
 	if err != nil {
 		return err
 	}
+	file := filepath.Join(backend, "internal/architecture/capability_dependency_baseline.json")
 	findings, err := architecture.ScanCapabilityDependencies(backend)
 	if err != nil {
 		return err
 	}
+	target := len(findings)
+	if previousBody, readErr := os.ReadFile(file); readErr == nil {
+		previous, decodeErr := architecture.DecodeCapabilityDependencyBaseline(previousBody)
+		if decodeErr != nil {
+			return decodeErr
+		}
+		if previous.Target != nil && target > *previous.Target {
+			return fmt.Errorf("refusing to raise O3 target from %d to %d; clear debt first", *previous.Target, target)
+		}
+	}
 	baseline := architecture.CapabilityDependencyBaseline{
 		Version:    1,
+		Target:     &target,
 		Allowances: make([]architecture.CapabilityDependencyAllowance, 0, len(findings)),
 	}
 	for _, finding := range findings {
@@ -234,10 +251,10 @@ func writeCapabilityDependencyBaseline() error {
 	if err != nil {
 		return err
 	}
-	if err = os.WriteFile(filepath.Join(backend, "internal/architecture/capability_dependency_baseline.json"), body, 0o600); err != nil {
+	if err = os.WriteFile(file, body, 0o600); err != nil {
 		return err
 	}
-	fmt.Printf("wrote %d capability dependency baseline entries\n", len(baseline.Allowances))
+	fmt.Printf("wrote %d capability dependency baseline entries (target %d)\n", len(baseline.Allowances), target)
 	return nil
 }
 

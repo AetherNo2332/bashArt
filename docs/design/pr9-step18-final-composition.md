@@ -27,4 +27,39 @@
 
 最终本地提交后验证：改动文件 gofmt、architecture 与 check-architecture-baseline、跨版本基线、全仓 vet/build、handler/server/bootstrap/agent/canvas 与迁出核心域的业务回归。PostgreSQL、Redis、SIGTERM、真实 Provider 或浏览器验收按实际环境执行，未具备的外部条件明确登记，不能计为通过。
 
-当前仍在集成，尚无 Step 18 最终提交或最终验收结论。
+## 最终提交与本地验收记录（2026-12-10）
+
+Step 18 实现提交 `9aada8da2`，已由 merge `6ee3a1fce` 合入本地 `codex/local-changes-bundle-pr9`。本轮在 `9aada8da2` 之后的 HEAD 上做迁移归属审计与本地门禁复核：
+
+| 检查项 | 实测结果 | 证据 |
+| --- | --- | --- |
+| `internal/app` 清零 | 通过：目录无 Go 文件；`app_shrink_baseline.json` 为 `{"version":2,"target":0,"files":[]}` | `git ls-tree HEAD backend/internal/app`、守卫基线文件 |
+| 生产代码零 app 导入 | 通过：全仓生产 Go 文件无 `yingce/backend/internal/app` 导入 | `grep` 生产文件（排除 `_test.go`） |
+| `internal/service` 别名闭环 | 通过：`aliases_*.go` 不再指向 `internal/app` | `grep -rn internal/app internal/service/` |
+| 架构守卫测试 | 通过：`go test ./internal/architecture/... ./cmd/check-architecture-baseline/...` exit 0 | 本地实测 9.044s / 5.568s |
+| 跨版本基线 `--base origin/main` | 未执行成功：本地 `origin/main` ref 不可用，报 `base baseline unavailable` | 本地实测；非代码回归，需在具备该 ref 的 CI/VM3 补跑 |
+| `go vet` / `go build` 全仓 | 本轮未重跑；merge `6ee3a1fce` 当时 `go build ./...` 0 error | 工作日志 2026-12-10 |
+| 真实 Provider / PG / SIGTERM | 未验收，按既定口径登记为未具备外部条件 | 本文件验收门禁第 28 行 |
+
+### 迁移归属审计：并非全部是领域归类
+
+按 `git show --find-renames --find-copies` 对 step 14–18 逐个核对，结论是**分层处理，不是统一归类**：
+
+| Step | 迁出对象 | 落点 | 判定 |
+| --- | --- | --- | --- |
+| 14 | 后台模型渠道、宿主设置 | `channeladmin/runtime_*`、`logicalmodel/runtime_*`、`storage/settingsapp`、`policysettings/secret|websearch`、`assets/adminstorage`、`hostupdate/admin`、`skills/defaults` | 真归类：语义 owns 明确，重命名相似度 51–98%，配套 handler 窄端口测试 |
+| 15 | 电商、资源存储、内容生产 | `ecommerceagent/application`、`ecommercecatalog/application`、`assets/resource`、`drama/application_*`、`project/application`、`transcode` | 真归类：40+ 短剧文件按领域归位，新增 ports/contracts |
+| 16 | task、provider 执行 | `task/application/*`、`provider/transport/*`、`tools/workflow/application`、`provider/text/geminicache` | 真归类：任务与渠道执行 owner 分离，VM3 五项门禁全绿 |
+| 17 | agent runtime、canvas runtime | `agent/capabilitiesview|message|wake`、`canvas/agentadapter/{runops,mediaflow,canvasruntime}` | 真归类：83 个原文件按通用能力 / 画布适配拆分 |
+| 18 | 最后 34 个 cloud agent 生产文件 + 597 个测试 | **双轨**：89 个新 owner 文件进 `internal/agent/{pi,context,budget,runlife}`；34 个 `cloud_agent_*.go` 与 `service.go` 以 R051–R090 相似度 rename 到 `cmd/server/bootstrap/`，测试统一改 `legacy_*_test.go` | **部分机械搬运**：`internal/app` 债务容器改名为 `cmd/server/bootstrap`，未逐项归入业务域 |
+
+Step 18 的量化事实：删除 app 文件 635 个（生产 38 + 测试 597），其中 624 个被识别为 rename 且目标为 `cmd/server/bootstrap`。`bootstrap` 现有 198 个生产文件 / 35,344 行、599 个 `legacy_*_test.go`。`app_shrink` 守卫只核对 `internal/app` 文件清单，**不校验迁入包是否语义归属正确**，因此"app=0"不能单独证明"逻辑已分门别类"。
+
+另需注意：提交 `aba98d41e` 删除了 `fileLineLimit = 600` 与 `baseline.json` 中 15 条 `file_lines` 条目（含 step 18 搬入的两个 601 行文件），且同步改写 `AGENTS.md` 为"文件按功能职责组织、不设物理行数上限"。该改动消除了对搬运文件的硬性拆分压力，但使函数 120 行 / 复杂度 20 成为唯一残余代码体量门禁。
+
+### 遗留风险
+
+1. `cmd/server/bootstrap` 承接 35,344 行生产代码，其中 `cloud_agent_business.go`（572 行）、`cloud_agent_output_recovery.go`（574 行）、`cloud_agent_runtime.go`（601 行）等仍含业务规则而非纯装配；组合根与业务规则的边界尚未彻底收口。
+2. 599 个测试集中到 `bootstrap` 包（前缀 `legacy_`），测试归属没有随业务域迁移。
+3. 跨版本基线、真实 Provider / PG / SIGTERM 门禁尚未在具备条件的环境完成，Step 18 的完整退出条件仍未关闭。
+

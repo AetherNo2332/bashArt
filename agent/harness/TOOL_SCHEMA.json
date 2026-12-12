@@ -1614,32 +1614,6 @@
     },
     {
       "function": {
-        "description": "撤销或重做本次运行的最新画布变更；画布有后续修改时返回冲突。已提交生成任务和费用不可撤销。",
-        "name": "canvas_undo",
-        "parameters": {
-          "additionalProperties": false,
-          "properties": {},
-          "required": [],
-          "type": "object"
-        }
-      },
-      "type": "function"
-    },
-    {
-      "function": {
-        "description": "撤销或重做本次运行的最新画布变更；画布有后续修改时返回冲突。已提交生成任务和费用不可撤销。",
-        "name": "canvas_redo",
-        "parameters": {
-          "additionalProperties": false,
-          "properties": {},
-          "required": [],
-          "type": "object"
-        }
-      },
-      "type": "function"
-    },
-    {
-      "function": {
         "description": "改当前集画布所属短剧的资产：create 建角色/道具/场景行，update 改设定或解锁（assetId 必填）；批准后执行并刷新资产卡。",
         "name": "shortplay_asset",
         "parameters": {

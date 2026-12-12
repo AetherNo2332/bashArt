@@ -10,11 +10,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"yingce/backend/internal/canvas/capability"
 	"yingce/backend/internal/model"
 )
-
-var canvasOperationFields = []string{"title", "projectId", "chatSessions", "activeChatId", "starterMode", "appearance", "backgroundMode", "showImageInfo", "previsScenes", "timeline", "idCounters", "edgePresentation"}
-var canvasOptionalOperationFields = map[string]struct{}{"projectId": {}, "starterMode": {}, "appearance": {}, "timeline": {}, "edgePresentation": {}}
 
 // CanvasOperationsRequest is the durable write envelope shared by the editor,
 // Agent and media callbacks. MutationID is the retry identity: a lost response
@@ -82,7 +80,7 @@ func DiffCanvasDocuments(before, after map[string]any) []CanvasOperation {
 		}
 	}
 	operations = append(operations, diffCanvasConnectionsIfLegacy(before, after)...)
-	for _, field := range canvasOperationFields {
+	for _, field := range capability.DocumentFields().Ordered() {
 		if !jsonEqual(before[field], after[field]) {
 			operations = append(operations, CanvasOperation{Type: "set_field", Field: field, Value: jsonRawValue(after[field]), BeforeValue: jsonRawValue(before[field])})
 		}
@@ -199,6 +197,112 @@ func setCanvasPath(target map[string]any, path string, raw json.RawMessage) erro
 // canvasNodeBookkeepingFields 是节点顶层的写入簿记字段，补丁按后写覆盖，不参与冲突基线校验。
 var canvasNodeBookkeepingFields = map[string]struct{}{"updatedAt": {}}
 
+// canvasFieldGateRegistry 只消费 capability 的声明，写核不另建字段表。
+var canvasFieldGateRegistry = capability.BuiltinRegistry()
+
+// canvasFieldGateSystemPath 列出写核运行时必需的系统路径。它们不经过 Fields 白名单：
+// id 仍由 immutable 检查单独拒绝，updatedAt 是服务端簿记，task* 与任务结果的
+// 仲裁范围全部来自 capability.TaskRules() 声明。
+func canvasFieldGateSystemPath(path string) bool {
+	if path == "id" {
+		return true
+	}
+	if _, bookkeeping := canvasNodeBookkeepingFields[path]; bookkeeping {
+		return true
+	}
+	return isTaskResultPath(path) || canvasFieldGateTaskProgressPath(path)
+}
+
+// 服务端任务观察者还会写 progress；它与结果字段同属 capability 声明的运行时路径。
+func canvasFieldGateTaskProgressPath(path string) bool {
+	return path == capability.TaskRules().ProgressPath
+}
+
+func canvasFieldGateResolveDescriptorStrict(node map[string]any) (capability.Descriptor, error) {
+	nodeType := canvasString(node["type"])
+	if strings.TrimSpace(nodeType) == "" {
+		return capability.Descriptor{}, canvasOperationConflict("节点缺少 type，字段门拒绝写入")
+	}
+	metadata, _ := node["metadata"].(map[string]any)
+	workflowKind := ""
+	if metadata != nil {
+		workflowKind = canvasString(metadata["workflowKind"])
+	}
+	descriptor, ok := canvasFieldGateRegistry.ResolveNode(nodeType, workflowKind)
+	if !ok {
+		return capability.Descriptor{}, canvasOperationConflict("节点类型 %q 未注册，字段门拒绝写入", nodeType)
+	}
+	return descriptor, nil
+}
+
+// canvasFieldGateResolveDescriptor 是写核字段门的节点类型解析入口。生产路径始终使用
+// 严格解析；测试可通过替换该变量钉住不同场景，不改变生产代码的裁决口径。
+var canvasFieldGateResolveDescriptor = canvasFieldGateResolveDescriptorStrict
+
+// canvasWritableFieldPath 按内核声明源判定 dotted path 是否可写。集合字段按父字段的
+// Writable 放行，其 Element 声明的子路径（含递归前缀）视为该父字段的合法写入路径。
+func canvasWritableFieldPath(fields capability.Fields, path string) bool {
+	for _, field := range fields.Writable() {
+		if field.Path == path {
+			return true
+		}
+		if field.Kind == capability.KindCollection && strings.HasPrefix(path, field.Path+".") {
+			rest := strings.TrimPrefix(path, field.Path+".")
+			if canvasDeclaredElementPath(field.Element, rest) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func canvasDeclaredElementPath(fields capability.Fields, path string) bool {
+	for _, field := range fields {
+		if field.Path == path {
+			return true
+		}
+		if field.Kind == capability.KindCollection && strings.HasPrefix(path, field.Path+".") {
+			if canvasDeclaredElementPath(field.Element, strings.TrimPrefix(path, field.Path+".")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func canvasFieldGateAllowsPath(node map[string]any, path string) error {
+	if canvasFieldGateSystemPath(path) {
+		return nil
+	}
+	descriptor, err := canvasFieldGateResolveDescriptor(node)
+	if err != nil {
+		return err
+	}
+	if !canvasWritableFieldPath(descriptor.Fields, path) {
+		return canvasOperationConflict("节点字段 %q 未在 capability 中声明为可写", path)
+	}
+	return nil
+}
+
+// canvasTaskMergeEligible 是否允许任务时间戳/结果按声明的策略仲裁，完全由
+// capability 声明与本次操作的 patch/before 推导，调用方无法用布尔参数改写。
+func canvasTaskMergeEligible(node map[string]any, patch, before map[string]json.RawMessage) bool {
+	return hasTaskIdentityFence(node, before) && taskTimestampPatchIsMergeable(patch, before)
+}
+
+// canvasFieldGateApplyPath 是字段门后的唯一补丁写入点。策略从 capability
+// 声明解析：timestamp 字段声明 lww-timestamp 且任务围栏成立时走单调合并。
+func canvasFieldGateApplyPath(node map[string]any, path string, raw json.RawMessage, patch, before map[string]json.RawMessage) error {
+	if err := canvasFieldGateAllowsPath(node, path); err != nil {
+		return err
+	}
+	rules := capability.TaskRules()
+	if path == rules.TimestampPath && capability.TaskTimestampField().MergePolicy == capability.MergePolicyLWWTimestamp && canvasTaskMergeEligible(node, patch, before) {
+		return mergeTimestampMonotonically(node, rules.TimestampPath, raw)
+	}
+	return setCanvasPath(node, path, raw)
+}
+
 func canvasOperationConflict(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrCanvasOperationConflict, fmt.Sprintf(format, args...))
 }
@@ -228,7 +332,8 @@ func canvasPathValue(target map[string]any, path string) (any, bool) {
 }
 
 func hasTaskIdentityFence(node map[string]any, before map[string]json.RawMessage) bool {
-	raw, ok := before["metadata.taskId"]
+	rules := capability.TaskRules()
+	raw, ok := before[rules.FencePath]
 	if !ok {
 		return false
 	}
@@ -236,13 +341,14 @@ func hasTaskIdentityFence(node map[string]any, before map[string]json.RawMessage
 	if json.Unmarshal(raw, &taskID) != nil || strings.TrimSpace(taskID) == "" {
 		return false
 	}
-	actual, exists := canvasPathValue(node, "metadata.taskId")
+	actual, exists := canvasPathValue(node, rules.FencePath)
 	currentTaskID, ok := actual.(string)
 	return exists && ok && currentTaskID == taskID
 }
 
 func taskTimestampPatchIsMergeable(patch map[string]json.RawMessage, before map[string]json.RawMessage) bool {
-	raw, ok := patch["metadata.taskUpdatedAt"]
+	rules := capability.TaskRules()
+	raw, ok := patch[rules.TimestampPath]
 	if !ok || string(raw) == "null" {
 		return false
 	}
@@ -250,14 +356,14 @@ func taskTimestampPatchIsMergeable(patch map[string]json.RawMessage, before map[
 	if json.Unmarshal(raw, &timestamp) != nil || strings.TrimSpace(timestamp) == "" {
 		return false
 	}
-	if _, hasTaskIDPatch := patch["metadata.taskId"]; hasTaskIDPatch {
+	if _, hasFencePatch := patch[rules.FencePath]; hasFencePatch {
 		return false
 	}
-	if _, hasWholeMetadataPatch := patch["metadata"]; hasWholeMetadataPatch {
+	if _, hasWholeMetadataPatch := patch[rules.MetadataRoot()]; hasWholeMetadataPatch {
 		return false
 	}
-	_, hasTaskIDBefore := before["metadata.taskId"]
-	return hasTaskIDBefore
+	_, hasFenceBefore := before[rules.FencePath]
+	return hasFenceBefore
 }
 
 // canvasPatchAlreadyApplied 判断补丁路径的当前值是否已等于目标值。
@@ -271,7 +377,9 @@ func canvasPatchAlreadyApplied(node map[string]any, patch map[string]json.RawMes
 	return canvasExpectedValueMatches(actual, exists, desired)
 }
 
-func mergeTaskUpdatedAtMonotonically(node map[string]any, raw json.RawMessage) error {
+// mergeTimestampMonotonically 实现 MergePolicyLWWTimestamp：RFC3339Nano 解析失败
+// 或空串拒绝、旧时间戳不回退、同值幂等。具体路径由声明提供，不在这里写死。
+func mergeTimestampMonotonically(node map[string]any, path string, raw json.RawMessage) error {
 	var incoming string
 	if err := json.Unmarshal(raw, &incoming); err != nil || strings.TrimSpace(incoming) == "" {
 		return errors.New("任务更新时间无效")
@@ -280,7 +388,7 @@ func mergeTaskUpdatedAtMonotonically(node map[string]any, raw json.RawMessage) e
 	if err != nil {
 		return errors.New("任务更新时间无效")
 	}
-	current, exists := canvasPathValue(node, "metadata.taskUpdatedAt")
+	current, exists := canvasPathValue(node, path)
 	if exists {
 		currentText, ok := current.(string)
 		if !ok {
@@ -294,7 +402,7 @@ func mergeTaskUpdatedAtMonotonically(node map[string]any, raw json.RawMessage) e
 			return nil
 		}
 	}
-	return setCanvasPath(node, "metadata.taskUpdatedAt", raw)
+	return setCanvasPath(node, path, raw)
 }
 
 func canvasExpectedValueMatches(actual any, exists bool, expected json.RawMessage) bool {
@@ -367,7 +475,9 @@ func applyCanvasOperations(payload map[string]json.RawMessage, operations []Canv
 			if index < 0 {
 				return canvasObjectMissing(op.ID)
 			}
-			mergeTaskTimestamp := hasTaskIdentityFence(nodes[index], op.Before) && taskTimestampPatchIsMergeable(op.Patch, op.Before)
+			taskMerge := canvasTaskMergeEligible(nodes[index], op.Patch, op.Before)
+			rules := capability.TaskRules()
+			resultPolicy := capability.TaskResultField().MergePolicy == capability.MergePolicyTaskFence
 			for path, expected := range op.Before {
 				if path == "id" {
 					return fmt.Errorf("节点 ID 不可修改")
@@ -377,10 +487,10 @@ func applyCanvasOperations(payload map[string]json.RawMessage, operations []Canv
 				if _, bookkeeping := canvasNodeBookkeepingFields[path]; bookkeeping {
 					continue
 				}
-				// Task timestamps are produced by independent task observers. When the
-				// task identity is fenced by the same operation's before map, merge the
-				// timestamp monotonically instead of treating observer order as content.
-				if path == "metadata.taskUpdatedAt" && mergeTaskTimestamp {
+				// Task timestamps and results are produced by independent observers.
+				// When the declared task fence holds, newer results skip the CAS
+				// baseline instead of treating observer order as a content conflict.
+				if taskMerge && (path == rules.TimestampPath || (resultPolicy && taskResultPatchIsNewer(nodes[index], op.Patch) && isTaskResultPath(path))) {
 					continue
 				}
 				actual, exists := canvasPathValue(nodes[index], path)
@@ -400,13 +510,7 @@ func applyCanvasOperations(payload map[string]json.RawMessage, operations []Canv
 			}
 			sort.Strings(keys)
 			for _, path := range keys {
-				if path == "metadata.taskUpdatedAt" && mergeTaskTimestamp {
-					if err := mergeTaskUpdatedAtMonotonically(nodes[index], op.Patch[path]); err != nil {
-						return err
-					}
-					continue
-				}
-				if err := setCanvasPath(nodes[index], path, op.Patch[path]); err != nil {
+				if err := canvasFieldGateApplyPath(nodes[index], path, op.Patch[path], op.Patch, op.Before); err != nil {
 					return err
 				}
 			}
@@ -498,29 +602,28 @@ func applyCanvasOperations(payload map[string]json.RawMessage, operations []Canv
 			// mutation ID and payload can be replayed safely after an upgrade. The
 			// expected-value check below still rejects the write when the server
 			// field is present, so this compatibility path cannot overwrite a value.
+			fieldSpec, _ := capability.DocumentField(op.Field)
 			value := op.Value
 			if len(value) == 0 {
-				if _, optional := canvasOptionalOperationFields[op.Field]; !optional {
+				if !fieldSpec.Optional {
 					return fmt.Errorf("画布字段操作缺少 value: 字段 %q", op.Field)
 				}
 				value = json.RawMessage("null")
 			}
 			beforeValue := op.BeforeValue
 			if len(beforeValue) == 0 {
-				if _, optional := canvasOptionalOperationFields[op.Field]; !optional {
+				if !fieldSpec.Optional {
 					return fmt.Errorf("画布字段操作缺少 beforeValue: 字段 %q", op.Field)
 				}
 				beforeValue = json.RawMessage("null")
 			}
 			current, exists := rawJSON(payload[op.Field]), payload[op.Field] != nil
-			if !canvasExpectedValueMatches(current, exists, beforeValue) && !canvasExpectedValueMatches(current, exists, value) {
-				return canvasOperationConflict("画布字段 %q 已被其他写入修改", op.Field)
+			// high-water 字段按声明做 per-prefix max；未声明字段继续整值 CAS。
+			// 重放仍由 mutationId/receipt 负责，不被 max merge 掩盖。
+			if err := applyCanvasSetField(payload, fieldSpec, value, beforeValue, current, exists); err != nil {
+				return err
 			}
-			if string(value) == "null" {
-				delete(payload, op.Field)
-			} else {
-				payload[op.Field] = append(json.RawMessage(nil), value...)
-			}
+
 		default:
 			return fmt.Errorf("不支持的画布操作")
 		}
@@ -558,12 +661,8 @@ func indexOfCanvasObject(items []map[string]any, id string) int {
 }
 
 func allowedCanvasOperationField(field string) bool {
-	for _, allowed := range canvasOperationFields {
-		if field == allowed {
-			return true
-		}
-	}
-	return false
+	_, declared := capability.DocumentField(field)
+	return declared
 }
 
 func allowedCreateCanvasOperationField(field string) bool {

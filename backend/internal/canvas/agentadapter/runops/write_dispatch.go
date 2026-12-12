@@ -25,7 +25,6 @@ type WriteDispatch interface {
 	BuildBoard(canvasruntime.Call) (json.RawMessage, error)
 	Ops(canvasruntime.Call) (json.RawMessage, error)
 	Bind(canvasruntime.Call, bool) (json.RawMessage, error)
-	History(canvasruntime.Call) (json.RawMessage, error)
 	Director(canvasruntime.Call) (DirectorWriteResult, error)
 	Arrange(canvasruntime.Call) (json.RawMessage, error)
 	Table(canvasruntime.Call) (json.RawMessage, error)
@@ -55,8 +54,6 @@ func DispatchCanvasWrite(port WriteDispatch, scope CanvasWriteScope, call canvas
 		out.Result, out.ToolError = port.Ops(call)
 	case canvasruntime.WriteBind:
 		out.Result, out.ToolError = port.Bind(call, scope.ContextBound)
-	case canvasruntime.WriteHistory:
-		out.Result, out.ToolError = port.History(call)
 	case canvasruntime.WriteDirector:
 		var result DirectorWriteResult
 		result, out.ToolError = port.Director(call)

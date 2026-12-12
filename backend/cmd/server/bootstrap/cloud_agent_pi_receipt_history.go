@@ -346,18 +346,6 @@ func (s *Host) ExecuteCanvasCommand(userID, canvasID, sessionID, command string)
 	return s.AgentCanvasCLI.ExecuteCanvasCommand(userID, canvasID, sessionID, command)
 }
 
-func prepareCloudAgentHistory(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall) (*canvasruntime.HistoryPlan, error) {
-	return canvasruntime.PrepareHistory(repo, userID, canvasID, runID, call)
-}
-func applyCloudAgentHistory(repo *repository.Repository, userID, canvasID, runID string, state *cloudAgentRuntime, call cloudAgentCall, policy platform.RuntimePolicySetting, services ...*Host) (any, error) {
-	return firstService(services...).applyCloudAgentHistory(repo, userID, canvasID, runID, state, call, policy)
-}
-func (s *Host) applyCloudAgentHistory(repo *repository.Repository, userID, canvasID, runID string, state *cloudAgentRuntime, call cloudAgentCall, policy platform.RuntimePolicySetting) (any, error) {
-	return canvasruntime.ApplyHistory(repo, userID, canvasID, runID, call, canvasDocumentWriter{policy: policy, service: s}, func(tx *repository.Repository, input canvasruntime.Mutation) error {
-		return emitCloudAgentCanvasChange(tx, runID, state, input)
-	})
-}
-
 // Canvas-owned wire identities retained for shared checkpoint consumers.
 type cloudAgentCanvasReadLedger = canvasruntime.CanvasReadLedger
 type cloudAgentCanvasWriteContext = canvasruntime.WriteContext

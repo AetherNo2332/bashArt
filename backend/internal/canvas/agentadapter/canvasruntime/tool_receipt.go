@@ -111,9 +111,6 @@ func cloudAgentCallPermitted(state *cloudAgentRuntime, call cloudAgentCall) bool
 var cloudAgentModelHiddenFields = map[string][]string{
 	// 导演写入结果仍可能携带内部快照字段（见 director tool）；防御性隐藏，避免回流模型。
 	cloudAgentDirectorTool: {"canvasId", "canvasSnapshotHash", "beforeCanvasSnapshotHash"},
-	// 撤销/重做的 operationId 是写入记录行 ID，没有工具接收它。
-	"canvas_undo": {"operationId", "canvasId"},
-	"canvas_redo": {"operationId", "canvasId"},
 }
 
 func cloudAgentWithoutModelHiddenFields(toolName string, fields map[string]any) map[string]any {

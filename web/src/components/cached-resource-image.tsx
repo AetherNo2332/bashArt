@@ -79,16 +79,16 @@ export function CachedResourceImage({ storageKey, src = "", fallback = null, loa
             }
             if (!candidate) throw new Error("图片地址为空");
             try {
-                await prepareCanvasImage(candidate, controller.signal);
+                await prepareCanvasImage(candidate, controller.signal, undefined, { variant });
             } catch (error) {
                 if (!remoteResource || variant !== "thumbnail") {
-                    if (!directImageResource && candidate !== src && src) await prepareCanvasImage(src, controller.signal);
+                    if (!directImageResource && candidate !== src && src) await prepareCanvasImage(src, controller.signal, undefined, { variant: "original" });
                     else throw error;
                 } else {
                     const access = await getResourceAccess(storageKey, "display", "original");
                     const originalURL = resolveResourceAccessURL(access.url);
                     if (!originalURL || originalURL === candidate) throw error;
-                    await prepareCanvasImage(originalURL, controller.signal);
+                    await prepareCanvasImage(originalURL, controller.signal, undefined, { variant: "original" });
                     candidate = originalURL;
                 }
             }
@@ -112,7 +112,7 @@ export function CachedResourceImage({ storageKey, src = "", fallback = null, loa
                 .then((url) => {
                     if (url && url !== cachedSrc) {
                         const controller = new AbortController();
-                        void prepareCanvasImage(url, controller.signal)
+                        void prepareCanvasImage(url, controller.signal, undefined, { variant: "original" })
                             .then(() => setDisplayed({ identity, src: url }))
                             .catch(() => {
                                 setFailedIdentity(identity);

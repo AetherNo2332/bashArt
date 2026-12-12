@@ -4,7 +4,6 @@ import { reduceAgentRun } from "@/lib/canvas/agent-run-state";
 import { agentRunErrorMessage } from "@/lib/canvas/agent-error-presentation";
 import { agentToolRetry, mergeAgentToolRetry } from "@/lib/canvas/agent-tool-retry";
 import { nativeSkillEventPresentation } from "@/lib/canvas/agent-tool-presentation";
-import { agentRunUndoneMessageId } from "@/lib/canvas/agent-run-undo";
 import { agentPermissionChangedText, agentPermissionModeValue } from "@/lib/canvas/agent-permission-switch";
 import { mergeAgentMediaBatchProgress } from "@/lib/agent/cloud-agent-media-batch";
 import { agentAssistantFinality, agentControlMessage } from "@/lib/agent/chat-types";
@@ -89,10 +88,6 @@ export function applyAgentEvent(
     if (event.type === "canvas_contention") {
         // 用户与 Agent 同时编辑：画布持续变化，Agent 暂停询问用户。这是状态提示，不是错误。
         setMessages((current) => appendUniqueMessage(current, { id: event.eventId, role: "system", text: "画布一直在变化，Agent 已暂停等你", detail: { ...payload, eventType: event.type } }));
-        return;
-    }
-    if (event.type === "canvas_undone" && payload.scope === "run") {
-        setMessages((current) => appendUniqueMessage(current, { id: agentRunUndoneMessageId(event.runId), role: "system", text: "已撤销本次修改", detail: { ...payload, eventType: event.type } }));
         return;
     }
     if (event.type === "context_compaction_requested") {

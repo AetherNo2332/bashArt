@@ -183,7 +183,6 @@ func prepareStep17CanvasOperations(repo *repository.Repository, svc *Host) error
 		Wake:           func() { svc.AgentOperationsRuntime.Wake() },
 	})
 	svc.AgentCanvasSplitModels = newStep17CanvasSplitModels(repo, svc.ResolveAgentCanvasSplitSelection)
-	svc.AgentCanvasUndo = newStep17CanvasUndo(repo, svc.ResourceStorageLocker(), svc.AgentCanvasDocumentPortForStore, svc.RecordAgentCanvasUndo)
 	svc.AgentCanvasNodeHosts = newStep17CanvasNodeHosts(step17CanvasNodeHooks{
 		Resolve: svc.ResolveAgentCanvasNodeSelection,
 		Issue:   svc.IssueAgentCanvasNodeSelection,

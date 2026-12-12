@@ -50,6 +50,17 @@ type Field struct {
 	Enum     []string
 	Element  Fields
 
+	// MergePolicy is the conflict strategy for this field. Empty means
+	// MergePolicyExactCAS; only declared exceptions need to spell it out.
+	MergePolicy MergePolicy
+	// Optional is a top-level document field flag: an omitted wire value or
+	// baseline is treated as JSON null for replay compatibility.
+	Optional bool
+	// FencePath and TimestampPath carry the arbitration metadata required by
+	// lww-timestamp / task-fence policies.
+	FencePath     string
+	TimestampPath string
+
 	Writable   bool
 	Editable   bool
 	Duplicable bool
@@ -481,6 +492,9 @@ func normalizeFieldIdentity(field Field) (Field, error) {
 }
 
 func normalizeFieldFlags(field Field) (Field, error) {
+	if err := validateDeclaredMergePolicy(field); err != nil {
+		return Field{}, err
+	}
 	if field.Editable && field.Kind != KindString {
 		return Field{}, fmt.Errorf("editable requires the string kind")
 	}

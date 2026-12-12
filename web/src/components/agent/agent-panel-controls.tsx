@@ -430,8 +430,6 @@ const APPROVAL_OPERATION_LABELS: Record<string, string> = {
     edit_storyboard: "修改分镜",
     edit_drawing: "修改绘图",
     bind_asset: "替换素材",
-    canvas_undo: "撤销画布",
-    canvas_redo: "重做画布",
     create_character: "创建角色",
     plan_step: "执行步骤",
     director_read: "读取导演台",

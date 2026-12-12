@@ -199,10 +199,6 @@ export function applyAgentConversationEvent(view: AgentConversationView, event: 
         messages = appendUnique(messages, { id: event.eventId, role: "system", text: "画布一直在变化，Agent 已暂停等你", detail: { ...payload, eventType: event.type }, runId: event.runId });
         return { messages, run, approval };
     }
-    if (event.type === "canvas_undone" && payload.scope === "run") {
-        messages = appendUnique(messages, { id: `undone-${event.runId}`, role: "system", text: "已撤销本次修改", detail: { ...payload, eventType: event.type }, runId: event.runId });
-        return { messages, run, approval };
-    }
     if (event.type === "context_compaction_requested") {
         const turnCount = Number(payload.turnCount ?? payload.turns ?? 0);
         const ratio = Number(payload.pressureRatio || 0);
