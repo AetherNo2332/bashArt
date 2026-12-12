@@ -15,6 +15,25 @@ type Process struct {
 	wake     chan struct{}
 	id       string
 	err      error
+	prepared bool
+}
+
+func (p *Process) Prepared() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.prepared
+}
+
+func (p *Process) MarkPrepared() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.prepared = true
 }
 
 func (p *Process) SetIdentity(id string) {

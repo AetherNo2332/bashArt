@@ -233,7 +233,6 @@ type taskControlGrantor interface {
 var errTaskControlUnavailable = errors.New("canvas task control: grantor is not configured")
 
 type Host struct {
-	prepared   bool
 	TaskCenter *taskcenter.Service
 	*CreationApplication
 	CreationCatalog
