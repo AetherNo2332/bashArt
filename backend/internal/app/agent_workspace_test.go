@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"strings"
@@ -115,7 +116,7 @@ func TestAgentWorkspaceRunInheritsDocumentAndNativeSkills(t *testing.T) {
 	}
 	seedDefault(t, db, "project-run", 0)
 	registerCanvasRunSkills(t, s, "project-run")
-	run, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +160,7 @@ func TestAgentWorkspaceRejectsModelContextOverflowBeforeRun(t *testing.T) {
 	if err := db.Model(&model.ChannelModel{}).Where("id = ?", "cm").Update("capability_config_json", mustEncodeModelCapabilityConfig(t, config)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateCloudAgentRun("user", agentTestRequest(), ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), ""); err == nil {
 		t.Fatal("model context overflow accepted")
 	}
 	var count int64

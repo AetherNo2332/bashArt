@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -34,7 +35,7 @@ func TestAgentConversationScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := agentTestRequest()
-	run, err := s.CreateCloudAgentRun("user", req, "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestAgentConversationScope(t *testing.T) {
 		})
 	}
 	t.Run("short drama Pi header records its actual scope", func(t *testing.T) {
-		dramaRun, err := s.CreateCloudAgentRun("user", dramaReq, "")
+		dramaRun, err := s.CreateCloudAgentRun(context.Background(), "user", dramaReq, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,7 +99,7 @@ func TestAgentConversationScope(t *testing.T) {
 		}
 		dramaReq.IdempotencyKey = "independent-drama-conversation"
 		dramaReq.Prompt = "第二个独立会话"
-		other, err := s.CreateCloudAgentRun("user", dramaReq, "")
+		other, err := s.CreateCloudAgentRun(context.Background(), "user", dramaReq, "")
 		if err != nil {
 			t.Fatal(err)
 		}

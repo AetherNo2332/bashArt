@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -31,7 +32,7 @@ func TestCloudAgentConversationArchivePersistsAcrossTurns(t *testing.T) {
 	finishConversationTestRun(t, db, root.ID)
 	req := agentTestRequest()
 	req.CanvasID, req.Prompt, req.IdempotencyKey = "agent-canvas", "Continue", "archived-followup"
-	child, err := s.CreateCloudAgentRun("user", req, root.ID)
+	child, err := s.CreateCloudAgentRun(context.Background(), "user", req, root.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +53,7 @@ func TestCloudAgentConversationHistoryRestoresTurnsAndOwnership(t *testing.T) {
 	req := agentTestRequest()
 	req.CanvasID = "agent-canvas"
 	req.Prompt, req.IdempotencyKey = "在另一个页面继续", "other-page-next-turn"
-	child, err := s.CreateCloudAgentRun("user", req, root.ID)
+	child, err := s.CreateCloudAgentRun(context.Background(), "user", req, root.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,14 +147,14 @@ func TestCloudAgentConversationRejectsStaleParentButReplaysOriginalKey(t *testin
 		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
 			s, db, _, _ := creationTestService(t)
 			seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
-			root, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+			root, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			finishConversationTestRun(t, db, root.ID)
 			req := agentTestRequest()
 			req.IdempotencyKey = "conversation-child-first"
-			child, err := s.CreateCloudAgentRun("user", req, root.ID)
+			child, err := s.CreateCloudAgentRun(context.Background(), "user", req, root.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -164,12 +165,12 @@ func TestCloudAgentConversationRejectsStaleParentButReplaysOriginalKey(t *testin
 			}
 			stale := req
 			stale.IdempotencyKey = "conversation-child-stale"
-			_, err = s.CreateCloudAgentRun("user", stale, root.ID)
+			_, err = s.CreateCloudAgentRun(context.Background(), "user", stale, root.ID)
 			var appErr *AppError
 			if !errors.As(err, &appErr) || appErr.Status != 409 || appErr.Reason != "agent_conversation_stale_parent" {
 				t.Fatalf("stale parent admitted: %v", err)
 			}
-			replayed, err := s.CreateCloudAgentRun("user", req, root.ID)
+			replayed, err := s.CreateCloudAgentRun(context.Background(), "user", req, root.ID)
 			if err != nil || replayed.ID != child.ID {
 				t.Fatalf("idempotent replay lost priority: %+v %v", replayed, err)
 			}
@@ -178,7 +179,7 @@ func TestCloudAgentConversationRejectsStaleParentButReplaysOriginalKey(t *testin
 				t.Fatalf("stale/replay requests changed billing: %+v %+v %v", before, after, err)
 			}
 			stale.IdempotencyKey = "conversation-current-tip"
-			if next, err := s.CreateCloudAgentRun("user", stale, child.ID); err != nil || next.ParentID != child.ID {
+			if next, err := s.CreateCloudAgentRun(context.Background(), "user", stale, child.ID); err != nil || next.ParentID != child.ID {
 				t.Fatalf("latest tip cannot continue: %+v %v", next, err)
 			}
 		})

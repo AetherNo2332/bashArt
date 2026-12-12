@@ -1,6 +1,11 @@
 package service
 
-import "yingce/backend/internal/app"
+import (
+	"yingce/backend/internal/app"
+	"yingce/backend/internal/ark"
+	"yingce/backend/internal/channeladmin"
+	"yingce/backend/internal/generation"
+)
 
 type AgentAvatarBundleManifest = app.AgentAvatarBundleManifest
 type AgentAvatarBundleImport = app.AgentAvatarBundleImport
@@ -37,13 +42,13 @@ type (
 	AdminAppearanceSetting                 = app.AdminAppearanceSetting
 	AdminStorageGrantRequest               = app.AdminStorageGrantRequest
 	AdminUserStorage                       = app.AdminUserStorage
-	AdminAuditPage                         = app.AdminAuditPage
+	AdminAuditPage                         = channeladmin.AdminAuditPage
 	AdminCacheClearGroupResult             = app.AdminCacheClearGroupResult
 	AdminCacheClearRequest                 = app.AdminCacheClearRequest
 	AdminCacheClearResult                  = app.AdminCacheClearResult
-	AdminChannelModelFetchResult           = app.AdminChannelModelFetchResult
-	AdminChannelModelImportRequest         = app.AdminChannelModelImportRequest
-	AdminChannelModelTestResult            = app.AdminChannelModelTestResult
+	AdminChannelModelFetchResult           = channeladmin.AdminChannelModelFetchResult
+	AdminChannelModelImportRequest         = channeladmin.AdminChannelModelImportRequest
+	AdminChannelModelTestResult            = channeladmin.AdminChannelModelTestResult
 	AdminChannelPage                       = app.AdminChannelPage
 	AdminChannelReference                  = app.AdminChannelReference
 	AdminCreditAdjustmentRequest           = app.AdminCreditAdjustmentRequest
@@ -67,9 +72,9 @@ type (
 	AdminStorageResourceView               = app.AdminStorageResourceView
 	AdminStorageStats                      = app.AdminStorageStats
 	AdminSystemPerformance                 = app.AdminSystemPerformance
-	AdminTaskPage                          = app.AdminTaskPage
+	AdminTaskPage                          = channeladmin.AdminTaskPage
 	AdminUser                              = app.AdminUser
-	AdminUserDetail                        = app.AdminUserDetail
+	AdminUserDetail                        = channeladmin.AdminUserDetail
 	AdminUserPage                          = app.AdminUserPage
 	AdminUserReference                     = app.AdminUserReference
 	AnalyticsFailureRow                    = app.AnalyticsFailureRow
@@ -88,11 +93,11 @@ type (
 	AppearanceSkinModeTokens               = app.AppearanceSkinModeTokens
 	AppearanceSkinTheme                    = app.AppearanceSkinTheme
 	AppearanceSkinTokens                   = app.AppearanceSkinTokens
-	AdminArkGroupCreateRequest             = app.AdminArkGroupCreateRequest
-	AdminArkGroupQuery                     = app.AdminArkGroupQuery
-	AdminArkGroupUpdateRequest             = app.AdminArkGroupUpdateRequest
-	ArkAssetUploadInput                    = app.ArkAssetUploadInput
-	ArkGroupInput                          = app.ArkGroupInput
+	AdminArkGroupCreateRequest             = ark.AdminArkGroupCreateRequest
+	AdminArkGroupQuery                     = ark.AdminArkGroupQuery
+	AdminArkGroupUpdateRequest             = ark.AdminArkGroupUpdateRequest
+	ArkAssetUploadInput                    = ark.ArkAssetUploadInput
+	ArkGroupInput                          = ark.ArkGroupInput
 	ArkPrivateAssetSettingRequest          = app.ArkPrivateAssetSettingRequest
 	ArkPrivateAssetSyncResult              = app.ArkPrivateAssetSyncResult
 	AssetCandidateInput                    = app.AssetCandidateInput
@@ -127,17 +132,17 @@ type (
 	ChannelModelCatalogItem                = app.ChannelModelCatalogItem
 	ChannelModelCatalogOption              = app.ChannelModelCatalogOption
 	ChannelModelCatalogOptions             = app.ChannelModelCatalogOptions
-	ChannelModelPriceTierRequest           = app.ChannelModelPriceTierRequest
-	ChannelModelRequest                    = app.ChannelModelRequest
+	ChannelModelPriceTierRequest           = channeladmin.ChannelModelPriceTierRequest
+	ChannelModelRequest                    = channeladmin.ChannelModelRequest
 	ChannelModelRepriceRequest             = app.ChannelModelRepriceRequest
 	ChannelModelQuoteRequest               = app.ChannelModelQuoteRequest
-	ChannelModelSortRequest                = app.ChannelModelSortRequest
+	ChannelModelSortRequest                = channeladmin.ChannelModelSortRequest
 	ChannelModelsRequest                   = app.ChannelModelsRequest
 	ChannelOrderItem                       = app.ChannelOrderItem
 	ChannelOrderRequest                    = app.ChannelOrderRequest
 	ChannelRequest                         = app.ChannelRequest
-	SystemChannelExport                    = app.SystemChannelExport
-	SystemChannelImportResult              = app.SystemChannelImportResult
+	SystemChannelExport                    = channeladmin.SystemChannelExport
+	SystemChannelImportResult              = channeladmin.SystemChannelImportResult
 	ProviderCatalogVerifyRequest           = app.ProviderCatalogVerifyRequest
 	ProviderCatalogInstallRequest          = app.ProviderCatalogInstallRequest
 	CharacterAssetSummary                  = app.CharacterAssetSummary
@@ -189,11 +194,11 @@ type (
 	EmailSettingRequest                    = app.EmailSettingRequest
 	ErrorReason                            = app.ErrorReason
 	FeatureAvailability                    = app.FeatureAvailability
-	ImageCapabilityConfig                  = app.ImageCapabilityConfig
-	ImageQualityConfig                     = app.ImageQualityConfig
-	ImageReferenceConfig                   = app.ImageReferenceConfig
-	ImageSizeConfig                        = app.ImageSizeConfig
-	ImageSizePreset                        = app.ImageSizePreset
+	ImageCapabilityConfig                  = generation.ImageCapabilityConfig
+	ImageQualityConfig                     = generation.ImageQualityConfig
+	ImageReferenceConfig                   = generation.ImageReferenceConfig
+	ImageSizeConfig                        = generation.ImageSizeConfig
+	ImageSizePreset                        = generation.ImageSizePreset
 	ImportProjectUnitsRequest              = app.ImportProjectUnitsRequest
 	InputConstraint                        = app.InputConstraint
 	LibTVImportRequest                     = app.LibTVImportRequest
@@ -213,7 +218,7 @@ type (
 	LogicalModelRequest                    = app.LogicalModelRequest
 	LogicalRouteRequest                    = app.LogicalRouteRequest
 	LoginRequest                           = app.LoginRequest
-	ModelCapabilityConfig                  = app.ModelCapabilityConfig
+	ModelCapabilityConfig                  = generation.ModelCapabilityConfig
 	ModelCatalogResponse                   = app.ModelCatalogResponse
 	ModelCatalogSource                     = app.ModelCatalogSource
 	ModelError                             = app.ModelError
@@ -225,7 +230,7 @@ type (
 	OSSSettingRequest                      = app.OSSSettingRequest
 	OptionConstraint                       = app.OptionConstraint
 	OutboundHeader                         = app.OutboundHeader
-	ParameterSupport                       = app.ParameterSupport
+	ParameterSupport                       = generation.ParameterSupport
 	PasswordResetRequest                   = app.PasswordResetRequest
 	PaymentCheckoutView                    = app.PaymentCheckoutView
 	PaymentOrderView                       = app.PaymentOrderView
@@ -366,8 +371,8 @@ type (
 	TaskClientContext                      = app.TaskClientContext
 	TaskListOptions                        = app.TaskListOptions
 	TaskSummary                            = app.TaskSummary
-	TextCapabilityConfig                   = app.TextCapabilityConfig
-	TextReferenceConfig                    = app.TextReferenceConfig
+	TextCapabilityConfig                   = generation.TextCapabilityConfig
+	TextReferenceConfig                    = generation.TextReferenceConfig
 	TextReplayResult                       = app.TextReplayResult
 	TimelineRenderCreateRequest            = app.TimelineRenderCreateRequest
 	TimelineTranscriptionCreateRequest     = app.TimelineTranscriptionCreateRequest
@@ -401,10 +406,10 @@ type (
 	UserDataSummary                        = app.UserDataSummary
 	UserPromptCustomizationRequest         = app.UserPromptCustomizationRequest
 	UserPromptPreference                   = app.UserPromptPreference
-	VideoBooleanConfig                     = app.VideoBooleanConfig
-	VideoCapabilityConfig                  = app.VideoCapabilityConfig
-	VideoDurationConfig                    = app.VideoDurationConfig
-	VideoReferenceConfig                   = app.VideoReferenceConfig
+	VideoBooleanConfig                     = generation.VideoBooleanConfig
+	VideoCapabilityConfig                  = generation.VideoCapabilityConfig
+	VideoDurationConfig                    = generation.VideoDurationConfig
+	VideoReferenceConfig                   = generation.VideoReferenceConfig
 	VoiceProfileSummary                    = app.VoiceProfileSummary
 	WalletSummary                          = app.WalletSummary
 	WorkflowField                          = app.WorkflowField

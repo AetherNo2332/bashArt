@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/redact"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -209,7 +210,7 @@ func interceptedRelayText(svc *service.Service, raw string) string {
 }
 
 func copyCustomRelayStream(c *gin.Context, source io.Reader, apiKey string, maxBytes int64) {
-	redactor := newRelayStreamRedactor(apiKey)
+	redactor := redact.NewStream(apiKey)
 	buffer := make([]byte, 32<<10)
 	var written int64
 	for written < maxBytes {
@@ -262,47 +263,5 @@ func redactRelaySecret(body []byte, apiKey string) []byte {
 	if apiKey == "" {
 		return body
 	}
-	return bytes.ReplaceAll(body, []byte(apiKey), []byte("[REDACTED]"))
-}
-
-type relayStreamRedactor struct {
-	secret  []byte
-	pending []byte
-}
-
-func newRelayStreamRedactor(secret string) *relayStreamRedactor {
-	return &relayStreamRedactor{secret: []byte(secret)}
-}
-
-func (r *relayStreamRedactor) Push(chunk []byte, final bool) []byte {
-	r.pending = append(r.pending, chunk...)
-	if len(r.secret) == 0 {
-		result := append([]byte(nil), r.pending...)
-		r.pending = r.pending[:0]
-		return result
-	}
-	r.pending = bytes.ReplaceAll(r.pending, r.secret, []byte("[REDACTED]"))
-	if final {
-		result := append([]byte(nil), r.pending...)
-		r.pending = r.pending[:0]
-		return result
-	}
-	keep := relaySecretPrefixSuffixLength(r.pending, r.secret)
-	cut := len(r.pending) - keep
-	result := append([]byte(nil), r.pending[:cut]...)
-	r.pending = append(r.pending[:0], r.pending[cut:]...)
-	return result
-}
-
-func relaySecretPrefixSuffixLength(data []byte, secret []byte) int {
-	limit := len(secret) - 1
-	if len(data) < limit {
-		limit = len(data)
-	}
-	for length := limit; length > 0; length-- {
-		if bytes.Equal(data[len(data)-length:], secret[:length]) {
-			return length
-		}
-	}
-	return 0
+	return bytes.ReplaceAll(body, []byte(apiKey), []byte(redact.Placeholder))
 }

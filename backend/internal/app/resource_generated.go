@@ -7,35 +7,32 @@ package app
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"path"
-	"path/filepath"
 	"strings"
 	"time"
+
+	"yingce/backend/internal/assets"
 )
 
 func localObjectKey(userID string, kind string, fileName string, mimeType string, now time.Time) string {
-	ext := resourceFileExtension(fileName, mimeType, kind)
-	return path.Join("users", safeObjectSegment(userID), kind, now.Format("2006/01/02"), newID()+ext)
+	return assets.LocalObjectKey(userID, kind, fileName, mimeType, now, newID())
 }
 
 func (s *Service) persistGeneratedMediaResult(userID string, result map[string]interface{}) (map[string]interface{}, error) {
-	return s.persistGeneratedMediaResultMode(userID, result, false, true)
+	return s.persistGeneratedMediaResultMode(userID, result, assets.GeneratedValueMode)
 }
 
 func (s *Service) persistLegacyGeneratedMediaResult(userID string, result map[string]interface{}) (map[string]interface{}, error) {
-	return s.persistGeneratedMediaResultMode(userID, result, true, false)
+	return s.persistGeneratedMediaResultMode(userID, result, assets.LegacyValueMode)
 }
 
-func (s *Service) persistGeneratedMediaResultMode(userID string, result map[string]interface{}, skipInvalidDataURL bool, enforceQuota bool) (map[string]interface{}, error) {
+func (s *Service) persistGeneratedMediaResultMode(userID string, result map[string]interface{}, mode assets.PersistValueMode) (map[string]interface{}, error) {
 	if result == nil {
 		return map[string]interface{}{}, nil
 	}
@@ -47,7 +44,7 @@ func (s *Service) persistGeneratedMediaResultMode(userID string, result map[stri
 	if err := json.Unmarshal(encoded, &normalized); err != nil {
 		return nil, err
 	}
-	value, err := s.persistGeneratedMediaValueMode(userID, normalized, skipInvalidDataURL, enforceQuota)
+	value, err := s.persistGeneratedMediaValueMode(userID, normalized, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -55,14 +52,14 @@ func (s *Service) persistGeneratedMediaResultMode(userID string, result map[stri
 }
 
 func (s *Service) persistGeneratedMediaValue(userID string, value interface{}) (interface{}, error) {
-	return s.persistGeneratedMediaValueMode(userID, value, false, true)
+	return s.persistGeneratedMediaValueMode(userID, value, assets.GeneratedValueMode)
 }
 
-func (s *Service) persistGeneratedMediaValueMode(userID string, value interface{}, skipInvalidDataURL bool, enforceQuota bool) (interface{}, error) {
+func (s *Service) persistGeneratedMediaValueMode(userID string, value interface{}, mode assets.PersistValueMode) (interface{}, error) {
 	switch item := value.(type) {
 	case []interface{}:
 		for index, child := range item {
-			stored, err := s.persistGeneratedMediaValueMode(userID, child, skipInvalidDataURL, enforceQuota)
+			stored, err := s.persistGeneratedMediaValueMode(userID, child, mode)
 			if err != nil {
 				return nil, err
 			}
@@ -72,31 +69,27 @@ func (s *Service) persistGeneratedMediaValueMode(userID string, value interface{
 	case map[string]interface{}:
 		if raw := inlineMediaValue(item); raw != "" {
 			mimeType, data, err := s.decodeDataURL(raw)
-			if err != nil && !skipInvalidDataURL {
+			if err != nil && !mode.SkipInvalidDataURL {
 				return nil, err
 			}
 			if err == nil {
-				kind := normalizeResourceKind("", mimeType)
-				width, height := intValue(item["width"]), intValue(item["height"])
-				if kind == "image" && (width <= 0 || height <= 0) {
-					width, height = imageDimensions(data)
-				}
+				plan := assets.PlanGeneratedMedia(mimeType, data, intValue(item["width"]), intValue(item["height"]))
 				quotaDay := ""
-				if enforceQuota {
-					quotaDay, err = s.reserveGeneratedResourceQuota(userID, int64(len(data)))
+				if mode.EnforceQuota {
+					quotaDay, err = s.reserveGeneratedResourceQuota(userID, plan.Bytes)
 					if err != nil {
 						return nil, err
 					}
 				}
-				resource, _, err := s.storeResource(userID, kind, "generated."+extensionFromMimeType(mimeType), mimeType, int64(len(data)), width, height, int64(intValue(item["durationMs"])), bytes.NewReader(data), nil, false)
+				resource, _, err := s.storeResource(userID, plan.Kind, plan.FileName, plan.MimeType, plan.Bytes, plan.Width, plan.Height, int64(intValue(item["durationMs"])), bytes.NewReader(data), nil, false)
 				if err != nil {
-					if enforceQuota {
-						s.releaseUserUploadQuota(userID, quotaDay, int64(len(data)))
+					if mode.EnforceQuota {
+						s.releaseUserUploadQuota(userID, quotaDay, plan.Bytes)
 					}
 					return nil, fmt.Errorf("生成内容写入资源存储失败：%w", err)
 				}
-				if enforceQuota {
-					s.commitUserUploadQuota(userID, int64(len(data)))
+				if mode.EnforceQuota {
+					s.commitUserUploadQuota(userID, plan.Bytes)
 				}
 				resourceURL := resourceFileURL(resource.ID)
 				for _, key := range []string{"dataUrl", "content", "url", "coverUrl"} {
@@ -117,7 +110,7 @@ func (s *Service) persistGeneratedMediaValueMode(userID string, value interface{
 			}
 		}
 		for key, child := range item {
-			stored, err := s.persistGeneratedMediaValueMode(userID, child, skipInvalidDataURL, enforceQuota)
+			stored, err := s.persistGeneratedMediaValueMode(userID, child, mode)
 			if err != nil {
 				return nil, err
 			}
@@ -130,45 +123,21 @@ func (s *Service) persistGeneratedMediaValueMode(userID string, value interface{
 }
 
 func inlineMediaValue(item map[string]interface{}) string {
-	for _, key := range []string{"dataUrl", "content", "url", "coverUrl"} {
-		if text, ok := item[key].(string); ok && (strings.HasPrefix(text, "data:image/") || strings.HasPrefix(text, "data:video/") || strings.HasPrefix(text, "data:audio/")) {
-			return text
-		}
-	}
-	return ""
+	return assets.InlineMediaValue(item)
 }
 
 func (s *Service) decodeDataURL(value string) (string, []byte, error) {
-	header, encoded, ok := strings.Cut(value, ",")
-	if !ok || !strings.HasPrefix(header, "data:") || !strings.HasSuffix(strings.ToLower(header), ";base64") {
-		return "", nil, fmt.Errorf("%w：格式无效", errInvalidGeneratedDataURL)
-	}
-	mimeType := strings.TrimSuffix(strings.TrimPrefix(header, "data:"), ";base64")
-	data, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return "", nil, fmt.Errorf("%w：base64 解码失败：%v", errInvalidGeneratedDataURL, err)
-	}
-	policy, err := s.RuntimePolicy()
-	if err != nil {
-		return "", nil, err
-	}
-	if int64(len(data)) > megabytes(policy.Resource.GeneratedFileMB) {
-		return "", nil, fmt.Errorf("单个生成资源超过 %dMB", policy.Resource.GeneratedFileMB)
-	}
-	return mimeType, data, nil
+	return assets.DecodeDataURL(value, func() (int64, error) {
+		policy, err := s.RuntimePolicy()
+		if err != nil {
+			return 0, err
+		}
+		return megabytes(policy.Resource.GeneratedFileMB), nil
+	})
 }
 
 func intValue(value interface{}) int {
-	switch number := value.(type) {
-	case float64:
-		return int(number)
-	case int:
-		return number
-	case int64:
-		return int(number)
-	default:
-		return 0
-	}
+	return assets.IntValue(value)
 }
 
 type remoteResourcePayload struct {
@@ -248,57 +217,13 @@ func validateRemoteResourceURL(rawURL string) (*url.URL, error) {
 }
 
 func extensionFromMimeType(mimeType string) string {
-	if strings.Contains(mimeType, "png") {
-		return "png"
-	}
-	if strings.Contains(mimeType, "jpeg") {
-		return "jpg"
-	}
-	if strings.Contains(mimeType, "webp") {
-		return "webp"
-	}
-	if strings.Contains(mimeType, "gif") {
-		return "gif"
-	}
-	if strings.Contains(mimeType, "mp4") {
-		return "mp4"
-	}
-	if strings.Contains(mimeType, "webm") {
-		return "webm"
-	}
-	if strings.Contains(mimeType, "mpeg") {
-		return "mp3"
-	}
-	if strings.Contains(mimeType, "wav") {
-		return "wav"
-	}
-	return "bin"
+	return assets.ExtensionFromMimeType(mimeType)
 }
 
 func resourceFileExtension(fileName string, mimeType string, kind string) string {
-	if ext := strings.ToLower(filepath.Ext(strings.TrimSpace(fileName))); ext != "" && ext != "." {
-		return ext
-	}
-	cleanMimeType := strings.TrimSpace(strings.Split(mimeType, ";")[0])
-	if extensions, err := mime.ExtensionsByType(cleanMimeType); err == nil && len(extensions) > 0 {
-		return strings.ToLower(extensions[0])
-	}
-	switch kind {
-	case "image":
-		return ".png"
-	case "video":
-		return ".mp4"
-	case "audio":
-		return ".mp3"
-	default:
-		return ".bin"
-	}
+	return assets.ResourceFileExtension(fileName, mimeType, kind)
 }
 
 func imageDimensions(data []byte) (int, int) {
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return 0, 0
-	}
-	return config.Width, config.Height
+	return assets.ImageDimensions(data)
 }

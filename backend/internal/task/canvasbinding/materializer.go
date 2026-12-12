@@ -11,13 +11,15 @@ import (
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/canvas/mediaversions"
-	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
 // Outputs/asset registration is durable before canvas application. A crash
 // between these stages retries ONLY the command, never the provider request.
+// Leased callers must use MaterializeLeased; this direct entry point remains a
+// migration bridge for the materialization worker and cloud agent paths. Its
+// owner-wide fallback is ID-03 debt and must not be copied into new call sites.
 func (s *Service) Materialize(ctx context.Context, taskID string) error {
 	s.materializeMu.Lock()
 	defer s.materializeMu.Unlock()
@@ -66,8 +68,7 @@ func (s *Service) Materialize(ctx context.Context, taskID string) error {
 	if err != nil {
 		return err
 	}
-	p := identity.Principal{ID: binding.OwnerID, OwnerID: binding.OwnerID, ClientID: binding.ClientID, Role: "owner", Scopes: identity.OwnerScopes()}
-	origin := identity.Principal{ID: binding.ActorID, OwnerID: binding.OwnerID, ClientID: binding.ClientID}
+	p, origin := materializationAuthority(binding, materializationLeaseFrom(ctx))
 	req := commands.Command{Protocol: 1, CanvasID: binding.CanvasID, DocumentEpoch: binding.Epoch, ClientID: p.ClientID, OperationID: "task-result:" + taskID}
 	if binding.ResolutionVersion > 0 {
 		req.OperationID += fmt.Sprintf(":resolution:%d", binding.ResolutionVersion)

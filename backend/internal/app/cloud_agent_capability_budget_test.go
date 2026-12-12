@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +22,7 @@ func TestAgentCapabilityBudgetRejectsBeforeAdmission(t *testing.T) {
 	if limit := service.cloudAgentContextBudgetForRequest(request); !limit.Configured || limit.InputBudgetTokens != 1024 {
 		t.Fatalf("unexpected fixture budget: %+v", limit)
 	}
-	_, err := service.CreateCloudAgentRun("user", request, "")
+	_, err := service.CreateCloudAgentRun(context.Background(), "user", request, "")
 	var rejected *kernel.AppError
 	if !errors.As(err, &rejected) || rejected.Reason != "agent_context_budget_exceeded" {
 		t.Fatalf("expected context budget rejection before creating a run, got %v", err)
@@ -76,7 +77,7 @@ func TestAgentCapabilityByteBudgetBeforeAdmission(t *testing.T) {
 			}
 			service.agentDefinitions = registry
 			request := agentTestRequest()
-			_, err = service.CreateCloudAgentRun("user", request, "")
+			_, err = service.CreateCloudAgentRun(context.Background(), "user", request, "")
 			var rejected *kernel.AppError
 			if !errors.As(err, &rejected) || rejected.Reason != "agent_tool_schema_budget_exceeded" ||
 				rejected.Details["budget"] != item.budget || rejected.Details["limit"] != item.limit ||
@@ -101,7 +102,7 @@ func TestAgentCapabilityRejectsUnsupportedModelBeforeAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := agentTestRequest()
-	_, err := service.CreateCloudAgentRun("user", request, "")
+	_, err := service.CreateCloudAgentRun(context.Background(), "user", request, "")
 	var rejected *kernel.AppError
 	if !errors.As(err, &rejected) || rejected.Reason != "agent_model_tools_unsupported" {
 		t.Fatalf("expected unsupported model rejection, got %v", err)
@@ -145,7 +146,7 @@ func TestAgentCapabilityThirdBusinessToolExecutesAndRecovers(t *testing.T) {
 	request := agentTestRequest()
 	request.CanvasID, request.ContextScope = "", nil
 	request.Scope = &AgentBusinessScope{Type: "library", ID: "shelf"}
-	run, err := service.CreateCloudAgentRun("user", request, "")
+	run, err := service.CreateCloudAgentRun(context.Background(), "user", request, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +210,7 @@ func TestAgentCapabilityEmptyBusinessToolsAdmitRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	service.agentDefinitions = registry
-	run, err := service.CreateCloudAgentRun("user", agentTestRequest(), "")
+	run, err := service.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +225,7 @@ func TestAgentCapabilityEmptyBusinessToolsAdmitRun(t *testing.T) {
 
 func TestAgentCapabilityIncompatibleDirectoryRefundsHoldingOrder(t *testing.T) {
 	service, db := agentRunFixture(t)
-	created, err := service.CreateCloudAgentRun("user", agentTestRequest(), "")
+	created, err := service.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

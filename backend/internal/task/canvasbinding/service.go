@@ -160,7 +160,7 @@ func (s *Service) Submit(ctx context.Context, p identity.Principal, req SubmitRe
 			batchContextJSON = string(raw)
 		}
 		serverTask := req.Task
-		serverTask.Input = input
+		serverTask.Input, serverTask.CanvasID = input, req.Command.CanvasID
 		taskMetadata, _ := input["metadata"].(map[string]any)
 		if taskMetadata == nil {
 			taskMetadata = map[string]any{}

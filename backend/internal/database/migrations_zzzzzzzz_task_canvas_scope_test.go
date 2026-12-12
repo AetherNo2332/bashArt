@@ -17,6 +17,12 @@ func TestTaskCanvasScopeBackfillsBindingsAndLegacyProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		sqlDB, err := db.DB()
+		if err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err := db.AutoMigrate(&model.Task{}, &model.CanvasTaskBinding{}, &model.CanvasProject{}); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +55,7 @@ func TestTaskCanvasScopeBackfillsBindingsAndLegacyProject(t *testing.T) {
 	if err := migrateTaskCanvasScope(db); err != nil {
 		t.Fatalf("repeat migration must be idempotent: %v", err)
 	}
-	if CurrentSchemaVersion != 117 {
+	if CurrentSchemaVersion < taskCanvasScopeMigrationVersion {
 		t.Fatalf("schema version = %d", CurrentSchemaVersion)
 	}
 }

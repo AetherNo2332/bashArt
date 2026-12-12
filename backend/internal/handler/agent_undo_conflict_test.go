@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ func TestAgentRunUndoHTTPConflictEnvelope(t *testing.T) {
 	}
 	req := service.CloudAgentRequest{CanvasID: "own", Prompt: "整理画布", Model: "text-test", ChannelID: "channel", ChannelModelKey: "text-test", PermissionMode: "request_approval", ContextScope: []string{"canvas"}, IdempotencyKey: "undo-conflict-key"}
 	req.Budget.MaxCredits = 1
-	run, err := svc.CreateCloudAgentRun("workspace-user", req, "")
+	run, err := svc.CreateCloudAgentRun(context.Background(), "workspace-user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -89,13 +89,8 @@ func run(ctx context.Context) error {
 	if strings.TrimSpace(os.Getenv("CANVAS_AGENT_INTERNAL_TOKEN")) == "" {
 		log.Printf("CANVAS_AGENT_INTERNAL_TOKEN is empty: /internal-agent is not mounted and Cloud Agent runs stay queued until a Pi worker is configured")
 	}
-	if err := initializeBuiltinCatalogs(svc); err != nil {
+	if err := prepareTaskServices(svc, repo); err != nil {
 		return err
-	}
-	if summary, err := svc.MigrateLegacyStorage(); err != nil {
-		slog.Warn("storage migration skipped after error", "error", err)
-	} else if summary.Backup != "" {
-		slog.Info("storage migration completed", "tasks", summary.Tasks, "assets", summary.Assets, "projects", summary.Projects, "backup", summary.Backup)
 	}
 	r := gin.New()
 	// 访问日志：成功的查询类请求只在 debug 级别输出，避免轮询和列表查询把日志打爆。
@@ -170,6 +165,32 @@ func run(ctx context.Context) error {
 
 func ensureBuiltinWorkbenchCatalog(svc *service.Service) error {
 	return svc.EnsureBuiltinWorkbenchCatalog()
+}
+
+func prepareTaskServices(svc *service.Service, repo *repository.Repository) error {
+	if err := initializeBuiltinCatalogs(svc); err != nil {
+		return err
+	}
+	logLegacyStorageMigration(svc)
+	taskRuntime, err := newTaskRuntime(svc, repo, time.Now)
+	if err != nil {
+		return err
+	}
+	svc.SetTaskWorkerDelivery(taskRuntime)
+	svc.SetTaskControl(taskRuntime.Control)
+	handler.ConfigureTaskCenter(taskRuntime.Center)
+	return nil
+}
+
+func logLegacyStorageMigration(svc *service.Service) {
+	summary, err := svc.MigrateLegacyStorage()
+	if err != nil {
+		slog.Warn("storage migration skipped after error", "error", err)
+		return
+	}
+	if summary.Backup != "" {
+		slog.Info("storage migration completed", "tasks", summary.Tasks, "assets", summary.Assets, "projects", summary.Projects, "backup", summary.Backup)
+	}
 }
 
 func redactCanvasSharePath(path string) string {

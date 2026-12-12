@@ -4,8 +4,9 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"yingce/backend/internal/authz"
 	"yingce/backend/internal/canvas/commands"
-	"yingce/backend/internal/identity"
 )
 
 func TestPrevisSceneUpdateParity(t *testing.T) {
@@ -26,7 +27,11 @@ func TestPrevisSceneUpdateParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := commands.ValidationContext{Principal: identity.Principal{ID: "owner", OwnerID: "owner", Role: "owner", Scopes: identity.OwnerScopes()}}
+	principal, err := authz.NewFactory().User(authz.UserFacts{ID: "owner", Role: authz.AccountRoleUser, Status: authz.AccountStatusActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := commands.ValidationContext{Principal: withLegacyCanvasScopes(principal)}
 	req := commands.Command{Protocol: 1, CanvasID: "canvas", DocumentEpoch: "epoch", OperationID: "op", ClientID: "client", Operations: []commands.Operation{{Type: "edit_previs_scene", ID: "scene", PrevisOperations: []commands.PrevisOperation{{Type: op.Type, ID: op.ID, Title: op.Title, Background: op.Background, EnvironmentIntensity: op.EnvironmentIntensity, GridVisible: op.GridVisible, ActiveShotID: op.ActiveShotID}}}}}
 	result, err := commands.Plan(doc, req, ctx)
 	if err != nil {

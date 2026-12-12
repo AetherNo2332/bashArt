@@ -1,33 +1,21 @@
 package app
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"net"
 	"net/http"
-	"path"
 	"strings"
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/storage"
 
-	"github.com/aws/aws-sdk-go/aws/awserr"
-	"github.com/tencentyun/cos-go-sdk-v5"
 	"gorm.io/gorm"
 )
 
-type OSSConnectionTestResult struct {
-	OK           bool      `json:"ok"`
-	Message      string    `json:"message,omitempty"`
-	TestedAt     time.Time `json:"testedAt"`
-	TestedDigest string    `json:"testedDigest"`
-}
+type OSSConnectionTestResult = storage.OSSConnectionTestResult
 
-var errOSSConnectionReadMismatch = errors.New("对象存储读取内容不一致")
+var errOSSConnectionReadMismatch = storage.ErrConnectionReadMismatch
 
 func (s *Service) TestAdminOSSSetting(actor *model.User, req OSSSettingRequest) (*OSSConnectionTestResult, error) {
 	if err := s.RequireAdmin(actor); err != nil {
@@ -81,7 +69,7 @@ func (s *Service) testOSSSetting(scope string, ownerID string, actorID string, r
 		s.storageTestMu.Unlock()
 	}()
 
-	testKey := path.Join(value.PathPrefix, ".yingce-tests", scope, newID())
+	testKey := storage.TestObjectKey(value.PathPrefix, scope, newID())
 	if err := verifyOSSConnection(s.storageSettingWithRuntimePolicy(value), testKey); err != nil {
 		return nil, err
 	}
@@ -100,110 +88,19 @@ func (s *Service) testOSSSetting(scope string, ownerID string, actorID string, r
 }
 
 func verifyOSSConnection(value ossSettingValue, testKey string) error {
-	payload := []byte("yingce-storage-test")
-	// 连接测试验证服务端到对象存储的真实读写权限。CDN 是浏览器读取出口，
-	// 可能存在回源鉴权或边缘同步延迟，不能参与刚写入对象的最小读写测试。
-	testValue := value
-	testValue.CDNBaseURL = ""
-	if _, err := putOSSObject(testValue, testKey, "application/octet-stream", int64(len(payload)), bytes.NewReader(payload)); err != nil {
-		return storageConnectionTestError(testValue.Provider, "写入", err)
-	}
-	stream, err := getOSSObjectRange(testValue, testKey, "bytes=0-3")
-	var rangeErr error
-	if err != nil {
-		rangeErr = err
-	} else {
-		rangeErr = verifyOSSConnectionRead(stream, payload)
-	}
-	if err := deleteOSSObject(testValue, testKey); err != nil {
-		return storageConnectionTestError(testValue.Provider, "删除", err)
-	}
-	if rangeErr != nil {
-		return storageConnectionTestError(testValue.Provider, "Range 读取", rangeErr)
-	}
-	return nil
+	return storage.VerifyConnection(storage.ConnectionProbe{
+		Put:    putOSSObject,
+		Get:    getOSSObjectRange,
+		Delete: deleteOSSObject,
+	}, value, testKey)
 }
 
 func verifyOSSConnectionRead(stream *ossObjectStream, payload []byte) error {
-	if stream == nil || stream.Body == nil {
-		return fmt.Errorf("%w：响应为空", errOSSConnectionReadMismatch)
-	}
-	data, readErr := io.ReadAll(io.LimitReader(stream.Body, int64(len(payload)+1)))
-	closeErr := stream.Body.Close()
-	if readErr != nil {
-		return fmt.Errorf("对象存储响应读取失败：%w", readErr)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("对象存储响应关闭失败：%w", closeErr)
-	}
-
-	// HTTP 允许服务端忽略 Range 并返回 200 + 完整对象。应用的资源代理也会
-	// 原样透传这种响应，因此连接测试应同时接受完整读取与标准的 206 分段读取。
-	switch stream.StatusCode {
-	case http.StatusPartialContent:
-		if len(payload) >= 4 && bytes.Equal(data, payload[:4]) {
-			return nil
-		}
-	case http.StatusOK:
-		if bytes.Equal(data, payload) {
-			return nil
-		}
-	}
-	return fmt.Errorf("%w（HTTP %d，读取 %d 字节）", errOSSConnectionReadMismatch, stream.StatusCode, len(data))
+	return storage.VerifyConnectionRead(stream, payload)
 }
 
 func storageConnectionTestError(provider string, operation string, cause error) error {
-	provider = strings.ToLower(strings.TrimSpace(provider))
-	providerName := map[string]string{aliyunOSSProvider: "阿里云 OSS", tencentCOSProvider: "腾讯云 COS", qiniuKodoProvider: "七牛云 Kodo", volcengineTOSProvider: "火山引擎 TOS", s3Provider: "S3 兼容存储"}[provider]
-	if providerName == "" {
-		providerName = "对象存储"
-	}
-
-	if errors.Is(cause, context.DeadlineExceeded) {
-		return WrapAppError(http.StatusGatewayTimeout, fmt.Sprintf("%s %s测试超时，请检查 Endpoint 和服务端网络", providerName, operation), cause)
-	}
-	var networkErr net.Error
-	if errors.As(cause, &networkErr) && networkErr.Timeout() {
-		return WrapAppError(http.StatusGatewayTimeout, fmt.Sprintf("%s %s测试超时，请检查 Endpoint 和服务端网络", providerName, operation), cause)
-	}
-	if operation == "Range 读取" && errors.Is(cause, errOSSConnectionReadMismatch) {
-		return WrapAppError(http.StatusBadGateway, fmt.Sprintf("%s Range 读取返回的数据与刚写入对象不一致，请检查 Endpoint 或出网代理是否忽略、改写了 Range 请求", providerName), cause)
-	}
-
-	if provider == tencentCOSProvider {
-		var responseErr *cos.ErrorResponse
-		if errors.As(cause, &responseErr) && responseErr.Response != nil {
-			switch responseErr.Response.StatusCode {
-			case http.StatusBadRequest, http.StatusUnprocessableEntity:
-				return WrapAppError(http.StatusBadGateway, fmt.Sprintf("腾讯云 COS %s请求被拒绝，请检查 Bucket、Region 和 Endpoint", operation), cause)
-			case http.StatusUnauthorized, http.StatusForbidden:
-				return WrapAppError(http.StatusBadGateway, fmt.Sprintf("腾讯云 COS %s鉴权失败，请检查 SecretId、SecretKey 和 Bucket 权限", operation), cause)
-			case http.StatusNotFound:
-				return WrapAppError(http.StatusBadGateway, fmt.Sprintf("腾讯云 COS %s未找到 Bucket，请检查 Bucket、Region 和 Endpoint", operation), cause)
-			case http.StatusTooManyRequests:
-				return WrapAppError(http.StatusBadGateway, fmt.Sprintf("腾讯云 COS %s请求过于频繁，请稍后重试", operation), cause)
-			}
-			if responseErr.Response.StatusCode >= http.StatusInternalServerError {
-				return WrapAppError(http.StatusBadGateway, fmt.Sprintf("腾讯云 COS %s服务暂时不可用，请稍后重试", operation), cause)
-			}
-		}
-	}
-
-	if provider == volcengineTOSProvider {
-		var requestFailure awserr.RequestFailure
-		if errors.As(cause, &requestFailure) {
-			switch requestFailure.StatusCode() {
-			case http.StatusBadRequest:
-				return WrapAppError(http.StatusBadGateway, fmt.Sprintf("火山引擎 TOS %s请求被拒绝，请检查 Bucket、Region 和 Endpoint", operation), cause)
-			case http.StatusUnauthorized, http.StatusForbidden:
-				return WrapAppError(http.StatusBadGateway, fmt.Sprintf("火山引擎 TOS %s鉴权失败，请检查 Access Key ID、Secret Access Key、Region 和 Bucket 权限", operation), cause)
-			case http.StatusNotFound:
-				return WrapAppError(http.StatusBadGateway, fmt.Sprintf("火山引擎 TOS %s未找到 Bucket，请检查 Bucket、Region 和 Endpoint", operation), cause)
-			}
-		}
-	}
-
-	return WrapAppError(http.StatusBadGateway, fmt.Sprintf("%s %s测试失败，请检查 Endpoint、Bucket、访问密钥和存储桶权限", providerName, operation), cause)
+	return storage.ConnectionTestError(provider, operation, cause)
 }
 
 func (s *Service) upsertStorageLocation(scope string, ownerID string, value ossSettingValue) (*model.StorageLocation, error) {

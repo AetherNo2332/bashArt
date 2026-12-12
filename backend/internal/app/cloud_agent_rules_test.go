@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -78,7 +79,7 @@ func TestAgentRulesRunUsesOnlyCurrentCanvasRules(t *testing.T) {
 	}{{canvasID, true}, {"rules-other-canvas", false}} {
 		req := agentTestRequest()
 		req.CanvasID, req.IdempotencyKey = target.canvasID, "rules-"+target.canvasID
-		run, err := s.CreateCloudAgentRun("user", req, "")
+		run, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 		if err != nil {
 			t.Fatal(err)
 		}

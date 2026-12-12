@@ -47,7 +47,7 @@ func TestAgentReadContractUpgradeRejectsOldExecution(t *testing.T) {
 	for _, item := range agentOldDirectoryMutations {
 		t.Run(item.name+"/queued claim", func(t *testing.T) {
 			service, db := agentRunFixture(t)
-			created, err := service.CreateCloudAgentRun("user", agentTestRequest(), "")
+			created, err := service.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -65,7 +65,7 @@ func TestAgentReadContractUpgradeRejectsOldExecution(t *testing.T) {
 		})
 		t.Run(item.name+"/returning worker", func(t *testing.T) {
 			service, db := agentRunFixture(t)
-			created, err := service.CreateCloudAgentRun("user", agentTestRequest(), "")
+			created, err := service.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -97,7 +97,7 @@ func TestAgentReadContractUpgradeRejectsOldExecution(t *testing.T) {
 // 查阅、按权限取消与归档，并能按新定义和新目录创建新一轮。
 func TestAgentReadContractUpgradePreservesHistory(t *testing.T) {
 	service, db := agentRunFixture(t)
-	created, err := service.CreateCloudAgentRun("user", agentTestRequest(), "")
+	created, err := service.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestAgentReadContractUpgradePreservesHistory(t *testing.T) {
 	}
 	request := agentTestRequest()
 	request.IdempotencyKey = "after-read-contract-upgrade"
-	fresh, err := service.CreateCloudAgentRun("user", request, "")
+	fresh, err := service.CreateCloudAgentRun(context.Background(), "user", request, "")
 	if err != nil {
 		t.Fatalf("a new round could not start after the upgrade: %v", err)
 	}

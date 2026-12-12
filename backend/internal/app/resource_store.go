@@ -6,8 +6,6 @@ package app
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -154,10 +152,7 @@ func detectUploadedMimeType(file io.ReadSeeker) (string, error) {
 }
 
 func uploadedResourceKind(mimeType string) string {
-	if !assets.InlineMediaType(mimeType) {
-		return "file"
-	}
-	return normalizeResourceKind("", mimeType)
+	return assets.UploadedResourceKind(mimeType)
 }
 
 func (s *Service) ImportResourceURL(userID string, rawURL string, kind string, width int, height int, durationMs int64, uploadIdentity ...string) (*model.Resource, error) {
@@ -214,12 +209,7 @@ func (s *Service) storeFetchedResource(userID string, existing *model.Resource, 
 }
 
 func normalizedResourceUploadKey(values []string) *string {
-	if len(values) == 0 || strings.TrimSpace(values[0]) == "" {
-		return nil
-	}
-	digest := sha256.Sum256([]byte(strings.TrimSpace(values[0])))
-	value := hex.EncodeToString(digest[:])
-	return &value
+	return assets.NormalizedUploadKey(values)
 }
 
 func (s *Service) resourceForUploadKey(userID string, uploadKey *string) (*model.Resource, error) {
@@ -494,8 +484,5 @@ func (s *Service) retryStoredResource(userID string, resource *model.Resource, k
 }
 
 func validateResourceUploadIdentity(resource *model.Resource, kind, mimeType string, size int64) error {
-	if resource.Size != size || resource.Kind != kind || resource.MimeType != mimeType {
-		return NewAppError(http.StatusConflict, "上传幂等标识已用于其他文件")
-	}
-	return nil
+	return assets.ValidateUploadIdentity(resource, kind, mimeType, size)
 }

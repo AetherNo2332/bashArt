@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -46,7 +47,7 @@ func TestAgentDefinitionDefaultSkillsAtAdmission(t *testing.T) {
 				request.Scope = &AgentBusinessScope{Type: "drama", ID: "skill-test-drama"}
 				request.CanvasID, request.ContextScope = "", nil
 			}
-			run, err := service.CreateCloudAgentRun("user", request, "")
+			run, err := service.CreateCloudAgentRun(context.Background(), "user", request, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -77,7 +78,7 @@ func TestAgentDefinitionDefaultSkillsAtAdmission(t *testing.T) {
 			}
 			if business == "drama" {
 				request.IdempotencyKey, request.SkillIDs = "drama-manual-skill", []string{"canvas-skill"}
-				if _, err := service.CreateCloudAgentRun("user", request, ""); err == nil {
+				if _, err := service.CreateCloudAgentRun(context.Background(), "user", request, ""); err == nil {
 					t.Fatal("read-only drama configuration accepted explicit account skills")
 				}
 			}
@@ -132,7 +133,7 @@ func TestStoryboardMessageInheritsFrozenDefaultAndManualSkills(t *testing.T) {
 	seedSelectionSkillFor(t, service, db, "user", "board-manual", 1024, true, 1)
 	request := agentTestRequest()
 	request.SkillIDs = []string{"board-manual"}
-	root, err := service.CreateCloudAgentRun("user", request, "")
+	root, err := service.CreateCloudAgentRun(context.Background(), "user", request, "")
 	if err != nil {
 		t.Fatal(err)
 	}

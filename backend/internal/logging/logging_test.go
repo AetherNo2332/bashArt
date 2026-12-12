@@ -2,6 +2,7 @@ package logging
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"yingce/backend/internal/correlation"
 )
 
 func setupBuffer(t *testing.T, level slog.Level) *bytes.Buffer {
@@ -90,6 +92,30 @@ func TestAccessLevelSlowRequest(t *testing.T) {
 	}
 }
 
+func TestAccessLogUsesDurationAndSafeError(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	buffer := setupBuffer(t, slog.LevelInfo)
+	router := gin.New()
+	router.Use(AccessLog(nil))
+	router.POST("/api/fail", func(c *gin.Context) {
+		c.Status(http.StatusInternalServerError)
+		_ = c.Error(errors.New("failed https://user:credential@example.org/path?token=query-secret"))
+	})
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/fail", nil))
+	output := buffer.String()
+	if !strings.Contains(output, FieldDurationMS+"=") {
+		t.Fatalf("access log lost duration_ms: %s", output)
+	}
+	if strings.Contains(output, "latency_ms") {
+		t.Fatalf("access log still emits the retired latency_ms field: %s", output)
+	}
+	for _, leaked := range []string{"credential", "example.org", "query-secret"} {
+		if strings.Contains(output, leaked) {
+			t.Fatalf("access log error leaked %q: %s", leaked, output)
+		}
+	}
+}
+
 func TestStdlogBridgesToWarn(t *testing.T) {
 	buffer := setupBuffer(t, slog.LevelWarn)
 	log.Printf("legacy failure: %v", errors.New("boom"))
@@ -117,12 +143,69 @@ func TestGormLoggerOnlyLogsFailuresAndSlowQueries(t *testing.T) {
 	if !strings.Contains(output, `msg="sql slow"`) || !strings.Contains(output, `msg="sql failed"`) || !strings.Contains(output, "deadlock") {
 		t.Fatalf("slow and failed SQL must be logged: %s", output)
 	}
+	if !strings.Contains(output, FieldDurationMS+"=") || strings.Contains(output, "latency_ms") {
+		t.Fatalf("GORM log must use the frozen duration field: %s", output)
+	}
 	filter, ok := logger.(gorm.ParamsFilter)
 	if !ok {
 		t.Fatal("GORM logger must implement ParamsFilter so SQL parameters stay out of logs")
 	}
 	if _, vars := filter.ParamsFilter(t.Context(), "SELECT 1", "secret"); vars != nil {
 		t.Fatal("SQL parameters must be dropped from logs")
+	}
+}
+
+func TestGormLoggerRedactsErrorAndSQL(t *testing.T) {
+	buffer := setupBuffer(t, slog.LevelInfo)
+	logger := GormLogger()
+	sql := func() (string, int64) {
+		return "SELECT * FROM channels WHERE url = 'https://user:credential@example.org/v1?token=sql-secret'", 0
+	}
+	logger.Trace(t.Context(), time.Now(), sql, errors.New("dial tcp 10.0.0.8:5432: token=error-secret"))
+	output := buffer.String()
+	for _, leaked := range []string{"credential", "example.org", "sql-secret", "10.0.0.8", "error-secret"} {
+		if strings.Contains(output, leaked) {
+			t.Fatalf("GORM log leaked %q: %s", leaked, output)
+		}
+	}
+}
+
+func TestSafeErrorUsesProjectionAndRedactsFallback(t *testing.T) {
+	message, attrs := SafeError(errors.New("request failed https://user:credential@example.org/path?token=abc123"))
+	if strings.Contains(message, "credential") || strings.Contains(message, "example.org") || strings.Contains(message, "abc123") {
+		t.Fatalf("SafeError leaked: %s", message)
+	}
+	if len(attrs) == 0 || !strings.Contains(attrs[0].String(), FieldErrorType) {
+		t.Fatalf("SafeError lost error_type: %v", attrs)
+	}
+	if message, attrs = SafeError(nil); message != "" || attrs != nil {
+		t.Fatalf("SafeError(nil) = %q %v", message, attrs)
+	}
+}
+
+func TestSafeExcerptRedactsBeforeTruncating(t *testing.T) {
+	out := SafeExcerpt("prefix https://user:credential@example.org/path?token=abc123 suffix", 12)
+	if strings.Contains(out, "credential") || strings.Contains(out, "example.org") || strings.Contains(out, "abc123") {
+		t.Fatalf("SafeExcerpt leaked: %s", out)
+	}
+	if len([]rune(out)) > 12 {
+		t.Fatalf("SafeExcerpt exceeded limit: %q", out)
+	}
+}
+
+func TestRequestAttrsMarksMissingCorrelation(t *testing.T) {
+	attrs := RequestAttrs(context.Background())
+	if len(attrs) != 1 || attrs[0].Key != FieldCorrelationMissing || !attrs[0].Value.Bool() {
+		t.Fatalf("missing correlation attrs = %v", attrs)
+	}
+	ctx := correlation.WithRequest(context.Background(), correlation.IDs{RequestID: "req-1", TraceID: "trace-1"})
+	attrs = RequestAttrs(ctx)
+	values := map[string]string{}
+	for _, attr := range attrs {
+		values[attr.Key] = attr.Value.String()
+	}
+	if values[FieldRequestID] != "req-1" || values[FieldTraceID] != "trace-1" {
+		t.Fatalf("request attrs = %v", attrs)
 	}
 }
 

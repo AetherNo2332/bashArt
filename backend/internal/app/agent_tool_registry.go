@@ -9,6 +9,7 @@ import (
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	toolkit "yingce/backend/internal/tools"
 )
 
 type agentToolExecutor func(*Service, *model.CloudAgentExecution, *cloudAgentRuntime, cloudAgentCall, bool) error
@@ -109,49 +110,36 @@ func (tool agentToolRegistration) appliesToDefinition(definition AgentDefinition
 		(!definition.ReadOnly || !tool.writeOnly)
 }
 
-type AgentCapabilityAdmission struct {
-	VisionEnabled bool
-	HasSkills     bool
-}
+// AgentCapabilityAdmission / AgentCapabilitySnapshot 的契约与编译规则在
+// internal/tools；app 保留别名供云端 Agent 运行时与测试直接使用。
+type AgentCapabilityAdmission = toolkit.AgentCapabilityAdmission
 
-type AgentCapabilitySnapshot struct {
-	DefinitionID      string         `json:"definitionId"`
-	DefinitionVersion int            `json:"definitionVersion"`
-	BusinessType      string         `json:"businessType"`
-	Tools             map[string]int `json:"tools"`
-	SkillRead         bool           `json:"skillRead,omitempty"`
-	ReadOnly          bool           `json:"readOnly,omitempty"`
-	DirectoryVersion  int            `json:"directoryVersion,omitempty"`
-	DirectoryHash     string         `json:"directoryHash,omitempty"`
-	WriteTools        []string       `json:"writeTools,omitempty"`
-}
+type AgentCapabilitySnapshot = toolkit.AgentCapabilitySnapshot
 
 // CompileAgentCapabilities freezes the tool versions a run may execute. The
 // generic read tool exists only when this run was admitted with enabled Skills;
 // business content belongs to each business's own named tools.
 func CompileAgentCapabilities(definition AgentDefinition, admission AgentCapabilityAdmission) (AgentCapabilitySnapshot, error) {
-	snapshot := AgentCapabilitySnapshot{
+	return toolkit.CompileAgentCapabilities(agentCapabilityPolicy(definition), admission, definition.toolVersionLookup())
+}
+
+func agentCapabilityPolicy(definition AgentDefinition) toolkit.AgentCapabilityPolicy {
+	return toolkit.AgentCapabilityPolicy{
 		DefinitionID: definition.ID, DefinitionVersion: definition.Version, BusinessType: definition.BusinessType,
-		Tools: make(map[string]int), ReadOnly: definition.ReadOnly, SkillRead: admission.HasSkills,
+		BusinessTools: definition.BusinessTools, ReadOnly: definition.ReadOnly,
+		InteractionPolicy: definition.InteractionPolicy, MemoryPolicy: definition.MemoryPolicy,
 	}
-	names := append(slices.Clone(definition.BusinessTools), "plan_update", "finish_run")
-	if definition.InteractionPolicy == "ask_user" {
-		names = append(names, "ask_user")
-	}
-	if definition.MemoryPolicy == "scope" && !definition.ReadOnly {
-		names = append(names, "memory_update")
-	}
-	if admission.HasSkills {
-		names = append(names, "read")
-	}
-	for _, name := range names {
+}
+
+// toolVersionLookup 把注册表投影成规则包需要的版本查询；执行器缺失即不可用。
+func (definition AgentDefinition) toolVersionLookup() toolkit.AgentToolVersionLookup {
+	return func(name string) (int, bool) {
 		tool := definition.toolRegistrations()[name]
 		if tool.execute == nil {
-			return AgentCapabilitySnapshot{}, agentCapabilityConfigurationError("工具执行器不可用", name)
+			return 0, false
 		}
-		snapshot.Tools[name] = tool.version
+		return tool.version, true
 	}
-	return snapshot, nil
 }
 
 func compileAgentRunCapabilityDirectory(definition AgentDefinition, req CloudAgentRequest, hasSkills bool) (AgentCapabilitySnapshot, []map[string]any, error) {

@@ -2,10 +2,9 @@ package app
 
 import (
 	"context"
-	"errors"
-	"strings"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/provider"
 )
 
 func (s *Service) processWorkflowGenerationTask(ctx context.Context, userID string, input canvasGenerationInput) (map[string]interface{}, error) {
@@ -52,17 +51,5 @@ func (s *Service) processTextGenerationTask(ctx context.Context, userID string, 
 }
 
 func resolveProviderPriceTierModel(config providerConfig, channelModel *model.ChannelModel, modelKey, requestedModel string) (string, error) {
-	providerModelKey := strings.TrimPrefix(strings.TrimSpace(config.ProviderModelKey), "models/")
-	if config.PriceTierID != "" {
-		for _, tier := range channelModel.PriceTiers {
-			if tier.ID == config.PriceTierID && tier.Enabled && tier.PriceConfigured {
-				return firstNonEmpty(providerModelKey, tier.ProviderModelKey), nil
-			}
-		}
-		return "", errors.New("当前模型规格价格档已更新，请重新创建任务")
-	}
-	if modelKey != "" && requestedModel != "" && modelKey != requestedModel {
-		return "", errors.New("系统渠道模型标识不一致")
-	}
-	return providerModelKey, nil
+	return provider.ResolvePriceTierProviderModel(config.ProviderModelKey, config.PriceTierID, modelKey, requestedModel, channelModel.PriceTiers)
 }

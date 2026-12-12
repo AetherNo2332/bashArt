@@ -208,7 +208,7 @@ func createAgentRunHandler(svc *service.Service) gin.HandlerFunc {
 			fail(c, http.StatusServiceUnavailable, errors.New(availability.Reason))
 			return
 		}
-		run, err := svc.CreateCloudAgentRun(user.ID, req, c.Param("id"))
+		run, err := svc.CreateCloudAgentRun(c.Request.Context(), user.ID, req, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return

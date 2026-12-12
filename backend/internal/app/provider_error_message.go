@@ -1,15 +1,15 @@
 package app
 
-import "yingce/backend/internal/generation"
+import "yingce/backend/internal/provider"
 
 func providerErrorDetail(raw string) string {
-	return generation.ErrorDetail(raw)
+	return provider.ErrorDetail(raw)
 }
 
 func providerErrorWithDetail(fallback, raw string) string {
-	return generation.ErrorWithDetail(fallback, raw)
+	return provider.ErrorWithDetail(fallback, raw)
 }
 
 func appendProviderErrorDetail(fallback, raw string) string {
-	return generation.AppendErrorDetail(fallback, raw)
+	return provider.AppendErrorDetail(fallback, raw)
 }

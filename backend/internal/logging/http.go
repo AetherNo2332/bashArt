@@ -45,17 +45,17 @@ func AccessLog(redactPath func(string) string) gin.HandlerFunc {
 			path = redactPath(path)
 		}
 		attrs := []slog.Attr{
-			slog.String("method", c.Request.Method),
-			slog.String("path", path),
-			slog.Int("status", status),
-			slog.Int64("latency_ms", latency.Milliseconds()),
+			slog.String(FieldMethod, c.Request.Method),
+			slog.String(FieldPath, path),
+			slog.Int(FieldStatus, status),
+			slog.Int64(FieldDurationMS, latency.Milliseconds()),
 			slog.String("ip", c.ClientIP()),
 		}
 		if requestID := c.Writer.Header().Get("X-Request-ID"); requestID != "" {
-			attrs = append(attrs, slog.String("request_id", requestID))
+			attrs = append(attrs, slog.String(FieldRequestID, requestID))
 		}
 		if message := c.Errors.ByType(gin.ErrorTypePrivate).String(); message != "" {
-			attrs = append(attrs, slog.String("error", strings.TrimSpace(message)))
+			attrs = append(attrs, slog.String("error", SafeExcerpt(strings.TrimSpace(message), 2000)))
 		}
 		slog.LogAttrs(ctx, level, "http request", attrs...)
 	}

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -27,12 +26,20 @@ func defaultAgentProfiles() *agentprofiles.Registry {
 	return agentProfilesRegistry
 }
 
-type AgentModelRequirements struct {
-	Text         bool `json:"text"`
-	ToolCalling  bool `json:"toolCalling"`
-	Vision       bool `json:"vision"`
-	StreamOutput bool `json:"streamOutput"`
-}
+// The wire DTOs live in internal/agentprofiles so non-HTTP callers can project
+// the same profile surface. The aliases keep existing app call sites compiling.
+type (
+	AgentModelRequirements     = agentprofiles.ModelRequirements
+	AgentContextCompactionAPI  = agentprofiles.ContextCompactionAPI
+	AgentPanelControlsView     = agentprofiles.PanelControlsView
+	AgentPanelCapabilitiesView = agentprofiles.PanelCapabilitiesView
+	AgentWebSearchFeatureView  = agentprofiles.WebSearchFeatureView
+	AgentFeaturesView          = agentprofiles.FeaturesView
+	AgentCreditsBudgetView     = agentprofiles.CreditsBudgetView
+	AgentStepsBudgetView       = agentprofiles.StepsBudgetView
+	AgentGenerationBudgetView  = agentprofiles.GenerationBudgetView
+	AgentBudgetsView           = agentprofiles.BudgetsView
+)
 
 type AgentCapabilitiesView struct {
 	Version                 int                        `json:"version"`
@@ -58,68 +65,6 @@ type AgentCapabilitiesView struct {
 	Panel                   AgentPanelCapabilitiesView `json:"panel"`
 	Features                AgentFeaturesView          `json:"features"`
 	Budgets                 AgentBudgetsView           `json:"budgets"`
-}
-
-type AgentContextCompactionAPI struct {
-	Enabled                  bool   `json:"enabled"`
-	Strategy                 string `json:"strategy"`
-	ThresholdBytes           int    `json:"thresholdBytes"`
-	ThresholdHistoryMessages int    `json:"thresholdHistoryMessages"`
-	RetainedRecentPairs      int    `json:"retainedRecentPairs"`
-}
-
-// v4 面板能力：服务端声明面板外观与槽位，前端只负责渲染，configs/* 退化为 v3 回退。
-type AgentPanelControlsView struct {
-	Model          bool `json:"model"`
-	Reasoning      bool `json:"reasoning"`
-	Skills         bool `json:"skills"`
-	ContextUsage   bool `json:"contextUsage"`
-	SendMode       bool `json:"sendMode"`
-	PermissionMode bool `json:"permissionMode"`
-}
-
-type AgentPanelCapabilitiesView struct {
-	Title         string                 `json:"title"`
-	Placeholder   string                 `json:"placeholder"`
-	Welcome       string                 `json:"welcome"`
-	Docking       string                 `json:"docking"`
-	Controls      AgentPanelControlsView `json:"controls"`
-	Slots         []string               `json:"slots"`
-	ContextScopes []string               `json:"contextScopes"`
-}
-
-type AgentWebSearchFeatureView struct {
-	Supported bool `json:"supported"`
-	Available bool `json:"available"`
-}
-
-type AgentFeaturesView struct {
-	WebSearch AgentWebSearchFeatureView `json:"webSearch"`
-}
-
-type AgentCreditsBudgetView struct {
-	DefaultMax int `json:"defaultMax"`
-	Min        int `json:"min"`
-	Max        int `json:"max"`
-}
-
-type AgentStepsBudgetView struct {
-	DefaultMax int `json:"defaultMax"`
-	Max        int `json:"max"`
-}
-
-type AgentGenerationBudgetView struct {
-	MaxTasksDefault        int `json:"maxTasksDefault"`
-	MaxTasksCeiling        int `json:"maxTasksCeiling"`
-	MaxVideoSecondsDefault int `json:"maxVideoSecondsDefault"`
-	MaxVideoSecondsCeiling int `json:"maxVideoSecondsCeiling"`
-}
-
-type AgentBudgetsView struct {
-	DefaultPermissionMode string                    `json:"defaultPermissionMode"`
-	Credits               AgentCreditsBudgetView    `json:"credits"`
-	Steps                 AgentStepsBudgetView      `json:"steps"`
-	Generation            AgentGenerationBudgetView `json:"generation"`
 }
 
 // 授权是运行时状态，不放进 Profile；capabilities 只带首屏快照，写入走 /agent/scopes/.../features/...
@@ -216,8 +161,14 @@ func profilePromptSource(businessType string, req CloudAgentRequest) (agentProfi
 		return agentProfilePromptSource{}, false
 	}
 	texts := make([]string, 0, len(compiled.Fragments))
+	facts := agentprofiles.FragmentFacts{
+		PermissionMode:   req.PermissionMode,
+		VisionEnabled:    req.VisionEnabled,
+		WebSearchEnabled: req.WebSearchEnabled,
+		ShortplayEnabled: req.ShortplayEnabled,
+	}
 	for _, fragment := range compiled.Fragments {
-		if !profileFragmentApplies(fragment.Ref, req) {
+		if !agentprofiles.FragmentApplies(fragment.Ref, facts) {
 			continue
 		}
 		texts = append(texts, fragment.Text)
@@ -231,34 +182,6 @@ func profilePromptSource(businessType string, req CloudAgentRequest) (agentProfi
 	}, true
 }
 
-// profileFragmentApplies 把 Profile 片段条件映射到本轮冻结的请求事实。
-func profileFragmentApplies(ref agentprofiles.PromptFragmentRef, req CloudAgentRequest) bool {
-	when := ref.When
-	if when == nil {
-		return true
-	}
-	mode := req.PermissionMode
-	if mode == "" {
-		mode = "request_approval"
-	}
-	if len(when.PermissionModeIn) > 0 && !slices.Contains(when.PermissionModeIn, mode) {
-		return false
-	}
-	if len(when.PermissionModeNotIn) > 0 && slices.Contains(when.PermissionModeNotIn, mode) {
-		return false
-	}
-	switch when.FeatureEnabled {
-	case "":
-		return true
-	case "vision":
-		return req.VisionEnabled
-	case "webSearch":
-		return req.WebSearchEnabled
-	default:
-		return false
-	}
-}
-
 func agentPanelSurface(s *Service, definition AgentDefinition, scope AgentBusinessScope, permissionModes []string) (AgentPanelCapabilitiesView, AgentFeaturesView, AgentBudgetsView) {
 	if compiled, ok := defaultAgentProfiles().Resolve(scope.Type, definition.ID); ok {
 		return agentPanelSurfaceFromProfile(s, compiled.Profile)
@@ -269,44 +192,13 @@ func agentPanelSurface(s *Service, definition AgentDefinition, scope AgentBusine
 // agentPanelSurfaceFromProfile 把 Profile 的 panel/features/budgets 投影成 wire 视图。
 // 运行期授权（consent）不在这里，仍由调用方读取持久化状态。
 func agentPanelSurfaceFromProfile(s *Service, profile agentprofiles.Profile) (AgentPanelCapabilitiesView, AgentFeaturesView, AgentBudgetsView) {
-	spec := profile.PanelCapabilities
-	panel := AgentPanelCapabilitiesView{
-		Title: spec.Title, Placeholder: spec.Placeholder, Welcome: spec.Welcome, Docking: spec.Docking,
-		Controls: AgentPanelControlsView{
-			Model: spec.Controls.Model, Reasoning: spec.Controls.Reasoning, Skills: spec.Controls.Skills,
-			ContextUsage: spec.Controls.ContextUsage, SendMode: spec.Controls.SendMode, PermissionMode: spec.Controls.PermissionMode,
-		},
-		Slots:         slices.Clone(spec.Slots),
-		ContextScopes: slices.Clone(spec.ContextScopes),
-	}
-	features := AgentFeaturesView{}
-	features.WebSearch.Supported = profile.Tools.Features.WebSearch
+	webSearchEnabled := false
 	if profile.Tools.Features.WebSearch {
 		if enabled, err := s.agentWebSearchEnabled(); err == nil && enabled {
-			features.WebSearch.Available = true
+			webSearchEnabled = true
 		}
 	}
-	budgets := AgentBudgetsView{
-		DefaultPermissionMode: profile.Permissions.DefaultMode,
-		Credits: AgentCreditsBudgetView{
-			DefaultMax: int(math.Round(profile.Budgets.Credits.DefaultMax)),
-			Min:        int(math.Round(profile.Budgets.Credits.Min)),
-			Max:        int(math.Round(profile.Budgets.Credits.Max)),
-		},
-		Steps: AgentStepsBudgetView{DefaultMax: profile.Budgets.Steps.DefaultMax, Max: profile.Budgets.Steps.Max},
-		Generation: AgentGenerationBudgetView{
-			MaxTasksDefault: profile.Budgets.Generation.MaxTasksDefault, MaxTasksCeiling: profile.Budgets.Generation.MaxTasksCeiling,
-			MaxVideoSecondsDefault: profile.Budgets.Generation.MaxVideoSecondsDefault, MaxVideoSecondsCeiling: profile.Budgets.Generation.MaxVideoSecondsCeiling,
-		},
-	}
-	if budgets.DefaultPermissionMode == "" {
-		if profile.Tools.ReadOnly {
-			budgets.DefaultPermissionMode = "request_approval"
-		} else {
-			budgets.DefaultPermissionMode = "auto"
-		}
-	}
-	return panel, features, budgets
+	return agentprofiles.ProjectPanelSurface(profile, webSearchEnabled)
 }
 
 // agentPanelSurfaceFromDefinition 是 Profile 不可用时的回退映射（P1 行为）。

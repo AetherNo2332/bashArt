@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,7 +79,7 @@ func TestCloudAgentEmptyCanvasRepairAcrossCheckpoints(t *testing.T) {
 				beforeJSON := mustAppCanvasJSON(t, s.repo, &canvas)
 				req := agentTestRequest()
 				req.PermissionMode = permission
-				root, err := s.CreateCloudAgentRun("user", req, "")
+				root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 				if err != nil {
 					t.Fatal(err)
 				}
