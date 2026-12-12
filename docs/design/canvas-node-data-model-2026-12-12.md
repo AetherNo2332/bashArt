@@ -112,6 +112,21 @@ buildGenerationSubmission(node, context) -> Submission {
 - 后端 capability 门 ↔ 前端门面共用一个 codegen 出的字段目录
 - 单一真相来源：后端 model 协议 → capability 声明 → codegen 产物 → 前端 / agent 暴露面
 
+### 7.1 正式边界：画布生成走 task + generation，不走 creationplatform SDK
+
+**边界陈述（精确）**：画布生成的提交走 `task` 控制面 + `generation` 执行（`use-canvas-generation-executor.ts` → `generation-task.ts` → `task-center.ts` 的 `http.post("/tasks")` → `SubmitTaskRaw` → task → worker → `generation.Engine.Execute`）；**不走 creationplatform 的提交网关与 TypeScript SDK**。画布确实 import creationplatform（如 `platform_submission.go`），但只用于分镜 / `CreationRun` / 提交记录模型，不构成生成提交路径；CP 的 `/platform/v1/*` 是独立路由组，画布生成从未调用。
+
+**定位**：画布有一套自己的机制去提交和消费 `task`、`generation` 两个基础能力包——这是分工，不是遗漏。`task` 是全局唯一控制面，`generation` 负责执行；画布作为消费者接入，而不是再造第二套提交网关。
+
+**不走 CP 的四条原因**：
+
+1. 本文已定运行域 = `task`，唯一冻结函数 `buildGenerationSubmission` 由 `generation` 实现且只读 canvas 门面（`generation → canvas 门面（只读）`），边界已在 §2 / §5 / §7 固化。
+2. 通用合同装不下画布的节点绑定 / 文档版本 / 结果放置：CP 的 `GenerationRequest` 只有 prompt / model / parameters / references / business / cost / idempotency，`BusinessRef` 只有 application / projectId / objectType / objectId / operationId；画布提交依赖 `TargetNodeID`、`Consumer{RowID,ColumnID,Field,OutputNodeID}`、`Command{CanvasID,DocumentEpoch}`（`task/canvasbinding/contracts.go:20-38`）与文档版本校验（`active_target.go:12-25`）。把画布字段塞进 `Parameters map[string]any` 会绕过类型检查与幂等指纹。
+3. `web/src/sdk/creation-platform/` 在画布侧生产零调用（仅 SDK 自身、一处纯类型 import、3 个测试文件），没有既有路径可以“顺手接入”。
+4. 强推会踩 `CPDT-01`：视频操作推导已存在双真相且口径分叉，用户裁决“暂不施工，仅登记为技术债”（`creationplatform-capability-debt-2026-12-11.md`）；且 2026-11-05 SDK 推广计划里“画布走统一合同”从未在真实画布页面验证（F1/F8 未勾选，S7 证据自述待补录），没有兜底。
+
+**这不否定 creationplatform 对其他业务域的价值**：CP 仍是短剧 / 电商等域的统一合同与报价 / 归属 / 审批层；本边界只规定画布不接入它的提交网关与 TS SDK。
+
 ## 8. 技术债与验收口径（不为 legacy 留旁路）
 
 用户裁决：**不为兼容 legacy 消费者留旁路或兼容层**。

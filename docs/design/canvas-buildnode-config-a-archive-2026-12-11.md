@@ -1,6 +1,7 @@
 # A 版 buildNodeConfig 落档（删除前存档，2026-12-11）
 
 > **口径更新（2026-12-12 画布节点数据模型定稿，优先于下文存档口径）**：权威真相见 `docs/design/canvas-node-data-model-2026-12-12.md`。本文「删除后的唯一实现」中「唯一真相 `generationSpec.options`；cutover 后平铺镜像键已删除、无平铺兜底、不回填旧键」及「`synchronizeGenerationSpec` 写入 `generationSpec`（cutover 单一真相，不再保留平铺镜像键双写）」已被取代：设定域改名 `generationSettings`；读取走内容域 / 设定域门面、冻结走 `buildGenerationSubmission`；平铺字段从**画布存储**移除、wire payload 由冻结函数按需渲染（不是简单删除）。A/B 差异与行号保留为删除前历史证据，不随新口径改写。
+> **施工状态（2026-12-12 批次6复核）**：上述改名、prompt 合并与平铺字段移除已由批次1–5 落地并 commit；本块继续作为历史口径提示保留。
 
 ## 结论
 

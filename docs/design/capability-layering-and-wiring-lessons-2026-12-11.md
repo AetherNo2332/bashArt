@@ -105,6 +105,10 @@ W9 的做法是把**字节布局**统一、把**失败语义**留在调用点（
 配套统计纪律：`frame` 有 2 处**伪消费者**——`handler/drama_routes.go:57` 与 `handler/ecommerce_skill_catalog_routes.go:37` 是 `application/zip` 下载路径，
 只借 `NewSSEWriter(...).Flush()` 当 flusher，与 SSE 无关。不核对"它到底在干什么"，"4 个消费者"会虚报成 6 个，准入判据 1 就被污染。
 
+画布生成也列入**不接入**清单：不接 creationplatform 的提交网关与 TS SDK。
+理由：运行域归 `task`、冻结函数由 `generation` 实现且只读 canvas 门面，CP 通用合同装不下节点绑定 / 文档版本 / 结果放置，强推还会踩 `CPDT-01` 视频推导双真相（用户裁决仅登记技术债、暂不施工）。
+裁决全文见 `canvas-node-data-model-2026-12-12.md` §7.1。
+
 ## 7. 工序顺序
 
 先做**语义最确定、争议最小**的层（W8/W9：字节布局与游标读取），后动编排层（W10：1297 行的消费端）。

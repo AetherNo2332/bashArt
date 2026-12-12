@@ -1,5 +1,7 @@
 # shortplay 画布内核与 submap 移植施工报告
 
+> **口径更新（2026-12-12 批次6复核）**：S01–S09、S12 实测记录中出现的 `generationSpec` / `composerContent` 是当时（改名/合并前）的历史字段名，作为证据原文保留；自批次 1–5 起设定域为 `generationSettings`、画布正文草稿唯一源为 `metadata.prompt`，已提交词只在 task 快照，平铺字段不再从画布读取（需要时由 wire 层渲染）。S10/S11 的生成输入与未覆盖项已按新口径同步。
+
 ## 基线与进度
 
 2026-11-22 从远端核实 4AI `main`，fetch 后以同一提交建立分支 `codex/shortplay-canvas-port`。目标基线 `036b9190e56158e8fbe12912469bf59c2a8e2226`，供体固定为 `13731aae6c4cefadc2a1719e3e7e59b22e249f94`。[4AI 源码](https://github.com/AetherNo2332/open-ai-canvas4AI/tree/036b9190e56158e8fbe12912469bf59c2a8e2226) · [shortplay 源码](https://gitee.com/yyvan1/open-ai-canvas/tree/13731aae6c4cefadc2a1719e3e7e59b22e249f94)
@@ -168,7 +170,7 @@
 ### S10 实测记录
 
 - **实现** `a92042b64`。`canvas run` 不新建任务提交路径：`cloudAgentCanvasRunBatchArgs` 只做目录寻址、快照校验和参数归一化，随后复用现有 `generate_media_batch` 审批与状态机。位置目录与 `--glob` 二选一，同一批只允许 image/video/audio 单一模式，目标去重保序，支持 `--concurrency`、`--max-retries`、`--canary`。
-- **生成输入** 模型、规格、时长和首尾帧从节点 `generationSpec` 读取，缺失时回退节点扁平字段；提示词按编辑器语义编译 `@文本N`、`@角色N`、`@[node:id]`，文本块按引用顺序追加，媒体槽位仍由既有 `cloudAgentMediaReferencePrompt` 校验。参考顺序为 `referenceNodeIds` → 首尾帧 → 文本引用；字段引用优先，旧 `connections` 只作补充。
+- **生成输入** 模型、规格、时长和首尾帧从节点 `generationSettings` 与引用声明读取，不再回退平铺字段（已移除，需要时由 wire 层渲染）；提示词草稿从 `metadata.prompt` 读取，已提交词只在任务快照；按编辑器语义编译 `@文本N`、`@角色N`、`@[node:id]`，文本块按引用顺序追加，媒体槽位仍由既有 `cloudAgentMediaReferencePrompt` 校验。参考顺序为 `referenceNodeIds` → 首尾帧 → 文本引用；字段引用（`inputBindings`）优先，旧 `connections` 只作补充。
 - **审批与回写** `requestCloudAgentMediaBatchApprovalWithArgs` 保留模型实际发出的 canvas 调用身份，审批哈希和检查点重放不变；预览仍列出每个目标、单价和规格。批准后每个目标独立创建任务与计费单，节点绑定各自 `metadata.taskId`，结果按任务绑定围栏逐条写回，因此原镜头与副本不会互相覆盖。
 - **默认值适配** 4AI 继续用项目默认模型和模型能力目录解析空模型、空尺寸与清晰度，没有复制供体的字面量 `16:9` / `1k` 兜底。4AI 批次状态机只承载一个批次级模型与规格；节点间模型/规格不一致时 `run` 明确拒绝并要求拆批，这是对供体逐节点默认链的有意适配。
 - **验证命令与结果** `go test -count=1 ./internal/app -run 'TestCanvasRun' -v` → 5 PASS（字段引用顺序、节点规格展开、glob/批参数、混命令与过期快照、审批后逐子画布任务与回写）。`go test -count=1 ./internal/app -run 'TestCanvasCommand|TestCloudAgentMediaBatch|TestCloudAgentToolLoopPersistsApprovalAndAppliesCanvasWrite|TestCloudAgentToolTableMatchesRuntimeDispatch|TestAgentToolSchemaArtifactMatchesRuntime|TestCloudAgentToolsFollowCanvasCapabilityRegistry|TestCloudAgentNodeTypesExposeExecutableAllowList|TestCloudAgentMediaCancellation|TestCloudAgentAdmissionMediaQuoteOverBudget'` → PASS。状态机复用证据另跑 `TestCloudAgentMediaBatchMixedOutcomesStayIndependentAndReplaySafe`、`TestCloudAgentMediaBatchOneApprovalSubmitsInParallelAndWritesBack`、`TestCloudAgentMediaCompletionReplaysCommittedResultAfterBackgroundAndCheckpointFailure`、`TestCloudAgentMediaFailedTaskUpdatesNode`、`TestCloudAgentMediaCancellationKeepsGenerationRunning` → 5 PASS，覆盖成功、失败、取消、重复终态投递和取消后的晚到结果。`go test -count=1 ./internal/canvas/... ./internal/architecture` → PASS；`agent` 的 `npm test` → 203 PASS、1 SKIP。
@@ -188,7 +190,7 @@
 - **ZIP 与绘图** v3/v4 样本分别保留 drawing document version 1/2、引擎、预览路径和 v4 生成渲染路径；绘图节点 `drawingId`/`drawingEngine`/`drawingRevision` 保留。归档资源清单包含 `image:frame-1` 和 `drawing:1`。
 - **跨镜头首帧与空列** 构造样本验证 `videoStartFrameNodeId` 指向另一镜头图片时字段原样保留，并在显式映射中记录 `first-frame`；批量行显式空 cell 仍为 `""`，不被当成缺失值删除。
 - **验证命令与结果** `go test -count=1 ./internal/canvas/legacymigrate -v` → 5 PASS（DB 旧档与冲突选择、ZIP v3/v4 绘图、跨镜头首帧与空列、冲突选择、批量输出边消费）。`go test -count=1 ./internal/canvas/... ./internal/architecture` → PASS。
-- **未覆盖** 本地没有真实历史数据库或 ZIP，样本仍是按 schema 重建；绘图只验证清单和元数据，不解析 tldraw 快照或预览字节；资源存在性通过注入查表验证，未接正式资源所有权查询；未提供 HTTP/UI 入口，也未写入任何存档。跨镜头首帧目前保留节点字段，未强制写入 `generationSpec.referenceBindings`，需在 S13/S14 用真实生成链路复验。正式 revision CAS、在途任务和回退演练属于 S13。
+- **未覆盖** 本地没有真实历史数据库或 ZIP，样本仍是按 schema 重建；绘图只验证清单和元数据，不解析 tldraw 快照或预览字节；资源存在性通过注入查表验证，未接正式资源所有权查询；未提供 HTTP/UI 入口，也未写入任何存档。跨镜头首帧目前保留节点字段，未强制写入 `generationSettings.referenceBindings`（画布连线声明归 `inputBindings`），需在 S13/S14 用真实生成链路复验。正式 revision CAS、在途任务和回退演练属于 S13。
 
 ### S12 迁移业务入口
 

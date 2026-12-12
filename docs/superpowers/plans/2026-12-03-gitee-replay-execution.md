@@ -70,7 +70,7 @@ VM3 guest 已通过 SSH 确认为 `canvas-vm3`、KVM、192.168.122.171。宿主�
 | 93、95 | 正式路径最终复验 | 单驻留快捷诊断被另一待审批会话占满；正式Replay双Worker路径完整通过，41项运行检查及14项真实浏览器检查，问询续轮终态与仅允许项落库均通过 |
 | 94、96、98—99 | 最终门禁及证据归档 | 最新Web与Chrome全量、独立正式smoke及最终文档复验；按原26项计划核对并保留来源报告，详见验收报告 |
 
-尺寸投影使用本仓库真实合同 `generationSpec.options.size`，没有引入
+尺寸投影使用本仓库真实合同 `generationSettings.options.size`，没有引入
 `options.ratio`。`params` 是现有 `imageParameters` 的受限编辑视图，存储继续
 使用 JSON 字符串，普通参数修改保留隐藏服务端参数。读账本版本升至 v9，
 指纹覆盖实际存储值、canonical options 和模型身份；旧账本要求重新读取。

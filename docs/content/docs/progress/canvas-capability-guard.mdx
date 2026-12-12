@@ -27,7 +27,7 @@ canvas 的节点能力已迁到「后端导出 golden + 前端声明门面」：
 | 门禁 | `capability-label-mirror` | `[CanvasNodeType.X]: { title/label: "..." }` 复写 manifest `label` |
 | 门禁 | `capability-label-dispatch` | `switch (node.type)` 返回与 manifest `label` 重合的标签 |
 | 门禁 | `capability-dispatch-switch` | `switch (node.type)` 把类型映射成 inputKind 值域 |
-| 门禁 | `capability-contract-deep-access` | 深取 `metadata.generationSpec` / `inputBindings` / `referenceFieldsVersion` |
+| 门禁 | `capability-contract-deep-access` | 深取 `metadata.generationSettings` / `inputBindings` / `referenceFieldsVersion` |
 | 报告 | `capability-dead-accessor` | 声明门面导出的访问器在生产代码里无调用方 |
 | 报告 | `capability-coverage-gap` | 前端协议覆盖范围与 golden 声明不一致 |
 | 报告 | `capability-unconsumed-flag` | manifest 字段级标志在声明层外无消费 |
@@ -150,7 +150,7 @@ node scripts/canvas-capability-guard.mjs --gate --base origin/main
 | `lib/canvas/canvas-submap-presets.ts` | 2 |
 | `lib/canvas/canvas-project-domain.ts` | 1 |
 
-这些都是 `metadata.generationSpec` / `metadata.inputBindings` 的直接读写。
+这些都是 `metadata.generationSettings` / `metadata.inputBindings` 的直接读写。
 合同字段的读写应经 `generation-contract.ts`（校验、迁移、版本）与 `canvas-reference-fields.ts`；
 直取会让 `referenceFieldsVersion` 的迁移逻辑被绕过——`canvas-reference-migration-issues.ts` 自己就在做迁移检测，
 却也在直取字段，属于典型的「迁移工具自己也绕门面」。
