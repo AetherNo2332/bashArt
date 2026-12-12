@@ -54,11 +54,11 @@ func installStep16IdentityFixture(t *testing.T, repo *repository.Repository, svc
 		}
 		return
 	}
-	identity, delivery, err := newStep16IdentityRuntime(repo, svc, plugins)
+	identity, _, err := newStep16IdentityRuntime(repo, svc, plugins)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.ConfigureIdentity(identity, delivery)
+	svc.ConfigureIdentity(identity)
 }
 
 var _ NotificationIdentityPort = step16NotificationIdentity{}

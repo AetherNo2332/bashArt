@@ -82,7 +82,6 @@ import (
 	"yingce/backend/internal/referral"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
-	"yingce/backend/internal/sms"
 	"yingce/backend/internal/storage/settingsapp"
 	taskmod "yingce/backend/internal/task"
 	tasks "yingce/backend/internal/task/canvasbinding"
@@ -353,7 +352,6 @@ type Host struct {
 	pluginState    *plugincenter.RuntimeState
 	MediaIngestor  *assets.MediaIngestor
 	updateManager  updateadmin.UpdateManager
-	sms            *sms.Service
 	canvas         *canvas.Service
 	canvasRealtime *canvas.RealtimeHub
 	// 以下为云端 Agent 运行时：独立 Node Worker（agent/）领取运行，后端负责调度、

@@ -40,11 +40,11 @@ func composeFoundation(repo *repository.Repository, svc *Host, dataDir string) e
 		return err
 	}
 	svc.ModelAccessPort = access
-	auth, sms, err := newIdentityRuntime(repo, svc, plugins)
+	auth, _, err := newIdentityRuntime(repo, svc, plugins)
 	if err != nil {
 		return err
 	}
-	svc.ConfigureIdentity(auth, sms)
+	svc.ConfigureIdentity(auth)
 	replay, err := newTextReplay(repo, taskapp.ReplayEffects{RequireAdmin: svc.RequireAdmin, Log: svc.ProjectLog, RunLoop: svc.WorkerRuntime().GoLoop})
 	if err != nil {
 		return err

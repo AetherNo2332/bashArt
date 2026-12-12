@@ -64,6 +64,13 @@ type SMSDelivery interface {
 
 func (s *Service) SetSMSDelivery(delivery SMSDelivery) { s.sms = delivery }
 
+func (s *Service) SMSDelivery() SMSDelivery {
+	if s == nil {
+		return nil
+	}
+	return s.sms
+}
+
 func New(repo *repository.Repository, host Host, mailSender func(EmailSettingValue, string, string, string) error) *Service {
 	if host == nil {
 		host = nopHost{}
