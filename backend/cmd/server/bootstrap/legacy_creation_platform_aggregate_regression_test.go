@@ -10,7 +10,7 @@ import (
 func TestPlatformAggregateTracksCurrentReservationAcrossRetry(t *testing.T) {
 	platformDialects(t, func(t *testing.T, f *platformImageFixture) {
 		ctx := context.Background()
-		p := f.svc.CreationPlatform()
+		p := f.svc.CreationPlatformRuntime
 		caller := cp.Caller{UserID: "user-a"}
 		req := f.systemRequest("aggregate-retry")
 		receipt, err := p.Submit(ctx, caller, req)

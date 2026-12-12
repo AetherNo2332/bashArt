@@ -17,7 +17,7 @@ func TestCanvasSubmitIsPlatformTaskInSameTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := s.CreationPlatform().Task(context.Background(), cp.Caller{UserID: "user"}, result.TaskID)
+	snapshot, err := s.CreationPlatformRuntime.Task(context.Background(), cp.Caller{UserID: "user"}, result.TaskID)
 	if err != nil {
 		t.Fatalf("canvas task must be a platform task: %v", err)
 	}
@@ -42,7 +42,7 @@ func TestCanvasSubmitIsPlatformTaskInSameTransaction(t *testing.T) {
 	if submissions != 1 {
 		t.Fatalf("replay created another platform record: %d", submissions)
 	}
-	events := platformEvents(t, s.CreationPlatform(), cp.Caller{UserID: "user"}, cp.EventQuery{TaskID: result.TaskID})
+	events := platformEvents(t, s.CreationPlatformRuntime, cp.Caller{UserID: "user"}, cp.EventQuery{TaskID: result.TaskID})
 	if len(events.Events) != 1 || events.Events[0].Type != cp.EventSubmitted {
 		t.Fatalf("canvas submit must publish one submitted event: %+v", events.Events)
 	}

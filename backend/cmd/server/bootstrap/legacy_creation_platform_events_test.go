@@ -44,7 +44,7 @@ func drainEvents(t *testing.T, p cp.Platform, caller cp.Caller, query cp.EventQu
 // 断线续读、重复读、进程重启后都能接上，旧事件不让状态倒退。
 func TestPlatformEventsResumeAndReplay(t *testing.T) {
 	platformDialects(t, func(t *testing.T, f *platformImageFixture) {
-		p := f.svc.CreationPlatform()
+		p := f.svc.CreationPlatformRuntime
 		caller := cp.Caller{UserID: "user-a"}
 		receipt, err := p.Submit(context.Background(), caller, f.systemRequest("events-1"))
 		if err != nil {
@@ -71,7 +71,7 @@ func TestPlatformEventsResumeAndReplay(t *testing.T) {
 		injectCanvasCreationTestRuntime(t, restarted)
 		f.svc = restarted
 		f.runQueued(t)
-		p = restarted.CreationPlatform()
+		p = restarted.CreationPlatformRuntime
 
 		events, _ := drainEvents(t, p, caller, cp.EventQuery{TaskID: taskID, After: cursor, Limit: 1})
 		seen := map[cp.ExecutionState]bool{}
@@ -126,7 +126,7 @@ func TestPlatformEventsResumeAndReplay(t *testing.T) {
 // S3-B：过期游标明确要求重新读取快照，而不是静默丢事件。
 func TestPlatformEventsExpiredCursorRequiresResync(t *testing.T) {
 	platformDialects(t, func(t *testing.T, f *platformImageFixture) {
-		p := f.svc.CreationPlatform()
+		p := f.svc.CreationPlatformRuntime
 		caller := cp.Caller{UserID: "user-a"}
 		receipt, err := p.Submit(context.Background(), caller, f.systemRequest("expired-1"))
 		if err != nil {
@@ -168,7 +168,7 @@ func TestPlatformEventsExpiredCursorRequiresResync(t *testing.T) {
 // S3-C：上游成功但转存失败时，快照区分执行结果与资源未就绪；恢复后同一任务交付，不重新生成。
 func TestPlatformMediaRecoveryWithoutRegeneration(t *testing.T) {
 	platformDialects(t, func(t *testing.T, f *platformImageFixture) {
-		p := f.svc.CreationPlatform()
+		p := f.svc.CreationPlatformRuntime
 		caller := cp.Caller{UserID: "user-a"}
 		f.urlResults.Store(true)
 		f.downloadFailures.Store(100)
@@ -259,7 +259,7 @@ func checkpointExhaust(t *testing.T, f *platformImageFixture, taskID string) {
 // S3-D：费用待核对时实收未知，不显示成 0 或已退款；费用终态变化可被消费者观察；不能重试。
 func TestPlatformPendingBillingIsNotZero(t *testing.T) {
 	platformDialects(t, func(t *testing.T, f *platformImageFixture) {
-		p := f.svc.CreationPlatform()
+		p := f.svc.CreationPlatformRuntime
 		caller := cp.Caller{UserID: "user-a"}
 		receipt, err := p.Submit(context.Background(), caller, f.systemRequest("pending-1"))
 		if err != nil {
@@ -326,7 +326,7 @@ func cancelledOrderID(t *testing.T, f *platformImageFixture, taskID string) stri
 // S3：允许动作由服务端决定；排队可取消，上游已提交后普通用户不能取消，失败可重试且走新冻结。
 func TestPlatformActionsFollowServerRules(t *testing.T) {
 	f := newPlatformImageFixture(t)
-	p := f.svc.CreationPlatform()
+	p := f.svc.CreationPlatformRuntime
 	caller := cp.Caller{UserID: "user-a"}
 	queued, err := p.Submit(context.Background(), caller, f.systemRequest("actions-queued"))
 	if err != nil {
@@ -376,7 +376,7 @@ func TestPlatformActionsFollowServerRules(t *testing.T) {
 // S3-E：快照与事件不含密钥或上游受保护配置；同一资源被多处引用不复制物理文件。
 func TestPlatformSnapshotsAndEventsCarryNoSecrets(t *testing.T) {
 	f := newPlatformImageFixture(t)
-	p := f.svc.CreationPlatform()
+	p := f.svc.CreationPlatformRuntime
 	caller := cp.Caller{UserID: "user-a"}
 	receipt, err := p.Submit(context.Background(), caller, f.systemRequest("secrets-1"))
 	if err != nil {

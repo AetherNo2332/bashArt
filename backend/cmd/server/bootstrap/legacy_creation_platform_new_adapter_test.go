@@ -59,7 +59,7 @@ func (b *posterBusiness) consume(t *testing.T) {
 // S8-F：新增业务无需修改平台合同即可完成生成与结果接收。
 func TestPlatformSupportsNewBusinessWithoutContractChanges(t *testing.T) {
 	f := newPlatformImageFixture(t)
-	business := &posterBusiness{platform: f.svc.CreationPlatform(), caller: cp.Caller{UserID: "user-a"}, channel: cp.ModelSelection{ChannelID: f.channelID, ModelKey: f.modelKey}, adopted: map[string]string{}}
+	business := &posterBusiness{platform: f.svc.CreationPlatformRuntime, caller: cp.Caller{UserID: "user-a"}, channel: cp.ModelSelection{ChannelID: f.channelID, ModelKey: f.modelKey}, adopted: map[string]string{}}
 	for index := 0; index < 2; index++ {
 		if _, err := business.requestPoster("poster-" + strconv.Itoa(index)); err != nil {
 			t.Fatal(err)

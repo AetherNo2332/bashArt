@@ -161,7 +161,7 @@ func platformErrorCode(err error) cp.ErrorCode {
 
 func TestPlatformImageSubmitViaGoReachesWorkerAndStoredResource(t *testing.T) {
 	f := newPlatformImageFixture(t)
-	platform := f.svc.CreationPlatform()
+	platform := f.svc.CreationPlatformRuntime
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name string
@@ -246,7 +246,7 @@ func TestPlatformRejectsInvalidModelBeforeProviderCall(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newPlatformImageFixture(t)
-			platform := f.svc.CreationPlatform()
+			platform := f.svc.CreationPlatformRuntime
 			if tc.setup != nil {
 				tc.setup(f)
 			}
@@ -271,7 +271,7 @@ func TestPlatformRejectsInvalidModelBeforeProviderCall(t *testing.T) {
 
 func TestPlatformRejectsForeignReferenceAndForeignReads(t *testing.T) {
 	f := newPlatformImageFixture(t)
-	platform := f.svc.CreationPlatform()
+	platform := f.svc.CreationPlatformRuntime
 	ctx := context.Background()
 	foreign := f.systemRequest("foreign-ref")
 	foreign.References = []cp.ReferenceResource{{ResourceID: "ref-b", Kind: "image"}}
@@ -322,7 +322,7 @@ func TestPlatformLegacyTaskEntryStillWorks(t *testing.T) {
 		t.Fatalf("legacy task: %+v %v", stored, err)
 	}
 	// 平台快照只覆盖经平台提交的任务；旧入口任务仍由 /api/tasks 读取。
-	if _, err := f.svc.CreationPlatform().Task(context.Background(), cp.Caller{UserID: "user-a"}, task.ID); platformErrorCode(err) != cp.CodeNotFound {
+	if _, err := f.svc.CreationPlatformRuntime.Task(context.Background(), cp.Caller{UserID: "user-a"}, task.ID); platformErrorCode(err) != cp.CodeNotFound {
 		t.Fatalf("legacy tasks are not platform tasks: %v", err)
 	}
 }

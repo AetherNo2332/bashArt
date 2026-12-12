@@ -133,7 +133,7 @@ func platformAssertWrites(t *testing.T, db *gorm.DB, userID string, want platfor
 // S2-A：20 个并发同键同内容请求只产生 1 个任务、1 份冻结、1 条提交记录，所有成功响应指向同一任务。
 func TestPlatformConcurrentIdempotentSubmit(t *testing.T) {
 	platformDialects(t, func(t *testing.T, f *platformImageFixture) {
-		p := f.svc.CreationPlatform()
+		p := f.svc.CreationPlatformRuntime
 		req := f.systemRequest("concurrent-key")
 		const workers = 20
 		ids := make([]string, workers)
@@ -181,7 +181,7 @@ func TestPlatformConcurrentIdempotentSubmit(t *testing.T) {
 // S2-B：同键改内容冲突；不同用户同键互不影响；响应丢失后重投取回原任务。
 func TestPlatformIdempotencyScopeAndConflict(t *testing.T) {
 	platformDialects(t, func(t *testing.T, f *platformImageFixture) {
-		p := f.svc.CreationPlatform()
+		p := f.svc.CreationPlatformRuntime
 		ctx := context.Background()
 		req := f.systemRequest("scope-key")
 		first, err := p.Submit(ctx, cp.Caller{UserID: "user-a"}, req)
@@ -238,7 +238,7 @@ func TestPlatformSubmitRollbackAtEachWrite(t *testing.T) {
 		t.Run(table, func(t *testing.T) {
 			platformDialects(t, func(t *testing.T, f *platformImageFixture) {
 				dropTrigger := injectInsertFailure(t, f.db, table)
-				_, err := f.svc.CreationPlatform().Submit(context.Background(), cp.Caller{UserID: "user-a"}, f.systemRequest("rollback-"+table))
+				_, err := f.svc.CreationPlatformRuntime.Submit(context.Background(), cp.Caller{UserID: "user-a"}, f.systemRequest("rollback-"+table))
 				if err == nil {
 					t.Fatal("submit should fail when a write fails")
 				}
@@ -251,7 +251,7 @@ func TestPlatformSubmitRollbackAtEachWrite(t *testing.T) {
 					t.Fatalf("rolled back submit left a claimable task: %+v %v", claimed, err)
 				}
 				dropTrigger()
-				if _, err := f.svc.CreationPlatform().Submit(context.Background(), cp.Caller{UserID: "user-a"}, f.systemRequest("rollback-"+table)); err != nil {
+				if _, err := f.svc.CreationPlatformRuntime.Submit(context.Background(), cp.Caller{UserID: "user-a"}, f.systemRequest("rollback-"+table)); err != nil {
 					t.Fatalf("same key after rollback must be usable: %v", err)
 				}
 				platformAssertWrites(t, f.db, "user-a", platformWriteCounts{tasks: 1, orders: 1, submissions: 1, reservations: 1})
@@ -354,7 +354,7 @@ func TestPlatformDramaCommitRollsBackAllWrites(t *testing.T) {
 // S2-D：余额不足、费用上限、报价过期与模型变更在写库前拒绝；报价与冻结价格一致，余额变化不被缓存掩盖。
 func TestPlatformQuoteAuthorizationAndBillingStates(t *testing.T) {
 	platformDialects(t, func(t *testing.T, f *platformImageFixture) {
-		p := f.svc.CreationPlatform()
+		p := f.svc.CreationPlatformRuntime
 		ctx := context.Background()
 		caller := cp.Caller{UserID: "user-a"}
 		req := f.systemRequest("quote-1")
@@ -447,7 +447,7 @@ func TestPlatformCapacityRejectionLeavesNoWrites(t *testing.T) {
 		}
 		available, reserved := platformAvailable(t, f.db, "user-a")
 		before := platformWritesFor(t, f.db, "user-a")
-		_, err := f.svc.CreationPlatform().Submit(context.Background(), cp.Caller{UserID: "user-a"}, f.systemRequest("capacity-full"))
+		_, err := f.svc.CreationPlatformRuntime.Submit(context.Background(), cp.Caller{UserID: "user-a"}, f.systemRequest("capacity-full"))
 		if platformErrorCode(err) != cp.CodeForbidden {
 			t.Fatalf("submit with full storage = %v, want forbidden capacity error", err)
 		}
@@ -466,7 +466,7 @@ func TestPlatformCapacityRejectionLeavesNoWrites(t *testing.T) {
 // S2-E：成功结算、未提交失败退款、费用不明待核对；按业务归属汇总时冻结、实收、退款与待核对分列。
 func TestPlatformBillingOutcomesAndAggregate(t *testing.T) {
 	platformDialects(t, func(t *testing.T, f *platformImageFixture) {
-		p := f.svc.CreationPlatform()
+		p := f.svc.CreationPlatformRuntime
 		ctx := context.Background()
 		caller := cp.Caller{UserID: "user-a"}
 		submit := func(key string) string {
@@ -530,7 +530,7 @@ func TestPlatformBillingOutcomesAndAggregate(t *testing.T) {
 // S2-F：同一终态重复到达时，结算协调器只保留一次消费流水并保持账户余额不变。
 func TestPlatformRepeatedTerminalSettlementIsIdempotent(t *testing.T) {
 	platformDialects(t, func(t *testing.T, f *platformImageFixture) {
-		p := f.svc.CreationPlatform()
+		p := f.svc.CreationPlatformRuntime
 		receipt, err := p.Submit(context.Background(), cp.Caller{UserID: "user-a"}, f.systemRequest("terminal-replay"))
 		if err != nil {
 			t.Fatal(err)

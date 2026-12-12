@@ -11,7 +11,7 @@ import (
 // Models 复用用户分组可见的系统渠道与逻辑模型目录，返回可直接用于提交的模型选择。
 func TestPlatformModelsListsSubmittableSelections(t *testing.T) {
 	f := newPlatformImageFixture(t)
-	p := f.svc.CreationPlatform()
+	p := f.svc.CreationPlatformRuntime
 	caller := cp.Caller{UserID: "user-a"}
 	catalog, err := p.Models(context.Background(), caller, cp.CapabilityImage)
 	if err != nil {
@@ -87,7 +87,7 @@ func TestPlatformEmptyOperationUsesModelDefault(t *testing.T) {
 	if taskReq.Operation != "" {
 		t.Fatalf("operation = %q, want empty so the model's default operation applies", taskReq.Operation)
 	}
-	if _, err := f.svc.CreationPlatform().Submit(context.Background(), cp.Caller{UserID: "user-a"}, req); err != nil {
+	if _, err := f.svc.CreationPlatformRuntime.Submit(context.Background(), cp.Caller{UserID: "user-a"}, req); err != nil {
 		t.Fatalf("submit without operation: %v", err)
 	}
 }

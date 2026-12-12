@@ -128,7 +128,7 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 		TaskRead:       handler.TaskReadPorts{Identity: svc, Media: svc},
 		CustomRelay:    handler.CustomRelayPorts{Identity: svc, Messages: svc},
 		Agent:          handler.AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: catalog.Count(), SupportedToolNames: catalog.SupportedToolNames()},
-		Platform:       handler.PlatformPorts{Features: runtime, Policy: runtime, Runtime: runtime, Creation: svc.CreationPlatform(), CustomRelay: runtime, SystemProxy: runtime},
+		Platform:       handler.PlatformPorts{Features: runtime, Policy: runtime, Runtime: runtime, Creation: svc.CreationPlatformRuntime, CustomRelay: runtime, SystemProxy: runtime},
 		Prompts:        handler.PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
 		UserData:       handler.UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: boundary, Storyboard: svc, Prompts: promptCatalog},
 		CanvasHistory:  canvasDomain,

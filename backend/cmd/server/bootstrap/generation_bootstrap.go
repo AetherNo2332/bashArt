@@ -46,7 +46,7 @@ func composeGenerationExecution(repo *repository.Repository, svc *Host, dataDir 
 		return nil, nil, nil, nil, err
 	}
 	get := func() *generationRuntime { return execution }
-	runner := newGenerationTextRunner(get, svc.AgentTextHooks(), newGeminiExecution(gemini, execution.Transport(), execution.Engine()))
+	runner := newGenerationTextRunner(get, agentTextHooks(), newGeminiExecution(gemini, execution.Transport(), execution.Engine()))
 	workflow, err := newWorkflowRuntime(repo, svc.PluginApplication, execution.Transport(), defaultVideoPollPolicy, svc.ProjectLog)
 	if err != nil {
 		return nil, nil, nil, nil, err

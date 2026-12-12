@@ -45,7 +45,7 @@ func TestDramaPlatformSubmitsInGoWithBusinessAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.runQueued(t)
-	snapshot, err := f.svc.CreationPlatform().Task(context.Background(), cp.Caller{UserID: "user-a"}, task.ID)
+	snapshot, err := f.svc.CreationPlatformRuntime.Task(context.Background(), cp.Caller{UserID: "user-a"}, task.ID)
 	if err != nil {
 		t.Fatalf("drama task must be a platform task: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestDramaPlatformBudgetAggregation(t *testing.T) {
 	if _, err := run.createTaskWith(run.submitting, run.settings.Models.Image, "image", "text_to_image", "黑发少年", dramaImageInput()); err != nil {
 		t.Fatal(err)
 	}
-	aggregate, err := f.svc.CreationPlatform().BillingAggregate(context.Background(), cp.Caller{UserID: "user-a"}, cp.BusinessRef{Application: "drama", ProjectID: "drama-project"})
+	aggregate, err := f.svc.CreationPlatformRuntime.BillingAggregate(context.Background(), cp.Caller{UserID: "user-a"}, cp.BusinessRef{Application: "drama", ProjectID: "drama-project"})
 	if err != nil {
 		t.Fatal(err)
 	}

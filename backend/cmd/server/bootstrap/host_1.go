@@ -22,7 +22,6 @@ import (
 
 	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/commands"
-	cp "yingce/backend/internal/creationplatform"
 
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
@@ -180,14 +179,7 @@ func (s *Host) SetCanvasRuntime(cmds *commands.Service, ts *tasks.Service, sink 
 	return nil
 }
 
-func (s *Host) CreationPlatform() cp.Platform {
-	if s == nil {
-		return nil
-	}
-	return s.CreationPlatformRuntime
-}
-
-func (s *Host) AgentTextHooks() text.Host {
+func agentTextHooks() text.Host {
 	return text.Host{ApplyStrictTools: applyAgentStrictTools, StripStrictTools: stripAgentStrictTools,
 		StrictToolsCompatibilityError: isAgentStrictToolsCompatibilityError, RememberStrictToolsRejected: cloudAgentRememberStrictToolsRejected,
 		StopReasons: text.StopReasonHooks{ApplyStopReason: runops.ApplyStopReason, ApplyStopFacts: runops.ApplyStopFacts,
