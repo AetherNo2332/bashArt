@@ -177,7 +177,7 @@ func TestBundledProviderCatalogExposesUpstreamOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := (&Host{pluginRuntime: center}).PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false)
+	catalog := withPluginRuntimeTestState(&Host{}, center).PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false)
 	for _, item := range catalog {
 		if item.ID != "xai-video" {
 			continue
@@ -195,7 +195,7 @@ func TestMidjourneyProviderCatalogExposesDeclaredParameters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := (&Host{pluginRuntime: center}).PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityImage), false)
+	catalog := withPluginRuntimeTestState(&Host{}, center).PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityImage), false)
 	want := map[string]string{
 		"cangyuan-midjourney-v82": "providerOptions",
 		"kacang-midjourney":       "providerOptions",
@@ -330,7 +330,7 @@ func TestAutoDLPluginPackageLoadsAsOfficialRuntime(t *testing.T) {
 	if !center.RegistrySnapshot().IsCapability("autodl-comfyui", protocol.CapabilityVideo) {
 		t.Fatal("AutoDL package provider was not registered")
 	}
-	catalog := (&Host{pluginRuntime: center}).PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false)
+	catalog := withPluginRuntimeTestState(&Host{}, center).PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false)
 	var autoDL *PluginProviderCatalogItem
 	for index := range catalog {
 		if catalog[index].ID == "autodl-comfyui" {

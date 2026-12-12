@@ -39,7 +39,7 @@ func newPaymentLifecycleService(t *testing.T, status model.PaymentOrderStatus) (
 	if err := db.Create(&order).Error; err != nil {
 		t.Fatal(err)
 	}
-	return &Host{repo: repository.New(db), pluginRuntime: center}, manifest
+	return withPluginRuntimeTestState(&Host{repo: repository.New(db)}, center), manifest
 }
 
 func TestPaymentPluginUpgradeBlockedByActiveOrders(t *testing.T) {

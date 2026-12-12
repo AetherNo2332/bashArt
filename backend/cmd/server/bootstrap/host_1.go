@@ -31,6 +31,7 @@ import (
 	"yingce/backend/internal/observability"
 
 	"yingce/backend/internal/platform"
+	"yingce/backend/internal/plugincenter"
 
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/provider/text"
@@ -69,7 +70,7 @@ func newService(repo *repository.Repository, dataDir string) *Host {
 	repo = repo.WithCanvasChangeNotifier(func(change repository.CanvasChange) {
 		canvasRealtime.PublishCanvasChange(change)
 	})
-	service := &Host{repo: repo, dataDir: dataDir, storageReservations: storage.NewReservationState(), process: platform.NewProcess(), memoryDoc: document.New(repo), observability: observability.NewRuntime(4096)}
+	service := &Host{repo: repo, dataDir: dataDir, storageReservations: storage.NewReservationState(), process: platform.NewProcess(), pluginState: plugincenter.NewRuntimeState(), memoryDoc: document.New(repo), observability: observability.NewRuntime(4096)}
 	service.processRuntime().SetError(err)
 	service.processRuntime().SetIdentity(kernel.NewID())
 	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})

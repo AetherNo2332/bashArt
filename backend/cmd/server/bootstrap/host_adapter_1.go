@@ -90,11 +90,17 @@ func (s *Host) PluginRuntime() *plugincenter.Runtime {
 	if s == nil {
 		return nil
 	}
-	return s.pluginRuntime
+	return s.pluginState.Runtime()
 }
 
 func (s *Host) ConfigurePluginRuntime(runtime *plugincenter.Runtime, err error) {
-	s.pluginRuntime, s.pluginRuntimeErr = runtime, err
+	if s == nil {
+		return
+	}
+	if s.pluginState == nil {
+		s.pluginState = plugincenter.NewRuntimeState()
+	}
+	s.pluginState.Set(runtime, err)
 }
 
 func (s *Host) ConfigureMediaIngestor(ingestor *assets.MediaIngestor) { s.MediaIngestor = ingestor }

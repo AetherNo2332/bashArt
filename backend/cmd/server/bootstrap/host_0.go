@@ -350,14 +350,13 @@ type Host struct {
 	// taskControl authorizes declared task targets at submission time. It is a
 	// narrow port over *task.ControlService; nil keeps targeted submissions
 	// fail-closed while legacy untargeted submissions keep working.
-	taskControl      taskControlGrantor
-	pluginRuntime    *plugincenter.Runtime
-	pluginRuntimeErr error
-	MediaIngestor    *assets.MediaIngestor
-	updateManager    updateadmin.UpdateManager
-	sms              *sms.Service
-	canvas           *canvas.Service
-	canvasRealtime   *canvas.RealtimeHub
+	taskControl    taskControlGrantor
+	pluginState    *plugincenter.RuntimeState
+	MediaIngestor  *assets.MediaIngestor
+	updateManager  updateadmin.UpdateManager
+	sms            *sms.Service
+	canvas         *canvas.Service
+	canvasRealtime *canvas.RealtimeHub
 	// 以下为云端 Agent 运行时：独立 Node Worker（agent/）领取运行，后端负责调度、
 	// 画布命令、工具操作与消息队列。
 	canvasCommands     *commands.Service

@@ -229,8 +229,8 @@ func (s *Host) step16TestConfigResolver() *transport.ConfigResolver {
 		if s.PluginApplication != nil {
 			return s.PluginApplication.ProtocolRegistry()
 		}
-		if s.pluginRuntime != nil {
-			return s.pluginRuntime.RegistrySnapshot()
+		if s.PluginRuntime() != nil {
+			return s.PluginRuntime().RegistrySnapshot()
 		}
 		return nil
 	}, Normalize: NormalizeModelCapabilityConfigForModel}
