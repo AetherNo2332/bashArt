@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## v1.8.3(5a8881d)
+
+- 合入 PR10 最新草稿（`codex/composition-guard-wiring` @ `815c473a8`）：后端组合根 G5–G8 防膨胀守卫、`internal/app` 拆空清零、step 文件语义重命名与 canvasruntime 规则入口门面化。
+- 保留本地画布生成合同重构：`GenerationSpec` → `GenerationSettings`、`composerContent` 收口进 `metadata.prompt`；合并后 Go 源码无旧名残留。
+- 冲突裁定：`baseline.json` 以 PR10 为底叠加本地 4 处下调（只减不增）；`AGENTS.md` 保留本地 §3 重写；`systeminfo` 取 PR10 的 coordinator adapter 语义；两个 bootstrap 测试按「PR10 调用形态 + 本地字段名/helper」合成。
+- 验证：`go build ./...`、`go vet ./...` 通过；`go test ./internal/canvas/...` 24/24 包通过；`cmd/server/bootstrap` 定向测试仍有失败，主要来自 PR10 draft 既有问题（`task application dependencies unavailable`），PR10 侧独立运行同样失败。
+- 升级无需操作；PR10 仍为 draft，后续以其为准继续收敛。
+
 ## v1.8.3(318dd29)
 
 - 新增画布能力层守卫：节点尺寸、标签、类型清单、能力分派与合同字段必须从声明门面读取，存量债务按 `规则:文件` 冻结、额度只减不增，接入 `bun run capability:check`。
