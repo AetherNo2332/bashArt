@@ -47,11 +47,12 @@ describe("生成合同校验来自产物 constraint，而不是手写字段知�
         expect(() => validateGenerationSpec(spec("image", { count: 101 }))).toThrow("包含不支持的字段");
     });
 
-    test("旧平铺键的空串判定读 allowEmpty，不再特判字段名", () => {
-        const audio = readNodeGenerationSpec(node(CanvasNodeType.Audio, { audioVoice: "" }));
-        expect(audio?.options.audioVoice).toBe("");
-        const image = readNodeGenerationSpec(node(CanvasNodeType.Image, { size: "" }));
-        expect(image?.options.size).toBeUndefined();
+    test("合同里的空串判定读 allowEmpty，平铺键不再派生合同", () => {
+        const audio = validateGenerationSpec(spec("audio", { audioVoice: "" }));
+        expect(audio.options.audioVoice).toBe("");
+        // cutover 后没有历史画布：只有平铺字段的节点读不到合同。
+        expect(readNodeGenerationSpec(node(CanvasNodeType.Audio, { audioVoice: "" }))).toBeUndefined();
+        expect(readNodeGenerationSpec(node(CanvasNodeType.Image, { size: "" }))).toBeUndefined();
     });
 
     test("同步空串同样读 allowEmpty", () => {

@@ -51,7 +51,8 @@ test("缺少 referenceFieldsVersion 的文档不改字段也不画连线", () =>
 });
 
 test("用户连线写入目标节点的生成合同并换成受管连线", () => {
-    const graph = addReferenceConnections({ nodes: [node("img", CanvasNodeType.Image), node("target", CanvasNodeType.Image)], connections: [] }, [{ id: "drag", fromNodeId: "img", toNodeId: "target", toAnchorRatio: 0.3 }], 1);
+    const imageSpec = { version: 1, mode: "image", prompt: "", options: {}, referenceBindings: [], textInputMode: "append-sources" };
+    const graph = addReferenceConnections({ nodes: [node("img", CanvasNodeType.Image), node("target", CanvasNodeType.Image, { generationSpec: imageSpec })], connections: [] }, [{ id: "drag", fromNodeId: "img", toNodeId: "target", toAnchorRatio: 0.3 }], 1);
     expect(graph.nodes[1].metadata?.generationSpec?.referenceBindings.map((item) => [item.nodeId, item.role, item.mediaType])).toEqual([["img", "reference", "image"]]);
     expect(graph.connections).toEqual([{ id: "drag", fromNodeId: "img", toNodeId: "target", toAnchorRatio: 0.3, managedBy: "reference-fields-v1", referenceOwnerNodeId: "target", referenceBindingId: "node:img" }]);
 });

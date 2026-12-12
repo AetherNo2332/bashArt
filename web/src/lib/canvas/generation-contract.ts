@@ -144,8 +144,8 @@ export function validateGenerationSpec(value: unknown): GenerationSpec {
 /**
  * 已存合同：只读 node.metadata.generationSpec，不按节点类型筛选、不读平铺镜像、不派生。
  *
- * 与 readNodeGenerationSpec 的分工：需要「这份节点到底有没有存过合同」时用它，
- * 需要「按节点类型推导一份可用于生成的合同」时用 readNodeGenerationSpec。
+ * 与 readNodeGenerationSpec 的分工：需要「这份节点到底有没有存过合同」时用它（类型无关），
+ * 需要「按节点类型读取已存合同」时用 readNodeGenerationSpec。
  * 类型无关是刻意的——config 与 node 作用域目标也会存 generationSpec，按 mode 筛选会把它们误判成没有合同。
  */
 export function storedNodeGenerationSpec(node: Pick<CanvasNodeData, "metadata">): GenerationSpec | undefined {
@@ -165,45 +165,27 @@ export function nodeInputBindings(node: Pick<CanvasNodeData, "metadata">): Refer
     return Array.isArray(bindings) ? bindings : undefined;
 }
 
-/** The single compatibility boundary for the existing flat canvas wire format. */
+/**
+ * 按节点类型读取已存合同。
+ *
+ * cutover 后不存在历史画布：没有 generationSpec 就是没有合同，不再从平铺字段派生
+ * options / prompt / modelSelection。这里保留 node.type 的 mode 门（写入与投影调用点需要
+ * 「节点类型对应的合同」），纯读选项请用 generationOption* 或 storedNodeGenerationSpec。
+ */
 export function readNodeGenerationSpec(node: Pick<CanvasNodeData, "type" | "metadata">): GenerationSpec | undefined {
     const mode = canvasGenerationMode(node.type);
     if (!mode) return undefined;
-    const metadata = (node.metadata || {}) as Record<string, unknown>;
-    const stored = metadata.generationSpec ? validateGenerationSpec(metadata.generationSpec) : undefined;
-    const options: Record<string, unknown> = { ...stored?.options };
-    // generationSpec is the canonical contract once present. Legacy node fields are only
-    // read for migration, otherwise a stale compatibility mirror can silently overwrite
-    // an explicitly stored false/zero value.
-    if (!stored) {
-        for (const field of GENERATION_OPTION_FIELDS) {
-            if (!(field.modes as readonly string[]).includes(mode)) continue;
-            const key = canvasOptionKey(field.name);
-            if (!key || !(key in metadata)) continue;
-            const value = metadata[key];
-            if (value === undefined || value === null || (value === "" && !constraintOf(field).allowEmpty)) delete options[field.name];
-            else options[field.name] = optionValue(value, field.kind, key);
-        }
-    }
-    const modelSelection =
-        stored?.modelSelection ||
-        (typeof metadata.logicalModelId === "string" && metadata.logicalModelId ? ({ kind: "logical", logicalModelId: metadata.logicalModelId } as const) : undefined) ||
-        (typeof metadata.channelId === "string" && typeof metadata.channelModelKey === "string" ? ({ kind: "channel", channelId: metadata.channelId, modelKey: metadata.channelModelKey } as const) : undefined) ||
-        (typeof metadata.model === "string"
-            ? (() => {
-                  const model = decodeChannelModel(metadata.model);
-                  return model ? ({ kind: "channel", channelId: model.channelId, modelKey: model.model } as const) : undefined;
-              })()
-            : undefined);
-    const prompt = stored?.prompt ?? (typeof metadata.composerContent === "string" ? metadata.composerContent : typeof metadata.prompt === "string" ? metadata.prompt : "");
+    const stored = storedNodeGenerationSpec(node);
+    if (!stored) return undefined;
+    // 保留原有投影：mode 取节点类型（与存储合同一致），避免写入器语义变化。
     return validateGenerationSpec({
         version: GENERATION_CONTRACT_VERSION,
         mode,
-        prompt,
-        options,
-        ...(modelSelection ? { modelSelection } : {}),
-        referenceBindings: stored?.referenceBindings || [],
-        textInputMode: stored?.textInputMode || (mode === "video" ? "prompt-only" : "append-sources"),
+        prompt: stored.prompt,
+        options: { ...stored.options },
+        ...(stored.modelSelection ? { modelSelection: stored.modelSelection } : {}),
+        referenceBindings: stored.referenceBindings,
+        textInputMode: stored.textInputMode,
     });
 }
 
@@ -221,9 +203,8 @@ const OPTION_FIELD_BY_NAME: Record<string, OptionField> = Object.fromEntries(GEN
 /**
  * 已存合同的选项；坏掉的合同按「没有合同」处理，而不是让读取方抛错。
  *
- * 这些访问器要顶替现存 `node.metadata?.seconds` 这类直接读，必须对渲染路径可用：损坏的合同
- * 不能让读取方抛错。降级成「没有合同」而不是「未设置」，是因为今天这些读点只读平铺镜像、
- * 完全不看合同——迁移期行为不变要求损坏合同仍走 legacy 兜底，而不是突然读空。
+ * 这些访问器用在渲染路径上，损坏的合同不能让读取方抛错。cutover 后没有历史画布，
+ * 读不到合同就是未设置，不再回落到任何平铺键。
  */
 function storedOptions(node: Pick<CanvasNodeData, "metadata">): Options | undefined {
     try {
@@ -236,13 +217,12 @@ function storedOptions(node: Pick<CanvasNodeData, "metadata">): Options | undefi
 /**
  * 选项级读取门面：按画布平铺键（seconds / vquality / generateAudio …）取到合同 kind 的值。
  *
- * 为什么需要它：生成参数的唯一真源是 metadata.generationSpec.options，但现存读点全按平铺键
- * 命名，且键名与合同名不一致（durationSeconds ↔ seconds、resolution ↔ vquality）。这里把
- * 「平铺键 → 合同名 → 已存合同 → 迁移期平铺镜像」整条链路收成一处，读点可以逐批迁移而不改行为。
+ * 生成参数的唯一真源是 metadata.generationSpec.options。读点沿用平铺键命名，且键名与合同名
+ * 不一致（durationSeconds ↔ seconds、resolution ↔ vquality），这里只做「平铺键 → 合同名 →
+ * 已存合同」的解析；平铺镜像上的陈旧值一律不读。
  *
- * 优先级：已存合同该选项 → 平铺镜像（迁移期兜底）→ undefined。
- * 三态语义：false / 0 / ""（allowEmpty 字段）都算「已设置」，只有缺失才回落——因此
- * 显式关闭不会被陈旧的 "true" 镜像顶掉，`||` 链在 "false" 上的隐患在这里不存在。
+ * 合同里没有该选项就返回 undefined，由调用点回落到自己的配置默认值。
+ * 三态语义：false / 0 / ""（allowEmpty 字段）都算「已设置」，不会被任何回落覆盖。
  *
  * 按平铺键解析而不是按合同名：现存读点写的是平铺键，两者在产物里是双射（见反向表）。
  * 不是合同字段的平铺键（如 count 拆单数）在这里查不到，直接返回 undefined，仍由调用点读 metadata.count。
@@ -250,26 +230,12 @@ function storedOptions(node: Pick<CanvasNodeData, "metadata">): Options | undefi
  * 只回答「节点上取到了什么」，不做模式过滤，也不回落到全局配置：默认值属于调用点。
  */
 export function generationOption(node: Pick<CanvasNodeData, "metadata">, flatKey: string): string | number | boolean | undefined {
-    // 两种写法都接受：现存读点用平铺键（seconds / vquality），合同名（durationSeconds /
-    // resolution）在迁移过渡期也会出现。解析成合同名后，legacy 兜底一律回到产物声明的平铺键。
+    // 两种写法都接受：读点用平铺键（seconds / vquality），合同名（durationSeconds /
+    // resolution）也接受。解析成合同名后只读 generationSpec.options。
     const name = OPTION_BY_FLAT_KEY[flatKey] ?? (OPTION_FIELD_BY_NAME[flatKey] ? flatKey : undefined);
-    const field = name ? OPTION_FIELD_BY_NAME[name] : undefined;
-    if (!field) return undefined;
+    if (!name) return undefined;
     const stored = storedOptions(node);
-    const storedValue = stored?.[name as keyof Options];
-    // 只认 undefined 为缺失：0 / false / "" 是显式设置，不能被镜像覆盖。
-    if (storedValue !== undefined) return storedValue;
-    const legacyKey = OPTION_MIRROR_KEYS[name].key;
-    const metadata = (node.metadata || {}) as Record<string, unknown>;
-    if (!Object.prototype.hasOwnProperty.call(metadata, legacyKey)) return undefined;
-    const raw = metadata[legacyKey];
-    if (raw === undefined || raw === null || (raw === "" && !constraintOf(field).allowEmpty)) return undefined;
-    try {
-        return optionValue(raw, field.kind, legacyKey);
-    } catch {
-        // 非法历史值按未设置处理：读取方回落到自己的默认值，比在渲染路径抛错更可预期。
-        return undefined;
-    }
+    return stored?.[name as keyof Options];
 }
 
 /** 文本读法，兼容现存 `String(...)` 用法；boolean / number 按 wire format 转字符串。 */
@@ -299,14 +265,22 @@ export function generationOptionNumber(node: Pick<CanvasNodeData, "metadata">, f
     return undefined;
 }
 
+/**
+ * 节点提示词正文。
+ *
+ * 生成节点优先读 generationSpec.prompt；composerContent 是编辑器草稿字段（由
+ * specIdentityMetadata 从合同投影写入），对尚未生成合同的节点则是唯一正文，不能一刀切删。
+ * 非生成节点（文本/剧情/配置等）composerContent / prompt 本来就是正文的唯一来源。
+ * 这不是「从平铺选项键派生合同」：这里只读提示词正文，不构造也不派生任何 generationSpec.options。
+ * 损坏合同按未设置处理，不让画布发现/渲染路径抛错。
+ */
 export function nodeGenerationPrompt(node: Pick<CanvasNodeData, "type" | "metadata">): string {
-    const mode = canvasGenerationMode(node.type);
-    if (mode) {
+    if (canvasGenerationMode(node.type)) {
         try {
-            const spec = readNodeGenerationSpec(node);
-            if (spec?.mode === mode) return spec.prompt;
+            const spec = storedNodeGenerationSpec(node);
+            if (spec) return spec.prompt;
         } catch {
-            // A malformed legacy contract should not make canvas discovery fail.
+            // 损坏合同按未设置处理，继续读节点正文。
         }
     }
     const metadata = node.metadata || {};
@@ -363,9 +337,21 @@ export function specFromConfig(mode: GenerationSpec["mode"], prompt: string, con
 
 export function synchronizeGenerationSpec(node: CanvasNodeData, patch: Partial<CanvasNodeMetadata> = {}): CanvasNodeData {
     const metadata = { ...node.metadata, ...patch };
-    if (!canvasGenerationMode(node.type)) return { ...node, metadata };
-    const current = readNodeGenerationSpec(node);
-    if (!current) return { ...node, metadata };
+    const mode = canvasGenerationMode(node.type);
+    if (!mode) return { ...node, metadata };
+    // cutover 后无历史画布：新建节点还没有合同，按 patch 起一份空合同（不读节点平铺键、
+    // 不派生 options），且不投影/清理镜像——避免覆盖节点上已有的 model / composerContent 等字段。
+    const stored = readNodeGenerationSpec(node);
+    const current =
+        stored ??
+        validateGenerationSpec({
+            version: GENERATION_CONTRACT_VERSION,
+            mode,
+            prompt: typeof patch.composerContent === "string" ? patch.composerContent : typeof patch.prompt === "string" ? patch.prompt : "",
+            options: {},
+            referenceBindings: [],
+            textInputMode: mode === "video" ? "prompt-only" : "append-sources",
+        });
     const next: GenerationSpec = { ...current, options: { ...current.options } };
     for (const field of GENERATION_OPTION_FIELDS) {
         const key = canvasOptionKey(field.name);
@@ -385,6 +371,7 @@ export function synchronizeGenerationSpec(node: CanvasNodeData, patch: Partial<C
         delete (metadata as Record<string, unknown>).channelModelKey;
     }
     const validated = validateGenerationSpec(next);
+    if (!stored) return { ...node, metadata: { ...metadata, generationSpec: validated } };
     // 平铺键不再从合同派生；只清掉合同已删除的选项对应的 legacy 键，避免选项门面从陈旧镜像回落。
     const metadataRecord = metadata as Record<string, unknown>;
     for (const field of GENERATION_OPTION_FIELDS) {

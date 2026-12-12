@@ -52,8 +52,8 @@ describe("面板生成参数经门面读取合同真源", () => {
         expect(buildNodeConfig(defaultConfig, node, "audio", { capability: "audio" }).audioVoice).toBe("contract-voice");
     });
 
-    test("没有合同时仍按平铺键读取（迁移期兜底不丢）", () => {
+    test("没有合同也没有生成节点选项时回落全局配置，不读平铺键", () => {
         const node = configNode({ audioVoice: "legacy-voice" });
-        expect(buildNodeConfig(defaultConfig, node, "audio", { capability: "audio" }).audioVoice).toBe("legacy-voice");
+        expect(buildNodeConfig(defaultConfig, node, "audio", { capability: "audio" }).audioVoice).toBe(defaultConfig.audioVoice);
     });
 });

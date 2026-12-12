@@ -22,7 +22,7 @@ describe("canvas audio settings", () => {
 
     test("keeps explicit empty node voice instead of inheriting global voice", () => {
         const global = { ...config, audioVoice: "global-speaker" };
-        const node = { id: "audio", type: CanvasNodeType.Audio, metadata: { audioVoice: "" } } as CanvasNodeData;
+        const node = { id: "audio", type: CanvasNodeType.Audio, metadata: { generationSpec: { version: 1, mode: "audio", prompt: "", options: { audioVoice: "" }, referenceBindings: [], textInputMode: "prompt-only" } } } as CanvasNodeData;
         expect(buildNodeConfig(global, node, "audio", { capability: "audio" }).audioVoice).toBe("");
         expect(buildNodeConfig(global, { ...node, metadata: {} }, "audio", { capability: "audio" }).audioVoice).toBe("global-speaker");
         const edited = synchronizeGenerationSpec({ ...node, metadata: { audioVoice: "old-speaker" } }, { audioVoice: "" });

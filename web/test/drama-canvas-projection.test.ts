@@ -9,6 +9,12 @@ function node(id: string, type: CanvasNodeType, metadata: CanvasNodeData["metada
     return { id, type, title: id, position: { x: 0, y: 0 }, width: 100, height: 100, metadata };
 }
 
+const videoSpec = (prompt = "") => ({ version: 1, mode: "video", prompt, options: {}, referenceBindings: [], textInputMode: "prompt-only" });
+// cutover 后生成节点都带合同：测试中的视频节点显式提供，引用才会写进 generationSpec。
+function videoNode(id: string, metadata: CanvasNodeData["metadata"] = {}): CanvasNodeData {
+    return node(id, CanvasNodeType.Video, { generationSpec: videoSpec(String(metadata?.composerContent || "")), ...metadata });
+}
+
 function connection(fromNodeId: string, toNodeId: string, id = `conn-${fromNodeId}`): CanvasConnection {
     return { id, fromNodeId, toNodeId };
 }
@@ -19,7 +25,7 @@ describe("短剧投送引用物化", () => {
             node("text-1", CanvasNodeType.Text, { content: "台词" }),
             node("image-1", CanvasNodeType.Image),
             node("image-2", CanvasNodeType.Image),
-            node("video-1", CanvasNodeType.Video, {
+            videoNode("video-1", {
                 prompt: "雨夜回眸",
                 composerContent: "雨夜回眸",
                 generationMode: "video",
@@ -44,7 +50,7 @@ describe("短剧投送引用物化", () => {
     });
 
     test("连线顺序决定参考图编号，首帧不重复进入普通引用", () => {
-        const nodes = [node("image-1", CanvasNodeType.Image), node("image-2", CanvasNodeType.Image), node("image-3", CanvasNodeType.Image), node("video-1", CanvasNodeType.Video, { composerContent: "镜头", videoStartFrameNodeId: "image-3" })];
+        const nodes = [node("image-1", CanvasNodeType.Image), node("image-2", CanvasNodeType.Image), node("image-3", CanvasNodeType.Image), videoNode("video-1", { composerContent: "镜头", videoStartFrameNodeId: "image-3" })];
         const connections = [connection("image-2", "video-1"), connection("image-1", "video-1"), connection("image-3", "video-1")];
 
         const result = materializeDramaSegmentReferences(nodes, connections, 1);
@@ -108,7 +114,8 @@ describe("短剧投送引用物化", () => {
             media: { assetIdOf: (resourceId) => `asset:${resourceId}`, urlOf: (resourceId) => `https://files/${resourceId}` },
         });
 
-        const result = materializeDramaSegmentReferences(group.nodes, group.connections, 1);
+        const nodes = group.nodes.map((item) => (item.id === group.videoNodeId ? videoNode(item.id, item.metadata) : item));
+        const result = materializeDramaSegmentReferences(nodes, group.connections, 1);
         const video = result.nodes.find((item) => item.id === group.videoNodeId)!;
         const frames = result.nodes.filter((item) => item.type === CanvasNodeType.Image).map((item) => item.id);
 
@@ -120,7 +127,7 @@ describe("短剧投送引用物化", () => {
     });
 
     test("字段文档只保存节点时，短剧投送重开仍恢复引用边", () => {
-        const nodes = [node("image-1", CanvasNodeType.Image), node("image-2", CanvasNodeType.Image), node("video-1", CanvasNodeType.Video, { composerContent: "镜头", videoStartFrameNodeId: "image-2" })];
+        const nodes = [node("image-1", CanvasNodeType.Image), node("image-2", CanvasNodeType.Image), videoNode("video-1", { composerContent: "镜头", videoStartFrameNodeId: "image-2" })];
         const materialized = materializeDramaSegmentReferences(nodes, [connection("image-1", "video-1"), connection("image-2", "video-1")], 1);
         const reopenedNodes = JSON.parse(JSON.stringify(materialized.nodes)) as CanvasNodeData[];
 

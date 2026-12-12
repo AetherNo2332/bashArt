@@ -77,6 +77,7 @@ describe("批次1：全部读点走门面后保持显式值优先", () => {
         const image = node(CanvasNodeType.Image, { generationSpec: spec("image", { size: "16:9" }), size: "1:1" });
         expect(followsReferenceImageSize(image)).toBe(false);
         expect(inferVideoHasAudio({ generationSpec: spec("video", { generateAudio: false }), generateAudio: "true" })).toBe(false);
-        expect(inferVideoHasAudio({ generateAudio: "on" })).toBe(true);
+        // 平铺键（含 on/off 等遗留写法）不再被读取，没有合同就是未知。
+        expect(inferVideoHasAudio({ generateAudio: "on" })).toBeUndefined();
     });
 });

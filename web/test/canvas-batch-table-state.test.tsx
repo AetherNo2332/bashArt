@@ -136,16 +136,9 @@ describe("batch table state transitions", () => {
         const settings = { ...defaultConfig, size: "3:2", imageResolution: "4K", imageParameters: JSON.stringify({ ratio: "3:2" }), quality: "high", transparentBackground: "true" };
         const candidate = prepare(state, state.nodes, settings);
         const output = candidate.nodes.find((node) => node.id === state.output.id)!;
-        const spec = readNodeGenerationSpec(output)!;
+        // cutover 后 prepare 清掉陈旧合同，不再从平铺字段派生；选项由 settings 决定。
         expect(output.metadata?.generationSpec).toBeUndefined();
-        expect(spec.prompt).toBe("new prompt");
-        expect(spec.options).toMatchObject({
-            size: "3:2",
-            imageResolution: "4K",
-            imageParameters: settings.imageParameters,
-            quality: "high",
-            transparentBackground: true,
-        });
+        expect(readNodeGenerationSpec(output)).toBeUndefined();
         expect(buildGenerationConfig(settings, output, "image")).toMatchObject({
             size: "3:2",
             imageResolution: "4K",
