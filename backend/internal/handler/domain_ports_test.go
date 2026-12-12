@@ -43,7 +43,7 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *bootstrap.Host, dataDirs
 			t.Fatal("handler integration bootstrap did not install required domain owners")
 		}
 		events = canvas.NewEventReader(cmds)
-		notifications = NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: step16NotificationIdentity{identity: svc.Auth()}, Runtime: svc.Platform()}
+		notifications = NotificationPorts{Verification: svc.AuthApplication, SMS: svc.SMS(), Identity: step16NotificationIdentity{identity: svc.AuthApplication}, Runtime: svc.Platform()}
 	}
 	toolCatalog, err := bootstrap.ToolCatalog()
 	if err != nil {
@@ -80,7 +80,7 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *bootstrap.Host, dataDirs
 		CanvasShares:   canvasDomain,
 		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtimeHub()),
 		CanvasCLI:      svc,
-		Auth:           AuthPorts{Auth: svc.Auth(), Runtime: svc.Platform(), Session: svc},
+		Auth:           AuthPorts{Auth: svc.AuthApplication, Runtime: svc.Platform(), Session: svc},
 		Workbench: WorkbenchPorts{Catalog: workbench.New(repo, nil, svc, workbench.FeatureGateFunc(func(kind string) error {
 			feature := platform.FeatureImageWorkbench
 			if kind == workbench.KindVideo {

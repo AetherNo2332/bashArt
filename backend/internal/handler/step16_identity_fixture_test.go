@@ -48,7 +48,7 @@ func installStep16IdentityFixture(t *testing.T, repo *repository.Repository, svc
 		}
 		svc.PluginApplication = plugins
 	}
-	if svc.Auth() != nil {
+	if svc.AuthApplication != nil {
 		if svc.SMS() == nil {
 			t.Fatal("identity fixture requires the installed auth/SMS pair")
 		}

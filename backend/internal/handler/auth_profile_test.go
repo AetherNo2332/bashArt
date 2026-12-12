@@ -54,8 +54,8 @@ func profileHandlerFixture(t *testing.T) (*gin.Engine, *gorm.DB, string) {
 	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { ConfigureRuntime(nil); svc.Close(); sqlDB, _ := db.DB(); _ = sqlDB.Close() })
 	router := gin.New()
-	RegisterAuthRoutes(router.Group("/api"), AuthPorts{Auth: svc.Auth(), Runtime: svc.Platform(), Session: svc}, NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: step16NotificationIdentity{identity: svc.Auth()}, Runtime: svc.Platform()})
-	RegisterOAuthCallbackRoutes(router, svc.Auth())
+	RegisterAuthRoutes(router.Group("/api"), AuthPorts{Auth: svc.AuthApplication, Runtime: svc.Platform(), Session: svc}, NotificationPorts{Verification: svc.AuthApplication, SMS: svc.SMS(), Identity: step16NotificationIdentity{identity: svc.AuthApplication}, Runtime: svc.Platform()})
+	RegisterOAuthCallbackRoutes(router, svc.AuthApplication)
 	return router, db, "profile-session.fixture-token"
 }
 
