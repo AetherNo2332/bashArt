@@ -249,13 +249,13 @@ func Prepare(svc *Host, repo *repository.Repository, dataDir string) error {
 	if svc.dataDir != dataDir {
 		return errors.New("bootstrap data directory differs")
 	}
-	if svc.processRuntime().Prepared() {
+	if svc.Process.Prepared() {
 		return nil
 	}
 	if err := prepareTaskServices(svc, repo, dataDir); err != nil {
 		return err
 	}
-	svc.processRuntime().MarkPrepared()
+	svc.Process.MarkPrepared()
 	return nil
 }
 

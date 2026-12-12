@@ -95,7 +95,7 @@ func newStep16TestTextReplay(repo *repository.Repository, effects replay.ReplayE
 
 func attachTextReplayTestRuntime(t *testing.T, svc *Host) {
 	t.Helper()
-	domain, err := newStep16TestTextReplay(svc.repo, replay.ReplayEffects{RequireAdmin: svc.RequireAdmin, Log: svc.ProjectLog, RunLoop: svc.runWorkerLoop})
+	domain, err := newStep16TestTextReplay(svc.repo, replay.ReplayEffects{RequireAdmin: svc.RequireAdmin, Log: svc.ProjectLog, RunLoop: svc.Process.GoLoop})
 	if err != nil {
 		t.Fatal(err)
 	}

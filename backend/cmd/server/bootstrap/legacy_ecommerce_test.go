@@ -11,7 +11,7 @@ import (
 
 func TestEcommerceSkillPromptUsesInstalledUserSkill(t *testing.T) {
 	svc, _, _, _ := ecommerceCreationTestService(t)
-	skill, err := skills.New(svc.repo, svc.dataDir, svc.runWorkerLoop).CreateSkill("user", skills.SkillMutationRequest{SkillName: "电商构图", Description: "主图方法", Instruction: "# 电商构图\n每张图使用不同视角。", Tag: "others", IsPrivate: true})
+	skill, err := skills.New(svc.repo, svc.dataDir, svc.Process.GoLoop).CreateSkill("user", skills.SkillMutationRequest{SkillName: "电商构图", Description: "主图方法", Instruction: "# 电商构图\n每张图使用不同视角。", Tag: "others", IsPrivate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestEcommerceSkillPromptUsesInstalledUserSkill(t *testing.T) {
 
 func TestEcommerceSkillPromptReadsNewlyInstalledPublicSkill(t *testing.T) {
 	svc, _, _, _ := ecommerceCreationTestService(t)
-	skill, err := skills.New(svc.repo, svc.dataDir, svc.runWorkerLoop).CreateSkill("creator", skills.SkillMutationRequest{
+	skill, err := skills.New(svc.repo, svc.dataDir, svc.Process.GoLoop).CreateSkill("creator", skills.SkillMutationRequest{
 		SkillName: "电商详情图", Description: "商品细节呈现", Instruction: "# 电商详情图\n先展示商品整体，再用特写解释已确认的卖点。", Tag: "others", IsPrivate: false,
 	})
 	if err != nil {
@@ -41,14 +41,14 @@ func TestEcommerceSkillPromptReadsNewlyInstalledPublicSkill(t *testing.T) {
 	if _, err := svc.EcommerceSkillPrompt("buyer", []string{skill.SkillID}); err == nil {
 		t.Fatal("public skill was usable before installation")
 	}
-	if _, err := skills.New(svc.repo, svc.dataDir, svc.runWorkerLoop).SetSkillAdded("buyer", skill.SkillID, true); err != nil {
+	if _, err := skills.New(svc.repo, svc.dataDir, svc.Process.GoLoop).SetSkillAdded("buyer", skill.SkillID, true); err != nil {
 		t.Fatal(err)
 	}
 	prompt, err := svc.EcommerceSkillPrompt("buyer", []string{skill.SkillID})
 	if err != nil || !strings.Contains(prompt, "先展示商品整体，再用特写解释已确认的卖点") {
 		t.Fatalf("newly installed skill was not read for planning: %q %v", prompt, err)
 	}
-	if _, err := skills.New(svc.repo, svc.dataDir, svc.runWorkerLoop).SetSkillAdded("buyer", skill.SkillID, false); err != nil {
+	if _, err := skills.New(svc.repo, svc.dataDir, svc.Process.GoLoop).SetSkillAdded("buyer", skill.SkillID, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.EcommerceSkillPrompt("buyer", []string{skill.SkillID}); err == nil {

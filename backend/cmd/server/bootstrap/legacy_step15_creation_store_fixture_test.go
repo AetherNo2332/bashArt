@@ -214,5 +214,5 @@ func legacyFixtureNewStep15CreationApplication(repo *repository.Repository, svc 
 	if repo == nil || svc == nil || validate == nil {
 		return nil, cp.ErrApplicationUnavailable
 	}
-	return cp.NewApplication(cp.ApplicationOptions{Store: legacyFixtureStep15CreationStore{repo, svc}, Prepare: legacyFixtureStep16CreationTasks{svc: svc}, Secrets: svc, Policy: svc.Platform(), Canvas: legacyFixtureStep15CreationCanvas{svc, validate}, Locker: svc.ResourceStorageLocker(), References: cp.NewReferenceService(legacyFixtureStep15PlatformResources{repo}), Wake: svc.WakeTaskDispatcher})
+	return cp.NewApplication(cp.ApplicationOptions{Store: legacyFixtureStep15CreationStore{repo, svc}, Prepare: legacyFixtureStep16CreationTasks{svc: svc}, Secrets: svc, Policy: svc.Platform(), Canvas: legacyFixtureStep15CreationCanvas{svc, validate}, Locker: svc.ResourceStorageLocker(), References: cp.NewReferenceService(legacyFixtureStep15PlatformResources{repo}), Wake: svc.Process.Wake})
 }

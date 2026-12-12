@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/auth"
+	"yingce/backend/internal/billing"
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/channeladmin/health"
 	"yingce/backend/internal/handler"
@@ -18,12 +19,12 @@ type financeHTTP struct {
 	health   *health.Service
 }
 
-func newFinancePorts(svc *bootstrap.Host) handler.FinancePorts {
-	models := &financeHTTP{channels: svc.ChannelRuntime, health: svc.AdminModelHealth}
+func newFinancePorts(identity *auth.Service, wallet *billing.Application, channels *channeladmin.Runtime, status *health.Service) handler.FinancePorts {
+	models := &financeHTTP{channels: channels, health: status}
 	return handler.FinancePorts{
-		Identity: svc, Wallet: svc.BillingApplication, CreditPolicy: svc.BillingApplication,
-		Redemption: svc.BillingApplication, Orders: svc.BillingApplication,
-		IdentitySettings: svc.AuthApplication, EmailSettings: svc.AuthApplication,
+		Identity: identity, Wallet: wallet, CreditPolicy: wallet,
+		Redemption: wallet, Orders: wallet,
+		IdentitySettings: identity, EmailSettings: identity,
 		ModelRead: models, ModelImport: models, ModelMutation: models, ModelBatch: models,
 	}
 }

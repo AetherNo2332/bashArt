@@ -34,7 +34,7 @@ func composeTaskRuntime(o taskBootstrapOptions) error {
 	if err != nil {
 		return err
 	}
-	core, err := newTaskCore(taskCoreOptions{Service: s, Repository: repo, Media: media, Terminal: terminal, Grants: taskapp.ControlGrantorFunc{Principal: s.TaskPrincipal, Target: s.GrantTaskTarget}, Wake: s.WakeTaskDispatcher})
+	core, err := newTaskCore(taskCoreOptions{Service: s, Repository: repo, Media: media, Terminal: terminal, Grants: taskapp.ControlGrantorFunc{Principal: s.TaskPrincipal, Target: s.GrantTaskTarget}, Wake: s.Process.Wake})
 	if err != nil {
 		return err
 	}

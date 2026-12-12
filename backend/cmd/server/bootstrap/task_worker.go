@@ -101,8 +101,8 @@ func configureTaskWorker(o taskWorkerOptions) error {
 			p, e := s.Platform().RuntimeConcurrencySetting()
 			return p.WorkerConcurrency, e
 		},
-		Wake:                s.WakeTaskDispatcher,
-		WakeChannel:         s.TaskDispatcherWake,
+		Wake:                s.Process.Wake,
+		WakeChannel:         s.Process.WakeChannel,
 		WorkerID:            s.Process.Identity,
 		WithTask:            func(ctx context.Context, t model.Task) context.Context { return o.Generation().WithTask(ctx, t) },
 		AgentOperation:      o.AgentOperation,

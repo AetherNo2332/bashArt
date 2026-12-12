@@ -77,7 +77,7 @@ func newCanvasRuntime(repo *repository.Repository, svc *Host, hub *canvas.Realti
 		PrepareStoryboardInput: svc.PrepareCanvasStoryboardInput,
 		Output:                 output,
 		Enabled:                func() bool { return r.Commands != nil },
-		Wake:                   svc.WakeTaskDispatcher,
+		Wake:                   svc.Process.Wake,
 		CommandService:         func(tx *repository.Repository) (*commands.Service, error) { return strictCanvasCommands(tx, svc) },
 	})
 	if e != nil {

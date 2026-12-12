@@ -116,7 +116,7 @@ func (a legacyFixturePlatformControl) RecoverMedia(_ context.Context, userID, ta
 	return cpapp.PlatformActionError(err)
 }
 
-func (a legacyFixturePlatformControl) WakeDispatcher() { a.svc.WakeTaskDispatcher() }
+func (a legacyFixturePlatformControl) WakeDispatcher() { a.svc.Process.Wake() }
 
 // platformAccounts 实现 cp.AccountStore：额度与费用汇总都按用户范围读取。
 type legacyFixturePlatformAccounts struct {

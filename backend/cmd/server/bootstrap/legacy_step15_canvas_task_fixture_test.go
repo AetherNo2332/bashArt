@@ -105,7 +105,7 @@ func (d *legacyFixtureStep15CanvasSubmitter) Commit(ctx context.Context, tx *rep
 
 	return tx.InsertPlatformSubmission(canvas.PlatformSubmission(prepared.Task))
 }
-func (d *legacyFixtureStep15CanvasSubmitter) Wake() { d.svc.WakeTaskDispatcher() }
+func (d *legacyFixtureStep15CanvasSubmitter) Wake() { d.svc.Process.Wake() }
 func legacyFixtureStep15Trim(v any) string          { s, _ := v.(string); return strings.TrimSpace(s) }
 
 func legacyFixtureStep15CanvasTaskOptions(svc *Host, output *canvasapp.OutputProcessor) tasks.ServiceOptions {

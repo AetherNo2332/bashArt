@@ -37,8 +37,6 @@ func (s *Host) BillingFailureRequiresReview(orderID, taskID string, err error) b
 	return s.taskBilling().BillingFailureRequiresReview(orderID, taskID, err)
 }
 
-func (s *Host) WakeTaskDispatcher() { s.wakeTaskDispatcher() }
-
 func (s *Host) ProjectLog(userID, taskID, level, message, detail string) error {
 	if s == nil || s.repo == nil {
 		return taskapp.ErrUnavailable
@@ -133,7 +131,7 @@ func (s *Host) ValidateRuntime() error {
 	if err := s.pluginState.Err(); err != nil {
 		return err
 	}
-	return s.processRuntime().Error()
+	return s.Process.Error()
 }
 
 func (s *Host) Close() error {

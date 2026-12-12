@@ -85,8 +85,8 @@ func injectAgentRunTestOwners(t *testing.T, svc *Host) {
 	if svc == nil || svc.repo == nil {
 		t.Fatal("agent run fixture requires repository")
 	}
-	if svc.processRuntime().Identity() == "" {
-		svc.processRuntime().SetIdentity("agent-test-worker")
+	if svc.Process.Identity() == "" {
+		svc.Process.SetIdentity("agent-test-worker")
 	}
 	if svc.TaskApplication == nil {
 		injectSettingsMigrationTestRuntime(t, svc)

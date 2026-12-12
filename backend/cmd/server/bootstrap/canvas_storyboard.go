@@ -41,7 +41,7 @@ func (r *canvasRuntime) SubmitStoryboardInTx(ctx context.Context, repo *reposito
 		PrepareStoryboardInput: r.svc.PrepareCanvasStoryboardInput,
 		Output:                 output,
 		Enabled:                func() bool { return r.Commands != nil },
-		Wake:                   r.svc.WakeTaskDispatcher,
+		Wake:                   r.svc.Process.Wake,
 		CommandService:         func(tx *repository.Repository) (*commands.Service, error) { return strictCanvasCommands(tx, r.svc) },
 	})
 }

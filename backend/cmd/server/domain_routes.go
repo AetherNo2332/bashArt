@@ -18,18 +18,9 @@ import (
 	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/skills"
-	"yingce/backend/internal/sms"
 	"yingce/backend/internal/tools"
 	"yingce/backend/internal/workbench"
 )
-
-func hostSMS(svc *bootstrap.Host) *sms.Service {
-	if svc == nil || svc.AuthApplication == nil {
-		return nil
-	}
-	delivery, _ := svc.AuthApplication.SMSDelivery().(*sms.Service)
-	return delivery
-}
 
 type canvasAPIDomains struct {
 	ports       handler.CanvasAPIPorts
@@ -109,6 +100,7 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 	execution := agentExecutionAdapter{Host: svc}
 	boundary := handlerBoundaryAdapter{Host: svc}
 	ecommercePorts, resourcePorts := newCommerceHTTPPorts(svc)
+	smsChannels, _ := svc.AuthApplication.SMSDelivery().(handler.SMSChannelPort)
 	return handler.CanvasAPIPorts{
 		Final:     newContentHTTPPorts(svc),
 		Admin:     newAdminHTTPPorts(svc),
@@ -117,7 +109,7 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 		Feedback:     handler.FeedbackPorts{Identity: svc, Feedback: svc.FeedbackSupport},
 		Referral:     handler.ReferralPorts{Identity: svc, Referral: svc.ReferralSupport},
 		Shortplay:    svc.ShortplayService, Diagnostics: svc.DiagnosticService,
-		Finance:        newFinancePorts(svc),
+		Finance:        newFinancePorts(svc.AuthApplication, svc.BillingApplication, svc.ChannelRuntime, svc.AdminModelHealth),
 		Ark:            handler.ArkPorts{Identity: svc, Overview: svc.ArkRuntime, Groups: svc.ArkRuntime, Assets: svc.ArkRuntime, Sessions: svc.ArkRuntime, AdminGroups: svc.ArkRuntime, Review: svc.ArkRuntime, Settings: svc.ArkRuntime},
 		Payment:        handler.PaymentPorts{Identity: svc, Payments: svc.PaymentApplication},
 		TaskWrite:      handler.TaskWritePorts{Identity: svc, Tasks: boundary},
@@ -148,7 +140,7 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 		Tools:         tools.New(repo, repo),
 		Skills:        skillCatalog,
 		AdminSkills:   skills.NewAdminService(skillCatalog, admin),
-		Notifications: handler.NotificationPorts{Verification: svc.AuthApplication, SMS: hostSMS(svc), Identity: notificationIdentity{identity: svc.AuthApplication}, Runtime: runtime},
+		Notifications: handler.NotificationPorts{Verification: svc.AuthApplication, SMS: smsChannels, Identity: notificationIdentity{identity: svc.AuthApplication}, Runtime: runtime},
 		PoseLibrary: poselibrary.New(repo, dataDir, admin, func(userID string, input poselibrary.ResourceImportRequest) (*model.Resource, error) {
 			return svc.UploadResourceFile(userID, input.FileName, int64(len(input.Data)), "image", input.Width, input.Height, 0, bytes.NewReader(input.Data), input.UploadIdentity)
 		}),

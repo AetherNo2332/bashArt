@@ -61,7 +61,7 @@ func (s *Host) memoryDocuments() *document.Service {
 func newService(repo *repository.Repository, dataDir string) *Host {
 	if repo == nil {
 		host := &Host{dataDir: dataDir}
-		host.processRuntime().SetError(errors.New("bootstrap repository required"))
+		host.Process.SetError(errors.New("bootstrap repository required"))
 		return host
 	}
 	coordinator, err := platform.NewCoordinator(repo.Dialect())
@@ -69,9 +69,9 @@ func newService(repo *repository.Repository, dataDir string) *Host {
 	repo = repo.WithCanvasChangeNotifier(func(change repository.CanvasChange) {
 		canvasRealtime.PublishCanvasChange(change)
 	})
-	service := &Host{repo: repo, dataDir: dataDir, storageReservations: storage.NewReservationState(), Process: platform.NewProcess(), pluginState: plugincenter.NewRuntimeState(), memoryDoc: document.New(repo), observability: observability.NewRuntime(4096)}
-	service.processRuntime().SetError(err)
-	service.processRuntime().SetIdentity(kernel.NewID())
+	service := &Host{repo: repo, dataDir: dataDir, storageReservations: storage.NewReservationState(), pluginState: plugincenter.NewRuntimeState(), memoryDoc: document.New(repo), observability: observability.NewRuntime(4096)}
+	service.Process.SetError(err)
+	service.Process.SetIdentity(kernel.NewID())
 	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
 	service.repo.SetStructuredWriteQuota(func(_ *repository.Repository, _, _ string, _, _ int64) error { return canvasapp.ErrUnavailable })
 	service.taskBillingCoordinator = taskruntime.NewBillingCoordinator(service.repo)
@@ -95,7 +95,7 @@ func (s *Host) taskBilling() *taskruntime.BillingCoordinator {
 }
 
 func (s *Host) StartWorker() {
-	ctx, started := s.processRuntime().Start()
+	ctx, started := s.Process.Start()
 	if !started {
 		return
 	}
@@ -122,35 +122,19 @@ func (s *Host) RecordObservability(event observability.Event) {
 	s.observability.Record(event)
 }
 
-func (s *Host) BeginDrain() { s.processRuntime().BeginDrain() }
+func (s *Host) BeginDrain() { s.Process.BeginDrain() }
 
 func (s *Host) StopWorker(ctx context.Context) error {
-	err := s.processRuntime().Stop(ctx)
+	err := s.Process.Stop(ctx)
 	if s.observability != nil {
 		s.observability.CloseContext(ctx)
 	}
 	return err
 }
 
-func (s *Host) IsDraining() bool { return s.processRuntime().IsDraining() }
+func (s *Host) IsDraining() bool { return s.Process.IsDraining() }
 
-func (s *Host) ActiveWorkerTasks() int64 { return s.processRuntime().ActiveTaskCount() }
-
-func (s *Host) processRuntime() *platform.Process {
-	if s == nil {
-		return platform.NewProcess()
-	}
-	s.platformMu.Lock()
-	defer s.platformMu.Unlock()
-	if s.Process == nil {
-		s.Process = platform.NewProcess()
-	}
-	return s.Process
-}
-
-func (s *Host) runWorkerLoop(fn func(context.Context)) bool {
-	return s.processRuntime().GoLoop(fn)
-}
+func (s *Host) ActiveWorkerTasks() int64 { return s.Process.ActiveTaskCount() }
 
 func stringValue(value any) string {
 	text := strings.TrimSpace(fmt.Sprint(value))

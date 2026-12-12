@@ -26,7 +26,7 @@ func (h legacyFixtureStep15StoryboardHost) TaskPrincipal(user string) (identity.
 func (h legacyFixtureStep15StoryboardHost) SettingsEncryptionKey() ([]byte, error) {
 	return h.svc.SettingsEncryptionKey()
 }
-func (h legacyFixtureStep15StoryboardHost) WakeTaskDispatcher() { h.svc.WakeTaskDispatcher() }
+func (h legacyFixtureStep15StoryboardHost) WakeTaskDispatcher() { h.svc.Process.Wake() }
 func (h legacyFixtureStep15StoryboardHost) ReadSnapshot(ctx context.Context, p identity.Principal, id string) (canvasapp.StoryboardSnapshot, error) {
 	v, e := h.runtime.Commands.ReadSnapshot(ctx, p, id)
 	if e != nil {

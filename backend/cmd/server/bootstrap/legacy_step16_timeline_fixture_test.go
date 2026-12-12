@@ -84,7 +84,7 @@ func injectStep16TimelineTaskOwner(t *testing.T, s *Host) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner, err := legacyFixtureNewStep16TaskCore(legacyFixtureStep16TaskCoreOptions{Service: s, Repository: s.repo, Media: func() *taskapp.MediaRuntime { return s.TaskMediaRuntime }, Terminal: terminal, Grants: step16TaskFixtureGrants{s}, Wake: s.WakeTaskDispatcher})
+	owner, err := legacyFixtureNewStep16TaskCore(legacyFixtureStep16TaskCoreOptions{Service: s, Repository: s.repo, Media: func() *taskapp.MediaRuntime { return s.TaskMediaRuntime }, Terminal: terminal, Grants: step16TaskFixtureGrants{s}, Wake: s.Process.Wake})
 	if err != nil {
 		t.Fatal(err)
 	}

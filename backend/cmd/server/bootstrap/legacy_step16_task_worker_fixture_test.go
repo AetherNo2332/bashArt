@@ -56,9 +56,9 @@ func (h legacyFixtureStep16WorkerHost) Concurrency() (int, error) {
 	s, e := h.svc.Platform().RuntimeConcurrencySetting()
 	return s.WorkerConcurrency, e
 }
-func (h legacyFixtureStep16WorkerHost) Wake() { h.svc.WakeTaskDispatcher() }
+func (h legacyFixtureStep16WorkerHost) Wake() { h.svc.Process.Wake() }
 func (h legacyFixtureStep16WorkerHost) WakeChannel() <-chan struct{} {
-	return h.svc.TaskDispatcherWake()
+	return h.svc.Process.WakeChannel()
 }
 func (h legacyFixtureStep16WorkerHost) WorkerID() string { return h.svc.Process.Identity() }
 func (h legacyFixtureStep16WorkerHost) ExecutionContext(ctx context.Context, t model.Task) context.Context {

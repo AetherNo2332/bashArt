@@ -62,10 +62,6 @@ func (s *Host) ConfigurePluginRuntime(runtime *plugincenter.Runtime, err error) 
 
 func (s *Host) ConfigureMediaIngestor(ingestor *assets.MediaIngestor) { s.MediaIngestor = ingestor }
 
-func (s *Host) wakeTaskDispatcher() { s.processRuntime().Wake() }
-
-func (s *Host) TaskDispatcherWake() <-chan struct{} { return s.processRuntime().WakeChannel() }
-
 func (s *Host) GenerationEngine() *generation.Engine {
 	if s == nil || s.GenerationExecution == nil {
 		return nil

@@ -47,6 +47,6 @@ func newStep17StoryboardExecution(repo *repository.Repository, svc *Host) func(*
 			plan.Result.TaskID = handle.TaskID
 			return handle.TaskID, nil
 		},
-		Wake: svc.WakeTaskDispatcher,
+		Wake: svc.Process.Wake,
 	})
 }

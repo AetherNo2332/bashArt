@@ -64,6 +64,6 @@ func newCreationApplication(repo *repository.Repository, svc *Host, validate fun
 	return cp.NewApplication(cp.ApplicationOptions{
 		Store: store, Prepare: creationTasks{svc: svc, Runtime: func() *taskapp.Runtime { return svc.TaskApplication }},
 		Secrets: svc, Policy: svc.Platform(), Canvas: canvas, Locker: svc.ResourceStorageLocker(),
-		References: store.ReferenceService(), Wake: svc.WakeTaskDispatcher,
+		References: store.ReferenceService(), Wake: svc.Process.Wake,
 	})
 }
