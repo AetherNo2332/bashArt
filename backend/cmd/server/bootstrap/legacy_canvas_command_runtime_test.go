@@ -7,7 +7,6 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
