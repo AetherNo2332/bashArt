@@ -932,9 +932,7 @@ func legacyGenerationSettings(node map[string]any) (contract.GenerationSettings,
 		return contract.GenerationSettings{}, fail("invalid_reference", "generationSettings", "节点不支持生成合同")
 	}
 	prompt := ""
-	if value, exists := metadata["composerContent"]; exists {
-		prompt = str(value)
-	} else if value, exists := metadata["prompt"]; exists {
+	if value, exists := metadata["prompt"]; exists {
 		prompt = str(value)
 	}
 	spec := contract.GenerationSettings{

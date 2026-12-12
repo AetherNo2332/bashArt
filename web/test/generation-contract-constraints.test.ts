@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { GENERATION_OPTION_FIELDS, GENERATION_OPTION_MIRROR_KEYS } from "../src/lib/canvas/generation-contract.generated";
-import { canonicalGenerationMetadata, readNodeGenerationSettings, specFromConfig, synchronizeGenerationSettings, validateGenerationSettings } from "../src/lib/canvas/generation-contract";
+import { canonicalGenerationMetadata, nodeGenerationPrompt, readNodeGenerationSettings, specFromConfig, synchronizeGenerationSettings, validateGenerationSettings } from "../src/lib/canvas/generation-contract";
 import { defaultConfig } from "../src/stores/use-config-store";
 import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
 
@@ -78,7 +78,7 @@ describe("选项名 → 画布平铺键来自产物", () => {
         const imageSpec = validateGenerationSettings(spec("image", { size: "16:9", transparentBackground: true }));
         const canonical = canonicalGenerationMetadata(node(CanvasNodeType.Image, { generationSettings: imageSpec }), "image");
         expect(canonical.generationSettings).toEqual(imageSpec);
-        expect(canonical.composerContent).toBe(imageSpec.prompt);
+        expect(nodeGenerationPrompt(node(CanvasNodeType.Image, { generationSettings: imageSpec }))).toBe(imageSpec.prompt);
         expect(canonical.size).toBeUndefined();
         expect(canonical.transparentBackground).toBeUndefined();
         expect(canonical.seconds).toBeUndefined();
@@ -86,7 +86,7 @@ describe("选项名 → 画布平铺键来自产物", () => {
         expect(canonical.count).toBeUndefined();
 
         const videoSpecValue = validateGenerationSettings(spec("video", { durationSeconds: 6, generateAudio: false }));
-        const synced = synchronizeGenerationSettings(node(CanvasNodeType.Video, { generationSettings: videoSpecValue }), { composerContent: "changed" });
+        const synced = synchronizeGenerationSettings(node(CanvasNodeType.Video, { generationSettings: videoSpecValue }), { prompt: "changed" });
         expect(readNodeGenerationSettings(synced)?.options.durationSeconds).toBe(6);
         expect(synced.metadata?.seconds).toBeUndefined();
         expect(synced.metadata?.generateAudio).toBeUndefined();

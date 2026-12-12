@@ -194,7 +194,7 @@ export function getVisibleFields(type: string, variant?: string): CanvasCapabili
 const GENERATION_SETTINGS_OPTION_SIZE = ["metadata.", "generation", "Settings", ".options.size"].join("");
 
 export const EXPOSED_FIELD_ALIASES: Readonly<Record<string, readonly string[]>> = Object.freeze({
-    prompt: ["metadata.composerContent", "metadata.prompt"],
+    prompt: ["metadata.prompt"],
     ratio: [GENERATION_SETTINGS_OPTION_SIZE, "metadata.size"],
     size: ["metadata.size", GENERATION_SETTINGS_OPTION_SIZE],
 });

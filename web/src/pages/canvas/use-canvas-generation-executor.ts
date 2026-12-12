@@ -163,7 +163,7 @@ export function useCanvasGenerationExecutor({
                                                         taskClientOperationId: options.retryContext.clientOperationId,
                                                     }
                                                   : resetGenerationTaskMetadata(node.metadata, NODE_STATUS_LOADING)),
-                                              ...canvasGenerationPromptMetadata(prompt, prompt),
+                                              ...canvasGenerationPromptMetadata(prompt),
                                               status: NODE_STATUS_LOADING,
                                               taskStage: "正在准备参考素材",
                                               taskProgress: 0,
@@ -320,7 +320,6 @@ export function useCanvasGenerationExecutor({
                                           metadata: {
                                               ...node.metadata,
                                               prompt,
-                                              composerContent: prompt,
                                               status: NODE_STATUS_LOADING,
                                               taskStage: "正在准备生成任务",
                                               taskProgress: 0,
@@ -346,7 +345,7 @@ export function useCanvasGenerationExecutor({
                                           ...node,
                                           metadata: {
                                               ...node.metadata,
-                                              ...canvasGenerationPromptMetadata(prompt, statusPrompt),
+                                              ...canvasGenerationPromptMetadata(prompt),
                                               status: NODE_STATUS_LOADING,
                                               errorDetails: undefined,
                                               generationErrorCode: undefined,

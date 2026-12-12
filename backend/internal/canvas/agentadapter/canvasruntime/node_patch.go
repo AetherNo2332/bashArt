@@ -7,17 +7,21 @@ import (
 	"yingce/backend/internal/canvas/capability"
 )
 
-// writeNodeContent 是内容域唯一写入门面。暴露面的 prompt/content/composerContent 都是
-// 扁平 key；具体落在哪个物理字段由这里决定，批次 4 合并时只改这一处。
+// writeNodeContent 是内容域唯一写入门面。暴露面的 prompt/content 都是扁平 key；
+// 草稿统一写 metadata.prompt，提交词只进生成请求/任务快照。
 func writeNodeContent(node map[string]any, key string, value any) error {
 	switch key {
-	case "prompt", "content", "composerContent":
+	case "prompt", "content":
 	default:
 		return cloudAgentFieldError(key, "unexpected_field", "字段不属于内容域")
 	}
 	meta := cloudAgentNodeMetadata(node)
 	if value == nil {
-		meta[key] = ""
+		if key == "content" {
+			meta[key] = ""
+		} else {
+			meta["prompt"] = ""
+		}
 		return nil
 	}
 	encoded, err := json.Marshal(value)
@@ -28,7 +32,11 @@ func writeNodeContent(node map[string]any, key string, value any) error {
 	if err := json.Unmarshal(encoded, &stored); err != nil {
 		return err
 	}
-	meta[key] = stored
+	if key == "content" {
+		meta[key] = stored
+	} else {
+		meta["prompt"] = stored
+	}
 	return nil
 }
 
@@ -53,7 +61,7 @@ func splitCloudAgentPatchKeys(normalized map[string]any) (map[string]any, []stri
 	ordinary := map[string]any{}
 	domainKeys := []string{}
 	for key, value := range normalized {
-		if key == "content" || key == "prompt" || key == "composerContent" || capability.IsGenerationOptionKey(key) {
+		if key == "content" || key == "prompt" || capability.IsGenerationOptionKey(key) {
 			domainKeys = append(domainKeys, key)
 			continue
 		}
@@ -91,7 +99,7 @@ func applyCloudAgentNodePatch(node map[string]any, d capability.Descriptor, patc
 		}
 	}
 	for _, key := range domainKeys {
-		if key == "content" || key == "prompt" || key == "composerContent" {
+		if key == "content" || key == "prompt" {
 			if err := writeNodeContent(staged, key, normalized[key]); err != nil {
 				return err
 			}

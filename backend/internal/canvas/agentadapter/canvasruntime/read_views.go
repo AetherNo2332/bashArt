@@ -60,9 +60,6 @@ func cloudAgentContentContinuation(node, item map[string]any) {
 	}
 	text, ok := item[key].(string)
 	original := stringValue(cloudAgentNodeMetadata(node)[key])
-	if !ok && key == "composerContent" && original == stringValue(cloudAgentNodeMetadata(node)["prompt"]) {
-		text, ok = item["prompt"].(string)
-	}
 	if !ok {
 		return
 	}

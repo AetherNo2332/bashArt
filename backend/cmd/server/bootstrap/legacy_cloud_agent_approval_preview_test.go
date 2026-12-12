@@ -37,7 +37,7 @@ func TestCloudAgentCanvasApprovalPreviewDescribesUpdateTargetAndFields(t *testin
 		t.Fatalf("preview exposed private content or internal id: %s", raw)
 	}
 	metadata := doc["nodes"].([]map[string]any)[0]["metadata"].(map[string]any)
-	if metadata["content"] != "已提交结果" || metadata["prompt"] != "private prompt" || metadata["composerContent"] != newPrompt {
+	if metadata["content"] != "已提交结果" || metadata["prompt"] != "private prompt" || metadata["prompt"] != newPrompt {
 		t.Fatalf("preview mutated media result incorrectly: %+v", metadata)
 	}
 }

@@ -82,7 +82,7 @@ func TestEditorResetUpdatesGenerationContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	meta := node["metadata"].(map[string]any)
-	if meta["composerContent"] != "" {
+	if meta["prompt"] != "" {
 		t.Fatalf("prompt mirror was not cleared: %#v", meta)
 	}
 	for _, key := range []string{"count", "size", "model", "logicalModelId"} {

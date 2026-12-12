@@ -124,7 +124,7 @@ export async function executeImageGeneration(
             imageLayerWorkflow: undefined,
             experimentalLayerPlan: undefined,
             layerExtraction: undefined,
-            ...canvasGenerationPromptMetadata(prompt, effectivePrompt),
+            ...canvasGenerationPromptMetadata(prompt),
             status: NODE_STATUS_LOADING,
             size: generationConfig.size,
             ...sizeSourceMetadata,
@@ -153,7 +153,7 @@ export async function executeImageGeneration(
         width: outputNodeSize.width,
         height: outputNodeSize.height,
         metadata: {
-            ...canvasGenerationPromptMetadata(prompt, effectivePrompt),
+            ...canvasGenerationPromptMetadata(prompt),
             status: NODE_STATUS_LOADING,
             size: generationConfig.size,
             ...sizeSourceMetadata,
@@ -176,7 +176,7 @@ export async function executeImageGeneration(
     const nextNodes: CanvasNodeData[] = [
         ...workingNodes.map((node) => {
             if (node.id !== nodeId) return node;
-            if (isConfigNode) return { ...node, metadata: { ...node.metadata, ...canvasGenerationPromptMetadata(prompt, effectivePrompt), status: NODE_STATUS_LOADING, errorDetails: undefined } };
+            if (isConfigNode) return { ...node, metadata: { ...node.metadata, ...canvasGenerationPromptMetadata(prompt), status: NODE_STATUS_LOADING, errorDetails: undefined } };
             if (reuseSourceNode) return { ...node, position: rootNode.position, width: rootNode.width, height: rootNode.height, title: rootNode.title, metadata: rootNode.metadata };
             if (isImageNode) return node;
             return {
@@ -185,7 +185,7 @@ export async function executeImageGeneration(
                 title: manualNodeTitle(node) ?? (prompt.slice(0, 32) || "Prompt"),
                 width: parentConfig.width,
                 height: parentConfig.height,
-                metadata: { ...node.metadata, content: prompt, richText: undefined, prompt, composerContent: prompt, status: NODE_STATUS_SUCCESS, fontSize: 14, errorDetails: undefined },
+                metadata: { ...node.metadata, content: prompt, richText: undefined, prompt, status: NODE_STATUS_SUCCESS, fontSize: 14, errorDetails: undefined },
             };
         }),
         ...(reuseSourceNode ? [] : [rootNode]),

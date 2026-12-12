@@ -23,7 +23,7 @@ func TestCloudAgentMediaMentionsPersistAcrossApproval(t *testing.T) {
 		_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 		nodes, _ := creationObjects(doc["nodes"])
 		meta := nodes[args.NodeID]["metadata"].(map[string]any)
-		if meta["composerContent"] != want || meta["prompt"] != want {
+		if meta["prompt"] != want {
 			t.Fatalf("canvas lost reference mentions: %#v", meta)
 		}
 		refs := []string{}

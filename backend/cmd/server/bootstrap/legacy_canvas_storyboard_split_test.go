@@ -27,7 +27,7 @@ func storyboardSplitTestService(t *testing.T) (*Host, *gorm.DB) {
 	}
 	doc := map[string]any{"id": "split-canvas", "referenceFieldsVersion": 1, "nodes": []map[string]any{
 		{"id": "board", "type": "script", "title": "分镜", "position": map[string]any{"x": 0, "y": 0}, "metadata": map[string]any{
-			"composerContent": "她在雨夜推门，与他对视后转身离开。",
+			"prompt": "她在雨夜推门，与他对视后转身离开。",
 			"storyboard": map[string]any{"rows": []any{
 				map[string]any{"id": "a", "shotNumber": 1, "durationSeconds": 4, "plotDescription": "推门", "imageNodeId": "img-a"},
 				map[string]any{"id": "b", "shotNumber": 2, "durationSeconds": 4, "plotDescription": "对视", "imageNodeId": "img-b"},

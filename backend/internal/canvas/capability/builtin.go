@@ -106,9 +106,9 @@ func BuiltinRegistry() *Registry {
 			NotIdealFor:   []string{"只有一个画面的快速试验", "一次性临时提示词", "仅需要阅读排版的普通文档"},
 			Tradeoffs:     []string{"前期录入成本高于文本节点", "但能保留镜头级结构、资产关系和后续维护能力"},
 			Actions:       []string{"read_rows", "append_row", "update_row", "remove_row", "generate_storyboard"},
-			SummaryFields: []string{"storyboard", "composerContent"}, DetailFields: []string{"storyboard", "composerContent"}, ProjectionKind: "storyboard", ProjectionField: "storyboard",
+			SummaryFields: []string{"storyboard", "prompt"}, DetailFields: []string{"storyboard", "prompt"}, ProjectionKind: "storyboard", ProjectionField: "storyboard",
 			CreateMetadata: func(content string) map[string]any {
-				return map[string]any{"status": "idle", "workflowKind": "script", "composerContent": content, "storyboard": map[string]any{"rows": []any{}, "visibleColumns": StoryboardDefaultColumnValues(), "referenceNodeIds": []any{}}}
+				return map[string]any{"status": "idle", "workflowKind": "script", "prompt": content, "storyboard": map[string]any{"rows": []any{}, "visibleColumns": StoryboardDefaultColumnValues(), "referenceNodeIds": []any{}}}
 			},
 		},
 	}
@@ -150,9 +150,9 @@ func generatedMediaDescriptor(nodeType, version, label string, width, height flo
 		Purpose: semantics.Purpose, GoodFor: semantics.GoodFor, NotIdealFor: semantics.NotIdealFor,
 		Tradeoffs: semantics.Tradeoffs, Actions: semantics.Actions,
 		InputKind: nodeType, GenerationMode: generationMode, Connection: connection, CanUpdate: true,
-		SummaryFields:  []string{"prompt", "composerContent", "assetTags", "referenceNodeIds"},
-		DetailFields:   []string{"prompt", "composerContent", "assetTags", "referenceNodeIds"},
-		PatchFields:    editableNodeFields("metadata.composerContent", "下一版提示词", "下次生成使用的提示词草稿；不覆盖已提交提示词或媒体结果"),
+		SummaryFields:  []string{"prompt", "assetTags", "referenceNodeIds"},
+		DetailFields:   []string{"prompt", "assetTags", "referenceNodeIds"},
+		PatchFields:    editableNodeFields("metadata.prompt", "下一版提示词", "下次生成使用的提示词草稿；不覆盖已提交提示词或媒体结果"),
 		CreateMetadata: generatedMetadata,
 	}
 }
@@ -226,5 +226,5 @@ func positionPatchFields() map[string]PatchField {
 }
 
 func generatedMetadata(prompt string) map[string]any {
-	return map[string]any{"content": "", "prompt": prompt, "composerContent": prompt, "status": "idle"}
+	return map[string]any{"content": "", "prompt": prompt, "status": "idle"}
 }

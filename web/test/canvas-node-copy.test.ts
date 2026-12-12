@@ -86,7 +86,7 @@ describe("canvas generation copy metadata", () => {
                 subtitleHighlights: [{ entryIndex: 0, start: 0, end: 1, highlightText: "旧", sourceText: "旧字幕" }],
                 subtitleUpdatedAt: "2026-11-01T00:00:00Z",
                 prompt: "保留这个提示词",
-                composerContent: "保留编辑器内容",
+                prompt: "保留编辑器内容",
                 model: "model-next",
                 size: "1280x720",
                 seconds: "5",
@@ -111,7 +111,7 @@ describe("canvas generation copy metadata", () => {
 
         expect(metadata).toMatchObject({
             prompt: "保留这个提示词",
-            composerContent: "保留编辑器内容",
+            prompt: "保留编辑器内容",
             model: "model-next",
             size: "1280x720",
             seconds: "5",

@@ -99,15 +99,13 @@ export function storyboardRowVideoPrompt(row: Pick<StoryboardRow, "videoMotionPr
 }
 
 export function syncStoryboardVideoNode(node: CanvasNodeData, metadata: CanvasNodeMetadata): CanvasNodeData {
-    const hasCommittedMedia = Boolean(node.metadata?.content || node.metadata?.storageKey);
-    const nextMetadata: CanvasNodeMetadata = hasCommittedMedia && node.metadata?.prompt !== undefined ? { ...metadata, prompt: node.metadata.prompt } : metadata;
+    const nextMetadata: CanvasNodeMetadata = metadata;
     // 只在节点已存合同时同步：readNodeGenerationSettings 会为旧平铺字段派生新合同，这里必须保持"无合同就无合同"。
     if (!storedNodeGenerationSettings(node)) return { ...node, metadata: nextMetadata };
     const synced = synchronizeGenerationSettings(
         { ...node, metadata: nextMetadata },
         {
-            ...(hasCommittedMedia ? {} : { prompt: nextMetadata.prompt }),
-            composerContent: nextMetadata.composerContent,
+            prompt: nextMetadata.prompt,
             seconds: nextMetadata.seconds,
         },
     );
@@ -364,15 +362,13 @@ export function attachNodeToStoryboardRow(nodes: CanvasNodeData[], connection: P
     const scriptNode = nodes.find((node) => node.id === scriptNodeId && node.type === CanvasNodeType.Script);
     if (!scriptNodeId || !linkedNode || !scriptNode) return nodes;
     const row = rowId ? scriptNode.metadata?.storyboard?.rows.find((item) => item.id === rowId) : undefined;
-    const videoPrompt = row ? storyboardRowVideoPrompt(row) : "";
-    const videoComposerContent = row ? storyboardComposerContent(videoPrompt, storyboardRowReferenceNodeIds(scriptNode, row, nodes, [], false), nodes) : "";
+    const videoPrompt = row ? storyboardComposerContent(storyboardRowVideoPrompt(row), storyboardRowReferenceNodeIds(scriptNode, row, nodes, [], false), nodes) : "";
 
     return nodes.map((node) => {
         if (row && node.id === linkedNode.id && scriptNodeId === connection.fromNodeId && node.type === CanvasNodeType.Video) {
             const synced = syncStoryboardVideoNode(node, {
                 ...node.metadata,
                 prompt: videoPrompt,
-                composerContent: videoComposerContent,
                 ...storyboardPromptTemplateMetadata(row, "video"),
                 workflowKind: "shot" as const,
                 workflowTitle: `镜头 ${row.shotNumber} 视频`,

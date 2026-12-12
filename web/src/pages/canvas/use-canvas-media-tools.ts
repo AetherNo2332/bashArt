@@ -233,7 +233,6 @@ export function useCanvasMediaTools({
                         generationMode: "text",
                         model: effectiveConfig.textModel || effectiveConfig.model || defaultConfig.textModel,
                         count: 1,
-                        composerContent: "参考图片：@图片1\n任务说明：@文本1",
                     },
                 ),
                 title: translate("canvasPage.mediaTools.reversePromptResultTitle"),
@@ -867,7 +866,7 @@ export function useCanvasMediaTools({
                 width: node.width,
                 height: node.height,
                 metadata: {
-                    ...canvasGenerationPromptMetadata(userPrompt, effectivePrompt),
+                    ...canvasGenerationPromptMetadata(userPrompt),
                     status: NODE_STATUS_LOADING,
                     isBatchRoot: requestedCount > 1,
                     batchChildIds: requestedCount > 1 ? childIds : undefined,
@@ -885,7 +884,7 @@ export function useCanvasMediaTools({
                 width: node.width,
                 height: node.height,
                 metadata: {
-                    ...canvasGenerationPromptMetadata(userPrompt, effectivePrompt),
+                    ...canvasGenerationPromptMetadata(userPrompt),
                     status: NODE_STATUS_LOADING,
                     batchRootId: rootId,
                     ...generationMetadata,
@@ -1021,7 +1020,7 @@ export function useCanvasMediaTools({
                     position: { x: node.position.x + node.width + 96, y: node.position.y },
                     width: imageSpec.width,
                     height: imageSpec.height,
-                    metadata: { ...canvasGenerationPromptMetadata(payload.prompt.trim(), prompt), status: NODE_STATUS_LOADING, ...generationMetadata, ...styleMetadata },
+                    metadata: { ...canvasGenerationPromptMetadata(payload.prompt.trim()), status: NODE_STATUS_LOADING, ...generationMetadata, ...styleMetadata },
                 },
             ]);
             setConnections((current) => [...current, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
@@ -1174,7 +1173,7 @@ export function useCanvasMediaTools({
                     position: { x: node.position.x + node.width + 96, y: node.position.y },
                     width: node.width,
                     height: node.height,
-                    metadata: { ...canvasGenerationPromptMetadata("标注编辑", prompt), status: NODE_STATUS_LOADING, pluginId: "image-tools", pluginNodeId: "annotation-edit", ...generationMetadata },
+                    metadata: { ...canvasGenerationPromptMetadata("标注编辑"), status: NODE_STATUS_LOADING, pluginId: "image-tools", pluginNodeId: "annotation-edit", ...generationMetadata },
                 },
             ]);
             setConnections((current) => [...current, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
@@ -1328,7 +1327,7 @@ export function useCanvasMediaTools({
                     position,
                     ...imageSize,
                     metadata: {
-                        ...canvasGenerationPromptMetadata(payload.prompt, payload.prompt),
+                        ...canvasGenerationPromptMetadata(payload.prompt),
                         ...buildImageGenerationMetadata("edit", generationConfig, 1, [nodeReferenceImage(node)!], payload.prompt),
                         status: NODE_STATUS_LOADING,
                         imageLayerWorkflow: {
@@ -1467,7 +1466,7 @@ export function useCanvasMediaTools({
                     width: imageSize.width,
                     height: imageSize.height,
                     metadata: {
-                        ...canvasGenerationPromptMetadata(prompt, prompt),
+                        ...canvasGenerationPromptMetadata(prompt),
                         status: NODE_STATUS_LOADING,
                         pluginId: "image-tools",
                         pluginNodeId: "layer-decomposition",
@@ -1517,7 +1516,7 @@ export function useCanvasMediaTools({
                         ...imageSize,
                         position: imageGenerationChildPosition(position, imageSize.width, imageSize, index),
                         metadata: {
-                            ...canvasGenerationPromptMetadata(extractionPrompt, extractionPrompt),
+                            ...canvasGenerationPromptMetadata(extractionPrompt),
                             ...buildImageGenerationMetadata("edit", imageLayerGenerationConfig(generationConfig, request.generation, index), 1, [source], extractionPrompt),
                             status: NODE_STATUS_LOADING,
                             batchRootId: taskNodeId,
@@ -1633,7 +1632,7 @@ export function useCanvasMediaTools({
                                         metadata: {
                                             ...resetGenerationTaskMetadata(item.metadata, "loading"),
                                             ...buildImageGenerationMetadata("edit", stageConfig, 1, [reference], stagePrompt),
-                                            ...canvasGenerationPromptMetadata(stagePrompt, stagePrompt),
+                                            ...canvasGenerationPromptMetadata(stagePrompt),
                                             layerExtraction: {
                                                 ...item.metadata!.layerExtraction!,
                                                 phase: stage,

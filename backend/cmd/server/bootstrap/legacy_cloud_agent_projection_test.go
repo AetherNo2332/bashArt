@@ -188,28 +188,28 @@ func TestCloudAgentProjectionOmitsEmptyScaffolding(t *testing.T) {
 	}
 }
 
-// composerContent duplicates prompt on prepared drafts; the draft/edit
+// prompt 是画布唯一草稿正本；投影只暴露单一字段。
 
-func TestCloudAgentProjectionDeduplicatesComposerContent(t *testing.T) {
+func TestCloudAgentProjectionCarriesDraftPrompt(t *testing.T) {
 	descriptor, known := cloudAgentNodeCapabilityForType("image")
 	if !known {
 		t.Fatal("image capability missing")
 	}
 	node := map[string]any{"id": "image-1", "type": "image", "title": "图"}
-	same := map[string]any{"prompt": "同一个提示词", "composerContent": "同一个提示词"}
+	same := map[string]any{"prompt": "同一个提示词"}
 	projected, err := cloudAgentProjectNodeFields(node, same, descriptor, descriptor.SummaryFields, 2000, cloudAgentProjectionPage, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := projected["composerContent"]; exists {
-		t.Fatalf("duplicate composerContent was sent: %+v", projected)
+	if projected["prompt"] != "同一个提示词" {
+		t.Fatalf("draft prompt was dropped: %+v", projected)
 	}
-	different := map[string]any{"prompt": "已提交提示词", "composerContent": "用户改过的草稿"}
+	different := map[string]any{"prompt": "用户改过的草稿"}
 	projected, err = cloudAgentProjectNodeFields(node, different, descriptor, descriptor.SummaryFields, 2000, cloudAgentProjectionPage, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if projected["composerContent"] != "用户改过的草稿" {
+	if projected["prompt"] != "用户改过的草稿" {
 		t.Fatalf("distinct draft was dropped: %+v", projected)
 	}
 }

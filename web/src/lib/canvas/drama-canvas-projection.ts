@@ -191,7 +191,6 @@ export function buildDramaCastNode(input: { projectId: string; cast: DramaCast; 
     const prompt = [cast.imagePrompt || cast.appearance, cast.kind === "character" && cast.voiceInstructions ? `声线：${cast.voiceInstructions}` : ""].filter(Boolean).join("\n");
     const node = mediaNode(CanvasNodeType.Image, `${DRAMA_CAST_KIND_LABEL[cast.kind]} · ${dramaCastDisplayName(cast)}`, cast.imageResourceId, media, {
         prompt,
-        composerContent: prompt,
         assetCategory: DRAMA_CAST_ASSET_CATEGORY[cast.kind],
         dramaRef: { projectId: input.projectId, kind: "cast", id: cast.id, baseResourceId: cast.imageResourceId || undefined },
         ...dramaTakeVersions(input.takes, cast.imageResourceId, media, "image"),
@@ -381,7 +380,6 @@ export function buildDramaSegmentGroup(input: {
     const seconds = segment.videoSeconds || segment.request.seconds || Math.round(segment.durationMs / 1000);
     const videoNode = mediaNode(CanvasNodeType.Video, `第 ${segment.index + 1} 段 · 视频`, segment.videoResourceId, media, {
         prompt,
-        composerContent: prompt,
         generationMode: "video",
         videoEditOperation: SEGMENT_OPERATION[segment.request.operation] || "text_to_video",
         videoStartFrameNodeId: firstFrameNode?.id,

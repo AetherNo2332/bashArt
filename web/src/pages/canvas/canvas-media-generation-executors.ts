@@ -60,7 +60,7 @@ export async function executeVideoGeneration({
             ...resetGenerationTaskMetadata(reuseSourceNode ? sourceNode?.metadata : undefined, NODE_STATUS_LOADING),
             ...(reuseSourceNode ? mediaVersionFieldsBeforeReplace(sourceNode) : {}),
             taskCreatedAt: new Date().toISOString(),
-            ...canvasGenerationPromptMetadata(prompt, effectivePrompt),
+            ...canvasGenerationPromptMetadata(prompt),
             status: NODE_STATUS_LOADING,
             errorDetails: undefined,
             generationErrorCode: undefined,
@@ -186,7 +186,7 @@ export async function executeAudioGeneration({
             ...(reuseSourceNode && isExistingAudioNode ? { ...resetGenerationTaskMetadata(sourceNode?.metadata, NODE_STATUS_LOADING), ...mediaVersionFieldsBeforeReplace(sourceNode) } : {}),
             // 空音频节点原位生成会重建 metadata，命名标记要跟着保留，下次重新生成仍沿用名称。
             ...(keptAudioTitle ? { manualTitle: true } : {}),
-            ...canvasGenerationPromptMetadata(prompt, effectivePrompt),
+            ...canvasGenerationPromptMetadata(prompt),
             status: NODE_STATUS_LOADING,
             ...buildAudioGenerationMetadata(generationConfig, effectivePrompt),
             ...skillMetadata,

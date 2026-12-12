@@ -14,14 +14,14 @@ func TestCloudAgentStoryboardPlotToolRoundTrip(t *testing.T) {
 	if err := parityOps(t, doc, `[{"type":"add_node","id":"board","nodeType":"script","content":"雨夜，她推门。"}]`); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"", "content", "composerContent"} {
+	for _, field := range []string{"", "content", "prompt"} {
 		text, canonical, err := cloudAgentTextSource(doc, cloudAgentTextReadArgs{NodeID: "board", Field: field})
-		if err != nil || text != "雨夜，她推门。" || canonical != "composerContent" {
+		if err != nil || text != "雨夜，她推门。" || canonical != "prompt" {
 			t.Fatalf("plot lost or unreadable via %q: %q %q %v", field, text, canonical, err)
 		}
 	}
 	for _, op := range []string{
-		`[{"type":"update_node","id":"board","patch":{"composerContent":"雨夜，她读信。"}}]`,
+		`[{"type":"update_node","id":"board","patch":{"prompt":"雨夜，她读信。"}}]`,
 		`[{"type":"update_node","id":"board","patch":{"content":"雨夜，她读信。"}}]`,
 		`[{"type":"replace_text","id":"board","match":"读信","replacement":"回头"}]`,
 	} {
@@ -34,7 +34,7 @@ func TestCloudAgentStoryboardPlotToolRoundTrip(t *testing.T) {
 		t.Fatalf("plot edit lost: %q %v", text, err)
 	}
 	before, _ := json.Marshal(doc)
-	for _, patch := range []string{`{"status":"success"}`, `{"content":"one","composerContent":"two"}`} {
+	for _, patch := range []string{`{"status":"success"}`, `{"content":"one","prompt":"two"}`} {
 		if err := parityOps(t, doc, `[{"type":"update_node","id":"board","patch":`+patch+`}]`); err == nil {
 			t.Fatalf("unsafe or conflicting patch accepted: %s", patch)
 		}
@@ -62,7 +62,7 @@ func TestCloudAgentStoryboardPlotCreatedThroughToolsCanSplit(t *testing.T) {
 	if _, err := applyCloudAgentCanvas(s, s.repo, "user", canvas.ID, call, policy); err != nil {
 		t.Fatal(err)
 	}
-	read := piAgentTestCall("read-plot", "canvas_read_content", `{"nodeId":"board","field":"composerContent"}`)
+	read := piAgentTestCall("read-plot", "canvas_read_content", `{"nodeId":"board","field":"prompt"}`)
 	result, err := cloudAgentContentRead(s.repo, "user", canvas.ID, read)
 	if err != nil || result.(map[string]any)["content"] != "雨夜，她推开书店的门。" {
 		t.Fatalf("persisted plot unreadable: %+v %v", result, err)

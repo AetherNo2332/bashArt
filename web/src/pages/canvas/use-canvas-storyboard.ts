@@ -128,13 +128,13 @@ export function useCanvasStoryboard({ nodesRef, connectionsRef, setNodes, setCon
                 const existing = row.imageNodeId ? nextNodes.find((node) => node.id === row.imageNodeId && node.type === CanvasNodeType.Image) : undefined;
                 const existingMetadata = existing?.metadata?.content ? existing.metadata : resetGenerationTaskMetadata(existing?.metadata);
                 const referenceIds = storyboardRowReferenceNodeIds(scriptNode, row, nextNodes, nextConnections, false, existing?.id);
-                const composerContent = storyboardComposerContent(prompt, referenceIds, nextNodes);
+                const draftPrompt = storyboardComposerContent(prompt, referenceIds, nextNodes);
                 const imageNode = existing
-                    ? { ...existing, metadata: { ...existingMetadata, prompt, composerContent, ...storyboardPromptTemplateMetadata(row, "image"), workflowKind: "shot" as const, workflowTitle: `镜头 ${row.shotNumber} 分镜图`, shotIndex: row.shotNumber } }
+                    ? { ...existing, metadata: { ...existingMetadata, prompt: draftPrompt, ...storyboardPromptTemplateMetadata(row, "image"), workflowKind: "shot" as const, workflowTitle: `镜头 ${row.shotNumber} 分镜图`, shotIndex: row.shotNumber } }
                     : createCanvasNode(
                           CanvasNodeType.Image,
                           { x: startX + imageSpec.width / 2, y: scriptNode.position.y + index * (imageSpec.height + 36) + imageSpec.height / 2 },
-                          { prompt, composerContent, ...storyboardPromptTemplateMetadata(row, "image"), workflowKind: "shot", workflowTitle: `镜头 ${row.shotNumber} 分镜图`, shotIndex: row.shotNumber, status: NODE_STATUS_IDLE },
+                          { prompt: draftPrompt, ...storyboardPromptTemplateMetadata(row, "image"), workflowKind: "shot", workflowTitle: `镜头 ${row.shotNumber} 分镜图`, shotIndex: row.shotNumber, status: NODE_STATUS_IDLE },
                       );
                 if (!existing) {
                     imageNode.title = `镜头 ${row.shotNumber} · 分镜图`;
@@ -239,7 +239,7 @@ export function useCanvasStoryboard({ nodesRef, connectionsRef, setNodes, setCon
                 const existingIndex = row.videoNodeId ? nextNodes.findIndex((node) => node.id === row.videoNodeId && node.type === CanvasNodeType.Video) : -1;
                 const existing = existingIndex >= 0 ? nextNodes[existingIndex] : undefined;
                 const referenceIds = storyboardRowReferenceNodeIds(scriptNode, row, nextNodes, nextConnections, false, existing?.id);
-                const composerContent = storyboardComposerContent(prompt, referenceIds, nextNodes);
+                const draftPrompt = storyboardComposerContent(prompt, referenceIds, nextNodes);
                 if (existingIndex >= 0) {
                     const existing = nextNodes[existingIndex];
                     const existingMetadata = existing.metadata?.content ? existing.metadata : resetGenerationTaskMetadata(existing.metadata);
@@ -247,8 +247,7 @@ export function useCanvasStoryboard({ nodesRef, connectionsRef, setNodes, setCon
                         ...existing,
                         metadata: {
                             ...existingMetadata,
-                            prompt,
-                            composerContent,
+                            prompt: draftPrompt,
                             model: videoModel,
                             ...storyboardPromptTemplateMetadata(row, "video"),
                             seconds: String(row.durationSeconds),
@@ -267,8 +266,7 @@ export function useCanvasStoryboard({ nodesRef, connectionsRef, setNodes, setCon
                     CanvasNodeType.Video,
                     { x: startLeft + videoSpec.width / 2, y: scriptNode.position.y + index * (videoSpec.height + 36) + videoSpec.height / 2 },
                     {
-                        prompt,
-                        composerContent,
+                        prompt: draftPrompt,
                         model: videoModel,
                         ...storyboardPromptTemplateMetadata(row, "video"),
                         workflowKind: "shot",
@@ -353,8 +351,7 @@ export function useCanvasStoryboard({ nodesRef, connectionsRef, setNodes, setCon
                           ...node,
                           metadata: {
                               ...node.metadata,
-                              prompt: target.prompt,
-                              composerContent: target.videoNode.metadata?.composerContent || target.prompt,
+                              prompt: target.videoNode.metadata?.prompt || target.prompt,
                               model: videoModel,
                               ...storyboardPromptTemplateMetadata(target.row, "video"),
                               generationMode: "video" as const,
@@ -486,15 +483,14 @@ export function useCanvasStoryboard({ nodesRef, connectionsRef, setNodes, setCon
                 const prompt = (row.videoMotionPrompt || row.plotDescription).trim();
                 const existing = row.videoNodeId ? nextNodes.find((node) => node.id === row.videoNodeId && node.type === CanvasNodeType.Video) : undefined;
                 const referenceIds = storyboardRowReferenceNodeIds(currentScriptNode, row, nextNodes, nextConnections, true, existing?.id);
-                const composerContent = storyboardComposerContent(prompt, referenceIds, nextNodes);
+                const draftPrompt = storyboardComposerContent(prompt, referenceIds, nextNodes);
                 const existingMetadata = existing?.metadata?.content ? existing.metadata : resetGenerationTaskMetadata(existing?.metadata);
                 const videoNode = existing
                     ? {
                           ...existing,
                           metadata: {
                               ...existingMetadata,
-                              prompt,
-                              composerContent,
+                              prompt: draftPrompt,
                               model: videoModel,
                               ...storyboardPromptTemplateMetadata(row, "video"),
                               workflowKind: "shot" as const,
@@ -510,8 +506,7 @@ export function useCanvasStoryboard({ nodesRef, connectionsRef, setNodes, setCon
                           CanvasNodeType.Video,
                           { x: startX, y: currentScriptNode.position.y + index * (videoSpec.height + 36) + videoSpec.height / 2 },
                           {
-                              prompt,
-                              composerContent,
+                              prompt: draftPrompt,
                               model: videoModel,
                               ...storyboardPromptTemplateMetadata(row, "video"),
                               workflowKind: "shot",

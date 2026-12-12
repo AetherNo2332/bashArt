@@ -37,7 +37,7 @@ func TestAgentParityDeleteCleansGraphAndReferences(t *testing.T) {
 	}
 }
 func TestAgentParityDuplicateClearsTaskIdentity(t *testing.T) {
-	doc := parityDocument(t, `{"nodes":[{"id":"source","type":"image","title":"Original","position":{"x":10,"y":20},"metadata":{"content":"resource:ready","composerContent":"draft","taskId":"paid-task","taskStatus":"running","status":"loading","generationAppliedKeys":["effect"]}}],"connections":[]}`)
+	doc := parityDocument(t, `{"nodes":[{"id":"source","type":"image","title":"Original","position":{"x":10,"y":20},"metadata":{"content":"resource:ready","prompt":"draft","taskId":"paid-task","taskStatus":"running","status":"loading","generationAppliedKeys":["effect"]}}],"connections":[]}`)
 	if err := parityOps(t, doc, `[{"type":"duplicate_node","id":"copy","sourceNodeId":"source","x":50,"y":60}]`); err != nil {
 		t.Fatal(err)
 	}

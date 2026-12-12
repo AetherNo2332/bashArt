@@ -154,7 +154,7 @@ describe("storyboard target materializer", () => {
         const output = node("output", CanvasNodeType.Image, {
             content: "completed-image",
             prompt: "已提交原文",
-            composerContent: "参考资产：@图片1\n用户修改后的正文，参考@图片1。",
+            prompt: "参考资产：@图片1\n用户修改后的正文，参考@图片1。",
             promptTemplateOperation: "storyboard_image",
             promptTemplateVariables: { prompt: "模板正文" },
         });
@@ -162,8 +162,7 @@ describe("storyboard target materializer", () => {
         const edges = reconcileStoryboardTargetConnections([], owner, shot, output.id, [prop.id]);
         const result = replaceStoryboardRowAssets(initial, edges, owner.id, shot.id, [{ nodeId: added.id, role: "style", priority: 60 }]);
         const changed = result.nodes.find((item) => item.id === output.id)!;
-        expect(changed.metadata?.composerContent).toBe("参考资产：@图片1\n用户修改后的正文，参考。");
-        expect(changed.metadata?.prompt).toBe("已提交原文");
+        expect(changed.metadata?.prompt).toBe("参考资产：@图片1\n用户修改后的正文，参考。");
         expect(changed.metadata?.content).toBe("completed-image");
         expect(changed.metadata?.promptTemplateOperation).toBe("storyboard_image");
         expect(changed.metadata?.promptTemplateVariables).toEqual({ prompt: "模板正文" });

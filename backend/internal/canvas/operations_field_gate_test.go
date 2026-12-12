@@ -21,12 +21,11 @@ var legacyFieldGateRegistry = func() *capability.Registry {
 			"title": {Path: "title", Kind: "string", Label: "标题", Order: 1},
 		},
 		Fields: capability.Fields{
-			"title":           {Path: "title", Kind: capability.KindString, Label: "标题", Order: 1, Writable: true},
-			"legacyTitle":     {Path: "metadata.title", Kind: capability.KindString, Label: "节点标题", Order: 2, Writable: true},
-			"prompt":          {Path: "metadata.prompt", Kind: capability.KindString, Label: "提示词", Order: 3, Writable: true},
-			"composerContent": {Path: "metadata.composerContent", Kind: capability.KindString, Label: "下一版提示词", Order: 4, Writable: true},
-			"positionX":       {Path: "position.x", Kind: capability.KindNumber, Label: "X 坐标", Order: 5, Writable: true},
-			"positionY":       {Path: "position.y", Kind: capability.KindNumber, Label: "Y 坐标", Order: 6, Writable: true},
+			"title":       {Path: "title", Kind: capability.KindString, Label: "标题", Order: 1, Writable: true},
+			"legacyTitle": {Path: "metadata.title", Kind: capability.KindString, Label: "节点标题", Order: 2, Writable: true},
+			"prompt":      {Path: "metadata.prompt", Kind: capability.KindString, Label: "提示词", Order: 3, Writable: true},
+			"positionX":   {Path: "position.x", Kind: capability.KindNumber, Label: "X 坐标", Order: 5, Writable: true},
+			"positionY":   {Path: "position.y", Kind: capability.KindNumber, Label: "Y 坐标", Order: 6, Writable: true},
 		},
 	}
 	registry, err := capability.NewRegistry([]capability.Descriptor{descriptor})
@@ -141,10 +140,10 @@ func TestFieldGateTypicalBuiltinDecisions(t *testing.T) {
 		allow    bool
 	}{
 		{"text title", "text", "title", true},
-		{"text composer", "text", "metadata.composerContent", true},
+		{"text composer", "text", "metadata.prompt", true},
 		{"text locked readonly", "text", "metadata.locked", false},
 		{"text unknown", "text", "metadata.fieldGateUnknown", false},
-		{"image composer", "image", "metadata.composerContent", true},
+		{"image composer", "image", "metadata.prompt", true},
 		{"image locked readonly", "image", "metadata.locked", false},
 		{"image unknown", "image", "metadata.fieldGateUnknown", false},
 		{"shortplay asset appearance", "shortplay-asset", "metadata.shortplayAssetAppearance", true},

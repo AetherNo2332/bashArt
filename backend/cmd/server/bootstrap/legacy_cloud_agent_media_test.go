@@ -649,7 +649,7 @@ func TestCloudAgentMediaDraftReuseLifecycle(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, db, a := agentMediaFixture(t)
-			meta := map[string]any{"status": "idle", "locked": tc.locked, "composerContent": "保留的草稿"}
+			meta := map[string]any{"status": "idle", "locked": tc.locked, "prompt": "保留的草稿"}
 			if tc.status != "" {
 				owner := &model.CloudAgentExecution{ID: "old-run", UserID: firstNonEmpty(tc.ownerUser, "user"), CanvasID: firstNonEmpty(tc.ownerCanvas, "agent-canvas"), Status: tc.status, CleanupPending: tc.cleanup}
 				if err := db.Create(owner).Error; err != nil {
@@ -968,7 +968,7 @@ func TestCloudAgentCanvasCreatesTypedNodes(t *testing.T) {
 	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	nodes, _ := creationObjects(doc["nodes"])
 	meta := nodes["blank-video"]["metadata"].(map[string]any)
-	if meta["content"] != "" || meta["prompt"] != "生成提示词" || meta["composerContent"] != "生成提示词" {
+	if meta["content"] != "" || meta["prompt"] != "生成提示词" {
 		t.Fatal("typed nodes missing")
 	}
 	// 关闭连线操作后，画布操作本身不再产生任何边；引用写入由字段协调派生。
@@ -992,7 +992,7 @@ func TestCloudAgentCanvasUpdatesExistingVideoDraftThroughCapabilityContract(t *t
 		"id": "video-1789310237935-mmh3-baby-fullmoon", "type": "video", "title": "旧视频草稿",
 		"position": map[string]any{"x": float64(200), "y": float64(80)}, "width": float64(720), "height": float64(405),
 		"metadata": map[string]any{
-			"content": "", "prompt": "原始已提交提示词", "composerContent": "原始草稿", "status": "error",
+			"content": "", "prompt": "原始草稿", "status": "error",
 			"referenceNodeIds": []any{"cat"}, "referenceIssue": "参考资产尚未准备完成",
 		},
 	})
@@ -1023,11 +1023,11 @@ func TestCloudAgentCanvasUpdatesExistingVideoDraftThroughCapabilityContract(t *t
 	}
 	updated := updatedNodes["video-1789310237935-mmh3-baby-fullmoon"]
 	metadata := updated["metadata"].(map[string]any)
-	if updated["title"] != "满月庆祝视频草稿（舒缓呼吸感）" || metadata["composerContent"] != "下一版舒缓视频提示词" {
+	if updated["title"] != "满月庆祝视频草稿（舒缓呼吸感）" || metadata["prompt"] != "下一版舒缓视频提示词" {
 		t.Fatalf("video draft was not updated: %#v", updated)
 	}
-	if metadata["prompt"] != "原始已提交提示词" || metadata["status"] != "error" || metadata["referenceIssue"] != "参考资产尚未准备完成" {
-		t.Fatalf("video task state or submission snapshot was overwritten: %#v", metadata)
+	if metadata["status"] != "error" || metadata["referenceIssue"] != "参考资产尚未准备完成" {
+		t.Fatalf("video task state was overwritten: %#v", metadata)
 	}
 }
 

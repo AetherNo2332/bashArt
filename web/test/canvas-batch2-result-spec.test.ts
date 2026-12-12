@@ -46,7 +46,7 @@ describe("批次2：结果节点写入 generationSettings", () => {
         expect(metadata.generationSettings?.textInputMode).toBe("append-sources");
         expect(metadata.generationSettings?.options).not.toHaveProperty("count");
         expect(metadata.count).toBe(7);
-        expect(metadata.composerContent).toBeUndefined();
+        expect(metadata.prompt).toBeUndefined();
         expectMirrorConsistency(metadata, "image");
     });
 

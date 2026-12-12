@@ -48,7 +48,7 @@ func TestFlatPatchRoutesToDomainFacades(t *testing.T) {
 	node := map[string]any{
 		"type": "image",
 		"metadata": map[string]any{
-			"status": "idle", "generationMode": "image", "prompt": "old", "composerContent": "old",
+			"status": "idle", "generationMode": "image", "prompt": "old",
 			"generationSettings": map[string]any{
 				"version": 1, "mode": "image", "prompt": "old", "options": map[string]any{},
 				"referenceBindings": []any{}, "textInputMode": "prompt-only",

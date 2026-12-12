@@ -460,7 +460,7 @@ func Extract(node map[string]any, versionID, id string) (map[string]any, error) 
 	}
 	generation := versionGeneration(version)
 	if prompt, ok := generation["prompt"]; ok && prompt != nil {
-		m["prompt"], m["composerContent"] = prompt, prompt
+		m["prompt"] = prompt
 	}
 	setOrDelete(m, "producedModel", generation["producedModel"])
 	setOrDelete(m, "taskDurationMs", generation["taskDurationMs"])

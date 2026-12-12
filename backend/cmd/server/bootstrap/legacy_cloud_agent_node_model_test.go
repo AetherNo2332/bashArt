@@ -27,7 +27,7 @@ func TestCloudAgentNodeModelRoundTrip(t *testing.T) {
 		"id": "agent-canvas", "referenceFieldsVersion": 1,
 		"nodes": []any{map[string]any{
 			"id": "video-1", "type": "video", "title": "镜头",
-			"metadata": map[string]any{"composerContent": "窗边的猫"},
+			"metadata": map[string]any{"prompt": "窗边的猫"},
 		}}, "connections": []any{},
 	}
 	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
@@ -82,7 +82,7 @@ func agentNodeModelFixture(t *testing.T) (*Host, *gorm.DB, string, map[string]an
 		"nodes": []any{map[string]any{
 			"id": "video-1", "type": "video", "title": "镜头",
 			"metadata": map[string]any{
-				"composerContent": "窗边的猫", "model": "channel::seedance-test",
+				"prompt": "窗边的猫", "model": "channel::seedance-test",
 				"generationSettings": map[string]any{
 					"version": 1, "mode": "video", "prompt": "窗边的猫",
 					"modelSelection": map[string]any{"kind": "channel", "channelId": "channel", "modelKey": "seedance-test"},

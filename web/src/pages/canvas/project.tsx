@@ -1306,7 +1306,7 @@ function CanvasViewportPage() {
             const targetNode = previousNodes.find((n) => n.id === targetNodeId);
             let nextNodes = previousNodes;
             if (targetNode && newRef) {
-                const currentPrompt = targetNode.metadata?.composerContent ?? targetNode.metadata?.prompt ?? "";
+                const currentPrompt = targetNode.metadata?.prompt ?? "";
                 const replacementToken = `@${newRef.label}`;
                 const updatedPrompt = replaceCanvasReferenceMentions(currentPrompt, oldReference, replacementToken, sourceNode.title ? sourceNode.title : newRef.label);
 
@@ -1744,14 +1744,14 @@ function CanvasViewportPage() {
             let changed = false;
             const next = current.map((node) => {
                 const references = mentionReferencesByNodeId.get(node.id);
-                const savedPrompt = node.metadata?.composerContent ?? node.metadata?.prompt;
+                const savedPrompt = node.metadata?.prompt;
                 if (!references?.length || !savedPrompt?.includes("@[node:")) return node;
                 const normalizedPrompt = normalizeCanvasNodeMentionTokens(savedPrompt, references);
                 if (normalizedPrompt === savedPrompt) return node;
                 changed = true;
                 return {
                     ...node,
-                    metadata: node.metadata?.composerContent !== undefined ? { ...node.metadata, composerContent: normalizedPrompt } : { ...node.metadata, prompt: normalizedPrompt },
+                    metadata: { ...node.metadata, prompt: normalizedPrompt },
                 };
             });
             return changed ? next : current;
@@ -2336,7 +2336,7 @@ function CanvasViewportPage() {
                 message.warning("分镜表已锁定、不可用或已有拆镜任务正在处理");
                 return false;
             }
-            const story = prompt ?? node.metadata?.composerContent ?? "";
+            const story = prompt ?? node.metadata?.prompt ?? "";
             const userScope = getActiveUserScope();
             try {
                 const text = buildStoryboardAgentPrompt(node, story, selection);
@@ -2351,8 +2351,8 @@ function CanvasViewportPage() {
                         prepare: async () => {
                             const current = nodesRef.current.find((item) => item.id === nodeId && item.type === CanvasNodeType.Script);
                             if (!current || current.metadata?.locked || current.metadata?.status === "loading") throw new Error("分镜表状态已变化，请重新核对");
-                            if (!selection && current.metadata?.composerContent !== story) {
-                                if (current.metadata?.composerContent !== node.metadata?.composerContent || !handleConfigNodeChange(nodeId, { composerContent: story })) throw new Error("剧情未保存，请核对输入后重试");
+                            if (!selection && current.metadata?.prompt !== story) {
+                                if (current.metadata?.prompt !== node.metadata?.prompt || !handleConfigNodeChange(nodeId, { prompt: story })) throw new Error("剧情未保存，请核对输入后重试");
                             }
                             await prepareCanvasForServerAction();
                         },
@@ -2407,7 +2407,7 @@ function CanvasViewportPage() {
                     storyboardVideoInputMode: useKeyframes ? "keyframe" : "direct",
                     workflowKind: "storyboard",
                     workflowTitle: table.storyboardTitle || "视频脚本",
-                    composerContent: table.storyboardTitle || "来自多维表格的视频分镜脚本",
+                    prompt: table.storyboardTitle || "来自多维表格的视频分镜脚本",
                     status: "idle",
                 },
             );
@@ -2517,7 +2517,6 @@ function CanvasViewportPage() {
                 },
                 {
                     prompt: "@文本1",
-                    composerContent: "@文本1",
                     model: effectiveConfig.imageModel || effectiveConfig.model,
                     size: effectiveConfig.size,
                     quality: effectiveConfig.quality,
@@ -2549,13 +2548,13 @@ function CanvasViewportPage() {
                         <CanvasConfigComposer
                     nodeId={panelNode.id}
                     canvasId={projectId}
-                    value={panelNode.metadata?.composerContent ?? panelNode.metadata?.prompt ?? ""}
+                    value={panelNode.metadata?.prompt ?? ""}
                     inputs={configInputsById.get(panelNode.id) || []}
                     skillReferences={skillMentionReferences}
                     generationMode={panelNode.metadata?.generationMode}
                     metadata={panelNode.metadata}
                     workspaceMode={workspaceMode}
-                    onChange={(composerContent) => handleConfigNodeChange(panelNode.id, { composerContent })}
+                    onChange={(prompt) => handleConfigNodeChange(panelNode.id, { prompt })}
                     onMetadataChange={(patch) => handleConfigNodeChange(panelNode.id, patch)}
                     onClose={() => setDialogNodeId(null)}
                 />
@@ -2715,7 +2714,7 @@ function CanvasViewportPage() {
                         onRemoveRow={(rowId) => removeScriptRow(contentNode.id, rowId)}
                         onUpdateRow={(rowId, patch) => updateScriptRow(contentNode.id, rowId, patch)}
                         onEditAssets={(rowId) => setStoryboardAssetTarget({ nodeId: contentNode.id, rowId })}
-                        onPromptChange={(composerContent) => handleConfigNodeChange(contentNode.id, { composerContent })}
+                        onPromptChange={(prompt) => handleConfigNodeChange(contentNode.id, { prompt })}
                         onSendToAgent={(prompt) => sendStoryboardToAgent(contentNode.id, prompt)}
                         onShotDurationChange={(duration: StoryboardShotDuration) => handleConfigNodeChange(contentNode.id, { storyboardShotDuration: duration })}
                         onShotCountChange={(count: StoryboardShotCount) => handleConfigNodeChange(contentNode.id, { storyboardShotCount: count })}
@@ -2754,7 +2753,7 @@ function CanvasViewportPage() {
                     onComposerToggle={() => setDialogNodeId((current) => (current === contentNode.id ? null : contentNode.id))}
                     onGenerate={(nodeId) => {
                         const target = nodesRef.current.find((item) => item.id === nodeId);
-                        void handleGenerateNode(nodeId, target?.metadata?.generationMode || "image", target?.metadata?.composerContent ?? target?.metadata?.prompt ?? "");
+                        void handleGenerateNode(nodeId, target?.metadata?.generationMode || "image", target?.metadata?.prompt ?? "");
                     }}
                     workspaceMode={workspaceMode}
                 />
@@ -2843,7 +2842,7 @@ function CanvasViewportPage() {
                 return;
             }
             if (node.type === CanvasNodeType.Script) {
-                const prompt = node.metadata?.composerContent || node.metadata?.prompt || "";
+                const prompt = node.metadata?.prompt || "";
                 if (!prompt.trim()) {
                     message.warning("分镜脚本缺少剧情内容，无法重试");
                     return;

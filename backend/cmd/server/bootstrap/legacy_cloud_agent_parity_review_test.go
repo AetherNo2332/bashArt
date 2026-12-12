@@ -110,7 +110,7 @@ func TestAgentParityGenerationReferenceCharacter(t *testing.T) {
 func TestAgentParityStoryboardVideoDurationAndCanonicalOptions(t *testing.T) {
 	for _, canonical := range []bool{false, true} {
 		t.Run(map[bool]string{false: "legacy", true: "canonical"}[canonical], func(t *testing.T) {
-			meta := map[string]any{"prompt": "previous submitted prompt", "composerContent": "old draft", "seconds": "5"}
+			meta := map[string]any{"prompt": "old draft", "seconds": "5"}
 			if canonical {
 				spec, err := cloudAgentGenerationSettings(cloudAgentMediaArgs{Mode: "video", Duration: 5, ChannelID: "channel", ChannelModelKey: "model", Prompt: "old draft"}, nil, nil)
 				if err != nil {
@@ -124,8 +124,8 @@ func TestAgentParityStoryboardVideoDurationAndCanonicalOptions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if meta["prompt"] != "previous submitted prompt" || meta["composerContent"] != "new row prompt" || row["videoNodeId"] != "video" {
-				t.Fatalf("row attachment did not preserve submitted prompt and update the next prompt: %#v", meta)
+			if meta["prompt"] != "new row prompt" || row["videoNodeId"] != "video" {
+				t.Fatalf("row attachment did not update the draft prompt: %#v", meta)
 			}
 			if canonical {
 				// 已存合同的节点：时长只落在 generationSettings.options，扁平 seconds 不再是持久化字段。

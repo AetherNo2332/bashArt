@@ -176,7 +176,7 @@ func canvasLeaseAuthoredChanged(before, after map[string]any) bool {
 	}
 	b, _ := before["metadata"].(map[string]any)
 	a, _ := after["metadata"].(map[string]any)
-	for _, field := range []string{"content", "richText", "prompt", "composerContent", "generationSettings", "inputBindings"} {
+	for _, field := range []string{"content", "richText", "prompt", "generationSettings", "inputBindings"} {
 		if (field == "content" || field == "richText") && before["type"] != "text" && before["type"] != "markdown" && before["type"] != "script" {
 			continue
 		}

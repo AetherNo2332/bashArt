@@ -107,7 +107,7 @@ func cloudAgentSearchNodeMatch(node map[string]any, query, typeName string, incl
 		return nil, false
 	}
 	meta := cloudAgentNodeMetadata(node)
-	text := stringValue(node["title"]) + "\n" + stringValue(meta["content"]) + "\n" + stringValue(meta["composerContent"])
+	text := stringValue(node["title"]) + "\n" + stringValue(meta["content"]) + "\n" + stringValue(meta["prompt"])
 	if !strings.Contains(strings.ToLower(text), query) {
 		return nil, false
 	}

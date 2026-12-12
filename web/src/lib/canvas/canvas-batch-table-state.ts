@@ -71,8 +71,7 @@ export function prepareCanvasBatchTableGeneration({
             logicalModelId: undefined,
             channelId: undefined,
             channelModelKey: undefined,
-            prompt,
-            composerContent: [
+            prompt: [
                 prompt,
                 ...(row.textNodeIds || []).map((textNodeId) => {
                     const textNode = inputNodes.get(textNodeId);

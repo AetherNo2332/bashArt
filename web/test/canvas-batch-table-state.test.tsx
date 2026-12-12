@@ -16,7 +16,7 @@ function fixture() {
     const image = (id: string): CanvasNodeData => ({ id, type: CanvasNodeType.Image, title: id, position: { x: 0, y: 0 }, width: 200, height: 200, metadata: { content: `/api/resources/${id}/file`, storageKey: `resource:${id}` } });
     const inputs = [image("input-1"), image("input-2")];
     const output = image("old-result");
-    output.metadata = { ...output.metadata, prompt: "old prompt", composerContent: "old prompt", status: "success", taskId: "old-task", taskStatus: "succeeded" };
+    output.metadata = { ...output.metadata, prompt: "old prompt", status: "success", taskId: "old-task", taskStatus: "succeeded" };
     const source: CanvasNodeData = {
         id: "table",
         type: CanvasNodeType.BatchTable,

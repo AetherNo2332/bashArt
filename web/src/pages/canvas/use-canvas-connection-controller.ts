@@ -331,11 +331,10 @@ export function useCanvasConnectionController({
                     : nodeType === CanvasNodeType.Drawing
                       ? { drawingEngine: defaultDrawingEngine }
                       : nodeType === CanvasNodeType.Script && scriptPrompt
-                        ? { prompt: scriptPrompt, composerContent: scriptPrompt }
+                        ? { prompt: scriptPrompt }
                         : nodeType === CanvasNodeType.Video && storyboardRow
                           ? {
                                 prompt: videoPrompt,
-                                composerContent: videoPrompt,
                                 ...storyboardPromptTemplateMetadata(storyboardRow, "video"),
                                 generationMode: "video" as const,
                                 videoEditOperation: "text_to_video" as const,

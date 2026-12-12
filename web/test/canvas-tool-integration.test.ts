@@ -5,7 +5,7 @@ import { CanvasNodeType } from "../src/types/canvas";
 import type { CanvasNodeData } from "../src/types/canvas";
 import "../src/lib/canvas/node-registry/definitions/index";
 import { writeCanvasNodePrompt } from "../src/lib/canvas/canvas-node-prompt";
-import { canonicalGenerationMetadata } from "../src/lib/canvas/generation-contract";
+import { canonicalGenerationMetadata, nodeGenerationPrompt } from "../src/lib/canvas/generation-contract";
 import { buildImageToolbarTools, getNineGridMenuItems } from "../src/components/canvas/canvas-image-toolbar-tools";
 import builtinTools from "../../backend/internal/tools/seed/tools.json";
 
@@ -25,10 +25,10 @@ for (const type of ["style", "nine_grid"]) {
                 node = writeCanvasNodePrompt(node, prompt);
                 node = JSON.parse(JSON.stringify(node)) as CanvasNodeData;
                 const metadata = canonicalGenerationMetadata(node, "image");
-                expect(metadata.composerContent).toBe(prompt);
+                expect(metadata.prompt).toBe(prompt);
                 expect(metadata.generationSettings?.prompt).toBe(prompt);
-                if (content) expect(node.metadata?.prompt).toBe("原始生成记录");
-                return metadata.composerContent!;
+                expect(nodeGenerationPrompt(node)).toBe(prompt);
+                return metadata.prompt!;
             };
             let prompt = editAndRead(applyToolMention("场景描述", { id: 1, type, label: "初始选择" }));
             prompt = editAndRead(applyToolMention(prompt, { id: 2, type, label: "替换选择" }));

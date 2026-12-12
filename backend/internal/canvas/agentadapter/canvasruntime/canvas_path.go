@@ -383,9 +383,7 @@ func canvasCommandFieldByName(entry canvasCommandNode, name string) (string, boo
 			break
 		}
 	}
-	// 供体把媒体提示词文件命名为 prompt.txt；4AI 的媒体提示词草稿落在
-	// metadata.composerContent。媒体节点还有一个只读的已提交 prompt 字段，
-	// 所以别名必须先于同名旧字段匹配，读写都落到草稿字段。
+	// 供体把媒体提示词文件命名为 prompt.txt；媒体节点草稿正本为 metadata.prompt。
 	if key == "prompt" && canvasCommandIsMediaNode(entry) {
 		for _, field := range canvasCommandFields(entry) {
 			if field.Key == "content" {

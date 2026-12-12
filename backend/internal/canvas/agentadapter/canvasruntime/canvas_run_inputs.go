@@ -202,11 +202,11 @@ func cloudAgentCanvasTextContent(node map[string]any) string {
 			return text
 		}
 	case "script":
-		if text := strings.TrimSpace(stringValue(meta["composerContent"])); text != "" {
+		if text := strings.TrimSpace(stringValue(meta["prompt"])); text != "" {
 			return text
 		}
 	}
-	for _, key := range []string{"content", "composerContent", "prompt"} {
+	for _, key := range []string{"content", "prompt"} {
 		if text := strings.TrimSpace(stringValue(meta[key])); text != "" {
 			return text
 		}

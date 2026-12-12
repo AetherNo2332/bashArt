@@ -92,7 +92,6 @@ export function buildCanvasWorkflowOps(input: CanvasWorkflowInput, snapshot: Can
         const prompt = node.prompt || node.content || workflowPrompt(node.kind, node.title, input);
         const metadata: CanvasNodeMetadata = {
             content: node.content || (node.kind === "text" ? node.prompt || "" : ""),
-            composerContent: prompt || undefined,
             prompt: prompt || undefined,
             workflowKind: workflowKindForNode(node.kind),
             workflowTitle: input.title,
@@ -111,7 +110,7 @@ export function buildCanvasWorkflowOps(input: CanvasWorkflowInput, snapshot: Can
         if (["styleboard", "story_input", "script"].includes(node.kind)) {
             const template = createShortDramaPipeline({ x: 0, y: 0 });
             const source = template.nodes[node.kind === "styleboard" ? 0 : node.kind === "story_input" ? 1 : 2];
-            Object.assign(metadata, source.metadata, { content: node.kind === "styleboard" ? "" : node.content || "", composerContent: prompt });
+            Object.assign(metadata, source.metadata, { content: node.kind === "styleboard" ? "" : node.content || "", prompt: prompt });
             if (node.kind === "script") {
                 if (!node.shots?.length) throw new Error("创建分镜工作流必须提供非空 shots，请把镜头逐行填写 durationSeconds、videoMotionPrompt、dialogue，不能仅写正文");
                 if (node.shots && (!Array.isArray(node.shots) || node.shots.length > 100)) throw new Error("分镜最多 100 行");

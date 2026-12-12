@@ -25,12 +25,11 @@ export type CanvasGenerationRequestFingerprintInput = {
 };
 
 /**
- * 编辑器保留带 @ 槽位的原始提示词，任务请求单独保存经过技能/风格处理的模型提示词。
- * 模型提示词也保留 @图片1 等槽位标记。
- * 两者不能互相覆盖，否则刷新后富引用会退化为普通“图片1”文本。
+ * 画布只保存带 @ 槽位的草稿 prompt；技能/风格处理后的模型提示词只进入生成请求与任务快照。
+ * 两者刻意不相等，提交时不得用模型提示词覆盖草稿，避免富引用退化为普通文本。
  */
-export function canvasGenerationPromptMetadata(composerContent: string, effectivePrompt: string) {
-    return { composerContent, prompt: effectivePrompt };
+export function canvasGenerationPromptMetadata(draftPrompt: string) {
+    return { prompt: draftPrompt };
 }
 
 export function canvasGenerationRequestFingerprint(input: CanvasGenerationRequestFingerprintInput) {

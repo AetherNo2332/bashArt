@@ -420,7 +420,7 @@ export type CanvasNodeMetadata = {
         mimeType?: string;
     };
     richText?: Record<string, unknown>;
-    composerContent?: string;
+    /** 内容域草稿正本；可含 @图片N 等富引用槽位。提交词只在 task 快照。 */
     prompt?: string;
     /** 文本节点是否处于列表模式；用于触发多模态分析并创建多维表格。 */
     listMode?: boolean;

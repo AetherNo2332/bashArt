@@ -32,12 +32,12 @@ describe("批次4：删除 generationSettingsMetadata 派生平铺镜像", () =>
         const spec = imageSpec({ size: "16:9", quality: "high", transparentBackground: true });
         const canonical = canonicalGenerationMetadata(imageNode({ generationSettings: spec }), "image");
         expect(canonical.generationSettings).toEqual(spec);
-        expect(canonical.composerContent).toBe("spec prompt");
+        expect(nodeGenerationPrompt(imageNode({ generationSettings: spec }))).toBe("spec prompt");
         expect(canonical.size).toBeUndefined();
         expect(canonical.quality).toBeUndefined();
         expect(canonical.transparentBackground).toBeUndefined();
 
-        const synced = synchronizeGenerationSettings(imageNode({ generationSettings: spec }), { composerContent: "edited" });
+        const synced = synchronizeGenerationSettings(imageNode({ generationSettings: spec }), { prompt: "edited" });
         expect(synced.metadata?.size).toBeUndefined();
         expect(synced.metadata?.quality).toBeUndefined();
         // 门面仍从 spec 读到参数与提示词。
@@ -47,9 +47,9 @@ describe("批次4：删除 generationSettingsMetadata 派生平铺镜像", () =>
 
     test("提示词正文以画布草稿为准，设定域只在无草稿时回落", () => {
         const spec = imageSpec({});
-        const draft = imageNode({ generationSettings: spec, composerContent: "画布草稿", prompt: "已提交词" });
+        const draft = imageNode({ generationSettings: spec, prompt: "画布草稿" });
         expect(nodeGenerationPrompt(draft)).toBe("画布草稿");
-        expect(canonicalGenerationMetadata(draft, "image").composerContent).toBe("画布草稿");
+        expect(canonicalGenerationMetadata(draft, "image").prompt).toBe("画布草稿");
         expect(nodeGenerationPrompt(imageNode({ generationSettings: spec }))).toBe("spec prompt");
     });
 
@@ -61,7 +61,7 @@ describe("批次4：删除 generationSettingsMetadata 派生平铺镜像", () =>
         expect(metadata.quality).toBe("high");
         expect(metadata.imageResolution).toBe("large");
         expect(metadata.imageParameters).toBe("{}");
-        expect(metadata.composerContent).toBeUndefined();
+        expect(metadata.prompt).toBeUndefined();
     });
 
     test("image 提交 payload 仍带齐 size/quality/imageResolution/imageParameters 与合同本体", async () => {

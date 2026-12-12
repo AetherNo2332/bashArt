@@ -83,7 +83,6 @@ func (r *Runtime) projectMediaNode(tx Transaction, document Document, doc, refs 
 	}
 	meta["status"], meta["agentDraftRunId"], meta["referenceNodeIds"] = "idle", a.DraftRunID, a.ReferenceNodeIDs
 	meta["prompt"] = agenttool.MediaComposerPrompt(a.Prompt, promptReferences(refs))
-	meta["composerContent"] = meta["prompt"]
 	descriptor, supported := cloudAgentNodeCapabilityForGenerationMode(a.Mode)
 	if !supported || !cloudAgentGenerationModeSupported(a.Mode) {
 		return kernel.BadAuthRequest("生成模式当前不受 Agent 支持")

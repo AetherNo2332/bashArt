@@ -51,7 +51,7 @@ func managedHistoryFixtureWithInitial(t *testing.T, first bool) (*Service, *repo
 		n := entity(doc, "node:a")
 		if !first {
 			n["type"] = "image"
-			n["metadata"] = map[string]any{"content": "/api/resources/old/file", "storageKey": "resource:old", "status": "success", "taskId": "old-task", "composerContent": "draft"}
+			n["metadata"] = map[string]any{"content": "/api/resources/old/file", "storageKey": "resource:old", "status": "success", "taskId": "old-task", "prompt": "draft"}
 		}
 		scope, e := mediaversions.ScopeForNode(tx, "owner", snap.CanvasID, "a")
 		if e != nil {
@@ -130,7 +130,7 @@ func TestManagedVersionSelectionUndoRedoPreservesReceiptsAndEarlierEdits(t *test
 	snap, _ = svc.ReadSnapshot(ctx, p, snap.CanvasID)
 	n := entity(snap.Document, "node:a")
 	m := n["metadata"].(map[string]any)
-	if n["title"] == "later title" || m["composerContent"] != "draft" || currentVersion(n) != current || len(mediaversions.List(n)) != 2 {
+	if n["title"] == "later title" || m["prompt"] != "draft" || currentVersion(n) != current || len(mediaversions.List(n)) != 2 {
 		t.Fatalf("undo lost selection or draft: %+v", m)
 	}
 	for _, operation := range []string{"redo-author", "redo-selection"} {

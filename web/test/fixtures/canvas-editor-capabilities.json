@@ -54,7 +54,7 @@
                     "path": "metadata.cameraControl"
                 },
                 "content": {
-                    "path": "metadata.composerContent"
+                    "path": "metadata.prompt"
                 },
                 "count": {
                     "path": "metadata.count"
@@ -392,7 +392,7 @@
                     "path": "metadata.cameraControl"
                 },
                 "content": {
-                    "path": "metadata.composerContent"
+                    "path": "metadata.prompt"
                 },
                 "count": {
                     "path": "metadata.count"
@@ -703,7 +703,7 @@
                     "path": "metadata.cameraControl"
                 },
                 "content": {
-                    "path": "metadata.composerContent"
+                    "path": "metadata.prompt"
                 },
                 "count": {
                     "path": "metadata.count"
@@ -965,11 +965,8 @@
                 "chapterTitle": {
                     "path": "metadata.chapterTitle"
                 },
-                "composerContent": {
-                    "path": "metadata.composerContent"
-                },
                 "content": {
-                    "path": "metadata.composerContent"
+                    "path": "metadata.prompt"
                 },
                 "fontSize": {
                     "path": "metadata.fontSize"
@@ -1209,9 +1206,6 @@
                 "cameraControl": {
                     "path": "metadata.cameraControl"
                 },
-                "composerContent": {
-                    "path": "metadata.composerContent"
-                },
                 "content": {
                     "path": "metadata.content"
                 },
@@ -1395,7 +1389,7 @@
                     "path": "metadata.cameraControl"
                 },
                 "content": {
-                    "path": "metadata.composerContent"
+                    "path": "metadata.prompt"
                 },
                 "count": {
                     "path": "metadata.count"

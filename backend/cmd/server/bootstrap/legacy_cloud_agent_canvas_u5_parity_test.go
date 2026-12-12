@@ -86,7 +86,7 @@ func TestCanvasCommandHeredocMountingSurfaces(t *testing.T) {
 	if created == nil {
 		t.Fatalf("new --prompt 未创建节点：%+v", newPlan.Document["idCounters"])
 	}
-	if got := stringValue(cloudAgentNodeMetadata(created)["composerContent"]); got != "多行提示词\n第二行" {
+	if got := stringValue(cloudAgentNodeMetadata(created)["prompt"]); got != "多行提示词\n第二行" {
 		t.Fatalf("new --prompt heredoc 未预填正文：%q", got)
 	}
 }

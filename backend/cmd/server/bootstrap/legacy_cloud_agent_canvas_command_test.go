@@ -25,9 +25,9 @@ func canvasCommandFixtureDoc() map[string]any {
 			{"id": "submap-1__text-2", "type": "text", "title": "文本2", "scopeId": "submap-1", "position": map[string]any{"x": 420, "y": 160}, "width": 240, "height": 120,
 				"metadata": map[string]any{"content": "雨夜"}},
 			{"id": "submap-1__image-1", "type": "image", "title": "首帧", "scopeId": "submap-1", "position": map[string]any{"x": 420, "y": 320}, "width": 240, "height": 240,
-				"metadata": map[string]any{"status": "idle", "composerContent": "一只猫", "referenceNodeIds": []any{"submap-1__text-1", "image-9"}, "referenceTextNodeIds": []any{"submap-1__text-2"}}},
+				"metadata": map[string]any{"status": "idle", "prompt": "一只猫", "referenceNodeIds": []any{"submap-1__text-1", "image-9"}, "referenceTextNodeIds": []any{"submap-1__text-2"}}},
 			{"id": "image-9", "type": "image", "title": "外部图", "position": map[string]any{"x": 900, "y": 100}, "width": 240, "height": 240,
-				"metadata": map[string]any{"status": "idle", "composerContent": "外部"}},
+				"metadata": map[string]any{"status": "idle", "prompt": "外部"}},
 		},
 		"connections": []any{},
 		"idCounters":  map[string]any{"submap": 1, "submap-1__text": 2, "submap-1__image": 1},
@@ -99,7 +99,7 @@ func TestCanvasCommandReadsSubmapPaths(t *testing.T) {
 	}
 	prompt, err := canvasruntime.CanvasCommandCat(fs, []string{"./submap-1/image-1/prompt.txt"}, false)
 	if err != nil || prompt != "一只猫" {
-		t.Fatalf("prompt.txt 必须读到 composerContent：%q err=%v", prompt, err)
+		t.Fatalf("prompt.txt 必须读到 prompt：%q err=%v", prompt, err)
 	}
 	content, err := canvasruntime.CanvasCommandCat(fs, []string{"./submap-1/text-1/content.txt"}, true)
 	if err != nil || !strings.Contains(content, "窗边的猫") {

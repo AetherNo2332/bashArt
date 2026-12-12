@@ -3,7 +3,7 @@ package commands
 import "testing"
 
 func TestAddNodeCarriesCopyProvenance(t *testing.T) {
-	d := fixture(t, `{"id":"canvas","nodes":[{"id":"source","type":"text","title":"Text","position":{"x":0,"y":0},"metadata":{"content":"answer","prompt":"question resource","composerContent":"question @图片1","model":"gpt","generationMode":"text","status":"success","taskId":"completed-task","extension":{"keep":true}}}],"connections":[]}`)
+	d := fixture(t, `{"id":"canvas","nodes":[{"id":"source","type":"text","title":"Text","position":{"x":0,"y":0},"metadata":{"content":"answer","prompt":"question @图片1","model":"gpt","generationMode":"text","status":"success","taskId":"completed-task","extension":{"keep":true}}}],"connections":[]}`)
 	content := "answer"
 	x, y := 36.0, 36.0
 	result, err := Plan(d, command(Operation{Type: "add_node", ID: "copy", NodeType: "text", Content: &content, CopiedFromNodeID: "source", X: &x, Y: &y}), ownerContext())
@@ -14,7 +14,7 @@ func TestAddNodeCarriesCopyProvenance(t *testing.T) {
 	if metadata["copiedFromNodeId"] != "source" {
 		t.Fatalf("copy provenance was not persisted: %#v", metadata)
 	}
-	if metadata["prompt"] != "question resource" || metadata["composerContent"] != "question @图片1" || metadata["model"] != "gpt" || metadata["generationMode"] != "text" {
+	if metadata["prompt"] != "question @图片1" || metadata["model"] != "gpt" || metadata["generationMode"] != "text" {
 		t.Fatalf("copied text generation metadata was not preserved: %#v", metadata)
 	}
 	if metadata["content"] != "answer" || metadata["status"] != "success" || metadata["taskId"] != nil {

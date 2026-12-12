@@ -214,7 +214,7 @@ func TestFieldMergeRichTextDerivedWriteAndProgress(t *testing.T) {
 func TestFieldMergeGenerationMirrorsRequireGuardAndKeepProgress(t *testing.T) {
 	svc, _, _, initial := commandFixture(t)
 	spec := map[string]any{"version": float64(1), "mode": "image", "prompt": "old prompt", "options": map[string]any{}, "referenceBindings": []any{}, "textInputMode": "prompt-only"}
-	if _, err := svc.Execute(context.Background(), ownerContext().Principal, mergeRequest(initial, "seed-media", Operation{Type: "add_node", ID: "img", NodeType: "image", X: num(0), Y: num(500)}, Operation{Type: "update_node", ID: "img", Patch: map[string]any{"generationSettings": spec}})); err != nil {
+	if _, err := svc.Execute(context.Background(), ownerContext().Principal, mergeRequest(initial, "seed-media", Operation{Type: "add_node", ID: "img", NodeType: "image", X: num(0), Y: num(500)}, Operation{Type: "update_node", ID: "img", Patch: map[string]any{"generationSettings": spec, "prompt": "old prompt"}})); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := svc.ReadSnapshot(context.Background(), ownerContext().Principal, initial.CanvasID)
@@ -236,7 +236,7 @@ func TestFieldMergeGenerationMirrorsRequireGuardAndKeepProgress(t *testing.T) {
 	}
 	after, _ := svc.ReadSnapshot(context.Background(), ownerContext().Principal, before.CanvasID)
 	meta := entity(after.Document, "node:img")["metadata"].(map[string]any)
-	if meta["composerContent"] != "new prompt" || meta["generationSettings"].(map[string]any)["prompt"] != "new prompt" || meta["progress"] != float64(80) {
+	if meta["prompt"] != "new prompt" || meta["progress"] != float64(80) {
 		t.Fatalf("prompt/progress drift: %+v", meta)
 	}
 }
@@ -244,7 +244,7 @@ func TestFieldMergeGenerationMirrorsRequireGuardAndKeepProgress(t *testing.T) {
 func TestFieldMergeRelatedInputRemainsStrictEvenWhenAlsoPatched(t *testing.T) {
 	svc, _, _, initial := commandFixture(t)
 	spec := map[string]any{"version": float64(1), "mode": "image", "prompt": "old", "options": map[string]any{}, "referenceBindings": []any{map[string]any{"id": "source", "nodeId": "a", "mediaType": "text", "role": "source-text", "order": float64(0), "resolution": "latest"}}, "textInputMode": "append-sources"}
-	if _, err := svc.Execute(context.Background(), ownerContext().Principal, mergeRequest(initial, "seed-reference", Operation{Type: "add_node", ID: "img", NodeType: "image", X: num(0), Y: num(500)}, Operation{Type: "update_node", ID: "img", Patch: map[string]any{"generationSettings": spec}})); err != nil {
+	if _, err := svc.Execute(context.Background(), ownerContext().Principal, mergeRequest(initial, "seed-reference", Operation{Type: "add_node", ID: "img", NodeType: "image", X: num(0), Y: num(500)}, Operation{Type: "update_node", ID: "img", Patch: map[string]any{"generationSettings": spec, "prompt": "old"}})); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := svc.ReadSnapshot(context.Background(), ownerContext().Principal, initial.CanvasID)
@@ -257,7 +257,7 @@ func TestFieldMergeRelatedInputRemainsStrictEvenWhenAlsoPatched(t *testing.T) {
 	_, err := svc.Execute(context.Background(), ownerContext().Principal, mergeRequest(before, "input-cannot-be-exempt", input, consumer))
 	assertReason(t, err, "entity_version_conflict")
 	after, _ := svc.ReadSnapshot(context.Background(), ownerContext().Principal, before.CanvasID)
-	if entity(after.Document, "node:a")["position"].(map[string]any)["x"] != float64(0) || entity(after.Document, "node:img")["metadata"].(map[string]any)["composerContent"] != "old" {
+	if entity(after.Document, "node:a")["position"].(map[string]any)["x"] != float64(0) || entity(after.Document, "node:img")["metadata"].(map[string]any)["prompt"] != "old" {
 		t.Fatal("input conflict partially wrote batch")
 	}
 }

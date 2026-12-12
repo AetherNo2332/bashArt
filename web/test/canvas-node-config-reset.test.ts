@@ -116,9 +116,8 @@ describe("applyNodeConfigPatch 模型切换清理生成参数", () => {
     });
 
     test("内容型字段不随模型切换清理", () => {
-        const node = imageNode({ model: "default::gpt-image-2", prompt: "一只猫", composerContent: "生成一只猫" });
+        const node = imageNode({ model: "default::gpt-image-2", prompt: "生成一只猫" });
         const next = applyNodeConfigPatch(node, { model: "default::grok-imagine-video" });
-        expect(next.metadata?.prompt).toBe("一只猫");
-        expect(next.metadata?.composerContent).toBe("生成一只猫");
+        expect(next.metadata?.prompt).toBe("生成一只猫");
     });
 });

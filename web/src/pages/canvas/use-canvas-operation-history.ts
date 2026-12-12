@@ -139,7 +139,7 @@ export async function runCanvasGenerationOps({
     await Promise.all(
         generationOps.map(async (op) => {
             const target = nodes.find((node) => node.id === op.nodeId);
-            const prompt = op.prompt?.trim() ? op.prompt : (target?.metadata?.composerContent ?? target?.metadata?.prompt ?? "");
+            const prompt = op.prompt?.trim() ? op.prompt : (target?.metadata?.prompt ?? target?.metadata?.prompt ?? "");
             const retryOf = op.retry ? target?.metadata?.taskId : undefined;
             if (op.retry && !retryOf) throw new Error(translate("canvasPage.operationHistory.noRetryTask"));
             const retryContext = retryOf ? await createGenerationRetryContext(retryOf, target?.metadata?.attemptGroupId) : undefined;

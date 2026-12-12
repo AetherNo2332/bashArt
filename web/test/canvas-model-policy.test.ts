@@ -105,7 +105,7 @@ describe("逻辑模型选择", () => {
             },
         };
 
-        const edited = synchronizeGenerationSettings(original, { seconds: "9", generateAudio: "true", composerContent: "after" });
+        const edited = synchronizeGenerationSettings(original, { seconds: "9", generateAudio: "true", prompt: "after" });
         const spec = readNodeGenerationSettings(edited);
 
         expect(spec?.prompt).toBe("after");

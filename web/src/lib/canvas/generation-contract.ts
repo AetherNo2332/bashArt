@@ -269,16 +269,13 @@ export function generationOptionNumber(node: Pick<CanvasNodeData, "metadata">, f
 }
 
 /**
- * 节点提示词正文（内容域）。
+ * 节点提示词草稿（内容域唯一正本）。
  *
- * 画布层草稿 composerContent / prompt 是唯一正文读点；generationSettings.prompt 只是
- * 没有草稿时的回落（例如结果节点只写了合同）。本批不做 composerContent → prompt 的物理合并，
- * 两个字段仍按既有草稿语义读取，设定域不再抢占正文。
- * 损坏合同按未设置处理，不让画布发现/渲染路径抛错。
+ * metadata.prompt 带 @ 槽位；generationSettings.prompt 只是无草稿时的合同回落，
+ * 已提交词不以影子字段留在画布。损坏合同按未设置处理，不让发现/渲染路径抛错。
  */
 export function nodeGenerationPrompt(node: Pick<CanvasNodeData, "type" | "metadata">): string {
     const metadata = node.metadata || {};
-    if (typeof metadata.composerContent === "string") return metadata.composerContent;
     if (typeof metadata.prompt === "string") return metadata.prompt;
     if (canvasGenerationMode(node.type)) {
         try {
@@ -291,15 +288,13 @@ export function nodeGenerationPrompt(node: Pick<CanvasNodeData, "type" | "metada
 }
 
 /**
- * 合同的节点 identity 投影：只写合同本体、编辑器提示词与模型标识。
- *
- * composerContent 归内容域：已有画布草稿时不被 generationSettings.prompt 覆盖；没有草稿时
- * 才用合同 prompt 初始化草稿。平铺选项键不从合同派生。
+ * 合同的节点 identity 投影：只写合同本体与模型标识，不覆盖内容域草稿。
+ * 没有草稿时保留合同 prompt 作为合同回落；平铺选项键不从合同派生。
  */
 function specIdentityMetadata(spec: GenerationSettings, metadata?: CanvasNodeMetadata): CanvasNodeMetadata {
     const model = spec.modelSelection?.kind === "channel" ? encodeChannelModel(spec.modelSelection.channelId, spec.modelSelection.modelKey) : undefined;
     const next = { generationSettings: spec, model } as CanvasNodeMetadata;
-    return typeof metadata?.composerContent === "string" ? next : { composerContent: spec.prompt, ...next };
+    return next;
 }
 
 export function canonicalGenerationMetadata(node: CanvasNodeData, mode: string): CanvasNodeMetadata {
@@ -353,14 +348,14 @@ export function synchronizeGenerationSettings(node: CanvasNodeData, patch: Parti
     const mode = canvasGenerationMode(node.type);
     if (!mode) return { ...node, metadata };
     // cutover 后无历史画布：新建节点还没有合同，按 patch 起一份空合同（不读节点平铺键、
-    // 不派生 options），且不投影/清理镜像——避免覆盖节点上已有的 model / composerContent 等字段。
+    // 不派生 options），且不投影/清理镜像——避免覆盖节点上已有的 model / prompt 等字段。
     const stored = readNodeGenerationSettings(node);
     const current =
         stored ??
         validateGenerationSettings({
             version: GENERATION_CONTRACT_VERSION,
             mode,
-            prompt: typeof patch.composerContent === "string" ? patch.composerContent : typeof patch.prompt === "string" ? patch.prompt : "",
+            prompt: typeof patch.prompt === "string" ? patch.prompt : "",
             options: {},
             referenceBindings: [],
             textInputMode: mode === "video" ? "prompt-only" : "append-sources",
@@ -373,8 +368,7 @@ export function synchronizeGenerationSettings(node: CanvasNodeData, patch: Parti
         if (value === undefined || value === null || (value === "" && !constraintOf(field).allowEmpty)) delete next.options[field.name as keyof Options];
         else next.options[field.name as keyof Options] = optionValue(value, field.kind, key) as never;
     }
-    if (Object.prototype.hasOwnProperty.call(patch, "composerContent") && typeof patch.composerContent === "string") next.prompt = patch.composerContent;
-    else if (Object.prototype.hasOwnProperty.call(patch, "prompt") && typeof patch.prompt === "string") next.prompt = patch.prompt;
+    if (Object.prototype.hasOwnProperty.call(patch, "prompt") && typeof patch.prompt === "string") next.prompt = patch.prompt;
     if (Object.prototype.hasOwnProperty.call(patch, "model")) {
         if (patch.model !== node.metadata?.model && !Object.prototype.hasOwnProperty.call(patch, "imageParameters")) delete next.options.imageParameters;
         const model = patch.model ? decodeChannelModel(patch.model) : null;

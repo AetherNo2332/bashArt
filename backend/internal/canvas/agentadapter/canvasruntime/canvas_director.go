@@ -388,7 +388,7 @@ func cloudAgentDirectorEnsureWorkstation(doc map[string]any, scene map[string]an
 	width, height := cloudAgentDirectorWorkstationW, cloudAgentDirectorWorkstationH
 	op := canvasRuleCreateNode{Type: "add_node", ID: nodeID, NodeType: "video", Title: title, X: &x, Y: &y, Width: &width, Height: &height, Metadata: map[string]any{
 		"content": "", "status": "idle", "workflowKind": "shot", "workflowTitle": title, "shotIndex": float64(shotIndex),
-		"generationMode": "video", "videoEditOperation": "text_to_video", "composerContent": "",
+		"generationMode": "video", "videoEditOperation": "text_to_video", "prompt": "",
 		"previsSceneId": sceneID, "previsShotId": shotID,
 	}}
 	doc["nodes"] = append(nodes, creationAddedNode(op))

@@ -18,7 +18,7 @@ func cloudAgentMediaBatchNodePrompt(node map[string]any) string {
 			}
 		}
 	}
-	for _, key := range []string{"composerContent", "prompt"} {
+	for _, key := range []string{"prompt"} {
 		if text := strings.TrimSpace(stringValue(meta[key])); text != "" {
 			return text
 		}

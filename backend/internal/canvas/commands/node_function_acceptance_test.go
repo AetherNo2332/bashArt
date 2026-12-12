@@ -103,8 +103,8 @@ func TestNodeFunctionAcceptance(t *testing.T) {
 					wantMeta, _ := want["metadata"].(map[string]any)
 					if wantMeta["generationType"] == "edit" {
 						meta, _ := got["metadata"].(map[string]any)
-						prompt, _ := wantMeta["composerContent"].(string)
-						if prompt == "" || meta["composerContent"] != prompt || !reflect.DeepEqual(meta["generationSettings"], wantMeta["generationSettings"]) {
+						prompt, _ := wantMeta["prompt"].(string)
+						if prompt == "" || meta["prompt"] != prompt || !reflect.DeepEqual(meta["generationSettings"], wantMeta["generationSettings"]) {
 							t.Fatalf("image edit prompt or reference lost after reopening: %#v", meta)
 						}
 						bindings := maps(meta["generationSettings"].(map[string]any)["referenceBindings"])

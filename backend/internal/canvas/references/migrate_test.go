@@ -20,7 +20,7 @@ const migrationLegacyEdgeDocument = `{
     {"id":"compare","type":"compare","metadata":{}},
     {"id":"note","type":"markdown","metadata":{"content":"备注"}},
     {"id":"board","type":"script","metadata":{"storyboard":{"referenceNodeIds":["hero"],"rows":[{"id":"shot","plotDescription":"第一镜"}]}}},
-    {"id":"product","type":"image","metadata":{"prompt":"镜头一已提交","composerContent":"镜头一草稿","logicalModelId":"model-1","count":2,"size":"1024x1024","transparentBackground":true}},
+    {"id":"product","type":"image","metadata":{"prompt":"镜头一已提交","prompt":"镜头一草稿","logicalModelId":"model-1","count":2,"size":"1024x1024","transparentBackground":true}},
     {"id":"frame","type":"image","metadata":{}}
   ],
   "connections": [
@@ -210,8 +210,8 @@ func TestReferenceMigrationEdgeOnly(t *testing.T) {
 	if count := number(meta(migrationNode(t, got.Document, "product"))["count"]); count != 2 {
 		t.Fatalf("count 应保留为画布字段：%v", meta(migrationNode(t, got.Document, "product"))["count"])
 	}
-	if prompt := str(meta(migrationNode(t, got.Document, "product"))["prompt"]); prompt != "镜头一已提交" {
-		t.Fatalf("迁移改写了已提交提示词镜像：%q", prompt)
+	if prompt := str(meta(migrationNode(t, got.Document, "product"))["prompt"]); prompt != "镜头一草稿" {
+		t.Fatalf("迁移改写了画布草稿：%q", prompt)
 	}
 	mirrored := migrationDecodeBindings(t, spec["referenceBindings"])
 	if len(mirrored) != 1 || mirrored[0].NodeID != "frame" || mirrored[0].Role != "reference" {

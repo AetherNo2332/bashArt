@@ -122,8 +122,8 @@ func TestCloudAgentCharacterDraftUsesCanvasRolesAndProviderImageSlots(t *testing
 	}
 	nodes, _ := creationObjects(storedDoc["nodes"])
 	metadata := nodes[args.NodeID]["metadata"].(map[string]any)
-	if !strings.Contains(stringValue(metadata["composerContent"]), "@角色1") || strings.Contains(stringValue(metadata["composerContent"]), "@图片1") {
-		t.Fatalf("character draft kept provider slot labels: %#v", metadata["composerContent"])
+	if !strings.Contains(stringValue(metadata["prompt"]), "@角色1") || strings.Contains(stringValue(metadata["prompt"]), "@图片1") {
+		t.Fatalf("character draft kept provider slot labels: %#v", metadata["prompt"])
 	}
 	if !strings.Contains(request.Prompt, "@图片1") || strings.Contains(request.Prompt, "@角色1") {
 		t.Fatalf("provider slot labels changed: %q", request.Prompt)

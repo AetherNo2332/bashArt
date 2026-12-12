@@ -297,7 +297,7 @@ func (s GenerationSettings) NodeMetadata() (map[string]any, error) {
 	if err := json.Unmarshal(encoded, &stored); err != nil {
 		return nil, err
 	}
-	result := map[string]any{"generationSettings": stored, "prompt": s.Prompt, "composerContent": s.Prompt}
+	result := map[string]any{"generationSettings": stored}
 	if selection := s.ModelSelection; selection != nil {
 		if selection.Kind == "logical" {
 			result["logicalModelId"] = selection.LogicalModelID
@@ -334,7 +334,7 @@ func NodeGenerationProjection(metadata map[string]any) (map[string]any, error) {
 	// metadata, so any key that still carries one falls through to extensions below and
 	// keeps invalidating prepared generations until the legacy document is migrated.
 	known := map[string]struct{}{
-		"generationSettings": {}, "prompt": {}, "composerContent": {}, "model": {},
+		"generationSettings": {}, "prompt": {}, "model": {},
 		"logicalModelId": {}, "channelId": {}, "channelModelKey": {},
 		"videoStartFrameNodeId": {}, "videoEndFrameNodeId": {},
 		"videoEditOperation": {}, "referenceNodeIds": {},

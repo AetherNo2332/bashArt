@@ -209,7 +209,6 @@ export function createNodeFromMediaVersion(node: CanvasNodeData, versionId: stri
     // 版本历史资源可能被多个节点引用，取出的节点需要重新登记自己的项目资产。
     delete metadata.assetId;
     metadata.prompt = version.generation?.prompt ?? metadata.prompt;
-    metadata.composerContent = version.generation?.prompt ?? metadata.composerContent;
     metadata.producedModel = version.generation?.producedModel;
     metadata.taskDurationMs = version.generation?.taskDurationMs;
     metadata.copiedFromNodeId = node.id;

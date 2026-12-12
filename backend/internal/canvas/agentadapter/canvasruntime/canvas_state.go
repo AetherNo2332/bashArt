@@ -213,20 +213,18 @@ func cloudAgentProjectNodeFields(node, meta map[string]any, descriptor capabilit
 	}
 	if mode == cloudAgentProjectionIndex {
 		cloudAgentCollapseIndexPrompt(projected, descriptor, node, meta, fields)
-	} else {
-		cloudAgentDropDuplicateComposerContent(projected)
 	}
 	return projected, nil
 }
 
-// 摘要只需要够认出"这是一个生成节点"的提示词：生成草稿上媒体提示词与编辑器草稿本来就是
-// 同一个字符串，一条 60 字摘录可以替掉它们全部。非生成的文本节点保持原有投影。
+// 摘要只需要够认出"这是一个生成节点"的提示词：草稿 prompt 是画布唯一正文，
+// 一条 60 字摘录即可代表它。非生成的文本节点保持原有投影。
 func cloudAgentCollapseIndexPrompt(projected map[string]any, descriptor capability.Descriptor, node, meta map[string]any, fields []string) {
 	if descriptor.GenerationMode == "" {
 		return
 	}
 	excerpt := ""
-	for _, key := range []string{"prompt", "content", "composerContent"} {
+	for _, key := range []string{"prompt", "content"} {
 		if key == "content" && descriptor.GenerationMode != "" {
 			continue
 		}
@@ -244,22 +242,10 @@ func cloudAgentCollapseIndexPrompt(projected map[string]any, descriptor capabili
 	}
 	delete(projected, "content")
 	delete(projected, "prompt")
-	delete(projected, "composerContent")
 	delete(projected, "contentTruncated")
 	delete(projected, "promptTruncated")
-	delete(projected, "composerContentTruncated")
 	if excerpt != "" {
 		projected["promptExcerpt"] = excerpt
-	}
-}
-
-// composerContent 是编辑器对 prompt 的草稿副本。只在两者确实不同时才回报，
-// 既保住"草稿/已提交"的语义，又不把同一段正文发两遍。
-func cloudAgentDropDuplicateComposerContent(projected map[string]any) {
-	prompt, hasPrompt := projected["prompt"]
-	draft, hasDraft := projected["composerContent"]
-	if hasPrompt && hasDraft && prompt == draft {
-		delete(projected, "composerContent")
 	}
 }
 

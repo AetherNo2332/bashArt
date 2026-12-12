@@ -198,7 +198,6 @@ var (
 	CloudAgentDeliveredGenerationSettings   = cloudAgentDeliveredGenerationSettings
 	CloudAgentDeliveredModelSelection       = cloudAgentDeliveredModelSelection
 	CloudAgentDeliveredNodeCoverage         = cloudAgentDeliveredNodeCoverage
-	CloudAgentDropDuplicateComposerContent  = cloudAgentDropDuplicateComposerContent
 	CloudAgentKeyedObjectDiff               = cloudAgentKeyedObjectDiff
 	CloudAgentMediaContentHash              = cloudAgentMediaContentHash
 	CloudAgentProjectNodeFields             = cloudAgentProjectNodeFields

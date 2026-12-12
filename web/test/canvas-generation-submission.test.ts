@@ -22,11 +22,8 @@ function fingerprint(overrides: Partial<Parameters<typeof canvasGenerationReques
 }
 
 describe("canvas generation submission", () => {
-    test("持久化时分离编辑器槽位提示词和模型提示词", () => {
-        expect(canvasGenerationPromptMetadata("自我介绍 @图片1", "电影感：自我介绍 @图片1")).toEqual({
-            composerContent: "自我介绍 @图片1",
-            prompt: "电影感：自我介绍 @图片1",
-        });
+    test("画布只保留带槽位的草稿 prompt", () => {
+        expect(canvasGenerationPromptMetadata("自我介绍 @图片1")).toEqual({ prompt: "自我介绍 @图片1" });
     });
 
     test("同一节点的并发提交只执行一次", async () => {

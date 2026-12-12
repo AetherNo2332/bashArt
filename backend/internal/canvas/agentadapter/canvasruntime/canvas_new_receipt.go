@@ -77,7 +77,7 @@ func canvasNewFieldReport(repo *repository.Repository, userID string, descriptor
 func canvasNewExplicitKeys(body string) map[string]bool {
 	keys := make(map[string]bool, 3)
 	if strings.TrimSpace(body) != "" {
-		for _, key := range []string{"content", "prompt", "composerContent"} {
+		for _, key := range []string{"content", "prompt"} {
 			keys[key] = true
 		}
 	}

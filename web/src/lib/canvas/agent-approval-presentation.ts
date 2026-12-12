@@ -37,7 +37,7 @@ function nodeTypeLabel(value: unknown): string {
 function fieldLabel(key: string, nodeType: string): string {
     if (key === "title") return "节点名称";
     if (key === "content") return ["image", "video", "audio"].includes(nodeType.toLowerCase()) ? "下一版提示词" : "正文";
-    return key === "composerContent" ? "下一版提示词" : "已配置字段";
+    return key === "content" ? "下一版提示词" : "已配置字段";
 }
 
 function operation(value: unknown): AgentApprovalPreviewOperation | null {

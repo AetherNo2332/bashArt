@@ -25,7 +25,7 @@ func remainingBuiltinDescriptors() []Descriptor {
 	return []Descriptor{
 		{Type: "drawing", Version: "1", Label: "绘图", DefaultWidth: 440, DefaultHeight: 300, Purpose: "编辑同步后的原生绘图记录；未同步的本地文档需先由编辑器打开并保存，图片资源由平台托管。", CreateMetadata: func(string) map[string]any { return map[string]any{"status": "success"} }},
 		{Type: "skill", Version: "1", Label: "技能", DefaultWidth: 360, DefaultHeight: 220, Purpose: "承载技能说明正文；技能库身份、版本和快照由技能服务绑定。", InputKind: "text", Connection: ConnectionPolicy{CanSource: true}, PatchFields: editableNodeFields("metadata.content", "技能正文", "技能正文草稿，不覆盖已绑定技能的身份或快照"), SummaryFields: []string{"content", "skillId", "skillSnapshot"}, DetailFields: []string{"content", "skillId", "skillSnapshot"}, CreateMetadata: func(content string) map[string]any { return map[string]any{"status": "success", "content": content} }},
-		{Type: "config", Version: "1", Label: "生成配置", DefaultWidth: 480, DefaultHeight: 390, Purpose: "编辑下一次生成的模式、模型与参数；提交仍须经过模型目录和任务准入。", Connection: ConnectionPolicy{CanTarget: true, AcceptedInputKinds: []string{"text", "image", "video", "audio", "character"}}, PatchFields: editableNodeFields("metadata.composerContent", "生成提示词", "下一次生成使用的提示词草稿"), CreateMetadata: func(content string) map[string]any {
+		{Type: "config", Version: "1", Label: "生成配置", DefaultWidth: 480, DefaultHeight: 390, Purpose: "编辑下一次生成的模式、模型与参数；提交仍须经过模型目录和任务准入。", Connection: ConnectionPolicy{CanTarget: true, AcceptedInputKinds: []string{"text", "image", "video", "audio", "character"}}, PatchFields: editableNodeFields("metadata.prompt", "生成提示词", "下一次生成使用的提示词草稿"), CreateMetadata: func(content string) map[string]any {
 			meta := generatedMetadata(content)
 			meta["generationMode"] = "image"
 			return meta
@@ -86,7 +86,6 @@ func completeBuiltinEditableFields(d *Descriptor) {
 	}
 	switch d.Type {
 	case "text":
-		add("composerContent", "metadata.composerContent", "文本生成提示词", stringField(maxAgentDocumentRunes))
 		add("listMode", "metadata.listMode", "列表模式", PatchField{Kind: patchKindBoolean})
 		add("richText", "metadata.richText", "富文本正文", richTextField())
 	case "frame":
@@ -101,8 +100,7 @@ func completeBuiltinEditableFields(d *Descriptor) {
 		add("folderAssetFolderId", "metadata.folder.assetFolderId", "项目素材文件夹", stringField(128))
 		d.DetailFields = append(d.DetailFields, "frame", "folder")
 	case "script":
-		add("composerContent", "metadata.composerContent", "剧情/大纲", stringField(maxAgentDocumentRunes))
-		add("content", "metadata.composerContent", "剧情/大纲", stringField(maxAgentDocumentRunes))
+		add("content", "metadata.prompt", "剧情/大纲", stringField(maxAgentDocumentRunes))
 		add("workflowKind", "metadata.workflowKind", "分镜类型", enumString("script", "storyboard"))
 		add("workflowTitle", "metadata.workflowTitle", "分镜标题", stringField(240))
 		add("workflowDescription", "metadata.workflowDescription", "分镜说明", stringField(2000))
@@ -166,7 +164,7 @@ func completeBuiltinEditableFields(d *Descriptor) {
 	addEditorFeatureFields(d, add)
 	// Only optional author/configuration fields support deletion. Geometry,
 	// identities, reference contracts and generationSettings retain strict types.
-	for _, key := range []string{"content", "prompt", "composerContent", "ratio", "richText", "model", "size", "quality", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "count", "textCount", "generationType", "generationResultPlacement", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "audioEmotionControlMethod", "audioEmotionRandom", "audioEmotionHappy", "audioEmotionAngry", "audioEmotionSad", "audioEmotionAfraid", "audioEmotionDisgusted", "audioEmotionMelancholic", "audioEmotionSurprised", "audioEmotionCalm", "videoCameraMoveId", "videoCameraMovePrompt", "promptTemplateOperation", "promptTemplateVariables", "runningHubWorkflowId", "runningHubWorkflowKind", "workflowTitle", "workflowParameters", "cameraControl", "portraitTexture", "assetCategory"} {
+	for _, key := range []string{"content", "prompt", "ratio", "richText", "model", "size", "quality", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "count", "textCount", "generationType", "generationResultPlacement", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "audioEmotionControlMethod", "audioEmotionRandom", "audioEmotionHappy", "audioEmotionAngry", "audioEmotionSad", "audioEmotionAfraid", "audioEmotionDisgusted", "audioEmotionMelancholic", "audioEmotionSurprised", "audioEmotionCalm", "videoCameraMoveId", "videoCameraMovePrompt", "promptTemplateOperation", "promptTemplateVariables", "runningHubWorkflowId", "runningHubWorkflowKind", "workflowTitle", "workflowParameters", "cameraControl", "portraitTexture", "assetCategory"} {
 		if field, ok := d.PatchFields[key]; ok {
 			field.Resettable = true
 			d.PatchFields[key] = field

@@ -65,10 +65,10 @@ export function rebaseCanvasLocalEdits(baseline: CanvasProject | undefined, remo
         if (baseline && edited) {
             const text = (before: unknown, other: unknown, current: unknown) => (typeof other === "string" && typeof current === "string" && (before === undefined || typeof before === "string") ? mergeCanvasText(before || "", other, current) : current);
             const metadata = { ...node.metadata };
-            // 正文落在 metadata.content 的节点才合并 content：script 的正文在 composerContent
+            // 正文落在 metadata.content 的节点才合并 content：script 的正文也并入 metadata.prompt
             // （manifest fields.content.path），按类型清单内联判断会把它算成 content 的写者。
-            for (const field of ["prompt", "composerContent", ...(getFieldSpec(node.type, "content")?.path === "metadata.content" ? ["content"] : [])] as const) {
-                const key = field as "prompt" | "composerContent" | "content";
+            for (const field of ["prompt", ...(getFieldSpec(node.type, "content")?.path === "metadata.content" ? ["content"] : [])] as const) {
+                const key = field as "prompt" | "content";
                 if (typeof incoming.metadata?.[key] === "string" && typeof edited.metadata?.[key] === "string") metadata[key] = text(old?.metadata?.[key], incoming.metadata[key], edited.metadata[key]) as string;
             }
             // 三方合并要按字段比较 before/other/current 的原始 spec（只合并 prompt，保留其余字段），

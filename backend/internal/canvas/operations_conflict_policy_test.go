@@ -60,7 +60,7 @@ func TestConflictPolicyFieldGateWritableAndElementPrefix(t *testing.T) {
 		allow    bool
 	}{
 		"text writable title":    {"text", "title", true},
-		"text writable composer": {"text", "metadata.composerContent", true},
+		"text writable composer": {"text", "metadata.prompt", true},
 		"chart element role":     {"chart", "metadata.inputBindings.role", true},
 		"readonly locked":        {"text", "metadata.locked", false},
 		"readonly asset id":      {"shortplay-asset", "metadata.shortplayAssetId", false},

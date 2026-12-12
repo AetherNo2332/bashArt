@@ -21,7 +21,7 @@ function fixture() {
     const output: CanvasNodeData = {
         ...image,
         id: "result",
-        metadata: { content: "/api/resources/result/file", storageKey: "resource:result", prompt: "保留人物", composerContent: "保留人物", status: "success", batchSourceNodeId: "table", batchRowId: "row" },
+        metadata: { content: "/api/resources/result/file", storageKey: "resource:result", prompt: "保留人物", status: "success", batchSourceNodeId: "table", batchRowId: "row" },
     };
     const table: CanvasBatchTableData = { operation: "creative", concurrency: 1, rows: [{ id: "row", enabled: true, prompt: "保留人物", inputNodeIds: [image.id], outputNodeId: output.id }] };
     const tableNode: CanvasNodeData = { ...image, id: "table", type: CanvasNodeType.BatchTable, metadata: { batchTable: table } };

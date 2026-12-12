@@ -345,7 +345,7 @@ export class CreativeAgentController {
                 const edit = raw as Record<string, unknown>;
                 const id = typeof edit.nodeId === "string" ? edit.nodeId : "";
                 if (!current.nodes.some((node) => node.id === id)) throw new Error("助手建议修改的节点不存在");
-                return { type: "update_node", id, patch: { ...(typeof edit.title === "string" ? { title: edit.title } : {}) }, metadata: { ...(typeof edit.prompt === "string" ? { prompt: edit.prompt, composerContent: edit.prompt } : {}), ...(typeof edit.content === "string" && current.nodes.find((node) => node.id === id)?.type === "text" ? { content: edit.content } : {}) } };
+                return { type: "update_node", id, patch: { ...(typeof edit.title === "string" ? { title: edit.title } : {}) }, metadata: { ...(typeof edit.prompt === "string" ? { prompt: edit.prompt } : {}), ...(typeof edit.content === "string" && current.nodes.find((node) => node.id === id)?.type === "text" ? { content: edit.content } : {}) } };
             });
             this.state = { ...this.state, pendingEdits: ops };
             await this.save("waiting_proposal"); return;

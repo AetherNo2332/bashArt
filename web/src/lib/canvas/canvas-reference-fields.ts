@@ -223,7 +223,7 @@ function targetSpec(node: CanvasNodeData): GenerationSettings | undefined {
     if (node.type !== "config") return readNodeGenerationSettings(node);
     const mode = canvasGenerationMode(node.metadata?.generationMode || "image");
     if (!mode) return undefined;
-    return validateGenerationSettings({ version: 1, mode, prompt: node.metadata?.composerContent || node.metadata?.prompt || "", options: {}, referenceBindings: [], textInputMode: "prompt-only" });
+    return validateGenerationSettings({ version: 1, mode, prompt: node.metadata?.prompt || "", options: {}, referenceBindings: [], textInputMode: "prompt-only" });
 }
 
 // Declared input edges must stay acyclic, otherwise the next server reconcile rejects the whole document.

@@ -63,12 +63,12 @@ describe("browser facade 字段契约来自 capability manifest", () => {
     test("可见字段按 summary/detail 列表与 Projected/Summary 口径", () => {
         const text = getVisibleFields("text").map((field) => field.path);
         expect(text).toContain("metadata.content");
-        expect(text).toContain("metadata.composerContent");
+        expect(text).toContain("metadata.prompt");
         expect(text).not.toContain("title");
 
         const image = getVisibleFields("image").map((field) => field.path);
         expect(image).toContain("metadata.prompt");
-        expect(image).toContain("metadata.composerContent");
+        expect(image).toContain("metadata.prompt");
         expect(image).toContain("metadata.pluginId"); // detailFields 列出但 golden 未标 projected，列表口径仍可见
 
         expect(getVisibleFields("script").map((field) => field.path)).toContain("metadata.storyboard.visibleColumns");
@@ -80,7 +80,7 @@ describe("browser facade 字段契约来自 capability manifest", () => {
     test("可编辑判定严格是 Editable && Writable", () => {
         // getEditableFields 的 editable && writable 过滤把 UI 就地编辑的 text/markdown.content 排除在外，
         // 与 isFieldEditable 同一份判据却口径不同，已删除；可编辑面统一读 isFieldEditable。
-        expect(isFieldEditable("text", "metadata.composerContent")).toBe(true);
+        expect(isFieldEditable("text", "metadata.prompt")).toBe(true);
         expect(isFieldEditable("text", "metadata.content")).toBe(false); // content 可就地编辑但 writable=false，仅 patch 通道不可写
         expect(isFieldEditable("config", "metadata.generationMode")).toBe(true);
         expect(isFieldEditable("config", "metadata.workflowProvider")).toBe(true);

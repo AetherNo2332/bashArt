@@ -73,7 +73,7 @@ func cloudAgentCreativeAnchorForCanvas(repo *repository.Repository, userID strin
 		item := cloudAgentReferenceAnchor{
 			NodeID: stringValue(node["id"]), Type: stringValue(node["type"]),
 			Title:          truncateRunes(stringValue(node["title"]), 300),
-			Prompt:         truncateRunes(firstNonEmpty(stringValue(meta["prompt"]), stringValue(meta["composerContent"])), 1000),
+			Prompt:         truncateRunes(stringValue(meta["prompt"]), 1000),
 			VisualIdentity: "unknown", RequiresVisualInspection: true, ObservationStatus: "unobserved",
 		}
 		if host != nil && host.ReferenceObservation(canvasRuleJSON(node)) {

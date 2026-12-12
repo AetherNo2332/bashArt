@@ -24,8 +24,8 @@ export function searchCanvasNodes(nodes: CanvasNodeData[], query: string, limit 
 /**
  * 可搜索正文：按 manifest 的 searchable 声明读取，不再手写类型清单。
  *
- * 声明里 searchable 的正文只有 text.content、markdown.content、script.composerContent 等；
- * 读哪条 path 也由声明给出（text/markdown 在 metadata.content，script 在 metadata.composerContent）。
+ * 声明里 searchable 的正文只有 text.content、markdown.content、script.prompt 等；
+ * 读哪条 path 也由声明给出（text/markdown 在 metadata.content，script 在 metadata.prompt）。
  */
 function searchableBodyText(node: CanvasNodeData): string {
     const values: string[] = [];

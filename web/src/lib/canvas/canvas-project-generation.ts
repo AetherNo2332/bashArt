@@ -207,7 +207,7 @@ export function audioExtension(mimeType?: string) {
 /**
  * 结果节点只写合同本体。
  *
- * composerContent / model 与各平铺参数都由调用点按自己的语义直接写：编辑器原文和模型标识
+ * prompt 草稿 / model 与各平铺参数都由调用点按自己的语义直接写：编辑器原文和模型标识
  * 不能被工厂覆盖，提交参数属于调用点的写入语义，不再从 spec 二次派生第二份镜像。
  */
 function resultSpecMetadata(spec: GenerationSettings): CanvasNodeMetadata {

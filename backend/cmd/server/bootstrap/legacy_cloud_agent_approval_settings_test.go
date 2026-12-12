@@ -61,7 +61,7 @@ func TestCloudAgentMediaApprovalAllowsMovesButRejectsContentChanges(t *testing.T
 				nodes[a.NodeID]["createdAt"], nodes[a.NodeID]["updatedAt"] = "2026-09-19T00:00:00Z", "2026-09-19T00:00:01Z"
 				doc["chatMessages"] = []any{map[string]any{"text": "用户补充消息"}}
 			case "prompt":
-				nodes[a.NodeID]["metadata"].(map[string]any)["composerContent"] = "用户修改的提示词"
+				nodes[a.NodeID]["metadata"].(map[string]any)["prompt"] = "用户修改的提示词"
 			case "resource":
 				nodes["cat"]["metadata"].(map[string]any)["storageKey"] = "resource:ref-two"
 			case "connection":

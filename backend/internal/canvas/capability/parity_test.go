@@ -239,7 +239,7 @@ func TestGenerationSettingsUsesCredentialFreeSharedContract(t *testing.T) {
 	if err := d.ValidatePatch(map[string]any{"generationSettings": spec}); err != nil {
 		t.Fatal(err)
 	}
-	node := map[string]any{"metadata": map[string]any{"content": "resource:result", "prompt": "submitted", "status": "success"}}
+	node := map[string]any{"metadata": map[string]any{"content": "resource:result", "prompt": "draft", "status": "success"}}
 	if err := d.ApplyPatch(node, map[string]any{"generationSettings": spec}); err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestGenerationSettingsUsesCredentialFreeSharedContract(t *testing.T) {
 			t.Fatalf("flat option mirror %q came back: %#v", key, meta)
 		}
 	}
-	if meta["composerContent"] != "draft" || meta["prompt"] != "submitted" || meta["content"] != "resource:result" {
+	if meta["prompt"] != "draft" || meta["content"] != "resource:result" {
 		t.Fatalf("prompt or result mirror drifted: %#v", meta)
 	}
 	spec["apiKey"] = "secret"
@@ -364,7 +364,7 @@ func TestMediaEditsSynchronizeCanonicalSpecAtomically(t *testing.T) {
 	meta := node["metadata"].(map[string]any)
 	updated := meta["generationSettings"].(map[string]any)
 	options := updated["options"].(map[string]any)
-	if updated["prompt"] != "new" || options["durationSeconds"] != 10.0 || options["generateAudio"] != false || meta["content"] != "resource:video" || meta["prompt"] != "submitted" {
+	if updated["prompt"] != "new" || options["durationSeconds"] != 10.0 || options["generateAudio"] != false || meta["content"] != "resource:video" || meta["prompt"] != "new" {
 		t.Fatalf("canonical draft drifted: %#v", meta)
 	}
 	for _, key := range []string{"seconds", "generateAudio"} {

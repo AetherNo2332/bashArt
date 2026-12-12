@@ -82,7 +82,7 @@ func TestStoryboardDocumentResultParsesNestedJSONAndPreservesMetadata(t *testing
 	n := findNode(snap.Document, "target")
 	n["type"] = "script"
 	metadata(n)["storyboard"] = map[string]any{"rows": []any{map[string]any{"id": "old", "durationSeconds": 6.0}}, "referenceNodeIds": []any{}, "unknown": "keep"}
-	metadata(n)["composerContent"] = "主角推门入场。"
+	metadata(n)["prompt"] = "主角推门入场。"
 	raw, _ := json.Marshal(snap.Document)
 	db.Model(&model.CanvasProject{}).Where("id = ?", snap.CanvasID).Update("payload_json", string(raw))
 	if err := repo.ReplaceCanvasFieldSource(p.OwnerID, snap.CanvasID, snap.Document); err != nil {
@@ -121,7 +121,7 @@ func TestStoryboardResplitRangeEndToEnd(t *testing.T) {
 		map[string]any{"id": "b", "durationSeconds": 4.0, "plotDescription": "对视"},
 		map[string]any{"id": "c", "durationSeconds": 4.0, "plotDescription": "转身", "locked": true},
 	}, "referenceNodeIds": []any{}}
-	metadata(n)["composerContent"] = "她推门，与他对视后转身。"
+	metadata(n)["prompt"] = "她推门，与他对视后转身。"
 	raw, _ := json.Marshal(snap.Document)
 	db.Model(&model.CanvasProject{}).Where("id = ?", snap.CanvasID).Update("payload_json", string(raw))
 	if err := repo.ReplaceCanvasFieldSource(p.OwnerID, snap.CanvasID, snap.Document); err != nil {
@@ -161,7 +161,7 @@ func TestStoryboardSplitPromptIsBuiltServerSide(t *testing.T) {
 	snap, _ := cs.ReadSnapshot(context.Background(), p, req.Command.CanvasID)
 	n := findNode(snap.Document, "target")
 	n["type"] = "script"
-	metadata(n)["composerContent"] = "雨夜重逢。"
+	metadata(n)["prompt"] = "雨夜重逢。"
 	metadata(n)["storyboard"] = map[string]any{"rows": []any{}, "referenceNodeIds": []any{}}
 	raw, _ := json.Marshal(snap.Document)
 	db.Model(&model.CanvasProject{}).Where("id = ?", snap.CanvasID).Update("payload_json", string(raw))

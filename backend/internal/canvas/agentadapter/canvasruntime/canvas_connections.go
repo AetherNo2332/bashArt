@@ -197,7 +197,6 @@ func cloudAgentPrepareConnectionVideo(nodes []map[string]any, script, row, linke
 	}
 	linked["title"] = "镜头 " + shot + " · 视频"
 	m["prompt"] = prompt
-	m["composerContent"] = cloudAgentConnectionComposer(script, row, nodes, prompt)
 	m["workflowKind"] = "shot"
 	m["workflowTitle"] = "镜头 " + shot + " 视频"
 	m["shotIndex"] = row["shotNumber"]

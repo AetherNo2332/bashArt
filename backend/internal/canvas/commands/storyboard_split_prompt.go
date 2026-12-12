@@ -37,7 +37,7 @@ func BuildStoryboardSplitPrompt(doc Document, nodeID string, scope StoryboardSpl
 		return "", err
 	}
 	meta, _ := node["metadata"].(map[string]any)
-	plot := strings.TrimSpace(firstNonEmptyText(text(meta["composerContent"]), text(meta["content"])))
+	plot := strings.TrimSpace(firstNonEmptyText(text(meta["prompt"]), text(meta["content"])))
 	if plot == "" {
 		return "", BadAuthRequest("分镜节点里还没有剧情或大纲，请先写入剧情再拆镜")
 	}

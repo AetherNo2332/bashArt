@@ -59,7 +59,7 @@ describe("storyboard row video prompt assembly", () => {
             ...createCanvasNode(CanvasNodeType.Image, { x: -400, y: 0 }, { content: "data:image/png;base64,AA==" }),
             id: "era-frame",
         };
-        const existingVideo = synchronizeGenerationSettings(createCanvasNode(CanvasNodeType.Video, { x: 600, y: 0 }, { composerContent: "旧提示词", seconds: "5" }), { composerContent: "旧提示词", seconds: "5" });
+        const existingVideo = synchronizeGenerationSettings(createCanvasNode(CanvasNodeType.Video, { x: 600, y: 0 }, { prompt: "旧提示词", seconds: "5" }), { prompt: "旧提示词", seconds: "5" });
 
         const nextNodes = attachNodeToStoryboardRow([eraFrame, script, existingVideo], {
             fromNodeId: script.id,
@@ -70,12 +70,12 @@ describe("storyboard row video prompt assembly", () => {
         const expectedComposer = ["参考资产：@图片1", "固定高机位俯拍大桥，画面从黄昏过渡到暴雨夜", "台词/旁白：旁白：时间向前推进了一百年。", "音效：汽笛声渐变为暴雨声"].join("\n");
 
         expect(updatedVideo.title).toBe("镜头 5 · 视频");
-        expect(updatedVideo.metadata?.composerContent).toBe(expectedComposer);
+        expect(updatedVideo.metadata?.prompt).toBe(expectedComposer);
         expect(nodeGenerationPrompt(updatedVideo)).toBe(expectedComposer);
         expect(updatedVideo.metadata?.generationSettings?.options.durationSeconds).toBe(8);
     });
 
-    test("syncStoryboardVideoNode preserves committed prompt snapshot when updating an existing generated video", () => {
+    test("syncStoryboardVideoNode updates the draft prompt while keeping the generated result", () => {
         const committed = synchronizeGenerationSettings(
             createCanvasNode(
                 CanvasNodeType.Video,
@@ -83,21 +83,19 @@ describe("storyboard row video prompt assembly", () => {
                 {
                     content: "https://example.com/shot.mp4",
                     prompt: "首版已提交提示词",
-                    composerContent: "首版已提交提示词",
                     seconds: "6",
                 },
             ),
-            { composerContent: "首版已提交提示词", seconds: "6" },
+            { prompt: "首版已提交提示词", seconds: "6" },
         );
         const synced = syncStoryboardVideoNode(committed, {
             ...committed.metadata,
             prompt: "新版运动\n台词/旁白：你好",
-            composerContent: "新版运动\n台词/旁白：你好",
+            prompt: "新版运动\n台词/旁白：你好",
             seconds: "10",
         });
 
-        expect(synced.metadata?.prompt).toBe("首版已提交提示词");
-        expect(synced.metadata?.composerContent).toBe("新版运动\n台词/旁白：你好");
+        expect(synced.metadata?.prompt).toBe("新版运动\n台词/旁白：你好");
         expect(nodeGenerationPrompt(synced)).toBe("新版运动\n台词/旁白：你好");
         expect(synced.metadata?.generationSettings?.options.durationSeconds).toBe(10);
     });
