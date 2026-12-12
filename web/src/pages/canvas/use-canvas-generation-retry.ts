@@ -3,7 +3,7 @@ import { useCallback, type Dispatch, type SetStateAction } from "react";
 import { App } from "antd";
 
 import { buildNodeGenerationContext, hydrateNodeGenerationContext } from "@/components/canvas/canvas-node-generation";
-import { nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
+import { generationOptionString, nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
 import { imageLayerProviderMetadata, layerDecompositionConfig, supportsExperimentalLayerExtraction, supportsLayerDecomposition } from "@/lib/canvas/canvas-image-layers";
 import { imageLayerOutputSize, imageLayerRemovalPrompt } from "@/lib/canvas/canvas-image-layer-plan";
 import { extractImageLayerFromSource } from "@/services/canvas-image-layer-source";
@@ -355,9 +355,9 @@ export function useCanvasGenerationRetry({
                     ? {
                           ...sourceGenerationConfig,
                           model: savedImageMetadata.model || effectiveConfig.imageModel || effectiveConfig.model || sourceGenerationConfig.model,
-                          quality: savedImageMetadata.quality || effectiveConfig.quality || sourceGenerationConfig.quality,
-                          size: savedImageMetadata.size || effectiveConfig.size || sourceGenerationConfig.size,
-                          transparentBackground: (savedImageMetadata.transparentBackground || effectiveConfig.transparentBackground || sourceGenerationConfig.transparentBackground) === "true" ? "true" : "false",
+                          quality: generationOptionString({ metadata: savedImageMetadata }, "quality") || effectiveConfig.quality || sourceGenerationConfig.quality,
+                          size: generationOptionString({ metadata: savedImageMetadata }, "size") || effectiveConfig.size || sourceGenerationConfig.size,
+                          transparentBackground: (generationOptionString({ metadata: savedImageMetadata }, "transparentBackground") || effectiveConfig.transparentBackground || sourceGenerationConfig.transparentBackground) === "true" ? "true" : "false",
                           count: "1",
                       }
                     : { ...sourceGenerationConfig, count: "1" };

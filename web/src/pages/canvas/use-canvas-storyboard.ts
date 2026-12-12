@@ -5,6 +5,7 @@ import { nanoid } from "nanoid";
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
 import { buildGenerationConfig, resetGenerationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
 import { createCanvasNode, createStoryboardRow, storyboardPromptTemplateMetadata } from "@/lib/canvas/canvas-project-domain";
+import { foldGenerationOptionKeys } from "@/lib/canvas/generation-contract";
 import { DEFAULT_STORYBOARD_COLUMNS, resolveStoryboardVisibleColumns } from "@/lib/canvas/canvas-storyboard-columns";
 import { reconcileStoryboardTargetConnections, storyboardComposerContent, storyboardRowReferenceNodeIds } from "@/lib/canvas/canvas-storyboard-materializer";
 import { navigateToSettings } from "@/lib/settings-navigation";
@@ -245,7 +246,7 @@ export function useCanvasStoryboard({ nodesRef, connectionsRef, setNodes, setCon
                     const existingMetadata = existing.metadata?.content ? existing.metadata : resetGenerationTaskMetadata(existing.metadata);
                     nextNodes[existingIndex] = {
                         ...existing,
-                        metadata: {
+                        metadata: foldGenerationOptionKeys({
                             ...existingMetadata,
                             prompt: draftPrompt,
                             model: videoModel,
@@ -256,7 +257,7 @@ export function useCanvasStoryboard({ nodesRef, connectionsRef, setNodes, setCon
                             workflowTitle: `镜头 ${row.shotNumber} 视频`,
                             generationMode: "video",
                             videoEditOperation: existing.metadata?.videoEditOperation || "text_to_video",
-                        },
+                        }),
                     };
                     nextConnections = reconcileStoryboardTargetConnections(nextConnections, scriptNode, row, existing.id, referenceIds);
                     videoNodeByRowId.set(row.id, existing.id);

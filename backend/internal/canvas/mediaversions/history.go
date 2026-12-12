@@ -459,9 +459,7 @@ func Extract(node map[string]any, versionID, id string) (map[string]any, error) 
 		delete(m, key)
 	}
 	generation := versionGeneration(version)
-	if prompt, ok := generation["prompt"]; ok && prompt != nil {
-		m["prompt"] = prompt
-	}
+	// 提交词只在 task 快照中，由冻结函数统一产出；取出版本不把已提交词回写画布草稿（设计 §4）。
 	setOrDelete(m, "producedModel", generation["producedModel"])
 	setOrDelete(m, "taskDurationMs", generation["taskDurationMs"])
 	m["copiedFromNodeId"] = node["id"]

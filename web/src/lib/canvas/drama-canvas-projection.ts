@@ -5,7 +5,7 @@ import { FRAME_HEADER_HEIGHT, FRAME_PADDING } from "@/lib/canvas/canvas-frame";
 import { findAvailableGenerationGroupPosition } from "@/lib/canvas/canvas-generation-layout";
 import { projectReferenceConnections, referenceFieldsEnabled } from "@/lib/canvas/canvas-reference-fields";
 import { getManifestType } from "@/lib/canvas/capability-manifest";
-import { readNodeGenerationSettings, replaceGenerationBindings, type ReferenceBinding } from "@/lib/canvas/generation-contract";
+import { readNodeGenerationSettings, replaceGenerationBindings, type GenerationOptionPatch, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import { createDefaultTracks, DEFAULT_VIDEO_TRACK_ID } from "@/lib/timeline/timeline-tracks";
 import { DRAMA_CAST_KIND_LABEL, dramaCastDisplayName } from "@/lib/drama/drama-format";
 import type { DramaCast, DramaCastKind, DramaEpisode, DramaSegment, DramaShot, DramaTake } from "@/services/api/drama";
@@ -74,7 +74,7 @@ function edge(fromNodeId: string, toNodeId: string): CanvasConnection {
     return { id: `conn-${nanoid()}`, fromNodeId, toNodeId };
 }
 
-function mediaNode(type: CanvasNodeType.Image | CanvasNodeType.Video, title: string, resourceId: string | undefined, media: DramaProjectionMedia, extra: CanvasNodeData["metadata"] = {}): CanvasNodeData {
+function mediaNode(type: CanvasNodeType.Image | CanvasNodeType.Video, title: string, resourceId: string | undefined, media: DramaProjectionMedia, extra: GenerationOptionPatch = {}): CanvasNodeData {
     const node = createCanvasNode(
         type,
         { x: 0, y: 0 },

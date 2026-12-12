@@ -223,12 +223,7 @@ export function buildImageGenerationMetadata(type: CanvasImageGenerationType, co
         generationType: type,
         model: config.model,
         producedModelCandidate: producedModelCandidateForGeneration(config),
-        // 提交参数由写入方按自身语义直接写，不从 spec 二次派生平铺镜像。
-        size: config.size,
-        imageResolution: config.imageResolution,
-        imageParameters: config.imageParameters,
-        quality: config.quality,
-        transparentBackground: config.transparentBackground,
+        // 提交参数只存设定域 generationSettings.options；wire 平铺键由 renderWirePayload 渲染。
         count,
         references: references.map(referenceUrl).filter((url): url is string => Boolean(url)),
     };
@@ -266,10 +261,6 @@ export function buildAudioGenerationMetadata(config: AiConfig, prompt = ""): Can
         ...resultSpecMetadata(spec),
         model: config.model,
         producedModelCandidate: producedModelCandidateForGeneration(config),
-        audioVoice: config.audioVoice,
-        audioFormat: config.audioFormat,
-        audioSpeed: config.audioSpeed,
-        audioInstructions: config.audioInstructions,
     };
 }
 
@@ -380,16 +371,7 @@ export function buildVideoGenerationMetadata(
     return {
         ...(config ? generationWorkflowMetadata(config) : {}),
         ...(spec ? resultSpecMetadata(spec) : {}),
-        // 提交参数由写入方按自身语义直接写，不从 spec 二次派生平铺镜像。
-        ...(config
-            ? {
-                  size: config.size,
-                  seconds: config.videoSeconds,
-                  vquality: config.vquality,
-                  generateAudio: config.videoGenerateAudio,
-                  watermark: config.videoWatermark,
-              }
-            : {}),
+        // 提交参数只存设定域 generationSettings.options；wire 平铺键由 renderWirePayload 渲染。
         videoEditOperation: resolveVideoEditOperation(node, context),
         videoCameraMoveId: metadata?.videoCameraMoveId,
         videoCameraMovePrompt: metadata?.videoCameraMovePrompt,

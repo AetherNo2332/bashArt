@@ -5,7 +5,7 @@ import { ArrowUp, ChevronDown, FileText, ImagePlus, LayoutList, LoaderCircle, Ma
 
 import { ModelPicker } from "@/components/model-picker";
 import { modelOptionName, resolveModelChannel, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
-import { canonicalGenerationMetadata, generationOptionString, nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
+import { canonicalGenerationMetadata, generationOptionString, nodeGenerationPrompt, type GenerationOptionPatch } from "@/lib/canvas/generation-contract";
 import { PROMPT_EDITOR_VIEWPORT_MARGIN, insertPromptReferenceAtSelection } from "@/lib/canvas/canvas-prompt-editor-size";
 import { useCanvasPromptPreferencesStore } from "@/stores/canvas/use-canvas-prompt-preferences-store";
 import { CanvasPromptFontSizeControl } from "./canvas-prompt-font-size-control";
@@ -63,7 +63,7 @@ export { buildNodeConfig } from "./canvas-node-prompt-config";
  * applyNodeConfigPatch → synchronizeGenerationSettings 会把它们写进 generationSettings.options；
  * arkPrivateAssetUpload 不是合同选项，保留在节点平铺键上。
  */
-function videoOptionPatch(key: keyof AiConfig, value: string): Partial<CanvasNodeMetadata> {
+function videoOptionPatch(key: keyof AiConfig, value: string): GenerationOptionPatch {
     if (key === "videoSeconds") return { seconds: value };
     if (key === "videoGenerateAudio") return { generateAudio: value };
     if (key === "videoWatermark") return { watermark: value };
@@ -78,7 +78,7 @@ type CanvasNodePromptPanelProps = {
     node: CanvasNodeData;
     isRunning: boolean;
     onPromptChange: (nodeId: string, prompt: string) => boolean | void;
-    onConfigChange: (nodeId: string, patch: Partial<CanvasNodeMetadata>) => void;
+    onConfigChange: (nodeId: string, patch: GenerationOptionPatch) => void;
     onGenerate: (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => void;
     mentionReferences?: CanvasResourceReference[];
     onAddReference?: (nodeId: string, reference: CanvasResourceReference) => CanvasResourceReference | undefined;

@@ -126,7 +126,6 @@ export async function executeImageGeneration(
             layerExtraction: undefined,
             ...canvasGenerationPromptMetadata(prompt),
             status: NODE_STATUS_LOADING,
-            size: generationConfig.size,
             ...sizeSourceMetadata,
             isBatchRoot: count > 1,
             batchChildIds: count > 1 ? childIds : undefined,
@@ -155,7 +154,6 @@ export async function executeImageGeneration(
         metadata: {
             ...canvasGenerationPromptMetadata(prompt),
             status: NODE_STATUS_LOADING,
-            size: generationConfig.size,
             ...sizeSourceMetadata,
             batchRootId: rootId,
             ...generationMetadata,

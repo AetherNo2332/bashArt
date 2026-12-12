@@ -349,7 +349,18 @@ export type CanvasMediaVersionMedia = Pick<
     "content" | "storageKey" | "previewContent" | "mimeType" | "bytes" | "durationMs" | "hasAudio" | "waveform" | "waveformVersion" | "naturalWidth" | "naturalHeight" | "videoPreview" | "imageRotation" | "assetId"
 >;
 
-export type CanvasMediaVersionGeneration = Pick<CanvasNodeMetadata, "prompt" | "model" | "producedModel" | "size" | "quality" | "seconds" | "references" | "taskId" | "taskDurationMs">;
+/** 版本快照是历史产物，记录生成当时的提交事实；平铺字段已从画布存储退役，快照保留独立字段。 */
+export type CanvasMediaVersionGeneration = {
+    prompt?: string;
+    model?: string;
+    producedModel?: string;
+    size?: string;
+    quality?: string;
+    seconds?: string;
+    references?: string[];
+    taskId?: string;
+    taskDurationMs?: number;
+};
 
 export type CanvasMediaVersion = {
     id: string;
@@ -450,23 +461,10 @@ export type CanvasNodeMetadata = {
     runningHubWorkflowKind?: "workflow" | "app";
     /** 当前画布节点覆盖的工作流动态字段，键为 source:* 或 field:nodeId:fieldName。 */
     workflowParameters?: Record<string, unknown>;
-    size?: string;
     /** 图片尺寸来源：user 为用户在图像设置中选择；default / reference 为模型默认值或参考图比例填入，图生图时继续跟随参考图。缺省且已有 size 按用户选择处理。 */
     imageSizeSource?: "user" | "default" | "reference";
-    quality?: string;
-    imageResolution?: string;
-    imageParameters?: string;
-    transparentBackground?: string;
     count?: number;
     textCount?: number;
-    seconds?: string;
-    vquality?: string;
-    generateAudio?: string;
-    watermark?: string;
-    audioVoice?: string;
-    audioFormat?: string;
-    audioSpeed?: string;
-    audioInstructions?: string;
     references?: string[];
     naturalWidth?: number;
     naturalHeight?: number;

@@ -1,6 +1,7 @@
 import { nanoid } from "nanoid";
 
 import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-task-state";
+import { generationOptionString } from "@/lib/canvas/generation-contract";
 import { CanvasNodeType, type CanvasMediaVersion, type CanvasMediaVersionGeneration, type CanvasMediaVersionMedia, type CanvasNodeData, type CanvasNodeMetadata } from "@/types/canvas";
 
 /** 每个节点保留最近的版本数；超出时丢弃最早的非当前版本，资源回收仍由引用检查兜底。 */
@@ -59,6 +60,14 @@ function snapshotMedia(metadata: CanvasNodeMetadata | undefined): CanvasMediaVer
 function snapshotGeneration(metadata: CanvasNodeMetadata | undefined): CanvasMediaVersionGeneration | undefined {
     const generation: CanvasMediaVersionGeneration = {};
     for (const key of GENERATION_KEYS) {
+        if (key === "size" || key === "quality" || key === "seconds") {
+            // 平铺键退役：提交事实从设定域门面读取，画布不再存这些值。
+            const flatKey = key === "seconds" ? "seconds" : key;
+            const node = { metadata };
+            const value = generationOptionString(node, flatKey);
+            if (value !== undefined && value !== "") Object.assign(generation, { [key]: value });
+            continue;
+        }
         const value = metadata?.[key];
         if (value !== undefined && value !== null && value !== "") Object.assign(generation, { [key]: value });
     }

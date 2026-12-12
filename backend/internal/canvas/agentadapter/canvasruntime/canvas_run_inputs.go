@@ -67,8 +67,11 @@ func cloudAgentCanvasTextInputIDs(node map[string]any) []string {
 	return out
 }
 
+// cloudAgentCanvasSpecBindings 读取画布连线声明：设计 §2/§10 批次5 后，
+// node 作用域 inputBindings 是唯一连线声明源；generationSettings.referenceBindings
+// 是冻结函数产出的本次生成绑定，不再充当画布连线真相。
 func cloudAgentCanvasSpecBindings(meta map[string]any) []contract.ReferenceBinding {
-	raw, exists := meta["generationSettings"]
+	raw, exists := meta["inputBindings"]
 	if !exists || raw == nil {
 		return nil
 	}
@@ -76,11 +79,11 @@ func cloudAgentCanvasSpecBindings(meta map[string]any) []contract.ReferenceBindi
 	if err != nil {
 		return nil
 	}
-	spec, err := contract.Decode(encoded)
-	if err != nil {
+	bindings := []contract.ReferenceBinding{}
+	if err := json.Unmarshal(encoded, &bindings); err != nil {
 		return nil
 	}
-	return spec.ReferenceBindings
+	return bindings
 }
 
 // cloudAgentCanvasComposePrompt 复刻编辑器的生成输入编译：

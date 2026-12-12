@@ -1,5 +1,8 @@
 import type { ThinkingRequest } from "@/lib/text-thinking";
 import { createClientUUID } from "@/lib/client-id";
+import { renderWirePayload } from "@/lib/canvas/canvas-generation-submission";
+import { GENERATION_OPTION_MIRROR_KEYS } from "@/lib/canvas/generation-contract.generated";
+import { validateGenerationSettings, type GenerationSettings } from "@/lib/canvas/generation-contract";
 import { normalizeAudioFormatForConfig, normalizeAudioVoiceForConfig } from "@/lib/audio-generation";
 import { imageParameterRequest } from "@/lib/image-parameters";
 import { MAX_GENERATION_BATCH, normalizeGenerationCount } from "@/lib/generation-batch-limit";
@@ -354,7 +357,8 @@ function backendGenerationTaskInput(options: BackendGenerationTaskOptions, prepa
             referenceAudios: prepared.referenceAudios,
             mask: prepared.mask,
             metadata: generationMetadata(config, {
-                ...metadata,
+                // 平铺键只在 wire 层按设定域渲染，不写回画布 metadata（设计 §5）。
+                ...renderWireMetadataFromSettings(metadata?.generationSettings, metadata),
                 ...(!projectId && mode === "image" ? { browserMediaV1: true } : {}),
                 ...(options.clientOperationId ? { clientOperationId: options.clientOperationId } : {}),
                 ...(options.retryOf ? { retryOf: options.retryOf } : {}),
@@ -362,6 +366,24 @@ function backendGenerationTaskInput(options: BackendGenerationTaskOptions, prepa
             }),
         },
     };
+}
+
+/** 从设定域渲染 wire 平铺键，保留 metadata 中非平铺的提交字段（如 model / 引用 URL）。 */
+function renderWireMetadataFromSettings(rawSettings: unknown, metadata?: Record<string, unknown>): Record<string, unknown> {
+    let settings: GenerationSettings | undefined;
+    try {
+        settings = rawSettings ? validateGenerationSettings(rawSettings) : undefined;
+    } catch {
+        settings = undefined;
+    }
+    const wire = settings ? renderWirePayload({ settings }) : {};
+    // 平铺键以设定域为准；metadata 里若仍有历史平铺副本，先剔除再渲染，避免双真相。
+    const kept: Record<string, unknown> = {};
+    const flatKeys = new Set<string>(Object.values(GENERATION_OPTION_MIRROR_KEYS).map((mirror) => String(mirror.key)));
+    for (const [key, value] of Object.entries(metadata ?? {})) {
+        if (!flatKeys.has(key)) kept[key] = value;
+    }
+    return { ...kept, ...wire };
 }
 
 function generationMetadata(config: AiConfig, metadata?: Record<string, unknown>) {

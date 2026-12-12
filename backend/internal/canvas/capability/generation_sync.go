@@ -214,15 +214,12 @@ func generationModelSelection(value any) *contract.ModelSelection {
 
 // applyGenerationMirrors 把生成合同写回节点：合同本体、提示词、模型身份和生成模式。
 //
-// 它同时清掉历史上由 node tag 摊平的选项镜像。节点不再持有这些值，残留的平铺键
-// 只会是过期副本；count 不在清理范围内，它仍是决定拆几个 task 的画布字段。
+// 平铺选项镜像已随画布存储移除而消失；LegacyNodeOptionKeys 只在 generationOptionEditKeys
+// 里承担编辑键翻译，不再用于写后清理。count 不在清理范围内，它仍是决定拆几个 task 的画布字段。
 func applyGenerationMirrors(node map[string]any, spec contract.GenerationSettings) {
 	mirrors, _ := spec.NodeMetadata()
 	metadata, _ := node["metadata"].(map[string]any)
 	for _, key := range []string{"logicalModelId", "channelId", "channelModelKey", "model"} {
-		delete(metadata, key)
-	}
-	for _, key := range contract.LegacyNodeOptionKeys {
 		delete(metadata, key)
 	}
 	for key, value := range mirrors {

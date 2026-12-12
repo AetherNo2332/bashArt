@@ -53,14 +53,17 @@ describe("批次4：删除 generationSettingsMetadata 派生平铺镜像", () =>
         expect(nodeGenerationPrompt(imageNode({ generationSettings: spec }))).toBe("spec prompt");
     });
 
-    test("结果节点提交参数由写入方直接写，不携带编辑器原文", () => {
+    test("结果节点提交参数只存设定域，不写平铺键、不携带编辑器原文", () => {
         const config = { ...defaultConfig, size: "16:9", quality: "high", imageResolution: "large", imageParameters: "{}" };
         const metadata = buildImageGenerationMetadata("generation", config, 1, [], "final image prompt");
         expect(metadata.generationSettings?.prompt).toBe("final image prompt");
-        expect(metadata.size).toBe("16:9");
-        expect(metadata.quality).toBe("high");
-        expect(metadata.imageResolution).toBe("large");
-        expect(metadata.imageParameters).toBe("{}");
+        expect(metadata.generationSettings?.options.size).toBe("16:9");
+        expect(metadata.generationSettings?.options.quality).toBe("high");
+        expect(metadata.generationSettings?.options.imageResolution).toBe("large");
+        expect(metadata.generationSettings?.options.imageParameters).toBe("{}");
+        // 平铺键已从画布存储退役，只在 wire 层渲染（见下一条 payload 断言）。
+        expect((metadata as Record<string, unknown>).size).toBeUndefined();
+        expect((metadata as Record<string, unknown>).quality).toBeUndefined();
         expect(metadata.prompt).toBeUndefined();
     });
 

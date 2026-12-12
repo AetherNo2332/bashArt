@@ -60,7 +60,7 @@ export function withReferenceImageSize(config: AiConfig, node: CanvasNodeData, m
     const selection = referenceImageSizeSelection(config, model, reference, current);
     // 门面以 generationSettings.options 为真源；这里必须同步写合同，否则平铺镜像更新后
     // 读点仍会遇到旧 spec 里的 size，面板与提交尺寸分叉。
-    return selection ? synchronizeGenerationSettings(node, selection) : node;
+    return selection ? synchronizeGenerationSettings(node, { ...selection }) : node;
 }
 
 /** 按模型（同名模型组）的尺寸选项为参考图挑选宽高比，返回值与尺寸选择器点击预设时提交的字段一致。 */

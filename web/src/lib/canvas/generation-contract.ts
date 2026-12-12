@@ -4,6 +4,27 @@ import { GENERATION_CONTRACT_VERSION, GENERATION_LIMITS, GENERATION_OPTION_FIELD
 
 export type { GenerationSettings, ModelSelection, ReferenceBinding } from "./generation-contract.generated";
 
+/**
+ * 设定域写入补丁：平铺键只作为编辑地址存在（设计 §5.1 的编辑键翻译真相），
+ * 由 synchronizeGenerationSettings 翻译成 options 后不落画布。平铺字段已从
+ * CanvasNodeMetadata 退役，故单独声明补丁类型承载这些地址键。
+ */
+export type GenerationOptionPatch = Partial<CanvasNodeMetadata> & {
+    size?: string;
+    quality?: string;
+    imageResolution?: string;
+    imageParameters?: string;
+    transparentBackground?: string;
+    seconds?: string;
+    vquality?: string;
+    generateAudio?: string | boolean;
+    watermark?: string | boolean;
+    audioVoice?: string;
+    audioFormat?: string;
+    audioSpeed?: string;
+    audioInstructions?: string;
+};
+
 export function canvasGenerationMode(mode: string): GenerationSettings["mode"] | undefined {
     return mode === "image" || mode === "video" || mode === "audio" ? mode : undefined;
 }
@@ -343,8 +364,53 @@ export function specFromConfig(mode: GenerationSettings["mode"], prompt: string,
     return validateGenerationSettings({ version: GENERATION_CONTRACT_VERSION, mode, prompt, modelSelection: selectionForConfig(config), options, referenceBindings, textInputMode });
 }
 
-export function synchronizeGenerationSettings(node: CanvasNodeData, patch: Partial<CanvasNodeMetadata> = {}): CanvasNodeData {
-    const metadata = { ...node.metadata, ...patch };
+/**
+ * 把编辑地址的平铺键折叠进设定域 options，并从画布存储剔除平铺键（设计 §5）。
+ * 只在确实存在平铺键时才补建合同，避免给无关节点凭空生成设定域。
+ */
+export function foldGenerationOptionKeys(patch: GenerationOptionPatch | undefined): CanvasNodeMetadata | undefined {
+    if (!patch) return patch;
+    const clean: Record<string, unknown> = { ...(patch as Record<string, unknown>) };
+    const inherited = clean.generationSettings as GenerationSettings | undefined;
+    const options: Record<string, unknown> = { ...(inherited?.options ?? {}) };
+    let touched = false;
+    for (const field of GENERATION_OPTION_FIELDS) {
+        const flat = canvasOptionKey(field.name);
+        if (!flat || !Object.prototype.hasOwnProperty.call(clean, flat)) continue;
+        const value = clean[flat];
+        delete clean[flat];
+        touched = true;
+        let parsed: unknown;
+        try {
+            parsed = optionValue(value, field.kind, flat);
+            validateOptionConstraint(field, parsed, flat);
+        } catch {
+            parsed = undefined;
+        }
+        if (parsed === undefined) delete options[field.name];
+        else options[field.name] = parsed;
+    }
+    if (!touched) return patch as CanvasNodeMetadata;
+    const mode = canvasGenerationMode(String(clean.generationMode ?? "")) ?? inherited?.mode ?? "image";
+    const spec = validateGenerationSettings({
+        version: GENERATION_CONTRACT_VERSION,
+        mode,
+        prompt: typeof clean.prompt === "string" ? clean.prompt : (inherited?.prompt ?? ""),
+        options,
+        referenceBindings: inherited?.referenceBindings ?? [],
+        textInputMode: inherited?.textInputMode ?? (mode === "video" ? "prompt-only" : "append-sources"),
+        ...(inherited?.modelSelection ? { modelSelection: inherited.modelSelection } : {}),
+    });
+    return { ...clean, generationSettings: spec } as CanvasNodeMetadata;
+}
+
+export function synchronizeGenerationSettings(node: CanvasNodeData, patch: GenerationOptionPatch = {}): CanvasNodeData {
+    // 平铺键只是编辑地址：翻译进 options 后必须从画布存储剔除（设计 §5）。
+    const { ...rawPatch } = patch;
+    const storedMetadata = { ...node.metadata };
+    for (const mirror of Object.values(OPTION_MIRROR_KEYS)) delete (storedMetadata as Record<string, unknown>)[mirror.key];
+    const metadata = { ...storedMetadata, ...rawPatch };
+    for (const mirror of Object.values(OPTION_MIRROR_KEYS)) delete (metadata as Record<string, unknown>)[mirror.key];
     const mode = canvasGenerationMode(node.type);
     if (!mode) return { ...node, metadata };
     // cutover 后无历史画布：新建节点还没有合同，按 patch 起一份空合同（不读节点平铺键、

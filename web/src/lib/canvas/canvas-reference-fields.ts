@@ -88,10 +88,15 @@ function ownerScoped(node: CanvasNodeData) {
     return node.type === "script" || node.metadata?.generationSettings != null || node.metadata?.inputBindings !== undefined;
 }
 
+/**
+ * 画布连线声明只认 node 作用域 inputBindings（设计 §2 / §10 批次5）。
+ * generationSettings.referenceBindings 是冻结函数产出的「本次生成实际绑定」，
+ * 不再承担画布连线声明；生成绑定由 buildGenerationSubmission 从设定域产出。
+ */
 function declaredBindings(node: CanvasNodeData): ReferenceBinding[] | undefined {
     const metadata = node.metadata;
-    if (metadata?.generationSettings != null) return Array.isArray(metadata.generationSettings.referenceBindings) ? metadata.generationSettings.referenceBindings : [];
-    return metadata?.inputBindings;
+    if (metadata?.inputBindings !== undefined) return Array.isArray(metadata.inputBindings) ? metadata.inputBindings : [];
+    return undefined;
 }
 
 // backend bindNode for storyboard scopes: text-kind sources are source text, characters and media are references.
@@ -211,9 +216,13 @@ export function projectCanvasReferenceConnections<T extends { nodes: CanvasNodeD
     return connections === project.connections ? project : { ...project, connections };
 }
 
-function withBindings(node: CanvasNodeData, bindings: ReferenceBinding[], spec?: GenerationSettings): CanvasNodeData {
+/**
+ * 画布连线声明统一写 node 作用域 inputBindings（设计 §2 / §10 批次5）。
+ * generationSettings.referenceBindings 由冻结函数产出、只表达本次生成实际绑定，
+ * 不再是用户拖线的落点；spec 参数保留仅为兼容签名，不再决定写入位置。
+ */
+function withBindings(node: CanvasNodeData, bindings: ReferenceBinding[], _spec?: GenerationSettings): CanvasNodeData {
     const ordered = bindings.map((binding, order) => ({ ...binding, order }));
-    if (spec) return { ...node, metadata: { ...node.metadata, generationSettings: validateGenerationSettings({ ...spec, referenceBindings: ordered }) } };
     return { ...node, metadata: { ...node.metadata, inputBindings: ordered } };
 }
 
@@ -254,14 +263,16 @@ function addNodeInput(nodes: CanvasNodeData[], source: CanvasNodeData, target: C
     if (!policy || !kind || !policy.accepts.includes(kind.kind)) return nodes;
     const role = kind.kind === "text" ? "source-text" : "reference";
     if (role === "reference" ? !kind.canReference : !kind.canSource) return nodes;
+    // 连线声明统一落在 inputBindings；合同是否存在只用于确认目标是生成节点，
+    // 不再作为声明的读取/写入位置。
     let spec: GenerationSettings | undefined;
     try {
-        spec = target.metadata?.inputBindings !== undefined && target.metadata?.generationSettings == null ? undefined : policy.field === "generation" ? targetSpec(target) : undefined;
+        spec = policy.field === "generation" ? targetSpec(target) : undefined;
     } catch {
         return nodes;
     }
-    if (policy.field === "generation" && !spec && target.metadata?.inputBindings === undefined) return nodes;
-    const current = spec ? spec.referenceBindings : target.metadata?.inputBindings || [];
+    if (policy.field === "generation" && !spec) return nodes;
+    const current = declaredBindings(target) ?? [];
     if (current.some((binding) => binding.nodeId === source.id)) return nodes;
     const sources = new Set([...current.flatMap((binding) => (binding.nodeId ? [binding.nodeId] : [])), source.id]);
     if (policy.max && sources.size > policy.max) return nodes;
