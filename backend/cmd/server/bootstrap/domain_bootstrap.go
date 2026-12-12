@@ -62,6 +62,6 @@ func prepareExtractedDomains(repo *repository.Repository, svc *Host) error {
 		return err
 	}
 	svc.PaymentApplication = payments
-	svc.SetDomainWorkerStarters(finance.StartWorkers, payments.StartWorkers, support.Shortplay.StartWorker, arkStart)
+	svc.Process.SetStarters(finance.StartWorkers, payments.StartWorkers, support.Shortplay.StartWorker, arkStart)
 	return nil
 }

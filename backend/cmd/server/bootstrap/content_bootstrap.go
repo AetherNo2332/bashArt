@@ -29,6 +29,6 @@ func composeContentRuntimes(repo *repository.Repository, svc *Host, dataDir stri
 		return err
 	}
 	svc.DramaApplication = dramaRuntime
-	svc.AddDomainWorkerStarters(creation.StartWorkers, dramaRuntime.Start)
+	svc.Process.AddStarters(creation.StartWorkers, dramaRuntime.Start)
 	return nil
 }

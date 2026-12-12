@@ -341,7 +341,7 @@ type Host struct {
 	repo                   *repository.Repository
 	dataDir                string
 	storageReservations    *storage.ReservationState
-	process                *platform.Process
+	Process                *platform.Process
 	platformMu             sync.Mutex
 	platform               *platform.Service
 	taskBillingCoordinator *taskruntime.BillingCoordinator

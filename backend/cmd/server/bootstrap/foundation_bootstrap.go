@@ -50,6 +50,6 @@ func composeFoundation(repo *repository.Repository, svc *Host, dataDir string) e
 		return err
 	}
 	svc.TextReplayApplication = replay
-	svc.AddDomainWorkerStarters(func() { replay.Start(context.Background()) })
+	svc.Process.AddStarters(func() { replay.Start(context.Background()) })
 	return nil
 }

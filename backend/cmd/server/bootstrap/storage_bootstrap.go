@@ -24,6 +24,6 @@ func composeStorageDomains(repo *repository.Repository, svc *Host, dataDir strin
 	if err != nil {
 		return err
 	}
-	svc.AddDomainWorkerStarters(resources.StartWorkers, ecommerceStart)
+	svc.Process.AddStarters(resources.StartWorkers, ecommerceStart)
 	return nil
 }

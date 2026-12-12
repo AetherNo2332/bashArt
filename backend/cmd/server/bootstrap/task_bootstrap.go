@@ -68,7 +68,7 @@ func composeTaskRuntime(o taskBootstrapOptions) error {
 	s.CommitTransactionTask = commitTransactionTask
 	// Service.StartWorker invokes starters only after Worker.Start succeeds.
 	// Run them again after Stop/Start; a lifetime once would strand both loops.
-	s.AddDomainWorkerStarters(func() {
+	s.Process.AddStarters(func() {
 		if err := core.Start(context.Background()); err != nil {
 			log.Printf("task worker start failed: %v", err)
 		}

@@ -70,7 +70,7 @@ func newService(repo *repository.Repository, dataDir string) *Host {
 	repo = repo.WithCanvasChangeNotifier(func(change repository.CanvasChange) {
 		canvasRealtime.PublishCanvasChange(change)
 	})
-	service := &Host{repo: repo, dataDir: dataDir, storageReservations: storage.NewReservationState(), process: platform.NewProcess(), pluginState: plugincenter.NewRuntimeState(), memoryDoc: document.New(repo), observability: observability.NewRuntime(4096)}
+	service := &Host{repo: repo, dataDir: dataDir, storageReservations: storage.NewReservationState(), Process: platform.NewProcess(), pluginState: plugincenter.NewRuntimeState(), memoryDoc: document.New(repo), observability: observability.NewRuntime(4096)}
 	service.processRuntime().SetError(err)
 	service.processRuntime().SetIdentity(kernel.NewID())
 	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
@@ -143,10 +143,10 @@ func (s *Host) processRuntime() *platform.Process {
 	}
 	s.platformMu.Lock()
 	defer s.platformMu.Unlock()
-	if s.process == nil {
-		s.process = platform.NewProcess()
+	if s.Process == nil {
+		s.Process = platform.NewProcess()
 	}
-	return s.process
+	return s.Process
 }
 
 func (s *Host) runWorkerLoop(fn func(context.Context)) bool {

@@ -89,7 +89,7 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 	if err := prepareExtractedDomains(repo, svc); err != nil {
 		return err
 	}
-	svc.AddDomainWorkerStarters(canvasRuntime.StartWorkers)
+	svc.Process.AddStarters(canvasRuntime.StartWorkers)
 	if err := composeModelRuntime(repo, svc); err != nil {
 		return err
 	}

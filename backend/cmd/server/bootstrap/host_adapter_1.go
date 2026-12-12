@@ -55,14 +55,6 @@ func (s *Host) ProtectTaskSecretsRaw(raw json.RawMessage) (json.RawMessage, erro
 
 func (s *Host) WorkerRuntime() *platform.Worker { return s.processRuntime().Worker() }
 
-func (s *Host) SetDomainWorkerStarters(starters ...func()) {
-	s.processRuntime().SetStarters(starters...)
-}
-
-func (s *Host) AddDomainWorkerStarters(starters ...func()) {
-	s.processRuntime().AddStarters(starters...)
-}
-
 func (s *Host) PluginRuntime() *plugincenter.Runtime {
 	if s == nil {
 		return nil
