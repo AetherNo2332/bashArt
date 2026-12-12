@@ -1,13 +1,33 @@
 package adapters
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
 
+	"yingce/backend/internal/model"
 	projectapp "yingce/backend/internal/project/application"
 	"yingce/backend/internal/repository"
+	taskmod "yingce/backend/internal/task"
+	taskapp "yingce/backend/internal/task/application"
 )
+
+type lateTaskOwner struct{}
+
+func (lateTaskOwner) TasksWithOptions(string, taskapp.TaskListOptions) ([]taskmod.Summary, error) {
+	return nil, nil
+}
+
+type lateDramaOwner struct{}
+
+func (lateDramaOwner) CheckCanvasBudget(string) error { return nil }
+
+type lateRepairOwner struct{}
+
+func (lateRepairOwner) RepairResourceDimensions(context.Context, *model.Resource) bool {
+	return true
+}
 
 func TestProjectRuntimeFailsClosedWithoutRepository(t *testing.T) {
 	runtime, err := NewRuntime(nil, RuntimeOptions{CharacterLocker: &sync.Mutex{}})
@@ -34,6 +54,38 @@ func TestProjectRuntimeDefaultsOriginToScopedRepositoryAndLogsToRoot(t *testing.
 	}
 	if ports := projectLogPorts(nil); ports.Task != nil || ports.Append != nil {
 		t.Fatal("nil root must not fabricate log ports")
+	}
+}
+
+func TestProjectRuntimeResolvesLateOwnersAtCallTime(t *testing.T) {
+	var tasks TaskSummaryOwner
+	var drama DramaBudgetOwner
+	var repair ResourceRepairOwner
+	options := RuntimeOptions{
+		TasksFunc:       func() TaskSummaryOwner { return tasks },
+		DramaBudgetFunc: func() DramaBudgetOwner { return drama },
+		RepairFunc:      func() ResourceRepairOwner { return repair },
+	}.hostOptions(&repository.Repository{})
+
+	if _, err := options.Tasks("user", projectapp.TaskQuery{}); !errors.Is(err, taskapp.ErrUnavailable) {
+		t.Fatalf("nil late task owner = %v, want ErrUnavailable", err)
+	}
+	if err := options.EnsureDramaBudget("project"); err == nil {
+		t.Fatal("nil late drama owner must fail closed")
+	}
+	if options.Repair(context.Background(), &model.Resource{}) {
+		t.Fatal("nil late repair owner must not grant repair")
+	}
+
+	tasks, drama, repair = lateTaskOwner{}, lateDramaOwner{}, lateRepairOwner{}
+	if _, err := options.Tasks("user", projectapp.TaskQuery{}); err != nil {
+		t.Fatalf("late task owner: %v", err)
+	}
+	if err := options.EnsureDramaBudget("project"); err != nil {
+		t.Fatalf("late drama owner: %v", err)
+	}
+	if !options.Repair(context.Background(), &model.Resource{}) {
+		t.Fatal("late repair owner was not used")
 	}
 }
 
