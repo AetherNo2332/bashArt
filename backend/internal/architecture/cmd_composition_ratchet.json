@@ -1787,11 +1787,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/task_bootstrap.go:boundary:taskGrants",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/task_bootstrap.go:boundary:validateTaskBootstrap",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1822,11 +1817,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/task_core.go:boundary:prepareEcommerceTask",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/task_core.go:boundary:taskCoreOptions",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1838,11 +1828,6 @@
     },
     {
       "id": "cmd/server/bootstrap/task_creation.go:boundary:creationTasks",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_creation.go:boundary:resolvedSubmission",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -1893,21 +1878,6 @@
     },
     {
       "id": "cmd/server/bootstrap/task_media_runtime.go:boundary:taskMediaOptions",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_runtime.go:boundary:buildTaskSinkRouter",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_runtime.go:boundary:buildTaskTargetRegistry",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/task_runtime.go:boundary:legacyTaskClaimer",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -2394,11 +2364,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step16_task_bootstrap.go:boundary:step16TaskGrants",
-      "to": "cmd/server/bootstrap/task_bootstrap.go:boundary:taskGrants",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step16_task_bootstrap.go:boundary:validateStep16TaskBootstrap",
       "to": "cmd/server/bootstrap/task_bootstrap.go:boundary:validateTaskBootstrap",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
@@ -2406,11 +2371,6 @@
     {
       "from": "cmd/server/bootstrap/step16_task_core.go:boundary:newStep16TaskCore",
       "to": "cmd/server/bootstrap/task_core.go:boundary:newTaskCore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_core.go:boundary:step16PrepareEcommerceTask",
-      "to": "cmd/server/bootstrap/task_core.go:boundary:prepareEcommerceTask",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -2446,11 +2406,6 @@
     {
       "from": "cmd/server/bootstrap/step16_task_host_creation.go:boundary:step16CreationTasks",
       "to": "cmd/server/bootstrap/task_creation.go:boundary:creationTasks",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step16_task_host_creation.go:boundary:step16ResolvedSubmission",
-      "to": "cmd/server/bootstrap/task_creation.go:boundary:resolvedSubmission",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {

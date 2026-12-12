@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"log"
-	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/repository/taskstore"
-	taskmod "yingce/backend/internal/task"
 	taskapp "yingce/backend/internal/task/application"
 	timelineapp "yingce/backend/internal/timeline/application"
 )
@@ -22,14 +20,6 @@ type taskBootstrapOptions struct {
 	AgentOperation      func(*model.Task) bool
 	AgentTimeoutMessage string
 }
-type taskGrants struct{ svc *Host }
-
-func (h taskGrants) TaskPrincipal(user string) (identity.Principal, error) {
-	return h.svc.TaskPrincipal(user)
-}
-func (h taskGrants) GrantForTarget(ctx context.Context, p identity.Principal, t taskmod.TargetRef) (identity.Grant, error) {
-	return h.svc.GrantTaskTarget(ctx, p, t)
-}
 
 func composeTaskRuntime(o taskBootstrapOptions) error {
 	if err := validateTaskBootstrap(o); err != nil {
@@ -42,7 +32,7 @@ func composeTaskRuntime(o taskBootstrapOptions) error {
 	if err != nil {
 		return err
 	}
-	core, err := newTaskCore(taskCoreOptions{Service: s, Repository: repo, Media: media, Terminal: terminal, Grants: taskGrants{s}, Wake: s.WakeTaskDispatcher})
+	core, err := newTaskCore(taskCoreOptions{Service: s, Repository: repo, Media: media, Terminal: terminal, Grants: taskapp.ControlGrantorFunc{Principal: s.TaskPrincipal, Target: s.GrantTaskTarget}, Wake: s.WakeTaskDispatcher})
 	if err != nil {
 		return err
 	}
