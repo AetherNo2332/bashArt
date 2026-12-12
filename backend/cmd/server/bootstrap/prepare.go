@@ -123,7 +123,6 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 		},
 		PerformanceHost: svc,
 		Coordinator:     svc.PlatformCoordinator(),
-		UpdateManager:   svc.ConfiguredUpdateManager(),
 		SyncChannelModelNames: func(id string) error {
 			channel, err := repo.AdminSystemChannel(id)
 			if err != nil {

@@ -351,7 +351,6 @@ type Host struct {
 	taskControl    taskControlGrantor
 	pluginState    *plugincenter.RuntimeState
 	MediaIngestor  *assets.MediaIngestor
-	updateManager  updateadmin.UpdateManager
 	canvas         *canvas.Service
 	canvasRealtime *canvas.RealtimeHub
 	// 以下为云端 Agent 运行时：独立 Node Worker（agent/）领取运行，后端负责调度、

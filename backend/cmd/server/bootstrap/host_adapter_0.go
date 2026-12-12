@@ -259,17 +259,9 @@ func newAdminAuditEvent(actor *model.User, action, targetType, targetID, summary
 }
 
 func (s *Host) ConfigureUpdateManager(manager updateadmin.UpdateManager) {
-	s.updateManager = manager
-	if s.AdminUpdates != nil {
+	if s != nil && s.AdminUpdates != nil {
 		s.AdminUpdates.ConfigureUpdateManager(manager)
 	}
-}
-
-func (s *Host) ConfiguredUpdateManager() updateadmin.UpdateManager {
-	if s == nil {
-		return nil
-	}
-	return s.updateManager
 }
 
 func (s *Host) ClearAdminMemoryCaches() int {
