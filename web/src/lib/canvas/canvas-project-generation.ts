@@ -466,7 +466,10 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
     const selection = generationSpec?.mode === mode ? generationSpec.modelSelection : undefined;
     const selectedModel = resolveGenerationSelection(config, selection);
     if (selection && !selectedModel && !displayOnly) throw new Error("节点选择的模型或渠道已不可用，请重新选择模型后生成");
-    if (node && generationSpec?.mode === mode) node = { ...node, metadata: { ...node.metadata, ...generationSpecMetadata(generationSpec) } };
+    // C 类收窄：下面的选项读点已全部走 generationOptionString（spec 优先，缺失才回落平铺镜像），
+    // 不再需要把 spec 的平铺镜像整体回写到本地节点副本。这里只从 spec 清掉陈旧的 model 身份，
+    // 为批次 4 删除平铺投影铺路；count 是拆单数、不属合同，仍按节点原值读取。
+    if (node && generationSpec?.mode === mode) node = { ...node, metadata: { ...node.metadata, model: generationSpecMetadata(generationSpec).model } };
     // 只有独立 Config 节点读取工作流元数据；普通图片/视频/音频节点始终按基础模型生成。
     const workflowProvider = mode !== "text" && node?.type === CanvasNodeType.Config && resolveCanvasWorkflowProvider(node.metadata) === "runninghub" ? "runninghub" : "model";
     const defaultModel = mode === "image" ? config.imageModel : mode === "video" ? config.videoModel : mode === "audio" ? config.audioModel : config.textModel;
