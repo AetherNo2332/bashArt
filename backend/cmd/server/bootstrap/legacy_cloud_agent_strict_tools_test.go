@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"yingce/backend/internal/model"
+	providertext "yingce/backend/internal/provider/text"
 )
 
 // syncMapForTest 让每个用例从"没有拒绝记录"的干净状态开始（进程内缓存是包级变量）。
@@ -136,13 +137,24 @@ func TestCloudAgentStepStrictToolsFollowsCapability(t *testing.T) {
 	if err := db.Create(row).Error; err != nil {
 		t.Fatal(err)
 	}
-	state := &cloudAgentRuntime{Request: CloudAgentRequest{ChannelID: "channel-1", ChannelModelKey: "strict-model"}}
+	enabled := func() bool {
+		t.Helper()
+		item, err := s.repo.ChannelModelByKey(row.ChannelID, row.ModelKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config, err := agentNormalizedCapability(s.ModelRuntime, item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return providertext.StrictToolsEnabled(config, cloudAgentStrictToolsRejected(row.ChannelID, row.ModelKey))
+	}
 	cloudAgentStrictToolRejections = syncMapForTest()
-	if !s.cloudAgentStepStrictTools(state) {
+	if !enabled() {
 		t.Fatal("声明 strictTools=true 时应下发 strict")
 	}
 	cloudAgentRememberStrictToolsRejected("channel-1", "strict-model")
-	if s.cloudAgentStepStrictTools(state) {
+	if enabled() {
 		t.Fatal("被上游拒绝过的线路不应再尝试 strict")
 	}
 	cloudAgentStrictToolRejections = syncMapForTest()
@@ -151,10 +163,10 @@ func TestCloudAgentStepStrictToolsFollowsCapability(t *testing.T) {
 	if err := db.Model(&model.ChannelModel{}).Where("id = ?", "strict-cm").Update("capability_config_json", mustEncodeModelCapabilityConfig(t, capability)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if s.cloudAgentStepStrictTools(state) {
+	if enabled() {
 		t.Fatal("未声明 strictTools 时不应下发 strict")
 	}
-	if (&Host{}).cloudAgentStepStrictTools(nil) {
+	if providertext.StrictToolsEnabled(nil, false) {
 		t.Fatal("空状态不应下发 strict")
 	}
 }

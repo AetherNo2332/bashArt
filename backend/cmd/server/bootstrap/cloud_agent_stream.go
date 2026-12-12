@@ -6,10 +6,9 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+
 	agentcapability "yingce/backend/internal/agent/capability"
 	agentctx "yingce/backend/internal/agent/context"
-	"yingce/backend/internal/agent/pi"
-	piStore "yingce/backend/internal/agent/pi/store"
 	agentregistry "yingce/backend/internal/agent/registry"
 	"yingce/backend/internal/agent/runlife"
 	agentruntime "yingce/backend/internal/agent/runtime"
@@ -18,7 +17,6 @@ import (
 	agentskill "yingce/backend/internal/agent/skill"
 	agentstream "yingce/backend/internal/agent/stream"
 	agenttool "yingce/backend/internal/agent/tool"
-	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvas/agentadapter/runops"
@@ -26,7 +24,6 @@ import (
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/provider/text"
 	providertext "yingce/backend/internal/provider/text"
 	"yingce/backend/internal/repository"
 	toolkit "yingce/backend/internal/tools"
@@ -42,21 +39,13 @@ func (cloudAgentStreamCodec) Update(current *model.CloudAgentExecution, plan fun
 		return err
 	}
 	delta := plan(agentstream.Draft{ActiveTaskID: state.ActiveTaskID, Status: current.Status, Text: state.ActiveTextDraft})
-	if delta.Text == "" {
-		return nil
-	}
-	state.event(current.ID, delta.Kind, map[string]any{"messageId": delta.MessageID, "text": delta.Text})
-	if delta.AppendText {
-		state.ActiveTextDraft += delta.Text
-	}
-	return cloudAgentSave(current, &state)
+	return delta.Commit(&state.ActiveTextDraft, func(delta agentstream.Delta) {
+		state.event(current.ID, delta.Kind, map[string]any{"messageId": delta.MessageID, "text": delta.Text})
+	}, func() error {
+		return cloudAgentSave(current, &state)
+	})
 }
 
-func newCloudAgentStreamPublisher(s *Host, userID, taskID, kind string) *text.Publisher {
-	return text.NewPublisher(text.PublisherOptions{Append: func(delta string) error {
-		return agentstream.Append(piStore.StreamStore{Repo: s.repo, Codec: cloudAgentStreamCodec{}}, userID, taskID, kind, delta)
-	}, Warn: func(err error) { _ = s.ProjectLog(userID, taskID, "warn", "文本流持久化已降级", err.Error()) }})
-}
 func CloudAgentToolSchemaArtifact() (json.RawMessage, error) {
 	catalog, err := agentregistry.NewCatalog(cloudAgentCatalogSchemas, agentskill.ReadToolSchema(piNativeSkillReadMaxRunes))
 	if err != nil {
@@ -216,23 +205,6 @@ func cloudAgentStrictToolsRejected(channelID, modelKey string) bool {
 func cloudAgentRememberStrictToolsRejected(channelID, modelKey string) {
 	sessiontools.RememberStrictRejected(&cloudAgentStrictToolRejections, channelID, modelKey)
 }
-func (s *Host) cloudAgentStepStrictTools(state *cloudAgentRuntime) bool {
-	if s == nil || s.repo == nil || state == nil {
-		return false
-	}
-	if cloudAgentStrictToolsRejected(state.Request.ChannelID, state.Request.ChannelModelKey) {
-		return false
-	}
-	channelModel, err := s.repo.ChannelModelByKey(state.Request.ChannelID, state.Request.ChannelModelKey)
-	if err != nil || channelModel == nil || analytics.NormalizeCapability(channelModel.Capability) != "text" {
-		return false
-	}
-	config, err := agentNormalizedCapability(s.ModelRuntime, channelModel)
-	if err != nil || config == nil || config.Text == nil || config.Text.StrictTools == nil {
-		return false
-	}
-	return *config.Text.StrictTools
-}
 func isAgentStrictToolsCompatibilityError(err error) bool {
 	if err == nil {
 		return false
@@ -342,33 +314,23 @@ func (p cloudAgentPrewarmProjector) ProjectPrewarmReceipt(tool string, raw json.
 	return encoded, nil
 }
 
-func (s *Host) canvasVideoModelReader() (interface {
-	runops.VideoProfileReader
-	VisionBudget(string, string) (runops.VisionBudget, error)
-}, error) {
-	if s == nil || s.AgentCanvasNodeHosts == nil {
-		return nil, runops.ErrUnavailable
+func (s *Host) cloudAgentVisionBatchBudget(req CloudAgentRequest) (cloudAgentVisionBatchBudget, error) {
+	if s == nil || s.repo == nil || req.ChannelID == "" || req.ChannelModelKey == "" {
+		return cloudAgentVisionBatchBudget{}, kernel.BadAuthRequest("看图需要指定支持图片输入的渠道模型")
+	}
+	if s.AgentCanvasNodeHosts == nil {
+		return cloudAgentVisionBatchBudget{}, runops.ErrUnavailable
 	}
 	host, _, err := s.AgentCanvasNodeHosts(s.repo, "")
 	if err != nil {
-		return nil, err
+		return cloudAgentVisionBatchBudget{}, err
 	}
 	reader, ok := host.(interface {
 		runops.VideoProfileReader
 		VisionBudget(string, string) (runops.VisionBudget, error)
 	})
 	if !ok || reader == nil {
-		return nil, runops.ErrUnavailable
-	}
-	return reader, nil
-}
-func (s *Host) cloudAgentVisionBatchBudget(req CloudAgentRequest) (cloudAgentVisionBatchBudget, error) {
-	if s == nil || s.repo == nil || req.ChannelID == "" || req.ChannelModelKey == "" {
-		return cloudAgentVisionBatchBudget{}, kernel.BadAuthRequest("看图需要指定支持图片输入的渠道模型")
-	}
-	reader, err := s.canvasVideoModelReader()
-	if err != nil {
-		return cloudAgentVisionBatchBudget{}, err
+		return cloudAgentVisionBatchBudget{}, runops.ErrUnavailable
 	}
 	budget, err := reader.VisionBudget(req.ChannelID, req.ChannelModelKey)
 	return cloudAgentVisionBatchBudget{MaxImages: budget.MaxImages, MaxCost: budget.MaxCost}, err
@@ -584,31 +546,8 @@ func cloudAgentRestoreEscalationSwitches(state *cloudAgentRuntime) {
 
 func cloudAgentEscalateTruncatedStep(runID string, state *cloudAgentRuntime) {
 	if state != nil {
-		_ = runlife.EscalateTruncatedStep(runID, cloudAgentRecoveryPorts(state))
+		_ = agentstream.CorrectOutput(runID, cloudAgentRecoveryPorts(state), agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryTruncatedStep})
 	}
-}
-
-func (s *Host) correctCloudAgentStep(run *model.CloudAgentExecution, state *cloudAgentRuntime, request agentruntime.RecoveryRequest, ignoreApplyError bool) error {
-	var current *model.CloudAgentExecution
-	return pi.CorrectStepOutput(run.ID, request, pi.StepRecoveryPorts{
-		Mutate: func(apply func() error) error {
-			return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(row *model.CloudAgentExecution, _ *repository.Repository) error {
-				current = row
-				return apply()
-			})
-		},
-		Recovery:         cloudAgentRecoveryPorts(state),
-		Save:             func() error { return cloudAgentSave(current, state) },
-		IgnoreApplyError: ignoreApplyError,
-	})
-}
-
-func (s *Host) correctCloudAgentOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime, violation string) error {
-	return s.correctCloudAgentStep(run, state, agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryInvalidOutput, Detail: violation, MaxOutputBytes: cloudAgentMaxOutputBytes, Limits: agentruntime.CallLimits(state.callLimits())}, false)
-}
-
-func (s *Host) correctCloudAgentTruncatedCalls(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
-	return s.correctCloudAgentStep(run, state, agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryTruncatedArguments}, false)
 }
 
 // cloudAgentEmptyModelOutput 判断模型任务是不是「上游成功、但正文与工具调用都为空」。
@@ -621,9 +560,6 @@ func cloudAgentEmptyModelOutput(task *model.Task) bool {
 // 长时间没有输出，中转超过空闲时限后在流内回一条错误。请求已发出且无工具调用落地，重发同一步是安全的。
 func cloudAgentStreamStalled(task *model.Task) bool {
 	return task != nil && agentruntime.StreamStalled(cloudAgentFailureFacts(task))
-}
-func (s *Host) correctCloudAgentEmptyOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
-	return s.correctCloudAgentStep(run, state, agentruntime.RecoveryRequest{Kind: "empty_output"}, true)
 }
 func cloudAgentToolCallSummary(call cloudAgentCall) string {
 	var args struct {

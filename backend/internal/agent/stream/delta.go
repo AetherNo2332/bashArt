@@ -1,4 +1,4 @@
-// Package stream owns bounded run deltas and optimistic checkpoint retries.
+// Package stream owns bounded run deltas, checkpoint retries and output correction.
 package stream
 
 import (
@@ -20,6 +20,19 @@ type Draft struct {
 type Delta struct {
 	Kind, MessageID, Text string
 	AppendText            bool
+}
+
+// Commit appends the event and updates the draft before saving the checkpoint.
+// The caller binds all three operations to the same CAS transaction.
+func (delta Delta) Commit(draft *string, emit func(Delta), save func() error) error {
+	if delta.Text == "" {
+		return nil
+	}
+	emit(delta)
+	if delta.AppendText {
+		*draft += delta.Text
+	}
+	return save()
 }
 
 // Update binds the callback to the run's current CAS transaction. Its codec

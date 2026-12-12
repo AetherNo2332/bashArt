@@ -193,10 +193,10 @@ func TestPiStreamPublisherUpdatesActiveDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publisher := newCloudAgentStreamPublisher(s, "user", step.TaskID, "assistant_delta")
-	publisher.Publish("你")
-	publisher.Publish("好")
-	publisher.Close()
+	publisher, closeText := agentStreamForTest(t, s, step.TaskID)
+	publisher.OnTextDelta("你")
+	publisher.OnTextDelta("好")
+	closeText()
 
 	view, err := s.PiModelStepView("user", run.ID, run.LeaseOwner, step.TaskID)
 	if err != nil {
@@ -205,9 +205,9 @@ func TestPiStreamPublisherUpdatesActiveDraft(t *testing.T) {
 	if view.TextDraft != "你好" {
 		t.Fatalf("active draft was not persisted in the runtime: %q", view.TextDraft)
 	}
-	reasoning := newCloudAgentStreamPublisher(s, "user", step.TaskID, "reasoning_delta")
-	reasoning.Publish("思考")
-	reasoning.Close()
+	reasoning, closeReasoning := agentStreamForTest(t, s, step.TaskID)
+	reasoning.OnReasoningDelta("思考")
+	closeReasoning()
 	view, err = s.PiModelStepView("user", run.ID, run.LeaseOwner, step.TaskID)
 	if err != nil {
 		t.Fatal(err)

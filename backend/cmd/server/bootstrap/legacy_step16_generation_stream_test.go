@@ -11,6 +11,17 @@ import (
 	"yingce/backend/internal/repository"
 )
 
+func agentStreamForTest(t *testing.T, s *Host, taskID string) (generation.Input, func()) {
+	t.Helper()
+	ctx := generation.WithExecutionMetadata(context.Background(), generation.ExecutionMetadata{TaskID: taskID})
+	input := generation.Input{Mode: "text", AgentRequests: &generation.AgentToolRequests{}}
+	closeStream, err := s.ConfigureGenerationTextStreaming(ctx, "canvas_text", "user", &input)
+	if err != nil || closeStream == nil || input.OnTextDelta == nil || input.OnReasoningDelta == nil {
+		t.Fatalf("agent streaming unavailable: %v", err)
+	}
+	return input, closeStream
+}
+
 func TestStep16AgentStreamUsesCurrentDraftBudget(t *testing.T) {
 	for _, tc := range []struct {
 		name, delta, suffix string
@@ -28,13 +39,13 @@ func TestStep16AgentStreamUsesCurrentDraftBudget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			first := newCloudAgentStreamPublisher(s, "user", step.TaskID, "assistant_delta")
-			defer first.Close()
+			first, closeFirst := agentStreamForTest(t, s, step.TaskID)
+			defer closeFirst()
 			prefix := strings.Repeat("x", 31996)
-			first.Publish(prefix) // Flush immediately; retain the first publisher.
-			second := newCloudAgentStreamPublisher(s, "user", step.TaskID, "assistant_delta")
-			second.Publish("你")
-			second.Close()
+			first.OnTextDelta(prefix) // Flush immediately; retain the first publisher.
+			second, closeSecond := agentStreamForTest(t, s, step.TaskID)
+			second.OnTextDelta("你")
+			closeSecond()
 			current, err := s.repo.CloudAgent("user", run.ID)
 			if err != nil {
 				t.Fatal(err)
@@ -49,8 +60,8 @@ func TestStep16AgentStreamUsesCurrentDraftBudget(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			first.Publish(tc.delta)
-			first.Close()
+			first.OnTextDelta(tc.delta)
+			closeFirst()
 			current, err = s.repo.CloudAgent("user", run.ID)
 			if err != nil {
 				t.Fatal(err)

@@ -31,9 +31,16 @@ func (s *Host) resolveCloudAgentMediaOperation(a cloudAgentMediaArgs, refs map[s
 	if input.Mode != "video" || input.HasStartFrame || input.HasEndFrame {
 		return runops.ResolveMediaOperation(nil, input)
 	}
-	reader, err := s.canvasVideoModelReader()
+	if s == nil || s.AgentCanvasNodeHosts == nil {
+		return "", runops.ErrUnavailable
+	}
+	host, _, err := s.AgentCanvasNodeHosts(s.repo, "")
 	if err != nil {
 		return "", err
+	}
+	reader, ok := host.(runops.VideoProfileReader)
+	if !ok || reader == nil {
+		return "", runops.ErrUnavailable
 	}
 	return runops.ResolveMediaOperation(reader, input)
 }
