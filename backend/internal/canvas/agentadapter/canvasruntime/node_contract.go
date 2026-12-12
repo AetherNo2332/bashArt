@@ -87,10 +87,6 @@ func canvasNodeStoredSize(node map[string]any) (string, bool) {
 	options, _ := canvasNodeGenerationOptions(node)
 	raw, exists := options["size"]
 	if !exists {
-		meta, _ := node["metadata"].(map[string]any)
-		raw, exists = meta["size"]
-	}
-	if !exists {
 		return "", true
 	}
 	value, valid := raw.(string)
@@ -187,21 +183,12 @@ func cloudAgentNodeModelMode(node map[string]any, d capability.Descriptor, patch
 }
 
 func cloudAgentStoredNodeSelection(meta map[string]any) map[string]any {
-	if spec, exists := meta["generationSettings"].(map[string]any); exists {
-		selection, _ := spec["modelSelection"].(map[string]any)
-		return selection
-	}
-	if logical := strings.TrimSpace(stringValue(meta["logicalModelId"])); logical != "" {
-		return map[string]any{"kind": "logical", "logicalModelId": logical}
-	}
-	channel, key := stringValue(meta["channelId"]), stringValue(meta["channelModelKey"])
-	if channel == "" {
-		channel, key, _ = strings.Cut(stringValue(meta["model"]), "::")
-	}
-	if channel == "" && key == "" {
+	settings := canvasNodeGenerationSettingsFromMetadata(meta)
+	if settings == nil {
 		return nil
 	}
-	return map[string]any{"kind": "channel", "channelId": channel, "modelKey": key}
+	selection, _ := settings["modelSelection"].(map[string]any)
+	return selection
 }
 
 func (p *NodeFieldProjection) AspectRatioRead(node map[string]any) (string, bool) {

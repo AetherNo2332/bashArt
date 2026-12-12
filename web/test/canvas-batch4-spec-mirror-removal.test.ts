@@ -45,6 +45,14 @@ describe("批次4：删除 generationSettingsMetadata 派生平铺镜像", () =>
         expect(nodeGenerationPrompt(synced)).toBe("edited");
     });
 
+    test("提示词正文以画布草稿为准，设定域只在无草稿时回落", () => {
+        const spec = imageSpec({});
+        const draft = imageNode({ generationSettings: spec, composerContent: "画布草稿", prompt: "已提交词" });
+        expect(nodeGenerationPrompt(draft)).toBe("画布草稿");
+        expect(canonicalGenerationMetadata(draft, "image").composerContent).toBe("画布草稿");
+        expect(nodeGenerationPrompt(imageNode({ generationSettings: spec }))).toBe("spec prompt");
+    });
+
     test("结果节点提交参数由写入方直接写，不携带编辑器原文", () => {
         const config = { ...defaultConfig, size: "16:9", quality: "high", imageResolution: "large", imageParameters: "{}" };
         const metadata = buildImageGenerationMetadata("generation", config, 1, [], "final image prompt");

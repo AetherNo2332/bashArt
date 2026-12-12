@@ -67,10 +67,26 @@ type canvasNodeModelSelection struct {
 	modelKey  string
 }
 
-func canvasNodeModelSelectionOf(node map[string]any) canvasNodeModelSelection {
+// canvasNodeGenerationSettings 是设定域读门面：所有画布当前选项/模型选择都从这里取，
+// 不读 metadata 上的平铺镜像。
+func canvasNodeGenerationSettings(node map[string]any) map[string]any {
 	metadata, _ := node["metadata"].(map[string]any)
-	spec, _ := metadata["generationSettings"].(map[string]any)
-	selection, _ := spec["modelSelection"].(map[string]any)
+	settings, _ := metadata["generationSettings"].(map[string]any)
+	return settings
+}
+
+// canvasNodeGenerationSettingsFromMetadata 接收已取出的 metadata，避免调用方各自拆解。
+func canvasNodeGenerationSettingsFromMetadata(metadata map[string]any) map[string]any {
+	settings, _ := metadata["generationSettings"].(map[string]any)
+	return settings
+}
+
+func canvasNodeModelSelectionOf(node map[string]any) canvasNodeModelSelection {
+	settings := canvasNodeGenerationSettings(node)
+	var selection map[string]any
+	if settings != nil {
+		selection, _ = settings["modelSelection"].(map[string]any)
+	}
 	return canvasNodeModelSelection{
 		kind:      strings.TrimSpace(stringValue(selection["kind"])),
 		logicalID: strings.TrimSpace(stringValue(selection["logicalModelId"])),
@@ -82,13 +98,18 @@ func canvasNodeModelSelectionOf(node map[string]any) canvasNodeModelSelection {
 // canvasNodeGenerationOptions 读 options 与生成模式。模式缺省时退回节点类型，
 // 让老节点的「比例字符串」仍能按 image/video 语义处理。
 func canvasNodeGenerationOptions(node map[string]any) (map[string]any, string) {
-	metadata, _ := node["metadata"].(map[string]any)
-	spec, _ := metadata["generationSettings"].(map[string]any)
-	options, _ := spec["options"].(map[string]any)
+	settings := canvasNodeGenerationSettings(node)
+	var options map[string]any
+	if settings != nil {
+		options, _ = settings["options"].(map[string]any)
+	}
 	if options == nil {
 		options = map[string]any{}
 	}
-	mode := strings.TrimSpace(stringValue(spec["mode"]))
+	mode := ""
+	if settings != nil {
+		mode = strings.TrimSpace(stringValue(settings["mode"]))
+	}
 	if mode == "" {
 		mode = strings.TrimSpace(stringValue(node["type"]))
 	}

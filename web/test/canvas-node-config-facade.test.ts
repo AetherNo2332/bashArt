@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { buildNodeConfig } from "../src/components/canvas/canvas-node-prompt-config";
-import { defaultConfig } from "../src/stores/use-config-store";
+import { createModelChannel, defaultConfig, encodeChannelModel } from "../src/stores/use-config-store";
 import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
 
 /**
@@ -55,5 +55,21 @@ describe("面板生成参数经门面读取合同真源", () => {
     test("没有合同也没有生成节点选项时回落全局配置，不读平铺键", () => {
         const node = configNode({ audioVoice: "legacy-voice" });
         expect(buildNodeConfig(defaultConfig, node, "audio", { capability: "audio" }).audioVoice).toBe(defaultConfig.audioVoice);
+    });
+
+    test("当前模型选择走设定域门面，不读陈旧平铺 model", () => {
+        const channel = createModelChannel({
+            id: "test",
+            interfaceType: "openai",
+            models: ["chosen"],
+            modelCosts: [{ model: "chosen", capability: "image", protocol: "opaque-plugin", billingMode: "fixed_request", unitPriceMicrocredits: 1 }],
+        });
+        const chosen = encodeChannelModel(channel.id, "chosen");
+        const config = { ...defaultConfig, channels: [channel], model: chosen, imageModel: chosen };
+        const node = configNode({
+            generationSettings: { version: 1, mode: "image", prompt: "", options: {}, modelSelection: { kind: "channel", channelId: channel.id, modelKey: "chosen" }, referenceBindings: [], textInputMode: "append-sources" },
+            model: "stale::model",
+        });
+        expect(buildNodeConfig(config, node, "image", { capability: "image" }).model).toBe(chosen);
     });
 });

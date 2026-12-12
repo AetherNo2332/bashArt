@@ -53,3 +53,35 @@ func TestNodeProjectionWithoutHostSelectedRatioRequiresCapability(t *testing.T) 
 		})
 	}
 }
+
+func TestNodeGenerationSettingsFacadeIgnoresFlatMirrors(t *testing.T) {
+	flatOnly := map[string]any{
+		"type":     "image",
+		"metadata": map[string]any{"size": "16:9", "model": "channel::old", "logicalModelId": "old"},
+	}
+	if size, _ := canvasNodeStoredSize(flatOnly); size != "" {
+		t.Fatalf("flat size mirror leaked into current selection: %q", size)
+	}
+	if selection := cloudAgentStoredNodeSelection(flatOnly["metadata"].(map[string]any)); selection != nil {
+		t.Fatalf("flat model mirror leaked into current selection: %#v", selection)
+	}
+
+	settings := map[string]any{
+		"type": "image",
+		"metadata": map[string]any{
+			"size": "stale",
+			"generationSettings": map[string]any{
+				"mode":           "image",
+				"options":        map[string]any{"size": "9:16"},
+				"modelSelection": map[string]any{"kind": "logical", "logicalModelId": "current"},
+			},
+		},
+	}
+	if size, ok := canvasNodeStoredSize(settings); !ok || size != "9:16" {
+		t.Fatalf("generation settings size was not read: %q %v", size, ok)
+	}
+	selection := cloudAgentStoredNodeSelection(settings["metadata"].(map[string]any))
+	if selection["kind"] != "logical" || selection["logicalModelId"] != "current" {
+		t.Fatalf("generation settings model selection was not read: %#v", selection)
+	}
+}

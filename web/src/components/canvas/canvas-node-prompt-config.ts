@@ -4,7 +4,7 @@ import { type CanvasNodeData, CanvasNodeType } from "@/types/canvas";
 import { Video } from "lucide-react";
 import { type AiConfig, defaultConfig } from "@/stores/use-config-store";
 import { type ModelRequirements, resolveCompatibleModel, resolveModelGenerationDefaults } from "@/lib/model-selection";
-import { canonicalGenerationMetadata, generationOptionString } from "@/lib/canvas/generation-contract";
+import { canonicalGenerationMetadata, generationOptionString, nodeGenerationModel } from "@/lib/canvas/generation-contract";
 import { resolveCanvasGenerationModel } from "@/lib/canvas/canvas-project-generation";
 import { withReferenceImageSize, type ImageDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { normalizeVideoDuration, normalizeVideoResolution } from "@/lib/video-generation-options";
@@ -26,11 +26,11 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
     node = { ...node, metadata: canonicalGenerationMetadata(node, mode) };
     const defaultModel = mode === "image" ? globalConfig.imageModel : mode === "video" ? globalConfig.videoModel : mode === "audio" ? globalConfig.audioModel : globalConfig.textModel;
     const fallbackModel = mode === "image" ? defaultConfig.imageModel : mode === "video" ? defaultConfig.videoModel : mode === "audio" ? defaultConfig.audioModel : defaultConfig.textModel;
-    const preferredModel = resolveCanvasGenerationModel(globalConfig, node.metadata?.model, mode) || resolveCanvasGenerationModel(globalConfig, defaultModel, mode) || fallbackModel;
+    const preferredModel = resolveCanvasGenerationModel(globalConfig, nodeGenerationModel(globalConfig, node), mode) || resolveCanvasGenerationModel(globalConfig, defaultModel, mode) || fallbackModel;
     // 与 buildGenerationConfig 使用同一规则，面板显示的尺寸就是提交的尺寸。
     if (mode === "image") node = withReferenceImageSize(globalConfig, node, preferredModel, referenceImage);
     // 节点侧生成参数统一经 generation-contract 门面读取：真源是 generationSettings.options，
-    // 平铺键只是迁移期兜底；显式 false / 0 / 空串都算「已设置」，不会像 || 链那样回落。
+    // 模型选择走 nodeGenerationModel 门面；显式 false / 0 / 空串都算「已设置」，不会像 || 链那样回落。
     const option = (flatKey: string) => generationOptionString(node, flatKey);
     const model = resolveCompatibleModel(globalConfig, preferredModel, mode === "image" ? { ...requirements, imageSize: option("size") || globalConfig.size || defaultConfig.size } : requirements) || preferredModel;
     const defaults = resolveModelGenerationDefaults(
