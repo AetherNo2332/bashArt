@@ -26,8 +26,6 @@ import (
 
 	taskapp "yingce/backend/internal/task/application"
 	tasks "yingce/backend/internal/task/canvasbinding"
-
-	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 )
 
 func (s *Host) EncryptSettingSecret(value string) (string, error) {
@@ -154,18 +152,8 @@ func (s *Host) CanvasCommandServicesStrict() (*commands.Service, *tasks.Service,
 	if s.repo == nil {
 		return nil, nil, commands.ErrRepositoryRequired
 	}
-	if s.CanvasCommands == nil || s.CanvasTasks == nil || s.canvasResultSink == nil || s.canvasResultRouter == nil || s.CanvasService == nil {
+	if s.CanvasCommands == nil || s.CanvasTasks == nil || s.CanvasResultSink == nil || s.canvasResultRouter == nil || s.CanvasService == nil {
 		return nil, nil, canvasapp.ErrUnavailable
 	}
 	return s.CanvasCommands, s.CanvasTasks, nil
-}
-
-func (s *Host) CanvasTaskResultSink() (*canvasadapter.ResultSink, error) {
-	if s == nil {
-		return nil, canvasapp.ErrUnavailable
-	}
-	if s.canvasResultSink == nil {
-		return nil, canvasapp.ErrUnavailable
-	}
-	return s.canvasResultSink, nil
 }

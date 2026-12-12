@@ -51,9 +51,9 @@ func TestCanvasCommandServicesStrictWiresAuthorizerAndSink(t *testing.T) {
 	if service.CanvasService == nil {
 		t.Fatal("canvas runtime not installed")
 	}
-	sink, err := service.CanvasTaskResultSink()
-	if err != nil || sink == nil {
-		t.Fatalf("result sink = %v, %v", sink, err)
+	sink := service.CanvasResultSink
+	if sink == nil {
+		t.Fatal("result sink is nil")
 	}
 	if service.canvasResultRouter == nil {
 		t.Fatal("result router not retained")
@@ -69,7 +69,7 @@ func TestCanvasCommandServicesDenyAllWhenStrictConstructionFails(t *testing.T) {
 	if _, _, err := service.CanvasCommandServicesStrict(); !errors.Is(err, commands.ErrRepositoryRequired) {
 		t.Fatalf("strict construction error = %v, want ErrRepositoryRequired", err)
 	}
-	if _, err := service.CanvasTaskResultSink(); !errors.Is(err, canvasapp.ErrUnavailable) {
-		t.Fatalf("uninjected result sink: %v", err)
+	if service.CanvasResultSink != nil {
+		t.Fatal("uninjected result sink must be nil")
 	}
 }

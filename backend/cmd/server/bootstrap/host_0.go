@@ -357,7 +357,7 @@ type Host struct {
 	// 画布命令、工具操作与消息队列。
 	CanvasCommands     *commands.Service
 	CanvasTasks        *tasks.Service
-	canvasResultSink   *canvasadapter.ResultSink
+	CanvasResultSink   *canvasadapter.ResultSink
 	canvasResultRouter *taskmod.SinkRouter
 	observability      *observability.Runtime
 	mediaBatches       *mediaflow.BatchCoordinator

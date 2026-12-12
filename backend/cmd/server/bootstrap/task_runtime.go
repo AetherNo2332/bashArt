@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/repository/taskstore"
 )
@@ -20,9 +21,9 @@ func newTaskRuntime(svc *Host, repo *repository.Repository, now func() time.Time
 	if svc == nil || repo == nil {
 		return nil, fmt.Errorf("task runtime: service and repository are required")
 	}
-	canvasSink, err := svc.CanvasTaskResultSink()
-	if err != nil {
-		return nil, fmt.Errorf("task runtime: canvas result sink: %w", err)
+	canvasSink := svc.CanvasResultSink
+	if canvasSink == nil {
+		return nil, fmt.Errorf("task runtime: canvas result sink: %w", canvasapp.ErrUnavailable)
 	}
 	return taskstore.NewTaskRuntime(taskstore.TaskRuntimeOptions{
 		Repository:             repo,
