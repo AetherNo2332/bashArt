@@ -58,7 +58,7 @@ func installStep16IdentityFixture(t *testing.T, repo *repository.Repository, svc
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.ConfigureIdentity(identity)
+	svc.AuthApplication = identity
 }
 
 var _ NotificationIdentityPort = step16NotificationIdentity{}

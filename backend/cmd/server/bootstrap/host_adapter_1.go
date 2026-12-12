@@ -83,10 +83,6 @@ func (s *Host) SMS() *sms.Service {
 	return delivery
 }
 
-func (s *Host) ConfigureIdentity(a *auth.Service) {
-	s.AuthApplication = a
-}
-
 func (s *Host) PluginRuntime() *plugincenter.Runtime {
 	if s == nil {
 		return nil

@@ -44,7 +44,7 @@ func composeFoundation(repo *repository.Repository, svc *Host, dataDir string) e
 	if err != nil {
 		return err
 	}
-	svc.ConfigureIdentity(auth)
+	svc.AuthApplication = auth
 	replay, err := newTextReplay(repo, taskapp.ReplayEffects{RequireAdmin: svc.RequireAdmin, Log: svc.ProjectLog, RunLoop: svc.WorkerRuntime().GoLoop})
 	if err != nil {
 		return err
