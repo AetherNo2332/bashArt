@@ -41,7 +41,7 @@ func (h legacyFixtureStep16AuthHost) SettingsEncryptionKey() ([]byte, error) {
 	if h.svc == nil {
 		return nil, secret.ErrUnavailable
 	}
-	return h.svc.ResourceSigningKey()
+	return h.svc.SettingsEncryptionKey()
 }
 
 func (h legacyFixtureStep16AuthHost) BrandName() string {

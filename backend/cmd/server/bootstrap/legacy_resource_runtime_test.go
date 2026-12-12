@@ -271,7 +271,7 @@ func newResourceTestRuntime(repo *repository.Repository, svc *Host, dataDir stri
 	runtime, err := resource.New(resource.Dependencies{
 		Store: newResourceTestStore(repo, svc), Settings: resourceTestSettings{repo: repo, host: svc}, Quota: resourceTestQuota{host: svc}, Policy: resourceTestPolicy{host: svc},
 		Locker: svc.ResourceStorageLocker(), Worker: svc.WorkerRuntime(), DataDir: dataDir, WorkerID: svc.ResourceWorkerID(),
-		SigningKey: svc.ResourceSigningKey, RuntimeSetting: svc.StorageSettingWithRuntimePolicy, OpenPlayback: svc.OpenResourcePlaybackRange,
+		SigningKey: svc.SettingsEncryptionKey, RuntimeSetting: svc.StorageSettingWithRuntimePolicy, OpenPlayback: svc.OpenResourcePlaybackRange,
 		StartPlayback: svc.MaybeStartPlaybackTranscode, Activity: svc.RecordResourceActivity, AppearanceReferences: svc.ResourceAppearanceReferences,
 		CleanupAnnouncementDrafts: func() { svc.AnnouncementSupport.CleanupStaleAnnouncementImageDrafts() }, DeleteArchivedAsset: svc.Canvas().DeleteUserAsset,
 		RecordStorageResult: func(key string, err error) {

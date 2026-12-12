@@ -112,7 +112,7 @@ func (h step16AuthHost) SettingsEncryptionKey() ([]byte, error) {
 	if h.svc == nil {
 		return nil, secret.ErrUnavailable
 	}
-	return h.svc.ResourceSigningKey()
+	return h.svc.SettingsEncryptionKey()
 }
 
 func (h step16AuthHost) BrandName() string {

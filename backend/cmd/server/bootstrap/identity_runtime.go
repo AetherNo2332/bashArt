@@ -109,7 +109,7 @@ func newIdentityRuntime(repo *repository.Repository, svc *Host, plugins *plugina
 		requireAdmin:  svc.RequireAdmin,
 		encrypt:       svc.EncryptSettingSecret,
 		decrypt:       svc.DecryptSettingSecret,
-		encryptionKey: svc.ResourceSigningKey,
+		encryptionKey: svc.SettingsEncryptionKey,
 		brandName: func() string {
 			if svc.AppearanceRuntime == nil {
 				return auth.DefaultBrandName
