@@ -9,10 +9,11 @@ import (
 	"sort"
 	"strings"
 
+	"yingce/backend/cmd/internal/modelmigration"
 	"yingce/backend/internal/database"
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 
 	"gorm.io/gorm"
 )
@@ -61,9 +62,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	svc := service.New(repo, os.Getenv("CANVAS_BACKEND_DATA_DIR"))
+	svc, err := modelmigration.New(repo, os.Getenv("CANVAS_BACKEND_DATA_DIR"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer svc.Close()
 	for _, plan := range plans {
-		if _, err := svc.SaveAdminLogicalModel(actor, plan.logicalModel.ID, service.LogicalModelRequest{
+		if _, err := svc.SaveAdminLogicalModel(actor, plan.logicalModel.ID, logicalmodel.LogicalModelRequest{
 			Code:                 plan.logicalModel.Code,
 			Name:                 plan.logicalModel.Name,
 			Icon:                 plan.logicalModel.Icon,

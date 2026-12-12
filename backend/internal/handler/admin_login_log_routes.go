@@ -12,7 +12,7 @@ func loginRequestContext(c *gin.Context) service.LoginContext {
 }
 
 // 补充 JSON 校验和频控等在认证域调用之前被拒绝的请求；不读取或保存原始请求正文。
-func rejectedLoginAudit(svc *service.Service, method string) gin.HandlerFunc {
+func rejectedLoginAudit(svc RejectedLoginRecorder, method string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Next()
 		if c.Writer.Status() < 400 || c.GetBool("login_audit_handled") {
@@ -24,7 +24,9 @@ func rejectedLoginAudit(svc *service.Service, method string) gin.HandlerFunc {
 	}
 }
 
-func registerAdminLoginLogRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAdminLoginLogRoutes(r *gin.RouterGroup, svc LoginLogsHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
 	r.GET("/admin/login-logs", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
 		if err != nil {
@@ -41,7 +43,7 @@ func registerAdminLoginLogRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		query := service.LoginLogQuery{Keyword: c.Query("keyword"), Event: c.Query("event"), Method: c.Query("method"), Result: c.Query("result"), IP: c.Query("ip"), From: c.Query("from"), To: c.Query("to")}
-		result, err := svc.AdminLoginLogs(actor, query, page, limit)
+		result, err := svc.AdminLoginLogsRaw(actor, query, page, limit)
 		if err != nil {
 			failService(c, err)
 			return
@@ -54,7 +56,7 @@ func registerAdminLoginLogRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		event, err := svc.AdminLoginLog(actor, c.Param("id"))
+		event, err := svc.AdminLoginLogRaw(actor, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return

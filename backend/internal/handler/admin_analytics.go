@@ -10,7 +10,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterAdminAnalyticsRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAdminAnalyticsRoutes(r *gin.RouterGroup, svc AnalyticsHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
 	r.GET("/admin/analytics/overview", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -70,7 +72,7 @@ func RegisterAdminAnalyticsRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		items, err := svc.AdminModelPricings(user)
+		items, err := svc.AdminModelPricingsRaw(user)
 		if err != nil {
 			failService(c, err)
 			return
@@ -97,7 +99,11 @@ func RegisterAdminAnalyticsRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 }
 
-func saveModelPricing(c *gin.Context, svc *service.Service, id string) {
+func saveModelPricing(c *gin.Context, svc AnalyticsHTTPPort, id string) {
+	if err := step14PortError(svc); err != nil {
+		failService(c, err)
+		return
+	}
 	user, err := currentUser(c, svc)
 	if err != nil {
 		failService(c, err)
@@ -108,7 +114,7 @@ func saveModelPricing(c *gin.Context, svc *service.Service, id string) {
 		fail(c, http.StatusBadRequest, err)
 		return
 	}
-	pricing, err := svc.SaveModelPricing(user, id, req)
+	pricing, err := svc.SaveModelPricingRaw(user, id, req)
 	if err != nil {
 		failService(c, err)
 		return

@@ -1,5 +1,11 @@
 # PR189 施工合同入库：实施合同与设计口径（D0）
 
+> **现状校正（2026-12-11）**：本文是 D0 合同与设计口径，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：§7 与 §203 把 `scripts/verification-policy.mjs` 登记 `canvas/tasks` 旧路径列为待修债务——`internal/canvas/tasks` 路径确实不存在（用 `canvas/commands` + `canvas/application` + `task/canvasbinding`），但该项已不再是唯一残留：`verification-policy.mjs:133,136` 现仍登记 `backend/internal/app/service.go` 与 `app/task_`（目录已删除）。
+> 已过时：§319–321 的 `backend/internal/app/generation_bridge.go`、`app/model_capability.go` 坐标；`internal/app` 已于 step 18 删除（`app_shrink_baseline.json` = `target: 0`），实现现位于 `generation/**` 与 `agent/**`。
+> 仍有效：D0/D1/D2 的验收边界与 `tasks.canvas_id` 随 schema v117 落地的事实。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > **当前执行口径（R14–R16）：**D0/D1 的历史复审已 PASS；D2 起由协调 Codex 主会话独立复审，当前 D2 为 BLOCKED 修复轮。用户要求先创建 Draft PR #3 并将文档入 PR；D3–D5 暂停，D2 修复复核与最终精确版本隔离 VM full 门禁保留。详见 §11 及 [D2 独立复审](pr189-d2-independent-review.md)。下列 D0 原始状态与历史署名保留。
 
 > 日期：2026-12-06

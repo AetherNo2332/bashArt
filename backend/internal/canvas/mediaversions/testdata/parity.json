@@ -112,7 +112,7 @@
           "status": "success",
           "taskId": "t0",
           "producedModel": "m0",
-          "composerContent": "draft"
+          "prompt": "draft"
         }
       },
       "args": {
@@ -144,7 +144,6 @@
             "status": "success",
             "taskId": "t1",
             "producedModel": "m1",
-            "composerContent": "draft",
             "content": "/api/resources/new/file",
             "storageKey": "resource:new",
             "mimeType": "image/png",
@@ -166,7 +165,8 @@
                 },
                 "generation": {
                   "producedModel": "m0",
-                  "taskId": "t0"
+                  "taskId": "t0",
+                  "prompt": "draft"
                 }
               },
               {
@@ -2719,7 +2719,6 @@
           "versionOfNodeId": "root",
           "versionLabel": "B",
           "versionPrimary": true,
-          "composerContent": "draft",
           "parentId": "group"
         }
       },
@@ -2741,10 +2740,9 @@
             "mimeType": "image/png",
             "naturalWidth": 600,
             "naturalHeight": 900,
-            "prompt": "keep prompt",
             "status": "success",
             "producedModel": "m1",
-            "composerContent": "draft",
+            "prompt": "keep prompt",
             "parentId": "group",
             "taskDurationMs": 42,
             "copiedFromNodeId": "n",

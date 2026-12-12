@@ -31,6 +31,18 @@ func decodeCanvasMutationReceipt(raw string, result *UserDataSummary) error {
 	return json.Unmarshal([]byte(raw), result)
 }
 
+// publicCanvasWriteReceipt 把一次写产生的内部 Receipt 投影为公共事件结构
+// commands.CanvasEvent，与 GET /canvas-projects/:id/events 的读面同一 schema。
+// occurredAt 取本次 commit 的 row.UpdatedAt（与事件行 CreatedAt 同源），不新造时钟；
+// 幂等重放的零值 Receipt 返回 nil，不伪造事件或时间戳。
+func publicCanvasWriteReceipt(r commands.Receipt, occurredAt time.Time) *commands.CanvasEvent {
+	if r.OperationID == "" {
+		return nil
+	}
+	event := commands.NewCanvasEvent(r.EventWatermark(), r.OperationID, r.ActorKind, r.Changes, occurredAt)
+	return &event
+}
+
 func validateCanvasOperationsRequest(req CanvasOperationsRequest) error {
 	if req.MutationID == "" || len(req.MutationID) > 160 || len(req.Operations) == 0 || len(req.Operations) > 500 {
 		return kernel.BadAuthRequest("画布操作请求 ID、操作内容或批次大小无效")
@@ -70,11 +82,18 @@ func (s *Service) ApplyUserCanvasOperations(userID, canvasID string, req CanvasO
 	}
 	digest := CanvasOperationsDigest(req)
 	var result UserDataSummary
+	var committed commands.DocumentCommitResult
 	err = s.host.WithStorageLock(func() error {
-		_, err := s.commandService().CommitDocument(context.Background(), s.browserOperationsCommitRequest(userID, canvasID, req, digest, quota, &result))
+		var err error
+		committed, err = s.commandService().CommitDocument(context.Background(), s.browserOperationsCommitRequest(userID, canvasID, req, digest, quota, &result))
 		return err
 	})
 	if err == nil {
+		var occurredAt time.Time
+		if committed.Row != nil {
+			occurredAt = committed.Row.UpdatedAt
+		}
+		result.Receipt = publicCanvasWriteReceipt(committed.Receipt, occurredAt)
 		return result, nil
 	}
 	switch {

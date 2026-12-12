@@ -158,7 +158,7 @@ func mergePatchIsStructural(op Operation, registry *capability.Registry, doc Doc
 	descriptor, _ := registry.ResolveNode(text(node["type"]), text(meta["workflowKind"]))
 	for alias := range op.Patch {
 		path := descriptor.PatchFields[alias].Path
-		for _, prefix := range []string{"metadata.inputBindings", "metadata.generationSpec", "metadata.supersededByNodeId", "metadata.drawing", "metadata.storyboard", "metadata.batchTable", "metadata.mediaConversion"} {
+		for _, prefix := range []string{"metadata.inputBindings", "metadata.generationSettings", "metadata.supersededByNodeId", "metadata.drawing", "metadata.storyboard", "metadata.batchTable", "metadata.mediaConversion"} {
 			if strings.HasPrefix(path, prefix) {
 				return true
 			}
@@ -214,7 +214,7 @@ func guardedReferenceOwner(node map[string]any, paths map[string]bool) bool {
 	}
 	meta, _ := node["metadata"].(map[string]any)
 	owner := false
-	for _, field := range []string{"generationSpec", "inputBindings"} {
+	for _, field := range []string{"generationSettings", "inputBindings"} {
 		if _, exists := meta[field]; exists {
 			owner = true
 			if !paths["metadata."+field] {

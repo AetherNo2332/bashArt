@@ -1,8 +1,11 @@
 # 专题 E · 第三顶级目录 `backend/internal/agent/`、`cloud_agent` 四向分流与 `app` 清零施工方案
 
+> **现状校正（2026-12-11）**：本文是 2026-12-08 的施工方案快照，目标已达成：`backend/internal/agent/` 已建立（根包 3 个生产文件 + 45 个子包），`internal/app` 已删除（step 18，`9aada8da2`），`app_shrink_baseline.json` 为 `target:0` / `files:[]`。§3「`internal/app` 全量清零 624 → 0」与「剩余 224 文件处置映射」为当时计划，已完成。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)，验证口径见 [验证手册](./verification-playbook-2026-12-11.md)。
+
 > 日期：2026-12-08
 > 分支：`codex/phase2-o3-de`（基线 `c231578e6`）
-> 上游裁决：[agent-cloudagent-capability-split-audit-2026-12-07.md](./agent-cloudagent-capability-split-audit-2026-12-07.md) §9.3、§11、§12.4–§12.5（**F1–F5**）
+> 上游裁决：[agent-cloudagent-capability-split-audit-2026-12-07.md](./agent-cloudagent-capability-split-audit-2026-12-07.md) §9.3、§11、§12.4–§12.5（**F1–F5**）；其中 **F1 已被 2026-12-09 裁决取代**，见 [domain-level-tool-schema-variants-2026-12-09.md](./domain-level-tool-schema-variants-2026-12-09.md)（§1 第 1 条已更新，F2–F5 不变）
 > 前置依赖：**O3 能力包依赖方向守卫（Stage 0）已合入**；与专题 D 在文件级写集严格隔离下可分段并发，最终装配段依赖专题 D
 
 ---
@@ -11,7 +14,7 @@
 
 本专题严格执行 `7722c3c63` §12 的五项终审裁决：
 
-1. **F1（工具编排不分裂）**：工具选择保持“平台全集超集 + 编译期静态配方（`TOOL_SCHEMA.json` v31 + byte-hash 缓存）”；**禁止**为 `canvas`/`drama`/`ecommerce` 新造独立 tool schema 变体或覆盖规则。
+1. **F1（工具编排不分裂）——12-09 裁决已翻转口径**：旧 F1 要求“平台全集超集 + 编译期静态配方（`TOOL_SCHEMA.json` v31 + byte-hash 缓存）”，并**禁止**为 `canvas`/`drama`/`ecommerce` 新造独立 tool schema 变体或覆盖规则（历史口径，保留作演进轨迹）。**现行口径**：平台全集不存在，改为**每个业务域一份域级 tool 全集**，域下具体事务从所属域全集**选级**，且**允许域包自带 schema 变体**；配方按域组织、缓存键按域隔离、schema 导出与比对按域拆分。工具编排“不分裂”的稳定性目标不变，但手段从“共享平台全集”改为“每域自有全集 + 域内选级”。裁决与影响面见 [domain-level-tool-schema-variants-2026-12-09.md](./domain-level-tool-schema-variants-2026-12-09.md)。**F2–F5（含本条下方的 O3 铁律）不受影响**；tool 体系改造属后续独立施工批次，本专题不据此改代码。
 2. **F2（Go / Pi 双脑分工不变）**：Pi 负责 Harness 与 `compact()` 机制；Go 负责权限、计费、通道、凭证、Canvas 写盘与 Checkpoint 业务事实。
 3. **F3 / F4（`internal/app` 全量清零，四步走）**：不留“可接受的胶水层”，以 `app_shrink_baseline.json` 归零为终局：
    - ① `cmd/server` 直接装配所有包；

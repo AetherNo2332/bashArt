@@ -20,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -47,7 +48,9 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	svc.StartWorker()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -87,10 +90,13 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 			body, _ := io.ReadAll(io.LimitReader(c.Request.Body, 2<<20))
 			c.Request.Body = io.NopCloser(bytes.NewReader(body))
 			var input service.PiModelStepRequest
+			var canonical struct {
+				SystemPrompt string `json:"systemPrompt"`
+			}
 			var execution model.CloudAgentExecution
 			var state struct{ Canonical struct{ SystemPrompt string } }
-			if json.Unmarshal(body, &input) == nil && db.First(&execution, "id = ?", c.Param("id")).Error == nil && json.Unmarshal([]byte(execution.StateJSON), &state) == nil {
-				expected, actual := strings.TrimSpace(state.Canonical.SystemPrompt), input.Canonical.SystemPrompt
+			if json.Unmarshal(body, &input) == nil && json.Unmarshal(input.Canonical, &canonical) == nil && db.First(&execution, "id = ?", c.Param("id")).Error == nil && json.Unmarshal([]byte(execution.StateJSON), &state) == nil {
+				expected, actual := strings.TrimSpace(state.Canonical.SystemPrompt), canonical.SystemPrompt
 				prefix := 0
 				for prefix < min(len(expected), len(actual)) && expected[prefix] == actual[prefix] {
 					prefix++
@@ -101,7 +107,7 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 		}
 		c.Next()
 	})
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
 	server := httptest.NewServer(router)
 	defer server.Close()
 	request := service.CloudAgentRequest{CanvasID: "claim-canvas", Prompt: "Add the authorized recovery test note.", Model: "text-e2e", ChannelID: "sdk-text", ChannelModelKey: "text-e2e", PermissionMode: "auto", ContextScope: []string{"canvas"}, IdempotencyKey: "wake-claim-recovery"}
@@ -122,8 +128,14 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 	if err := json.Unmarshal([]byte(admitted.StateJSON), &stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored.Canonical.SystemPrompt != winner.snapshot.Canonical.SystemPrompt {
-		t.Fatalf("claim changed frozen policy: stored=%x snapshot=%x", sha256.Sum256([]byte(stored.Canonical.SystemPrompt)), sha256.Sum256([]byte(winner.snapshot.Canonical.SystemPrompt)))
+	var snapshotCanonical struct {
+		SystemPrompt string `json:"systemPrompt"`
+	}
+	if err := json.Unmarshal(winner.snapshot.Canonical, &snapshotCanonical); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Canonical.SystemPrompt != snapshotCanonical.SystemPrompt {
+		t.Fatalf("claim changed frozen policy: stored=%x snapshot=%x", sha256.Sum256([]byte(stored.Canonical.SystemPrompt)), sha256.Sum256([]byte(snapshotCanonical.SystemPrompt)))
 	}
 	t.Logf("claim policy equals persisted policy: bytes=%d sha256=%x", len(stored.Canonical.SystemPrompt), sha256.Sum256([]byte(stored.Canonical.SystemPrompt)))
 	assertWakeClaimLease(t, db, winner, 1)

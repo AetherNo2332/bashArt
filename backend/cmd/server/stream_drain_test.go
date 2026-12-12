@@ -19,18 +19,18 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/handler"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
 
 func TestServerDrainClosesSubscriptionsAndFinishesOrdinaryRequest(t *testing.T) {
-	status := newSystemStatus(nil, nil)
+	status := newSystemStatus(nil, nil, nil)
 	router := gin.New()
 	router.Use(status.drainEventStreams)
 	for _, path := range []string{"/internal-agent/events", "/api/agent/runs/:id/events", "/api/tasks/:id/text-events"} {
@@ -137,17 +137,22 @@ func TestServerDrainClosesRealSSERoutesAndFinishesOrdinaryWrite(t *testing.T) {
 		}
 	}
 
-	svc := service.New(repository.New(db), t.TempDir())
+	repo := repository.New(db)
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repo, dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
-	handler.ConfigureRuntime(svc)
+	if err := prepareTaskServices(svc, repo, dataDir); err != nil {
+		t.Fatal(err)
+	}
+	handler.ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { handler.ConfigureRuntime(nil) })
 
-	status := newSystemStatus(db, svc)
+	status := newSystemStatus(db, &svc.Process, svc.ValidateRuntime)
 	router := gin.New()
 	router.Use(status.drainEventStreams)
 	api := router.Group("/api")
-	handler.RegisterCanvasAPI(api, svc)
-	handler.RegisterInternalAgentRoutes(router, svc)
+	handler.RegisterCanvasAPI(api, newCanvasAPIPorts(svc.HostRepository(), dataDir, svc, nil, nil))
+	handler.RegisterInternalAgentRoutes(router, internalAgentPorts(svc))
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
@@ -472,8 +477,8 @@ func prepareDrainProcessDatabase(t *testing.T, path string, dataDir string) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), dataDir)
-	if err := initializeBuiltinCatalogs(svc); err != nil {
+	svc := bootstrap.New(repository.New(db), dataDir)
+	if err := prepareTaskServices(svc, svc.HostRepository(), dataDir); err != nil {
 		_ = svc.Close()
 		t.Fatal(err)
 	}

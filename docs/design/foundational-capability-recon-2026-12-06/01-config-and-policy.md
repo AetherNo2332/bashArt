@@ -1,5 +1,8 @@
 # PR3 配置与策略基础能力缺口侦察
 
+> **现状校正（2026-12-11）**：本文是 2026-12-06 的只读侦察快照，基线 `827416222`。侦察的配置/策略缺口现已落地为 `backend/internal/config`、`backend/internal/policysettings`（含 `responseinterception`、`secret`、`websearch`）与 `backend/internal/platform`；文中 `app/*.go` 证据路径已随 `internal/app` 删除（step 18，`9aada8da2`）。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 - 日期：2026-12-06
 - 工作树：`F:\Trae projects\open-ai-canvas-pr3`
 - 分支：`codex/pr3-takeover`

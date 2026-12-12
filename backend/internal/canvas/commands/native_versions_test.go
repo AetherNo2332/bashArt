@@ -3,7 +3,7 @@ package commands
 import "testing"
 
 func TestAddNodeCarriesCopyProvenance(t *testing.T) {
-	d := fixture(t, `{"id":"canvas","nodes":[{"id":"source","type":"text","title":"Text","position":{"x":0,"y":0},"metadata":{"content":"answer","prompt":"question resource","composerContent":"question @图片1","model":"gpt","generationMode":"text","status":"success","taskId":"completed-task","extension":{"keep":true}}}],"connections":[]}`)
+	d := fixture(t, `{"id":"canvas","nodes":[{"id":"source","type":"text","title":"Text","position":{"x":0,"y":0},"metadata":{"content":"answer","prompt":"question @图片1","model":"gpt","generationMode":"text","status":"success","taskId":"completed-task","extension":{"keep":true}}}],"connections":[]}`)
 	content := "answer"
 	x, y := 36.0, 36.0
 	result, err := Plan(d, command(Operation{Type: "add_node", ID: "copy", NodeType: "text", Content: &content, CopiedFromNodeID: "source", X: &x, Y: &y}), ownerContext())
@@ -14,7 +14,7 @@ func TestAddNodeCarriesCopyProvenance(t *testing.T) {
 	if metadata["copiedFromNodeId"] != "source" {
 		t.Fatalf("copy provenance was not persisted: %#v", metadata)
 	}
-	if metadata["prompt"] != "question resource" || metadata["composerContent"] != "question @图片1" || metadata["model"] != "gpt" || metadata["generationMode"] != "text" {
+	if metadata["prompt"] != "question @图片1" || metadata["model"] != "gpt" || metadata["generationMode"] != "text" {
 		t.Fatalf("copied text generation metadata was not preserved: %#v", metadata)
 	}
 	if metadata["content"] != "answer" || metadata["status"] != "success" || metadata["taskId"] != nil {
@@ -72,7 +72,7 @@ func TestAddNodeCopyProvenanceRemapsSelfReferencesPerCopy(t *testing.T) {
 }
 
 func TestAddNodeCopyProvenanceRemapsReferencesAcrossBatch(t *testing.T) {
-	d := fixture(t, `{"id":"canvas","nodes":[{"id":"source-a","type":"text","title":"A","position":{"x":0,"y":0},"metadata":{"content":"A","referenceSetId":"source-b","pluginNodeId":"source-a","extension":{"peerNodeId":"source-a"},"videoFrameSourceNodeId":"source-b","batchInputNodeIds":["source-a","source-b","external"],"generationSpec":{"referenceBindings":[{"nodeId":"source-b"}]},"inputBindings":[{"nodeId":"source-b"}]}},{"id":"source-b","type":"text","title":"B","position":{"x":100,"y":0},"metadata":{"content":"B"}}],"connections":[]}`)
+	d := fixture(t, `{"id":"canvas","nodes":[{"id":"source-a","type":"text","title":"A","position":{"x":0,"y":0},"metadata":{"content":"A","referenceSetId":"source-b","pluginNodeId":"source-a","extension":{"peerNodeId":"source-a"},"videoFrameSourceNodeId":"source-b","batchInputNodeIds":["source-a","source-b","external"],"generationSettings":{"referenceBindings":[{"nodeId":"source-b"}]},"inputBindings":[{"nodeId":"source-b"}]}},{"id":"source-b","type":"text","title":"B","position":{"x":100,"y":0},"metadata":{"content":"B"}}],"connections":[]}`)
 	contentA, contentB := "A", "B"
 	result, err := Plan(d, command(
 		Operation{Type: "add_node", ID: "copy-a", NodeType: "text", Content: &contentA, CopiedFromNodeID: "source-a"},
@@ -95,9 +95,9 @@ func TestAddNodeCopyProvenanceRemapsReferencesAcrossBatch(t *testing.T) {
 	if len(inputIDs) != 3 || inputIDs[0] != "copy-a" || inputIDs[1] != "copy-b" || inputIDs[2] != "external" {
 		t.Fatalf("declared batch inputs were not remapped: %#v", metadata)
 	}
-	for _, field := range []string{"generationSpec", "inputBindings"} {
+	for _, field := range []string{"generationSettings", "inputBindings"} {
 		container := metadata[field]
-		if field == "generationSpec" {
+		if field == "generationSettings" {
 			container = container.(map[string]any)["referenceBindings"]
 		}
 		if maps(container)[0]["nodeId"] != "copy-b" {

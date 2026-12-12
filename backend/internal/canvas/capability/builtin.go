@@ -60,7 +60,8 @@ func BuiltinRegistry() *Registry {
 			// U3 语义级退役（2026-12-01）：行表节点类型退出 Agent 可见面。
 			// 保留 descriptor 本体、Types()/Resolve() 与全部声明字段，兼容既有画布与
 			// 冻结的 tool schema enum；模型不得再通过 canvas new / 发现面创建行表。
-			// 判据见 docs/design/audit/11-storyboard-submap-equivalence.md §6。
+			// 判据见 docs/design/script-row-table-consolidation-2026-12-11.md §1（batch-table
+			// 退役、script 收敛为唯一行表）：不得回迁行表路线。
 			Type: "batch-table", Version: "1", Label: "批量创作表", DefaultWidth: 1280, DefaultHeight: 560,
 			VisualOnly:  true,
 			Purpose:     "面向电商批量换装和创意生图的结构化任务表；每行绑定最多十组画布图片、可用 @参考图1 等位置引用编写独立提示词，也可设置全局提示词覆盖各行，并追踪生成结果。",
@@ -105,9 +106,9 @@ func BuiltinRegistry() *Registry {
 			NotIdealFor:   []string{"只有一个画面的快速试验", "一次性临时提示词", "仅需要阅读排版的普通文档"},
 			Tradeoffs:     []string{"前期录入成本高于文本节点", "但能保留镜头级结构、资产关系和后续维护能力"},
 			Actions:       []string{"read_rows", "append_row", "update_row", "remove_row", "generate_storyboard"},
-			SummaryFields: []string{"storyboard", "composerContent"}, DetailFields: []string{"storyboard", "composerContent"}, ProjectionKind: "storyboard", ProjectionField: "storyboard",
+			SummaryFields: []string{"storyboard", "prompt"}, DetailFields: []string{"storyboard", "prompt"}, ProjectionKind: "storyboard", ProjectionField: "storyboard",
 			CreateMetadata: func(content string) map[string]any {
-				return map[string]any{"status": "idle", "workflowKind": "script", "composerContent": content, "storyboard": map[string]any{"rows": []any{}, "visibleColumns": StoryboardDefaultColumnValues(), "referenceNodeIds": []any{}}}
+				return map[string]any{"status": "idle", "workflowKind": "script", "prompt": content, "storyboard": map[string]any{"rows": []any{}, "visibleColumns": StoryboardDefaultColumnValues(), "referenceNodeIds": []any{}}}
 			},
 		},
 	}
@@ -149,9 +150,9 @@ func generatedMediaDescriptor(nodeType, version, label string, width, height flo
 		Purpose: semantics.Purpose, GoodFor: semantics.GoodFor, NotIdealFor: semantics.NotIdealFor,
 		Tradeoffs: semantics.Tradeoffs, Actions: semantics.Actions,
 		InputKind: nodeType, GenerationMode: generationMode, Connection: connection, CanUpdate: true,
-		SummaryFields:  []string{"prompt", "composerContent", "assetTags", "referenceNodeIds"},
-		DetailFields:   []string{"prompt", "composerContent", "assetTags", "referenceNodeIds"},
-		PatchFields:    editableNodeFields("metadata.composerContent", "下一版提示词", "下次生成使用的提示词草稿；不覆盖已提交提示词或媒体结果"),
+		SummaryFields:  []string{"prompt", "assetTags", "referenceNodeIds"},
+		DetailFields:   []string{"prompt", "assetTags", "referenceNodeIds"},
+		PatchFields:    editableNodeFields("metadata.prompt", "下一版提示词", "下次生成使用的提示词草稿；不覆盖已提交提示词或媒体结果"),
 		CreateMetadata: generatedMetadata,
 	}
 }
@@ -225,5 +226,5 @@ func positionPatchFields() map[string]PatchField {
 }
 
 func generatedMetadata(prompt string) map[string]any {
-	return map[string]any{"content": "", "prompt": prompt, "composerContent": prompt, "status": "idle"}
+	return map[string]any{"content": "", "prompt": prompt, "status": "idle"}
 }

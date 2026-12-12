@@ -4,10 +4,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"yingce/backend/internal/ecommerceagent"
-	"yingce/backend/internal/service"
 )
 
-func registerEcommerceAgentPlanningRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerEcommerceAgentPlanningRoutes(r *gin.RouterGroup, svc EcommerceAgentPlanningPort) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
 	r.POST("/agent/quote", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -20,7 +21,7 @@ func registerEcommerceAgentPlanningRoutes(r *gin.RouterGroup, svc *service.Servi
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		quote, err := svc.QuoteEcommerceAgent(user.ID, req)
+		quote, err := svc.QuoteEcommerceAgentRaw(user.ID, req)
 		if err != nil {
 			ecommerceAgentFailure(c, err)
 			return
@@ -81,7 +82,7 @@ func registerEcommerceAgentPlanningRoutes(r *gin.RouterGroup, svc *service.Servi
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.HelpWriteEcommerceAgent(c.Request.Context(), user.ID, req.Text, req.Platform, req.Language)
+		result, err := svc.HelpWriteEcommerceAgentRaw(c.Request.Context(), user.ID, req.Text, req.Platform, req.Language)
 		if err != nil {
 			ecommerceAgentFailure(c, err)
 			return
@@ -100,7 +101,7 @@ func registerEcommerceAgentPlanningRoutes(r *gin.RouterGroup, svc *service.Servi
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		view, err := svc.GenerateEcommerceAgent(c.Request.Context(), user.ID, req, func(ecommerceagent.Event) error { return nil })
+		view, err := svc.GenerateEcommerceAgentRaw(c.Request.Context(), user.ID, req, func(EcommerceAgentEvent) error { return nil })
 		if err != nil {
 			ecommerceAgentFailure(c, err)
 			return

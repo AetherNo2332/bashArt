@@ -7,6 +7,7 @@ import { mergedImageCapabilityConfig, resolveModelGenerationDefaults } from "@/l
 import type { AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
 import { getGenerationResourceNodes } from "./canvas-resource-references";
+import { generationOptionString, synchronizeGenerationSettings } from "./generation-contract";
 
 export type ImageDimensions = { width: number; height: number };
 export type ImageSizeSelection = { size: string; quality?: string; imageResolution?: string };
@@ -41,7 +42,8 @@ export function followsReferenceImageSize(node: CanvasNodeData | undefined) {
     if (node?.type !== CanvasNodeType.Image) return false;
     const metadata = node.metadata;
     if (metadata?.imageSizeSource === "user") return false;
-    return !metadata?.size || metadata.size.trim().toLowerCase() === "auto" || metadata.imageSizeSource === "default" || metadata.imageSizeSource === "reference";
+    const size = generationOptionString(node, "size");
+    return !size || size.trim().toLowerCase() === "auto" || metadata?.imageSizeSource === "default" || metadata?.imageSizeSource === "reference";
 }
 
 export function withReferenceImageSize(config: AiConfig, node: CanvasNodeData, model: string, reference: ImageDimensions | undefined): CanvasNodeData {
@@ -52,11 +54,13 @@ export function withReferenceImageSize(config: AiConfig, node: CanvasNodeData, m
         config,
         model,
         "image",
-        { size: metadata.size, quality: metadata.quality, imageResolution: metadata.imageResolution },
+        { size: generationOptionString(node, "size"), quality: generationOptionString(node, "quality"), imageResolution: generationOptionString(node, "imageResolution") },
         { size: config.size, quality: config.quality, imageResolution: config.imageResolution },
     );
     const selection = referenceImageSizeSelection(config, model, reference, current);
-    return selection ? { ...node, metadata: { ...metadata, ...selection } } : node;
+    // 门面以 generationSettings.options 为真源；这里必须同步写合同，否则平铺镜像更新后
+    // 读点仍会遇到旧 spec 里的 size，面板与提交尺寸分叉。
+    return selection ? synchronizeGenerationSettings(node, { ...selection }) : node;
 }
 
 /** 按模型（同名模型组）的尺寸选项为参考图挑选宽高比，返回值与尺寸选择器点击预设时提交的字段一致。 */

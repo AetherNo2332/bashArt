@@ -2,7 +2,32 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 // Bun 直接执行 TypeScript 测试时需要保留扩展名；生产 tsconfig 不包含 test/。
-import { DEFAULT_VIDEO_PROMPT_MAX_CHARS, defaultModelCapabilityConfig, normalizeImageValue, normalizeVideoValue } from "../src/lib/model-capabilities.ts";
+import { AUDIO_SPEED_LIMITS, DOUBAO_AUDIO_FORMAT_VALUES, DOUBAO_AUDIO_VOICES, OPENAI_AUDIO_FORMAT_VALUES, OPENAI_AUDIO_VOICE_IDS } from "../src/lib/canvas/generation-contract.generated.ts";
+import { normalizeGenerationCount } from "../src/lib/generation-batch-limit.ts";
+import {
+    DEFAULT_VIDEO_PROMPT_MAX_CHARS,
+    AUDIO_SPEED_LIMITS as EXPORTED_SPEED_LIMITS,
+    DOUBAO_AUDIO_FORMAT_VALUES as EXPORTED_DOUBAO_FORMATS,
+    DOUBAO_AUDIO_VOICES as EXPORTED_DOUBAO_VOICES,
+    OPENAI_AUDIO_FORMAT_VALUES as EXPORTED_OPENAI_FORMATS,
+    OPENAI_AUDIO_VOICE_IDS as EXPORTED_OPENAI_VOICES,
+    defaultModelCapabilityConfig,
+    normalizeImageValue,
+    normalizeVideoValue,
+} from "../src/lib/model-capabilities.ts";
+
+// 前端只从后端 codegen 产物读取渠道静态值域；model-capabilities 仅做再导出，
+// 两份引用必须指向同一对象（出现本地拷贝时这里会失败）。
+test("audio value domains are re-exported from the generation contract artifact", () => {
+    assert.equal(EXPORTED_OPENAI_VOICES, OPENAI_AUDIO_VOICE_IDS);
+    assert.equal(EXPORTED_OPENAI_FORMATS, OPENAI_AUDIO_FORMAT_VALUES);
+    assert.equal(EXPORTED_DOUBAO_FORMATS, DOUBAO_AUDIO_FORMAT_VALUES);
+    assert.equal(EXPORTED_DOUBAO_VOICES, DOUBAO_AUDIO_VOICES);
+    assert.equal(EXPORTED_SPEED_LIMITS, AUDIO_SPEED_LIMITS);
+    for (const field of ["value", "label", "scene", "language"]) {
+        assert.ok(Object.hasOwn(DOUBAO_AUDIO_VOICES[0], field));
+    }
+});
 import { imageTierAvailable, imageResolutionTiers } from "../src/lib/image-size-presets.ts";
 import { workflowFieldIsRatioChoices } from "../src/lib/model-capabilities-workflow.ts";
 
@@ -130,5 +155,35 @@ test("Kacang protocol selection uses the supplier ratio and reference contracts"
         assert.equal(imageTierAvailable(image, "2k"), false);
         assert.equal(imageTierAvailable(image, "4k"), false);
         assert.deepEqual(normalizeImageValue(image, { size: "bad", quality: "high", transparentBackground: "true", count: "4" }), { size: ratio, quality: "1k", transparentBackground: "false", count: "1" });
+    }
+});
+
+// count 是拆单数：负数、0、非数字一律回落 1，绝不取绝对值（否则 -3 会被静默当成「生成 3 张」）。
+// 上限是模型单次出图上限 profile.maxOutputs，与画布拆单上限 MAX_GENERATION_BATCH 是两套语义。
+test("normalizeImageValue clamps count to model maxOutputs and never abs-negates invalid input", () => {
+    const profile = defaultModelCapabilityConfig("gemini-image").image!;
+    assert.equal(profile.maxOutputs, 4);
+
+    // 负数回落 1。
+    assert.equal(normalizeImageValue(profile, { count: "-3" }).count, "1");
+    // 上限是模型单次出图上限，不是画布拆单上限 15。
+    assert.equal(normalizeImageValue(profile, { count: "99" }).count, "4");
+    // 非数字回落 1（NaN 分支不受去掉 Math.abs 影响）。
+    assert.equal(normalizeImageValue(profile, { count: "abc" }).count, "1");
+    // 至少 1 张，0 回落 1。
+    assert.equal(normalizeImageValue(profile, { count: "0" }).count, "1");
+    // 小数向下取整。
+    assert.equal(normalizeImageValue(profile, { count: "2.9" }).count, "2");
+    // 缺省回落 1。
+    assert.equal(normalizeImageValue(profile, {}).count, "1");
+});
+
+// 这一条是本批核心守卫：锁住 normalizeImageValue 与 normalizeGenerationCount 不再分叉。
+test("normalizeImageValue count agrees with normalizeGenerationCount for every input shape", () => {
+    for (const protocol of ["openai-image", "gemini-image"] as const) {
+        const profile = defaultModelCapabilityConfig(protocol).image!;
+        for (const input of ["-3", "-1", "0", "1", "2", "2.9", "4", "15", "99", "abc", "", undefined]) {
+            assert.equal(Number(normalizeImageValue(profile, { count: input }).count), normalizeGenerationCount(input, profile.maxOutputs), `${protocol} count=${String(input)} must match normalizeGenerationCount`);
+        }
     }
 });

@@ -586,26 +586,13 @@ func cloudAgentMutationLatestAt(tx *gorm.DB, userID, runID, canvasID, column str
 	if err != nil {
 		return time.Time{}, err
 	}
-	switch column {
-	case "undone_at":
-		if latest.UndoneAt == nil {
-			return time.Time{}, nil
-		}
-		return *latest.UndoneAt, nil
-	default:
-		return latest.CreatedAt, nil
-	}
+	return latest.CreatedAt, nil
 }
 
 func (r *Repository) CreateCloudAgentCanvasMutation(mutation *model.CloudAgentCanvasMutation) error {
-	// A new edit creates a branch. Clear abandoned redos and insert the edit
-	// together, including callers outside the usual Agent checkpoint transaction.
+	// Keep creation times strictly ordered so chain reads remain deterministic,
+	// including callers outside the usual Agent checkpoint transaction.
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&model.CloudAgentCanvasMutation{}).
-			Where("user_id = ? AND run_id = ? AND canvas_id = ? AND status = ?", mutation.UserID, mutation.RunID, mutation.CanvasID, "undone").
-			Update("status", "discarded").Error; err != nil {
-			return err
-		}
 		previous, err := cloudAgentMutationLatestAt(tx, mutation.UserID, mutation.RunID, mutation.CanvasID, "created_at")
 		if err != nil {
 			return err
@@ -620,65 +607,6 @@ func (r *Repository) LatestCloudAgentCanvasMutation(userID, runID string) (*mode
 	err := r.db.Where("user_id = ? AND run_id = ?", userID, runID).
 		Order("created_at DESC, id DESC").First(&mutation).Error
 	return &mutation, err
-}
-
-// Include unavailable snapshots and task submissions so callers cannot skip
-// an irreversible operation to undo an earlier edit.
-func (r *Repository) CloudAgentCanvasMutationForUndo(userID, runID, canvasID string) (*model.CloudAgentCanvasMutation, error) {
-	var mutation model.CloudAgentCanvasMutation
-	err := r.db.Where("user_id = ? AND run_id = ? AND canvas_id = ? AND status IN ?", userID, runID, canvasID, []string{"applied", "not_undoable"}).
-		Order("created_at DESC, id DESC").First(&mutation).Error
-	return &mutation, err
-}
-
-// Undo timestamps form the redo stack. Older creation time breaks an equal
-// timestamp in the order needed to replay an earlier edit before a later one.
-func (r *Repository) CloudAgentCanvasMutationForRedo(userID, runID, canvasID string) (*model.CloudAgentCanvasMutation, error) {
-	var mutation model.CloudAgentCanvasMutation
-	err := r.db.Where("user_id = ? AND run_id = ? AND canvas_id = ? AND status = ?", userID, runID, canvasID, "undone").
-		Order("undone_at DESC, created_at ASC, id ASC").First(&mutation).Error
-	return &mutation, err
-}
-
-func (r *Repository) MarkCloudAgentCanvasMutationUndone(userID, runID, mutationID string, undoneAt time.Time) error {
-	// 撤销时间构成重做栈的顺序：与创建时间同理，必须严格晚于上一次撤销，
-	// 否则同一毫秒内的两次撤销会按创建时间（甚至随机 ID）重放，顺序就反了。
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		var target model.CloudAgentCanvasMutation
-		if err := tx.Select("id", "canvas_id").
-			Where("id = ? AND user_id = ? AND run_id = ?", mutationID, userID, runID).First(&target).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				// 与更新路径保持同一个冲突语义：调用方按"这一项已不可撤销"处理。
-				return ErrCreationConflict
-			}
-			return err
-		}
-		previous, err := cloudAgentMutationLatestAt(tx, userID, runID, target.CanvasID, "undone_at")
-		if err != nil {
-			return err
-		}
-		result := tx.Model(&model.CloudAgentCanvasMutation{}).
-			Where("id = ? AND user_id = ? AND run_id = ? AND status = ?", mutationID, userID, runID, "applied").
-			Updates(map[string]any{"status": "undone", "undone_at": cloudAgentMutationMonotonicAt(previous, undoneAt)})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return ErrCreationConflict
-		}
-		return nil
-	})
-}
-
-func (r *Repository) MarkCloudAgentCanvasMutationReapplied(userID, runID, mutationID string) error {
-	result := r.db.Model(&model.CloudAgentCanvasMutation{}).Where("id = ? AND user_id = ? AND run_id = ? AND status = ?", mutationID, userID, runID, "undone").Updates(map[string]any{"status": "applied", "undone_at": nil})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return ErrCreationConflict
-	}
-	return nil
 }
 
 // MarkCloudAgentFailed is a terminal CAS transition that does not read or

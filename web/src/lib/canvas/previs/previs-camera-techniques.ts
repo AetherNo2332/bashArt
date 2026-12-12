@@ -230,7 +230,7 @@ export type PrevisCameraRecipeSegment = {
 /**
  * 大师手法：一组运镜段的组合（纯数据）。
  * 后端 cloud_agent_previs_camera_recipes.go 有同一张表，Agent 用 camera_move 的 recipe 一次写入整套；
- * 两边按 backend/internal/app/testdata/previs_camera_recipes.json 的展开结果互相校验。
+ * 两边按 backend/internal/canvas/agentadapter/previs/testdata/previs_camera_recipes.json 的展开结果互相校验。
  */
 export type PrevisCameraRecipe = {
     id: string;

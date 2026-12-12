@@ -9,7 +9,6 @@ export type Options = {
     imageResolution?: string;
     imageParameters?: string;
     quality?: string;
-    count?: number;
     transparentBackground?: boolean;
     durationSeconds?: number;
     resolution?: string;
@@ -18,8 +17,6 @@ export type Options = {
     audioVoice?: string;
     audioFormat?: string;
     audioSpeed?: string;
-    audioLanguage?: string;
-    audioDialect?: string;
     audioInstructions?: string;
 };
 
@@ -34,7 +31,7 @@ export type ReferenceBinding = {
     resolution: "latest" | "snapshot";
 };
 
-export type GenerationSpec = {
+export type GenerationSettings = {
     version: number;
     mode: "image" | "video" | "audio";
     prompt: string;
@@ -44,150 +41,852 @@ export type GenerationSpec = {
     textInputMode: "prompt-only" | "append-sources";
 };
 
+export type GenerationOptionControl = "select" | "text" | "text-with-options" | "textarea" | "number" | "switch" | "size-picker" | "parameters" | "hidden";
+
 export const GENERATION_OPTION_FIELDS = [
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "size-picker",
         "kind": "string",
         "modes": [
             "image",
             "video"
         ],
         "name": "size",
-        "node": "size",
         "task": "size"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "select",
         "kind": "string",
         "modes": [
             "image"
         ],
         "name": "imageResolution",
-        "node": "imageResolution",
         "task": "imageResolution"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "parameters",
         "kind": "string",
         "modes": [
             "image"
         ],
         "name": "imageParameters",
-        "node": "imageParameters",
         "task": "imageParameters"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "select",
         "kind": "string",
         "modes": [
             "image"
         ],
         "name": "quality",
-        "node": "quality",
         "task": "quality"
     },
     {
-        "kind": "number",
-        "modes": [
-            "image"
-        ],
-        "name": "count",
-        "node": "count",
-        "task": "count"
-    },
-    {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "switch",
         "kind": "boolean",
         "modes": [
             "image"
         ],
         "name": "transparentBackground",
-        "node": "transparentBackground",
         "task": "transparentBackground"
     },
     {
+        "constraint": {
+            "min": 0,
+            "max": 86400,
+            "step": 1,
+            "allowEmpty": false
+        },
+        "control": "number",
         "kind": "number",
         "modes": [
             "video"
         ],
         "name": "durationSeconds",
-        "node": "seconds",
         "task": "videoSeconds"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "select",
         "kind": "string",
         "modes": [
             "video"
         ],
         "name": "resolution",
-        "node": "vquality",
         "task": "vquality"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "switch",
         "kind": "boolean",
         "modes": [
             "video"
         ],
         "name": "generateAudio",
-        "node": "generateAudio",
         "task": "videoGenerateAudio"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "switch",
         "kind": "boolean",
         "modes": [
             "video"
         ],
         "name": "watermark",
-        "node": "watermark",
         "task": "videoWatermark"
     },
     {
+        "constraint": {
+            "allowEmpty": true
+        },
+        "control": "text-with-options",
         "kind": "string",
         "modes": [
             "audio"
         ],
         "name": "audioVoice",
-        "node": "audioVoice",
         "task": "audioVoice"
     },
     {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "select",
         "kind": "string",
         "modes": [
             "audio"
         ],
         "name": "audioFormat",
-        "node": "audioFormat",
         "task": "audioFormat"
     },
     {
+        "constraint": {
+            "min": 0.25,
+            "max": 4,
+            "step": 0.05,
+            "allowEmpty": false
+        },
+        "control": "number",
         "kind": "string",
         "modes": [
             "audio"
         ],
         "name": "audioSpeed",
-        "node": "audioSpeed",
         "task": "audioSpeed"
     },
     {
-        "kind": "string",
-        "modes": [
-            "audio"
-        ],
-        "name": "audioLanguage",
-        "node": "audioLanguage",
-        "task": "audioLanguage"
-    },
-    {
-        "kind": "string",
-        "modes": [
-            "audio"
-        ],
-        "name": "audioDialect",
-        "node": "audioDialect",
-        "task": "audioDialect"
-    },
-    {
+        "constraint": {
+            "allowEmpty": false
+        },
+        "control": "textarea",
         "kind": "string",
         "modes": [
             "audio"
         ],
         "name": "audioInstructions",
-        "node": "audioInstructions",
         "task": "audioInstructions"
     }
 ] as const;
+
+export const GENERATION_OPTION_MIRROR_KEYS = {
+    "audioFormat": {
+        "key": "audioFormat",
+        "type": "string"
+    },
+    "audioInstructions": {
+        "key": "audioInstructions",
+        "type": "string"
+    },
+    "audioSpeed": {
+        "key": "audioSpeed",
+        "type": "string"
+    },
+    "audioVoice": {
+        "key": "audioVoice",
+        "type": "string"
+    },
+    "durationSeconds": {
+        "key": "seconds",
+        "type": "string"
+    },
+    "generateAudio": {
+        "key": "generateAudio",
+        "type": "string"
+    },
+    "imageParameters": {
+        "key": "imageParameters",
+        "type": "string"
+    },
+    "imageResolution": {
+        "key": "imageResolution",
+        "type": "string"
+    },
+    "quality": {
+        "key": "quality",
+        "type": "string"
+    },
+    "resolution": {
+        "key": "vquality",
+        "type": "string"
+    },
+    "size": {
+        "key": "size",
+        "type": "string"
+    },
+    "transparentBackground": {
+        "key": "transparentBackground",
+        "type": "string"
+    },
+    "watermark": {
+        "key": "watermark",
+        "type": "string"
+    }
+} as const;
+
+export type AudioVoiceOption = { value: string; label: string; scene: string; language: string };
+export const OPENAI_AUDIO_VOICE_IDS = ["alloy","ash","ballad","coral","echo","fable","nova","onyx","sage","shimmer","verse","marin","cedar"] as const;
+export const OPENAI_AUDIO_FORMAT_VALUES = ["mp3","wav","opus","aac","flac","pcm"] as const;
+export const DOUBAO_AUDIO_FORMAT_VALUES = ["mp3","wav","ogg_opus","pcm"] as const;
+export const DOUBAO_DEFAULT_AUDIO_VOICE = "zh_female_shuangkuaisisi_moon_bigtts";
+export const DOUBAO_AUDIO_VOICES: AudioVoiceOption[] = [
+    {
+        "value": "zh_male_lengkugege_emo_v2_mars_bigtts",
+        "label": "冷酷哥哥",
+        "scene": "多情感",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_tianxinxiaomei_emo_v2_mars_bigtts",
+        "label": "甜心小美",
+        "scene": "多情感",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_guangzhoudege_emo_mars_bigtts",
+        "label": "广州德哥",
+        "scene": "多情感",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_jingqiangkanye_emo_mars_bigtts",
+        "label": "京腔侃爷",
+        "scene": "多情感",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_linjuayi_emo_v2_mars_bigtts",
+        "label": "邻居阿姨",
+        "scene": "多情感",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_yourougongzi_emo_v2_mars_bigtts",
+        "label": "优柔公子",
+        "scene": "多情感",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_ruyayichen_emo_v2_mars_bigtts",
+        "label": "儒雅男友",
+        "scene": "多情感",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_junlangnanyou_emo_v2_mars_bigtts",
+        "label": "俊朗男友",
+        "scene": "多情感",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_beijingxiaoye_emo_v2_mars_bigtts",
+        "label": "北京小爷",
+        "scene": "多情感",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_roumeinvyou_emo_v2_mars_bigtts",
+        "label": "柔美女友",
+        "scene": "多情感",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_yangguangqingnian_emo_v2_mars_bigtts",
+        "label": "阳光青年",
+        "scene": "多情感",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_meilinvyou_emo_v2_mars_bigtts",
+        "label": "魅力女友",
+        "scene": "多情感",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_shuangkuaisisi_emo_v2_mars_bigtts",
+        "label": "爽快思思",
+        "scene": "多情感",
+        "language": "中文、英式英语"
+    },
+    {
+        "value": "zh_male_shenyeboke_emo_v2_mars_bigtts",
+        "label": "深夜播客",
+        "scene": "多情感",
+        "language": "中文"
+    },
+    {
+        "value": "en_female_candice_emo_v2_mars_bigtts",
+        "label": "美式英语 · 坎迪丝",
+        "scene": "多情感",
+        "language": "美式英语"
+    },
+    {
+        "value": "zh_female_yingyujiaoyu_mars_bigtts",
+        "label": "蒂娜老师",
+        "scene": "教育场景",
+        "language": "中文、英式英语"
+    },
+    {
+        "value": "zh_female_qinqienvsheng_moon_bigtts",
+        "label": "亲切女声",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_qingyiyuxuan_mars_bigtts",
+        "label": "阳光阿辰",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_xudong_conversation_wvae_bigtts",
+        "label": "快乐小东",
+        "scene": "通用场景",
+        "language": "中文、美式英语"
+    },
+    {
+        "value": "en_male_jason_conversation_wvae_bigtts",
+        "label": "开朗学长",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_tianmeitaozi_mars_bigtts",
+        "label": "甜美桃子",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_qingxinnvsheng_mars_bigtts",
+        "label": "清新女声",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_zhixingnvsheng_mars_bigtts",
+        "label": "知性女声",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_qingshuangnanda_mars_bigtts",
+        "label": "清爽男大",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_linjianvhai_moon_bigtts",
+        "label": "邻家女孩",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_yuanboxiaoshu_moon_bigtts",
+        "label": "渊博小叔",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_yangguangqingnian_moon_bigtts",
+        "label": "阳光青年",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_tianmeixiaoyuan_moon_bigtts",
+        "label": "甜美小源",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_qingchezizi_moon_bigtts",
+        "label": "清澈梓梓",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_jieshuoxiaoming_moon_bigtts",
+        "label": "解说小明",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_kailangjiejie_moon_bigtts",
+        "label": "开朗姐姐",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_linjiananhai_moon_bigtts",
+        "label": "邻家男孩",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_tianmeiyueyue_moon_bigtts",
+        "label": "甜美悦悦",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_xinlingjitang_moon_bigtts",
+        "label": "心灵鸡汤",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_wenrouxiaoge_mars_bigtts",
+        "label": "温柔小哥",
+        "scene": "通用场景",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_cancan_mars_bigtts",
+        "label": "灿灿",
+        "scene": "通用场景",
+        "language": "中文、美式英语"
+    },
+    {
+        "value": "zh_female_shuangkuaisisi_moon_bigtts",
+        "label": "爽快思思",
+        "scene": "通用场景",
+        "language": "中文、美式英语"
+    },
+    {
+        "value": "zh_male_wennuanahu_moon_bigtts",
+        "label": "温暖阿虎",
+        "scene": "通用场景",
+        "language": "中文、美式英语"
+    },
+    {
+        "value": "zh_male_shaonianzixin_moon_bigtts",
+        "label": "少年梓辛",
+        "scene": "通用场景",
+        "language": "中文、美式英语"
+    },
+    {
+        "value": "zh_female_yueyunv_mars_bigtts",
+        "label": "粤语小溏",
+        "scene": "趣味口音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_yuzhouzixuan_moon_bigtts",
+        "label": "豫州子轩",
+        "scene": "趣味口音",
+        "language": "河南口音"
+    },
+    {
+        "value": "zh_female_daimengchuanmei_moon_bigtts",
+        "label": "呆萌川妹",
+        "scene": "趣味口音",
+        "language": "四川口音"
+    },
+    {
+        "value": "zh_male_guangxiyuanzhou_moon_bigtts",
+        "label": "广西远舟",
+        "scene": "趣味口音",
+        "language": "广西口音"
+    },
+    {
+        "value": "zh_male_zhoujielun_emo_v2_mars_bigtts",
+        "label": "双节棍小哥",
+        "scene": "趣味口音",
+        "language": "台湾口音"
+    },
+    {
+        "value": "zh_female_wanwanxiaohe_moon_bigtts",
+        "label": "湾湾小何",
+        "scene": "趣味口音",
+        "language": "台湾口音"
+    },
+    {
+        "value": "zh_female_wanqudashu_moon_bigtts",
+        "label": "湾区大叔",
+        "scene": "趣味口音",
+        "language": "广东口音"
+    },
+    {
+        "value": "zh_male_guozhoudege_moon_bigtts",
+        "label": "广州德哥",
+        "scene": "趣味口音",
+        "language": "广东口音"
+    },
+    {
+        "value": "zh_male_haoyuxiaoge_moon_bigtts",
+        "label": "浩宇小哥",
+        "scene": "趣味口音",
+        "language": "青岛口音"
+    },
+    {
+        "value": "zh_male_beijingxiaoye_moon_bigtts",
+        "label": "北京小爷",
+        "scene": "趣味口音",
+        "language": "北京口音"
+    },
+    {
+        "value": "zh_male_jingqiangkanye_moon_bigtts",
+        "label": "京腔侃爷",
+        "scene": "趣味口音",
+        "language": "北京口音、美式英语"
+    },
+    {
+        "value": "zh_female_meituojieer_moon_bigtts",
+        "label": "妹坨洁儿",
+        "scene": "趣味口音",
+        "language": "长沙口音"
+    },
+    {
+        "value": "zh_male_naiqimengwa_mars_bigtts",
+        "label": "奶气萌娃",
+        "scene": "角色扮演",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_popo_mars_bigtts",
+        "label": "婆婆",
+        "scene": "角色扮演",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_gaolengyujie_moon_bigtts",
+        "label": "高冷御姐",
+        "scene": "角色扮演",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_aojiaobazong_moon_bigtts",
+        "label": "傲娇霸总",
+        "scene": "角色扮演",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_meilinvyou_moon_bigtts",
+        "label": "魅力女友",
+        "scene": "角色扮演",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_shenyeboke_moon_bigtts",
+        "label": "深夜播客",
+        "scene": "角色扮演",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_sajiaonvyou_moon_bigtts",
+        "label": "柔美女友",
+        "scene": "角色扮演",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_yuanqinvyou_moon_bigtts",
+        "label": "撒娇学妹",
+        "scene": "角色扮演",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_dongfanghaoran_moon_bigtts",
+        "label": "东方浩然",
+        "scene": "角色扮演",
+        "language": "中文"
+    },
+    {
+        "value": "en_male_adam_mars_bigtts",
+        "label": "美式英语 · 亚当",
+        "scene": "外语音色",
+        "language": "美式英语"
+    },
+    {
+        "value": "en_female_amanda_mars_bigtts",
+        "label": "美式英语 · 阿曼达",
+        "scene": "外语音色",
+        "language": "美式英语"
+    },
+    {
+        "value": "en_male_jackson_mars_bigtts",
+        "label": "美式英语 · 杰克逊",
+        "scene": "外语音色",
+        "language": "美式英语"
+    },
+    {
+        "value": "en_male_smith_mars_bigtts",
+        "label": "英式英语 · 史密斯",
+        "scene": "外语音色",
+        "language": "英式英语"
+    },
+    {
+        "value": "en_female_anna_mars_bigtts",
+        "label": "英式英语 · 安娜",
+        "scene": "外语音色",
+        "language": "英式英语"
+    },
+    {
+        "value": "en_female_sarah_mars_bigtts",
+        "label": "澳洲英语 · 萨拉",
+        "scene": "外语音色",
+        "language": "澳洲英语"
+    },
+    {
+        "value": "en_male_dryw_mars_bigtts",
+        "label": "澳洲英语 · 德鲁",
+        "scene": "外语音色",
+        "language": "澳洲英语"
+    },
+    {
+        "value": "multi_male_M100_conversation_wvae_bigtts",
+        "label": "西语 · 卢西亚",
+        "scene": "外语音色",
+        "language": "西语"
+    },
+    {
+        "value": "multi_zh_male_youyoujunzi_moon_bigtts",
+        "label": "日语 · 光",
+        "scene": "外语音色",
+        "language": "日语"
+    },
+    {
+        "value": "multi_female_sophie_conversation_wvae_bigtts",
+        "label": "日语 · 智美",
+        "scene": "外语音色",
+        "language": "日语、西语"
+    },
+    {
+        "value": "multi_male_xudong_conversation_wvae_bigtts",
+        "label": "日语 · 正男",
+        "scene": "外语音色",
+        "language": "日语、西语"
+    },
+    {
+        "value": "multi_female_maomao_conversation_wvae_bigtts",
+        "label": "日语 · 月",
+        "scene": "外语音色",
+        "language": "日语、西语"
+    },
+    {
+        "value": "multi_female_gaolengyujie_moon_bigtts",
+        "label": "日语 · 朱美",
+        "scene": "外语音色",
+        "language": "日语"
+    },
+    {
+        "value": "multi_male_jingqiangkanye_moon_bigtts",
+        "label": "日语 · 和音",
+        "scene": "外语音色",
+        "language": "日语、西语"
+    },
+    {
+        "value": "multi_female_shuangkuaisisi_moon_bigtts",
+        "label": "日语 · 晴子",
+        "scene": "外语音色",
+        "language": "日语、西语"
+    },
+    {
+        "value": "multi_male_wanqudashu_moon_bigtts",
+        "label": "日语 · 广志",
+        "scene": "外语音色",
+        "language": "日语、西语"
+    },
+    {
+        "value": "zh_male_M100_conversation_wvae_bigtts",
+        "label": "悠悠君子",
+        "scene": "视频配音",
+        "language": "中文、美式英语"
+    },
+    {
+        "value": "zh_female_maomao_conversation_wvae_bigtts",
+        "label": "文静毛毛",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_wenrouxiaoya_moon_bigtts",
+        "label": "温柔小雅",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_tiancaitongsheng_mars_bigtts",
+        "label": "天才童声",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_sunwukong_mars_bigtts",
+        "label": "猴哥",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_xionger_mars_bigtts",
+        "label": "熊二",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_peiqi_mars_bigtts",
+        "label": "佩奇猪",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_wuzetian_mars_bigtts",
+        "label": "武则天",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_gujie_mars_bigtts",
+        "label": "顾姐",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_yingtaowanzi_mars_bigtts",
+        "label": "樱桃丸子",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_chunhui_mars_bigtts",
+        "label": "广告解说",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_shaoergushi_mars_bigtts",
+        "label": "少儿故事",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_silang_mars_bigtts",
+        "label": "四郎",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_qiaopinvsheng_mars_bigtts",
+        "label": "俏皮女声",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_lanxiaoyang_mars_bigtts",
+        "label": "懒音绵宝",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_dongmanhaimian_mars_bigtts",
+        "label": "亮嗓萌仔",
+        "scene": "视频配音",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_jitangmeimei_mars_bigtts",
+        "label": "鸡汤妹妹",
+        "scene": "视频配音",
+        "language": "中文、美式英语"
+    },
+    {
+        "value": "zh_female_tiexinnvsheng_mars_bigtts",
+        "label": "贴心女声",
+        "scene": "视频配音",
+        "language": "中文、美式英语"
+    },
+    {
+        "value": "zh_female_mengyatou_mars_bigtts",
+        "label": "萌丫头",
+        "scene": "视频配音",
+        "language": "中文、美式英语"
+    },
+    {
+        "value": "zh_male_changtianyi_mars_bigtts",
+        "label": "悬疑解说",
+        "scene": "有声阅读",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_ruyaqingnian_mars_bigtts",
+        "label": "儒雅青年",
+        "scene": "有声阅读",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_baqiqingshu_mars_bigtts",
+        "label": "霸气青叔",
+        "scene": "有声阅读",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_qingcang_mars_bigtts",
+        "label": "擎苍",
+        "scene": "有声阅读",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_yangguangqingnian_mars_bigtts",
+        "label": "活力小哥",
+        "scene": "有声阅读",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_gufengshaoyu_mars_bigtts",
+        "label": "古风少御",
+        "scene": "有声阅读",
+        "language": "中文"
+    },
+    {
+        "value": "zh_female_wenroushunv_mars_bigtts",
+        "label": "温柔淑女",
+        "scene": "有声阅读",
+        "language": "中文"
+    },
+    {
+        "value": "zh_male_fanjuanqingnian_mars_bigtts",
+        "label": "反卷青年",
+        "scene": "有声阅读",
+        "language": "中文"
+    }
+];
+export const AUDIO_SPEED_LIMITS = {"min":0.25,"max":4,"step":0.05,"default":1} as const;

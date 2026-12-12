@@ -2,11 +2,11 @@
 
 本文件是影策仓库中 AI、自动化工具和协作者的工作约定。用户当前任务优先于本文件；本文件优先于个人习惯。所有结论应能回溯到代码、配置、测试、日志或文档，不用历史印象替代现状。
 
+**架构现状以 `docs/design/architecture-current-state-2026-12-11.md` 为准**（角色划分、依赖守卫、各包内部分层、已废弃叙述清单）。本文只写规范与约定；两者冲突时以代码、守卫和该文档为准。
+
 ## 1. 项目边界
 
 影策（`ddcat-ai/open-ai-canvas`）是面向 AI 影视与短剧创作的工作台，当前仍在快速开发。公开接口、数据结构和部署配置可能直接调整；除非任务明确要求，不为旧字段、旧 API 或旧数据增加兼容层。
-
-仓库由几个边界清晰但可独立运行的单元组成：
 
 | 单元 | 技术栈 | 入口 | 责任 |
 | --- | --- | --- | --- |
@@ -16,307 +16,188 @@
 | `docs/` | Next.js、Fumadocs、MDX | `docs/content/docs/` | 面向用户和开发者的专题文档；构建配置见 `docs/source.config.ts` |
 | `scripts/` | Bash、Python、Go、Node | `scripts/changelog.mjs` | 发布、验收和运维辅助脚本；不参与运行时，改动需保证在 CI 的 Ubuntu 环境可执行 |
 
-根目录的 `Dockerfile` 构建前端静态镜像；`nginx.conf` 托管 SPA 并代理后端。`docker-compose.dev.yml` 是源码热更新开发编排，根 `docker-compose.yml` 和 `docker-compose.local.yml` 是本地构建运行。服务器默认使用官方 Release 镜像、`docker-compose.deploy.yml`（PostgreSQL、Redis、独立 Agent、迁移服务）和宿主机 Host Updater，详细说明见 [Docker 部署](docs/content/docs/overview/docker.mdx)。
+根 `Dockerfile` 构建前端静态镜像；`nginx.conf` 托管 SPA 并代理后端。`docker-compose.dev.yml` 是源码热更新开发编排，根 `docker-compose.yml` 与 `docker-compose.local.yml` 是本地构建运行。服务器默认使用官方 Release 镜像、`docker-compose.deploy.yml`（postgres、redis、migrate、backend、agent、web、docs）和宿主机 Host Updater，见 [Docker 部署](docs/content/docs/overview/docker.mdx)。
 
 ## 2. 开始工作前
 
-文档站独立交付：`docs/Dockerfile` 构建镜像，`docs-images.yml` 按公开文档输入自动发布，`docs-deploy.yml` 在显式配置后部署官方实例。生产经 web 网关访问同域 `/docs`，管理员使用 `scripts/update-docs.sh` 通过 Host Updater 单独更新/回退，不能为文档失败重启业务或恢复数据库；具体合同见 `docs/content/docs/backend/docs-deployment.mdx`。
+文档站独立交付：`docs/Dockerfile` 构建镜像，`docs-images.yml` 按公开文档输入自动发布，`docs-deploy.yml` 在显式配置后部署官方实例。生产经 web 网关访问同域 `/docs`，管理员用 `scripts/update-docs.sh` 经 Host Updater 单独更新/回退，不能为文档失败重启业务或恢复数据库；合同见 `docs/content/docs/backend/docs-deployment.mdx`。
 
 ### Agent 本地开发
 
-云端 Agent 是独立进程：`agent/` 的 Node Pi Worker 只通过后端 `/internal-agent` 领取 `engine=pi` 的运行，模型调用、工具执行、审批、计费与画布写入都回到 Go 后端校验。后端只在 `CANVAS_AGENT_INTERNAL_TOKEN`（至少 32 字符）存在时挂载 `/internal-agent`，并用 `CANVAS_AGENT_WORKER_ID` / `CANVAS_AGENT_WORKER_TOKEN` 首次引导 Worker 身份；缺 token 时新运行一直停在 queued。
+云端 Agent 是独立进程：`agent/` 的 Node Pi Worker 只经后端 `/internal-agent` 领取 `engine=pi` 运行，模型调用、工具执行、审批、计费与画布写入都回 Go 后端校验。后端只在 `CANVAS_AGENT_INTERNAL_TOKEN`（≥32 字符）存在时挂载 `/internal-agent`，并用 `CANVAS_AGENT_WORKER_ID` / `CANVAS_AGENT_WORKER_TOKEN` 首次引导 Worker 身份；缺 token 时新运行停在 queued。
 
-- 完整联调使用 `docker compose -f docker-compose.local.yml up -d --build`（含 web、backend、agent）；根 `docker-compose.yml` 的 agent 在 `pi` profile 下，需显式 `--profile pi`。
-- 宿主机单独运行 Worker：`cd agent && npm ci --ignore-scripts && npm run build && npm start`，配置项（`CANVAS_BACKEND_INTERNAL_URL`、Worker 身份与 harness 目录）以 `.env.example` 和对应 Compose 为准；不要复制生产凭据到开发目录。
-- 工具 Schema 由后端 `go run ./cmd/export-agent-tool-schema` 生成到 `agent/harness`，改工具合同后同步制品，CI 会比对。
-
----
+- 完整联调用 `docker compose -f docker-compose.local.yml up -d --build`（web、backend、agent、docs）；根 `docker-compose.yml` 的 agent 在 `pi` profile 下，需显式 `--profile pi`。
+- 宿主机单独运行 Worker：`cd agent && npm ci --ignore-scripts && npm run build && npm start`，配置项以 `.env.example` 和对应 Compose 为准；不要复制生产凭据到开发目录。
+- 工具合同制品在 `agent/harness/`，由 `go run ./cmd/export-agent-tool-schema` 生成；改合同后同步制品，CI 比对（测试在 `backend/cmd/server/bootstrap`）。
 
 ### 其他本地开发说明
 
-1. 先读取任务涉及的入口、调用方、配置、锁文件和相邻测试；先理解现状，再决定是否抽象或重构。
-2. 使用 `rg` / `rg --files` 搜索，优先并行读取相关文件。不要为了“统一风格”改动无关模块、依赖、格式或用户已有修改。
-3. 先形成目标边界：页面负责什么、service 负责什么、handler/service/repository 如何分层、数据和错误如何流动。新增 helper 必须消除真实重复或隔离明确协议，不能只透传参数。
+1. 先读任务涉及的入口、调用方、配置、锁文件和相邻测试；先理解现状，再决定是否抽象或重构。
+2. 用 `rg` / `rg --files` 搜索，优先并行读取相关文件。不为“统一风格”改动无关模块、依赖、格式或用户已有修改。
+3. 先形成目标边界：页面、能力包、handler/域包/repository 各负责什么，数据和错误如何流动。新增 helper 必须消除真实重复或隔离明确协议，不能只透传参数。
 4. 检查 `git status --short`。不覆盖、不回滚、不清理非本次产生的变更；不使用 `git reset --hard`、`git checkout --` 或宽范围删除。
 5. 手工编辑使用 `apply_patch`；默认使用 ASCII，业务中文或已有 Unicode 文件除外。注释只解释非直观算法、核心入口、安全边界和降级原因。
 
 ## 3. 目录职责和依赖方向
+
+### 后端：四类语义角色 + 五类技术角色
+
+角色在 `backend/internal/architecture/package_roles.go` 显式登记，子包继承顶层角色；未登记的新顶层包直接失败。完整包清单、各包内部子包与分层模式见 `docs/design/architecture-current-state-2026-12-11.md`。
+
+- **`foundation`**：无业务语义的共享基础设施、错误、协议、构建合同（13 包）。
+- **`capability`**：一条规则、一个来源、多消费方（`task`、`authz`、`identity`、`auth`、`billing`、`assets`、`generation`、`provider`、`eventbus`、`eventsync`、`skills`、`policysettings`、`taskadapters` 等 43 包）。
+- **`business_domain`**：拥有垂直产品的数据结构与写路径（`canvas`、`drama`、`shortplay`、`ecommerce*`、`project`、`creationplatform`、`platform`、`canvascommand` 共 11 包）。
+- **`agent`**：Agent 运行时第三根（根 `ports.go` + 45 个直接子包）；不得 import 任何 business_domain 包，业务适配器放 `canvas/agentadapter`、`project/agentadapter`、`taskadapters/*`。
+- **技术角色**：`handler`（入参、鉴权上下文、调窄端口、统一响应）、`service`（纯别名层）、`repository`（GORM）、`model`（结构/枚举，不得 GORM 写）、`database`（连接与迁移）。
+
+调用链：`HTTP -> handler -> 窄端口 -> 域包 -> repository/model`；需要模型上游时由域包进入 `protocol` / `generation` / `outbound`。组合根唯一在 `backend/cmd/server`（`bootstrap` 受 G5–G8 棘轮：文件清单与总行数只减不增、禁止新增 `stepXX`、终态 20 文件 / 2,500 行）。
+
+`internal/app` **已删除**（step 18）；`internal/service` 直接别名到域包与能力包门面，不再经 `app` 转发。新增接线写在 `cmd/server` 与对应域包，不要重建该目录或等价容器。
+
+### 后端架构守卫（`backend/internal/architecture`）
+
+AST 扫描全部生产 Go 代码（排除 `_test.go`、`testdata`、`third_party`）：函数（含闭包）≤120 行、圈复杂度 ≤20；依赖方向（handler 不直连 repository/database，repository/model/域包不回头 import handler/service）；capability 与 agent 包不得 import business_domain、`agent` 根或持久化层；`model` 不得 GORM 写；门面只允许别名/字面量/单 return 透传；handler 不得 import `gorm.io/gorm`、`gorm.io/driver/*`、`database/sql`；`service` 全包只允许别名、常量与直接再导出。
+
+所有 baseline（`baseline.json`、`capability_dependency_baseline.json`、`cmd_bootstrap_shrink_baseline.json`、`cmd_composition_ratchet.json`、`app_shrink_baseline.json`、`handler_service_ratchet.json`、`media_ingest_baseline.json`、`baseline-moves.json`）**只能下调或删除**；改善后不下调、新增或增长都会失败。新代码按上限写，不往基线里加条目。
 
 ### 前端
 
 - `web/src/pages/`：路由页面及页面私有 hook/组件；页面协调流程，不直接拼装后端协议。
 - `web/src/layouts/`：路由级布局、全局浮层和页面壳；不要在页面重复设置全局 body 状态。
 - `web/src/components/`：真实跨页面复用的 UI 或交互能力；页面私有组件留在页面目录。
-- `web/src/services/api/`：业务 API、模型渠道协议、资源 API；不依赖 JSX、路由或 AntD 提示。
+- `web/src/services/api/`：业务 API、模型渠道协议、资源 API；不依赖 JSX、路由或 AntD。
 - `web/src/services/`：文件、媒体、同步、缓存和生成任务等跨页面副作用。
 - `web/src/stores/`：跨页面状态和持久化配置；页面临时状态留在页面，媒体大对象不进 `localStorage`。
 - `web/src/lib/`：纯函数、画布算法、协议转换、设计 token 和可独立测试的基础能力。
 - `web/src/styles/globals.css`：变量、重置和必要的第三方覆盖；页面样式优先使用现有 token 或页面样式。
 
+依赖方向由 `web/scripts/architecture-guard.mjs` 守卫（`lib/**`、`services/**` 不得 import `components/**`/`pages/**`/`stores/**`；`components/**` 不得 import `pages/**`），存量冻结在 `web/scripts/architecture-baseline.json`，只降不升。
+
+画布能力层由 `web/scripts/canvas-capability-guard.mjs` 守卫（`bun run capability:check`）：节点尺寸、标签、类型清单、inputKind 分派与合同字段必须经 `capability-manifest.ts` / `generation-contract.ts` 门面读取，不得在 `lib/canvas/`、`pages/canvas/`、`components/canvas/`、`constant/` 重复声明或绕过；存量冻结在 `web/scripts/canvas-capability-baseline.json`，只降不升；报告层只提示不阻断。见 `docs/content/docs/progress/canvas-capability-guard.mdx`。
+
 公共 Agent 面板只有一套完整 UI：`web/src/components/agent/agent-panel.tsx`。画布、短剧和平台通过 `web/src/services/agent/panel-config.ts`、`configs/*` 与 `panel-adapters.ts` 声明标题、文案、模型来源、公共控件和有限扩展；禁止重新注册整套聊天组件或复制消息列表、输入器、历史、队列。业务副作用放适配器，公共目录不得 import 画布 store、画布类型或 `previs` 模块。模型筛选以服务端 `modelRequirements` 为准，默认技能与用户自选技能权限分开处理。
-
-### 后端
-
-- `backend/internal/handler/`：HTTP 入参、鉴权上下文、调用 service、返回统一响应；不放业务判断和数据库查询。
-- `backend/internal/service/`：稳定导入面和纯别名层。当前只再导出 `internal/app` 的类型、常量和包级函数（`aliases_*.go`）；目标形态是直接别名到域包，迁移期不得新增业务实现。handler/cmd 继续 import 本包。
-- `backend/internal/app/`：尚未拆出的业务实现；组合根在 `backend/cmd/server`。`app` 只减不增：`internal/architecture` 的 app-shrink 以**文件清单**为唯一门禁，新增生产文件硬拦，删掉文件后清单可以收紧。它不统计行数、导出声明或测试文件——这些指标与代码该不该留在 app 无关，追指标会把重构变成搬行数。新接线默认写在 `cmd/server` 与对应域包；既有 app 文件内的小幅改动不必为守卫做额外搬迁。尚未迁移的校验、权限、跨域编排仍从这里进入。画布生成调度仍主要在 `provider.go`；文本 / 图片 / 视频遗留 / 音频 / HTTP / 声明式协议分别在 `provider_text.go`、`provider_image.go`、`provider_video.go`、`provider_audio.go`、`provider_http_client.go`、`provider_protocol.go`。技能库在 `internal/skills`，提示词与风格在 `internal/prompts`，登录注册在 `internal/auth`，画布分享在 `internal/canvas`，资源引用解析在 `internal/assets`，运行时策略/限流/worker 在 `internal/platform`，错误码与通用工具在 `internal/kernel`，出站 SSRF 在 `internal/outbound`，Agent 上下文检查点契约在 `internal/agentcontext`。域包不得 import `internal/service` 或 `internal/app`。
-- 云端 Agent（fork 维护）：运行、调度、工具与 Pi 桥接在 `internal/app/cloud_agent_*.go`、`agent_*.go`；Agent 写画布经 `internal/canvas/commands`（命令、版本、回执）与 `internal/canvas/tasks`（生成任务绑定与回写），媒体版本在 `internal/canvas/mediaversions`，引用字段在 `internal/canvas/references`；Worker 身份在 `internal/identity`，观测事件在 `internal/observability`。这些表统一在 schema v75（`internal/database/migrations_agent.go`），上游迁移号不得挪用 v75 及之后。上游的画布写入（整份保存、operations、历史恢复、删除）在同一事务里由 `repository/canvas_command_projection.go` 投影为 Agent 命令事件与实体版本；除 Agent 命令服务自身（它直接维护版本与事件）外，新增画布写路径必须走 `UpsertCanvasProject` / `DeleteCanvasProject`，不能绕开投影直接改 `canvas_projects`。
-- 后端架构守卫：`backend/internal/architecture` 用 AST 检查后端全部生产 Go 代码（不含测试、`testdata` 与 `third_party`）：单文件不超过 600 行、函数（含闭包）不超过 120 行、圈复杂度不超过 20；`internal/model` 生产代码不得通过 GORM 执行写操作（含别名与链式 builder），纯模型结构体和 GORM 字段标签允许；依赖方向按上面的调用链检查（handler 不直连 app/repository/database，repository、model 与业务域包不得回头 import handler/service/app，model 不依赖 repository/database），依赖违规不能登记例外。云端 Agent 文件（`app` 的 `cloud_agent*.go`、`agent_*.go`，`handler` 的 `agent*.go`、`internal_agent.go`，以及 `agentcontext`、`agentmemory`、`identity/worker`）另外要求导出 API 不暴露非类型化 map，泛型嵌套按实际参数检查。职责规则：handler 不得 import `gorm.io/gorm`、`gorm.io/driver/*` 或 `database/sql`（持久化错误在 app 或业务域转换，`service.EcommerceAgentNotFound` 仅是再导出入口）；`internal/service` 全包只允许别名、常量和直接再导出变量，拒绝函数及计算初始化；`internal/agentmemory` 根包保持纯规则，不得 import repository/database/document；迁移门面文件（`architecture/responsibilities.go` 精确登记）只允许类型别名、直接引用初始化与单 return 直接调用透传，规则无法判断的形态按违规报告。存量登记在 `baseline.json`（精确 ID、冻结值、原因），只能下调或删除；改善后不下调、新增或增长都会让测试失败。新代码按上限写，不往基线里加条目。
-- 架构包角色在 `backend/internal/architecture/package_roles.go` 明确登记；新增 internal 顶层包须先分类，未知包不能登记基线豁免。子包继承顶层角色，分类不额外禁止现有域间调用。
-- `backend/internal/repository/`：GORM 查询和持久化；不承载业务策略。
-- `backend/internal/model/`：结构、枚举和简单模型方法；不调用外部服务。
-- `backend/internal/provider/`：模型供应商能力和协议实现。
-- `backend/internal/database/`：数据库连接、迁移和连接池。
-- `backend/cmd/`：可执行入口、迁移和启动配置；启动参数不得绕过数据目录约束。
-
-调用链应保持为：`HTTP -> handler -> 窄端口 -> 域包 -> repository/model`；需要模型上游时由域包进入 `protocol` / `generation` / `outbound`。迁移期 `service` 仍是 `app` 的别名层，目标形态是直接别名到域包；`app` 仅剩未迁移实现，唯一组合根在 `cmd/server`。跨层调用必须有明确理由并补测试。
 
 ### Agent、插件、CI 和文档
 
 - 修改 `docs/` 前确认内容属于专题文档，而不是把长篇说明重新复制到根 README。目录索引见 `docs/index.md`。
 - `docs/` 是独立的 Next.js + Fumadocs 站点：依赖与脚本在 `docs/package.json`（只提交 `docs/bun.lock`），集合定义在 `docs/source.config.ts`，页面在 `docs/content/docs/`。新增页面要同步同目录 `meta.json`，并在根 `.gitignore` 放行该文件（仓库只跟踪显式列出的文档）。本地用 `cd docs && bun install && bun run dev` 预览，推送前跑 `bun run types:check` 与 `bun run build`。
-- `.github/workflows/quality.yml` 是 PR 与推送门禁（`agent`、`backend`、`payment-plugins`、`web`、`docs`、`changelog`、`production-agent-smoke`）。backend 显式运行 gofmt、vet、Agent 工具合同检查与后端架构守卫（`internal/architecture`，见第 3 节「后端」），全量测试里的 `handler/openapi_contract_test.go` 要求规范中没有未注册路由、未写入规范的公共路由按 `openapi-route-baseline.txt` 精确登记（新增路由应写进规范，不往基线里加）；生产 smoke 以 deploy+build 编排和确定性模型跑真实跨进程链路。`publish-images.yml` 在 main/tag 构建 web、backend、agent 三份镜像。新增门禁或脚本时同步更新本节和第 8 节。
+- `.github/workflows/quality.yml` 是 PR 与推送门禁，分区由 `scripts/verification-ci.mjs` 生成（`backend-rest`、`backend-app-1..4`、`web`、`agent`、`payment`、`smoke`、`docs`、`meta`；app 四片=`cmd/server/bootstrap` 测试名等分，rest 为其余包）。backend 跑 gofmt、vet、Agent 工具合同检查与架构守卫；`handler/openapi_contract_test.go` 要求规范无未注册路由、未入规范的公共路由按 `openapi-route-baseline.txt` 精确登记（新路由写进规范）；生产 smoke 用 deploy+build 编排与确定性模型跑真实跨进程链路。`publish-images.yml` 在 main/tag 构建 web、backend、agent 三份镜像。新增门禁或脚本时同步本节与 §8。
 
 ## 4. 前端 API 和状态合同
 
 ### 后端业务 JSON
 
-业务 API 的唯一调用入口是 `web/src/services/api/request.ts` 导出的 `http`：
+业务 API 唯一入口是 `web/src/services/api/request.ts` 导出的 `http`：
 
 - 模块写 `http.get/post/put/patch/delete`，由 `http` 解包 `{ code, data, msg, reason }`。不要再写 `request(apiClient.*)`，也不要再 `axios.create`。
 - 二进制或非信封响应用 `http.raw`（CSV、诊断包 zip）。
 - `apiClient` 只留给拦截器和 `http` 内部；默认 `VITE_CANVAS_BACKEND_URL || "/api"`、`withCredentials: true`，登录 Cookie 不放进 URL。
-- `request()` 仍可用于测试信封解包，不是业务模块的调用面。
-- 后端成功响应为 `{ code: 0, data: T, msg: string }`；HTTP 200 不等于业务成功，`code !== 0` 必须抛错。失败时用 `ApiError.reason` / `ApiError.code` 判断类型，不要解析 `msg`。错误码见 `web/src/services/api/error-codes.ts` 与 `docs/content/docs/backend/http-api.mdx`。
+- 后端成功响应为 `{ code: 0, data: T, msg: string }`；HTTP 200 不等于业务成功，`code !== 0` 必须抛错。失败时用 `ApiError.reason` / `.code` 判断类型，不解析 `msg`。错误码见 `web/src/services/api/error-codes.ts` 与 `docs/content/docs/backend/http-api.mdx`。
 - OpenAPI 3.0 在 `GET /api/openapi.yaml`。不要从规范生成 TypeScript 客户端来替换 `http` 模块。
 - API 模块定义并导出接口类型；页面和 React Query 直接接收解包后的 `data`，不重复访问 `.data.data`。
-- 查询参数使用 `compactApiParams` / `serializeApiParams`；取消请求传递 `AbortSignal` 并保留取消语义。
-- `FormData` 不手动设置 `Content-Type`，让 Axios 生成 boundary。写路径失败必须向上抛出，不能 `catch { return defaultValue }`。
+- 查询参数用 `compactApiParams` / `serializeApiParams`；取消请求传 `AbortSignal` 并保留取消语义。
+- `FormData` 不手动设 `Content-Type`，让 Axios 生成 boundary。写路径失败必须向上抛，不能 `catch { return defaultValue }`。
 
 ### 模型渠道和流式请求
 
-- 自定义渠道 URL/Header 仍由 `custom-channel-relay.ts` 的 `channelRequest` 解析；实际发出走 `channel-transport.ts` 的 `createChannelTransport`。image / video / audio 只组协议 payload，不再各自 `axios + channelRequest`。
+- 自定义渠道 URL/Header 仍由 `custom-channel-relay.ts` 的 `channelRequest` 解析；发出走 `channel-transport.ts` 的 `createChannelTransport`。image / video / audio 只组协议 payload，不再各自 `axios + channelRequest`。
 - 自定义渠道必须由登录态后端 `/api/ai/custom` 中转；重建 headers 时清除 `x-goog-api-key` 和旧的 `X-Canvas-Upstream-Headers`，不得把第三方密钥放入浏览器 URL。
 - Provider 特有 payload、响应解包和状态机留在对应 `image.ts`、`video.ts`、`audio.ts`；不要塞进通用 `request.ts`。
-- 原始 `fetch` 仅用于媒体 blob/data URL、资源、Worker 或 SSE；必须检查 `response.ok`，传递正确的 `credentials` 和 `signal`。
-- 文本任务 SSE 是 `GET /api/tasks/:id/text-events`，游标是递增事件 `id`；断线使用 `Last-Event-ID` 或 `?after=`，不能把任务 ID 当游标。
-- 代理只对文本任务和明确的系统模型事件流路径关闭缓冲/缓存/gzip；不要给所有 `/api/` 请求复制长超时和 `proxy_buffering off`。
+- 原始 `fetch` 仅用于媒体 blob/data URL、资源、Worker 或 SSE；必须检查 `response.ok`，传对 `credentials` 和 `signal`。
+- 文本任务 SSE 是 `GET /api/tasks/:id/text-events`，游标是递增事件 `id`；断线用 `Last-Event-ID` 或 `?after=`，不能把任务 ID 当游标。
+- 代理只对文本任务和明确的系统模型事件流路径关闭缓冲/缓存/gzip；不给所有 `/api/` 请求复制长超时和 `proxy_buffering off`。
 
 ### 数据、缓存和写路径
 
-- 画布、项目、任务、素材和大 JSON 使用带用户 scope 的 `localforage`；`localStorage` 只保存小型配置、当前 scope 或 UI 偏好。
-- 用户切换时隔离 React Query、localforage 和资源缓存；不能让账号之间串数据。
-- 后端不可用时的本地缓存是降级，不代表服务端已保存。UI 必须区分“本地缓存成功”和“服务端持久化成功”。
-- 生成、激活、审批、权限、删除、上传、配额、账务和密钥相关操作属于强校验写路径；不使用空 ID、默认用户、默认权限或默认额度兜底。
-- 素材删除必须先检查项目、画布、任务和其他业务引用；有引用则保留并返回来源，无引用才清理物理对象。物理删除失败不得删除素材记录。
+- 画布、项目、任务、素材和大 JSON 用带用户 scope 的 `localforage`；`localStorage` 只存小型配置、当前 scope 或 UI 偏好。
+- 用户切换时隔离 React Query、localforage 和资源缓存；不能串账号数据。
+- 后端不可用时的本地缓存是降级，不代表服务端已保存。UI 必须区分“本地缓存成功”与“服务端持久化成功”。
+- 生成、激活、审批、权限、删除、上传、配额、账务和密钥相关操作属强校验写路径；不用空 ID、默认用户、默认权限或默认额度兜底。
+- 素材删除先检查项目、画布、任务和其他业务引用；有引用则保留并返回来源，无引用才清理物理对象。物理删除失败不得删除素材记录。
 
 ## 5. 后端响应、权限和安全
 
-- Gin 接口统一返回 `{ code, data, msg, reason }`；失败时 HTTP status 和业务 `code` 都应表达真实失败，不把所有错误包装成 200。机器可读原因放在 `reason`，见 `docs/content/docs/backend/http-api.mdx`。
-- 所有对象读取、更新、删除都在 service 校验当前用户和资源归属；管理员权限在 service 校验，不依赖前端隐藏按钮。
-- 默认拒绝本机、私网和链路本地上游。可信开发主机只能通过 `CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS` 精确放行；不要设置“允许全部私网”来绕过 SSRF 防护。
-- 用户 API Key 保存在浏览器本地，任务创建时可能提交给自部署后端；只在可信部署和 HTTPS 下使用真实密钥。日志、错误上报、URL、localStorage 和持久任务正文不得写入敏感 URL、Cookie 或 API Key。
-- 生产必须配置明确的 `CANVAS_CORS_ORIGINS`，保持 HTTPS，限制数据库、备份、数据目录和 `.settings-key` 权限；默认关闭公开注册。
-- 数据库字段或表变化时同步更新 `docs/content/docs/backend/backend-database.mdx`，不能只改 GORM model。
+- Gin 接口统一返回 `{ code, data, msg, reason }`；失败时 HTTP status 与业务 `code` 都应表达真实失败，不把所有错误包装成 200。机器可读原因放 `reason`，见 `docs/content/docs/backend/http-api.mdx`。
+- 所有对象读取、更新、删除都在域包校验当前用户和资源归属；管理员权限也在域包校验，不依赖前端隐藏按钮。身份与授权只有一套基础层：`auth` 答“当前请求是谁”，`identity` 提供纯类型，`authz` 负责主体铸造与 target 授权。消费者不得自造 `Principal`/`OwnerScope`/`Capability`/`Grant`，也不得从用户 ID、binding 行、请求正文、metadata 或持久化记录反推 owner；缺失时只能 fail closed。
+- 默认拒绝本机、私网和链路本地上游。可信开发主机只能经 `CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS` 精确放行；不设“允许全部私网”绕过 SSRF 防护。
+- 用户 API Key 存浏览器本地，任务创建时可能提交给自部署后端；只在可信部署和 HTTPS 下用真实密钥。日志、错误上报、URL、localStorage 和持久任务正文不得写入敏感 URL、Cookie 或 API Key。
+- 生产必须配 `CANVAS_CORS_ORIGINS`，保持 HTTPS，限制数据库、备份、数据目录和 `.settings-key` 权限；默认关闭公开注册。
+- 数据库字段或表变化时同步 `docs/content/docs/backend/backend-database.mdx`，不能只改 GORM model。
 
 ## 6. 画布、UI 和设计系统
 
-- 画布组件、状态、算法分别放在 `web/src/components/canvas/`、`web/src/stores/canvas/`、`web/src/lib/canvas/`。事件忽略选择器必须覆盖 modal、popover、dropdown 等浮层。
-- 画布拖拽、连接、缩放和快捷键要考虑 pointer capture、滚轮冒泡、焦点以及 `data-canvas-no-zoom` / `data-canvas-wheel-scroll` 边界。
-- 节点和对象名称要有可发现的铅笔入口并支持单击编辑；双击或右键不能是唯一入口。图片节点保持原始比例，面板不能长期遮挡主要画布空间。
-- Ant Design 共性主题和控件状态集中在 `web/src/lib/app-theme.ts` / `AppProviders`。自带外壳的产品弹窗用 `AppModal flush`，侧栏用 `AppDrawer`；不要再复制 `padding: 0` 的 Modal styles。内容外壳仍是 `.ant-modal-container`。
-- 第三方覆盖限定在具体组件，不新增全局 `.ant-modal-*`、`.dark .ant-switch-*`、`.ant-checkbox-*` 或 Segmented 状态补丁。新增 CSS 前先搜索同名选择器，回到唯一源规则修改。
-- 遵循 `docs/ui-design-system.md` 及项目三层 token：Primitive → Semantic → Component。inline style 优先引用 `var(--token-name)`，不要散落颜色、圆角、阴影和层级字面值。
-- 用户工作台以首页 v2 为视觉基准：公共字体与近黑材质在 `web/src/styles/studio-primitives.css`，产品映射在 `studio-theme.css` / `app-theme.ts`；管理后台采用 OpenCode 风格固定深灰面板，映射在 `pages/admin/theme/`。页面只负责信息组织。先统一公共层再接入页面，禁止依赖首页私有 CSS 或复制同名控件。优先复用现有 Ant Design、shadcn/Radix、prompt-kit、Cult UI；不得为同类职责另写一套组件。用户页面统一 `StudioNavigation`，功能入口仅在顶部分类菜单呈现，桌面和窄屏共用配置；后台复用 `AdminShell` / `AdminPageFrame`，侧栏始终展开、分类可折叠、表格行距固定，禁止恢复侧栏收起和密度偏好。设置标题位于卡片外，不叠加重复顶栏和面包屑；后台配置入口不受用户功能开关隐藏。具体画布编辑器保留独立主题与布局。Portal 浮层跟随布局作用域，不能泄漏到其他工作区。
-- 主操作、普通选中、Checkbox/Radio、Switch 是不同颜色角色；持久切换使用 `aria-pressed`，`type="primary"` 只表示当前主要命令。尊重 `prefers-reduced-motion`，键盘导航保留 `:focus-visible`。
-- 修改既有页面时直接修改真实组件、样式和路由。不得创建独立 HTML 来代替真实页面验证；只有用户明确要求原型或隔离设计稿时才可生成，并放在临时目录或用户指定位置，不得放入 `web/public/` 或产品构建目录。
+- 画布组件、状态、算法分别放 `web/src/components/canvas/`、`web/src/stores/canvas/`、`web/src/lib/canvas/`。事件忽略选择器必须覆盖 modal、popover、dropdown 等浮层；拖拽、连接、缩放、快捷键要考虑 pointer capture、滚轮冒泡、焦点与 `data-canvas-no-zoom` / `data-canvas-wheel-scroll`。
+- 节点和对象名称要有可发现的铅笔入口并支持单击编辑，双击或右键不能是唯一入口。图片节点保持原始比例，面板不得长期遮挡主要画布空间。
+- 设计系统细则（三层 token、主题映射、导航与后台外壳、弹窗/侧栏、颜色角色、动效与焦点）见 `docs/ui-design-system.md`。要点：Ant Design 共性主题集中在 `web/src/lib/app-theme.ts` / `AppProviders`；产品弹窗用 `AppModal flush`、侧栏用 `AppDrawer`；第三方覆盖限定在具体组件，不新增全局 `.ant-modal-*` 等补丁；inline style 引用 `var(--token-name)`。
+- 用户工作台以首页 v2 为视觉基准（`studio-primitives.css` + `studio-theme.css` / `app-theme.ts`），后台用 OpenCode 风格深灰面板（`pages/admin/theme/`）。先统一公共层再接入页面，禁止依赖首页私有 CSS 或复制同名控件；优先复用 Ant Design、shadcn/Radix、prompt-kit、Cult UI。用户页面统一 `StudioNavigation`（入口只在顶部分类菜单），后台复用 `AdminShell` / `AdminPageFrame`（侧栏始终展开），设置标题在卡片外。画布编辑器保留独立主题；Portal 浮层跟随布局作用域。
+- 主操作、普通选中、Checkbox/Radio、Switch 是不同颜色角色；持久切换用 `aria-pressed`，`type="primary"` 只表示当前主要命令；尊重 `prefers-reduced-motion`，键盘导航保留 `:focus-visible`。
+- 修改既有页面时直接改真实组件、样式和路由。不得创建独立 HTML 代替真实页面验证；仅用户明确要求原型或隔离设计稿时才可生成，放临时目录或用户指定位置，不得进 `web/public/` 或产品构建目录。
 
 ## 7. 本地开发、部署和数据目录
 
-- 先阅读 `.env.example` 和对应 Compose 文件。宿主机后端开发必须使用 Git 忽略的 `.local/project-workbench-debug`，通过 `CANVAS_BACKEND_DATA_DIR` 显式指定；不要把 `backend/data` 当作开发账号数据库。
-- 本地缓存放 `.local/cache`；不要提交数据库、上传文件、`.env`、真实密钥、构建产物或编辑器配置。
-- 宿主机开发：`backend/` 运行 `CANVAS_BACKEND_DATA_DIR=../.local/project-workbench-debug go run ./cmd/server`，`web/` 使用 Bun 和 Vite；不要用 pnpm/npm 覆盖同一套 `node_modules`，也不要提交 `pnpm-lock.yaml` 或 `package-lock.json`。Docker 热更新使用 `docker-compose.dev.yml`；本地构建运行使用 `docker-compose.local.yml`。
-- 用户要求“部署到服务器/云服务器/生产环境”且未指定方式时，默认采用 `scripts/install-server-image.sh` + 官方已发布 Release + `docker-compose.deploy.yml` + Host Updater；先确认该 Release 的镜像、更新器二进制和 `SHA256SUMS` 可用，按同一 Release 固定 `CANVAS_IMAGE_TAG` 和 `REPOSITORY_REF`。不要自行简化成 `web/backend` 两容器 SQLite 编排或生成替代 `compose.yml`；用户明确要求源码构建或轻量试运行时才选择对应方案，并说明在线更新边界。GHCR 拉取失败应排查网络、包可见性和认证，不静默切换为不受管源码部署。
-- 生产 Compose 使用 `docker-compose.deploy.yml`（PostgreSQL、Redis、migrate、backend、agent、web）。源码构建可叠加 `docker-compose.build.yml`，但本地镜像不由 Host Updater 管理；`scripts/install-server.sh` 不安装更新器，不能当作在线更新安装入口。公网只暴露 web 的 `CANVAS_HTTP_PORT`（默认 `3000`），backend `8080` 留在 Compose 网络内。
-- 诊断已有部署时，依据实际 Compose 文件、容器镜像、数据库驱动、数据挂载和 Host Updater 状态分别报告。源码构建不等于 local，SQLite 不证明使用了 `docker-compose.local.yml`，自定义文件名也不证明采用了任何仓库编排。已有 SQLite/自定义部署须先备份、迁移和验证，再转为受管部署；不要直接覆盖原 Compose 或数据卷。
-- 默认不启动 dev server；只有用户明确要求浏览器预览或联调时才启动，并先确认端口、数据目录和现有进程。
-- 健康检查只能证明入口可用，不能替代登录、SSE、任务生成和资源访问验证。
+- 先读 `.env.example` 与对应 Compose。宿主机后端开发必须用 Git 忽略的 `.local/project-workbench-debug`（经 `CANVAS_BACKEND_DATA_DIR` 指定），不要把 `backend/data` 当开发账号库；本地缓存放 `.local/cache`；不提交数据库、上传文件、`.env`、真实密钥、构建产物或编辑器配置。
+- 宿主机开发：`backend/` 运行 `CANVAS_BACKEND_DATA_DIR=../.local/project-workbench-debug go run ./cmd/server`，`web/` 用 Bun 和 Vite；不用 pnpm/npm 覆盖同一套 `node_modules`，不提交 `pnpm-lock.yaml` / `package-lock.json`。Docker 热更新用 `docker-compose.dev.yml`（backend、web、docs）；本地构建运行用 `docker-compose.local.yml`（含 agent）。
+- 用户要求“部署到服务器/生产环境”且未指定方式时，默认 `scripts/install-server-image.sh` + 官方 Release + `docker-compose.deploy.yml` + Host Updater：先确认该 Release 的镜像、更新器二进制和 `SHA256SUMS` 可用，按同一 Release 固定 `CANVAS_IMAGE_TAG` 与 `REPOSITORY_REF`。不自行简化成 `web/backend` 两容器 SQLite 编排或生成替代 compose；用户明确要求源码构建或轻量试运行才选对应方案并说明在线更新边界。GHCR 拉取失败应排查网络、包可见性和认证，不静默切换为不受管源码部署。
+- 源码构建可叠加 `docker-compose.build.yml`，但本地镜像不由 Host Updater 管理；`scripts/install-server.sh` 不装更新器，不能当在线更新入口。公网只暴露 web 的 `CANVAS_HTTP_PORT`（默认 `3000`），backend `8080` 留在 Compose 网络内。
+- 诊断已有部署时按实际 Compose、镜像、数据库驱动、数据挂载和 Host Updater 状态分别报告：源码构建不等于 local，SQLite 不证明用了 `docker-compose.local.yml`，自定义文件名不证明采用了仓库编排。已有 SQLite/自定义部署须先备份、迁移、验证再转受管，不直接覆盖原 Compose 或数据卷。
+- 默认不启动 dev server；仅用户明确要求预览或联调时才启动，先确认端口、数据目录和现有进程。健康检查只证明入口可用，不能替代登录、SSE、任务生成和资源访问验证。
 
 ## 8. 验证纪律
 
-项目当前默认不自动运行语法检查、类型检查、测试或构建（推送前例外，见下方「推送前验证」）。用户明确要求验证，或改动风险需要验证时，按范围选择最小充分命令，并在交付中如实记录：
+完整命令、脚本行为、CI 分区、推送前执行顺序与失败处置见 `docs/design/verification-playbook-2026-12-11.md`。本节只列判据。
 
-- 前端：`cd web && bun run build`；专项测试用 `bun test ...`。UI 退场规则用 `bun run lint`（只禁 antd Empty 和静态 `Modal.confirm`，不是风格检查）。
-- 后端：`cd backend && go test ./...`；涉及 PostgreSQL、资源、任务或权限时补对应集成/冒烟路径。
-- 后端架构守卫：`cd backend && go test -count=1 ./internal/architecture`；拆分或简化后端代码后按失败信息下调或删除 `baseline.json` 对应条目，不新增条目。
-- Agent Worker：`cd agent && npm ci --ignore-scripts && npm test`；改工具合同时补 `go test ./internal/app -run 'TestAgentToolSchemaArtifactMatchesRuntime' -count=1`。CI 的 backend-rest 分区也构建同版本 Worker，Wake Event 的 SQLite、真实 PostgreSQL 默认通知、单 listener 和 poll/notify 恢复测试必须实际通过，不得以缺 DSN 或 Worker 构建产物跳过。
-- 部署脚本：`python -B -m unittest scripts.test_production_deployment scripts.test_agent_parity_container_commands scripts.test_production_agent_smoke scripts.test_install_agent_worker_id` 只检查隔离命令、配置和身份边界；真实跨进程入口是 `scripts/verify-production-agent-smoke.py`。运行容器前检查项目、挂载、端口和数据范围，不能把静态检查当成生产验收。
-- 云端 Agent：前端事件流和审批路径依赖后端 `/api/agent` 与 `/internal-agent`；改动后补充后端冒烟、Worker 运行和 SSE 断线重连验证。
-- 版本与更新日志：`node scripts/changelog.mjs --check`（与 CI 的 `Changelog entry` 任务同款）；打 tag 前确认根 `VERSION` 与 `CHANGELOG.md` 里的 `## <VERSION>` 行完全一致。
-- 文档站：`cd docs && bun run types:check` 或 `bun run build`。
-- UI 变更能浏览器验证时，检查关键路由、明暗主题、滚动、弹窗、空态和核心交互；不能验证时说明替代依据，不把静态阅读或 `git diff` 写成运行验证。
-- 验证必须针对真实实现：优先专项测试、类型检查、项目 build 或真实路由浏览器验收。独立 HTML、静态仿制页面和脱离应用状态的截图不能作为真实页面通过的证据。
+项目默认不自动运行语法检查、类型检查、测试或构建（推送前例外）。用户明确要求验证，或改动风险需要验证时，按范围选最小充分命令，并在交付中如实记录。
 
-同类失败连续三次时停止盲试，记录现象、已排除项和新假设，再切换路径或请求用户决策。
-
-### 推送前验证（必须）
-
-验证计划由本地和 CI 共用并实际执行：`bun scripts/verify-before-push.mjs --base <ref> --mode full|affected|fast --plan-only` 只输出 JSON，不启动检查。默认 `affected`，`--all` / `--mode full` 运行完整回归；`fast` 仅开发反馈。未知代码、共享核心、workflow 和选择器变化扩大检查。CI 的 PR 使用 affected，push、手动与被调用工作流使用 full；缺失/全零事件基准仅在可取得可信第一父提交时执行 full，否则失败。执行结果与计划保存在 `.local/cache/verify/`，CI 汇总精确核对计划任务与成功结果集合，缺失、跳过、重复或失败均拒绝；选中完整后端时强制依赖服务用例实际通过。后端跨版本基线仍与源码扫描共同阻断新增/扩额，迁移声明须审查。
-
-Web 完整测试的唯一调度入口是 `bun run test`（`web/scripts/run-tests.mjs`）。原 pretest 的八文件组与 canvas-grid 独立进程保持，普通集合排除这九个文件；不再设置 pretest。专项仍可直接 `bun test <文件>`。
-
-推送到 `main` 或任何会触发 CI 的分支前，必须在本地通过 CI「Quality checks」中与改动相关的检查；未通过不得推送，也不要推送后再看 CI 修。
-
-1. `git fetch` 后把本地提交 rebase 到最新的远端分支，再验证要推送的那组提交；工作区应干净（未提交改动会混进验证结果）。
-2. 在仓库根目录运行 `bun scripts/verify-before-push.mjs`，默认基准 `origin/main`，其他目标显式传 `--base`。脚本执行统一计划：
-   - Web：改动文件格式、typecheck、lint、唯一调度入口 `bun run test`；预演、共享依赖或 full 计划选中 Chrome E2E。
-   - 后端：格式、vet、适用静态检查和架构基线；完整范围保留 rest 与四 app 分片，已审核的新包局部变化选中反向闭包及 app 专项。选中的工具缺失或命令失败均不能记作通过。
-   - Agent、docs、支付双架构、部署命令及真实 Agent smoke 按共享计划选取；full 包含全部。每项输出与结果写入 `.local/cache/verify/`，失败时打印末尾。`--jobs <n>` 默认 4；`--only web|backend` / `--skip-e2e` 仅用于迭代，不能作为完整交付证明。
-3. 新增或修改的 `web/` 文件按 Prettier 格式化（`cd web && ./node_modules/.bin/prettier --write <文件>`）。只格式化本次改动的文件，不要对整个目录运行 `bun run format`。
-4. 交付说明列出脚本总结、实际结果及本地未覆盖项。被计划选中的任务失败、缺失或依赖用例 skip 时不得推送；未选中的任务应说明范围原因，不宣称它们已通过。推送后确认真实 CI 结果。
-
-迭代修改期间不必每次跑全量：只跑受影响的专项测试，最后推送前跑一次脚本。多个 Agent 同时工作时，各自在独立工作区或互不重叠的路径上验证，不要在同一工作区同时运行两份脚本。
+- **按范围选命令**：前端 `bun run build` / 专项 `bun test <文件>` / 完整入口 `bun run test` / `bun run lint`（只锁 antd `Empty` 与静态 `Modal.confirm`）/ `node scripts/architecture-guard.mjs` / `bun run capability:check`（画布能力层，默认 `--gate`）；后端 `go test ./...` 与 `go test -count=1 ./internal/architecture`（按失败信息下调或删除 baseline 条目）；Agent `cd agent && npm test`；文档站 `cd docs && bun run types:check`。部署脚本静态检查不等于生产验收，真实入口是 `scripts/verify-production-agent-smoke.py`。完整命令见 playbook。
+- **推送前必须**：`git fetch` 后 rebase 到最新远端分支、工作区干净，在仓库根运行 `bun scripts/verify-before-push.mjs`（默认基准 `origin/main`）。被选中任务失败、缺失或依赖用例 skip 时不得推送；未选中任务要说明范围原因，不宣称它们已通过。改动的 `web/` 文件按 Prettier 格式化（只格式化本次改动文件）。多个 Agent 同时工作各自在独立工作区或互不重叠路径上验证。
+- **测试是重构交付的一部分**：实现搬到哪里，覆盖它的测试就搬到哪里；契约变更时断言、fixture 与负例同批更新；门面收窄或旧路径删除时旧测试同批改写或删除并写明理由。“测试不在此次范围”“留给后续维护者”不是合法口径（§10）。
+- **验证必须针对真实实现**：优先专项测试、类型检查、项目 build 或真实路由浏览器验收；独立 HTML、静态仿制页面和脱离应用状态的截图不能作为真实页面通过的证据。同类失败连续三次时停止盲试，记录现象、已排除项和新假设，再切换路径或请求用户决策。
 
 ## 9. 文档与交付
 
-- 根 `README.md` 只保留项目定位、能力概览、快速开始、部署、安全和文档入口；详细专题写入 `docs/content/docs/`。
-- 功能、代码地图、待办、待测试分别维护在 `docs/content/docs/overview/features.mdx`、`docs/content/docs/backend/code-map.mdx`、`docs/content/docs/progress/todo.mdx`、`docs/content/docs/progress/pending-test.mdx`。已实现但未由用户确认的变化先写入 `pending-test.mdx`。
-- API、数据表、SSE、资源存储、部署或安全边界变化时同步对应专题文档；不要只改代码和根 README。
-- 文档默认中文，不写过期日期，不公开密码、Token、Cookie、真实账号或机器敏感路径。命令、端口、环境变量必须以当前脚本和 Compose 为准。
+- 根 `README.md` 只留项目定位、能力概览、快速开始、部署、安全和文档入口；详细专题写入 `docs/content/docs/`。
+- 功能、代码地图、待测试分别维护在 `docs/content/docs/overview/features.mdx`、`docs/content/docs/backend/code-map.mdx`、`docs/content/docs/progress/pending-test.mdx`。已实现但未经用户确认的变化先写入 `pending-test.mdx`。
+- 架构现状只在 `docs/design/architecture-current-state-2026-12-11.md` 维护；`docs/design/` 其余文档是施工台账与提案，属历史快照，引用前先核对该文档的“已废弃叙述”表。新增架构结论写进该文档，不分散到多份提案。
+- API、数据表、SSE、资源存储、部署或安全边界变化时同步对应专题文档；不只改代码和根 README。
+- 文档默认中文，不写过期日期，不公开密码、Token、Cookie、真实账号或机器敏感路径。命令、端口、环境变量以当前脚本和 Compose 为准。
 - Git 提交说明使用 `<type>(<scope>): <业务模块> - <变更摘要>`，`type` 为 `feat|fix|refactor|perf|docs|test|build|ci|chore|revert`。
-- **每次 dev PR 必须更新内部版本号**：改仓库根 `VERSION`，格式 `<大版本>(<PR 分支最新提交短 SHA>)`（7 位），例如 `v1.7.2(0bdc019)`。大版本取 `VERSION` 里现有的正式版本号，只在发布 / 上游同步换版本时才变；其中的 commit 取 bump 之前该 PR 分支的 HEAD，bump 后若 PR 又有新提交，push 前必须重新 bump。版本解析必须先剥离括号中的构建 commit，再按正式版本号比较。根 `VERSION` 是内部版本号的唯一来源（后端 ldflags `buildinfo.Version`、前端 `VITE_APP_VERSION`）。
-- **更新日志先跑脚本再改写**：`node scripts/changelog.mjs` 预览草稿、`--write` 写入 `CHANGELOG.md` 顶部并同步 bump `VERSION`、`--check` 校验当前版本有对应条目。起点默认取 `CHANGELOG.md` 顶部条目的 commit；多线合并历史下该 commit 不可达时用 `--since <sha>` 指定。脚本只按提交类型归并标题，条目仍须改写成用户可见的影响与升级说明。
+- **每次 dev PR 必须更新内部版本号**：改仓库根 `VERSION`，格式 `<大版本>(<PR 分支最新提交短 SHA>)`（7 位，如 `v1.7.2(0bdc019)`）。大版本取 `VERSION` 现有正式版本号，只在发布 / 上游同步时变；其中的 commit 取 bump 前该分支 HEAD，bump 后若 PR 又有提交，push 前必须重新 bump。解析版本先剥离括号内 commit 再比较。根 `VERSION` 是内部版本号唯一来源（后端 ldflags `buildinfo.Version`、前端 `VITE_APP_VERSION`）。
+- **更新日志先跑脚本再改写**：`node scripts/changelog.mjs` 预览草稿、`--write` 写入 `CHANGELOG.md` 顶部并同步 bump `VERSION`、`--check` 校验当前版本有对应条目。起点默认取 `CHANGELOG.md` 顶部条目的 commit；多线合并下该 commit 不可达时用 `--since <sha>` 指定。脚本只按提交类型归并标题，条目仍须改写成用户可见的影响与升级说明。
 
 交付前至少检查：改动是否聚焦、调用方和类型是否同步、错误/权限/数据归属是否完整、必要文档是否同步、验证是否如实说明、是否留下密钥或本地数据。
 
 ## 10. 重构纲领（用户裁决）
 
-本节适用于基础能力、身份/授权、任务控制面、跨模块契约和消费者迁移等重构。判断改动落点时，本节优先于局部修补习惯；安全与权限底线、验证和交付要求仍分别遵循第 5、8、9 节。任何“为了先跑通”的例外都必须显式登记，不能变成默认路径。
+完整判据、案例、反模式与检查清单见 `docs/design/refactor-doctrine-2026-12-11.md`（10.1–10.11 全文）。本节只列不可让渡的判据。
 
-### 10.1 根因归属先于代码改动
+- **根因归属先于代码改动**：非平凡修复先形成“现象与触发条件 → 直接机制 → 根因 → 责任边界 → 改动落点”，根因未定位前不进入实现。同一不变量在多个消费者重复校验时优先补能力包或控制面；缺陷源于 actor/tenant/owner 未在全局控制面绑定时，消费者侧校验只是纵深防御。
+- **`task` 是全局唯一控制面**：任务身份、owner/租户范围、状态机、租约、幂等键、重试与取消、结果路由、计费退款边界归它；canvas、ecommerce、drama、shortplay、cloud agent 只消费公共契约。`task` 核心不得 import 业务域、不按消费者类型分支、不保存消费者私有字段；消费者经 `TargetAuthorizer`（fail-closed）与 `ResultSink`（幂等、回目标域写路径）接入，适配器在 `cmd/server` 注册，生产不允许“默认 authorizer”或“无条件 sink”。
+- **阶段推进**：0→1 只要求边界正确、契约可消费、有 happy path 与关键负例，已知错误登记债务；快速迭代允许非硬门禁暂红；汇总收敛跑全量转绿。专项通过不能替代全量证据。
+- **硬门禁**：安全边界、owner 归属、跨账号隔离、幂等、租约、计费/退款、数据完整性、密钥脱敏。触及即必须绿，不得用 skip、放宽断言、默认放行或只跑 happy path 变为绿。
+- **技术债**：暂红测试、临时适配、已知缺口都进技术债表，每条有 ID、状态、证据、根因与归属、影响路径、临时方案、硬/软门禁、退出条件、负责人。“以后会重构”不是债务条目。
+- **反模式（发现即停）**：消费者点补、控制面业务化、先迁后补、归属散落、默认放行、测试消音、无账红灯、全量伪装、以后重构、局部过度打磨、顺手跨模块改。
+- **委派与上下文预算**：负责人是集成者——先拆写域再派子 agent，只做契约裁定、写域划分、合并、共享文件修改与最终验证；一个子 agent 只拿一个互斥写域，同一文件只有一个 owner；写域不重叠时并行派发，先派完再退出回合；不重复读子 agent 已读的代码。**共享文件只由负责人改**：`VERSION`、`CHANGELOG.md`、`docs/**`、`AGENTS.md`、`package_roles.go`、baseline、`internal/service/**`、`cmd/server/**`、`go.mod`。上下文多次压缩说明分包失败：停施工、拆新子 agent、写断点。
+- **建包批次只到包、门面、DTO**：做建包、收门面、定 DTO/协议、登记迁移债务、同批改本批触及的测试；不做消费者行为迁移、端到端打通、跑未迁移消费者的全量验收。退出按“包+门面+DTO 成立 + 本批专项通过”判定，不按文件数下降判定。
+- **重构连带修改测试**：测试随代码同批改；契约变更时断言与负例同批更新；门面收窄或旧路径删除时旧测试同批改写或删除并写明理由。禁止“测试不是本 PR 交付条件”“测试留给后续维护者”。测试改造可单独派子 agent（互斥写域 + 契约变更清单 + 验收命令），合并后复跑本批专项与架构守卫。
 
-- 非平凡修复先形成“现象与触发条件 -> 直接机制 -> 根因 -> 责任边界 -> 改动落点”的记录；根因未定位前不进入实现，不用猜测替代调查。
-- 同一不变量需要在多个消费者重复校验时，优先补基础能力包或通用控制面，不在每个消费者复制同一段判断。
-- 缺陷源于 actor、tenant、owner 或任务身份没有在全局控制面绑定，优先修身份/授权基础能力和任务控制面；消费者侧校验只能作为纵深防御。
-- 当前模块必须理解另一个业务域的数据结构才能修好时，说明边界放错了：业务语义应回到该域或消费者适配器，不能沉入共享核心。
-- 归属不明确时，先补负例和调用路径证据，必要时提交用户裁决；不允许用“先在这里加个判断”制造第二套规则。
-- 根因和归属结论必须写入施工文档或技术债表；评审只接受能解释“为什么改这里”的补丁。
+## 11. 能力包分层与接线
 
-**案例：canvas / task 跨账号风险。** 现象出现在 canvas 任务，但根因是 task 控制面缺少统一的 actor/tenant/owner 绑定与授权执行，叠加身份/授权基础能力缺失；canvas 少一条 owner 判断只是暴露症状的缺口。只修 canvas 的单点校验，其他消费者、结果回写和后续任务路径仍可能绕过。正确顺序是先补身份/授权与 task 控制面，再让 canvas 通过适配器接入；canvas 的本地校验可以保留为纵深防御，但不能替代控制面，也不能据此宣称根因已修复。
+适用于基础能力包（`eventbus`、`eventsync`、`lib/event-sync` 等）的分层、选层与消费端接线。经验与实证见 `docs/design/capability-layering-and-wiring-lessons-2026-12-11.md`（守卫固化机制在其 §8 与附录 A），不变式见 `docs/design/event-layer-contract.md` §11。
 
-### 10.2 `task` 是全局唯一控制面
+1. **层按不变式归属切，不按消费端复杂度切。** 没有“简单消费端接浅层、复杂接深层”的档位；选层只看目标层的输入形状是否匹配消费者数据模型。`eventbus/transport` 层次正确却零生产消费者，因为它的输入是 `bus.Subscriber`（订阅后转发），而现有 SSE 端点全是“从 DB/service 拉增量”；更低的 `eventbus/frame` 反被接上。输入越接近原始字节或字符串，可复用面越大：`frame` > `contract` > `transport` > `bus`。
+2. **分界线是“协议缺口 vs 领域语义”，不是“通用 vs 领域”。** 协议缺口（gap 判定、锁内 CAS 与两键原子写、部分应用不得确认、重试幂等、游标来源与推进口径、帧字节布局）必须回流通用层；领域语义（节点含义、草稿保护谓词、变更集内容、哪些字段算数据承载）留消费端。按“被几个人用”划线会把协议缺口误判成领域特例并复制第二份。
+3. **通用层留端口，不留策略。** 消费端注入“怎么取”而不是自己发请求：`cursorFrom?(message)` 决定权威游标在哪，层负责注入 URL/header 与数字游标只前进；`commit` 端口决定持久层形态，层负责锁内 CAS、两键原子写、失败不推进。`commitPerPage` 不改变控制流归属，是开关不是端口。
+4. **凡“统一”会改变控制流的地方，都不属于通用层职责。** 各端点写失败语义本就不同（静默丢弃 / 返回 error / 写成功才推进游标），只统一字节布局、把失败语义留在调用点。语法合法的“统一”在语义上可能是错的，守卫拦不住。
+5. **泛化的验收标准是删除量。** 新增能力必须同时给出“它将删除哪段既有实现”；只加参数不减代码的泛化一律拒绝，否则留下两份真相：旧路径还在跑、新路径没人删。
+6. **不接入清单优先于接入清单。** 零消费者是已知可接受状态，必须逐条写明设施、生产消费者数和不接入理由（`ReplayWindow` 是进程内内存态，多实例接入会产生错误的“我这里有历史”）。统计前先核对它在干什么：`frame` 有伪消费者是 `application/zip` 下载路径只借 `Flush()` 当 flusher，会把 4 虚报成 6。
+7. **门面存在不等于被采纳。** `eventbus/facade.go` 的 12 个纯转发函数唯一生产导入方是 `eventsync/contract.go`，真正被接的是它转发到的具体层。不要用门面导入数衡量采纳度，也不要为此新增导入。
+8. **收敛一层会暴露相邻层的分叉。** 两个 Agent 客户端曾对“哪一帧能推进游标”的判定口径相反（一白一黑）。每轮收敛后必须做一次相邻层口径核对，不假设收敛是局部手术。
+9. **工序顺序先字节后编排。** 先做语义最确定、争议最小的层（帧布局、游标读取），后动编排层（消费端状态机）；反过来会在“到底该抽什么”上无限争论。
 
-- `task` 统一拥有全局任务身份、所有者/租户范围、状态机、租约、幂等键、重试与取消语义、结果路由和计费/退款触发边界；具体业务内容、目标结构和展示语义归消费者。
-- 当前已知消费者包括 canvas、ecommerce、drama、shortplay 和 cloud agent；它们只消费 task 公共契约，不拥有任务状态机、租约或跨账号归属判定。
-- 身份与授权只有一套全局基础层：`auth` 回答“当前请求是谁”，`identity` 提供纯类型，`authz` 负责主体铸造、capability 裁剪和 target 授权。消费者不得自造 `Principal`、`OwnerScope`、`Capability` 或 `Grant`，也不得在过渡期于消费端临时拼一套“先能跑”的身份判断；缺失时只能 fail closed 或等基础层补齐。
-- 消费者只能接收已铸造的 `Principal`/`Grant` 或 task `ExecutionLease`。业务代码不得从用户 ID、binding 行、请求正文、metadata 或持久化记录反推 owner 全权；这类反推不是兼容层，而是必须删除的越权入口。
-- `task` 核心不得 import `canvas`、`ecommerce`、`drama`、`shortplay`、cloud agent 等业务实现，不得按消费者类型写业务分支，也不得保存消费者私有字段。依赖方向只能是消费者 -> task 公共契约，不能反向。
-- `TargetAuthorizer`：消费者在任务绑定目标及任何跨目标写入前，用服务端 actor/tenant/owner 上下文返回结构化 allow/deny；未注册、为空、超时或报错一律 fail-closed，不得默认放行。
-- `ResultSink`：消费者通过它回写结果；控制面传入 task/attempt 身份和目标引用，sink 必须在目标域再次校验归属，并以回执或幂等键防止重复写入和跨账号覆盖。
-- 适配器在组合根注册，生产环境不允许用“默认 authorizer”或“无条件 sink”作为缺省实现；消费者迁移必须单独验收适配器。
-- 施工顺序固定为：身份/授权基础能力 -> task 公共契约与控制面 -> `TargetAuthorizer`/`ResultSink` 适配层 -> 逐个消费者迁移 -> 汇总收敛。禁止先把消费者改成临时本地状态机，再回头抽控制面；如必须过渡，临时路径必须有删除阶段和退出条件。
-- 组合根唯一：`cmd/server` 是唯一装配点，`internal/architecture` 的 app-shrink 硬拦新增生产文件，只看文件清单，不看行数/导出/测试文件。迁移期 `service` 仍是 `app` 的别名层，目标形态是直接别名到域包，新增接线不得落回 `app`。
+### 11.1 用架构守卫固化接线裁决
 
-### 10.3 阶段推进：0→1、快速迭代、汇总收敛
+守卫**把已裁决的接法固化成不可回退的约束**，不产生裁决，只防止裁决被遗忘。已有机制：`architecture/composition_guard.go` 的 `allowedHandlerSubpackages`（只放行 `internal/eventbus/frame`）与 `allowedHandlerNewHelpers`（`frame.NewSSEWriter` 等），让 handler 越层 import `transport`/`bus` 在物理上做不到；前端 `eslint.config.js` 的 `no-restricted-imports`（`@/services/event-bus/*`）与 `no-restricted-syntax`（EventSource / WebSocket / `Accept: text/event-stream`）做同一件事。新增能力包接线优先扩这两个白名单，不新建第二套守卫。
 
-- **0→1：先成立，再完善。** 新基础包或新控制面第一阶段只要求存在、边界正确、契约可消费：能编译/调用，有公开契约和错误语义，有至少一条真实 happy path 与关键负例，消费者适配器可接入。已知错误可以存在，但必须进入技术债表并写清影响和退出条件。不要优先打磨很可能被消费者反馈推翻的内部细节；首批消费者的真实接入会反过来重塑本模块，但每次契约调整都要重跑边界与负例。
-- **快速迭代：允许软门禁暂红。** 契约有意变更时，可以同步修改测试；受影响的非硬门禁测试可以暂时失败以进入下一阶段，但必须逐条登记技术债、影响和退出阶段。快速迭代阶段只跑受影响专项，不把全量测试或构建当作前置条件，但也不得用专项结果宣称全量已通过。
-- **汇总收敛：全量转绿。** 所有已登记软门禁完成迁移和修复后，执行全量测试、构建、必要烟测和跨账号回归，关闭或明确移交相关技术债；按第 8 节执行实际命令并记录真实结果。专项通过不能替代汇总阶段的全量证据。
-- 阶段退出看四项：契约可被消费者编译和调用；依赖方向与包边界守卫通过；owner、跨账号、空上下文等负例通过；本阶段涉及的硬门禁通过。每个阶段不要求全量测试绿。
-- 阶段性分支可以保留已登记的软门禁红灯用于本地施工和评审，但不能据此绕过第 8 节的推送门禁；推送、合入和正式交付必须等汇总阶段收敛，交付说明不得把阶段状态描述为完成。
+可新增（性价比排序）：① 手写 SSE 帧字面量守卫（后端 AST；须“行首匹配帧字段 且 含 `\n\n`”双条件，否则误报 9–12 处）；② 帧判定调用守卫（前端 eslint）；③ `Last-Event-ID` 字面量守卫（只允许在 `frame/cursor.go` 与 `sse-transport.ts`）；④ 不做门面采纳度守卫。细节见 lessons §8。
 
-### 10.4 技术债和跨模块问题
-
-- 所有暂红测试、临时适配、已知 0→1 缺口、未完成契约和跨模块待办都进入技术债表，不能只留在注释、聊天或记忆中。
-- 每条债务至少记录：ID 与状态、现象与证据、根因与归属、影响路径、当前临时方案、硬/软门禁、计划退出阶段、退出条件、负责人。
-- 跨模块或跨功能问题作为技术债和后续重构规划输入，不直接顺手改：记录现象、根因、归属模块、影响面、计划退出阶段和退出条件；需要立即修时先明确协调关系和验证责任。
-- 交付说明必须逐项列出未通过、跳过和未运行的检查；红灯只有“已登记并披露”一种合法状态，不能写成通过。
-- “以后会重构”不是技术债条目，也不能替代根因修复；没有 ID、归属和退出条件的口头承诺视为未登记。
-
-### 10.5 硬门禁与软门禁
-
-- 硬门禁包括：安全边界、账号/owner 归属、跨账号隔离、幂等、租约、计费/退款、数据完整性和密钥脱敏。只要本阶段改动触及对应路径，这些门禁必须绿，不能用“快速迭代”“后续统一处理”或“先跑通”豁免。
-- 硬门禁不得通过 skip/xfail、注释断言、放宽断言、关闭校验、默认放行或只跑 happy path 变为绿；缺少覆盖时先补最小负例、并发或回放测试，再进入下一阶段。
-- 硬门禁证据记录真实命令、环境和结果；没有命令和输出的“已验证”不算通过。
-- 软门禁可以暂红，但必须属于非硬门禁、有债务 ID、影响边界清楚、退出阶段明确，并在阶段评审中展示。典型包括尚未迁移消费者的旧行为、非关键 UI/兼容回归和汇总阶段才执行的全量套件。
-- 评审规则：硬门禁红 -> 停止；软门禁红但无债务 -> 停止；软门禁红且有完整债务 -> 可进入下一阶段；全量套件未绿不单独阻断快速迭代，但阻断汇总交付。
-
-### 10.6 大重构的施工文档
-
-- 每个大重构必须有一份施工文档，并随阶段推进更新。至少包含：目标与非目标；现象、根因与归属；现状与目标依赖/数据流；公共契约和错误/授权/幂等语义；硬门禁清单；技术债登记表；消费者迁移顺序与回滚方式；阶段退出条件和汇总全量转绿计划。
-- 公共契约先稳定到“可消费”再迁消费者。按第 1 节不默认保留旧字段兼容层；如果阶段中保留过渡桥，必须写明版本、删除条件和责任阶段。
-- 消费者迁移顺序按依赖关系和影响面排序，不按改动方便排序。顺序表至少包含消费者、调用点、接入的适配器、独立验收负例、旧路径删除阶段和回滚方式；一次只迁一个主消费者，临时双路径必须登记退出条件。
-- 汇总全量转绿计划必须列出待跑的全量测试、构建、跨账号负例、迁移回放和必要烟测命令，以及执行顺序和责任人；不能只写“最后跑一遍”。
-- 施工文档中的契约、债务、迁移顺序或退出条件发生变化时，必须在同一阶段更新文档和评审记录，不能让文档落后于实现。
-
-### 10.7 反模式（发现即停）
-
-- **消费者点补**：控制面根因已经明确，却在 canvas 等消费者逐个补 owner 判断，制造多套不一致规则。
-- **控制面业务化**：task 核心 import 具体业务域、按消费者类型分支，或保存 canvas/ecommerce 等私有字段。
-- **先迁后补**：消费者先自建任务状态机、租约或归属表，再回头抽公共控制面。
-- **归属散落**：把唯一授权判断复制到每个入口，却不建立统一 `TargetAuthorizer`；纵深防御可以有，不能替代唯一判定。
-- **默认放行**：空 owner、空 tenant、未注册 authorizer、异常或超时被当作允许。
-- **测试消音**：删除断言、放宽负例、跳过硬门禁测试，或用 happy path 代替跨账号、幂等和租约验证。
-- **无账红灯**：测试暂时失败但不登记技术债，交付时用“暂时”“稍后”带过。
-- **全量伪装**：只跑了受影响专项，却宣称全量测试、构建或验收通过。
-- **以后重构**：用未来计划替代当前根因修复和技术债登记。
-- **局部过度打磨**：把很可能被后续更本质重构推翻的临时实现做到尽善尽美，拖延基础契约和控制面。
-- **顺手跨模块改**：发现其他模块问题后不登记归属和退出条件，直接扩大本次改动范围。
-
-### 10.8 检查清单
-
-**开工前**
-
-- [ ] 已记录现象、直接机制、根因、责任边界和改动落点，并有证据或负例支撑。
-- [ ] 已判断是否属于基础能力/控制面；没有把控制面根因退化为消费者单点修补。
-- [ ] 已确认 task 核心不 import 业务域，消费者通过 `TargetAuthorizer`/`ResultSink` 接入。
-- [ ] 已建立施工文档、硬门禁清单、技术债表、消费者迁移顺序和汇总全绿计划。
-
-**每阶段评审**
-
-- [ ] 本阶段触及的硬门禁全部绿，且有真实命令与输出。
-- [ ] 契约可被消费者调用，依赖方向和包边界守卫通过。
-- [ ] owner/tenant/跨账号/空上下文等负例通过。
-- [ ] 暂红软门禁逐条有债务 ID、原因、影响、负责人、退出阶段和退出条件。
-- [ ] 测试修改与契约变更一致，没有删除断言、放宽断言或跳过关键负例。
-- [ ] 只跑受影响专项时，交付说明明确写出未跑的全量项，不宣称其通过。
-
-**消费者迁移**
-
-- [ ] `TargetAuthorizer` fail-closed，使用服务端身份与目标归属，不信任客户端 owner/tenant。
-- [ ] `ResultSink` 幂等，以 task/attempt 回执校验，并走目标域既有写路径。
-- [ ] 已登记迁移顺序、适配器、验收负例、回滚方式和旧路径删除阶段。
-- [ ] task 核心没有消费者类型分支或业务私有字段。
-
-**汇总与交付**
-
-- [ ] 所有软门禁已转绿；如保留残余风险，不得属于硬门禁，且需用户明确批准和书面范围，不默认视为通过。
-- [ ] 全量测试、构建和必要烟测按施工文档执行，实际结果与失败/跳过项如实记录。
-- [ ] 技术债表中与本次相关的条目已关闭或转入下一阶段，未用“以后重构”替代。
-- [ ] 施工文档、契约说明和待测试/待办记录与本阶段实际状态一致。
-
-阶段评审只放行对应阶段的适用项；汇总与交付必须满足全量检查。任何硬门禁失败、无账红灯或超范围跨模块改动都应退回修正。
-
-### 10.9 委派与上下文预算（2026-12-07 用户裁决）
-
-本节适用于所有 W 波次、大重构和跨包施工。目标是让每个 agent 的上下文只装它真正要改的东西，而不是在一个上下文里反复压缩、反复遗忘已读代码。
-
-- **W 线负责人是集成者，不是唯一施工者。** 接到一个波次后，先拆分写域，再派自己的子 agent 分片施工；负责人只做契约裁定、写域划分、合并、共享文件修改和最终验证。禁止一个人在一个上下文里从读代码做到全波次收尾。
-- **分包粒度按写域，不按文件数。** 一个子 agent 只拿一个互斥写域（例如“`internal/task` 契约层”“`app/task_worker.go` 接线”“`cmd/server` 装配”），同一文件只能有一个 owner。跨域改动拆成先后两片，不塞进同一个子 agent。
-- **能并行的必须并行。** 写域互不重叠时同时派发，不要串行排队浪费轮次；写域重叠或共享 DTO/门面时严格串行，后一片必须等前一片提交后再开工。
-- **先派完再退出。** 一轮把该派的分片全部派出去再结束回合，不要派一个等一个。子 agent 完成会唤醒线程，届时再整合结果、决定下一批。
-- **负责人不重复读子 agent 已读的代码。** 子 agent 的报告必须给出：改动文件、契约变化、待调度方变更、验证命令与真实结果、未完成项与债务 ID。负责人据此合并，不为了“确认”把整片代码重读一遍。
-- **上下文压缩是信号，不是常态。** 如果负责人在一个波次内已经触发多次压缩，说明分包失败：立即停止继续施工，把剩余工作拆成新子 agent，并把当前进度写成断点，而不是硬撑着在同一上下文里继续。
-- **子 agent 只做初步落地。** 不要求测试全绿，不要求打磨到最终形态；要求是边界正确、能编译、有公开契约和关键负例，失败与缺口登记债务。负责人负责汇总阶段的收敛。
-- **共享文件只由负责人改。** `VERSION`、`CHANGELOG.md`、`docs/**`、`AGENTS.md`、`package_roles.go`、两份 baseline、`internal/service/**`、`cmd/server/**`、`go.mod` 由负责人合并时统一修改，子 agent 只报告精确变更清单。
-- **交接必须可独立开工。** 断点或换人时，文档要写清坐标（分支、worktree、HEAD）、已完成、真实缺口、下一步切片和禁止事项；接手者不需要读完整对话历史就能开工。
-
-### 10.10 本 PR 的交付边界：只到包、门面、DTO
-
-适用于本次 app 拆解 PR 及其后续波次。用户裁决：本 PR 负责侦查、建包、收门面、定 DTO/协议；消费者迁移和测试补齐交给合入后的主仓库维护者。
-
-- **做**：新建或扩展能力包；定义 DTO、公共协议、类型、错误语义、授权/幂等契约；把 `app` 对应实现收为门面或删除无调用包装；侦查调用点并登记迁移债务。
-- **不做**：把 canvas/ecommerce/drama/shortplay/cloud agent 等消费者切到新包；端到端打通链路；替换旧调用点；为迁移改造消费者状态机或数据结构；补齐迁移测试或跑全量验收。
-- 测试不是本 PR 的交付条件。允许测试红或未写，但必须在交付说明里写清“未跑/未补齐”，不得声称通过；硬门禁（账号归属、跨账号隔离、幂等、租约、计费、密钥脱敏）如被本 PR 代码触及，仍需最小负例。
-- 本 PR 产出的包、门面和 DTO 允许后续开发者修改。不要为了“以后不用改”而过度设计，也不要把当前形态描述为最终形态。
-- 波次退出条件按“包、门面、DTO/协议成立”判定，不按 app 文件数下降、消费者迁移完成或测试绿判定。
+守卫覆盖不到、必须靠判据与评审的四类问题：该接哪一层、要不要新增第二个消费者、某段逻辑是协议还是语义、泛化是否真的减少实现。**没有判据表，守卫只会把错误接法一起固化下来。**

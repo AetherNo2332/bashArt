@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -232,6 +233,13 @@ func IntValue(value interface{}) int {
 		return number
 	case int64:
 		return int(number)
+	case json.Number:
+		value, err := number.Int64()
+		if err == nil {
+			return int(value)
+		}
+		decimal, _ := number.Float64()
+		return int(decimal)
 	default:
 		return 0
 	}

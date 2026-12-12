@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"yingce/backend/internal/service"
@@ -9,7 +10,8 @@ import (
 )
 
 // RegisterRunningHubRoutes 是独立工作流 Provider 的管理代理，不复用 ModelChannel。
-func RegisterRunningHubRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterRunningHubRoutes(r *gin.RouterGroup, svc RunningHubHTTPPort) {
+	r = r.Group("", step14PortGuard(svc))
 	fetch := func(c *gin.Context, app bool) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -26,11 +28,11 @@ func RegisterRunningHubRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		var result map[string]any
+		var result json.RawMessage
 		if app {
-			result, err = svc.FetchRunningHubAppInfo(c.Request.Context(), req)
+			result, err = svc.FetchRunningHubAppInfoRaw(c.Request.Context(), req)
 		} else {
-			result, err = svc.FetchRunningHubWorkflowInfo(c.Request.Context(), req)
+			result, err = svc.FetchRunningHubWorkflowInfoRaw(c.Request.Context(), req)
 		}
 		if err != nil {
 			failService(c, err)

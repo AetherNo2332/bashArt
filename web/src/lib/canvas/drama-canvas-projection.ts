@@ -4,7 +4,8 @@ import { createCanvasNode, createStoryboardRow } from "@/lib/canvas/canvas-proje
 import { FRAME_HEADER_HEIGHT, FRAME_PADDING } from "@/lib/canvas/canvas-frame";
 import { findAvailableGenerationGroupPosition } from "@/lib/canvas/canvas-generation-layout";
 import { projectReferenceConnections, referenceFieldsEnabled } from "@/lib/canvas/canvas-reference-fields";
-import { readNodeGenerationSpec, validateGenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
+import { getManifestType } from "@/lib/canvas/capability-manifest";
+import { readNodeGenerationSettings, replaceGenerationBindings, type GenerationOptionPatch, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import { createDefaultTracks, DEFAULT_VIDEO_TRACK_ID } from "@/lib/timeline/timeline-tracks";
 import { DRAMA_CAST_KIND_LABEL, dramaCastDisplayName } from "@/lib/drama/drama-format";
 import type { DramaCast, DramaCastKind, DramaEpisode, DramaSegment, DramaShot, DramaTake } from "@/services/api/drama";
@@ -73,7 +74,7 @@ function edge(fromNodeId: string, toNodeId: string): CanvasConnection {
     return { id: `conn-${nanoid()}`, fromNodeId, toNodeId };
 }
 
-function mediaNode(type: CanvasNodeType.Image | CanvasNodeType.Video, title: string, resourceId: string | undefined, media: DramaProjectionMedia, extra: CanvasNodeData["metadata"] = {}): CanvasNodeData {
+function mediaNode(type: CanvasNodeType.Image | CanvasNodeType.Video, title: string, resourceId: string | undefined, media: DramaProjectionMedia, extra: GenerationOptionPatch = {}): CanvasNodeData {
     const node = createCanvasNode(
         type,
         { x: 0, y: 0 },
@@ -190,7 +191,6 @@ export function buildDramaCastNode(input: { projectId: string; cast: DramaCast; 
     const prompt = [cast.imagePrompt || cast.appearance, cast.kind === "character" && cast.voiceInstructions ? `声线：${cast.voiceInstructions}` : ""].filter(Boolean).join("\n");
     const node = mediaNode(CanvasNodeType.Image, `${DRAMA_CAST_KIND_LABEL[cast.kind]} · ${dramaCastDisplayName(cast)}`, cast.imageResourceId, media, {
         prompt,
-        composerContent: prompt,
         assetCategory: DRAMA_CAST_ASSET_CATEGORY[cast.kind],
         dramaRef: { projectId: input.projectId, kind: "cast", id: cast.id, baseResourceId: cast.imageResourceId || undefined },
         ...dramaTakeVersions(input.takes, cast.imageResourceId, media, "image"),
@@ -237,30 +237,23 @@ export function dramaSegmentPrompt(segment: DramaSegment) {
         .join("\n\n");
 }
 
+/** 参考绑定的媒体类别来自 manifest inputKind；值域与 ReferenceBinding.mediaType 同口径。 */
+const REFERENCE_MEDIA_TYPES = new Set<ReferenceBinding["mediaType"]>(["text", "image", "video", "audio"]);
+
+/**
+ * 节点作为参考来源的媒体类别。
+ *
+ * 角色卡是 text 的 variant，manifest 的 inputKind 是 "character"（超出参考绑定值域），
+ * 所以按短剧投送的口径先映射成图片，再回落到 manifest inputKind。
+ * 未声明类型（插件节点）、visualOnly 节点与非参考类别返回 undefined，与原 switch 的
+ * default 分支一致。
+ */
 function dramaReferenceMediaType(node: CanvasNodeData): ReferenceBinding["mediaType"] | undefined {
     if (node.metadata?.workflowKind === "character") return "image";
-    switch (node.type) {
-        case CanvasNodeType.Text:
-        case CanvasNodeType.Markdown:
-        case CanvasNodeType.Skill:
-        case CanvasNodeType.Svg:
-        case CanvasNodeType.Html:
-        case CanvasNodeType.Chart:
-            return "text";
-        case CanvasNodeType.Audio:
-            return "audio";
-        case CanvasNodeType.Video:
-            return "video";
-        case CanvasNodeType.Image:
-        case CanvasNodeType.Drawing:
-        case CanvasNodeType.Panorama:
-        case CanvasNodeType.Compare:
-        case CanvasNodeType.ColorGrade:
-        case CanvasNodeType.MediaConversion:
-            return "image";
-        default:
-            return undefined;
-    }
+    const capability = getManifestType(node.type);
+    if (!capability || capability.visualOnly) return undefined;
+    const kind = capability.inputKind as ReferenceBinding["mediaType"];
+    return REFERENCE_MEDIA_TYPES.has(kind) ? kind : undefined;
 }
 
 function pushUnique(map: Map<string, string[]>, targetId: string, sourceId: string) {
@@ -274,7 +267,7 @@ function pushUnique(map: Map<string, string[]>, targetId: string, sourceId: stri
  * 参考图按连线顺序写 referenceNodeIds，文本写 referenceTextNodeIds；
  * videoStartFrameNodeId 已经声明的首帧由该字段自己表达，不重复塞进普通引用。
  *
- * 4AI 的生成节点还需 generationSpec.referenceBindings：服务端只从它生成引用边，
+ * 4AI 的生成节点还需 generationSettings.referenceBindings：服务端只从它生成引用边，
  * 生成链路也只从它读取参考输入；只写 metadata 数组会让短剧投送在保存后丢连线。
  * 旧格式画布保持原连线，避免在迁移前改变行为。
  */
@@ -313,13 +306,15 @@ export function materializeDramaSegmentReferences(nodes: CanvasNodeData[], conne
             referenceTextNodeIds: textIds.length ? textIds : undefined,
         };
         try {
-            const spec = metadata.generationSpec ? validateGenerationSpec(metadata.generationSpec) : readNodeGenerationSpec({ ...node, metadata });
+            // 合同读取统一走门面：已有 spec 时校验，缺失时按节点模式与旧平铺字段派生。
+            const spec = readNodeGenerationSettings({ ...node, metadata });
             const bindings: ReferenceBinding[] = [
                 ...mediaIds.map((nodeId, order) => ({ id: `node:${nodeId}`, nodeId, mediaType: dramaReferenceMediaType(byId.get(nodeId)!)!, role: "reference" as const, order, resolution: "latest" as const })),
                 ...textIds.map((nodeId, index) => ({ id: `node:${nodeId}`, nodeId, mediaType: "text" as const, role: "source-text" as const, order: mediaIds.length + index, resolution: "latest" as const })),
                 ...(frame ? [{ id: `node:${frame}`, nodeId: frame, mediaType: "image" as const, role: "first-frame" as const, order: mediaIds.length + textIds.length, resolution: "latest" as const }] : []),
             ];
-            metadata.generationSpec = validateGenerationSpec({ ...spec, referenceBindings: bindings });
+            // 派生语义留在调用方：视频节点确实需要从平铺字段补齐合同，门面不替它决定。
+            Object.assign(metadata, replaceGenerationBindings({ ...node, metadata }, bindings, spec).metadata);
         } catch {
             failed = true;
         }
@@ -385,7 +380,6 @@ export function buildDramaSegmentGroup(input: {
     const seconds = segment.videoSeconds || segment.request.seconds || Math.round(segment.durationMs / 1000);
     const videoNode = mediaNode(CanvasNodeType.Video, `第 ${segment.index + 1} 段 · 视频`, segment.videoResourceId, media, {
         prompt,
-        composerContent: prompt,
         generationMode: "video",
         videoEditOperation: SEGMENT_OPERATION[segment.request.operation] || "text_to_video",
         videoStartFrameNodeId: firstFrameNode?.id,

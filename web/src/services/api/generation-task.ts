@@ -1,7 +1,11 @@
 import type { ThinkingRequest } from "@/lib/text-thinking";
 import { createClientUUID } from "@/lib/client-id";
+import { renderWirePayload } from "@/lib/canvas/canvas-generation-submission";
+import { GENERATION_OPTION_MIRROR_KEYS } from "@/lib/canvas/generation-contract.generated";
+import { validateGenerationSettings, type GenerationSettings } from "@/lib/canvas/generation-contract";
 import { normalizeAudioFormatForConfig, normalizeAudioVoiceForConfig } from "@/lib/audio-generation";
 import { imageParameterRequest } from "@/lib/image-parameters";
+import { MAX_GENERATION_BATCH, normalizeGenerationCount } from "@/lib/generation-batch-limit";
 import { getMediaBlob } from "@/services/file-storage";
 import { getImageBlob } from "@/services/image-storage";
 import { resourceIdFromStorageKey, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
@@ -194,7 +198,8 @@ export async function runBackendToolGenerationTask(options: BackendToolGeneratio
 }
 
 export async function runBackendGenerationTaskBatch(options: BackendGenerationTaskOptions & { count: number }, dependencies: GenerationTaskDependencies = defaultDependencies) {
-    const count = Math.max(1, Math.min(15, Math.floor(Number(options.count)) || 1));
+    // 这里是服务端契约兜底：拆单数只按硬上限收敛，不再叠账号并发上限（调用方已按账号上限拆过单）。
+    const count = normalizeGenerationCount(options.count, MAX_GENERATION_BATCH);
     throwIfAborted(options.signal);
     assertClientPromptLimit(options.mode, options.prompt, options.config, options.metadata);
     if (options.retryContextsByBatchIndex && options.retryContextsByBatchIndex.length !== count) throw new Error("生成重试批次任务数量不匹配");
@@ -352,7 +357,8 @@ function backendGenerationTaskInput(options: BackendGenerationTaskOptions, prepa
             referenceAudios: prepared.referenceAudios,
             mask: prepared.mask,
             metadata: generationMetadata(config, {
-                ...metadata,
+                // 平铺键只在 wire 层按设定域渲染，不写回画布 metadata（设计 §5）。
+                ...renderWireMetadataFromSettings(metadata?.generationSettings, metadata),
                 ...(!projectId && mode === "image" ? { browserMediaV1: true } : {}),
                 ...(options.clientOperationId ? { clientOperationId: options.clientOperationId } : {}),
                 ...(options.retryOf ? { retryOf: options.retryOf } : {}),
@@ -360,6 +366,24 @@ function backendGenerationTaskInput(options: BackendGenerationTaskOptions, prepa
             }),
         },
     };
+}
+
+/** 从设定域渲染 wire 平铺键，保留 metadata 中非平铺的提交字段（如 model / 引用 URL）。 */
+function renderWireMetadataFromSettings(rawSettings: unknown, metadata?: Record<string, unknown>): Record<string, unknown> {
+    let settings: GenerationSettings | undefined;
+    try {
+        settings = rawSettings ? validateGenerationSettings(rawSettings) : undefined;
+    } catch {
+        settings = undefined;
+    }
+    const wire = settings ? renderWirePayload({ settings }) : {};
+    // 平铺键以设定域为准；metadata 里若仍有历史平铺副本，先剔除再渲染，避免双真相。
+    const kept: Record<string, unknown> = {};
+    const flatKeys = new Set<string>(Object.values(GENERATION_OPTION_MIRROR_KEYS).map((mirror) => String(mirror.key)));
+    for (const [key, value] of Object.entries(metadata ?? {})) {
+        if (!flatKeys.has(key)) kept[key] = value;
+    }
+    return { ...kept, ...wire };
 }
 
 function generationMetadata(config: AiConfig, metadata?: Record<string, unknown>) {
@@ -463,8 +487,6 @@ export function backendProviderConfig(config: AiConfig, mode: BackendGenerationM
         audioVoice: normalizeAudioVoiceForConfig(config, config.audioVoice),
         audioFormat: normalizeAudioFormatForConfig(config, config.audioFormat),
         audioSpeed: config.audioSpeed,
-        audioLanguage: config.audioLanguage,
-        audioDialect: config.audioDialect,
         audioInstructions: config.audioInstructions,
         systemPrompt: config.systemPrompt,
     };
@@ -516,8 +538,6 @@ function workflowProviderConfig(config: AiConfig, requestConfig: ReturnType<type
         audioVoice: normalizeAudioVoiceForConfig(config, config.audioVoice),
         audioFormat: normalizeAudioFormatForConfig(config, config.audioFormat),
         audioSpeed: config.audioSpeed,
-        audioLanguage: config.audioLanguage,
-        audioDialect: config.audioDialect,
         audioInstructions: config.audioInstructions,
         workflowId: workflow.workflowId,
         webappId: workflow.webappId,
@@ -555,7 +575,7 @@ function logicalCapabilityOptions(config: AiConfig, mode: BackendGenerationMode)
             : mode === "video"
               ? { size: config.size, videoSeconds: Number(config.videoSeconds), vquality: config.vquality, videoGenerateAudio: config.videoGenerateAudio === "true", videoWatermark: config.videoWatermark === "true" }
               : mode === "audio"
-                ? { audioVoice: config.audioVoice, audioFormat: config.audioFormat, audioSpeed: Number(config.audioSpeed), audioLanguage: config.audioLanguage, audioDialect: config.audioDialect }
+                ? { audioVoice: config.audioVoice, audioFormat: config.audioFormat, audioSpeed: Number(config.audioSpeed) }
                 : {};
     const filtered = Object.fromEntries(Object.entries(candidates).filter(([key]) => Boolean(spec?.options?.[key])));
     // 只把前台模型声明过的参数送进能力匹配。未声明的 quality 不能因为画布选了 4K 档位

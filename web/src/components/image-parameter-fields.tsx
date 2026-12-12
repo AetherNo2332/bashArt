@@ -1,5 +1,6 @@
 import { Input, InputNumber, Switch } from "antd";
 import { useEffect, useRef, useState } from "react";
+import { MAX_GENERATION_BATCH, normalizeGenerationCount } from "@/lib/generation-batch-limit";
 import { ImageSizePresetsEditor } from "./image-size-presets-editor";
 import { ImageSizePicker } from "./image-size-picker";
 import { IMAGE_RESOLUTIONS, imageSingleSizeTier, imageSizeConfigWithPresets, imageSizePresets } from "@/lib/image-size-presets";
@@ -163,9 +164,10 @@ export function ImageParameterFields({
             ) : null}
             {fields.map((field) => {
                 if (field.name === "count") {
-                    const max = countLimit === undefined ? Number(field.max ?? profile.maxOutputs ?? 15) : Math.min(15, countLimit);
+                    // countLimit 是画布拆单数上限，按硬上限收敛；未传时仍按模型单次出图上限（maxOutputs）。
+                    const max = countLimit === undefined ? Number(field.max ?? profile.maxOutputs ?? MAX_GENERATION_BATCH) : Math.min(MAX_GENERATION_BATCH, countLimit);
                     // 传了 countLimit 时 config.count 才是拆单数，参数里的 count 固定为每单 1 张。
-                    const countVal = countLimit === undefined ? Number(values.count ?? config.count ?? 1) : Math.max(1, Math.min(max, Math.floor(Number(config.count ?? 1)) || 1));
+                    const countVal = countLimit === undefined ? Number(values.count ?? config.count ?? 1) : normalizeGenerationCount(config.count ?? 1, max);
                     return (
                         <div className="space-y-2" key="count">
                             <div className="text-xs font-medium">生成张数</div>

@@ -345,15 +345,16 @@ func planEntityDeleted(changes ChangeSet, entityKey string) bool {
 
 func recordPersistedCanvasChange(tx *repository.Repository, ownerID, canvasID string, revision int64, opID string, epoch *model.CanvasDocumentEpoch, changes ChangeSet) {
 	changesJSON, _ := canonical(changes)
+	wm := NewCanvasWatermark(canvasID, epoch.Epoch, revision, epoch.EventSeq)
 	tx.RecordCanvasChange(repository.CanvasChange{
 		UserID:        ownerID,
-		CanvasID:      canvasID,
-		Revision:      revision,
+		CanvasID:      wm.CanvasID,
+		Revision:      wm.Revision,
 		Actor:         repository.CanvasChangeActorAgent,
 		Surface:       repository.CanvasChangeSurfaceAgent,
 		OperationID:   opID,
-		DocumentEpoch: epoch.Epoch,
-		EventSeq:      epoch.EventSeq,
+		DocumentEpoch: wm.DocumentEpoch,
+		EventSeq:      wm.EventSeq,
 		ChangesJSON:   changesJSON,
 	})
 }

@@ -20,7 +20,7 @@ func leaseTestCanvas(t *testing.T) (*Repository, *model.CanvasProject) {
 		t.Fatal(err)
 	}
 	payload := `{"id":"canvas","nodes":[
-		{"id":"leased","type":"image","title":"主角","metadata":{"prompt":"雨夜","progress":0,"status":"idle","inputBindings":[],"generationSpec":{"version":1,"mode":"image","prompt":"雨夜","referenceBindings":[]},"storyboard":{"referenceNodeIds":[]}}},
+		{"id":"leased","type":"image","title":"主角","metadata":{"prompt":"雨夜","progress":0,"status":"idle","inputBindings":[],"generationSettings":{"version":1,"mode":"image","prompt":"雨夜","referenceBindings":[]},"storyboard":{"referenceNodeIds":[]}}},
 		{"id":"free","type":"image","title":"配角","metadata":{"prompt":"晴天"}}
 	]}`
 	canvas := &model.CanvasProject{ID: "canvas", UserID: "owner", Title: "分镜"}
@@ -86,8 +86,8 @@ func TestAgentWriteRespectsBrowserLease(t *testing.T) {
 		"prompt":        func(n map[string]any) { leaseTestMeta(n)["prompt"] = "晴天" },
 		"title":         func(n map[string]any) { n["title"] = "反派" },
 		"inputBindings": func(n map[string]any) { leaseTestMeta(n)["inputBindings"] = []any{map[string]any{"nodeId": "free"}} },
-		"generationSpec.references": func(n map[string]any) {
-			leaseTestMeta(n)["generationSpec"].(map[string]any)["referenceBindings"] = []any{"free"}
+		"generationSettings.references": func(n map[string]any) {
+			leaseTestMeta(n)["generationSettings"].(map[string]any)["referenceBindings"] = []any{"free"}
 		},
 		"storyboard.referenceNodeIds": func(n map[string]any) {
 			leaseTestMeta(n)["storyboard"].(map[string]any)["referenceNodeIds"] = []any{"free"}

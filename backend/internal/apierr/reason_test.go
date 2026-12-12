@@ -101,7 +101,7 @@ func TestCanvasReasonsCoverCommandLiterals(t *testing.T) {
 func TestAgentReasonsCoverKernelAndEventLiterals(t *testing.T) {
 	for _, value := range []string{
 		"agent_lease_lost", "agent_skill_budget_exceeded", "agent_skill_defaults_revision_conflict",
-		"agent_skill_defaults_invalid", "agent_workspace_revision_conflict", "agent_undo_conflict",
+		"agent_skill_defaults_invalid", "agent_workspace_revision_conflict",
 		"agent_run_finished", "agent_approval_not_permitted", "agent_interjection_run_finished",
 		"agent_interjection_already_delivered", "agent_run_state_busy", "agent_scope_invalid",
 		"agent_conversation_stale_parent", "agent_protocol_mismatch", "director_preview_not_found",

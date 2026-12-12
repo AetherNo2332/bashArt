@@ -14,6 +14,7 @@ import { resolveCanvasConnectionTarget, type CanvasConnectionDropTarget as Conne
 import { CANVAS_WHEEL_POPUP_SELECTOR } from "@/lib/canvas/canvas-wheel-intent";
 import { audioModelForConnectionInput } from "@/lib/model-selection";
 import { attachNodeToStoryboardRow, createCanvasNode, normalizeConnection, storyboardPromptTemplateMetadata, storyboardRowFromHandle, storyboardRowVideoPrompt } from "@/lib/canvas/canvas-project-domain";
+import type { GenerationOptionPatch } from "@/lib/canvas/generation-contract";
 import { addReferenceConnections, referenceFieldsEnabled } from "@/lib/canvas/canvas-reference-fields";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { canvasImageNodeDimensions } from "@/lib/canvas/canvas-reference-image-size";
@@ -315,7 +316,7 @@ export function useCanvasConnectionController({
             }
             const runningHubWorkflow = selectedWorkflowProvider === "runninghub" ? selectRunningHubWorkflow(config) : undefined;
             const workflowCapability = normalizeRunningHubCapability(runningHubWorkflow?.capability, normalizeRunningHubCapability(config.runningHub.capability));
-            const metadata: CanvasNodeMetadata | undefined =
+            const metadata: GenerationOptionPatch | undefined =
                 nodeType === CanvasNodeType.Config
                     ? {
                           generationMode: selectedWorkflowProvider ? (workflowCapability === "video" ? ("video" as const) : workflowCapability === "audio" ? ("audio" as const) : ("image" as const)) : ("image" as const),
@@ -331,11 +332,10 @@ export function useCanvasConnectionController({
                     : nodeType === CanvasNodeType.Drawing
                       ? { drawingEngine: defaultDrawingEngine }
                       : nodeType === CanvasNodeType.Script && scriptPrompt
-                        ? { prompt: scriptPrompt, composerContent: scriptPrompt }
+                        ? { prompt: scriptPrompt }
                         : nodeType === CanvasNodeType.Video && storyboardRow
                           ? {
                                 prompt: videoPrompt,
-                                composerContent: videoPrompt,
                                 ...storyboardPromptTemplateMetadata(storyboardRow, "video"),
                                 generationMode: "video" as const,
                                 videoEditOperation: "text_to_video" as const,

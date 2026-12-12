@@ -4,6 +4,7 @@ import type { AiConfig } from "@/stores/use-config-store";
 import { canvasNodeCreatedAt, canvasNodeUpdatedAt } from "@/lib/canvas/canvas-node-timestamps";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
+import { getSearchableFields } from "@/lib/canvas/capability-manifest";
 const searchTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
     month: "2-digit",
     day: "2-digit",
@@ -20,10 +21,25 @@ export function searchCanvasNodes(nodes: CanvasNodeData[], query: string, limit 
         .slice(0, keyword ? limit : Math.min(limit, 40));
 }
 
+/**
+ * 可搜索正文：按 manifest 的 searchable 声明读取，不再手写类型清单。
+ *
+ * 声明里 searchable 的正文只有 text.content、markdown.content、script.prompt 等；
+ * 读哪条 path 也由声明给出（text/markdown 在 metadata.content，script 在 metadata.prompt）。
+ */
+function searchableBodyText(node: CanvasNodeData): string {
+    const values: string[] = [];
+    for (const field of getSearchableFields(node.type)) {
+        if (!field.path.startsWith("metadata.")) continue;
+        const value = (node.metadata as Record<string, unknown> | undefined)?.[field.path.slice("metadata.".length)];
+        if (typeof value === "string" && value) values.push(value);
+    }
+    return values.join(" ");
+}
+
 export function canvasNodeSearchContext(node: CanvasNodeData) {
     const location = [node.metadata?.chapterTitle, typeof node.metadata?.shotIndex === "number" ? `镜头 ${node.metadata.shotIndex + 1}` : ""].filter(Boolean).join(" · ");
-    const textContent = node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Markdown || node.type === CanvasNodeType.Script || node.type === CanvasNodeType.Skill ? node.metadata?.content : undefined;
-    return location || nodeGenerationPrompt(node) || node.metadata?.workflowDescription || textContent || getNodeListLabel(node.type);
+    return location || nodeGenerationPrompt(node) || node.metadata?.workflowDescription || searchableBodyText(node) || getNodeListLabel(node.type);
 }
 
 export function canvasNodeMaterialSummary(node: CanvasNodeData, config?: AiConfig) {
@@ -55,6 +71,7 @@ function canvasNodeSearchTerms(node: CanvasNodeData, config?: AiConfig) {
         node.type,
         getNodeListLabel(node.type),
         nodeGenerationPrompt(node),
+        searchableBodyText(node),
         node.metadata?.model,
         ...producedModelSearchTerms(node.metadata, config),
         node.metadata?.chapterTitle,

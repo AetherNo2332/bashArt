@@ -11,14 +11,16 @@ import (
 	"testing"
 	"time"
 
-	"yingce/backend/internal/auth"
-	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/auth"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/observability"
+	diagnosticpersist "yingce/backend/internal/observability/persistence"
+	"yingce/backend/internal/repository"
+	"yingce/backend/internal/service"
 )
 
 func TestDiagnosticsExportHTTPRedactsHeaderValues(t *testing.T) {
@@ -41,9 +43,17 @@ func TestDiagnosticsExportHTTPRedactsHeaderValues(t *testing.T) {
 		}
 	}
 
-	svc := service.New(repository.New(db), t.TempDir())
+	svc := bootstrap.New(repository.New(db), t.TempDir())
+	t.Cleanup(func() { _ = svc.Close() })
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	router := gin.New()
-	RegisterDiagnosticsRoutes(router.Group("/api"), svc)
+	diagnostic, err := observability.NewDiagnosticService(observability.DiagnosticOptions{
+		Store: diagnosticpersist.Store{Repository: svc.HostRepository()}, Brand: supportTestBrand{appearance: svc.AppearanceRuntime},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	RegisterDiagnosticsRoutes(router.Group("/api"), svc.AuthApplication, diagnostic)
 	requestBody, err := json.Marshal(service.DiagnosticExportRequest{
 		From: now.Add(-2 * time.Minute).Format(time.RFC3339Nano), To: now.Add(time.Minute).Format(time.RFC3339Nano), TaskID: "diagnostics-task",
 		ClientEvents: []service.DiagnosticClientEvent{{

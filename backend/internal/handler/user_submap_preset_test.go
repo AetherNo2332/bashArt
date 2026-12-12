@@ -12,11 +12,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 )
 
 func TestUserSubmapPresetHTTPContract(t *testing.T) {
@@ -39,9 +39,11 @@ func TestUserSubmapPresetHTTPContract(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() {
 		ConfigureRuntime(previous)
 		svc.Close()
@@ -49,7 +51,7 @@ func TestUserSubmapPresetHTTPContract(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 	router := gin.New()
-	RegisterUserSubmapPresetRoutes(router.Group("/api"), svc)
+	RegisterUserSubmapPresetRoutes(router.Group("/api"), svc, testCanvasAPIPorts(t, db, svc, dataDir).UserSubmapPresets)
 	call := func(method, path, body, cookie string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(method, path, strings.NewReader(body))
 		if body != "" {

@@ -2,10 +2,11 @@ import { describe, expect, test } from "bun:test";
 
 import { canvasConnectionError } from "../src/lib/canvas/canvas-connection-policy";
 import { assertCanvasImageReferenceLimit, buildGenerationConfig, canvasImageReferenceLimitError, resolveCanvasGenerationModel } from "../src/lib/canvas/canvas-project-generation";
-import { readNodeGenerationSpec, synchronizeGenerationSpec } from "../src/lib/canvas/generation-contract";
+import { readNodeGenerationSettings, synchronizeGenerationSettings } from "../src/lib/canvas/generation-contract";
 import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
 import { audioModelForConnectionInput, groupModelsByDisplayName, inferVideoOperation, modelCompatibilityError, modelGroupReferenceLimits, modelPromptLengthError, resolveCompatibleModel, resolveModelGenerationDefaults, resolveModelVideoBooleanOptions } from "../src/lib/model-selection";
 import { defaultConfig, normalizeModelOptionValue, type AiConfig, type ModelChannel } from "../src/stores/use-config-store";
+import { useUserStore } from "../src/stores/use-user-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "../src/types/canvas";
 
 function policyConfig(): AiConfig {
@@ -55,7 +56,7 @@ function node(id: string, type: CanvasNodeType, generationMode?: "image" | "vide
 
 describe("逻辑模型选择", () => {
 
-    test("generationSpec 的显式 false 和 0 覆盖陈旧镜像及全局默认", () => {
+    test("generationSettings 的显式 false 和 0 覆盖陈旧镜像及全局默认", () => {
         const config = policyConfig();
         config.videoSeconds = "9";
         config.videoGenerateAudio = "true";
@@ -67,7 +68,7 @@ describe("逻辑模型选择", () => {
                 seconds: "15",
                 generateAudio: "true",
                 watermark: "true",
-                generationSpec: {
+                generationSettings: {
                     version: 1,
                     mode: "video",
                     prompt: "canonical prompt",
@@ -93,7 +94,7 @@ describe("逻辑模型选择", () => {
             metadata: {
                 seconds: "6",
                 generateAudio: "false",
-                generationSpec: {
+                generationSettings: {
                     version: 1,
                     mode: "video",
                     prompt: "before",
@@ -104,8 +105,8 @@ describe("逻辑模型选择", () => {
             },
         };
 
-        const edited = synchronizeGenerationSpec(original, { seconds: "9", generateAudio: "true", composerContent: "after" });
-        const spec = readNodeGenerationSpec(edited);
+        const edited = synchronizeGenerationSettings(original, { seconds: "9", generateAudio: "true", prompt: "after" });
+        const spec = readNodeGenerationSettings(edited);
 
         expect(spec?.prompt).toBe("after");
         expect(spec?.options.durationSeconds).toBe(9);
@@ -121,7 +122,7 @@ describe("逻辑模型选择", () => {
             ...node("video", CanvasNodeType.Video),
             metadata: {
                 model: "relay::cinema-image",
-                generationSpec: {
+                generationSettings: {
                     version: 1,
                     mode: "video",
                     prompt: "logical selection",
@@ -204,6 +205,27 @@ describe("逻辑模型选择", () => {
         };
 
         expect(resolveModelGenerationDefaults(config, model, "image", {}, { size: "1:1" }).size).toBe("16:9");
+    });
+
+    test("模型图片默认张数对负数/0/NaN 回落 1，不取绝对值（-3 不能变成 3 张）", () => {
+        useUserStore.getState().setRuntimeLimits({ activeTaskLimit: 10, resourceUploadMB: 50 });
+        const model = "platform::managed-image";
+        const profile = defaultModelCapabilityConfig(undefined, "managed-image");
+        const config: AiConfig = {
+            ...defaultConfig,
+            channels: [{ id: "platform", name: "平台模型", baseUrl: "/api", apiKey: "system", apiFormat: "openai", scope: "system", models: ["managed-image"], modelCosts: [{ model: "managed-image", capability: "image", billingMode: "fixed_request", unitPriceMicrocredits: 1, logicalModelId: "managed-image", logicalCapabilitySpec: { version: 1, capability: "image" }, capabilityConfig: profile }] }],
+            models: [model],
+            imageModels: [model],
+            imageModel: model,
+            model,
+        };
+        // explicit.count 是 source("count") 的来源；负数必须回落 1，而不是取绝对值变成 3。
+        for (const bad of ["-3", "-1", "0", "abc", "-2.9"]) {
+            expect(resolveModelGenerationDefaults(config, model, "image", { count: bad }).count).toBe("1");
+        }
+        // 合法值原样保留，超过账号拆单上限（10）时收敛到上限。
+        expect(resolveModelGenerationDefaults(config, model, "image", { count: "3" }).count).toBe("3");
+        expect(resolveModelGenerationDefaults(config, model, "image", { count: "99" }).count).toBe("10");
     });
 
     test("后台视频默认时长优先于旧的全局 6 秒配置", () => {

@@ -1,74 +1,92 @@
 package service
 
 import (
-	"yingce/backend/internal/app"
+	"yingce/backend/internal/appearance"
+	"yingce/backend/internal/billing"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/identity"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/logicalmodel"
+	"yingce/backend/internal/outbound"
+	"yingce/backend/internal/payment"
+	"yingce/backend/internal/platform"
+	projectapplication "yingce/backend/internal/project/application"
+	"yingce/backend/internal/provider"
+	providertext "yingce/backend/internal/provider/text"
+	timelineapplication "yingce/backend/internal/timeline/application"
+	workflowapplication "yingce/backend/internal/tools/workflow/application"
+	"yingce/backend/internal/transcode"
 )
 
 var (
-	ErrPlaybackNotReady                        = app.ErrPlaybackNotReady
-	ErrNotBuiltinSkill                         = app.ErrNotBuiltinSkill
-	AllowedPrivateUpstreamHost                 = app.AllowedPrivateUpstreamHost
-	AppearanceAssetMaxBytes                    = app.AppearanceAssetMaxBytes
-	ApplyDefaultOutboundHeaders                = app.ApplyDefaultOutboundHeaders
-	ApplyOutboundHeaders                       = app.ApplyOutboundHeaders
-	BadAuthRequest                             = app.BadAuthRequest
-	CapabilitySpecFromModelCapabilityConfig    = app.CapabilitySpecFromModelCapabilityConfig
-	ChannelAPIURL                              = app.ChannelAPIURL
-	ChannelAPIURLForProtocol                   = app.ChannelAPIURLForProtocol
-	ChannelSlotFailureDetails                  = app.ChannelSlotFailureDetails
-	ComputePriceConfigured                     = app.ComputePriceConfigured
-	ComputeTierPriceConfigured                 = app.ComputeTierPriceConfigured
-	CustomRelayHTTPClient                      = app.CustomRelayHTTPClient
-	DecodeCapabilitySpec                       = app.DecodeCapabilitySpec
+	NormalizeModelCapabilityConfig             = provider.NormalizeModelCapabilityConfig
+	NormalizeModelCapabilityConfigForModel     = provider.NormalizeModelCapabilityConfigForModel
+	StorageCapacityExceeded                    = kernel.StorageCapacityExceeded
+	RenderFFmpegBinary                         = timelineapplication.RenderFFmpegBinary
+	ProbeHasAudioStream                        = timelineapplication.ProbeHasAudioStream
+	ErrTaskPrincipalUnavailable                = identity.ErrTaskPrincipalUnavailable
+	ErrTaskPrincipalAccount                    = identity.ErrTaskPrincipalAccount
+	ErrPlaybackNotReady                        = transcode.ErrPlaybackNotReady
+	AllowedPrivateUpstreamHost                 = outbound.AllowedPrivateUpstreamHost
+	AppearanceAssetMaxBytes                    = appearance.AssetMaxBytes
+	ApplyDefaultOutboundHeaders                = outbound.ApplyDefaultOutboundHeaders
+	ApplyOutboundHeaders                       = outbound.ApplyOutboundHeaders
+	BadAuthRequest                             = kernel.BadAuthRequest
+	CapabilitySpecFromModelCapabilityConfig    = generation.CapabilitySpecFromModelCapabilityConfig
+	ChannelAPIURL                              = provider.APIURL
+	ChannelAPIURLForProtocol                   = provider.APIURLForProtocol
+	ChannelSlotFailureDetails                  = platform.ChannelSlotFailureDetails
+	ComputePriceConfigured                     = billing.ComputePriceConfigured
+	ComputeTierPriceConfigured                 = billing.ComputeTierPriceConfigured
+	CustomRelayHTTPClient                      = outbound.CustomRelayHTTPClient
+	DecodeCapabilitySpec                       = generation.DecodeCapabilitySpec
 	DecodeModelCapabilityConfig                = generation.DecodeModelCapabilityConfig
-	DecodeRelayOutboundHeaders                 = app.DecodeRelayOutboundHeaders
+	DecodeRelayOutboundHeaders                 = outbound.DecodeRelayOutboundHeadersForAPI
 	DefaultImageCapabilityConfig               = generation.DefaultImageCapabilityConfig
 	DefaultModelCapabilityConfig               = generation.DefaultModelCapabilityConfig
 	DefaultModelCapabilityConfigForModel       = generation.DefaultModelCapabilityConfigForModel
-	EncodeOutboundHeadersJSON                  = app.EncodeOutboundHeadersJSON
-	EnsureChatCompletionStreamUsageRequest     = app.EnsureChatCompletionStreamUsageRequest
-	Forbidden                                  = app.Forbidden
-	FormatModelError                           = app.FormatModelError
-	GetModelErrorCode                          = app.GetModelErrorCode
-	HasValidPrice                              = app.HasValidPrice
-	InvalidModelSelection                      = app.InvalidModelSelection
-	IsModelError                               = app.IsModelError
-	IsProjectNotFound                          = app.IsProjectNotFound
-	MatchCapability                            = app.MatchCapability
-	ModelCapabilityNotSupported                = app.ModelCapabilityNotSupported
-	ModelCatalogMismatch                       = app.ModelCatalogMismatch
-	ModelPriceNotConfigured                    = app.ModelPriceNotConfigured
-	ModelRequestIntentFromTaskInput            = app.ModelRequestIntentFromTaskInput
-	ModelRouteUnavailable                      = app.ModelRouteUnavailable
-	New                                        = app.New
-	NewAppError                                = app.NewAppError
-	NewModelError                              = app.NewModelError
-	NormalizeCapabilitySpec                    = app.NormalizeCapabilitySpec
-	NormalizeModelCapabilityConfig             = app.NormalizeModelCapabilityConfig
-	NormalizeModelCapabilityConfigForModel     = app.NormalizeModelCapabilityConfigForModel
-	NormalizeOutboundHeaders                   = app.NormalizeOutboundHeaders
-	NotFound                                   = app.NotFound
-	OutboundHTTPClient                         = app.OutboundHTTPClient
-	OutboundHTTPClientWithProxy                = app.OutboundHTTPClientWithProxy
-	ParseOutboundHeadersJSON                   = app.ParseOutboundHeadersJSON
-	PaymentNotificationResponseFor             = app.PaymentNotificationResponseFor
-	PaymentNotificationResponseForWithRegistry = app.PaymentNotificationResponseForWithRegistry
-	ProviderRequestFailed                      = app.ProviderRequestFailed
-	QuotaExceeded                              = app.QuotaExceeded
-	RateLimited                                = app.RateLimited
-	ReasonForStatus                            = app.ReasonForStatus
-	SanitizeAPICallPayload                     = app.SanitizeAPICallPayload
-	StreamUsageOptionRejectedResponse          = app.StreamUsageOptionRejectedResponse
-	SystemProxyChatCompletionPath              = app.SystemProxyChatCompletionPath
-	Unauthorized                               = app.Unauthorized
-	ValidateCapabilitySpec                     = app.ValidateCapabilitySpec
-	ValidateChannelModelPrice                  = app.ValidateChannelModelPrice
-	ValidateCustomRelayURL                     = app.ValidateCustomRelayURL
-	ValidateProxyURL                           = app.ValidateProxyURL
-	ValidateLogicalModelPrice                  = app.ValidateLogicalModelPrice
-	ValidateOutboundHost                       = app.ValidateOutboundHost
-	ValidateOutboundURL                        = app.ValidateOutboundURL
-	ValidatePriceTierPrice                     = app.ValidatePriceTierPrice
-	WrapAppError                               = app.WrapAppError
+	EncodeOutboundHeadersJSON                  = outbound.EncodeOutboundHeadersJSONForAPI
+	EnsureChatCompletionStreamUsageRequest     = providertext.EnsureChatCompletionStreamUsageRequest
+	Forbidden                                  = kernel.Forbidden
+	FormatModelError                           = kernel.FormatModelError
+	GetModelErrorCode                          = kernel.GetModelErrorCode
+	HasValidPrice                              = billing.HasValidPrice
+	InvalidModelSelection                      = kernel.InvalidModelSelection
+	IsModelError                               = kernel.IsModelError
+	IsProjectNotFound                          = projectapplication.IsProjectNotFound
+	MatchCapability                            = logicalmodel.MatchCapability
+	ModelCapabilityNotSupported                = kernel.ModelCapabilityNotSupported
+	ModelCatalogMismatch                       = kernel.ModelCatalogMismatch
+	ModelPriceNotConfigured                    = kernel.ModelPriceNotConfigured
+	ModelRequestIntentFromTaskInput            = logicalmodel.IntentFromTaskInput
+	ModelRouteUnavailable                      = kernel.ModelRouteUnavailable
+	NewAppError                                = kernel.NewAppError
+	NewModelError                              = kernel.NewModelError
+	NormalizeCapabilitySpec                    = generation.NormalizeCapabilitySpec
+	NormalizeOutboundHeaders                   = outbound.NormalizeOutboundHeadersForAPI
+	NotFound                                   = kernel.NotFound
+	OutboundHTTPClient                         = outbound.OutboundHTTPClient
+	OutboundHTTPClientWithProxy                = outbound.OutboundHTTPClientWithProxy
+	ParseOutboundHeadersJSON                   = outbound.ParseOutboundHeadersJSONForAPI
+	PaymentNotificationResponseFor             = payment.PaymentNotificationResponseFor
+	PaymentNotificationResponseForWithRegistry = payment.NotificationResponseForWithRegistry
+	ProviderRequestFailed                      = kernel.ProviderRequestFailed
+	QuotaExceeded                              = kernel.QuotaExceeded
+	RateLimited                                = kernel.RateLimited
+	ReasonForStatus                            = kernel.ReasonForStatus
+	SanitizeAPICallPayload                     = platform.SanitizeAPICallPayload
+	StreamUsageOptionRejectedResponse          = providertext.StreamUsageOptionRejectedResponse
+	SystemProxyChatCompletionPath              = provider.SystemProxyChatCompletionPath
+	Unauthorized                               = kernel.Unauthorized
+	ValidateCapabilitySpec                     = generation.ValidateCapabilitySpec
+	ValidateChannelModelPrice                  = billing.ValidateChannelModelPrice
+	ValidateCustomRelayURL                     = outbound.ValidateCustomRelayURLForAPI
+	ValidateProxyURL                           = outbound.ValidateProxyURLForAPI
+	ValidateLogicalModelPrice                  = billing.ValidateLogicalModelPrice
+	ValidateOutboundHost                       = outbound.ValidateOutboundHostForAPI
+	ValidateOutboundURL                        = outbound.ValidateOutboundURLForAPI
+	ValidatePriceTierPrice                     = billing.ValidatePriceTierPrice
+	ValidateThinkingLevelRequest               = providertext.ValidateThinkingLevelRequest
+	ValidateWorkflowProviderConfigRaw          = workflowapplication.ValidateWorkflowProviderConfigRaw
+	WrapAppError                               = kernel.WrapAppError
 )

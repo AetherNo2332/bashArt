@@ -45,7 +45,7 @@ export async function executeVideoGeneration({
     const videoId = reuseSourceNode ? nodeId : nanoid();
     const versionRootId = isExistingVideoNode && sourceNode ? sourceNode.metadata?.versionOfNodeId || sourceNode.id : undefined;
     const parent = sourceNode?.position || { x: 0, y: 0 };
-    const videoGenerationMetadata = buildVideoGenerationMetadata(sourceNode, generationContext, generationConfig);
+    const videoGenerationMetadata = buildVideoGenerationMetadata(sourceNode, generationContext, generationConfig, effectivePrompt);
     // 原位重新生成沿用用户起的名称（命名标记随旧 metadata 一起保留）；新建的结果节点仍按提示词命名。
     const keptVideoTitle = reuseSourceNode ? manualNodeTitle(sourceNode) : undefined;
     const videoNode: CanvasNodeData = {
@@ -60,7 +60,7 @@ export async function executeVideoGeneration({
             ...resetGenerationTaskMetadata(reuseSourceNode ? sourceNode?.metadata : undefined, NODE_STATUS_LOADING),
             ...(reuseSourceNode ? mediaVersionFieldsBeforeReplace(sourceNode) : {}),
             taskCreatedAt: new Date().toISOString(),
-            ...canvasGenerationPromptMetadata(prompt, effectivePrompt),
+            ...canvasGenerationPromptMetadata(prompt),
             status: NODE_STATUS_LOADING,
             errorDetails: undefined,
             generationErrorCode: undefined,
@@ -68,11 +68,6 @@ export async function executeVideoGeneration({
             failedPromptFingerprint: undefined,
             model: generationConfig.model,
             producedModelCandidate: producedModelCandidateForGeneration(generationConfig),
-            size: generationConfig.size,
-            seconds: generationConfig.videoSeconds,
-            vquality: generationConfig.vquality,
-            generateAudio: generationConfig.videoGenerateAudio,
-            watermark: generationConfig.videoWatermark,
             references: generationReferenceUrls(generationContext),
             ...videoGenerationMetadata,
             ...styleMetadata,
@@ -186,9 +181,9 @@ export async function executeAudioGeneration({
             ...(reuseSourceNode && isExistingAudioNode ? { ...resetGenerationTaskMetadata(sourceNode?.metadata, NODE_STATUS_LOADING), ...mediaVersionFieldsBeforeReplace(sourceNode) } : {}),
             // 空音频节点原位生成会重建 metadata，命名标记要跟着保留，下次重新生成仍沿用名称。
             ...(keptAudioTitle ? { manualTitle: true } : {}),
-            ...canvasGenerationPromptMetadata(prompt, effectivePrompt),
+            ...canvasGenerationPromptMetadata(prompt),
             status: NODE_STATUS_LOADING,
-            ...buildAudioGenerationMetadata(generationConfig),
+            ...buildAudioGenerationMetadata(generationConfig, effectivePrompt),
             ...skillMetadata,
         },
     };

@@ -1,5 +1,9 @@
 # 云端 Agent：上游终止原因（stop reason）与截断处置
 
+> **现状校正（2026-12-11）**：文中 `internal/app/cloud_agent_stop_reason.go`、`cloud_agent_runtime.go`、`cloud_agent_completion.go` 与 `internal/app/provider_text.go` 已随 `internal/app` 删除（step 18，`9aada8da2`）。终止原因解析现落在 `backend/internal/protocol/text_agent_stream_parser.go`（`stopReason` / `stopReasonKind`），运行时事件与截断重试在 `backend/internal/agent/**`。
+> 因此 §3 验收命令 `go test ./internal/app/` 已不可执行，应改跑 `./internal/protocol` 与 `./internal/agent/...` 专项。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 状态：已实现，待在 dev 上真机复验（清单见 `../content/docs/progress/pending-test.mdx`）。
 
 范围：只治理"这一步模型调用**为什么结束**"这一件事——把它从上游的权威字段读进来、记进事件流、
@@ -30,9 +34,9 @@
 
 | 层 | 落点 | 做什么 |
 | --- | --- | --- |
-| 协议层 | `internal/app/provider_text.go` | 把各协议的终止原因抓出来，写进内部结果契约的 `stopReason`（原文）与 `stopReasonKind`（词表） |
-| 词表层 | `internal/app/cloud_agent_stop_reason.go` | 归一化、截断判据、事件载荷、升级重试的记账 |
-| 运行时 | `internal/app/cloud_agent_runtime.go`、`cloud_agent_completion.go` | 每步落 `model_step_stop` 事件；截断时按阶梯重试一次；截断正文进不了最终答复 |
+| 协议层 | `internal/app/provider_text.go`（2026-12-11：`internal/app` 已删除，现为 `backend/internal/protocol/text_agent_stream_parser.go`） | 把各协议的终止原因抓出来，写进内部结果契约的 `stopReason`（原文）与 `stopReasonKind`（词表） |
+| 词表层 | `internal/app/cloud_agent_stop_reason.go`（2026-12-11：路径已失效，归一化逻辑在 `backend/internal/protocol` 与 `backend/internal/agent/**`） | 归一化、截断判据、事件载荷、升级重试的记账 |
+| 运行时 | `internal/app/cloud_agent_runtime.go`、`cloud_agent_completion.go`（2026-12-11：路径已失效，现为 `backend/internal/agent/runtime/**`） | 每步落 `model_step_stop` 事件；截断时按阶梯重试一次；截断正文进不了最终答复 |
 
 ### 2.1 内部词表
 
@@ -116,7 +120,8 @@ by context window"，所以允许发布、只做部分答复标记。
 
 ## 3. 验收
 
-`cd backend && go test ./internal/app/ -run 'StopReason|Truncated|StreamingAgentParser|ParseAgentToolPayload|NormalStop' -count=1`：
+`cd backend && go test ./internal/app/ -run 'StopReason|Truncated|StreamingAgentParser|ParseAgentToolPayload|NormalStop' -count=1`
+（2026-12-11：该命令已不可执行；`internal/app` 已删除，改跑 `go test ./internal/protocol ./internal/agent/...` 的对应专项）：
 
 - 归一化真值表：各协议取值、大小写与空格、空值与未识别取值；`content_filter` 单列、无 reason 的
   `incomplete` 记为 `incomplete_unknown`（不再猜成输出截断）；

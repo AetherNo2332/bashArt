@@ -31,7 +31,7 @@ describe("storyboard generation context", () => {
             styleNode,
             node("character-turnaround", CanvasNodeType.Image, {
                 workflowKind: "character",
-                composerContent: "生成角色三视图",
+                prompt: "生成角色三视图",
             }),
         ]);
 

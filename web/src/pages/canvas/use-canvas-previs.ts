@@ -95,7 +95,7 @@ export function useCanvasPrevis({
                 generationMode: "video",
                 videoEditOperation: "text_to_video",
                 status: NODE_STATUS_IDLE,
-                composerContent: "",
+                prompt: "",
                 previsSceneId: scene.id,
                 previsShotId: shot.id,
             });
@@ -285,7 +285,6 @@ export function useCanvasPrevis({
                 previsDepthVideoNodeId: depthVideoId,
                 previsNormalNodeId: undefined,
                 previsClayVideoNodeId: clayVideoId,
-                composerContent: output.prompt,
                 prompt: output.prompt,
                 videoCameraMoveId: output.shot.cameraMove,
                 videoCameraMovePrompt: output.prompt,

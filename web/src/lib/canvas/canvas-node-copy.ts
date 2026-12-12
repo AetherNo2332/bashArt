@@ -1,5 +1,5 @@
 import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
-import { validateGenerationSpec } from "@/lib/canvas/generation-contract";
+import { nodeInputBindings, replaceGenerationBindings, storedNodeGenerationSettings, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata, type StoryboardRow } from "@/types/canvas";
 
 const COPY_TITLE_SUFFIX = /^(.*)_copy(\d+)$/i;
@@ -177,25 +177,20 @@ export function isolateCopiedNodeMetadata(node: CanvasNodeData, idMap: ReadonlyM
     metadata.previsDepthVideoNodeId = remapReference(node.metadata?.previsDepthVideoNodeId, idMap);
     metadata.previsNormalNodeId = remapReference(node.metadata?.previsNormalNodeId, idMap);
 
-    const generationSpec = node.metadata?.generationSpec;
-    if (generationSpec) {
-        const referenceBindings = generationSpec.referenceBindings
-            .flatMap((binding) => {
-                if (!binding.nodeId) return [binding];
-                const nodeId = remapReference(binding.nodeId, idMap);
-                return nodeId ? [{ ...binding, nodeId }] : [];
-            })
-            .map((binding, order) => ({ ...binding, order }));
-        metadata.generationSpec = validateGenerationSpec({ ...generationSpec, referenceBindings });
-    }
-    if (node.metadata?.inputBindings) {
-        metadata.inputBindings = node.metadata.inputBindings
-            .flatMap((binding) => {
-                if (!binding.nodeId) return [binding];
-                const nodeId = remapReference(binding.nodeId, idMap);
-                return nodeId ? [{ ...binding, nodeId }] : [];
-            })
-            .map((binding, order) => ({ ...binding, order }));
+    // 合同按"存在即复制"处理：config 等生成目标也会存 generationSettings，按节点类型派生会漏掉它们。
+    // 绑定重映射后整体写回，落到哪个字段由门面按协议决定。
+    const remapBindings = (bindings: ReferenceBinding[]) =>
+        bindings.flatMap((binding) => {
+            if (!binding.nodeId) return [binding];
+            const nodeId = remapReference(binding.nodeId, idMap);
+            return nodeId ? [{ ...binding, nodeId }] : [];
+        });
+    const copiedGenerationSettings = storedNodeGenerationSettings(node);
+    const copiedInputBindings = nodeInputBindings(node);
+    const copiedBindings = copiedGenerationSettings?.referenceBindings ?? copiedInputBindings;
+    if (copiedBindings) {
+        // 整体写回：绑定落在哪个合同字段由门面按协议决定，调用方不再逐字段赋值。
+        Object.assign(metadata, replaceGenerationBindings({ ...node, metadata }, remapBindings(copiedBindings)).metadata);
     }
 
     const characterViewNodeIds = node.metadata?.characterViewNodeIds;

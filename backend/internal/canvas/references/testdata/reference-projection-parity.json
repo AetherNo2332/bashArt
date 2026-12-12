@@ -31,47 +31,48 @@
           "id": "target",
           "type": "image",
           "metadata": {
-            "generationSpec": {
+            "generationSettings": {
               "version": 1,
               "mode": "image",
               "prompt": "",
               "options": {},
               "textInputMode": "append-sources",
-              "referenceBindings": [
-                {
-                  "id": "node:style",
-                  "nodeId": "style",
-                  "mediaType": "image",
-                  "role": "reference",
-                  "order": 0,
-                  "resolution": "latest"
-                },
-                {
-                  "id": "node:brief",
-                  "nodeId": "brief",
-                  "mediaType": "text",
-                  "role": "source-text",
-                  "order": 1,
-                  "resolution": "latest"
-                },
-                {
-                  "id": "node:hero",
-                  "nodeId": "hero",
-                  "mediaType": "image",
-                  "role": "reference",
-                  "order": 2,
-                  "resolution": "latest"
-                },
-                {
-                  "id": "node:style:again",
-                  "nodeId": "style",
-                  "mediaType": "image",
-                  "role": "reference",
-                  "order": 3,
-                  "resolution": "latest"
-                }
-              ]
-            }
+              "referenceBindings": []
+            },
+            "inputBindings": [
+              {
+                "id": "node:style",
+                "nodeId": "style",
+                "mediaType": "image",
+                "role": "reference",
+                "order": 0,
+                "resolution": "latest"
+              },
+              {
+                "id": "node:brief",
+                "nodeId": "brief",
+                "mediaType": "text",
+                "role": "source-text",
+                "order": 1,
+                "resolution": "latest"
+              },
+              {
+                "id": "node:hero",
+                "nodeId": "hero",
+                "mediaType": "image",
+                "role": "reference",
+                "order": 2,
+                "resolution": "latest"
+              },
+              {
+                "id": "node:style:again",
+                "nodeId": "style",
+                "mediaType": "image",
+                "role": "reference",
+                "order": 3,
+                "resolution": "latest"
+              }
+            ]
           }
         }
       ],
@@ -126,47 +127,48 @@
           "id": "clip",
           "type": "video",
           "metadata": {
-            "generationSpec": {
+            "generationSettings": {
               "version": 1,
               "mode": "video",
               "prompt": "",
               "options": {},
               "textInputMode": "prompt-only",
-              "referenceBindings": [
-                {
-                  "id": "node:ref",
-                  "nodeId": "ref",
-                  "mediaType": "image",
-                  "role": "reference",
-                  "order": 0,
-                  "resolution": "latest"
-                },
-                {
-                  "id": "node:first",
-                  "nodeId": "first",
-                  "mediaType": "image",
-                  "role": "reference",
-                  "order": 1,
-                  "resolution": "latest"
-                },
-                {
-                  "id": "node:first:first-frame",
-                  "nodeId": "first",
-                  "mediaType": "image",
-                  "role": "first-frame",
-                  "order": 2,
-                  "resolution": "latest"
-                },
-                {
-                  "id": "upload",
-                  "resourceId": "resource-1",
-                  "mediaType": "image",
-                  "role": "reference",
-                  "order": 3,
-                  "resolution": "latest"
-                }
-              ]
-            }
+              "referenceBindings": []
+            },
+            "inputBindings": [
+              {
+                "id": "node:ref",
+                "nodeId": "ref",
+                "mediaType": "image",
+                "role": "reference",
+                "order": 0,
+                "resolution": "latest"
+              },
+              {
+                "id": "node:first",
+                "nodeId": "first",
+                "mediaType": "image",
+                "role": "reference",
+                "order": 1,
+                "resolution": "latest"
+              },
+              {
+                "id": "node:first:first-frame",
+                "nodeId": "first",
+                "mediaType": "image",
+                "role": "first-frame",
+                "order": 2,
+                "resolution": "latest"
+              },
+              {
+                "id": "upload",
+                "resourceId": "resource-1",
+                "mediaType": "image",
+                "role": "reference",
+                "order": 3,
+                "resolution": "latest"
+              }
+            ]
           }
         }
       ],
@@ -483,23 +485,24 @@
           "id": "target",
           "type": "image",
           "metadata": {
-            "generationSpec": {
+            "generationSettings": {
               "version": 1,
               "mode": "image",
               "prompt": "",
               "options": {},
               "textInputMode": "append-sources",
-              "referenceBindings": [
-                {
-                  "id": "node:style",
-                  "nodeId": "style",
-                  "mediaType": "image",
-                  "role": "reference",
-                  "order": 0,
-                  "resolution": "latest"
-                }
-              ]
-            }
+              "referenceBindings": []
+            },
+            "inputBindings": [
+              {
+                "id": "node:style",
+                "nodeId": "style",
+                "mediaType": "image",
+                "role": "reference",
+                "order": 0,
+                "resolution": "latest"
+              }
+            ]
           }
         }
       ],

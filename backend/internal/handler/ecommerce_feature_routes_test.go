@@ -7,15 +7,17 @@ import (
 	"testing"
 	"time"
 
-	"yingce/backend/internal/auth"
-	"yingce/backend/internal/database"
-	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/auth"
+	"yingce/backend/internal/database"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
+	"yingce/backend/internal/repository"
+	"yingce/backend/internal/service"
+	"yingce/backend/internal/workbench"
 )
 
 func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
@@ -30,7 +32,7 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(database.Models()...); err != nil {
+	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
 	for _, value := range []any{
@@ -42,16 +44,27 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
 	// 写接口先经过限流协调器；本用例自行配置，不依赖同进程其它用例遗留的全局状态。
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { ConfigureRuntime(previous) })
 	router := gin.New()
 	group := router.Group("/api")
-	RegisterEcommerceRoutes(group, svc)
-	RegisterWorkbenchRoutes(group, svc)
+	RegisterEcommerceRoutes(group, testEcommercePorts(svc), svc.Platform())
+	RegisterWorkbenchRoutes(group, svc, WorkbenchPorts{
+		Catalog: workbench.New(repository.New(db), nil, svc, workbench.FeatureGateFunc(func(kind string) error {
+			feature := platform.FeatureImageWorkbench
+			if kind == workbench.KindVideo {
+				feature = platform.FeatureVideoWorkbench
+			}
+			return svc.Platform().RequireFeature(feature)
+		})),
+		Tasks: svc.CreationGeneration, Runtime: svc.Platform(),
+	})
 	for _, tc := range []struct {
 		method, path, body string
 		anonymous          bool
@@ -63,6 +76,8 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 		{method: "POST", path: "/ecommerce/projects/commerce-project/tasks", body: `{}`, status: 403},
 		{method: "POST", path: "/ecommerce/creative-directions", body: `{}`, status: 403},
 		{method: "POST", path: "/workbench/tasks", body: `{"kind":"image","ecommerceProjectId":"commerce-project","prompt":"test"}`, status: 403},
+		{method: "GET", path: "/workbench/tools?kind=image", status: 403},
+		{method: "GET", path: "/workbench/tools?kind=video", status: 403},
 		{method: "GET", path: "/ecommerce/projects", status: 200},
 		{method: "GET", path: "/ecommerce/projects/commerce-project", status: 200},
 		{method: "GET", path: "/workbench/tasks?kind=image", status: 200},

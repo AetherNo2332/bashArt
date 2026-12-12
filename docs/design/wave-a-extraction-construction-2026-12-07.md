@@ -1,8 +1,14 @@
 # Wave A 施工文档：logicalmodel / transcode / billing 门面建包（2026-12-07）
 
+> **现状校正（2026-12-11）**：本文件是历史施工快照，保留当时的批次、数字与证据，不再作为现状依据。
+> 「`internal/app` 是迁移债务容器 / 待清零 / 现有 624 个生产文件」已被 step 18（提交 `9aada8da2`）推翻：`backend/internal/app` 目录已删除，`app_shrink_baseline.json` 现为 `{"version":2,"target":0,"files":[]}`，语义是「不得再出现该目录的生产文件」。
+> 「service 是 app 的别名层」同样失效：`internal/service` 现直接别名到域包与能力包门面（`aliases_*.go` 共 16 个文件）。
+> 角色划分改由 `backend/internal/architecture/package_roles.go` 登记：foundation 13 包 / 115 文件、capability 43 / 700、business_domain 11 / 730、agent 5 / 247；未登记的新顶层包直接失败。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 状态：可执行施工文档（前置：Wave 0 完成基线对照）。
 > 策略定位：**先抽包建包立门面**——本波完成域包/能力包创建、窄门面与类型化 DTO/Port 定义、`app` 侧对应文件收窄为薄门面或删除纯规则副本；全量消费者迁移、路由改接与行为端到端验收留待后续收口波次。
-> 依据代码基线：`codex/pr3-takeover` @ `319d401dc`、`app_shrink_baseline.json`（624 文件）。
+> 依据代码基线：`codex/pr3-takeover` @ `319d401dc`、`app_shrink_baseline.json`（624 文件，历史值；现为 target 0 / files []）。
 
 ## 0. Wave A 范围总览与文件纠偏
 

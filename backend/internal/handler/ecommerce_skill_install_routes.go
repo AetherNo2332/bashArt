@@ -3,10 +3,12 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 	"net/http"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/kernel"
 )
 
-func registerEcommerceSkillInstallRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerEcommerceSkillInstallRoutes(r *gin.RouterGroup, svc EcommerceSkillInstallPort) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
 	r.POST("/admin/ecommerce/skills/install", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -25,7 +27,7 @@ func registerEcommerceSkillInstallRoutes(r *gin.RouterGroup, svc *service.Servic
 		}()
 		file, err := c.FormFile("file")
 		if err != nil {
-			failService(c, service.BadAuthRequest("请选择技能文件，文件太大时请缩小至 1GB 以内"))
+			failService(c, kernel.BadAuthRequest("请选择技能文件，文件太大时请缩小至 1GB 以内"))
 			return
 		}
 		if err := svc.InstallEcommerceSkillUpload(user, file); err != nil {
@@ -50,7 +52,7 @@ func registerEcommerceSkillInstallRoutes(r *gin.RouterGroup, svc *service.Servic
 			Subdir string `json:"subdir"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
-			failService(c, service.BadAuthRequest("GitHub 安装参数无效"))
+			failService(c, kernel.BadAuthRequest("GitHub 安装参数无效"))
 			return
 		}
 		if err := svc.InstallEcommerceSkillGitHub(c.Request.Context(), user, req.URL, req.Subdir); err != nil {
@@ -70,7 +72,7 @@ func registerEcommerceSkillInstallRoutes(r *gin.RouterGroup, svc *service.Servic
 			Name string `json:"name"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
-			failService(c, service.BadAuthRequest("名称无效"))
+			failService(c, kernel.BadAuthRequest("名称无效"))
 			return
 		}
 		if err := svc.RenameEcommerceSkill(user, c.Param("id"), req.Name); err != nil {

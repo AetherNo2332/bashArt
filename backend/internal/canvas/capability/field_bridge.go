@@ -86,8 +86,6 @@ func kernelFieldPriority(key string) int {
 		return 1
 	case "prompt":
 		return 2
-	case "composerContent":
-		return 3
 	default:
 		return 10
 	}
@@ -273,7 +271,7 @@ func enrichKernelDescriptor(descriptor *Descriptor) {
 	case "image", "video", "audio":
 		fields["title"] = titleField()
 		fields["content"] = Field{
-			Path: "metadata.composerContent", Kind: KindString, Label: "下一版提示词", Order: 20,
+			Path: "metadata.prompt", Kind: KindString, Label: "下一版提示词", Order: 20,
 			MaxRunes: maxAgentNodeContentRunes, Writable: true, Editable: true,
 			Projected: true, Summary: true, Searchable: true,
 			Description: "下次生成使用的提示词草稿；不覆盖已提交提示词或媒体结果",
@@ -297,7 +295,7 @@ func enrichKernelDescriptor(descriptor *Descriptor) {
 	case "script":
 		fields["title"] = titleField()
 		fields["content"] = Field{
-			Path: "metadata.composerContent", Kind: KindString, Label: "剧情/大纲", Order: 20,
+			Path: "metadata.prompt", Kind: KindString, Label: "剧情/大纲", Order: 20,
 			MaxRunes: maxAgentDocumentRunes, Writable: true, Editable: true,
 			Projected: true, Summary: true, Searchable: true, Description: "剧情/大纲",
 		}
@@ -305,7 +303,7 @@ func enrichKernelDescriptor(descriptor *Descriptor) {
 	case "config":
 		fields["title"] = titleField()
 		fields["content"] = Field{
-			Path: "metadata.composerContent", Kind: KindString, Label: "生成提示词", Order: 20,
+			Path: "metadata.prompt", Kind: KindString, Label: "生成提示词", Order: 20,
 			MaxRunes: maxAgentNodeContentRunes, Writable: true, Editable: true,
 			Projected: true, Summary: true, Searchable: true,
 			Description: "下一次生成使用的提示词草稿",

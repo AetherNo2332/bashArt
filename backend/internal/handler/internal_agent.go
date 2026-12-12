@@ -24,28 +24,28 @@ const (
 // RegisterInternalAgentRoutes is mounted outside /api so the public web proxy
 // cannot expose the worker protocol. The token is additionally checked on
 // every request; user ownership is checked by the service for each leased run.
-func RegisterInternalAgentRoutes(r *gin.Engine, svc *service.Service) {
+func RegisterInternalAgentRoutes(r *gin.Engine, ports InternalAgentPorts) {
 	secret := os.Getenv("CANVAS_AGENT_INTERNAL_TOKEN")
 	if len(secret) < 32 {
 		return
 	}
-	if err := svc.SeedAgentWorker(); err != nil {
+	if err := ports.Bootstrap.SeedAgentWorker(); err != nil {
 		panic("agent worker bootstrap failed: " + err.Error())
 	}
-	svc.StartAgentWakeListener()
+	ports.Bootstrap.StartAgentWakeListener()
 	group := r.Group("/internal-agent")
-	group.Use(internalAgentAuth(svc))
-	registerInternalAgentWorkerRoutes(group, svc)
-	registerInternalAgentLeaseRoutes(group, svc)
-	registerInternalAgentRunRoutes(group, svc)
-	registerInternalAgentCompactionRoutes(group, svc)
-	registerInternalAgentModelRoutes(group, svc)
-	registerInternalAgentToolRoutes(group, svc)
+	group.Use(internalAgentAuth(ports.Auth))
+	registerInternalAgentWorkerRoutes(group, ports.Runtime, ports.Owners, ports.Wake)
+	registerInternalAgentLeaseRoutes(group, ports.Leases, ports.Owners, ports.Grants)
+	registerInternalAgentRunRoutes(group, ports.Runs, ports.Grants)
+	registerInternalAgentCompactionRoutes(group, ports.Compaction)
+	registerInternalAgentModelRoutes(group, ports.Models)
+	registerInternalAgentToolRoutes(group, ports.Tools)
 }
 
 // internalAgentAuth 校验每个请求：运行级接口要求运行授权与会话 epoch，Worker 级接口要求 Worker 身份；
 // 两类都要求 Worker 协议、Pi SDK 与会话格式版本完全一致。
-func internalAgentAuth(svc *service.Service) gin.HandlerFunc {
+func internalAgentAuth(svc AgentWorkerAuthPort) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		provided := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
 		if c.Param("id") != "" || strings.HasPrefix(c.Request.URL.Path, "/internal-agent/runs/") {
@@ -85,8 +85,8 @@ func internalAgentAuth(svc *service.Service) gin.HandlerFunc {
 }
 
 // registerInternalAgentWorkerRoutes Worker 级接口：事件流、配置与容量上报。
-func registerInternalAgentWorkerRoutes(group *gin.RouterGroup, svc *service.Service) {
-	group.GET("/events", agentWakeStream(svc))
+func registerInternalAgentWorkerRoutes(group *gin.RouterGroup, svc AgentWorkerRuntimePort, owners AgentWorkerOwnerPort, wake AgentWakePort) {
+	group.GET("/events", agentWakeStream(wake))
 	group.GET("/config", func(c *gin.Context) {
 		setting, err := svc.AgentSchedulerConfig()
 		if err != nil {
@@ -105,7 +105,7 @@ func registerInternalAgentWorkerRoutes(group *gin.RouterGroup, svc *service.Serv
 			c.AbortWithStatus(http.StatusBadRequest)
 			return
 		}
-		if !svc.AgentWorkerOwnsOwner(c.GetString("agentWorkerID"), input.Owner) {
+		if !owners.AgentWorkerOwnsOwner(c.GetString("agentWorkerID"), input.Owner) {
 			c.AbortWithStatus(http.StatusForbidden)
 			return
 		}
@@ -118,7 +118,7 @@ func registerInternalAgentWorkerRoutes(group *gin.RouterGroup, svc *service.Serv
 }
 
 // registerInternalAgentLeaseRoutes 运行阶段上报、控制指令读取、释放运行与认领新运行。
-func registerInternalAgentLeaseRoutes(group *gin.RouterGroup, svc *service.Service) {
+func registerInternalAgentLeaseRoutes(group *gin.RouterGroup, svc AgentWorkerLeasePort, owners AgentWorkerOwnerPort, grants AgentRunGrantIssuer) {
 	group.POST("/runs/:id/phase", func(c *gin.Context) {
 		var input service.PiRuntimePhaseRequest
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
@@ -156,7 +156,7 @@ func registerInternalAgentLeaseRoutes(group *gin.RouterGroup, svc *service.Servi
 			c.AbortWithStatus(http.StatusBadRequest)
 			return
 		}
-		if !svc.AgentWorkerOwnsOwner(c.GetString("agentWorkerID"), input.Owner) {
+		if !owners.AgentWorkerOwnsOwner(c.GetString("agentWorkerID"), input.Owner) {
 			c.AbortWithStatus(http.StatusForbidden)
 			return
 		}
@@ -165,12 +165,17 @@ func registerInternalAgentLeaseRoutes(group *gin.RouterGroup, svc *service.Servi
 			failService(c, err)
 			return
 		}
-		if claimed == nil {
+		if claimed == nil || agentJSONNull(claimed) {
 			ok(c, gin.H{"run": nil})
 			return
 		}
+		userID, runID, epoch, err := decodeAgentClaim(claimed)
+		if err != nil {
+			failService(c, err)
+			return
+		}
 		c.Header("Cache-Control", "no-store")
-		token, err := svc.IssueAgentRunGrant(c.GetString("agentWorkerID"), input.Owner, claimed.UserID, claimed.RunID, claimed.PiSessionLeaseEpoch)
+		token, err := grants.IssueAgentRunGrant(c.GetString("agentWorkerID"), input.Owner, userID, runID, epoch)
 		if err != nil {
 			failService(c, err)
 			return
@@ -180,7 +185,7 @@ func registerInternalAgentLeaseRoutes(group *gin.RouterGroup, svc *service.Servi
 }
 
 // registerInternalAgentRunRoutes 已租约运行的读取、技能文件、续租与消息检查点。
-func registerInternalAgentRunRoutes(group *gin.RouterGroup, svc *service.Service) {
+func registerInternalAgentRunRoutes(group *gin.RouterGroup, svc AgentWorkerRunPort, grants AgentRunGrantIssuer) {
 	group.GET("/runs/:id", func(c *gin.Context) {
 		run, err := svc.PiAgentSnapshot(c.GetHeader("X-Agent-User-ID"), c.Param("id"), internalAgentOwner(c))
 		if err != nil {
@@ -215,7 +220,7 @@ func registerInternalAgentRunRoutes(group *gin.RouterGroup, svc *service.Service
 			return
 		}
 		epoch, _ := strconv.ParseInt(c.GetHeader("X-Agent-Session-Epoch"), 10, 64)
-		token, err := svc.IssueAgentRunGrant(c.GetString("agentWorkerID"), c.GetHeader("X-Agent-Worker-ID"), c.GetHeader("X-Agent-User-ID"), c.Param("id"), epoch)
+		token, err := grants.IssueAgentRunGrant(c.GetString("agentWorkerID"), c.GetHeader("X-Agent-Worker-ID"), c.GetHeader("X-Agent-User-ID"), c.Param("id"), epoch)
 		if err != nil {
 			failService(c, err)
 			return
@@ -242,7 +247,7 @@ func registerInternalAgentRunRoutes(group *gin.RouterGroup, svc *service.Service
 }
 
 // registerInternalAgentCompactionRoutes 上下文压缩的开始、读取、提交、模型调用与完成。
-func registerInternalAgentCompactionRoutes(group *gin.RouterGroup, svc *service.Service) {
+func registerInternalAgentCompactionRoutes(group *gin.RouterGroup, svc AgentWorkerCompactionPort) {
 	group.POST("/runs/:id/context-compactions", func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
 		var input service.PiContextCompactionStart
@@ -318,7 +323,7 @@ func registerInternalAgentCompactionRoutes(group *gin.RouterGroup, svc *service.
 }
 
 // registerInternalAgentModelRoutes 无工具轮次判定与模型步骤的准入、读取、确认和失败。
-func registerInternalAgentModelRoutes(group *gin.RouterGroup, svc *service.Service) {
+func registerInternalAgentModelRoutes(group *gin.RouterGroup, svc AgentWorkerModelPort) {
 	group.POST("/runs/:id/no-tool-turn", func(c *gin.Context) {
 		var input struct {
 			TaskID string `json:"taskId" binding:"required"`
@@ -344,12 +349,16 @@ func registerInternalAgentModelRoutes(group *gin.RouterGroup, svc *service.Servi
 				c.AbortWithStatus(http.StatusBadRequest)
 				return
 			}
-			var step *service.PiModelStepView
-			var err error
+			raw, err := json.Marshal(input)
+			if err != nil {
+				failService(c, err)
+				return
+			}
+			var step json.RawMessage
 			if preflight {
-				step, err = svc.PiModelPreflight(c.GetHeader("X-Agent-User-ID"), c.Param("id"), internalAgentOwner(c), input)
+				step, err = svc.PiModelPreflight(c.GetHeader("X-Agent-User-ID"), c.Param("id"), internalAgentOwner(c), raw)
 			} else {
-				step, err = svc.PiModelStep(c.GetHeader("X-Agent-User-ID"), c.Param("id"), internalAgentOwner(c), input)
+				step, err = svc.PiModelStep(c.GetHeader("X-Agent-User-ID"), c.Param("id"), internalAgentOwner(c), raw)
 			}
 			if err != nil {
 				failService(c, err)
@@ -386,7 +395,7 @@ func registerInternalAgentModelRoutes(group *gin.RouterGroup, svc *service.Servi
 }
 
 // registerInternalAgentToolRoutes 工具批次、运行失败与恢复、单个工具调用推进。
-func registerInternalAgentToolRoutes(group *gin.RouterGroup, svc *service.Service) {
+func registerInternalAgentToolRoutes(group *gin.RouterGroup, svc AgentWorkerToolPort) {
 	group.POST("/runs/:id/tool-batches", func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 512<<10)
 		var input service.PiToolBatchRequest
@@ -451,16 +460,6 @@ func registerInternalAgentToolRoutes(group *gin.RouterGroup, svc *service.Servic
 		}
 		ok(c, receipt)
 	})
-}
-
-func firstAgentCursor(c *gin.Context) string {
-	if value := c.GetHeader("Last-Event-ID"); value != "" {
-		return value
-	}
-	if value := c.Query("after"); value != "" {
-		return value
-	}
-	return "0"
 }
 
 func internalAgentOwner(c *gin.Context) string {

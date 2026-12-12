@@ -1,5 +1,8 @@
 # 浏览器优先媒体交付：验收口径与施工执行规划（2026-12-08）
 
+> **现状校正（2026-12-11）**：文中 `app/settings.go:362-414` 等 `internal/app` 路径已随该目录删除（step 18，`9aada8da2`）；对应能力现位于 `backend/internal/storage/**`、`backend/internal/assets/**`、`backend/internal/policysettings/**`。文中行号按 2026-12-08 实测保留。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)，验证口径见 [验证手册](./verification-playbook-2026-12-11.md)。
+
 > 状态：**裁决已定，Wave 1 前置施工**。2026-12-08。
 > 单一事实源：本文固化验收口径与施工排期。设计取证与裁决原文见 `browser-first-media-delivery-design.md`（2026-12-05）；本文与之冲突时**以本文为准**。
 > 证据：2026-12-08 两路只读子 agent 前端/后端当前工作树取证 + 主 agent 复核。文档中的 12-05 行号已因 merge `d0b6d626c` 漂移，本文一律用 12-08 实测位置。

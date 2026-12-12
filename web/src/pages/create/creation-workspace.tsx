@@ -218,8 +218,8 @@ export function CreationComposer(props: ComposerProps) {
     const [trackState, setTrackState] = useState({ canScrollLeft: false, canScrollRight: false, isExpanded: true, isDragging: false });
     const previousAttachmentCountRef = useRef(0);
     const interactionBusy = props.busy || props.referenceReplacementBusy;
-    // 创作页张数等于拆单数，上限按账号同时任务数，硬上限仍为 15。
-    const imageBatchLimit = Math.min(15, useGenerationBatchLimit());
+    // 创作页张数等于拆单数，上限按账号同时任务数，硬上限由 useGenerationBatchLimit 内部收敛。
+    const imageBatchLimit = useGenerationBatchLimit();
     const canSubmit = Boolean(props.prompt.trim()) && !interactionBusy;
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
     const priceChannel = resolveModelChannel(props.config, props.model);
@@ -714,8 +714,8 @@ function ModePicker({ mode, onModeChange }: { mode: CreationMode; onModeChange: 
 
 function GenerationSettingsMenu(props: ComposerProps) {
     const [open, setOpen] = useState(false);
-    // 张数上限与发送时的实际单数保持一致。
-    const imageBatchLimit = Math.min(15, useGenerationBatchLimit());
+    // 张数上限与发送时的实际单数保持一致，硬上限由 useGenerationBatchLimit 内部收敛。
+    const imageBatchLimit = useGenerationBatchLimit();
     const activeQualityOptions = props.imageProfile.quality.values.map((value) => qualityOptions.find((item) => item.value === value) || { value, label: imageQualityLabel(value), description: "模型支持的质量/分辨率" });
     const qualityLabel = activeQualityOptions.find((item) => item.value === props.quality)?.label || qualityOptions.find((item) => item.value === props.quality)?.label || props.quality || "自动";
     // 尺寸/比例/分辨率选项取同显示名分组内全部模型的并集，路由模型只决定发送参数。

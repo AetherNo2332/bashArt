@@ -11,10 +11,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 )
 
 func TestLoginIdentityAliasSharesThrottle(t *testing.T) {
@@ -51,13 +51,14 @@ func testLoginIdentityAttempts(t *testing.T, accounts []string) []string {
 	if err := db.Create(&model.SystemSetting{Key: "runtime_policy", ValueJSON: string(data)}).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	svc := bootstrap.New(repository.New(db), t.TempDir())
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { runtimeService = previous })
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterAuthRoutes(router.Group("/api"), svc)
+	RegisterAuthRoutes(router.Group("/api"), AuthPorts{Auth: svc.AuthApplication, Runtime: svc.Platform(), Session: svc}, NotificationPorts{Verification: svc.AuthApplication, SMS: hostSMS(svc), Identity: step16NotificationIdentity{identity: svc.AuthApplication}, Runtime: svc.Platform()})
 	var bodies []string
 	for i, account := range accounts {
 		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(fmt.Sprintf(`{"username":%q,"password":"wrong"}`, account)))

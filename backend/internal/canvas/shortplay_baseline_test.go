@@ -115,7 +115,7 @@ func TestShortplayS01DonorSubmapBaseline(t *testing.T) {
 	if _, exists := image["parentId"]; exists {
 		t.Fatal("submap children must not persist parentId")
 	}
-	if got := shortplayMetadata(t, image)["generationSpec"].(map[string]any)["prompt"]; got != "雨夜霓虹下的女主角，湿发，近景" {
+	if got := shortplayMetadata(t, image)["generationSettings"].(map[string]any)["prompt"]; got != "雨夜霓虹下的女主角，湿发，近景" {
 		t.Fatalf("edited image prompt = %v", got)
 	}
 	video := shortplayNode(t, document, "submap-1__video-1")
@@ -146,7 +146,7 @@ func TestShortplayS01DonorSubmapBaseline(t *testing.T) {
 	if copiedImage["scopeId"] != "submap-2" {
 		t.Fatalf("copied image scopeId = %v", copiedImage["scopeId"])
 	}
-	if metadata := shortplayMetadata(t, copiedImage); metadata["generationSpec"].(map[string]any)["prompt"] != "雨夜霓虹下的女主角，湿发，近景" {
+	if metadata := shortplayMetadata(t, copiedImage); metadata["generationSettings"].(map[string]any)["prompt"] != "雨夜霓虹下的女主角，湿发，近景" {
 		t.Fatal("copy did not retain the edited prompt")
 	}
 

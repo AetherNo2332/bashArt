@@ -22,6 +22,7 @@ import { type CanvasTheme } from "@/lib/canvas-theme";
 import { fitImageMaterialNodeSize, fitImageNodeSize, fitVideoNodeToSource } from "@/lib/canvas/canvas-node-size";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { isCanvasImageActive, prepareCanvasImage, subscribeCanvasImageActivity } from "@/services/canvas-image-loader";
+import { generationOptionString } from "@/lib/canvas/generation-contract";
 import { isDirectMediaStorageKey, peekCachedResourceObjectUrl } from "@/services/resource-blob-cache";
 import { getResourceAccess, refreshResource, resourceIdFromStorageKey, resolveResourceAccessURL } from "@/services/api/resources";
 import { DirectTaskMediaCleanedError, resolveDirectImageReference } from "@/services/task-media-delivery";
@@ -212,12 +213,10 @@ export function VideoNodeContent({ node, theme, mediaActive = false, onMediaPlay
 
 export function inferVideoHasAudio(metadata: CanvasNodeData["metadata"]): boolean | undefined {
     if (typeof metadata?.hasAudio === "boolean") return metadata.hasAudio;
-    // Generated nodes from older saves may not have `hasAudio` yet. In that
-    // case an explicit generation setting is the only persisted signal we
-    // have; leave all other videos in the unknown state.
-    const value = metadata?.generateAudio?.trim().toLowerCase();
-    if (["false", "0", "off", "no", "disabled"].includes(value || "")) return false;
-    if (["true", "1", "on", "yes", "enabled"].includes(value || "")) return true;
+    // 生成设置只认 generationSettings.options.generateAudio；没有合同就是未知，不读平铺键。
+    const value = generationOptionString({ metadata }, "generateAudio")?.toLowerCase();
+    if (value === "false") return false;
+    if (value === "true") return true;
     return undefined;
 }
 

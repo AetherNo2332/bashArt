@@ -1,5 +1,10 @@
 # 专题 D · 业务域拆包、消费侧 Wiring 与 Task 控制面收尾施工方案
 
+> **现状校正（2026-12-11）**：本文是专题 D 的施工方案，「截至 `c231578e6`，`backend/internal/app` 仍存留 624 个生产文件」是 2026-12-08 快照。
+> `internal/app` 已于 step 18（`9aada8da2`）删除；文中「app 文件预留映射口 / app 分片」的验证手段随之失效。
+> 拆包结论已落地：业务域现为 11 个包 / 730 个生产文件（`canvas`、`drama`、`shortplay`、`ecommerce*`、`project`、`creationplatform`、`platform`、`canvascommand`），能力包 43 个 / 700 文件。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 日期：2026-12-08
 > 分支：`codex/phase2-o3-de`（基线 `c231578e6`）
 > 前置依赖：**O3 能力包依赖方向守卫（Stage 0）合入后执行**
@@ -9,7 +14,7 @@
 
 ## 1. 范围与定位
 
-波 A / B / C 已完成通用能力（`billing`、`ark`、`tools`、`provider`、`agentcontext`、`agentmemory`、`agentprofiles` 等）与 `task` 控制面 `canvas` 段的 0→1 闭环；截至 `c231578e6`，`backend/internal/app` 仍存留 **624** 个生产 `.go` 文件，其中三大垂直业务域与创作/项目域文件及消费侧胶水占比如下：
+波 A / B / C 已完成通用能力（`billing`、`ark`、`tools`、`provider`、`agentcontext`、`agentmemory`、`agentprofiles` 等）与 `task` 控制面 `canvas` 段的 0→1 闭环；截至 `c231578e6`，`backend/internal/app` 仍存留 **624**（历史值；该目录已于 step 18 删除）个生产 `.go` 文件，其中三大垂直业务域与创作/项目域文件及消费侧胶水占比如下：
 
 | 专题切片 | 涉及 `internal/app` 存量 | 目标核心域包（已建 / 待建） | 相关 `taskadapters` | 相关 `internal/service` 别名 |
 | --- | --- | --- | --- | --- |
@@ -21,7 +26,8 @@
 | **D5 · 通用消费侧 Wiring** | 其余散落域胶水（`pose`/`inspiration`/`skill`/`feedback`/`notifications`/`login_logs`/`profile`/`referral` 等） | 已存在领域包：`poselibrary`、`inspirations`、`skills`、`platform`、`identity`、`generation`、`workflow` | — | `aliases_{pose_library,inspiration_feed,skill_curation,feedback,notifications,login_logs,profile,referral}.go` 等 |
 
 > [!IMPORTANT]
-> 本专题坚持 **`refactor-playbook` P3 落点原则**：只抽“真实存在多域/多端复用，或本身即独立产品子系统（如 `drama`/`shortplay`/`ecommerce*`）”的代码；不按前缀机械 1:1 建包。同时严格遵守 F1（工具平台超集、`TOOL_SCHEMA.json` 唯一事实源）与 O3（业务域只能单向依赖 `capability` / `agent` / `foundation`，不得形成环形回引）。
+> 本专题坚持 **`refactor-playbook` P3 落点原则**：只抽“真实存在多域/多端复用，或本身即独立产品子系统（如 `drama`/`shortplay`/`ecommerce*`）”的代码；不按前缀机械 1:1 建包。同时遵守 O3（业务域只能单向依赖 `capability` / `agent` / `foundation`，不得形成环形回引）。
+> **F1 口径更新（2026-12-09）**：旧 F1 的“工具平台超集、`TOOL_SCHEMA.json` 唯一事实源”已被 [域级裁决](./domain-level-tool-schema-variants-2026-12-09.md) 取代——平台全集不存在，改为每业务域一份 tool 全集、域下事务按域选级、允许域级 schema 变体。`drama`/`ecommerce*` 等域拆包时，tool 全集与 schema 变体声明归各自域包；通用注册 / 编译机制仍归 `internal/agent/`，O3 方向不变。tool 体系改造是后续独立施工批次，本专题不据此改代码。
 
 ---
 

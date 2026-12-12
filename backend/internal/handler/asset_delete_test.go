@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
-
-	"github.com/gin-gonic/gin"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
 )
 
 func TestAssetBatchDeleteHTTP(t *testing.T) {
@@ -49,7 +49,11 @@ func TestAssetBatchDeleteHTTP(t *testing.T) {
 		}
 	}
 	router := gin.New()
-	RegisterUserDataRoutes(router.Group("/api"), service.New(repository.New(db), t.TempDir()))
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
+	t.Cleanup(func() { svc.Close() })
+	RegisterUserDataRoutes(router.Group("/api"), svc, testStep15HTTPPorts(svc).UserResources, testCanvasAPIPorts(t, db, svc, dataDir).UserData, svc.Platform())
 	call := func(method, path, body string, authenticated bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, bytes.NewBufferString(body))
 		r.Header.Set("Content-Type", "application/json")

@@ -1,532 +1,644 @@
 {
-    "version": 1,
+    "version": 2,
     "allowances": [
         {
-            "id": "src/lib/agent/agent-media-approval.ts:2:@/stores/use-config-store",
+            "id": "src/lib/agent/agent-media-approval.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/agent/model-requirements.ts:3:@/stores/use-config-store",
+            "id": "src/lib/agent/model-requirements.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/ark-assets.ts:4:@/stores/use-asset-store",
+            "id": "src/lib/ark-assets.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/art-critique/pipeline.ts:2:@/stores/use-config-store",
+            "id": "src/lib/art-critique/pipeline.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/art-critique/review.ts:2:@/stores/use-config-store",
+            "id": "src/lib/art-critique/review.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/asset-record.ts:1:@/stores/use-asset-store",
+            "id": "src/lib/asset-record.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/asset-remote-sync.ts:1:@/stores/use-asset-store",
+            "id": "src/lib/asset-remote-sync.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/asset-storage-revision.ts:1:@/stores/use-asset-store",
+            "id": "src/lib/asset-storage-revision.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/audio-generation.ts:2:@/stores/use-config-store",
+            "id": "src/lib/audio-generation.ts:@/stores/use-config-store",
+            "max": 2,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/audio-generation.ts:3:@/stores/use-config-store",
+            "id": "src/lib/canvas/agent-canvas-snapshot.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/agent-canvas-snapshot.ts:2:@/stores/canvas/use-canvas-store",
+            "id": "src/lib/canvas/canvas-asset-handoff.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-asset-handoff.ts:2:@/stores/use-asset-store",
+            "id": "src/lib/canvas/canvas-batch-connection.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-batch-connection.ts:7:@/stores/use-config-store",
+            "id": "src/lib/canvas/canvas-batch-input-snapshot.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-batch-input-snapshot.ts:5:@/stores/use-asset-store",
+            "id": "src/lib/canvas/canvas-batch-table-state.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-batch-table-state.ts:5:@/stores/use-asset-store",
+            "id": "src/lib/canvas/canvas-batch-table-state.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-batch-table-state.ts:6:@/stores/use-config-store",
+            "id": "src/lib/canvas/canvas-changes.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-changes.ts:2:@/stores/canvas/use-canvas-store",
+            "id": "src/lib/canvas/canvas-connection-policy.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-connection-policy.ts:4:@/stores/use-config-store",
+            "id": "src/lib/canvas/canvas-content.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-content.ts:2:@/stores/canvas/use-canvas-store",
+            "id": "src/lib/canvas/canvas-context-discovery.ts:@/stores/use-plugin-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-context-discovery.ts:4:@/stores/use-plugin-store",
+            "id": "src/lib/canvas/canvas-document-normalization.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-document-normalization.ts:2:@/stores/canvas/use-canvas-store",
+            "id": "src/lib/canvas/canvas-export.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-export.ts:6:@/stores/canvas/use-canvas-store",
+            "id": "src/lib/canvas/canvas-generation-contract.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-generation-contract.ts:16:@/stores/use-asset-store",
+            "id": "src/lib/canvas/canvas-generation-task-sync.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-generation-task-sync.ts:16:@/stores/canvas/use-canvas-store",
+            "id": "src/lib/canvas/canvas-generation-task-sync.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-generation-task-sync.ts:17:@/stores/use-asset-store",
+            "id": "src/lib/canvas/canvas-image-layer-plan.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-image-layer-plan.ts:2:@/stores/use-config-store",
+            "id": "src/lib/canvas/canvas-image-layers.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-image-layers.ts:1:@/stores/use-config-store",
+            "id": "src/lib/canvas/canvas-node-asset.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-node-asset.ts:3:@/stores/use-asset-store",
+            "id": "src/lib/canvas/canvas-node-search.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-node-search.ts:3:@/stores/use-config-store",
+            "id": "src/lib/canvas/canvas-operation-contract.ts:@/stores/use-plugin-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-operation-contract.ts:5:@/stores/use-plugin-store",
+            "id": "src/lib/canvas/canvas-project-generation.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-project-generation.ts:3:@/stores/use-config-store",
+            "id": "src/lib/canvas/canvas-reference-image-size.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-reference-image-size.ts:7:@/stores/use-config-store",
+            "id": "src/lib/canvas/canvas-resource-references.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-resource-references.ts:8:@/stores/use-asset-store",
+            "id": "src/lib/canvas/canvas-storage-revision.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-storage-revision.ts:1:@/stores/canvas/use-canvas-store",
+            "id": "src/lib/canvas/canvas-style-execution.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-style-execution.ts:2:@/stores/use-config-store",
+            "id": "src/lib/canvas/canvas-submap-export.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-submap-export.ts:4:@/stores/canvas/use-canvas-store",
+            "id": "src/lib/canvas/canvas-sync-rebase.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-sync-rebase.ts:4:@/stores/canvas/use-canvas-store",
+            "id": "src/lib/canvas/canvas-task-mutation.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-task-mutation.ts:2:@/stores/canvas/use-canvas-store",
+            "id": "src/lib/canvas/canvas-video-enhance.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-video-enhance.ts:3:@/stores/use-config-store",
+            "id": "src/lib/canvas/canvas-video-regeneration.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-video-regeneration.ts:4:@/stores/use-config-store",
+            "id": "src/lib/canvas/canvas-workflow-builder.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/canvas-workflow-builder.ts:6:@/stores/use-config-store",
+            "id": "src/lib/canvas/generation-contract.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/generation-contract.ts:1:@/stores/use-config-store",
+            "id": "src/lib/canvas/image-to-previs-agent.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/image-to-previs-agent.ts:3:@/stores/use-config-store",
+            "id": "src/lib/canvas/produced-model.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/produced-model.ts:1:@/stores/use-config-store",
+            "id": "src/lib/canvas/skill-drafting.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/canvas/skill-drafting.ts:4:@/stores/use-config-store",
+            "id": "src/lib/channel-model-catalog.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/channel-model-catalog.ts:3:@/stores/use-config-store",
+            "id": "src/lib/creation/creative-agent-state.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/creation/creative-agent-state.ts:4:@/stores/use-config-store",
+            "id": "src/lib/drama/model-choice.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/drama/model-choice.ts:4:@/stores/use-config-store",
+            "id": "src/lib/editor/editor-context.tsx:@/stores/editor/editor-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/editor/editor-context.tsx:9:@/stores/editor/editor-store",
+            "id": "src/lib/generation-batch-limit.ts:@/stores/use-user-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/generation-batch-limit.ts:2:@/stores/use-user-store",
+            "id": "src/lib/generation-workflow-execution.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/generation-workflow-execution.ts:1:@/stores/use-config-store",
+            "id": "src/lib/generation-workflow-execution.ts:@/stores/use-plugin-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/generation-workflow-execution.ts:3:@/stores/use-plugin-store",
+            "id": "src/lib/model-connection-test.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/model-connection-test.ts:4:@/stores/use-config-store",
+            "id": "src/lib/model-picker-groups.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/model-picker-groups.ts:2:@/stores/use-config-store",
+            "id": "src/lib/model-pricing.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/model-pricing.ts:6:@/stores/use-config-store",
+            "id": "src/lib/model-selection.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/model-selection.ts:6:@/stores/use-config-store",
+            "id": "src/lib/plugins/builtin/eagle.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/plugins/builtin/eagle.ts:6:@/stores/use-asset-store",
+            "id": "src/lib/plugins/builtin/editor/editor-ai-assistant.tsx:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/plugins/builtin/editor/editor-ai-assistant.tsx:8:@/stores/use-config-store",
+            "id": "src/lib/plugins/builtin/user-feedback.ts:@/stores/use-plugin-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/plugins/builtin/user-feedback.ts:3:@/stores/use-plugin-store",
+            "id": "src/lib/plugins/plugin-types.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/plugins/plugin-types.ts:1:@/stores/use-asset-store",
+            "id": "src/lib/seedance-video.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/seedance-video.ts:1:@/stores/use-config-store",
+            "id": "src/lib/timeline/subtitle-highlight-runner.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/timeline/subtitle-highlight-runner.ts:2:@/stores/use-config-store",
+            "id": "src/lib/user-session.ts:@/stores/canvas/use-canvas-history-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/user-session.ts:10:@/stores/use-asset-store",
+            "id": "src/lib/user-session.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/user-session.ts:11:@/stores/use-config-store",
+            "id": "src/lib/user-session.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/user-session.ts:12:@/stores/use-creation-preferences-store",
+            "id": "src/lib/user-session.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/user-session.ts:16:@/stores/use-user-store",
+            "id": "src/lib/user-session.ts:@/stores/use-creation-preferences-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/user-session.ts:17:@/stores/use-plugin-store",
+            "id": "src/lib/user-session.ts:@/stores/use-global-agent-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/user-session.ts:23:@/stores/use-global-agent-store",
+            "id": "src/lib/user-session.ts:@/stores/use-plugin-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/user-session.ts:8:@/stores/canvas/use-canvas-store",
+            "id": "src/lib/user-session.ts:@/stores/use-user-store",
+            "max": 1,
             "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
         },
         {
-            "id": "src/lib/user-session.ts:9:@/stores/canvas/use-canvas-history-store",
-            "reason": "存量 lib→stores 依赖：B12 迁移前冻结；纯规则下沉到 lib/model-config 或移除 store 后删除本条"
-        },
-        {
-            "id": "src/services/agent/panel-model-selection.ts:3:@/stores/use-config-store",
+            "id": "src/services/agent/panel-model-selection.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/audio.ts:4:@/stores/use-config-store",
+            "id": "src/services/api/audio.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/auth.ts:1:@/stores/use-config-store",
+            "id": "src/services/api/auth.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/auth.ts:5:@/stores/use-user-store",
+            "id": "src/services/api/auth.ts:@/stores/use-user-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/canvas-events.ts:3:@/stores/canvas/use-canvas-store",
+            "id": "src/services/api/canvas-events.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/canvas-share.ts:1:@/stores/canvas/use-canvas-store",
+            "id": "src/services/api/canvas-share.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/channel-transport.ts:5:@/stores/use-config-store",
+            "id": "src/services/api/channel-transport.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/creation-runs.ts:3:@/stores/canvas/use-canvas-store",
+            "id": "src/services/api/creation-runs.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/custom-channel-relay.ts:2:@/stores/use-config-store",
+            "id": "src/services/api/custom-channel-relay.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/generation-task.ts:14:@/stores/use-config-store",
+            "id": "src/services/api/generation-task.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/image-models.ts:6:@/stores/use-config-store",
+            "id": "src/services/api/image-models.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/image-protocols.ts:1:@/stores/use-config-store",
+            "id": "src/services/api/image-protocols.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/image-streaming.ts:3:@/stores/use-config-store",
+            "id": "src/services/api/image-streaming.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/image-transport.ts:1:@/stores/use-config-store",
+            "id": "src/services/api/image-transport.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/image.ts:1:@/stores/use-config-store",
+            "id": "src/services/api/image.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/provider-catalog.ts:2:@/stores/use-config-store",
+            "id": "src/services/api/provider-catalog.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/runninghub.ts:2:@/stores/use-config-store",
+            "id": "src/services/api/runninghub.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/user-data.ts:1:@/stores/use-asset-store",
+            "id": "src/services/api/user-data.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/user-data.ts:2:@/stores/canvas/use-canvas-store",
+            "id": "src/services/api/user-data.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/video-contracts.ts:1:@/stores/use-config-store",
+            "id": "src/services/api/video-contracts.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/video-provider-agnes.ts:2:@/stores/use-config-store",
+            "id": "src/services/api/video-provider-agnes.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/video-provider-gemini.ts:2:@/stores/use-config-store",
+            "id": "src/services/api/video-provider-gemini.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/video-provider-minimax.ts:4:@/stores/use-config-store",
+            "id": "src/services/api/video-provider-minimax.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/video-provider-newapi.ts:4:@/stores/use-config-store",
+            "id": "src/services/api/video-provider-newapi.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/video-provider-novita.ts:2:@/stores/use-config-store",
+            "id": "src/services/api/video-provider-novita.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/video-provider-openai.ts:4:@/stores/use-config-store",
+            "id": "src/services/api/video-provider-openai.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/video-provider-seedance.ts:7:@/stores/use-config-store",
+            "id": "src/services/api/video-provider-seedance.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/video-transport.ts:2:@/stores/use-config-store",
+            "id": "src/services/api/video-transport.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/video-validation.ts:2:@/stores/use-config-store",
+            "id": "src/services/api/video-validation.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/api/video.ts:3:@/stores/use-config-store",
+            "id": "src/services/api/video.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/appearance-bootstrap.ts:2:@/stores/use-appearance-store",
+            "id": "src/services/appearance-bootstrap.ts:@/stores/use-appearance-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/approved-tool-execution.ts:7:@/stores/use-config-store",
+            "id": "src/services/approved-tool-execution.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/art-critique-execution.ts:6:@/stores/use-config-store",
+            "id": "src/services/art-critique-execution.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/browser-download.ts:1:@/stores/use-sync-progress-store",
+            "id": "src/services/browser-download.ts:@/stores/use-sync-progress-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/canvas-asset-repair.ts:4:@/stores/use-asset-store",
+            "id": "src/services/canvas-asset-repair.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/canvas-asset-repair.ts:5:@/stores/canvas/use-canvas-store",
+            "id": "src/services/canvas-asset-repair.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/canvas-event-consumer.ts:50:@/stores/canvas/use-canvas-store",
+            "id": "src/services/canvas-event-consumer.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/canvas-event-consumer.ts:51:@/stores/canvas/use-canvas-store",
+            "id": "src/services/canvas-generation-consumer.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/canvas-generation-consumer.ts:15:@/stores/use-asset-store",
+            "id": "src/services/canvas-generation-consumer.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/canvas-generation-consumer.ts:16:@/stores/canvas/use-canvas-store",
+            "id": "src/services/canvas-image-layer-extraction.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/canvas-image-layer-extraction.ts:4:@/stores/use-config-store",
+            "id": "src/services/creation-canvas-conversation.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/creation-canvas-conversation.ts:3:@/stores/canvas/use-canvas-store",
+            "id": "src/services/creative-agent-controller.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/creative-agent-controller.ts:10:@/stores/use-config-store",
+            "id": "src/services/creative-agent-controller.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/creative-agent-controller.ts:20:@/stores/canvas/use-canvas-store",
+            "id": "src/services/creative-agent-recovery.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/creative-agent-recovery.ts:2:@/stores/use-config-store",
+            "id": "src/services/depth-runtime.ts:@/stores/use-local-runtime-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/depth-runtime.ts:3:@/stores/use-local-runtime-store",
+            "id": "src/services/drama-canvas.ts:@/stores/canvas/use-canvas-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/drama-canvas.ts:3:@/stores/canvas/use-canvas-store",
+            "id": "src/services/external-asset-sources.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/external-asset-sources.ts:3:@/stores/use-asset-store",
+            "id": "src/services/external-asset-sources.ts:@/stores/use-plugin-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/external-asset-sources.ts:4:@/stores/use-plugin-store",
+            "id": "src/services/lineart-runtime.ts:@/stores/use-local-runtime-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/lineart-runtime.ts:3:@/stores/use-local-runtime-store",
+            "id": "src/services/plugin-host.ts:@/stores/use-config-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/plugin-host.ts:3:@/stores/use-config-store",
+            "id": "src/services/pose-runtime.ts:@/stores/use-local-runtime-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/pose-runtime.ts:3:@/stores/use-local-runtime-store",
+            "id": "src/services/profile-session.ts:@/stores/use-user-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/profile-session.ts:3:@/stores/use-user-store",
+            "id": "src/services/project-asset-sync.ts:@/stores/use-asset-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/project-asset-sync.ts:25:@/stores/use-asset-store",
+            "id": "src/services/tab-attention.ts:@/stores/use-appearance-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/tab-attention.ts:2:@/stores/use-appearance-store",
+            "id": "src/services/tab-attention.ts:@/stores/use-document-title-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/tab-attention.ts:3:@/stores/use-document-title-store",
+            "id": "src/services/user-data-sync.ts:@/stores/canvas/use-canvas-history-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/user-data-sync.ts:19:@/stores/use-asset-store",
+            "id": "src/services/user-data-sync.ts:@/stores/canvas/use-canvas-store",
+            "max": 2,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/user-data-sync.ts:20:@/stores/use-asset-store",
+            "id": "src/services/user-data-sync.ts:@/stores/use-asset-store",
+            "max": 2,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         },
         {
-            "id": "src/services/user-data-sync.ts:21:@/stores/canvas/use-canvas-store",
-            "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
-        },
-        {
-            "id": "src/services/user-data-sync.ts:22:@/stores/canvas/use-canvas-store",
-            "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
-        },
-        {
-            "id": "src/services/user-data-sync.ts:23:@/stores/use-sync-progress-store",
-            "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
-        },
-        {
-            "id": "src/services/user-data-sync.ts:24:@/stores/canvas/use-canvas-history-store",
+            "id": "src/services/user-data-sync.ts:@/stores/use-sync-progress-store",
+            "max": 1,
             "reason": "存量 services→stores 依赖：既有组合层直读 store；改由上层注入/读取后删除本条"
         }
     ]

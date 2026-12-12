@@ -241,32 +241,31 @@ func TestBuiltinMediaCapabilitiesUpdateDraftWithoutOverwritingGeneratedAssets(t 
 			if !ok || !descriptor.CanUpdate {
 				t.Fatalf("media capability is not updateable: %#v", descriptor)
 			}
-			if descriptor.PatchFields["content"].Path != "metadata.composerContent" || descriptor.PatchFields["title"].Path != "title" {
+			if descriptor.PatchFields["content"].Path != "metadata.prompt" || descriptor.PatchFields["title"].Path != "title" {
 				t.Fatalf("unsafe media update paths: %#v", descriptor.PatchFields)
 			}
 
 			node := map[string]any{
 				"title": "旧标题",
 				"metadata": map[string]any{
-					"content":         "resource:generated-result",
-					"prompt":          "已提交提示词",
-					"composerContent": "旧草稿",
-					"status":          "success",
+					"content": "resource:generated-result",
+					"prompt":  "旧草稿",
+					"status":  "success",
 				},
 			}
 			if err := descriptor.ApplyPatch(node, map[string]any{"title": "新标题", "content": "下一版提示词"}); err != nil {
 				t.Fatal(err)
 			}
 			metadata := node["metadata"].(map[string]any)
-			if node["title"] != "新标题" || metadata["composerContent"] != "下一版提示词" {
+			if node["title"] != "新标题" || metadata["prompt"] != "下一版提示词" {
 				t.Fatalf("media draft was not updated: %#v", node)
 			}
-			if metadata["content"] != "resource:generated-result" || metadata["prompt"] != "已提交提示词" || metadata["status"] != "success" {
-				t.Fatalf("media result or submission snapshot was overwritten: %#v", metadata)
+			if metadata["content"] != "resource:generated-result" || metadata["status"] != "success" {
+				t.Fatalf("media result was overwritten: %#v", metadata)
 			}
 
 			created := descriptor.Metadata("初始草稿")
-			if created["content"] != "" || created["prompt"] != "初始草稿" || created["composerContent"] != "初始草稿" || created["status"] != "idle" {
+			if created["content"] != "" || created["prompt"] != "初始草稿" || created["status"] != "idle" {
 				t.Fatalf("media draft metadata is incomplete: %#v", created)
 			}
 		})

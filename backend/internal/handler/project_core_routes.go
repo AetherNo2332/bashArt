@@ -10,9 +10,122 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func registerProjectCoreRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerProjectCoreRoutes(r *gin.RouterGroup, ports ProjectPorts) {
+	svc := ports.Core
+
+	registerProjectListRoute(r, ports)
+	r.POST("/projects", func(c *gin.Context) {
+		user, err := currentUser(c, ports.Identity)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+		var req service.CreateProjectRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		project, err := svc.CreateProject(user.ID, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"project": project})
+	})
+	r.GET("/projects/:id", func(c *gin.Context) {
+		user, err := currentUser(c, ports.Identity)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		detail, err := svc.ProjectDetailRaw(user.ID, c.Param("id"))
+		if err != nil {
+			if service.IsProjectNotFound(err) {
+				fail(c, http.StatusNotFound, err)
+				return
+			}
+			failService(c, err)
+			return
+		}
+		ok(c, detail)
+	})
+	r.GET("/projects/:id/core", func(c *gin.Context) {
+		user, err := currentUser(c, ports.Identity)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		core, err := svc.ProjectCore(user.ID, c.Param("id"))
+		if err != nil {
+			if service.IsProjectNotFound(err) {
+				fail(c, http.StatusNotFound, err)
+				return
+			}
+			failService(c, err)
+			return
+		}
+		ok(c, core)
+	})
+	r.GET("/projects/:id/overview", func(c *gin.Context) {
+		user, err := currentUser(c, ports.Identity)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		overview, err := svc.ProjectOverview(user.ID, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, overview)
+	})
+	r.PATCH("/projects/:id", func(c *gin.Context) {
+		user, err := currentUser(c, ports.Identity)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+		var req service.UpdateProjectRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		project, err := svc.UpdateProject(user.ID, c.Param("id"), req)
+		if err != nil {
+			if service.IsProjectNotFound(err) {
+				fail(c, http.StatusNotFound, err)
+				return
+			}
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"project": project})
+	})
+	r.DELETE("/projects/:id", func(c *gin.Context) {
+		user, err := currentUser(c, ports.Identity)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		if err := svc.DeleteProject(user.ID, c.Param("id")); err != nil {
+			if service.IsProjectNotFound(err) {
+				fail(c, http.StatusNotFound, err)
+				return
+			}
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"id": c.Param("id")})
+	})
+}
+
+func registerProjectListRoute(r *gin.RouterGroup, ports ProjectPorts) {
+	svc := ports.Core
+
 	r.GET("/projects", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -44,110 +157,5 @@ func registerProjectCoreRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, projects)
-	})
-	r.POST("/projects", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.CreateProjectRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		project, err := svc.CreateProject(user.ID, req)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"project": project})
-	})
-	r.GET("/projects/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		detail, err := svc.ProjectDetail(user.ID, c.Param("id"))
-		if err != nil {
-			if service.IsProjectNotFound(err) {
-				fail(c, http.StatusNotFound, err)
-				return
-			}
-			failService(c, err)
-			return
-		}
-		ok(c, detail)
-	})
-	r.GET("/projects/:id/core", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		core, err := svc.ProjectCore(user.ID, c.Param("id"))
-		if err != nil {
-			if service.IsProjectNotFound(err) {
-				fail(c, http.StatusNotFound, err)
-				return
-			}
-			failService(c, err)
-			return
-		}
-		ok(c, core)
-	})
-	r.GET("/projects/:id/overview", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		overview, err := svc.ProjectOverview(user.ID, c.Param("id"))
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, overview)
-	})
-	r.PATCH("/projects/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.UpdateProjectRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		project, err := svc.UpdateProject(user.ID, c.Param("id"), req)
-		if err != nil {
-			if service.IsProjectNotFound(err) {
-				fail(c, http.StatusNotFound, err)
-				return
-			}
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"project": project})
-	})
-	r.DELETE("/projects/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		if err := svc.DeleteProject(user.ID, c.Param("id")); err != nil {
-			if service.IsProjectNotFound(err) {
-				fail(c, http.StatusNotFound, err)
-				return
-			}
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"id": c.Param("id")})
 	})
 }

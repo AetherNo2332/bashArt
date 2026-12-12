@@ -5,9 +5,14 @@ description: 在影策后端建设通用账号池，定义平台适配标准，�
 
 # 多平台账号池最终指导方案
 
+> **现状校正（2026-12-11）**：上方口径对齐段中的「`internal/app` 是迁移债务容器、终态清零」已完结——该目录已删除（step 18，`9aada8da2`）。§6 的 `backend/internal/app/model_capability.go` 与文末附录列出的 `provider.go`、`task_worker.go`、`task_creation.go`、`model_router.go`、`protocol_plugins.go`、`plugin_management.go` 等 app 路径均为历史坐标，现分别落在 `backend/internal/providercatalog/**`、`backend/internal/task/**`、`backend/internal/plugincenter/**`、`backend/internal/protocol/**`。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 > 状态：最终指导方案，未实施。
 >
 > 本文是实施依据。标注「〔P0〕」的条目依赖平台未公开的细节，必须在第 0 阶段用真实账号核实并回填本文后再进入对应开发。其余条目均已对照影策代码、平台官方资料或开源项目实现核对过，依据列在第 18 节。
+>
+> **口径对齐（2026-12-07 审计 §12 / 12-08 设计；见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）**：本文原方案中把 `app/account_pool_*.go` 当作组合根的落点为历史快照；现行唯一组合根是 `cmd/server`（`internal/app` 已于 step 18 删除，原文「迁移债务容器、终态清零」为当时口径）。账号池的插件/托管渠道/执行器/准入/后台循环装配应写在 `cmd/server`，业务实现归 `internal/accountpool` 等域包并直接消费能力包门面；文中原有文件清单按史实保留。
 
 ## 0. 阅读指引
 
@@ -112,7 +117,7 @@ LibTV 的计价单位是积分，存在多档会员（社区反馈最低档约�
 ┌───────────────▼─────────────────────────────────────▼──────── backend ───────┐
 │ internal/accountpool   账号、凭据、登录会话、同步、调度、任务记录、用量（与平台无关） │
 │ internal/accountpool/adapterclient   标准协议的 HTTP 客户端                      │
-│ app/account_pool_*.go  组合根：插件、托管渠道、执行器、准入、后台循环              │
+│ cmd/server 装配：插件/托管渠道/执行器/准入/后台循环（原 app，终态清零）            │
 │ 现有：任务队列、分离式回查、计费、资源转存、逻辑模型路由、用户分组                 │
 └───────────────┬──────────────────────────────────────────────────────────────┘
                 │ HTTP + Bearer（内部网络，地址精确放行）
@@ -317,7 +322,7 @@ sequenceDiagram
 }
 ```
 
-- `video` 字段与影策 `VideoCapabilityConfig`（`backend/internal/app/model_capability.go`）同构，影策直接用它预填渠道模型能力。
+- `video` 字段与影策 `VideoCapabilityConfig`（`backend/internal/app/model_capability.go`）同构（2026-12-11：`backend/internal/app/model_capability.go` 已删除，现为 `backend/internal/providercatalog/model_capability.go`），影策直接用它预填渠道模型能力。
 - `rules` 描述适配会在请求时做的规范化，例如即梦 `seedance2.5` 参考帧生成时比例跟随首帧。页面上提示管理员。
 - `costHints` 只作调度和成本参考，不参与用户计费。
 - `actionRequired` 非空表示该账号使用该模型前需要人工操作，例如即梦的网页端首次生成确认。
@@ -882,7 +887,7 @@ volumes:
 | repository | `backend/internal/repository/account_pool.go` | 账号、会话、job、目录、快照；带行锁的预留查询 |
 | domain | `backend/internal/accountpool/{host,accounts,login,credentials,sync,catalog,scheduler,jobs,usage,errors}.go` | 与平台无关的业务；不 import `app` / `service` |
 | domain | `backend/internal/accountpool/adapterclient/` | 标准协议 HTTP 客户端、错误分类解析、版本检查 |
-| app | `account_pool_plugin.go`、`account_pool_bridge.go`、`account_pool_executor.go` | 内置插件与 host 适配器、组合根与后台循环、执行器 |
+| cmd/server（装配）/ 域包（实现） | `backend/cmd/server/account_pool_*.go`（装配）、`backend/internal/accountpool/...`（实现）；原方案落 `app/account_pool_plugin.go`、`account_pool_bridge.go`、`account_pool_executor.go`（历史快照，app 终态清零） | 内置插件与 host 适配器、组合根装配与后台循环、执行器 |
 | app（修改） | `provider.go`、`task_creation.go`、`task_worker.go`、`protocol_plugins.go`、`plugin_management.go`、`provider_task_recovery.go`、`admin_channels.go`、`channel_models_catalog.go`、`service.go` | 分叉、准入、分离式回查识别、reload 传解析函数、策略表、恢复分支、托管渠道只读、目录来源、启动循环 |
 | kernel | `backend/internal/kernel/error_codes.go` | 新错误原因 |
 | service / handler | `service/aliases_account_pool.go`；`handler/account_pool.go`、`api.go` | 别名与路由 |

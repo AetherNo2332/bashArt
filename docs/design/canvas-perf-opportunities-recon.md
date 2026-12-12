@@ -1,5 +1,10 @@
 # 画布性能优化机会侦察（CRUD 核心 + 三门面落地后）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：`backend/internal/app/cloud_agent_tools.go`、`cloud_agent_read_ledger.go` 等路径；`internal/app` 已删除，现为 `backend/internal/agent/**`。
+> 已过时：schema v116→v117 为当日值，当前版本号以 `backend/internal/database/migrations_*.go` 为准。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 2026-12-05。状态：**只读侦察报告**，未改生产代码、未提交、未 push。
 > 基线 HEAD `f840ae65b`（`replay-4ai-base`，已同步上游 54d3f9f62 的 S1 26 提交）；schema v116 / 账本 v10 / tool schema v30。
 > 方法：4 路只读子 agent（轮询 / 差量提交 / media+渲染 / 事件总线模块化）+ 主 agent 交叉复核；codegraph 已 `sync`（373 文件变更），用 `query/explore/callers/impact` 辅助取证。

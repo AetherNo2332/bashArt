@@ -6,7 +6,6 @@ import (
 
 	"yingce/backend/internal/buildinfo"
 	"yingce/backend/internal/observability"
-	"yingce/backend/internal/repository"
 )
 
 // SystemPerformanceHost is the host identity section of the admin snapshot.
@@ -87,17 +86,18 @@ type SystemPerformanceRedis struct {
 	StatusMessage   string                        `json:"statusMessage,omitempty"`
 }
 
-// AdminSystemPerformance is the full read-only snapshot DTO. The Redis section
-// is populated by internal/app because it depends on the Service coordinator.
+// AdminSystemPerformance owns its read-only wire DTOs. The composition root
+// projects repository and coordinator facts before they cross the store ports.
 type AdminSystemPerformance struct {
-	CollectedAt time.Time                       `json:"collectedAt"`
-	Status      string                          `json:"status"`
-	Host        SystemPerformanceHost           `json:"host"`
-	Memory      SystemPerformanceMemory         `json:"memory"`
-	Disk        SystemPerformanceDisk           `json:"disk"`
-	Database    repository.DatabaseRuntimeStats `json:"database"`
-	Redis       SystemPerformanceRedis          `json:"redis"`
-	Build       buildinfo.Info                  `json:"build"`
+	CollectedAt time.Time               `json:"collectedAt"`
+	Status      string                  `json:"status"`
+	Host        SystemPerformanceHost   `json:"host"`
+	Memory      SystemPerformanceMemory `json:"memory"`
+	Disk        SystemPerformanceDisk   `json:"disk"`
+	// Database is the systeminfo-owned projection returned by Store.
+	Database DatabaseRuntimeStats   `json:"database"`
+	Redis    SystemPerformanceRedis `json:"redis"`
+	Build    buildinfo.Info         `json:"build"`
 }
 
 // CollectMemory merges Go runtime heap stats with the platform memory totals.

@@ -14,8 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"gorm.io/gorm"
-
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -100,7 +98,7 @@ func (s *Service) createArkLibraryAsset(userID string, libraryAssetID string, re
 	}
 	if _, err := s.store.AssetForUser(userID, libraryAssetID); err == nil {
 		return nil
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+	} else if !errors.Is(err, ErrNotFound) {
 		return err
 	}
 	width, height := s.arkResourceDimensions(resource)
@@ -166,7 +164,7 @@ func (s *Service) syncArkLibraryAfterActive(asset *model.ArkPortraitAsset, group
 		}
 	}
 	resource, err := s.store.ResourceForUser(asset.UserID, asset.ResourceID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
 	if err != nil {
@@ -244,7 +242,7 @@ func (s *Service) copyArkResourceForUser(userID string, asset model.ArkPortraitA
 	}
 	source, body, err := s.host.OpenResource(asset.UserID, asset.ResourceID)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, ErrNotFound) {
 			return nil, kernel.NotFound("该方舟素材的原图已被删除，无法加入素材库")
 		}
 		return nil, err

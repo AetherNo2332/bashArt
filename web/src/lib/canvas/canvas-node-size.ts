@@ -1,4 +1,5 @@
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
+import { generationOptionString } from "@/lib/canvas/generation-contract";
 import { CanvasNodeType, isBuiltinCanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 export const MEDIA_NODE_MIN_SIZE = { width: 420, height: 236 } as const;
@@ -113,7 +114,10 @@ export function ensureMediaNodeMinimumSize(node: CanvasNodeData) {
         // 手动尺寸、自由拉伸及锁定布局必须跨保存和重载保持不变。
         if (metadata?.manualSize || metadata?.freeResize || metadata?.locked) return title === node.title ? node : { ...node, title };
         const natural = metadata?.naturalWidth && metadata.naturalHeight ? (metadata.imageLayerMaterial ? fitImageMaterialNodeSize(metadata.naturalWidth, metadata.naturalHeight) : fitImageNodeSize(metadata.naturalWidth, metadata.naturalHeight)) : null;
-        const size = natural || (!metadata?.content && metadata?.size ? imageNodeSizeFromRatio(metadata.size) : null) || (node.width > 0 && node.height > 0 ? fitImageNodeSize(node.width, node.height) : NODE_DEFAULT_SIZE[CanvasNodeType.Image]);
+        const settingSize = generationOptionString(node, "size");
+        // 预渲染几何优先：重载时用已存宽高，避免按设定比例重算造成首屏抖动（设计 §10 批次5）。
+        const rendered = node.width > 0 && node.height > 0 ? fitImageNodeSize(node.width, node.height) : null;
+        const size = natural || rendered || (!metadata?.content && settingSize ? imageNodeSizeFromRatio(settingSize) : null) || NODE_DEFAULT_SIZE[CanvasNodeType.Image];
         if (size.width === node.width && size.height === node.height && title === node.title) return node;
         return { ...node, title, width: size.width, height: size.height, position: { x: node.position.x + node.width / 2 - size.width / 2, y: node.position.y + node.height / 2 - size.height / 2 } };
     }
@@ -126,7 +130,8 @@ export function ensureMediaNodeMinimumSize(node: CanvasNodeData) {
     const emptyStage = isBuiltinCanvasNodeType(node.type) ? NODE_DEFAULT_SIZE[node.type] : undefined;
 
     // 如果未完成节点（生成中/失败/空节点）指定了目标比例（如 3:4, 9:16），按目标比例保持占位框尺寸，不能强制变成 16:9 横屏。
-    const targetSize = node.metadata?.size ? nodeSizeFromRatio(node.metadata.size, emptyStage?.width || 720, emptyStage?.height || 405) : null;
+    const settingSize = generationOptionString(node, "size");
+    const targetSize = settingSize ? nodeSizeFromRatio(settingSize, emptyStage?.width || 720, emptyStage?.height || 405) : null;
     if (targetSize && !node.metadata?.content && !node.metadata?.freeResize && !node.metadata?.locked) {
         width = targetSize.width;
         height = targetSize.height;

@@ -25,7 +25,7 @@ const (
 
 // StartWorker 是短剧后台调度：提取与出图共用一条循环。
 func (s *Service) StartWorker() {
-	if s.runtime == nil {
+	if s == nil || nilDependency(s.runtime) {
 		return
 	}
 	s.runtime.RunWorker(func(ctx context.Context) {
@@ -180,6 +180,10 @@ func (s *Service) submitExtract(owner *model.Shortplay, project *model.Project, 
 	input := ExtractTaskInput(choice, TaskMetadata{
 		Source: "shortplay_extract", DomainProjectID: project.ID, JobID: job.ID,
 	}, extractThinkingLevel, ExtractMaxOutputTokens)
+	rawInput, err := json.Marshal(input)
+	if err != nil {
+		return JobRun{Status: JobFailed, LastError: "提交提取任务失败：" + err.Error()}
+	}
 	_, err = s.submitTaskForJob(job, project.UserID, TaskRequest{
 		ProjectID:      project.ID,
 		Type:           "canvas_text",
@@ -187,7 +191,7 @@ func (s *Service) submitExtract(owner *model.Shortplay, project *model.Project, 
 		Prompt:         prompt,
 		LogicalModelID: choice.LogicalModelID,
 		Model:          choice.ModelKey,
-		Input:          input,
+		Input:          rawInput,
 	}, ExtractCursorPayload(cursor))
 	if err != nil {
 		return JobRun{Status: JobFailed, LastError: "提交提取任务失败：" + err.Error()}

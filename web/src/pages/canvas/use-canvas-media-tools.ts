@@ -45,6 +45,7 @@ import { validateVideoSegmentBatch } from "@/lib/canvas/canvas-video-regeneratio
 import { listVideoEnhanceModels, VIDEO_ENHANCE_OPERATION, videoEnhanceSourceReference, videoEnhanceTaskInput, type VideoEnhanceParams } from "@/lib/canvas/canvas-video-enhance";
 import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution";
 import { buildGenerationConfig, buildImageGenerationMetadata, nodeReferenceImage, isGenerationCanceled, runBackendCanvasGenerationTask, runCanvasGenerationTaskToConsumer } from "@/lib/canvas/canvas-project-generation";
+import { foldGenerationOptionKeys, generationOptionString } from "@/lib/canvas/generation-contract";
 import { canvasImageNodeDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { fitImageNodeSize, fitNodeSize, preserveImageNodeSize, VIDEO_NODE_MAX_SIZE } from "@/lib/canvas/canvas-node-size";
 import { compositeEmotionImage, emotionGenerationSizeFor, emotionProviderMask, normalizeEmotionPromptForProvider, resolveEmotionEditPlan, supportsEmotionEdit } from "@/lib/canvas/canvas-emotion";
@@ -232,7 +233,6 @@ export function useCanvasMediaTools({
                         generationMode: "text",
                         model: effectiveConfig.textModel || effectiveConfig.model || defaultConfig.textModel,
                         count: 1,
-                        composerContent: "参考图片：@图片1\n任务说明：@文本1",
                     },
                 ),
                 title: translate("canvasPage.mediaTools.reversePromptResultTitle"),
@@ -554,7 +554,7 @@ export function useCanvasMediaTools({
                                       position: { x: segmentNode.position.x + size.width + 96, y: segmentNode.position.y + (size.height - spec.height) / 2 },
                                       width: spec.width,
                                       height: spec.height,
-                                      metadata: { prompt: effectivePrompt, status: "idle", generationMode: "video", model: selectedConfig.model, videoEditOperation: params.operation, seconds: generationConfig.videoSeconds, size: generationConfig.size },
+                                      metadata: foldGenerationOptionKeys({ prompt: effectivePrompt, status: "idle", generationMode: "video", model: selectedConfig.model, videoEditOperation: params.operation, seconds: generationConfig.videoSeconds, size: generationConfig.size })!,
                                   }
                                 : undefined;
                         prepared.push({ segmentNode, targetNode });
@@ -828,12 +828,12 @@ export function useCanvasMediaTools({
                 model: selectedModel,
                 imageModel: selectedModel,
                 quality: normalizeRegionEditQuality(
-                    payload.generationConfig?.quality || node.metadata?.quality || baseGenerationConfig.quality || modelDefaults.quality,
-                    payload.generationConfig?.size || node.metadata?.size || baseGenerationConfig.size || modelDefaults.size,
+                    payload.generationConfig?.quality || generationOptionString(node, "quality") || baseGenerationConfig.quality || modelDefaults.quality,
+                    payload.generationConfig?.size || generationOptionString(node, "size") || baseGenerationConfig.size || modelDefaults.size,
                 ),
                 count: String(payload.generationConfig?.count || 1),
                 // 原图像素尺寸不是模型的输出尺寸合同；非高级设置时使用模型默认尺寸，避免把节点尺寸误发给上游。
-                size: payload.generationConfig?.size || node.metadata?.size || modelDefaults.size,
+                size: payload.generationConfig?.size || generationOptionString(node, "size") || modelDefaults.size,
             };
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
                 navigateToSettings({ continueCreation: true });
@@ -850,7 +850,7 @@ export function useCanvasMediaTools({
             if (!styleExecution) return;
             const { prompt: effectivePrompt, metadata: styleMetadata } = styleExecution;
             const requestedCount = Math.max(1, Number(generationConfig.count) || 1);
-            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, requestedCount, referenceImages);
+            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, requestedCount, referenceImages, effectivePrompt);
             setRegionEditNodeId(null);
             const rootId = nanoid();
             const childIds = requestedCount > 1 ? Array.from({ length: requestedCount }, () => nanoid()) : [];
@@ -866,7 +866,7 @@ export function useCanvasMediaTools({
                 width: node.width,
                 height: node.height,
                 metadata: {
-                    ...canvasGenerationPromptMetadata(userPrompt, effectivePrompt),
+                    ...canvasGenerationPromptMetadata(userPrompt),
                     status: NODE_STATUS_LOADING,
                     isBatchRoot: requestedCount > 1,
                     batchChildIds: requestedCount > 1 ? childIds : undefined,
@@ -884,7 +884,7 @@ export function useCanvasMediaTools({
                 width: node.width,
                 height: node.height,
                 metadata: {
-                    ...canvasGenerationPromptMetadata(userPrompt, effectivePrompt),
+                    ...canvasGenerationPromptMetadata(userPrompt),
                     status: NODE_STATUS_LOADING,
                     batchRootId: rootId,
                     ...generationMetadata,
@@ -1008,7 +1008,7 @@ export function useCanvasMediaTools({
             const { prompt, metadata: styleMetadata } = styleExecution;
             const childId = nanoid();
             const imageSpec = { width: node.width, height: node.height };
-            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source]);
+            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source], prompt);
             setImageEditNodeId(null);
             setRunningNodeId(childId);
             setNodes((current) => [
@@ -1020,7 +1020,7 @@ export function useCanvasMediaTools({
                     position: { x: node.position.x + node.width + 96, y: node.position.y },
                     width: imageSpec.width,
                     height: imageSpec.height,
-                    metadata: { ...canvasGenerationPromptMetadata(payload.prompt.trim(), prompt), status: NODE_STATUS_LOADING, ...generationMetadata, ...styleMetadata },
+                    metadata: { ...canvasGenerationPromptMetadata(payload.prompt.trim()), status: NODE_STATUS_LOADING, ...generationMetadata, ...styleMetadata },
                 },
             ]);
             setConnections((current) => [...current, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
@@ -1161,7 +1161,7 @@ export function useCanvasMediaTools({
             const annotatedReference = { id: `${node.id}-annotation`, name: "annotation.png", type: "image/png", dataUrl: payload.annotatedDataUrl };
             const prompt = "根据第二张参考图中的彩色标注，只修改被标记的区域；第一张图是原图，保持未标记区域、构图、主体和细节完全不变。标注线和标记本身不要出现在最终图片中。请完成自然、无缝的图片编辑。";
             const childId = nanoid();
-            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source, annotatedReference]);
+            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source, annotatedReference], prompt);
             setAnnotationEditNodeId(null);
             setRunningNodeId(childId);
             setNodes((current) => [
@@ -1173,7 +1173,7 @@ export function useCanvasMediaTools({
                     position: { x: node.position.x + node.width + 96, y: node.position.y },
                     width: node.width,
                     height: node.height,
-                    metadata: { ...canvasGenerationPromptMetadata("标注编辑", prompt), status: NODE_STATUS_LOADING, pluginId: "image-tools", pluginNodeId: "annotation-edit", ...generationMetadata },
+                    metadata: { ...canvasGenerationPromptMetadata("标注编辑"), status: NODE_STATUS_LOADING, pluginId: "image-tools", pluginNodeId: "annotation-edit", ...generationMetadata },
                 },
             ]);
             setConnections((current) => [...current, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
@@ -1327,8 +1327,8 @@ export function useCanvasMediaTools({
                     position,
                     ...imageSize,
                     metadata: {
-                        ...canvasGenerationPromptMetadata(payload.prompt, payload.prompt),
-                        ...buildImageGenerationMetadata("edit", generationConfig, 1, [nodeReferenceImage(node)!]),
+                        ...canvasGenerationPromptMetadata(payload.prompt),
+                        ...buildImageGenerationMetadata("edit", generationConfig, 1, [nodeReferenceImage(node)!], payload.prompt),
                         status: NODE_STATUS_LOADING,
                         imageLayerWorkflow: {
                             sourceNodeId: node.id,
@@ -1439,7 +1439,7 @@ export function useCanvasMediaTools({
                     throw new Error(generationErrorMessage(error));
                 }
                 const prompt = payload.prompt.trim();
-                const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source]);
+                const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source], prompt);
                 const requests = targets?.map((target, index) => ({
                     nodeId: nanoid(),
                     target,
@@ -1466,7 +1466,7 @@ export function useCanvasMediaTools({
                     width: imageSize.width,
                     height: imageSize.height,
                     metadata: {
-                        ...canvasGenerationPromptMetadata(prompt, prompt),
+                        ...canvasGenerationPromptMetadata(prompt),
                         status: NODE_STATUS_LOADING,
                         pluginId: "image-tools",
                         pluginNodeId: "layer-decomposition",
@@ -1516,8 +1516,8 @@ export function useCanvasMediaTools({
                         ...imageSize,
                         position: imageGenerationChildPosition(position, imageSize.width, imageSize, index),
                         metadata: {
-                            ...canvasGenerationPromptMetadata(extractionPrompt, extractionPrompt),
-                            ...buildImageGenerationMetadata("edit", imageLayerGenerationConfig(generationConfig, request.generation, index), 1, [source]),
+                            ...canvasGenerationPromptMetadata(extractionPrompt),
+                            ...buildImageGenerationMetadata("edit", imageLayerGenerationConfig(generationConfig, request.generation, index), 1, [source], extractionPrompt),
                             status: NODE_STATUS_LOADING,
                             batchRootId: taskNodeId,
                             layerExtraction: {
@@ -1631,8 +1631,8 @@ export function useCanvasMediaTools({
                                         ...item,
                                         metadata: {
                                             ...resetGenerationTaskMetadata(item.metadata, "loading"),
-                                            ...buildImageGenerationMetadata("edit", stageConfig, 1, [reference]),
-                                            ...canvasGenerationPromptMetadata(stagePrompt, stagePrompt),
+                                            ...buildImageGenerationMetadata("edit", stageConfig, 1, [reference], stagePrompt),
+                                            ...canvasGenerationPromptMetadata(stagePrompt),
                                             layerExtraction: {
                                                 ...item.metadata!.layerExtraction!,
                                                 phase: stage,
@@ -1821,7 +1821,7 @@ export function useCanvasMediaTools({
             const styleExecution = resolveImageEditStyle(node, prompt, generationConfig);
             if (!styleExecution) return;
             const { prompt: effectivePrompt, metadata: styleMetadata } = styleExecution;
-            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source]);
+            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source], effectivePrompt);
             setAngleNodeId(null);
             setRunningNodeId(childId);
             setNodes((current) => [
@@ -1915,7 +1915,7 @@ export function useCanvasMediaTools({
             const title = buildLightingLabel(options);
             const source = nodeReferenceImage(node);
             if (!source) return;
-            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source]);
+            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source], prompt);
             setLightingNodeId(null);
             setNodes((current) => [
                 ...current,
@@ -1978,7 +1978,7 @@ export function useCanvasMediaTools({
             if (!styleExecution) return;
             const { prompt: effectivePrompt, metadata: styleMetadata } = styleExecution;
             const providerPrompt = normalizeEmotionPromptForProvider(effectivePrompt);
-            const generationMetadata = { ...buildImageGenerationMetadata("edit", generationConfig, 1, [source]), size: `${payload.imageWidth}x${payload.imageHeight}` };
+            const generationMetadata = { ...buildImageGenerationMetadata("edit", generationConfig, 1, [source], providerPrompt), size: `${payload.imageWidth}x${payload.imageHeight}` };
             const emotionEdit = {
                 sourceNodeId: node.id,
                 characterName: payload.characterName,

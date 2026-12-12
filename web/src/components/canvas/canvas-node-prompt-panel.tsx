@@ -4,8 +4,8 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { ArrowUp, ChevronDown, FileText, ImagePlus, LayoutList, LoaderCircle, Maximize2, Music2, SlidersHorizontal, Video, X, PenLine } from "lucide-react";
 
 import { ModelPicker } from "@/components/model-picker";
-import { modelOptionName, resolveModelChannel, useEffectiveConfig } from "@/stores/use-config-store";
-import { canonicalGenerationMetadata, nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
+import { modelOptionName, resolveModelChannel, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
+import { canonicalGenerationMetadata, generationOptionString, nodeGenerationPrompt, type GenerationOptionPatch } from "@/lib/canvas/generation-contract";
 import { PROMPT_EDITOR_VIEWPORT_MARGIN, insertPromptReferenceAtSelection } from "@/lib/canvas/canvas-prompt-editor-size";
 import { useCanvasPromptPreferencesStore } from "@/stores/canvas/use-canvas-prompt-preferences-store";
 import { CanvasPromptFontSizeControl } from "./canvas-prompt-font-size-control";
@@ -13,7 +13,7 @@ import { CreditSymbol, requestCreditCost } from "@/constant/credits";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { modelQuoteDescription, modelQuoteRequest } from "@/lib/model-pricing";
 import { modelRequestOptions, defaultImageParamsForModel, type ModelRequirements } from "@/lib/model-selection";
-import { useGenerationBatchLimit, batchQuoteTotal } from "@/lib/generation-batch-limit";
+import { useGenerationBatchLimit, batchQuoteTotal, normalizeGenerationCount } from "@/lib/generation-batch-limit";
 import { getGenerationCount } from "@/lib/canvas/canvas-project-generation";
 import { referenceImageSizeSelection, type ImageDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { navigateToSettings } from "@/lib/settings-navigation";
@@ -52,9 +52,24 @@ import { useResolvedCanvasResourceReferences } from "./use-resolved-canvas-resou
 import { quoteModel, type LogicalModelQuote } from "@/services/api/logical-models";
 import { ConnectedReferenceShelf, ReferenceToolsPopover, referenceShelfHeading } from "./canvas-node-prompt-references";
 import { PromptModalResizeHandle, PromptResizeHandle, clampExpandedModalSize, clampPromptHeight, estimatePromptContentHeight, promptEditorBounds } from "./canvas-node-prompt-resize";
-import { audioConfigPatch, buildNodeConfig, defaultMode, modeDisplayName, promptPlaceholder, videoConfigPatch } from "./canvas-node-prompt-config";
+import { audioConfigPatch, buildNodeConfig, defaultMode, modeDisplayName, promptPlaceholder } from "./canvas-node-prompt-config";
 
 export { buildNodeConfig } from "./canvas-node-prompt-config";
+
+/**
+ * 视频设置面板键 → 节点元数据补丁。
+ *
+ * seconds / generateAudio / watermark 是 generation-contract 的平铺镜像键，
+ * applyNodeConfigPatch → synchronizeGenerationSettings 会把它们写进 generationSettings.options；
+ * arkPrivateAssetUpload 不是合同选项，保留在节点平铺键上。
+ */
+function videoOptionPatch(key: keyof AiConfig, value: string): GenerationOptionPatch {
+    if (key === "videoSeconds") return { seconds: value };
+    if (key === "videoGenerateAudio") return { generateAudio: value };
+    if (key === "videoWatermark") return { watermark: value };
+    if (key === "videoArkPrivateAssetUpload") return { arkPrivateAssetUpload: value };
+    return { [key]: value } as Partial<CanvasNodeMetadata>;
+}
 
 export type { CanvasNodeGenerationMode } from "@/types/canvas";
 
@@ -63,7 +78,7 @@ type CanvasNodePromptPanelProps = {
     node: CanvasNodeData;
     isRunning: boolean;
     onPromptChange: (nodeId: string, prompt: string) => boolean | void;
-    onConfigChange: (nodeId: string, patch: Partial<CanvasNodeMetadata>) => void;
+    onConfigChange: (nodeId: string, patch: GenerationOptionPatch) => void;
     onGenerate: (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => void;
     mentionReferences?: CanvasResourceReference[];
     onAddReference?: (nodeId: string, reference: CanvasResourceReference) => CanvasResourceReference | undefined;
@@ -175,6 +190,16 @@ export function CanvasNodePromptPanel({
     const activeMotionTool = activeMotionTools[0];
     const normalizedSavedPrompt = useMemo(() => normalizeCanvasNodeMentionTokens(savedPrompt, mentionReferences), [mentionReferences, savedPrompt]);
     const activeReferences = resolvedMentionReferences.filter((item) => item.active && item.kind !== "skill" && item.kind !== "tool");
+    const nodeSize = generationOptionString(node, "size");
+    const nodeQuality = generationOptionString(node, "quality");
+    const nodeTransparentBackground = generationOptionString(node, "transparentBackground");
+    const nodeSeconds = generationOptionString(node, "seconds");
+    const nodeVquality = generationOptionString(node, "vquality");
+    const nodeGenerateAudio = generationOptionString(node, "generateAudio");
+    const nodeWatermark = generationOptionString(node, "watermark");
+    const nodeAudioVoice = generationOptionString(node, "audioVoice");
+    const nodeAudioFormat = generationOptionString(node, "audioFormat");
+    const nodeAudioSpeed = generationOptionString(node, "audioSpeed");
     const requirements: ModelRequirements = {
         capability: mode,
         input: {
@@ -185,21 +210,22 @@ export function CanvasNodePromptPanel({
             characterCount: activeReferences.filter((item) => item.kind === "character").length,
         },
         videoOperation: node.metadata?.videoEditOperation,
-        videoSeconds: mode === "video" ? (node.metadata?.seconds ?? globalConfig.videoSeconds) : undefined,
+        videoSeconds: mode === "video" ? (nodeSeconds ?? globalConfig.videoSeconds) : undefined,
         options: modelRequestOptions(
             {
                 ...globalConfig,
-                size: node.metadata?.size || globalConfig.size,
-                quality: node.metadata?.quality || globalConfig.quality,
+                // 节点参数经门面读取（真源 generationSettings.options）；count 是拆单数，仍读 metadata.count。
+                size: nodeSize || globalConfig.size,
+                quality: nodeQuality || globalConfig.quality,
                 count: String(node.metadata?.count || globalConfig.count),
-                transparentBackground: node.metadata?.transparentBackground || globalConfig.transparentBackground,
-                videoSeconds: node.metadata?.seconds ?? globalConfig.videoSeconds,
-                vquality: node.metadata?.vquality || globalConfig.vquality,
-                videoGenerateAudio: node.metadata?.generateAudio ?? globalConfig.videoGenerateAudio,
-                videoWatermark: node.metadata?.watermark ?? globalConfig.videoWatermark,
-                audioVoice: node.metadata?.audioVoice ?? globalConfig.audioVoice,
-                audioFormat: node.metadata?.audioFormat || globalConfig.audioFormat,
-                audioSpeed: node.metadata?.audioSpeed || globalConfig.audioSpeed,
+                transparentBackground: nodeTransparentBackground || globalConfig.transparentBackground,
+                videoSeconds: nodeSeconds ?? globalConfig.videoSeconds,
+                vquality: nodeVquality || globalConfig.vquality,
+                videoGenerateAudio: nodeGenerateAudio ?? globalConfig.videoGenerateAudio,
+                videoWatermark: nodeWatermark ?? globalConfig.videoWatermark,
+                audioVoice: nodeAudioVoice ?? globalConfig.audioVoice,
+                audioFormat: nodeAudioFormat || globalConfig.audioFormat,
+                audioSpeed: nodeAudioSpeed || globalConfig.audioSpeed,
             },
             mode,
         ),
@@ -571,13 +597,9 @@ export function CanvasNodePromptPanel({
                                     <InputNumber
                                         size="small"
                                         min={1}
-                                        max={Math.min(15, batchLimit)}
-                                        value={Math.max(1, Math.min(Math.min(15, batchLimit), Math.floor(Math.abs(Number(node.metadata?.textCount) || 1))))}
-                                        onChange={(value) =>
-                                            onConfigChange(node.id, {
-                                                textCount: Math.max(1, Math.min(Math.min(15, batchLimit), Math.floor(Math.abs(Number(value) || 1)))),
-                                            })
-                                        }
+                                        max={batchLimit}
+                                        value={normalizeGenerationCount(node.metadata?.textCount, batchLimit)}
+                                        onChange={(value) => onConfigChange(node.id, { textCount: normalizeGenerationCount(value, batchLimit) })}
                                         aria-label="文本生成份数"
                                         className="!w-14 !h-7 [&_.ant-input-number-input]:!text-[var(--fs-tiny)]"
                                     />
@@ -603,7 +625,7 @@ export function CanvasNodePromptPanel({
                             />
                         </>
                     ) : mode === "video" ? (
-                        <CanvasVideoSettingsPopover config={config} buttonClassName="canvas-node-composer-settings-trigger [&>span]:min-w-0 [&_.lucide]:!size-3" onConfigChange={(key, value) => onConfigChange(node.id, videoConfigPatch(key, value))} />
+                        <CanvasVideoSettingsPopover config={config} buttonClassName="canvas-node-composer-settings-trigger [&>span]:min-w-0 [&_.lucide]:!size-3" onConfigChange={(key, value) => onConfigChange(node.id, videoOptionPatch(key, value))} />
                     ) : mode === "audio" ? (
                         <CanvasAudioSettingsPopover config={config} buttonClassName="canvas-node-composer-settings-trigger [&>span]:min-w-0 [&_.lucide]:!size-3" onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value))} />
                     ) : null}

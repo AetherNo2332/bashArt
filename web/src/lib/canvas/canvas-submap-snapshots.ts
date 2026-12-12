@@ -1,5 +1,6 @@
 import type { UserSubmapPresetNode, UserSubmapPresetSnapshot } from "@/services/api/submap-presets";
 
+import { REFERENCE_FIELD_KEYS, getFieldSpec } from "@/lib/canvas/capability-manifest";
 import { FRAME_HEADER_HEIGHT, FRAME_PADDING } from "@/lib/canvas/canvas-frame";
 import { canvasSubmapLocalId, getSubmapChildren } from "@/lib/canvas/canvas-submap";
 import { createCanvasNode } from "@/lib/canvas/canvas-project-domain";
@@ -16,8 +17,10 @@ export const MAX_USER_SUBMAP_PRESET_BYTES = 512 << 10;
 export const MAX_USER_SUBMAP_PRESET_NAME = 80;
 export const USER_SUBMAP_PRESET_VERSION = 1;
 
-const REF_ARRAY_FIELDS = ["referenceNodeIds", "referenceTextNodeIds"] as const;
-const REF_SCALAR_FIELDS = ["videoStartFrameNodeId", "videoEndFrameNodeId"] as const;
+// 引用字段清单来自 manifest 声明（fields.*.reference），不再手写镜像；
+// REFERENCE_FIELD_KEYS 是所有类型声明的并集，用于未声明字段的插件节点兜底。
+const REF_ARRAY_FIELDS = REFERENCE_FIELD_KEYS.arrays;
+const REF_SCALAR_FIELDS = REFERENCE_FIELD_KEYS.scalars;
 const LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 type BindingRecord = Record<string, unknown> & { id?: unknown; nodeId?: unknown; order?: unknown };
@@ -67,11 +70,13 @@ function remapMetadata(metadata: CanvasNodeMetadata | undefined, mapping: Readon
         if (mapped) result[field] = mapped;
         else if (dropExternal) delete result[field];
     }
-    const generationSpec = result.generationSpec;
-    if (generationSpec && typeof generationSpec === "object" && !Array.isArray(generationSpec)) {
-        const spec = generationSpec as Record<string, unknown>;
+    // result 是待序列化的快照 metadata（Record），不是带 type 的 CanvasNodeData，
+    // 只把绑定里的 nodeId 重映射到 localId，因此按结构读写而不经类型派生门面。
+    const generationSettings = result.generationSettings;
+    if (generationSettings && typeof generationSettings === "object" && !Array.isArray(generationSettings)) {
+        const spec = generationSettings as Record<string, unknown>;
         if (Object.prototype.hasOwnProperty.call(spec, "referenceBindings")) {
-            result.generationSpec = { ...spec, referenceBindings: remapBindings(spec.referenceBindings, mapping, dropExternal) };
+            result.generationSettings = { ...spec, referenceBindings: remapBindings(spec.referenceBindings, mapping, dropExternal) };
         }
     }
     if (Object.prototype.hasOwnProperty.call(result, "inputBindings")) {
@@ -98,6 +103,10 @@ function assertSnapshotReferences(nodes: UserSubmapPresetNode[], ids: ReadonlySe
         for (const field of REF_ARRAY_FIELDS) {
             const values = metadata[field];
             if (!Array.isArray(values)) continue;
+            // 容量来自 manifest 的 maxItems；后端写入会硬拒超限，快照必须提前拒绝，
+            // 否则模板实例化出来的节点在保存时整份文档被拒。
+            const maxItems = getFieldSpec(node.type, `metadata.${field}`)?.maxItems;
+            if (maxItems && values.length > maxItems) throw new Error(`节点 ${node.localId} 的 ${field} 超过上限 ${maxItems}`);
             for (const value of values) {
                 if (typeof value !== "string") throw new Error(`节点 ${node.localId} 的 ${field} 必须是字符串数组`);
                 check(node, field, value);
@@ -109,9 +118,12 @@ function assertSnapshotReferences(nodes: UserSubmapPresetNode[], ids: ReadonlySe
             if (typeof value !== "string") throw new Error(`节点 ${node.localId} 的 ${field} 必须是字符串`);
             check(node, field, value);
         }
-        if (metadata.generationSpec !== undefined && !isRecord(metadata.generationSpec)) throw new Error(`节点 ${node.localId} 的 generationSpec 必须是对象`);
-        const generationSpec = isRecord(metadata.generationSpec) ? metadata.generationSpec : undefined;
-        assertBindingList(node, "generationSpec.referenceBindings", generationSpec?.referenceBindings, check);
+        // 快照来自用户上传的模板 JSON，这里只断言"合同是对象且绑定可解析"并给出节点级报错；
+        // 门面 validateGenerationSettings 要求完整合同（version/mode/options/textInputMode），
+        // 直接套用会把历史上只存了部分字段的模板判为无效，因此保留结构校验。
+        if (metadata.generationSettings !== undefined && !isRecord(metadata.generationSettings)) throw new Error(`节点 ${node.localId} 的 generationSettings 必须是对象`);
+        const generationSettings = isRecord(metadata.generationSettings) ? metadata.generationSettings : undefined;
+        assertBindingList(node, "generationSettings.referenceBindings", generationSettings?.referenceBindings, check);
         assertBindingList(node, "inputBindings", metadata.inputBindings, check);
     }
 }
@@ -228,8 +240,10 @@ export function snapshotRefIds(snapshot: UserSubmapPresetSnapshot): string[] {
             if (typeof value === "string" && ids.has(value)) refs.push(value);
         }
         const bindings: string[] = [];
-        const generationSpec = metadata.generationSpec;
-        if (generationSpec && typeof generationSpec === "object") bindingNodeIds((generationSpec as Record<string, unknown>).referenceBindings, bindings);
+        // 这里读的是已序列化的模板快照（Record，不是带 type 的 CanvasNodeData），
+        // 门面按节点类型派生/校验，套不进来；只取绑定里的 nodeId 做自包含检查。
+        const generationSettings = metadata.generationSettings;
+        if (generationSettings && typeof generationSettings === "object") bindingNodeIds((generationSettings as Record<string, unknown>).referenceBindings, bindings);
         bindingNodeIds(metadata.inputBindings, bindings);
         refs.push(...bindings.filter((id) => ids.has(id)));
     }

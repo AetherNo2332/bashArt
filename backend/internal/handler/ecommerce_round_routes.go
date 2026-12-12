@@ -4,12 +4,15 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"yingce/backend/internal/ecommercecatalog"
+	"yingce/backend/internal/kernel"
 
 	"github.com/gin-gonic/gin"
-	"yingce/backend/internal/service"
 )
 
-func registerEcommerceRoundRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerEcommerceRoundRoutes(r *gin.RouterGroup, svc EcommerceRoundPort) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
 	r.GET("/ecommerce/projects/:id/rounds", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -41,7 +44,7 @@ func registerEcommerceRoundRoutes(r *gin.RouterGroup, svc *service.Service) {
 			Revision int64 `json:"revision"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil || req.Revision < 1 {
-			fail(c, http.StatusBadRequest, service.BadAuthRequest("缺少有效的项目版本"))
+			fail(c, http.StatusBadRequest, kernel.BadAuthRequest("缺少有效的项目版本"))
 			return
 		}
 		project, conversion, err := svc.ConvertEcommerceRounds(user.ID, c.Param("id"), req.Revision)
@@ -58,9 +61,9 @@ func registerEcommerceRoundRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
-		var req service.EcommerceRoundImageUpdateRequest
+		var req ecommercecatalog.RoundImageUpdateRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, service.BadAuthRequest("图片更新参数无效"))
+			fail(c, http.StatusBadRequest, kernel.BadAuthRequest("图片更新参数无效"))
 			return
 		}
 		round, err := svc.UpdateEcommerceRoundImage(user.ID, c.Param("id"), c.Param("roundId"), c.Param("imageId"), req)

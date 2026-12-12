@@ -163,7 +163,7 @@ export function CanvasScriptNodeContent({
     const visibleColumns = scriptVisibleColumns(node.metadata?.storyboard?.visibleColumns);
     const cardGridTemplate = storyboardCardGridTemplate(visibleColumns);
     const cardMinWidth = storyboardCardMinWidth(visibleColumns);
-    const prompt = node.metadata?.composerContent || "";
+    const prompt = node.metadata?.prompt || "";
     const [scrollTop, setScrollTop] = useState(0);
     const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
     const composerHeightChangeRef = useRef(onComposerHeightChange);

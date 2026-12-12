@@ -20,6 +20,8 @@ docs/content/docs/*
 !docs/content/docs/progress/
 docs/content/docs/progress/*
 !docs/content/docs/progress/admin-ui-capability-audit.mdx
+# Keep the canvas capability guard design and findings list versioned.
+!docs/content/docs/progress/canvas-capability-guard.mdx
 !docs/content/docs/progress/meta.json
 !docs/content/docs/plugins/
 docs/content/docs/plugins/*

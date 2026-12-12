@@ -1,5 +1,9 @@
 # identity / authz 收尾切片计划（2026-12-07）
 
+> **现状校正（2026-12-11）**：文中 `internal/app/canvas_storyboard_split.go`、`cloud_agent_principal.go`、`ecommerce_task_runtime.go` 已随 `internal/app` 删除（step 18，`9aada8da2`）；分镜拆分现落在 `backend/internal/canvas/application/storyboard.go` 与 `backend/internal/canvas/agentadapter/runops/storyboard_split.go`，principal 铸造在 `backend/internal/authz`。
+> §4 的「不得新增 `backend/internal/app` 生产文件」已升级为 `app_shrink_target` 守卫：重新出现该目录生产文件即失败。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 > 性质：施工计划。上游台账见 [task 控制面施工文档](task-control-plane-construction.md) §「债务」与 [接手单](task-control-plane-handoff-2026-12-06.md) §5.2。
 > 前提：task 控制面 T1–T4 收口之后串行开工。同一时刻只有一条施工线写代码。
 
@@ -64,7 +68,7 @@ I1 与 I2 必须同批：`commands.Service` 的 legacy 分支读 `HasScope`，�
 - 不得新增 `backend/internal/app` 生产 `.go` 文件；新策略包进 `internal/access/**` 或 `internal/authz/**`。
 - 不得放宽守卫，不得往 `app_shrink_baseline.json` 加文件。
 - 只 `git add -- <精确路径>`。
-- 本 PR 的检查止于 `go build ./...`、`go vet` 目标包、`gofmt -l`；测试由后续维护者补齐，本 PR 只如实记录“未补齐”。
+- 本片检查包括 `go build ./...`、`go vet` 目标包、`gofmt -l`，以及本片搬迁或改契约触及测试的同批迁移/改写与专项通过（`AGENTS.md` §10.11）；不得把测试留给后续维护者补齐。
 - 安全不变量是硬门禁：空 principal、禁用账号、跨 owner、过期 grant 必须 fail closed，不得为“先跑通”放宽。
 
 ## 5. 与 app 拆解的关系

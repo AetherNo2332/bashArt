@@ -2,13 +2,14 @@ package handler
 
 import (
 	"net/http"
-
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/storage"
 
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterStorageGrantRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterStorageGrantRoutes(r *gin.RouterGroup, svc StorageGrantPort) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
 	r.GET("/resources/storage-grants", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -42,7 +43,7 @@ func RegisterStorageGrantRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
-		var req service.AdminStorageGrantRequest
+		var req storage.AdminStorageGrantRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
@@ -61,7 +62,7 @@ func RegisterStorageGrantRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
-		var req service.RevokeStorageGrantRequest
+		var req storage.RevokeStorageGrantRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return

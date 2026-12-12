@@ -20,7 +20,7 @@ func (s *scanner) facadeFindings(src *source) []Finding {
 	reason, ok := facadeFiles[src.path]
 	service := layerOf(src.path) == "service"
 	if service {
-		reason, ok = "service only re-exports owning app symbols", true
+		reason, ok = "service only re-exports owning domain/capability symbols", true
 	}
 	if !ok {
 		return nil
@@ -147,18 +147,18 @@ func facadeFinding(path, name, detail string) Finding {
 }
 
 // handlerPersistenceViolation 阻止 handler 层直接依赖 ORM/SQL：持久化事实由
-// repository 返回，业务错误由 service/app 归属，handler 只映射响应。
+// repository 返回，业务错误由 service 或所属域包归属，handler 只映射响应。
 func handlerPersistenceViolation(src *source, imported string) (string, bool) {
 	if layerOf(src.path) != "handler" {
 		return "", false
 	}
 	for _, banned := range []string{"gorm.io/gorm", "database/sql"} {
 		if imported == banned || strings.HasPrefix(imported, banned+"/") {
-			return "handler must not import " + banned + "; adapt persistence errors in service or app", true
+			return "handler must not import " + banned + "; adapt persistence errors in service or the owning domain package", true
 		}
 	}
 	if strings.HasPrefix(imported, "gorm.io/driver/") {
-		return "handler must not import ORM drivers; adapt persistence errors in service or app", true
+		return "handler must not import ORM drivers; adapt persistence errors in service or the owning domain package", true
 	}
 	return "", false
 }

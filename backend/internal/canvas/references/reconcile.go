@@ -37,10 +37,14 @@ func scopesFor(nodes []map[string]any) []Scope {
 				out = append(out, Scope{Kind: "batch-row", NodeID: id, RowID: str(r["id"])})
 			}
 		default:
-			if m["generationSpec"] != nil {
-				out = append(out, Scope{Kind: "generation", NodeID: id})
-			} else if _, ok := m["inputBindings"]; ok {
+			// 画布连线声明只认 node 作用域 inputBindings；generationSettings.referenceBindings
+			// 是冻结函数产出的本次生成绑定，不再承担连线投影（设计 §2 / §10 批次5）。
+			if _, ok := m["inputBindings"]; ok {
 				out = append(out, Scope{Kind: "node", NodeID: id})
+			} else if m["generationSettings"] != nil {
+				// 旧格式导入仍可能把连线声明放在 generationSettings；迁移路径继续识别，
+				// 但 live 画布的 declaredBindings / cloudAgentCanvasSpecBindings 只认 inputBindings。
+				out = append(out, Scope{Kind: "generation", NodeID: id})
 			}
 		}
 	}

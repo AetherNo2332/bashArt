@@ -1,5 +1,11 @@
 # Wave A 收口记录（2026-12-07）
 
+> **现状校正（2026-12-11）**：本文件是历史施工快照，保留当时的批次、数字与证据，不再作为现状依据。
+> 「`internal/app` 是迁移债务容器 / 待清零 / 现有 624 个生产文件」已被 step 18（提交 `9aada8da2`）推翻：`backend/internal/app` 目录已删除，`app_shrink_baseline.json` 现为 `{"version":2,"target":0,"files":[]}`，语义是「不得再出现该目录的生产文件」。
+> 「service 是 app 的别名层」同样失效：`internal/service` 现直接别名到域包与能力包门面（`aliases_*.go` 共 16 个文件）。
+> 角色划分改由 `backend/internal/architecture/package_roles.go` 登记：foundation 13 包 / 115 文件、capability 43 / 700、business_domain 11 / 730、agent 5 / 247；未登记的新顶层包直接失败。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 仓库：`AetherNo2332/bashArt`
 > PR：`#4`
 > 原始基线：`319d401dcc24e4978523deda850f1d3398dbb2c6`
@@ -16,7 +22,7 @@
 | A3 | `codex/wave-a3-billing` | `6ba763409` | 扩展 `internal/billing`，新增 `credit/`、`order/` 与 `facade.go` | `billing_auto_refund.go`、`billing_review.go`、`credit_cost.go`、`credit_policy.go`、`finance.go`、`finance_estimates.go` |
 
 - 合并顺序：A2 → A1 → A3，均以 Wave 0 `f1a335ef8` 为起点。
-- `internal/app` 未新增生产 `.go` 文件；`app_shrink_baseline.json` 保持 `624` 条。
+- `internal/app` 未新增生产 `.go` 文件；`app_shrink_baseline.json` 保持 `624` 条（历史值；该目录已于 step 18 删除）。
 - 未触碰 `media_transport.go`、`video_processing.go`、`consumption_report.go`、`payment*.go`，也未触碰 Wave D/E 文件。
 - 门面签名未引入 `taskID` / `canvasID` / `dramaID`；新包未 import `internal/app`、`handler`、`service`、`repository`。
 
@@ -53,7 +59,7 @@
   - `finance.go:file_lines` 由 877 下调到 717；
   - 删除 `newLogicalModelBillingOrder:complexity`。
 - `baseline-moves.json`：无新增。
-- `app_shrink_baseline.json`：624 条保持不变。
+- `app_shrink_baseline.json`：624 条保持不变（历史值；现为 target 0 / files []）。
 
 ## 4. 验证结果
 

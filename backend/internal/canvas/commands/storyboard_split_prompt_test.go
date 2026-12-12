@@ -8,7 +8,7 @@ import (
 func splitPromptDoc(t *testing.T) Document {
 	t.Helper()
 	return fixture(t, `{"id":"canvas","nodes":[
-		{"id":"board","type":"script","title":"分镜","metadata":{"composerContent":"林黛玉在雨夜遇见鲁智深。","storyboard":{"rows":[
+		{"id":"board","type":"script","title":"分镜","metadata":{"prompt":"林黛玉在雨夜遇见鲁智深。","storyboard":{"rows":[
 			{"id":"r1","durationSeconds":4,"plotDescription":"雨夜街口","continuityOut":"她站在路灯下，伞在左手"},
 			{"id":"r2","durationSeconds":4,"plotDescription":"他走近"},
 			{"id":"r3","durationSeconds":4,"plotDescription":"对视","locked":true},

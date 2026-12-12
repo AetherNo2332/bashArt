@@ -7,19 +7,19 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/gin-gonic/gin"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/canvas"
 )
 
-func RegisterCanvasRealtimeRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterCanvasRealtimeRoutes(r *gin.RouterGroup, identity CurrentUserReader, realtime CanvasRealtimePort) {
 	r.GET("/canvas-projects/:id/realtime", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		session, peers, err := svc.OpenCanvasRealtime(ctx, user.ID, c.Param("id"))
+		session, peers, err := realtime.OpenCanvasRealtime(ctx, user.ID, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -50,9 +50,9 @@ func RegisterCanvasRealtimeRoutes(r *gin.RouterGroup, svc *service.Service) {
 			window, count := time.Now(), 0
 			for {
 				var message struct {
-					Type   string                       `json:"type"`
-					Cursor *service.CanvasPresencePoint `json:"cursor"`
-					Drag   []service.CanvasPresenceNode `json:"drag"`
+					Type   string                `json:"type"`
+					Cursor *canvas.PresencePoint `json:"cursor"`
+					Drag   []canvas.PresenceNode `json:"drag"`
 				}
 				if wsjson.Read(ctx, conn, &message) != nil {
 					return
@@ -84,11 +84,11 @@ func RegisterCanvasRealtimeRoutes(r *gin.RouterGroup, svc *service.Service) {
 				}
 			case <-ticker.C:
 				// Revoked login sessions and deleted canvases cannot retain a subscription.
-				if _, err := svc.CurrentUser(sessionCookie(c)); err != nil {
+				if _, err := identity.CurrentUser(sessionCookie(c)); err != nil {
 					_ = conn.Close(websocket.StatusPolicyViolation, "session expired")
 					return
 				}
-				if _, err := svc.UserCanvasProjectMetadata(user.ID, c.Param("id")); err != nil {
+				if _, err := realtime.UserCanvasProjectMetadata(user.ID, c.Param("id")); err != nil {
 					_ = conn.Close(websocket.StatusPolicyViolation, "canvas unavailable")
 					return
 				}

@@ -86,7 +86,7 @@ type migrationPlan struct {
 	groups    map[string]*migrationGroup
 	groupKeys []string
 	outputs   map[string]*migrationOutput
-	spec      contract.GenerationSpec
+	spec      contract.GenerationSettings
 	skip      bool
 	choice    string
 }
@@ -563,9 +563,9 @@ func describeMigrationPlan(doc map[string]any, registry *capability.Registry, pl
 		}
 	case "generation":
 		item := migrationGroupFor(plan, "")
-		raw := meta(node)["generationSpec"]
+		raw := meta(node)["generationSettings"]
 		if raw == nil {
-			spec, err := legacyGenerationSpec(node)
+			spec, err := legacyGenerationSettings(node)
 			if err != nil {
 				plan.skip = true
 				return
@@ -798,13 +798,13 @@ func applyMigrationPlan(doc map[string]any, plan *migrationPlan) error {
 			}
 			spec.ReferenceBindings = bindings
 			if err := spec.Validate(); err != nil {
-				return fail("invalid_reference", "generationSpec", err.Error())
+				return fail("invalid_reference", "generationSettings", err.Error())
 			}
-			stored, err := storedGenerationSpec(spec)
+			stored, err := storedGenerationSettings(spec)
 			if err != nil {
 				return err
 			}
-			metadata["generationSpec"] = stored
+			metadata["generationSettings"] = stored
 		} else {
 			values := bindingValues(item.claims)
 			if declared, ok := metadata["inputBindings"].([]any); ok {
@@ -837,14 +837,14 @@ func (p *migrationPlan) claimedEdges() []string {
 	return out
 }
 
-// mediaScopeKind 判断节点承载引用的权威字段：已有生成合同的节点用 generationSpec，
+// mediaScopeKind 判断节点承载引用的权威字段：已有生成合同的节点用 generationSettings，
 // 其余可接收输入的节点用 inputBindings。
 func mediaScopeKind(registry *capability.Registry, node map[string]any) string {
 	d, ok := descriptor(registry, node)
 	if !ok || !d.Connection.CanTarget {
 		return ""
 	}
-	if _, exists := d.PatchFields["generationSpec"]; exists {
+	if _, exists := d.PatchFields["generationSettings"]; exists {
 		return "generation"
 	}
 	if _, exists := d.PatchFields["inputBindings"]; exists {
@@ -916,9 +916,9 @@ func defaultRolePriority(role string) int {
 	return 60
 }
 
-// legacyGenerationSpec 把历史扁平元数据转换成正式生成合同，规则与画布兼容层
-// readNodeGenerationSpec 一致；无法确认的字段跳过而不是猜测。
-func legacyGenerationSpec(node map[string]any) (contract.GenerationSpec, error) {
+// legacyGenerationSettings 把历史扁平元数据转换成正式生成合同，规则与画布兼容层
+// readNodeGenerationSettings 一致；无法确认的字段跳过而不是猜测。
+func legacyGenerationSettings(node map[string]any) (contract.GenerationSettings, error) {
 	metadata := meta(node)
 	mode := str(node["type"])
 	switch mode {
@@ -929,15 +929,13 @@ func legacyGenerationSpec(node map[string]any) (contract.GenerationSpec, error) 
 			mode = value
 		}
 	default:
-		return contract.GenerationSpec{}, fail("invalid_reference", "generationSpec", "节点不支持生成合同")
+		return contract.GenerationSettings{}, fail("invalid_reference", "generationSettings", "节点不支持生成合同")
 	}
 	prompt := ""
-	if value, exists := metadata["composerContent"]; exists {
-		prompt = str(value)
-	} else if value, exists := metadata["prompt"]; exists {
+	if value, exists := metadata["prompt"]; exists {
 		prompt = str(value)
 	}
-	spec := contract.GenerationSpec{
+	spec := contract.GenerationSettings{
 		Version: contract.GenerationVersion, Mode: mode, Prompt: prompt,
 		Options: legacyOptions(mode, metadata), ReferenceBindings: []contract.ReferenceBinding{}, TextInputMode: "append-sources",
 	}
@@ -948,21 +946,31 @@ func legacyGenerationSpec(node map[string]any) (contract.GenerationSpec, error) 
 		spec.ModelSelection = selection
 	}
 	if err := spec.Validate(); err != nil {
-		return spec, fail("invalid_reference", "generationSpec", err.Error())
+		return spec, fail("invalid_reference", "generationSettings", err.Error())
 	}
 	return spec, nil
 }
 
+// legacyOptions 把历史扁平元数据读回生成合同。
+//
+// 节点已经不再持有任何选项镜像，所以这里不能再用 tag 反查键名。它读的是
+// contract.LegacyNodeOptionKeys 这份冻结快照：历史文档只迁移一次，快照不随契约演化。
+// count 不在快照里——它始终是画布字段（决定拆几个 task），不是模型能力选项，
+// 因此迁移后留在 metadata.count 上，不进 options。
 func legacyOptions(mode string, metadata map[string]any) contract.Options {
 	options := contract.Options{}
 	value := reflect.ValueOf(&options).Elem()
 	typ := reflect.TypeOf(options)
 	for index := 0; index < typ.NumField(); index++ {
 		field := typ.Field(index)
+		nodeKey, legacy := contract.LegacyNodeOptionKeys[field.Name]
+		if !legacy {
+			continue
+		}
 		if !strings.Contains(","+field.Tag.Get("modes")+",", ","+mode+",") {
 			continue
 		}
-		raw, exists := metadata[field.Tag.Get("node")]
+		raw, exists := metadata[nodeKey]
 		if !exists || raw == nil || fmt.Sprint(raw) == "" {
 			continue
 		}
@@ -1035,7 +1043,7 @@ func legacyModelSelection(metadata map[string]any) *contract.ModelSelection {
 	return nil
 }
 
-func storedGenerationSpec(spec contract.GenerationSpec) (map[string]any, error) {
+func storedGenerationSettings(spec contract.GenerationSettings) (map[string]any, error) {
 	encoded, err := json.Marshal(spec)
 	if err != nil {
 		return nil, err

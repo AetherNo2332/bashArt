@@ -85,9 +85,9 @@ export function buildVerificationPlan({
       "go",
       [
         "test",
-        "./internal/app",
+        "./cmd/server/bootstrap",
         "-run",
-        "^(TestCloudAgent(PatchSchema|ToolsFollowCanvasCapabilityRegistry|FunctionSchemasAreWellFormed|ToolArgumentValidation)|TestAgent(ToolSchemaArtifactMatchesRuntime|CapabilityDirectorySizes|DefinitionRegistry))",
+        "^(TestCloudAgent(PatchSchema|ToolsFollowCanvasCapabilityRegistry|FunctionSchemasAreWellFormed|ToolArgumentValidation)|TestAgent(ToolSchemaArtifactMatchesRuntime|CapabilityDirectorySizes|DefinitionRegistry)|TestCanvasCapabilityManifestArtifact)",
         "-count=1",
       ],
       why,
@@ -104,6 +104,7 @@ export function buildVerificationPlan({
     for (const script of ["typecheck", "lint", "test"])
       add(`web:${script}`, "web", "bun", ["run", script], why);
     add("web:architecture", "web", "bun", ["run", "architecture:check", "--", "--base", base], why);
+    add("web:capability", "web", "bun", ["run", "capability:check", "--", "--base", base], why);
     add(
       "web:format",
       "web",
@@ -256,12 +257,13 @@ export function buildVerificationPlan({
         continue;
       }
       for (const pkg of closure) {
-        if (pkg === policy.module + "/internal/app")
+        // internal/app 已删除（step 18）；集成测试整体迁入 cmd/server/bootstrap。
+        if (pkg === policy.module + "/cmd/server/bootstrap")
           add(
             "backend:app:" + owner.group,
             "backend",
             "go",
-            ["test", "-count=1", "./internal/app", "-run", owner.pattern],
+            ["test", "-count=1", "./cmd/server/bootstrap", "-run", owner.pattern],
             file,
           );
         else

@@ -13,10 +13,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 )
 
 // The HTTP auth middleware must reject both an invalid worker credential and a
@@ -36,7 +36,9 @@ func TestInternalAgentAuthRejectsWithoutWrites(t *testing.T) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
 	if err := svc.SeedAgentWorker(); err != nil {
 		t.Fatal(err)
@@ -134,9 +136,9 @@ type authNegativeResponse struct {
 	body   string
 }
 
-func registerAuthNegativeRouter(svc *service.Service) http.Handler {
+func registerAuthNegativeRouter(svc *bootstrap.Host) http.Handler {
 	router := gin.New()
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
 	return router
 }
 

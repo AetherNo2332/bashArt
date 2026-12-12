@@ -1,5 +1,151 @@
 # CHANGELOG
 
+## v1.8.3(5a8881d)
+
+- 合入 PR10 最新草稿（`codex/composition-guard-wiring` @ `815c473a8`）：后端组合根 G5–G8 防膨胀守卫、`internal/app` 拆空清零、step 文件语义重命名与 canvasruntime 规则入口门面化。
+- 保留本地画布生成合同重构：`GenerationSpec` → `GenerationSettings`、`composerContent` 收口进 `metadata.prompt`；合并后 Go 源码无旧名残留。
+- 冲突裁定：`baseline.json` 以 PR10 为底叠加本地 4 处下调（只减不增）；`AGENTS.md` 保留本地 §3 重写；`systeminfo` 取 PR10 的 coordinator adapter 语义；两个 bootstrap 测试按「PR10 调用形态 + 本地字段名/helper」合成。
+- 验证：`go build ./...`、`go vet ./...` 通过；`go test ./internal/canvas/...` 24/24 包通过；`cmd/server/bootstrap` 定向测试仍有失败，主要来自 PR10 draft 既有问题（`task application dependencies unavailable`），PR10 侧独立运行同样失败。
+- 升级无需操作；PR10 仍为 draft，后续以其为准继续收敛。
+
+## v1.8.3(318dd29)
+
+- 新增画布能力层守卫：节点尺寸、标签、类型清单、能力分派与合同字段必须从声明门面读取，存量债务按 `规则:文件` 冻结、额度只减不增，接入 `bun run capability:check`。
+- 消除一批重复声明：节点默认尺寸与标签改由能力声明派生，节点卡片标签分派改读节点注册表，导入归一化与剧情投影改读既有清单与 `inputKind`。插件节点不再被误标为「技能」。
+- 修复可省略字段判断：省略 `beforeValue` 的 `edgePresentation` 写入不再被误判为服务端必然拒绝并改写请求摘要。
+- 修正守卫自身两处误报：仅在声明文件内被复用的访问器不再被判为"无调用方"（`getVisibleFields` 由 `isFieldVisible` 调用且后者有生产调用方），覆盖缺口比对计入 variant 条目（`character` 不再被误报为"golden 未声明"）。报告项 19 → 17 条。
+- 升级无需操作；剩余 30 处合同字段直取与 8 个未接线的声明访问器已登记为待决策清单，见进度文档。
+
+## v1.8.3(d73f464)
+
+- B2 收口：删除最后 3 个候选 `cloud_agent_preflight.go`（270 行）、`cloud_agent_usage_anchor.go`（606 行）、`cloud_agent_output_recovery.go`（547 行），17/17 候选全部迁出；组合根净降至 174 文件 / 32,584 行 / Host 418 方法 / 678 条 composition allowance。
+- 域归位：prewarm/compiled read/node models/canvas read 归 `runops`，preflight execution 归 `mediaflow`，usage store/events 归 `agent/runtime`，generation batch 归 `sessiontask`，runtime context 归 `canvasruntime`，read projection 归 `readprojection`，stop/director/lease 归 `runops`，recovery ports 归 `runlife`；新增 test-only shims，不新增 bootstrap 生产文件。
+- 行为约束保留：租约快照/恢复、director 审批端口、生成终态 fast path、画布读取 media_versions 分支与 wire JSON 键；`handler.AgentApprovalPort` 由 `cmd/server` 适配器继续满足。
+- 测试：build/vet、目标域测试与测试包编译通过；完整 bootstrap 仍有 9 个既有失败（已在 pristine HEAD 复现），业务全量回归未跑。
+- 未完成：14 个未入映射的 step 生产文件、68 个 step 标识符待第二版映射；`P2-B1-VERIFY`、AskUserForm/PlanUpdate、B3a shortplay 用例未关闭。
+
+## v1.8.3(88b603e)
+
+- 受控语义重命名守卫落地：G5 新增 `renames` 文件路径证据，composition 新增 `moves` 债务 ID 转移；两者都按一次性消费处理，要求旧路径/旧 ID 删除、目标非 step、映射唯一不可重放、文件数与总行数不增长、等价额度 max 不增。
+- 按 B3a 实测映射分三批完成 61 个 `step13–16` 生产文件与 215 条 composition 债务 ID 的语义重命名；bootstrap 仍为 177 文件 / 33,093 行 / Host 426 方法 / 701 条 allowance，未新增或回加额度。
+- 实测偏差：`step15GenerationStore` 与 `step16GenerationStore` 目标同名，按职责改为 `creationGenerationStore`；`step15Workbench` 与 `internal/workbench` 导入冲突，改为 `creationWorkbench`；`step16AuthHost` 改名时同步重命名测试 fixture 别名。
+- 未完成：B2 剩 `output_recovery`、`usage_anchor`、`preflight`；仍有 14 个未入映射的 step 生产文件与 69 个 step 标识符待后续映射；`P2-B1-VERIFY`、AskUserForm/PlanUpdate 类型退化与 B3a shortplay 用例仍待处理；业务全量回归未跑。
+
+## v1.8.3(7e6fd17)
+
+- B2 删除 `pi_turn`，组合根生产文件 178→177；B3a 第二批 7 个提交整批合入：step14 实例注入、project host 窄端口、media/channel/settings 晚绑定修复，新增 `internal/project/adapters` 与相关晚绑定测试。
+- 合流实测 177 文件 / 33,100 行 / Host 426；G5 删除 6 条剩余已解额度，并清理 80 行零引用别名，总行数不增长。
+- 未完成：B2 剩 `output_recovery`、`usage_anchor`、`preflight` 三个候选；受控 rename 守卫与 step 符号清理未开始；`P2-B1-VERIFY`、AskUserForm/PlanUpdate 类型退化与 B3a shortplay 用例仍待处理。
+
+## v1.8.3(f41fb79)
+
+- B2 续批删除 13 个 Step 时代 bootstrap 候选文件，合流 B3a 后生产文件 178、总行数 33,141、Host 方法 426；G5 清单与组合根棘轮继续只收紧。
+- B3a 将 8 个 drama/project 持久化适配文件迁至 `internal/{drama,project}/store`，新增 `composeDramaRuntime` / `composeProjectRuntime` 转发入口，并恢复 project runtime 的 nil 仓储校验；compose 包装不代表 Host 装配已解耦。
+- 架构守卫移除单文件 600 行硬限制，保留函数长度与圈复杂度约束；B2 剩余 `pi_turn`、`output_recovery`、`usage_anchor`、`preflight` 四个候选。
+- 未完成：`P2-B1-VERIFY` 行为负例、`TestCloudAgentAskUserFormPayload` / `TestCloudAgentPlanUpdateAndPending` 类型退化与 B3a shortplay 绑定用例；全量业务回归待 bootstrap 拆空后统一执行。
+
+## v1.8.3(2d5fe0f)
+
+- 组合根继续拆空：删除 9 个 Step 时代 `cmd/server/bootstrap` 文件，生产文件 200→190、总行数 35,828→34,666、Host 方法 475→434；`cmd_bootstrap_shrink` 与组合根棘轮只收紧。
+- 新增并接线域契约：`checkpointpatch`、Pi checkpoint/compaction/native owner、Vision `ApplyProjection`、conversation handoff、runtime stop reason/route budget、runops facade，以及 tool/usage/pi checkpoint 窄存储接口。
+- 架构守卫移除单文件 600 行硬限制，保留函数长度与圈复杂度约束；拆解期验证仍只跑 VM3 五项快速必检，全量业务回归待 bootstrap 拆空后统一执行。
+- 未完成：P2-B2-REMAINDER 剩余 8 个候选文件；`P2-B1-VERIFY` 的 mediaflow 行为负例尚未执行，未据编译结果宣称通过。
+
+## v1.8.3(1b05eca)
+
+- 将 Agent 工具结果的历史类型投影集中到单一兼容边界，保留报价整数精度、模型约束和既有容器形状；视觉与上下文投影保留未改动消息的原始对象。
+- 媒体批次 dispatch 附件与批次控制改为同事务比较式提交，并补充调用正文、游标、并发状态及回放保护；新增行为负例尚未执行，验收状态见施工记录。
+- Context、Pi、恢复与画布规则部分归入各自能力包，删除旧调度包装文件和重复 DTO，收紧组合根架构债务。本批实际删除 1 个 bootstrap 生产文件，尚未达到第一批至少 18 文件的退出目标。
+
+## v1.8.3(9dfaaf3)
+
+- 固定 Step 18 的工具结果类型、事件载荷与领域装配 fixture 修复，保留 PREVIS 测试数据路径契约。
+- 新增 bootstrap 文件清单与总行数棘轮，以及组合根结构体、接收者方法和跨边界守卫，阻止组合根在后续拆解中继续膨胀。
+- 扩大 bootstrap 全包协议 map、GORM 端口与多业务域仓储扫描，存量债务独立登记且只能收紧。拆解期执行五项 VM3 快速检查，业务全量验收待拆解完成后统一执行。
+
+## v1.8.3(51b98a9)
+
+- PR #9 最终拆除 internal/app，Pi、上下文、运行恢复、授权及媒体投影由所属 owner 承担；server/bootstrap 负责窄端口、事务与生命周期装配。
+- internal/service 清除 app 引用，handler Service 棘轮保持 0；公开协议采用强类型与 Raw JSON，保留 CAS、租约、计费事务和错误身份。
+- handler fixture 复用真实领域装配，离线工具目录显式编译；修复知识源初始化覆盖声明的问题。最终提交的 VM3 全套验收状态见 pending-test 与 Step 18 施工记录。
+
+## v1.8.3(2e5045c)
+
+- Agent 调度、消息、身份、技能、会话历史与事件存储归入各自能力包；画布、导演、分镜、媒体任务和视觉准备由业务适配器承载，组合根注入窄端口。
+- 媒体任务沿用共享取消注册表、原 revision CAS 与事务仓储；画布 mutation 和完成事件保存至当前运行记录，检查点按拥有的字段合并，避免覆盖更新后的消息。
+- handler service 棘轮保持 0；本批删除已失效架构额度，不增加或迁移协议 map、O3、媒体边界豁免。文件清单、最终快速检查及 Step 18 统一业务验收范围见施工台账与待测试清单。
+
+## v1.8.3(7ca3435)
+
+- 任务创建、执行、取消、终态与媒体恢复归入任务 application；Provider、文本重放、工作流、资源目录及身份管理由所属领域实例承载，组合根统一注入配置好的仓储、配额、通知和 Worker。
+- 任务提交意图与进程内授权分离，原事务中的业务绑定继续使用同一事务端口；生成引擎、取消注册表、文本缓存及媒体回写共享注入实例，缺失依赖拒绝执行。
+- app 生产文件清单由 168 收紧至 119，handler service 棘轮保持 0；删除失效架构额度，不增加协议 map、O3 或媒体边界豁免。最终 VM3 快速检查与业务验收状态见待测试清单。
+
+## v1.8.3(236a314)
+
+- 画布命令与任务输出、创作平台提交、短剧编排及项目工作台由所属领域实例承载，组合根注入权限、存储、事务与任务端口，沿用原计费、控制绑定和 Worker 生命周期。
+- 外观设置、头像与 Live2D、绘图及视频处理归入外观、转码、Provider 与计费能力；HTTP 入口全部改用消费端口，动态请求和响应通过强类型 DTO 或原始 JSON 传递。
+- app 生产文件清单由 210 收紧至 168，handler service 棘轮由 12 清零；删除 30 条已失效架构额度，不新增或迁移额度。本批最终 VM3 快速检查与业务回归状态见施工台账和待测试清单。
+
+## v1.8.3(d8b5824)
+
+- 后台用户、渠道与模型管理、统计日志、资源管理、系统维护及设置规则由所属领域实例承载，HTTP 入口通过窄端口接入，组合根负责身份与存储适配。
+- 逻辑模型目录、报价、路由选择与重试缓存归入模型领域；任务能力校验、协议快照、设置加密和存储配置复用所属能力包，动态数据通过强类型 DTO 或原始 JSON 传递。
+- app 生产文件清单由 253 收紧至 210，handler service 棘轮由 32 收紧至 12；删除已迁出实现的旧额度并降低改善项，不新增迁移额度。最终快速检查结果及业务回归状态另记于迁移台账。
+
+## v1.8.3(64c646e)
+
+- 电商项目、知识与技能目录、分析生成和创意工作台改由所属领域运行时承载；组合根注入窄端口，任务和业务绑定继续在同一事务提交。
+- 资源上传、生成媒体持久化、下载交付、删除与转存，以及存储设置、容量和配额规则归入资源与存储能力包；保留权限、签名、共享配额锁和 Worker 生命周期。
+- app 生产文件清单由 293 收紧至 253，handler service 棘轮由 53 收紧至 32；删除旧实现与过期架构额度，业务回归按迁移完成后的统一验收计划执行。
+
+## v1.8.3(d3abd56)
+
+- Ark 素材与认证、支付订单、积分账本、自动退款和消费报告改由领域实例承载，组合根注入窄端口并共享原 Worker 生命周期。
+- 公告、反馈、推荐、诊断、响应拦截、短剧与 Agent 任务重放规则归入所属包；短剧控制绑定、任务与 job CAS 继续使用同一提交事务，JSON 边界保留资源整数精度。
+- app 生产文件清单由 320 收紧至 293，handler service 棘轮由 82 收紧至 53；同步删除旧实现和过期架构额度，业务验收按计划延后。
+
+## v1.8.3(0530bdf)
+
+- 模型能力、Provider 文本与媒体协议、插件运行时、任务和短剧编排按所属能力与业务域归位，宿主保留授权、事务、资源摄取和副作用接线。
+- 任务写入、插件、项目、素材与系统代理路由改用窄端口，由组合根进行强类型或 JSON 边界转换；保留原错误投影、计费和资源归属校验。
+- app 生产文件清单由 387 收紧至 320，handler service 棘轮由 103 收紧至 82；不扩大协议 map、O3 或架构债务额度。
+
+## v1.8.3(7d87f58)
+
+- 通用 Agent 执行、上下文、检查点与 Pi 规则按职责归入 Agent，画布、媒体与角色业务规则归入所属领域适配器。
+- 任务中心媒体读取和自定义模型中转通过窄端口与组合根接线，保留权限、媒体交付及错误展示行为。
+- app 生产文件清单由 442 收紧至 387，handler service 棘轮由 118 收紧至 103；删除已消解的素材锚点复杂度豁免。
+
+## v1.8.3(2a50dd3)
+
+- 画布命令、节点投影、读账本和工具预检/纠错规则归入画布领域适配器，权限、媒体收费及画布保存继续走现有事务链。
+- Agent 执行路由通过窄端口与组合根适配器接线，保留 HTTP/SSE 协议、跨账号检查、Worker 授权与租约语义。
+- 工具运行态同步保留图片附送产生的消息，并确保审批清除、纠错预算、调用预检和读缓存更新不会丢失。
+- app 生产文件清单由 486 收紧至 442，handler service 棘轮由 135 收紧至 118。
+
+## v1.8.3(dd3b926)
+
+- 分镜继续兼容首尾带空白的历史名称与资源键，数据库资源变化可正确触发分镜版本冲突检查。
+
+## v1.8.3(ef5dbff)
+
+- 预演与分镜工具规则迁入画布领域适配器，审批、快照冲突、资源归属与撤销继续由原有事务链执行。
+- Agent 会话范围、消息队列和界面设置通过身份与业务窄端口装配，保留严格参数校验、版本冲突及限流响应。
+- app 生产文件清单由 518 收紧至 486，handler service 棘轮由 141 收紧至 135。
+
+## v1.8.3(ad3fef6)
+
+- Agent 调度、搜索设置、工作区、记忆文档和唤醒事件通过窄端口装配，保留登录、管理员权限、资源归属和断线恢复行为。
+- 画布 Shell 规则、Pi 租约与消息规则、工具参数解码和回执计量归入对应领域包，清零 app 桥接文件并迁出 11 个生产文件。
+- Pi 快照继续传输 JSON 对象，租约校验、模型准入和事务检查点由既有宿主执行。
+
+## v1.8.3(ae8801a)
+
+- 管理员修改运行策略与功能开关后，HTTP 请求与后台生成任务共用更新后的策略缓存。
+- 平台、生成与协议注册能力改由领域入口消费，删除三处 app 桥接文件，保留生成准入、计费、媒体存储和任务生命周期契约。
+- 认证、代理及创作平台路由通过窄端口装配，管理员权限与审计继续在领域服务中校验。
+
 ## v1.8.3(ee482fc)
 
 - 事件流统一心跳和断线恢复协议。自定义渠道和系统渠道的 SSE 中转会在空闲时发送心跳。

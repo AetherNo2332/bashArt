@@ -7,6 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/authz"
 	"yingce/backend/internal/model"
@@ -15,11 +20,6 @@ import (
 	"yingce/backend/internal/task"
 	taskcenterquery "yingce/backend/internal/taskadapters/taskcenter"
 	"yingce/backend/internal/taskcenter"
-
-	"github.com/gin-gonic/gin"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 type taskCenterFixture struct {
@@ -54,7 +54,10 @@ func newTaskCenterFixture(t *testing.T) *taskCenterFixture {
 	ConfigureTaskCenter(center)
 	t.Cleanup(func() { ConfigureTaskCenter(previous) })
 	engine := gin.New()
-	RegisterTaskRoutes(engine.Group("/api"), service.New(repository.New(db), t.TempDir()))
+	svc := bootstrap.New(repository.New(db), t.TempDir())
+	t.Cleanup(func() { _ = svc.Close() })
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
+	RegisterTaskRoutes(engine.Group("/api"), testTaskWritePorts(svc), svc.Platform(), TaskReadPorts{Identity: svc, Media: svc})
 	return &taskCenterFixture{engine: engine, db: db, user: user}
 }
 
@@ -203,7 +206,10 @@ func TestTaskCenterRoutesFailClosedWithoutPort(t *testing.T) {
 	ConfigureTaskCenter(nil)
 	t.Cleanup(func() { ConfigureTaskCenter(previous) })
 	engine := gin.New()
-	RegisterTaskRoutes(engine.Group("/api"), service.New(repository.New(db), t.TempDir()))
+	svc := bootstrap.New(repository.New(db), t.TempDir())
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
+	t.Cleanup(func() { _ = svc.Close() })
+	RegisterTaskRoutes(engine.Group("/api"), testTaskWritePorts(svc), svc.Platform(), TaskReadPorts{Identity: svc, Media: svc})
 	for _, path := range []string{"/api/tasks", "/api/tasks/task-a1"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.AddCookie(&http.Cookie{Name: service.SessionCookieName, Value: "sess-a.token-a"})

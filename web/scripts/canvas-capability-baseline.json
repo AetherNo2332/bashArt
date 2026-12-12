@@ -1,0 +1,25 @@
+{
+    "version": 1,
+    "allowances": [
+        {
+            "id": "capability-contract-deep-access:lib/canvas/canvas-submap-snapshots.ts",
+            "max": 7,
+            "reason": "子图预设快照的 JSON 结构校验：快照是脱离节点实例的裸对象，无法经 generation-contract 门面读取"
+        },
+        {
+            "id": "capability-contract-deep-access:lib/canvas/canvas-sync-rebase.ts",
+            "max": 8,
+            "reason": "三方合并逐字段比对：合并算法需要按字段存在性分支，无法经 generation-contract 门面读取"
+        },
+        {
+            "id": "capability-size-mirror:pages/canvas/list-mode-generator.ts",
+            "max": 2,
+            "reason": "NODE_DEFAULT_SIZE 手写 width/height 与 manifest defaultSize 重复声明"
+        },
+        {
+            "id": "capability-type-membership:lib/canvas/canvas-sync-rebase.ts",
+            "max": 1,
+            "reason": "富文本合并的写入方清单（text/markdown）：golden 的 fields 尚未声明 richText，改读 isFieldEditable 会让判定恒为 false，需后端先补声明"
+        }
+    ]
+}

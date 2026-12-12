@@ -1,6 +1,6 @@
 import { audioModelForConnection, audioReferenceCapacity, doubaoAudioInputError, isDoubaoAudioModel, maxModelInputCapacity, resolveCompatibleModel, type ModelInputSummary } from "@/lib/model-selection";
 import { getNodeAcceptedInputKinds, getNodeGenerationMode, getNodeInputKind, getNodeMaxInputCount } from "@/lib/canvas/node-registry";
-import { readNodeGenerationSpec, resolveGenerationSelection } from "@/lib/canvas/generation-contract";
+import { readNodeGenerationSettings, resolveGenerationSelection } from "@/lib/canvas/generation-contract";
 import type { AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
 
@@ -59,8 +59,8 @@ export function canvasConnectionError(config: AiConfig, nodes: CanvasNodeData[],
 }
 
 function routedAudioModel(config: AiConfig, target: CanvasNodeData, input: ModelInputSummary) {
-    const generationSpec = readNodeGenerationSpec(target);
-    const selectedModel = generationSpec?.mode === "audio" ? resolveGenerationSelection(config, generationSpec.modelSelection) : "";
+    const generationSettings = readNodeGenerationSettings(target);
+    const selectedModel = generationSettings?.mode === "audio" ? resolveGenerationSelection(config, generationSettings.modelSelection) : "";
     const explicit = audioModelForConnection(config, selectedModel || target.metadata?.model || "");
     // 同名模型组会在生成时改选到能接受当前参考的成员。连线必须按这个结果判断，
     // 不能拿组里一个不支持图片的模型把豆包音频挡掉。

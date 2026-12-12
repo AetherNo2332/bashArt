@@ -1,126 +1,76 @@
-import { doubaoAudioVoiceOptions, doubaoDefaultAudioVoice } from "@/lib/doubao-audio-voices";
+import { AUDIO_SPEED_LIMITS, DOUBAO_AUDIO_FORMAT_VALUES, DOUBAO_AUDIO_VOICES, DOUBAO_DEFAULT_AUDIO_VOICE, OPENAI_AUDIO_FORMAT_VALUES, OPENAI_AUDIO_VOICE_IDS } from "@/lib/canvas/generation-contract.generated";
+import { resolveAudioCapabilityConfig, type AudioCapabilityConfig } from "@/lib/model-capabilities";
 import { resolveModelRequestConfig } from "@/stores/use-config-store";
 import type { AiConfig } from "@/stores/use-config-store";
 
-export { doubaoAudioVoiceOptions, doubaoDefaultAudioVoice };
+// 值域与豆包音色展示元数据都来自后端 codegen 产物；本地只保留通用格式化规则。
+export { DOUBAO_AUDIO_VOICES as doubaoAudioVoiceOptions, DOUBAO_DEFAULT_AUDIO_VOICE as doubaoDefaultAudioVoice };
 
-export const openAIAudioVoiceOptions = [
-    { value: "alloy", label: "Alloy" },
-    { value: "ash", label: "Ash" },
-    { value: "ballad", label: "Ballad" },
-    { value: "coral", label: "Coral" },
-    { value: "echo", label: "Echo" },
-    { value: "fable", label: "Fable" },
-    { value: "nova", label: "Nova" },
-    { value: "onyx", label: "Onyx" },
-    { value: "sage", label: "Sage" },
-    { value: "shimmer", label: "Shimmer" },
-    { value: "verse", label: "Verse" },
-    { value: "marin", label: "Marin" },
-    { value: "cedar", label: "Cedar" },
-];
+export type AudioVoiceOptionView = { value: string; label: string; scene?: string; language?: string };
 
-export const doubaoAudioLanguageOptions = [
-    { value: "", label: "自动识别" },
-    { value: "zh-cn", label: "中文（普通话）" },
-    { value: "en", label: "英语" },
-    { value: "ja", label: "日语" },
-    { value: "es-mx", label: "西班牙语（墨西哥）" },
-    { value: "id", label: "印尼语" },
-    { value: "pt-br", label: "葡萄牙语（巴西）" },
-    { value: "pt", label: "葡萄牙语" },
-    { value: "ko", label: "韩语" },
-    { value: "it", label: "意大利语" },
-    { value: "de", label: "德语" },
-    { value: "fr", label: "法语" },
-    { value: "th", label: "泰语" },
-    { value: "vi", label: "越南语" },
-    { value: "ru", label: "俄语" },
-    { value: "fil", label: "菲律宾语" },
-    { value: "ms", label: "马来语" },
-    { value: "ar", label: "阿拉伯语" },
-    { value: "pl", label: "波兰语" },
-    { value: "tr", label: "土耳其语" },
-    { value: "sv", label: "瑞典语" },
-    { value: "nl", label: "荷兰语" },
-    { value: "no", label: "挪威语" },
-    { value: "uk", label: "乌克兰语" },
-    { value: "fi", label: "芬兰语" },
-    { value: "da", label: "丹麦语" },
-    { value: "cs", label: "捷克语" },
-    { value: "hu", label: "匈牙利语" },
-    { value: "el", label: "希腊语" },
-    { value: "ro", label: "罗马尼亚语" },
-    { value: "hi", label: "印地语" },
-    { value: "es-es", label: "西班牙语（西班牙）" },
-];
+export const openAIAudioVoiceOptions: AudioVoiceOptionView[] = OPENAI_AUDIO_VOICE_IDS.map((value) => ({ value, label: voiceLabelText(value) }));
 
-export const doubaoAudioDialectOptions = [
-    { value: "", label: "自动" },
-    { value: "beijing", label: "北京话" },
-    { value: "dongbei", label: "东北话" },
-    { value: "henan", label: "河南话" },
-    { value: "shaanxi", label: "陕西话" },
-    { value: "shanghai", label: "上海话" },
-    { value: "sichuan", label: "四川话" },
-    { value: "tianjin", label: "天津话" },
-    { value: "yue", label: "粤语" },
-];
+export const openAIAudioFormatOptions = OPENAI_AUDIO_FORMAT_VALUES.map((value) => ({ value, label: formatLabelText(value) }));
 
-export const openAIAudioFormatOptions = [
-    { value: "mp3", label: "MP3" },
-    { value: "wav", label: "WAV" },
-    { value: "opus", label: "Opus" },
-    { value: "aac", label: "AAC" },
-    { value: "flac", label: "FLAC" },
-    { value: "pcm", label: "PCM" },
-];
+/** 格式 ID 到展示名：opus 系列有独立写法，其余按大写 ID 展示。 */
+function formatLabelText(value: string) {
+    if (value === "ogg_opus") return "OGG Opus";
+    return value.toUpperCase();
+}
 
-export const doubaoAudioFormatOptions = [
-    { value: "mp3", label: "MP3" },
-    { value: "wav", label: "WAV" },
-    { value: "ogg_opus", label: "OGG Opus" },
-    { value: "pcm", label: "PCM" },
-];
+export const doubaoAudioFormatOptions = DOUBAO_AUDIO_FORMAT_VALUES.map((value) => ({ value, label: formatLabelText(value) }));
+
+/** 豆包显示名、分组与语种直接取生成物记录；其他渠道没有展示元数据，按 ID 首字母大写展示。 */
+function voiceLabelText(value: string) {
+    return DOUBAO_AUDIO_VOICES.find((item) => item.value === value)?.label || value.charAt(0).toUpperCase() + value.slice(1);
+}
 
 export function isDoubaoAudioConfig(config: AiConfig) {
     return resolveModelRequestConfig(config, config.model || config.audioModel).interfaceType === "doubao-streaming-tts";
 }
 
-export function audioVoiceOptionsForConfig(config: AiConfig) {
-    return isDoubaoAudioConfig(config) ? doubaoAudioVoiceOptions : openAIAudioVoiceOptions;
+/** 音频能力配置只由协议决定；模型级持久化声明在 model-capabilities 内合并。 */
+export function audioCapabilityForConfig(config: AiConfig): AudioCapabilityConfig {
+    return resolveAudioCapabilityConfig(resolveModelRequestConfig(config, config.model || config.audioModel).interfaceType);
+}
+
+export function audioVoiceOptionsForConfig(config: AiConfig): AudioVoiceOptionView[] {
+    const options = audioCapabilityForConfig(config).voice.options;
+    if (!isDoubaoAudioConfig(config)) return options.map((value) => ({ value, label: voiceLabelText(value) }));
+    // 豆包下拉框的场景分组与语种展示也由生成物提供，避免前端另存一份 value → 元数据映射。
+    return options.map((value) => {
+        const voice = DOUBAO_AUDIO_VOICES.find((item) => item.value === value);
+        return { value, label: voice?.label || voiceLabelText(value), scene: voice?.scene || "", language: voice?.language || "" };
+    });
 }
 
 export function audioFormatOptionsForConfig(config: AiConfig) {
-    return isDoubaoAudioConfig(config) ? doubaoAudioFormatOptions : openAIAudioFormatOptions;
+    return audioCapabilityForConfig(config).format.values.map((value) => ({ value, label: formatLabelText(value) }));
 }
 
 export function normalizeAudioVoiceForConfig(config: AiConfig, value: string) {
-    const options = audioVoiceOptionsForConfig(config);
+    const profile = audioCapabilityForConfig(config);
     const normalized = String(value || "").trim();
     if (isDoubaoAudioConfig(config)) {
         if (!normalized || normalized === "alloy") return "";
         return normalized;
     }
-    if (options.some((item) => item.value === normalized)) return normalized;
-    return normalized || "alloy";
+    if (profile.voice.options.includes(normalized)) return normalized;
+    return normalized || profile.voice.default;
 }
 
 export function normalizeAudioFormatForConfig(config: AiConfig, value: string) {
-    const options = audioFormatOptionsForConfig(config);
-    return options.some((item) => item.value === value) ? value : "mp3";
+    const profile = audioCapabilityForConfig(config);
+    return profile.format.values.includes(value) ? value : profile.format.default;
 }
 
 export function audioVoiceLabelForConfig(config: AiConfig, value: string) {
     const normalized = normalizeAudioVoiceForConfig(config, value);
-    const options = audioVoiceOptionsForConfig(config);
-    return options.find((item) => item.value === normalized)?.label || normalized;
+    return normalized ? voiceLabelText(normalized) : normalized;
 }
 
 export function audioFormatLabelForConfig(config: AiConfig, value: string) {
-    const normalized = normalizeAudioFormatForConfig(config, value);
-    const options = audioFormatOptionsForConfig(config);
-    return options.find((item) => item.value === normalized)?.label || normalized;
+    return formatLabelText(normalizeAudioFormatForConfig(config, value));
 }
 
 export function normalizeAudioVoiceValue(value: string) {
@@ -129,24 +79,23 @@ export function normalizeAudioVoiceValue(value: string) {
 }
 
 export function normalizeAudioFormatValue(value: string) {
-    return openAIAudioFormatOptions.some((item) => item.value === value) ? value : "mp3";
+    return (OPENAI_AUDIO_FORMAT_VALUES as readonly string[]).includes(value) ? value : "mp3";
 }
 
+/** 语速范围与步进来自能力配置；空值或非数值回落正常语速，不静默截断为极值。 */
 export function normalizeAudioSpeedValue(value: string) {
-    if (!String(value ?? "").trim()) return "1";
+    if (!String(value ?? "").trim()) return String(AUDIO_SPEED_LIMITS.default);
     const speed = Number(value);
-    if (!Number.isFinite(speed)) return "1";
-    return String(Math.max(0.25, Math.min(4, Number(speed.toFixed(2)))));
+    if (!Number.isFinite(speed)) return String(AUDIO_SPEED_LIMITS.default);
+    return String(Math.max(AUDIO_SPEED_LIMITS.min, Math.min(AUDIO_SPEED_LIMITS.max, Number(speed.toFixed(2)))));
 }
 
 export function audioVoiceLabel(value: string) {
-    const voice = normalizeAudioVoiceValue(value);
-    return openAIAudioVoiceOptions.find((item) => item.value === voice)?.label || voice;
+    return voiceLabelText(normalizeAudioVoiceValue(value));
 }
 
 export function audioFormatLabel(value: string) {
-    const format = normalizeAudioFormatValue(value);
-    return openAIAudioFormatOptions.find((item) => item.value === format)?.label || format;
+    return formatLabelText(normalizeAudioFormatValue(value));
 }
 
 export function audioSpeedLabel(value: string) {
@@ -156,6 +105,7 @@ export function audioSpeedLabel(value: string) {
 export function audioMimeType(format: string) {
     if (format === "wav") return "audio/wav";
     if (format === "opus") return "audio/opus";
+    if (format === "ogg_opus") return "audio/ogg";
     if (format === "aac") return "audio/aac";
     if (format === "flac") return "audio/flac";
     if (format === "pcm") return "audio/pcm";

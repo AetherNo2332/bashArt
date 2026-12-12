@@ -1,30 +1,30 @@
 package handler
 
 import (
-	"encoding/json"
 	"math"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/internal/eventbus/frame"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/service"
 )
 
+// agentWakeSSE owns the wake cursor and subscription, not the wire format: the
+// shared frame writer supplies the deadline, the flush and the byte layout.
 type agentWakeSSE struct {
-	ctx        *gin.Context
-	svc        *service.Service
-	after      int64
-	scope      string
-	heartbeat  *time.Ticker
-	controller *http.ResponseController
+	ctx       *gin.Context
+	svc       AgentWakePort
+	after     int64
+	scope     string
+	heartbeat *time.Ticker
+	writer    *frame.SSEWriter
 }
 
-func agentWakeStream(svc *service.Service) gin.HandlerFunc {
+func agentWakeStream(svc AgentWakePort) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
-		after, err := strconv.ParseInt(firstAgentCursor(ctx), 10, 64)
-		if err != nil || after < 0 {
+		after, err := frame.ReadHeaderFirstNumericCursor(ctx.Request)
+		if err != nil {
 			ctx.AbortWithStatus(http.StatusBadRequest)
 			return
 		}
@@ -34,7 +34,7 @@ func agentWakeStream(svc *service.Service) gin.HandlerFunc {
 		ctx.Writer.WriteHeader(http.StatusOK)
 		ctx.Writer.Flush()
 		stream := agentWakeSSE{ctx: ctx, svc: svc, after: after, scope: ctx.GetString("agentWorkerUserID"),
-			heartbeat: time.NewTicker(25 * time.Second), controller: http.NewResponseController(ctx.Writer)}
+			heartbeat: time.NewTicker(25 * time.Second), writer: frame.NewSSEWriter(ctx.Writer)}
 		defer stream.heartbeat.Stop()
 		for ctx.Request.Context().Err() == nil {
 			events, boundary, ready, unsubscribe := svc.AgentWakeSubscription(stream.scope)
@@ -96,7 +96,6 @@ func (stream *agentWakeSSE) live(events <-chan model.AgentWakeEvent, boundary in
 				if err := stream.write(event); err != nil {
 					return false
 				}
-				stream.flush()
 			}
 		case <-stream.heartbeat.C:
 			if stream.sendHeartbeat() != nil {
@@ -119,35 +118,20 @@ func (stream *agentWakeSSE) page(boundary int64) (bool, error) {
 			return false, err
 		}
 	}
-	if len(events) > 0 {
-		stream.flush()
-	}
 	return len(events) == 128 && events[127].Sequence < boundary, nil
 }
 
+// write emits one wake event without an event: line; the Worker dispatches on
+// the payload kind. The cursor advances only after the frame is flushed, so a
+// failed write is retried from the same position.
 func (stream *agentWakeSSE) write(event model.AgentWakeEvent) error {
-	body, err := json.Marshal(event)
-	if err != nil {
+	if err := stream.writer.WriteJSON(frame.SequenceCursor(event.Sequence), "", event); err != nil {
 		return err
 	}
-	_ = stream.controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	_, err = stream.ctx.Writer.Write([]byte("id: " + strconv.FormatInt(event.Sequence, 10) + "\ndata: " + string(body) + "\n\n"))
-	if err == nil {
-		stream.after = event.Sequence
-	}
-	return err
+	stream.after = event.Sequence
+	return nil
 }
 
 func (stream *agentWakeSSE) sendHeartbeat() error {
-	_ = stream.controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	_, err := stream.ctx.Writer.Write([]byte(": heartbeat\n\n"))
-	if err == nil {
-		stream.flush()
-	}
-	return err
-}
-
-func (stream *agentWakeSSE) flush() {
-	stream.ctx.Writer.Flush()
-	_ = stream.controller.SetWriteDeadline(time.Time{})
+	return stream.writer.WriteHeartbeat()
 }

@@ -69,7 +69,7 @@ func testReplayMutationUpgrade(t *testing.T, db *gorm.DB) {
 	if err := db.Where("version = ?", 114).Delete(&schemaMigration{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	before := model.CloudAgentCanvasMutation{ID: "historical-mutation", RunID: "historical-run", UserID: "owner", CanvasID: "canvas", StepID: "step", Operation: "canvas_apply_ops", BeforeJSON: `{"nodes":[]}`, AfterJSON: `{"nodes":[{"id":"node","type":"text"}]}`, BeforeSnapshotHash: "before", AfterSnapshotHash: "after", Status: "undone", CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
+	before := model.CloudAgentCanvasMutation{ID: "historical-mutation", RunID: "historical-run", UserID: "owner", CanvasID: "canvas", StepID: "step", Operation: "canvas_apply_ops", Status: "applied", CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
 	if err := db.Omit("BeforeRevision", "AfterRevision").Create(&before).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -109,8 +109,8 @@ func testReplayMutationUpgrade(t *testing.T, db *gorm.DB) {
 		t.Fatalf("wrong migration: %+v", latest)
 	}
 	// Historical readers and writers address the original columns. Additive
-	// anchors must leave that storage contract intact, without inventing values.
-	legacy := map[string]any{"id": "legacy-writer", "run_id": before.RunID, "user_id": before.UserID, "canvas_id": before.CanvasID, "step_id": "old-step", "operation": before.Operation, "before_json": before.BeforeJSON, "after_json": before.AfterJSON, "before_snapshot_hash": before.BeforeSnapshotHash, "after_snapshot_hash": before.AfterSnapshotHash, "status": "applied", "created_at": before.CreatedAt}
+	// revision anchors must leave that storage contract intact, without inventing values.
+	legacy := map[string]any{"id": "legacy-writer", "run_id": before.RunID, "user_id": before.UserID, "canvas_id": before.CanvasID, "step_id": "old-step", "operation": before.Operation, "status": "applied", "created_at": before.CreatedAt}
 	if err := db.Table("cloud_agent_canvas_mutations").Create(legacy).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func testReplayMutationUpgrade(t *testing.T, db *gorm.DB) {
 	if err := db.First(&readBack, "id = ?", "legacy-writer").Error; err != nil {
 		t.Fatal(err)
 	}
-	if readBack.BeforeJSON != before.BeforeJSON || readBack.AfterJSON != before.AfterJSON || readBack.BeforeRevision != 0 || readBack.AfterRevision != 0 {
+	if readBack.Operation != before.Operation || readBack.BeforeRevision != 0 || readBack.AfterRevision != 0 {
 		t.Fatalf("legacy mutation storage contract changed: %+v", readBack)
 	}
 }

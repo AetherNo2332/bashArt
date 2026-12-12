@@ -20,7 +20,7 @@ const migrationLegacyEdgeDocument = `{
     {"id":"compare","type":"compare","metadata":{}},
     {"id":"note","type":"markdown","metadata":{"content":"备注"}},
     {"id":"board","type":"script","metadata":{"storyboard":{"referenceNodeIds":["hero"],"rows":[{"id":"shot","plotDescription":"第一镜"}]}}},
-    {"id":"product","type":"image","metadata":{"prompt":"镜头一已提交","composerContent":"镜头一草稿","logicalModelId":"model-1","count":2,"size":"1024x1024","transparentBackground":true}},
+    {"id":"product","type":"image","metadata":{"prompt":"镜头一已提交","prompt":"镜头一草稿","logicalModelId":"model-1","count":2,"size":"1024x1024","transparentBackground":true}},
     {"id":"frame","type":"image","metadata":{}}
   ],
   "connections": [
@@ -181,7 +181,7 @@ func TestReferenceMigrationEdgeOnly(t *testing.T) {
 	if len(compare) != 1 || compare[0].NodeID != "scene" || compare[0].Role != "reference" || compare[0].MediaType != "image" || compare[0].Order != 0 {
 		t.Fatalf("普通输入节点没有补全引用：%+v", compare)
 	}
-	spec := obj(meta(migrationNode(t, got.Document, "product"))["generationSpec"])
+	spec := obj(meta(migrationNode(t, got.Document, "product"))["generationSettings"])
 	if number(spec["version"]) != contract.GenerationVersion || str(spec["mode"]) != "image" {
 		t.Fatalf("历史媒体节点没有从正式字段补全生成合同：%#v", spec)
 	}
@@ -196,12 +196,22 @@ func TestReferenceMigrationEdgeOnly(t *testing.T) {
 	if decoded.ModelSelection == nil || decoded.ModelSelection.Kind != "logical" || decoded.ModelSelection.LogicalModelID != "model-1" {
 		t.Fatalf("历史模型选择没有被保留：%+v", decoded.ModelSelection)
 	}
-	if decoded.Options.Count == nil || *decoded.Options.Count != 2 || decoded.Options.Size == nil || *decoded.Options.Size != "1024x1024" ||
+	// 模型能力选项从冻结的历史键表读回；count 不在其中——它始终是画布字段
+	// （决定拆几个 task），迁移后留在 metadata.count 上，不进 options。
+	if decoded.Options.Size == nil || *decoded.Options.Size != "1024x1024" ||
 		decoded.Options.TransparentBackground == nil || !*decoded.Options.TransparentBackground {
 		t.Fatalf("历史生成参数没有被保留：%+v", decoded.Options)
 	}
-	if prompt := str(meta(migrationNode(t, got.Document, "product"))["prompt"]); prompt != "镜头一已提交" {
-		t.Fatalf("迁移改写了已提交提示词镜像：%q", prompt)
+	// count 已不是合同字段：Decode 会因 DisallowUnknownFields 拒绝它，这里再显式断言
+	// 序列化后的 options 里没有该键，避免将来有人把它加回合同。
+	if options := obj(spec["options"]); options["count"] != nil {
+		t.Fatalf("count 不应进入 generationSettings.options：%v", options["count"])
+	}
+	if count := number(meta(migrationNode(t, got.Document, "product"))["count"]); count != 2 {
+		t.Fatalf("count 应保留为画布字段：%v", meta(migrationNode(t, got.Document, "product"))["count"])
+	}
+	if prompt := str(meta(migrationNode(t, got.Document, "product"))["prompt"]); prompt != "镜头一草稿" {
+		t.Fatalf("迁移改写了画布草稿：%q", prompt)
 	}
 	mirrored := migrationDecodeBindings(t, spec["referenceBindings"])
 	if len(mirrored) != 1 || mirrored[0].NodeID != "frame" || mirrored[0].Role != "reference" {
@@ -553,7 +563,7 @@ func TestReferenceMigrationNeverGuessesFrames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bindings := migrationDecodeBindings(t, obj(meta(migrationNode(t, direct.Document, "clip"))["generationSpec"])["referenceBindings"])
+	bindings := migrationDecodeBindings(t, obj(meta(migrationNode(t, direct.Document, "clip"))["generationSettings"])["referenceBindings"])
 	if len(bindings) != 1 || bindings[0].NodeID != "frame" || bindings[0].Role != "reference" {
 		t.Fatalf("模式未知时普通边被猜成首尾帧：%+v", bindings)
 	}
@@ -568,7 +578,7 @@ func TestReferenceMigrationNeverGuessesFrames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bindings = migrationDecodeBindings(t, obj(meta(migrationNode(t, declared.Document, "clip"))["generationSpec"])["referenceBindings"])
+	bindings = migrationDecodeBindings(t, obj(meta(migrationNode(t, declared.Document, "clip"))["generationSettings"])["referenceBindings"])
 	if len(bindings) != 1 || bindings[0].NodeID != "frame" || bindings[0].Role != "first-frame" || bindings[0].MediaType != "image" {
 		t.Fatalf("已声明关键帧模式的首帧没有按字段确认：%+v", bindings)
 	}
@@ -580,7 +590,7 @@ const migrationDeclaredChoiceDocument = `{
   "nodes": [
     {"id":"keep","type":"image","metadata":{}},
     {"id":"edge","type":"image","metadata":{}},
-    {"id":"target","type":"image","metadata":{"generationSpec":{"version":1,"mode":"image","prompt":"画面","options":{},"textInputMode":"prompt-only","referenceBindings":[{"id":"node:keep:reference","nodeId":"keep","mediaType":"image","role":"reference","order":0,"resolution":"latest"}]}}},
+    {"id":"target","type":"image","metadata":{"generationSettings":{"version":1,"mode":"image","prompt":"画面","options":{},"textInputMode":"prompt-only","referenceBindings":[{"id":"node:keep:reference","nodeId":"keep","mediaType":"image","role":"reference","order":0,"resolution":"latest"}]}}},
     {"id":"compare","type":"compare","metadata":{"inputBindings":[{"id":"node:keep:reference","nodeId":"keep","mediaType":"image","role":"reference","order":0,"resolution":"latest"}]}}
   ],
   "connections": [
@@ -625,7 +635,7 @@ func TestReferenceMigrationRespectsDeclaredReferenceChoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := migrationDecodeBindings(t, obj(meta(migrationNode(t, kept.Document, "target"))["generationSpec"])["referenceBindings"]); len(got) != 1 || got[0].NodeID != "keep" {
+	if got := migrationDecodeBindings(t, obj(meta(migrationNode(t, kept.Document, "target"))["generationSettings"])["referenceBindings"]); len(got) != 1 || got[0].NodeID != "keep" {
 		t.Fatalf("生成合同选择了 fields 却被旧连线覆盖：%+v", got)
 	}
 	if got := migrationDecodeBindings(t, meta(migrationNode(t, kept.Document, "compare"))["inputBindings"]); len(got) != 1 || got[0].NodeID != "keep" {
@@ -641,7 +651,7 @@ func TestReferenceMigrationRespectsDeclaredReferenceChoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := migrationDecodeBindings(t, obj(meta(migrationNode(t, applied.Document, "target"))["generationSpec"])["referenceBindings"]); len(got) != 1 || got[0].NodeID != "edge" {
+	if got := migrationDecodeBindings(t, obj(meta(migrationNode(t, applied.Document, "target"))["generationSettings"])["referenceBindings"]); len(got) != 1 || got[0].NodeID != "edge" {
 		t.Fatalf("生成合同选择了 connections 却没有采用连线：%+v", got)
 	}
 	if got := migrationDecodeBindings(t, meta(migrationNode(t, applied.Document, "compare"))["inputBindings"]); len(got) != 1 || got[0].NodeID != "edge" {

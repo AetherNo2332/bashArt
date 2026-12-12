@@ -1,4 +1,5 @@
 import { parseImageParameters } from "@/lib/image-parameters";
+import { generationOptionString } from "@/lib/canvas/generation-contract";
 import { loadRasterImage } from "@/lib/image-raster";
 import { getImageBlob } from "@/services/image-storage";
 import { startBrowserDownload } from "@/services/browser-download";
@@ -109,7 +110,7 @@ export type ImageDownloadFormat = keyof typeof CONVERTED_MIME;
 /** 用户在图像设置里选定的输出格式。png 是生成原生格式无需转换；jpeg/webp 需要在下载时转码兑现。 */
 export function preferredImageDownloadFormat(node: CanvasNodeData): ImageDownloadFormat | undefined {
     if (node.type !== CanvasNodeType.Image) return undefined;
-    const parameters = parseImageParameters(node.metadata?.imageParameters);
+    const parameters = parseImageParameters(generationOptionString(node, "imageParameters"));
     // 画布设置面板写驼峰 outputFormat；插件参数声明与直连协议用下划线 output_format，两者都认。
     const format = parameters.outputFormat ?? parameters.output_format;
     return format === "jpeg" || format === "webp" ? format : undefined;

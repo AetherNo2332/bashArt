@@ -20,8 +20,6 @@ export const AGENT_TOOL_NAMES = [
     "canvas_search_nodes",
     "canvas_list_assets",
     "canvas_bind_asset",
-    "canvas_undo",
-    "canvas_redo",
     "canvas_create_character",
     "canvas_inspect_image",
     "canvas_list_node_types",
@@ -96,8 +94,6 @@ export const AGENT_TOOL_METADATA: Record<string, AgentToolMetadataEntry> = {
         failureMessage: "查询素材库失败",
     },
     canvas_bind_asset: { summary: ({ pending }) => (pending ? "准备替换节点素材" : "节点素材已替换并保存至服务端"), failureMessage: "替换节点素材失败" },
-    canvas_undo: { summary: ({ pending }) => (pending ? "准备撤销画布操作" : "已撤销画布操作并保存至服务端"), failureMessage: "撤销画布操作失败" },
-    canvas_redo: { summary: ({ pending }) => (pending ? "准备重做画布操作" : "已重做画布操作并保存至服务端"), failureMessage: "重做画布操作失败" },
     canvas_create_character: { summary: ({ pending }) => (pending ? "准备创建角色卡" : "角色卡已创建并保存至角色库和画布"), failureMessage: "创建角色卡失败" },
     task_get: { summary: "已查询任务状态", failureMessage: "查询任务状态失败" },
     canvas_apply_ops: { summary: ({ pending }) => (pending ? "准备更新画布内容" : "画布内容已保存至服务端"), failureMessage: "更新画布内容失败" },
@@ -177,7 +173,7 @@ const AGENT_CANVAS_READ_TOOLS = new Set(["canvas_get_state", "canvas_list_node_t
 const AGENT_INFO_READ_TOOLS = new Set(["web_search", "model_list", "task_get", "skill_search", "skill_read_file", "skills_load", "read", "native_skill_enabled", "canvas_list_assets", "drama_read_episode"]);
 const AGENT_VISION_TOOLS = new Set(["canvas_inspect_image"]);
 const AGENT_CREATE_TOOLS = new Set(["generate_media", "image_annotation_render", "canvas_create_character"]);
-const AGENT_OPERATE_TOOLS = new Set(["canvas_apply_ops", "canvas_arrange_nodes", "canvas_edit_batch_table", "canvas_edit_drawing", "canvas_bind_asset", "canvas_undo", "canvas_redo", "image_layer_split", "image_text_detect"]);
+const AGENT_OPERATE_TOOLS = new Set(["canvas_apply_ops", "canvas_arrange_nodes", "canvas_edit_batch_table", "canvas_edit_drawing", "canvas_bind_asset", "image_layer_split", "image_text_detect"]);
 
 export type AgentToolCategory = "read" | "vision" | "create" | "operate" | "other";
 

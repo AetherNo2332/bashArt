@@ -3,10 +3,11 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 	"net/http"
-	"yingce/backend/internal/service"
 )
 
-func registerEcommerceSkillPromptRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerEcommerceSkillPromptRoutes(r *gin.RouterGroup, svc EcommerceReviewPort) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
 	r.PATCH("/ecommerce/knowledge/entries/:id/review", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {

@@ -1,3 +1,4 @@
+import { nodeInputBindings, storedNodeGenerationSettings } from "@/lib/canvas/generation-contract";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { CanvasReferenceMigrationChoice } from "./canvas-reference-migration";
 
@@ -42,9 +43,10 @@ export function canvasReferenceMigrationIssues(nodes: CanvasNodeData[], choices:
                 row.textNodeIds?.forEach((id) => add(id, location, "参考文本"));
             });
         } else {
-            const spec = metadata?.generationSpec;
+            // scope kind 必须与后端 references 一致：存在 generationSettings 即 "generation"，否则 "node"。
+            const spec = storedNodeGenerationSettings({ metadata });
             if (choices[`${spec ? "generation" : "node"}:${node.id}`] === "connections") continue;
-            (spec?.referenceBindings ?? metadata?.inputBindings)?.forEach((binding) =>
+            (spec?.referenceBindings ?? nodeInputBindings({ metadata }))?.forEach((binding) =>
                 add(binding.nodeId, "节点素材设置", { "first-frame": "首帧图片", "last-frame": "尾帧图片", mask: "遮罩图片", "source-text": "参考文本", reference: "参考素材" }[binding.role]),
             );
         }

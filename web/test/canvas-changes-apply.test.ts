@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { applyCanvasChangeSet, type CanvasChangeSet } from "../src/lib/canvas/canvas-changes";
+import { applyCanvasChangeSet, mergeCanvasChangeSets, type CanvasChangeSet } from "../src/lib/canvas/canvas-changes";
 import type { CanvasProject } from "../src/stores/canvas/use-canvas-store";
 
 // applyCanvasChangeSet 是纯函数：本节按设计 §4 的五类映射逐一钉住正例、幂等重放、
@@ -13,7 +13,7 @@ function fixtureProject(): CanvasProject {
         updatedAt: "2026-12-02T00:00:00.000Z",
         nodes: [
             { id: "node-1", type: "text", title: "节点一", position: { x: 0, y: 0 }, width: 320, height: 200, metadata: { prompt: "第一版" } },
-            { id: "node-2", type: "image", title: "节点二", position: { x: 8, y: 8 }, width: 240, height: 160, metadata: { generationSpec: { id: "旧世代" } } },
+            { id: "node-2", type: "image", title: "节点二", position: { x: 8, y: 8 }, width: 240, height: 160, metadata: { generationSettings: { id: "旧世代" } } },
         ],
         connections: [
             { id: "edge-1", fromNodeId: "node-1", toNodeId: "node-2" },
@@ -217,5 +217,89 @@ describe("applyCanvasChangeSet.ignoredDetails", () => {
         });
         expect(result.ignoredDetails).toEqual({ entities: 0, fields: 0, order: 0, recreated: 0 });
         expect(result.ignored).toBe(0);
+    });
+});
+
+// ===== 页内多事件折叠（S3/E1）：顺序语义与 applyCanvasChangeSet 逐事件应用一一对应 =====
+describe("mergeCanvasChangeSets", () => {
+    test("零输入=空 ChangeSet，且每次返回独立容器", () => {
+        expect(mergeCanvasChangeSets([])).toEqual({ entities: [] });
+        expect(mergeCanvasChangeSets([]).entities).not.toBe(mergeCanvasChangeSets([]).entities);
+    });
+
+    test("按事件顺序折叠：entities 原样拼接，fields/顺序数组/recreated 取终态", () => {
+        const first: CanvasChangeSet = {
+            entities: [{ key: "node:node-2", value: { id: "node-2", type: "image", title: "B1", position: { x: 8, y: 8 }, width: 240, height: 160 } }],
+            fields: { title: { value: "A" }, backgroundMode: { value: "grid" }, projectId: {} },
+            nodeOrder: ["node-1", "node-2"],
+            recreatedEntities: { "node:node-2": true },
+        };
+        const second: CanvasChangeSet = {
+            entities: [
+                { key: "node:node-1", value: { id: "node-1", type: "text", title: "A2", position: { x: 0, y: 0 }, width: 320, height: 200 } },
+                { key: "connection:edge-2", delete: true },
+            ],
+            fields: { title: { value: "B" }, appearance: { delete: true } },
+            connectionOrder: ["edge-1", "edge-2"],
+            recreatedEntities: { "node:node-1": true },
+        };
+        const third: CanvasChangeSet = {
+            entities: [{ key: "node:node-2", delete: true }],
+            fields: { title: { value: "C" }, projectId: { value: "kept" } },
+            nodeOrder: ["node-1"],
+            recreatedEntities: { "node:node-2": false, "node:node-3": true },
+        };
+        const list = [first, second, third];
+        const merged = mergeCanvasChangeSets(list);
+
+        expect(merged.entities).toEqual([...first.entities, ...second.entities, ...third.entities]);
+        expect(merged.fields).toEqual({ title: { value: "C" }, backgroundMode: { value: "grid" }, projectId: { value: "kept" }, appearance: { delete: true } });
+        expect(merged.nodeOrder).toEqual(["node-1"]); // 最后一个定义值（含空数组），不是首次定义值。
+        expect(merged.connectionOrder).toEqual(["edge-1", "edge-2"]); // 未再定义的通道保留既有值。
+        expect(merged.recreatedEntities).toEqual({ "node:node-2": false, "node:node-1": true, "node:node-3": true });
+
+        const project = fixtureProject();
+        const sequential = list.reduce((current, changes) => applyCanvasChangeSet(current, changes).project, project);
+        expect(applyCanvasChangeSet(project, merged).project).toEqual(sequential);
+        expect(applyCanvasChangeSet(project, merged).project.title).toBe("C");
+    });
+
+    test("delete 后到生效：同 key 删除→新建按序保留，折叠结果与逐事件应用终态一致", () => {
+        const deleting: CanvasChangeSet = {
+            entities: [{ key: "connection:edge-1", delete: true }, { key: "node:node-1", delete: true }],
+            fields: { title: { delete: true } },
+        };
+        const recreating: CanvasChangeSet = {
+            entities: [{ key: "node:node-1", delete: true }, { key: "node:node-1", value: { id: "node-1", type: "text", title: "重建", position: { x: 0, y: 0 }, width: 100, height: 80 } }],
+        };
+        const merged = mergeCanvasChangeSets([deleting, recreating]);
+        expect(merged.entities.map((item) => [item.key, item.delete === true])).toEqual([
+            ["connection:edge-1", true],
+            ["node:node-1", true],
+            ["node:node-1", true],
+            ["node:node-1", false],
+        ]);
+        const project = fixtureProject();
+        const sequential = applyCanvasChangeSet(applyCanvasChangeSet(project, deleting).project, recreating).project;
+        const folded = applyCanvasChangeSet(project, merged).project;
+        expect(folded).toEqual(sequential);
+        expect(folded.nodes.map((item) => item.id)).toEqual(["node-2", "node-1"]);
+        expect(folded.nodes[1]!.title).toBe("重建");
+        expect(folded.connections.map((item) => item.id)).toEqual(["edge-2"]);
+        expect(folded.title).toBeNull();
+    });
+
+    test("不引入过滤/补字段：未知键、delete、false 标记原样保留，入参容器不被改动", () => {
+        const first: CanvasChangeSet = {
+            entities: [{ key: "project:x", value: { id: "x" } }, { key: "connection:edge-2", delete: true }],
+            fields: { title: { value: "A" } },
+            nodeOrder: ["node-1"],
+            recreatedEntities: { "project:x": true, "node:node-1": false },
+        };
+        const snapshot = structuredClone(first);
+        const merged = mergeCanvasChangeSets([first]);
+        expect(merged).toEqual(first);
+        expect(merged.entities[0]).toBe(first.entities[0]); // 条目原引用透传，不复制/不规范化。
+        expect(first).toEqual(snapshot);
     });
 });

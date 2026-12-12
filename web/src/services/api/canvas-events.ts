@@ -12,20 +12,28 @@ import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 /** 追赶分类四值（D1 §3.5 裁决 D1-5，话术固定勿合并）。 */
 export type CatchUpState = "contiguous" | "epochMismatch" | "missingOrStale" | "resetRequired";
 
-/** 公共 reset 参照 DTO（裁决 D1-6 修订）；document 与 GET /canvas-projects/:id 的原始文档 JSON 一致。 */
-export type CanvasEventResetDto = {
+/** 单事件水位 DTO 单一来源：键顺序/名称镜像后端 EventWatermark 扁平 JSON，不嵌套。 */
+export type CanvasEventWatermarkDto = {
+    eventSeq: number;
+    documentEpoch: string;
+    revision: number;
+};
+
+/** 画布水位 DTO 单一来源：键顺序/名称镜像后端 CanvasWatermark 扁平 JSON，不嵌套。 */
+export type CanvasWatermarkDto = {
     canvasId: string;
     documentEpoch: string;
     revision: number;
     eventSeq: number;
+};
+
+/** 公共 reset 参照 DTO（裁决 D1-6 修订）；document 与 GET /canvas-projects/:id 的原始文档 JSON 一致。 */
+export type CanvasEventResetDto = CanvasWatermarkDto & {
     document: CanvasProject;
 };
 
 /** 单条事件可见投影（D1 §3.4 白名单）；不透传 inverse/clientId/actorId/entityVersions/entityGenerations/expectedVersions/protocolVersion。 */
-export type CanvasEventDto = {
-    eventSeq: number;
-    documentEpoch: string;
-    revision: number;
+export type CanvasEventDto = CanvasEventWatermarkDto & {
     /** 服务端幂等键；跨通道 ACK 去重键，只做等值比较、绝不解析格式（裁决 D2-8）。 */
     operationId: string;
     /** 二值语义（裁决 D1-12）："agent"=Agent 写；缺省=浏览器/程序投影写。 */
@@ -37,11 +45,7 @@ export type CanvasEventDto = {
 };
 
 /** 事件页响应 data（D1 §3.3）：顶层四要素=权威水位（服务端时点事实，客户端只读）；零行≠完成，核对权威 eventSeq。 */
-export type CanvasEventPageDto = {
-    canvasId: string;
-    documentEpoch: string;
-    revision: number;
-    eventSeq: number;
+export type CanvasEventPageDto = CanvasWatermarkDto & {
     events: CanvasEventDto[];
     /** 不透明续传游标（当前编码=十进制 seq 字符串，形态允许未来内嵌 epoch）；null=已到权威水位。 */
     nextCursor: string | null;

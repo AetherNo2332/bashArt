@@ -1,0 +1,222 @@
+---
+title: 画布能力层守卫
+description: 抓硬编码、绕过声明层自写实现与判断漂移的前端架构守卫，含当前问题清单
+---
+
+# 画布能力层守卫
+
+canvas 的节点能力已迁到「后端导出 golden + 前端声明门面」：
+`web/src/lib/canvas/canvas-capability.generated.json`（`schemaVersion` = `canvas-capabilities/v7`）是单一事实源，
+前端只经 `capability-manifest.ts` 与 `generation-contract.ts` 两个门面读取。
+能力搬家只解决「数据在哪」，不解决「代码有没有真的改成读它」——本守卫补这一层。
+
+既有 `web/scripts/architecture-guard.mjs` 只检查 import 方向（lib/services/components 不得反向依赖），
+后端 `internal/architecture` 管 Go 侧职责与体量。两者都不看「能力数据是否被重复声明」。
+本守卫独立成模块，不与前者合并：职责不同，混在一起会让 import 规则和能力语义规则互相牵制。
+
+## 两层规则
+
+门禁层参与基线棘轮，超出额度即失败；报告层只提示，永不阻断——它们需要产品决策，不该由脚本替人拍板。
+
+| 层 | 规则 | 抓什么 |
+| --- | --- | --- |
+| 门禁 | `capability-size-mirror` | 手写 `width/height` 字面量与 manifest `defaultSize` 重复 |
+| 门禁 | `capability-golden-bypass` | 除声明门面外直连 `canvas-capability.generated.json` |
+| 门禁 | `capability-type-list-mirror` | 手写节点类型清单数组（≥4 项且全为内置类型） |
+| 门禁 | `capability-type-membership` | `[...].includes(node.type)` 内联类型清单做类别判断 |
+| 门禁 | `capability-label-mirror` | `[CanvasNodeType.X]: { title/label: "..." }` 复写 manifest `label` |
+| 门禁 | `capability-label-dispatch` | `switch (node.type)` 返回与 manifest `label` 重合的标签 |
+| 门禁 | `capability-dispatch-switch` | `switch (node.type)` 把类型映射成 inputKind 值域 |
+| 门禁 | `capability-contract-deep-access` | 深取 `metadata.generationSettings` / `inputBindings` / `referenceFieldsVersion` |
+| 报告 | `capability-dead-accessor` | 声明门面导出的访问器在生产代码里无调用方 |
+| 报告 | `capability-coverage-gap` | 前端协议覆盖范围与 golden 声明不一致 |
+| 报告 | `capability-unconsumed-flag` | manifest 字段级标志在声明层外无消费 |
+
+### 为什么尺寸和标签也算门禁
+
+它们不是风格问题。`defaultSize` 与 `label` 已经是 manifest 声明值，前端再写一份字面量就是两个事实源；
+生成物随后端演进时，重复声明不会报错，只会静默漂移——下方「标签漂移」一节已经出现了 4 处实证。
+
+### 为什么访问器和覆盖缺口只报告
+
+「访问器没人调用」有两种正确结局：接上 UI，或删掉声明。哪一种取决于产品是否真要那个能力面，
+脚本无从判断。把它设成门禁只会逼出「加个假调用点消红」这种更差的解法。
+
+### 判定口径
+
+- **范围**：只看 `lib/canvas/`、`pages/canvas/`、`components/canvas/`、`constant/`。
+  `text/image/video/audio` 这类枚举在模型能力、素材类别里大量合法出现，不限范围会把它们全算成节点类型镜像。
+- **媒体类别豁免**：成员全部落在 `image/video/audio/text/character` 的清单不报——那是模型/素材域，不是节点类型清单。
+- **switch 双条件**：case 全为内置节点类型**且** return 字面量全落在能力值域，才判为能力分派。
+  只满足前者的是 `{label, icon}` 这类 UI 分派，由 `capability-label-dispatch` 单独判定；两个都不满足的放过。
+- **声明层豁免**：`capability-manifest.ts` 可以读生成物、可以写类型清单——它就是门面本身。
+- **合同门面豁免**：`generation-contract.ts` 与 `canvas-reference-fields.ts` 是合同字段的合法深取方。
+- **注释剥离**：复用 `architecture-guard.mjs` 的 `stripComments`，注释里提到生成物文件名不报。
+
+## 棘轮纪律
+
+与后端 `baseline.json`、前端 `architecture-baseline.json` 完全同构：
+
+- 债务身份 = `规则:文件`，**不含行号**。行号只是排版位置；进身份后上方插一行就会让下方条目同时变成「陈旧」与「新增」，而棘轮不允许新增，漂移将无法修复。
+- 额度只减不增：新增键、放宽额度都失败。
+- 额度未用满也算失败（改善后必须收紧），避免额度被永久占位。
+- `--base <git-rev>` 读基准版本基线做跨版本比较；基准还没有该文件时视为规则引入前，不做比较。
+- 基线拒绝通配 id、重复 id、空 reason、非正整数额度。
+
+## 运行
+
+```bash
+cd web
+
+# 只报告：打印门禁命中与报告项，退出码 0
+node scripts/canvas-capability-guard.mjs
+
+# 门禁：超额度 / 基线未用满 / 基线放宽 时退出码 1
+node scripts/canvas-capability-guard.mjs --gate
+
+# 机器可读
+node scripts/canvas-capability-guard.mjs --json
+
+# 跨版本比较（CI 用）
+node scripts/canvas-capability-guard.mjs --gate --base origin/main
+```
+
+`package.json` 里 `capability:check` 走 `--gate`，`capability:report` 只报告；
+`scripts/verification-plan.mjs` 的 `web` 分组登记了 `web:capability`，与 `web:architecture` 同批执行。
+
+## 当前问题清单
+
+首次扫描 1642 个生产文件，门禁命中 **95 处**（15 条基线），报告项 19 条（当时口径下 10 个死访问器 + 2 条覆盖缺口 + 7 个未消费标志）。
+
+**已修复一批（95 → 30 处，基线 15 → 9 条）**：尺寸与标签双写 41 处、类型清单镜像 1 处、能力分派 switch 1 处、合同字段深取 2 处全部消除；另有 1 处真实缺陷（`edgePresentation` 的 optional 漏项）被顺带修掉。剩下 30 处已逐项论证不该改，理由见下文各节标注。
+
+**报告项口径修正（19 → 17 条）**：死访问器 10 → 8（`getDocumentFields` 已接线、`getVisibleFields` 经 `isFieldVisible` 传递可达）、覆盖缺口 2 条里 `character` 假阳性消失。这两处都是守卫自身的误报，已连同断言一并修正。
+
+以下按「该谁改」分组，同时保留已修与不修的判断依据。
+
+### 一、尺寸与标签双写（40 处，1 个文件）
+
+`web/src/constant/canvas.ts:13-33` 的 `NODE_DEFAULT_SIZE` 与 manifest 的 `defaultSize` + `label` **20 条全量重复**。
+
+尺寸 20/20 与 golden 一致（`submap`/`script` 共用 920×360，`markdown`/`svg` 共用 420×320，`image`/`video` 共用 720×405）。
+标签有 **4 处已经漂移**：
+
+| 类型 | `NODE_DEFAULT_SIZE.title` | manifest `label` |
+| --- | --- | --- |
+| `text` | `Note` | `文本` |
+| `audio` | `Audio` | `音频` |
+| `frame` | `未命名背板` | `背板` |
+| `shortplay-asset` | `资产卡` | `短剧资产卡` |
+
+`builtin-nodes.tsx` 装配时 `label` 已经优先取 `capability.label`，所以前 3 处是**死值**（写了但被覆盖）；
+`shortplay-asset` 的 `资产卡` 在 `builtin-nodes.tsx:207` 也重复了一次，两处都漂移。
+
+修复要点：`NODE_DEFAULT_SIZE` 的 `width/height/title` 改为从 `getDefaultSize(type)` 与 manifest `label` 派生，
+`NODE_SPECS` 只保留 `metadata`（那是前端初始状态，manifest 未声明字段默认值——473 个字段里 `default` 覆盖数为 0）。
+
+### 二、标签分派 switch（1 处）
+
+`web/src/components/canvas/canvas-project-card.tsx:367` 的 `getNodePresentation` 用 8 个 case 重写了标签映射，
+9 个标签与 manifest `label` 完全相同。应改读 `node-registry` 的节点定义（`getNodeDefinition(type).label`）。
+
+注意它还有一个 `default: return { label: "技能" }` —— 非内置类型会显示成「技能」，
+这是行为缺陷而非仅重复：插件节点会被错误标注。
+
+### 三、能力分派 switch（1 处）
+
+`web/src/lib/canvas/drama-canvas-projection.ts:242` 用 14 个 case 把节点类型映射为 `text/image/video/audio`，
+已验证与 manifest `inputKind` **完全等价**。应改读 `getManifestType(type)?.inputKind`。
+
+### 四、类型清单与成员判断（3 处）
+
+| 位置 | 内容 | 与 golden 关系 |
+| --- | --- | --- |
+| `lib/canvas/canvas-import-normalize.ts:4` | `REFERENCE_TARGET_TYPES`（11 类） | 与 `capability-manifest.ts` 的同名常量**逐项相同**，且两者都缺 `batch-table`（golden `canTarget` 为 12 类） |
+| `lib/canvas/canvas-sync-rebase.ts:68` | `["text","script","markdown"].includes(node.type)` | 用内联清单判断「是否有 `content` 字段」 |
+| `lib/canvas/canvas-sync-rebase.ts:75` | `["text","script"].includes(node.type)` | 同上，判断是否合并 richText |
+
+前两处（`canvas-import-normalize.ts`）的常量应直接 import `capability-manifest.ts` 的导出；
+`canvas-sync-rebase.ts` 两处应改读字段声明（`getFieldSpec(type, "content")` 是否存在）。
+
+### 五、合同字段深取（28 处，7 个文件）
+
+| 文件 | 处数 |
+| --- | --- |
+| `lib/canvas/canvas-sync-rebase.ts` | 8 |
+| `lib/canvas/canvas-submap-snapshots.ts` | 7 |
+| `lib/canvas/canvas-node-copy.ts` | 5 |
+| `lib/canvas/drama-canvas-projection.ts` | 3 |
+| `lib/canvas/canvas-reference-migration-issues.ts` | 2 |
+| `lib/canvas/canvas-submap-presets.ts` | 2 |
+| `lib/canvas/canvas-project-domain.ts` | 1 |
+
+这些都是 `metadata.generationSettings` / `metadata.inputBindings` 的直接读写。
+合同字段的读写应经 `generation-contract.ts`（校验、迁移、版本）与 `canvas-reference-fields.ts`；
+直取会让 `referenceFieldsVersion` 的迁移逻辑被绕过——`canvas-reference-migration-issues.ts` 自己就在做迁移检测，
+却也在直取字段，属于典型的「迁移工具自己也绕门面」。
+
+### 六、声明层访问器无生产调用方（8 个，报告项）
+
+`capability-manifest.ts` 导出的这些函数按可达性闭包判定为 0 调用：
+
+- 字段面：`getEditableFields`、`getDocumentFieldSpec`、`getDocumentMergePolicy`
+- 连接与选择：`getConnectionPolicy`、`listSelectableTypes`、`listUiSelectableTypes`
+- 任务与分镜：`isTaskResultPath`、`getStoryboardColumnMetadata`
+
+`getDocumentFields` 已由 `services/user-data-sync.ts` 消费（optional 字段集合改从声明派生）；
+`getVisibleFields` 由 `isFieldVisible` 调用，而后者有 3 处生产调用（`canvas-node.tsx:183`、
+`canvas-config-node-panel.tsx:181/183`），属传递可达。
+
+结论要分两种看：`getEditableFields` 无人用，说明**字段可编辑性仍由各 UI 组件各自判断**，
+这正是「判断散落」的根；而 `getConnectionPolicy` 无人用，说明连线策略仍在调用方自己拼。
+这两组应先接 UI，不是先删声明。
+
+> 可达性口径：早期版本跳过声明文件本身，把仅在声明文件内被复用的访问器一律判死，
+> 于是 `getVisibleFields` 被误报（它由 `isFieldVisible` 调用）。这是反向误报——
+> 会诱导删掉唯一在用的访问器。现按"被活函数调用才活"的传递闭包判定。
+
+### 七、前端协议覆盖缺口（2 条，报告项）
+
+| 协议 | golden 有而前端未覆盖 | 前端有而 golden 未声明 |
+| --- | --- | --- |
+| `REFERENCE_TARGET_TYPES` | `batch-table` | 无 |
+| `REFERENCE_SOURCE_TYPES` | `batch-table`、`shortplay-asset` | 无 |
+
+`batch-table` 在 golden 里 `canSource=true`、`canTarget=true`，但前端两个清单都没收；
+`shortplay-asset` 同理 `canSource=true` 未收。
+
+`batch-table` 的目标侧缺项是**有意收窄**：`canvas-reference-fields.ts:87` 与 `:161` 两处显式排除它，
+因为批量表的行引用不是画布节点 ID。来源侧缺 `shortplay-asset` 才是真实缺口。
+
+> 早期版本把 `character` 报成"前端有而 golden 未声明"，属守卫口径错误：
+> 它只比对了 `variant === ""` 的 base 条目，而 `character` 是 variant 条目（`baseType=text`）
+> 且 `canSource=true`，前端声明是对的。现按全部条目比对，该假缺口已消失。
+
+另有一处更硬的缺口：`builtin-nodes.tsx` 的 `FRONTEND_INPUT_KINDS` 只含 `image/video/audio/text`，
+而 golden 里 `shortplay-asset` 的 `inputKind` 就是 `shortplay-asset`——该类型的 inputKind **前端不可消费**，装配时静默回落。
+
+### 八、manifest 字段级标志未被消费（7 个，报告项）
+
+473 个字段声明里，这 7 个标志在声明层之外没有任何读取：`duplicable`、`searchable`、`secret`、`wrap`、`reference`、`maxRunes`、`maxItems`。
+
+也就是说后端声明了「可复制 / 可搜索 / 保密 / 换行 / 可引用 / 长度上限 / 条数上限」，前端一个都没执行。
+
+`maxRunes` 未消费尤其值得关注：输入长度校验若在前端硬编码了别的数字，就是另一处双源。
+`secret` 未消费涉及安全边界——manifest 声明某字段保密，前端却照常展示或上报，属实质缺陷。
+
+规则只在 import 了声明门面的 7 个文件里查这些标志。更宽的范围会撞上同名局部变量
+（`canvas-sync-rebase.ts:114` 的 `...projected` 是数组展开，`canvas-reference-fields.ts:342` 的 `projected` 是局部常量），
+把「已消费」判成假阳性、掩盖真缺口。
+
+`projected` / `summary` / `editable` / `writable` 不在本规则里：它们在 `capability-manifest.ts` 内部已被
+`getVisibleFields` / `getEditableFields` 读取，问题出在访问器没人调用（见上一节），重复报会掩盖真因。
+
+## 边界
+
+本守卫只判「能力数据是否被重复声明、门面是否被绕过」，不判：
+
+- 业务逻辑是否正确、UI 是否符合设计系统；
+- 后端 manifest 本身是否声明完整（那属 `cmd/server` 的 `TestCanvasCapabilityManifestArtifact` 一侧）；
+- 插件类型（`manifest` 只覆盖 builtin，插件侧字符串类型仍由 `types/canvas.ts` 扩展联合承载）。
+
+报告项不阻断 CI，也不代表「必须改」；它们是待决策清单，不是待修清单。

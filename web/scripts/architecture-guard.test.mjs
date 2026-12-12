@@ -3,18 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-    analyzeSource,
-    baselinePathFor,
-    compareBaselines,
-    extractImports,
-    formatStaleBaseline,
-    formatViolation,
-    loadBaseline,
-    resolveImportTarget,
-    scanProject,
-    stripComments,
-} from "./architecture-guard.mjs";
+import { BASELINE_VERSION, analyzeSource, baselinePathFor, compareBaselines, extractImports, formatStaleBaseline, formatViolation, loadBaseline, parseBaseline, resolveImportTarget, scanProject, stripComments } from "./architecture-guard.mjs";
 
 function withProject(files, fn) {
     const root = mkdtempSync(path.join(tmpdir(), "web-arch-guard-"));
@@ -161,12 +150,7 @@ test("lib/services -> stores 命中，type-only 与相对路径均计入", () =>
         "src/stores/z.ts": "export const Z = 1;\n",
         "src/stores/t.ts": "export type T = 1;\n",
     });
-    assert.deepEqual(pairs(violations), [
-        "src/lib/a.ts:1:lib->stores:@/stores/x",
-        "src/lib/a.ts:2:lib->stores:../stores/y",
-        "src/services/deep/s.ts:1:services->stores:../../stores/z",
-        "src/services/deep/s.ts:2:services->stores:@/stores/t",
-    ]);
+    assert.deepEqual(pairs(violations), ["src/lib/a.ts:1:lib->stores:@/stores/x", "src/lib/a.ts:2:lib->stores:../stores/y", "src/services/deep/s.ts:1:services->stores:../../stores/z", "src/services/deep/s.ts:2:services->stores:@/stores/t"]);
 });
 
 test("baseline 登记项放行，未登记的新增项报错", () => {
@@ -174,14 +158,17 @@ test("baseline 登记项放行，未登记的新增项报错", () => {
     const files = {
         "src/lib/a.ts": source,
         "scripts/architecture-baseline.json": JSON.stringify({
-            version: 1,
-            allowances: [{ id: "src/lib/a.ts:1:@/stores/x", reason: "存量冻结" }],
+            version: BASELINE_VERSION,
+            allowances: [{ id: "src/lib/a.ts:@/stores/x", max: 1, reason: "存量冻结" }],
         }),
     };
     const result = withProject(files, (options) => {
         const baseline = loadBaseline(baselinePathFor(options.webRoot));
         const direct = analyzeSource(source, path.join(options.srcRoot, "lib/a.ts"), { ...options, baseline });
-        assert.deepEqual(direct.map((v) => v.specifier), ["@/stores/new"]);
+        assert.deepEqual(
+            direct.map((v) => v.specifier),
+            ["@/stores/new"],
+        );
         return scanProject(options);
     });
     assert.equal(result.baselineCount, 1);
@@ -196,10 +183,10 @@ test("baseline 中已消失的违规被判为陈旧条目，提示清理后才�
             "src/lib/a.ts": 'import type { X } from "@/stores/x";\n',
             "src/lib/clean.ts": "export const ok = true;\n",
             "scripts/architecture-baseline.json": JSON.stringify({
-                version: 1,
+                version: BASELINE_VERSION,
                 allowances: [
-                    { id: "src/lib/a.ts:1:@/stores/x", reason: "仍在" },
-                    { id: "src/lib/clean.ts:9:@/stores/gone", reason: "已消失" },
+                    { id: "src/lib/a.ts:@/stores/x", max: 1, reason: "仍在" },
+                    { id: "src/lib/clean.ts:@/stores/gone", max: 1, reason: "已消失" },
                 ],
             }),
         },
@@ -207,42 +194,137 @@ test("baseline 中已消失的违规被判为陈旧条目，提示清理后才�
     );
     assert.deepEqual(result.violations, []);
     assert.equal(result.allowedCount, 1);
-    assert.deepEqual(result.staleBaseline.map((row) => row.id), ["src/lib/clean.ts:9:@/stores/gone"]);
+    assert.deepEqual(
+        result.staleBaseline.map((row) => row.id),
+        ["src/lib/clean.ts:@/stores/gone"],
+    );
     assert.match(formatStaleBaseline(result.staleBaseline[0]), /请从 architecture-baseline\.json 删除本条/);
 });
 
-test("baseline 校验拒绝通配、重复条目与空原因；缺省文件视为空基线", () => {
+test("baseline 校验拒绝通配、重复条目、空原因与非正额度；缺省文件视为空基线", () => {
     const invalidBodies = [
-        { version: 1, allowances: [{ id: "src/lib/*:1:@/stores/x", reason: "通配" }] },
+        { version: BASELINE_VERSION, allowances: [{ id: "src/lib/*:@/stores/x", max: 1, reason: "通配" }] },
         {
-            version: 1,
+            version: BASELINE_VERSION,
             allowances: [
-                { id: "src/lib/a.ts:1:@/stores/x", reason: "一" },
-                { id: "src/lib/a.ts:1:@/stores/x", reason: "二" },
+                { id: "src/lib/a.ts:@/stores/x", max: 1, reason: "一" },
+                { id: "src/lib/a.ts:@/stores/x", max: 1, reason: "二" },
             ],
         },
-        { version: 1, allowances: [{ id: "src/lib/a.ts:1:@/stores/x", reason: "  " }] },
+        { version: BASELINE_VERSION, allowances: [{ id: "src/lib/a.ts:@/stores/x", max: 1, reason: "  " }] },
+        { version: BASELINE_VERSION, allowances: [{ id: "src/lib/a.ts:@/stores/x", max: 0, reason: "零额度" }] },
+        { version: BASELINE_VERSION, allowances: [{ id: "src/lib/a.ts:@/stores/x", reason: "缺 max" }] },
+        // 工作区基线不再接受 version=1（行号 ID）：格式迁移必须显式完成。
+        { version: 1, allowances: [{ id: "src/lib/a.ts:1:@/stores/x", reason: "旧格式" }] },
     ];
     for (const body of invalidBodies) {
         withProject({ "scripts/architecture-baseline.json": JSON.stringify(body) }, ({ webRoot }) => {
-            assert.throws(() => loadBaseline(baselinePathFor(webRoot)), /无效或重复条目/);
+            assert.throws(() => loadBaseline(baselinePathFor(webRoot)), /无效或重复条目|必须包含 version=2/);
         });
     }
     withProject({}, ({ webRoot }) => {
-        assert.deepEqual(loadBaseline(baselinePathFor(webRoot)), { version: 1, allowances: [] });
+        assert.deepEqual(loadBaseline(baselinePathFor(webRoot)), { version: BASELINE_VERSION, allowances: [] });
     });
 });
 
-test("compareBaselines 只允许删除，不允许新增", () => {
+test("compareBaselines 只允许下调或删除：新增键与放宽额度都拒绝", () => {
     const previous = {
-        version: 1,
+        version: BASELINE_VERSION,
         allowances: [
-            { id: "a", reason: "r" },
-            { id: "b", reason: "r" },
+            { id: "a", max: 2, reason: "r" },
+            { id: "b", max: 1, reason: "r" },
         ],
     };
-    const current = { version: 1, allowances: [{ id: "a", reason: "r" }] };
-    assert.deepEqual(compareBaselines(previous, current), []);
-    assert.deepEqual(compareBaselines(current, previous).map((row) => row.id), ["b"]);
-    assert.throws(() => compareBaselines({ version: 2, allowances: [] }, current), /version=1/);
+    assert.deepEqual(compareBaselines(previous, { version: BASELINE_VERSION, allowances: [{ id: "a", max: 2, reason: "r" }] }), []);
+    assert.deepEqual(compareBaselines(previous, { version: BASELINE_VERSION, allowances: [{ id: "a", max: 1, reason: "r" }] }), []);
+    assert.deepEqual(
+        compareBaselines(previous, { version: BASELINE_VERSION, allowances: [{ id: "a", max: 3, reason: "r" }] }).map((row) => [row.id, row.previous, row.max]),
+        [["a", 2, 3]],
+    );
+    assert.deepEqual(
+        compareBaselines(previous, {
+            version: BASELINE_VERSION,
+            allowances: [
+                { id: "a", max: 2, reason: "r" },
+                { id: "c", max: 1, reason: "r" },
+            ],
+        }).map((row) => row.id),
+        ["c"],
+    );
+});
+
+test("行号平移不影响身份：上方插行后额度仍然成立，不产生陈旧条目", () => {
+    const base = {
+        version: BASELINE_VERSION,
+        allowances: [{ id: "src/lib/a.ts:@/stores/x", max: 1, reason: "存量冻结" }],
+    };
+    const shifted = 'import { Y } from "@/lib/y";\nimport type { Z } from "@/lib/z";\nimport type { X } from "@/stores/x";\n';
+    const result = withProject(
+        {
+            "src/lib/a.ts": shifted,
+            "scripts/architecture-baseline.json": JSON.stringify(base),
+        },
+        (options) => scanProject(options),
+    );
+    assert.deepEqual(result.violations, []);
+    assert.deepEqual(result.staleBaseline, []);
+    assert.equal(result.allowedCount, 1);
+});
+
+test("同文件同 specifier 超出额度才失败，额度内的多次 import 都放行", () => {
+    const files = {
+        "src/lib/a.ts": 'import type { X } from "@/stores/x";\nimport { useX } from "@/stores/x";\nimport { useX2 } from "@/stores/x";\n',
+        "scripts/architecture-baseline.json": JSON.stringify({
+            version: BASELINE_VERSION,
+            allowances: [{ id: "src/lib/a.ts:@/stores/x", max: 2, reason: "存量两次" }],
+        }),
+    };
+    const result = withProject(files, (options) => scanProject(options));
+    assert.deepEqual(
+        result.violations.map((v) => v.line),
+        [3],
+    );
+    assert.deepEqual(result.staleBaseline, []);
+});
+
+test("额度未用满判为陈旧并提示下调，而不是要求删除整条", () => {
+    const result = withProject(
+        {
+            "src/lib/a.ts": 'import type { X } from "@/stores/x";\n',
+            "scripts/architecture-baseline.json": JSON.stringify({
+                version: BASELINE_VERSION,
+                allowances: [{ id: "src/lib/a.ts:@/stores/x", max: 2, reason: "改善后未收紧" }],
+            }),
+        },
+        (options) => scanProject(options),
+    );
+    assert.deepEqual(result.violations, []);
+    assert.deepEqual(
+        result.staleBaseline.map((row) => [row.id, row.max, row.actual]),
+        [["src/lib/a.ts:@/stores/x", 2, 1]],
+    );
+    assert.match(formatStaleBaseline(result.staleBaseline[0]), /把 max 下调到 1/);
+});
+
+test("version=1 行号基线读入时按 file:specifier 还原额度，格式迁移不产生棘轮缺口", () => {
+    const legacyBody = JSON.stringify({
+        version: 1,
+        allowances: [
+            { id: "src/lib/a.ts:2:@/stores/x", reason: "旧一" },
+            { id: "src/lib/a.ts:3:@/stores/x", reason: "旧二" },
+            { id: "src/lib/b.ts:9:@/stores/y", reason: "旧三" },
+        ],
+    });
+    const legacy = parseBaseline(legacyBody, "legacy", { allowLegacy: true });
+    assert.deepEqual(
+        legacy.allowances.map((row) => [row.id, row.max]),
+        [
+            ["src/lib/a.ts:@/stores/x", 2],
+            ["src/lib/b.ts:@/stores/y", 1],
+        ],
+    );
+    // 迁移后的当前格式额度与旧格式等价 → 不报放宽。
+    assert.deepEqual(compareBaselines(legacy, { version: BASELINE_VERSION, allowances: legacy.allowances }), []);
+    // 未显式允许旧格式时拒绝，避免把行号身份带进工作区基线。
+    assert.throws(() => parseBaseline(legacyBody, "legacy"), /必须包含 version=2/);
 });

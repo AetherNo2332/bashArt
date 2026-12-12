@@ -54,7 +54,7 @@
                     "path": "metadata.cameraControl"
                 },
                 "content": {
-                    "path": "metadata.composerContent"
+                    "path": "metadata.prompt"
                 },
                 "count": {
                     "path": "metadata.count"
@@ -71,8 +71,8 @@
                 "generationResultPlacement": {
                     "path": "metadata.generationResultPlacement"
                 },
-                "generationSpec": {
-                    "path": "metadata.generationSpec"
+                "generationSettings": {
+                    "path": "metadata.generationSettings"
                 },
                 "generationType": {
                     "path": "metadata.generationType"
@@ -103,6 +103,9 @@
                 },
                 "quality": {
                     "path": "metadata.quality"
+                },
+                "ratio": {
+                    "path": "metadata.generationSettings.options.size"
                 },
                 "referenceSetId": {
                     "path": "metadata.referenceSetId"
@@ -389,7 +392,7 @@
                     "path": "metadata.cameraControl"
                 },
                 "content": {
-                    "path": "metadata.composerContent"
+                    "path": "metadata.prompt"
                 },
                 "count": {
                     "path": "metadata.count"
@@ -406,8 +409,8 @@
                 "generationResultPlacement": {
                     "path": "metadata.generationResultPlacement"
                 },
-                "generationSpec": {
-                    "path": "metadata.generationSpec"
+                "generationSettings": {
+                    "path": "metadata.generationSettings"
                 },
                 "generationType": {
                     "path": "metadata.generationType"
@@ -435,6 +438,9 @@
                 },
                 "quality": {
                     "path": "metadata.quality"
+                },
+                "ratio": {
+                    "path": "metadata.generationSettings.options.size"
                 },
                 "runningHubWorkflowId": {
                     "path": "metadata.runningHubWorkflowId"
@@ -697,7 +703,7 @@
                     "path": "metadata.cameraControl"
                 },
                 "content": {
-                    "path": "metadata.composerContent"
+                    "path": "metadata.prompt"
                 },
                 "count": {
                     "path": "metadata.count"
@@ -720,8 +726,8 @@
                 "generationResultPlacement": {
                     "path": "metadata.generationResultPlacement"
                 },
-                "generationSpec": {
-                    "path": "metadata.generationSpec"
+                "generationSettings": {
+                    "path": "metadata.generationSettings"
                 },
                 "generationType": {
                     "path": "metadata.generationType"
@@ -767,6 +773,9 @@
                 },
                 "quality": {
                     "path": "metadata.quality"
+                },
+                "ratio": {
+                    "path": "metadata.generationSettings.options.size"
                 },
                 "referenceSetId": {
                     "path": "metadata.referenceSetId"
@@ -956,11 +965,8 @@
                 "chapterTitle": {
                     "path": "metadata.chapterTitle"
                 },
-                "composerContent": {
-                    "path": "metadata.composerContent"
-                },
                 "content": {
-                    "path": "metadata.composerContent"
+                    "path": "metadata.prompt"
                 },
                 "fontSize": {
                     "path": "metadata.fontSize"
@@ -1200,9 +1206,6 @@
                 "cameraControl": {
                     "path": "metadata.cameraControl"
                 },
-                "composerContent": {
-                    "path": "metadata.composerContent"
-                },
                 "content": {
                     "path": "metadata.content"
                 },
@@ -1253,6 +1256,9 @@
                 },
                 "quality": {
                     "path": "metadata.quality"
+                },
+                "ratio": {
+                    "path": "metadata.generationSettings.options.size"
                 },
                 "referenceSetId": {
                     "path": "metadata.referenceSetId"
@@ -1383,7 +1389,7 @@
                     "path": "metadata.cameraControl"
                 },
                 "content": {
-                    "path": "metadata.composerContent"
+                    "path": "metadata.prompt"
                 },
                 "count": {
                     "path": "metadata.count"
@@ -1400,8 +1406,8 @@
                 "generationResultPlacement": {
                     "path": "metadata.generationResultPlacement"
                 },
-                "generationSpec": {
-                    "path": "metadata.generationSpec"
+                "generationSettings": {
+                    "path": "metadata.generationSettings"
                 },
                 "generationType": {
                     "path": "metadata.generationType"
@@ -1450,6 +1456,9 @@
                 },
                 "quality": {
                     "path": "metadata.quality"
+                },
+                "ratio": {
+                    "path": "metadata.generationSettings.options.size"
                 },
                 "referenceSetId": {
                     "path": "metadata.referenceSetId"

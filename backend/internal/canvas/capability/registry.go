@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const SetVersion = "canvas-capabilities/v6"
+const SetVersion = "canvas-capabilities/v7"
 
 type Registry struct {
 	descriptors map[string]Descriptor
@@ -249,9 +249,48 @@ func (r *Registry) ResolveGenerationMode(mode string) (Descriptor, bool) {
 	return Descriptor{}, false
 }
 func (r *Registry) Hash() string {
-	data, _ := json.Marshal(registryHashItems(r.List()))
+	data, _ := json.Marshal(hashRegistry{
+		Items:          registryHashItems(r.List()),
+		DocumentFields: hashDeclaredFieldsOf(DocumentFields()),
+		TaskContract:   hashTaskContractOf(),
+	})
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+type hashRegistry struct {
+	Items          []hashDescriptor    `json:"items"`
+	DocumentFields []hashDeclaredField `json:"documentFields"`
+	TaskContract   hashTaskContract    `json:"taskContract"`
+}
+
+type hashTaskContract struct {
+	MetadataPrefix       string
+	FencePath            string
+	TimestampPath        string
+	Prefix               string
+	ResultKeys           []string
+	ProgressPath         string
+	TimestampMergePolicy MergePolicy
+	ResultMergePolicy    MergePolicy
+	FenceFieldPath       string
+}
+
+func hashTaskContractOf() hashTaskContract {
+	contract := TaskRules()
+	timestamp := TaskTimestampField()
+	result := TaskResultField()
+	return hashTaskContract{
+		MetadataPrefix:       contract.MetadataPrefix,
+		FencePath:            contract.FencePath,
+		TimestampPath:        contract.TimestampPath,
+		Prefix:               contract.Prefix,
+		ResultKeys:           contract.ResultKeys,
+		ProgressPath:         contract.ProgressPath,
+		TimestampMergePolicy: timestamp.MergePolicy,
+		ResultMergePolicy:    result.MergePolicy,
+		FenceFieldPath:       timestamp.FencePath,
+	}
 }
 
 func normalizeFields(fields []string) []string {
@@ -340,24 +379,28 @@ type hashPatchField struct {
 }
 
 type hashDeclaredField struct {
-	Key         string
-	Path        string
-	Kind        string
-	Label       string
-	Order       int
-	Description string
-	MaxRunes    int
-	MaxItems    int
-	Enum        []string
-	Element     []hashDeclaredField
-	Writable    bool
-	Editable    bool
-	Projected   bool
-	Summary     bool
-	Searchable  bool
-	Secret      bool
-	Reference   bool
-	Wrap        bool
+	Key           string
+	Path          string
+	Kind          string
+	Label         string
+	Order         int
+	Description   string
+	MaxRunes      int
+	MaxItems      int
+	Enum          []string
+	Element       []hashDeclaredField
+	MergePolicy   MergePolicy
+	Optional      bool
+	FencePath     string
+	TimestampPath string
+	Writable      bool
+	Editable      bool
+	Projected     bool
+	Summary       bool
+	Searchable    bool
+	Secret        bool
+	Reference     bool
+	Wrap          bool
 }
 
 func registryHashItems(descriptors []Descriptor) []hashDescriptor {
@@ -373,11 +416,7 @@ func registryHashItems(descriptors []Descriptor) []hashDescriptor {
 			field := descriptor.PatchFields[key]
 			patchFields = append(patchFields, hashPatchField{Key: key, Path: field.Path, Kind: field.Kind, Label: field.Label, Order: field.Order, Description: field.Description, MaxRunes: field.MaxRunes, Schema: field.JSONSchema()})
 		}
-		declaredKeys := descriptor.Fields.Keys()
-		declaredFields := make([]hashDeclaredField, 0, len(declaredKeys))
-		for _, key := range declaredKeys {
-			declaredFields = append(declaredFields, hashDeclaredFieldOf(key, descriptor.Fields[key]))
-		}
+		declaredFields := hashDeclaredFieldsOf(descriptor.Fields)
 		items = append(items, hashDescriptor{
 			Type: descriptor.Type, Version: descriptor.Version, Label: descriptor.Label,
 			Purpose: descriptor.Purpose, GoodFor: descriptor.GoodFor, NotIdealFor: descriptor.NotIdealFor,
@@ -393,6 +432,14 @@ func registryHashItems(descriptors []Descriptor) []hashDescriptor {
 	return items
 }
 
+func hashDeclaredFieldsOf(fields Fields) []hashDeclaredField {
+	out := make([]hashDeclaredField, 0, len(fields))
+	for _, key := range fields.Keys() {
+		out = append(out, hashDeclaredFieldOf(key, fields[key]))
+	}
+	return out
+}
+
 func hashDeclaredFieldOf(key string, field Field) hashDeclaredField {
 	element := make([]hashDeclaredField, 0, len(field.Element))
 	for _, elementKey := range field.Element.Keys() {
@@ -402,6 +449,8 @@ func hashDeclaredFieldOf(key string, field Field) hashDeclaredField {
 		Key: key, Path: field.Path, Kind: field.Kind, Label: field.Label, Order: field.Order,
 		Description: field.Description, MaxRunes: field.MaxRunes, MaxItems: field.MaxItems,
 		Enum: field.Enum, Element: element,
+		MergePolicy: field.MergePolicy, Optional: field.Optional,
+		FencePath: field.FencePath, TimestampPath: field.TimestampPath,
 		Writable: field.Writable, Editable: field.Editable, Projected: field.Projected,
 		Summary: field.Summary, Searchable: field.Searchable, Secret: field.Secret,
 		Reference: field.Reference, Wrap: field.Wrap,

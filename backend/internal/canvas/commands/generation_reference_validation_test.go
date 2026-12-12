@@ -26,19 +26,20 @@ func TestGenerationReferenceCharacterDraft(t *testing.T) {
 						raw, _ := json.Marshal(spec)
 						var previous map[string]any
 						json.Unmarshal(raw, &previous)
-						maps(doc["nodes"])[1]["metadata"].(map[string]any)["generationSpec"] = previous
+						maps(doc["nodes"])[1]["metadata"].(map[string]any)["generationSettings"] = previous
 					}
 					if edit == "prompt" {
 						spec["prompt"] = "after"
 					}
 					if edit == "options" {
-						spec["options"] = map[string]any{"count": float64(1)}
+						// count 是画布拆单数，不是合同字段：这里改的是模型能力选项。
+						spec["options"] = map[string]any{"quality": "high"}
 						if mode == "video" {
 							spec["options"] = map[string]any{"durationSeconds": float64(5)}
 						}
 					}
 					before, _ := json.Marshal(doc)
-					result, err := Plan(doc, command(Operation{Type: "update_node", ID: "target", Patch: map[string]any{"generationSpec": map[string]any(spec)}}), ownerContext())
+					result, err := Plan(doc, command(Operation{Type: "update_node", ID: "target", Patch: map[string]any{"generationSettings": map[string]any(spec)}}), ownerContext())
 					if err != nil {
 						t.Fatalf("valid %s reference rejected: %v", source, err)
 					}
@@ -46,7 +47,7 @@ func TestGenerationReferenceCharacterDraft(t *testing.T) {
 					if string(before) != string(after) {
 						t.Fatal("planner changed its input")
 					}
-					got := maps(result.Document["nodes"])[1]["metadata"].(map[string]any)["generationSpec"].(map[string]any)
+					got := maps(result.Document["nodes"])[1]["metadata"].(map[string]any)["generationSettings"].(map[string]any)
 					if len(maps(got["referenceBindings"])) != 1 || got["prompt"] != spec["prompt"] {
 						t.Fatalf("reference or edited prompt lost: %#v", got)
 					}
@@ -75,7 +76,7 @@ func TestGenerationReferenceCharacterPersistsAndReloadsWithReceipt(t *testing.T)
 			}
 			for _, prompt := range []string{"first save", "edited prompt"} {
 				spec := fixture(t, fmt.Sprintf(`{"version":1,"mode":"%s","prompt":"%s","options":{},"referenceBindings":[{"id":"hero-ref","nodeId":"hero","mediaType":"image","role":"reference","order":0,"resolution":"latest"}],"textInputMode":"prompt-only"}`, mode, prompt))
-				req := mergeRequest(current, prompt, Operation{Type: "update_node", ID: "target", Patch: map[string]any{"generationSpec": map[string]any(spec)}})
+				req := mergeRequest(current, prompt, Operation{Type: "update_node", ID: "target", Patch: map[string]any{"generationSettings": map[string]any(spec)}})
 				// Request identities must use printable identifiers, not prompt text.
 				req.OperationID = fmt.Sprintf("save-%d", current.Revision)
 				receipt, err := svc.Execute(context.Background(), ownerContext().Principal, req)
@@ -88,7 +89,7 @@ func TestGenerationReferenceCharacterPersistsAndReloadsWithReceipt(t *testing.T)
 					t.Fatal(err)
 				}
 				target := entity(current.Document, "node:target")
-				got := target["metadata"].(map[string]any)["generationSpec"].(map[string]any)
+				got := target["metadata"].(map[string]any)["generationSettings"].(map[string]any)
 				if got["prompt"] != prompt || len(maps(got["referenceBindings"])) != 1 || len(maps(current.Document["connections"])) != 1 {
 					t.Fatalf("reopened state lost reference, edge, or edit: %#v", current.Document)
 				}
@@ -114,7 +115,7 @@ func TestGenerationReferenceRejectsInvalidSource(t *testing.T) {
 			doc := fixture(t, fmt.Sprintf(`{"nodes":[{"id":"source","type":"%s"},{"id":"target","type":"image","metadata":{}}],"connections":[]}`, tc.nodeType))
 			spec := fixture(t, fmt.Sprintf(`{"version":1,"mode":"image","prompt":"","options":{},"referenceBindings":[{"id":"ref","nodeId":"%s","mediaType":"%s","role":"%s","order":0,"resolution":"latest"}],"textInputMode":"prompt-only"}`, tc.nodeID, tc.media, tc.role))
 			before, _ := json.Marshal(doc)
-			_, err := Plan(doc, command(Operation{Type: "update_node", ID: "target", Patch: map[string]any{"generationSpec": map[string]any(spec)}}), ownerContext())
+			_, err := Plan(doc, command(Operation{Type: "update_node", ID: "target", Patch: map[string]any{"generationSettings": map[string]any(spec)}}), ownerContext())
 			after, _ := json.Marshal(doc)
 			if err == nil || string(before) != string(after) {
 				t.Fatalf("invalid reference accepted or document changed: %v", err)

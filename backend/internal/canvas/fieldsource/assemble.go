@@ -131,10 +131,32 @@ func assembleGroupedFields(grouped map[string][]model.CanvasField) (map[string]a
 	if hasNodeOrder || len(nodeItems) > 0 {
 		doc["nodes"] = buildOrderedCollection(nodeOrder, nodeItems)
 	}
+	// Drop edges with a missing endpoint before ordering; buildOrderedCollection
+	// then keeps the original relative order of all surviving edges.
+	dropDanglingConnections(connItems, nodeItems)
 	if hasConnOrder || len(connItems) > 0 {
 		doc["connections"] = buildOrderedCollection(connOrder, connItems)
 	}
 	return doc, nil
+}
+
+// dropDanglingConnections removes edges whose fromNodeId/toNodeId is absent
+// from the live node id set (Project views key connections by node ids, see
+// canvas-sync-rebase.ts:99,108).
+func dropDanglingConnections(connItems, nodeItems map[string]map[string]any) {
+	liveNodeIDs := make(map[string]bool, len(nodeItems))
+	for _, node := range nodeItems {
+		if id, ok := node["id"].(string); ok && id != "" {
+			liveNodeIDs[id] = true
+		}
+	}
+	for id, conn := range connItems {
+		fromID, _ := conn["fromNodeId"].(string)
+		toID, _ := conn["toNodeId"].(string)
+		if !liveNodeIDs[fromID] || !liveNodeIDs[toID] {
+			delete(connItems, id)
+		}
+	}
 }
 
 func decodeOrderField(rows []model.CanvasField) ([]string, bool, error) {

@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 	"yingce/backend/internal/canvas/capability"
@@ -10,14 +11,68 @@ import (
 
 const ProtocolVersion = 1
 
+// EventWatermark 是一条命令事件的单事件水位。JSON 必须保持扁平三键，禁止
+// 以 watermark 对象嵌套进公共协议：事件链、ACK 早退与前端 DTO 都按现有键读。
+// eventSeq 取自 canvas_command_events.sequence，revision 是文档版本，数值域不同；
+// 本结构只做权威事实的单一承载，**绝不从 revision 派生 eventSeq**。
+type EventWatermark struct {
+	EventSeq      int64  `json:"eventSeq"`
+	DocumentEpoch string `json:"documentEpoch"`
+	Revision      int64  `json:"revision"`
+}
+
+// CanvasWatermark 是页面/reset/snapshot/回执的权威水位四要素，JSON 扁平输出
+// canvasId/documentEpoch/revision/eventSeq，不嵌套成对象。
+// documentEpoch 是 reset/换代围栏，不能被 revision/eventSeq 吸收：换代会旋转
+// epoch 而 eventSeq 继续单调，旧游标即使在数值上被覆盖也必须靠 epoch 相等校验
+// 才允许续传；若只留逻辑时钟会把跨代旧帧误判为已覆盖。
+type CanvasWatermark struct {
+	CanvasID      string `json:"canvasId"`
+	DocumentEpoch string `json:"documentEpoch"`
+	Revision      int64  `json:"revision"`
+	EventSeq      int64  `json:"eventSeq"`
+}
+
+// NewEventWatermark 是单事件水位的唯一构造路径。
+func NewEventWatermark(documentEpoch string, revision, eventSeq int64) EventWatermark {
+	return EventWatermark{EventSeq: eventSeq, DocumentEpoch: documentEpoch, Revision: revision}
+}
+
+// NewCanvasWatermark 是页面/reset/snapshot/回执水位的唯一构造路径。
+func NewCanvasWatermark(canvasID, documentEpoch string, revision, eventSeq int64) CanvasWatermark {
+	return CanvasWatermark{CanvasID: canvasID, DocumentEpoch: documentEpoch, Revision: revision, EventSeq: eventSeq}
+}
+
+// EventWatermark 从权威画布水位投影为单事件水位（仍走唯一构造函数）。
+func (w CanvasWatermark) EventWatermark() EventWatermark {
+	return NewEventWatermark(w.DocumentEpoch, w.Revision, w.EventSeq)
+}
+
+// WithCanvas 把单事件水位补全为画布水位（仍走唯一构造函数）。
+func (w EventWatermark) WithCanvas(canvasID string) CanvasWatermark {
+	return NewCanvasWatermark(canvasID, w.DocumentEpoch, w.Revision, w.EventSeq)
+}
+
+// Watermark 让跨包消费方只从结构读取水位，不再逐字段散拼。
+func (r Receipt) Watermark() CanvasWatermark {
+	return NewCanvasWatermark(r.CanvasID, r.DocumentEpoch, r.Revision, r.EventSeq)
+}
+
+// EventWatermark 让跨包消费方只从结构读取单事件水位。
+func (r Receipt) EventWatermark() EventWatermark {
+	return r.Watermark().EventWatermark()
+}
+
+// Watermark 让 snapshot 出口只从结构读取水位。
+func (s Snapshot) Watermark() CanvasWatermark {
+	return NewCanvasWatermark(s.CanvasID, s.DocumentEpoch, s.Revision, s.EventSeq)
+}
+
 var OperationTypes = []string{"add_node", "update_node", "delete_node", "duplicate_node", "select_node_version", "use_media_version", "extract_media_version", "set_parent", "connect_nodes", "delete_connection", "update_connection", "replace_text", "reorder_nodes", "reorder_connections", "reorder_rows", "edit_drawing", "edit_storyboard", "bind_storyboard_output", "edit_batch_table", "edit_image_batch", "create_previs_scene", "edit_previs_scene", "delete_previs_scene", "bind_asset", "bind_resource", "bind_character", "rename_canvas", "delete_canvas", "edit_canvas_settings", "edit_timeline", "migrate_references"}
 
 type Snapshot struct {
-	Protocol          int              `json:"protocolVersion"`
-	CanvasID          string           `json:"canvasId"`
-	DocumentEpoch     string           `json:"documentEpoch"`
-	Revision          int64            `json:"revision"`
-	EventSeq          int64            `json:"eventSeq"`
+	Protocol int `json:"protocolVersion"`
+	CanvasWatermark
 	Document          Document         `json:"document"`
 	EntityVersions    map[string]int64 `json:"entityVersions"`
 	EntityGenerations map[string]int64 `json:"entityGenerations,omitempty"`
@@ -31,21 +86,57 @@ type Snapshot struct {
 const ActorKindAgent = "agent"
 
 type Receipt struct {
-	Protocol          int              `json:"protocolVersion"`
-	CanvasID          string           `json:"canvasId"`
-	DocumentEpoch     string           `json:"documentEpoch"`
+	Protocol int `json:"protocolVersion"`
+	CanvasWatermark
 	OperationID       string           `json:"operationId"`
 	ClientID          string           `json:"clientId"`
 	ActorID           string           `json:"actorId"`
 	ActorKind         string           `json:"actorKind,omitempty"`
-	Revision          int64            `json:"revision"`
-	EventSeq          int64            `json:"eventSeq"`
 	Changes           ChangeSet        `json:"changes"`
 	Inverse           *ChangeSet       `json:"inverse,omitempty"`
 	EntityVersions    map[string]int64 `json:"entityVersions"`
 	EntityGenerations map[string]int64 `json:"entityGenerations,omitempty"`
 	Reset             *Snapshot        `json:"reset,omitempty"`
 }
+
+// MarshalJSON 保持历史 Receipt 的扁平键顺序：protocolVersion/canvasId/
+// documentEpoch/operationId/clientId/actorId/actorKind/revision/eventSeq/...
+// 嵌入水位后普通序列化会把水位键提前，这里显式固定顺序，事件链字节不变。
+func (r Receipt) MarshalJSON() ([]byte, error) {
+	type receiptJSON struct {
+		Protocol          int              `json:"protocolVersion"`
+		CanvasID          string           `json:"canvasId"`
+		DocumentEpoch     string           `json:"documentEpoch"`
+		OperationID       string           `json:"operationId"`
+		ClientID          string           `json:"clientId"`
+		ActorID           string           `json:"actorId"`
+		ActorKind         string           `json:"actorKind,omitempty"`
+		Revision          int64            `json:"revision"`
+		EventSeq          int64            `json:"eventSeq"`
+		Changes           ChangeSet        `json:"changes"`
+		Inverse           *ChangeSet       `json:"inverse,omitempty"`
+		EntityVersions    map[string]int64 `json:"entityVersions"`
+		EntityGenerations map[string]int64 `json:"entityGenerations,omitempty"`
+		Reset             *Snapshot        `json:"reset,omitempty"`
+	}
+	return json.Marshal(receiptJSON{
+		Protocol:          r.Protocol,
+		CanvasID:          r.CanvasID,
+		DocumentEpoch:     r.DocumentEpoch,
+		OperationID:       r.OperationID,
+		ClientID:          r.ClientID,
+		ActorID:           r.ActorID,
+		ActorKind:         r.ActorKind,
+		Revision:          r.Revision,
+		EventSeq:          r.EventSeq,
+		Changes:           r.Changes,
+		Inverse:           r.Inverse,
+		EntityVersions:    r.EntityVersions,
+		EntityGenerations: r.EntityGenerations,
+		Reset:             r.Reset,
+	})
+}
+
 type CreateCanvasRequest struct {
 	OperationID       string      `json:"operationId"`
 	ClientID          string      `json:"clientId"`

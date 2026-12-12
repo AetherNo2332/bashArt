@@ -5,10 +5,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"strconv"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/ecommerceagent"
 )
 
-func registerEcommerceKnowledgeRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerEcommerceKnowledgeRoutes(r *gin.RouterGroup, svc EcommerceKnowledgePort) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
 	r.POST("/ecommerce/creative-directions/:id/select", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -16,12 +18,12 @@ func registerEcommerceKnowledgeRoutes(r *gin.RouterGroup, svc *service.Service) 
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
-		var req service.EcommerceStyleChoice
+		var req ecommerceagent.EcommerceStyleChoice
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		selection, err := svc.SelectEcommerceCreativeStyle(c.Request.Context(), user.ID, c.Param("id"), req)
+		selection, err := svc.SelectEcommerceCreativeStyleRaw(c.Request.Context(), user.ID, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -38,7 +40,7 @@ func registerEcommerceKnowledgeRoutes(r *gin.RouterGroup, svc *service.Service) 
 			failService(c, err)
 			return
 		}
-		stats, err := svc.EcommerceKnowledgeStats()
+		stats, err := svc.EcommerceKnowledgeStatsRaw()
 		if err != nil {
 			failService(c, err)
 			return
@@ -51,7 +53,7 @@ func registerEcommerceKnowledgeRoutes(r *gin.RouterGroup, svc *service.Service) 
 			failService(c, err)
 			return
 		}
-		result, err := svc.SyncEcommerceKnowledge(c.Request.Context(), user)
+		result, err := svc.SyncEcommerceKnowledgeRaw(c.Request.Context(), user)
 		if err != nil {
 			failService(c, err)
 			return
@@ -90,7 +92,7 @@ func registerEcommerceKnowledgeRoutes(r *gin.RouterGroup, svc *service.Service) 
 			fail(c, http.StatusBadRequest, errors.New("分页参数无效"))
 			return
 		}
-		result, err := svc.EcommerceKnowledgeEntryPage(user, c.Query("keyword"), c.Query("status"), page, limit)
+		result, err := svc.EcommerceKnowledgeEntryPageRaw(user, c.Query("keyword"), c.Query("status"), page, limit)
 		if err != nil {
 			failService(c, err)
 			return

@@ -37,7 +37,7 @@ function nodeTypeLabel(value: unknown): string {
 function fieldLabel(key: string, nodeType: string): string {
     if (key === "title") return "节点名称";
     if (key === "content") return ["image", "video", "audio"].includes(nodeType.toLowerCase()) ? "下一版提示词" : "正文";
-    return key === "composerContent" ? "下一版提示词" : "已配置字段";
+    return key === "content" ? "下一版提示词" : "已配置字段";
 }
 
 function operation(value: unknown): AgentApprovalPreviewOperation | null {
@@ -45,7 +45,7 @@ function operation(value: unknown): AgentApprovalPreviewOperation | null {
 }
 
 export const AGENT_APPROVAL_OPERATION_LABELS: Record<AgentApprovalPreviewOperation, string> = {
-    add_node: "新增", update_node: "修改", delete_node: "删除", duplicate_node: "复制", connect_nodes: "连线", delete_connection: "断开连线", update_connection: "重连", set_parent: "分组", replace_text: "编辑正文", reorder_nodes: "调整顺序", reorder_rows: "调整行序", arrange_nodes: "整理", generate_media: "生成", create_storyboard: "创建分镜", edit_storyboard: "修改分镜", edit_drawing: "修改绘图", bind_asset: "绑定素材", canvas_undo: "撤销", canvas_redo: "重做", create_character: "创建角色卡", plan_step: "计划",
+    add_node: "新增", update_node: "修改", delete_node: "删除", duplicate_node: "复制", connect_nodes: "连线", delete_connection: "断开连线", update_connection: "重连", set_parent: "分组", replace_text: "编辑正文", reorder_nodes: "调整顺序", reorder_rows: "调整行序", arrange_nodes: "整理", generate_media: "生成", create_storyboard: "创建分镜", edit_storyboard: "修改分镜", edit_drawing: "修改绘图", bind_asset: "绑定素材", create_character: "创建角色卡", plan_step: "计划",
     // director 工具：后端审批卡沿用预演场景的 operation 名；读取只出现在兜底卡里。
     director_read: "读取场景", previs_scene_create: "创建场景", previs_apply_patch: "修改场景", director_preview: "预览",
 };
@@ -164,7 +164,6 @@ export function agentApprovalPresentation(detail: unknown): AgentApprovalPresent
     if (name === "canvas_apply_ops") return canvasFallback(args);
     if (name === "canvas_edit_drawing") return { source: "fallback", kind: "canvas_mutation", title: "确认绘图修改", description: "Agent 准备修改绘图原生记录；批准后才会写入画布。", items: [{ operation: "edit_drawing", nodeTitle: `目标（引用 ${shortReference(args?.nodeId)}）`, summary: `修改绘图的 ${Array.isArray(args?.operations) ? args.operations.length : 0} 个原生记录` }] };
     if (name === "canvas_bind_asset") return { source: "fallback", kind: "canvas_mutation", title: "确认替换素材", description: "Agent 准备使用素材库内容替换节点；批准后才会写入画布。", items: [{ operation: "bind_asset", nodeTitle: `目标（引用 ${shortReference(args?.nodeId)}）`, summary: "替换目标节点的素材内容" }] };
-    if (name === "canvas_undo" || name === "canvas_redo") return { source: "fallback", kind: "canvas_history", title: `${name === "canvas_undo" ? "撤销" : "重做"}画布操作`, description: "批准后恢复当前运行的画布历史快照。", items: [{ operation: name, summary: `${name === "canvas_undo" ? "撤销" : "重做"}本次运行的最新画布操作` }] };
     if (name === "canvas_create_character") return { source: "fallback", kind: "canvas_mutation", title: "确认创建角色卡", description: "批准后创建角色库记录并放置画布节点。", items: [{ operation: "create_character", nodeTitle: text(args?.name, 120) || "角色卡", summary: `创建角色卡《${text(args?.name, 120) || "角色卡"}》` }] };
     if (name === "generate_media") return mediaFallback(args, payload);
     if (name === "director") return directorFallback(args);

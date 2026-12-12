@@ -1,5 +1,10 @@
 # canvas 命令事件公共读面设计（PR189 D1）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：文中「app 转发（新文件）」的实现切片；`internal/app` 已删除，路由与读面在 `backend/internal/canvas/commands` + `handler`。
+> 仍有效：`after/epoch/limit` 参数规则、四值 `catchUpState`、`nextCursor` 不透明口径（与契约 §3/§4 一致）。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 日期：2026-12-06
 > 状态：**D1 设计定稿，待独立复审**。本文固化 D1 的端点合同、Envelope 完整字段表、追赶分类与鉴权/可见面裁决；实现与测试随 D1 提交复审。
 > 基线 commit：`6a19bbe6a31d24ab56f75b7bada559a4d99f4005`（D0 已闭合：`429d781fa` → `17b8b7553`）。

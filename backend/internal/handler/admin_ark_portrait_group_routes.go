@@ -2,12 +2,12 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/ark"
 )
 
-func registerAdminArkPortraitGroupRoutes(r *gin.RouterGroup, svc *service.Service) {
-	r.GET("/admin/ark-portraits/groups", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+func registerAdminArkPortraitGroupRoutes(r *gin.RouterGroup, ports ArkPorts) {
+	r.GET("/admin/ark-portraits/groups", arkPortGuard(ports.AdminGroups), func(c *gin.Context) {
+		user, err := arkCurrentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -17,7 +17,7 @@ func registerAdminArkPortraitGroupRoutes(r *gin.RouterGroup, svc *service.Servic
 			failService(c, err)
 			return
 		}
-		result, err := svc.AdminArkGroups(user, service.AdminArkGroupQuery{
+		result, err := ports.AdminGroups.AdminArkGroups(user, ark.AdminArkGroupQuery{
 			Kind: c.Query("kind"), Scope: c.Query("scope"), Expiry: c.Query("expiry"), Keyword: c.Query("keyword"), Page: page, PageSize: pageSize,
 		})
 		if err != nil {
@@ -26,60 +26,60 @@ func registerAdminArkPortraitGroupRoutes(r *gin.RouterGroup, svc *service.Servic
 		}
 		ok(c, result)
 	})
-	r.POST("/admin/ark-portraits/groups", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+	r.POST("/admin/ark-portraits/groups", arkPortGuard(ports.AdminGroups), func(c *gin.Context) {
+		user, err := arkCurrentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		var req service.AdminArkGroupCreateRequest
+		var req ark.AdminArkGroupCreateRequest
 		if !bindArkJSON(c, &req) {
 			return
 		}
-		group, err := svc.AdminCreateArkGroup(c.Request.Context(), user, req)
+		group, err := ports.AdminGroups.AdminCreateArkGroup(c.Request.Context(), user, req)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"group": group})
 	})
-	r.GET("/admin/ark-portraits/groups/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+	r.GET("/admin/ark-portraits/groups/:id", arkPortGuard(ports.AdminGroups), func(c *gin.Context) {
+		user, err := arkCurrentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		group, err := svc.AdminArkGroup(user, c.Param("id"))
+		group, err := ports.AdminGroups.AdminArkGroup(user, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"group": group})
 	})
-	r.PATCH("/admin/ark-portraits/groups/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+	r.PATCH("/admin/ark-portraits/groups/:id", arkPortGuard(ports.AdminGroups), func(c *gin.Context) {
+		user, err := arkCurrentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		var req service.AdminArkGroupUpdateRequest
+		var req ark.AdminArkGroupUpdateRequest
 		if !bindArkJSON(c, &req) {
 			return
 		}
-		group, err := svc.AdminUpdateArkGroup(user, c.Param("id"), req)
+		group, err := ports.AdminGroups.AdminUpdateArkGroup(user, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"group": group})
 	})
-	r.DELETE("/admin/ark-portraits/groups/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+	r.DELETE("/admin/ark-portraits/groups/:id", arkPortGuard(ports.AdminGroups), func(c *gin.Context) {
+		user, err := arkCurrentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.AdminDeleteArkGroup(c.Request.Context(), user, c.Param("id")); err != nil {
+		if err := ports.AdminGroups.AdminDeleteArkGroup(c.Request.Context(), user, c.Param("id")); err != nil {
 			failService(c, err)
 			return
 		}

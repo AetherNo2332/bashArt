@@ -1,7 +1,8 @@
 import { nanoid } from "nanoid";
 
 import { attachNodeToStoryboardRow } from "@/lib/canvas/canvas-project-domain";
-import { canvasGenerationMode, readNodeGenerationSpec, validateGenerationSpec, type GenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
+import { REFERENCE_INPUT_KINDS_BY_TYPE, REFERENCE_SOURCE_POLICIES, REFERENCE_TARGET_POLICIES, type CanvasReferenceInputKind } from "@/lib/canvas/capability-manifest";
+import { canvasGenerationMode, readNodeGenerationSettings, validateGenerationSettings, type GenerationSettings, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
 
 /**
@@ -18,7 +19,7 @@ export type ReferenceGraph = { nodes: CanvasNodeData[]; connections: CanvasConne
 export type ReferenceConnectionChange = { kind: "add" | "remove"; connection: CanvasConnection };
 type Line = Omit<ReferenceConnection, "id">;
 type LineBinding = Pick<ReferenceBinding, "id" | "nodeId" | "role">;
-type InputKind = "text" | "image" | "video" | "audio" | "character";
+type InputKind = CanvasReferenceInputKind;
 type LineId = (line: Line) => string;
 
 /** Same refusals as the fork editor: the line is drawn by another field, so deleting it here would only redraw it. */
@@ -31,44 +32,12 @@ export class ReferenceLineOwnedError extends Error {
     }
 }
 
-// Mirrors backend capability.BuiltinRegistry: InputKind, CanSource / CanReference and the target policy.
-// generation-contract.generated.ts carries no per-node slot table, and web/ cannot import backend files at build time.
-const SOURCE_KINDS: Record<string, { kind: InputKind; canSource: boolean; canReference: boolean }> = {
-    text: { kind: "text", canSource: true, canReference: false },
-    markdown: { kind: "text", canSource: true, canReference: false },
-    skill: { kind: "text", canSource: true, canReference: false },
-    svg: { kind: "text", canSource: true, canReference: false },
-    html: { kind: "text", canSource: true, canReference: false },
-    image: { kind: "image", canSource: true, canReference: true },
-    video: { kind: "video", canSource: true, canReference: true },
-    audio: { kind: "audio", canSource: true, canReference: true },
-    character: { kind: "character", canSource: true, canReference: true },
-};
-// backend InputKind after completeBuiltinEditableFields; storyboard scopes bind any node that has one.
-const INPUT_KINDS: Record<string, InputKind> = {
-    ...Object.fromEntries(Object.entries(SOURCE_KINDS).map(([type, item]) => [type, item.kind])),
-    chart: "text",
-    script: "text",
-    "batch-table": "text",
-    drawing: "image",
-    panorama: "image",
-    compare: "image",
-    colorgrade: "image",
-    "media-conversion": "image",
-};
-const TARGETS: Record<string, { field: "generation" | "node"; accepts: InputKind[]; max?: number }> = {
-    image: { field: "generation", accepts: ["text", "image", "character"] },
-    video: { field: "generation", accepts: ["text", "image", "video", "audio", "character"] },
-    audio: { field: "generation", accepts: ["text", "character"], max: 1 },
-    config: { field: "generation", accepts: ["text", "image", "video", "audio", "character"] },
-    svg: { field: "node", accepts: ["text"] },
-    html: { field: "node", accepts: ["text"] },
-    chart: { field: "node", accepts: ["text"] },
-    panorama: { field: "node", accepts: ["image"], max: 1 },
-    compare: { field: "node", accepts: ["image"], max: 2 },
-    colorgrade: { field: "node", accepts: ["image"], max: 1 },
-    "media-conversion": { field: "node", accepts: ["image", "video"], max: 1 },
-};
+// 单一事实源：canvas-capability.generated.json（B2 golden，CI 比对）。
+// InputKind / canSource / canReference / acceptedInputKinds / maxInputCount 全部经 capability-manifest 从生成物派生；
+// 这里只保留参考字段协议覆盖范围（哪些类型参与），不再手写能力镜像。
+const SOURCE_KINDS: Readonly<Record<string, { kind: InputKind; canSource: boolean; canReference: boolean }>> = REFERENCE_SOURCE_POLICIES;
+const INPUT_KINDS: Readonly<Record<string, InputKind>> = REFERENCE_INPUT_KINDS_BY_TYPE;
+const TARGETS: Readonly<Record<string, { field: "generation" | "node"; accepts: InputKind[]; max?: number }>> = REFERENCE_TARGET_POLICIES;
 
 export function referenceFieldsEnabled(version: unknown) {
     return version === REFERENCE_FIELDS_VERSION;
@@ -116,13 +85,18 @@ function twinKey(edge: Pick<CanvasConnection, "fromNodeId" | "toNodeId" | "fromH
 /** Mirrors backend references.scopesFor; batch rows keep their own cell projection. */
 function ownerScoped(node: CanvasNodeData) {
     if (node.type === "batch-table") return false;
-    return node.type === "script" || node.metadata?.generationSpec != null || node.metadata?.inputBindings !== undefined;
+    return node.type === "script" || node.metadata?.generationSettings != null || node.metadata?.inputBindings !== undefined;
 }
 
+/**
+ * 画布连线声明只认 node 作用域 inputBindings（设计 §2 / §10 批次5）。
+ * generationSettings.referenceBindings 是冻结函数产出的「本次生成实际绑定」，
+ * 不再承担画布连线声明；生成绑定由 buildGenerationSubmission 从设定域产出。
+ */
 function declaredBindings(node: CanvasNodeData): ReferenceBinding[] | undefined {
     const metadata = node.metadata;
-    if (metadata?.generationSpec != null) return Array.isArray(metadata.generationSpec.referenceBindings) ? metadata.generationSpec.referenceBindings : [];
-    return metadata?.inputBindings;
+    if (metadata?.inputBindings !== undefined) return Array.isArray(metadata.inputBindings) ? metadata.inputBindings : [];
+    return undefined;
 }
 
 // backend bindNode for storyboard scopes: text-kind sources are source text, characters and media are references.
@@ -242,19 +216,23 @@ export function projectCanvasReferenceConnections<T extends { nodes: CanvasNodeD
     return connections === project.connections ? project : { ...project, connections };
 }
 
-function withBindings(node: CanvasNodeData, bindings: ReferenceBinding[], spec?: GenerationSpec): CanvasNodeData {
+/**
+ * 画布连线声明统一写 node 作用域 inputBindings（设计 §2 / §10 批次5）。
+ * generationSettings.referenceBindings 由冻结函数产出、只表达本次生成实际绑定，
+ * 不再是用户拖线的落点；spec 参数保留仅为兼容签名，不再决定写入位置。
+ */
+function withBindings(node: CanvasNodeData, bindings: ReferenceBinding[], _spec?: GenerationSettings): CanvasNodeData {
     const ordered = bindings.map((binding, order) => ({ ...binding, order }));
-    if (spec) return { ...node, metadata: { ...node.metadata, generationSpec: validateGenerationSpec({ ...spec, referenceBindings: ordered }) } };
     return { ...node, metadata: { ...node.metadata, inputBindings: ordered } };
 }
 
 // A generation target without a stored contract gets one derived from its current fields, as the editor does on prompt edits.
-function targetSpec(node: CanvasNodeData): GenerationSpec | undefined {
-    if (node.metadata?.generationSpec != null) return validateGenerationSpec(node.metadata.generationSpec);
-    if (node.type !== "config") return readNodeGenerationSpec(node);
+function targetSpec(node: CanvasNodeData): GenerationSettings | undefined {
+    if (node.metadata?.generationSettings != null) return validateGenerationSettings(node.metadata.generationSettings);
+    if (node.type !== "config") return readNodeGenerationSettings(node);
     const mode = canvasGenerationMode(node.metadata?.generationMode || "image");
     if (!mode) return undefined;
-    return validateGenerationSpec({ version: 1, mode, prompt: node.metadata?.composerContent || node.metadata?.prompt || "", options: {}, referenceBindings: [], textInputMode: "prompt-only" });
+    return validateGenerationSettings({ version: 1, mode, prompt: node.metadata?.prompt || "", options: {}, referenceBindings: [], textInputMode: "prompt-only" });
 }
 
 // Declared input edges must stay acyclic, otherwise the next server reconcile rejects the whole document.
@@ -285,19 +263,22 @@ function addNodeInput(nodes: CanvasNodeData[], source: CanvasNodeData, target: C
     if (!policy || !kind || !policy.accepts.includes(kind.kind)) return nodes;
     const role = kind.kind === "text" ? "source-text" : "reference";
     if (role === "reference" ? !kind.canReference : !kind.canSource) return nodes;
-    let spec: GenerationSpec | undefined;
+    // 连线声明统一落在 inputBindings；合同是否存在只用于确认目标是生成节点，
+    // 不再作为声明的读取/写入位置。
+    let spec: GenerationSettings | undefined;
     try {
-        spec = target.metadata?.inputBindings !== undefined && target.metadata?.generationSpec == null ? undefined : policy.field === "generation" ? targetSpec(target) : undefined;
+        spec = policy.field === "generation" ? targetSpec(target) : undefined;
     } catch {
         return nodes;
     }
-    if (policy.field === "generation" && !spec && target.metadata?.inputBindings === undefined) return nodes;
-    const current = spec ? spec.referenceBindings : target.metadata?.inputBindings || [];
+    if (policy.field === "generation" && !spec) return nodes;
+    const current = declaredBindings(target) ?? [];
     if (current.some((binding) => binding.nodeId === source.id)) return nodes;
     const sources = new Set([...current.flatMap((binding) => (binding.nodeId ? [binding.nodeId] : [])), source.id]);
     if (policy.max && sources.size > policy.max) return nodes;
     if (createsCycle(nodes, source.id, target.id)) return nodes;
-    const mediaType = kind.kind === "character" ? "image" : kind.kind;
+    // character 与 shortplay-asset 在参考图里都按图片参与生成，合同 mediaType 没有独立取值。
+    const mediaType = kind.kind === "character" || kind.kind === "shortplay-asset" ? "image" : kind.kind;
     const binding: ReferenceBinding = { id: `node:${source.id}`, nodeId: source.id, mediaType, role, order: current.length, resolution: "latest" };
     return nodes.map((node) => (node.id === target.id ? withBindings(node, [...current, binding], spec) : node));
 }
@@ -333,7 +314,7 @@ function removeInput(nodes: CanvasNodeData[], edge: CanvasConnection): CanvasNod
     }
     const current = declaredBindings(target);
     if (!current?.some((binding) => binding.nodeId === source.id)) return nodes;
-    const spec = target.metadata?.generationSpec != null ? validateGenerationSpec(target.metadata.generationSpec) : undefined;
+    const spec = target.metadata?.generationSettings != null ? validateGenerationSettings(target.metadata.generationSettings) : undefined;
     return nodes.map((node) =>
         node.id === target.id
             ? withBindings(
@@ -405,7 +386,7 @@ export function pruneReferenceFields(nodes: CanvasNodeData[], removedIds: Set<st
         const current = node.type === "script" ? undefined : declaredBindings(node);
         if (!current?.some((binding) => binding.nodeId && removedIds.has(binding.nodeId))) return node;
         changed = true;
-        const spec = node.metadata?.generationSpec != null ? validateGenerationSpec(node.metadata.generationSpec) : undefined;
+        const spec = node.metadata?.generationSettings != null ? validateGenerationSettings(node.metadata.generationSettings) : undefined;
         return withBindings(
             node,
             current.filter((binding) => !binding.nodeId || !removedIds.has(binding.nodeId)),

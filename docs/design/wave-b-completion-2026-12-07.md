@@ -1,5 +1,11 @@
 # Wave B 收口记录（2026-12-07）
 
+> **现状校正（2026-12-11）**：本文件是历史施工快照，保留当时的批次、数字与证据，不再作为现状依据。
+> 「`internal/app` 是迁移债务容器 / 待清零 / 现有 624 个生产文件」已被 step 18（提交 `9aada8da2`）推翻：`backend/internal/app` 目录已删除，`app_shrink_baseline.json` 现为 `{"version":2,"target":0,"files":[]}`，语义是「不得再出现该目录的生产文件」。
+> 「service 是 app 的别名层」同样失效：`internal/service` 现直接别名到域包与能力包门面（`aliases_*.go` 共 16 个文件）。
+> 角色划分改由 `backend/internal/architecture/package_roles.go` 登记：foundation 13 包 / 115 文件、capability 43 / 700、business_domain 11 / 730、agent 5 / 247；未登记的新顶层包直接失败。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 仓库：`AetherNo2332/bashArt`
 > PR：`#4`
 > Wave A 基线：`5c76059f501d729e9618c19631ccd773793d05e0`
@@ -17,7 +23,7 @@
 
 - 合并顺序：B2a → B2b → B1；三路均以 `5c76059f5` 为起点，写域零重叠。
 - 合并后再由负责人提交 `0ae95267f`：修正 `AgentToolSchemaArtifact` 别名落点、下调基线。
-- `internal/app` 生产文件数保持 **624**，未新增/删除文件；Wave B 相关 `app` 变更合计 **21 文件，+475 / -2872 行**。
+- `internal/app` 生产文件数保持 **624**（2026-12-07 历史值；该目录已于 step 18 删除），未新增/删除文件；Wave B 相关 `app` 变更合计 **21 文件，+475 / -2872 行**。
 - 四个目标包合计新增 **34 文件，+5589 行**（含单测）。
 - 未触碰 `admin_storage_delete.go`、`provider_resource_helpers.go`、`task_media_*.go`、`media_*.go`、`video_*.go`、`admin_agent_skill_defaults.go`、其余 `agent_*.go` 与 Wave D/E 文件。
 
@@ -48,7 +54,7 @@
   - 删除 8 条已解决额度：`agent_tool_catalog.go:signature:AgentToolSchemaArtifact.Tools`、`workflow_provider.go`（1）、`workflow_provider_outputs.go`（2）、`workflow_provider_values.go`（4）。
   - 下调 4 条：`resource_delete.go:deleteUserAssetsWithResources` complexity 55→31 / lines 188→127；`resource_generated.go:persistGeneratedMediaValueMode` 24→21；`storage_migration.go:MigrateLegacyStorage` lines 152→151。
   - 新增 0 条；`baseline-moves.json` 无变更。
-- `app_shrink_baseline.json`：624 条保持不变。
+- `app_shrink_baseline.json`：624 条保持不变（历史值；现为 target 0 / files []）。
 - `internal/service/aliases_agent_tool_catalog.go`：`AgentToolSchemaArtifact` 直接别名到 `internal/tools`，避免在 app 的 agent 作用域重新暴露 map 类型。
 - `VERSION` / `CHANGELOG.md` / `docs/**`：本波不改，留 Wave C 总收口统一处理。
 

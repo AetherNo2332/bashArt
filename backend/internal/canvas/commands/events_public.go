@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/eventsync"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -53,11 +54,8 @@ type CanvasEventQuery struct {
 // GET /canvas-projects/:id 返回的原始文档 JSON 一致；内部 Snapshot 的
 // entityVersions/entityGenerations/protocolVersion 等写面字段一律不出现。
 type CanvasEventReset struct {
-	CanvasID      string          `json:"canvasId"`
-	DocumentEpoch string          `json:"documentEpoch"`
-	Revision      int64           `json:"revision"`
-	EventSeq      int64           `json:"eventSeq"`
-	Document      json.RawMessage `json:"document"`
+	CanvasWatermark
+	Document json.RawMessage `json:"document"`
 }
 
 // CanvasEvent 是一条命令事件的可见投影（白名单，裁决 D1-7）。
@@ -65,14 +63,24 @@ type CanvasEventReset struct {
 // expectedVersions、protocolVersion（合同 §4-6/§6-9）；actorKind 沿用二值
 // 语义（"agent"=Agent 写、空=浏览器/程序投影写，裁决 D1-12）。
 type CanvasEvent struct {
-	EventSeq      int64             `json:"eventSeq"`
-	DocumentEpoch string            `json:"documentEpoch"`
-	Revision      int64             `json:"revision"`
-	OperationID   string            `json:"operationId"`
-	ActorKind     string            `json:"actorKind,omitempty"`
-	Changes       ChangeSet         `json:"changes"`
-	Reset         *CanvasEventReset `json:"reset,omitempty"`
-	OccurredAt    time.Time         `json:"occurredAt"`
+	EventWatermark
+	OperationID string            `json:"operationId"`
+	ActorKind   string            `json:"actorKind,omitempty"`
+	Changes     ChangeSet         `json:"changes"`
+	Reset       *CanvasEventReset `json:"reset,omitempty"`
+	OccurredAt  time.Time         `json:"occurredAt"`
+}
+
+// NewCanvasEvent 是公共事件白名单的唯一构造路径：只接收已构造的水位，
+// 不夹带 inverse/clientId/actorId/entityVersions/entityGenerations 等内部字段。
+func NewCanvasEvent(watermark EventWatermark, operationID, actorKind string, changes ChangeSet, occurredAt time.Time) CanvasEvent {
+	return CanvasEvent{
+		EventWatermark: watermark,
+		OperationID:    operationID,
+		ActorKind:      actorKind,
+		Changes:        changes,
+		OccurredAt:     occurredAt,
+	}
 }
 
 // CanvasEventPage 是公共读面响应 data：权威水位四要素（★合同 §4-1）+
@@ -80,14 +88,11 @@ type CanvasEvent struct {
 // 字符串，形态允许未来内嵌 epoch）；null=已到权威 eventSeq 水位。
 // 零行≠同步完成：客户端必须核对权威 eventSeq 水位。
 type CanvasEventPage struct {
-	CanvasID      string                  `json:"canvasId"`
-	DocumentEpoch string                  `json:"documentEpoch"`
-	Revision      int64                   `json:"revision"`
-	EventSeq      int64                   `json:"eventSeq"`
-	Events        []CanvasEvent           `json:"events"`
-	NextCursor    *string                 `json:"nextCursor"`
-	CatchUpState  CanvasEventCatchUpState `json:"catchUpState"`
-	Reset         *CanvasEventReset       `json:"reset,omitempty"`
+	CanvasWatermark
+	Events       []CanvasEvent           `json:"events"`
+	NextCursor   *string                 `json:"nextCursor"`
+	CatchUpState CanvasEventCatchUpState `json:"catchUpState"`
+	Reset        *CanvasEventReset       `json:"reset,omitempty"`
 }
 
 // ReadCanvasEventPage 提供画布命令事件的公共读面：同一事务内取权威水位、
@@ -103,7 +108,7 @@ func (s *Service) ReadCanvasEventPage(ctx context.Context, p identity.Principal,
 	if err := validateCanvasEventQuery(query.After, limit, epoch); err != nil {
 		return CanvasEventPage{}, err
 	}
-	out := CanvasEventPage{CanvasID: canvasID, Events: []CanvasEvent{}}
+	out := CanvasEventPage{Events: []CanvasEvent{}}
 	err := s.repo.CommandTransaction(ctx, func(tx *repository.Repository) error {
 		if err := s.authorize(ctx, tx, p, canvasID, "canvas.read"); err != nil {
 			return err
@@ -144,15 +149,13 @@ func (s *Service) readCanvasEventPage(tx *repository.Repository, p identity.Prin
 	if watermark.Deleted {
 		return CanvasEventPage{}, failure("entity_deleted", "画布已删除")
 	}
+	authority := NewCanvasWatermark(canvasID, watermark.Epoch, watermark.Canvas.Revision, watermark.EventSeq)
 	page := CanvasEventPage{
-		CanvasID:      canvasID,
-		DocumentEpoch: watermark.Epoch,
-		Revision:      watermark.Canvas.Revision,
-		EventSeq:      watermark.EventSeq,
-		Events:        []CanvasEvent{},
-		CatchUpState:  CanvasEventCatchUpContiguous,
+		CanvasWatermark: authority,
+		Events:          []CanvasEvent{},
+		CatchUpState:    CanvasEventCatchUpContiguous,
 	}
-	if epoch != "" && epoch != watermark.Epoch {
+	if epoch != "" && epoch != authority.DocumentEpoch {
 		// 世代不一致：不续传，直接给权威 reset 参照（设计 §3.5）。
 		reset, err := authoritativeCanvasEventReset(tx, watermark)
 		if err != nil {
@@ -183,7 +186,7 @@ func (s *Service) readCanvasEventPage(tx *repository.Repository, p identity.Prin
 		}
 		page.Events = append(page.Events, event)
 	}
-	if len(rows) > 0 && rows[len(rows)-1].Sequence < watermark.EventSeq {
+	if len(rows) > 0 && rows[len(rows)-1].Sequence < authority.EventSeq {
 		// 未达权威水位：nextCursor=本页最后 sequence 的十进制字符串（不透明游标）。
 		cursor := strconv.FormatInt(rows[len(rows)-1].Sequence, 10)
 		page.NextCursor = &cursor
@@ -194,15 +197,17 @@ func (s *Service) readCanvasEventPage(tx *repository.Repository, p identity.Prin
 // canvasEventCatchUpState 对一页事件做追赶分类（设计 §3.5 映射）。
 // missingOrStale 判定路径保留但现状恒不可达：命令事件没有任何清理/保留期
 // （设计 D1-4），rows[0].Sequence 即当前可追溯下界，水位之前不会缺行。
+// 缺口判定本身下沉到 eventsync.PageHasGap，与 L3 适配器共用同一份规则；
+// 本函数只负责把它映射成本域枚举，不再内联比较条件。
 func canvasEventCatchUpState(rows []model.CanvasCommandEvent, watermark repository.CanvasEventsWatermark, after int64) CanvasEventCatchUpState {
-	switch {
-	case len(rows) == 0 && watermark.EventSeq > after:
-		return CanvasEventCatchUpMissingOrStale
-	case len(rows) > 0 && rows[0].Sequence > after+1:
-		return CanvasEventCatchUpMissingOrStale
-	default:
-		return CanvasEventCatchUpContiguous
+	firstRowSeq := int64(0)
+	if len(rows) > 0 {
+		firstRowSeq = rows[0].Sequence
 	}
+	if eventsync.PageHasGap(after, watermark.EventSeq, len(rows), firstRowSeq) {
+		return CanvasEventCatchUpMissingOrStale
+	}
+	return CanvasEventCatchUpContiguous
 }
 
 // authoritativeCanvasEventReset 用权威画布状态构建公共 reset 参照；
@@ -214,11 +219,8 @@ func authoritativeCanvasEventReset(tx *repository.Repository, watermark reposito
 		return nil, err
 	}
 	return &CanvasEventReset{
-		CanvasID:      watermark.Canvas.ID,
-		DocumentEpoch: watermark.Epoch,
-		Revision:      watermark.Canvas.Revision,
-		EventSeq:      watermark.EventSeq,
-		Document:      document,
+		CanvasWatermark: NewCanvasWatermark(watermark.Canvas.ID, watermark.Epoch, watermark.Canvas.Revision, watermark.EventSeq),
+		Document:        document,
 	}, nil
 }
 
@@ -231,26 +233,18 @@ func publicCanvasEvent(row *model.CanvasCommandEvent) (CanvasEvent, error) {
 	if err := json.Unmarshal([]byte(row.EventJSON), &receipt); err != nil {
 		return CanvasEvent{}, err
 	}
-	event := CanvasEvent{
-		EventSeq:      row.Sequence,
-		DocumentEpoch: row.Epoch,
-		Revision:      receipt.Revision,
-		OperationID:   row.OperationID,
-		ActorKind:     receipt.ActorKind,
-		Changes:       receipt.Changes,
-		OccurredAt:    row.CreatedAt,
-	}
+	event := NewCanvasEvent(
+		NewEventWatermark(row.Epoch, receipt.Revision, row.Sequence),
+		row.OperationID, receipt.ActorKind, receipt.Changes, row.CreatedAt,
+	)
 	if receipt.Reset != nil {
 		document, err := json.Marshal(receipt.Reset.Document)
 		if err != nil {
 			return CanvasEvent{}, err
 		}
 		event.Reset = &CanvasEventReset{
-			CanvasID:      receipt.Reset.CanvasID,
-			DocumentEpoch: receipt.Reset.DocumentEpoch,
-			Revision:      receipt.Reset.Revision,
-			EventSeq:      receipt.Reset.EventSeq,
-			Document:      document,
+			CanvasWatermark: receipt.Reset.Watermark(),
+			Document:        document,
 		}
 	}
 	return event, nil

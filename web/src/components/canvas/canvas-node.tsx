@@ -35,6 +35,7 @@ import { useCanvasNodeActions } from "./canvas-node-action-context";
 import { CanvasImageLayerControls } from "./canvas-image-layer-controls";
 
 import { canvasThemes } from "@/lib/canvas-theme";
+import { getFieldSpec, isFieldVisible } from "@/lib/canvas/capability-manifest";
 import type { CanvasNodeRenderLOD } from "@/lib/canvas/canvas-node-lod";
 import { canvasConnectionTilt } from "@/lib/canvas/canvas-connection-tilt";
 import { storyboardMinNodeHeight } from "@/lib/canvas/canvas-storyboard-layout";
@@ -156,6 +157,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     const [isEditingTitle, setIsEditingTitle] = useState(false);
     const [titleDraft, setTitleDraft] = useState(data.title);
     const { download: downloadNode, duplicate: duplicateNode, deleteNode, openMediaVersions, dramaStaleNodeIds, refreshFromDrama } = useCanvasNodeActions();
+    // manifest 暂缺 metadata.content（生成结果/媒体结果）字段声明，待后端声明；媒体结果判定保留前端专有口径。
     const hasImageContent = data.type === CanvasNodeType.Image && Boolean(data.metadata?.content);
     const hasVideoContent = data.type === CanvasNodeType.Video && Boolean(data.metadata?.content);
     const hasAudioContent = data.type === CanvasNodeType.Audio && Boolean(data.metadata?.content || data.metadata?.storageKey);
@@ -176,6 +178,11 @@ export const CanvasNode = React.memo(function CanvasNode({
     const nodeState = isFocusRelated ? "focus" : isConnectionTarget ? "target" : isSelected ? "selected" : isRelated && !isBatchChild ? "related" : "idle";
     const showOutputConnection = getNodeDefinition(data.type)?.showOutputConnection !== false;
     const assetTags = data.metadata?.assetTags?.filter((tag) => tag.trim()) || [];
+    // 字段可见/可编辑口径来自 manifest；plugin 类型未被 manifest 覆盖时保留前端 UI 自身能力。
+    const assetTagsSpec = getFieldSpec(data.type, "metadata.assetTags");
+    const assetTagsVisible = !assetTagsSpec || isFieldVisible(data.type, "metadata.assetTags");
+    // Fields.Editable 是 UI 可编辑口径；text.content.writable=false 只是 patch 通道权限，不剥夺就地编辑。
+    const inlineContentEditable = getFieldSpec(data.type, "metadata.content")?.editable === true;
     const scriptMinHeight = data.type === CanvasNodeType.Script ? storyboardMinNodeHeight(data.metadata?.storyboardComposerHeight) : null;
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const nodeRef = useRef<HTMLDivElement>(null);
@@ -336,7 +343,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                         onOpenTextEditor?.(data);
                         return;
                     }
-                    if (readOnly || data.metadata?.locked || data.type !== CanvasNodeType.Text) return;
+                    if (readOnly || data.metadata?.locked || data.type !== CanvasNodeType.Text || !inlineContentEditable) return;
                     event.stopPropagation();
                     setIsEditingContent(true);
                 }}
@@ -389,7 +396,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                     />
                 </div>
 
-                {showChrome && data.type === CanvasNodeType.Text && data.metadata?.workflowKind !== "character" && !readOnly ? (
+                {showChrome && data.type === CanvasNodeType.Text && data.metadata?.workflowKind !== "character" && !readOnly && inlineContentEditable ? (
                     <div
                         className={`absolute bottom-[10%] left-1/2 z-[var(--node-z-overlay)] -translate-x-1/2 motion-safe:transition motion-safe:duration-200 ${isSelected ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-3 opacity-0"}`}
                         onMouseDown={(event) => event.stopPropagation()}
@@ -454,7 +461,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                         <BatchChildActionButton theme={theme} label={data.metadata?.imageLayerGroup ? "下载合成图" : "下载主图"} icon={<Download className="size-3.5" />} onClick={() => downloadNode?.(data)} />
                     </div>
                 ) : null}
-                {showChrome && (assetTags.length || showProducedModel || (showImageInfo && hasImageContent)) ? (
+                {showChrome && ((assetTagsVisible && assetTags.length) || showProducedModel || (showImageInfo && hasImageContent)) ? (
                     <div className={`pointer-events-none absolute inset-x-3 z-[var(--node-z-overlay)] flex items-end justify-between gap-2 ${mediaActive && hasVideoContent ? "bottom-16" : "bottom-3"}`}>
                         <div className="flex min-w-0 items-end gap-1">
                             {assetTags.length ? <AssetTagBadges tags={assetTags} theme={theme} /> : null}

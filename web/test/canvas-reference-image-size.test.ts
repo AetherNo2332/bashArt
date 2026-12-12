@@ -43,7 +43,12 @@ function aspectRatioConfig() {
 }
 
 function imageNode(id: string, metadata?: CanvasNodeMetadata, width = 340, height = 240): CanvasNodeData {
-    return { id, type: CanvasNodeType.Image, title: id, position: { x: 0, y: 0 }, width, height, metadata };
+    // cutover 后节点都带合同：把用例显式给出的尺寸/质量写进 options，门面只读 spec。
+    const options: Record<string, unknown> = {};
+    if (typeof metadata?.size === "string") options.size = metadata.size;
+    if (typeof metadata?.quality === "string") options.quality = metadata.quality;
+    const spec = { version: 1, mode: "image", prompt: "", options, referenceBindings: [], textInputMode: "append-sources" };
+    return { id, type: CanvasNodeType.Image, title: id, position: { x: 0, y: 0 }, width, height, metadata: { ...metadata, generationSettings: spec } as CanvasNodeMetadata };
 }
 
 describe("图生图默认跟随参考图比例", () => {

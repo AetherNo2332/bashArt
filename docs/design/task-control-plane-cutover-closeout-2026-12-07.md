@@ -1,5 +1,10 @@
 # `task` 控制面 0→1 收口与 CI 基线修绿记录（2026-12-07）
 
+> **现状校正（2026-12-11）**：本文是 2026-12-07 的收口与修绿记录，验证命令中的 `./internal/app` 已不可执行（该目录于 step 18 删除）。
+> 文中「以 CI 同款四片结果为准」的验收口径失效：`scripts/go-test-shard.mjs` 仍按 `./internal/app` 取测试列表，`go list ./internal/app` 会报 directory not found；四 app 分片不能再作为有效验收依据。
+> 「`canvas` 首个真实消费者接入控制面」的结论仍然成立，消费侧现为 `internal/taskadapters/canvas`。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 仓库：`AetherNo2332/bashArt`
 > PR：`#4`
 > 起点（Wave C 收口）：`7861d1ad810b8f7e54b3d645eef0e5d6eead5ee2`
@@ -77,7 +82,7 @@
 | `cd backend && go vet ./...` | 通过，`exit=0` |
 | `go test -count=1 ./internal/architecture ./internal/identity/... ./internal/authz/... ./internal/canvas/... ./internal/task/... ./internal/taskadapters/canvas/... ./internal/taskcenter/...` | 全部 `ok` |
 | `go test -count=1 ./internal/repository -run 'Control\|Binding\|Canvas\|Claim\|Worker\|Grant'` | `ok` |
-| `go test -count=1 ./internal/app -run 'Canvas\|Storyboard\|TaskWorker\|CreationCanvas\|TaskControl'`（S4 工作树） | `ok 86.3s`；集成层的 app 全量由下方四片覆盖 |
+| `go test -count=1 ./internal/app -run 'Canvas\|Storyboard\|TaskWorker\|CreationCanvas\|TaskControl'`（S4 工作树） | `ok 86.3s`（`./internal/app` 已于 step 18 删除，该命令不再可执行）；集成层全量由下方四片覆盖 |
 | `node scripts/go-test-shard.mjs 1..4` | 4/4 `exit=0`（每片 `-timeout=20m`） |
 | `rg "ServiceOptions\{\}" internal/` | 生产代码 0 条（仅测试） |
 | `rg "OwnerScopes\(\)" internal/app/` | 0 条 |
@@ -88,5 +93,5 @@
 - 未跑真实 PostgreSQL：`SKIP LOCKED`、迁移重复/回滚、混合队列的 PG 版本均未实测。
 - 未跑真实数据库端到端：canvas 提交→worker 领取→终态→sink 物化的生产链路仍需在真实 PostgreSQL/Redis 环境验收。
 - 未跑真实模型/Worker/浏览器：本波只验证控制面契约、事务和路由。
-- `internal/app` 全量测试未单进程跑完；以 CI 同款四片结果为准。
+- `internal/app` 全量测试未单进程跑完；以 CI 同款四片结果为准（2026-12-11 失效：分片脚本仍指向已删除的 `./internal/app`）。
 - Wave D（drama/shortplay/ecommerce/project/creation）与 Wave E（cloud_agent）未提前接入。

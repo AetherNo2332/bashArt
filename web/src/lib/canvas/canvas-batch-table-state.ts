@@ -67,12 +67,11 @@ export function prepareCanvasBatchTableGeneration({
         const prompt = batchPromptForRow(table, row).trim();
         const metadata = {
             ...(existingIndex >= 0 ? resetGenerationTaskMetadata(nextNodes[existingIndex].metadata) : {}),
-            generationSpec: undefined,
+            generationSettings: undefined,
             logicalModelId: undefined,
             channelId: undefined,
             channelModelKey: undefined,
-            prompt,
-            composerContent: [
+            prompt: [
                 prompt,
                 ...(row.textNodeIds || []).map((textNodeId) => {
                     const textNode = inputNodes.get(textNodeId);

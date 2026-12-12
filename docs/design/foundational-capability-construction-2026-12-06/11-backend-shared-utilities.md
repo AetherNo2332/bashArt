@@ -1,5 +1,8 @@
 # S10 薄工具 / 协议辅助施工文档
 
+> **现状校正（2026-12-11）**：本文是 S10 施工合同快照。薄工具与协议辅助现落在 `backend/internal/kernel`、`backend/internal/protocol`、`backend/internal/outbound`、`backend/internal/retrypolicy`；`internal/app` 已删除（step 18，`9aada8da2`），文中 `app/*.go` 证据路径失效。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 > 上位总纲：[基础能力前置总纲](../foundational-capability-prerequisites.md)
 > 侦察依据：[codegraph 交叉扫描](../foundational-capability-recon-2026-12-06/07-codegraph-crosscut.md)
 > 编排位置：[施工分工编排](README.md) §2、§3、§5；S10 / W3

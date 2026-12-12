@@ -2,7 +2,7 @@ import { App, Button, ColorPicker, Dropdown, Input, Popover } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { Tooltip } from "@/components/ui/base/tooltip";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { Editor, JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
@@ -35,6 +35,8 @@ import { createCanvasRichTextExtensions, isSafeCanvasRichTextLink } from "@/lib/
 import { canvasRichTextChangeMap, mergeCanvasRichText, mergeCanvasText } from "@/lib/canvas/canvas-text-merge";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
+import { shouldApplyRemoteCanvasText, type CanvasTextDraftValue } from "./canvas-text-draft-queue";
+import { useCanvasTextDraft } from "./use-canvas-text-draft";
 import { useCanvasTextLease } from "./use-canvas-text-lease";
 
 type CanvasTextEditorModalProps = {
@@ -54,15 +56,38 @@ export function CanvasTextEditorModal({ node, open, onClose, onChange }: CanvasT
     const compositionRef = useRef<{ nodeId: string; content: string; richText: Record<string, unknown> } | null>(null);
     const draftRef = useRef({ node, title, markdownContent, onChange, textLease });
     draftRef.current = { node, title, markdownContent, onChange, textLease };
-    const publish = (content: string, richText: Record<string, unknown>, nextTitle = draftRef.current.title) => {
-        const current = draftRef.current;
-        if (!current.node || current.node.metadata?.locked || !current.textLease.input()) return;
-        void Promise.resolve().then(() => current.onChange(current.node!.id, nextTitle, content, richText)).catch((error) => {
+    // The draft carries the render-time lease gate and node id: flushing during
+    // a node switch must write the node the text belongs to, not the new one.
+    const makeDraft = useCallback(
+        (content: string, richText: Record<string, unknown>, nextTitle = draftRef.current.title): CanvasTextDraftValue => {
+            const current = draftRef.current;
+            return {
+                nodeId: current.node?.id || "",
+                title: nextTitle,
+                content,
+                richText,
+                locked: Boolean(current.node?.metadata?.locked),
+                input: current.textLease.input,
+                write: current.onChange,
+            };
+        },
+        [],
+    );
+    const publish = (draft: CanvasTextDraftValue) => {
+        if (!draft.nodeId || draft.locked || !draft.input()) return false;
+        void Promise.resolve().then(() => draft.write(draft.nodeId, draft.title, draft.content, draft.richText)).catch((error) => {
             console.warn("文本草稿写回尚未完成", error);
         });
+        return true;
     };
-    const publishRef = useRef(publish);
-    publishRef.current = publish;
+    const { pending: hasUnflushedDraft, schedule, commitImmediate, flush, hasPending } = useCanvasTextDraft(publish);
+    const commitImmediateRef = useRef(commitImmediate);
+    commitImmediateRef.current = commitImmediate;
+    const flushRef = useRef(flush);
+    flushRef.current = flush;
+    // Keep the typing indicator/lease renewal immediate even though the
+    // business-node write is aggregated.
+    const noteInput = () => draftRef.current.textLease.input();
     const editor = useEditor({
         immediatelyRender: false,
         extensions: createCanvasRichTextExtensions("输入文本内容…"),
@@ -87,14 +112,20 @@ export function CanvasTextEditorModal({ node, open, onClose, onChange }: CanvasT
                         const remote = current.metadata?.richText?.type === "doc" ? current.metadata.richText : plainTextDocument(current.metadata?.content || "");
                         const merged = mergeCanvasRichText(base.richText, remote, active.getJSON());
                         applyEditorContent(active, merged.richText);
-                        publishRef.current(merged.content, merged.richText);
+                        // IME result is already three-way merged: publish now,
+                        // cancelling any aggregated draft to avoid a stale duplicate.
+                        commitImmediateRef.current(makeDraft(merged.content, merged.richText));
                     });
                     return false;
                 },
             },
         },
         onUpdate: ({ editor: updated }) => {
-            if (!compositionRef.current) publishRef.current(updated.getText({ blockSeparator: "\n" }).trimEnd(), updated.getJSON() as Record<string, unknown>);
+            if (compositionRef.current || !noteInput()) return;
+            schedule(makeDraft(updated.getText({ blockSeparator: "\n" }).trimEnd(), updated.getJSON() as Record<string, unknown>));
+        },
+        onBlur: () => {
+            flushRef.current();
         },
     });
     const editorRef = useRef(editor);
@@ -103,7 +134,14 @@ export function CanvasTextEditorModal({ node, open, onClose, onChange }: CanvasT
     const readOnly = Boolean(node?.metadata?.locked);
     useEffect(() => { editor?.setEditable(!readOnly, false); }, [editor, readOnly]);
 
+    const loadedRef = useRef({ nodeId: node?.id || "", open: false });
     useEffect(() => {
+        const previous = loadedRef.current;
+        const next = { nodeId: node?.id || "", open };
+        loadedRef.current = next;
+        // Flush before reloading a different node/closing: the draft keeps its
+        // original node id and lease gate, so this write still lands correctly.
+        if (previous.open && (previous.nodeId !== next.nodeId || !next.open)) flush();
         if (!open || !node) return;
         setTitle(node.title || (node.type === CanvasNodeType.Markdown ? "Markdown" : "文本"));
         setMarkdownContent(node.metadata?.content || "");
@@ -114,22 +152,27 @@ export function CanvasTextEditorModal({ node, open, onClose, onChange }: CanvasT
         if (!editor) return;
         editor.commands.setContent((node.metadata?.richText as JSONContent | undefined) || plainTextDocument(node.metadata?.content || ""), { emitUpdate: false });
         window.setTimeout(() => editor.commands.focus("start"), 0);
-    }, [editor, node?.id, node?.type, open]);
+    }, [editor, node?.id, node?.type, open, flush]);
 
     useEffect(() => {
-        if (!open || !node || editor?.view.composing || compositionRef.current) return;
+        if (!node || !shouldApplyRemoteCanvasText({ open, composing: Boolean(editor?.view.composing || compositionRef.current), hasPendingDraft: hasPending(), hasUnsavedLease: textLease.pending })) return;
         setTitle(node.title || "");
         setMarkdownContent(node.metadata?.content || "");
         if (editor && node.type !== CanvasNodeType.Markdown) {
             const content = (node.metadata?.richText as JSONContent | undefined) || plainTextDocument(node.metadata?.content || "");
             if (JSON.stringify(editor.getJSON()) !== JSON.stringify(content)) applyEditorContent(editor, content);
         }
-    }, [editor, node, open, textLease.pending]);
+    }, [editor, node, open, textLease.pending, hasUnflushedDraft, hasPending]);
+
+    useEffect(() => () => { flushRef.current(); }, []);
 
     const characterCount = isMarkdown ? markdownContent.length : editor?.storage.characterCount?.characters?.() || 0;
     const wordCount = useMemo(() => countWords(isMarkdown ? markdownContent : editor?.getText() || ""), [characterCount, editor, isMarkdown, markdownContent]);
 
-    const close = () => onClose();
+    const close = () => {
+        flush();
+        onClose();
+    };
 
     return (
         <AppModal
@@ -155,8 +198,10 @@ export function CanvasTextEditorModal({ node, open, onClose, onChange }: CanvasT
                             const value = event.target.value;
                             setTitle(value);
                             draftRef.current.title = value;
-                            publish(isMarkdown ? markdownContent : editor?.getText({ blockSeparator: "\n" }).trimEnd() || "", isMarkdown ? (node?.metadata?.richText as Record<string, unknown>) || {} : editor?.getJSON() as Record<string, unknown> || {}, value);
+                            if (!noteInput()) return;
+                            schedule(makeDraft(isMarkdown ? markdownContent : editor?.getText({ blockSeparator: "\n" }).trimEnd() || "", isMarkdown ? (node?.metadata?.richText as Record<string, unknown>) || {} : (editor?.getJSON() as Record<string, unknown>) || {}, value));
                         }}
+                        onBlur={() => flush()}
                         className="!h-9 min-w-0 max-w-[360px] flex-1 !px-1 text-sm font-semibold"
                         placeholder="文本节点标题"
                         aria-label="文本节点标题"
@@ -189,9 +234,10 @@ export function CanvasTextEditorModal({ node, open, onClose, onChange }: CanvasT
                                     if (readOnly) return;
                                     setMarkdownContent(event.target.value);
                                     draftRef.current.markdownContent = event.target.value;
-                                    if (compositionRef.current) return;
-                                    publish(event.target.value, (node?.metadata?.richText as Record<string, unknown>) || {});
+                                    if (compositionRef.current || !noteInput()) return;
+                                    schedule(makeDraft(event.target.value, (node?.metadata?.richText as Record<string, unknown>) || {}));
                                 }}
+                                onBlur={() => flush()}
                                 onCompositionStart={(event) => {
                                     if (node) compositionRef.current = { nodeId: node.id, content: event.currentTarget.value, richText: {} };
                                 }}
@@ -203,7 +249,7 @@ export function CanvasTextEditorModal({ node, open, onClose, onChange }: CanvasT
                                     event.currentTarget.value = merged;
                                     setMarkdownContent(merged);
                                     draftRef.current.markdownContent = merged;
-                                    publish(merged, {});
+                                    commitImmediate(makeDraft(merged, {}));
                                 }}
                                 placeholder="输入 Markdown 内容…"
                                 autoSize={false}

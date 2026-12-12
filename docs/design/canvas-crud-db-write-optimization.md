@@ -1,5 +1,10 @@
 # 画布 CRUD 内核的 DB 写负担优化空间
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：`app/cloud_agent_storyboard_recovery.go:80,141` 等行号与路径；`internal/app` 已删除。
+> 仍有效：写 DB 负担的分层结论（内核事务、字段行 upsert）。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 状态：**只读分析，未实施**。2026-12-03。本文回答「commands 内核能否降低写 DB 的负担」，是 `canvas-crud-kernel-audit.md` / `canvas-crud-kernel-final-decisions.md` 的写成本专项。**顺序已改为真相源先于内核、内核后三面 adaptor，见 cutover-plan 刀 1–4**。
 > 前提裁决：A1 复用 `commands.Service.Execute`、B1 读账本在 agent adapter、C1 低频大批次、C'① 信任内核 diff 且 Inverse 纳入 Receipt —— 四项**未被 R1–R4 推翻**。真相源形态已变：**R1–R4 废弃「整份 `canvas_projects.payload_json` 为唯一真相源」，改为 S1 字段行表**（`canvas_fields` + `canvas_entities`）；JSON 降为导出投影（GET / 历史 / 分享 / 备份读 assemble，写路径 / B1 账本 / patch 直读字段行），R4 不保留 `payload_json` 列，详见 `canvas-structured-source-cutover-plan.md`。（旧裁决（已被 R1–R4 覆盖）：真相源 = `canvas_projects.payload_json` 整份 JSON 文档、后端物理真源。）
 > 所有结论带 `文件:行号` 证据；区分「代码事实」「量化推算」「需裁决」。当前 HEAD `14403c71f`，工作区有并发 session 改动，本文未碰。

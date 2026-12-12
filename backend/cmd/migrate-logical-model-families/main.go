@@ -12,10 +12,12 @@ import (
 	"strconv"
 	"strings"
 
+	"yingce/backend/cmd/internal/modelmigration"
 	"yingce/backend/internal/database"
+	"yingce/backend/internal/generation"
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 
 	"gorm.io/gorm"
 )
@@ -31,14 +33,14 @@ type familyDefinition struct {
 
 type familyRoute struct {
 	channelModel model.ChannelModel
-	spec         service.CapabilitySpec
+	spec         logicalmodel.CapabilitySpec
 }
 
 type familyPlan struct {
 	definition familyDefinition
 	oldModels  []model.LogicalModel
 	routes     []familyRoute
-	request    service.LogicalModelRequest
+	request    logicalmodel.LogicalModelRequest
 	exists     bool
 }
 
@@ -94,7 +96,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	svc := service.New(repo, os.Getenv("CANVAS_BACKEND_DATA_DIR"))
+	svc, err := modelmigration.New(repo, os.Getenv("CANVAS_BACKEND_DATA_DIR"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer svc.Close()
 	for _, plan := range plans {
 		if plan.exists {
 			log.Printf("模型家族已存在，跳过创建：%s", plan.definition.Code)
@@ -155,7 +161,7 @@ func buildPlans(repo *repository.Repository, db *gorm.DB) ([]familyPlan, error) 
 
 func buildFamilyPlan(definition familyDefinition, modelByCode map[string]model.LogicalModel, graphs map[string]*repository.LogicalModelGraph) (familyPlan, error) {
 	plan := familyPlan{definition: definition}
-	routeSpecs := make([]service.CapabilitySpec, 0, len(definition.OldCodes))
+	routeSpecs := make([]logicalmodel.CapabilitySpec, 0, len(definition.OldCodes))
 	defaults := make([]map[string]any, 0, len(definition.OldCodes))
 	legacyIDs := make([]string, 0, len(definition.OldCodes))
 	sortOrder := math.MaxInt
@@ -176,11 +182,11 @@ func buildFamilyPlan(definition familyDefinition, modelByCode map[string]model.L
 		if route.ChannelModelID != channelModel.ID {
 			return plan, fmt.Errorf("旧 SKU 模型 %s 的供应线路快照不一致", code)
 		}
-		capabilityConfig, err := service.DecodeModelCapabilityConfig(channelModel.CapabilityConfigJSON)
+		capabilityConfig, err := generation.DecodeModelCapabilityConfig(channelModel.CapabilityConfigJSON)
 		if err != nil {
 			return plan, fmt.Errorf("读取渠道模型 %s 能力失败：%w", channelModel.ModelKey, err)
 		}
-		spec, err := service.CapabilitySpecFromModelCapabilityConfig(capabilityConfig, channelModel.Capability)
+		spec, err := generation.CapabilitySpecFromModelCapabilityConfig(capabilityConfig, channelModel.Capability)
 		if err != nil {
 			return plan, err
 		}
@@ -210,7 +216,7 @@ func buildFamilyPlan(definition familyDefinition, modelByCode map[string]model.L
 	if sortOrder == math.MaxInt {
 		sortOrder = 0
 	}
-	plan.request = service.LogicalModelRequest{
+	plan.request = logicalmodel.LogicalModelRequest{
 		Code:           definition.Code,
 		Name:           definition.Name,
 		Icon:           icon,
@@ -223,10 +229,10 @@ func buildFamilyPlan(definition familyDefinition, modelByCode map[string]model.L
 		LegacyModelIDs: legacyIDs,
 		CapabilitySpec: productSpec,
 		DefaultOptions: familyDefaultOptions(productSpec, defaults),
-		Routes:         make([]service.LogicalRouteRequest, 0, len(plan.routes)),
+		Routes:         make([]logicalmodel.LogicalRouteRequest, 0, len(plan.routes)),
 	}
 	for _, route := range plan.routes {
-		plan.request.Routes = append(plan.request.Routes, service.LogicalRouteRequest{ChannelModelID: route.channelModel.ID, Enabled: true, Weight: 1})
+		plan.request.Routes = append(plan.request.Routes, logicalmodel.LogicalRouteRequest{ChannelModelID: route.channelModel.ID, Enabled: true, Weight: 1})
 	}
 	return plan, nil
 }
@@ -249,11 +255,11 @@ func onlyEnabledRoute(graph *repository.LogicalModelGraph) (model.LogicalModelRo
 	return model.LogicalModelRoute{}, model.ChannelModel{}, errors.New("启用供应线路引用的渠道模型不存在")
 }
 
-func unionCapabilitySpecs(specs []service.CapabilitySpec) (service.CapabilitySpec, error) {
+func unionCapabilitySpecs(specs []logicalmodel.CapabilitySpec) (logicalmodel.CapabilitySpec, error) {
 	if len(specs) == 0 {
-		return service.CapabilitySpec{}, errors.New("没有可合并的供应线路能力")
+		return logicalmodel.CapabilitySpec{}, errors.New("没有可合并的供应线路能力")
 	}
-	result := service.CapabilitySpec{Version: 1, Capability: specs[0].Capability, Inputs: map[string]service.InputConstraint{}, Options: map[string]service.OptionConstraint{}}
+	result := logicalmodel.CapabilitySpec{Version: 1, Capability: specs[0].Capability, Inputs: map[string]logicalmodel.InputConstraint{}, Options: map[string]logicalmodel.OptionConstraint{}}
 	operations := make(map[string]bool)
 	for _, spec := range specs {
 		if spec.Version != 1 || spec.Capability != result.Capability {
@@ -268,7 +274,7 @@ func unionCapabilitySpecs(specs []service.CapabilitySpec) (service.CapabilitySpe
 				result.Inputs[name] = constraint
 				continue
 			}
-			result.Inputs[name] = service.InputConstraint{Min: min(current.Min, constraint.Min), Max: max(current.Max, constraint.Max)}
+			result.Inputs[name] = logicalmodel.InputConstraint{Min: min(current.Min, constraint.Min), Max: max(current.Max, constraint.Max)}
 		}
 		for name, constraint := range spec.Options {
 			values, valuesErr := optionValues(constraint)
@@ -291,10 +297,10 @@ func unionCapabilitySpecs(specs []service.CapabilitySpec) (service.CapabilitySpe
 		})
 		result.Options[name] = constraint
 	}
-	return service.NormalizeCapabilitySpec(result)
+	return generation.NormalizeCapabilitySpec(result)
 }
 
-func optionValues(constraint service.OptionConstraint) ([]any, error) {
+func optionValues(constraint logicalmodel.OptionConstraint) ([]any, error) {
 	if len(constraint.Values) > 0 {
 		return append([]any(nil), constraint.Values...), nil
 	}
@@ -332,7 +338,7 @@ func optionValueSortKey(value any) string {
 	return fmt.Sprintf("%T:%v", value, value)
 }
 
-func familyDefaultOptions(spec service.CapabilitySpec, previous []map[string]any) map[string]any {
+func familyDefaultOptions(spec logicalmodel.CapabilitySpec, previous []map[string]any) map[string]any {
 	defaults := make(map[string]any, len(spec.Options))
 	for name, constraint := range spec.Options {
 		if name == "vquality" {
@@ -357,7 +363,7 @@ func familyDefaultOptions(spec service.CapabilitySpec, previous []map[string]any
 	return defaults
 }
 
-func optionContains(constraint service.OptionConstraint, value any) bool {
+func optionContains(constraint logicalmodel.OptionConstraint, value any) bool {
 	for _, candidate := range constraint.Values {
 		if strings.EqualFold(fmt.Sprint(candidate), fmt.Sprint(value)) {
 			return true
@@ -417,7 +423,7 @@ func migrationAdmin(db *gorm.DB) (*model.User, error) {
 	return &actor, nil
 }
 
-func verifyPlans(db *gorm.DB, svc *service.Service, plans []familyPlan) error {
+func verifyPlans(db *gorm.DB, svc *modelmigration.Service, plans []familyPlan) error {
 	for _, plan := range plans {
 		var family model.LogicalModel
 		if err := db.Where("code = ? AND archived_at IS NULL", plan.definition.Code).First(&family).Error; err != nil {
@@ -425,7 +431,7 @@ func verifyPlans(db *gorm.DB, svc *service.Service, plans []familyPlan) error {
 		}
 		for _, route := range plan.routes {
 			intent := routeIntent(route.spec)
-			resolved, err := svc.ResolveLogicalModel(nil, family.ID, intent)
+			resolved, err := svc.ResolveLogicalModel(family.ID, intent)
 			if err != nil {
 				return fmt.Errorf("验证模型家族 %s 的渠道 SKU %s 失败：%w", plan.definition.Code, route.channelModel.ModelKey, err)
 			}
@@ -437,8 +443,8 @@ func verifyPlans(db *gorm.DB, svc *service.Service, plans []familyPlan) error {
 	return nil
 }
 
-func routeIntent(spec service.CapabilitySpec) service.ModelRequestIntent {
-	intent := service.ModelRequestIntent{Capability: spec.Capability, Inputs: map[string]int{}, Options: map[string]any{}}
+func routeIntent(spec logicalmodel.CapabilitySpec) logicalmodel.Intent {
+	intent := logicalmodel.Intent{Capability: spec.Capability, Inputs: map[string]int{}, Options: map[string]any{}}
 	if len(spec.Operations) > 0 {
 		intent.Operation = spec.Operations[0]
 	}

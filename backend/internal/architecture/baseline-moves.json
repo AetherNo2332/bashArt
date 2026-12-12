@@ -1,4 +1,87 @@
 [
-  {"from":"internal/app/timeline_render_plan.go:func:buildRenderFFmpegArgs:complexity","to":"internal/timeline/render_plan.go:func:BuildRenderFFmpegArgs:complexity","reason":"W11 抽取 timeline 域包，函数与分支逐字迁移"},
-  {"from":"internal/app/video_token_billing.go:func:arkVideoBillingDimensions:complexity","to":"internal/billing/video/tokens.go:func:ArkVideoBillingDimensions:complexity","reason":"W10 抽取 billing/video 子域，函数与分支逐字迁移"}
+  {
+    "from": "internal/app/timeline_render_plan.go:func:buildRenderFFmpegArgs:complexity",
+    "to": "internal/timeline/render_plan.go:func:BuildRenderFFmpegArgs:complexity",
+    "reason": "W11 抽取 timeline 域包，函数与分支逐字迁移"
+  },
+  {
+    "from": "internal/app/video_token_billing.go:func:arkVideoBillingDimensions:complexity",
+    "to": "internal/billing/video/tokens.go:func:ArkVideoBillingDimensions:complexity",
+    "reason": "W10 抽取 billing/video 子域，函数与分支逐字迁移"
+  },
+  {
+    "from": "internal/app/cloud_agent_json.go:func:decodeCloudAgentCanvasArgs:complexity",
+    "to": "internal/canvas/agentadapter/canvasruntime/tool_schema.go:func:decodeCloudAgentCanvasArgs:complexity",
+    "reason": "Step 7 切开桥接后，Step 9 继续将参数校验归入 canvasruntime；累计相对 origin/main 原分支与额度保持不变"
+  },
+  {
+    "from": "internal/app/cloud_agent_previs.go:func:cloudAgentPrevisPreview:complexity",
+    "to": "internal/canvas/agentadapter/previs/scene.go:func:Adapter.preview:complexity",
+    "reason": "Step 8 将预演读取与预览规则迁入 canvas 适配器，保留原分支与复杂度额度"
+  },
+  {
+    "from": "internal/app/cloud_agent_tool_repair.go:func:cloudAgentTrackToolRepair:complexity",
+    "to": "internal/canvas/agentadapter/canvasruntime/tool_repair.go:func:cloudAgentTrackToolRepair:complexity",
+    "reason": "Step 9 将工具纠错规则归入 canvasruntime，原分支与复杂度额度保持不变"
+  },
+  {
+    "from": "internal/app/cloud_agent_batch_table.go:func:batchTableNodeFromDocument:complexity",
+    "to": "internal/canvas/agentadapter/canvasruntime/canvas_batch_table.go:func:batchTableNodeFromDocument:complexity",
+    "reason": "Step 10 按业务职责迁出 Canvas 规则，保留或降低原有度量；累计对照 origin/main，不增加豁免额度"
+  },
+  {
+    "from": "internal/app/cloud_agent_batch_table.go:func:prepareCloudAgentBatchTableEdit:complexity",
+    "to": "internal/canvas/agentadapter/canvasruntime/canvas_batch_table.go:func:prepareCloudAgentBatchTableEdit:complexity",
+    "reason": "Step 10 按业务职责迁出 Canvas 规则，保留或降低原有度量；累计对照 origin/main，不增加豁免额度"
+  },
+  {
+    "from": "internal/app/cloud_agent_batch_table.go:func:prepareCloudAgentBatchTableEdit:lines",
+    "to": "internal/canvas/agentadapter/canvasruntime/canvas_batch_table.go:func:prepareCloudAgentBatchTableEdit:lines",
+    "reason": "Step 10 按业务职责迁出 Canvas 规则，保留或降低原有度量；累计对照 origin/main，不增加豁免额度"
+  },
+  {
+    "from": "internal/app/cloud_agent_character_create.go:func:prepareCloudAgentCharacterCreate:complexity",
+    "to": "internal/canvas/agentadapter/canvasruntime/media_character_create.go:func:prepareCloudAgentCharacterCreate:complexity",
+    "reason": "Step 10 按业务职责迁出 Canvas 规则，保留或降低原有度量；累计对照 origin/main，不增加豁免额度"
+  },
+  {
+    "from": "internal/app/cloud_agent_generation_contract.go:func:cloudAgentGenerationSettings:complexity",
+    "to": "internal/canvas/agentadapter/canvasruntime/canvas_generation_contract.go:func:cloudAgentGenerationSettings:complexity",
+    "reason": "Step 10 按业务职责迁出 Canvas 规则，保留或降低原有度量；累计对照 origin/main，不增加豁免额度"
+  },
+  {
+    "from": "internal/app/protocol_plugins.go:func:pluginRuntime.bootstrapBuiltInPlugins:complexity",
+    "to": "internal/plugincenter/runtime.go:func:Runtime.bootstrapBuiltInPlugins:complexity",
+    "reason": "Step 11 将插件生命周期迁往 plugincenter，函数体原样迁移，不增长原有度量"
+  },
+  {
+    "from": "internal/app/protocol_plugins.go:func:pluginRuntime.bootstrapBuiltInPlugins:lines",
+    "to": "internal/plugincenter/runtime.go:func:Runtime.bootstrapBuiltInPlugins:lines",
+    "reason": "Step 11 将插件生命周期迁往 plugincenter，函数体原样迁移，不增长原有度量"
+  },
+  {
+    "from": "internal/app/protocol_plugins.go:func:pluginRuntime.install:complexity",
+    "to": "internal/plugincenter/registry.go:func:Runtime.Install:complexity",
+    "reason": "Step 11 将插件生命周期迁往 plugincenter，函数体原样迁移，不增长原有度量"
+  },
+  {
+    "from": "internal/app/protocol_plugins.go:func:pluginRuntime.reload:complexity",
+    "to": "internal/plugincenter/reload.go:func:Runtime.reload:complexity",
+    "reason": "Step 11 将插件生命周期迁往 plugincenter，函数体原样迁移，不增长原有度量"
+  },
+  {
+    "from": "internal/app/protocol_plugins.go:func:pluginRuntime.reload:lines",
+    "to": "internal/plugincenter/reload.go:func:Runtime.reload:lines",
+    "reason": "Step 11 将插件生命周期迁往 plugincenter，函数体原样迁移，不增长原有度量"
+  },
+  {
+    "from": "internal/app/creation_agent_references.go:func:resolveAgentResourcePlaceholders.func1:complexity",
+    "to": "internal/generation/resource_placeholders.go:func:ResolveResourcePlaceholders.func1:complexity",
+    "reason": "Step 11 保留原资源引用授权与协议替换规则，函数及闭包按原职责迁位，度量不增长"
+  },
+  {
+    "from": "internal/app/creation_agent_references.go:func:resolveAgentResourcePlaceholders:lines",
+    "to": "internal/generation/resource_placeholders.go:func:ResolveResourcePlaceholders:lines",
+    "reason": "Step 11 保留原资源引用授权与协议替换规则，函数及闭包按原职责迁位，度量不增长"
+  }
 ]

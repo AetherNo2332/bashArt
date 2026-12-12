@@ -16,6 +16,14 @@
 - [在线更新与安全回退](content/docs/backend/system-update.mdx)：受管部署条件、安装、备份、迁移和回退。
 - [本地开发](content/docs/backend/local-development.mdx)：宿主机与热更新开发环境。
 
+## 架构现状（先读这个）
+
+- [影策当前架构（2026-12-11 实测）](design/architecture-current-state-2026-12-11.md)：**权威现状快照**。后端四类语义角色（foundation / capability / business_domain / agent）+ 五类技术角色、依赖方向守卫规则表、各能力包与消费域包的**内部子包分层**（各包不同模式）、前端分层与事件层、已废弃叙述对照表、复核命令。与任何设计文档冲突时以本文 + 代码为准。
+- [事件层契约（唯一真相）](design/event-layer-contract.md)：分层与依赖方向、三层水位、Cursor 唯一编码、追平四态、世代硬规则、准入判据与不接入清单。
+- [能力包分层与接线经验](design/capability-layering-and-wiring-lessons-2026-12-11.md)：分层判据、选层依据、守卫固化机制与实测数据。
+- [重构纲领（全文）](design/refactor-doctrine-2026-12-11.md)：原 AGENTS.md §10 全文（根因归属、task 控制面、硬/软门禁、反模式、委派与上下文预算、建包批次边界、测试连带修改）。
+- [验证与推送执行手册](design/verification-playbook-2026-12-11.md)：原 AGENTS.md §8 全文（命令、CI 分区、推送前执行顺序与失败处置）。
+
 ## 设计沉淀
 
 - [Task 控制面与身份/授权基础能力施工方案](design/task-control-plane-construction.md)：已合并身份/访问盘点与重构纲领；task 全局控制面、identity/authz 基础包、消费者适配器、跨账号不变量、施工轮次与快速迭代期测试/技术债策略（施工中，R1）。

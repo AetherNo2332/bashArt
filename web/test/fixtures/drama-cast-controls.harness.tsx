@@ -455,6 +455,6 @@ test("outfit projection preserves its name, custom prompt and adoption binding",
     const node = buildDramaCastNode({ projectId: "project", cast: look, media: { assetIdOf: () => undefined, urlOf: () => "" }, topLeft: { x: 0, y: 0 } });
     expect(node.title).toBe("角色 · 主角 · 晚宴");
     expect(node.metadata?.prompt).toBe(look.imagePrompt);
-    expect(node.metadata?.composerContent).toBe(look.imagePrompt);
+    expect(node.metadata?.prompt).toBe(look.imagePrompt);
     expect(defaultDramaAdoptTarget(node, [node])).toEqual({ kind: "cast", castId: "look" });
 });

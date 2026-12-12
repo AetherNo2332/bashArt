@@ -25,7 +25,7 @@ func TestStoryboardUpgradePreservesExistingToolsAndReferences(t *testing.T) {
 				t.Fatal(err)
 			}
 			repo := repository.New(db)
-			svc := tools.New(repo)
+			svc := tools.New(repo, repo)
 			for i, key := range []string{"short_storyboard", "blocking_storyboard"} {
 				tool := model.Tool{ID: int64(90 + i), Type: tools.ToolTypeNineGrid, LabelEn: key, Label: "Existing tool", Prompt: fmt.Sprintf("Existing prompt %d", i), Source: source, Enabled: true, Visibility: tools.ToolVisibilityPublic}
 				if source == tools.ToolSourceUser {

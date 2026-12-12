@@ -21,7 +21,6 @@ function shouldRefreshOnAgentEvent(event: AgentEvent) {
         directorWrite(event) ||
         event.type === "director_open" ||
         event.type === "canvas_updated" ||
-        event.type === "canvas_undone" ||
         event.type === "generation_task_created" ||
         event.type === "tool_failed" ||
         event.type === "run_failed" ||
@@ -68,7 +67,7 @@ export function createAgentCanvasSync(options: Options) {
         receive(event: AgentEvent) {
             if (disposed || (event.payload.canvasId && event.payload.canvasId !== options.canvasId)) return;
             if (!shouldRefreshOnAgentEvent(event)) return;
-            if (options.realtimeConnected?.() && event.type !== "director_open" && event.type !== "canvas_undone") {
+            if (options.realtimeConnected?.() && event.type !== "director_open") {
                 return;
             }
             needsRefresh = true;

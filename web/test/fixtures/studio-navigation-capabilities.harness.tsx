@@ -103,6 +103,7 @@ afterAll(async () => {
     await dom.happyDOM.abort();
 });
 
+// i18n 按需加载后首次冷启动多一次语言 chunk 编译/IO（实测冷 26s / 热 2s），与外层 harness 45s 预算对齐。
 test("新版导航接入常驻通知、剩余容量、帮助与账户加油站，匿名和插件关闭遵循门禁", async () => {
     useUserStore.setState({ user, hydrated: true });
     const appearance = useAppearanceStore.getState().appearance;
@@ -156,7 +157,7 @@ test("新版导航接入常驻通知、剩余容量、帮助与账户加油站�
     expect(host.querySelector(".studio-storage")).toBeNull();
     expect(host.querySelector(".workspace-account-checkin")).toBeNull();
     expect(label(i18n.t("account.layout.announcements.unreadLabel", { count: 2 }))).toBeUndefined();
-});
+}, 35_000);
 
 test("容量失败可以重试，不伪造零容量，超额只读使用账户存储状态", async () => {
     let available = false;

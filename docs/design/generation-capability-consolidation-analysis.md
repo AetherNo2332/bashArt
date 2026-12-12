@@ -1,7 +1,12 @@
 # `ModelCapabilityConfig` 并入 `internal/generation` 的可行性与历史取证
 
+> **现状校正（2026-12-11）**：本文是 2026-12-05 的双真相取证，建议已被采纳——能力配置与规则现在 `internal/generation/capability_*.go`（约 19 个文件）。
+> 文中所有 `backend/internal/app/model_capability*.go`、`app/provider_catalog.go` 坐标均已失效：`internal/app` 于 step 18 删除，`ModelCapabilityConfig` 的目录注入侧现为 `internal/providercatalog/model_capability.go`。
+> 「app 已把协议注册表委托给 generation」的接线描述属历史事实，不代表当前宿主位置（宿主适配在 `cmd/server/bootstrap/`）。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 日期：2026-12-05（只读分析，未改生产代码、未 git add/commit/push）
-> 范围：`backend/internal/app/model_capability*.go`、`backend/internal/generation/*`、`backend/internal/model/*`、相关 git 历史与 4AI 本地仓库 `F:/Trae projects/open-ai-canvas4AI`。
+> 范围（历史坐标；`internal/app` 已于 step 18 删除）：`backend/internal/app/model_capability*.go`、`backend/internal/generation/*`、`backend/internal/model/*`、相关 git 历史与 4AI 本地仓库 `F:/Trae projects/open-ai-canvas4AI`。
 > 未触碰并发 session 的 `docs/design/local-first-agent-product-plan.md` 与 `docs/design/task-module-independence-assessment.md`。
 
 ## 0. 结论先行
@@ -224,7 +229,7 @@ GOTMPDIR=F:/tmp TMP=F:/tmp TEMP=F:/tmp go -C "f:/Trae projects/open-ai-canvas/ba
 | 风险 | 证据 | 处理 |
 | --- | --- | --- |
 | app 私有符号依赖 | `model_capability_validate.go:276-348` 依赖 `s.repo`、`canvasGenerationInput`、`providerConfig`、`metadataString`、`firstNonEmpty`、`isWorkflowProviderInterface`、`systemChannelIDFromBaseURL`、`providerChannelModelKey`、`officialPluginPackageDir`、`applyImageParameterValues`、`videoResolutionNameRequest` 等 | 能搬的搬进 generation；仓储/插件清单走 §3.4 端口；HTTP 错误映射留 app |
-| 测试同步迁移 | `ModelCapabilityConfig` 测试 17 文件 31 次；嵌套类型 16 文件 49 次；校验函数测试约 65 文件 | 类型别名可先保编译；断言语义的测试必须在同批或下一批跟进，避免“别名掩盖字段丢失” |
+| 测试同步迁移 | `ModelCapabilityConfig` 测试 17 文件 31 次；嵌套类型 16 文件 49 次；校验函数测试约 65 文件 | 类型别名只保编译；断言语义的测试必须同批迁移/改写（`AGENTS.md` §10.11），不能留到下一批，避免“别名掩盖字段丢失” |
 | 基线变化 | `backend/internal/architecture/baseline.json:111-119` 共 9 条能力债务；`baseline-moves.json` 当前为 `[]` | 迁移会让旧 ID 消失并触发 stale-baseline；同提交删除或一对一迁移，不许新增/扩额 |
 | 当前基线已红 | 本次实测 `go test ./internal/architecture` 失败两项：`internal/app/cloud_agent_json.go:func:decodeCloudAgentCanvasArgs:complexity` 45 > 43；`internal/database/migrations.go:file_lines` 960，限制 961（需下调） | 与能力迁移无关；落地时先记录基线噪声，不要把它算到本次变更 |
 | JSON 兼容 | app 是超集，generation 是子集；`CapabilityConfigJSON` 是持久化真相（`model/models_channel.go:68`） | 契约测试覆盖所有字段 round-trip；禁止用旧 generation 子集覆盖目录配置 |

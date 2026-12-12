@@ -5,7 +5,7 @@
 //
 // The package is deliberately transport-free. It never performs network
 // requests, never opens database connections and never touches task state.
-// Callers (internal/app today, task control plane later) own transport,
+// Callers (cmd/server/bootstrap and the task control plane) own transport,
 // persistence and lifecycle:
 //
 //   - thinking and usage rules project onto request/response maps;

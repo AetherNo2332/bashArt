@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 )
 
 func TestAgentWakePostgresDisconnectFallbackAndClose(t *testing.T) {
@@ -28,10 +28,12 @@ func TestAgentWakePostgresDisconnectFallbackAndClose(t *testing.T) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
 	server := httptest.NewServer(router)
 	defer server.Close()
 	closed := make(chan error, 1)
@@ -156,10 +158,12 @@ func TestAgentWakeNotifyUsesOneListenerPostgres(t *testing.T) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
 	gin.SetMode(gin.TestMode)
-	RegisterInternalAgentRoutes(gin.New(), svc)
+	RegisterInternalAgentRoutes(gin.New(), internalAgentTestPorts(svc))
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		var listeners int64

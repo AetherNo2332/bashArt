@@ -1,5 +1,11 @@
 # 基于统一 CRUD 门面的三面编辑形态（真相源已由 R1–R4 改为 S1 字段行表，提案未实施）
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：`app/cloud_agent_tool_dispatch.go`、`cloud_agent_canvas_command_facade_adapter.go` 等路径；`internal/app` 已删除，现为 `backend/internal/agent/**` 与 `backend/internal/canvas/commands`。
+> 已过时：`UpsertCanvasProject` 符号不存在；写入口是 `Repository.UpsertCanvasDocument` / `Repository.DeleteCanvasProject`，投影 `projectCanvasWrite`。
+> 三面编辑形态已由字段行真相源 + 统一写核落地，见 `architecture-current-state-2026-12-11.md` §5。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 状态：**提案，未实施**。本文把用户 2026-12-03 的产品架构决策，与当前仓库代码现实对照后的可行性判断与分阶段计划；方案形态以统一 CRUD 门面为骨架。
 > 真相源口径（R1–R4，2026-12-03）：真相源已由「整份 `payload_json`」改为 **S1 字段行表**（`canvas_fields` + `canvas_entities`）；JSON 降为导出投影，写路径 / B1 读账本 / patch 直读字段行，GET / 历史 / 分享 / 备份读 assemble 投影。施工见 `canvas-structured-source-cutover-plan.md`（刀 1–4）。本文涉及旧真相源表述处均按此口径标注。
 > 与 `docs/design/canvas-unified-crud-facade-plan.md` 的关系：**本文是该统一 CRUD 构想的三面门面细化，CRUD 构想是基座**（内核已存在 = `canvas/commands.Service.Execute`，幂等 CommandReceipt / 三重 CAS / AfterCommit / Receipt.Changes）。本文只细化三面 adapter 与门面投影的分工，不重新定义内核。

@@ -2,6 +2,7 @@ package architecture
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,9 @@ func TestAgentScopeMatchesForkLayout(t *testing.T) {
 		{"internal/app/cloud_agent_runtime.go", true},
 		{"internal/app/agent_subagent_runtime.go", true},
 		{"internal/app/cloud_agent_runtime_test.go", true},
+		{"cmd/server/bootstrap/cloud_agent_runtime.go", true},
+		{"cmd/server/bootstrap/agent_protocol.go", true},
+		{"cmd/server/bootstrap/host.go", true},
 		{"internal/app/provider_text.go", false},
 		{"internal/app/canvas_storyboard_split.go", false},
 		{"internal/handler/agent.go", true},
@@ -137,16 +141,32 @@ func Accept(value Request) json.RawMessage { return value.Raw }
 	}
 }
 
-func TestSizeAndComplexityGuardCatchesNewDebt(t *testing.T) {
-	root := testBackend(t, map[string]string{"internal/app/cloud_agent_bad.go": "package app\nfunc long(x bool) {\n" + strings.Repeat("if x {}\n", 125) + "}\n" + strings.Repeat("\n", 480)})
+func TestFunctionSizeAndComplexityGuardCatchesNewDebt(t *testing.T) {
+	root := testBackend(t, map[string]string{"internal/app/cloud_agent_bad.go": "package app\nfunc long(x bool) {\n" + strings.Repeat("if x {}\n", 125) + "}\n"})
 	findings, err := Check(root, Baseline{Version: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []string{"file_lines", "function_lines", "complexity"} {
+	for _, rule := range []string{"function_lines", "complexity"} {
 		if !hasRule(findings, rule) {
 			t.Errorf("missed %s: %+v", rule, findings)
 		}
+	}
+}
+
+func TestLargeFileWithSmallFunctionsHasNoFileLineLimit(t *testing.T) {
+	var body strings.Builder
+	body.WriteString("package canvas\n")
+	for i := 0; i < 250; i++ {
+		fmt.Fprintf(&body, "func value%d() int {\nreturn %d\n}\n", i, i)
+	}
+	root := testBackend(t, map[string]string{"internal/canvas/large.go": body.String()})
+	findings, err := Check(root, Baseline{Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("file length alone must not create architecture debt: %+v", findings)
 	}
 }
 
@@ -180,7 +200,7 @@ func TestPackageLevelFunctionLiteralsAreMeasured(t *testing.T) {
 }
 
 func TestBaselineCannotHideGrowthAndMustRatchetDown(t *testing.T) {
-	root := testBackend(t, map[string]string{"internal/app/cloud_agent_big.go": "package app\n" + strings.Repeat("\n", 610)})
+	root := testBackend(t, map[string]string{"internal/app/cloud_agent_big.go": "package app\nfunc long() {\n" + strings.Repeat("// filler\n", 125) + "}\n"})
 	metrics, err := Scan(root)
 	if err != nil || len(metrics) != 1 {
 		t.Fatalf("metrics=%+v err=%v", metrics, err)
@@ -339,11 +359,106 @@ func TestCapabilityDependencyArchitecture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if baseline.Target == nil {
+		t.Fatal("committed O3 baseline must carry a decreasing target sentinel")
+	}
 	findings, err := CheckCapabilityDependencies(filepath.Join("..", ".."), baseline)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(findings) > 0 {
 		t.Fatal("capability dependency check failed:\n" + FormatFindings(findings))
+	}
+}
+
+func TestCapabilityDependencyTargetRules(t *testing.T) {
+	root := testBackend(t, map[string]string{
+		"internal/task/legacy.go": "package task\nimport _ \"yingce/backend/internal/repository\"\n",
+	})
+	findings, err := ScanCapabilityDependencies(root)
+	if err != nil || len(findings) != 1 {
+		t.Fatalf("scan = %+v, %v", findings, err)
+	}
+	allowance := CapabilityDependencyAllowance{ID: findings[0].ID, Reason: "existing"}
+	one := 1
+	baseline := CapabilityDependencyBaseline{Version: 1, Target: &one, Allowances: []CapabilityDependencyAllowance{allowance}}
+	report, err := CheckCapabilityDependenciesReport(root, baseline)
+	if err != nil || len(report.Findings) != 0 || len(report.Warnings) != 0 {
+		t.Fatalf("count at target must pass: %+v, %v", report, err)
+	}
+	zero := 0
+	baseline.Target = &zero
+	report, err = CheckCapabilityDependenciesReport(root, baseline)
+	if err != nil || len(report.Findings) != 1 || report.Findings[0].Rule != capabilityDependencyTargetRule ||
+		report.Findings[0].Value != 1 || report.Findings[0].Limit != 0 {
+		t.Fatalf("count above target must fail with actual/limit: %+v, %v", report, err)
+	}
+	// Below target with a stale entry: stale stays hard, loose target is advisory.
+	baseline.Target = &one
+	if err := os.Remove(filepath.Join(root, "internal/task/legacy.go")); err != nil {
+		t.Fatal(err)
+	}
+	report, err = CheckCapabilityDependenciesReport(root, baseline)
+	if err != nil || len(report.Findings) != 1 || !hasRule(report.Findings, "capability_dependency_stale") {
+		t.Fatalf("stale entry must remain a hard finding: %+v, %v", report, err)
+	}
+	if len(report.Warnings) != 1 || report.Warnings[0].Rule != capabilityDependencyTargetLooseRule {
+		t.Fatalf("loose target must be advisory: %+v", report.Warnings)
+	}
+}
+
+func TestCompareCapabilityDependencyBaselinesTargetOnlyDecreases(t *testing.T) {
+	two, one, three := 2, 1, 3
+	allowances := []CapabilityDependencyAllowance{{ID: "internal/task/x.go->yingce/backend/internal/repository", Reason: "r"}}
+	previous := CapabilityDependencyBaseline{Version: 1, Target: &two, Allowances: allowances}
+	for _, tc := range []struct {
+		name     string
+		previous CapabilityDependencyBaseline
+		current  CapabilityDependencyBaseline
+		fail     bool
+	}{
+		{"lower", previous, CapabilityDependencyBaseline{Version: 1, Target: &one, Allowances: allowances}, false},
+		{"same", previous, CapabilityDependencyBaseline{Version: 1, Target: &two, Allowances: allowances}, false},
+		{"raise", previous, CapabilityDependencyBaseline{Version: 1, Target: &three, Allowances: allowances}, true},
+		{"removed", previous, CapabilityDependencyBaseline{Version: 1, Allowances: allowances}, true},
+		{"first introduction", CapabilityDependencyBaseline{Version: 1, Allowances: allowances}, CapabilityDependencyBaseline{Version: 1, Target: &one, Allowances: allowances}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := CompareCapabilityDependencyBaselines(tc.previous, tc.current)
+			if (len(got) > 0) != tc.fail {
+				t.Fatalf("findings: %+v", got)
+			}
+			if tc.fail && got[0].Rule != capabilityDependencyTargetLoosenedRule {
+				t.Fatalf("wrong rule: %+v", got)
+			}
+		})
+	}
+}
+
+func TestCapabilityDependencyBaselineTargetEncodeDecode(t *testing.T) {
+	one := 1
+	baseline := CapabilityDependencyBaseline{
+		Version: 1, Target: &one,
+		Allowances: []CapabilityDependencyAllowance{{ID: "internal/task/x.go->yingce/backend/internal/repository", Reason: "r"}},
+	}
+	body, err := EncodeCapabilityDependencyBaseline(baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeCapabilityDependencyBaseline(body)
+	if err != nil || decoded.Version != 1 || decoded.Target == nil || *decoded.Target != 1 {
+		t.Fatalf("target must survive encode/decode without a version bump: %+v, %v", decoded, err)
+	}
+	legacy, err := DecodeCapabilityDependencyBaseline([]byte(`{"version":1,"allowances":[]}`))
+	if err != nil || legacy.Target != nil {
+		t.Fatalf("missing target must stay backward compatible: %+v, %v", legacy, err)
+	}
+	for _, invalid := range []string{
+		`{"version":1,"target":-1,"allowances":[]}`,
+		`{"version":1,"target":1,"allowances":[]}`,
+	} {
+		if _, err := DecodeCapabilityDependencyBaseline([]byte(invalid)); err == nil {
+			t.Errorf("invalid O3 target accepted: %s", invalid)
+		}
 	}
 }

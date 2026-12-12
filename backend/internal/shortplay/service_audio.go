@@ -2,6 +2,7 @@ package shortplay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -192,6 +193,10 @@ func (s *Service) submitAssetAudio(project *model.Project, owner *model.Shortpla
 	})
 	payload := AssetAudioJobPayload{AssetID: asset.ID, Prompt: prompt}
 	job.PayloadJSON = payload.Encode()
+	rawInput, err := json.Marshal(input)
+	if err != nil {
+		return JobRun{Status: JobFailed, LastError: "提交音频任务失败：" + err.Error()}
+	}
 	_, err = s.submitTaskForJob(job, project.UserID, TaskRequest{
 		ProjectID:      project.ID,
 		Type:           "canvas_audio",
@@ -199,7 +204,7 @@ func (s *Service) submitAssetAudio(project *model.Project, owner *model.Shortpla
 		Prompt:         prompt,
 		LogicalModelID: choice.LogicalModelID,
 		Model:          choice.ModelKey,
-		Input:          input,
+		Input:          rawInput,
 	}, payload.Encode())
 	if err != nil {
 		return JobRun{Status: JobFailed, LastError: "提交音频任务失败：" + err.Error()}

@@ -3,34 +3,34 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 	"net/http"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/channeladmin"
 )
 
-func registerFinanceModelMutationRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerFinanceModelMutationRoutes(r *gin.RouterGroup, ports FinancePorts) {
 	r.PATCH("/admin/channels/:id/models/:modelId/sort", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		var req service.ChannelModelSortRequest
+		var req channeladmin.ChannelModelSortRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		if err := svc.UpdateAdminChannelModelSort(user, c.Param("id"), c.Param("modelId"), req); err != nil {
+		if err := ports.ModelMutation.UpdateAdminChannelModelSort(user, c.Param("id"), c.Param("modelId"), req); err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"updated": true})
 	})
 	r.DELETE("/admin/channels/:id/models/:modelId", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.DeleteAdminChannelModel(user, c.Param("id"), c.Param("modelId")); err != nil {
+		if err := ports.ModelMutation.DeleteAdminChannelModel(user, c.Param("id"), c.Param("modelId")); err != nil {
 			failService(c, err)
 			return
 		}

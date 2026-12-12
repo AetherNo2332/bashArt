@@ -1,5 +1,8 @@
 # 云端 Agent 284 文件四向分流清单（Phase 2 · Stage 1 · W-E0）
 
+> **现状校正（2026-12-11）**：本文是 2026-12-08 的 284 文件四向分流清单，作为历史分流依据保留。清单中的 `backend/internal/app/cloud_*`、`agent_*` 文件均已迁出，`internal/app` 已删除（step 18，`9aada8da2`）；实际落点以 `backend/internal/agent/**`（Agent 运行时）与各业务域/能力包为准，不再逐文件对应本文行数。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 > 日期：2026-12-08
 > 坐标：worktree `.waves/phase2-we0-agent`，分支 `codex/phase2-we0-agent`，基线 `218d78a9b2c2f6dc72aeab88329d3fe2b97ecc2d`
 > 范围：`backend/internal/app` 生产文件（不含 `_test.go`）中 `cloud_*` 261 个 + `agent_*` 23 个，共 284 个 / 63,685 行

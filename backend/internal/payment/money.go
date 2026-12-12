@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"gorm.io/gorm"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -157,7 +156,7 @@ func SettlementCurrency(values Config) (string, error) {
 // LoadSettings reads and normalizes the persisted settings singleton.
 func LoadSettings(store SettingsStore) (Settings, error) {
 	setting, err := store.SystemSetting(SettingsKey)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		return Settings{DefaultCurrency: defaultCurrency}, nil
 	}
 	if err != nil {
@@ -185,7 +184,7 @@ func SaveSettings(store SettingsStore, request Settings, actorID string) (Settin
 	current, err := store.SystemSetting(SettingsKey)
 	if err == nil {
 		setting.CreatedAt = current.CreatedAt
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+	} else if !errors.Is(err, ErrNotFound) {
 		return Settings{}, err
 	}
 	if err := store.SaveSystemSetting(&setting); err != nil {

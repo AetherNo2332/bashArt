@@ -4,8 +4,13 @@ import { projectImageParameters, normalizeImageParameters, imageParameterRequest
 import type { ImageResolutionOption, ImageResolutionTier } from "@/lib/image-resolution-tiers";
 import { IMAGE_RATIOS, IMAGE_RESOLUTIONS, imagePresetForRatio } from "@/lib/image-size-presets";
 import { kemeiSeedreamPresets } from "./kemei-image-presets";
+import { AUDIO_SPEED_LIMITS, DOUBAO_AUDIO_FORMAT_VALUES, DOUBAO_AUDIO_VOICES, OPENAI_AUDIO_FORMAT_VALUES, OPENAI_AUDIO_VOICE_IDS } from "./canvas/generation-contract.generated";
 import { type WorkflowVideoFieldLike, workflowImageCapabilityConfig, workflowVideoCapabilityConfig } from "./model-capabilities-workflow";
 import { resolveWorkflowVideoScreenSpec } from "./video-screen-specs";
+
+// 渠道静态值域由后端目录 codegen 产出，这里只做再导出，前端不再持有手工镜像表。
+export { AUDIO_SPEED_LIMITS, DOUBAO_AUDIO_FORMAT_VALUES, DOUBAO_AUDIO_VOICES, OPENAI_AUDIO_FORMAT_VALUES, OPENAI_AUDIO_VOICE_IDS } from "./canvas/generation-contract.generated";
+export type { AudioVoiceOption } from "./canvas/generation-contract.generated";
 
 export {
     workflowFieldChoiceValues,
@@ -39,6 +44,7 @@ export type ModelCapabilityConfig = {
     text?: TextCapabilityConfig;
     image?: ImageCapabilityConfig;
     video?: VideoCapabilityConfig;
+    audio?: AudioCapabilityConfig;
 };
 
 export type TextCapabilityConfig = {
@@ -164,6 +170,17 @@ export const VIDEO_ENHANCE_SHORT_EDGE: Record<string, number> = { "720p": 720, "
 
 export type VideoScreenSpecConfig = Pick<VideoCapabilityConfig, "ratios" | "defaultRatio" | "resolutions" | "defaultResolution">;
 
+/**
+ * 音频生成参数的封闭契约。四段字段与后端 generation.IsCapabilityOptionFor("audio")
+ * 的白名单一一对应：voice / format / speed / instructions。
+ */
+export type AudioCapabilityConfig = {
+    voice: { options: string[]; default: string; allowCustom: boolean };
+    format: { values: string[]; default: string };
+    speed: { min: number; max: number; step: number; default: number };
+    instructions: { supported: boolean; multiline: boolean; default: string };
+};
+
 // 旧版本的“允许自定义”可能只保存了 `*`，前台需要用这组标准值恢复可选项。
 export const STANDARD_IMAGE_SIZE_VALUES = ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "21:9", "9:16", "1024x1024", "1536x1024", "1024x1536"] as const;
 
@@ -184,6 +201,37 @@ export function imageResponseFormatFor(profile: Pick<ImageCapabilityConfig, "res
 
 function normalizeCapabilityStrings(values: string[]) {
     return Array.from(new Set(values.map(normalizeCapabilityString)));
+}
+
+function normalizeAudioCapabilityConfig(audio: AudioCapabilityConfig): AudioCapabilityConfig {
+    const options = normalizeCapabilityStrings(audio.voice?.options ?? []);
+    const values = normalizeCapabilityStrings(audio.format?.values ?? []);
+    const min = Number.isFinite(audio.speed?.min) ? audio.speed.min : AUDIO_SPEED_LIMITS.min;
+    const max = Number.isFinite(audio.speed?.max) && audio.speed.max > min ? audio.speed.max : Math.max(min, AUDIO_SPEED_LIMITS.max);
+    const step = Number.isFinite(audio.speed?.step) && audio.speed.step > 0 ? audio.speed.step : AUDIO_SPEED_LIMITS.step;
+    const speedDefault = Number.isFinite(audio.speed?.default) ? Math.min(max, Math.max(min, audio.speed.default)) : min;
+    const requestedFormat = normalizeCapabilityString(audio.format?.default ?? "");
+    // 开放音色列表的默认值可以是候选表外的自定义 ID（豆包空串表示按提示词生成），
+    // 只有封闭列表才需要把越界默认值收敛到首个候选。
+    const allowCustomVoice = audio.voice?.allowCustom !== false;
+    const requestedVoiceDefault = normalizeCapabilityString(audio.voice?.default ?? "");
+    const voiceDefault = allowCustomVoice || options.includes(requestedVoiceDefault) ? requestedVoiceDefault : options[0] || "";
+    return {
+        voice: { options, default: voiceDefault, allowCustom: allowCustomVoice },
+        format: { values, default: values.includes(requestedFormat) ? requestedFormat : values[0] || "" },
+        speed: { min, max, step, default: speedDefault },
+        instructions: { supported: audio.instructions?.supported !== false, multiline: audio.instructions?.multiline !== false, default: String(audio.instructions?.default ?? "") },
+    };
+}
+
+/** 持久化配置可能只声明部分音频字段；缺项回落到协议默认能力，不丢整段。 */
+function mergeAudioCapabilityConfig(fallback: AudioCapabilityConfig, configured: AudioCapabilityConfig): AudioCapabilityConfig {
+    return normalizeAudioCapabilityConfig({
+        voice: { ...fallback.voice, ...configured.voice },
+        format: { ...fallback.format, ...configured.format },
+        speed: { ...fallback.speed, ...configured.speed },
+        instructions: { ...fallback.instructions, ...configured.instructions },
+    });
 }
 
 export function normalizeModelCapabilityConfig(config: ModelCapabilityConfig): ModelCapabilityConfig {
@@ -216,6 +264,7 @@ export function normalizeModelCapabilityConfig(config: ModelCapabilityConfig): M
                   },
               }
             : undefined,
+        audio: config.audio ? normalizeAudioCapabilityConfig(config.audio) : undefined,
         video: config.video
             ? resolveWorkflowVideoScreenSpec({
                   ...config.video,
@@ -299,6 +348,24 @@ const defaultImageSizes = [
     "3840x2160",
     "2160x3840",
 ];
+
+export function defaultAudioCapabilityConfig(protocol?: ModelProtocol): AudioCapabilityConfig {
+    // 豆包音色是自由 ID：候选表只用于提示，默认留空表示按提示词生成。
+    const doubao = protocol === "doubao-streaming-tts";
+    return {
+        voice: doubao ? { options: DOUBAO_AUDIO_VOICES.map((item) => item.value), default: "", allowCustom: true } : { options: [...OPENAI_AUDIO_VOICE_IDS], default: "alloy", allowCustom: true },
+        format: { values: [...(doubao ? DOUBAO_AUDIO_FORMAT_VALUES : OPENAI_AUDIO_FORMAT_VALUES)], default: "mp3" },
+        speed: { ...AUDIO_SPEED_LIMITS },
+        // 豆包协议没有独立映射声音指令参数，要求写进节点提示词，因此不暴露该控件。
+        instructions: { supported: !doubao, multiline: true, default: "" },
+    };
+}
+
+/** 协议默认值与模型级持久化配置的合并入口；协议必须由调用方给出，模型级未声明时不能凭空推断。 */
+export function resolveAudioCapabilityConfig(protocol: ModelProtocol | undefined, configured?: AudioCapabilityConfig): AudioCapabilityConfig {
+    const fallback = defaultAudioCapabilityConfig(protocol);
+    return configured ? mergeAudioCapabilityConfig(fallback, configured) : fallback;
+}
 
 export function defaultImageCapabilityConfig(protocol?: ModelProtocol, model = ""): ImageCapabilityConfig {
     const image: ImageCapabilityConfig = {
@@ -559,7 +626,7 @@ export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = "
         video.defaultOperation = "enhance";
         video.processing = { fpsPolicy: "keep_source", maxSourceSeconds: DEFAULT_VIDEO_PROCESSING_MAX_SOURCE_SECONDS };
     }
-    return { version: 1, text, image: defaultImageCapabilityConfig(protocol, model), video };
+    return { version: 1, text, image: defaultImageCapabilityConfig(protocol, model), video, audio: defaultAudioCapabilityConfig(protocol) };
 }
 
 export function pluginWorkflowCapabilityConfig(protocol: ModelProtocol, workflow: ModelProtocolWorkflow): ModelCapabilityConfig | undefined {
@@ -619,7 +686,8 @@ export function modelCapabilityConfigFor(config: { channels: Array<{ id: string;
           })()
         : fallback.image;
     const image = configuredImageProfile ? normalizeLegacyImageResolutionConfig(cost?.protocol, configuredImageProfile) : fallback.image;
-    return { ...fallback, ...capabilityConfig, text, image, video };
+    const audio = capabilityConfig.audio ? mergeAudioCapabilityConfig(fallback.audio!, capabilityConfig.audio) : fallback.audio;
+    return { ...fallback, ...capabilityConfig, text, image, video, audio };
 }
 
 // 工作流字段是供应商参数的唯一事实来源；不能用普通视频模型的固定清晰度列表覆盖它。
@@ -655,7 +723,7 @@ export function normalizeImageValue(profile: ImageCapabilityConfig, value: { siz
           : requestedQuality === "1k" || requestedQuality === "1.5k" || requestedQuality === "2k" || requestedQuality === "4k"
             ? requestedQuality
             : presetTier || profile.quality.default || "auto";
-    const count = String(Math.max(1, Math.min(profile.maxOutputs, Math.floor(Math.abs(Number(value.count)) || 1))));
+    const count = String(Math.max(1, Math.min(profile.maxOutputs, Math.floor(Number(value.count)) || 1)));
     const transparentBackground = profile.transparentBackground.supported && value.transparentBackground === "true" ? "true" : "false";
     const requestedResolution = String(value.imageResolution || "")
         .trim()
@@ -700,6 +768,21 @@ export function normalizeVideoValue(profile: VideoCapabilityConfig, value: { sec
     // 前端状态历史上保存过 `720`，而能力配置和供应商通常使用 `720p`；统一按能力中的原始值返回，避免被误判为不支持。
     const resolution = resolveVideoResolutionValue(profile, value.resolution);
     return { seconds: String(duration), ratio, resolution };
+}
+
+function clampAudioSpeed(limits: AudioCapabilityConfig["speed"], value: number) {
+    if (!Number.isFinite(value)) return String(limits.default);
+    return String(Math.max(limits.min, Math.min(limits.max, Number(value.toFixed(2)))));
+}
+
+export function normalizeAudioValue(profile: AudioCapabilityConfig, value: { voice?: string; format?: string; speed?: string | number }) {
+    const requestedFormat = String(value.format ?? "").trim();
+    const format = profile.format.values.includes(requestedFormat) ? requestedFormat : profile.format.default;
+    const requestedSpeed = String(value.speed ?? "").trim();
+    const speed = requestedSpeed ? clampAudioSpeed(profile.speed, Number(requestedSpeed)) : String(profile.speed.default);
+    const requestedVoice = String(value.voice ?? "").trim();
+    const voice = requestedVoice && (profile.voice.allowCustom || profile.voice.options.includes(requestedVoice)) ? requestedVoice : profile.voice.default;
+    return { voice, format, speed };
 }
 
 export function resolveVideoRatioValue(profile: VideoCapabilityConfig, value: string | undefined) {

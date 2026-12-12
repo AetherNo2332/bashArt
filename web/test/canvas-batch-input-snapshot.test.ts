@@ -12,7 +12,7 @@ function input(id = "input", storageKey = "resource:original-image"): CanvasNode
 }
 
 function output(prompt = "保留人物身份"): CanvasNodeData {
-    return { id: "output", type: CanvasNodeType.Image, title: "任务 1", position: { x: 400, y: 0 }, width: 200, height: 300, metadata: { prompt, composerContent: prompt, batchInputNodeIds: ["input"] } };
+    return { id: "output", type: CanvasNodeType.Image, title: "任务 1", position: { x: 400, y: 0 }, width: 200, height: 300, metadata: { prompt, batchInputNodeIds: ["input"] } };
 }
 
 const connections: CanvasConnection[] = [{ id: "input-output", fromNodeId: "input", toNodeId: "output" }];
@@ -50,7 +50,7 @@ describe("batch image input snapshot", () => {
         const edges = [...connections, { id: "scene-output", fromNodeId: "other", toNodeId: "output" }, { id: "note-output", fromNodeId: "note", toNodeId: "output" }];
         const snapshot = createCanvasBatchInputSnapshot(target, [original, other, note, target], edges, []);
         note.metadata!.content = "阴天冷光";
-        target.metadata!.composerContent = "不要参考图";
+        target.metadata!.prompt = "不要参考图";
 
         expect(snapshot.prompt).toBe("@[node:input] @[node:other] @[node:note]");
         expect(snapshot.context.prompt).toContain("黄昏暖光");

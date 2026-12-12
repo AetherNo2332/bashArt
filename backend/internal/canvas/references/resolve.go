@@ -118,7 +118,7 @@ func decodeBindings(v any) ([]contract.ReferenceBinding, error) {
 	if err = json.Unmarshal(raw, &out); err != nil {
 		return nil, fail("invalid_reference", "inputBindings", "引用必须是结构化数组")
 	}
-	spec := contract.GenerationSpec{Version: contract.GenerationVersion, Mode: "video", ReferenceBindings: out, TextInputMode: "prompt-only"}
+	spec := contract.GenerationSettings{Version: contract.GenerationVersion, Mode: "video", ReferenceBindings: out, TextInputMode: "prompt-only"}
 	if err = spec.Validate(); err != nil {
 		return nil, fail("invalid_reference", "inputBindings", err.Error())
 	}
@@ -147,13 +147,13 @@ func resolveIndexed(idx map[string]map[string]any, scope Scope, registry *capabi
 	}
 	switch scope.Kind {
 	case "generation":
-		raw, err := json.Marshal(metadata["generationSpec"])
+		raw, err := json.Marshal(metadata["generationSettings"])
 		if err != nil {
 			return result, err
 		}
 		spec, err := contract.Decode(raw)
 		if err != nil {
-			return result, fail("invalid_reference", "generationSpec", err.Error())
+			return result, fail("invalid_reference", "generationSettings", err.Error())
 		}
 		bindings = spec.ReferenceBindings
 	case "node":

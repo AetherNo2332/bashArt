@@ -1,0 +1,120 @@
+package canvasruntime
+
+import (
+	"encoding/json"
+	"strings"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
+)
+
+const cloudAgentRuntimeReferenceAnchorVersion = 3
+
+type cloudAgentCreativeAnchor struct {
+	Version          int                         `json:"version"`
+	UserPrompt       string                      `json:"userPrompt"`
+	ReferenceNodeIDs []string                    `json:"referenceNodeIds,omitempty"`
+	ReferenceAssets  []cloudAgentReferenceAnchor `json:"referenceAssets,omitempty"`
+}
+
+type cloudAgentReferenceAnchor struct {
+	NodeID                   string   `json:"nodeId"`
+	Type                     string   `json:"type"`
+	Title                    string   `json:"title,omitempty"`
+	Prompt                   string   `json:"prompt,omitempty"`
+	AssetTags                []string `json:"assetTags,omitempty"`
+	ReferenceReady           bool     `json:"referenceReady"`
+	VisualIdentity           string   `json:"visualIdentity"`
+	RequiresVisualInspection bool     `json:"-"`
+	ObservationStatus        string   `json:"observationStatus"`
+	// 旧检查点可能含有未经确认的正文摘录，不再自动写入或跨轮继承。
+	VisualNote string          `json:"visualNote,omitempty"`
+	Width      json.RawMessage `json:"width,omitempty"`
+	Height     json.RawMessage `json:"height,omitempty"`
+}
+
+func cloudAgentCreativeAnchorForCanvas(repo *repository.Repository, userID string, canvas *model.CanvasProject, prompt string, _ *cloudAgentCreativeAnchor, host AnchorObservationHost) (cloudAgentCreativeAnchor, error) {
+	anchor := cloudAgentCreativeAnchor{Version: cloudAgentRuntimeReferenceAnchorVersion, UserPrompt: truncateRunes(prompt, 16000)}
+
+	doc, _, err := repo.CanvasDocumentForProject(canvas)
+	if err != nil {
+		return cloudAgentCreativeAnchor{}, BadAuthRequest("服务端画布内容无法解析，请先重新同步")
+	}
+	nodes := creationMaps(doc["nodes"])
+	byID := make(map[string]map[string]any, len(nodes))
+	for _, node := range nodes {
+		if id := stringValue(node["id"]); id != "" {
+			byID[id] = node
+		}
+	}
+
+	ids := make([]string, 0, 16)
+	for _, node := range nodes {
+		if cloudAgentNodeUsageStatus(node) == "archived" {
+			continue
+		}
+		descriptor, known := cloudAgentNodeCapabilityForNode(node)
+		if known && descriptor.Connection.CanReference {
+			ids = append(ids, stringValue(node["id"]))
+		}
+		if len(ids) == 16 {
+			break
+		}
+	}
+	for _, id := range ids {
+		if id == "" || byID[id] == nil {
+			continue
+		}
+		node := byID[id]
+		descriptor, known := cloudAgentNodeCapabilityForNode(node)
+		if !known || !descriptor.Connection.CanReference {
+			continue
+		}
+		meta, _ := node["metadata"].(map[string]any)
+		item := cloudAgentReferenceAnchor{
+			NodeID: stringValue(node["id"]), Type: stringValue(node["type"]),
+			Title:          truncateRunes(stringValue(node["title"]), 300),
+			Prompt:         truncateRunes(stringValue(meta["prompt"]), 1000),
+			VisualIdentity: "unknown", RequiresVisualInspection: true, ObservationStatus: "unobserved",
+		}
+		if host != nil && host.ReferenceObservation(canvasRuleJSON(node)) {
+			item.ObservationStatus = "cached_needs_validation"
+		}
+		if tags, ok := meta["assetTags"].([]any); ok {
+			for _, tag := range tags {
+				if text := strings.TrimSpace(stringValue(tag)); text != "" {
+					item.AssetTags = append(item.AssetTags, truncateRunes(text, 120))
+				}
+			}
+		}
+		cloudAgentAnchorReferenceSize(&item, repo, userID, node, host)
+		anchor.ReferenceNodeIDs = append(anchor.ReferenceNodeIDs, item.NodeID)
+		anchor.ReferenceAssets = append(anchor.ReferenceAssets, item)
+		if len(anchor.ReferenceAssets) == 16 {
+			break
+		}
+	}
+	return anchor, nil
+}
+
+// Keep unavailable or null dimensions as nil RawMessages so omitempty still
+// omits them. Non-null values, including zero, retain their original JSON value.
+func cloudAgentAnchorReferenceSize(item *cloudAgentReferenceAnchor, repo *repository.Repository, userID string, node map[string]any, host AnchorObservationHost) {
+	if repo == nil || host == nil {
+		return
+	}
+	raw, err := host.OutputReference(repo, userID, canvasRuleJSON(node))
+	if err != nil {
+		return
+	}
+	var ref map[string]any
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		return
+	}
+	item.ReferenceReady = true
+	if ref["width"] != nil {
+		item.Width = canvasRuleJSON(ref["width"])
+	}
+	if ref["height"] != nil {
+		item.Height = canvasRuleJSON(ref["height"])
+	}
+}

@@ -42,7 +42,7 @@ describe("镜头光学与输出边界", () => {
 
 describe("画幅与后端一致", () => {
     test("Agent 可写的画幅与前端画幅选项同序", () => {
-        const source = readFileSync(join(import.meta.dir, "../../backend/internal/app/cloud_agent_previs_mutation.go"), "utf8");
+        const source = readFileSync(join(import.meta.dir, "../../backend/internal/canvas/agentadapter/previs/mutation.go"), "utf8");
         const backend = /var cloudAgentPrevisAspectRatios = \[\]string\{([^}]*)\}/
             .exec(source)?.[1]
             .match(/"([^"]+)"/g)

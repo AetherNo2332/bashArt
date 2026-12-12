@@ -1,6 +1,7 @@
 package drama
 
 import (
+	"encoding/json"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/task"
 )
@@ -23,14 +24,14 @@ func (fakeTx) DramaEpisodes(string) ([]model.DramaEpisode, error) { return nil, 
 func (fakeTx) DramaShots(string) ([]model.DramaShot, error)       { return nil, nil }
 func (fakeTx) DramaSegments(string) ([]model.DramaSegment, error) { return nil, nil }
 func (fakeTx) DramaCasts(string) ([]model.DramaCast, error)       { return nil, nil }
-func (fakeTx) UpdateDramaEpisodeIfRevision(string, int64, map[string]any) (bool, error) {
+func (fakeTx) UpdateDramaEpisodeIfRevision(string, int64, json.RawMessage) (bool, error) {
 	return false, nil
 }
-func (fakeTx) UpdateDramaSegmentRevision(string, int64, map[string]any) (bool, error) {
+func (fakeTx) UpdateDramaSegmentRevision(string, int64, json.RawMessage) (bool, error) {
 	return false, nil
 }
 func (fakeTx) SaveDramaSegmentOverride(model.DramaSegment) error { return nil }
-func (fakeTx) SaveDramaSegmentReferenceFields(string, int, map[string]any) error {
+func (fakeTx) SaveDramaSegmentReferenceFields(string, int, json.RawMessage) error {
 	return nil
 }
 func (fakeTx) AppendDramaEpisodes(*model.DramaProduction, []model.DramaEpisode, int) error {

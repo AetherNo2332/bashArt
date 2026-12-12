@@ -27,7 +27,7 @@ var specs = []Spec{
 	{Name: "dup", Usage: "dup <nodedir> <title...>", Summary: "复制节点；submap 连同子节点复制，内部引用重映射，外部引用不复制", Sensitive: true, Action: "复制节点"},
 	{Name: "mv", Usage: "mv <nodedir> <title...>", Summary: "只改节点标题，ID 与路径不变", Sensitive: true, Action: "重命名"},
 	{Name: "rm", Usage: "rm <nodedir>", Summary: "删除节点；submap 级联删除子节点，任何权限模式下都需审批", Sensitive: true, Destructive: true, Action: "删除节点"},
-	{Name: "run", Usage: "run <nodedir...> [--glob <pattern>] [--mode image|video|audio] [--concurrency N] [--max-retries N] [--canary]", Summary: "按节点 generationSpec 批量触发生成；new --run 会展开为 new && run @new，结果逐条回写各自节点", Sensitive: true, Action: "触发生成"},
+	{Name: "run", Usage: "run <nodedir...> [--glob <pattern>] [--mode image|video|audio] [--concurrency N] [--max-retries N] [--canary]", Summary: "按节点 generationSettings 批量触发生成；new --run 会展开为 new && run @new，结果逐条回写各自节点", Sensitive: true, Action: "触发生成"},
 	{Name: "edit", Usage: "edit <字段文件> [value...] | edit <字段文件> <<'EOF' | edit --glob <pattern> <value...>", Summary: "写字段文件；省略值表示清空，heredoc 提供多行正文", Sensitive: true, Action: "写字段"},
 	{Name: "log", Usage: "log [-n N]", Summary: "打印本画布最近的 Agent 写入留痕"},
 	{Name: "preset", Usage: "preset list", Summary: "列出当前用户的 submap 模板；保存和删除使用页面入口", Sensitive: false, Action: "查看模板"},

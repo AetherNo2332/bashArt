@@ -1,5 +1,8 @@
 # S2 关联、审计与脱敏施工合同
 
+> **现状校正（2026-12-11）**：本文是 S2 施工合同快照。落地包为 `backend/internal/correlation`、`backend/internal/audit`、`backend/internal/redact`、`backend/internal/logging`；`internal/app` 已删除（step 18，`9aada8da2`）。§迁移编号规则仍成立：fork 新迁移在 v78 之后各自编号，不得复用上游已用号。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 > 上位总纲：[基础能力前置总纲](../foundational-capability-prerequisites.md)
 > 侦察报告：[运维合同](../foundational-capability-recon-2026-12-06/04-ops-contracts.md)
 > 施工编排：[基础能力施工分工编排](README.md)
@@ -82,7 +85,7 @@
 | 脱敏实现分散且占位符不一致 | `platform/api_call_payload.go`、`task/runtime/redaction.go`、`app/diagnostics.go`、`app/diagnostics_headers.go`、`handler/custom_proxy.go`、`handler/response.go`、`generation/errors.go` | 需要 S2-5 统一规则，保留域内白名单/分类 |
 | 用户文案与内部占位符混用 | `task/runtime/redaction.go:19-21` 定义 `[链接已隐藏]`/`[地址已隐藏]`；`platform/api_call_payload.go`、`handler/custom_proxy.go`、`app/diagnostics_headers.go` 使用 `[REDACTED]` | 内部统一 `[REDACTED]`；用户文案只做展示别名 |
 | `logging` 是唯一出口，但字段名不统一 | `backend/internal/logging/logging.go` 包注释；`logging/http.go` 用 `latency_ms`，`logging/gorm.go` 用 `duration_ms`，GORM 直接写 `err.Error()` | S2-6 冻结字段常量与 `SafeError`，旧字段按切片迁移 |
-| 当前 schema 版本为 117 | `backend/internal/database/migrations_zzzzzzzz_task_canvas_scope.go` | 文档不写死下一个版本号；由 schema owner 分配，禁止复用 v75+ 或已用号 |
+| 当前 schema 版本为 117 | `backend/internal/database/migrations_zzzzzzzz_task_canvas_scope.go` | 文档不写死下一个版本号；由 schema owner 分配，禁止复用已用号。注意两条编号线：上游 schema 到 v77，fork Agent 运行时独立用 **v78**（`forkAgentRuntimeMigrationVersion`） |
 
 ## 3. 依赖与接口冻结点
 
@@ -118,7 +121,7 @@
   - `Reason string`（`size:120`，可空）
   - `RequestID string`（`size:96`，`index`，可空）
   - `TraceID string`（`size:96`，`index`，可空）
-- 迁移由 schema owner 分配版本号；本文档不写死版本，禁止复用 v75+ 或任何已用号。
+- 迁移由 schema owner 分配版本号；本文档不写死版本，禁止复用任何已用号（原文「v75+」为当日边界；2026-12-11 实测 fork Agent 运行时为 v78）。
 - 旧行允许三列为空；查询与导出必须容忍空值，不做回填猜测。
 - 数据库专题 `docs/content/docs/backend/backend-database.mdx` 由 schema owner 同步；S2 不直接改该文档。
 

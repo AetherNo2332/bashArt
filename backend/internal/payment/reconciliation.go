@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"gorm.io/gorm"
 	"yingce/backend/internal/model"
 )
 
@@ -115,7 +114,7 @@ func newReconciliationItem(deps ReconcileDeps, runID, providerID string, record 
 
 func reconcileRecord(ctx context.Context, deps ReconcileDeps, item *model.PaymentReconciliationItem, record BillRecord, billDate time.Time) (string, error) {
 	order, err := deps.Store.PaymentOrderByMerchant(item.ProviderID, item.MerchantOrderNo)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		item.Result = model.PaymentReconciliationLocalOrderNotFound
 		item.Detail = "渠道账单存在成功交易，但本地订单不存在"
 		return outcomeFailed, nil

@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"gorm.io/gorm"
-
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -203,7 +201,7 @@ func (s *Service) arkPortraitSessionForUser(actor *model.User, id string) (*mode
 		return nil, kernel.Unauthorized("请先登录")
 	}
 	session, err := s.store.ArkPortraitSessionForUser(actor.ID, strings.TrimSpace(id))
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		return nil, kernel.NotFound("认证会话不存在")
 	}
 	return session, err

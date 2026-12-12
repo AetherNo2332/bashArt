@@ -3,34 +3,34 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 	"net/http"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/channeladmin"
 )
 
-func RegisterFinanceRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerWalletRoutes(r, svc)
-	registerFinanceIdentitySettingRoutes(r, svc)
-	registerFinanceBillingSettingRoutes(r, svc)
-	registerFinanceEmailSettingRoutes(r, svc)
-	registerFinanceModelReadRoutes(r, svc)
-	registerFinanceModelImportRoutes(r, svc)
-	registerFinanceModelBatchRoutes(r, svc)
-	registerFinanceModelMutationRoutes(r, svc)
-	registerFinanceRedemptionRoutes(r, svc)
-	registerFinanceBillingOrderRoutes(r, svc)
+func RegisterFinanceRoutes(r *gin.RouterGroup, ports FinancePorts) {
+	registerWalletRoutes(r, ports)
+	registerFinanceIdentitySettingRoutes(r, ports)
+	registerFinanceBillingSettingRoutes(r, ports)
+	registerFinanceEmailSettingRoutes(r, ports)
+	registerFinanceModelReadRoutes(r, ports)
+	registerFinanceModelImportRoutes(r, ports)
+	registerFinanceModelBatchRoutes(r, ports)
+	registerFinanceModelMutationRoutes(r, ports)
+	registerFinanceRedemptionRoutes(r, ports)
+	registerFinanceBillingOrderRoutes(r, ports)
 }
 
-func saveChannelModel(c *gin.Context, svc *service.Service, id string) {
-	user, err := currentUser(c, svc)
+func saveChannelModel(c *gin.Context, ports FinancePorts, id string) {
+	user, err := currentUser(c, ports.Identity)
 	if err != nil {
 		failService(c, err)
 		return
 	}
-	var req service.ChannelModelRequest
+	var req channeladmin.ChannelModelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, err)
 		return
 	}
-	item, err := svc.SaveAdminChannelModel(user, c.Param("id"), id, req)
+	item, err := ports.ModelMutation.SaveAdminChannelModel(user, c.Param("id"), id, req)
 	if err != nil {
 		failService(c, err)
 		return

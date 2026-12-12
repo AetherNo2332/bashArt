@@ -11,7 +11,8 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerAgentAvatarBundleRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentAvatarBundleRoutes(r *gin.RouterGroup, svc AvatarBundleHTTPPort, runtime RuntimePolicyReader) {
+	r = r.Group("", step14PortGuard(svc))
 	r.POST("/admin/settings/appearance/avatar-bundles", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
 		if err != nil {
@@ -22,7 +23,7 @@ func registerAgentAvatarBundleRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "admin-avatar-bundle-upload:"+actor.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
 			return
 		}
@@ -35,7 +36,7 @@ func registerAgentAvatarBundleRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.UploadAgentAvatarBundle(actor, file)
+		result, err := svc.UploadAgentAvatarBundleRaw(actor, file)
 		if err != nil {
 			failService(c, err)
 			return

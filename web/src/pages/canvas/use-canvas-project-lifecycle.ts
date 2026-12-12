@@ -1,7 +1,6 @@
 import { translate } from "@/i18n";
 import { markAgentCanvasEntrance } from "@/lib/canvas/agent-canvas-entrance";
 import { agentCanvasFocusTargets, type AgentCanvasFocus } from "@/lib/canvas/agent-canvas-focus";
-import { rebaseCanvasLocalEdits } from "@/lib/canvas/canvas-sync-rebase";
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { App } from "antd";
 import { useNavigate } from "react-router";
@@ -244,42 +243,35 @@ export function useCanvasProjectLifecycle({
 
     useEffect(
         () =>
-            subscribeAgentCanvasRefresh((project, previous, source) => {
+            subscribeAgentCanvasRefresh((project, previous, source, changes) => {
                 if (!projectLoaded || project.id !== projectId) return;
                 if (source === "sync" || source === "restore") {
                     const fallbackTheme = useCanvasThemeStore.getState().theme;
-                    const editor = {
-                        ...(previous || project),
-                        nodes: nodesRef.current,
-                        connections: connectionsRef.current,
-                        chatSessions: chatSessionsRef.current,
-                        activeChatId: activeChatIdRef.current,
-                        appearance: canvasAppearance,
-                        backgroundMode,
-                        showImageInfo,
-                    };
-                    const merged = previous ? rebaseCanvasLocalEdits(previous, project, editor) : project;
-                    const appearance = merged.appearance ? normalizeCanvasAppearance(merged.appearance, fallbackTheme) : canvasAppearanceForTheme(fallbackTheme);
-                    const snapshot: CanvasHistorySnapshot = {
-                        nodes: merged.nodes,
-                        connections: merged.connections,
-                        chatSessions: merged.chatSessions || [],
-                        activeChatId: merged.activeChatId || null,
-                        canvasAppearance: appearance,
-                        backgroundMode: merged.backgroundMode || DEFAULT_CANVAS_BACKGROUND_MODE,
-                        showImageInfo: merged.showImageInfo || false,
-                        referenceFieldsVersion: merged.referenceFieldsVersion,
-                    };
-                    observedContentRef.current = {
-                        ...snapshot,
-                        nodes: project.nodes,
-                        connections: project.connections,
-                        chatSessions: project.chatSessions || [],
-                        activeChatId: project.activeChatId || null,
-                        canvasAppearance: project.appearance ? normalizeCanvasAppearance(project.appearance, fallbackTheme) : canvasAppearanceForTheme(fallbackTheme),
-                        backgroundMode: project.backgroundMode || DEFAULT_CANVAS_BACKGROUND_MODE,
-                        showImageInfo: project.showImageInfo || false,
-                    };
+                    // 与 source="event" 同一套 refs 构造 editor，不再走 rebaseCanvasLocalEdits。
+                    // restore 的产品语义是"放弃本地未确认编辑、恢复到历史快照"：restore 的 editor 取 previous（=历史恢复
+                    // 已落到 store 的快照）字段语义，使 install 的页级谓词（editor 字段 === previous 同字段）判定无本地 delta，
+                    // 从而完整采用 project 快照；若照搬当前 refs（可能滞后于历史快照的旧本地编辑），这些值会被谓词当成
+                    // "待同步草稿"保留，restore 失效。sync 则用当前 refs 保留本地编辑。
+                    const restoreEditor = source === "restore";
+                    const { snapshot, projection, viewport: installedViewport } = installCanvasProjectionEvent({
+                        previous,
+                        project,
+                        fallbackTheme,
+                        editor: {
+                            nodes: restoreEditor ? previous?.nodes ?? [] : nodesRef.current,
+                            connections: restoreEditor ? previous?.connections ?? [] : connectionsRef.current,
+                            chatSessions: restoreEditor ? previous?.chatSessions ?? [] : chatSessionsRef.current,
+                            activeChatId: restoreEditor ? previous?.activeChatId ?? null : activeChatIdRef.current,
+                            canvasAppearance: restoreEditor
+                                ? previous?.appearance ? normalizeCanvasAppearance(previous.appearance, fallbackTheme) : canvasAppearanceForTheme(fallbackTheme)
+                                : canvasAppearance,
+                            backgroundMode: restoreEditor ? previous?.backgroundMode || DEFAULT_CANVAS_BACKGROUND_MODE : backgroundMode,
+                            showImageInfo: restoreEditor ? previous?.showImageInfo || false : showImageInfo,
+                            referenceFieldsVersion: restoreEditor ? previous?.referenceFieldsVersion : observedContentRef.current?.referenceFieldsVersion,
+                            viewport: restoreEditor ? previous?.viewport : viewportRef.current,
+                        },
+                    });
+                    observedContentRef.current = projection;
                     nodesRef.current = snapshot.nodes;
                     connectionsRef.current = snapshot.connections;
                     chatSessionsRef.current = snapshot.chatSessions;
@@ -291,17 +283,20 @@ export function useCanvasProjectLifecycle({
                     setCanvasAppearance(snapshot.canvasAppearance);
                     setBackgroundMode(snapshot.backgroundMode);
                     setShowImageInfo(snapshot.showImageInfo);
+                    setViewport(installedViewport);
                     if (source === "restore") resetHistory(snapshot);
                     setLoadError("");
                     return;
                 }
                 if (source === "event") {
                     // 消费者驱动的完整规范投影安装：不做整份三方 merge；按字段保留页面未落盘编辑（见 installCanvasProjectionEvent）。
+                    // 第 4 参 changes=本次事件页级 delta，交给 install 走字段级安装；sync/restore 分支不传，保留其安装语义。
                     const fallbackTheme = useCanvasThemeStore.getState().theme;
-                    const { snapshot, projection } = installCanvasProjectionEvent({
+                    const { snapshot, projection, viewport: installedViewport } = installCanvasProjectionEvent({
                         previous,
                         project,
                         fallbackTheme,
+                        changes,
                         editor: {
                             nodes: nodesRef.current,
                             connections: connectionsRef.current,
@@ -311,6 +306,7 @@ export function useCanvasProjectLifecycle({
                             backgroundMode,
                             showImageInfo,
                             referenceFieldsVersion: observedContentRef.current?.referenceFieldsVersion,
+                            viewport: viewportRef.current,
                         },
                     });
                     // observedContentRef 记录完整事件投影（含所有非节点字段）；本地保留字段相对它仍是 delta，
@@ -327,6 +323,7 @@ export function useCanvasProjectLifecycle({
                     setCanvasAppearance(snapshot.canvasAppearance);
                     setBackgroundMode(snapshot.backgroundMode);
                     setShowImageInfo(snapshot.showImageInfo);
+                    setViewport(installedViewport);
                     setLoadError("");
                     return;
                 }
@@ -363,6 +360,7 @@ export function useCanvasProjectLifecycle({
             setCanvasAppearance,
             setBackgroundMode,
             setShowImageInfo,
+            setViewport,
             resetHistory,
         ],
     );

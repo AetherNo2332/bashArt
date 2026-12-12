@@ -293,12 +293,12 @@ describe("remove canvas resource mention tokens", () => {
         const images = Array.from({ length: 10 }, (_, index) => imageNode(`image-${index}`));
         const target = {
             ...videoNode("target"),
-            metadata: { composerContent: "@图片1@图片2的人物参考@图片10，@[node:image-1]保持一致" },
+            metadata: { prompt: "@图片1@图片2的人物参考@图片10，@[node:image-1]保持一致" },
         };
         const nodes = [...images, target];
         const connections = images.map((image) => connection(image.id, target.id));
         const result = applyCanvasConnectionPromptSync(nodes, connections, nodes, connections.slice(1));
-        expect(result.find((node) => node.id === target.id)?.metadata?.composerContent)
+        expect(result.find((node) => node.id === target.id)?.metadata?.prompt)
             .toBe("@图片1的人物参考@图片9，@图片1保持一致");
     });
 
@@ -306,25 +306,25 @@ describe("remove canvas resource mention tokens", () => {
         const image = imageNode("image-a");
         const target = {
             ...videoNode("target"),
-            metadata: { composerContent: "@图片1 生成角色设定图：保持同一角色身份。" },
+            metadata: { prompt: "@图片1 生成角色设定图：保持同一角色身份。" },
         };
         const previousConnections = [connection(image.id, target.id)];
         const [nextTarget] = applyCanvasConnectionPromptSync([image, target], previousConnections, [image, target], []).filter((node) => node.id === target.id);
 
-        expect(nextTarget.metadata?.composerContent).toBe("生成角色设定图：保持同一角色身份。");
-        expect(nextTarget.metadata?.composerContent).not.toContain("@图片1");
+        expect(nextTarget.metadata?.prompt).toBe("生成角色设定图：保持同一角色身份。");
+        expect(nextTarget.metadata?.prompt).not.toContain("@图片1");
     });
 
     test("同时存在节点 token 时一并清掉", () => {
         const image = imageNode("image-a");
         const target = {
             ...videoNode("target"),
-            metadata: { composerContent: "让 @图片1 和 @[node:image-a] 一起进入画面" },
+            metadata: { prompt: "让 @图片1 和 @[node:image-a] 一起进入画面" },
         };
         const [nextTarget] = applyCanvasConnectionPromptSync([image, target], [connection(image.id, target.id)], [image, target], []).filter((node) => node.id === target.id);
-        expect(nextTarget.metadata?.composerContent).toBe("让 和 一起进入画面");
-        expect(nextTarget.metadata?.composerContent).not.toContain("@图片1");
-        expect(nextTarget.metadata?.composerContent).not.toContain("@[node:image-a]");
+        expect(nextTarget.metadata?.prompt).toBe("让 和 一起进入画面");
+        expect(nextTarget.metadata?.prompt).not.toContain("@图片1");
+        expect(nextTarget.metadata?.prompt).not.toContain("@[node:image-a]");
     });
 
     test("多图时只清被移除的那张，并把剩余引用重新编号", () => {
@@ -332,13 +332,13 @@ describe("remove canvas resource mention tokens", () => {
         const imageB = imageNode("image-b");
         const target = {
             ...videoNode("target"),
-            metadata: { composerContent: "比较 @图片1 和 @图片2" },
+            metadata: { prompt: "比较 @图片1 和 @图片2" },
         };
         const previousConnections = [connection(imageA.id, target.id), connection(imageB.id, target.id)];
         const nextConnections = [connection(imageB.id, target.id)];
         const [nextTarget] = applyCanvasConnectionPromptSync([imageA, imageB, target], previousConnections, [imageA, imageB, target], nextConnections).filter((node) => node.id === target.id);
 
-        expect(nextTarget.metadata?.composerContent).toBe("比较 和 @图片1");
+        expect(nextTarget.metadata?.prompt).toBe("比较 和 @图片1");
     });
 });
 
@@ -360,12 +360,12 @@ describe("reorder canvas resource connections", () => {
         const character = { ...textNode("character"), metadata: { workflowKind: "character" as const, characterAssetId: "character-asset" } };
         const drawing: CanvasNodeData = { ...imageNode("drawing"), type: CanvasNodeType.Drawing, metadata: { drawingId: "drawing-document" } };
         const image = imageNode("scene");
-        const target = { ...videoNode("target"), metadata: { composerContent: "@角色1参考@绘图2，背景@图片3，@角色1@绘图2" } };
+        const target = { ...videoNode("target"), metadata: { prompt: "@角色1参考@绘图2，背景@图片3，@角色1@绘图2" } };
         const nodes = [character, drawing, image, target];
         const before = [character, drawing, image].map((source) => connection(source.id, target.id));
         const after = reorderCanvasResourceConnections(target.id, [image.id, character.id, drawing.id], nodes, before);
         const synced = applyCanvasConnectionPromptSync(nodes, before, nodes, after);
-        expect(synced.find((item) => item.id === target.id)?.metadata?.composerContent).toBe("@角色2参考@绘图3，背景@图片1，@角色2@绘图3");
+        expect(synced.find((item) => item.id === target.id)?.metadata?.prompt).toBe("@角色2参考@绘图3，背景@图片1，@角色2@绘图3");
         expect(replaceCanvasMentionToken("@角色1@角色10@绘图2@绘图20", "@角色1", "@角色2")).toBe("@角色2@角色10@绘图2@绘图20");
         expect(replaceCanvasMentionToken("@绘图2@绘图20", "@绘图2", "@绘图3")).toBe("@绘图3@绘图20");
     });
@@ -373,13 +373,13 @@ describe("reorder canvas resource connections", () => {
     test("直接引用按指定顺序换位并同步编号提示词", () => {
         const imageA = imageNode("image-a");
         const imageB = imageNode("image-b");
-        const target = { ...videoNode("target"), metadata: { composerContent: "比较 @图片1 和 @图片2" } };
+        const target = { ...videoNode("target"), metadata: { prompt: "比较 @图片1 和 @图片2" } };
         const nodes = [imageA, imageB, target];
         const previousConnections = [connection(imageA.id, target.id), connection(imageB.id, target.id)];
         const nextConnections = reorderCanvasResourceConnections(target.id, [imageB.id, imageA.id], nodes, previousConnections);
         expect(nextConnections.map((item) => item.fromNodeId)).toEqual([imageB.id, imageA.id]);
         const nextNodes = applyCanvasConnectionPromptSync(nodes, previousConnections, nodes, nextConnections);
-        expect(nextNodes.find((node) => node.id === target.id)?.metadata?.composerContent).toBe("比较 @图片2 和 @图片1");
+        expect(nextNodes.find((node) => node.id === target.id)?.metadata?.prompt).toBe("比较 @图片2 和 @图片1");
     });
 
     test("配置节点承接的引用可排序且不改变主链和无关连线", () => {

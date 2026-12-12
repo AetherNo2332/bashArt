@@ -5,7 +5,7 @@ import "testing"
 func TestEditorUploadResetRoundTrip(t *testing.T) {
 	for _, kind := range []string{"image", "video", "audio", "text"} {
 		t.Run(kind, func(t *testing.T) {
-			doc := fixture(t, `{"nodes":[{"id":"upload","type":"`+kind+`","metadata":{"content":"old","composerContent":"old","prompt":"old","model":"old","count":2,"size":"16:9","storageKey":"resource:old","copiedFromNodeId":"source","versionOfNodeId":"source"}}],"connections":[]}`)
+			doc := fixture(t, `{"nodes":[{"id":"upload","type":"`+kind+`","metadata":{"content":"old","prompt":"old","prompt":"old","model":"old","count":2,"size":"16:9","storageKey":"resource:old","copiedFromNodeId":"source","versionOfNodeId":"source"}}],"connections":[]}`)
 			ctx := ownerContext()
 			resourceKind, mime := kind, kind+"/example"
 			if kind == "text" {

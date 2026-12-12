@@ -8,14 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
-
-	"github.com/gin-gonic/gin"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
+	"yingce/backend/internal/skills"
 )
 
 func TestSkillPackageFilesEditHTTP(t *testing.T) {
@@ -34,13 +35,17 @@ func TestSkillPackageFilesEditHTTP(t *testing.T) {
 		db.Create(&model.User{ID: id, Username: id, Role: model.UserRoleUser, Status: model.UserStatusActive})
 		db.Create(&model.AuthSession{ID: id, UserID: id, TokenHash: auth.HashToken("test-token"), ExpiresAt: time.Now().Add(time.Hour)})
 	}
-	svc := service.New(repository.New(db), t.TempDir())
-	skill, err := svc.CreateSkill("owner", service.SkillMutationRequest{SkillName: "分镜助手", Description: "把剧本拆成镜头", Instruction: "# 分镜助手\n\n正文\n", Tag: "creative"})
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	t.Cleanup(func() { _ = svc.Close() })
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
+	catalog := skills.New(svc.HostRepository(), dataDir, nil)
+	skill, err := catalog.CreateSkill("owner", skills.SkillMutationRequest{SkillName: "分镜助手", Description: "把剧本拆成镜头", Instruction: "# 分镜助手\n\n正文\n", Tag: "creative"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	RegisterSkillRoutes(router.Group("/api"), svc)
+	RegisterSkillRoutes(router.Group("/api"), svc, catalog, catalog)
 	send := func(user string, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPut, "/api/skills/"+skill.SkillID+"/files", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")

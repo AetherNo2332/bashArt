@@ -31,6 +31,24 @@ export type CanvasChangeSet = {
     recreatedEntities?: Record<string, boolean>;
 };
 
+/**
+ * 页内多事件变更集按事件数组顺序折叠（设计 §3.2 E1 / §3.3）：entities 原样按序拼接
+ * （同 key 后到覆盖、delete 后到生效由 applyCanvasChangeSet 的顺序语义承载），fields 与
+ * recreatedEntities 后到覆盖，nodeOrder/connectionOrder 取最后一个定义值；零输入=空 ChangeSet。
+ * 只合并容器、不引入过滤或补字段，不用无序 Map；不改入参（容器换新，条目原引用透传）。
+ */
+export function mergeCanvasChangeSets(list: CanvasChangeSet[]): CanvasChangeSet {
+    const merged: CanvasChangeSet = { entities: [] };
+    for (const changes of list) {
+        if (changes.entities) merged.entities.push(...changes.entities);
+        if (changes.fields) merged.fields = { ...(merged.fields ?? {}), ...changes.fields };
+        if (changes.nodeOrder !== undefined) merged.nodeOrder = changes.nodeOrder;
+        if (changes.connectionOrder !== undefined) merged.connectionOrder = changes.connectionOrder;
+        if (changes.recreatedEntities) merged.recreatedEntities = { ...(merged.recreatedEntities ?? {}), ...changes.recreatedEntities };
+    }
+    return merged;
+}
+
 /** 应用结果：applied=本次正常消费的映射数（含幂等空操作）；ignored=因防御原因跳过的映射数（=ignoredDetails 四类合计）。 */
 export type CanvasChangeSetApplication = {
     project: CanvasProject;

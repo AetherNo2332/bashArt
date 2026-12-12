@@ -12,11 +12,15 @@ import (
 )
 
 const (
-	appShrinkDir             = "internal/app"
-	appShrinkBaselineVersion = 2
-	appShrinkFileNewRule     = "app_shrink_file_new"
-	appShrinkStaleRule       = "app_shrink_stale"
-	appShrinkNewFileID       = appShrinkDir + ":file:new"
+	appShrinkDir                = "internal/app"
+	appShrinkBaselineVersion    = 2
+	appShrinkFileNewRule        = "app_shrink_file_new"
+	appShrinkStaleRule          = "app_shrink_stale"
+	appShrinkTargetRule         = "app_shrink_target"
+	appShrinkTargetLoosenedRule = "app_shrink_target_loosened"
+	appShrinkTargetLooseRule    = "app_shrink_target_loose"
+	appShrinkNewFileID          = appShrinkDir + ":file:new"
+	appShrinkTargetID           = appShrinkDir + ":target"
 )
 
 // AppShrinkBaseline is the reviewed inventory of production Go files in
@@ -27,8 +31,15 @@ const (
 // The invariant is that the inventory may shrink and must not grow. Test files
 // are ignored entirely: they follow their code out of app, and gating them
 // would only teach people to avoid writing tests.
+//
+// Target is an optional decreasing sentinel: when present, the current
+// production file count must be <= Target. It can only be lowered (or removed
+// only when the previous baseline had no target). Older baselines without the
+// field keep the inventory-only behaviour, so historical Git revisions remain
+// readable without a version bump.
 type AppShrinkBaseline struct {
 	Version int      `json:"version"`
+	Target  *int     `json:"target,omitempty"`
 	Files   []string `json:"files"`
 }
 
@@ -38,6 +49,7 @@ type AppShrinkBaseline struct {
 func DecodeAppShrinkBaseline(body []byte) (AppShrinkBaseline, error) {
 	var raw struct {
 		Version    int      `json:"version"`
+		Target     *int     `json:"target,omitempty"`
 		Files      []string `json:"files"`
 		Allowances []struct {
 			ID string `json:"id"`
@@ -86,6 +98,10 @@ func DecodeAppShrinkBaseline(body []byte) (AppShrinkBaseline, error) {
 	}
 	baseline.Files = files
 	sort.Strings(baseline.Files)
+	if err := validateTargetSentinel(raw.Target, len(baseline.Files), "app shrink"); err != nil {
+		return AppShrinkBaseline{}, err
+	}
+	baseline.Target = raw.Target
 	return baseline, nil
 }
 
@@ -162,10 +178,11 @@ func ScanAppShrink(backendRoot string) ([]string, error) {
 	return production, nil
 }
 
-// AppShrinkReport separates the hard rule from the advisory ones.
+// AppShrinkReport separates the hard rules from the advisory ones.
 //
-// Hard: internal/app must not gain a production Go file. That is the whole
-// gate. A stale inventory entry is only a nudge that the list can be tightened.
+// Hard: internal/app must not gain a production Go file, and the count must
+// stay at or below the target sentinel. A stale inventory entry, or a target
+// above the real count, is only a nudge that the baseline can be tightened.
 type AppShrinkReport struct {
 	Findings []Finding
 	Warnings []Finding
@@ -227,6 +244,21 @@ func CheckAppShrinkReport(backendRoot string, baseline AppShrinkBaseline) (AppSh
 			Detail: "app shrink inventory lists files that no longer exist; remove them (advisory): " + strings.Join(stale, ", "),
 		})
 	}
+	if target := baseline.Target; target != nil {
+		if len(production) > *target {
+			findings = append(findings, Finding{
+				ID: appShrinkTargetID, Rule: appShrinkTargetRule,
+				Value: len(production), Limit: *target,
+				Detail: "app production files exceed the shrink target; move files to domain packages or lower the debt before raising the target",
+			})
+		} else if len(production) < *target {
+			warnings = append(warnings, Finding{
+				ID: appShrinkTargetID, Rule: appShrinkTargetLooseRule,
+				Value: len(production), Limit: *target,
+				Detail: "app shrink target is above the current file count; lower the target to lock in the reduction (advisory)",
+			})
+		}
+	}
 	sort.Slice(findings, func(i, j int) bool { return findings[i].ID < findings[j].ID })
 	sort.Slice(warnings, func(i, j int) bool { return warnings[i].ID < warnings[j].ID })
 	return AppShrinkReport{Findings: findings, Warnings: warnings}, nil
@@ -243,8 +275,9 @@ func missingFiles(files []string, known map[string]bool) []string {
 	return out
 }
 
-// CompareAppShrinkBaselines rejects any new inventory entry. Removing files is
-// the point of the gate; adding one would let app grow permanently.
+// CompareAppShrinkBaselines rejects any new inventory entry and any raised or
+// removed target. Removing files and lowering the target is the point of the
+// gate; adding either would let app grow permanently.
 func CompareAppShrinkBaselines(previous, current AppShrinkBaseline) []Finding {
 	old := make(map[string]bool, len(previous.Files))
 	for _, file := range previous.Files {
@@ -258,6 +291,23 @@ func CompareAppShrinkBaselines(previous, current AppShrinkBaseline) []Finding {
 				Detail: "new app shrink inventory entry; app files may only be removed",
 			})
 		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	switch {
+	case previous.Target == nil:
+		// First introduction of the sentinel is a new commitment, not a loosening.
+	case current.Target == nil:
+		out = append(out, Finding{
+			ID: appShrinkTargetID, Rule: appShrinkTargetLoosenedRule,
+			Limit:  *previous.Target,
+			Detail: "removing the app shrink target would let the file count grow again; lower it instead",
+		})
+	case *current.Target > *previous.Target:
+		out = append(out, Finding{
+			ID: appShrinkTargetID, Rule: appShrinkTargetLoosenedRule,
+			Value: *current.Target, Limit: *previous.Target,
+			Detail: "app shrink target may only decrease",
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out

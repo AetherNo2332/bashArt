@@ -27,11 +27,11 @@ func TestDrawingNativeEditAndAtomicRejection(t *testing.T) {
 }
 func TestGenerationDraftRejectsDanglingReferences(t *testing.T) {
 	d := fixture(t, `{"nodes":[{"id":"target","type":"image","metadata":{}}],"connections":[]}`)
-	spec := contract.GenerationSpec{Version: 1, Mode: "image", Prompt: "draft", TextInputMode: "append-sources", ReferenceBindings: []contract.ReferenceBinding{{ID: "source1", NodeID: "missing", MediaType: "text", Role: "source-text", Order: 0, Resolution: "latest"}}}
+	spec := contract.GenerationSettings{Version: 1, Mode: "image", Prompt: "draft", TextInputMode: "append-sources", ReferenceBindings: []contract.ReferenceBinding{{ID: "source1", NodeID: "missing", MediaType: "text", Role: "source-text", Order: 0, Resolution: "latest"}}}
 	encoded, _ := json.Marshal(spec)
 	var patch map[string]any
 	json.Unmarshal(encoded, &patch)
-	if _, err := Plan(d, command(Operation{Type: "update_node", ID: "target", Patch: map[string]any{"generationSpec": patch}}), ownerContext()); err == nil {
+	if _, err := Plan(d, command(Operation{Type: "update_node", ID: "target", Patch: map[string]any{"generationSettings": patch}}), ownerContext()); err == nil {
 		t.Fatal("dangling generation reference accepted")
 	}
 }

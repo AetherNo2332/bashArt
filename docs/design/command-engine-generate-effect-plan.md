@@ -1,5 +1,8 @@
 # Command 引擎增强：接通 EffectGenerate、编译期展开 `new --run`、退役 `generate_media_batch`
 
+> **现状校正（2026-12-11）**：本文是 2026-12-04 的 PR 提案。文中 `app/cloud_agent_canvas_command*.go`、`cloud_agent_tool_dispatch.go`、`cloud_agent_batch_tool_compile.go` 等路径已随 `internal/app` 删除（step 18，`9aada8da2`）；命令引擎现落在 `backend/internal/canvascommand/**`，Agent 工具注册在 `backend/internal/agent/tool/**`。§9 验收命令中的 `./internal/app` 已不可执行。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 > 日期：2026-12-04。状态：**PR 提案（设计文档，无生产代码改动）**。目标：提交给 4AI 上游（`AetherNo2332/open-ai-canvas4AI`）评议，补齐上游已埋好但未接线的 `EffectGenerate` 钩子，恢复 shortplay 分支验证过的 `new --run`（建完即生成）能力。文中 §0 的 D1–D4 为本提案立场，§6 的开放问题留给上游作者裁决。
 > 侦察方法：主 agent 读 shortplay worktree（`F:/Trae projects/open-ai-canvas-shortplay`，分支 `shortplay-clean-root`）的 shell 设计文档与实现、当前 replay 分支（`6a461bdfd`）的 `internal/canvascommand` 门面与 `app/cloud_agent_canvas_command*.go`、以及 fork4ai 的 `origin/main`（`54ceacceb`）。
 > 前置裁决：`agent-surface-v2/00-index.md` 的 U3/U4/U5（shortplay worktree）、`canvas-shell-interface-philosophy.md`；上游 `approval-crud-nonblocking-spec`。
@@ -108,7 +111,7 @@ PR 基线 = fork4ai `origin/main`（`54ceacceb`）。核实结果：
 6. 旧配方声明 `generate_media_batch` 命中 `cloudAgentRetiredToolNames` 被静默剔除（写 Warn），不整份拒绝。
 7. `run --canary` 回执给「其余等待放行」，`media_batch_control action=continue` 放行剩余条目。
 8. piSameCalls 逐字校验不回归：`PlanState` / opId 不进 `state.Calls`，不携带任何 revision/snapshotHash。
-9. 基线：`go build -p 1 ./...`；`go test -p 1 ./internal/app ./internal/agent/tool ./internal/canvascommand/...`（`-p 1` 避免 errno=1455；日志 `GOTMPDIR/TMP/TEMP=F:/tmp`）。
+9. 基线：`go build -p 1 ./...`；`go test -p 1 ./internal/app ./internal/agent/tool ./internal/canvascommand/...`（2026-12-11：`./internal/app` 已删除，改跑 `./internal/agent/tool ./internal/canvascommand/...`）（`-p 1` 避免 errno=1455；日志 `GOTMPDIR/TMP/TEMP=F:/tmp`）。
 
 ---
 

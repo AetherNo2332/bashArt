@@ -8,6 +8,8 @@
         "build": "tsc --noEmit && vite build",
         "typecheck": "tsc --noEmit --incremental false",
         "architecture:check": "node scripts/architecture-guard.mjs",
+        "capability:check": "node scripts/canvas-capability-guard.mjs --gate",
+        "capability:report": "node scripts/canvas-capability-guard.mjs",
         "test:canvas": "bun test test/canvas-media-performance.test.ts test/canvas-node-title-interaction.test.ts test/canvas-spatial-index.test.ts",
         "test": "bun scripts/run-tests.mjs",
         "test:previs:e2e": "bun scripts/previs-p0-chrome-e2e.mjs",

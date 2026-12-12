@@ -1,5 +1,10 @@
 # 结构化真相源评估：JSON 降为导出投影
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：文中对 `internal/app` 与 `canvas_realtime.go` 的引用；两者均已不存在。
+> 仍有效：R1–R4 评估结论本身（已采纳为现状）。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 状态：**裁决依据档案，R1–R4 已于 2026-12-03 采纳**。本文评估的设想——「重新约定一套数据结构，JSON 只作为画布导出时的投影，真相源从不可分割的 JSON 变成可局部编辑的结构化数据」——已被用户正式采纳，正式废弃旧裁决「真相源 = `canvas_projects.payload_json` 整份 JSON 文档」。
 > **R1 废弃整份 JSON 真相源 / R2 粒度 S1 字段行（实体级 CAS）/ R3 JSON 仅导出投影（GET·历史·分享·备份读投影，写路径·账本·patch 直读字段行）/ R4 pre-launch 直接迁移、不留兼容层、不保留 `payload_json` 列**。
 > **施工总入口见 `canvas-structured-source-cutover-plan.md`**（含真相源→内核→三面 adaptor 四刀顺序、字段行 DDL/迁移/B1 指纹口径/风险表）；本文保留为粒度论证与改造面证据档案，不再作为待裁决提案。

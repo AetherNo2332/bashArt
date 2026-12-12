@@ -50,8 +50,6 @@ export type AgentPanelBindings = {
     attachmentBlockReason?: string;
     addFiles?: (files: FileList | File[] | null) => void | string[] | Promise<void | string[]>;
     prepareSubmission?: () => Promise<void>;
-    /** Canvas adapter only: undo the changes belonging to one terminal run. */
-    undoRun?: (runId: string) => Promise<void>;
     onEvent?: (event: AgentEvent) => void;
     headerAccessory?: ReactNode;
     targetControl?: ReactNode;

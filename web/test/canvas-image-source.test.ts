@@ -38,7 +38,7 @@ describe("上传图片是输入素材", () => {
         expect(source).toEqual(before);
         expect(child.id).toBe("texture");
         expect(child.position).toEqual({ x: 406, y: 20 });
-        expect(child.metadata?.composerContent).toBe("@图片1");
+        expect(child.metadata?.prompt).toBe("@图片1");
         expect(child.metadata?.generationType).toBe("edit");
         expect(child.metadata?.content).toBeUndefined();
         expect(child.metadata?.storageKey).toBeUndefined();

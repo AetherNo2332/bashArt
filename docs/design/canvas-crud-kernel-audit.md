@@ -1,5 +1,11 @@
 # 统一 CRUD 内核审计：提升空间、旁路与架构 friction
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：`app/cloud_agent_canvas_commandrun.go`、`app/cloud_agent_tool_dispatch.go`、`app/cloud_agent_storyboard_generation.go` 等路径；`internal/app` 已删除，现为 `backend/internal/agent/**`。
+> 已过时：`UpsertCanvasProject` 符号不存在；画布写入口是 `Repository.UpsertCanvasDocument`（`repository/repository_assets_canvases.go:130`）/ `Repository.DeleteCanvasProject`（`:203`），投影函数 `projectCanvasWrite` 在 `repository/canvas_command_projection.go`。
+> 仍有效：内核 `ExecuteHost` 入口与旁路审计方法。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 日期：2026-12-03。状态：**只读审计，未改生产代码、未提交、未 push**。**顺序已改为真相源先于内核、内核后三面 adaptor，见 cutover-plan 刀 1–4**；本文 C 阶段编号仅作阶段号引用，审计所记整份写回主链为 R1–R4 前现状、R1–R4 后退役。
 > 基线：`canvas-unified-crud-facade-plan.md`（A1/B1/C1/D1 已定稿）。审计范围 HEAD `14403c71f`；并发 session 正在改的 `cloud_agent_canvas_command*.go` 只读，不碰。
 > 方法：三个只读子 agent 分维度审计（旁路 / 内核机制 / agent 语义承载），主 agent 对 P0 结论逐条复核（`Execute` 调用点、`AfterCommit` 注入、`ledger=nil` 传参均已亲自核实）。

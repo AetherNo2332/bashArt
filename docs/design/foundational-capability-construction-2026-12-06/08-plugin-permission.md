@@ -1,5 +1,8 @@
 # S8 插件权限宿主施工文档
 
+> **现状校正（2026-12-11）**：本文是 S8 施工合同快照。插件宿主现落在 `backend/internal/plugincenter/**`（`registry.go`、`runtime.go`、`payment_runtime.go`、`reload.go`、`snapshot.go`）与 `backend/internal/payment/**`；`internal/app` 已删除（step 18，`9aada8da2`）。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 > 上位总纲：[基础能力前置总纲](../foundational-capability-prerequisites.md)
 > 施工编排：[基础能力施工分工编排](README.md)
 > 串行裁决：本面主要落点不是文件锁；跨面接线可做最小改动并登记，完成本面当前阶段即停。

@@ -5,19 +5,19 @@ import (
 	"net/http"
 	"time"
 
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/canvas"
 
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterCanvasShareRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterCanvasShareRoutes(r *gin.RouterGroup, identity CurrentUserReader, shares CanvasSharePort) {
 	r.GET("/canvas-projects/:id/share", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		share, err := svc.CanvasShareStatus(user.ID, c.Param("id"))
+		share, err := shares.CanvasShareStatus(user.ID, c.Param("id"))
 		if err != nil {
 			fail(c, http.StatusNotFound, errors.New("画布不存在"))
 			return
@@ -26,18 +26,18 @@ func RegisterCanvasShareRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.POST("/canvas-projects/:id/share", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
-		var req service.CanvasShareRequest
+		var req canvas.CanvasShareRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		share, err := svc.CreateCanvasShare(user.ID, c.Param("id"), req)
+		share, err := shares.CreateCanvasShare(user.ID, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -46,12 +46,12 @@ func RegisterCanvasShareRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.DELETE("/canvas-projects/:id/share", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.DeleteCanvasShare(user.ID, c.Param("id")); err != nil {
+		if err := shares.DeleteCanvasShare(user.ID, c.Param("id")); err != nil {
 			failService(c, err)
 			return
 		}
@@ -62,7 +62,7 @@ func RegisterCanvasShareRoutes(r *gin.RouterGroup, svc *service.Service) {
 		if !enforceRateLimit(c, "public-canvas:"+c.ClientIP(), 120, time.Minute) {
 			return
 		}
-		share, err := svc.PublicCanvasShare(c.Param("token"))
+		share, err := shares.PublicCanvasShare(c.Param("token"))
 		if err != nil {
 			fail(c, http.StatusNotFound, errors.New("分享链接无效或已失效"))
 			return
@@ -78,7 +78,7 @@ func RegisterCanvasShareRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		opts := resourceAccessOptions(c)
-		delivery, err := svc.PrepareSharedCanvasResourceDelivery(c.Param("token"), c.Param("resourceId"), opts, c.GetHeader("Range"))
+		delivery, err := shares.PrepareSharedCanvasResourceDelivery(c.Param("token"), c.Param("resourceId"), opts, c.GetHeader("Range"))
 		if err != nil {
 			fail(c, http.StatusNotFound, errors.New("分享资源不存在"))
 			return

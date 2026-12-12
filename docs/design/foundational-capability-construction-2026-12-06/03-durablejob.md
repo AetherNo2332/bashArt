@@ -1,5 +1,8 @@
 # S3 持久作业原语施工文档（durablejob）
 
+> **现状校正（2026-12-11）**：本文是 S3 施工合同快照。落地包为 `backend/internal/durablejob`，运行时 worker 在 `backend/internal/platform/worker_runtime.go`；`internal/app` 已删除（step 18，`9aada8da2`），文中 `app/task_worker.go` 等证据路径失效。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 > 上位总纲：[基础能力前置总纲](../foundational-capability-prerequisites.md)
 > 侦察报告：[持久执行](../foundational-capability-recon-2026-12-06/03-execution-runtime.md)、[codegraph 交叉扫描](../foundational-capability-recon-2026-12-06/07-codegraph-crosscut.md)
 > 施工编排：[基础能力施工分工编排](README.md)

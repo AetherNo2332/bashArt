@@ -1,6 +1,9 @@
 package capability
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 func boundedNumber(min, max float64) PatchField {
 	return PatchField{Kind: patchKindNumber, Min: &min, Max: &max}
@@ -22,7 +25,7 @@ func remainingBuiltinDescriptors() []Descriptor {
 	return []Descriptor{
 		{Type: "drawing", Version: "1", Label: "绘图", DefaultWidth: 440, DefaultHeight: 300, Purpose: "编辑同步后的原生绘图记录；未同步的本地文档需先由编辑器打开并保存，图片资源由平台托管。", CreateMetadata: func(string) map[string]any { return map[string]any{"status": "success"} }},
 		{Type: "skill", Version: "1", Label: "技能", DefaultWidth: 360, DefaultHeight: 220, Purpose: "承载技能说明正文；技能库身份、版本和快照由技能服务绑定。", InputKind: "text", Connection: ConnectionPolicy{CanSource: true}, PatchFields: editableNodeFields("metadata.content", "技能正文", "技能正文草稿，不覆盖已绑定技能的身份或快照"), SummaryFields: []string{"content", "skillId", "skillSnapshot"}, DetailFields: []string{"content", "skillId", "skillSnapshot"}, CreateMetadata: func(content string) map[string]any { return map[string]any{"status": "success", "content": content} }},
-		{Type: "config", Version: "1", Label: "生成配置", DefaultWidth: 480, DefaultHeight: 390, Purpose: "编辑下一次生成的模式、模型与参数；提交仍须经过模型目录和任务准入。", Connection: ConnectionPolicy{CanTarget: true, AcceptedInputKinds: []string{"text", "image", "video", "audio", "character"}}, PatchFields: editableNodeFields("metadata.composerContent", "生成提示词", "下一次生成使用的提示词草稿"), CreateMetadata: func(content string) map[string]any {
+		{Type: "config", Version: "1", Label: "生成配置", DefaultWidth: 480, DefaultHeight: 390, Purpose: "编辑下一次生成的模式、模型与参数；提交仍须经过模型目录和任务准入。", Connection: ConnectionPolicy{CanTarget: true, AcceptedInputKinds: []string{"text", "image", "video", "audio", "character"}}, PatchFields: editableNodeFields("metadata.prompt", "生成提示词", "下一次生成使用的提示词草稿"), CreateMetadata: func(content string) map[string]any {
 			meta := generatedMetadata(content)
 			meta["generationMode"] = "image"
 			return meta
@@ -83,7 +86,6 @@ func completeBuiltinEditableFields(d *Descriptor) {
 	}
 	switch d.Type {
 	case "text":
-		add("composerContent", "metadata.composerContent", "文本生成提示词", stringField(maxAgentDocumentRunes))
 		add("listMode", "metadata.listMode", "列表模式", PatchField{Kind: patchKindBoolean})
 		add("richText", "metadata.richText", "富文本正文", richTextField())
 	case "frame":
@@ -98,8 +100,7 @@ func completeBuiltinEditableFields(d *Descriptor) {
 		add("folderAssetFolderId", "metadata.folder.assetFolderId", "项目素材文件夹", stringField(128))
 		d.DetailFields = append(d.DetailFields, "frame", "folder")
 	case "script":
-		add("composerContent", "metadata.composerContent", "剧情/大纲", stringField(maxAgentDocumentRunes))
-		add("content", "metadata.composerContent", "剧情/大纲", stringField(maxAgentDocumentRunes))
+		add("content", "metadata.prompt", "剧情/大纲", stringField(maxAgentDocumentRunes))
 		add("workflowKind", "metadata.workflowKind", "分镜类型", enumString("script", "storyboard"))
 		add("workflowTitle", "metadata.workflowTitle", "分镜标题", stringField(240))
 		add("workflowDescription", "metadata.workflowDescription", "分镜说明", stringField(2000))
@@ -151,7 +152,7 @@ func completeBuiltinEditableFields(d *Descriptor) {
 		add("emotionEdit", "metadata.emotionEdit", "表情编辑区域", emotionEditField())
 	}
 	if d.Connection.CanTarget && d.Type != "batch-table" {
-		if _, hasGeneration := d.PatchFields["generationSpec"]; !hasGeneration {
+		if _, hasGeneration := d.PatchFields["generationSettings"]; !hasGeneration {
 			add("inputBindings", "metadata.inputBindings", "引用输入", arrayField(referenceBindingField(), 100))
 		}
 	}
@@ -162,13 +163,18 @@ func completeBuiltinEditableFields(d *Descriptor) {
 	}
 	addEditorFeatureFields(d, add)
 	// Only optional author/configuration fields support deletion. Geometry,
-	// identities, reference contracts and generationSpec retain strict types.
-	for _, key := range []string{"content", "prompt", "composerContent", "richText", "model", "size", "quality", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "count", "textCount", "generationType", "generationResultPlacement", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "audioEmotionControlMethod", "audioEmotionRandom", "audioEmotionHappy", "audioEmotionAngry", "audioEmotionSad", "audioEmotionAfraid", "audioEmotionDisgusted", "audioEmotionMelancholic", "audioEmotionSurprised", "audioEmotionCalm", "videoCameraMoveId", "videoCameraMovePrompt", "promptTemplateOperation", "promptTemplateVariables", "runningHubWorkflowId", "runningHubWorkflowKind", "workflowTitle", "workflowParameters", "cameraControl", "portraitTexture", "assetCategory"} {
+	// identities, reference contracts and generationSettings retain strict types.
+	for _, key := range []string{"content", "prompt", "ratio", "richText", "model", "size", "quality", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "count", "textCount", "generationType", "generationResultPlacement", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "audioEmotionControlMethod", "audioEmotionRandom", "audioEmotionHappy", "audioEmotionAngry", "audioEmotionSad", "audioEmotionAfraid", "audioEmotionDisgusted", "audioEmotionMelancholic", "audioEmotionSurprised", "audioEmotionCalm", "videoCameraMoveId", "videoCameraMovePrompt", "promptTemplateOperation", "promptTemplateVariables", "runningHubWorkflowId", "runningHubWorkflowKind", "workflowTitle", "workflowParameters", "cameraControl", "portraitTexture", "assetCategory"} {
 		if field, ok := d.PatchFields[key]; ok {
 			field.Resettable = true
 			d.PatchFields[key] = field
 		}
 	}
+	appendPublicDetailFields(d)
+}
+
+// appendPublicDetailFields 只把可暴露的 metadata 路径追加到 detailFields。
+func appendPublicDetailFields(d *Descriptor) {
 	// Detail projection is still an allow-list: only declared editable fields are exposed.
 	keys := make([]string, 0, len(d.PatchFields))
 	for key := range d.PatchFields {
@@ -177,10 +183,15 @@ func completeBuiltinEditableFields(d *Descriptor) {
 	sort.Strings(keys)
 	for _, key := range keys {
 		field := d.PatchFields[key]
-		if len(field.Path) > 9 && field.Path[:9] == "metadata." {
+		if isPublicDetailPath(field.Path) {
 			d.DetailFields = append(d.DetailFields, field.Path[9:])
 		}
 	}
+}
+
+// isPublicDetailPath 过滤只存在于代码侧门面背后的域路径。
+func isPublicDetailPath(path string) bool {
+	return len(path) > 9 && path[:9] == "metadata." && !strings.HasPrefix(path, "metadata.generationSettings.")
 }
 
 func emotionEditField() PatchField {
@@ -201,6 +212,9 @@ func addGenerationEditableFields(d *Descriptor, add func(string, string, string,
 	for _, key := range []string{"model", "size", "quality", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "audioEmotionControlMethod", "audioEmotionRandom", "audioEmotionHappy", "audioEmotionAngry", "audioEmotionSad", "audioEmotionAfraid", "audioEmotionDisgusted", "audioEmotionMelancholic", "audioEmotionSurprised", "audioEmotionCalm", "videoCameraMoveId", "videoCameraMovePrompt", "promptTemplateOperation"} {
 		add(key, "metadata."+key, key, stringField(maxAgentNodeContentRunes))
 	}
+	// ratio 是暴露面的业务 key；内部仍是 generationSettings.options.size，
+	// 由 writeGenerationSetting 门面翻译，不新增画布平铺字段。
+	add("ratio", "metadata.generationSettings.options.size", "画幅比例", stringField(240))
 	add("generationMode", "metadata.generationMode", "生成模式", enumString("text", "image", "video", "audio"))
 	if d.GenerationMode != "" {
 		add("generationMode", "metadata.generationMode", "生成模式", enumString(d.GenerationMode))
@@ -219,7 +233,7 @@ func addGenerationEditableFields(d *Descriptor, add func(string, string, string,
 	add("cameraControl", "metadata.cameraControl", "摄影机控制", cameraControlField())
 	add("portraitTexture", "metadata.portraitTexture", "人像质感", portraitTextureField())
 	if d.Type != "text" {
-		add("generationSpec", "metadata.generationSpec", "生成合同", generationSpecField())
+		add("generationSettings", "metadata.generationSettings", "生成合同", generationSettingsField())
 	}
 }
 

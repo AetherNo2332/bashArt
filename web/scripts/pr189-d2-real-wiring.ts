@@ -986,6 +986,170 @@ await runStep("consumer.a_prime_bootstrap_required", async () => {
     jsonLine("consumer.a_prime_bootstrap_required", { reason: error.reason, fetches, checkpointWritten: checkpointRaw !== null, baselineWritten: baselineRaw !== null });
 });
 
+// A′ recovery (P2-D2-09 supplementary / P1-D2-04 residue): fully no-baseline + independent draft.
+// Three paths in one account scope: (1) bootstrap failure -> fail-fast, (2) real-GET bootstrap after
+// retry + zero-event install, (3) idempotent event replay; then real reload consistency.
+// Real components: bootstrap = real getRemoteCanvasProject GET; pair store + BarrierMutex + store +
+// flush = production. Controlled external boundary: event-page shape (HTTP boundary) for the
+// zero-event / idempotent-event cases; the real-backend event stream itself is covered by the
+// main scenario above. No baseline is preset to bypass bootstrap on this path.
+await runStep("consumer.a_prime_bootstrap_recovery", async () => {
+    const recScope = `${scope}-bootrec`;
+    const bootStore = consumerModule.createCanvasConfirmPairStore({ locks: mutex, scopeProvider: () => recScope });
+
+    // Remote B = authoritative project from a real GET, never read from the render store.
+    const remoteB = (await userDataModule.getRemoteCanvasProject(canvasId)).project;
+    assert(remoteB?.id === canvasId, "A′ recovery: 真实 GET 未返回画布");
+    assert(Array.isArray(remoteB.nodes) && remoteB.nodes.length > 0, "A′ recovery: 真实 GET 画布无节点");
+
+    // Independent local draft, distinct from remote B, seeded only into the render store.
+    const draftNodeId = `pr189-d2-draft-${Date.now().toString(36)}`;
+    const localDraft: CanvasProject = {
+        ...remoteB,
+        title: "LOCAL-DRAFT",
+        nodes: [...remoteB.nodes, { id: draftNodeId, type: "text", title: "LOCAL-DRAFT-NODE", position: { x: 1, y: 1 }, width: 10, height: 10 } as unknown as CanvasNodeData],
+    };
+    storeModule.useCanvasStore.setState((state) => ({ projects: [...state.projects.filter((item) => item.id !== canvasId), localDraft] }));
+    await storeModule.flushCanvasStorePersistence();
+
+    const realAuthority = await eventsModule.getCanvasEventPage(canvasId, eventPageQuery(0, undefined, 1));
+    assertPageShape(realAuthority, "a_prime.authority");
+    const docEpoch = realAuthority.documentEpoch;
+    // Controlled zero-event page: authoritative contiguous head with no rows. consumer treats
+    // eventSeq=0/after=0 as a full rebuild; requiresAuthoritativeInstall forces one install.
+    const zeroEventPage: CanvasEventPageDto = { ...realAuthority, events: [], eventSeq: 0, revision: 0, nextCursor: null, catchUpState: "contiguous" };
+
+    const afterLog: number[] = [];
+    let bootstrapReads = 0;
+    let seamCalls = 0;
+    const makeRecoveryDeps = (
+        bootstrap: (id: string) => Promise<CanvasProject | null>,
+        fetcher: CanvasEventConsumerDeps["fetcher"],
+        persist: ReturnType<typeof consumerModule.createCanvasConfirmPairStore> = bootStore,
+    ): CanvasEventConsumerDeps => ({
+        scope: () => recScope,
+        epochProvider: () => EPOCH,
+        persist,
+        apply: changesModule.applyCanvasChangeSet,
+        fetcher: async (id, query) => {
+            afterLog.push(query.after);
+            return fetcher(id, query);
+        },
+        bootstrapProject: (id) => {
+            bootstrapReads += 1;
+            return bootstrap(id);
+        },
+        acceptProjection: async (input) => {
+            seamCalls += 1;
+            // Draft is delivered as `previous`; the authoritative baseline must be remote B only.
+            assert(input.previous?.title === "LOCAL-DRAFT", `A′ recovery: 草稿未作为 previous 投递（${input.previous?.title ?? "null"}）`);
+            assert(input.projected.title !== "LOCAL-DRAFT", "A′ recovery: 权威基线被本地草稿污染");
+            assert(typeof input.projected.createdAt === "string" && input.projected.createdAt.length > 0, "A′ recovery: 引导基线缺 createdAt 身份锚点");
+            const hash = await contentModule.canvasContentHash(input.projected);
+            const next: CanvasProject = { ...input.projected, remoteContentHash: hash, viewport: input.previous?.viewport ?? input.projected.viewport };
+            storeModule.useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === canvasId ? next : item)) }));
+            await storeModule.flushCanvasStorePersistence();
+            mark("a_prime.recovery.seam", `kind=${input.kind} eventSeq=${input.watermark.eventSeq} previous=${input.previous?.title ?? "null"}`);
+        },
+    });
+
+    // Path 1: bootstrap failure -> fail-fast (zero event network, two keys unwritten, draft intact).
+    consumerModule.disposeCanvasEventCatchUps(canvasId);
+    let failFetches = 0;
+    const failError = await consumerModule
+        .consumeCanvasEvents(
+            canvasId,
+            makeRecoveryDeps(
+                async () => {
+                    throw new Error("A′ recovery 引导读失败");
+                },
+                async () => {
+                    failFetches += 1;
+                    throw new Error("fail-fast: 不应发起事件网络");
+                },
+            ),
+        )
+        .then(
+            () => undefined,
+            (caught: unknown) => caught,
+        );
+    assert(failError instanceof consumerModule.CanvasEventBootstrapRequiredError, `A′ recovery 未 fail-fast（${errorReason(failError)}）`);
+    assert((failError as consumerModule.CanvasEventBootstrapRequiredError).reason === "bootstrap-read-failed", "A′ recovery 失败原因非 bootstrap-read-failed");
+    assert(failFetches === 0, "A′ recovery fail-fast 仍消费了事件网络");
+    const failLoad = await bootStore.load(canvasId);
+    assert(!failLoad.checkpoint, "A′ recovery fail-fast 不应写检查点");
+    assert(storeModule.useCanvasStore.getState().openProject(canvasId)!.title === "LOCAL-DRAFT", "A′ recovery fail-fast 不得覆盖草稿");
+    jsonLine("a_prime.recovery.failfast", { reason: (failError as consumerModule.CanvasEventBootstrapRequiredError).reason, fetches: failFetches });
+
+    // Path 2: retry with real-GET bootstrap + zero-event page -> authoritative install + checkpoint.
+    disposeCanvasEventCatchUps(canvasId);
+    const readsBefore = bootstrapReads;
+    await consumerModule.consumeCanvasEvents(canvasId, makeRecoveryDeps(async (id) => structuredClone((await userDataModule.getRemoteCanvasProject(id)).project), async () => zeroEventPage as CanvasEventPageDto));
+    assert(bootstrapReads === readsBefore + 1, "A′ recovery 重试未触发真实 GET 引导读");
+    assert(afterLog[afterLog.length - 1] === 0, "A′ recovery 重建首请求 after 非 0");
+    assert(seamCalls === 1, `A′ recovery 零事件安装次数异常（${seamCalls}）`);
+    const recoveryCheckpoint = await readCheckpointAfter(recScope);
+    assert(recoveryCheckpoint, "A′ recovery 重试后无检查点");
+    const recoveryLoad = await bootStore.load(canvasId);
+    assert(recoveryLoad.paired, "A′ recovery 重试后配对基线无效");
+    const expectedBase = refModule.projectCanvasReferenceConnections(normModule.normalizeCanvasProject(remoteB));
+    const expectedHash = await contentModule.canvasContentHash(expectedBase);
+    assert(recoveryLoad.paired.remoteContentHash === expectedHash, "A′ recovery 权威基线哈希 != 远端 B 规范投影");
+    assert(recoveryLoad.paired.content.createdAt === remoteB.createdAt, "A′ recovery 权威基线 createdAt 与远端 B 不一致");
+    assert((await contentModule.canvasContentHash(recoveryLoad.paired.content)) === recoveryLoad.paired.remoteContentHash, "A′ recovery 权威基线哈希不自洽");
+    jsonLine("a_prime.recovery.install", { checkpoint: recoveryCheckpoint, expectedHash, previousWasDraft: true });
+
+    // Path 3: idempotent event replay (upsert of an existing remote node) -> no re-install, checkpoint stays consistent.
+    disposeCanvasEventCatchUps(canvasId);
+    const existingNode = remoteB.nodes[0]!;
+    const idempotentPage: CanvasEventPageDto = {
+        canvasId,
+        documentEpoch: docEpoch,
+        revision: 1,
+        eventSeq: 1,
+        nextCursor: null,
+        catchUpState: "contiguous",
+        events: [
+            {
+                eventSeq: 1,
+                documentEpoch: docEpoch,
+                revision: 1,
+                operationId: `pr189-d2-idem-${crypto.randomUUID()}`,
+                occurredAt: new Date().toISOString(),
+                changes: { entities: [{ key: `node:${existingNode.id}`, value: { ...existingNode } as unknown as Record<string, unknown> }] },
+            },
+        ],
+    };
+    const seamsBeforeIdem = seamCalls;
+    const readsBeforeIdem = bootstrapReads;
+    await consumerModule.consumeCanvasEvents(canvasId, makeRecoveryDeps(async () => structuredClone(remoteB), async () => idempotentPage));
+    assert(bootstrapReads === readsBeforeIdem, "A′ recovery 幂等重放有有效配对，引导读必须零调用");
+    assert(seamCalls === seamsBeforeIdem, "A′ recovery 幂等事件不应重新安装编辑面");
+    const idemLoad = await bootStore.load(canvasId);
+    assert(idemLoad.checkpoint!.eventSeq === 1, `A′ recovery 幂等后检查点 eventSeq 异常（${idemLoad.checkpoint!.eventSeq}）`);
+    assert(idemLoad.paired && idemLoad.paired.remoteContentHash === expectedHash, "A′ recovery 幂等后权威基线被改写");
+    jsonLine("a_prime.recovery.idempotent", { eventSeq: idemLoad.checkpoint!.eventSeq, hash: idemLoad.paired!.remoteContentHash, seams: seamCalls });
+
+    // Real reload: fresh pair-store context reads persisted two keys, no bootstrap, consistent pairing.
+    disposeCanvasEventCatchUps(canvasId);
+    const reloadStore = consumerModule.createCanvasConfirmPairStore({ locks: mutex, scopeProvider: () => recScope });
+    const readsBeforeReload = bootstrapReads;
+    const afterBeforeReload = afterLog.length;
+    await consumerModule.consumeCanvasEvents(canvasId, makeRecoveryDeps(async () => structuredClone(remoteB), async () => ({ ...zeroEventPage, eventSeq: 1, revision: 1 } as CanvasEventPageDto), reloadStore));
+    assert(afterLog[afterBeforeReload] === 1, `A′ recovery 重载首请求 after 非确认位点（${afterLog[afterBeforeReload]}）`);
+    assert(bootstrapReads === readsBeforeReload, "A′ recovery 重载配对有效，引导读必须零调用");
+    const reloadLoad = await reloadStore.load(canvasId);
+    assert(reloadLoad.checkpoint && reloadLoad.checkpoint.eventSeq === 1, "A′ recovery 重载检查点丢失");
+    assert(reloadLoad.paired && (await contentModule.canvasContentHash(reloadLoad.paired.content)) === reloadLoad.paired.remoteContentHash, "A′ recovery 重载配对哈希不自洽");
+    assert(reloadLoad.paired!.remoteContentHash === expectedHash, "A′ recovery 重载权威基线 != 远端 B");
+    jsonLine("a_prime.recovery.reload", { after: afterLog[afterBeforeReload], checkpoint: reloadLoad.checkpoint, hash: reloadLoad.paired!.remoteContentHash });
+    note("A′ recovery: 远端 B / 本地草稿(previous) / 权威基线 / 检查点 / 真实重载 一致；事件页形状为受控 HTTP 边界，真实后端事件流由主场景覆盖");
+});
+
+async function readCheckpointAfter(recScope: string) {
+    return consumerModule.readCanvasEventConfirmCheckpoint(canvasId, recScope);
+}
+
 (wsClient as unknown as { close: () => void } | null)?.close();
 console.log(`NOTE 真实变更保留在种子画布：canvas=${canvasId} node=${nodeId || "(none)"} mutation=${maskSecret(mutationId || undefined)}`);
 note(`events、consumer、checkpoint、WS 原始行见上方 JSON；时间线见下`);

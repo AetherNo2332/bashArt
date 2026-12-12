@@ -50,15 +50,18 @@ test("缺少 referenceFieldsVersion 的文档不改字段也不画连线", () =>
     expect(applyConnectionToReferenceFields(nodes, { kind: "add", connection: { id: "x", fromNodeId: "target", toNodeId: "img" } }, undefined)).toBe(nodes);
 });
 
-test("用户连线写入目标节点的生成合同并换成受管连线", () => {
-    const graph = addReferenceConnections({ nodes: [node("img", CanvasNodeType.Image), node("target", CanvasNodeType.Image)], connections: [] }, [{ id: "drag", fromNodeId: "img", toNodeId: "target", toAnchorRatio: 0.3 }], 1);
-    expect(graph.nodes[1].metadata?.generationSpec?.referenceBindings.map((item) => [item.nodeId, item.role, item.mediaType])).toEqual([["img", "reference", "image"]]);
+test("用户连线写入目标节点的 inputBindings 并换成受管连线", () => {
+    const imageSpec = { version: 1, mode: "image", prompt: "", options: {}, referenceBindings: [], textInputMode: "append-sources" };
+    const graph = addReferenceConnections({ nodes: [node("img", CanvasNodeType.Image), node("target", CanvasNodeType.Image, { generationSettings: imageSpec })], connections: [] }, [{ id: "drag", fromNodeId: "img", toNodeId: "target", toAnchorRatio: 0.3 }], 1);
+    // 设计 §2/§10：连线声明归 node 作用域 inputBindings，不再写 generationSettings.referenceBindings。
+    expect(graph.nodes[1].metadata?.inputBindings?.map((item) => [item.nodeId, item.role, item.mediaType])).toEqual([["img", "reference", "image"]]);
+    expect(graph.nodes[1].metadata?.generationSettings?.referenceBindings).toEqual([]);
     expect(graph.connections).toEqual([{ id: "drag", fromNodeId: "img", toNodeId: "target", toAnchorRatio: 0.3, managedBy: "reference-fields-v1", referenceOwnerNodeId: "target", referenceBindingId: "node:img" }]);
 });
 
 test("后端不接受的引用来源保持自由连线", () => {
     const graph = addReferenceConnections({ nodes: [node("sketch", CanvasNodeType.Drawing), node("target", CanvasNodeType.Image)], connections: [] }, [{ id: "drag", fromNodeId: "sketch", toNodeId: "target" }], 1);
-    expect(graph.nodes[1].metadata?.generationSpec).toBeUndefined();
+    expect(graph.nodes[1].metadata?.generationSettings).toBeUndefined();
     expect(graph.connections).toEqual([{ id: "drag", fromNodeId: "sketch", toNodeId: "target" }]);
 });
 

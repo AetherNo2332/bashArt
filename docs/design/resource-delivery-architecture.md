@@ -1,5 +1,8 @@
 # 资源访问与 OSS/CDN 分发架构重构
 
+> **现状校正（2026-12-11）**：文中 `backend/internal/app/resource.go`、`task_media_storage.go`、`video_transcode.go`、`storage_location.go`、`settings.go`、`appearance.go` 等证据路径已随 `internal/app` 删除（step 18，`9aada8da2`）；资源投递现落在 `backend/internal/assets/**`、`backend/internal/storage/**`（含 `settingsapp`）与 `backend/internal/transcode`。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 状态：已实施核心重构，待真实 OSS/CDN 链路与线上流量验收。
 
 已落地：统一资源访问合同、存储分发策略、批量访问 API、共享 HTTP 执行器、用户/管理员/公开/分享/公告/外观/日志媒体迁移，以及前端 provider 输入、Blob 读取和画布复制地址迁移。未声称真实 CDN 命中率、CORS、Range 或账单收益已在本地验证。

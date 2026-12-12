@@ -447,6 +447,9 @@ func (s *Service) ValidateArkPortraitReferences(userID string, input *generation
 	if len(ids) == 0 {
 		return nil
 	}
+	if s == nil || NilPort(s.store) {
+		return ErrUnavailable
+	}
 	rows, err := s.store.ArkPortraitAssetAccessRows(ids)
 	if err != nil || len(rows) == 0 {
 		return err

@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { ImageSettingsPanel, imageQualityLabel, imageSizeLabel } from "@/components/image-settings-panel";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { normalizeGenerationCount } from "@/lib/generation-batch-limit";
 import { modelCapabilityConfigFor, normalizeImageValue } from "@/lib/model-capabilities";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { AiConfig } from "@/stores/use-config-store";
@@ -30,8 +31,7 @@ export function CanvasImageSettingsPopover({ config, onConfigChange, showCount =
     if (profile.size.parameter !== "none") parts.push(imageSizeLabel(current.size));
     if (profile.quality.supported) parts.push(imageQualityLabel(current.quality));
     // 传了 countLimit 时摘要用原始 config.count，不受单模型 maxOutputs=1 影响。
-    if (showCount && (countLimit === undefined ? profile.maxOutputs > 1 : countLimit > 1))
-        parts.push(t("canvasB.imageSettings.count", { count: countLimit === undefined ? current.count : Math.max(1, Math.min(15, countLimit, Math.floor(Number(config.count)) || 1)) }));
+    if (showCount && (countLimit === undefined ? profile.maxOutputs > 1 : countLimit > 1)) parts.push(t("canvasB.imageSettings.count", { count: countLimit === undefined ? current.count : normalizeGenerationCount(config.count, countLimit) }));
     if (profile.transparentBackground.supported && current.transparentBackground === "true") parts.push(t("canvasB.imageSettings.transparent"));
     if (!parts.length && !profile.transparentBackground.supported && !profile.parameters?.some((p) => p.enabled !== false)) return null;
     return (

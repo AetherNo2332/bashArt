@@ -14,7 +14,9 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
+	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -44,9 +46,11 @@ func TestCanvasRealtimeHTTPAuthorizationBroadcastAndInvalidation(t *testing.T) {
 	}
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, Title: "Canvas"}, `{"id":"canvas","title":"Canvas","nodes":[],"connections":[]}`)
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "foreign", UserID: "other", Revision: 1}, `{}`)
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	router := gin.New()
-	RegisterCanvasRealtimeRoutes(router.Group("/api"), svc)
+	RegisterCanvasRealtimeRoutes(router.Group("/api"), svc, canvas.NewRealtimeAPI(svc.CanvasService, svc.CanvasRealtime))
 	server := httptest.NewServer(router)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -104,7 +108,7 @@ func TestCanvasRealtimeHTTPAuthorizationBroadcastAndInvalidation(t *testing.T) {
 	if err := db.First(&project, "id = ?", "canvas").Error; err != nil || project.Revision != 1 {
 		t.Fatalf("presence persisted: %+v err=%v", project, err)
 	}
-	_, err = svc.ChangeUserCanvasEditLease("user", "canvas", service.CanvasEditLeaseRequest{Action: "acquire", CanvasEditProof: model.CanvasEditProof{NodeID: "node", SessionID: "window"}})
+	_, err = svc.CanvasService.ChangeUserCanvasEditLease("user", "canvas", canvas.CanvasEditLeaseRequest{Action: "acquire", CanvasEditProof: model.CanvasEditProof{NodeID: "node", SessionID: "window"}})
 	if err != nil {
 		t.Fatal(err)
 	}

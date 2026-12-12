@@ -9,14 +9,14 @@ func TestStoryboardPlotCreatedAndEditedThroughCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if entity(result.Document, "node:board")["metadata"].(map[string]any)["composerContent"] != plot {
+	if entity(result.Document, "node:board")["metadata"].(map[string]any)["prompt"] != plot {
 		t.Fatal("command discarded script plot")
 	}
-	result, err = Plan(result.Document, command(Operation{Type: "update_node", ID: "board", Patch: map[string]any{"composerContent": "她读信。"}}, Operation{Type: "replace_text", ID: "board", Match: "读信", Replacement: "回头"}), ownerContext())
+	result, err = Plan(result.Document, command(Operation{Type: "update_node", ID: "board", Patch: map[string]any{"content": "她读信。"}}, Operation{Type: "replace_text", ID: "board", Match: "读信", Replacement: "回头"}), ownerContext())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if entity(result.Document, "node:board")["metadata"].(map[string]any)["composerContent"] != "她回头。" {
+	if entity(result.Document, "node:board")["metadata"].(map[string]any)["prompt"] != "她回头。" {
 		t.Fatal("command edits lost plot")
 	}
 }

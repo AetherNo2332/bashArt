@@ -3,8 +3,10 @@
 //   services/**   -> components/**, pages/**, stores/**
 //   components/** -> pages/**
 // stores 方向同样计入 import type：方向违规与是否运行时无关。
-// 存量 stores 依赖用 scripts/architecture-baseline.json 精确冻结；登记项放行，
-// 新增项与基线中已消失的条目都失败，等价于后端的“只减不增”棘轮。
+// 存量 stores 依赖用 scripts/architecture-baseline.json 精确冻结：身份=文件+module specifier，
+// 额度=max（该文件允许对该目标目录 import 几次）。行号只是排版位置，不进身份——否则上方插一行
+// 就会让全部下方条目同时变成“陈旧”与“新增”，而棘轮又不允许新增，漂移将无法修复。
+// 额度只能下调或删除：新增键、放宽额度、以及额度未用满（改善后未收紧）都失败。
 // 纯 Node ESM 实现，不引入依赖；import 路径统一归一化到 src 下的真实落点，
 // 因此相对路径无法绕过别名规则。动态 import / export from 同样计入。
 import { execFileSync } from "node:child_process";
@@ -121,51 +123,82 @@ export function resolveImportTarget(specifier, filePath, { srcRoot }) {
 
 const BASELINE_FILENAME = "architecture-baseline.json";
 const BROWSER_BASELINE_FILENAME = "browser-boundary-baseline.json";
-const EMPTY_ALLOWANCE_IDS = new Set();
+export const BASELINE_VERSION = 2;
+const EMPTY_LIMITS = new Map();
+const LEGACY_LINE_ID_RE = /^(.*?):(\d+):(.+)$/;
 
-/** 精确 ID：相对 web/ 的文件路径 + import 关键字行 + specifier。 */
+/** 债务身份：相对 web/ 的文件路径 + module specifier。行号不进身份。 */
 export function violationId(violation) {
-    return `${violation.file}:${violation.line}:${violation.specifier}`;
+    return `${violation.file}:${violation.specifier}`;
+}
+
+/** 行号 ID（version=1 历史格式）归一为当前身份，仅用于与 Git 基准做跨版本比较。 */
+function legacyViolationId(id) {
+    const match = LEGACY_LINE_ID_RE.exec(id);
+    return match ? `${match[1]}:${match[3]}` : id;
+}
+
+/** 额度表：key=债务身份，value=允许出现次数。 */
+export function allowanceLimits(baseline) {
+    const limits = new Map();
+    for (const row of baseline?.allowances ?? []) limits.set(row.id, row.max);
+    return limits;
 }
 
 export function baselinePathFor(webRoot) {
     return path.join(webRoot, "scripts", BASELINE_FILENAME);
 }
 
-function parseBaseline(body, label) {
+function normalizeAllowances(parsed, label, { allowLegacy }) {
+    if (!Array.isArray(parsed?.allowances)) throw new Error(`${label} 必须包含 version=${BASELINE_VERSION} 与 allowances 数组`);
+    if (parsed.version === BASELINE_VERSION) {
+        const limits = new Map();
+        const rows = [];
+        for (const row of parsed.allowances) {
+            const valid = row && typeof row.id === "string" && row.id && !/[*?]/.test(row.id) && typeof row.reason === "string" && row.reason.trim() && Number.isInteger(row.max) && row.max >= 1;
+            if (!valid || limits.has(row.id)) throw new Error(`${label} 存在无效或重复条目: ${JSON.stringify(row?.id ?? row)}`);
+            limits.set(row.id, row.max);
+            rows.push({ id: row.id, max: row.max, reason: row.reason });
+        }
+        return rows;
+    }
+    // version=1（行号 ID）只作为历史格式从 Git 基准读入：按 file:specifier 计数还原额度，
+    // 让格式迁移本身不产生棘轮缺口。工作区基线文件必须是当前版本。
+    if (parsed.version !== 1 || !allowLegacy) throw new Error(`${label} 必须包含 version=${BASELINE_VERSION} 与 allowances 数组`);
+    const legacy = new Map();
+    for (const row of parsed.allowances) {
+        if (!row || typeof row.id !== "string" || !row.id) throw new Error(`${label} 存在无效条目: ${JSON.stringify(row?.id ?? row)}`);
+        const id = legacyViolationId(row.id);
+        const previous = legacy.get(id);
+        legacy.set(id, { max: (previous?.max ?? 0) + 1, reason: row.reason });
+    }
+    return [...legacy].map(([id, row]) => ({ id, max: row.max, reason: row.reason }));
+}
+
+export function parseBaseline(body, label, { allowLegacy = false } = {}) {
     let parsed;
     try {
         parsed = JSON.parse(body);
     } catch (error) {
         throw new Error(`${label} 不是合法 JSON: ${error.message}`);
     }
-    if (parsed?.version !== 1 || !Array.isArray(parsed.allowances)) throw new Error(`${label} 必须包含 version=1 与 allowances 数组`);
-    const seen = new Set();
-    for (const row of parsed.allowances) {
-        if (!row || typeof row.id !== "string" || !row.id || /[*?]/.test(row.id) || typeof row.reason !== "string" || !row.reason.trim() || seen.has(row.id)) {
-            throw new Error(`${label} 存在无效或重复条目: ${JSON.stringify(row?.id ?? row)}`);
-        }
-        seen.add(row.id);
-    }
-    return parsed;
+    return { version: BASELINE_VERSION, allowances: normalizeAllowances(parsed, label, { allowLegacy }) };
 }
 
 export function loadBaseline(baselinePath) {
-    if (!existsSync(baselinePath)) return { version: 1, allowances: [] };
+    if (!existsSync(baselinePath)) return { version: BASELINE_VERSION, allowances: [] };
     return parseBaseline(readFileSync(baselinePath, "utf8"), baselinePath);
 }
 
-/** 只减不增：当前基线中不在旧基线里的条目一律拒绝。 */
+/** 只减不增：额度只能下调或删除；新增键与放宽额度都拒绝。 */
 export function compareBaselines(previous, current) {
-    if (previous?.version !== 1 || current?.version !== 1 || !Array.isArray(previous.allowances) || !Array.isArray(current.allowances)) throw new Error("比较基线时两侧都必须包含 version=1 与 allowances 数组");
-    const previousIds = new Set(previous.allowances.map((row) => row.id));
-    return current.allowances.filter((row) => !previousIds.has(row.id));
-}
-
-function allowanceIdsFrom(options) {
-    if (options.allowanceIds) return options.allowanceIds;
-    if (options.baseline) return new Set(options.baseline.allowances.map((row) => row.id));
-    return EMPTY_ALLOWANCE_IDS;
+    const before = allowanceLimits(previous);
+    const growth = [];
+    for (const [id, max] of allowanceLimits(current)) {
+        const previousMax = before.get(id) ?? 0;
+        if (max > previousMax) growth.push({ id, max, previous: previousMax });
+    }
+    return growth;
 }
 
 function displayPath(filePath, { webRoot }) {
@@ -196,10 +229,33 @@ function analyzeSourceRaw(source, filePath, options) {
     return violations;
 }
 
-/** 对单个源文件应用规则；传入 baseline/allowanceIds 时登记项放行。 */
+/** 额度表来源：baseline 优先，其次显式 allowanceLimits（Map）或 allowanceIds（Set，等价额度 1）。 */
+function allowanceLimitsFrom(options) {
+    if (options.allowanceLimits) return options.allowanceLimits;
+    if (options.baseline) return allowanceLimits(options.baseline);
+    if (options.allowanceIds) return new Map([...options.allowanceIds].map((id) => [id, 1]));
+    return EMPTY_LIMITS;
+}
+
+/** 按额度放行：同一身份出现次数不超过额度即视为存量，超出部分逐条报告。 */
+function splitByQuota(violations, limits) {
+    const counts = new Map();
+    const allowed = [];
+    const exceeded = [];
+    for (const violation of violations) {
+        const id = violationId(violation);
+        const count = (counts.get(id) ?? 0) + 1;
+        counts.set(id, count);
+        (count <= (limits.get(id) ?? 0) ? allowed : exceeded).push({ violation, id });
+    }
+    return { counts, allowed, exceeded };
+}
+
+/** 对单个源文件应用规则；传入 baseline/allowanceLimits 时按额度放行存量。 */
 export function analyzeSource(source, filePath, options) {
-    const allowed = allowanceIdsFrom(options);
-    return analyzeSourceRaw(source, filePath, options).filter((violation) => !allowed.has(violationId(violation)));
+    const limits = allowanceLimitsFrom(options);
+    const { exceeded } = splitByQuota(analyzeSourceRaw(source, filePath, options), limits);
+    return exceeded.map((item) => item.violation);
 }
 
 /** relativePath 是相对 src 的 POSIX 风格路径。 */
@@ -227,29 +283,23 @@ export function listSourceFiles(srcRoot) {
 
 export function scanProject({ srcRoot, webRoot = path.dirname(srcRoot), baselinePath = baselinePathFor(webRoot), baseline = loadBaseline(baselinePath) } = {}) {
     const files = listSourceFiles(srcRoot);
-    const allowed = new Set(baseline.allowances.map((row) => row.id));
-    const seenAllowed = new Set();
-    const violations = [];
-    for (const file of files) {
-        const source = readFileSync(file, "utf8");
-        for (const violation of analyzeSourceRaw(source, file, { srcRoot, webRoot })) {
-            const id = violationId(violation);
-            if (allowed.has(id)) {
-                seenAllowed.add(id);
-                continue;
-            }
-            violations.push(violation);
-        }
-    }
+    const limits = allowanceLimits(baseline);
+    const raw = [];
+    for (const file of files) raw.push(...analyzeSourceRaw(readFileSync(file, "utf8"), file, { srcRoot, webRoot }));
+    const { counts, allowed, exceeded } = splitByQuota(raw, limits);
+    const violations = exceeded.map((item) => item.violation);
     violations.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.specifier.localeCompare(b.specifier));
-    // 与后端 baseline.json 一致：问题消失但条目仍在，也必须同步清理。
-    const staleBaseline = baseline.allowances.filter((row) => !seenAllowed.has(row.id)).sort((a, b) => a.id.localeCompare(b.id));
+    // 与后端 baseline.json 一致：改善后未收紧额度也算失败，避免额度被永久占位。
+    const staleBaseline = baseline.allowances
+        .map((row) => ({ ...row, actual: counts.get(row.id) ?? 0 }))
+        .filter((row) => row.actual < row.max)
+        .sort((a, b) => a.id.localeCompare(b.id));
     return {
         fileCount: files.length,
         violations,
         staleBaseline,
         baselineCount: baseline.allowances.length,
-        allowedCount: seenAllowed.size,
+        allowedCount: allowed.length,
     };
 }
 
@@ -262,7 +312,8 @@ export function formatViolation(violation) {
 }
 
 export function formatStaleBaseline(row) {
-    return `基线陈旧条目：${row.id} — 违规已消失，请从 ${BASELINE_FILENAME} 删除本条`;
+    if (!row.actual) return `基线陈旧条目：${row.id} — 违规已消失，请从 ${BASELINE_FILENAME} 删除本条`;
+    return `基线额度未用满：${row.id} — 额度 ${row.max}，实际 ${row.actual}，请把 max 下调到 ${row.actual}`;
 }
 
 function readBaselineAtRevision(base, webRoot, filename = BASELINE_FILENAME) {
@@ -306,7 +357,8 @@ function main(argv = process.argv.slice(2)) {
     if (base) {
         const previousBody = readBaselineAtRevision(base, webRoot);
         if (previousBody !== null) {
-            const previous = parseBaseline(previousBody, `${base}:web/scripts/${BASELINE_FILENAME}`);
+            // 基准可能是 version=1 的行号格式：读入时按 file:specifier 还原额度，格式迁移不产生棘轮缺口。
+            const previous = parseBaseline(previousBody, `${base}:web/scripts/${BASELINE_FILENAME}`, { allowLegacy: true });
             addedToBaseline.push(...compareBaselines(previous, baseline));
         }
     }
@@ -316,7 +368,10 @@ function main(argv = process.argv.slice(2)) {
         console.log(`前端架构守卫通过：扫描 ${result.fileCount} 个文件，禁止方向无新增违规；baseline 冻结 ${result.allowedCount} 条存量。`);
         return;
     }
-    for (const row of addedToBaseline) console.error(`基线新增条目：${row.id} — 只减不增，请从 ${BASELINE_FILENAME} 删除本条`);
+    for (const row of addedToBaseline) {
+        const detail = row.previous ? `额度 ${row.previous}→${row.max}` : `新增条目（额度 ${row.max}）`;
+        console.error(`基线放宽：${row.id} — ${detail}，只减不增，请从 ${BASELINE_FILENAME} 删除或下调本条`);
+    }
     for (const violation of result.violations) console.error(formatViolation(violation));
     for (const row of result.staleBaseline) console.error(formatStaleBaseline(row));
     for (const increase of browserIncreases) console.error(increase);

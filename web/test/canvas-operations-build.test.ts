@@ -247,6 +247,19 @@ describe("画布 operations 生成", () => {
         );
         expect(prepareJournalRequestForReplay(optionalTimelineOmittedBefore, remote, local)).toBe(optionalTimelineOmittedBefore);
 
+        // optional 集合来自 manifest documentFields 声明：edgePresentation 也是 Optional，
+        // 省略 beforeValue 的 set_field 服务端按 null 基线兼容接受，不得被误判成必然拒绝。
+        const optionalEdgePresentationOmittedBefore = JSON.parse(
+            JSON.stringify({
+                mutationId: "m-optional-edge-presentation",
+                operations: [
+                    { type: "set_field", field: "title", value: "新标题", beforeValue: "自由画布 1" },
+                    { type: "set_field", field: "edgePresentation", value: { e1: { style: "solid" } }, beforeValue: undefined },
+                ],
+            }),
+        );
+        expect(prepareJournalRequestForReplay(optionalEdgePresentationOmittedBefore, remote, local)).toBe(optionalEdgePresentationOmittedBefore);
+
         // R5-1 反例：create_canvas(title="A") 后按顺序执行 set_field(title: A->B) 与 set_field(title: B->C)，服务端按序推进状态并接受，首次重放必须保留原请求
         const createWithSequentialTitleUpdates = {
             mutationId: "m-create-seq-titles",

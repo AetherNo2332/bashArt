@@ -1,4 +1,5 @@
 import { canonicalize } from "json-canonicalize";
+import { getFieldSpec, getTaskContract, isTaskResultKey } from "@/lib/canvas/capability-manifest";
 import { mergeSequentialCounters } from "@/lib/canvas/canvas-node-id";
 import { projectCanvasReferenceConnections } from "@/lib/canvas/canvas-reference-fields";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
@@ -7,6 +8,11 @@ import { mergeCanvasRichText, mergeCanvasText } from "@/lib/canvas/canvas-text-m
 const equal = (a: unknown, b: unknown) => canonicalize(a) === canonicalize(b);
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
 const identified = (items: unknown[]): items is { id: string }[] => items.every((item) => record(item) && typeof item.id === "string");
+
+/** 可测 helper：任务结果 key 的判定完全来自 capability manifest 的 task contract。 */
+export function isCanvasTaskResultKey(key: string): boolean {
+    return isTaskResultKey(key);
+}
 
 // Reapply authored fields to a fresh server baseline. Non-text scalar edits
 // keep the current editor's value; authored text uses the common baseline below.
@@ -59,34 +65,48 @@ export function rebaseCanvasLocalEdits(baseline: CanvasProject | undefined, remo
         if (baseline && edited) {
             const text = (before: unknown, other: unknown, current: unknown) => (typeof other === "string" && typeof current === "string" && (before === undefined || typeof before === "string") ? mergeCanvasText(before || "", other, current) : current);
             const metadata = { ...node.metadata };
-            for (const field of ["prompt", "composerContent", ...(["text", "script", "markdown"].includes(node.type) ? ["content"] : [])] as const) {
-                const key = field as "prompt" | "composerContent" | "content";
+            // 正文落在 metadata.content 的节点才合并 content：script 的正文也并入 metadata.prompt
+            // （manifest fields.content.path），按类型清单内联判断会把它算成 content 的写者。
+            for (const field of ["prompt", ...(getFieldSpec(node.type, "content")?.path === "metadata.content" ? ["content"] : [])] as const) {
+                const key = field as "prompt" | "content";
                 if (typeof incoming.metadata?.[key] === "string" && typeof edited.metadata?.[key] === "string") metadata[key] = text(old?.metadata?.[key], incoming.metadata[key], edited.metadata[key]) as string;
             }
-            if (metadata.generationSpec && incoming.metadata?.generationSpec && edited.metadata?.generationSpec) {
-                metadata.generationSpec = { ...metadata.generationSpec, prompt: text(old?.metadata?.generationSpec?.prompt, incoming.metadata.generationSpec.prompt, edited.metadata.generationSpec.prompt) as string };
+            // 三方合并要按字段比较 before/other/current 的原始 spec（只合并 prompt，保留其余字段），
+            // 门面只提供整份 spec 的读/校验/投影，没有字段级合并端口，因此这里保留深取。
+            if (metadata.generationSettings && incoming.metadata?.generationSettings && edited.metadata?.generationSettings) {
+                metadata.generationSettings = { ...metadata.generationSettings, prompt: text(old?.metadata?.generationSettings?.prompt, incoming.metadata.generationSettings.prompt, edited.metadata.generationSettings.prompt) as string };
             }
-            if (["text", "script"].includes(node.type) && incoming.metadata?.richText?.type === "doc" && edited.metadata?.richText?.type === "doc" && !equal(incoming.metadata.richText, edited.metadata.richText)) {
+            // 真实写 richText 的是 text 与 markdown（编辑器只对这两类打开富文本），script 从不写。
+            // 这里暂不能改读 manifest 声明：golden 的 fields 里没有 richText（它只是 text 的
+            // patchFields 与 taskContract.resultKeys），等价化会让判定恒为 false、静默关掉合并。
+            // 依赖后端把 richText 声明进 text/markdown 的 fields 后再收敛。
+            if (["text", "markdown"].includes(node.type) && incoming.metadata?.richText?.type === "doc" && edited.metadata?.richText?.type === "doc" && !equal(incoming.metadata.richText, edited.metadata.richText)) {
                 const base = old?.metadata?.richText;
                 const before = base?.type === "doc" ? base : { type: "doc", content: (old?.metadata?.content || "").split("\n").map((line) => ({ type: "paragraph", ...(line ? { content: [{ type: "text", text: line }] } : {}) })) };
                 Object.assign(metadata, mergeCanvasRichText(before, incoming.metadata.richText, edited.metadata.richText));
             }
             node = { ...node, title: text(old?.title, incoming.title, edited.title) as string, metadata: node.metadata || Object.keys(metadata).length ? metadata : undefined };
         }
-        const oldTask = old?.metadata?.taskId;
-        const remoteTask = incoming.metadata?.taskId;
-        const remoteTime = Date.parse(incoming.metadata?.taskUpdatedAt || "");
-        const localTime = Date.parse(node.metadata?.taskUpdatedAt || "");
-        if (remoteTask === oldTask && !(remoteTask && remoteTask === node.metadata?.taskId && Number.isFinite(remoteTime) && (!Number.isFinite(localTime) || remoteTime > localTime))) return node;
+        const task = getTaskContract();
+        const fenceKey = task.fencePath.slice(task.metadataPrefix.length);
+        const timestampKey = task.timestampPath.slice(task.metadataPrefix.length);
+        const oldMeta = old?.metadata as unknown as Record<string, unknown> | undefined;
+        const remoteMeta = incoming.metadata as unknown as Record<string, unknown> | undefined;
+        const localMeta = node.metadata as unknown as Record<string, unknown> | undefined;
+        const oldTask = oldMeta?.[fenceKey];
+        const remoteTask = remoteMeta?.[fenceKey];
+        const remoteTime = Date.parse(String(remoteMeta?.[timestampKey] ?? ""));
+        const localTime = Date.parse(String(localMeta?.[timestampKey] ?? ""));
+        if (remoteTask === oldTask && !(remoteTask && remoteTask === localMeta?.[fenceKey] && Number.isFinite(remoteTime) && (!Number.isFinite(localTime) || remoteTime > localTime))) return node;
         // Task bindings/results follow the server; authored title, prompt and
         // geometry still survive a task replacement or newer terminal result.
-        const metadata = { ...node.metadata };
-        const keys = new Set([...Object.keys(metadata), ...Object.keys(incoming.metadata || {})]);
+        const metadata = { ...node.metadata } as Record<string, unknown>;
+        const keys = new Set([...Object.keys(metadata), ...Object.keys(remoteMeta ?? {})]);
         for (const key of keys) {
-            if (!key.startsWith("task") && !["status", "content", "storageKey", "assetId", "richText"].includes(key)) continue;
-            const value = incoming.metadata?.[key as keyof typeof incoming.metadata];
-            if (value === undefined) delete (metadata as Record<string, unknown>)[key];
-            else (metadata as Record<string, unknown>)[key] = value;
+            if (!isCanvasTaskResultKey(key)) continue;
+            const value = remoteMeta?.[key];
+            if (value === undefined) delete metadata[key];
+            else metadata[key] = value;
         }
         return { ...node, metadata };
     });

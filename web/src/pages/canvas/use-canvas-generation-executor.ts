@@ -7,7 +7,7 @@ import { buildNodeGenerationContext, hydrateNodeGenerationContext } from "@/comp
 import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
 import { buildGenerationConfig, isGenerationCanceled, resetGenerationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
 import { canvasReferenceImageDimensions } from "@/lib/canvas/canvas-reference-image-size";
-import { canvasGenerationPromptMetadata, canvasGenerationRequestFingerprint, runCanvasGenerationSubmissionOnce } from "@/lib/canvas/canvas-generation-submission";
+import { buildGenerationSubmission, canvasGenerationPromptMetadata, canvasGenerationRequestFingerprint, runCanvasGenerationSubmissionOnce } from "@/lib/canvas/canvas-generation-submission";
 import { isGenerationTaskCapacityError } from "@/lib/canvas/canvas-generation-batch";
 import { canvasGenerationInputPrompt } from "@/lib/canvas/canvas-generation-input-prompt";
 import { resolveCanvasBatchInputContext } from "@/lib/canvas/canvas-batch-input-snapshot";
@@ -163,7 +163,7 @@ export function useCanvasGenerationExecutor({
                                                         taskClientOperationId: options.retryContext.clientOperationId,
                                                     }
                                                   : resetGenerationTaskMetadata(node.metadata, NODE_STATUS_LOADING)),
-                                              ...canvasGenerationPromptMetadata(prompt, prompt),
+                                              ...canvasGenerationPromptMetadata(prompt),
                                               status: NODE_STATUS_LOADING,
                                               taskStage: "正在准备参考素材",
                                               taskProgress: 0,
@@ -184,8 +184,8 @@ export function useCanvasGenerationExecutor({
                     const usesWorkflowProvider = Boolean(mode !== "text" && generationConfig.taskWorkflowProvider && generationConfig.taskWorkflowProvider !== "model");
                     // 普通视频协议只保留输入框文本（显式 @文本 引用仍会展开为真实内容）；声明式工作流还要保留连接媒体。
                     const promptOnly = mode === "video" && !usesWorkflowProvider;
+                    const contextPrompt = editingTextNode ? buildTextRewritePrompt(sourceTextContent, prompt) : generationPrompt;
                     try {
-                        const contextPrompt = editingTextNode ? buildTextRewritePrompt(sourceTextContent, prompt) : generationPrompt;
                         // 批量快照已在入队时解析过引用；其余路径先补齐提示词引用的素材，再用最新列表解析。
                         const contextAssets = options?.inputSnapshot ? assets : await loadPromptMentionedAssets(contextPrompt);
                         const baseContext = resolveCanvasBatchInputContext(options?.inputSnapshot, () => buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, contextPrompt, contextAssets, promptOnly));
@@ -216,23 +216,32 @@ export function useCanvasGenerationExecutor({
                         setRunningNodeId(null);
                         return;
                     }
-                    let effectivePrompt = skillExecution.prompt.trim();
-                    let styleMetadata = {};
-                    if (mode === "image") {
-                        try {
-                            const styleRuntime = resolveCanvasStyleExecution(nodesRef.current, sourceNode, effectivePrompt, generationConfig, mode);
-                            if (styleRuntime) {
-                                effectivePrompt = styleRuntime.prompt;
-                                styleMetadata = { styleProfileJson: styleRuntime.profileJson, styleExecutionPlan: styleRuntime.plan };
-                            }
-                        } catch (error) {
-                            const errorDetails = generationErrorMessage(error);
-                            message.error(errorDetails);
-                            finishGenerationRequest(nodeId, preparationController);
-                            setRunningNodeId(null);
-                            return;
-                        }
+                    // skill 解析需要异步准备，style 解析是同步的；两者统一作为 applySkillStyle
+                    // 注入冻结函数，由 buildGenerationSubmission 产出唯一 frozenPrompt。
+                    let styleMetadata: Record<string, unknown> = {};
+                    const applySkillStyle = (draft: string) => {
+                        const prompt = skillExecution.prompt.trim() || draft.trim();
+                        if (mode !== "image") return prompt;
+                        const styleRuntime = resolveCanvasStyleExecution(nodesRef.current, sourceNode, prompt, generationConfig, mode);
+                        if (!styleRuntime) return prompt;
+                        styleMetadata = { styleProfileJson: styleRuntime.profileJson, styleExecutionPlan: styleRuntime.plan };
+                        return styleRuntime.prompt;
+                    };
+                    let submission: ReturnType<typeof buildGenerationSubmission>;
+                    try {
+                        const submissionNode = sourceNode ? { ...sourceNode, metadata: { ...sourceNode.metadata, prompt: contextPrompt } } : ({ type: CanvasNodeType.Image, metadata: { prompt: contextPrompt } } as CanvasNodeData);
+                        submission = buildGenerationSubmission(submissionNode, {
+                            applySkillStyle,
+                            references: rawGenerationContext.referenceImages,
+                        });
+                    } catch (error) {
+                        const errorDetails = generationErrorMessage(error);
+                        message.error(errorDetails);
+                        finishGenerationRequest(nodeId, preparationController);
+                        setRunningNodeId(null);
+                        return;
                     }
+                    const effectivePrompt = submission.frozenPrompt;
                     const promptLengthError = mode === "video" ? modelPromptLengthError(generationConfig, generationConfig.model, mode, effectivePrompt) : "";
                     if (promptLengthError) {
                         message.error(promptLengthError);
@@ -291,17 +300,9 @@ export function useCanvasGenerationExecutor({
                                   }
                                 : undefined,
                         operation: sourceNode?.metadata?.videoEditOperation,
+                        // 音频指纹只覆盖后端 audio 白名单的 4 项：voice/format/speed 已在 options 内，
+                        // 这里补 instructions。语言、方言、情绪参数后端不接收，不进指纹。
                         audioInstructions: generationConfig.audioInstructions,
-                        audioEmotionControlMethod: generationConfig.audioEmotionControlMethod,
-                        audioEmotionRandom: generationConfig.audioEmotionRandom,
-                        audioEmotionHappy: generationConfig.audioEmotionHappy,
-                        audioEmotionAngry: generationConfig.audioEmotionAngry,
-                        audioEmotionSad: generationConfig.audioEmotionSad,
-                        audioEmotionAfraid: generationConfig.audioEmotionAfraid,
-                        audioEmotionDisgusted: generationConfig.audioEmotionDisgusted,
-                        audioEmotionMelancholic: generationConfig.audioEmotionMelancholic,
-                        audioEmotionSurprised: generationConfig.audioEmotionSurprised,
-                        audioEmotionCalm: generationConfig.audioEmotionCalm,
                         promptTemplateOperation: sourceNode?.metadata?.promptTemplateOperation,
                         promptTemplateVariables: sourceNode?.metadata?.promptTemplateVariables,
                         context: generationContext,
@@ -328,7 +329,6 @@ export function useCanvasGenerationExecutor({
                                           metadata: {
                                               ...node.metadata,
                                               prompt,
-                                              composerContent: prompt,
                                               status: NODE_STATUS_LOADING,
                                               taskStage: "正在准备生成任务",
                                               taskProgress: 0,
@@ -354,7 +354,7 @@ export function useCanvasGenerationExecutor({
                                           ...node,
                                           metadata: {
                                               ...node.metadata,
-                                              ...canvasGenerationPromptMetadata(prompt, statusPrompt),
+                                              ...canvasGenerationPromptMetadata(prompt),
                                               status: NODE_STATUS_LOADING,
                                               errorDetails: undefined,
                                               generationErrorCode: undefined,

@@ -71,7 +71,7 @@ export async function executeImageGeneration(
     // 已有图片生成新结果并保留旧版本；参考图只来自入边，避免把旧结果误当成自身输入。
     const referenceImages = generationContext.referenceImages;
     const generationType = referenceImages.length ? ("edit" as const) : ("generation" as const);
-    const generationMetadata = buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages);
+    const generationMetadata = buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages, effectivePrompt);
     // 生成会把实际尺寸写回节点；来源尺寸不是用户所选时保留跟随标记，换参考图后重新生成仍取新参考图比例。
     const sizeSourceMetadata = followsReferenceImageSize(sourceNode) ? { imageSizeSource: "reference" as const } : {};
     const parentConfig = NODE_DEFAULT_SIZE[isConfigNode ? CanvasNodeType.Config : isImageNode ? CanvasNodeType.Image : CanvasNodeType.Text];
@@ -124,9 +124,8 @@ export async function executeImageGeneration(
             imageLayerWorkflow: undefined,
             experimentalLayerPlan: undefined,
             layerExtraction: undefined,
-            ...canvasGenerationPromptMetadata(prompt, effectivePrompt),
+            ...canvasGenerationPromptMetadata(prompt),
             status: NODE_STATUS_LOADING,
-            size: generationConfig.size,
             ...sizeSourceMetadata,
             isBatchRoot: count > 1,
             batchChildIds: count > 1 ? childIds : undefined,
@@ -153,9 +152,8 @@ export async function executeImageGeneration(
         width: outputNodeSize.width,
         height: outputNodeSize.height,
         metadata: {
-            ...canvasGenerationPromptMetadata(prompt, effectivePrompt),
+            ...canvasGenerationPromptMetadata(prompt),
             status: NODE_STATUS_LOADING,
-            size: generationConfig.size,
             ...sizeSourceMetadata,
             batchRootId: rootId,
             ...generationMetadata,
@@ -176,7 +174,7 @@ export async function executeImageGeneration(
     const nextNodes: CanvasNodeData[] = [
         ...workingNodes.map((node) => {
             if (node.id !== nodeId) return node;
-            if (isConfigNode) return { ...node, metadata: { ...node.metadata, ...canvasGenerationPromptMetadata(prompt, effectivePrompt), status: NODE_STATUS_LOADING, errorDetails: undefined } };
+            if (isConfigNode) return { ...node, metadata: { ...node.metadata, ...canvasGenerationPromptMetadata(prompt), status: NODE_STATUS_LOADING, errorDetails: undefined } };
             if (reuseSourceNode) return { ...node, position: rootNode.position, width: rootNode.width, height: rootNode.height, title: rootNode.title, metadata: rootNode.metadata };
             if (isImageNode) return node;
             return {
@@ -185,7 +183,7 @@ export async function executeImageGeneration(
                 title: manualNodeTitle(node) ?? (prompt.slice(0, 32) || "Prompt"),
                 width: parentConfig.width,
                 height: parentConfig.height,
-                metadata: { ...node.metadata, content: prompt, richText: undefined, prompt, composerContent: prompt, status: NODE_STATUS_SUCCESS, fontSize: 14, errorDetails: undefined },
+                metadata: { ...node.metadata, content: prompt, richText: undefined, prompt, status: NODE_STATUS_SUCCESS, fontSize: 14, errorDetails: undefined },
             };
         }),
         ...(reuseSourceNode ? [] : [rootNode]),

@@ -1,5 +1,8 @@
 # PR3 基础能力缺口侦察：候选清单与证据
 
+> **现状校正（2026-12-11）**：本文是 2026-12-06 的 Agent 与插件侦察快照。Agent 运行时现落在 `backend/internal/agent/**`（根包 + 45 个子包），画像在 `backend/internal/agentprofiles`，记忆在 `backend/internal/agentmemory`；插件宿主在 `backend/internal/plugincenter/**` 与 `backend/internal/payment/**`。文中 `app/agent_message_dispatch.go` 等路径已随 `internal/app` 删除（step 18，`9aada8da2`）。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 > 日期：2026-12-06
 > 工作树：`F:\Trae projects\open-ai-canvas-pr3`
 > 分支：`codex/pr3-takeover`

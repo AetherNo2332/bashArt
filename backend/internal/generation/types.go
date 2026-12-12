@@ -3,13 +3,13 @@ package generation
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/outbound"
-	"yingce/backend/internal/platform"
 	"yingce/backend/internal/protocol"
 )
 
@@ -102,8 +102,6 @@ type Config struct {
 	AudioFormat           string                    `json:"audioFormat"`
 	AudioSpeed            string                    `json:"audioSpeed"`
 	AudioInstructions     string                    `json:"audioInstructions"`
-	AudioLanguage         string                    `json:"audioLanguage"`
-	AudioDialect          string                    `json:"audioDialect"`
 	SystemPrompt          string                    `json:"systemPrompt"`
 	CapabilityConfig      *ModelCapabilityConfig    `json:"capabilityConfig"`
 	WorkflowID            string                    `json:"workflowId"`
@@ -499,6 +497,19 @@ func MetadataString(metadata map[string]interface{}, key string) string {
 	return strings.TrimSpace(StringField(metadata, key))
 }
 
+// MetadataStringValues 把 metadata 中的 map 值归一化为去空格的字符串表。
+func MetadataStringValues(value interface{}) map[string]string {
+	result := map[string]string{}
+	values, ok := value.(map[string]interface{})
+	if !ok {
+		return result
+	}
+	for key, item := range values {
+		result[key] = strings.TrimSpace(fmt.Sprint(item))
+	}
+	return result
+}
+
 // DataURL 编码二进制载荷为 data URL。
 func DataURL(mimeType string, data []byte) string {
 	if mimeType == "" {
@@ -535,7 +546,7 @@ func ChannelModelKey(config Config) string {
 
 // FirstJSONString 从候选键读取首个非空字符串；优先跳过前序错类型字段以兼容平台异构响应。
 func FirstJSONString(payload map[string]any, keys ...string) (string, error) {
-	return platform.FirstJSONString(payload, keys...)
+	return kernel.FirstJSONString(payload, keys...)
 }
 
 // ChannelAPIFormatForProtocol 根据模型协议推断请求鉴权/封装格式。

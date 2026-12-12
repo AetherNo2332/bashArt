@@ -1,5 +1,11 @@
 # Wave 0 & Wave A 并行施工方案（2026-12-07）
 
+> **现状校正（2026-12-11）**：本文件是历史施工快照，保留当时的批次、数字与证据，不再作为现状依据。
+> 「`internal/app` 是迁移债务容器 / 待清零 / 现有 624 个生产文件」已被 step 18（提交 `9aada8da2`）推翻：`backend/internal/app` 目录已删除，`app_shrink_baseline.json` 现为 `{"version":2,"target":0,"files":[]}`，语义是「不得再出现该目录的生产文件」。
+> 「service 是 app 的别名层」同样失效：`internal/service` 现直接别名到域包与能力包门面（`aliases_*.go` 共 16 个文件）。
+> 角色划分改由 `backend/internal/architecture/package_roles.go` 登记：foundation 13 包 / 115 文件、capability 43 / 700、business_domain 11 / 730、agent 5 / 247；未登记的新顶层包直接失败。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 适用阶段：第一波（Wave 0 止血 → Wave A 抽包建包立门面）。
 > 参考：`refactor-playbook` `06-write-set-and-parallel.md` 与 `app-dismantling-waves-2026-12-07.md` §7。
 > 核心原则：**契约与边界先串行，独立写域进 worktree 并行，共享文件由调度方独占，合并按拓扑序一次收口。**
@@ -11,7 +17,7 @@
 | 角色 | 职责 | 严格禁止 |
 | --- | --- | --- |
 | **调度方（主 agent）** | 1. 串行执行 Wave 0 止血与基线对照<br>2. 锁定 A1/A2/A3 的公共边界（A1 报价 DTO、A3 不碰 `consumption_report.go`、A2 不碰 `media_transport.go`/`video_processing.go`）<br>3. 为各子波次创建独立 worktree（显式传 commit hash）<br>4. 逐个合并子分支、统一修改共享文件、跑架构与构建门禁 | 不在主工作区混写多个子波次；不把共享文件下放给子 agent 修改 |
-| **施工子 agent（A1 / A2 / A3 各 1 名）** | 只在各自独占 worktree 内建包/扩包、写 `doc.go` + DTO/Port/实现 + 本包单测、收窄对应的 `app` 文件、跑本包窄测与 `go build -p 1 ./...`、`git diff --check` 后本地提交 | **禁止碰其他子波次文件、禁止改共享文件、禁止 `git add -A`、禁止 push、禁止修改无关测试/放宽守卫** |
+| **施工子 agent（A1 / A2 / A3 各 1 名）** | 只在各自独占 worktree 内建包/扩包、写 `doc.go` + DTO/Port/实现 + 本包单测、收窄对应的 `app` 文件、跑本包窄测与 `go build -p 1 ./...`、`git diff --check` 后本地提交 | **禁止碰其他子波次文件、禁止改共享文件、禁止 `git add -A`、禁止 push、禁止改动与本波无关的测试或放宽守卫；本波搬迁或改契约触及的测试必须同批改（可另派测试子 agent，`AGENTS.md` §10.11）** |
 
 ---
 
@@ -68,7 +74,7 @@ Step 4 [串行] 调度方按依赖顺序逐个合回并处理共享文件       
    │    ③ 跑增量门禁：go build -p 1 ./... && go test -count=1 ./internal/architecture ./internal/<pkg>...
    ▼
 Step 5 [串行] Wave A 总收口验证 & 红灯对照
-   │  ① 核对 app_shrink_baseline.json 未增长（624 保持或减少）
+   │  ① 核对 app_shrink_baseline.json 未增长（624 为 2026-12-07 历史值；现为 target 0 / files []）
    │  ② 核对新增包 0 import app/handler/service/repository
    │  ③ 跑 backend 相关测试并对照 Wave 0 红灯表，确认零新增红灯
    │  ④ 统一更新台账与 VERSION / CHANGELOG（暂不 push）

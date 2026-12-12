@@ -1,4 +1,4 @@
-import { Check, Clapperboard, CloudUpload, Download, FileText, Frame, Image as ImageIcon, MoreHorizontal, Music2, Pencil, Play, Plus, Settings2, SquareDashed, Trash2, Video, X, Blocks } from "lucide-react";
+import { Check, Blocks, CloudUpload, Download, MoreHorizontal, Pencil, Play, Plus, SquareDashed, Trash2, Video, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { App, Dropdown, Input } from "antd";
@@ -6,6 +6,7 @@ import { App, Dropdown, Input } from "antd";
 import { useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { exportCanvasProjects } from "@/lib/canvas/canvas-export";
+import { getNodeIcon, getNodeLabel } from "@/lib/canvas/node-registry";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import { resolveBackendApiUrl } from "@/stores/use-config-store";
@@ -191,7 +192,16 @@ export function ProjectPreview({ project, preferLatestImage = false, quiet = fal
                     <Video className="size-8" aria-label={media.node.title || "项目视频"} />
                 </div>
             ) : (
-                <CachedResourceImage storageKey={media.storageKey} src={media.url} alt={media.node.title || "项目图片"} loading="lazy" decoding="async" className="size-full min-h-0 object-cover" fallback={<MediaPlaceholder failed />} loadingFallback={<MediaPlaceholder label="正在读取封面" />} />
+                <CachedResourceImage
+                    storageKey={media.storageKey}
+                    src={media.url}
+                    alt={media.node.title || "项目图片"}
+                    loading="lazy"
+                    decoding="async"
+                    className="size-full min-h-0 object-cover"
+                    fallback={<MediaPlaceholder failed />}
+                    loadingFallback={<MediaPlaceholder label="正在读取封面" />}
+                />
             )}
         </div>
     ) : !project.nodes.length ? (
@@ -202,15 +212,12 @@ export function ProjectPreview({ project, preferLatestImage = false, quiet = fal
         </div>
     ) : (
         <div className="canvas-project-preview-canvas relative size-full overflow-hidden">
-            {buildNodePreviewLayout(project.nodes.slice(0, 8)).map(({ node, style }) => {
-                const presentation = getNodePresentation(node);
-                return (
-                    <span key={node.id} className="canvas-project-preview-node absolute flex min-w-0 items-center gap-2 overflow-hidden" style={style}>
-                        <span className="canvas-project-preview-node-icon">{presentation.icon}</span>
-                        <span className="canvas-project-preview-node-label">{node.title || presentation.label}</span>
-                    </span>
-                );
-            })}
+            {buildNodePreviewLayout(project.nodes.slice(0, 8)).map(({ node, style }) => (
+                <span key={node.id} className="canvas-project-preview-node absolute flex min-w-0 items-center gap-2 overflow-hidden" style={style}>
+                    <span className="canvas-project-preview-node-icon">{getNodeIcon(node.type) ?? <Blocks className="size-3.5" />}</span>
+                    <span className="canvas-project-preview-node-label">{node.title || getNodeLabel(node.type)}</span>
+                </span>
+            ))}
         </div>
     );
 
@@ -307,15 +314,23 @@ function ProjectPreviewVideoFrame({ media }: { media: ProjectPreviewMedia }) {
         let cancelled = false;
         void resolveMediaUrl(media.storageKey, media.url, "playback")
             .catch(() => resolveMediaUrl(media.storageKey, media.url, "original"))
-            .then((url) => { if (!cancelled) setResolved({ identity, url: url || "", failed: !url }); })
-            .catch(() => { if (!cancelled) setResolved({ identity, url: "", failed: true }); });
-        return () => { cancelled = true; };
+            .then((url) => {
+                if (!cancelled) setResolved({ identity, url: url || "", failed: !url });
+            })
+            .catch(() => {
+                if (!cancelled) setResolved({ identity, url: "", failed: true });
+            });
+        return () => {
+            cancelled = true;
+        };
     }, [identity, media.storageKey, media.url]);
     const current = resolved.identity === identity ? resolved : null;
     if (current?.failed || failedIdentity === identity) {
         return (
             <span className="canvas-project-placeholder size-full" data-kind="video">
-                <span className="canvas-project-placeholder-tile"><Video aria-hidden="true" /></span>
+                <span className="canvas-project-placeholder-tile">
+                    <Video aria-hidden="true" />
+                </span>
             </span>
         );
     }
@@ -336,7 +351,9 @@ function ProjectPreviewVideoFrame({ media }: { media: ProjectPreviewMedia }) {
                 }}
                 onError={() => setFailedIdentity(identity)}
             />
-            <span className="canvas-project-mosaic-play" aria-hidden="true"><Play /></span>
+            <span className="canvas-project-mosaic-play" aria-hidden="true">
+                <Play />
+            </span>
         </>
     );
 }
@@ -361,29 +378,6 @@ function buildNodePreviewLayout(nodes: CanvasNodeData[]) {
         const height = Math.min(94 - top, Math.max(13, Math.min(24, (node.height / spanY) * 72)));
         return { node, style: { left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` } };
     });
-}
-
-function getNodePresentation(node: CanvasNodeData) {
-    switch (node.type) {
-        case CanvasNodeType.Text:
-            return { label: "文本", icon: <FileText className="size-3.5" /> };
-        case CanvasNodeType.Script:
-            return { label: "分镜脚本", icon: <Clapperboard className="size-3.5" /> };
-        case CanvasNodeType.Image:
-            return { label: "图片", icon: <ImageIcon className="size-3.5" /> };
-        case CanvasNodeType.Video:
-            return { label: "视频", icon: <Video className="size-3.5" /> };
-        case CanvasNodeType.Audio:
-            return { label: "音频", icon: <Music2 className="size-3.5" /> };
-        case CanvasNodeType.Drawing:
-            return { label: "绘图", icon: <Pencil className="size-3.5" /> };
-        case CanvasNodeType.Frame:
-            return { label: "背板", icon: <Frame className="size-3.5" /> };
-        case CanvasNodeType.Config:
-            return { label: "生成配置", icon: <Settings2 className="size-3.5" /> };
-        default:
-            return { label: "技能", icon: <Blocks className="size-3.5" /> };
-    }
 }
 
 function isPreviewUrl(value?: string) {

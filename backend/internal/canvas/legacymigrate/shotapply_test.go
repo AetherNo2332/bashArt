@@ -82,7 +82,7 @@ func TestApplyShotSubmapsCreatesScopedShotsAndPreservesResults(t *testing.T) {
 	if text(object(video["metadata"])["videoStartFrameNodeId"]) != "submap-1__image-1" || text(object(video["metadata"])["seconds"]) != "4" {
 		t.Fatalf("video frame/duration lost: %#v", video["metadata"])
 	}
-	bindings := list(object(object(video["metadata"])["generationSpec"])["referenceBindings"])
+	bindings := list(object(object(video["metadata"])["generationSettings"])["referenceBindings"])
 	roles := make([]string, 0, len(bindings))
 	for _, binding := range bindings {
 		roles = append(roles, text(binding["role"])+":"+text(binding["nodeId"]))

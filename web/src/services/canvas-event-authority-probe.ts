@@ -14,7 +14,7 @@ export type CanvasAuthorityProbePollingEnvironment = {
 
 export type CanvasAuthorityProbeOptions = {
     canvasId: string;
-    /** 状态轮询体（status GET/租约回填等）；内容核对恒在其后由本模块门控。 */
+    /** 状态轮询体（status GET/租约回填等）；只保留强制位/30s 前台兜底的内容核对门控在其后。 */
     pollStatus: (signal: AbortSignal) => Promise<void> | void;
     /** 事件消费追赶入口；单飞由本模块与消费管道双重保证。 */
     runCatchUp: (canvasId: string) => Promise<unknown>;
@@ -63,7 +63,7 @@ function listenBrowserForeground(requestProbe: () => void) {
 /**
  * canvas 消费侧调度入口（生产与恢复测试共用）：
  * - startCanvasSyncPolling 适配：状态轮询体由调用方注入，节奏不变；
- * - 内容核对门控：前台 + 距上次 ≥30s，或前台/网络/实时重连置强制位；
+ * - 内容核对门控：状态 tick 只消费强制位或「前台 + 距上次 ≥30s」低频兜底；事件驱动的 canvas_changed 走 consumer 自身排程；
  * - runCatchUp 单飞：在途期间不叠跑，强制请求合并为一次收尾补跑；
  * - 初始订阅：默认启动即强制一次（基线就绪后的 after=0/自确认水位追赶）。
  * 不持有画布业务状态、不造总线；画布状态仍归 store/consumer。
@@ -89,7 +89,8 @@ export function startCanvasAuthorityProbePolling(options: CanvasAuthorityProbeOp
             if (forceNow || forced) pending = true;
             return active;
         }
-        if (!forceNow && (hidden() || (!forced && now() - lastProbeAt < probeIntervalMs))) return null;
+        // 周期门控已上提到状态轮询 tick；这里只保留后台抑制（forced/probeOnStart/probeNow 为强制路径，不受门控）。
+        if (!forceNow && !forced && hidden()) return null;
         forced = false;
         lastProbeAt = now();
         active = Promise.resolve()
@@ -109,14 +110,20 @@ export function startCanvasAuthorityProbePolling(options: CanvasAuthorityProbeOp
         return active;
     };
 
+    const maybeProbeOnTick = () => {
+        if (stopped) return;
+        // W3 心率解耦：状态 tick 不再无条件核对；仅强制位或低频兜底（前台 + ≥30s）才触发。
+        if (forced || (!hidden() && now() - lastProbeAt >= probeIntervalMs)) beginProbe(false);
+    };
+
     // 先注册前台/网络监听，再启动轮询：同一 visibilitychange/online 事件里先置强制位、后由 poll 消费。
     const stopForeground = options.foregroundListen === false ? () => {} : (options.foregroundListen ?? listenBrowserForeground)(requestProbe);
     const stopPolling = startCanvasSyncPolling(
         async (signal) => {
             await options.pollStatus(signal);
             if (stopped || signal.aborted) return;
-            // 不 await：内容追赶时长不得拖住状态轮询节奏。
-            beginProbe(false);
+            // 不 await：内容追赶时长不得拖住状态轮询节奏；纯状态 tick（agentActive 2s）不再触发核对。
+            maybeProbeOnTick();
         },
         options.environment,
         {

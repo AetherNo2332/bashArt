@@ -19,10 +19,10 @@ const userSubmapPresetTestSnapshot = `{
   "title": "我的镜头模板",
   "nodes": [
     { "localId": "text-1", "type": "text", "title": "提示词",
-      "metadata": { "generationSpec": { "prompt": "自由正文，不是 @文本N 槽位" } } },
+      "metadata": { "generationSettings": { "prompt": "自由正文，不是 @文本N 槽位" } } },
     { "localId": "audio-1", "type": "audio", "title": "旁白" },
     { "localId": "image-1", "type": "image", "title": "首帧",
-      "metadata": { "generationSpec": { "prompt": "一张图" }, "referenceTextNodeIds": ["text-1"] } },
+      "metadata": { "generationSettings": { "prompt": "一张图" }, "referenceTextNodeIds": ["text-1"] } },
     { "localId": "image-2", "type": "image", "title": "第二张图" },
     { "localId": "video-1", "type": "video", "title": "视频",
       "metadata": { "videoStartFrameNodeId": "image-1", "referenceTextNodeIds": ["text-1"] } }
@@ -68,7 +68,7 @@ func TestUserSubmapPresetRejectsInvalidSnapshot(t *testing.T) {
 		"empty":                   `{"version":1,"title":"空快照","nodes":[]}`,
 		"wrong-version":           `{"version":2,"title":"未来版本","nodes":[{"localId":"image-1","type":"image","title":"首帧"}]}`,
 		"non-string-ref":          `{"version":1,"title":"坏引用","nodes":[{"localId":"image-1","type":"image","title":"首帧","metadata":{"referenceTextNodeIds":[42]}}]}`,
-		"dangling-binding":        `{"version":1,"title":"坏绑定","nodes":[{"localId":"image-1","type":"image","title":"首帧","metadata":{"generationSpec":{"referenceBindings":[{"nodeId":"text-9","mediaType":"text","role":"source-text"}]}}}]}`,
+		"dangling-binding":        `{"version":1,"title":"坏绑定","nodes":[{"localId":"image-1","type":"image","title":"首帧","metadata":{"generationSettings":{"referenceBindings":[{"nodeId":"text-9","mediaType":"text","role":"source-text"}]}}}]}`,
 		"malformed-input-binding": `{"version":1,"title":"坏输入绑定","nodes":[{"localId":"image-1","type":"image","title":"首帧","metadata":{"inputBindings":["bad"]}}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {

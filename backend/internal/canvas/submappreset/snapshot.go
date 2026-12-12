@@ -139,13 +139,13 @@ func validateReferences(nodes []Node, ids map[string]struct{}) error {
 }
 
 func validateBindingReferences(node Node, ids map[string]struct{}) error {
-	generationSpec, exists := node.Metadata["generationSpec"]
-	if exists && generationSpec != nil {
-		spec, ok := generationSpec.(map[string]any)
+	generationSettings, exists := node.Metadata["generationSettings"]
+	if exists && generationSettings != nil {
+		spec, ok := generationSettings.(map[string]any)
 		if !ok {
-			return fmt.Errorf("节点 %s 的 generationSpec 必须是对象", node.LocalID)
+			return fmt.Errorf("节点 %s 的 generationSettings 必须是对象", node.LocalID)
 		}
-		if err := validateBindingList(node, "generationSpec.referenceBindings", spec["referenceBindings"], ids); err != nil {
+		if err := validateBindingList(node, "generationSettings.referenceBindings", spec["referenceBindings"], ids); err != nil {
 			return err
 		}
 	}

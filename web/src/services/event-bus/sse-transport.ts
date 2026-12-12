@@ -20,6 +20,11 @@ export type SSETransportOptions = {
 export type SSESubscribeRequest = {
     url: string;
     cursor?: string;
+    /**
+     * 续传游标的权威来源。缺省时沿用 SSE 帧的 id 字段；调用方提供时以它的
+     * 返回值为准，返回 undefined 或空串表示本条消息不推进游标。
+     */
+    cursorFrom?(message: SSEMessage): string | undefined;
     headers?: Record<string, string>;
     signal?: AbortSignal;
     onMessage(message: SSEMessage): void;
@@ -53,6 +58,13 @@ function appendCursor(url: string, cursor: string | undefined): string {
     const params = new URLSearchParams(queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : "");
     params.set(SSE_PROTOCOL.cursorQuery, cursor);
     return `${path}?${params.toString()}${hash}`;
+}
+
+/** 覆盖点给出的游标只前进：迟到或重复的序号不得让重连重放已消费的帧。 */
+function advanceCursor(current: string | undefined, next: string): string {
+    if (current === undefined) return next;
+    const regressed = /^\d+$/.test(current) && /^\d+$/.test(next) && Number(next) <= Number(current);
+    return regressed ? current : next;
 }
 
 function parseRetryAfter(value: string | null, currentTime: number): number {
@@ -220,7 +232,8 @@ export function createSSETransport(options: SSETransportOptions = {}): { subscri
             function dispatch(messages: SSEMessage[]) {
                 for (const message of messages) {
                     if (closed || request.signal?.aborted) return;
-                    if (message.id) cursor = message.id;
+                    const next = request.cursorFrom ? request.cursorFrom(message) : message.id;
+                    if (next) cursor = request.cursorFrom ? advanceCursor(cursor, next) : next;
                     failures = 0;
                     request.onMessage(message);
                 }

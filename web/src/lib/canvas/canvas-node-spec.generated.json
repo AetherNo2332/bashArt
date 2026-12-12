@@ -1,0 +1,420 @@
+{
+  "schemaVersion": "canvas-capabilities/v7",
+  "hash": "dae4a06c2af2a999b1570389bcbee87ee8e56b46c03ab9af5b22e9e0ef41df7d",
+  "nodes": {
+    "audio": {
+      "label": "音频",
+      "defaultSize": {
+        "width": 340,
+        "height": 120
+      },
+      "inputKind": "audio",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": true,
+        "canTarget": true,
+        "canReference": true,
+        "acceptedInputKinds": [
+          "character",
+          "text"
+        ],
+        "rejectedInputKinds": [],
+        "maxInputCount": 1
+      }
+    },
+    "batch-table": {
+      "label": "批量创作表",
+      "defaultSize": {
+        "width": 1280,
+        "height": 560
+      },
+      "inputKind": "text",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": true,
+        "canTarget": true,
+        "canReference": false,
+        "acceptedInputKinds": [
+          "image"
+        ],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "character": {
+      "label": "角色卡",
+      "defaultSize": {
+        "width": 264,
+        "height": 352
+      },
+      "inputKind": "character",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": true,
+        "canTarget": false,
+        "canReference": true,
+        "acceptedInputKinds": [],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "chart": {
+      "label": "图表",
+      "defaultSize": {
+        "width": 480,
+        "height": 320
+      },
+      "inputKind": "text",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": false,
+        "canTarget": true,
+        "canReference": false,
+        "acceptedInputKinds": [
+          "text"
+        ],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "colorgrade": {
+      "label": "调色",
+      "defaultSize": {
+        "width": 420,
+        "height": 360
+      },
+      "inputKind": "image",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": false,
+        "canTarget": true,
+        "canReference": false,
+        "acceptedInputKinds": [
+          "image"
+        ],
+        "rejectedInputKinds": [],
+        "maxInputCount": 1
+      }
+    },
+    "compare": {
+      "label": "对比",
+      "defaultSize": {
+        "width": 520,
+        "height": 320
+      },
+      "inputKind": "image",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": false,
+        "canTarget": true,
+        "canReference": false,
+        "acceptedInputKinds": [
+          "image"
+        ],
+        "rejectedInputKinds": [],
+        "maxInputCount": 2
+      }
+    },
+    "config": {
+      "label": "生成配置",
+      "defaultSize": {
+        "width": 480,
+        "height": 390
+      },
+      "inputKind": "",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": false,
+        "canTarget": true,
+        "canReference": false,
+        "acceptedInputKinds": [
+          "audio",
+          "character",
+          "image",
+          "text",
+          "video"
+        ],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "drawing": {
+      "label": "绘图",
+      "defaultSize": {
+        "width": 440,
+        "height": 300
+      },
+      "inputKind": "image",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": false,
+        "canTarget": false,
+        "canReference": false,
+        "acceptedInputKinds": [],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "frame": {
+      "label": "背板",
+      "defaultSize": {
+        "width": 760,
+        "height": 520
+      },
+      "inputKind": "",
+      "connection": {
+        "canGraphSource": false,
+        "canGraphTarget": false,
+        "canSource": false,
+        "canTarget": false,
+        "canReference": false,
+        "acceptedInputKinds": [],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "html": {
+      "label": "HTML",
+      "defaultSize": {
+        "width": 520,
+        "height": 380
+      },
+      "inputKind": "text",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": true,
+        "canTarget": true,
+        "canReference": false,
+        "acceptedInputKinds": [
+          "text"
+        ],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "image": {
+      "label": "图片",
+      "defaultSize": {
+        "width": 720,
+        "height": 405
+      },
+      "inputKind": "image",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": true,
+        "canTarget": true,
+        "canReference": true,
+        "acceptedInputKinds": [
+          "character",
+          "image",
+          "text"
+        ],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "markdown": {
+      "label": "Markdown",
+      "defaultSize": {
+        "width": 420,
+        "height": 320
+      },
+      "inputKind": "text",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": true,
+        "canTarget": false,
+        "canReference": false,
+        "acceptedInputKinds": [],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "media-conversion": {
+      "label": "转换",
+      "defaultSize": {
+        "width": 480,
+        "height": 460
+      },
+      "inputKind": "image",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": false,
+        "canTarget": true,
+        "canReference": false,
+        "acceptedInputKinds": [
+          "image",
+          "video"
+        ],
+        "rejectedInputKinds": [],
+        "maxInputCount": 1
+      }
+    },
+    "panorama": {
+      "label": "全景",
+      "defaultSize": {
+        "width": 520,
+        "height": 300
+      },
+      "inputKind": "image",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": false,
+        "canTarget": true,
+        "canReference": false,
+        "acceptedInputKinds": [
+          "image"
+        ],
+        "rejectedInputKinds": [],
+        "maxInputCount": 1
+      }
+    },
+    "script": {
+      "label": "分镜脚本",
+      "defaultSize": {
+        "width": 920,
+        "height": 360
+      },
+      "inputKind": "text",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": false,
+        "canTarget": false,
+        "canReference": false,
+        "acceptedInputKinds": [],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "shortplay-asset": {
+      "label": "短剧资产卡",
+      "defaultSize": {
+        "width": 264,
+        "height": 352
+      },
+      "inputKind": "shortplay-asset",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": true,
+        "canTarget": false,
+        "canReference": true,
+        "acceptedInputKinds": [],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "skill": {
+      "label": "技能",
+      "defaultSize": {
+        "width": 360,
+        "height": 220
+      },
+      "inputKind": "text",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": true,
+        "canTarget": false,
+        "canReference": false,
+        "acceptedInputKinds": [],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "submap": {
+      "label": "子画布",
+      "defaultSize": {
+        "width": 920,
+        "height": 360
+      },
+      "inputKind": "",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": false,
+        "canTarget": false,
+        "canReference": false,
+        "acceptedInputKinds": [],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "svg": {
+      "label": "SVG",
+      "defaultSize": {
+        "width": 420,
+        "height": 320
+      },
+      "inputKind": "text",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": true,
+        "canTarget": true,
+        "canReference": false,
+        "acceptedInputKinds": [
+          "text"
+        ],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "text": {
+      "label": "文本",
+      "defaultSize": {
+        "width": 340,
+        "height": 240
+      },
+      "inputKind": "text",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": true,
+        "canTarget": false,
+        "canReference": false,
+        "acceptedInputKinds": [],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    },
+    "video": {
+      "label": "视频",
+      "defaultSize": {
+        "width": 720,
+        "height": 405
+      },
+      "inputKind": "video",
+      "connection": {
+        "canGraphSource": true,
+        "canGraphTarget": true,
+        "canSource": true,
+        "canTarget": true,
+        "canReference": true,
+        "acceptedInputKinds": [
+          "audio",
+          "character",
+          "image",
+          "text",
+          "video"
+        ],
+        "rejectedInputKinds": [],
+        "maxInputCount": 0
+      }
+    }
+  }
+}

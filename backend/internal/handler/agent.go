@@ -3,7 +3,6 @@ package handler
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -11,24 +10,25 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/internal/eventbus/frame"
 	"yingce/backend/internal/service"
 )
 
 // Agent orchestration is durable; the browser stream never drives execution.
-func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
-	scoped := r.Group("", agentTargetScopeGuard(svc))
-	RegisterAgentMessageQueueRoutes(scoped, svc)
-	registerAgentConversationRoutes(scoped, svc)
-	registerAgentSettingsRoutes(r, svc)
-	registerAgentRunRoutes(scoped, svc)
-	registerAgentApprovalRoutes(scoped, svc)
-	registerAgentEventStreamRoute(scoped, svc)
+func RegisterAgentRoutes(r *gin.RouterGroup, users CurrentUserReader, runtime RuntimePolicyReader, ports AgentPorts) {
+	scoped := r.Group("", agentTargetScopeGuard(users, ports.Scope))
+	RegisterAgentMessageQueueRoutes(scoped, users, ports.Queue, ports.UISettings, runtime)
+	registerAgentConversationRoutes(scoped, users, ports.Conversations, ports.Scope)
+	registerAgentSettingsRoutes(r, users, ports.Settings, ports.SupportedToolNames)
+	registerAgentRunRoutes(scoped, users, runtime, ports)
+	registerAgentApprovalRoutes(scoped, users, ports.Approvals)
+	registerAgentEventStreamRoute(scoped, users, ports.Events)
 }
 
 // registerAgentConversationRoutes 会话归档、列表与按会话列出运行。
-func registerAgentConversationRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentConversationRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AgentConversationPort, scope AgentScopePort) {
 	r.DELETE("/agent/conversations/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -40,7 +40,7 @@ func registerAgentConversationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"archived": true})
 	})
 	r.GET("/agent/conversations", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -50,7 +50,7 @@ func registerAgentConversationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		selector, provided, err := normalizedAgentTargetScope(c, svc, user.ID)
+		selector, provided, err := normalizedAgentTargetScope(c, scope, user.ID)
 		if err != nil {
 			failService(c, err)
 			return
@@ -69,7 +69,7 @@ func registerAgentConversationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, page)
 	})
 	r.GET("/agent/director-previews/pending", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -82,7 +82,7 @@ func registerAgentConversationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, page)
 	})
 	r.GET("/agent/conversations/:id/runs", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -102,9 +102,9 @@ func registerAgentConversationRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 // registerAgentSettingsRoutes 技能默认值、能力与技能用量等只读或用户级设置。
-func registerAgentSettingsRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentSettingsRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AgentSettingsPort, supportedToolNames []string) {
 	r.GET("/agent/skill-defaults", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -117,7 +117,7 @@ func registerAgentSettingsRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, view)
 	})
 	r.GET("/agent/capabilities", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -142,12 +142,12 @@ func registerAgentSettingsRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"version": 2, "permissionModes": []string{"request_approval", "auto"}, "contextScopes": []string{"canvas"}, "skills": true, "writeTools": true, "billing": "fixed_request", "maxHistoryPairs": 10, "maxHistoryBytes": 64000, "maxSteps": 0, "tools": service.CloudAgentSupportedToolNames(), "capabilitySetVersion": capabilities.Version, "capabilitySetHash": capabilities.Hash, "nodeTypes": capabilities.Nodes, "availability": availability})
+		ok(c, gin.H{"version": 2, "permissionModes": []string{"request_approval", "auto"}, "contextScopes": []string{"canvas"}, "skills": true, "writeTools": true, "billing": "fixed_request", "maxHistoryPairs": 10, "maxHistoryBytes": 64000, "maxSteps": 0, "tools": supportedToolNames, "capabilitySetVersion": capabilities.Version, "capabilitySetHash": capabilities.Hash, "nodeTypes": capabilities.Nodes, "availability": availability})
 	})
 	// Skill usage is derived from the caller's own journal receipts, so it stays
 	// read-only and never exposes another user's runs.
 	r.GET("/agent/skills/usage", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -162,24 +162,24 @@ func registerAgentSettingsRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 // registerAgentRunRoutes 创建运行与追加消息、插话、切换权限、读取、取消与撤销。
-func registerAgentRunRoutes(r *gin.RouterGroup, svc *service.Service) {
-	create := createAgentRunHandler(svc)
+func registerAgentRunRoutes(r *gin.RouterGroup, users CurrentUserReader, runtime RuntimePolicyReader, ports AgentPorts) {
+	create := createAgentRunHandler(users, ports.RunCreation, runtime, ports.Scope)
 	r.POST("/agent/runs", create)
 	// Each additional message starts a new immutable turn and returns its ID.
 	r.POST("/agent/runs/:id/messages", create)
-	registerAgentRunControlRoutes(r, svc)
-	registerAgentRunStateRoutes(r, svc)
+	registerAgentRunControlRoutes(r, users, ports.RunControl, runtime)
+	registerAgentRunStateRoutes(r, users, ports.RunState)
 }
 
 // createAgentRunHandler 新建运行和追加消息共用：限流、严格解码单个 JSON 对象，并检查 Agent 是否可用。
-func createAgentRunHandler(svc *service.Service) gin.HandlerFunc {
+func createAgentRunHandler(users CurrentUserReader, svc AgentRunCreationPort, runtime RuntimePolicyReader, scope AgentScopePort) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 			return
 		}
@@ -191,7 +191,7 @@ func createAgentRunHandler(svc *service.Service) gin.HandlerFunc {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		if err := normalizeAgentRequestScopeFromQuery(c, svc, user.ID, &req); err != nil {
+		if err := normalizeAgentRequestScopeFromQuery(c, scope, user.ID, &req); err != nil {
 			failService(c, err)
 			return
 		}
@@ -218,14 +218,14 @@ func createAgentRunHandler(svc *service.Service) gin.HandlerFunc {
 }
 
 // registerAgentRunControlRoutes 运行中的插话与执行权限切换。
-func registerAgentRunControlRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentRunControlRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AgentRunControlPort, runtime RuntimePolicyReader) {
 	r.POST("/agent/runs/:id/interjections", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 			return
 		}
@@ -265,12 +265,12 @@ func registerAgentRunControlRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 	// 运行中切换执行权限：下一次工具调用生效，正在等待的审批卡保持原样。
 	r.POST("/agent/runs/:id/permission", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "agent-permission:"+user.ID, policy.Request.CanvasWritePerMinute, time.Minute) {
 			return
 		}
@@ -299,9 +299,9 @@ func registerAgentRunControlRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 // registerAgentRunStateRoutes 读取运行状态、取消与逐步撤销。
-func registerAgentRunStateRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentRunStateRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AgentRunStatePort) {
 	r.GET("/agent/runs/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -321,7 +321,7 @@ func registerAgentRunStateRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"run": run})
 	})
 	r.POST("/agent/runs/:id/cancel", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -332,44 +332,12 @@ func registerAgentRunStateRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"accepted": true})
 	})
-	r.POST("/agent/runs/:id/undo", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
-		var req struct {
-			Reason string `json:"reason"`
-		}
-		decoder := json.NewDecoder(c.Request.Body)
-		decoder.DisallowUnknownFields()
-		// 请求体可省略；撤销范围由运行本身决定，不接受客户端指定的步骤或快照。
-		if err := decoder.Decode(&req); err != nil && err != io.EOF {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		if req.Reason != "" && (!utf8.ValidString(req.Reason) || utf8.RuneCountInString(req.Reason) > 2000 || strings.ContainsAny(req.Reason, "\x00\r\n")) {
-			fail(c, http.StatusBadRequest, errors.New("reason 无效"))
-			return
-		}
-		if err := decoder.Decode(&struct{}{}); err != io.EOF {
-			fail(c, http.StatusBadRequest, errors.New("请求必须只包含一个 JSON 对象"))
-			return
-		}
-		result, err := svc.UndoCloudAgentRun(user.ID, c.Param("id"), req.Reason)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, result)
-	})
 }
 
 // registerAgentApprovalRoutes 审批决策与导演台预览回传。
-func registerAgentApprovalRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentApprovalRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AgentApprovalPort) {
 	r.POST("/agent/runs/:id/approvals/:approvalId/decision", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -420,7 +388,7 @@ func registerAgentApprovalRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 	// 导演台浏览器视口录制完成（或失败）后回传结果，恢复 Agent 挂起的 director preview。
 	r.POST("/agent/runs/:id/director-preview", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -454,9 +422,9 @@ func registerAgentApprovalRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 // registerAgentEventStreamRoute 运行事件 SSE：游标为事件 seq，断线用 Last-Event-ID 或 ?after= 续传。
-func registerAgentEventStreamRoute(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentEventStreamRoute(r *gin.RouterGroup, users CurrentUserReader, svc AgentEventStreamPort) {
 	r.GET("/agent/runs/:id/events", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -470,7 +438,12 @@ func registerAgentEventStreamRoute(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		options := service.CloudAgentRunViewOptions{SinceSeq: int(after)}
-		run, err := svc.CloudAgentRun(user.ID, c.Param("id"), options)
+		raw, err := svc.CloudAgentRun(user.ID, c.Param("id"), options)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		run, err := decodeAgentRunFrame(raw)
 		if err != nil {
 			failService(c, err)
 			return
@@ -478,6 +451,7 @@ func registerAgentEventStreamRoute(r *gin.RouterGroup, svc *service.Service) {
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
 		c.Header("X-Accel-Buffering", "no")
+		writer := frame.NewSSEWriter(c.Writer)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		revision := run.Revision
@@ -489,44 +463,38 @@ func registerAgentEventStreamRoute(r *gin.RouterGroup, svc *service.Service) {
 				return
 			}
 			if run != nil {
-				for _, event := range run.Events {
-					if int64(event.Seq) > after {
-						writeAgentSSE(c, "agent_event", int64(event.Seq), event)
-						after = int64(event.Seq)
-					}
+				after, err = writeAgentRunFrame(writer, run, after)
+				if err != nil {
+					return
 				}
-				// Snapshots are state observations, not replayable Agent events; they
-				// intentionally have no SSE id and therefore never advance the cursor.
-				snapshot := *run
-				snapshot.Events = nil // Events were sent once above, never in every snapshot too.
-				writeAgentSSE(c, "run_snapshot", 0, &snapshot)
 				revision, lastWrite = run.Revision, time.Now()
-				if !run.CleanupPending && (run.Status == "completed" || run.Status == "failed" || run.Status == "cancelled" || run.Status == "rejected") {
+				if agentRunStreamFinished(run) {
 					return
 				}
 			} else if time.Since(lastWrite) >= 15*time.Second {
-				_, _ = fmt.Fprint(c.Writer, ": heartbeat\n\n")
-				c.Writer.Flush()
+				// 心跳失败沿用原有语义：不中断流，下一轮状态写入失败时才退出。
+				_ = writer.WriteHeartbeat()
 				lastWrite = time.Now()
 			}
 			select {
 			case <-c.Request.Context().Done():
 				return
 			case <-ticker.C:
-				run, err = svc.CloudAgentRunIfChanged(user.ID, c.Param("id"), revision, options)
+				run, err = decodeAgentRunUpdate(svc.CloudAgentRunIfChanged(user.ID, c.Param("id"), revision, options))
 			}
 		}
 	})
 }
 
-func writeAgentSSE(c *gin.Context, event string, id int64, value any) {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return
+func writeAgentRunFrame(writer *frame.SSEWriter, run *agentRunFrame, after int64) (int64, error) {
+	for _, event := range run.Events {
+		if event.Seq > after {
+			if err := writer.WriteJSONSequence(event.Seq, "agent_event", event.Raw); err != nil {
+				return after, err
+			}
+			after = event.Seq
+		}
 	}
-	if id > 0 {
-		_, _ = fmt.Fprintf(c.Writer, "id: %d\n", id)
-	}
-	_, _ = fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event, data)
-	c.Writer.Flush()
+	// State observations have no SSE id and never advance the replay cursor.
+	return after, writer.WriteJSONSequence(0, "run_snapshot", run.Snapshot)
 }

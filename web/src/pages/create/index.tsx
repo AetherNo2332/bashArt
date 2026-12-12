@@ -154,8 +154,8 @@ export default function CreatePage() {
     const addAsset = useAssetStore((state) => state.addAsset);
     const userId = useUserStore((state) => state.user?.id || null);
     const userSessionHydrated = useUserStore((state) => state.hydrated);
-    // 一次可选张数按账号同时任务数，硬上限仍为 15；每张图仍拆成独立任务提交。
-    const imageBatchLimit = Math.min(15, useGenerationBatchLimit());
+    // 一次可选张数按账号同时任务数，硬上限由 useGenerationBatchLimit 内部收敛；每张图仍拆成独立任务提交。
+    const imageBatchLimit = useGenerationBatchLimit();
     const activeConversationScope = getActiveUserScope();
     const initialConversationSnapshot = userSessionHydrated ? readCreationConversationSnapshot<CreationConversation>(activeConversationScope) : null;
     const [conversations, setConversations] = useState<CreationConversation[]>(() => initialConversationSnapshot || []);

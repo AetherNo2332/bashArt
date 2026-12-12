@@ -15,6 +15,6 @@
   "compare": {"inputKind":"image"},
   "chart": {"inputKind":"text"},
   "colorgrade": {"inputKind":"image"},
-  "media-conversion": {"inputKind":"image","acceptedInputKinds":["image","video"],"acceptedSourceTypes":["image","video"],"maxInputCount":1},
+  "media-conversion": {"inputKind":"image","acceptedInputKinds":["image","video"],"acceptedSourceTypes":["image","video"]},
   "batch-table": {"inputKind":"text","acceptedInputKinds":["image"]}
 }

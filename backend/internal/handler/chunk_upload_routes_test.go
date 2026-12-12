@@ -3,16 +3,15 @@ package handler
 import (
 	"testing"
 
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 )
 
 func TestChunkedUploadRoutesAreRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	group := router.Group("/api")
-	RegisterChunkedUploadRoutes(group, &service.Service{})
+	RegisterChunkedUploadRoutes(group, &bootstrap.Host{}, nil)
 	wanted := map[string]bool{
 		"POST /api/resources/uploads":                  false,
 		"PUT /api/resources/uploads/:id/chunks/:index": false,

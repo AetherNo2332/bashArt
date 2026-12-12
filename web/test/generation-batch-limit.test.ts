@@ -3,7 +3,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { ImageParameterFields } from "../src/components/image-parameter-fields";
-import { batchQuoteTotal, currentGenerationBatchLimit, generationBatchLimit } from "../src/lib/generation-batch-limit";
+import { ImageSettingsPanel } from "../src/components/image-settings-panel";
+import { canvasThemes } from "../src/lib/canvas-theme";
+import { MAX_GENERATION_BATCH, batchQuoteTotal, currentGenerationBatchLimit, generationBatchLimit, normalizeGenerationCount } from "../src/lib/generation-batch-limit";
 import { projectImageParameters, type ImageParameter } from "../src/lib/image-parameters";
 import { defaultImageCapabilityConfig } from "../src/lib/model-capabilities";
 import { workbenchBatchLimit } from "../src/pages/workbench/workbench-batches";
@@ -25,6 +27,67 @@ function renderFields(count: string, countLimit?: number) {
     return renderToStaticMarkup(createElement(ImageParameterFields, { profile: declaredProfile(), config: { count } as AiConfig, countLimit, onChange: () => {} }));
 }
 
+// count 参数声明 max 可变的模型，用来区分「模型单次出图上限」与「画布拆单上限」两条分支。
+function renderFieldsWithModelMax(count: string, modelMax: number, countLimit?: number) {
+    const base = defaultImageCapabilityConfig();
+    const profile = projectImageParameters({ ...base, size: { ...base.size, parameter: "aspect_ratio" } }, [{ ...declaredParameters[1], max: modelMax }, declaredParameters[0]]);
+    return renderToStaticMarkup(createElement(ImageParameterFields, { profile, config: { count } as AiConfig, countLimit, onChange: () => {} }));
+}
+
+// 面板级用例用 gemini-image：它的模型单次出图上限是 4，能区分「模型上限」与「拆单硬上限 15」。
+function panelConfig(count: string) {
+    const model = "gemini-image-probe";
+    return {
+        imageModel: model,
+        model,
+        size: "1:1",
+        count,
+        transparentBackground: "false",
+        channels: [
+            {
+                id: "ch-probe",
+                scope: "system",
+                enabled: true,
+                name: "probe",
+                baseUrl: "/api/ai/system/CHANNEL",
+                apiFormat: "openai",
+                concurrencyLimit: 0,
+                models: [model],
+                modelCosts: [{ model, protocol: "gemini-image", capability: "image", priceConfigured: true }],
+                hasApiKey: true,
+                hasSecretKey: false,
+                createdAt: "",
+                updatedAt: "",
+            },
+        ],
+    } as unknown as AiConfig;
+}
+
+function renderPanel(count: string, countLimit?: number) {
+    return renderToStaticMarkup(createElement(ImageSettingsPanel, { config: panelConfig(count), countLimit, onConfigChange: () => {}, theme: canvasThemes.dark }));
+}
+
+// 自定义张数输入框只在 count >= 4 时回显真实值；小于 4 时固定显示草稿 4，靠选中 pill 判断。
+function panelStepperValue(html: string) {
+    const tag = html.match(/<input[^>]*aria-label="自定义生成张数"[^>]*>/)?.[0] ?? "";
+    return tag.match(/value="([^"]*)"/)?.[1] ?? "";
+}
+
+function selectedPillText(html: string) {
+    const pill = html.match(/<button type="button" class="h-8 cursor-pointer[^"]*" style="background:rgba\(255,255,255,\.10\)[^"]*">([^<]*)<\/button>/);
+    return pill?.[1];
+}
+
+function countQuickButtons(html: string) {
+    return (html.match(/class="flex h-8 items-center justify-center rounded-full[^"]*"/g) || []).length;
+}
+
+// 只取「增加 1 张」按钮的 disabled 属性；类名里含 Tailwind 的 disabled: 变体，不能直接搜字符串。
+function stepUpButton(html: string) {
+    const tag = html.match(/<button[^>]*aria-label="增加 1 张"[^>]*>/)?.[0] ?? "";
+    return /\sdisabled(?:="")?[\s>]/.test(tag) ? "disabled" : "";
+}
+
 describe("generationBatchLimit", () => {
     test("按账号同时任务数取上限，至少 1", () => {
         expect(generationBatchLimit(10)).toBe(10);
@@ -44,6 +107,35 @@ describe("currentGenerationBatchLimit", () => {
         expect(currentGenerationBatchLimit()).toBe(3);
         useUserStore.getState().setRuntimeLimits({ activeTaskLimit: 0, resourceUploadMB: 50 });
         expect(currentGenerationBatchLimit()).toBe(1);
+    });
+});
+
+describe("MAX_GENERATION_BATCH 与 normalizeGenerationCount", () => {
+    test("拆单数的硬上限只有一处定义", () => {
+        expect(MAX_GENERATION_BATCH).toBe(15);
+        // 账号并发高于硬上限时收敛到 15，不再各自写死。
+        expect(generationBatchLimit(100)).toBe(15);
+        expect(generationBatchLimit(15)).toBe(15);
+        expect(generationBatchLimit(16)).toBe(15);
+    });
+
+    test("非法输入回落到 1，负数不取绝对值", () => {
+        expect(normalizeGenerationCount(undefined, 15)).toBe(1);
+        expect(normalizeGenerationCount("", 15)).toBe(1);
+        expect(normalizeGenerationCount("abc", 15)).toBe(1);
+        expect(normalizeGenerationCount(0, 15)).toBe(1);
+        expect(normalizeGenerationCount(-3, 15)).toBe(1);
+        expect(normalizeGenerationCount(Number.NaN, 15)).toBe(1);
+    });
+
+    test("按上限收敛并保留合法拆单数", () => {
+        expect(normalizeGenerationCount(3, 15)).toBe(3);
+        expect(normalizeGenerationCount("4", 15)).toBe(4);
+        expect(normalizeGenerationCount(2.9, 15)).toBe(2);
+        expect(normalizeGenerationCount(99, 15)).toBe(15);
+        // 账号并发低于硬上限时以账号并发为准。
+        expect(normalizeGenerationCount(9, 3)).toBe(3);
+        expect(normalizeGenerationCount(2, 0)).toBe(1);
     });
 });
 
@@ -83,5 +175,46 @@ describe("ImageParameterFields 的张数上限", () => {
 
     test("不传 countLimit 时保持原逻辑，单次 1 张的模型不显示张数", () => {
         expect(renderFields("3")).not.toContain("生成张数");
+    });
+
+    test("传 countLimit 时上限是硬上限与 countLimit 取小，不受模型 maxOutputs 影响", () => {
+        // 模型单次只能出 1 张，但拆单上限为 4：取值被收敛到 4。
+        expect(renderFieldsWithModelMax("9", 1, 4)).toContain('value="4"');
+        // countLimit 高于硬上限时收敛到 15，不再各自写死。
+        expect(renderFieldsWithModelMax("9", 1, 99)).toContain('value="9"');
+        expect(renderFieldsWithModelMax("9", 1, MAX_GENERATION_BATCH)).toContain('value="9"');
+        expect(countQuickButtons(renderFieldsWithModelMax("9", 1, 2))).toBe(2);
+    });
+
+    test("不传 countLimit 时上限仍是模型单次出图上限，不套用拆单硬上限", () => {
+        // 模型声明 max=20：18 张仍可继续增加，说明这里没有被拆单硬上限 15 收敛。
+        const wide = renderFieldsWithModelMax("18", 20);
+        expect(wide).toContain('value="18"');
+        expect(stepUpButton(wide)).toBe("");
+        // 模型声明 max=15：到 15 张就停住，说明上限来自模型单次出图上限。
+        expect(stepUpButton(renderFieldsWithModelMax("15", 15))).toBe("disabled");
+        // 模型只能出 2 张时仍按模型上限渲染，不因拆单上限变成 3 档以上。
+        expect(countQuickButtons(renderFieldsWithModelMax("2", 2))).toBe(2);
+    });
+});
+
+describe("ImageSettingsPanel 的张数上限", () => {
+    test("传 countLimit 时按拆单上限收敛，负数回落 1 且不取绝对值", () => {
+        // 负数按非法输入处理：-3 回落到 1，不被静默解释成生成 3 张。
+        expect(selectedPillText(renderPanel("-3", 6))).toBe("1");
+        expect(panelStepperValue(renderPanel("-3", 6))).toBe("4");
+        // 超过拆单上限时截断到上限。
+        expect(panelStepperValue(renderPanel("99", 6))).toBe("6");
+        // countLimit 高于硬上限时按 MAX_GENERATION_BATCH 收敛。
+        expect(panelStepperValue(renderPanel("99", 20))).toBe(String(MAX_GENERATION_BATCH));
+        expect(panelStepperValue(renderPanel("99", MAX_GENERATION_BATCH))).toBe(String(MAX_GENERATION_BATCH));
+    });
+
+    test("不传 countLimit 时上限是模型单次出图上限，不套用拆单硬上限", () => {
+        // gemini-image 单次最多 4 张：输入 99 收敛到 4 而不是 15。
+        expect(panelStepperValue(renderPanel("99"))).toBe("4");
+        // 到模型上限后不能再加，说明上限来自 maxOutputs。
+        expect(stepUpButton(renderPanel("99"))).toBe("disabled");
+        expect(stepUpButton(renderPanel("9", 6))).toBe("disabled");
     });
 });

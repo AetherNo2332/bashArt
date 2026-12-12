@@ -1,9 +1,16 @@
 # 画布同步架构：Higgsfield 对标、压力量化与新鲜度/事件总线设计评估
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：「必须留外壳（`internal/app`）」与全部 `backend/internal/app/cloud_agent_*.go` 引用；`internal/app` 已删除（step 18），对应实现在 `backend/internal/agent/**` 与 `backend/internal/canvas/**`。
+> 本文已由 `event-layer-contract.md` 与 `canvas-frontend-event-consumption.md` 取代，仅作调研档案。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 日期：2026-12-03
 > 状态：**已退役为调研档案**（2026-12-03 用户裁决 D1：与统一 CRUD 合并，只留一份落地方案）。原为「调研 + 设计评估（未实施）」。
-> 证据来源：Higgsfield 前端 bundle 实测、官方帮助中心与 MCP 工具文档；本地代码逐行核查（文件:行号随文标注）
+> 证据来源：外部产品前端 bundle 实测、官方帮助中心与 MCP 工具文档（**历史归档，详见下方失效声明**）；本地代码逐行核查（文件:行号随文标注）
 > 关联纪律：B6 特色保护带（`cloud_agent_feature_guard_test.go`）、`AGENTS.md` §1/§3、`.gitattributes` 全仓 LF
+
+> **外部对标内容失效声明（2026-12-10）**：本文中以外部产品为研究对象的实证、量化对比与证据索引（§0 首三行、§1 全节、§2 中含该产品的列/行/胜方判断、§4 第 1 条、§5 第一节）**仅为当时的历史调研记录，已失效，不得再作为任何设计裁决、产品决策或施工依据**。撤销原因：该类对标属外部噪声，且经复核其"版本快照用于撤销"等推断缺乏官方证据。本文仍然有效的只有**从本地代码与测试直接得出的结论**：§2 的 CSLM 压力模型公式与指标定义（去掉外部产品列后）、§3.2 两类新鲜度区分、§3.3 可抽内核/必留外壳划分、§3.6 patch envelope 字段语义、§4 第 2–7 条、§5 的本地读账本与同步链路索引。落地形态一律以 `canvas-unified-crud-facade-plan.md` 与 `canvas-sync-three-surface-facade-view.md` 为准。
 
 > **退役说明（D1 · 2026-12-03）**：本文的 **§1 Higgsfield 实证、§2 CSLM 压力量化、§3.2 两类新鲜度区分、§3.3 可抽内核/必留外壳划分、§3.6 patch envelope 字段语义、§4 风险与留白、§5 证据索引**继续有效，作为设计依据被引用；**落地路径整体作废**，以 `canvas-unified-crud-facade-plan.md`（基座）与 `canvas-sync-three-surface-facade-view.md`（同步细化）为准，尤其：
 > - §3.8 的 P0–P4 分阶段路线作废 → 替换为 C0–C5；

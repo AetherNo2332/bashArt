@@ -1,3 +1,18 @@
+// PR189 D2 / P2-D2-09 + D2-15' evidence-class registration.
+// This file = 1 case, and it is a BROWSER-UI EVIDENCE GAP class harness, NOT real UI/Web-Locks acceptance.
+// It mounts a minimal React Harness (happy-dom + createRoot + act) that calls the real
+// installCanvasProjectionEvent, but NOT the real useCanvasProjectLifecycle hook.
+// Infeasible reason (concrete): use-canvas-project-lifecycle has no deps-injection seam and hard-imports
+// production wiring (user-data-sync orchestration, canvas-realtime, canvas-event-authority-probe,
+// canvas-edit-leases, api/skills, api/user-data) plus antd App.useApp() and react-router useNavigate;
+// mounting it in bun would require mock.module() on those production modules = faking the lifecycle,
+// and happy-dom provides no real navigator.locks / dual-tab browser UI. Per D2-15' this is registered,
+// not pre-exempted. Substitute evidence (NOT a replacement claim): the production install chain
+// (real consumer -> acceptProjection -> installCanvasProjectionEvent -> observed -> updateProject ->
+// checkpoint -> reload) is covered in canvas-projection-event-install.test.ts, and the real-backend
+// wiring script is web/scripts/pr189-d2-real-wiring.ts. Remaining gap: real dual-tab UI flow and
+// real Web Locks mutual exclusion are unverified here.
+// Count caliber: this file = 1 case; install file = 5 pure + 3 production-chain cases.
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { Root } from "react-dom/client";
@@ -29,7 +44,8 @@ function project(patch: Partial<CanvasProject> = {}): CanvasProject {
     };
 }
 
-test("hook 级最小安装路径：事件安装更新 React 页面状态；本地 chatSessions 保留、远端 backgroundMode/activeChatId 采用", async () => {
+test("BROWSER-UI EVIDENCE GAP / small harness (NOT real hook, NOT Web Locks, NOT UI acceptance): react state updates via real installCanvasProjectionEvent; local chatSessions preserved, remote backgroundMode/activeChatId adopted", async () => {
+    console.log("NOTE P2-D2-09/D2-15': browser-UI evidence gap harness; real useCanvasProjectLifecycle not mounted (no deps seam; hard production imports); real Web Locks + dual-tab UI unverified; substitute=install-chain test + real-wiring script");
     const dom = new Window({ url: "http://localhost/" });
     const globals = { window: dom, document: dom.document, navigator: dom.navigator, IS_REACT_ACT_ENVIRONMENT: true };
     const originals = new Map(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));

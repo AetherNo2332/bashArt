@@ -1,5 +1,8 @@
 # PR3 基础能力缺口侦察：codegraph + 源码复核
 
+> **现状校正（2026-12-11）**：本文是 2026-12-06 的 codegraph 交叉扫描快照（索引基于当时 HEAD `827416222`）。索引文件数/节点数/边数与文中路径均不代表当前工作树；`internal/app` 已删除（step 18，`9aada8da2`）。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 - 工作树：`F:\Trae projects\open-ai-canvas-pr3`
 - 分支：`codex/pr3-takeover`；HEAD：`827416222`
 - 性质：只读侦察；除本文件外未改生产代码，未格式化，未 `git add` / `commit` / `push`。工作树里他人未提交的修改保持原样。

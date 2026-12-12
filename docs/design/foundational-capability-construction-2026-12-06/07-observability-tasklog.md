@@ -1,5 +1,8 @@
 # S7 可观测性与 TaskLog 施工合同
 
+> **现状校正（2026-12-11）**：本文是 S7 施工合同快照。落地包为 `backend/internal/observability/**`（含 `persistence`）、`backend/internal/logging`、`backend/internal/correlation`；`internal/app` 已删除（step 18，`9aada8da2`），文中 `app/cloud_agent_runtime.go` 等观测点路径失效。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 > 上位总纲：[基础能力前置总纲](../foundational-capability-prerequisites.md)
 > 侦察报告：[运维合同](../foundational-capability-recon-2026-12-06/04-ops-contracts.md)
 > 施工编排：[基础能力施工分工编排](README.md)

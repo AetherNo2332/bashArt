@@ -1,6 +1,7 @@
 package persistence
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -119,14 +120,20 @@ func (s Store) CanvasProjectForUser(userID, canvasID string) (*model.CanvasProje
 	return row, notFound(err)
 }
 
-func (s Store) CanvasDocumentMap(userID, canvasID string) (map[string]any, error) {
+func (s Store) CanvasDocumentRaw(userID, canvasID string) (json.RawMessage, error) {
 	_, _, doc, err := s.Repository.CanvasDocumentMap(userID, canvasID)
-	return doc, notFound(err)
+	if err != nil {
+		return nil, notFound(err)
+	}
+	return json.Marshal(doc)
 }
 
-func (s Store) CanvasDocumentForProject(project *model.CanvasProject) (map[string]any, error) {
+func (s Store) CanvasDocumentForProjectRaw(project *model.CanvasProject) (json.RawMessage, error) {
 	doc, _, err := s.Repository.CanvasDocumentForProject(project)
-	return doc, notFound(err)
+	if err != nil {
+		return nil, notFound(err)
+	}
+	return json.Marshal(doc)
 }
 
 func (s Store) Task(id string) (*model.Task, error) {

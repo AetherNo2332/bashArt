@@ -8,15 +8,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
+	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
 	"yingce/backend/internal/shortplay"
-
-	"github.com/gin-gonic/gin"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
 )
 
 // W04 资产读写与提取入队的 HTTP 合同：归属、跨账号隔离、revision 写入与连点去重。
@@ -32,10 +33,7 @@ func TestShortplayAssetRoutes(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.AuthSession{}, &model.SystemSetting{}, &model.Project{},
-		&model.Shortplay{}, &model.ShortplayEpisode{}, &model.ShortplayAsset{}, &model.ShortplayAssetImage{},
-		&model.ShortplayAssetAudio{}, &model.ShortplayJob{}, &model.Resource{},
-		&model.UserStorageGrant{}, &model.UserStorageState{}); err != nil {
+	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
 	for _, record := range []any{
@@ -48,7 +46,10 @@ func TestShortplayAssetRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	t.Cleanup(func() { _ = svc.Close() })
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	created, err := svc.CreateShortplay("owner", shortplay.CreateShortplayRequest{
 		Name: "雨夜回眸", AspectRatio: "9:16", Chapters: []shortplay.EpisodeInput{{Title: "一", Text: "沈青禾撑伞站在巷口。"}},
 	})
@@ -56,7 +57,7 @@ func TestShortplayAssetRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), svc)
+	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc, dataDir))
 	call := func(method, path, body, actor string, want int) map[string]any {
 		t.Helper()
 		req := httptest.NewRequest(method, "/api"+path, strings.NewReader(body))

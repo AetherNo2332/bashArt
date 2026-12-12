@@ -93,7 +93,7 @@ func TestCreateCanvasOperationAdoptsDeclarativeReferences(t *testing.T) {
 		}
 		for _, item := range saved["nodes"].([]any) {
 			if n := item.(map[string]any); n["id"] == "clip" {
-				spec, _ := n["metadata"].(map[string]any)["generationSpec"].(map[string]any)
+				spec, _ := n["metadata"].(map[string]any)["generationSettings"].(map[string]any)
 				if bindings, _ := spec["referenceBindings"].([]any); len(bindings) != 1 {
 					t.Fatalf("legacy edge was not normalized into referenceBindings: %#v", n["metadata"])
 				}

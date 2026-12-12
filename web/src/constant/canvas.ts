@@ -1,4 +1,5 @@
-import { DEFAULT_STORYBOARD_COLUMNS } from "@/lib/canvas/canvas-storyboard-columns";
+import { DEFAULT_STORYBOARD_COLUMNS } from "@/lib/canvas/canvas-storyboard-column-defaults";
+import { getNodeDefaultSize, getNodeLabel } from "@/lib/canvas/canvas-node-spec";
 import { CanvasNodeType } from "@/types/canvas";
 import type { CanvasNodeMetadata } from "@/types/canvas";
 
@@ -9,29 +10,44 @@ type CanvasNodeSpec = {
     metadata?: CanvasNodeMetadata;
 };
 
-export const NODE_DEFAULT_SIZE = {
-    [CanvasNodeType.Image]: { width: 720, height: 405, title: "图片" },
-    [CanvasNodeType.Text]: { width: 340, height: 240, title: "Note" },
-    [CanvasNodeType.Drawing]: { width: 440, height: 300, title: "绘图" },
-    [CanvasNodeType.Submap]: { width: 920, height: 360, title: "子画布" },
-    [CanvasNodeType.Script]: { width: 920, height: 360, title: "分镜脚本" },
-    [CanvasNodeType.Skill]: { width: 360, height: 220, title: "技能" },
-    // 配置节点同时承载模式、渠道、工作流和参数；预留稳定空间，避免控件和错误状态互相挤压。
-    [CanvasNodeType.Config]: { width: 480, height: 390, title: "生成配置" },
-    [CanvasNodeType.Video]: { width: 720, height: 405, title: "视频" },
-    [CanvasNodeType.Audio]: { width: 340, height: 120, title: "Audio" },
-    [CanvasNodeType.Frame]: { width: 760, height: 520, title: "未命名背板" },
-    [CanvasNodeType.Markdown]: { width: 420, height: 320, title: "Markdown" },
-    [CanvasNodeType.Svg]: { width: 420, height: 320, title: "SVG" },
-    [CanvasNodeType.Html]: { width: 520, height: 380, title: "HTML" },
-    [CanvasNodeType.Panorama]: { width: 520, height: 300, title: "全景" },
-    [CanvasNodeType.Compare]: { width: 520, height: 320, title: "对比" },
-    [CanvasNodeType.Chart]: { width: 480, height: 320, title: "图表" },
-    [CanvasNodeType.ColorGrade]: { width: 420, height: 360, title: "调色" },
-    [CanvasNodeType.MediaConversion]: { width: 480, height: 460, title: "转换" },
-    [CanvasNodeType.BatchTable]: { width: 1280, height: 560, title: "批量创作表" },
-    [CanvasNodeType.ShortplayAsset]: { width: 264, height: 352, title: "资产卡" },
-} satisfies Record<CanvasNodeType, { width: number; height: number; title: string }>;
+type CanvasNodeDefaults = { width: number; height: number; title: string };
+
+/**
+ * 默认尺寸与标题的唯一来源是 capability manifest 的 label/defaultSize。
+ *
+ * 这里读的是同源投影的节点小表（`canvas-node-spec.ts`），不是全量 golden：
+ * 常量层只渲染标题与默认尺寸，静态引入 540KB 字段表会把整张表拖进首屏模块图。
+ * 小表缺条目时直接抛错：用字面量兜底等于把同一份数据在另一处再写一遍。
+ */
+function nodeDefaults(type: CanvasNodeType): CanvasNodeDefaults {
+    const size = getNodeDefaultSize(type);
+    const label = getNodeLabel(type);
+    if (!size || !label) throw new Error(`canvas node spec 缺少内置节点类型：${type}`);
+    return { width: size.width, height: size.height, title: label };
+}
+
+export const NODE_DEFAULT_SIZE: Record<CanvasNodeType, CanvasNodeDefaults> = {
+    [CanvasNodeType.Image]: nodeDefaults(CanvasNodeType.Image),
+    [CanvasNodeType.Text]: nodeDefaults(CanvasNodeType.Text),
+    [CanvasNodeType.Drawing]: nodeDefaults(CanvasNodeType.Drawing),
+    [CanvasNodeType.Submap]: nodeDefaults(CanvasNodeType.Submap),
+    [CanvasNodeType.Script]: nodeDefaults(CanvasNodeType.Script),
+    [CanvasNodeType.Skill]: nodeDefaults(CanvasNodeType.Skill),
+    [CanvasNodeType.Config]: nodeDefaults(CanvasNodeType.Config),
+    [CanvasNodeType.Video]: nodeDefaults(CanvasNodeType.Video),
+    [CanvasNodeType.Audio]: nodeDefaults(CanvasNodeType.Audio),
+    [CanvasNodeType.Frame]: nodeDefaults(CanvasNodeType.Frame),
+    [CanvasNodeType.Markdown]: nodeDefaults(CanvasNodeType.Markdown),
+    [CanvasNodeType.Svg]: nodeDefaults(CanvasNodeType.Svg),
+    [CanvasNodeType.Html]: nodeDefaults(CanvasNodeType.Html),
+    [CanvasNodeType.Panorama]: nodeDefaults(CanvasNodeType.Panorama),
+    [CanvasNodeType.Compare]: nodeDefaults(CanvasNodeType.Compare),
+    [CanvasNodeType.Chart]: nodeDefaults(CanvasNodeType.Chart),
+    [CanvasNodeType.ColorGrade]: nodeDefaults(CanvasNodeType.ColorGrade),
+    [CanvasNodeType.MediaConversion]: nodeDefaults(CanvasNodeType.MediaConversion),
+    [CanvasNodeType.BatchTable]: nodeDefaults(CanvasNodeType.BatchTable),
+    [CanvasNodeType.ShortplayAsset]: nodeDefaults(CanvasNodeType.ShortplayAsset),
+};
 
 export const NODE_SPECS = {
     [CanvasNodeType.Image]: {

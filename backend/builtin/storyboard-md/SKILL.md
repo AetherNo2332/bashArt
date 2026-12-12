@@ -50,7 +50,7 @@ metadata:
 ## 衔接普通生成
 
 - 生成走 `generate_media` 普通模式：mode+prompt+nodeId+title+referenceNodeIds，模型目录先 `model_list` 按实际输入筛选，`selectionId` 原样复制；以分镜内容为文本来源时，用承载分镜卡的文本/Markdown 节点真实 ID 作 `sourceNodeId`。
-- 反复出现的人物、道具、场景仍先出三视图再做镜头（见 canvas-tools-guide 的"资产"一节）；引用一律用真实节点 ID 或 `generationSpec.referenceBindings` 声明，不写"参考图1"。
+- 反复出现的人物、道具、场景仍先出三视图再做镜头（见 canvas-tools-guide 的"资产"一节）；引用一律用真实节点 ID 或 `generationSettings.referenceBindings` 声明，不写"参考图1"。
 - 连续镜头合成一个视频请求的做法同样适用；提交后照常异步等待，不轮询。
 - 每镜生成完成后可用 `canvas_inspect_image` 核对画面是否符合本镜字段，再继续下一镜。
 

@@ -14,10 +14,11 @@ import { batchReferenceHandleY } from "@/lib/canvas/canvas-batch-table";
 import { reconcileImageBatchRoot } from "@/lib/canvas/canvas-image-batch-retry";
 import { scopedLocalStorage } from "@/lib/user-scope";
 import type { GenerationTask } from "@/services/api/task-center";
-import { synchronizeGenerationSpec } from "@/lib/canvas/generation-contract";
+import { foldGenerationOptionKeys, generationOptionString, storedNodeGenerationSettings, synchronizeGenerationSettings, type GenerationOptionPatch } from "@/lib/canvas/generation-contract";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeTypeId, type ConnectionHandle, type Position, type StoryboardColumn, type StoryboardRow } from "@/types/canvas";
 
-export function createCanvasNode(type: CanvasNodeTypeId, position: Position, metadata?: CanvasNodeMetadata, id = `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`): CanvasNodeData {
+export function createCanvasNode(type: CanvasNodeTypeId, position: Position, nodePatch?: GenerationOptionPatch, id = `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`): CanvasNodeData {
+    const metadata = foldGenerationOptionKeys(nodePatch);
     const builtinSpec = type in NODE_DEFAULT_SIZE ? getNodeSpec(type as CanvasNodeType) : undefined;
     const pluginDefinition = getNodeDefinition(type);
     const spec = builtinSpec || (pluginDefinition ? { width: pluginDefinition.defaultSize.width, height: pluginDefinition.defaultSize.height, title: pluginDefinition.defaultTitle, metadata: pluginDefinition.defaultMetadata } : undefined);
@@ -98,16 +99,15 @@ export function storyboardRowVideoPrompt(row: Pick<StoryboardRow, "videoMotionPr
     return [base, dialogue && !base.includes(dialogue) ? `台词/旁白：${dialogue}` : "", audioEffects && !base.includes(audioEffects) ? `音效：${audioEffects}` : ""].filter(Boolean).join("\n");
 }
 
-export function syncStoryboardVideoNode(node: CanvasNodeData, metadata: CanvasNodeMetadata): CanvasNodeData {
-    const hasCommittedMedia = Boolean(node.metadata?.content || node.metadata?.storageKey);
-    const nextMetadata: CanvasNodeMetadata = hasCommittedMedia && node.metadata?.prompt !== undefined ? { ...metadata, prompt: node.metadata.prompt } : metadata;
-    if (!node.metadata?.generationSpec) return { ...node, metadata: nextMetadata };
-    const synced = synchronizeGenerationSpec(
+export function syncStoryboardVideoNode(node: CanvasNodeData, patch: GenerationOptionPatch): CanvasNodeData {
+    const nextMetadata: CanvasNodeMetadata = { ...node.metadata, ...patch } as CanvasNodeMetadata;
+    // 只在节点已存合同时同步：readNodeGenerationSettings 会为旧平铺字段派生新合同，这里必须保持"无合同就无合同"。
+    if (!storedNodeGenerationSettings(node)) return { ...node, metadata: nextMetadata };
+    const synced = synchronizeGenerationSettings(
         { ...node, metadata: nextMetadata },
         {
-            ...(hasCommittedMedia ? {} : { prompt: nextMetadata.prompt }),
-            composerContent: nextMetadata.composerContent,
-            seconds: nextMetadata.seconds,
+            prompt: nextMetadata.prompt,
+            seconds: patch.seconds ?? generationOptionString({ metadata: nextMetadata }, "seconds"),
         },
     );
     return {
@@ -263,12 +263,12 @@ export function storyboardRowsFromTask(task: GenerationTask) {
 
 // 模型切换时必须清理的节点级生成参数：这些参数属于旧模型的能力档位（分辨率/宽高比/质量等），
 // 新模型不支持时若残留，会在 buildNodeConfig 的「节点优先、全局兜底」合并中反复叠加（issue #254）。
-const NODE_MODEL_GENERATION_PARAMS: ReadonlyArray<keyof CanvasNodeMetadata> = [
+// count 刻意不在表内：它是画布系统行为（拆单数），与模型能力无关，切模型不能清掉用户选的张数。
+const NODE_MODEL_GENERATION_PARAMS: ReadonlyArray<keyof GenerationOptionPatch> = [
     "size",
     "imageSizeSource",
     "quality",
     "transparentBackground",
-    "count",
     "seconds",
     "vquality",
     "generateAudio",
@@ -276,15 +276,13 @@ const NODE_MODEL_GENERATION_PARAMS: ReadonlyArray<keyof CanvasNodeMetadata> = [
     "audioVoice",
     "audioFormat",
     "audioSpeed",
-    "audioLanguage",
-    "audioDialect",
     "audioInstructions",
 ];
 
-export function applyNodeConfigPatch(node: CanvasNodeData, patch: Partial<CanvasNodeMetadata>) {
+export function applyNodeConfigPatch(node: CanvasNodeData, patch: GenerationOptionPatch) {
     const safePatch = patch || {};
     const nextPatch = resetGenerationParamsOnModelSwitch(node, safePatch);
-    const next = synchronizeGenerationSpec(node, nextPatch);
+    const next = synchronizeGenerationSettings(node, nextPatch);
     const spec = node.type === CanvasNodeType.Video ? NODE_DEFAULT_SIZE[CanvasNodeType.Video] : NODE_DEFAULT_SIZE[CanvasNodeType.Image];
     const size =
         typeof safePatch.size === "string" && !node.metadata?.content && !node.metadata?.manualSize ? (node.type === CanvasNodeType.Image ? imageNodeSizeFromRatio(safePatch.size) : nodeSizeFromRatio(safePatch.size, spec.width, spec.height)) : null;
@@ -293,13 +291,13 @@ export function applyNodeConfigPatch(node: CanvasNodeData, patch: Partial<Canvas
 
 // 切换模型（不同模型标识）时，节点级生成参数必须随旧模型一起失效，回落全局配置；
 // 显式传入的同批 patch（如用户同时调整了参数）仍然优先。
-function resetGenerationParamsOnModelSwitch(node: CanvasNodeData, patch: Partial<CanvasNodeMetadata>): Partial<CanvasNodeMetadata> {
+function resetGenerationParamsOnModelSwitch(node: CanvasNodeData, patch: GenerationOptionPatch): GenerationOptionPatch {
     if (typeof patch.model !== "string" || patch.model === node.metadata?.model) {
         return patch;
     }
-    const reset: Partial<CanvasNodeMetadata> = {};
+    const reset: GenerationOptionPatch = {};
     for (const key of NODE_MODEL_GENERATION_PARAMS) {
-        reset[key] = undefined;
+        (reset as Record<string, unknown>)[key] = undefined;
     }
     return { ...reset, ...patch };
 }
@@ -365,15 +363,13 @@ export function attachNodeToStoryboardRow(nodes: CanvasNodeData[], connection: P
     const scriptNode = nodes.find((node) => node.id === scriptNodeId && node.type === CanvasNodeType.Script);
     if (!scriptNodeId || !linkedNode || !scriptNode) return nodes;
     const row = rowId ? scriptNode.metadata?.storyboard?.rows.find((item) => item.id === rowId) : undefined;
-    const videoPrompt = row ? storyboardRowVideoPrompt(row) : "";
-    const videoComposerContent = row ? storyboardComposerContent(videoPrompt, storyboardRowReferenceNodeIds(scriptNode, row, nodes, [], false), nodes) : "";
+    const videoPrompt = row ? storyboardComposerContent(storyboardRowVideoPrompt(row), storyboardRowReferenceNodeIds(scriptNode, row, nodes, [], false), nodes) : "";
 
     return nodes.map((node) => {
         if (row && node.id === linkedNode.id && scriptNodeId === connection.fromNodeId && node.type === CanvasNodeType.Video) {
             const synced = syncStoryboardVideoNode(node, {
                 ...node.metadata,
                 prompt: videoPrompt,
-                composerContent: videoComposerContent,
                 ...storyboardPromptTemplateMetadata(row, "video"),
                 workflowKind: "shot" as const,
                 workflowTitle: `镜头 ${row.shotNumber} 视频`,

@@ -328,7 +328,7 @@ export function useCanvasUpload({
                                   primaryImageId: undefined,
                                   imageBatchExpanded: undefined,
                                   richText: undefined,
-                                  composerContent: undefined,
+                                  prompt: undefined,
                               }
                             : {}),
                     },

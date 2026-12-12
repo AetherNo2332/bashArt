@@ -1,5 +1,10 @@
 # O3 能力包依赖方向守卫（Capability / Business Domain / Agent 三分法）施工方案
 
+> **现状校正（2026-12-11）**：本文的 O3 守卫设计已落地为 `internal/architecture` 的 `capability_dependency` / `_new` / `_stale` / `_target*` 规则，债务基线 `capability_dependency_baseline.json`（target=64，只能降）。
+> 角色模型已从文中「保留 `app` 角色」演进为 `package_roles.go` 的登记制：foundation 13 包 / capability 43 / business_domain 11 / agent 5，未登记的新顶层包直接失败（`package_classification`）；`app` 角色已随目录删除而消失。
+> 子包继承顶层角色；能力包内部子包分层按不变式各自决定，不存在统一模板。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 日期：2026-12-08
 > 分支：`codex/phase2-o3-de`（基线 `c231578e6`）
 > 上游约束：[agent-cloudagent-capability-split-audit-2026-12-07.md](./agent-cloudagent-capability-split-audit-2026-12-07.md) §9.4（O3 / O5）、§11.7、§12.4–§12.5（F3 / F4 / F5）
@@ -20,7 +25,7 @@
 
 ## 2. 依赖方向矩阵与三分法角色模型
 
-遵循 `7722c3c63` §9.4.1 与 §12.5（F5），将原泛 `"domain"` 显式细分为三类业务语义角色（保留现有 `"app"` / `"handler"` / `"service"` / `"repository"` / `"model"` / `"database"` 不变）：
+遵循 `7722c3c63` §9.4.1 与 §12.5（F5），将原泛 `"domain"` 显式细分为三类业务语义角色（保留现有 `"app"` / `"handler"` / `"service"` / `"repository"` / `"model"` / `"database"` 不变；2026-12-11 补记：`app` 角色已随 `internal/app` 删除而消失）：
 
 | 角色标识 | 中文定义 | 代表一级包 / 目录（现有 + 规划） | 允许依赖 | 禁止依赖（AST 硬门禁） |
 | --- | --- | --- | --- | --- |

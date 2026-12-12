@@ -30,7 +30,7 @@ func TestCanvasMediaNewVersionRetainsAndAdoptsWithoutChangingNode(t *testing.T) 
 				node := findNode(doc, "target")
 				node["type"] = kind
 				m := metadata(node)
-				m["content"], m["storageKey"], m["taskId"], m["status"], m["composerContent"] = "/api/resources/old/file", "resource:old", "original-task", "success", "a newer draft"
+				m["content"], m["storageKey"], m["taskId"], m["status"], m["prompt"] = "/api/resources/old/file", "resource:old", "original-task", "success", "a newer draft"
 				return doc, nil, nil
 			})
 			if err != nil {
@@ -86,7 +86,7 @@ func TestCanvasMediaNewVersionRetainsAndAdoptsWithoutChangingNode(t *testing.T) 
 				t.Fatalf("old and new media must both be versions: %+v", metadata(node))
 			}
 			previousVersionID, newVersionID := str(versions[0]["id"]), str(versions[1]["id"])
-			if metadata(node)["storageKey"] != "resource:new" || metadata(node)["composerContent"] != "a newer draft" || metadata(node)["currentMediaVersionId"] != newVersionID {
+			if metadata(node)["storageKey"] != "resource:new" || metadata(node)["prompt"] != "a newer draft" || metadata(node)["currentMediaVersionId"] != newVersionID {
 				t.Fatalf("new media not adopted or draft overwritten: %+v", metadata(node))
 			}
 			if read, err := s.ReadSubmission(context.Background(), p, req.Command.CanvasID, req.Command.DocumentEpoch, req.Command.ClientID, req.Command.OperationID); err != nil || read.VersionID != newVersionID {

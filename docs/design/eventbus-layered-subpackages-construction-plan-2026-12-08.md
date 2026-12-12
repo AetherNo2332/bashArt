@@ -1,7 +1,13 @@
 # 专题 F 续 · `eventbus` 分层子包、统一 SSE 心跳与双端规矩
 
+> **现状校正（2026-12-11）**：本文是历史快照，保留当日判断与实测数字，不随代码漂移回改。
+> 已过时：状态行「后端拆包施工未实施」；`eventbus/{bus,contract,frame,transport}` 与 `eventsync`（无子包：`contract/cursor/classify/facade`）均已落地。
+> 已过时：路径 A 消费者清单含 `canvas_realtime.go`（已不存在），且把 `ecommerce_agent_stream_routes.go` 计作已接入；该文件仍手写帧。
+> 已过时：`go run ./cmd/check-architecture-baseline --base origin/main` 已改由 CI 架构守卫执行。
+> 权威：`architecture-current-state-2026-12-11.md`（前端分层 §7、过时叙述 §9）；事件层以 `event-layer-contract.md` 为准。
+
 > 日期：2026-12-08
-> 状态：**命名与规矩已定稿；施工未实施**。本文是后续后端拆分与前端适配的唯一契约来源。
+> 状态：**命名与规矩已定稿；后端拆包施工未实施，前端门面与守卫已落地**。本文是后续后端拆分与前端适配的唯一契约来源。
 > 基线：`928f26a07`（PR #6 `d0b6d626` + PR #7 `928f26a07` 已合流）
 > 上游依据：`topic-f-eventbus-construction-and-parallel-plan-2026-12-08.md`（Wave F1/F2 已完成，F3 待触发）
 > 本文只定义目标结构、命名、依赖方向、跨端契约与验收命令；不含代码改动。
@@ -114,7 +120,8 @@ services/event-bus/{bus,transport}
 ```
 
 - `lib/event-bus/` 保持纯逻辑（类型 + 游标 / 去重 / scope 算法），不引入任何副作用、不 import `services/`。
-- `services/event-bus/index.ts` 是**唯一对外组合门面**（现状 `createEventBusClient` 已符合），业务侧不得绕过它直接 import 内部 transport 细节。
+- `services/event-bus/index.ts` 是**唯一对外组合门面**（`createEventBusClient`、`createSSETransport`、`createWSTransport` 及契约常量均由它 re-export）；业务侧与跨页面 service 均不得绕过它直接 import `@/services/event-bus/*` 内部路径。
+- `canvas-realtime-client.ts` 已是普通消费者：`createWSTransport` 从组合门面导入，WS 实例由 event-bus transport 创建；业务侧不再裸 `new WebSocket`。
 - 新增 SSE 消费点：只允许 `createSSETransport`，不得再出现裸 `new EventSource` / `Accept: text/event-stream` 的裸 `fetch`（存量只删不增，与 §8 双端守卫一致）。
 
 ### 5.3 跨端常量契约（必须集中、必须对齐）
@@ -130,6 +137,25 @@ services/event-bus/{bus,transport}
 | 游标续传 | `after` 查询参数 + `Last-Event-ID` | 同（两处都带） | 双端字段名必须一致 |
 
 **规矩**：这些默认值一端定义、一端对齐，禁止在业务代码里散落魔法数字。后端 `frame` 常量与前端 frame 门面常量通过契约测试锁定（共享一份 golden 帧样本 / 常量快照），任一侧改动都必须让双端测试同时通过。
+
+### 5.4 Agent loop 真相边界（前端施工必须遵守）
+
+**Agent loop 的运行态真相在后端**：Go 后端负责运行领取、状态机、权限、审批、计费、画布写入与版本裁决；Agent Worker 只经 `/internal-agent` 执行，浏览器不是运行时的必要参与者。前端断线、关闭标签页、跨标签并发都不改变后端 run 的推进。
+
+| 面 | 前端职责 | 明确禁止 |
+| --- | --- | --- |
+| 交互 | 收集用户意图、参数、文件、模型选择 | 把本地编辑态当成 run/画布的最终真相 |
+| 控制 | 发 `start / pause / resume / cancel / approve` 等命令，带 `commandId` / `runId` / 可选 `expectedRevision` | 在本地直接改写运行态并假定后端已接受 |
+| 投影 | 消费 `snapshot + after cursor`、SSE/WS 事件、dedup、replay 后渲染 | 自建第二套事件分发、重试状态机或心跳裁决 |
+| 体验 | optimistic UI、pending 态、动画、局部缓存 | 把 optimistic 态持久化成事实或反向覆盖后端版本 |
+
+补充硬规矩：
+
+1. **事件通道是投影通道，不是业务控制器**：SSE/WS 断线只触发重连与 `replaySince`，不重启 agent loop；心跳只证明通道存活，不证明业务存活。
+2. **命令必须幂等**：所有控制命令由后端裁决并回执；同名 `commandId` 重复提交不能产生第二次执行。
+3. **浏览器锁只解决同用户多标签重复提交**：`required=true` 的跨标签锁是生产强制门禁；`required=false` 只能在非关键路径降级，不能承担后端并发控制。
+4. **前端状态 = 服务端快照 + 事件增量叠加**：本地 store 只是投影缓存；`revision` / `eventSeq` / `cursor` 冲突时一律以后端为准。
+5. **代码消费面只有组合门面**：业务代码、页面组件和跨页面 service 只 import `@/services/event-bus`，不得 import `@/services/event-bus/sse-transport`、`@/services/event-bus/ws-transport`、`@/services/event-bus/constants` 等内部路径；测试可直连内部模块验证分层契约。
 
 ## 6. 依赖方向硬约束（后端，不可违反）
 
@@ -157,7 +183,7 @@ services/event-bus/{bus,transport}
 
 - **路径 A（业务事件流）**：`handler/routes.go`、`agent.go`、`agent_wake_stream.go`、`canvas_realtime.go`、`ecommerce_agent_stream_routes.go` 改调 `transport.SSEHandler` / `ServeWS`，删除手写 ticker。触发前提：Phase 2 Stage 2/3 完成（`handler` 窄接口、`app` 清零、`cmd/server` 直接装配稳定）——见 `topic-f-eventbus...md:93-104`。
 - **路径 B（4 个排除流）**：`custom_proxy.go`、`system_proxy_stream.go`、`drama_routes.go`、`ecommerce_skill_catalog_routes.go` 用 `frame.SSEWriter` 补心跳（当前只有 Flush，长思考期可能触发 CDN ~100s 空闲断流）。不受 F3 前提约束，可与本拆分并行。
-- **双端守卫**：`internal/architecture/check.go` 对 `eventbus` 锁死 capability 规则 + SSE/WS 直连基线冻结（白名单排除显式代理与导出流）；`web/eslint.config.js` 补 `EventSource`/`WebSocket` new 与非 `services/event-bus/` 的 `Accept: text/event-stream` fetch 限制，存量只删不增（与 §5.2 前端规矩一致）。
+- **双端守卫**：`internal/architecture/check.go` 对 `eventbus` 锁死 capability 规则 + SSE/WS 直连基线冻结（白名单排除显式代理与导出流）；`web/eslint.config.js` 补 `EventSource`/`WebSocket` new、非 `services/event-bus/` 的 `Accept: text/event-stream` fetch 限制，以及业务代码 import `@/services/event-bus/*` 内部路径的限制，存量只删不增（与 §5.2、§5.4 前端规矩一致）。
 
 ## 9. 风险与边界
 

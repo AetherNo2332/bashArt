@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 
-import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
+import { getDefaultSize, getManifestType } from "@/lib/canvas/capability-manifest";
 import { workflowStarterPrompt } from "@/lib/prompts";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata } from "@/types/canvas";
 import type { AiConfig } from "@/stores/use-config-store";
@@ -92,7 +92,6 @@ export function buildCanvasWorkflowOps(input: CanvasWorkflowInput, snapshot: Can
         const prompt = node.prompt || node.content || workflowPrompt(node.kind, node.title, input);
         const metadata: CanvasNodeMetadata = {
             content: node.content || (node.kind === "text" ? node.prompt || "" : ""),
-            composerContent: prompt || undefined,
             prompt: prompt || undefined,
             workflowKind: workflowKindForNode(node.kind),
             workflowTitle: input.title,
@@ -111,7 +110,7 @@ export function buildCanvasWorkflowOps(input: CanvasWorkflowInput, snapshot: Can
         if (["styleboard", "story_input", "script"].includes(node.kind)) {
             const template = createShortDramaPipeline({ x: 0, y: 0 });
             const source = template.nodes[node.kind === "styleboard" ? 0 : node.kind === "story_input" ? 1 : 2];
-            Object.assign(metadata, source.metadata, { content: node.kind === "styleboard" ? "" : node.content || "", composerContent: prompt });
+            Object.assign(metadata, source.metadata, { content: node.kind === "styleboard" ? "" : node.content || "", prompt: prompt });
             if (node.kind === "script") {
                 if (!node.shots?.length) throw new Error("创建分镜工作流必须提供非空 shots，请把镜头逐行填写 durationSeconds、videoMotionPrompt、dialogue，不能仅写正文");
                 if (node.shots && (!Array.isArray(node.shots) || node.shots.length > 100)) throw new Error("分镜最多 100 行");
@@ -201,7 +200,8 @@ function nodeTypeForWorkflowKind(kind: CanvasWorkflowNodeKind) {
 }
 
 function nodeSize(type: CanvasNodeType, kind: CanvasWorkflowNodeKind, width?: number, height?: number) {
-    const defaults = NODE_DEFAULT_SIZE[type];
+    // 尺寸来自 capability manifest；workflow 专有覆盖（角色卡/三视图/分镜视频/styleboard/story_input）保持不动。
+    const defaults = getDefaultSize(type) ?? { width: 0, height: 0 };
     const preferred = kind === "character_cards" || kind === "character_three_view"
         ? { width: 560, height: 380 }
         : kind === "storyboard_video"
@@ -219,10 +219,9 @@ function workflowKindForNode(kind: CanvasWorkflowNodeKind): CanvasNodeMetadata["
 }
 
 function generationModeForNode(type: CanvasNodeType) {
-    if (type === CanvasNodeType.Image) return "image" as const;
-    if (type === CanvasNodeType.Video) return "video" as const;
-    if (type === CanvasNodeType.Audio) return "audio" as const;
-    return undefined;
+    // manifest.generationMode 只覆盖真正发起生成的类型；text/script 为空，沿用既有"不生成"口径。
+    const mode = getManifestType(type)?.generationMode;
+    return mode === "image" || mode === "video" || mode === "audio" ? mode : undefined;
 }
 
 function generationModelForNode(type: CanvasNodeType, config: AiConfig) {

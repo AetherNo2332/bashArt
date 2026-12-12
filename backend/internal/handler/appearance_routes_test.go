@@ -7,21 +7,20 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"yingce/backend/internal/app"
+	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/appearance"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
-
-	"github.com/gin-gonic/gin"
 )
 
 func TestAppearanceRoutesAreRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterAppearanceRoutes(router.Group("/api"), &service.Service{})
+	RegisterAppearanceRoutes(router.Group("/api"), testStep15HTTPPorts(&bootstrap.Host{}).Appearance, nil)
 	wanted := map[string]bool{
 		"GET /api/public/appearance/updates/:id":              false,
 		"GET /api/admin/settings/appearance/updates/:id":      false,
@@ -67,22 +66,27 @@ func TestAppearanceUpdateAnnouncementMediaRangeAndDisabledAccess(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "resources", "fixture.mp4"), []byte("video-data"), 0640); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.User{ID: "admin", Username: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}).Error; err != nil {
+		t.Fatal(err)
+	}
 	resource := model.Resource{ID: "fixture-video", UserID: "admin", Kind: "video", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "fixture.mp4", MimeType: "video/mp4", Size: 10}
 	if err := db.Create(&resource).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), dir)
+	svc := bootstrap.New(repository.New(db), dir)
+	t.Cleanup(func() { _ = svc.Close(); sqlDB, _ := db.DB(); _ = sqlDB.Close() })
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dir)
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
-	setting, err := svc.AdminAppearance(admin)
+	setting, err := svc.AppearanceRuntime.AdminAppearance(admin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	setting.Updates = app.UpdateAnnouncement{Enabled: true, CurrentVersion: "v2", Releases: []app.UpdateRelease{{ID: "r1", Version: "v2", Blocks: []app.UpdateBlock{{ID: "b1", Type: "video", ResourceID: resource.ID, Layout: "full"}}}}}
-	if _, err := svc.UpdateAppearance(admin, setting.AppearanceSetting); err != nil {
+	setting.Updates = appearance.UpdateAnnouncement{Enabled: true, CurrentVersion: "v2", Releases: []appearance.UpdateRelease{{ID: "r1", Version: "v2", Blocks: []appearance.UpdateBlock{{ID: "b1", Type: "video", ResourceID: resource.ID, Layout: "full"}}}}}
+	if _, err := svc.AppearanceRuntime.UpdateAppearance(admin, setting.AppearanceSetting); err != nil {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	RegisterAppearanceRoutes(router.Group("/api"), svc)
+	RegisterAppearanceRoutes(router.Group("/api"), testStep15HTTPPorts(svc).Appearance, svc.Platform())
 	req := httptest.NewRequest(http.MethodGet, "/api/public/appearance/updates/fixture-video", nil)
 	req.Header.Set("Range", "bytes=0-3")
 	rec := httptest.NewRecorder()
@@ -96,7 +100,7 @@ func TestAppearanceUpdateAnnouncementMediaRangeAndDisabledAccess(t *testing.T) {
 		t.Fatalf("anonymous admin preview: %d", preview.Code)
 	}
 	setting.Updates.Enabled = false
-	if _, err := svc.UpdateAppearance(admin, setting.AppearanceSetting); err != nil {
+	if _, err := svc.AppearanceRuntime.UpdateAppearance(admin, setting.AppearanceSetting); err != nil {
 		t.Fatal(err)
 	}
 	disabled := httptest.NewRecorder()

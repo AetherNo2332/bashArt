@@ -13,10 +13,10 @@ func validSnapshot() Snapshot {
 		Title:   "我的镜头组",
 		Nodes: []Node{
 			{LocalID: "text-1", Type: "text", Title: "提示词",
-				Metadata: map[string]any{"generationSpec": map[string]any{"prompt": "正文也在"}}},
+				Metadata: map[string]any{"generationSettings": map[string]any{"prompt": "正文也在"}}},
 			{LocalID: "image-1", Type: "image", Title: "首帧",
 				Metadata: map[string]any{
-					"generationSpec":       map[string]any{"prompt": "@文本1"},
+					"generationSettings":   map[string]any{"prompt": "@文本1"},
 					"referenceTextNodeIds": []any{"text-1"},
 				}},
 			{LocalID: "video-1", Type: "video", Title: "视频",
@@ -35,7 +35,7 @@ func TestValidateAcceptsGenericCanvasNodes(t *testing.T) {
 		Node{LocalID: "image-2", Type: "image", Title: "第二张图",
 			Metadata: map[string]any{"referenceNodeIds": []any{"image-1"}}},
 	)
-	snapshot.Nodes[0].Metadata["generationSpec"] = map[string]any{"prompt": "这段正文不是 @文本N 槽位"}
+	snapshot.Nodes[0].Metadata["generationSettings"] = map[string]any{"prompt": "这段正文不是 @文本N 槽位"}
 	if err := Validate(snapshot); err != nil {
 		t.Fatalf("通用规则应接受 audio / text 正文 / 多图，实际拒绝: %v", err)
 	}
@@ -97,17 +97,17 @@ func TestValidateRejectsDanglingAndMalformedBindings(t *testing.T) {
 		field string
 		value any
 	}{
-		{"生成绑定悬空", "generationSpec.referenceBindings", []any{map[string]any{"nodeId": "ghost", "mediaType": "text", "role": "source-text"}}},
+		{"生成绑定悬空", "generationSettings.referenceBindings", []any{map[string]any{"nodeId": "ghost", "mediaType": "text", "role": "source-text"}}},
 		{"输入绑定悬空", "inputBindings", []any{map[string]any{"nodeId": "ghost", "mediaType": "text", "role": "source-text"}}},
-		{"生成绑定不是数组", "generationSpec.referenceBindings", "not-an-array"},
+		{"生成绑定不是数组", "generationSettings.referenceBindings", "not-an-array"},
 		{"输入绑定元素不是对象", "inputBindings", []any{"not-an-object"}},
-		{"生成绑定 nodeId 不是字符串", "generationSpec.referenceBindings", []any{map[string]any{"nodeId": 42}}},
+		{"生成绑定 nodeId 不是字符串", "generationSettings.referenceBindings", []any{map[string]any{"nodeId": 42}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			snapshot := validSnapshot()
 			switch tc.field {
-			case "generationSpec.referenceBindings":
-				snapshot.Nodes[2].Metadata["generationSpec"] = map[string]any{"referenceBindings": tc.value}
+			case "generationSettings.referenceBindings":
+				snapshot.Nodes[2].Metadata["generationSettings"] = map[string]any{"referenceBindings": tc.value}
 			default:
 				snapshot.Nodes[2].Metadata["inputBindings"] = tc.value
 			}

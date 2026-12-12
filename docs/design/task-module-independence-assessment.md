@@ -1,5 +1,10 @@
 # task 系统独立模块评估：分散耦合现状、边界建议与迁移风险
 
+> **现状校正（2026-12-11）**：本文是 task 独立化之前的评估，「`canvas/tasks` 任务画布适配核 + `taskruntime` 低层协调器 + `app` 大量任务生命周期」是当时结构。
+> 现状：`backend/internal/canvas/tasks` 与 `taskruntime` 均已不存在，分别归位到 `internal/task/canvasbinding` 与 `internal/task/runtime`，编排在 `internal/task/application`；`internal/app` 已删除。
+> 「task 不进 canvas 门面」的裁决仍然有效；task 现为 capability 包，各消费域经 `internal/taskadapters/*` 绑定。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 只读侦察 + 设计建议，供上游评议。本文为设计提案，不含生产代码改动。文中路径与行号以评测时工作树为准，落地前请按当时代码复核。
 > 标注约定：`[事实]` = 代码/文档可核验证据；`[建议]` = 基于证据的设计判断。路径相对仓库根。
 > 前提（不推翻）：canvas 门面只保留 `Read / Mutate / Subscribe`（`docs/design/canvas-unified-crud-facade-plan.md:46`）；task 独立于画布 CRUD（`docs/design/canvas-crud-kernel-final-decisions.md:11,87,94`）；内核不承载 task/agent 语义（同文件 `:100-101`）。
@@ -8,11 +13,11 @@
 
 | # | 结论 | 判定与证据 |
 |---|---|---|
-| 1 | task 目前不是单模块，而是「`canvas/tasks` 任务画布适配核 + `taskruntime` 低层协调器 + `app` 大量任务生命周期 + repository/model/database 持久化 + agent/handler/web 多消费面」的组合。 | `[事实]` `backend/internal/canvas/tasks/` 共 30 个 `.go`（其中生产文件 11 个），依赖 `commands(21) / model(24) / repository(15) / identity(11) / mediaversions(6) / assets(3) / database(1)`（含测试）；生产文件依赖为 `commands(10) / repository(8) / identity(8) / model(6) / mediaversions(3) / assets(3)`，证据 `backend/internal/canvas/tasks/service.go:10-15`、`contracts.go:6-9`、`materializer.go:11-16`；`app` 下文件名含 task 的 Go 文件 59 个，核心入口 `app/task_creation.go:28-33`、`app/service.go:308-403`。 |
+| 1 | task 目前不是单模块，而是「`canvas/tasks` 任务画布适配核 + `taskruntime` 低层协调器 + `app` 大量任务生命周期（2026-12-11 补记：前者归 `task/canvasbinding`、后者归 `task/runtime`，`app` 已删除） + repository/model/database 持久化 + agent/handler/web 多消费面」的组合。 | `[事实]` `backend/internal/canvas/tasks/` 共 30 个 `.go`（其中生产文件 11 个），依赖 `commands(21) / model(24) / repository(15) / identity(11) / mediaversions(6) / assets(3) / database(1)`（含测试）；生产文件依赖为 `commands(10) / repository(8) / identity(8) / model(6) / mediaversions(3) / assets(3)`，证据 `backend/internal/canvas/tasks/service.go:10-15`、`contracts.go:6-9`、`materializer.go:11-16`；`app` 下文件名含 task 的 Go 文件 59 个，核心入口 `app/task_creation.go:28-33`、`app/service.go:308-403`。 |
 | 2 | task→generation 的**包级方向已经单向**：generation 不回依赖 task/app/service/handler/repository；但工程化尚未完成，Generation Engine 未进入生产组合根。 | `[事实]` generation 包 import 仅 `protocol / model / outbound`：`generation/deps.go:6`、`engine.go:4`、`registry.go:11-12`、`types.go:8`、`terminal_error.go:6`；`generation/deps.go:39-48` 明确禁止回环到 service；`taskruntime/billing.go:8,129` 由 taskruntime 使用 `generation.TerminalError`；`generation.NewEngine` 仅见 `generation/engine.go:12` 与 `generation/engine_test.go:10`。 |
 | 3 | `canvas/tasks` 与 `commands` **包方向单向，但语义边界未干净**：tasks 持有 `*commands.Service` 并复用 `Command/Receipt`；commands 反向无 tasks import，却仍有 task 专用方法、domain 字符串和绑定读取。 | `[事实]` `tasks/service.go:18-33,71,191,196`、`contracts.go:29-40`；`commands/task_references.go:9-35`、`commands/host_mutation.go:16-29,73-76,102-105`、`commands/service.go:463-491`；既有侦察亦记录 commands 不 import tasks（`docs/design/canvas-crud-kernel-final-decisions.md:81-83`）。 |
 | 4 | app 层查询、Agent `task_get`、前端任务中心都直接吃 app/repository，而非 task 自己的门面；这是收敛的最主要面。 | `[事实]` `app/service.go:308-344,346-403`；`handler/routes.go:116-149`；`web/src/services/api/task-center.ts:229,388`；`app/cloud_agent_read_tool.go:272-290`；`app/cloud_agent_task_facts.go:13-15,64-141`。 |
-| 5 | 建议新建 `backend/internal/task` 作为独立 domain 模块；`canvas/tasks` 逐步退为其中的 canvas 适配核或被其包装；`taskruntime` 作为其内部 runtime 子域保留；task 门面不进 canvas 门面。 | `[建议]` 依据：`architecture/package_roles.go:19` 只登记 `taskruntime`，新顶层包须显式登记（`:3-5,27-35`）；`architecture/check.go:140-155` 禁止 domain 回 import app/service/handler；`docs/design/canvas-crud-kernel-final-decisions.md:94` 已要求 task 独立。 |
+| 5 | 建议新建 `backend/internal/task` 作为独立 domain 模块（已落地为 capability 包）；`canvas/tasks` 逐步退为其中的 canvas 适配核或被其包装（已归位到 `task/canvasbinding`）；`taskruntime` 作为其内部 runtime 子域保留；task 门面不进 canvas 门面。 | `[建议]` 依据：`architecture/package_roles.go:19` 只登记 `taskruntime`，新顶层包须显式登记（`:3-5,27-35`）；`architecture/check.go:140-155` 禁止 domain 回 import app/service/handler；`docs/design/canvas-crud-kernel-final-decisions.md:94` 已要求 task 独立。 |
 
 ## 1. task 系统当前「分散耦合」文件级清单
 

@@ -1,3 +1,4 @@
+import { generationOptionString } from "@/lib/canvas/generation-contract";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 type NodeGeometry = Pick<CanvasNodeData, "position" | "width" | "height">;
@@ -99,7 +100,7 @@ export function createCanvasNodeResizeMotion(startAnimation: StartAnimation) {
 export type CanvasNodeResizeMotion = ReturnType<typeof createCanvasNodeResizeMotion>;
 
 function isRatioChange(before: CanvasNodeData, after: CanvasNodeData) {
-    return before.type === after.type && supportsRatioMotion(after) && before.metadata?.size !== after.metadata?.size && !before.metadata?.content && validGeometry(before);
+    return before.type === after.type && supportsRatioMotion(after) && generationOptionString(before, "size") !== generationOptionString(after, "size") && !before.metadata?.content && validGeometry(before);
 }
 
 function supportsRatioMotion(node: CanvasNodeData) {

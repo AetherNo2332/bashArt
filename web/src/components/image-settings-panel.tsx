@@ -13,6 +13,7 @@ import { mergedImageCapabilityConfig } from "@/lib/model-selection";
 import { imagePriceSelector, normalizeImagePriceSelector } from "@/lib/image-pricing";
 import { modelOptionName, resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
 import { imageQualityLabel } from "@/lib/image-quality";
+import { MAX_GENERATION_BATCH, normalizeGenerationCount } from "@/lib/generation-batch-limit";
 
 export { imageQualityLabel } from "@/lib/image-quality";
 type AspectOption = { value: string; label: string; width: number; height: number; icon: string; size?: string };
@@ -64,7 +65,7 @@ export function ImageSettingsPanel({
     showSize = true,
     showCount = true,
     className = "w-[304px] space-y-3 rounded-2xl px-1 py-0.5",
-    maxCount = 15,
+    maxCount = MAX_GENERATION_BATCH,
     quickCount = 3,
     countLimit,
     bypassPriceGuard = false,
@@ -73,9 +74,10 @@ export function ImageSettingsPanel({
     const normalized = normalizeImageValue(profile, config);
     const quality = normalized.quality;
     const transparentBackground = normalized.transparentBackground === "true";
+    // maxCount 是画布拆单数上限；未传 countLimit 时上限回到模型单次出图上限（maxOutputs），不能套用拆单硬上限。
     const effectiveMaxCount = Math.min(maxCount, countLimit === undefined ? profile.maxOutputs : countLimit);
     // 传了 countLimit 时 config.count 是拆单数，normalized.count 已被单模型 maxOutputs 压到 1。
-    const count = countLimit === undefined ? Math.max(1, Math.min(effectiveMaxCount, Number(normalized.count))) : Math.max(1, Math.min(effectiveMaxCount, Math.floor(Number(config.count)) || 1));
+    const count = normalizeGenerationCount(countLimit === undefined ? normalized.count : config.count, effectiveMaxCount);
     const activeSize = normalized.size;
     const activeQualityOptions = profile.quality.values.map((value) => ({ value, label: imageQualityLabel(value) }));
     const priceTiers = imageModelPriceTiers(config);

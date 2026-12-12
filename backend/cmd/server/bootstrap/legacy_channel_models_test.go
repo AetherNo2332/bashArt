@@ -1,0 +1,362 @@
+package bootstrap
+
+import (
+	"yingce/backend/internal/generation"
+
+	"yingce/backend/internal/channeladmin"
+
+	"encoding/json"
+
+	"testing"
+
+	"yingce/backend/internal/model"
+)
+
+func mustEncodeModelCapabilityConfig(t *testing.T, config *generation.ModelCapabilityConfig) string {
+
+	t.Helper()
+
+	encoded, err := json.Marshal(config)
+
+	if err != nil {
+
+		t.Fatal(err)
+
+	}
+
+	return string(encoded)
+
+}
+
+func TestNormalizeChannelModelContract(t *testing.T) {
+
+	channel := &model.ModelChannel{APIKey: "test-key"}
+
+	modelKey, providerModelKey, capability, protocol, err := channeladmin.NormalizeChannelModelContractWithRegistry(generation.LoadOfficialFallbackRegistry(), channel, channeladmin.ChannelModelRequest{
+
+		ModelKey: "models/gpt-test", Capability: "text", Protocol: string(model.ChannelInterfaceChatCompletion),
+	})
+
+	if err != nil {
+
+		t.Fatalf("channeladmin.NormalizeChannelModelContractWithRegistry(generation.LoadOfficialFallbackRegistry(), ) error = %v", err)
+
+	}
+
+	if modelKey != "gpt-test" || providerModelKey != "gpt-test" || capability != "text" || protocol != model.ChannelInterfaceChatCompletion {
+
+		t.Fatalf("contract = %q, %q, %q, %q", modelKey, providerModelKey, capability, protocol)
+
+	}
+
+}
+
+func TestNormalizeChannelModelContractPreservesProviderModelKey(t *testing.T) {
+
+	channel := &model.ModelChannel{APIKey: "test-key"}
+
+	modelKey, providerModelKey, _, _, err := channeladmin.NormalizeChannelModelContractWithRegistry(generation.LoadOfficialFallbackRegistry(), channel, channeladmin.ChannelModelRequest{
+
+		ModelKey: "seedance-2-5-480p", ProviderModelKey: "models/doubao-seedance-2-5", Capability: "video", Protocol: string(model.ChannelInterfaceVolcengineArkVideo),
+	})
+
+	if err != nil {
+
+		t.Fatalf("channeladmin.NormalizeChannelModelContractWithRegistry(generation.LoadOfficialFallbackRegistry(), ) error = %v", err)
+
+	}
+
+	if modelKey != "seedance-2-5-480p" || providerModelKey != "doubao-seedance-2-5" {
+
+		t.Fatalf("contract = %q, %q", modelKey, providerModelKey)
+
+	}
+
+}
+
+func TestNormalizeChannelModelContractRejectsCapabilityMismatch(t *testing.T) {
+
+	channel := &model.ModelChannel{APIKey: "test-key"}
+
+	_, _, _, _, err := channeladmin.NormalizeChannelModelContractWithRegistry(generation.LoadOfficialFallbackRegistry(), channel, channeladmin.ChannelModelRequest{
+
+		ModelKey: "image-test", Capability: "text", Protocol: string(model.ChannelInterfaceOpenAIImage),
+	})
+
+	if err == nil {
+
+		t.Fatal("channeladmin.NormalizeChannelModelContractWithRegistry(generation.LoadOfficialFallbackRegistry(), ) should reject a mismatched capability")
+
+	}
+
+}
+
+func TestNormalizeChannelModelContractRequiresJiMengSecret(t *testing.T) {
+
+	channel := &model.ModelChannel{APIKey: "access-key"}
+
+	_, _, _, _, err := channeladmin.NormalizeChannelModelContractWithRegistry(generation.LoadOfficialFallbackRegistry(), channel, channeladmin.ChannelModelRequest{
+
+		ModelKey: "jimeng-test", Capability: "image", Protocol: string(model.ChannelInterfaceVolcengineJiMengImage),
+	})
+
+	if err == nil {
+
+		t.Fatal("channeladmin.NormalizeChannelModelContractWithRegistry(generation.LoadOfficialFallbackRegistry(), ) should require JiMeng credentials")
+
+	}
+
+}
+
+func TestSaveAdminChannelModelPersistsAndPublishesIcon(t *testing.T) {
+
+	svc, db := newChannelModelTestService(t)
+
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
+
+	channel := model.ModelChannel{ID: "channel-1", UserID: admin.ID, Scope: model.ChannelScopeSystem, Enabled: true, Name: "Test", BaseURL: "https://example.com/v1", APIKey: "key", APIFormat: "openai", ModelsJSON: `[]`}
+
+	if err := db.Create(&channel).Error; err != nil {
+
+		t.Fatal(err)
+
+	}
+
+	enabled := true
+
+	saved, err := svc.SaveAdminChannelModel(admin, channel.ID, "", channeladmin.ChannelModelRequest{
+
+		ModelKey: "gpt-test", DisplayName: "GPT Test", Icon: "OpenAI", Capability: "text", Protocol: string(model.ChannelInterfaceChatCompletion),
+
+		CapabilityConfig: DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceChatCompletion), "gpt-test"),
+
+		PriceTiers: []channeladmin.ChannelModelPriceTierRequest{{BillingMode: "fixed_request", PriceConfigured: true, Enabled: &enabled}}, Enabled: &enabled,
+	})
+
+	if err != nil {
+
+		t.Fatal(err)
+
+	}
+
+	if saved.Icon != "OpenAI" {
+
+		t.Fatalf("saved icon = %q, want OpenAI", saved.Icon)
+
+	}
+
+	var stored model.ChannelModel
+
+	if err := db.First(&stored, "id = ?", saved.ID).Error; err != nil {
+
+		t.Fatal(err)
+
+	}
+
+	if stored.Icon != "OpenAI" {
+
+		t.Fatalf("stored icon = %q, want OpenAI", stored.Icon)
+
+	}
+
+	public, err := modelSanitizeForTest(t, svc, saved)
+
+	if err != nil {
+
+		t.Fatal(err)
+
+	}
+
+	if public.Icon != "OpenAI" {
+
+		t.Fatalf("public icon = %q, want OpenAI", public.Icon)
+
+	}
+
+	legacyPublic := channelPublicForTest(t, channel, false, []model.ChannelModel{*saved})
+
+	if len(legacyPublic.ModelCosts) != 1 || legacyPublic.ModelCosts[0].Icon != "OpenAI" {
+
+		t.Fatalf("legacy public model costs = %#v", legacyPublic.ModelCosts)
+
+	}
+
+}
+
+func TestSanitizeChannelModelRejectsCorruptCapabilityConfig(t *testing.T) {
+
+	svc := &Host{}
+
+	_, err := modelSanitizeForTest(t, svc, &model.ChannelModel{
+
+		ID: "broken-image-model",
+
+		Capability: "image",
+
+		CapabilityConfigJSON: `{`,
+	})
+
+	if err == nil {
+
+		t.Fatal("sanitizeChannelModel() should reject corrupt capability JSON")
+
+	}
+
+}
+
+func TestSanitizeChannelModelAvailabilityRequiresValidPriceTier(t *testing.T) {
+
+	svc := &Host{}
+
+	channelModel := &model.ChannelModel{
+
+		ID: "image-model",
+
+		ModelKey: "image-model",
+
+		Capability: "image",
+
+		Protocol: model.ChannelInterfaceOpenAIImage,
+
+		CapabilityConfigJSON: mustEncodeModelCapabilityConfig(t, DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceOpenAIImage), "image-model")),
+
+		PriceConfigured: true,
+
+		BillingMode: "fixed_request",
+
+		UnitPriceMicrocredits: 10,
+	}
+
+	public, err := modelSanitizeForTest(t, svc, channelModel)
+
+	if err != nil {
+
+		t.Fatal(err)
+
+	}
+
+	if public.Available {
+
+		t.Fatal("legacy scalar price must not make a system channel model available")
+
+	}
+
+	channelModel.PriceTiers = []model.ChannelModelPriceTier{{
+
+		ID: "tier-1", BillingMode: "fixed_request", UnitPriceMicrocredits: 10,
+
+		Enabled: true, PriceConfigured: true,
+	}}
+
+	public, err = modelSanitizeForTest(t, svc, channelModel)
+
+	if err != nil {
+
+		t.Fatal(err)
+
+	}
+
+	if !public.Available || len(public.PriceTiers) != 1 {
+
+		t.Fatalf("valid price tier was not published: %#v", public)
+
+	}
+
+}
+
+func TestChannelModelMatchesIntentUsesPersistedCapabilityContract(t *testing.T) {
+
+	svc := &Host{}
+
+	profile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceOpenAIImage), "image-model")
+
+	profile.Image.References.MaxImages = 1
+
+	channelModel := &model.ChannelModel{
+
+		ID: "image-model",
+
+		ModelKey: "image-model",
+
+		Capability: "image",
+
+		Protocol: model.ChannelInterfaceOpenAIImage,
+
+		CapabilityConfigJSON: mustEncodeModelCapabilityConfig(t, profile),
+	}
+
+	matched, err := modelMatchesForTest(t, svc, channelModel, &ModelRequestIntent{
+
+		Capability: "image",
+
+		Inputs: map[string]int{"image": 2},
+	})
+
+	if err != nil {
+
+		t.Fatal(err)
+
+	}
+
+	if matched {
+
+		t.Fatal("request exceeding the persisted reference-image limit should not match")
+
+	}
+
+	channelModel.CapabilityConfigJSON = `{`
+
+	if _, err := modelMatchesForTest(t, svc, channelModel, &ModelRequestIntent{Capability: "image"}); err == nil {
+
+		t.Fatal("corrupt persisted capability config should fail closed")
+
+	}
+
+}
+
+func TestPublicSystemChannelCatalogIsolatesCorruptModel(t *testing.T) {
+
+	svc, db := newChannelModelTestService(t)
+
+	channel := model.ModelChannel{ID: "system-channel", Scope: model.ChannelScopeSystem, Enabled: true, Name: "系统渠道"}
+
+	if err := db.Create(&channel).Error; err != nil {
+
+		t.Fatal(err)
+
+	}
+
+	validConfig := mustEncodeModelCapabilityConfig(t, DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceOpenAIImage), "valid-model"))
+
+	models := []model.ChannelModel{
+
+		{ID: "valid-model", ChannelID: channel.ID, ModelKey: "valid-model", Capability: "image", Protocol: model.ChannelInterfaceOpenAIImage, CapabilityConfigJSON: validConfig, Enabled: true},
+
+		{ID: "broken-model", ChannelID: channel.ID, ModelKey: "broken-model", Capability: "image", Protocol: model.ChannelInterfaceOpenAIImage, CapabilityConfigJSON: `{`, Enabled: true},
+	}
+
+	for index := range models {
+
+		if err := db.Create(&models[index]).Error; err != nil {
+
+			t.Fatal(err)
+
+		}
+
+	}
+
+	catalog, err := publicSystemChannelCatalogForTest(t, svc, testGroupAccess(svc), nil)
+
+	if err != nil {
+
+		t.Fatal(err)
+
+	}
+
+	if len(catalog) != 1 || len(catalog[0].Models) != 1 || catalog[0].Models[0].ID != "valid-model" {
+
+		t.Fatalf("catalog should retain only the valid model: %#v", catalog)
+
+	}
+
+}

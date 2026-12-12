@@ -27,6 +27,10 @@ func (a *allowAdmin) AppendAudit(_ *model.User, _, _, _, _ string, _ any) error 
 
 type resourceAccessStub struct{}
 
+type allowFeatures struct{}
+
+func (allowFeatures) RequireWorkbenchFeature(string) error { return nil }
+
 func (resourceAccessStub) WorkbenchResourceAccess(id string) (string, error) {
 	return "/api/public/resources/" + id, nil
 }
@@ -47,7 +51,7 @@ func newWorkbenchTest(t *testing.T) (*Service, *gorm.DB, *allowAdmin) {
 		t.Fatal(err)
 	}
 	admin := &allowAdmin{}
-	return New(repository.New(db), admin, resourceAccessStub{}), db, admin
+	return New(repository.New(db), admin, resourceAccessStub{}, allowFeatures{}), db, admin
 }
 
 func TestWorkbenchAdminCRUDAuditsAndPublishesSafeDirectory(t *testing.T) {

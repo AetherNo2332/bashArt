@@ -25,7 +25,7 @@ function project(): CanvasProject {
         idCounters: { "submap-1__image": 1, "submap-1__text": 1, image: 2 },
         nodes: [
             { ...node("submap-1", CanvasNodeType.Submap), title: "镜头工作台" },
-            node("submap-1__image-1", CanvasNodeType.Image, { content: "/api/resources/old/file", storageKey: "image:old", mediaVersions: [{ id: "v1" }] as never, composerContent: "油画风格" }, "submap-1"),
+            node("submap-1__image-1", CanvasNodeType.Image, { content: "/api/resources/old/file", storageKey: "image:old", mediaVersions: [{ id: "v1" }] as never, prompt: "油画风格" }, "submap-1"),
             node("submap-1__text-1", CanvasNodeType.Text, { content: "台词", referenceNodeIds: ["submap-1__image-1", "image-external"] }, "submap-1"),
             node("image-external", CanvasNodeType.Image, { content: "/api/resources/outside/file" }),
         ],
@@ -50,7 +50,7 @@ describe("exportSubmapProject", () => {
         expect(image?.metadata?.content).toBeUndefined();
         expect(image?.metadata?.storageKey).toBeUndefined();
         expect(image?.metadata?.mediaVersions).toBeUndefined();
-        expect(image?.metadata?.composerContent).toBe("油画风格");
+        expect(image?.metadata?.prompt).toBe("油画风格");
         expect(image?.metadata?.copiedFromNodeId).toBeUndefined();
         expect(image?.metadata?.generationResultPlacement).toBeUndefined();
     });

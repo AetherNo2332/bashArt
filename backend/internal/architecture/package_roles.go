@@ -40,11 +40,12 @@ var packageRoles = map[string]string{
 	"storage": roleFoundation,
 
 	// capability: platform-wide abilities without a single product line.
+	"announcement": roleCapability, "feedback": roleCapability, "referral": roleCapability,
 	"access": roleCapability, "analytics": roleCapability, "appearance": roleCapability,
 	"ark": roleCapability, "assets": roleCapability, "audit": roleCapability,
 	"auth": roleCapability, "authz": roleCapability, "billing": roleCapability,
 	"channeladmin": roleCapability, "durablejob": roleCapability, "emailidentity": roleCapability,
-	"emailtpl": roleCapability, "eventbus": roleCapability, "generation": roleCapability, "hostupdate": roleCapability,
+	"emailtpl": roleCapability, "eventbus": roleCapability, "eventsync": roleCapability, "generation": roleCapability, "hostupdate": roleCapability,
 	"identity": roleCapability, "inspirations": roleCapability, "jianying": roleCapability,
 	"logicalmodel": roleCapability, "payment": roleCapability, "policysettings": roleCapability,
 	"poselibrary": roleCapability, "production": roleCapability, "prompts": roleCapability,
@@ -52,7 +53,7 @@ var packageRoles = map[string]string{
 	"sms": roleCapability, "systeminfo": roleCapability, "task": roleCapability,
 	"taskadapters": roleCapability, "taskcenter": roleCapability, "timeline": roleCapability,
 	"tools": roleCapability, "transcode": roleCapability, "updaterclient": roleCapability,
-	"workbench": roleCapability,
+	"workbench": roleCapability, "plugincenter": roleCapability,
 
 	// business_domain: vertical product domains. drama is pre-registered by the
 	// Stage 1 coordinator before its package lands.
@@ -65,7 +66,7 @@ var packageRoles = map[string]string{
 
 	// agent: general Agent runtime, context, memory and protocol packages. The
 	// internal/agent root is pre-registered by the Stage 2 coordinator.
-	"agent": roleAgent,
+	"agent":        roleAgent,
 	"agentcontext": roleAgent, "agentmemory": roleAgent, "agentprofiles": roleAgent,
 	"agentreceipt": roleAgent,
 }

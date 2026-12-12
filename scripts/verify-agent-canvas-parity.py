@@ -410,7 +410,7 @@ class Acceptance:
         run, _, scenario = self.start(identity, "read_only_enforcement", [tool("canvas_get_state"), apply(add("forbidden"))], "read_only")
         self.finish(run, expected_failures=None)
         records = [row for row in self.stub("stats")["requests"] if row["scenario"] == scenario]
-        self.check("read only excludes mutation schema and rejects forced call", not self.project(identity)["nodes"] and any(row["step"] == 2 for row in records) and all(not {"canvas_apply_ops", "canvas_undo", "canvas_redo"}.intersection(row["availableTools"]) for row in records))
+        self.check("read only excludes mutation schema and rejects forced call", not self.project(identity)["nodes"] and any(row["step"] == 2 for row in records) and all("canvas_apply_ops" not in row["availableTools"] for row in records))
 
     def guards(self):
         identity = self.canvas()
@@ -454,42 +454,6 @@ class Acceptance:
             failures[-1].get("result", {}).get("retry", {}).get("ladder") == "scoped" and
             self.project(identity)["nodes"][0]["metadata"]["content"] == stale_edit["patch"]["content"],
             expectedRejectedCalls=2)
-    def undo(self):
-        ordered_canvas = self.canvas()
-        original_order = ["first", "middle", "last"]
-        ordered, _, scenario = self.start(ordered_canvas, "undo_restores_middle_node_order", [tool("canvas_get_state"), apply(*(add(node) for node in original_order)),
-            apply({"type": "delete_node", "id": "middle"}), tool("canvas_undo", snapshotHash="$snapshotHash"),
-            apply({"type": "reorder_nodes", "id": "ordering", "nodeIds": list(reversed(original_order))}), tool("canvas_undo", snapshotHash="$snapshotHash")], gate=3)
-        self.gate(ordered, scenario)
-        try:
-            self.check("deleting the middle node persists the remaining sequence", [node["id"] for node in self.project(ordered_canvas)["nodes"]] == ["first", "last"])
-        finally:
-            self.stub("control", {"release": scenario})
-        ordered_view = self.finish(ordered)
-        self.check("undo restores middle node and original snapshot sequence", [node["id"] for node in self.project(ordered_canvas)["nodes"]] == original_order)
-        deltas = [row.get("payload", {}) for row in ordered_view["events"] if row["type"] == "canvas_updated"]
-        self.check("deletion SSE carries null and undo SSE carries complete order", all(not delta.get("requiresRefresh") for delta in deltas) and
-            any(change.get("after", "absent") is None and change.get("before", {}).get("id") == "middle" for delta in deltas for change in delta.get("canvasPatch", {}).get("nodes", [])) and
-            any(delta.get("operation") == "canvas_undo" and delta.get("canvasPatch", {}).get("nodeOrder") == original_order for delta in deltas))
-        identity = self.canvas()
-        run, _, scenario = self.start(identity, "multi_step_undo_redo_branch", [tool("canvas_get_state"), apply(add("undo_node", content="before")),
-            apply({"type": "update_node", "id": "undo_node", "patch": {"content": "after"}}), tool("canvas_undo", snapshotHash="$snapshotHash"),
-            tool("canvas_undo", snapshotHash="$snapshotHash"), tool("canvas_redo", snapshotHash="$snapshotHash"), tool("canvas_redo", snapshotHash="$snapshotHash"),
-            tool("canvas_undo", snapshotHash="$snapshotHash"), apply({"type": "update_node", "id": "undo_node", "patch": {"content": "new branch"}}),
-            tool("canvas_redo", snapshotHash="$snapshotHash"), tool("canvas_get_state")], gate=5)
-        self.gate(run, scenario)
-        try:
-            self.check("two Agent undo steps restore the empty canvas", not self.project(identity)["nodes"])
-        finally:
-            self.stub("control", {"release": scenario})
-        view = self.finish(run, expected_failures=1)
-        self.check("multi step redo restores edits and new branch invalidates abandoned redo", self.project(identity)["nodes"][0]["metadata"]["content"] == "new branch" and len(self.results(view, "canvas_undo")) == 3 and len(self.results(view, "canvas_redo")) == 2 and any(row["type"] == "tool_failed" and row.get("payload", {}).get("toolName") == "canvas_redo" for row in view["events"]))
-        identity2 = self.canvas()
-        run, _, _ = self.start(identity2, "ui_undo_api", [tool("canvas_get_state"), apply(add("ui_undo"))])
-        view = self.finish(run)
-        self.api("POST", f"/agent/runs/{run['id']}/undo", {"reason": "isolated acceptance"})
-        self.check("existing user undo API restores persisted canvas", not self.project(identity2)["nodes"])
-
     def reload(self):
         if self.args.restart:
             print("Risk review: restart only canvas-agent-parity backend/agent, then web to refresh its upstream DNS; preserve its data volume and 3030 services.", flush=True)
@@ -529,19 +493,6 @@ class Acceptance:
         self.api("POST", "/auth/login", json.loads((ROOT / ".local/agent-parity-account.json").read_text()))
         channels = self.api("GET", "/admin/channels")["channels"]
         self.channel = next(row["id"] for row in channels if row["name"] == "Isolated canvas parity stub")
-        existing = next(row for row in source["runs"] if row["scenario"] == "multi_step_undo_redo_branch")
-        view = self.view({"id": existing["runId"]})
-        completed = [row for row in view["events"] if row["type"] == "tool_completed"]
-        failed = [row for row in view["events"] if row["type"] == "tool_failed"]
-        self.report["sourceEvidence"]["naturalRecovery"] = {"runId": view["id"], "status": view["status"], "createdAt": view["createdAt"], "updatedAt": view["updatedAt"],
-                                                            "completedTools": len(completed), "failedTools": len(failed), "phase500Evidence": ".local/agent-parity-multi-step-backend.log"}
-        self.check("existing multi-step run naturally completed with its expected redo rejection", view["status"] == "completed" and len(completed) == 11 and len(failed) == 1 and failed[0]["payload"].get("toolName") == "canvas_redo")
-        self.check("existing history has three undo, two redo and the new branch content", len(self.results(view, "canvas_undo")) == 3 and len(self.results(view, "canvas_redo")) == 2 and self.project(existing["canvasId"])["nodes"][0]["metadata"]["content"] == "new branch")
-        identity = self.canvas()
-        run, _, _ = self.start(identity, "ui_undo_api", [tool("canvas_get_state"), apply(add("ui_undo"))])
-        self.finish(run)
-        self.api("POST", f"/agent/runs/{run['id']}/undo", {"reason": "isolated acceptance continuation"})
-        self.check("existing user undo API restores persisted canvas", not self.project(identity)["nodes"])
         crud = next(row for row in source["runs"] if row["scenario"] == "crud_geometry_copy_edges_group_long_text")
         self.persisted_canvas, self.sse_run = crud["canvasId"], crud["runId"]
         self.persisted_project = self.project(self.persisted_canvas)
@@ -585,7 +536,6 @@ def main():
             acceptance.guards()
             acceptance.stale()
             acceptance.repair_scope()
-            acceptance.undo()
             acceptance.reload()
             acceptance.sse()
         acceptance.report["passed"] = True

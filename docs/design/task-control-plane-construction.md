@@ -1,5 +1,10 @@
 # Task 控制面与身份/授权基础能力施工方案
 
+> **现状校正（2026-12-11）**：本文是 task 控制面的施工合同（2026-12-06），核心裁决（task 是全局唯一任务控制面、授权由 `identity + authz` 承担、业务包不自行拼 owner 权限）已全部落地。
+> 文中「删除 `app/task_*`」「旧 `canvas/tasks` 退役」「`service` 别名改指」等退出条件已完成：`internal/app` 于 step 18 删除，`canvas/tasks` 归位到 `internal/task/canvasbinding`，`internal/service` 现直接别名到域包门面（16 个文件）。
+> 文中路径坐标（`app/task_creation.go`、`canvas/tasks/*`）为 2026-12-06 快照，不再对应当前代码。
+> 当前权威描述见 [architecture-current-state-2026-12-11.md](./architecture-current-state-2026-12-11.md)。
+
 > 状态：施工合同（2026-12-06，已合并身份/访问盘点、重构纲领与 D2 接管口径；实施轮次见 §8）。
 > 关系：承接 `task-module-independence-assessment.md` 的 task 独立方向，并修正其“先迁 `canvas/tasks`、先做查询门面”的顺序；task、身份/授权与消费者迁移以本文为准。原独立盘点 `identity-access-inventory.md` 的证据与风险已并入本文，不再保留双文档。重构方法论以 `AGENTS.md` 第 10 节为准；本文只保留施工合同、现状证据、轮次、门禁和技术债。
 > 盘点口径：本文的身份/访问事实来自当前工作树的静态代码复核（`rg` + 定向源码读取），不是漏洞复现。P0/P1/P2 表示目标不变量风险，不等于已可利用漏洞。
@@ -689,7 +694,7 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 
 ### P9：清理
 
-- 删除 `app/task_*` 旧生命周期、旧 `canvas/tasks`、零逻辑别名。
+- 删除 `app/task_*` 旧生命周期、旧 `canvas/tasks`、零逻辑别名（已完成：`internal/app` 于 step 18 删除，`canvas/tasks` 归位到 `task/canvasbinding`）。
 - 清理 `TaskForUser` 业务旁路、`OwnerScopes()` 新用法、旧 `ProjectID=CanvasID` 语义。
 - 下调架构 baseline；汇总阶段恢复全量测试绿。
 

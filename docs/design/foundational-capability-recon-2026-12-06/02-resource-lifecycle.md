@@ -1,5 +1,8 @@
 # PR3 资源基础能力候选报告
 
+> **现状校正（2026-12-11）**：本文是 2026-12-06 的只读侦察快照。资源生命周期现落在 `backend/internal/assets/**`（含 `adminstorage`、`eagle`、`library`、`resource`）与 `backend/internal/storage/**`；文中 `app/*.go` 证据路径已随 `internal/app` 删除（step 18，`9aada8da2`）。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 - 日期：2026-12-06
 - 工作树：`F:\Trae projects\open-ai-canvas-pr3`
 - 分支：`codex/pr3-takeover`

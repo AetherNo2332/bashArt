@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 
 import { useTranslation } from "react-i18next";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { isFrameNode, visibleCanvasMinimapNodes } from "@/lib/canvas/canvas-frame";
+import { visibleCanvasMinimapNodes } from "@/lib/canvas/canvas-frame";
 import { subscribeCanvasViewportPreview } from "@/lib/canvas/canvas-live-viewport";
+import { canvasMinimapViewportRect, drawCanvasMinimapBase, sameCanvasMinimapBaseInputs, type CanvasMinimapBaseInputs } from "@/lib/canvas/canvas-minimap-render";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
-import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "@/types/canvas";
+import { type CanvasNodeData, type ViewportTransform } from "@/types/canvas";
 
 const MINIMAP_WIDTH = 240;
 const MINIMAP_HEIGHT = 160;
@@ -56,46 +57,46 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
     }, [displayNodes, height, width]);
     const toMinimap = useCallback((worldX: number, worldY: number) => ({ x: (worldX - worldBounds.x) * scale + offset.x, y: (worldY - worldBounds.y) * scale + offset.y }), [offset.x, offset.y, scale, worldBounds.x, worldBounds.y]);
     const toWorld = useCallback((minimapX: number, minimapY: number) => ({ x: (minimapX - offset.x) / scale + worldBounds.x, y: (minimapY - offset.y) / scale + worldBounds.y }), [offset.x, offset.y, scale, worldBounds.x, worldBounds.y]);
-    const viewportRect = useMemo(() => {
-        const vx = -viewport.x / viewport.k;
-        const vy = -viewport.y / viewport.k;
-        const p1 = toMinimap(vx, vy);
-        const p2 = toMinimap(vx + viewportSize.width / viewport.k, vy + viewportSize.height / viewport.k);
-        return { x: p1.x, y: p1.y, w: Math.max(p2.x - p1.x, 4), h: Math.max(p2.y - p1.y, 4) };
-    }, [toMinimap, viewport.k, viewport.x, viewport.y, viewportSize.height, viewportSize.width]);
-    // 小地图是全量清空重绘且与视口预览同频；五项输入都未变时输出完全相同，跳过重绘。
-    const lastDrawnRef = useRef<{
-        nodes: CanvasNodeData[];
-        toMinimap: (x: number, y: number) => { x: number; y: number };
-        viewportSize: { width: number; height: number };
-        theme: (typeof canvasThemes)[keyof typeof canvasThemes];
-        viewport: ViewportTransform;
-    } | null>(null);
+    const viewportRectRef = useRef<HTMLDivElement>(null);
+    const initialViewportRect = useMemo(() => canvasMinimapViewportRect(viewport, viewportSize, toMinimap), [toMinimap, viewport, viewportSize]);
+    const baseInputs = useMemo<CanvasMinimapBaseInputs>(() => ({ nodes: displayNodes, toMinimap, viewportSize, theme }), [displayNodes, theme, toMinimap, viewportSize]);
+    const lastBaseRef = useRef<CanvasMinimapBaseInputs | null>(null);
+    // 保留同帧同值守卫：节点/主题/尺寸/映射/视口五项都未变时，底图和视口框都不写。
+    const lastDrawnRef = useRef<{ inputs: CanvasMinimapBaseInputs; viewport: ViewportTransform } | null>(null);
+    const drawBase = useCallback(() => {
+        if (sameCanvasMinimapBaseInputs(lastBaseRef.current, baseInputs)) return;
+        drawCanvasMinimapBase(canvasRef.current, baseInputs.nodes, baseInputs.toMinimap, baseInputs.theme);
+        lastBaseRef.current = baseInputs;
+    }, [baseInputs]);
     const updateViewportRect = useCallback(
         (nextViewport: ViewportTransform) => {
             liveViewportRef.current = nextViewport;
+            drawBase();
             const last = lastDrawnRef.current;
             if (
                 last &&
-                last.nodes === displayNodes &&
-                last.toMinimap === toMinimap &&
-                last.viewportSize.width === viewportSize.width &&
-                last.viewportSize.height === viewportSize.height &&
-                last.theme === theme &&
+                last.inputs.nodes === baseInputs.nodes &&
+                last.inputs.toMinimap === baseInputs.toMinimap &&
+                last.inputs.viewportSize.width === baseInputs.viewportSize.width &&
+                last.inputs.viewportSize.height === baseInputs.viewportSize.height &&
+                last.inputs.theme === baseInputs.theme &&
                 last.viewport.x === nextViewport.x &&
                 last.viewport.y === nextViewport.y &&
                 last.viewport.k === nextViewport.k
             )
                 return;
-            lastDrawnRef.current = { nodes: displayNodes, toMinimap, viewportSize, theme, viewport: nextViewport };
-            drawMinimap(canvasRef.current, displayNodes, toMinimap, nextViewport, viewportSize, theme);
+            lastDrawnRef.current = { inputs: baseInputs, viewport: nextViewport };
+            const rect = canvasMinimapViewportRect(nextViewport, baseInputs.viewportSize, baseInputs.toMinimap);
+            const overlay = viewportRectRef.current;
+            if (!overlay) return;
+            overlay.style.left = `${rect.x}px`;
+            overlay.style.top = `${rect.y}px`;
+            overlay.style.width = `${rect.w}px`;
+            overlay.style.height = `${rect.h}px`;
         },
-        [displayNodes, theme, toMinimap, viewportSize],
+        [baseInputs, drawBase],
     );
 
-    useEffect(() => {
-        drawMinimap(canvasRef.current, displayNodes, toMinimap, viewport, viewportSize, theme);
-    }, [displayNodes, theme, toMinimap, viewport, viewportSize]);
     useEffect(() => updateViewportRect(viewport), [updateViewportRect, viewport]);
     useEffect(() => {
         const canvasContainer = canvasContainerRef?.current;
@@ -141,58 +142,18 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
             >
                 <canvas ref={canvasRef} width={width} height={height} className="pointer-events-none block size-full" aria-label={t("canvasB.miniMap.label")} />
                 <div
+                    ref={viewportRectRef}
                     className="pointer-events-none absolute rounded-[var(--r-xs)]"
-                    style={{ left: viewportRect.x, top: viewportRect.y, width: viewportRect.w, height: viewportRect.h, background: `${theme.node.activeStroke}12`, boxShadow: `inset 0 0 0 1px ${theme.node.activeStroke}66` }}
+                    style={{
+                        left: initialViewportRect.x,
+                        top: initialViewportRect.y,
+                        width: initialViewportRect.w,
+                        height: initialViewportRect.h,
+                        background: `${theme.node.activeStroke}12`,
+                        boxShadow: `inset 0 0 0 1px ${theme.node.activeStroke}66`,
+                    }}
                 />
             </div>
         </div>
     );
-}
-
-function drawMinimap(
-    canvas: HTMLCanvasElement | null,
-    nodes: CanvasNodeData[],
-    toMinimap: (x: number, y: number) => { x: number; y: number },
-    viewport: ViewportTransform,
-    viewportSize: { width: number; height: number },
-    theme: (typeof canvasThemes)[keyof typeof canvasThemes],
-) {
-    if (!canvas) return;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    context.clearRect(0, 0, canvas.width, canvas.height);
-    for (const node of nodes) {
-        const pos = toMinimap(node.position.x, node.position.y);
-        const frame = isFrameNode(node);
-        const color =
-            node.type === CanvasNodeType.Image
-                ? "#10b981"
-                : node.type === CanvasNodeType.Video
-                  ? "#f97316"
-                  : node.type === CanvasNodeType.Audio
-                    ? "#a855f7"
-                    : node.type === CanvasNodeType.Config
-                      ? "#60a5fa"
-                      : node.type === CanvasNodeType.Skill
-                        ? "#818cf8"
-                        : frame
-                          ? theme.frame.stroke
-                          : theme.node.muted;
-        const p2 = toMinimap(node.position.x + node.width, node.position.y + node.height);
-        const rectWidth = Math.max(p2.x - pos.x, 2);
-        const rectHeight = Math.max(p2.y - pos.y, 2);
-        context.globalAlpha = frame ? 0.95 : 0.8;
-        context.fillStyle = frame && !node.metadata?.frame?.collapsed ? "transparent" : color;
-        context.strokeStyle = color;
-        context.lineWidth = frame ? 1 : 0;
-        if (context.fillStyle !== "transparent") context.fillRect(pos.x, pos.y, rectWidth, rectHeight);
-        if (frame) context.strokeRect(pos.x, pos.y, rectWidth, rectHeight);
-    }
-    const vx = -viewport.x / viewport.k;
-    const vy = -viewport.y / viewport.k;
-    const p1 = toMinimap(vx, vy);
-    const p2 = toMinimap(vx + viewportSize.width / viewport.k, vy + viewportSize.height / viewport.k);
-    context.globalAlpha = 1;
-    context.strokeStyle = theme.node.activeStroke;
-    context.strokeRect(p1.x, p1.y, Math.max(p2.x - p1.x, 4), Math.max(p2.y - p1.y, 4));
 }

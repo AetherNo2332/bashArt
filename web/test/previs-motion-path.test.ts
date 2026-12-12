@@ -95,7 +95,7 @@ describe("motion paths for the active shot", () => {
 });
 
 /**
- * 与 backend/internal/app/cloud_agent_previs_path_test.go 共用的三组路径：同一输入在前后端展开出同样的关键帧。
+ * 与 backend/internal/canvas/agentadapter/previs/path_test.go 共用的三组路径：同一输入在前后端展开出同样的关键帧。
  * 校验量：帧数、首末帧、时间和、X 和、高度（lift 或 Y）和，均保留 4 位小数。
  */
 export const PREVIS_PATH_GOLDEN: Array<{ name: string; locked: boolean; shot: number; path: PrevisMotionPath }> = [

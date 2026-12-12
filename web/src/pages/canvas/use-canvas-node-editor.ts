@@ -16,6 +16,7 @@ import { downloadBrowserMedia, resolveBrowserMediaDownloadHref, startBrowserDown
 import { ensureCanvasNodeAsset } from "@/services/project-asset-sync";
 import { canvasEditLeases } from "@/services/canvas-edit-leases";
 import { CanvasNodeType, type CanvasFolderStyle, type CanvasFolderTheme, type CanvasNodeData, type CanvasNodeMetadata, type Position } from "@/types/canvas";
+import type { GenerationOptionPatch } from "@/lib/canvas/generation-contract";
 
 // Chrome 对同一页面连续触发的下载会先询问一次「下载多个文件」，间隔过短时后续点击可能被丢弃。
 const BATCH_DOWNLOAD_INTERVAL_MS = 400;
@@ -229,12 +230,12 @@ export function useCanvasNodeEditor({ canvasId, canvasTitle, domainProjectId, no
         (nodeId: string, prompt: string): boolean => {
             const node = nodesRef.current.find((node) => node.id === nodeId);
             if (!node || node.metadata?.locked) return false;
-            if (prompt === (node.metadata?.composerContent ?? node.metadata?.prompt ?? "")) return true;
+            if (prompt === (node.metadata?.prompt ?? "")) return true;
             if (!canvasEditLeases.input(canvasId, nodeId)) return false;
             setNodes((current) =>
                 current.map((node) => {
                     if (node.id !== nodeId) return node;
-                    const previousPrompt = node.metadata?.composerContent ?? node.metadata?.prompt ?? "";
+                    const previousPrompt = node.metadata?.prompt ?? "";
                     const promptChanged = prompt !== previousPrompt;
                     const moderationFailure = node.metadata?.generationErrorCode === CONTENT_MODERATION_ERROR_CODE || isContentModerationError(node.metadata?.errorDetails);
                     const metadata = moderationFailure && promptChanged ? resetGenerationTaskMetadata(node.metadata, node.metadata?.content ? "success" : "idle") : node.metadata;
@@ -250,10 +251,10 @@ export function useCanvasNodeEditor({ canvasId, canvasTitle, domainProjectId, no
     );
 
     const handleConfigNodeChange = useCallback(
-        (nodeId: string, patch: Partial<CanvasNodeMetadata>): boolean => {
+        (nodeId: string, patch: GenerationOptionPatch): boolean => {
             const target = nodesRef.current.find((node) => node.id === nodeId);
             if (!target) return false;
-            const changesPrompt = (["prompt", "composerContent"] as const).some((key) => Object.hasOwn(patch, key) && patch[key] !== target.metadata?.[key]);
+            const changesPrompt = Object.hasOwn(patch, "prompt") && patch.prompt !== target.metadata?.prompt;
             if (changesPrompt && (target.metadata?.locked || !canvasEditLeases.input(canvasId, nodeId))) return false;
             setNodes((current) => {
                 const next = current.map((node) => (node.id === nodeId ? applyNodeConfigPatch(node, patch) : node));

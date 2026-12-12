@@ -74,8 +74,12 @@ export function preloadWorkspaceRoute(pathnameOrSlug: string) {
     // 根路径就是创作页，预加载时仍映射到其内部模块名。
     const segments = pathnameOrSlug.replace(/^\//, "").split("/").filter(Boolean);
     const slug = segments[0] || "create";
-    // 具体画布项目由 /canvas/:id 自己加载；不要在认证恢复阶段额外预加载画布列表。
-    if (slug === "canvas" && segments.length > 1) return;
+    // /canvas/:id 深链直接预取本路由的画布项目主块（292KB gzip），让下载与鉴权/local hydrate 重叠。
+    // warm 内部吞掉预取失败，并复用 preloadableLazy 的幂等 promise；其余路由语义不变。
+    if (slug === "canvas" && segments.length > 1) {
+        warm("canvasProject");
+        return;
+    }
     if (slug === "projects" && segments.length > 1) {
         warm(segments[1] === "new" ? "projectCreate" : "projectDetail");
         return;

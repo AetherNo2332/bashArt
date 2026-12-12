@@ -1,8 +1,8 @@
 // Package receipt 是 Cloud Agent 工具回执的契约层（L1）。
 //
 // 它只回答"给模型看什么"：按工具族决定极简回执形态，并把最重的字段信封
-// 投影规则收在可委托的注册表里。令牌脱敏、隐藏字段、陈旧语义改写、事件/CLI
-// 同源序列化仍是 app 侧 L2 安全网关的职责，本包不做安全判定。
+// 投影规则收在可委托的注册表里。令牌脱敏与陈旧语义改写提供纯规则，
+// app 侧 L2 安全网关负责调用时机、隐藏字段、令牌记账与事件/CLI 同源出口。
 //
 // 本包保持产品中立：业务包通过 Projector 注册自己的专用投影，而不是让这里
 // import 业务类型；字段信封的标记与截断长度也由调用方传入。
@@ -31,8 +31,6 @@ const (
 // 在投影出口补 applied/outcome。
 var writeTools = map[string]bool{
 	"canvas_apply_ops":        true,
-	"canvas_undo":             true,
-	"canvas_redo":             true,
 	"canvas_bind_asset":       true,
 	"canvas_arrange_nodes":    true,
 	"canvas_edit_batch_table": true,

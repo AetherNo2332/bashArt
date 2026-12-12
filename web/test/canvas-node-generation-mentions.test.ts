@@ -24,7 +24,7 @@ function targetNode(): CanvasNodeData {
         position: { x: 0, y: 0 },
         width: 100,
         height: 100,
-        metadata: { composerContent: "让 @图片1 进入画面" },
+        metadata: { prompt: "让 @图片1 进入画面" },
     };
 }
 
@@ -105,14 +105,14 @@ describe("canvas node generation position mentions", () => {
         const root = node("root", CanvasNodeType.Image, "data:image/png;base64,result");
         root.metadata = { ...root.metadata, isBatchRoot: true, batchChildIds: ["child"] };
         const child = node("child", CanvasNodeType.Image, "");
-        child.metadata = { batchRootId: root.id, composerContent: "结合 @图片1 和 @图片2" };
+        child.metadata = { batchRootId: root.id, prompt: "结合 @图片1 和 @图片2" };
         const nodes = [a, b, root, child];
         const connections = [
             { id: "a-root", fromNodeId: a.id, toNodeId: root.id },
             { id: "b-root", fromNodeId: b.id, toNodeId: root.id },
             { id: "group", fromNodeId: root.id, toNodeId: child.id },
         ];
-        const context = buildNodeGenerationContext(child.id, nodes, connections, child.metadata.composerContent!, []);
+        const context = buildNodeGenerationContext(child.id, nodes, connections, child.metadata.prompt!, []);
         expect(context.referenceImages.map((image) => image.id)).toEqual([a.id, b.id]);
         expect(buildCanvasResourceReferences(nodes, connections, child.id).filter((ref) => ref.active).map((ref) => ref.nodeId)).toEqual([a.id, b.id]);
     });
@@ -124,7 +124,7 @@ describe("canvas node generation position mentions", () => {
         const voice = node("voice", CanvasNodeType.Audio, "data:audio/mpeg;base64,c");
         const note = node("note", CanvasNodeType.Markdown, "导演方案");
         const prompt = "一镜到底\n\n【资产参考】\n人物：@图片1\n假发：@图片2\n声音：@音频1";
-        target.metadata = { composerContent: prompt, prompt, referenceNodeIds: [character.id, voice.id, wig.id] };
+        target.metadata = { prompt, referenceNodeIds: [character.id, voice.id, wig.id] };
         const nodes = [target, wig, voice, note, character];
         const connections = [character, voice, wig, note].map((source) => connection(source.id));
         const references = buildCanvasResourceReferences(nodes, connections, target.id).filter((reference) => reference.active);
@@ -141,9 +141,9 @@ describe("canvas node generation position mentions", () => {
 
     test("已有图片节点显式引用自身时作为图生图参考图提交", () => {
         const source = node("image-self", CanvasNodeType.Image, "data:image/png;base64,a");
-        source.metadata.composerContent = "将 @图片1 图片变清晰";
+        source.metadata.prompt = "将 @图片1 图片变清晰";
 
-        const context = buildNodeGenerationContext(source.id, [source], [], source.metadata.composerContent, []);
+        const context = buildNodeGenerationContext(source.id, [source], [], source.metadata.prompt, []);
 
         expect(context.referenceImages.map((image) => image.id)).toEqual([source.id]);
         expect(context.imageCount).toBe(1);
@@ -199,7 +199,7 @@ describe("canvas node generation position mentions", () => {
             position: { x: 0, y: 0 },
             width: 220,
             height: 160,
-            metadata: { composerContent: "参考 @文本1" },
+            metadata: { prompt: "参考 @文本1" },
         };
         const source = node("audio-source", CanvasNodeType.Audio, "data:audio/mpeg;base64,a");
         const note = node("note", CanvasNodeType.Text, "旁白：你好");
@@ -242,9 +242,9 @@ describe("canvas node generation position mentions", () => {
         const image = node("image-a", CanvasNodeType.Image, "data:image/png;base64,a");
         const { applyCanvasConnectionPromptSync } = require("../src/lib/canvas/canvas-resource-references") as typeof import("../src/lib/canvas/canvas-resource-references");
         const [nextTarget] = applyCanvasConnectionPromptSync([image, target], [connection(image.id)], [image, target], []).filter((item: typeof target) => item.id === target.id);
-        const context = buildNodeGenerationContext(nextTarget.id, [image, nextTarget], [], nextTarget.metadata?.composerContent || "", []);
+        const context = buildNodeGenerationContext(nextTarget.id, [image, nextTarget], [], nextTarget.metadata?.prompt || "", []);
 
-        expect(nextTarget.metadata?.composerContent).toBe("让 进入画面");
+        expect(nextTarget.metadata?.prompt).toBe("让 进入画面");
         expect(context.referenceImages).toEqual([]);
         expect(context.prompt).toBe("让 进入画面");
     });

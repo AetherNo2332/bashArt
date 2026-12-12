@@ -3,16 +3,20 @@ package sms
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	sender "github.com/casdoor/go-sms-sender"
+	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/outbound"
@@ -138,45 +142,15 @@ func (s *Service) SaveChannel(actor *model.User, id string, req ChannelRequest) 
 		return nil, err
 	}
 	req.Name, req.SignName, req.AppID = strings.TrimSpace(req.Name), strings.TrimSpace(req.SignName), strings.TrimSpace(req.AppID)
-	if PluginID(req.Provider) == "" || req.Name == "" || len(req.Name) > 240 || req.SignName == "" || len(req.SignName) > 240 || len(req.AppID) > 80 || req.Priority < 0 || req.Priority > 1000 || req.DailyLimit < 1 || req.DailyLimit > 100000 {
-		return nil, kernel.BadAuthRequest("请填写有效的渠道名称、供应商、签名、优先级（0–1000）和日限额（1–100000）")
-	}
-	if req.Provider == Tencent && req.AppID == "" {
-		return nil, kernel.BadAuthRequest("腾讯云需要短信 SDK AppID")
-	}
-	if err := validateTemplates(req.Provider, req.Templates); err != nil {
+	if err := validateChannelRequest(req); err != nil {
 		return nil, err
 	}
-	row := &model.SMSChannel{ID: kernel.NewID(), CreatedAt: time.Now(), Version: 1}
-	if id != "" {
-		var err error
-		row, err = s.repo.SMSChannel(id)
-		if err != nil {
-			return nil, kernel.NotFound("短信渠道不存在")
-		}
-		if row.Version != req.Version {
-			return nil, kernel.NewAppError(409, "渠道已被修改，请刷新后重试")
-		}
-		if row.Provider != req.Provider {
-			return nil, kernel.BadAuthRequest("渠道供应商不能修改，请新建渠道")
-		}
+	row, err := s.channelForSave(id, req)
+	if err != nil {
+		return nil, err
 	}
-	if (req.AccessID == "") != (req.AccessKey == "") {
-		return nil, kernel.BadAuthRequest("更换凭据时需同时填写 ID 和密钥")
-	}
-	if req.AccessID != "" {
-		if len(req.AccessID) > 512 || len(req.AccessKey) > 512 {
-			return nil, kernel.BadAuthRequest("凭据长度无效")
-		}
-		encoded, _ := json.Marshal(credentials{ID: req.AccessID, Key: req.AccessKey})
-		var err error
-		row.Credentials, err = s.host.EncryptSecret(string(encoded))
-		if err != nil {
-			return nil, err
-		}
-	}
-	if row.Credentials == "" {
-		return nil, kernel.BadAuthRequest("请填写短信凭据")
+	if err := s.updateChannelCredentials(row, req.AccessID, req.AccessKey); err != nil {
+		return nil, err
 	}
 	enabled, err := s.ready(req.Provider)
 	if err != nil {
@@ -194,8 +168,60 @@ func (s *Service) SaveChannel(actor *model.User, id string, req ChannelRequest) 
 		}
 		return nil, err
 	}
+	if err := channeladmin.New(s.repo, channeladmin.Deps{}).AppendAdminAudit(actor, "sms.channel.save", "sms_channel", row.ID, "保存短信渠道", map[string]any{"provider": row.Provider, "enabled": row.Enabled}); err != nil {
+		return nil, err
+	}
 	return &ChannelView{SMSChannel: *row, Templates: req.Templates, HasCredentials: true, PluginEnabled: enabled}, nil
 }
+
+func validateChannelRequest(req ChannelRequest) error {
+	if PluginID(req.Provider) == "" || req.Name == "" || len(req.Name) > 240 || req.SignName == "" || len(req.SignName) > 240 || len(req.AppID) > 80 || req.Priority < 0 || req.Priority > 1000 || req.DailyLimit < 1 || req.DailyLimit > 100000 {
+		return kernel.BadAuthRequest("请填写有效的渠道名称、供应商、签名、优先级（0–1000）和日限额（1–100000）")
+	}
+	if req.Provider == Tencent && req.AppID == "" {
+		return kernel.BadAuthRequest("腾讯云需要短信 SDK AppID")
+	}
+	return validateTemplates(req.Provider, req.Templates)
+}
+
+func (s *Service) channelForSave(id string, req ChannelRequest) (*model.SMSChannel, error) {
+	if id == "" {
+		return &model.SMSChannel{ID: kernel.NewID(), CreatedAt: time.Now(), Version: 1}, nil
+	}
+	row, err := s.repo.SMSChannel(id)
+	if err != nil {
+		return nil, kernel.NotFound("短信渠道不存在")
+	}
+	if row.Version != req.Version {
+		return nil, kernel.NewAppError(409, "渠道已被修改，请刷新后重试")
+	}
+	if row.Provider != req.Provider {
+		return nil, kernel.BadAuthRequest("渠道供应商不能修改，请新建渠道")
+	}
+	return row, nil
+}
+
+func (s *Service) updateChannelCredentials(row *model.SMSChannel, accessID, accessKey string) error {
+	if (accessID == "") != (accessKey == "") {
+		return kernel.BadAuthRequest("更换凭据时需同时填写 ID 和密钥")
+	}
+	if accessID != "" {
+		if len(accessID) > 512 || len(accessKey) > 512 {
+			return kernel.BadAuthRequest("凭据长度无效")
+		}
+		encoded, _ := json.Marshal(credentials{ID: accessID, Key: accessKey})
+		var err error
+		row.Credentials, err = s.host.EncryptSecret(string(encoded))
+		if err != nil {
+			return err
+		}
+	}
+	if row.Credentials == "" {
+		return kernel.BadAuthRequest("请填写短信凭据")
+	}
+	return nil
+}
+
 func validateTemplates(provider string, values []Template) error {
 	if len(values) == 0 || len(values) > 3 {
 		return kernel.BadAuthRequest("请配置 1–3 个场景模板")
@@ -234,7 +260,10 @@ func (s *Service) DeleteChannel(actor *model.User, id string) error {
 	if row.Enabled {
 		return kernel.BadAuthRequest("请先停用渠道再删除；发送记录将保留")
 	}
-	return s.repo.DeleteSMSChannel(id)
+	if err := s.repo.DeleteSMSChannel(id); err != nil {
+		return err
+	}
+	return channeladmin.New(s.repo, channeladmin.Deps{}).AppendAdminAudit(actor, "sms.channel.delete", "sms_channel", id, "删除短信渠道", nil)
 }
 func (s *Service) selectChannel(purpose, id string) (*model.SMSChannel, *Template, error) {
 	rows, err := s.repo.SMSChannels()
@@ -381,4 +410,15 @@ func (s *Service) Test(actor *model.User, ctx context.Context, id, purpose, phon
 		return nil, err
 	}
 	return s.sendCode(ctx, purpose, phone, code, id, true)
+}
+
+func (s *Service) TestChannel(actor *model.User, ctx context.Context, id, purpose, phone string) (*model.SMSRecord, error) {
+	if err := s.host.RequireAdmin(actor); err != nil {
+		return nil, err
+	}
+	value, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return nil, err
+	}
+	return s.Test(actor, ctx, id, purpose, phone, fmt.Sprintf("%06d", value.Int64()))
 }

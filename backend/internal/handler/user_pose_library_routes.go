@@ -1,15 +1,17 @@
 package handler
 
 import (
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"time"
-	"yingce/backend/internal/service"
+
+	"yingce/backend/internal/poselibrary"
+
+	"github.com/gin-gonic/gin"
 )
 
-func registerUserPoseLibraryRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerUserPoseLibraryRoutes(r *gin.RouterGroup, users PoseLibraryUserPort, library PoseLibraryPort, runtime RuntimePolicyReader) {
 	r.GET("/pose-library/poses", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -19,7 +21,7 @@ func registerUserPoseLibraryRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		catalog, err := svc.PoseLibraryCatalog(user, service.PoseLibraryCatalogQuery{
+		catalog, err := library.Catalog(user, poselibrary.CatalogQuery{
 			Keyword: c.Query("keyword"), System: c.Query("system"), Category: c.Query("category"), Angle: c.Query("angle"), Page: page, PageSize: pageSize,
 		})
 		if err != nil {
@@ -28,15 +30,15 @@ func registerUserPoseLibraryRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, catalog)
 	})
-	r.GET("/pose-library/items/:id/thumb", func(c *gin.Context) { servePoseLibraryFile(c, svc, service.PoseLibraryFileThumb) })
-	r.GET("/pose-library/items/:id/image", func(c *gin.Context) { servePoseLibraryFile(c, svc, service.PoseLibraryFileImage) })
+	r.GET("/pose-library/items/:id/thumb", func(c *gin.Context) { servePoseLibraryFile(c, users, library, poselibrary.FileThumb) })
+	r.GET("/pose-library/items/:id/image", func(c *gin.Context) { servePoseLibraryFile(c, users, library, poselibrary.FileImage) })
 	r.POST("/pose-library/use", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "pose-library-use:"+user.ID, policy.Request.ResourceImportPerMinute, time.Minute) {
 			return
 		}
@@ -48,7 +50,7 @@ func registerUserPoseLibraryRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		items, err := svc.UsePoseLibraryItems(user, req.IDs)
+		items, err := library.UseItems(user, req.IDs)
 		if err != nil {
 			failService(c, err)
 			return

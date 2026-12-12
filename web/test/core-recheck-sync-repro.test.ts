@@ -263,7 +263,7 @@ test("declarative reference fields keep projected connections through save and r
         ...node("image"),
         type: CanvasNodeType.Image,
         metadata: {
-            generationSpec: {
+            generationSettings: {
                 version: 1,
                 mode: "image",
                 prompt: "雨夜天台的回眸",

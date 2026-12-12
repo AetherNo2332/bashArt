@@ -1,5 +1,8 @@
 # Pi worker 错误恢复方案
 
+> **现状校正（2026-12-11）**：文首「持久化恢复控制器为待实施方案」已过时：`backend/internal/agent/pi/worker_recovery.go` 已实现 `WorkerRecoveryRequest` 等，后端已挂载 `POST /internal-agent/runs/:id/recovery`（`backend/internal/handler/internal_agent.go`）。Worker 仍是 `agent/src/server.ts` 独立进程，经 `/internal-agent` 领取 `engine=pi` 运行。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](./architecture-current-state-2026-12-11.md)。
+
 状态：本次缺陷修复已在本地验证；持久化恢复控制器为待实施方案。未部署生产。
 
 ## 目标与证据边界

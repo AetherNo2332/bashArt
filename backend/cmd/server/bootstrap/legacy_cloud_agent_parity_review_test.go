@@ -1,0 +1,146 @@
+package bootstrap
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"yingce/backend/internal/canvas/contract"
+	"yingce/backend/internal/canvas/references"
+	"yingce/backend/internal/model"
+)
+
+func TestAgentParityDatabaseDrawingReadDoesNotExposeNativeCredentials(t *testing.T) {
+	s, db, _, _ := creationTestService(t)
+	canvas := model.CanvasProject{ID: "review-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"draw","type":"drawing","metadata":{"drawingDocument":{"engine":"excalidraw","snapshot":{"elements":[{"id":"shape","type":"rectangle","customData":{"apiKey":"PRIVATE_NATIVE_SENTINEL"},"link":"https://example.com/?signature=PRIVATE_NATIVE_SENTINEL"}],"files":{}}}}}],"connections":[]}`)
+	result, err := cloudAgentReadDrawing(s.repo, "user", canvas.ID, parityCall("canvas_read_drawing", map[string]any{"nodeId": "draw"}))
+	if err != nil {
+		return // Rejecting an unsafe synced document is also a safe read outcome.
+	}
+	raw, err := json.Marshal(result)
+	if err != nil || strings.Contains(string(raw), "PRIVATE_NATIVE_SENTINEL") {
+		t.Fatal("native drawing read exposed credential metadata or a signed URL")
+	}
+}
+
+func TestAgentParityDatabaseAssetBindingReplacesResultMetadata(t *testing.T) {
+	s, db, _, _ := creationTestService(t)
+	canvas := model.CanvasProject{ID: "review-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"video","type":"video","metadata":{"status":"success","content":"resource:old","previewContent":"old-preview","videoPreview":{"storageKey":"resource:old-preview"},"naturalWidth":20,"naturalHeight":10,"mimeType":"video/old","bytes":99,"durationMs":888,"hasAudio":true,"producedModel":{"name":"old-model"},"taskOfficialStatus":"completed","agentGenerationContinuation":{"status":"completed","taskId":"old-task"},"generationEffectKeys":["old-effect"]}}],"connections":[]}`)
+	for _, item := range []any{
+		&model.Resource{ID: "replacement", UserID: "user", Kind: "video", MimeType: "video/mp4", Width: 640, Height: 480, Size: 200, DurationMs: 1000, Status: model.ResourceStatusReady},
+		&model.Asset{ID: "replacement-asset", UserID: "user", Kind: "video", PayloadJSON: `{"data":{"storageKey":"resource:replacement"}}`},
+	} {
+		if err := db.Create(item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
+	plan, err := prepareCloudAgentAssetBinding(s.repo, "user", canvas.ID, parityCall("canvas_bind_asset", map[string]any{"nodeId": "video", "assetId": "replacement-asset", "snapshotHash": cloudAgentCanvasHash(doc)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := cloudAgentNodeMetadata(creationMaps(plan.Document["nodes"])[0])
+	raw, _ := json.Marshal(meta)
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta["naturalWidth"] != float64(640) || meta["naturalHeight"] != float64(480) || meta["durationMs"] != float64(1000) || meta["bytes"] != float64(200) || meta["mimeType"] != "video/mp4" {
+		t.Fatal("replacement resource metadata was not reflected in canvas fields")
+	}
+	for _, field := range []string{"previewContent", "videoPreview", "hasAudio", "producedModel", "taskOfficialStatus", "agentGenerationContinuation", "generationEffectKeys"} {
+		if _, present := meta[field]; present {
+			t.Errorf("old result or generation identity retained: %s", field)
+		}
+	}
+}
+
+func TestAgentParityDatabaseAssetBindingRejectsCharacterCard(t *testing.T) {
+	s, db, _, _ := creationTestService(t)
+	canvas := model.CanvasProject{ID: "review-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"character","type":"text","metadata":{"workflowKind":"character","characterAssetId":"character-asset","content":"original definition"}}],"connections":[]}`)
+	beforeJSON := mustAppCanvasJSON(t, s.repo, &canvas)
+	if err := db.Create(&model.Asset{ID: "text-asset", UserID: "user", Kind: "text", PayloadJSON: `{"data":{"content":"ordinary text asset"}}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := creationDocument(beforeJSON)
+	if _, err := prepareCloudAgentAssetBinding(s.repo, "user", canvas.ID, parityCall("canvas_bind_asset", map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "character", "assetId": "text-asset"})); err == nil {
+		t.Fatal("ordinary text asset accepted for a character-card variant")
+	}
+	saved, err := s.repo.CanvasProjectForUser("user", canvas.ID)
+	if err != nil || mustAppCanvasJSON(t, s.repo, saved) != beforeJSON {
+		t.Fatal("rejected asset binding changed the character card")
+	}
+}
+
+func TestAgentParityGenerationSourceTextUsesSourceCapability(t *testing.T) {
+	for _, kind := range []string{"text", "markdown"} {
+		t.Run(kind, func(t *testing.T) {
+			spec, err := cloudAgentGenerationSettings(cloudAgentMediaArgs{Mode: "image", SourceNodeID: "source", ChannelID: "channel", ChannelModelKey: "model", Prompt: "draft"}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc := map[string]any{"nodes": []map[string]any{{"id": "source", "type": kind, "metadata": map[string]any{"content": "source body"}}, {"id": "target", "type": "image", "metadata": map[string]any{"generationSettings": spec}}}}
+			if err := storyboardAdapter().ReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err != nil {
+				t.Fatalf("source-text rejected for %s: %v", kind, err)
+			}
+			// Accepting a text source must not grant it media-reference permission.
+			spec.ReferenceBindings[0].Role = "reference"
+			cloudAgentNodeMetadata(creationMaps(doc["nodes"])[1])["generationSettings"] = spec
+			if err := storyboardAdapter().ReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err == nil {
+				t.Fatal("ordinary text source gained media-reference permission")
+			}
+		})
+	}
+}
+
+func TestAgentParityGenerationReferenceCharacter(t *testing.T) {
+	for _, mode := range []string{"image", "video"} {
+		doc := parityDocument(t, `{"nodes":[{"id":"hero","type":"text","metadata":{"workflowKind":"character","characterAssetId":"asset"}},{"id":"target","type":"image","metadata":{"generationSettings":{"version":1,"mode":"image","prompt":"draft","options":{},"referenceBindings":[{"id":"hero-ref","nodeId":"hero","mediaType":"image","role":"reference","order":0,"resolution":"latest"}],"textInputMode":"prompt-only"}}}]}`)
+		target := creationMaps(doc["nodes"])[1]
+		target["type"] = mode
+		cloudAgentNodeMetadata(target)["generationSettings"].(map[string]any)["mode"] = mode
+		if err := storyboardAdapter().ReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err != nil {
+			t.Fatalf("valid character reference rejected for %s: %v", mode, err)
+		}
+	}
+}
+
+func TestAgentParityStoryboardVideoDurationAndCanonicalOptions(t *testing.T) {
+	for _, canonical := range []bool{false, true} {
+		t.Run(map[bool]string{false: "legacy", true: "canonical"}[canonical], func(t *testing.T) {
+			meta := map[string]any{"prompt": "old draft", "seconds": "5"}
+			if canonical {
+				spec, err := cloudAgentGenerationSettings(cloudAgentMediaArgs{Mode: "video", Duration: 5, ChannelID: "channel", ChannelModelKey: "model", Prompt: "old draft"}, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				meta["generationSettings"] = spec
+			}
+			row := map[string]any{"id": "shot", "shotNumber": 1.0, "durationSeconds": 10.0, "videoMotionPrompt": "new row prompt"}
+			nodes := []map[string]any{{"id": "board", "type": "script", "metadata": map[string]any{"storyboard": map[string]any{"rows": []map[string]any{row}}}}, {"id": "video", "type": "video", "metadata": meta}}
+			err := storyboardAdapter().AttachEdge(nodes, map[string]any{"fromNodeId": "board", "fromHandleId": "row:shot", "toNodeId": "video"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if meta["prompt"] != "new row prompt" || row["videoNodeId"] != "video" {
+				t.Fatalf("row attachment did not update the draft prompt: %#v", meta)
+			}
+			if canonical {
+				// 已存合同的节点：时长只落在 generationSettings.options，扁平 seconds 不再是持久化字段。
+				if _, flat := meta["seconds"]; flat {
+					t.Fatalf("seconds must not come back as a flat node field: %#v", meta)
+				}
+				raw, _ := json.Marshal(meta["generationSettings"])
+				spec, err := contract.Decode(raw)
+				if err != nil || spec.Options.DurationSeconds == nil || *spec.Options.DurationSeconds != 10 || spec.Prompt != "new row prompt" {
+					t.Fatalf("canonical next-generation prompt/duration out of sync: %v", err)
+				}
+			} else if meta["seconds"] != "10" {
+				// 无合同的旧节点仍走扁平编辑字段：这是历史文档的迁移入口，不是新写入路径。
+				t.Fatalf("legacy node did not receive the flat duration edit: %#v", meta)
+			}
+		})
+	}
+}

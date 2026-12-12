@@ -30,24 +30,54 @@ type ModelSelection struct {
 }
 
 // Options contains public user choices, not resolved provider configuration.
-// node/task tags are the only mapping between the persisted canvas and task wire names.
+// task/modes tags are the only mapping left: canvas nodes no longer hold any of these
+// values, so there is deliberately no node-side key for them.
+//
+// The field set is exactly generation.CapabilityOptions() with ContractField: true: every
+// model-driven option there must appear here with the same json key and task key, and this
+// struct must not add anything else. TestOptionsMirrorGenerationCatalog enforces both
+// directions, so a canvas-only value cannot re-enter the contract.
+//
+// The canvas fan-out count is deliberately absent: it decides how many tasks the canvas
+// creates, is carried by node metadata.count, and never enters generationSettings.options.
 type Options struct {
-	Size                  *string `json:"size,omitempty" node:"size" task:"size" modes:"image,video"`
-	ImageResolution       *string `json:"imageResolution,omitempty" node:"imageResolution" task:"imageResolution" modes:"image"`
-	ImageParameters       *string `json:"imageParameters,omitempty" node:"imageParameters" task:"imageParameters" modes:"image"`
-	Quality               *string `json:"quality,omitempty" node:"quality" task:"quality" modes:"image"`
-	Count                 *int    `json:"count,omitempty" node:"count" task:"count" modes:"image"`
-	TransparentBackground *bool   `json:"transparentBackground,omitempty" node:"transparentBackground" task:"transparentBackground" modes:"image"`
-	DurationSeconds       *int    `json:"durationSeconds,omitempty" node:"seconds" task:"videoSeconds" modes:"video"`
-	Resolution            *string `json:"resolution,omitempty" node:"vquality" task:"vquality" modes:"video"`
-	GenerateAudio         *bool   `json:"generateAudio,omitempty" node:"generateAudio" task:"videoGenerateAudio" modes:"video"`
-	Watermark             *bool   `json:"watermark,omitempty" node:"watermark" task:"videoWatermark" modes:"video"`
-	AudioVoice            *string `json:"audioVoice,omitempty" node:"audioVoice" task:"audioVoice" modes:"audio"`
-	AudioFormat           *string `json:"audioFormat,omitempty" node:"audioFormat" task:"audioFormat" modes:"audio"`
-	AudioSpeed            *string `json:"audioSpeed,omitempty" node:"audioSpeed" task:"audioSpeed" modes:"audio"`
-	AudioLanguage         *string `json:"audioLanguage,omitempty" node:"audioLanguage" task:"audioLanguage" modes:"audio"`
-	AudioDialect          *string `json:"audioDialect,omitempty" node:"audioDialect" task:"audioDialect" modes:"audio"`
-	AudioInstructions     *string `json:"audioInstructions,omitempty" node:"audioInstructions" task:"audioInstructions" modes:"audio"`
+	Size                  *string `json:"size,omitempty" task:"size" modes:"image,video"`
+	ImageResolution       *string `json:"imageResolution,omitempty" task:"imageResolution" modes:"image"`
+	ImageParameters       *string `json:"imageParameters,omitempty" task:"imageParameters" modes:"image"`
+	Quality               *string `json:"quality,omitempty" task:"quality" modes:"image"`
+	TransparentBackground *bool   `json:"transparentBackground,omitempty" task:"transparentBackground" modes:"image"`
+	DurationSeconds       *int    `json:"durationSeconds,omitempty" task:"videoSeconds" modes:"video"`
+	Resolution            *string `json:"resolution,omitempty" task:"vquality" modes:"video"`
+	GenerateAudio         *bool   `json:"generateAudio,omitempty" task:"videoGenerateAudio" modes:"video"`
+	Watermark             *bool   `json:"watermark,omitempty" task:"videoWatermark" modes:"video"`
+	AudioVoice            *string `json:"audioVoice,omitempty" task:"audioVoice" modes:"audio"`
+	AudioFormat           *string `json:"audioFormat,omitempty" task:"audioFormat" modes:"audio"`
+	AudioSpeed            *string `json:"audioSpeed,omitempty" task:"audioSpeed" modes:"audio"`
+	AudioInstructions     *string `json:"audioInstructions,omitempty" task:"audioInstructions" modes:"audio"`
+}
+
+// LegacyNodeOptionKeys is a frozen snapshot of the flat canvas metadata keys that used to
+// mirror Options through the removed node tags. It is not a compatibility layer: historical
+// canvas documents are migrated from these keys once, and node writes delete them so a flat
+// mirror cannot come back.
+//
+// Count is deliberately absent. It never described a model capability — it tells the canvas
+// how many tasks to fan out — so it stays a canvas node field and never enters
+// generationSettings.options.
+var LegacyNodeOptionKeys = map[string]string{
+	"Size":                  "size",
+	"ImageResolution":       "imageResolution",
+	"ImageParameters":       "imageParameters",
+	"Quality":               "quality",
+	"TransparentBackground": "transparentBackground",
+	"DurationSeconds":       "seconds",
+	"Resolution":            "vquality",
+	"GenerateAudio":         "generateAudio",
+	"Watermark":             "watermark",
+	"AudioVoice":            "audioVoice",
+	"AudioFormat":           "audioFormat",
+	"AudioSpeed":            "audioSpeed",
+	"AudioInstructions":     "audioInstructions",
 }
 
 type ReferenceBinding struct {
@@ -61,7 +91,7 @@ type ReferenceBinding struct {
 	Resolution  string `json:"resolution" enum:"latest,snapshot"`
 }
 
-type GenerationSpec struct {
+type GenerationSettings struct {
 	Version           int                `json:"version"`
 	Mode              string             `json:"mode" enum:"image,video,audio"`
 	Prompt            string             `json:"prompt"`
@@ -92,15 +122,15 @@ func (s ModelSelection) Validate() error {
 	return nil
 }
 
-func (s GenerationSpec) Validate() error {
+func (s GenerationSettings) Validate() error {
 	if s.Version != GenerationVersion {
-		return invalid("generationSpec.version", "生成合同版本不受支持")
+		return invalid("generationSettings.version", "生成合同版本不受支持")
 	}
 	if s.Mode != "image" && s.Mode != "video" && s.Mode != "audio" {
-		return invalid("generationSpec.mode", "未知生成模式")
+		return invalid("generationSettings.mode", "未知生成模式")
 	}
 	if utf8.RuneCountInString(s.Prompt) > MaxPromptRunes {
-		return invalid("generationSpec.prompt", "提示词超过长度限制")
+		return invalid("generationSettings.prompt", "提示词超过长度限制")
 	}
 	if s.ModelSelection != nil {
 		if err := s.ModelSelection.Validate(); err != nil {
@@ -108,7 +138,7 @@ func (s GenerationSpec) Validate() error {
 		}
 	}
 	if s.TextInputMode != "prompt-only" && s.TextInputMode != "append-sources" {
-		return invalid("generationSpec.textInputMode", "未知文本输入模式")
+		return invalid("generationSettings.textInputMode", "未知文本输入模式")
 	}
 	value, typ := reflect.ValueOf(s.Options), reflect.TypeOf(s.Options)
 	for i := 0; i < typ.NumField(); i++ {
@@ -122,9 +152,6 @@ func (s GenerationSpec) Validate() error {
 	}
 	if s.Options.DurationSeconds != nil && *s.Options.DurationSeconds < 0 {
 		return invalid("options.durationSeconds", "时长不能为负数")
-	}
-	if s.Options.Count != nil && *s.Options.Count < 1 {
-		return invalid("options.count", "数量必须为正整数")
 	}
 	if s.Options.ImageParameters != nil {
 		var parameters map[string]any
@@ -172,16 +199,16 @@ func (s GenerationSpec) Validate() error {
 	return nil
 }
 
-func Decode(data []byte) (GenerationSpec, error) {
-	var spec GenerationSpec
+func Decode(data []byte) (GenerationSettings, error) {
+	var spec GenerationSettings
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&spec); err != nil {
-		return spec, invalid("generationSpec", err.Error())
+		return spec, invalid("generationSettings", err.Error())
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return spec, invalid("generationSpec", "必须是单个对象")
+		return spec, invalid("generationSettings", "必须是单个对象")
 	}
 	return spec, spec.Validate()
 }
@@ -252,9 +279,13 @@ func (o Options) TaskConfig() map[string]any {
 	return result
 }
 
-// NodeMetadata projects the editable specification into the existing canvas wire
-// format. The mirror fields keep existing renderers working; all conversions live here.
-func (s GenerationSpec) NodeMetadata() (map[string]any, error) {
+// NodeMetadata projects the specification into the canvas wire format it actually owns:
+// the canonical contract plus the prompt text and the model identity handles the canvas
+// still needs for display and for the model picker.
+//
+// Option values are deliberately absent. They are model-capability decisions resolved at
+// generation admission, so mirroring them onto the node created a second, stale truth.
+func (s GenerationSettings) NodeMetadata() (map[string]any, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
@@ -266,18 +297,7 @@ func (s GenerationSpec) NodeMetadata() (map[string]any, error) {
 	if err := json.Unmarshal(encoded, &stored); err != nil {
 		return nil, err
 	}
-	result := map[string]any{"generationSpec": stored, "prompt": s.Prompt, "composerContent": s.Prompt}
-	value, typ := reflect.ValueOf(s.Options), reflect.TypeOf(s.Options)
-	for i := 0; i < typ.NumField(); i++ {
-		if value.Field(i).IsNil() {
-			continue
-		}
-		fieldValue := value.Field(i).Elem().Interface()
-		if typ.Field(i).Tag.Get("node") != "count" {
-			fieldValue = fmt.Sprint(fieldValue)
-		}
-		result[typ.Field(i).Tag.Get("node")] = fieldValue
-	}
+	result := map[string]any{"generationSettings": stored}
 	if selection := s.ModelSelection; selection != nil {
 		if selection.Kind == "logical" {
 			result["logicalModelId"] = selection.LogicalModelID
@@ -298,7 +318,7 @@ func (s GenerationSpec) NodeMetadata() (map[string]any, error) {
 // newly-added generation input cannot silently bypass admission.
 func NodeGenerationProjection(metadata map[string]any) (map[string]any, error) {
 	result := map[string]any{}
-	if raw, exists := metadata["generationSpec"]; exists {
+	if raw, exists := metadata["generationSettings"]; exists {
 		encoded, err := json.Marshal(raw)
 		if err != nil {
 			return nil, err
@@ -307,21 +327,21 @@ func NodeGenerationProjection(metadata map[string]any) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		result["generationSpec"] = spec
+		result["generationSettings"] = spec
 	}
+	// Explicit, hand-written allow-list. It used to be extended from the Options node tags,
+	// which is exactly the mapping that was removed: option values are no longer node
+	// metadata, so any key that still carries one falls through to extensions below and
+	// keeps invalidating prepared generations until the legacy document is migrated.
 	known := map[string]struct{}{
-		"generationSpec": {}, "prompt": {}, "composerContent": {}, "model": {},
+		"generationSettings": {}, "prompt": {}, "model": {},
 		"logicalModelId": {}, "channelId": {}, "channelModelKey": {},
 		"videoStartFrameNodeId": {}, "videoEndFrameNodeId": {},
 		"videoEditOperation": {}, "referenceNodeIds": {},
 	}
-	typ := reflect.TypeOf(Options{})
-	for i := 0; i < typ.NumField(); i++ {
-		known[typ.Field(i).Tag.Get("node")] = struct{}{}
-	}
 	for key, value := range metadata {
 		if _, exists := known[key]; exists {
-			if key != "generationSpec" {
+			if key != "generationSettings" {
 				result[key] = value
 			}
 			continue

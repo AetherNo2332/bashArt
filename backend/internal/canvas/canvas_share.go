@@ -36,7 +36,7 @@ type PublicCanvasShare struct {
 }
 
 var publicCanvasMetadataKeys = map[string]bool{
-	"content": true, "composerContent": true, "prompt": true, "status": true, "fontSize": true,
+	"content": true, "prompt": true, "status": true, "fontSize": true,
 	"generationMode": true, "generationType": true, "model": true, "size": true, "quality": true, "transparentBackground": true,
 	"count": true, "seconds": true, "vquality": true, "generateAudio": true, "watermark": true,
 	"audioVoice": true, "audioFormat": true, "audioSpeed": true, "audioInstructions": true,
@@ -293,7 +293,7 @@ func publicCanvasNode(value any, token string, allowedResources map[string]bool)
 		publicMetadata[key] = scrubPublicCanvasValue(value)
 	}
 	bindings := metadata["inputBindings"]
-	if spec, ok := metadata["generationSpec"].(map[string]any); ok {
+	if spec, ok := metadata["generationSettings"].(map[string]any); ok {
 		bindings = spec["referenceBindings"]
 	}
 	if publicBindings := publicCanvasNodeBindings(bindings); len(publicBindings) > 0 {

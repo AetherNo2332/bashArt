@@ -22,7 +22,6 @@ export function createPortraitTextureNode(source: CanvasNodeData, id: string): C
         height: source.height,
         metadata: {
             prompt: "@图片1",
-            composerContent: "@图片1",
             generationType: "edit",
             portraitTexture: source.metadata?.portraitTexture,
         },
@@ -38,7 +37,6 @@ export function createNineGridNode(source: CanvasNodeData, id: string, toolId: n
         height: source.height,
         metadata: {
             prompt: `@[node:${source.id}] @[tool:${type}:${toolId}:${encodeURIComponent(label)}:${icon}]`,
-            composerContent: `@[node:${source.id}] @[tool:${type}:${toolId}:${encodeURIComponent(label)}:${icon}]`,
             generationType: "edit",
         },
     };

@@ -1,5 +1,8 @@
 # S5 施工：配置、策略设置与 Feature 快照
 
+> **现状校正（2026-12-11）**：本文是 S5 施工合同快照。落地包为 `backend/internal/config`、`backend/internal/policysettings`（含 `responseinterception`、`secret`、`websearch`）、`backend/internal/storage/settingsapp`；`internal/app` 已删除（step 18，`9aada8da2`）。§迁移编号「不得占用 v75 及之后 Agent 保留段」已被 v78 取代：fork Agent 运行时迁移固定为 v78（`migrations_agent.go`，checksum `sha256:fork-agent-runtime-v78-20261029`），新迁移在其后编号。
+> 当前权威描述见 [影策当前架构（2026-12-11 实测）](../architecture-current-state-2026-12-11.md)。
+
 > 上位总纲：[基础能力前置总纲](../foundational-capability-prerequisites.md)
 > 施工编排：[基础能力施工分工编排](README.md)
 > 串行裁决：本面主要落点不是文件锁；跨面接线可做最小改动并登记，完成本面当前阶段即停。
@@ -220,7 +223,7 @@ type ErrStoreUnavailable struct {
 
 `system_settings` 当前只有 `key/value_json/updated_by/created_at/updated_at`，没有 revision。S5 的写合同依赖数据层提供：
 
-- `model.SystemSetting.Revision int64`，非空、默认 0；迁移号由 database owner 在下一个可用迁移中分配，不得占用 v75 及之后的 Agent 保留段。
+- `model.SystemSetting.Revision int64`，非空、默认 0；迁移号由 database owner 在下一个可用迁移中分配，不得占用 Agent 保留段（当时写作「v75 及之后」；2026-12-11 实测 fork Agent 运行时已用到 **v78**，上游到 v77，见 `architecture-current-state-2026-12-11.md` §9）。
 - repository 提供按 key 集合单语句读取（供快照一致性）和条件更新/删除：
 
 ```go
@@ -434,7 +437,7 @@ func PolicySnapshotFrom(ctx context.Context) (PolicySnapshot, bool)
 **外部前置 D1（不在 S5 主要落点）**
 
 - `model.SystemSetting` 增加 `Revision int64`。
-- database owner 添加迁移；不占用 v75 及之后 Agent 保留段。
+- database owner 添加迁移；不占用 Agent 保留段（原文「v75 及之后」为当日边界；2026-12-11 实测已用到 v78）。
 - repository 增加 `SystemSettingsByKeys`、`CompareAndSwapSystemSetting`、`DeleteSystemSettingCAS`，并保证条件更新 + 审计同事务。
 - Reset 的 revision 单调方案确定（推荐软删除/墓碑或写默认值 + revision+1），不能 delete 后归零。
 

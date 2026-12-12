@@ -1,7 +1,6 @@
 package service
 
 import (
-	"yingce/backend/internal/app"
 	dramadomain "yingce/backend/internal/drama"
 )
 
@@ -28,10 +27,10 @@ type (
 	SetDramaCastImageRequest      = dramadomain.SetDramaCastImageRequest
 	AdoptDramaSegmentVideoRequest = dramadomain.AdoptDramaSegmentVideoRequest
 	DramaCanvasAssetsRequest      = dramadomain.DramaCanvasAssetsRequest
-	DramaArchive                  = app.DramaArchive
-	DramaJianyingDraftRequest     = app.DramaJianyingDraftRequest
-	DramaAssetPackageRequest      = app.DramaAssetPackageRequest
-	DramaAssetSchemeCatalog       = app.DramaAssetSchemeCatalog
+	DramaArchive                  = dramadomain.DramaArchive
+	DramaJianyingDraftRequest     = dramadomain.DramaJianyingDraftRequest
+	DramaAssetPackageRequest      = dramadomain.DramaAssetPackageRequest
+	DramaAssetSchemeCatalog       = dramadomain.DramaAssetSchemeCatalog
 	DramaSummary                  = dramadomain.DramaSummary
 	DramaDraftView                = dramadomain.DramaDraftView
 	DramaModelCatalog             = dramadomain.DramaModelCatalog
