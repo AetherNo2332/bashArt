@@ -1,6 +1,6 @@
 # Agent SDK 2.0 接口设计
 
-状态：接口设计稿，与代码分支 `codex/agent-sdk-v2` 的 `412d6ae64` 同步。目标与边界见 [Agent SDK 2.0 设计草案](./agent-sdk-v2.md)。本文只描述已经落地或已定型的接口，不把计划中的接线写成现状。
+本文以 `codex/agent-sdk-v2` 的 `412d6ae64` 为实现快照。第 5 节描述统一面板的目标接口，第 6.4 节说明现有 Runtime 的迁移边界。会话规则见 [Agent SDK 2.0 设计草案](./agent-sdk-v2.md)。
 
 ## 1. 包边界
 
@@ -9,7 +9,7 @@
 | `backend/internal/agent/sdk` | 业务方唯一需要 import 的合同包 | 只依赖标准库与 `identity`；不 import 业务域、持久化、Host 或 Agent 内核子包 |
 | `backend/internal/agent/sdkapp` | 生产桥：注册计划、执行闸门、上下文运行器、会话适配 | 依赖 `sdk`、`agent/context`、`agent/sessioncontrol`、`identity` |
 | `backend/internal/agent/context` | 预算、去重、来源与装配 | 依赖 `sdk`，不依赖业务域 |
-| `backend/internal/agent/sessioncontrol` | `sdk.Runtime` 的会话实现 | 通过窄端口访问消息、运行与审批 |
+| `backend/internal/agent/sessioncontrol` | Agent 内部会话控制，现阶段实现 `sdk.Runtime` | 通过窄端口访问消息、运行与审批 |
 | `backend/internal/library/agentadapter` | 验收消费者：只注册工具与上下文提供器 | 只依赖 `sdk`、`library`、`identity` |
 | `backend/cmd/server` | 启动时直接注入独立服务与存储端口 | Runtime 禁止依赖 `bootstrap.Host`，包括捕获 Host 的闭包和方法值 |
 
@@ -133,46 +133,58 @@ type Fragment struct {
 
 业务方不能指定模型消息角色、插入位置、系统指令或历史切点。`RunProvider` 执行单个提供器；`sdkapp.ProviderRunner` 负责按声明顺序、预算与去重运行整组。
 
-## 5. 会话与运行
+## 5. 统一面板与管理接口
 
-```go
-type Runtime interface {
-    Open(ctx context.Context, request OpenRequest) (Run, error)
-    Send(ctx context.Context, request SendRequest) (SendResult, error)
-    Subscribe(ctx context.Context, request SubscribeRequest) (EventReader, error)
-    Decide(ctx context.Context, request Decision) error
-    Cancel(ctx context.Context, request CancelRequest) error
-}
+### 5.1 业务页面只传作用域和选择
+
+```tsx
+<AgentPanel scope={{ type: "canvas", id: canvasId }} selection={selectedNodes} />
+<AgentPanel scope={{ type: "drama", id: projectId }} selection={selectedEpisode} />
+<AgentPanel scope={{ type: "platform", id: "self" }} />
 ```
 
+以上为三个页面各自的接入示例。页面不传 `UserID`、`Owner`、`SessionID` 或 `RunID`。`selection` 是可选定位信息，面板按本轮发送时的值取快照。服务端从可信上下文取得用户身份，按作用域解析允许使用的定义并校验访问权。`self` 始终由当前登录身份解析。
+
+### 5.2 面板独占的管理 API
+
+以下是 Agent 管理服务的目标方法，供统一面板通过公共 HTTP 客户端调用。业务接入 SDK 只面向工具和上下文提供器，不要求业务方实现或调用这些方法。
+
+| 门面 | 方法 | 面板行为 |
+| --- | --- | --- |
+| `Sessions` | `Create`、`List`、`Get`、`History`、`Rename`、`Archive`、`Delete` | 加载当前作用域下的会话，管理最近使用的会话和历史。`Create` 由首发事务调用 |
+| `Messages` | `Send`、`Queue`、`Withdraw` | 提交首条消息或续聊，查看队列，撤回尚未投递的消息 |
+| `Runs` | `Get`、`Subscribe`、`Decide`、`Cancel` | 查询具体运行，按游标续读事件，处理审批与取消 |
+
+`Owner + ScopeType + ScopeID + DefinitionID` 定位会话集合。后端给每段对话分配独立的 `SessionID`，给每次执行分配 `RunID`。Pi 会话标识只在内核和 Worker 之间使用。所有查询与变更都按当前主体复核会话、消息和运行的归属关系。
+
+### 5.3 首发与续聊
+
 ```go
-type OpenRequest struct {
-    Principal         identity.Principal
-    Scope             Scope
-    DefinitionID      string
-    DefinitionVersion int
+// 管理 API 的目标 DTO，字段名用于说明面板与后端的交互。
+type ScopeRef struct {
+    Type string
+    ID   string
 }
 
 type SendRequest struct {
-    RunID          string
-    IdempotencyKey string `json:"idempotencyKey"`
+    Scope          ScopeRef
+    SessionID      string // 新对话首发留空，续聊必填
+    IdempotencyKey string
     Text           string
     Selection      Selection
 }
 
-type Decision struct {
-    RunID      string
-    ApprovalID string
-    Approved   bool
+type SendResult struct {
+    SessionID string
+    MessageID string
+    RunID     string // 排队尚未启动时可为空
 }
 ```
 
-- `Scope` 由 `Owner`、`BusinessType`、`BusinessID` 组成；用户 ID 不能替代 `OwnerScope`。
-- `OpenRequest` 是 Go 内部合同。对外请求只提交业务定位信息和定义选择。服务端从认证上下文取得主体，填入 `Principal` 和 `Scope.Owner`。已有值不一致时拒绝请求。客户端不能提交这两项作为身份证明。
-- 每个入口重新校验运行归属；空主体、空 Owner、跨账号、跨作用域均拒绝。
-- `Subscribe` 的 `After` 是事件游标；`sessionevent.Reader` 使用事件 seq，重连严格续读。
-- `Send` 的幂等键由调用方生成；同键重试只产生一条消息。
-- `Decision` 只表达批准或拒绝；审批记录已绑定具体目标、操作 ID 与参数摘要。
+1. 点击新建只重置面板草稿。首次发送由面板生成幂等键，后端在一个事务中记录首发请求、创建会话并接收消息。提交后才能调度执行。
+2. 首发响应丢失时，面板用相同作用域、消息内容、选择和幂等键重试。后端按账户、业务类型、业务对象和首发键找回原会话与消息，重试前重新授权。同键不同请求返回 `conflict`。另开对话使用新键。
+3. 续聊按会话隔离幂等键。请求作用域和原绑定不一致时拒绝，不允许切换归属。已归档、删除中或不可访问的会话不能接收新消息。
+4. 面板按运行保存最后消费的事件序号，`Subscribe` 的 `After` 严格续读。切换作用域或账号时废弃旧订阅和迟到响应。审批使用 `RunID` 和 `ApprovalID`，不重新读取页面选择作为执行目标。
 
 ## 6. 生产桥 `sdkapp`
 
@@ -269,7 +281,9 @@ func (r *ProviderRunner) Run(ctx context.Context, turn sdk.Turn, providers []sdk
 
 `ProviderResult` 含有序 `Fragments`、`Omitted`、`Limit`、`Used`。必需项失败返回 `ProviderFailure`，定位到提供器、阶段与索引，且不返回部分输出；可选项失败或超预算记录省略原因。
 
-### 6.4 会话适配
+### 6.4 现有 Runtime 的迁移边界
+
+`412d6ae64` 中 `sdk.Runtime.Open` 返回 `Run`，`sdk.SendRequest` 仍要求 `RunID`。下列接口记录该实现快照。目标设计将 `Runtime`、`OpenRequest`、`SendRequest`、`SubscribeRequest`、`Decision` 和 `CancelRequest` 归入 Agent 内部管理合同，业务方无需依赖它们。
 
 ```go
 type SessionRuntime interface {
@@ -280,12 +294,12 @@ type SessionRuntime interface {
 func NewRuntime(inner SessionRuntime) (*Runtime, error)
 ```
 
-`sdkapp.Runtime` 校验服务端主体并调用 `sessioncontrol.Runtime`。下表为目标接线，详见[身份与授权设计](./agent-sdk-v2.md#51-谁在操作数据归谁可以做什么)。
+`sdkapp.Runtime` 校验服务端主体并调用 `sessioncontrol.Runtime`。迁移时由下列独立服务承接管理入口，详见[身份与授权设计](./agent-sdk-v2.md#51-谁在操作数据归谁可以做什么)。
 
 | 入口 | 直接依赖 | 校验位置 |
 | --- | --- | --- |
-| `Open` | 身份与目标授权服务、会话存储 | 校验当前主体、业务对象及定义，保存授权后的绑定 |
-| `Send` | 会话查询、消息队列 | 按当前账户加载绑定，复核目标访问权，按会话隔离幂等键 |
+| `Sessions` | 身份与目标授权服务、会话存储 | 按当前账户加载列表、历史和归属，首发时保存授权后的绑定 |
+| `Messages.Send` | 会话存储、消息队列 | 校验访问权，按第 5.3 节区分首发和续聊的幂等范围 |
 | `Subscribe` | 运行事件读取器 | 按归属和运行读取，每次续读复核权限，游标只定位进度 |
 | `Decide` | 审批事务服务 | 在授权运行内查找审批，校验决定权和原操作，按版本提交 |
 | `Cancel` | 运行控制服务 | 复核运行归属和取消权限，再提交状态变更 |
@@ -340,8 +354,8 @@ func (a *Adapter) contextProviders() []sdk.Provider {
 
 ### 8.1 读取
 
-1. `Open` 绑定主体、作用域、定义版本。
-2. `Send` 提交真人消息与选择；`IdempotencyKey` 去重。
+1. 统一面板按作用域恢复会话或展示空白草稿。
+2. `Messages.Send` 提交真人消息与选择，首发时创建会话，续聊携带 `SessionID`。运行开始时冻结定义版本。
 3. 内核在首步前运行 `OnTurn` 提供器，`selection` 注入选中章节。
 4. 模型请求 `library_read_document`。
 5. `sdkapp.Executor` 校验参数，调用业务读取，返回 `Visible` 与 `Observation`。
@@ -368,7 +382,7 @@ func (a *Adapter) contextProviders() []sdk.Provider {
 | --- | --- |
 | SDK 定义、工具、Schema、严格参数校验 | ✅ 已落地并有单测 |
 | 上下文 Builder、预算、去重、提供器运行器 | ✅ 已落地并有单测 |
-| 会话 Runtime、事件游标、调度键 | ✅ 已落地并有单测 |
+| 现有 Runtime、事件游标、调度键 | 已有单测，统一面板的三组管理接口和延迟建会话仍待实现 |
 | 书架只读 + 审批改名 + 跨账号负例 | ✅ 外部测试包通过 |
 | Go 侧 Pi 步骤、工具批次和审批 | `bootstrap` 测试夹具使用旧 Host，只证明过渡路径 |
 | SDK 工具注册 | `sdkapp.Registration` 已有实现，生产尚未注册具体业务 |
@@ -379,7 +393,7 @@ func (a *Adapter) contextProviders() []sdk.Provider {
 | 真实 Worker 跨进程 smoke | ⏳ 未执行 |
 | 旧 `canvas/agentadapter` 退役 | ⏳ 等新消费者切换后整批删除 |
 
-已知缺口：`Open` 没有初始提示词；`Decision` 没有 reason；非画布选择不能写入 `FocusNodeIDs`；业务审批预览需要通用生成器。这些在接线片中解决，不在本文假装已完成。
+迁移时用首条真人消息启动运行，禁止合成占位提示词。面板的选择定位需覆盖多选和单选，非画布选择不得写入 `FocusNodeIDs`。现有 `Decision` 尚无 `reason` 字段。
 
 ## 10. 验收与守卫
 
