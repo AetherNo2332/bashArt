@@ -11,7 +11,7 @@
 | `backend/internal/agent/context` | 预算、去重、来源与装配 | 依赖 `sdk`，不依赖业务域 |
 | `backend/internal/agent/sessioncontrol` | `sdk.Runtime` 的会话实现 | 通过窄端口访问消息、运行与审批 |
 | `backend/internal/library/agentadapter` | 验收消费者：只注册工具与上下文提供器 | 只依赖 `sdk`、`library`、`identity` |
-| `backend/cmd/server/bootstrap` | 组合根：把 Host 能力适配成 `sdkapp` 端口 | 不进入 `sdk`；不复制 Host |
+| `backend/cmd/server` | 启动时直接注入独立服务与存储端口 | Runtime 禁止依赖 `bootstrap.Host`，包括捕获 Host 的闭包和方法值 |
 
 `agent` 根包仍是第三个根，不 import `canvas`、`drama`、`shortplay`、`ecommerce*`、`platform`、`creationplatform`。业务适配器只能依赖 `sdk`，不能依赖 `sdkapp` 的内部实现。
 
@@ -168,7 +168,7 @@ type Decision struct {
 ```
 
 - `Scope` 由 `Owner`、`BusinessType`、`BusinessID` 组成；用户 ID 不能替代 `OwnerScope`。
-- 身份从服务端上下文取得；`Open` 中调用方自带的主体只能与服务端一致，不能覆盖。
+- `OpenRequest` 是 Go 内部合同。对外请求只提交业务定位信息和定义选择。服务端从认证上下文取得主体，填入 `Principal` 和 `Scope.Owner`。已有值不一致时拒绝请求。客户端不能提交这两项作为身份证明。
 - 每个入口重新校验运行归属；空主体、空 Owner、跨账号、跨作用域均拒绝。
 - `Subscribe` 的 `After` 是事件游标；`sessionevent.Reader` 使用事件 seq，重连严格续读。
 - `Send` 的幂等键由调用方生成；同键重试只产生一条消息。
@@ -208,7 +208,7 @@ type ToolPlan struct {
 }
 ```
 
-`PlanRegistry(registry, executor, options)` 生成计划；`PlanSnapshot` 按注册顺序冻结。Host 只把 `DefinitionPlan`/`ToolPlan` 映射成自己的注册结构，不复制工具执行逻辑。
+`PlanRegistry(registry, executor, options)` 生成计划，`PlanSnapshot` 按注册顺序冻结。目标实现由 Agent 内核直接消费计划。进程级工具声明只记录静态能力，不能替代当前运行的目录、身份和对象授权。
 
 ### 6.2 执行闸门
 
@@ -255,7 +255,7 @@ type Receipt struct {
 4. 校验 `Visible` 是合法 JSON。
 5. 通过 `ReceiptPort` 记录恰好一次回执。
 
-默认审批 hash 是 `SHA-256(工具名 + json.Compact(参数))`；Host 可注入 `WithCallHash` 复用既有审批记录。
+默认审批摘要使用工具名和 `json.Compact` 处理过的参数。摘要只校验调用内容。`ApprovalPort` 必须按已授权的运行、作用域和操作 ID 查找当前决定，并核对冻结定义与工具版本。单凭摘要相同不能跨运行使用审批。
 
 ### 6.3 上下文运行器
 
@@ -280,7 +280,17 @@ type SessionRuntime interface {
 func NewRuntime(inner SessionRuntime) (*Runtime, error)
 ```
 
-`Runtime` 只做主体校验与转发，不复制 Host、运行记录或审批逻辑。`sessioncontrol.Runtime` 是它的实现。
+`sdkapp.Runtime` 校验服务端主体并调用 `sessioncontrol.Runtime`。下表为目标接线，详见[身份与授权设计](./agent-sdk-v2.md#51-谁在操作数据归谁可以做什么)。
+
+| 入口 | 直接依赖 | 校验位置 |
+| --- | --- | --- |
+| `Open` | 身份与目标授权服务、会话存储 | 校验当前主体、业务对象及定义，保存授权后的绑定 |
+| `Send` | 会话查询、消息队列 | 按当前账户加载绑定，复核目标访问权，按会话隔离幂等键 |
+| `Subscribe` | 运行事件读取器 | 按归属和运行读取，每次续读复核权限，游标只定位进度 |
+| `Decide` | 审批事务服务 | 在授权运行内查找审批，校验决定权和原操作，按版本提交 |
+| `Cancel` | 运行控制服务 | 复核运行归属和取消权限，再提交状态变更 |
+
+`RuntimePorts` 的实现由对应服务提供。组合根只传入具体实例，不绑定 Host 方法。无 HTTP 请求的 Pi 接管可复用 `sessionprincipal.ForRun` 的账户与租约检查，再核验当前业务目标授权。Worker 身份不能代替用户授权。
 
 ## 7. 书架消费者示例
 
@@ -360,8 +370,9 @@ func (a *Adapter) contextProviders() []sdk.Provider {
 | 上下文 Builder、预算、去重、提供器运行器 | ✅ 已落地并有单测 |
 | 会话 Runtime、事件游标、调度键 | ✅ 已落地并有单测 |
 | 书架只读 + 审批改名 + 跨账号负例 | ✅ 外部测试包通过 |
-| SDK 真实 Go + Pi 首步/工具批次/审批/重放验收 | ✅ `cmd/server/bootstrap` 测试通过 |
-| 生产 Host 注册桥 | ✅ 通用 `sdkapp.Registration` 已落地；生产尚未注册具体业务 |
+| Go 侧 Pi 步骤、工具批次和审批 | `bootstrap` 测试夹具使用旧 Host，只证明过渡路径 |
+| SDK 工具注册 | `sdkapp.Registration` 已有实现，生产尚未注册具体业务 |
+| 独立 Runtime | 待直接装配窄端口并完成无 Host 验收，禁止将旧测试夹具提升为生产接线 |
 | 通用业务写审批 | ✅ `runops.BusinessWriteApproval` 已落地；画布/媒体旧路径保持原样 |
 | 上下文提供器接入 Pi 模型步 | ⏳ 未接线；当前只有运行器与测试调用 |
 | Worker 工具目录/制品同步 | ⏳ 未接线；`agent/harness` 未改 |
@@ -373,7 +384,7 @@ func (a *Adapter) contextProviders() []sdk.Provider {
 ## 10. 验收与守卫
 
 - 单元测试：`go test ./internal/agent/sdk ./internal/agent/sdkapp ./internal/agent/context ./internal/agent/sessioncontrol ./internal/library/...`
-- 真实链路：`go test ./cmd/server/bootstrap -run 'TestAgentSDK' -count=1`
+- 旧路径回归使用 `go test ./cmd/server/bootstrap -run 'TestAgentSDK' -count=1`。独立 Runtime 验收不得构造 Host，真实 Worker 跨进程验收另行执行。
 - 架构守卫：`go test ./internal/architecture -count=1`；`sdk` 不得 import 业务域或内核子包。
 - 工具合同变化时同步 `agent/harness/TOOL_SCHEMA.json`、`ToolSchemaVersion`、`DirectoryVersion` 与 Worker 契约测试；本文不授权升版。
 - 每个旧入口在替代路径通过对应验收后随调用点删除；禁止保留双写路径或第二份回执实现。
