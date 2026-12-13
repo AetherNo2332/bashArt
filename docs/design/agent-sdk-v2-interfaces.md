@@ -1,6 +1,6 @@
 # Agent SDK 2.0 接口设计
 
-状态：接口设计稿，与代码分支 `codex/agent-sdk-v2` 的 `80c3d90a4` 同步。目标与边界见 [Agent SDK 2.0 设计草案](./agent-sdk-v2.md)。本文只描述已经落地或已定型的接口，不把计划中的接线写成现状。
+状态：接口设计稿，与代码分支 `codex/agent-sdk-v2` 的 `412d6ae64` 同步。目标与边界见 [Agent SDK 2.0 设计草案](./agent-sdk-v2.md)。本文只描述已经落地或已定型的接口，不把计划中的接线写成现状。
 
 ## 1. 包边界
 
@@ -361,8 +361,8 @@ func (a *Adapter) contextProviders() []sdk.Provider {
 | 会话 Runtime、事件游标、调度键 | ✅ 已落地并有单测 |
 | 书架只读 + 审批改名 + 跨账号负例 | ✅ 外部测试包通过 |
 | SDK 真实 Go + Pi 首步/工具批次/审批/重放验收 | ✅ `cmd/server/bootstrap` 测试通过 |
-| 生产 Host 注册桥 | ⏳ 通用桥施工中；书库不注册进生产 |
-| 通用业务写审批 | ⏳ `runops` 施工中；当前画布/媒体路径保持原样 |
+| 生产 Host 注册桥 | ✅ 通用 `sdkapp.Registration` 已落地；生产尚未注册具体业务 |
+| 通用业务写审批 | ✅ `runops.BusinessWriteApproval` 已落地；画布/媒体旧路径保持原样 |
 | 上下文提供器接入 Pi 模型步 | ⏳ 未接线；当前只有运行器与测试调用 |
 | Worker 工具目录/制品同步 | ⏳ 未接线；`agent/harness` 未改 |
 | 真实 Worker 跨进程 smoke | ⏳ 未执行 |
