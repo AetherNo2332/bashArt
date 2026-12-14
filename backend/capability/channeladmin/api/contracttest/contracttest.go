@@ -1,0 +1,425 @@
+// Package contracttest exercises capability/channeladmin against its api.Deps
+// with an in-memory store. It never touches SQL, HTTP or a credential store.
+package contracttest
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"bashart/backend/capability/channeladmin/api"
+)
+
+// Bundle is the four consumer-facing contracts of channeladmin.
+type Bundle struct {
+	Directory   api.Directory
+	Admin       api.Admin
+	CallLogger  api.CallLogger
+	Credentials api.CredentialReader
+}
+
+// Memory is an in-memory Store + Audit double. It deliberately stores secrets
+// because it stands in for SQL; assertions verify they never reach Channel.
+type Memory struct {
+	mu       sync.Mutex
+	channels map[string]api.ChannelWrite
+	models   map[string]api.ChannelModel
+	tiers    map[string]api.PriceTier
+	logs     []api.ApiCallLog
+	audits   int
+	newID    int
+}
+
+// NewMemory returns an empty double.
+func NewMemory() *Memory {
+	return &Memory{
+		channels: map[string]api.ChannelWrite{}, models: map[string]api.ChannelModel{}, tiers: map[string]api.PriceTier{},
+	}
+}
+
+// Deps returns the complete fake dependency bundle.
+func (m *Memory) Deps() api.Deps {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	return api.Deps{
+		Store: m, Audit: m, Now: func() time.Time { return now },
+		NewID: func() (string, error) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.newID++
+			return "id-" + string(rune('a'+m.newID-1)), nil
+		},
+	}
+}
+
+// Audits reports how many audited mutations the module recorded.
+func (m *Memory) Audits() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.audits
+}
+
+// Record implements api.Audit.
+func (m *Memory) Record(_ context.Context, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if actor == "" || action == "" || targetType == "" {
+		return errors.New("bad audit entry")
+	}
+	m.audits++
+	return nil
+}
+
+// CreateChannel implements api.Store.
+func (m *Memory) CreateChannel(_ context.Context, ch api.ChannelWrite) (api.Channel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, exists := m.channels[ch.ID]; exists {
+		return api.Channel{}, api.ErrConflict
+	}
+	m.channels[ch.ID] = ch
+	return displayOf(ch), nil
+}
+
+func displayOf(ch api.ChannelWrite) api.Channel {
+	return api.Channel{ID: ch.ID, UserID: ch.UserID, Scope: ch.Scope, Enabled: ch.Enabled, Name: ch.Name,
+		SortOrder: ch.SortOrder, BaseURL: ch.BaseURL, APIFormat: ch.APIFormat, ConcurrencyLimit: ch.ConcurrencyLimit,
+		ProxyURL: ch.ProxyURL, ModelsJSON: ch.ModelsJSON, RetiredModelsJSON: ch.RetiredModelsJSON,
+		CatalogProviderID: ch.CatalogProviderID, CreatedAt: ch.CreatedAt, UpdatedAt: ch.UpdatedAt}
+}
+
+// UpdateChannel implements api.Store.
+func (m *Memory) UpdateChannel(_ context.Context, ch api.ChannelWrite) (api.Channel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old, ok := m.channels[ch.ID]
+	if !ok {
+		return api.Channel{}, api.ErrNotFound
+	}
+	if ch.APIKey == "" {
+		ch.APIKey = old.APIKey
+	}
+	if ch.SecretKey == "" {
+		ch.SecretKey = old.SecretKey
+	}
+	if ch.HeadersJSON == "" {
+		ch.HeadersJSON = old.HeadersJSON
+	}
+	m.channels[ch.ID] = ch
+	return displayOf(ch), nil
+}
+
+// DeleteChannel implements api.Store.
+func (m *Memory) DeleteChannel(_ context.Context, id string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.channels[id]; !ok {
+		return api.ErrNotFound
+	}
+	delete(m.channels, id)
+	return nil
+}
+
+// Channel implements api.Store.
+func (m *Memory) Channel(_ context.Context, id string) (api.Channel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ch, ok := m.channels[id]
+	if !ok {
+		return api.Channel{}, api.ErrNotFound
+	}
+	return displayOf(ch), nil
+}
+
+// Channels implements api.Store.
+func (m *Memory) Channels(_ context.Context, scope string, includeDisabled bool) ([]api.Channel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.Channel
+	for _, ch := range m.channels {
+		if ch.Scope != scope || (!includeDisabled && !ch.Enabled) {
+			continue
+		}
+		out = append(out, displayOf(ch))
+	}
+	return out, nil
+}
+
+// UpdateChannelEnabled implements api.Store.
+func (m *Memory) UpdateChannelEnabled(ctx context.Context, id string, enabled bool, now time.Time) (api.Channel, error) {
+	m.mu.Lock()
+	ch, ok := m.channels[id]
+	if !ok {
+		m.mu.Unlock()
+		return api.Channel{}, api.ErrNotFound
+	}
+	ch.Enabled, ch.UpdatedAt = enabled, now
+	m.channels[id] = ch
+	m.mu.Unlock()
+	return displayOf(ch), nil
+}
+
+// UpdateConcurrencyLimit implements api.Store.
+func (m *Memory) UpdateConcurrencyLimit(ctx context.Context, id string, limit int, now time.Time) (api.Channel, error) {
+	m.mu.Lock()
+	ch, ok := m.channels[id]
+	if !ok {
+		m.mu.Unlock()
+		return api.Channel{}, api.ErrNotFound
+	}
+	ch.ConcurrencyLimit, ch.UpdatedAt = limit, now
+	m.channels[id] = ch
+	m.mu.Unlock()
+	return displayOf(ch), nil
+}
+
+// Credentials implements api.Store.
+func (m *Memory) Credentials(_ context.Context, id string) (api.ChannelCredentials, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ch, ok := m.channels[id]
+	if !ok {
+		return api.ChannelCredentials{}, api.ErrNotFound
+	}
+	return api.ChannelCredentials{APIKey: ch.APIKey, SecretKey: ch.SecretKey, BaseURL: ch.BaseURL,
+		APIFormat: ch.APIFormat, ProxyURL: ch.ProxyURL, HeadersJSON: ch.HeadersJSON}, nil
+}
+
+// SaveChannelModel implements api.Store.
+func (m *Memory) SaveChannelModel(_ context.Context, model api.ChannelModel) (api.ChannelModel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.models {
+		if existing.ChannelID == model.ChannelID && existing.ModelKey == model.ModelKey {
+			model.ID = existing.ID
+			model.CreatedAt = existing.CreatedAt
+		}
+	}
+	m.models[model.ID] = model
+	return model, nil
+}
+
+// ChannelModel implements api.Store.
+func (m *Memory) ChannelModel(_ context.Context, channelID, modelKey string) (api.ChannelModel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, model := range m.models {
+		if model.ChannelID == channelID && model.ModelKey == modelKey {
+			return model, nil
+		}
+	}
+	return api.ChannelModel{}, api.ErrNotFound
+}
+
+// ChannelModelByID implements api.Store.
+func (m *Memory) ChannelModelByID(_ context.Context, id string) (api.ChannelModel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if model, ok := m.models[id]; ok {
+		return model, nil
+	}
+	return api.ChannelModel{}, api.ErrNotFound
+}
+
+// ChannelModels implements api.Store.
+func (m *Memory) ChannelModels(_ context.Context, channelID string, includeDisabled bool) ([]api.ChannelModel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.ChannelModel
+	for _, model := range m.models {
+		if model.ChannelID == channelID && (includeDisabled || model.Enabled) {
+			out = append(out, model)
+		}
+	}
+	return out, nil
+}
+
+// DeleteChannelModel implements api.Store.
+func (m *Memory) DeleteChannelModel(_ context.Context, id string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.models[id]; !ok {
+		return api.ErrNotFound
+	}
+	delete(m.models, id)
+	return nil
+}
+
+// SavePriceTier implements api.Store.
+func (m *Memory) SavePriceTier(_ context.Context, tier api.PriceTier) (api.PriceTier, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.tiers {
+		if existing.ChannelModelID == tier.ChannelModelID && existing.SelectorKey == tier.SelectorKey {
+			tier.ID = existing.ID
+			tier.CreatedAt = existing.CreatedAt
+		}
+	}
+	m.tiers[tier.ID] = tier
+	return tier, nil
+}
+
+// PriceTier implements api.Store.
+func (m *Memory) PriceTier(_ context.Context, id string) (api.PriceTier, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if tier, ok := m.tiers[id]; ok {
+		return tier, nil
+	}
+	return api.PriceTier{}, api.ErrNotFound
+}
+
+// PriceTiers implements api.Store.
+func (m *Memory) PriceTiers(_ context.Context, channelModelID string, includeDisabled bool) ([]api.PriceTier, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.PriceTier
+	for _, tier := range m.tiers {
+		if tier.ChannelModelID == channelModelID && (includeDisabled || tier.Enabled) {
+			out = append(out, tier)
+		}
+	}
+	return out, nil
+}
+
+// DeletePriceTier implements api.Store.
+func (m *Memory) DeletePriceTier(_ context.Context, id string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.tiers[id]; !ok {
+		return api.ErrNotFound
+	}
+	delete(m.tiers, id)
+	return nil
+}
+
+// InsertCallLog implements api.Store.
+func (m *Memory) InsertCallLog(_ context.Context, log api.ApiCallLog) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.logs = append(m.logs, log)
+	return nil
+}
+
+// Logs returns a copy of the stored call logs.
+func (m *Memory) Logs() []api.ApiCallLog {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]api.ApiCallLog(nil), m.logs...)
+}
+
+// Run is the consumer-side contract suite. T is the concrete module type so
+// capability tests never need to spell api.Deps (guard G3).
+func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T) Bundle) {
+	t.Helper()
+	ctx := context.Background()
+	build := func() (Bundle, *Memory) {
+		memory := NewMemory()
+		module, err := newModule(memory.Deps())
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		return adapt(module), memory
+	}
+
+	t.Run("system_channel_round_trip_redacts_display_but_reader_gets_credentials", func(t *testing.T) {
+		b, memory := build()
+		created, err := b.Admin.CreateChannel(ctx, "admin-1", api.ChannelWrite{
+			Name: "Primary", BaseURL: "https://api.example.com", APIKey: "sk-live-secret", SecretKey: "signing-secret",
+			HeadersJSON: `{"Authorization":"Bearer secret"}`, Enabled: true,
+		})
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		if created.ID == "" || created.Scope != api.ScopeSystem || !created.Enabled {
+			t.Fatalf("created = %+v", created)
+		}
+		creds, err := b.Credentials.Credentials(ctx, created.ID)
+		if err != nil || creds.APIKey != "sk-live-secret" || creds.SecretKey != "signing-secret" {
+			t.Fatalf("protected credentials = %+v err=%v", creds, err)
+		}
+		listed, err := b.Directory.Channels(ctx, api.ScopeSystem, true)
+		if err != nil || len(listed) != 1 {
+			t.Fatalf("directory channels = %+v err=%v", listed, err)
+		}
+		if memory.Audits() != 1 {
+			t.Fatalf("audits = %d, want 1", memory.Audits())
+		}
+	})
+
+	t.Run("custom_scope_and_unsafe_url_are_refused", func(t *testing.T) {
+		b, _ := build()
+		if _, err := b.Admin.CreateChannel(ctx, "admin-1", api.ChannelWrite{Scope: "custom", Name: "x", BaseURL: "https://api.example.com", APIKey: "k"}); !errors.Is(err, api.ErrScopeForbidden) {
+			t.Fatalf("custom scope = %v", err)
+		}
+		if _, err := b.Admin.CreateChannel(ctx, "admin-1", api.ChannelWrite{Name: "x", BaseURL: "http://api.example.com", APIKey: "k"}); !errors.Is(err, api.ErrUnsafeURL) {
+			t.Fatalf("plain http = %v", err)
+		}
+		if _, err := b.Admin.CreateChannel(ctx, "admin-1", api.ChannelWrite{Name: "x", BaseURL: "https://api.example.com"}); !errors.Is(err, api.ErrSecretRequired) {
+			t.Fatalf("missing key = %v", err)
+		}
+	})
+
+	t.Run("model_tier_selection_and_audit", func(t *testing.T) {
+		b, _ := build()
+		channel, err := b.Admin.CreateChannel(ctx, "admin-1", api.ChannelWrite{Name: "Primary", BaseURL: "https://api.example.com", APIKey: "k", Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		model, err := b.Admin.SaveChannelModel(ctx, "admin-1", api.ChannelModel{
+			ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "acme.video.v1",
+			Enabled: true, PriceConfigured: true, PriceCurrency: "credits",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tier, err := b.Admin.SavePriceTier(ctx, "admin-1", api.PriceTier{
+			ChannelModelID: model.ID, Resolution: "1080p", VideoSeconds: 8, BillingMode: "unit",
+			UnitPriceMicrocredits: 123, Enabled: true, PriceVersion: 1, PriceConfigured: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tier.SelectorKey == "" || tier.SelectorKey == "{}" {
+			t.Fatalf("selector key not populated: %q", tier.SelectorKey)
+		}
+		got, err := b.Directory.MatchPriceTier(ctx, model.ID, api.PriceTierSelector{Resolution: "1080P", VideoSeconds: 8, BillingMode: "unit"})
+		if err != nil || got.ID != tier.ID || got.UnitPriceMicrocredits != 123 {
+			t.Fatalf("match = %+v err=%v", got, err)
+		}
+		if _, err := b.Directory.MatchPriceTier(ctx, model.ID, api.PriceTierSelector{Resolution: "4k"}); !errors.Is(err, api.ErrPriceTierNotFound) {
+			t.Fatalf("unmatched selector = %v", err)
+		}
+	})
+
+	t.Run("call_log_is_sanitized_before_store", func(t *testing.T) {
+		b, memory := build()
+		err := b.CallLogger.Log(ctx, api.ApiCallLog{
+			Status: "failed", HTTPStatus: 401, LatencyMS: 9,
+			ErrorSummary: "https://api.example.com/v1?api_key=leak Authorization: Bearer secret Cookie: sid=abc",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		logs := memory.Logs()
+		if len(logs) != 1 || logs[0].ID == "" || logs[0].CreatedAt.IsZero() {
+			t.Fatalf("logs = %+v", logs)
+		}
+		summary := logs[0].ErrorSummary
+		for _, secret := range []string{"leak", "secret", "sid=abc"} {
+			if contains(summary, secret) {
+				t.Fatalf("stored summary leaked %q: %q", secret, summary)
+			}
+		}
+	})
+}
+
+func contains(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}

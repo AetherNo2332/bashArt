@@ -45,10 +45,10 @@ func TestAll_IsOrderedAndUnique(t *testing.T) {
 	if err != nil {
 		t.Fatalf("all: %v", err)
 	}
-	if len(all) != 5 {
-		t.Fatalf("migrations = %d, want 5", len(all))
+	if len(all) != 8 {
+		t.Fatalf("migrations = %d, want 8", len(all))
 	}
-	wantNames := []string{"audit", "policysettings", "identity", "assets", "billing"}
+	wantNames := []string{"audit", "policysettings", "identity", "assets", "billing", "channeladmin", "logicalmodel", "generation"}
 	for i, migration := range all {
 		if migration.Name != wantNames[i] {
 			t.Fatalf("migration %d = %q, want %q", i, migration.Name, wantNames[i])
@@ -75,6 +75,10 @@ func TestApply_CreatesEveryTableOnSQLite(t *testing.T) {
 		"model_pricings", "topup_products", "payment_provider_configs", "payment_orders",
 		"payment_notifications", "payment_reconciliation_runs", "payment_reconciliation_items",
 		"referral_profiles", "referral_bindings", "referral_commissions",
+		"model_channels", "channel_models", "channel_model_price_tiers", "api_call_logs",
+		"logical_models", "logical_model_revisions", "logical_model_routes",
+		"logical_model_price_skus", "route_attempts", "user_groups", "user_group_channels",
+		"generation_capability_cache",
 		"schema_migrations",
 	} {
 		var name string
@@ -87,7 +91,7 @@ func TestApply_CreatesEveryTableOnSQLite(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&version); err != nil {
 		t.Fatalf("ledger: %v", err)
 	}
-	if version != "00005" {
+	if version != "00008" {
 		t.Fatalf("last version = %q", version)
 	}
 }
@@ -105,8 +109,8 @@ func TestApply_IsIdempotent(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatalf("count: %v", err)
 	}
-	if count != 5 {
-		t.Fatalf("ledger rows = %d, want 5", count)
+	if count != 8 {
+		t.Fatalf("ledger rows = %d, want 8", count)
 	}
 }
 

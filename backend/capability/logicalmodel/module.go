@@ -1,0 +1,533 @@
+package logicalmodel
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"bashart/backend/capability/logicalmodel/api"
+	"bashart/backend/capability/logicalmodel/attempts"
+	"bashart/backend/capability/logicalmodel/catalog"
+	"bashart/backend/capability/logicalmodel/group"
+	"bashart/backend/capability/logicalmodel/routing"
+)
+
+// Module is the logicalmodel aggregate. All mutable facts live in the injected
+// store; published revision rows are insert-only in that store.
+type Module struct {
+	store    api.Store
+	audit    api.Audit
+	now      func() time.Time
+	newID    func() (string, error)
+	group    *group.T
+	catalog  *catalog.T
+	routing  *routing.T
+	attempts *attempts.T
+}
+
+// New is the only constructor of capability/logicalmodel.
+func New(deps api.Deps) (*Module, error) {
+	if deps.Store == nil || deps.Audit == nil || deps.Now == nil || deps.NewID == nil {
+		return nil, fmt.Errorf("logicalmodel: Store, Audit, Now and NewID are required")
+	}
+	groupSvc, err := group.New(group.Deps{})
+	if err != nil {
+		return nil, err
+	}
+	catalogSvc, err := catalog.New(catalog.Deps{Store: deps.Store, Now: deps.Now})
+	if err != nil {
+		return nil, err
+	}
+	attemptSvc, err := attempts.New(attempts.Deps{Store: deps.Store, Now: deps.Now})
+	if err != nil {
+		return nil, err
+	}
+	m := &Module{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID,
+		group: groupSvc, catalog: catalogSvc, attempts: attemptSvc}
+	routingSvc, err := routing.New(routing.Deps{Source: deps.Store, Policy: m.Policy})
+	if err != nil {
+		return nil, err
+	}
+	m.routing = routingSvc
+	return m, nil
+}
+
+func (m *Module) stamp() time.Time { return m.now().UTC() }
+
+func (m *Module) record(ctx context.Context, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+	if strings.TrimSpace(actor) == "" {
+		return fmt.Errorf("%w: actor is required", api.ErrInvalid)
+	}
+	if err := m.audit.Record(ctx, actor, action, targetType, targetID, summary, metadata); err != nil {
+		return fmt.Errorf("logicalmodel: audit: %w", err)
+	}
+	return nil
+}
+
+func validCapability(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "text", "image", "video", "audio":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateLegacyJSON(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var ids []string
+	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
+		return fmt.Errorf("%w: legacy_model_ids_json: %v", api.ErrInvalid, err)
+	}
+	return nil
+}
+
+func (m *Module) validateModelFields(model api.LogicalModel) error {
+	model.Code = strings.TrimSpace(model.Code)
+	if model.Code == "" || strings.TrimSpace(model.Name) == "" {
+		return fmt.Errorf("%w: code and name are required", api.ErrInvalid)
+	}
+	if !validCapability(model.Capability) {
+		return fmt.Errorf("%w: capability must be text, image, video or audio", api.ErrInvalid)
+	}
+	for _, price := range []int64{model.UnitPriceMicrocredits, model.InputPriceMicrocredits, model.OutputPriceMicrocredits,
+		model.CachedPriceMicrocredits, model.CacheWritePriceMicrocredits} {
+		if price < 0 {
+			return fmt.Errorf("%w: prices must be non-negative", api.ErrInvalid)
+		}
+	}
+	return validateLegacyJSON(model.LegacyModelIDsJSON)
+}
+
+// CreateModel inserts the public catalog row.
+func (m *Module) CreateModel(ctx context.Context, actor string, model api.LogicalModel) (api.LogicalModel, error) {
+	if strings.TrimSpace(actor) == "" {
+		return api.LogicalModel{}, fmt.Errorf("%w: actor is required", api.ErrInvalid)
+	}
+	model.Code = strings.TrimSpace(model.Code)
+	model.Capability = strings.ToLower(strings.TrimSpace(model.Capability))
+	if err := m.validateModelFields(model); err != nil {
+		return api.LogicalModel{}, err
+	}
+	if existing, err := m.store.ModelByCode(ctx, model.Code); err == nil && existing.ID != "" {
+		return api.LogicalModel{}, fmt.Errorf("%w: model code %q already exists", api.ErrConflict, model.Code)
+	} else if err != nil && err != api.ErrNotFound {
+		return api.LogicalModel{}, err
+	}
+	if strings.TrimSpace(model.ID) == "" {
+		id, err := m.newID()
+		if err != nil {
+			return api.LogicalModel{}, err
+		}
+		model.ID = id
+	}
+	now := m.stamp()
+	model.CreatedAt, model.UpdatedAt = now, now
+	model.RevisionSequence, model.ActiveRevisionID = 0, ""
+	if model.LegacyModelIDsJSON == "" {
+		model.LegacyModelIDsJSON = "[]"
+	}
+	if model.PricePolicy == "" {
+		model.PricePolicy = "channel"
+	}
+	saved, err := m.store.SaveModel(ctx, model)
+	if err != nil {
+		return api.LogicalModel{}, err
+	}
+	if err := m.record(ctx, actor, "logical_model.create", "logical_model", saved.ID, "created logical model", map[string]string{"code": saved.Code}); err != nil {
+		return api.LogicalModel{}, err
+	}
+	return saved, nil
+}
+
+// UpdateModel updates descriptive fields without touching revision pointers.
+func (m *Module) UpdateModel(ctx context.Context, actor string, model api.LogicalModel) (api.LogicalModel, error) {
+	if strings.TrimSpace(model.ID) == "" {
+		return api.LogicalModel{}, fmt.Errorf("%w: model id is required", api.ErrInvalid)
+	}
+	existing, err := m.store.Model(ctx, model.ID)
+	if err != nil {
+		return api.LogicalModel{}, err
+	}
+	if !existing.ArchivedAt.IsZero() {
+		return api.LogicalModel{}, fmt.Errorf("%w: archived model cannot be updated", api.ErrConflict)
+	}
+	model.Code = strings.TrimSpace(model.Code)
+	model.Capability = strings.ToLower(strings.TrimSpace(model.Capability))
+	if err := m.validateModelFields(model); err != nil {
+		return api.LogicalModel{}, err
+	}
+	if other, err := m.store.ModelByCode(ctx, model.Code); err == nil && other.ID != model.ID {
+		return api.LogicalModel{}, fmt.Errorf("%w: model code %q already exists", api.ErrConflict, model.Code)
+	} else if err != nil && err != api.ErrNotFound {
+		return api.LogicalModel{}, err
+	}
+	model.CreatedAt = existing.CreatedAt
+	model.UpdatedAt = m.stamp()
+	model.RevisionSequence, model.ActiveRevisionID = existing.RevisionSequence, existing.ActiveRevisionID
+	if model.LegacyModelIDsJSON == "" {
+		model.LegacyModelIDsJSON = "[]"
+	}
+	saved, err := m.store.SaveModel(ctx, model)
+	if err != nil {
+		return api.LogicalModel{}, err
+	}
+	if err := m.record(ctx, actor, "logical_model.update", "logical_model", saved.ID, "updated logical model", nil); err != nil {
+		return api.LogicalModel{}, err
+	}
+	return saved, nil
+}
+
+// ArchiveModel hides a public model while keeping old revisions pinned.
+func (m *Module) ArchiveModel(ctx context.Context, actor, id string) error {
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("%w: model id is required", api.ErrInvalid)
+	}
+	if err := m.store.ArchiveModel(ctx, id, m.stamp()); err != nil {
+		return err
+	}
+	return m.record(ctx, actor, "logical_model.archive", "logical_model", id, "archived logical model", nil)
+}
+
+// PublishRevision atomically creates the next immutable revision.
+func (m *Module) PublishRevision(ctx context.Context, actor, modelID, capabilitySpecJSON, defaultOptionsJSON string) (api.Revision, error) {
+	revision, err := m.catalog.Publish(ctx, modelID, capabilitySpecJSON, defaultOptionsJSON, actor)
+	if err != nil {
+		return api.Revision{}, err
+	}
+	if err := m.record(ctx, actor, "logical_model.publish_revision", "logical_model", modelID, "published immutable revision", map[string]string{"revision_id": revision.ID, "version": fmt.Sprint(revision.Version)}); err != nil {
+		return api.Revision{}, err
+	}
+	return revision, nil
+}
+
+// SaveRoute inserts or updates one configured route.
+func (m *Module) SaveRoute(ctx context.Context, actor string, route api.Route) (api.Route, error) {
+	if route.ChannelModelID == "" || route.LogicalModelRevisionID == "" {
+		return api.Route{}, fmt.Errorf("%w: route revision and channel model are required", api.ErrInvalid)
+	}
+	if route.Weight <= 0 {
+		return api.Route{}, fmt.Errorf("%w: route weight must be positive", api.ErrInvalid)
+	}
+	if _, err := m.store.Revision(ctx, route.LogicalModelRevisionID); err != nil {
+		return api.Route{}, err
+	}
+	if strings.TrimSpace(route.ID) == "" {
+		id, err := m.newID()
+		if err != nil {
+			return api.Route{}, err
+		}
+		route.ID = id
+	}
+	now := m.stamp()
+	if route.CreatedAt.IsZero() {
+		route.CreatedAt = now
+	}
+	route.UpdatedAt = now
+	saved, err := m.store.SaveRoute(ctx, route)
+	if err != nil {
+		return api.Route{}, err
+	}
+	if err := m.record(ctx, actor, "logical_route.save", "logical_model_revision", route.LogicalModelRevisionID, "saved route", map[string]string{"route_id": saved.ID, "channel_model_id": saved.ChannelModelID}); err != nil {
+		return api.Route{}, err
+	}
+	return saved, nil
+}
+
+// DeleteRoute removes one route configuration row.
+func (m *Module) DeleteRoute(ctx context.Context, actor, id string) error {
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("%w: route id is required", api.ErrInvalid)
+	}
+	if err := m.store.DeleteRoute(ctx, id); err != nil {
+		return err
+	}
+	return m.record(ctx, actor, "logical_route.delete", "route", id, "deleted route", nil)
+}
+
+// SavePriceSKU persists one price selector for a revision.
+func (m *Module) SavePriceSKU(ctx context.Context, actor string, sku api.PriceSKU) (api.PriceSKU, error) {
+	if sku.LogicalModelRevisionID == "" || strings.TrimSpace(sku.Code) == "" {
+		return api.PriceSKU{}, fmt.Errorf("%w: SKU revision and code are required", api.ErrInvalid)
+	}
+	if _, err := m.store.Revision(ctx, sku.LogicalModelRevisionID); err != nil {
+		return api.PriceSKU{}, err
+	}
+	for _, price := range []int64{sku.UnitPriceMicrocredits, sku.InputTokenPriceMicrocredits, sku.OutputTokenPriceMicrocredits, sku.CachedTokenPriceMicrocredits} {
+		if price < 0 {
+			return api.PriceSKU{}, fmt.Errorf("%w: SKU prices must be non-negative", api.ErrInvalid)
+		}
+	}
+	if strings.TrimSpace(sku.ID) == "" {
+		id, err := m.newID()
+		if err != nil {
+			return api.PriceSKU{}, err
+		}
+		sku.ID = id
+	}
+	if sku.SelectorJSON == "" {
+		sku.SelectorJSON = "{}"
+	}
+	now := m.stamp()
+	sku.CreatedAt, sku.UpdatedAt = now, now
+	saved, err := m.store.SavePriceSKU(ctx, sku)
+	if err != nil {
+		return api.PriceSKU{}, err
+	}
+	if err := m.record(ctx, actor, "logical_model.save_price_sku", "logical_model_revision", sku.LogicalModelRevisionID, "saved price SKU", map[string]string{"sku_id": saved.ID, "code": saved.Code}); err != nil {
+		return api.PriceSKU{}, err
+	}
+	return saved, nil
+}
+
+// DeletePriceSKU soft-deletes one SKU.
+func (m *Module) DeletePriceSKU(ctx context.Context, actor, id string) error {
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("%w: SKU id is required", api.ErrInvalid)
+	}
+	if err := m.store.DeletePriceSKU(ctx, id, m.stamp()); err != nil {
+		return err
+	}
+	return m.record(ctx, actor, "logical_model.delete_price_sku", "price_sku", id, "deleted price SKU", nil)
+}
+
+// Model returns a model by id.
+func (m *Module) Model(ctx context.Context, id string) (api.LogicalModel, error) {
+	return m.store.Model(ctx, id)
+}
+
+// ModelByCode resolves the public code and legacy model ids.
+func (m *Module) ModelByCode(ctx context.Context, code string) (api.LogicalModel, error) {
+	return m.catalog.Resolve(ctx, code)
+}
+
+// Models lists active (or all) logical models.
+func (m *Module) Models(ctx context.Context, includeArchived bool) ([]api.LogicalModel, error) {
+	return m.store.Models(ctx, includeArchived)
+}
+
+// Revision returns one revision snapshot.
+func (m *Module) Revision(ctx context.Context, id string) (api.Revision, error) {
+	return m.store.Revision(ctx, id)
+}
+
+// Routes lists routes of one revision.
+func (m *Module) Routes(ctx context.Context, revisionID string) ([]api.Route, error) {
+	return m.store.Routes(ctx, revisionID)
+}
+
+// PriceSKUs lists live SKUs of one revision.
+func (m *Module) PriceSKUs(ctx context.Context, revisionID string) ([]api.PriceSKU, error) {
+	return m.store.PriceSKUs(ctx, revisionID)
+}
+
+// Candidates returns group-visible candidates in priority order.
+func (m *Module) Candidates(ctx context.Context, modelID, groupCode string) ([]api.RouteCandidate, error) {
+	return m.routing.Candidates(ctx, modelID, groupCode)
+}
+
+// Select chooses a weighted candidate inside the top priority.
+func (m *Module) Select(ctx context.Context, modelID, groupCode string, seed int64) (api.RouteCandidate, error) {
+	candidates, err := m.routing.Candidates(ctx, modelID, groupCode)
+	if err != nil {
+		return api.RouteCandidate{}, err
+	}
+	return m.routing.Select(candidates, seed)
+}
+
+// Resolve returns the complete pinned route snapshot.
+func (m *Module) Resolve(ctx context.Context, modelID, groupCode string, seed int64) (api.ResolvedRoute, error) {
+	return m.routing.Resolve(ctx, modelID, groupCode, seed)
+}
+
+// Create adds a validated user group.
+func (m *Module) Create(ctx context.Context, actor string, g api.UserGroup) (api.UserGroup, error) {
+	g.Code = strings.TrimSpace(g.Code)
+	if g.Code == "" {
+		return api.UserGroup{}, fmt.Errorf("%w: group code is required", api.ErrInvalid)
+	}
+	if _, err := m.store.Group(ctx, g.Code); err == nil {
+		return api.UserGroup{}, fmt.Errorf("%w: group code %q already exists", api.ErrConflict, g.Code)
+	} else if err != api.ErrGroupNotFound {
+		return api.UserGroup{}, err
+	}
+	if err := m.validateGroup(g); err != nil {
+		return api.UserGroup{}, err
+	}
+	if strings.TrimSpace(g.ID) == "" {
+		id, err := m.newID()
+		if err != nil {
+			return api.UserGroup{}, err
+		}
+		g.ID = id
+	}
+	now := m.stamp()
+	g.CreatedAt, g.UpdatedAt = now, now
+	saved, err := m.store.SaveGroup(ctx, g)
+	if err != nil {
+		return api.UserGroup{}, err
+	}
+	if err := m.record(ctx, actor, "user_group.create", "user_group", saved.ID, "created user group", map[string]string{"code": saved.Code}); err != nil {
+		return api.UserGroup{}, err
+	}
+	return saved, nil
+}
+
+func (m *Module) validateGroup(g api.UserGroup) error {
+	if strings.TrimSpace(g.Name) == "" {
+		return fmt.Errorf("%w: group name is required", api.ErrInvalid)
+	}
+	if strings.TrimSpace(g.ModelOverridesJSON) == "" {
+		g.ModelOverridesJSON = "[]"
+	}
+	if _, err := m.group.Validate(g); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Update changes an existing group while protecting the default code.
+func (m *Module) Update(ctx context.Context, actor string, g api.UserGroup) (api.UserGroup, error) {
+	existing, err := m.store.GroupByID(ctx, g.ID)
+	if err != nil {
+		return api.UserGroup{}, err
+	}
+	if existing.Code == "default" {
+		g.Code = "default"
+	}
+	if strings.TrimSpace(g.Code) == "" {
+		g.Code = existing.Code
+	}
+	if err := m.validateGroup(g); err != nil {
+		return api.UserGroup{}, err
+	}
+	g.CreatedAt = existing.CreatedAt
+	g.UpdatedAt = m.stamp()
+	if strings.TrimSpace(g.ModelOverridesJSON) == "" {
+		g.ModelOverridesJSON = "[]"
+	}
+	saved, err := m.store.SaveGroup(ctx, g)
+	if err != nil {
+		return api.UserGroup{}, err
+	}
+	if err := m.record(ctx, actor, "user_group.update", "user_group", saved.ID, "updated user group", nil); err != nil {
+		return api.UserGroup{}, err
+	}
+	return saved, nil
+}
+
+// Delete removes a group unless it is the protected default group.
+func (m *Module) Delete(ctx context.Context, actor, id string) error {
+	existing, err := m.store.GroupByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if existing.Code == "default" {
+		return api.ErrDefaultGroupProtected
+	}
+	if err := m.store.DeleteGroup(ctx, id); err != nil {
+		return err
+	}
+	return m.record(ctx, actor, "user_group.delete", "user_group", id, "deleted user group", nil)
+}
+
+// Group returns one group by code.
+func (m *Module) Group(ctx context.Context, code string) (api.UserGroup, error) {
+	if code == "" {
+		code = "default"
+	}
+	return m.store.Group(ctx, code)
+}
+
+// List returns all groups.
+func (m *Module) List(ctx context.Context) ([]api.UserGroup, error) {
+	return m.store.Groups(ctx)
+}
+
+// Policy projects one group into the storage-free routing policy.
+func (m *Module) Policy(ctx context.Context, code string) (api.GroupPolicy, error) {
+	if code == "" {
+		code = "default"
+	}
+	g, err := m.store.Group(ctx, code)
+	if err != nil {
+		if err == api.ErrGroupNotFound {
+			return api.GroupPolicy{}, api.ErrGroupNotFound
+		}
+		return api.GroupPolicy{}, err
+	}
+	overrides, err := m.group.Validate(g)
+	if err != nil {
+		return api.GroupPolicy{}, err
+	}
+	policy := api.GroupPolicy{GroupCode: g.Code, AllChannels: g.AllChannels, RatioBasisPoints: g.RatioBasisPoints,
+		PointsPerUSD: g.PointsPerUSD, PointsPerCNY: g.PointsPerCNY, Overrides: overrides}
+	if !g.AllChannels {
+		channels, err := m.store.GroupChannels(ctx, g.ID)
+		if err != nil {
+			return api.GroupPolicy{}, err
+		}
+		policy.ChannelIDs = channels
+	}
+	return policy, nil
+}
+
+// EffectiveMultiplier returns the combined group/model multiplier.
+func (m *Module) EffectiveMultiplier(ctx context.Context, code, modelKey string) (int64, error) {
+	g, err := m.Group(ctx, code)
+	if err != nil {
+		return 0, err
+	}
+	return m.group.Multiplier(g, modelKey)
+}
+
+// ConvertPrice applies the group multiplier and currency rate.
+func (m *Module) ConvertPrice(ctx context.Context, code string, priceMicrocredits int64, currency, modelKey string) (int64, error) {
+	g, err := m.Group(ctx, code)
+	if err != nil {
+		return 0, err
+	}
+	return m.group.ConvertPrice(g, priceMicrocredits, currency, modelKey)
+}
+
+// UpdateChannels replaces a group's explicit channel grants.
+func (m *Module) UpdateChannels(ctx context.Context, actor, groupID string, channelIDs []string) (api.UserGroup, error) {
+	group, err := m.store.GroupByID(ctx, groupID)
+	if err != nil {
+		return api.UserGroup{}, err
+	}
+	if err := m.store.ReplaceGroupChannels(ctx, groupID, channelIDs, m.stamp()); err != nil {
+		return api.UserGroup{}, err
+	}
+	if err := m.record(ctx, actor, "user_group.update_channels", "user_group", groupID, "replaced explicit channel grants", map[string]string{"channels": fmt.Sprint(len(channelIDs))}); err != nil {
+		return api.UserGroup{}, err
+	}
+	return group, nil
+}
+
+// Start idempotently creates one dispatch journal entry.
+func (m *Module) Start(ctx context.Context, attempt api.RouteAttempt) (api.RouteAttempt, error) {
+	return m.attempts.Start(ctx, attempt)
+}
+
+// Advance applies the guarded dispatch state transition.
+func (m *Module) Advance(ctx context.Context, id string, state api.DispatchState, providerRequestID, code, message string) (api.RouteAttempt, error) {
+	return m.attempts.Advance(ctx, id, state, providerRequestID, code, message)
+}
+
+// Recover returns the latest attempt and the skip-create decision.
+func (m *Module) Recover(ctx context.Context, taskID string, routeRun, attempts int) (api.RouteAttempt, bool, error) {
+	return m.attempts.Recover(ctx, taskID, routeRun, attempts)
+}
+
+var (
+	_ api.Directory = (*Module)(nil)
+	_ api.Admin     = (*Module)(nil)
+	_ api.Router    = (*Module)(nil)
+	_ api.Groups    = (*Module)(nil)
+	_ api.Attempts  = (*Module)(nil)
+)

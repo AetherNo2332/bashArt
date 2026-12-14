@@ -1,0 +1,365 @@
+package channeladmin
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"bashart/backend/capability/channeladmin/api"
+	"bashart/backend/capability/channeladmin/calllog"
+	"bashart/backend/capability/channeladmin/channels"
+	"bashart/backend/capability/channeladmin/pricingtier"
+)
+
+// Module is the channeladmin aggregate. All mutable facts live behind the
+// injected Store; the URL policy and pure rule objects are immutable.
+type Module struct {
+	store    api.Store
+	audit    api.Audit
+	now      func() time.Time
+	newID    func() (string, error)
+	channels *channels.T
+	pricing  *pricingtier.T
+	logs     *calllog.T
+}
+
+// New is the only constructor of capability/channeladmin.
+func New(deps api.Deps) (*Module, error) {
+	if deps.Store == nil || deps.Audit == nil || deps.Now == nil || deps.NewID == nil {
+		return nil, fmt.Errorf("channeladmin: Store, Audit, Now and NewID are required")
+	}
+	ch, err := channels.New(channels.Deps{AllowInsecure: deps.AllowInsecureBaseURL, AllowedProxyHosts: deps.AllowedProxyHosts})
+	if err != nil {
+		return nil, err
+	}
+	pr, err := pricingtier.New(pricingtier.Deps{})
+	if err != nil {
+		return nil, err
+	}
+	cl, err := calllog.New(calllog.Deps{})
+	if err != nil {
+		return nil, err
+	}
+	return &Module{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID, channels: ch, pricing: pr, logs: cl}, nil
+}
+
+func (m *Module) stamp() time.Time {
+	return m.now().UTC()
+}
+
+func (m *Module) record(ctx context.Context, actor, action, targetID, summary string, metadata map[string]string) error {
+	if strings.TrimSpace(actor) == "" {
+		return fmt.Errorf("%w: actor is required", api.ErrInvalidChannel)
+	}
+	if err := m.audit.Record(ctx, actor, action, "channel", targetID, summary, metadata); err != nil {
+		return fmt.Errorf("channeladmin: audit: %w", err)
+	}
+	return nil
+}
+
+// CreateChannel validates and persists one system channel.
+func (m *Module) CreateChannel(ctx context.Context, actor string, channel api.ChannelWrite) (api.Channel, error) {
+	if strings.TrimSpace(actor) == "" {
+		return api.Channel{}, fmt.Errorf("%w: actor is required", api.ErrInvalidChannel)
+	}
+	if strings.TrimSpace(channel.Scope) == "" {
+		channel.Scope = api.ScopeSystem
+	}
+	if err := m.channels.Validate(channel); err != nil {
+		return api.Channel{}, err
+	}
+	if strings.TrimSpace(channel.APIKey) == "" {
+		return api.Channel{}, api.ErrSecretRequired
+	}
+	if strings.TrimSpace(channel.ID) == "" {
+		id, err := m.newID()
+		if err != nil {
+			return api.Channel{}, err
+		}
+		channel.ID = id
+	}
+	now := m.stamp()
+	channel.CreatedAt, channel.UpdatedAt = now, now
+	if channel.ModelsJSON == "" {
+		channel.ModelsJSON = "[]"
+	}
+	if channel.RetiredModelsJSON == "" {
+		channel.RetiredModelsJSON = "[]"
+	}
+	if channel.HeadersJSON == "" {
+		channel.HeadersJSON = "{}"
+	}
+	created, err := m.store.CreateChannel(ctx, channel)
+	if err != nil {
+		return api.Channel{}, err
+	}
+	if err := m.record(ctx, actor, "channel.create", created.ID, "created system channel", map[string]string{"scope": created.Scope}); err != nil {
+		return api.Channel{}, err
+	}
+	return created, nil
+}
+
+// UpdateChannel validates and updates one system channel.
+func (m *Module) UpdateChannel(ctx context.Context, actor string, channel api.ChannelWrite) (api.Channel, error) {
+	if strings.TrimSpace(channel.ID) == "" {
+		return api.Channel{}, fmt.Errorf("%w: id is required", api.ErrInvalidChannel)
+	}
+	if strings.TrimSpace(channel.Scope) == "" {
+		channel.Scope = api.ScopeSystem
+	}
+	if err := m.channels.Validate(channel); err != nil {
+		return api.Channel{}, err
+	}
+	channel.UpdatedAt = m.stamp()
+	if channel.CreatedAt.IsZero() {
+		channel.CreatedAt = channel.UpdatedAt
+	}
+	updated, err := m.store.UpdateChannel(ctx, channel)
+	if err != nil {
+		return api.Channel{}, err
+	}
+	if err := m.record(ctx, actor, "channel.update", updated.ID, "updated system channel", nil); err != nil {
+		return api.Channel{}, err
+	}
+	return updated, nil
+}
+
+// DeleteChannel soft-deletes a system channel.
+func (m *Module) DeleteChannel(ctx context.Context, actor, id string) error {
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("%w: id is required", api.ErrInvalidChannel)
+	}
+	if err := m.store.DeleteChannel(ctx, id, m.stamp()); err != nil {
+		return err
+	}
+	return m.record(ctx, actor, "channel.delete", id, "deleted system channel", nil)
+}
+
+// UpdateChannelEnabled toggles a channel.
+func (m *Module) UpdateChannelEnabled(ctx context.Context, actor, id string, enabled bool) (api.Channel, error) {
+	updated, err := m.store.UpdateChannelEnabled(ctx, id, enabled, m.stamp())
+	if err != nil {
+		return api.Channel{}, err
+	}
+	if err := m.record(ctx, actor, "channel.enabled", id, "changed channel enabled state", map[string]string{"enabled": fmt.Sprint(enabled)}); err != nil {
+		return api.Channel{}, err
+	}
+	return updated, nil
+}
+
+// UpdateConcurrencyLimit updates the channel concurrency limit.
+func (m *Module) UpdateConcurrencyLimit(ctx context.Context, actor, id string, limit int) (api.Channel, error) {
+	if limit < 0 {
+		return api.Channel{}, fmt.Errorf("%w: concurrency limit cannot be negative", api.ErrInvalidChannel)
+	}
+	updated, err := m.store.UpdateConcurrencyLimit(ctx, id, limit, m.stamp())
+	if err != nil {
+		return api.Channel{}, err
+	}
+	if err := m.record(ctx, actor, "channel.concurrency_limit", id, "updated concurrency limit", map[string]string{"limit": fmt.Sprint(limit)}); err != nil {
+		return api.Channel{}, err
+	}
+	return updated, nil
+}
+
+// SaveChannelModel inserts or updates one model row for a system channel.
+func (m *Module) SaveChannelModel(ctx context.Context, actor string, model api.ChannelModel) (api.ChannelModel, error) {
+	if strings.TrimSpace(actor) == "" {
+		return api.ChannelModel{}, fmt.Errorf("%w: actor is required", api.ErrInvalidModel)
+	}
+	if strings.TrimSpace(model.ChannelID) == "" || strings.TrimSpace(model.ModelKey) == "" || strings.TrimSpace(model.Capability) == "" || strings.TrimSpace(model.Protocol) == "" {
+		return api.ChannelModel{}, fmt.Errorf("%w: channel_id, model_key, capability and protocol are required", api.ErrInvalidModel)
+	}
+	channel, err := m.store.Channel(ctx, model.ChannelID)
+	if err != nil {
+		return api.ChannelModel{}, err
+	}
+	if channel.Scope != api.ScopeSystem {
+		return api.ChannelModel{}, api.ErrScopeForbidden
+	}
+	if model.UnitPriceMicrocredits < 0 || model.InputTokenPriceMicrocredits < 0 || model.OutputTokenPriceMicrocredits < 0 ||
+		model.CachedTokenPriceMicrocredits < 0 || model.CacheWriteTokenPriceMicrocredits < 0 {
+		return api.ChannelModel{}, fmt.Errorf("%w: prices must be non-negative", api.ErrInvalidModel)
+	}
+	if strings.TrimSpace(model.ID) == "" {
+		id, err := m.newID()
+		if err != nil {
+			return api.ChannelModel{}, err
+		}
+		model.ID = id
+	}
+	now := m.stamp()
+	model.CreatedAt, model.UpdatedAt = now, now
+	if model.PriceCurrency == "" {
+		model.PriceCurrency = "credits"
+	}
+	if model.CapabilityConfigJSON == "" {
+		model.CapabilityConfigJSON = "{}"
+	}
+	if model.TagsJSON == "" {
+		model.TagsJSON = "[]"
+	}
+	saved, err := m.store.SaveChannelModel(ctx, model)
+	if err != nil {
+		return api.ChannelModel{}, err
+	}
+	if err := m.record(ctx, actor, "channel_model.save", saved.ID, "saved channel model", map[string]string{"channel_id": saved.ChannelID, "model_key": saved.ModelKey}); err != nil {
+		return api.ChannelModel{}, err
+	}
+	return saved, nil
+}
+
+// DeleteChannelModel soft-deletes a channel model.
+func (m *Module) DeleteChannelModel(ctx context.Context, actor, id string) error {
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("%w: id is required", api.ErrInvalidModel)
+	}
+	if err := m.store.DeleteChannelModel(ctx, id, m.stamp()); err != nil {
+		return err
+	}
+	return m.record(ctx, actor, "channel_model.delete", id, "deleted channel model", nil)
+}
+
+// SavePriceTier normalizes the selector, validates and persists one tier.
+func (m *Module) SavePriceTier(ctx context.Context, actor string, tier api.PriceTier) (api.PriceTier, error) {
+	if strings.TrimSpace(actor) == "" {
+		return api.PriceTier{}, fmt.Errorf("%w: actor is required", api.ErrInvalidPriceTier)
+	}
+	if _, err := m.store.ChannelModelByID(ctx, tier.ChannelModelID); err != nil {
+		return api.PriceTier{}, err
+	}
+	selector := api.PriceTierSelector{
+		Resolution: tier.Resolution, VideoSeconds: tier.VideoSeconds, ProviderModelKey: tier.ProviderModelKey,
+		BillingMode: tier.BillingMode, ReferenceVideo: tier.ReferenceVideoUnitPriceMicrocredits > 0 || tier.ReferenceVideoOutputTokenPriceMicrocredits > 0,
+	}
+	key, err := m.pricing.Normalize(selector)
+	if err != nil {
+		return api.PriceTier{}, err
+	}
+	tier.SelectorKey = key
+	if strings.TrimSpace(tier.SelectorJSON) == "" {
+		encoded, marshalErr := json.Marshal(selector)
+		if marshalErr != nil {
+			return api.PriceTier{}, fmt.Errorf("%w: %v", api.ErrInvalidPriceTier, marshalErr)
+		}
+		tier.SelectorJSON = string(encoded)
+	}
+	if err := m.pricing.Validate(tier); err != nil {
+		return api.PriceTier{}, err
+	}
+	if strings.TrimSpace(tier.ID) == "" {
+		id, err := m.newID()
+		if err != nil {
+			return api.PriceTier{}, err
+		}
+		tier.ID = id
+	}
+	now := m.stamp()
+	tier.CreatedAt, tier.UpdatedAt = now, now
+	if tier.TokenPriceRulesJSON == "" {
+		tier.TokenPriceRulesJSON = "{}"
+	}
+	saved, err := m.store.SavePriceTier(ctx, tier)
+	if err != nil {
+		return api.PriceTier{}, err
+	}
+	if err := m.record(ctx, actor, "price_tier.save", saved.ID, "saved price tier", map[string]string{"channel_model_id": saved.ChannelModelID, "selector_key": saved.SelectorKey}); err != nil {
+		return api.PriceTier{}, err
+	}
+	return saved, nil
+}
+
+// DeletePriceTier soft-deletes one price tier.
+func (m *Module) DeletePriceTier(ctx context.Context, actor, id string) error {
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("%w: id is required", api.ErrInvalidPriceTier)
+	}
+	if err := m.store.DeletePriceTier(ctx, id, m.stamp()); err != nil {
+		return err
+	}
+	return m.record(ctx, actor, "price_tier.delete", id, "deleted price tier", nil)
+}
+
+// Channel returns one display snapshot.
+func (m *Module) Channel(ctx context.Context, id string) (api.Channel, error) {
+	return m.store.Channel(ctx, id)
+}
+
+// Channels lists system channels in display form.
+func (m *Module) Channels(ctx context.Context, scope string, includeDisabled bool) ([]api.Channel, error) {
+	scope = strings.TrimSpace(scope)
+	if scope == "" {
+		scope = api.ScopeSystem
+	}
+	if scope != api.ScopeSystem {
+		return nil, api.ErrScopeForbidden
+	}
+	return m.store.Channels(ctx, scope, includeDisabled)
+}
+
+// ChannelModel resolves one active model by its channel key.
+func (m *Module) ChannelModel(ctx context.Context, channelID, modelKey string) (api.ChannelModel, error) {
+	return m.store.ChannelModel(ctx, channelID, modelKey)
+}
+
+// ChannelModelByID resolves one model by id.
+func (m *Module) ChannelModelByID(ctx context.Context, id string) (api.ChannelModel, error) {
+	return m.store.ChannelModelByID(ctx, id)
+}
+
+// ChannelModels lists models of a channel.
+func (m *Module) ChannelModels(ctx context.Context, channelID string, includeDisabled bool) ([]api.ChannelModel, error) {
+	return m.store.ChannelModels(ctx, channelID, includeDisabled)
+}
+
+// PriceTier returns one tier by id.
+func (m *Module) PriceTier(ctx context.Context, id string) (api.PriceTier, error) {
+	return m.store.PriceTier(ctx, id)
+}
+
+// PriceTiers lists tiers of one channel model.
+func (m *Module) PriceTiers(ctx context.Context, channelModelID string, includeDisabled bool) ([]api.PriceTier, error) {
+	return m.store.PriceTiers(ctx, channelModelID, includeDisabled)
+}
+
+// MatchPriceTier picks the effective tier for a selector.
+func (m *Module) MatchPriceTier(ctx context.Context, channelModelID string, selector api.PriceTierSelector) (api.PriceTier, error) {
+	tiers, err := m.store.PriceTiers(ctx, channelModelID, false)
+	if err != nil {
+		return api.PriceTier{}, err
+	}
+	return m.pricing.Select(tiers, selector)
+}
+
+// Credentials is the protected route used only by the trusted execution adapter.
+func (m *Module) Credentials(ctx context.Context, channelID string) (api.ChannelCredentials, error) {
+	return m.store.Credentials(ctx, channelID)
+}
+
+// Log sanitizes and persists one upstream call log row.
+func (m *Module) Log(ctx context.Context, entry api.ApiCallLog) error {
+	sanitized, err := m.logs.Sanitize(entry)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(sanitized.ID) == "" {
+		id, idErr := m.newID()
+		if idErr != nil {
+			return idErr
+		}
+		sanitized.ID = id
+	}
+	if sanitized.CreatedAt.IsZero() {
+		sanitized.CreatedAt = m.stamp()
+	}
+	return m.store.InsertCallLog(ctx, sanitized)
+}
+
+var (
+	_ api.Directory        = (*Module)(nil)
+	_ api.Admin            = (*Module)(nil)
+	_ api.CallLogger       = (*Module)(nil)
+	_ api.CredentialReader = (*Module)(nil)
+)

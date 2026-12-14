@@ -1,0 +1,146 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"bashart/backend/capability/channeladmin/api"
+)
+
+type fakeDirectory struct{ channels []api.Channel }
+
+func (f *fakeDirectory) Channel(context.Context, string) (api.Channel, error) {
+	return api.Channel{}, nil
+}
+func (f *fakeDirectory) Channels(context.Context, string, bool) ([]api.Channel, error) {
+	return f.channels, nil
+}
+func (f *fakeDirectory) ChannelModel(context.Context, string, string) (api.ChannelModel, error) {
+	return api.ChannelModel{}, nil
+}
+func (f *fakeDirectory) ChannelModelByID(context.Context, string) (api.ChannelModel, error) {
+	return api.ChannelModel{}, nil
+}
+func (f *fakeDirectory) ChannelModels(context.Context, string, bool) ([]api.ChannelModel, error) {
+	return nil, nil
+}
+func (f *fakeDirectory) PriceTier(context.Context, string) (api.PriceTier, error) {
+	return api.PriceTier{}, nil
+}
+func (f *fakeDirectory) PriceTiers(context.Context, string, bool) ([]api.PriceTier, error) {
+	return nil, nil
+}
+func (f *fakeDirectory) MatchPriceTier(context.Context, string, api.PriceTierSelector) (api.PriceTier, error) {
+	return api.PriceTier{}, nil
+}
+
+type fakeAdmin struct{ createCalls int }
+
+func (f *fakeAdmin) CreateChannel(context.Context, string, api.ChannelWrite) (api.Channel, error) {
+	f.createCalls++
+	return api.Channel{ID: "c1", Scope: api.ScopeSystem}, nil
+}
+func (f *fakeAdmin) UpdateChannel(context.Context, string, api.ChannelWrite) (api.Channel, error) {
+	return api.Channel{}, nil
+}
+func (f *fakeAdmin) DeleteChannel(context.Context, string, string) error { return nil }
+func (f *fakeAdmin) UpdateChannelEnabled(context.Context, string, string, bool) (api.Channel, error) {
+	return api.Channel{}, nil
+}
+func (f *fakeAdmin) UpdateConcurrencyLimit(context.Context, string, string, int) (api.Channel, error) {
+	return api.Channel{}, nil
+}
+func (f *fakeAdmin) SaveChannelModel(context.Context, string, api.ChannelModel) (api.ChannelModel, error) {
+	return api.ChannelModel{}, nil
+}
+func (f *fakeAdmin) DeleteChannelModel(context.Context, string, string) error { return nil }
+func (f *fakeAdmin) SavePriceTier(context.Context, string, api.PriceTier) (api.PriceTier, error) {
+	return api.PriceTier{}, nil
+}
+func (f *fakeAdmin) DeletePriceTier(context.Context, string, string) error { return nil }
+
+func TestServeHTTPRejectsUnauthorizedBeforeAdmin(t *testing.T) {
+	admin := &fakeAdmin{}
+	h, err := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "", errors.New("not admin")
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/admin/channels", strings.NewReader(`{"name":"x"}`))
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || admin.createCalls != 0 {
+		t.Fatalf("status=%d calls=%d", rec.Code, admin.createCalls)
+	}
+}
+
+func TestServeHTTPAdminCreateUsesAuthorizedActor(t *testing.T) {
+	admin := &fakeAdmin{}
+	var gotActor string
+	dir := &fakeDirectory{channels: []api.Channel{{ID: "c1", Scope: api.ScopeSystem, Name: "Primary"}}}
+	h, err := New(Deps{Directory: dir, Admin: &actorCheckingAdmin{inner: admin, got: &gotActor}, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/admin/channels", strings.NewReader(`{"name":"Primary","base_url":"https://api.example.com","api_key":"secret"}`))
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated || gotActor != "admin-1" || admin.createCalls != 1 {
+		t.Fatalf("status=%d actor=%q calls=%d body=%s", rec.Code, gotActor, admin.createCalls, rec.Body.String())
+	}
+}
+
+type actorCheckingAdmin struct {
+	inner *fakeAdmin
+	got   *string
+}
+
+func (a *actorCheckingAdmin) CreateChannel(ctx context.Context, actor string, c api.ChannelWrite) (api.Channel, error) {
+	*a.got = actor
+	return a.inner.CreateChannel(ctx, actor, c)
+}
+func (a *actorCheckingAdmin) UpdateChannel(context.Context, string, api.ChannelWrite) (api.Channel, error) {
+	return api.Channel{}, nil
+}
+func (a *actorCheckingAdmin) DeleteChannel(context.Context, string, string) error { return nil }
+func (a *actorCheckingAdmin) UpdateChannelEnabled(context.Context, string, string, bool) (api.Channel, error) {
+	return api.Channel{}, nil
+}
+func (a *actorCheckingAdmin) UpdateConcurrencyLimit(context.Context, string, string, int) (api.Channel, error) {
+	return api.Channel{}, nil
+}
+func (a *actorCheckingAdmin) SaveChannelModel(context.Context, string, api.ChannelModel) (api.ChannelModel, error) {
+	return api.ChannelModel{}, nil
+}
+func (a *actorCheckingAdmin) DeleteChannelModel(context.Context, string, string) error { return nil }
+func (a *actorCheckingAdmin) SavePriceTier(context.Context, string, api.PriceTier) (api.PriceTier, error) {
+	return api.PriceTier{}, nil
+}
+func (a *actorCheckingAdmin) DeletePriceTier(context.Context, string, string) error { return nil }
+
+func TestServeHTTPReadDoesNotExposeSecrets(t *testing.T) {
+	dir := &fakeDirectory{channels: []api.Channel{{ID: "c1", Scope: api.ScopeSystem, Name: "Primary", BaseURL: "https://api.example.com"}}}
+	h, _ := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/channels", nil))
+	var decoded []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	body := rec.Body.String()
+	for _, key := range []string{"api_key", "secret_key", "headers_json"} {
+		if strings.Contains(body, key) {
+			t.Fatalf("display JSON contains %q: %s", key, body)
+		}
+	}
+}

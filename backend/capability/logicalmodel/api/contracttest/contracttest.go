@@ -1,0 +1,533 @@
+// Package contracttest runs the logicalmodel contract against an in-memory
+// Store. It depends only on api/ and proves revision immutability, route
+// selection, group bounds and the uncertain-dispatch guard.
+package contracttest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"bashart/backend/capability/logicalmodel/api"
+)
+
+// Bundle is the consumer-facing contract set.
+type Bundle struct {
+	Directory api.Directory
+	Admin     api.Admin
+	Router    api.Router
+	Groups    api.Groups
+	Attempts  api.Attempts
+}
+
+type channelModel struct {
+	channelID, id  string
+	modelEnabled   bool
+	channelEnabled bool
+}
+
+// Memory is an in-memory Store + Audit double.
+type Memory struct {
+	mu            sync.Mutex
+	models        map[string]api.LogicalModel
+	revisions     map[string]api.Revision
+	routes        map[string]api.Route
+	skus          map[string]api.PriceSKU
+	groups        map[string]api.UserGroup
+	grants        map[string][]string
+	attempts      map[string]api.RouteAttempt
+	channelModels map[string]channelModel
+	audits        int
+	seq           int
+}
+
+// NewMemory builds an empty double.
+func NewMemory() *Memory {
+	return &Memory{models: map[string]api.LogicalModel{}, revisions: map[string]api.Revision{}, routes: map[string]api.Route{},
+		skus: map[string]api.PriceSKU{}, groups: map[string]api.UserGroup{}, grants: map[string][]string{},
+		attempts: map[string]api.RouteAttempt{}, channelModels: map[string]channelModel{}}
+}
+
+// BindChannelModel registers channel-side facts used by the candidate join.
+func (m *Memory) BindChannelModel(channelModelID, channelID string, modelEnabled, channelEnabled bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.channelModels[channelModelID] = channelModel{channelID: channelID, id: channelModelID, modelEnabled: modelEnabled, channelEnabled: channelEnabled}
+}
+
+// Deps returns the fake dependency bundle.
+func (m *Memory) Deps() api.Deps {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	return api.Deps{Store: m, Audit: m, Now: func() time.Time { return now },
+		NewID: func() (string, error) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.seq++
+			return fmt.Sprintf("id-%d", m.seq), nil
+		}}
+}
+
+// Audits reports recorded mutations.
+func (m *Memory) Audits() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.audits
+}
+
+// Record implements api.Audit.
+func (m *Memory) Record(_ context.Context, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if actor == "" || action == "" || targetType == "" {
+		return errors.New("bad audit entry")
+	}
+	m.audits++
+	return nil
+}
+
+// Model implements api.Store.
+func (m *Memory) Model(_ context.Context, id string) (api.LogicalModel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if model, ok := m.models[id]; ok {
+		return model, nil
+	}
+	return api.LogicalModel{}, api.ErrNotFound
+}
+
+// ModelByCode implements api.Store.
+func (m *Memory) ModelByCode(_ context.Context, code string) (api.LogicalModel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, model := range m.models {
+		if model.Code == code && model.ArchivedAt.IsZero() {
+			return model, nil
+		}
+	}
+	return api.LogicalModel{}, api.ErrNotFound
+}
+
+// ModelByLegacyID implements api.Store.
+func (m *Memory) ModelByLegacyID(_ context.Context, legacyID string) (api.LogicalModel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, model := range m.models {
+		if model.ArchivedAt.IsZero() && strings.Contains(model.LegacyModelIDsJSON, `"`+legacyID+`"`) {
+			return model, nil
+		}
+	}
+	return api.LogicalModel{}, api.ErrNotFound
+}
+
+// Models implements api.Store.
+func (m *Memory) Models(_ context.Context, includeArchived bool) ([]api.LogicalModel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.LogicalModel
+	for _, model := range m.models {
+		if includeArchived || model.ArchivedAt.IsZero() {
+			out = append(out, model)
+		}
+	}
+	return out, nil
+}
+
+// SaveModel implements api.Store.
+func (m *Memory) SaveModel(_ context.Context, model api.LogicalModel) (api.LogicalModel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.models[model.ID] = model
+	return model, nil
+}
+
+// ArchiveModel implements api.Store.
+func (m *Memory) ArchiveModel(_ context.Context, id string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	model, ok := m.models[id]
+	if !ok {
+		return api.ErrNotFound
+	}
+	model.ArchivedAt, model.Enabled, model.UpdatedAt = now, false, now
+	m.models[id] = model
+	return nil
+}
+
+// Revision implements api.Store.
+func (m *Memory) Revision(_ context.Context, id string) (api.Revision, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if revision, ok := m.revisions[id]; ok {
+		return revision, nil
+	}
+	return api.Revision{}, api.ErrNotFound
+}
+
+// Routes implements api.Store.
+func (m *Memory) Routes(_ context.Context, revisionID string) ([]api.Route, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.Route
+	for _, route := range m.routes {
+		if route.LogicalModelRevisionID == revisionID {
+			out = append(out, route)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Priority > out[j].Priority })
+	return out, nil
+}
+
+// PriceSKUs implements api.Store.
+func (m *Memory) PriceSKUs(_ context.Context, revisionID string) ([]api.PriceSKU, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.PriceSKU
+	for _, sku := range m.skus {
+		if sku.LogicalModelRevisionID == revisionID {
+			out = append(out, sku)
+		}
+	}
+	return out, nil
+}
+
+// PublishRevision implements api.Store.
+func (m *Memory) PublishRevision(_ context.Context, modelID, specJSON, defaultsJSON, actor string, now time.Time) (api.Revision, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	model, ok := m.models[modelID]
+	if !ok || !model.ArchivedAt.IsZero() {
+		return api.Revision{}, api.ErrNotFound
+	}
+	version := model.RevisionSequence + 1
+	revision := api.Revision{ID: fmt.Sprintf("%s-r%d", modelID, version), LogicalModelID: modelID, Version: version,
+		CapabilitySpecJSON: specJSON, DefaultOptionsJSON: defaultsJSON, CreatedBy: actor, CreatedAt: now}
+	m.revisions[revision.ID] = revision
+	model.RevisionSequence, model.ActiveRevisionID, model.UpdatedAt = version, revision.ID, now
+	m.models[modelID] = model
+	return revision, nil
+}
+
+// SaveRoute implements api.Store.
+func (m *Memory) SaveRoute(_ context.Context, route api.Route) (api.Route, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, old := range m.routes {
+		if old.LogicalModelRevisionID == route.LogicalModelRevisionID && old.ChannelModelID == route.ChannelModelID {
+			route.ID = old.ID
+			route.CreatedAt = old.CreatedAt
+		}
+	}
+	m.routes[route.ID] = route
+	return route, nil
+}
+
+// DeleteRoute implements api.Store.
+func (m *Memory) DeleteRoute(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.routes[id]; !ok {
+		return api.ErrNotFound
+	}
+	delete(m.routes, id)
+	return nil
+}
+
+// SavePriceSKU implements api.Store.
+func (m *Memory) SavePriceSKU(_ context.Context, sku api.PriceSKU) (api.PriceSKU, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.skus[sku.ID] = sku
+	return sku, nil
+}
+
+// DeletePriceSKU implements api.Store.
+func (m *Memory) DeletePriceSKU(_ context.Context, id string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.skus[id]; !ok {
+		return api.ErrNotFound
+	}
+	delete(m.skus, id)
+	return nil
+}
+
+// Group implements api.Store.
+func (m *Memory) Group(_ context.Context, code string) (api.UserGroup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, group := range m.groups {
+		if group.Code == code {
+			return group, nil
+		}
+	}
+	return api.UserGroup{}, api.ErrGroupNotFound
+}
+
+// GroupByID implements api.Store.
+func (m *Memory) GroupByID(_ context.Context, id string) (api.UserGroup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if group, ok := m.groups[id]; ok {
+		return group, nil
+	}
+	return api.UserGroup{}, api.ErrGroupNotFound
+}
+
+// Groups implements api.Store.
+func (m *Memory) Groups(_ context.Context) ([]api.UserGroup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.UserGroup
+	for _, group := range m.groups {
+		out = append(out, group)
+	}
+	return out, nil
+}
+
+// SaveGroup implements api.Store.
+func (m *Memory) SaveGroup(_ context.Context, group api.UserGroup) (api.UserGroup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.groups[group.ID] = group
+	return group, nil
+}
+
+// DeleteGroup implements api.Store.
+func (m *Memory) DeleteGroup(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.groups[id]; !ok {
+		return api.ErrGroupNotFound
+	}
+	delete(m.groups, id)
+	delete(m.grants, id)
+	return nil
+}
+
+// GroupChannels implements api.Store.
+func (m *Memory) GroupChannels(_ context.Context, groupID string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.grants[groupID]...), nil
+}
+
+// ReplaceGroupChannels implements api.Store.
+func (m *Memory) ReplaceGroupChannels(_ context.Context, groupID string, channelIDs []string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.grants[groupID] = append([]string(nil), channelIDs...)
+	return nil
+}
+
+// InsertAttempt implements api.Store.
+func (m *Memory) InsertAttempt(_ context.Context, attempt api.RouteAttempt) (api.RouteAttempt, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, old := range m.attempts {
+		if old.TaskID == attempt.TaskID && old.RouteRun == attempt.RouteRun && old.AttemptNumber == attempt.AttemptNumber {
+			return old, nil
+		}
+	}
+	m.attempts[attempt.ID] = attempt
+	return attempt, nil
+}
+
+// AttemptByID implements api.Store.
+func (m *Memory) AttemptByID(_ context.Context, id string) (api.RouteAttempt, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if attempt, ok := m.attempts[id]; ok {
+		return attempt, nil
+	}
+	return api.RouteAttempt{}, api.ErrNotFound
+}
+
+// LatestAttempt implements api.Store.
+func (m *Memory) LatestAttempt(_ context.Context, taskID string, routeRun int) (api.RouteAttempt, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var latest api.RouteAttempt
+	for _, attempt := range m.attempts {
+		if attempt.TaskID == taskID && attempt.RouteRun == routeRun && attempt.AttemptNumber > latest.AttemptNumber {
+			latest = attempt
+		}
+	}
+	if latest.ID == "" {
+		return api.RouteAttempt{}, api.ErrNotFound
+	}
+	return latest, nil
+}
+
+// UpdateAttempt implements api.Store.
+func (m *Memory) UpdateAttempt(_ context.Context, attempt api.RouteAttempt) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.attempts[attempt.ID] = attempt
+	return nil
+}
+
+// Candidates implements api.Store.
+func (m *Memory) Candidates(_ context.Context, modelID string) ([]api.RouteCandidate, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	model, ok := m.models[modelID]
+	if !ok || !model.ArchivedAt.IsZero() || !model.Enabled || model.ActiveRevisionID == "" {
+		return nil, nil
+	}
+	revision, ok := m.revisions[model.ActiveRevisionID]
+	if !ok {
+		return nil, nil
+	}
+	var out []api.RouteCandidate
+	for _, route := range m.routes {
+		if route.LogicalModelRevisionID != revision.ID || !route.Enabled || route.Weight <= 0 {
+			continue
+		}
+		cm, ok := m.channelModels[route.ChannelModelID]
+		if !ok {
+			continue
+		}
+		out = append(out, api.RouteCandidate{Route: route, LogicalModel: model, Revision: revision,
+			ChannelModelID: route.ChannelModelID, ChannelID: cm.channelID, ChannelModelEnabled: cm.modelEnabled,
+			ChannelEnabled: cm.channelEnabled, CapabilitySpecJSON: revision.CapabilitySpecJSON})
+	}
+	return out, nil
+}
+
+// Run runs the contract against any module constructor.
+func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T) Bundle) {
+	t.Helper()
+	ctx := context.Background()
+	build := func() (Bundle, *Memory) {
+		memory := NewMemory()
+		memory.BindChannelModel("cm-1", "ch-1", true, true)
+		module, err := newModule(memory.Deps())
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		return adapt(module), memory
+	}
+
+	t.Run("revision_is_immutable_and_old_route_snapshot_survives_republish", func(t *testing.T) {
+		b, _ := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			t.Fatal(err)
+		}
+		model, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "video-x", Name: "Video X", Capability: "video", Enabled: true})
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		r1, err := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"video","operations":["text_to_video"]}`, `{}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		route, err := b.Admin.SaveRoute(ctx, "admin", api.Route{LogicalModelRevisionID: r1.ID, ChannelModelID: "cm-1", Enabled: true, Priority: 5, Weight: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		old, err := b.Router.Resolve(ctx, model.ID, "default", 7)
+		if err != nil || old.Revision.ID != r1.ID || old.Route.ID != route.ID || old.ChannelID != "ch-1" {
+			t.Fatalf("first resolve = %+v err=%v", old, err)
+		}
+		r2, err := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"video","operations":["reference_to_video"]}`, `{}`)
+		if err != nil || r2.Version != 2 || r2.ID == r1.ID {
+			t.Fatalf("second publish = %+v err=%v", r2, err)
+		}
+		pinned, err := b.Directory.Revision(ctx, r1.ID)
+		if err != nil || pinned.CapabilitySpecJSON != r1.CapabilitySpecJSON {
+			t.Fatalf("old revision changed after republish: %+v err=%v", pinned, err)
+		}
+		if _, err := b.Router.Resolve(ctx, model.ID, "default", 7); !errors.Is(err, api.ErrNoRoute) {
+			t.Fatalf("new revision without routes unexpectedly resolved: %v", err)
+		}
+		// Legacy model ids resolve after the public code.
+		updated, _ := b.Directory.Model(ctx, model.ID)
+		updated.LegacyModelIDsJSON = `["legacy-video"]`
+		if _, err := b.Admin.UpdateModel(ctx, "admin", updated); err != nil {
+			t.Fatal(err)
+		}
+		byLegacy, err := b.Directory.ModelByCode(ctx, "legacy-video")
+		if err != nil || byLegacy.ID != model.ID {
+			t.Fatalf("legacy lookup = %+v err=%v", byLegacy, err)
+		}
+	})
+
+	t.Run("group_multiplier_currency_and_default_delete_protection", func(t *testing.T) {
+		b, _ := build()
+		def, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true,
+			ModelOverridesJSON: `[{"modelKey":"video-x","ratioBasisPoints":20000}]`}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := b.Groups.EffectiveMultiplier(ctx, "vip", "video-x")
+		if err != nil || got != 30000 {
+			t.Fatalf("multiplier = %d err=%v", got, err)
+		}
+		usd, err := b.Groups.ConvertPrice(ctx, "vip", 1_000_000, "USD", "video-x")
+		if err != nil || usd != 21_000_000 {
+			t.Fatalf("usd conversion = %d err=%v", usd, err)
+		}
+		if _, err := b.Groups.EffectiveMultiplier(ctx, "vip", "none"); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Groups.Delete(ctx, "admin", def.ID); !errors.Is(err, api.ErrDefaultGroupProtected) {
+			t.Fatalf("default delete = %v", err)
+		}
+	})
+
+	t.Run("group_channel_visibility_filters_routes", func(t *testing.T) {
+		b, memory := build()
+		memory.BindChannelModel("cm-2", "ch-2", true, true)
+		model, _ := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "vis", Name: "Vis", Capability: "image", Enabled: true})
+		rev, _ := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"image"}`, `{}`)
+		_, _ = b.Admin.SaveRoute(ctx, "admin", api.Route{LogicalModelRevisionID: rev.ID, ChannelModelID: "cm-1", Enabled: true, Priority: 10, Weight: 1})
+		_, _ = b.Admin.SaveRoute(ctx, "admin", api.Route{LogicalModelRevisionID: rev.ID, ChannelModelID: "cm-2", Enabled: true, Priority: 20, Weight: 1})
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "restricted", Name: "Restricted", RatioBasisPoints: 10000,
+			PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: false, ModelOverridesJSON: "[]"}); err != nil {
+			t.Fatal(err)
+		}
+		group, _ := b.Groups.Group(ctx, "restricted")
+		if _, err := b.Groups.UpdateChannels(ctx, "admin", group.ID, []string{"ch-1"}); err != nil {
+			t.Fatal(err)
+		}
+		chosen, err := b.Router.Select(ctx, model.ID, "restricted", 1)
+		if err != nil || chosen.ChannelID != "ch-1" {
+			t.Fatalf("restricted selection = %+v err=%v", chosen, err)
+		}
+		all, err := b.Router.Select(ctx, model.ID, "default" /* missing default group */, 1)
+		if !errors.Is(err, api.ErrGroupNotFound) {
+			t.Fatalf("missing default group = %+v err=%v", all, err)
+		}
+	})
+
+	t.Run("route_attempt_blocks_stale_worker_resend", func(t *testing.T) {
+		b, _ := build()
+		if _, err := b.Attempts.Start(ctx, api.RouteAttempt{ID: "a1", TaskID: "t1", RouteRun: 0, AttemptNumber: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Attempts.Advance(ctx, "a1", api.DispatchSubmissionUnknown, "", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := b.Attempts.Recover(ctx, "t1", 0, 1); !errors.Is(err, api.ErrRouteDispatchUncertain) {
+			t.Fatalf("ambiguous attempt recovery = %v", err)
+		}
+		if _, err := b.Attempts.Advance(ctx, "a1", api.DispatchAccepted, "provider-1", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		got, skip, err := b.Attempts.Recover(ctx, "t1", 0, 2)
+		if err != nil || !skip || got.ProviderRequestID != "provider-1" {
+			t.Fatalf("recovered = %+v skip=%v err=%v", got, skip, err)
+		}
+	})
+}

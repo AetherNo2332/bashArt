@@ -1,0 +1,237 @@
+// Package api is the contract of capability/logicalmodel: immutable published
+// model revisions, group-scoped routing, user-group multipliers and route
+// attempt durability. No price is recomputed here: this domain exposes the
+// resolved facts billing/quoter and generation consume.
+package api
+
+import (
+	"context"
+	"time"
+)
+
+const (
+	// MaxUserGroupRatioBPS is the upper bound of a group ratio (100x).
+	MaxUserGroupRatioBPS int64 = 100 * 10000
+	// MaxMultiplierBPS is the upper bound of any combined multiplier.
+	MaxMultiplierBPS int64 = 1 << 40
+)
+
+const (
+	CurrencyCredits = "credits"
+	CurrencyUSD     = "USD"
+	CurrencyCNY     = "CNY"
+)
+
+// DispatchState is the route-attempt dispatch journal. A stale worker must
+// never turn submission_unknown into a second create call.
+type DispatchState string
+
+const (
+	DispatchNotSent           DispatchState = "not_sent"
+	DispatchSubmissionUnknown DispatchState = "submission_unknown"
+	DispatchAccepted          DispatchState = "accepted"
+	DispatchRejectedNoJob     DispatchState = "rejected_no_job"
+)
+
+// LogicalModel is the public model catalog row.
+type LogicalModel struct {
+	ID                          string    `json:"id"`
+	Code                        string    `json:"code"`
+	Name                        string    `json:"name"`
+	Icon                        string    `json:"icon,omitempty"`
+	Description                 string    `json:"description,omitempty"`
+	Capability                  string    `json:"capability"`
+	Enabled                     bool      `json:"enabled"`
+	SortOrder                   int       `json:"sort_order"`
+	RevisionSequence            int64     `json:"revision_sequence"`
+	ActiveRevisionID            string    `json:"active_revision_id"`
+	SourceChannelModelID        string    `json:"source_channel_model_id,omitempty"`
+	PricePolicy                 string    `json:"price_policy,omitempty"`
+	BillingMode                 string    `json:"billing_mode,omitempty"`
+	UnitPriceMicrocredits       int64     `json:"unit_price_microcredits"`
+	InputPriceMicrocredits      int64     `json:"input_price_microcredits"`
+	OutputPriceMicrocredits     int64     `json:"output_price_microcredits"`
+	CachedPriceMicrocredits     int64     `json:"cached_price_microcredits"`
+	CacheWritePriceMicrocredits int64     `json:"cache_write_price_microcredits"`
+	LegacyModelIDsJSON          string    `json:"legacy_model_ids_json,omitempty"`
+	ArchivedAt                  time.Time `json:"archived_at,omitempty"`
+	CreatedAt                   time.Time `json:"created_at"`
+	UpdatedAt                   time.Time `json:"updated_at"`
+}
+
+// Revision is an immutable published model version.
+type Revision struct {
+	ID                 string    `json:"id"`
+	LogicalModelID     string    `json:"logical_model_id"`
+	Version            int64     `json:"version"`
+	CapabilitySpecJSON string    `json:"capability_spec_json"`
+	DefaultOptionsJSON string    `json:"default_options_json"`
+	CreatedBy          string    `json:"created_by"`
+	CreatedAt          time.Time `json:"created_at"`
+}
+
+// Route binds one revision to one channel model.
+type Route struct {
+	ID                     string    `json:"id"`
+	LogicalModelRevisionID string    `json:"logical_model_revision_id"`
+	ChannelModelID         string    `json:"channel_model_id"`
+	Enabled                bool      `json:"enabled"`
+	Priority               int       `json:"priority"`
+	Weight                 int       `json:"weight"`
+	CreatedAt              time.Time `json:"created_at"`
+	UpdatedAt              time.Time `json:"updated_at"`
+}
+
+// PriceSKU is one published price selector inside a revision.
+type PriceSKU struct {
+	ID                           string    `json:"id"`
+	LogicalModelRevisionID       string    `json:"logical_model_revision_id"`
+	Code                         string    `json:"code"`
+	Name                         string    `json:"name"`
+	SelectorKey                  string    `json:"selector_key"`
+	SelectorJSON                 string    `json:"selector_json"`
+	BillingMode                  string    `json:"billing_mode"`
+	UnitPriceMicrocredits        int64     `json:"unit_price_microcredits"`
+	InputTokenPriceMicrocredits  int64     `json:"input_token_price_microcredits"`
+	OutputTokenPriceMicrocredits int64     `json:"output_token_price_microcredits"`
+	CachedTokenPriceMicrocredits int64     `json:"cached_token_price_microcredits"`
+	Priority                     int       `json:"priority"`
+	Enabled                      bool      `json:"enabled"`
+	Version                      int64     `json:"version"`
+	CreatedAt                    time.Time `json:"created_at"`
+	UpdatedAt                    time.Time `json:"updated_at"`
+}
+
+// RouteAttempt is one durable dispatch journal entry. A task locks its
+// LogicalModelRevisionID so later publications cannot change its snapshot.
+type RouteAttempt struct {
+	ID                     string        `json:"id"`
+	TaskID                 string        `json:"task_id"`
+	RouteRun               int           `json:"route_run"`
+	AttemptNumber          int           `json:"attempt_number"`
+	LogicalModelID         string        `json:"logical_model_id"`
+	LogicalModelRevisionID string        `json:"logical_model_revision_id"`
+	RouteID                string        `json:"route_id"`
+	ChannelModelID         string        `json:"channel_model_id"`
+	ChannelID              string        `json:"channel_id"`
+	Status                 string        `json:"status"`
+	DispatchState          DispatchState `json:"dispatch_state"`
+	ProviderRequestID      string        `json:"provider_request_id"`
+	FailureCode            string        `json:"failure_code"`
+	FailureMessage         string        `json:"failure_message"`
+	StartedAt              time.Time     `json:"started_at"`
+	CompletedAt            time.Time     `json:"completed_at,omitempty"`
+}
+
+// RouteCandidate is an enabled route with its channel access facts.
+type RouteCandidate struct {
+	Route               Route        `json:"route"`
+	LogicalModel        LogicalModel `json:"logical_model"`
+	Revision            Revision     `json:"revision"`
+	ChannelModelID      string       `json:"channel_model_id"`
+	ChannelID           string       `json:"channel_id"`
+	ChannelEnabled      bool         `json:"channel_enabled"`
+	ChannelModelEnabled bool         `json:"channel_model_enabled"`
+	CapabilitySpecJSON  string       `json:"capability_spec_json"`
+}
+
+// ResolvedRoute is the complete route snapshot a task locks.
+type ResolvedRoute struct {
+	LogicalModel       LogicalModel `json:"logical_model"`
+	Revision           Revision     `json:"revision"`
+	Route              Route        `json:"route"`
+	ChannelModelID     string       `json:"channel_model_id"`
+	ChannelID          string       `json:"channel_id"`
+	CapabilitySpecJSON string       `json:"capability_spec_json"`
+}
+
+// GroupOverride is one model-specific ratio/currency override.
+type GroupOverride struct {
+	ModelKey         string `json:"modelKey"`
+	RatioBasisPoints int64  `json:"ratioBasisPoints,omitempty"`
+	PointsPerUSD     int64  `json:"pointsPerUsdMicrocredits,omitempty"`
+	PointsPerCNY     int64  `json:"pointsPerCnyMicrocredits,omitempty"`
+}
+
+// UserGroup is an access/pricing group. Code "default" cannot be deleted.
+type UserGroup struct {
+	ID                 string    `json:"id"`
+	Code               string    `json:"code"`
+	Name               string    `json:"name"`
+	Description        string    `json:"description,omitempty"`
+	BadgeLabel         string    `json:"badge_label,omitempty"`
+	BadgeStyle         string    `json:"badge_style,omitempty"`
+	SortOrder          int       `json:"sort_order"`
+	RatioBasisPoints   int64     `json:"ratio_basis_points"`
+	PointsPerUSD       int64     `json:"points_per_usd"`
+	PointsPerCNY       int64     `json:"points_per_cny"`
+	AllChannels        bool      `json:"all_channels"`
+	ModelOverridesJSON string    `json:"model_overrides_json,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+// GroupPolicy is the storage-free projection routing reads.
+type GroupPolicy struct {
+	GroupCode        string          `json:"group_code"`
+	AllChannels      bool            `json:"all_channels"`
+	ChannelIDs       []string        `json:"channel_ids,omitempty"`
+	RatioBasisPoints int64           `json:"ratio_basis_points"`
+	PointsPerUSD     int64           `json:"points_per_usd"`
+	PointsPerCNY     int64           `json:"points_per_cny"`
+	Overrides        []GroupOverride `json:"overrides,omitempty"`
+}
+
+// Directory is the read-side catalog.
+type Directory interface {
+	Model(ctx context.Context, id string) (LogicalModel, error)
+	ModelByCode(ctx context.Context, code string) (LogicalModel, error)
+	Models(ctx context.Context, includeArchived bool) ([]LogicalModel, error)
+	Revision(ctx context.Context, id string) (Revision, error)
+	Routes(ctx context.Context, revisionID string) ([]Route, error)
+	PriceSKUs(ctx context.Context, revisionID string) ([]PriceSKU, error)
+}
+
+// Admin owns immutable revisions and routing configuration writes.
+type Admin interface {
+	CreateModel(ctx context.Context, actor string, model LogicalModel) (LogicalModel, error)
+	UpdateModel(ctx context.Context, actor string, model LogicalModel) (LogicalModel, error)
+	ArchiveModel(ctx context.Context, actor, id string) error
+	PublishRevision(ctx context.Context, actor, modelID, capabilitySpecJSON, defaultOptionsJSON string) (Revision, error)
+	SaveRoute(ctx context.Context, actor string, route Route) (Route, error)
+	DeleteRoute(ctx context.Context, actor, id string) error
+	SavePriceSKU(ctx context.Context, actor string, sku PriceSKU) (PriceSKU, error)
+	DeletePriceSKU(ctx context.Context, actor, id string) error
+}
+
+// Router resolves a group-scoped, weighted candidate from a published revision.
+type Router interface {
+	Candidates(ctx context.Context, modelID, groupCode string) ([]RouteCandidate, error)
+	Select(ctx context.Context, modelID, groupCode string, seed int64) (RouteCandidate, error)
+	Resolve(ctx context.Context, modelID, groupCode string, seed int64) (ResolvedRoute, error)
+}
+
+// Groups owns group CRUD, visibility policy and multiplier/currency rules.
+type Groups interface {
+	Create(ctx context.Context, actor string, group UserGroup) (UserGroup, error)
+	Update(ctx context.Context, actor string, group UserGroup) (UserGroup, error)
+	Delete(ctx context.Context, actor, id string) error
+	Group(ctx context.Context, code string) (UserGroup, error)
+	List(ctx context.Context) ([]UserGroup, error)
+	Policy(ctx context.Context, code string) (GroupPolicy, error)
+	EffectiveMultiplier(ctx context.Context, code, modelKey string) (int64, error)
+	ConvertPrice(ctx context.Context, code string, priceMicrocredits int64, currency, modelKey string) (int64, error)
+	UpdateChannels(ctx context.Context, actor, groupID string, channelIDs []string) (UserGroup, error)
+}
+
+// Attempts owns the dispatch journal and the stale-worker uncertainty guard.
+type Attempts interface {
+	Start(ctx context.Context, attempt RouteAttempt) (RouteAttempt, error)
+	Advance(ctx context.Context, id string, state DispatchState, providerRequestID, code, message string) (RouteAttempt, error)
+	Recover(ctx context.Context, taskID string, routeRun, attempts int) (RouteAttempt, bool, error)
+}
+
+// Audit is the narrow audit sink adapted by assembly to audit.Recorder.
+type Audit interface {
+	Record(ctx context.Context, actor, action, targetType, targetID, summary string, metadata map[string]string) error
+}
