@@ -2,7 +2,7 @@
 
 > **性质**：主控架构裁定与全局分片施工总图。只定义新仓架构、模块归属、分片边界与验收门禁，**不包含代码施工本身**。  
 > **新仓坐标**：`D:\DevProjects\bashArt-greenfield`（当前文档位于 `D:\DevProjects\bashArt-greenfield\docs\greenfield\`）。  
-> **只读参考基线**：`D:/DevProjects/pr10-agent-sdk-v2`（`codex/agent-sdk-v2` HEAD `1b8377ae5` + 远端设计定稿 `origin/codex/greenfield-design-docs-pr12` `40df269a5` & `origin/codex/canvas2-design-pr11` `64aaaf3b7`）。**严禁修改该旧仓库。**
+> **只读参考基线**：`D:/DevProjects/pr10-agent-sdk-v2`（`codex/agent-sdk-v2` HEAD `1b8377ae5` + 远端 `gen2` 定稿已归档于本地 [docs/design/gen2/](../design/gen2/domain-package-discipline-2026-12-14.md)）。**严禁修改该旧仓库。**
 
 ---
 
@@ -15,7 +15,7 @@
 | **多实例基线** | Day 0 即按**多实例无状态后端**设计：上传配额预留、分片上传会话、自动退款退避、Skill 同步锁、Agent 审批账本等一律落 Redis/DB，禁止单机内存可变态。 | 用户裁定 |
 | **计费口径** | ① 订单僵尸巡检告警 **`15m`** + 后台自动退款/管理核查门槛 **`40m`**（预留按任务类型分级扩展）；② `"income"` 流水筛选必须包含 `payment_topup` 与 `referral_commission`（连同既有 5 类）。 | 用户裁定（修正旧仓 `finance.go:97-98` & `refund.go`/`finance_billing_queries.go` 分裂） |
 | **Agent 计费** | **按每步预算直接预留，彻底弃用 `cloud_agent_holding` 首步占位与置换机制**；每个模型步使用统一任务/订单状态机。 | 用户裁定 |
-| **Canvas 2.0 & CreationRun** | Greenfield 直接用 **Canvas 2.0 + Agent SDK 2.0 + `modules/critique`** 取代 `CreationRun`（不建 `/api/creation-runs` 与 `/platform/v1`）；`canvas2/08` 采纳 D1（切模型保留/回退进后端写核）、D2（能力不可用 fail-closed `capability_unavailable`）、D3（持久化 `settings.sizeSource`）；`canvascommand` 仅预留 `modules/canvas/surface/agent/command/`（与 `tools/` 并列，暂不写实现）。 | 用户裁决 + PR11/PR12 `canvas2/{01..08}` |
+| **Canvas 2.0 & CreationRun** | Greenfield 直接用 **Canvas 2.0 + Agent SDK 2.0 + `modules/critique`** 取代 `CreationRun`（不建 `/api/creation-runs` 与 `/platform/v1`）；`canvas2/08` 采纳 D1（切模型保留/回退进后端写核）、D2（能力不可用 fail-closed `capability_unavailable`）、D3（持久化 `settings.sizeSource`）；`canvascommand` 作为 `agent` 操作面之上的命令组合层，其 `plan/execute/gate` 运行时状态归 **`agent` 侧**，域内仅留声明或空位。 | 用户裁决 + PR11/PR12 `canvas2/{01..09}` + §9.4 |
 | **W1 渠道范围** | W1 仅实现 `logical_model + system_channel` 路由与调用；`/api/ai/custom` SSRF 中转与 `ModelProbe` 延后（且不纳入 `task`）。 | 用户裁决 + `creationplatform-decommission` §10 |
 | **彻底淘汰清单** | `ecommerce*`、`shortplay`（全体退役，不留自由画布资产收录与角色音色样本，不进 `drama`）、`creationplatform`、`platform` 3 方法治理壳（拆归 `authz`/`audit`/`channeladmin` + 配置/调度）、`bootstrap.Host`、`internal/service` 别名层、`legacymigrate`、`MigrateLegacyStorage`、`previs/director`、`script/batch-table`、`materializer`/`mediaversions`、`canvas/agentadapter`。 | 用户裁定 + PR12 §3.7.3 / §9.2–9.3 |
 | **不投入清单** | 不把 `/api/ai/custom`、`/api/ai/system/:channelId/*` 密钥托管代理、浏览器侧编辑器助手收敛进 `task`；当前不为 `task` 扩「多步工作流单」。 | `creationplatform-decommission` §10 |

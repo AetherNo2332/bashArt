@@ -17,6 +17,7 @@ go test -count=1 -race ./...
 
 ## 施工文档索引
 
+- **总索引与裁决对照表**：[docs/README.md](docs/README.md)
 - [整体施工 Map](docs/greenfield/00-overall-construction-map.md)
 - [第一分片施工规范（Day 0 + W1-A）](docs/greenfield/01-slice-day0-and-w1a-spec.md)
 - [第二分片施工规范（W1-B & W1-C：Batch 2A / 2B）](docs/greenfield/04-slice2-w1bc-spec.md)

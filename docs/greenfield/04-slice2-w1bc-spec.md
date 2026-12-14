@@ -6,7 +6,7 @@
 >
 > **目标仓**：`D:\DevProjects\bashArt-greenfield`（`main` 分支）  
 > **只读参考源码**：`D:/DevProjects/pr10-agent-sdk-v2`（严禁修改旧仓）  
-> **既有规矩**：严格遵守 [ARCHITECTURE.md](../../backend/ARCHITECTURE.md) 的 `G1–G7` 零豁免守卫、PR12 `domain-package-discipline-2026-12-14.md`、以及 [00-overall-construction-map.md](00-overall-construction-map.md) 中的全部已锁定裁决。
+> **既有规矩**：严格遵守 [ARCHITECTURE.md](../../backend/ARCHITECTURE.md) 的 `G1–G7` 零豁免守卫、[domain-package-discipline-2026-12-14.md](../design/gen2/domain-package-discipline-2026-12-14.md)、[creationplatform-decommission-decision-2026-12-12.md](../design/gen2/creationplatform-decommission-decision-2026-12-12.md)，以及 [00-overall-construction-map.md](00-overall-construction-map.md) 中的全部已锁定裁决。
 
 ---
 
