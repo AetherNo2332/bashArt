@@ -63,6 +63,9 @@
 | `06-cutover.md` | 冻结、并存、第一刀、验收与回滚 |
 | `07-reference-resolution.md` | `refs` 引用归一：三个入口 → `ref1..N`，画布语义的边界 |
 | `08-settings-fields-and-defaults.md` | 设定字段切模型保留/回退规则、默认值唯一读取口径（提案，待裁定） |
+| `09-frontend-local-development.md` | 新项目 canvas2 模块本地施工说明：三门面接入、第一刀步骤、fake 边界、写集边界与验收清单 |
+
+新项目前端总纲另见 `docs/design/frontend-greenfield-construction-standard-2026-12-14.md`，canvas2 模块前端施工见 `09-frontend-local-development.md`。**两份文档都是全新项目施工单**：本目录 `01`–`08` 是老项目设计稿，只作思想参考；老项目代码只读侦察（功能实现 + 错误做法），不修改、不迁移、不兼容、不双写。项目尚未开发，不做 E2E。总纲 §9 两项已裁决（2026-12-14）：语言切换无 reload（禁模块级 `translate()`）、Radix + shadcn 通吃工作台与后台（含后台，不引入 AntD），canvas2 模块同样适用。
 
 ## 5. 决策台账
 
