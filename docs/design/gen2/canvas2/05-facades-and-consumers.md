@@ -37,6 +37,40 @@ type Command struct {
 
 `Receipt` 返回 `revision`、`changes[]`、`conflicts[]`。**没有「整份保存」入口，没有「文档计划」入口。**
 
+## 1.1 命令合同精确语义
+
+> 补充（2026-12-14）：以下把 §1 的 Receipt / Subscribe 原则收敛为实现必须定死的语义；不新增门面形状，不推翻已有裁决。
+
+**幂等 acceptance 判定**
+
+| 情形 | 结果 |
+| --- | --- |
+| 同 `OpID` 且 `Command` 体一致 | 不重复写入，返回原回执（原 `revision` 与原 `changes[]`） |
+| 同 `OpID` 但 `Command` 体不同 | 拒绝并返回 `operation_id_reused`，不静默当成功 |
+
+**回执 changes 与订阅 changes 的权威分离**
+
+| 来源 | 角色 |
+| --- | --- |
+| 订阅事件 `Subscribe.Changes` | 安装变更的唯一权威，前端据此落库 |
+| 回执 `changes[]` | 仅作 ACK / 水位提示，不作为安装依据 |
+| 幂等重放 | 不伪造新的 `changes`，不带新的时间戳 |
+
+**Cursor 语义（`Subscribe.Changes`）**
+
+| 规则 | 内容 |
+| --- | --- |
+| `nextCursor` 不透明 | 客户端不得解析，不得当水位使用 |
+| 零事件 ≠ 已追平 | 必须核对权威 head 才算追平 |
+| 游标失效 / reset | 前端明确行为：从快照冷启动或报错，不静默从头重放 |
+
+**越权响应口径**
+
+| 规则 | 内容 |
+| --- | --- |
+| 越权读 | 统一返回 404 + `reason=entity_deleted`，不用 403，避免资源存在性侧信道 |
+| 权限判定 | 仍由 `Authorizer` 判；此处只统一响应形状 |
+
 ## 2. 消费方
 
 | 消费方 | 现在怎么接 | canvas2 只给 | 说明 |

@@ -10,6 +10,7 @@
 > 基线：HEAD `8ca8970c1`，工作区约 142 项未提交改动；本文所有 file:line 以当前工作区为准，不复用 12-11 文档坐标。
 > 前置裁决（用户）：**creationplatform 不退役**，定位改为「面向外部程序的消费包门面」——承接带报价的生成式任务（外部程序 → 报价 → 提交 → 读状态/费用）；基础能力归 `task` / `generation` / `billing`。
 > 关联文档：`creationplatform-capability-overlap-recon-2026-12-11.md`（重合事实）、`creationplatform-capability-debt-2026-12-11.md`（CPDT 台账）、`billing-module-facade-analysis.md`、`architecture-current-state-2026-12-11.md`（§9 废弃叙述）。
+> 归档说明（2026-12-14）：`creationplatform-capability-debt-2026-12-11.md` 等 CP 专项侦察稿已在裁决定稿后清理归档，此处文件名仅作历史出处标记；相关结论的现行口径见 `creationplatform-decommission-decision-2026-12-12.md`。
 
 ## 0. 结论先行
 

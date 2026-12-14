@@ -7,12 +7,12 @@
 > **标记约定**：`【老项目·侦察】` = 从老项目提取的功能事实或错误做法（附路径行号，只读）；`【新项目·施工】` = 新项目从第一天就要做对的规则 / 目录 / 时序 / 检查；`【已裁决】` = 用户已拍板、按此执行，不再讨论（见 §9）；`【默认裁决】` = 已给出结论、按此执行，除非用户另行指示。
 >
 > **文档关系**：
-> ① 后端目标态参考 `docs/design/canvas2/` 与 `docs/design/domain-package-discipline-2026-12-14.md`（bashart PR12 那一组，**只读参考其设计思想，不改其代码**）；
+> ① 后端目标态参考 `canvas2/` 与 `domain-package-discipline-2026-12-14.md`（bashart PR12 那一组，**只读参考其设计思想，不改其代码**）；
 > ② 老项目架构现状见 `docs/design/architecture-current-state-2026-12-11.md`；
 > ③ 加载/缓存的历史实测见 `frontend-*-2026-12-09.md` 系列（数字已过时，只取结论方向）；
 > ④ 本文只管新项目前端；后端合同由新项目后端侧定义，前端只读引用。
 >
-> **关联施工说明**：canvas2 模块本地开发见 `docs/design/canvas2/09-frontend-local-development.md`，同样遵循"新项目从零建、老项目只读侦察"。
+> **关联施工说明**：canvas2 模块本地开发见 `canvas2/09-frontend-local-development.md`，同样遵循"新项目从零建、老项目只读侦察"。
 
 ---
 
@@ -232,6 +232,9 @@ T5  空闲 / 悬停   → 相邻路由按"当前路由偏好"预取；重型资�
 2. 当前路由优先于全局预取；画布深链场景，L3 侧栏页预取延后到画布主块之后或取消。
 3. 预取失败吞掉即可，不缓存失败结果；真正打开页面时重新加载并走错误边界。
 4. 每个 chunk 预取一次、幂等 promise，不用散落的模块级布尔。
+5. **动态 import 与静态 import 不得同时指向同一模块**（老项目侦察：`frontend-canvas-load-perf-2026-12-09.md:42` 的 `INEFFECTIVE_DYNAMIC_IMPORT`）——同模块被静态依赖会污染入口图，导致"看似 lazy、体积不变"。
+6. **lazy 组件必须 `state &&` gate 条件挂载，Suspense 只包局部**（同文档 `:240,313`）——无条件挂载会在首屏下载全量弹窗 chunk，Suspense 边界过宽会把整页吞进加载态。
+7. **拆分以 build 后的原始 / gzip 字节对比验收，不用源码行数替代**；小于构建器 `minSize`（老项目 Rolldown 40KB，`canvas-project-lazy-split-plan-2026-12-09.md:34,37`）的组件不强求独立 chunk——避免"一 modal 一请求"的碎片化。
 
 ### 4.4 失败恢复
 
@@ -559,11 +562,82 @@ PR12 文档用两套标记维持"旧事实 ≠ 新目标"：**时态分离**（`
 
 **功能覆盖自检**：删除任一域后，其余域 + `app/` + `i18n/` 应能构建；若别处残留该域的文案、门面引用、DTO 或硬编码常量，说明边界破了（§6.7 删域判定）。
 
+### 6.9 从老项目重构判断中保留的长期规则（侦察补编）
+
+> 本节把老项目历次前端重构里**经证实、且与技术栈无关**的判断补编进来，作为 §4 / §6 的裁决依据，不重复规则本身。**老项目一律只读侦察**（`docs/design/frontend-*` / `canvas-*` / `refactor-doctrine-2026-12-11.md` 等），不当作新项目的目录或代码来源。
+
+#### 6.9.1 先纠偏：被废弃的判断不要编入
+
+| 老项目曾有判断 | 最终裁决 | 证据 |
+| --- | --- | --- |
+| 单文件 ≤600 行、函数 ≤120 行、圈复杂度 ≤20，登记 >600 行文件建 `file_lines` 基线 | **已废弃**：取消物理行数上限与 `file_lines` 基线；文件按单一职责 / 不变量组织，不为行数拆文件或压缩排版；超限按"职责过载"处理，不按数字处理 | `canvas-frontend-optimization-plan-2026-12-08.md:98,172`（当时建议）→ `phase2-b1-b2-first-batch.md:19`、`pr9-step18-final-composition.md:63`、`architecture-current-state-2026-12-11.md:56`（最终裁决） |
+| "继续抽 hook"解决上帝组件（老项目已有 40+ `use-canvas-*`） | **已废弃**：继续抽 hook 只是搬行数，不减少认知负担；改为页面只做编排、UI 子树按内聚度拆子面板、状态收敛进子面板或 session 对象 | `canvas-frontend-optimization-plan-2026-12-08.md:63,105,103-109` |
+
+**含义**：新项目从第一天就不设行数门禁，也不把"抽 hook"当作默认拆解手段；判断一个文件/组件是否该拆，看的是**职责是否多份、import 图能否因此变小**，不是行数。
+
+#### 6.9.2 保留的栈无关原则（已编入 §4 / §6，此处补证据）
+
+| 原则（裁决已在正文） | 老项目踩坑证据 | 落点 |
+| --- | --- | --- |
+| 门面只做零逻辑 re-export，内部目录不外露；出现业务逻辑即违反 | 能力包抽取净 -482 行但导出面须全 MATCH；`lib/canvas` 266 文件碎片化、兼容 re-export 桩破坏调用方 | `frontend-capability-package-audit-2026-12-08.md:38,117,164` → §6.5 |
+| "拆包不是搬家"：只挪文件不改 import 图 / bundle 的改动视为无效 | 按职责搬 hooks/dialogs 后 bundle 不变，反增写集冲突 | `canvas-project-lazy-split-plan-2026-12-09.md:258` → §4.3 |
+| 拆分规模用影响面图估算，不用纯 grep | 纯 grep 低估影响面（97/237 符号） | `frontend-capability-package-audit-2026-12-08.md:216,219` → §8 |
+| 组件只消费 presenter / resolver 结果，不在组件内按 status/stage 推导终态或拼资源 URL | 工作台假进度 4–99%、Agent 终态各写一套、资源两条展示路径 | `foundational-capability-construction/10-web-presentation.md:37-42,170-185`、`09-web-capability-scope.md:73-81` → §6.4 `ui/` |
+| 真相在后端 ≠ 前端无状态：业务真相 / 交互态 / 未上传媒体三层分属，派生视图不回写真源 | undo/去重/viewport/draft 刻意不上传；判据"丢了它画布业务内容会不会变" | `canvas-unified-action-behavior-module-design-2026-12-09.md:191-201`、`frontend-write-aggregation-vs-truth-copy-2026-12-09.md:26-34` → §6.4 |
+| 服务端事实归 Query、跨 feature UI 态归 Zustand、大对象归 localforage，三者不互换 | 多 store + 缓存语义靠约定；`use-canvas-store.ts` 815 行把 journal 混进 store | `foundational-capability-recon/05-frontend-platform.md:52-57`、`canvas-frontend-optimization-plan-2026-12-08.md:25` → §6.4 / 目录 `stores/` |
+| 通用能力与场景编排分离：鉴权/任务/生成/事件/幂等/游标一律消费能力门面，feature 内不实现第二份 | CP 5184 行"带库+HTTP+编排"长成平台壳；consumer 从 binding 自拼 Principal / 复制 owner 语义 | `domain-package-discipline-2026-12-14.md:128-144`、`task-control-plane-construction.md:143,165-181` → §6.3 端口边 / §6.8.4 |
+| 同一文件只能有一个 owner、写域互斥；重构触及的测试同批迁移、共享文件由集成者统一改并复跑守卫 | 同一文件多 owner 互相覆盖；纯 grep 与测试遗漏 | `refactor-doctrine-2026-12-11.md:127,151` → §8 批次纪律 |
+| 每条"能力/编排分离"规则配一条让违规在 CI 变红的守卫；泛化须同时删旧实现，说不出删了哪段就拒绝 | 只加规则不删旧实现导致双份真相 | `capability-layering-and-wiring-lessons-2026-12-11.md:54-66,85-97,199` → §6.7 |
+
+#### 6.9.3 新项目不必继承的历史包袱
+
+`internal/app` 拆除产物、baseline 漂移修复、session-scope 历史消费者迁移、旧路径与 `yingce:` 键名、画布 D2 三层水位 / Web Locks / journal / rebase 等同步机制，都是老项目存量治理，**新项目从零建不引入**（证据：`refactor-doctrine-2026-12-11.md:39`、`frontend-scope-vs-backend-capabilities-2026-12-08.md:75-87`、`canvas-frontend-event-consumption.md:23-56`）。判断准则同 §1.2：只为"新项目从第一天该怎么做"落规则，不为老项目的过去写兼容或复刻其治理批次。
+
+### 6.10 画布重交互的渲染与媒体纪律（功能参考）
+
+> 补充（2026-12-14）：画布重交互场景的长期规则（功能参考），按 §4 资源时序、§5 i18n、§7 canvas2 合同落位；不改动 §9 已裁决项（无 reload、Radix + shadcn 通吃）。
+
+**交互帧 / 提交帧分层**
+
+| 项 | 规则 |
+| --- | --- |
+| 手势期 | 拖拽、缩放只跑交互帧，走帧预算调度；不在手势中逐帧提交 |
+| 提交帧 | 同帧脏区提交，只在手势结束 / 批次收尾时落库 |
+| 档位 | `auto` / `balanced` / `performance` 三档；切换必须带可见 `reason`，且允许用户手动回退 |
+| 冷热分区 | cold 壳保留节点 `Handle` / hooks（装配结构不丢）；`pinned` 节点强制留在 hot 区，不随冷壳降级被逐出 |
+
+**媒体分类型队列**
+
+公共纪律（三类共用）：每槽位 30s 超时释放；`pointerdown` / `focus` 可抢占当前槽位。
+
+| 类型 | 并发上限 | 类型专属规则 |
+| --- | --- | --- |
+| 图片 | 4 | — |
+| 视频 | 1 | 离屏暂停下载与播放，但保留用户播放意图，回到视口后按意图恢复 |
+| 音频 | 1 | — |
+
+**i18n 源码级门禁（并入 §5.1 / §6.7）**
+
+| 门禁 | 规则 |
+| --- | --- |
+| 已有 | 裸 key / 模块级 `translate()` 检查（§5.1、§6.7 零豁免） |
+| 新增 | 源码硬编码中文基线门禁：新增中文字面量须登记基线，否则 CI 失败 |
+| 新增 | pseudo-localize + `?i18nAudit=1` 可见 CJK 审计 |
+| 跳过 | 审计跳过用户内容与 provider 返回内容 |
+
+**变更事件与冲突**
+
+| 项 | 规则 |
+| --- | --- |
+| 批次收尾 | 订阅的变更事件带 `final` 批次收尾标志，区分"连写中 / 已完成"；按批次收尾渲染，减少按单事件渲染与整份读回 |
+| 读面过滤 | 支持 `types` / `query` / `node_ids` / `include_results` 过滤（**需与后端合同确认后启用**；未确认前不写死进前端类型） |
+| 冲突 UI | `conflicts[]` 一律给三项明确动作：采用服务端版本 / 保留本地草稿重试 / 导出未保存草稿；三项都二次确认 + `flight ref` 防重复提交（呼应 `canvas2/09` 的 `conflicts[]` 契约） |
+
 ---
 
 ## 7. 【新项目·施工】canvas2 模块合同
 
-> 展开说明见 `docs/design/canvas2/09-frontend-local-development.md`。本节只给总纲与边界。
+> 展开说明见 `canvas2/09-frontend-local-development.md`。本节只给总纲与边界。
 >
 > **再次明确**：这里说的是**新项目里的 canvas2 模块**，参考老项目 `canvas2/` 文档的设计思想；**不对老项目的 `backend/internal/canvas2/**` 或 canvas1 做任何修改**。
 
@@ -639,9 +713,11 @@ PR12 文档用两套标记维持"旧事实 ≠ 新目标"：**时态分离**（`
 
 ## 10. 侦察素材索引（老项目只读）
 
+> 归档说明（2026-12-14）：下表"加载/缓存历史实测""前端能力包审计"两行所列的 `frontend-*`、`canvas-*` 侦察稿已在设计定稿后清理归档；其结论已分别沉淀进 §4、§5、§6.9 / §6.10 与新项目裁决，表中文件名仅作历史出处标记，不再是有效链接。正文各处 `文件:行号` 证据同理，仅供追溯，不必据以打开原稿。
+
 | 主题 | 文件 |
 | --- | --- |
-| 后端设计思想参考 | `docs/design/canvas2/README.md`、`01-module-map.md`、`04-connection-projection.md`、`05-facades-and-consumers.md`、`docs/design/domain-package-discipline-2026-12-14.md` |
+| 后端设计思想参考 | `canvas2/README.md`、`01-module-map.md`、`04-connection-projection.md`、`05-facades-and-consumers.md`、`domain-package-discipline-2026-12-14.md` |
 | 老项目架构现状 | `docs/design/architecture-current-state-2026-12-11.md`、`AGENTS.md` §3、§4、§6、§8 |
 | 加载/缓存历史实测 | `docs/design/frontend-pseudo-static-and-load-opt-research-2026-12-09.md`、`frontend-load-opt-remaining-2026-12-09.md`、`frontend-canvas-load-perf-2026-12-09.md`、`i18n-on-demand-resources-plan-2026-12-09.md` |
 | 前端能力包审计 | `docs/design/frontend-capability-package-audit-2026-12-08.md` |

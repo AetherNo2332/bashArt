@@ -6,7 +6,7 @@
 >
 > **时态分隔约定**：**凡同一节内同时出现旧证据与目标，必须用独立小标题（如 `#### 9.1.1 【旧·病灶】…`）或列名/时态说明（如“本表第 2–3 列=目标，第 4 列=旧证据”）分隔时态**；两类内容不得在同一段里并列陈述。
 
-> **文档关系**：① 旧实现的现状与包角色以 `docs/design/architecture-current-state-2026-12-11.md` 为准；② canvas 的目标设计以 `docs/design/canvas2/` 为准；③ 本文件是**跨域包与包内子包的两级纪律 + 边界判定台账**，只读引用上述两者，不覆盖它们的结论。
+> **文档关系**：① 旧实现的现状与包角色以 `docs/design/architecture-current-state-2026-12-11.md` 为准；② canvas 的目标设计以 `canvas2/` 为准；③ 本文件是**跨域包与包内子包的两级纪律 + 边界判定台账**，只读引用上述两者，不覆盖它们的结论。
 
 > **路径口径**：本文所有路径均相对 `backend/` 目录，且**一律不写 `internal/` 前缀**。**目标骨架**（重写后）只有五类顶层：`cmd/`、`assembly/`、`modules/`（域包）、`capability/`（能力包）、`foundation/`（纯类型/协议），外加 `migrations/`；**旧实现证据**按包相对路径书写（如 `task/controlplane.go:113`、`handler/routes.go:44`、`cmd/server/bootstrap/host_0.go:234`），仅用于定位旧代码。
 
@@ -189,6 +189,16 @@
 
 **一句话记法**：**顺序与补偿是本分，单价与账本是越界**；把“组合”留给域包，把“这一次多少钱、怎么扣、怎么退”留给能力包。
 
+> 补充（2026-12-14）：**门面 / 通用能力准入判据（可检查）**。一个抽象（能力包、公共门面、导出 interface / DTO）要进入通用层，必须命中下表至少一条准入项；只服务单一消费者的抽象一律拒绝。
+>
+> | 准入项 | 可检查证据 | 结果 |
+> | --- | --- | --- |
+> | ≥2 个真实消费者 | 当前代码中已有 ≥2 个不同域 / 子包实际调用（"将来可能"不算） | 准入 |
+> | 固有不变式 | 该能力自有、必须单点守护的不变量（幂等键唯一 / 账本单写 / 游标单调） | 准入 |
+> | 跨域同构协议 | 同一协议被 ≥2 个域以相同形状消费（`Envelope` / 帧 / `Event{...}`） | 准入 |
+>
+> **拒绝项（命中任一即打回）**：① 仅 1 个消费者且不命中任何准入项 → 留在消费者域内；② "先加个门面，以后可能有人用"的预留式抽象；③ **只增不删的抽象**——每次只新增门面 / interface / DTO、从不合并或删除旧门面，导致 `+1` 门面永久滞留。检查：新增门面 / interface / DTO 必须在评审中回答"删掉或合并了哪一个"或"命中哪条准入项"，答不上即拒绝。
+
 ## 4. 【新·目标】子包级：S1–S6
 
 > **本章给原则，§4A 给可执行细则**：S1–S6 回答“子包该多窄”，§4A（12 项 + 2 模板）回答“窄到多少、签名长什么样、用什么 AST 检查”。**两者冲突时以 §4A 的具体形态为准。**
@@ -261,7 +271,7 @@ modules/<域>/
 
 ### 4.2 【新·目标】DAG 与禁止边（模板）
 
-用 canvas2 已定的形状当模板（详见 `docs/design/canvas2/01-module-map.md` §2 与本文 §8）：
+用 canvas2 已定的形状当模板（详见 `canvas2/01-module-map.md` §2 与本文 §8）：
 
 ```
 允许（import 边）：
@@ -642,6 +652,15 @@ func TestCanvasContract(t *testing.T) { contracttest.Run(t, canvas.New) }
 
 **这三边只管跨域**。同一域内的子包之间另走 §4A.5 的**门面边 / 端口边**：门面边是受限 import（不是契约边，因为它 import 的是兄弟门面 `<sub>.go` 而非 `api/`），端口边经 `New(Deps)` 注入。两者都禁止出现在门面文件、禁止持有兄弟实例字段、禁止碰兄弟 `internal/`。域间不许直接 import 实现、域内允许有限 import 门面——这不是双重标准：域间要独立构建（R4），域内由 `internal/` 编译器隔离 + DAG 白名单兜底。
 
+> 补充（2026-12-14）：**端口 / adapters 接线只统一字节布局，失败语义留在调用点**。接线只统一传输与字节格式（`Envelope`、帧边界、序列化），不统一会改变控制流的失败语义：不同领域的"不可解析 / 不支持 / 已失效"必须各自保留语义，不得为"统一"把领域差异吞掉。
+>
+> | 位置 | 做法 | 判定 |
+> | --- | --- | --- |
+> | 正例 | `Envelope{Header, Payload}` / 帧格式跨 adapter 共用；解码只产出 `Envelope`，"不可解析 / 不支持 / 已失效"由各域 adapter 映射到本域 `ErrUnparsable` / `ErrUnsupported` / `ErrExpired`，调用点按领域决定重试 / 降级 / 终止 | 准入 |
+> | 反例 | 端口统一返回单一 `ErrInvalid`，各域三类失败被压成同一错误码，调用点无法区分重试与终止 | 拒绝 |
+>
+> 检查：字节类型（`Envelope` / 帧）可跨 adapter 共用；错误类型与失败分支不得随字节布局上提到通用层，必须留在各域调用点。
+
 *【旧·病灶】*：旧实现里“实现边”到处都在——域包直接 import 对端 `repository` / ORM model（`host_0.go:240-337`），`internal/assembly` 只是名义上的一处装配，而 `adapters/` 与各域 `application/` 之间互相穿透，于是“谁认识谁”没有边界可言。
 
 ## 6. 【新·目标】合法的扩展点
@@ -705,7 +724,7 @@ Subscribe(ctx context.Context, stream Stream, from Cursor) (<chan Event, error) 
 4. **把命令/调用当消息走总线**（事件只做通知与观察，**不承担命令派发**）——一旦承担，总线会需要权限、幂等、回滚，等于第二个 task。
 5. **工作流 / 重试语义**（重投、退避、补偿进总线）——那是 `task` 控制面的职责。
 
-**它为什么不会长成 Host**：发布方在自己的 `api/deps.go` 里声明 `ChangeSink`（canvas2 已如此，见 `docs/design/canvas2/05-facades-and-consumers.md` §3），由 assembly 把 eventbus 适配注入；**eventbus 不得 import 任何业务域**，业务域也不得 import eventbus 实现（只许契约）；事件负载永远是发布域拥有的 DTO。三条合起来的效果：总线只认识“不透明的事件”，不认识任何域的内部——它没有能力去当宿主。
+**它为什么不会长成 Host**：发布方在自己的 `api/deps.go` 里声明 `ChangeSink`（canvas2 已如此，见 `canvas2/05-facades-and-consumers.md` §3），由 assembly 把 eventbus 适配注入；**eventbus 不得 import 任何业务域**，业务域也不得 import eventbus 实现（只许契约）；事件负载永远是发布域拥有的 DTO。三条合起来的效果：总线只认识“不透明的事件”，不认识任何域的内部——它没有能力去当宿主。
 
 **反面提醒（层分得细 ≠ 接得对）**：`eventbus/frame` 现有“伪消费者”——`application/zip` 下载路径只借 `Flush()` 当 flusher（`AGENTS.md §11.6`）。这说明判据不能只看“有没有人 import”，要看“它被用来做什么”。`ReplayWindow` 是进程内内存态，多实例接入会产生错误的“我这里有历史”，属**不接入清单**。
 
@@ -895,7 +914,7 @@ LLM 上游 token 由 `agent` 记（它持有上游连接与用量）；工具产
 
 **【旧·病灶】**：canvas1 除了画布语义，还带着 `previs` / `director`、行表节点、`agentadapter` 暴露层、`materializer` / `mediaversions`，以及一个 12 方法的 `Host`（`canvas/host.go:14-27`）和一条 `Host.CanvasCommands()` 回环。这些**重写一律不做**（授权见 §3.7.3）。
 
-**【新·目标】**：canvas2 只保留 README 已定的首批节点与三个门面（`Read` / `Write` / `Subscribe`），内部按九个不变量子包 + `store/` + `surface/` 组织。设计本体见 `docs/design/canvas2/01-module-map.md` 与 `05-facades-and-consumers.md`，此处只做**纪律视角**的映射，不复制全文。
+**【新·目标】**：canvas2 只保留 README 已定的首批节点与三个门面（`Read` / `Write` / `Subscribe`），内部按九个不变量子包 + `store/` + `surface/` 组织。设计本体见 `canvas2/01-module-map.md` 与 `canvas2/05-facades-and-consumers.md`，此处只做**纪律视角**的映射，不复制全文。
 
 **目标目录**（按 §4.1 的平铺口径）：
 

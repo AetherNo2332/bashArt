@@ -135,6 +135,40 @@ func ReconcileSettings(fields []SettingField, current map[string]string,
 - `write` 可以用 `port.ModelCatalog`，但**不得**把 `generation` 类型泄漏进 `Command`/`Receipt`。
 - 全仓只允许 `adapters` 出现 `generation.CapabilitySpec` 与 `CapabilityView.Defaults` 的字段读取。
 
+### 4.4 能力声明下发（供前端消费）
+
+> 补充（2026-12-14）：枚举值与展示元数据同源下发；节点字段声明与能力枚举以只读生成物交给前端消费，避免前端手写镜像与后端漂移。
+
+**枚举值连展示元数据一起下发。** 比例、音色等枚举值不能只下发 `value`；`label`（展示名）、`scene`、`language` 等展示元数据随 `OptionCapability` 一起由能力目录下发。前端不留 `value → 中文名` 的硬编码映射——否则换一处就抄一遍，正是 §2.2 已记录的痛点。
+
+`OptionCapability` 扩展示例（在 §4.2 形状上增加 `Options`，`Values` 保留作机器可读支持集）：
+
+```go
+type Option struct {
+    Value    string
+    Label    string // 展示名，如「16:9」「清亮女声」
+    Scene    string // 适用场景：image / video / audio
+    Language string // 展示语言，如 zh-CN
+}
+
+type OptionCapability struct {
+    Values   []string   // 静态枚举支持集（机器可读）
+    Options  []Option   // 枚举值 + 展示元数据，前端据此渲染选项
+    Min, Max, Step *float64
+    Default  string
+    Required bool
+}
+```
+
+**能力/字段声明生成物供前端消费。**
+
+| 项 | 规则 |
+| --- | --- |
+| 产物 | 节点字段声明与能力枚举由后端生成只读 manifest 生成物（形态同 `canvas-capability.generated.json` / `generation-contract.generated.ts`），前端只读消费 |
+| CI | 生成物带 `--check`：生成结果与提交物不一致即失败，漂移当场暴露 |
+| 停手条件 | 无明确收益即停——不为生成而生成，不新增第二份真源 |
+| 门面原则 | 不违反「消费方不 import 子包、只经门面」：前端走的是只读生成物（数据快照），不是运行时 import 域包 |
+
 ## 5. 前端落位（web）
 
 canvas2 只解决后端口径；前端今天有 4 个真源、13 处 `1:1`、12 份比例候选表、128 条架构 baseline（`web/scripts/architecture-baseline.json`），需要自己的门面，否则 canvas2 的默认仍在被绕过。

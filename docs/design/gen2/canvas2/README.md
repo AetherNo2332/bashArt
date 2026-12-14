@@ -65,7 +65,7 @@
 | `08-settings-fields-and-defaults.md` | 设定字段切模型保留/回退规则、默认值唯一读取口径（提案，待裁定） |
 | `09-frontend-local-development.md` | 新项目 canvas2 模块本地施工说明：三门面接入、第一刀步骤、fake 边界、写集边界与验收清单 |
 
-新项目前端总纲另见 `docs/design/frontend-greenfield-construction-standard-2026-12-14.md`，canvas2 模块前端施工见 `09-frontend-local-development.md`。**两份文档都是全新项目施工单**：本目录 `01`–`08` 是老项目设计稿，只作思想参考；老项目代码只读侦察（功能实现 + 错误做法），不修改、不迁移、不兼容、不双写。项目尚未开发，不做 E2E。总纲 §9 两项已裁决（2026-12-14）：语言切换无 reload（禁模块级 `translate()`）、Radix + shadcn 通吃工作台与后台（含后台，不引入 AntD），canvas2 模块同样适用。
+新项目前端总纲另见 `../frontend-greenfield-construction-standard-2026-12-14.md`，canvas2 模块前端施工见 `09-frontend-local-development.md`。**两份文档都是全新项目施工单**：本目录 `01`–`08` 是老项目设计稿，只作思想参考；老项目代码只读侦察（功能实现 + 错误做法），不修改、不迁移、不兼容、不双写。项目尚未开发，不做 E2E。总纲 §9 两项已裁决（2026-12-14）：语言切换无 reload（禁模块级 `translate()`）、Radix + shadcn 通吃工作台与后台（含后台，不引入 AntD），canvas2 模块同样适用。
 
 ## 5. 决策台账
 
@@ -85,5 +85,6 @@
 - **模块按字段粒度命名，不沿用文档差分的词**：`document` 改名 `view`（字段行 → 节点视图），门面方法 `Read.Canvas` 返回 `View`。canvas2 没有 Document 对象，也没有快照差分、planner、整份保存。
 - **`materializer` / `mediaversions` 不保留**：回写作业归 `task`、资产注册归 `assets`、媒体版本退化成 `outputs[]` + `currentOutputId` 字段加一条 CAS 规则（见 `01` §7）。
 - **`view` 与 `submission` 不合并**：前者装配节点视图（所有人读），后者装配提交载荷（只有 `generation` 读）。合并会让 `view` 同时被 UI 读面和提交路径拉动，职责重新变糊；宁可多一个包，也不让提交语义渗进通用读面。
+- **幂等与变更权威（2026-12-14 定）**：同 `OpID` 且 `Command` 体一致才返回原回执，体不同则拒绝 `operation_id_reused`（不静默当成功）；回执 `changes[]` 仅作 ACK / 水位提示，**订阅事件才是安装的唯一权威**（见 `05-facades-and-consumers.md` §1.1）。
 
 暂无待裁定项。
