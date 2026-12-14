@@ -1,0 +1,125 @@
+package api
+
+import (
+	"context"
+	"io"
+	"time"
+
+	"bashart/backend/foundation/outbound"
+)
+
+// Directory is the read side of the account table. UserByLogin accepts a
+// username, an email address or a phone number so the login surface never has
+// to guess which one the caller meant.
+type Directory interface {
+	UserByID(ctx context.Context, userID string) (User, error)
+	UserByLogin(ctx context.Context, login string) (User, error)
+	HasAdmin(ctx context.Context) (bool, error)
+}
+
+// Registrar is the write side of the account table. Update is deliberately one
+// port call for the whole credential rotation: when revokeSessions is set the
+// row write and the purge of every session of that user happen in one
+// transaction, so a password change can never leave an old session alive.
+type Registrar interface {
+	Create(ctx context.Context, user User) error
+	// CreateFirstAdmin inserts the user as administrator only if no active
+	// administrator exists yet. The decision is made by the database (a
+	// conditional insert), never by a process-local lock; the boolean reports
+	// whether this call won the race.
+	CreateFirstAdmin(ctx context.Context, user User) (created bool, err error)
+	Update(ctx context.Context, user User, revokeSessions bool) (revoked int64, err error)
+}
+
+// Sessions is the server-side session table.
+type Sessions interface {
+	Issue(ctx context.Context, session Session) error
+	ByTokenHash(ctx context.Context, tokenHash string) (Session, error)
+	RevokeForUser(ctx context.Context, userID string) (int64, error)
+}
+
+// Identities is the federated identity table: (provider, subject) is unique, so
+// Upsert must never relink an existing binding to another account.
+type Identities interface {
+	FindByProvider(ctx context.Context, provider, subject string) (Identity, bool, error)
+	Upsert(ctx context.Context, identity Identity) error
+	ListByUser(ctx context.Context, userID string) ([]Identity, error)
+}
+
+// Codes is the verification-code table. Consume is the atomic attempt gate: it
+// counts one attempt and, when matched is set, marks the code used at usedAt —
+// but only while the row is unused and still has attempts left.
+type Codes interface {
+	Save(ctx context.Context, code Code) error
+	Latest(ctx context.Context, target, purpose string) (Code, bool, error)
+	Consume(ctx context.Context, id string, matched bool, usedAt time.Time) (admitted bool, err error)
+}
+
+// States is the one-shot OAuth/PKCE state table. ConsumeState marks the row used
+// in one conditional statement and reports whether this call won.
+type States interface {
+	SaveState(ctx context.Context, state OAuthState) error
+	ConsumeState(ctx context.Context, stateHash string, usedAt time.Time) (OAuthState, bool, error)
+}
+
+// KV is the shared atomic primitives this capability needs from Redis: the
+// verification throttle counter, the worker-grant nonce ledger and the
+// retention job's distributed lease. Every one of them lives outside the process
+// so a second instance sees the same state.
+type KV interface {
+	// Increment bumps key and returns the new value, creating it with ttl when
+	// absent.
+	Increment(ctx context.Context, key string, ttl time.Duration) (int64, error)
+	// Remember records key for ttl and reports whether this call created it
+	// (true = first sighting, false = replay).
+	Remember(ctx context.Context, key string, ttl time.Duration) (bool, error)
+	// TryAcquire takes a lease; ok is false when another instance holds it.
+	TryAcquire(ctx context.Context, key string, ttl time.Duration) (release func() error, ok bool, err error)
+}
+
+// Mail is the outbound verification channel plus its admission policy and the
+// delivery log retention. Deliver is the only way a code leaves the process.
+type Mail interface {
+	Deliver(ctx context.Context, delivery Delivery) error
+	// EmailAllowed answers from the injected policy source (policysettings);
+	// identity never reads configuration itself.
+	EmailAllowed(ctx context.Context, email string) (bool, error)
+	// PurgeLogs deletes delivery log rows older than before and returns how many.
+	PurgeLogs(ctx context.Context, before time.Time) (int64, error)
+}
+
+// Deps is the complete dependency statement of the identity capability: eight
+// ports, three injected funcs (clock, id and the hardened outbound client),
+// the provider table and the registered authorization scopes.
+type Deps struct {
+	Directory  Directory
+	Registrar  Registrar
+	Sessions   Sessions
+	Identities Identities
+	Codes      Codes
+	States     States
+	KV         KV
+	Mail       Mail
+
+	// Now is injected so every timestamp decision is deterministic in tests.
+	Now func() time.Time
+	// NewID mints row identities (UUIDv7 in production).
+	NewID func() (string, error)
+	// Fetch is the only HTTP egress. It takes the neutral OutboundRequest and
+	// returns the bounded answer of the injected foundation/outbound client, so
+	// SSRF checks, the no-redirect rule, the 1 MiB body cap and the 15 s timeout
+	// are guaranteed by the client, not by this capability.
+	Fetch func(ctx context.Context, request OutboundRequest) (*outbound.Response, error)
+	// Rand is the entropy source for session tokens, codes and PKCE verifiers.
+	Rand io.Reader
+	// Providers is the threshold OAuth/OIDC table (OIDC and Linux.do rows).
+	Providers []Provider
+	// Scopes is the registered target-kind allowlist of scopeauthz.
+	Scopes []string
+	// GrantKeys is the ordered worker-grant HMAC key set: the first entry signs,
+	// every entry verifies. Key ids are derived from the secret, so rotation is
+	// "publish a new first key, keep the old one in AcceptedGrantKeys".
+	GrantKeys [][]byte
+	// AcceptedGrantKeys are the rotating-out keys that still verify.
+	AcceptedGrantKeys [][]byte
+}

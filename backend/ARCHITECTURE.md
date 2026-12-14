@@ -1,0 +1,92 @@
+# backend/ 施工约定（Slice 1 · 第二轮复审后口径）
+
+本文件是 `capability/*` 与 `foundation/*` 的实现契约。**代码不合规时守卫会直接非零退出**，没有 baseline、没有 ignore 列表、没有 t.Skip。
+
+```text
+backend/
+├── go.mod                       module bashart/backend（go 1.26；pgx/v5 + modernc.org/sqlite + x/crypto）
+├── cmd/server/                  main.go + infra/（config / database / redis RESP / localfs / drivers）
+├── assembly/                    唯一组合根；slice1.go + slice1_wiring_test.go
+├── capability/<pkg>/
+│   ├── api/                     contract.go / deps.go / errors.go / contracttest/（禁导出函数）
+│   ├── facade.go                仅别名 + 常量（零分支、零命名结构体字段）
+│   ├── module.go                唯一 `func New(deps api.Deps) (*Module, error)`
+│   ├── <sub>/                   平铺不变量子包：**只有 `<sub>.go` 可导出类型/函数/接口**
+│   │   ├── <sub>.go             唯一门面：New + ≤3 导出方法 + ≤1 interface + ≤10 符号
+│   │   ├── <sub>_test.go        必须有（守卫强制）
+│   │   ├── ports.go 等          只允许导出 const / Err sentinel
+│   │   └── internal/            算法与内脏；禁 database/sql、禁起 HTTP server
+│   ├── store/                   SQL 适配（窄 DB 端口 + WrapSQL）+ 真实 SQLite 实库测试
+│   └── surface/http/            对外投影（可 import net/http、可 log）
+├── foundation/                  纯类型/协议
+├── migrations/                  migrations.go（embed + Apply）+ 00001..00005 + ownership.txt
+└── scripts/arch/                G1–G7 守卫 + 自测 + check.ps1/check.sh + dag.txt
+```
+
+## 一键验证
+
+```powershell
+cd D:\DevProjects\bashArt-greenfield\backend
+pwsh -File .\scripts\arch\check.ps1                       # 守卫 + 自测 + G7 逐包 build/test -race
+go run ./scripts/arch --scope capability/x                 # 只报本包
+go test -race -count=1 ./...                               # 全量（含真实 SQLite 迁移与 store 实库测试）
+```
+
+## 七条守卫（第二轮复审后已收紧）
+
+| 守卫 | 判定 |
+| --- | --- |
+| G1 `export-surface` | `api/`：导出 ≤40 符号 / ≤12 interface、禁导出函数（contracttest 除外）、禁 GORM/repository；**不变量子包：统计根目录全部非测试 .go 文件**（≤10 符号 / ≤3 导出方法 / ≤1 interface / 恰好 1 个 `New`），**非 `<sub>.go` 只允许导出 const 与 `Err*`**；`module.go` 只允许一个 `New` |
+| G2 `import-graph` | 跨域只能 `→ 对方/api`；`capability/` 不 import `modules/`；不得 import `assembly/`、`cmd/`；`foundation/` 只 import 标准库/foundation（禁 gorm/redis/database/sql）；`cmd/` 只 import `assembly/`、`foundation/`、自身；`assembly/` 不 import `cmd/`；**禁 dot import**；`migrations/` 作为 schema 资产允许被引用 |
+| G3 `deps-refs` | `api/deps.go` 接口只能被 `assembly/`、本域 `module.go`、本域 `api/**` 引用；子包声明自己的窄端口 |
+| G4 `no-global-state` | 禁 `init`；包级 `var` 只允许 `Err* = errors.New(...)`；禁 `sync.Once/OnceFunc/OnceValue/OnceValues`、`context.WithValue` 传依赖、`SetXxx` 后置注入、`With*/Inject*/Register*` 构造钩子（surface/store 除外）、≥5 个函数字段（含命名 func 类型）的依赖袋；`New` 必须 `func New(deps Deps) (T, error)`；子包/`module.go` 禁第二个 `New*` 构造器 |
+| G5 `subpackage-discipline` | 目录黑名单；`facade.go` 零分支/零命名字段；`<sub>.go` 零兄弟 import；**结构体字段（含嵌入、`[]T`/`map[K]V`/`*T`/泛型）禁兄弟具名类型，覆盖 `internal/`**；`internal/` 只允许 标准库 + `foundation/` + `migrations/` + 本域 `api/` + 自身子树（同域门面边必须在 `scripts/arch/dag.txt` 登记），**禁 `database/sql`**，**禁 `net/http`（含仅用类型的写法）**：出口只经注入的 `Fetch` 中性端口；**事务令牌链式检测**（`t.deps.DB.Begin()` 也拦）；非 store/surface 禁 `log.`/`fmt.Print*`；`capability/`,`modules/` 禁 `os.Getenv`/`os.ReadFile`/`flag.`/`viper.`；**每个不变量子包必须有 `<sub>_test.go`**；子包测试（含 `internal/`）禁 `database/sql`、`net/http(/*)`、`httptest`、`net`、`t.Skip/Skipf/SkipNow` |
+| G6 `migration-ownership` | `NNNNN_<capability|domain>.sql` → `capability/x` 或 `modules/x` 必须存在；表必须在 `migrations/ownership.txt` 登记且 owner 一致；正则在整文件上匹配 `references` / `foreign key`（跨行也能抓） |
+| G7 `isolated-build` | 逐个 `foundation/*`、`capability/*`、`modules/*` 独立 `go build` + `go test -race` |
+
+## 真实数据库约定（第二轮新增）
+
+- 驱动只在 `cmd/server/infra/drivers.go` 链接：`pgx/v5/stdlib`（注册 `pgx`）、`modernc.org/sqlite`（注册 `sqlite`，纯 Go 无 cgo）。`OpenDatabase` 把 `postgres*` 归一为 `pgx`、`sqlite3` 归一为 `sqlite`。
+- 迁移是唯一建表来源：`migrations.Apply(ctx, db)` 读 `//go:embed *.sql`，用 `schema_migrations` 账本保证幂等；DDL 本身也用 `IF NOT EXISTS`，失败可重试。
+- **每个 store 的实库测试**必须真跑迁移，模板：
+
+```go
+sqlDB, _ := sql.Open("sqlite", ":memory:")   // blank import modernc.org/sqlite
+sqlDB.SetMaxOpenConns(1)                     // :memory: 是 per-connection
+defer sqlDB.Close()
+if err := migrations.Apply(context.Background(), sqlDB); err != nil { t.Fatal(err) }
+store, _ := New(Deps{DB: WrapSQL(sqlDB, SQLite), Dialect: SQLite, Now: fixedClock})
+```
+
+- **唯一索引必须是部分索引**：可空业务键（`email`、`username`、`upload_key`、`idempotency_key`、`reference_key`、`provider_event_id`、`code`）统一 `WHERE <col> <> ''`，PG 与 SQLite 都支持；空串不再互撞。
+- PG 专用语句（`FOR UPDATE`、`pg_advisory_xact_lock`）必须按 `Dialect` 门控，SQLite 路径不得出现；两条路径都要有语句级测试。
+
+## 已登记的取舍（不是豁免）
+
+1. `errclass.New` 改名 `NewError`（G4 的 `New(Deps)` 规则）。
+2. `cmd/` 不直接 import 能力包：provider 表等配置解析收进 `assembly`。
+3. `identity/api.Deps.Fetch` 用中性 `OutboundRequest`（响应沿用 `foundation/outbound.Response`）：HTTP 细节只留在 `foundation/outbound` 与装配层，因此 `internal/` 可以完全禁掉 `net/http`。
+4. `outbound.Policy` 默认**忽略** `HTTP(S)_PROXY`（防止环境代理绕过 SSRF 校验与窥探流量）；只允许显式 `ProxyURL`（代理地址被信任、直接拨号），`AllowEnvironmentProxy` 为显式可选的降级开关。
+5. `scripts/arch/dag.txt` 是同域门面边的**邻接表声明**（非 baseline）：未登记的同域 `internal → sibling` import 直接红；当前仅登记 `identity scopeauthz principal`。
+6. `billing` 的计价是纯函数（`pricing` 零端口），价格档由调用方解析后经 `QuoteRequest` 传入；`model_pricings`/`payment_provider_configs` 的适配属 `Gateway` 适配器（装配层），不进 `api/`（12 interface 预算已满）。
+
+## 关键行为落测（施工单 §6.3）
+
+| 要求 | 测试 |
+| --- | --- |
+| 72 字节 UTF-8 密码双路拒绝 | `identity.TestRegisterAndChangePassword_RejectOverlongUTF8Password` |
+| 改密后旧会话全失效（一次端口调用） | `identity.TestChangePassword_RevokesEverySessionInOnePortCall` |
+| 授权 fail-closed | `identity.TestAuthorize_FailsClosed` |
+| `PublicAuthUser` 真实 provider | `identity.TestPublicAuthUser_ReportsTheRealProvider` |
+| 首管理员并发只成功 1 个 | `identity.TestRegister_FirstAdminIsSerializedByTheStore` |
+| 空路由/NoRoute 超容仍拒（507） | `assets.TestGuard_RejectsEmptyRouteWriteWhenGraceExpired` / `_RejectsWriteThatMatchesNoRoute` |
+| 物理删除失败保留 DB 行 + failed 作业 | `assets.TestDelete_KeepsRowAndWritesFailedJobWhenPhysicalDeleteFails` |
+| 被引用资产不可删 | `assets.TestDelete_RefusesReferencedResourceAndNeverTouchesStorage` |
+| 两实例共享配额/分片会话 | `assets.TestTwoInstancesShareQuotaAndChunkSessions` |
+| `"income"` 7 类（含 payment_topup/referral_commission） | `billing/wallet.TestLedger_IncomeFilterReturnsTheSevenCreditTypes` |
+| 15m 巡检 / 40m 自动退款 | `billing/order.TestReviewStale_CountsEveryOrderPastThePatrolClockButRefundDoesNot`、`billing/refund.TestScan_PicksOnlyOrdersPastTheAutoRefundCutoff` |
+| 幂等重放只记账一次 | `billing/order.TestReserve_SameIdempotencyKeyConcurrentlyChargesOnce`、`billing/payment.TestHandleNotify_SameCallbackConcurrentlyCreditsOnce` |
+| 超扣/超退阻断 | `billing/order.TestSettle_AboveTheHoldIsRefusedAndWritesNothing` 等 |
+| `big.Int` 精算 | `billing/pricing/internal.TestQuoteText_ExactMicrocredits` / `TestQuoteVideo_ExactMicrocredits` |
+| 多实例只读共享端口 | `policysettings.TestTwoModulesShareOnlyThePort` |
+

@@ -1,0 +1,45 @@
+package audit
+
+import (
+	"context"
+
+	"bashart/backend/capability/audit/api"
+	"bashart/backend/capability/audit/journal"
+	"bashart/backend/foundation/errclass"
+)
+
+// Module is the audit aggregate. It holds one immutable subpackage facade and
+// implements api.Recorder.
+type Module struct {
+	journal *journal.T
+}
+
+// New is the only constructor of the audit capability.
+func New(deps api.Deps) (*Module, error) {
+	if deps.Journal == nil {
+		return nil, errclass.NewError(errclass.ClassInternal, "audit.wiring", "api.Deps.Journal is required")
+	}
+	if deps.NewID == nil || deps.Now == nil {
+		return nil, errclass.NewError(errclass.ClassInternal, "audit.wiring", "api.Deps.NewID and api.Deps.Now are required")
+	}
+	inner, err := journal.New(journal.Deps{
+		Store:  deps.Journal,
+		Now:    deps.Now,
+		NewID:  deps.NewID,
+		Redact: deps.Redact,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Module{journal: inner}, nil
+}
+
+// Append writes one audited action.
+func (m *Module) Append(ctx context.Context, entry api.Entry) error {
+	return m.journal.Append(ctx, entry)
+}
+
+// Query pages the ledger.
+func (m *Module) Query(ctx context.Context, filter api.Filter) ([]api.Entry, int64, error) {
+	return m.journal.Query(ctx, filter)
+}

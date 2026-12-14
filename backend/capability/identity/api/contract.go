@@ -1,0 +1,317 @@
+// Package api is the only public surface of capability/identity: principals and
+// session resolution, target authorization, worker grants and the account
+// workflows (local credentials, verification codes, federated login, profile and
+// avatar). It declares value types and four consumer-facing contracts plus the
+// ports the capability needs. It imports the standard library and exactly one
+// foundation type: the SSRF-hardened outbound client is the contract of HTTP
+// egress, so a substitution cannot silently bypass it.
+package api
+
+import (
+	"context"
+	"net/http"
+	"time"
+)
+
+// Capability is the single permission axis of a principal. The four values are
+// ranked read < write < manage < admin; a principal may only show the ladder up
+// to the ceiling its role earned, and a request may never ask above it.
+type Capability string
+
+// PrincipalIssuer mints and resolves the subject every capability authorizes.
+type PrincipalIssuer interface {
+	// ResolveSession turns a raw session token into a principal. An empty,
+	// unknown or expired token is an error, never a zero principal.
+	ResolveSession(ctx context.Context, rawToken string) (Principal, error)
+	// TaskPrincipal mints a principal for a background task acting for userID.
+	TaskPrincipal(ctx context.Context, userID string) (Principal, error)
+}
+
+// TargetAuthorizer is the one place that answers "may this principal touch this
+// target". It is fail-closed: anything it does not explicitly recognise is a
+// denial.
+type TargetAuthorizer interface {
+	Authorize(ctx context.Context, principal Principal, request AccessRequest) error
+}
+
+// WorkerGrantManager issues and verifies the short-lived HMAC grants workers
+// present when they claim runs and tasks.
+type WorkerGrantManager interface {
+	IssueRunLease(ctx context.Context, request GrantRequest) (Grant, error)
+	VerifyRunLease(ctx context.Context, raw string, body []byte) (Claims, error)
+	IssueTaskGrant(ctx context.Context, request GrantRequest) (Grant, error)
+	VerifyTaskGrant(ctx context.Context, raw string, body []byte) (Claims, error)
+}
+
+// Authenticator is the account workflow contract: local registration and login,
+// verification-code login, email/password changes and resets, federated login
+// (OIDC and Linux.do share one provider table), profile and avatar.
+type Authenticator interface {
+	// Register creates an account (email is required: the unique index means an
+	// addressless account could never be the second one). The very first account
+	// becomes the sole administrator; every later registration is a plain user.
+	Register(ctx context.Context, username, email, password, displayName string) (Session, error)
+	// Login checks a password. Failures are uniform (no account enumeration).
+	Login(ctx context.Context, login, password string) (Session, error)
+	// RequestCode sends a one-shot verification code for target/purpose.
+	RequestCode(ctx context.Context, target, channel, purpose string) (Challenge, error)
+	// LoginWithCode redeems a code issued for purpose "login".
+	LoginWithCode(ctx context.Context, target, channel, code string) (Session, error)
+	// ChangePassword rotates the password and atomically revokes every existing
+	// session of the account; it returns a fresh session for this device.
+	ChangePassword(ctx context.Context, userID, currentPassword, newPassword string) (Session, error)
+	// ChangeEmail verifies a code for purpose "change_email" and applies the new
+	// address, revoking every session in the same port call.
+	ChangeEmail(ctx context.Context, userID, newEmail, code string) error
+	// ResetPassword verifies a code for purpose "reset_password" and rotates the
+	// password, revoking every session in the same port call.
+	ResetPassword(ctx context.Context, target, code, newPassword string) error
+	// BeginOAuth starts a PKCE S256 authorization-code flow.
+	BeginOAuth(ctx context.Context, request OAuthBegin) (AuthURL, error)
+	// CompleteOAuth consumes the one-shot state, exchanges the code and resolves
+	// the federated identity to a session (never by email).
+	CompleteOAuth(ctx context.Context, request OAuthComplete) (Session, error)
+	// PublicAuthUser projects the account's real bound identity.
+	PublicAuthUser(ctx context.Context, userID string) (PublicAuthUser, error)
+	// Profile reads the account projection (self only at the surface).
+	Profile(ctx context.Context, userID string) (Profile, error)
+	// UpdateAvatar validates and normalizes the image, bumps the avatar metadata and
+	// returns the re-encoded PNG for the storage adapter.
+	UpdateAvatar(ctx context.Context, userID string, data []byte) (Profile, error)
+	// Logout revokes every session of the account.
+	Logout(ctx context.Context, userID string) error
+}
+
+// Principal is the resolved authorization subject.
+type Principal struct {
+	UserID       string       `json:"user_id"`
+	SessionID    string       `json:"session_id,omitempty"`
+	OwnerKind    string       `json:"owner_kind"`
+	Actor        string       `json:"actor"`
+	Role         string       `json:"role"`
+	Status       string       `json:"status"`
+	Capabilities []Capability `json:"capabilities"`
+	IssuedAt     time.Time    `json:"issued_at"`
+	ExpiresAt    time.Time    `json:"expires_at"`
+}
+
+// AccessRequest names the target scope a principal wants to reach.
+type AccessRequest struct {
+	Kind       string     `json:"kind"`
+	Capability Capability `json:"capability"`
+	Owners     []string   `json:"owners"`
+}
+
+// GrantRequest asks for one worker grant. Body is the payload the grant is bound
+// to: verifying a different body fails.
+type GrantRequest struct {
+	Kind   string
+	RunID  string
+	TaskID string
+	UserID string
+	Body   []byte
+}
+
+// Grant is an issued bearer token.
+type Grant struct {
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// Claims is the verified content of a grant.
+type Claims struct {
+	Kind      string    `json:"kind"`
+	RunID     string    `json:"run_id"`
+	TaskID    string    `json:"task_id"`
+	UserID    string    `json:"user_id"`
+	Nonce     string    `json:"nonce"`
+	BodyHash  string    `json:"body_hash"`
+	IssuedAt  time.Time `json:"issued_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// User is one account row.
+type User struct {
+	ID              string    `json:"id"`
+	Username        string    `json:"username"`
+	Email           string    `json:"email"`
+	Phone           string    `json:"phone"`
+	EmailVerifiedAt time.Time `json:"email_verified_at,omitempty"`
+	PhoneVerifiedAt time.Time `json:"phone_verified_at,omitempty"`
+	DisplayName     string    `json:"display_name"`
+	AvatarMode      string    `json:"avatar_mode"`
+	AvatarPreset    string    `json:"avatar_preset"`
+	AvatarVersion   int64     `json:"avatar_version"`
+	AvatarObjectKey string    `json:"avatar_object_key,omitempty"`
+	Role            string    `json:"role"`
+	Status          string    `json:"status"`
+	IsPromoter      bool      `json:"is_promoter"`
+	UserGroup       string    `json:"user_group"`
+	PasswordHash    string    `json:"-"`
+	LastLoginAt     time.Time `json:"last_login_at,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+// Session is one server-side session. Token is only populated by Issue; User is
+// only populated by Resolve.
+type Session struct {
+	ID                string    `json:"id"`
+	UserID            string    `json:"user_id"`
+	Token             string    `json:"token,omitempty"`
+	TokenHash         string    `json:"-"`
+	ReauthenticatedAt time.Time `json:"reauthenticated_at,omitempty"`
+	ExpiresAt         time.Time `json:"expires_at"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
+	User              User      `json:"user,omitempty"`
+	Cookie            Cookie    `json:"cookie"`
+}
+
+// Cookie is the transport-neutral session cookie policy. The session
+// subpackage fixes Secure/HttpOnly/SameSite=Lax; surface/http only projects it
+// onto http.Cookie, so the policy cannot drift per handler.
+type Cookie struct {
+	Name     string        `json:"name"`
+	Path     string        `json:"path"`
+	Secure   bool          `json:"secure"`
+	HttpOnly bool          `json:"http_only"`
+	SameSite http.SameSite `json:"same_site"`
+}
+
+// Identity is one federated binding row.
+type Identity struct {
+	ID               string    `json:"id"`
+	UserID           string    `json:"user_id"`
+	Provider         string    `json:"provider"`
+	Subject          string    `json:"subject"`
+	ProviderUsername string    `json:"provider_username,omitempty"`
+	AvatarURL        string    `json:"avatar_url,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+// Code is one verification-code row. CodeHash never leaves the process.
+type Code struct {
+	ID             string    `json:"id"`
+	UserID         string    `json:"user_id,omitempty"`
+	SessionID      string    `json:"session_id,omitempty"`
+	Target         string    `json:"target"`
+	Channel        string    `json:"channel"`
+	Purpose        string    `json:"purpose"`
+	CodeHash       string    `json:"-"`
+	CredentialHash string    `json:"-"`
+	Attempts       int       `json:"attempts"`
+	ExpiresAt      time.Time `json:"expires_at"`
+	UsedAt         time.Time `json:"used_at,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// Challenge is the caller-facing projection of an issued code: never the secret.
+type Challenge struct {
+	ID        string    `json:"id"`
+	Target    string    `json:"target"`
+	Channel   string    `json:"channel"`
+	Purpose   string    `json:"purpose"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// OAuthState is one one-shot PKCE state row.
+type OAuthState struct {
+	ID              string    `json:"id"`
+	Provider        string    `json:"provider"`
+	StateHash       string    `json:"-"`
+	CodeVerifier    string    `json:"-"`
+	ReauthUserID    string    `json:"reauth_user_id,omitempty"`
+	ReauthSessionID string    `json:"reauth_session_id,omitempty"`
+	NextPath        string    `json:"next_path,omitempty"`
+	AcceptedTerms   bool      `json:"accepted_terms"`
+	ExpiresAt       time.Time `json:"expires_at"`
+	UsedAt          time.Time `json:"used_at,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+// Delivery is one outbound verification message (email or SMS).
+type Delivery struct {
+	UserID   string `json:"user_id,omitempty"`
+	Channel  string `json:"channel"`
+	To       string `json:"to"`
+	Template string `json:"template"`
+	Subject  string `json:"subject"`
+	Body     string `json:"body"`
+}
+
+// Provider is the injected OAuth/OIDC provider table. Linux.do is one row in
+// this table, not a branch in the code.
+type Provider struct {
+	Name         string `json:"name"`
+	AuthorizeURL string `json:"authorize_url"`
+	TokenURL     string `json:"token_url"`
+	UserInfoURL  string `json:"user_info_url"`
+	RedirectURL  string `json:"redirect_url"`
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"-"`
+	Scopes       string `json:"scopes"`
+}
+
+// OAuthBegin starts a federated login.
+type OAuthBegin struct {
+	Provider      string
+	ReauthUserID  string
+	NextPath      string
+	AcceptedTerms bool
+}
+
+// AuthURL is the provider redirect the caller must send the browser to.
+type AuthURL struct {
+	URL       string    `json:"url"`
+	State     string    `json:"state"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// OAuthComplete finishes a federated login.
+type OAuthComplete struct {
+	Provider string
+	Code     string
+	State    string
+}
+
+// PublicAuthUser is the public projection of a bound federated identity. When no
+// identity is bound both Provider and Subject stay empty — the raw account is
+// not presented as a federated identity.
+type PublicAuthUser struct {
+	UserID   string `json:"user_id"`
+	Provider string `json:"provider"`
+	Subject  string `json:"subject"`
+}
+
+// OutboundRequest is the transport-neutral egress request the capability hands to
+// the injected client: method, absolute URL, a flat header set and a bounded body.
+// The wire type belongs to the SSRF-hardened client; identity only names this
+// value, so no subpackage grows a transport of its own and net/http never reaches
+// identity's internal/ packages or their tests.
+type OutboundRequest struct {
+	Method string
+	URL    string
+	Header map[string]string
+	Body   []byte
+}
+
+// Profile is the self-service account projection. Avatar carries the normalized
+// PNG only right after UpdateAvatar; storing the bytes is the surface adapter's job
+// (identity owns validation, normalization and the versioned metadata).
+type Profile struct {
+	UserID        string    `json:"user_id"`
+	Username      string    `json:"username"`
+	Email         string    `json:"email"`
+	EmailVerified bool      `json:"email_verified"`
+	DisplayName   string    `json:"display_name"`
+	Role          string    `json:"role"`
+	Status        string    `json:"status"`
+	AvatarMode    string    `json:"avatar_mode"`
+	AvatarPreset  string    `json:"avatar_preset"`
+	AvatarVersion int64     `json:"avatar_version"`
+	Avatar        []byte    `json:"-"`
+	CreatedAt     time.Time `json:"created_at"`
+	LastLoginAt   time.Time `json:"last_login_at,omitempty"`
+}

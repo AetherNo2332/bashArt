@@ -1,0 +1,539 @@
+// Package contracttest runs the identity capability contract against any
+// implementation. It depends only on api/ plus an in-memory implementation of
+// every port, so the fact that the fakes fit in this file is itself the evidence
+// that the contract exposes ports and not a database handle.
+package contracttest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"bashart/backend/capability/identity/api"
+	"bashart/backend/foundation/outbound"
+)
+
+// Deps aliases the capability dependency statement for consumers: the contract
+// test may not force a caller to name api/deps.go directly (G3), so it speaks
+// this alias instead.
+type Deps = api.Deps
+
+// Bundle is the surface a consumer tests: the four contracts of the capability.
+type Bundle struct {
+	Accounts   api.Authenticator
+	Principals api.PrincipalIssuer
+	Authorizer api.TargetAuthorizer
+	Grants     api.WorkerGrantManager
+}
+
+// Run exercises every contract method with one positive and one decisive
+// negative case. The consumer calls it from its own test:
+//
+//	contracttest.Run(t, func(deps api.Deps) (contracttest.Bundle, error) {
+//		module, err := identity.New(deps)
+//		...
+//	})
+func Run(t *testing.T, newBundle func(Deps) (Bundle, error)) {
+	t.Helper()
+	ctx := context.Background()
+
+	t.Run("register_then_resolve_principal", func(t *testing.T) {
+		bundle, fixture := newModule(t, newBundle)
+		account, err := bundle.Accounts.Register(ctx, "alice", "alice@example.com", "correct-horse", "Alice")
+		if err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		if account.Token == "" || account.UserID == "" {
+			t.Fatalf("session = %+v", account)
+		}
+		if !account.Cookie.Secure || !account.Cookie.HttpOnly {
+			t.Fatalf("cookie policy = %+v", account.Cookie)
+		}
+		principal, err := bundle.Principals.ResolveSession(ctx, account.Token)
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+		if principal.UserID != account.UserID || principal.OwnerKind != "user" || principal.Status != "active" {
+			t.Fatalf("principal = %+v", principal)
+		}
+		if fixture.userRole(account.UserID) != "admin" {
+			t.Fatalf("first account role = %q, want admin", fixture.userRole(account.UserID))
+		}
+		if _, err := bundle.Principals.ResolveSession(ctx, "forged-token"); !errors.Is(err, api.ErrUnauthenticated) {
+			t.Fatalf("forged token = %v", err)
+		}
+	})
+
+	t.Run("login_rejects_a_wrong_password_uniformly", func(t *testing.T) {
+		bundle, _ := newModule(t, newBundle)
+		if _, err := bundle.Accounts.Register(ctx, "bob", "bob@example.com", "correct-horse", ""); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		if _, err := bundle.Accounts.Login(ctx, "bob", "wrong-horse"); !errors.Is(err, api.ErrUnauthenticated) {
+			t.Fatalf("wrong password = %v", err)
+		}
+		if _, err := bundle.Accounts.Login(ctx, "nobody", "correct-horse"); !errors.Is(err, api.ErrUnauthenticated) {
+			t.Fatalf("unknown account = %v", err)
+		}
+		if _, err := bundle.Accounts.Login(ctx, "bob", "correct-horse"); err != nil {
+			t.Fatalf("correct password: %v", err)
+		}
+	})
+
+	t.Run("change_password_revokes_every_previous_session", func(t *testing.T) {
+		bundle, _ := newModule(t, newBundle)
+		first, err := bundle.Accounts.Register(ctx, "carol", "carol@example.com", "correct-horse", "")
+		if err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		second, err := bundle.Accounts.Login(ctx, "carol", "correct-horse")
+		if err != nil {
+			t.Fatalf("login: %v", err)
+		}
+		fresh, err := bundle.Accounts.ChangePassword(ctx, first.UserID, "correct-horse", "different-horse")
+		if err != nil {
+			t.Fatalf("change password: %v", err)
+		}
+		for _, stale := range []string{first.Token, second.Token} {
+			if _, err := bundle.Principals.ResolveSession(ctx, stale); !errors.Is(err, api.ErrUnauthenticated) {
+				t.Fatalf("stale session still resolves: %v", err)
+			}
+		}
+		if _, err := bundle.Principals.ResolveSession(ctx, fresh.Token); err != nil {
+			t.Fatalf("fresh session: %v", err)
+		}
+		if _, err := bundle.Accounts.Login(ctx, "carol", "correct-horse"); !errors.Is(err, api.ErrUnauthenticated) {
+			t.Fatalf("old password still works: %v", err)
+		}
+	})
+
+	t.Run("authorizer_allows_own_target_and_denies_cross_owner", func(t *testing.T) {
+		bundle, _ := newModule(t, newBundle)
+		// The first account is the administrator; the second one is a plain user,
+		// so the escalation case is a real escalation.
+		if _, err := bundle.Accounts.Register(ctx, "root", "root@example.com", "correct-horse", ""); err != nil {
+			t.Fatalf("seed admin: %v", err)
+		}
+		account, err := bundle.Accounts.Register(ctx, "dave", "dave@example.com", "correct-horse", "")
+		if err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		principal, err := bundle.Principals.ResolveSession(ctx, account.Token)
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+		if err := bundle.Authorizer.Authorize(ctx, principal,
+			api.AccessRequest{Kind: "run", Capability: "read", Owners: []string{principal.UserID}}); err != nil {
+			t.Fatalf("legal access denied: %v", err)
+		}
+		for _, bad := range []api.AccessRequest{
+			{Kind: "run", Capability: "read", Owners: []string{"someone-else"}},
+			{Kind: "run", Capability: "admin", Owners: []string{principal.UserID}},
+			{Kind: "unregistered", Capability: "read", Owners: []string{principal.UserID}},
+		} {
+			if err := bundle.Authorizer.Authorize(ctx, principal, bad); !errors.Is(err, api.ErrDenied) {
+				t.Fatalf("bad request %+v = %v", bad, err)
+			}
+		}
+	})
+
+	t.Run("worker_grant_round_trip_rejects_replay", func(t *testing.T) {
+		bundle, fixture := newModule(t, newBundle)
+		grant, err := bundle.Grants.IssueRunLease(ctx, api.GrantRequest{RunID: "r1", UserID: "u1", Body: []byte("body")})
+		if err != nil {
+			t.Fatalf("issue: %v", err)
+		}
+		claims, err := bundle.Grants.VerifyRunLease(ctx, grant.Token, []byte("body"))
+		if err != nil {
+			t.Fatalf("verify: %v", err)
+		}
+		if claims.RunID != "r1" || claims.UserID != "u1" {
+			t.Fatalf("claims = %+v", claims)
+		}
+		if _, err := bundle.Grants.VerifyRunLease(ctx, grant.Token, []byte("body")); !errors.Is(err, api.ErrDenied) {
+			t.Fatalf("replay = %v", err)
+		}
+		taskGrant, err := bundle.Grants.IssueTaskGrant(ctx, api.GrantRequest{TaskID: "t1", UserID: "u1"})
+		if err != nil {
+			t.Fatalf("issue task grant: %v", err)
+		}
+		if _, err := bundle.Grants.VerifyRunLease(ctx, taskGrant.Token, nil); !errors.Is(err, api.ErrDenied) {
+			t.Fatalf("task grant accepted as run lease = %v", err)
+		}
+		if fixture.nonceCount() == 0 {
+			t.Fatal("no nonce was recorded")
+		}
+	})
+
+	t.Run("public_auth_user_reports_the_real_binding", func(t *testing.T) {
+		bundle, fixture := newModule(t, newBundle)
+		account, err := bundle.Accounts.Register(ctx, "erin", "erin@example.com", "correct-horse", "")
+		if err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		unbound, err := bundle.Accounts.PublicAuthUser(ctx, account.UserID)
+		if err != nil {
+			t.Fatalf("unbound projection: %v", err)
+		}
+		if unbound.Provider != "" || unbound.Subject != "" {
+			t.Fatalf("unbound projection fabricated an identity: %+v", unbound)
+		}
+		binding := api.Identity{ID: "i1", UserID: account.UserID, Provider: "oidc", Subject: "sub-7"}
+		if err := fixture.Upsert(ctx, binding); err != nil {
+			t.Fatalf("bind: %v", err)
+		}
+		bound, err := bundle.Accounts.PublicAuthUser(ctx, account.UserID)
+		if err != nil {
+			t.Fatalf("bound projection: %v", err)
+		}
+		if bound.Provider != "oidc" || bound.Subject != "sub-7" {
+			t.Fatalf("bound projection = %+v", bound)
+		}
+	})
+}
+
+func newModule(t *testing.T, newBundle func(Deps) (Bundle, error)) (Bundle, *fixture) {
+	t.Helper()
+	fixture := newFixture()
+	bundle, err := newBundle(fixture.deps())
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	if bundle.Accounts == nil || bundle.Principals == nil || bundle.Authorizer == nil || bundle.Grants == nil {
+		t.Fatal("bundle is missing a contract implementation")
+	}
+	return bundle, fixture
+}
+
+// fixture is the in-memory implementation of all eight ports.
+type fixture struct {
+	mu         sync.Mutex
+	users      map[string]api.User
+	sessions   map[string]api.Session
+	identities map[string]api.Identity
+	codes      map[string]api.Code
+	states     map[string]api.OAuthState
+	nonces     map[string]bool
+	counters   map[string]int64
+	deliveries []api.Delivery
+	now        time.Time
+	nextID     int
+}
+
+func newFixture() *fixture {
+	return &fixture{
+		users:      map[string]api.User{},
+		sessions:   map[string]api.Session{},
+		identities: map[string]api.Identity{},
+		codes:      map[string]api.Code{},
+		states:     map[string]api.OAuthState{},
+		nonces:     map[string]bool{},
+		counters:   map[string]int64{},
+		now:        time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC),
+	}
+}
+
+func (f *fixture) deps() api.Deps {
+	return api.Deps{
+		Directory:  f,
+		Registrar:  f,
+		Sessions:   f,
+		Identities: f,
+		Codes:      f,
+		States:     f,
+		KV:         f,
+		Mail:       f,
+		Now:        func() time.Time { return f.now },
+		NewID:      f.id,
+		Fetch: func(context.Context, api.OutboundRequest) (*outbound.Response, error) {
+			return nil, errors.New("contracttest: no HTTP egress expected")
+		},
+		Rand:      &sequenceReader{},
+		Providers: []api.Provider{testProvider()},
+		Scopes:    []string{"run"},
+		GrantKeys: [][]byte{testSecret()},
+	}
+}
+
+func (f *fixture) id() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	return fmt.Sprintf("id-%d", f.nextID), nil
+}
+
+func (f *fixture) userRole(userID string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.users[userID].Role
+}
+
+func (f *fixture) nonceCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.nonces)
+}
+
+func (f *fixture) UserByID(_ context.Context, userID string) (api.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	user, ok := f.users[userID]
+	if !ok {
+		return api.User{}, errors.New("no account")
+	}
+	return user, nil
+}
+
+func (f *fixture) UserByLogin(_ context.Context, login string) (api.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, user := range f.users {
+		if user.Username == login || user.Email == login || user.Phone == login {
+			return user, nil
+		}
+	}
+	return api.User{}, errors.New("no account")
+}
+
+func (f *fixture) HasAdmin(_ context.Context) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, user := range f.users {
+		if user.Role == "admin" && user.Status == "active" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fixture) Create(_ context.Context, user api.User) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, existing := range f.users {
+		if existing.Username == user.Username || (user.Email != "" && existing.Email == user.Email) {
+			return fmt.Errorf("duplicate")
+		}
+	}
+	f.users[user.ID] = user
+	return nil
+}
+
+func (f *fixture) CreateFirstAdmin(_ context.Context, user api.User) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, existing := range f.users {
+		if existing.Role == "admin" {
+			return false, nil
+		}
+	}
+	user.Role = "admin"
+	f.users[user.ID] = user
+	return true, nil
+}
+
+func (f *fixture) Update(_ context.Context, user api.User, revokeSessions bool) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.users[user.ID]; !ok {
+		return 0, errors.New("no account")
+	}
+	f.users[user.ID] = user
+	var revoked int64
+	if revokeSessions {
+		for hash, session := range f.sessions {
+			if session.UserID == user.ID {
+				delete(f.sessions, hash)
+				revoked++
+			}
+		}
+	}
+	return revoked, nil
+}
+
+func (f *fixture) Issue(_ context.Context, session api.Session) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.users[session.UserID]; !ok {
+		return errors.New("no account")
+	}
+	f.sessions[session.TokenHash] = session
+	return nil
+}
+
+func (f *fixture) ByTokenHash(_ context.Context, tokenHash string) (api.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	session, ok := f.sessions[tokenHash]
+	if !ok {
+		return api.Session{}, errors.New("no session")
+	}
+	return session, nil
+}
+
+func (f *fixture) RevokeForUser(_ context.Context, userID string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var revoked int64
+	for hash, session := range f.sessions {
+		if session.UserID == userID {
+			delete(f.sessions, hash)
+			revoked++
+		}
+	}
+	return revoked, nil
+}
+
+func (f *fixture) FindByProvider(_ context.Context, provider, subject string) (api.Identity, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	identity, ok := f.identities[provider+"|"+subject]
+	return identity, ok, nil
+}
+
+func (f *fixture) Upsert(_ context.Context, identity api.Identity) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := identity.Provider + "|" + identity.Subject
+	if _, ok := f.identities[key]; ok {
+		return fmt.Errorf("identity already bound")
+	}
+	f.identities[key] = identity
+	return nil
+}
+
+func (f *fixture) ListByUser(_ context.Context, userID string) ([]api.Identity, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []api.Identity
+	for _, identity := range f.identities {
+		if identity.UserID == userID {
+			out = append(out, identity)
+		}
+	}
+	return out, nil
+}
+
+func (f *fixture) Save(_ context.Context, code api.Code) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.codes[code.ID] = code
+	return nil
+}
+
+func (f *fixture) Latest(_ context.Context, target, purpose string) (api.Code, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var found api.Code
+	ok := false
+	for _, code := range f.codes {
+		if code.Target != target || code.Purpose != purpose {
+			continue
+		}
+		if !ok || code.CreatedAt.After(found.CreatedAt) {
+			found, ok = code, true
+		}
+	}
+	return found, ok, nil
+}
+
+func (f *fixture) Consume(_ context.Context, id string, matched bool, usedAt time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	code, ok := f.codes[id]
+	if !ok || !code.UsedAt.IsZero() || code.Attempts >= 5 {
+		return false, nil
+	}
+	code.Attempts++
+	if matched {
+		code.UsedAt = usedAt
+	}
+	f.codes[id] = code
+	return true, nil
+}
+
+func (f *fixture) SaveState(_ context.Context, state api.OAuthState) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.states[state.StateHash] = state
+	return nil
+}
+
+func (f *fixture) ConsumeState(_ context.Context, stateHash string, usedAt time.Time) (api.OAuthState, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	state, ok := f.states[stateHash]
+	if !ok || !state.UsedAt.IsZero() {
+		return api.OAuthState{}, false, nil
+	}
+	state.UsedAt = usedAt
+	f.states[stateHash] = state
+	return state, true, nil
+}
+
+func (f *fixture) Increment(_ context.Context, key string, _ time.Duration) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.counters[key]++
+	return f.counters[key], nil
+}
+
+func (f *fixture) Remember(_ context.Context, key string, _ time.Duration) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.nonces[key] {
+		return false, nil
+	}
+	f.nonces[key] = true
+	return true, nil
+}
+
+func (f *fixture) TryAcquire(_ context.Context, _ string, _ time.Duration) (func() error, bool, error) {
+	release := func() error { return nil }
+	return release, true, nil
+}
+
+func (f *fixture) Deliver(_ context.Context, delivery api.Delivery) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deliveries = append(f.deliveries, delivery)
+	return nil
+}
+
+func (f *fixture) EmailAllowed(_ context.Context, _ string) (bool, error) { return true, nil }
+
+func (f *fixture) PurgeLogs(_ context.Context, _ time.Time) (int64, error) { return 0, nil }
+
+// sequenceReader yields a different byte on every read so consecutive tokens and
+// codes never collide.
+type sequenceReader struct{ next byte }
+
+func (r *sequenceReader) Read(p []byte) (int, error) {
+	for i := range p {
+		r.next++
+		p[i] = r.next
+	}
+	return len(p), nil
+}
+
+func testProvider() api.Provider {
+	return api.Provider{
+		Name:         "oidc",
+		AuthorizeURL: "https://idp.example.com/authorize",
+		TokenURL:     "https://idp.example.com/token",
+		UserInfoURL:  "https://idp.example.com/userinfo",
+		RedirectURL:  "https://app.example.com/cb",
+		ClientID:     "client-1",
+		Scopes:       "openid email",
+	}
+}
+
+func testSecret() []byte {
+	secret := make([]byte, 32)
+	for i := range secret {
+		secret[i] = byte(i + 1)
+	}
+	return secret
+}

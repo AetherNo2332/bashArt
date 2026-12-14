@@ -1,0 +1,339 @@
+package assembly_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"bashart/backend/assembly"
+	"bashart/backend/capability/assets"
+	assetsapi "bashart/backend/capability/assets/api"
+	assetscontract "bashart/backend/capability/assets/api/contracttest"
+	"bashart/backend/capability/audit"
+	auditapi "bashart/backend/capability/audit/api"
+	"bashart/backend/capability/audit/api/contracttest"
+	auditstore "bashart/backend/capability/audit/store"
+	"bashart/backend/capability/billing"
+	billingapi "bashart/backend/capability/billing/api"
+	billingcontract "bashart/backend/capability/billing/api/contracttest"
+	"bashart/backend/capability/identity"
+	identityapi "bashart/backend/capability/identity/api"
+	identitycontract "bashart/backend/capability/identity/api/contracttest"
+	"bashart/backend/capability/policysettings"
+	policysettingsapi "bashart/backend/capability/policysettings/api"
+	policysettingscontract "bashart/backend/capability/policysettings/api/contracttest"
+	"bashart/backend/foundation/outbound"
+)
+
+// brokenConnector stands in for a deployment with no SQL driver linked: the pool
+// exists, but every connection attempt fails.
+type brokenConnector struct{}
+
+func (brokenConnector) Connect(context.Context) (driver.Conn, error) {
+	return nil, errors.New("no sql driver linked in this binary")
+}
+
+func (brokenConnector) Driver() driver.Driver { return brokenDriver{} }
+
+type brokenDriver struct{}
+
+func (brokenDriver) Open(string) (driver.Conn, error) {
+	return nil, errors.New("no sql driver linked in this binary")
+}
+
+// zeroDB is a pool whose connections always fail: the composition root must still
+// assemble, and any call that needs the store must fail closed instead of panicking.
+func zeroDB() *sql.DB { return sql.OpenDB(brokenConnector{}) }
+
+// memKV is a zero-IO assembly.KV: two graphs sharing one instance behave as two
+// instances over one Redis.
+type memKV struct {
+	mu     sync.Mutex
+	counts map[string]int64
+	values map[string]string
+}
+
+func newMemKV() *memKV {
+	return &memKV{counts: map[string]int64{}, values: map[string]string{}}
+}
+
+func (m *memKV) Incr(_ context.Context, key string, delta int64, _ time.Duration) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.counts[key] += delta
+	return m.counts[key], nil
+}
+
+func (m *memKV) Remember(_ context.Context, key string, _ time.Duration) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.values[key]; ok {
+		return false, nil
+	}
+	m.values[key] = "1"
+	return true, nil
+}
+
+func (m *memKV) Lease(_ context.Context, key string, _ time.Duration) (func() error, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.values[key]; ok {
+		return nil, false, nil
+	}
+	m.values[key] = "lease"
+	return func() error {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.values, key)
+		return nil
+	}, true, nil
+}
+
+func (m *memKV) Get(_ context.Context, key string) (string, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.values[key]
+	return v, ok, nil
+}
+
+func (m *memKV) Put(_ context.Context, key, value string, _ time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.values[key] = value
+	return nil
+}
+
+func (m *memKV) Delete(_ context.Context, keys ...string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, k := range keys {
+		delete(m.values, k)
+	}
+	return nil
+}
+
+func (m *memKV) Publish(_ context.Context, _, _ string) error { return nil }
+
+// memObjects implements both assetsapi.Objects and assetsapi.Local.
+type memObjects struct {
+	mu    sync.Mutex
+	blobs map[string][]byte
+}
+
+func newMemObjects() *memObjects { return &memObjects{blobs: map[string][]byte{}} }
+
+func (m *memObjects) Put(_ context.Context, key string, data []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.blobs[key] = append([]byte(nil), data...)
+	return nil
+}
+
+func (m *memObjects) Delete(_ context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.blobs, key)
+	return nil
+}
+
+func (m *memObjects) Join(_ context.Context, destKey string, partKeys []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var joined []byte
+	for _, part := range partKeys {
+		body, ok := m.blobs[part]
+		if !ok {
+			return errors.New("missing part")
+		}
+		joined = append(joined, body...)
+	}
+	m.blobs[destKey] = joined
+	return nil
+}
+
+func (m *memObjects) FreeBytes(_ context.Context, _ string) (int64, error) { return 1 << 40, nil }
+
+func (m *memObjects) Read(_ context.Context, path string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	body, ok := m.blobs[path]
+	if !ok {
+		return nil, errors.New("missing object")
+	}
+	return body, nil
+}
+
+func (m *memObjects) Remove(_ context.Context, path string) error {
+	return m.Delete(context.Background(), path)
+}
+
+// testOutbound is the injected egress. identity.New only stores it, so tests that
+// never reach the network still exercise the real hardened client type.
+func testOutbound(t *testing.T) *outbound.Client {
+	t.Helper()
+	client, err := outbound.New(outbound.Deps{})
+	if err != nil {
+		t.Fatalf("outbound: %v", err)
+	}
+	return client
+}
+
+func testDeps(t *testing.T) assembly.Slice1Deps {
+	t.Helper()
+	objects := newMemObjects()
+	return assembly.Slice1Deps{
+		DB:  zeroDB(),
+		KV:  newMemKV(),
+		Now: func() time.Time { return time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) },
+		NewID: func() (string, error) {
+			return "00000000-0000-7000-8000-000000000001", nil
+		},
+		Assets:  assembly.AssetsDeps{Objects: objects, Local: objects, SealKey: bytes.Repeat([]byte("s"), 32)},
+		Billing: assembly.BillingDeps{Provider: "test-provider"},
+		Identity: assembly.IdentityDeps{
+			Providers: []identityapi.Provider{{
+				Name:         "example-oidc",
+				AuthorizeURL: "https://id.example.com/authorize",
+				TokenURL:     "https://id.example.com/token",
+				UserInfoURL:  "https://id.example.com/userinfo",
+				RedirectURL:  "https://app.example.com/callback",
+				ClientID:     "client-id",
+				ClientSecret: "client-secret",
+				Scopes:       "openid profile email",
+			}},
+			Scopes:    []string{"user", "asset", "audit"},
+			GrantKeys: [][]byte{bytes.Repeat([]byte("k"), 32)},
+			Outbound:  testOutbound(t),
+		},
+	}
+}
+
+// TestSlice1_AssemblesWithoutAnyGlobalHost is the point of the composition root:
+// four capabilities are constructed from explicit values, with no init(), no
+// package-level singleton and no Host object.
+func TestSlice1_AssemblesWithoutAnyGlobalHost(t *testing.T) {
+	graph, err := assembly.BuildSlice1(testDeps(t))
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if graph.Audit == nil || graph.Policy == nil || graph.Identity == nil || graph.Billing == nil || graph.Assets == nil || graph.Routes == nil {
+		t.Fatalf("incomplete graph: %+v", graph)
+	}
+	rec := httptest.NewRecorder()
+	graph.Routes.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("healthz = %d", rec.Code)
+	}
+}
+
+func TestSlice1_WiringFailsClosedOnMissingPorts(t *testing.T) {
+	cases := []struct {
+		name string
+		mut  func(*assembly.Slice1Deps)
+	}{
+		{"no database", func(d *assembly.Slice1Deps) { d.DB = nil }},
+		{"no kv", func(d *assembly.Slice1Deps) { d.KV = nil }},
+		{"no objects", func(d *assembly.Slice1Deps) { d.Assets.Objects = nil }},
+		{"no local", func(d *assembly.Slice1Deps) { d.Assets.Local = nil }},
+		{"no outbound", func(d *assembly.Slice1Deps) { d.Identity.Outbound = nil }},
+		{"no providers", func(d *assembly.Slice1Deps) { d.Identity.Providers = nil }},
+	}
+	for _, tc := range cases {
+		deps := testDeps(t)
+		tc.mut(&deps)
+		if _, err := assembly.BuildSlice1(deps); err == nil {
+			t.Errorf("%s: build succeeded", tc.name)
+		}
+	}
+}
+
+// TestSlice1_RoutesFailClosedWhenStoresAreUnavailable proves the wiring is honest:
+// a dead pool produces a classified 5xx, not a panic and not a silent 200.
+func TestSlice1_RoutesFailClosedWhenStoresAreUnavailable(t *testing.T) {
+	graph, err := assembly.BuildSlice1(testDeps(t))
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+		want   int
+	}{
+		{"audit append", http.MethodPost, "/admin/audit",
+			`{"actor_user_id":"admin","action":"user.suspend","target_type":"user"}`, http.StatusServiceUnavailable},
+		{"settings read", http.MethodGet, "/admin/settings?key=auto_refund_enabled", "", http.StatusServiceUnavailable},
+		// The write guard resolves the caller first: without a session it refuses at
+		// the identity boundary (401) before it ever reaches the dead quota store.
+		{"assets write unauthenticated", http.MethodPost, "/assets/upload", "", http.StatusUnauthorized},
+		{"assets read", http.MethodGet, "/assets/upload", "", http.StatusNotFound},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		graph.Routes.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, bytes.NewReader([]byte(tc.body))))
+		if rec.Code != tc.want {
+			t.Errorf("%s: status = %d, want %d (body=%s)", tc.name, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+}
+
+// TestSlice1_ContractSuitesRunThroughTheCompositionRoot is the consumer-side
+// proof: every capability's contract suite runs against a module constructed the
+// same way assembly constructs it.
+func TestSlice1_ContractSuitesRunThroughTheCompositionRoot(t *testing.T) {
+	t.Run("audit", func(t *testing.T) {
+		contracttest.Run(t, func(deps auditapi.Deps) (auditapi.Recorder, error) {
+			return audit.New(deps)
+		})
+	})
+	t.Run("policysettings", func(t *testing.T) {
+		policysettingscontract.Run(t, func(deps policysettingsapi.Deps) (policysettingsapi.Store, error) {
+			return policysettings.New(deps)
+		})
+	})
+	t.Run("identity", func(t *testing.T) {
+		identitycontract.Run(t, func(deps identityapi.Deps) (identitycontract.Bundle, error) {
+			module, err := identity.New(deps)
+			if err != nil {
+				return identitycontract.Bundle{}, err
+			}
+			return identitycontract.Bundle{
+				Accounts:   module,
+				Principals: module,
+				Authorizer: module,
+				Grants:     module,
+			}, nil
+		})
+	})
+	t.Run("billing", func(t *testing.T) {
+		billingcontract.Run(t, func(deps billingapi.Deps) (*billing.Module, error) {
+			return billing.New(deps)
+		})
+	})
+	t.Run("assets", func(t *testing.T) {
+		assetscontract.Run(t, func(deps assetsapi.Deps) (assetscontract.Domain, error) {
+			return assets.New(deps)
+		})
+	})
+}
+
+// TestSlice1_AuditStoreAdapterKeepsPortShape guards the seam between the SQL
+// adapter and the capability port: a signature drift here breaks assembly, so the
+// test asserts it explicitly.
+func TestSlice1_AuditStoreAdapterKeepsPortShape(t *testing.T) {
+	store, err := auditstore.New(auditstore.Deps{DB: auditstore.WrapSQL(zeroDB(), auditstore.Postgres)})
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	if _, _, err := store.Page(context.Background(), auditapi.Filter{Limit: 1}); err == nil {
+		t.Fatal("closed pool reported a successful page")
+	}
+}

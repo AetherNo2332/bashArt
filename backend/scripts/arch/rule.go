@@ -1,0 +1,322 @@
+package main
+
+import (
+	"fmt"
+	"go/ast"
+	"go/token"
+	"sort"
+	"strings"
+)
+
+func fmtStr(format string, args ...any) string { return fmt.Sprintf(format, args...) }
+
+// Finding is one guard violation. Zero findings is the only accepted state.
+type Finding struct {
+	Rule   string `json:"rule"`
+	Path   string `json:"path"`
+	Line   int    `json:"line"`
+	Detail string `json:"detail"`
+}
+
+func (f Finding) String() string {
+	if f.Line > 0 {
+		return f.Rule + " " + f.Path + ":" + itoa(f.Line) + ": " + f.Detail
+	}
+	return f.Rule + " " + f.Path + ": " + f.Detail
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [12]byte
+	i := len(b)
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		b[i] = '-'
+	}
+	return string(b[i:])
+}
+
+// Rule is one named guard.
+type Rule struct {
+	ID   string
+	Desc string
+	Run  func(*Project) []Finding
+}
+
+// rules returns the seven day-0 guards in execution order.
+func rules() []Rule {
+	return []Rule{
+		{"G1", "export-surface: api <=40 symbols / <=12 interfaces; subpackage facade <=10 symbols / <=3 methods / <=1 interface / one New", g1ExportSurface},
+		{"G2", "import-graph: cross-domain edges only to .../api, foundation depends on nothing business", g2ImportGraph},
+		{"G3", "deps-refs: interfaces declared in api/deps.go may only be referenced by assembly/, module.go and api/contracttest", g3DepsRefs},
+		{"G4", "no-global-state: no init/vars/sync.Once/option injection; New(Deps) only", g4NoGlobalState},
+		{"G5", "subpackage-discipline: flat invariant subpackages, pure facade, edges, tx/log/config/test red lines", g5SubpackageDiscipline},
+		{"G6", "migration-ownership: one owner prefix per file, no cross-domain REFERENCES/FOREIGN KEY", g6MigrationOwnership},
+		{"G7", "isolated-build: build + race-test each capability/foundation/modules package separately (--isolated)", g7IsolatedBuildReport},
+	}
+}
+
+// filterScope keeps findings under a path prefix and returns them.
+func filterScope(fs []Finding, scope string) []Finding {
+	if scope == "" {
+		return fs
+	}
+	scope = strings.Trim(scope, "/")
+	out := fs[:0:0]
+	for _, f := range fs {
+		if strings.HasPrefix(f.Path, scope+"/") || f.Path == scope {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func sortFindings(fs []Finding) {
+	sort.SliceStable(fs, func(i, j int) bool {
+		if fs[i].Path != fs[j].Path {
+			return fs[i].Path < fs[j].Path
+		}
+		if fs[i].Line != fs[j].Line {
+			return fs[i].Line < fs[j].Line
+		}
+		if fs[i].Rule != fs[j].Rule {
+			return fs[i].Rule < fs[j].Rule
+		}
+		return fs[i].Detail < fs[j].Detail
+	})
+}
+
+// declKind describes one package-level exported name.
+type declKind int
+
+const (
+	declType declKind = iota
+	declFunc
+	declConst
+	declVar
+)
+
+type decl struct {
+	name string
+	kind declKind
+	node ast.Node
+}
+
+// exportedDecls lists the package-level exported names of a file.
+func exportedDecls(sf *SourceFile) []decl {
+	var out []decl
+	for _, d := range sf.AST.Decls {
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			if d.Recv != nil || !isExported(d.Name.Name) {
+				continue
+			}
+			out = append(out, decl{name: d.Name.Name, kind: declFunc, node: d})
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					if isExported(s.Name.Name) {
+						out = append(out, decl{name: s.Name.Name, kind: declType, node: s})
+					}
+				case *ast.ValueSpec:
+					k := declVar
+					if d.Tok == token.CONST {
+						k = declConst
+					}
+					for _, n := range s.Names {
+						if isExported(n.Name) {
+							out = append(out, decl{name: n.Name, kind: k, node: s})
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// exportedInterfaces lists exported interface type names of a file.
+func exportedInterfaces(sf *SourceFile) []string {
+	var out []string
+	for _, d := range sf.AST.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			ts, ok := spec.(*ast.TypeSpec)
+			if !ok || !isExported(ts.Name.Name) {
+				continue
+			}
+			if _, ok := ts.Type.(*ast.InterfaceType); ok {
+				out = append(out, ts.Name.Name)
+			}
+		}
+	}
+	return out
+}
+
+// exportedMethods lists exported method names declared on any receiver.
+func exportedMethods(sf *SourceFile) []string {
+	var out []string
+	for _, d := range sf.AST.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Recv == nil {
+			continue
+		}
+		if isExported(fd.Name.Name) {
+			out = append(out, fd.Name.Name)
+		}
+	}
+	return out
+}
+
+type importRef struct {
+	Path  string
+	Alias string
+	Name  string // the identifier used in code
+	Line  int
+}
+
+// imports returns the import references of a file with the identifier used to
+// qualify selectors.
+func imports(sf *SourceFile) []importRef {
+	var out []importRef
+	for _, spec := range sf.AST.Imports {
+		path := strings.Trim(spec.Path.Value, `"`)
+		alias := ""
+		if spec.Name != nil {
+			alias = spec.Name.Name
+		}
+		name := alias
+		if name == "" {
+			name = path
+			if i := strings.LastIndexByte(name, '/'); i >= 0 {
+				name = name[i+1:]
+			}
+		}
+		out = append(out, importRef{Path: path, Alias: alias, Name: name, Line: sf.Fset.Position(spec.Pos()).Line})
+	}
+	return out
+}
+
+// aliasPath maps the in-file qualifier to its import path.
+func aliasPath(sf *SourceFile) map[string]string {
+	m := map[string]string{}
+	for _, imp := range imports(sf) {
+		if imp.Name == "_" || imp.Name == "." {
+			continue
+		}
+		m[imp.Name] = imp.Path
+	}
+	return m
+}
+
+// forEachSelector calls fn for every selector expression with its resolved
+// import path ("" when the qualifier is not an import).
+func forEachSelector(sf *SourceFile, fn func(sel *ast.SelectorExpr, importPath string)) {
+	alias := aliasPath(sf)
+	ast.Inspect(sf.AST, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		id, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		fn(sel, alias[id.Name])
+		return true
+	})
+}
+
+// forEachCall calls fn for every call whose callee is a selector. chained is true
+// when the receiver is itself a selector or call (t.deps.DB.Begin()), which is
+// exactly the shape a shallow matcher misses.
+func forEachCall(sf *SourceFile, fn func(call *ast.CallExpr, importPath, name string, chained bool)) {
+	alias := aliasPath(sf)
+	ast.Inspect(sf.AST, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch recv := sel.X.(type) {
+		case *ast.Ident:
+			fn(call, alias[recv.Name], sel.Sel.Name, false)
+		case *ast.SelectorExpr, *ast.CallExpr, *ast.IndexExpr, *ast.ParenExpr, *ast.TypeAssertExpr:
+			fn(call, "", sel.Sel.Name, true)
+		}
+		return true
+	})
+}
+
+// structTypes indexes struct type declarations by name.
+func structTypes(sf *SourceFile) map[string]*ast.StructType {
+	out := map[string]*ast.StructType{}
+	for _, d := range sf.AST.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			ts, ok := spec.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			if st, ok := ts.Type.(*ast.StructType); ok {
+				out[ts.Name.Name] = st
+			}
+		}
+	}
+	return out
+}
+
+// fieldTypePath resolves the imported package a field type comes from.
+func fieldTypePath(expr ast.Expr, alias map[string]string) (importPath, typeName string, ok bool) {
+	if star, isStar := expr.(*ast.StarExpr); isStar {
+		expr = star.X
+	}
+	sel, isSel := expr.(*ast.SelectorExpr)
+	if !isSel {
+		return "", "", false
+	}
+	id, isID := sel.X.(*ast.Ident)
+	if !isID {
+		return "", "", false
+	}
+	path := alias[id.Name]
+	if path == "" {
+		return "", sel.Sel.Name, false
+	}
+	return path, sel.Sel.Name, true
+}
+
+// lineOf returns the 1-based line of a node inside its file.
+func lineOf(sf *SourceFile, node ast.Node) int {
+	return sf.Fset.Position(node.Pos()).Line
+}
+
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
+}

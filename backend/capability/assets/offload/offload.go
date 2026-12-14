@@ -1,0 +1,291 @@
+// Package offload owns one invariant: when object storage is unhealthy, bytes
+// are kept on local disk inside a fixed budget and a minimum free-space reserve,
+// a shared sliding-window breaker stops hammering the store, and a successful
+// transfer keeps the local copy for fifteen more minutes. The breaker is a
+// shared counter, never a process field.
+package offload
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"bashart/backend/capability/assets/api"
+	"bashart/backend/capability/assets/offload/internal"
+)
+
+// objects is the narrow object-storage write port.
+type objects interface {
+	Put(ctx context.Context, key string, data []byte) error
+}
+
+// local is the narrow local-disk port.
+type local interface {
+	FreeBytes(ctx context.Context, dir string) (int64, error)
+	Read(ctx context.Context, path string) ([]byte, error)
+	Remove(ctx context.Context, path string) error
+}
+
+// counters is the narrow shared-cache port (breaker + local budget).
+type counters interface {
+	Incr(ctx context.Context, key string, delta int64, ttl time.Duration) (int64, error)
+	Get(ctx context.Context, key string) (int64, bool, error)
+	Del(ctx context.Context, keys ...string) error
+}
+
+// resources is the narrow resource read port: the retry needs the object key of
+// the resource it is transferring.
+type resources interface {
+	Resource(ctx context.Context, userID, resourceID string) (api.Resource, error)
+}
+
+// jobs is the narrow offload-outbox port.
+type jobs interface {
+	EnqueueOffloadJob(ctx context.Context, job api.OffloadJob) error
+	ClaimOffloadJobs(ctx context.Context, owner string, now time.Time, limit int, lease time.Duration) ([]api.OffloadJob, error)
+	FinishOffloadJob(ctx context.Context, id, status, lastError string, attempts int, next time.Time) error
+}
+
+// Request is one local copy that should reach object storage.
+type Request struct {
+	UserID     string
+	ResourceID string
+	ObjectKey  string
+	LocalPath  string
+	Dir        string
+	Size       int64
+}
+
+// Result states whether the bytes reached object storage, and until when the
+// local copy is retained either way.
+type Result struct {
+	Offloaded bool
+	LocalPath string
+	KeepUntil time.Time
+	Reason    string
+}
+
+// Deps is the subpackage's complete dependency statement.
+type Deps struct {
+	Objects      objects
+	Local        local
+	Counters     counters
+	Jobs         jobs
+	Resources    resources
+	Now          func() time.Time
+	NewID        func() (string, error)
+	BudgetBytes  int64
+	MinFreeBytes int64
+	Retention    time.Duration
+	Batch        int
+	Lease        time.Duration
+}
+
+// T is the offload facade. Its fields are frozen at construction.
+type T struct {
+	objects      objects
+	local        local
+	counters     counters
+	jobs         jobs
+	resources    resources
+	now          func() time.Time
+	newID        func() (string, error)
+	budgetBytes  int64
+	minFreeBytes int64
+	retention    time.Duration
+	batch        int
+	lease        time.Duration
+}
+
+// Outbox status values stored in resource_offload_jobs.status.
+const (
+	statusPending = "pending"
+	statusFailed  = "failed"
+	statusDone    = "done"
+	statusRemoved = "removed"
+)
+
+// New validates the ports and freezes the fallback policy.
+func New(deps Deps) (*T, error) {
+	if deps.Objects == nil || deps.Local == nil || deps.Counters == nil || deps.Jobs == nil || deps.Resources == nil {
+		return nil, fmt.Errorf("%w: offload needs Objects, Local, Counters, Jobs and Resources", api.ErrInvalidInput)
+	}
+	if deps.Now == nil || deps.NewID == nil {
+		return nil, fmt.Errorf("%w: offload needs Now and NewID", api.ErrInvalidInput)
+	}
+	t := &T{
+		objects:      deps.Objects,
+		local:        deps.Local,
+		counters:     deps.Counters,
+		jobs:         deps.Jobs,
+		resources:    deps.Resources,
+		now:          deps.Now,
+		newID:        deps.NewID,
+		budgetBytes:  deps.BudgetBytes,
+		minFreeBytes: deps.MinFreeBytes,
+		retention:    deps.Retention,
+		batch:        deps.Batch,
+		lease:        deps.Lease,
+	}
+	if t.budgetBytes <= 0 {
+		t.budgetBytes = 10 << 30
+	}
+	if t.minFreeBytes <= 0 {
+		t.minFreeBytes = 5 << 30
+	}
+	if t.retention <= 0 {
+		t.retention = 15 * time.Minute
+	}
+	if t.batch <= 0 {
+		t.batch = 32
+	}
+	if t.lease <= 0 {
+		t.lease = 2 * time.Minute
+	}
+	return t, nil
+}
+
+// Fallback tries object storage and, when it is unhealthy or the breaker is
+// open, keeps the bytes local and enqueues an outbox job instead.
+func (t *T) Fallback(ctx context.Context, req Request) (Result, error) {
+	if req.UserID == "" || req.ResourceID == "" || req.ObjectKey == "" || req.LocalPath == "" {
+		return Result{}, fmt.Errorf("%w: user_id, resource_id, object_key and local_path are required", api.ErrInvalidInput)
+	}
+	if req.Size <= 0 {
+		return Result{}, fmt.Errorf("%w: size must be positive", api.ErrInvalidInput)
+	}
+	now := t.now()
+	keepUntil := now.Add(t.retention)
+
+	if internal.BreakerOpen(ctx, t.counters) {
+		if err := t.enqueue(ctx, req, statusPending, 0, now.Add(t.retention), "breaker open"); err != nil {
+			return Result{}, err
+		}
+		return Result{Offloaded: false, LocalPath: req.LocalPath, KeepUntil: keepUntil, Reason: "breaker_open"}, nil
+	}
+
+	used, _, err := t.counters.Get(ctx, internal.BudgetKey)
+	if err != nil {
+		return Result{}, internal.StoreError(err)
+	}
+	if internal.BudgetExceeded(used, req.Size, t.budgetBytes) {
+		return Result{}, fmt.Errorf("%w: offload budget %d bytes, used %d, requested %d",
+			api.ErrQuotaExceeded, t.budgetBytes, used, req.Size)
+	}
+	free, err := t.local.FreeBytes(ctx, req.Dir)
+	if err != nil {
+		return Result{}, internal.StoreError(err)
+	}
+	if internal.DiskTooSmall(free, req.Size, t.minFreeBytes) {
+		return Result{}, fmt.Errorf("%w: local disk free %d bytes, reserve %d, requested %d",
+			api.ErrQuotaExceeded, free, t.minFreeBytes, req.Size)
+	}
+
+	data, err := t.local.Read(ctx, req.LocalPath)
+	if err != nil {
+		return Result{}, internal.StoreError(err)
+	}
+	if err := t.objects.Put(ctx, req.ObjectKey, data); err != nil {
+		internal.RecordFailure(ctx, t.counters)
+		if jobErr := t.enqueue(ctx, req, statusFailed, 1, now.Add(t.retention), err.Error()); jobErr != nil {
+			return Result{}, jobErr
+		}
+		return Result{Offloaded: false, LocalPath: req.LocalPath, KeepUntil: keepUntil, Reason: "object_store_failed"}, nil
+	}
+	internal.RecordSuccess(ctx, t.counters)
+	if _, err := t.counters.Incr(ctx, internal.BudgetKey, req.Size, t.retention); err != nil {
+		return Result{}, internal.StoreError(err)
+	}
+	if err := t.enqueue(ctx, req, statusDone, 1, keepUntil, ""); err != nil {
+		return Result{}, err
+	}
+	return Result{Offloaded: true, LocalPath: req.LocalPath, KeepUntil: keepUntil, Reason: "transferred"}, nil
+}
+
+// Drain claims due outbox jobs and either retries the transfer or, once the
+// retention window has passed, removes the local copy. Every claim is leased so
+// only one instance works on a job.
+func (t *T) Drain(ctx context.Context, owner string, limit int) (int, error) {
+	if owner == "" {
+		return 0, fmt.Errorf("%w: lease owner is required", api.ErrInvalidInput)
+	}
+	now := t.now()
+	claimed, err := t.jobs.ClaimOffloadJobs(ctx, owner, now, internal.ClaimLimit(limit, t.batch), t.lease)
+	if err != nil {
+		return 0, internal.StoreError(err)
+	}
+	processed := 0
+	for _, job := range claimed {
+		attempts := job.Attempts + 1
+		if job.Status == statusDone {
+			// Transfer already succeeded: the retention window is over, drop the
+			// local copy and close the job.
+			if err := t.local.Remove(ctx, job.LocalPath); err != nil {
+				if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, err.Error(), attempts, now.Add(internal.Backoff(attempts, 15*time.Second, 8))); finishErr != nil {
+					return processed, internal.StoreError(finishErr)
+				}
+				continue
+			}
+			if err := t.jobs.FinishOffloadJob(ctx, job.ID, statusRemoved, "", attempts, time.Time{}); err != nil {
+				return processed, internal.StoreError(err)
+			}
+			processed++
+			continue
+		}
+		if internal.BreakerOpen(ctx, t.counters) {
+			if err := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, "breaker open", attempts, now.Add(internal.Backoff(attempts, 15*time.Second, 8))); err != nil {
+				return processed, internal.StoreError(err)
+			}
+			continue
+		}
+		data, err := t.local.Read(ctx, job.LocalPath)
+		if err != nil {
+			if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, err.Error(), attempts, now.Add(internal.Backoff(attempts, 15*time.Second, 8))); finishErr != nil {
+				return processed, internal.StoreError(finishErr)
+			}
+			continue
+		}
+		resource, readErr := t.resources.Resource(ctx, job.UserID, job.ResourceID)
+		if readErr != nil {
+			if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, readErr.Error(), attempts, now.Add(internal.Backoff(attempts, 15*time.Second, 8))); finishErr != nil {
+				return processed, internal.StoreError(finishErr)
+			}
+			continue
+		}
+		if err := t.objects.Put(ctx, resource.ObjectKey, data); err != nil {
+			internal.RecordFailure(ctx, t.counters)
+			if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, err.Error(), attempts, now.Add(internal.Backoff(attempts, 15*time.Second, 8))); finishErr != nil {
+				return processed, internal.StoreError(finishErr)
+			}
+			continue
+		}
+		internal.RecordSuccess(ctx, t.counters)
+		if err := t.jobs.FinishOffloadJob(ctx, job.ID, statusDone, "", attempts, now.Add(t.retention)); err != nil {
+			return processed, internal.StoreError(err)
+		}
+		processed++
+	}
+	return processed, nil
+}
+
+// enqueue records one outbox row.
+func (t *T) enqueue(ctx context.Context, req Request, status string, attempts int, next time.Time, lastError string) error {
+	id, err := t.newID()
+	if err != nil {
+		return err
+	}
+	job := api.OffloadJob{
+		ID:            id,
+		ResourceID:    req.ResourceID,
+		UserID:        req.UserID,
+		LocalPath:     req.LocalPath,
+		Status:        status,
+		Attempts:      attempts,
+		NextAttemptAt: next,
+		LastError:     lastError,
+	}
+	if err := t.jobs.EnqueueOffloadJob(ctx, job); err != nil {
+		return internal.StoreError(err)
+	}
+	return nil
+}

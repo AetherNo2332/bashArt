@@ -1,0 +1,186 @@
+// Package contracttest runs the audit capability contract against any
+// implementation. It depends only on api/ plus an in-memory Journal fake, so it
+// is the consumer-side proof that the contract is implementable and that the
+// ledger cannot be rewritten.
+package contracttest
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"bashart/backend/capability/audit/api"
+)
+
+// memoryJournal is a zero-IO api.Journal: the fact that it fits in this file is
+// the evidence that api/ exposes ports, not a repository handle.
+type memoryJournal struct {
+	entries  []api.Entry
+	failNext bool
+}
+
+func (m *memoryJournal) Insert(_ context.Context, entry api.Entry) error {
+	if m.failNext {
+		m.failNext = false
+		return errors.New("journal down")
+	}
+	m.entries = append(m.entries, entry)
+	return nil
+}
+
+func (m *memoryJournal) Page(_ context.Context, filter api.Filter) ([]api.Entry, int64, error) {
+	var out []api.Entry
+	for _, e := range m.entries {
+		if filter.ActorUserID != "" && e.ActorUserID != filter.ActorUserID {
+			continue
+		}
+		if filter.Action != "" && e.Action != filter.Action {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out, int64(len(out)), nil
+}
+
+func fakeDeps() (api.Deps, *memoryJournal) {
+	journal := &memoryJournal{}
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	seq := 0
+	return api.Deps{
+		Journal: journal,
+		Now:     func() time.Time { return now },
+		NewID: func() (string, error) {
+			seq++
+			return "entry-" + strconv.Itoa(seq), nil
+		},
+		Redact: func(in map[string]string) map[string]string {
+			out := make(map[string]string, len(in))
+			for k, v := range in {
+				if strings.Contains(strings.ToLower(k), "token") {
+					out[k] = "[REDACTED]"
+					continue
+				}
+				out[k] = v
+			}
+			return out
+		},
+	}, journal
+}
+
+// Run exercises every Recorder method with one positive and one decisive
+// negative case.
+func Run(t *testing.T, newRecorder func(api.Deps) (api.Recorder, error)) {
+	t.Helper()
+	ctx := context.Background()
+
+	t.Run("append_persists_with_identity_and_timestamp", func(t *testing.T) {
+		deps, journal := fakeDeps()
+		rec, err := newRecorder(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		err = rec.Append(ctx, api.Entry{
+			ActorUserID: "admin-1",
+			Action:      "user.suspend",
+			TargetType:  "user",
+			TargetID:    "user-9",
+			Summary:     "suspended for abuse",
+			Metadata:    map[string]string{"request_id": "r-1", "session_token": "leak"},
+		})
+		if err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		if len(journal.entries) != 1 {
+			t.Fatalf("journal rows = %d", len(journal.entries))
+		}
+		got := journal.entries[0]
+		if got.ID == "" || got.CreatedAt.IsZero() {
+			t.Fatalf("store did not fill identity/timestamp: %+v", got)
+		}
+		if got.Metadata["session_token"] != "[REDACTED]" {
+			t.Fatalf("metadata not redacted: %v", got.Metadata)
+		}
+	})
+
+	t.Run("append_rejects_missing_actor", func(t *testing.T) {
+		deps, _ := fakeDeps()
+		rec, err := newRecorder(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		err = rec.Append(ctx, api.Entry{Action: "user.suspend", TargetType: "user"})
+		if !errors.Is(err, api.ErrInvalidEntry) {
+			t.Fatalf("want ErrInvalidEntry, got %v", err)
+		}
+	})
+
+	t.Run("append_wraps_store_failure", func(t *testing.T) {
+		deps, journal := fakeDeps()
+		journal.failNext = true
+		rec, err := newRecorder(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		err = rec.Append(ctx, api.Entry{ActorUserID: "a", Action: "x", TargetType: "user"})
+		if err == nil {
+			t.Fatal("store failure swallowed")
+		}
+		if !errors.Is(err, api.ErrStoreUnavailable) {
+			t.Fatalf("want ErrStoreUnavailable, got %v", err)
+		}
+	})
+
+	t.Run("query_defaults_limit_and_filters", func(t *testing.T) {
+		deps, _ := fakeDeps()
+		rec, err := newRecorder(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		for _, actor := range []string{"a1", "a1", "a2"} {
+			if err := rec.Append(ctx, api.Entry{ActorUserID: actor, Action: "x", TargetType: "user"}); err != nil {
+				t.Fatalf("append: %v", err)
+			}
+		}
+		entries, total, err := rec.Query(ctx, api.Filter{ActorUserID: "a1"})
+		if err != nil {
+			t.Fatalf("query: %v", err)
+		}
+		if total != 2 || len(entries) != 2 {
+			t.Fatalf("filter ignored: total=%d len=%d", total, len(entries))
+		}
+	})
+
+	t.Run("query_rejects_limit_above_max", func(t *testing.T) {
+		deps, _ := fakeDeps()
+		rec, err := newRecorder(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		_, _, err = rec.Query(ctx, api.Filter{Limit: api.MaxPageLimit + 1})
+		if !errors.Is(err, api.ErrLimitOutOfRange) {
+			t.Fatalf("want ErrLimitOutOfRange, got %v", err)
+		}
+	})
+
+	t.Run("contract_is_append_only", func(t *testing.T) {
+		iface := reflect.TypeOf((*api.Recorder)(nil)).Elem()
+		var names []string
+		for i := 0; i < iface.NumMethod(); i++ {
+			names = append(names, iface.Method(i).Name)
+		}
+		for _, forbidden := range []string{"Update", "Delete", "Remove", "Patch"} {
+			for _, name := range names {
+				if strings.EqualFold(name, forbidden) {
+					t.Fatalf("Recorder exposes %s: the ledger must stay append-only", name)
+				}
+			}
+		}
+		if len(names) != 2 {
+			t.Fatalf("Recorder methods = %v, want exactly Append and Query", names)
+		}
+	})
+}

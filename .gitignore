@@ -1,0 +1,32 @@
+# Local / OS / Secrets
+.env
+.env.*
+!.env.example
+.local/
+.DS_Store
+Thumbs.db
+*.swp
+*.bak
+*.tmp
+*.orig
+
+# Databases / runtime data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+backend/data/
+
+# Build & test outputs
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.txt
+
+# Node / Web / Docs (for upcoming slices)
+node_modules/
+.next/
+.vite/

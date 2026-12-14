@@ -1,0 +1,195 @@
+package assets
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"bashart/backend/capability/assets/api"
+	"bashart/backend/capability/assets/api/contracttest"
+)
+
+// TestAssetsContract runs the consumer-side contract against the real Module.
+func TestAssetsContract(t *testing.T) {
+	contracttest.Run(t, func(deps contracttest.Deps) (contracttest.Domain, error) {
+		module, err := New(deps)
+		if err != nil {
+			return nil, err
+		}
+		return module, nil
+	})
+}
+
+func TestNew_RequiresEveryPort(t *testing.T) {
+	_, base := contracttest.NewFake()
+	cases := []struct {
+		name string
+		want string
+		mut  func(*contracttest.Deps)
+	}{
+		{name: "objects", want: "Objects", mut: func(d *contracttest.Deps) { d.Objects = nil }},
+		{name: "kv", want: "KV", mut: func(d *contracttest.Deps) { d.KV = nil }},
+		{name: "reservations", want: "Reservations", mut: func(d *contracttest.Deps) { d.Reservations = nil }},
+		{name: "store", want: "Store", mut: func(d *contracttest.Deps) { d.Store = nil }},
+		{name: "refs", want: "Refs", mut: func(d *contracttest.Deps) { d.Refs = nil }},
+		{name: "clock", want: "Clock", mut: func(d *contracttest.Deps) { d.Clock = nil }},
+		{name: "idgen", want: "IDGen", mut: func(d *contracttest.Deps) { d.IDGen = nil }},
+		{name: "local", want: "Local", mut: func(d *contracttest.Deps) { d.Local = nil }},
+		{name: "storage_setting", want: "storage setting", mut: func(d *contracttest.Deps) { d.StorageSetting = nil }},
+		{name: "seal_key", want: "seal key", mut: func(d *contracttest.Deps) { d.SealKey = nil }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := base
+			tc.mut(&deps)
+			_, err := New(deps)
+			if err == nil {
+				t.Fatalf("missing %s accepted", tc.name)
+			}
+			if tc.want != "" && !contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// Hard behaviour 4: two independent Module instances over the same ports agree
+// on the quota reservation and on the chunk session, and either may continue the
+// upload the other started. This is only possible because no fact lives in a
+// process field.
+func TestTwoInstancesShareQuotaAndChunkSessions(t *testing.T) {
+	ctx := context.Background()
+	fake, deps := contracttest.NewFake()
+	fake.States["u1"] = contracttest.State{Granted: 1 << 40}
+	total := int64(16 << 20)
+
+	instanceA, err := New(deps)
+	if err != nil {
+		t.Fatalf("instance A: %v", err)
+	}
+	instanceB, err := New(deps)
+	if err != nil {
+		t.Fatalf("instance B: %v", err)
+	}
+
+	// A reserves and opens the session.
+	reservation, err := instanceA.ReserveUpload(ctx, api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: total, Mode: IngestChunk})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	stateA, err := instanceA.UploadChunk(ctx, api.ChunkRequest{UserID: "u1", UploadKey: "k1", TotalSize: total, Index: 0, Data: make([]byte, 8<<20)})
+	if err != nil {
+		t.Fatalf("chunk on A: %v", err)
+	}
+
+	// B reads the same reservation and the same session.
+	statusB, err := instanceB.Status(ctx, "u1")
+	if err != nil {
+		t.Fatalf("status on B: %v", err)
+	}
+	if statusB.ReservedBytes != total {
+		t.Fatalf("B does not see A's reservation: %+v", statusB)
+	}
+	stateB, err := instanceB.UploadChunk(ctx, api.ChunkRequest{UserID: "u1", UploadKey: "k1", TotalSize: total, Index: 1, Data: make([]byte, 8<<20)})
+	if err != nil {
+		t.Fatalf("chunk on B: %v", err)
+	}
+	if stateB.SessionID != stateA.SessionID {
+		t.Fatalf("B opened a second session: %q vs %q", stateB.SessionID, stateA.SessionID)
+	}
+	if len(stateB.Parts) != 2 {
+		t.Fatalf("B does not see A's part: %+v", stateB.Parts)
+	}
+
+	// B completes the upload A started.
+	resource, err := instanceB.CompleteChunk(ctx, api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: total})
+	if err != nil {
+		t.Fatalf("complete on B: %v", err)
+	}
+	if resource.StoredBytes != total {
+		t.Fatalf("resource = %+v", resource)
+	}
+	if len(fake.Sessions) != 1 {
+		t.Fatalf("sessions = %d, want 1", len(fake.Sessions))
+	}
+
+	// A sees the bytes B registered.
+	statusA, err := instanceA.Status(ctx, "u1")
+	if err != nil {
+		t.Fatalf("status on A: %v", err)
+	}
+	if statusA.UsedBytes != total {
+		t.Fatalf("A does not see the registered bytes: %+v", statusA)
+	}
+
+	// A third instance over different ports sees nothing: the state is in the
+	// ports, not in the process.
+	_, otherDeps := contracttest.NewFake()
+	other, err := New(otherDeps)
+	if err != nil {
+		t.Fatalf("third instance: %v", err)
+	}
+	otherStatus, err := other.Status(ctx, "u1")
+	if err != nil {
+		t.Fatalf("status on other: %v", err)
+	}
+	if otherStatus.ReservedBytes != 0 || otherStatus.UsedBytes != 0 {
+		t.Fatalf("state leaked across port sets: %+v", otherStatus)
+	}
+	if reservation.ID == "" {
+		t.Fatal("empty reservation id")
+	}
+}
+
+// A second instance can also finish a deletion the first one failed.
+func TestTwoInstancesShareTheDeletionOutbox(t *testing.T) {
+	ctx := context.Background()
+	fake, deps := contracttest.NewFake()
+	fake.Resources["u1|k1"] = api.Resource{ID: "r1", UserID: "u1", ObjectKey: "objects/u1/k1", UploadKey: "k1"}
+	fake.Objects["objects/u1/k1"] = []byte("bytes")
+	fake.DeleteErr = errors.New("oss down")
+
+	instanceA, err := New(deps)
+	if err != nil {
+		t.Fatalf("instance A: %v", err)
+	}
+	instanceB, err := New(deps)
+	if err != nil {
+		t.Fatalf("instance B: %v", err)
+	}
+	result, err := instanceA.DeleteResources(ctx, "u1", []string{"r1"})
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if len(result.Failed) != 1 {
+		t.Fatalf("result = %+v", result)
+	}
+	job := fake.DeletionJobs["r1"]
+	if job.Status != "failed" || job.Attempts != 1 {
+		t.Fatalf("job = %+v", job)
+	}
+
+	// Storage recovers; B sweeps the outbox with its own lease owner once the
+	// 15 s backoff of the first failure has elapsed.
+	fake.DeleteErr = nil
+	fake.NowTime = fake.NowTime.Add(16 * time.Second)
+	retried, err := instanceB.RetryDeletions(ctx, "instance-b", 32)
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if retried != 1 {
+		t.Fatalf("retried = %d", retried)
+	}
+	if len(fake.Resources) != 0 {
+		t.Fatal("row survived the retry")
+	}
+	if fake.DeletionJobs["r1"].Status != "done" {
+		t.Fatalf("job = %+v", fake.DeletionJobs["r1"])
+	}
+}
+
+func contains(haystack, needle string) bool {
+	return len(needle) == 0 || strings.Contains(haystack, needle)
+}

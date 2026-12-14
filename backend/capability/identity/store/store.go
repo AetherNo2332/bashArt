@@ -1,0 +1,680 @@
+// Package store is the SQL persistence adapter of capability/identity. It owns
+// the only write path to users, auth_sessions, user_identities, oauth_states,
+// verification_codes and email_logs. It speaks a narrow DB port so every SQL
+// branch is testable without a database.
+//
+// Two invariants need more than one statement and therefore a transaction:
+// session issuance takes the account row lock before inserting, and a credential
+// rotation writes the account row and purges every session in one unit. InTx is
+// the port for exactly those two.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"bashart/backend/capability/identity/api"
+	"bashart/backend/capability/identity/store/internal/query"
+)
+
+// Dialect selects the placeholder style and the locking statement.
+type Dialect string
+
+// The supported dialects.
+const (
+	Postgres Dialect = "postgres"
+	SQLite   Dialect = "sqlite"
+)
+
+// maxCodeAttempts mirrors the verification policy: a store-level guard so even a
+// racing caller cannot exceed the attempt budget.
+const maxCodeAttempts = 5
+
+// Rows is the narrow read port (satisfied by *sql.Rows).
+type Rows interface {
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+	Close() error
+}
+
+// Tx is the transaction-scoped subset of DB.
+type Tx interface {
+	Exec(ctx context.Context, statement string, args ...any) (int64, error)
+	Query(ctx context.Context, statement string, args ...any) (Rows, error)
+}
+
+// DB is the narrow persistence port. InTx runs fn inside one transaction and
+// rolls back when fn fails.
+type DB interface {
+	Exec(ctx context.Context, statement string, args ...any) (int64, error)
+	Query(ctx context.Context, statement string, args ...any) (Rows, error)
+	InTx(ctx context.Context, fn func(tx Tx) error) error
+}
+
+// Deps is the store's complete dependency statement.
+type Deps struct {
+	DB      DB
+	Dialect Dialect
+}
+
+// S is the identity store.
+type S struct {
+	db      DB
+	dialect Dialect
+}
+
+// ErrMissingDB is returned when the store is built without a database port.
+var ErrMissingDB = errors.New("identity/store: Deps.DB is required")
+
+// EmailLog is one delivery-log row. The mail adapter writes it through the store
+// so the 90-day retention sweep has exactly one owner.
+type EmailLog struct {
+	ID        string
+	UserID    string
+	ToAddress string
+	Template  string
+	Subject   string
+	Status    string
+	Error     string
+	CreatedAt time.Time
+}
+
+// New validates the port and freezes the dialect.
+func New(deps Deps) (*S, error) {
+	if deps.DB == nil {
+		return nil, ErrMissingDB
+	}
+	dialect := deps.Dialect
+	if dialect == "" {
+		dialect = Postgres
+	}
+	if dialect != Postgres && dialect != SQLite {
+		return nil, ErrMissingDB
+	}
+	return &S{db: deps.DB, dialect: dialect}, nil
+}
+
+// UserByID reads one account.
+func (s *S) UserByID(ctx context.Context, userID string) (api.User, error) {
+	return s.userBy(ctx, selectUserSQL+" WHERE id = ?", userID)
+}
+
+// UserByLogin reads the account whose username, email or phone matches login.
+func (s *S) UserByLogin(ctx context.Context, login string) (api.User, error) {
+	return s.userBy(ctx, selectUserSQL+" WHERE username = ? OR email = ? OR phone = ? LIMIT 1", login, login, login)
+}
+
+// HasAdmin reports whether any active administrator exists. The first-admin
+// bootstrap gate reads it; the race itself is settled by the conditional insert.
+func (s *S) HasAdmin(ctx context.Context) (bool, error) {
+	rows, err := s.query(ctx, "SELECT COUNT(*) FROM users WHERE role = 'admin' AND status = 'active'")
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	count := int64(0)
+	if rows.Next() {
+		if err := rows.Scan(&count); err != nil {
+			return false, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// Create inserts one account. A uniqueness violation is reported as
+// api.ErrConflict and any other failure as api.ErrUnavailable, so the capability
+// can answer 409 vs 503 without reading driver text.
+func (s *S) Create(ctx context.Context, user api.User) error {
+	if _, err := s.exec(ctx, insertUserSQL, insertUserArgs(user)...); err != nil {
+		return conflictOrUnavailable(err)
+	}
+	return nil
+}
+
+// CreateFirstAdmin inserts the administrator row only when no administrator
+// exists yet. The decision is made by the database in one statement (plus a
+// transactional advisory lock on Postgres), never by a process-local lock, so
+// concurrent registrations across instances still yield exactly one admin.
+func (s *S) CreateFirstAdmin(ctx context.Context, user api.User) (bool, error) {
+	inserted := false
+	err := s.inTx(ctx, func(tx Tx) error {
+		if s.dialect == Postgres {
+			// A transaction-scoped advisory lock makes the check-then-insert
+			// serializable across instances without a table-wide lock.
+			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(?)", int64(7301)); err != nil {
+				return err
+			}
+		}
+		args := insertUserArgs(user)
+		statement := s.rebind(`INSERT INTO users (` + userColumnNames + `)
+			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')`)
+		affected, err := tx.Exec(ctx, statement, args...)
+		if err != nil {
+			return err
+		}
+		inserted = affected > 0
+		return nil
+	})
+	if err != nil {
+		return false, conflictOrUnavailable(err)
+	}
+	return inserted, nil
+}
+
+// Update writes the account row and, when revokeSessions is set, deletes every
+// session of that account in the same transaction. The boolean is the contract:
+// a password or email change can never leave an old session alive.
+func (s *S) Update(ctx context.Context, user api.User, revokeSessions bool) (int64, error) {
+	revoked := int64(0)
+	err := s.inTx(ctx, func(tx Tx) error {
+		statement := s.rebind(`UPDATE users SET username = ?, email = ?, phone = ?,
+			email_verified_at = ?, phone_verified_at = ?, display_name = ?, avatar_mode = ?,
+			avatar_preset = ?, avatar_version = ?, avatar_object_key = ?, role = ?, status = ?,
+			is_promoter = ?, user_group = ?, password_hash = ?, last_login_at = ?, updated_at = ?
+			WHERE id = ?`)
+		affected, err := tx.Exec(ctx, statement, updateUserArgs(user)...)
+		if err != nil {
+			// A duplicate email/username is a 409, a dead connection is a 503:
+			// the classification decision belongs to this adapter, not to the caller.
+			return conflictOrUnavailable(err)
+		}
+		if affected == 0 {
+			return fmt.Errorf("%w: account %q does not exist", api.ErrUnauthenticated, user.ID)
+		}
+		if !revokeSessions {
+			return nil
+		}
+		count, err := tx.Exec(ctx, s.rebind("DELETE FROM auth_sessions WHERE user_id = ?"), user.ID)
+		if err != nil {
+			return err
+		}
+		revoked = count
+		return nil
+	})
+	if err != nil {
+		// Keep the adapter's own classifications (missing account, duplicate
+		// address, dead pool); anything else is an unavailable store.
+		if errors.Is(err, api.ErrUnauthenticated) || errors.Is(err, api.ErrConflict) || errors.Is(err, api.ErrUnavailable) {
+			return 0, err
+		}
+		return 0, conflictOrUnavailable(err)
+	}
+	return revoked, nil
+}
+
+// Issue stores one session. It first takes the account row lock, so concurrent
+// issuance for one user serializes and a concurrent rotation cannot slip a session
+// in between its write and its delete.
+func (s *S) Issue(ctx context.Context, session api.Session) error {
+	return s.inTx(ctx, func(tx Tx) error {
+		locked, err := tx.Exec(ctx, s.rebind("UPDATE users SET updated_at = ? WHERE id = ? AND status = 'active'"),
+			query.Time(session.UpdatedAt), session.UserID)
+		if err != nil {
+			return err
+		}
+		if locked == 0 {
+			return fmt.Errorf("%w: account %q cannot hold a session", api.ErrUnauthenticated, session.UserID)
+		}
+		_, err = tx.Exec(ctx, s.rebind(`INSERT INTO auth_sessions
+			(id, user_id, token_hash, reauthenticated_at, expires_at, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`),
+			session.ID, session.UserID, session.TokenHash,
+			query.NullableTime(session.ReauthenticatedAt),
+			query.Time(session.ExpiresAt), query.Time(session.CreatedAt), query.Time(session.UpdatedAt))
+		return err
+	})
+}
+
+// ByTokenHash reads one session by the only stored form of its token.
+func (s *S) ByTokenHash(ctx context.Context, tokenHash string) (api.Session, error) {
+	var session api.Session
+	rows, err := s.query(ctx, s.rebind(`SELECT id, user_id, token_hash, COALESCE(reauthenticated_at, ''),
+		expires_at, created_at, updated_at FROM auth_sessions WHERE token_hash = ?`), tokenHash)
+	if err != nil {
+		return api.Session{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return api.Session{}, err
+		}
+		return api.Session{}, fmt.Errorf("%w: session not found", api.ErrUnauthenticated)
+	}
+	var reauthenticated, expires, created, updated string
+	if err := rows.Scan(&session.ID, &session.UserID, &session.TokenHash, &reauthenticated,
+		&expires, &created, &updated); err != nil {
+		return api.Session{}, err
+	}
+	if err := assignTimes(&session.ReauthenticatedAt, reauthenticated, &session.ExpiresAt, expires,
+		&session.CreatedAt, created, &session.UpdatedAt, updated); err != nil {
+		return api.Session{}, err
+	}
+	return session, nil
+}
+
+// RevokeForUser deletes every session of one account and returns how many.
+func (s *S) RevokeForUser(ctx context.Context, userID string) (int64, error) {
+	return s.exec(ctx, s.rebind("DELETE FROM auth_sessions WHERE user_id = ?"), userID)
+}
+
+// FindByProvider reads the binding of (provider, subject).
+func (s *S) FindByProvider(ctx context.Context, provider, subject string) (api.Identity, bool, error) {
+	rows, err := s.query(ctx, s.rebind(`SELECT id, user_id, provider, subject, provider_username,
+		avatar_url, created_at, updated_at FROM user_identities WHERE provider = ? AND subject = ?`), provider, subject)
+	if err != nil {
+		return api.Identity{}, false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return api.Identity{}, false, err
+		}
+		return api.Identity{}, false, nil
+	}
+	identity, err := scanIdentity(rows)
+	if err != nil {
+		return api.Identity{}, false, err
+	}
+	return identity, true, nil
+}
+
+// Upsert inserts one binding. An existing (provider, subject) keeps its account:
+// DO NOTHING plus the unique index means a binding is never re-linked by a race.
+// The conflict target repeats the index predicate: the unique index on
+// (provider, subject) is partial (only non-empty subjects), and both Postgres and
+// SQLite refuse to infer a partial index from a bare column list.
+func (s *S) Upsert(ctx context.Context, identity api.Identity) error {
+	affected, err := s.exec(ctx, s.rebind(`INSERT INTO user_identities
+		(id, user_id, provider, subject, provider_username, avatar_url, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (provider, subject) WHERE subject <> '' DO NOTHING`),
+		identity.ID, identity.UserID, identity.Provider, identity.Subject,
+		identity.ProviderUsername, identity.AvatarURL,
+		query.Time(identity.CreatedAt), query.Time(identity.UpdatedAt))
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf("%w: identity %s/%s is already bound", api.ErrConflict, identity.Provider, identity.Subject)
+	}
+	return nil
+}
+
+// ListByUser reads every binding of one account, oldest first.
+func (s *S) ListByUser(ctx context.Context, userID string) ([]api.Identity, error) {
+	rows, err := s.query(ctx, s.rebind(`SELECT id, user_id, provider, subject, provider_username,
+		avatar_url, created_at, updated_at FROM user_identities WHERE user_id = ? ORDER BY created_at ASC, id ASC`), userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.Identity
+	for rows.Next() {
+		identity, err := scanIdentity(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, identity)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Save stores one verification code.
+func (s *S) Save(ctx context.Context, code api.Code) error {
+	_, err := s.exec(ctx, s.rebind(`INSERT INTO verification_codes
+		(id, user_id, session_id, target, channel, purpose, code_hash, credential_hash,
+		 attempts, expires_at, used_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		code.ID, code.UserID, code.SessionID, code.Target, code.Channel, code.Purpose,
+		code.CodeHash, code.CredentialHash, int64(code.Attempts),
+		query.Time(code.ExpiresAt), query.NullableTime(code.UsedAt), query.Time(code.CreatedAt))
+	return err
+}
+
+// Latest reads the newest live code of one target+purpose pair.
+func (s *S) Latest(ctx context.Context, target, purpose string) (api.Code, bool, error) {
+	rows, err := s.query(ctx, s.rebind(`SELECT `+codeColumns+`
+		FROM verification_codes WHERE target = ? AND purpose = ?
+		ORDER BY created_at DESC, id DESC LIMIT 1`), target, purpose)
+	if err != nil {
+		return api.Code{}, false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return api.Code{}, false, err
+		}
+		return api.Code{}, false, nil
+	}
+	code, err := scanCode(rows)
+	if err != nil {
+		return api.Code{}, false, err
+	}
+	return code, true, nil
+}
+
+// Consume spends one attempt atomically. When matched is set the same statement
+// marks the row used, guarded by used_at IS NULL and the attempt budget, so two
+// racing redemptions cannot both win.
+func (s *S) Consume(ctx context.Context, id string, matched bool, usedAt time.Time) (bool, error) {
+	var (
+		statement string
+		args      []any
+	)
+	if matched {
+		statement = `UPDATE verification_codes SET attempts = attempts + 1, used_at = ?
+			WHERE id = ? AND used_at IS NULL AND attempts < ?`
+		args = []any{query.Time(usedAt), id, maxCodeAttempts}
+	} else {
+		statement = `UPDATE verification_codes SET attempts = attempts + 1
+			WHERE id = ? AND used_at IS NULL AND attempts < ?`
+		args = []any{id, maxCodeAttempts}
+	}
+	affected, err := s.exec(ctx, s.rebind(statement), args...)
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
+}
+
+// SaveState stores one one-shot OAuth state row.
+func (s *S) SaveState(ctx context.Context, state api.OAuthState) error {
+	_, err := s.exec(ctx, s.rebind(`INSERT INTO oauth_states
+		(id, provider, state_hash, code_verifier, reauth_user_id, reauth_session_id,
+		 next_path, accepted_terms, expires_at, used_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		state.ID, state.Provider, state.StateHash, state.CodeVerifier,
+		state.ReauthUserID, state.ReauthSessionID, state.NextPath,
+		query.BoolInt(state.AcceptedTerms), query.Time(state.ExpiresAt),
+		query.NullableTime(state.UsedAt), query.Time(state.CreatedAt))
+	return err
+}
+
+// ConsumeState marks one state row used in a single conditional statement and
+// returns it. The second caller gets found=false: the state is one-shot.
+func (s *S) ConsumeState(ctx context.Context, stateHash string, usedAt time.Time) (api.OAuthState, bool, error) {
+	affected, err := s.exec(ctx, s.rebind(
+		"UPDATE oauth_states SET used_at = ? WHERE state_hash = ? AND used_at IS NULL"),
+		query.Time(usedAt), stateHash)
+	if err != nil {
+		return api.OAuthState{}, false, err
+	}
+	if affected == 0 {
+		return api.OAuthState{}, false, nil
+	}
+	state, err := s.stateByHash(ctx, stateHash)
+	if err != nil {
+		return api.OAuthState{}, false, err
+	}
+	return state, true, nil
+}
+
+// LogDelivery appends one delivery-log row.
+func (s *S) LogDelivery(ctx context.Context, entry EmailLog) error {
+	_, err := s.exec(ctx, s.rebind(`INSERT INTO email_logs
+		(id, user_id, to_address, template, subject, status, error, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+		entry.ID, entry.UserID, entry.ToAddress, entry.Template, entry.Subject,
+		entry.Status, entry.Error, query.Time(entry.CreatedAt))
+	return err
+}
+
+// PurgeLogs deletes delivery-log rows older than before and returns the count.
+func (s *S) PurgeLogs(ctx context.Context, before time.Time) (int64, error) {
+	return s.exec(ctx, s.rebind("DELETE FROM email_logs WHERE created_at < ?"), query.Time(before))
+}
+
+func (s *S) userBy(ctx context.Context, statement string, args ...any) (api.User, error) {
+	rows, err := s.query(ctx, s.rebind(statement), args...)
+	if err != nil {
+		return api.User{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return api.User{}, err
+		}
+		return api.User{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+	}
+	return scanUser(rows)
+}
+
+func (s *S) stateByHash(ctx context.Context, stateHash string) (api.OAuthState, error) {
+	rows, err := s.query(ctx, s.rebind(`SELECT id, provider, state_hash, code_verifier,
+		reauth_user_id, reauth_session_id, next_path,
+		CASE WHEN accepted_terms THEN 1 ELSE 0 END, expires_at, COALESCE(used_at, ''), created_at
+		FROM oauth_states WHERE state_hash = ?`), stateHash)
+	if err != nil {
+		return api.OAuthState{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return api.OAuthState{}, err
+		}
+		return api.OAuthState{}, fmt.Errorf("%w: state not found", api.ErrDenied)
+	}
+	var (
+		state                    api.OAuthState
+		accepted                 any
+		expires, used, createdAt string
+	)
+	if err := rows.Scan(&state.ID, &state.Provider, &state.StateHash, &state.CodeVerifier,
+		&state.ReauthUserID, &state.ReauthSessionID, &state.NextPath, &accepted, &expires, &used, &createdAt); err != nil {
+		return api.OAuthState{}, err
+	}
+	flag, err := query.Bool(accepted)
+	if err != nil {
+		return api.OAuthState{}, err
+	}
+	state.AcceptedTerms = flag
+	if err := assignTimes(&state.ExpiresAt, expires, &state.UsedAt, used, &state.CreatedAt, createdAt); err != nil {
+		return api.OAuthState{}, err
+	}
+	return state, nil
+}
+
+func scanUser(rows Rows) (api.User, error) {
+	var (
+		user                         api.User
+		promoter                     any
+		emailVerified, phoneVerified string
+		lastLogin, created, updated  string
+	)
+	if err := rows.Scan(&user.ID, &user.Username, &user.Email, &user.Phone, &emailVerified, &phoneVerified,
+		&user.DisplayName, &user.AvatarMode, &user.AvatarPreset, &user.AvatarVersion, &user.AvatarObjectKey,
+		&user.Role, &user.Status, &promoter, &user.UserGroup, &user.PasswordHash,
+		&lastLogin, &created, &updated); err != nil {
+		return api.User{}, err
+	}
+	flag, err := query.Bool(promoter)
+	if err != nil {
+		return api.User{}, err
+	}
+	user.IsPromoter = flag
+	if err := assignTimes(&user.EmailVerifiedAt, emailVerified, &user.PhoneVerifiedAt, phoneVerified,
+		&user.LastLoginAt, lastLogin, &user.CreatedAt, created, &user.UpdatedAt, updated); err != nil {
+		return api.User{}, err
+	}
+	return user, nil
+}
+
+func scanIdentity(rows Rows) (api.Identity, error) {
+	var (
+		identity         api.Identity
+		created, updated string
+	)
+	if err := rows.Scan(&identity.ID, &identity.UserID, &identity.Provider, &identity.Subject,
+		&identity.ProviderUsername, &identity.AvatarURL, &created, &updated); err != nil {
+		return api.Identity{}, err
+	}
+	if err := assignTimes(&identity.CreatedAt, created, &identity.UpdatedAt, updated); err != nil {
+		return api.Identity{}, err
+	}
+	return identity, nil
+}
+
+func scanCode(rows Rows) (api.Code, error) {
+	var (
+		code          api.Code
+		attempts      int64
+		expires, used string
+		created       string
+	)
+	if err := rows.Scan(&code.ID, &code.UserID, &code.SessionID, &code.Target, &code.Channel,
+		&code.Purpose, &code.CodeHash, &code.CredentialHash, &attempts, &expires, &used, &created); err != nil {
+		return api.Code{}, err
+	}
+	code.Attempts = int(attempts)
+	if err := assignTimes(&code.ExpiresAt, expires, &code.UsedAt, used, &code.CreatedAt, created); err != nil {
+		return api.Code{}, err
+	}
+	return code, nil
+}
+
+// assignTimes parses pairs of (target, raw) timestamps.
+func assignTimes(pairs ...any) error {
+	for i := 0; i+1 < len(pairs); i += 2 {
+		target, ok := pairs[i].(*time.Time)
+		if !ok {
+			return fmt.Errorf("identity/store: invalid time target %T", pairs[i])
+		}
+		raw, ok := pairs[i+1].(string)
+		if !ok {
+			return fmt.Errorf("identity/store: invalid time source %T", pairs[i+1])
+		}
+		parsed, err := query.ParseTime(raw)
+		if err != nil {
+			return err
+		}
+		*target = parsed
+	}
+	return nil
+}
+
+func insertUserArgs(user api.User) []any {
+	return []any{
+		user.ID, user.Username, user.Email, user.Phone,
+		query.NullableTime(user.EmailVerifiedAt), query.NullableTime(user.PhoneVerifiedAt),
+		user.DisplayName, user.AvatarMode, user.AvatarPreset, user.AvatarVersion, user.AvatarObjectKey,
+		user.Role, user.Status, query.BoolInt(user.IsPromoter), user.UserGroup, user.PasswordHash,
+		query.NullableTime(user.LastLoginAt), query.Time(user.CreatedAt), query.Time(user.UpdatedAt),
+	}
+}
+
+func updateUserArgs(user api.User) []any {
+	return []any{
+		user.Username, user.Email, user.Phone,
+		query.NullableTime(user.EmailVerifiedAt), query.NullableTime(user.PhoneVerifiedAt),
+		user.DisplayName, user.AvatarMode, user.AvatarPreset, user.AvatarVersion, user.AvatarObjectKey,
+		user.Role, user.Status, query.BoolInt(user.IsPromoter), user.UserGroup, user.PasswordHash,
+		query.NullableTime(user.LastLoginAt), query.Time(user.UpdatedAt), user.ID,
+	}
+}
+
+func (s *S) rebind(statement string) string { return query.Rebind(statement, string(s.dialect)) }
+
+func (s *S) exec(ctx context.Context, statement string, args ...any) (int64, error) {
+	return s.db.Exec(ctx, s.rebind(statement), args...)
+}
+
+func (s *S) query(ctx context.Context, statement string, args ...any) (Rows, error) {
+	return s.db.Query(ctx, s.rebind(statement), args...)
+}
+
+func (s *S) inTx(ctx context.Context, fn func(tx Tx) error) error {
+	return s.db.InTx(ctx, fn)
+}
+
+// userColumnNames is the writable column list: plain identifiers only, because
+// it appears in INSERT and UPDATE statements.
+const userColumnNames = `id, username, email, phone, email_verified_at, phone_verified_at,
+	display_name, avatar_mode, avatar_preset, avatar_version, avatar_object_key, role, status,
+	is_promoter, user_group, password_hash, last_login_at, created_at, updated_at`
+
+// userColumns is the read projection: nullable timestamps are coalesced so Scan
+// never sees NULL, and the boolean is normalised to 0/1 for both dialects.
+const userColumns = `id, username, email, phone, COALESCE(email_verified_at, ''), COALESCE(phone_verified_at, ''),
+	display_name, avatar_mode, avatar_preset, avatar_version, avatar_object_key, role, status,
+	CASE WHEN is_promoter THEN 1 ELSE 0 END, user_group, password_hash, COALESCE(last_login_at, ''),
+	created_at, updated_at`
+
+const selectUserSQL = `SELECT ` + userColumns + ` FROM users`
+
+const insertUserSQL = `INSERT INTO users (` + userColumnNames + `)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+const codeColumns = `id, user_id, session_id, target, channel, purpose, code_hash,
+	credential_hash, attempts, expires_at, COALESCE(used_at, ''), created_at`
+
+// sqlDB adapts *sql.DB to the DB port. Drivers are registered by cmd/, never here.
+type sqlDB struct {
+	conn *sql.DB
+}
+
+// WrapSQL adapts a standard library connection pool to the store port.
+func WrapSQL(conn *sql.DB, dialect Dialect) DB { return &sqlDB{conn: conn} }
+
+func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
+	result, err := s.conn.ExecContext(ctx, statement, args...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
+	return s.conn.QueryContext(ctx, statement, args...)
+}
+
+func (s *sqlDB) InTx(ctx context.Context, fn func(tx Tx) error) error {
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(sqlTx{tx: tx}); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+type sqlTx struct{ tx *sql.Tx }
+
+func (t sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
+	result, err := t.tx.ExecContext(ctx, statement, args...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+func (t sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
+	return t.tx.QueryContext(ctx, statement, args...)
+}
+
+// conflictOrUnavailable classifies an insert failure. A driver that reports a
+// uniqueness violation is a conflict (the caller answered 409); anything else is
+// an unavailable store (the caller answered 503). The capability never inspects
+// these strings, only this adapter does.
+func conflictOrUnavailable(err error) error {
+	message := strings.ToLower(err.Error())
+	for _, hint := range []string{"unique", "duplicate", "constraint", "conflict"} {
+		if strings.Contains(message, hint) {
+			return fmt.Errorf("%w: %v", api.ErrConflict, err)
+		}
+	}
+	return fmt.Errorf("%w: %v", api.ErrUnavailable, err)
+}

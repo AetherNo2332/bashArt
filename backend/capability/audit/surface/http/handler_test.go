@@ -1,0 +1,137 @@
+package http
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"bashart/backend/capability/audit/api"
+)
+
+type fakeRecorder struct {
+	appended  []api.Entry
+	entries   []api.Entry
+	total     int64
+	appendErr error
+	queryErr  error
+}
+
+func (f *fakeRecorder) Append(_ context.Context, entry api.Entry) error {
+	if f.appendErr != nil {
+		return f.appendErr
+	}
+	f.appended = append(f.appended, entry)
+	return nil
+}
+
+func (f *fakeRecorder) Query(_ context.Context, _ api.Filter) ([]api.Entry, int64, error) {
+	if f.queryErr != nil {
+		return nil, 0, f.queryErr
+	}
+	return f.entries, f.total, nil
+}
+
+func newHandler(t *testing.T, rec api.Recorder) *Handler {
+	t.Helper()
+	h, err := New(Deps{Recorder: rec})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	return h
+}
+
+func TestNew_RequiresRecorder(t *testing.T) {
+	if _, err := New(Deps{}); err == nil {
+		t.Fatal("nil recorder accepted")
+	}
+}
+
+func TestServeHTTP_ListsEntries(t *testing.T) {
+	rec := &fakeRecorder{entries: []api.Entry{{ID: "id-1", Action: "x"}}, total: 1}
+	h := newHandler(t, rec)
+	req := httptest.NewRequest(http.MethodGet, "/admin/audit?actor_user_id=a1&limit=10", nil)
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", resp.Code, resp.Body.String())
+	}
+	if !strings.Contains(resp.Body.String(), `"total":1`) || !strings.Contains(resp.Body.String(), `"id-1"`) {
+		t.Fatalf("body = %s", resp.Body.String())
+	}
+	if ct := resp.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("content-type = %q", ct)
+	}
+}
+
+func TestServeHTTP_AppendsEntry(t *testing.T) {
+	rec := &fakeRecorder{}
+	h := newHandler(t, rec)
+	body := `{"actor_user_id":"admin","action":"user.suspend","target_type":"user","target_id":"u9"}`
+	req := httptest.NewRequest(http.MethodPost, "/admin/audit", strings.NewReader(body))
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", resp.Code, resp.Body.String())
+	}
+	if len(rec.appended) != 1 || rec.appended[0].ActorUserID != "admin" {
+		t.Fatalf("appended = %+v", rec.appended)
+	}
+}
+
+func TestServeHTTP_RejectsBadInput(t *testing.T) {
+	h := newHandler(t, &fakeRecorder{})
+	cases := []struct {
+		name   string
+		method string
+		url    string
+		body   string
+		status int
+	}{
+		{"invalid json", http.MethodPost, "/admin/audit", "{", 400},
+		{"trailing json", http.MethodPost, "/admin/audit", `{"actor_user_id":"a"} {}`, 400},
+		{"unknown field", http.MethodPost, "/admin/audit", `{"surprise":true}`, 400},
+		{"bad limit", http.MethodGet, "/admin/audit?limit=x", "", 400},
+		{"bad offset", http.MethodGet, "/admin/audit?offset=x", "", 400},
+		{"method", http.MethodDelete, "/admin/audit", "", 405},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.url, strings.NewReader(tc.body))
+		resp := httptest.NewRecorder()
+		h.ServeHTTP(resp, req)
+		if resp.Code != tc.status {
+			t.Errorf("%s: status = %d, want %d", tc.name, resp.Code, tc.status)
+		}
+	}
+}
+
+func TestServeHTTP_MapsClassifiedErrors(t *testing.T) {
+	invalid := newHandler(t, &fakeRecorder{appendErr: api.ErrInvalidEntry})
+	req := httptest.NewRequest(http.MethodPost, "/admin/audit", strings.NewReader(`{"actor_user_id":"a","action":"x","target_type":"user"}`))
+	resp := httptest.NewRecorder()
+	invalid.ServeHTTP(resp, req)
+	if resp.Code != http.StatusBadRequest {
+		t.Fatalf("invalid status = %d", resp.Code)
+	}
+
+	down := newHandler(t, &fakeRecorder{queryErr: api.ErrStoreUnavailable})
+	req = httptest.NewRequest(http.MethodGet, "/admin/audit", nil)
+	resp = httptest.NewRecorder()
+	down.ServeHTTP(resp, req)
+	if resp.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unavailable status = %d", resp.Code)
+	}
+
+	unknown := newHandler(t, &fakeRecorder{queryErr: errors.New("mystery")})
+	req = httptest.NewRequest(http.MethodGet, "/admin/audit", nil)
+	resp = httptest.NewRecorder()
+	unknown.ServeHTTP(resp, req)
+	if resp.Code != http.StatusInternalServerError {
+		t.Fatalf("unknown status = %d", resp.Code)
+	}
+	if strings.Contains(resp.Body.String(), "mystery") {
+		t.Fatalf("internal detail leaked: %s", resp.Body.String())
+	}
+}

@@ -1,0 +1,258 @@
+// Command server is the process shell: read configuration, build the
+// infrastructure adapters, hand them to the composition root, serve, drain.
+// It holds no business rule and no container of dependencies.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"bashart/backend/assembly"
+	"bashart/backend/cmd/server/infra"
+	"bashart/backend/foundation/outbound"
+)
+
+func main() {
+	log.SetFlags(log.LstdFlags | log.LUTC)
+	if err := run(); err != nil {
+		log.Printf("server: fatal: %v", err)
+		os.Exit(1)
+	}
+	log.Print("server: drained")
+}
+
+func run() error {
+	cfg, err := infra.LoadConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	db, err := infra.OpenDatabase(cfg.Database)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := infra.CloseDatabase(db); err != nil {
+			log.Printf("server: close database: %v", err)
+		}
+	}()
+
+	redisClient, err := infra.NewRESPClientFromConfig(cfg.Redis)
+	if err != nil {
+		return fmt.Errorf("redis wiring: %w", err)
+	}
+	defer func() {
+		if err := redisClient.Close(); err != nil {
+			log.Printf("server: close redis: %v", err)
+		}
+	}()
+	redis, err := infra.NewRedis(cfg.Redis, redisClient)
+	if err != nil {
+		return err
+	}
+
+	objects, err := infra.NewLocalStore(valueOr(os.Getenv("BASHART_STORAGE_LOCAL_ROOT"), "./data/objects"), intEnv("BASHART_STORAGE_FREE_BUDGET_BYTES"))
+	if err != nil {
+		return err
+	}
+
+	outboundClient, err := outbound.New(outbound.Deps{})
+	if err != nil {
+		return err
+	}
+
+	providers, providerWarning, err := assembly.OAuthProviders(os.Getenv("BASHART_OAUTH_PROVIDERS_JSON"))
+	if err != nil {
+		return err
+	}
+	if providerWarning != "" {
+		log.Printf("server: WARNING %s", providerWarning)
+	}
+
+	graph, err := assembly.BuildSlice1(assembly.Slice1Deps{
+		DB:         db,
+		SQLDialect: cfg.Database.Driver,
+		KV:         kvAdapter{redis: redis},
+		Assets: assembly.AssetsDeps{
+			Objects: objects,
+			Local:   objects,
+			SealKey: descriptorKey(),
+		},
+		Identity: assembly.IdentityDeps{
+			Providers:         providers,
+			Scopes:            splitList(valueOr(os.Getenv("BASHART_AUTHZ_SCOPES"), "user,asset,audit,settings")),
+			GrantKeys:         grantKeys("BASHART_GRANT_KEYS"),
+			AcceptedGrantKeys: grantKeys("BASHART_ACCEPTED_GRANT_KEYS"),
+			Outbound:          outboundClient,
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	server := &http.Server{
+		Addr:         cfg.HTTPAddr,
+		Handler:      graph.Routes,
+		ReadTimeout:  cfg.ReadTimeout,
+		WriteTimeout: cfg.WriteTimeout,
+		IdleTimeout:  cfg.IdleTimeout,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Printf("server: listening on %s (tz=%s, db=%s, drivers=%v)", cfg.HTTPAddr, cfg.Timezone, cfg.Database.Driver, infra.RegisteredDrivers())
+		errCh <- server.ListenAndServe()
+	}()
+
+	select {
+	case <-ctx.Done():
+		log.Print("server: shutdown signal received")
+	case serveErr := <-errCh:
+		if !errors.Is(serveErr, http.ErrServerClosed) {
+			return fmt.Errorf("listen: %w", serveErr)
+		}
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("shutdown: %w", err)
+	}
+	return nil
+}
+
+// kvAdapter is the rename layer between the process Redis adapter and the
+// semantic KV seam the composition root consumes.
+type kvAdapter struct {
+	redis *infra.Redis
+}
+
+func (a kvAdapter) Incr(ctx context.Context, key string, delta int64, ttl time.Duration) (int64, error) {
+	if delta == 1 {
+		return a.redis.Counter(ctx, key, ttl)
+	}
+	return a.redis.CounterBy(ctx, key, delta, ttl)
+}
+
+func (a kvAdapter) Remember(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	return a.redis.Remember(ctx, key, ttl)
+}
+
+func (a kvAdapter) Lease(ctx context.Context, key string, ttl time.Duration) (func() error, bool, error) {
+	return a.redis.TryAcquire(ctx, key, ttl)
+}
+
+func (a kvAdapter) Get(ctx context.Context, key string) (string, bool, error) {
+	return a.redis.Get(ctx, key)
+}
+
+func (a kvAdapter) Put(ctx context.Context, key, value string, ttl time.Duration) error {
+	return a.redis.Put(ctx, key, value, ttl)
+}
+
+func (a kvAdapter) Delete(ctx context.Context, keys ...string) error {
+	return a.redis.Delete(ctx, keys...)
+}
+
+func (a kvAdapter) Publish(ctx context.Context, channel, payload string) error {
+	return a.redis.Publish(ctx, channel, payload)
+}
+
+// grantKeys decodes a comma-separated hex list of worker-grant HMAC keys.
+func grantKeys(env string) [][]byte {
+	raw := strings.TrimSpace(os.Getenv(env))
+	if raw == "" {
+		if env == "BASHART_GRANT_KEYS" {
+			key := make([]byte, 32)
+			if derr := fillRandom(key); derr != nil {
+				log.Printf("server: WARNING cannot mint a grant key: %v", derr)
+				return nil
+			}
+			log.Print("server: WARNING BASHART_GRANT_KEYS is unset; using an ephemeral worker-grant key (single-instance only)")
+			return [][]byte{key}
+		}
+		return nil
+	}
+	var keys [][]byte
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		key, err := hex.DecodeString(part)
+		if err != nil || len(key) < 32 {
+			log.Printf("server: WARNING %s entry is not hex of at least 32 bytes", env)
+			continue
+		}
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+// descriptorKey reads the AES-256 descriptor key (hex, 32 bytes).
+func descriptorKey() []byte {
+	raw := strings.TrimSpace(os.Getenv("BASHART_DESCRIPTOR_KEY"))
+	if raw == "" {
+		log.Print("server: WARNING BASHART_DESCRIPTOR_KEY is unset; resource URLs use an ephemeral key")
+		key := make([]byte, 32)
+		if err := fillRandom(key); err != nil {
+			log.Printf("server: WARNING cannot mint a descriptor key: %v", err)
+			return nil
+		}
+		return key
+	}
+	key, err := hex.DecodeString(raw)
+	if err != nil || len(key) != 32 {
+		log.Print("server: WARNING BASHART_DESCRIPTOR_KEY must be 64 hex characters; resource URLs stay unconfigured")
+		return nil
+	}
+	return key
+}
+
+func fillRandom(buf []byte) error {
+	_, err := rand.Read(buf)
+	return err
+}
+
+func intEnv(name string) int64 {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 0 {
+		log.Printf("server: WARNING %s is not a non-negative integer", name)
+		return 0
+	}
+	return n
+}
+
+func splitList(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+func valueOr(v, fallback string) string {
+	if strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	return v
+}

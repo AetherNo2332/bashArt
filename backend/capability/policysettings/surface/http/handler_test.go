@@ -1,0 +1,217 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"bashart/backend/capability/policysettings/api"
+)
+
+type fakeStore struct {
+	setting  api.Setting
+	found    bool
+	getErr   error
+	setErr   error
+	snapErr  error
+	actor    string
+	key      string
+	value    json.RawMessage
+	setCalls int
+}
+
+func (f *fakeStore) Get(_ context.Context, key string) (api.Setting, bool, error) {
+	f.key = key
+	if f.getErr != nil {
+		return api.Setting{}, false, f.getErr
+	}
+	return f.setting, f.found, nil
+}
+
+func (f *fakeStore) Set(_ context.Context, actorID, key string, rawJSON json.RawMessage) error {
+	f.setCalls++
+	f.actor = actorID
+	f.key = key
+	f.value = rawJSON
+	return f.setErr
+}
+
+func (f *fakeStore) Snapshot(_ context.Context, _ []string) (api.Snapshot, error) {
+	if f.snapErr != nil {
+		return api.Snapshot{}, f.snapErr
+	}
+	return api.Snapshot{Values: map[string]json.RawMessage{}}, nil
+}
+
+func newHandler(t *testing.T, store api.Store) *Handler {
+	t.Helper()
+	handler, err := New(Deps{Store: store})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	return handler
+}
+
+func TestNew_RequiresStore(t *testing.T) {
+	if _, err := New(Deps{}); err == nil {
+		t.Fatal("nil store accepted")
+	}
+}
+
+func TestServeHTTP_ReadsOneSetting(t *testing.T) {
+	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	store := &fakeStore{
+		found: true,
+		setting: api.Setting{
+			Key:       api.KeyAutoRefundEnabled,
+			Value:     json.RawMessage(`true`),
+			UpdatedBy: "admin-1",
+			CreatedAt: at,
+			UpdatedAt: at,
+		},
+	}
+	handler := newHandler(t, store)
+
+	for _, target := range []string{
+		"/admin/settings?key=" + api.KeyAutoRefundEnabled,
+		"/admin/settings/" + api.KeyAutoRefundEnabled,
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, target, nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d body=%s", target, response.Code, response.Body.String())
+		}
+		body := response.Body.String()
+		if !strings.Contains(body, `"value":true`) || !strings.Contains(body, `"updated_by":"admin-1"`) {
+			t.Fatalf("%s: body = %s", target, body)
+		}
+		if store.key != api.KeyAutoRefundEnabled {
+			t.Fatalf("key = %q", store.key)
+		}
+		if content := response.Header().Get("Content-Type"); !strings.HasPrefix(content, "application/json") {
+			t.Fatalf("content-type = %q", content)
+		}
+	}
+}
+
+func TestServeHTTP_ReadReportsMissingSettingAs404(t *testing.T) {
+	handler := newHandler(t, &fakeStore{})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/admin/settings?key="+api.KeyAllowUserS3, nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "policysettings.missing") {
+		t.Fatalf("body = %s", response.Body.String())
+	}
+}
+
+func TestServeHTTP_ReadWithoutKeyIsBadRequest(t *testing.T) {
+	handler := newHandler(t, &fakeStore{})
+	for _, target := range []string{"/admin/settings", "/admin/settings/", "/admin/settings?key=%20"} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, target, nil))
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d", target, response.Code)
+		}
+	}
+}
+
+func TestServeHTTP_WritesOneSetting(t *testing.T) {
+	store := &fakeStore{}
+	handler := newHandler(t, store)
+	request := httptest.NewRequest(http.MethodPut, "/admin/settings/"+api.KeyAllowUserS3, strings.NewReader(`{"nested":true}`))
+	request.Header.Set("X-Actor-Id", " admin-9 ")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if store.setCalls != 1 || store.actor != "admin-9" || store.key != api.KeyAllowUserS3 {
+		t.Fatalf("calls=%d actor=%q key=%q", store.setCalls, store.actor, store.key)
+	}
+	if string(store.value) != `{"nested":true}` {
+		t.Fatalf("value = %q: the surface must forward the body verbatim", string(store.value))
+	}
+}
+
+func TestServeHTTP_WriteWithoutKeyIsBadRequest(t *testing.T) {
+	handler := newHandler(t, &fakeStore{})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPut, "/admin/settings", strings.NewReader(`true`)))
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d", response.Code)
+	}
+}
+
+func TestServeHTTP_WriteRejectsOversizedBody(t *testing.T) {
+	handler := newHandler(t, &fakeStore{})
+	body := strings.NewReader(`"` + strings.Repeat("a", maxRequestBody) + `"`)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPut, "/admin/settings/"+api.KeyAllowUserS3, body))
+	if response.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d", response.Code)
+	}
+}
+
+func TestServeHTTP_MapsClassifiedErrors(t *testing.T) {
+	cases := []struct {
+		name   string
+		err    error
+		method string
+		target string
+		status int
+		code   string
+	}{
+		{name: "invalid key", err: api.ErrInvalidKey, method: http.MethodGet, target: "/admin/settings?key=k", status: http.StatusBadRequest, code: "policysettings.key"},
+		{name: "unknown key", err: api.ErrUnknownKey, method: http.MethodPut, target: "/admin/settings/k", status: http.StatusBadRequest, code: "policysettings.unknown_key"},
+		{name: "invalid value", err: api.ErrInvalidValue, method: http.MethodPut, target: "/admin/settings/k", status: http.StatusBadRequest, code: "policysettings.value"},
+		{name: "invalid actor", err: api.ErrInvalidActor, method: http.MethodPut, target: "/admin/settings/k", status: http.StatusBadRequest, code: "policysettings.actor"},
+		{name: "store down", err: api.ErrStoreUnavailable, method: http.MethodGet, target: "/admin/settings?key=k", status: http.StatusServiceUnavailable, code: "policysettings.unavailable"},
+		{name: "broadcast down", err: api.ErrVersionUnavailable, method: http.MethodPut, target: "/admin/settings/k", status: http.StatusServiceUnavailable, code: "policysettings.broadcast"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{found: true, getErr: tc.err, setErr: tc.err}
+			handler := newHandler(t, store)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(tc.method, tc.target, strings.NewReader(`true`)))
+			if response.Code != tc.status {
+				t.Fatalf("status = %d, want %d (body=%s)", response.Code, tc.status, response.Body.String())
+			}
+			if !strings.Contains(response.Body.String(), tc.code) {
+				t.Fatalf("body = %s, want code %s", response.Body.String(), tc.code)
+			}
+		})
+	}
+}
+
+func TestServeHTTP_UnknownFailureDoesNotLeakDetail(t *testing.T) {
+	handler := newHandler(t, &fakeStore{getErr: errors.New("pq: relation system_settings does not exist")})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/admin/settings?key=k", nil))
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d", response.Code)
+	}
+	if strings.Contains(response.Body.String(), "system_settings") {
+		t.Fatalf("internal detail leaked: %s", response.Body.String())
+	}
+}
+
+func TestServeHTTP_MethodNotAllowed(t *testing.T) {
+	handler := newHandler(t, &fakeStore{})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, "/admin/settings", nil))
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d", response.Code)
+	}
+	if allow := response.Header().Get("Allow"); allow != "GET, PUT" {
+		t.Fatalf("allow = %q", allow)
+	}
+}

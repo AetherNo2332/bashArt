@@ -1,0 +1,372 @@
+package identity
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"bashart/backend/capability/identity/api"
+	"bashart/backend/capability/identity/api/contracttest"
+	"bashart/backend/foundation/outbound"
+)
+
+// memoryBackend is the zero-IO implementation of every identity port used by the
+// package tests. It models the database, including the atomicity the production
+// store provides: the mutex here stands in for the database's own serialization,
+// never for a process-local lock in the code under test.
+type memoryBackend struct {
+	mu            sync.Mutex
+	users         map[string]api.User
+	sessions      map[string]api.Session
+	identities    map[string]api.Identity
+	codes         map[string]api.Code
+	states        map[string]api.OAuthState
+	nonces        map[string]bool
+	counters      map[string]int64
+	deliveries    []api.Delivery
+	revokeUpdates int
+	now           time.Time
+	nextID        int
+}
+
+func newBackend() *memoryBackend {
+	return &memoryBackend{
+		users:      map[string]api.User{},
+		sessions:   map[string]api.Session{},
+		identities: map[string]api.Identity{},
+		codes:      map[string]api.Code{},
+		states:     map[string]api.OAuthState{},
+		nonces:     map[string]bool{},
+		counters:   map[string]int64{},
+		now:        time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC),
+	}
+}
+
+func (m *memoryBackend) deps() contracttest.Deps {
+	return contracttest.Deps{
+		Directory:  m,
+		Registrar:  m,
+		Sessions:   m,
+		Identities: m,
+		Codes:      m,
+		States:     m,
+		KV:         m,
+		Mail:       m,
+		Now:        func() time.Time { return m.now },
+		NewID:      m.id,
+		Fetch: func(context.Context, api.OutboundRequest) (*outbound.Response, error) {
+			return nil, errors.New("no egress in package tests")
+		},
+		Rand:      &sequenceReader{},
+		Providers: []api.Provider{testProvider()},
+		Scopes:    []string{"run", "asset"},
+		GrantKeys: [][]byte{testSecret()},
+	}
+}
+
+func (m *memoryBackend) id() (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextID++
+	return fmt.Sprintf("id-%d", m.nextID), nil
+}
+
+func (m *memoryBackend) adminCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	count := 0
+	for _, user := range m.users {
+		if user.Role == "admin" {
+			count++
+		}
+	}
+	return count
+}
+
+func (m *memoryBackend) roleOf(userID string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.users[userID].Role
+}
+
+func (m *memoryBackend) bind(identity api.Identity) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.identities[identity.Provider+"|"+identity.Subject] = identity
+}
+
+func (m *memoryBackend) seedUser(user api.User) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.users[user.ID] = user
+}
+
+func (m *memoryBackend) UserByID(_ context.Context, userID string) (api.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	user, ok := m.users[userID]
+	if !ok {
+		return api.User{}, errors.New("no account")
+	}
+	return user, nil
+}
+
+func (m *memoryBackend) UserByLogin(_ context.Context, login string) (api.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, user := range m.users {
+		if user.Username == login || user.Email == login || user.Phone == login {
+			return user, nil
+		}
+	}
+	return api.User{}, errors.New("no account")
+}
+
+func (m *memoryBackend) HasAdmin(_ context.Context) (bool, error) {
+	return m.adminCount() > 0, nil
+}
+
+func (m *memoryBackend) Create(_ context.Context, user api.User) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.users {
+		if existing.Username == user.Username || (user.Email != "" && existing.Email == user.Email) {
+			return errors.New("duplicate account")
+		}
+	}
+	m.users[user.ID] = user
+	return nil
+}
+
+// CreateFirstAdmin models the database-level conditional insert: the check and
+// the write happen under one lock, which is exactly what the SQL port does.
+func (m *memoryBackend) CreateFirstAdmin(_ context.Context, user api.User) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.users {
+		if existing.Role == "admin" {
+			return false, nil
+		}
+	}
+	user.Role = "admin"
+	m.users[user.ID] = user
+	return true, nil
+}
+
+func (m *memoryBackend) Update(_ context.Context, user api.User, revokeSessions bool) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.users[user.ID]; !ok {
+		return 0, errors.New("no account")
+	}
+	m.users[user.ID] = user
+	var revoked int64
+	if revokeSessions {
+		m.revokeUpdates++
+		for hash, session := range m.sessions {
+			if session.UserID == user.ID {
+				delete(m.sessions, hash)
+				revoked++
+			}
+		}
+	}
+	return revoked, nil
+}
+
+func (m *memoryBackend) Issue(_ context.Context, session api.Session) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	user, ok := m.users[session.UserID]
+	if !ok || user.Status != "active" {
+		return errors.New("account cannot hold a session")
+	}
+	m.sessions[session.TokenHash] = session
+	return nil
+}
+
+func (m *memoryBackend) ByTokenHash(_ context.Context, tokenHash string) (api.Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.sessions[tokenHash]
+	if !ok {
+		return api.Session{}, errors.New("no session")
+	}
+	return session, nil
+}
+
+func (m *memoryBackend) RevokeForUser(_ context.Context, userID string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var revoked int64
+	for hash, session := range m.sessions {
+		if session.UserID == userID {
+			delete(m.sessions, hash)
+			revoked++
+		}
+	}
+	return revoked, nil
+}
+
+func (m *memoryBackend) FindByProvider(_ context.Context, provider, subject string) (api.Identity, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	identity, ok := m.identities[provider+"|"+subject]
+	return identity, ok, nil
+}
+
+func (m *memoryBackend) Upsert(_ context.Context, identity api.Identity) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := identity.Provider + "|" + identity.Subject
+	if _, ok := m.identities[key]; ok {
+		return errors.New("identity already bound")
+	}
+	m.identities[key] = identity
+	return nil
+}
+
+func (m *memoryBackend) ListByUser(_ context.Context, userID string) ([]api.Identity, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.Identity
+	for _, identity := range m.identities {
+		if identity.UserID == userID {
+			out = append(out, identity)
+		}
+	}
+	return out, nil
+}
+
+func (m *memoryBackend) Save(_ context.Context, code api.Code) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.codes[code.ID] = code
+	return nil
+}
+
+func (m *memoryBackend) Latest(_ context.Context, target, purpose string) (api.Code, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var found api.Code
+	ok := false
+	for _, code := range m.codes {
+		if code.Target != target || code.Purpose != purpose {
+			continue
+		}
+		if !ok || code.CreatedAt.After(found.CreatedAt) {
+			found, ok = code, true
+		}
+	}
+	return found, ok, nil
+}
+
+func (m *memoryBackend) Consume(_ context.Context, id string, matched bool, usedAt time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	code, ok := m.codes[id]
+	if !ok || !code.UsedAt.IsZero() || code.Attempts >= 5 {
+		return false, nil
+	}
+	code.Attempts++
+	if matched {
+		code.UsedAt = usedAt
+	}
+	m.codes[id] = code
+	return true, nil
+}
+
+func (m *memoryBackend) SaveState(_ context.Context, state api.OAuthState) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.states[state.StateHash] = state
+	return nil
+}
+
+func (m *memoryBackend) ConsumeState(_ context.Context, stateHash string, usedAt time.Time) (api.OAuthState, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	state, ok := m.states[stateHash]
+	if !ok || !state.UsedAt.IsZero() {
+		return api.OAuthState{}, false, nil
+	}
+	state.UsedAt = usedAt
+	m.states[stateHash] = state
+	return state, true, nil
+}
+
+func (m *memoryBackend) Increment(_ context.Context, key string, _ time.Duration) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.counters[key]++
+	return m.counters[key], nil
+}
+
+func (m *memoryBackend) Remember(_ context.Context, key string, _ time.Duration) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.nonces[key] {
+		return false, nil
+	}
+	m.nonces[key] = true
+	return true, nil
+}
+
+func (m *memoryBackend) TryAcquire(_ context.Context, _ string, _ time.Duration) (func() error, bool, error) {
+	return func() error { return nil }, true, nil
+}
+
+func (m *memoryBackend) Deliver(_ context.Context, delivery api.Delivery) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deliveries = append(m.deliveries, delivery)
+	return nil
+}
+
+func (m *memoryBackend) EmailAllowed(_ context.Context, _ string) (bool, error) { return true, nil }
+
+func (m *memoryBackend) PurgeLogs(_ context.Context, _ time.Time) (int64, error) { return 0, nil }
+
+// sequenceReader yields different bytes on every read so consecutive tokens and
+// codes never collide.
+type sequenceReader struct{ next byte }
+
+func (r *sequenceReader) Read(p []byte) (int, error) {
+	for i := range p {
+		r.next++
+		p[i] = r.next
+	}
+	return len(p), nil
+}
+
+func newModuleForTest(t *testing.T) (*Module, *memoryBackend) {
+	t.Helper()
+	backend := newBackend()
+	module, err := New(backend.deps())
+	if err != nil {
+		t.Fatalf("new module: %v", err)
+	}
+	return module, backend
+}
+
+func testProvider() api.Provider {
+	return api.Provider{
+		Name:         "oidc",
+		AuthorizeURL: "https://idp.example.com/authorize",
+		TokenURL:     "https://idp.example.com/token",
+		UserInfoURL:  "https://idp.example.com/userinfo",
+		RedirectURL:  "https://app.example.com/cb",
+		ClientID:     "client-1",
+		Scopes:       "openid email",
+	}
+}
+
+func testSecret() []byte {
+	secret := make([]byte, 32)
+	for i := range secret {
+		secret[i] = byte(i + 1)
+	}
+	return secret
+}

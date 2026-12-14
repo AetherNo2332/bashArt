@@ -1,0 +1,43 @@
+# Table ownership registry for migrations/ (checked by guard G6).
+# One line per table: <table> <capability>. A table may appear once, and the
+# migration file that creates it must be owned by the same capability.
+# There is no baseline and no exemption: an unregistered table fails the guard.
+
+admin_audit_events audit
+
+system_settings policysettings
+
+users identity
+auth_sessions identity
+user_identities identity
+oauth_states identity
+verification_codes identity
+email_logs identity
+
+resources assets
+resource_deletion_jobs assets
+resource_offload_jobs assets
+upload_reservations assets
+chunk_upload_sessions assets
+user_storage_grants assets
+user_storage_states assets
+asset_folders assets
+assets assets
+asset_versions assets
+asset_representations assets
+
+credit_accounts billing
+credit_ledger_entries billing
+billing_orders billing
+redeem_batches billing
+redeem_codes billing
+model_pricings billing
+topup_products billing
+payment_provider_configs billing
+payment_orders billing
+payment_notifications billing
+payment_reconciliation_runs billing
+payment_reconciliation_items billing
+referral_profiles billing
+referral_bindings billing
+referral_commissions billing

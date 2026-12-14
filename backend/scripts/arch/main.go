@@ -1,0 +1,109 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// arch runs the zero-exemption architecture guards G1..G7 over this module.
+//
+//	cd backend
+//	go run ./scripts/arch                 # G1..G6 static sweep
+//	go run ./scripts/arch --isolated      # G1..G7 (builds and race-tests every package)
+//	go run ./scripts/arch --scope capability/identity
+//
+// Exit code 1 on any finding. There is no baseline file and no ignore list.
+func main() {
+	root := flag.String("root", "", "module root (default: nearest ancestor of cwd holding go.mod)")
+	scope := flag.String("scope", "", "only report findings under this module-relative path")
+	isolated := flag.Bool("isolated", false, "also run G7: go build + go test -race per foundation/capability/modules package")
+	jsonOut := flag.Bool("json", false, "emit findings as JSON")
+	quiet := flag.Bool("quiet", false, "print only failures")
+	flag.Parse()
+
+	moduleDir := *root
+	if moduleDir == "" {
+		dir, err := moduleDirFromCWD()
+		if err != nil {
+			fail(err)
+		}
+		moduleDir = dir
+	}
+	abs, err := filepath.Abs(moduleDir)
+	if err == nil {
+		moduleDir = abs
+	}
+
+	fsys := os.DirFS(moduleDir)
+	p, err := Load(fsys, "")
+	if err != nil {
+		fail(err)
+	}
+
+	var findings []Finding
+	perRule := map[string]int{}
+	for _, r := range rules() {
+		got := filterScope(r.Run(p), *scope)
+		perRule[r.ID] = len(got)
+		findings = append(findings, got...)
+	}
+
+	if *isolated {
+		targets, err := isolatedTargets(fsys, "")
+		if err != nil {
+			fail(err)
+		}
+		if len(targets) == 0 {
+			findings = append(findings, Finding{Rule: ruleIsolatedBuild, Path: ".", Detail: "no build targets found: foundation/, capability/ or modules/ is empty"})
+		} else if !*quiet && !*jsonOut {
+			fmt.Printf("arch: G7 isolated build over %d targets\n", len(targets))
+		}
+		progress := func(msg string) {
+			if !*jsonOut {
+				fmt.Println(msg)
+			}
+		}
+		got := runIsolated(moduleDir, targets, *scope, progress)
+		perRule[ruleIsolatedBuild] = len(got)
+		findings = append(findings, got...)
+	}
+
+	sortFindings(findings)
+
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(findings)
+		if len(findings) > 0 {
+			os.Exit(1)
+		}
+		return
+	}
+
+	if !*quiet {
+		fmt.Printf("arch: module %s (%s)\n", p.Module, moduleDir)
+		for _, r := range rules() {
+			status := "0"
+			if perRule[r.ID] > 0 {
+				status = fmt.Sprintf("%d FINDING(S)", perRule[r.ID])
+			}
+			fmt.Printf("arch: %s %-46s %s\n", r.ID, r.Desc, status)
+		}
+	}
+	for _, f := range findings {
+		fmt.Println("  " + f.String())
+	}
+	if len(findings) > 0 {
+		fmt.Printf("arch: FAIL (%d findings)\n", len(findings))
+		os.Exit(1)
+	}
+	fmt.Println("arch: OK (0 findings, no baseline, no exemptions)")
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "arch:", err)
+	os.Exit(2)
+}
