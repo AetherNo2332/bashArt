@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/foundation/errclass"
@@ -25,13 +26,20 @@ type Deps struct {
 	Wallet api.Wallet
 	Orders api.OrderManager
 	Pay    api.Pay
+	// UserID resolves the authenticated caller for self-service account routes.
+	// Assembly injects the identity adapter; a nil hook fails closed.
+	UserID func(r *http.Request) (string, bool)
+	// AdminActor resolves an administrator for credit administration routes.
+	AdminActor func(r *http.Request) (string, error)
 }
 
 // Handler serves the billing routes.
 type Handler struct {
-	wallet api.Wallet
-	orders api.OrderManager
-	pay    api.Pay
+	wallet     api.Wallet
+	orders     api.OrderManager
+	pay        api.Pay
+	userID     func(r *http.Request) (string, bool)
+	adminActor func(r *http.Request) (string, error)
 }
 
 // New validates the ports.
@@ -39,7 +47,8 @@ func New(deps Deps) (*Handler, error) {
 	if deps.Wallet == nil || deps.Orders == nil || deps.Pay == nil {
 		return nil, errors.New("billing/http: Deps.Wallet, Deps.Orders and Deps.Pay are required")
 	}
-	return &Handler{wallet: deps.Wallet, orders: deps.Orders, pay: deps.Pay}, nil
+	return &Handler{wallet: deps.Wallet, orders: deps.Orders, pay: deps.Pay,
+		userID: deps.UserID, adminActor: deps.AdminActor}, nil
 }
 
 // ServeHTTP routes the billing endpoints.
@@ -53,9 +62,128 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.notify(w, r)
 	case "/billing/recon/export":
 		h.export(w, r)
+	case "/billing/account":
+		h.account(w, r)
+	case "/billing/redeem":
+		h.redeem(w, r)
+	case "/billing/admin/grant":
+		h.adminGrant(w, r)
+	case "/billing/admin/redeem-batches":
+		h.adminBatches(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "billing.route", "unknown billing route")
 	}
+}
+
+func (h *Handler) account(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	userID, ok := h.caller(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
+		return
+	}
+	account, err := h.wallet.Account(r.Context(), userID)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, account)
+}
+
+func (h *Handler) redeem(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	userID, ok := h.caller(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
+		return
+	}
+	var body struct {
+		Code     string `json:"code"`
+		ClientIP string `json:"client_ip"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	account, err := h.wallet.Redeem(r.Context(), userID, body.Code, body.ClientIP)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, account)
+}
+
+func (h *Handler) adminGrant(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	actor, ok := h.admin(r)
+	if !ok {
+		writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+		return
+	}
+	var body struct {
+		UserID       string `json:"user_id"`
+		Microcredits int64  `json:"microcredits"`
+		Memo         string `json:"memo"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	account, err := h.wallet.AdminGrant(r.Context(), actor, body.UserID, amountOf(body.Microcredits), body.Memo)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, account)
+}
+
+func (h *Handler) adminBatches(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	actor, ok := h.admin(r)
+	if !ok {
+		writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+		return
+	}
+	var body struct {
+		Microcredits int64  `json:"microcredits"`
+		Count        int    `json:"count"`
+		Note         string `json:"note"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	batch, err := h.wallet.CreateRedeemBatch(r.Context(), actor, amountOf(body.Microcredits), body.Count, body.Note)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, batch)
+}
+
+func (h *Handler) caller(r *http.Request) (string, bool) {
+	if h.userID == nil {
+		return "", false
+	}
+	userID, ok := h.userID(r)
+	return userID, ok && userID != ""
+}
+
+func (h *Handler) admin(r *http.Request) (string, bool) {
+	if h.adminActor == nil {
+		return "", false
+	}
+	actor, err := h.adminActor(r)
+	return actor, err == nil && actor != ""
 }
 
 // ledger pages one user's ledger.
@@ -64,12 +192,22 @@ func (h *Handler) ledger(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w, "GET")
 		return
 	}
+	caller, ok := h.caller(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
+		return
+	}
 	params := r.URL.Query()
-	userID := params.Get("user_id")
+	userID := strings.TrimSpace(params.Get("user_id"))
 	if userID == "" {
 		writeError(w, http.StatusBadRequest, "billing.user_id", "user_id is required")
 		return
 	}
+	if userID != "" && userID != caller {
+		writeError(w, http.StatusForbidden, "billing.forbidden", "a user may only read their own ledger")
+		return
+	}
+	userID = caller
 	limit, offset, err := pagination(params.Get("limit"), params.Get("offset"))
 	if err != nil {
 		writeClassified(w, err)
@@ -115,6 +253,20 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 	)
 	switch body.Action {
 	case "reserve":
+		caller, ok := h.caller(r)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
+			return
+		}
+		if strings.TrimSpace(body.UserID) == "" {
+			body.UserID = caller
+		}
+		if body.UserID != caller {
+			if _, ok := h.admin(r); !ok {
+				writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+				return
+			}
+		}
 		order, err = h.orders.Reserve(r.Context(), api.ReserveRequest{
 			UserID:         body.UserID,
 			Capability:     body.Capability,
@@ -122,15 +274,37 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 			Microcredits:   amount,
 		})
 	case "running":
+		if _, ok := h.admin(r); !ok {
+			writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+			return
+		}
 		order, err = h.orders.MarkRunning(r.Context(), body.OrderID, body.ProviderReqID)
 	case "settle":
+		if _, ok := h.admin(r); !ok {
+			writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+			return
+		}
 		order, err = h.orders.Settle(r.Context(), body.OrderID, amount)
 	case "refund":
-		order, err = h.orders.Refund(r.Context(), body.OrderID, amount, body.ActorUserID, body.Reason)
+		actor, ok := h.admin(r)
+		if !ok {
+			writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+			return
+		}
+		order, err = h.orders.Refund(r.Context(), body.OrderID, amount, actor, body.Reason)
 	case "uncertain":
+		if _, ok := h.admin(r); !ok {
+			writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+			return
+		}
 		order, err = h.orders.MarkUncertain(r.Context(), body.OrderID, body.Reason)
 	case "resolve":
-		order, err = h.orders.AdminResolve(r.Context(), body.ActorUserID, body.OrderID, body.AdminAction, amount, body.Note)
+		actor, ok := h.admin(r)
+		if !ok {
+			writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+			return
+		}
+		order, err = h.orders.AdminResolve(r.Context(), actor, body.OrderID, body.AdminAction, amount, body.Note)
 	default:
 		writeError(w, http.StatusBadRequest, "billing.action", "unknown order action")
 		return
@@ -176,6 +350,10 @@ func (h *Handler) notify(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		methodNotAllowed(w, "GET")
+		return
+	}
+	if _, ok := h.admin(r); !ok {
+		writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
 		return
 	}
 	day := r.URL.Query().Get("day")

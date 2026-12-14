@@ -19,4 +19,5 @@ const (
 	KeyEmailDomainWhitelist = api.KeyEmailDomainWhitelist
 	KeyAllowUserS3          = api.KeyAllowUserS3
 	KeySMSEmailRegistration = api.KeySMSEmailRegistration
+	KeyWorkbenchEnabled     = api.KeyWorkbenchEnabled
 )

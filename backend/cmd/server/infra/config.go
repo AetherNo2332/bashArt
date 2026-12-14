@@ -20,6 +20,9 @@ type Config struct {
 	IdleTimeout     time.Duration
 	ShutdownTimeout time.Duration
 	Timezone        string
+	// BillingProvider is the active payment provider label. "disabled" keeps
+	// the fail-closed no-gateway adapter wired until a real provider exists.
+	BillingProvider string
 	Database        DatabaseConfig
 	Redis           RedisConfig
 }
@@ -63,6 +66,7 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		IdleTimeout:     60 * time.Second,
 		ShutdownTimeout: 20 * time.Second,
 		Timezone:        valueOr(lookup("BASHART_TIMEZONE"), DefaultTimezone),
+		BillingProvider: valueOr(lookup("BASHART_BILLING_PROVIDER"), "disabled"),
 		Database: DatabaseConfig{
 			Driver:          valueOr(lookup("BASHART_DB_DRIVER"), "postgres"),
 			DSN:             lookup("BASHART_DB_DSN"),
@@ -114,6 +118,8 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: ShutdownTimeout must be positive", ErrInvalidConfig)
 	case c.Timezone == "":
 		return fmt.Errorf("%w: Timezone is required", ErrInvalidConfig)
+	case c.BillingProvider == "":
+		return fmt.Errorf("%w: BillingProvider is required", ErrInvalidConfig)
 	case c.Database.Driver == "":
 		return fmt.Errorf("%w: Database.Driver is required", ErrInvalidConfig)
 	case c.Database.MaxOpenConns <= 0:

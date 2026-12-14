@@ -5,6 +5,8 @@
 package pricing
 
 import (
+	"strings"
+
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/pricing/internal"
 )
@@ -47,6 +49,9 @@ func (t *T) QuoteText(req api.QuoteRequest) (api.Quote, error) {
 // QuoteVideo prices a Seedance video with the millis*pixels*24 formula plus the
 // 10% headroom.
 func (t *T) QuoteVideo(req api.QuoteRequest) (api.Quote, error) {
+	if strings.EqualFold(strings.TrimSpace(req.Capability), "image") {
+		return internal.QuoteImage(req)
+	}
 	return internal.QuoteVideo(req)
 }
 

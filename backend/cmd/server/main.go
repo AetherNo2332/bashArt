@@ -49,6 +49,9 @@ func run() error {
 			log.Printf("server: close database: %v", err)
 		}
 	}()
+	if err := assembly.ApplyMigrations(ctx, db); err != nil {
+		return fmt.Errorf("migrations: %w", err)
+	}
 
 	redisClient, err := infra.NewRESPClientFromConfig(cfg.Redis)
 	if err != nil {
@@ -73,6 +76,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	allowInsecureChannels := valueOr(os.Getenv("BASHART_ALLOW_INSECURE_CHANNEL_BASE_URL"), "false") == "true"
+	providerOutbound, err := assembly.NewProviderOutbound(allowInsecureChannels)
+	if err != nil {
+		return err
+	}
 
 	providers, providerWarning, err := assembly.OAuthProviders(os.Getenv("BASHART_OAUTH_PROVIDERS_JSON"))
 	if err != nil {
@@ -82,26 +90,35 @@ func run() error {
 		log.Printf("server: WARNING %s", providerWarning)
 	}
 
-	graph, err := assembly.BuildSlice1(assembly.Slice1Deps{
-		DB:         db,
-		SQLDialect: cfg.Database.Driver,
-		KV:         kvAdapter{redis: redis},
-		Assets: assembly.AssetsDeps{
-			Objects: objects,
-			Local:   objects,
-			SealKey: descriptorKey(),
+	graph, err := assembly.BuildWorkbench(assembly.WorkbenchDeps{
+		Slice1: assembly.Slice1Deps{
+			DB:         db,
+			SQLDialect: cfg.Database.Driver,
+			KV:         kvAdapter{redis: redis},
+			Billing: assembly.BillingDeps{
+				Provider: cfg.BillingProvider,
+			},
+			Assets: assembly.AssetsDeps{
+				Objects: objects,
+				Local:   objects,
+				SealKey: descriptorKey(),
+			},
+			Identity: assembly.IdentityDeps{
+				Providers:         providers,
+				Scopes:            splitList(valueOr(os.Getenv("BASHART_AUTHZ_SCOPES"), "user,asset,audit,settings,workbench")),
+				GrantKeys:         grantKeys("BASHART_GRANT_KEYS"),
+				AcceptedGrantKeys: grantKeys("BASHART_ACCEPTED_GRANT_KEYS"),
+				Outbound:          outboundClient,
+			},
 		},
-		Identity: assembly.IdentityDeps{
-			Providers:         providers,
-			Scopes:            splitList(valueOr(os.Getenv("BASHART_AUTHZ_SCOPES"), "user,asset,audit,settings")),
-			GrantKeys:         grantKeys("BASHART_GRANT_KEYS"),
-			AcceptedGrantKeys: grantKeys("BASHART_ACCEPTED_GRANT_KEYS"),
-			Outbound:          outboundClient,
-		},
+		ProviderOutbound:            providerOutbound,
+		AllowInsecureChannelBaseURL: allowInsecureChannels,
 	})
 	if err != nil {
 		return err
 	}
+	go graph.Worker.Run(ctx, time.Second)
+	go graph.Maintenance.Run(ctx)
 
 	server := &http.Server{
 		Addr:         cfg.HTTPAddr,

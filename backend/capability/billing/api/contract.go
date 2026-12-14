@@ -94,8 +94,11 @@ type Pay interface {
 // QuoteRequest is a fully specified pricing input. The caller resolves model,
 // price tier and multiplier BPS before asking; the quoter never reads config.
 type QuoteRequest struct {
-	// Capability selects the formula: "text" or "video".
+	// Capability selects the formula: "text", "image" or "video".
 	Capability string
+	// ImageCount is the number of generated images for the image formula.
+	// Zero means one image.
+	ImageCount int
 	// Text is the prompt: its rune count seeds the prompt-token estimate.
 	Text string
 	// MaxOutputTokens caps the completion. 0 means the default (4096); values

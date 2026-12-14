@@ -4,11 +4,13 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"bashart/backend/capability/audit/api"
 	"bashart/backend/foundation/errclass"
@@ -19,11 +21,15 @@ const maxRequestBody = 1 << 20
 // Deps is the surface's complete dependency statement.
 type Deps struct {
 	Recorder api.Recorder
+	// Authorize resolves the live administrator session. A nil port fails
+	// closed so an unguarded handler cannot be mounted by accident.
+	Authorize func(context.Context, *http.Request) (string, error)
 }
 
 // Handler serves GET and POST on /admin/audit.
 type Handler struct {
-	recorder api.Recorder
+	recorder  api.Recorder
+	authorize func(context.Context, *http.Request) (string, error)
 }
 
 // New validates the port.
@@ -31,16 +37,24 @@ func New(deps Deps) (*Handler, error) {
 	if deps.Recorder == nil {
 		return nil, errors.New("audit/http: Deps.Recorder is required")
 	}
-	return &Handler{recorder: deps.Recorder}, nil
+	if deps.Authorize == nil {
+		return nil, errors.New("audit/http: Deps.Authorize is required")
+	}
+	return &Handler{recorder: deps.Recorder, authorize: deps.Authorize}, nil
 }
 
 // ServeHTTP routes the two supported methods.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.authorize(r.Context(), r)
+	if err != nil || strings.TrimSpace(actor) == "" {
+		writeError(w, http.StatusForbidden, "audit.forbidden", "administrator authorization is required")
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		h.list(w, r)
 	case http.MethodPost:
-		h.append(w, r)
+		h.append(w, r, actor)
 	default:
 		w.Header().Set("Allow", "GET, POST")
 		writeError(w, http.StatusMethodNotAllowed, "audit.method", "method not allowed")
@@ -79,7 +93,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "total": total})
 }
 
-func (h *Handler) append(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) append(w http.ResponseWriter, r *http.Request, actor string) {
 	var entry api.Entry
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
 	dec.DisallowUnknownFields()
@@ -91,6 +105,9 @@ func (h *Handler) append(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "audit.body", "trailing content after JSON body")
 		return
 	}
+	// The authenticated administrator is the only actor this endpoint can
+	// attest. A caller-supplied actor id is not trusted.
+	entry.ActorUserID = actor
 	if err := h.recorder.Append(r.Context(), entry); err != nil {
 		writeClassified(w, err)
 		return

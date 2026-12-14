@@ -13,10 +13,11 @@ import (
 )
 
 type fakeWallet struct {
-	entries []api.LedgerEntry
-	total   int64
-	err     error
-	last    api.LedgerEntry
+	entries     []api.LedgerEntry
+	total       int64
+	err         error
+	last        api.LedgerEntry
+	ledgerCalls int
 }
 
 func (f *fakeWallet) Account(context.Context, string) (api.Account, error) {
@@ -24,6 +25,7 @@ func (f *fakeWallet) Account(context.Context, string) (api.Account, error) {
 }
 
 func (f *fakeWallet) Ledger(_ context.Context, _, entryType string, limit, offset int) ([]api.LedgerEntry, int64, error) {
+	f.ledgerCalls++
 	if f.err != nil {
 		return nil, 0, f.err
 	}
@@ -44,8 +46,10 @@ func (f *fakeWallet) AdminGrant(context.Context, string, string, big.Int, string
 }
 
 type fakeOrders struct {
-	order api.Order
-	err   error
+	order       api.Order
+	err         error
+	refundActor string
+	adminActor  string
 }
 
 func (f *fakeOrders) Reserve(context.Context, api.ReserveRequest) (api.Order, error) {
@@ -60,7 +64,8 @@ func (f *fakeOrders) Settle(context.Context, string, big.Int) (api.Order, error)
 	return f.order, f.err
 }
 
-func (f *fakeOrders) Refund(context.Context, string, big.Int, string, string) (api.Order, error) {
+func (f *fakeOrders) Refund(_ context.Context, _ string, _ big.Int, actor, _ string) (api.Order, error) {
+	f.refundActor = actor
 	return f.order, f.err
 }
 
@@ -68,7 +73,8 @@ func (f *fakeOrders) MarkUncertain(context.Context, string, string) (api.Order, 
 	return f.order, f.err
 }
 
-func (f *fakeOrders) AdminResolve(context.Context, string, string, string, big.Int, string) (api.Order, error) {
+func (f *fakeOrders) AdminResolve(_ context.Context, actor, _, _ string, _ big.Int, _ string) (api.Order, error) {
+	f.adminActor = actor
 	return f.order, f.err
 }
 
@@ -99,7 +105,15 @@ func (f *fakePay) ExportCSV(context.Context, string) ([]byte, error) {
 
 func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager, pay api.Pay) *Handler {
 	t.Helper()
-	handler, err := New(Deps{Wallet: wallet, Orders: orders, Pay: pay})
+	return newHandlerWithAuth(t, wallet, orders, pay,
+		func(*http.Request) (string, bool) { return "u1", true },
+		func(*http.Request) (string, error) { return "admin-1", nil })
+}
+
+func newHandlerWithAuth(t *testing.T, wallet api.Wallet, orders api.OrderManager, pay api.Pay,
+	userID func(*http.Request) (string, bool), adminActor func(*http.Request) (string, error)) *Handler {
+	t.Helper()
+	handler, err := New(Deps{Wallet: wallet, Orders: orders, Pay: pay, UserID: userID, AdminActor: adminActor})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -173,6 +187,79 @@ func TestServeHTTP_OrderCommands(t *testing.T) {
 	handler.ServeHTTP(bad, httptest.NewRequest(http.MethodPost, "/billing/orders", strings.NewReader(`{"action":"explode"}`)))
 	if bad.Code != http.StatusBadRequest {
 		t.Fatalf("unknown action status = %d", bad.Code)
+	}
+}
+
+func TestServeHTTP_RejectsAnonymousLedgerAndCrossUserRead(t *testing.T) {
+	wallet := &fakeWallet{entries: []api.LedgerEntry{{ID: "e1"}}, total: 1}
+	handler := newHandlerWithAuth(t, wallet, &fakeOrders{}, &fakePay{},
+		func(*http.Request) (string, bool) { return "", false },
+		func(*http.Request) (string, error) { return "", errors.New("denied") })
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/billing/ledger?user_id=u1", nil))
+	if resp.Code != http.StatusUnauthorized || wallet.ledgerCalls != 0 {
+		t.Fatalf("anonymous ledger status = %d calls=%d", resp.Code, wallet.ledgerCalls)
+	}
+
+	other := httptest.NewRecorder()
+	newHandler(t, wallet, &fakeOrders{}, &fakePay{}).ServeHTTP(other,
+		httptest.NewRequest(http.MethodGet, "/billing/ledger?user_id=u2", nil))
+	if other.Code != http.StatusForbidden {
+		t.Fatalf("cross-user ledger status = %d body=%s", other.Code, other.Body.String())
+	}
+}
+
+func TestServeHTTP_RequiresAuthForOrderCommands(t *testing.T) {
+	orders := &fakeOrders{order: api.Order{ID: "o1"}}
+	handler := newHandlerWithAuth(t, &fakeWallet{}, orders, &fakePay{},
+		func(*http.Request) (string, bool) { return "u1", true },
+		func(*http.Request) (string, error) { return "", errors.New("denied") })
+
+	cases := []struct {
+		name   string
+		body   string
+		status int
+	}{
+		{"reserve for another user", `{"action":"reserve","user_id":"u2","capability":"text","idempotency_key":"k1","microcredits":300}`, http.StatusForbidden},
+		{"running", `{"action":"running","order_id":"o1","provider_req_id":"p1"}`, http.StatusForbidden},
+		{"settle", `{"action":"settle","order_id":"o1","microcredits":300}`, http.StatusForbidden},
+		{"refund", `{"action":"refund","order_id":"o1","microcredits":300,"actor_user_id":"spoofed"}`, http.StatusForbidden},
+		{"uncertain", `{"action":"uncertain","order_id":"o1","reason":"x"}`, http.StatusForbidden},
+		{"resolve", `{"action":"resolve","order_id":"o1","actor_user_id":"spoofed","admin_action":"refund","microcredits":300}`, http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := httptest.NewRecorder()
+			handler.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/billing/orders", strings.NewReader(tc.body)))
+			if resp.Code != tc.status {
+				t.Fatalf("status = %d body=%s", resp.Code, resp.Body.String())
+			}
+		})
+	}
+	if orders.refundActor != "" || orders.adminActor != "" {
+		t.Fatalf("unauthorized calls reached orders: %+v", orders)
+	}
+}
+
+func TestServeHTTP_UsesAuthenticatedAdminActorAndExport(t *testing.T) {
+	orders := &fakeOrders{order: api.Order{ID: "o1"}}
+	pay := &fakePay{csv: []byte("day,kind\n2026-12-13,matched\n")}
+	handler := newHandler(t, &fakeWallet{}, orders, pay)
+
+	body := `{"action":"refund","order_id":"o1","microcredits":300,"actor_user_id":"spoofed","reason":"test"}`
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/billing/orders", strings.NewReader(body)))
+	if resp.Code != http.StatusOK || orders.refundActor != "admin-1" {
+		t.Fatalf("refund status = %d actor=%q body=%s", resp.Code, orders.refundActor, resp.Body.String())
+	}
+
+	denied := newHandlerWithAuth(t, &fakeWallet{}, &fakeOrders{}, pay,
+		func(*http.Request) (string, bool) { return "u1", true },
+		func(*http.Request) (string, error) { return "", errors.New("denied") })
+	export := httptest.NewRecorder()
+	denied.ServeHTTP(export, httptest.NewRequest(http.MethodGet, "/billing/recon/export?day=2026-12-13", nil))
+	if export.Code != http.StatusForbidden {
+		t.Fatalf("non-admin export status = %d body=%s", export.Code, export.Body.String())
 	}
 }
 

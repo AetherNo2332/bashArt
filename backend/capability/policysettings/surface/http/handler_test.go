@@ -50,16 +50,41 @@ func (f *fakeStore) Snapshot(_ context.Context, _ []string) (api.Snapshot, error
 
 func newHandler(t *testing.T, store api.Store) *Handler {
 	t.Helper()
-	handler, err := New(Deps{Store: store})
+	handler, err := New(Deps{Store: store, Authorize: allowAdmin})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
 	return handler
 }
 
+func allowAdmin(context.Context, *http.Request) (string, error) { return "admin", nil }
+
 func TestNew_RequiresStore(t *testing.T) {
 	if _, err := New(Deps{}); err == nil {
 		t.Fatal("nil store accepted")
+	}
+	if _, err := New(Deps{Store: &fakeStore{}}); err == nil {
+		t.Fatal("nil authorize port accepted")
+	}
+}
+
+func TestServeHTTP_RequiresAdmin(t *testing.T) {
+	store := &fakeStore{found: true}
+	handler, err := New(Deps{Store: store, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "", errors.New("not an administrator")
+	}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	for _, method := range []string{http.MethodGet, http.MethodPut} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(method, "/admin/settings?key=k", strings.NewReader(`true`)))
+		if response.Code != http.StatusForbidden {
+			t.Errorf("%s: status = %d, want 403", method, response.Code)
+		}
+	}
+	if store.setCalls != 0 {
+		t.Fatalf("unauthorized write reached store: %d calls", store.setCalls)
 	}
 }
 
@@ -124,9 +149,14 @@ func TestServeHTTP_ReadWithoutKeyIsBadRequest(t *testing.T) {
 
 func TestServeHTTP_WritesOneSetting(t *testing.T) {
 	store := &fakeStore{}
-	handler := newHandler(t, store)
+	handler, err := New(Deps{Store: store, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-9", nil
+	}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
 	request := httptest.NewRequest(http.MethodPut, "/admin/settings/"+api.KeyAllowUserS3, strings.NewReader(`{"nested":true}`))
-	request.Header.Set("X-Actor-Id", " admin-9 ")
+	request.Header.Set("X-Actor-Id", "spoofed-admin")
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 

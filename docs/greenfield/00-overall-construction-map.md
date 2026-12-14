@@ -2,7 +2,7 @@
 
 > **性质**：主控架构裁定与全局分片施工总图。只定义新仓架构、模块归属、分片边界与验收门禁，**不包含代码施工本身**。  
 > **新仓坐标**：`D:\DevProjects\bashArt-greenfield`（当前文档位于 `D:\DevProjects\bashArt-greenfield\docs\greenfield\`）。  
-> **只读参考基线**：`D:/DevProjects/pr10-agent-sdk-v2`（`codex/agent-sdk-v2` HEAD `1b8377ae5` + 远端设计定稿 `origin/codex/greenfield-design-docs-pr12` `40df269a5` & `origin/codex/canvas2-design-pr11` `64aaaf3b7`）。**严禁修改该旧仓库。**
+> **设计定稿与参考基线**：目标架构与规范以本仓已归档的 [`docs/design/gen2/`](../design/gen2/domain-package-discipline-2026-12-14.md) 为准；旧仓 `D:/DevProjects/pr10-agent-sdk-v2`（`codex/agent-sdk-v2` HEAD `1b8377ae5`）仅作业务逻辑与精度复现的**只读参考基线，严禁修改该旧仓库**。
 
 ---
 
@@ -15,7 +15,7 @@
 | **多实例基线** | Day 0 即按**多实例无状态后端**设计：上传配额预留、分片上传会话、自动退款退避、Skill 同步锁、Agent 审批账本等一律落 Redis/DB，禁止单机内存可变态。 | 用户裁定 |
 | **计费口径** | ① 订单僵尸巡检告警 **`15m`** + 后台自动退款/管理核查门槛 **`40m`**（预留按任务类型分级扩展）；② `"income"` 流水筛选必须包含 `payment_topup` 与 `referral_commission`（连同既有 5 类）。 | 用户裁定（修正旧仓 `finance.go:97-98` & `refund.go`/`finance_billing_queries.go` 分裂） |
 | **Agent 计费** | **按每步预算直接预留，彻底弃用 `cloud_agent_holding` 首步占位与置换机制**；每个模型步使用统一任务/订单状态机。 | 用户裁定 |
-| **Canvas 2.0 & CreationRun** | Greenfield 直接用 **Canvas 2.0 + Agent SDK 2.0 + `modules/critique`** 取代 `CreationRun`（不建 `/api/creation-runs` 与 `/platform/v1`）；`canvas2/08` 采纳 D1（切模型保留/回退进后端写核）、D2（能力不可用 fail-closed `capability_unavailable`）、D3（持久化 `settings.sizeSource`）；`canvascommand` 仅预留 `modules/canvas/surface/agent/command/`（与 `tools/` 并列，暂不写实现）。 | 用户裁决 + PR11/PR12 `canvas2/{01..08}` |
+| **Canvas 2.0 & CreationRun** | Greenfield 直接用 **Canvas 2.0 + Agent SDK 2.0 + `modules/critique`** 取代 `CreationRun`（不建 `/api/creation-runs` 与 `/platform/v1`）；表前缀固定 `canvas_*`（不用 `canvas2_*`）；`canvas2/08` 采纳 D1（切模型保留/回退进后端写核）、D2（能力不可用 fail-closed `capability_unavailable`）、D3（持久化 `settings.sizeSource`）；`canvascommand` 为 **`agent` 操作面之上的命令组合层**（`plan`/`execute`/`gate` 运行时与审批全归 **`agent` 侧**，画布域仅产普通 `op`，Slice 3 不提前建 `surface/agent/`）。 | 用户裁决 + PR11/PR12 `canvas2/{01..08}` + PR12 §9.4 |
 | **W1 渠道范围** | W1 仅实现 `logical_model + system_channel` 路由与调用；`/api/ai/custom` SSRF 中转与 `ModelProbe` 延后（且不纳入 `task`）。 | 用户裁决 + `creationplatform-decommission` §10 |
 | **彻底淘汰清单** | `ecommerce*`、`shortplay`（全体退役，不留自由画布资产收录与角色音色样本，不进 `drama`）、`creationplatform`、`platform` 3 方法治理壳（拆归 `authz`/`audit`/`channeladmin` + 配置/调度）、`bootstrap.Host`、`internal/service` 别名层、`legacymigrate`、`MigrateLegacyStorage`、`previs/director`、`script/batch-table`、`materializer`/`mediaversions`、`canvas/agentadapter`。 | 用户裁定 + PR12 §3.7.3 / §9.2–9.3 |
 | **不投入清单** | 不把 `/api/ai/custom`、`/api/ai/system/:channelId/*` 密钥托管代理、浏览器侧编辑器助手收敛进 `task`；当前不为 `task` 扩「多步工作流单」。 | `creationplatform-decommission` §10 |
@@ -44,8 +44,12 @@ D:\DevProjects\bashArt-greenfield\
 │   └── scripts\arch\                    # 零豁免机械守卫 + 自测套件（第一天全绿）
 ├── agent\                               # 独立 Node TS Pi Worker 进程（只认 contracts/agentprotocol）
 ├── web\src\
-│   ├── app\                             # 路由、布局、providers
-│   ├── features\<domain>\               # {ui, state, api, model} + index.ts（唯一公开入口）
+│   ├── app\                             # 路由、布局、providers（L0–L3 渐进加载壳）
+│   ├── features\<domain>\               # {ui, hooks, model, api, messages/<locale>.ts} + index.ts（唯一重导出门面，零业务逻辑）
+│   ├── services\                        # api/<domain>.ts wire 适配与副作用隔离
+│   ├── lib\                             # 基础设施封装
+│   ├── stores\                          # 全局 UI/会话状态
+│   ├── i18n\                            # 唯一内核 + codegen 注册表（无 reload 原地切换）
 │   └── shared\                          # 信封解包、通用 UI（零业务语义）
 └── docs\
     └── greenfield\                      # 架构与分片施工规范
@@ -68,34 +72,35 @@ D:\DevProjects\bashArt-greenfield\
 ├── facade.go                            # S4：仅别名 / 聚合嵌入 / 常量 / 单行转发（AST 禁止分支与可变字段）
 ├── module.go                            # 唯一构造函数 New(deps api.Deps) (*Module, error)
 ├── <invariant_subpkg>\                  # 平铺在域根的不变量子包（名字 = 它守住的那条不变量）
-│   ├── <sub>.go                         # 门面：New(Deps) + ≤3 导出方法，≤10 导出符号，≤1 interface，零兄弟 import
+│   ├── <sub>.go                         # 门面：唯一 New(Deps)、单向接口（4 类导出白名单），零兄弟 import，禁 7 类 DI 旁路
 │   ├── <sub>_test.go                    # 只用 fake Deps，禁止 DB/HTTP/网络，禁止未登记 t.Skip
 │   └── internal\                        # Go 编译器物理隔离的内脏：types.go / logic.go / logic_test.go(表驱动)
-├── store\                               # 单独一层的持久适配（行级中性，唯一可开启 DB/Redis 事务的位置）
+├── store\                               # 单独一层的持久适配（行级中性，唯一可开启 DB/Redis 事务的位置，不直接 import api/deps）
 │   ├── store.go
 │   └── internal\
-└── surface\                             # 按消费者切分的适配面（不属于 adapters/ 大杂烩）
+└── surface\                             # 按消费者切分的适配面（不属于 adapters/ 大杂烩，可 import 同域 facade.go 与 api/deps）
     ├── http\                            # HTTP handler 与响应投影组合（原 BFF 聚合放这里，不单建域包）
     └── agent\
         ├── tools\                       # 实现 foundation/toolapi.Provider
-        └── command\                     # 旁路命令组件（如 canvascommand，暂只预留目录位）
+        ├── context\                     # 实现 agentcontext.Provider（OnTurn / BeforeStep）
+        └── command\                     # 可选：建立在 agent 面之上的命令组合声明形状（非旁路通道，运行时全归 agent 侧）
 ```
 
-**域根黑名单**：严禁出现 `domain\`、`application\`、`adapters\`、`ports\`、`shared\`、`common\`、`pkg\`、`utils\`。
+**域根正面三类白名单 + 黑名单**：域根只允许 ① `api/` ② `facade.go` + `module.go` ③ 平铺不变量子包 + `store/` + `surface/<消费者>/`；严禁出现 `domain\`、`application\`、`adapters\`、`ports\`、`shared\`、`common\`、`pkg\`、`utils\`。
 
-### 2.3 三条边与两级预算（静态守卫硬阻断）
+### 2.3 三条边与按性质判定的结构闸门（静态守卫硬阻断）
 
-1. **跨域三条边**：
-   - **契约边**（`import ".../<target>/api"`）：唯一跨域合法依赖边，且严禁引用 `api/deps.go` 里的端口定义。
+1. **跨域三条边与守卫口径**：
+   - **契约边**（`import ".../<target>/api"`）：唯一跨域合法依赖边，且严禁**跨包**引用 `api/deps.go` 里的端口定义（同域 `module.go`/`surface/*` 允许引用本域 `api/deps` 与 `facade.go`；`store/` 通过方法集结构实现端口并由 `assembly/` 断言）。
    - **注入边**（`assembly/` 内将 B 适配注入 A 的 `Deps`）：只在顶层 `assembly/` 或本包 `surface/`、`store/`。
    - **实现边**（直接用具体实现）：仅限 `assembly/`、`surface/`、`store/` 三个落点。
-2. **域内子包分流（门面边 vs 端口边）**：
-   - 判据：**"单测里我需要伪造它吗？"**
-   - **端口边**：有 IO / 有状态 / 在 IO 能力名册内（`store`、`billing`、`assets`、`task`、`generation`、`audit`、`eventbus`）→ 在子包 `Deps` 声明 1–3 方法窄接口。
-   - **门面边**：纯值 / 纯函数 / 确定性无状态兄弟门面（在 DAG 白名单内）→ 在 `<sub>/internal/` 函数内临时 import 兄弟门面 `<sub>.go`（**严禁在 `<sub>.go` 门面文件 import 兄弟、严禁把兄弟实例存入 `T` 的字段、严禁类型断言穿透**）。
-3. **双级导出预算与厚薄边界**：
-   - 包出口 `api/`：导出符号 **≤ 40**，其中 `interface` **≤ 12**。
-   - 域内子包 `<sub>.go`：导出符号 **≤ 10**、导出方法 **≤ 3**、导出 `interface` **≤ 1**、仅 1 个 `New(Deps)`。
+2. **域内子包分流（§7.1 门面边 vs 端口边 6 步判定序）**：
+   - 判据：**"单测里我需要伪造它吗？"** 配合两份显式清单（非 baseline）：`dag.txt`（同域纯值 DAG 白名单）与 **IO 能力名册**（`store`、`billing`、`assets`、`task`、`generation`、`audit`、`eventbus`、`policysettings`、`identity` 等）。
+   - **端口边**：有 IO / 有状态 / 在 IO 能力名册内 → 在子包 `Deps` 按**单一外部能力轴**声明窄接口（即使在 `dag.txt` 内，`internal/` 直接 import IO 名册兄弟也必须失败）；禁止在 `Deps` 中放入兄弟纯值类型（纯值应改走门面边）。
+   - **门面边**：纯值 / 纯函数 / 确定性无状态兄弟门面（在 `dag.txt` 内且不在 IO 名册）→ 在 `<sub>/internal/` 函数内临时 import 兄弟门面 `<sub>.go`（**严禁在 `<sub>.go` 门面文件 import 兄弟、严禁把兄弟实例存入 `T` 的字段、严禁类型断言穿透**）。
+   - **修改扩散半径（`blast radius = 0`）**：改某子包实现不应命中同域其他不变量子包；变更 `api/` DTO 须显式标为契约变更。
+3. **结构判据按性质、不按数字（PR12 §4A / §7）与厚薄边界**：
+   - **按性质判定，数量仅作观测度量**：端口、`<sub>.go`、包出口 `api/` 的拆分与拦截看**能力轴一致性、共享失败语义、fake 边界、归属唯一、单向接口（不可与 `T` 双向）、唯一 `New(Deps)`、禁止 7 类 DI 旁路（`func` 字段袋/`Option` 注入/`init()`/可变包变量/`sync.Once`/`Set*`/`context.WithValue`）及无第二份通用能力实现**；原 `≤40/12` 与 `≤10/3/1` 仅作观测报告（`scripts/arch/` 守卫将在 Slice 3 前同步对齐 `g1` 与 `g5` `ioRoster()` 接线）。
    - **域包薄、能力包厚**：业务域只做「`A → B → C` 顺序、前置条件、语义映射与补偿」，总价只能汇总 `a.Quote() + b.Quote()`，不得出现自算单价、自开账本、自判 owner、自拼签名 URL、自做幂等键或自推模型能力。
 4. **PR12 补充准入与接线判据**：
    - **通用能力/门面准入三选一**：新增能力包、门面、导出 `interface` 或 DTO 必须命中「`>=2` 真实消费者 / 固有单点不变式 / `>=2` 域同构协议」之一，且必须回答"合并或删掉了哪一个旧抽象"，拒绝只增不删与预留式抽象。
@@ -120,9 +125,9 @@ flowchart LR
 | --- | --- | --- |
 | **Slice 1（本轮交付 `dsh`）** | Day 0 仓骨架 + `scripts/arch/` 零豁免守卫 + `foundation/` + `capability/{audit,policysettings,identity,assets,billing}` + `migrations/00001..00005` + `assembly/` 探针 | 全部守卫脚本自测全绿；5 个核心能力包各自独立 `go build && go test -race` 通过；多实例 Redis/DB 状态取代旧仓 5 处单机内存态；`"income"` 流水、`15m/40m`、72B 密码、`NoRoute` 只读守卫、物理先删后 DB 全部落测。 |
 | **Slice 2** | `capability/{logicalmodel,channeladmin,protocol,provider,generation,task,taskadapters}` + `modules/workbench` + `assembly/{auth,assets,billing,workbench}.go` + `cmd/server` W1 HTTP 上线 | 按 PR12 `creationplatform` 拆除结论落地 **TSK-01..05**（`SubmitForPrincipal` 先授权后路由、`TypeForCapability`、统一 `Snapshot` 含账务、`QuoteTask`、`ApplyRetryCap` 缺记录 fail-closed）与 **GEN-01..03**（角色感知 `DeriveVideoOperation`、参考解析）；修 `FenceClaimed` 放行漏洞；打通 `workbench` 生图/生视频提交→结算/退款端到端闭环并与旧仓行为比对。 |
-| **Slice 3** | `capability/eventbus` + `modules/project` + `modules/canvas` | 按 `docs/design/gen2/canvas2/01`–`08` 落实平铺 8+1 子包（`node/slot/refs/view/edge/submission/write/read` + `store`）、`user`/`program`/`agent` 三面同级共享 `Field` 声明表（含结构字段）、字段级 LWW + 结构/引用 CAS、编辑层/快照层/运行态三层分离、无边表纯派生 `edge` 投影、`08` 切模型保留/回退进写核 + `sizeSource` 持久化；`canvascommand` 运行时归 `agent` 侧，域内仅留声明或空位；按 `text → draw → video → audio → convert → submap → frame` 点亮节点类型。 |
+| **Slice 3** | `capability/eventbus` + `modules/project` + `modules/canvas` | 按 `docs/design/gen2/canvas2/01`–`08` 落实平铺 8+1 子包（`node/slot/refs/view/edge/submission/write/read` + `store`）、`canvas_*` 表前缀、`user`/`program`/`agent` 三面同级共享 `Field` 声明表（含结构字段且 `write` 禁写面分支）、字段级 LWW（`revision_mismatch` 仅限结构变更）+ 结构/引用 CAS、同 `OpID` 幂等与 `operation_id_reused`、`Subscribe.Changes` 唯一权威、越权读统一 `404 + entity_deleted`、编辑层/快照层/运行态分离、无边表纯派生 `edge` 投影、`frame`/`submap` 互斥不嵌套、`08` 切模型保留/回退进写核 + `sizeSource` 持久化；Slice 3 冻结 `Surface=agent` 形状但不提前建 `surface/agent/`（`canvascommand` 运行时归 Slice 4 `agent` 侧）；按 `text → draw → image → video → audio → convert → frame → submap` 点亮节点类型。 |
 | **Slice 4** | `foundation/toolapi` + `contracts/agentprotocol/` + `agent/` + `capability/{tools,skills,agentcontext,agentmemory,agentprofiles,agentreceipt}` + `modules/critique` + `modules/drama` | TS Pi Worker 与 Go `agent/` 共认 JSON Schema；按步预算直接预留（彻底无 `cloud_agent_holding`）；承接 `canvascommand` 的 plan/execute/gate 运行时状态与审批闸门；补全 M5/M6 缺口（DB 级 `ApprovalLedger` & `ReceiptJournal`、SSE 终态关闭、统一队列）；`cmd/export-agent-tool-schema` CI 制品锁死；`modules/drama` 消费 `task`/`billing`/`assets`/`canvas` `api/`，严禁混入 `shortplay` 逻辑。 |
-| **Slice 5** | `web/src/features/*` + `canvas-settings-defaults.ts` + 外围包（`ark`, `prompts`, `inspirations`, `poselibrary`, `timeline`, `siteops`） | 先核对 `inspirations`/`poselibrary`/`timeline` 数据所有权再落 `capability` 或并包；前端严格按 `docs/design/gen2/frontend-greenfield-construction-standard-2026-12-14.md` 与 `canvas2/09` 落地（Radix + shadcn 通吃含后台、i18n 无 reload 原地重渲染、`@/features/<x>` 单入口 guard 与门面边/端口边分流，**不建 `shortplay` 与 `ecommerce` 域**），并清理 12 份散落比例表与 3+ 处 provider 分派分支。 |
+| **Slice 5** | `web/src/features/*` + `canvas-settings-defaults.ts` + 外围包（`ark`, `prompts`, `inspirations`, `poselibrary`, `timeline`, `siteops`） | 先核对 `inspirations`/`poselibrary`/`timeline` 数据所有权与门面三选一准入再落包；前端严格按 `docs/design/gen2/frontend-greenfield-construction-standard-2026-12-14.md`（P0–P5 推进、L0–L3 渐进壳、Radix + shadcn 通吃含后台、i18n 无 reload 原地重渲染、`@/features/<x>` 单入口 guard 与门面/端口分流、**不做浏览器 E2E/RUM**、删域可构建验证）与 `canvas2/09`（三门面 + `localforage` 视觉边）落地，并清理 12 份散落比例表与 3+ 处 provider 分派分支；明确以 §1 退役裁决（**不建 `shortplay` 与 `ecommerce`**）覆盖前端总纲 §6.8.1 侦察清单。 |
 
 ---
 

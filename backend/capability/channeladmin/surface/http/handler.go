@@ -1,0 +1,178 @@
+// Package http is the administrative HTTP surface for system channels. Every
+// request is authorized before any directory or admin method is called.
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	"bashart/backend/capability/channeladmin/api"
+)
+
+const maxBody = 1 << 20
+
+// Deps is the surface dependency statement. Authorize is supplied by the
+// composition root from identity and must reject non-administrators.
+type Deps struct {
+	Directory api.Directory
+	Admin     api.Admin
+	Authorize func(context.Context, *http.Request) (string, error)
+}
+
+// Handler serves /admin/channels, /admin/channel-models and /admin/price-tiers.
+type Handler struct {
+	directory api.Directory
+	admin     api.Admin
+	authorize func(context.Context, *http.Request) (string, error)
+}
+
+// New validates every dependency.
+func New(deps Deps) (*Handler, error) {
+	if deps.Directory == nil || deps.Admin == nil || deps.Authorize == nil {
+		return nil, errors.New("channeladmin/http: Directory, Admin and Authorize are required")
+	}
+	return &Handler{directory: deps.Directory, admin: deps.Admin, authorize: deps.Authorize}, nil
+}
+
+// ServeHTTP dispatches the small admin surface.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.authorize(r.Context(), r)
+	if err != nil || strings.TrimSpace(actor) == "" {
+		writeError(w, http.StatusForbidden, "channeladmin.forbidden", "administrator authorization is required")
+		return
+	}
+	path := strings.TrimSuffix(r.URL.Path, "/")
+	switch {
+	case path == "/admin/channels" && r.Method == http.MethodGet:
+		items, err := h.directory.Channels(r.Context(), api.ScopeSystem, r.URL.Query().Get("include_disabled") == "true")
+		writeResult(w, items, err)
+	case path == "/admin/channels" && r.Method == http.MethodPost:
+		var body api.ChannelWrite
+		if !decode(w, r, &body) {
+			return
+		}
+		item, err := h.admin.CreateChannel(r.Context(), actor, body)
+		writeResultStatus(w, http.StatusCreated, item, err)
+	case strings.HasPrefix(path, "/admin/channels/") && strings.HasSuffix(path, "/concurrency") && r.Method == http.MethodPut:
+		id := segment(path, "/admin/channels/", "/concurrency")
+		var body struct {
+			Limit int `json:"limit"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		item, err := h.admin.UpdateConcurrencyLimit(r.Context(), actor, id, body.Limit)
+		writeResult(w, item, err)
+	case strings.HasPrefix(path, "/admin/channels/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
+		id := strings.TrimPrefix(path, "/admin/channels/")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
+			return
+		}
+		if r.Method == http.MethodDelete {
+			writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeleteChannel(r.Context(), actor, id))
+			return
+		}
+		var body api.ChannelWrite
+		if !decode(w, r, &body) {
+			return
+		}
+		body.ID = id
+		item, err := h.admin.UpdateChannel(r.Context(), actor, body)
+		writeResult(w, item, err)
+	case path == "/admin/channel-models" && r.Method == http.MethodPost:
+		var body api.ChannelModel
+		if !decode(w, r, &body) {
+			return
+		}
+		item, err := h.admin.SaveChannelModel(r.Context(), actor, body)
+		writeResult(w, item, err)
+	case strings.HasPrefix(path, "/admin/channel-models/") && r.Method == http.MethodDelete:
+		id := strings.TrimPrefix(path, "/admin/channel-models/")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
+			return
+		}
+		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeleteChannelModel(r.Context(), actor, id))
+	case path == "/admin/price-tiers" && r.Method == http.MethodPost:
+		var body api.PriceTier
+		if !decode(w, r, &body) {
+			return
+		}
+		item, err := h.admin.SavePriceTier(r.Context(), actor, body)
+		writeResult(w, item, err)
+	case strings.HasPrefix(path, "/admin/price-tiers/") && r.Method == http.MethodDelete:
+		id := strings.TrimPrefix(path, "/admin/price-tiers/")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
+			return
+		}
+		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeletePriceTier(r.Context(), actor, id))
+	case path == "/admin/channels" || path == "/admin/channel-models" || path == "/admin/price-tiers":
+		w.Header().Set("Allow", "GET, POST, PUT, DELETE")
+		writeError(w, http.StatusMethodNotAllowed, "channeladmin.method", "method not allowed")
+	default:
+		writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
+	}
+}
+
+func segment(path, prefix, suffix string) string {
+	value := strings.TrimPrefix(path, prefix)
+	value = strings.TrimSuffix(value, suffix)
+	value, _, _ = strings.Cut(value, "/")
+	return value
+}
+
+func decode(w http.ResponseWriter, r *http.Request, target any) bool {
+	reader := io.LimitReader(r.Body, maxBody+1)
+	body, err := io.ReadAll(reader)
+	if err != nil || len(body) > maxBody {
+		writeError(w, http.StatusRequestEntityTooLarge, "channeladmin.body", "request body is too large")
+		return false
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(body)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		writeError(w, http.StatusBadRequest, "channeladmin.json", "invalid JSON body")
+		return false
+	}
+	return true
+}
+
+func writeResult(w http.ResponseWriter, value any, err error) {
+	writeResultStatus(w, http.StatusOK, value, err)
+}
+
+func writeResultStatus(w http.ResponseWriter, status int, value any, err error) {
+	if err != nil {
+		code := http.StatusInternalServerError
+		switch {
+		case errors.Is(err, api.ErrNotFound):
+			code = http.StatusNotFound
+		case errors.Is(err, api.ErrScopeForbidden), errors.Is(err, api.ErrSecretRequired):
+			code = http.StatusBadRequest
+		case errors.Is(err, api.ErrInvalidChannel), errors.Is(err, api.ErrUnsafeURL), errors.Is(err, api.ErrUnsafeProxy),
+			errors.Is(err, api.ErrInvalidModel), errors.Is(err, api.ErrInvalidPriceTier), errors.Is(err, api.ErrInvalidCallLog):
+			code = http.StatusBadRequest
+		case errors.Is(err, api.ErrConflict):
+			code = http.StatusConflict
+		case errors.Is(err, api.ErrPriceTierNotFound):
+			code = http.StatusNotFound
+		}
+		writeError(w, code, "channeladmin.error", err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "message": message})
+}

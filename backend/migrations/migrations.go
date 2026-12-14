@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -85,6 +86,7 @@ func Apply(ctx context.Context, db *sql.DB) error {
 	if db == nil {
 		return fmt.Errorf("migrations: nil database")
 	}
+	dialect := dialectOf(db)
 	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
   version    TEXT PRIMARY KEY,
   name       TEXT NOT NULL,
@@ -104,7 +106,7 @@ func Apply(ctx context.Context, db *sql.DB) error {
 		if applied[migration.Version] {
 			continue
 		}
-		if err := applyOne(ctx, db, migration); err != nil {
+		if err := applyOne(ctx, db, migration, dialect); err != nil {
 			return err
 		}
 	}
@@ -112,7 +114,7 @@ func Apply(ctx context.Context, db *sql.DB) error {
 }
 
 func appliedVersions(ctx context.Context, db *sql.DB) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, `SELECT version FROM schema_migrations`)
+	rows, err := db.QueryContext(ctx, Rebind(`SELECT version FROM schema_migrations`, dialectOf(db)))
 	if err != nil {
 		return nil, fmt.Errorf("migrations: read ledger: %w", err)
 	}
@@ -131,7 +133,7 @@ func appliedVersions(ctx context.Context, db *sql.DB) (map[string]bool, error) {
 	return out, nil
 }
 
-func applyOne(ctx context.Context, db *sql.DB, migration Migration) error {
+func applyOne(ctx context.Context, db *sql.DB, migration Migration, dialect string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("migrations: begin %s: %w", migration.File, err)
@@ -143,7 +145,7 @@ func applyOne(ctx context.Context, db *sql.DB, migration Migration) error {
 		}
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
+		Rebind(`INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`, dialect),
 		migration.Version, migration.Name, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("migrations: ledger insert %s: %w", migration.File, err)
@@ -152,6 +154,91 @@ func applyOne(ctx context.Context, db *sql.DB, migration Migration) error {
 		return fmt.Errorf("migrations: commit %s: %w", migration.File, err)
 	}
 	return nil
+}
+
+// dialectOf classifies the linked database driver without importing a driver
+// package. pgx registers its stdlib adapter as *stdlib.Driver; modernc sqlite
+// registers *sqlite.Driver. Anything unknown keeps the portable '?' form used
+// by SQLite, so a new driver never silently receives postgres placeholders.
+func dialectOf(db *sql.DB) string {
+	if db == nil {
+		return "sqlite"
+	}
+	typ := reflect.TypeOf(db.Driver())
+	if typ != nil && typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	name := ""
+	if typ != nil {
+		// reflect.Type.String() only carries the package name (for pgx's stdlib
+		// adapter that is just "stdlib"). PkgPath() carries the full module path,
+		// which is what distinguishes github.com/jackc/pgx/v5/stdlib from modernc
+		// sqlite or another unknown driver.
+		name = typ.PkgPath() + " " + typ.String()
+	}
+	name = strings.ToLower(name)
+	if strings.Contains(name, "pgx") || strings.Contains(name, "postgres") || strings.Contains(name, "lib/pq") {
+		return "postgres"
+	}
+	return "sqlite"
+}
+
+// Rebind adapts qmark placeholders to the numbered placeholders PostgreSQL
+// expects. The replacement walks the statement instead of calling Replace, so
+// question marks inside string literals and quoted identifiers stay literal.
+// A statement that already carries $n placeholders is returned unchanged.
+func Rebind(statement, dialect string) string {
+	if !strings.EqualFold(strings.TrimSpace(dialect), "postgres") {
+		return statement
+	}
+	if strings.Contains(statement, "$1") {
+		return statement
+	}
+	var out strings.Builder
+	out.Grow(len(statement) + 16)
+	var (
+		index    int
+		inSingle bool
+		inDouble bool
+	)
+	for i := 0; i < len(statement); i++ {
+		ch := statement[i]
+		switch {
+		case inSingle:
+			out.WriteByte(ch)
+			if ch == '\'' {
+				if i+1 < len(statement) && statement[i+1] == '\'' {
+					out.WriteByte(statement[i+1])
+					i++
+					continue
+				}
+				inSingle = false
+			}
+		case inDouble:
+			out.WriteByte(ch)
+			if ch == '"' {
+				if i+1 < len(statement) && statement[i+1] == '"' {
+					out.WriteByte(statement[i+1])
+					i++
+					continue
+				}
+				inDouble = false
+			}
+		case ch == '\'':
+			inSingle = true
+			out.WriteByte(ch)
+		case ch == '"':
+			inDouble = true
+			out.WriteByte(ch)
+		case ch == '?':
+			index++
+			out.WriteByte('$')
+			out.WriteString(strconv.Itoa(index))
+		default:
+			out.WriteByte(ch)
+		}
+	}
+	return out.String()
 }
 
 // SplitStatements splits a SQL script on semicolons that are outside string

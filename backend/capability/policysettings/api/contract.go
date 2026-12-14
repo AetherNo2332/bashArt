@@ -68,4 +68,7 @@ const (
 	KeyAllowUserS3 = "allow_user_s3"
 	// KeySMSEmailRegistration gates SMS/email self-registration.
 	KeySMSEmailRegistration = "sms_email_registration"
+	// KeyWorkbenchEnabled gates the workbench business domain and its admin
+	// maintenance routes. Missing means disabled (fail closed).
+	KeyWorkbenchEnabled = "workbench.enabled"
 )
