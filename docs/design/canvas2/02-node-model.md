@@ -8,9 +8,11 @@
 | --- | --- | --- | --- |
 | **画布信息字段** | canvas | 是（`canvas2_fields`） | 结构（`type` / 几何 / `scopeId` / `locked`）+ 内容（`prompt` 草稿、`content`、`count`） |
 | **生成设定字段** | canvas | 是（`canvas2_fields`，`settings.*`） | `model`、`ratio`、`size`、`duration`、`seed`、`quality` 等；**可反复编辑的持久属性**，不是冻结合同 |
-| **提交快照** | task | 否 | 冻结后的 prompt、冻结的 settings、本次实际绑定的媒体、`fingerprint`；只在任务详情里读 |
+| **提交快照** | task | 否 | 冻结后的 prompt、冻结的 settings、本次实际绑定的媒体（具体 asset + version）、`fingerprint`；只在任务详情里读 |
 
 关键点：`ratio` 这类生成字段**进持久化**，因为它们是人选、可改、要回显的画布属性；而「这次提交用了什么」属于 task，不回写画布，也不在画布留只读影子字段。
+
+同一件事在槽位上更明显：画布存的是「参考 7 号节点」「用 asset-a 的 v3」，**不存**「这次实际用的是 asset-a@v3 的哪张图」。解析结果只进快照。两层的数据边界与不等价性见 `03-asset-bindings.md` §2。
 
 `buildGenerationSubmission`（唯一冻结函数）按 2026-12-12 定稿由 `generation` 实现，只读 canvas 门面；canvas2 **不写冻结逻辑**，也不保存冻结结果。
 
