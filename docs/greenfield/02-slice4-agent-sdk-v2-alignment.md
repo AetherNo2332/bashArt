@@ -15,7 +15,7 @@
 - 工具三平面：`foundation/toolapi`（纯契约）→ 归属包 `surface/agent/tools`（实现）→ `assembly/agent.go`（唯一装配清单）；`agent` 只做只读路由表、审计、能力快照、Run 生命周期。
 - 面板管理 API 归 `capability/agent/surface/http`；跨域展示字段只经 `api/deps.go` 窄端口，由 `assembly` 注入；**不新增顶层 `surface/`**。
 - Agent context 采用混合方案：`capability/agentcontext` 唯一 runner；`modules/<域>/surface/agent/context` 实现 `agentcontext.Provider`；`assembly/agent.go` 注册；纪律扩展 `surface/agent/{tools,command,context}`。
-- `canvascommand` 只预留 `modules/canvas/surface/agent/command/`，本波不写实现。
+- `canvascommand` 最新定性（PR12 §9.4 更新）：是 **`agent` 操作面之上的命令组合层**（把批量命令拆成普通 op 经 `Surface=agent` 走 `canvas.Write.Apply` 同一条写路径）；**plan / execute / gate 运行时状态、审批闸门与断线恢复归 `agent` 侧**，域内只留声明形状与词汇映射（或若词汇亦归 agent 则域内不建 `command/`）。
 
 ## 2. 目标包树（Slice 4）
 
@@ -55,7 +55,7 @@ backend/
     surface/agent/context/       # agentcontext.Provider 实现；不拥有 runner
   modules/canvas/
     surface/agent/tools/         # canvas 工具
-    surface/agent/command/       # 仅占位，暂不实现
+    surface/agent/command/       # 仅留声明/词汇形状（或为空位，运行时编排归 agent 侧）
   assembly/
     agent.go                     # 唯一装配清单：providers := []toolapi.Provider{...}
     agent_billing.go             # task/billing/agent 的注入

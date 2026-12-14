@@ -97,6 +97,9 @@ D:\DevProjects\bashArt-greenfield\
    - 包出口 `api/`：导出符号 **≤ 40**，其中 `interface` **≤ 12**。
    - 域内子包 `<sub>.go`：导出符号 **≤ 10**、导出方法 **≤ 3**、导出 `interface` **≤ 1**、仅 1 个 `New(Deps)`。
    - **域包薄、能力包厚**：业务域只做「`A → B → C` 顺序、前置条件、语义映射与补偿」，总价只能汇总 `a.Quote() + b.Quote()`，不得出现自算单价、自开账本、自判 owner、自拼签名 URL、自做幂等键或自推模型能力。
+4. **PR12 补充准入与接线判据**：
+   - **通用能力/门面准入三选一**：新增能力包、门面、导出 `interface` 或 DTO 必须命中「`>=2` 真实消费者 / 固有单点不变式 / `>=2` 域同构协议」之一，且必须回答"合并或删掉了哪一个旧抽象"，拒绝只增不删与预留式抽象。
+   - **端口不吞失败语义**：adapter/端口只统一字节与传输形状，领域差异化失败语义必须留在调用点。
 
 ---
 
@@ -117,9 +120,9 @@ flowchart LR
 | --- | --- | --- |
 | **Slice 1（本轮交付 `dsh`）** | Day 0 仓骨架 + `scripts/arch/` 零豁免守卫 + `foundation/` + `capability/{audit,policysettings,identity,assets,billing}` + `migrations/00001..00005` + `assembly/` 探针 | 全部守卫脚本自测全绿；5 个核心能力包各自独立 `go build && go test -race` 通过；多实例 Redis/DB 状态取代旧仓 5 处单机内存态；`"income"` 流水、`15m/40m`、72B 密码、`NoRoute` 只读守卫、物理先删后 DB 全部落测。 |
 | **Slice 2** | `capability/{logicalmodel,channeladmin,protocol,provider,generation,task,taskadapters}` + `modules/workbench` + `assembly/{auth,assets,billing,workbench}.go` + `cmd/server` W1 HTTP 上线 | 按 PR12 `creationplatform` 拆除结论落地 **TSK-01..05**（`SubmitForPrincipal` 先授权后路由、`TypeForCapability`、统一 `Snapshot` 含账务、`QuoteTask`、`ApplyRetryCap` 缺记录 fail-closed）与 **GEN-01..03**（角色感知 `DeriveVideoOperation`、参考解析）；修 `FenceClaimed` 放行漏洞；打通 `workbench` 生图/生视频提交→结算/退款端到端闭环并与旧仓行为比对。 |
-| **Slice 3** | `capability/eventbus` + `modules/project` + `modules/canvas` | 按 `docs/design/canvas2/01`–`08` 落实平铺 8+1 子包（`node/slot/refs/view/edge/submission/write/read` + `store`）、编辑层/快照层/运行态三层分离、无边表纯派生 `edge` 投影、`08` 切模型保留/回退进写核 + `sizeSource` 持久化；预留 `surface/agent/command/` 占位；按 `text → draw → video → audio → convert → submap → frame` 点亮节点类型。 |
-| **Slice 4** | `foundation/toolapi` + `contracts/agentprotocol/` + `agent/` + `capability/{tools,skills,agentcontext,agentmemory,agentprofiles,agentreceipt}` + `modules/critique` + `modules/drama` | TS Pi Worker 与 Go `agent/` 共认 JSON Schema；按步预算直接预留（彻底无 `cloud_agent_holding`）；补全 M5/M6 缺口（DB 级 `ApprovalLedger` & `ReceiptJournal`、SSE 终态关闭、统一队列）；`cmd/export-agent-tool-schema` CI 制品锁死；`modules/drama` 消费 `task`/`billing`/`assets`/`canvas` `api/`，严禁混入 `shortplay` 逻辑。 |
-| **Slice 5** | `web/src/features/*` + `canvas-settings-defaults.ts` + 外围包（`ark`, `prompts`, `inspirations`, `poselibrary`, `timeline`, `siteops`） | 先核对 `inspirations`/`poselibrary`/`timeline` 数据所有权再落 `capability` 或并包；前端落实 `@/features/<x>` 单入口 guard 与唯一默认门面，清理 12 份散落比例表与 3+ 处 provider 分派分支。 |
+| **Slice 3** | `capability/eventbus` + `modules/project` + `modules/canvas` | 按 `docs/design/gen2/canvas2/01`–`08` 落实平铺 8+1 子包（`node/slot/refs/view/edge/submission/write/read` + `store`）、`user`/`program`/`agent` 三面同级共享 `Field` 声明表（含结构字段）、字段级 LWW + 结构/引用 CAS、编辑层/快照层/运行态三层分离、无边表纯派生 `edge` 投影、`08` 切模型保留/回退进写核 + `sizeSource` 持久化；`canvascommand` 运行时归 `agent` 侧，域内仅留声明或空位；按 `text → draw → video → audio → convert → submap → frame` 点亮节点类型。 |
+| **Slice 4** | `foundation/toolapi` + `contracts/agentprotocol/` + `agent/` + `capability/{tools,skills,agentcontext,agentmemory,agentprofiles,agentreceipt}` + `modules/critique` + `modules/drama` | TS Pi Worker 与 Go `agent/` 共认 JSON Schema；按步预算直接预留（彻底无 `cloud_agent_holding`）；承接 `canvascommand` 的 plan/execute/gate 运行时状态与审批闸门；补全 M5/M6 缺口（DB 级 `ApprovalLedger` & `ReceiptJournal`、SSE 终态关闭、统一队列）；`cmd/export-agent-tool-schema` CI 制品锁死；`modules/drama` 消费 `task`/`billing`/`assets`/`canvas` `api/`，严禁混入 `shortplay` 逻辑。 |
+| **Slice 5** | `web/src/features/*` + `canvas-settings-defaults.ts` + 外围包（`ark`, `prompts`, `inspirations`, `poselibrary`, `timeline`, `siteops`） | 先核对 `inspirations`/`poselibrary`/`timeline` 数据所有权再落 `capability` 或并包；前端严格按 `docs/design/gen2/frontend-greenfield-construction-standard-2026-12-14.md` 与 `canvas2/09` 落地（Radix + shadcn 通吃含后台、i18n 无 reload 原地重渲染、`@/features/<x>` 单入口 guard 与门面边/端口边分流，**不建 `shortplay` 与 `ecommerce` 域**），并清理 12 份散落比例表与 3+ 处 provider 分派分支。 |
 
 ---
 

@@ -30,7 +30,7 @@
 - `assembly/agent.go` 只做注册：把各域 `surface/agent/context` 的 Provider 加入本次 run 的 provider 列表。
 - 纪律扩展：`surface/agent/` 允许 `{tools, command, context}` 三个同级目录；`context` 只实现 `agentcontext.Provider`，不是第四种门面。
 - 业务域 context provider 读取画布/剧集/资产时，使用 `api/deps.go` 窄端口（如 `CanvasReviewSource`），由 `assembly` 注入；不得直接 import canvas/critique 内部或 store。
-- `canvascommand` 仍在 `surface/agent/command/`，与 `tools/`、`context/` 同级、互不 import。
+- `canvascommand` 运行时（plan/execute/gate）归 `agent` 侧；若域内保留词汇/字段声明形状则落 `modules/canvas/surface/agent/command/`，与 `tools/`、`context/` 同级互不 import。
 
 **理由**：业务事实留在业务域，runner 只有一份；避免 `agentcontext` 反向依赖 modules，也避免 assembly 承载上下文业务逻辑。
 

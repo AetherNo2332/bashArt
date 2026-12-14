@@ -1,0 +1,190 @@
+﻿# 02 节点与字段模型
+
+本文件沿用 `docs/design/canvas-node-data-model-2026-12-12.md`（四域分层 + 扁平暴露面）的裁决，只补 canvas2 的落法。
+
+## 1. 三层：什么持久化，什么不持久化
+
+| 层 | 归属 | 是否落画布 | 内容 |
+| --- | --- | --- | --- |
+| **画布信息字段** | canvas | 是（`canvas_fields`） | 结构（`type` / 几何 / `scopeId` / `locked`）+ 内容（`prompt` 草稿、`content`、`count`） |
+| **生成设定字段** | canvas | 是（`canvas_fields`，`settings.*`） | `model`、`ratio`、`size`、`duration`、`seed`、`quality` 等；**可反复编辑的持久属性**，不是冻结合同 |
+| **提交快照** | task | 否 | 冻结后的 prompt、冻结的 settings、本次实际绑定的媒体（具体 asset + version）、`fingerprint`；只在任务详情里读 |
+
+关键点：`ratio` 这类生成字段**进持久化**，因为它们是人选、可改、要回显的画布属性；而「这次提交用了什么」属于 task，不回写画布，也不在画布留只读影子字段。
+
+结构字段（几何 `x` / `y` / `width` / `height`、`locked`、`scopeId`）与内容、设定字段**同属画布信息字段**，一起进 §5 的字段声明表。它们暴露给谁由该表按操作面声明（默认只给 `user` 与 `program`，不给 `agent`），不用"结构字段禁止 agent 写"这类特例规则表达。
+
+同一件事在槽位上更明显：画布存的是「参考 7 号节点」「用 asset-a 的 v3」，**不存**「这次实际用的是 asset-a@v3 的哪张图」。解析结果只进快照。两层的数据边界与不等价性见 `03-asset-bindings.md` §2。
+
+`buildGenerationSubmission`（唯一冻结函数）按 2026-12-12 定稿由 `generation` 实现，只读 canvas 门面；canvas2 **不写冻结逻辑**，也不保存冻结结果。
+
+## 2. 四域到三层的映射
+
+| 域 | 对应层 | 谁能写 |
+| --- | --- | --- |
+| 结构域 | 画布信息字段 | 写核（人 / 程序） |
+| 内容域 | 画布信息字段 | 写核 |
+| 设定域（`settings`） | 生成设定字段 | 写核（按 capability 枚举） |
+| 运行域（`status` / `progress` / `error` / `outputs[]` / `currentOutputId` / `lastTaskId`） | task 回写 | **只由回写写**，人和 Agent 只读 |
+
+运行域是硬边界：运行态字段在字段声明里标注 `Domain=runtime`、可写面只有 `program`；写请求出现运行域 key 一律由声明校验拒绝，不做「忽略」，也不另设第二张运行域 key 黑名单——归属只在声明里写一次（见 §5）。
+
+`outputs[]` 就是节点的结果历史：回写 append 一条，`currentOutputId` 指向被采纳的那条。canvas1 为这件事单独有一个 `mediaversions` 包（版本列表 + 输出归属 + A→B→A 采用封锁 + 纪元/代际双守卫），canvas2 认为它就是一个数组字段加一条 CAS 规则：
+
+1. 追加永远允许；改 `currentOutputId` 要带 `BaseVersion`，与提交时冻结的版本不一致就只追加、不改指向。不需要 `blocked` 状态机——「曾经换过又换回来」在版本号上是可见的。
+2. 没有「删掉再重建同一个 id」，因为节点 id 不复用（删除是软删，重建是新 id）。纪元守卫在这里没有成立的前提。
+
+## 3. 暴露面扁平，存储路径是代码侧细节
+
+写请求的字段 key（FieldWrite.Path）是扁平业务字段：
+
+```
+内容：prompt、content、count、drawing、conversion
+设定：ratio、size、duration、seed、model、references
+结构：x、y、width、height、locked、scopeId
+```
+
+「扁平」约束的是**暴露 key 不带内部嵌套路径**，不是"只能写生成参数"：几何、归属、锁定都是合法的扁平 key。**不暴露** `content.prompt` / `geometry.x` / `settings.options.ratio` 这类内部路径——存储路径只存在于 `node` 的声明表里，客户端永远写扁平 key。
+
+内部映射只有一张表，放在 `node` 包（完整声明见 §5）：
+
+| 暴露 key | 存储路径 |
+| --- | --- |
+| `prompt` | `content.prompt` |
+| `content` | `content.text` |
+| `count` | `content.count` |
+| `drawing` | `content.drawing` |
+| `conversion` | `content.conversion` |
+| `ratio` | `settings.ratio` |
+| `size` | `settings.size` |
+| `duration` | `settings.duration` |
+| `seed` | `settings.seed` |
+| `model` | `settings.model` |
+| `references` | `slots`（见 03） |
+| `x` | `geometry.x` |
+| `y` | `geometry.y` |
+| `width` | `geometry.width` |
+| `height` | `geometry.height` |
+| `locked` | `structural.locked` |
+| `scopeId` | `structural.scopeId` |
+
+`type` 与节点 `id` 是节点身份，在 `Creates` 时确定，不是可写字段，不进 `FieldWrites`。槽位内部字段（`Kind` / `Label` / `Role` / `Source`）也不是节点字段，不走这张表（见 03 §3）。
+
+canvas1 的教训：扁平键的翻译表（`LegacyNodeOptionKeys`）曾被当成迁移残留误删，结果前端与 Agent 的设置写入同时失效。canvas2 里这张表是**正式合同**，不是兼容层。
+
+## 4. 节点类型
+
+| 类型 | 内容字段 | 生成设定 | 槽位 | 作用域 |
+| --- | --- | --- | --- | --- |
+| `text` | `content` | 无 | 无 | 可属 `frame` / `submap` |
+| `draw` | `drawing`（笔画） | 无 | 0..1 图片（底图） | 同上 |
+| `image` | `prompt`、`count` | model / ratio / size / count / seed | 0..N 媒体 | 同上 |
+| `video` | `prompt`、`count` | model / ratio / duration / count / seed | 0..N 媒体，可带 `Role` | 同上 |
+| `audio` | `prompt`、`count` | model / duration / count / seed | 0..1（文本或音频） | 同上 |
+| `convert` | `conversion`（操作 + 参数） | 无 | 固定 1（图片 / 视频） | 同上 |
+| `frame` | 无（`title` 可有） | 无 | 无 | **可自持 `scopeId`**，成为子节点的归属 |
+| `submap` | 无 | 无 | 无 | **必须持 `scopeId`** |
+
+`image`、`video`、`audio` 三者同构：同一个生成节点形状，只是 `ratio` 与 `duration` 的适用性不同，由 capability 声明谁必填。
+
+`frame` 的 `scopeId` 只表示「这些节点的归属指向这个 frame」，节点上仍是一层扁平 `scopeId`，不是树、不做路径寻址、不做父链遍历。agent 面读视图按字段声明裁剪（§5），结构字段（含 `scopeId`）默认不下放到 agent 上下文；Agent 看到的目录视图是 surface 之上的转译，底层没有目录表。
+
+`frame` 与 `submap` 的作用域规则（硬约束）：
+
+1. 一个节点最多一个 `scopeId`，只能指向一个 `frame` 或一个 `submap`。
+2. `frame` 与 `submap` 自身**不带** `scopeId`，因此不存在嵌套。
+3. 同一个子节点不能既属于某个 `frame` 又属于某个 `submap`；两种容器也不互相归属。
+4. 违反以上任一条的写请求直接拒绝，不做自动改归属或静默丢弃。
+
+## 5. 字段声明：唯一声明源
+
+每个节点类型一张字段表，声明只放在 `node` 包。表里同时回答三件事：字段存在吗（key ↔ 存储路径）、它是什么形状（Kind / 枚举 / 默认值 / 必填）、它归哪些操作面（谁能读、谁能写）。
+
+```go
+type Domain string // structural | content | setting | runtime
+
+// Field 一个节点类型一张字段表；本表是字段归属与暴露面的唯一声明源
+type Field struct {
+    Key      string    // 扁平暴露 key："x" / "prompt" / "ratio"
+    Path     string    // 存储路径："geometry.x" / "content.prompt" / "settings.ratio"
+    Domain   Domain    // structural / content / setting / runtime
+    Kind     Kind      // enum | number | string | bool
+    Values   []string  // 静态枚举：1:1、16:9、9:16
+    Default  string    // "" 表示无默认；解析顺序见 08 §3.3
+    Required bool      // image/video 的 ratio 必填；audio 不适用
+    Readers  []Surface // 出现在哪些面的读视图：user | agent
+    Writers  []Surface // 允许经 Write.Apply 写入的面：user | program | agent
+}
+```
+
+四条声明规则：
+
+1. **一个字段只登记一次。** 不按面拆成多张表——同一个 key 的 Kind、枚举、默认值抄成几份必然失去同步；面归属用记录上的两个清单表达。
+2. **读面与写面分开写。** 运行域字段被 `user` / `agent` 只读展示、只由 `program` 写；结构字段给 `user` 与 `program` 读写。
+3. **结构字段默认不进 agent 面。** `x` / `y` / `width` / `height` / `locked` / `scopeId` 默认 `Readers=[user]`、`Writers=[user, program]`；agent 要编辑它们，就在该字段声明里加上 `agent`——工具 schema 与写校验同批生效，不需要改分派代码，也不需要额外开关。
+4. **运行域用声明表达归属。** `Domain=runtime` 的字段 `Writers` 只能含 `program`，声明加载期校验，出现 `user` / `agent` 即失败。这取代"另写一张运行域 key 黑名单"。
+
+字段声明驱动下游，各层不写第二份清单：
+
+| 下游 | 从声明读什么 |
+| --- | --- |
+| `write` 校验 | 字段存在性；命令 `Surface` 是否在该字段 `Writers`；静态枚举与类型 |
+| `view` 装配 | `user` 面给全集；`agent` 面按 `Readers` 裁剪（结构字段不下放） |
+| agent 工具 schema | `Readers` 含 `agent` 的字段成为工具入参，`Kind` / 枚举 / 必填取自声明 |
+| 前端类型与候选 | 只读生成物（类型 / 枚举 / 必填 / 默认值），不手写镜像 |
+| 默认值解析 | 同一份声明的 `Default`，顺序见 08 §3.3 |
+
+两级校验，时机不同：
+
+- **写入时**按声明校验字段存在性、面可写性与静态枚举 / 类型。
+- **提交时**由 `generation` 用模型能力校验（数量、时长、比例是否真支持），失败在入队前返回，不入队、不扣费。
+
+未声明给某面的字段被写入 → `invalid_command`，整条命令不落库。**不裁剪、不忽略、不静默成功**——静默丢弃会让调用方以为写入已生效，持久态与请求态分叉；这与"运行域字段只由 `program` 写"、"槽位带生成参数直接拒绝"、"写面出现 `edges` 直接报错"是同一条 fail-closed 口径。
+
+**声明面不是权限**：`Writers` 说的是"这个字段属于哪个操作面的合同"，能不能写这块画布仍由 `Authorizer` 判（见 05 §2）。
+
+canvas1 是「入队后由 worker 失败」，canvas2 把这个失败提前到提交前。
+
+> 补充（2026-12-14）：**编辑期按 kind 的能力水位提示——是标注，不是第三级拒绝**。用户多配的槽位或生成参数，在编辑期即可按引用 kind 标注「当前模型不支持」，但照常写入、不丢用户意图；能力是否真的不支持仍只在提交期由 `generation` 硬判定，不把失败拖到 worker。
+>
+> | 环节 | 做什么 | 拒绝写入？ |
+> | --- | --- | --- |
+> | 编辑期（前端 / 只读 view） | 按引用 kind 的能力水位，把多配的槽位/生成参数标为「当前模型不支持」，原值保留 | 否 |
+> | 写入时 | 静态枚举与类型校验（第一级） | 仅静态不合规时拒绝 |
+> | 提交时 | `generation` 按模型能力硬校验（第二级） | 是（入队前返回） |
+>
+> 与上述两级机制共存：编辑期只做提示/标注，不设门禁——既不把「能力不支持」升级为写入拒绝，也不替代提交期硬校验；两级校验的时机与分工不变。
+
+### 5.1 结论：不支持槽位级覆盖
+
+- 槽位只有 `Kind` / `Label` / `Role` / `Source` 四个字段，**不带任何生成参数**。
+- 生成参数（`ratio` / `size` / `duration` / `seed` / `model`…）只在节点上，一个节点一套值。
+- 写请求若在槽位上携带生成参数，直接拒绝，不做合并、不做忽略。
+- 快照只记录一套生效参数；`fingerprint` 对节点参数与 `ref1..N` 取值（归一规则见 `07`）。
+- 将来某个模型确实提供按参考图粒度的控制（权重、裁剪、区域），以**具名字段**扩展（如 `slot.influence`），并在同批补快照与 `fingerprint` 规则；不引入通用覆盖表。
+
+## 6. 版本与并发
+
+- `canvas_nodes.version`：节点级单调版本，任何字段变更 +1。
+- `canvas_fields.version`：字段级版本，用于观测与本地未确认保护，**不再作为同字段写入的拒绝条件**。
+- 同一 `(nodeId, path)` 的多来源写入按服务端到达顺序覆盖（LWW）：后到者生效，回执返回实际生效的 `fieldVersion`；不合并、不拒绝、不回退。跨节点批量操作（整理、复制、删除 scope）用画布级 `revision` + 单事务。
+- 结构操作仍要 CAS：`creates` 的 `opId` 幂等与节点 id 唯一、写入已软删节点返回 `entity_deleted`（不复活）、`scopeId` 归属移动受 frame/submap 互斥与不嵌套约束、运行态 `currentOutputId` 改指向不一致时只追加。
+
+## 7. 删除与作用域
+
+- 节点软删；字段行随节点软删，不物理清理。
+- 删除 `frame` / `submap` 时，其 `scopeId` 下的子节点一并软删，不做自动上提；因为不嵌套，级联只有一层。
+- 子节点不能跨 `scopeId` 移动后遗留旧归属；移动是一次字段写（`scopeId`），不是删除重建。
+- 引用被删节点的槽位置为失效（见 03 §6），不静默丢弃。
+
+## 8. 与 canvas1 的差异
+
+| 项 | canvas1 | canvas2 |
+| --- | --- | --- |
+| 真源 | 文档 JSON + 字段行双份 | 只有字段行 |
+| 写入 | operations / 整份保存 / 文档提交三路 | 一条字段写入路径 |
+| prompt | `composerContent` / `prompt` / spec 三处 | 一个 `content.prompt`（草稿） |
+| 生成设定 | `generationSpec` 被当快照读 | `settings.*`，明确是画布属性 |
+| 运行态 | 34 个字段摊在 metadata | 独立分区，只读 |
+| 行表 | `script` / `batch-table` | 不做 |
+| 目录 | 无 | 一层 `scopeId`，不建模树 |

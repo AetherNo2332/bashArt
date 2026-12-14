@@ -22,3 +22,4 @@ go test -count=1 -race ./...
 - [第二分片施工规范（W1-B & W1-C：Batch 2A / 2B）](docs/greenfield/04-slice2-w1bc-spec.md)
 - [Agent SDK 2.0 对齐稿（Slice 4 前瞻）](docs/greenfield/02-slice4-agent-sdk-v2-alignment.md)
 - [Agent SDK 2.0 边界裁决记录](docs/greenfield/03-slice4-boundary-decisions.md)
+- [Gen2 架构定稿归档](docs/design/gen2/domain-package-discipline-2026-12-14.md) · [前端绿地施工总纲](docs/design/gen2/frontend-greenfield-construction-standard-2026-12-14.md) · [Canvas 2.0 设计总览](docs/design/gen2/canvas2/README.md)
