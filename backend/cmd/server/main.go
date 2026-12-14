@@ -76,6 +76,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	allowInsecureChannels := valueOr(os.Getenv("BASHART_ALLOW_INSECURE_CHANNEL_BASE_URL"), "false") == "true"
+	providerOutbound, err := assembly.NewProviderOutbound(allowInsecureChannels)
+	if err != nil {
+		return err
+	}
 
 	providers, providerWarning, err := assembly.OAuthProviders(os.Getenv("BASHART_OAUTH_PROVIDERS_JSON"))
 	if err != nil {
@@ -106,12 +111,14 @@ func run() error {
 				Outbound:          outboundClient,
 			},
 		},
-		AllowInsecureChannelBaseURL: valueOr(os.Getenv("BASHART_ALLOW_INSECURE_CHANNEL_BASE_URL"), "false") == "true",
+		ProviderOutbound:            providerOutbound,
+		AllowInsecureChannelBaseURL: allowInsecureChannels,
 	})
 	if err != nil {
 		return err
 	}
 	go graph.Worker.Run(ctx, time.Second)
+	go graph.Maintenance.Run(ctx)
 
 	server := &http.Server{
 		Addr:         cfg.HTTPAddr,

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"log"
 	"net/http"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	taskstore "bashart/backend/capability/task/store"
 	taskadapters "bashart/backend/capability/taskadapters"
 	"bashart/backend/foundation/id"
+	"bashart/backend/foundation/outbound"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/workbench"
 	workbenchapi "bashart/backend/modules/workbench/api"
@@ -40,7 +42,11 @@ import (
 // WorkbenchDeps is the process input to the W1 composition root. The Slice 1
 // dependencies are carried unchanged; worker knobs default in BuildWorkbench.
 type WorkbenchDeps struct {
-	Slice1                      Slice1Deps
+	Slice1 Slice1Deps
+	// ProviderOutbound executes upstream generation calls. It is separate from
+	// identity's 15s/8 MiB egress client so provider calls can use their full
+	// 5m/64 MiB envelope without weakening other outbound traffic.
+	ProviderOutbound            *outbound.Client
 	AllowInsecureChannelBaseURL bool
 	WorkerID                    string
 	WorkerLease                 time.Duration
@@ -60,6 +66,7 @@ type Workbench struct {
 	Task         *task.Module
 	Workbench    *workbench.Module
 	Worker       *WorkerRuntime
+	Maintenance  *MaintenanceRuntime
 	Routes       *http.ServeMux
 }
 
@@ -68,6 +75,24 @@ type Workbench struct {
 // is the explicit startup call.
 func ApplyMigrations(ctx context.Context, db *sql.DB) error {
 	return migrations.Apply(ctx, db)
+}
+
+// NewProviderOutbound builds the provider egress client with the transport's
+// documented 5m timeout and 64 MiB response bound. Channel URL validation and
+// actual egress share the same AllowInsecure setting.
+func NewProviderOutbound(allowInsecure bool) (*outbound.Client, error) {
+	return outbound.New(outbound.Deps{Policy: outbound.Policy{
+		Timeout:       5 * time.Minute,
+		MaxBodyBytes:  64 << 20,
+		AllowInsecure: allowInsecure,
+	}})
+}
+
+func selectProviderOutbound(deps WorkbenchDeps) *outbound.Client {
+	if deps.ProviderOutbound != nil {
+		return deps.ProviderOutbound
+	}
+	return deps.Slice1.Identity.Outbound
 }
 
 // BuildWorkbench builds every W1 capability and mounts all W1 HTTP routes.
@@ -127,9 +152,9 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	out.LogicalModel = logicalModule
 
-	outboundClient := deps.Slice1.Identity.Outbound
+	outboundClient := selectProviderOutbound(deps)
 	if outboundClient == nil {
-		return nil, errclassInternal("assembly.workbench", "IdentityDeps.Outbound is required for provider execution")
+		return nil, errclassInternal("assembly.workbench", "ProviderOutbound or IdentityDeps.Outbound is required for provider execution")
 	}
 	providerModule, err := provider.New(providerapi.Deps{Fetch: providerFetch{client: outboundClient}})
 	if err != nil {
@@ -261,6 +286,16 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		channels: channelModule, generation: generationModule, assets: slice1.Assets.Module,
 		objects: objects, billing: slice1.Billing, outbound: outboundClient,
 		now: now, workerID: workerID, lease: lease, pollInterval: pollInterval, pollTimeout: pollTimeout,
+	}
+	out.Maintenance = &MaintenanceRuntime{
+		Deletions: slice1.Assets.Module,
+		Offloads:  slice1.Assets.Module,
+		Logs:      slice1.Identity,
+		Owner:     workerID + ":maintenance",
+		Now:       now,
+		Report: func(err error) {
+			log.Printf("assembly: maintenance: %v", err)
+		},
 	}
 	return out, nil
 }
