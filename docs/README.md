@@ -42,3 +42,11 @@
 | `canvascommand` | 早期草案曾将其视为与 `tools/` 并列的第二条旁路 | 按最新 PR12 §9.4 定性：**`agent` 操作面之上的命令组合层**，`plan`/`execute`/`gate` 运行时归 **`agent` 侧**，canvas 域内仅留声明或空位。 |
 | `billing` 口径与 `assets`/多实例 | 旧仓 `15m` vs `40m` 分裂、`"income"` 漏充值/返佣、多处进程内内存态 | `15m` 巡检告警 + `40m` 自动退款门槛；`"income"` 包含 `payment_topup` 与 `referral_commission`；Day 0 起全部落 Redis/DB 多实例无状态。 |
 | W1 渠道范围 & `canvas2/08` D1–D3 | `08` 文末列为待裁定；W1 自定义渠道待定 | W1 先落 `logical_model + system_channel`（`/api/ai/custom` 与 `ModelProbe` 延后）；切模型保留/回退进后端写核、能力不可用 `fail-closed`、持久化 `settings.sizeSource`。 |
+
+---
+
+## 四、Canvas 施工方案（`docs/design/build/` · 施工口径）
+
+| 文档 | 适用范围 | 核心内容 |
+| --- | --- | --- |
+| [canvas-construction-plan-2026-12-14.md](design/build/canvas-construction-plan-2026-12-14.md) | canvas 域前后端施工 | 仓库落点、后端包清单与依赖 DAG、端口与表、HTTP 端点、前端六层与组件子树、跨端合同 v1（字段形状只声明一次）、S0–S6 批次与写域、并行写域、派发单（波次/门禁/开工单/侦察索引）、后端外协切分。图示见 [`diagrams/`](design/build/diagrams/)，由 `scripts/diagrams/draw_canvas_arch.py` 生成。 |
