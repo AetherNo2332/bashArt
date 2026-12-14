@@ -45,6 +45,9 @@ type WorkerRuntime struct {
 	lease        time.Duration
 	pollInterval time.Duration
 	pollTimeout  time.Duration
+	// Report receives loop-level failures. Reconciliation/refund failures are
+	// reported here instead of being dropped; the next tick retries them.
+	Report func(error)
 }
 
 // Run loops claiming tasks and applying due refunds until ctx is cancelled.
@@ -56,8 +59,16 @@ func (r *WorkerRuntime) Run(ctx context.Context, idle time.Duration) {
 		if ctx.Err() != nil {
 			return
 		}
-		processed, _ := r.RunOnce(ctx)
-		_, _ = r.ProcessRefunds(ctx)
+		processed, err := r.RunOnce(ctx)
+		if err != nil {
+			processed = false
+			if ctx.Err() == nil {
+				r.report(fmt.Errorf("worker execute: %w", err))
+			}
+		}
+		if _, err := r.ProcessRefunds(ctx); err != nil && ctx.Err() == nil {
+			r.report(fmt.Errorf("worker refunds: %w", err))
+		}
 		if processed {
 			continue
 		}
@@ -68,6 +79,12 @@ func (r *WorkerRuntime) Run(ctx context.Context, idle time.Duration) {
 			return
 		case <-timer.C:
 		}
+	}
+}
+
+func (r *WorkerRuntime) report(err error) {
+	if err != nil && r.Report != nil {
+		r.Report(err)
 	}
 }
 
@@ -86,7 +103,10 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 	// abort here. There is no boolean success flag to ignore.
 	lease, err := r.tasks.FenceClaimed(ctx, rule.TaskID, r.workerID)
 	if err != nil {
-		return true, err
+		// The lease was already claimed, but it was not processed. Returning
+		// false keeps the loop on its idle cadence instead of spinning on a
+		// persistent fence failure.
+		return false, err
 	}
 	var input preparedInput
 	var plan preparedPlan

@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ type fakeStore struct {
 	finishCalls  int
 	claimOK      bool
 	claim        api.Claim
+	releaseErr   error
 }
 
 func (s *fakeStore) ClaimNext(context.Context, string, time.Time, time.Duration) (api.Claim, bool, error) {
@@ -38,7 +40,7 @@ func (s *fakeStore) FinishTask(context.Context, string, string, int64, api.Compl
 }
 func (s *fakeStore) ReleaseLease(context.Context, string, string, time.Time) error {
 	s.released++
-	return nil
+	return s.releaseErr
 }
 
 type fakeBilling struct {
@@ -94,6 +96,19 @@ func TestFenceClaimed_ExpiredGrantAndWrongWorkerFailClosed(t *testing.T) {
 	}
 	if store2.released != 1 || store.released != 1 {
 		t.Fatalf("release counts store=%d store2=%d", store.released, store2.released)
+	}
+}
+
+func TestFenceClaimed_SurfacesLeaseReleaseFailure(t *testing.T) {
+	svc, store, _, _ := execFixture()
+	store.task.BindingEpoch = 1
+	store.releaseErr = errors.New("release write failed")
+	lease, err := svc.FenceClaimed(context.Background(), "task-1", "worker-1")
+	if lease.TaskID != "" || !errors.Is(err, api.ErrLeaseLost) {
+		t.Fatalf("lease=%+v err=%v", lease, err)
+	}
+	if !strings.Contains(err.Error(), "release write failed") {
+		t.Fatalf("release failure was swallowed: %v", err)
 	}
 }
 

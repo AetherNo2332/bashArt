@@ -81,16 +81,21 @@ func (t *T) FenceClaimed(ctx context.Context, taskID, workerID string) (api.Leas
 	now := t.now().UTC()
 	task, err := t.store.LoadExecution(ctx, taskID)
 	if err != nil {
-		_ = t.store.ReleaseLease(ctx, taskID, workerID, now)
+		releaseErr := t.store.ReleaseLease(ctx, taskID, workerID, now)
 		if errors.Is(err, api.ErrNotFound) {
-			return api.Lease{}, fmt.Errorf("%w: task or binding is missing", api.ErrLeaseInvalid)
+			err = fmt.Errorf("%w: task or binding is missing", api.ErrLeaseInvalid)
+		}
+		if releaseErr != nil {
+			return api.Lease{}, errors.Join(err, fmt.Errorf("execution: release lease after fence failure: %w", releaseErr))
 		}
 		return api.Lease{}, err
 	}
 	if err := validate(task, workerID, now); err != nil {
 		// Release even when this worker no longer owns the row: the conditional
 		// store update only clears the matching lease, and never hides the error.
-		_ = t.store.ReleaseLease(ctx, taskID, workerID, now)
+		if releaseErr := t.store.ReleaseLease(ctx, taskID, workerID, now); releaseErr != nil {
+			return api.Lease{}, errors.Join(err, fmt.Errorf("execution: release lease after fence failure: %w", releaseErr))
+		}
 		return api.Lease{}, err
 	}
 	return leaseOf(task), nil

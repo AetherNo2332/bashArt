@@ -286,6 +286,9 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		channels: channelModule, generation: generationModule, assets: slice1.Assets.Module,
 		objects: objects, billing: slice1.Billing, outbound: outboundClient,
 		now: now, workerID: workerID, lease: lease, pollInterval: pollInterval, pollTimeout: pollTimeout,
+		Report: func(err error) {
+			log.Printf("assembly: worker: %v", err)
+		},
 	}
 	out.Maintenance = &MaintenanceRuntime{
 		Deletions: slice1.Assets.Module,
