@@ -19,5 +19,6 @@ go test -count=1 -race ./...
 
 - [整体施工 Map](docs/greenfield/00-overall-construction-map.md)
 - [第一分片施工规范（Day 0 + W1-A）](docs/greenfield/01-slice-day0-and-w1a-spec.md)
+- [第二分片施工规范（W1-B & W1-C：Batch 2A / 2B）](docs/greenfield/04-slice2-w1bc-spec.md)
 - [Agent SDK 2.0 对齐稿（Slice 4 前瞻）](docs/greenfield/02-slice4-agent-sdk-v2-alignment.md)
 - [Agent SDK 2.0 边界裁决记录](docs/greenfield/03-slice4-boundary-decisions.md)
