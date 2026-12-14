@@ -2,6 +2,8 @@
 
 本目录只放 **canvas2 的目标设计**，不是现状描述。现状以 `docs/design/architecture-current-state-2026-12-11.md` 为准；两者冲突时，现状看那份，方向看本目录。
 
+> **来源与引用**：本组文档自 `yyvan/bashcanvas-tmp` 的 `docs/gen2/` 迁入（2026-12-14），内容按 gen2 现行纪律（按性质判、op 与三个操作面同级、字段声明含结构字段与 `Readers`/`Writers`）落地。文中引用的 `docs/design/architecture-current-state-2026-12-11.md`、`canvas-node-data-model-2026-12-12.md`、`task-control-plane-*.md`、`frontend-*` 等属老仓库 `open-ai-canvas` 的只读侦察材料，本仓库未收录，路径按原文保留。
+
 ## 1. 为什么另起一套
 
 不是「重构太慢」，是三处结构成本在持续复利：
@@ -27,10 +29,10 @@
 
 ### 不做
 
-- **Agent 暴露层暂缓**：`agent` 自身还在重构，canvas2 先不设计 tool catalog 与上下文组装，只预留 surface 端口形状（见 `05-facades-and-consumers.md` §5）。
+- **Agent 面分批接入**：`agent` 是与 `user`、`program` **同级**的第三个操作面，本批只冻结 op 形状、字段白名单与门面接入位置；tool catalog、上下文组装与批量命令编排（建立在 agent 操作面之上）随 `agent` 重构批次落地，不提前建空包（见 `05-facades-and-consumers.md` §5）。
 - **previs / director 系节点**：不做。
 - **行表节点**（`script` / `batch-table` / storyboard rows）：不做。
-- **分享、实时协作、legacy 迁移**：首个版本不做，切换后再按需补。
+- **分享、协同编辑类实时协作（光标 / presence / 逐字符合并）、legacy 迁移**：不做。**多来源同字段写入按服务端到达顺序覆盖（字段级 LWW）属于基础写入语义，不是协同编辑**，首个版本就要有。
 - **旧画布兼容**：项目未上线 cutover，不做兼容层、不做双读。
 
 ## 3. 节点清单（首批）
@@ -62,6 +64,10 @@
 | `05-facades-and-consumers.md` | 三个门面、六个消费方、外部能力包端口 |
 | `06-cutover.md` | 冻结、并存、第一刀、验收与回滚 |
 | `07-reference-resolution.md` | `refs` 引用归一：三个入口 → `ref1..N`，画布语义的边界 |
+| `08-settings-fields-and-defaults.md` | 设定字段切模型保留/回退规则、默认值唯一读取口径（提案，待裁定） |
+| `09-frontend-local-development.md` | 新项目 canvas2 模块本地施工说明：三门面接入、第一刀步骤、fake 边界、写集边界与验收清单 |
+
+新项目前端总纲另见 `../frontend-greenfield-construction-standard-2026-12-14.md`，canvas2 模块前端施工见 `09-frontend-local-development.md`。**两份文档都是全新项目施工单**：本目录 `01`–`08` 是老项目设计稿，只作思想参考；老项目代码只读侦察（功能实现 + 错误做法），不修改、不迁移、不兼容、不双写。项目尚未开发，不做 E2E。总纲 §9 两项已裁决（2026-12-14）：语言切换无 reload（禁模块级 `translate()`）、Radix + shadcn 通吃工作台与后台（含后台，不引入 AntD），canvas2 模块同样适用。
 
 ## 5. 决策台账
 
@@ -81,5 +87,11 @@
 - **模块按字段粒度命名，不沿用文档差分的词**：`document` 改名 `view`（字段行 → 节点视图），门面方法 `Read.Canvas` 返回 `View`。canvas2 没有 Document 对象，也没有快照差分、planner、整份保存。
 - **`materializer` / `mediaversions` 不保留**：回写作业归 `task`、资产注册归 `assets`、媒体版本退化成 `outputs[]` + `currentOutputId` 字段加一条 CAS 规则（见 `01` §7）。
 - **`view` 与 `submission` 不合并**：前者装配节点视图（所有人读），后者装配提交载荷（只有 `generation` 读）。合并会让 `view` 同时被 UI 读面和提交路径拉动，职责重新变糊；宁可多一个包，也不让提交语义渗进通用读面。
+- **幂等与变更权威（2026-12-14 定）**：同 `OpID` 且 `Command` 体一致才返回原回执，体不同则拒绝 `operation_id_reused`（不静默当成功）；回执 `changes[]` 仅作 ACK / 水位提示，**订阅事件才是安装的唯一权威**（见 `05-facades-and-consumers.md` §1.1）。
+- **字段级 LWW 并发（2026-12-14 改判）**：同一 `(nodeId, path)` 的多来源写入不拒绝、不合并，按服务端到达顺序覆盖；`BaseVersion` 降为观测值，`conflicts[]` 只报 `superseded` 与结构冲突（删除-编辑、`scopeId` 移动、指针 CAS）；不做 OT/CRDT、不做光标/presence（见 `05-facades-and-consumers.md` §1.1、`02-node-model.md` §6）。
+- **结构判据按性质、不按数字（2026-12-14 裁决）**：端口、子包门面、`api/`、前端模块该不该拆，只看能力轴、失败语义、fake 边界、归属唯一、第二份实现与声明单一真源；方法数与符号数只作观测报告。判据总则见 `AGENTS.md` §2.1。
+- **op 与操作面（2026-12-14 裁决）**：op 是画布后端唯一操作单位（一条 `Command` = 一次 `Write.Apply`）；`user` / `program` / `agent` 三面同级；批量命令编排建立在 agent 操作面**之上**，产出仍是普通 op，不构成第二条写通道（见 `05` §1 / §5）。
+- **节点字段含结构字段，按面声明（2026-12-14 裁决）**：`x` / `y` / `width` / `height` / `locked` / `scopeId` 与内容、设定字段同入一张字段声明表；每个字段声明 `Readers` / `Writers`，结构字段默认不进 agent 操作面，agent 要编辑就显式加入（见 `02` §5）。
+- **表前缀 `canvas_*`（2026-12-14 裁决）**：跟随域包名，不用 `canvas2_*`；本目录名 `canvas2/` 只是历史目录名。
 
 暂无待裁定项。

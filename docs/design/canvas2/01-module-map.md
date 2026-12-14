@@ -4,7 +4,7 @@
 
 ```
 backend/internal/canvas2/
-├── node/        节点类型与字段声明（唯一声明源）+ 字段级 patch/validate
+├── node/        节点类型与字段声明（唯一声明源）+ 字段级写入与校验（FieldWrite / Validate）
 ├── view/        字段行 → 节点视图（读模型装配）+ 字段版本区间
 ├── slot/        槽位模型：参考节点 / 资产 / 字面量，解析与校验
 ├── edge/        连线投影（只读，不落库）
@@ -16,7 +16,7 @@ backend/internal/canvas2/
 └── facade.go    三个门面的聚合出口（只有别名与接口，不含逻辑）
 ```
 
-不设 `canvas2/agentadapter`：Agent 暴露 tutto 暂缓，等 `agent` 重构完成后再作为 `canvas2/surface/agent` 接入。
+不设 `canvas2/agentadapter`：agent 面的 **op 形状先冻结**（`Surface=agent` 与 `user` / `program` 同级映射到同一 `Write.Apply`），工具目录、上下文组装与批量命令编排待 `agent` 重构完成后，作为 `canvas2/surface/agent` 适配接入，本批不建目录。
 
 `view` 与 `submission` 保持两个包，不合并：`view` 装配节点视图（UI、`refs`、`submission` 都读），`submission` 装配提交载荷（只有 `generation` 读）。合并后 `view` 会被两条方向相反的调用拉动，职责变糊；多一个包换一条清楚的不变式，值得。
 
@@ -58,7 +58,7 @@ backend/internal/canvas2/
 | `ModelCatalog` | 出 | `Capabilities(ctx, modelID) (Capability, error)` | `generation` 的模型目录 |
 | `ChangeSink` | 出 | `Publish(ctx, Change)` | `eventbus` / `eventsync` |
 | `AssetResolver` | 出 | `Resolve(ctx, AssetRef) (Asset, error)` | `assets` |
-| `Authorizer` | 出 | `CanWrite(ctx, Principal, CanvasID) error` | `authz` |
+| `Authorizer` | 出 | `Authorize(ctx, Principal, action, TargetRef) (Grant, error)` | `authz` |
 | `Store` | 出 | 字段行读写 / 事务 | `repository` |
 
 没有 `TaskSubmitter` 端口：画布提交按 2026-12-12 定稿走 `handler → POST /tasks → task → generation`，`generation` 的冻结函数只读 canvas 门面。canvas2 既不提交任务，也不组装 wire payload。
@@ -67,11 +67,13 @@ backend/internal/canvas2/
 
 | 表 | 角色 |
 | --- | --- |
-| `canvas2_canvases` | 画布元信息 + `revision` / `epoch` |
-| `canvas2_nodes` | 节点身份与类型（`id`、`canvas_id`、`type`、`scope_id`、`version`） |
-| `canvas2_fields` | **唯一内容真源**：`(node_id, path, value, version)` |
-| `canvas2_commands` | 回执与幂等：`op_id`、`actor`、`surface`、`base_revision`、`status` |
-| `canvas2_assets_binding` | 资产槽位的版本钉住（可选，见 03） |
+| `canvas_canvases` | 画布元信息 + `revision` / `epoch` |
+| `canvas_nodes` | 节点身份与类型（`id`、`canvas_id`、`type`、`scope_id`、`version`） |
+| `canvas_fields` | **唯一内容真源**：`(node_id, path, value, version)` |
+| `canvas_commands` | 回执与幂等：`op_id`、`actor`、`surface`、`base_revision`、`status` |
+| `canvas_assets_binding` | 资产槽位的版本钉住（可选，见 03） |
+
+表前缀跟随域包名：模块是 `canvas`，前缀就是 `canvas_*`。"2.0"是代际称呼，不是持久化身份（施工计划 §2 已按此裁决）。本目录仍叫 `canvas2/` 只是历史目录名。
 
 **没有 edges 表**，也没有 document JSON 列。视图每次由 `view` 装配；需要性能时装配结果进缓存，不回写数据库。
 
@@ -80,10 +82,12 @@ backend/internal/canvas2/
 ```
 web ──HTTP──► handler ──► canvas2 façade ──► 域包 ──► port
                                                       ▲
-agent（暂缓）                                          │
+agent（形状先定，通道后接）                             │
                                                       │
 task / generation / eventbus / assets / authz ──► adapters
 ```
+
+三个操作面同级：`user`（前端）、`program`（回写）、`agent` 都经同一 `Write.Apply` 写画布，差异只在各自声明的可写字段与词汇表。
 
 - `handler` 只认 `facade` 暴露的三个接口，不 import 子包。
 - `task`、`shortplay`、`project` 这些消费方也只认门面（见 05）。
@@ -122,6 +126,6 @@ task / generation / eventbus / assets / authz ──► adapters
 
 canvas2 里它退化成一个数组字段加一条规则：`outputs[]` append 永远允许，改 `currentOutputId` 要带 `BaseVersion`，不一致就只追加。守卫的存在前提也消失了——canvas2 节点 id 不复用。
 
-结论：**两个包都不保留，也不设等价物。** 它们服务的"文档 + 快照 + 版本结算"是一体的：一旦字段行是唯一真源、写回只是一次字段 patch，这层编排就没有立足点。canvas2 里剩下的只有 `Write.Apply` 的幂等（`opId`）与 CAS，其余都在 `task` 与 `assets`。
+结论：**两个包都不保留，也不设等价物。** 它们服务的"文档 + 快照 + 版本结算"是一体的：一旦字段行是唯一真源、写回只是一次字段写入，这层编排就没有立足点。canvas2 里剩下的只有 `Write.Apply` 的幂等（`opId`）与 CAS，其余都在 `task` 与 `assets`。
 
 同一逻辑也解释了为什么 `view` 不叫 `document`：canvas1 的 `document` 是"整份文档 + 差分 + 快照"的中心对象，canvas2 没有这个对象，只有字段行和由字段装配出来的视图。

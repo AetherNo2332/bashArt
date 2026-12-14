@@ -10,7 +10,7 @@
 
 | 层 | 归谁 | 存什么 | 是否落画布 | 是否可变 |
 | --- | --- | --- | --- | --- |
-| **编辑层（draft）** | canvas | 意图：参考**哪个节点**、用**哪个账号资产的哪个版本**、`prompt`、`ratio` / `size` / `seed` / `model` | 是（`canvas2_fields`） | 是，字段级 CRUD |
+| **编辑层（draft）** | canvas | 意图：参考**哪个节点**、用**哪个账号资产的哪个版本**、`prompt`、`ratio` / `size` / `seed` / `model` | 是（`canvas_fields`） | 是，字段级 CRUD |
 | **提交快照** | task | 事实：这次实际用的是**哪张图**（asset + version）、哪段音频、提交那一刻的 `ratio`、冻结后的 prompt、`fingerprint` | 否 | 否，任务私有且不可变 |
 | 运行态 | task 回写 | 结果的追加与采纳：`outputs[]`、`currentOutputId`、`lastTaskId`、`status` | 是（只由 program 写） | 追加；改指向受 CAS 约束 |
 
@@ -48,7 +48,7 @@ type SlotSource struct {
 }
 ```
 
-槽位只有这四个字段，**不带任何生成参数**（参数只在节点上，见 `02-node-model.md` §5.1）。另外三件事不属于槽位：
+槽位只有这四个字段，**不带任何生成参数**（参数只在节点上，见 `02-node-model.md` §5.1）。槽位内部字段不是节点字段，**不进 `02` §5 的字段声明表**，也不参与写面按面的字段校验。另外三件事不属于槽位：
 
 - `ID` 是 map 的 key，不是字段；
 - 槽位没有独立版本，变更随节点 `version` 递增；
