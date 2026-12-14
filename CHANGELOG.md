@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v1.8.3(eeb13d3)
+
+- 迁入 canvas2 目标设计（`docs/design/canvas2/01–09` 与 README）以及 gen2 域包纪律、前端新项目总纲与 creationplatform 两项裁决：字段行是唯一真源、节点是装配视图、连线只做投影。
+- 写入语义定为字段级 LWW：多来源对同一字段的写入按服务端到达顺序覆盖，定序权威是画布 `revision`；删除-编辑、`scopeId` 移动、指针改写这类结构操作仍以 CAS 拒绝。
+- 判据改为按性质判（一条能力轴 / 可伪造性 / 归属唯一 / 第二份实现 / 声明单一真源），移除端口方法数、导出符号数、组合根文件数等硬数字闸门；组合根收敛为「只做装配与端口接线」。
+- `op` 是画布唯一操作单位，`user` / `program` / `agent` 三个操作面同级；节点字段声明带 `Readers` / `Writers`，结构字段默认不下放给 agent。
+
 ## v1.8.3(1b6d378)
 
 - 仓库迁移至 `AetherNo2332/bashArt`，应用与文档镜像独立为 `ghcr.io/aetherno2332/bashart-{backend,web,agent,docs}`。显式配置旧仓库 `open-ai-canvas` 或 `open-ai-canvas4AI` 时保留原 `open-ai-canvas-*` 镜像名，同一 owner 下不会混用新旧命名空间。
