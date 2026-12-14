@@ -90,6 +90,9 @@ func run() error {
 			DB:         db,
 			SQLDialect: cfg.Database.Driver,
 			KV:         kvAdapter{redis: redis},
+			Billing: assembly.BillingDeps{
+				Provider: cfg.BillingProvider,
+			},
 			Assets: assembly.AssetsDeps{
 				Objects: objects,
 				Local:   objects,

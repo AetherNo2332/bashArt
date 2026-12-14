@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/foundation/errclass"
@@ -191,12 +192,22 @@ func (h *Handler) ledger(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w, "GET")
 		return
 	}
+	caller, ok := h.caller(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
+		return
+	}
 	params := r.URL.Query()
-	userID := params.Get("user_id")
+	userID := strings.TrimSpace(params.Get("user_id"))
 	if userID == "" {
 		writeError(w, http.StatusBadRequest, "billing.user_id", "user_id is required")
 		return
 	}
+	if userID != "" && userID != caller {
+		writeError(w, http.StatusForbidden, "billing.forbidden", "a user may only read their own ledger")
+		return
+	}
+	userID = caller
 	limit, offset, err := pagination(params.Get("limit"), params.Get("offset"))
 	if err != nil {
 		writeClassified(w, err)
@@ -242,6 +253,20 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 	)
 	switch body.Action {
 	case "reserve":
+		caller, ok := h.caller(r)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
+			return
+		}
+		if strings.TrimSpace(body.UserID) == "" {
+			body.UserID = caller
+		}
+		if body.UserID != caller {
+			if _, ok := h.admin(r); !ok {
+				writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+				return
+			}
+		}
 		order, err = h.orders.Reserve(r.Context(), api.ReserveRequest{
 			UserID:         body.UserID,
 			Capability:     body.Capability,
@@ -249,15 +274,37 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 			Microcredits:   amount,
 		})
 	case "running":
+		if _, ok := h.admin(r); !ok {
+			writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+			return
+		}
 		order, err = h.orders.MarkRunning(r.Context(), body.OrderID, body.ProviderReqID)
 	case "settle":
+		if _, ok := h.admin(r); !ok {
+			writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+			return
+		}
 		order, err = h.orders.Settle(r.Context(), body.OrderID, amount)
 	case "refund":
-		order, err = h.orders.Refund(r.Context(), body.OrderID, amount, body.ActorUserID, body.Reason)
+		actor, ok := h.admin(r)
+		if !ok {
+			writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+			return
+		}
+		order, err = h.orders.Refund(r.Context(), body.OrderID, amount, actor, body.Reason)
 	case "uncertain":
+		if _, ok := h.admin(r); !ok {
+			writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+			return
+		}
 		order, err = h.orders.MarkUncertain(r.Context(), body.OrderID, body.Reason)
 	case "resolve":
-		order, err = h.orders.AdminResolve(r.Context(), body.ActorUserID, body.OrderID, body.AdminAction, amount, body.Note)
+		actor, ok := h.admin(r)
+		if !ok {
+			writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+			return
+		}
+		order, err = h.orders.AdminResolve(r.Context(), actor, body.OrderID, body.AdminAction, amount, body.Note)
 	default:
 		writeError(w, http.StatusBadRequest, "billing.action", "unknown order action")
 		return
@@ -303,6 +350,10 @@ func (h *Handler) notify(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		methodNotAllowed(w, "GET")
+		return
+	}
+	if _, ok := h.admin(r); !ok {
+		writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
 		return
 	}
 	day := r.URL.Query().Get("day")

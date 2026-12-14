@@ -21,6 +21,8 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 			return "5s"
 		case "BASHART_DB_MAX_OPEN":
 			return "7"
+		case "BASHART_BILLING_PROVIDER":
+			return "testpay"
 		}
 		return ""
 	})
@@ -35,6 +37,19 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 	}
 	if cfg.Redis.KeyPrefix != "bashart:" {
 		t.Fatalf("prefix = %q", cfg.Redis.KeyPrefix)
+	}
+	if cfg.BillingProvider != "testpay" {
+		t.Fatalf("billing provider = %q", cfg.BillingProvider)
+	}
+}
+
+func TestLoadConfig_BillingProviderDefaultsToFailClosed(t *testing.T) {
+	cfg, err := LoadConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.BillingProvider != "disabled" {
+		t.Fatalf("billing provider = %q, want disabled", cfg.BillingProvider)
 	}
 }
 

@@ -255,7 +255,8 @@ func TestSlice1_WiringFailsClosedOnMissingPorts(t *testing.T) {
 }
 
 // TestSlice1_RoutesFailClosedWhenStoresAreUnavailable proves the wiring is honest:
-// a dead pool produces a classified 5xx, not a panic and not a silent 200.
+// the admin surfaces reject a request before touching a dead pool, and the
+// assets guard refuses an unauthenticated write at the identity boundary.
 func TestSlice1_RoutesFailClosedWhenStoresAreUnavailable(t *testing.T) {
 	graph, err := assembly.BuildSlice1(testDeps(t))
 	if err != nil {
@@ -268,9 +269,9 @@ func TestSlice1_RoutesFailClosedWhenStoresAreUnavailable(t *testing.T) {
 		body   string
 		want   int
 	}{
-		{"audit append", http.MethodPost, "/admin/audit",
-			`{"actor_user_id":"admin","action":"user.suspend","target_type":"user"}`, http.StatusServiceUnavailable},
-		{"settings read", http.MethodGet, "/admin/settings?key=auto_refund_enabled", "", http.StatusServiceUnavailable},
+		{"audit append unauthenticated", http.MethodPost, "/admin/audit",
+			`{"actor_user_id":"admin","action":"user.suspend","target_type":"user"}`, http.StatusForbidden},
+		{"settings read unauthenticated", http.MethodGet, "/admin/settings?key=auto_refund_enabled", "", http.StatusForbidden},
 		// The write guard resolves the caller first: without a session it refuses at
 		// the identity boundary (401) before it ever reaches the dead quota store.
 		{"assets write unauthenticated", http.MethodPost, "/assets/upload", "", http.StatusUnauthorized},

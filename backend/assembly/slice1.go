@@ -160,14 +160,22 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 
 	out := &Slice1{Routes: http.NewServeMux()}
 
-	auditModule, auditHandler, err := wireAudit(deps.DB, dialect, now, newID)
+	// identity is constructed below, after policy settings. The admin gate is a
+	// closure over the per-process module pointer; every request resolves the
+	// live session and role through identity instead of trusting a header.
+	var identityModule *identity.Module
+	authorizeAdmin := func(_ context.Context, r *http.Request) (string, error) {
+		return adminActor(identityModule)(r)
+	}
+
+	auditModule, auditHandler, err := wireAudit(deps.DB, dialect, now, newID, authorizeAdmin)
 	if err != nil {
 		return nil, err
 	}
 	out.Audit = auditModule
 	out.Routes.Handle("/admin/audit", auditHandler)
 
-	policyModule, policyHandler, err := wirePolicysettings(deps.DB, dialect, now, deps.KV)
+	policyModule, policyHandler, err := wirePolicysettings(deps.DB, dialect, now, deps.KV, authorizeAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +220,8 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 }
 
 // wireAudit adapts the audit store to the capability's declared port.
-func wireAudit(db *sql.DB, dialect string, now func() time.Time, newID func() (string, error)) (*audit.Module, http.Handler, error) {
+func wireAudit(db *sql.DB, dialect string, now func() time.Time, newID func() (string, error),
+	authorize func(context.Context, *http.Request) (string, error)) (*audit.Module, http.Handler, error) {
 	store, err := auditstore.New(auditstore.Deps{
 		DB:      auditstore.WrapSQL(db, auditstore.Dialect(dialect)),
 		Dialect: auditstore.Dialect(dialect),
@@ -224,7 +233,7 @@ func wireAudit(db *sql.DB, dialect string, now func() time.Time, newID func() (s
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.audit", "audit module wiring failed", err)
 	}
-	handler, err := auditsurface.New(auditsurface.Deps{Recorder: module})
+	handler, err := auditsurface.New(auditsurface.Deps{Recorder: module, Authorize: authorize})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.audit.surface", "audit http wiring failed", err)
 	}
@@ -232,7 +241,8 @@ func wireAudit(db *sql.DB, dialect string, now func() time.Time, newID func() (s
 }
 
 // wirePolicysettings adapts the settings store and the KV version publisher.
-func wirePolicysettings(db *sql.DB, dialect string, now func() time.Time, kv KV) (*policysettings.Module, http.Handler, error) {
+func wirePolicysettings(db *sql.DB, dialect string, now func() time.Time, kv KV,
+	authorize func(context.Context, *http.Request) (string, error)) (*policysettings.Module, http.Handler, error) {
 	store, err := policystore.New(policystore.Deps{
 		DB:      policystore.WrapSQL(db, policystore.Dialect(dialect)),
 		Dialect: policystore.Dialect(dialect),
@@ -248,7 +258,7 @@ func wirePolicysettings(db *sql.DB, dialect string, now func() time.Time, kv KV)
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings", "settings module wiring failed", err)
 	}
-	handler, err := policysurface.New(policysurface.Deps{Store: module})
+	handler, err := policysurface.New(policysurface.Deps{Store: module, Authorize: authorize})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings.surface", "settings http wiring failed", err)
 	}

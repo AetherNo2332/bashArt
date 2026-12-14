@@ -36,16 +36,45 @@ func (f *fakeRecorder) Query(_ context.Context, _ api.Filter) ([]api.Entry, int6
 
 func newHandler(t *testing.T, rec api.Recorder) *Handler {
 	t.Helper()
-	h, err := New(Deps{Recorder: rec})
+	h, err := New(Deps{Recorder: rec, Authorize: allowAdmin})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
 	return h
 }
 
+func allowAdmin(context.Context, *http.Request) (string, error) { return "admin", nil }
+
 func TestNew_RequiresRecorder(t *testing.T) {
 	if _, err := New(Deps{}); err == nil {
 		t.Fatal("nil recorder accepted")
+	}
+	if _, err := New(Deps{Recorder: &fakeRecorder{}}); err == nil {
+		t.Fatal("nil authorize port accepted")
+	}
+}
+
+func TestServeHTTP_RequiresAdmin(t *testing.T) {
+	rec := &fakeRecorder{}
+	h, err := New(Deps{Recorder: rec, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "", errors.New("not an administrator")
+	}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	for _, tc := range []struct{ method, body string }{
+		{http.MethodGet, ""},
+		{http.MethodPost, `{"actor_user_id":"admin","action":"x","target_type":"user"}`},
+	} {
+		req := httptest.NewRequest(tc.method, "/admin/audit", strings.NewReader(tc.body))
+		resp := httptest.NewRecorder()
+		h.ServeHTTP(resp, req)
+		if resp.Code != http.StatusForbidden {
+			t.Errorf("%s: status = %d, want 403", tc.method, resp.Code)
+		}
+	}
+	if len(rec.appended) != 0 {
+		t.Fatalf("unauthorized append reached recorder: %+v", rec.appended)
 	}
 }
 
@@ -77,6 +106,26 @@ func TestServeHTTP_AppendsEntry(t *testing.T) {
 		t.Fatalf("status = %d body=%s", resp.Code, resp.Body.String())
 	}
 	if len(rec.appended) != 1 || rec.appended[0].ActorUserID != "admin" {
+		t.Fatalf("appended = %+v", rec.appended)
+	}
+}
+
+func TestServeHTTP_OverridesCallerSuppliedActor(t *testing.T) {
+	rec := &fakeRecorder{}
+	h, err := New(Deps{Recorder: rec, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/admin/audit",
+		strings.NewReader(`{"actor_user_id":"someone-else","action":"x","target_type":"user"}`))
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", resp.Code, resp.Body.String())
+	}
+	if len(rec.appended) != 1 || rec.appended[0].ActorUserID != "admin-1" {
 		t.Fatalf("appended = %+v", rec.appended)
 	}
 }
