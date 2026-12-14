@@ -66,6 +66,13 @@ func (m *Module) record(ctx context.Context, actor, action, targetType, targetID
 	return nil
 }
 
+func requireActor(actor string) error {
+	if strings.TrimSpace(actor) == "" {
+		return fmt.Errorf("%w: actor is required", api.ErrInvalid)
+	}
+	return nil
+}
+
 func validCapability(raw string) bool {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "text", "image", "video", "audio":
@@ -146,6 +153,9 @@ func (m *Module) CreateModel(ctx context.Context, actor string, model api.Logica
 
 // UpdateModel updates descriptive fields without touching revision pointers.
 func (m *Module) UpdateModel(ctx context.Context, actor string, model api.LogicalModel) (api.LogicalModel, error) {
+	if err := requireActor(actor); err != nil {
+		return api.LogicalModel{}, err
+	}
 	if strings.TrimSpace(model.ID) == "" {
 		return api.LogicalModel{}, fmt.Errorf("%w: model id is required", api.ErrInvalid)
 	}
@@ -184,6 +194,9 @@ func (m *Module) UpdateModel(ctx context.Context, actor string, model api.Logica
 
 // ArchiveModel hides a public model while keeping old revisions pinned.
 func (m *Module) ArchiveModel(ctx context.Context, actor, id string) error {
+	if err := requireActor(actor); err != nil {
+		return err
+	}
 	if strings.TrimSpace(id) == "" {
 		return fmt.Errorf("%w: model id is required", api.ErrInvalid)
 	}
@@ -195,6 +208,9 @@ func (m *Module) ArchiveModel(ctx context.Context, actor, id string) error {
 
 // PublishRevision atomically creates the next immutable revision.
 func (m *Module) PublishRevision(ctx context.Context, actor, modelID, capabilitySpecJSON, defaultOptionsJSON string) (api.Revision, error) {
+	if err := requireActor(actor); err != nil {
+		return api.Revision{}, err
+	}
 	revision, err := m.catalog.Publish(ctx, modelID, capabilitySpecJSON, defaultOptionsJSON, actor)
 	if err != nil {
 		return api.Revision{}, err
@@ -207,6 +223,9 @@ func (m *Module) PublishRevision(ctx context.Context, actor, modelID, capability
 
 // SaveRoute inserts or updates one configured route.
 func (m *Module) SaveRoute(ctx context.Context, actor string, route api.Route) (api.Route, error) {
+	if err := requireActor(actor); err != nil {
+		return api.Route{}, err
+	}
 	if route.ChannelModelID == "" || route.LogicalModelRevisionID == "" {
 		return api.Route{}, fmt.Errorf("%w: route revision and channel model are required", api.ErrInvalid)
 	}
@@ -240,6 +259,9 @@ func (m *Module) SaveRoute(ctx context.Context, actor string, route api.Route) (
 
 // DeleteRoute removes one route configuration row.
 func (m *Module) DeleteRoute(ctx context.Context, actor, id string) error {
+	if err := requireActor(actor); err != nil {
+		return err
+	}
 	if strings.TrimSpace(id) == "" {
 		return fmt.Errorf("%w: route id is required", api.ErrInvalid)
 	}
@@ -251,6 +273,9 @@ func (m *Module) DeleteRoute(ctx context.Context, actor, id string) error {
 
 // SavePriceSKU persists one price selector for a revision.
 func (m *Module) SavePriceSKU(ctx context.Context, actor string, sku api.PriceSKU) (api.PriceSKU, error) {
+	if err := requireActor(actor); err != nil {
+		return api.PriceSKU{}, err
+	}
 	if sku.LogicalModelRevisionID == "" || strings.TrimSpace(sku.Code) == "" {
 		return api.PriceSKU{}, fmt.Errorf("%w: SKU revision and code are required", api.ErrInvalid)
 	}
@@ -286,6 +311,9 @@ func (m *Module) SavePriceSKU(ctx context.Context, actor string, sku api.PriceSK
 
 // DeletePriceSKU soft-deletes one SKU.
 func (m *Module) DeletePriceSKU(ctx context.Context, actor, id string) error {
+	if err := requireActor(actor); err != nil {
+		return err
+	}
 	if strings.TrimSpace(id) == "" {
 		return fmt.Errorf("%w: SKU id is required", api.ErrInvalid)
 	}
@@ -346,6 +374,9 @@ func (m *Module) Resolve(ctx context.Context, modelID, groupCode string, seed in
 
 // Create adds a validated user group.
 func (m *Module) Create(ctx context.Context, actor string, g api.UserGroup) (api.UserGroup, error) {
+	if err := requireActor(actor); err != nil {
+		return api.UserGroup{}, err
+	}
 	g.Code = strings.TrimSpace(g.Code)
 	if g.Code == "" {
 		return api.UserGroup{}, fmt.Errorf("%w: group code is required", api.ErrInvalid)
@@ -392,6 +423,9 @@ func (m *Module) validateGroup(g api.UserGroup) error {
 
 // Update changes an existing group while protecting the default code.
 func (m *Module) Update(ctx context.Context, actor string, g api.UserGroup) (api.UserGroup, error) {
+	if err := requireActor(actor); err != nil {
+		return api.UserGroup{}, err
+	}
 	existing, err := m.store.GroupByID(ctx, g.ID)
 	if err != nil {
 		return api.UserGroup{}, err
@@ -422,6 +456,9 @@ func (m *Module) Update(ctx context.Context, actor string, g api.UserGroup) (api
 
 // Delete removes a group unless it is the protected default group.
 func (m *Module) Delete(ctx context.Context, actor, id string) error {
+	if err := requireActor(actor); err != nil {
+		return err
+	}
 	existing, err := m.store.GroupByID(ctx, id)
 	if err != nil {
 		return err
@@ -496,6 +533,9 @@ func (m *Module) ConvertPrice(ctx context.Context, code string, priceMicrocredit
 
 // UpdateChannels replaces a group's explicit channel grants.
 func (m *Module) UpdateChannels(ctx context.Context, actor, groupID string, channelIDs []string) (api.UserGroup, error) {
+	if err := requireActor(actor); err != nil {
+		return api.UserGroup{}, err
+	}
 	group, err := m.store.GroupByID(ctx, groupID)
 	if err != nil {
 		return api.UserGroup{}, err

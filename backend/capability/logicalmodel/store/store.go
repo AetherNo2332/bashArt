@@ -770,17 +770,18 @@ func (s *S) LatestAttempt(ctx context.Context, taskID string, routeRun int) (api
 	return scanAttempt(rows)
 }
 
-// UpdateAttempt persists the guarded dispatch state after a CAS-like read.
-func (s *S) UpdateAttempt(ctx context.Context, a api.RouteAttempt) error {
+// UpdateAttempt persists the guarded dispatch state with an optimistic
+// concurrency condition on the previous dispatch_state.
+func (s *S) UpdateAttempt(ctx context.Context, a api.RouteAttempt, expected api.DispatchState) error {
 	result, err := s.exec(ctx, `UPDATE route_attempts SET
 		status=?, dispatch_state=?, provider_request_id=?, failure_code=?, failure_message=?, completed_at=?
-		WHERE id=?`,
-		a.Status, a.DispatchState, a.ProviderRequestID, a.FailureCode, a.FailureMessage, nullableTS(a.CompletedAt), a.ID)
+		WHERE id=? AND dispatch_state=?`,
+		a.Status, a.DispatchState, a.ProviderRequestID, a.FailureCode, a.FailureMessage, nullableTS(a.CompletedAt), a.ID, expected)
 	if err != nil {
 		return err
 	}
 	if n, _ := result.RowsAffected(); n == 0 {
-		return api.ErrNotFound
+		return fmt.Errorf("%w: %w: dispatch state changed concurrently", api.ErrConflict, api.ErrRouteDispatchUncertain)
 	}
 	return nil
 }

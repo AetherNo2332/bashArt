@@ -30,8 +30,8 @@ func (a stubAdapter) BuildCancel(context.Context, api.PollContext) (api.RequestS
 }
 
 func TestRegistryFreezesResolveListAndRejectsAliasCollision(t *testing.T) {
-	a := stubAdapter{api.Metadata{ID: "vendor.video.v1", Version: "1", Name: "V", Categories: []api.Capability{api.CapabilityVideo}, Scopes: []api.Surface{api.SurfaceCanvas}, LegacyAliases: []string{"legacy-video"}, Enabled: true}}
-	b := stubAdapter{api.Metadata{ID: "disabled.video", Version: "1", Categories: []api.Capability{api.CapabilityVideo}, Scopes: []api.Surface{api.SurfaceCanvas}, Enabled: false, UnavailableReason: "missing key"}}
+	a := stubAdapter{api.Metadata{ID: "vendor.video.v1", Version: "1", Name: "V", Categories: []api.Capability{api.CapabilityVideo}, Scopes: []api.Surface{api.Surface("canvas")}, LegacyAliases: []string{"legacy-video"}, Enabled: true}}
+	b := stubAdapter{api.Metadata{ID: "disabled.video", Version: "1", Categories: []api.Capability{api.CapabilityVideo}, Scopes: []api.Surface{api.Surface("canvas")}, Enabled: false, UnavailableReason: "missing key"}}
 	reg, err := New(Deps{Adapters: []api.Adapter{a, b}})
 	if err != nil {
 		t.Fatalf("new: %v", err)
@@ -42,7 +42,7 @@ func TestRegistryFreezesResolveListAndRejectsAliasCollision(t *testing.T) {
 	if reg.IsCapability("disabled.video", api.CapabilityVideo) {
 		t.Fatal("disabled adapter advertised as usable")
 	}
-	if got := reg.List(api.SurfaceCanvas, api.CapabilityVideo, false); len(got) != 1 || got[0].ID != a.meta.ID {
+	if got := reg.List(api.Surface("canvas"), api.CapabilityVideo, false); len(got) != 1 || got[0].ID != a.meta.ID {
 		t.Fatalf("enabled list = %+v", got)
 	}
 	if got := reg.List("", "", true); len(got) != 2 {

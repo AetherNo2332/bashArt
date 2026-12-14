@@ -22,12 +22,13 @@ import (
 // subpackage and implements api.Quoter, api.OrderManager, api.Wallet and
 // api.Pay by forwarding, so a use case never reaches a subpackage directly.
 type Module struct {
-	pricing   *pricing.T
-	wallet    *wallet.T
-	orders    *order.T
-	refunds   *refund.T
-	payments  *payment.T
-	referrals *referral.T
+	pricing     *pricing.T
+	wallet      *wallet.T
+	orders      *order.T
+	refunds     *refund.T
+	payments    *payment.T
+	referrals   *referral.T
+	ordersStore api.Orders
 }
 
 // New is the only constructor of the billing capability.
@@ -94,12 +95,13 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	return &Module{
-		pricing:   pricingT,
-		wallet:    walletT,
-		orders:    orderT,
-		refunds:   refundT,
-		payments:  paymentT,
-		referrals: referralT,
+		pricing:     pricingT,
+		wallet:      walletT,
+		orders:      orderT,
+		refunds:     refundT,
+		payments:    paymentT,
+		referrals:   referralT,
+		ordersStore: deps.Orders,
 	}, nil
 }
 
@@ -137,9 +139,28 @@ func (m *Module) Quote(ctx context.Context, req api.QuoteRequest) (api.Quote, er
 		return m.pricing.QuoteText(req)
 	case "video":
 		return m.pricing.QuoteVideo(req)
+	case "image":
+		return m.pricing.QuoteVideo(req)
 	default:
 		return api.Quote{}, fmt.Errorf("%w: capability %q has no pricing formula", api.ErrInvalidRequest, req.Capability)
 	}
+}
+
+// Order reads one durable billing order for a consumer's task snapshot. The
+// write-side state machine remains OrderManager; this read-only projection lets
+// consumers avoid importing billing/store directly.
+func (m *Module) Order(ctx context.Context, orderID string) (api.Order, error) {
+	if strings.TrimSpace(orderID) == "" {
+		return api.Order{}, fmt.Errorf("%w: order_id is required", api.ErrInvalidRequest)
+	}
+	order, err := m.ordersStore.Get(ctx, orderID)
+	if err != nil {
+		return api.Order{}, fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
+	}
+	if order.ID == "" {
+		return api.Order{}, fmt.Errorf("%w: order %s", api.ErrNotFound, orderID)
+	}
+	return order, nil
 }
 
 // Reserve places a hold and records order_reserve.

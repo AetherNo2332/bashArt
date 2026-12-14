@@ -1,4 +1,4 @@
-package wire
+package internal
 
 import (
 	"context"
@@ -7,8 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	api "bashart/backend/capability/protocol/api"
-	perr "bashart/backend/capability/provider/api"
+	api "bashart/backend/capability/provider/api"
 )
 
 // Deps selects one explicit image adapter kind.
@@ -28,7 +27,7 @@ func New(deps Deps) (*Adapter, error) {
 	case "openai", "gemini", "ark", "grok", "jimeng":
 		return &Adapter{kind: kind}, nil
 	default:
-		return nil, fmt.Errorf("%w: image kind %q", perr.ErrUnsupportedKind, deps.Kind)
+		return nil, fmt.Errorf("%w: image kind %q", api.ErrUnsupportedKind, deps.Kind)
 	}
 }
 
@@ -43,7 +42,7 @@ func (a *Adapter) Metadata() api.Metadata {
 func (a *Adapter) BuildCreate(_ context.Context, c api.RequestContext) (api.RequestSpec, error) {
 	r := c.Request
 	if strings.TrimSpace(r.Model) == "" {
-		return api.RequestSpec{}, fmt.Errorf("%w: model is required", perr.ErrInvalidRequest)
+		return api.RequestSpec{}, fmt.Errorf("%w: model is required", api.ErrInvalidRequest)
 	}
 	model := strings.TrimSpace(r.Model)
 	refs := collectImageRefs(r)
@@ -118,7 +117,7 @@ func (a *Adapter) ParseCreate(_ context.Context, body []byte) (api.CreateResult,
 func (a *Adapter) parse(body []byte) (api.CreateResult, error) {
 	var root map[string]any
 	if err := json.Unmarshal(body, &root); err != nil {
-		return api.CreateResult{}, fmt.Errorf("%w: decode image response: %v", perr.ErrInvalidResponse, err)
+		return api.CreateResult{}, fmt.Errorf("%w: decode image response: %v", api.ErrInvalidResponse, err)
 	}
 	images := collectFromRoot(root)
 	status := normalizedStatus(root)
@@ -133,7 +132,7 @@ func (a *Adapter) parse(body []byte) (api.CreateResult, error) {
 		if taskIDOf(root) != "" {
 			status = "pending"
 		} else {
-			return api.CreateResult{}, fmt.Errorf("%w: image response has neither images nor task id", perr.ErrInvalidResponse)
+			return api.CreateResult{}, fmt.Errorf("%w: image response has neither images nor task id", api.ErrInvalidResponse)
 		}
 	}
 	out := api.CreateResult{TaskID: taskIDOf(root), Status: api.Status(status)}
@@ -311,7 +310,7 @@ func (a *Adapter) pollPath(taskID string) string {
 // BuildPoll implements protocol.Adapter.
 func (a *Adapter) BuildPoll(_ context.Context, c api.PollContext) (api.RequestSpec, error) {
 	if strings.TrimSpace(c.TaskID) == "" {
-		return api.RequestSpec{}, fmt.Errorf("%w: task id is required", perr.ErrInvalidRequest)
+		return api.RequestSpec{}, fmt.Errorf("%w: task id is required", api.ErrInvalidRequest)
 	}
 	return api.RequestSpec{Method: "GET", Path: a.pollPath(c.TaskID)}, nil
 }
@@ -328,7 +327,7 @@ func (a *Adapter) ParsePoll(_ context.Context, _ api.PollContext, body []byte) (
 // BuildCancel implements protocol.Adapter.
 func (a *Adapter) BuildCancel(_ context.Context, c api.PollContext) (api.RequestSpec, error) {
 	if strings.TrimSpace(c.TaskID) == "" {
-		return api.RequestSpec{}, fmt.Errorf("%w: task id is required", perr.ErrInvalidRequest)
+		return api.RequestSpec{}, fmt.Errorf("%w: task id is required", api.ErrInvalidRequest)
 	}
 	return api.RequestSpec{Method: "DELETE", Path: a.pollPath(c.TaskID)}, nil
 }

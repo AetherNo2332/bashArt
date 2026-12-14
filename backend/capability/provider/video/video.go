@@ -2,7 +2,7 @@ package video
 
 import (
 	protocolapi "bashart/backend/capability/protocol/api"
-	"bashart/backend/capability/provider/video/wire"
+	"bashart/backend/capability/provider/video/internal"
 )
 
 // Deps selects one explicit built-in video adapter kind.
@@ -12,7 +12,7 @@ type Deps struct {
 
 // New builds the video adapter (ark, veo, minimax or newapi).
 func New(deps Deps) (protocolapi.Adapter, error) {
-	adapter, err := wire.New(wire.Deps{Kind: deps.Kind})
+	adapter, err := internal.New(internal.Deps{Kind: deps.Kind})
 	if err != nil {
 		return nil, err
 	}

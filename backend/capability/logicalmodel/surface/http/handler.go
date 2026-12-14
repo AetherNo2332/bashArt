@@ -137,6 +137,10 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 		writeResult(w, item, err)
 	case strings.HasPrefix(path, "/admin/logical-routes/") && r.Method == http.MethodDelete:
 		id := strings.TrimPrefix(path, "/admin/logical-routes/")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
+			return
+		}
 		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeleteRoute(r.Context(), actor, id))
 	case path == "/admin/logical-price-skus" && r.Method == http.MethodPost:
 		var body api.PriceSKU
@@ -147,6 +151,10 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 		writeResult(w, item, err)
 	case strings.HasPrefix(path, "/admin/logical-price-skus/") && r.Method == http.MethodDelete:
 		id := strings.TrimPrefix(path, "/admin/logical-price-skus/")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
+			return
+		}
 		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeletePriceSKU(r.Context(), actor, id))
 	case path == "/admin/user-groups" && r.Method == http.MethodPost:
 		var body api.UserGroup

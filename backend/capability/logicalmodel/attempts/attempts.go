@@ -13,7 +13,7 @@ type Store interface {
 	InsertAttempt(ctx context.Context, attempt api.RouteAttempt) (api.RouteAttempt, error)
 	AttemptByID(ctx context.Context, id string) (api.RouteAttempt, error)
 	LatestAttempt(ctx context.Context, taskID string, routeRun int) (api.RouteAttempt, error)
-	UpdateAttempt(ctx context.Context, attempt api.RouteAttempt) error
+	UpdateAttempt(ctx context.Context, attempt api.RouteAttempt, expected api.DispatchState) error
 }
 
 // Deps is the complete dependency statement.

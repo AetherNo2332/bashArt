@@ -56,3 +56,13 @@ user_groups logicalmodel
 user_group_channels logicalmodel
 
 generation_capability_cache generation
+
+tasks task
+task_control_bindings task
+task_idempotency task
+task_text_deltas task
+task_logs task
+
+workbench_tools workbench
+workbench_presets workbench
+workbench_submissions workbench

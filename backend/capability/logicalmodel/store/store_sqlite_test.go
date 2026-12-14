@@ -153,6 +153,21 @@ func TestStore_PartialUniqueIndexesAndAttemptReplay(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO route_attempts (id, task_id, route_run, attempt_number, started_at) VALUES ('dup','t1',0,1,?)`, ts(now)); err == nil {
 		t.Fatal("duplicate (task_id, route_run, attempt_number) was accepted")
 	}
+	claimed := first
+	claimed.DispatchState, claimed.Status = api.DispatchSubmissionUnknown, "dispatching"
+	if err := s.UpdateAttempt(ctx, claimed, api.DispatchNotSent); err != nil {
+		t.Fatalf("first dispatch claim: %v", err)
+	}
+	stale := first
+	stale.DispatchState, stale.Status, stale.ProviderRequestID = api.DispatchAccepted, "accepted", "stale-provider-id"
+	err = s.UpdateAttempt(ctx, stale, api.DispatchNotSent)
+	if !errors.Is(err, api.ErrConflict) || !errors.Is(err, api.ErrRouteDispatchUncertain) {
+		t.Fatalf("stale optimistic update = %v, want conflict + uncertain", err)
+	}
+	after, err := s.AttemptByID(ctx, first.ID)
+	if err != nil || after.DispatchState != api.DispatchSubmissionUnknown || after.ProviderRequestID != "" {
+		t.Fatalf("stale worker overwrote attempt: %+v err=%v", after, err)
+	}
 }
 
 func TestStore_RebindsPostgresPlaceholders(t *testing.T) {

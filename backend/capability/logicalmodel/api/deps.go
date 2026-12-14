@@ -32,7 +32,7 @@ type Store interface {
 	InsertAttempt(ctx context.Context, attempt RouteAttempt) (RouteAttempt, error)
 	AttemptByID(ctx context.Context, id string) (RouteAttempt, error)
 	LatestAttempt(ctx context.Context, taskID string, routeRun int) (RouteAttempt, error)
-	UpdateAttempt(ctx context.Context, attempt RouteAttempt) error
+	UpdateAttempt(ctx context.Context, attempt RouteAttempt, expected DispatchState) error
 	Candidates(ctx context.Context, modelID string) ([]RouteCandidate, error)
 }
 

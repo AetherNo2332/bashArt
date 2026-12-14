@@ -15,7 +15,7 @@ type Store interface {
 	InsertAttempt(ctx context.Context, attempt api.RouteAttempt) (api.RouteAttempt, error)
 	AttemptByID(ctx context.Context, id string) (api.RouteAttempt, error)
 	LatestAttempt(ctx context.Context, taskID string, routeRun int) (api.RouteAttempt, error)
-	UpdateAttempt(ctx context.Context, attempt api.RouteAttempt) error
+	UpdateAttempt(ctx context.Context, attempt api.RouteAttempt, expected api.DispatchState) error
 }
 
 // Deps is the internal dependency statement.
@@ -91,6 +91,7 @@ func (t *T) Advance(ctx context.Context, id string, state api.DispatchState, pro
 	if !allowed {
 		return api.RouteAttempt{}, fmt.Errorf("%w: %s -> %s", api.ErrInvalidState, attempt.DispatchState, state)
 	}
+	previousState := attempt.DispatchState
 	attempt.DispatchState = state
 	if providerRequestID != "" {
 		attempt.ProviderRequestID = providerRequestID
@@ -106,7 +107,7 @@ func (t *T) Advance(ctx context.Context, id string, state api.DispatchState, pro
 	if state == api.DispatchAccepted || state == api.DispatchRejectedNoJob {
 		attempt.CompletedAt = t.now().UTC()
 	}
-	if err := t.store.UpdateAttempt(ctx, attempt); err != nil {
+	if err := t.store.UpdateAttempt(ctx, attempt, previousState); err != nil {
 		return api.RouteAttempt{}, err
 	}
 	return attempt, nil

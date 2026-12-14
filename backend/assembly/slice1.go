@@ -32,6 +32,7 @@ import (
 	"bashart/backend/capability/billing"
 	billingapi "bashart/backend/capability/billing/api"
 	billingstore "bashart/backend/capability/billing/store"
+	billingsurface "bashart/backend/capability/billing/surface/http"
 	"bashart/backend/capability/identity"
 	identityapi "bashart/backend/capability/identity/api"
 	identitysession "bashart/backend/capability/identity/session"
@@ -108,6 +109,9 @@ type Slice1Deps struct {
 type BillingDeps struct {
 	Provider   string
 	Thresholds func(capability string) billingapi.Thresholds
+	// Facts joins task/media evidence into billing's refund scan. Slice 1 has no
+	// task capability, so a nil value keeps the fail-safe no-evidence adapter.
+	Facts func(ctx context.Context, orderIDs []string) ([]billingapi.Incident, error)
 }
 
 // Slice1 is the wired Day-0 graph. Every field is an aggregate whose own
@@ -183,6 +187,14 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 		return nil, err
 	}
 	out.Billing = billingModule
+	billingHandler, err := billingsurface.New(billingsurface.Deps{
+		Wallet: billingModule, Orders: billingModule, Pay: billingModule,
+		UserID: sessionUserID(identityModule), AdminActor: adminActor(identityModule),
+	})
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.billing.surface", "billing http wiring failed", err)
+	}
+	out.Routes.Handle("/billing/", billingHandler)
 
 	assetsModule, assetsGuard, err := wireAssets(deps, dialect, now, newID, policyModule, identityModule)
 	if err != nil {
@@ -374,6 +386,10 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 	if err != nil {
 		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.billing.store", "billing store wiring failed", err)
 	}
+	facts := deps.Billing.Facts
+	if facts == nil {
+		facts = noEvidence
+	}
 	module, err := billing.New(billingapi.Deps{
 		Ledger:     store,
 		Orders:     store,
@@ -386,7 +402,7 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 		Now:        now,
 		NewID:      newID,
 		Thresholds: deps.Billing.Thresholds,
-		Facts:      noEvidence,
+		Facts:      facts,
 		Provider:   deps.Billing.Provider,
 	})
 	if err != nil {
@@ -668,6 +684,32 @@ func sessionUserID(auth *identity.Module) func(r *http.Request) (string, bool) {
 			return "", false
 		}
 		return principal.UserID, true
+	}
+}
+
+// adminActor is the authenticated administrator projection used by capability
+// HTTP surfaces whose handlers take an actor hook. The session is resolved by
+// identity; the role claim on that live principal is the only extra condition.
+func adminActor(auth *identity.Module) func(r *http.Request) (string, error) {
+	return func(r *http.Request) (string, error) {
+		if auth == nil {
+			return "", errclass.NewError(errclass.ClassUnauthenticated, "assembly.admin", "identity is not wired")
+		}
+		const bearer = "Bearer "
+		if header := r.Header.Get("Authorization"); strings.HasPrefix(header, bearer) {
+			token := strings.TrimSpace(strings.TrimPrefix(header, bearer))
+			if token != "" {
+				if principal, err := auth.ResolveSession(r.Context(), token); err == nil && principal.Role == "admin" {
+					return principal.UserID, nil
+				}
+			}
+		}
+		if cookie, err := r.Cookie(identitysession.CookieName); err == nil && cookie.Value != "" {
+			if principal, err := auth.ResolveSession(r.Context(), cookie.Value); err == nil && principal.Role == "admin" {
+				return principal.UserID, nil
+			}
+		}
+		return "", errclass.NewError(errclass.ClassDenied, "assembly.admin", "administrator authorization is required")
 	}
 }
 

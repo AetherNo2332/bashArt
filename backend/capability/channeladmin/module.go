@@ -59,6 +59,13 @@ func (m *Module) record(ctx context.Context, actor, action, targetID, summary st
 	return nil
 }
 
+func requireActor(actor string) error {
+	if strings.TrimSpace(actor) == "" {
+		return fmt.Errorf("%w: actor is required", api.ErrInvalidChannel)
+	}
+	return nil
+}
+
 // CreateChannel validates and persists one system channel.
 func (m *Module) CreateChannel(ctx context.Context, actor string, channel api.ChannelWrite) (api.Channel, error) {
 	if strings.TrimSpace(actor) == "" {
@@ -103,6 +110,9 @@ func (m *Module) CreateChannel(ctx context.Context, actor string, channel api.Ch
 
 // UpdateChannel validates and updates one system channel.
 func (m *Module) UpdateChannel(ctx context.Context, actor string, channel api.ChannelWrite) (api.Channel, error) {
+	if err := requireActor(actor); err != nil {
+		return api.Channel{}, err
+	}
 	if strings.TrimSpace(channel.ID) == "" {
 		return api.Channel{}, fmt.Errorf("%w: id is required", api.ErrInvalidChannel)
 	}
@@ -128,6 +138,9 @@ func (m *Module) UpdateChannel(ctx context.Context, actor string, channel api.Ch
 
 // DeleteChannel soft-deletes a system channel.
 func (m *Module) DeleteChannel(ctx context.Context, actor, id string) error {
+	if err := requireActor(actor); err != nil {
+		return err
+	}
 	if strings.TrimSpace(id) == "" {
 		return fmt.Errorf("%w: id is required", api.ErrInvalidChannel)
 	}
@@ -139,6 +152,9 @@ func (m *Module) DeleteChannel(ctx context.Context, actor, id string) error {
 
 // UpdateChannelEnabled toggles a channel.
 func (m *Module) UpdateChannelEnabled(ctx context.Context, actor, id string, enabled bool) (api.Channel, error) {
+	if err := requireActor(actor); err != nil {
+		return api.Channel{}, err
+	}
 	updated, err := m.store.UpdateChannelEnabled(ctx, id, enabled, m.stamp())
 	if err != nil {
 		return api.Channel{}, err
@@ -151,6 +167,9 @@ func (m *Module) UpdateChannelEnabled(ctx context.Context, actor, id string, ena
 
 // UpdateConcurrencyLimit updates the channel concurrency limit.
 func (m *Module) UpdateConcurrencyLimit(ctx context.Context, actor, id string, limit int) (api.Channel, error) {
+	if err := requireActor(actor); err != nil {
+		return api.Channel{}, err
+	}
 	if limit < 0 {
 		return api.Channel{}, fmt.Errorf("%w: concurrency limit cannot be negative", api.ErrInvalidChannel)
 	}
@@ -213,6 +232,9 @@ func (m *Module) SaveChannelModel(ctx context.Context, actor string, model api.C
 
 // DeleteChannelModel soft-deletes a channel model.
 func (m *Module) DeleteChannelModel(ctx context.Context, actor, id string) error {
+	if err := requireActor(actor); err != nil {
+		return err
+	}
 	if strings.TrimSpace(id) == "" {
 		return fmt.Errorf("%w: id is required", api.ErrInvalidModel)
 	}
@@ -230,22 +252,20 @@ func (m *Module) SavePriceTier(ctx context.Context, actor string, tier api.Price
 	if _, err := m.store.ChannelModelByID(ctx, tier.ChannelModelID); err != nil {
 		return api.PriceTier{}, err
 	}
-	selector := api.PriceTierSelector{
-		Resolution: tier.Resolution, VideoSeconds: tier.VideoSeconds, ProviderModelKey: tier.ProviderModelKey,
-		BillingMode: tier.BillingMode, ReferenceVideo: tier.ReferenceVideoUnitPriceMicrocredits > 0 || tier.ReferenceVideoOutputTokenPriceMicrocredits > 0,
+	selector, err := mergePriceTierSelector(tier)
+	if err != nil {
+		return api.PriceTier{}, err
 	}
 	key, err := m.pricing.Normalize(selector)
 	if err != nil {
 		return api.PriceTier{}, err
 	}
 	tier.SelectorKey = key
-	if strings.TrimSpace(tier.SelectorJSON) == "" {
-		encoded, marshalErr := json.Marshal(selector)
-		if marshalErr != nil {
-			return api.PriceTier{}, fmt.Errorf("%w: %v", api.ErrInvalidPriceTier, marshalErr)
-		}
-		tier.SelectorJSON = string(encoded)
+	encoded, marshalErr := json.Marshal(selector)
+	if marshalErr != nil {
+		return api.PriceTier{}, fmt.Errorf("%w: %v", api.ErrInvalidPriceTier, marshalErr)
 	}
+	tier.SelectorJSON = string(encoded)
 	if err := m.pricing.Validate(tier); err != nil {
 		return api.PriceTier{}, err
 	}
@@ -273,6 +293,9 @@ func (m *Module) SavePriceTier(ctx context.Context, actor string, tier api.Price
 
 // DeletePriceTier soft-deletes one price tier.
 func (m *Module) DeletePriceTier(ctx context.Context, actor, id string) error {
+	if err := requireActor(actor); err != nil {
+		return err
+	}
 	if strings.TrimSpace(id) == "" {
 		return fmt.Errorf("%w: id is required", api.ErrInvalidPriceTier)
 	}
@@ -280,6 +303,89 @@ func (m *Module) DeletePriceTier(ctx context.Context, actor, id string) error {
 		return err
 	}
 	return m.record(ctx, actor, "price_tier.delete", id, "deleted price tier", nil)
+}
+
+// mergePriceTierSelector decodes SelectorJSON explicitly (including attributes
+// and reference-video seconds), overlays the non-zero top-level columns and
+// rejects unknown/conflicting selector fields instead of silently dropping them.
+func mergePriceTierSelector(tier api.PriceTier) (api.PriceTierSelector, error) {
+	selector := api.PriceTierSelector{
+		Resolution: tier.Resolution, VideoSeconds: tier.VideoSeconds,
+		ProviderModelKey: tier.ProviderModelKey, BillingMode: tier.BillingMode,
+		ReferenceVideo: tier.ReferenceVideoUnitPriceMicrocredits > 0 || tier.ReferenceVideoOutputTokenPriceMicrocredits > 0,
+	}
+	raw := strings.TrimSpace(tier.SelectorJSON)
+	if raw != "" && raw != "null" {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &fields); err != nil || fields == nil {
+			return api.PriceTierSelector{}, fmt.Errorf("%w: selector_json must be a JSON object", api.ErrInvalidPriceTier)
+		}
+		decode := func(dst any, keys ...string) (bool, error) {
+			for _, key := range keys {
+				value, ok := fields[key]
+				if !ok {
+					continue
+				}
+				delete(fields, key)
+				if err := json.Unmarshal(value, dst); err != nil {
+					return false, err
+				}
+				return true, nil
+			}
+			return false, nil
+		}
+		var err error
+		if _, err = decode(&selector.Resolution, "resolution"); err != nil {
+			return api.PriceTierSelector{}, fmt.Errorf("%w: selector resolution: %v", api.ErrInvalidPriceTier, err)
+		}
+		if _, err = decode(&selector.VideoSeconds, "videoSeconds", "video_seconds"); err != nil {
+			return api.PriceTierSelector{}, fmt.Errorf("%w: selector videoSeconds: %v", api.ErrInvalidPriceTier, err)
+		}
+		if _, err = decode(&selector.ProviderModelKey, "providerModelKey", "provider_model_key"); err != nil {
+			return api.PriceTierSelector{}, fmt.Errorf("%w: selector providerModelKey: %v", api.ErrInvalidPriceTier, err)
+		}
+		if _, err = decode(&selector.BillingMode, "billingMode", "billing_mode"); err != nil {
+			return api.PriceTierSelector{}, fmt.Errorf("%w: selector billingMode: %v", api.ErrInvalidPriceTier, err)
+		}
+		if _, err = decode(&selector.ReferenceVideo, "referenceVideo", "reference_video"); err != nil {
+			return api.PriceTierSelector{}, fmt.Errorf("%w: selector referenceVideo: %v", api.ErrInvalidPriceTier, err)
+		}
+		if _, err = decode(&selector.ReferenceSeconds, "referenceSeconds", "reference_seconds"); err != nil {
+			return api.PriceTierSelector{}, fmt.Errorf("%w: selector referenceSeconds: %v", api.ErrInvalidPriceTier, err)
+		}
+		if _, err = decode(&selector.Attributes, "attributes"); err != nil {
+			return api.PriceTierSelector{}, fmt.Errorf("%w: selector attributes: %v", api.ErrInvalidPriceTier, err)
+		}
+		if len(fields) > 0 {
+			for key := range fields {
+				return api.PriceTierSelector{}, fmt.Errorf("%w: unknown selector field %q", api.ErrInvalidPriceTier, key)
+			}
+		}
+	}
+	if strings.TrimSpace(tier.Resolution) != "" {
+		selector.Resolution = tier.Resolution
+	}
+	if tier.VideoSeconds > 0 {
+		selector.VideoSeconds = tier.VideoSeconds
+	}
+	if strings.TrimSpace(tier.ProviderModelKey) != "" {
+		selector.ProviderModelKey = tier.ProviderModelKey
+	}
+	if strings.TrimSpace(tier.BillingMode) != "" {
+		selector.BillingMode = tier.BillingMode
+	}
+	if tier.ReferenceVideoUnitPriceMicrocredits > 0 || tier.ReferenceVideoOutputTokenPriceMicrocredits > 0 || selector.ReferenceSeconds > 0 {
+		selector.ReferenceVideo = true
+	}
+	for key, value := range selector.Attributes {
+		if strings.TrimSpace(key) == "" || value == nil {
+			return api.PriceTierSelector{}, fmt.Errorf("%w: selector attribute keys and values are required", api.ErrInvalidPriceTier)
+		}
+	}
+	if selector.ReferenceSeconds < 0 || selector.VideoSeconds < 0 {
+		return api.PriceTierSelector{}, fmt.Errorf("%w: selector seconds cannot be negative", api.ErrInvalidPriceTier)
+	}
+	return selector, nil
 }
 
 // Channel returns one display snapshot.

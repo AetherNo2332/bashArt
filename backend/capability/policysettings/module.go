@@ -240,7 +240,7 @@ func normaliseWriteKey(key string) (string, error) {
 func isKnownKey(key string) bool {
 	switch key {
 	case api.KeyAutoRefundEnabled, api.KeyEmailDomainWhitelist,
-		api.KeyAllowUserS3, api.KeySMSEmailRegistration, storageSystemKey:
+		api.KeyAllowUserS3, api.KeySMSEmailRegistration, api.KeyWorkbenchEnabled, storageSystemKey:
 		return true
 	}
 	return isStorageSettingKey(key)

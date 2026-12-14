@@ -1,14 +1,12 @@
-package wire
+package internal
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
-	api "bashart/backend/capability/protocol/api"
-	perr "bashart/backend/capability/provider/api"
+	api "bashart/backend/capability/provider/api"
 )
 
 // Deps selects the built-in adapter kind.
@@ -28,7 +26,7 @@ func New(deps Deps) (*Adapter, error) {
 	case "chat-completion", "openai-response", "claude-api":
 		return &Adapter{kind: kind}, nil
 	default:
-		return nil, fmt.Errorf("%w: text kind %q", perr.ErrUnsupportedKind, deps.Kind)
+		return nil, fmt.Errorf("%w: text kind %q", api.ErrUnsupportedKind, deps.Kind)
 	}
 }
 
@@ -39,11 +37,21 @@ func (a *Adapter) Metadata() api.Metadata {
 		Enabled: true, Execution: "builtin"}
 }
 
+// Options implements the optional protocol.OptionCapability facet. These are
+// display hints only; validation still happens in generation's capability
+// profile matching.
+func (a *Adapter) Options() map[string]map[string]any {
+	return map[string]map[string]any{
+		"temperature": {"min": 0.0, "max": 2.0, "step": 0.1, "default": 0.7},
+		"max_tokens":  {"min": 1, "max": 131072, "step": 1, "default": 4096},
+	}
+}
+
 // BuildCreate implements protocol.Adapter.
 func (a *Adapter) BuildCreate(_ context.Context, c api.RequestContext) (api.RequestSpec, error) {
 	r := c.Request
 	if strings.TrimSpace(r.Model) == "" {
-		return api.RequestSpec{}, fmt.Errorf("%w: model is required", perr.ErrInvalidRequest)
+		return api.RequestSpec{}, fmt.Errorf("%w: model is required", api.ErrInvalidRequest)
 	}
 	body := map[string]any{"model": r.Model, "stream": false}
 	spec := api.RequestSpec{Method: "POST", ContentType: "application/json", Headers: map[string]string{}}
@@ -117,7 +125,7 @@ func (a *Adapter) ParseCreate(_ context.Context, body []byte) (api.CreateResult,
 func (a *Adapter) parse(body []byte) (*api.Result, error) {
 	var object map[string]any
 	if err := json.Unmarshal(body, &object); err != nil {
-		return nil, fmt.Errorf("%w: decode text response: %v", perr.ErrInvalidResponse, err)
+		return nil, fmt.Errorf("%w: decode text response: %v", api.ErrInvalidResponse, err)
 	}
 	result := &api.Result{}
 	switch a.kind {
@@ -168,7 +176,7 @@ func (a *Adapter) parse(body []byte) (*api.Result, error) {
 		result.Usage = usage
 	}
 	if result.Text == "" && result.Usage == nil {
-		return nil, fmt.Errorf("%w: text response had no content", perr.ErrInvalidResponse)
+		return nil, fmt.Errorf("%w: text response had no content", api.ErrInvalidResponse)
 	}
 	return result, nil
 }
@@ -195,7 +203,7 @@ func contentText(value any) string {
 // BuildPoll implements protocol.Adapter. These three text protocols are
 // synchronous; there is deliberately no implicit async fallback chain.
 func (a *Adapter) BuildPoll(context.Context, api.PollContext) (api.RequestSpec, error) {
-	return api.RequestSpec{}, fmt.Errorf("%w: %s is synchronous and has no poll request", perr.ErrInvalidRequest, a.kind)
+	return api.RequestSpec{}, fmt.Errorf("%w: %s is synchronous and has no poll request", api.ErrInvalidRequest, a.kind)
 }
 
 // ParsePoll implements protocol.Adapter for callers that persist a completed
@@ -210,5 +218,5 @@ func (a *Adapter) ParsePoll(_ context.Context, _ api.PollContext, body []byte) (
 
 // BuildCancel implements protocol.Adapter.
 func (a *Adapter) BuildCancel(context.Context, api.PollContext) (api.RequestSpec, error) {
-	return api.RequestSpec{}, errors.New("provider/text: synchronous text calls cannot be cancelled")
+	return api.RequestSpec{}, fmt.Errorf("%w: synchronous text calls cannot be cancelled", api.ErrInvalidRequest)
 }

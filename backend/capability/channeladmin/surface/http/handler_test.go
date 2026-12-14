@@ -144,3 +144,19 @@ func TestServeHTTPReadDoesNotExposeSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestServeHTTPDeleteRejectsExtraPathSegments(t *testing.T) {
+	h, err := New(Deps{Directory: &fakeDirectory{}, Admin: &fakeAdmin{}, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/admin/channel-models/m1/extra", "/admin/price-tiers/t1/extra"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s status=%d body=%s", path, rec.Code, rec.Body.String())
+		}
+	}
+}

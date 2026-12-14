@@ -155,7 +155,7 @@ func (a *adapter) Metadata() api.Metadata {
 		meta.Scopes = append(meta.Scopes, api.Surface(raw))
 	}
 	if meta.Scopes == nil {
-		meta.Scopes = []api.Surface{api.SurfaceCanvas}
+		meta.Scopes = []api.Surface{api.Surface("canvas")}
 	}
 	if meta.Execution == "" {
 		meta.Execution = "declarative"

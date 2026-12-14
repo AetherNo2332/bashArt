@@ -1,4 +1,4 @@
-package wire
+package internal
 
 import (
 	"context"
@@ -7,8 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	api "bashart/backend/capability/protocol/api"
-	perr "bashart/backend/capability/provider/api"
+	api "bashart/backend/capability/provider/api"
 )
 
 // Deps selects one explicit audio adapter kind.
@@ -28,7 +27,7 @@ func New(deps Deps) (*Adapter, error) {
 	case "openai", "async", "doubao-tts":
 		return &Adapter{kind: kind}, nil
 	default:
-		return nil, fmt.Errorf("%w: audio kind %q", perr.ErrUnsupportedKind, deps.Kind)
+		return nil, fmt.Errorf("%w: audio kind %q", api.ErrUnsupportedKind, deps.Kind)
 	}
 }
 
@@ -47,7 +46,7 @@ func (a *Adapter) Metadata() api.Metadata {
 func (a *Adapter) BuildCreate(_ context.Context, c api.RequestContext) (api.RequestSpec, error) {
 	r := c.Request
 	if strings.TrimSpace(r.Model) == "" {
-		return api.RequestSpec{}, fmt.Errorf("%w: model is required", perr.ErrInvalidRequest)
+		return api.RequestSpec{}, fmt.Errorf("%w: model is required", api.ErrInvalidRequest)
 	}
 	text := strings.TrimSpace(r.Prompt)
 	if text == "" {
@@ -91,7 +90,7 @@ func (a *Adapter) parse(body []byte) (api.CreateResult, error) {
 	var root map[string]any
 	if err := json.Unmarshal(body, &root); err != nil {
 		if len(body) == 0 {
-			return api.CreateResult{}, fmt.Errorf("%w: empty audio response", perr.ErrInvalidResponse)
+			return api.CreateResult{}, fmt.Errorf("%w: empty audio response", api.ErrInvalidResponse)
 		}
 		return api.CreateResult{Status: "succeeded", Result: &api.Result{Audios: []api.MediaReference{{
 			Kind: "audio", DataURL: "data:audio/mpeg;base64," + base64.StdEncoding.EncodeToString(body),
@@ -108,9 +107,9 @@ func (a *Adapter) parse(body []byte) (api.CreateResult, error) {
 	}
 	if status == "" {
 		if message := errorMessage(root); message != "" {
-			return api.CreateResult{}, fmt.Errorf("%w: %s", perr.ErrInvalidResponse, message)
+			return api.CreateResult{}, fmt.Errorf("%w: %s", api.ErrInvalidResponse, message)
 		}
-		return api.CreateResult{}, fmt.Errorf("%w: audio response has no audio or task id", perr.ErrInvalidResponse)
+		return api.CreateResult{}, fmt.Errorf("%w: audio response has no audio or task id", api.ErrInvalidResponse)
 	}
 	out := api.CreateResult{TaskID: id, Status: api.Status(status), Message: errorMessage(root)}
 	if len(audios) > 0 {
@@ -217,10 +216,10 @@ func errorMessage(root map[string]any) string {
 // BuildPoll implements protocol.Adapter.
 func (a *Adapter) BuildPoll(_ context.Context, c api.PollContext) (api.RequestSpec, error) {
 	if a.kind != "async" {
-		return api.RequestSpec{}, fmt.Errorf("%w: %s audio is synchronous and has no poll request", perr.ErrInvalidRequest, a.kind)
+		return api.RequestSpec{}, fmt.Errorf("%w: %s audio is synchronous and has no poll request", api.ErrInvalidRequest, a.kind)
 	}
 	if strings.TrimSpace(c.TaskID) == "" {
-		return api.RequestSpec{}, fmt.Errorf("%w: task id is required", perr.ErrInvalidRequest)
+		return api.RequestSpec{}, fmt.Errorf("%w: task id is required", api.ErrInvalidRequest)
 	}
 	return api.RequestSpec{Method: "GET", Path: "/v1/audio/generations/" + strings.TrimSpace(c.TaskID)}, nil
 }
@@ -237,10 +236,10 @@ func (a *Adapter) ParsePoll(_ context.Context, _ api.PollContext, body []byte) (
 // BuildCancel implements protocol.Adapter.
 func (a *Adapter) BuildCancel(_ context.Context, c api.PollContext) (api.RequestSpec, error) {
 	if a.kind != "async" {
-		return api.RequestSpec{}, fmt.Errorf("%w: %s audio is synchronous", perr.ErrInvalidRequest, a.kind)
+		return api.RequestSpec{}, fmt.Errorf("%w: %s audio is synchronous", api.ErrInvalidRequest, a.kind)
 	}
 	if strings.TrimSpace(c.TaskID) == "" {
-		return api.RequestSpec{}, fmt.Errorf("%w: task id is required", perr.ErrInvalidRequest)
+		return api.RequestSpec{}, fmt.Errorf("%w: task id is required", api.ErrInvalidRequest)
 	}
 	return api.RequestSpec{Method: "DELETE", Path: "/v1/audio/generations/" + strings.TrimSpace(c.TaskID)}, nil
 }

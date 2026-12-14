@@ -93,6 +93,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, item, err)
 	case strings.HasPrefix(path, "/admin/channel-models/") && r.Method == http.MethodDelete:
 		id := strings.TrimPrefix(path, "/admin/channel-models/")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
+			return
+		}
 		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeleteChannelModel(r.Context(), actor, id))
 	case path == "/admin/price-tiers" && r.Method == http.MethodPost:
 		var body api.PriceTier
@@ -103,6 +107,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, item, err)
 	case strings.HasPrefix(path, "/admin/price-tiers/") && r.Method == http.MethodDelete:
 		id := strings.TrimPrefix(path, "/admin/price-tiers/")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
+			return
+		}
 		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeletePriceTier(r.Context(), actor, id))
 	case path == "/admin/channels" || path == "/admin/channel-models" || path == "/admin/price-tiers":
 		w.Header().Set("Allow", "GET, POST, PUT, DELETE")

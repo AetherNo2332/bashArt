@@ -20,6 +20,7 @@ import (
 // api.MediaProber. It has no state of its own: every mutable fact is behind an
 // injected port, so a second Module over the same ports is the same capability.
 type Module struct {
+	store    api.Store
 	quota    *quota.T
 	ingest   *ingest.T
 	access   *access.T
@@ -148,6 +149,7 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	return &Module{
+		store:    deps.Store,
 		quota:    quotaT,
 		ingest:   ingestT,
 		access:   accessT,
@@ -156,6 +158,20 @@ func New(deps api.Deps) (*Module, error) {
 		probe:    probeT,
 		catalog:  catalogT,
 	}, nil
+}
+
+// Resource reads one owned resource row for trusted consumer adapters. It is a
+// concrete assembly-facing method, not a replacement for the signed-URL
+// ResourceManager contract: it never returns a URL or object key to a client.
+func (m *Module) Resource(ctx context.Context, userID, resourceID string) (api.Resource, error) {
+	resource, err := m.store.Resource(ctx, userID, resourceID)
+	if err != nil {
+		return api.Resource{}, err
+	}
+	if resource.ID == "" || resource.UserID != userID {
+		return api.Resource{}, api.ErrNotFound
+	}
+	return resource, nil
 }
 
 // ReserveUpload checks quota and records the reservation of one upload.

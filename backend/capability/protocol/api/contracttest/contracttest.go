@@ -15,6 +15,9 @@ type memoryAdapter struct {
 }
 
 func (m memoryAdapter) Metadata() api.Metadata { return m.meta }
+func (m memoryAdapter) Options() map[string]map[string]any {
+	return map[string]map[string]any{"ratio": {"values": []string{"16:9", "1:1"}, "default": "16:9"}}
+}
 func (m memoryAdapter) BuildCreate(context.Context, api.RequestContext) (api.RequestSpec, error) {
 	return api.RequestSpec{}, errors.New("not used")
 }
@@ -34,7 +37,7 @@ func (m memoryAdapter) BuildCancel(context.Context, api.PollContext) (api.Reques
 func adapter(id string, capability api.Capability, enabled bool, aliases ...string) api.Adapter {
 	return memoryAdapter{api.Metadata{
 		ID: id, Version: "1.0.0", Name: id, Categories: []api.Capability{capability},
-		Scopes: []api.Surface{api.SurfaceCanvas}, Enabled: enabled, LegacyAliases: aliases,
+		Scopes: []api.Surface{api.Surface("canvas")}, Enabled: enabled, LegacyAliases: aliases,
 	}}
 }
 
@@ -57,7 +60,7 @@ func Run[T api.Registry](t *testing.T, newRegistry func(api.Deps) (T, error)) {
 		if _, ok := reg.Resolve("missing"); ok {
 			t.Fatal("missing id resolved")
 		}
-		visible := reg.List(api.SurfaceCanvas, api.CapabilityVideo, false)
+		visible := reg.List(api.Surface("canvas"), api.CapabilityVideo, false)
 		if len(visible) != 1 || visible[0].ID != "new-video" {
 			t.Fatalf("visible video list = %+v", visible)
 		}
@@ -66,6 +69,10 @@ func Run[T api.Registry](t *testing.T, newRegistry func(api.Deps) (T, error)) {
 		}
 		if !reg.IsCapability("new-video", api.CapabilityVideo) || reg.IsCapability("off-video", api.CapabilityVideo) {
 			t.Fatal("IsCapability did not respect enabled flag")
+		}
+		optionAdapter, ok := mustResolve(t, reg, "new-video").(api.OptionCapability)
+		if !ok || len(optionAdapter.Options()["ratio"]) == 0 {
+			t.Fatalf("OptionCapability facet was not exposed: %#v", optionAdapter)
 		}
 	})
 	t.Run("duplicate_id_or_alias_is_rejected", func(t *testing.T) {
@@ -80,6 +87,15 @@ func Run[T api.Registry](t *testing.T, newRegistry func(api.Deps) (T, error)) {
 			t.Fatalf("empty metadata = %v", err)
 		}
 	})
+}
+
+func mustResolve(t *testing.T, reg api.Registry, id string) api.Adapter {
+	t.Helper()
+	adapter, ok := reg.Resolve(id)
+	if !ok {
+		t.Fatalf("adapter %q did not resolve", id)
+	}
+	return adapter
 }
 
 // DepsWithManifests is a test-only constructor that keeps api/deps.go names out

@@ -2,7 +2,7 @@ package audio
 
 import (
 	protocolapi "bashart/backend/capability/protocol/api"
-	"bashart/backend/capability/provider/audio/wire"
+	"bashart/backend/capability/provider/audio/internal"
 )
 
 // Deps selects one explicit built-in audio adapter kind.
@@ -12,7 +12,7 @@ type Deps struct {
 
 // New builds the audio adapter (openai, async or doubao-tts).
 func New(deps Deps) (protocolapi.Adapter, error) {
-	adapter, err := wire.New(wire.Deps{Kind: deps.Kind})
+	adapter, err := internal.New(internal.Deps{Kind: deps.Kind})
 	if err != nil {
 		return nil, err
 	}

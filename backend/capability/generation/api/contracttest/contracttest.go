@@ -67,3 +67,7 @@ func Run[T api.Engine](t *testing.T, newEngine func(api.Deps) (T, error)) {
 		}
 	})
 }
+
+// EmptyDeps returns the stateless engine dependency statement without making a
+// capability test spell api.Deps (guard G3).
+func EmptyDeps() api.Deps { return api.Deps{} }

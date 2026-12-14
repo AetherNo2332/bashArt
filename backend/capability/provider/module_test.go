@@ -17,6 +17,7 @@ func TestProviderAdaptersAreExplicitAndCoverAllAxes(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := map[protocolapi.Capability]bool{}
+	optionCapable := false
 	for _, adapter := range module.Adapters() {
 		meta := adapter.Metadata()
 		if meta.ID == "" || meta.Version == "" || !meta.Enabled {
@@ -24,6 +25,9 @@ func TestProviderAdaptersAreExplicitAndCoverAllAxes(t *testing.T) {
 		}
 		for _, capability := range meta.Categories {
 			seen[capability] = true
+		}
+		if facet, ok := adapter.(protocolapi.OptionCapability); ok && len(facet.Options()) > 0 {
+			optionCapable = true
 		}
 	}
 	for _, capability := range []protocolapi.Capability{"text", "image", "video", "audio"} {
@@ -33,5 +37,8 @@ func TestProviderAdaptersAreExplicitAndCoverAllAxes(t *testing.T) {
 	}
 	if len(module.Adapters()) != 3+5+4+3 {
 		t.Fatalf("adapter count = %d, want 15 explicit built-ins", len(module.Adapters()))
+	}
+	if !optionCapable {
+		t.Fatal("no provider adapter exposed the optional OptionCapability facet")
 	}
 }

@@ -10,7 +10,10 @@ import (
 	"bashart/backend/capability/logicalmodel/api"
 )
 
-type fakeDirectory struct{ models []api.LogicalModel }
+type fakeDirectory struct {
+	models    []api.LogicalModel
+	revisions map[string]api.Revision
+}
 
 func (f *fakeDirectory) Model(context.Context, string) (api.LogicalModel, error) {
 	return api.LogicalModel{}, api.ErrNotFound
@@ -26,7 +29,10 @@ func (f *fakeDirectory) ModelByCode(_ context.Context, code string) (api.Logical
 func (f *fakeDirectory) Models(context.Context, bool) ([]api.LogicalModel, error) {
 	return f.models, nil
 }
-func (f *fakeDirectory) Revision(context.Context, string) (api.Revision, error) {
+func (f *fakeDirectory) Revision(_ context.Context, id string) (api.Revision, error) {
+	if revision, ok := f.revisions[id]; ok {
+		return revision, nil
+	}
 	return api.Revision{ID: "r1", CapabilitySpecJSON: "{}"}, nil
 }
 func (f *fakeDirectory) Routes(context.Context, string) ([]api.Route, error) { return nil, nil }
@@ -34,7 +40,13 @@ func (f *fakeDirectory) PriceSKUs(context.Context, string) ([]api.PriceSKU, erro
 	return nil, nil
 }
 
-type fakeAdmin struct{ calls int }
+type fakeAdmin struct {
+	calls             int
+	publishCalls      int
+	publishedID       string
+	publishedSpec     string
+	publishedDefaults string
+}
 
 func (f *fakeAdmin) CreateModel(context.Context, string, api.LogicalModel) (api.LogicalModel, error) {
 	f.calls++
@@ -44,8 +56,10 @@ func (f *fakeAdmin) UpdateModel(context.Context, string, api.LogicalModel) (api.
 	return api.LogicalModel{}, nil
 }
 func (f *fakeAdmin) ArchiveModel(context.Context, string, string) error { return nil }
-func (f *fakeAdmin) PublishRevision(context.Context, string, string, string, string) (api.Revision, error) {
-	return api.Revision{}, nil
+func (f *fakeAdmin) PublishRevision(_ context.Context, _ string, modelID, spec, defaults string) (api.Revision, error) {
+	f.publishCalls++
+	f.publishedID, f.publishedSpec, f.publishedDefaults = modelID, spec, defaults
+	return api.Revision{ID: "r2", LogicalModelID: modelID, Version: 2, CapabilitySpecJSON: spec, DefaultOptionsJSON: defaults}, nil
 }
 func (f *fakeAdmin) SaveRoute(context.Context, string, api.Route) (api.Route, error) {
 	return api.Route{}, nil
@@ -56,7 +70,7 @@ func (f *fakeAdmin) SavePriceSKU(context.Context, string, api.PriceSKU) (api.Pri
 }
 func (f *fakeAdmin) DeletePriceSKU(context.Context, string, string) error { return nil }
 
-type fakeGroups struct{}
+type fakeGroups struct{ deleteErr error }
 
 func (f *fakeGroups) Create(context.Context, string, api.UserGroup) (api.UserGroup, error) {
 	return api.UserGroup{}, nil
@@ -64,7 +78,7 @@ func (f *fakeGroups) Create(context.Context, string, api.UserGroup) (api.UserGro
 func (f *fakeGroups) Update(context.Context, string, api.UserGroup) (api.UserGroup, error) {
 	return api.UserGroup{}, nil
 }
-func (f *fakeGroups) Delete(context.Context, string, string) error { return nil }
+func (f *fakeGroups) Delete(context.Context, string, string) error { return f.deleteErr }
 func (f *fakeGroups) Group(context.Context, string) (api.UserGroup, error) {
 	return api.UserGroup{}, nil
 }
@@ -108,5 +122,65 @@ func TestAdminWriteRequiresAuthorizationBeforeMutation(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden || admin.calls != 0 {
 		t.Fatalf("status=%d calls=%d", rec.Code, admin.calls)
+	}
+}
+
+func TestPublicModelDetailReadsActiveRevision(t *testing.T) {
+	model := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true, ActiveRevisionID: "r1"}
+	dir := &fakeDirectory{models: []api.LogicalModel{model}, revisions: map[string]api.Revision{
+		"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`},
+	}}
+	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "", http.ErrNoCookie
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/models/video-x", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `"code":"video-x"`) || !strings.Contains(body, `"capability_spec_json":"{\"capability\":\"video\"}"`) {
+		t.Fatalf("status=%d body=%s", rec.Code, body)
+	}
+}
+
+func TestAdminPublishRevisionAcceptsJSONBody(t *testing.T) {
+	admin := &fakeAdmin{}
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Groups: &fakeGroups{},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/admin/logical-models/m1/revisions",
+		strings.NewReader(`{"capability_spec_json":{"capability":"video","operations":["text_to_video"]},"default_options_json":{"videoSeconds":5}}`))
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || admin.publishCalls != 1 || admin.publishedID != "m1" ||
+		!strings.Contains(admin.publishedSpec, `"operations":["text_to_video"]`) ||
+		!strings.Contains(admin.publishedDefaults, `"videoSeconds":5`) {
+		t.Fatalf("status=%d admin=%+v body=%s", rec.Code, admin, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"id":"r2"`) || !strings.Contains(rec.Body.String(), `"version":2`) {
+		t.Fatalf("publish response = %s", rec.Body.String())
+	}
+}
+
+func TestAdminDeleteDefaultGroupReturnsConflict(t *testing.T) {
+	groups := &fakeGroups{deleteErr: api.ErrDefaultGroupProtected}
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: &fakeAdmin{}, Groups: groups,
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/admin/user-groups/g-default", nil))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "default user group cannot be deleted") {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminDeleteRejectsExtraPathSegments(t *testing.T) {
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: &fakeAdmin{}, Groups: &fakeGroups{},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
+	for _, path := range []string{"/admin/logical-routes/r1/extra", "/admin/logical-price-skus/s1/extra"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s status=%d body=%s", path, rec.Code, rec.Body.String())
+		}
 	}
 }

@@ -323,11 +323,11 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 	}
 
 	// generation GEN-01..03 + fail-closed profile freeze.
-	refs, err := generation.ParseTaskReferences([]byte(`{"referenceImages":[{"resourceId":"first","role":"first-frame"},{"resourceId":"last","role":"last-frame"},{"resourceId":"style","role":"reference"}]}`))
+	refs, err := generationMod.ParseReferences([]byte(`{"referenceImages":[{"resourceId":"first","role":"first-frame"},{"resourceId":"last","role":"last-frame"},{"resourceId":"style","role":"reference"}]}`))
 	if err != nil || len(refs) != 3 {
 		t.Fatalf("parse task references = %+v err=%v", refs, err)
 	}
-	if refs[0].Role != "first_frame" || refs[1].Role != "last_frame" || generation.ReferenceGroupKey(refs[2]) != "referenceImages" {
+	if refs[0].Role != "first_frame" || refs[1].Role != "last_frame" || generationMod.ReferenceGroupKey(refs[2]) != "referenceImages" {
 		t.Fatalf("role-aware refs = %+v", refs)
 	}
 	derived, err := generationMod.DeriveVideoOperation(refs, spec.Operations)

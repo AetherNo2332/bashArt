@@ -44,7 +44,10 @@ func (m *memoryAttempts) LatestAttempt(_ context.Context, taskID string, run int
 	}
 	return latest, nil
 }
-func (m *memoryAttempts) UpdateAttempt(_ context.Context, a api.RouteAttempt) error {
+func (m *memoryAttempts) UpdateAttempt(_ context.Context, a api.RouteAttempt, expected api.DispatchState) error {
+	if current, ok := m.byID[a.ID]; !ok || current.DispatchState != expected {
+		return api.ErrConflict
+	}
 	m.byID[a.ID] = a
 	return nil
 }
@@ -89,12 +92,12 @@ func TestRecover_StaleWorkerUncertaintyRule(t *testing.T) {
 	ctx := context.Background()
 	_, _ = ops.Start(ctx, api.RouteAttempt{ID: "a1", TaskID: "t1", RouteRun: 0, AttemptNumber: 1})
 	_ = store.UpdateAttempt(ctx, api.RouteAttempt{ID: "a1", TaskID: "t1", RouteRun: 0, AttemptNumber: 1,
-		DispatchState: api.DispatchSubmissionUnknown, ProviderRequestID: ""})
+		DispatchState: api.DispatchSubmissionUnknown, ProviderRequestID: ""}, api.DispatchNotSent)
 	if _, _, err := ops.Recover(ctx, "t1", 0, 2); !errors.Is(err, api.ErrRouteDispatchUncertain) {
 		t.Fatalf("attempts>1 with no provider id = %v", err)
 	}
 	_ = store.UpdateAttempt(ctx, api.RouteAttempt{ID: "a1", TaskID: "t1", RouteRun: 0, AttemptNumber: 1,
-		DispatchState: api.DispatchAccepted, ProviderRequestID: "provider-1"})
+		DispatchState: api.DispatchAccepted, ProviderRequestID: "provider-1"}, api.DispatchSubmissionUnknown)
 	got, skip, err := ops.Recover(ctx, "t1", 0, 2)
 	if err != nil || !skip || got.ProviderRequestID != "provider-1" {
 		t.Fatalf("accepted recovery = %+v skip=%v err=%v", got, skip, err)

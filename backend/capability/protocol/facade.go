@@ -39,7 +39,6 @@ const (
 	CapabilityAudio = api.CapabilityAudio
 
 	SurfaceAdminSystemChannel = api.SurfaceAdminSystemChannel
-	SurfaceCanvas             = api.SurfaceCanvas
 
 	StatusPending    = api.StatusPending
 	StatusProcessing = api.StatusProcessing

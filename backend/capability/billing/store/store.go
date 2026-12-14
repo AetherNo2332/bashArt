@@ -748,6 +748,11 @@ type sqlDB struct {
 // WrapSQL adapts a standard library connection pool to the store port.
 func WrapSQL(conn *sql.DB, dialect Dialect) DB { return &sqlDB{conn: conn, dialect: dialect} }
 
+// WrapTx adapts an already-open transaction to the same store port. Its Atomic
+// joins the caller's transaction, which lets the task submission compose the
+// billing reserve with task, binding and idempotency inserts in one unit.
+func WrapTx(tx *sql.Tx, _ Dialect) DB { return &sqlTx{tx: tx} }
+
 func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
 	res, err := s.conn.ExecContext(ctx, statement, args...)
 	if err != nil {

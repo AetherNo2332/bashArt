@@ -86,6 +86,9 @@ func TestTextAdaptersRejectUnknownKindMalformedBodyAndPoll(t *testing.T) {
 	if _, err := a.BuildPoll(context.Background(), api.PollContext{TaskID: "x"}); !errors.Is(err, perr.ErrInvalidRequest) {
 		t.Fatalf("synchronous poll = %v", err)
 	}
+	if _, err := a.BuildCancel(context.Background(), api.PollContext{}); !errors.Is(err, perr.ErrInvalidRequest) {
+		t.Fatalf("synchronous cancel = %v, want provider ErrInvalidRequest", err)
+	}
 	spec, _ := a.BuildCreate(context.Background(), api.RequestContext{Request: api.GenerationRequest{Model: "m", Messages: []api.Message{{Role: "user", Content: "hi"}}}})
 	raw, _ := json.Marshal(spec.Body)
 	if len(raw) == 0 {

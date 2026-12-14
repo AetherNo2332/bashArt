@@ -364,9 +364,16 @@ func (m *Memory) LatestAttempt(_ context.Context, taskID string, routeRun int) (
 }
 
 // UpdateAttempt implements api.Store.
-func (m *Memory) UpdateAttempt(_ context.Context, attempt api.RouteAttempt) error {
+func (m *Memory) UpdateAttempt(_ context.Context, attempt api.RouteAttempt, expected api.DispatchState) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	current, ok := m.attempts[attempt.ID]
+	if !ok {
+		return api.ErrNotFound
+	}
+	if current.DispatchState != expected {
+		return fmt.Errorf("%w: %w: dispatch state changed concurrently", api.ErrConflict, api.ErrRouteDispatchUncertain)
+	}
 	m.attempts[attempt.ID] = attempt
 	return nil
 }

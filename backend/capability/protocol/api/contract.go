@@ -6,7 +6,7 @@ package api
 import "context"
 
 // Capability is the generation axis a protocol adapter serves.
-type Capability string
+type Capability = string
 
 const (
 	CapabilityText  Capability = "text"
@@ -16,15 +16,14 @@ const (
 )
 
 // Surface is a consumer surface on which a protocol may be selected.
-type Surface string
+type Surface = string
 
 const (
 	SurfaceAdminSystemChannel Surface = "admin.system-channel"
-	SurfaceCanvas             Surface = "canvas"
 )
 
 // Status is the normalized asynchronous lifecycle state.
-type Status string
+type Status = string
 
 const (
 	StatusPending    Status = "pending"
@@ -35,7 +34,7 @@ const (
 )
 
 // MediaReference is one provider-neutral input or output media reference.
-type MediaReference struct {
+type MediaReference = struct {
 	ID       string         `json:"id,omitempty"`
 	URL      string         `json:"url,omitempty"`
 	DataURL  string         `json:"dataUrl,omitempty"`
@@ -49,7 +48,7 @@ type MediaReference struct {
 }
 
 // OutputOptions is the provider-neutral output projection.
-type OutputOptions struct {
+type OutputOptions = struct {
 	Count         int            `json:"count,omitempty"`
 	Duration      int            `json:"duration,omitempty"`
 	AspectRatio   string         `json:"aspectRatio,omitempty"`
@@ -65,13 +64,13 @@ type OutputOptions struct {
 }
 
 // Message is one chat message.
-type Message struct {
+type Message = struct {
 	Role    string `json:"role"`
 	Content any    `json:"content"`
 }
 
 // GenerationRequest is the shared provider-neutral request.
-type GenerationRequest struct {
+type GenerationRequest = struct {
 	Capability      Capability                `json:"capability,omitempty"`
 	Model           string                    `json:"model"`
 	Prompt          string                    `json:"prompt,omitempty"`
@@ -96,13 +95,13 @@ type GenerationRequest struct {
 }
 
 // RequestContext is the create-request input.
-type RequestContext struct {
+type RequestContext = struct {
 	BaseURL string
 	Request GenerationRequest
 }
 
 // PollContext is the poll/cancel input.
-type PollContext struct {
+type PollContext = struct {
 	BaseURL  string
 	Model    string
 	Request  GenerationRequest
@@ -111,7 +110,7 @@ type PollContext struct {
 }
 
 // RequestFilePart describes one multipart input.
-type RequestFilePart struct {
+type RequestFilePart = struct {
 	Name      string
 	Filename  string
 	MIMEType  string
@@ -120,7 +119,7 @@ type RequestFilePart struct {
 
 // RequestSpec is a fully described relative upstream request. Credentials are
 // injected by the trusted host, never by an adapter.
-type RequestSpec struct {
+type RequestSpec = struct {
 	Method      string              `json:"method"`
 	Path        string              `json:"path"`
 	OriginPath  bool                `json:"originPath,omitempty"`
@@ -132,7 +131,7 @@ type RequestSpec struct {
 }
 
 // Result is the normalized result payload.
-type Result struct {
+type Result = struct {
 	Images    []MediaReference `json:"images,omitempty"`
 	Videos    []MediaReference `json:"videos,omitempty"`
 	Audios    []MediaReference `json:"audios,omitempty"`
@@ -142,7 +141,7 @@ type Result struct {
 }
 
 // CreateResult is the normalized create response.
-type CreateResult struct {
+type CreateResult = struct {
 	TaskID  string  `json:"taskId,omitempty"`
 	Status  Status  `json:"status"`
 	Result  *Result `json:"result,omitempty"`
@@ -151,7 +150,7 @@ type CreateResult struct {
 }
 
 // PollResult is the normalized poll response.
-type PollResult struct {
+type PollResult = struct {
 	TaskID  string  `json:"taskId,omitempty"`
 	Status  Status  `json:"status"`
 	Result  *Result `json:"result,omitempty"`
@@ -160,7 +159,7 @@ type PollResult struct {
 }
 
 // Metadata describes an installed protocol adapter.
-type Metadata struct {
+type Metadata = struct {
 	ID                      string       `json:"id"`
 	Version                 string       `json:"version"`
 	Name                    string       `json:"name"`
@@ -178,14 +177,14 @@ type Metadata struct {
 }
 
 // AgentRequestContext is the optional tool-capable text request.
-type AgentRequestContext struct {
+type AgentRequestContext = struct {
 	BaseURL string
 	Model   string
 	Request map[string]any
 }
 
 // AgentResult is the normalized tool-capable text response.
-type AgentResult struct {
+type AgentResult = struct {
 	Text      string
 	Reasoning string
 	ToolCalls []map[string]any
@@ -216,6 +215,14 @@ type AgentAdapter interface {
 // AgentCapability declares whether the agent facet is usable.
 type AgentCapability interface {
 	AgentAvailable() bool
+}
+
+// OptionCapability is the optional display-metadata facet for model options.
+// Keys are flattened option names (for example ratio, duration or voice); each
+// value carries machine-readable values, optional labels, numeric bounds,
+// default and required keys. It is advisory metadata, never a validation bypass.
+type OptionCapability interface {
+	Options() map[string]map[string]any
 }
 
 // ResultAdapter resolves an authenticated binary result.

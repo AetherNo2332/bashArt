@@ -172,6 +172,34 @@ func QuoteVideo(req api.QuoteRequest) (api.Quote, error) {
 	return quote, nil
 }
 
+// QuoteImage prices image generation as unit price times image count and then
+// applies the same multiplier fusion as the other capabilities.
+func QuoteImage(req api.QuoteRequest) (api.Quote, error) {
+	if strings.TrimSpace(req.Capability) != "image" {
+		return api.Quote{}, fmt.Errorf("%w: capability %q is not image", api.ErrInvalidRequest, req.Capability)
+	}
+	if req.TokenMicrocredits.Sign() < 0 {
+		return api.Quote{}, fmt.Errorf("%w: image unit price must be >= 0", api.ErrInvalidRequest)
+	}
+	count := int64(req.ImageCount)
+	if count == 0 {
+		count = 1
+	}
+	if count < 1 || count > 20 {
+		return api.Quote{}, fmt.Errorf("%w: image count must be 1..20", api.ErrInvalidRequest)
+	}
+	multiplier, err := CombineMultiplier(req.BaseMultiplierBPS, req.MultiplierBPS)
+	if err != nil {
+		return api.Quote{}, err
+	}
+	quote := api.Quote{Capability: "image", MultiplierBPS: multiplier}
+	quote.Lines = append(quote.Lines, line("image", count, req.TokenMicrocredits))
+	if err := finish(&quote, multiplier); err != nil {
+		return api.Quote{}, err
+	}
+	return quote, nil
+}
+
 // finish sums the component lines, applies the multiplier and appends the
 // multiplier row so the breakdown always adds up to the total.
 func finish(quote *api.Quote, multiplierBPS int64) error {
