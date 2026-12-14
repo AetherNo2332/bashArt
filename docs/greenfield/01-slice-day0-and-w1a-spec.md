@@ -2,8 +2,8 @@
 
 > **执行方**：`dsh`（DeepSeek Harness）  
 > **目标仓库**：`D:\DevProjects\bashArt-greenfield`（全新绿地建设；`D:/DevProjects/pr10-agent-sdk-v2` 为只读参考源码库）  
-> **上游总图**：[00-overall-construction-map.md](docs/greenfield/00-overall-construction-map.md)  
-> **约束来源**：`D:/DevProjects/pr10-agent-sdk-v2` 远端分支 `origin/codex/greenfield-design-docs-pr12` 中的 `docs/design/domain-package-discipline-2026-12-14.md`（§0–§10）及本地已确认的用户裁决。
+> **上游总图**：[00-overall-construction-map.md](00-overall-construction-map.md)  
+> **约束来源**：[domain-package-discipline-2026-12-14.md](../design/gen2/domain-package-discipline-2026-12-14.md)（PR12 §0–§10）及本地已确认的用户裁决。
 
 ---
 
