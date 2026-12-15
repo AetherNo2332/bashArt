@@ -33,15 +33,11 @@ type level struct {
 }
 
 type fakeSettings struct {
-	storage, history, system level
+	storage, system level
 }
 
 func (f *fakeSettings) StorageSetting(_ context.Context, _ string) (string, string, string, bool, error) {
 	return f.storage.bucket, f.storage.endpoint, f.storage.cdn, f.storage.ok, f.storage.err
-}
-
-func (f *fakeSettings) UserHistory(_ context.Context, _ string) (string, string, string, bool, error) {
-	return f.history.bucket, f.history.endpoint, f.history.cdn, f.history.ok, f.history.err
 }
 
 func (f *fakeSettings) System(_ context.Context) (string, string, string, bool, error) {
@@ -61,7 +57,6 @@ func newAccess(t *testing.T, res *fakeResources, set *fakeSettings, now time.Tim
 	inner, err := New(Deps{
 		Resources:      res,
 		StorageSetting: set.StorageSetting,
-		UserHistory:    set.UserHistory,
 		System:         set.System,
 		Now:            func() time.Time { return now },
 		SealKey:        sealKey(),
@@ -82,7 +77,6 @@ func TestNew_RequiresPortsAndA32ByteKey(t *testing.T) {
 	if _, err := New(Deps{
 		Resources:      &fakeResources{},
 		StorageSetting: set.StorageSetting,
-		UserHistory:    set.UserHistory,
 		System:         set.System,
 		Now:            time.Now,
 		SealKey:        []byte("short"),
@@ -216,5 +210,51 @@ func TestSign_RejectsUnknownModeAndMissingPlayback(t *testing.T) {
 	}
 	if _, err := inner.Sign(ctx, "u1", "r1", "playback"); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("missing playback object accepted: %v", err)
+	}
+}
+
+// D12: Slice 1 has no user storage-history source, so the second level is
+// deleted. The fallback that remains is StorageSetting -> System; this replaces
+// the planned three-level test.
+func TestStorageLookup_TwoLevels(t *testing.T) {
+	windowStart := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/k1"},
+	}}
+	ctx := context.Background()
+
+	// Level 1 (the storage setting) wins over the system default.
+	both := &fakeSettings{
+		storage: level{bucket: "b1", endpoint: "https://oss-1.example.com", cdn: "https://cdn-1.example.com", ok: true},
+		system:  level{bucket: "b2", endpoint: "https://oss-2.example.com", cdn: "https://cdn-2.example.com", ok: true},
+	}
+	first := newAccess(t, res, both, windowStart)
+	got, err := first.Sign(ctx, "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign with storage setting: %v", err)
+	}
+	// The two configured levels disagree about the location, so the CDN base of
+	// the storage setting is cleared and its endpoint/bucket wins.
+	if !strings.HasPrefix(got.URL, "https://oss-1.example.com/b1/objects/u1/k1?d=") {
+		t.Fatalf("storage setting not preferred: %s", got.URL)
+	}
+
+	// Level 1 absent: the system default is the fallback.
+	systemOnly := &fakeSettings{
+		system: level{bucket: "b2", endpoint: "https://oss-2.example.com", cdn: "https://cdn-2.example.com", ok: true},
+	}
+	second := newAccess(t, res, systemOnly, windowStart)
+	got, err = second.Sign(ctx, "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign with system setting: %v", err)
+	}
+	if !strings.HasPrefix(got.URL, "https://cdn-2.example.com/objects/u1/k1?d=") {
+		t.Fatalf("system level not used: %s", got.URL)
+	}
+
+	// No level configured at all: fail closed with ErrNotFound.
+	none := newAccess(t, res, &fakeSettings{}, windowStart)
+	if _, err := none.Sign(ctx, "u1", "r1", "file"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("no storage level configured: want ErrNotFound, got %v", err)
 	}
 }

@@ -44,6 +44,20 @@ func (m *memoryLocal) Read(_ context.Context, path string) ([]byte, error) {
 	return body, nil
 }
 
+func (m *memoryLocal) ReadHead(_ context.Context, path string, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		return nil, context.Canceled
+	}
+	body, ok := m.blobs[path]
+	if !ok {
+		return nil, context.Canceled
+	}
+	if int64(len(body)) > limit {
+		body = body[:limit]
+	}
+	return body, nil
+}
+
 func (m *memoryLocal) Remove(_ context.Context, path string) error {
 	delete(m.blobs, path)
 	return nil

@@ -1,8 +1,11 @@
 package assets
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
@@ -62,7 +65,7 @@ func TestNew_RequiresEveryPort(t *testing.T) {
 func TestTwoInstancesShareQuotaAndChunkSessions(t *testing.T) {
 	ctx := context.Background()
 	fake, deps := contracttest.NewFake()
-	fake.States["u1"] = contracttest.State{Granted: 1 << 40}
+	fake.States["u1"] = contracttest.State{Granted: 32 << 20}
 	total := int64(16 << 20)
 
 	instanceA, err := New(deps)
@@ -192,4 +195,31 @@ func TestTwoInstancesShareTheDeletionOutbox(t *testing.T) {
 
 func contains(haystack, needle string) bool {
 	return len(needle) == 0 || strings.Contains(haystack, needle)
+}
+
+// Image probing is part of the probe budget: a PNG/JPEG/GIF within 32 MiB is
+// probed for its dimensions, an image above the 32 MiB ceiling is refused before
+// any decode.
+func TestProbe_ImageDimensionsAndThe32MBCeiling(t *testing.T) {
+	_, deps := contracttest.NewFake()
+	module, err := New(deps)
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 32, 24))); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	info, err := module.Probe(buf.Bytes())
+	if err != nil {
+		t.Fatalf("probe png: %v", err)
+	}
+	if info.Container != "image:png" || info.Width != 32 || info.Height != 24 || info.NeedsTranscode {
+		t.Fatalf("image info = %+v", info)
+	}
+	big := make([]byte, (32<<20)+1)
+	copy(big, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+	if _, err := module.Probe(big); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("image above 32 MiB accepted: %v", err)
+	}
 }

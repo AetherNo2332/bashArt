@@ -50,30 +50,40 @@ func TestTimestamp_RoundTripsAndSorts(t *testing.T) {
 }
 
 func TestPartsJSON_RoundTripsBothShapes(t *testing.T) {
-	doc, err := PartsJSON([]int32{2, 0, 1}, 16<<20)
+	sizes := map[int32]int64{0: 4 << 20, 1: 8 << 20, 2: 4 << 20}
+	doc, err := PartsJSON([]int32{2, 0, 1}, sizes, 16<<20)
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-	parts, received, err := DecodeParts(doc)
+	if !strings.Contains(doc, `"sizes"`) {
+		t.Fatalf("encoded document has no per-part sizes: %s", doc)
+	}
+	parts, decodedSizes, received, err := DecodeParts(doc)
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(parts) != 3 || received != 16<<20 {
-		t.Fatalf("decoded = %v %d", parts, received)
+	if len(parts) != 3 || received != 16<<20 || len(decodedSizes) != 3 || decodedSizes[1] != 8<<20 || decodedSizes[0] != 4<<20 {
+		t.Fatalf("decoded = %v %v %d", parts, decodedSizes, received)
 	}
 	// The column default is a bare array.
-	parts, received, err = DecodeParts("[]")
-	if err != nil || len(parts) != 0 || received != 0 {
-		t.Fatalf("empty array = %v %d %v", parts, received, err)
+	parts, decodedSizes, received, err = DecodeParts("[]")
+	if err != nil || len(parts) != 0 || len(decodedSizes) != 0 || received != 0 {
+		t.Fatalf("empty array = %v %v %d %v", parts, decodedSizes, received, err)
 	}
-	parts, _, err = DecodeParts("[0,1]")
+	parts, _, _, err = DecodeParts("[0,1]")
 	if err != nil || len(parts) != 2 {
 		t.Fatalf("index array = %v %v", parts, err)
 	}
-	if _, _, err := DecodeParts("{bad"); err == nil {
+	if _, _, _, err := DecodeParts("{bad"); err == nil {
 		t.Fatal("garbage parts accepted")
 	}
-	if nilDoc, err := PartsJSON(nil, 0); err != nil || !strings.Contains(nilDoc, `"parts":[]`) {
+	// An object written before per-part sizes existed still decodes; its sizes
+	// are simply unknown.
+	parts, decodedSizes, received, err = DecodeParts(`{"parts":[0],"received":10}`)
+	if err != nil || len(parts) != 1 || len(decodedSizes) != 0 || received != 10 {
+		t.Fatalf("legacy document = %v %v %d %v", parts, decodedSizes, received, err)
+	}
+	if nilDoc, err := PartsJSON(nil, nil, 0); err != nil || !strings.Contains(nilDoc, `"parts":[]`) || strings.Contains(nilDoc, `"sizes"`) {
 		t.Fatalf("nil parts = %q %v", nilDoc, err)
 	}
 }

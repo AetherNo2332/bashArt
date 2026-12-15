@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"bashart/backend/capability/billing/api"
+	billingorder "bashart/backend/capability/billing/order"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
@@ -895,5 +897,379 @@ func TestSQLite_ProfilesLookupBindsOnceAndRecordsCommissionOnce(t *testing.T) {
 	}
 	if created := textValue(t, db, `SELECT created_at FROM referral_commissions WHERE reference_key = ?`, commission.ReferenceKey); created != queryTime(fixedAt) {
 		t.Fatalf("commission created_at = %q, want the injected clock", created)
+	}
+}
+
+// TestQuoteSnapshot_RoundTrips is the real-database proof that every new usage
+// and pricing snapshot field survives Insert -> Get and Update -> Get. The
+// second half reads the raw columns so a field the SQL forgot to write cannot
+// pass through an in-memory struct.
+func TestQuoteSnapshot_RoundTrips(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	at := fixedAt
+	draft := api.Order{
+		ID: "snap-1", UserID: "u1", Capability: "text", Status: "reserved",
+		BillingMode: "token", UsageAvailable: true,
+		ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(3000), MultiplierBPS: 12000,
+		PriceTierID: "tier-a", PriceTierVersion: 7, UserGroup: "pro", PriceCurrency: "USD",
+		VideoFormulaTokens: 123, ReferenceVideoDurationMillis: 5000, ReferenceVideoPixels: 921600,
+		InputTokens: 11, OutputTokens: 22, CachedTokens: 3, CacheWriteTokens: 4, ActualDurationMillis: 555,
+		RefundIdempotencyKey: "refund-key-1", ProviderReqID: "prov-1",
+		IdempotencyKey: "k-snap", CreatedAt: at, UpdatedAt: at,
+	}
+	draft.ReservedMicrocredits = bigOf(4000)
+	draft.CurrencyRateMicrocredits = bigOf(720_000)
+	draft.InputTokenPriceMicrocredits = bigOf(2)
+	draft.OutputTokenPriceMicrocredits = bigOf(8)
+	draft.CachedTokenPriceMicrocredits = bigOf(1)
+	draft.CacheWriteTokenPriceMicrocredits = bigOf(3)
+	draft.UnitPriceMicrocredits = bigOf(9)
+
+	stored, created, err := s.Insert(ctx, draft)
+	if err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	if !created || stored.ID != draft.ID {
+		t.Fatalf("insert created=%v id=%q", created, stored.ID)
+	}
+
+	loaded, err := s.Get(ctx, draft.ID)
+	if err != nil {
+		t.Fatalf("get after insert: %v", err)
+	}
+	if loaded.BillingMode != "token" || !loaded.UsageAvailable {
+		t.Fatalf("mode/usage = %q/%v, want token/true", loaded.BillingMode, loaded.UsageAvailable)
+	}
+	if loaded.PriceTierID != "tier-a" || loaded.PriceTierVersion != 7 || loaded.UserGroup != "pro" || loaded.PriceCurrency != "USD" {
+		t.Fatalf("tier snapshot = %q/%d/%q/%q", loaded.PriceTierID, loaded.PriceTierVersion, loaded.UserGroup, loaded.PriceCurrency)
+	}
+	if loaded.CurrencyRateMicrocredits.Int64() != 720_000 {
+		t.Fatalf("currency rate = %s, want 720000", loaded.CurrencyRateMicrocredits.String())
+	}
+	if loaded.VideoFormulaTokens != 123 || loaded.ReferenceVideoDurationMillis != 5000 || loaded.ReferenceVideoPixels != 921600 {
+		t.Fatalf("video reference = %d/%d/%d", loaded.VideoFormulaTokens, loaded.ReferenceVideoDurationMillis, loaded.ReferenceVideoPixels)
+	}
+	if loaded.InputTokens != 11 || loaded.OutputTokens != 22 || loaded.CachedTokens != 3 || loaded.CacheWriteTokens != 4 || loaded.ActualDurationMillis != 555 {
+		t.Fatalf("usage = %d/%d/%d/%d/%d", loaded.InputTokens, loaded.OutputTokens, loaded.CachedTokens, loaded.CacheWriteTokens, loaded.ActualDurationMillis)
+	}
+	if loaded.RefundIdempotencyKey != "refund-key-1" || loaded.ProviderReqID != "prov-1" {
+		t.Fatalf("string snapshot = %q/%q", loaded.RefundIdempotencyKey, loaded.ProviderReqID)
+	}
+	if loaded.InputTokenPriceMicrocredits.Int64() != 2 || loaded.OutputTokenPriceMicrocredits.Int64() != 8 ||
+		loaded.CachedTokenPriceMicrocredits.Int64() != 1 || loaded.CacheWriteTokenPriceMicrocredits.Int64() != 3 ||
+		loaded.UnitPriceMicrocredits.Int64() != 9 {
+		t.Fatalf("price snapshot = %d/%d/%d/%d/%d",
+			loaded.InputTokenPriceMicrocredits.Int64(), loaded.OutputTokenPriceMicrocredits.Int64(),
+			loaded.CachedTokenPriceMicrocredits.Int64(), loaded.CacheWriteTokenPriceMicrocredits.Int64(),
+			loaded.UnitPriceMicrocredits.Int64())
+	}
+	if loaded.ReservedMicrocredits.Int64() != 4000 || loaded.ChargeLimitMicrocredits.Int64() != 3000 ||
+		!loaded.ChargeLimitSet || loaded.MultiplierBPS != 12000 {
+		t.Fatalf("legacy snapshot = reserved %s limit %s set=%v bps=%d",
+			loaded.ReservedMicrocredits.String(), loaded.ChargeLimitMicrocredits.String(), loaded.ChargeLimitSet, loaded.MultiplierBPS)
+	}
+
+	// Raw columns on the inserted row.
+	if got := textValue(t, db, `SELECT billing_mode FROM billing_orders WHERE id = ?`, draft.ID); got != "token" {
+		t.Fatalf("stored billing_mode = %q", got)
+	}
+	if got := intValue(t, db, `SELECT usage_available FROM billing_orders WHERE id = ?`, draft.ID); got != 1 {
+		t.Fatalf("stored usage_available = %d, want 1", got)
+	}
+	if got := textValue(t, db, `SELECT user_group FROM billing_orders WHERE id = ?`, draft.ID); got != "pro" {
+		t.Fatalf("stored user_group = %q", got)
+	}
+	if got := intValue(t, db, `SELECT currency_rate_microcredits FROM billing_orders WHERE id = ?`, draft.ID); got != 720_000 {
+		t.Fatalf("stored currency_rate_microcredits = %d", got)
+	}
+	if got := intValue(t, db, `SELECT unit_price_microcredits FROM billing_orders WHERE id = ?`, draft.ID); got != 9 {
+		t.Fatalf("stored unit_price_microcredits = %d", got)
+	}
+	if got := intValue(t, db, `SELECT reference_video_pixels FROM billing_orders WHERE id = ?`, draft.ID); got != 921600 {
+		t.Fatalf("stored reference_video_pixels = %d", got)
+	}
+
+	// Update changes every new column; the row must read back with the new
+	// values, not the insert defaults.
+	updated := loaded
+	updated.Status = "settled"
+	updated.BillingMode = "fixed"
+	updated.UsageAvailable = false
+	updated.MultiplierBPS = 9000
+	updated.ChargeLimitSet = false
+	updated.ChargeLimitMicrocredits = bigOf(0)
+	updated.PriceTierID, updated.PriceTierVersion = "tier-b", 8
+	updated.UserGroup, updated.PriceCurrency = "team", "EUR"
+	updated.CurrencyRateMicrocredits = bigOf(1_000_000)
+	updated.VideoFormulaTokens, updated.ReferenceVideoDurationMillis, updated.ReferenceVideoPixels = 456, 6000, 307200
+	updated.InputTokens, updated.OutputTokens, updated.CachedTokens, updated.CacheWriteTokens, updated.ActualDurationMillis = 1111, 2222, 333, 444, 9876
+	updated.RefundIdempotencyKey = "refund-key-2"
+	updated.InputTokenPriceMicrocredits = bigOf(5)
+	updated.OutputTokenPriceMicrocredits = bigOf(11)
+	updated.CachedTokenPriceMicrocredits = bigOf(2)
+	updated.CacheWriteTokenPriceMicrocredits = bigOf(6)
+	updated.UnitPriceMicrocredits = bigOf(13)
+	updated.ActualMicrocredits = bigOf(777)
+	updated.RefundedMicrocredits = bigOf(111)
+	updated.SettledAt = fixedAt.Add(time.Minute)
+	updated.UpdatedAt = fixedAt.Add(time.Minute)
+
+	if _, err := s.Update(ctx, updated, "reserved"); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	reloaded, err := s.Get(ctx, draft.ID)
+	if err != nil {
+		t.Fatalf("get after update: %v", err)
+	}
+	if reloaded.Status != "settled" || reloaded.BillingMode != "fixed" || reloaded.UsageAvailable {
+		t.Fatalf("updated header = %q/%q/%v", reloaded.Status, reloaded.BillingMode, reloaded.UsageAvailable)
+	}
+	if reloaded.MultiplierBPS != 9000 || reloaded.ChargeLimitSet {
+		t.Fatalf("updated multiplier/limit flag = %d/%v", reloaded.MultiplierBPS, reloaded.ChargeLimitSet)
+	}
+	if reloaded.PriceTierID != "tier-b" || reloaded.PriceTierVersion != 8 || reloaded.UserGroup != "team" || reloaded.PriceCurrency != "EUR" {
+		t.Fatalf("updated tier snapshot = %q/%d/%q/%q", reloaded.PriceTierID, reloaded.PriceTierVersion, reloaded.UserGroup, reloaded.PriceCurrency)
+	}
+	if reloaded.CurrencyRateMicrocredits.Int64() != 1_000_000 {
+		t.Fatalf("updated currency rate = %s", reloaded.CurrencyRateMicrocredits.String())
+	}
+	if reloaded.VideoFormulaTokens != 456 || reloaded.ReferenceVideoDurationMillis != 6000 || reloaded.ReferenceVideoPixels != 307200 {
+		t.Fatalf("updated video reference = %d/%d/%d", reloaded.VideoFormulaTokens, reloaded.ReferenceVideoDurationMillis, reloaded.ReferenceVideoPixels)
+	}
+	if reloaded.InputTokens != 1111 || reloaded.OutputTokens != 2222 || reloaded.CachedTokens != 333 || reloaded.CacheWriteTokens != 444 || reloaded.ActualDurationMillis != 9876 {
+		t.Fatalf("updated usage = %d/%d/%d/%d/%d", reloaded.InputTokens, reloaded.OutputTokens, reloaded.CachedTokens, reloaded.CacheWriteTokens, reloaded.ActualDurationMillis)
+	}
+	if reloaded.RefundIdempotencyKey != "refund-key-2" {
+		t.Fatalf("updated refund idempotency key = %q", reloaded.RefundIdempotencyKey)
+	}
+	if reloaded.InputTokenPriceMicrocredits.Int64() != 5 || reloaded.OutputTokenPriceMicrocredits.Int64() != 11 ||
+		reloaded.CachedTokenPriceMicrocredits.Int64() != 2 || reloaded.CacheWriteTokenPriceMicrocredits.Int64() != 6 ||
+		reloaded.UnitPriceMicrocredits.Int64() != 13 {
+		t.Fatalf("updated price snapshot = %d/%d/%d/%d/%d",
+			reloaded.InputTokenPriceMicrocredits.Int64(), reloaded.OutputTokenPriceMicrocredits.Int64(),
+			reloaded.CachedTokenPriceMicrocredits.Int64(), reloaded.CacheWriteTokenPriceMicrocredits.Int64(),
+			reloaded.UnitPriceMicrocredits.Int64())
+	}
+	if reloaded.ActualMicrocredits.Int64() != 777 || reloaded.RefundedMicrocredits.Int64() != 111 {
+		t.Fatalf("updated actual/refunded = %s/%s", reloaded.ActualMicrocredits.String(), reloaded.RefundedMicrocredits.String())
+	}
+	if !reloaded.SettledAt.Equal(fixedAt.Add(time.Minute)) || !reloaded.UpdatedAt.Equal(fixedAt.Add(time.Minute)) {
+		t.Fatalf("updated timestamps = %v/%v", reloaded.SettledAt, reloaded.UpdatedAt)
+	}
+
+	// Every new column of the updated row, read straight from SQL.
+	var (
+		gotMode, gotTier, gotGroup, gotCurrency, gotRefundKey string
+		gotUsage, gotBPS, gotActual, gotRefunded              int64
+		gotInTokens, gotOutTokens, gotCached, gotCacheWrite   int64
+		gotDuration, gotRate, gotVideoTokens                  int64
+		gotRefDuration, gotRefPixels                          int64
+		gotInPrice, gotOutPrice, gotCachedPrice               int64
+		gotCacheWritePrice, gotUnitPrice                      int64
+		gotTierVersion                                        int64
+	)
+	if err := db.QueryRowContext(ctx, `SELECT billing_mode, usage_available, multiplier_basis_points,
+		actual_microcredits, refunded_microcredits, input_tokens, output_tokens, cached_tokens,
+		cache_write_tokens, actual_duration_ms, refund_idempotency_key, price_tier_id, price_tier_version,
+		user_group, price_currency, currency_rate_microcredits, video_formula_tokens,
+		reference_video_duration_ms, reference_video_pixels, input_token_price_microcredits,
+		output_token_price_microcredits, cached_token_price_microcredits,
+		cache_write_token_price_microcredits, unit_price_microcredits
+		FROM billing_orders WHERE id = ?`, draft.ID).Scan(
+		&gotMode, &gotUsage, &gotBPS, &gotActual, &gotRefunded, &gotInTokens, &gotOutTokens,
+		&gotCached, &gotCacheWrite, &gotDuration, &gotRefundKey, &gotTier, &gotTierVersion,
+		&gotGroup, &gotCurrency, &gotRate, &gotVideoTokens, &gotRefDuration, &gotRefPixels,
+		&gotInPrice, &gotOutPrice, &gotCachedPrice, &gotCacheWritePrice, &gotUnitPrice,
+	); err != nil {
+		t.Fatalf("read raw snapshot: %v", err)
+	}
+	if gotMode != "fixed" || gotUsage != 0 || gotBPS != 9000 || gotActual != 777 || gotRefunded != 111 {
+		t.Fatalf("raw header = %q/%d/%d/%d/%d", gotMode, gotUsage, gotBPS, gotActual, gotRefunded)
+	}
+	if gotInTokens != 1111 || gotOutTokens != 2222 || gotCached != 333 || gotCacheWrite != 444 || gotDuration != 9876 {
+		t.Fatalf("raw usage = %d/%d/%d/%d/%d", gotInTokens, gotOutTokens, gotCached, gotCacheWrite, gotDuration)
+	}
+	if gotRefundKey != "refund-key-2" || gotTier != "tier-b" || gotTierVersion != 8 || gotGroup != "team" || gotCurrency != "EUR" {
+		t.Fatalf("raw strings = %q/%q/%d/%q/%q", gotRefundKey, gotTier, gotTierVersion, gotGroup, gotCurrency)
+	}
+	if gotRate != 1_000_000 || gotVideoTokens != 456 || gotRefDuration != 6000 || gotRefPixels != 307200 {
+		t.Fatalf("raw video/rate = %d/%d/%d/%d", gotRate, gotVideoTokens, gotRefDuration, gotRefPixels)
+	}
+	if gotInPrice != 5 || gotOutPrice != 11 || gotCachedPrice != 2 || gotCacheWritePrice != 6 || gotUnitPrice != 13 {
+		t.Fatalf("raw prices = %d/%d/%d/%d/%d", gotInPrice, gotOutPrice, gotCachedPrice, gotCacheWritePrice, gotUnitPrice)
+	}
+}
+
+// newOrderFacade wires the real order facade over the real SQLite store.
+func newOrderFacade(t *testing.T, s *S) *billingorder.T {
+	t.Helper()
+	seq := 0
+	inner, err := billingorder.New(billingorder.Deps{
+		Orders: s, Ledger: s, Inspector: s,
+		Now: fixedClock,
+		NewID: func() (string, error) {
+			seq++
+			return fmt.Sprintf("order-id-%03d", seq), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("order facade: %v", err)
+	}
+	return inner
+}
+
+// TestSettle_RealSQLiteMovesBalanceAndRefundsDifference runs reserve + token
+// settle (charge-limit truncation, difference refund) through the real order
+// facade and the real migrated SQLite store, then reads back the order row,
+// the account row and both ledger rows straight from SQL.
+func TestSettle_RealSQLiteMovesBalanceAndRefundsDifference(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	if _, applied, err := s.Apply(ctx, api.LedgerEntry{
+		ID: "grant-1", UserID: "u1", EntryType: "admin_grant", ReferenceKey: "seed:grant",
+		AmountMicrocredits: bigOf(1_000_000), CreatedAt: fixedAt,
+	}, bigOf(1_000_000), bigOf(0)); err != nil || !applied {
+		t.Fatalf("seed grant applied=%v err=%v", applied, err)
+	}
+	inner := newOrderFacade(t, s)
+	order, err := inner.Apply(ctx, billingorder.Command{
+		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "real-settle",
+		Microcredits: bigOf(500), ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(300),
+		InputTokenPriceMicrocredits: bigOf(10), OutputTokenPriceMicrocredits: bigOf(2),
+	})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	// input 100*10 + output 100*2 = 1200; the limit truncates it to 300 and the
+	// 200 difference to the 500 hold is refunded.
+	settled, err := inner.Apply(ctx, billingorder.Command{
+		Kind: "settle", OrderID: order.ID, InputTokens: 100, OutputTokens: 100,
+	})
+	if err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 300 ||
+		settled.RefundedMicrocredits.Int64() != 200 || settled.InputTokens != 100 || settled.OutputTokens != 100 {
+		t.Fatalf("settled = %+v", settled)
+	}
+	if got := intValue(t, db, `SELECT actual_microcredits FROM billing_orders WHERE id = ?`, order.ID); got != 300 {
+		t.Fatalf("stored actual = %d, want 300", got)
+	}
+	if got := intValue(t, db, `SELECT refunded_microcredits FROM billing_orders WHERE id = ?`, order.ID); got != 200 {
+		t.Fatalf("stored refunded = %d, want 200", got)
+	}
+	if got := textValue(t, db, `SELECT status FROM billing_orders WHERE id = ?`, order.ID); got != "settled" {
+		t.Fatalf("stored status = %q, want settled", got)
+	}
+	if got := intValue(t, db, `SELECT input_tokens FROM billing_orders WHERE id = ?`, order.ID); got != 100 {
+		t.Fatalf("stored input_tokens = %d, want 100", got)
+	}
+	if got := intValue(t, db, `SELECT available_microcredits FROM credit_accounts WHERE user_id = ?`, "u1"); got != 1_000_000-300 {
+		t.Fatalf("stored available = %d, want %d", got, 1_000_000-300)
+	}
+	if got := intValue(t, db, `SELECT reserved_microcredits FROM credit_accounts WHERE user_id = ?`, "u1"); got != 0 {
+		t.Fatalf("stored reserved = %d, want 0", got)
+	}
+	if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = ?`, order.ID); got != 3 {
+		t.Fatalf("ledger rows for the order = %d, want reserve + settle + settle-refund", got)
+	}
+	if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE reference_key = ?`, "order:"+order.ID+":settle-refund"); got != 1 {
+		t.Fatalf("settle-refund ledger rows = %d, want 1", got)
+	}
+	if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries WHERE reference_key = ?`, "order:"+order.ID+":refund"); got != 0 {
+		t.Fatalf("whole-refund ledger rows = %d, want 0", got)
+	}
+	if got := intValue(t, db, `SELECT amount_microcredits FROM credit_ledger_entries WHERE reference_key = ?`, "order:"+order.ID+":settle-refund"); got != 200 {
+		t.Fatalf("settle-refund amount = %d, want 200", got)
+	}
+}
+
+// TestSettle_LegacyUsageMissingFailsClosed pins the legacy-row guard against a
+// real migrated SQLite database and a hand-written pre-00006 row: the new
+// columns take their documented defaults (billing_mode='token',
+// usage_available=false, tokens 0) with no backfill, and a token Settle is
+// refused as ErrInvalidRequest without writing any state or ledger row.
+func TestSettle_LegacyUsageMissingFailsClosed(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seed(t, db, `INSERT INTO billing_orders
+		(id, user_id, capability, status, multiplier_basis_points, charge_limit_set,
+		 charge_limit_microcredits, reserved_microcredits, actual_microcredits, refunded_microcredits,
+		 created_at, updated_at)
+		VALUES ('legacy-1','u1','text','reserved',10000,FALSE,0,500,0,0,?,?)`,
+		queryTime(fixedAt), queryTime(fixedAt))
+	seed(t, db, `INSERT INTO credit_accounts (user_id, available_microcredits, reserved_microcredits, version)
+		VALUES ('u1', 1000, 500, 1)`)
+
+	// The migration defaults are the proof that an old row is not silently
+	// treated as "zero usage": billing_mode is token and usage_available is false.
+	if got := textValue(t, db, `SELECT billing_mode FROM billing_orders WHERE id = ?`, "legacy-1"); got != "token" {
+		t.Fatalf("legacy billing_mode default = %q, want token", got)
+	}
+	if got := intValue(t, db, `SELECT usage_available FROM billing_orders WHERE id = ?`, "legacy-1"); got != 0 {
+		t.Fatalf("legacy usage_available default = %d, want 0", got)
+	}
+	if got := intValue(t, db, `SELECT input_tokens + output_tokens + cached_tokens + cache_write_tokens + actual_duration_ms FROM billing_orders WHERE id = ?`, "legacy-1"); got != 0 {
+		t.Fatalf("legacy usage columns default = %d, want 0 (no backfill)", got)
+	}
+	legacy, err := s.Get(ctx, "legacy-1")
+	if err != nil {
+		t.Fatalf("get legacy: %v", err)
+	}
+	if legacy.BillingMode != "token" || legacy.UsageAvailable {
+		t.Fatalf("legacy row mode/usage = %q/%v, want token/false", legacy.BillingMode, legacy.UsageAvailable)
+	}
+
+	inner := newOrderFacade(t, s)
+	_, err = inner.Apply(ctx, billingorder.Command{Kind: "settle", OrderID: legacy.ID, OutputTokens: 100})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("legacy settle err = %v, want ErrInvalidRequest", err)
+	}
+	if !strings.Contains(err.Error(), "usage") {
+		t.Fatalf("legacy settle err = %v, want it to name the missing usage", err)
+	}
+	after, err := s.Get(ctx, "legacy-1")
+	if err != nil {
+		t.Fatalf("get after refused settle: %v", err)
+	}
+	if after.Status != "reserved" || after.ActualMicrocredits.Sign() != 0 || after.RefundedMicrocredits.Sign() != 0 || !after.SettledAt.IsZero() {
+		t.Fatalf("a refused legacy settle changed the order: %+v", after)
+	}
+	if got := countRows(t, db, `SELECT COUNT(*) FROM credit_ledger_entries`); got != 0 {
+		t.Fatalf("ledger rows after refused legacy settle = %d, want 0", got)
+	}
+	if got := intValue(t, db, `SELECT available_microcredits FROM credit_accounts WHERE user_id = ?`, "u1"); got != 1000 {
+		t.Fatalf("available after refused legacy settle = %d, want 1000", got)
+	}
+	if got := intValue(t, db, `SELECT reserved_microcredits FROM credit_accounts WHERE user_id = ?`, "u1"); got != 500 {
+		t.Fatalf("reserved after refused legacy settle = %d, want 500", got)
+	}
+	if got := intValue(t, db, `SELECT usage_available FROM billing_orders WHERE id = ?`, "legacy-1"); got != 0 {
+		t.Fatalf("a refused settle backfilled usage_available = %d, want 0", got)
+	}
+
+	// Contrast: a new Reserve writes UsageAvailable=true and billing_mode=token,
+	// so the same facade can settle it normally.
+	fresh, err := inner.Apply(ctx, billingorder.Command{
+		Kind: "reserve", UserID: "u1", Capability: "text", IdempotencyKey: "fresh-usage",
+		Microcredits: bigOf(100), OutputTokenPriceMicrocredits: bigOf(1),
+	})
+	if err != nil {
+		t.Fatalf("reserve fresh: %v", err)
+	}
+	loaded, err := s.Get(ctx, fresh.ID)
+	if err != nil {
+		t.Fatalf("get fresh: %v", err)
+	}
+	if !loaded.UsageAvailable || loaded.BillingMode != "token" {
+		t.Fatalf("fresh reserve mode/usage = %q/%v, want token/true", loaded.BillingMode, loaded.UsageAvailable)
+	}
+	settled, err := inner.Apply(ctx, billingorder.Command{Kind: "settle", OrderID: fresh.ID, OutputTokens: 40})
+	if err != nil {
+		t.Fatalf("settle fresh: %v", err)
+	}
+	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 40 || settled.RefundedMicrocredits.Int64() != 60 {
+		t.Fatalf("fresh settled = %+v, want settled at 40 with 60 refunded", settled)
 	}
 }

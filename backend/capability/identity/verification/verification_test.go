@@ -280,3 +280,166 @@ func TestNew_RequiresEveryPort(t *testing.T) {
 		t.Fatalf("missing entropy accepted: %v", err)
 	}
 }
+
+// TestIssue_PersistsBindingAndRedeemRequiresExactMatch is the code-binding
+// invariant: user, session and credential snapshot are stored on the row and a
+// redeem that carries a different binding (or none at all) is refused without
+// spending an attempt of the real owner's code.
+func TestIssue_PersistsBindingAndRedeemRequiresExactMatch(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	challenge, err := h.verification.Issue(ctx, Request{
+		UserID: "u1", SessionID: "s1", CredentialHash: "cred-1",
+		Target: "alice@example.com", Channel: internal.ChannelEmail, Purpose: internal.PurposeChangeEmail,
+	})
+	if err != nil {
+		t.Fatalf("issue bound code: %v", err)
+	}
+	if challenge.ID != "code-1" || challenge.Purpose != internal.PurposeChangeEmail {
+		t.Fatalf("challenge = %+v", challenge)
+	}
+	if len(h.codes.rows) != 1 {
+		t.Fatalf("stored rows = %d", len(h.codes.rows))
+	}
+	stored := h.codes.rows[0]
+	if stored.UserID != "u1" || stored.SessionID != "s1" || stored.CredentialHash != "cred-1" {
+		t.Fatalf("stored binding = user %q session %q credential %q", stored.UserID, stored.SessionID, stored.CredentialHash)
+	}
+
+	base := Request{
+		Target: "alice@example.com", Channel: internal.ChannelEmail,
+		Purpose: internal.PurposeChangeEmail, Code: "000000",
+	}
+	// No binding at all: an anonymous request cannot redeem an account-bound code.
+	if err := h.verification.Redeem(ctx, base); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("unbound redeem of a bound code = %v, want ErrInvalid", err)
+	}
+	// Wrong user, wrong session and wrong credential each fail.
+	wrongs := []struct {
+		name string
+		req  Request
+	}{
+		{"user", withBinding(base, "u2", "s1", "cred-1")},
+		{"session", withBinding(base, "u1", "s2", "cred-1")},
+		{"credential", withBinding(base, "u1", "s1", "cred-2")},
+		{"empty_credential", withBinding(base, "u1", "s1", "")},
+	}
+	for _, tc := range wrongs {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := h.verification.Redeem(ctx, tc.req); !errors.Is(err, api.ErrInvalid) {
+				t.Fatalf("mismatched binding = %v, want ErrInvalid", err)
+			}
+		})
+	}
+	if h.codes.rows[0].Attempts != 0 || !h.codes.rows[0].UsedAt.IsZero() {
+		t.Fatalf("mismatched bindings spent the owner's attempt: %+v", h.codes.rows[0])
+	}
+
+	right := withBinding(base, "u1", "s1", "cred-1")
+	if err := h.verification.Redeem(ctx, right); err != nil {
+		t.Fatalf("redeem with the exact binding: %v", err)
+	}
+	if err := h.verification.Redeem(ctx, right); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("replay with the exact binding = %v, want ErrInvalid", err)
+	}
+
+	// A reset-style binding has no session: the empty session must match the
+	// row's empty session while the user and credential still have to match.
+	h2 := newHarness(t)
+	if _, err := h2.verification.Issue(ctx, Request{
+		UserID: "u1", CredentialHash: "cred-r",
+		Target: "alice@example.com", Channel: internal.ChannelEmail, Purpose: internal.PurposeResetPassword,
+	}); err != nil {
+		t.Fatalf("issue reset code: %v", err)
+	}
+	resetBase := Request{
+		Target: "alice@example.com", Channel: internal.ChannelEmail,
+		Purpose: internal.PurposeResetPassword, Code: "000000",
+	}
+	if err := h2.verification.Redeem(ctx, Request{
+		UserID: "u1", CredentialHash: "cred-other",
+		Target: resetBase.Target, Channel: resetBase.Channel, Purpose: resetBase.Purpose, Code: resetBase.Code,
+	}); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("reset code with a stale credential = %v, want ErrInvalid", err)
+	}
+	if err := h2.verification.Redeem(ctx, Request{
+		UserID: "u1", CredentialHash: "cred-r",
+		Target: resetBase.Target, Channel: resetBase.Channel, Purpose: resetBase.Purpose, Code: resetBase.Code,
+	}); err != nil {
+		t.Fatalf("reset code with its exact binding: %v", err)
+	}
+}
+
+// TestRedeem_RejectsUnboundCodeForBoundRequest covers the legacy row shape: a
+// code stored without an account binding can never be redeemed by a request
+// that presents one.
+func TestRedeem_RejectsUnboundCodeForBoundRequest(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	h.issue(t, internal.PurposeResetPassword) // unbound row
+	err := h.verification.Redeem(ctx, Request{
+		UserID: "u1", CredentialHash: "cred-1",
+		Target: "alice@example.com", Channel: internal.ChannelEmail,
+		Purpose: internal.PurposeResetPassword, Code: "000000",
+	})
+	if !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("bound request on an unbound code = %v, want ErrInvalid", err)
+	}
+	if h.codes.rows[0].Attempts != 0 || !h.codes.rows[0].UsedAt.IsZero() {
+		t.Fatalf("unbound code was spent by a bound request: %+v", h.codes.rows[0])
+	}
+}
+
+// TestIssue_FakeRunsTheSharedThrottleWithoutStoringOrDelivering proves the fake
+// ticket is not a shortcut: it validates and throttles like a real send, but
+// stores no row, delivers nothing and cannot be redeemed.
+func TestIssue_FakeRunsTheSharedThrottleWithoutStoringOrDelivering(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	request := Request{
+		Target: "ghost@example.com", Channel: internal.ChannelEmail,
+		Purpose: internal.PurposeResetPassword, Fake: true,
+	}
+	challenge, err := h.verification.Issue(ctx, request)
+	if err != nil {
+		t.Fatalf("fake issue: %v", err)
+	}
+	if challenge.ID == "" || challenge.Target != "ghost@example.com" ||
+		challenge.Channel != internal.ChannelEmail || challenge.Purpose != internal.PurposeResetPassword ||
+		challenge.ExpiresAt.IsZero() {
+		t.Fatalf("fake challenge = %+v", challenge)
+	}
+	if len(h.codes.rows) != 0 {
+		t.Fatalf("fake issue stored %d rows", len(h.codes.rows))
+	}
+	if len(h.sender.delivered) != 0 {
+		t.Fatalf("fake issue delivered %d messages", len(h.sender.delivered))
+	}
+	if got := h.counter.counts[internal.CooldownKey(internal.ChannelEmail, "ghost@example.com")]; got != 1 {
+		t.Fatalf("fake issue did not use the shared throttle: cooldown counter = %d", got)
+	}
+	if _, err := h.verification.Issue(ctx, request); !errors.Is(err, api.ErrRateLimited) {
+		t.Fatalf("second fake issue = %v, want ErrRateLimited", err)
+	}
+	if err := h.verification.Redeem(ctx, Request{
+		Target: "ghost@example.com", Channel: internal.ChannelEmail,
+		Purpose: internal.PurposeResetPassword, Code: "000000",
+	}); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("redeeming a fake ticket = %v, want ErrInvalid", err)
+	}
+	// The fake path still rejects a malformed target before minting anything.
+	h2 := newHarness(t)
+	if _, err := h2.verification.Issue(ctx, Request{
+		Target: "not-an-email", Channel: internal.ChannelEmail,
+		Purpose: internal.PurposeResetPassword, Fake: true,
+	}); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("fake issue with a malformed target = %v, want ErrInvalid", err)
+	}
+}
+
+func withBinding(base Request, userID, sessionID, credentialHash string) Request {
+	base.UserID = userID
+	base.SessionID = sessionID
+	base.CredentialHash = credentialHash
+	return base
+}

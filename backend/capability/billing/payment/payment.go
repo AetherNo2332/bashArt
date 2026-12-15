@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/billing/api"
@@ -21,6 +22,13 @@ const (
 	MaxNotifyBodyBytes = 1 << 20
 	// MaxExportRows is the reconciliation export cap.
 	MaxExportRows = 10000
+	// PendingPaymentTTL is the lifetime of an unpaid checkout before the
+	// maintenance close expires it and releases its stock.
+	PendingPaymentTTL = internal.PendingPaymentTTL
+	// StatusPending and StatusClosed are the two checkout statuses the close
+	// operation moves between.
+	StatusPending = internal.StatusPending
+	StatusClosed  = internal.StatusClosed
 )
 
 // payments is the payment_orders port.
@@ -28,6 +36,8 @@ type payments interface {
 	Create(ctx context.Context, order api.PaymentOrder) (api.PaymentOrder, bool, error)
 	Find(ctx context.Context, provider, providerOrderID string) (api.PaymentOrder, error)
 	Advance(ctx context.Context, order api.PaymentOrder, expectedStatus string) (api.PaymentOrder, error)
+	CommitPaid(ctx context.Context, order api.PaymentOrder, expectedStatus string, entry api.LedgerEntry) (api.PaymentOrder, error)
+	PaidOn(ctx context.Context, day string) ([]api.PaymentOrder, error)
 }
 
 // shop reads the top-up product.
@@ -48,18 +58,20 @@ type patrol interface {
 	RecordReconciliation(ctx context.Context, report api.ReconcileReport) error
 }
 
-// ledger is the balance-movement port.
-type ledger interface {
-	Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error)
+// referrals is the referral commission seam: payment never reads the referral
+// tables, it hands the paid order to the referral facade, which resolves the
+// binding and credits the commission through the same ledger.
+type referrals interface {
+	CommissionForOrder(ctx context.Context, orderID, referredUserID string, baseMicrocredits big.Int) error
 }
 
 // Deps is the payment's own dependency statement.
 type Deps struct {
-	Payments payments
-	Shop     shop
-	Gateway  gateway
-	Patrol   patrol
-	Ledger   ledger
+	Payments  payments
+	Shop      shop
+	Gateway   gateway
+	Patrol    patrol
+	Referrals referrals
 	// Provider is the active provider name (config comes from the assembly
 	// step, never from the environment).
 	Provider string
@@ -69,20 +81,20 @@ type Deps struct {
 
 // T is the payment facade.
 type T struct {
-	payments payments
-	shop     shop
-	gateway  gateway
-	patrol   patrol
-	ledger   ledger
-	provider string
-	now      func() time.Time
-	newID    func() (string, error)
+	payments  payments
+	shop      shop
+	gateway   gateway
+	patrol    patrol
+	referrals referrals
+	provider  string
+	now       func() time.Time
+	newID     func() (string, error)
 }
 
 // New validates the ports and freezes them.
 func New(deps Deps) (*T, error) {
-	if deps.Payments == nil || deps.Shop == nil || deps.Gateway == nil || deps.Patrol == nil || deps.Ledger == nil {
-		return nil, internal.Invalid("payment: Deps.Payments, Deps.Shop, Deps.Gateway, Deps.Patrol and Deps.Ledger are required")
+	if deps.Payments == nil || deps.Shop == nil || deps.Gateway == nil || deps.Patrol == nil || deps.Referrals == nil {
+		return nil, internal.Invalid("payment: Deps.Payments, Deps.Shop, Deps.Gateway, Deps.Patrol and Deps.Referrals are required")
 	}
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, internal.Invalid("payment: Deps.Now and Deps.NewID are required")
@@ -91,14 +103,14 @@ func New(deps Deps) (*T, error) {
 		return nil, internal.Invalid("payment: Deps.Provider is required")
 	}
 	return &T{
-		payments: deps.Payments,
-		shop:     deps.Shop,
-		gateway:  deps.Gateway,
-		patrol:   deps.Patrol,
-		ledger:   deps.Ledger,
-		provider: deps.Provider,
-		now:      deps.Now,
-		newID:    deps.NewID,
+		payments:  deps.Payments,
+		shop:      deps.Shop,
+		gateway:   deps.Gateway,
+		patrol:    deps.Patrol,
+		referrals: deps.Referrals,
+		provider:  deps.Provider,
+		now:       deps.Now,
+		newID:     deps.NewID,
 	}, nil
 }
 
@@ -116,6 +128,18 @@ func (t *T) CreateOrder(ctx context.Context, userID, productID, idempotencyKey s
 	}
 	if !product.Active {
 		return api.PaymentOrder{}, internal.NotFound("payment: product %s is not on sale", productID)
+	}
+	// D10 keeps the product model complete (kind, storage bytes/days, per-user
+	// cap), but the storage entitlement write belongs to capability/assets and
+	// needs a cross-capability grant port (additive, expiring grants). Until
+	// that port exists a storage product is refused before any order or stock
+	// is written rather than charging the user for an entitlement nobody grants.
+	switch product.Kind {
+	case "", internal.ProductKindCredits:
+	case internal.ProductKindStorage:
+		return api.PaymentOrder{}, internal.Invalid("payment: storage product %s is not on sale until the assets storage-grant port is wired", productID)
+	default:
+		return api.PaymentOrder{}, internal.Invalid("payment: product %s has unknown kind %q", productID, product.Kind)
 	}
 	active, err := t.patrol.ActivePayments(ctx, userID)
 	if err != nil {
@@ -185,7 +209,7 @@ func (t *T) HandleNotify(ctx context.Context, notification api.Notification) (ap
 	}
 	switch parsed.Status {
 	case internal.StatusPaid:
-		return t.credit(ctx, order)
+		return t.credit(ctx, order, parsed)
 	case internal.StatusClosed, internal.StatusFailed:
 		return t.close(ctx, order)
 	default:
@@ -195,6 +219,7 @@ func (t *T) HandleNotify(ctx context.Context, notification api.Notification) (ap
 
 // Reconcile compares one day of provider settlements with the stored orders.
 func (t *T) Reconcile(ctx context.Context, day string) (api.ReconcileReport, error) {
+	day = strings.TrimSpace(day)
 	if err := internal.ValidateDay(day); err != nil {
 		return api.ReconcileReport{}, err
 	}
@@ -203,39 +228,78 @@ func (t *T) Reconcile(ctx context.Context, day string) (api.ReconcileReport, err
 		return api.ReconcileReport{}, err
 	}
 	if len(settlements) > MaxExportRows {
-		settlements = settlements[:MaxExportRows]
+		return api.ReconcileReport{}, internal.LimitExceeded("payment: %d provider settlements exceed the %d-row cap; narrow the day window", len(settlements), MaxExportRows)
 	}
 	runID, err := t.newID()
 	if err != nil {
 		return api.ReconcileReport{}, err
 	}
 	report := api.ReconcileReport{
-		Day:     day,
-		RunID:   runID,
-		Checked: int64(len(settlements)),
-		Items:   make([]string, 0, len(settlements)),
+		Day:   day,
+		RunID: runID,
+		Items: make([]string, 0, len(settlements)),
 	}
+	seenProviderOrders := make(map[string]bool, len(settlements))
 	for _, settlement := range settlements {
 		order, findErr := t.payments.Find(ctx, t.provider, settlement.ProviderOrderID)
-		if findErr != nil {
-			report.Items = append(report.Items, internal.Item(internal.KindMissingOrder, "", settlement.ProviderOrderID+"|"+findErr.Error()))
-			report.Mismatched++
-			continue
+		if findErr != nil && !errors.Is(findErr, api.ErrNotFound) {
+			// A store failure must abort the run: continuing would mark the
+			// provider row missing_order and also let the local-to-provider pass
+			// flag the same order missing_local. An ErrNotFound from a custom
+			// adapter is treated like the zero order (Classify reports it).
+			return api.ReconcileReport{}, internal.StoreError(findErr)
 		}
+		seenProviderOrders[strings.TrimSpace(settlement.ProviderOrderID)] = true
 		item, mismatch := internal.Classify(order, settlement)
 		report.Items = append(report.Items, item)
 		if mismatch {
 			report.Mismatched++
 		}
 	}
+	// The local-to-provider direction: a locally paid order of the day that the
+	// provider settlements never mention is a mismatch of its own.
+	paidLocals, err := t.payments.PaidOn(ctx, day)
+	if err != nil {
+		return api.ReconcileReport{}, internal.StoreError(err)
+	}
+	for _, local := range paidLocals {
+		if seenProviderOrders[strings.TrimSpace(local.ProviderOrderID)] {
+			continue
+		}
+		report.Items = append(report.Items, internal.Item(internal.KindMissingLocal, local.ID,
+			"local paid order is absent from the provider settlements"))
+		report.Mismatched++
+	}
+	report.Checked = int64(len(report.Items))
 	if err := t.patrol.RecordReconciliation(ctx, report); err != nil {
 		return api.ReconcileReport{}, internal.StoreError(err)
 	}
 	return report, nil
 }
 
-// credit writes the top-up entry once and marks the order paid.
-func (t *T) credit(ctx context.Context, order api.PaymentOrder) (api.PaymentOrder, error) {
+// credit writes the top-up entry once and marks the order paid. The paid
+// callback must prove the amount, currency and trade number; the order update,
+// the ledger entry and the provider-trade uniqueness commit in one transaction
+// (CommitPaid). After a successful credit the referral commission is attempted
+// through the referral facade: the commission is idempotent per order, so a
+// retried callback repairs a transient commission failure.
+func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notification) (api.PaymentOrder, error) {
+	if err := internal.ValidatePaidEvidence(order, parsed); err != nil {
+		return api.PaymentOrder{}, err
+	}
+	tradeNo := strings.TrimSpace(parsed.TradeNo)
+	if order.Status == internal.StatusPaid {
+		if order.TradeNo != "" && order.TradeNo != tradeNo {
+			return api.PaymentOrder{}, internal.Invalid("payment: order %s is already paid under trade_no %q, refusing trade_no %q", order.ID, order.TradeNo, tradeNo)
+		}
+		if err := t.commission(ctx, order); err != nil {
+			return api.PaymentOrder{}, err
+		}
+		return order, nil
+	}
+	if order.Status != internal.StatusPending {
+		return api.PaymentOrder{}, internal.Invalid("payment: order %s is %s and cannot be credited from a paid callback", order.ID, order.Status)
+	}
 	now := t.now().UTC()
 	id, err := t.newID()
 	if err != nil {
@@ -251,30 +315,50 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder) (api.PaymentOrde
 		CreatedAt:    now,
 	}
 	entry.AmountMicrocredits = order.CreditedMicrocredits
-	zero := big.Int{}
-	if _, _, err := t.ledger.Apply(ctx, entry, order.CreditedMicrocredits, zero); err != nil {
-		return api.PaymentOrder{}, internal.StoreError(err)
-	}
-	if order.Status == internal.StatusPaid {
-		return order, nil
-	}
+	entry.AvailableDeltaMicrocredits = order.CreditedMicrocredits
 	updated := order
 	updated.Status = internal.StatusPaid
+	updated.TradeNo = tradeNo
+	updated.PaidCents = parsed.PaidCents
 	updated.UpdatedAt = now
-	stored, err := t.payments.Advance(ctx, updated, internal.StatusPending)
+	stored, err := t.payments.CommitPaid(ctx, updated, internal.StatusPending, entry)
 	if err != nil {
-		// A concurrent delivery may have won the transition; the credit above is
-		// already idempotent, so report the stored row instead of failing a
-		// duplicate callback.
+		// A concurrent delivery may have won the transition. If the winner paid
+		// this order with the same trade number, this is the idempotent replay;
+		// otherwise the caller gets the classified refusal.
 		if errors.Is(err, api.ErrIllegalTransition) {
 			current, findErr := t.payments.Find(ctx, updated.Provider, updated.ProviderOrderID)
-			if findErr == nil && current.ID != "" && current.Status == internal.StatusPaid {
+			if findErr == nil && current.ID != "" && current.Status == internal.StatusPaid && current.TradeNo == tradeNo {
+				if commissionErr := t.commission(ctx, current); commissionErr != nil {
+					return api.PaymentOrder{}, commissionErr
+				}
 				return current, nil
 			}
+			return api.PaymentOrder{}, internal.Invalid("payment: order %s is no longer pending; the paid callback was refused", order.ID)
+		}
+		if errors.Is(err, api.ErrInvalidRequest) {
+			return api.PaymentOrder{}, err
 		}
 		return api.PaymentOrder{}, internal.StoreError(err)
 	}
+	if err := t.commission(ctx, stored); err != nil {
+		return api.PaymentOrder{}, err
+	}
 	return stored, nil
+}
+
+// commission hands one paid credits order to the referral seam. It runs after
+// the paid state and the top-up ledger row are committed, so a referral
+// failure never un-credits the top-up; the callback retry re-runs this
+// idempotent step.
+func (t *T) commission(ctx context.Context, order api.PaymentOrder) error {
+	if err := t.referrals.CommissionForOrder(ctx, order.ID, order.UserID, order.CreditedMicrocredits); err != nil {
+		if errors.Is(err, api.ErrStoreUnavailable) || errors.Is(err, api.ErrInvalidRequest) || errors.Is(err, api.ErrNotFound) {
+			return err
+		}
+		return internal.StoreError(err)
+	}
+	return nil
 }
 
 // close closes an unpaid order and returns its stock unit.

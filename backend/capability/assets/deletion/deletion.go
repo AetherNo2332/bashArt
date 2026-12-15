@@ -108,18 +108,20 @@ func New(deps Deps) (*T, error) {
 }
 
 // Delete arbitrates references first, then deletes physical objects before the
-// database rows. A referenced resource aborts the whole call before any object
-// is touched.
+// database rows. A referenced resource is excluded from the batch (reported in
+// Result.Referenced) and every other target still proceeds: the legacy purge
+// semantics keep only the shared resources and never touch their objects. A
+// reference-check error still fails the whole call closed before any delete.
 func (t *T) Delete(ctx context.Context, userID string, resourceIDs []string) (api.DeleteResult, error) {
 	if userID == "" || len(resourceIDs) == 0 {
 		return api.DeleteResult{}, fmt.Errorf("%w: user_id and at least one resource_id are required", api.ErrInvalidInput)
 	}
-	targets, err := t.arbitrate(ctx, userID, resourceIDs)
+	targets, referenced, err := t.arbitrate(ctx, userID, resourceIDs)
 	if err != nil {
 		return api.DeleteResult{}, err
 	}
 	now := t.now()
-	result := api.DeleteResult{}
+	result := api.DeleteResult{Referenced: referenced}
 	for _, resource := range targets {
 		if err := t.objects.Delete(ctx, resource.ObjectKey); err != nil {
 			if jobErr := t.jobs.FailDeletionJob(ctx, t.failedJob(resource, 1, now, err)); jobErr != nil {
@@ -146,7 +148,10 @@ func (t *T) Delete(ctx context.Context, userID string, resourceIDs []string) (ap
 
 // RetryDue claims due jobs with a lease and retries the physical delete. It is
 // the multi-instance sweep: the lease owner is the only instance allowed to work
-// on a job, and the claim is capped at the batch size.
+// on a job, and the claim is capped at the batch size. References are arbitrated
+// again before a retry: a resource that became referenced after the first
+// attempt must survive, so the job stays failed with backoff instead of
+// deleting shared bytes.
 func (t *T) RetryDue(ctx context.Context, owner string, limit int) (int, error) {
 	if owner == "" {
 		return 0, fmt.Errorf("%w: lease owner is required", api.ErrInvalidInput)
@@ -159,26 +164,28 @@ func (t *T) RetryDue(ctx context.Context, owner string, limit int) (int, error) 
 	retried := 0
 	for _, job := range claimed {
 		attempts := job.Attempts + 1
+		referenced, refErr := t.refs.Referenced(ctx, job.ResourceID)
+		if refErr != nil {
+			if jobErr := t.recordFailedAttempt(ctx, job, attempts, now, refErr); jobErr != nil {
+				return retried, internal.StoreError(jobErr)
+			}
+			continue
+		}
+		if referenced {
+			if jobErr := t.recordFailedAttempt(ctx, job, attempts, now,
+				fmt.Errorf("%w: resource %s is referenced", api.ErrReferenced, job.ResourceID)); jobErr != nil {
+				return retried, internal.StoreError(jobErr)
+			}
+			continue
+		}
 		if err := t.objects.Delete(ctx, job.ObjectKey); err != nil {
-			job.Status = statusFailed
-			job.Attempts = attempts
-			job.LastError = err.Error()
-			job.NextAttemptAt = internal.NextAttempt(now, attempts, t.backoffUnit, t.maxShift)
-			job.LeaseOwner = ""
-			job.LeaseExpiresAt = time.Time{}
-			if jobErr := t.jobs.FailDeletionJob(ctx, job); jobErr != nil {
+			if jobErr := t.recordFailedAttempt(ctx, job, attempts, now, err); jobErr != nil {
 				return retried, internal.StoreError(jobErr)
 			}
 			continue
 		}
 		if err := t.rows.DeleteResourceRow(ctx, job.ResourceID); err != nil {
-			job.Status = statusFailed
-			job.Attempts = attempts
-			job.LastError = err.Error()
-			job.NextAttemptAt = internal.NextAttempt(now, attempts, t.backoffUnit, t.maxShift)
-			job.LeaseOwner = ""
-			job.LeaseExpiresAt = time.Time{}
-			if jobErr := t.jobs.FailDeletionJob(ctx, job); jobErr != nil {
+			if jobErr := t.recordFailedAttempt(ctx, job, attempts, now, err); jobErr != nil {
 				return retried, internal.StoreError(jobErr)
 			}
 			continue
@@ -191,11 +198,27 @@ func (t *T) RetryDue(ctx context.Context, owner string, limit int) (int, error) 
 	return retried, nil
 }
 
-// arbitrate loads every target and refuses the whole call when one of them is
-// still referenced.
-func (t *T) arbitrate(ctx context.Context, userID string, resourceIDs []string) ([]api.Resource, error) {
+// recordFailedAttempt closes one retry attempt as failed: it records the cause,
+// bumps attempts, releases the lease and schedules the next attempt with the
+// 2^(min(attempts-1,8)) * 15s backoff.
+func (t *T) recordFailedAttempt(ctx context.Context, job api.DeletionJob, attempts int, now time.Time, cause error) error {
+	job.Status = statusFailed
+	job.Attempts = attempts
+	job.LastError = cause.Error()
+	job.NextAttemptAt = internal.NextAttempt(now, attempts, t.backoffUnit, t.maxShift)
+	job.LeaseOwner = ""
+	job.LeaseExpiresAt = time.Time{}
+	return t.jobs.FailDeletionJob(ctx, job)
+}
+
+// arbitrate loads every target and removes the ones still referenced from the
+// delete set. Referenced resources are returned separately so the caller can
+// report them; they are never touched. A reference-check error aborts the whole
+// call: without knowing whether a resource is shared, nothing may be deleted.
+func (t *T) arbitrate(ctx context.Context, userID string, resourceIDs []string) ([]api.Resource, []string, error) {
 	seen := make(map[string]bool, len(resourceIDs))
 	targets := make([]api.Resource, 0, len(resourceIDs))
+	var referenced []string
 	for _, id := range resourceIDs {
 		if id == "" || seen[id] {
 			continue
@@ -207,18 +230,19 @@ func (t *T) arbitrate(ctx context.Context, userID string, resourceIDs []string) 
 			continue
 		}
 		if err != nil {
-			return nil, internal.StoreError(err)
+			return nil, nil, internal.StoreError(err)
 		}
-		referenced, err := t.refs.Referenced(ctx, id)
+		isReferenced, err := t.refs.Referenced(ctx, id)
 		if err != nil {
-			return nil, internal.StoreError(err)
+			return nil, nil, internal.StoreError(err)
 		}
-		if referenced {
-			return nil, fmt.Errorf("%w: resource %s is referenced", api.ErrReferenced, id)
+		if isReferenced {
+			referenced = append(referenced, id)
+			continue
 		}
 		targets = append(targets, resource)
 	}
-	return targets, nil
+	return targets, referenced, nil
 }
 
 // failedJob builds the failed outbox record of one attempt.

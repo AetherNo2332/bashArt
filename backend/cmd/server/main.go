@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"bashart/backend/assembly"
 	"bashart/backend/cmd/server/infra"
 	"bashart/backend/foundation/outbound"
+	"bashart/backend/migrations"
 )
 
 func main() {
@@ -37,6 +39,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Mail is built before anything else: an invalid SMTP block must stop the
+	// process instead of surfacing as a 503 on the first verification code.
+	mailSender, err := newMailSender(cfg.SMTP)
+	if err != nil {
+		return fmt.Errorf("smtp wiring: %w", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -49,6 +57,12 @@ func run() error {
 			log.Printf("server: close database: %v", err)
 		}
 	}()
+
+	// The schema must exist before any store is built or any request is served.
+	// The dialect is the one configuration selected, not a hard-coded default.
+	if err := applyMigrations(ctx, db, cfg.Database.Driver); err != nil {
+		return err
+	}
 
 	redisClient, err := infra.NewRESPClientFromConfig(cfg.Redis)
 	if err != nil {
@@ -97,6 +111,10 @@ func run() error {
 			GrantKeys:         grantKeys("BASHART_GRANT_KEYS"),
 			AcceptedGrantKeys: grantKeys("BASHART_ACCEPTED_GRANT_KEYS"),
 			Outbound:          outboundClient,
+			MailSender:        mailSender,
+		},
+		Billing: assembly.BillingDeps{
+			Provider: cfg.BillingProvider,
 		},
 	})
 	if err != nil {
@@ -132,6 +150,28 @@ func run() error {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	return nil
+}
+
+// newMailSender turns the SMTP configuration into the IdentityDeps.MailSender
+// port. An unconfigured block yields (nil, nil): identity then keeps its
+// fail-closed 503 path. A configured block yields the adapter's Send method.
+func newMailSender(cfg infra.SMTPConfig) (func(ctx context.Context, to, subject, body string) error, error) {
+	mailer, err := infra.NewSMTPMailer(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if mailer == nil {
+		return nil, nil
+	}
+	return mailer.Send, nil
+}
+
+// applyMigrations is the boot-time schema step: every pending embedded
+// migration is applied (or confirmed applied) before the graph is built. It is
+// a named helper so the startup test exercises the same call main makes, with
+// the dialect taken straight from cfg.Database.Driver.
+func applyMigrations(ctx context.Context, db *sql.DB, dialect string) error {
+	return migrations.ApplyDialect(ctx, db, dialect)
 }
 
 // kvAdapter is the rename layer between the process Redis adapter and the

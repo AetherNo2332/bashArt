@@ -17,7 +17,7 @@ const (
 	detailDotImport         = "dot-import %q is banned: it hides where every name comes from (use an explicit alias)"
 	detailAPIHidesPorts     = "api/ contract package %q may not import %q"
 	detailMigrationsEdge    = "%q may not import %q"
-	detailCmdScope          = "cmd/ %q may not import %q: the process shell reaches assembly/, foundation/ and its own subtree only"
+	detailCmdScope          = "cmd/ %q may not import %q: the process shell reaches assembly/, foundation/, migrations/ and its own subtree only"
 	detailAssemblyInversion = "assembly/ %q may not import %q: the composition root is the top of the graph, not a consumer of cmd/"
 )
 
@@ -79,10 +79,12 @@ func edgeViolation(p *Project, importerRel, importPath string) string {
 		return internalLeak(importerRel, importedRel)
 
 	case ClassCmd:
-		// cmd/ is the process shell: it may reach assembly/, foundation/ and its
-		// own subtree, but never a capability implementation (that is assembly's job).
+		// cmd/ is the process shell: it may reach assembly/, foundation/, its own
+		// subtree and migrations/ (the boot step applies the schema before the
+		// graph is built), but never a capability implementation (that is
+		// assembly's job).
 		switch importedClass {
-		case ClassAssembly, ClassFoundation, ClassCmd:
+		case ClassAssembly, ClassFoundation, ClassCmd, ClassMigrations:
 			return internalLeak(importerRel, importedRel)
 		}
 		return fmtStr(detailCmdScope, importerRel, importPath)

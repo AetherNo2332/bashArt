@@ -61,13 +61,39 @@ func (f *fakeReservations) State(_ context.Context, userID string) (int64, int64
 	return row.used, row.granted, row.overSince, nil
 }
 
-// fakeCounters is a zero-IO api.KV.
+func (f *fakeReservations) Reservation(_ context.Context, userID, uploadKey string) (api.Reservation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.rows {
+		if r.UserID == userID && r.UploadKey == uploadKey {
+			return r, nil
+		}
+	}
+	return api.Reservation{}, api.ErrNotFound
+}
+
+func (f *fakeReservations) Release(_ context.Context, userID, uploadKey string, _ time.Time) (api.Reservation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, r := range f.rows {
+		if r.UserID == userID && r.UploadKey == uploadKey {
+			f.rows = append(f.rows[:i], f.rows[i+1:]...)
+			return r, nil
+		}
+	}
+	return api.Reservation{}, api.ErrNotFound
+}
+
+// fakeCounters is a zero-IO api.KV. hideGet simulates the cross-instance race
+// where the admission read has already happened before another instance's
+// increment lands: Get still reports no usage while Incr sees the shared value.
 type fakeCounters struct {
-	mu      sync.Mutex
-	values  map[string]int64
-	incrErr error
-	next    int64
-	dels    []string
+	mu         sync.Mutex
+	values     map[string]int64
+	incrErr    error
+	dels       []string
+	hideGet    bool
+	incrDeltas []int64
 }
 
 func (f *fakeCounters) Incr(_ context.Context, key string, delta int64, _ time.Duration) (int64, error) {
@@ -76,12 +102,10 @@ func (f *fakeCounters) Incr(_ context.Context, key string, delta int64, _ time.D
 	if f.incrErr != nil {
 		return 0, f.incrErr
 	}
-	if f.next != 0 {
-		return f.next, nil
-	}
 	if f.values == nil {
 		f.values = map[string]int64{}
 	}
+	f.incrDeltas = append(f.incrDeltas, delta)
 	f.values[key] += delta
 	return f.values[key], nil
 }
@@ -89,6 +113,9 @@ func (f *fakeCounters) Incr(_ context.Context, key string, delta int64, _ time.D
 func (f *fakeCounters) Get(_ context.Context, key string) (int64, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.hideGet {
+		return 0, false, nil
+	}
 	v, ok := f.values[key]
 	return v, ok, nil
 }
@@ -169,7 +196,7 @@ func TestCanWrite_AllowsFirstBreachToStartTheGraceWindow(t *testing.T) {
 }
 
 func TestReserve_RefusesDailyBudgetOverflow(t *testing.T) {
-	rows := &fakeReservations{states: map[string]stateRow{"u1": {granted: 1 << 40}}}
+	rows := &fakeReservations{states: map[string]stateRow{"u1": {granted: 1 << 20}}}
 	inner := newQuota(t, rows, &fakeCounters{}, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC), 100)
 	err := func() error {
 		_, err := inner.Reserve(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 101})
@@ -184,19 +211,28 @@ func TestReserve_RefusesDailyBudgetOverflow(t *testing.T) {
 }
 
 func TestReserve_RefusesWhenCounterCrossesBudget(t *testing.T) {
-	rows := &fakeReservations{states: map[string]stateRow{"u1": {granted: 1 << 40}}}
-	// The durable rows are still empty (the request is the first of the day), so
-	// only the shared atomic counter can report the overflow. That is exactly the
-	// cross-instance race the counter exists for.
-	counters := &fakeCounters{values: map[string]int64{}, next: 120}
+	rows := &fakeReservations{states: map[string]stateRow{"u1": {granted: 1 << 20}}}
+	// The read sees no daily usage (the row sum is 0 and hideGet hides the
+	// shared counter), so admission passes. Another instance has already raised
+	// the shared counter to 60; this request's +60 crosses the 100 byte budget
+	// and must roll back by exactly its own increment, keeping the earlier 60
+	// (a Del of the whole day would erase it).
+	key := "assets:quota:day:u1:2026-12-14"
+	counters := &fakeCounters{values: map[string]int64{key: 60}, hideGet: true}
 	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 	inner := newQuota(t, rows, counters, now, 100)
 	_, err := inner.Reserve(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k2", TotalSize: 60})
 	if !errors.Is(err, api.ErrDailyBudgetExceeded) {
 		t.Fatalf("want ErrDailyBudgetExceeded, got %v", err)
 	}
-	if len(counters.dels) == 0 {
-		t.Fatal("rejected reservation did not invalidate the shared counter")
+	if len(counters.incrDeltas) != 2 || counters.incrDeltas[0] != 60 || counters.incrDeltas[1] != -60 {
+		t.Fatalf("counter increments = %v, want [+60 -60]: the overflow rollback branch was not exercised", counters.incrDeltas)
+	}
+	if counters.values[key] != 60 {
+		t.Fatalf("day counter after rollback = %d, want the earlier 60 kept (not wiped)", counters.values[key])
+	}
+	if len(counters.dels) != 0 {
+		t.Fatalf("rejected reservation wiped the whole day counter: %v", counters.dels)
 	}
 	if len(rows.rows) != 0 {
 		t.Fatalf("reservation inserted after the counter refused: %+v", rows.rows)
@@ -204,7 +240,7 @@ func TestReserve_RefusesWhenCounterCrossesBudget(t *testing.T) {
 }
 
 func TestReserve_WritesReservationAndCounter(t *testing.T) {
-	rows := &fakeReservations{states: map[string]stateRow{"u1": {granted: 1 << 40}}}
+	rows := &fakeReservations{states: map[string]stateRow{"u1": {granted: 1 << 20}}}
 	counters := &fakeCounters{values: map[string]int64{}}
 	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 	inner := newQuota(t, rows, counters, now, 1000)
@@ -215,11 +251,116 @@ func TestReserve_WritesReservationAndCounter(t *testing.T) {
 	if got.ID == "" || got.Day != "2026-12-14" || !got.ExpiresAt.After(now) {
 		t.Fatalf("reservation not filled: %+v", got)
 	}
+	if got.UploadKey != "k1" {
+		t.Fatalf("reservation is not bound to the upload: %+v", got)
+	}
 	if len(rows.rows) != 1 || rows.rows[0].Size != 42 {
 		t.Fatalf("row not inserted: %+v", rows.rows)
 	}
 	if counters.values["assets:quota:day:u1:2026-12-14"] != 42 {
 		t.Fatalf("shared counter not incremented: %+v", counters.values)
+	}
+}
+
+func TestReserve_IsIdempotentOnUploadKey(t *testing.T) {
+	rows := &fakeReservations{states: map[string]stateRow{"u1": {granted: 1 << 20}}}
+	counters := &fakeCounters{values: map[string]int64{}}
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	inner := newQuota(t, rows, counters, now, 1000)
+	first, err := inner.Reserve(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 42})
+	if err != nil {
+		t.Fatalf("first reserve: %v", err)
+	}
+	second, err := inner.Reserve(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 42})
+	if err != nil {
+		t.Fatalf("second reserve: %v", err)
+	}
+	if second.ID != first.ID || len(rows.rows) != 1 {
+		t.Fatalf("re-reserve created a second reservation: %+v vs %+v (%d rows)", second, first, len(rows.rows))
+	}
+	if counters.values["assets:quota:day:u1:2026-12-14"] != 42 {
+		t.Fatalf("re-reserve charged the day counter twice: %+v", counters.values)
+	}
+}
+
+func TestReserve_ReplacesAnExpiredReservation(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	key := "assets:quota:day:u1:2026-12-14"
+	rows := &fakeReservations{
+		states: map[string]stateRow{"u1": {granted: 1 << 20}},
+		rows: []api.Reservation{{
+			ID: "old", UserID: "u1", UploadKey: "k1", Size: 30, Day: "2026-12-14",
+			ExpiresAt: now.Add(-time.Minute), CreatedAt: now.Add(-time.Hour),
+		}},
+	}
+	counters := &fakeCounters{values: map[string]int64{key: 30}}
+	inner := newQuota(t, rows, counters, now, 1000)
+	got, err := inner.Reserve(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 50})
+	if err != nil {
+		t.Fatalf("reserve after expiry: %v", err)
+	}
+	if got.ID == "old" || got.Size != 50 {
+		t.Fatalf("expired reservation was not replaced: %+v", got)
+	}
+	if len(rows.rows) != 1 || rows.rows[0].ID == "old" || rows.rows[0].Size != 50 {
+		t.Fatalf("rows after replacement = %+v", rows.rows)
+	}
+	if counters.values[key] != 50 {
+		t.Fatalf("counter after replacing an expired reservation = %d, want 50", counters.values[key])
+	}
+	// Only the expired reservation's 30 was subtracted; the day key was not
+	// deleted (that would also erase bytes consumed earlier today).
+	if len(counters.incrDeltas) != 2 || counters.incrDeltas[0] != -30 || counters.incrDeltas[1] != 50 {
+		t.Fatalf("counter increments = %v, want [-30 +50]", counters.incrDeltas)
+	}
+	if len(counters.dels) != 0 {
+		t.Fatalf("expired replacement deleted the whole day counter: %v", counters.dels)
+	}
+}
+
+func TestReserve_RejectsDifferentSizeForLiveReservation(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	rows := &fakeReservations{
+		states: map[string]stateRow{"u1": {granted: 1 << 20}},
+		rows: []api.Reservation{{
+			ID: "live", UserID: "u1", UploadKey: "k1", Size: 100, Day: "2026-12-14",
+			ExpiresAt: now.Add(time.Hour), CreatedAt: now,
+		}},
+	}
+	counters := &fakeCounters{values: map[string]int64{}}
+	inner := newQuota(t, rows, counters, now, 1000)
+	_, err := inner.Reserve(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 9000})
+	if !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("a live reservation with another size must be ErrInvalidInput, got %v", err)
+	}
+	if len(rows.rows) != 1 || rows.rows[0].Size != 100 {
+		t.Fatalf("reservation rows changed on a size mismatch: %+v", rows.rows)
+	}
+	if len(counters.incrDeltas) != 0 {
+		t.Fatalf("the day counter was charged on a size mismatch: %v", counters.incrDeltas)
+	}
+}
+
+func TestCanWrite_ZeroGrantUsesTheFiniteDefault(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	stale := now.Add(-8 * 24 * time.Hour)
+	rows := &fakeReservations{states: map[string]stateRow{
+		"over":  {used: api.DefaultStorageGrantBytes, granted: 0, overSince: stale},
+		"fresh": {used: 0, granted: 0},
+	}}
+	inner := newQuota(t, rows, &fakeCounters{}, now, 0)
+	if err := inner.CanWrite(context.Background(), "over", 1); !errors.Is(err, api.ErrOverLimit) {
+		t.Fatalf("granted=0 behaved as unlimited: want ErrOverLimit, got %v", err)
+	}
+	if err := inner.CanWrite(context.Background(), "fresh", 1<<20); err != nil {
+		t.Fatalf("a fresh user lost the default base grant: %v", err)
+	}
+	status, err := inner.Status(context.Background(), "fresh")
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if status.GrantedBytes != api.DefaultStorageGrantBytes {
+		t.Fatalf("granted bytes = %d, want the finite default %d", status.GrantedBytes, api.DefaultStorageGrantBytes)
 	}
 }
 
@@ -248,7 +389,7 @@ func TestStatus_ReportsGraceExpiredAndReserved(t *testing.T) {
 
 func TestReserve_WrapsStoreFailure(t *testing.T) {
 	rows := &fakeReservations{
-		states:    map[string]stateRow{"u1": {granted: 1 << 40}},
+		states:    map[string]stateRow{"u1": {granted: 1 << 20}},
 		insertErr: errors.New("disk gone"),
 	}
 	inner := newQuota(t, rows, &fakeCounters{}, time.Now(), 0)

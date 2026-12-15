@@ -141,6 +141,8 @@ func TestApply_WritesTheEntryWithTheAccountSnapshots(t *testing.T) {
 		func() (Rows, error) { return &fakeRows{data: [][]any{{"u1", int64(1000), int64(0), int64(2)}}}, nil },
 		// reference key is new
 		func() (Rows, error) { return &fakeRows{}, nil },
+		// next per-user entry_seq (MAX(entry_seq)+1)
+		func() (Rows, error) { return &fakeRows{data: [][]any{{int64(1)}}}, nil },
 	}
 	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	account, applied, err := inner.Apply(context.Background(), api.LedgerEntry{
@@ -177,6 +179,9 @@ func TestApply_WritesTheEntryWithTheAccountSnapshots(t *testing.T) {
 	if strings.Contains(db.queryOut[1], "FOR UPDATE") {
 		t.Fatalf("the reference probe must not lock a row it may not own: %s", db.queryOut[1])
 	}
+	if !strings.Contains(db.queryOut[2], "MAX(entry_seq)") {
+		t.Fatalf("the ledger order is not taken from entry_seq: %s", db.queryOut[2])
+	}
 	insertArgs := db.execArgs[2]
 	if insertArgs[0] != "e1" || insertArgs[2] != "order_reserve" || insertArgs[3] != int64(400) {
 		t.Fatalf("insert args = %#v", insertArgs)
@@ -186,6 +191,14 @@ func TestApply_WritesTheEntryWithTheAccountSnapshots(t *testing.T) {
 	}
 	if insertArgs[6] != "order:o1:reserve" {
 		t.Fatalf("reference key = %v", insertArgs[6])
+	}
+	// The applied deltas are stored on the row so the chain can be verified
+	// against the exact movement instead of re-deriving it from the type.
+	if insertArgs[11] != int64(-400) || insertArgs[12] != int64(400) {
+		t.Fatalf("stored deltas = %v/%v, want -400/400", insertArgs[11], insertArgs[12])
+	}
+	if insertArgs[13] != int64(1) {
+		t.Fatalf("stored entry_seq = %v, want 1", insertArgs[13])
 	}
 }
 
@@ -228,6 +241,7 @@ func TestApply_LocksTheAccountRowOnlyOnPostgres(t *testing.T) {
 			db.queryRes = []func() (Rows, error){
 				func() (Rows, error) { return &fakeRows{data: [][]any{{"u1", int64(10), int64(0), int64(1)}}}, nil },
 				func() (Rows, error) { return &fakeRows{}, nil },
+				func() (Rows, error) { return &fakeRows{data: [][]any{{int64(1)}}}, nil },
 			}
 			inner, err := New(Deps{DB: db, Dialect: tc.dialect, Now: fixedClock})
 			if err != nil {
@@ -274,7 +288,7 @@ func TestEntries_FiltersByTypeList(t *testing.T) {
 		func() (Rows, error) { return &fakeRows{data: [][]any{{int64(2)}}}, nil },
 		func() (Rows, error) {
 			return &fakeRows{data: [][]any{
-				{"e1", "u1", "payment_topup", int64(500), int64(500), int64(0), "payment:p1", "p1", "", "", "2026-12-14T12:00:00Z"},
+				{"e1", "u1", "payment_topup", int64(500), int64(500), int64(0), "payment:p1", "p1", "", "", "2026-12-14T12:00:00Z", int64(500), int64(0)},
 			}}, nil
 		},
 	}
@@ -291,6 +305,10 @@ func TestEntries_FiltersByTypeList(t *testing.T) {
 	if entries[0].EntryType != "payment_topup" || entries[0].AmountMicrocredits.Int64() != 500 {
 		t.Fatalf("row = %+v", entries[0])
 	}
+	if entries[0].AvailableDeltaMicrocredits.Int64() != 500 || entries[0].ReservedDeltaMicrocredits.Sign() != 0 {
+		t.Fatalf("stored deltas = %s/%s, want 500/0",
+			entries[0].AvailableDeltaMicrocredits.String(), entries[0].ReservedDeltaMicrocredits.String())
+	}
 }
 
 // TestInsert_ReplayLoadsTheStoredOrder is the (user, idempotency_key) gate.
@@ -299,9 +317,16 @@ func TestInsert_ReplayLoadsTheStoredOrder(t *testing.T) {
 	db.execOut = []int64{0}
 	db.queryRes = []func() (Rows, error){
 		func() (Rows, error) {
-			return &fakeRows{data: [][]any{{"o1", "u1", "text", "reserved", int64(10000), true, int64(0),
-				int64(300), int64(0), int64(0), "", "k1", "",
-				"", "", "", "2026-12-14T12:00:00Z", "2026-12-14T12:00:00Z"}}}, nil
+			return &fakeRows{data: [][]any{{
+				"o1", "u1", "text", "reserved", "token", true, int64(10000), true, int64(0),
+				int64(300), int64(0), int64(0),
+				int64(0), int64(0), int64(0), int64(0), int64(0),
+				"", "k1", "", "",
+				"", int64(0), "default", "CNY", int64(0),
+				int64(0), int64(0), int64(0),
+				int64(0), int64(0), int64(0), int64(0), int64(0),
+				"", "", "", "2026-12-14T12:00:00Z", "2026-12-14T12:00:00Z",
+			}}}, nil
 		},
 	}
 	order, created, err := inner.Insert(context.Background(), api.Order{ID: "o2", UserID: "u1", IdempotencyKey: "k1"})
@@ -364,6 +389,7 @@ func TestAdvance_LocksThePaymentOrderRowOnlyOnPostgres(t *testing.T) {
 					return &fakeRows{data: [][]any{{
 						"p1", "u1", "prod", "testpay", "", int64(1000), "CNY", "pending",
 						int64(0), true, "k1", "2026-12-14T12:00:00Z", "2026-12-14T12:00:00Z",
+						"", int64(0), "",
 					}}}, nil
 				},
 			}
@@ -419,22 +445,25 @@ func TestRecordReconciliation_StampsEveryRowWithTheInjectedClock(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("record: %v", err)
 	}
-	if len(db.execArgs) != 3 {
-		t.Fatalf("execs = %d, want run + 2 items", len(db.execArgs))
+	if len(db.execArgs) != 4 {
+		t.Fatalf("execs = %d, want delete + run + 2 items", len(db.execArgs))
 	}
-	for i, args := range db.execArgs {
-		if got := args[len(args)-1]; got != "2026-12-14T12:00:00Z" {
+	if !strings.Contains(db.execs[0], "DELETE FROM payment_reconciliation_items") {
+		t.Fatalf("first statement = %s, want the old-day item delete", db.execs[0])
+	}
+	for i := 1; i < len(db.execArgs); i++ {
+		if got := db.execArgs[i][len(db.execArgs[i])-1]; got != "2026-12-14T12:00:00Z" {
 			t.Fatalf("statement %d created_at = %v, want the injected clock", i, got)
 		}
 	}
-	if db.execArgs[1][0] != "run-1-0" || db.execArgs[2][0] != "run-1-1" {
-		t.Fatalf("item ids = %v/%v", db.execArgs[1][0], db.execArgs[2][0])
+	if db.execArgs[2][0] != "run-1-0" || db.execArgs[3][0] != "run-1-1" {
+		t.Fatalf("item ids = %v/%v", db.execArgs[2][0], db.execArgs[3][0])
 	}
-	if db.execArgs[1][2] != "" || db.execArgs[2][2] != "p1" {
-		t.Fatalf("item payment order ids = %v/%v", db.execArgs[1][2], db.execArgs[2][2])
+	if db.execArgs[2][2] != "" || db.execArgs[3][2] != "p1" {
+		t.Fatalf("item payment order ids = %v/%v", db.execArgs[2][2], db.execArgs[3][2])
 	}
-	if db.execArgs[1][3] != "missing_order" || db.execArgs[2][3] != "amount_mismatch" {
-		t.Fatalf("item kinds = %v/%v", db.execArgs[1][3], db.execArgs[2][3])
+	if db.execArgs[2][3] != "missing_order" || db.execArgs[3][3] != "amount_mismatch" {
+		t.Fatalf("item kinds = %v/%v", db.execArgs[2][3], db.execArgs[3][3])
 	}
 }
 
@@ -448,6 +477,47 @@ func TestCreate_RefusesAProductWithoutStock(t *testing.T) {
 	})
 	if !errors.Is(err, api.ErrLimitExceeded) {
 		t.Fatalf("want ErrLimitExceeded, got %v", err)
+	}
+}
+
+// TestCreate_LocksTheProductRowBeforeCounting pins the I-2 fix at the SQL
+// shape: Create takes the topup_products row lock (SELECT ... FOR UPDATE on
+// Postgres; no FOR UPDATE on SQLite) before it inserts the payment order, so
+// the per-user limit subquery runs only after a competing transaction for the
+// same product has committed.
+func TestCreate_LocksTheProductRowBeforeCounting(t *testing.T) {
+	for _, tc := range []struct {
+		dialect  Dialect
+		wantLock bool
+	}{
+		{Postgres, true},
+		{SQLite, false},
+	} {
+		t.Run(string(tc.dialect), func(t *testing.T) {
+			db := &fakeDB{execOut: []int64{1, 1}}
+			inner, err := New(Deps{DB: db, Dialect: tc.dialect, Now: fixedClock})
+			if err != nil {
+				t.Fatalf("new: %v", err)
+			}
+			_, created, err := inner.Create(context.Background(), api.PaymentOrder{
+				ID: "p1", UserID: "u1", ProductID: "prod", Provider: "testpay",
+				IdempotencyKey: "k1", CreatedAt: fixedAt, UpdatedAt: fixedAt,
+			})
+			if err != nil || !created {
+				t.Fatalf("create: created=%v err=%v", created, err)
+			}
+			if len(db.queryOut) != 1 || !strings.Contains(db.queryOut[0], "FROM topup_products WHERE id =") {
+				t.Fatalf("product lock query missing: %v", db.queryOut)
+			}
+			if got := strings.Contains(db.queryOut[0], "FOR UPDATE"); got != tc.wantLock {
+				t.Fatalf("product lock FOR UPDATE = %v, want %v (%s)", got, tc.wantLock, db.queryOut[0])
+			}
+			if len(db.execs) != 2 ||
+				!strings.Contains(db.execs[0], "INSERT INTO payment_orders") ||
+				!strings.Contains(db.execs[1], "UPDATE topup_products") {
+				t.Fatalf("exec order = %v, want INSERT payment_orders then UPDATE topup_products", db.execs)
+			}
+		})
 	}
 }
 
@@ -473,5 +543,119 @@ func TestStoreErrors_ArePropagated(t *testing.T) {
 	}
 	if _, _, err := inner.Apply(context.Background(), api.LedgerEntry{ReferenceKey: "k"}, bigOf(0), bigOf(0)); err == nil {
 		t.Fatal("apply failure swallowed")
+	}
+}
+
+// TestCommitTransition_ZeroRowsLeavesTheLedgerUntouched pins the order of
+// operations of the atomic transition: the status-guarded UPDATE runs first and
+// when it affects no row the commit returns ErrIllegalTransition without
+// issuing any ledger statement. On Postgres the guard is what blocks the
+// concurrent loser of the double-refund race.
+func TestCommitTransition_ZeroRowsLeavesTheLedgerUntouched(t *testing.T) {
+	inner, db := newStore(t)
+	db.execOut = []int64{0}
+	_, err := inner.CommitTransition(context.Background(), "reserved",
+		api.Order{ID: "o1", UserID: "u1", Status: "refunded"},
+		[]api.LedgerEntry{{
+			ID: "e1", UserID: "u1", EntryType: "order_refund", ReferenceKey: "order:o1:refund:k1",
+			AmountMicrocredits: bigOf(300), AvailableDeltaMicrocredits: bigOf(300), ReservedDeltaMicrocredits: bigOf(-300),
+		}})
+	if !errors.Is(err, api.ErrIllegalTransition) {
+		t.Fatalf("err = %v, want ErrIllegalTransition", err)
+	}
+	if len(db.execs) != 1 {
+		t.Fatalf("execs = %d, want only the guarded order UPDATE", len(db.execs))
+	}
+	if len(db.queryOut) != 0 {
+		t.Fatalf("queries = %d, want 0 (no ledger work after a failed guard)", len(db.queryOut))
+	}
+	if !strings.Contains(db.execs[0], "AND status = $") {
+		t.Fatalf("update is not status-guarded: %s", db.execs[0])
+	}
+}
+
+// TestCommitNew_ReplayAppliesNoLedgerEntry pins the reserve replay: an
+// (user_id, idempotency_key) conflict reads the stored order and never reaches
+// the ledger.
+func TestCommitNew_ReplayAppliesNoLedgerEntry(t *testing.T) {
+	inner, db := newStore(t)
+	db.execOut = []int64{0}
+	db.queryRes = []func() (Rows, error){
+		func() (Rows, error) {
+			return &fakeRows{data: [][]any{{
+				"o1", "u1", "text", "reserved", "token", true, int64(10000), true, int64(0),
+				int64(300), int64(0), int64(0),
+				int64(0), int64(0), int64(0), int64(0), int64(0),
+				"", "k1", "", "",
+				"", int64(0), "default", "CNY", int64(0),
+				int64(0), int64(0), int64(0),
+				int64(0), int64(0), int64(0), int64(0), int64(0),
+				"", "", "", "2026-12-14T12:00:00Z", "2026-12-14T12:00:00Z",
+			}}}, nil
+		},
+	}
+	stored, created, err := inner.CommitNew(context.Background(),
+		api.Order{ID: "o2", UserID: "u1", IdempotencyKey: "k1"},
+		[]api.LedgerEntry{{
+			ID: "e1", UserID: "u1", EntryType: "order_reserve", ReferenceKey: "order:o2:reserve",
+			AmountMicrocredits: bigOf(300), AvailableDeltaMicrocredits: bigOf(-300), ReservedDeltaMicrocredits: bigOf(300),
+		}})
+	if err != nil {
+		t.Fatalf("commit new replay: %v", err)
+	}
+	if created {
+		t.Fatal("a replay was reported as created")
+	}
+	if stored.ID != "o1" || stored.ReservedMicrocredits.Int64() != 300 {
+		t.Fatalf("stored order = %+v", stored)
+	}
+	if len(db.execs) != 1 || len(db.queryOut) != 1 {
+		t.Fatalf("replay touched execs=%d queries=%d, want 1/1 (insert + stored read)", len(db.execs), len(db.queryOut))
+	}
+}
+
+// TestCommitNew_AppliesOrderAndStoresEntryDeltas checks the atomic new-order
+// commit issues the order INSERT and the ledger entry on the same handle and
+// stores the entry's signed deltas and per-user sequence on the row.
+func TestCommitNew_AppliesOrderAndStoresEntryDeltas(t *testing.T) {
+	inner, db := newStore(t)
+	db.execOut = []int64{1, 1, 1, 1} // insert order, ensure account, update account, insert entry
+	db.queryRes = []func() (Rows, error){
+		func() (Rows, error) { return &fakeRows{data: [][]any{{"u1", int64(1000), int64(0), int64(1)}}}, nil },
+		func() (Rows, error) { return &fakeRows{}, nil },
+		func() (Rows, error) { return &fakeRows{data: [][]any{{int64(1)}}}, nil },
+	}
+	order := api.Order{
+		ID: "o1", UserID: "u1", Capability: "text", Status: "reserved", IdempotencyKey: "k1",
+		BillingMode: "token", UsageAvailable: true, MultiplierBPS: 10000,
+		CreatedAt: fixedAt, UpdatedAt: fixedAt,
+	}
+	order.ReservedMicrocredits = bigOf(300)
+	entry := api.LedgerEntry{
+		ID: "e1", UserID: "u1", EntryType: "order_reserve", ReferenceKey: "order:o1:reserve", OrderID: "o1",
+		AmountMicrocredits: bigOf(300), CreatedAt: fixedAt,
+		AvailableDeltaMicrocredits: bigOf(-300), ReservedDeltaMicrocredits: bigOf(300),
+	}
+	stored, created, err := inner.CommitNew(context.Background(), order, []api.LedgerEntry{entry})
+	if err != nil || !created {
+		t.Fatalf("commit new: created=%v err=%v", created, err)
+	}
+	if stored.ID != "o1" || stored.ReservedMicrocredits.Int64() != 300 {
+		t.Fatalf("stored order = %+v", stored)
+	}
+	if len(db.execs) != 4 {
+		t.Fatalf("execs = %d, want order insert + ensure + account update + entry insert", len(db.execs))
+	}
+	for _, statement := range db.execs {
+		if strings.Contains(statement, "?") {
+			t.Fatalf("statement not rebound: %s", statement)
+		}
+	}
+	insertArgs := db.execArgs[3]
+	if insertArgs[11] != int64(-300) || insertArgs[12] != int64(300) {
+		t.Fatalf("entry stored deltas = %v/%v, want -300/300", insertArgs[11], insertArgs[12])
+	}
+	if insertArgs[13] != int64(1) {
+		t.Fatalf("entry stored entry_seq = %v, want 1", insertArgs[13])
 	}
 }

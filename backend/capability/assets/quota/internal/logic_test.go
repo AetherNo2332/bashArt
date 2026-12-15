@@ -30,9 +30,13 @@ func TestEvaluate_TableDriven(t *testing.T) {
 		{name: "breach_inside_grace", used: 95, granted: 100, overSince: overSince, size: 10},
 		{name: "breach_after_grace", used: 95, granted: 100, overSince: stale, size: 10, want: api.ErrOverLimit},
 		{name: "reserved_counts_against_grant", used: 0, reserved: 95, granted: 100, overSince: stale, size: 10, want: api.ErrOverLimit},
-		{name: "zero_size_is_invalid", granted: 100, size: 0, want: api.ErrInvalidInput},
+		{name: "zero_size_checks_the_current_state", used: 10, granted: 100, size: 0},
+		{name: "zero_size_still_refuses_an_expired_grace", used: 101, granted: 100, overSince: stale, size: 0, want: api.ErrOverLimit},
+		{name: "zero_size_still_refuses_a_spent_daily_budget", dailyUsed: 101, dailyCap: 100, granted: 100, size: 0, want: api.ErrDailyBudgetExceeded},
 		{name: "negative_size_is_invalid", granted: 100, size: -1, want: api.ErrInvalidInput},
-		{name: "no_grant_means_unlimited", used: 1 << 40, granted: 0, size: 1 << 30},
+		{name: "zero_grant_uses_default_inside_it", used: 10, granted: 0, size: 1 << 30},
+		{name: "zero_grant_breaches_after_default_grace", used: api.DefaultStorageGrantBytes, granted: 0, overSince: stale, size: 1, want: api.ErrOverLimit},
+		{name: "zero_grant_first_breach_opens_grace", used: api.DefaultStorageGrantBytes, granted: 0, size: 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -47,6 +51,26 @@ func TestEvaluate_TableDriven(t *testing.T) {
 				t.Fatalf("want %v, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestEffectiveGrant_ZeroIsTheFiniteDefault(t *testing.T) {
+	if got := EffectiveGrant(0); got != api.DefaultStorageGrantBytes {
+		t.Fatalf("EffectiveGrant(0) = %d, want the finite default %d", got, api.DefaultStorageGrantBytes)
+	}
+	if got := EffectiveGrant(-5); got != api.DefaultStorageGrantBytes {
+		t.Fatalf("EffectiveGrant(-5) = %d, want the finite default", got)
+	}
+	if got := EffectiveGrant(123); got != 123 {
+		t.Fatalf("EffectiveGrant(123) = %d, want 123", got)
+	}
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	status := BuildStatus("u1", api.DefaultStorageGrantBytes+1, 0, 0, 0, 0, now.Add(-8*24*time.Hour), now)
+	if status.GrantedBytes != api.DefaultStorageGrantBytes {
+		t.Fatalf("status granted = %d, want the finite default", status.GrantedBytes)
+	}
+	if !status.OverLimit || !status.GraceExpired {
+		t.Fatalf("zero grant above the default must report over-limit: %+v", status)
 	}
 }
 
@@ -73,6 +97,15 @@ func TestDayAndUntilEndOfDay_AreUTCBased(t *testing.T) {
 	}
 	if got := DayKey("u1", "2026-12-14"); got != "assets:quota:day:u1:2026-12-14" {
 		t.Fatalf("DayKey = %q", got)
+	}
+	if got := DayTTL("2026-12-14", at); got != 30*time.Minute {
+		t.Fatalf("DayTTL(today) = %v, want 30m", got)
+	}
+	if got := DayTTL("2026-12-13", at); got != 0 {
+		t.Fatalf("DayTTL(yesterday) = %v, want 0", got)
+	}
+	if got := DayTTL("garbage", at); got != 0 {
+		t.Fatalf("DayTTL(garbage) = %v, want 0", got)
 	}
 }
 

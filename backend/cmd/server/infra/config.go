@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -22,6 +23,14 @@ type Config struct {
 	Timezone        string
 	Database        DatabaseConfig
 	Redis           RedisConfig
+	// SMTP is the outbound mail transport. Entirely empty means mail is not
+	// configured (identity's mail port keeps answering 503); a partial block is
+	// a configuration error, never a silently disabled mailer.
+	SMTP SMTPConfig
+	// BillingProvider is the active payment provider name. It arrives from
+	// BASHART_BILLING_PROVIDER and is injected into billing.New; the capability
+	// itself carries no provider default.
+	BillingProvider string
 }
 
 // DatabaseConfig describes the SQL pool.
@@ -77,7 +86,15 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 			DialTimeout: 3 * time.Second,
 			KeyPrefix:   valueOr(lookup("BASHART_REDIS_PREFIX"), "bashart:"),
 		},
+		// Unset or blank means billing is wired with the fail-closed gateway,
+		// never that the provider name is optional.
+		BillingProvider: valueOr(strings.TrimSpace(lookup("BASHART_BILLING_PROVIDER")), "disabled"),
 	}
+	smtp, err := loadSMTPConfig(lookup)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.SMTP = smtp
 	if raw := lookup("BASHART_REDIS_DB"); raw != "" {
 		db, err := strconv.Atoi(raw)
 		if err != nil {
@@ -105,6 +122,34 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 	return cfg, nil
 }
 
+// loadSMTPConfig reads the BASHART_SMTP_* block. All five variables empty means
+// mail is intentionally disabled and yields the zero config. Anything else must
+// be a complete transport: Host, Port (1..65535) and From are required; Username
+// and Password are either both set (PLAIN auth) or both empty.
+func loadSMTPConfig(lookup func(string) string) (SMTPConfig, error) {
+	cfg := SMTPConfig{
+		Host:     strings.TrimSpace(lookup(envSMTPHost)),
+		Username: strings.TrimSpace(lookup(envSMTPUsername)),
+		Password: lookup(envSMTPPassword),
+		From:     strings.TrimSpace(lookup(envSMTPFrom)),
+	}
+	rawPort := strings.TrimSpace(lookup(envSMTPPort))
+	if rawPort != "" {
+		port, err := strconv.Atoi(rawPort)
+		if err != nil || port < 1 || port > 65535 {
+			return SMTPConfig{}, fmt.Errorf("%w: %s must be an integer between 1 and 65535", ErrInvalidConfig, envSMTPPort)
+		}
+		cfg.Port = port
+	}
+	if cfg.empty() {
+		return SMTPConfig{}, nil
+	}
+	if err := validateSMTPConfig(cfg); err != nil {
+		return SMTPConfig{}, err
+	}
+	return normalizedSMTPConfig(cfg), nil
+}
+
 // Validate reports the first invalid field.
 func (c Config) Validate() error {
 	switch {
@@ -114,6 +159,8 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: ShutdownTimeout must be positive", ErrInvalidConfig)
 	case c.Timezone == "":
 		return fmt.Errorf("%w: Timezone is required", ErrInvalidConfig)
+	case strings.TrimSpace(c.BillingProvider) == "":
+		return fmt.Errorf("%w: BillingProvider is required", ErrInvalidConfig)
 	case c.Database.Driver == "":
 		return fmt.Errorf("%w: Database.Driver is required", ErrInvalidConfig)
 	case c.Database.MaxOpenConns <= 0:
@@ -123,6 +170,9 @@ func (c Config) Validate() error {
 	}
 	if _, err := time.LoadLocation(c.Timezone); err != nil {
 		return fmt.Errorf("%w: unknown timezone %q", ErrInvalidConfig, c.Timezone)
+	}
+	if err := validateSMTPConfig(c.SMTP); err != nil {
+		return err
 	}
 	return nil
 }

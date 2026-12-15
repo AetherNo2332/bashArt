@@ -26,6 +26,8 @@ func TestRecoverable_IsTheEligibilityTable(t *testing.T) {
 		{"canceled", api.Incident{TaskStatus: "canceled"}, true},
 		{"cancelled spelling", api.Incident{TaskStatus: "Cancelled"}, true},
 		{"failed with restored media", api.Incident{TaskStatus: "failed", MediaRestored: true}, false},
+		{"failed with result persistence failure", api.Incident{TaskStatus: "failed", ResultPersistenceFailed: true}, false},
+		{"failed after provider success", api.Incident{TaskStatus: "failed", ProviderSucceeded: true}, false},
 		{"succeeded", api.Incident{TaskStatus: "succeeded"}, false},
 		{"running", api.Incident{TaskStatus: "running"}, false},
 		{"unknown", api.Incident{TaskStatus: "unknown"}, false},
@@ -58,23 +60,63 @@ func TestRemaining_IsReservedMinusActualMinusRefunded(t *testing.T) {
 	}
 }
 
-// TestBackoff_DoublesUntilTheCeiling is the retry window table.
+// TestBackoff_DoublesUntilTheCeiling is the retry window table over the
+// persisted attempt count.
 func TestBackoff_DoublesUntilTheCeiling(t *testing.T) {
-	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
-		name  string
-		prior time.Time
-		found bool
-		want  time.Duration
+		name    string
+		attempt int
+		want    time.Duration
 	}{
-		{"first failure", time.Time{}, false, 30 * time.Second},
-		{"expired window restarts", now.Add(-time.Second), true, 30 * time.Second},
-		{"inside the window doubles", now.Add(25 * time.Second), true, 50 * time.Second},
-		{"far future is capped", now.Add(20 * time.Minute), true, 30 * time.Minute},
+		{"zero attempt uses the base", 0, 2 * time.Minute},
+		{"first failure", 1, 2 * time.Minute},
+		{"second failure", 2, 4 * time.Minute},
+		{"third failure", 3, 8 * time.Minute},
+		{"capped", 100, time.Hour},
 	}
 	for _, tc := range cases {
-		if got := Backoff(now, tc.prior, tc.found); got != tc.want {
+		if got := Backoff(tc.attempt); got != tc.want {
 			t.Errorf("%s: backoff = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestBackoff_DoublesFrom2mTo1h is the D3 retry window: 2m at the first
+// failure, doubling on each consecutive attempt and capped at one hour.
+func TestBackoff_DoublesFrom2mTo1h(t *testing.T) {
+	want := []time.Duration{
+		2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute,
+		32 * time.Minute, time.Hour, time.Hour,
+	}
+	for i, duration := range want {
+		if got := Backoff(i + 1); got != duration {
+			t.Errorf("attempt %d: backoff = %v, want %v", i+1, got, duration)
+		}
+	}
+}
+
+// TestEligible_OnlyRunningNeedsTheCutoff pins the status clock and the switch.
+func TestEligible_OnlyRunningNeedsTheCutoff(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	thresholds := api.Thresholds{AutoRefundCutoff: 40 * time.Minute}
+	cases := []struct {
+		name       string
+		status     string
+		updatedAt  time.Time
+		thresholds api.Thresholds
+		want       bool
+	}{
+		{"reserved immediate", "reserved", now, thresholds, true},
+		{"uncertain immediate", "uncertain", now, thresholds, true},
+		{"running fresh", "running", now.Add(-39 * time.Minute), thresholds, false},
+		{"running at cutoff", "running", now.Add(-40 * time.Minute), thresholds, true},
+		{"settled never", "settled", now.Add(-time.Hour), thresholds, false},
+		{"switch disabled reserved", "reserved", now, api.Thresholds{AutoRefundCutoff: 40 * time.Minute, AutoRefundDisabled: true}, false},
+		{"switch disabled running", "running", now.Add(-time.Hour), api.Thresholds{AutoRefundCutoff: 40 * time.Minute, AutoRefundDisabled: true}, false},
+	}
+	for _, tc := range cases {
+		if got := Eligible(tc.status, tc.updatedAt, now, tc.thresholds); got != tc.want {
+			t.Errorf("%s: eligible = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

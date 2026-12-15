@@ -35,12 +35,24 @@ type (
 // StorageOverLimitGracePeriod is the fixed seven day write grace.
 const StorageOverLimitGracePeriod = api.StorageOverLimitGracePeriod
 
+// DefaultStorageGrantBytes is the finite base grant used when a user has no
+// positive user_storage_grants row. A zero/missing grant is never unlimited.
+const DefaultStorageGrantBytes = api.DefaultStorageGrantBytes
+
 // Ingest modes. One value per registration path so a resource row always states
 // how its bytes arrived.
 const (
 	IngestDirect = "direct"
 	IngestStore  = "store"
 	IngestChunk  = "chunk"
+)
+
+// Resource storage locations. A resource starts local; a successful offload
+// switches it to object storage (the object key stays the same, the row no
+// longer depends on the local fallback copy).
+const (
+	StorageLocationLocal         = "local"
+	StorageLocationObjectStorage = "object_storage"
 )
 
 // Chunked upload geometry: 8 MB chunks with a 64 KiB tolerance, 90 minute
@@ -89,12 +101,19 @@ const (
 	SigningWindowDivisor = 4
 )
 
-// Media probe limits: 20 s budget, 16384 px maximum dimension and a 128 MiB
-// moov ceiling.
+// Media probe limits: 20 s budget, 16384 px maximum dimension, a 128 MiB moov
+// ceiling, a 32 MiB image ceiling and an 8 MiB head for object-storage rows.
+// The object-storage head is the legacy remote probe budget: a faststart moov
+// sits in the first 8 MiB; a moov at the tail of a remote video stays unprobed.
+// MaxVideoReadBytes bounds the local video read of the backfill (128 MiB, the
+// moov ceiling): the probe never loads a whole near-quota object into memory.
 const (
-	ProbeTimeout       = 20 * time.Second
-	MaxDimension       = 16384
-	MaxMoovSize  int64 = 128 << 20
+	ProbeTimeout            = 20 * time.Second
+	MaxDimension            = 16384
+	MaxMoovSize       int64 = 128 << 20
+	MaxImageBytes     int64 = 32 << 20
+	RemoteHeadBytes   int64 = 8 << 20
+	MaxVideoReadBytes int64 = 128 << 20
 )
 
 // BackfillLeaseTTL is the distributed lease every startup backfill must hold

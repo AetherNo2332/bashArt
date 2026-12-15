@@ -157,9 +157,10 @@ type Setting struct {
 // Empty reports whether a level carries no location at all.
 func (s Setting) Empty() bool { return s.Bucket == "" && s.Endpoint == "" }
 
-// Resolve applies the three-level fallback StorageSetting -> UserHistory ->
-// System. When the levels disagree about where the bytes live, the CDN base URL
-// is cleared: a CDN that serves a different bucket would 404 every read.
+// Resolve applies the fallback over the supplied levels (Slice 1 wires
+// StorageSetting -> System and passes an empty middle level per D12). When the
+// levels disagree about where the bytes live, the CDN base URL is cleared: a
+// CDN that serves a different bucket would 404 every read.
 func Resolve(storage, history, system Setting) (Setting, error) {
 	levels := []Setting{storage, history, system}
 	chosen := Setting{}

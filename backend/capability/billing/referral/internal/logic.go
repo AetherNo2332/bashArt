@@ -85,8 +85,14 @@ func StoreError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, api.ErrStoreUnavailable) {
-		return err
+	for _, sentinel := range []error{
+		api.ErrStoreUnavailable, api.ErrInvalidRequest, api.ErrLimitExceeded,
+		api.ErrNotFound, api.ErrIllegalTransition, api.ErrRefundExceeds,
+		api.ErrInsufficientCredits, api.ErrSignatureInvalid,
+	} {
+		if errors.Is(err, sentinel) {
+			return err
+		}
 	}
 	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
 }

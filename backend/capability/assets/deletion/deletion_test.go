@@ -3,6 +3,7 @@ package deletion
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -165,14 +166,21 @@ func TestNew_RequiresEveryPort(t *testing.T) {
 }
 
 // Hard behaviour 3: a referenced resource is never deleted, and the physical
-// delete is not even attempted.
+// delete is not even attempted. The reference only excludes that resource from
+// the batch (Result.Referenced); it is not an error of the call.
 func TestDelete_RefusesReferencedResourceAndNeverTouchesStorage(t *testing.T) {
 	h := newHarness(t)
 	h.refs.referenced["r1"] = true
 	inner := h.deletion(t)
-	_, err := inner.Delete(context.Background(), "u1", []string{"r1"})
-	if !errors.Is(err, api.ErrReferenced) {
-		t.Fatalf("want ErrReferenced, got %v", err)
+	result, err := inner.Delete(context.Background(), "u1", []string{"r1"})
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if len(result.Deleted) != 0 || len(result.Failed) != 0 {
+		t.Fatalf("result = %+v, want nothing deleted or failed", result)
+	}
+	if len(result.Referenced) != 1 || result.Referenced[0] != "r1" {
+		t.Fatalf("referenced = %v, want r1", result.Referenced)
 	}
 	if len(h.objects.deleted) != 0 {
 		t.Fatalf("physical delete attempted: %v", h.objects.deleted)
@@ -182,6 +190,54 @@ func TestDelete_RefusesReferencedResourceAndNeverTouchesStorage(t *testing.T) {
 	}
 	if len(h.jobs.failed) != 0 || len(h.jobs.done) != 0 {
 		t.Fatalf("outbox touched: failed=%v done=%v", h.jobs.failed, h.jobs.done)
+	}
+}
+
+// Old purge semantics: only the shared (referenced) resources are excluded
+// from the delete set; the rest of the batch still proceeds.
+func TestDelete_ExcludesOnlySharedResourcesAndDeletesTheRest(t *testing.T) {
+	h := newHarness(t)
+	h.refs.referenced["r1"] = true
+	inner := h.deletion(t)
+	result, err := inner.Delete(context.Background(), "u1", []string{"r1", "r2"})
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if len(result.Deleted) != 1 || result.Deleted[0] != "r2" {
+		t.Fatalf("deleted = %v, want [r2]", result.Deleted)
+	}
+	if len(result.Referenced) != 1 || result.Referenced[0] != "r1" {
+		t.Fatalf("referenced = %v, want [r1]", result.Referenced)
+	}
+	if len(result.Failed) != 0 {
+		t.Fatalf("failed = %v", result.Failed)
+	}
+	if _, ok := h.rows.resources["r1"]; !ok {
+		t.Fatal("shared resource row was deleted")
+	}
+	if _, ok := h.rows.resources["r2"]; ok {
+		t.Fatal("unreferenced resource row survived")
+	}
+	if len(h.objects.deleted) != 1 || h.objects.deleted[0] != "objects/u1/r2" {
+		t.Fatalf("physical deletes = %v, want only r2", h.objects.deleted)
+	}
+	if len(h.jobs.done) != 1 || h.jobs.done[0] != "r2" {
+		t.Fatalf("done jobs = %v", h.jobs.done)
+	}
+}
+
+// Without knowing whether a resource is referenced nothing may be deleted: a
+// reference-check error fails the whole call closed before any object is touched.
+func TestDelete_FailsClosedWhenTheReferenceCheckErrors(t *testing.T) {
+	h := newHarness(t)
+	h.refs.err = errors.New("reference index down")
+	inner := h.deletion(t)
+	if _, err := inner.Delete(context.Background(), "u1", []string{"r1", "r2"}); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("want ErrStoreUnavailable, got %v", err)
+	}
+	if len(h.objects.deleted) != 0 || len(h.rows.deleted) != 0 || len(h.jobs.failed) != 0 {
+		t.Fatalf("deletion proceeded without a reference verdict: objects=%v rows=%v jobs=%v",
+			h.objects.deleted, h.rows.deleted, h.jobs.failed)
 	}
 }
 
@@ -309,5 +365,45 @@ func TestRetryDue_RequiresLeaseOwner(t *testing.T) {
 	inner := h.deletion(t)
 	if _, err := inner.RetryDue(context.Background(), "", 10); !errors.Is(err, api.ErrInvalidInput) {
 		t.Fatalf("want ErrInvalidInput, got %v", err)
+	}
+}
+
+// A resource that became referenced after the first delete attempt must not be
+// deleted by the retry sweep: references are arbitrated again, the job stays
+// failed with backoff and neither the object nor the row is touched.
+func TestRetryDue_DoesNotDeleteAResourceThatBecameReferenced(t *testing.T) {
+	h := newHarness(t)
+	h.refs.referenced["r1"] = true
+	inner := h.deletion(t)
+	h.jobs.claimed = []api.DeletionJob{{ID: "j1", ResourceID: "r1", UserID: "u1", ObjectKey: "objects/u1/r1", Status: "failed", Attempts: 1}}
+	n, err := inner.RetryDue(context.Background(), "owner-a", 10)
+	if err != nil || n != 0 {
+		t.Fatalf("retry = %d, %v; want 0 retried", n, err)
+	}
+	if len(h.objects.deleted) != 0 {
+		t.Fatalf("physical delete attempted on a referenced resource: %v", h.objects.deleted)
+	}
+	if _, ok := h.rows.resources["r1"]; !ok {
+		t.Fatal("referenced resource row was removed by the retry")
+	}
+	if len(h.jobs.failed) != 1 || h.jobs.failed[0].Attempts != 2 || !strings.Contains(h.jobs.failed[0].LastError, "referenced") {
+		t.Fatalf("failed jobs = %+v", h.jobs.failed)
+	}
+}
+
+// When the reference check itself errors the retry fails closed too.
+func TestRetryDue_FailsClosedWhenTheReferenceCheckErrors(t *testing.T) {
+	h := newHarness(t)
+	h.refs.err = errors.New("reference index down")
+	inner := h.deletion(t)
+	h.jobs.claimed = []api.DeletionJob{{ID: "j1", ResourceID: "r1", UserID: "u1", ObjectKey: "objects/u1/r1", Status: "failed", Attempts: 1}}
+	if n, err := inner.RetryDue(context.Background(), "owner-a", 10); err != nil || n != 0 {
+		t.Fatalf("retry = %d, %v; want 0", n, err)
+	}
+	if len(h.objects.deleted) != 0 || len(h.rows.deleted) != 0 {
+		t.Fatalf("deletion proceeded without a reference verdict: objects=%v rows=%v", h.objects.deleted, h.rows.deleted)
+	}
+	if len(h.jobs.failed) != 1 {
+		t.Fatalf("failed jobs = %+v", h.jobs.failed)
 	}
 }

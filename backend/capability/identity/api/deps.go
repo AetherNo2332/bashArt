@@ -10,17 +10,26 @@ import (
 
 // Directory is the read side of the account table. UserByLogin accepts a
 // username, an email address or a phone number so the login surface never has
-// to guess which one the caller meant.
+// to guess which one the caller meant. UserCount lets registration tell the
+// first-account bootstrap apart from an ordinary self-registration.
 type Directory interface {
 	UserByID(ctx context.Context, userID string) (User, error)
 	UserByLogin(ctx context.Context, login string) (User, error)
 	HasAdmin(ctx context.Context) (bool, error)
+	UserCount(ctx context.Context) (int, error)
 }
 
 // Registrar is the write side of the account table. Update is deliberately one
 // port call for the whole credential rotation: when revokeSessions is set the
 // row write and the purge of every session of that user happen in one
 // transaction, so a password change can never leave an old session alive.
+//
+// Update is a compare-and-swap on the credential snapshot: the caller passes
+// the account row it read before mutating it, and the store writes only while
+// the stored status, email and password_hash still equal that snapshot. A
+// concurrent credential rotation therefore wins instead of being overwritten
+// by a stale whole-row write; the losing caller gets api.ErrConflict (a
+// missing account is api.ErrUnauthenticated).
 type Registrar interface {
 	Create(ctx context.Context, user User) error
 	// CreateFirstAdmin inserts the user as administrator only if no active
@@ -28,13 +37,22 @@ type Registrar interface {
 	// conditional insert), never by a process-local lock; the boolean reports
 	// whether this call won the race.
 	CreateFirstAdmin(ctx context.Context, user User) (created bool, err error)
-	Update(ctx context.Context, user User, revokeSessions bool) (revoked int64, err error)
+	Update(ctx context.Context, user, snapshot User, revokeSessions bool) (revoked int64, err error)
 }
 
-// Sessions is the server-side session table.
+// Sessions is the server-side session table. Issue receives the credential
+// snapshot the caller authenticated in Session.User (status, email and password
+// hash): the store takes the account row lock and inserts only while that
+// snapshot still matches, so a login racing a password change cannot mint a
+// session for the old credential. A missing account or a changed snapshot is
+// api.ErrUnauthenticated.
 type Sessions interface {
 	Issue(ctx context.Context, session Session) error
 	ByTokenHash(ctx context.Context, tokenHash string) (Session, error)
+	// ByID reads a session by its row id. Profile credential changes need the
+	// stored ReauthenticatedAt of the caller's own session, never a value the
+	// transport hands in.
+	ByID(ctx context.Context, sessionID string) (Session, error)
 	RevokeForUser(ctx context.Context, userID string) (int64, error)
 }
 
@@ -90,7 +108,8 @@ type Mail interface {
 
 // Deps is the complete dependency statement of the identity capability: eight
 // ports, three injected funcs (clock, id and the hardened outbound client),
-// the provider table and the registered authorization scopes.
+// the provider table, the registered authorization scopes and the optional
+// registration gate (nil fails closed for every account after the first).
 type Deps struct {
 	Directory  Directory
 	Registrar  Registrar
@@ -122,4 +141,10 @@ type Deps struct {
 	GrantKeys [][]byte
 	// AcceptedGrantKeys are the rotating-out keys that still verify.
 	AcceptedGrantKeys [][]byte
+	// RegistrationGate answers whether self-registration is open; it is the
+	// consumer of the sms_email_registration switch. The gate is deliberately
+	// optional and fail-closed: when it is nil, every registration after the
+	// first account is denied instead of silently reopening. The first account
+	// is always allowed to bootstrap the administrator.
+	RegistrationGate func(ctx context.Context) (bool, error)
 }

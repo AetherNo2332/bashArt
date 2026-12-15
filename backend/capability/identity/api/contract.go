@@ -47,24 +47,46 @@ type WorkerGrantManager interface {
 // verification-code login, email/password changes and resets, federated login
 // (OIDC and Linux.do share one provider table), profile and avatar.
 type Authenticator interface {
-	// Register creates an account (email is required: the unique index means an
-	// addressless account could never be the second one). The very first account
-	// becomes the sole administrator; every later registration is a plain user.
+	// Register is the trusted in-process registration entry: it creates an
+	// account directly (email is required: the unique index means an addressless
+	// account could never be the second one). The very first account becomes the
+	// sole administrator; every later registration is a plain user. The HTTP
+	// surface uses RegisterVerified, which enforces the self-service admission
+	// rules; this method stays for composition-root bootstrap callers.
 	Register(ctx context.Context, username, email, password, displayName string) (Session, error)
+	// RegisterVerified is self-service registration: it requires the terms
+	// agreement and, once any account exists, an open registration switch plus
+	// the email verification code (purpose "verify_email") for the address. The
+	// redeemed code marks the address verified. The first account bootstraps
+	// the administrator without a code or switch.
+	RegisterVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool) (Session, error)
 	// Login checks a password. Failures are uniform (no account enumeration).
 	Login(ctx context.Context, login, password string) (Session, error)
 	// RequestCode sends a one-shot verification code for target/purpose.
 	RequestCode(ctx context.Context, target, channel, purpose string) (Challenge, error)
+	// RequestAccountCode sends a code bound to the signed-in account and its
+	// current session/credential snapshot. Only "change_email" (re-authenticated
+	// with the current password or a session re-authenticated within five
+	// minutes) and "verify_email" (for the account's own unverified address) are
+	// accepted; the anonymous RequestCode never mints either binding.
+	RequestAccountCode(ctx context.Context, userID, sessionID, target, channel, purpose, currentPassword string) (Challenge, error)
 	// LoginWithCode redeems a code issued for purpose "login".
 	LoginWithCode(ctx context.Context, target, channel, code string) (Session, error)
 	// ChangePassword rotates the password and atomically revokes every existing
 	// session of the account; it returns a fresh session for this device.
 	ChangePassword(ctx context.Context, userID, currentPassword, newPassword string) (Session, error)
-	// ChangeEmail verifies a code for purpose "change_email" and applies the new
-	// address, revoking every session in the same port call.
-	ChangeEmail(ctx context.Context, userID, newEmail, code string) error
-	// ResetPassword verifies a code for purpose "reset_password" and rotates the
-	// password, revoking every session in the same port call.
+	// ChangeEmail re-authenticates the caller (current password, or a session
+	// re-authenticated within five minutes for a passwordless account), redeems
+	// the account+session+credential-bound "change_email" code and applies the
+	// new address, revoking every session in the same port call.
+	ChangeEmail(ctx context.Context, userID, sessionID, newEmail, code, currentPassword string) error
+	// VerifyEmail redeems the account-bound "verify_email" code for the caller's
+	// current address and sets EmailVerifiedAt.
+	VerifyEmail(ctx context.Context, userID, sessionID, code string) error
+	// ResetPassword redeems an account+credential-bound "reset_password" code
+	// and rotates the password, revoking every session in the same port call.
+	// Unknown, suspended and passwordless accounts fail with the same error as a
+	// wrong code so the endpoint cannot enumerate accounts.
 	ResetPassword(ctx context.Context, target, code, newPassword string) error
 	// BeginOAuth starts a PKCE S256 authorization-code flow.
 	BeginOAuth(ctx context.Context, request OAuthBegin) (AuthURL, error)
@@ -153,8 +175,10 @@ type User struct {
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
-// Session is one server-side session. Token is only populated by Issue; User is
-// only populated by Resolve.
+// Session is one server-side session. Token is only populated by Issue. User is
+// populated by Resolve (the live account); on Issue it carries the credential
+// snapshot the caller authenticated, so the store can refuse to mint a session
+// for an account whose status, email or password hash changed concurrently.
 type Session struct {
 	ID                string    `json:"id"`
 	UserID            string    `json:"user_id"`
@@ -218,10 +242,14 @@ type Challenge struct {
 
 // OAuthState is one one-shot PKCE state row.
 type OAuthState struct {
-	ID              string    `json:"id"`
-	Provider        string    `json:"provider"`
-	StateHash       string    `json:"-"`
-	CodeVerifier    string    `json:"-"`
+	ID           string `json:"id"`
+	Provider     string `json:"provider"`
+	StateHash    string `json:"-"`
+	CodeVerifier string `json:"-"`
+	// Nonce binds the authorization request to the id_token nonce claim. It is
+	// generated with the PKCE verifier and never leaves the process except in
+	// the provider redirect URL.
+	Nonce           string    `json:"-"`
 	ReauthUserID    string    `json:"reauth_user_id,omitempty"`
 	ReauthSessionID string    `json:"reauth_session_id,omitempty"`
 	NextPath        string    `json:"next_path,omitempty"`
@@ -252,14 +280,24 @@ type Provider struct {
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"-"`
 	Scopes       string `json:"scopes"`
+	// Issuer and JWKSURL switch the row into OIDC mode: the token endpoint's
+	// id_token is verified against this issuer's JWKS (iss/aud/nonce/exp) and
+	// the userinfo endpoint is not consulted. Both are empty for a plain OAuth2
+	// provider (Linux.do); when either is set the other is required and the row
+	// fails validation if it is missing. A flow in OIDC mode refuses a token
+	// response without an id_token, and a non-OIDC row refuses a response that
+	// unexpectedly carries one.
+	Issuer  string `json:"issuer"`
+	JWKSURL string `json:"jwks_url"`
 }
 
 // OAuthBegin starts a federated login.
 type OAuthBegin struct {
-	Provider      string
-	ReauthUserID  string
-	NextPath      string
-	AcceptedTerms bool
+	Provider        string
+	ReauthUserID    string
+	ReauthSessionID string
+	NextPath        string
+	AcceptedTerms   bool
 }
 
 // AuthURL is the provider redirect the caller must send the browser to.

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -170,6 +171,22 @@ func (m *memObjects) Read(_ context.Context, path string) ([]byte, error) {
 	return body, nil
 }
 
+func (m *memObjects) ReadHead(_ context.Context, path string, limit int64) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit <= 0 {
+		return nil, errors.New("invalid read limit")
+	}
+	body, ok := m.blobs[path]
+	if !ok {
+		return nil, errors.New("missing object")
+	}
+	if int64(len(body)) > limit {
+		body = body[:limit]
+	}
+	return body, nil
+}
+
 func (m *memObjects) Remove(_ context.Context, path string) error {
 	return m.Delete(context.Background(), path)
 }
@@ -235,27 +252,38 @@ func TestSlice1_AssemblesWithoutAnyGlobalHost(t *testing.T) {
 
 func TestSlice1_WiringFailsClosedOnMissingPorts(t *testing.T) {
 	cases := []struct {
-		name string
-		mut  func(*assembly.Slice1Deps)
+		name    string
+		mut     func(*assembly.Slice1Deps)
+		wantErr string
 	}{
-		{"no database", func(d *assembly.Slice1Deps) { d.DB = nil }},
-		{"no kv", func(d *assembly.Slice1Deps) { d.KV = nil }},
-		{"no objects", func(d *assembly.Slice1Deps) { d.Assets.Objects = nil }},
-		{"no local", func(d *assembly.Slice1Deps) { d.Assets.Local = nil }},
-		{"no outbound", func(d *assembly.Slice1Deps) { d.Identity.Outbound = nil }},
-		{"no providers", func(d *assembly.Slice1Deps) { d.Identity.Providers = nil }},
+		{"no database", func(d *assembly.Slice1Deps) { d.DB = nil }, "Slice1Deps.DB is required"},
+		{"no kv", func(d *assembly.Slice1Deps) { d.KV = nil }, "Slice1Deps.KV is required"},
+		{"no objects", func(d *assembly.Slice1Deps) { d.Assets.Objects = nil }, "AssetsDeps.Objects and AssetsDeps.Local are required"},
+		{"no local", func(d *assembly.Slice1Deps) { d.Assets.Local = nil }, "AssetsDeps.Objects and AssetsDeps.Local are required"},
+		{"no outbound", func(d *assembly.Slice1Deps) { d.Identity.Outbound = nil }, "IdentityDeps.Outbound is required"},
+		{"no providers", func(d *assembly.Slice1Deps) { d.Identity.Providers = nil }, "IdentityDeps.Providers must contain at least one provider"},
+		// The provider name is operational config, not a capability default:
+		// payment.New refuses an empty one, so BuildSlice1 must fail at wiring
+		// time instead of at the first checkout.
+		{"no billing provider", func(d *assembly.Slice1Deps) { d.Billing.Provider = "" }, "Deps.Provider is required"},
 	}
 	for _, tc := range cases {
 		deps := testDeps(t)
 		tc.mut(&deps)
-		if _, err := assembly.BuildSlice1(deps); err == nil {
+		_, err := assembly.BuildSlice1(deps)
+		if err == nil {
 			t.Errorf("%s: build succeeded", tc.name)
+			continue
+		}
+		if !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("%s: error = %q, want it to contain %q", tc.name, err.Error(), tc.wantErr)
 		}
 	}
 }
 
 // TestSlice1_RoutesFailClosedWhenStoresAreUnavailable proves the wiring is honest:
-// a dead pool produces a classified 5xx, not a panic and not a silent 200.
+// the admin surfaces reject a request before touching a dead pool, and the
+// assets guard refuses an unauthenticated write at the identity boundary.
 func TestSlice1_RoutesFailClosedWhenStoresAreUnavailable(t *testing.T) {
 	graph, err := assembly.BuildSlice1(testDeps(t))
 	if err != nil {
@@ -268,9 +296,9 @@ func TestSlice1_RoutesFailClosedWhenStoresAreUnavailable(t *testing.T) {
 		body   string
 		want   int
 	}{
-		{"audit append", http.MethodPost, "/admin/audit",
-			`{"actor_user_id":"admin","action":"user.suspend","target_type":"user"}`, http.StatusServiceUnavailable},
-		{"settings read", http.MethodGet, "/admin/settings?key=auto_refund_enabled", "", http.StatusServiceUnavailable},
+		{"audit append unauthenticated", http.MethodPost, "/admin/audit",
+			`{"actor_user_id":"admin","action":"user.suspend","target_type":"user"}`, http.StatusForbidden},
+		{"settings read unauthenticated", http.MethodGet, "/admin/settings?key=auto_refund_enabled", "", http.StatusForbidden},
 		// The write guard resolves the caller first: without a session it refuses at
 		// the identity boundary (401) before it ever reaches the dead quota store.
 		{"assets write unauthenticated", http.MethodPost, "/assets/upload", "", http.StatusUnauthorized},
@@ -281,6 +309,74 @@ func TestSlice1_RoutesFailClosedWhenStoresAreUnavailable(t *testing.T) {
 		graph.Routes.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, bytes.NewReader([]byte(tc.body))))
 		if rec.Code != tc.want {
 			t.Errorf("%s: status = %d, want %d (body=%s)", tc.name, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+}
+
+// TestSlice1_BillingRoutesAreMountedBehindAuth proves BuildSlice1 mounts the
+// billing HTTP surface under /billing/ and that the auth boundary refuses
+// anonymous callers before the dead pool is touched. The gateway callback stays
+// public: with no credential it still reaches the fail-closed gateway.
+func TestSlice1_BillingRoutesAreMountedBehindAuth(t *testing.T) {
+	graph, err := assembly.BuildSlice1(testDeps(t))
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+		want   int
+	}{
+		{"ledger anonymous", http.MethodGet, "/billing/ledger", "", http.StatusUnauthorized},
+		{"ledger delete anonymous", http.MethodDelete, "/billing/ledger?user_id=u1", "", http.StatusUnauthorized},
+		{"ledger cross-user anonymous", http.MethodGet, "/billing/ledger?user_id=victim", "", http.StatusUnauthorized},
+		{"order reserve anonymous", http.MethodPost, "/billing/orders",
+			`{"action":"reserve","user_id":"victim","capability":"text","idempotency_key":"k1","microcredits":1}`, http.StatusUnauthorized},
+		{"order admin action anonymous", http.MethodPost, "/billing/orders",
+			`{"action":"refund","order_id":"o1","microcredits":1}`, http.StatusUnauthorized},
+		{"export anonymous", http.MethodGet, "/billing/recon/export?day=2026-12-15", "", http.StatusForbidden},
+		// No credential and no signature headers: the request is not refused by
+		// auth, it reaches the unconfigured gateway and reports its 503.
+		{"notify is public", http.MethodPost, "/billing/pay/notify?provider_order_id=provider-1", `{"paid":true}`, http.StatusServiceUnavailable},
+		{"unknown billing route", http.MethodGet, "/billing/nope", "", http.StatusNotFound},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		graph.Routes.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
+		if rec.Code != tc.want {
+			t.Errorf("%s: status = %d, want %d (body=%s)", tc.name, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+}
+
+// TestSlice1_AdminSurfacesRejectSpoofedActorHeader proves X-Actor-Id is not a
+// credential: the admin surfaces resolve the live session through identity, so a
+// header naming an administrator without a session is still refused.
+func TestSlice1_AdminSurfacesRejectSpoofedActorHeader(t *testing.T) {
+	graph, err := assembly.BuildSlice1(testDeps(t))
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+	}{
+		{"audit read", http.MethodGet, "/admin/audit", ""},
+		{"audit append", http.MethodPost, "/admin/audit", `{"action":"user.suspend","target_type":"user"}`},
+		{"settings read", http.MethodGet, "/admin/settings?key=auto_refund_enabled", ""},
+		{"settings write", http.MethodPut, "/admin/settings/auto_refund_enabled", `true`},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("X-Actor-Id", "admin")
+		rec := httptest.NewRecorder()
+		graph.Routes.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s: status = %d, want 403 (body=%s)", tc.name, rec.Code, rec.Body.String())
 		}
 	}
 }

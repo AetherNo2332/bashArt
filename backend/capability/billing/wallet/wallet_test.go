@@ -45,6 +45,8 @@ func (f *fakeLedger) Apply(_ context.Context, entry api.LedgerEntry, availableDe
 	f.reserved = nextReserved
 	f.version++
 	f.refs[entry.ReferenceKey] = true
+	entry.AvailableDeltaMicrocredits = availableDelta
+	entry.ReservedDeltaMicrocredits = reservedDelta
 	entry.AvailableAfterMicrocredits = bigOf(nextAvailable)
 	entry.ReservedAfterMicrocredits = bigOf(nextReserved)
 	f.entries = append(f.entries, entry)

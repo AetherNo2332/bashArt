@@ -48,9 +48,13 @@ func (f *fakeStore) Snapshot(_ context.Context, _ []string) (api.Snapshot, error
 	return api.Snapshot{Values: map[string]json.RawMessage{}}, nil
 }
 
+// allowAdmin is the authorization port for tests: the session is already
+// resolved before the handler sees it, so the port only hands back the actor.
+func allowAdmin(context.Context, *http.Request) (string, error) { return "admin", nil }
+
 func newHandler(t *testing.T, store api.Store) *Handler {
 	t.Helper()
-	handler, err := New(Deps{Store: store})
+	handler, err := New(Deps{Store: store, Authorize: allowAdmin})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -60,6 +64,53 @@ func newHandler(t *testing.T, store api.Store) *Handler {
 func TestNew_RequiresStore(t *testing.T) {
 	if _, err := New(Deps{}); err == nil {
 		t.Fatal("nil store accepted")
+	}
+}
+
+func TestNew_RequiresAuthorize(t *testing.T) {
+	if _, err := New(Deps{Store: &fakeStore{}}); err == nil {
+		t.Fatal("nil authorize port accepted")
+	}
+}
+
+func TestServeHTTP_RequiresAdmin(t *testing.T) {
+	cases := []struct {
+		name      string
+		authorize func(context.Context, *http.Request) (string, error)
+	}{
+		{"authorization rejected", func(context.Context, *http.Request) (string, error) {
+			return "", errors.New("administrator authorization is required")
+		}},
+		{"empty actor", func(context.Context, *http.Request) (string, error) {
+			return "  ", nil
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{found: true, getErr: errors.New("store must not be reached before authorization")}
+			handler, err := New(Deps{Store: store, Authorize: tc.authorize})
+			if err != nil {
+				t.Fatalf("new: %v", err)
+			}
+			for _, req := range []*http.Request{
+				httptest.NewRequest(http.MethodGet, "/admin/settings?key="+api.KeyAutoRefundEnabled, nil),
+				httptest.NewRequest(http.MethodPut, "/admin/settings/"+api.KeyAutoRefundEnabled, strings.NewReader(`true`)),
+			} {
+				// A legacy actor header is not a credential.
+				req.Header.Set("X-Actor-Id", "admin")
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, req)
+				if response.Code != http.StatusForbidden {
+					t.Fatalf("%s: status = %d, want 403 (body=%s)", req.Method, response.Code, response.Body.String())
+				}
+				if !strings.Contains(response.Body.String(), "policysettings.forbidden") {
+					t.Fatalf("%s: body = %s", req.Method, response.Body.String())
+				}
+			}
+			if store.setCalls != 0 || store.key != "" {
+				t.Fatalf("unauthorized request reached store: calls=%d key=%q", store.setCalls, store.key)
+			}
+		})
 	}
 }
 
@@ -124,9 +175,15 @@ func TestServeHTTP_ReadWithoutKeyIsBadRequest(t *testing.T) {
 
 func TestServeHTTP_WritesOneSetting(t *testing.T) {
 	store := &fakeStore{}
-	handler := newHandler(t, store)
+	handler, err := New(Deps{Store: store, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-9", nil
+	}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
 	request := httptest.NewRequest(http.MethodPut, "/admin/settings/"+api.KeyAllowUserS3, strings.NewReader(`{"nested":true}`))
-	request.Header.Set("X-Actor-Id", " admin-9 ")
+	// The legacy actor header must not override the authorized session actor.
+	request.Header.Set("X-Actor-Id", "admin")
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 

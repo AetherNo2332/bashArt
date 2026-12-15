@@ -5,6 +5,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,36 +21,44 @@ const (
 	route = "/admin/settings"
 	// maxRequestBody caps one value: a setting is JSON, not an upload.
 	maxRequestBody = 1 << 20
-	// actorHeader carries the authenticated administrator. The auth middleware in
-	// cmd/ sets it; the surface never invents a principal.
-	actorHeader = "X-Actor-Id"
 )
 
 // Deps is the surface's complete dependency statement.
 type Deps struct {
-	Store api.Store
+	Store     api.Store
+	Authorize func(context.Context, *http.Request) (string, error)
 }
 
 // Handler serves GET and PUT on /admin/settings.
 type Handler struct {
-	store api.Store
+	store     api.Store
+	authorize func(context.Context, *http.Request) (string, error)
 }
 
-// New validates the port.
+// New validates the ports.
 func New(deps Deps) (*Handler, error) {
 	if deps.Store == nil {
 		return nil, errors.New("policysettings/http: Deps.Store is required")
 	}
-	return &Handler{store: deps.Store}, nil
+	if deps.Authorize == nil {
+		return nil, errors.New("policysettings/http: Deps.Authorize is required")
+	}
+	return &Handler{store: deps.Store, authorize: deps.Authorize}, nil
 }
 
 // ServeHTTP routes the two supported verbs.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.authorize(r.Context(), r)
+	actor = strings.TrimSpace(actor)
+	if err != nil || actor == "" {
+		writeError(w, http.StatusForbidden, "policysettings.forbidden", "administrator authorization is required")
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		h.read(w, r)
 	case http.MethodPut:
-		h.write(w, r)
+		h.write(w, r, actor)
 	default:
 		w.Header().Set("Allow", "GET, PUT")
 		writeError(w, http.StatusMethodNotAllowed, "policysettings.method", "method not allowed")
@@ -79,13 +88,12 @@ func (h *Handler) read(w http.ResponseWriter, r *http.Request) {
 }
 
 // write serves PUT /admin/settings/{key}; the body is the raw JSON value.
-func (h *Handler) write(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) write(w http.ResponseWriter, r *http.Request, actor string) {
 	key := keyFromPath(r.URL.Path)
 	if key == "" {
 		writeError(w, http.StatusBadRequest, "policysettings.key", "the path must be "+route+"/{key}")
 		return
 	}
-	actor := strings.TrimSpace(r.Header.Get(actorHeader))
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
 	if err != nil {
 		writeError(w, http.StatusRequestEntityTooLarge, "policysettings.body", "request body is too large")

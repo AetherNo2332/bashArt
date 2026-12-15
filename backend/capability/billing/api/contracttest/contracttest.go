@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -41,7 +42,7 @@ type memory struct {
 	codes    map[string]codeRow
 	payments map[string]api.PaymentOrder
 	payKey   map[string]string
-	backoff  map[string]time.Time
+	backoff  map[string]backoffRow
 	profiles map[string]profileRow
 	bindings map[string]string
 	commits  map[string]api.CommissionRequest
@@ -68,6 +69,11 @@ type profileRow struct {
 	bps    int64
 }
 
+type backoffRow struct {
+	until   time.Time
+	attempt int
+}
+
 // newMemory seeds one fake with a fixed clock and a deterministic id source.
 func newMemory() *memory {
 	return &memory{
@@ -82,7 +88,7 @@ func newMemory() *memory {
 		codes:    map[string]codeRow{},
 		payments: map[string]api.PaymentOrder{},
 		payKey:   map[string]string{},
-		backoff:  map[string]time.Time{},
+		backoff:  map[string]backoffRow{},
 		profiles: map[string]profileRow{},
 		bindings: map[string]string{},
 		commits:  map[string]api.CommissionRequest{},
@@ -141,6 +147,11 @@ func (m *memory) account(userID string) *accountRow {
 func (m *memory) Apply(_ context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.applyLocked(entry, availableDelta, reservedDelta)
+}
+
+// applyLocked is Apply without the lock, shared with the atomic commits below.
+func (m *memory) applyLocked(entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error) {
 	row := m.account(entry.UserID)
 	if _, duplicate := m.refs[entry.ReferenceKey]; duplicate {
 		return m.snapshot(entry.UserID), false, nil
@@ -154,6 +165,8 @@ func (m *memory) Apply(_ context.Context, entry api.LedgerEntry, availableDelta,
 	row.reserved = nextReserved
 	row.version++
 	m.refs[entry.ReferenceKey] = entry.ID
+	entry.AvailableDeltaMicrocredits = availableDelta
+	entry.ReservedDeltaMicrocredits = reservedDelta
 	entry.AvailableAfterMicrocredits = bigOf(nextAvailable)
 	entry.ReservedAfterMicrocredits = bigOf(nextReserved)
 	if entry.CreatedAt.IsZero() {
@@ -235,6 +248,101 @@ func (m *memory) Update(_ context.Context, order api.Order, expectedStatus strin
 	return order, nil
 }
 
+// memorySnapshot is the state CommitNew / CommitTransition restore when an
+// entry fails: the order write and every ledger row commit together, like the
+// SQL adapter's one transaction.
+type memorySnapshot struct {
+	accounts map[string]accountRow
+	refs     map[string]string
+	entries  map[string][]api.LedgerEntry
+	orders   map[string]api.Order
+	orderKey map[string]string
+}
+
+func (m *memory) snapshotLocked() memorySnapshot {
+	state := memorySnapshot{
+		accounts: make(map[string]accountRow, len(m.accounts)),
+		refs:     make(map[string]string, len(m.refs)),
+		entries:  make(map[string][]api.LedgerEntry, len(m.entries)),
+		orders:   make(map[string]api.Order, len(m.orders)),
+		orderKey: make(map[string]string, len(m.orderKey)),
+	}
+	for key, row := range m.accounts {
+		state.accounts[key] = *row
+	}
+	for key, value := range m.refs {
+		state.refs[key] = value
+	}
+	for key, value := range m.entries {
+		state.entries[key] = append([]api.LedgerEntry(nil), value...)
+	}
+	for key, value := range m.orders {
+		state.orders[key] = value
+	}
+	for key, value := range m.orderKey {
+		state.orderKey[key] = value
+	}
+	return state
+}
+
+func (m *memory) restoreLocked(state memorySnapshot) {
+	m.accounts = make(map[string]*accountRow, len(state.accounts))
+	for key, row := range state.accounts {
+		copied := row
+		m.accounts[key] = &copied
+	}
+	m.refs, m.entries, m.orders, m.orderKey = state.refs, state.entries, state.orders, state.orderKey
+}
+
+// applyEntriesLocked applies each committed entry with its stored deltas; a
+// duplicate reference or a negative balance fails the whole commit.
+func (m *memory) applyEntriesLocked(entries []api.LedgerEntry) error {
+	for _, entry := range entries {
+		if _, applied, err := m.applyLocked(entry, entry.AvailableDeltaMicrocredits, entry.ReservedDeltaMicrocredits); err != nil {
+			return err
+		} else if !applied {
+			return fmt.Errorf("contracttest: ledger reference %q already exists", entry.ReferenceKey)
+		}
+	}
+	return nil
+}
+
+func (m *memory) CommitNew(_ context.Context, order api.Order, entries []api.LedgerEntry) (api.Order, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := order.UserID + "\x00" + order.IdempotencyKey
+	if existingID, ok := m.orderKey[key]; ok {
+		return m.orders[existingID], false, nil
+	}
+	saved := m.snapshotLocked()
+	m.orderKey[key] = order.ID
+	m.orders[order.ID] = order
+	if err := m.applyEntriesLocked(entries); err != nil {
+		m.restoreLocked(saved)
+		return api.Order{}, false, err
+	}
+	return order, true, nil
+}
+
+func (m *memory) CommitTransition(_ context.Context, currentStatus string, order api.Order, entries []api.LedgerEntry) (api.Order, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current, ok := m.orders[order.ID]
+	if !ok {
+		return api.Order{}, api.ErrNotFound
+	}
+	if current.Status != currentStatus {
+		return api.Order{}, api.ErrIllegalTransition
+	}
+	saved := m.snapshotLocked()
+	m.orders[order.ID] = order
+	if err := m.applyEntriesLocked(entries); err != nil {
+		m.restoreLocked(saved)
+		return api.Order{}, err
+	}
+	return order, nil
+}
+
 // ---- api.Patrol ----
 
 func (m *memory) Scan(_ context.Context, statuses []string, updatedBefore time.Time, limit int) ([]api.Order, error) {
@@ -257,6 +365,36 @@ func (m *memory) Scan(_ context.Context, statuses []string, updatedBefore time.T
 	return out, nil
 }
 
+func (m *memory) ScanCreatedBefore(_ context.Context, statuses []string, beforeCreatedAt time.Time, beforeID string, limit int) ([]api.Order, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]api.Order, 0, len(m.orders))
+	for _, order := range m.orders {
+		if !contains(statuses, order.Status) {
+			continue
+		}
+		if !beforeCreatedAt.IsZero() {
+			if order.CreatedAt.After(beforeCreatedAt) {
+				continue
+			}
+			if order.CreatedAt.Equal(beforeCreatedAt) && order.ID >= beforeID {
+				continue
+			}
+		}
+		out = append(out, order)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID > out[j].ID
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (m *memory) ActivePayments(_ context.Context, userID string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -272,23 +410,29 @@ func (m *memory) ActivePayments(_ context.Context, userID string) (int64, error)
 func (m *memory) RecordReconciliation(_ context.Context, report api.ReconcileReport) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for i := range m.runs {
+		if m.runs[i].Day == report.Day {
+			m.runs[i] = report
+			return nil
+		}
+	}
 	m.runs = append(m.runs, report)
 	return nil
 }
 
 // ---- api.Backoff ----
 
-func (m *memory) Load(_ context.Context, key string) (time.Time, bool, error) {
+func (m *memory) Load(_ context.Context, key string) (time.Time, int, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	until, ok := m.backoff[key]
-	return until, ok, nil
+	row, ok := m.backoff[key]
+	return row.until, row.attempt, ok, nil
 }
 
-func (m *memory) Store(_ context.Context, key string, until time.Time) error {
+func (m *memory) Store(_ context.Context, key string, until time.Time, attempt int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.backoff[key] = until
+	m.backoff[key] = backoffRow{until: until, attempt: attempt}
 	return nil
 }
 
@@ -390,6 +534,75 @@ func (m *memory) Advance(_ context.Context, order api.PaymentOrder, expectedStat
 	return order, nil
 }
 
+func (m *memory) CommitPaid(_ context.Context, order api.PaymentOrder, expectedStatus string, entry api.LedgerEntry) (api.PaymentOrder, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current, ok := m.payments[order.ID]
+	if !ok {
+		return api.PaymentOrder{}, api.ErrNotFound
+	}
+	if current.Status != expectedStatus {
+		return api.PaymentOrder{}, api.ErrIllegalTransition
+	}
+	if order.TradeNo != "" {
+		for id, other := range m.payments {
+			if id != order.ID && other.Provider == order.Provider && other.TradeNo == order.TradeNo {
+				return api.PaymentOrder{}, api.ErrInvalidRequest
+			}
+		}
+	}
+	if _, applied, err := m.applyLocked(entry, entry.AvailableDeltaMicrocredits, entry.ReservedDeltaMicrocredits); err != nil {
+		return api.PaymentOrder{}, err
+	} else if !applied {
+		return api.PaymentOrder{}, api.ErrInvalidRequest
+	}
+	m.payments[order.ID] = order
+	return order, nil
+}
+
+func (m *memory) PaidOn(_ context.Context, day string) ([]api.PaymentOrder, error) {
+	start, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return nil, err
+	}
+	end := start.AddDate(0, 0, 1)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.PaymentOrder
+	for _, order := range m.payments {
+		if order.Status != "paid" {
+			continue
+		}
+		if order.UpdatedAt.Before(start) || !order.UpdatedAt.Before(end) {
+			continue
+		}
+		out = append(out, order)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (m *memory) Expired(_ context.Context, before time.Time, limit int) ([]api.PaymentOrder, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.PaymentOrder
+	for _, order := range m.payments {
+		if order.Status == "pending" && !order.CreatedAt.After(before) {
+			out = append(out, order)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].CreatedAt.Before(out[j].CreatedAt)
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // ---- api.Gateway ----
 
 func (m *memory) Open(_ context.Context, order api.PaymentOrder) (string, string, error) {
@@ -441,6 +654,21 @@ func (m *memory) Bind(_ context.Context, code, referredUserID string, _ time.Tim
 	}
 	m.bindings[referredUserID] = row.userID
 	return row.userID, true, nil
+}
+
+func (m *memory) Binding(_ context.Context, referredUserID string) (string, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	referrer, ok := m.bindings[referredUserID]
+	if !ok {
+		return "", 0, nil
+	}
+	for _, row := range m.profiles {
+		if row.userID == referrer {
+			return referrer, row.bps, nil
+		}
+	}
+	return referrer, 0, nil
 }
 
 func (m *memory) Record(_ context.Context, commission api.CommissionRequest) (bool, error) {
@@ -553,6 +781,7 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		}
 		order, err := b.orders.Reserve(ctx, api.ReserveRequest{
 			UserID: "u1", Capability: "text", IdempotencyKey: "k1", Microcredits: bigOf(400),
+			OutputTokenPriceMicrocredits: bigOf(1),
 		})
 		if err != nil {
 			t.Fatalf("reserve: %v", err)
@@ -568,13 +797,24 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 			t.Fatalf("account after reserve = %s/%s",
 				account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
 		}
-		if _, err := b.orders.Settle(ctx, order.ID, bigOf(250)); err != nil {
+		// Token usage: 250 output tokens at 1 microcredit each = actual 250.
+		// The 150 difference to the 400 hold is refunded inside Settle and the
+		// order stays settled, so the final balance is 750 available / 0 held.
+		settled, err := b.orders.Settle(ctx, api.SettleRequest{OrderID: order.ID, OutputTokens: 250})
+		if err != nil {
 			t.Fatalf("settle: %v", err)
 		}
+		if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 250 || settled.RefundedMicrocredits.Int64() != 150 {
+			t.Fatalf("settled order = %+v, want settled at 250 with 150 refunded", settled)
+		}
 		account, _ = b.wallet.Account(ctx, "u1")
-		if account.AvailableMicrocredits.Int64() != 600 || account.ReservedMicrocredits.Int64() != 150 {
+		if account.AvailableMicrocredits.Int64() != 750 || account.ReservedMicrocredits.Int64() != 0 {
 			t.Fatalf("account after settle = %s/%s",
 				account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		}
+		// grant + reserve + settle + the settle-refund ledger row.
+		if _, total, err := b.wallet.Ledger(ctx, "u1", "", 100, 0); err != nil || total != 4 {
+			t.Fatalf("ledger total after settle = %d, err %v; want 4", total, err)
 		}
 	})
 
@@ -638,21 +878,92 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		}
 	})
 
+	t.Run("reserve_records_the_price_snapshot", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(10_000), "seed"); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+		order, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "video", IdempotencyKey: "snapshot",
+			Microcredits: bigOf(400), ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(300),
+			MultiplierBPS: 12000, BillingMode: "token",
+			PriceTierID: "tier-7", PriceTierVersion: 7, UserGroup: "pro", PriceCurrency: "USD",
+			CurrencyRateMicrocredits: bigOf(720_000), VideoFormulaTokens: 123,
+			ReferenceVideoDurationMillis: 5000, ReferenceVideoPixels: 921600,
+			InputTokenPriceMicrocredits: bigOf(10), OutputTokenPriceMicrocredits: bigOf(30),
+			CachedTokenPriceMicrocredits: bigOf(3), CacheWriteTokenPriceMicrocredits: bigOf(7),
+			UnitPriceMicrocredits: bigOf(9),
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if order.BillingMode != "token" || !order.UsageAvailable {
+			t.Fatalf("mode/usage = %q/%v, want token/true", order.BillingMode, order.UsageAvailable)
+		}
+		if order.PriceTierID != "tier-7" || order.PriceTierVersion != 7 || order.UserGroup != "pro" || order.PriceCurrency != "USD" {
+			t.Fatalf("tier snapshot = %q/%d/%q/%q", order.PriceTierID, order.PriceTierVersion, order.UserGroup, order.PriceCurrency)
+		}
+		if order.CurrencyRateMicrocredits.Int64() != 720_000 {
+			t.Fatalf("currency rate = %s", order.CurrencyRateMicrocredits.String())
+		}
+		if order.VideoFormulaTokens != 123 || order.ReferenceVideoDurationMillis != 5000 || order.ReferenceVideoPixels != 921600 {
+			t.Fatalf("video reference = %d/%d/%d", order.VideoFormulaTokens, order.ReferenceVideoDurationMillis, order.ReferenceVideoPixels)
+		}
+		if order.InputTokenPriceMicrocredits.Int64() != 10 || order.OutputTokenPriceMicrocredits.Int64() != 30 ||
+			order.CachedTokenPriceMicrocredits.Int64() != 3 || order.CacheWriteTokenPriceMicrocredits.Int64() != 7 ||
+			order.UnitPriceMicrocredits.Int64() != 9 {
+			t.Fatalf("price snapshot = %d/%d/%d/%d/%d",
+				order.InputTokenPriceMicrocredits.Int64(), order.OutputTokenPriceMicrocredits.Int64(),
+				order.CachedTokenPriceMicrocredits.Int64(), order.CacheWriteTokenPriceMicrocredits.Int64(),
+				order.UnitPriceMicrocredits.Int64())
+		}
+		if order.ReservedMicrocredits.Int64() != 400 || order.ChargeLimitMicrocredits.Int64() != 300 || order.MultiplierBPS != 12000 {
+			t.Fatalf("amount snapshot = %s/%s/%d", order.ReservedMicrocredits.String(), order.ChargeLimitMicrocredits.String(), order.MultiplierBPS)
+		}
+
+		// Empty billing mode means token, zero multiplier means 1.0x, and the
+		// optional user group / currency take the schema defaults.
+		defaults, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "defaults",
+			Microcredits: bigOf(100),
+		})
+		if err != nil {
+			t.Fatalf("reserve defaults: %v", err)
+		}
+		if defaults.BillingMode != "token" || defaults.MultiplierBPS != 10000 || !defaults.UsageAvailable {
+			t.Fatalf("defaults = mode %q bps %d usage %v, want token/10000/true",
+				defaults.BillingMode, defaults.MultiplierBPS, defaults.UsageAvailable)
+		}
+		if defaults.UserGroup != "default" || defaults.PriceCurrency != "CNY" {
+			t.Fatalf("defaults group/currency = %q/%q, want default/CNY", defaults.UserGroup, defaults.PriceCurrency)
+		}
+	})
+
 	t.Run("settle_above_the_hold_is_refused", func(t *testing.T) {
 		b := setup(t)
 		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(1000), "seed"); err != nil {
 			t.Fatalf("grant: %v", err)
 		}
-		order, err := b.orders.Reserve(ctx, api.ReserveRequest{UserID: "u1", Capability: "text", IdempotencyKey: "over", Microcredits: bigOf(300)})
+		order, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "over", Microcredits: bigOf(300),
+			OutputTokenPriceMicrocredits: bigOf(1),
+		})
 		if err != nil {
 			t.Fatalf("reserve: %v", err)
 		}
-		if _, err := b.orders.Settle(ctx, order.ID, bigOf(301)); !errors.Is(err, api.ErrInsufficientCredits) {
+		// A token charge above the hold is a supplement from available: 1001 of
+		// usage needs 701 supplement, but only 700 is available after the hold.
+		if _, err := b.orders.Settle(ctx, api.SettleRequest{OrderID: order.ID, OutputTokens: 1001}); !errors.Is(err, api.ErrInsufficientCredits) {
 			t.Fatalf("want ErrInsufficientCredits, got %v", err)
 		}
 		_, total, _ := b.wallet.Ledger(ctx, "u1", "", 100, 0)
 		if total != 2 {
 			t.Fatalf("over-settle wrote a ledger row: %d", total)
+		}
+		account, _ := b.wallet.Account(ctx, "u1")
+		if account.AvailableMicrocredits.Int64() != 700 || account.ReservedMicrocredits.Int64() != 300 {
+			t.Fatalf("refused supplement moved the balance: %s/%s",
+				account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
 		}
 	})
 
@@ -665,14 +976,181 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		if err != nil {
 			t.Fatalf("reserve: %v", err)
 		}
-		if _, err := b.orders.Settle(ctx, order.ID, bigOf(200)); err != nil {
+		// Whole refund only: before settlement the whole 300 hold is refundable.
+		// A smaller amount is a partial refund (ErrInvalidRequest) and a larger
+		// one exceeds the remainder (ErrRefundExceeds); neither writes anything.
+		if _, err := b.orders.Refund(ctx, order.ID, bigOf(299), "admin", "partial", "k-partial"); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("partial refund: want ErrInvalidRequest, got %v", err)
+		}
+		if _, err := b.orders.Refund(ctx, order.ID, bigOf(301), "admin", "too much", "k-over"); !errors.Is(err, api.ErrRefundExceeds) {
+			t.Fatalf("over refund: want ErrRefundExceeds, got %v", err)
+		}
+		if _, total, _ := b.wallet.Ledger(ctx, "u1", "", 100, 0); total != 2 {
+			t.Fatalf("refused refunds wrote ledger rows: total %d, want 2 (grant+reserve)", total)
+		}
+		refunded, err := b.orders.Refund(ctx, order.ID, bigOf(300), "admin", "release", "k-full")
+		if err != nil {
+			t.Fatalf("refund: %v", err)
+		}
+		if refunded.Status != "refunded" || refunded.RefundedMicrocredits.Int64() != 300 || refunded.RefundIdempotencyKey != "k-full" {
+			t.Fatalf("refunded = %+v, want refunded at 300 with key k-full", refunded)
+		}
+		// The same key and amount replay the stored row without a second move.
+		replay, err := b.orders.Refund(ctx, order.ID, bigOf(300), "admin", "release", "k-full")
+		if err != nil || replay.Status != "refunded" || replay.RefundedMicrocredits.Int64() != 300 {
+			t.Fatalf("refund replay = %+v, %v", replay, err)
+		}
+		// The same key with a different amount conflicts; a different key on a
+		// refunded order is an illegal ordinary transition.
+		if _, err := b.orders.Refund(ctx, order.ID, bigOf(200), "admin", "release", "k-full"); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("same key different amount: want ErrInvalidRequest, got %v", err)
+		}
+		if _, err := b.orders.Refund(ctx, order.ID, bigOf(300), "admin", "release", "k-other"); !errors.Is(err, api.ErrIllegalTransition) {
+			t.Fatalf("different key after refunded: want ErrIllegalTransition, got %v", err)
+		}
+		account, _ := b.wallet.Account(ctx, "u1")
+		if account.AvailableMicrocredits.Int64() != 1000 || account.ReservedMicrocredits.Int64() != 0 {
+			t.Fatalf("account after whole refund = %s/%s, want 1000/0",
+				account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		}
+		entries, _, err := b.wallet.Ledger(ctx, "u1", "order_refund", 10, 0)
+		if err != nil || len(entries) != 1 || entries[0].ReferenceKey != "order:"+order.ID+":refund:k-full" {
+			t.Fatalf("refund ledger = %+v, %v; want one row referenced order:<id>:refund:k-full", entries, err)
+		}
+	})
+
+	t.Run("refund_after_settle_is_refused", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(1000), "seed"); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+		order, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "settled-refund", Microcredits: bigOf(300),
+			OutputTokenPriceMicrocredits: bigOf(1),
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		settled, err := b.orders.Settle(ctx, api.SettleRequest{OrderID: order.ID, OutputTokens: 200})
+		if err != nil {
 			t.Fatalf("settle: %v", err)
 		}
-		if _, err := b.orders.Refund(ctx, order.ID, bigOf(101), "admin", "too much"); !errors.Is(err, api.ErrRefundExceeds) {
-			t.Fatalf("want ErrRefundExceeds, got %v", err)
+		if settled.ActualMicrocredits.Int64() != 200 || settled.RefundedMicrocredits.Int64() != 100 {
+			t.Fatalf("settled = %+v, want actual 200, refunded 100", settled)
 		}
-		if _, err := b.orders.Refund(ctx, order.ID, bigOf(100), "admin", "release"); err != nil {
+		// M-4: after settlement the remaining R-A-F is zero and the order is
+		// terminal. The difference refund, the whole hold and any small amount
+		// are all refused with ErrIllegalTransition and move nothing.
+		for _, amount := range []int64{1, 100, 300} {
+			if _, err := b.orders.Refund(ctx, order.ID, bigOf(amount), "admin", "late", fmt.Sprintf("k-late-%d", amount)); !errors.Is(err, api.ErrIllegalTransition) {
+				t.Fatalf("refund %d after settle: want ErrIllegalTransition, got %v", amount, err)
+			}
+		}
+		current, err := b.orders.Order(ctx, order.ID)
+		if err != nil {
+			t.Fatalf("order read: %v", err)
+		}
+		if current.Status != "settled" || current.ActualMicrocredits.Int64() != 200 ||
+			current.RefundedMicrocredits.Int64() != 100 || current.RefundIdempotencyKey != "" {
+			t.Fatalf("settled order changed by late refunds: %+v", current)
+		}
+		account, _ := b.wallet.Account(ctx, "u1")
+		if account.AvailableMicrocredits.Int64() != 800 || account.ReservedMicrocredits.Int64() != 0 {
+			t.Fatalf("account after settle and refused refunds = %s/%s, want 800/0",
+				account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		}
+		if _, total, _ := b.wallet.Ledger(ctx, "u1", "", 100, 0); total != 4 {
+			t.Fatalf("ledger total after settle and refused refunds = %d, want 4", total)
+		}
+	})
+
+	t.Run("order_read_returns_the_snapshot", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(10_000), "seed"); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+		order, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "read-model", Microcredits: bigOf(400),
+			ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(300), BillingMode: "token",
+			PriceTierID: "tier-7", PriceTierVersion: 7, UserGroup: "pro", PriceCurrency: "USD",
+			CurrencyRateMicrocredits: bigOf(720_000), OutputTokenPriceMicrocredits: bigOf(30),
+			InputTokenPriceMicrocredits: bigOf(10), CachedTokenPriceMicrocredits: bigOf(3),
+			CacheWriteTokenPriceMicrocredits: bigOf(7), UnitPriceMicrocredits: bigOf(9),
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if _, err := b.orders.MarkUncertain(ctx, order.ID, "provider timeout"); err != nil {
+			t.Fatalf("uncertain: %v", err)
+		}
+		read, err := b.orders.Order(ctx, order.ID)
+		if err != nil {
+			t.Fatalf("order read: %v", err)
+		}
+		if read.ID != order.ID || read.UserID != "u1" || read.Status != "uncertain" || read.UncertainReason != "provider timeout" {
+			t.Fatalf("order read = %+v", read)
+		}
+		if read.ReservedMicrocredits.Int64() != 400 || read.ActualMicrocredits.Sign() != 0 ||
+			read.RefundedMicrocredits.Sign() != 0 || !read.ChargeLimitSet || read.ChargeLimitMicrocredits.Int64() != 300 ||
+			!read.UsageAvailable || read.BillingMode != "token" || read.PriceTierID != "tier-7" ||
+			read.OutputTokenPriceMicrocredits.Int64() != 30 || read.UnitPriceMicrocredits.Int64() != 9 {
+			t.Fatalf("order read snapshot = %+v", read)
+		}
+		if _, err := b.orders.Order(ctx, "missing-order"); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("unknown order read: want ErrNotFound, got %v", err)
+		}
+		if _, err := b.orders.Order(ctx, "  "); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("blank order read: want ErrInvalidRequest, got %v", err)
+		}
+	})
+
+	t.Run("restore_recomputes_and_is_idempotent", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(1000), "seed"); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+		order, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "restore", Microcredits: bigOf(500),
+			ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(200), OutputTokenPriceMicrocredits: bigOf(1),
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if _, err := b.orders.Refund(ctx, order.ID, bigOf(500), "admin", "whole", "k-restore"); err != nil {
 			t.Fatalf("refund: %v", err)
+		}
+		// Empty actor is refused before anything moves.
+		if _, err := b.orders.Restore(ctx, " ", api.SettleRequest{OrderID: order.ID, OutputTokens: 300}); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("anonymous restore: want ErrInvalidRequest, got %v", err)
+		}
+		// 300 output tokens at 1 = 300, truncated to the 200 charge limit.
+		restored, err := b.orders.Restore(ctx, "admin", api.SettleRequest{OrderID: order.ID, OutputTokens: 300})
+		if err != nil {
+			t.Fatalf("restore: %v", err)
+		}
+		if restored.Status != "settled" || restored.ActualMicrocredits.Int64() != 200 ||
+			restored.RefundedMicrocredits.Int64() != 300 || !restored.UsageAvailable ||
+			restored.RefundIdempotencyKey != "" || !restored.RefundedAt.IsZero() || restored.OutputTokens != 300 {
+			t.Fatalf("restored = %+v, want settled 200 / refunded 300 / usage true / key cleared", restored)
+		}
+		account, _ := b.wallet.Account(ctx, "u1")
+		if account.AvailableMicrocredits.Int64() != 800 || account.ReservedMicrocredits.Int64() != 0 {
+			t.Fatalf("account after restore = %s/%s, want 800/0",
+				account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		}
+		entries, _, _ := b.wallet.Ledger(ctx, "u1", "order_settle", 10, 0)
+		if len(entries) != 1 || entries[0].ReferenceKey != "order:"+order.ID+":restore" || entries[0].AmountMicrocredits.Int64() != 200 {
+			t.Fatalf("restore ledger = %+v, want one order_settle row at order:<id>:restore", entries)
+		}
+		// Replay returns the stored settled row and moves nothing.
+		replay, err := b.orders.Restore(ctx, "admin", api.SettleRequest{OrderID: order.ID, OutputTokens: 999})
+		if err != nil || replay.Status != "settled" || replay.ActualMicrocredits.Int64() != 200 || replay.OutputTokens != 300 {
+			t.Fatalf("restore replay = %+v, %v", replay, err)
+		}
+		account, _ = b.wallet.Account(ctx, "u1")
+		if account.AvailableMicrocredits.Int64() != 800 || account.ReservedMicrocredits.Int64() != 0 {
+			t.Fatalf("restore replay moved the balance: %s/%s",
+				account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
 		}
 	})
 
@@ -707,7 +1185,14 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		if order.ProviderOrderID == "" {
 			t.Fatalf("provider order id missing: %+v", order)
 		}
-		notification := api.Notification{ProviderOrderID: order.ProviderOrderID, Signature: "good", Raw: []byte("{}")}
+		notification := api.Notification{
+			ProviderOrderID: order.ProviderOrderID,
+			TradeNo:         "trade-1",
+			PaidCents:       order.AmountCents,
+			Currency:        order.Currency,
+			Signature:       "good",
+			Raw:             []byte("{}"),
+		}
 		if _, err := b.pay.HandleNotify(ctx, notification); err != nil {
 			t.Fatalf("notify: %v", err)
 		}
@@ -721,6 +1206,50 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		entries, _, _ := b.wallet.Ledger(ctx, "u1", "payment_topup", 10, 0)
 		if len(entries) != 1 {
 			t.Fatalf("payment_topup rows = %d", len(entries))
+		}
+	})
+
+	t.Run("payment_credits_referral_commission_once", func(t *testing.T) {
+		b := setup(t)
+		b.fake.products["p1"] = api.Product{ID: "p1", Name: "starter", PriceCents: 1000, Currency: "CNY", Stock: 2, Active: true, Microcredits: bigOf(500)}
+		b.fake.profiles["promo"] = profileRow{userID: "referrer", bps: 1500}
+		if _, err := b.wallet.BindReferral(ctx, " PROMO ", "u1"); err != nil {
+			t.Fatalf("bind: %v", err)
+		}
+		if _, err := b.wallet.BindReferral(ctx, "promo", "u1"); err != nil {
+			t.Fatalf("same-binding replay: %v", err)
+		}
+		if _, err := b.wallet.BindReferral(ctx, "promo", "referrer"); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("self-bind: want ErrInvalidRequest, got %v", err)
+		}
+		order, err := b.pay.CreateOrder(ctx, "u1", "p1", "pay-ref")
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		notification := api.Notification{
+			ProviderOrderID: order.ProviderOrderID,
+			TradeNo:         "trade-ref",
+			PaidCents:       order.AmountCents,
+			Currency:        order.Currency,
+			Signature:       "good",
+			Raw:             []byte("{}"),
+		}
+		if _, err := b.pay.HandleNotify(ctx, notification); err != nil {
+			t.Fatalf("notify: %v", err)
+		}
+		if _, err := b.pay.HandleNotify(ctx, notification); err != nil {
+			t.Fatalf("notify replay: %v", err)
+		}
+		account, err := b.wallet.Account(ctx, "referrer")
+		if err != nil {
+			t.Fatalf("referrer account: %v", err)
+		}
+		if account.AvailableMicrocredits.Int64() != 75 {
+			t.Fatalf("referrer commission = %s, want 75", account.AvailableMicrocredits.String())
+		}
+		commissions, _, err := b.wallet.Ledger(ctx, "referrer", "referral_commission", 10, 0)
+		if err != nil || len(commissions) != 1 {
+			t.Fatalf("referral_commission rows = %d, err %v", len(commissions), err)
 		}
 	})
 
@@ -772,7 +1301,7 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 	})
 
 	t.Run("contract_shape_is_stable", func(t *testing.T) {
-		want := map[string]int{"Quoter": 1, "OrderManager": 6, "Wallet": 5, "Pay": 4}
+		want := map[string]int{"Quoter": 1, "OrderManager": 8, "Wallet": 6, "Pay": 4}
 		for name, methods := range want {
 			iface := reflect.TypeOf((*any)(nil)).Elem()
 			_ = iface

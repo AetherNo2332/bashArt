@@ -51,17 +51,43 @@ func ValidateChunk(index int32, size int, totalSize, chunkSize, tolerance int64)
 	return nil
 }
 
-// MergePart records one part idempotently: re-uploading an index never counts
-// the bytes twice.
-func MergePart(parts []int32, received int64, index int32, size int64) ([]int32, int64) {
+// HasPart reports whether an index was already received.
+func HasPart(parts []int32, index int32) bool {
 	for _, p := range parts {
 		if p == index {
-			return append([]int32{}, parts...), received
+			return true
 		}
 	}
-	next := append(append([]int32{}, parts...), index)
-	sort.Slice(next, func(i, j int) bool { return next[i] < next[j] })
-	return next, received + size
+	return false
+}
+
+// MergePart records one part idempotently. Uploading the same index again
+// replaces that part's length rather than keeping the old count: the returned
+// received byte count is the sum of the lengths currently stored, so a shorter
+// re-upload lowers it (CompleteChunk then refuses the short object) and a
+// longer one raises it. The input parts and sizes are not mutated. A part that
+// exists without a recorded size (a legacy session row) keeps the total
+// unchanged; UploadChunk refuses to re-upload such a part before calling this.
+func MergePart(parts []int32, sizes map[int32]int64, received int64, index int32, size int64) ([]int32, map[int32]int64, int64) {
+	next := append([]int32{}, parts...)
+	nextSizes := make(map[int32]int64, len(sizes)+1)
+	for partIndex, partSize := range sizes {
+		nextSizes[partIndex] = partSize
+	}
+	oldSize, sized := nextSizes[index]
+	exists := HasPart(next, index)
+	if !exists {
+		next = append(next, index)
+		sort.Slice(next, func(i, j int) bool { return next[i] < next[j] })
+	}
+	nextSizes[index] = size
+	switch {
+	case sized:
+		received = received - oldSize + size
+	case !exists:
+		received += size
+	}
+	return next, nextSizes, received
 }
 
 // MissingParts lists the indices still absent from a session.

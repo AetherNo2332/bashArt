@@ -18,12 +18,32 @@ import (
 // can free space; after it they are refused.
 const StorageOverLimitGracePeriod = 7 * 24 * time.Hour
 
+// DefaultStorageGrantBytes is the finite base grant of a user with no positive
+// user_storage_grants row. A zero/missing grant is NOT unlimited: the quota
+// rule always applies a concrete capacity. A positive grant row replaces this
+// default and GrantStorage(0) resets the user to it. The value mirrors the
+// legacy default StoredFileGB=20 so a fresh account can still upload while
+// policies are not yet injected; lead wiring can later replace it with a
+// policy-provided base.
+const DefaultStorageGrantBytes int64 = 20 << 30
+
 // ResourceManager owns the lifecycle of stored objects: reserve, ingest, delete
 // and resolve. Every method is idempotent on (user_id, upload_key) so a retried
 // request never creates a second resource or a second session.
 type ResourceManager interface {
 	// ReserveUpload checks quota and records one reservation before bytes move.
+	// It is idempotent on (user_id, upload_key): a live reservation of the same
+	// size is returned unchanged, a live reservation of another size is
+	// ErrInvalidInput, and an expired one is released and replaced. An upload
+	// that already materialised a resource is never reserved again: the zero
+	// Reservation (empty ID and Size, UserID/UploadKey set) is returned with nil
+	// error. Registration consumes the reservation in the same transaction that
+	// inserts the resource.
 	ReserveUpload(ctx context.Context, req UploadRequest) (Reservation, error)
+	// ReleaseUpload releases the reservation of an upload that will not be
+	// completed (cancel, failure, expiry sweep), restoring its share of the
+	// daily budget. Releasing an absent reservation is a no-op.
+	ReleaseUpload(ctx context.Context, userID, uploadKey string) error
 	// UploadChunk stores one chunk of a chunked upload, opening the session on
 	// first use and reusing the existing one for the same (user_id, upload_key).
 	UploadChunk(ctx context.Context, req ChunkRequest) (ChunkState, error)
@@ -42,23 +62,46 @@ type ResourceManager interface {
 	ResolveURL(ctx context.Context, userID, resourceID, mode string) (ResolvedURL, error)
 }
 
-// QuotaChecker answers the two questions every write path asks: how much room is
-// left, and may these bytes be written right now.
+// QuotaChecker answers the question every write path asks (may these bytes be
+// written right now), reports the quota read model, and owns the one write path
+// to user_storage_grants: GrantStorage.
 type QuotaChecker interface {
 	// Status reports capacity, reserved and daily usage plus the grace state.
 	Status(ctx context.Context, userID string) (QuotaStatus, error)
 	// CanWrite returns ErrDailyBudgetExceeded, ErrQuotaExceeded or ErrOverLimit
-	// when the write must be refused, and nil when it may proceed.
+	// when the write must be refused, and nil when it may proceed. size is the
+	// number of bytes about to be added; size 0 asks whether the account is
+	// currently writable without adding anything (ingest uses it when the
+	// upload's own live reservation already covers the bytes, which are already
+	// counted in reserved and the daily usage).
 	CanWrite(ctx context.Context, userID string, size int64) error
+	// GrantStorage sets the user's storage grant in bytes (>= 0). It is the
+	// only write path to user_storage_grants: a positive value replaces the
+	// default base grant, zero resets the user to the default. Raising the
+	// grant above current usage clears over_limit_since; lowering it below
+	// usage starts the grace clock when none was running yet.
+	GrantStorage(ctx context.Context, userID string, grantedBytes int64) error
 }
 
 // AssetCatalog owns the catalog: assets, folders, versions and representations.
 // Pin is the read-side check a consumer runs before it commits a reference, so a
-// reference can never point at a version that does not exist.
+// reference can never point at a version that does not exist. Every read and
+// write is owner scoped: a foreign asset, folder or version is reported as
+// ErrNotFound and never confirmed to exist. AddVersion assigns the next version
+// number of the asset (1, 2, ...) and AddRepresentation attaches a derivative
+// resource to an existing version of an asset the caller owns.
 type AssetCatalog interface {
 	Create(ctx context.Context, ownerUserID, folderID, name, kind string) (Asset, error)
-	Get(ctx context.Context, assetID string) (Asset, error)
-	Pin(ctx context.Context, assetID string, version int32) (AssetVersion, error)
+	CreateFolder(ctx context.Context, ownerUserID, parentID, name string) (AssetFolder, error)
+	Get(ctx context.Context, ownerUserID, assetID string) (Asset, error)
+	// AddVersion appends the next version of an asset the caller owns, binding it
+	// to one resource of the same owner. The assigned Version is the current
+	// maximum + 1.
+	AddVersion(ctx context.Context, ownerUserID, assetID, resourceID string) (AssetVersion, error)
+	// AddRepresentation appends one derivative (thumbnail, playback, preview)
+	// resource to a version whose asset belongs to the caller.
+	AddRepresentation(ctx context.Context, ownerUserID, versionID, kind, resourceID string) (AssetRepresentation, error)
+	Pin(ctx context.Context, ownerUserID, assetID string, version int32) (AssetVersion, error)
 }
 
 // MediaProber inspects media bytes with a pure-Go parser (no ffmpeg, no shell).
@@ -78,6 +121,26 @@ type Resource struct {
 	PlaybackObjectKey string
 	UploadKey         string
 	CreatedAt         time.Time
+
+	// StorageLocation is "local" for a resource whose bytes live in the local
+	// fallback store and "object_storage" once a successful offload switched it.
+	// The storage location values are exposed as constants by the assets root
+	// package (the api symbol budget is reserved for the contract types).
+	StorageLocation string
+
+	// Probe verdict persisted by the probe subpackage / the BackfillProbe sweep.
+	// ProbedAt is zero while the row has not been probed yet; ProbeError records
+	// the reason a probe failed so the backfill does not retry forever.
+	Container      string
+	VideoCodec     string
+	AudioCodec     string
+	Width          int
+	Height         int
+	DurationMillis int64
+	FastStart      bool
+	NeedsTranscode bool
+	ProbedAt       time.Time
+	ProbeError     string
 }
 
 // UploadRequest is the identity of one upload. Mode selects direct, store or
@@ -101,6 +164,9 @@ type ChunkRequest struct {
 }
 
 // ChunkState is the durable session row plus the parts received so far.
+// PartSizes is the byte length of each received part (keyed by index), so a
+// re-upload of one index replaces its previous length: ReceivedBytes always
+// equals the sum of the lengths currently stored.
 type ChunkState struct {
 	SessionID     string
 	UserID        string
@@ -109,15 +175,18 @@ type ChunkState struct {
 	ChunkSize     int64
 	Status        string
 	Parts         []int32
+	PartSizes     map[int32]int64
 	ReceivedBytes int64
 	ExpiresAt     time.Time
 }
 
 // Reservation is one row of upload_reservations: bytes promised but not yet
-// materialised as a resource.
+// materialised as a resource. UploadKey binds it to the upload it was made
+// for; the registration transaction deletes that row when the resource lands.
 type Reservation struct {
 	ID        string
 	UserID    string
+	UploadKey string
 	Size      int64
 	Day       string
 	ExpiresAt time.Time
@@ -126,9 +195,13 @@ type Reservation struct {
 
 // DeleteResult reports which resources were removed and which were kept because
 // the physical delete failed (their outbox job is now failed and retrying).
+// Referenced lists the resources that were skipped because a reference still
+// points at them: only the shared resources are left out, every other target
+// of the same call is still deleted (the old purge semantics).
 type DeleteResult struct {
-	Deleted []string
-	Failed  []string
+	Deleted    []string
+	Failed     []string
+	Referenced []string
 }
 
 // ResolvedURL is one signed read URL and the instant it stops working.
@@ -223,6 +296,7 @@ type OffloadJob struct {
 	ResourceID     string
 	UserID         string
 	LocalPath      string
+	Size           int64
 	Status         string
 	Attempts       int
 	NextAttemptAt  time.Time

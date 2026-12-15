@@ -34,6 +34,32 @@ const (
 	userGroup    = "default"
 )
 
+// purposeVerifyEmail mirrors verification/internal.PurposeVerifyEmail. The
+// verification facade is at its G1 export budget (10/10 symbols), so the
+// literal is repeated here instead of becoming an eleventh exported constant;
+// the module tests exercise it end-to-end through verification Issue/Redeem.
+const purposeVerifyEmail = "verify_email"
+
+// profileReauthenticationTTL is the window in which a session re-authenticated
+// within the last five minutes authorizes a profile credential change for an
+// account that has no password to ask for.
+const profileReauthenticationTTL = 5 * time.Minute
+
+// Attempt budgets. They live in the shared KV, keyed by scope + the value the
+// caller presented (never by whether an account exists), so every instance
+// enforces the same budget and the limit itself cannot enumerate accounts.
+// A counter is bumped on entry; a count above the limit is api.ErrRateLimited.
+const (
+	loginAttemptLimit     int64 = 10
+	loginAttemptWindow          = 15 * time.Minute
+	registerAttemptLimit  int64 = 10
+	registerAttemptWindow       = time.Hour
+	passwordAttemptLimit  int64 = 10
+	passwordAttemptWindow       = 15 * time.Minute
+	resetAttemptLimit     int64 = 5
+	resetAttemptWindow          = 15 * time.Minute
+)
+
 // dummyPasswordHash is a real bcrypt hash of a password nobody knows. It is used
 // to spend the same time on "unknown account" as on "wrong password", so login
 // cannot be used to enumerate usernames.
@@ -208,9 +234,13 @@ func (m *Module) Sweep(ctx context.Context, now time.Time) (deleted int64, skipp
 	return swept.Deleted, swept.Skipped, nil
 }
 
-// Register creates an account. The very first registration wins the
+// Register is the trusted in-process registration entry kept for the
+// composition/bootstrap callers: it creates an account directly without the
+// self-service admission checks. The very first registration wins the
 // administrator role through a database-level conditional insert; later ones are
-// plain users. Nothing here is serialized by a process-local lock.
+// plain users. Nothing here is serialized by a process-local lock. The HTTP
+// surface uses RegisterVerified, which enforces terms, the registration switch
+// and the email verification code.
 func (m *Module) Register(ctx context.Context, username, email, password, displayName string) (api.Session, error) {
 	username = strings.TrimSpace(username)
 	email = normalizeEmail(email)
@@ -257,13 +287,117 @@ func (m *Module) Register(ctx context.Context, username, email, password, displa
 			return api.Session{}, classify(api.ErrConflict, err)
 		}
 	}
-	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID})
+	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+}
+
+// RegisterVerified is self-service registration: the terms agreement is always
+// required and, once an account exists, so are an open registration switch and
+// the email verification code (purpose "verify_email") for the address. A
+// redeemed code marks the address verified. The very first account bootstraps
+// the administrator without a code or switch, exactly like the legacy flow; a
+// code supplied then is still redeemed so that a bootstrap admin can start with
+// a verified address.
+func (m *Module) RegisterVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool) (api.Session, error) {
+	username = strings.TrimSpace(username)
+	email = normalizeEmail(email)
+	if !acceptedTerms {
+		return api.Session{}, fmt.Errorf("%w: terms must be accepted", api.ErrInvalid)
+	}
+	if err := m.passwords.Validate(username, password); err != nil {
+		return api.Session{}, err
+	}
+	if email == "" {
+		// users.email has a unique index, so an account without an address could
+		// never be the second one: the address is part of registration.
+		return api.Session{}, fmt.Errorf("%w: email is required", api.ErrInvalid)
+	}
+	if err := m.assertEmailAllowed(ctx, email); err != nil {
+		return api.Session{}, err
+	}
+	if err := m.allowAttempt(ctx, "register", email, registerAttemptLimit, registerAttemptWindow); err != nil {
+		return api.Session{}, err
+	}
+	hash, err := m.passwords.Hash(password)
+	if err != nil {
+		return api.Session{}, err
+	}
+	id, err := m.deps.NewID()
+	if err != nil {
+		return api.Session{}, fmt.Errorf("%w: account id: %v", api.ErrUnavailable, err)
+	}
+	now := m.deps.Now().UTC()
+	user := api.User{
+		ID:           id,
+		Username:     username,
+		Email:        email,
+		DisplayName:  displayNameOf(displayName, username),
+		AvatarMode:   avatarPreset,
+		Role:         roleAdmin,
+		Status:       statusActive,
+		UserGroup:    userGroup,
+		PasswordHash: hash,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	count, err := m.deps.Directory.UserCount(ctx)
+	if err != nil {
+		return api.Session{}, fmt.Errorf("%w: account count: %v", api.ErrUnavailable, err)
+	}
+	if count == 0 {
+		// Bootstrap: the first account always becomes the administrator. A code
+		// supplied alongside it is optional; when present it is redeemed before
+		// the insert so a bad code never leaves a half-created account behind.
+		if code != "" {
+			if err := m.codes.Redeem(ctx, verification.Request{
+				Target: email, Channel: verification.ChannelEmail, Purpose: purposeVerifyEmail, Code: code,
+			}); err != nil {
+				return api.Session{}, err
+			}
+			user.EmailVerifiedAt = now
+		}
+		created, err := m.deps.Registrar.CreateFirstAdmin(ctx, user)
+		if err != nil {
+			return api.Session{}, classify(api.ErrConflict, err)
+		}
+		if created {
+			return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+		}
+		// Another instance created the first account between the count and the
+		// conditional insert. The bootstrap code (if any) was already consumed, so
+		// the caller must request a fresh one and go through the gated path.
+		return api.Session{}, fmt.Errorf("%w: registration changed concurrently; request a new code", api.ErrConflict)
+	}
+	enabled, err := m.registrationEnabled(ctx)
+	if err != nil {
+		return api.Session{}, err
+	}
+	if !enabled {
+		return api.Session{}, fmt.Errorf("%w: self-registration is disabled", api.ErrDenied)
+	}
+	if code == "" {
+		return api.Session{}, fmt.Errorf("%w: email verification code is required", api.ErrInvalid)
+	}
+	if err := m.codes.Redeem(ctx, verification.Request{
+		Target: email, Channel: verification.ChannelEmail, Purpose: purposeVerifyEmail, Code: code,
+	}); err != nil {
+		return api.Session{}, err
+	}
+	user.Role = roleUser
+	user.EmailVerifiedAt = now
+	if err := m.deps.Registrar.Create(ctx, user); err != nil {
+		return api.Session{}, classify(api.ErrConflict, err)
+	}
+	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
 }
 
 // Login checks a password and issues a session. Every failure is the same
 // unauthenticated error, and a missing account still spends a bcrypt compare.
 func (m *Module) Login(ctx context.Context, login, password string) (api.Session, error) {
-	user, err := m.deps.Directory.UserByLogin(ctx, strings.TrimSpace(login))
+	login = strings.TrimSpace(login)
+	if err := m.allowAttempt(ctx, "login", strings.ToLower(login), loginAttemptLimit, loginAttemptWindow); err != nil {
+		return api.Session{}, err
+	}
+	user, err := m.deps.Directory.UserByLogin(ctx, login)
 	if err != nil {
 		_ = m.passwords.Verify(dummyPasswordHash, password)
 		return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
@@ -278,17 +412,120 @@ func (m *Module) Login(ctx context.Context, login, password string) (api.Session
 	if user.Status != statusActive {
 		return api.Session{}, fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)
 	}
+	// The account row read above is the credential snapshot this login proved.
+	// Both the row write and the session insert are conditional on it, so a
+	// password/email/status change that lands concurrently wins instead of
+	// being overwritten by this stale read.
+	snapshot := user
 	user.LastLoginAt = m.deps.Now().UTC()
 	user.UpdatedAt = user.LastLoginAt
-	if _, err := m.deps.Registrar.Update(ctx, user, false); err != nil {
+	if _, err := m.deps.Registrar.Update(ctx, user, snapshot, false); err != nil {
+		if errors.Is(err, api.ErrConflict) {
+			return api.Session{}, fmt.Errorf("%w: credentials changed concurrently", api.ErrUnauthenticated)
+		}
 		return api.Session{}, classify(api.ErrUnavailable, err)
 	}
-	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID})
+	account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: snapshot})
+	if err != nil {
+		if errors.Is(err, api.ErrConflict) {
+			return api.Session{}, fmt.Errorf("%w: credentials changed concurrently", api.ErrUnauthenticated)
+		}
+		return api.Session{}, err
+	}
+	return account, nil
 }
 
-// RequestCode issues one verification code.
+// RequestCode issues one verification code for an anonymous flow.
+//
+// "change_email" is refused here unconditionally: those codes are bound to an
+// account, a session and a credential snapshot and need a re-authenticated
+// caller, so only RequestAccountCode can mint them. "reset_password" resolves
+// the account first: an unknown, suspended or passwordless account gets the
+// same challenge-shaped answer and the same shared throttle as a real one, but
+// nothing is stored and no message leaves the process. "verify_email" is the
+// pre-registration code and follows the registration switch and address rules.
 func (m *Module) RequestCode(ctx context.Context, target, channel, purpose string) (api.Challenge, error) {
-	return m.codes.Issue(ctx, verification.Request{Target: target, Channel: channel, Purpose: purpose})
+	switch purpose {
+	case verification.PurposeChangeEmail:
+		return api.Challenge{}, fmt.Errorf("%w: change-email codes require an authenticated request", api.ErrUnauthenticated)
+	case verification.PurposeResetPassword:
+		return m.requestResetCode(ctx, target, channel)
+	case purposeVerifyEmail:
+		return m.requestRegistrationCode(ctx, target, channel)
+	default:
+		return m.codes.Issue(ctx, verification.Request{Target: target, Channel: channel, Purpose: purpose})
+	}
+}
+
+// RequestAccountCode issues a code bound to the signed-in account and the
+// caller's own session. "change_email" requires the current password (or a
+// session re-authenticated within five minutes when the account has none);
+// "verify_email" verifies the account's own unverified address and needs no
+// second factor. The generated row copies the user id, session id and the
+// credential snapshot (hash of the stored password hash), and Redeem refuses it
+// unless the caller presents the very same binding.
+func (m *Module) RequestAccountCode(ctx context.Context, userID, sessionID, target, channel, purpose, currentPassword string) (api.Challenge, error) {
+	user, current, err := m.accountSession(ctx, userID, sessionID)
+	if err != nil {
+		return api.Challenge{}, err
+	}
+	switch purpose {
+	case verification.PurposeChangeEmail:
+		if err := m.authorizeProfileChange(user, current, currentPassword); err != nil {
+			return api.Challenge{}, err
+		}
+		if channel != verification.ChannelEmail {
+			return api.Challenge{}, fmt.Errorf("%w: email is required", api.ErrInvalid)
+		}
+		email := normalizeEmail(target)
+		if email == "" {
+			return api.Challenge{}, fmt.Errorf("%w: email is required", api.ErrInvalid)
+		}
+		if err := m.codes.ValidateEmail(email); err != nil {
+			return api.Challenge{}, err
+		}
+		if email == user.Email {
+			return api.Challenge{}, fmt.Errorf("%w: the new email must differ from the current address", api.ErrInvalid)
+		}
+		if err := m.assertEmailAllowed(ctx, email); err != nil {
+			return api.Challenge{}, err
+		}
+		if err := m.assertEmailAvailable(ctx, email, user.ID); err != nil {
+			return api.Challenge{}, err
+		}
+		return m.codes.Issue(ctx, verification.Request{
+			UserID:         user.ID,
+			SessionID:      current.ID,
+			CredentialHash: credentialHash(user.PasswordHash),
+			Target:         email,
+			Channel:        verification.ChannelEmail,
+			Purpose:        verification.PurposeChangeEmail,
+		})
+	case purposeVerifyEmail:
+		if channel != verification.ChannelEmail {
+			return api.Challenge{}, fmt.Errorf("%w: email is required", api.ErrInvalid)
+		}
+		email := normalizeEmail(target)
+		if email == "" {
+			email = user.Email
+		}
+		if email == "" || email != user.Email {
+			return api.Challenge{}, fmt.Errorf("%w: verification codes are only issued for the account's own address", api.ErrInvalid)
+		}
+		if !user.EmailVerifiedAt.IsZero() {
+			return api.Challenge{}, fmt.Errorf("%w: email is already verified", api.ErrInvalid)
+		}
+		return m.codes.Issue(ctx, verification.Request{
+			UserID:         user.ID,
+			SessionID:      current.ID,
+			CredentialHash: credentialHash(user.PasswordHash),
+			Target:         email,
+			Channel:        verification.ChannelEmail,
+			Purpose:        purposeVerifyEmail,
+		})
+	default:
+		return api.Challenge{}, fmt.Errorf("%w: purpose %q is not an account-bound code", api.ErrInvalid, purpose)
+	}
 }
 
 // LoginWithCode redeems a login code and issues a session.
@@ -306,7 +543,7 @@ func (m *Module) LoginWithCode(ctx context.Context, target, channel, code string
 	if user.Status != statusActive {
 		return api.Session{}, fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)
 	}
-	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID})
+	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
 }
 
 // ChangePassword rotates the password and revokes every session atomically. The
@@ -315,6 +552,9 @@ func (m *Module) ChangePassword(ctx context.Context, userID, currentPassword, ne
 	user, err := m.deps.Directory.UserByID(ctx, strings.TrimSpace(userID))
 	if err != nil {
 		return api.Session{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+	}
+	if err := m.allowAttempt(ctx, "change_password", user.ID, passwordAttemptLimit, passwordAttemptWindow); err != nil {
+		return api.Session{}, err
 	}
 	if err := m.passwords.Validate(user.Username, newPassword); err != nil {
 		return api.Session{}, err
@@ -327,70 +567,173 @@ func (m *Module) ChangePassword(ctx context.Context, userID, currentPassword, ne
 		return api.Session{}, err
 	}
 	now := m.deps.Now().UTC()
+	snapshot := user
 	user.PasswordHash = hash
 	user.UpdatedAt = now
-	if _, err := m.deps.Registrar.Update(ctx, user, true); err != nil {
+	if _, err := m.deps.Registrar.Update(ctx, user, snapshot, true); err != nil {
 		return api.Session{}, classify(api.ErrUnavailable, err)
 	}
-	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, ReauthenticatedAt: now})
+	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, ReauthenticatedAt: now, Snapshot: user})
 }
 
-// ChangeEmail verifies a change-email code and applies the new address, revoking
-// every session in the same port call.
-func (m *Module) ChangeEmail(ctx context.Context, userID, newEmail, code string) error {
-	user, err := m.deps.Directory.UserByID(ctx, strings.TrimSpace(userID))
+// ChangeEmail re-authenticates the caller, redeems the account+session+
+// credential-bound change-email code and applies the new address, revoking every
+// session in the same port call. The caller's own session is read from the
+// session table, never from a value handed in by the transport.
+func (m *Module) ChangeEmail(ctx context.Context, userID, sessionID, newEmail, code, currentPassword string) error {
+	user, current, err := m.accountSession(ctx, userID, sessionID)
 	if err != nil {
-		return fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+		return err
+	}
+	if err := m.authorizeProfileChange(user, current, currentPassword); err != nil {
+		return err
 	}
 	email := normalizeEmail(newEmail)
 	if email == "" {
 		return fmt.Errorf("%w: email is required", api.ErrInvalid)
 	}
+	if err := m.codes.ValidateEmail(email); err != nil {
+		return err
+	}
+	if email == user.Email {
+		return fmt.Errorf("%w: the new email must differ from the current address", api.ErrInvalid)
+	}
 	if err := m.assertEmailAllowed(ctx, email); err != nil {
 		return err
 	}
+	if err := m.assertEmailAvailable(ctx, email, user.ID); err != nil {
+		return err
+	}
 	if err := m.codes.Redeem(ctx, verification.Request{
-		Target: email, Channel: verification.ChannelEmail, Purpose: verification.PurposeChangeEmail, Code: code,
+		UserID:         user.ID,
+		SessionID:      current.ID,
+		CredentialHash: credentialHash(user.PasswordHash),
+		Target:         email,
+		Channel:        verification.ChannelEmail,
+		Purpose:        verification.PurposeChangeEmail,
+		Code:           code,
 	}); err != nil {
 		return err
 	}
 	now := m.deps.Now().UTC()
+	snapshot := user
 	user.Email = email
 	user.EmailVerifiedAt = now
 	user.UpdatedAt = now
-	if _, err := m.deps.Registrar.Update(ctx, user, true); err != nil {
+	if _, err := m.deps.Registrar.Update(ctx, user, snapshot, true); err != nil {
 		return classify(api.ErrUnavailable, err)
 	}
 	return nil
 }
 
-// ResetPassword verifies a reset code and rotates the password, revoking every
-// session in the same port call.
+// VerifyEmail redeems a "verify_email" code bound to the caller's own account
+// and session and sets EmailVerifiedAt for the current address.
+func (m *Module) VerifyEmail(ctx context.Context, userID, sessionID, code string) error {
+	user, current, err := m.accountSession(ctx, userID, sessionID)
+	if err != nil {
+		return err
+	}
+	if user.Email == "" {
+		return fmt.Errorf("%w: the account has no email address to verify", api.ErrInvalid)
+	}
+	if !user.EmailVerifiedAt.IsZero() {
+		return fmt.Errorf("%w: email is already verified", api.ErrInvalid)
+	}
+	if err := m.codes.Redeem(ctx, verification.Request{
+		UserID:         user.ID,
+		SessionID:      current.ID,
+		CredentialHash: credentialHash(user.PasswordHash),
+		Target:         user.Email,
+		Channel:        verification.ChannelEmail,
+		Purpose:        purposeVerifyEmail,
+		Code:           code,
+	}); err != nil {
+		return err
+	}
+	now := m.deps.Now().UTC()
+	snapshot := user
+	user.EmailVerifiedAt = now
+	user.UpdatedAt = now
+	if _, err := m.deps.Registrar.Update(ctx, user, snapshot, false); err != nil {
+		return classify(api.ErrUnavailable, err)
+	}
+	return nil
+}
+
+// ResetPassword redeems an account+credential-bound reset code first and only
+// then looks the account up; a wrong, spent, expired or unbound code and an
+// unknown, suspended or passwordless account all answer with the same ErrInvalid
+// ("invalid reset code"). The attempt budget is a KV counter keyed by the
+// presented target, bumped before any lookup, so a real account and a target
+// with no account reach ErrRateLimited at the same attempt and the limit is not
+// an enumeration oracle. A successful redemption rotates the password and
+// revokes every session in one CAS write.
 func (m *Module) ResetPassword(ctx context.Context, target, code, newPassword string) error {
 	target = strings.TrimSpace(target)
 	channel := verification.ChannelEmail
 	if !strings.Contains(target, "@") {
 		channel = verification.ChannelSMS
 	}
-	user, err := m.deps.Directory.UserByLogin(ctx, target)
-	if err != nil {
-		return fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+	if channel == verification.ChannelEmail {
+		target = normalizeEmail(target)
 	}
-	if err := m.passwords.Validate(user.Username, newPassword); err != nil {
-		return err
-	}
-	if err := m.codes.Redeem(ctx, verification.Request{
-		Target: target, Channel: channel, Purpose: verification.PurposeResetPassword, Code: code,
-	}); err != nil {
-		return err
-	}
+	// Validate and hash the new password before touching the code or the
+	// attempt budget so a weak password does not spend either.
 	hash, err := m.passwords.Hash(newPassword)
 	if err != nil {
 		return err
 	}
+	if err := m.allowAttempt(ctx, "reset", target, resetAttemptLimit, resetAttemptWindow); err != nil {
+		return err
+	}
+	// Read the newest reset row before any account lookup: the row's own
+	// binding (user id + credential snapshot) is what Redeem verifies, so the
+	// account table is not consulted until the code has actually been spent.
+	latest, found, err := m.deps.Codes.Latest(ctx, target, verification.PurposeResetPassword)
+	if err != nil {
+		return fmt.Errorf("%w: reset code lookup failed", api.ErrUnavailable)
+	}
+	if !found || latest.UserID == "" || latest.CredentialHash == "" {
+		// No row (unknown / suspended / passwordless target) or a legacy unbound
+		// row: the identical invalid answer, after the same attempt was counted.
+		return fmt.Errorf("%w: invalid reset code", api.ErrInvalid)
+	}
+	if err := m.codes.Redeem(ctx, verification.Request{
+		UserID:         latest.UserID,
+		CredentialHash: latest.CredentialHash,
+		Target:         latest.Target,
+		Channel:        latest.Channel,
+		Purpose:        verification.PurposeResetPassword,
+		Code:           code,
+	}); err != nil {
+		// A code row that ran out of attempts is the same uniform answer as no
+		// code at all; the KV counter above is the only rate-limit signal, and it
+		// is keyed by the presented target, so it cannot single out real accounts.
+		if errors.Is(err, api.ErrInvalid) || errors.Is(err, api.ErrRateLimited) {
+			return fmt.Errorf("%w: invalid reset code", api.ErrInvalid)
+		}
+		return err
+	}
+	// The code is spent. Only now look the account up; every post-redeem
+	// mismatch is the same invalid answer and leaves the password untouched.
+	user, err := m.deps.Directory.UserByLogin(ctx, target)
+	if err != nil {
+		if errors.Is(err, api.ErrUnauthenticated) {
+			return fmt.Errorf("%w: invalid reset code", api.ErrInvalid)
+		}
+		return fmt.Errorf("%w: account lookup failed", api.ErrUnavailable)
+	}
+	if user.ID != latest.UserID || user.Status != statusActive || user.PasswordHash == "" ||
+		credentialHash(user.PasswordHash) != latest.CredentialHash {
+		return fmt.Errorf("%w: invalid reset code", api.ErrInvalid)
+	}
+	snapshot := user
 	user.PasswordHash = hash
 	user.UpdatedAt = m.deps.Now().UTC()
-	if _, err := m.deps.Registrar.Update(ctx, user, true); err != nil {
+	if _, err := m.deps.Registrar.Update(ctx, user, snapshot, true); err != nil {
+		if errors.Is(err, api.ErrConflict) {
+			return fmt.Errorf("%w: invalid reset code", api.ErrInvalid)
+		}
 		return classify(api.ErrUnavailable, err)
 	}
 	return nil
@@ -399,10 +742,11 @@ func (m *Module) ResetPassword(ctx context.Context, target, code, newPassword st
 // BeginOAuth starts a PKCE authorization-code flow.
 func (m *Module) BeginOAuth(ctx context.Context, request api.OAuthBegin) (api.AuthURL, error) {
 	return m.federation.Start(ctx, oauth.BeginRequest{
-		Provider:      request.Provider,
-		ReauthUserID:  request.ReauthUserID,
-		NextPath:      request.NextPath,
-		AcceptedTerms: request.AcceptedTerms,
+		Provider:        request.Provider,
+		ReauthUserID:    request.ReauthUserID,
+		ReauthSessionID: request.ReauthSessionID,
+		NextPath:        request.NextPath,
+		AcceptedTerms:   request.AcceptedTerms,
 	})
 }
 
@@ -430,34 +774,88 @@ func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (
 		if user.Status != statusActive {
 			return api.Session{}, fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)
 		}
-		return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID})
+		reauthenticatedAt, err := m.reauthenticationOf(ctx, result, user.ID)
+		if err != nil {
+			return api.Session{}, err
+		}
+		return m.sessions.Issue(ctx, session.IssueRequest{
+			UserID: user.ID, Snapshot: user, ReauthenticatedAt: reauthenticatedAt,
+		})
 	}
-	userID, err := m.createFederatedAccount(ctx, result)
+	created, err := m.createFederatedAccount(ctx, result)
 	if err != nil {
 		return api.Session{}, err
 	}
-	return m.sessions.Issue(ctx, session.IssueRequest{UserID: userID})
+	return m.sessions.Issue(ctx, session.IssueRequest{UserID: created.ID, Snapshot: created})
+}
+
+// reauthenticationOf returns the timestamp that opens the five-minute
+// passwordless reauthentication window when this OAuth flow began from a
+// signed-in session of the very same account. An anonymous flow, another
+// account's flow or a session that no longer exists opens nothing.
+func (m *Module) reauthenticationOf(ctx context.Context, result oauth.Result, userID string) (time.Time, error) {
+	if result.ReauthUserID == "" || result.ReauthUserID != userID || result.ReauthSessionID == "" {
+		return time.Time{}, nil
+	}
+	current, err := m.deps.Sessions.ByID(ctx, result.ReauthSessionID)
+	if err != nil {
+		if errors.Is(err, api.ErrUnauthenticated) {
+			return time.Time{}, nil
+		}
+		return time.Time{}, fmt.Errorf("%w: session lookup failed", api.ErrUnavailable)
+	}
+	now := m.deps.Now().UTC()
+	if current.UserID != userID {
+		return time.Time{}, nil
+	}
+	if !current.ExpiresAt.IsZero() && !now.Before(current.ExpiresAt) {
+		return time.Time{}, nil
+	}
+	return now, nil
 }
 
 // createFederatedAccount creates the account and its identity binding for an
-// unlinked provider subject. It refuses email-based takeover and refuses
-// providers that hand over no verified address.
-func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result) (string, error) {
+// unlinked provider subject. It refuses email-based takeover, refuses a
+// provider address that is not verified, and applies the same admission rules
+// as password registration: accepted terms and an open registration switch.
+func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result) (api.User, error) {
 	if result.Email == "" {
-		return "", fmt.Errorf("%w: provider returned no email address", api.ErrDenied)
+		return api.User{}, fmt.Errorf("%w: provider returned no email address", api.ErrDenied)
 	}
-	if existing, err := m.deps.Directory.UserByLogin(ctx, result.Email); err == nil && existing.ID != "" {
-		return "", fmt.Errorf("%w: an account already uses this email; link it explicitly", api.ErrConflict)
+	if result.EmailVerifiedAttested && !result.EmailVerified {
+		// Only a signature-verified OIDC id_token attests the address. An
+		// unverified id_token claim must never mint an account. The plain
+		// OAuth2 userinfo path (Linux.do) has no signed email_verified claim at
+		// all and keeps the pre-T2.4 semantics: the account is created, and
+		// EmailVerifiedAt is set only when the provider profile says verified.
+		return api.User{}, fmt.Errorf("%w: provider email is not verified", api.ErrDenied)
+	}
+	if !result.AcceptedTerms {
+		return api.User{}, fmt.Errorf("%w: terms must be accepted", api.ErrInvalid)
+	}
+	enabled, err := m.registrationEnabled(ctx)
+	if err != nil {
+		return api.User{}, err
+	}
+	if !enabled {
+		return api.User{}, fmt.Errorf("%w: self-registration is disabled", api.ErrDenied)
+	}
+	email := normalizeEmail(result.Email)
+	if email == "" {
+		return api.User{}, fmt.Errorf("%w: provider returned no email address", api.ErrDenied)
+	}
+	if existing, err := m.deps.Directory.UserByLogin(ctx, email); err == nil && existing.ID != "" {
+		return api.User{}, fmt.Errorf("%w: an account already uses this email; link it explicitly", api.ErrConflict)
 	}
 	now := m.deps.Now().UTC()
 	userID, err := m.deps.NewID()
 	if err != nil {
-		return "", fmt.Errorf("%w: account id: %v", api.ErrUnavailable, err)
+		return api.User{}, fmt.Errorf("%w: account id: %v", api.ErrUnavailable, err)
 	}
 	user := api.User{
 		ID:          userID,
 		Username:    federatedUsername(result.Provider, result.Subject, result.Username),
-		Email:       result.Email,
+		Email:       email,
 		DisplayName: displayNameOf(result.Username, result.Provider),
 		AvatarMode:  avatarPreset,
 		Role:        roleUser,
@@ -470,11 +868,11 @@ func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result
 		user.EmailVerifiedAt = now
 	}
 	if err := m.deps.Registrar.Create(ctx, user); err != nil {
-		return "", classify(api.ErrConflict, err)
+		return api.User{}, classify(api.ErrConflict, err)
 	}
 	identityID, err := m.deps.NewID()
 	if err != nil {
-		return "", fmt.Errorf("%w: identity id: %v", api.ErrUnavailable, err)
+		return api.User{}, fmt.Errorf("%w: identity id: %v", api.ErrUnavailable, err)
 	}
 	binding := api.Identity{
 		ID:               identityID,
@@ -491,11 +889,15 @@ func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result
 		// instead of failing the login (the link is unique, so this is safe).
 		existing, found, findErr := m.deps.Identities.FindByProvider(ctx, result.Provider, result.Subject)
 		if findErr == nil && found && existing.UserID != "" {
-			return existing.UserID, nil
+			existingUser, readErr := m.deps.Directory.UserByID(ctx, existing.UserID)
+			if readErr != nil {
+				return api.User{}, fmt.Errorf("%w: bound account not found", api.ErrUnauthenticated)
+			}
+			return existingUser, nil
 		}
-		return "", classify(api.ErrConflict, err)
+		return api.User{}, classify(api.ErrConflict, err)
 	}
-	return userID, nil
+	return user, nil
 }
 
 // PublicAuthUser projects the account's real bound identity. With no binding the
@@ -540,10 +942,11 @@ func (m *Module) UpdateAvatar(ctx context.Context, userID string, data []byte) (
 	if err != nil {
 		return api.Profile{}, err
 	}
+	snapshot := user
 	user.AvatarMode = avatarUpload
 	user.AvatarVersion++
 	user.UpdatedAt = m.deps.Now().UTC()
-	if _, err := m.deps.Registrar.Update(ctx, user, false); err != nil {
+	if _, err := m.deps.Registrar.Update(ctx, user, snapshot, false); err != nil {
 		return api.Profile{}, classify(api.ErrUnavailable, err)
 	}
 	projection := m.project(user)
@@ -583,6 +986,173 @@ func (m *Module) assertEmailAllowed(ctx context.Context, email string) error {
 	}
 	if !allowed {
 		return fmt.Errorf("%w: email domain is not allowed", api.ErrDenied)
+	}
+	return nil
+}
+
+// assertEmailAvailable refuses an address that already belongs to another
+// account. It is the readable early answer; the unique index on users.email
+// stays the actual arbiter of a race.
+func (m *Module) assertEmailAvailable(ctx context.Context, email, selfUserID string) error {
+	existing, err := m.deps.Directory.UserByLogin(ctx, email)
+	if err != nil {
+		if errors.Is(err, api.ErrUnauthenticated) {
+			return nil
+		}
+		return fmt.Errorf("%w: account lookup failed", api.ErrUnavailable)
+	}
+	if existing.ID != "" && existing.ID != selfUserID {
+		return fmt.Errorf("%w: email is already registered", api.ErrConflict)
+	}
+	return nil
+}
+
+// registrationEnabled reads the sms_email_registration switch through the
+// injected gate. An absent gate is fail-closed for every account after the
+// first: a wiring omission must not silently reopen self-registration.
+func (m *Module) registrationEnabled(ctx context.Context) (bool, error) {
+	if m.deps.RegistrationGate == nil {
+		return false, nil
+	}
+	enabled, err := m.deps.RegistrationGate(ctx)
+	if err != nil {
+		return false, fmt.Errorf("%w: registration policy unavailable", api.ErrUnavailable)
+	}
+	return enabled, nil
+}
+
+// requestRegistrationCode handles the anonymous pre-registration "verify_email"
+// code. It is only issued while self-registration is possible for the address:
+// first-account bootstrap or an open switch, and an address not yet in use.
+func (m *Module) requestRegistrationCode(ctx context.Context, target, channel string) (api.Challenge, error) {
+	if channel != verification.ChannelEmail {
+		return api.Challenge{}, fmt.Errorf("%w: registration verification is email-only", api.ErrInvalid)
+	}
+	email := normalizeEmail(target)
+	if err := m.codes.ValidateEmail(email); err != nil {
+		return api.Challenge{}, err
+	}
+	count, err := m.deps.Directory.UserCount(ctx)
+	if err != nil {
+		return api.Challenge{}, fmt.Errorf("%w: account count: %v", api.ErrUnavailable, err)
+	}
+	if count > 0 {
+		enabled, err := m.registrationEnabled(ctx)
+		if err != nil {
+			return api.Challenge{}, err
+		}
+		if !enabled {
+			return api.Challenge{}, fmt.Errorf("%w: self-registration is disabled", api.ErrDenied)
+		}
+	}
+	if err := m.assertEmailAvailable(ctx, email, ""); err != nil {
+		return api.Challenge{}, err
+	}
+	return m.codes.Issue(ctx, verification.Request{Target: email, Channel: verification.ChannelEmail, Purpose: purposeVerifyEmail})
+}
+
+// requestResetCode treats unknown, suspended and passwordless accounts exactly
+// like a real account up to the point of storing or sending: the challenge shape
+// and the shared throttle are identical, but nothing is persisted and no mail
+// leaves the process.
+func (m *Module) requestResetCode(ctx context.Context, target, channel string) (api.Challenge, error) {
+	target = strings.TrimSpace(target)
+	if channel == verification.ChannelEmail {
+		target = normalizeEmail(target)
+	}
+	user, err := m.deps.Directory.UserByLogin(ctx, target)
+	fake := false
+	switch {
+	case err != nil && errors.Is(err, api.ErrUnauthenticated):
+		fake = true
+	case err != nil:
+		return api.Challenge{}, fmt.Errorf("%w: account lookup failed", api.ErrUnavailable)
+	case user.Status != statusActive || user.PasswordHash == "":
+		fake = true
+	}
+	if fake {
+		return m.codes.Issue(ctx, verification.Request{
+			Target: target, Channel: channel, Purpose: verification.PurposeResetPassword, Fake: true,
+		})
+	}
+	return m.codes.Issue(ctx, verification.Request{
+		UserID:         user.ID,
+		CredentialHash: credentialHash(user.PasswordHash),
+		Target:         target,
+		Channel:        channel,
+		Purpose:        verification.PurposeResetPassword,
+	})
+}
+
+// accountSession resolves the caller's active account and its own stored
+// session. A session id that is missing, expired or belongs to another account
+// is one uniform ErrUnauthenticated; a suspended account is ErrDenied.
+func (m *Module) accountSession(ctx context.Context, userID, sessionID string) (api.User, api.Session, error) {
+	user, err := m.deps.Directory.UserByID(ctx, strings.TrimSpace(userID))
+	if err != nil {
+		if errors.Is(err, api.ErrUnauthenticated) {
+			return api.User{}, api.Session{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+		}
+		return api.User{}, api.Session{}, fmt.Errorf("%w: account lookup failed", api.ErrUnavailable)
+	}
+	if user.Status != statusActive {
+		return api.User{}, api.Session{}, fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)
+	}
+	current, err := m.deps.Sessions.ByID(ctx, strings.TrimSpace(sessionID))
+	if err != nil {
+		if errors.Is(err, api.ErrUnauthenticated) {
+			return api.User{}, api.Session{}, fmt.Errorf("%w: session not found", api.ErrUnauthenticated)
+		}
+		return api.User{}, api.Session{}, fmt.Errorf("%w: session lookup failed", api.ErrUnavailable)
+	}
+	now := m.deps.Now().UTC()
+	if current.UserID != user.ID {
+		return api.User{}, api.Session{}, fmt.Errorf("%w: session does not belong to the account", api.ErrUnauthenticated)
+	}
+	if !current.ExpiresAt.IsZero() && !now.Before(current.ExpiresAt) {
+		return api.User{}, api.Session{}, fmt.Errorf("%w: session expired", api.ErrUnauthenticated)
+	}
+	return user, current, nil
+}
+
+// authorizeProfileChange is the re-authentication rule of the profile email
+// flows: an account with a password must present it; an account without one
+// must hold a session re-authenticated within profileReauthenticationTTL.
+func (m *Module) authorizeProfileChange(user api.User, current api.Session, currentPassword string) error {
+	if user.PasswordHash != "" {
+		if err := m.passwords.Verify(user.PasswordHash, currentPassword); err != nil {
+			return fmt.Errorf("%w: current password is incorrect", api.ErrUnauthenticated)
+		}
+		return nil
+	}
+	now := m.deps.Now().UTC()
+	if current.ReauthenticatedAt.IsZero() || current.ReauthenticatedAt.After(now) ||
+		!current.ReauthenticatedAt.Add(profileReauthenticationTTL).After(now) {
+		return fmt.Errorf("%w: reauthentication required", api.ErrUnauthenticated)
+	}
+	return nil
+}
+
+// credentialHash is the credential snapshot a bound code carries. It covers the
+// stored password hash only: a password rotation changes the snapshot and
+// retires every outstanding change-email or reset code, while the bcrypt hash
+// itself never leaves the account row for a verification record.
+func credentialHash(passwordHash string) string {
+	sum := sha256.Sum256([]byte(passwordHash))
+	return hex.EncodeToString(sum[:])
+}
+
+// allowAttempt bumps the shared KV attempt counter of one scope+subject and
+// refuses the request once the budget is spent. It fails closed when the counter
+// is unavailable. The subject is always the value the caller presented (never
+// an account id resolved from it), so the threshold itself reveals nothing.
+func (m *Module) allowAttempt(ctx context.Context, scope, subject string, limit int64, window time.Duration) error {
+	count, err := m.deps.KV.Increment(ctx, "bashart:identity:attempt:"+scope+":"+subject, window)
+	if err != nil {
+		return fmt.Errorf("%w: rate limiter unavailable", api.ErrUnavailable)
+	}
+	if count > limit {
+		return fmt.Errorf("%w: too many attempts", api.ErrRateLimited)
 	}
 	return nil
 }

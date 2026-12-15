@@ -1,8 +1,11 @@
 package internal
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
+	"image"
+	"image/png"
 	"testing"
 	"time"
 
@@ -150,16 +153,34 @@ func TestProbe_TableDriven(t *testing.T) {
 			wantWidth: 640, wantMillis: 5000,
 		},
 		{
-			name:      "moov_after_mdat_needs_faststart",
+			name:      "moov_after_mdat_is_reported_but_does_not_request_transcode",
 			data:      build(false, "avc1", 1920, 1080, "mp4a"),
-			wantVideo: "avc1", wantAudio: "mp4a", wantFast: false, wantTrans: true,
+			wantVideo: "avc1", wantAudio: "mp4a", wantFast: false, wantTrans: false,
 			wantWidth: 1920, wantMillis: 5000,
 		},
 		{
-			name:      "non_aac_audio_needs_transcode",
+			name:      "non_aac_audio_is_reported_but_does_not_request_transcode",
 			data:      build(true, "avc1", 1920, 1080, "ac-3"),
-			wantVideo: "avc1", wantAudio: "ac-3", wantFast: true, wantTrans: true,
+			wantVideo: "avc1", wantAudio: "ac-3", wantFast: true, wantTrans: false,
 			wantWidth: 1920, wantMillis: 5000,
+		},
+		{
+			name:      "av1_needs_no_transcode",
+			data:      build(true, "av01", 1280, 720, "mp4a"),
+			wantVideo: "av01", wantAudio: "mp4a", wantFast: true, wantTrans: false,
+			wantWidth: 1280, wantMillis: 5000,
+		},
+		{
+			name:      "vp9_needs_no_transcode",
+			data:      build(true, "vp09", 1280, 720, "mp4a"),
+			wantVideo: "vp09", wantAudio: "mp4a", wantFast: true, wantTrans: false,
+			wantWidth: 1280, wantMillis: 5000,
+		},
+		{
+			name:      "avc3_needs_no_transcode",
+			data:      build(true, "avc3", 1280, 720, "mp4a"),
+			wantVideo: "avc3", wantAudio: "mp4a", wantFast: true, wantTrans: false,
+			wantWidth: 1280, wantMillis: 5000,
 		},
 	}
 	for _, tc := range cases {
@@ -223,5 +244,59 @@ func TestProbe_EnforcesTheTimeBudget(t *testing.T) {
 func TestProbe_DefaultsLimitsWhenUnset(t *testing.T) {
 	if _, err := Probe(build(true, "avc1", 640, 480, "mp4a"), Limits{}, func() time.Duration { return 0 }); err != nil {
 		t.Fatalf("zero limits rejected a valid file: %v", err)
+	}
+}
+
+func buildWithMdatMega(fastStart bool, mdatSize int) []byte {
+	moov := mkBox("moov", mvhd(1000, 5000), trak("vide", "avc1", 1920, 1080))
+	if fastStart {
+		return append(append(ftyp(), moov...), mdat(mdatSize)...)
+	}
+	return append(append(ftyp(), mdat(mdatSize)...), moov...)
+}
+
+func TestProbe_ImageDimensionsAndSizeCeiling(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 64, 48))
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	got, err := Probe(buf.Bytes(), limits(), func() time.Duration { return 0 })
+	if err != nil {
+		t.Fatalf("probe image: %v", err)
+	}
+	if got.Container != "image:png" || got.Width != 64 || got.Height != 48 || got.NeedsTranscode {
+		t.Fatalf("image info = %+v", got)
+	}
+	tight := limits()
+	tight.MaxImageBytes = int64(buf.Len()) - 1
+	if _, err := Probe(buf.Bytes(), tight, func() time.Duration { return 0 }); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("oversized image accepted: %v", err)
+	}
+}
+
+func TestHeadForProbe_KeepsCompleteBoxesAndDropsTheCutBox(t *testing.T) {
+	// A faststart video whose mdat is larger than the head: the head keeps ftyp
+	// and the complete moov, drops the cut mdat, and still probes.
+	fast := buildWithMdatMega(true, 1<<20)
+	head := HeadForProbe(fast, 64<<10)
+	if len(head) >= len(fast) || len(head) == 0 {
+		t.Fatalf("head length = %d, source = %d", len(head), len(fast))
+	}
+	info, err := Probe(head, limits(), func() time.Duration { return 0 })
+	if err != nil {
+		t.Fatalf("probe faststart head: %v", err)
+	}
+	if info.Width != 1920 || info.Height != 1080 || !info.FastStart {
+		t.Fatalf("head info = %+v", info)
+	}
+	// A video whose moov sits after a large mdat has no moov inside the head.
+	tail := buildWithMdatMega(false, 1<<20)
+	if _, err := Probe(HeadForProbe(tail, 64<<10), limits(), func() time.Duration { return 0 }); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("moov-after-mdat head unexpectedly probed: %v", err)
+	}
+	// A limit that covers the whole payload returns it unchanged.
+	if got := HeadForProbe(fast, int64(len(fast))); !bytes.Equal(got, fast) {
+		t.Fatal("full payload was truncated")
 	}
 }

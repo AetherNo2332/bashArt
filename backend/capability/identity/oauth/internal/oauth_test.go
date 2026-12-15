@@ -3,6 +3,7 @@ package internal
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
@@ -198,5 +199,55 @@ func TestExchangeCode_ClassifiesProviderAnswers(t *testing.T) {
 		if _, err := ExchangeCode(context.Background(), fetcher.fetch, provider(), "code", "verifier"); err == nil {
 			t.Fatalf("%s: exchange accepted", tc.name)
 		}
+	}
+}
+
+// TestExchangeCodeSet_SendsClientSecretOnlyWhenConfigured closes the wire half
+// of the OIDC configuration path: a confidential client's client_secret (from
+// the assembly provider config) must appear in the token request form, while a
+// public PKCE-only client sends no client_secret field at all.
+func TestExchangeCodeSet_SendsClientSecretOnlyWhenConfigured(t *testing.T) {
+	cases := []struct {
+		name   string
+		secret string
+		want   bool
+	}{
+		{"confidential_client", "secret-1", true},
+		{"public_client", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var form url.Values
+			fetch := func(_ context.Context, request api.OutboundRequest) (*outbound.Response, error) {
+				if !strings.HasSuffix(request.URL, "/token") {
+					return nil, errors.New("unexpected outbound request " + request.URL)
+				}
+				parsed, err := url.ParseQuery(string(request.Body))
+				if err != nil {
+					return nil, err
+				}
+				form = parsed
+				return &outbound.Response{Status: 200, Body: []byte(`{"access_token":"tok","id_token":"id-tok"}`)}, nil
+			}
+			p := provider()
+			p.ClientSecret = tc.secret
+			set, err := ExchangeCodeSet(context.Background(), fetch, p, "code-1", "verifier-1")
+			if err != nil {
+				t.Fatalf("exchange: %v", err)
+			}
+			if set.AccessToken != "tok" || set.IDToken != "id-tok" {
+				t.Fatalf("token set = %+v", set)
+			}
+			got, present := form["client_secret"]
+			if present != tc.want {
+				t.Fatalf("client_secret present = %v, want %v (form=%v)", present, tc.want, form)
+			}
+			if tc.want && (len(got) != 1 || got[0] != tc.secret) {
+				t.Fatalf("client_secret = %v, want [%s]", got, tc.secret)
+			}
+			if form.Get("code") != "code-1" || form.Get("code_verifier") != "verifier-1" || form.Get("grant_type") != "authorization_code" {
+				t.Fatalf("token form = %v", form)
+			}
+		})
 	}
 }

@@ -2,24 +2,91 @@
 
 全新架构重写的 **bashArt** 主仓（原 v1 代码基线已完整归档于远端分支 `legacy/main`）。
 
+本仓当前承载 **Slice 1 后端**：在 `backend/` 里以域包/能力包纪律重建 audit / policysettings / identity / assets / billing 五个核心能力，并把 W1 账务主链做完整（token 分档结算、ChargeLimit/差额退、整笔退与 Restore、订单+流水同事务、支付回调/对账/导出、D3 自动退款、钱包 HTTP/返佣与 assembly 接线）。同一工作分支也包含了并行的 identity 主链（注册验证码/邮件、OIDC、CAS/频控）与 assets 配额链（配额账/分片完整性/目录写侧/probe/offload）回补。
+
+> **入口文档**：HTTP 接口与错误约定见 [docs/API.md](docs/API.md)；后端实现契约与 G1–G7 守卫见 [backend/ARCHITECTURE.md](backend/ARCHITECTURE.md)；全局施工纪律见 [AGENTS.md](AGENTS.md)；Sliver 1 总图见 [docs/greenfield/00-overall-construction-map.md](docs/greenfield/00-overall-construction-map.md)。
+
 ## 仓库结构
 
-- `backend/`：Go 模块，严格遵循五层职责边界（`cmd/`、`assembly/`、`foundation/`、`capability/`、`modules/`）与 `migrations/` 唯一迁移目录，由 `backend/scripts/arch/` 执行 G1–G7 零豁免静态与孤立构建门禁。
-- `docs/greenfield/`：整体施工 Map 与各分片设计/验收文档。
+- `backend/`：Go 模块 `bashart/backend`（Go 1.26 / `pgx/v5` + `modernc.org/sqlite` + `x/crypto`）
+  - `cmd/server/` — 进程壳：配置加载/Database/Redis/local SMTP/HTTP 服务；只做装配与生命周期
+  - `assembly/` — 唯一组合根（`BuildSlice1`）：能力包构造、鉴权适配、HTTP 挂载
+  - `capability/{audit,policysettings,identity,assets,billing}/` — 可复用能力包，`api/` 是唯一对外契约
+  - `foundation/` — 无业务语义的基础件（errclass、id、outbound、redact、sseframe、toolapi、clock）
+  - `migrations/` — 唯一 schema 来源（`00001..00011` 嵌入 SQL；PG 事务级 advisory lock + SQLite 幂等）
+  - `scripts/arch/` — G1–G7 静态/隔离构建守卫（PR15 分层：capability 严格；未来 modules 只做纯性质检查）
+- `docs/` — API、设计定稿、Slice 1 回补计划/审计/S2 映射
+- `AGENTS.md` — 自动施工 agent 的全局判据与纪律
 
-## 本地验证（Backend Slice 1）
+## 快速验证
 
 ```powershell
-Set-Location D:\DevProjects\bashArt-greenfield\backend
-powershell -ExecutionPolicy Bypass -File .\scripts\arch\check.ps1
-go test -count=1 -race ./...
+Set-Location backend
+go test ./... -count=1
+go test -race ./... -count=1
+go run ./scripts/arch
+go vet ./...
 ```
 
-## 施工文档索引
+要求：**SQLite 与 PostgreSQL 都是支持目标**。SQLite 测试是快速门禁，**不等于 PG 可用**；任何 SQL/store/迁移/事务/并发改动必须在真实 PostgreSQL 跑 `pg_live`（见下）。本分支提交前已在 VM `canvas-vm3`（PostgreSQL 17）真实跑过完整 `go test ./...`、`go test -race ./...` 与全部 `pg_live`。
 
+### 真实 PostgreSQL live
+
+```powershell
+# 专用测试库；live 测试会 DROP SCHEMA public CASCADE 并重新 Apply 全部迁移，勿指向业务库
+$env:BASHART_TEST_PG_DSN = 'postgres://<user>:<pass>@127.0.0.1:5432/bashart_slice1_test?sslmode=disable'
+go test -tags pg_live -p 1 ./assembly -run '^TestPG_Live' -count=1 -v
+go test -tags pg_live -p 1 ./capability/assets/store -run '^TestPG_Live' -count=1 -v
+```
+
+覆盖：迁移 `ApplyDialect` 连续两次幂等、真实表 round-trip、OIDC subject 的无 NUL PG round-trip、并发异 key 退款、ledger 失败注入回滚、settle 带差额的账本整页校验（含 `entry_seq` 排序）、`PaidOn` 亚秒日界、`PerUserLimit` 并发，以及 assets 目录/探测/offload/引用删除端到端。
+
+## 运行服务（显式 env，不是“默认配置”）
+
+服务默认没有可直接启动的 Redis / DB DSN；至少给出以下变量（配置读取见 `cmd/server/infra/config.go` 与 `cmd/server/main.go`）：
+
+| 变量 | 说明 |
+|---|---|
+| `BASHART_HTTP_ADDR` | 默认 `:8080` |
+| `BASHART_DB_DRIVER` | 默认 `postgres`（`sqlite` 仅本地/测试；生产用 `postgres`→`pgx`） |
+| `BASHART_DB_DSN` | PG 连接串 / SQLite 路径 |
+| `BASHART_REDIS_ADDR` 等 | Redis 地址与凭据（配额、会话、退避、锁等共享状态） |
+| `BASHART_BILLING_PROVIDER` | 默认 `disabled`（fail-closed 网关） |
+| `BASHART_SMTP_HOST/PORT/USERNAME/PASSWORD/FROM` | 全空→邮件不可用(503)；部分配置启动失败 |
+| `BASHART_OAUTH_PROVIDERS_JSON` | OAuth/OIDC providers 数组；OIDC 必须同时给 `issuer`+`jwks_url`，可带 `client_secret`（脱敏） |
+| `BASHART_STORAGE_LOCAL_ROOT` / `BASHART_STORAGE_FREE_BUDGET_BYTES` | 本地对象存储根与磁盘预算 |
+
+启动顺序：`LoadConfig` → `OpenDatabase` → `migrations.ApplyDialect` → Redis/local objects → `assembly.BuildSlice1` → `http.Server`。任一配置/ports 不完整 fail-closed；完整接口见 [docs/API.md](docs/API.md)。
+
+## W1 账务回补（本分支主体）
+
+- **W1-A**：`api.SettleRequest`（usage token/duration；caller 不报金额）；token 四档价格、video output-only、`per_second` duration、`fixed` 按订单；`ChargeLimit` 截断/超限；差额 `max(R−A,0)` ledger 退款、supplement 从 available 补扣；`UsageAvailable` 区分正常 usage 与管理 declared override。
+- **W1-B**：`OrderManager.Order` 读模型；**D6 整笔退** + caller `idempotency_key`（`order:<id>:refund:<key>`）；`Restore` admin-only（重算 usage、从 available 扣、`Refunded=R−A`、清退款字段）。
+- **W1-C**：`Orders.CommitNew` / `CommitTransition` 把订单行与所有 ledger 行放**同一 DB 事务**：条件 UPDATE 先行防并发；异 key 并发退款仅一笔生效；`LedgerEntry` 保存 signed `available/reserved` delta，`VerifyChain` 按存储 delta 验链；`entry_seq` 保证 settle 两行在 UUIDv7 同毫秒下顺序确定。
+- **W1-D**：`HandleNotify` 校验 amount/currency/非空 `trade_no`；`CommitPaid` 原子入账 + `(provider,trade_no)` 部分唯一索引；同日 Reconcile upsert；>10000 返回 429 拒绝；CSV 注入中和；通知重试规则；过期关单；双向对账 `missing_local`。
+- **W1-E**：D3 自动退款矩阵（`reserved/uncertain` 有 failed/cancelled 证据免 40m；`running` 满 cutoff）；Incident 排除；`auto_refund_enabled` 的 assembly resolver（缺失/非法→disabled）；持久退避 attempt 2m→1h；100/页 `(created_at,id)` 游标。
+- **W1-F**：`/billing/account|ledger|redeem|admin/grant|admin/redeem-batches|orders|orders/{id}|referral/bind|pay/notify|recon/export`；`usage_settle` 与 legacy `settle` 双语义、admin-only `restore`、`reserve` 仅 admin（防用户自报价格快照）；返佣经端口支付后入账；policysettings thresholds resolver。
+- **W0 基础**：`BASHART_BILLING_PROVIDER` 注入、启动迁移 `ApplyDialect`（PG advisory lock / SQLite 幂等）、`/admin/audit`、`/admin/settings` 与 billing HTTP 的 admin 鉴权。
+
+## 并行回补（同分支，已被 W1 引用）
+
+- **W2 identity**：注册验证码+terms+`sms_email_registration` 门禁、EmailVerifiedAt、改邮/重置 reauth 绑定；OIDC JWKS/id_token 验签、nonce、`__Host-bashart-oidc-state`、`issuer\x1fbase64url(sub)`、OAuthProviders DTO `client_secret` 安全解码；`Update`/`Issue` 快照 CAS、KV 频控、统一 reset 429/body。
+- **W3 assets**：配额账（Reserve/Consume/Release、四条 ingest 路径、CommitResource 单事务、删除回收 used、GrantStorage、granted=0 不再无限、chunk 完整性、过期续用）；catalog 写侧/owner scope；有界 `ReadHead` probe、offload 预算/清理；引用感知删除。
+- 更细的已接受债务/后置门禁见 `docs/superpowers/plans` 与各 `.superpowers/sdd/slice1-*` 报告（工作区证据）。
+
+## 验证结论与已知边界（诚实版）
+
+- 本分支最终全量：本地与 VM 上 `go test ./...`（79 个 ok 包）、VM `go test -race ./...`、`go run ./scripts/arch`（0 findings）、`go vet ./...`，以及 6 个 assembly `pg_live` + assets `pg_live`，均通过（2026-12-16）。
+- 已知后置：真实 `yingce.payment/v1` provider 未接（`disabled` fail-closed）；`storage` 商品下单 fail-closed、实际 storage grant 等 assets additive/expiring grant 端口；通知重试/过期关单/自动退款/对账的定时 worker 在 W4 maintenance（billing/payment 的 inbox/retry 门面需并入 W4 写域或后续补）；跨域 task/provider Facts 尚未注入（当前 `noEvidence`，自动退款 scan 暂 0 candidates）；T2.6 的 cookie 名/TTL、白名单上限、验证码窗口、头像裁方、停用 admin 补选、Sweep 调度等；assets 的真视频转码、远端 8MB head 读端口、`allow_user_s3` 消费、`UserStorageSetting/userStorageLookup` 清理；`noReferences` 换真实 RefChecker 仍在 assembly 集成轮。
+- `dev-dashboard.html` 与 `scripts/dev-dashboard-server.mjs` 是本地看板资产，不属于本后端 PR 的交付。
+
+## 文档索引
+
+- [HTTP API 参考](docs/API.md)
+- [后端架构与守卫契约](backend/ARCHITECTURE.md)
+- [施工纪律 AGENTS](AGENTS.md)
 - [整体施工 Map](docs/greenfield/00-overall-construction-map.md)
-- [第一分片施工规范（Day 0 + W1-A）](docs/greenfield/01-slice-day0-and-w1a-spec.md)
-- [第二分片施工规范（W1-B & W1-C：Batch 2A / 2B）](docs/greenfield/04-slice2-w1bc-spec.md)
-- [Agent SDK 2.0 对齐稿（Slice 4 前瞻）](docs/greenfield/02-slice4-agent-sdk-v2-alignment.md)
-- [Agent SDK 2.0 边界裁决记录](docs/greenfield/03-slice4-boundary-decisions.md)
-- [Gen2 架构定稿归档](docs/design/gen2/domain-package-discipline-2026-12-14.md) · [前端绿地施工总纲](docs/design/gen2/frontend-greenfield-construction-standard-2026-12-14.md) · [Canvas 2.0 设计总览](docs/design/gen2/canvas2/README.md)
+- [Slice 1 第一分片规范](docs/greenfield/01-slice-day0-and-w1a-spec.md)
+- [Slice 2 规范](docs/greenfield/04-slice2-w1bc-spec.md)
+- [Slice 4 对齐稿](docs/greenfield/02-slice4-agent-sdk-v2-alignment.md) · [边界裁决](docs/greenfield/03-slice4-boundary-decisions.md)
+- [Gen2 架构定稿](docs/greenfield/00-overall-construction-map.md#一已锁定的全局裁决所有分片必须无条件遵守)

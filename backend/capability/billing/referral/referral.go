@@ -6,6 +6,7 @@ package referral
 import (
 	"context"
 	"math/big"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/billing/api"
@@ -16,6 +17,7 @@ import (
 type profiles interface {
 	Lookup(ctx context.Context, code string) (referrerUserID string, commissionBPS int64, err error)
 	Bind(ctx context.Context, code, referredUserID string, at time.Time) (referrerUserID string, bound bool, err error)
+	Binding(ctx context.Context, referredUserID string) (referrerUserID string, commissionBPS int64, err error)
 	Record(ctx context.Context, commission api.CommissionRequest) (bool, error)
 }
 
@@ -73,20 +75,54 @@ func New(deps Deps) (*T, error) {
 	return &T{profiles: deps.Profiles, ledger: deps.Ledger, now: deps.Now, newID: deps.NewID}, nil
 }
 
-// Bind records the referral relationship. A second bind for the same referred
-// user is a no-op and returns the original referrer.
+// Bind records the referral relationship. A user cannot bind their own code;
+// repeating the same binding is idempotent and returns the original referrer,
+// while a second bind to a different referrer is refused.
 func (t *T) Bind(ctx context.Context, req BindRequest) (string, error) {
 	if err := internal.ValidateBind(req.Code, req.ReferredUserID); err != nil {
 		return "", err
 	}
-	referrer, _, err := t.profiles.Bind(ctx, internal.NormalizeCode(req.Code), req.ReferredUserID, t.now().UTC())
+	code := internal.NormalizeCode(req.Code)
+	referrer, _, err := t.profiles.Lookup(ctx, code)
 	if err != nil {
 		return "", internal.StoreError(err)
 	}
 	if referrer == "" {
 		return "", internal.NotFound("referral: code %s does not exist", req.Code)
 	}
-	return referrer, nil
+	if referrer == req.ReferredUserID {
+		return "", internal.Invalid("referral: a user cannot bind their own referral code")
+	}
+	existing, _, err := t.profiles.Binding(ctx, req.ReferredUserID)
+	if err != nil {
+		return "", internal.StoreError(err)
+	}
+	if existing != "" {
+		if existing == referrer {
+			return existing, nil
+		}
+		return "", internal.Invalid("referral: user %s is already bound to a different referrer", req.ReferredUserID)
+	}
+	boundReferrer, bound, err := t.profiles.Bind(ctx, code, req.ReferredUserID, t.now().UTC())
+	if err != nil {
+		return "", internal.StoreError(err)
+	}
+	if boundReferrer == "" {
+		return "", internal.NotFound("referral: code %s does not exist", req.Code)
+	}
+	if !bound {
+		// A concurrent bind won the unique referred_user_id index. Same
+		// referrer is the idempotent replay; a different one is a conflict.
+		current, _, readErr := t.profiles.Binding(ctx, req.ReferredUserID)
+		if readErr != nil {
+			return "", internal.StoreError(readErr)
+		}
+		if current == boundReferrer {
+			return current, nil
+		}
+		return "", internal.Invalid("referral: user %s is already bound to a different referrer", req.ReferredUserID)
+	}
+	return boundReferrer, nil
 }
 
 // Commission computes the commission of one order and credits it once, through
@@ -137,4 +173,33 @@ func (t *T) Commission(ctx context.Context, req CommissionRequest) (Amount, erro
 		amount.Applied = applied
 	}
 	return amount, nil
+}
+
+// CommissionForOrder resolves the referral binding of a paid user and credits
+// the referrer's commission once for the order. It is the payment callback's
+// entry into the referral rule: payment knows only this method, never the
+// binding tables, and the commission arithmetic stays in this package. An
+// unbound user, a self-binding row or a zero rate is a no-op.
+func (t *T) CommissionForOrder(ctx context.Context, orderID, referredUserID string, baseMicrocredits big.Int) error {
+	if strings.TrimSpace(orderID) == "" || strings.TrimSpace(referredUserID) == "" {
+		return internal.Invalid("referral: order_id and referred_user_id are required")
+	}
+	if baseMicrocredits.Sign() <= 0 {
+		return nil
+	}
+	referrer, bps, err := t.profiles.Binding(ctx, referredUserID)
+	if err != nil {
+		return internal.StoreError(err)
+	}
+	if referrer == "" || referrer == referredUserID || bps == 0 {
+		return nil
+	}
+	_, err = t.Commission(ctx, CommissionRequest{
+		ReferrerUserID:   referrer,
+		ReferredUserID:   referredUserID,
+		OrderID:          orderID,
+		BaseMicrocredits: baseMicrocredits,
+		CommissionBPS:    bps,
+	})
+	return err
 }

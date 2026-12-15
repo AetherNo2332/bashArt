@@ -14,18 +14,25 @@ import (
 
 // fake is a zero-IO implementation of the five payment ports.
 type fake struct {
-	mu        sync.Mutex
-	now       time.Time
-	products  map[string]api.Product
-	orders    map[string]api.PaymentOrder
-	orderKeys map[string]string
-	refs      map[string]bool
-	entries   []api.LedgerEntry
-	available int64
-	settle    []api.PaymentOrder
-	runs      []api.ReconcileReport
-	seq       int
-	parseErr  error
+	mu           sync.Mutex
+	now          time.Time
+	products     map[string]api.Product
+	orders       map[string]api.PaymentOrder
+	orderKeys    map[string]string
+	refs         map[string]bool
+	entries      []api.LedgerEntry
+	available    int64
+	settle       []api.PaymentOrder
+	runs         []api.ReconcileReport
+	seq          int
+	parseErr     error
+	commissioned []commissionCall
+}
+
+type commissionCall struct {
+	orderID          string
+	referredUserID   string
+	baseMicrocredits int64
 }
 
 func newFake() *fake {
@@ -93,6 +100,47 @@ func (f *fake) Advance(_ context.Context, order api.PaymentOrder, expectedStatus
 	return order, nil
 }
 
+func (f *fake) CommitPaid(_ context.Context, order api.PaymentOrder, expectedStatus string, entry api.LedgerEntry) (api.PaymentOrder, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	current, ok := f.orders[order.ID]
+	if !ok {
+		return api.PaymentOrder{}, api.ErrNotFound
+	}
+	if current.Status != expectedStatus {
+		return api.PaymentOrder{}, api.ErrIllegalTransition
+	}
+	if order.TradeNo != "" {
+		for id, other := range f.orders {
+			if id != order.ID && other.Provider == order.Provider && other.TradeNo == order.TradeNo {
+				return api.PaymentOrder{}, api.ErrInvalidRequest
+			}
+		}
+	}
+	if _, applied := f.applyLocked(entry, entry.AvailableDeltaMicrocredits); !applied {
+		return api.PaymentOrder{}, api.ErrInvalidRequest
+	}
+	f.orders[order.ID] = order
+	return order, nil
+}
+
+func (f *fake) PaidOn(_ context.Context, day string) ([]api.PaymentOrder, error) {
+	start, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return nil, err
+	}
+	end := start.AddDate(0, 0, 1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []api.PaymentOrder
+	for _, order := range f.orders {
+		if order.Status == "paid" && !order.UpdatedAt.Before(start) && order.UpdatedAt.Before(end) {
+			out = append(out, order)
+		}
+	}
+	return out, nil
+}
+
 func (f *fake) Open(_ context.Context, order api.PaymentOrder) (string, string, error) {
 	return "provider-" + order.ID, "https://pay.test/" + order.ID, nil
 }
@@ -139,14 +187,26 @@ func (f *fake) RecordReconciliation(_ context.Context, report api.ReconcileRepor
 func (f *fake) Apply(_ context.Context, entry api.LedgerEntry, availableDelta, _ big.Int) (api.Account, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	account, applied := f.applyLocked(entry, availableDelta)
+	return account, applied, nil
+}
+
+func (f *fake) applyLocked(entry api.LedgerEntry, availableDelta big.Int) (api.Account, bool) {
 	if f.refs[entry.ReferenceKey] {
-		return api.Account{}, false, nil
+		return api.Account{}, false
 	}
 	f.refs[entry.ReferenceKey] = true
 	f.available += availableDelta.Int64()
 	entry.AvailableAfterMicrocredits = bigOf(f.available)
 	f.entries = append(f.entries, entry)
-	return api.Account{AvailableMicrocredits: bigOf(f.available)}, true, nil
+	return api.Account{AvailableMicrocredits: bigOf(f.available)}, true
+}
+
+func (f *fake) CommissionForOrder(_ context.Context, orderID, referredUserID string, baseMicrocredits big.Int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.commissioned = append(f.commissioned, commissionCall{orderID: orderID, referredUserID: referredUserID, baseMicrocredits: baseMicrocredits.Int64()})
+	return nil
 }
 
 func (f *fake) nextID() (string, error) {
@@ -179,14 +239,14 @@ func newPayment(t *testing.T) (*T, *fake) {
 	f := newFake()
 	f.products["p1"] = api.Product{ID: "p1", Name: "starter", PriceCents: 1000, Currency: "CNY", Stock: 10, Active: true, Microcredits: bigOf(500)}
 	inner, err := New(Deps{
-		Payments: f,
-		Shop:     f,
-		Gateway:  f,
-		Patrol:   f,
-		Ledger:   f,
-		Provider: "testpay",
-		Now:      func() time.Time { return f.now },
-		NewID:    f.nextID,
+		Payments:  f,
+		Shop:      f,
+		Gateway:   f,
+		Patrol:    f,
+		Referrals: f,
+		Provider:  "testpay",
+		Now:       func() time.Time { return f.now },
+		NewID:     f.nextID,
 	})
 	if err != nil {
 		t.Fatalf("new: %v", err)
@@ -261,7 +321,14 @@ func TestHandleNotify_SameCallbackConcurrentlyCreditsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	notification := api.Notification{ProviderOrderID: order.ProviderOrderID, Signature: "good", Raw: []byte("{}")}
+	notification := api.Notification{
+		ProviderOrderID: order.ProviderOrderID,
+		TradeNo:         "trade-1",
+		PaidCents:       order.AmountCents,
+		Currency:        order.Currency,
+		Signature:       "good",
+		Raw:             []byte("{}"),
+	}
 	const workers = 16
 	var wg sync.WaitGroup
 	wg.Add(workers)
@@ -324,7 +391,8 @@ func TestReconcile_FlagsMissingCreditAndStoresTheRun(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	if _, err := inner.HandleNotify(context.Background(), api.Notification{
-		ProviderOrderID: paid.ProviderOrderID, Signature: "good", Raw: []byte("{}"),
+		ProviderOrderID: paid.ProviderOrderID, TradeNo: "trade-paid",
+		PaidCents: paid.AmountCents, Currency: paid.Currency, Signature: "good", Raw: []byte("{}"),
 	}); err != nil {
 		t.Fatalf("notify: %v", err)
 	}
@@ -365,9 +433,9 @@ func TestNew_RequiresPorts(t *testing.T) {
 	}
 	partial := Deps{Payments: newFake(), Shop: newFake(), Gateway: newFake(), Patrol: newFake()}
 	if _, err := New(partial); err == nil {
-		t.Fatal("missing ledger accepted")
+		t.Fatal("missing referrals accepted")
 	}
-	noProvider := Deps{Payments: newFake(), Shop: newFake(), Gateway: newFake(), Patrol: newFake(), Ledger: newFake()}
+	noProvider := Deps{Payments: newFake(), Shop: newFake(), Gateway: newFake(), Patrol: newFake(), Referrals: newFake()}
 	if _, err := New(noProvider); err == nil {
 		t.Fatal("missing provider accepted")
 	}
@@ -377,5 +445,113 @@ func TestNew_RequiresPorts(t *testing.T) {
 func TestExportLimits_AreDocumented(t *testing.T) {
 	if MaxActiveOrdersPerUser != 5 || MaxNotifyBodyBytes != 1<<20 || MaxExportRows != 10000 {
 		t.Fatalf("caps drifted: %d %d %d", MaxActiveOrdersPerUser, MaxNotifyBodyBytes, MaxExportRows)
+	}
+}
+
+// TestHandleNotify_RejectsAmountMismatch is the paid-evidence gate: a signed
+// callback that collected a different amount than the order charges nothing.
+func TestHandleNotify_RejectsAmountMismatch(t *testing.T) {
+	inner, f := newPayment(t)
+	order, err := inner.CreateOrder(context.Background(), "u1", "p1", "k-amount")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	_, err = inner.HandleNotify(context.Background(), api.Notification{
+		ProviderOrderID: order.ProviderOrderID, TradeNo: "trade-amount",
+		PaidCents: order.AmountCents - 1, Currency: order.Currency, Signature: "good", Raw: []byte("{}"),
+	})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("want ErrInvalidRequest, got %v", err)
+	}
+	if len(f.entries) != 0 || f.available != 0 {
+		t.Fatalf("a mismatched callback moved money: entries=%d available=%d", len(f.entries), f.available)
+	}
+	if f.orders[order.ID].Status != "pending" {
+		t.Fatalf("order status = %q, want pending", f.orders[order.ID].Status)
+	}
+}
+
+// TestHandleNotify_RejectsCurrencyMismatch is the currency half of the gate.
+func TestHandleNotify_RejectsCurrencyMismatch(t *testing.T) {
+	inner, f := newPayment(t)
+	order, err := inner.CreateOrder(context.Background(), "u1", "p1", "k-currency")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	_, err = inner.HandleNotify(context.Background(), api.Notification{
+		ProviderOrderID: order.ProviderOrderID, TradeNo: "trade-currency",
+		PaidCents: order.AmountCents, Currency: "USD", Signature: "good", Raw: []byte("{}"),
+	})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("want ErrInvalidRequest, got %v", err)
+	}
+	if len(f.entries) != 0 || f.available != 0 {
+		t.Fatalf("a wrong-currency callback moved money: entries=%d available=%d", len(f.entries), f.available)
+	}
+	if f.orders[order.ID].Status != "pending" {
+		t.Fatalf("order status = %q, want pending", f.orders[order.ID].Status)
+	}
+}
+
+// TestHandleNotify_TradeNoReplayCreditsOnce pins the trade-number contract: a
+// missing trade_no is refused, the same callback replays without a second
+// credit, another order cannot reuse the trade number and an already-paid
+// order refuses a different trade number.
+func TestHandleNotify_TradeNoReplayCreditsOnce(t *testing.T) {
+	ctx := context.Background()
+	inner, f := newPayment(t)
+	order, err := inner.CreateOrder(ctx, "u1", "p1", "k-trade")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := inner.HandleNotify(ctx, api.Notification{
+		ProviderOrderID: order.ProviderOrderID, PaidCents: order.AmountCents, Currency: order.Currency,
+		Signature: "good", Raw: []byte("{}"),
+	}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("missing trade_no: want ErrInvalidRequest, got %v", err)
+	}
+	notification := api.Notification{
+		ProviderOrderID: order.ProviderOrderID, TradeNo: "trade-1",
+		PaidCents: order.AmountCents, Currency: order.Currency, Signature: "good", Raw: []byte("{}"),
+	}
+	paid, err := inner.HandleNotify(ctx, notification)
+	if err != nil {
+		t.Fatalf("notify: %v", err)
+	}
+	if paid.Status != "paid" || paid.TradeNo != "trade-1" || paid.PaidCents != order.AmountCents {
+		t.Fatalf("paid order = %+v", paid)
+	}
+	replay, err := inner.HandleNotify(ctx, notification)
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if replay.Status != "paid" || len(f.entries) != 1 || f.available != 500 {
+		t.Fatalf("replay = %+v, entries=%d available=%d, want one credit of 500", replay, len(f.entries), f.available)
+	}
+
+	other, err := inner.CreateOrder(ctx, "u2", "p1", "k-other")
+	if err != nil {
+		t.Fatalf("second create: %v", err)
+	}
+	if _, err := inner.HandleNotify(ctx, api.Notification{
+		ProviderOrderID: other.ProviderOrderID, TradeNo: "trade-1",
+		PaidCents: other.AmountCents, Currency: other.Currency, Signature: "good", Raw: []byte("{}"),
+	}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("reused trade_no: want ErrInvalidRequest, got %v", err)
+	}
+	if f.orders[other.ID].Status != "pending" || len(f.entries) != 1 {
+		t.Fatalf("a reused trade_no credited another order: status=%q entries=%d", f.orders[other.ID].Status, len(f.entries))
+	}
+	if _, err := inner.HandleNotify(ctx, api.Notification{
+		ProviderOrderID: order.ProviderOrderID, TradeNo: "trade-2",
+		PaidCents: order.AmountCents, Currency: order.Currency, Signature: "good", Raw: []byte("{}"),
+	}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("different trade_no on a paid order: want ErrInvalidRequest, got %v", err)
+	}
+	if len(f.entries) != 1 || f.available != 500 {
+		t.Fatalf("a different trade_no moved money: entries=%d available=%d", len(f.entries), f.available)
+	}
+	if len(f.commissioned) == 0 || f.commissioned[0].orderID != order.ID || f.commissioned[0].baseMicrocredits != 500 {
+		t.Fatalf("referral commission was not handed the paid order: %+v", f.commissioned)
 	}
 }

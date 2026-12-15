@@ -282,7 +282,7 @@ func (f *fixture) UserByID(_ context.Context, userID string) (api.User, error) {
 	defer f.mu.Unlock()
 	user, ok := f.users[userID]
 	if !ok {
-		return api.User{}, errors.New("no account")
+		return api.User{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
 	}
 	return user, nil
 }
@@ -295,7 +295,7 @@ func (f *fixture) UserByLogin(_ context.Context, login string) (api.User, error)
 			return user, nil
 		}
 	}
-	return api.User{}, errors.New("no account")
+	return api.User{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
 }
 
 func (f *fixture) HasAdmin(_ context.Context) (bool, error) {
@@ -307,6 +307,12 @@ func (f *fixture) HasAdmin(_ context.Context) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func (f *fixture) UserCount(_ context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.users), nil
 }
 
 func (f *fixture) Create(_ context.Context, user api.User) error {
@@ -334,11 +340,15 @@ func (f *fixture) CreateFirstAdmin(_ context.Context, user api.User) (bool, erro
 	return true, nil
 }
 
-func (f *fixture) Update(_ context.Context, user api.User, revokeSessions bool) (int64, error) {
+func (f *fixture) Update(_ context.Context, user, snapshot api.User, revokeSessions bool) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.users[user.ID]; !ok {
-		return 0, errors.New("no account")
+	current, ok := f.users[user.ID]
+	if !ok {
+		return 0, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+	}
+	if current.Status != snapshot.Status || current.Email != snapshot.Email || current.PasswordHash != snapshot.PasswordHash {
+		return 0, fmt.Errorf("%w: account changed after it was read", api.ErrConflict)
 	}
 	f.users[user.ID] = user
 	var revoked int64
@@ -356,8 +366,10 @@ func (f *fixture) Update(_ context.Context, user api.User, revokeSessions bool) 
 func (f *fixture) Issue(_ context.Context, session api.Session) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.users[session.UserID]; !ok {
-		return errors.New("no account")
+	current, ok := f.users[session.UserID]
+	if !ok || current.Status != "active" || session.User.Status != "active" || current.Email != session.User.Email ||
+		current.PasswordHash != session.User.PasswordHash {
+		return fmt.Errorf("%w: account cannot hold a session for this credential snapshot", api.ErrUnauthenticated)
 	}
 	f.sessions[session.TokenHash] = session
 	return nil
@@ -368,9 +380,20 @@ func (f *fixture) ByTokenHash(_ context.Context, tokenHash string) (api.Session,
 	defer f.mu.Unlock()
 	session, ok := f.sessions[tokenHash]
 	if !ok {
-		return api.Session{}, errors.New("no session")
+		return api.Session{}, fmt.Errorf("%w: session not found", api.ErrUnauthenticated)
 	}
 	return session, nil
+}
+
+func (f *fixture) ByID(_ context.Context, sessionID string) (api.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, session := range f.sessions {
+		if session.ID == sessionID {
+			return session, nil
+		}
+	}
+	return api.Session{}, fmt.Errorf("%w: session not found", api.ErrUnauthenticated)
 }
 
 func (f *fixture) RevokeForUser(_ context.Context, userID string) (int64, error) {

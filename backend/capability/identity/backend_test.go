@@ -30,6 +30,11 @@ type memoryBackend struct {
 	revokeUpdates int
 	now           time.Time
 	nextID        int
+	userLookups   int
+	// updateBeforeApply, when set, runs at the start of Update before the
+	// backend lock is taken. It exists only so a test can pause one particular
+	// writer and force a deterministic interleaving with another writer.
+	updateBeforeApply func(user, snapshot api.User, revokeSessions bool)
 }
 
 func newBackend() *memoryBackend {
@@ -109,7 +114,7 @@ func (m *memoryBackend) UserByID(_ context.Context, userID string) (api.User, er
 	defer m.mu.Unlock()
 	user, ok := m.users[userID]
 	if !ok {
-		return api.User{}, errors.New("no account")
+		return api.User{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
 	}
 	return user, nil
 }
@@ -117,16 +122,29 @@ func (m *memoryBackend) UserByID(_ context.Context, userID string) (api.User, er
 func (m *memoryBackend) UserByLogin(_ context.Context, login string) (api.User, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.userLookups++
 	for _, user := range m.users {
 		if user.Username == login || user.Email == login || user.Phone == login {
 			return user, nil
 		}
 	}
-	return api.User{}, errors.New("no account")
+	return api.User{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+}
+
+func (m *memoryBackend) lookupCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.userLookups
 }
 
 func (m *memoryBackend) HasAdmin(_ context.Context) (bool, error) {
 	return m.adminCount() > 0, nil
+}
+
+func (m *memoryBackend) UserCount(_ context.Context) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.users), nil
 }
 
 func (m *memoryBackend) Create(_ context.Context, user api.User) error {
@@ -156,11 +174,19 @@ func (m *memoryBackend) CreateFirstAdmin(_ context.Context, user api.User) (bool
 	return true, nil
 }
 
-func (m *memoryBackend) Update(_ context.Context, user api.User, revokeSessions bool) (int64, error) {
+func (m *memoryBackend) Update(_ context.Context, user, snapshot api.User, revokeSessions bool) (int64, error) {
+	if hook := m.updateBeforeApply; hook != nil {
+		hook(user, snapshot, revokeSessions)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.users[user.ID]; !ok {
-		return 0, errors.New("no account")
+	current, ok := m.users[user.ID]
+	if !ok {
+		return 0, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+	}
+	if current.Status != snapshot.Status || current.Email != snapshot.Email ||
+		current.PasswordHash != snapshot.PasswordHash {
+		return 0, fmt.Errorf("%w: account changed after it was read", api.ErrConflict)
 	}
 	m.users[user.ID] = user
 	var revoked int64
@@ -180,8 +206,9 @@ func (m *memoryBackend) Issue(_ context.Context, session api.Session) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	user, ok := m.users[session.UserID]
-	if !ok || user.Status != "active" {
-		return errors.New("account cannot hold a session")
+	if !ok || user.Status != "active" || session.User.Status != "active" || user.Email != session.User.Email ||
+		user.PasswordHash != session.User.PasswordHash {
+		return fmt.Errorf("%w: account cannot hold a session for this credential snapshot", api.ErrUnauthenticated)
 	}
 	m.sessions[session.TokenHash] = session
 	return nil
@@ -192,9 +219,20 @@ func (m *memoryBackend) ByTokenHash(_ context.Context, tokenHash string) (api.Se
 	defer m.mu.Unlock()
 	session, ok := m.sessions[tokenHash]
 	if !ok {
-		return api.Session{}, errors.New("no session")
+		return api.Session{}, fmt.Errorf("%w: session not found", api.ErrUnauthenticated)
 	}
 	return session, nil
+}
+
+func (m *memoryBackend) ByID(_ context.Context, sessionID string) (api.Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, session := range m.sessions {
+		if session.ID == sessionID {
+			return session, nil
+		}
+	}
+	return api.Session{}, fmt.Errorf("%w: session not found", api.ErrUnauthenticated)
 }
 
 func (m *memoryBackend) RevokeForUser(_ context.Context, userID string) (int64, error) {

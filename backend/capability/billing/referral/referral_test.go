@@ -60,6 +60,21 @@ func (f *fake) Bind(_ context.Context, code, referredUserID string, _ time.Time)
 	return row.userID, true, nil
 }
 
+func (f *fake) Binding(_ context.Context, referredUserID string) (string, int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	referrer, ok := f.bindings[referredUserID]
+	if !ok {
+		return "", 0, nil
+	}
+	for _, row := range f.profiles {
+		if row.userID == referrer {
+			return referrer, row.bps, nil
+		}
+	}
+	return referrer, 0, nil
+}
+
 func (f *fake) Record(_ context.Context, commission api.CommissionRequest) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -217,5 +232,58 @@ func TestNew_RequiresPorts(t *testing.T) {
 	}
 	if _, err := New(Deps{Profiles: newFake()}); err == nil {
 		t.Fatal("missing ledger accepted")
+	}
+}
+
+// TestBind_RejectsSelfAndConflictingReferrer pins the binding rules: a user
+// cannot bind their own code, a rebind to another referrer is refused while
+// the same binding replays idempotently.
+func TestBind_RejectsSelfAndConflictingReferrer(t *testing.T) {
+	inner, f := newReferral(t)
+	f.mu.Lock()
+	f.profiles["promo"] = profile{userID: "referrer", bps: 1500}
+	f.profiles["other"] = profile{userID: "other-referrer", bps: 2000}
+	f.mu.Unlock()
+	if _, err := inner.Bind(context.Background(), BindRequest{Code: "promo", ReferredUserID: "referrer"}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("self-bind: want ErrInvalidRequest, got %v", err)
+	}
+	if reference, err := inner.Bind(context.Background(), BindRequest{Code: "promo", ReferredUserID: "friend"}); err != nil || reference != "referrer" {
+		t.Fatalf("bind = %q, %v", reference, err)
+	}
+	if reference, err := inner.Bind(context.Background(), BindRequest{Code: "PROMO", ReferredUserID: "friend"}); err != nil || reference != "referrer" {
+		t.Fatalf("same-binding replay = %q, %v", reference, err)
+	}
+	if _, err := inner.Bind(context.Background(), BindRequest{Code: "other", ReferredUserID: "friend"}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("conflicting referrer: want ErrInvalidRequest, got %v", err)
+	}
+	if f.bindings["friend"] != "referrer" {
+		t.Fatalf("binding changed to %q", f.bindings["friend"])
+	}
+}
+
+// TestCommissionForOrderUsesBindingAndCreditsOnce is the payment callback's
+// referral path: the binding fixes referrer and rate, the commission is
+// credited once per order and an unbound user is a no-op.
+func TestCommissionForOrderUsesBindingAndCreditsOnce(t *testing.T) {
+	inner, f := newReferral(t)
+	f.mu.Lock()
+	f.profiles["promo"] = profile{userID: "referrer", bps: 1500}
+	f.bindings["friend"] = "referrer"
+	f.mu.Unlock()
+	ctx := context.Background()
+	if err := inner.CommissionForOrder(ctx, "order-1", "friend", bigOf(10_000)); err != nil {
+		t.Fatalf("commission: %v", err)
+	}
+	if err := inner.CommissionForOrder(ctx, "order-1", "friend", bigOf(10_000)); err != nil {
+		t.Fatalf("commission replay: %v", err)
+	}
+	if f.available != 1500 || len(f.entries) != 1 {
+		t.Fatalf("commission credited available=%d entries=%d, want 1500/1", f.available, len(f.entries))
+	}
+	if err := inner.CommissionForOrder(ctx, "order-2", "stranger", bigOf(10_000)); err != nil {
+		t.Fatalf("unbound commission: %v", err)
+	}
+	if f.available != 1500 || len(f.entries) != 1 {
+		t.Fatalf("unbound user moved money: available=%d entries=%d", f.available, len(f.entries))
 	}
 }

@@ -11,19 +11,26 @@ import (
 // inject them; every invariant subpackage declares a structurally identical
 // local interface instead of importing this file (guard G3).
 
-// Ledger is the one and only landing point for balance movement. Every credit
-// change in the capability goes through Apply, which appends one entry with its
-// unique reference_key and moves the account in the same transaction.
+// Ledger is the single-row landing point for balance movement: the wallet,
+// referral and payment writes go through Apply, which appends one entry with
+// its unique reference_key and moves the account in the same transaction.
+// Order movements carry the same ledger row shape but land inside the order's
+// own transaction: Orders.CommitNew / Orders.CommitTransition apply the
+// entries' stored deltas together with the order write and do not call Apply.
 type Ledger interface {
 	// Apply appends entry and moves the account by the two signed deltas. A
 	// duplicate reference_key applies nothing and returns applied=false with
 	// the current account. The stored snapshots are computed by the adapter
 	// inside the transaction, so concurrent callers cannot persist stale ones.
+	// The applied deltas are stored on the row as well; order movements are
+	// written through Orders.CommitNew / Orders.CommitTransition, which apply
+	// the entries' stored deltas in the order's own transaction.
 	Apply(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta big.Int) (Account, bool, error)
 	// Account returns the current balance snapshot of one user.
 	Account(ctx context.Context, userID string) (Account, error)
-	// Entries pages one user's ledger, newest first, filtered by entry types
-	// (nil means every type).
+	// Entries pages one user's ledger, newest first in the ledger's explicit
+	// per-user order (not by wall-clock text or random uuid low bits), filtered
+	// by entry types (nil means every type).
 	Entries(ctx context.Context, userID string, entryTypes []string, limit, offset int) ([]LedgerEntry, int64, error)
 }
 
@@ -40,6 +47,23 @@ type Orders interface {
 	// Update writes order if its current status is expectedStatus and returns
 	// the stored row. A status mismatch is ErrIllegalTransition.
 	Update(ctx context.Context, order Order, expectedStatus string) (Order, error)
+	// CommitNew inserts a new order and applies its ledger entries in one
+	// transaction: either the row and every movement commit, or neither does.
+	// A replay of the same (user_id, idempotency_key) returns the stored order
+	// with created=false and applies nothing. The entries carry their signed
+	// deltas in AvailableDeltaMicrocredits and ReservedDeltaMicrocredits; a
+	// duplicate reference_key inside the commit is an error, never a silent
+	// skip, because the order row is about to be written.
+	CommitNew(ctx context.Context, order Order, entries []LedgerEntry) (Order, bool, error)
+	// CommitTransition writes order if its current status is expectedStatus and
+	// applies its ledger entries in the same transaction. The conditional
+	// update runs first: when it affects no row (a concurrent writer already
+	// moved the order) the transaction is rolled back with ErrIllegalTransition
+	// and no ledger entry is applied. Any ledger failure rolls the order write
+	// back as well and returns the failure to the caller. The entries carry
+	// their signed deltas in AvailableDeltaMicrocredits and
+	// ReservedDeltaMicrocredits and must belong to this order/user.
+	CommitTransition(ctx context.Context, currentStatus string, order Order, entries []LedgerEntry) (Order, error)
 }
 
 // Patrol is the operational reporting seam: the patrol and refund scans read
@@ -48,19 +72,34 @@ type Patrol interface {
 	// Scan returns orders in the given statuses whose updated_at is at or
 	// before updatedBefore, newest first, at most limit rows.
 	Scan(ctx context.Context, statuses []string, updatedBefore time.Time, limit int) ([]Order, error)
+	// ScanCreatedBefore pages the in-flight orders by the explicit
+	// (created_at, id) cursor, newest first: rows strictly before the cursor,
+	// at most limit rows (100 per page for the refund scan). A zero
+	// beforeCreatedAt starts at the newest row. Every row, ineligible or in
+	// backoff included, advances the cursor so the scan cannot starve behind
+	// the newest 100 orders.
+	ScanCreatedBefore(ctx context.Context, statuses []string, beforeCreatedAt time.Time, beforeID string, limit int) ([]Order, error)
 	// ActivePayments counts the user's in-flight top-up orders.
 	ActivePayments(ctx context.Context, userID string) (int64, error)
 	// RecordReconciliation stores one reconciliation run and its item rows.
+	// The day is the run key: a second run of the same day replaces the
+	// stored header (same day, new run id) and its items in one transaction
+	// instead of colliding with the unique day index.
 	RecordReconciliation(ctx context.Context, report ReconcileReport) error
 }
 
 // Backoff is the KV seam for the automatic refund retry state. It must behave
-// like Redis `SET key value EX ttl`: state never lives in a process map.
+// like Redis `SET key value EX ttl`: state never lives in a process map. A
+// record stores the retry window end and the consecutive-failure attempt count;
+// the record must outlive the window so the attempt count survives a window
+// expiry (otherwise every retry would restart at the base delay).
 type Backoff interface {
-	// Load returns the stored expiry for key.
-	Load(ctx context.Context, key string) (time.Time, bool, error)
-	// Store writes key with an absolute expiry.
-	Store(ctx context.Context, key string, until time.Time) error
+	// Load returns the stored window end, the attempt count and whether a
+	// record exists for key. found may be true for a window that has already
+	// elapsed: callers compare until with their own clock.
+	Load(ctx context.Context, key string) (until time.Time, attempt int, found bool, err error)
+	// Store writes key with an absolute window end and the attempt count.
+	Store(ctx context.Context, key string, until time.Time, attempt int) error
 	// Clear removes key; clearing a missing key is not an error.
 	Clear(ctx context.Context, key string) error
 }
@@ -91,6 +130,20 @@ type Payments interface {
 	// stored row had StockReserved set and order.StockReserved is false, the
 	// adapter returns that stock unit to the product.
 	Advance(ctx context.Context, order PaymentOrder, expectedStatus string) (PaymentOrder, error)
+	// CommitPaid writes order from expectedStatus to its paid snapshot and
+	// applies its ledger entry in one transaction: the paid order, the
+	// payment_topup row and the balance movement commit or roll back together.
+	// The unique (provider, trade_no) index is enforced in that same
+	// transaction, so a replayed trade number can never credit a second order.
+	// A status mismatch is ErrIllegalTransition.
+	CommitPaid(ctx context.Context, order PaymentOrder, expectedStatus string, entry LedgerEntry) (PaymentOrder, error)
+	// PaidOn returns the paid orders whose paid update falls on the UTC day
+	// (YYYY-MM-DD); the reconciliation compares them against the provider
+	// settlements for the same day.
+	PaidOn(ctx context.Context, day string) ([]PaymentOrder, error)
+	// Expired returns pending orders created at or before the cutoff, oldest
+	// first, at most limit rows. The caller closes them and releases stock.
+	Expired(ctx context.Context, before time.Time, limit int) ([]PaymentOrder, error)
 }
 
 // Gateway is the payment provider ABI seam (signature verification, checkout
@@ -116,6 +169,10 @@ type Profiles interface {
 	// Bind records referredUserID under the code's owner. The unique
 	// referred_user_id index makes a second bind a no-op (bound=false).
 	Bind(ctx context.Context, code, referredUserID string, at time.Time) (referrerUserID string, bound bool, err error)
+	// Binding returns the referrer currently bound to referredUserID and the
+	// referrer's commission basis points. An unbound user is the zero result
+	// and no error.
+	Binding(ctx context.Context, referredUserID string) (referrerUserID string, commissionBPS int64, err error)
 	// Record stores one commission row; the unique reference_key makes the
 	// write idempotent (recorded=false on replay).
 	Record(ctx context.Context, commission CommissionRequest) (bool, error)

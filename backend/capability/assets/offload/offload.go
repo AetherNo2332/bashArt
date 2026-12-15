@@ -7,6 +7,7 @@ package offload
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -34,9 +35,11 @@ type counters interface {
 }
 
 // resources is the narrow resource read port: the retry needs the object key of
-// the resource it is transferring.
+// the resource it is transferring, and a successful transfer switches the row to
+// object storage (a compare-and-swap on that same object key).
 type resources interface {
 	Resource(ctx context.Context, userID, resourceID string) (api.Resource, error)
+	SwitchResourceToObjectStorage(ctx context.Context, userID, resourceID, expectedObjectKey string, now time.Time) (bool, error)
 }
 
 // jobs is the narrow offload-outbox port.
@@ -44,16 +47,22 @@ type jobs interface {
 	EnqueueOffloadJob(ctx context.Context, job api.OffloadJob) error
 	ClaimOffloadJobs(ctx context.Context, owner string, now time.Time, limit int, lease time.Duration) ([]api.OffloadJob, error)
 	FinishOffloadJob(ctx context.Context, id, status, lastError string, attempts int, next time.Time) error
+	// LocalOffloadBytes is the size of the local copies that actually occupy
+	// disk: pending/failed copies waiting for transfer plus done copies kept
+	// until the retention sweep removes them.
+	LocalOffloadBytes(ctx context.Context) (int64, error)
 }
 
 // Request is one local copy that should reach object storage.
 type Request struct {
 	UserID     string
 	ResourceID string
-	ObjectKey  string
-	LocalPath  string
-	Dir        string
-	Size       int64
+	// ObjectKey is both the key the local copy is written to in object storage
+	// and the key the resource row must still carry for the switch CAS to pass.
+	ObjectKey string
+	LocalPath string
+	Dir       string
+	Size      int64
 }
 
 // Result states whether the bytes reached object storage, and until when the
@@ -104,6 +113,12 @@ const (
 	statusDone    = "done"
 	statusRemoved = "removed"
 )
+
+// storageLocationObjectStorage mirrors the assets root constant: a resource with
+// this location is already served from object storage and only retains its local
+// copy until the outbox cleanup removes it. offload cannot import the root
+// package (that would be a cycle).
+const storageLocationObjectStorage = "object_storage"
 
 // New validates the ports and freezes the fallback policy.
 func New(deps Deps) (*T, error) {
@@ -157,14 +172,20 @@ func (t *T) Fallback(ctx context.Context, req Request) (Result, error) {
 	now := t.now()
 	keepUntil := now.Add(t.retention)
 
-	if internal.BreakerOpen(ctx, t.counters) {
-		if err := t.enqueue(ctx, req, statusPending, 0, now.Add(t.retention), "breaker open"); err != nil {
-			return Result{}, err
-		}
-		return Result{Offloaded: false, LocalPath: req.LocalPath, KeepUntil: keepUntil, Reason: "breaker_open"}, nil
+	// A repeated OffloadLocal for a resource that already reached object storage
+	// (e.g. a client retry after a timeout) must not start a second transfer and
+	// must not overwrite the existing `done` outbox row with `failed`. The bytes
+	// are already remote; the retained local copy stays owned by that row and is
+	// cleaned after its retention window.
+	if current, readErr := t.resources.Resource(ctx, req.UserID, req.ResourceID); readErr == nil && current.StorageLocation == storageLocationObjectStorage {
+		return Result{Offloaded: true, LocalPath: req.LocalPath, KeepUntil: keepUntil, Reason: "already_transferred"}, nil
 	}
 
-	used, _, err := t.counters.Get(ctx, internal.BudgetKey)
+	// The budget is based on the local copies that really occupy disk (the
+	// retained outbox rows), not on a success counter. It is checked BEFORE the
+	// breaker: an open breaker must never let a new local copy bypass the budget
+	// or the free-space reserve.
+	used, err := t.jobs.LocalOffloadBytes(ctx)
 	if err != nil {
 		return Result{}, internal.StoreError(err)
 	}
@@ -181,6 +202,13 @@ func (t *T) Fallback(ctx context.Context, req Request) (Result, error) {
 			api.ErrQuotaExceeded, free, t.minFreeBytes, req.Size)
 	}
 
+	if internal.BreakerOpen(ctx, t.counters) {
+		if err := t.enqueue(ctx, req, statusPending, 0, now.Add(t.retention), "breaker open"); err != nil {
+			return Result{}, err
+		}
+		return Result{Offloaded: false, LocalPath: req.LocalPath, KeepUntil: keepUntil, Reason: "breaker_open"}, nil
+	}
+
 	data, err := t.local.Read(ctx, req.LocalPath)
 	if err != nil {
 		return Result{}, internal.StoreError(err)
@@ -193,8 +221,25 @@ func (t *T) Fallback(ctx context.Context, req Request) (Result, error) {
 		return Result{Offloaded: false, LocalPath: req.LocalPath, KeepUntil: keepUntil, Reason: "object_store_failed"}, nil
 	}
 	internal.RecordSuccess(ctx, t.counters)
-	if _, err := t.counters.Incr(ctx, internal.BudgetKey, req.Size, t.retention); err != nil {
+	switched, err := t.resources.SwitchResourceToObjectStorage(ctx, req.UserID, req.ResourceID, req.ObjectKey, now)
+	if err != nil {
 		return Result{}, internal.StoreError(err)
+	}
+	if !switched {
+		// Re-read the row once: a concurrent attempt may have switched it to object
+		// storage while this one was uploading. In that case the bytes are remote
+		// and the existing outbox row (done/pending) owns the local copy: return
+		// success without overwriting it. Otherwise the row was deleted or points
+		// at another key, so keep the local file via a failed outbox row; Drain
+		// removes it once the resource is gone or already remote.
+		current, readErr := t.resources.Resource(ctx, req.UserID, req.ResourceID)
+		if readErr == nil && current.StorageLocation == storageLocationObjectStorage {
+			return Result{Offloaded: true, LocalPath: req.LocalPath, KeepUntil: keepUntil, Reason: "already_transferred"}, nil
+		}
+		if jobErr := t.enqueue(ctx, req, statusFailed, 1, now.Add(t.retention), "resource no longer points at the local copy"); jobErr != nil {
+			return Result{}, jobErr
+		}
+		return Result{Offloaded: false, LocalPath: req.LocalPath, KeepUntil: keepUntil, Reason: "resource_changed"}, nil
 	}
 	if err := t.enqueue(ctx, req, statusDone, 1, keepUntil, ""); err != nil {
 		return Result{}, err
@@ -217,11 +262,15 @@ func (t *T) Drain(ctx context.Context, owner string, limit int) (int, error) {
 	processed := 0
 	for _, job := range claimed {
 		attempts := job.Attempts + 1
+		nextBackoff := now.Add(internal.Backoff(attempts, 15*time.Second, 8))
 		if job.Status == statusDone {
 			// Transfer already succeeded: the retention window is over, drop the
-			// local copy and close the job.
+			// local copy and close the job. A Remove failure keeps the job in
+			// `done` (with backoff): the next claim retries this cleanup branch
+			// instead of falling back into the transfer branch, which would PUT
+			// again and leave the local copy behind forever.
 			if err := t.local.Remove(ctx, job.LocalPath); err != nil {
-				if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, err.Error(), attempts, now.Add(internal.Backoff(attempts, 15*time.Second, 8))); finishErr != nil {
+				if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusDone, err.Error(), attempts, nextBackoff); finishErr != nil {
 					return processed, internal.StoreError(finishErr)
 				}
 				continue
@@ -232,34 +281,82 @@ func (t *T) Drain(ctx context.Context, owner string, limit int) (int, error) {
 			processed++
 			continue
 		}
+
+		// A pending/failed transfer is only useful while the resource still points
+		// at a local copy. Read it before any transfer: if the resource was deleted
+		// or already reached object storage, this local copy is an orphan and must
+		// be removed now (marking the job failed would keep the file and its budget
+		// share forever).
+		resource, readErr := t.resources.Resource(ctx, job.UserID, job.ResourceID)
+		if errors.Is(readErr, api.ErrNotFound) || (readErr == nil && resource.StorageLocation == storageLocationObjectStorage) {
+			if err := t.local.Remove(ctx, job.LocalPath); err != nil {
+				if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, err.Error(), attempts, nextBackoff); finishErr != nil {
+					return processed, internal.StoreError(finishErr)
+				}
+				continue
+			}
+			if err := t.jobs.FinishOffloadJob(ctx, job.ID, statusRemoved, "", attempts, time.Time{}); err != nil {
+				return processed, internal.StoreError(err)
+			}
+			processed++
+			continue
+		}
+		if readErr != nil {
+			if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, readErr.Error(), attempts, nextBackoff); finishErr != nil {
+				return processed, internal.StoreError(finishErr)
+			}
+			continue
+		}
 		if internal.BreakerOpen(ctx, t.counters) {
-			if err := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, "breaker open", attempts, now.Add(internal.Backoff(attempts, 15*time.Second, 8))); err != nil {
+			if err := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, "breaker open", attempts, nextBackoff); err != nil {
 				return processed, internal.StoreError(err)
 			}
 			continue
 		}
 		data, err := t.local.Read(ctx, job.LocalPath)
 		if err != nil {
-			if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, err.Error(), attempts, now.Add(internal.Backoff(attempts, 15*time.Second, 8))); finishErr != nil {
-				return processed, internal.StoreError(finishErr)
-			}
-			continue
-		}
-		resource, readErr := t.resources.Resource(ctx, job.UserID, job.ResourceID)
-		if readErr != nil {
-			if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, readErr.Error(), attempts, now.Add(internal.Backoff(attempts, 15*time.Second, 8))); finishErr != nil {
+			if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, err.Error(), attempts, nextBackoff); finishErr != nil {
 				return processed, internal.StoreError(finishErr)
 			}
 			continue
 		}
 		if err := t.objects.Put(ctx, resource.ObjectKey, data); err != nil {
 			internal.RecordFailure(ctx, t.counters)
-			if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, err.Error(), attempts, now.Add(internal.Backoff(attempts, 15*time.Second, 8))); finishErr != nil {
+			if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, err.Error(), attempts, nextBackoff); finishErr != nil {
 				return processed, internal.StoreError(finishErr)
 			}
 			continue
 		}
 		internal.RecordSuccess(ctx, t.counters)
+		switched, err := t.resources.SwitchResourceToObjectStorage(ctx, job.UserID, job.ResourceID, resource.ObjectKey, now)
+		if err != nil {
+			return processed, internal.StoreError(err)
+		}
+		if !switched {
+			// A concurrent delete / switch can invalidate the row between the check
+			// above and the CAS. Re-read: if the resource is gone or already remote,
+			// the local copy is no longer needed and is removed now. Only a row that
+			// still claims a different local object keeps its copy (failed with
+			// backoff), because we can no longer prove this file is the one it uses.
+			current, currentErr := t.resources.Resource(ctx, job.UserID, job.ResourceID)
+			if errors.Is(currentErr, api.ErrNotFound) || (currentErr == nil && current.StorageLocation == storageLocationObjectStorage) {
+				if err := t.local.Remove(ctx, job.LocalPath); err != nil {
+					if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, err.Error(), attempts, nextBackoff); finishErr != nil {
+						return processed, internal.StoreError(finishErr)
+					}
+					continue
+				}
+				if err := t.jobs.FinishOffloadJob(ctx, job.ID, statusRemoved, "", attempts, time.Time{}); err != nil {
+					return processed, internal.StoreError(err)
+				}
+				processed++
+				continue
+			}
+			if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, "resource no longer points at the local copy", attempts, nextBackoff); finishErr != nil {
+				return processed, internal.StoreError(finishErr)
+			}
+			continue
+		}
 		if err := t.jobs.FinishOffloadJob(ctx, job.ID, statusDone, "", attempts, now.Add(t.retention)); err != nil {
 			return processed, internal.StoreError(err)
 		}
@@ -279,6 +376,7 @@ func (t *T) enqueue(ctx context.Context, req Request, status string, attempts in
 		ResourceID:    req.ResourceID,
 		UserID:        req.UserID,
 		LocalPath:     req.LocalPath,
+		Size:          req.Size,
 		Status:        status,
 		Attempts:      attempts,
 		NextAttemptAt: next,

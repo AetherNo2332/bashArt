@@ -1,0 +1,128 @@
+# Slice 1 HTTP API 参考（2026-12-16）
+
+> 本文件描述 **`assembly.BuildSlice1` 当前实际挂载**的 HTTP 面：`/billing/*`（W1 账务回补）、`/identity/*`（W2 身份主链）、`/admin/audit` / `/admin/settings`（W0 管理面）与 `/healthz`。不是未来 S2/W5 的完整产品契约；新接口以代码与对应 plan 为准。
+>
+> 对象字段名为 Go DTO 的默认 JSON 字段名（当前 billing DTO 无小写 json tag；例如 `Status`、`ReservedMicrocredits`）。所有金额单位均为 **microcredits（整数）**。
+
+## 1. 通用约定
+
+- Base URL：`http://<host>:<BASHART_HTTP_ADDR>`（默认 `:8080`）。
+- JSON 请求上限 1 MiB；未知字段拒绝（billing/identity decode 用 `DisallowUnknownFields`）；请求体只允许一个 JSON 值。
+- 错误响应统一形状：
+
+```json
+{"code":"billing.forbidden","message":"administrator authorization is required"}
+```
+
+- 通用状态码（billing 分类映射）：`400` 参数/签名无效，`401` 未认证，`402` 余额不足，`403` 非管理员/越权，`404` 不存在，`405` 方法不允许，`409` 状态冲突/退款超限，`429` 限额或频控，`503` 存储/策略不可用。
+- 认证：identity 注册/登录/OAuth 成功后下发 **`bashart_session`** cookie；也接受 `Authorization: Bearer <session token>`。`billing` 的 self 路由只读调用者自己的账户；管理动作的 actor 一律取**当前 live admin session**，请求体中的 `actor_user_id` 会被忽略。
+- **HTTP `action=reserve` 是 admin/运维面**，不是普通用户自助下单口：reserve body 带完整价格/模式快照，必须由可信调用方给（普通用户带快照建单会被 403）。未来的 task 由服务端内部用可信 Quote 快照调用 `Reserve`；普通用户的 self 钱包只有 account/redeem/ledger/referral bind、自己的订单读取。
+
+## 2. 路由总览
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/healthz` | 无 | 存活探针（200） |
+| GET | `/billing/account` | self | 自己的余额快照（`?user_id=` 只能是本人） |
+| GET | `/billing/ledger` | self | 自己的流水页；带 `entry_type`、`limit`、`offset`（`?user_id=` 只能是本人） |
+| POST | `/billing/redeem` | self | 兑换码入账（`{code}`） |
+| POST | `/billing/referral/bind` | self | 绑定推荐码（`{code}`） |
+| GET | `/billing/orders/{id}` | owner/admin | 订单读模型；非 owner 的普通用户 403 |
+| POST | `/billing/orders` | **admin（所有 action）** | 订单命令：reserve/running/settle/usage_settle/restore/refund/uncertain/resolve |
+| POST | `/billing/pay/notify` | 支付渠道签名 | 支付回调（原始 body + `X-Pay-*` 头） |
+| GET | `/billing/recon/export?day=YYYY-MM-DD` | admin | 当日对账 CSV 导出 |
+| POST | `/billing/admin/grant` | admin | 管理员调账 |
+| POST | `/billing/admin/redeem-batches` | admin | 生成兑换码批次 |
+| POST | `/identity/register` | 无（首账号 bootstrap）/门禁 | 注册；见 §4 |
+| POST | `/identity/login` | 无 | 密码登录 |
+| POST | `/identity/logout` | self | 注销并清 cookie |
+| POST | `/identity/password` | self | 改密 `{current_password,new_password}` |
+| POST | `/identity/email` | self | 改邮 `{email,code,current_password}` |
+| POST | `/identity/email/verify` | self | 邮箱验证 `{code}` |
+| POST | `/identity/reset` | 无（验证码） | 重置密码 `{target,code,new_password}` |
+| POST | `/identity/codes` | 无/self | 请求验证码 `{target,channel,purpose,current_password}` |
+| POST | `/identity/codes/login` | 无 | 验证码登录 `{target,channel,code}` |
+| GET | `/identity/profile` | self | 我的资料投影 |
+| GET/POST | `/identity/avatar` | self | 读/写头像 |
+| POST | `/identity/oauth/begin` | 无（可带 session 做 reauth） | 开始 OIDC `{provider,next_path,accepted_terms}` |
+| POST | `/identity/oauth/complete` | 无（需 state cookie） | 完成 OIDC `{provider,code,state}` |
+| GET/POST | `/admin/audit` | admin | 审计读取/追加（actor 由 session 覆盖） |
+| GET/PUT | `/admin/settings`、`/admin/settings/{key}` | admin | 策略设置读/写（PUT body 为原始 JSON 值） |
+
+> `/assets/` 目前只有写配额 guard + 404（`assetsGuard.Wrap(http.NotFoundHandler())`）；T3.5 上传/resolve 的 HTTP 端点不在本轮交付内。
+
+## 3. Billing
+
+### 3.1 钱包与读面
+
+**GET `/billing/account`** — 返回 `{"account": Account}`，`Account = {UserID, AvailableMicrocredits, ReservedMicrocredits, Version}`。
+
+**GET `/billing/ledger`** — 查询参数 `entry_type`、`limit`、`offset`；返回 `{"entries": [LedgerEntry...], "total": N}`。`LedgerEntry` 含 `ID, UserID, EntryType, AmountMicrocredits, AvailableAfterMicrocredits, ReservedAfterMicrocredits, ReferenceKey, OrderID, ActorUserID, Memo, CreatedAt`，以及 additive 的两列 `AvailableDeltaMicrocredits`、`ReservedDeltaMicrocredits`（本行 signed movement）。账本页会按存储 delta 链校验（`wallet.VerifyChain`）；`settle` 的差值退款两行（`order_settle` + `order_settle-refund`）靠 `entry_seq` 保证先后的确定性，不依赖 UUID 排序/同毫秒写入顺序。
+
+**POST `/billing/redeem`** — body `{"code":"..."}` → `{"account": Account}`。
+**POST `/billing/referral/bind`** — body `{"code":"..."}` → `{"referrer_user_id":"..."}`；自返 400、已绑定同一推荐人幂等、不同推荐人冲突、未知码 404。
+
+### 3.2 POST `/billing/orders` — 订单命令
+
+所有当前 action 都要求 admin（先认证，再 admin）。成功返回 `Order`。
+
+`Order` 的主要字段：`ID, UserID, Capability, Status, BillingMode, UsageAvailable, ReservedMicrocredits, ActualMicrocredits, RefundedMicrocredits, ChargeLimitSet, ChargeLimitMicrocredits, MultiplierBPS, ProviderReqID, IdempotencyKey, UncertainReason, RefundIdempotencyKey`；价格快照（`PriceTierID, PriceTierVersion, UserGroup, PriceCurrency, CurrencyRateMicrocredits, VideoFormulaTokens, ReferenceVideoDurationMillis, ReferenceVideoPixels, InputTokenPriceMicrocredits, OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits, CacheWriteTokenPriceMicrocredits, UnitPriceMicrocredits`）；usage 快照（`InputTokens, OutputTokens, CachedTokens, CacheWriteTokens, ActualDurationMillis`）与 `StartedAt, SettledAt, RefundedAt, CreatedAt, UpdatedAt`。
+
+| action | body 关键字段 | 语义 |
+|---|---|---|
+| `reserve` | `user_id`（可省=管理员自己）、`capability`、`microcredits`、`billing_mode`、`idempotency_key`、`charge_limit_set/charge_limit_microcredits`、`multiplier_bps`、`price_tier_id/version`、`user_group`、`price_currency`、`currency_rate_microcredits`、`video_formula_tokens`、`reference_video_duration_ms`、`reference_video_pixels`、`input_token_price_microcredits`、`output_token_price_microcredits`、`cached_token_price_microcredits`、`cache_write_token_price_microcredits`、`unit_price_microcredits` | 创建 hold 并冻结价格/模式快照；按 `(user_id,idempotency_key)` 幂等。`billing_mode` 为 `token`（空=token）/`per_second`/`fixed`；`multiplier_bps` 0=10000。 |
+| `running` | `order_id`、`provider_req_id` | `reserved → running`，记录上游请求号。 |
+| `usage_settle` | `order_id`、`input_tokens`、`output_tokens`、`cached_tokens`、`cache_write_tokens`、`actual_duration_ms` | 正常按已存价格快照计价：token 四档（video 仅 output）、per_second 按 duration、fixed 按订单金额；`ChargeLimit` 约束，差额退/补扣；进入 `settled`；`UsageAvailable=true`。 |
+| `settle` | `order_id`、`microcredits`、`reason` | **operator-declared override**（旧管理语义）：将声明金额作为 actual，不用 usage/模式公式，仍受 hold/charge-limit 上限；置 `UsageAvailable=false`。 |
+| `restore` | `order_id` + usage 字段（与 `usage_settle` 同） | 仅 admin。仅 `refunded → settled`，用同一公式重算 actual 并从 `available` 扣（必须足额），`Refunded=max(R−A,0)`，清退款字段；`settled` 幂等。 |
+| `refund` | `order_id`、`microcredits`（必须等于 R−A−F）、`idempotency_key`（可省=按 actor/order/amount/reason 派生稳定 key）、`reason` | **整笔退**（无 partial）：`reserved/running/uncertain → refunded`，ledger `order:<id>:refund:<key>`；同 key 同额 replay 幂等；`settled` 拒绝。 |
+| `uncertain` | `order_id`、`reason` | 挂起到 `uncertain` 等人审。 |
+| `resolve` | `order_id`、`admin_action`（`settle` 或 `refund`）、`microcredits`、`note` | 管理员处置。`settle` 为 declared override；`refund` 走整笔退（同样受 idem 规则约束）。 |
+
+状态机：`reserved → running | settled | uncertain | refunded`；`running → settled | uncertain | refunded`；`uncertain → settled | refunded`；`settled` 是普通动作终态；`refunded → settled` 只能经 admin `restore`。所有来源/去向与 ledger 写入在同一数据库事务内（`Orders.CommitNew`/`CommitTransition`，条件 UPDATE 防并发；异 key 并发退款只有一笔生效）。
+
+### 3.3 支付回调、对账与导出
+
+**POST `/billing/pay/notify`** — 无 session；headers：`X-Pay-Provider`、`X-Pay-Event`、`X-Pay-Signature`，query：`provider_order_id`；body 为渠道原始字节（不重编码，gateway 对原文验签；上限 1 MiB）。校验：
+- 签名/网关/`Provider` 合法；
+- `PaidCents == order.AmountCents`、`Currency == order.Currency`、`TradeNo` 非空且同 provider 全局唯一；
+- 同一订单/回调幂等：`CommitPaid` 同事务写 paid/trade_no/ledger（`reference` 唯一）、并发重复只入账一次；重复 trade_no 回滚并 400；
+- 成功后可触发 referral commission（按 `CommissionForOrder` 端口；幂等 `referral_commission:<orderID>`；若佣金失败，依赖 provider at-least-once 重放来补，当前无 durable retry/outbox）。
+- 过期的 pending 单可由维护 `CloseExpiredOrders` 关闭（返库存）；当前未接 HTTP 定时 worker。
+
+**GET `/billing/recon/export?day=YYYY-MM-DD`** — admin；对账并导出 CSV。同一天可重复调用（run 按 day upsert，items 替换为本次最新）；渠道流水 >10000 拒绝 429 `ErrLimitExceeded`；CSV 字段先 trim 空白/BOM/控制符，再对 `= + - @ \t \r` 前缀做公式中和。对账含 channel ↔ local 双向：`missing_local` 表示本地 paid 未在渠道流水出现；`PaidOn(day)` 按日期前缀边界，含日首亚秒时间。
+
+**自动退款（D3，无公开 HTTP 入口）**：`billing.Module.ScanRefunds` 由维护调度调用；`reserved/uncertain` 需 failed/cancelled 证据且不要求 40m；`running` 需满 `AutoRefundCutoff`（默认 40m）；Incident 的 `MediaRestored/ResultPersistenceFailed/ProviderSucceeded` 排除；`auto_refund_enabled` 策略读出 resolver（缺失/非法/失败→disabled）；退避 attempt 持久化，2m 起翻倍、上限 1h；游标 `(created_at,id)` 100/页。
+
+## 4. Identity
+
+所有成功写会话的接口（register/login/codes/login/oauth/complete/password）设置 `bashart_session` cookie 并返回 `{"user_id","session_id","expires_at"}`；logout/change-email/reset 会清 cookie。
+
+- **POST `/identity/register`** — body `{username,email,password,display_name,email_code,accepted_terms}`。**首账号 bootstrap**：无 admin 时允许无 email_code（仍需 `accepted_terms`），成为 admin。**之后**必须 `sms_email_registration`（policy feature）开启 + 正确 email_code + accepted_terms；否则 403/400。201 创建。
+- **POST `/identity/login`** — `{login,password}`；设 cookie。有频控（KV），统一错误文案不给账号枚举。
+- **POST `/identity/password`** — `{current_password,new_password}`；成功后旧会话轮换（revokeSessions）。
+- **POST `/identity/email`** — `{email,code,current_password}`：改邮要求已绑定的 `change_email` 码（当前密码或 5m reauth 窗口）；成功 204 + 清 cookie。
+- **POST `/identity/email/verify`** — `{code}` → 204，置 `EmailVerifiedAt`。
+- **POST `/identity/reset`** — `{target,code,new_password}`；未知账号/错码/重放同为 400，第 6 次统一 429；先兑码后查账号。
+- **POST `/identity/codes`** — `{target,channel,purpose,current_password}` → 202 challenge；用途 `registration/login/reset/change_email/verify_email`。带 session 的 `verify_email` / `change_email` 绑定到用户+session；未认证 `verify_email` 走注册前流程；真实/未知 target 的状态码/body 对齐，**timing 不作强保证**。未配 MailSender 返回 503；注册门禁关闭时请求注册码 403。
+- **POST `/identity/codes/login`** — `{target,channel,code}` → session。
+- **GET `/identity/profile`**、**GET/POST `/identity/avatar`** — self 资料/头像；avatar POST 与 72B 密码/PNG JPEG 等校验见 handler。
+- **POST `/identity/oauth/begin`** — `{provider,next_path,accepted_terms}`，返回 authorization URL payload，并设 `__Host-bashart-oidc-state`（HttpOnly, Secure, SameSite=Lax, Path=/, maxAge=600）；已登录 cookie 会自动将 state 绑定 user+session（用于 reauth，不信任 body 字段）。
+- **POST `/identity/oauth/complete`** — `{provider,code,state}` + 匹配 state cookie → 设 session cookie。OIDC：JWKS 验签 id_token（iss/aud/nonce/exp）、`email_verified` 仅对 OIDC 验签路径强制；subject 归一为 `issuer + 0x1f + base64url(sub)`（PG-safe 无 NUL）；OAuth 新账号还要求 accepted_terms 与 RegistrationGate 开启（Linux.do 非 OIDC userinfo 旧语义保留）。
+
+Provider 配置：`BASHART_OAUTH_PROVIDERS_JSON`（JSON array；字段 `name,authorize_url,token_url,userinfo_url,redirect_url,client_id,client_secret,scopes,issuer,jwks_url`，OIDC 必须同时给 issuer+jwks_url，缺一启动失败；`client_secret` 只作只读配置，日志/格式化脱敏）。SMTP：`BASHART_SMTP_HOST/PORT/USERNAME/PASSWORD/FROM`（全空→nil sender→identity mail 503；部分配置→启动失败）。
+
+## 5. 管理面（admin-only）
+
+- **GET `/admin/audit`** — query `actor_user_id,action,target_type,target_id,limit,offset` → `{"entries":[...],"total":N}`；调用者必须活管理员，否则 403 `audit.forbidden`。**POST `/admin/audit`** — body 为 `audit.api.Entry`（未知字段拒绝）；`ActorUserID`/`CreatedAt` 由服务端强制覆盖；201 `{"status":"recorded"}`。
+- **GET `/admin/settings?key=...`** 或 `GET /admin/settings/{key}` — 读取一条 setting；**PUT `/admin/settings/{key}`** — body 为原始 JSON 值，200 `{"status":"stored","key":"..."}`；未知 key/非法类型按分类错误返回。修改需要 live admin。
+- `/admin/settings` 的已知 key 包括 `auto_refund_enabled`、`email_domain_whitelist`、`allow_user_s3`、`sms_email_registration`、`workbench.enabled`（后者供 S2 使用）与 storage setting 前缀。
+
+## 6. 配置与安全边界（摘要）
+
+- 生产默认 DB driver 是 `postgres`（`BASHART_DB_DRIVER`）；`sqlite` 只建议单机/测试。服务启动在 `OpenDatabase` 后、`BuildSlice1` 前调用 `migrations.ApplyDialect(ctx, db, cfg.Database.Driver)`；PG 有事务级 advisory lock + 账本幂等。
+- admin 路由的鉴权在组合根以 live session 角色判定；请求体 `actor_user_id` 不可信。
+- `GET /billing/orders/{id}`：owner 可读自己的；admin 可读任意；非 owner 普通用户 403（UUID 不可猜，低风险；后续可统一 404 防存在性探针）。
+- `POST /billing/orders` 的 `reserve`、`running`、`settle`、`usage_settle`、`restore`、`refund`、`uncertain`、`resolve` 都是 admin-only；普通用户没有自助 reserve/settle 通道。 
+- 任何新 SQL/store/迁移变更必须按 `backend/ARCHITECTURE.md` 的「双数据库硬要求」跑真实 PostgreSQL live，同时保留 SQLite 测试。
+- **本切片未做**：真实 `yingce.payment/v1` 支付 provider（`BASHART_BILLING_PROVIDER=disabled` 时 fail-closed）；`storage` 商品 defer（下单 fail-closed，等 assets grant 端口）；`payment_notifications` 的 durable inbox/retry worker、`CloseExpiredOrders`、自动退款与对账的定时调度（W4 maintenance）；跨域 task/provider Facts（当前 `noEvidence` 下自动退款 scan 无 candidates）；T2.6 剩余（cookie 名/TTL、白名单上限、验证码窗口、头像裁方、停用 admin 补选、Sweep 调度）；assets 真视频转码/远端 8MB head 读端口/allow_user_s3 等（见各 slice 报告）。

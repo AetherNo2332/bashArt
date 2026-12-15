@@ -10,6 +10,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -278,13 +279,22 @@ func TestCommitUsage_SQLiteSetsUsedAndTheGraceClockAtTheBreach(t *testing.T) {
 		}
 	}
 
-	// No grant row means a grant of zero, so the first byte is over the limit.
+	// No grant row is the finite default base grant, not unlimited: a small
+	// commit stays inside it and does not start the grace clock.
 	overSince, err := s.CommitUsage(ctx, "usr-2", 10, t0)
 	if err != nil {
 		t.Fatalf("commit usage without a grant: %v", err)
 	}
-	if !overSince.Equal(t0) {
-		t.Fatalf("over since without a grant = %v, want %v", overSince, t0)
+	if !overSince.IsZero() {
+		t.Fatalf("over since without a grant = %v, want zero (10 bytes is inside the default base grant)", overSince)
+	}
+	// The first byte past the default base grant starts the clock.
+	overSince, err = s.CommitUsage(ctx, "usr-2", api.DefaultStorageGrantBytes, t0.Add(time.Second))
+	if err != nil {
+		t.Fatalf("commit over the default grant: %v", err)
+	}
+	if !overSince.Equal(t0.Add(time.Second)) {
+		t.Fatalf("over since past the default grant = %v, want %v", overSince, t0.Add(time.Second))
 	}
 
 	// An unknown user reads as zeros, not as an error.
@@ -304,7 +314,8 @@ func TestSessions_SQLiteRoundTripAndLiveCount(t *testing.T) {
 	session := api.ChunkState{
 		SessionID: "sess-1", UserID: "usr-1", UploadKey: "up-1",
 		TotalSize: 3 << 20, ChunkSize: 1 << 20, Status: "open",
-		Parts: []int32{0, 2}, ReceivedBytes: 2 << 20, ExpiresAt: now.Add(2 * time.Hour),
+		Parts: []int32{0, 2}, PartSizes: map[int32]int64{0: 1 << 20, 2: 1 << 20},
+		ReceivedBytes: 2 << 20, ExpiresAt: now.Add(2 * time.Hour),
 	}
 	if err := s.InsertSession(ctx, session); err != nil {
 		t.Fatalf("insert session: %v", err)
@@ -319,6 +330,9 @@ func TestSessions_SQLiteRoundTripAndLiveCount(t *testing.T) {
 	}
 	if !slices.Equal(got.Parts, session.Parts) || got.ReceivedBytes != session.ReceivedBytes {
 		t.Fatalf("parts round trip = %v/%d, want %v/%d", got.Parts, got.ReceivedBytes, session.Parts, session.ReceivedBytes)
+	}
+	if !maps.Equal(got.PartSizes, session.PartSizes) {
+		t.Fatalf("part sizes round trip = %v, want %v", got.PartSizes, session.PartSizes)
 	}
 	if !got.ExpiresAt.Equal(session.ExpiresAt) {
 		t.Fatalf("expires_at = %v, want %v", got.ExpiresAt, session.ExpiresAt)
@@ -361,7 +375,8 @@ func TestSessions_SQLiteRoundTripAndLiveCount(t *testing.T) {
 	}
 
 	// Rewriting the parts document also closes the session.
-	if err := s.UpdateSessionParts(ctx, "sess-1", []int32{0, 1, 2}, 3<<20, "complete", now); err != nil {
+	patchSizes := map[int32]int64{0: 1 << 20, 1: 1 << 20, 2: 1 << 20}
+	if err := s.UpdateSessionParts(ctx, "sess-1", []int32{0, 1, 2}, patchSizes, 3<<20, "complete", now); err != nil {
 		t.Fatalf("update session parts: %v", err)
 	}
 	got, err = s.Session(ctx, "usr-1", "up-1")
@@ -370,6 +385,9 @@ func TestSessions_SQLiteRoundTripAndLiveCount(t *testing.T) {
 	}
 	if !slices.Equal(got.Parts, []int32{0, 1, 2}) || got.ReceivedBytes != 3<<20 || got.Status != "complete" {
 		t.Fatalf("updated session = %v/%d/%s", got.Parts, got.ReceivedBytes, got.Status)
+	}
+	if !maps.Equal(got.PartSizes, patchSizes) {
+		t.Fatalf("updated part sizes = %v, want %v", got.PartSizes, patchSizes)
 	}
 	if count, err = s.ActiveSessionCount(ctx, "usr-1", now); err != nil || count != 1 {
 		t.Fatalf("live sessions after close = %d, %v, want 1", count, err)
@@ -385,8 +403,8 @@ func TestSessions_SQLiteRoundTripAndLiveCount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read legacy session: %v", err)
 	}
-	if len(legacy.Parts) != 0 || legacy.ReceivedBytes != 0 {
-		t.Fatalf("legacy parts = %v/%d, want empty", legacy.Parts, legacy.ReceivedBytes)
+	if len(legacy.Parts) != 0 || legacy.ReceivedBytes != 0 || len(legacy.PartSizes) != 0 {
+		t.Fatalf("legacy parts = %v/%d/%v, want empty", legacy.Parts, legacy.ReceivedBytes, legacy.PartSizes)
 	}
 }
 
@@ -821,7 +839,11 @@ func TestCommitUsage_SQLiteCountsEveryConcurrentCommit(t *testing.T) {
 	now := sqliteBaseTime()
 
 	rawExec(t, s, `INSERT INTO user_storage_grants (user_id, granted_bytes, created_at, updated_at) VALUES (?, ?, ?, ?)`,
-		"usr-under", int64(1)<<40, query.Timestamp(now), query.Timestamp(now))
+		"usr-under", int64(1)<<20, query.Timestamp(now), query.Timestamp(now))
+	// usr-over has a finite 1000 byte grant: eight concurrent 1000 byte commits
+	// take it over and start the grace clock.
+	rawExec(t, s, `INSERT INTO user_storage_grants (user_id, granted_bytes, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+		"usr-over", int64(1000), query.Timestamp(now), query.Timestamp(now))
 
 	const (
 		writers = 8
@@ -859,18 +881,18 @@ func TestCommitUsage_SQLiteCountsEveryConcurrentCommit(t *testing.T) {
 	if used != writers*size {
 		t.Fatalf("used after %d concurrent commits = %d, want %d", writers, used, writers*size)
 	}
-	if granted != int64(1)<<40 || !overSince.IsZero() {
+	if granted != int64(1)<<20 || !overSince.IsZero() {
 		t.Fatalf("granted/over since = %d/%v, want the grant and no breach", granted, overSince)
 	}
 
-	// Without a grant every byte breaches the limit, and all writers share one
-	// instant, so the recorded breach instant is that instant.
+	// With a 1000 byte grant every writer breaches the limit, and all writers
+	// share one instant, so the recorded breach instant is that instant.
 	used, granted, overSince, err = s.State(ctx, "usr-over")
 	if err != nil {
 		t.Fatalf("state after concurrent commits: %v", err)
 	}
-	if used != writers*size || granted != 0 {
-		t.Fatalf("used/granted after %d concurrent commits = %d/%d, want %d/0", writers, used, granted, writers*size)
+	if used != writers*size || granted != 1000 {
+		t.Fatalf("used/granted after %d concurrent commits = %d/%d, want %d/1000", writers, used, granted, writers*size)
 	}
 	if !overSince.Equal(now) {
 		t.Fatalf("over limit since = %v, want %v", overSince, now)

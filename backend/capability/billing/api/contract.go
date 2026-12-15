@@ -17,11 +17,41 @@
 //	payment_topup,
 //	referral_commission
 //	order_reserve         magnitude R          -R          +R
-//	order_settle          magnitude A           0           -A
+//	order_settle          magnitude A          -supplement -min(A,R)
 //	order_refund          magnitude X          +X          -X
 //
-// so that available + reserved always equals the running sum of the movement
-// value, and any ledger row can be reconciled against the snapshots it stores.
+// For a settlement, A is the charged amount (measured usage or an operator's
+// declared amount on AdminResolve), supplement = max(A-R, 0) is the part taken
+// from available above the hold, and the settle row releases min(A,R) of the
+// hold. The difference max(R-A, 0) is written as a second order_refund row
+// with reference "order:<id>:settle-refund". Token settlements truncate at
+// ChargeLimitMicrocredits; per_second/fixed settlements above the limit fail
+// for review instead.
+//
+// A whole-order refund happens only before settlement and must return the
+// entire remaining hold R-A-F in one order_refund row. Its reference is
+// "order:<id>:refund:<idempotencyKey>" (unique, key supplied by the caller);
+// the order stores that key and a replay with the same key and amount returns
+// the stored refunded order without moving the ledger again. The order's
+// RefundedMicrocredits holds the whole refunded amount, so a refunded order
+// has no remaining refundable hold.
+//
+// Restoring a refunded order is the explicit administrator reversal: the
+// actual A is recomputed from usage with the same mode formula and charge
+// limit as a settlement, then charged directly from available (the hold was
+// already released) with one order_settle row (available -A, reserved 0) and
+// reference "order:<id>:restore". The order becomes settled with Actual=A and
+// Refunded=max(R-A, 0), the refund fields are cleared and no hold is placed
+// again. A settled order returns the current snapshot idempotently.
+//
+// So available + reserved always equals the running sum of the movement value,
+// and any ledger row can be reconciled against the snapshots it stores.
+// Every row also stores the signed (available, reserved) movement it applied,
+// in AvailableDeltaMicrocredits and ReservedDeltaMicrocredits: the split of an
+// order_settle row is decided by the order state at write time (hold release,
+// supplement above the hold, or a restore charged directly from available), so
+// the stored delta is the authority for chain verification instead of a rule
+// derived from the entry type and amount.
 package api
 
 import (
@@ -47,20 +77,60 @@ type Quoter interface {
 }
 
 // OrderManager owns the billing order state machine
-// (reserved | running | settled | refunded | uncertain). Every method is a
-// guarded transition: an illegal transition is an error, never a silent write.
+// (reserved | running | settled | refunded | uncertain). Order is the read
+// model; every write is a guarded transition: an illegal transition is an
+// error, never a silent write.
 type OrderManager interface {
 	// Reserve places a hold: available -> reserved, and records order_reserve.
 	Reserve(ctx context.Context, req ReserveRequest) (Order, error)
 	// MarkRunning records that the provider accepted the work.
 	MarkRunning(ctx context.Context, orderID, providerReqID string) (Order, error)
-	// Settle consumes the actual charge and releases nothing else.
-	Settle(ctx context.Context, orderID string, actualMicrocredits big.Int) (Order, error)
-	// Refund returns an amount of the held remainder to available.
-	Refund(ctx context.Context, orderID string, amountMicrocredits big.Int, actorUserID, reason string) (Order, error)
+	// Order reads one order snapshot by id. A blank id is ErrInvalidRequest;
+	// an unknown id is ErrNotFound. It is the read model used by task/view.
+	Order(ctx context.Context, orderID string) (Order, error)
+	// Settle charges the measured usage of the order against its recorded
+	// price snapshot: token usage is tiered, video usage is output-only and
+	// per_second/fixed orders use their own snapshot. The difference below the
+	// hold is refunded in the same call; a supplement above the hold is taken
+	// from available.
+	Settle(ctx context.Context, req SettleRequest) (Order, error)
+	// Refund returns the whole remaining hold R-A-F to available. Only an
+	// in-flight order (reserved, running or uncertain) can be refunded: amount
+	// must equal the remainder (a smaller amount is a partial refund and is
+	// refused with ErrInvalidRequest; a larger one with ErrRefundExceeds) and
+	// idempotencyKey must be non-empty. The ledger row uses reference
+	// "order:<id>:refund:<idempotencyKey>" and the key is stored on the order;
+	// replaying the same key and amount on a refunded order returns the stored
+	// order. A settled order is terminal and refuses Refund with
+	// ErrIllegalTransition. The persisted idempotency fingerprint is the order,
+	// the key and the amount; actor and reason are audit metadata of the first
+	// successful call.
+	Refund(ctx context.Context, orderID string, amountMicrocredits big.Int, actorUserID, reason, idempotencyKey string) (Order, error)
 	// MarkUncertain parks the order for human review.
 	MarkUncertain(ctx context.Context, orderID, reason string) (Order, error)
+	// Restore is the administrator-only reversal of a whole refund. It
+	// recomputes the actual charge from req with the order's billing mode and
+	// price snapshot (the same formula and charge-limit rules as Settle),
+	// charges it directly from available with one order_settle row referenced
+	// "order:<id>:restore" (available -A, reserved 0), and moves a refunded
+	// order back to settled with Actual=A and Refunded=max(R-A, 0). The refund
+	// fields are cleared and UsageAvailable is set true. A settled order returns
+	// the current snapshot idempotently; any other state is
+	// ErrIllegalTransition. actorUserID must be non-empty (the administrator
+	// gate is owned by the surface); a missing usage input is an error, never a
+	// zero charge.
+	Restore(ctx context.Context, actorUserID string, req SettleRequest) (Order, error)
 	// AdminResolve settles or refunds an uncertain order by an operator.
+	// action "settle" is the explicit operator-declared override: amountMicrocredits
+	// is charged as declared and must fit the hold and charge limit (no
+	// supplement above the hold), while the usage/billing-mode formulas and
+	// usage_available are not consulted. It is the only declared settlement
+	// bypass; the order is marked UsageAvailable=false because its usage
+	// snapshot is not trustworthy. Normal settlement must go through Settle.
+	// action "refund" is the whole-order refund and always carries a
+	// deterministic idempotency key derived from actor, order, amount and note
+	// (AdminResolve owns the derivation), so repeating the same operator
+	// request is idempotent.
 	AdminResolve(ctx context.Context, actorUserID, orderID, action string, amountMicrocredits big.Int, note string) (Order, error)
 }
 
@@ -74,6 +144,12 @@ type Wallet interface {
 	Redeem(ctx context.Context, userID, code, clientIP string) (Account, error)
 	CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits big.Int, count int, note string) (RedeemBatch, error)
 	AdminGrant(ctx context.Context, actorUserID, userID string, amountMicrocredits big.Int, memo string) (Account, error)
+	// BindReferral binds referredUserID to the owner of code and returns the
+	// referrer's user id. The code is normalized (trimmed, lowercased) before
+	// the lookup. Self-referral and a rebind to a different referrer are
+	// refused with ErrInvalidRequest; repeating the same binding is
+	// idempotent and returns the same referrer.
+	BindReferral(ctx context.Context, code, referredUserID string) (string, error)
 }
 
 // Pay owns the top-up checkout, the provider callback and the T+1
@@ -115,6 +191,14 @@ type QuoteRequest struct {
 	BaseMultiplierBPS int64
 	// TokenMicrocredits is the resolved price of one token in microcredits.
 	TokenMicrocredits big.Int
+	// The four token tiers are the resolved per-token prices. When any of them
+	// is non-zero the quote prices prompt tokens at the input tier (cached and
+	// cache-write tokens are not part of a quote) and output tokens at the
+	// output tier; when all four are zero the flat TokenMicrocredits is used.
+	InputTokenPriceMicrocredits      big.Int
+	OutputTokenPriceMicrocredits     big.Int
+	CachedTokenPriceMicrocredits     big.Int
+	CacheWriteTokenPriceMicrocredits big.Int
 }
 
 // Quote is an auditable price: the total plus one line per formula component.
@@ -136,28 +220,56 @@ type QuoteLine struct {
 
 // Order is one billing order with its full price snapshot.
 type Order struct {
-	ID                      string
-	UserID                  string
-	Capability              string
-	Status                  string
-	ReservedMicrocredits    big.Int
-	ActualMicrocredits      big.Int
-	RefundedMicrocredits    big.Int
-	ChargeLimitSet          bool
-	ChargeLimitMicrocredits big.Int
-	MultiplierBPS           int64
-	ProviderReqID           string
-	IdempotencyKey          string
-	UncertainReason         string
-	StartedAt               time.Time
-	SettledAt               time.Time
-	RefundedAt              time.Time
-	CreatedAt               time.Time
-	UpdatedAt               time.Time
+	ID                               string
+	UserID                           string
+	Capability                       string
+	Status                           string
+	BillingMode                      string
+	UsageAvailable                   bool
+	ReservedMicrocredits             big.Int
+	ActualMicrocredits               big.Int
+	RefundedMicrocredits             big.Int
+	ChargeLimitSet                   bool
+	ChargeLimitMicrocredits          big.Int
+	MultiplierBPS                    int64
+	ProviderReqID                    string
+	IdempotencyKey                   string
+	UncertainReason                  string
+	RefundIdempotencyKey             string
+	PriceTierID                      string
+	PriceTierVersion                 int64
+	UserGroup                        string
+	PriceCurrency                    string
+	CurrencyRateMicrocredits         big.Int
+	VideoFormulaTokens               int64
+	ReferenceVideoDurationMillis     int64
+	ReferenceVideoPixels             int64
+	InputTokenPriceMicrocredits      big.Int
+	OutputTokenPriceMicrocredits     big.Int
+	CachedTokenPriceMicrocredits     big.Int
+	CacheWriteTokenPriceMicrocredits big.Int
+	UnitPriceMicrocredits            big.Int
+	InputTokens                      int64
+	OutputTokens                     int64
+	CachedTokens                     int64
+	CacheWriteTokens                 int64
+	ActualDurationMillis             int64
+	StartedAt                        time.Time
+	SettledAt                        time.Time
+	RefundedAt                       time.Time
+	CreatedAt                        time.Time
+	UpdatedAt                        time.Time
 }
 
 // ReserveRequest places a hold. IdempotencyKey makes the reserve replay-safe
 // per user: the store keeps a unique (user_id, idempotency_key) index.
+//
+// ReserveRequest is the trusted, server-side hold input: it carries the frozen
+// price snapshot that later decides the settlement charge. The HTTP
+// POST /billing/orders "reserve" action is therefore an administrator /
+// operations surface only; a self-service user is never allowed to supply this
+// snapshot. Future task wiring builds the request from a trusted Quote on the
+// server and calls Reserve internally.
 type ReserveRequest struct {
 	UserID                  string
 	Capability              string
@@ -166,6 +278,34 @@ type ReserveRequest struct {
 	ChargeLimitSet          bool
 	ChargeLimitMicrocredits big.Int
 	MultiplierBPS           int64
+	// BillingMode is "token" (empty means token), "per_second" or "fixed".
+	BillingMode                      string
+	PriceTierID                      string
+	PriceTierVersion                 int64
+	UserGroup                        string
+	PriceCurrency                    string
+	CurrencyRateMicrocredits         big.Int
+	VideoFormulaTokens               int64
+	ReferenceVideoDurationMillis     int64
+	ReferenceVideoPixels             int64
+	InputTokenPriceMicrocredits      big.Int
+	OutputTokenPriceMicrocredits     big.Int
+	CachedTokenPriceMicrocredits     big.Int
+	CacheWriteTokenPriceMicrocredits big.Int
+	UnitPriceMicrocredits            big.Int
+}
+
+// SettleRequest reports the measured usage of one order. The caller sends
+// usage, never money: the order's recorded price snapshot decides what the
+// usage costs. The token counts are used by token orders and
+// ActualDurationMillis by per_second orders; fixed orders ignore both.
+type SettleRequest struct {
+	OrderID              string
+	InputTokens          int64
+	OutputTokens         int64
+	CachedTokens         int64
+	CacheWriteTokens     int64
+	ActualDurationMillis int64
 }
 
 // Account is one user's balance snapshot.
@@ -178,6 +318,15 @@ type Account struct {
 
 // LedgerEntry is one append-only balance movement. ReferenceKey is the
 // idempotency key enforced by a unique index; a replay applies nothing.
+//
+// AvailableDeltaMicrocredits and ReservedDeltaMicrocredits are the signed
+// movements the row applied to the two balance buckets. The store writes the
+// same values it applies to the account, reads them back for every row and
+// keeps them immutable afterwards. Orders.CommitNew and
+// Orders.CommitTransition take entries with these two fields set; Apply
+// persists the deltas passed to it. Both fields are additive members of the
+// serialized entry: the HTTP ledger page returns the api type as-is, so they
+// appear on the wire alongside the snapshots and older readers can ignore them.
 type LedgerEntry struct {
 	ID                         string
 	UserID                     string
@@ -185,6 +334,8 @@ type LedgerEntry struct {
 	AmountMicrocredits         big.Int
 	AvailableAfterMicrocredits big.Int
 	ReservedAfterMicrocredits  big.Int
+	AvailableDeltaMicrocredits big.Int
+	ReservedDeltaMicrocredits  big.Int
 	ReferenceKey               string
 	OrderID                    string
 	ActorUserID                string
@@ -220,20 +371,33 @@ type RedeemBatch struct {
 // Incident is injected evidence about the work an order paid for. Billing owns
 // the order; it does not own task state, so the task capability reports facts
 // and the refund rule stays here.
+//
+// ResultPersistenceFailed and ProviderSucceeded are the two extra facts the
+// automatic refund rule must exclude: a task that failed only because its
+// result could not be persisted, or one whose provider call actually succeeded,
+// must never be auto-refunded from failed/cancelled evidence alone.
 type Incident struct {
-	OrderID       string
-	TaskStatus    string // "failed", "canceled", "succeeded", "unknown"
-	MediaRestored bool   // media recovery evidence exists
+	OrderID                 string
+	TaskStatus              string // "failed", "canceled", "succeeded", "unknown"
+	MediaRestored           bool   // media recovery evidence exists
+	ResultPersistenceFailed bool   // the task result could not be persisted
+	ProviderSucceeded       bool   // the upstream provider reported success
 }
 
 // PaymentOrder is one top-up checkout.
 type PaymentOrder struct {
-	ID                   string
-	UserID               string
-	ProductID            string
-	Provider             string
-	ProviderOrderID      string
-	AmountCents          int64
+	ID              string
+	UserID          string
+	ProductID       string
+	Provider        string
+	ProviderOrderID string
+	// TradeNo is the provider-side transaction number of a paid top-up. It is
+	// required for a paid callback and unique per provider while non-empty.
+	TradeNo     string
+	AmountCents int64
+	// PaidCents is the amount the provider actually collected. A paid callback
+	// must report exactly AmountCents, and the value is persisted on the order.
+	PaidCents            int64
 	Currency             string
 	Status               string
 	CreditedMicrocredits big.Int
@@ -244,15 +408,22 @@ type PaymentOrder struct {
 	UpdatedAt            time.Time
 }
 
-// Product is one top-up product.
+// Product is one top-up product. Kind is "credits" (empty means credits for
+// rows written before the column existed) or "storage"; storage products carry
+// the entitlement bytes, duration in days and the per-user purchase cap.
+// PerUserLimit 0 means no extra per-user cap beyond the stock.
 type Product struct {
 	ID           string
 	Name         string
+	Kind         string
 	Microcredits big.Int
 	PriceCents   int64
 	Currency     string
 	Stock        int64
 	Active       bool
+	StorageBytes int64
+	StorageDays  int64
+	PerUserLimit int64
 }
 
 // Notification is a provider callback. Raw is the untouched body; Signature is
@@ -262,21 +433,31 @@ type Notification struct {
 	Provider        string
 	EventID         string
 	ProviderOrderID string
-	Signature       string
-	PaidCents       int64
-	Currency        string
-	Status          string
-	Raw             []byte
-	ReceivedAt      time.Time
+	// TradeNo is the provider-side transaction number. It is required on a
+	// paid callback.
+	TradeNo    string
+	Signature  string
+	PaidCents  int64
+	Currency   string
+	Status     string
+	Raw        []byte
+	ReceivedAt time.Time
 }
 
 // Thresholds are the two operations clocks and are configurable per capability
 // (text, video, ...): the patrol clock never drives the refund decision.
+// AutoRefundDisabled is the fail-closed operations switch: zero (false) keeps
+// automatic refunds enabled so existing callers stay compatible, while the
+// assembly resolver sets it to true when the policysettings switch is missing,
+// false, or malformed.
 type Thresholds struct {
 	// ReviewStaleAfter marks an order "stale" for the operations patrol.
 	ReviewStaleAfter time.Duration
 	// AutoRefundCutoff marks an order eligible for the automatic refund scan.
 	AutoRefundCutoff time.Duration
+	// AutoRefundDisabled suppresses the automatic refund scan when true. The
+	// zero value is enabled for backward compatibility with existing callers.
+	AutoRefundDisabled bool
 }
 
 // Normalized fills zero fields with the contract defaults, so a partially

@@ -1,0 +1,351 @@
+//go:build pg_live
+
+package assembly_test
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math/big"
+	"os"
+	"testing"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"bashart/backend/assembly"
+	billingapi "bashart/backend/capability/billing/api"
+	billingstore "bashart/backend/capability/billing/store"
+	"bashart/backend/foundation/id"
+	"bashart/backend/migrations"
+)
+
+func newPGGraph(t *testing.T) *adminSurfaceGraph {
+	t.Helper()
+	dsn := os.Getenv("BASHART_TEST_PG_DSN")
+	if dsn == "" {
+		t.Fatal("BASHART_TEST_PG_DSN not set")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open pgx: %v", err)
+	}
+	db.SetMaxOpenConns(4)
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, `DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;`); err != nil {
+		t.Fatalf("reset schema: %v", err)
+	}
+	if err := migrations.ApplyDialect(ctx, db, "postgres"); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	deps := testDeps(t)
+	deps.DB = db
+	deps.SQLDialect = "postgres"
+	deps.Now = func() time.Time { return now }
+	idgen, err := id.New(id.Deps{Now: time.Now, Rand: rand.Reader})
+	if err != nil {
+		t.Fatalf("id generator: %v", err)
+	}
+	deps.NewID = idgen.UUIDv7
+	graph, err := assembly.BuildSlice1(deps)
+	if err != nil {
+		t.Fatalf("build slice1: %v", err)
+	}
+	admin, err := graph.Identity.Register(ctx, "root", "root@example.com", "root-password-1", "Root")
+	if err != nil {
+		t.Fatalf("register admin: %v", err)
+	}
+	user, err := graph.Identity.Register(ctx, "alice", "alice@example.com", "alice-password-1", "Alice")
+	if err != nil {
+		t.Fatalf("register user: %v", err)
+	}
+	return &adminSurfaceGraph{graph: graph, db: db, now: now, admin: admin, user: user}
+}
+
+func TestPG_Live_BillingSettleRefundRestore(t *testing.T) {
+	ctx := context.Background()
+	g := newPGGraph(t)
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1_000_000), "seed"); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	// token: 2 input @10 + 3 output @20 = 80; hold 1000 -> refund 920.
+	o, err := g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "pg-token-1", Microcredits: *big.NewInt(1000),
+		BillingMode: "token", InputTokenPriceMicrocredits: *big.NewInt(10), OutputTokenPriceMicrocredits: *big.NewInt(20),
+	})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	o, err = g.graph.Billing.Settle(ctx, billingapi.SettleRequest{OrderID: o.ID, InputTokens: 2, OutputTokens: 3})
+	if err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	if o.Status != "settled" || o.ActualMicrocredits.Int64() != 80 || o.RefundedMicrocredits.Int64() != 920 {
+		t.Fatalf("settle order = %+v", o)
+	}
+	// refundable order 500; refund with caller idem; replay; restore with usage 1 in @10 = 10.
+	r, err := g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "pg-token-2", Microcredits: *big.NewInt(500),
+		BillingMode: "token", InputTokenPriceMicrocredits: *big.NewInt(10), OutputTokenPriceMicrocredits: *big.NewInt(20),
+	})
+	if err != nil {
+		t.Fatalf("reserve2: %v", err)
+	}
+	rf, err := g.graph.Billing.Refund(ctx, r.ID, *big.NewInt(500), g.admin.UserID, "pg refund", "pg-key-1")
+	if err != nil {
+		t.Fatalf("refund: %v", err)
+	}
+	if rf.Status != "refunded" || rf.RefundedMicrocredits.Int64() != 500 {
+		t.Fatalf("refund order = %+v", rf)
+	}
+	if _, err := g.graph.Billing.Refund(ctx, r.ID, *big.NewInt(500), g.admin.UserID, "pg refund", "pg-key-1"); err != nil {
+		t.Fatalf("refund replay: %v", err)
+	}
+	rs, err := g.graph.Billing.Restore(ctx, g.admin.UserID, billingapi.SettleRequest{OrderID: r.ID, InputTokens: 1})
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if rs.Status != "settled" || rs.ActualMicrocredits.Int64() != 10 || rs.RefundedMicrocredits.Int64() != 490 {
+		t.Fatalf("restore order = %+v", rs)
+	}
+	acct, err := g.graph.Billing.Account(ctx, g.user.UserID)
+	if err != nil {
+		t.Fatalf("account: %v", err)
+	}
+	if _, total, err := g.graph.Billing.Ledger(ctx, g.user.UserID, "", 100, 0); err != nil {
+		t.Fatalf("ledger page verify after settle/restore: %v", err)
+	} else if total < 4 {
+		t.Fatalf("ledger page total = %d, want at least 4", total)
+	}
+	t.Logf("PG_LIVE_OK account available=%s reserved=%s actual=%s refunded=%s", acct.AvailableMicrocredits.String(), acct.ReservedMicrocredits.String(), o.ActualMicrocredits.String(), rf.RefundedMicrocredits.String())
+}
+
+// TestPG_Live_ConcurrentRefundsDifferentKeys proves on PostgreSQL READ
+// COMMITTED that two different-key whole refunds cannot both release the hold:
+// the conditional order UPDATE re-enters after the winner commits, and the
+// loser rolls back without writing a second ledger row.
+func TestPG_Live_ConcurrentRefundsDifferentKeys(t *testing.T) {
+	ctx := context.Background()
+	g := newPGGraph(t)
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1000), "seed"); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	o, err := g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "pg-race", Microcredits: *big.NewInt(300),
+	})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	errs := make(chan error, 2)
+	for _, key := range []string{"pg-race-a", "pg-race-b"} {
+		go func(k string) {
+			_, err := g.graph.Billing.Refund(ctx, o.ID, *big.NewInt(300), g.admin.UserID, "race", k)
+			errs <- err
+		}(key)
+	}
+	success := 0
+	illegal := 0
+	for i := 0; i < 2; i++ {
+		err := <-errs
+		switch {
+		case err == nil:
+			success++
+		case errors.Is(err, billingapi.ErrIllegalTransition):
+			illegal++
+		default:
+			t.Fatalf("unexpected concurrent refund error: %v", err)
+		}
+	}
+	if success != 1 || illegal != 1 {
+		t.Fatalf("concurrent different-key refund: success=%d illegal=%d, want 1/1", success, illegal)
+	}
+	read, err := g.graph.Billing.Order(ctx, o.ID)
+	if err != nil {
+		t.Fatalf("order read: %v", err)
+	}
+	if read.Status != "refunded" || read.RefundedMicrocredits.Int64() != 300 {
+		t.Fatalf("order after race = status %q refunded %s, want refunded 300", read.Status, read.RefundedMicrocredits.String())
+	}
+	var n int
+	var sum int64
+	if err := g.db.QueryRowContext(ctx,
+		`SELECT count(*), COALESCE(sum(amount_microcredits), 0) FROM credit_ledger_entries WHERE order_id = $1 AND entry_type = 'order_refund'`,
+		o.ID).Scan(&n, &sum); err != nil {
+		t.Fatalf("count refund ledger: %v", err)
+	}
+	if n != 1 || sum != 300 {
+		t.Fatalf("order_refund rows=%d sum=%d, want 1/300", n, sum)
+	}
+	acct, err := g.graph.Billing.Account(ctx, g.user.UserID)
+	if err != nil {
+		t.Fatalf("account: %v", err)
+	}
+	if acct.AvailableMicrocredits.Int64() != 1000 || acct.ReservedMicrocredits.Int64() != 0 {
+		t.Fatalf("account after race = available %s reserved %s, want 1000/0", acct.AvailableMicrocredits.String(), acct.ReservedMicrocredits.String())
+	}
+	if _, _, err := g.graph.Billing.Ledger(ctx, g.user.UserID, "", 100, 0); err != nil {
+		t.Fatalf("ledger page after concurrent refund: %v", err)
+	}
+	t.Logf("PG_LIVE_RACE_OK success=%d illegal=%d refund_rows=%d", success, illegal, n)
+}
+
+// TestPG_Live_SettleRollbackOnLedgerFailure injects a PostgreSQL trigger that
+// aborts the second settle ledger row (order_refund). The first row and the
+// order's settled UPDATE must roll back with it; removing the trigger lets
+// the same settle retry successfully.
+func TestPG_Live_SettleRollbackOnLedgerFailure(t *testing.T) {
+	ctx := context.Background()
+	g := newPGGraph(t)
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1000), "seed"); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	o, err := g.graph.Billing.Reserve(ctx, billingapi.ReserveRequest{
+		UserID: g.user.UserID, Capability: "text", IdempotencyKey: "pg-rollback", Microcredits: *big.NewInt(500),
+		BillingMode: "token", InputTokenPriceMicrocredits: *big.NewInt(10),
+	})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	if _, err := g.db.ExecContext(ctx, `CREATE OR REPLACE FUNCTION pg_test_abort_refund() RETURNS trigger AS $$ BEGIN IF NEW.entry_type = 'order_refund' THEN RAISE EXCEPTION 'injected ledger failure'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql`); err != nil {
+		t.Fatalf("create trigger function: %v", err)
+	}
+	if _, err := g.db.ExecContext(ctx, `CREATE TRIGGER pg_test_abort_refund_t BEFORE INSERT ON credit_ledger_entries FOR EACH ROW EXECUTE FUNCTION pg_test_abort_refund()`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	if _, err := g.graph.Billing.Settle(ctx, billingapi.SettleRequest{OrderID: o.ID, InputTokens: 20}); err == nil {
+		t.Fatal("settle succeeded despite injected ledger failure")
+	}
+	read, err := g.graph.Billing.Order(ctx, o.ID)
+	if err != nil {
+		t.Fatalf("order read after rollback: %v", err)
+	}
+	if read.Status != "reserved" || read.ActualMicrocredits.Sign() != 0 {
+		t.Fatalf("order after failed settle = status %q actual %s, want reserved/0", read.Status, read.ActualMicrocredits.String())
+	}
+	acct, err := g.graph.Billing.Account(ctx, g.user.UserID)
+	if err != nil {
+		t.Fatalf("account after rollback: %v", err)
+	}
+	if acct.AvailableMicrocredits.Int64() != 500 || acct.ReservedMicrocredits.Int64() != 500 {
+		t.Fatalf("account after failed settle = available %s reserved %s, want 500/500", acct.AvailableMicrocredits.String(), acct.ReservedMicrocredits.String())
+	}
+	var n int
+	if err := g.db.QueryRowContext(ctx, `SELECT count(*) FROM credit_ledger_entries WHERE order_id = $1 AND entry_type = 'order_settle'`, o.ID).Scan(&n); err != nil {
+		t.Fatalf("count settle ledger after rollback: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("order_settle rows after rollback = %d, want 0", n)
+	}
+	if _, err := g.db.ExecContext(ctx, `DROP TRIGGER pg_test_abort_refund_t ON credit_ledger_entries`); err != nil {
+		t.Fatalf("drop trigger: %v", err)
+	}
+	if _, err := g.graph.Billing.Settle(ctx, billingapi.SettleRequest{OrderID: o.ID, InputTokens: 20}); err != nil {
+		t.Fatalf("settle retry after removing trigger: %v", err)
+	}
+	if _, _, err := g.graph.Billing.Ledger(ctx, g.user.UserID, "", 100, 0); err != nil {
+		t.Fatalf("ledger page after retried settle: %v", err)
+	}
+	t.Logf("PG_LIVE_ROLLBACK_OK")
+}
+
+// TestPG_Live_PaidOnSubsecondBoundary is the I-1 PostgreSQL check: paid orders
+// whose updated_at carries fractional seconds inside the first second of the
+// UTC day must still be returned by PaidOn for that day, while the previous
+// day's last instant stays on the previous day.
+func TestPG_Live_PaidOnSubsecondBoundary(t *testing.T) {
+	ctx := context.Background()
+	g := newPGGraph(t)
+	store, err := billingstore.New(billingstore.Deps{
+		DB:      billingstore.WrapSQL(g.db, billingstore.Postgres),
+		Dialect: billingstore.Postgres,
+		Now:     func() time.Time { return g.now },
+	})
+	if err != nil {
+		t.Fatalf("billing store: %v", err)
+	}
+	if _, err := g.db.ExecContext(ctx, `INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, created_at, updated_at)
+		VALUES ('pg-boundary', 'credits', 500, 1000, 'CNY', 20, TRUE, '2026-12-15T09:00:00Z', '2026-12-15T09:00:00Z')`); err != nil {
+		t.Fatalf("seed product: %v", err)
+	}
+	updatedAt := []time.Time{
+		time.Date(2026, 12, 15, 0, 0, 0, 500_000_000, time.UTC),
+		time.Date(2026, 12, 15, 0, 0, 0, 1, time.UTC),
+		time.Date(2026, 12, 14, 23, 59, 59, 999_999_999, time.UTC),
+	}
+	for i, at := range updatedAt {
+		draft := billingapi.PaymentOrder{
+			ID: fmt.Sprintf("pg-bound-%d", i), UserID: g.user.UserID, ProductID: "pg-boundary",
+			Provider: "testpay", AmountCents: 1000, Currency: "CNY", Status: "pending",
+			IdempotencyKey: fmt.Sprintf("pg-bound-k-%d", i), CreatedAt: g.now, UpdatedAt: g.now,
+		}
+		draft.CreditedMicrocredits = *big.NewInt(500)
+		if _, created, err := store.Create(ctx, draft); err != nil || !created {
+			t.Fatalf("create %d: created=%v err=%v", i, created, err)
+		}
+		paid := draft
+		paid.Status, paid.StockReserved, paid.UpdatedAt = "paid", true, at
+		if _, err := store.Advance(ctx, paid, "pending"); err != nil {
+			t.Fatalf("advance %d: %v", i, err)
+		}
+	}
+	day15, err := store.PaidOn(ctx, "2026-12-15")
+	if err != nil {
+		t.Fatalf("PaidOn 2026-12-15: %v", err)
+	}
+	if len(day15) != 2 {
+		t.Fatalf("PaidOn 2026-12-15 = %d rows (%v), want 2 (00:00:00.5Z and 00:00:00.000000001Z)", len(day15), day15)
+	}
+	day14, err := store.PaidOn(ctx, "2026-12-14")
+	if err != nil || len(day14) != 1 || day14[0].ID != "pg-bound-2" {
+		t.Fatalf("PaidOn 2026-12-14 = %+v, err %v; want only pg-bound-2", day14, err)
+	}
+	t.Logf("PG_LIVE_PAIDON_BOUNDARY_OK day15=%d day14=%d", len(day15), len(day14))
+}
+
+// TestPG_Live_PerUserLimitConcurrent is the I-2 PostgreSQL concurrency check:
+// two concurrent CreateOrder calls for the same user/product with
+// per_user_limit=1 must serialize on the topup_products row lock, so exactly
+// one order is inserted and the loser gets ErrLimitExceeded.
+func TestPG_Live_PerUserLimitConcurrent(t *testing.T) {
+	ctx := context.Background()
+	g := newPGGraph(t)
+	for round := 0; round < 3; round++ {
+		productID := fmt.Sprintf("pg-limit-product-%d", round)
+		if _, err := g.db.ExecContext(ctx,
+			`INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, created_at, updated_at, kind, storage_bytes, storage_days, per_user_limit)
+			 VALUES ($1, $1, 500, 1000, 'CNY', 10, TRUE, '2026-12-15T09:00:00Z', '2026-12-15T09:00:00Z', 'credits', 0, 0, 1)`,
+			productID); err != nil {
+			t.Fatalf("seed product %s: %v", productID, err)
+		}
+		start := make(chan struct{})
+		errs := make(chan error, 2)
+		for i := 0; i < 2; i++ {
+			go func(i int) {
+				<-start
+				_, err := g.graph.Billing.CreateOrder(ctx, g.user.UserID, productID, fmt.Sprintf("pg-limit-key-%d-%d", round, i))
+				errs <- err
+			}(i)
+		}
+		close(start)
+		limitErrors := 0
+		for i := 0; i < 2; i++ {
+			if err := <-errs; errors.Is(err, billingapi.ErrLimitExceeded) {
+				limitErrors++
+			}
+		}
+		var rows int
+		if err := g.db.QueryRowContext(ctx,
+			`SELECT count(*) FROM payment_orders WHERE user_id = $1 AND product_id = $2`,
+			g.user.UserID, productID).Scan(&rows); err != nil {
+			t.Fatalf("count payment orders: %v", err)
+		}
+		if rows != 1 || limitErrors != 1 {
+			t.Fatalf("round %d: payment rows=%d limitErrors=%d, want 1/1 (per_user_limit=1)", round, rows, limitErrors)
+		}
+	}
+	t.Logf("PG_LIVE_PER_USER_LIMIT_OK")
+}

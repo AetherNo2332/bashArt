@@ -34,9 +34,13 @@ func (f *fakeRecorder) Query(_ context.Context, _ api.Filter) ([]api.Entry, int6
 	return f.entries, f.total, nil
 }
 
+// allowAdmin is the authorization port for tests: the session is already
+// resolved before the handler sees it, so the port only hands back the actor.
+func allowAdmin(context.Context, *http.Request) (string, error) { return "admin", nil }
+
 func newHandler(t *testing.T, rec api.Recorder) *Handler {
 	t.Helper()
-	h, err := New(Deps{Recorder: rec})
+	h, err := New(Deps{Recorder: rec, Authorize: allowAdmin})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -46,6 +50,52 @@ func newHandler(t *testing.T, rec api.Recorder) *Handler {
 func TestNew_RequiresRecorder(t *testing.T) {
 	if _, err := New(Deps{}); err == nil {
 		t.Fatal("nil recorder accepted")
+	}
+}
+
+func TestNew_RequiresAuthorize(t *testing.T) {
+	if _, err := New(Deps{Recorder: &fakeRecorder{}}); err == nil {
+		t.Fatal("nil authorize port accepted")
+	}
+}
+
+func TestServeHTTP_RequiresAdmin(t *testing.T) {
+	cases := []struct {
+		name      string
+		authorize func(context.Context, *http.Request) (string, error)
+	}{
+		{"authorization rejected", func(context.Context, *http.Request) (string, error) {
+			return "", errors.New("administrator authorization is required")
+		}},
+		{"empty actor", func(context.Context, *http.Request) (string, error) {
+			return "  ", nil
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &fakeRecorder{}
+			h, err := New(Deps{Recorder: rec, Authorize: tc.authorize})
+			if err != nil {
+				t.Fatalf("new: %v", err)
+			}
+			for _, req := range []*http.Request{
+				httptest.NewRequest(http.MethodGet, "/admin/audit", nil),
+				httptest.NewRequest(http.MethodPost, "/admin/audit",
+					strings.NewReader(`{"actor_user_id":"admin","action":"x","target_type":"user"}`)),
+			} {
+				resp := httptest.NewRecorder()
+				h.ServeHTTP(resp, req)
+				if resp.Code != http.StatusForbidden {
+					t.Fatalf("%s: status = %d, want 403 (body=%s)", req.Method, resp.Code, resp.Body.String())
+				}
+				if !strings.Contains(resp.Body.String(), `"code":"audit.forbidden"`) {
+					t.Fatalf("%s: body = %s", req.Method, resp.Body.String())
+				}
+			}
+			if len(rec.appended) != 0 {
+				t.Fatalf("unauthorized append reached recorder: %+v", rec.appended)
+			}
+		})
 	}
 }
 
@@ -69,7 +119,7 @@ func TestServeHTTP_ListsEntries(t *testing.T) {
 func TestServeHTTP_AppendsEntry(t *testing.T) {
 	rec := &fakeRecorder{}
 	h := newHandler(t, rec)
-	body := `{"actor_user_id":"admin","action":"user.suspend","target_type":"user","target_id":"u9"}`
+	body := `{"action":"user.suspend","target_type":"user","target_id":"u9"}`
 	req := httptest.NewRequest(http.MethodPost, "/admin/audit", strings.NewReader(body))
 	resp := httptest.NewRecorder()
 	h.ServeHTTP(resp, req)
@@ -78,6 +128,44 @@ func TestServeHTTP_AppendsEntry(t *testing.T) {
 	}
 	if len(rec.appended) != 1 || rec.appended[0].ActorUserID != "admin" {
 		t.Fatalf("appended = %+v", rec.appended)
+	}
+}
+
+func TestServeHTTP_OverridesCallerSuppliedActor(t *testing.T) {
+	rec := &fakeRecorder{}
+	h, err := New(Deps{Recorder: rec, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/admin/audit",
+		strings.NewReader(`{"actor_user_id":"evil","action":"x","target_type":"user"}`))
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", resp.Code, resp.Body.String())
+	}
+	if len(rec.appended) != 1 || rec.appended[0].ActorUserID != "admin-1" {
+		t.Fatalf("appended = %+v, want the authorized actor", rec.appended)
+	}
+}
+
+func TestServeHTTP_IgnoresCallerSuppliedCreatedAt(t *testing.T) {
+	rec := &fakeRecorder{}
+	h := newHandler(t, rec)
+	req := httptest.NewRequest(http.MethodPost, "/admin/audit",
+		strings.NewReader(`{"action":"x","target_type":"user","created_at":"2001-02-03T04:05:06Z"}`))
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", resp.Code, resp.Body.String())
+	}
+	if len(rec.appended) != 1 {
+		t.Fatalf("appended = %+v", rec.appended)
+	}
+	if !rec.appended[0].CreatedAt.IsZero() {
+		t.Fatalf("created_at = %s, want zero so the journal stamps server time", rec.appended[0].CreatedAt)
 	}
 }
 

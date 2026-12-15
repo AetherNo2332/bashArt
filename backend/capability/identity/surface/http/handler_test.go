@@ -17,11 +17,15 @@ import (
 )
 
 type fakeAuth struct {
-	registerErr error
-	loginErr    error
-	lastUserID  string
-	lastAvatar  []byte
-	profile     api.Profile
+	registerErr     error
+	loginErr        error
+	lastUserID      string
+	lastSessionID   string
+	lastAvatar      []byte
+	lastEmailCode   string
+	lastTerms       bool
+	lastCurrentPass string
+	profile         api.Profile
 }
 
 func (f *fakeAuth) session(userID string) api.Session {
@@ -32,6 +36,15 @@ func (f *fakeAuth) session(userID string) api.Session {
 }
 
 func (f *fakeAuth) Register(_ context.Context, _, _, _, _ string) (api.Session, error) {
+	if f.registerErr != nil {
+		return api.Session{}, f.registerErr
+	}
+	return f.session("u1"), nil
+}
+
+func (f *fakeAuth) RegisterVerified(_ context.Context, _, _, _, _, code string, acceptedTerms bool) (api.Session, error) {
+	f.lastEmailCode = code
+	f.lastTerms = acceptedTerms
 	if f.registerErr != nil {
 		return api.Session{}, f.registerErr
 	}
@@ -49,6 +62,13 @@ func (f *fakeAuth) RequestCode(_ context.Context, target, channel, purpose strin
 	return api.Challenge{ID: "c1", Target: target, Channel: channel, Purpose: purpose}, nil
 }
 
+func (f *fakeAuth) RequestAccountCode(_ context.Context, userID, sessionID, target, channel, purpose, currentPassword string) (api.Challenge, error) {
+	f.lastUserID = userID
+	f.lastSessionID = sessionID
+	f.lastCurrentPass = currentPassword
+	return api.Challenge{ID: "c2", Target: target, Channel: channel, Purpose: purpose}, nil
+}
+
 func (f *fakeAuth) LoginWithCode(_ context.Context, _, _, _ string) (api.Session, error) {
 	return f.session("u1"), nil
 }
@@ -58,8 +78,16 @@ func (f *fakeAuth) ChangePassword(_ context.Context, userID, _, _ string) (api.S
 	return f.session(userID), nil
 }
 
-func (f *fakeAuth) ChangeEmail(_ context.Context, userID, _, _ string) error {
+func (f *fakeAuth) ChangeEmail(_ context.Context, userID, sessionID, _, _, currentPassword string) error {
 	f.lastUserID = userID
+	f.lastSessionID = sessionID
+	f.lastCurrentPass = currentPassword
+	return nil
+}
+
+func (f *fakeAuth) VerifyEmail(_ context.Context, userID, sessionID, _ string) error {
+	f.lastUserID = userID
+	f.lastSessionID = sessionID
 	return nil
 }
 

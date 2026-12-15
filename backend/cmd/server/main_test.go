@@ -1,0 +1,266 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"bashart/backend/cmd/server/infra"
+	"bashart/backend/migrations"
+)
+
+// baseServerEnv is the complete environment one run() call reads. Every variable
+// is set explicitly (including the SMTP block) so a developer's own shell cannot
+// change what the startup tests exercise.
+func baseServerEnv(dir, dsn string) map[string]string {
+	return map[string]string{
+		"BASHART_HTTP_ADDR":                 "127.0.0.1:99999", // invalid port: ListenAndServe fails after wiring
+		"BASHART_TIMEZONE":                  "Asia/Shanghai",
+		"BASHART_DB_DRIVER":                 "sqlite",
+		"BASHART_DB_DSN":                    dsn,
+		"BASHART_DB_MAX_OPEN":               "",
+		"BASHART_REDIS_ADDR":                "127.0.0.1:1", // never dialed during wiring
+		"BASHART_REDIS_PASSWORD":            "",
+		"BASHART_REDIS_DB":                  "",
+		"BASHART_REDIS_PREFIX":              "",
+		"BASHART_SHUTDOWN_TIMEOUT":          "",
+		"BASHART_BILLING_PROVIDER":          "", // unset => "disabled", injected by 0.1
+		"BASHART_STORAGE_LOCAL_ROOT":        filepath.Join(dir, "objects"),
+		"BASHART_STORAGE_FREE_BUDGET_BYTES": "",
+		"BASHART_OAUTH_PROVIDERS_JSON":      "",
+		"BASHART_AUTHZ_SCOPES":              "",
+		"BASHART_GRANT_KEYS":                "",
+		"BASHART_ACCEPTED_GRANT_KEYS":       "",
+		"BASHART_DESCRIPTOR_KEY":            "",
+		"BASHART_SMTP_HOST":                 "",
+		"BASHART_SMTP_PORT":                 "",
+		"BASHART_SMTP_USERNAME":             "",
+		"BASHART_SMTP_PASSWORD":             "",
+		"BASHART_SMTP_FROM":                 "",
+	}
+}
+
+// applyServerEnv sets every variable of one run() environment for the duration
+// of the test; t.Setenv also makes these tests non-parallel.
+func applyServerEnv(t *testing.T, env map[string]string) {
+	t.Helper()
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+}
+
+// These tests use a real SQLite file through the same OpenDatabase path the
+// server uses. They set the process environment with t.Setenv, so they never run
+// in parallel and each one restores the environment when it finishes.
+
+func openSQLiteForTest(t *testing.T, dsn string) *sql.DB {
+	t.Helper()
+	db, err := infra.OpenDatabase(infra.DatabaseConfig{
+		Driver:          "sqlite",
+		DSN:             dsn,
+		MaxOpenConns:    1,
+		MaxIdleConns:    1,
+		ConnMaxLifetime: time.Minute,
+		PingTimeout:     5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("open sqlite %q: %v", dsn, err)
+	}
+	t.Cleanup(func() { _ = infra.CloseDatabase(db) })
+	return db
+}
+
+// migrationTables derives every table the embedded migrations create from
+// migrations.All(), so a new 00006+ migration does not require editing a
+// duplicated list here.
+func migrationTables(t *testing.T) []string {
+	t.Helper()
+	all, err := migrations.All()
+	if err != nil {
+		t.Fatalf("migrations.All: %v", err)
+	}
+	re := regexp.MustCompile(`(?i)CREATE TABLE IF NOT EXISTS\s+([a-z0-9_]+)`)
+	seen := map[string]bool{}
+	var tables []string
+	for _, migration := range all {
+		for _, match := range re.FindAllStringSubmatch(migration.SQL, -1) {
+			name := strings.ToLower(match[1])
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			tables = append(tables, name)
+		}
+	}
+	if len(tables) == 0 {
+		t.Fatal("no CREATE TABLE found in migrations.All()")
+	}
+	return tables
+}
+
+// verifyMigratedSchema asserts the boot step produced a complete schema and
+// returns the ledger versions in order. Every expected version comes from
+// migrations.All(); the five signature tables are one per Slice 1 owner, and all
+// tables the embedded SQL declares are checked too.
+func verifyMigratedSchema(t *testing.T, ctx context.Context, db *sql.DB) []string {
+	t.Helper()
+	all, err := migrations.All()
+	if err != nil {
+		t.Fatalf("migrations.All: %v", err)
+	}
+	rows, err := db.QueryContext(ctx, `SELECT version FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		t.Fatalf("read schema_migrations: %v", err)
+	}
+	defer rows.Close()
+	var versions []string
+	for rows.Next() {
+		var version string
+		if err := rows.Scan(&version); err != nil {
+			t.Fatalf("scan schema_migrations: %v", err)
+		}
+		versions = append(versions, version)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("schema_migrations rows: %v", err)
+	}
+	want := make([]string, len(all))
+	for i, migration := range all {
+		want[i] = migration.Version
+	}
+	if !slices.Equal(versions, want) {
+		t.Fatalf("schema_migrations versions = %v, want every version from migrations.All() = %v", versions, want)
+	}
+
+	tables := migrationTables(t)
+	byName := make(map[string]bool, len(tables))
+	for _, table := range tables {
+		byName[table] = true
+	}
+	for _, table := range []string{"admin_audit_events", "system_settings", "users", "assets", "credit_accounts"} {
+		if !byName[table] {
+			t.Fatalf("signature table %q is not created by any embedded migration", table)
+		}
+	}
+	for _, table := range tables {
+		var name string
+		if err := db.QueryRowContext(ctx,
+			`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name); err != nil {
+			t.Errorf("table %q missing after startup migrations: %v", table, err)
+		}
+	}
+	return versions
+}
+
+// TestApplyMigrations_RealSQLiteIsReentrant pins the boot helper against a real
+// temporary SQLite file: every embedded version is in schema_migrations, every
+// table exists, and a second call is a no-op that does not add ledger rows.
+func TestApplyMigrations_RealSQLiteIsReentrant(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLiteForTest(t, filepath.Join(t.TempDir(), "startup.db"))
+
+	if err := applyMigrations(ctx, db, "sqlite"); err != nil {
+		t.Fatalf("first applyMigrations: %v", err)
+	}
+	first := verifyMigratedSchema(t, ctx, db)
+
+	if err := applyMigrations(ctx, db, "sqlite"); err != nil {
+		t.Fatalf("second applyMigrations must be a re-entrant no-op: %v", err)
+	}
+	second := verifyMigratedSchema(t, ctx, db)
+	if !slices.Equal(first, second) {
+		t.Fatalf("second apply changed the ledger: %v -> %v", first, second)
+	}
+}
+
+// TestRun_RealSQLiteAppliesMigrationsBeforeServing is the production-shaped
+// boot check: run() opens the configured SQLite database, applies migrations,
+// builds Slice 1 (with the default "disabled" billing provider because
+// BASHART_BILLING_PROVIDER is unset), and only then tries to listen. The listen
+// address is deliberately invalid so run returns and the test can inspect the
+// database the boot step left behind. If main.go skipped migrations, or skipped
+// Billing, this test fails before reaching the listener.
+func TestRun_RealSQLiteAppliesMigrationsBeforeServing(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "run-startup.db")
+	applyServerEnv(t, baseServerEnv(dir, dsn))
+
+	err := run()
+	if err == nil {
+		t.Fatal("run() succeeded; the invalid listen address should fail after wiring")
+	}
+	if !strings.Contains(err.Error(), "listen:") {
+		t.Fatalf("run() failed before reaching the listener (migrations or graph wiring broke): %v", err)
+	}
+
+	ctx := context.Background()
+	db := openSQLiteForTest(t, dsn)
+	verifyMigratedSchema(t, ctx, db)
+}
+
+// newMailSender is the adapter between process configuration and the
+// IdentityDeps.MailSender port: unset means nil (identity keeps its 503 path),
+// complete means a real sender, partial is an error.
+func TestNewMailSender_WiresOnlyACompleteSMTPConfig(t *testing.T) {
+	sender, err := newMailSender(infra.SMTPConfig{})
+	if err != nil || sender != nil {
+		t.Fatalf("empty SMTP config = (sender nil=%t, err=%v), want (nil, nil)", sender == nil, err)
+	}
+	sender, err = newMailSender(infra.SMTPConfig{
+		Host: "smtp.example.com", Port: 587, From: "noreply@example.com",
+	})
+	if err != nil || sender == nil {
+		t.Fatalf("complete SMTP config = (sender nil=%t, err=%v), want a sender", sender == nil, err)
+	}
+	if _, err := newMailSender(infra.SMTPConfig{Host: "smtp.example.com"}); !errors.Is(err, infra.ErrInvalidConfig) {
+		t.Fatalf("partial SMTP config error = %v, want ErrInvalidConfig", err)
+	}
+}
+
+// A partial BASHART_SMTP_* block stops the process at configuration time, before
+// the database is opened or a listener exists: mail cannot be half-enabled.
+func TestRun_PartialSMTPConfigFailsBeforeWiring(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "smtp-partial.db")
+	env := baseServerEnv(dir, dsn)
+	env["BASHART_SMTP_HOST"] = "smtp.example.com" // no port/from: partial
+	applyServerEnv(t, env)
+
+	err := run()
+	if err == nil {
+		t.Fatal("run() succeeded with a partial SMTP configuration")
+	}
+	if !errors.Is(err, infra.ErrInvalidConfig) {
+		t.Fatalf("run() error = %v, want ErrInvalidConfig", err)
+	}
+	if !strings.Contains(err.Error(), "SMTP") {
+		t.Fatalf("run() error = %v, want it to name the SMTP block", err)
+	}
+	if strings.Contains(err.Error(), "listen:") {
+		t.Fatalf("run() reached the listener with an invalid SMTP block: %v", err)
+	}
+}
+
+// A complete SMTP block is only constructed at startup; nothing dials the server
+// until identity actually delivers a code. The invalid listen address still
+// fails after the whole graph is built.
+func TestRun_ConfiguredSMTPIsBuiltWithoutDialingAtStartup(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "smtp-configured.db")
+	env := baseServerEnv(dir, dsn)
+	env["BASHART_SMTP_HOST"] = "127.0.0.1"
+	env["BASHART_SMTP_PORT"] = "2525"
+	env["BASHART_SMTP_FROM"] = "noreply@example.com"
+	applyServerEnv(t, env)
+
+	err := run()
+	if err == nil || !strings.Contains(err.Error(), "listen:") {
+		t.Fatalf("run() = %v, want the invalid listen address to fail after wiring", err)
+	}
+}
