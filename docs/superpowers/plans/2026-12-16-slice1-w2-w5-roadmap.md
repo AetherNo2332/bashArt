@@ -1,6 +1,6 @@
 # Slice 1 W2–W5 Roadmap — W3 closeout → W4 governance/runtime → W5 S1→S2 contracts
 
-- **Status**: Active（W3-C1 running；W4-0 plan done；awaiting F1）
+- **Status**: Active（F1 PASSED；W3 closeout done；W4-0 plan done；W4 code lanes starting）
 - **Date**: 2026-12-16
 - **PRD（需求真源）**: [2026-12-16-slice1-w2-w5-prd.md](./2026-12-16-slice1-w2-w5-prd.md)（`fea22a3`）
 - **Master plan / 既有契约**: [2026-12-15-slice1-business-backfill-master.md](./2026-12-15-slice1-business-backfill-master.md)、[docs/API.md](../../API.md)、[backend/ARCHITECTURE.md](../../../backend/ARCHITECTURE.md)、[AGENTS.md](../../../AGENTS.md)
@@ -84,6 +84,7 @@ NOW ── W3-C1 ── W3-C2 ── F1 ──┬── W4-1 ─┐
 
 ### W3-C1 — assets HTTP surface（T3.5）
 
+- **Status**: **DONE 2026-12-16** — `5fccd52`（lane `lane/w3-assets-http`，已 ff 合入 PR17 分支）。新增 `capability/assets/surface/http/handler.go`（caller + admin 路由）、guard DELETE 豁免、`Module.DecodeReadToken`；assembly 真实 mux 测试 `TestAssetsHTTP_*` + `TestSlice1_AssetsWriteUnauthenticated`。
 - **Owner / lane**: `lane/w3-assets-http`
 - **Depends**: none（现在可做）
 - **Write scope**: `backend/capability/assets/**`（新 HTTP handler + tests），`backend/assembly/slice1.go` 的 assets 挂载段（本 phase 唯一 writer），必要时 assets 相关的 assembly 测试；不改 `api` 预算之外的新顶层类型。
@@ -102,6 +103,7 @@ NOW ── W3-C1 ── W3-C2 ── F1 ──┬── W4-1 ─┐
 
 ### W3-C2 — W3 closeout cleanup
 
+- **Status**: **DONE 2026-12-16** — 同 `5fccd52`：删除 `UserStorageSetting`/`userStorageLookup`/`assets2` 包装，`Slice1.Assets` 改为 `*assets.Module`；`noReferences` 真 RefChecker 仍按 PRD 后置债务。
 - **Owner / lane**: `lane/w3-assets-http`（或 lead after W3-C1）
 - **Depends**: W3-C1
 - **Write scope**: `backend/assembly/**`（清理死字段/接线），assets tests 的补口；不扩大 W3 功能。
@@ -120,6 +122,7 @@ NOW ── W3-C1 ── W3-C2 ── F1 ──┬── W4-1 ─┐
   5. 写证据摘要：命令、PASS 输出、commit、未解决 debts。
 - **Pass**: 0 fail / 0 findings / 新 SQL 的 pg_live 全 PASS；失败则本轮不进入 W4。
 - **Update**: dashboard `phase`/`gates`/`updated_at`；roadmap 勾选。
+- **F1 result (2026-12-16, commit `23f4b80`)**: 本地 `go test ./... -count=1` PASS、`arch` 0 findings、`vet` exit 0；VM 全量 PASS、assets `TestPG_Live_Assets` PASS、assembly `TestPG_Live` smoke PASS。日志 `.superpowers/sdd/slice1-w3/f1-local.log` / `f1-vm.log`。→ W4 code lanes can start.
 
 ---
 
@@ -294,6 +297,7 @@ NOW ── W3-C1 ── W3-C2 ── F1 ──┬── W4-1 ─┐
 
 - 2026-12-16：PRD pass（`fea22a3`）；roadmap 落盘。W1 完成 @PR17 `3e6fd3b`；W2/W3 主体已在 PR17。
 - 2026-12-16：W4-0 完成（`w4-plan`）→ [W4 plan](./2026-12-16-w4-governance-runtime-plan.md) §9 的 lead decisions：R1 notify retry defer / R2 topup+referral seeds defer / R3 defaults 接受 / R4 PaidOn 改业务日 / R5 只承诺 5 hook（余 7 个 admin 写为 AUDIT-1 debt）/ R8 删 Version 广播 / R9 Deps.Audit 必填。W4 code lane 仍等 F1。
+- 2026-12-16：W3-C1/C2 done（`5fccd52`），PR17 文档同步（`23f4b80`）；**F1 PASS**（本地全量 + VM 全量 + assets/assembly PG live smoke）；开始 W4-1/2 与 W4-3 lanes。
 - 待 W5-6 补：`s2-contracts` 12 条 P0 回归表。
 
 ---
