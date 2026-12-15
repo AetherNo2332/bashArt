@@ -43,6 +43,7 @@ func newPGGraph(t *testing.T) *adminSurfaceGraph {
 	}
 	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
 	deps := testDeps(t)
+	deps.SkipPolicySeed = false
 	deps.DB = db
 	deps.SQLDialect = "postgres"
 	deps.Now = func() time.Time { return now }
