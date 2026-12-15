@@ -37,9 +37,9 @@ func baseServerEnv(dir, dsn string) map[string]string {
 		"BASHART_STORAGE_FREE_BUDGET_BYTES":  "",
 		"BASHART_OAUTH_PROVIDERS_JSON":       "",
 		"BASHART_AUTHZ_SCOPES":               "",
-		"BASHART_GRANT_KEYS":                 "",
+		"BASHART_GRANT_KEYS":                 strings.Repeat("ab", 32),
 		"BASHART_ACCEPTED_GRANT_KEYS":        "",
-		"BASHART_DESCRIPTOR_KEY":             "",
+		"BASHART_DESCRIPTOR_KEY":             strings.Repeat("cd", 32),
 		"BASHART_SMTP_HOST":                  "",
 		"BASHART_SMTP_PORT":                  "",
 		"BASHART_SMTP_USERNAME":              "",
@@ -264,5 +264,42 @@ func TestRun_ConfiguredSMTPIsBuiltWithoutDialingAtStartup(t *testing.T) {
 	err := run()
 	if err == nil || !strings.Contains(err.Error(), "listen:") {
 		t.Fatalf("run() = %v, want the invalid listen address to fail after wiring", err)
+	}
+}
+
+// Stable worker-grant and descriptor keys are shared state: a missing or
+// malformed value must stop the process before DB/Redis wiring instead of
+// silently minting a per-process key that other instances cannot verify.
+func TestRun_RejectsStableKeyProblemsBeforeWiring(t *testing.T) {
+	cases := []struct {
+		name  string
+		env   string
+		value string
+		want  string
+	}{
+		{"missing grant keys", "BASHART_GRANT_KEYS", "", "BASHART_GRANT_KEYS"},
+		{"malformed grant keys", "BASHART_GRANT_KEYS", "not-hex", "BASHART_GRANT_KEYS"},
+		{"short grant keys", "BASHART_GRANT_KEYS", "abcd", "BASHART_GRANT_KEYS"},
+		{"malformed accepted grant keys", "BASHART_ACCEPTED_GRANT_KEYS", "not-hex", "BASHART_ACCEPTED_GRANT_KEYS"},
+		{"missing descriptor key", "BASHART_DESCRIPTOR_KEY", "", "BASHART_DESCRIPTOR_KEY"},
+		{"malformed descriptor key", "BASHART_DESCRIPTOR_KEY", "abcd", "BASHART_DESCRIPTOR_KEY"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			env := baseServerEnv(dir, filepath.Join(dir, "stable-keys.db"))
+			env[tc.env] = tc.value
+			applyServerEnv(t, env)
+			err := run()
+			if err == nil {
+				t.Fatalf("run() succeeded with %s=%q", tc.env, tc.value)
+			}
+			if !errors.Is(err, infra.ErrInvalidConfig) {
+				t.Fatalf("run() error = %v, want ErrInvalidConfig", err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("run() error = %v, want it to name %s", err, tc.want)
+			}
+		})
 	}
 }

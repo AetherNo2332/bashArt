@@ -41,6 +41,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if err := requireStableKeys(os.Getenv); err != nil {
+		return err
+	}
 	// The configured timezone is the business-day boundary used by maintenance
 	// reconciliation. LoadConfig already validated the name; Zone resolves it
 	// without a silent fallback.
@@ -192,6 +195,54 @@ func run() error {
 		log.Printf("server: WARNING maintenance did not stop before the shutdown timeout: %v", err)
 	}
 	return listenErr
+}
+
+// requireStableKeys refuses to start with the old per-process random fallbacks.
+// Worker-grant HMAC keys and the resource-descriptor key are shared state:
+// different instances (or a restart) must agree on them, so production always
+// supplies valid material. AcceptedGrantKeys is optional (it only validates a
+// retired key while rotating), but when present every entry must be valid.
+func requireStableKeys(lookup func(string) string) error {
+	if err := validateGrantKeyEnv(strings.TrimSpace(lookup("BASHART_GRANT_KEYS")), true); err != nil {
+		return fmt.Errorf("%w: BASHART_GRANT_KEYS %v", infra.ErrInvalidConfig, err)
+	}
+	if err := validateGrantKeyEnv(strings.TrimSpace(lookup("BASHART_ACCEPTED_GRANT_KEYS")), false); err != nil {
+		return fmt.Errorf("%w: BASHART_ACCEPTED_GRANT_KEYS %v", infra.ErrInvalidConfig, err)
+	}
+	rawDescriptor := strings.TrimSpace(lookup("BASHART_DESCRIPTOR_KEY"))
+	if rawDescriptor == "" {
+		return fmt.Errorf("%w: BASHART_DESCRIPTOR_KEY is required (64 hex characters)", infra.ErrInvalidConfig)
+	}
+	key, err := hex.DecodeString(rawDescriptor)
+	if err != nil || len(key) != 32 {
+		return fmt.Errorf("%w: BASHART_DESCRIPTOR_KEY must be 64 hex characters", infra.ErrInvalidConfig)
+	}
+	return nil
+}
+
+func validateGrantKeyEnv(raw string, required bool) error {
+	if raw == "" {
+		if required {
+			return fmt.Errorf("is required (comma-separated hex keys of at least 32 bytes)")
+		}
+		return nil
+	}
+	keys := 0
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		key, err := hex.DecodeString(part)
+		if err != nil || len(key) < 32 {
+			return fmt.Errorf("entry must be hex of at least 32 bytes")
+		}
+		keys++
+	}
+	if keys == 0 {
+		return fmt.Errorf("must contain at least one key")
+	}
+	return nil
 }
 
 // startMaintenance constructs the runtime and starts its job goroutines on a
