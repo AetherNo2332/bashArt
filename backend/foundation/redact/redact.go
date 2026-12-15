@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -32,6 +33,26 @@ func Secret(s string) string {
 		return ""
 	}
 	return Placeholder
+}
+
+var (
+	bearerPattern = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`)
+	kvPattern     = regexp.MustCompile(`(?i)\b(token|access_token|refresh_token|session_token|id_token|secret|client_secret|secret_key|api_secret|api_key|apikey|password|passwd|authorization|cookie)\s*([=:])\s*[^\s,;]+`)
+	urlPattern    = regexp.MustCompile(`https?://[^\s"'<>]+`)
+)
+
+// Text redacts credentials embedded in free-form prose: bearer tokens, the
+// common "key=value" credential shapes and the query/userinfo part of URLs.
+// It is deliberately conservative about what it keeps: an audit summary is
+// explanatory, not a place where a token should survive for a search feature.
+func Text(s string) string {
+	if s == "" {
+		return ""
+	}
+	out := bearerPattern.ReplaceAllString(s, "Bearer "+Placeholder)
+	out = kvPattern.ReplaceAllString(out, "$1$2"+Placeholder)
+	out = urlPattern.ReplaceAllStringFunc(out, URL)
+	return out
 }
 
 // URL keeps the scheme, host and path of a URL and drops userinfo, query and
@@ -145,11 +166,15 @@ func isRequiredKey(key string) bool {
 }
 
 func isSensitive(key string) bool {
-	k := strings.ToLower(key)
+	k := strings.ToLower(strings.TrimSpace(key))
+	k = strings.NewReplacer("-", "_", " ", "_").Replace(k)
 	switch k {
 	case "authorization", "cookie", "password", "passwd", "secret", "token",
-		"access_token", "refresh_token", "api_key", "apikey", "url", "dsn":
+		"access_token", "refresh_token", "session_token", "id_token", "api_key",
+		"apikey", "url", "dsn", "credential", "credentials", "private_key",
+		"client_secret", "secret_key", "api_secret":
 		return true
 	}
-	return strings.Contains(k, "secret") || strings.Contains(k, "password")
+	return strings.Contains(k, "token") || strings.Contains(k, "secret") ||
+		strings.Contains(k, "password") || strings.Contains(k, "credential")
 }

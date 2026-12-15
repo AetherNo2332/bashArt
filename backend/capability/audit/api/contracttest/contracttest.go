@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/audit/api"
+	"bashart/backend/foundation/tx"
 )
 
 // memoryJournal is a zero-IO api.Journal: the fact that it fits in this file is
@@ -30,6 +31,19 @@ func (m *memoryJournal) Insert(_ context.Context, entry api.Entry) error {
 	}
 	m.entries = append(m.entries, entry)
 	return nil
+}
+
+func (m *memoryJournal) InsertTx(_ context.Context, _ tx.Tx, entry api.Entry) error {
+	return m.Insert(context.Background(), entry)
+}
+
+// noopTx is an open-transaction token for the contract double. The in-memory
+// journal ignores it; the real adapter runs its INSERT on it.
+type noopTx struct{}
+
+func (noopTx) Exec(_ context.Context, _ string, _ ...any) (int64, error) { return 0, nil }
+func (noopTx) Query(_ context.Context, _ string, _ ...any) (tx.Rows, error) {
+	return nil, errors.New("noopTx: no query expected")
 }
 
 func (m *memoryJournal) Page(_ context.Context, filter api.Filter) ([]api.Entry, int64, error) {
@@ -106,6 +120,46 @@ func Run(t *testing.T, newRecorder func(api.Deps) (api.Recorder, error)) {
 		}
 	})
 
+	t.Run("append_tx_persists_with_reason_and_correlation_ids", func(t *testing.T) {
+		deps, journal := fakeDeps()
+		rec, err := newRecorder(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		err = rec.AppendTx(ctx, noopTx{}, api.Entry{
+			ActorUserID: "admin-1",
+			Action:      "billing.admin_grant",
+			TargetType:  "billing_user",
+			TargetID:    "user-9",
+			Summary:     "admin grant 100 microcredits to user-9",
+			Reason:      "manual correction",
+			RequestID:   "req-1",
+			TraceID:     "trace-1",
+		})
+		if err != nil {
+			t.Fatalf("append tx: %v", err)
+		}
+		if len(journal.entries) != 1 {
+			t.Fatalf("journal rows = %d", len(journal.entries))
+		}
+		got := journal.entries[0]
+		if got.Reason != "manual correction" || got.RequestID != "req-1" || got.TraceID != "trace-1" {
+			t.Fatalf("correlation fields lost: %+v", got)
+		}
+	})
+
+	t.Run("append_tx_requires_a_transaction", func(t *testing.T) {
+		deps, _ := fakeDeps()
+		rec, err := newRecorder(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		err = rec.AppendTx(ctx, nil, api.Entry{ActorUserID: "a", Action: "x", TargetType: "user"})
+		if !errors.Is(err, api.ErrInvalidEntry) {
+			t.Fatalf("want ErrInvalidEntry for nil tx, got %v", err)
+		}
+	})
+
 	t.Run("append_rejects_missing_actor", func(t *testing.T) {
 		deps, _ := fakeDeps()
 		rec, err := newRecorder(deps)
@@ -179,8 +233,8 @@ func Run(t *testing.T, newRecorder func(api.Deps) (api.Recorder, error)) {
 				}
 			}
 		}
-		if len(names) != 2 {
-			t.Fatalf("Recorder methods = %v, want exactly Append and Query", names)
+		if len(names) != 3 {
+			t.Fatalf("Recorder methods = %v, want exactly Append, AppendTx and Query", names)
 		}
 	})
 }

@@ -15,6 +15,7 @@ import (
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/order/internal"
+	"bashart/backend/foundation/tx"
 )
 
 // BillingReviewStaleAfter is the default operations patrol clock: an order that
@@ -34,7 +35,9 @@ type orders interface {
 	Get(ctx context.Context, orderID string) (api.Order, error)
 	Update(ctx context.Context, order api.Order, expectedStatus string) (api.Order, error)
 	CommitNew(ctx context.Context, order api.Order, entries []api.LedgerEntry) (api.Order, bool, error)
+	CommitNewThen(ctx context.Context, order api.Order, entries []api.LedgerEntry, then func(tx.Tx) error) (api.Order, bool, error)
 	CommitTransition(ctx context.Context, currentStatus string, order api.Order, entries []api.LedgerEntry) (api.Order, error)
+	CommitTransitionThen(ctx context.Context, currentStatus string, order api.Order, entries []api.LedgerEntry, then func(tx.Tx) error) (api.Order, error)
 }
 
 // ledger is the read-only balance seam used for the pre-write availability
@@ -110,6 +113,10 @@ type Command struct {
 	ProviderReqID     string
 	ActorUserID       string
 	Reason            string
+	// Then is the governance callback the Module attaches to an audited admin
+	// transition. It runs inside the same store transaction as the order write
+	// and its ledger rows; nil for ordinary writes.
+	Then func(tx.Tx) error
 }
 
 // ReviewStats is the operations patrol answer.
@@ -268,7 +275,7 @@ func (t *T) reserve(ctx context.Context, cmd Command) (api.Order, error) {
 	// One store transaction inserts the order and places the hold. A replay of
 	// the same (user, idempotency_key) returns the stored order and applies no
 	// ledger entry; any failure rolls both writes back.
-	stored, _, err := t.orders.CommitNew(ctx, draft, []api.LedgerEntry{entry})
+	stored, _, err := t.orders.CommitNewThen(ctx, draft, []api.LedgerEntry{entry}, cmd.Then)
 	if err != nil {
 		return api.Order{}, internal.StoreError(err)
 	}
@@ -414,7 +421,7 @@ func (t *T) settle(ctx context.Context, cmd Command) (api.Order, error) {
 	}
 	// The order UPDATE and every ledger row (settle, plus the settle-refund
 	// difference) commit or roll back together in one store transaction.
-	stored, err := t.orders.CommitTransition(ctx, current.Status, updated, entries)
+	stored, err := t.orders.CommitTransitionThen(ctx, current.Status, updated, entries, cmd.Then)
 	if err != nil {
 		// A concurrent settle may have won the conditional update before this
 		// transaction applied anything. Report the stored row when the winner
@@ -497,7 +504,7 @@ func (t *T) refund(ctx context.Context, cmd Command) (api.Order, error) {
 	// order_refund row commit or roll back together. Two concurrent callers
 	// both load an in-flight order, but only one can win the UPDATE; the loser
 	// applies no ledger entry at all.
-	stored, err := t.orders.CommitTransition(ctx, current.Status, updated, []api.LedgerEntry{entry})
+	stored, err := t.orders.CommitTransitionThen(ctx, current.Status, updated, []api.LedgerEntry{entry}, cmd.Then)
 	if err != nil {
 		if errors.Is(err, api.ErrIllegalTransition) {
 			// Another writer moved the order before our transaction. Re-read
@@ -604,7 +611,7 @@ func (t *T) restore(ctx context.Context, cmd Command) (api.Order, error) {
 	// The refunded -> settled conditional UPDATE and the restore row commit or
 	// roll back together; a concurrent restore can win the UPDATE at most once
 	// and the loser applies no ledger entry.
-	stored, err := t.orders.CommitTransition(ctx, current.Status, updated, []api.LedgerEntry{entry})
+	stored, err := t.orders.CommitTransitionThen(ctx, current.Status, updated, []api.LedgerEntry{entry}, cmd.Then)
 	if err != nil {
 		if errors.Is(err, api.ErrIllegalTransition) {
 			if latest, loadErr := t.load(ctx, current.ID); loadErr == nil && latest.Status == internal.StatusSettled {

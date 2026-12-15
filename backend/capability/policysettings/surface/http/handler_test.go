@@ -22,6 +22,7 @@ type fakeStore struct {
 	actor    string
 	key      string
 	value    json.RawMessage
+	expected int64
 	setCalls int
 }
 
@@ -33,12 +34,16 @@ func (f *fakeStore) Get(_ context.Context, key string) (api.Setting, bool, error
 	return f.setting, f.found, nil
 }
 
-func (f *fakeStore) Set(_ context.Context, actorID, key string, rawJSON json.RawMessage) error {
+func (f *fakeStore) Set(_ context.Context, actorID, key string, rawJSON json.RawMessage, expectedRevision int64) (api.Setting, error) {
 	f.setCalls++
 	f.actor = actorID
 	f.key = key
 	f.value = rawJSON
-	return f.setErr
+	f.expected = expectedRevision
+	if f.setErr != nil {
+		return api.Setting{}, f.setErr
+	}
+	return api.Setting{Key: key, Value: rawJSON, UpdatedBy: actorID, Revision: expectedRevision + 1}, nil
 }
 
 func (f *fakeStore) Snapshot(_ context.Context, _ []string) (api.Snapshot, error) {
@@ -124,6 +129,7 @@ func TestServeHTTP_ReadsOneSetting(t *testing.T) {
 			UpdatedBy: "admin-1",
 			CreatedAt: at,
 			UpdatedAt: at,
+			Revision:  3,
 		},
 	}
 	handler := newHandler(t, store)
@@ -138,7 +144,7 @@ func TestServeHTTP_ReadsOneSetting(t *testing.T) {
 			t.Fatalf("%s: status = %d body=%s", target, response.Code, response.Body.String())
 		}
 		body := response.Body.String()
-		if !strings.Contains(body, `"value":true`) || !strings.Contains(body, `"updated_by":"admin-1"`) {
+		if !strings.Contains(body, `"value":true`) || !strings.Contains(body, `"updated_by":"admin-1"`) || !strings.Contains(body, `"revision":3`) {
 			t.Fatalf("%s: body = %s", target, body)
 		}
 		if store.key != api.KeyAutoRefundEnabled {
@@ -196,6 +202,62 @@ func TestServeHTTP_WritesOneSetting(t *testing.T) {
 	if string(store.value) != `{"nested":true}` {
 		t.Fatalf("value = %q: the surface must forward the body verbatim", string(store.value))
 	}
+	if store.expected != 0 {
+		t.Fatalf("expected_revision defaulted to %d, want 0 (create only)", store.expected)
+	}
+	if !strings.Contains(response.Body.String(), `"revision":1`) || !strings.Contains(response.Body.String(), `"status":"stored"`) {
+		t.Fatalf("body = %s, want status stored and revision 1", response.Body.String())
+	}
+}
+
+func TestServeHTTP_WriteForwardsExpectedRevision(t *testing.T) {
+	store := &fakeStore{}
+	handler := newHandler(t, store)
+	request := httptest.NewRequest(http.MethodPut, "/admin/settings/"+api.KeyAllowUserS3+"?expected_revision=2", strings.NewReader(`true`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if store.setCalls != 1 || store.expected != 2 {
+		t.Fatalf("expected_revision forwarded = %d (calls=%d), want 2", store.expected, store.setCalls)
+	}
+	if !strings.Contains(response.Body.String(), `"revision":3`) {
+		t.Fatalf("body = %s, want revision 3", response.Body.String())
+	}
+}
+
+func TestServeHTTP_RejectsMalformedExpectedRevision(t *testing.T) {
+	for _, raw := range []string{"x", "-1", "1.5", "+1"} {
+		store := &fakeStore{}
+		handler := newHandler(t, store)
+		request := httptest.NewRequest(http.MethodPut, "/admin/settings/"+api.KeyAllowUserS3+"?expected_revision="+raw, strings.NewReader(`true`))
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("expected_revision=%q: status = %d, want 400 (body=%s)", raw, response.Code, response.Body.String())
+		}
+		if store.setCalls != 0 {
+			t.Fatalf("expected_revision=%q reached the store", raw)
+		}
+	}
+}
+
+func TestServeHTTP_WriteConflictIs409(t *testing.T) {
+	store := &fakeStore{setErr: api.ErrRevisionConflict}
+	handler := newHandler(t, store)
+	request := httptest.NewRequest(http.MethodPut, "/admin/settings/"+api.KeyAllowUserS3+"?expected_revision=1", strings.NewReader(`true`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 (body=%s)", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), `"code":"policysettings.conflict"`) {
+		t.Fatalf("body = %s", response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "revision is stale") {
+		t.Fatalf("body = %s", response.Body.String())
+	}
 }
 
 func TestServeHTTP_WriteWithoutKeyIsBadRequest(t *testing.T) {
@@ -230,8 +292,8 @@ func TestServeHTTP_MapsClassifiedErrors(t *testing.T) {
 		{name: "unknown key", err: api.ErrUnknownKey, method: http.MethodPut, target: "/admin/settings/k", status: http.StatusBadRequest, code: "policysettings.unknown_key"},
 		{name: "invalid value", err: api.ErrInvalidValue, method: http.MethodPut, target: "/admin/settings/k", status: http.StatusBadRequest, code: "policysettings.value"},
 		{name: "invalid actor", err: api.ErrInvalidActor, method: http.MethodPut, target: "/admin/settings/k", status: http.StatusBadRequest, code: "policysettings.actor"},
+		{name: "revision conflict", err: api.ErrRevisionConflict, method: http.MethodPut, target: "/admin/settings/k", status: http.StatusConflict, code: "policysettings.conflict"},
 		{name: "store down", err: api.ErrStoreUnavailable, method: http.MethodGet, target: "/admin/settings?key=k", status: http.StatusServiceUnavailable, code: "policysettings.unavailable"},
-		{name: "broadcast down", err: api.ErrVersionUnavailable, method: http.MethodPut, target: "/admin/settings/k", status: http.StatusServiceUnavailable, code: "policysettings.broadcast"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

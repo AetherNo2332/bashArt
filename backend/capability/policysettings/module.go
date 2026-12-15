@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
+	auditapi "bashart/backend/capability/audit/api"
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/policysettings/snapshot"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/tx"
 )
 
 // maxKeyLength mirrors what the store column can hold usefully: the type is TEXT,
@@ -20,9 +23,9 @@ const maxKeyLength = 128
 // The object-storage keys. assembly/ reads both shapes through this Module
 // (assembly/slice1.go: lookupFromPolicy builds "storage.setting."+id and
 // systemLookup builds "storage.system"), and an operator writes them through the
-// admin surface, which reaches the same Set. The write catalogue must therefore
-// accept exactly the two shapes assembly can produce — and nothing looser, because
-// that Set is public.
+// admin surface, which reaches the same Set. The catalogue accepts exactly the
+// two shapes assembly can produce — and nothing looser, because that Set is
+// public.
 const (
 	// storageSystemKey is the exact key of the system-level storage bucket: the
 	// last level of the three-level fallback.
@@ -34,20 +37,176 @@ const (
 	maxStorageSettingIDLength = 64
 )
 
-// Module is the dynamic strategy and limit centre. Its only field is the
-// injected dependency statement: no cached snapshot, no "loaded" flag and no
-// in-process switch table, so two Modules over one table are interchangeable and
-// a write in one instance is visible to the next read of the other.
+// Value kinds a KeySpec may declare.
+const (
+	kindBool    = "bool"
+	kindStrings = "strings"
+	kindInt     = "int"
+	kindJSON    = "json"
+	kindStorage = "storage"
+)
+
+// seedActor is recorded as updated_by on a default row: a seed is a system
+// action, not an operator write, so it is never audited.
+const seedActor = "system:seed"
+
+// prefixRule is one namespaced family in the catalogue.
+type prefixRule struct {
+	spec    api.KeySpec
+	validID func(string) bool
+}
+
+// keyCatalog is the frozen, construction-time key table. It is never mutated
+// after New returns: no RegisterKey and no package-level state.
+type keyCatalog struct {
+	exact    map[string]api.KeySpec
+	prefixes []prefixRule
+}
+
+// lookup resolves one key to its definition: an exact key first, then the
+// built-in prefix family.
+func (c keyCatalog) lookup(key string) (api.KeySpec, bool) {
+	if spec, ok := c.exact[key]; ok {
+		return spec, true
+	}
+	for _, rule := range c.prefixes {
+		if id, ok := strings.CutPrefix(key, rule.spec.Key); ok && rule.validID(id) {
+			return rule.spec, true
+		}
+	}
+	return api.KeySpec{}, false
+}
+
+// seedable returns the exact keys that carry a default, in catalogue order.
+func (c keyCatalog) seedable() []api.KeySpec {
+	specs := make([]api.KeySpec, 0, len(c.exact))
+	for _, spec := range c.exact {
+		if spec.Default != nil {
+			specs = append(specs, spec)
+		}
+	}
+	// Sort by key so a seed run has a deterministic order across builds.
+	for i := 1; i < len(specs); i++ {
+		for j := i; j > 0 && specs[j].Key < specs[j-1].Key; j-- {
+			specs[j], specs[j-1] = specs[j-1], specs[j]
+		}
+	}
+	return specs
+}
+
+// builtinKeySpecs is the immutable built-in catalogue: five product switches,
+// the system storage bucket and the storage profile prefix family.
+func builtinKeySpecs() []api.KeySpec {
+	return []api.KeySpec{
+		{Key: api.KeyAutoRefundEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeyEmailDomainWhitelist, Kind: kindStrings, Default: json.RawMessage(`[]`)},
+		{Key: api.KeyAllowUserS3, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeySMSEmailRegistration, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeyWorkbenchEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: storageSystemKey, Kind: kindStorage},
+		{Key: storageSettingPrefix, Prefix: true, Kind: kindStorage},
+	}
+}
+
+// buildCatalog merges the built-in definitions with the caller's extra keys and
+// validates every entry once, at construction.
+func buildCatalog(custom []api.KeySpec) (keyCatalog, error) {
+	catalog := keyCatalog{exact: map[string]api.KeySpec{}}
+	for _, spec := range builtinKeySpecs() {
+		if err := validateSpecShape(spec, true); err != nil {
+			return keyCatalog{}, fmt.Errorf("policysettings: built-in key %q: %w", spec.Key, err)
+		}
+		if spec.Prefix {
+			catalog.prefixes = append(catalog.prefixes, prefixRule{spec: spec, validID: isStorageSettingID})
+			continue
+		}
+		if err := validateDefault(spec); err != nil {
+			return keyCatalog{}, fmt.Errorf("policysettings: built-in key %q: %w", spec.Key, err)
+		}
+		catalog.exact[spec.Key] = spec
+	}
+	for _, spec := range custom {
+		spec.Key = strings.TrimSpace(spec.Key)
+		if spec.Prefix {
+			return keyCatalog{}, fmt.Errorf("policysettings: custom key %q: prefix families are built-in only", spec.Key)
+		}
+		if err := validateSpecShape(spec, false); err != nil {
+			return keyCatalog{}, fmt.Errorf("policysettings: custom key %q: %w", spec.Key, err)
+		}
+		if _, exists := catalog.exact[spec.Key]; exists {
+			return keyCatalog{}, fmt.Errorf("policysettings: custom key %q would override a built-in key", spec.Key)
+		}
+		if _, ok := catalog.lookup(spec.Key); ok {
+			return keyCatalog{}, fmt.Errorf("policysettings: custom key %q falls inside a built-in prefix family", spec.Key)
+		}
+		if err := validateDefault(spec); err != nil {
+			return keyCatalog{}, fmt.Errorf("policysettings: custom key %q: %w", spec.Key, err)
+		}
+		catalog.exact[spec.Key] = spec
+	}
+	return catalog, nil
+}
+
+// validateSpecShape checks the declaration itself: key shape, known kind and
+// (for custom keys) that the prefix flag is false.
+func validateSpecShape(spec api.KeySpec, builtin bool) error {
+	if spec.Key == "" {
+		return fmt.Errorf("%w: key is empty", api.ErrInvalidKey)
+	}
+	if len(spec.Key) > maxKeyLength {
+		return fmt.Errorf("%w: key is longer than %d characters", api.ErrInvalidKey, maxKeyLength)
+	}
+	for i := 0; i < len(spec.Key); i++ {
+		if !isKeyByte(spec.Key[i]) {
+			return fmt.Errorf("%w: %q contains an illegal character", api.ErrInvalidKey, spec.Key)
+		}
+	}
+	if spec.Prefix {
+		if !builtin || !strings.HasSuffix(spec.Key, ".") {
+			return fmt.Errorf("%w: a prefix family key must be a built-in namespace ending in '.'", api.ErrInvalidKey)
+		}
+	} else if strings.HasSuffix(spec.Key, ".") {
+		return fmt.Errorf("%w: only a prefix family key may end in '.'", api.ErrInvalidKey)
+	}
+	if !isKnownKind(spec.Kind) {
+		return fmt.Errorf("%w: kind %q is not one of bool, strings, int, json, storage", api.ErrInvalidValue, spec.Kind)
+	}
+	return nil
+}
+
+func validateDefault(spec api.KeySpec) error {
+	if spec.Default == nil {
+		return nil
+	}
+	if _, err := normaliseValue(spec, spec.Default); err != nil {
+		return fmt.Errorf("default rejected: %w", err)
+	}
+	return nil
+}
+
+func isKnownKind(kind string) bool {
+	switch kind {
+	case kindBool, kindStrings, kindInt, kindJSON, kindStorage:
+		return true
+	}
+	return false
+}
+
+// Module is the dynamic strategy and limit centre. Its state is the injected
+// dependency statement plus the catalogue frozen at construction: no cached
+// snapshot, no "loaded" flag and no in-process switch table, so two Modules
+// over one table are interchangeable.
 type Module struct {
-	deps api.Deps
+	deps    api.Deps
+	catalog keyCatalog
 }
 
 // New is the only constructor of the capability.
 //
-// When api.Deps.Version is nil the module still works: writes land in the shared
-// table, but no version bump is broadcast and Module.VersionBroadcastEnabled
-// reports false. That degradation is explicit and testable rather than silent —
-// the capability refuses to pretend it notified anybody.
+// The persistent port, the clock and the audit recorder are required: a write
+// that cannot be attributed must fail closed at wiring time. The key catalogue
+// (built-in + deps.Keys) is validated and frozen here; there is no runtime
+// registration.
 func New(deps api.Deps) (*Module, error) {
 	if deps.Values == nil {
 		return nil, errclass.NewError(errclass.ClassInternal, "policysettings.wiring", "api.Deps.Values is required")
@@ -55,7 +214,14 @@ func New(deps api.Deps) (*Module, error) {
 	if deps.Now == nil {
 		return nil, errclass.NewError(errclass.ClassInternal, "policysettings.wiring", "api.Deps.Now is required")
 	}
-	return &Module{deps: deps}, nil
+	if deps.Audit == nil {
+		return nil, errclass.NewError(errclass.ClassInternal, "policysettings.wiring", "api.Deps.Audit is required")
+	}
+	catalog, err := buildCatalog(deps.Keys)
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "policysettings.wiring", "invalid key catalogue", err)
+	}
+	return &Module{deps: deps, catalog: catalog}, nil
 }
 
 // Get reads one setting exactly as stored.
@@ -71,42 +237,98 @@ func (m *Module) Get(ctx context.Context, key string) (api.Setting, bool, error)
 	return setting, ok, nil
 }
 
-// Set validates, stores and broadcasts one dynamic switch.
+// Set validates, stores and audits one dynamic switch.
 //
-// The order is deliberate: the value is validated before the port sees it (a
-// rejected write leaves no row), and the version bump happens exactly once after
-// the row is committed (a failed write broadcasts nothing).
-func (m *Module) Set(ctx context.Context, actorID, key string, rawJSON json.RawMessage) error {
+// The order is deliberate: actor, key, value and revision are validated before
+// the store is called (a rejected write leaves no row and no audit row). The
+// store performs the revision CAS and appends the audit entry through the
+// same transaction callback, so a failed audit rolls the value write back.
+func (m *Module) Set(ctx context.Context, actorID, key string, rawJSON json.RawMessage, expectedRevision int64) (api.Setting, error) {
 	actor, err := normaliseActor(actorID)
 	if err != nil {
-		return err
+		return api.Setting{}, err
 	}
-	settingKey, err := normaliseWriteKey(key)
+	settingKey, err := normaliseReadKey(key)
 	if err != nil {
-		return err
+		return api.Setting{}, err
 	}
-	value, err := normaliseValue(settingKey, rawJSON, m.deps.Validate)
+	spec, ok := m.catalog.lookup(settingKey)
+	if !ok {
+		return api.Setting{}, fmt.Errorf("%w: %q is not a registered dynamic switch", api.ErrUnknownKey, settingKey)
+	}
+	value, err := normaliseValue(spec, rawJSON)
 	if err != nil {
-		return err
+		return api.Setting{}, err
+	}
+	if expectedRevision < 0 {
+		return api.Setting{}, fmt.Errorf("%w: expected_revision must be >= 0", api.ErrInvalidValue)
 	}
 	now := m.deps.Now().UTC()
+	nextRevision := expectedRevision + 1
+	requestID := ""
+	if m.deps.NewID != nil {
+		requestID, err = m.deps.NewID()
+		if err != nil {
+			return api.Setting{}, err
+		}
+	}
 	setting := api.Setting{
 		Key:       settingKey,
 		Value:     value,
 		UpdatedBy: actor,
 		CreatedAt: now,
 		UpdatedAt: now,
+		Revision:  nextRevision,
 	}
-	if err := m.deps.Values.Set(ctx, setting); err != nil {
-		return storeError(err)
+	then := func(txn tx.Tx) error {
+		return m.deps.Audit.AppendTx(ctx, txn, auditapi.Entry{
+			ActorUserID: actor,
+			Action:      "policysettings.set",
+			TargetType:  "system_setting",
+			TargetID:    settingKey,
+			Summary:     fmt.Sprintf("set %s revision %d", settingKey, nextRevision),
+			RequestID:   requestID,
+			TraceID:     requestID,
+			Metadata: map[string]string{
+				"key":      settingKey,
+				"revision": strconv.FormatInt(nextRevision, 10),
+			},
+		})
 	}
-	if m.deps.Version == nil {
-		return nil
+	stored, err := m.deps.Values.Set(ctx, setting, expectedRevision, then)
+	if err != nil {
+		if errors.Is(err, api.ErrRevisionConflict) {
+			return api.Setting{}, err
+		}
+		return api.Setting{}, storeError(err)
 	}
-	if err := m.deps.Version.Publish(ctx, api.VersionKey); err != nil {
-		return versionError(err)
+	return stored, nil
+}
+
+// SeedDefaults inserts one row for every catalogue key that declares a default,
+// creating only keys that are absent: an administrator's value is never
+// overwritten and a second run inserts nothing. Seeding is a system action, so
+// it is not audited.
+func (m *Module) SeedDefaults(ctx context.Context) (int, error) {
+	now := m.deps.Now().UTC()
+	inserted := 0
+	for _, spec := range m.catalog.seedable() {
+		ok, err := m.deps.Values.Seed(ctx, api.Setting{
+			Key:       spec.Key,
+			Value:     append(json.RawMessage(nil), spec.Default...),
+			UpdatedBy: seedActor,
+			CreatedAt: now,
+			UpdatedAt: now,
+			Revision:  1,
+		})
+		if err != nil {
+			return inserted, storeError(err)
+		}
+		if ok {
+			inserted++
+		}
 	}
-	return nil
+	return inserted, nil
 }
 
 // Snapshot reads several keys in one round trip.
@@ -173,11 +395,6 @@ func (m *Module) Limit(ctx context.Context, key string) (int64, error) {
 	return snap.Int64(key)
 }
 
-// VersionBroadcastEnabled reports whether Set publishes a version bump. It is
-// the explicit record of the degraded topology: an assembly that forgot the KV
-// port can be observed instead of guessed.
-func (m *Module) VersionBroadcastEnabled() bool { return m.deps.Version != nil }
-
 // rawValues reads one key and shapes it as the snapshot input. A missing row
 // yields an empty map, which the typed readers turn into ErrMissingKey.
 func (m *Module) rawValues(ctx context.Context, key string) (map[string]json.RawMessage, error) {
@@ -213,43 +430,10 @@ func normaliseReadKey(key string) (string, error) {
 	return trimmed, nil
 }
 
-// normaliseWriteKey adds the catalogue check: a write must name a switch this
-// capability owns, so a typo cannot create a row nothing ever reads.
-func normaliseWriteKey(key string) (string, error) {
-	trimmed, err := normaliseReadKey(key)
-	if err != nil {
-		return "", err
-	}
-	if !isKnownKey(trimmed) {
-		return "", fmt.Errorf("%w: %q is not a registered dynamic switch", api.ErrUnknownKey, trimmed)
-	}
-	return trimmed, nil
-}
-
-// isKnownKey is the catalogue of dynamic switches this capability owns. Two
-// shapes are accepted, and both are load-bearing for assembly/:
-//
-//   - the exact product switches consumers reference by constant, plus
-//     storage.system, the system-level bucket of the object-storage fallback;
-//   - storage.setting.<id>, one storage profile, where the id is non-empty, at
-//     most maxStorageSettingIDLength characters and drawn from [a-z0-9_-].
-//
-// Everything else fails closed as api.ErrUnknownKey: a write must not be able to
-// create a row nothing ever reads, and the admin surface must not be able to
-// smuggle a key outside the namespace assembly looks in.
-func isKnownKey(key string) bool {
-	switch key {
-	case api.KeyAutoRefundEnabled, api.KeyEmailDomainWhitelist,
-		api.KeyAllowUserS3, api.KeySMSEmailRegistration, storageSystemKey:
-		return true
-	}
-	return isStorageSettingKey(key)
-}
-
-// isStorageSettingKey accepts the storage-profile prefix followed by one id.
-func isStorageSettingKey(key string) bool {
-	id, ok := strings.CutPrefix(key, storageSettingPrefix)
-	if !ok || len(id) == 0 || len(id) > maxStorageSettingIDLength {
+// isStorageSettingID accepts the storage-profile suffix: non-empty, at most
+// maxStorageSettingIDLength characters drawn from [a-z0-9_-].
+func isStorageSettingID(id string) bool {
+	if len(id) == 0 || len(id) > maxStorageSettingIDLength {
 		return false
 	}
 	for i := 0; i < len(id); i++ {
@@ -279,11 +463,12 @@ func normaliseActor(actorID string) (string, error) {
 	return trimmed, nil
 }
 
-// normaliseValue applies the built-in structural rule (non-empty, valid, non-null
-// JSON) and then the optional injected validator. Both gates run: the column is
-// value_json, so a non-JSON row would break every reader.
-func normaliseValue(key string, raw json.RawMessage, validate func(string, json.RawMessage) error) (json.RawMessage, error) {
+// normaliseValue applies the structural rule (non-empty, valid, non-null JSON),
+// the key's built-in kind validator and any extra Validate gate the KeySpec
+// declared. All three run: a custom validator never relaxes the column's shape.
+func normaliseValue(spec api.KeySpec, raw json.RawMessage) (json.RawMessage, error) {
 	trimmed := bytes.TrimSpace(raw)
+	key := spec.Key
 	switch {
 	case len(trimmed) == 0:
 		return nil, fmt.Errorf("%w: %s has an empty value", api.ErrInvalidValue, key)
@@ -292,12 +477,73 @@ func normaliseValue(key string, raw json.RawMessage, validate func(string, json.
 	case !json.Valid(trimmed):
 		return nil, fmt.Errorf("%w: %s is not valid JSON", api.ErrInvalidValue, key)
 	}
-	if validate != nil {
-		if err := validate(key, trimmed); err != nil {
+	if err := validateKind(spec.Kind, trimmed); err != nil {
+		return nil, fmt.Errorf("%w: %s %v", api.ErrInvalidValue, key, err)
+	}
+	if spec.Validate != nil {
+		if err := spec.Validate(trimmed); err != nil {
 			return nil, fmt.Errorf("%w: %s rejected by validator: %v", api.ErrInvalidValue, key, err)
 		}
 	}
 	return trimmed, nil
+}
+
+// validateKind enforces the value shape/domain declared by KeySpec.Kind.
+func validateKind(kind string, raw json.RawMessage) error {
+	switch kind {
+	case kindBool:
+		var v bool
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return errors.New("must be a JSON boolean")
+		}
+		return nil
+	case kindStrings:
+		var values []string
+		if err := json.Unmarshal(raw, &values); err != nil {
+			return errors.New("must be a JSON array of strings")
+		}
+		for i, v := range values {
+			if strings.TrimSpace(v) == "" {
+				return fmt.Errorf("must not contain an empty string (element %d)", i)
+			}
+		}
+		return nil
+	case kindInt:
+		var v int64
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return errors.New("must be a JSON integer")
+		}
+		return nil
+	case kindJSON:
+		return nil
+	case kindStorage:
+		return validateStorage(raw)
+	default:
+		return fmt.Errorf("has unknown kind %q", kind)
+	}
+}
+
+// storageValue mirrors the JSON shape assembly/ decodes for a storage bucket.
+type storageValue struct {
+	Bucket     string `json:"bucket"`
+	Endpoint   string `json:"endpoint"`
+	CDNBaseURL string `json:"cdn_base_url"`
+}
+
+// validateStorage accepts exactly the bucket object assembly can read: bucket
+// is required and non-empty, endpoint and cdn_base_url are optional, and an
+// unknown field is refused rather than silently dropped.
+func validateStorage(raw json.RawMessage) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var value storageValue
+	if err := dec.Decode(&value); err != nil {
+		return fmt.Errorf("must be a storage object {bucket, endpoint?, cdn_base_url?}: %v", err)
+	}
+	if strings.TrimSpace(value.Bucket) == "" {
+		return errors.New("bucket is required")
+	}
+	return nil
 }
 
 // normaliseSnapshotKeys trims, de-duplicates and caps the key list.
@@ -342,16 +588,4 @@ func storeError(err error) error {
 		return err
 	}
 	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
-}
-
-// versionError classifies a failed broadcast. The row is already committed, so
-// the error says the notification was lost, not that the write was.
-func versionError(err error) error {
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, api.ErrVersionUnavailable) {
-		return err
-	}
-	return fmt.Errorf("%w: %v", api.ErrVersionUnavailable, err)
 }

@@ -3,9 +3,10 @@
 // SQL logic is exercisable without a live database. Drivers are registered by
 // cmd/, never here: this package never opens a connection.
 //
-// It owns rows only. The version broadcast that follows a committed write is the
-// Module's step, which keeps this adapter row-neutral: its fake DB needs no KV
-// port, and a lost broadcast cannot be mistaken for a lost row.
+// Set owns one transaction: the revision-guarded write, the read-back and the
+// caller's audit callback commit or roll back together. Seed inserts missing
+// defaults only and never touches an existing row. It owns rows only; whether a
+// write is audited is the Module's decision, expressed through the callback.
 package store
 
 import (
@@ -13,35 +14,34 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/policysettings/store/internal/query"
+	"bashart/backend/foundation/tx"
 )
 
 // Dialect selects the placeholder and upsert rules.
 type Dialect string
 
 // The two dialects the migration is written for. Both support
-// INSERT ... ON CONFLICT (key) DO UPDATE.
+// INSERT ... ON CONFLICT (key) DO NOTHING.
 const (
 	Postgres Dialect = "postgres"
 	SQLite   Dialect = "sqlite"
 )
 
-// Rows is the narrow read port (satisfied by *sql.Rows).
-type Rows interface {
-	Next() bool
-	Scan(dest ...any) error
-	Err() error
-	Close() error
-}
+// Rows is the neutral row cursor (satisfied by *sql.Rows).
+type Rows = tx.Rows
 
-// DB is the narrow persistence port: two methods, so a fake can cover every SQL
-// branch of this package.
+// DB is the narrow persistence port: Exec/Query for single statements plus
+// Atomic, the only place a transaction is opened. The closure receives the
+// neutral transaction view; *sql.Tx never leaves this package.
 type DB interface {
 	Exec(ctx context.Context, statement string, args ...any) (int64, error)
 	Query(ctx context.Context, statement string, args ...any) (Rows, error)
+	Atomic(ctx context.Context, fn func(tx.Tx) error) error
 }
 
 // Deps is the store's complete dependency statement.
@@ -80,7 +80,11 @@ func New(deps Deps) (*S, error) {
 // valid JSON is returned verbatim, because refusing to parse it is the typed
 // reader's job (it fails closed instead of yielding a zero value).
 func (s *S) Get(ctx context.Context, key string) (api.Setting, bool, error) {
-	rows, err := s.db.Query(ctx, query.Rebind(getSQL, string(s.dialect)), key)
+	return s.getWith(ctx, s.db, key)
+}
+
+func (s *S) getWith(ctx context.Context, q tx.Tx, key string) (api.Setting, bool, error) {
+	rows, err := q.Query(ctx, query.Rebind(getSQL, string(s.dialect)), key)
 	if err != nil {
 		return api.Setting{}, false, err
 	}
@@ -99,17 +103,85 @@ func (s *S) Get(ctx context.Context, key string) (api.Setting, bool, error) {
 	return setting, true, nil
 }
 
-// Set upserts one row. created_at is written on insert only: re-saving a switch
-// must not rewrite when it first appeared.
-func (s *S) Set(ctx context.Context, setting api.Setting) error {
-	_, err := s.db.Exec(ctx, query.Rebind(upsertSQL, string(s.dialect)),
+// Set writes one row under optimistic concurrency and runs the caller's audit
+// callback in the same transaction.
+//
+//   - expectedRevision == 0: create only. The INSERT ... ON CONFLICT DO NOTHING
+//     affects zero rows when the key already exists → ErrRevisionConflict.
+//   - expectedRevision > 0: update only when the row is still at that revision.
+//     Zero affected rows means the row is missing or someone else wrote first →
+//     ErrRevisionConflict; the contender never overwrites the winner.
+//
+// On success the row is read back inside the transaction and returned with its
+// new revision; the callback then runs as the last step. Any error from the
+// callback rolls the value write back.
+func (s *S) Set(ctx context.Context, setting api.Setting, expectedRevision int64, then func(tx.Tx) error) (api.Setting, error) {
+	if expectedRevision < 0 {
+		return api.Setting{}, fmt.Errorf("%w: expected_revision must be >= 0", api.ErrInvalidValue)
+	}
+	var stored api.Setting
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		var (
+			affected int64
+			err      error
+		)
+		if expectedRevision == 0 {
+			affected, err = txn.Exec(ctx, query.Rebind(insertOnlySQL, string(s.dialect)),
+				setting.Key,
+				string(setting.Value),
+				setting.UpdatedBy,
+				setting.CreatedAt.UTC().Format(time.RFC3339Nano),
+				setting.UpdatedAt.UTC().Format(time.RFC3339Nano),
+			)
+		} else {
+			affected, err = txn.Exec(ctx, query.Rebind(updateCASSQL, string(s.dialect)),
+				string(setting.Value),
+				setting.UpdatedBy,
+				setting.UpdatedAt.UTC().Format(time.RFC3339Nano),
+				setting.Key,
+				expectedRevision,
+			)
+		}
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return api.ErrRevisionConflict
+		}
+		row, ok, err := s.getWith(ctx, txn, setting.Key)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("%w: written key %q could not be read back", api.ErrStoreUnavailable, setting.Key)
+		}
+		stored = row
+		if then != nil {
+			return then(txn)
+		}
+		return nil
+	})
+	if err != nil {
+		return api.Setting{}, err
+	}
+	return stored, nil
+}
+
+// Seed inserts a default row only when the key is absent. An existing row is
+// never updated: an administrator's value always wins over the default. The
+// boolean reports whether a row was inserted.
+func (s *S) Seed(ctx context.Context, setting api.Setting) (bool, error) {
+	affected, err := s.db.Exec(ctx, query.Rebind(seedSQL, string(s.dialect)),
 		setting.Key,
 		string(setting.Value),
 		setting.UpdatedBy,
 		setting.CreatedAt.UTC().Format(time.RFC3339Nano),
 		setting.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	)
-	return err
+	if err != nil {
+		return false, err
+	}
+	return affected == 1, nil
 }
 
 // Snapshot reads several rows in one round trip. Keys with no row are simply
@@ -144,21 +216,31 @@ func (s *S) Snapshot(ctx context.Context, keys []string) (map[string]api.Setting
 }
 
 const (
-	getSQL = `SELECT key, value_json, updated_by, created_at, updated_at
+	getSQL = `SELECT key, value_json, updated_by, created_at, updated_at, revision
 	FROM system_settings WHERE key = ?`
 
-	upsertSQL = `INSERT INTO system_settings (key, value_json, updated_by, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?)
-	ON CONFLICT (key) DO UPDATE SET
-	value_json = excluded.value_json,
-	updated_by = excluded.updated_by,
-	updated_at = excluded.updated_at`
+	// insertOnlySQL creates a row at revision 1. DO NOTHING on conflict is what
+	// turns "expected_revision=0" into "create only": the loser of a race
+	// affects zero rows and reports ErrRevisionConflict instead of overwriting.
+	insertOnlySQL = `INSERT INTO system_settings (key, value_json, updated_by, created_at, updated_at, revision)
+	VALUES (?, ?, ?, ?, ?, 1)
+	ON CONFLICT (key) DO NOTHING`
+
+	// updateCASSQL moves revision forward only if the row still carries the
+	// revision the caller read. Zero affected rows means stale or absent.
+	updateCASSQL = `UPDATE system_settings
+	SET value_json = ?, updated_by = ?, updated_at = ?, revision = revision + 1
+	WHERE key = ? AND revision = ?`
+
+	seedSQL = `INSERT INTO system_settings (key, value_json, updated_by, created_at, updated_at, revision)
+	VALUES (?, ?, ?, ?, ?, 1)
+	ON CONFLICT (key) DO NOTHING`
 )
 
 // snapshotSQL builds the multi-key read; the placeholder count is the only thing
 // that varies, so the statement is never concatenated from user input.
 func snapshotSQL(keys int) string {
-	return `SELECT key, value_json, updated_by, created_at, updated_at
+	return `SELECT key, value_json, updated_by, created_at, updated_at, revision
 	FROM system_settings WHERE key IN (` + query.Placeholders(keys) + `)`
 }
 
@@ -170,7 +252,7 @@ func scanSetting(rows Rows) (api.Setting, error) {
 		created string
 		updated string
 	)
-	if err := rows.Scan(&setting.Key, &value, &setting.UpdatedBy, &created, &updated); err != nil {
+	if err := rows.Scan(&setting.Key, &value, &setting.UpdatedBy, &created, &updated, &setting.Revision); err != nil {
 		return api.Setting{}, err
 	}
 	setting.Value = json.RawMessage(value)
@@ -189,7 +271,8 @@ func scanSetting(rows Rows) (api.Setting, error) {
 
 // sqlDB adapts *sql.DB to the DB port.
 type sqlDB struct {
-	conn *sql.DB
+	conn    *sql.DB
+	dialect Dialect
 }
 
 // WrapSQL adapts a standard library connection pool to the store port.
@@ -206,3 +289,38 @@ func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64,
 func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
 	return s.conn.QueryContext(ctx, statement, args...)
 }
+
+// Atomic runs fn inside one transaction: commit only when fn returns nil,
+// rollback otherwise. The closure receives the neutral transaction view.
+func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(&sqlTx{tx: tx}); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// sqlTx is the transactional handle satisfied by *sql.Tx.
+type sqlTx struct{ tx *sql.Tx }
+
+func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
+	result, err := s.tx.ExecContext(ctx, statement, args...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
+	return s.tx.QueryContext(ctx, statement, args...)
+}
+
+var (
+	_ tx.Tx = (*sqlTx)(nil)
+	_ DB    = (*sqlDB)(nil)
+	_ tx.Tx = (DB)(nil)
+)

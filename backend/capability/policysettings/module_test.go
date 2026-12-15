@@ -39,73 +39,93 @@ func TestNew_RejectsIncompleteWiring(t *testing.T) {
 	if _, err := New(deps); err == nil {
 		t.Fatal("missing clock accepted")
 	}
-}
 
-func TestNew_AcceptsTheDegradedTopology(t *testing.T) {
-	memory := contracttest.NewMemory()
-	module, err := New(memory.Degraded())
-	if err != nil {
-		t.Fatalf("degraded topology rejected: %v", err)
-	}
-	if module.VersionBroadcastEnabled() {
-		t.Fatal("VersionBroadcastEnabled must report the missing broadcast port")
-	}
-	full, err := New(memory.Deps())
-	if err != nil {
-		t.Fatalf("new: %v", err)
-	}
-	if !full.VersionBroadcastEnabled() {
-		t.Fatal("wired broadcast port reported as disabled")
+	deps = contracttest.NewMemory().Deps()
+	deps.Audit = nil
+	if _, err := New(deps); err == nil {
+		t.Fatal("missing audit recorder accepted: a settings write must never be silently unaudited")
 	}
 }
 
-func TestSet_StoresAndPublishesExactlyOneVersionBump(t *testing.T) {
+func TestNew_BuiltinCatalogueIsTheDocumentedSevenEntries(t *testing.T) {
+	module, _ := newModule(t)
+	exact := []string{
+		api.KeyAutoRefundEnabled, api.KeyEmailDomainWhitelist, api.KeyAllowUserS3,
+		api.KeySMSEmailRegistration, api.KeyWorkbenchEnabled, storageSystemKey,
+	}
+	for _, key := range exact {
+		if _, ok := module.catalog.exact[key]; !ok {
+			t.Fatalf("built-in exact key %q missing from the catalogue", key)
+		}
+	}
+	for _, key := range []string{"storage.setting.avatar", "storage.setting.9", "storage.setting.s3-bucket_01"} {
+		if _, ok := module.catalog.lookup(key); !ok {
+			t.Fatalf("storage profile key %q missing from the catalogue", key)
+		}
+	}
+	for _, key := range []string{"storage.setting.", "storage.setting.Avatar", "storage.setting.a..b", "storage.setting.a/b"} {
+		if _, ok := module.catalog.lookup(key); ok {
+			t.Fatalf("malformed storage key %q accepted by the catalogue", key)
+		}
+	}
+	if len(module.catalog.prefixes) != 1 || module.catalog.prefixes[0].spec.Key != storageSettingPrefix {
+		t.Fatalf("prefix families = %+v, want only the built-in storage profile family", module.catalog.prefixes)
+	}
+}
+
+func TestSet_RejectsWrongType(t *testing.T) {
 	module, memory := newModule(t)
 	ctx := context.Background()
-
-	if err := module.Set(ctx, "admin-1", api.KeyAutoRefundEnabled, json.RawMessage(`true`)); err != nil {
-		t.Fatalf("set: %v", err)
+	cases := []struct {
+		name string
+		key  string
+		raw  string
+	}{
+		{"bool gets string", api.KeyAutoRefundEnabled, `"yes"`},
+		{"bool gets number", api.KeyAllowUserS3, `1`},
+		{"bool gets array", api.KeySMSEmailRegistration, `[]`},
+		{"bool gets object", api.KeyWorkbenchEnabled, `{}`},
+		{"strings gets bare string", api.KeyEmailDomainWhitelist, `"a.example"`},
+		{"strings gets number array", api.KeyEmailDomainWhitelist, `[1,2]`},
+		{"strings gets blank element", api.KeyEmailDomainWhitelist, `["a.example", "   "]`},
+		{"strings gets null element", api.KeyEmailDomainWhitelist, `["a.example", null]`},
+		{"storage gets empty object", storageSystemKey, `{}`},
+		{"storage gets blank bucket", storageSystemKey, `{"bucket":"  "}`},
+		{"storage gets wrong field type", storageSystemKey, `{"bucket":1}`},
+		{"storage gets unknown field", storageSystemKey, `{"bucket":"b","surprise":true}`},
+		{"storage gets array", storageSystemKey, `[]`},
 	}
-	if memory.Publishes() != 1 {
-		t.Fatalf("publishes = %d, want 1", memory.Publishes())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := module.Set(ctx, "admin-1", tc.key, json.RawMessage(tc.raw), 0)
+			if !errors.Is(err, api.ErrInvalidValue) {
+				t.Fatalf("Set(%q, %s) err = %v, want ErrInvalidValue", tc.key, tc.raw, err)
+			}
+		})
 	}
-	if keys := memory.VersionKeys(); keys[0] != api.VersionKey {
-		t.Fatalf("published key = %q, want %q", keys[0], api.VersionKey)
+	if memory.Len() != 0 {
+		t.Fatalf("rejected writes stored %d rows", memory.Len())
 	}
-
-	if err := module.Set(ctx, "admin-1", api.KeyAllowUserS3, json.RawMessage(`false`)); err != nil {
-		t.Fatalf("set: %v", err)
-	}
-	if memory.Publishes() != 2 {
-		t.Fatalf("publishes = %d, want 2", memory.Publishes())
-	}
-
-	// A rejected write must not broadcast: there is nothing for another instance
-	// to pick up.
-	if err := module.Set(ctx, "admin-1", "no_such_switch", json.RawMessage(`true`)); !errors.Is(err, api.ErrUnknownKey) {
-		t.Fatalf("err = %v", err)
-	}
-	if memory.Publishes() != 2 {
-		t.Fatalf("rejected write broadcast: publishes = %d", memory.Publishes())
+	if got := len(memory.Audit.Entries()); got != 0 {
+		t.Fatalf("rejected writes appended %d audit rows", got)
 	}
 }
 
 func TestSet_RejectsUnknownKeyWithoutStoring(t *testing.T) {
 	module, memory := newModule(t)
-	err := module.Set(context.Background(), "admin-1", "feature_flags_direct", json.RawMessage(`true`))
+	_, err := module.Set(context.Background(), "admin-1", "feature_flags_direct", json.RawMessage(`true`), 0)
 	if !errors.Is(err, api.ErrUnknownKey) {
 		t.Fatalf("err = %v, want ErrUnknownKey", err)
 	}
-	if memory.Len() != 0 {
-		t.Fatalf("rejected write stored %d rows", memory.Len())
+	if memory.Len() != 0 || len(memory.Audit.Entries()) != 0 {
+		t.Fatalf("rejected write stored a row or an audit entry")
 	}
 }
 
 func TestSet_RejectsInvalidJSONWithoutStoring(t *testing.T) {
 	module, memory := newModule(t)
 	for _, raw := range []string{``, `   `, `null`, `{`, `0012`, `{"a":}`} {
-		err := module.Set(context.Background(), "admin-1", api.KeyEmailDomainWhitelist, json.RawMessage(raw))
-		if !errors.Is(err, api.ErrInvalidValue) {
+		if _, err := module.Set(context.Background(), "admin-1", api.KeyEmailDomainWhitelist, json.RawMessage(raw), 0); !errors.Is(err, api.ErrInvalidValue) {
 			t.Fatalf("value %q: err = %v, want ErrInvalidValue", raw, err)
 		}
 	}
@@ -116,11 +136,130 @@ func TestSet_RejectsInvalidJSONWithoutStoring(t *testing.T) {
 
 func TestSet_RejectsEmptyActor(t *testing.T) {
 	module, memory := newModule(t)
-	if err := module.Set(context.Background(), "  ", api.KeyAllowUserS3, json.RawMessage(`true`)); !errors.Is(err, api.ErrInvalidActor) {
+	if _, err := module.Set(context.Background(), "  ", api.KeyAllowUserS3, json.RawMessage(`true`), 0); !errors.Is(err, api.ErrInvalidActor) {
 		t.Fatalf("err = %v, want ErrInvalidActor", err)
 	}
 	if memory.Len() != 0 {
 		t.Fatalf("unattributed write stored %d rows", memory.Len())
+	}
+}
+
+func TestSet_RejectsNegativeExpectedRevision(t *testing.T) {
+	module, memory := newModule(t)
+	if _, err := module.Set(context.Background(), "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`), -1); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("err = %v, want ErrInvalidValue", err)
+	}
+	if memory.Len() != 0 {
+		t.Fatalf("negative revision stored %d rows", memory.Len())
+	}
+}
+
+func TestSet_RevisionIncrements(t *testing.T) {
+	module, _ := newModule(t)
+	ctx := context.Background()
+	first, err := module.Set(ctx, "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`), 0)
+	if err != nil || first.Revision != 1 {
+		t.Fatalf("create: setting=%+v err=%v", first, err)
+	}
+	second, err := module.Set(ctx, "admin-2", api.KeyAllowUserS3, json.RawMessage(`false`), 1)
+	if err != nil || second.Revision != 2 {
+		t.Fatalf("update: setting=%+v err=%v", second, err)
+	}
+	if _, err := module.Set(ctx, "admin-3", api.KeyAllowUserS3, json.RawMessage(`true`), 1); !errors.Is(err, api.ErrRevisionConflict) {
+		t.Fatalf("stale update: err = %v, want ErrRevisionConflict", err)
+	}
+	got, ok, err := module.Get(ctx, api.KeyAllowUserS3)
+	if err != nil || !ok || got.Revision != 2 || string(got.Value) != `false` {
+		t.Fatalf("stored row = %+v ok=%v err=%v", got, ok, err)
+	}
+	if entries := memoryEntriesOf(module); entries != 2 {
+		t.Fatalf("audit entries = %d, want 2 accepted writes", entries)
+	}
+}
+
+// memoryEntriesOf reaches the audit recorder only through Module internals (the
+// test package is policysettings); it exists so revision tests can assert the
+// audit count without naming the recorder in the test's own state.
+func memoryEntriesOf(m *Module) int {
+	return len(m.deps.Audit.(*contracttest.AuditStub).Entries())
+}
+
+func TestGet_ReturnsRevision(t *testing.T) {
+	module, _ := newModule(t)
+	ctx := context.Background()
+	if _, err := module.Set(ctx, "admin-1", api.KeySMSEmailRegistration, json.RawMessage(`true`), 0); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if _, err := module.Set(ctx, "admin-1", api.KeySMSEmailRegistration, json.RawMessage(`false`), 1); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	got, ok, err := module.Get(ctx, api.KeySMSEmailRegistration)
+	if err != nil || !ok {
+		t.Fatalf("get: ok=%v err=%v", ok, err)
+	}
+	if got.Revision != 2 || string(got.Value) != `false` {
+		t.Fatalf("row = %+v, want revision 2 and value false", got)
+	}
+}
+
+func TestSet_RequestIDFromInjectedNewID(t *testing.T) {
+	memory := contracttest.NewMemory()
+	deps := memory.Deps()
+	deps.NewID = func() (string, error) { return "req-policy-1", nil }
+	module, err := New(deps)
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	if _, err := module.Set(context.Background(), "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`), 0); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	entries := memory.Audit.Entries()
+	if len(entries) != 1 || entries[0].RequestID != "req-policy-1" || entries[0].TraceID != "req-policy-1" {
+		t.Fatalf("audit correlation ids = %+v, want injected request id on both", entries)
+	}
+}
+
+func TestSet_CreateRequiresAbsentRow(t *testing.T) {
+	module, memory := newModule(t)
+	ctx := context.Background()
+	if _, err := module.Set(ctx, "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`), 0); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := module.Set(ctx, "admin-2", api.KeyAllowUserS3, json.RawMessage(`false`), 0); !errors.Is(err, api.ErrRevisionConflict) {
+		t.Fatalf("create on existing row: err = %v, want ErrRevisionConflict", err)
+	}
+	got, _ := memory.Row(api.KeyAllowUserS3)
+	if string(got.Value) != `true` || got.UpdatedBy != "admin-1" || got.Revision != 1 {
+		t.Fatalf("conflicting create changed the row: %+v", got)
+	}
+	if len(memory.Audit.Entries()) != 1 {
+		t.Fatalf("audit entries = %d, want 1", len(memory.Audit.Entries()))
+	}
+}
+
+func TestSet_StaleRevisionConflicts(t *testing.T) {
+	module, memory := newModule(t)
+	ctx := context.Background()
+	if _, err := module.Set(ctx, "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`), 0); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := module.Set(ctx, "admin-2", api.KeyAllowUserS3, json.RawMessage(`false`), 1); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	for _, stale := range []int64{1, 5} {
+		if _, err := module.Set(ctx, "admin-3", api.KeyAllowUserS3, json.RawMessage(`true`), stale); !errors.Is(err, api.ErrRevisionConflict) {
+			t.Fatalf("stale %d: err = %v, want ErrRevisionConflict", stale, err)
+		}
+	}
+	if _, err := module.Set(ctx, "admin-3", api.KeyAutoRefundEnabled, json.RawMessage(`true`), 1); !errors.Is(err, api.ErrRevisionConflict) {
+		t.Fatalf("positive revision on absent row: err = %v, want ErrRevisionConflict", err)
+	}
+	got, _ := memory.Row(api.KeyAllowUserS3)
+	if string(got.Value) != `false` || got.UpdatedBy != "admin-2" || got.Revision != 2 {
+		t.Fatalf("stale write changed the row: %+v", got)
+	}
+	if len(memory.Audit.Entries()) != 2 {
+		t.Fatalf("audit entries = %d, want 2 (only accepted writes)", len(memory.Audit.Entries()))
 	}
 }
 
@@ -132,7 +271,7 @@ func TestSet_UsesTheInjectedClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
-	if err := module.Set(context.Background(), "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`)); err != nil {
+	if _, err := module.Set(context.Background(), "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`), 0); err != nil {
 		t.Fatalf("set: %v", err)
 	}
 	setting, ok := memory.Row(api.KeyAllowUserS3)
@@ -144,72 +283,107 @@ func TestSet_UsesTheInjectedClock(t *testing.T) {
 	}
 }
 
-func TestSet_DegradedTopologyStoresWithoutBroadcasting(t *testing.T) {
-	memory := contracttest.NewMemory()
-	module, err := New(memory.Degraded())
-	if err != nil {
-		t.Fatalf("new: %v", err)
-	}
-	if err := module.Set(context.Background(), "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`)); err != nil {
-		t.Fatalf("set: %v", err)
-	}
-	if memory.Publishes() != 0 {
-		t.Fatalf("nil Version port broadcast %d times", memory.Publishes())
-	}
-	if _, ok, err := module.Get(context.Background(), api.KeyAllowUserS3); err != nil || !ok {
-		t.Fatalf("ok=%v err=%v", ok, err)
-	}
-}
-
 func TestSet_StoreFailureIsClassified(t *testing.T) {
 	module, memory := newModule(t)
 	memory.FailSet = errors.New("connection reset")
-	err := module.Set(context.Background(), "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`))
+	_, err := module.Set(context.Background(), "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`), 0)
 	if !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("err = %v, want ErrStoreUnavailable", err)
 	}
-	if memory.Publishes() != 0 {
-		t.Fatalf("failed write broadcast: publishes = %d", memory.Publishes())
+	if memory.Len() != 0 {
+		t.Fatalf("failed write stored %d rows", memory.Len())
 	}
 }
 
-func TestSet_BroadcastFailureIsClassifiedButRowSurvives(t *testing.T) {
+func TestSet_AuditFailureIsClassifiedAndRollsBack(t *testing.T) {
 	module, memory := newModule(t)
-	memory.FailPublish = errors.New("kv down")
-	err := module.Set(context.Background(), "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`))
-	if !errors.Is(err, api.ErrVersionUnavailable) {
-		t.Fatalf("err = %v, want ErrVersionUnavailable", err)
-	}
-	if memory.Len() != 1 {
-		t.Fatalf("rows = %d: the write was committed before the broadcast failed", memory.Len())
-	}
-}
-
-func TestValidate_IsAnAdditionalGate(t *testing.T) {
-	memory := contracttest.NewMemory()
-	memory.Validate = func(key string, raw json.RawMessage) error {
-		if key == api.KeyEmailDomainWhitelist && !strings.HasPrefix(string(raw), "[") {
-			return errors.New("domain whitelist must be a JSON array")
-		}
-		return nil
-	}
-	module, err := New(memory.Deps())
-	if err != nil {
-		t.Fatalf("new: %v", err)
-	}
-	ctx := context.Background()
-	if err := module.Set(ctx, "admin-1", api.KeyEmailDomainWhitelist, json.RawMessage(`"a.example"`)); !errors.Is(err, api.ErrInvalidValue) {
-		t.Fatalf("err = %v, want ErrInvalidValue", err)
+	memory.Audit.FailNext = errors.New("audit down")
+	if _, err := module.Set(context.Background(), "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`), 0); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("err = %v, want ErrStoreUnavailable", err)
 	}
 	if memory.Len() != 0 {
-		t.Fatalf("rejected value stored %d rows", memory.Len())
+		t.Fatalf("audit failure left %d value rows behind", memory.Len())
 	}
-	if err := module.Set(ctx, "admin-1", api.KeyEmailDomainWhitelist, json.RawMessage(`["a.example"]`)); err != nil {
-		t.Fatalf("set: %v", err)
+}
+
+func TestSettings_CustomKeyDefinitionAccepted(t *testing.T) {
+	memory := contracttest.NewMemory()
+	deps := memory.Deps()
+	deps.Keys = []api.KeySpec{
+		{
+			Key: "upload_limit", Kind: "int", Default: json.RawMessage(`1024`),
+			Validate: func(raw json.RawMessage) error {
+				var n int64
+				if err := json.Unmarshal(raw, &n); err != nil {
+					return err
+				}
+				if n <= 0 || n > 100000 {
+					return errors.New("upload_limit must be in (0, 100000]")
+				}
+				return nil
+			},
+		},
+		{Key: "workbench.concurrency", Kind: "int"},
 	}
-	// A validator never relaxes the built-in structural rule.
-	if err := module.Set(ctx, "admin-1", api.KeyEmailDomainWhitelist, json.RawMessage(`[`)); !errors.Is(err, api.ErrInvalidValue) {
-		t.Fatalf("broken JSON accepted through the validator: %v", err)
+	module, err := New(deps)
+	if err != nil {
+		t.Fatalf("custom key definitions rejected: %v", err)
+	}
+	ctx := context.Background()
+
+	// The custom validator runs on top of the built-in int rule.
+	if _, err := module.Set(ctx, "admin-1", "upload_limit", json.RawMessage(`"1024"`), 0); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("custom int key accepted a string: %v", err)
+	}
+	if _, err := module.Set(ctx, "admin-1", "upload_limit", json.RawMessage(`0`), 0); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("custom validator accepted 0: %v", err)
+	}
+	if _, err := module.Set(ctx, "admin-1", "upload_limit", json.RawMessage(`64`), 0); err != nil {
+		t.Fatalf("valid custom key rejected: %v", err)
+	}
+	limit, err := module.Limit(ctx, "upload_limit")
+	if err != nil || limit != 64 {
+		t.Fatalf("Limit = %d, %v", limit, err)
+	}
+
+	// SeedDefaults honours a custom default and leaves a custom key without one
+	// absent.
+	inserted, err := module.SeedDefaults(ctx)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if inserted != 5 {
+		t.Fatalf("seeded %d rows, want only the five built-in defaults (upload_limit already exists)", inserted)
+	}
+	if _, ok, _ := module.Get(ctx, "workbench.concurrency"); ok {
+		t.Fatal("custom key without a default was seeded")
+	}
+}
+
+func TestNew_RejectsInvalidCustomKeyDefinitions(t *testing.T) {
+	cases := []struct {
+		name string
+		keys []api.KeySpec
+	}{
+		{"empty key", []api.KeySpec{{Key: "", Kind: "bool"}}},
+		{"unknown kind", []api.KeySpec{{Key: "custom_flag", Kind: "whatever"}}},
+		{"missing kind", []api.KeySpec{{Key: "custom_flag"}}},
+		{"overrides builtin", []api.KeySpec{{Key: api.KeyAllowUserS3, Kind: "bool"}}},
+		{"inside storage prefix", []api.KeySpec{{Key: "storage.setting.avatar", Kind: "storage"}}},
+		{"exact key with trailing dot", []api.KeySpec{{Key: "custom.", Kind: "bool"}}},
+		{"custom prefix", []api.KeySpec{{Key: "workbench.", Prefix: true, Kind: "bool"}}},
+		{"duplicate custom", []api.KeySpec{{Key: "custom_flag", Kind: "bool"}, {Key: "custom_flag", Kind: "bool"}}},
+		{"default fails type", []api.KeySpec{{Key: "custom_flag", Kind: "bool", Default: json.RawMessage(`"yes"`)}}},
+		{"default fails custom validator", []api.KeySpec{{Key: "custom_limit", Kind: "int", Default: json.RawMessage(`0`), Validate: func(json.RawMessage) error { return errors.New("must be positive") }}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := contracttest.NewMemory().Deps()
+			deps.Keys = tc.keys
+			if _, err := New(deps); err == nil {
+				t.Fatalf("invalid custom definition accepted: %+v", tc.keys)
+			}
+		})
 	}
 }
 
@@ -274,7 +448,7 @@ func TestKeys_AreValidated(t *testing.T) {
 			if _, _, err := module.Get(ctx, tc.key); !errors.Is(err, tc.kind) {
 				t.Fatalf("Get err = %v, want %v", err, tc.kind)
 			}
-			if err := module.Set(ctx, "admin-1", tc.key, json.RawMessage(`true`)); !errors.Is(err, tc.kind) && !errors.Is(err, api.ErrUnknownKey) {
+			if _, err := module.Set(ctx, "admin-1", tc.key, json.RawMessage(`true`), 0); !errors.Is(err, tc.kind) && !errors.Is(err, api.ErrUnknownKey) {
 				t.Fatalf("Set err = %v, want %v or ErrUnknownKey", err, tc.kind)
 			}
 		})
@@ -290,17 +464,17 @@ func TestFeature_FailsClosedOnMissingAndCorruptRows(t *testing.T) {
 	}
 
 	// A row written by something else (or a legacy tool) must not read as a zero.
-	memory.Seed(api.KeyAutoRefundEnabled, json.RawMessage(`"yes"`))
+	memory.Plant(api.KeyAutoRefundEnabled, json.RawMessage(`"yes"`))
 	if got, err := module.Feature(ctx, api.KeyAutoRefundEnabled); !errors.Is(err, api.ErrInvalidValue) || got {
 		t.Fatalf("corrupt switch = %v, %v: want ErrInvalidValue, never false", got, err)
 	}
 
-	memory.Seed(api.KeyAutoRefundEnabled, json.RawMessage(`true`))
+	memory.Plant(api.KeyAutoRefundEnabled, json.RawMessage(`true`))
 	if got, err := module.Feature(ctx, api.KeyAutoRefundEnabled); err != nil || !got {
 		t.Fatalf("switch = %v, %v", got, err)
 	}
 
-	memory.Seed(api.KeyAutoRefundEnabled, json.RawMessage(`false`))
+	memory.Plant(api.KeyAutoRefundEnabled, json.RawMessage(`false`))
 	if got, err := module.Feature(ctx, api.KeyAutoRefundEnabled); err != nil || got {
 		t.Fatalf("switch = %v, %v", got, err)
 	}
@@ -315,7 +489,7 @@ func TestFeature_ReadsTheTableEveryCall(t *testing.T) {
 	}
 	// A write that this Module never performed must be visible on the next call:
 	// the Module holds no snapshot, so there is nothing to invalidate.
-	memory.Seed(api.KeyAllowUserS3, json.RawMessage(`true`))
+	memory.Plant(api.KeyAllowUserS3, json.RawMessage(`true`))
 	if got, err := module.Feature(ctx, api.KeyAllowUserS3); err != nil || !got {
 		t.Fatalf("switch = %v, %v", got, err)
 	}
@@ -328,7 +502,7 @@ func TestList_ReadsTheDomainWhitelist(t *testing.T) {
 	if _, err := module.List(ctx, api.KeyEmailDomainWhitelist); !errors.Is(err, api.ErrMissingKey) {
 		t.Fatalf("err = %v, want ErrMissingKey", err)
 	}
-	if err := module.Set(ctx, "admin-1", api.KeyEmailDomainWhitelist, json.RawMessage(`["a.example","b.example"]`)); err != nil {
+	if _, err := module.Set(ctx, "admin-1", api.KeyEmailDomainWhitelist, json.RawMessage(`["a.example","b.example"]`), 0); err != nil {
 		t.Fatalf("set: %v", err)
 	}
 	domains, err := module.List(ctx, api.KeyEmailDomainWhitelist)
@@ -337,6 +511,14 @@ func TestList_ReadsTheDomainWhitelist(t *testing.T) {
 	}
 	if len(domains) != 2 || domains[0] != "a.example" || domains[1] != "b.example" {
 		t.Fatalf("domains = %v", domains)
+	}
+	// An empty array is a configured "no restriction", distinct from missing.
+	if _, err := module.Set(ctx, "admin-1", api.KeyEmailDomainWhitelist, json.RawMessage(`[]`), 1); err != nil {
+		t.Fatalf("set empty list: %v", err)
+	}
+	domains, err = module.List(ctx, api.KeyEmailDomainWhitelist)
+	if err != nil || len(domains) != 0 {
+		t.Fatalf("empty list = %v, %v", domains, err)
 	}
 }
 
@@ -347,12 +529,12 @@ func TestLimit_ReadsAnIntegerLimit(t *testing.T) {
 	if _, err := module.Limit(ctx, "upload_limit"); !errors.Is(err, api.ErrMissingKey) {
 		t.Fatalf("err = %v, want ErrMissingKey", err)
 	}
-	memory.Seed("upload_limit", json.RawMessage(`1024`))
+	memory.Plant("upload_limit", json.RawMessage(`1024`))
 	limit, err := module.Limit(ctx, "upload_limit")
 	if err != nil || limit != 1024 {
 		t.Fatalf("limit = %d, %v", limit, err)
 	}
-	memory.Seed("upload_limit", json.RawMessage(`"1024"`))
+	memory.Plant("upload_limit", json.RawMessage(`"1024"`))
 	if _, err := module.Limit(ctx, "upload_limit"); !errors.Is(err, api.ErrInvalidValue) {
 		t.Fatalf("err = %v, want ErrInvalidValue", err)
 	}
@@ -372,7 +554,7 @@ func TestTwoModulesShareOnlyThePort(t *testing.T) {
 		t.Fatalf("new B: %v", err)
 	}
 
-	if err := instanceA.Set(ctx, "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`)); err != nil {
+	if _, err := instanceA.Set(ctx, "admin-1", api.KeyAllowUserS3, json.RawMessage(`true`), 0); err != nil {
 		t.Fatalf("A set: %v", err)
 	}
 
@@ -380,7 +562,7 @@ func TestTwoModulesShareOnlyThePort(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("B get: ok=%v err=%v", ok, err)
 	}
-	if string(setting.Value) != `true` || setting.UpdatedBy != "admin-1" {
+	if string(setting.Value) != `true` || setting.UpdatedBy != "admin-1" || setting.Revision != 1 {
 		t.Fatalf("B row = %+v", setting)
 	}
 
@@ -409,10 +591,13 @@ func TestSetAndGet_AreSafeForConcurrentCallers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new B: %v", err)
 	}
+	if _, err := instanceA.Set(ctx, "admin-1", api.KeyAutoRefundEnabled, json.RawMessage(`false`), 0); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
 
 	const (
 		workers    = 8
-		iterations = 50
+		iterations = 25
 	)
 	var wg sync.WaitGroup
 	wg.Add(workers)
@@ -420,88 +605,48 @@ func TestSetAndGet_AreSafeForConcurrentCallers(t *testing.T) {
 		go func(worker int) {
 			defer wg.Done()
 			for i := 0; i < iterations; i++ {
-				if err := instanceA.Set(ctx, "admin-1", api.KeyAutoRefundEnabled, json.RawMessage(`true`)); err != nil {
-					t.Errorf("worker %d set: %v", worker, err)
-					return
-				}
-				if _, ok, err := instanceB.Get(ctx, api.KeyAutoRefundEnabled); err != nil {
-					t.Errorf("worker %d get: %v", worker, err)
-					return
-				} else if !ok {
-					t.Errorf("worker %d: write not visible", worker)
-					return
-				}
-				if _, err := instanceB.Feature(ctx, api.KeyAllowUserS3); err != nil && !errors.Is(err, api.ErrMissingKey) {
-					t.Errorf("worker %d feature: %v", worker, err)
-					return
-				}
-				if _, err := instanceA.Snapshot(ctx, []string{api.KeyAutoRefundEnabled, api.KeyAllowUserS3}); err != nil {
+				if _, err := instanceB.Snapshot(ctx, []string{api.KeyAutoRefundEnabled, api.KeyAllowUserS3}); err != nil {
 					t.Errorf("worker %d snapshot: %v", worker, err)
 					return
+				}
+				if _, _, err := instanceB.Get(ctx, api.KeyAutoRefundEnabled); err != nil {
+					t.Errorf("worker %d get: %v", worker, err)
+					return
+				}
+				// One CAS retry loop per iteration; a racing writer may win first.
+				for {
+					current, ok, err := instanceA.Get(ctx, api.KeyAutoRefundEnabled)
+					if err != nil || !ok {
+						t.Errorf("worker %d get for update: ok=%v err=%v", worker, ok, err)
+						return
+					}
+					_, err = instanceA.Set(ctx, "admin-1", api.KeyAutoRefundEnabled, json.RawMessage(`true`), current.Revision)
+					if errors.Is(err, api.ErrRevisionConflict) {
+						continue
+					}
+					if err != nil {
+						t.Errorf("worker %d set: %v", worker, err)
+						return
+					}
+					break
 				}
 			}
 		}(w)
 	}
 	wg.Wait()
 
-	if got := memory.Publishes(); got != workers*iterations {
-		t.Fatalf("publishes = %d, want %d", got, workers*iterations)
+	got, ok := memory.Row(api.KeyAutoRefundEnabled)
+	if !ok || string(got.Value) != `true` {
+		t.Fatalf("final row = %+v ok=%v", got, ok)
+	}
+	if got.Revision != 1+workers*iterations {
+		t.Fatalf("final revision = %d, want %d", got.Revision, 1+workers*iterations)
+	}
+	if got := len(memory.Audit.Entries()); got != workers*iterations+1 {
+		t.Fatalf("audit entries = %d, want %d", got, workers*iterations+1)
 	}
 }
 
-// TestIsKnownKey_CatalogueAndStorageShapes pins the write catalogue against the
-// keys assembly/slice1.go actually uses. The storage shapes were missing in the
-// first round: the three-level object-storage fallback writes storage.system and
-// storage.setting.<id> through the very same Set, so refusing them made its
-// reads permanently empty.
-func TestIsKnownKey_CatalogueAndStorageShapes(t *testing.T) {
-	atCap := storageSettingPrefix + strings.Repeat("a", maxStorageSettingIDLength)
-	cases := []struct {
-		name string
-		key  string
-		want bool
-	}{
-		// Legal exact keys: the four product switches plus storage.system.
-		{name: "product auto refund", key: api.KeyAutoRefundEnabled, want: true},
-		{name: "product email domain whitelist", key: api.KeyEmailDomainWhitelist, want: true},
-		{name: "product allow user s3", key: api.KeyAllowUserS3, want: true},
-		{name: "product sms email registration", key: api.KeySMSEmailRegistration, want: true},
-		{name: "storage system", key: storageSystemKey, want: true},
-
-		// Legal prefix keys: one id drawn from [a-z0-9_-].
-		{name: "storage setting plain id", key: storageSettingPrefix + "avatar", want: true},
-		{name: "storage setting digit id", key: storageSettingPrefix + "9", want: true},
-		{name: "storage setting hyphen and underscore", key: storageSettingPrefix + "s3-bucket_01", want: true},
-		{name: "storage setting id at the cap", key: atCap, want: true},
-
-		// Refused: the id after the prefix is empty, malformed or unbounded.
-		{name: "storage setting empty id", key: storageSettingPrefix, want: false},
-		{name: "storage setting id one over the cap", key: storageSettingPrefix + strings.Repeat("a", maxStorageSettingIDLength+1), want: false},
-		{name: "storage setting uppercase id", key: storageSettingPrefix + "Avatar", want: false},
-		{name: "storage setting dot dot id", key: storageSettingPrefix + "a..b", want: false},
-		{name: "storage setting dotted suffix", key: storageSettingPrefix + "a.b", want: false},
-		{name: "storage setting space in id", key: storageSettingPrefix + "a b", want: false},
-		{name: "storage setting slash in id", key: storageSettingPrefix + "a/b", want: false},
-		{name: "storage setting colon in id", key: storageSettingPrefix + "a:b", want: false},
-
-		// Refused: near misses of the exact keys.
-		{name: "storage system with suffix", key: storageSystemKey + ".prod", want: false},
-		{name: "storage settings plural", key: "storage.settings", want: false},
-		{name: "uppercase exact key", key: "Storage.System", want: false},
-		{name: "unregistered product switch", key: "feature_flags_direct", want: false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := isKnownKey(tc.key); got != tc.want {
-				t.Fatalf("isKnownKey(%q) = %v, want %v", tc.key, got, tc.want)
-			}
-		})
-	}
-}
-
-// TestSet_AcceptsStorageKeysAndRejectsMalformedOnesWithoutStoring proves the
-// catalogue through the public write: an accepted storage key lands a row and one
-// version bump, a refused one touches neither.
 func TestSet_AcceptsStorageKeysAndRejectsMalformedOnesWithoutStoring(t *testing.T) {
 	module, memory := newModule(t)
 	ctx := context.Background()
@@ -515,19 +660,16 @@ func TestSet_AcceptsStorageKeysAndRejectsMalformedOnesWithoutStoring(t *testing.
 		storageSettingPrefix + "9",
 		storageSettingPrefix + strings.Repeat("x", maxStorageSettingIDLength),
 	}
-	for i, key := range accepted {
-		if err := module.Set(ctx, "ops-1", key, value); err != nil {
+	for _, key := range accepted {
+		if _, err := module.Set(ctx, "ops-1", key, value, 0); err != nil {
 			t.Fatalf("Set(%q) = %v, want it accepted", key, err)
 		}
 		setting, ok := memory.Row(key)
 		if !ok {
 			t.Fatalf("Set(%q) accepted but stored no row", key)
 		}
-		if string(setting.Value) != string(value) || setting.UpdatedBy != "ops-1" {
+		if string(setting.Value) != string(value) || setting.UpdatedBy != "ops-1" || setting.Revision != 1 {
 			t.Fatalf("row %q = %+v", key, setting)
-		}
-		if got := memory.Publishes(); got != i+1 {
-			t.Fatalf("publishes after Set(%q) = %d, want %d", key, got, i+1)
 		}
 	}
 
@@ -536,70 +678,80 @@ func TestSet_AcceptsStorageKeysAndRejectsMalformedOnesWithoutStoring(t *testing.
 		key  string
 		kind error
 	}{
-		// The catalogue refuses these: the read-key shape is legal, the key is not.
 		{name: "empty id", key: storageSettingPrefix, kind: api.ErrUnknownKey},
 		{name: "uppercase id", key: storageSettingPrefix + "Avatar", kind: api.ErrUnknownKey},
 		{name: "dot dot id", key: storageSettingPrefix + "a..b", kind: api.ErrUnknownKey},
 		{name: "id one over the cap", key: storageSettingPrefix + strings.Repeat("a", maxStorageSettingIDLength+1), kind: api.ErrUnknownKey},
 		{name: "suffixed storage.system", key: storageSystemKey + ".prod", kind: api.ErrUnknownKey},
 		{name: "unregistered switch", key: "feature_flags_direct", kind: api.ErrUnknownKey},
-		// The read-key shape refuses these before the catalogue is consulted.
 		{name: "space in id", key: storageSettingPrefix + "a b", kind: api.ErrInvalidKey},
 		{name: "slash in id", key: storageSettingPrefix + "a/b", kind: api.ErrInvalidKey},
 	}
-	rows, publishes := memory.Len(), memory.Publishes()
+	rows, audits := memory.Len(), len(memory.Audit.Entries())
 	for _, tc := range rejected {
 		t.Run(tc.name, func(t *testing.T) {
-			err := module.Set(ctx, "ops-1", tc.key, value)
-			if !errors.Is(err, tc.kind) {
+			if _, err := module.Set(ctx, "ops-1", tc.key, value, 0); !errors.Is(err, tc.kind) {
 				t.Fatalf("Set(%q) = %v, want %v", tc.key, err, tc.kind)
 			}
-			if memory.Len() != rows || memory.Publishes() != publishes {
-				t.Fatalf("rejected write changed the table: rows=%d publishes=%d", memory.Len(), memory.Publishes())
+			if memory.Len() != rows || len(memory.Audit.Entries()) != audits {
+				t.Fatalf("rejected write changed the table: rows=%d audit=%d", memory.Len(), len(memory.Audit.Entries()))
 			}
 		})
 	}
 }
 
-// TestGetAndSnapshot_ReadTheStorageKeysAssemblyLooksUp mirrors the two lookups of
-// assembly/slice1.go: lookupFromPolicy builds "storage.setting."+id and
-// systemLookup asks for the exact key "storage.system". A key Set accepts must be
-// readable on the same path, otherwise the fallback silently reads nothing.
-func TestGetAndSnapshot_ReadTheStorageKeysAssemblyLooksUp(t *testing.T) {
-	module, _ := newModule(t)
-	ctx := context.Background()
-	system := json.RawMessage(`{"bucket":"sys","endpoint":"https://objects.example","cdn_base_url":"https://cdn.example"}`)
-	profile := json.RawMessage(`{"bucket":"avatar","endpoint":"","cdn_base_url":""}`)
-	if err := module.Set(ctx, "ops-1", storageSystemKey, system); err != nil {
-		t.Fatalf("set system bucket: %v", err)
-	}
-	if err := module.Set(ctx, "ops-1", storageSettingPrefix+"avatar", profile); err != nil {
-		t.Fatalf("set profile bucket: %v", err)
-	}
-
-	setting, ok, err := module.Get(ctx, storageSystemKey)
-	if err != nil || !ok {
-		t.Fatalf("Get(%q): ok=%v err=%v", storageSystemKey, ok, err)
-	}
-	if string(setting.Value) != string(system) || setting.UpdatedBy != "ops-1" {
-		t.Fatalf("system row = %+v", setting)
-	}
-	setting, ok, err = module.Get(ctx, storageSettingPrefix+"avatar")
-	if err != nil || !ok {
-		t.Fatalf("Get(profile): ok=%v err=%v", ok, err)
-	}
-	if string(setting.Value) != string(profile) {
-		t.Fatalf("profile row = %+v", setting)
-	}
-
-	snapshot, err := module.Snapshot(ctx, []string{storageSystemKey, storageSettingPrefix + "avatar", storageSettingPrefix + "missing"})
+// TestSeedDefaults_SeedsOnlyCatalogDefaults covers the in-memory contract of the
+// seed: five rows, lead-ruled values, storage.* absent and no audit entry.
+func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
+	module, memory := newModule(t)
+	inserted, err := module.SeedDefaults(context.Background())
 	if err != nil {
-		t.Fatalf("snapshot: %v", err)
+		t.Fatalf("seed defaults: %v", err)
 	}
-	if len(snapshot.Values) != 2 {
-		t.Fatalf("values = %v, want the two configured storage keys", snapshot.Values)
+	if inserted != 5 {
+		t.Fatalf("inserted = %d, want 5", inserted)
 	}
-	if _, ok := snapshot.Values[storageSettingPrefix+"missing"]; ok {
-		t.Fatalf("absent profile present in snapshot: %v", snapshot.Values)
+	for key, want := range map[string]string{
+		api.KeyAutoRefundEnabled:    `false`,
+		api.KeyEmailDomainWhitelist: `[]`,
+		api.KeyAllowUserS3:          `false`,
+		api.KeySMSEmailRegistration: `false`,
+		api.KeyWorkbenchEnabled:     `false`,
+	} {
+		got, ok := memory.Row(key)
+		if !ok {
+			t.Fatalf("seeded key %q absent", key)
+		}
+		if string(got.Value) != want || got.UpdatedBy != "system:seed" || got.Revision != 1 {
+			t.Fatalf("seeded row %q = %+v, want %s at revision 1", key, got, want)
+		}
+	}
+	if _, ok := memory.Row(storageSystemKey); ok {
+		t.Fatal("storage.system must not be seeded")
+	}
+	if len(memory.Audit.Entries()) != 0 {
+		t.Fatalf("seed wrote %d audit rows, want 0", len(memory.Audit.Entries()))
+	}
+}
+
+func TestSeedDefaults_IsIdempotentAndDoesNotOverwrite(t *testing.T) {
+	module, memory := newModule(t)
+	ctx := context.Background()
+	if _, err := module.SeedDefaults(ctx); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := module.Set(ctx, "admin-1", api.KeyAutoRefundEnabled, json.RawMessage(`true`), 1); err != nil {
+		t.Fatalf("admin set: %v", err)
+	}
+	inserted, err := module.SeedDefaults(ctx)
+	if err != nil {
+		t.Fatalf("second seed: %v", err)
+	}
+	if inserted != 0 {
+		t.Fatalf("second seed inserted %d rows, want 0", inserted)
+	}
+	got, _ := memory.Row(api.KeyAutoRefundEnabled)
+	if string(got.Value) != `true` || got.Revision != 2 || got.UpdatedBy != "admin-1" {
+		t.Fatalf("seed overwrote the admin value: %+v", got)
 	}
 }

@@ -85,17 +85,61 @@ func TestScrub_RedactsSensitiveKeysOnly(t *testing.T) {
 	got := Scrub(map[string]string{
 		"authorization": "Bearer x",
 		"password":      "hunter2",
+		"session-token": "sess",
+		"api_key":       "ak",
+		"private_key":   "pk",
+		"session_id":    "keep",
 		"op":            "login",
 	})
 	if got["authorization"] != Placeholder || got["password"] != Placeholder {
 		t.Fatalf("sensitive keys not redacted: %v", got)
 	}
+	for _, key := range []string{"session-token", "api_key", "private_key"} {
+		if got[key] != Placeholder {
+			t.Fatalf("sensitive key %q not redacted: %v", key, got)
+		}
+	}
 	if got["op"] != "login" {
 		t.Fatalf("benign key redacted: %v", got)
+	}
+	if got["session_id"] != "keep" {
+		t.Fatalf("benign key containing 'session' redacted: %v", got)
 	}
 	line := String(map[string]string{"b": "2", "a": "1", "token": "t"})
 	if !strings.HasPrefix(line, "{a=1,b=2") || strings.Contains(line, "t}") {
 		t.Fatalf("String = %q", line)
+	}
+}
+
+func TestText_RedactsInlineCredentials(t *testing.T) {
+	cases := []struct {
+		name   string
+		in     string
+		banned []string
+		keep   string
+	}{
+		{"bearer token", "call failed with Bearer abc.def.ghi", []string{"abc.def.ghi"}, "call failed with Bearer [REDACTED]"},
+		{"query key value", "GET /x?session_token=abc123&user_id=u1 failed", []string{"abc123"}, "session_token=[REDACTED]"},
+		{"api key colon", "api_key: sk-live-123", []string{"sk-live-123"}, "api_key:[REDACTED]"},
+		{"password", "password=hunter2", []string{"hunter2"}, "password=[REDACTED]"},
+		{"url userinfo and query", "see https://user:pass@cdn.example.com/a/b.png?X-Amz-Signature=deadbeef#frag now", []string{"user:pass", "deadbeef", "frag"}, "https://cdn.example.com/a/b.png"},
+	}
+	for _, tc := range cases {
+		got := Text(tc.in)
+		for _, b := range tc.banned {
+			if strings.Contains(got, b) {
+				t.Errorf("%s: %q leaked %q in %q", tc.name, tc.in, b, got)
+			}
+		}
+		if tc.keep != "" && !strings.Contains(got, tc.keep) {
+			t.Errorf("%s: %q = %q, want substring %q", tc.name, tc.in, got, tc.keep)
+		}
+	}
+	if Text("") != "" {
+		t.Fatal("empty text must stay empty")
+	}
+	if got := Text("nothing sensitive here"); got != "nothing sensitive here" {
+		t.Fatalf("benign text changed: %q", got)
 	}
 }
 

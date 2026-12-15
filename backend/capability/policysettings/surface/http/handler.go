@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"bashart/backend/capability/policysettings/api"
@@ -99,11 +100,21 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, actor string) {
 		writeError(w, http.StatusRequestEntityTooLarge, "policysettings.body", "request body is too large")
 		return
 	}
-	if err := h.store.Set(r.Context(), actor, key, json.RawMessage(body)); err != nil {
+	expectedRevision := int64(0)
+	if raw := r.URL.Query().Get("expected_revision"); raw != "" {
+		parsed, parseErr := strconv.ParseInt(raw, 10, 64)
+		if parseErr != nil || parsed < 0 {
+			writeError(w, http.StatusBadRequest, "policysettings.revision", "expected_revision must be a non-negative integer")
+			return
+		}
+		expectedRevision = parsed
+	}
+	setting, err := h.store.Set(r.Context(), actor, key, json.RawMessage(body), expectedRevision)
+	if err != nil {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "stored", "key": key})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "stored", "key": key, "revision": setting.Revision})
 }
 
 // keyFromPath returns the trailing path segment of /admin/settings/{key}.
@@ -125,6 +136,7 @@ func settingBody(setting api.Setting) map[string]any {
 		"updated_by": setting.UpdatedBy,
 		"created_at": setting.CreatedAt,
 		"updated_at": setting.UpdatedAt,
+		"revision":   setting.Revision,
 	}
 }
 
@@ -149,10 +161,10 @@ func classify(err error) (errclass.Class, string, string) {
 		return errclass.ClassInvalid, "policysettings.value", err.Error()
 	case errors.Is(err, api.ErrInvalidActor):
 		return errclass.ClassInvalid, "policysettings.actor", err.Error()
+	case errors.Is(err, api.ErrRevisionConflict):
+		return errclass.ClassConflict, "policysettings.conflict", "setting revision is stale"
 	case errors.Is(err, api.ErrStoreUnavailable):
 		return errclass.ClassUnavailable, "policysettings.unavailable", "settings store unavailable"
-	case errors.Is(err, api.ErrVersionUnavailable):
-		return errclass.ClassUnavailable, "policysettings.broadcast", "version broadcast unavailable"
 	}
 	// Anything already classified keeps its class and code; everything else is
 	// internal and its detail stays in the store, not on the wire.

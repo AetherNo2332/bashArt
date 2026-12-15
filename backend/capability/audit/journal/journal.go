@@ -8,6 +8,7 @@ import (
 
 	"bashart/backend/capability/audit/api"
 	"bashart/backend/capability/audit/journal/internal"
+	"bashart/backend/foundation/tx"
 )
 
 // Store is the journal's own narrow persistence port: it is deliberately not
@@ -15,6 +16,7 @@ import (
 // only (G3). Assembly passes the api.Journal implementation straight in.
 type Store interface {
 	Insert(ctx context.Context, entry api.Entry) error
+	InsertTx(ctx context.Context, txn tx.Tx, entry api.Entry) error
 	Page(ctx context.Context, filter api.Filter) ([]api.Entry, int64, error)
 }
 
@@ -48,6 +50,24 @@ func New(deps Deps) (*T, error) {
 
 // Append validates, redacts and stores one entry.
 func (t *T) Append(ctx context.Context, entry api.Entry) error {
+	return t.appendWith(ctx, entry, func(prepared api.Entry) error {
+		return t.store.Insert(ctx, prepared)
+	})
+}
+
+// AppendTx validates, redacts and stores one entry through the caller's open
+// transaction. The store owns commit and rollback; an error returned here
+// reaches that store callback and rolls the caller's work back with it.
+func (t *T) AppendTx(ctx context.Context, txn tx.Tx, entry api.Entry) error {
+	if txn == nil {
+		return api.ErrInvalidEntry
+	}
+	return t.appendWith(ctx, entry, func(prepared api.Entry) error {
+		return t.store.InsertTx(ctx, txn, prepared)
+	})
+}
+
+func (t *T) appendWith(ctx context.Context, entry api.Entry, store func(api.Entry) error) error {
 	id, err := t.newID()
 	if err != nil {
 		return err
@@ -56,7 +76,7 @@ func (t *T) Append(ctx context.Context, entry api.Entry) error {
 	if err != nil {
 		return err
 	}
-	if err := t.store.Insert(ctx, prepared); err != nil {
+	if err := store(prepared); err != nil {
 		return internal.StoreError(err)
 	}
 	return nil

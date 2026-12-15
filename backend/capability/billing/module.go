@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -18,7 +19,9 @@ import (
 	"bashart/backend/capability/billing/referral"
 	"bashart/backend/capability/billing/refund"
 	"bashart/backend/capability/billing/wallet"
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/tx"
 )
 
 // Module is the billing aggregate. It holds one immutable facade per invariant
@@ -39,6 +42,8 @@ type Module struct {
 	refunds      *refund.T
 	payments     *payment.T
 	referrals    *referral.T
+	audit        auditmodel.Sink
+	newID        func() (string, error)
 }
 
 // New is the only constructor of the billing capability.
@@ -113,6 +118,8 @@ func New(deps api.Deps) (*Module, error) {
 		refunds:      refundT,
 		payments:     paymentT,
 		referrals:    referralT,
+		audit:        deps.Audit,
+		newID:        deps.NewID,
 	}, nil
 }
 
@@ -150,6 +157,8 @@ func validate(deps api.Deps) error {
 		return errclass.NewError(errclass.ClassInternal, "billing.wiring", "api.Deps.Now and api.Deps.NewID are required")
 	case deps.Facts == nil:
 		return errclass.NewError(errclass.ClassInternal, "billing.wiring", "api.Deps.Facts is required")
+	case deps.Audit == nil:
+		return errclass.NewError(errclass.ClassInternal, "billing.wiring", "api.Deps.Audit is required")
 	}
 	return nil
 }
@@ -284,6 +293,29 @@ func (m *Module) Restore(ctx context.Context, actorUserID string, req api.Settle
 // different note or amount is a different key and is refused once refunded.
 // The ledger reference is "order:<id>:refund:admin:...".
 func (m *Module) AdminResolve(ctx context.Context, actorUserID, orderID, action string, amountMicrocredits big.Int, note string) (api.Order, error) {
+	if action != "settle" && action != "refund" {
+		return api.Order{}, fmt.Errorf("%w: admin action %q is not settle or refund", api.ErrInvalidRequest, action)
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.Order{}, err
+	}
+	entry := auditmodel.Entry{
+		ActorUserID: actorUserID,
+		Action:      "billing.admin_resolve",
+		TargetType:  "billing_order",
+		TargetID:    orderID,
+		Summary:     fmt.Sprintf("admin resolve %s order %s amount=%s", action, orderID, amountMicrocredits.String()),
+		Reason:      note,
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata: map[string]string{
+			"admin_action":        action,
+			"amount_microcredits": amountMicrocredits.String(),
+			"order_id":            orderID,
+		},
+	}
+	then := func(txn tx.Tx) error { return m.audit.AppendTx(ctx, txn, entry) }
 	switch action {
 	case "settle":
 		return m.orders.Apply(ctx, order.Command{
@@ -293,11 +325,21 @@ func (m *Module) AdminResolve(ctx context.Context, actorUserID, orderID, action 
 			DeclaredActual:    amountMicrocredits,
 			ActorUserID:       actorUserID,
 			Reason:            note,
+			Then:              then,
 		})
-	case "refund":
-		return m.Refund(ctx, orderID, amountMicrocredits, actorUserID, note, adminRefundKey(actorUserID, orderID, amountMicrocredits, note))
 	default:
-		return api.Order{}, fmt.Errorf("%w: admin action %q is not settle or refund", api.ErrInvalidRequest, action)
+		// The refund branch goes straight to the order facade with the derived
+		// idempotency key so the audit callback is not lost on the way through
+		// Module.Refund (which is the non-audited, shared refund entry point).
+		return m.orders.Apply(ctx, order.Command{
+			Kind:           "refund",
+			OrderID:        orderID,
+			Microcredits:   amountMicrocredits,
+			ActorUserID:    actorUserID,
+			Reason:         note,
+			IdempotencyKey: adminRefundKey(actorUserID, orderID, amountMicrocredits, note),
+			Then:           then,
+		})
 	}
 }
 
@@ -331,12 +373,38 @@ func (m *Module) Redeem(ctx context.Context, userID, code, clientIP string) (api
 
 // CreateRedeemBatch generates at most 5000 codes.
 func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits big.Int, count int, note string) (api.RedeemBatch, error) {
+	batchID, err := m.newID()
+	if err != nil {
+		return api.RedeemBatch{}, err
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.RedeemBatch{}, err
+	}
+	entry := auditmodel.Entry{
+		ActorUserID: actorUserID,
+		Action:      "billing.redeem_batch_create",
+		TargetType:  "redeem_batch",
+		TargetID:    batchID,
+		Summary:     fmt.Sprintf("create redeem batch %d codes x %s microcredits", count, amountMicrocredits.String()),
+		Reason:      note,
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata: map[string]string{
+			"count":               strconv.Itoa(count),
+			"amount_microcredits": amountMicrocredits.String(),
+			"batch_id":            batchID,
+		},
+	}
+	then := func(txn tx.Tx) error { return m.audit.AppendTx(ctx, txn, entry) }
 	result, err := m.wallet.Apply(ctx, api.WalletCommand{
 		Kind:         "batch",
 		ActorUserID:  actorUserID,
 		Microcredits: amountMicrocredits,
 		Count:        count,
 		Note:         note,
+		BatchID:      batchID,
+		Then:         then,
 	})
 	if err != nil {
 		return api.RedeemBatch{}, err
@@ -346,12 +414,32 @@ func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amou
 
 // AdminGrant credits (or docks) an administrator adjustment.
 func (m *Module) AdminGrant(ctx context.Context, actorUserID, userID string, amountMicrocredits big.Int, memo string) (api.Account, error) {
+	requestID, err := m.newID()
+	if err != nil {
+		return api.Account{}, err
+	}
+	entry := auditmodel.Entry{
+		ActorUserID: actorUserID,
+		Action:      "billing.admin_grant",
+		TargetType:  "billing_user",
+		TargetID:    userID,
+		Summary:     fmt.Sprintf("admin grant %s microcredits to %s", amountMicrocredits.String(), userID),
+		Reason:      memo,
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata: map[string]string{
+			"amount_microcredits": amountMicrocredits.String(),
+			"user_id":             userID,
+		},
+	}
+	then := func(txn tx.Tx) error { return m.audit.AppendTx(ctx, txn, entry) }
 	result, err := m.wallet.Apply(ctx, api.WalletCommand{
 		Kind:         "grant",
 		UserID:       userID,
 		ActorUserID:  actorUserID,
 		Microcredits: amountMicrocredits,
 		Note:         memo,
+		Then:         then,
 	})
 	if err != nil {
 		return api.Account{}, err

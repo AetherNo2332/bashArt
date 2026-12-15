@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"bashart/backend/capability/assets/api"
+	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/tx"
 )
 
 // Deps is the dependency statement of the capability. It is an alias of the
@@ -52,6 +54,9 @@ type State struct {
 // multi-instance contract needs to prove.
 type Fake struct {
 	mu sync.Mutex
+	// auditMu is separate from mu: DeleteResourceRowThen holds mu while it runs
+	// the audit callback, and the callback must not deadlock on the same lock.
+	auditMu sync.Mutex
 
 	Objects      map[string][]byte
 	KV           map[string]int64
@@ -75,6 +80,45 @@ type Fake struct {
 	NowTime    time.Time
 	StorageSet [2]SettingLevel
 	seq        int
+
+	// AuditEntries are the governance entries appended so far; FailAudit makes
+	// the next AppendTx fail (and therefore the caller's row write roll back).
+	AuditEntries []auditmodel.Entry
+	FailAudit    error
+}
+
+// fakeTx is the non-nil transaction token the fake hands its audit callback.
+type fakeTx struct{}
+
+func (fakeTx) Exec(context.Context, string, ...any) (int64, error) { return 0, nil }
+func (fakeTx) Query(context.Context, string, ...any) (tx.Rows, error) {
+	return nil, errors.New("assets fake: no query expected")
+}
+
+// AppendTx implements the audit sink: it records the entry, or fails when
+// FailAudit is set, which makes DeleteResourceRowThen roll its delete back.
+func (f *Fake) AppendTx(_ context.Context, txn tx.Tx, entry auditmodel.Entry) error {
+	if txn == nil {
+		return errors.New("assets fake: AppendTx requires an open transaction")
+	}
+	f.auditMu.Lock()
+	defer f.auditMu.Unlock()
+	if f.FailAudit != nil {
+		err := f.FailAudit
+		f.FailAudit = nil
+		return err
+	}
+	f.AuditEntries = append(f.AuditEntries, entry)
+	return nil
+}
+
+// Audits returns a copy of the recorded audit entries.
+func (f *Fake) Audits() []auditmodel.Entry {
+	f.auditMu.Lock()
+	defer f.auditMu.Unlock()
+	out := make([]auditmodel.Entry, len(f.AuditEntries))
+	copy(out, f.AuditEntries)
+	return out
 }
 
 // NewFake returns an empty fake plus the api.Deps wired to it.
@@ -118,6 +162,7 @@ func NewFake() (*Fake, api.Deps) {
 			return level.Bucket, level.Endpoint, level.CDN, level.OK, level.Err
 		},
 		SealKey: sealKey(),
+		Audit:   f,
 	}
 	return f, deps
 }
@@ -307,14 +352,27 @@ func (f *Fake) ResourceByUploadKey(_ context.Context, userID, uploadKey string) 
 // the over-limit clock when the account is back within its effective grant. A
 // missing row is a no-op (the store contract makes delete idempotent).
 func (f *Fake) DeleteResourceRow(_ context.Context, resourceID string) error {
+	return f.DeleteResourceRowThen(context.Background(), resourceID, nil)
+}
+
+// DeleteResourceRowThen removes one resource row, reclaims its bytes and runs
+// the governance callback last in the same (in-memory) transaction. A missing
+// row is a no-op that never calls the callback; a callback error restores the
+// row and its usage.
+func (f *Fake) DeleteResourceRowThen(_ context.Context, resourceID string, then func(tx.Tx) error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for k, r := range f.Resources {
 		if r.ID != resourceID {
 			continue
 		}
-		delete(f.Resources, k)
 		state := f.States[r.UserID]
+		if then != nil {
+			if err := then(fakeTx{}); err != nil {
+				return err
+			}
+		}
+		delete(f.Resources, k)
 		state.Used -= r.StoredBytes
 		if state.Used < 0 {
 			state.Used = 0

@@ -58,6 +58,8 @@ import (
 	"context"
 	"math/big"
 	"time"
+
+	"bashart/backend/foundation/tx"
 )
 
 // BillingReviewStaleAfter is the default age at which an in-flight order shows
@@ -355,6 +357,13 @@ type WalletCommand struct {
 	Count        int
 	Note         string
 	ReferenceKey string
+	// BatchID is the pre-generated id of a "batch" command. The Module mints it
+	// before the write so its audit entry can name the same batch; the wallet
+	// falls back to a fresh id when it is empty.
+	BatchID string
+	// Then is the governance callback run inside the transaction of the write
+	// that actually happened. It is set by the Module for audited admin actions.
+	Then func(tx.Tx) error
 }
 
 // RedeemBatch is one generated batch of redeem codes.

@@ -128,6 +128,9 @@ func TestInsert_Page_RoundTripsEveryColumnOnARealDatabase(t *testing.T) {
 		TargetType:  "user",
 		TargetID:    "u-42",
 		Summary:     "suspended for abuse",
+		Reason:      "repeated abuse reports",
+		RequestID:   "req-1",
+		TraceID:     "trace-1",
 		Metadata:    map[string]string{"a": "1"},
 		CreatedAt:   at,
 	}
@@ -138,10 +141,11 @@ func TestInsert_Page_RoundTripsEveryColumnOnARealDatabase(t *testing.T) {
 	// The bytes in the row: no column is dropped, renamed, defaulted or mangled.
 	var (
 		id, actor, action, targetType, targetID, summary, metadata, created string
+		reason, requestID, traceID                                          string
 	)
-	if err := db.QueryRowContext(ctx, `SELECT id, actor_user_id, action, target_type, target_id, summary, metadata_json, created_at
+	if err := db.QueryRowContext(ctx, `SELECT id, actor_user_id, action, target_type, target_id, summary, metadata_json, created_at, reason, request_id, trace_id
 		FROM admin_audit_events WHERE id = ?`, want.ID).
-		Scan(&id, &actor, &action, &targetType, &targetID, &summary, &metadata, &created); err != nil {
+		Scan(&id, &actor, &action, &targetType, &targetID, &summary, &metadata, &created, &reason, &requestID, &traceID); err != nil {
 		t.Fatalf("read raw row: %v", err)
 	}
 	if id != want.ID || actor != want.ActorUserID || action != want.Action || targetType != want.TargetType ||
@@ -154,6 +158,9 @@ func TestInsert_Page_RoundTripsEveryColumnOnARealDatabase(t *testing.T) {
 	if created != at.Format(time.RFC3339Nano) {
 		t.Fatalf("created_at = %q, want %q", created, at.Format(time.RFC3339Nano))
 	}
+	if reason != want.Reason || requestID != want.RequestID || traceID != want.TraceID {
+		t.Fatalf("correlation columns = %q %q %q", reason, requestID, traceID)
+	}
 
 	entries, total := mustPage(t, s, api.Filter{Limit: 10})
 	if total != 1 || len(entries) != 1 {
@@ -161,7 +168,8 @@ func TestInsert_Page_RoundTripsEveryColumnOnARealDatabase(t *testing.T) {
 	}
 	got := entries[0]
 	if got.ID != want.ID || got.ActorUserID != want.ActorUserID || got.Action != want.Action ||
-		got.TargetType != want.TargetType || got.TargetID != want.TargetID || got.Summary != want.Summary {
+		got.TargetType != want.TargetType || got.TargetID != want.TargetID || got.Summary != want.Summary ||
+		got.Reason != want.Reason || got.RequestID != want.RequestID || got.TraceID != want.TraceID {
 		t.Fatalf("entry = %+v", got)
 	}
 	if got.Metadata["a"] != "1" || len(got.Metadata) != 1 {
@@ -736,7 +744,7 @@ func TestPostgresDialect_RebindsEveryPlaceholderForEveryFilterArity(t *testing.T
 	}
 
 	// A Postgres-dialect store freezes that dialect, so the same insert writes
-	// $1..$8 instead of ?.
+	// $1..$11 instead of ?.
 	pgStore, err := New(Deps{DB: WrapSQL(nil, Postgres), Dialect: Postgres})
 	if err != nil {
 		t.Fatalf("new postgres store: %v", err)
@@ -748,10 +756,99 @@ func TestPostgresDialect_RebindsEveryPlaceholderForEveryFilterArity(t *testing.T
 	if strings.Contains(insertPG, "?") {
 		t.Fatalf("insert statement still holds '?': %q", insertPG)
 	}
-	if got := placeholders(insertPG); len(got) != 8 || got[0] != 1 || got[7] != 8 {
-		t.Fatalf("insert placeholders = %v, want 1..8", got)
+	if got := placeholders(insertPG); len(got) != 11 || got[0] != 1 || got[10] != 11 {
+		t.Fatalf("insert placeholders = %v, want 1..11", got)
 	}
-	if bind := strings.Count(query.Rebind(insertSQL, string(SQLite)), "?"); bind != 8 {
-		t.Fatalf("sqlite insert bind count = %d, want 8", bind)
+	if bind := strings.Count(query.Rebind(insertSQL, string(SQLite)), "?"); bind != 11 {
+		t.Fatalf("sqlite insert bind count = %d, want 11", bind)
 	}
+}
+
+// TestAuditEntry_RequestTraceReasonRoundTrip pins the three accountability
+// columns on a real migrated database: the audit row is written with a reason
+// and correlation ids, and the page returns exactly those values.
+func TestAuditEntry_RequestTraceReasonRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openLedger(t)
+	want := api.Entry{
+		ID:          "evt-corr",
+		ActorUserID: "admin-9",
+		Action:      "billing.admin_grant",
+		TargetType:  "billing_user",
+		TargetID:    "u-7",
+		Summary:     "admin grant 100 microcredits to u-7",
+		Reason:      "manual correction",
+		RequestID:   "req-abc",
+		TraceID:     "trace-abc",
+		Metadata:    map[string]string{"amount_microcredits": "100"},
+		CreatedAt:   ledgerBase,
+	}
+	if err := s.Insert(ctx, want); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	entries, total := mustPage(t, s, api.Filter{Limit: 10})
+	if total != 1 || len(entries) != 1 {
+		t.Fatalf("total = %d entries = %d", total, len(entries))
+	}
+	got := entries[0]
+	if got.Reason != want.Reason || got.RequestID != want.RequestID || got.TraceID != want.TraceID {
+		t.Fatalf("round trip lost correlation fields: %+v", got)
+	}
+	if got.Summary != want.Summary || got.Metadata["amount_microcredits"] != "100" {
+		t.Fatalf("round trip lost the rest of the entry: %+v", got)
+	}
+}
+
+// testSQLTx adapts a *sql.Tx to the neutral transaction view. It lives only in
+// this test: production adapters hand their own store transaction to InsertTx.
+type testSQLTx struct{ tx *sql.Tx }
+
+func (a testSQLTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
+	res, err := a.tx.ExecContext(ctx, statement, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (a testSQLTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
+	return a.tx.QueryContext(ctx, statement, args...)
+}
+
+// TestAuditStore_InsertTxCommitsAndRollsBackWithCaller proves the audit write
+// follows the caller's transaction: committed when the caller commits and gone
+// when the caller rolls back. This is the atomicity the business hooks rely on.
+func TestAuditStore_InsertTxCommitsAndRollsBackWithCaller(t *testing.T) {
+	ctx := context.Background()
+	s, db := openLedger(t)
+
+	commitTx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	committed := ledgerEntry("tx-committed", "admin", "user.suspend", "user", "u1", ledgerBase)
+	if err := s.InsertTx(ctx, testSQLTx{tx: commitTx}, committed); err != nil {
+		t.Fatalf("insert tx: %v", err)
+	}
+	if err := commitTx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	rollbackTx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin rollback: %v", err)
+	}
+	rolledBack := ledgerEntry("tx-rolled-back", "admin", "user.suspend", "user", "u2", ledgerBase.Add(time.Second))
+	if err := s.InsertTx(ctx, testSQLTx{tx: rollbackTx}, rolledBack); err != nil {
+		t.Fatalf("insert tx rollback: %v", err)
+	}
+	if err := rollbackTx.Rollback(); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+
+	entries, total := mustPage(t, s, api.Filter{Limit: 10})
+	if total != 1 || len(entries) != 1 {
+		t.Fatalf("after commit+rollback total=%d entries=%d, want only the committed row", total, len(entries))
+	}
+	assertIDs(t, entries, "tx-committed")
 }

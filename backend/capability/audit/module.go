@@ -6,6 +6,7 @@ import (
 	"bashart/backend/capability/audit/api"
 	"bashart/backend/capability/audit/journal"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/tx"
 )
 
 // Module is the audit aggregate. It holds one immutable subpackage facade and
@@ -37,6 +38,12 @@ func New(deps api.Deps) (*Module, error) {
 // Append writes one audited action.
 func (m *Module) Append(ctx context.Context, entry api.Entry) error {
 	return m.journal.Append(ctx, entry)
+}
+
+// AppendTx writes one audited action through the caller's open transaction.
+// The audit row commits or rolls back together with the business write.
+func (m *Module) AppendTx(ctx context.Context, txn tx.Tx, entry api.Entry) error {
+	return m.journal.AppendTx(ctx, txn, entry)
 }
 
 // Query pages the ledger.

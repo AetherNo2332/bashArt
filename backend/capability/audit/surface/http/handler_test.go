@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"bashart/backend/capability/audit/api"
+	"bashart/backend/foundation/tx"
 )
 
 type fakeRecorder struct {
@@ -25,6 +26,10 @@ func (f *fakeRecorder) Append(_ context.Context, entry api.Entry) error {
 	}
 	f.appended = append(f.appended, entry)
 	return nil
+}
+
+func (f *fakeRecorder) AppendTx(_ context.Context, _ tx.Tx, entry api.Entry) error {
+	return f.Append(context.Background(), entry)
 }
 
 func (f *fakeRecorder) Query(_ context.Context, _ api.Filter) ([]api.Entry, int64, error) {
@@ -119,7 +124,7 @@ func TestServeHTTP_ListsEntries(t *testing.T) {
 func TestServeHTTP_AppendsEntry(t *testing.T) {
 	rec := &fakeRecorder{}
 	h := newHandler(t, rec)
-	body := `{"action":"user.suspend","target_type":"user","target_id":"u9"}`
+	body := `{"action":"user.suspend","target_type":"user","target_id":"u9","reason":"abuse report","request_id":"req-1","trace_id":"trace-1"}`
 	req := httptest.NewRequest(http.MethodPost, "/admin/audit", strings.NewReader(body))
 	resp := httptest.NewRecorder()
 	h.ServeHTTP(resp, req)
@@ -128,6 +133,9 @@ func TestServeHTTP_AppendsEntry(t *testing.T) {
 	}
 	if len(rec.appended) != 1 || rec.appended[0].ActorUserID != "admin" {
 		t.Fatalf("appended = %+v", rec.appended)
+	}
+	if rec.appended[0].Reason != "abuse report" || rec.appended[0].RequestID != "req-1" || rec.appended[0].TraceID != "trace-1" {
+		t.Fatalf("accountability fields not projected: %+v", rec.appended[0])
 	}
 }
 

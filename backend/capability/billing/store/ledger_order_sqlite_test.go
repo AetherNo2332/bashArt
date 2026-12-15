@@ -22,6 +22,7 @@ import (
 	billingorder "bashart/backend/capability/billing/order"
 	"bashart/backend/capability/billing/wallet"
 	"bashart/backend/foundation/id"
+	"bashart/backend/foundation/tx"
 )
 
 // walletShopStub satisfies the wallet's redeem-code port; these tests only read
@@ -33,6 +34,10 @@ func (walletShopStub) ClaimCode(context.Context, string, string, time.Time) (big
 }
 
 func (walletShopStub) PublishBatch(context.Context, api.RedeemBatch) error {
+	return errors.New("walletShopStub: no redeem batches in the ledger-order test")
+}
+
+func (walletShopStub) PublishBatchThen(context.Context, api.RedeemBatch, func(tx.Tx) error) error {
 	return errors.New("walletShopStub: no redeem batches in the ledger-order test")
 }
 
