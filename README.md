@@ -71,7 +71,7 @@ go test -tags pg_live -p 1 ./capability/assets/store -run '^TestPG_Live' -count=
 ## 并行回补（同分支，已被 W1 引用）
 
 - **W2 identity**：注册验证码+terms+`sms_email_registration` 门禁、EmailVerifiedAt、改邮/重置 reauth 绑定；OIDC JWKS/id_token 验签、nonce、`__Host-bashart-oidc-state`、`issuer\x1fbase64url(sub)`、OAuthProviders DTO `client_secret` 安全解码；`Update`/`Issue` 快照 CAS、KV 频控、统一 reset 429/body。
-- **W3 assets**：配额账（Reserve/Consume/Release、四条 ingest 路径、CommitResource 单事务、删除回收 used、GrantStorage、granted=0 不再无限、chunk 完整性、过期续用）；catalog 写侧/owner scope；有界 `ReadHead` probe、offload 预算/清理；引用感知删除。
+- **W3 assets**：配额账（Reserve/Consume/Release、四条 ingest 路径、CommitResource 单事务、删除回收 used、GrantStorage、granted=0 不再无限、chunk 完整性、过期续用）；catalog 写侧/owner scope；有界 `ReadHead` probe、offload 预算/清理；引用感知删除；**HTTP 面**（quota、upload reserve/chunk/complete/release、register、probe、resolve + `?d=` 解码、资源 DELETE、catalog folder/asset/version/representation/pin、admin quota/grant/retry/offload/backfill）及写 guard 的 GET/DELETE 豁免。
 - 更细的已接受债务/后置门禁见 `docs/superpowers/plans` 与各 `.superpowers/sdd/slice1-*` 报告（工作区证据）。
 
 ## 验证结论与已知边界（诚实版）

@@ -1,6 +1,6 @@
 # Slice 1 HTTP API 参考（2026-12-16）
 
-> 本文件描述 **`assembly.BuildSlice1` 当前实际挂载**的 HTTP 面：`/billing/*`（W1 账务回补）、`/identity/*`（W2 身份主链）、`/admin/audit` / `/admin/settings`（W0 管理面）与 `/healthz`。不是未来 S2/W5 的完整产品契约；新接口以代码与对应 plan 为准。
+> 本文件描述 **`assembly.BuildSlice1` 当前实际挂载**的 HTTP 面：`/billing/*`（W1 账务回补）、`/identity/*`（W2 身份主链）、`/assets/*`（W3 资产 HTTP）、`/admin/audit` / `/admin/settings`（W0 管理面）与 `/healthz`。不是未来 S2/W5 的完整产品契约；新接口以代码与对应 plan 为准。
 >
 > 对象字段名为 Go DTO 的默认 JSON 字段名（当前 billing DTO 无小写 json tag；例如 `Status`、`ReservedMicrocredits`）。所有金额单位均为 **microcredits（整数）**。
 
@@ -48,8 +48,7 @@
 | POST | `/identity/oauth/complete` | 无（需 state cookie） | 完成 OIDC `{provider,code,state}` |
 | GET/POST | `/admin/audit` | admin | 审计读取/追加（actor 由 session 覆盖） |
 | GET/PUT | `/admin/settings`、`/admin/settings/{key}` | admin | 策略设置读/写（PUT body 为原始 JSON 值） |
-
-> `/assets/` 目前只有写配额 guard + 404（`assetsGuard.Wrap(http.NotFoundHandler())`）；T3.5 上传/resolve 的 HTTP 端点不在本轮交付内。
+| GET/POST/DELETE | `/assets/**` | self（`/assets/admin/**` 为 admin） | quota、upload/chunk、resolve、delete、catalog、admin quota/grant/sweeps；详见 §6 |
 
 ## 3. Billing
 
@@ -118,7 +117,46 @@ Provider 配置：`BASHART_OAUTH_PROVIDERS_JSON`（JSON array；字段 `name,aut
 - **GET `/admin/settings?key=...`** 或 `GET /admin/settings/{key}` — 读取一条 setting；**PUT `/admin/settings/{key}`** — body 为原始 JSON 值，200 `{"status":"stored","key":"..."}`；未知 key/非法类型按分类错误返回。修改需要 live admin。
 - `/admin/settings` 的已知 key 包括 `auto_refund_enabled`、`email_domain_whitelist`、`allow_user_s3`、`sms_email_registration`、`workbench.enabled`（后者供 S2 使用）与 storage setting 前缀。
 
-## 6. 配置与安全边界（摘要）
+## 6. Assets HTTP
+
+所有 `/assets/...` **caller** 路由都 auth-first：从 live identity session（`bashart_session` 或 `Authorization: Bearer`）解析调用者，匿名 401 `assets.unauthenticated`；owner 归属由 assets capability 内核校验（他人资源/资产/版本/token → 404）。**写配额 guard 包住 caller handler**：GET/HEAD/OPTIONS 和 **DELETE** 豁免（超容仍可读配额/解析/删除）；其余方法在超限时 507 `assets.over_limit`，配额读失败 503 `assets.quota_unavailable`。`/assets/admin/…` 单独挂载、不过 guard，要求 live admin：匿名 401，已认证非管理员 403 `assets.forbidden`。
+
+JSON 请求为 snake_case，`DisallowUnknownFields` + 单值 + ≤1 MiB；响应复用 `assets/api` DTO（Go 字段名，外层小写 key）。`upload_key` 在 HTTP 层限 1–128 字节 `[A-Za-z0-9._-]` 且不含 `..`；服务端从 caller+upload_key 派生 object key，**不接受客户端 object_key**。
+
+### 6.1 Caller routes
+
+| 方法 | 路径 | 说明 / 成功响应 |
+|---|---|---|
+| GET | `/assets/quota` | 调用者自己的配额；`?user_id=` 非本人 403 → 200 `{"quota": QuotaStatus}` |
+| POST | `/assets/uploads/reserve` | `{upload_key,total_size}` → 201 `{"reservation": Reservation}` |
+| POST | `/assets/uploads/chunk?upload_key=&index=&total_size=` | raw `application/octet-stream`（≤8 MiB+64 KiB）→ 200 `{"session": ChunkState}` |
+| POST | `/assets/uploads/complete` | `{upload_key,total_size,kind?}` → 201 `{"resource": Resource}` |
+| DELETE | `/assets/uploads/{upload_key}` | 取消上传并释放预留 → 204（无预留是 no-op） |
+| POST | `/assets/register` | `{upload_key,total_size,kind?,mode?}`；`mode` 空/`direct`→RegisterDirect，`store`→RegisterStore → 201 `{"resource": Resource}` |
+| POST | `/assets/probe` | raw body ≤128 MiB → 200 `{"probe": ProbeInfo}` |
+| GET | `/assets/resolve?resource_id=<id>&mode=file\|playback` | 200 flat `ResolvedURL`（`{URL,ExpiresAt}`；URL 带 `?d=` sealed token） |
+| GET | `/assets/resolve?d=<token>` | 200 `{"descriptor": Descriptor}`（`{ResourceID,UserID,ObjectKey,Mode,ExpiresAt}`）；他人 → 404；坏 token/与 resource_id/mode 同用 → 400 |
+| DELETE | `/assets/resources/{id}` | 200 `{"result": DeleteResult}`；不存在/非本人 404；被引用 409 `assets.referenced`；物理删除失败 503（行保留 + 重试 outbox） |
+| POST | `/assets/catalog/folders` | `{name,parent_id?}` → 201 `{"folder": AssetFolder}` |
+| POST | `/assets/catalog/assets` | `{name,kind?,folder_id?}` → 201 `{"asset": Asset}` |
+| GET | `/assets/catalog/assets/{id}` | 200 `{"asset": Asset}`；他人 404 |
+| POST | `/assets/catalog/assets/{id}/versions` | `{resource_id}` → 201 `{"version": AssetVersion}`（asset 与 resource 的 owner 在 module 校验） |
+| POST | `/assets/catalog/versions/{version_id}/representations` | `{kind,resource_id}` → 201 `{"representation": AssetRepresentation}` |
+| GET | `/assets/catalog/assets/{id}/versions/{version}` | Pin 读取：200 `{"version": AssetVersion}`（含 Representations）；非正整数 400；他人/不存在 404 |
+
+### 6.2 Admin routes（`/assets/admin/…`，不过写 guard）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/assets/admin/quota?user_id=<id>` | 200 `{"quota": QuotaStatus}`；缺 user_id 400 |
+| POST | `/assets/admin/grants` | `{user_id,granted_bytes}`（字段必填、≥0）→ GrantStorage 后读 quota → 200 `{"quota": QuotaStatus}` |
+| POST | `/assets/admin/deletions/retry` | optional `{limit}` → 200 `{"retried": N}` |
+| POST | `/assets/admin/offload/drain` | optional `{limit}` → 200 `{"drained": N}` |
+| POST | `/assets/admin/probe/backfill` | → 200 `{"processed": N}` |
+
+Admin sweeps 只是触发既有 capability 方法；周期调度归 W4 maintenance。**未暴露**（已记债务）：catalog list/search、单资源 offload 触发、`?d=` token 过期校验、真 RefChecker/转码/远端 8MB head 读端口；`allow_user_s3` 尚无消费。错误映射：400 invalid_input/invalid_request、401 unauthenticated、403 forbidden、404 not_found、405 method（带 Allow）、409 referenced、429 too_many_sessions、507 over_limit、503 unavailable/quota_unavailable；JSON 形如 `{"code":"assets.invalid_input","message":"..."}`。
+
+## 7. 配置与安全边界（摘要）
 
 - 生产默认 DB driver 是 `postgres`（`BASHART_DB_DRIVER`）；`sqlite` 只建议单机/测试。服务启动在 `OpenDatabase` 后、`BuildSlice1` 前调用 `migrations.ApplyDialect(ctx, db, cfg.Database.Driver)`；PG 有事务级 advisory lock + 账本幂等。
 - admin 路由的鉴权在组合根以 live session 角色判定；请求体 `actor_user_id` 不可信。
