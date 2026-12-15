@@ -52,11 +52,14 @@ go test -tags pg_live -p 1 ./capability/assets/store -run '^TestPG_Live' -count=
 | `BASHART_DB_DSN` | PG 连接串 / SQLite 路径 |
 | `BASHART_REDIS_ADDR` 等 | Redis 地址与凭据（配额、会话、退避、锁等共享状态） |
 | `BASHART_BILLING_PROVIDER` | 默认 `disabled`（fail-closed 网关） |
+| `BASHART_BILLING_REVIEW_STALE_AFTER` / `BASHART_BILLING_AUTO_REFUND_CUTOFF` | billing 两个时钟，默认 15m / 40m；非正/非法 duration 启动失败 |
+| `BASHART_TIMEZONE` | 业务日时区（默认 `Asia/Shanghai`），maintenance 对账/`PaidOn`/业务日边界；非法时区启动失败 |
+| `BASHART_GRANT_KEYS` / `BASHART_ACCEPTED_GRANT_KEYS` / `BASHART_DESCRIPTOR_KEY` | **必填 stable key**：grant keys 为逗号分隔 hex（每个 ≥32B），descriptor 为 64 hex；缺失/非法启动失败，不再每进程随机 |
 | `BASHART_SMTP_HOST/PORT/USERNAME/PASSWORD/FROM` | 全空→邮件不可用(503)；部分配置启动失败 |
 | `BASHART_OAUTH_PROVIDERS_JSON` | OAuth/OIDC providers 数组；OIDC 必须同时给 `issuer`+`jwks_url`，可带 `client_secret`（脱敏） |
 | `BASHART_STORAGE_LOCAL_ROOT` / `BASHART_STORAGE_FREE_BUDGET_BYTES` | 本地对象存储根与磁盘预算 |
 
-启动顺序：`LoadConfig` → `OpenDatabase` → `migrations.ApplyDialect` → Redis/local objects → `assembly.BuildSlice1` → `http.Server`。任一配置/ports 不完整 fail-closed；完整接口见 [docs/API.md](docs/API.md)。
+启动顺序：`LoadConfig` → stable-key 检查 → `OpenDatabase` → `migrations.ApplyDialect` → Redis/local objects → `assembly.BuildSlice1`（含 policysettings seed）→ maintenance runtime → `http.Server`。任一配置/ports 不完整 fail-closed；完整接口见 [docs/API.md](docs/API.md)。
 
 ## W1 账务回补（本分支主体）
 
@@ -72,12 +75,13 @@ go test -tags pg_live -p 1 ./capability/assets/store -run '^TestPG_Live' -count=
 
 - **W2 identity**：注册验证码+terms+`sms_email_registration` 门禁、EmailVerifiedAt、改邮/重置 reauth 绑定；OIDC JWKS/id_token 验签、nonce、`__Host-bashart-oidc-state`、`issuer\x1fbase64url(sub)`、OAuthProviders DTO `client_secret` 安全解码；`Update`/`Issue` 快照 CAS、KV 频控、统一 reset 429/body。
 - **W3 assets**：配额账（Reserve/Consume/Release、四条 ingest 路径、CommitResource 单事务、删除回收 used、GrantStorage、granted=0 不再无限、chunk 完整性、过期续用）；catalog 写侧/owner scope；有界 `ReadHead` probe、offload 预算/清理；引用感知删除；**HTTP 面**（quota、upload reserve/chunk/complete/release、register、probe、resolve + `?d=` 解码、资源 DELETE、catalog folder/asset/version/representation/pin、admin quota/grant/retry/offload/backfill）及写 guard 的 GET/DELETE 豁免。
+- **W4 治理与运行时**：`foundation/tx` neutral 事务 seam + `audit.Recorder.AppendTx/InsertTx`；billing AdminGrant/AdminResolve/CreateRedeemBatch、policysettings.Set、assets.DeleteResources 的**同事务审计**（失败回滚、非 admin/校验失败无幽灵审计；摘要 500 rune、文本/metadata 脱敏；其余 admin 写为 `AUDIT-1` debt）；policysettings 构造期 key 目录/validator/revision CAS/409/`SeedDefaults`/删无订阅者 Version 广播；maintenance runtime（8 个 job：identity sweep、assets retry/drain/probe、billing patrol/auto-refund/close-expired/reconcile；每 job 独立 lease/timeout/backoff，main 启停）；启动 stable keys fail-closed；`PaidOn` 按配置业务日边界（含 SQLite/PG 检验）。
 - 更细的已接受债务/后置门禁见 `docs/superpowers/plans` 与各 `.superpowers/sdd/slice1-*` 报告（工作区证据）。
 
 ## 验证结论与已知边界（诚实版）
 
-- 本分支最终全量：本地与 VM 上 `go test ./...`（79 个 ok 包）、VM `go test -race ./...`、`go run ./scripts/arch`（0 findings）、`go vet ./...`，以及 6 个 assembly `pg_live` + assets `pg_live`，均通过（2026-12-16）。
-- 已知后置：真实 `yingce.payment/v1` provider 未接（`disabled` fail-closed）；`storage` 商品下单 fail-closed、实际 storage grant 等 assets additive/expiring grant 端口；通知重试/过期关单/自动退款/对账的定时 worker 在 W4 maintenance（billing/payment 的 inbox/retry 门面需并入 W4 写域或后续补）；跨域 task/provider Facts 尚未注入（当前 `noEvidence`，自动退款 scan 暂 0 candidates）；T2.6 的 cookie 名/TTL、白名单上限、验证码窗口、头像裁方、停用 admin 补选、Sweep 调度等；assets 的真视频转码、远端 8MB head 读端口、`allow_user_s3` 消费、`UserStorageSetting/userStorageLookup` 清理；`noReferences` 换真实 RefChecker 仍在 assembly 集成轮。
+- 本分支最终全量（F2，2026-12-16，PG17 VM）：本地与 VM `go test ./...`、VM `go test -race ./...`、`go run ./scripts/arch` 0 findings、`go vet ./...`；VM `pg_live` — assembly 10/10（含 W4 audit/CAS/rollback、PaidOn 业务日、PaidOn/PerUserLimit/并发退款等）、policysettings 3/3、assets 1/1，全部 PASS。
+- 已知后置：真实 `yingce.payment/v1` provider 未接（`disabled` fail-closed）；`storage` 商品下单 fail-closed、实际 storage grant 等 assets additive/expiring grant 端口；W4 maintenance 仅注册 8 个真实可调度 job——`billing_notify_retry` 因 `payment_notifications` 无 inbox 写/store 读/public 入口，**未注册（DEBT-W4-NOTIFY-RETRY，不假装已调度）**；`topup_products`/`referral_profiles` seed 未做（待产品目录，R2）；其余 7 个 admin-gated billing 写与自动退款审计为 `AUDIT-1` debt；跨域 task/provider Facts 尚未注入（当前 `noEvidence`，自动退款 scan 暂 0 candidates）；T2.6 的 cookie 名/TTL、白名单上限、验证码窗口、头像裁方、停用 admin 补选等（Sweep 调度已由 W4 maintenance 承担）；assets 真视频转码、远端 8MB head 读端口、`allow_user_s3` 消费；`noReferences` 换真实 RefChecker 仍在 S2/3 集成轮。
 - `dev-dashboard.html` 与 `scripts/dev-dashboard-server.mjs` 是本地看板资产，不属于本后端 PR 的交付。
 
 ## 文档索引

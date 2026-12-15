@@ -1,11 +1,11 @@
 # Slice 1 W2–W5 Roadmap — W3 closeout → W4 governance/runtime → W5 S1→S2 contracts
 
-- **Status**: Active（F1 PASSED；W3 closeout done；W4-0 plan done；W4 code lanes starting）
+- **Status**: Active（F2 PASSED @ `41a749c`；W4 code integrated；independent review pending；W5 next）
 - **Date**: 2026-12-16
 - **PRD（需求真源）**: [2026-12-16-slice1-w2-w5-prd.md](./2026-12-16-slice1-w2-w5-prd.md)（`fea22a3`）
 - **Master plan / 既有契约**: [2026-12-15-slice1-business-backfill-master.md](./2026-12-15-slice1-business-backfill-master.md)、[docs/API.md](../../API.md)、[backend/ARCHITECTURE.md](../../../backend/ARCHITECTURE.md)、[AGENTS.md](../../../AGENTS.md)
 - **业务依据**: `docs/legacy-s1-2/`（只读业务底账；不把旧实现细节写回规范）
-- **当前集成基线**: PR17 draft `feat/slice1-w1-billing-backfill` @ `3e6fd3b`（base `main` `faeea51`）。W1 已完成；W2/W3 主体已随 PR17 提交，W3 还缺 T3.5 assets HTTP。
+- **当前集成基线**: PR17 draft `feat/slice1-w1-billing-backfill` 当前 head `41a749c`（base `main` `faeea51`）。W1/W3/W4 已完成并通过 F1/F2；W2 accepted debts；W5 待开。
 - **Dashboard**: 每个阶段开始/切换/验收时更新本会话 `.superpowers/dashboard/<session-id>.json`；只写自己的文件。
 
 > 本文件是 task-level 执行计划，不是新 PRD。需求争议以 PRD / `docs/greenfield` 为准；若实现发现需要改变需求，先更新 PRD 并让用户确认，不静默改口。
@@ -129,6 +129,8 @@ NOW ── W3-C1 ── W3-C2 ── F1 ──┬── W4-1 ─┐
 ## 5. Task 展开 — Phase 1 / W4 governance + runtime
 
 > **W4 开工前必须由 W4-0 给出**：neutral tx 形状（不把 `*sql.Tx` 放 `api`）、audit/policysettings 的现有导出预算量测、精确 job 表与写域；否则不写 W4-1。
+>
+> **W4 implementation complete（2026-12-16）**：lanes `lane/w4-runtime` `0c3f245` + `lane/w4-settings-audit` `a0ce26d` merged; lead integration `234c480`; PG harness/test-only fixes `c01dab9`, `b9e202d`; stable-key fail-closed `41a749c`. F2 local full/race+arch+vet and VM full/race + **assembly 10/10, policysettings store 3/3, assets 1/1 `pg_live`** PASS. Independent W4 review pending. Lead additions beyond the lane reports: `Slice1Deps.SkipPolicySeed` (test-only zeroDB wiring opt-out; production seeds by default), `SeedDefaults` call in BuildSlice1, `EmailAllowed` missing/invalid fail-closed, `BillingDeps.Location` + PaidOn business-day, startup stable-key gate. Known deviations/decisions remain W4 plan §9 (notify retry defer, seed products defer, 5 hooks, AUDIT-1, etc.).
 
 ### W4-0 — W4 详细计划 + tx 形状拍板（P0 并行，仅 docs）
 
@@ -298,6 +300,7 @@ NOW ── W3-C1 ── W3-C2 ── F1 ──┬── W4-1 ─┐
 - 2026-12-16：PRD pass（`fea22a3`）；roadmap 落盘。W1 完成 @PR17 `3e6fd3b`；W2/W3 主体已在 PR17。
 - 2026-12-16：W4-0 完成（`w4-plan`）→ [W4 plan](./2026-12-16-w4-governance-runtime-plan.md) §9 的 lead decisions：R1 notify retry defer / R2 topup+referral seeds defer / R3 defaults 接受 / R4 PaidOn 改业务日 / R5 只承诺 5 hook（余 7 个 admin 写为 AUDIT-1 debt）/ R8 删 Version 广播 / R9 Deps.Audit 必填。W4 code lane 仍等 F1。
 - 2026-12-16：W3-C1/C2 done（`5fccd52`），PR17 文档同步（`23f4b80`）；**F1 PASS**（本地全量 + VM 全量 + assets/assembly PG live smoke）；开始 W4-1/2 与 W4-3 lanes。
+- 2026-12-16：W4 lanes done（`0c3f245` runtime、`a0ce26d` governance），merge `ff0ac26`，lead integration `234c480`（audit/seed/email fail-closed/PaidOn 业务日/测试适配）。**F2 PASS**：local full+race+arch+vet；VM full+race；VM PG live assembly 10/10、policysettings 3/3、assets 1/1（PG harness seed 修复 `c01dab9`、Governance PG test seed 适配 `b9e202d`）。补 T4.1 stable-key fail-closed `41a749c`。独立 W4 review 进行中；F2 重跑在最新 head 上确认。
 - 待 W5-6 补：`s2-contracts` 12 条 P0 回归表。
 
 ---

@@ -113,9 +113,9 @@ Provider 配置：`BASHART_OAUTH_PROVIDERS_JSON`（JSON array；字段 `name,aut
 
 ## 5. 管理面（admin-only）
 
-- **GET `/admin/audit`** — query `actor_user_id,action,target_type,target_id,limit,offset` → `{"entries":[...],"total":N}`；调用者必须活管理员，否则 403 `audit.forbidden`。**POST `/admin/audit`** — body 为 `audit.api.Entry`（未知字段拒绝）；`ActorUserID`/`CreatedAt` 由服务端强制覆盖；201 `{"status":"recorded"}`。
-- **GET `/admin/settings?key=...`** 或 `GET /admin/settings/{key}` — 读取一条 setting；**PUT `/admin/settings/{key}`** — body 为原始 JSON 值，200 `{"status":"stored","key":"..."}`；未知 key/非法类型按分类错误返回。修改需要 live admin。
-- `/admin/settings` 的已知 key 包括 `auto_refund_enabled`、`email_domain_whitelist`、`allow_user_s3`、`sms_email_registration`、`workbench.enabled`（后者供 S2 使用）与 storage setting 前缀。
+- **GET `/admin/audit`** — query `actor_user_id,action,target_type,target_id,limit,offset` → `{"entries":[...],"total":N}`；调用者必须活管理员，否则 403 `audit.forbidden`。**POST `/admin/audit`** — body 为 `audit.api.Entry`（未知字段拒绝）；`ActorUserID`/`CreatedAt` 由服务端强制覆盖；201 `{"status":"recorded"}`。Entry 含 `Reason/RequestID/TraceID`，摘要按 500 rune 截断并脱敏，metadata 的 token/secret 类 key 也脱敏。审计覆盖本批 5 个 admin 写（billing AdminGrant/AdminResolve/CreateRedeemBatch、policysettings.Set、assets.DeleteResources）；其余 admin-gated billing 写记 `AUDIT-1` debt（见 README 已知边界）。
+- **GET `/admin/settings?key=...`** 或 `GET /admin/settings/{key}` — 读取一条 setting（返回内容带 `revision`）；**PUT `/admin/settings/{key}?expected_revision=N`** — body 为原始 JSON 值。`expected_revision` 省略/0 表示**仅新建**（行已存在则 409 `policysettings.conflict`），`>0` 表示**仅在当前 revision 相等时更新**（0 行→409）；200 `{"status":"stored","key":"...","revision":N}`。未知 key/非法类型 400，修改需要 live admin。
+- `/admin/settings` 的目录（启动时 seed，只插入缺行、不覆盖管理员值）：`auto_refund_enabled=false`、`email_domain_whitelist=[]`、`allow_user_s3=false`、`sms_email_registration=false`、`workbench.enabled=false`；另有 `storage.system` 与 `storage.setting.<id>` 前缀族（**不 seed**，只在管理员写后存在）。`email_domain_whitelist=[]` 表示不限制；**缺 key 或非法值会让邮箱策略失败关闭（503 identity.unavailable）**。`Get` 读已 seed 的键应有 revision ≥1；首次 PUT 需带当前 revision（或 0 建新键）。
 
 ## 6. Assets HTTP
 
