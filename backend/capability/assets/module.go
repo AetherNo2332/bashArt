@@ -64,9 +64,8 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, wiring("api.Deps.IDGen is required")
 	case deps.Local == nil:
 		return nil, wiring("api.Deps.Local is required")
-	// D12: UserStorageSetting is not required (and never consulted) in Slice 1;
-	// the field only remains so the current assembly wiring still compiles until
-	// the integration task removes userStorageLookup.
+	// D12: there is no user storage-history source in Slice 1, so the access
+	// fallback is StorageSetting -> System and no user-level lookup exists.
 	case deps.StorageSetting == nil || deps.SystemStorageSetting == nil:
 		return nil, wiring("api.Deps storage setting lookups are required")
 	}
@@ -313,6 +312,25 @@ func (m *Module) DeleteResources(ctx context.Context, userID string, resourceIDs
 // ResolveURL signs one stable read URL.
 func (m *Module) ResolveURL(ctx context.Context, userID, resourceID, mode string) (api.ResolvedURL, error) {
 	return m.access.Sign(ctx, userID, resourceID, mode)
+}
+
+// DecodeReadToken authenticates a sealed read descriptor (the `?d=` parameter
+// of a signed URL) and returns it only to the user it was issued for. A token
+// issued to another user is reported as ErrNotFound so the endpoint never
+// confirms a foreign token; decryption and the descriptor format stay in the
+// access invariant (AES-256-GCM), never in the HTTP surface.
+func (m *Module) DecodeReadToken(ctx context.Context, userID, token string) (access.Descriptor, error) {
+	if userID == "" || token == "" {
+		return access.Descriptor{}, fmt.Errorf("%w: user_id and token are required", api.ErrInvalidInput)
+	}
+	descriptor, err := m.access.Open(token)
+	if err != nil {
+		return access.Descriptor{}, err
+	}
+	if descriptor.UserID != userID {
+		return access.Descriptor{}, fmt.Errorf("%w: read descriptor not found", api.ErrNotFound)
+	}
+	return descriptor, nil
 }
 
 // Status reports the storage quota of one user.

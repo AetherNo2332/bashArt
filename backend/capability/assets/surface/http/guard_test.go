@@ -30,7 +30,7 @@ func (f *fakeQuota) Status(_ context.Context, userID string) (api.QuotaStatus, e
 
 func newGuard(t *testing.T, quota *fakeQuota) *Guard {
 	t.Helper()
-	guard, err := New(Deps{
+	guard, err := NewGuard(GuardDeps{
 		Quota: quota,
 		UserID: func(r *http.Request) (string, bool) {
 			user := r.Header.Get("X-User-ID")
@@ -54,11 +54,11 @@ func emptyRouteRequest(method string) *http.Request {
 	return req
 }
 
-func TestNew_RequiresQuotaAndUserResolver(t *testing.T) {
-	if _, err := New(Deps{}); err == nil {
+func TestNewGuard_RequiresQuotaAndUserResolver(t *testing.T) {
+	if _, err := NewGuard(GuardDeps{}); err == nil {
 		t.Fatal("empty Deps accepted")
 	}
-	if _, err := New(Deps{Quota: &fakeQuota{}}); err == nil {
+	if _, err := NewGuard(GuardDeps{Quota: &fakeQuota{}}); err == nil {
 		t.Fatal("missing user resolver accepted")
 	}
 }
@@ -69,7 +69,7 @@ func TestGuard_RejectsEmptyRouteWriteWhenGraceExpired(t *testing.T) {
 	guard := newGuard(t, quota)
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true })
-	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch} {
 		t.Run(method, func(t *testing.T) {
 			called = false
 			rec := httptest.NewRecorder()
@@ -81,6 +81,23 @@ func TestGuard_RejectsEmptyRouteWriteWhenGraceExpired(t *testing.T) {
 				t.Fatal("handler reached: the empty route was exempted")
 			}
 		})
+	}
+}
+
+// DELETE is the explicit exception: an account over its grant must still be able
+// to free storage, so the guard never consults the quota or blocks the request.
+func TestGuard_AllowsDeleteWhenGraceExpired(t *testing.T) {
+	quota := &fakeQuota{status: api.QuotaStatus{OverLimit: true, GraceExpired: true}}
+	guard := newGuard(t, quota)
+	called := false
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true })
+	rec := httptest.NewRecorder()
+	guard.Wrap(next).ServeHTTP(rec, emptyRouteRequest(http.MethodDelete))
+	if !called || rec.Code != http.StatusOK {
+		t.Fatalf("DELETE blocked after the grace window: called=%v status=%d", called, rec.Code)
+	}
+	if quota.calls != 0 {
+		t.Fatalf("DELETE consulted the quota %d times", quota.calls)
 	}
 }
 
@@ -196,5 +213,19 @@ func TestWriteClassified_MapsTheCapabilityErrors(t *testing.T) {
 		if rec.Code != tc.status {
 			t.Fatalf("%v mapped to %d, want %d", tc.err, rec.Code, tc.status)
 		}
+	}
+}
+
+// A wrapped sentinel that carries no errclass code still gets the capability's
+// stable wire code instead of an empty string.
+func TestWriteClassified_InvalidInputCarriesAStableCode(t *testing.T) {
+	rec := httptest.NewRecorder()
+	WriteClassified(rec, errors.Join(api.ErrInvalidInput, errors.New("total_size must be positive")))
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body is not JSON: %v", err)
+	}
+	if body["code"] != "assets.invalid_input" {
+		t.Fatalf("code = %q, want assets.invalid_input (body=%v)", body["code"], body)
 	}
 }

@@ -169,7 +169,7 @@ type Local interface {
 // in another capability (policysettings) and assembly wires them in: assets
 // never imports a business domain to read a bucket name. D12: Slice 1 has no
 // user storage-history source, so access consults StorageSetting then
-// SystemStorageSetting; UserStorageSetting is never read (see its field note).
+// SystemStorageSetting; there is no user-level lookup field.
 type Deps struct {
 	Objects      Objects
 	KV           KV
@@ -181,14 +181,7 @@ type Deps struct {
 	Local        Local
 
 	StorageSetting       func(ctx context.Context, id string) (bucket, endpoint, cdnBaseURL string, ok bool, err error)
-	UserStorageSetting   func(ctx context.Context, userID string) (bucket, endpoint, cdnBaseURL string, ok bool, err error)
 	SystemStorageSetting func(ctx context.Context) (bucket, endpoint, cdnBaseURL string, ok bool, err error)
-
-	// D12 note: Slice 1 has no user storage-history source, so the second
-	// fallback level (UserStorageSetting) is dropped by access and the lookup is
-	// never consulted. The field stays in this struct only until the assembly
-	// integration task removes the userStorageLookup injection from
-	// assembly/slice1.go; new code must not read it.
 
 	// SealKey is the AES-256 key of the signed-URL descriptor (32 bytes). It is
 	// a value, not a port: it is injected once and never rotated in place.

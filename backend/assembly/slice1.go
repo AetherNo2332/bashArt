@@ -63,7 +63,8 @@ type KV interface {
 
 // AssetsDeps are the process adapters the assets capability cannot build itself:
 // the object store, the local fallback, the cross-domain reference check and the
-// three-level bucket lookup.
+// storage setting lookups (StorageSetting -> System; D12 has no user history
+// level in Slice 1).
 type AssetsDeps struct {
 	Objects assetsapi.Objects
 	Local   assetsapi.Local
@@ -71,7 +72,6 @@ type AssetsDeps struct {
 	SealKey []byte
 
 	StorageSetting       func(ctx context.Context, storageID string) (bucket, endpoint, cdnBaseURL string, ok bool, err error)
-	UserStorageSetting   func(ctx context.Context, userID string) (bucket, endpoint, cdnBaseURL string, ok bool, err error)
 	SystemStorageSetting func(ctx context.Context) (bucket, endpoint, cdnBaseURL string, ok bool, err error)
 }
 
@@ -116,17 +116,10 @@ type BillingDeps struct {
 type Slice1 struct {
 	Audit    *audit.Module
 	Policy   *policysettings.Module
-	Assets   *assets2
+	Assets   *assets.Module
 	Identity *identity.Module
 	Billing  *billing.Module
 	Routes   *http.ServeMux
-}
-
-// assets2 keeps the assets aggregate plus its HTTP guard together; the guard is
-// the write-side projection of the same quota checker.
-type assets2 struct {
-	Module         *assets.Module
-	StorageSetting string
 }
 
 // BuildSlice1 constructs the Slice 1 capabilities and mounts their HTTP surfaces.
@@ -194,12 +187,17 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Billing = billingModule
 	out.Routes.Handle("/billing/", billingHandler)
 
-	assetsModule, assetsGuard, err := wireAssets(deps, dialect, now, newID, policyModule, identityModule)
+	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, dialect, now, newID, policyModule, identityModule)
 	if err != nil {
 		return nil, err
 	}
-	out.Assets = &assets2{Module: assetsModule}
-	out.Routes.Handle("/assets/", assetsGuard.Wrap(http.NotFoundHandler()))
+	out.Assets = assetsModule
+	// The administrator routes skip the write guard (raising a grant must stay
+	// possible for an account that is over its limit); the guarded handler
+	// covers every caller-facing route, where DELETE is the guard's explicit
+	// exemption.
+	out.Routes.Handle("/assets/admin/", http.HandlerFunc(assetsHandler.ServeAdminHTTP))
+	out.Routes.Handle("/assets/", assetsGuard.Wrap(assetsHandler))
 
 	out.Routes.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -314,10 +312,11 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 }
 
 // wireAssets adapts the assets store, the injected storage adapters and the
-// three-level bucket lookup, whose top level is the policysettings module.
-func wireAssets(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module) (*assets.Module, *assetssurface.Guard, error) {
+// bucket lookups, whose top level is the policysettings module, then builds the
+// assets HTTP surface and its write guard over the same module.
+func wireAssets(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
 	if deps.Assets.Objects == nil || deps.Assets.Local == nil {
-		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "AssetsDeps.Objects and AssetsDeps.Local are required")
+		return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "AssetsDeps.Objects and AssetsDeps.Local are required")
 	}
 	refs := deps.Assets.Refs
 	if refs == nil {
@@ -328,7 +327,7 @@ func wireAssets(deps Slice1Deps, dialect string, now func() time.Time, newID fun
 		Dialect: assetstore.Dialect(dialect),
 	})
 	if err != nil {
-		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.store", "assets store wiring failed", err)
+		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.store", "assets store wiring failed", err)
 	}
 	module, err := assets.New(assetsapi.Deps{
 		Objects:              deps.Assets.Objects,
@@ -340,18 +339,33 @@ func wireAssets(deps Slice1Deps, dialect string, now func() time.Time, newID fun
 		IDGen:                idAdapter{newID: newID},
 		Local:                deps.Assets.Local,
 		StorageSetting:       lookupFromPolicy(policy, "storage.setting."),
-		UserStorageSetting:   userStorageLookup(),
 		SystemStorageSetting: systemLookup(policy),
 		SealKey:              deps.Assets.SealKey,
 	})
 	if err != nil {
-		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets", "assets module wiring failed", err)
+		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets", "assets module wiring failed", err)
 	}
-	guard, err := assetssurface.New(assetssurface.Deps{Quota: module, UserID: sessionUserID(auth)})
+	userID := sessionUserID(auth)
+	handler, err := assetssurface.New(assetssurface.Deps{
+		Resources:   module,
+		Quota:       module,
+		Catalog:     module,
+		Media:       module,
+		Maintenance: module,
+		ReadTokens:  module,
+		UserID:      userID,
+		AdminActor: func(r *http.Request) (string, error) {
+			return adminActor(auth)(r.Context(), r)
+		},
+	})
 	if err != nil {
-		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.surface", "assets guard wiring failed", err)
+		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.surface", "assets http wiring failed", err)
 	}
-	return module, guard, nil
+	guard, err := assetssurface.NewGuard(assetssurface.GuardDeps{Quota: module, UserID: userID})
+	if err != nil {
+		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.surface", "assets guard wiring failed", err)
+	}
+	return module, handler, guard, nil
 }
 
 // oauthProviderConfig is the decode-only wire shape of one row of
@@ -887,15 +901,6 @@ func systemLookup(policy *policysettings.Module) func(ctx context.Context) (stri
 			return "", "", "", false, nil
 		}
 		return storageSettingByKey(ctx, policy, "storage.system")
-	}
-}
-
-// userStorageLookup has no source in Slice 1: user-history buckets belong to the
-// identity/profile slice. Reporting "not configured" is the honest answer and
-// lets the three-level fallback reach the system level.
-func userStorageLookup() func(ctx context.Context, userID string) (string, string, string, bool, error) {
-	return func(context.Context, string) (string, string, string, bool, error) {
-		return "", "", "", false, nil
 	}
 }
 

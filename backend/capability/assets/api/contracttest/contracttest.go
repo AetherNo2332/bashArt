@@ -29,7 +29,9 @@ type Domain interface {
 	api.MediaProber
 }
 
-// SettingLevel is one of the three object-storage setting levels.
+// SettingLevel is one of the two object-storage setting levels: the
+// storage-specific setting and the system default (D12 dropped the user
+// history level).
 type SettingLevel struct {
 	Bucket   string
 	Endpoint string
@@ -71,7 +73,7 @@ type Fake struct {
 	DiskFree   int64
 	LocalFiles map[string][]byte
 	NowTime    time.Time
-	StorageSet [3]SettingLevel
+	StorageSet [2]SettingLevel
 	seq        int
 }
 
@@ -93,8 +95,7 @@ func NewFake() (*Fake, api.Deps) {
 		LocalFiles:   map[string][]byte{},
 		NowTime:      time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC),
 		DiskFree:     100 << 30,
-		StorageSet: [3]SettingLevel{
-			{Bucket: "assets", Endpoint: "https://oss.example.com", CDN: "https://cdn.example.com", OK: true},
+		StorageSet: [2]SettingLevel{
 			{Bucket: "assets", Endpoint: "https://oss.example.com", CDN: "https://cdn.example.com", OK: true},
 			{Bucket: "assets", Endpoint: "https://oss.example.com", CDN: "https://cdn.example.com", OK: true},
 		},
@@ -112,12 +113,8 @@ func NewFake() (*Fake, api.Deps) {
 			level := f.StorageSet[0]
 			return level.Bucket, level.Endpoint, level.CDN, level.OK, level.Err
 		},
-		UserStorageSetting: func(_ context.Context, _ string) (string, string, string, bool, error) {
-			level := f.StorageSet[1]
-			return level.Bucket, level.Endpoint, level.CDN, level.OK, level.Err
-		},
 		SystemStorageSetting: func(_ context.Context) (string, string, string, bool, error) {
-			level := f.StorageSet[2]
+			level := f.StorageSet[1]
 			return level.Bucket, level.Endpoint, level.CDN, level.OK, level.Err
 		},
 		SealKey: sealKey(),
