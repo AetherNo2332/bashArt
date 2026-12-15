@@ -19,6 +19,8 @@ var (
 	ErrInvalidActor = errors.New("policysettings: invalid actor")
 	// ErrStoreUnavailable wraps every persistence failure of the Values port.
 	ErrStoreUnavailable = errors.New("policysettings: store unavailable")
-	// ErrVersionUnavailable wraps a failed broadcast after a stored write.
-	ErrVersionUnavailable = errors.New("policysettings: version broadcast unavailable")
+	// ErrRevisionConflict rejects a write whose expected revision no longer
+	// matches the row (or a create when the row already exists). The caller
+	// re-reads the current setting and retries with its revision.
+	ErrRevisionConflict = errors.New("policysettings: setting revision conflict")
 )

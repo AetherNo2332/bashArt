@@ -3,6 +3,9 @@ package api
 import (
 	"context"
 	"time"
+
+	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/tx"
 )
 
 // Objects is the object-storage port. One implementation per backend (local
@@ -59,6 +62,10 @@ type Store interface {
 	// from used_bytes in the same transaction; when the account is back within
 	// its grant the over-limit clock is cleared. A missing row is a no-op.
 	DeleteResourceRow(ctx context.Context, resourceID string) error
+	// DeleteResourceRowThen is DeleteResourceRow with a governance callback run
+	// last inside the same transaction. A missing row is a no-op and runs no
+	// callback; a callback error rolls the row deletion and usage reclaim back.
+	DeleteResourceRowThen(ctx context.Context, resourceID string, then func(tx.Tx) error) error
 	// CommitResource is the single atomic registration commit: insert the
 	// resource row, add its bytes to used_bytes, maintain over_limit_since and
 	// consume the reservation of (r.UserID, r.UploadKey) in one transaction.
@@ -186,4 +193,8 @@ type Deps struct {
 	// SealKey is the AES-256 key of the signed-URL descriptor (32 bytes). It is
 	// a value, not a port: it is injected once and never rotated in place.
 	SealKey []byte
+	// Audit receives one governance entry for each resource row actually
+	// deleted (including retry sweeps), in the same transaction as the row
+	// deletion and usage reclaim. It is required: New fails when it is nil.
+	Audit auditmodel.Sink
 }

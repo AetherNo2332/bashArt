@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/audit/api"
+	"bashart/backend/foundation/tx"
 )
 
 // fakeStore is a pure in-memory api.Journal: no DB, no HTTP, no filesystem.
@@ -25,6 +26,13 @@ func (f *fakeStore) Insert(_ context.Context, entry api.Entry) error {
 	}
 	f.rows = append(f.rows, entry)
 	return nil
+}
+
+func (f *fakeStore) InsertTx(_ context.Context, txn tx.Tx, entry api.Entry) error {
+	if txn == nil {
+		return errors.New("nil transaction")
+	}
+	return f.Insert(context.Background(), entry)
 }
 
 func (f *fakeStore) Page(_ context.Context, filter api.Filter) ([]api.Entry, int64, error) {

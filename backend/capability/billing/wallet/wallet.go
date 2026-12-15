@@ -11,6 +11,7 @@ import (
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/wallet/internal"
+	"bashart/backend/foundation/tx"
 )
 
 const (
@@ -28,6 +29,7 @@ const (
 // the same implementation in.
 type ledger interface {
 	Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error)
+	ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int, then func(tx.Tx) error) (api.Account, bool, error)
 	Account(ctx context.Context, userID string) (api.Account, error)
 	Entries(ctx context.Context, userID string, entryTypes []string, limit, offset int) ([]api.LedgerEntry, int64, error)
 }
@@ -36,7 +38,7 @@ type ledger interface {
 // declared, even though the assembled adapter implements all of api.Shop.
 type shop interface {
 	ClaimCode(ctx context.Context, code, userID string, at time.Time) (big.Int, error)
-	PublishBatch(ctx context.Context, batch api.RedeemBatch) error
+	PublishBatchThen(ctx context.Context, batch api.RedeemBatch, then func(tx.Tx) error) error
 }
 
 // Deps is the wallet's own dependency statement.
@@ -203,7 +205,7 @@ func (t *T) grant(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 	}
 	entry.ID = id
 	zero := big.Int{}
-	account, _, err := t.ledger.Apply(ctx, entry, cmd.Microcredits, zero)
+	account, _, err := t.ledger.ApplyThen(ctx, entry, cmd.Microcredits, zero, cmd.Then)
 	if err != nil {
 		return Result{}, internal.StoreError(err)
 	}
@@ -218,9 +220,13 @@ func (t *T) batch(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 	if err := internal.ValidateBatch(cmd.Count, cmd.Microcredits); err != nil {
 		return Result{}, err
 	}
-	batchID, err := t.newID()
-	if err != nil {
-		return Result{}, err
+	batchID := cmd.BatchID
+	if batchID == "" {
+		var err error
+		batchID, err = t.newID()
+		if err != nil {
+			return Result{}, err
+		}
 	}
 	codes := make([]string, 0, cmd.Count)
 	for i := 0; i < cmd.Count; i++ {
@@ -243,7 +249,7 @@ func (t *T) batch(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 		CreatedAt:    t.now().UTC(),
 		Codes:        codes,
 	}
-	if err := t.shop.PublishBatch(ctx, batch); err != nil {
+	if err := t.shop.PublishBatchThen(ctx, batch, cmd.Then); err != nil {
 		return Result{}, internal.StoreError(err)
 	}
 	return Result{Batch: batch}, nil

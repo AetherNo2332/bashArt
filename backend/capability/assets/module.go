@@ -68,6 +68,8 @@ func New(deps api.Deps) (*Module, error) {
 	// fallback is StorageSetting -> System and no user-level lookup exists.
 	case deps.StorageSetting == nil || deps.SystemStorageSetting == nil:
 		return nil, wiring("api.Deps storage setting lookups are required")
+	case deps.Audit == nil:
+		return nil, wiring("api.Deps.Audit is required")
 	}
 
 	quotaT, err := quota.New(quota.Deps{
@@ -115,6 +117,7 @@ func New(deps api.Deps) (*Module, error) {
 		Rows:        deps.Store,
 		Objects:     deps.Objects,
 		Jobs:        deps.Store,
+		Audit:       deps.Audit,
 		Now:         deps.Clock.Now,
 		NewID:       deps.IDGen.NewID,
 		Batch:       DeletionClaimBatch,

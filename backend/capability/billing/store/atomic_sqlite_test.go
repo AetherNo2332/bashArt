@@ -22,6 +22,7 @@ import (
 
 	"bashart/backend/capability/billing/api"
 	billingorder "bashart/backend/capability/billing/order"
+	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
@@ -119,8 +120,16 @@ func (b *barrierOrders) CommitNew(ctx context.Context, order api.Order, entries 
 	return b.inner.CommitNew(ctx, order, entries)
 }
 
+func (b *barrierOrders) CommitNewThen(ctx context.Context, order api.Order, entries []api.LedgerEntry, then func(tx.Tx) error) (api.Order, bool, error) {
+	return b.inner.CommitNewThen(ctx, order, entries, then)
+}
+
 func (b *barrierOrders) CommitTransition(ctx context.Context, currentStatus string, order api.Order, entries []api.LedgerEntry) (api.Order, error) {
 	return b.inner.CommitTransition(ctx, currentStatus, order, entries)
+}
+
+func (b *barrierOrders) CommitTransitionThen(ctx context.Context, currentStatus string, order api.Order, entries []api.LedgerEntry, then func(tx.Tx) error) (api.Order, error) {
+	return b.inner.CommitTransitionThen(ctx, currentStatus, order, entries, then)
 }
 
 // newAtomicOrderFacade wires the real order facade to the real store, or to

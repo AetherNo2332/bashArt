@@ -6,8 +6,7 @@
 // The contract is deliberately three operations wide: one key read, one key
 // write, one multi-key read. There is no cache, no local file and no process
 // environment in it, because none of those can be seen by a second instance —
-// the table is the authority and the KV version key is only a hint that it
-// changed.
+// the table is the authority.
 package api
 
 import (
@@ -21,9 +20,11 @@ type Store interface {
 	// Get returns one setting. ok=false means the key has no row yet: an absence
 	// is data, not a failure.
 	Get(ctx context.Context, key string) (Setting, bool, error)
-	// Set validates one raw JSON value, stores it, then broadcasts one version
-	// bump through the injected KV port.
-	Set(ctx context.Context, actorID, key string, rawJSON json.RawMessage) error
+	// Set validates one raw JSON value against the key's definition and stores
+	// it only when the row is still at expectedRevision (0 means "create only").
+	// It returns the stored row with its new revision; a stale or missing
+	// revision is ErrRevisionConflict.
+	Set(ctx context.Context, actorID, key string, rawJSON json.RawMessage, expectedRevision int64) (Setting, error)
 	// Snapshot reads several keys in one round trip.
 	Snapshot(ctx context.Context, keys []string) (Snapshot, error)
 }
@@ -36,6 +37,9 @@ type Setting struct {
 	UpdatedBy string          `json:"updated_by"`
 	CreatedAt time.Time       `json:"created_at"`
 	UpdatedAt time.Time       `json:"updated_at"`
+	// Revision is the optimistic concurrency token. It starts at 1 and grows by
+	// one on every successful Set; the caller sends back the revision it read.
+	Revision int64 `json:"revision"`
 }
 
 // Snapshot is the frozen multi-key read. Values holds the raw JSON of every
@@ -46,15 +50,30 @@ type Snapshot struct {
 	Values map[string]json.RawMessage `json:"values"`
 }
 
-// VersionKey is the KV key whose value is the broadcast version of the table.
-// Publishing it wakes the other instances; it never replaces the row read,
-// because a lost broadcast must degrade to "stale until next read", not to
-// "wrong value forever".
-const VersionKey = "bashart:policysettings:ver"
-
 // MaxSnapshotKeys caps one multi-key read: an admin endpoint must not be able to
 // turn a single request into an unbounded IN(...) list.
 const MaxSnapshotKeys = 64
+
+// KeySpec is one entry of the immutable key catalogue a Module is built with:
+// the key shape, the value kind (and validator), and the optional seed default.
+// Custom keys are passed through Deps.Keys at construction time; there is no
+// runtime registration.
+type KeySpec struct {
+	// Key is the exact setting key. When Prefix is true it is the namespace
+	// prefix (for example "storage.setting.").
+	Key string
+	// Prefix marks a built-in namespaced family. Custom entries may not set it.
+	Prefix bool
+	// Kind selects the built-in value validator: "bool", "strings", "int",
+	// "json" or "storage".
+	Kind string
+	// Default, when non-nil, is seeded by SeedDefaults and must itself pass the
+	// spec's validation. nil means "no default; do not seed".
+	Default json.RawMessage
+	// Validate is an optional additional value gate; the built-in Kind validator
+	// still runs first.
+	Validate func(json.RawMessage) error
+}
 
 // The dynamic switches this capability owns. Consumers reference these
 // constants instead of writing the key string, so a rename is a compile error
@@ -68,4 +87,7 @@ const (
 	KeyAllowUserS3 = "allow_user_s3"
 	// KeySMSEmailRegistration gates SMS/email self-registration.
 	KeySMSEmailRegistration = "sms_email_registration"
+	// KeyWorkbenchEnabled gates the S2 workbench surface. It is in the catalogue
+	// now so the key exists before its consumer does.
+	KeyWorkbenchEnabled = "workbench.enabled"
 )

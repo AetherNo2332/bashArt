@@ -23,6 +23,7 @@ import (
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/store/internal/query"
+	"bashart/backend/foundation/tx"
 )
 
 // Dialect selects SQL placeholder and boolean rules.
@@ -33,13 +34,8 @@ const (
 	SQLite   Dialect = "sqlite"
 )
 
-// Rows is the narrow read port (satisfied by *sql.Rows).
-type Rows interface {
-	Next() bool
-	Scan(dest ...any) error
-	Err() error
-	Close() error
-}
+// Rows is the neutral row cursor (satisfied by *sql.Rows).
+type Rows = tx.Rows
 
 // DB is the narrow persistence port. Atomic runs fn inside one transaction and
 // is the only place a transaction is opened: business subpackages never see it.
@@ -117,6 +113,13 @@ func (s *S) stamp() string { return query.Time(s.now()) }
 
 // Apply appends one ledger entry and moves the account in one transaction.
 func (s *S) Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error) {
+	return s.ApplyThen(ctx, entry, availableDelta, reservedDelta, nil)
+}
+
+// ApplyThen is Apply with a governance callback executed as the last step of
+// the same transaction, and only when the movement actually landed. A callback
+// error rolls the ledger row and the account update back together.
+func (s *S) ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int, then func(tx.Tx) error) (api.Account, bool, error) {
 	amount, err := query.Money(entry.AmountMicrocredits)
 	if err != nil {
 		return api.Account{}, false, err
@@ -136,7 +139,13 @@ func (s *S) Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, re
 	err = s.db.Atomic(ctx, func(tx DB) error {
 		var applyErr error
 		account, applied, applyErr = s.applyEntryTx(ctx, tx, entry, amount, available, reserved)
-		return applyErr
+		if applyErr != nil {
+			return applyErr
+		}
+		if applied && then != nil {
+			return then(tx)
+		}
+		return nil
 	})
 	if err != nil {
 		return api.Account{}, false, err
@@ -497,6 +506,12 @@ func (s *S) updateOrder(ctx context.Context, db DB, order api.Order, expectedSta
 // rolls the insert back. A replay of (user_id, idempotency_key) returns the
 // stored order with created=false and applies no entry.
 func (s *S) CommitNew(ctx context.Context, order api.Order, entries []api.LedgerEntry) (api.Order, bool, error) {
+	return s.CommitNewThen(ctx, order, entries, nil)
+}
+
+// CommitNewThen is CommitNew with a callback run last inside the same
+// transaction. A replay (created=false) performs no write and runs no callback.
+func (s *S) CommitNewThen(ctx context.Context, order api.Order, entries []api.LedgerEntry, then func(tx.Tx) error) (api.Order, bool, error) {
 	var (
 		stored  api.Order
 		created bool
@@ -515,6 +530,9 @@ func (s *S) CommitNew(ctx context.Context, order api.Order, entries []api.Ledger
 			return err
 		}
 		stored, created = order, true
+		if then != nil {
+			return then(tx)
+		}
 		return nil
 	})
 	if err != nil {
@@ -529,6 +547,13 @@ func (s *S) CommitNew(ctx context.Context, order api.Order, entries []api.Ledger
 // is rolled back with ErrIllegalTransition and no ledger entry is applied. A
 // failing entry rolls the order write back too.
 func (s *S) CommitTransition(ctx context.Context, currentStatus string, order api.Order, entries []api.LedgerEntry) (api.Order, error) {
+	return s.CommitTransitionThen(ctx, currentStatus, order, entries, nil)
+}
+
+// CommitTransitionThen is CommitTransition with a callback run last inside the
+// same transaction. The callback sees the conditional UPDATE and every ledger
+// row already applied; an error rolls all of it back.
+func (s *S) CommitTransitionThen(ctx context.Context, currentStatus string, order api.Order, entries []api.LedgerEntry, then func(tx.Tx) error) (api.Order, error) {
 	var stored api.Order
 	err := s.db.Atomic(ctx, func(tx DB) error {
 		affected, err := s.updateOrder(ctx, tx, order, currentStatus)
@@ -542,6 +567,12 @@ func (s *S) CommitTransition(ctx context.Context, currentStatus string, order ap
 			return err
 		}
 		stored, err = s.getOrder(ctx, tx, order.ID)
+		if err != nil {
+			return err
+		}
+		if then != nil {
+			return then(tx)
+		}
 		return err
 	})
 	if err != nil {
@@ -707,6 +738,13 @@ func (s *S) lockReconciliationDay(ctx context.Context, tx DB, day string) error 
 
 // PublishBatch stores one redeem batch and its codes atomically.
 func (s *S) PublishBatch(ctx context.Context, batch api.RedeemBatch) error {
+	return s.PublishBatchThen(ctx, batch, nil)
+}
+
+// PublishBatchThen is PublishBatch with a callback run last inside the same
+// transaction; the batch, its codes and the callback commit or roll back
+// together.
+func (s *S) PublishBatchThen(ctx context.Context, batch api.RedeemBatch, then func(tx.Tx) error) error {
 	amount, err := query.Money(batch.Microcredits)
 	if err != nil {
 		return err
@@ -721,6 +759,9 @@ func (s *S) PublishBatch(ctx context.Context, batch api.RedeemBatch) error {
 				batch.ID+"-"+code, batch.ID, code, amount, query.Time(batch.CreatedAt)); err != nil {
 				return err
 			}
+		}
+		if then != nil {
+			return then(tx)
 		}
 		return nil
 	})

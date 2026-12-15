@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"bashart/backend/capability/billing/api"
+	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/tx"
 )
 
 const incomeSeven = "redeem|admin_grant|admin_adjustment|signup_bonus|checkin_bonus|payment_topup|referral_commission"
@@ -49,6 +51,57 @@ type memory struct {
 	runs     []api.ReconcileReport
 	facts    map[string]api.Incident
 	settle   []api.PaymentOrder
+	audit    *auditRecorder
+}
+
+// auditRecorder is the zero-IO audit sink: it records what the governance hooks
+// append, and can fail the next append to exercise the rollback path.
+type auditRecorder struct {
+	mu       sync.Mutex
+	entries  []auditmodel.Entry
+	FailNext error
+}
+
+// AuditRecorder is the zero-IO audit sink a test can inspect or make fail.
+type AuditRecorder = auditRecorder
+
+// NewDeps returns a fresh zero-IO dependency set plus the audit recorder it
+// feeds. Integration tests start from it and replace the persistence ports with
+// a real store, so they never have to name api.Deps directly (guard G3).
+func NewDeps() (api.Deps, *AuditRecorder) {
+	m := newMemory()
+	return m.deps(), m.audit
+}
+
+func (a *auditRecorder) AppendTx(_ context.Context, txn tx.Tx, entry auditmodel.Entry) error {
+	if txn == nil {
+		return errors.New("contracttest: AppendTx requires an open transaction")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.FailNext != nil {
+		err := a.FailNext
+		a.FailNext = nil
+		return err
+	}
+	a.entries = append(a.entries, entry)
+	return nil
+}
+
+func (a *auditRecorder) Entries() []auditmodel.Entry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]auditmodel.Entry, len(a.entries))
+	copy(out, a.entries)
+	return out
+}
+
+// memTx is the transaction token the in-memory ports hand to a then callback.
+type memTx struct{}
+
+func (memTx) Exec(_ context.Context, _ string, _ ...any) (int64, error) { return 0, nil }
+func (memTx) Query(_ context.Context, _ string, _ ...any) (tx.Rows, error) {
+	return nil, errors.New("contracttest: no query expected on memTx")
 }
 
 type accountRow struct {
@@ -93,6 +146,7 @@ func newMemory() *memory {
 		bindings: map[string]string{},
 		commits:  map[string]api.CommissionRequest{},
 		facts:    map[string]api.Incident{},
+		audit:    &auditRecorder{},
 	}
 }
 
@@ -111,6 +165,7 @@ func (m *memory) deps() api.Deps {
 		Thresholds: func(string) api.Thresholds { return api.Thresholds{} },
 		Facts:      func(_ context.Context, ids []string) ([]api.Incident, error) { return m.incidents(ids), nil },
 		Provider:   "contract",
+		Audit:      m.audit,
 	}
 }
 
@@ -145,9 +200,24 @@ func (m *memory) account(userID string) *accountRow {
 // ---- api.Ledger ----
 
 func (m *memory) Apply(_ context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error) {
+	return m.ApplyThen(context.Background(), entry, availableDelta, reservedDelta, nil)
+}
+
+func (m *memory) ApplyThen(_ context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int, then func(tx.Tx) error) (api.Account, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.applyLocked(entry, availableDelta, reservedDelta)
+	saved := m.snapshotLocked()
+	account, applied, err := m.applyLocked(entry, availableDelta, reservedDelta)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	if applied && then != nil {
+		if err := then(memTx{}); err != nil {
+			m.restoreLocked(saved)
+			return api.Account{}, false, err
+		}
+	}
+	return account, applied, nil
 }
 
 // applyLocked is Apply without the lock, shared with the atomic commits below.
@@ -308,6 +378,10 @@ func (m *memory) applyEntriesLocked(entries []api.LedgerEntry) error {
 }
 
 func (m *memory) CommitNew(_ context.Context, order api.Order, entries []api.LedgerEntry) (api.Order, bool, error) {
+	return m.CommitNewThen(context.Background(), order, entries, nil)
+}
+
+func (m *memory) CommitNewThen(_ context.Context, order api.Order, entries []api.LedgerEntry, then func(tx.Tx) error) (api.Order, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := order.UserID + "\x00" + order.IdempotencyKey
@@ -321,10 +395,20 @@ func (m *memory) CommitNew(_ context.Context, order api.Order, entries []api.Led
 		m.restoreLocked(saved)
 		return api.Order{}, false, err
 	}
+	if then != nil {
+		if err := then(memTx{}); err != nil {
+			m.restoreLocked(saved)
+			return api.Order{}, false, err
+		}
+	}
 	return order, true, nil
 }
 
 func (m *memory) CommitTransition(_ context.Context, currentStatus string, order api.Order, entries []api.LedgerEntry) (api.Order, error) {
+	return m.CommitTransitionThen(context.Background(), currentStatus, order, entries, nil)
+}
+
+func (m *memory) CommitTransitionThen(_ context.Context, currentStatus string, order api.Order, entries []api.LedgerEntry, then func(tx.Tx) error) (api.Order, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	current, ok := m.orders[order.ID]
@@ -339,6 +423,12 @@ func (m *memory) CommitTransition(_ context.Context, currentStatus string, order
 	if err := m.applyEntriesLocked(entries); err != nil {
 		m.restoreLocked(saved)
 		return api.Order{}, err
+	}
+	if then != nil {
+		if err := then(memTx{}); err != nil {
+			m.restoreLocked(saved)
+			return api.Order{}, err
+		}
 	}
 	return order, nil
 }
@@ -446,6 +536,10 @@ func (m *memory) Clear(_ context.Context, key string) error {
 // ---- api.Shop ----
 
 func (m *memory) PublishBatch(_ context.Context, batch api.RedeemBatch) error {
+	return m.PublishBatchThen(context.Background(), batch, nil)
+}
+
+func (m *memory) PublishBatchThen(_ context.Context, batch api.RedeemBatch, then func(tx.Tx) error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, code := range batch.Codes {
@@ -455,6 +549,17 @@ func (m *memory) PublishBatch(_ context.Context, batch api.RedeemBatch) error {
 		m.codes[code] = codeRow{batchID: batch.ID, amount: batch.Microcredits.Int64()}
 	}
 	m.batches[batch.ID] = batch
+	if then != nil {
+		if err := then(memTx{}); err != nil {
+			// Undo this batch's codes and the batch row: a failed audit must not
+			// leave a published batch behind.
+			for _, code := range batch.Codes {
+				delete(m.codes, code)
+			}
+			delete(m.batches, batch.ID)
+			return err
+		}
+	}
 	return nil
 }
 

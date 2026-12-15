@@ -11,6 +11,7 @@ import (
 
 	"bashart/backend/capability/audit/api"
 	"bashart/backend/capability/audit/store/internal/query"
+	"bashart/backend/foundation/tx"
 )
 
 // Dialect selects SQL placeholder and literal rules.
@@ -21,13 +22,8 @@ const (
 	SQLite   Dialect = "sqlite"
 )
 
-// Rows is the narrow read port (satisfied by *sql.Rows).
-type Rows interface {
-	Next() bool
-	Scan(dest ...any) error
-	Err() error
-	Close() error
-}
+// Rows is the neutral row cursor (satisfied by *sql.Rows).
+type Rows = tx.Rows
 
 // DB is the narrow persistence port. It is small on purpose: a fake with two
 // methods can exercise every SQL branch of this package.
@@ -68,11 +64,25 @@ func New(deps Deps) (*S, error) {
 
 // Insert appends one row. There is no update or delete statement in this package.
 func (s *S) Insert(ctx context.Context, entry api.Entry) error {
+	return s.insert(ctx, s.db, entry)
+}
+
+// InsertTx appends one row through the caller's open transaction. The caller's
+// store owns commit/rollback, so an audit failure rolls the business write back
+// with it and a business failure never reaches this method.
+func (s *S) InsertTx(ctx context.Context, txn tx.Tx, entry api.Entry) error {
+	if txn == nil {
+		return api.ErrInvalidEntry
+	}
+	return s.insert(ctx, txn, entry)
+}
+
+func (s *S) insert(ctx context.Context, db tx.Tx, entry api.Entry) error {
 	metadata, err := query.MetadataJSON(entry.Metadata)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(ctx, query.Rebind(insertSQL, string(s.dialect)),
+	_, err = db.Exec(ctx, query.Rebind(insertSQL, string(s.dialect)),
 		entry.ID,
 		entry.ActorUserID,
 		entry.Action,
@@ -81,6 +91,9 @@ func (s *S) Insert(ctx context.Context, entry api.Entry) error {
 		entry.Summary,
 		metadata,
 		timestamp(entry.CreatedAt),
+		entry.Reason,
+		entry.RequestID,
+		entry.TraceID,
 	)
 	return err
 }
@@ -109,7 +122,8 @@ func (s *S) Page(ctx context.Context, filter api.Filter) ([]api.Entry, int64, er
 			created  string
 		)
 		if err := rows.Scan(&entry.ID, &entry.ActorUserID, &entry.Action, &entry.TargetType,
-			&entry.TargetID, &entry.Summary, &metadata, &created); err != nil {
+			&entry.TargetID, &entry.Summary, &metadata, &created, &entry.Reason,
+			&entry.RequestID, &entry.TraceID); err != nil {
 			return nil, 0, err
 		}
 		decoded, err := query.DecodeMetadata(metadata)
@@ -163,12 +177,12 @@ func pageStatement(where string) string { return pageSQLPrefix + where + pageSQL
 
 const (
 	insertSQL = `INSERT INTO admin_audit_events
-	(id, actor_user_id, action, target_type, target_id, summary, metadata_json, created_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+	(id, actor_user_id, action, target_type, target_id, summary, metadata_json, created_at, reason, request_id, trace_id)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	countSQLPrefix = `SELECT COUNT(*) FROM admin_audit_events`
 
-	pageSQLPrefix = `SELECT id, actor_user_id, action, target_type, target_id, summary, metadata_json, created_at
+	pageSQLPrefix = `SELECT id, actor_user_id, action, target_type, target_id, summary, metadata_json, created_at, reason, request_id, trace_id
 	FROM admin_audit_events`
 
 	pageSQLSuffix = " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"

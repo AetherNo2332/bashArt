@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/billing/api"
+	"bashart/backend/foundation/tx"
 )
 
 // fake is a zero-IO implementation of the three order ports. It carries the
@@ -161,6 +162,10 @@ func (f *fake) applyEntriesLocked(entries []api.LedgerEntry) error {
 }
 
 func (f *fake) CommitNew(_ context.Context, order api.Order, entries []api.LedgerEntry) (api.Order, bool, error) {
+	return f.CommitNewThen(context.Background(), order, entries, nil)
+}
+
+func (f *fake) CommitNewThen(_ context.Context, order api.Order, entries []api.LedgerEntry, then func(tx.Tx) error) (api.Order, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key := order.UserID + "\x00" + order.IdempotencyKey
@@ -174,10 +179,20 @@ func (f *fake) CommitNew(_ context.Context, order api.Order, entries []api.Ledge
 		f.restoreLocked(saved)
 		return api.Order{}, false, err
 	}
+	if then != nil {
+		if err := then(fakeTx{}); err != nil {
+			f.restoreLocked(saved)
+			return api.Order{}, false, err
+		}
+	}
 	return order, true, nil
 }
 
 func (f *fake) CommitTransition(_ context.Context, currentStatus string, order api.Order, entries []api.LedgerEntry) (api.Order, error) {
+	return f.CommitTransitionThen(context.Background(), currentStatus, order, entries, nil)
+}
+
+func (f *fake) CommitTransitionThen(_ context.Context, currentStatus string, order api.Order, entries []api.LedgerEntry, then func(tx.Tx) error) (api.Order, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	current, ok := f.orders[order.ID]
@@ -193,7 +208,21 @@ func (f *fake) CommitTransition(_ context.Context, currentStatus string, order a
 		f.restoreLocked(saved)
 		return api.Order{}, err
 	}
+	if then != nil {
+		if err := then(fakeTx{}); err != nil {
+			f.restoreLocked(saved)
+			return api.Order{}, err
+		}
+	}
 	return order, nil
+}
+
+// fakeTx is the non-nil transaction token the order fake hands its callback.
+type fakeTx struct{}
+
+func (fakeTx) Exec(context.Context, string, ...any) (int64, error) { return 0, nil }
+func (fakeTx) Query(context.Context, string, ...any) (tx.Rows, error) {
+	return nil, errors.New("order fake: no query expected")
 }
 
 func (f *fake) Account(_ context.Context, _ string) (api.Account, error) {

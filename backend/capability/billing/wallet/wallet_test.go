@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/billing/api"
+	"bashart/backend/foundation/tx"
 )
 
 // fakeLedger is a zero-IO api.Ledger: it keeps the snapshot chain the wallet
@@ -51,6 +52,19 @@ func (f *fakeLedger) Apply(_ context.Context, entry api.LedgerEntry, availableDe
 	entry.ReservedAfterMicrocredits = bigOf(nextReserved)
 	f.entries = append(f.entries, entry)
 	return f.snapshot(), true, nil
+}
+
+func (f *fakeLedger) ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int, then func(tx.Tx) error) (api.Account, bool, error) {
+	account, applied, err := f.Apply(ctx, entry, availableDelta, reservedDelta)
+	if err != nil {
+		return api.Account{}, false, err
+	}
+	if applied && then != nil {
+		if err := then(walletFakeTx{}); err != nil {
+			return api.Account{}, false, err
+		}
+	}
+	return account, applied, nil
 }
 
 func (f *fakeLedger) Account(_ context.Context, userID string) (api.Account, error) {
@@ -116,6 +130,24 @@ func (f *fakeShop) PublishBatch(_ context.Context, batch api.RedeemBatch) error 
 		f.codes[code] = batch.Microcredits.Int64()
 	}
 	return nil
+}
+
+func (f *fakeShop) PublishBatchThen(ctx context.Context, batch api.RedeemBatch, then func(tx.Tx) error) error {
+	if err := f.PublishBatch(ctx, batch); err != nil {
+		return err
+	}
+	if then != nil {
+		return then(walletFakeTx{})
+	}
+	return nil
+}
+
+// walletFakeTx is the non-nil transaction token the wallet fakes hand callbacks.
+type walletFakeTx struct{}
+
+func (walletFakeTx) Exec(context.Context, string, ...any) (int64, error) { return 0, nil }
+func (walletFakeTx) Query(context.Context, string, ...any) (tx.Rows, error) {
+	return nil, errors.New("wallet fake: no query expected")
 }
 
 func newWallet(t *testing.T) (*T, *fakeLedger, *fakeShop) {

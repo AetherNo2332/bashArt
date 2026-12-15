@@ -4,6 +4,9 @@ import (
 	"context"
 	"math/big"
 	"time"
+
+	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/tx"
 )
 
 // The interfaces below are the persistence and integration ports of the
@@ -26,6 +29,10 @@ type Ledger interface {
 	// written through Orders.CommitNew / Orders.CommitTransition, which apply
 	// the entries' stored deltas in the order's own transaction.
 	Apply(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta big.Int) (Account, bool, error)
+	// ApplyThen is Apply with a callback run inside the same transaction after
+	// the movement lands. A duplicate reference_key applies nothing and never
+	// runs the callback; a callback error rolls the whole movement back.
+	ApplyThen(ctx context.Context, entry LedgerEntry, availableDelta, reservedDelta big.Int, then func(tx.Tx) error) (Account, bool, error)
 	// Account returns the current balance snapshot of one user.
 	Account(ctx context.Context, userID string) (Account, error)
 	// Entries pages one user's ledger, newest first in the ledger's explicit
@@ -55,6 +62,9 @@ type Orders interface {
 	// duplicate reference_key inside the commit is an error, never a silent
 	// skip, because the order row is about to be written.
 	CommitNew(ctx context.Context, order Order, entries []LedgerEntry) (Order, bool, error)
+	// CommitNewThen is CommitNew with a callback run as the last step of the
+	// same transaction. A replay (created=false) runs no callback.
+	CommitNewThen(ctx context.Context, order Order, entries []LedgerEntry, then func(tx.Tx) error) (Order, bool, error)
 	// CommitTransition writes order if its current status is expectedStatus and
 	// applies its ledger entries in the same transaction. The conditional
 	// update runs first: when it affects no row (a concurrent writer already
@@ -64,6 +74,9 @@ type Orders interface {
 	// their signed deltas in AvailableDeltaMicrocredits and
 	// ReservedDeltaMicrocredits and must belong to this order/user.
 	CommitTransition(ctx context.Context, currentStatus string, order Order, entries []LedgerEntry) (Order, error)
+	// CommitTransitionThen is CommitTransition with a callback run as the last
+	// step of the same transaction. A callback error rolls the transition back.
+	CommitTransitionThen(ctx context.Context, currentStatus string, order Order, entries []LedgerEntry, then func(tx.Tx) error) (Order, error)
 }
 
 // Patrol is the operational reporting seam: the patrol and refund scans read
@@ -108,6 +121,9 @@ type Backoff interface {
 type Shop interface {
 	// PublishBatch stores one redeem batch and its codes atomically.
 	PublishBatch(ctx context.Context, batch RedeemBatch) error
+	// PublishBatchThen is PublishBatch with a callback run in the same
+	// transaction; its error rolls the batch and codes back.
+	PublishBatchThen(ctx context.Context, batch RedeemBatch, then func(tx.Tx) error) error
 	// ClaimCode marks code redeemed by userID at the given time and returns
 	// its value. An unknown code is ErrNotFound; an already redeemed code is
 	// ErrInvalidRequest.
@@ -205,4 +221,8 @@ type Deps struct {
 	// Provider is the active payment provider name. It is configuration, read
 	// once by assembly/ and injected — never a process environment lookup.
 	Provider string
+	// Audit receives one governance entry for each successful admin write,
+	// inside the same transaction as the write. It is required: New fails when
+	// it is nil rather than letting a governance action go unaudited.
+	Audit auditmodel.Sink
 }

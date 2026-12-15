@@ -13,6 +13,7 @@ import (
 
 	"bashart/backend/capability/assets/api"
 	"bashart/backend/capability/assets/store/internal/query"
+	"bashart/backend/foundation/tx"
 )
 
 // Dialect selects SQL placeholder and literal rules.
@@ -23,13 +24,8 @@ const (
 	SQLite   Dialect = "sqlite"
 )
 
-// Rows is the narrow read port (satisfied by *sql.Rows).
-type Rows interface {
-	Next() bool
-	Scan(dest ...any) error
-	Err() error
-	Close() error
-}
+// Rows is the neutral row cursor (satisfied by *sql.Rows).
+type Rows = tx.Rows
 
 // DB is the narrow persistence port. A fake can exercise every SQL branch of
 // this package; only real transactions (CommitResource, DeleteResourceRow,
@@ -184,6 +180,15 @@ func (s *S) oneResource(ctx context.Context, statement string, args ...any) (api
 // missing row (already deleted, or a retried outbox job) is a no-op and never
 // reclaims twice.
 func (s *S) DeleteResourceRow(ctx context.Context, resourceID string) error {
+	return s.DeleteResourceRowThen(ctx, resourceID, nil)
+}
+
+// DeleteResourceRowThen is DeleteResourceRow with a governance callback run as
+// the last step of the same transaction, and only when a row was actually
+// deleted. A missing row — already deleted, or a retried outbox job — is a
+// no-op that never calls the callback, so a retry cannot write a second audit
+// row. A callback error rolls the row deletion and the usage reclaim back.
+func (s *S) DeleteResourceRowThen(ctx context.Context, resourceID string, then func(tx.Tx) error) error {
 	return s.inTx(ctx, func(tx Tx) error {
 		rows, err := s.txRows(ctx, tx, selectResourceForDeleteSQL, resourceID)
 		if err != nil {
@@ -225,8 +230,13 @@ func (s *S) DeleteResourceRow(ctx context.Context, resourceID string) error {
 		if _, err := s.txExec(ctx, tx, reclaimUsageSQL, stored, stored, ts, userID); err != nil {
 			return err
 		}
-		_, err = s.txExec(ctx, tx, clearOverLimitSQL, ts, userID, api.DefaultStorageGrantBytes, userID, api.DefaultStorageGrantBytes)
-		return err
+		if _, err := s.txExec(ctx, tx, clearOverLimitSQL, ts, userID, api.DefaultStorageGrantBytes, userID, api.DefaultStorageGrantBytes); err != nil {
+			return err
+		}
+		if then != nil {
+			return then(tx)
+		}
+		return nil
 	})
 }
 

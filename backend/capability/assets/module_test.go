@@ -42,6 +42,7 @@ func TestNew_RequiresEveryPort(t *testing.T) {
 		{name: "local", want: "Local", mut: func(d *contracttest.Deps) { d.Local = nil }},
 		{name: "storage_setting", want: "storage setting", mut: func(d *contracttest.Deps) { d.StorageSetting = nil }},
 		{name: "seal_key", want: "seal key", mut: func(d *contracttest.Deps) { d.SealKey = nil }},
+		{name: "audit", want: "Audit", mut: func(d *contracttest.Deps) { d.Audit = nil }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
