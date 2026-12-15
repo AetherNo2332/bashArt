@@ -62,6 +62,15 @@ store, _ := New(Deps{DB: WrapSQL(sqlDB, SQLite), Dialect: SQLite, Now: fixedCloc
 
 - **唯一索引必须是部分索引**：可空业务键（`email`、`username`、`upload_key`、`idempotency_key`、`reference_key`、`provider_event_id`、`code`）统一 `WHERE <col> <> ''`，PG 与 SQLite 都支持；空串不再互撞。
 - PG 专用语句（`FOR UPDATE`、`pg_advisory_xact_lock`）必须按 `Dialect` 门控，SQLite 路径不得出现；两条路径都要有语句级测试。
+## 双数据库硬要求（SQLite + PostgreSQL，2026-12-15）
+
+**SQLite 和 PostgreSQL 都是支持目标。SQLite 通过只是快速单测通过，不等于 PostgreSQL 可用；SQLite-only 测试或方言 fake（pgFake / 仅语句检查）不得作为 PostgreSQL 验收证据，也不得据此宣称任务完成。**
+
+1. 任何碰 SQL、store、迁移、事务、并发、锁、唯一约束、回滚的变更，合并前必须对**真实 PostgreSQL 实例**跑通；同时保留对应 SQLite 测试。
+2. PG live 最低覆盖：`migrations.ApplyDialect(ctx, db, "postgres")` 空 schema 连续两次（幂等）；真实表 round-trip（含 BOOLEAN/BIGINT/部分唯一索引/`ON CONFLICT`）；并发唯一/条件 UPDATE 竞争（READ COMMITTED）；事务失败回滚（例如 trigger 注入中断 ledger 行）；`FOR UPDATE` / `pg_advisory_xact_lock` 路径；任何新列的 `ALTER TABLE`。当前统一用 `pg_live` build tag（`BASHART_TEST_PG_DSN` 指向专用测试库，测试自行重建 schema），并在 `F:\bashart\.superpowers\sdd\pg-live\2026-12-15-report.md` 留现场输出。
+3. **不得写 SQLite-only 兼容性捷径**：新 SQL 用 `?` 占位并走 store 的 rebind，或显式按 Dialect 分派；布尔参数按方言传（PG 原生 bool，不要把 0/1 绑到 PG BOOLEAN）、不得把 NUL 写进 PG `TEXT`（例如 OIDC subject 用 `issuer + 0x1f + base64url(sub)`）；`LIMIT -1`、`INSERT OR IGNORE`、`datetime()` 等 SQLite 特有写法在 PG 分支禁用。
+4. 每次内存/本地开发库在被旧迁移版本应用过、且迁移内容已变更时，必须**重建 schema**（迁移账本不会重放同版本）；VM `bashart_slice1_test` 的 PG 测试通过 `DROP SCHEMA public CASCADE` + Apply 重建。
+5. 验证输出必须写进任务报告（命令、PG 版本、通过的 `pg_live` 测试名与关键输出），仅说“SQLite 全绿”不合格。
 
 ## 已登记的取舍（不是豁免）
 
