@@ -87,11 +87,11 @@
 - `PaidCents == order.AmountCents`、`Currency == order.Currency`、`TradeNo` 非空且同 provider 全局唯一；
 - 同一订单/回调幂等：`CommitPaid` 同事务写 paid/trade_no/ledger（`reference` 唯一）、并发重复只入账一次；重复 trade_no 回滚并 400；
 - 成功后可触发 referral commission（按 `CommissionForOrder` 端口；幂等 `referral_commission:<orderID>`；若佣金失败，依赖 provider at-least-once 重放来补，当前无 durable retry/outbox）。
-- 过期的 pending 单可由维护 `CloseExpiredOrders` 关闭（返库存）；当前未接 HTTP 定时 worker。
+- 过期的 pending 单由 W4 maintenance 的 `billing_close_expired` job（每分钟）调用 `CloseExpiredOrders` 关闭并返库存。
 
-**GET `/billing/recon/export?day=YYYY-MM-DD`** — admin；对账并导出 CSV。同一天可重复调用（run 按 day upsert，items 替换为本次最新）；渠道流水 >10000 拒绝 429 `ErrLimitExceeded`；CSV 字段先 trim 空白/BOM/控制符，再对 `= + - @ \t \r` 前缀做公式中和。对账含 channel ↔ local 双向：`missing_local` 表示本地 paid 未在渠道流水出现；`PaidOn(day)` 按日期前缀边界，含日首亚秒时间。
+**GET `/billing/recon/export?day=YYYY-MM-DD`** — admin；对账并导出 CSV。同一天可重复调用（run 按 day upsert，items 替换为本次最新）；渠道流水 >10000 拒绝 429 `ErrLimitExceeded`；CSV 字段先 trim 空白/BOM/控制符，再对 `= + - @ \t \r` 前缀做公式中和。对账含 channel ↔ local 双向：`missing_local` 表示本地 paid 未在渠道流水出现；`PaidOn(day)` 的 `day` 是 **`BASHART_TIMEZONE` 下的业务日**（默认 Asia/Shanghai），对账日边界按本地零点换算为 UTC half-open 范围并保留日首亚秒。W4 的 `billing_reconcile` job（每小时）对本地前一日调用它；provider 未配置时 `noGateway` 会 fail-closed 失败并退避，不会把 0 差异当通过。
 
-**自动退款（D3，无公开 HTTP 入口）**：`billing.Module.ScanRefunds` 由维护调度调用；`reserved/uncertain` 需 failed/cancelled 证据且不要求 40m；`running` 需满 `AutoRefundCutoff`（默认 40m）；Incident 的 `MediaRestored/ResultPersistenceFailed/ProviderSucceeded` 排除；`auto_refund_enabled` 策略读出 resolver（缺失/非法/失败→disabled）；退避 attempt 持久化，2m 起翻倍、上限 1h；游标 `(created_at,id)` 100/页。
+**自动退款（D3，无公开 HTTP 入口）**：W4 maintenance 的 `billing_auto_refund` job（每分钟）调用 `billing.Module.ScanRefunds` 并逐 candidate `ApplyRefund`；`reserved/uncertain` 需 failed/cancelled 证据且不要求 40m；`running` 需满 `AutoRefundCutoff`（默认 40m）；Incident 的 `MediaRestored/ResultPersistenceFailed/ProviderSucceeded` 排除；`auto_refund_enabled` 策略读出 resolver（缺失/非法/失败→disabled）；退避 attempt 持久化，2m 起翻倍、上限 1h；游标 `(created_at,id)` 100/页。
 
 ## 4. Identity
 
@@ -154,7 +154,7 @@ JSON 请求为 snake_case，`DisallowUnknownFields` + 单值 + ≤1 MiB；响应
 | POST | `/assets/admin/offload/drain` | optional `{limit}` → 200 `{"drained": N}` |
 | POST | `/assets/admin/probe/backfill` | → 200 `{"processed": N}` |
 
-Admin sweeps 只是触发既有 capability 方法；周期调度归 W4 maintenance。**未暴露**（已记债务）：catalog list/search、单资源 offload 触发、`?d=` token 过期校验、真 RefChecker/转码/远端 8MB head 读端口；`allow_user_s3` 尚无消费。错误映射：400 invalid_input/invalid_request、401 unauthenticated、403 forbidden、404 not_found、405 method（带 Allow）、409 referenced、429 too_many_sessions、507 over_limit、503 unavailable/quota_unavailable；JSON 形如 `{"code":"assets.invalid_input","message":"..."}`。
+Admin sweeps 只是手动触发既有 capability 方法；周期调度由 W4 maintenance 的 `assets_retry_deletions` / `assets_drain_offloads` / `assets_backfill_probe` jobs 承担。**未暴露**（已记债务）：catalog list/search、单资源 offload 触发、`?d=` token 过期校验、真 RefChecker/转码/远端 8MB head 读端口；`allow_user_s3` 尚无消费。错误映射：400 invalid_input/invalid_request、401 unauthenticated、403 forbidden、404 not_found、405 method（带 Allow）、409 referenced、429 too_many_sessions、507 over_limit、503 unavailable/quota_unavailable；JSON 形如 `{"code":"assets.invalid_input","message":"..."}`。
 
 ## 7. 配置与安全边界（摘要）
 
@@ -163,4 +163,4 @@ Admin sweeps 只是触发既有 capability 方法；周期调度归 W4 maintenan
 - `GET /billing/orders/{id}`：owner 可读自己的；admin 可读任意；非 owner 普通用户 403（UUID 不可猜，低风险；后续可统一 404 防存在性探针）。
 - `POST /billing/orders` 的 `reserve`、`running`、`settle`、`usage_settle`、`restore`、`refund`、`uncertain`、`resolve` 都是 admin-only；普通用户没有自助 reserve/settle 通道。 
 - 任何新 SQL/store/迁移变更必须按 `backend/ARCHITECTURE.md` 的「双数据库硬要求」跑真实 PostgreSQL live，同时保留 SQLite 测试。
-- **本切片未做**：真实 `yingce.payment/v1` 支付 provider（`BASHART_BILLING_PROVIDER=disabled` 时 fail-closed）；`storage` 商品 defer（下单 fail-closed，等 assets grant 端口）；`payment_notifications` 的 durable inbox/retry worker、`CloseExpiredOrders`、自动退款与对账的定时调度（W4 maintenance）；跨域 task/provider Facts（当前 `noEvidence` 下自动退款 scan 无 candidates）；T2.6 剩余（cookie 名/TTL、白名单上限、验证码窗口、头像裁方、停用 admin 补选、Sweep 调度）；assets 真视频转码/远端 8MB head 读端口/allow_user_s3 等（见各 slice 报告）。
+- **本切片未做 / 已知债务**：真实 `yingce.payment/v1` 支付 provider（`BASHART_BILLING_PROVIDER=disabled` 时 fail-closed）；`storage` 商品 defer（下单 fail-closed，等 assets grant 端口）；`payment_notifications` 的 durable inbox/retry worker 未注册（`DEBT-W4-NOTIFY-RETRY`；W4 maintenance 的其余 8 个 job——identity sweep、assets retry/drain/probe、billing patrol/auto-refund/close-expired/reconcile——已由 main 启动调度）；Billing 其余 7 个 admin-gated 写与自动退款未接审计（`AUDIT-1`）；topup/referral seed 未做（R2）；跨域 task/provider Facts（当前 `noEvidence` 下自动退款 scan 无 candidates）；T2.6 剩余（cookie 名/TTL、白名单上限、验证码窗口、头像裁方、停用 admin 补选）；assets 真视频转码/远端 8MB head 读端口/allow_user_s3 等（见各 slice 报告）。Sweep 调度已由 W4 maintenance 的 `identity_sweep` job 承担。

@@ -3,6 +3,7 @@ package assembly_test
 import (
 	"context"
 	"errors"
+	"math/big"
 	"testing"
 
 	identityapi "bashart/backend/capability/identity/api"
@@ -72,4 +73,61 @@ func TestSlice1_EmailPolicyFailsClosedWhenWhitelistMissingOrMalformed(t *testing
 			t.Fatalf("Register with seeded empty whitelist: %v", err)
 		}
 	})
+}
+
+// TestSlice1_GovernanceAuditWiredThroughRealGraph closes the T4.3 coverage gap:
+// the ordinary SQLite assembly suite (not only pg_live) must prove that admin
+// writes reach the real audit module through the composition root. A trigger
+// that rejects the audit INSERT must roll the business write back as well.
+func TestSlice1_GovernanceAuditWiredThroughRealGraph(t *testing.T) {
+	g := newAdminSurfaceGraph(t)
+	ctx := context.Background()
+	countAudit := func(where string, args ...any) int {
+		t.Helper()
+		var n int
+		if err := g.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM admin_audit_events WHERE `+where, args...).Scan(&n); err != nil {
+			t.Fatalf("count audit (%s): %v", where, err)
+		}
+		return n
+	}
+
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1000), "wired grant"); err != nil {
+		t.Fatalf("admin grant: %v", err)
+	}
+	if got := countAudit(`action = ? AND target_id = ?`, "billing.admin_grant", g.user.UserID); got != 1 {
+		t.Fatalf("billing.admin_grant audit rows = %d, want 1", got)
+	}
+	account, err := g.graph.Billing.Account(ctx, g.user.UserID)
+	if err != nil || account.AvailableMicrocredits.Int64() != 1000 {
+		t.Fatalf("account after grant = (%+v, err=%v), want available 1000", account, err)
+	}
+
+	// The settings write goes through the real policy module and its audit hook.
+	setting, ok, err := g.graph.Policy.Get(ctx, policysettingsapi.KeyWorkbenchEnabled)
+	if err != nil || !ok {
+		t.Fatalf("seeded workbench.enabled: ok=%v err=%v", ok, err)
+	}
+	if _, err := g.graph.Policy.Set(ctx, g.admin.UserID, policysettingsapi.KeyWorkbenchEnabled, []byte(`true`), setting.Revision); err != nil {
+		t.Fatalf("policy set: %v", err)
+	}
+	if got := countAudit(`action = ? AND target_id = ?`, "policysettings.set", policysettingsapi.KeyWorkbenchEnabled); got != 1 {
+		t.Fatalf("policysettings.set audit rows = %d, want 1", got)
+	}
+
+	// Reject the audit insert: the grant's money movement and the audit row
+	// must both vanish, while earlier committed rows stay untouched.
+	beforeAudit := countAudit(`1 = 1`)
+	if _, err := g.db.ExecContext(ctx, `CREATE TRIGGER fail_audit_wire BEFORE INSERT ON admin_audit_events BEGIN SELECT RAISE(ABORT, 'audit down'); END`); err != nil {
+		t.Fatalf("install audit failure trigger: %v", err)
+	}
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(500), "must roll back"); err == nil {
+		t.Fatal("AdminGrant succeeded although the audit INSERT failed")
+	}
+	if got := countAudit(`1 = 1`); got != beforeAudit {
+		t.Fatalf("audit rows after failed grant = %d, want unchanged %d", got, beforeAudit)
+	}
+	account, err = g.graph.Billing.Account(ctx, g.user.UserID)
+	if err != nil || account.AvailableMicrocredits.Int64() != 1000 {
+		t.Fatalf("account after failed grant = (%+v, err=%v), want unchanged 1000", account, err)
+	}
 }
