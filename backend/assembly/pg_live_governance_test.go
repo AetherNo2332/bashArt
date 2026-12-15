@@ -152,6 +152,12 @@ func TestPG_Live_AdminGrantAuditFailureRollsBack(t *testing.T) {
 func TestPG_Live_PolicysettingsSetAuditRollback(t *testing.T) {
 	ctx := context.Background()
 	g := newPGGraph(t)
+	// BuildSlice1 seeds allow_user_s3=false; remove that seeded row so this test
+	// can exercise the revision-0 create path before the update path. The
+	// seeding contract itself is covered by the SQLite assembly test.
+	if _, err := g.db.ExecContext(ctx, `DELETE FROM system_settings WHERE key = $1`, policysettingsapi.KeyAllowUserS3); err != nil {
+		t.Fatalf("remove seeded allow_user_s3: %v", err)
+	}
 	installPGAuditFailure(t, g.db)
 
 	if _, err := g.graph.Policy.Set(ctx, g.admin.UserID, policysettingsapi.KeyAllowUserS3, json.RawMessage(`true`), 0); err == nil {
