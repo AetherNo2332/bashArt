@@ -1,8 +1,6 @@
-﻿# Canvas 2.0 设计定稿
+# Canvas 2.0 设计定稿
 
 本目录只放 **canvas2 的目标设计**，不是现状描述。现状以 `docs/design/architecture-current-state-2026-12-11.md` 为准；两者冲突时，现状看那份，方向看本目录。
-
-> **来源与引用**：本组文档自 `yyvan/bashcanvas-tmp` 的 `docs/gen2/` 迁入（2026-12-14），内容按 gen2 现行纪律（按性质判、op 与三个操作面同级、字段声明含结构字段与 `Readers`/`Writers`）落地。文中引用的 `docs/design/architecture-current-state-2026-12-11.md`、`canvas-node-data-model-2026-12-12.md`、`task-control-plane-*.md`、`frontend-*` 等属老仓库 `open-ai-canvas` 的只读侦察材料，本仓库未收录，路径按原文保留。
 
 ## 1. 为什么另起一套
 

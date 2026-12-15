@@ -1,0 +1,629 @@
+#!/usr/bin/env node
+/**
+ * 前端架构守卫（零 baseline、零豁免）。
+ *
+ * 规则：
+ *  G1 深层 import：只允许 `@/features/<x>`（门面），禁止 `@/features/<x>/<内部目录>`。
+ *  G2 features 不得 import `@/app`（业务模块永不认识装配层）。
+ *  G3 子模块依赖方向：`model/` 不碰 React / services / 兄弟层；`ui/` 不碰 services。
+ *  G4 IO 名册：`features/**` 内出现 fetch / EventSource / localStorage / localforage / crypto.randomUUID 等即失败。
+ *  G5 模块级 `t()` / `translate()`：模块顶层求值译文即失败（语言切换依赖渲染期求值）。
+ *  G6 硬编码中文：`features/**`（messages 除外）出现中文字面量 / JSX 文本即失败。
+ *  G7 门面只再导出：`features/<x>/index.ts` 只允许 export ... from。
+ *  G8 域根禁技术分层目录（domain/application/adapters/ports/shared/common/pkg/utils）。
+ *  G9 i18n key：`t('literal')` 必须是注册表 key；禁止模板字符串 key。
+ *  G10 方向：`services/**`、`shared/**` 不得 import features；`lib/**` 不得 import features。
+ *  G11 双主题 token 齐备：`styles.css` 的 `--bc-*` / `--canvas-*` 颜色型变量必须 light / dark 两套同名齐备。
+ *  G12 硬编码色值：源码里出现 `#hex` / `rgb()` / `hsl()` / `oklch()` 等字面量即失败（一律走 token）。
+ *  G13 Tailwind 调色板：`zinc-500`、`bg-white` 这类旁路色板即失败（否则等于第二套配色）。
+ *  G14 主题单一实现：`bashcanvas:theme` / `data-theme` / `prefers-color-scheme` / `matchMedia`
+ *      只允许出现在 `app/providers/theme-provider.tsx`（外加 index.html 的 paint 前脚本）。
+ *  G15 token 引用必须已声明：`var(--bc-*)` / `var(--canvas-*)` 拼错即失败。
+ *  G16 单一职责（AGENTS.md §7.10）：一个文件只属于一层；JSX 不得与 IO / 全局事件监听 /
+ *      状态仓创建 / 契约校验 / 文案表共现；`ui/` 不得直接 import 兄弟 model 的写函数；
+ *      `api/` 不得成套业务编排；页面装配文件不得夹带业务规则；一个文件只有一个取数入口。
+ *      行数/字节只做体检报告（top-10 + >400 行点名），**不作闸门**。
+ *  declaration-mirror：字段清单的唯一真源是后端声明生成物（`node-declarations.json`）。
+ *      ① 手写字段清单（无 generated import / `path: '<字面量>'`）即失败；
+ *      ② 面板标签走 `canvas.nodePanel.field.*` 这类 key→文案映射表即失败（约定是 `canvas.field.<key>`）；
+ *      ③ `field.key === '<声明字段名>'` 这类按字段名分派即失败（控件/分区必须从 `control` / `domain` 派生）。
+ *
+ * 用法：
+ *   node scripts/guard.mjs                 # 扫 src
+ *   node scripts/guard.mjs --root <dir>    # 扫指定根（守卫自测用）
+ */
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { auditStyles, undeclaredTokenRefs } from './design-tokens.mjs'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const webRoot = resolve(here, '..')
+const argRootIndex = process.argv.indexOf('--root')
+const scanRoot = argRootIndex === -1 ? join(webRoot, 'src') : resolve(webRoot, process.argv[argRootIndex + 1])
+const registryFile = join(webRoot, 'src', 'i18n', 'generated', 'registry.ts')
+const stylesFile = join(webRoot, 'src', 'styles.css')
+
+const violations = []
+const warnings = []
+/** G16 规模统计（纯报告项：始终打印 top-10，>400 行点名解释）。 */
+const fileSizes = []
+const report = (file, line, rule, message) => {
+  violations.push({ file: relative(webRoot, file).split(sep).join('/'), line, rule, message })
+}
+
+/**
+ * G16 单一职责的机械判据（AGENTS.md §7.10）。
+ *
+ * 老项目的病根不是"写得长"：`pages/canvas/project.tsx`（3971 行 / 228KB）同时住着
+ * 页面装配、Provider 编排、左面板/短剧侧栏条件、编辑器外壳、视口、节点渲染、手势快捷键、取数同步。
+ * 所以这里拦"职能混用"这种看得见的对，行数只当体温计（只报告，不判红）。
+ */
+
+/**
+ * 声明里的全部扁平字段 key（唯一真源：后端生成物，与 i18n 校验、面板派生共用）。
+ * 从 `webRoot` 读而非 `scanRoot`——夹具扫描也要用同一份真源。
+ */
+const DECLARED_FIELD_KEYS = (() => {
+  const artifact = join(webRoot, 'src', 'features', 'canvas', 'model', 'generated', 'node-declarations.json')
+  if (!existsSync(artifact)) return new Set()
+  const doc = JSON.parse(readFileSync(artifact, 'utf8'))
+  const keys = new Set()
+  for (const type of doc.types ?? []) {
+    for (const field of type.fields ?? []) keys.add(field.key)
+  }
+  return keys
+})()
+
+/**
+ * 找"按声明字段名分派"的行：`key === 'prompt'` / `field.key !== 'x'` / 反向写法。
+ *
+ * 只认左侧以 `key` 结尾的标识符：`domain === 'content'` 这类**域**判断不算
+ * （域是声明的组，不是字段名）；且字面量必须真的是声明里的字段 key，避免误报普通字符串比较。
+ * 命中的是行号（0 基），返回 -1 表示干净。
+ */
+function findDeclaredKeyComparison(code, keys) {
+  if (keys.size === 0) return -1
+  const lines = code.split(/\r?\n/)
+  const forward = /(?:^|[^\w.])(?:[A-Za-z_$][\w$]*\.)*key\s*(?:===|!==|==|!=)\s*(['"])([A-Za-z_$][\w$]*)\1/
+  const backward = /(['"])([A-Za-z_$][\w$]*)\1\s*(?:===|!==|==|!=)\s*(?:[A-Za-z_$][\w$]*\.)*key\b/
+  for (let index = 0; index < lines.length; index += 1) {
+    const hit = forward.exec(lines[index]) ?? backward.exec(lines[index])
+    if (!hit) continue
+    if (keys.has(hit[2])) return index
+  }
+  return -1
+}
+
+/**
+ * 该文件是否渲染 JSX。
+ * 只有 `.tsx` + 真实元素语法才算——泛型 `<T>(` 与比较 `a < b` 不是 JSX，
+ * 否则 `services/**` 会被类型参数误判成视图。
+ */
+const JSX_RE = /<\/[A-Za-z][\w.:-]*>|<[A-Za-z][\w.:-]*\s[^<>]*\/?>|<>|<\/>|\bcreateElement\s*\(/
+const rendersJsx = (rel, code) => rel.endsWith('.tsx') && JSX_RE.test(code)
+/** JSX 不该自己干的四类职能：IO / 全局监听 / 状态仓创建 / 契约校验 / 文案表。 */
+const JSX_FORBIDDEN = [
+  {
+    label: 'JSX + IO',
+    patterns: [
+      [/\bfetch\s*\(/, 'fetch('],
+      [/\blocalforage\s*[.(]/, 'localforage'],
+      [/\b(?:window\.)?localStorage\b/, 'localStorage'],
+      [/\b(?:window\.)?sessionStorage\b/, 'sessionStorage'],
+      [/\bnew\s+(?:Image|Audio|MediaRecorder|WebSocket|EventSource)\b/, '媒体/网络对象'],
+      [/\bURL\.createObjectURL\b/, 'URL.createObjectURL'],
+    ],
+    hint: '取数/持久化搬到 hooks 或 services，视图只收结果',
+  },
+  {
+    label: 'JSX + 全局事件监听',
+    patterns: [
+      [
+        /\baddEventListener\s*\(\s*(['"`])(?:keydown|keyup|keypress|pointerdown|pointermove|pointerup|pointercancel|mousedown|mousemove|mouseup|wheel|scroll|resize|touchstart|touchmove|touchend)\1/,
+        'window/document 级监听',
+      ],
+      [/\bResizeObserver\b/, 'ResizeObserver'],
+      [/\bIntersectionObserver\b/, 'IntersectionObserver'],
+    ],
+    hint: '交互规则搬到 hooks/，视图不自己装卸载监听',
+  },
+  {
+    label: 'JSX + 状态仓创建',
+    patterns: [
+      [/\bcreate(?:Store)?\s*(?:<[^>]*>)?\s*\(/, 'zustand create('],
+      [/\bcreateStore\s*\(/, 'createStore('],
+    ],
+    hint: '真源搬到 model/，视图只 subscribe',
+  },
+  {
+    label: 'JSX + 契约校验',
+    patterns: [
+      [/\bz\.(?:object|string|number|boolean|array|enum|union|record|tuple|literal)\s*\(/, 'zod schema'],
+    ],
+    hint: '校验归 services/api 或 model，视图不解释线格式',
+  },
+  {
+    label: 'JSX + 文案表',
+    patterns: [[/(['"])zh-CN\1\s*:/, '成组 locale 字面量']],
+    require: [/(['"])en-US\1\s*:/],
+    hint: '文案搬进 messages/<locale>.ts，视图只调 t()',
+  },
+]
+/** `ui/` 不得 import 兄弟 model 的写函数（读投影 selector 可以）。 */
+const MODEL_WRITE_FN = /^(?:set|add|remove|delete|clear|reset|push|update|apply|commit|discard|hydrate|save|toggle|dismiss|move|create|insert|undo|redo|patch)[A-Z]\w*$/
+/** G16 层归属：一个文件只属于一层。 */
+const LAYER_OF = [
+  [/^features\/[^/]+\/(ui|hooks|model|api|messages)\//, 1],
+  [/^features\/[^/]+\/index\.ts$/, () => 'index'],
+  [/^app\/messages\//, () => 'messages'],
+]
+const layerOf = (rel) => {
+  for (const [pattern, layer] of LAYER_OF) {
+    const match = rel.match(pattern)
+    if (match) return typeof layer === 'function' ? layer() : match[layer]
+  }
+  return null
+}
+/** 页面装配文件：只做路由 / Provider / 布局槽位，不夹带业务规则。 */
+const isPageAssembly = (rel) =>
+  /^app\/pages\//.test(rel) || /\/ui\/[^/]*page[^/]*\.tsx$/.test(rel)
+const countOf = (text, pattern) => (text.match(pattern) ?? []).length
+
+function walk(dir) {
+  const out = []
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name)
+    const stat = statSync(full)
+    if (stat.isDirectory()) {
+      if (name === 'node_modules' || name === 'dist') continue
+      out.push(...walk(full))
+    } else if (/\.(ts|tsx)$/.test(name)) {
+      out.push(full)
+    }
+  }
+  return out
+}
+
+/** 去掉注释但保留行号。 */
+function stripComments(source) {
+  let result = ''
+  let i = 0
+  let state = 'code'
+  while (i < source.length) {
+    const ch = source[i]
+    const next = source[i + 1]
+    if (state === 'code') {
+      if (ch === '/' && next === '/') {
+        state = 'line'
+        result += '  '
+        i += 2
+        continue
+      }
+      if (ch === '/' && next === '*') {
+        state = 'block'
+        result += '  '
+        i += 2
+        continue
+      }
+      result += ch
+      i += 1
+      continue
+    }
+    if (state === 'line') {
+      if (ch === '\n') {
+        state = 'code'
+        result += ch
+      } else result += ' '
+      i += 1
+      continue
+    }
+    // block
+    if (ch === '*' && next === '/') {
+      state = 'code'
+      result += '  '
+      i += 2
+      continue
+    }
+    result += ch === '\n' ? '\n' : ' '
+    i += 1
+  }
+  return result
+}
+
+function loadMessageKeys() {
+  if (!existsSync(registryFile)) return null
+  const source = readFileSync(registryFile, 'utf8')
+  const block = source.split('export const MESSAGE_KEYS = [')[1]
+  if (!block) return null
+  const end = block.indexOf('] as const')
+  const body = end === -1 ? block : block.slice(0, end)
+  return new Set([...body.matchAll(/'([^']+)'/g)].map((match) => match[1]))
+}
+
+const messageKeys = loadMessageKeys()
+const files = existsSync(scanRoot) ? walk(scanRoot) : []
+
+/** 设计系统：token 声明表（G11 审计后的并集）+ G15 引用校验用。 */
+let declaredTokens = new Set()
+if (existsSync(stylesFile)) {
+  const audit = auditStyles(readFileSync(stylesFile, 'utf8'))
+  for (const problem of audit.problems) report(stylesFile, 0, 'G11', problem.replace(/^G11\s+/, ''))
+  declaredTokens = audit.declared
+} else {
+  report(stylesFile, 0, 'G11', 'styles.css 不存在：设计系统 token 唯一真源缺失')
+}
+
+const IMPORT_RE = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g
+const IO_PATTERNS = [
+  [/\bfetch\s*\(/, 'fetch('],
+  [/\bnew\s+EventSource\b/, 'EventSource'],
+  [/\blocalStorage\b/, 'localStorage'],
+  [/\bsessionStorage\b/, 'sessionStorage'],
+  [/\blocalforage\b/, 'localforage'],
+  [/\bcrypto\.randomUUID\b/, 'crypto.randomUUID'],
+  [/\bindexedDB\b/, 'indexedDB'],
+]
+
+/** G12：色值字面量（`var(--token)` 不算，因为不含字面量）。 */
+const COLOR_LITERAL = [
+  [/#[0-9a-fA-F]{3,8}\b/, 'hex color'],
+  [/\b(?:rgba?|hsla?|oklch|oklab|lch|lab)\s*\(/, 'color function'],
+]
+/** G13：Tailwind 调色板族（旁路配色）。 */
+const PALETTE_CLASS =
+  /\b(?:bg|text|border|ring|from|to|via|divide|outline|fill|stroke|shadow|decoration|accent|caret|placeholder)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(?:50|[1-9]00|950)\b/
+const PALETTE_MONO = /\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\b/
+/**
+ * W4 `no-hardcoded-type`：字号 / 行高只走 token。
+ * - `text-[13px]` / `leading-[18px]`：任意值绕开 `--fs-*` / `--lh-*`；
+ * - `style={{ fontSize: 14 }}`：绕开工具类直接写内联字号；
+ * - `text-sm` / `text-lg` 等 Tailwind 默认字号：不是本项目 token 体系，会与 `--fs-*` 分叉。
+ * 允许：`text-[length:var(--fs-label)]`、`text-body`、`text-label`、`text-caption` 等语义类。
+ */
+const HARDCODED_TYPE = [
+  [/text-\[[^\]]*\d+(?:\.\d+)?px/, '任意值字号 text-[…px]'],
+  [/leading-\[[^\]]*\d+(?:\.\d+)?px/, '任意值行高 leading-[…px]'],
+  [/\bfontSize\s*:/, '内联 fontSize'],
+  [/\btext-(?:xs|sm|base|lg|xl|2xl|3xl|4xl|5xl|6xl)\b/, 'Tailwind 默认字号类'],
+]
+/** G14：主题状态唯一实现（键归 storage，matchMedia 归 runtime，`data-theme` 谁都不许）。 */
+const THEME_OWNERSHIP = [
+  [/bashcanvas:theme/, 'theme storage key', 'app/providers/theme-storage.ts'],
+  [/data-theme/, 'data-theme attribute', ''],
+  [/prefers-color-scheme/, 'prefers-color-scheme', 'app/providers/theme-runtime.ts'],
+  [/\bmatchMedia\b/, 'matchMedia', 'app/providers/theme-runtime.ts'],
+]
+/** G16：`ui/` 里出现兄弟 model 写函数的直接 import 即红。 */
+const NAMED_IMPORT_RE = /import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+['"]([^'"]+)['"]/g
+const MODEL_LAYER_SPEC = /^(?:\.\.?\/model\/|@\/features\/[^/]+\/model\/)/
+
+for (const file of files) {
+  const rel = relative(scanRoot, file).split(sep).join('/')
+  const source = readFileSync(file, 'utf8')
+  const code = stripComments(source)
+  const lines = code.split(/\r?\n/)
+  const rawLines = source.split(/\r?\n/)
+
+  const featureMatch = rel.match(/^features\/([^/]+)\//)
+  const inFeature = featureMatch !== null
+  const featureName = featureMatch?.[1]
+  const isMessages = /^(?:features\/[^/]+\/messages|app\/messages)\//.test(rel)
+  const isFacade = /^features\/[^/]+\/index\.ts$/.test(rel)
+  const submodule = rel.match(/^features\/[^/]+\/([^/]+)\//)?.[1]
+
+  // G1 深层 import
+  const isGeneratedRegistry = rel.startsWith('i18n/generated/')
+  for (const match of code.matchAll(IMPORT_RE)) {
+    const spec = match[1]
+    const deep = spec.match(/^@\/features\/([^/]+)\/(.+)$/)
+    if (deep && !isGeneratedRegistry) {
+      report(file, lineOf(code, match.index), 'G1', `deep feature import: ${spec}`)
+    }
+    if (spec.startsWith('@/app') && inFeature) {
+      report(file, lineOf(code, match.index), 'G2', `feature imports app: ${spec}`)
+    }
+    if (spec.startsWith('@/features') && /^(services|shared|lib)\//.test(rel)) {
+      report(file, lineOf(code, match.index), 'G10', `foundation imports feature: ${spec}`)
+    }
+    if (submodule === 'model' && spec.startsWith('@/services')) {
+      report(file, lineOf(code, match.index), 'G3', `model imports services: ${spec}`)
+    }
+    if (submodule === 'model' && /^@\/features\/[^/]+\/(ui|hooks|api)(\/|$)/.test(spec)) {
+      report(file, lineOf(code, match.index), 'G3', `model imports sibling layer: ${spec}`)
+    }
+    if (submodule === 'ui' && spec.startsWith('@/services')) {
+      report(file, lineOf(code, match.index), 'G3', `ui imports services directly: ${spec}`)
+    }
+    if (submodule === 'model' && (spec === 'react' || spec.startsWith('react-'))) {
+      report(file, lineOf(code, match.index), 'G3', 'model imports React')
+    }
+  }
+
+  // G4 IO 名册（features 全域）
+  if (inFeature) {
+    for (const [pattern, label] of IO_PATTERNS) {
+      const line = findLine(code, pattern)
+      if (line !== -1) report(file, line, 'G4', `IO in features: ${label}`)
+    }
+  }
+
+  // G5 模块级 t() / translate()
+  const translateLine = findLine(code, /\btranslate\s*\(\s*['"`]/)
+  if (translateLine !== -1) report(file, translateLine, 'G5', 'use t() from @/i18n, not translate()')
+  lines.forEach((line, index) => {
+    if (/^(?:export\s+)?(?:const|let|var)\s+[\w{[\]}:,\s]+\s*=\s*(?:t|translate)\s*\(/.test(line.trim())) {
+      report(file, index + 1, 'G5', 'module-level translation call')
+    }
+    if (/^(?:t|translate)\s*\(/.test(line.trim())) {
+      report(file, index + 1, 'G5', 'top-level translation call')
+    }
+  })
+
+  // G6 硬编码中文（测试文件不渲染 UI，中文用例名放行；装配层 app/ 与业务域同规则）
+  const isTest = /\.test\.(ts|tsx)$/.test(rel)
+  if ((inFeature || rel.startsWith('app/')) && !isMessages && !isTest) {
+    const cjk = /[\u4e00-\u9fff]/
+    lines.forEach((line, index) => {
+      if (cjk.test(line)) report(file, index + 1, 'G6', 'hardcoded CJK outside messages/')
+    })
+  }
+
+  // G7 门面只再导出
+  if (isFacade) {
+    const remainder = code
+      .replace(/export\s+(?:type\s+)?(?:\*|\{[\s\S]*?\})\s+from\s+['"][^'"]+['"]\s*;?/g, '')
+      .trim()
+    if (remainder.length > 0) {
+      report(file, 1, 'G7', `facade has non-export code: ${remainder.slice(0, 80)}`)
+    }
+  }
+
+  // G9 i18n key 字面量
+  if (messageKeys) {
+    for (const match of code.matchAll(/\bt\(\s*(['"`])([^'"`]*)\1/g)) {
+      const key = match[2]
+      const quote = match[1]
+      const line = lineOf(code, match.index)
+      if (quote === '`') report(file, line, 'G9', `template literal i18n key: ${key}`)
+      else if (!messageKeys.has(key)) report(file, line, 'G9', `unknown i18n key: ${key}`)
+    }
+  }
+
+  // G12–G15 设计系统纪律（测试文件不渲染 UI，允许断言里出现色值）
+  if (!isTest) {
+    for (const [pattern, label] of COLOR_LITERAL) {
+      const line = findLine(code, pattern)
+      if (line !== -1) report(file, line, 'G12', `hardcoded color (${label}); use --bc-* / --canvas-* token`)
+    }
+    const paletteLine = findLine(code, PALETTE_CLASS)
+    if (paletteLine !== -1) report(file, paletteLine, 'G13', 'Tailwind palette class; use semantic token utilities')
+    const monoLine = findLine(code, PALETTE_MONO)
+    if (monoLine !== -1) report(file, monoLine, 'G13', 'Tailwind palette class; use semantic token utilities')
+    for (const [pattern, label, owner] of THEME_OWNERSHIP) {
+        if (rel === owner) continue
+        const line = findLine(code, pattern)
+        if (line !== -1) {
+          report(file, line, 'G14', `${label} outside ${owner || '任何文件（禁止）'}`)
+        }
+      }
+    for (const problem of undeclaredTokenRefs(code, declaredTokens)) {
+      report(file, 0, 'G15', problem)
+    }
+    // W4 no-hardcoded-type：字号/行高必须走 token（--fs-* / --lh-*）或语义类。
+    for (const [pattern, label] of HARDCODED_TYPE) {
+      const line = findLine(code, pattern)
+      if (line !== -1) {
+        report(file, line, 'no-hardcoded-type', `硬编码排版（${label}）：改用 --fs-* / --lh-* token 或语义类 text-body/text-label`)
+      }
+    }
+  }
+
+  // G16 单一职责：按"对"判职能混用，不按行数判（AGENTS.md §7.10）
+  if (!isTest && !isMessages) {
+    const layer = layerOf(rel)
+    const hasJsx = rendersJsx(rel, code)
+
+    if (hasJsx) {
+      for (const group of JSX_FORBIDDEN) {
+        if (group.require && !group.require.every((pattern) => pattern.test(code))) continue
+        for (const [pattern, label] of group.patterns) {
+          const line = findLine(code, pattern)
+          if (line !== -1) {
+            report(file, line, 'G16', `${group.label}（${label}）：${group.hint}`)
+            break
+          }
+        }
+      }
+    }
+
+    // 一层一文件：messages 只放文案；hooks 不得反向 import ui；ui 不得直取 model 写函数。
+    if (layer === 'messages') {
+      for (const match of code.matchAll(IMPORT_RE)) {
+        const spec = match[1]
+        if (!/(?:^|\/)messages(?:\/|$)/.test(spec)) {
+          report(file, lineOf(code, match.index), 'G16', `messages 层引入非文案模块：${spec}`)
+        }
+      }
+    }
+    if (layer === 'hooks') {
+      for (const match of code.matchAll(IMPORT_RE)) {
+        const spec = match[1]
+        if (/(?:^|\/)ui(?:\/|$)/.test(spec)) {
+          report(file, lineOf(code, match.index), 'G16', `hooks 反向 import ui：${spec}`)
+        }
+      }
+    }
+    if (layer === 'ui') {
+      for (const match of code.matchAll(NAMED_IMPORT_RE)) {
+        if (!MODEL_LAYER_SPEC.test(match[2])) continue
+        for (const raw of match[1].split(',')) {
+          const name = raw.replace(/^\s*type\s+/, '').split(/\s+as\s+/)[0].trim()
+          if (name && MODEL_WRITE_FN.test(name)) {
+            report(
+              file,
+              lineOf(code, match.index),
+              'G16',
+              `ui 直接取 model 写函数 ${name}（读投影 selector 可以，写要走 hook）`,
+            )
+          }
+        }
+      }
+    }
+
+    // api/ 不做业务编排：成套 `reason ===` 分支属于领域规则，不属于线格式适配。
+    if (layer === 'api' && countOf(code, /\breason\s*===/g) >= 3) {
+      report(file, findLine(code, /\breason\s*===/), 'G16', 'api 层成套业务编排（reason === 分支）')
+    }
+
+    // 页面装配只做装配：路由 / Provider / 布局槽位。
+    if (isPageAssembly(rel)) {
+      const ruleHits =
+        countOf(code, /\breason\s*===/g) >= 2 ||
+        /\bz\.(?:object|array|union)\s*\(/.test(code) ||
+        /\b(?:fetch|localforage|localStorage)\b/.test(code)
+      if (ruleHits) report(file, 0, 'G16', '页面装配文件夹带业务规则（校验/取数/reason 分支）')
+    }
+
+    // 一个文件一个取数入口。
+    const entries = countOf(code, /\buse(?:Query|Mutation|InfiniteQuery|SuspenseQuery)\s*\(/g)
+    if (entries >= 2) {
+      report(file, findLine(code, /\buse(?:Query|Mutation)\s*\(/), 'G16', `${entries} 个取数入口（第二个入口应独立成文件/ hook）`)
+    }
+
+    // declaration-mirror：字段声明清单唯一来源是后端生成物，本文件只许适配。
+    // 判据两条：必须 import ./generated/node-declarations.json；文件内不得出现 `path: '<字面量>'`
+    // （出现即说明又手写了一份 key↔path 清单）。夹具见 scripts/fixtures/violations/src/features/alpha/model/field-declarations.ts。
+    if (/(?:^|\/)features\/[^/]+\/model\/field-declarations\.ts$/.test(rel)) {
+      if (!/from\s+['"]\.\/generated\/node-declarations\.json['"]/.test(code)) {
+        report(
+          file,
+          0,
+          'declaration-mirror',
+          '字段声明必须 import ./generated/node-declarations.json（清单来自 modules/canvas/node，禁止手写第二份）',
+        )
+      }
+      const literalPath = findLine(code, /path:\s*['"]/)
+      if (literalPath !== -1) {
+        report(
+          file,
+          literalPath,
+          'declaration-mirror',
+          "出现 path: '<字面量>' 说明又手写了字段清单；改成后端声明 + 重生成生成物",
+        )
+      }
+    }
+
+    // declaration-mirror（控件/标签侧）：面板"用什么控件、显示什么"也必须来自声明。
+    // 判据一：出现 `canvas.nodePanel.field.*` 这类 key→文案映射表（= 第二份字段清单）；
+    // 判据二：出现 `field.key === '<声明字段名>'` 这类按字段名分派（控件/分区应由 control / domain 决定）。
+    // 夹具见 scripts/fixtures/violations/src/features/beta/{model,ui}/。
+    if (/(?:^|\/)features\/[^/]+\/(?:model|ui)\//.test(rel)) {
+      const mirroredLabel = findLine(code, /canvas\.nodePanel\.field\./)
+      if (mirroredLabel !== -1) {
+        report(
+          file,
+          mirroredLabel,
+          'declaration-mirror',
+          '字段标签必须走约定 canvas.field.<key>（i18n:gen 对照声明校验）；禁 key→文案映射表',
+        )
+      }
+      const dispatched = findDeclaredKeyComparison(code, DECLARED_FIELD_KEYS)
+      if (dispatched !== -1) {
+        report(
+          file,
+          dispatched,
+          'declaration-mirror',
+          '按声明字段名字面量分派（控件/分区必须从声明的 control / domain 派生，不许前端二次判断字段名）',
+        )
+      }
+    }
+
+    // 疑似第二套规则表：只警告不判红（机械判据分不清"两套规则"与"两条几何常数"）。
+    const tableExports = countOf(code, /export\s+const\s+[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=\s*[[{]/g)
+    if (tableExports >= 3) {
+      warnings.push(`${rel}:0 导出 ${tableExports} 张常量表，评审需确认不是"第二套工具/快捷键/默认值表"`)
+    }
+  }
+
+  // G16 规模：只记账，循环结束后统一出报告（不判红）
+  fileSizes.push({ file, rel, lines: rawLines.length, bytes: Buffer.byteLength(source, 'utf8') })
+}
+
+// G8 域根禁目录
+const featuresRoot = join(scanRoot, 'features')
+if (existsSync(featuresRoot)) {
+  const forbidden = new Set(['domain', 'application', 'adapters', 'ports', 'shared', 'common', 'pkg', 'utils'])
+  for (const feature of readdirSync(featuresRoot)) {
+    const dir = join(featuresRoot, feature)
+    if (!statSync(dir).isDirectory()) continue
+    for (const entry of readdirSync(dir)) {
+      if (forbidden.has(entry) && statSync(join(dir, entry)).isDirectory()) {
+        report(join(dir, entry), 0, 'G8', `forbidden domain-root directory: ${entry}`)
+      }
+    }
+  }
+}
+
+function lineOf(text, index) {
+  if (index === undefined) return 0
+  return text.slice(0, index).split('\n').length
+}
+
+function findLine(text, pattern) {
+  const lines = text.split(/\r?\n/)
+  for (let index = 0; index < lines.length; index += 1) {
+    if (pattern.test(lines[index])) return index + 1
+  }
+  return -1
+}
+
+/* ---------- G16 规模体检（纯报告：不设闸门，>400 行点名解释） ---------- */
+
+// styles.css 不在 .ts/.tsx 遍历里，单独记账，保证报告能看见设计系统的体积走势。
+if (existsSync(stylesFile)) {
+  const source = readFileSync(stylesFile, 'utf8')
+  fileSizes.push({
+    file: stylesFile,
+    rel: relative(webRoot, stylesFile).split(sep).join('/'),
+    lines: source.split(/\r?\n/).length,
+    bytes: Buffer.byteLength(source, 'utf8'),
+  })
+}
+
+/** 行数只是体温计：超过 400 行的地方在评审里被点名"它承担了几条不变量"。 */
+const SIZE_REVIEW_LINES = 400
+const oversized = fileSizes.filter((entry) => entry.lines > SIZE_REVIEW_LINES)
+
+function printSizeLeaderboard() {
+  const top = [...fileSizes].sort((a, b) => b.bytes - a.bytes).slice(0, 10)
+  console.log('[guard] top-10 最大文件（体检报告，不设闸）：')
+  for (const entry of top) {
+    const kb = (entry.bytes / 1024).toFixed(1)
+    console.log(`  ${String(entry.lines).padStart(5)} 行  ${String(kb).padStart(6)}KB  ${entry.rel}`)
+  }
+  if (oversized.length > 0) {
+    console.log(`[guard] ${oversized.length} 个文件超过 ${SIZE_REVIEW_LINES} 行，评审需解释它承担了几条不变量：`)
+    for (const entry of oversized) {
+      console.log(`  - ${entry.rel}（${entry.lines} 行）`)
+    }
+  }
+}
+
+printSizeLeaderboard()
+
+if (warnings.length > 0) {
+  console.log(`[guard] ${warnings.length} 条警告（不失败，但 PR 需解释）：`)
+  for (const item of warnings) console.log(`  - ${item}`)
+}
+
+if (violations.length === 0) {
+  console.log(`[guard] 通过（${files.length} 文件）。`)
+  process.exit(0)
+}
+
+console.error(`[guard] ${violations.length} 处违规：`)
+for (const item of violations) {
+  console.error(` - ${item.rule} ${item.file}:${item.line} ${item.message}`)
+}
+process.exit(1)

@@ -1,0 +1,68 @@
+import type {
+  CanvasView,
+  ChangeBatch,
+  Command,
+  Cursor,
+  FieldValue,
+  HeadInfo,
+  Receipt,
+} from './types'
+
+/**
+ * 本域声明的端口（纯类型），由 `app/providers/canvas-session.tsx` 注入。
+ *
+ * IO 名册：`fetch` / SSE / localforage / 文件下载 / `crypto.randomUUID` 一律不出现在
+ * `features/**`，只能经这些端口注入（守卫 checks/io-roster）。
+ */
+export interface CanvasTransport {
+  /** 读：字段装配出来的节点视图（含派生 edges）。 */
+  read(canvasId: string, signal?: AbortSignal): Promise<CanvasView>
+  /** 写：唯一写形状 Command。 */
+  apply(canvasId: string, command: Command, signal?: AbortSignal): Promise<Receipt>
+  /** 订阅：按不透明游标续读，断线重连带同一个游标，不从头重放。 */
+  changes(canvasId: string, cursor: Cursor | null, signal: AbortSignal): AsyncIterable<ChangeBatch>
+  /** 权威 head：零事件 ≠ 已追平，必须核对。 */
+  head(canvasId: string, signal?: AbortSignal): Promise<HeadInfo>
+}
+
+/** 时钟与 OpID 生成器：让命令构造可单测（不直接摸 `crypto.randomUUID`）。 */
+export interface CanvasClock {
+  now(): number
+  newOpId(): string
+}
+
+/** 手工连线（视觉边）：只进本地投影，不入库、不进导出、不跨设备还原。 */
+export interface VisualEdge {
+  id: string
+  from: string
+  to: string
+}
+
+export interface CanvasProjectionStore {
+  load(scope: string, canvasId: string): Promise<VisualEdge[]>
+  save(scope: string, canvasId: string, edges: VisualEdge[]): Promise<void>
+}
+
+/** 导出未保存草稿的执行端口（下载属于 IO，不在业务组件里做）。 */
+export interface CanvasFileSink {
+  save(filename: string, content: string, mime: string): void
+}
+
+export interface CanvasSessionPorts {
+  transport: CanvasTransport
+  clock: CanvasClock
+  projection: CanvasProjectionStore
+  files: CanvasFileSink
+  /** 账号 scope：本地投影按账号隔离。 */
+  accountScope: string
+}
+
+export type FieldDraft = {
+  nodeId: string
+  path: string
+  value: FieldValue
+  /** 本地草稿所在 revision，用于"服务端已变"提示。 */
+  baseRevision: number
+  /** 已提交但尚未被权威事件安装的草稿（同 OpID 重试期间保持）。 */
+  committedOpId?: string
+}

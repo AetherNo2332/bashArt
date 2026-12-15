@@ -34,7 +34,9 @@ go test -race -count=1 ./...                               # 全量（含真实 
 
 ## 七条守卫（第二轮复审后已收紧）
 
-| 守卫 | 判定 |
+> **分层口径（2026-12-15 迁入对齐）**：守卫按包性质分两档。`capability/*` 是可复用能力轴，下表所有约束对其**全部硬性生效**；`modules/*` 是业务功能，其子包是同一功能的有机组成，因此**只生效纯性质检查**（ORM 不外泄、门面无状态、目录黑名单、声明单一真源、禁 init/后置注入、IO 隔离、测试无 t.Skip），而**能力包专属的形式约束对 modules 放行**：数字预算（G1 导出数、G4 函数袋）降级为 `arch: observe` 观测、`api/` 允许导出纯函数、`api/deps.go` 端口可由本域子包引用、子包门面允许兄弟依赖、域内声明表与自定义错误哨兵可置于包级、经注入 Store 端口的 `Commit(ctx, tx)` 不算裸事务令牌。判据依据见根 `AGENTS.md §2.1`「按性质判，不按数字判」。纯性质检查（G2 依赖方向、G6 schema owner、G7 独立构建）对所有域一致。
+
+| 守卫 | 判定（标 `[cap]` 者仅 capability 硬性；modules 按上面分层口径放行/观测） |
 | --- | --- |
 | G1 `export-surface` | `api/`：导出 ≤40 符号 / ≤12 interface、禁导出函数（contracttest 除外）、禁 GORM/repository；**不变量子包：统计根目录全部非测试 .go 文件**（≤10 符号 / ≤3 导出方法 / ≤1 interface / 恰好 1 个 `New`），**非 `<sub>.go` 只允许导出 const 与 `Err*`**；`module.go` 只允许一个 `New` |
 | G2 `import-graph` | 跨域只能 `→ 对方/api`；`capability/` 不 import `modules/`；不得 import `assembly/`、`cmd/`；`foundation/` 只 import 标准库/foundation（禁 gorm/redis/database/sql）；`cmd/` 只 import `assembly/`、`foundation/`、自身；`assembly/` 不 import `cmd/`；**禁 dot import**；`migrations/` 作为 schema 资产允许被引用 |

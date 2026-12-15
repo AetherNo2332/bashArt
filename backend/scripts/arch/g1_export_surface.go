@@ -1,9 +1,18 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
 	"strings"
 )
+
+// isCapability reports whether rel lives under capability/. Capability
+// packages are reusable capability axes and keep the strict facade shape;
+// modules/* are business features (a feature's subpackages are parts of one
+// feature) and are exempt from capability-only shape constraints.
+func isCapability(rel string) bool {
+	return rel == "capability" || strings.HasPrefix(rel, "capability/")
+}
 
 const (
 	maxAPISymbols      = 40
@@ -23,8 +32,17 @@ const (
 	detailModuleCtor   = "module.go may not export a second constructor %q: the domain has exactly one New(deps api.Deps)"
 )
 
-// g1ExportSurface enforces PR12 §4A.1 / §4A.12 export budgets and the api/
-// whitelist (interfaces, DTO values, constants, error sentinels — no ORM).
+// g1ExportSurface enforces the api/ whitelist (interfaces, DTO values,
+// constants, error sentinels — no ORM) and the capability subpackage facade
+// discipline.
+//
+// Scope rule (business modules vs capability packages): capability/* are
+// reusable capability axes and keep the strict facade budget; modules/* are
+// business features whose subpackages are parts of one feature, so the numeric
+// export budget and the "exactly one New" shape do not apply there — the
+// property checks (ORM-free api, no exported functions in api, one module.New)
+// still do. Numeric budgets are observation thresholds per AGENTS.md §2.1:
+// they are reported as `arch: observe` notes, never as failing findings.
 //
 // The subpackage budget is counted over EVERY non-test file of the subpackage
 // root, not just <sub>.go: a package could otherwise move its fifth interface
@@ -35,6 +53,12 @@ func g1ExportSurface(p *Project) []Finding {
 	out = append(out, g1Subpackages(p)...)
 	out = append(out, g1ModuleConstructors(p)...)
 	return out
+}
+
+// observe emits a non-failing note. Numeric budgets are advisory; only the
+// property checks above are hard gates.
+func observe(format string, args ...any) {
+	fmt.Printf("arch: observe: "+format+"\n", args...)
 }
 
 func g1API(p *Project) []Finding {
@@ -52,20 +76,33 @@ func g1API(p *Project) []Finding {
 			symbols += len(exportedDecls(sf))
 			ifaces += len(exportedInterfaces(sf))
 			out = append(out, apiORMFindings(sf)...)
-			for _, d := range exportedDecls(sf) {
-				if d.kind == declFunc {
-					out = append(out, Finding{Rule: ruleExportSurface, Path: sf.Rel, Line: lineOf(sf, d.node),
-						Detail: fmtStr(detailAPIFunc, d.name)})
+			// Exporting functions from api/ is only a capability concern:
+			// a business module's contract may expose pure constructors /
+			// reason readers (NewCursor, ReasonOf, ...) that carry no IO.
+			if isCapability(pkg.Rel) {
+				for _, d := range exportedDecls(sf) {
+					if d.kind == declFunc {
+						out = append(out, Finding{Rule: ruleExportSurface, Path: sf.Rel, Line: lineOf(sf, d.node),
+							Detail: fmtStr(detailAPIFunc, d.name)})
+					}
 				}
 			}
 		}
+		// A capability's contract surface keeps the numeric hard gate; a
+		// business module's api budget is an observation threshold
+		// (AGENTS.md §2.1) — report for review, never fail on the count.
 		if symbols > maxAPISymbols || ifaces > maxAPIInterfaces {
-			line := 0
-			if len(pkg.Files) > 0 {
-				line = lineOf(pkg.Files[0], pkg.Files[0].AST)
+			if isCapability(pkg.Rel) {
+				line := 0
+				if len(pkg.Files) > 0 {
+					line = lineOf(pkg.Files[0], pkg.Files[0].AST)
+				}
+				out = append(out, Finding{Rule: ruleExportSurface, Path: pkg.Rel, Line: line,
+					Detail: fmtStr(detailAPIBudget, symbols, ifaces)})
+			} else {
+				observe("api %s: symbols=%d (advisory %d), interfaces=%d (advisory %d)",
+					pkg.Rel, symbols, maxAPISymbols, ifaces, maxAPIInterfaces)
 			}
-			out = append(out, Finding{Rule: ruleExportSurface, Path: pkg.Rel, Line: line,
-				Detail: fmtStr(detailAPIBudget, symbols, ifaces)})
 		}
 	}
 	return out
@@ -90,16 +127,32 @@ func g1Subpackages(p *Project) []Finding {
 			symbols += len(exportedDecls(sf))
 			methods += len(exportedMethods(sf))
 			ifaces += len(exportedInterfaces(sf))
-			if sf.Rel == facade {
+			if sf.Rel == facade || !isCapability(pkg.Rel) {
 				continue
 			}
+			// A business feature's subpackage may spread its exports across
+			// files (e.g. node.go + declarations.go); only capability facades
+			// force everything through <sub>.go.
 			out = append(out, nonFacadeExports(sf, sub)...)
 		}
+		// Capability subpackages keep the numeric hard gate; business feature
+		// subpackages observe it only (AGENTS.md §2.1).
 		if symbols > maxSubSymbols || methods > maxSubMethods || ifaces > maxSubInterfaces {
-			out = append(out, Finding{Rule: ruleExportSurface, Path: pkg.Rel, Line: lineOf(pf, pf.AST),
-				Detail: fmtStr(detailSubBudget, symbols, methods, ifaces)})
+			if isCapability(pkg.Rel) {
+				out = append(out, Finding{Rule: ruleExportSurface, Path: pkg.Rel, Line: lineOf(pf, pf.AST),
+					Detail: fmtStr(detailSubBudget, symbols, methods, ifaces)})
+			} else {
+				observe("subpackage %s: symbols=%d (advisory %d), methods=%d (advisory %d), interfaces=%d (advisory %d)",
+					pkg.Rel, symbols, maxSubSymbols, methods, maxSubMethods, ifaces, maxSubInterfaces)
+			}
 		}
 
+		// "exactly one New on the facade" is a capability-only shape: a
+		// business node/view package is a pure value / assembly unit with no
+		// constructor at all, which is the intended shape there.
+		if !isCapability(pkg.Rel) {
+			continue
+		}
 		constructors := 0
 		for _, sf := range pkg.Files {
 			for _, d := range exportedDecls(sf) {

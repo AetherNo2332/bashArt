@@ -1,4 +1,4 @@
-﻿# Agent SDK 2.0 接口设计
+# Agent SDK 2.0 接口设计
 
 本文以 `codex/agent-sdk-v2` 的 `412d6ae64` 为实现快照。第 5 节描述统一面板的目标接口，第 6.4 节说明现有 Runtime 的迁移边界。会话规则见 [Agent SDK 2.0 设计草案](./agent-sdk-v2.md)。
 
