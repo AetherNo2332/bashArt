@@ -399,6 +399,7 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 - **只跑窄测试**：限定到单文件、单包或 `-run <用例>`；禁止 `go test ./...`、无参全量脚本。全量分区由 CI 承担，本地全量既慢又会把无关红灯混进结论。
 - **验证必须针对真实实现**：优先专项测试、类型检查、项目 build 或真实路由验收；独立 HTML、静态仿制页面、脱离应用状态的截图不能作为"通过"的证据。
 - **数据库双目标验收**：**SQLite 与 PostgreSQL 都是支持目标**。SQLite 只用于快速单测/本地开发，**不能代替 PostgreSQL 验收**；凡是涉及 SQL、store、迁移、事务、并发或回滚的变更，必须对真实 PostgreSQL 实例跑通（当前测试 VM / `BASHART_TEST_PG_DSN`，`pg_live` 实测），并同时保留对应的 SQLite 测试。至少覆盖：迁移 `ApplyDialect` 两次幂等、真实表往返、并发与唯一约束、事务回滚、以及 PG 专用语句（`FOR UPDATE`/advisory lock）门控。**只过 SQLite 或方言 fake（pgFake/语句断言）不得宣称 PostgreSQL 兼容或任务完成**；报告/PR 必须给出现场 PG live 结果及其证据路径。
+- **代码/测试命名不带波次标签**：`W0`–`W5` 只是 `docs/superpowers/plans/**` 与过程报告里的施工批次编号，**不得进入 `backend/**` 的文件名、测试文件名、测试函数名，也不进入类型/helper 等源码标识符**。文件按所属域 + 行为/不变量命名（例如 `registration_wiring_test.go`、`billing_backfill_test.go`、`offload_recovery_sqlite_test.go`），测试按被测行为命名（例如 `TestBilling_WalletHTTPRoutes`）。注释不以波次编号作为唯一解释；需要回溯历史时引用对应计划/评审文档。已发现的波次命名视为命名债，当批清理并同步引用。
 - **测试是交付的一部分**：实现搬到哪里，覆盖它的测试就搬到哪里；契约变更时断言、fixture 与负例同批更新；门面收窄或旧路径删除时旧测试同批改写或删除并写明理由。"测试不在本次范围"不是合法口径。
 - **三次失败就停手**：同类失败连续三次时记录现象、已排除项与新假设，再切换路径或请用户决策。
 - **不做顺手跨模块改**：不为"统一风格"改动无关模块、依赖、格式或他人未提交的修改；改动前先看 `git status`。

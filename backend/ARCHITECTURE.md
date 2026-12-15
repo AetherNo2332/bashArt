@@ -71,6 +71,11 @@ store, _ := New(Deps{DB: WrapSQL(sqlDB, SQLite), Dialect: SQLite, Now: fixedCloc
 3. **不得写 SQLite-only 兼容性捷径**：新 SQL 用 `?` 占位并走 store 的 rebind，或显式按 Dialect 分派；布尔参数按方言传（PG 原生 bool，不要把 0/1 绑到 PG BOOLEAN）、不得把 NUL 写进 PG `TEXT`（例如 OIDC subject 用 `issuer + 0x1f + base64url(sub)`）；`LIMIT -1`、`INSERT OR IGNORE`、`datetime()` 等 SQLite 特有写法在 PG 分支禁用。
 4. 每次内存/本地开发库在被旧迁移版本应用过、且迁移内容已变更时，必须**重建 schema**（迁移账本不会重放同版本）；VM `bashart_slice1_test` 的 PG 测试通过 `DROP SCHEMA public CASCADE` + Apply 重建。
 5. 验证输出必须写进任务报告（命令、PG 版本、通过的 `pg_live` 测试名与关键输出），仅说“SQLite 全绿”不合格。
+## 命名约定：代码/测试不带波次标签（2026-12-15）
+
+- `W0`–`W5` 是 `docs/superpowers/plans/**` 与过程报告中的施工批次索引，**不是代码命名的一部分**：不得用于 `backend/**` 的文件名、测试文件名、测试函数名、类型/helper 等标识符。
+- 文件按所属域 + 行为/不变量命名（如 `registration_wiring_test.go`、`assets_workflow_sqlite_test.go`、`offload_recovery_sqlite_test.go`、`billing_backfill_test.go`、`billing_thresholds_internal_test.go`），测试函数按被测行为命名（`TestBilling_WalletHTTPRoutes`、`TestPG_Live_Assets` 等）。注释不以波次编号作为唯一解释。
+- 重命名必须同批更新测试/引用并复跑 `go test ./...`；发现仍带 `W0–W5` 的文件名/测试名视为命名债，随批清理，不新增。
 
 ## 已登记的取舍（不是豁免）
 
