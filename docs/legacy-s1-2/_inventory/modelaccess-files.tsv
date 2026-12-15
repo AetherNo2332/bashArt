@@ -1,0 +1,10 @@
+relpath	role	verdict	landing	one_line
+account.go	账号事实到 authz principal	收敛合并	capability/identity	角色 user/admin、状态透传、默认能力、IsAdmin 旁路依据；绿地归 identity，null/未知角色失败关闭。
+doc.go	包边界声明	收敛合并	capability/logicalmodel/group（+identity）	声称纯策略实则含存储/缓存/Host；绿地拆归 group 与 identity，不建 access 层。
+groups_admin.go	分组管理用例 CRUD	保留并重写	capability/logicalmodel/module.go + group + store + surface/http	code 正则不可改、default 不可删、在用不可删、空编码用户归 default、写后失效/审计；绿地审计同事务。
+groups_ports.go	GroupStore/GroupHost 依赖与内存快照壳	仅作反例	capability/logicalmodel/group + store + api	Host+30s 内存权限快照+9 方法 Store；绿地窄端口、共享失效、GroupGrant 值。
+groups_read.go	默认分组种子/快照/访问/定价	保留并重写	capability/logicalmodel/group + store	(0,1e6] 倍率、7/1 credits 种子、default 空串、缺组 403、admin 仅旁路可见、覆盖顺序；绿地缓存共享。
+groups_store_access.go	单次存储快照构造 GroupAccess	收敛合并	capability/logicalmodel/group + store	同快照一致读、不缓存不种子、缺组 403、admin bypass；绿地统一一条 Resolve 路径。
+groups_validation.go	分组校验/覆盖归一/审计元数据	保留并重写	capability/logicalmodel/group/internal	80/500/16/badge、(0,1e6]/0..1e6 credits、500 覆盖/120 rune/去 models 前缀/全零跳过/排序；绿地纯校验 typed error。
+model_access.go	GroupService 到 logicalmodel.Access 闭包投影	仅作反例	不迁移（group 值 + routing/billing）	函数闭包投影+ResolveSelection 回调 task；绿地传 GroupGrant 值，无回调。
+policy.go	未接线的分组访问/倍率/币种视图	明确退役	不迁移（规则归 billing.GroupPricing）	与 billing.CombineMultiplierBPS 重复且 PointsRate 无 key；绿地唯一实现，保留 [1,1<<40] 口径。

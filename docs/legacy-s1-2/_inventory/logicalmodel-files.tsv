@@ -1,0 +1,40 @@
+relpath	role	verdict	landing	one_line
+capability_argument.go	能力不匹配错误投影	收敛合并	capability/logicalmodel/api + surface/http	把 MatchCapability 的 issues 映射为 field/issue/message 与完整 issue 列表；绿地改 typed 错误，由 surface 出 HTTP。
+catalog.go	公开目录投影（可见性/价格/可用性/能力合并）	保留并重写	capability/logicalmodel/catalog/internal + routing/internal	分组可见性、channel/unified 价格投影、可用性/意图匹配、Legacy 与图片预设合并；绿地去闭包袋并单点 SKU 规则。
+channel_capability_view.go	公开 JSON 补 runtimeState 的运行时桥	仅作反例	不迁移（channeladmin/api 提供 typed 能力事实）	为恢复 json 隐藏字段给公开渠道 JSON 塞 runtimeState；绿地直接读 typed 快照。
+coordinator_adapter.go	平台 coordinator 到 CoordinatorPort 适配	收敛合并	assembly 注入窄端口（route version/health）	只有 HasRedis→Enabled 的转发；绿地不导出适配器，改为显式端口。
+coverage.go	能力合同覆盖度与意图匹配	保留并重写	capability/logicalmodel/catalog/internal + routing/internal	区间并集覆盖、离散/连续、通配/auto-any、图片参数与输入上下限；必须保留并 typed 化。
+doc.go	包边界声明	收敛合并	capability/logicalmodel（各子包文档）	声明纯目录/路由/覆盖/报价与非目标；旧 runtime_* 违背它，绿地靠子包纪律落实。
+errors.go	域错误哨兵	保留并重写	capability/logicalmodel/api/errors.go	五个哨兵仅两个常用，真实失败走 kernel；绿地只导出被契约使用的 typed 错误含 RouteDispatchUncertain。
+image_parameter_projection.go	图片参数跨线路合并投影	保留并重写	capability/logicalmodel/catalog/internal	同名同类型并集/区间证成、类型冲突丢弃、清 Binding/Encoding；绿地无 log 且返回诊断。
+intent_input.go	任务输入到 Intent 与图片尺寸归一	保留并重写	capability/logicalmodel/routing/internal（调用方传 capability）	参考计数、explicit 优先、auto/any 跳过、配置白名单、size 归一；去掉对 task 的反向 import。
+management_runtime.go	管理专用 Runtime 壳	收敛合并	capability/logicalmodel/module.go + surface/http	第二个构造器/缓存只做管理+解析；绿地合并进唯一 module，系统级解析显式分方法。
+model_access.go	Agent 运行时模型读取门面	仅作反例	不迁移（logicalmodel/api + channeladmin/api）	依赖 state wire/EncodeChannelModelState 恢复能力；绿地从 typed store/端口读，保留单线路损坏不丢与缺失即 nil 语义。
+quote.go	报价公式、SKU 匹配与分辨率归类	收敛合并	routing/internal（SKU/档位）+ billing（金额/Quoter）	金额公式与 billing 重复；SKU/1.5k/像素阈值/图片参数计价保留在 routing，金额收归 billing.Quoter。
+runtime_attempts.go	RouteAttempt 生命周期与防重派发	保留并重写	capability/logicalmodel/attempts + store	四态派发围栏/恢复/不确定/失败切线/原授权上限/归档快照重试/RouteRun 语义；attempts 不碰 task 密文与日志。
+runtime_availability.go	公开模型可用性统计	收敛合并	capability/channeladmin/calllog 读模型（若保留；W1 待确认）	7 天 UTC 趋势/24h 率/10 样本/最近 10 次/30s 缓存；不参与路由，绿地不扫 api_call_logs 进 logicalmodel。
+runtime_billing_exports.go	账单/尝试/重试 Raw JSON 门面	仅作反例	不迁移（api typed；billing.api）	Raw 导出含电商/代理且 Finish 不校验就绪；绿地 typed api、Finish 返回错、删电商。
+runtime_billing_orders.go	任务账单构造与统一价/渠道价	收敛合并	capability/billing（Quoter/OrderManager）+ routing（价格事实）	统一价只乘分组倍率、账单显示逻辑模型 code、快照校验；绿地不得自建单，幂等键要确定。
+runtime_bridge.go	Runtime 跨域桥（能力/任务/密文/审计/估费）	仅作反例	不迁移（各域归位）	加密输入、task validator/selection、审计全在 logicalmodel；绿地按域拆回，去掉闭包与原地替换。
+runtime_catalog_pricing.go	目录价格分组倍率/展示价	保留并重写	capability/logicalmodel/catalog/internal + billing 定价 api	全字段含参考视频/TokenPriceRules 换算与展示价；绿地消除重复 effectiveCatalogPrice 与双乘疑点。
+runtime_catalog.go	系统渠道目录读模型与脱敏投影	保留并重写	capability/logicalmodel/catalog + surface/http（渠道事实来自 channeladmin）	渠道名脱敏、有效档校验、展示价同源、单模型隔离、分组定价；绿地去 api_call_logs/providercatalog 依赖。
+runtime_dispatch_error.go	RouteDispatchUncertain 构造器	收敛合并	capability/logicalmodel/api/errors.go + attempts/internal	供 task 构造不确定错误；绿地导出哨兵/类型与判定函数，判定单点。
+runtime_exports.go	旧 Host 万能 Raw JSON 出口	仅作反例	不迁移（typed api）	15 个 Raw 方法混合读/写/报价/校验/电商；绿地按 Directory/Admin/Router/Groups/Attempts 设计。
+runtime_logical_catalog.go	缓存到领域目录转换/双类型拷贝	仅作反例	不迁移	与 generation 同名类型往返拷贝、7 回调灌入；绿地单套 typed 合同直接投影。
+runtime_management.go	管理员保存/归档/仿真编排	保留并重写	capability/logicalmodel/module.go + surface/http + store	归档在用拒/来源模型不可删/目录失效/审计；绿地把审计纳入事务并去重 source 实现。
+runtime_pinned.go	PinnedRoute 审批快照一致性复核	保留并重写	capability/logicalmodel/routing/internal	revision/route/channel model/price tier 五绑定，任何变化 409 未提交；绿地 typed pin + 价格档版本。
+runtime_ports.go	旧 Runtime 依赖袋与宽 StorePort	仅作反例	不迁移（api/deps.go 窄端口）	30 方法 StorePort+19 函数字段+Access 闭包；绿地每子包窄端口，保留失败关闭与 SafeRejection 分类。
+runtime_quote.go	渠道/逻辑模型报价用例编排	收敛合并	billing.Quoter + routing.Resolve	报价复用解析链但以建单承载；绿地 Quoter 纯计算、无 ResolveSelection 回调、不产出订单。
+runtime_read_exports.go	读路径 State/Raw 出口与 bundle 预验证	仅作反例	不迁移	state 输入/输出、计费档 raw、分配 ID 不落库；绿地 typed 读与不产生副作用预览。
+runtime_router.go	路由目录缓存/候选筛选/选路	保留并重写	capability/logicalmodel/routing + store	最高 priority 池+加权+分组可见+能力+价格档；目录版本/健康落 DB/Redis，读失败策略显式。
+runtime_selection.go	选中线路写回执行参数	保留并重写	capability/logicalmodel/routing/internal（typed ExecutionSelection）	剥离客户端供应商字段、protocol 以服务端为权威、tier providerModelKey 优先、图片参数同源；绿地不用 map 黑名单。
+runtime_state_wire.go	显式 state wire 编解码	仅作反例	不迁移（typed api + store 显式列）	为 json 隐藏字段造第二套线格式与 runtimeState 兼容；绿地保留“不从公开 DTO 重建”原则即可。
+runtime_store.go	StorePort 的 runtime 适配（ctx 字段/JSON 解码）	仅作反例	不迁移（store 直接实现窄端口）	ctx 存字段、存储返回 JSON 再解码、纯转发；绿地方法显式 ctx、SQL 行 typed。
+runtime_weighted_route.go	同池加权随机	保留并重写	capability/logicalmodel/routing/internal	crypto/rand 拒绝采样无偏、单候选快路、异常回退首条；绿地用可注入熵源纯函数。
+runtime_wire.go	渠道模型/价格档/图 wire 解码	仅作反例	不迁移	保留隐藏字段的 wire 解码与 UseNumber/尾随校验；绿地 store 直接扫描 typed 行。
+runtime.go	旧 Runtime 根对象（缓存/健康/别名）	仅作反例	不迁移（module.go + 子包）	god object：19 依赖/多缓存/锁/providercatalog alias/background ctx；绿地无全局可变状态。
+selection.go	Agent selectionId 合同与字段校验	保留并重写	capability/agent（Slice 4；W1 不实现）	HMAC v2 绑定 user+channelModel，字段严格类型/旧字段兼容；绿地归 Agent 媒体准入，不携带价格。
+service.go	保存校验、revision 生成、管理可用性诊断	保留并重写	capability/logicalmodel/catalog/internal + store	code/name/价格/线路/覆盖度/图片对账/结构 vs 结算可用；revision 序号原子性归 store。
+source.go	来源渠道模型投影与默认值/价格档收窄	保留并重写	capability/logicalmodel/catalog/internal + channeladmin/api	单线路 100/100、强制 channel/fixed、create 启用需有效档、默认值约束、视频档收窄；不读渠道原始 JSON。
+state_codec.go	state 类型 alias 与编解码导出	仅作反例	不迁移	导出缓存类型/函数变量给 drama；绿地不导出 cache，api 提供显式 DTO。
+types.go	DTO/目录类型与路由仿真	保留并重写	capability/logicalmodel/api + routing/internal	Intent/DTO/SimulateRoute（最高池不抽取）/token 支持规则；绿地拆 api 与纯仿真、去 generation alias。

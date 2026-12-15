@@ -1,0 +1,42 @@
+relpath	role	verdict	landing	one_line
+adapters/task_ports.go	task↔CP 提交适配/回调桥	明确退役	capability/task/intake + capability/taskadapters	TSK-01 取代；Prepare 带 Control 而 Commit 传空 authority 丢绑定，ApplyRetryCap 漏洞同批修
+application/application.go	CreationRun 应用外壳与请求校验	明确退役	Canvas 2.0 + Agent SDK 2.0（不新建 CP）	哨兵/JSON 守卫/脱敏/不支持路由判定保留其精神，Application 整体退役
+application/application_api.go	CreationRun 11 个用例入口	明确退役	Canvas 2.0 + Agent SDK 2.0 + modules/critique	/api/creation-runs 15 路由退役；会话动作由新流程取代
+application/application_contract.go	RunTx/RunStore 巨型端口与重复请求类型	明确退役	capability/task/api（Intent/Submission/Prepared）	RunTx 17 方法跨 10+ 表；TaskRequest/Admission 与 task 重复
+application/application_legacy_1.go	CreationRun 守卫/哈希/安全校验/准备/内部报价	明确退役	canvas 输入守卫 + task/generation/billing	1MB+密钥扫描、safeConfig、画布节点一致性、5m 报价哈希随会话退役
+application/application_legacy_2.go	提交项准备/刷新/批准/执行主链	明确退役	capability/task（QuoteTask/SubmitForPrincipal）+ Agent SDK 审批	报价→批准→执行恰好一次语义保留为对照；实现退役
+application/application_legacy_3.go	方案 op 校验/建画布/画布提交 diff	明确退役	Canvas 2.0	批准方案白名单式文档 diff 被字段级 LWW/结构 CAS 取代
+application/application_legacy_4.go	结果回写任务/资源校验入口	明确退役	Canvas 2.0 outputs + task/assets	回写必须可溯源真实成功任务/资源的原则保留
+application/application_projection.go	空画布/批准基线/文本参考/报价包装	明确退役	canvas + generation + task	空画布默认与基线归 canvas；MaxImages fail-closed 归 generation
+application/canvas_decode.go	画布文档/对象/新增节点 Decode 包装	明确退役	canvas	画布编解码导出面随 CPF-02 归 canvas
+application/canvas_diff.go	批准方案约束的画布提交 diff 校验	明确退役	Canvas 2.0	节点/连线/手工编辑白名单 diff 被字段级 LWW 取代
+application/canvas_raw.go	严格 JSON 画布解码（UseNumber/禁尾随）	明确退役	canvas	UseNumber+禁尾随+节点 ID 唯一可作 canvas 解析纪律
+application/contract_aliases.go	36 个根包别名放大器	仅作反例	删除（各域 api）	别名放大且含可变包级 var；随 CP 删除
+application/generation_contract.go	Generation 提交/读端口与 ResolvedSubmission	明确退役	capability/task/intake + task/store + modules/workbench	ResolvedSubmission 私有 Prepare/Commit 钩子与 WorkbenchPort 电商方法退役
+application/generation_errors.go	生成/仓储错误→CP Error 归一	收敛合并	capability/*/api/errors.go + surface/http + foundation/errclass	错误类别与 HTTP 映射保留，CP ErrorCode 退役
+application/generation_runtime_rules.go	GenerationRequest→TaskIntent、SubmitResolved、报价/费用上限	改判修订	capability/task/intake + task/retry + generation/submission + billing	参数严格白名单/费用上限/报价校验保留；SubmitResolved 双提交口径退役
+application/generation_runtime.go	GenerationRuntime（目录/准备/提交/ApplyRetryCap）	改判修订	capability/task/retry（fail-closed）+ logicalmodel + generation	ApplyRetryCap 三处 fail-open 改 fail-closed；其余拆归各域
+application/model_catalog.go	模型目录投影（系统渠道+逻辑模型）	收敛合并	capability/logicalmodel + capability/channeladmin	目录可见性/能力过滤/功能位逻辑归 logicalmodel/channeladmin
+application/result_metadata.go	结果回写字段白名单与归属校验	明确退役	Canvas 2.0 outputs + task/assets	白名单/真实来源校验精神保留，实现随 CreationRun 退役
+application/run_actions.go	CreationRun 会话动作/45s 租约/提案批准	明确退役	Agent SDK 2.0（RunLease/Approval）+ Canvas 2.0	epoch/revision CAS/精确重放/撤销旧提交保留为回归点；实现退役
+application/submission_scope.go	批准意图范围校验（prompt/model/规格/参考）	明确退役	Agent SDK 审批 + generation	批准什么只执行什么的原则保留；CP 实现退役
+application/task_intent_validation.go	智能创作意图校验（受管模型/单产物/参考图/规格）	收敛合并	capability/task/intake + capability/generation/submission + canvas	safeConfig/JSON 扫描/受管模型/规格一致保留其精神
+application/validation_api.go	画布/会话校验导出包装	明确退役	canvas	CP 作为 canvas 校验器的导出面退役
+application/workbench_adapter.go	WorkbenchPort 适配（repo/电商门/任务列表）	明确退役	modules/workbench	直接持 repository 与电商门的适配器退役
+application/workbench_api.go	工作台请求投影导出包装	明确退役	modules/workbench	只投影不提交的转换归 workbench；CP 导出面退役
+application/workbench.go	工作台任务创建/列表（批次幂等/ecommerce 门槛）	改判修订	modules/workbench + task.SubmitForPrincipal	批次键 workbench:<id>:<index> 与回放/冲突语义保留；ecommerce 门槛退役
+contract.go	平台根合同（请求/报价/快照/事件）	收敛合并	capability/task/api + capability/generation/api + billing	三轴状态/共享指针/动作枚举语义保留；外部合同类型退役
+errors.go	平台错误码与 HTTP 映射	明确退役	capability/*/api/errors.go + surface/http	错误类别语义保留；17 个 CP ErrorCode 随 /platform/v1 退役
+facts.go	执行/资源/费用/动作投影（TSK-04）	收敛合并	capability/task/view	交付失败≠生成失败、账单未知不填 0、动作门禁并入 task 读面
+gateway.go	Platform.Submit/Quote/Models 门面	收敛合并	capability/task/intake + task.QuoteTask + logicalmodel	幂等回放/并发回补保留；授权须先于路由报价（TSK-01）
+operation.go	任务类型/参考分组/操作推导	收敛合并	capability/generation/operation + reference + task	GEN-01..03 规则保留；TaskType 归 task 唯一来源（TSK-03）
+ports.go	Platform 10 方法与 5 组读/控制端口	明确退役	capability/task/api + task/store + billing	10 方法合同随壳退役；读面并入 task Snapshot
+references.go	参考资源归属/就绪/物化/角色归一/绑定回填	收敛合并	capability/generation/reference + task intake + assets + canvas	归属/就绪/URL 剥离/角色归一保留；绑定回填归 canvas
+rules.go	报价规则/application 白名单/幂等比对	收敛合并	capability/task + capability/billing	报价 TTL/QuoteHash/上限判定保留；registeredApplications 白名单与 ecommerce 退役
+service.go	Platform 合同实现（快照/事件游标/动作/余额）	收敛合并	capability/task/view + billing + task control	快照先读 revision、事件 resync、动作门禁；事件流落点待确认
+store/control.go	TaskControl 端口适配（动作+唤醒）	收敛合并	capability/task	动作转发/唤醒语义归 task；错误归一改 task api
+store/creation_store.go	CreationRun/RunTx 持久化与画布命令直调	明确退役	不迁（原 canvas/creationrun 已改判退役）	不建 CreationRun；画布写归 Canvas 2.0，任务落库归 task intake
+store/errors.go	GORM/仓储错误→CP 哨兵映射	仅作反例	capability/*/store + foundation/errclass	三层错误词表反例；新仓 errclass + 各域 Err*
+store/facts.go	持久化行→合同事实/结果提取	收敛合并	capability/task/view + store + assets	状态映射/脱敏/审核失败/资源提取并入 task 读面
+store/generation.go	GenerationStore 读适配（价格签名/任务/提交）	收敛合并	capability/task/retry + task/store + logicalmodel/billing	重试上限记录读取改 task_idempotency；价格签名归 logicalmodel/billing
+store/platform_reads.go	提交/任务/事件/账户/资源读适配	收敛合并	capability/task/store + billing/store + assets/store	按 user 过滤的读模型归各域；BillingAggregate 口径待确认

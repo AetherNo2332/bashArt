@@ -34,7 +34,9 @@ go test -race -count=1 ./...                               # 全量（含真实 
 
 ## 七条守卫（第二轮复审后已收紧）
 
-| 守卫 | 判定 |
+> **分层口径（2026-12-15 迁入对齐）**：守卫按包性质分两档。`capability/*` 是可复用能力轴，下表所有约束对其**全部硬性生效**；`modules/*` 是业务功能，其子包是同一功能的有机组成，因此**只生效纯性质检查**（ORM 不外泄、门面无状态、目录黑名单、声明单一真源、禁 init/后置注入、IO 隔离、测试无 t.Skip），而**能力包专属的形式约束对 modules 放行**：数字预算（G1 导出数、G4 函数袋）降级为 `arch: observe` 观测、`api/` 允许导出纯函数、`api/deps.go` 端口可由本域子包引用、子包门面允许兄弟依赖、域内声明表与自定义错误哨兵可置于包级、经注入 Store 端口的 `Commit(ctx, tx)` 不算裸事务令牌。判据依据见根 `AGENTS.md §2.1`「按性质判，不按数字判」。纯性质检查（G2 依赖方向、G6 schema owner、G7 独立构建）对所有域一致。
+
+| 守卫 | 判定（标 `[cap]` 者仅 capability 硬性；modules 按上面分层口径放行/观测） |
 | --- | --- |
 | G1 `export-surface` | `api/`：导出 ≤40 符号 / ≤12 interface、禁导出函数（contracttest 除外）、禁 GORM/repository；**不变量子包：统计根目录全部非测试 .go 文件**（≤10 符号 / ≤3 导出方法 / ≤1 interface / 恰好 1 个 `New`），**非 `<sub>.go` 只允许导出 const 与 `Err*`**；`module.go` 只允许一个 `New` |
 | G2 `import-graph` | 跨域只能 `→ 对方/api`；`capability/` 不 import `modules/`；不得 import `assembly/`、`cmd/`；`foundation/` 只 import 标准库/foundation（禁 gorm/redis/database/sql）；`cmd/` 只 import `assembly/`、`foundation/`、自身；`assembly/` 不 import `cmd/`；**禁 dot import**；`migrations/` 作为 schema 资产允许被引用 |
@@ -60,6 +62,20 @@ store, _ := New(Deps{DB: WrapSQL(sqlDB, SQLite), Dialect: SQLite, Now: fixedCloc
 
 - **唯一索引必须是部分索引**：可空业务键（`email`、`username`、`upload_key`、`idempotency_key`、`reference_key`、`provider_event_id`、`code`）统一 `WHERE <col> <> ''`，PG 与 SQLite 都支持；空串不再互撞。
 - PG 专用语句（`FOR UPDATE`、`pg_advisory_xact_lock`）必须按 `Dialect` 门控，SQLite 路径不得出现；两条路径都要有语句级测试。
+## 双数据库硬要求（SQLite + PostgreSQL，2026-12-15）
+
+**SQLite 和 PostgreSQL 都是支持目标。SQLite 通过只是快速单测通过，不等于 PostgreSQL 可用；SQLite-only 测试或方言 fake（pgFake / 仅语句检查）不得作为 PostgreSQL 验收证据，也不得据此宣称任务完成。**
+
+1. 任何碰 SQL、store、迁移、事务、并发、锁、唯一约束、回滚的变更，合并前必须对**真实 PostgreSQL 实例**跑通；同时保留对应 SQLite 测试。
+2. PG live 最低覆盖：`migrations.ApplyDialect(ctx, db, "postgres")` 空 schema 连续两次（幂等）；真实表 round-trip（含 BOOLEAN/BIGINT/部分唯一索引/`ON CONFLICT`）；并发唯一/条件 UPDATE 竞争（READ COMMITTED）；事务失败回滚（例如 trigger 注入中断 ledger 行）；`FOR UPDATE` / `pg_advisory_xact_lock` 路径；任何新列的 `ALTER TABLE`。当前统一用 `pg_live` build tag（`BASHART_TEST_PG_DSN` 指向专用测试库，测试自行重建 schema），并在 `F:\bashart\.superpowers\sdd\pg-live\2026-12-15-report.md` 留现场输出。
+3. **不得写 SQLite-only 兼容性捷径**：新 SQL 用 `?` 占位并走 store 的 rebind，或显式按 Dialect 分派；布尔参数按方言传（PG 原生 bool，不要把 0/1 绑到 PG BOOLEAN）、不得把 NUL 写进 PG `TEXT`（例如 OIDC subject 用 `issuer + 0x1f + base64url(sub)`）；`LIMIT -1`、`INSERT OR IGNORE`、`datetime()` 等 SQLite 特有写法在 PG 分支禁用。
+4. 每次内存/本地开发库在被旧迁移版本应用过、且迁移内容已变更时，必须**重建 schema**（迁移账本不会重放同版本）；VM `bashart_slice1_test` 的 PG 测试通过 `DROP SCHEMA public CASCADE` + Apply 重建。
+5. 验证输出必须写进任务报告（命令、PG 版本、通过的 `pg_live` 测试名与关键输出），仅说“SQLite 全绿”不合格。
+## 命名约定：代码/测试不带波次标签（2026-12-15）
+
+- `W0`–`W5` 是 `docs/superpowers/plans/**` 与过程报告中的施工批次索引，**不是代码命名的一部分**：不得用于 `backend/**` 的文件名、测试文件名、测试函数名、类型/helper 等标识符。
+- 文件按所属域 + 行为/不变量命名（如 `registration_wiring_test.go`、`assets_workflow_sqlite_test.go`、`offload_recovery_sqlite_test.go`、`billing_backfill_test.go`、`billing_thresholds_internal_test.go`），测试函数按被测行为命名（`TestBilling_WalletHTTPRoutes`、`TestPG_Live_Assets` 等）。注释不以波次编号作为唯一解释。
+- 重命名必须同批更新测试/引用并复跑 `go test ./...`；发现仍带 `W0–W5` 的文件名/测试名视为命名债，随批清理，不新增。
 
 ## 已登记的取舍（不是豁免）
 

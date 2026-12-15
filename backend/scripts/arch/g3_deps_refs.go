@@ -46,9 +46,14 @@ func g3DepsRefs(p *Project) []Finding {
 		if domain == "" {
 			continue
 		}
+		// Capability packages expose their ports only to the composition root;
+		// inside a business module the feature's own subpackages (read/write/
+		// view) consume the domain's declared ports directly — that is a
+		// within-feature dependency, not a re-coupling to a provider.
+		strict := strings.HasPrefix(domain, "capability/")
 		files := append(append([]*SourceFile{}, pkg.Files...), pkg.Tests...)
 		for _, sf := range files {
-			if allowedDepsConsumer(sf.Rel, domain) {
+			if !strict || allowedDepsConsumer(sf.Rel, domain) {
 				continue
 			}
 			alias := aliasPath(sf)
