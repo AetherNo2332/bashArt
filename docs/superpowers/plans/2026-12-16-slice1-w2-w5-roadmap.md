@@ -1,6 +1,6 @@
 # Slice 1 W2–W5 Roadmap — W3 closeout → W4 governance/runtime → W5 S1→S2 contracts
 
-- **Status**: Active（F2 PASSED @ `41a749c`；W4 code integrated；independent review pending；W5 next）
+- **Status**: Active（W4 PASSED — F2 PASS + independent review PASS；next W5）
 - **Date**: 2026-12-16
 - **PRD（需求真源）**: [2026-12-16-slice1-w2-w5-prd.md](./2026-12-16-slice1-w2-w5-prd.md)（`fea22a3`）
 - **Master plan / 既有契约**: [2026-12-15-slice1-business-backfill-master.md](./2026-12-15-slice1-business-backfill-master.md)、[docs/API.md](../../API.md)、[backend/ARCHITECTURE.md](../../../backend/ARCHITECTURE.md)、[AGENTS.md](../../../AGENTS.md)
@@ -130,7 +130,7 @@ NOW ── W3-C1 ── W3-C2 ── F1 ──┬── W4-1 ─┐
 
 > **W4 开工前必须由 W4-0 给出**：neutral tx 形状（不把 `*sql.Tx` 放 `api`）、audit/policysettings 的现有导出预算量测、精确 job 表与写域；否则不写 W4-1。
 >
-> **W4 implementation complete（2026-12-16）**：lanes `lane/w4-runtime` `0c3f245` + `lane/w4-settings-audit` `a0ce26d` merged; lead integration `234c480`; PG harness/test-only fixes `c01dab9`, `b9e202d`; stable-key fail-closed `41a749c`. F2 local full/race+arch+vet and VM full/race + **assembly 10/10, policysettings store 3/3, assets 1/1 `pg_live`** PASS. Independent W4 review pending. Lead additions beyond the lane reports: `Slice1Deps.SkipPolicySeed` (test-only zeroDB wiring opt-out; production seeds by default), `SeedDefaults` call in BuildSlice1, `EmailAllowed` missing/invalid fail-closed, `BillingDeps.Location` + PaidOn business-day, startup stable-key gate. Known deviations/decisions remain W4 plan §9 (notify retry defer, seed products defer, 5 hooks, AUDIT-1, etc.).
+> **W4 implementation complete（2026-12-16）**：lanes `lane/w4-runtime` `0c3f245` + `lane/w4-settings-audit` `a0ce26d` merged; lead integration `234c480`; PG harness/test-only fixes `c01dab9`, `b9e202d`; stable-key fail-closed `41a749c`; docs `47339b3`; review follow-ups `5705c13`. F2 local full/race+arch+vet and VM full/race + **assembly 10/10, policysettings store 3/3, assets 1/1 `pg_live`** PASS. Independent W4 review: **PASS, 0 Critical**; its two Important items were closed by `5705c13` (real SQLite assembly audit positive+trigger rollback test, stale API wording) and the wave-labeled test file was renamed. Lead additions beyond the lane reports: `Slice1Deps.SkipPolicySeed` (test-only zeroDB wiring opt-out; production seeds by default), `SeedDefaults` call in BuildSlice1, `EmailAllowed` missing/invalid fail-closed, `BillingDeps.Location` + PaidOn business-day, startup stable-key gate. Known deviations/decisions remain W4 plan §9 (notify retry defer, seed products defer, 5 hooks, AUDIT-1, etc.).
 
 ### W4-0 — W4 详细计划 + tx 形状拍板（P0 并行，仅 docs）
 
@@ -301,6 +301,7 @@ NOW ── W3-C1 ── W3-C2 ── F1 ──┬── W4-1 ─┐
 - 2026-12-16：W4-0 完成（`w4-plan`）→ [W4 plan](./2026-12-16-w4-governance-runtime-plan.md) §9 的 lead decisions：R1 notify retry defer / R2 topup+referral seeds defer / R3 defaults 接受 / R4 PaidOn 改业务日 / R5 只承诺 5 hook（余 7 个 admin 写为 AUDIT-1 debt）/ R8 删 Version 广播 / R9 Deps.Audit 必填。W4 code lane 仍等 F1。
 - 2026-12-16：W3-C1/C2 done（`5fccd52`），PR17 文档同步（`23f4b80`）；**F1 PASS**（本地全量 + VM 全量 + assets/assembly PG live smoke）；开始 W4-1/2 与 W4-3 lanes。
 - 2026-12-16：W4 lanes done（`0c3f245` runtime、`a0ce26d` governance），merge `ff0ac26`，lead integration `234c480`（audit/seed/email fail-closed/PaidOn 业务日/测试适配）。**F2 PASS**：local full+race+arch+vet；VM full+race；VM PG live assembly 10/10、policysettings 3/3、assets 1/1（PG harness seed 修复 `c01dab9`、Governance PG test seed 适配 `b9e202d`）。补 T4.1 stable-key fail-closed `41a749c`。独立 W4 review 进行中；F2 重跑在最新 head 上确认。
+- 2026-12-16：W4 独立 review **PASS（0 Critical，2 Important）**；lead 以 `5705c13` 关闭两个 Important：补真实 SQLite assembly 级 `TestSlice1_GovernanceAuditWiredThroughRealGraph`（真实 Audit + 真 SQLite，成功写审计 + trigger 失败同事务回滚）、修 API docs 旧语义；并将 `w4_integration_test.go`→`governance_wiring_test.go`（无波次命名）。Final F2 @ `47339b3`（code `41a749c`）：local full+race+arch+vet PASS；VM full+race + PG live 10/10+3/3+1/1 PASS。W4 收口，下一步 W5。
 - 待 W5-6 补：`s2-contracts` 12 条 P0 回归表。
 
 ---
