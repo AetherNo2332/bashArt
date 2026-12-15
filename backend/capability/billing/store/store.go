@@ -54,15 +54,19 @@ type Deps struct {
 	// a test can pin those rows and a replay is byte-identical. New refuses a
 	// nil clock instead of falling back to the process clock.
 	Now func() time.Time
+	// Location is the business-day timezone used by PaidOn. Nil means UTC, the
+	// original standalone-store meaning.
+	Location *time.Location
 }
 
 // S is the billing store. It implements the ledger, order, patrol, shop, payment
 // and referral ports; the backoff KV and the payment gateway are external
 // adapters injected by assembly/.
 type S struct {
-	db      DB
-	dialect Dialect
-	now     func() time.Time
+	db       DB
+	dialect  Dialect
+	now      func() time.Time
+	location *time.Location
 }
 
 var (
@@ -92,7 +96,11 @@ func New(deps Deps) (*S, error) {
 	if dialect != Postgres && dialect != SQLite {
 		return nil, ErrUnknownDialect
 	}
-	return &S{db: deps.DB, dialect: dialect, now: deps.Now}, nil
+	location := deps.Location
+	if location == nil {
+		location = time.UTC
+	}
+	return &S{db: deps.DB, dialect: dialect, now: deps.Now, location: location}, nil
 }
 
 // sql rebinds one statement for the configured dialect.
@@ -1020,24 +1028,30 @@ func (s *S) CommitPaid(ctx context.Context, order api.PaymentOrder, expectedStat
 	return order, nil
 }
 
-// PaidOn returns the paid orders whose paid update falls on the UTC calendar
-// day, oldest first. The reconciliation uses it for the local-to-provider
-// direction: a local paid order the provider settlements do not mention is a
-// mismatch row.
+// PaidOn returns the paid orders whose paid update falls on the business-day
+// date (parsed in the configured Location, UTC when none was supplied), oldest
+// first. The reconciliation uses it for the local-to-provider direction: a
+// local paid order the provider settlements do not mention is a mismatch row.
 //
 // The stored timestamp is variable-width RFC3339Nano TEXT (a fractional second
 // is present only when non-zero), so a range comparison on the full value would
 // sort "2026-12-15T00:00:00.5Z" before "2026-12-15T00:00:00Z" and drop the
-// first second of the day. The fixed-width UTC date prefix is exact on both
-// SQLite and PostgreSQL.
+// first second of the day. Fixed-width 9-digit UTC bounds for the half-open
+// [local midnight, next local midnight) range keep both SQLite and PostgreSQL
+// exact, including DST transitions.
 func (s *S) PaidOn(ctx context.Context, day string) ([]api.PaymentOrder, error) {
 	day = strings.TrimSpace(day)
-	parsed, err := time.Parse("2006-01-02", day)
+	location := s.location
+	if location == nil {
+		location = time.UTC
+	}
+	parsed, err := time.ParseInLocation("2006-01-02", day, location)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, s.sql(selectPaymentOrderSQL+" WHERE status = ? AND substr(updated_at, 1, 10) = ? ORDER BY created_at ASC, id ASC"),
-		"paid", parsed.UTC().Format("2006-01-02"))
+	const fixedUTC = "2006-01-02T15:04:05.000000000Z"
+	rows, err := s.db.Query(ctx, s.sql(selectPaymentOrderSQL+" WHERE status = ? AND updated_at >= ? AND updated_at < ? ORDER BY created_at ASC, id ASC"),
+		"paid", parsed.UTC().Format(fixedUTC), parsed.AddDate(0, 0, 1).UTC().Format(fixedUTC))
 	if err != nil {
 		return nil, err
 	}

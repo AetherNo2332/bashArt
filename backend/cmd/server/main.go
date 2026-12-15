@@ -127,6 +127,7 @@ func run() error {
 			// Billing clocks come from BASHART_BILLING_*; the resolver still
 			// overlays the live auto_refund_enabled policysettings switch.
 			Thresholds: assembly.BillingThresholdsFromDurations(cfg.BillingReviewStaleAfter, cfg.BillingAutoRefundCutoff),
+			Location:   location,
 		},
 	})
 	if err != nil {

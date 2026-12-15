@@ -98,9 +98,13 @@ type Slice1Deps struct {
 	KV         KV
 	Now        func() time.Time
 	NewID      func() (string, error)
-	Assets     AssetsDeps
-	Identity   IdentityDeps
-	Billing    BillingDeps
+	// SkipPolicySeed lets wiring tests use a deliberately broken DB to prove
+	// route-level fail-closed behaviour without the startup seed query. The
+	// process shell never sets it: a real startup always seeds built-in policy.
+	SkipPolicySeed bool
+	Assets         AssetsDeps
+	Identity       IdentityDeps
+	Billing        BillingDeps
 }
 
 // BillingDeps is the operational configuration of billing: the active payment
@@ -109,6 +113,9 @@ type Slice1Deps struct {
 type BillingDeps struct {
 	Provider   string
 	Thresholds func(capability string) billingapi.Thresholds
+	// Location is the business-day timezone for reconciliation. A nil value is
+	// UTC in the billing store (standalone stores keep that default).
+	Location *time.Location
 }
 
 // Slice1 is the wired Day-0 graph. Every field is an aggregate whose own
@@ -165,7 +172,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Audit = auditModule
 	out.Routes.Handle("/admin/audit", auditHandler)
 
-	policyModule, policyHandler, err := wirePolicysettings(deps.DB, dialect, now, deps.KV, authorizeAdmin)
+	policyModule, policyHandler, err := wirePolicysettings(deps.DB, dialect, now, newID, auditModule, authorizeAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -180,14 +187,14 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Identity = identityModule
 	out.Routes.Handle("/identity/", identityHandler)
 
-	billingModule, billingHandler, err := wireBilling(deps, dialect, now, newID, identityModule, policyModule)
+	billingModule, billingHandler, err := wireBilling(deps, dialect, now, newID, identityModule, policyModule, auditModule)
 	if err != nil {
 		return nil, err
 	}
 	out.Billing = billingModule
 	out.Routes.Handle("/billing/", billingHandler)
 
-	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, dialect, now, newID, policyModule, identityModule)
+	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, dialect, now, newID, policyModule, identityModule, auditModule)
 	if err != nil {
 		return nil, err
 	}
@@ -204,6 +211,11 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok","slice":1}`))
 	})
+	if !deps.SkipPolicySeed {
+		if err := seedPolicysettings(policyModule); err != nil {
+			return nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings.seed", "policysettings default seeding failed", err)
+		}
+	}
 	return out, nil
 }
 
@@ -228,8 +240,8 @@ func wireAudit(db *sql.DB, dialect string, now func() time.Time, newID func() (s
 	return module, handler, nil
 }
 
-// wirePolicysettings adapts the settings store and the KV version publisher.
-func wirePolicysettings(db *sql.DB, dialect string, now func() time.Time, kv KV,
+// wirePolicysettings adapts the settings store.
+func wirePolicysettings(db *sql.DB, dialect string, now func() time.Time, newID func() (string, error), audit *audit.Module,
 	authorize func(context.Context, *http.Request) (string, error)) (*policysettings.Module, http.Handler, error) {
 	store, err := policystore.New(policystore.Deps{
 		DB:      policystore.WrapSQL(db, policystore.Dialect(dialect)),
@@ -238,11 +250,7 @@ func wirePolicysettings(db *sql.DB, dialect string, now func() time.Time, kv KV,
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings.store", "settings store wiring failed", err)
 	}
-	var version policysettingsapi.Version
-	if kv != nil {
-		version = policyVersionPublisher{kv: kv}
-	}
-	module, err := policysettings.New(policysettingsapi.Deps{Values: store, Now: now, Version: version})
+	module, err := policysettings.New(policysettingsapi.Deps{Values: store, Now: now, NewID: newID, Audit: audit})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings", "settings module wiring failed", err)
 	}
@@ -251,6 +259,18 @@ func wirePolicysettings(db *sql.DB, dialect string, now func() time.Time, kv KV,
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings.surface", "settings http wiring failed", err)
 	}
 	return module, handler, nil
+}
+
+// seedPolicysettings ensures the built-in policy keys exist before any
+// capability reads them. SeedDefaults only inserts absent keys, so a restart
+// never overwrites an administrator's value. A seeding failure is a startup
+// failure: serving with a half-configured policy would make switches depend on
+// which startup won.
+func seedPolicysettings(policy *policysettings.Module) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := policy.SeedDefaults(ctx)
+	return err
 }
 
 // wireIdentity adapts the identity store, the shared KV and the policy-backed
@@ -314,7 +334,7 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 // wireAssets adapts the assets store, the injected storage adapters and the
 // bucket lookups, whose top level is the policysettings module, then builds the
 // assets HTTP surface and its write guard over the same module.
-func wireAssets(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
+func wireAssets(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module, audit *audit.Module) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
 	if deps.Assets.Objects == nil || deps.Assets.Local == nil {
 		return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "AssetsDeps.Objects and AssetsDeps.Local are required")
 	}
@@ -338,6 +358,7 @@ func wireAssets(deps Slice1Deps, dialect string, now func() time.Time, newID fun
 		Clock:                clockAdapter{now: now},
 		IDGen:                idAdapter{newID: newID},
 		Local:                deps.Assets.Local,
+		Audit:                audit,
 		StorageSetting:       lookupFromPolicy(policy, "storage.setting."),
 		SystemStorageSetting: systemLookup(policy),
 		SealKey:              deps.Assets.SealKey,
@@ -486,11 +507,12 @@ func OAuthProviders(rawJSON string) ([]identityapi.Provider, string, error) {
 // The billing surface never parses a credential itself: it receives the same
 // sessionUserID and adminActor adapters the assets and admin surfaces use, so
 // the live identity session is the only source of a caller or an administrator.
-func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), auth *identity.Module, policy *policysettings.Module) (*billing.Module, http.Handler, error) {
+func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), auth *identity.Module, policy *policysettings.Module, audit *audit.Module) (*billing.Module, http.Handler, error) {
 	store, err := billingstore.New(billingstore.Deps{
-		DB:      billingstore.WrapSQL(deps.DB, billingstore.Dialect(dialect)),
-		Dialect: billingstore.Dialect(dialect),
-		Now:     now,
+		DB:       billingstore.WrapSQL(deps.DB, billingstore.Dialect(dialect)),
+		Dialect:  billingstore.Dialect(dialect),
+		Now:      now,
+		Location: deps.Billing.Location,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.billing.store", "billing store wiring failed", err)
@@ -504,6 +526,7 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 		Payments:   store,
 		Gateway:    noGateway{},
 		Profiles:   store,
+		Audit:      audit,
 		Now:        now,
 		NewID:      newID,
 		Thresholds: billingThresholds(policy, deps.Billing.Thresholds),
@@ -632,17 +655,6 @@ func noEvidence(context.Context, []string) ([]billingapi.Incident, error) { retu
 
 // --- adapters (injection edges; every one is a one-job value type) ---
 
-type policyVersionPublisher struct {
-	kv KV
-}
-
-func (p policyVersionPublisher) Publish(ctx context.Context, versionKey string) error {
-	if p.kv == nil {
-		return errclass.NewError(errclass.ClassUnavailable, "assembly.policysettings.version", "no KV seam wired")
-	}
-	return p.kv.Publish(ctx, versionKey, time.Now().UTC().Format(time.RFC3339Nano))
-}
-
 type clockAdapter struct{ now func() time.Time }
 
 func (c clockAdapter) Now() time.Time { return c.now() }
@@ -747,18 +759,16 @@ func (m *identityMail) Deliver(ctx context.Context, delivery identityapi.Deliver
 	return logErr
 }
 
-// EmailAllowed reads the domain whitelist from policysettings. An unset key means
-// "no whitelist configured" and allows every domain; a configured list is matched
-// by exact domain or parent-domain suffix.
+// EmailAllowed reads the domain whitelist from policysettings. A configured
+// list is matched by exact domain or parent-domain suffix; an explicit empty
+// list means no restriction. A missing or malformed key is an error (fail
+// closed): seeding supplies the empty list, so absence is a wiring fault.
 func (m *identityMail) EmailAllowed(ctx context.Context, email string) (bool, error) {
 	if m.policy == nil {
 		return true, nil
 	}
 	domains, err := m.policy.List(ctx, policysettingsapi.KeyEmailDomainWhitelist)
 	if err != nil {
-		if errors.Is(err, policysettingsapi.ErrMissingKey) {
-			return true, nil
-		}
 		return false, err
 	}
 	if len(domains) == 0 {

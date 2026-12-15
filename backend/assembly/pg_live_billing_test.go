@@ -252,17 +252,18 @@ func TestPG_Live_SettleRollbackOnLedgerFailure(t *testing.T) {
 	t.Logf("PG_LIVE_ROLLBACK_OK")
 }
 
-// TestPG_Live_PaidOnSubsecondBoundary is the I-1 PostgreSQL check: paid orders
-// whose updated_at carries fractional seconds inside the first second of the
-// UTC day must still be returned by PaidOn for that day, while the previous
-// day's last instant stays on the previous day.
+// TestPG_Live_PaidOnSubsecondBoundary is the PostgreSQL check for the
+// business-day boundary: with a UTC+8 store, updates around local midnight
+// (including subsecond values) belong to the correct local date, and day
+// arguments are interpreted in that configured location.
 func TestPG_Live_PaidOnSubsecondBoundary(t *testing.T) {
 	ctx := context.Background()
 	g := newPGGraph(t)
 	store, err := billingstore.New(billingstore.Deps{
-		DB:      billingstore.WrapSQL(g.db, billingstore.Postgres),
-		Dialect: billingstore.Postgres,
-		Now:     func() time.Time { return g.now },
+		DB:       billingstore.WrapSQL(g.db, billingstore.Postgres),
+		Dialect:  billingstore.Postgres,
+		Now:      func() time.Time { return g.now },
+		Location: time.FixedZone("UTC+8", 8*60*60),
 	})
 	if err != nil {
 		t.Fatalf("billing store: %v", err)
@@ -272,9 +273,10 @@ func TestPG_Live_PaidOnSubsecondBoundary(t *testing.T) {
 		t.Fatalf("seed product: %v", err)
 	}
 	updatedAt := []time.Time{
-		time.Date(2026, 12, 15, 0, 0, 0, 500_000_000, time.UTC),
-		time.Date(2026, 12, 15, 0, 0, 0, 1, time.UTC),
-		time.Date(2026, 12, 14, 23, 59, 59, 999_999_999, time.UTC),
+		time.Date(2026, 12, 14, 16, 0, 0, 500_000_000, time.UTC),   // local 12-15 00:00:00.5
+		time.Date(2026, 12, 15, 15, 59, 59, 999_999_999, time.UTC), // local 12-15 23:59:59.999999999
+		time.Date(2026, 12, 14, 15, 59, 59, 999_999_999, time.UTC), // local 12-14 23:59:59.999999999
+		time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC),             // local 12-16 00:00
 	}
 	for i, at := range updatedAt {
 		draft := billingapi.PaymentOrder{
@@ -297,13 +299,17 @@ func TestPG_Live_PaidOnSubsecondBoundary(t *testing.T) {
 		t.Fatalf("PaidOn 2026-12-15: %v", err)
 	}
 	if len(day15) != 2 {
-		t.Fatalf("PaidOn 2026-12-15 = %d rows (%v), want 2 (00:00:00.5Z and 00:00:00.000000001Z)", len(day15), day15)
+		t.Fatalf("PaidOn 2026-12-15 = %d rows (%v), want 2 local-12-15 rows", len(day15), day15)
 	}
 	day14, err := store.PaidOn(ctx, "2026-12-14")
 	if err != nil || len(day14) != 1 || day14[0].ID != "pg-bound-2" {
 		t.Fatalf("PaidOn 2026-12-14 = %+v, err %v; want only pg-bound-2", day14, err)
 	}
-	t.Logf("PG_LIVE_PAIDON_BOUNDARY_OK day15=%d day14=%d", len(day15), len(day14))
+	day16, err := store.PaidOn(ctx, "2026-12-16")
+	if err != nil || len(day16) != 1 || day16[0].ID != "pg-bound-3" {
+		t.Fatalf("PaidOn 2026-12-16 = %+v, err %v; want only pg-bound-3", day16, err)
+	}
+	t.Logf("PG_LIVE_PAIDON_BOUNDARY_OK day15=%d day14=%d day16=%d", len(day15), len(day14), len(day16))
 }
 
 // TestPG_Live_PerUserLimitConcurrent is the I-2 PostgreSQL concurrency check:

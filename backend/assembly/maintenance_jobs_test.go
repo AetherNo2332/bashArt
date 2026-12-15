@@ -209,6 +209,7 @@ func (g *maintenanceGraph) useBillingModule(t *testing.T, opts maintenanceBillin
 		Payments:   store,
 		Gateway:    &scriptedGateway{},
 		Profiles:   store,
+		Audit:      noopBillingAuditSink{},
 		Now:        g.nowFn,
 		NewID:      g.newID,
 		Thresholds: thresholds,

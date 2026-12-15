@@ -206,9 +206,10 @@ func testDeps(t *testing.T) assembly.Slice1Deps {
 	t.Helper()
 	objects := newMemObjects()
 	return assembly.Slice1Deps{
-		DB:  zeroDB(),
-		KV:  newMemKV(),
-		Now: func() time.Time { return time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) },
+		DB:             zeroDB(),
+		KV:             newMemKV(),
+		SkipPolicySeed: true,
+		Now:            func() time.Time { return time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) },
 		NewID: func() (string, error) {
 			return "00000000-0000-7000-8000-000000000001", nil
 		},

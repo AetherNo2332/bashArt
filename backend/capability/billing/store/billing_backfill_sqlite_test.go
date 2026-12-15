@@ -464,6 +464,69 @@ func TestSQLite_PaidOnSubsecondDayBoundaries(t *testing.T) {
 	}
 }
 
+// TestSQLite_PaidOnUsesConfiguredBusinessDay pins the W4 R4 semantic: the day
+// argument is a date in the store's configured Location, not always UTC. With
+// UTC+8 a paid update at 16:00Z belongs to the next local day, and an update
+// just before that boundary belongs to the previous local day.
+func TestSQLite_PaidOnUsesConfiguredBusinessDay(t *testing.T) {
+	s, db := openSQLite(t)
+	s.location = time.FixedZone("UTC+8", 8*60*60)
+	ctx := context.Background()
+	seed(t, db, `INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, created_at, updated_at)
+		VALUES ('prod-1','credits',500,1000,'CNY',20,TRUE,?,?)`, queryTime(fixedAt), queryTime(fixedAt))
+
+	cases := []struct {
+		id      string
+		key     string
+		updated time.Time
+		day     string
+	}{
+		{"pay-local-start", "k-local-start", time.Date(2026, 12, 14, 16, 0, 0, 500_000_000, time.UTC), "2026-12-15"},
+		{"pay-local-before", "k-local-before", time.Date(2026, 12, 14, 15, 59, 59, 999_999_999, time.UTC), "2026-12-14"},
+		{"pay-local-end", "k-local-end", time.Date(2026, 12, 15, 15, 59, 59, 999_999_999, time.UTC), "2026-12-15"},
+		{"pay-local-next", "k-local-next", time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC), "2026-12-16"},
+	}
+	for _, tc := range cases {
+		draft := api.PaymentOrder{
+			ID: tc.id, UserID: "u1", ProductID: "prod-1", Provider: "testpay",
+			AmountCents: 1000, Currency: "CNY", Status: "pending", IdempotencyKey: tc.key,
+			CreatedAt: fixedAt, UpdatedAt: fixedAt,
+		}
+		draft.CreditedMicrocredits = bigOf(500)
+		if _, created, err := s.Create(ctx, draft); err != nil || !created {
+			t.Fatalf("create %s: created=%v err=%v", tc.id, created, err)
+		}
+		paid := draft
+		paid.Status, paid.StockReserved, paid.UpdatedAt = "paid", true, tc.updated
+		if _, err := s.Advance(ctx, paid, "pending"); err != nil {
+			t.Fatalf("advance %s: %v", tc.id, err)
+		}
+	}
+	want := map[string][]string{
+		"2026-12-14": {"pay-local-before"},
+		"2026-12-15": {"pay-local-start", "pay-local-end"},
+		"2026-12-16": {"pay-local-next"},
+	}
+	for day, wantIDs := range want {
+		rows, err := s.PaidOn(ctx, day)
+		if err != nil {
+			t.Fatalf("PaidOn(%q): %v", day, err)
+		}
+		got := make(map[string]bool, len(rows))
+		for _, row := range rows {
+			got[row.ID] = true
+		}
+		if len(rows) != len(wantIDs) {
+			t.Fatalf("PaidOn(%q) rows = %v, want %v", day, got, wantIDs)
+		}
+		for _, id := range wantIDs {
+			if !got[id] {
+				t.Fatalf("PaidOn(%q) missing %s (rows=%v)", day, id, got)
+			}
+		}
+	}
+}
+
 // TestSQLite_ExpiredSameSecondBoundaries is the Expired half of I-1: an order
 // created at 00:00:00Z or 00:00:00.000000001Z must be expired by a
 // 00:00:00.000000001Z cutoff, while 00:00:00.5Z must not, even though variable-

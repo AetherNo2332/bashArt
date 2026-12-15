@@ -27,8 +27,14 @@ import (
 	"bashart/backend/capability/billing"
 	billingapi "bashart/backend/capability/billing/api"
 	billingstore "bashart/backend/capability/billing/store"
+	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 )
+
+type noopBillingAuditSink struct{}
+
+func (noopBillingAuditSink) AppendTx(context.Context, tx.Tx, auditmodel.Entry) error { return nil }
 
 // scriptedGateway is the payment gateway test double: Open mints deterministic
 // provider ids, Parse normalizes a callback and Settlements returns the
@@ -178,6 +184,7 @@ func newBillingTestGraph(t *testing.T) *billingTestGraph {
 		Thresholds: func(string) billingapi.Thresholds { return billingapi.Thresholds{} },
 		Facts:      func(context.Context, []string) ([]billingapi.Incident, error) { return nil, nil },
 		Provider:   "testpay",
+		Audit:      noopBillingAuditSink{},
 	})
 	if err != nil {
 		t.Fatalf("billing module: %v", err)

@@ -110,6 +110,7 @@ func newRegistrationWiringGraph(t *testing.T, mail *registrationMailCapture) *re
 		t.Fatalf("apply migrations: %v", err)
 	}
 	deps := testDeps(t)
+	deps.SkipPolicySeed = false
 	deps.DB = db
 	deps.SQLDialect = "sqlite"
 	deps.Now = func() time.Time { return now }
@@ -144,7 +145,11 @@ func (g *registrationWiringGraph) postJSON(path string, payload any, cookie *htt
 
 func (g *registrationWiringGraph) putSetting(key, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
 	g.t.Helper()
-	req := httptest.NewRequest(http.MethodPut, "/admin/settings/"+key, strings.NewReader(body))
+	expected := int64(0)
+	if current, ok, err := g.graph.Policy.Get(context.Background(), key); err == nil && ok {
+		expected = current.Revision
+	}
+	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/admin/settings/%s?expected_revision=%d", key, expected), strings.NewReader(body))
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}
@@ -225,11 +230,15 @@ func TestSlice1_RegistrationGateIsWiredThroughPolicy(t *testing.T) {
 	ctx := context.Background()
 	const switchKey = policysettingsapi.KeySMSEmailRegistration
 
-	// 1) No switch row exists yet: the bootstrap account is exempt (no code, no
-	// switch), and the policy store really has no key.
+	// 1) BuildSlice1 seeded the switch with its fail-closed default (false);
+	// the bootstrap account is still exempt from the gate, and the seeded row
+	// means every later switch change is a revision-checked update.
 	admin, adminProfile := g.registrationBootstrapAdmin()
-	if _, ok, err := g.graph.Policy.Get(ctx, switchKey); err != nil || ok {
-		t.Fatalf("sms_email_registration row exists before any write: ok=%v err=%v", ok, err)
+	if setting, ok, err := g.graph.Policy.Get(ctx, switchKey); err != nil || !ok || setting.Revision != 1 {
+		t.Fatalf("seeded sms_email_registration row = (%+v, ok=%v, err=%v), want ok with revision 1", setting, ok, err)
+	}
+	if enabled, err := g.graph.Policy.Feature(ctx, switchKey); err != nil || enabled {
+		t.Fatalf("seeded sms_email_registration = (%v, %v), want (false, nil)", enabled, err)
 	}
 
 	// 2) Missing key => gate closed (fail-closed). Both self-registration routes
@@ -318,9 +327,11 @@ func TestSlice1_RegistrationGateFailsClosedWhenPolicyIsUnreadable(t *testing.T) 
 	const switchKey = policysettingsapi.KeySMSEmailRegistration
 	_, adminProfile := g.registrationBootstrapAdmin()
 
-	// A syntactically valid JSON value that is not a boolean: policy.Set accepts
-	// it (no validator is wired), Feature refuses to guess.
-	if err := g.graph.Policy.Set(ctx, adminProfile.UserID, switchKey, json.RawMessage(`"not-a-boolean"`)); err != nil {
+	// A syntactically valid JSON value that is not a boolean, written by
+	// something that bypasses Set: Feature refuses to guess. BuildSlice1 seeded
+	// this key, so corrupt the seeded row and advance its revision to 2.
+	if _, err := g.db.ExecContext(ctx, `UPDATE system_settings
+		SET value_json = '"not-a-boolean"', revision = revision + 1 WHERE key = ?`, switchKey); err != nil {
 		t.Fatalf("seed unreadable switch: %v", err)
 	}
 
@@ -339,7 +350,7 @@ func TestSlice1_RegistrationGateFailsClosedWhenPolicyIsUnreadable(t *testing.T) 
 	}
 
 	// Repair the row: the same code request now proceeds normally.
-	if err := g.graph.Policy.Set(ctx, adminProfile.UserID, switchKey, json.RawMessage(`true`)); err != nil {
+	if _, err := g.graph.Policy.Set(ctx, adminProfile.UserID, switchKey, json.RawMessage(`true`), 2); err != nil {
 		t.Fatalf("repair switch: %v", err)
 	}
 	rec = g.postJSON("/identity/codes", map[string]any{

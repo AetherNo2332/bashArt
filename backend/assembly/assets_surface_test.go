@@ -55,6 +55,7 @@ func newAssetsSurfaceGraph(t *testing.T) *assetsSurfaceGraph {
 		t.Fatalf("apply migrations: %v", err)
 	}
 	deps := testDeps(t)
+	deps.SkipPolicySeed = false
 	objects, ok := deps.Assets.Objects.(*memObjects)
 	if !ok {
 		t.Fatal("testDeps did not wire the in-memory object store")

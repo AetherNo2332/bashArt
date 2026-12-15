@@ -53,6 +53,7 @@ func newAdminSurfaceGraph(t *testing.T) *adminSurfaceGraph {
 		t.Fatalf("apply migrations: %v", err)
 	}
 	deps := testDeps(t)
+	deps.SkipPolicySeed = false
 	deps.DB = db
 	deps.SQLDialect = "sqlite"
 	deps.Now = func() time.Time { return now }
@@ -148,7 +149,7 @@ func TestAdminSurfaces_AdminSessionCanWriteAndRead(t *testing.T) {
 
 	// PUT /admin/settings: the session account is the recorded actor.
 	rec := serveSlice1(g.graph, cookieRequest(http.MethodPut,
-		"/admin/settings/"+policysettingsapi.KeyAutoRefundEnabled, `true`, &g.admin))
+		"/admin/settings/"+policysettingsapi.KeyAutoRefundEnabled+"?expected_revision=1", `true`, &g.admin))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT settings: status = %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -174,7 +175,7 @@ func TestAdminSurfaces_AdminSessionCanWriteAndRead(t *testing.T) {
 	// The bearer token is the second accepted transport. A forged X-Actor-Id
 	// header on an authenticated request must not change the recorded actor.
 	req := bearerRequest(http.MethodPut,
-		"/admin/settings/"+policysettingsapi.KeyAllowUserS3, `{"nested":true}`, g.admin.Token)
+		"/admin/settings/"+policysettingsapi.KeyAllowUserS3+"?expected_revision=1", `true`, g.admin.Token)
 	req.Header.Set("X-Actor-Id", "forged-admin")
 	rec = serveSlice1(g.graph, req)
 	if rec.Code != http.StatusOK {
@@ -251,8 +252,10 @@ func TestAdminSurfaces_AnonymousAndSpoofedRequestsAreForbidden(t *testing.T) {
 			})
 		}
 	}
-	// None of the refused attempts reached a store.
-	if setting, ok, err := g.graph.Policy.Get(ctx, policysettingsapi.KeyAutoRefundEnabled); err != nil || ok {
+	// None of the refused attempts reached a store: the seeded default is still
+	// the seed value at revision 1.
+	if setting, ok, err := g.graph.Policy.Get(ctx, policysettingsapi.KeyAutoRefundEnabled); err != nil || !ok ||
+		string(setting.Value) != "false" || setting.UpdatedBy != "system:seed" || setting.Revision != 1 {
 		t.Fatalf("refused write reached the settings store: setting=%+v ok=%v err=%v", setting, ok, err)
 	}
 	if entries, total, err := g.graph.Audit.Query(ctx, auditapi.Filter{}); err != nil || total != 0 || len(entries) != 0 {
@@ -286,8 +289,10 @@ func TestAdminSurfaces_NonAdminSessionIsForbidden(t *testing.T) {
 			})
 		}
 	}
-	// The plain user could neither write a setting nor append an audit entry.
-	if setting, ok, err := g.graph.Policy.Get(ctx, policysettingsapi.KeyAutoRefundEnabled); err != nil || ok {
+	// The plain user could neither write a setting nor append an audit entry:
+	// the seeded default is unchanged.
+	if setting, ok, err := g.graph.Policy.Get(ctx, policysettingsapi.KeyAutoRefundEnabled); err != nil || !ok ||
+		string(setting.Value) != "false" || setting.UpdatedBy != "system:seed" || setting.Revision != 1 {
 		t.Fatalf("non-admin write reached the settings store: setting=%+v ok=%v err=%v", setting, ok, err)
 	}
 	if entries, total, err := g.graph.Audit.Query(ctx, auditapi.Filter{}); err != nil || total != 0 || len(entries) != 0 {

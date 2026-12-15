@@ -12,9 +12,15 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	policysettings "bashart/backend/capability/policysettings"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/outbound"
+	"bashart/backend/foundation/tx"
 )
+
+type noopAuditSink struct{}
+
+func (noopAuditSink) AppendTx(context.Context, tx.Tx, auditmodel.Entry) error { return nil }
 
 // memoryValues is the policysettings persistence port in memory: a same-package
 // test may name api ports (G3 allows assembly/), which is exactly how the
@@ -28,9 +34,19 @@ func (m *memoryValues) Get(_ context.Context, key string) (policysettingsapi.Set
 	return setting, ok, nil
 }
 
-func (m *memoryValues) Set(_ context.Context, setting policysettingsapi.Setting) error {
+func (m *memoryValues) Set(_ context.Context, setting policysettingsapi.Setting, expectedRevision int64, _ func(tx.Tx) error) (policysettingsapi.Setting, error) {
+	setting.Revision = expectedRevision + 1
 	m.rows[setting.Key] = setting
-	return nil
+	return setting, nil
+}
+
+func (m *memoryValues) Seed(_ context.Context, setting policysettingsapi.Setting) (bool, error) {
+	if _, ok := m.rows[setting.Key]; ok {
+		return false, nil
+	}
+	setting.Revision = 1
+	m.rows[setting.Key] = setting
+	return true, nil
 }
 
 func (m *memoryValues) Snapshot(_ context.Context, keys []string) (map[string]policysettingsapi.Setting, error) {
@@ -50,7 +66,7 @@ func newPolicyModule(t *testing.T, rows map[string]string) *policysettings.Modul
 		values.rows[key] = policysettingsapi.Setting{Key: key, Value: json.RawMessage(body)}
 	}
 	now := func() time.Time { return time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) }
-	module, err := policysettings.New(policysettingsapi.Deps{Values: values, Now: now})
+	module, err := policysettings.New(policysettingsapi.Deps{Values: values, Now: now, Audit: noopAuditSink{}})
 	if err != nil {
 		t.Fatalf("policy module: %v", err)
 	}

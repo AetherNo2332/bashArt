@@ -22,7 +22,7 @@ import (
 	"bashart/backend/migrations"
 )
 
-func newPolicyModuleForThresholds(t *testing.T) *policysettings.Module {
+func newPolicyModuleForThresholds(t *testing.T) (*policysettings.Module, *sql.DB) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "thresholds.db"))
@@ -43,16 +43,16 @@ func newPolicyModuleForThresholds(t *testing.T) *policysettings.Module {
 		t.Fatalf("policy store: %v", err)
 	}
 	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
-	module, err := policysettings.New(policysettingsapi.Deps{Values: store, Now: func() time.Time { return now }})
+	module, err := policysettings.New(policysettingsapi.Deps{Values: store, Now: func() time.Time { return now }, Audit: noopAuditSink{}})
 	if err != nil {
 		t.Fatalf("policy module: %v", err)
 	}
-	return module
+	return module, db
 }
 
 func TestBillingThresholds_AutoRefundSwitchFailsClosed(t *testing.T) {
 	ctx := context.Background()
-	policy := newPolicyModuleForThresholds(t)
+	policy, db := newPolicyModuleForThresholds(t)
 	resolver := billingThresholds(policy, nil)
 
 	// The switch is missing: fail closed but keep the default clocks.
@@ -64,16 +64,18 @@ func TestBillingThresholds_AutoRefundSwitchFailsClosed(t *testing.T) {
 		t.Fatalf("missing switch lost the default clocks: %+v", missing)
 	}
 
-	// A malformed value (a JSON string, not a boolean) also fails closed.
-	if err := policy.Set(ctx, "admin-1", policysettingsapi.KeyAutoRefundEnabled, json.RawMessage(`"yes"`)); err != nil {
-		t.Fatalf("set malformed: %v", err)
+	// A malformed value (a JSON string, not a boolean) written by something
+	// else also fails closed on the read side.
+	if _, err := db.ExecContext(ctx, `INSERT INTO system_settings (key, value_json, updated_by, created_at, updated_at, revision)
+		VALUES (?, ?, 'raw', '2026-12-15T09:00:00Z', '2026-12-15T09:00:00Z', 1)`, policysettingsapi.KeyAutoRefundEnabled, `"yes"`); err != nil {
+		t.Fatalf("insert malformed row: %v", err)
 	}
 	if got := resolver("text"); !got.AutoRefundDisabled {
 		t.Fatalf("malformed switch = %+v, want AutoRefundDisabled=true", got)
 	}
 
 	// Explicitly enabled: the switch opens and the override clock passes through.
-	if err := policy.Set(ctx, "admin-1", policysettingsapi.KeyAutoRefundEnabled, json.RawMessage(`true`)); err != nil {
+	if _, err := policy.Set(ctx, "admin-1", policysettingsapi.KeyAutoRefundEnabled, json.RawMessage(`true`), 1); err != nil {
 		t.Fatalf("set true: %v", err)
 	}
 	override := func(string) billingapi.Thresholds {
@@ -91,7 +93,7 @@ func TestBillingThresholds_AutoRefundSwitchFailsClosed(t *testing.T) {
 	}
 
 	// Explicitly disabled: the switch closes again.
-	if err := policy.Set(ctx, "admin-1", policysettingsapi.KeyAutoRefundEnabled, json.RawMessage(`false`)); err != nil {
+	if _, err := policy.Set(ctx, "admin-1", policysettingsapi.KeyAutoRefundEnabled, json.RawMessage(`false`), 2); err != nil {
 		t.Fatalf("set false: %v", err)
 	}
 	if got := resolver("text"); !got.AutoRefundDisabled {
