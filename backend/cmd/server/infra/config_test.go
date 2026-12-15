@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // BillingProvider is operational configuration, never a capability default: the
@@ -266,5 +267,102 @@ func TestConfig_ValidateRejectsPartialSMTP(t *testing.T) {
 	cfg.SMTP = SMTPConfig{Host: "smtp.example.com", Port: 587, From: "noreply@example.com"}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("complete SMTP block rejected by Validate: %v", err)
+	}
+}
+
+// TestThresholdsFromConfig: the two billing clocks default to 15m / 40m, accept
+// positive Go durations from the environment and reject malformed, zero or
+// negative values before anything is wired.
+func TestThresholdsFromConfig(t *testing.T) {
+	cfg, err := LoadConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("load defaults: %v", err)
+	}
+	if DefaultBillingReviewStaleAfter != 15*time.Minute {
+		t.Fatalf("DefaultBillingReviewStaleAfter = %s, want 15m", DefaultBillingReviewStaleAfter)
+	}
+	if cfg.BillingReviewStaleAfter != 15*time.Minute {
+		t.Fatalf("default BillingReviewStaleAfter = %s, want 15m", cfg.BillingReviewStaleAfter)
+	}
+	if DefaultBillingAutoRefundCutoff != 40*time.Minute {
+		t.Fatalf("DefaultBillingAutoRefundCutoff = %s, want 40m", DefaultBillingAutoRefundCutoff)
+	}
+	if cfg.BillingAutoRefundCutoff != 40*time.Minute {
+		t.Fatalf("default BillingAutoRefundCutoff = %s, want 40m", cfg.BillingAutoRefundCutoff)
+	}
+
+	overridden, err := LoadConfig(lookupFrom(map[string]string{
+		"BASHART_BILLING_REVIEW_STALE_AFTER": "20m",
+		"BASHART_BILLING_AUTO_REFUND_CUTOFF": "55m30s",
+	}))
+	if err != nil {
+		t.Fatalf("load overrides: %v", err)
+	}
+	if overridden.BillingReviewStaleAfter != 20*time.Minute {
+		t.Fatalf("BillingReviewStaleAfter = %s, want 20m", overridden.BillingReviewStaleAfter)
+	}
+	if overridden.BillingAutoRefundCutoff != 55*time.Minute+30*time.Second {
+		t.Fatalf("BillingAutoRefundCutoff = %s, want 55m30s", overridden.BillingAutoRefundCutoff)
+	}
+
+	for _, name := range []string{"BASHART_BILLING_REVIEW_STALE_AFTER", "BASHART_BILLING_AUTO_REFUND_CUTOFF"} {
+		for _, raw := range []string{"not-a-duration", "0s", "-5m"} {
+			t.Run(name+"/"+raw, func(t *testing.T) {
+				_, err := LoadConfig(lookupFrom(map[string]string{name: raw}))
+				if err == nil {
+					t.Fatalf("%s=%q accepted", name, raw)
+				}
+				if !errors.Is(err, ErrInvalidConfig) {
+					t.Fatalf("%s=%q: err = %v, want ErrInvalidConfig", name, raw, err)
+				}
+				if !strings.Contains(err.Error(), name) {
+					t.Fatalf("%s=%q: err = %v, want it to name the variable", name, raw, err)
+				}
+			})
+		}
+	}
+}
+
+// A hand-built Config cannot skip the clock checks either.
+func TestConfig_ValidateRejectsNonPositiveBillingThresholds(t *testing.T) {
+	base, err := LoadConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	cfg := base
+	cfg.BillingReviewStaleAfter = 0
+	if err := cfg.Validate(); !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "BillingReviewStaleAfter") {
+		t.Fatalf("zero ReviewStaleAfter: err = %v, want ErrInvalidConfig naming the clock", err)
+	}
+	cfg = base
+	cfg.BillingAutoRefundCutoff = -time.Second
+	if err := cfg.Validate(); !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "BillingAutoRefundCutoff") {
+		t.Fatalf("negative AutoRefundCutoff: err = %v, want ErrInvalidConfig naming the clock", err)
+	}
+}
+
+// BASHART_TIMEZONE is validated at load time: the default is the documented
+// Asia/Shanghai zone and an unknown zone stops startup.
+func TestLoadConfig_TimezoneIsValidated(t *testing.T) {
+	cfg, err := LoadConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("load defaults: %v", err)
+	}
+	if cfg.Timezone != DefaultTimezone {
+		t.Fatalf("default Timezone = %q, want %q", cfg.Timezone, DefaultTimezone)
+	}
+	cfg, err = LoadConfig(lookupFrom(map[string]string{"BASHART_TIMEZONE": "UTC"}))
+	if err != nil {
+		t.Fatalf("load UTC: %v", err)
+	}
+	if cfg.Timezone != "UTC" {
+		t.Fatalf("Timezone = %q, want UTC", cfg.Timezone)
+	}
+	_, err = LoadConfig(lookupFrom(map[string]string{"BASHART_TIMEZONE": "Not/AZone"}))
+	if !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("unknown timezone err = %v, want ErrInvalidConfig", err)
+	}
+	if !strings.Contains(err.Error(), "unknown timezone") {
+		t.Fatalf("unknown timezone err = %v, want it to name the timezone", err)
 	}
 }

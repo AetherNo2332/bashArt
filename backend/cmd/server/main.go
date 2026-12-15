@@ -21,6 +21,8 @@ import (
 
 	"bashart/backend/assembly"
 	"bashart/backend/cmd/server/infra"
+	"bashart/backend/foundation/clock"
+	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/migrations"
 )
@@ -38,6 +40,13 @@ func run() error {
 	cfg, err := infra.LoadConfig(os.Getenv)
 	if err != nil {
 		return err
+	}
+	// The configured timezone is the business-day boundary used by maintenance
+	// reconciliation. LoadConfig already validated the name; Zone resolves it
+	// without a silent fallback.
+	location, err := clock.Zone(cfg.Timezone, infra.DefaultTimezone)
+	if err != nil {
+		return fmt.Errorf("timezone wiring: %w", err)
 	}
 	// Mail is built before anything else: an invalid SMTP block must stop the
 	// process instead of surfacing as a 503 on the first verification code.
@@ -115,10 +124,27 @@ func run() error {
 		},
 		Billing: assembly.BillingDeps{
 			Provider: cfg.BillingProvider,
+			// Billing clocks come from BASHART_BILLING_*; the resolver still
+			// overlays the live auto_refund_enabled policysettings switch.
+			Thresholds: assembly.BillingThresholdsFromDurations(cfg.BillingReviewStaleAfter, cfg.BillingAutoRefundCutoff),
 		},
 	})
 	if err != nil {
 		return err
+	}
+
+	// Maintenance starts with the graph and stops before the DB/Redis defers
+	// run: Run cancels every job on ctx and waits for all job goroutines.
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	stopMaintenance, err := startMaintenance(runCtx, graph, assembly.MaintenanceDeps{
+		KV:       kvAdapter{redis: redis},
+		Now:      time.Now,
+		Location: location,
+		NewID:    randomID,
+	})
+	if err != nil {
+		return fmt.Errorf("maintenance wiring: %w", err)
 	}
 
 	server := &http.Server{
@@ -135,21 +161,70 @@ func run() error {
 		errCh <- server.ListenAndServe()
 	}()
 
+	var listenErr error
 	select {
 	case <-ctx.Done():
 		log.Print("server: shutdown signal received")
 	case serveErr := <-errCh:
 		if !errors.Is(serveErr, http.ErrServerClosed) {
-			return fmt.Errorf("listen: %w", serveErr)
+			listenErr = fmt.Errorf("listen: %w", serveErr)
 		}
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("shutdown: %w", err)
+	// Maintenance gets its own bounded wait: it must be stopped before main
+	// returns, because the deferred DB and Redis closes run right after it.
+	maintenanceCtx, cancelMaintenance := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancelMaintenance()
+	if listenErr == nil {
+		// HTTP drains first; the maintenance context was already cancelled with
+		// the signal, so its goroutines wind down while Shutdown waits.
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			if stopErr := stopMaintenance(maintenanceCtx); stopErr != nil {
+				log.Printf("server: WARNING maintenance stop: %v", stopErr)
+			}
+			return fmt.Errorf("shutdown: %w", err)
+		}
 	}
-	return nil
+	if err := stopMaintenance(maintenanceCtx); err != nil {
+		log.Printf("server: WARNING maintenance did not stop before the shutdown timeout: %v", err)
+	}
+	return listenErr
+}
+
+// startMaintenance constructs the runtime and starts its job goroutines on a
+// context derived from ctx. The returned function cancels the runtime and waits
+// for Run to return (all job goroutines stopped), bounded by waitCtx.
+func startMaintenance(ctx context.Context, graph *assembly.Slice1, deps assembly.MaintenanceDeps) (func(context.Context) error, error) {
+	runtime, err := assembly.NewMaintenance(graph, deps)
+	if err != nil {
+		return nil, err
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runtime.Run(runCtx)
+	}()
+	return func(waitCtx context.Context) error {
+		cancel()
+		select {
+		case <-done:
+			return nil
+		case <-waitCtx.Done():
+			return waitCtx.Err()
+		}
+	}, nil
+}
+
+// randomID mints the UUIDv7 that names the maintenance runtime instance.
+func randomID() (string, error) {
+	generator, err := id.New(id.Deps{Now: time.Now, Rand: rand.Reader})
+	if err != nil {
+		return "", err
+	}
+	return generator.UUIDv7()
 }
 
 // newMailSender turns the SMTP configuration into the IdentityDeps.MailSender

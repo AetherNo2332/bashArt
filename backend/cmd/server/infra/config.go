@@ -31,6 +31,12 @@ type Config struct {
 	// BASHART_BILLING_PROVIDER and is injected into billing.New; the capability
 	// itself carries no provider default.
 	BillingProvider string
+	// BillingReviewStaleAfter and BillingAutoRefundCutoff are the two billing
+	// clocks read from BASHART_BILLING_REVIEW_STALE_AFTER and
+	// BASHART_BILLING_AUTO_REFUND_CUTOFF. Both must be positive; the defaults
+	// mirror the billing contract clocks (15m and 40m).
+	BillingReviewStaleAfter time.Duration
+	BillingAutoRefundCutoff time.Duration
 }
 
 // DatabaseConfig describes the SQL pool.
@@ -56,6 +62,15 @@ type RedisConfig struct {
 // DefaultTimezone is the fallback zone; it is a default, not a hard-coded rule:
 // the value is injected everywhere it matters (policysettings/config).
 const DefaultTimezone = "Asia/Shanghai"
+
+// Billing clock defaults. They mirror billing's contract defaults
+// (ReviewStaleAfter 15m, AutoRefundRunningCutoff 40m); infra may not import a
+// capability package, so the values live here as validated configuration
+// defaults and are passed to billing through the assembly's threshold seam.
+const (
+	DefaultBillingReviewStaleAfter = 15 * time.Minute
+	DefaultBillingAutoRefundCutoff = 40 * time.Minute
+)
 
 // ErrInvalidConfig is the configuration error family.
 var ErrInvalidConfig = errors.New("infra: invalid configuration")
@@ -90,6 +105,16 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		// never that the provider name is optional.
 		BillingProvider: valueOr(strings.TrimSpace(lookup("BASHART_BILLING_PROVIDER")), "disabled"),
 	}
+	reviewStaleAfter, err := positiveDurationEnv(lookup, "BASHART_BILLING_REVIEW_STALE_AFTER", DefaultBillingReviewStaleAfter)
+	if err != nil {
+		return Config{}, err
+	}
+	autoRefundCutoff, err := positiveDurationEnv(lookup, "BASHART_BILLING_AUTO_REFUND_CUTOFF", DefaultBillingAutoRefundCutoff)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.BillingReviewStaleAfter = reviewStaleAfter
+	cfg.BillingAutoRefundCutoff = autoRefundCutoff
 	smtp, err := loadSMTPConfig(lookup)
 	if err != nil {
 		return Config{}, err
@@ -161,6 +186,10 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: Timezone is required", ErrInvalidConfig)
 	case strings.TrimSpace(c.BillingProvider) == "":
 		return fmt.Errorf("%w: BillingProvider is required", ErrInvalidConfig)
+	case c.BillingReviewStaleAfter <= 0:
+		return fmt.Errorf("%w: BillingReviewStaleAfter must be positive", ErrInvalidConfig)
+	case c.BillingAutoRefundCutoff <= 0:
+		return fmt.Errorf("%w: BillingAutoRefundCutoff must be positive", ErrInvalidConfig)
 	case c.Database.Driver == "":
 		return fmt.Errorf("%w: Database.Driver is required", ErrInvalidConfig)
 	case c.Database.MaxOpenConns <= 0:
@@ -182,4 +211,21 @@ func valueOr(v, fallback string) string {
 		return fallback
 	}
 	return v
+}
+
+// positiveDurationEnv reads one duration variable: unset means the configured
+// default, while a malformed or non-positive value is a startup error.
+func positiveDurationEnv(lookup func(string) string, name string, fallback time.Duration) (time.Duration, error) {
+	raw := strings.TrimSpace(lookup(name))
+	if raw == "" {
+		return fallback, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %s must be a duration", ErrInvalidConfig, name)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("%w: %s must be positive", ErrInvalidConfig, name)
+	}
+	return d, nil
 }

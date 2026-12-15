@@ -20,29 +20,31 @@ import (
 // change what the startup tests exercise.
 func baseServerEnv(dir, dsn string) map[string]string {
 	return map[string]string{
-		"BASHART_HTTP_ADDR":                 "127.0.0.1:99999", // invalid port: ListenAndServe fails after wiring
-		"BASHART_TIMEZONE":                  "Asia/Shanghai",
-		"BASHART_DB_DRIVER":                 "sqlite",
-		"BASHART_DB_DSN":                    dsn,
-		"BASHART_DB_MAX_OPEN":               "",
-		"BASHART_REDIS_ADDR":                "127.0.0.1:1", // never dialed during wiring
-		"BASHART_REDIS_PASSWORD":            "",
-		"BASHART_REDIS_DB":                  "",
-		"BASHART_REDIS_PREFIX":              "",
-		"BASHART_SHUTDOWN_TIMEOUT":          "",
-		"BASHART_BILLING_PROVIDER":          "", // unset => "disabled", injected by 0.1
-		"BASHART_STORAGE_LOCAL_ROOT":        filepath.Join(dir, "objects"),
-		"BASHART_STORAGE_FREE_BUDGET_BYTES": "",
-		"BASHART_OAUTH_PROVIDERS_JSON":      "",
-		"BASHART_AUTHZ_SCOPES":              "",
-		"BASHART_GRANT_KEYS":                "",
-		"BASHART_ACCEPTED_GRANT_KEYS":       "",
-		"BASHART_DESCRIPTOR_KEY":            "",
-		"BASHART_SMTP_HOST":                 "",
-		"BASHART_SMTP_PORT":                 "",
-		"BASHART_SMTP_USERNAME":             "",
-		"BASHART_SMTP_PASSWORD":             "",
-		"BASHART_SMTP_FROM":                 "",
+		"BASHART_HTTP_ADDR":                  "127.0.0.1:99999", // invalid port: ListenAndServe fails after wiring
+		"BASHART_TIMEZONE":                   "Asia/Shanghai",
+		"BASHART_DB_DRIVER":                  "sqlite",
+		"BASHART_DB_DSN":                     dsn,
+		"BASHART_DB_MAX_OPEN":                "",
+		"BASHART_REDIS_ADDR":                 "127.0.0.1:1", // never dialed during wiring
+		"BASHART_REDIS_PASSWORD":             "",
+		"BASHART_REDIS_DB":                   "",
+		"BASHART_REDIS_PREFIX":               "",
+		"BASHART_SHUTDOWN_TIMEOUT":           "",
+		"BASHART_BILLING_PROVIDER":           "", // unset => "disabled", injected by 0.1
+		"BASHART_BILLING_REVIEW_STALE_AFTER": "",
+		"BASHART_BILLING_AUTO_REFUND_CUTOFF": "",
+		"BASHART_STORAGE_LOCAL_ROOT":         filepath.Join(dir, "objects"),
+		"BASHART_STORAGE_FREE_BUDGET_BYTES":  "",
+		"BASHART_OAUTH_PROVIDERS_JSON":       "",
+		"BASHART_AUTHZ_SCOPES":               "",
+		"BASHART_GRANT_KEYS":                 "",
+		"BASHART_ACCEPTED_GRANT_KEYS":        "",
+		"BASHART_DESCRIPTOR_KEY":             "",
+		"BASHART_SMTP_HOST":                  "",
+		"BASHART_SMTP_PORT":                  "",
+		"BASHART_SMTP_USERNAME":              "",
+		"BASHART_SMTP_PASSWORD":              "",
+		"BASHART_SMTP_FROM":                  "",
 	}
 }
 
