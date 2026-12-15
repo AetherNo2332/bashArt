@@ -1,0 +1,77 @@
+relpath	role	verdict	landing	one_line
+bailian/discovery.go	百炼（DashScope）静态补充模型目录插件	收敛合并	capability/channeladmin（W1 延后❓）	22 条静态模型+按 host 匹配、无 HTTP/无测试、默认关闭；改 manifest 或延后
+cancellation.go	取消对账动作映射（纯函数）	收敛合并	capability/generation/polling;capability/task	上游 Confirmed/Failed→Refund、Succeeded→Settle、其余→Wait；裁定不留在 provider
+capability_normalization.go	模型能力归一化兼容门面	收敛合并	capability/generation	包 generation 归一并把 thinking 校验转 400；绿地去双轨入口与可变 registry 参数
+errors.go	错误类型别名+文案/归类转发门面	收敛合并	capability/generation/api	generation 错误别名、审核文案、SafeLogError 500 rune；错误按域归位
+interface.go	模型目录补全插件端口+发现 DTO	收敛合并	capability/channeladmin（W1 延后❓）	ModelCatalogPlugin 四方法+Discovery DTO；能力是裸字符串，目录非 W1
+legacymedia/audio.go	音频旧协议执行器（同步 TTS+异步任务）	保留并重写	capability/provider/audio	默认 mp3/alloy/1；异步恢复不重发、2500ms 轮询至 1h；三级结果+签名校验
+legacymedia/generation_ports.go	旧 generation 模式端口适配+旧协议选择/音频绑定/媒体恢复辅助	改判修订	capability/generation/submission（不落 provider）	Dispatch/SelectLegacy/ValidateAudioBinding/RecoverProtocolMedia；端口与 ecommerce 资格随旧模式退役/上移
+legacymedia/image_ark.go	火山方舟图片适配器	保留并重写	capability/provider/image	像素区间 [3686400,4624220] 夹取、拒蒙版、b64_json/watermark=false；去 generation 依赖
+legacymedia/image_gemini.go	Gemini Images 适配器	保留并重写	capability/provider/image	仅 text+参考图、拒蒙版/音视频；parts 顺序+inlineData；显式报 blocked
+legacymedia/image_grok.go	Grok 图片适配器	保留并重写	capability/provider/image	aspect_ratio 优先不发 size、最多 1 图编辑、2k 上限、比例吸附；未知值改 fail-closed
+legacymedia/image_openai.go	图片旧协议总入口+OpenAI Images 适配器	保留并重写	capability/provider/image	蒙版强校验、generations/edits 分叉、能力声明驱动字段；删隐式 OpenAI 兜底
+legacymedia/image_result.go	图片结果解析/恢复优先/下载预算	保留并重写	capability/provider/image/internal	1..32 张、先恢复后下载、远程共享 MaxResponseBytes；b64_json 按字节探测 MIME
+legacymedia/jimeng.go	即梦（火山 CV 签名异步）图片适配器	保留并重写	capability/provider/image	14 张参考图/面积 [1MiB,4096²]、code==10000、3s 轮询至 1h；补 failed 终态
+legacymedia/request_values.go	请求构造共享小工具（提示词/字节/multipart）	收敛合并	capability/provider/transport	withSystemPrompt/mediaBytes/multipart；仅收 dataURL 的适配器差异需统一，writeField 不吞错
+legacymedia/runtime.go	旧媒体执行器依赖袋（18 个注入函数字段）	明确退役	—（删除）	HTTP/限额/上下文/引擎/音频五组 18 字段；绿地拆为窄端口，构造期注入
+legacymedia/staged_image.go	旧图片下载→暂存→读取→删除桥	改判修订	capability/assets;capability/task	assets 管归属/SSRF/上限、task 管暂存与检查点；provider 只回引用，不碰文件系统
+legacymedia/video_options.go	图片/Seedance 参数归一默认值	收敛合并	capability/provider/{image,video}/internal	Seedance 5s/720p/adaptive/4k→2160、fast→720p 与图片尺寸预设；硬编码改能力声明
+legacymedia/video_reference.go	Seedance 参考素材 URL 选择纯函数	收敛合并	capability/provider/video/internal	data URL 优先回落公网 URL；不校验 MIME/SSRF，角色由 generation 先行保证
+media.go	媒体输入/协议形态判定纯函数	收敛合并	capability/provider/{image,video};capability/generation/submission	data:/http 判定、1k/2k/4k 归一、Seedance/Grok 识别、MIME 探测；协议识别改显式
+protocol.go	厂商协议请求 DTO 集合+通用小工具	收敛合并	capability/provider/{image,video};capability/protocol	Seedance/Grok/Gemini/AgentPlan 请求体；按轴拆内部 DTO，去 RequestAsMap round-trip
+proxy.go	/api/ai/custom 系统代理路径与鉴权策略	明确退役	—（W1 延后）	内置接口鉴权回退+POST 路径白名单；distilled 明确 custom 代理 W1 暂缓
+registry.go	模型目录插件全局注册表	明确退役	—（不迁）	包级可变 slice+RWMutex+Register/Match；绿地用 protocol 实例化只读 Registry/manifest
+request.go	出站请求鉴权/分类/文件名/data URL 工具	收敛合并	capability/provider/transport;capability/generation	APIFormat 鉴权头、同源才带鉴权、RequestKind/计费分类、文件名≤64、data URL；改为 RequestSpec 数据
+rules.go	提交键与价格档模型解析	收敛合并	capability/task;capability/logicalmodel	UUIDv5(taskID+":"+attemptID) 稳定提交键；价格档 Enabled+PriceConfigured/模型键一致性
+text/agent_claude.go	Chat 形状→Claude Messages 转换器	收敛合并	capability/provider/text	system 合并+cache、thinking 块顺序/签名、tool_use/tool_result；非法参数/丢正文改显式
+text/agent_payload.go	Agent 非流式响应解析+工具选择归一	保留并重写	capability/provider/text;capability/task	三协议解析、Responses failed/cancelled 报错；tool_choice 兼容改写显式化，未知协议 fail-closed
+text/agent.go	canonical Agent 校验与四线展开	保留并重写	capability/protocol;capability/provider/text	校验 role/tool_call/content、工具提及可逆编码、parallel_tool_calls:true；强类型按协议拆
+text/dispatch.go	文本任务统一分派顺序（用例编排）	收敛合并	capability/task	agent 短路→Plan→RunTextTask→PostProcess→模板校验；迁 task/generation 显式分支
+text/doc.go	包级职责声明（边界文档）	收敛合并	capability/provider/text	注释声明不持状态机/HTTP 但实现里做执行；绿地以依赖图落实非目标
+text/geminicache/contracts.go	Gemini 显式 Prompt Cache 常量/端口/运行时壳	保留并重写	capability/provider/text/internal/geminicache（W1 延后❓）	TTL 3600s、锁 10s/等 750ms、Store/Lease/Fetch 端口；导出面超 G1，若 W1 不含 Gemini 则延后
+text/geminicache/create.go	缓存取或建与远端清理（CAS 生命周期）	保留并重写	capability/provider/text/internal/geminicache（W1 延后❓）	双读+CAS 删行+显式创建+Upsert；Upsert 覆盖写留孤儿，改两阶段/条件写
+text/geminicache/execute.go	带缓存执行装饰器+404 单次自愈	保留并重写	capability/provider/text/internal/geminicache（W1 延后❓）	仅官方+用缓存+精确 404 才失效重试 1 次；force 复用旧行/Invalidate 静默 nil 缺陷需修
+text/geminicache/identity.go	缓存身份哈希/可用性/资源名校验纯函数	保留并重写	capability/provider/text/internal/geminicache（W1 延后❓）	7 维 sha256 键、30s 余量、2048/4096 门槛、资源名白名单；credentialHash 改 HMAC
+text/geminicache/lock.go	缓存键两层互斥（进程锁+分布式租约）	保留并重写	capability/provider/text/internal/geminicache（W1 延后❓）	channel 锁+AcquireWithWait 1/10s 不续期；正确性靠 DB 唯一键+CAS，无锁也须正确
+text/geminicache/prepare.go	缓存资格判定+准备编排	保留并重写	capability/provider/text/internal/geminicache（W1 延后❓）	接口/对象/稳定前缀/token 门槛/userID 五门；force 会复用可用旧行，需独立强制新建
+text/geminicache/wire.go	请求 JSON 保真拆装（改写 cachedContent）	保留并重写	capability/provider/text/internal/geminicache（W1 延后❓）	只摘 systemInstruction/tools/toolConfig→cachedContent，保留大整数/非 body；隐式字符串契约需类型化
+text/generation_ports.go	文本实现 generation 四窄端口（提示词/流式/执行/后处理）	收敛合并	assembly;capability/generation	PromptPreparation/Streaming/LateProtocol/ResultPostProcessor；模板/提及/后处理应回 owner，去服务定位
+text/generation_streaming.go	流式开关绑定增量持久化	保留并重写	capability/provider/text;capability/task	仅 canvas_text+mode=text；replay/agent 两路径与 cleanup 顺序；存储迁 task，输出 typed delta
+text/image_data_url.go	图片 dataURL 发送副本压缩	收敛合并	capability/provider/text/internal	limit>0 且 image base64 超限才压，失败保留原串；压缩决策不应在 wire 层做
+text/publisher.go	文本流增量内存缓冲与批量持久化	收敛合并	capability/task	≥2048B 立即/否则 500ms 刷、Close 刷尾、失败禁用不影响生成；迁 task 回放存储
+text/replay.go	文本回放规则与缓存计量	收敛合并	capability/task	24h/7d、after 游标、1000 条、仅 succeeded 取 FinalText、replay=true 不进 worker；迁 task
+text/request_compatibility.go	上游错误归类（回退+Agent 兼容重试判定）	明确退役	—（回退链删除；typed error 归 transport）	404/405/501→Chat 回退与英文子串兼容判定；PR13 明确删回退，改显式兼容策略
+text/runner.go	Runner+Host 依赖袋	仅作反例	capability/provider/text（仅保留纯解析辅助）	13 函数字段 Host+1 结构钩子；绿地删 Host，只留纯解析/窄注入
+text/runtime_runner.go	运行期 Runner 装配（覆盖 Host 回调）	仅作反例	assembly	复制 Host 覆盖 8 字段且 ResponsePayloads 硬编码 analytics；构造期注入不可变依赖
+text/stream.go	SSE/正文/推理/错误解析+通用 map 助手	收敛合并	capability/protocol	整包与增量两套解析、FirstRawString 不 trim、200 内错误识别；迁 protocol 并统一 typed 事件
+text/strict_tools.go	严格工具开关与回退剥离	改判修订	capability/provider/text/internal	Apply/Strip strict；自动降级+进程内记忆移除，改显式能力/请求策略
+text/task_agent.go	Agent 任务执行+兼容重试链	明确退役	capability/provider/text;capability/task	canonical 展开/协议选择/请求修饰；strict→auto→删 tool_choice 自动重试链删除
+text/task_content.go	三协议消息/内容块构造	保留并重写	capability/provider/text	历史清洗、Claude/Responses/Chat 内容块、SplitDataURL；去 generation.Input 依赖
+text/task_create.go	声明式文本创建执行（thinking+流式）	保留并重写	capability/provider/text	仅 mode=text 注入 thinking；非流式/流式/SSE 空文本报错；并入协议 adapter
+text/task_declarative_agent.go	声明式 Agent 适配器路径	保留并重写	capability/provider/text	已知 wire BuildAgent→执行→ParseAgent；未知 wire 自定义解析；stream 两态；typed AgentResult
+text/task_result.go	文本结果 DTO 与 usage/output 投影工具	收敛合并	capability/provider/text	{mode:"text",text,reasoning?,usage}；ApplyTextOutputLimit 入协议 Build，去 map 魔法键
+text/task_stream.go	文本请求执行（非流式/流式）与 SSE 组装	保留并重写	capability/task;capability/provider/text	PostStreamingAgent 共用 SSE、stream_options 自动重试一次；删自动重试，空文本 typed error
+text/task.go	文本协议分派与三协议构造（旧回退链）	明确退役	capability/provider/text;capability/protocol	chat/responses/claude 构造保留；default→RunLegacyTextTask 与 404/405/501→Chat 删除
+text/wire_context.go	线格式解析（text wire/agent wire）	保留并重写	capability/protocol	内置三接口+声明式 metadata+Gemini 路径；空接口→Responses 需改注册表元数据显式解析
+text/wire_image.go	看图发送副本压缩（按模型上限）	保留并重写	capability/provider/imageprep	32MiB/1568/256/q80/45/0.97/×3/4、透明 PNG→白底 JPEG；迁共享 imageprep
+text/wire_thinking.go	思考参数写入+同协议回传状态	保留并重写	capability/provider/text/internal;capability/task	采样参数/预算比例/Claude max_tokens/同 wire 回传；回传状态归 agent 会话 typed 字段
+text/wire_usage.go	usage 投影+流式开关+输出上限	保留并重写	capability/provider/text/usage/internal;capability/generation	三协议别名、非 Claude input-cacheRead、最小正值输出上限；typed Known，合并策略显式
+text/wire_validation.go	thinking 校验错误分类适配	改判修订	capability/provider/text/internal	ValidationError→kernel.BadAuthRequest；去 kernel import，分请求参数/配置不支持
+text/wire.go	思考能力配置域（档位/预设/校验/计划/legacy）	保留并重写	capability/channeladmin;capability/provider/text/internal;capability/protocol	6 档/13 预设/预算公式/字段白名单；拆策略、per-wire 补丁、线格式；LegacyConfig 评审
+transport/call_log.go	API 调用日志投影（状态/计费/视频秒数）	收敛合并	capability/generation（calllog）	状态/计费/视频秒数投影 api_call_logs；transport 只产 ResponseObservation，不写日志
+transport/capability.go	图片/视频模型能力校验与参数补齐	收敛合并	capability/generation/submission	能力匹配/参数补齐/校验顺序；删 nil profile fail-open，读 channeladmin/api
+transport/client.go	出站 HTTP 唯一执行边界（超时/限额/槽位/熔断/观察）	保留并重写	capability/provider/transport	5m/64MB 流式/URL 校验/Retry-After/≥500 记失败/取消不计/凭据域；去 Effects+assets+storage
+transport/config.go	生成配置解析（渠道/模型/密钥/价格档/媒体/SSRF）	收敛合并	capability/generation/submission	10 步解析+唯一授权来源+SSRF 两处校验；密钥不散落，store 收窄 channeladmin/api
+transport/generation_ports.go	transport 实现 generation 端口的旧桥	明确退役	—（不迁 transport）	config→capability→assets→media→validate 顺序；拆归 generation，transport 只执行 RequestSpec
+transport/hydration.go	参考素材水合（归属→内联/签名 URL/外链→压缩）	保留并重写	capability/generation/submission;capability/assets	ready/归属/ImageOnly 压缩/冲突拒绝/SSRF；从 transport 移出，经 assets/api
+transport/json_response.go	JSON 响应解码+业务失败识别	保留并重写	capability/provider/transport	合法 JSON 即接受、200 业务失败转错、raw+对外双轨；按 adapter Parse 统一检查
+transport/readiness.go	依赖就绪守卫（fail-closed）	收敛合并	assembly	reflect nil 检查三对象；改构造期必填/具体 nil 判断，不保留 Ready() 漏调
+transport/style.go	项目画风执行配置校验与 Prompt 编译注入	收敛合并	capability/generation/submission	服务端快照优先/严格资产/按最终模型重编译/幂等块；画风不属 transport
+transport/video_request.go	视频协议请求体构造（Seedance/Agent Plan）	收敛合并	capability/provider/video	参考视频/音频需主参考图、首尾帧排序、角色多源推断、AgentPlan 音频 true 水印 false；角色只消费 generation 规范化引用
+transport/video.go	旧手写视频运行时（路由→创建/恢复→轮询→下载）	收敛合并	capability/provider/video;capability/generation/polling	声明式→AgentPlan→Seedance→Grok/OpenAI、恢复不重发、结果 URL 白名单；拆协议/轮询/下载，删 VideoRuntime
+url.go	供应商 URL 拼接与版本前缀归一	保留并重写	capability/provider/transport	7 前缀白名单、/v1 与 /v1beta 默认、Agnes path+query 特例；去 model 依赖，合并 proxy 前缀表
+videoprocessing/admission.go	视频处理任务准入与输入改写	收敛合并	capability/generation/submission	清客户端标记、恰 1 归属就绪源视频、≤180s/分辨率/fps/bitrate/选项白名单、prompt 替换；移至授权后
+videoprocessing/channel_models.go	渠道模型→协议适配器→processing 能力查找	收敛合并	capability/channeladmin	按 (channelID,modelKey) 查、Kind.IsProcessing、手工 StateChannelWire、Normalizer 晚绑定；归 channeladmin 已归一能力
+videoprocessing/ports.go	视频处理服务端口/构造/原始输入入口	明确退役	capability/generation;capability/billing	ModelLookup/ResourceReader/BillingPort/Decrypt+PrepareRaw；按用例拆归，provider 不留此类
+videoprocessing/settlement.go	视频处理按实测输出时长结算	收敛合并	capability/billing	仅 video+per_second、输出时长优先、usage 向上取整、缺时长不结算；识别改持久化字段，去 task import
+vision.go	视觉输入规则（尺寸/分批/预算/签名）	收敛合并	capability/agent/vision;capability/provider/text	4/16 默认分批、成本 1/2/4/6、2/4/16/96 预算、签名 8 字节 hash；归 agent Slice 4

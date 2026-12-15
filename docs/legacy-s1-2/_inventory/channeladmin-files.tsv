@@ -1,0 +1,41 @@
+relpath	role	verdict	landing	one_line
+accounts/ports.go	管理端用户管理端口与依赖	收敛合并	capability/identity（迁出 channeladmin）	用户/账户/分组/审计端口；绿地归 identity 管理端（+billing 赠送）。
+accounts/service.go	管理端用户 CRUD/批量停用用例	收敛合并	capability/identity（迁出 channeladmin）	用户列表/创建/更新/删除=停用/批量停用；最后管理员与流水保留；绿地归 identity。
+adapters/adapters.go	组合根端口实现（计价校验/AutoDL 规格）	仅作反例	删除；计价校验归 pricingtier/internal，屏幕规格归 generation/api	为绕 import cycle 建 adapter 子包；绿地纯规则回 pricingtier、跨域经 api。
+admin_pagination.go	分页边界导出薄壳	收敛合并	各管理列表用例/统一常量	仅转发 normalizeAdminPage；1 起/默认 20/上限 100；绿地不做导出薄壳。
+admin_user_contract.go	管理端用户/参照 DTO + 渠道类型别名	收敛合并	capability/identity api；渠道参照由 surface 组合	用户管理 DTO 寄居 channeladmin；绿地归 identity，不嵌 model.User。
+audit.go	管理员审计构造 + 用户详情/账本/任务/审计聚合	收敛合并	审计→capability/audit；查询→identity/billing/task/audit	审计 redact+500 rune；用户详情跨 10 表；绿地拆域、审计统一。
+auditview/adapter.go	审计/管理查询端口适配器	仅作反例	删除	纯转发+JSON marshal；绿地去 adapter。
+auditview/service.go	管理审计查看服务（鉴权+转发）	仅作反例	删除；管理查询归各域 surface	双重 RequireAdmin + 纯转发；绿地由 surface 统一门禁。
+catalog_application_0.go	服务商目录查看/验 Key/一键接入渠道	改判修订	驳回（W1 不做服务商目录接入）；若恢复归 providercatalog + channeladmin Admin	远程 ai.yingce.tv 目录+markup 自动启用；不在 W1，勿恢复。
+catalog_application_1.go	目录模型定价构建（成本×markup→售价）	改判修订	驳回（W1 不落）；若恢复 pricingtier 纯函数 + providercatalog	目录模型自动启用/默认能力；绿地去 raw/snapshot 往返。
+catalog_ports.go	目录服务端口/构造/事务 wire	仅作反例	驳回（W1 不落）；若恢复重整为 api 类型事务 store	catalogCreationWire 携带凭据快照；绿地禁止。
+channels.go	系统渠道 CRUD/复制/凭据加解密/公开投影	保留并重写	capability/channeladmin/{channels,store,surface/http,module.go}	核心：admin、加密不回显、URL/proxy/并发校验、事务+审计、软删清密钥。
+health/channel_admin.go	健康适配器 + 含成本模型 JSON 投影	收敛合并	非 W1；模型原始投影归 channeladmin surface（仅管理员），健康归读模型	ChannelModelJSON 带出成本；导出无鉴权，绿地显式管理员 DTO。
+health/report.go	模型健康报告纯计算	保留并重写	非 W1；若保留作独立读模型/纯聚合	24h/7d 成功率 nil、P95、最近 10 条正序；输入需倒序。
+health/service.go	模型健康查询（30s 进程内缓存）/全模型/启停	保留并重写	启停→channeladmin Admin；健康→独立读模型（非 W1）	5 万上限/30s 缓存/启停审计与失效目录；缓存多实例不一致，启停非事务。
+media_transport_read.go	渠道素材传输策略只读	保留并重写	若 W1 不需要则删除；否则 channels 表内	读 SystemSetting channel_media_transport:<id>；删除渠道留孤儿。
+model_test_port.go	模型在线探测端口/请求类型	改判修订	驳回（W1 延后 ModelProbe）	task-free 真实探测；W1 不做，不得用 task 拼测试。
+models.go	渠道模型 CRUD/契约/能力/价档保存/初始同步	保留并重写	capability/channeladmin/{channels,pricingtier,store,module.go}	标签/协议/密钥/能力/价档校验、默认禁用未定价、批量删引用保护、审计缺口。
+platform_access.go	旧 platform.Host 三职责门面 + ChannelConcurrencyLimit	保留并重写	拆归：并发读→channeladmin Directory；RequireAdmin→identity；审计→audit；执行侧并发槽→generation/worker	并发 0=全局/1..999；nopHost fail-open；绿地拆三域、禁 Host。
+presentation.go	仅排序更新 + 模型排序值	保留并重写	capability/channeladmin/{module.go,store,surface/http}	presentationOnly 零值嗅探；排序 0..999999；模型排序无审计；绿地显式命令+审计。
+runtime_adapters.go	ModelTest/CatalogHTTP 适配闭包/延迟引擎	仅作反例	删除（W1 不做探测/目录）；若恢复经 foundation/outbound Fetch	借 generation 引擎抓 /models；绿地不借道、不 import generation 内部。
+runtime_capability.go	能力规范化委托/参考视频开关/AutoDL 屏幕规格	保留并重写	channeladmin/channels（开关）+ generation/api（能力规范化）；pricingtier（参考视频价）	能力规范化归 generation；非视频强制 false；避免 import provider/text 内部。
+runtime_catalog_import.go	上游模型目录拉取/预览/选择导入	改判修订	驳回（W1 不做自定义渠道目录）；若恢复 channels/internal + 审计	自动发现只建禁用未定价+retired 跳过；无审计。
+runtime_catalog_plugin.go	厂商目录插件（bailian）+ env 开关 + sync.Once	明确退役	驳回；目录能力归 provider/providercatalog	全局 provider.Register + os.Getenv + sync.Once；绿地禁全局状态。
+runtime_catalog.go	上游 /models 拉取与目录投影	改判修订	驳回（W1 不做）；若恢复经 foundation/outbound + providercatalog	仅登录即可拉、SSRF 校验、401/404/429 分类；W1 不恢复。
+runtime_exports.go	供 cmd 的 raw 导出桥 + var 别名	仅作反例	删除	*Raw/var 别名/OutboundHTTPClientForChannel；绿地纯规则在 pricingtier/channels 门面，无 raw 桥。
+runtime_helpers.go	类型/函数 var 转发 + runtime 审计/定价端口	仅作反例	删除；审计统一 audit.Recorder，校验归 pricingtier/internal	var uniqueNonEmpty=…；无脱敏审计；provider 错误类型透传。
+runtime_model_probe.go	管理端在线测模（真实上游调用）	改判修订	驳回（W1 延后 ModelProbe；未来独立立项）	10 分钟超时、不建任务/订单、默认参数取能力画像；W1 不做。
+runtime_order.go	渠道/模型全量排序读 + 乐观保存	保留并重写	capability/channeladmin/{module.go,store,surface/http}	expectedIds 旧快照比对、409、上限 10000、sort=index；补审计。
+runtime_ports.go	Runtime 端口/错误哨兵（raw StorePort 等）	收敛合并	删除 raw 端口；端口归 api/deps + store	StorePort 12 方法 raw JSON 且含凭据；绿地窄端口、强类型。
+runtime_projection.go	公共渠道投影副本 + raw 价格摘要桥	仅作反例	删除；api.Channel 唯一投影	PublicChannelProjection 重复 DTO；纯函数摘要。
+runtime_protocol_batch.go	批量切换模型协议（能力/价档重校验）	保留并重写	capability/channeladmin/{channels,pricingtier,module.go,store}	1..100 整批原子、能力重规范化、价档适用；审计后置需同事务。
+runtime_reprice.go	单/跨渠道批量调价（双版本乐观锁）	保留并重写	capability/channeladmin/{pricingtier,module.go,store}	1..100、只改售价、字段白名单、2^53−1、成本前提；缺审计需补。
+runtime_store.go	快照 JSON 编解码/StorePort 包装（含凭据）	仅作反例	删除；store 直接读写 api 类型	channelSnapshot 含 APIKey/SecretKey 明文快照与软删字段；绿地禁此 wire。
+runtime_tier_selector.go	价格档选择器规范化	保留并重写	capability/channeladmin/pricingtier/internal	字段白名单/auto→*/错拼兼容/视频补全/能力约束；绿地纯函数。
+runtime_tiers.go	价格档规范化/能力/Token 规则/摘要/参考视频价	保留并重写	capability/channeladmin/pricingtier/internal	计费方式-能力矩阵、Token 48 条、参考视频成对、摘要默认档；核心不变量。
+runtime.go	Runtime 嵌入 Service + 后置改写 deps + 方法遮蔽	仅作反例	删除；module.New 一次构造	构造后写 legacy.deps 9 回调；绿地单态不可变依赖。
+service.go	Service/Deps(13 函数字段)+RequireAdmin+分页/币种	收敛合并	channeladmin/module.go + api/deps；RequireAdmin 归 identity	Deps 函数袋+*repository 直连+静默失效；绿地窄注入、构造校验。
+transfer.go	系统渠道导出/导入（不含密钥）	改判修订	后续切片；capability/channeladmin/surface/http + module.go	无密钥导出、禁用新导入、200/500 上限；W1 不做、缺审计、enabled 语义待定。
+types.go	渠道/模型/价档/导出/管理端 DTO 与常量	保留并重写	capability/channeladmin/api/contract.go + 各域 DTO	PublicChannel 含 apiKey 字段、越界管理 DTO；绿地 Channel/ChannelWrite 分型。

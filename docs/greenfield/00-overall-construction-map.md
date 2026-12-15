@@ -1,8 +1,12 @@
-# bashArt 绿地重写整体施工 Map（Greenfield Master Map）
+﻿# bashArt 绿地重写整体施工 Map（Greenfield Master Map）
 
 > **性质**：主控架构裁定与全局分片施工总图。只定义新仓架构、模块归属、分片边界与验收门禁，**不包含代码施工本身**。  
-> **新仓坐标**：`D:\DevProjects\bashArt-greenfield`（当前文档位于 `D:\DevProjects\bashArt-greenfield\docs\greenfield\`）。  
+> **新仓坐标**：`F:\bashart`（当前文档位于 `F:\bashart\docs\greenfield\`）。  
 > **只读参考基线**：`D:/DevProjects/pr10-agent-sdk-v2`（`codex/agent-sdk-v2` HEAD `1b8377ae5` + 远端 `gen2` 定稿已归档于本地 [docs/design/gen2/](../design/gen2/domain-package-discipline-2026-12-14.md)）。**严禁修改该旧仓库。**
+
+> **2026-12-15 前端标准改判已回退**：「移植优先」改判作废（存档：[04-frontend-port-first-amendment-2026-12-15.md](./04-frontend-port-first-amendment-2026-12-15.md)），前端施工标准恢复以 2026-12-14 版《全新项目前端施工单（greenfield）》为准（[frontend-greenfield-construction-standard-2026-12-14.md](../../.ref-snapshot/pr13-docs/docs/design/gen2/frontend-greenfield-construction-standard-2026-12-14.md)，远端 `main` 同文）。本图关于后端的锁定裁决不变；前端恢复按“全新从零重写、legacy 只读侦察”口径执行。
+> **2026-12-15 后端可移植包裁决（口径 B）**：`D:\DevProjects\pr10-agent-sdk-v2`（`codex/agent-sdk-v2` @ `1b8377ae5`）扫描的第一档——`agent/` TS Pi Worker、`eventbus`、小辅助域、部署脚本模板——允许**文件级字面移植**进新仓后按 Gen2 圣经套壳改造；第二档纯算法核直接搬入、边界按圣经重写；**第三档禁止清单不变**（四大泥球 + `bootstrap.Host`、退役域、旧画布），**前端行不在 B 内**（仍按 2026-12-14 版前端标准只读侦察 + 重写）。全文、校准与复核记录：[2026-12-15-legacy-portable-scan-pr10.md](../superpowers/plans/2026-12-15-legacy-portable-scan-pr10.md)。
+> **2026-12-15 守卫分层已采纳（PR15 / AGENTS.md §2.1）**：`capability/*` 继续全部硬性约束（导出预算、`New(Deps)`、门面零兄弟 import、`api/deps.go` 端口仅组合根引用、禁裸事务令牌）。`modules/*` 是业务功能，只保留**纯性质**检查（ORM 不外泄、门面无状态、声明单一真源、IO 隔离、依赖方向、无 t.Skip）；能力包专属的数字预算/形状/端口/事务约束对 modules 降级或放行——G1 导出数与 G4 函数袋为 `arch: observe`，`api/` 可导出纯函数，`api/deps.go` 端口可由本域子包引用，子包门面可兄弟依赖，域内声明表/错误哨兵可放包级，经注入 Store 端口的 `Commit(ctx, tx)` 不算裸事务令牌。详见 `AGENTS.md` §2.1、`backend/ARCHITECTURE.md` §7 与 G1/G3/G4/G5 守卫。**该分层不影响 capability：W1–W3 仍按原严格预算**。
 
 ---
 
@@ -11,7 +15,7 @@
 | 维度 | 裁定结论 | 来源 / 约束 |
 | --- | --- | --- |
 | **路线** | **Route A 彻底绿地重写**：从 Day 0 按域包/能力包纪律新建，绝不复制旧仓 `handler`/`service`/`repository`/`model` 四大泥球与 `bootstrap.Host`。 | 用户裁决 + PR12 `domain-package-discipline` |
-| **建仓节奏** | 落盘 `D:\DevProjects\bashArt-greenfield`；后端优先打通 **Slice 1 + Slice 2（W1 闭环与 HTTP API 契约）**，随后同步起前端 `web/src/features/*`。 | 用户裁定 |
+| **建仓节奏** | 落盘 `F:\bashart`；后端优先打通 **Slice 1 + Slice 2（W1 闭环与 HTTP API 契约）**，随后同步起前端 `web/src/features/*`。 | 用户裁定 |
 | **多实例基线** | Day 0 即按**多实例无状态后端**设计：上传配额预留、分片上传会话、自动退款退避、Skill 同步锁、Agent 审批账本等一律落 Redis/DB，禁止单机内存可变态。 | 用户裁定 |
 | **计费口径** | ① 订单僵尸巡检告警 **`15m`** + 后台自动退款/管理核查门槛 **`40m`**（预留按任务类型分级扩展）；② `"income"` 流水筛选必须包含 `payment_topup` 与 `referral_commission`（连同既有 5 类）。 | 用户裁定（修正旧仓 `finance.go:97-98` & `refund.go`/`finance_billing_queries.go` 分裂） |
 | **Agent 计费** | **按每步预算直接预留，彻底弃用 `cloud_agent_holding` 首步占位与置换机制**；每个模型步使用统一任务/订单状态机。 | 用户裁定 |
@@ -27,7 +31,7 @@
 ### 2.1 五层顶层结构（零旧目录、零豁免 baseline）
 
 ```text
-D:\DevProjects\bashArt-greenfield\
+F:\bashart\
 ├── contracts\
 │   ├── openapi\                         # 对外 HTTP 契约
 │   └── agentprotocol\                   # JSON Schema（Go / TS Worker 唯一共享契约，CI 比对）
@@ -97,6 +101,7 @@ D:\DevProjects\bashArt-greenfield\
    - 包出口 `api/`：导出符号 **≤ 40**，其中 `interface` **≤ 12**。
    - 域内子包 `<sub>.go`：导出符号 **≤ 10**、导出方法 **≤ 3**、导出 `interface` **≤ 1**、仅 1 个 `New(Deps)`。
    - **域包薄、能力包厚**：业务域只做「`A → B → C` 顺序、前置条件、语义映射与补偿」，总价只能汇总 `a.Quote() + b.Quote()`，不得出现自算单价、自开账本、自判 owner、自拼签名 URL、自做幂等键或自推模型能力。
+   - **2026-12-15 分层修订**：以上数字预算与 `New(Deps)`/门面零兄弟 import/事务令牌的硬阻断只对 `capability/*` 生效；`modules/*` 按 `AGENTS.md` §2.1 只保留纯性质检查，数字预算为 `arch: observe`（详见 `backend/ARCHITECTURE.md` §7）。
 4. **PR12 补充准入与接线判据**：
    - **通用能力/门面准入三选一**：新增能力包、门面、导出 `interface` 或 DTO 必须命中「`>=2` 真实消费者 / 固有单点不变式 / `>=2` 域同构协议」之一，且必须回答"合并或删掉了哪一个旧抽象"，拒绝只增不删与预留式抽象。
    - **端口不吞失败语义**：adapter/端口只统一字节与传输形状，领域差异化失败语义必须留在调用点。
@@ -130,4 +135,4 @@ flowchart LR
 
 1. **严格只读参考**：`D:/DevProjects/pr10-agent-sdk-v2` 中的计算公式、加密/解密细节、协议 payload 转换（如 Seedance 公式、`moov` 解析、OIDC PKCE、支付进程 RPC ABI、各上游渠道适配器）可逐行查证复现其行为与精度，但**绝不引入旧目录结构和旧依赖边**。
 2. **每包交付四件套**：源码（`api/` + `facade.go` + `module.go` + 扁平子包 + `store/` + `surface/`）+ `migrations/*.sql` + 子包纯内存表驱动单测 + `api/contracttest`（含正例与安全/幂等/并发负例）。
-3. **无例外门禁**：每个分片合流前，必须逐包独立执行 `go build ./<root>/<pkg>/... && go test -race ./<root>/<pkg>/...` 并运行全量 `scripts/arch/` 守卫；任何 `baseline`、`skip` 或 `todo` 跳过门禁均判不合格。
+3. **无例外门禁**：每个分片合流前，必须逐包独立执行 `go build ./<root>/<pkg>/... && go test -race ./<root>/<pkg>/...` 并运行全量 `scripts/arch/` 守卫；任何 `baseline`、`skip` 或 `todo` 跳过门禁均判不合格。 **2026-12-15 起**：`capability/*` 按原硬约束；`modules/*` 的纯性质检查不过仍不合格，数字预算按 `AGENTS.md` §2.1 只记录（`arch: observe`）不作为阻断。

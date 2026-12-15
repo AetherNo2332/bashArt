@@ -1,0 +1,9 @@
+relpath	role	verdict	landing	one_line
+catalog_views.go	目录读模型投影	收敛合并	modules/workbench/catalog（视图投影）	组装 ToolView/PresetView/InputContractView/ResultExampleView，忽略解析错误；绿地写时严格校验，DTO 归 api。
+catalog.go	工具/预设输入契约解析与规范化	保留并重写	modules/workbench/catalog	InputContract/ReferenceSlot/ResultExample 阈值、分类白名单（🛠️去 ecommerce）、资源引用收集；绿地纯规则+严格报错。
+features.go	workbench 自持 FeatureGate	改判修订	modules/workbench/governance（消费 policysettings 端口）	公开目录读先过开关/缺 gate 即拒；绿地不自持 gate，由 governance 消费 api.FeatureGate→policysettings。
+platform_request.go	旧平台参数别名/ecommerceProjectId/slotKey 注入	改判修订	modules/workbench/catalog（输入规范化）+ task/generation	旧链路仅被 creationplatform/application 调用并写 ecommerce；去 ecommerce/平台名，保留参数别名与 slotKey 语义。
+project_views.go	项目/分镜/资产读模型投影	保留并重写	modules/workbench/views（归属待裁）或项目/资产域	分页/指标/facet/镜头引用/按单元过滤，保序与空切片；对象属项目资产域，绿地经 api 或归属再裁。
+seed.go	内置工具/预设种子	保留并重写	modules/workbench/catalog + store（启动 seed）	embed catalog、确定性 UUID、只插缺失不覆盖、3 预设/槽位规则；🛠️重定 ecommerce 分类与推荐 key、时钟注入。
+service.go	工作台目录服务（CRUD/发布/资源校验/审计/媒体签名/DTO）	保留并重写	modules/workbench/{catalog,governance,store,surface/http} + api	管理写 admin+版本+资源归属+审计、公开读 enabled+签名；绿地拆子包、gate 端口化、去 repo 直穿与写后审计非原子。
+tasks.go	工作台任务解析校验（工具/模型/参数/参考/槽位/批次/快照）	保留并重写	modules/workbench/{batch,catalog,views,module} + task/generation api	批次 8..64/1..20/0<=idx<count、参考≤20/首尾帧唯一/槽位、参数白名单、模型选择、快照；去 ecommerce、cp.TaskType/DeriveVideoOperation，提交归 task.SubmitForPrincipal。

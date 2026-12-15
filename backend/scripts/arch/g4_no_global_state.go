@@ -40,13 +40,14 @@ func g4NoGlobalState(p *Project) []Finding {
 func g4File(p *Project, sf *SourceFile) []Finding {
 	var out []Finding
 
+	strict := isCapability(sf.Rel)
 	for _, d := range sf.AST.Decls {
 		switch d := d.(type) {
 		case *ast.FuncDecl:
 			if d.Recv == nil && d.Name.Name == "init" {
 				out = append(out, Finding{Rule: ruleNoGlobalState, Path: sf.Rel, Line: lineOf(sf, d), Detail: detailInit})
 			}
-			if d.Recv == nil && d.Name.Name == "New" {
+			if d.Recv == nil && d.Name.Name == "New" && strict {
 				out = append(out, checkNewSignature(sf, d)...)
 			}
 			if d.Recv != nil && isSetInjector(d.Name.Name) {
@@ -64,6 +65,14 @@ func g4File(p *Project, sf *SourceFile) []Finding {
 			for _, spec := range d.Specs {
 				vs, ok := spec.(*ast.ValueSpec)
 				if !ok || allowPackageVar(vs) {
+					continue
+				}
+				// Business modules may hold immutable declaration tables
+				// (node field declarations, enum values, surface sets) and
+				// typed error sentinels at package level: these are single
+				// sources of truth, not restart-fragile mutable state. Capability
+				// packages keep the strict rule.
+				if !strict && allowBusinessVar(vs) {
 					continue
 				}
 				for _, n := range vs.Names {
@@ -87,8 +96,15 @@ func g4File(p *Project, sf *SourceFile) []Finding {
 			funcs += len(f.Names) * funcFieldWeight(f.Type, funcTypes)
 		}
 		if funcs >= 5 {
-			out = append(out, Finding{Rule: ruleNoGlobalState, Path: sf.Rel, Line: lineOf(sf, st),
-				Detail: fmtStr(detailFuncBag, name, funcs)})
+			if strict {
+				out = append(out, Finding{Rule: ruleNoGlobalState, Path: sf.Rel, Line: lineOf(sf, st),
+					Detail: fmtStr(detailFuncBag, name, funcs)})
+			} else {
+				// Numeric threshold is advisory for business modules
+				// (AGENTS.md §2.1): observe instead of failing.
+				observe("%s: struct %s holds %d function-typed fields (advisory 5)",
+					sf.Rel, name, funcs)
+			}
 		}
 	}
 
@@ -146,6 +162,37 @@ func namedFuncTypes(sf *SourceFile) map[string]bool {
 		}
 	}
 	return out
+}
+
+// allowBusinessVar keeps package-level values that are single sources of
+// truth in a business module: typed error sentinels and immutable declaration
+// tables (maps/slices built from literals). It deliberately rejects a bare
+// `var x map[...]` with no initializer — an uninitialised package var is
+// mutable state, not a declaration.
+func allowBusinessVar(vs *ast.ValueSpec) bool {
+	for i, n := range vs.Names {
+		if n.Name == "_" {
+			continue
+		}
+		if i >= len(vs.Values) || vs.Values[i] == nil {
+			return false
+		}
+		v := vs.Values[i]
+		switch t := v.(type) {
+		case *ast.CompositeLit: // map/slice/struct literal: declaration table
+		case *ast.CallExpr: // constructor call, e.g. errors.New or NewError
+		case *ast.UnaryExpr: // &Error{...}: typed error sentinel as pointer
+			if t.Op != token.AND {
+				return false
+			}
+			if _, ok := t.X.(*ast.CompositeLit); !ok {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // allowPackageVar keeps error sentinels and compile-time interface assertions.
