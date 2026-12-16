@@ -477,23 +477,3 @@ func (m *platformDramaMedia) Readable(ctx context.Context, ownerUserID, resource
 		DurationMillis: resource.DurationMillis, Reason: reason,
 	}, nil
 }
-
-// platformDramaPackagerUnavailable is fail-closed until a real archive executor
-// is injected. It never fabricates an export or import success.
-type platformDramaPackagerUnavailable struct{}
-
-func (platformDramaPackagerUnavailable) Export(context.Context, dramaapi.ExportRequest) (dramaapi.ExportResult, error) {
-	return dramaapi.ExportResult{}, fmt.Errorf("%w: export packager is not implemented", dramaapi.ErrUnavailable)
-}
-
-func (platformDramaPackagerUnavailable) Import(context.Context, dramaapi.ImportRequest) (dramaapi.ImportExecution, error) {
-	return dramaapi.ImportExecution{}, fmt.Errorf("%w: import unpackager is not implemented", dramaapi.ErrUnavailable)
-}
-
-// platformDramaRendererUnavailable is fail-closed until a real final-cut
-// renderer is injected. It never fabricates a completed final cut.
-type platformDramaRendererUnavailable struct{}
-
-func (platformDramaRendererUnavailable) Render(context.Context, dramaapi.RenderRequest) (dramaapi.RenderResult, error) {
-	return dramaapi.RenderResult{}, fmt.Errorf("%w: final-cut renderer is not implemented", dramaapi.ErrUnavailable)
-}

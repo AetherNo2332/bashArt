@@ -106,11 +106,11 @@ func (s *platformDramaDeliverySink) Deliver(ctx context.Context, taskID string, 
 		return fmt.Errorf("drama delivery owner: %w", err)
 	}
 	if _, err := s.drama.ReconcileWork(ctx, dramaapi.Caller{UserID: owner}, workID); err != nil {
-		// The domain outcome is already durable for these classified terminal
-		// outcomes; transport or storage failures still retry in the outbox.
-		if errors.Is(err, dramaapi.ErrDeferred) || errors.Is(err, dramaapi.ErrDenied) ||
-			errors.Is(err, dramaapi.ErrInvalid) || errors.Is(err, dramaapi.ErrConflict) ||
-			errors.Is(err, dramaapi.ErrConfirmationRequired) || errors.Is(err, dramaapi.ErrConfirmationStale) {
+		// Only a permanently classified refusal is already final. Deferred
+		// settlement/readiness, concurrent conflicts and confirmation-gated
+		// states stay retryable in the Task outbox instead of being silently
+		// acknowledged as delivered.
+		if errors.Is(err, dramaapi.ErrDenied) || errors.Is(err, dramaapi.ErrInvalid) {
 			return nil
 		}
 		return err
