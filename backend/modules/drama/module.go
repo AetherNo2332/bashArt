@@ -37,8 +37,8 @@ type dramaModule struct {
 func New(deps api.Deps) (*dramaModule, error) {
 	if deps.Store == nil || deps.Access == nil || deps.Features == nil || deps.Projects == nil ||
 		deps.Tasks == nil || deps.Billing == nil || deps.Wallet == nil || deps.Assets == nil ||
-		deps.Media == nil || deps.Renderer == nil || deps.Packager == nil {
-		return nil, fmt.Errorf("%w: drama Store, Access, Features, Projects, Tasks, Billing, Wallet, Assets, Media, Renderer and Packager are required", api.ErrInvalid)
+		deps.Media == nil || deps.Packager == nil {
+		return nil, fmt.Errorf("%w: drama Store, Access, Features, Projects, Tasks, Billing, Wallet, Assets, Media and Packager are required", api.ErrInvalid)
 	}
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, fmt.Errorf("%w: drama Now and NewID are required", api.ErrInvalid)
