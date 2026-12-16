@@ -27,6 +27,10 @@ var (
 	ErrConflict         = errors.New("agent/store: conflict")
 	ErrIdempotencyReuse = errors.New("agent/store: idempotency key reused with a different body")
 	ErrQueuePaused      = errors.New("agent/store: queue paused")
+	ErrApprovalPending  = errors.New("agent/store: approval pending")
+	ErrApprovalDenied   = errors.New("agent/store: approval denied")
+	ErrApprovalExpired  = errors.New("agent/store: approval expired")
+	ErrApprovalMismatch = errors.New("agent/store: approval binding mismatch")
 )
 
 // Deps is the complete agent store dependency statement.
