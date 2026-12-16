@@ -1,4 +1,5 @@
 # Local / OS / Secrets
+.workbuddy/
 .env
 .env.*
 !.env.example
