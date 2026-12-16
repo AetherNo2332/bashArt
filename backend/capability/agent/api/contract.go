@@ -103,9 +103,13 @@ type LeaseGrant struct {
 	RunID                  string
 	LeaseID                string
 	Fence                  int64
+	WorkerID               string
+	UserID                 string
 	ExpiresAt              time.Time
 	GrantExpiresAt         time.Time
 	AuthorizedMicrocredits int64
+	CancelRequested        bool
+	ProviderCancelStatus   string
 }
 
 // Leases is the narrow consumer port for capability/task. Implementations

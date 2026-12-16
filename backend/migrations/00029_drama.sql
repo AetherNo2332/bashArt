@@ -1,6 +1,6 @@
 -- Domain: drama. Owns the short-drama work, its imported chapters and the
--- episode catalog. project_id is an explicitly bound cross-domain value (no
--- foreign key); the independent work path leaves it empty.
+-- episode catalog. project_id is an explicitly bound cross-domain value stored
+-- as a plain indexed id; the independent work path leaves it empty.
 
 CREATE TABLE IF NOT EXISTS drama_works (
   id                 TEXT PRIMARY KEY,
