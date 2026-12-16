@@ -201,3 +201,9 @@
 - `git merge --no-ff integration/s4-platform` → `db8b98c`（integration cef5342，含 Task `SubmitControlLease`、agent.model_step 文本计价 trusted preparer 路径、durable terminal-result outbox、assets ledger）。M1 主控唯一入口/主控 A06 适配只留主控写；S4 不改 A 文件。
 - 确认 Task 现支持两条可信创建：`SubmitControlLease(ctx, principal, Submission{Target{Kind:"agent",ID:userID},ConsumerKind:"agent",Intent{Capability:"agent.run"}})` 为 unbilled Run 控制租约，`SubmitForPrincipal` + Intent{Capability:"agent.model_step", Model, Operation:"model_step", Options:{request,system/messages/max_output_tokens, step_index, run_id?}}` 走真实 text preflight 四档 token 价，ClaimScoped consumerKind=agent/capability=agent.model_step/taskType=agent_model_step。TypeForCapability 已映射 agent.run→agent_run、agent.model_step→agent_model_step。下一步：把 tasklease 适配器用于真实 run snapshot/internal-agent HTTP（T12）与 Pi runner/计费；Task 状态在本 worktree 已可见。
 - 本轮未改生产代码（仅 merge + 台账/看板），未重跑既有 VM3 测试（证据 B15 仍有效）。看板 HEAD 更新为 db8b98c 后的 docs commit。
+
+## B17：Run store 基础（T09/T12 支撑）— CRUD、会话历史列表、权威事件序号 CAS
+
+- `backend/capability/agent/store/runs.go`（commit d547fc4）：Run DTO（含 latest_seq/event_count/confirmed_seq/cleanup_pending/error/start/complete）、`CreateRun`（必填 id/session/owner/scope/definition）、`GetRun`（owner 过滤）、`ListSessionRuns(ctx,userID,sessionID,limit)`（created_at DESC,id DESC）、`AppendRunEvent(ctx,userID,runID,kind,payloadJSON) (seq,error)`（单事务：载 run→seq=latest+1→插 agent_run_events→CAS UPDATE agent_runs latest_seq/event_count/updated_at WHERE latest_seq=旧值）。
+- 单测 store_runs_sqlite_test.go + pg_live_agent_run_test.go：run roundtrip、跨 owner ErrNotFound、重复 ID 冲突、事件 seq 1,2 递增与计数、跨 owner append ErrNotFound、空 kind ErrInvalid。VM3 SQLite go22（`-run 'TestRunStore|TestSendFirst|TestApplyDialect'`）ok 0.330s；VM3 PG17 go23 `-tags pg_live ./capability/agent/store -run '^TestPG_Live_'` ok 3.286s（含新 run events，原有4用例仍过）；PG 容器已删。
+- 注：仍叫 store 基础，不宣告 T09/T12 完成（internal-agent HTTP/调度/Run 创建与快照冻结未接）。
