@@ -417,10 +417,10 @@ func (s *T) syncOnce(ctx context.Context, caller api.Caller, jobID string) (api.
 	// 2. Detect a source / input / rubric change and stop dispatching further
 	// paid steps. Results already produced stay attributed to the pinned version.
 	stale := false
-	current, err := s.source.ReviewSnapshot(ctx, caller, api.SourceRef{
-		Scope: job.Source.Scope, ObjectID: job.Source.ObjectID, Kind: job.Source.Kind})
+	currentRequest := api.SourceRef{Scope: job.Source.Scope, ObjectID: job.Source.ObjectID, Kind: job.Source.Kind}
+	current, err := s.source.ReviewSnapshot(ctx, caller, currentRequest)
 	if err == nil {
-		if verr := api.ValidateSnapshot(job.Source, current); verr != nil {
+		if verr := api.ValidateSnapshot(currentRequest, current); verr != nil {
 			return api.ReviewView{}, verr
 		}
 		stale = current.Source.Version != job.Source.Version ||
@@ -530,14 +530,7 @@ func (s *T) syncOnce(ctx context.Context, caller api.Caller, jobID string) (api.
 		}
 		ready[step.ID] = true
 	}
-	if len(ready) > 0 && job.Status == api.ReviewPending {
-		job.Status = api.ReviewRunning
-		job.UpdatedAt = now
-		job, err = s.store.UpdateJob(ctx, job, job.Revision)
-		if err != nil {
-			return api.ReviewView{}, err
-		}
-	}
+	submittedAny := false
 	for i := range steps {
 		step := steps[i]
 		if !ready[step.ID] {
@@ -574,6 +567,15 @@ func (s *T) syncOnce(ctx context.Context, caller api.Caller, jobID string) (api.
 		step.UpdatedAt = now
 		if _, uerr := s.store.UpdateStep(ctx, step, step.Revision); uerr != nil {
 			return api.ReviewView{}, uerr
+		}
+		submittedAny = true
+	}
+	if submittedAny && job.Status == api.ReviewPending {
+		job.Status = api.ReviewRunning
+		job.UpdatedAt = now
+		job, err = s.store.UpdateJob(ctx, job, job.Revision)
+		if err != nil {
+			return api.ReviewView{}, err
 		}
 	}
 	return s.view(ctx, caller, job)
@@ -1000,10 +1002,10 @@ func (s *T) reportViews(ctx context.Context, caller api.Caller, reports []api.Cr
 		return out, nil
 	}
 	first := reports[0]
-	current, snapErr := s.source.ReviewSnapshot(ctx, caller, api.SourceRef{
-		Scope: first.Source.Scope, ObjectID: first.Source.ObjectID, Kind: first.Source.Kind})
+	currentRequest := api.SourceRef{Scope: first.Source.Scope, ObjectID: first.Source.ObjectID, Kind: first.Source.Kind}
+	current, snapErr := s.source.ReviewSnapshot(ctx, caller, currentRequest)
 	if snapErr == nil {
-		snapErr = api.ValidateSnapshot(first.Source, current)
+		snapErr = api.ValidateSnapshot(currentRequest, current)
 	}
 	for i, report := range reports {
 		view := api.ReportView{CritiqueReport: report}

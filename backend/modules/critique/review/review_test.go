@@ -604,10 +604,23 @@ func TestReview_CancelStopsDispatchAndReconcilesLateTask(t *testing.T) {
 	if err != nil || canceled2.Review.Status != api.ReviewCanceled {
 		t.Fatalf("cancel with dims = %+v err=%v", canceled2.Review, err)
 	}
+	canceledDims := 0
 	for _, step := range canceled2.Steps {
-		if step.Status != api.StepCanceled {
-			t.Fatalf("step not canceled: %+v", step)
+		if step.Status == api.StepCanceled {
+			if step.Kind == api.StepKindDimension {
+				canceledDims++
+			}
+			continue
 		}
+		// The scene step had already succeeded before the cancel; its recorded
+		// checkpoint stays as history while every waiting dimension is canceled.
+		if step.Kind == api.StepKindScene && step.Status == api.StepSucceeded {
+			continue
+		}
+		t.Fatalf("step not canceled: %+v", step)
+	}
+	if canceledDims != 5 {
+		t.Fatalf("canceled dimension steps = %d, want 5", canceledDims)
 	}
 	if fx.tasks.createdCount() != createdBefore {
 		t.Fatal("cancel dispatched new tasks")
