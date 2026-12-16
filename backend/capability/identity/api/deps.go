@@ -81,9 +81,9 @@ type States interface {
 }
 
 // KV is the shared atomic primitives this capability needs from Redis: the
-// verification throttle counter, the worker-grant nonce ledger and the
-// retention job's distributed lease. Every one of them lives outside the process
-// so a second instance sees the same state.
+// verification throttle counter, the worker-grant nonce ledger, the control
+// grant revocation markers and the retention job's distributed lease. Every one
+// of them lives outside the process so a second instance sees the same state.
 type KV interface {
 	// Increment bumps key and returns the new value, creating it with ttl when
 	// absent.
@@ -91,6 +91,10 @@ type KV interface {
 	// Remember records key for ttl and reports whether this call created it
 	// (true = first sighting, false = replay).
 	Remember(ctx context.Context, key string, ttl time.Duration) (bool, error)
+	// Exists reports whether key is currently recorded without consuming it
+	// or extending its ttl. A read failure is an error, never "absent": the
+	// control-grant revocation check fails closed on it.
+	Exists(ctx context.Context, key string) (bool, error)
 	// TryAcquire takes a lease; ok is false when another instance holds it.
 	TryAcquire(ctx context.Context, key string, ttl time.Duration) (release func() error, ok bool, err error)
 }

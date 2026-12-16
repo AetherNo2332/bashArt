@@ -134,7 +134,7 @@ func (h *flowHarness) newID() (string, error) {
 	return fmt.Sprintf("id-%d", h.nextIDSeq), nil
 }
 
-// Increment, Remember and TryAcquire implement the shared KV port.
+// Increment, Remember, Exists and TryAcquire implement the shared KV port.
 func (h *flowHarness) Increment(_ context.Context, key string, _ time.Duration) (int64, error) {
 	h.counters[key]++
 	return h.counters[key], nil
@@ -146,6 +146,10 @@ func (h *flowHarness) Remember(_ context.Context, key string, _ time.Duration) (
 	}
 	h.remembered[key] = true
 	return true, nil
+}
+
+func (h *flowHarness) Exists(_ context.Context, key string) (bool, error) {
+	return h.remembered[key], nil
 }
 
 func (h *flowHarness) TryAcquire(_ context.Context, _ string, _ time.Duration) (func() error, bool, error) {

@@ -26,11 +26,17 @@ type memoryBackend struct {
 	states        map[string]api.OAuthState
 	nonces        map[string]bool
 	counters      map[string]int64
+	rememberTTLs  map[string]time.Duration
 	deliveries    []api.Delivery
 	revokeUpdates int
 	now           time.Time
 	nextID        int
 	userLookups   int
+	// existsErr and rememberErr let a test fail the shared KV port for one
+	// call without swapping the backend: the control-grant revocation check
+	// must refuse when the marker cannot be read or written.
+	existsErr   error
+	rememberErr error
 	// updateBeforeApply, when set, runs at the start of Update before the
 	// backend lock is taken. It exists only so a test can pause one particular
 	// writer and force a deterministic interleaving with another writer.
@@ -39,14 +45,15 @@ type memoryBackend struct {
 
 func newBackend() *memoryBackend {
 	return &memoryBackend{
-		users:      map[string]api.User{},
-		sessions:   map[string]api.Session{},
-		identities: map[string]api.Identity{},
-		codes:      map[string]api.Code{},
-		states:     map[string]api.OAuthState{},
-		nonces:     map[string]bool{},
-		counters:   map[string]int64{},
-		now:        time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC),
+		users:        map[string]api.User{},
+		sessions:     map[string]api.Session{},
+		identities:   map[string]api.Identity{},
+		codes:        map[string]api.Code{},
+		states:       map[string]api.OAuthState{},
+		nonces:       map[string]bool{},
+		counters:     map[string]int64{},
+		rememberTTLs: map[string]time.Duration{},
+		now:          time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -342,14 +349,33 @@ func (m *memoryBackend) Increment(_ context.Context, key string, _ time.Duration
 	return m.counters[key], nil
 }
 
-func (m *memoryBackend) Remember(_ context.Context, key string, _ time.Duration) (bool, error) {
+func (m *memoryBackend) Remember(_ context.Context, key string, ttl time.Duration) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.rememberErr != nil {
+		return false, m.rememberErr
+	}
 	if m.nonces[key] {
 		return false, nil
 	}
 	m.nonces[key] = true
+	m.rememberTTLs[key] = ttl
 	return true, nil
+}
+
+func (m *memoryBackend) Exists(_ context.Context, key string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.existsErr != nil {
+		return false, m.existsErr
+	}
+	return m.nonces[key], nil
+}
+
+func (m *memoryBackend) rememberedTTL(key string) time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rememberTTLs[key]
 }
 
 func (m *memoryBackend) TryAcquire(_ context.Context, _ string, _ time.Duration) (func() error, bool, error) {

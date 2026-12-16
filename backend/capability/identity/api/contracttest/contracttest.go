@@ -140,6 +140,59 @@ func Run(t *testing.T, newBundle func(Deps) (Bundle, error)) {
 		}
 	})
 
+	t.Run("control_grant_binds_target_epoch_and_revocation", func(t *testing.T) {
+		bundle, _ := newModule(t, newBundle)
+		if _, err := bundle.Accounts.Register(ctx, "root", "root@example.com", "correct-horse", ""); err != nil {
+			t.Fatalf("seed admin: %v", err)
+		}
+		account, err := bundle.Accounts.Register(ctx, "frank", "frank@example.com", "correct-horse", "")
+		if err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		principal, err := bundle.Principals.ResolveSession(ctx, account.Token)
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+		expected := api.AccessRequest{
+			Kind: "run", Capability: "write", Owners: []string{principal.UserID},
+			TargetID: "run-7", OwnerUserID: principal.UserID, Epoch: 3,
+			Capabilities: []api.Capability{"read", "write"},
+		}
+		grant, err := bundle.Authorizer.IssueControlGrant(ctx, principal, expected)
+		if err != nil {
+			t.Fatalf("issue control grant: %v", err)
+		}
+		if grant.ID == "" || grant.Token == "" || grant.Subject != principal.UserID || grant.OwnerUserID != principal.UserID ||
+			grant.TargetKind != "run" || grant.TargetID != "run-7" || grant.Epoch != 3 || grant.IssuedAt.IsZero() {
+			t.Fatalf("grant binding = %+v", grant)
+		}
+		if lifetime := grant.ExpiresAt.Sub(grant.IssuedAt); lifetime != 24*time.Hour {
+			t.Fatalf("control grant lifetime = %s, want 24h", lifetime)
+		}
+		claims, err := bundle.Authorizer.VerifyControlGrant(ctx, grant.Token, expected)
+		if err != nil {
+			t.Fatalf("verify control grant: %v", err)
+		}
+		if claims.GrantID != grant.ID || claims.UserID != principal.UserID || claims.OwnerUserID != principal.UserID ||
+			claims.TargetKind != "run" || claims.TargetID != "run-7" || claims.Epoch != 3 {
+			t.Fatalf("claims = %+v", claims)
+		}
+		if _, err := bundle.Authorizer.VerifyControlGrant(ctx, grant.Token, expected); err != nil {
+			t.Fatalf("control grant must verify repeatedly: %v", err)
+		}
+		wrong := expected
+		wrong.Epoch = 4
+		if _, err := bundle.Authorizer.VerifyControlGrant(ctx, grant.Token, wrong); !errors.Is(err, api.ErrDenied) {
+			t.Fatalf("wrong epoch = %v", err)
+		}
+		if err := bundle.Authorizer.RevokeControlGrant(ctx, principal, expected, grant.Token); err != nil {
+			t.Fatalf("revoke control grant: %v", err)
+		}
+		if _, err := bundle.Authorizer.VerifyControlGrant(ctx, grant.Token, expected); !errors.Is(err, api.ErrDenied) {
+			t.Fatalf("revoked control grant still verifies: %v", err)
+		}
+	})
+
 	t.Run("worker_grant_round_trip_rejects_replay", func(t *testing.T) {
 		bundle, fixture := newModule(t, newBundle)
 		grant, err := bundle.Grants.IssueRunLease(ctx, api.GrantRequest{RunID: "r1", UserID: "u1", Body: []byte("body")})
@@ -511,6 +564,12 @@ func (f *fixture) Remember(_ context.Context, key string, _ time.Duration) (bool
 	}
 	f.nonces[key] = true
 	return true, nil
+}
+
+func (f *fixture) Exists(_ context.Context, key string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.nonces[key], nil
 }
 
 func (f *fixture) TryAcquire(_ context.Context, _ string, _ time.Duration) (func() error, bool, error) {

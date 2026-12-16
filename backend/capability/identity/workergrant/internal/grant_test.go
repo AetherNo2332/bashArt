@@ -58,6 +58,18 @@ func TestValidateRequest_Table(t *testing.T) {
 		{"run_body_at_cap", api.GrantRequest{Kind: "run_lease", RunID: "r1", UserID: "u1", Body: make([]byte, MaxRunBody)}, true},
 		{"run_body_over_cap", api.GrantRequest{Kind: "run_lease", RunID: "r1", UserID: "u1", Body: make([]byte, MaxRunBody+1)}, false},
 		{"task_body_over_cap", api.GrantRequest{Kind: "task_grant", TaskID: "t1", UserID: "u1", Body: make([]byte, MaxTaskBody+1)}, false},
+		{"control_grant", api.GrantRequest{Kind: "control_grant", UserID: "u1", OwnerUserID: "u1", TargetKind: "run", TargetID: "r1", Epoch: 1, Capabilities: []api.Capability{"read"}}, true},
+		{"control_without_owner", api.GrantRequest{Kind: "control_grant", UserID: "u1", TargetKind: "run", TargetID: "r1", Epoch: 1, Capabilities: []api.Capability{"read"}}, false},
+		{"control_subject_not_owner", api.GrantRequest{Kind: "control_grant", UserID: "u2", OwnerUserID: "u1", TargetKind: "run", TargetID: "r1", Epoch: 1, Capabilities: []api.Capability{"read"}}, false},
+		{"control_without_target_kind", api.GrantRequest{Kind: "control_grant", UserID: "u1", OwnerUserID: "u1", TargetID: "r1", Epoch: 1, Capabilities: []api.Capability{"read"}}, false},
+		{"control_without_target_id", api.GrantRequest{Kind: "control_grant", UserID: "u1", OwnerUserID: "u1", TargetKind: "run", Epoch: 1, Capabilities: []api.Capability{"read"}}, false},
+		{"control_without_epoch", api.GrantRequest{Kind: "control_grant", UserID: "u1", OwnerUserID: "u1", TargetKind: "run", TargetID: "r1", Capabilities: []api.Capability{"read"}}, false},
+		{"control_without_capability", api.GrantRequest{Kind: "control_grant", UserID: "u1", OwnerUserID: "u1", TargetKind: "run", TargetID: "r1", Epoch: 1}, false},
+		{"control_manage_capability", api.GrantRequest{Kind: "control_grant", UserID: "u1", OwnerUserID: "u1", TargetKind: "run", TargetID: "r1", Epoch: 1, Capabilities: []api.Capability{"read", "manage"}}, false},
+		{"control_admin_capability", api.GrantRequest{Kind: "control_grant", UserID: "u1", OwnerUserID: "u1", TargetKind: "run", TargetID: "r1", Epoch: 1, Capabilities: []api.Capability{"admin"}}, false},
+		{"control_body_rejected", api.GrantRequest{Kind: "control_grant", UserID: "u1", OwnerUserID: "u1", TargetKind: "run", TargetID: "r1", Epoch: 1, Capabilities: []api.Capability{"read"}, Body: []byte("x")}, false},
+		{"control_run_id_rejected", api.GrantRequest{Kind: "control_grant", UserID: "u1", OwnerUserID: "u1", TargetKind: "run", TargetID: "r1", Epoch: 1, Capabilities: []api.Capability{"read"}, RunID: "r1"}, false},
+		{"control_task_id_rejected", api.GrantRequest{Kind: "control_grant", UserID: "u1", OwnerUserID: "u1", TargetKind: "run", TargetID: "r1", Epoch: 1, Capabilities: []api.Capability{"read"}, TaskID: "t1"}, false},
 	}
 	for _, tc := range cases {
 		err := ValidateRequest(tc.request)
@@ -169,5 +181,84 @@ func TestSignatureValid_RejectsAnotherKey(t *testing.T) {
 	}
 	if SignatureValid(key("k2", 32), header, signature) {
 		t.Fatal("foreign key verified")
+	}
+}
+
+func TestValidateControlClaims_Table(t *testing.T) {
+	issued := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	base := api.Claims{
+		Kind: "control_grant", UserID: "u1", GrantID: "g1", OwnerUserID: "u1",
+		TargetKind: "run", TargetID: "r1", Epoch: 2,
+		Capabilities: []api.Capability{"read", "write"},
+		IssuedAt:     issued, ExpiresAt: issued.Add(ControlTTL),
+	}
+	cases := []struct {
+		name   string
+		mutate func(*api.Claims)
+		ok     bool
+	}{
+		{"read_write_24h", func(c *api.Claims) {}, true},
+		{"read_only_24h", func(c *api.Claims) { c.Capabilities = []api.Capability{"read"} }, true},
+		{"worker_kind", func(c *api.Claims) { c.Kind = "run_lease" }, false},
+		{"empty_kind", func(c *api.Claims) { c.Kind = "" }, false},
+		{"missing_grant_id", func(c *api.Claims) { c.GrantID = "" }, false},
+		{"missing_subject", func(c *api.Claims) { c.UserID = "" }, false},
+		{"missing_owner", func(c *api.Claims) { c.OwnerUserID = "" }, false},
+		{"subject_not_owner", func(c *api.Claims) { c.UserID = "u2" }, false},
+		{"missing_target_kind", func(c *api.Claims) { c.TargetKind = "" }, false},
+		{"missing_target_id", func(c *api.Claims) { c.TargetID = "" }, false},
+		{"zero_epoch", func(c *api.Claims) { c.Epoch = 0 }, false},
+		{"negative_epoch", func(c *api.Claims) { c.Epoch = -1 }, false},
+		{"no_capabilities", func(c *api.Claims) { c.Capabilities = nil }, false},
+		{"unknown_capability", func(c *api.Claims) { c.Capabilities = []api.Capability{"read", "manage"} }, false},
+		{"admin_capability", func(c *api.Claims) { c.Capabilities = []api.Capability{"admin"} }, false},
+		{"no_issued_at", func(c *api.Claims) { c.IssuedAt = time.Time{} }, false},
+		{"no_expires_at", func(c *api.Claims) { c.ExpiresAt = time.Time{} }, false},
+		{"five_minute_lifetime", func(c *api.Claims) { c.ExpiresAt = c.IssuedAt.Add(TTL) }, false},
+		{"forty_eight_hour_lifetime", func(c *api.Claims) { c.ExpiresAt = c.IssuedAt.Add(48 * time.Hour) }, false},
+		{"expired_is_structurally_fine", func(c *api.Claims) {
+			c.IssuedAt = issued.Add(-48 * time.Hour)
+			c.ExpiresAt = issued.Add(-24 * time.Hour)
+		}, true},
+	}
+	for _, tc := range cases {
+		claims := base
+		claims.Capabilities = append([]api.Capability(nil), base.Capabilities...)
+		tc.mutate(&claims)
+		err := ValidateControlClaims(claims)
+		if (err == nil) != tc.ok {
+			t.Fatalf("%s: ValidateControlClaims = %v, want ok=%v", tc.name, err, tc.ok)
+		}
+	}
+}
+
+func TestControlGrantHelpers(t *testing.T) {
+	if !IsControlGrantKind("control_grant") || IsControlGrantKind("run_lease") || IsControlGrantKind("") {
+		t.Fatal("IsControlGrantKind table is wrong")
+	}
+	if !IsGrantableCapability("read") || !IsGrantableCapability("write") {
+		t.Fatal("read/write must be grantable")
+	}
+	for _, capability := range []api.Capability{"manage", "admin", "", "Read"} {
+		if IsGrantableCapability(capability) {
+			t.Fatalf("capability %q must not be grantable", capability)
+		}
+	}
+	id, err := GrantID(bytes.NewReader(bytes.Repeat([]byte{5}, 16)))
+	if err != nil || id == "" || len(id) != 22 {
+		t.Fatalf("GrantID = %q, %v (want 22 base64url chars)", id, err)
+	}
+	other, err := GrantID(bytes.NewReader(bytes.Repeat([]byte{6}, 16)))
+	if err != nil || other == id {
+		t.Fatalf("GrantID is not random-looking: %q vs %q, %v", id, other, err)
+	}
+	if _, err := GrantID(nil); err == nil {
+		t.Fatal("GrantID accepted a nil entropy source")
+	}
+	if _, err := GrantID(bytes.NewReader(make([]byte, 4))); err == nil {
+		t.Fatal("GrantID accepted a short entropy read")
+	}
+	if got := RevokedKey("g1"); got != "bashart:identity:control-grant:revoked:g1" {
+		t.Fatalf("RevokedKey = %q", got)
 	}
 }
