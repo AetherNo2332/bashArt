@@ -235,11 +235,18 @@ func (s *S) lockProject(ctx context.Context, txn tx.Tx, ownerUserID, projectID s
 	if _, err := txn.Exec(ctx, s.sql(`UPDATE project_projects SET updated_at = updated_at WHERE id = ? AND owner_user_id = ?`), projectID, ownerUserID); err != nil {
 		return api.Project{}, fmt.Errorf("project/store: lock project: %w", err)
 	}
-	p, err := s.Project(ctx, ownerUserID, projectID)
-	if err != nil {
-		return api.Project{}, err
+	// Stay inside the caller's transaction. s.Project borrows another pool
+	// connection, which deadlocks a SQLite pool with one connection while this
+	// write transaction still holds it (and cannot observe this txn's state in
+	// any pool size).
+	row, err := scanProjectRow(ctx, txn, s.sql(`SELECT `+projectColumns+`, create_fingerprint FROM project_projects WHERE id = ? AND owner_user_id = ?`), projectID, ownerUserID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return api.Project{}, api.ErrNotFound
 	}
-	return p, nil
+	if err != nil {
+		return api.Project{}, fmt.Errorf("project/store: lock project: %w", err)
+	}
+	return row.Project, nil
 }
 
 func (s *S) insertEvent(ctx context.Context, txn tx.Tx, projectID, ownerUserID string, revision int64, ev api.EventRecord) error {
