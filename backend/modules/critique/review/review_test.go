@@ -84,16 +84,17 @@ func (f *fakeSource) ReviewSnapshot(ctx context.Context, caller api.Caller, sour
 }
 
 type fakeAuthorizer struct {
-	mu     sync.Mutex
-	denied bool
-	calls  []string
+	mu        sync.Mutex
+	denied    bool
+	denyWrite bool
+	calls     []string
 }
 
 func (f *fakeAuthorizer) Authorize(ctx context.Context, caller api.Caller, action string, target api.AuthTarget) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, action+":"+target.Scope.ID+":"+caller.UserID)
-	if f.denied || caller.UserID != "u1" {
+	if f.denied || caller.UserID != "u1" || (f.denyWrite && action == api.ActionWrite) {
 		return api.ErrDenied
 	}
 	return nil
@@ -1235,5 +1236,53 @@ func TestReview_ReportReadStillRequiresSourceReadPermission(t *testing.T) {
 	view, err := fx.svc.GetReport(ctx, fx.caller(), final.Report.ID)
 	if err != nil || view.ID != final.Report.ID {
 		t.Fatalf("GetReport after permission restored = %+v err=%v", view, err)
+	}
+}
+
+func TestReview_WriteDeniedBetweenStepsBlocksPaidDispatch(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	view := fx.start("deny-mid-1")
+	sceneTask := view.Steps[0].TaskID
+	fx.tasks.complete(sceneTask, validSceneJSON)
+	// Read stays allowed, but the write authorization is revoked before the
+	// dimension steps are dispatched: planning may record pending steps, yet
+	// no paid task may be submitted while the write check fails.
+	fx.auth.denyWrite = true
+	if _, err := fx.svc.SyncReview(ctx, fx.caller(), view.Review.ID); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("sync with revoked write = %v, want ErrDenied", err)
+	}
+	if fx.tasks.createdCount() != 1 {
+		t.Fatalf("write-denied sync submitted paid tasks: %d", fx.tasks.createdCount())
+	}
+	blocked, err := fx.svc.GetReview(ctx, fx.caller(), view.Review.ID)
+	if err != nil {
+		t.Fatalf("read while write denied: %v", err)
+	}
+	pendingDims := 0
+	for _, step := range blocked.Steps {
+		if step.Kind == api.StepKindDimension {
+			if step.Status != api.StepPending || step.TaskID != "" {
+				t.Fatalf("write-denied dimension step = %+v", step)
+			}
+			pendingDims++
+		}
+	}
+	if pendingDims != 5 || len(blocked.Steps) != 6 || blocked.Review.ReportID != "" {
+		t.Fatalf("write-denied view: dims=%d steps=%d report=%q", pendingDims, len(blocked.Steps), blocked.Review.ReportID)
+	}
+	// Authorization restored: the same pending steps dispatch and the review
+	// completes normally (no duplicate or lost step).
+	fx.auth.denyWrite = false
+	resumed, err := fx.svc.SyncReview(ctx, fx.caller(), view.Review.ID)
+	if err != nil {
+		t.Fatalf("resumed sync: %v", err)
+	}
+	if fx.tasks.createdCount() != 6 {
+		t.Fatalf("resumed dispatch tasks = %d, want 6", fx.tasks.createdCount())
+	}
+	final := fx.drive(resumed)
+	if final.Review.Status != api.ReviewSucceeded || final.Report == nil {
+		t.Fatalf("final after write restored = %+v", final.Review)
 	}
 }
