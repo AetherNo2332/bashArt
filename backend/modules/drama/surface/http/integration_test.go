@@ -134,6 +134,23 @@ func (m *fakeMedia) Readable(context.Context, string, string) (api.MediaProbe, e
 	return api.MediaProbe{Readable: m.readable, Bytes: 100, Reason: "test"}, nil
 }
 
+type fakeRenderer struct {
+	requests []api.RenderRequest
+	result   api.RenderResult
+	err      error
+}
+
+func (r *fakeRenderer) Render(_ context.Context, req api.RenderRequest) (api.RenderResult, error) {
+	r.requests = append(r.requests, req)
+	if r.err != nil {
+		return api.RenderResult{}, r.err
+	}
+	if r.result.ResourceID == "" {
+		return api.RenderResult{AssetID: "final-asset", AssetVersion: 1, ResourceID: "final-res", DurationMillis: req.TargetDurationMillis}, nil
+	}
+	return r.result, nil
+}
+
 type fakePackager struct {
 	exportZip   int64
 	exportCover int64
@@ -171,6 +188,7 @@ type testEnv struct {
 	wallet   *fakeWallet
 	assets   *fakeAssets
 	media    *fakeMedia
+	renderer *fakeRenderer
 	packager *fakePackager
 	access   *fakeAccess
 	features *fakeFeatures
@@ -198,10 +216,10 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	env := &testEnv{store: st, tasks: &fakeTasks{quote: 100}, billing: &fakeBilling{orders: map[string]api.BillingOrder{}},
 		wallet: &fakeWallet{available: 1000}, assets: &fakeAssets{}, media: &fakeMedia{readable: true},
-		packager: &fakePackager{}, access: &fakeAccess{}, features: &fakeFeatures{on: true}, projects: &fakeProjects{}}
+		renderer: &fakeRenderer{}, packager: &fakePackager{}, access: &fakeAccess{}, features: &fakeFeatures{on: true}, projects: &fakeProjects{}}
 	mod, err := drama.New(api.Deps{
 		Store: st, Access: env.access, Features: env.features, Projects: env.projects, Tasks: env.tasks,
-		Billing: env.billing, Wallet: env.wallet, Assets: env.assets, Media: env.media, Packager: env.packager,
+		Billing: env.billing, Wallet: env.wallet, Assets: env.assets, Media: env.media, Renderer: env.renderer, Packager: env.packager,
 		Now:   func() time.Time { now = now.Add(time.Second); return now },
 		NewID: func() (string, error) { seq++; return fmt.Sprintf("id%d", seq), nil },
 	})
@@ -680,5 +698,139 @@ func TestModule_RetryShotOnlyAndExportImport(t *testing.T) {
 	}
 	if _, _, err := env.m.ImportWork(ctx, api.Caller{}, api.PackageManifest{Title: "x"}); !errors.Is(err, api.ErrDenied) {
 		t.Fatalf("import without a trusted caller must be denied, got %v", err)
+	}
+}
+
+func TestModule_ReconcileMaterializesCutsAndComposesEpisode(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	w, err := env.m.CreateWork(ctx, owner, api.CreateWorkRequest{Title: "对账剧", Mode: api.ModeAuto, Concurrency: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.m.ImportChapters(ctx, owner, api.ImportChaptersRequest{WorkID: w.ID, Revision: w.Revision,
+		Chapters: []api.ChapterInput{{Title: "一", Content: "正文"}}}); err != nil {
+		t.Fatal(err)
+	}
+	eps, err := env.m.AutoSplitEpisodes(ctx, owner, api.AutoSplitRequest{WorkID: w.ID})
+	if err != nil || len(eps) != 1 {
+		t.Fatalf("auto split: %v %v", eps, err)
+	}
+	epID := eps[0].ID
+	if _, err := env.m.SaveStoryboard(ctx, owner, api.SaveStoryboardRequest{WorkID: w.ID, EpisodeID: epID, Shots: []api.StoryboardShotInput{
+		{Index: 1, DurationSeconds: 5, Action: "a"}, {Index: 2, DurationSeconds: 6, Action: "b"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{api.StagePrompt, api.StageConfirm, api.StageVideo} {
+		if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: epID, ToStage: to}); err != nil {
+			t.Fatalf("advance to %s: %v", to, err)
+		}
+	}
+	ec, err := env.m.EpisodeContext(ctx, owner, w.ID, epID)
+	if err != nil || len(ec.Shots) != 2 {
+		t.Fatalf("episode context: %v %v", ec, err)
+	}
+	if _, err := env.m.ComposeEpisode(ctx, owner, w.ID, epID); !errors.Is(err, api.ErrInvalidTransition) {
+		t.Fatalf("composition before the render stage must be refused, got %v", err)
+	}
+	shots := ec.Shots
+	j1, err := env.m.EnqueueJob(ctx, owner, api.EnqueueJobRequest{WorkID: w.ID, EpisodeID: epID, ShotID: shots[0].ID, Kind: api.JobVideo, InputHash: "h1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j2, err := env.m.EnqueueJob(ctx, owner, api.EnqueueJobRequest{WorkID: w.ID, EpisodeID: epID, ShotID: shots[1].ID, Kind: api.JobVideo, InputHash: "h2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.m.StartWork(ctx, owner, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	dispatched, err := env.m.Dispatch(ctx, owner, w.ID)
+	if err != nil || len(dispatched.Items) != 2 {
+		t.Fatalf("dispatch: %+v %v", dispatched, err)
+	}
+	settle := func(jobID string) api.JobResultOutcome {
+		j, err := env.store.Job(ctx, jobID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := env.tasks.views[j.TaskID]
+		v.Status = "succeeded"
+		v.Resources = []api.TaskResource{{
+			ID: "res-" + j.ShotID, Kind: "video", ResourceID: "res-" + j.ShotID,
+			AssetID: "asset-" + j.ShotID, AssetVersion: 1,
+		}}
+		env.tasks.views[j.TaskID] = v
+		env.billing.orders[v.OrderID] = api.BillingOrder{OrderID: v.OrderID, Status: "settled", AmountMicrocredits: 100, ActualMicrocredits: 100}
+		out, err := env.m.ApplyJobResult(ctx, owner, api.JobResultRequest{WorkID: w.ID, JobID: j.ID, InputHash: j.InputHash})
+		if err != nil {
+			t.Fatalf("apply %s: %v", jobID, err)
+		}
+		return out
+	}
+
+	// A produced resource that is not readable yet defers the result: the job
+	// stays running and no cut is recorded.
+	env.media.readable = false
+	blocked := settle(j1.ID)
+	if !blocked.Deferred || blocked.Applied || len(blocked.Cuts) != 0 || blocked.Job.State != api.JobRunning {
+		t.Fatalf("unreadable output must defer the result: %+v", blocked)
+	}
+	env.media.readable = true
+
+	// First readable video output becomes a current clip cut; the episode stays
+	// at video because the second shot has no current clip yet.
+	out1 := settle(j1.ID)
+	if !out1.Applied || out1.Job.State != api.JobSucceeded || len(out1.Cuts) != 1 || out1.Cuts[0].Kind != api.CutClip {
+		t.Fatalf("first reconciliation must materialize one clip: %+v", out1)
+	}
+	epsNow, _ := env.m.ListEpisodes(ctx, owner, w.ID)
+	if epsNow[0].Stage != api.StageVideo {
+		t.Fatalf("episode must stay at video while a shot has no clip, got %s", epsNow[0].Stage)
+	}
+
+	// Second output completes the shot coverage and advances the episode to render.
+	out2 := settle(j2.ID)
+	if !out2.Applied || len(out2.Cuts) != 1 || out2.Cuts[0].Kind != api.CutClip {
+		t.Fatalf("second reconciliation must materialize the second clip: %+v", out2)
+	}
+	epsNow, _ = env.m.ListEpisodes(ctx, owner, w.ID)
+	if epsNow[0].Stage != api.StageRender {
+		t.Fatalf("all current clips must advance the episode to render, got %s", epsNow[0].Stage)
+	}
+
+	// Compose the final cut through the injected renderer.
+	finalCut, err := env.m.ComposeEpisode(ctx, owner, w.ID, epID)
+	if err != nil || finalCut.Kind != api.CutFinal || finalCut.State != api.CutCurrent {
+		t.Fatalf("compose episode: %+v %v", finalCut, err)
+	}
+	if len(env.renderer.requests) != 1 {
+		t.Fatalf("renderer must be called once, got %d", len(env.renderer.requests))
+	}
+	rreq := env.renderer.requests[0]
+	if len(rreq.Clips) != 2 || rreq.Clips[0].Index != 1 || rreq.Clips[1].Index != 2 || rreq.TargetDurationMillis != 11000 {
+		t.Fatalf("renderer must receive the current clips in storyboard order: %+v", rreq)
+	}
+	epsNow, _ = env.m.ListEpisodes(ctx, owner, w.ID)
+	if epsNow[0].Stage != api.StageDone || epsNow[0].Status != api.EpisodeDone {
+		t.Fatalf("composed final cut must complete the episode: %+v", epsNow[0])
+	}
+	ecAfter, _ := env.m.EpisodeContext(ctx, owner, w.ID, epID)
+	clips, finals := 0, 0
+	for _, c := range ecAfter.Cuts {
+		if c.Kind == api.CutClip && c.State == api.CutCurrent {
+			clips++
+		}
+		if c.Kind == api.CutFinal && c.State == api.CutCurrent {
+			finals++
+		}
+	}
+	if clips != 2 || finals != 1 {
+		t.Fatalf("expected 2 current clips and 1 current final, got clips=%d finals=%d", clips, finals)
+	}
+	adv, err := env.m.AdvanceWork(ctx, owner, w.ID)
+	if err != nil || len(adv.Outcomes) != 0 || len(adv.Dispatch.Items) != 0 {
+		t.Fatalf("advance after completion must be a quiet no-op: %+v %v", adv, err)
 	}
 }

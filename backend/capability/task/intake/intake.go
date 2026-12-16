@@ -17,6 +17,7 @@ import (
 type store interface {
 	CheckIdempotency(ctx context.Context, keyHash, fingerprint string) (api.Handle, bool, error)
 	InsertSubmitted(ctx context.Context, txn tx.Tx, draft api.Draft) error
+	InsertControlTask(ctx context.Context, draft api.Draft) error
 }
 
 type authorizer interface {
@@ -107,16 +108,12 @@ func (t *T) Submit(ctx context.Context, principal api.Principal, submission api.
 	}
 
 	// 3. Preflight is the only route/price resolution point.
-	prepared, err := t.preparer.Prepare(ctx, api.PrepareRequest{
-		TaskID: taskID, UserID: principal.UserID,
-		Capability: submission.Intent.Capability, Operation: submission.Intent.Operation,
-		Model: submission.Intent.Model, Prompt: submission.Intent.Prompt,
-		Width: submission.Intent.Width, Height: submission.Intent.Height,
-		Resolution: submission.Intent.Resolution, References: submission.Intent.References,
-		Options: submission.Intent.Options, MaxChargeMicrocredits: submission.Intent.MaxChargeMicrocredits,
-	})
+	prepared, err := t.preparer.Prepare(ctx, prepareRequestOf(taskID, principal.UserID, submission))
 	if err != nil {
 		return api.Handle{}, err
+	}
+	if prepared.Unbilled {
+		return api.Handle{}, fmt.Errorf("%w: an unbilled control lease plan requires SubmitControlLease", api.ErrInvalid)
 	}
 	if err := normalizePrepared(&prepared, submission.Intent.Capability); err != nil {
 		return api.Handle{}, err
@@ -182,6 +179,111 @@ func (t *T) Submit(ctx context.Context, principal api.Principal, submission api.
 	return handle, nil
 }
 
+// SubmitControlLease is the explicit generic non-billing control lease path. It
+// runs the same principal validation, authorisation, idempotency, preflight and
+// secret redaction as Submit, but the injected Preparer must declare the plan
+// Unbilled: no Billing order is created or reserved, no money is settled or
+// refunded. A priced plan is refused here and an unbilled plan is refused on
+// the paid path, so zero-price never masquerades as a billing reservation.
+func (t *T) SubmitControlLease(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error) {
+	if err := internal.ValidatePrincipal(principal); err != nil {
+		return api.Handle{}, err
+	}
+	if err := internal.ValidateSubmission(submission); err != nil {
+		return api.Handle{}, err
+	}
+	taskID, err := t.newID()
+	if err != nil || strings.TrimSpace(taskID) == "" {
+		return api.Handle{}, fmt.Errorf("%w: cannot mint task id", api.ErrInvalid)
+	}
+	keyHash := internal.KeyHash(principal.UserID, submission.IdempotencyKey)
+	fingerprint, err := internal.Fingerprint(submission)
+	if err != nil {
+		return api.Handle{}, err
+	}
+	grant, err := t.authorizer.Authorize(ctx, principal, taskID, submission.Target,
+		submission.ConsumerKind, submission.WorkbenchKind, submission.Intent.Capability)
+	if err != nil {
+		return api.Handle{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
+	}
+	if err := internal.ValidateGrant(grant, t.now()); err != nil {
+		return api.Handle{}, err
+	}
+	if existing, ok, err := t.store.CheckIdempotency(ctx, keyHash, fingerprint); err != nil {
+		return api.Handle{}, err
+	} else if ok {
+		existing.Replayed = true
+		return existing, nil
+	}
+	prepared, err := t.preparer.Prepare(ctx, prepareRequestOf(taskID, principal.UserID, submission))
+	if err != nil {
+		return api.Handle{}, err
+	}
+	if err := normalizeControlPrepared(&prepared, submission.Intent.Capability); err != nil {
+		return api.Handle{}, err
+	}
+	prepared.InputJSON = internal.ProtectJSON(prepared.InputJSON)
+	prepared.PlanJSON = internal.ProtectJSON(prepared.PlanJSON)
+	draft := api.Draft{
+		TaskID: taskID, Principal: principal, Submission: submission, Prepared: prepared,
+		Grant: grant, KeyHash: keyHash, Fingerprint: fingerprint, Now: t.now().UTC(),
+	}
+	if err := t.store.InsertControlTask(ctx, draft); err != nil {
+		existing, ok, checkErr := t.store.CheckIdempotency(ctx, keyHash, fingerprint)
+		if checkErr != nil {
+			return api.Handle{}, fmt.Errorf("%w: %w", checkErr, err)
+		}
+		if ok {
+			existing.Replayed = true
+			return existing, nil
+		}
+		return api.Handle{}, err
+	}
+	handle := api.Handle{TaskID: taskID, Status: "queued"}
+	_ = t.wake.Wake(ctx, handle.TaskID)
+	return handle, nil
+}
+
+func prepareRequestOf(taskID, userID string, submission api.Submission) api.PrepareRequest {
+	intent := submission.Intent
+	return api.PrepareRequest{
+		TaskID: taskID, UserID: userID, Capability: intent.Capability, Operation: intent.Operation,
+		Model: intent.Model, Prompt: intent.Prompt, Width: intent.Width, Height: intent.Height,
+		Resolution: intent.Resolution, References: intent.References, Options: intent.Options,
+		MaxChargeMicrocredits: intent.MaxChargeMicrocredits,
+		BusinessRef:           submission.BusinessRef, OperationID: submission.OperationID,
+	}
+}
+
+// normalizeControlPrepared validates an explicitly unbilled control lease plan.
+// Only an injected preparer can produce one; it must not carry any price,
+// reservation or multiplier.
+func normalizeControlPrepared(prepared *api.Prepared, capability string) error {
+	normalized := strings.ToLower(strings.TrimSpace(capability))
+	if !prepared.Unbilled {
+		return fmt.Errorf("%w: control lease requires a preparer that declares the plan unbilled", api.ErrInvalid)
+	}
+	if strings.TrimSpace(prepared.Capability) == "" {
+		prepared.Capability = normalized
+	}
+	if prepared.Capability != normalized {
+		return fmt.Errorf("%w: prepared capability %q does not match intent %q", api.ErrInvalid, prepared.Capability, normalized)
+	}
+	if strings.TrimSpace(prepared.TaskType) == "" {
+		prepared.TaskType = TypeForCapability(normalized)
+	}
+	if prepared.TaskType == "" || prepared.TaskType != TypeForCapability(normalized) {
+		return fmt.Errorf("%w: control lease task type %q is not the single naming rule", api.ErrInvalid, prepared.TaskType)
+	}
+	if prepared.Reserve.Microcredits != 0 || prepared.ChargeMicrocredits != 0 || prepared.MultiplierBPS != 0 {
+		return fmt.Errorf("%w: a control lease must not carry a price or a billing reservation", api.ErrInvalid)
+	}
+	prepared.Reserve = api.ReserveSnapshot{}
+	prepared.ChargeMicrocredits = 0
+	prepared.MultiplierBPS = 0
+	return nil
+}
+
 // Quote runs authorization before preflight and never writes a task or an order.
 func (t *T) Quote(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.Quote, error) {
 	if err := internal.ValidatePrincipal(principal); err != nil {
@@ -232,6 +334,9 @@ func (t *T) Quote(ctx context.Context, principal api.Principal, target api.Targe
 // both copies always agree. A missing charge ceiling is defaulted to the quoted
 // amount; an explicitly invalid ceiling fails closed.
 func normalizePrepared(prepared *api.Prepared, capability string) error {
+	if prepared.Unbilled {
+		return fmt.Errorf("%w: an unbilled control lease plan cannot be priced", api.ErrInvalid)
+	}
 	normalized := strings.ToLower(strings.TrimSpace(capability))
 	if strings.TrimSpace(prepared.Capability) == "" {
 		prepared.Capability = normalized
@@ -283,10 +388,5 @@ func reserveRequestOf(userID, taskID, orderID string, snapshot api.ReserveSnapsh
 // TypeForCapability is the single task type naming rule. Keeping it beside the
 // intake gate makes an accidental second naming table impossible to introduce.
 func TypeForCapability(capability string) string {
-	switch strings.ToLower(strings.TrimSpace(capability)) {
-	case "text", "image", "video", "audio":
-		return "canvas_" + strings.ToLower(strings.TrimSpace(capability))
-	default:
-		return ""
-	}
+	return internal.TypeForCapability(capability)
 }

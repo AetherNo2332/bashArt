@@ -386,6 +386,21 @@ func (m *dramaModule) ApplyJobResult(ctx context.Context, caller api.Caller, req
 		}
 		return outcome, nil
 	}
+	if decision.Action == billing.ActionComplete {
+		if readyErr := m.checkOutputsReady(ctx, w, j, view); readyErr != nil {
+			outcome.Deferred = true
+			outcome.Reason = readyErr.Error()
+			if hasItem {
+				item.State = billing.NextState(item.State, obs)
+				item.AmountMicrocredits = observedAmount
+				item.UpdatedAt = now
+				if err := m.store.SaveBillingItem(ctx, item); err != nil {
+					return api.JobResultOutcome{}, err
+				}
+			}
+			return outcome, nil
+		}
+	}
 	rid, err := m.newID()
 	if err != nil {
 		return api.JobResultOutcome{}, err
@@ -427,6 +442,17 @@ func (m *dramaModule) ApplyJobResult(ctx context.Context, caller api.Caller, req
 	}
 	outcome.Applied = true
 	outcome.Job = j
+	if j.State == api.JobSucceeded {
+		cuts, note, materializeErr := m.materializeJobOutputs(ctx, w, j, view, now)
+		if materializeErr != nil {
+			outcome.Reason = "materialize: " + materializeErr.Error()
+		} else {
+			outcome.Cuts = cuts
+			if note != "" {
+				outcome.Reason = note
+			}
+		}
+	}
 	return outcome, nil
 }
 
@@ -549,4 +575,20 @@ func (m *dramaModule) ReconcileWork(ctx context.Context, caller api.Caller, work
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// AdvanceWork runs one whole-work progression step: reconcile running jobs
+// from their task snapshots, then dispatch newly eligible queued jobs inside
+// the production window. A paused work reconciles but dispatches nothing.
+func (m *dramaModule) AdvanceWork(ctx context.Context, caller api.Caller, workID string) (api.WorkAdvance, error) {
+	outcomes, err := m.ReconcileWork(ctx, caller, workID)
+	if err != nil {
+		return api.WorkAdvance{WorkID: workID, Outcomes: outcomes}, err
+	}
+	dispatched, err := m.Dispatch(ctx, caller, workID)
+	res := api.WorkAdvance{WorkID: workID, Outcomes: outcomes, Dispatch: dispatched}
+	if err != nil {
+		return res, err
+	}
+	return res, nil
 }

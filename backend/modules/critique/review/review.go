@@ -55,6 +55,12 @@ func New(deps Deps) (*T, error) {
 
 func (s *T) clock() time.Time { return s.now().UTC() }
 
+// reportIDForJob is the deterministic identity of the immutable report that one
+// review job produces. It makes report aggregation idempotent per job: a
+// second AppendReportVersion with the same content returns the stored report
+// instead of creating another version. A rereview creates a new job.
+func reportIDForJob(jobID string) string { return "critique-report-" + jobID }
+
 func validCaller(caller api.Caller) error {
 	if strings.TrimSpace(caller.UserID) == "" {
 		return fmt.Errorf("%w: authenticated caller is required", api.ErrInvalid)
@@ -491,12 +497,12 @@ func (s *T) syncOnce(ctx context.Context, caller api.Caller, jobID string) (api.
 		if merr != nil {
 			return api.ReviewView{}, fmt.Errorf("%w: encode report payload", api.ErrInvalid)
 		}
-		reportID, ierr := s.newID()
-		if ierr != nil {
-			return api.ReviewView{}, fmt.Errorf("%w: new report id: %v", api.ErrUnavailable, ierr)
-		}
+		// One review job owns exactly one report identity. A retried or
+		// concurrent aggregation of the same job therefore replays the same
+		// immutable report instead of appending a spurious second version.
+		// Rereview starts a new job and gets a new report id/version.
 		appended, aerr := s.store.AppendReportVersion(ctx, api.CritiqueReport{
-			ID: reportID, OwnerUserID: caller.UserID, Source: job.Source,
+			ID: reportIDForJob(job.ID), OwnerUserID: caller.UserID, Source: job.Source,
 			InputFingerprint: job.InputFingerprint, RubricVersion: job.RubricVersion,
 			Payload: raw, CreatedAt: now,
 		})

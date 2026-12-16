@@ -7,6 +7,7 @@ import (
 
 	"bashart/backend/capability/task/api"
 	"bashart/backend/capability/task/cancel"
+	"bashart/backend/capability/task/delivery"
 	"bashart/backend/capability/task/execution"
 	"bashart/backend/capability/task/intake"
 	"bashart/backend/capability/task/renew"
@@ -22,6 +23,7 @@ type Module struct {
 	execution *execution.T
 	cancel    *cancel.T
 	renew     *renew.T
+	delivery  *delivery.T
 	view      *view.T
 	retry     *retry.T
 }
@@ -29,8 +31,8 @@ type Module struct {
 // New is the only constructor of capability/task.
 func New(deps api.Deps) (*Module, error) {
 	if deps.Store == nil || deps.Authorizer == nil || deps.CancelAuthorizer == nil || deps.Preparer == nil ||
-		deps.Billing == nil || deps.Wake == nil {
-		return nil, fmt.Errorf("%w: task Store, Authorizer, CancelAuthorizer, Preparer, Billing and Wake are required", api.ErrInvalid)
+		deps.Billing == nil || deps.Wake == nil || deps.Sinks == nil {
+		return nil, fmt.Errorf("%w: task Store, Authorizer, CancelAuthorizer, Preparer, Billing, Wake and Sinks are required", api.ErrInvalid)
 	}
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, fmt.Errorf("%w: task Now and NewID are required", api.ErrInvalid)
@@ -54,6 +56,10 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	deliverySvc, err := delivery.New(delivery.Deps{Store: deps.Store, Router: deps.Sinks, Now: deps.Now})
+	if err != nil {
+		return nil, err
+	}
 	viewSvc, err := view.New(view.Deps{Store: deps.Store, Billing: deps.Billing})
 	if err != nil {
 		return nil, err
@@ -63,7 +69,7 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	return &Module{store: deps.Store, intake: intakeSvc, execution: executionSvc, cancel: cancelSvc,
-		renew: renewSvc, view: viewSvc, retry: retrySvc}, nil
+		renew: renewSvc, delivery: deliverySvc, view: viewSvc, retry: retrySvc}, nil
 }
 
 // TypeForCapability is the single task-type naming rule.
@@ -72,6 +78,13 @@ func TypeForCapability(capability string) string { return intake.TypeForCapabili
 // SubmitForPrincipal is the single consumer submission gate (TSK-01).
 func (m *Module) SubmitForPrincipal(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error) {
 	return m.intake.Submit(ctx, principal, submission)
+}
+
+// SubmitControlLease is the explicit generic non-billing control lease path.
+// The injected preparer must declare the plan unbilled; no billing order is
+// created, reserved, settled or refunded.
+func (m *Module) SubmitControlLease(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error) {
+	return m.intake.SubmitControlLease(ctx, principal, submission)
 }
 
 // QuoteTask prices a prospective submission without writing a task or an order.
@@ -118,6 +131,13 @@ func (m *Module) ClaimScoped(ctx context.Context, consumerKind, capability, task
 // on; an expired or superseded lease is refused with ErrLeaseLost.
 func (m *Module) RenewClaimed(ctx context.Context, lease api.Lease, extend time.Duration) (api.Lease, error) {
 	return m.renew.Renew(ctx, lease, extend)
+}
+
+// DeliverPending dispatches due terminal-result deliveries through the
+// consumer sink table registered by assembly. Unknown consumers fail closed
+// and stay inspectable with attempts, last error and delivery state.
+func (m *Module) DeliverPending(ctx context.Context, workerID string, limit int) (int, error) {
+	return m.delivery.DeliverPending(ctx, workerID, limit)
 }
 
 // FenceClaimed validates the binding, epoch, grant and lease. Failure releases
