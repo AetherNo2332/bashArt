@@ -298,13 +298,47 @@ func (m *Module) CompleteChunk(ctx context.Context, req api.UploadRequest) (api.
 // RegisterDirect records a client-side upload.
 func (m *Module) RegisterDirect(ctx context.Context, req api.UploadRequest) (api.Resource, error) {
 	req.Mode = IngestDirect
-	return m.ingest.Register(ctx, req)
+	return m.ingest.Register(ctx, req, nil)
 }
 
 // RegisterStore records a server-side stored object.
 func (m *Module) RegisterStore(ctx context.Context, req api.UploadRequest) (api.Resource, error) {
 	req.Mode = IngestStore
-	return m.ingest.Register(ctx, req)
+	return m.ingest.Register(ctx, req, nil)
+}
+
+// Resource reads one resource owned by userID. A foreign resource and a
+// missing one are both ErrNotFound: the capability never confirms that another
+// user's resource exists. The row is created only by a committed registration,
+// so a returned row means the resource is ready; the caller compares Kind.
+func (m *Module) Resource(ctx context.Context, userID, resourceID string) (api.Resource, error) {
+	if userID == "" || resourceID == "" {
+		return api.Resource{}, fmt.Errorf("%w: user_id and resource_id are required", api.ErrInvalidInput)
+	}
+	resource, err := m.store.Resource(ctx, userID, resourceID)
+	if errors.Is(err, api.ErrNotFound) {
+		return api.Resource{}, fmt.Errorf("%w: resource %s", api.ErrNotFound, resourceID)
+	}
+	if err != nil {
+		return api.Resource{}, storeError(err)
+	}
+	if resource.UserID != userID {
+		return api.Resource{}, fmt.Errorf("%w: resource %s", api.ErrNotFound, resourceID)
+	}
+	return resource, nil
+}
+
+// PutBytes stores server-supplied bytes and registers their resource (task
+// result persistence, media recovery). Admission runs before the object is
+// written; only after it passes are the bytes stored and the resource row,
+// used bytes and reservation consumption committed together. Repeating the
+// call on (user_id, upload_key) returns the existing resource untouched.
+func (m *Module) PutBytes(ctx context.Context, req api.UploadRequest, data []byte) (api.Resource, error) {
+	if len(data) == 0 {
+		return api.Resource{}, fmt.Errorf("%w: data must not be empty", api.ErrInvalidInput)
+	}
+	req.Mode = IngestStore
+	return m.ingest.Register(ctx, req, data)
 }
 
 // DeleteResources arbitrates references and deletes physical objects first.

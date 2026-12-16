@@ -55,6 +55,20 @@ type ResourceManager interface {
 	RegisterDirect(ctx context.Context, req UploadRequest) (Resource, error)
 	// RegisterStore records a resource the server fetched and stored itself.
 	RegisterStore(ctx context.Context, req UploadRequest) (Resource, error)
+	// Resource reads one resource owned by userID. A foreign resource and a
+	// missing one are both ErrNotFound: the capability never confirms that
+	// another user's resource exists. The row is written only after its bytes
+	// were committed, so a returned row is ready; the caller compares Kind.
+	Resource(ctx context.Context, userID, resourceID string) (Resource, error)
+	// PutBytes stores server-supplied bytes and registers their resource (task
+	// result persistence, media recovery). It is the server-side bytes entry:
+	// nothing is written until admission passes, then the object is stored and
+	// the resource row, used bytes and reservation consumption commit together.
+	// It is idempotent on (user_id, upload_key): an existing resource is
+	// returned without rewriting the object or charging again. UserID,
+	// UploadKey and data must be non-empty; TotalSize is 0 (inferred from data)
+	// or exactly len(data); Kind defaults to "file".
+	PutBytes(ctx context.Context, req UploadRequest, data []byte) (Resource, error)
 	// DeleteResources arbitrates cross-domain references and deletes physical
 	// objects before the database rows.
 	DeleteResources(ctx context.Context, userID string, resourceIDs []string) (DeleteResult, error)

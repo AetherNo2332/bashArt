@@ -90,4 +90,16 @@ const (
 	// KeyWorkbenchEnabled gates the S2 workbench surface. It is in the catalogue
 	// now so the key exists before its consumer does.
 	KeyWorkbenchEnabled = "workbench.enabled"
+	// KeyWorkbenchImageEnabled gates image generation in the S2 workbench. Its
+	// seed default is false: a missing or malformed row fails closed.
+	KeyWorkbenchImageEnabled = "workbench.image.enabled"
+	// KeyWorkbenchVideoEnabled gates video generation in the S2 workbench. Its
+	// seed default is false: a missing or malformed row fails closed.
+	KeyWorkbenchVideoEnabled = "workbench.video.enabled"
+	// KeyTaskExecutionTimeoutSeconds bounds one task execution. It has no seed
+	// default: the consumer supplies the value for its capability.
+	KeyTaskExecutionTimeoutSeconds = "task.execution_timeout_seconds"
+	// KeyTaskMaxConcurrency caps concurrent task execution. Its seed default is
+	// 8; valid values are 1..999.
+	KeyTaskMaxConcurrency = "task.max_concurrency"
 )

@@ -386,10 +386,27 @@ func (t *T) CompleteChunk(ctx context.Context, req api.UploadRequest) (api.Resou
 }
 
 // Register records a direct or server-side stored resource. The same
-// (user_id, upload_key) always returns the same resource row.
-func (t *T) Register(ctx context.Context, req api.UploadRequest) (api.Resource, error) {
+// (user_id, upload_key) always returns the same resource row. When data is
+// non-nil it is the server-supplied payload of the upload: admission runs
+// before any byte moves, then the object is stored at the upload's object key
+// and the single atomic commit inserts the row, moves used_bytes and consumes
+// the reservation. A nil data slice is the metadata-only registration path
+// (direct and store registrations where the bytes already exist).
+func (t *T) Register(ctx context.Context, req api.UploadRequest, data []byte) (api.Resource, error) {
 	if req.UserID == "" || req.UploadKey == "" {
 		return api.Resource{}, fmt.Errorf("%w: user_id and upload_key are required", api.ErrInvalidInput)
+	}
+	if data != nil {
+		if len(data) == 0 {
+			return api.Resource{}, fmt.Errorf("%w: data must not be empty", api.ErrInvalidInput)
+		}
+		if req.TotalSize == 0 {
+			req.TotalSize = int64(len(data))
+		}
+		if req.TotalSize != int64(len(data)) {
+			return api.Resource{}, fmt.Errorf("%w: total_size %d does not match data size %d",
+				api.ErrInvalidInput, req.TotalSize, len(data))
+		}
 	}
 	if req.TotalSize <= 0 {
 		return api.Resource{}, fmt.Errorf("%w: total_size must be positive", api.ErrInvalidInput)
@@ -397,7 +414,11 @@ func (t *T) Register(ctx context.Context, req api.UploadRequest) (api.Resource, 
 	if req.Mode != apiIngestDirect && req.Mode != apiIngestStore {
 		return api.Resource{}, fmt.Errorf("%w: mode %q is not a registration mode", api.ErrInvalidInput, req.Mode)
 	}
-	return t.register(ctx, req, t.now())
+	now := t.now()
+	if data != nil {
+		return t.putBytes(ctx, req, data, now)
+	}
+	return t.register(ctx, req, now)
 }
 
 // register is the direct/store registration path: idempotent lookup, admission,
@@ -416,11 +437,56 @@ func (t *T) register(ctx context.Context, req api.UploadRequest, now time.Time) 
 	return t.commit(ctx, req, now)
 }
 
-// commit builds the resource row and performs the single atomic registration
-// commit: insert resource, add used_bytes, maintain the over-limit clock and
-// consume the upload's reservation. A concurrent winner is read back so the
-// loser of the unique (user_id, upload_key) index never reports a failure.
-func (t *T) commit(ctx context.Context, req api.UploadRequest, now time.Time) (api.Resource, error) {
+// putBytes is the server-supplied-bytes registration path: an existing
+// resource is returned before anything is admitted or written (idempotent
+// retry), admission runs before bytes move, and only then is the object stored
+// and the resource committed. When the commit fails, a concurrent winner of
+// the unique (user_id, upload_key) index is returned and its object is kept;
+// only when no row is visible is the just-written object an orphan and removed
+// best-effort.
+func (t *T) putBytes(ctx context.Context, req api.UploadRequest, data []byte, now time.Time) (api.Resource, error) {
+	existing, err := t.resources.ResourceByUploadKey(ctx, req.UserID, req.UploadKey)
+	if err == nil {
+		return existing, nil
+	}
+	if !errors.Is(err, api.ErrNotFound) {
+		return api.Resource{}, internal.StoreError(err)
+	}
+	if err := t.admit(ctx, req.UserID, req.UploadKey, req.TotalSize, now); err != nil {
+		return api.Resource{}, err
+	}
+	objectKey := req.ObjectKey
+	if objectKey == "" {
+		objectKey = internal.ObjectKey(req.UserID, req.UploadKey)
+	}
+	req.ObjectKey = objectKey
+	// Mint the identity before the object lands: an ID failure leaves no bytes.
+	resource, err := t.newResource(req, now)
+	if err != nil {
+		return api.Resource{}, err
+	}
+	if err := t.objects.Put(ctx, objectKey, data); err != nil {
+		return api.Resource{}, internal.StoreError(err)
+	}
+	if err := t.resources.CommitResource(ctx, resource, now); err != nil {
+		// A concurrent instance may have won the unique (user_id, upload_key)
+		// index: its row is the resource and the object at the upload's key is
+		// the winner's too, so it is kept. Only a missing winner row makes the
+		// object we just wrote an orphan; remove it best-effort.
+		if winner, readErr := t.resources.ResourceByUploadKey(ctx, req.UserID, req.UploadKey); readErr == nil {
+			return winner, nil
+		} else if errors.Is(readErr, api.ErrNotFound) {
+			_ = t.objects.Delete(ctx, objectKey)
+		}
+		return api.Resource{}, internal.StoreError(err)
+	}
+	return resource, nil
+}
+
+// newResource derives one resource row for req: the object key falls back to
+// the upload's canonical key and the kind falls back to "file", so every
+// ingest path names objects and rows the same way.
+func (t *T) newResource(req api.UploadRequest, now time.Time) (api.Resource, error) {
 	id, err := t.newID()
 	if err != nil {
 		return api.Resource{}, err
@@ -433,7 +499,7 @@ func (t *T) commit(ctx context.Context, req api.UploadRequest, now time.Time) (a
 	if kind == "" {
 		kind = "file"
 	}
-	resource := api.Resource{
+	return api.Resource{
 		ID:          id,
 		UserID:      req.UserID,
 		Kind:        kind,
@@ -442,6 +508,17 @@ func (t *T) commit(ctx context.Context, req api.UploadRequest, now time.Time) (a
 		IngestMode:  req.Mode,
 		UploadKey:   req.UploadKey,
 		CreatedAt:   now,
+	}, nil
+}
+
+// commit builds the resource row and performs the single atomic registration
+// commit: insert resource, add used_bytes, maintain the over-limit clock and
+// consume the upload's reservation. A concurrent winner is read back so the
+// loser of the unique (user_id, upload_key) index never reports a failure.
+func (t *T) commit(ctx context.Context, req api.UploadRequest, now time.Time) (api.Resource, error) {
+	resource, err := t.newResource(req, now)
+	if err != nil {
+		return api.Resource{}, err
 	}
 	if err := t.resources.CommitResource(ctx, resource, now); err != nil {
 		// A concurrent instance may have won the unique (user_id, upload_key)

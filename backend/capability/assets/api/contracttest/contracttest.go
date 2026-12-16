@@ -73,6 +73,7 @@ type Fake struct {
 
 	// Failure injection and local-disk simulation for the negative cases.
 	DeleteErr  error
+	PutErr     error
 	RefSet     map[string]bool
 	RefErr     error
 	DiskFree   int64
@@ -186,6 +187,9 @@ func duplicate() error { return errors.New("duplicate key") }
 func (f *Fake) Put(_ context.Context, key string, data []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.PutErr != nil {
+		return f.PutErr
+	}
 	f.Objects[key] = append([]byte{}, data...)
 	return nil
 }
@@ -1114,6 +1118,93 @@ func Run(t *testing.T, newDomain func(Deps) (Domain, error)) {
 		status, err := domain.Status(ctx, "u1")
 		if err != nil || status.UsedBytes != 10 {
 			t.Fatalf("used after two registers = %+v, %v", status, err)
+		}
+	})
+
+	t.Run("resource_read_is_owner_scoped", func(t *testing.T) {
+		fake, deps := NewFake()
+		fake.States["u1"] = State{Granted: 1 << 20}
+		domain, err := newDomain(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		data := []byte("owner-scoped-bytes")
+		created, err := domain.PutBytes(ctx, api.UploadRequest{UserID: "u1", UploadKey: "k-read", Kind: "image"}, data)
+		if err != nil {
+			t.Fatalf("put bytes: %v", err)
+		}
+		got, err := domain.Resource(ctx, "u1", created.ID)
+		if err != nil {
+			t.Fatalf("resource: %v", err)
+		}
+		if got.ID != created.ID || got.UserID != "u1" || got.Kind != "image" || got.StoredBytes != int64(len(data)) || got.ObjectKey != created.ObjectKey {
+			t.Fatalf("resource = %+v, want the registered image row", got)
+		}
+		if _, err := domain.Resource(ctx, "u2", created.ID); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("foreign resource read = %v, want ErrNotFound", err)
+		}
+		if _, err := domain.Resource(ctx, "u1", "missing"); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("missing resource read = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("put_bytes_stores_the_object_and_is_idempotent", func(t *testing.T) {
+		fake, deps := NewFake()
+		fake.States["u1"] = State{Granted: 1 << 20}
+		domain, err := newDomain(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		data := []byte("result-bytes")
+		req := api.UploadRequest{UserID: "u1", UploadKey: "result:task-1:0"}
+		first, err := domain.PutBytes(ctx, req, data)
+		if err != nil {
+			t.Fatalf("put bytes: %v", err)
+		}
+		if first.ID == "" || first.UserID != "u1" || first.UploadKey != req.UploadKey ||
+			first.Kind != "file" || first.IngestMode != "store" || first.StoredBytes != int64(len(data)) || first.ObjectKey == "" {
+			t.Fatalf("resource = %+v", first)
+		}
+		if len(fake.Resources) != 1 || len(fake.Objects) != 1 {
+			t.Fatalf("resources=%d objects=%d, want 1/1", len(fake.Resources), len(fake.Objects))
+		}
+		if string(fake.Objects[first.ObjectKey]) != string(data) {
+			t.Fatalf("stored object = %q, want %q", fake.Objects[first.ObjectKey], data)
+		}
+		status, err := domain.Status(ctx, "u1")
+		if err != nil || status.UsedBytes != int64(len(data)) || status.ReservedBytes != 0 {
+			t.Fatalf("status after put = %+v, %v", status, err)
+		}
+		// A replay with the same upload key returns the first resource and
+		// leaves both the object and the usage untouched, even when the retry
+		// carries different bytes of the same length.
+		replay := []byte("other-result")
+		if len(replay) != len(data) {
+			t.Fatalf("test bug: replay length %d, first %d", len(replay), len(data))
+		}
+		second, err := domain.PutBytes(ctx, req, replay)
+		if err != nil {
+			t.Fatalf("replay: %v", err)
+		}
+		if second.ID != first.ID {
+			t.Fatalf("replay created a second resource: %q vs %q", second.ID, first.ID)
+		}
+		if string(fake.Objects[first.ObjectKey]) != string(data) {
+			t.Fatalf("replay rewrote the object: %q", fake.Objects[first.ObjectKey])
+		}
+		status, err = domain.Status(ctx, "u1")
+		if err != nil || status.UsedBytes != int64(len(data)) || len(fake.Resources) != 1 || len(fake.Objects) != 1 {
+			t.Fatalf("replay charged twice: status=%+v resources=%d objects=%d err=%v", status, len(fake.Resources), len(fake.Objects), err)
+		}
+		// Invalid input is refused before any byte or row is written.
+		if _, err := domain.PutBytes(ctx, api.UploadRequest{UserID: "u1", UploadKey: "k-size", TotalSize: 3}, data); !errors.Is(err, api.ErrInvalidInput) {
+			t.Fatalf("mismatched total size = %v, want ErrInvalidInput", err)
+		}
+		if _, err := domain.PutBytes(ctx, api.UploadRequest{UserID: "u1", UploadKey: "k-empty"}, nil); !errors.Is(err, api.ErrInvalidInput) {
+			t.Fatalf("empty data = %v, want ErrInvalidInput", err)
+		}
+		if len(fake.Resources) != 1 || len(fake.Objects) != 1 {
+			t.Fatalf("refused put wrote resources=%d objects=%d", len(fake.Resources), len(fake.Objects))
 		}
 	})
 
