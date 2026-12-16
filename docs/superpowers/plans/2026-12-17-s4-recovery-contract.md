@@ -7,7 +7,7 @@
 
 - **唯一恢复真源**：`snapshot.result.snapshot.recovery`（`agent-recovery/v1`）。Worker 重启/接管重建 Pi 会话时，只读它：有效分支、工具调用↔结果配对、已注入消息、检查点、已确认事件位置（`confirmed_seq`）。
 - **历史投影**：`snapshot.history[]`（role/content）只供展示，**不得用于重建上下文**。它不携带 entry id/parent、tool_call_id、tool_calls、asset 版本。投影与恢复不一致时以 recovery 为准。
-- `recovery` 为 `snapshot` 的**纯新增可选字段**：不带 `recovery` 的旧快照仍能解码（向后兼容）；带 `recovery` 时即为唯一恢复依据。Go 对任何 queued/恢复中的 run 必须下发 recovery（空账本也下发，见 §2）。`recovery.format` 独立版本 `agent-recovery/v1`。
+- `recovery` 为 `snapshot` 的**纯新增可选字段**：**新版**解码器仍能解码不带 `recovery` 的老快照；但旧严格解码器读不了带新字段的快照（`unknown_field`），所以滚动升级须先升级解码器。带 `recovery` 时即为唯一恢复依据。Go 对任何 queued/恢复中的 run 必须下发 recovery（空账本也下发，见 §2）。**可执行 Run 缺 `recovery` 或 format 不受支持时必须停止，不得回退 `history`**（列入后续接线验收）。`recovery.format` 独立版本 `agent-recovery/v1`。
 - **版本判定**：本次只加可选字段、加 error code 枚举值（stop）与新 `$defs`，没有删除/改名/收紧既有 v1 帧的必填字段或语义；按 Alignment 02 "纯新增不 bump"，`protocol` 仍为 `agentprotocol/v1`。`recovery.format` 是单独命名空间，便于未来破坏性升级。
 - T17-G1 **仅记录**：正式 runner 的 Pi 运行用每次 run 的临时隔离目录（`mkdtemp`，放系统 tmp 而非仓库/旧树）；结束时 finally 删除；临时目录不写回快照，不共享全局 state。本次不实现。
 
@@ -63,7 +63,7 @@
 
 `duplicate_id`、`broken_link`、`tool_call_mismatch`、`stale_checkpoint` 已加入 Go `ClassOf`/schema error enum 与 TS STOP 集合。
 
-## 4. 共享样例（`examples/cases.json`，共 55 条；新增 17）
+## 4. 共享样例（`examples/cases.json`，共 55 条；按 5b2a084→3fbfdc9 name 差集新增 16 = 3 正 + 13 反，原 39 条均保留）
 
 - 正例：`snapshot_recovery_valid`（含多模态 asset 顺序、tool_call/result/receipt 配对、injected ids、checkpoint）、`snapshot_recovery_empty_valid`、`error_stale_checkpoint_stop_valid`。
 - 反例：`snapshot_recovery_duplicate_entry`、`snapshot_recovery_broken_parent_link`、`snapshot_recovery_unknown_leaf`、`snapshot_recovery_tool_result_mismatch`、`snapshot_recovery_duplicate_call`、`snapshot_recovery_stale_checkpoint_off_branch`、`snapshot_recovery_stale_checkpoint_ahead_of_confirmed_seq`、`snapshot_recovery_duplicate_injected_message`、`snapshot_recovery_injected_message_not_on_branch`、`snapshot_recovery_bad_format`、`snapshot_recovery_asset_missing_version`、`snapshot_recovery_user_role_unknown_field`、`snapshot_recovery_tool_args_not_object`。
