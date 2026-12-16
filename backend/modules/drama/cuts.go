@@ -254,9 +254,10 @@ func (m *dramaModule) checkOutputsReady(ctx context.Context, w api.Work, j api.J
 			continue
 		}
 		if res.AssetID == "" {
-			// The adapter has not attached the produced asset yet: wait for the
-			// next reconcile pass instead of recording an orphan clip.
-			return fmt.Errorf("%w: video output has no asset linkage yet", api.ErrDeferred)
+			// The Task adapter has not attached the produced asset identity yet.
+			// Do not block the job: the result still completes, and the
+			// materializer records no orphan cut for an unlinked resource.
+			continue
 		}
 		probe, err := m.media.Readable(ctx, w.OwnerUserID, resourceID)
 		if err != nil {
@@ -283,6 +284,9 @@ func (m *dramaModule) ComposeEpisode(ctx context.Context, caller api.Caller, wor
 		return
 	}
 	defer func() { err = finishWrite(err) }()
+	if m.renderer == nil {
+		return api.Cut{}, fmt.Errorf("%w: the real render executor is not wired", api.ErrUnavailable)
+	}
 	ep, err := m.episodeOf(ctx, w, episodeID)
 	if err != nil {
 		return api.Cut{}, err
