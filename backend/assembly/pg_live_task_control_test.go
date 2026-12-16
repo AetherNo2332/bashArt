@@ -321,4 +321,23 @@ BEGIN RAISE EXCEPTION 'pg-task-control-trigger-fail'; END; $$ LANGUAGE plpgsql`)
 	if changed, err := store.FinishCanceled(ctx, "pg-cancel-rollback", 1, "queued", "pg-user", "rollback", base); err != nil || !changed {
 		t.Fatalf("PG cancel after trigger removed changed=%v err=%v", changed, err)
 	}
+
+	// --- task incident facts for billing's refund rule (migration 00040) ---
+	now = base
+	insert(pgTaskControlDraft("pg-evidence-1", "workbench", "image", "canvas_image", base, base.Add(time.Hour)))
+	evClaim, ok, err := store.ClaimNext(ctx, "workbench", "", "", "worker-1", base, time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("PG evidence claim ok=%v err=%v", ok, err)
+	}
+	if err := store.FinishTask(ctx, "pg-evidence-1", "worker-1", evClaim.Lease.Epoch, taskapi.Completion{
+		Status: "failed", Error: "provider result could not be stored as assets",
+		ProviderSucceeded: true, ResultPersistenceFailed: true,
+	}, base.Add(time.Second)); err != nil {
+		t.Fatalf("PG evidence finish: %v", err)
+	}
+	evStatus, evRestored, evProviderSucceeded, evPersistenceFailed, evFound, err := store.TaskFactForOrder(ctx, "order-pg-evidence-1")
+	if err != nil || !evFound || evStatus != "failed" || evRestored || !evProviderSucceeded || !evPersistenceFailed {
+		t.Fatalf("PG evidence fact = status %q restored=%v providerSucceeded=%v persistenceFailed=%v found=%v err=%v",
+			evStatus, evRestored, evProviderSucceeded, evPersistenceFailed, evFound, err)
+	}
 }

@@ -58,12 +58,15 @@ func (s *taskFactSource) Facts(ctx context.Context, orderIDs []string) ([]billin
 	out := make([]billingapi.Incident, 0, len(orderIDs))
 	if s.task != nil {
 		for _, orderID := range orderIDs {
-			status, restored, found, err := s.task.TaskFactForOrder(ctx, orderID)
+			status, restored, providerSucceeded, persistenceFailed, found, err := s.task.TaskFactForOrder(ctx, orderID)
 			if err != nil {
 				return nil, err
 			}
 			if found {
-				out = append(out, billingapi.Incident{OrderID: orderID, TaskStatus: status, MediaRestored: restored})
+				out = append(out, billingapi.Incident{
+					OrderID: orderID, TaskStatus: status, MediaRestored: restored,
+					ProviderSucceeded: providerSucceeded, ResultPersistenceFailed: persistenceFailed,
+				})
 			}
 		}
 	}

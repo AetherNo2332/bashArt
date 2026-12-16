@@ -84,6 +84,13 @@ func (m *Module) Snapshot(ctx context.Context, principal api.Principal, taskID s
 	return m.view.Snapshot(ctx, principal, taskID)
 }
 
+// InFlight lists the caller's non-terminal tasks for one target. Nil error
+// with an empty slice is clear, a non-empty slice is occupied and any error
+// is unknown (callers must fail closed and never treat it as clear).
+func (m *Module) InFlight(ctx context.Context, principal api.Principal, target api.Target) ([]api.TaskSnapshot, error) {
+	return m.view.InFlight(ctx, principal, target)
+}
+
 // CancelTask is the single authorized cancellation entry. The consuming
 // domain's owner fact and identity permission are re-checked on every call;
 // the task store applies the compare-and-set state rule.
@@ -141,15 +148,23 @@ func (m *Module) FailClaimed(ctx context.Context, lease api.Lease, status, reaso
 	if status == "" {
 		status = "failed"
 	}
+	return m.FailClaimedWithEvidence(ctx, lease, api.Completion{Status: status, Error: reason})
+}
+
+// FailClaimedWithEvidence stores a failed/canceled terminal task carrying the
+// worker's incident facts (provider succeeded, result persistence failed).
+// Billing's refund rule consumes those facts through TaskFactForOrder; Task
+// itself never refunds.
+func (m *Module) FailClaimedWithEvidence(ctx context.Context, lease api.Lease, completion api.Completion) error {
 	return m.execution.Apply(ctx, execution.Command{
 		Kind: "fail", TaskID: lease.TaskID, WorkerID: lease.WorkerID,
-		Completion: api.Completion{Status: status, Error: reason},
+		Completion: completion,
 	})
 }
 
 // TaskFactForOrder returns the durable task evidence billing's refund scanner
 // asks for. A missing order has found=false and is not refund evidence.
-func (m *Module) TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, found bool, err error) {
+func (m *Module) TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error) {
 	return m.store.TaskFactForOrder(ctx, orderID)
 }
 

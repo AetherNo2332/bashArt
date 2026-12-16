@@ -45,6 +45,38 @@ type Store interface {
 // assembly adapter submits a normal task for one review step and reads the
 // normal task snapshot; critique runs no task queue of its own, selects no
 // provider, computes no price and never settles or refunds a charge.
+//
+// Adapter requirements against the final A signatures (do not change this
+// package for wiring; every extra task field is supplied by the adapter):
+//
+//   - SubmitStep → capability/task api.ControlPlane.SubmitForPrincipal with an
+//     ordinary api.Submission. The domain supplies StepSubmission.JobID (use as
+//     BusinessRef and/or Metadata), StepID (use as Target.ID; Target.Kind and
+//     ConsumerKind are the adapter/main's registered business identifiers),
+//     OwnerUserID (task api.Principal: OwnerKind "user", UserID, Actor), Kind,
+//     Dimension, the stable IdempotencyKey (must be passed through unchanged so
+//     a replayed step admission returns the same task), Fingerprint and
+//     RubricVersion (metadata), Prompt, References, and MaxChargeMicrocredits
+//     (Intent.MaxChargeMicrocredits). Capability, Model and Operation are fixed
+//     by the adapter/main from the workload's generation capability profile:
+//     critique never picks a provider or decides model capability. Reference
+//     mapping: StepReference.InputID is the pinned AssetVersion.ID; assembly
+//     resolves it to the ordinary task api.Reference{ResourceID, Kind, Role}.
+//     Return StepHandle{TaskID: Handle.TaskID, OrderID: Handle.OrderID,
+//     Status: normalized api.Task* state, Replayed: Handle.Replayed}.
+//   - StepState → ControlPlane.Snapshot(principal, taskID); the mechanical
+//     mapping of api.TaskSnapshot fields is documented on StepState.
+//   - CancelStep → ControlPlane.CancelTask(principal, taskID, reason) with a
+//     stable non-empty reason such as "critique_review_canceled"; the Handle/
+//     error mapping is documented on StepCancelResult. A running task with a
+//     live lease answers running+CancelRequested and is not terminal yet.
+//     The adapter must not translate "running with cancel requested" into
+//     Canceled=true; otherwise the review would stop reconciling the task.
+//   - Principal: the assembly converts api.Caller to task api.Principal at the
+//     contract boundary (OwnerKind "user"; UserID=caller.UserID; Actor=user).
+//     A missing/denied principal is an error; the domain never fabricates one.
+//   - Big-int accounting stays in task/billing: the adapter passes Usage
+//     through task settlement and never lets critique read charged amounts.
 type StepTasks interface {
 	SubmitStep(ctx context.Context, caller Caller, submission StepSubmission) (StepHandle, error)
 	StepState(ctx context.Context, caller Caller, taskID string) (StepState, error)

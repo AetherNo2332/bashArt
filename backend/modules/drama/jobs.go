@@ -14,11 +14,16 @@ import (
 
 // EnqueueJob adds one queued unit of production work. Dependencies, priority
 // and the frozen input hash are persisted; no generation happens here.
-func (m *dramaModule) EnqueueJob(ctx context.Context, caller api.Caller, req api.EnqueueJobRequest) (api.Job, error) {
+func (m *dramaModule) EnqueueJob(ctx context.Context, caller api.Caller, req api.EnqueueJobRequest) (out api.Job, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionProduce, req.EpisodeID, true)
 	if err != nil {
 		return api.Job{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionProduce)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	if err := schedule.ValidateKind(req.Kind); err != nil {
 		return api.Job{}, err
 	}
@@ -116,11 +121,16 @@ func (m *dramaModule) sampleGateState(ctx context.Context, w api.Work, episodes 
 // versions through Assets, asks Task for a quote, checks balance through
 // Wallet, and only then submits the task with a stable idempotency key.
 // Insufficient balance pauses the work before any further job is submitted.
-func (m *dramaModule) Dispatch(ctx context.Context, caller api.Caller, workID string) (api.DispatchResult, error) {
+func (m *dramaModule) Dispatch(ctx context.Context, caller api.Caller, workID string) (out api.DispatchResult, err error) {
 	w, err := m.loadWork(ctx, caller, workID, api.ActionProduce, "", true)
 	if err != nil {
 		return api.DispatchResult{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionProduce)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	res := api.DispatchResult{WorkID: w.ID, Planned: []string{}, Items: []api.DispatchItem{}}
 	if w.Status != api.WorkRunning {
 		return res, nil
@@ -284,11 +294,16 @@ func (m *dramaModule) Dispatch(ctx context.Context, caller api.Caller, workID st
 // and billing order. It refuses stale input receipts, deduplicates identical
 // terminal receipts, defers until billing is settled and the tail frame is
 // ready, and only then advances the job to succeeded/failed.
-func (m *dramaModule) ApplyJobResult(ctx context.Context, caller api.Caller, req api.JobResultRequest) (api.JobResultOutcome, error) {
+func (m *dramaModule) ApplyJobResult(ctx context.Context, caller api.Caller, req api.JobResultRequest) (out api.JobResultOutcome, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionProduce, "", true)
 	if err != nil {
 		return api.JobResultOutcome{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionProduce)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	j, err := m.store.Job(ctx, req.JobID)
 	if err != nil {
 		return api.JobResultOutcome{}, err
@@ -441,11 +456,16 @@ func (m *dramaModule) enqueueRetry(ctx context.Context, w api.Work, old api.Job,
 
 // RetryShot retries only the failed/canceled job of one shot; other shots of
 // the episode are not touched.
-func (m *dramaModule) RetryShot(ctx context.Context, caller api.Caller, workID, shotID string) (api.Job, error) {
+func (m *dramaModule) RetryShot(ctx context.Context, caller api.Caller, workID, shotID string) (out api.Job, err error) {
 	w, err := m.loadWork(ctx, caller, workID, api.ActionProduce, "", true)
 	if err != nil {
 		return api.Job{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionProduce)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	sh, err := m.store.Shot(ctx, shotID)
 	if err != nil {
 		return api.Job{}, err
@@ -476,11 +496,16 @@ func (m *dramaModule) RetryShot(ctx context.Context, caller api.Caller, workID, 
 
 // RetryJob retries one failed/canceled job as a new attempt with a new
 // idempotency key.
-func (m *dramaModule) RetryJob(ctx context.Context, caller api.Caller, workID, jobID string) (api.Job, error) {
+func (m *dramaModule) RetryJob(ctx context.Context, caller api.Caller, workID, jobID string) (out api.Job, err error) {
 	w, err := m.loadWork(ctx, caller, workID, api.ActionProduce, "", true)
 	if err != nil {
 		return api.Job{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionProduce)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	old, err := m.store.Job(ctx, jobID)
 	if err != nil {
 		return api.Job{}, err
@@ -504,7 +529,7 @@ func (m *dramaModule) RetryJob(ctx context.Context, caller api.Caller, workID, j
 // ReconcileWork re-reads the task/billing snapshot of every running job and
 // applies terminal results. Deferred jobs stay running.
 func (m *dramaModule) ReconcileWork(ctx context.Context, caller api.Caller, workID string) ([]api.JobResultOutcome, error) {
-	w, err := m.loadWork(ctx, caller, workID, api.ActionProduce, "", true)
+	w, err := m.loadWork(ctx, caller, workID, api.ActionProduce, "", false)
 	if err != nil {
 		return nil, err
 	}

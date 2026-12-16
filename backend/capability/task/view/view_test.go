@@ -11,10 +11,18 @@ import (
 type fakeStore struct {
 	snapshot api.TaskSnapshot
 	err      error
+	inFlight []api.TaskSnapshot
 }
 
 func (s *fakeStore) ReadTask(context.Context, string) (api.TaskSnapshot, error) {
 	return s.snapshot, s.err
+}
+
+func (s *fakeStore) ListInFlightByTarget(context.Context, string, string, string) ([]api.TaskSnapshot, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.inFlight, nil
 }
 
 type fakeBilling struct {
@@ -90,4 +98,30 @@ func TestSnapshot_RefundedFailedMediaRecoveryCannotAutomaticallyRetry(t *testing
 		}
 	}
 	t.Fatal("failed snapshot has no retry action explaining the gate")
+}
+
+func TestInFlight_ReturnsOccupancyAndFailsClosed(t *testing.T) {
+	svc, store, _ := viewFixture()
+	principal := api.Principal{UserID: "user-1", OwnerKind: "user"}
+	target := api.Target{Kind: "workbench", ID: "user-1"}
+	store.inFlight = []api.TaskSnapshot{{ID: "task-running", Execution: api.Execution{Status: "running"}}}
+	got, err := svc.InFlight(context.Background(), principal, target)
+	if err != nil || len(got) != 1 || got[0].ID != "task-running" {
+		t.Fatalf("occupied in-flight = %+v err=%v", got, err)
+	}
+	store.inFlight = nil
+	got, err = svc.InFlight(context.Background(), principal, target)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("clear in-flight = %+v err=%v, want non-nil empty", got, err)
+	}
+	store.err = errors.New("store unavailable")
+	if _, err := svc.InFlight(context.Background(), principal, target); err == nil {
+		t.Fatal("in-flight store error was treated as clear")
+	}
+	if _, err := svc.InFlight(context.Background(), principal, api.Target{}); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("blank target err=%v", err)
+	}
+	if _, err := svc.InFlight(context.Background(), api.Principal{}, target); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("blank principal err=%v", err)
+	}
 }
