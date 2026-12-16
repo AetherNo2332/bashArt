@@ -14,9 +14,10 @@ import (
 // AgentRuntime is the S4 wiring attached to the shared M1 platform graph: the
 // agent store, the Task lease adapter and the /internal-agent HTTP handler.
 type AgentRuntime struct {
-	Store   *agentstore.S
-	Leases  *tasklease.T
-	Handler *workerhttp.Handler
+	Store      *agentstore.S
+	Leases     *tasklease.T
+	Handler    *workerhttp.Handler
+	Dispatcher *workerhttp.Dispatcher
 }
 
 // AttachAgent builds the S4 agent runtime on the platform's existing DB, Task
@@ -56,5 +57,37 @@ func AttachAgent(p *Platform, deps PlatformDeps, authenticate func(ctx context.C
 		return nil, fmt.Errorf("assembly: agent HTTP: %w", err)
 	}
 	handler.Register(p.Routes)
-	return &AgentRuntime{Store: st, Leases: leases, Handler: handler}, nil
+	dispatcher, err := workerhttp.NewDispatcher(workerhttp.DispatcherDeps{
+		Store: st, Now: sd.Now, NewID: sd.NewID,
+		TaskPrincipal:      p.Workbench.Slice1.Identity.TaskPrincipal,
+		SubmitControlLease: p.Workbench.Task.SubmitControlLease,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("assembly: agent dispatcher: %w", err)
+	}
+	return &AgentRuntime{Store: st, Leases: leases, Handler: handler, Dispatcher: dispatcher}, nil
+}
+
+// RunDispatchLoop ticks the dispatcher on a fixed interval until ctx is done.
+// The controller starts it next to the other consumer workers; a tick error is
+// returned (the caller decides whether to report/restart).
+func (a *AgentRuntime) RunDispatchLoop(ctx context.Context, interval time.Duration) error {
+	if a == nil || a.Dispatcher == nil {
+		return errors.New("assembly: AgentRuntime has no dispatcher")
+	}
+	if interval <= 0 {
+		interval = time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if _, err := a.Dispatcher.Tick(ctx, 20); err != nil {
+				return err
+			}
+		}
+	}
 }
