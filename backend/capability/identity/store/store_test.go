@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/identity/api"
+	"bashart/backend/foundation/tx"
 )
 
 type fakeRows struct {
@@ -72,7 +73,7 @@ type fakeDB struct {
 	execErr     error
 	defaultRows int64
 	tx          *fakeTx
-	inTxCalls   int
+	atomicCalls int
 }
 
 func (f *fakeDB) nextAffected() int64 {
@@ -105,8 +106,10 @@ func (f *fakeDB) Query(_ context.Context, statement string, args ...any) (Rows, 
 	return f.nextRows()
 }
 
-func (f *fakeDB) InTx(_ context.Context, fn func(tx Tx) error) error {
-	f.inTxCalls++
+// Atomic lets the fake act as its own transaction and hand the callback a
+// fakeTx, matching the shared tx.DB port.
+func (f *fakeDB) Atomic(_ context.Context, fn func(tx.Tx) error) error {
+	f.atomicCalls++
 	f.tx = &fakeTx{db: f}
 	return fn(f.tx)
 }
@@ -133,7 +136,7 @@ func TestNew_ValidatesPortAndDialect(t *testing.T) {
 	if err != nil || s.dialect != Postgres {
 		t.Fatalf("default dialect = %v, %v", s.dialect, err)
 	}
-	if WrapSQL(nil, SQLite) == nil {
+	if WrapSQL(nil) == nil {
 		t.Fatal("WrapSQL returned nil")
 	}
 }
@@ -188,8 +191,8 @@ func TestCreateFirstAdmin_IsOneConditionalInsertUnderPostgresLock(t *testing.T) 
 	if !created {
 		t.Fatal("created = false with one affected row")
 	}
-	if db.inTxCalls != 1 {
-		t.Fatalf("tx calls = %d", db.inTxCalls)
+	if db.atomicCalls != 1 {
+		t.Fatalf("tx calls = %d", db.atomicCalls)
 	}
 	if len(db.tx.execs) != 2 {
 		t.Fatalf("tx statements = %d", len(db.tx.execs))
@@ -275,8 +278,8 @@ func TestUpdate_RevokesSessionsInTheSameTransaction(t *testing.T) {
 	if revoked != 3 {
 		t.Fatalf("revoked = %d", revoked)
 	}
-	if db.inTxCalls != 1 || len(db.tx.execs) != 2 {
-		t.Fatalf("tx calls = %d statements = %d", db.inTxCalls, len(db.tx.execs))
+	if db.atomicCalls != 1 || len(db.tx.execs) != 2 {
+		t.Fatalf("tx calls = %d statements = %d", db.atomicCalls, len(db.tx.execs))
 	}
 	if !strings.HasPrefix(db.tx.execs[1], "DELETE FROM auth_sessions WHERE user_id = ") {
 		t.Fatalf("second statement is not the session purge: %s", db.tx.execs[1])

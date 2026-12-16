@@ -75,7 +75,7 @@ func newFlowHarnessWith(t *testing.T, provider api.Provider) *flowHarness {
 		t.Fatalf("apply migrations: %v", err)
 	}
 	st, err := identitystore.New(identitystore.Deps{
-		DB:      identitystore.WrapSQL(conn, identitystore.SQLite),
+		DB:      identitystore.WrapSQL(conn),
 		Dialect: identitystore.SQLite,
 	})
 	if err != nil {

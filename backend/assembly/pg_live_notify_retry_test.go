@@ -43,7 +43,7 @@ func newPGNotifyFixture(t *testing.T) *pgNotifyFixture {
 	g := newPGGraph(t)
 	f := &pgNotifyFixture{t: t, ctx: context.Background(), graph: g, now: g.now, gateway: &notifyGateway{fail: errors.New("provider timeout")}}
 	store, err := billingstore.New(billingstore.Deps{
-		DB: billingstore.WrapSQL(g.db, billingstore.Postgres), Dialect: billingstore.Postgres, Now: f.nowFn,
+		DB: billingstore.WrapSQL(g.db), Dialect: billingstore.Postgres, Now: f.nowFn,
 	})
 	if err != nil {
 		t.Fatalf("billing store for notification retry: %v", err)

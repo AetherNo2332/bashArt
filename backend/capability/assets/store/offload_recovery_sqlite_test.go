@@ -126,7 +126,7 @@ func newSQLiteFixtureWithLocal(t *testing.T, local *diskLocal) *sqliteFixture {
 	}
 	fake, deps := contracttest.NewFake()
 	st, err := assetstore.New(assetstore.Deps{
-		DB:      assetstore.WrapSQL(db, assetstore.SQLite),
+		DB:      assetstore.WrapSQL(db),
 		Dialect: assetstore.SQLite,
 		Now:     fake.Now,
 	})

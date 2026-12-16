@@ -109,7 +109,7 @@ func newMaintenanceGraph(t *testing.T) *maintenanceGraph {
 	g.graph = graph
 
 	store, err := assetsstore.New(assetsstore.Deps{
-		DB:      assetsstore.WrapSQL(db, assetsstore.SQLite),
+		DB:      assetsstore.WrapSQL(db),
 		Dialect: assetsstore.SQLite,
 		Now:     g.nowFn,
 	})
@@ -187,7 +187,7 @@ type maintenanceBillingOptions struct {
 func (g *maintenanceGraph) useBillingModule(t *testing.T, opts maintenanceBillingOptions) *billing.Module {
 	t.Helper()
 	store, err := billingstore.New(billingstore.Deps{
-		DB:      billingstore.WrapSQL(g.db, billingstore.SQLite),
+		DB:      billingstore.WrapSQL(g.db),
 		Dialect: billingstore.SQLite,
 		Now:     g.nowFn,
 	})

@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"bashart/backend/foundation/sqltext"
 )
 
 //go:embed *.sql
@@ -126,30 +128,15 @@ func parseDialect(raw string) (sqlDialect, error) {
 	}
 }
 
-// rebind converts portable `?` placeholders to Postgres `$n`. It lives in
-// migrations on purpose: the package owns its SQL and must not import another
-// capability's internal query helper. Only the ledger INSERT binds arguments;
-// the embedded DDL is literal SQL and is executed verbatim.
-func rebind(statement string, d sqlDialect) string {
-	if d != dialectPostgres {
-		return statement
+// ledgerInsertSQL rebinds the one argument-bearing migration statement through
+// the shared pure SQL text rule. The embedded DDL stays literal and is executed
+// verbatim.
+func ledgerInsertSQL(d sqlDialect) string {
+	if d == dialectPostgres {
+		return sqltext.Rebind(ledgerInsertTemplate, string(sqltext.Postgres))
 	}
-	var b strings.Builder
-	b.Grow(len(statement) + 8)
-	next := 1
-	for i := 0; i < len(statement); i++ {
-		if statement[i] != '?' {
-			b.WriteByte(statement[i])
-			continue
-		}
-		b.WriteByte('$')
-		b.WriteString(strconv.Itoa(next))
-		next++
-	}
-	return b.String()
+	return sqltext.Rebind(ledgerInsertTemplate, string(sqltext.SQLite))
 }
-
-func ledgerInsertSQL(d sqlDialect) string { return rebind(ledgerInsertTemplate, d) }
 
 // applyPlan is the dialect decision in one value, so tests can pin the
 // Postgres-only advisory lock and isolation choice without a live server.

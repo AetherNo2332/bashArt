@@ -18,6 +18,7 @@ import (
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/store/internal/query"
+	"bashart/backend/foundation/tx"
 )
 
 // payment_notifications.status vocabulary owned by this adapter.
@@ -95,7 +96,7 @@ func (s *S) RecordNotificationFailure(ctx context.Context, id string, notificati
 		status = notificationStatusExhausted
 		next = ""
 	}
-	write := func(tx DB) error {
+	write := func(tx tx.Tx) error {
 		// Lock the existing row on Postgres so two writers for the same event
 		// serialize their updates. A missing row cannot be locked, so the
 		// insert race is handled below by retrying the whole transaction.

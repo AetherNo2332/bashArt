@@ -223,7 +223,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 func wireAudit(db *sql.DB, dialect string, now func() time.Time, newID func() (string, error),
 	authorize func(context.Context, *http.Request) (string, error)) (*audit.Module, http.Handler, error) {
 	store, err := auditstore.New(auditstore.Deps{
-		DB:      auditstore.WrapSQL(db, auditstore.Dialect(dialect)),
+		DB:      auditstore.WrapSQL(db),
 		Dialect: auditstore.Dialect(dialect),
 	})
 	if err != nil {
@@ -244,7 +244,7 @@ func wireAudit(db *sql.DB, dialect string, now func() time.Time, newID func() (s
 func wirePolicysettings(db *sql.DB, dialect string, now func() time.Time, newID func() (string, error), audit *audit.Module,
 	authorize func(context.Context, *http.Request) (string, error)) (*policysettings.Module, http.Handler, error) {
 	store, err := policystore.New(policystore.Deps{
-		DB:      policystore.WrapSQL(db, policystore.Dialect(dialect)),
+		DB:      policystore.WrapSQL(db),
 		Dialect: policystore.Dialect(dialect),
 	})
 	if err != nil {
@@ -286,7 +286,7 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.identity", "IdentityDeps.Providers must contain at least one provider")
 	}
 	store, err := identitystore.New(identitystore.Deps{
-		DB:      identitystore.WrapSQL(deps.DB, identitystore.Dialect(dialect)),
+		DB:      identitystore.WrapSQL(deps.DB),
 		Dialect: identitystore.Dialect(dialect),
 	})
 	if err != nil {
@@ -345,7 +345,7 @@ func wireAssets(deps Slice1Deps, dialect string, now func() time.Time, newID fun
 		refs = noReferences{}
 	}
 	store, err := assetstore.New(assetstore.Deps{
-		DB:      assetstore.WrapSQL(deps.DB, assetstore.Dialect(dialect)),
+		DB:      assetstore.WrapSQL(deps.DB),
 		Dialect: assetstore.Dialect(dialect),
 	})
 	if err != nil {
@@ -511,7 +511,7 @@ func OAuthProviders(rawJSON string) ([]identityapi.Provider, string, error) {
 // the live identity session is the only source of a caller or an administrator.
 func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), auth *identity.Module, policy *policysettings.Module, audit *audit.Module) (*billing.Module, http.Handler, error) {
 	store, err := billingstore.New(billingstore.Deps{
-		DB:       billingstore.WrapSQL(deps.DB, billingstore.Dialect(dialect)),
+		DB:       billingstore.WrapSQL(deps.DB),
 		Dialect:  billingstore.Dialect(dialect),
 		Now:      now,
 		Location: deps.Billing.Location,

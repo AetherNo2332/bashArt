@@ -1,10 +1,10 @@
-// Package query holds the pure SQL helpers of the identity store: placeholder
-// rebinding, the fixed-width timestamp codec and the boolean decoder.
+// Package query holds the pure SQL helpers of the identity store: the
+// fixed-width timestamp codec and the boolean decoder. Placeholder rebinding is
+// the shared foundation/sqltext rule, not a local copy.
 package query
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -13,26 +13,6 @@ import (
 // lexicographic order equals chronological order, so expires_at bounds can be
 // compared in SQL as text.
 const Layout = "2006-01-02T15:04:05.000Z"
-
-// Rebind converts portable `?` placeholders to Postgres `$n`. SQLite keeps `?`.
-func Rebind(statement, dialect string) string {
-	if dialect != "postgres" {
-		return statement
-	}
-	var b strings.Builder
-	b.Grow(len(statement) + 8)
-	n := 1
-	for i := 0; i < len(statement); i++ {
-		if statement[i] != '?' {
-			b.WriteByte(statement[i])
-			continue
-		}
-		b.WriteByte('$')
-		b.WriteString(strconv.Itoa(n))
-		n++
-	}
-	return b.String()
-}
 
 // Time renders a timestamp for a TEXT column (zero time becomes the empty
 // string, which the column stores as "").

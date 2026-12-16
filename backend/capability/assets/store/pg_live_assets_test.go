@@ -86,7 +86,7 @@ func TestPG_Live_Assets(t *testing.T) {
 	fake, deps := contracttest.NewFake()
 	fake.States["u1"] = contracttest.State{Granted: 1 << 30}
 	st, err := assetstore.New(assetstore.Deps{
-		DB:      assetstore.WrapSQL(db, assetstore.Postgres),
+		DB:      assetstore.WrapSQL(db),
 		Dialect: assetstore.Postgres,
 		Now:     fake.Now,
 	})

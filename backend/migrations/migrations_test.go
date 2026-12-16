@@ -241,16 +241,6 @@ func TestLedgerInsert_RebindsPostgresPlaceholders(t *testing.T) {
 	}
 }
 
-func TestRebind_OnlyPostgresRewritesPlaceholders(t *testing.T) {
-	const statement = `SELECT ?, ? FROM t WHERE a = ?`
-	if got, want := rebind(statement, dialectPostgres), `SELECT $1, $2 FROM t WHERE a = $3`; got != want {
-		t.Fatalf("rebind postgres = %q, want %q", got, want)
-	}
-	if got := rebind(statement, dialectSQLite); got != statement {
-		t.Fatalf("rebind sqlite = %q, want the statement unchanged", got)
-	}
-}
-
 // A Postgres starter must take the transaction-scoped advisory lock before
 // reading the ledger (the xact lock is only released on COMMIT/ROLLBACK), and
 // must read at READ COMMITTED so the ledger read after the lock sees what the

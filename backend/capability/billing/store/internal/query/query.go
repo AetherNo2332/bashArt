@@ -1,21 +1,16 @@
 // Package query holds the pure SQL-building helpers of the billing store:
-// placeholder rebinding, money/time encoding and the WHERE fragments. It knows
-// nothing about a live database, so every rule here is table-driveable.
+// money/time encoding, boolean binding and the WHERE fragments. Placeholder
+// rebinding and dialect names are the shared foundation/sqltext vocabulary, not
+// local copies. It knows nothing about a live database.
 package query
 
 import (
 	"fmt"
 	"math/big"
-	"strconv"
 	"strings"
 	"time"
-)
 
-// Dialect names understood by the builders. They are the wire values of
-// store.Dialect, repeated here so this package stays dependency-free.
-const (
-	Postgres = "postgres"
-	SQLite   = "sqlite"
+	"bashart/backend/foundation/sqltext"
 )
 
 // LockClause is the Postgres row-lock suffix of a critical read. SQLite has no
@@ -23,34 +18,14 @@ const (
 // never rendered for it.
 const LockClause = " FOR UPDATE"
 
-// Rebind converts portable `?` placeholders to Postgres `$n`. SQLite keeps `?`.
-func Rebind(statement, dialect string) string {
-	if dialect != Postgres {
-		return statement
-	}
-	var b strings.Builder
-	b.Grow(len(statement) + 8)
-	n := 1
-	for i := 0; i < len(statement); i++ {
-		if statement[i] != '?' {
-			b.WriteByte(statement[i])
-			continue
-		}
-		b.WriteByte('$')
-		b.WriteString(strconv.Itoa(n))
-		n++
-	}
-	return b.String()
-}
-
 // LockRow renders the statement of a critical read in full: placeholders are
 // rebound for the dialect and, on Postgres only, the row-lock clause is
 // appended. One function covers both halves so a test can assert the exact
 // statement a dialect receives; SQLite must never see FOR UPDATE (it has no row
 // locks, and a write transaction is already serialized by the database lock).
 func LockRow(statement, dialect string) string {
-	rebound := Rebind(statement, dialect)
-	if dialect != Postgres {
+	rebound := sqltext.Rebind(statement, dialect)
+	if dialect != string(sqltext.Postgres) {
 		return rebound
 	}
 	return rebound + LockClause
@@ -92,7 +67,7 @@ func ParseTime(raw string) (time.Time, error) {
 
 // Bool encodes a boolean for the active dialect.
 func Bool(value bool, dialect string) any {
-	if dialect == Postgres {
+	if dialect == string(sqltext.Postgres) {
 		if value {
 			return "TRUE"
 		}
@@ -110,11 +85,7 @@ func In(column string, count int) (string, []any) {
 	if count <= 0 {
 		return "1 = 0", nil
 	}
-	placeholders := make([]string, count)
-	for i := range placeholders {
-		placeholders[i] = "?"
-	}
-	return column + " IN (" + strings.Join(placeholders, ", ") + ")", nil
+	return column + " IN (" + sqltext.Placeholders(count) + ")", nil
 }
 
 // AnyArgs returns the raw arguments of a []string for an IN clause.
@@ -124,16 +95,4 @@ func AnyArgs(values []string) []any {
 		args[i] = value
 	}
 	return args
-}
-
-// Placeholders joins n `?` markers.
-func Placeholders(n int) string {
-	if n <= 0 {
-		return ""
-	}
-	parts := make([]string, n)
-	for i := range parts {
-		parts[i] = "?"
-	}
-	return strings.Join(parts, ", ")
 }

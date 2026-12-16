@@ -57,7 +57,7 @@ func TestPG_Live_IdentityOIDCCompleteAndSubjectRoundTrip(t *testing.T) {
 		t.Fatalf("apply migrations on postgres: %v", err)
 	}
 	st, err := identitystore.New(identitystore.Deps{
-		DB:      identitystore.WrapSQL(db, identitystore.Postgres),
+		DB:      identitystore.WrapSQL(db),
 		Dialect: identitystore.Postgres,
 	})
 	if err != nil {

@@ -5,7 +5,7 @@
 //
 // Two invariants need more than one statement and therefore a transaction:
 // session issuance takes the account row lock before inserting, and a credential
-// rotation writes the account row and purges every session in one unit. InTx is
+// rotation writes the account row and purges every session in one unit. Atomic is
 // the port for exactly those two.
 package store
 
@@ -19,52 +19,37 @@ import (
 
 	"bashart/backend/capability/identity/api"
 	"bashart/backend/capability/identity/store/internal/query"
+	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/tx"
 )
 
-// Dialect selects the placeholder style and the locking statement.
-type Dialect string
+// Dialect selects the placeholder style and the locking statement. It is the
+// shared pure foundation/sqltext vocabulary, aliased here so this store's Deps
+// surface keeps its package-local name.
+type Dialect = sqltext.Dialect
 
 // The supported dialects.
 const (
-	Postgres Dialect = "postgres"
-	SQLite   Dialect = "sqlite"
+	Postgres = sqltext.Postgres
+	SQLite   = sqltext.SQLite
 )
 
 // maxCodeAttempts mirrors the verification policy: a store-level guard so even a
 // racing caller cannot exceed the attempt budget.
 const maxCodeAttempts = 5
 
-// Rows is the narrow read port (satisfied by *sql.Rows).
-type Rows interface {
-	Next() bool
-	Scan(dest ...any) error
-	Err() error
-	Close() error
-}
-
-// Tx is the transaction-scoped subset of DB.
-type Tx interface {
-	Exec(ctx context.Context, statement string, args ...any) (int64, error)
-	Query(ctx context.Context, statement string, args ...any) (Rows, error)
-}
-
-// DB is the narrow persistence port. InTx runs fn inside one transaction and
-// rolls back when fn fails.
-type DB interface {
-	Exec(ctx context.Context, statement string, args ...any) (int64, error)
-	Query(ctx context.Context, statement string, args ...any) (Rows, error)
-	InTx(ctx context.Context, fn func(tx Tx) error) error
-}
+// Rows is the neutral row cursor (satisfied by *sql.Rows).
+type Rows = tx.Rows
 
 // Deps is the store's complete dependency statement.
 type Deps struct {
-	DB      DB
+	DB      tx.DB
 	Dialect Dialect
 }
 
 // S is the identity store.
 type S struct {
-	db      DB
+	db      tx.DB
 	dialect Dialect
 }
 
@@ -165,7 +150,7 @@ func (s *S) Create(ctx context.Context, user api.User) error {
 // concurrent registrations across instances still yield exactly one admin.
 func (s *S) CreateFirstAdmin(ctx context.Context, user api.User) (bool, error) {
 	inserted := false
-	err := s.inTx(ctx, func(tx Tx) error {
+	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
 		if s.dialect == Postgres {
 			// A transaction-scoped advisory lock makes the check-then-insert
 			// serializable across instances without a table-wide lock.
@@ -198,7 +183,7 @@ func (s *S) CreateFirstAdmin(ctx context.Context, user api.User) (bool, error) {
 // concurrent writer won), a missing account is api.ErrUnauthenticated.
 func (s *S) Update(ctx context.Context, user, snapshot api.User, revokeSessions bool) (int64, error) {
 	revoked := int64(0)
-	err := s.inTx(ctx, func(tx Tx) error {
+	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
 		statement := s.rebind(`UPDATE users SET username = ?, email = ?, phone = ?,
 			email_verified_at = ?, phone_verified_at = ?, display_name = ?, avatar_mode = ?,
 			avatar_preset = ?, avatar_version = ?, avatar_object_key = ?, role = ?, status = ?,
@@ -251,7 +236,7 @@ func (s *S) Update(ctx context.Context, user, snapshot api.User, revokeSessions 
 // mint a session for the old credential. A missing account or a changed
 // snapshot is api.ErrUnauthenticated (sign in again).
 func (s *S) Issue(ctx context.Context, session api.Session) error {
-	return s.inTx(ctx, func(tx Tx) error {
+	return s.db.Atomic(ctx, func(tx tx.Tx) error {
 		expected := session.User
 		if expected.Status != "active" {
 			// The snapshot itself must say active: a suspended account can never
@@ -508,7 +493,7 @@ func (s *S) userBy(ctx context.Context, statement string, args ...any) (api.User
 // rowExists runs a COUNT(*) query through the transaction's own port. It is the
 // only extra read Update needs to tell a vanished account apart from a lost CAS
 // race after an UPDATE matched no row.
-func rowExists(ctx context.Context, tx Tx, statement string, args ...any) (bool, error) {
+func rowExists(ctx context.Context, tx tx.Tx, statement string, args ...any) (bool, error) {
 	rows, err := tx.Query(ctx, statement, args...)
 	if err != nil {
 		return false, err
@@ -660,7 +645,7 @@ func updateUserArgs(user api.User, dialect string) []any {
 	}
 }
 
-func (s *S) rebind(statement string) string { return query.Rebind(statement, string(s.dialect)) }
+func (s *S) rebind(statement string) string { return sqltext.Rebind(statement, string(s.dialect)) }
 
 func (s *S) exec(ctx context.Context, statement string, args ...any) (int64, error) {
 	return s.db.Exec(ctx, s.rebind(statement), args...)
@@ -668,10 +653,6 @@ func (s *S) exec(ctx context.Context, statement string, args ...any) (int64, err
 
 func (s *S) query(ctx context.Context, statement string, args ...any) (Rows, error) {
 	return s.db.Query(ctx, s.rebind(statement), args...)
-}
-
-func (s *S) inTx(ctx context.Context, fn func(tx Tx) error) error {
-	return s.db.InTx(ctx, fn)
 }
 
 // userColumnNames is the writable column list: plain identifiers only, because
@@ -695,13 +676,13 @@ const insertUserSQL = `INSERT INTO users (` + userColumnNames + `)
 const codeColumns = `id, user_id, session_id, target, channel, purpose, code_hash,
 	credential_hash, attempts, expires_at, COALESCE(used_at, ''), created_at`
 
-// sqlDB adapts *sql.DB to the DB port. Drivers are registered by cmd/, never here.
-type sqlDB struct {
-	conn *sql.DB
-}
+// sqlDB adapts *sql.DB to the neutral store port. It is local by design:
+// foundation may not import database/sql, so each store owns this small
+// adapter (see backend/ARCHITECTURE.md). Drivers are registered by cmd/, never here.
+type sqlDB struct{ conn *sql.DB }
 
 // WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB, dialect Dialect) DB { return &sqlDB{conn: conn} }
+func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
 
 func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
 	result, err := s.conn.ExecContext(ctx, statement, args...)
@@ -715,31 +696,40 @@ func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (Rows,
 	return s.conn.QueryContext(ctx, statement, args...)
 }
 
-func (s *sqlDB) InTx(ctx context.Context, fn func(tx Tx) error) error {
-	tx, err := s.conn.BeginTx(ctx, nil)
+// Atomic runs fn inside one transaction: commit only when fn returns nil,
+// rollback otherwise. The closure receives the neutral transaction view, so
+// identity's writes and any caller then-hook share one unit of work.
+func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
+	txn, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if err := fn(sqlTx{tx: tx}); err != nil {
-		_ = tx.Rollback()
+	if err := fn(&sqlTx{tx: txn}); err != nil {
+		_ = txn.Rollback()
 		return err
 	}
-	return tx.Commit()
+	return txn.Commit()
 }
 
+// sqlTx is the transactional handle satisfied by *sql.Tx.
 type sqlTx struct{ tx *sql.Tx }
 
-func (t sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := t.tx.ExecContext(ctx, statement, args...)
+func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
+	result, err := s.tx.ExecContext(ctx, statement, args...)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
 }
 
-func (t sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return t.tx.QueryContext(ctx, statement, args...)
+func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
+	return s.tx.QueryContext(ctx, statement, args...)
 }
+
+var (
+	_ tx.Tx = (*sqlTx)(nil)
+	_ tx.DB = (*sqlDB)(nil)
+)
 
 // conflictOrUnavailable classifies an insert failure. A driver that reports a
 // uniqueness violation is a conflict (the caller answered 409); anything else is

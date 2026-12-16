@@ -5,26 +5,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"bashart/backend/foundation/sqltext"
 )
 
-// TestRebind pins the portable placeholder conversion.
-func TestRebind(t *testing.T) {
-	cases := []struct {
-		statement string
-		dialect   string
-		want      string
-	}{
-		{"SELECT 1 WHERE a = ? AND b = ?", "postgres", "SELECT 1 WHERE a = $1 AND b = $2"},
-		{"SELECT 1 WHERE a = ?", "sqlite", "SELECT 1 WHERE a = ?"},
-		{"SELECT 1", "postgres", "SELECT 1"},
-		{"", "postgres", ""},
-	}
-	for _, tc := range cases {
-		if got := Rebind(tc.statement, tc.dialect); got != tc.want {
-			t.Errorf("Rebind(%q, %q) = %q, want %q", tc.statement, tc.dialect, got, tc.want)
-		}
-	}
-}
+// Test-local string aliases of the shared dialect vocabulary: the production
+// constants live only in foundation/sqltext.
+const (
+	Postgres = string(sqltext.Postgres)
+	SQLite   = string(sqltext.SQLite)
+)
 
 // TestLockRow_IsDialectAware is the row-lock table: the two critical reads of
 // the store ("account and payment order, read then conditionally updated") get
@@ -168,9 +158,6 @@ func TestIn_EmptyListMatchesNothing(t *testing.T) {
 	clause, _ = In("entry_type", 2)
 	if clause != "entry_type IN (?, ?)" {
 		t.Fatalf("clause = %q", clause)
-	}
-	if !strings.Contains(Placeholders(3), "?, ?, ?") {
-		t.Fatalf("placeholders = %q", Placeholders(3))
 	}
 	values := AnyArgs([]string{"a", "b"})
 	if len(values) != 2 || values[1] != "b" {

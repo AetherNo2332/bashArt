@@ -7,19 +7,6 @@ import (
 	"bashart/backend/capability/audit/api"
 )
 
-func TestRebind(t *testing.T) {
-	sql := "SELECT * FROM t WHERE a = ? AND b = ? LIMIT ? OFFSET ?"
-	if got := Rebind(sql, "postgres"); got != "SELECT * FROM t WHERE a = $1 AND b = $2 LIMIT $3 OFFSET $4" {
-		t.Fatalf("postgres rebind = %q", got)
-	}
-	if got := Rebind(sql, "sqlite"); got != sql {
-		t.Fatalf("sqlite rebind = %q", got)
-	}
-	if got := Rebind("SELECT '?' AS literal", "postgres"); got != "SELECT '$1' AS literal" {
-		t.Fatalf("rebind = %q", got)
-	}
-}
-
 func TestWhere(t *testing.T) {
 	clause, args := Where(api.Filter{})
 	if clause != "" || args != nil {
