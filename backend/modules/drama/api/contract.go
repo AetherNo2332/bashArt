@@ -584,6 +584,10 @@ type DispatchResult struct {
 	Items   []DispatchItem `json:"items"`
 }
 
+// JobResultRequest asks Drama to reconcile one running job. TaskStatus,
+// BillingStatus, TailFramePending, OrderID and AmountMicrocredits are accepted
+// for wire compatibility only and are ignored: the Task snapshot bound to the
+// job and the billing order bound to that task are the sole authorities.
 type JobResultRequest struct {
 	WorkID             string `json:"work_id"`
 	JobID              string `json:"job_id"`

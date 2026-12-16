@@ -340,11 +340,11 @@ func (m *dramaModule) ApplyJobResult(ctx context.Context, caller api.Caller, req
 		return api.JobResultOutcome{}, fmt.Errorf("%w: task snapshot: %w", api.ErrUnavailable, err)
 	}
 	obs := billing.Observation{TaskStatus: view.Status, BillingStatus: view.BillingStatus, TailFramePending: view.TailFramePending}
-	observedAmount := req.AmountMicrocredits
+	// The task snapshot and the order id bound to that task are the only
+	// authorities: a request-supplied status, order id or amount is ignored so a
+	// caller cannot point billing at another order or inflate the recorded cost.
+	observedAmount := int64(0)
 	orderID := view.OrderID
-	if orderID == "" {
-		orderID = req.OrderID
-	}
 	if orderID != "" {
 		order, orderErr := m.billing.Order(ctx, orderID)
 		switch {

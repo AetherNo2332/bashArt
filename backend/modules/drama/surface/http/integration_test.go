@@ -551,6 +551,13 @@ func TestModule_DispatchBillingRetryAndBalance(t *testing.T) {
 	// Result deferred while billing is not settled.
 	first := env.tasks.submits[0]
 	job1, _ := env.store.Job(ctx, first.JobID)
+	// A request-supplied status, order id or amount is ignored: the running
+	// task snapshot and its own billing order are the only authorities.
+	forged, err := env.m.ApplyJobResult(ctx, owner, api.JobResultRequest{WorkID: w.ID, JobID: job1.ID, InputHash: job1.InputHash,
+		TaskStatus: "succeeded", BillingStatus: "settled", OrderID: "forged-order", AmountMicrocredits: 999999})
+	if err != nil || forged.Applied || forged.Deferred {
+		t.Fatalf("forged request observation must not be trusted: %+v %v", forged, err)
+	}
 	env.tasks.views[job1.TaskID] = api.TaskView{TaskID: job1.TaskID, OrderID: env.tasks.views[job1.TaskID].OrderID, Status: "succeeded", BillingStatus: "running"}
 	out, err := env.m.ApplyJobResult(ctx, owner, api.JobResultRequest{WorkID: w.ID, JobID: job1.ID, InputHash: job1.InputHash})
 	if err != nil || !out.Deferred || out.Applied {
