@@ -3,7 +3,7 @@
 // routing of claim / renew / snapshot / cancel to the trusted control service.
 // The worker token is verified here; the claimed worker id is the authenticated
 // identity, never a value taken from the frame body.
-package internalagent
+package workerhttp
 
 import (
 	"context"
@@ -88,7 +88,7 @@ type Handler struct {
 // New validates both dependencies (fail closed on missing auth/service).
 func New(deps Deps) (*Handler, error) {
 	if deps.Service == nil || deps.Authenticate == nil {
-		return nil, errors.New("agent/internalagent: Service and Authenticate are required")
+		return nil, errors.New("agent/workerhttp: Service and Authenticate are required")
 	}
 	return &Handler{service: deps.Service, auth: deps.Authenticate}, nil
 }

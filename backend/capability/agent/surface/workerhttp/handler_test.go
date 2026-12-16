@@ -1,4 +1,4 @@
-package internalagent
+package workerhttp
 
 import (
 	"context"
