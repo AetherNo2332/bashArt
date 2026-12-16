@@ -63,10 +63,12 @@ func testClaim(taskID, capability, taskType, businessRef string, epoch int64, no
 		},
 		Task: taskapi.ExecutionTask{
 			TaskID: taskID, ConsumerKind: "agent", Capability: capability, TaskType: taskType,
-			BusinessRef: businessRef, UserID: "alice", Status: "running", TaskEpoch: epoch,
+			BusinessRef: businessRef, UserID: "alice", TargetKind: "node", TargetID: "node_7", Status: "running", TaskEpoch: epoch,
 		},
 	}
 }
+
+func allowAll(context.Context, string, string, string) error { return nil }
 
 func TestClaimMapsExactScopeAndLeaseGrant(t *testing.T) {
 	now := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
@@ -74,7 +76,7 @@ func TestClaimMapsExactScopeAndLeaseGrant(t *testing.T) {
 		testClaim("task_run_1", "agent.run", "agent_run", "run_01", 7, now),
 		testClaim("task_step_1", "agent.model_step", "agent_model_step", "run_01", 3, now),
 	}}
-	adapter, err := New(Deps{Tasks: fake})
+	adapter, err := New(Deps{Tasks: fake, Authorize: allowAll})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -125,13 +127,13 @@ func TestClaimMapsExactScopeAndLeaseGrant(t *testing.T) {
 func TestClaimDefensivelyRejectsWrongFamily(t *testing.T) {
 	now := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
 	bad := testClaim("task_other", "agent.model_step", "agent_model_step", "run_01", 1, now)
-	adapter, _ := New(Deps{Tasks: &fakeTasks{claims: []taskapi.Claim{bad}}})
+	adapter, _ := New(Deps{Tasks: &fakeTasks{claims: []taskapi.Claim{bad}}, Authorize: allowAll})
 	if _, _, err := adapter.Claim(context.Background(), CapabilityRun, "worker-1", time.Minute); !errors.Is(err, taskapi.ErrLeaseInvalid) {
 		t.Fatalf("wrong family returned by port must be refused: %v", err)
 	}
 	bad2 := testClaim("task_other2", "agent.run", "agent_run", "run_01", 1, now)
 	bad2.Task.ConsumerKind = "workbench"
-	adapter2, _ := New(Deps{Tasks: &fakeTasks{claims: []taskapi.Claim{bad2}}})
+	adapter2, _ := New(Deps{Tasks: &fakeTasks{claims: []taskapi.Claim{bad2}}, Authorize: allowAll})
 	if _, _, err := adapter2.Claim(context.Background(), CapabilityRun, "worker-1", time.Minute); !errors.Is(err, taskapi.ErrLeaseInvalid) {
 		t.Fatalf("wrong consumerKind returned by port must be refused: %v", err)
 	}
@@ -151,7 +153,7 @@ func TestRenewCarriesCancelAndStaleEpochCannotAdvance(t *testing.T) {
 			AuthorizedMicrocredits: 5000, CancelRequested: activeEpoch == 2,
 		}, nil
 	}
-	adapter, _ := New(Deps{Tasks: fake})
+	adapter, _ := New(Deps{Tasks: fake, Authorize: allowAll})
 	grant := api.LeaseGrant{RunID: "run_01", LeaseID: "task_run_1", Fence: 1, WorkerID: "worker-1",
 		ExpiresAt: time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)}
 
@@ -193,7 +195,7 @@ func TestFenceRejectsEpochDriftAndErrors(t *testing.T) {
 		return taskapi.Lease{TaskID: taskID, WorkerID: workerID, UserID: "alice", Epoch: 4,
 			ExpiresAt: time.Date(2026, 12, 17, 3, 5, 0, 0, time.UTC), AuthorizedMicrocredits: 5000}, nil
 	}}
-	adapter, _ := New(Deps{Tasks: fake})
+	adapter, _ := New(Deps{Tasks: fake, Authorize: allowAll})
 	fenced, err := adapter.Fence(ctx, grant)
 	if err != nil || fenced.Fence != 4 || fenced.LeaseID != "task_run_1" || fenced.RunID != "run_01" {
 		t.Fatalf("Fence: %+v %v", fenced, err)
@@ -221,7 +223,62 @@ func TestNewRequiresTaskPort(t *testing.T) {
 	if _, err := New(Deps{}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("New without Tasks: %v", err)
 	}
-	if _, err := New(Deps{Tasks: &fakeTasks{}}); err != nil {
+	if _, err := New(Deps{Tasks: &fakeTasks{}, Authorize: allowAll}); err != nil {
 		t.Fatalf("New with Tasks: %v", err)
+	}
+}
+
+func TestAuthorizeGateCheckedOnClaimRenewAndFence(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 17, 5, 0, 0, 0, time.UTC)
+	var calls [][3]string
+	deny := false
+	gate := func(_ context.Context, userID, kind, id string) error {
+		calls = append(calls, [3]string{userID, kind, id})
+		if deny {
+			return errors.New("account disabled or target authorization revoked")
+		}
+		return nil
+	}
+	fake := &fakeTasks{claims: []taskapi.Claim{
+		testClaim("task_gate_1", "agent.run", "agent_run", "run_01", 2, now),
+		testClaim("task_gate_2", "agent.run", "agent_run", "run_01", 2, now),
+	}}
+	adapter, err := New(Deps{Tasks: fake, Authorize: gate})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	grant, found, err := adapter.Claim(ctx, CapabilityRun, "worker-1", time.Minute)
+	if err != nil || !found {
+		t.Fatalf("allowed claim: %+v %v", found, err)
+	}
+	if len(calls) != 1 || calls[0] != [3]string{"alice", "node", "node_7"} {
+		t.Fatalf("claim authorization used the wrong trusted subject/target: %v", calls)
+	}
+	// Renew still succeeds at the Task layer but the subject gate must reject
+	// it when the account is disabled or the target authorization is revoked.
+	fake.renewFn = func(lease taskapi.Lease, extend time.Duration) (taskapi.Lease, error) {
+		return taskapi.Lease{TaskID: lease.TaskID, WorkerID: lease.WorkerID, UserID: "alice",
+			TargetKind: "node", TargetID: "node_7", Epoch: lease.Epoch, ExpiresAt: now.Add(time.Hour)}, nil
+	}
+	deny = true
+	if _, err := adapter.Renew(ctx, grant, time.Minute); !errors.Is(err, taskapi.ErrDenied) {
+		t.Fatalf("renew must stop when subject is no longer authorized: %v", err)
+	}
+	fake.fenceFn = func(taskID, workerID string) (taskapi.Lease, error) {
+		return taskapi.Lease{TaskID: taskID, WorkerID: workerID, UserID: "alice", TargetKind: "node",
+			TargetID: "node_7", Epoch: grant.Fence}, nil
+	}
+	if _, err := adapter.Fence(ctx, grant); !errors.Is(err, taskapi.ErrDenied) {
+		t.Fatalf("fence must stop when subject is no longer authorized: %v", err)
+	}
+	if _, found, err := adapter.Claim(ctx, CapabilityRun, "worker-1", time.Minute); !errors.Is(err, taskapi.ErrDenied) || found {
+		t.Fatalf("claim must not hand over a lease when subject is not authorized: found=%v err=%v", found, err)
+	}
+	if len(calls) < 4 {
+		t.Fatalf("authorization gate was not called on each operation: %v", calls)
+	}
+	if _, err := New(Deps{Tasks: fake}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("New without Authorize: %v", err)
 	}
 }

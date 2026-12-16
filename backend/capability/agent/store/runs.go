@@ -1,0 +1,201 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+
+	"bashart/backend/foundation/tx"
+)
+
+// Run is one durable run projection (control plane state lives here; the
+// frozen wire snapshot is stored separately by agent_run_snapshots).
+type Run struct {
+	ID                 string
+	SessionID          string
+	UserID             string
+	ScopeType          string
+	ScopeID            string
+	MessageID          string
+	Status             string
+	Model              string
+	SkillIDsJSON       string
+	BudgetMicrocredits int64
+	DefinitionID       string
+	DefinitionVersion  int
+	LatestSeq          int64
+	EventCount         int64
+	ConfirmedSeq       int64
+	CleanupPending     bool
+	ErrorCode          string
+	ErrorMessage       string
+	ErrorRetryable     bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	StartedAt          *time.Time
+	CompletedAt        *time.Time
+}
+
+const runColumns = `id, session_id, user_id, scope_type, scope_id, message_id, status, model,
+ skill_ids_json, budget_microcredits, definition_id, definition_version, latest_seq, event_count,
+ confirmed_seq, cleanup_pending, error_code, error_message, error_retryable, created_at, updated_at,
+ started_at, completed_at`
+
+func scanRun(sc scanner) (Run, error) {
+	var r Run
+	var skillIDs, created, updated string
+	var cleanup, retryable int
+	var started, completed sql.NullString
+	err := sc.Scan(&r.ID, &r.SessionID, &r.UserID, &r.ScopeType, &r.ScopeID, &r.MessageID, &r.Status,
+		&r.Model, &skillIDs, &r.BudgetMicrocredits, &r.DefinitionID, &r.DefinitionVersion,
+		&r.LatestSeq, &r.EventCount, &r.ConfirmedSeq, &cleanup, &r.ErrorCode, &r.ErrorMessage,
+		&retryable, &created, &updated, &started, &completed)
+	if err != nil {
+		return Run{}, err
+	}
+	r.SkillIDsJSON = skillIDs
+	r.CleanupPending = cleanup != 0
+	r.ErrorRetryable = retryable != 0
+	if r.CreatedAt, err = parseStamp(created); err != nil {
+		return Run{}, err
+	}
+	if r.UpdatedAt, err = parseStamp(updated); err != nil {
+		return Run{}, err
+	}
+	if r.StartedAt, err = parseNullableStamp(started); err != nil {
+		return Run{}, err
+	}
+	if r.CompletedAt, err = parseNullableStamp(completed); err != nil {
+		return Run{}, err
+	}
+	return r, nil
+}
+
+// CreateRun inserts one queued run owned by a session's user. It creates no
+// task lease and no event; scheduling/lease booking is the caller's job.
+func (s *S) CreateRun(ctx context.Context, run Run) error {
+	if strings.TrimSpace(run.ID) == "" || strings.TrimSpace(run.SessionID) == "" ||
+		strings.TrimSpace(run.UserID) == "" || strings.TrimSpace(run.ScopeType) == "" ||
+		strings.TrimSpace(run.ScopeID) == "" || strings.TrimSpace(run.DefinitionID) == "" ||
+		run.DefinitionVersion < 1 {
+		return fmt.Errorf("%w: run id/session/owner/scope/definition are required", ErrInvalid)
+	}
+	now := s.nowUTC()
+	if run.Status == "" {
+		run.Status = "queued"
+	}
+	if run.CreatedAt.IsZero() {
+		run.CreatedAt = now
+	}
+	if run.UpdatedAt.IsZero() {
+		run.UpdatedAt = run.CreatedAt
+	}
+	skills := run.SkillIDsJSON
+	if strings.TrimSpace(skills) == "" {
+		skills = "[]"
+	}
+	_, err := s.db.Exec(ctx, s.sql(`INSERT INTO agent_runs
+ (id, session_id, user_id, scope_type, scope_id, message_id, status, model, skill_ids_json,
+  budget_microcredits, definition_id, definition_version, latest_seq, event_count, confirmed_seq,
+  cleanup_pending, error_code, error_message, error_retryable, created_at, updated_at,
+  started_at, completed_at)
+ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
+		run.ID, run.SessionID, run.UserID, run.ScopeType, run.ScopeID, run.MessageID, run.Status,
+		run.Model, skills, run.BudgetMicrocredits, run.DefinitionID, run.DefinitionVersion,
+		run.LatestSeq, run.EventCount, run.ConfirmedSeq, truth(run.CleanupPending), run.ErrorCode,
+		run.ErrorMessage, truth(run.ErrorRetryable), stamp(run.CreatedAt), stamp(run.UpdatedAt),
+		isoPtr(run.StartedAt), isoPtr(run.CompletedAt))
+	if err != nil {
+		return fmt.Errorf("%w: create run: %v", ErrConflict, err)
+	}
+	return nil
+}
+
+func (s *S) getRunQuery(ctx context.Context, q queryer, userID, id string) (Run, error) {
+	rows, err := q.Query(ctx, s.sql(`SELECT `+runColumns+` FROM agent_runs WHERE id=? AND user_id=?`), id, userID)
+	if err != nil {
+		return Run{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return Run{}, err
+		}
+		return Run{}, ErrNotFound
+	}
+	r, err := scanRun(rows)
+	if err != nil {
+		return Run{}, err
+	}
+	return r, rows.Err()
+}
+
+// GetRun reads a run only for its owner (another account = not found).
+func (s *S) GetRun(ctx context.Context, userID, id string) (Run, error) {
+	return s.getRunQuery(ctx, s.db, userID, id)
+}
+
+// ListSessionRuns lists the owner's runs of one session, newest first.
+func (s *S) ListSessionRuns(ctx context.Context, userID, sessionID string, limit int) ([]Run, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := s.db.Query(ctx, s.sql(`SELECT `+runColumns+` FROM agent_runs
+ WHERE user_id=? AND session_id=? ORDER BY created_at DESC, id DESC LIMIT ?`), userID, sessionID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Run, 0)
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// AppendRunEvent appends the next authoritative event for the owner's run. The
+// sequence is assigned under a CAS on latest_seq; concurrent writers cannot
+// both take the same seq.
+func (s *S) AppendRunEvent(ctx context.Context, userID, runID, kind, payloadJSON string) (int64, error) {
+	if strings.TrimSpace(kind) == "" {
+		return 0, fmt.Errorf("%w: event kind is required", ErrInvalid)
+	}
+	if strings.TrimSpace(payloadJSON) == "" {
+		payloadJSON = "{}"
+	}
+	var seq int64
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		r, err := s.getRunQuery(ctx, txn, userID, runID)
+		if err != nil {
+			return err
+		}
+		now := stamp(s.nowUTC())
+		seq = r.LatestSeq + 1
+		if _, err := txn.Exec(ctx, s.sql(`INSERT INTO agent_run_events (run_id, seq, kind, payload_json, created_at)
+ VALUES (?,?,?,?,?)`), runID, seq, kind, payloadJSON, now); err != nil {
+			return fmt.Errorf("%w: insert run event: %v", ErrConflict, err)
+		}
+		n, err := txn.Exec(ctx, s.sql(`UPDATE agent_runs SET latest_seq=?, event_count=event_count+1, updated_at=?
+ WHERE id=? AND user_id=? AND latest_seq=?`), seq, now, runID, userID, r.LatestSeq)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrConflict
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return seq, nil
+}

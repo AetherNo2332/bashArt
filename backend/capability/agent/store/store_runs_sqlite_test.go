@@ -1,0 +1,83 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+func testRun() Run {
+	return Run{
+		ID: "run_01", SessionID: "sess_01", UserID: "alice", ScopeType: "canvas", ScopeID: "c1",
+		MessageID: "msg_01", DefinitionID: "def_canvas", DefinitionVersion: 1,
+		Model: "model_a", BudgetMicrocredits: 1000, SkillIDsJSON: `["skill.x@v1"]`,
+	}
+}
+
+func TestRunStoreOwnerScopedAndEventSequence(t *testing.T) {
+	s, db, _ := newTestStore(t)
+	ctx := context.Background()
+	if err := s.CreateRun(ctx, testRun()); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	r, err := s.GetRun(ctx, "alice", "run_01")
+	if err != nil || r.Status != "queued" || r.DefinitionID != "def_canvas" || r.BudgetMicrocredits != 1000 {
+		t.Fatalf("GetRun: %+v %v", r, err)
+	}
+	if _, err := s.GetRun(ctx, "bob", "run_01"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner GetRun: %v", err)
+	}
+	if err := s.CreateRun(ctx, testRun()); err == nil {
+		t.Fatal("duplicate run id must fail")
+	}
+	if err := s.CreateRun(ctx, Run{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("incomplete run must be invalid: %v", err)
+	}
+	list, err := s.ListSessionRuns(ctx, "alice", "sess_01", 10)
+	if err != nil || len(list) != 1 || list[0].ID != "run_01" {
+		t.Fatalf("ListSessionRuns: %+v %v", list, err)
+	}
+	if bob, _ := s.ListSessionRuns(ctx, "bob", "sess_01", 10); len(bob) != 0 {
+		t.Fatalf("runs leaked to another owner: %+v", bob)
+	}
+
+	seq, err := s.AppendRunEvent(ctx, "alice", "run_01", "status", `{"status":"running"}`)
+	if err != nil || seq != 1 {
+		t.Fatalf("first event: seq=%d err=%v", seq, err)
+	}
+	seq, err = s.AppendRunEvent(ctx, "alice", "run_01", "text_delta", `{"text":"hi"}`)
+	if err != nil || seq != 2 {
+		t.Fatalf("second event: seq=%d err=%v", seq, err)
+	}
+	r, _ = s.GetRun(ctx, "alice", "run_01")
+	if r.LatestSeq != 2 || r.EventCount != 2 {
+		t.Fatalf("run event counters: latest=%d count=%d", r.LatestSeq, r.EventCount)
+	}
+	var rows int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM agent_run_events WHERE run_id='run_01'`).Scan(&rows); err != nil || rows != 2 {
+		t.Fatalf("event rows = %d err=%v", rows, err)
+	}
+	if _, err := s.AppendRunEvent(ctx, "bob", "run_01", "status", `{}`); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner event append: %v", err)
+	}
+	if _, err := s.AppendRunEvent(ctx, "alice", "run_01", "", `{}`); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("empty event kind: %v", err)
+	}
+	// The event store is read-only outside the owners' append; order is seq.
+	txrows, err := s.db.Query(ctx, s.sql(`SELECT seq FROM agent_run_events WHERE run_id=? ORDER BY seq ASC`), "run_01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer txrows.Close()
+	var got []int64
+	for txrows.Next() {
+		var n int64
+		if err := txrows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, n)
+	}
+	if len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("event seq order = %v", got)
+	}
+}
