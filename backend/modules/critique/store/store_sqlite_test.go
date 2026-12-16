@@ -353,3 +353,68 @@ func TestSQLite_StepInsertRollsBackAtomically(t *testing.T) {
 		t.Fatalf("rollback left %d steps behind", len(steps))
 	}
 }
+
+func TestSQLite_ReportReplayIgnoresClockAndConcurrentSameID(t *testing.T) {
+	ctx := context.Background()
+	s := newSQLiteStore(t)
+	u1 := api.Caller{UserID: "u1"}
+	first := sampleReport("critique-report-job-1", "u1")
+	first.CreatedAt = fixedNow
+	saved, err := s.AppendReportVersion(ctx, first)
+	if err != nil || saved.Version != 1 {
+		t.Fatalf("first append = %+v err=%v", saved, err)
+	}
+	// The same report identity replayed with a later clock reading is the
+	// immutable report already stored; no second version is created.
+	replay := sampleReport("critique-report-job-1", "u1")
+	replay.CreatedAt = fixedNow.Add(5 * time.Minute)
+	got, err := s.AppendReportVersion(ctx, replay)
+	if err != nil || got.ID != first.ID || got.Version != 1 || !got.CreatedAt.Equal(fixedNow) {
+		t.Fatalf("replay = %+v err=%v", got, err)
+	}
+	changed := replay
+	changed.Payload = json.RawMessage(`{"schema_version":"critique-report/v1","changed":true}`)
+	if _, err := s.AppendReportVersion(ctx, changed); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("same report id different payload = %v, want ErrConflict", err)
+	}
+	// Concurrent aggregation of the same job id converges on one report row:
+	// the loser gets ErrConflict (or replay) and retries reading the winner.
+	const workers = 4
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			report := sampleReport("critique-report-job-2", "u1")
+			report.Source.ObjectID = "asset-2"
+			report.Source.Scope.ID = "asset-2"
+			report.CreatedAt = fixedNow.Add(time.Duration(i) * time.Second)
+			for attempt := 0; attempt < 6; attempt++ {
+				if _, err := s.AppendReportVersion(ctx, report); err == nil {
+					errs <- nil
+					return
+				} else if !errors.Is(err, api.ErrConflict) {
+					errs <- err
+					return
+				}
+			}
+			errs <- errors.New("concurrent same-id append did not converge")
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := s.ListReports(ctx, u1, api.SourceRef{
+		Scope: api.ScopeRef{Type: api.ScopeTypeAsset, ID: "asset-2"}, ObjectID: "asset-2", Kind: api.SourceKindImage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 1 || history[0].Version != 1 || history[0].ID != "critique-report-job-2" {
+		t.Fatalf("same-job concurrent reports = %+v", history)
+	}
+}

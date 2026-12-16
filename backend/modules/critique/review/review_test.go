@@ -378,6 +378,15 @@ func TestReview_HappyPathVersionedHistoryAndStaleness(t *testing.T) {
 	if final.Report.Stale || final.Report.Status != api.ReportCurrent || final.Report.Version != 1 {
 		t.Fatalf("report view = %+v stale=%v", final.Report.CritiqueReport, final.Report.Stale)
 	}
+	// Repeating SyncReview on the succeeded review must not append another
+	// report version: one review job owns one deterministic report identity.
+	if repeat, err := fx.svc.SyncReview(ctx, fx.caller(), view.Review.ID); err != nil || repeat.Report == nil ||
+		repeat.Report.ID != final.Report.ID || repeat.Report.Version != 1 {
+		t.Fatalf("repeated sync changed report: %+v err=%v", repeat.Report, err)
+	}
+	if afterRepeat, err := fx.svc.ListReports(ctx, fx.caller(), assetSource("")); err != nil || len(afterRepeat) != 1 {
+		t.Fatalf("repeated sync appended a report version: %d err=%v", len(afterRepeat), err)
+	}
 	payload, err := report.Unmarshal(final.Report.Payload)
 	if err != nil {
 		t.Fatalf("stored payload invalid: %v", err)
