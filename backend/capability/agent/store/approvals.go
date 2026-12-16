@@ -193,7 +193,8 @@ func (s *S) DecideApproval(ctx context.Context, userID, approvalID, decision, id
 		now := s.nowUTC()
 		if !a.ExpiresAt.After(now) {
 			n, err := txn.Exec(ctx, s.sql(`UPDATE agent_approvals SET status='expired', updated_at=?
- WHERE id=? AND owner_user_id=? AND status='pending'`), stamp(now), approvalID, userID); err != nil {
+ WHERE id=? AND owner_user_id=? AND status='pending'`), stamp(now), approvalID, userID)
+			if err != nil {
 				return err
 			}
 			if n != 1 {
