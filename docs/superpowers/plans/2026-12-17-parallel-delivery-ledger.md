@@ -68,3 +68,27 @@
 2. P/C/D 先继续本域独立闭环；待 P Project 写闸契约就绪由主控通知 D 对接；C 读 A 的 Task 取消/模型步输入前先冻结 C 的 `ReviewStore`；D 不绕过 Task 自行计费/取消。
 3. S4 同步集成基线后继续 T10/T11/T09；真实链 T26/T27/T28/T30/T35 等 A 侧能力就绪逐项接；所有 PG/SQL 新证据只记隔离库/命令/测试名/日志，不打印 DSN。
 4. 每组改动一次定向 VM3 验证并复用证据；失败先诊断，同类三次停；最终由主控做一次集中审查、CI 全量分区/证据汇总；**未验证不标完成，不宣告整批验收通过**。
+
+## 7. M1 主控集成增量（2026-12-17，HEAD 229e63c 为记录前）
+
+### 集成状态
+
+- 从 `033a2ac` 续合：S4 `2e6b4db` 至 `406076d`（run store、tasklease 授权门、workerhttp、StoreControl、Dispatcher、AttachAgent、scheduler）、A `eb2dbcd`/`dc3ff8a`/`d2c72d6`（终态投递 outbox、A04 assets 引用账本/删除封条）、P `d2c4dd1`/`615d57e`/`1b2b597`、C `13cda0f`/`8ed41df`/`f8887af`/`6b20b08`/`d08ba80`、D `ddcdaaa`/`0ed8bd4`/`c7e3b8f`/`36c0542` 等。集成支未推送、未合 main。
+- `7aeee3a`/`986a05c`/`db2bf2b`/`fecc60e`：`BuildPlatform` 把 Project/Critique/Drama 挂上同一 HTTP mux 与同一 DB/身份/资产/计费策略图；A04 引用账本、TaskSinks（workbench/critique/drama 唤醒）、Critique/Drama 文本/任务结果适配、Drama 生成资源资产关联；S4 `AttachAgent` 装入 token 认证的 `/internal-agent/*`，`main` 保留 runtime 并启动 `RunDispatchLoop`。
+- `7aeee3a` 时发现并修：`platformCritiqueSource` 把 `NextAssetVersion` 当前最大值误当 next+1 减一（`151fe0d`）；Task 文本协议原本只认媒体输出，worker 现把 text 存为 JSON envelope。
+- `b938f1c`：Project `lockProject` 的 SQLite 分支在事务内却调用池化 `s.Project`，单连接 SQLite 死锁；改用同一 `txn` 的 `scanProjectRow`。PostgreSQL `TestPG_Live_ProjectStore` 在隔离 PG17 复测 PASS（`vm3-project-pg-live-after-lockfix.log`）。
+- `6b1ec1e`：Drama `Packager` 由 `delivery.BuildArchive/ReadArchive` + assets 真实 ZIP 存取替换占位；`e16c8c3`：Drama `Renderer` 用显式 `BASHART_DRAMA_FFMPEG` 对多片段归一化/拼接、写回 assets 新版本，单片段复用原资产，缺 ffmpeg 明确 ErrUnavailable。`0a1cbdf`：`Platform` 构造 Critique 8 + Drama 4 个只读/受控工具的独立 provider 列表与冻结 catalog（`AgentToolProviders()` 方法/AgentContextProviders），但**尚未被 S4 runtime 消费**。
+- 新增主控跨域测试：`TestPlatform_M1NonCanvasHTTPEntry`、`TestPlatform_CritiqueProductionFlow`（真实 text Task→Generation→worker→delivery→report，6 task/6 step/1 report）、`TestPlatform_ProjectAssetAndArchiveFlow`（link→asset ledger 阻断删除→unlink→archive→拒删）、`TestPlatform_DramaPackageRoundtripFlow`（真实 ZIP + 坏 ZIP fail closed）、`TestPlatform_DramaComposeRendererFlow`（ffmpeg 生成两段 H264→切条→ComposeEpisode→MP4 入库/钉版）。
+
+### VM3 证据（独立 base `/home/kemove/bashart-master-vm3-20261217`，容器 `bashart-master-*`，日志回传 `.superpowers/sdd/master/`）
+
+- `vm3-platform-providers-flows.log`：五个 `TestPlatform_*` 全 PASS（static test binary 在 `bashart-backend:6a19bbe` 的 ffmpeg 运行时，`BASHART_DRAMA_FFMPEG=/usr/bin/ffmpeg`）。此前 `vm3-critique-flow-6.log`、`vm3-drama-package-1.log`、`vm3-drama-render-2.log`、`vm3-project-flow-2.log` 保留修复过程与首次 PASS。
+- `vm3-platform-attach-go4.log` / `vm3-server-workbench-render-boot.log`：`cmd/server` 真实 SQLite 启动（迁移→BuildPlatform→AttachAgent）与 `TestWorkbench_RealHTTP_SQLite_EndToEnd` PASS；`go build ./...` 本机通过。
+- `vm3-platform-adapter-pg-live.log`：`TestPG_Live_PlatformAdapterQueries` 通过隔离 PostgreSQL 17 容器验证三条主控新增 SQL（任务 owner/business_ref、生成资产关联、renderer 资产关联）。`vm3-project-pg-live-after-lockfix.log`：Project PG live PASS。
+- `vm3-arch-assembly-project.log`：`go run ./scripts/arch --scope assembly` 与 `--scope modules/project` 均 OK 0 findings（无 baseline/豁免）。日志不打印 DSN。
+
+### 尚未达到 M1 / 未宣告
+
+- S4 交接自述未完成：`agent/src/server.ts` + 真实 Pi runner，model-step/toolBatch/advance/events/terminal HTTP，route/T26 消费 provider catalog 与 context runner，T27 计费接线、管理面 HTTP/SSE、T30/T35/T36 均无真实用例/证据。主控 `Platform.AgentToolProviders()`/`AgentContextProviders()` 已构造但 S4 `AttachAgent` 未使用；这一项仍需补 runtime 接线。T37 集中 review 尚未开始（M1 未达标，禁止提前 review）。
+- Drama 导入目前真实读取/校验 ZIP 并记录可解析的归档 manifest，但 D 的 ImportWork 没有内容投影端口，因此不会重建剧集/分镜内容；导出封面未实现（请求 `cover_bytes>0` 时 fail-closed）。多片段成片需要部署提供 ffmpeg（`BASHART_DRAMA_FFMPEG`）；单片段不依赖 ffmpeg。
+- 主控未改 S4 独占的 `backend/assembly/agent*.go`；未改写其他线未提交工作；未触碰 Canvas/Astra/生产/远端。本批只调用窄测试，不宣称全量 CI 或验收通过。
