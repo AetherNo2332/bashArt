@@ -88,6 +88,9 @@ func (d *Dispatcher) Tick(ctx context.Context, limit int) (int, error) {
 		if err != nil {
 			return processed, err
 		}
+		if principal.UserID != item.UserID || principal.Status != "active" {
+			return processed, fmt.Errorf("agent/workerhttp: dispatch principal for %s is not the active owner", item.UserID)
+		}
 		taskPrincipal := identityToTaskPrincipal(principal)
 		handle, err := d.deps.SubmitControlLease(ctx, taskPrincipal, taskapi.Submission{
 			Target: taskapi.Target{Kind: "agent", ID: item.UserID}, ConsumerKind: "agent",
