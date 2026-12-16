@@ -15,11 +15,25 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	taskapi "bashart/backend/capability/task/api"
+	taskadapters "bashart/backend/capability/taskadapters"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
 )
+
+type recordingSink struct {
+	calls          int
+	lastTaskID     string
+	lastCompletion taskapi.Completion
+}
+
+func (s *recordingSink) Deliver(_ context.Context, taskID string, completion taskapi.Completion) error {
+	s.calls++
+	s.lastTaskID = taskID
+	s.lastCompletion = completion
+	return nil
+}
 
 // TestAgentTaskCreation_SQLite proves the two trusted creation paths S4 uses:
 // an unbilled agent.run control lease and a standard billed agent.model_step
@@ -45,6 +59,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sink := &recordingSink{}
 	deps := assembly.WorkbenchDeps{
 		Slice1: assembly.Slice1Deps{
 			DB: db, SQLDialect: "sqlite", KV: newMemKV(), Now: clock.Now, NewID: slice2ASeqIDs(),
@@ -66,6 +81,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 		WorkerLease:                 10 * time.Minute,
 		PollInterval:                time.Millisecond,
 		PollTimeout:                 30 * time.Second,
+		TaskSinks:                   map[string]taskadapters.ResultSink{"agent": sink},
 	}
 	graph, err := assembly.BuildWorkbench(deps)
 	if err != nil {
@@ -220,6 +236,15 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 	if err != nil || stepSnapshot.Execution.Status != "succeeded" {
 		t.Fatalf("model step snapshot = %+v err=%v", stepSnapshot.Execution, err)
 	}
+	delivered, err := graph.Task.DeliverPending(ctx, "dispatcher-1", 10)
+	if err != nil || delivered != 1 || sink.calls != 1 || sink.lastTaskID != stepHandle.TaskID ||
+		sink.lastCompletion.Status != "succeeded" {
+		t.Fatalf("model step delivery delivered=%d err=%v sink=%+v", delivered, err, sink)
+	}
+	stepSnapshot, err = graph.Task.Snapshot(ctx, principal, stepHandle.TaskID)
+	if err != nil || stepSnapshot.Execution.DeliveryState != "delivered" {
+		t.Fatalf("model step delivery state = %q err=%v", stepSnapshot.Execution.DeliveryState, err)
+	}
 
 	// --- run control lease: explicit unbilled Task, no order, no Billing call ---
 	runHandle, err := graph.Task.SubmitControlLease(ctx, principal, taskapi.Submission{
@@ -250,6 +275,9 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 	}
 	if err := graph.Task.CompleteClaimed(ctx, runClaim.Lease, taskapi.Completion{Status: "succeeded"}); err != nil {
 		t.Fatalf("complete control lease: %v", err)
+	}
+	if delivered, err := graph.Task.DeliverPending(ctx, "dispatcher-1", 10); err != nil || delivered != 1 || sink.calls != 2 {
+		t.Fatalf("control lease delivery delivered=%d err=%v sink.calls=%d", delivered, err, sink.calls)
 	}
 	runSnapshot, err := graph.Task.Snapshot(ctx, principal, runHandle.TaskID)
 	if err != nil || runSnapshot.Execution.Status != "succeeded" || !runSnapshot.Execution.Unbilled ||

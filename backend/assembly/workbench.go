@@ -51,6 +51,10 @@ type WorkbenchDeps struct {
 	WorkerLease                 time.Duration
 	PollInterval                time.Duration
 	PollTimeout                 time.Duration
+	// TaskSinks is the explicit consumer result-sink registration. A consumer
+	// with no registered sink fails closed and the terminal delivery stays
+	// pending with its last error; Task core carries no business branch.
+	TaskSinks map[string]taskadapters.ResultSink
 }
 
 // Workbench is the wired W1 graph. It is a per-process value, not a global
@@ -190,7 +194,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	taskModule, err := task.New(taskapi.Deps{
 		Store: taskSQL, Authorizer: authorizer, CancelAuthorizer: authorizer, Preparer: preparer,
 		Billing: &taskBillingAdapter{billing: slice1.Billing}, Wake: taskWake{kv: deps.Slice1.KV},
-		Now: now, NewID: newID,
+		Sinks: taskSinkTable{sinks: deps.TaskSinks},
+		Now:   now, NewID: newID,
 	})
 	if err != nil {
 		return nil, err

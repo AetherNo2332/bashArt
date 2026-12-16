@@ -51,6 +51,13 @@ type wake interface {
 	Wake(ctx context.Context, taskID string) error
 }
 
+// sinkRouter is the terminal-result delivery seam. Assembly registers the
+// consumer sinks; an unknown consumer fails closed. It is reachable through
+// Deps.Sinks.
+type sinkRouter interface {
+	Deliver(ctx context.Context, consumer, taskID string, completion Completion) error
+}
+
 // Store is the persistence port the task module freezes into its composition.
 // Store implementations own all fenced conditional writes. InsertSubmitted
 // executes inside the caller's billing transaction through txn and never opens,
@@ -75,6 +82,13 @@ type Store interface {
 	ListInFlightByTarget(ctx context.Context, userID, targetKind, targetID string) ([]TaskSnapshot, error)
 	LoadRetry(ctx context.Context, userID, taskID string) (maxCharge int64, maxChargeSet, mediaRecovery bool, billingOrderID string, found bool, err error)
 	TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error)
+	// Durable terminal-result delivery: a terminal write enqueues the task in
+	// the same transaction; dispatchers claim due rows with a lease, then mark
+	// them delivered or record a retryable failure.
+	ListDueDeliveries(ctx context.Context, now time.Time, limit int) ([]TaskSnapshot, error)
+	ClaimDelivery(ctx context.Context, taskID, workerID string, now time.Time, lease time.Duration) (bool, error)
+	MarkDelivered(ctx context.Context, taskID, workerID string, now time.Time) (bool, error)
+	RecordDeliveryFailure(ctx context.Context, taskID, workerID, state, lastError string, next, now time.Time) (bool, error)
 }
 
 // Deps is the complete dependency statement of capability/task. The clock and
@@ -86,6 +100,7 @@ type Deps struct {
 	Preparer         preparer
 	Billing          Orders
 	Wake             wake
+	Sinks            sinkRouter
 	Now              func() time.Time
 	NewID            func() (string, error)
 }

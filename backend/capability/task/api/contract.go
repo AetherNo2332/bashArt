@@ -262,6 +262,9 @@ type Execution struct {
 	CancelReason         string    `json:"cancel_reason,omitempty"`
 	ProviderCancelStatus string    `json:"provider_cancel_status,omitempty"`
 	Unbilled             bool      `json:"unbilled,omitempty"`
+	DeliveryState        string    `json:"delivery_state,omitempty"`
+	DeliveryAttempts     int       `json:"delivery_attempts,omitempty"`
+	DeliveryLastError    string    `json:"delivery_last_error,omitempty"`
 }
 
 // Billing is the order projection joined into the task snapshot.
