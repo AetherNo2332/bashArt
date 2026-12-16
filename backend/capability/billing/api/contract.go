@@ -415,9 +415,15 @@ type Order struct {
 // snapshot. Future task wiring builds the request from a trusted Quote on the
 // server and calls Reserve internally.
 type ReserveRequest struct {
-	UserID                  string
-	Capability              string
-	IdempotencyKey          string
+	UserID         string
+	Capability     string
+	IdempotencyKey string
+	// OrderID is the optional pre-minted order id. Consumers that must write
+	// their own rows inside Then (the S2 task seam) need the order id before
+	// Reserve returns, so they mint it and pass it here. Empty makes Reserve
+	// mint its own id, as before. A replay of (UserID, IdempotencyKey) returns
+	// the stored order and keeps the stored id.
+	OrderID                 string
 	Microcredits            big.Int
 	ChargeLimitSet          bool
 	ChargeLimitMicrocredits big.Int

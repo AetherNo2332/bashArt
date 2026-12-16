@@ -432,3 +432,68 @@ func TestReserveThen_ReserveFailureNeverRunsCallback(t *testing.T) {
 		t.Fatalf("account after refusals = %d/%d, want 100/0", available, reserved)
 	}
 }
+
+// TestReserveThen_PreMintedOrderID: a consumer that writes its own rows inside
+// Then needs the order id before Reserve returns. Passing ReserveRequest.OrderID
+// makes Reserve use that id for the new order and the callback sees the same id
+// on the open transaction. A replay of the same key keeps the stored id even if
+// the caller mints a new one.
+func TestReserveThen_PreMintedOrderID(t *testing.T) {
+	ctx := context.Background()
+	s, db, module := newReserveThenModule(t, "u1", 1_000_000)
+	mustExecSQL(t, db, reserveThenTaskTable)
+	const key = "reserve-then-preminted-order"
+	const minted = "order-from-task"
+
+	var seen string
+	then := func(tn tx.Tx) error {
+		var err error
+		seen, err = orderIDOn(ctx, tn, "u1", key)
+		if err != nil {
+			return err
+		}
+		_, err = tn.Exec(ctx,
+			`INSERT INTO reserve_then_fake_tasks (id, user_id, order_id) VALUES (?, ?, ?)`,
+			"task-preminted", "u1", minted)
+		return err
+	}
+	order, err := module.Reserve(ctx, billingapi.ReserveRequest{
+		UserID: "u1", Capability: "text", IdempotencyKey: key, OrderID: minted,
+		Microcredits: bigOf(500), OutputTokenPriceMicrocredits: bigOf(1),
+		Then: then,
+	})
+	if err != nil {
+		t.Fatalf("reserve with pre-minted order id: %v", err)
+	}
+	if order.ID != minted || seen != minted {
+		t.Fatalf("order id = %q, callback saw %q, want %q", order.ID, seen, minted)
+	}
+	if got := countRows(t, db, `SELECT COUNT(*) FROM billing_orders WHERE id = ?`, minted); got != 1 {
+		t.Fatalf("billing rows for pre-minted id = %d, want 1", got)
+	}
+	if got := countRows(t, db, `SELECT COUNT(*) FROM reserve_then_fake_tasks WHERE order_id = ?`, minted); got != 1 {
+		t.Fatalf("callback task rows = %d, want 1", got)
+	}
+
+	calls := 0
+	replay, err := module.Reserve(ctx, billingapi.ReserveRequest{
+		UserID: "u1", Capability: "text", IdempotencyKey: key, OrderID: "another-id",
+		Microcredits: bigOf(500), OutputTokenPriceMicrocredits: bigOf(1),
+		Then: func(tn tx.Tx) error { calls++; return nil },
+	})
+	if err != nil {
+		t.Fatalf("replay with a different minted id: %v", err)
+	}
+	if replay.ID != minted {
+		t.Fatalf("replayed order id = %q, want the stored %q", replay.ID, minted)
+	}
+	if calls != 0 {
+		t.Fatalf("replay callback calls = %d, want 0", calls)
+	}
+	if got := countRows(t, db, `SELECT COUNT(*) FROM billing_orders WHERE id = 'another-id'`); got != 0 {
+		t.Fatalf("replay inserted a second order: %d rows", got)
+	}
+	if available, reserved := atomicAccount(t, s, "u1"); available != 999_500 || reserved != 500 {
+		t.Fatalf("account after reserve+replay = %d/%d, want 999500/500", available, reserved)
+	}
+}
