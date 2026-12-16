@@ -8,6 +8,7 @@ import (
 	"time"
 
 	assetsstore "bashart/backend/capability/assets/store"
+	taskadapters "bashart/backend/capability/taskadapters"
 	"bashart/backend/foundation/id"
 	"bashart/backend/modules/critique"
 	critiqueapi "bashart/backend/modules/critique/api"
@@ -45,12 +46,20 @@ type Platform struct {
 	Drama    *drama.Module
 
 	extraWorkers []*WorkerRuntime
+	taskSinks    map[string]taskadapters.ResultSink
 }
 
 // BuildPlatform constructs the local M1 entry: Workbench plus Project,
 // Critique and Drama, their production ports, and the surface routes. Agent
 // wiring is owned by S4's assembly/agent*.go and attaches to this same graph.
 func BuildPlatform(deps PlatformDeps) (*Platform, error) {
+	if deps.Workbench.TaskSinks == nil {
+		deps.Workbench.TaskSinks = map[string]taskadapters.ResultSink{}
+	}
+	taskSinks := deps.Workbench.TaskSinks
+	if _, exists := taskSinks["workbench"]; !exists {
+		taskSinks["workbench"] = platformWorkbenchDeliverySink{}
+	}
 	wb, err := BuildWorkbench(deps.Workbench)
 	if err != nil {
 		return nil, err
@@ -173,8 +182,19 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	wb.Routes.Handle("/api/critique/", critiqueHandler)
 	wb.Routes.Handle("/api/drama/", dramaHandler)
 
+	if _, exists := taskSinks["critique"]; !exists {
+		taskSinks["critique"] = &platformCritiqueDeliverySink{
+			db: db, dialect: dialect, identity: slice1.Identity, critique: critiqueModule,
+		}
+	}
+	if _, exists := taskSinks["drama"]; !exists {
+		taskSinks["drama"] = &platformDramaDeliverySink{
+			db: db, dialect: dialect, identity: slice1.Identity, drama: dramaModule,
+		}
+	}
 	p := &Platform{
 		Workbench: wb, Project: projectModule, Critique: critiqueModule, Drama: dramaModule,
+		taskSinks: taskSinks,
 	}
 	if wb.Worker != nil {
 		p.extraWorkers = []*WorkerRuntime{
@@ -183,6 +203,23 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 		}
 	}
 	return p, nil
+}
+
+// RegisterTaskSink adds another explicitly assembled consumer to the durable
+// Task delivery router. S4 registers the long-lived "agent" consumer after its
+// own graph is attached; the shared map is already owned by the Task module.
+func (p *Platform) RegisterTaskSink(consumer string, sink taskadapters.ResultSink) error {
+	if p == nil || p.taskSinks == nil {
+		return fmt.Errorf("platform: task sinks are not wired")
+	}
+	if consumer == "" || sink == nil {
+		return fmt.Errorf("platform: consumer and sink are required")
+	}
+	if _, exists := p.taskSinks[consumer]; exists {
+		return fmt.Errorf("platform: task sink %q is already registered", consumer)
+	}
+	p.taskSinks[consumer] = sink
+	return nil
 }
 
 // newConsumerWorker derives a worker for one trusted execution scope. It shares
