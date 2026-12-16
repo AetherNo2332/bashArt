@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -71,21 +69,18 @@ func scanHistory(row interface{ Scan(...any) error }) (api.HistoryEntry, error) 
 
 // AppendHistory appends a task completion or billing history note. It is
 // allowed on archived projects and only inserts a history row: it never
-// updates project content, status, revision or write claims.
+// updates project content, status, revision or write claims. It still takes
+// the project write lock first, so a concurrent delete cannot delete the
+// project between the revision read and the history insert (no orphan row and
+// no history inserted after deletion won).
 func (s *S) AppendHistory(ctx context.Context, ownerUserID, projectID string, event api.EventRecord) (api.HistoryEntry, error) {
 	var out api.HistoryEntry
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
-		var revision int64
-		err := queryOne(ctx, txn, s.sql(`SELECT revision FROM project_projects WHERE id = ? AND owner_user_id = ?`),
-			[]any{projectID, ownerUserID}, func(rows tx.Rows) error {
-				return rows.Scan(&revision)
-			})
-		if errors.Is(err, sql.ErrNoRows) {
-			return api.ErrNotFound
-		}
+		p, err := s.lockProject(ctx, txn, ownerUserID, projectID)
 		if err != nil {
-			return fmt.Errorf("project/store: read project revision: %w", err)
+			return err
 		}
+		revision := p.Revision
 		if err := s.insertEvent(ctx, txn, projectID, ownerUserID, revision, event); err != nil {
 			return err
 		}

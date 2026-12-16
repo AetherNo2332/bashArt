@@ -667,3 +667,52 @@ func TestSQLite_AdminSummaryCountsOnlyProjectTables(t *testing.T) {
 		t.Fatalf("summary=%+v", summary)
 	}
 }
+
+// TestSQLite_AppendHistoryAndDeleteRaceLeavesNoOrphanHistory: a task history
+// append racing a project delete either lands before the delete (and is
+// removed with the project) or is refused with ErrNotFound after the delete
+// won. It must never leave an event row behind for a deleted project.
+func TestSQLite_AppendHistoryAndDeleteRaceLeavesNoOrphanHistory(t *testing.T) {
+	ctx := context.Background()
+	f := newStoreFixture(t)
+	for i := 0; i < 20; i++ {
+		p := f.createProject("user-a", fmt.Sprintf("HistoryRace%d", i))
+		f.clock.advance(time.Millisecond)
+		now := f.clock.now
+		event := f.evt("user-a", "task.settled", api.EventKindHistory, "task-"+p.ID)
+		event.TargetType = "project_history"
+		claimID := fmt.Sprintf("del-hist-%d", i)
+		var wg sync.WaitGroup
+		var appendErr, deleteErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, appendErr = f.st.AppendHistory(ctx, "user-a", p.ID, event)
+		}()
+		go func() {
+			defer wg.Done()
+			if err := f.st.BeginDelete(ctx, "user-a", p.ID, claimID, now); err != nil {
+				deleteErr = err
+				return
+			}
+			deleteErr = f.st.FinalizeDelete(ctx, "user-a", p.ID, claimID, now)
+		}()
+		wg.Wait()
+		if deleteErr != nil {
+			t.Fatalf("iteration %d: deleteErr=%v appendErr=%v", i, deleteErr, appendErr)
+		}
+		if appendErr != nil && !errors.Is(appendErr, api.ErrNotFound) {
+			t.Fatalf("iteration %d: appendErr=%v", i, appendErr)
+		}
+		var events int
+		if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM project_events WHERE project_id = ?`, p.ID).Scan(&events); err != nil {
+			t.Fatalf("iteration %d: count events: %v", i, err)
+		}
+		if events != 0 {
+			t.Fatalf("iteration %d: orphan history rows after delete = %d", i, events)
+		}
+		if _, err := f.st.Project(ctx, "user-a", p.ID); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("iteration %d: project after delete err=%v", i, err)
+		}
+	}
+}

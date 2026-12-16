@@ -367,4 +367,42 @@ VALUES ($1,$2,$3,$4,1,0,'','', $5, $5, '')`, "raw-pg-2", "user-raw", "R2", api.S
 	if ok != 1 || conflict != 1 {
 		t.Fatalf("same-revision pg race: ok=%d conflict=%d errs=%v", ok, conflict, errs)
 	}
+
+	// AppendHistory vs delete on PostgreSQL: the project lock must keep the
+	// revision read and the history insert atomic with the delete, so after a
+	// concurrent delete no event row survives for the project.
+	for i := 0; i < 8; i++ {
+		h := f.createProject(fmt.Sprintf("HistRacePG%d", i))
+		event := f.evt("task.settled", api.EventKindHistory, "task-"+h.ID)
+		event.TargetType = "project_history"
+		claimID := "pg-del-hist-" + h.ID
+		var wg sync.WaitGroup
+		var appendErr, deleteErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, appendErr = f.st.AppendHistory(ctx, f.owner, h.ID, event)
+		}()
+		go func() {
+			defer wg.Done()
+			if err := f.st.BeginDelete(ctx, f.owner, h.ID, claimID, f.now); err != nil {
+				deleteErr = err
+				return
+			}
+			deleteErr = f.st.FinalizeDelete(ctx, f.owner, h.ID, claimID, f.now)
+		}()
+		wg.Wait()
+		if deleteErr != nil {
+			t.Fatalf("pg history iteration %d: deleteErr=%v appendErr=%v", i, deleteErr, appendErr)
+		}
+		if appendErr != nil && !errors.Is(appendErr, api.ErrNotFound) {
+			t.Fatalf("pg history iteration %d: appendErr=%v", i, appendErr)
+		}
+		if got := pgLiveCountProject(t, db, `SELECT COUNT(*) FROM project_events WHERE project_id = $1`, h.ID); got != 0 {
+			t.Fatalf("pg history iteration %d: orphan history rows after delete = %d", i, got)
+		}
+		if _, err := f.st.Project(ctx, f.owner, h.ID); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("pg history iteration %d: project after delete err=%v", i, err)
+		}
+	}
 }
