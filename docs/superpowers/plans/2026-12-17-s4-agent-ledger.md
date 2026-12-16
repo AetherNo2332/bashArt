@@ -214,3 +214,8 @@
 - 测试新增 TestAuthorizeGateCheckedOnClaimRenewAndFence：允许时 claim 调 gate 且参数为可信 `alice/node/node_7`；deny 后 Renew/Fence/Claim 均 ErrDenied 且 Claim found=false；缺 Authorize 构造 ErrInvalid。
 - VM3 go24：`go test ./capability/agent/tasklease -count=1` → ok 0.007s；`go build ./assembly` OK；arch scope capability/agent → OK 0 findings。
 - 仍未做：assembly 里用真实 identity TaskPrincipal/Authorize 的 gate 工厂接线、Run 创建/快照与 internal HTTP（等主控统一入口/适配）。不宣告 T09 完成。
+
+## B19：同步集成 7aeee3a（A06 agent preparer + M1 统一 HTTP 入口）
+
+- `git merge --no-ff integration/s4-platform` → `377663c`（integration 7aeee3a）。现可见 `backend/assembly/task_agent_preparer.go`（agent.run→unbilled control lease、agent.model_step→text 计价四档 token）+ `platform.go` 的 BuildPlatform/Platform 图（Project/Critique/Drama 已挂 `/api/...`，注释明确 Agent wiring 由 S4 的 assembly/agent*.go attach 同一 graph）。Platform 现有字段 Workbench(嵌入)/Project/Critique/Drama，路由通过 wb.Routes.Handle 注册；需由 S4 导出 Agent attach 入口并在 assembly/agent*.go 接线。
+- 本轮未改生产代码；既有 VM3 证据复用（B18 go24 tasklease ok/arch OK、B17 双库 run-store、B15 等）。下一步：用 Platform 图接 Agent store/tasklease + internal-agent `/internal-agent/*` 与 worker 入口。
