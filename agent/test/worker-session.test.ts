@@ -22,6 +22,11 @@ function deferred<T = void>(): { promise: Promise<T>; resolve: (value?: T) => vo
   return { promise, resolve: (value?: T) => resolve(value as T) };
 }
 
+interface VoidGate {
+  promise: Promise<void>;
+  resolve: (value?: void) => void;
+}
+
 async function waitFor(predicate: () => boolean, timeoutMs = 1500): Promise<void> {
   const start = Date.now();
   while (!predicate()) {
@@ -32,7 +37,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1500): Promise<void
 
 test("EventScheduler is fair, bounded and abort removes a queued step", async () => {
   const scheduler = new EventScheduler(2);
-  const gates: Array<ReturnType<typeof deferred>> = [deferred(), deferred(), deferred(), deferred()];
+  const gates: VoidGate[] = [deferred(), deferred(), deferred(), deferred()];
   const started: number[] = [];
   const tasks = gates.map((gate, index) =>
     scheduler.step(index % 2 === 0 ? "a" : "b", async () => {
@@ -153,7 +158,7 @@ test("group limit refuses an excess lease for the same group while another group
       return resultOf(next, next === null ? 50 : 0);
     },
   };
-  const gates = new Map<string, ReturnType<typeof deferred>>();
+  const gates = new Map<string, VoidGate>();
   const started: string[] = [];
   const errors: string[] = [];
   const pending = runLeaseSessions({
