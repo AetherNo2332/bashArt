@@ -44,7 +44,7 @@ func sqliteStore(t *testing.T) *S {
 	if err := migrations.Apply(ctx, conn); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(conn, SQLite), Dialect: SQLite})
+	s, err := New(Deps{DB: WrapSQL(conn), Dialect: SQLite})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
@@ -62,7 +62,7 @@ func closedStore(t *testing.T) *S {
 	if err := conn.Close(); err != nil {
 		t.Fatalf("close sqlite: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(conn, SQLite), Dialect: SQLite})
+	s, err := New(Deps{DB: WrapSQL(conn), Dialect: SQLite})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
