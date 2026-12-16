@@ -1,14 +1,13 @@
-// Package api is the only public contract of capability/agent. The three
-// management facades (Sessions, Messages, Runs) are the panel's whole surface;
-// Run DTOs never embed events (SSE is the only event source).
+// Package dto holds the value shapes of capability/agent/api. They are split
+// from the api facade to keep each G1 export budget under 40 symbols; the
+// facade interfaces still are the only management surface.
 //
 // Caller is always minted by the transport from the authenticated principal or
 // from a server-verified worker lease. Its fields are json:"-" so a decoded
 // request body can never set them.
-package api
+package dto
 
 import (
-	"context"
 	"time"
 )
 
@@ -27,38 +26,6 @@ type ScopeRef struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
 }
-
-// Session statuses.
-const (
-	SessionActive   = "active"
-	SessionArchived = "archived"
-)
-
-// Run statuses.
-const (
-	RunQueued          = "queued"
-	RunRunning         = "running"
-	RunWaitingApproval = "waiting_approval"
-	RunSucceeded       = "succeeded"
-	RunFailed          = "failed"
-	RunCanceled        = "canceled"
-)
-
-// Message / queue statuses.
-const (
-	MessageQueued    = "queued"
-	MessageClaimed   = "claimed"
-	MessageCompleted = "completed"
-	MessageWithdrawn = "withdrawn"
-)
-
-// Approval statuses.
-const (
-	ApprovalPending  = "pending"
-	ApprovalApproved = "approved"
-	ApprovalDenied   = "denied"
-	ApprovalExpired  = "expired"
-)
 
 // Selection is one ordered reference attached to a SendRequest.
 type Selection struct {
@@ -266,13 +233,6 @@ type SubscribeRequest struct {
 	Caller   Caller
 	RunID    string
 	AfterSeq int64
-}
-
-// Subscription reads events strictly after AfterSeq. Next returns io.EOF after
-// the terminal event has been delivered; Close is idempotent.
-type Subscription interface {
-	Next(ctx context.Context) (Event, error)
-	Close() error
 }
 
 // DecideRequest records an approve/deny decision. The approval key binds

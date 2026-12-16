@@ -3,40 +3,42 @@ package api
 import (
 	"context"
 	"time"
+
+	"bashart/backend/capability/agent/api/dto"
 )
 
 // Sessions is the read/lifecycle facade of the unified agent panel. Every
 // method authorizes the caller against the owner and the session's scope.
 type Sessions interface {
-	List(ctx context.Context, req ListSessionsRequest) (SessionPage, error)
-	Get(ctx context.Context, ref SessionRef) (Session, error)
-	History(ctx context.Context, req HistoryRequest) (RunPage, error)
-	Rename(ctx context.Context, req RenameRequest) (Session, error)
-	Archive(ctx context.Context, ref SessionRef) (Session, error)
-	Delete(ctx context.Context, ref SessionRef) (DeleteResult, error)
+	List(ctx context.Context, req dto.ListSessionsRequest) (dto.SessionPage, error)
+	Get(ctx context.Context, ref SessionRef) (dto.Session, error)
+	History(ctx context.Context, req dto.HistoryRequest) (dto.RunPage, error)
+	Rename(ctx context.Context, req dto.RenameRequest) (dto.Session, error)
+	Archive(ctx context.Context, ref SessionRef) (dto.Session, error)
+	Delete(ctx context.Context, ref SessionRef) (dto.DeleteResult, error)
 }
 
 // SessionRef names one session for the caller.
 type SessionRef struct {
-	Caller    Caller
+	Caller    dto.Caller
 	SessionID string
 }
 
 // Messages is the queue and send facade.
 type Messages interface {
-	Send(ctx context.Context, req SendRequest) (SendResult, error)
-	Queue(ctx context.Context, ref SessionRef) (Queue, error)
-	Withdraw(ctx context.Context, req WithdrawRequest) (WithdrawResult, error)
-	UpdateQueue(ctx context.Context, req UpdateQueueRequest) (Queue, error)
-	EditQueuedMessage(ctx context.Context, req EditQueuedRequest) (QueuedMessage, error)
+	Send(ctx context.Context, req dto.SendRequest) (dto.SendResult, error)
+	Queue(ctx context.Context, ref SessionRef) (dto.Queue, error)
+	Withdraw(ctx context.Context, req dto.WithdrawRequest) (dto.WithdrawResult, error)
+	UpdateQueue(ctx context.Context, req dto.UpdateQueueRequest) (dto.Queue, error)
+	EditQueuedMessage(ctx context.Context, req dto.EditQueuedRequest) (dto.QueuedMessage, error)
 }
 
 // Runs is the run control facade.
 type Runs interface {
-	Get(ctx context.Context, ref RunRef) (Run, error)
-	Subscribe(ctx context.Context, req SubscribeRequest) (Subscription, error)
-	Decide(ctx context.Context, req DecideRequest) (DecideResult, error)
-	Cancel(ctx context.Context, req CancelRequest) (CancelResult, error)
+	Get(ctx context.Context, ref dto.RunRef) (dto.Run, error)
+	Subscribe(ctx context.Context, req dto.SubscribeRequest) (Subscription, error)
+	Decide(ctx context.Context, req dto.DecideRequest) (dto.DecideResult, error)
+	Cancel(ctx context.Context, req dto.CancelRequest) (dto.CancelResult, error)
 }
 
 // DefinitionResolver freezes the server-side agent definition for one scope.
@@ -47,7 +49,7 @@ type DefinitionResolver interface {
 }
 
 type ResolveDefinitionRequest struct {
-	Scope        ScopeRef
+	Scope        dto.ScopeRef
 	DefinitionID string
 }
 
@@ -68,13 +70,13 @@ type RunDefinition struct {
 // ScopeGate decides whether a scope is enabled for agent sessions. A disabled
 // scope is an explicit ErrScopeNotEnabled (never a fabricated definition).
 type ScopeGate interface {
-	CheckScope(ctx context.Context, caller Caller, scope ScopeRef) error
+	CheckScope(ctx context.Context, caller dto.Caller, scope dto.ScopeRef) error
 }
 
 // Authorizer is the single permission axis for the management surface. Action
 // is one of the api.Action* constants; target carries the owned object.
 type Authorizer interface {
-	Authorize(ctx context.Context, caller Caller, action string, target AuthTarget) error
+	Authorize(ctx context.Context, caller dto.Caller, action string, target AuthTarget) error
 }
 
 // Action constants for Authorizer.
@@ -88,7 +90,7 @@ const (
 
 // AuthTarget is the narrow authorized object reference.
 type AuthTarget struct {
-	Scope       ScopeRef
+	Scope       dto.ScopeRef
 	SessionID   string
 	RunID       string
 	OwnerUserID string
@@ -126,4 +128,11 @@ type Deps struct {
 	// Wake is the post-commit hint that a run became claimable. A wake failure
 	// never changes the durable outcome; the worker still polls durably.
 	Wake func(ctx context.Context, runID string) error
+}
+
+// Subscription reads events strictly after AfterSeq. Next returns io.EOF after
+// the terminal event has been delivered; Close is idempotent.
+type Subscription interface {
+	Next(ctx context.Context) (dto.Event, error)
+	Close() error
 }
