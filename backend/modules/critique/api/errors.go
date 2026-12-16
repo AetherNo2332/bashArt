@@ -10,4 +10,7 @@ var (
 	ErrConflict      = errors.New("critique: conflict")
 	ErrSourceMissing = errors.New("critique: review source missing")
 	ErrStale         = errors.New("critique: report stale")
+	ErrRubricMissing = errors.New("critique: rubric version missing")
+	ErrInvalidOutput = errors.New("critique: invalid model output")
+	ErrUnavailable   = errors.New("critique: dependency unavailable")
 )
