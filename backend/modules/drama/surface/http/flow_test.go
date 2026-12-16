@@ -99,6 +99,9 @@ func TestHandler_DramaProductionFlow(t *testing.T) {
 		t.Fatalf("expected one dispatched job, got %+v", dispatch)
 	}
 	taskID := dispatch.Items[0].TaskID
+	if env.tasks.submits[0].Operation != "text_to_video" {
+		t.Fatalf("a video job without references must request text_to_video, got %q", env.tasks.submits[0].Operation)
+	}
 
 	// The task snapshot now has a readable, asset-linked video output and the
 	// billing order is settled: reconcile must materialize the clip.

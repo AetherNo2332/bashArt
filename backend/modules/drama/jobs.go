@@ -91,10 +91,9 @@ func (m *dramaModule) EnqueueJob(ctx context.Context, caller api.Caller, req api
 }
 
 func (m *dramaModule) buildSubmission(w api.Work, j api.Job, bindings []api.ReferenceBinding) api.TaskSubmission {
-	capability := j.Kind
 	sub := api.TaskSubmission{
 		JobID: j.ID, WorkID: w.ID, EpisodeID: j.EpisodeID, ShotID: j.ShotID, Kind: j.Kind,
-		IdempotencyKey: j.IdempotencyKey, Capability: capability, Operation: j.Kind, Prompt: j.InputJSON,
+		IdempotencyKey: j.IdempotencyKey, Capability: j.Kind, Prompt: j.InputJSON,
 		Resolution: w.Settings.AspectRatio, Options: map[string]any{"drama_job_id": j.ID, "mode": w.Settings.Mode},
 	}
 	for _, b := range bindings {
@@ -103,7 +102,56 @@ func (m *dramaModule) buildSubmission(w api.Work, j api.Job, bindings []api.Refe
 		}
 		sub.References = append(sub.References, api.TaskReference{ResourceID: b.ResourceID, Kind: b.Kind, Role: b.Role})
 	}
+	sub.Operation = operationFor(j.Kind, bindings)
 	return sub
+}
+
+// operationFor names the generation operation a job requests from the frozen
+// inputs: text→text; image→image_to_image when an image reference is present,
+// else text_to_image; video→reference_to_video with a video or non-frame
+// image reference, image_to_video for first/last frame images, audio_to_video
+// with only audio, else text_to_video. This mirrors capability/generation's
+// deriveOperation role semantics so the Task intent always carries an explicit
+// declared operation instead of the bare capability name.
+func operationFor(kind string, bindings []api.ReferenceBinding) string {
+	switch kind {
+	case api.JobText:
+		return "text"
+	case api.JobImage:
+		for _, b := range bindings {
+			if b.ResourceID != "" && strings.EqualFold(strings.TrimSpace(b.Kind), "image") {
+				return "image_to_image"
+			}
+		}
+		return "text_to_image"
+	case api.JobVideo:
+		hasFrame, hasAudio := false, false
+		for _, b := range bindings {
+			if b.ResourceID == "" {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(b.Kind)) {
+			case "video":
+				return "reference_to_video"
+			case "image":
+				role := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(b.Role)), "-", "_")
+				if role != "first_frame" && role != "last_frame" {
+					return "reference_to_video"
+				}
+				hasFrame = true
+			case "audio":
+				hasAudio = true
+			}
+		}
+		if hasFrame {
+			return "image_to_video"
+		}
+		if hasAudio {
+			return "audio_to_video"
+		}
+		return "text_to_video"
+	}
+	return ""
 }
 
 // sampleGateState reads the sample episode's confirmation state once per
