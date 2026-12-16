@@ -256,3 +256,39 @@ func (s *S) ConfirmRunSeq(ctx context.Context, userID, runID string, seq int64) 
 	}
 	return nil
 }
+
+// CancelRun moves a non-terminal run to canceled with a single conditional
+// terminal write. An already terminal run is returned unchanged (no second
+// terminal state); a writer racing a terminal change gets a conflict.
+func (s *S) CancelRun(ctx context.Context, userID, runID, reason string) (string, error) {
+	if strings.TrimSpace(reason) == "" {
+		reason = "canceled"
+	}
+	var status string
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		r, err := s.getRunQuery(ctx, txn, userID, runID)
+		if err != nil {
+			return err
+		}
+		switch r.Status {
+		case "succeeded", "failed", "canceled":
+			status = r.Status
+			return nil
+		}
+		now := stamp(s.nowUTC())
+		n, err := txn.Exec(ctx, s.sql(`UPDATE agent_runs SET status='canceled', error_code='canceled', error_message=?, updated_at=?, completed_at=?
+ WHERE id=? AND user_id=? AND status=?`), reason, now, now, runID, userID, r.Status)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrConflict
+		}
+		status = "canceled"
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return status, nil
+}

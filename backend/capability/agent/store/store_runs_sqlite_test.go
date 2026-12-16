@@ -127,3 +127,26 @@ func TestRunSnapshotAndConfirmedSeqOwnerScoped(t *testing.T) {
 		t.Fatalf("negative confirm: %v", err)
 	}
 }
+
+func TestCancelRunIsSingleTerminal(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	if err := s.CreateRun(ctx, testRun()); err != nil {
+		t.Fatal(err)
+	}
+	status, err := s.CancelRun(ctx, "alice", "run_01", "user canceled")
+	if err != nil || status != "canceled" {
+		t.Fatalf("CancelRun: %q %v", status, err)
+	}
+	status, err = s.CancelRun(ctx, "alice", "run_01", "again")
+	if err != nil || status != "canceled" {
+		t.Fatalf("second CancelRun must return the same terminal: %q %v", status, err)
+	}
+	r, _ := s.GetRun(ctx, "alice", "run_01")
+	if r.Status != "canceled" || r.CompletedAt == nil {
+		t.Fatalf("run after cancel: %+v", r)
+	}
+	if _, err := s.CancelRun(ctx, "bob", "run_01", "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner cancel: %v", err)
+	}
+}
