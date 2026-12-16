@@ -585,17 +585,23 @@ func (m *dramaModule) ReconcileWork(ctx context.Context, caller api.Caller, work
 		return nil, err
 	}
 	out := []api.JobResultOutcome{}
+	var firstErr error
 	for _, j := range jobs {
 		if j.TaskID == "" || (j.State != api.JobRunning && j.State != api.JobDispatching) {
 			continue
 		}
 		r, err := m.ApplyJobResult(ctx, caller, api.JobResultRequest{WorkID: w.ID, JobID: j.ID, InputHash: j.InputHash})
 		if err != nil {
-			return out, err
+			// Keep reconciling the other running jobs of the work; the first
+			// error is returned so the caller/outbox retries this pass later.
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		out = append(out, r)
 	}
-	return out, nil
+	return out, firstErr
 }
 
 // AdvanceWork runs one whole-work progression step: reconcile running jobs
