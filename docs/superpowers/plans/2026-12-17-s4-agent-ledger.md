@@ -251,3 +251,61 @@
 - `store/runs.go` 增 `CancelRun(ctx,userID,runID,reason)`：Atomic 载 run；终态直接返回同状态（幂等）；非终端用 `UPDATE ... WHERE id=? AND user_id=? AND status=旧状态` 单条条件写转 canceled + completed_at/error_code，冲突 ErrConflict（唯一终态）。
 - VM3 go30：`go test ./capability/agent/surface/workerhttp -run TestStoreControl -count=1 -v` → PASS；`go test ./capability/agent/store -run TestCancelRun -count=1` → ok 0.118s；arch scope capability/agent → OK 0 findings（no baseline/exemptions）。
 - 备注：单测用 SQLite 真 store + fake Task port（tasklease 本身已另行验证）；run/snapshot 由 create-run 路径尚未实现；AttachAgent 尚未挂 platform mux。
+
+## B24：AttachAgent 装配入口（S4 在 Platform 图上的真实接线）+ 同步 986a05c
+
+- `git merge --no-ff integration/s4-platform` → `3b572bd`（integration 986a05c）。新 `backend/assembly/agent_runtime.go`（commit `52507a8`）：`AgentRuntime{Store *agentstore.S, Leases *tasklease.T, Handler *workerhttp.Handler}`；`AttachAgent(p *Platform, deps PlatformDeps, authenticate func(ctx,token)(workerID,error)) (*AgentRuntime,error)`：
+  - 需 Platform DB/Task/Identity/Routes 与 Slice1 DB/Now/NewID；nil authenticate 拒绝（fail closed）。
+  - 构建 agent store（WrapSQL + dialect/Now/NewID）→ `NewAgentTaskLeases(p.Workbench.Task, Slice1.Identity)`（identity active+Authorize gate）→ `workerhttp.NewStoreControl(..., LeaseTTL=2m)` → `workerhttp.New(Deps{Service,Authenticate})` → `handler.Register(p.Routes)`（`/internal-agent/` 前缀）。
+- VM3 build31：`go build ./assembly` BUILD_ASSEMBLY_OK；`go vet ./assembly` VET_OK。未跑其他测试（仅装配入口新增，复用既有 go30 等）。
+- 下一步：主控 BuildPlatform 调 AttachAgent 并提供 worker token 认证；create-run 路径；Pi Worker runner 与模型步 HTTP。
+
+## B25：StartRunForMessage — 已 claim 队列消息 → Run 的原子绑定（Run 创建基础）
+
+- `store/runs.go` 增 `StartRunForMessage(ctx,userID,sessionID,messageID,run Run) (Run,error)`（commit 31f3bcb）：单事务 `queueInTx`→ 无 active run（有→ErrConflict）→ `getMessageQuery` owner/session 校验、状态必须 claimed → `liveSessionTx` → 用 session 的 scope/definition 覆盖 run，message 补 model/skill/budget（若 seed 未给）→ 插 `agent_runs` → `UPDATE agent_session_queues SET active_run_id=?, updated_at=? WHERE session_id=? AND user_id=? AND revision=? AND COALESCE(active_run_id,'')=''`，n!=1→ErrConflict。run.ID 空则用 newID 生成；队列 revision 不改；未改 message 状态。
+- 测试：SQLite `TestStartRunForMessageAtomicallyBindsClaimedMessage`（SendFirst→GetQueue→ClaimQueuedMessage→StartRun→GetRun/queue.active_run_id；重复绑定 ErrConflict；跨 owner ErrNotFound）；PG `TestPG_Live_AgentStartRunForMessage`。
+- VM3 go32：`go test ./capability/agent/store -run TestStartRunForMessage -count=1 -v` → PASS ok 0.119s；go33：PG17 live 全部 `^TestPG_Live_` → ok 4.776s；PG 容器已删。
+- 下一步：调度循环（claim→StartRunForMessage→发 run.request 给 worker→事件/完成），Message 状态推进与 run 状态机尚未接；AttachAgent 仅构建 store/leases/handler，不含 scheduler。
+
+## B26：FinishRun 单终态迁移 + 释放队列 active_run_id
+
+- `store/runs.go` 增 `FinishRun(ctx,userID,runID,status)`（commit 713bb06）：仅允许 succeeded|failed|canceled（否则 ErrInvalid）；Atomic 载 run；已终态且同 status → nil 幂等，不同终态 → ErrConflict；非终态一条条件 `UPDATE ... WHERE status=旧状态` 设 terminal+completed_at+updated_at；随后 `UPDATE agent_session_queues SET active_run_id='' WHERE session_id=? AND user_id=? AND active_run_id=?` 释放绑定（未绑定则 no-op）。
+- 测试 SQLite `TestFinishRunTerminalOnceAndReleasesQueue`（StartRunForMessage→FinishRun→queue active_run_id 清空→重复同态幂等→不同终态冲突→非法 status→跨 owner）；PG `TestPG_Live_AgentFinishRunTerminalOnce`。
+- VM3 go34：`go test ./capability/agent/store -run TestFinishRun -count=1` ok 0.126s；go35：PG17 live 全部 `^TestPG_Live_` ok 5.437s；PG 容器已删。未跑全量。
+
+## B27：NextDispatchableMessages — 调度器就绪队列读取（跨 owner，带 CAS 版本）
+
+- `store/runs.go` 增 `DispatchableMessage` 与 `NextDispatchableMessages(ctx,limit)`（commit 0822ffa，修 4664155）：JOIN messages/queues/sessions，条件 `m.status='queued' AND COALESCE(q.active_run_id,'')='' AND (q.paused=0 OR m.promoted=1) AND s.deleted_at IS NULL AND s.archived_at IS NULL`；按 promoted DESC, created_at, id 升序；返回 UserID/SessionID/MessageID/QueueRevision/MessageRevision/Promoted。调用方仍用 ClaimQueuedMessage/StartRunForMessage 的 CAS 重验。
+- 首轮 PG live FAIL：`q.paused=FALSE` 在 PG integer 列报 operator does not exist integer = boolean；改为整数 `q.paused=0 OR m.promoted=1` 双库一致 → 复跑通过。SQLite 测试 `TestNextDispatchableMessagesSchedulerRead`（ready→paused 隐藏→resume→claim→StartRun 后为空）+ PG `TestPG_Live_AgentDispatchableMessages`。
+- VM3 go36 SQLite `-run TestNextDispatchable` ok 0.123s；go37 PG 失败（诊断见上）；go39 PG17 live 全部 `^TestPG_Live_` ok 6.153s，RC=0；PG 容器已删。未跑全量。
+
+## B28：Dispatcher.Tick — 就绪队列→Claim→StartRun→SubmitControlLease（Run 控制租约真实创建）
+
+- 新 `backend/capability/agent/surface/workerhttp/dispatch.go(+test)`（commit cc62b71）：`DispatcherDeps{Store,* funcs TaskPrincipal/SubmitControlLease/Now/NewID}`，`NewDispatcher` 缺任一依赖错；`Tick(ctx,limit)`：
+  - `NextDispatchableMessages(limit)`（limit≤100）→ 每条 `GetQueue`+`ClaimQueuedMessage(q.Revision)`（ErrConflict/ErrQueuePaused 跳过）→ `NewID` 生成 runID → `StartRunForMessage` → `TaskPrincipal(userID)` → identity→taskapi Principal 转换（Capabilities []Capability→[]string）→ `SubmitControlLease(principal, Submission{Target{Kind:"agent",ID:userID},ConsumerKind:"agent",BusinessRef:run.ID,IdempotencyKey:"agent.run:"+run.ID,Intent{Capability:"agent.run",Operation:"run"}})`；要求返回非空 TaskID。提交失败返回错误（run 已绑定，调用方可按同幂等键重试）。
+  - 只做 dispatch tick；不消费 claim/steps、不负责 worker 通知，也未挂到 AttachAgent/RunLoop。
+- 测试 `TestDispatcherTickBindsRunAndSubmitsControlLease`：SQLite 真 store（from newStoreControl helper）+ fake TaskPrincipal/SubmitControlLease：SendFirst→Tick→1、提交字段/Principal 校验、run 与 queue active_run_id 绑定→第二次 tick 0→FinishRun→tick 0；NewDispatcher 缺依赖错。
+- VM3 go40：`go test ./capability/agent/surface/workerhttp -run TestDispatcherTick -count=1 -v` → PASS ok 0.132s；arch scope capability/agent → OK 0 findings no baseline/exemptions。未跑 PG（此 tick 仅复用既有 store 查询/事务路径，未新增 SQL）。
+
+## B29：AttachAgent 构造 Dispatcher + RunDispatchLoop ticker
+
+- `backend/assembly/agent_runtime.go`（commit 8733c0d）：`AgentRuntime` 增 `Dispatcher *workerhttp.Dispatcher`；`AttachAgent` 用真实 `Identity.TaskPrincipal` 方法值与 `Task.SubmitControlLease` 方法值构造 `workerhttp.NewDispatcher{Store,Now,NewID,...}`；`AgentRuntime.RunDispatchLoop(ctx, interval) error` 定时（默认 1s）`Dispatcher.Tick(ctx,20)` 直到 ctx 结束或 tick 错误返回。
+- VM3 build41：`go build ./assembly` BUILD_ASSEMBLY_OK；`go vet ./assembly` VET_OK（仅编译/vet，测试复用 go40 dispatcher tick 与既有 VM3 证据）。
+- 未做：无主控 BuildPlatform 调用 AttachAgent + 启 RunDispatchLoop（需主控在其写域接线）；Pi Worker runner/server (server.ts) 仍未实现；T30/T35 未跑。
+
+## B30：Dispatcher principal 核验（active owner）
+
+- `workerhttp/dispatch.go`（commit cf1098d）：Tick 取到 `TaskPrincipal(userID)` 后校验 `principal.UserID == item.UserID` 且 `principal.Status == "active"`，否则返回错误不再提交 control lease；防主体串号/停用主体仍派发。
+- VM3 go42：`go test ./capability/agent/surface/workerhttp -run TestDispatcherTick -count=1` → ok 0.125s（原有测试 principal active/alice 仍通过）。未跑全量。
+
+## B31：同步主控 db2bf2b「server attach token-authenticated agent runtime」
+
+- `git merge --no-ff integration/s4-platform` → `591d2e2`（integration db2bf2b）。主控在 `backend/cmd/server/main.go:157` 调 `assembly.AttachAgent(graph, platformDeps, agentWorkerAuthenticator(os.Getenv))`，只接收 err、忽略返回的 *AgentRuntime → `/internal-agent` 已挂；但 **`RunDispatchLoop` 尚未启动**（返回值被丢弃），需主控保存 runtime 并启 loop（或后续在 BuildPlatform attach）；已在看板 phase 记录供主控读取。
+- VM3 build43：`go build ./assembly ./cmd/server` → BUILD_OK（merge 后编译通过，无冲突）。未重跑旧测试。
+
+## B32：M1 当前交接盘点（未完成，不宣告 M1/整批通过）
+
+- 当前 HEAD（写本条前）：`8435551`，分支 feat/s4-agent，worktree F:\bashart-s4-agent；已 merge integration db2bf2b。主控 cmd/server 已调 AttachAgent 挂 `/internal-agent`，但丢弃 *AgentRuntime → `RunDispatchLoop` 未启动（待主控接线）。
+- 已落并有 VM3 证据的关键件：store（session/queue/send/approval/receipt/run/snapshot/cancel/finish/dispatchable 查询，SQLite+PG live）、T10/T11 账本+agentreceipt 投影、tasklease（Claim/Renew/Fence + Authorize gate）、workerhttp（handler 严格帧/认证/伪造主体拒绝 + StoreControl 实 Service）、Dispatcher.Tick（queue→claim→StartRunForMessage→SubmitControlLease）+ AttachAgent/RunDispatchLoop 工厂；装配 make/build 与 arch 多数已过，详见 B12–B31。
+- **尚未做/未接（如实）**：Pi Worker `agent/src/server.ts` 与真实 Pi runner（run.request/snapshot 消费、model-step HTTP、toolBatch/advance、events、terminal、compaction、审批回执、恢复重放）；T30/T35 真执行链无用例无证据；T26 受控工具装配未接（AgentToolProviders 仍空）；T27 计费接线未跑；管理面 HTTP/SSE 未做；主控需启动 Dispatcher loop 并提供 worker token auth（auth 已由其 main 传 attacher）。T08/T09 状态机完整项与 T13–T21 runner 编排多数仍为契约/骨架。未 review、未合 main、未推送。
+- 复用证据索引：VM3 go24 tasklease gate PASS；go29 workerhttp handler+arch OK；go30 StoreControl PASS/store CancelRun ok/arch OK；build31 assembly OK；go32/33 StartRunForMessage 双库；go34/35 FinishRun 双库；go36/39 dispatchable SQLite+PG；go40 Dispatcher PASS+arch OK；build41 assembly OK；go42 dispatcher guard PASS；build43 cmd/server+assembly OK。所有容器为隔离 --rm 或测试后 rm；未打印 DSN。

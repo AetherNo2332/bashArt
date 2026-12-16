@@ -292,3 +292,186 @@ func (s *S) CancelRun(ctx context.Context, userID, runID, reason string) (string
 	}
 	return status, nil
 }
+
+// StartRunForMessage atomically binds one claimed queued message to a new
+// queued run for the session: message must belong to the session and be
+// "claimed", the session has no active run, the run is inserted and the queue
+// active_run_id is set in the same transaction. A second bind conflicts.
+func (s *S) StartRunForMessage(ctx context.Context, userID, sessionID, messageID string, run Run) (Run, error) {
+	if strings.TrimSpace(userID) == "" || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(messageID) == "" {
+		return Run{}, fmt.Errorf("%w: owner, session and message are required", ErrInvalid)
+	}
+	if strings.TrimSpace(run.ID) == "" {
+		id, err := s.newID()
+		if err != nil {
+			return Run{}, err
+		}
+		run.ID = id
+	}
+	var out Run
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		q, err := s.queueInTx(ctx, txn, userID, sessionID)
+		if err != nil {
+			return err
+		}
+		if q.ActiveRunID != "" {
+			return fmt.Errorf("%w: session already has an active run", ErrConflict)
+		}
+		m, err := s.getMessageQuery(ctx, txn, userID, messageID)
+		if err != nil {
+			return err
+		}
+		if m.SessionID != sessionID {
+			return ErrNotFound
+		}
+		if m.Status != "claimed" {
+			return fmt.Errorf("%w: message is %s", ErrConflict, m.Status)
+		}
+		sess, err := s.liveSessionTx(ctx, txn, userID, sessionID)
+		if err != nil {
+			return err
+		}
+		run.SessionID, run.UserID = sessionID, userID
+		run.ScopeType, run.ScopeID = sess.ScopeType, sess.ScopeID
+		run.DefinitionID, run.DefinitionVersion = sess.DefinitionID, sess.DefinitionVersion
+		if run.MessageID == "" {
+			run.MessageID = messageID
+		}
+		if run.Model == "" {
+			run.Model = m.ModelID
+		}
+		if run.SkillIDsJSON == "" {
+			run.SkillIDsJSON = m.SkillIDsJSON
+		}
+		if run.BudgetMicrocredits == 0 {
+			run.BudgetMicrocredits = m.BudgetMicrocredits
+		}
+		now := s.nowUTC()
+		if run.Status == "" {
+			run.Status = "queued"
+		}
+		if run.CreatedAt.IsZero() {
+			run.CreatedAt = now
+		}
+		if run.UpdatedAt.IsZero() {
+			run.UpdatedAt = run.CreatedAt
+		}
+		skills := run.SkillIDsJSON
+		if strings.TrimSpace(skills) == "" {
+			skills = "[]"
+		}
+		if _, err := txn.Exec(ctx, s.sql(`INSERT INTO agent_runs
+ (id, session_id, user_id, scope_type, scope_id, message_id, status, model, skill_ids_json,
+  budget_microcredits, definition_id, definition_version, latest_seq, event_count, confirmed_seq,
+  cleanup_pending, error_code, error_message, error_retryable, created_at, updated_at,
+  started_at, completed_at)
+ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
+			run.ID, run.SessionID, run.UserID, run.ScopeType, run.ScopeID, run.MessageID, run.Status,
+			run.Model, skills, run.BudgetMicrocredits, run.DefinitionID, run.DefinitionVersion,
+			run.LatestSeq, run.EventCount, run.ConfirmedSeq, truth(run.CleanupPending), run.ErrorCode,
+			run.ErrorMessage, truth(run.ErrorRetryable), stamp(run.CreatedAt), stamp(run.UpdatedAt),
+			isoPtr(run.StartedAt), isoPtr(run.CompletedAt)); err != nil {
+			return fmt.Errorf("%w: insert run: %v", ErrConflict, err)
+		}
+		nowStr := stamp(now)
+		n, err := txn.Exec(ctx, s.sql(`UPDATE agent_session_queues SET active_run_id=?, updated_at=?
+ WHERE session_id=? AND user_id=? AND revision=? AND COALESCE(active_run_id,'')=''`), run.ID, nowStr, sessionID, userID, q.Revision)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrConflict
+		}
+		out = run
+		out.UserID, out.SessionID = userID, sessionID
+		out.ScopeType, out.ScopeID = sess.ScopeType, sess.ScopeID
+		out.DefinitionID, out.DefinitionVersion = sess.DefinitionID, sess.DefinitionVersion
+		out.MessageID, out.SkillIDsJSON = run.MessageID, skills
+		return nil
+	})
+	if err != nil {
+		return Run{}, err
+	}
+	return out, nil
+}
+
+// FinishRun applies one terminal transition (succeeded|failed|canceled) from a
+// non-terminal run, sets completed_at, and releases the session queue's active
+// run binding. Repeating the same terminal is a no-op; a different terminal
+// conflicts (there is only one terminal state).
+func (s *S) FinishRun(ctx context.Context, userID, runID, status string) error {
+	if status != "succeeded" && status != "failed" && status != "canceled" {
+		return fmt.Errorf("%w: invalid terminal status %q", ErrInvalid, status)
+	}
+	return s.db.Atomic(ctx, func(txn tx.Tx) error {
+		r, err := s.getRunQuery(ctx, txn, userID, runID)
+		if err != nil {
+			return err
+		}
+		if r.Status == "succeeded" || r.Status == "failed" || r.Status == "canceled" {
+			if r.Status == status {
+				return nil
+			}
+			return fmt.Errorf("%w: run is already %s", ErrConflict, r.Status)
+		}
+		now := stamp(s.nowUTC())
+		n, err := txn.Exec(ctx, s.sql(`UPDATE agent_runs SET status=?, completed_at=?, updated_at=?
+ WHERE id=? AND user_id=? AND status=?`), status, now, now, runID, userID, r.Status)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrConflict
+		}
+		// Release the active-run marker only when it still points at this run.
+		// A run created without a queue binding simply has no row to release.
+		_, err = txn.Exec(ctx, s.sql(`UPDATE agent_session_queues SET active_run_id='', updated_at=?
+ WHERE session_id=? AND user_id=? AND active_run_id=?`), now, r.SessionID, userID, runID)
+		return err
+	})
+}
+
+// DispatchableMessage is one queued message whose session is ready for a
+// dispatcher: queued, owning a queue with no active run, queue not paused (or
+// the message is promoted), and the session is neither archived nor deleted.
+type DispatchableMessage struct {
+	UserID          string
+	SessionID       string
+	MessageID       string
+	QueueRevision   int64
+	MessageRevision int64
+	Promoted        bool
+}
+
+// NextDispatchableMessages returns the oldest ready queued messages across all
+// owners for the scheduler. The dispatcher still claims each via
+// ClaimQueuedMessage(queue revision)/StartRunForMessage, which re-check all CAS
+// conditions.
+func (s *S) NextDispatchableMessages(ctx context.Context, limit int) ([]DispatchableMessage, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := s.db.Query(ctx, s.sql(`SELECT m.user_id, m.session_id, m.id, q.revision, m.revision, m.promoted
+ FROM agent_messages m
+ JOIN agent_session_queues q ON q.session_id=m.session_id AND q.user_id=m.user_id
+ JOIN agent_sessions s ON s.id=m.session_id AND s.user_id=m.user_id
+ WHERE m.status='queued' AND COALESCE(q.active_run_id,'')='' AND (q.paused=0 OR m.promoted=1)
+   AND s.deleted_at IS NULL AND s.archived_at IS NULL
+ ORDER BY m.promoted DESC, m.created_at ASC, m.id ASC LIMIT ?`), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]DispatchableMessage, 0)
+	for rows.Next() {
+		var d DispatchableMessage
+		if err := rows.Scan(&d.UserID, &d.SessionID, &d.MessageID, &d.QueueRevision, &d.MessageRevision, &d.Promoted); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}

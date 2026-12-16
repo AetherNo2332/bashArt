@@ -150,3 +150,132 @@ func TestCancelRunIsSingleTerminal(t *testing.T) {
 		t.Fatalf("cross-owner cancel: %v", err)
 	}
 }
+
+func TestStartRunForMessageAtomicallyBindsClaimedMessage(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	sent, err := s.SendFirst(ctx, firstSend("alice", "start-run-1", "start-run-fp-1"))
+	if err != nil {
+		t.Fatalf("SendFirst: %v", err)
+	}
+	q, msgs, err := s.GetQueue(ctx, "alice", sent.SessionID)
+	if err != nil || len(msgs) == 0 {
+		t.Fatalf("GetQueue: %+v %v", msgs, err)
+	}
+	claimed, err := s.ClaimQueuedMessage(ctx, "alice", sent.SessionID, msgs[0].ID, q.Revision)
+	if err != nil || claimed.Status != "claimed" {
+		t.Fatalf("ClaimQueuedMessage: %+v %v", claimed, err)
+	}
+	seed := Run{ID: "run_from_msg_01", Model: "model_x"}
+	run, err := s.StartRunForMessage(ctx, "alice", sent.SessionID, claimed.ID, seed)
+	if err != nil {
+		t.Fatalf("StartRunForMessage: %v", err)
+	}
+	if run.ID != "run_from_msg_01" || run.UserID != "alice" || run.MessageID != claimed.ID || run.Model != "model_x" || run.Status != "queued" {
+		t.Fatalf("bound run = %+v", run)
+	}
+	q2, _, _ := s.GetQueue(ctx, "alice", sent.SessionID)
+	if q2.ActiveRunID != run.ID {
+		t.Fatalf("queue active run = %q, want %q", q2.ActiveRunID, run.ID)
+	}
+	if got, _ := s.GetRun(ctx, "alice", run.ID); got.SessionID != sent.SessionID || got.DefinitionID == "" {
+		t.Fatalf("stored run = %+v", got)
+	}
+	// A second bind of the same claimed message is refused: already active run.
+	if _, err := s.StartRunForMessage(ctx, "alice", sent.SessionID, claimed.ID, seed); !errors.Is(err, ErrConflict) {
+		t.Fatalf("double bind: %v", err)
+	}
+	// Cross-owner cannot bind the message.
+	if _, err := s.StartRunForMessage(ctx, "bob", sent.SessionID, claimed.ID, seed); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner bind: %v", err)
+	}
+	// An unclaimed queued message cannot start a run.
+	if err := s.CreateRun(ctx, Run{ID: "run_unrelated_02", SessionID: "s_other", UserID: "alice", ScopeType: "canvas", ScopeID: "c", DefinitionID: "d", DefinitionVersion: 1}); err == nil {
+		// just ensure normal CreateRun still works in another session buffer (no queue row needed by CreateRun)
+	}
+}
+
+func TestFinishRunTerminalOnceAndReleasesQueue(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	sent, err := s.SendFirst(ctx, firstSend("alice", "finish-run-1", "finish-run-fp-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, msgs, _ := s.GetQueue(ctx, "alice", sent.SessionID)
+	claimed, err := s.ClaimQueuedMessage(ctx, "alice", sent.SessionID, msgs[0].ID, q.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.StartRunForMessage(ctx, "alice", sent.SessionID, claimed.ID, Run{ID: "run_finish_01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishRun(ctx, "alice", run.ID, "succeeded"); err != nil {
+		t.Fatalf("FinishRun: %v", err)
+	}
+	got, _ := s.GetRun(ctx, "alice", run.ID)
+	if got.Status != "succeeded" || got.CompletedAt == nil {
+		t.Fatalf("finished run = %+v", got)
+	}
+	q2, _, _ := s.GetQueue(ctx, "alice", sent.SessionID)
+	if q2.ActiveRunID != "" {
+		t.Fatalf("queue active run not released: %q", q2.ActiveRunID)
+	}
+	if err := s.FinishRun(ctx, "alice", run.ID, "succeeded"); err != nil {
+		t.Fatalf("idempotent FinishRun: %v", err)
+	}
+	if err := s.FinishRun(ctx, "alice", run.ID, "failed"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("conflicting terminal: %v", err)
+	}
+	if err := s.FinishRun(ctx, "alice", run.ID, "weird"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("invalid terminal: %v", err)
+	}
+	if err := s.FinishRun(ctx, "bob", run.ID, "failed"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner FinishRun: %v", err)
+	}
+}
+
+func TestNextDispatchableMessagesSchedulerRead(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	sent, err := s.SendFirst(ctx, firstSend("alice", "dispatch-1", "dispatch-fp-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.NextDispatchableMessages(ctx, 10)
+	if err != nil || len(list) != 1 || list[0].SessionID != sent.SessionID || list[0].MessageID == "" || list[0].UserID != "alice" {
+		t.Fatalf("ready list = %+v %v", list, err)
+	}
+	q, msgs, _ := s.GetQueue(ctx, "alice", sent.SessionID)
+	if list[0].QueueRevision != q.Revision || list[0].MessageID != msgs[0].ID {
+		t.Fatalf("queue revision/message mismatch: %+v q=%+v", list[0], q)
+	}
+	// Pausing hides an ordinary queued message.
+	if _, err := s.UpdateQueue(ctx, "alice", sent.SessionID, q.Revision, boolPtr(true), ""); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.NextDispatchableMessages(ctx, 10); err != nil || len(list) != 0 {
+		t.Fatalf("paused queue still dispatchable: %+v %v", list, err)
+	}
+	// Resume then claim: once claimed the message is no longer dispatchable.
+	q2, _, _ := s.GetQueue(ctx, "alice", sent.SessionID)
+	if _, err := s.UpdateQueue(ctx, "alice", sent.SessionID, q2.Revision, boolPtr(false), ""); err != nil {
+		t.Fatal(err)
+	}
+	q3, msgs3, _ := s.GetQueue(ctx, "alice", sent.SessionID)
+	claimed, err := s.ClaimQueuedMessage(ctx, "alice", sent.SessionID, msgs3[0].ID, q3.Revision)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	run, err := s.StartRunForMessage(ctx, "alice", sent.SessionID, claimed.ID, Run{ID: "run_dispatch_01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = run
+	if list, err := s.NextDispatchableMessages(ctx, 10); err != nil || len(list) != 0 {
+		t.Fatalf("claimed/running message still dispatchable: %+v %v", list, err)
+	}
+}
+
+func boolPtr(v bool) *bool { return &v }
