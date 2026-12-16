@@ -35,6 +35,11 @@ type PlatformDeps struct {
 	// (text/image/video). Missing capabilities use the first enabled catalog
 	// model in deterministic order; an explicit TaskSubmission model still wins.
 	DramaModels map[string]string
+	// DramaFFmpeg is the explicitly configured ffmpeg executable used to
+	// normalize and concatenate multiple current clips into the final cut.
+	// Empty or unavailable fails composition closed; one-clip episodes reuse
+	// their existing pinned media without invoking it.
+	DramaFFmpeg string
 }
 
 // Platform is the one assembled application graph. It embeds the existing
@@ -159,11 +164,14 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 			identity: slice1.Identity, tasks: wb.Task, models: wb.LogicalModel, preferred: deps.DramaModels,
 			db: db, dialect: dialect, catalog: slice1.Assets,
 		},
-		Billing:  &platformDramaBilling{billing: slice1.Billing},
-		Wallet:   &platformDramaWallet{billing: slice1.Billing},
-		Assets:   &platformDramaAssets{assets: slice1.Assets},
-		Media:    &platformDramaMedia{assets: slice1.Assets},
-		Renderer: platformDramaRendererUnavailable{},
+		Billing: &platformDramaBilling{billing: slice1.Billing},
+		Wallet:  &platformDramaWallet{billing: slice1.Billing},
+		Assets:  &platformDramaAssets{assets: slice1.Assets},
+		Media:   &platformDramaMedia{assets: slice1.Assets},
+		Renderer: &platformDramaRenderer{
+			assets: slice1.Assets, local: deps.Workbench.Slice1.Assets.Local,
+			db: db, dialect: dialect, ffmpeg: deps.DramaFFmpeg,
+		},
 		Packager: &platformDramaPackager{assets: slice1.Assets, local: deps.Workbench.Slice1.Assets.Local},
 		Now:      now, NewID: newID,
 	})

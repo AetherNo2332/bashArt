@@ -146,6 +146,7 @@ func run() error {
 			ProviderOutbound:            providerOutbound,
 			AllowInsecureChannelBaseURL: allowInsecureChannels,
 		},
+		DramaFFmpeg: strings.TrimSpace(valueOr(os.Getenv("BASHART_DRAMA_FFMPEG"), "ffmpeg")),
 	}
 	graph, err := assembly.BuildPlatform(platformDeps)
 	if err != nil {

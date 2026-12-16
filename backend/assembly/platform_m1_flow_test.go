@@ -12,6 +12,9 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -489,5 +492,125 @@ func TestPlatform_DramaPackageRoundtripFlow(t *testing.T) {
 	}
 	if _, _, err := g.graph.Drama.ImportWork(ctx, caller, dramaapi.PackageManifest{Title: "Bad", SourceResourceID: bad.ID}); !errors.Is(err, dramaapi.ErrUnavailable) {
 		t.Fatalf("malformed import error = %v, want ErrUnavailable", err)
+	}
+}
+
+// TestPlatform_DramaComposeRendererFlow generates two real H.264 clips with
+// ffmpeg, records them as current shot cuts, and lets Drama compose the final
+// cut through the production renderer. It proves the returned media is a real
+// MP4 stored in assets and linked as a new video asset version.
+func TestPlatform_DramaComposeRendererFlow(t *testing.T) {
+	ffmpeg := strings.TrimSpace(os.Getenv("BASHART_DRAMA_FFMPEG"))
+	if ffmpeg == "" {
+		t.Skip("BASHART_DRAMA_FFMPEG is required for the real ffmpeg composition acceptance")
+	}
+	if _, err := exec.LookPath(ffmpeg); err != nil {
+		t.Skipf("configured ffmpeg is unavailable: %v", err)
+	}
+	g := newPlatformTestGraph(t)
+	ctx := g.ctx
+	userID := g.user.UserID
+	setting, ok, err := g.graph.Slice1.Policy.Get(ctx, dramaapi.FeatureDramaEnabled)
+	if err != nil || !ok {
+		t.Fatalf("drama.enabled policy: ok=%v err=%v", ok, err)
+	}
+	if _, err := g.graph.Slice1.Policy.Set(ctx, g.admin.UserID, dramaapi.FeatureDramaEnabled, json.RawMessage(`true`), setting.Revision); err != nil {
+		t.Fatalf("enable drama: %v", err)
+	}
+	caller := dramaapi.Caller{UserID: userID}
+	work, err := g.graph.Drama.CreateWork(ctx, caller, dramaapi.CreateWorkRequest{
+		Title: "Render Flow", Mode: dramaapi.ModeAuto, Concurrency: 2, AspectRatio: "9:16",
+	})
+	if err != nil {
+		t.Fatalf("create render work: %v", err)
+	}
+	imported, err := g.graph.Drama.ImportChapters(ctx, caller, dramaapi.ImportChaptersRequest{
+		WorkID: work.ID, Revision: work.Revision, Chapters: []dramaapi.ChapterInput{{Title: "第一章", Content: "第一章的正文内容足够用于分集和分镜测试。"}},
+	})
+	if err != nil {
+		t.Fatalf("import render chapters: %v", err)
+	}
+	if _, err := g.graph.Drama.AutoSplitEpisodes(ctx, caller, dramaapi.AutoSplitRequest{WorkID: imported.Work.ID}); err != nil {
+		t.Fatalf("split render episodes: %v", err)
+	}
+	episodes, err := g.graph.Drama.ListEpisodes(ctx, caller, imported.Work.ID)
+	if err != nil || len(episodes) == 0 {
+		t.Fatalf("list render episodes: %v %v", episodes, err)
+	}
+	episode := episodes[0]
+	if _, err := g.graph.Drama.SaveStoryboard(ctx, caller, dramaapi.SaveStoryboardRequest{
+		WorkID: imported.Work.ID, EpisodeID: episode.ID, Shots: []dramaapi.StoryboardShotInput{
+			{Index: 1, DurationSeconds: 5, Action: "镜头一"}, {Index: 2, DurationSeconds: 5, Action: "镜头二"},
+		},
+	}); err != nil {
+		t.Fatalf("save storyboard: %v", err)
+	}
+	ec, err := g.graph.Drama.EpisodeContext(ctx, caller, imported.Work.ID, episode.ID)
+	if err != nil || len(ec.Shots) != 2 {
+		t.Fatalf("episode context after storyboard: %+v err=%v", ec, err)
+	}
+	if _, err := g.db.ExecContext(ctx, `UPDATE drama_episodes SET stage = 'render', status = 'running' WHERE id = ?`, episode.ID); err != nil {
+		t.Fatalf("stage render episode fixture: %v", err)
+	}
+
+	clipDir := t.TempDir()
+	makeClip := func(name, color string) []byte {
+		out := filepath.Join(clipDir, name)
+		cmd := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-loglevel", "error", "-y",
+			"-f", "lavfi", "-i", fmt.Sprintf("color=c=%s:s=160x120:d=0.4:r=24", color),
+			"-c:v", "libx264", "-pix_fmt", "yuv420p", out)
+		if output, runErr := cmd.CombinedOutput(); runErr != nil {
+			t.Fatalf("generate ffmpeg test clip %s: %v %s", name, runErr, string(output))
+		}
+		data, readErr := os.ReadFile(out)
+		if readErr != nil || len(data) == 0 {
+			t.Fatalf("read ffmpeg test clip %s: %v", name, readErr)
+		}
+		return data
+	}
+	colors := []string{"red", "blue"}
+	for i, shot := range ec.Shots {
+		clipBytes := makeClip(fmt.Sprintf("clip-%d.mp4", i+1), colors[i])
+		resource, err := g.graph.Slice1.Assets.PutBytes(ctx, assetsapi.UploadRequest{
+			UserID: userID, UploadKey: "drama-render-clip-" + fmt.Sprint(i+1),
+			TotalSize: int64(len(clipBytes)), Kind: "video", ObjectKey: fmt.Sprintf("drama/clip-%d.mp4", i+1),
+		}, clipBytes)
+		if err != nil {
+			t.Fatalf("upload render clip %d: %v", i+1, err)
+		}
+		asset, err := g.graph.Slice1.Assets.Create(ctx, userID, "", fmt.Sprintf("Render clip %d", i+1), "video")
+		if err != nil {
+			t.Fatalf("create render clip asset %d: %v", i+1, err)
+		}
+		version, err := g.graph.Slice1.Assets.AddVersion(ctx, userID, asset.ID, resource.ID)
+		if err != nil {
+			t.Fatalf("add render clip version %d: %v", i+1, err)
+		}
+		if _, err := g.graph.Drama.RecordCut(ctx, caller, dramaapi.RecordCutRequest{
+			WorkID: imported.Work.ID, EpisodeID: episode.ID, ShotID: shot.ID, Kind: dramaapi.CutClip,
+			AssetID: asset.ID, AssetVersion: int(version.Version), ResourceID: resource.ID, DurationMillis: 5000,
+		}); err != nil {
+			t.Fatalf("record render clip cut %d: %v", i+1, err)
+		}
+	}
+	finalCut, err := g.graph.Drama.ComposeEpisode(ctx, caller, imported.Work.ID, episode.ID)
+	if err != nil {
+		t.Fatalf("compose episode with real ffmpeg: %v", err)
+	}
+	if finalCut.Kind != dramaapi.CutFinal || finalCut.State != dramaapi.CutCurrent || finalCut.ResourceID == "" ||
+		finalCut.AssetID == "" || finalCut.DurationMillis != 10000 {
+		t.Fatalf("composed final cut = %+v", finalCut)
+	}
+	finalResource, err := g.graph.Slice1.Assets.Resource(ctx, userID, finalCut.ResourceID)
+	if err != nil {
+		t.Fatalf("read composed final resource: %v", err)
+	}
+	finalBytes, err := g.objects.Read(ctx, finalResource.ObjectKey)
+	if err != nil || len(finalBytes) < 1000 || !bytes.Contains(finalBytes, []byte("ftyp")) {
+		t.Fatalf("composed final is not a readable MP4: bytes=%d err=%v", len(finalBytes), err)
+	}
+	pinned, err := g.graph.Slice1.Assets.Pin(ctx, userID, finalCut.AssetID, int32(finalCut.AssetVersion))
+	if err != nil || pinned.ResourceID != finalCut.ResourceID {
+		t.Fatalf("final cut asset version pin = %+v err=%v", pinned, err)
 	}
 }
