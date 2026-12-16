@@ -722,7 +722,7 @@ func TestModule_ReconcileMaterializesCutsAndComposesEpisode(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, to := range []string{api.StageConfirm, api.StageVideo} {
+	for _, to := range []string{api.StagePrompt, api.StageConfirm, api.StageVideo} {
 		if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: epID, ToStage: to}); err != nil {
 			t.Fatalf("advance to %s: %v", to, err)
 		}
