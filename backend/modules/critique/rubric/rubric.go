@@ -59,7 +59,7 @@ func Validate(r api.Rubric) error {
 	if r.Format != api.RubricFormatV1 {
 		return fmt.Errorf("%w: rubric.format must be %q", api.ErrInvalid, api.RubricFormatV1)
 	}
-	if err := validID(r.Version); err != nil {
+	if err := validVersion(r.Version); err != nil {
 		return fmt.Errorf("%w: rubric.version: %v", api.ErrInvalid, err)
 	}
 	if len(r.Scenes) == 0 || len(r.Scenes) > maxScenes {
@@ -155,6 +155,20 @@ func validID(id string) error {
 	for _, r := range id {
 		if !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r != '-' && r != '_' && r != '.' {
 			return fmt.Errorf("must use lowercase letters, digits, '-', '_' or '.'")
+		}
+	}
+	return nil
+}
+
+// validVersion accepts the namespaced version vocabulary ("critique-rubric/v1")
+// in addition to the identifier characters.
+func validVersion(version string) error {
+	if version == "" || len(version) > maxIDLength {
+		return fmt.Errorf("must be 1..%d characters", maxIDLength)
+	}
+	for _, r := range version {
+		if !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r != '-' && r != '_' && r != '.' && r != '/' {
+			return fmt.Errorf("must use lowercase letters, digits, '-', '_', '.' or '/'")
 		}
 	}
 	return nil
