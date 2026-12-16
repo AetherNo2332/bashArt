@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"errors"
+
+	"bashart/backend/foundation/identity"
 )
 
 // 端口实现方的契约级错误。它们描述的是"持久层发生了什么"，
@@ -27,8 +29,8 @@ var (
 // identity.Principal.UserID 同值）。所有读写都必须在 ownerScope 边界内定位，物理
 // 主键为复合键 (owner_scope, canvas_id)。这样归属判定下沉为一次索引命中——取数与
 // 隔离合并，不再依赖"先取行再比对 owner"。canvas 域不自己产生或解释 ownerScope，
-// 它来自调用方的 Principal.Scope（由认证边界经投影适配器铸造，见 surface/principal）。
-// 传入空 ownerScope 时实现方必须拒绝（fail-closed），不得退化成跨账号查询。
+// 它来自调用方 Principal.UserID（由认证边界铸造的 identity.Principal，canvas 直接消费，
+// 不投影、不翻译）。传入空 ownerScope 时实现方必须拒绝（fail-closed），不得退化成跨账号查询。
 //
 // 硬约束：
 //   - Snapshot 必须是**一致读**：画布行、节点行、字段行来自同一个读快照；
@@ -49,39 +51,20 @@ type Store interface {
 	History(ctx context.Context, ownerScope, canvasID string, cur Cursor, limit int) (Page, error)
 }
 
-// Action 是授权轴上的动作。读判定与写判定同属一条授权轴，不拆成两个方法。
-type Action string
+// TargetCanvas 是 canvas 传给身份授权器的目标种类。identity 的授权是 kind 白名单制，
+// 装配层须把 "canvas" 注册进 identity scopes；canvas 只声明这个常量，不维护第二份清单。
+const TargetCanvas = "canvas"
 
-const (
-	// ActionRead 读画布（读视图、历史、订阅）。
-	ActionRead Action = "read"
-	// ActionWrite 写画布（Write.Apply）。
-	ActionWrite Action = "write"
-)
-
-// TargetKind 是授权目标的种类。canvas 目前只有画布一种目标。
-type TargetKind string
-
-const (
-	// TargetCanvas 目标是一块画布，ID 是画布 id。
-	TargetCanvas TargetKind = "canvas"
-)
-
-// TargetRef 是授权目标。它只带定位信息，不带内容与归属判断结论。
-type TargetRef struct {
-	Kind TargetKind
-	ID   string
-}
-
-// Grant 是授权结论。Allowed=false 即拒绝。
-type Grant struct {
-	Allowed bool
-}
-
-// Authorizer 是唯一的授权端口（fail-closed）：
-// 任何 error 或 Allowed=false 都算拒绝；实现不得在缺少 Principal、缺配置或内部异常时放行。
+// Authorizer 是唯一的授权端口（单方法窄端口，fail-closed）。
+//
+// 签名与 identity.TargetAuthorizer.Authorize 逐字一致：Principal / AccessRequest /
+// Capability 都是 foundation/identity 的别名。因此 identity.Module 天然满足本端口，
+// 由 assembly 直接注入，无需任何 Principal 投影或 Grant 翻译适配器。canvas 只负责
+// 按读/写语义构造 AccessRequest（Kind=TargetCanvas, Capability=read|write,
+// Owners=[principal.UserID], TargetID=canvasID）；主体铸造、kind 注册、owner 判定与
+// 账号状态回读全部归 identity。任何 error（含账号状态不可读）都算拒绝。
 type Authorizer interface {
-	Authorize(ctx context.Context, p Principal, action Action, target TargetRef) (Grant, error)
+	Authorize(ctx context.Context, principal identity.Principal, request identity.AccessRequest) error
 }
 
 // ChangeSink 是变更通知端口：把"某块画布有新的已提交变更"通知订阅方。

@@ -8,6 +8,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+
+	"bashart/backend/foundation/identity"
 )
 
 // Surface 是写入来源标注。user / program / agent 三个操作面同级：
@@ -63,14 +65,10 @@ func (o FieldOp) IsUnset() bool { return o == FieldOpUnset }
 // 编码与解析只在服务端（见 NewCursor / ParseCursor）。
 type Cursor string
 
-// Principal 是写入 / 读取主体。它只能由认证边界铸造，
-// 任何实现都不得从请求正文、metadata 或持久行反推 Principal。
-type Principal struct {
-	// Subject 是主体标识（用户或服务身份）。
-	Subject string `json:"subject"`
-	// Scope 是归属范围（owner / tenant），授权判定与跨账号隔离的输入。
-	Scope string `json:"scope"`
-}
+// Principal 是写入 / 读取主体，直接消费 identity 铸造的身份类型（单一真源在
+// foundation/identity）。它只能由认证边界铸造，任何实现都不得从请求正文、metadata
+// 或持久行反推 Principal。canvas 不投影、不翻译，只按 UserID 定位 owner scope。
+type Principal = identity.Principal
 
 // Read 是读门面。消费方按需只取自己用到的方法（Go 结构化接口），不持有三合一对象。
 type Read interface {

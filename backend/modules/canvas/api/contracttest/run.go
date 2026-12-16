@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"bashart/backend/foundation/identity"
 	"bashart/backend/modules/canvas/api"
 )
 
@@ -65,7 +66,7 @@ func Run(t *testing.T, newModule NewModule) {
 		if !reflect.DeepEqual(first, second) {
 			t.Fatalf("同 opId 同体必须返回原回执：\nfirst=%+v\nsecond=%+v", first, second)
 		}
-		if got := h.store.Revision(h.principal.Scope, h.canvasID); got != 1 {
+		if got := h.store.Revision(h.principal.UserID, h.canvasID); got != 1 {
 			t.Fatalf("重放不得推进 revision，实际 %d", got)
 		}
 		if view := h.readCanvas(); len(view.Nodes) != 1 {
@@ -114,7 +115,7 @@ func Run(t *testing.T, newModule NewModule) {
 		nodeID := h.apply(h.cmd(createText("v1"))).Changes[0].NodeID
 		rec := h.apply(api.Command{
 			CanvasID: h.canvasID,
-			Surface:  api.SurfaceUser, OpID: "op-unset", BaseRevision: h.store.Revision(h.principal.Scope, h.canvasID),
+			Surface:  api.SurfaceUser, OpID: "op-unset", BaseRevision: h.store.Revision(h.principal.UserID, h.canvasID),
 			FieldWrites: []api.FieldWrite{{NodeID: nodeID, Path: "content", Op: api.FieldOpUnset}},
 		})
 		if len(rec.Changes) != 1 || len(rec.Changes[0].Unset) != 1 || rec.Changes[0].Unset[0] != "content" {
@@ -148,7 +149,7 @@ func Run(t *testing.T, newModule NewModule) {
 		assertReason(t, h.applyErr(cmd), api.ReasonNotSupported)
 
 		// 上一个失败的命令不得落库（整条命令不生效）。
-		if got := h.store.Revision(h.principal.Scope, h.canvasID); got != 1 {
+		if got := h.store.Revision(h.principal.UserID, h.canvasID); got != 1 {
 			t.Fatalf("失败命令不得推进 revision，实际 %d", got)
 		}
 	})
@@ -158,7 +159,7 @@ func Run(t *testing.T, newModule NewModule) {
 		nodeID := h.apply(h.cmd(createText("v1"))).Changes[0].NodeID
 		h.apply(api.Command{
 			CanvasID: h.canvasID,
-			Surface:  api.SurfaceUser, OpID: "op-del", BaseRevision: h.store.Revision(h.principal.Scope, h.canvasID),
+			Surface:  api.SurfaceUser, OpID: "op-del", BaseRevision: h.store.Revision(h.principal.UserID, h.canvasID),
 			Deletes: []string{nodeID},
 		})
 		assertReason(t, h.applyErr(h.fieldWrite(nodeID, "content", `"v2"`, 0)), api.ReasonEntityDeleted)
@@ -238,7 +239,7 @@ func Run(t *testing.T, newModule NewModule) {
 
 	// owner 下沉为复合主键 (owner_scope, canvas_id) 的核心证据：同一 canvasID
 	// 在不同 scope 下是两块独立画布，一个账号的快照 / 命令 / 历史命中不到另一个账号的行。
-	// 这条用例只走公开门面（换 Principal.Scope），不碰 Store 内部，真实实现同样要满足。
+	// 这条用例只走公开门面（换 Principal.UserID），不碰 Store 内部，真实实现同样要满足。
 	t.Run("跨账号同 canvasID 互不可见", func(t *testing.T) {
 		h := newHarness(t, newModule, nil)
 		rec := h.apply(h.cmd(createText("alice")))
@@ -247,8 +248,7 @@ func Run(t *testing.T, newModule NewModule) {
 		}
 
 		bob := h.principal
-		bob.Subject = "u_2"
-		bob.Scope = "owner-2" // 另一个账号：同 canvasID，不同归属
+		bob.UserID = "owner-2" // 另一个账号：同 canvasID，不同归属
 
 		// A) bob 名下还没有这块画布：拿 alice 的 canvasID 走公开读面只能得到
 		// entity_deleted，写则 unauthorized。取数在 ownerScope 边界内命中，
@@ -263,7 +263,7 @@ func Run(t *testing.T, newModule NewModule) {
 
 		// B) bob 在自己的 scope 下建同 canvasID 的画布（种画布属装配，不是域内写入）。
 		// 复合主键意味着它与 alice 的同名画布 revision / 命令 / 内容完全独立。
-		h.store.SeedCanvas(h.canvasID, bob.Scope, 0)
+		h.store.SeedCanvas(h.canvasID, bob.UserID, 0)
 		cmd := h.cmd(createText("bob"))
 		cmd.BaseRevision = 0 // alice 已到 1；若跨账号共享 revision 会因 CAS 失败
 		cmd.OpID = "op-bob"
@@ -276,7 +276,7 @@ func Run(t *testing.T, newModule NewModule) {
 		}
 
 		// alice 的画布 revision 与内容不受 bob 影响。
-		if got := h.store.Revision(h.principal.Scope, h.canvasID); got != 1 {
+		if got := h.store.Revision(h.principal.UserID, h.canvasID); got != 1 {
 			t.Fatalf("alice 画布 revision 被 bob 影响，实际 %d", got)
 		}
 		if got := rawString(t, h.readCanvas().Nodes[0].Fields["content"]); got != "alice" {
@@ -321,7 +321,13 @@ func newHarness(t *testing.T, newModule NewModule, authz api.Authorizer) *harnes
 		t.Fatal("构造入口必须同时返回读 / 写门面")
 	}
 	return &harness{t: t, store: store, sink: sink, read: read, write: write, canvasID: canvasID,
-		principal: api.Principal{Subject: "u_1", Scope: "owner-1"}}
+		principal: identity.Principal{
+			UserID:       "owner-1",
+			OwnerKind:    "user",
+			Actor:        "user",
+			Status:       "active",
+			Capabilities: []identity.Capability{identity.CapRead, identity.CapWrite},
+		}}
 }
 
 func (h *harness) cmd(creates ...api.NodeCreate) api.Command {
@@ -330,7 +336,7 @@ func (h *harness) cmd(creates ...api.NodeCreate) api.Command {
 		CanvasID:     h.canvasID,
 		Surface:      api.SurfaceUser,
 		OpID:         "op-" + string(rune('a'+h.seq)),
-		BaseRevision: h.store.Revision(h.principal.Scope, h.canvasID),
+		BaseRevision: h.store.Revision(h.principal.UserID, h.canvasID),
 		Creates:      creates,
 	}
 }
@@ -341,7 +347,7 @@ func (h *harness) fieldWrite(nodeID, path, value string, baseVersion int64) api.
 		CanvasID:     h.canvasID,
 		Surface:      api.SurfaceUser,
 		OpID:         "op-" + string(rune('a'+h.seq)),
-		BaseRevision: h.store.Revision(h.principal.Scope, h.canvasID),
+		BaseRevision: h.store.Revision(h.principal.UserID, h.canvasID),
 		FieldWrites: []api.FieldWrite{{
 			NodeID: nodeID, Path: path, Value: json.RawMessage(value), BaseVersion: baseVersion,
 		}},

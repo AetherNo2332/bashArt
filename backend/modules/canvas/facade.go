@@ -48,22 +48,19 @@ type (
 	Deps = api.Deps
 	// Store 是持久能力端口。
 	Store = api.Store
-	// Authorizer 是授权端口（fail-closed）。
+	// Authorizer 是授权端口（fail-closed，单方法窄端口，与 identity 签名一致）。
 	Authorizer = api.Authorizer
 	// ChangeSink 是变更通知端口。
 	ChangeSink = api.ChangeSink
-	// Action 是授权动作。
-	Action = api.Action
-	// TargetRef 是授权目标。
-	TargetRef = api.TargetRef
-	// Grant 是授权结论。
-	Grant = api.Grant
 
 	// Reason 是机器可读失败分类。
 	Reason = api.Reason
 	// Error 是 canvas 的分类错误。
 	Error = api.Error
 )
+
+// 授权目标种类：传给 identity 授权器的 kind（需在 identity scopes 注册）。
+const TargetCanvas = api.TargetCanvas
 
 // 操作面。
 const (

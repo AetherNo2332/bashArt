@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"sync"
 
+	"bashart/backend/foundation/identity"
 	"bashart/backend/modules/canvas/api"
 )
 
@@ -254,12 +255,12 @@ func (s *MemoryStore) mustCanvas(ownerScope, canvasID string) *canvasState {
 // AllowAll 是放行一切的 Authorizer fake（只用于域内单测；生产实现必须判归属）。
 type AllowAll struct{}
 
-// Authorize 实现 api.Authorizer。
-func (AllowAll) Authorize(context.Context, api.Principal, api.Action, api.TargetRef) (api.Grant, error) {
-	return api.Grant{Allowed: true}, nil
+// Authorize 实现 api.Authorizer（新签名：error==nil 即允许）。
+func (AllowAll) Authorize(context.Context, identity.Principal, identity.AccessRequest) error {
+	return nil
 }
 
-// Policy 是可配置的 Authorizer fake：按动作拒绝或返回错误，用于验证 fail-closed 与越权口径。
+// Policy 是可配置的 Authorizer fake：按 capability 拒绝或返回错误，用于验证 fail-closed 与越权口径。
 type Policy struct {
 	// DenyRead 拒绝读判定。
 	DenyRead bool
@@ -270,18 +271,21 @@ type Policy struct {
 }
 
 // Authorize 实现 api.Authorizer。
-func (p Policy) Authorize(_ context.Context, _ api.Principal, action api.Action, _ api.TargetRef) (api.Grant, error) {
+func (p Policy) Authorize(_ context.Context, _ identity.Principal, req identity.AccessRequest) error {
 	if p.Fail != nil {
-		return api.Grant{}, p.Fail
+		return p.Fail
 	}
-	switch action {
-	case api.ActionRead:
-		return api.Grant{Allowed: !p.DenyRead}, nil
-	case api.ActionWrite:
-		return api.Grant{Allowed: !p.DenyWrite}, nil
-	default:
-		return api.Grant{}, nil
+	switch req.Capability {
+	case identity.CapRead:
+		if p.DenyRead {
+			return fmt.Errorf("contracttest: 读被 Policy 拒绝")
+		}
+	case identity.CapWrite:
+		if p.DenyWrite {
+			return fmt.Errorf("contracttest: 写被 Policy 拒绝")
+		}
 	}
+	return nil
 }
 
 // RecordingSink 是记录型 ChangeSink fake。

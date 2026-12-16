@@ -204,7 +204,7 @@ func buildMaintenanceWiringGraph(t *testing.T) (*assembly.Slice1, *sql.DB, *main
 		},
 		Identity: assembly.IdentityDeps{
 			Providers: providers,
-			Scopes:    []string{"user", "asset", "audit", "settings"},
+			Scopes:    []string{"user", "asset", "audit", "settings", "canvas"},
 			GrantKeys: [][]byte{bytes.Repeat([]byte("k"), 32)},
 			Outbound:  outboundClient,
 		},

@@ -33,9 +33,9 @@ var importWhitelist = map[string]map[string]bool{
 	"view":               {"api": true, "node": true},
 	"read":               {"api": true, "node": true, "view": true},
 	"write":              {"api": true, "node": true},
-	// surface/identity 是装配适配面：只依赖本域契约 api。它对 capability/identity/api
-	// 的 import 是跨域 api 边（不在本 module 路径下，由仓库级 G2 判），不占本 DAG 条目。
-	"surface/identity":   {"api": true},
+	// store 是本域的持久适配层（AGENTS.md §4）：只依赖契约 api，落 database/sql
+	// 的规范本地适配器。业务核（node/view/read/write）仍零 IO，见 forbiddenImports。
+	"store":              {"api": true},
 	".":                  {"api": true, "node": true, "read": true, "write": true},
 	"internal/archguard": {"api": true, "node": true},
 }
@@ -100,7 +100,11 @@ func TestBusinessCodeHasNoIOImports(t *testing.T) {
 			}
 			for _, imp := range parseImports(t, file) {
 				if reason, bad := forbiddenImports[imp]; bad {
-					t.Errorf("%s: import %q 违规：%s", rel, imp, reason)
+					// store 是持久适配层：database/sql 只在此处的规范本地适配器出现，
+					// 业务核（node/view/read/write/域根）零 IO 的约束不变。
+					if !(rel == "store" && imp == "database/sql") {
+						t.Errorf("%s: import %q 违规：%s", rel, imp, reason)
+					}
 				}
 				if _, inModule := inModulePath(imp, modPath); inModule {
 					continue

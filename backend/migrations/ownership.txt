@@ -41,3 +41,8 @@ payment_reconciliation_items billing
 referral_profiles billing
 referral_bindings billing
 referral_commissions billing
+
+canvas_canvases canvas
+canvas_nodes canvas
+canvas_fields canvas
+canvas_commands canvas

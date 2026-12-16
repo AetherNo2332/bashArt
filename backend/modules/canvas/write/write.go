@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"sort"
 
+	"bashart/backend/foundation/identity"
 	"bashart/backend/modules/canvas/api"
 	"bashart/backend/modules/canvas/node"
 )
@@ -74,7 +75,7 @@ func (a *Applier) Apply(ctx context.Context, p api.Principal, cmd api.Command) (
 	}
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		snap, err := a.store.Snapshot(ctx, p.Scope, cmd.CanvasID)
+		snap, err := a.store.Snapshot(ctx, p.UserID, cmd.CanvasID)
 		if err != nil {
 			if errors.Is(err, api.ErrNotFound) {
 				// 写面不区分"不存在"与"无权"：统一 unauthorized，不给存在性侧信道。
@@ -83,7 +84,7 @@ func (a *Applier) Apply(ctx context.Context, p api.Principal, cmd api.Command) (
 			return api.Receipt{}, fmt.Errorf("canvas/write: 读快照失败: %w", err)
 		}
 
-		rec, found, err := a.store.Command(ctx, p.Scope, cmd.CanvasID, cmd.OpID)
+		rec, found, err := a.store.Command(ctx, p.UserID, cmd.CanvasID, cmd.OpID)
 		if err != nil {
 			if errors.Is(err, api.ErrNotFound) {
 				return api.Receipt{}, api.NewError(api.ReasonUnauthorized, "画布不存在或无权写 %s", cmd.CanvasID).Wrap(err)
@@ -102,7 +103,7 @@ func (a *Applier) Apply(ctx context.Context, p api.Principal, cmd api.Command) (
 		if err != nil {
 			return api.Receipt{}, err
 		}
-		switch err := a.store.Commit(ctx, p.Scope, tx); {
+		switch err := a.store.Commit(ctx, p.UserID, tx); {
 		case err == nil:
 			a.notify(ctx, change)
 			return tx.Receipt, nil
@@ -402,12 +403,14 @@ func scopeTarget(v json.RawMessage) (string, error) {
 }
 
 func (a *Applier) authorize(ctx context.Context, p api.Principal, canvasID string) error {
-	grant, err := a.authorizer.Authorize(ctx, p, api.ActionWrite, api.TargetRef{Kind: api.TargetCanvas, ID: canvasID})
-	if err != nil {
-		return api.NewError(api.ReasonUnauthorized, "写授权判定失败（fail-closed）").Wrap(err)
+	req := identity.AccessRequest{
+		Kind:       api.TargetCanvas,
+		Capability: identity.CapWrite,
+		Owners:     []string{p.UserID},
+		TargetID:   canvasID,
 	}
-	if !grant.Allowed {
-		return api.NewError(api.ReasonUnauthorized, "无权写画布 %s", canvasID)
+	if err := a.authorizer.Authorize(ctx, p, req); err != nil {
+		return api.NewError(api.ReasonUnauthorized, "写授权判定失败（fail-closed）").Wrap(err)
 	}
 	return nil
 }

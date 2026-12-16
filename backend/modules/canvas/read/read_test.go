@@ -7,11 +7,12 @@ import (
 	"fmt"
 	"testing"
 
+	"bashart/backend/foundation/identity"
 	"bashart/backend/modules/canvas/api"
 	"bashart/backend/modules/canvas/api/contracttest"
 )
 
-var testPrincipal = api.Principal{Subject: "u_1", Scope: "owner-1"}
+var testPrincipal = identity.Principal{UserID: "owner-1"}
 
 func newReader(t *testing.T, store api.Store, authz api.Authorizer) *Reader {
 	t.Helper()
@@ -79,8 +80,8 @@ func TestCanvasNotFoundReturnsEntityDeleted(t *testing.T) {
 func TestCanvasAssemblesUserView(t *testing.T) {
 	s := contracttest.NewMemoryStore()
 	s.SeedCanvas("c", "owner-1", 3)
-	s.PutNode(testPrincipal.Scope, "c", api.NodeRecord{ID: "n1", Type: "text", Version: 2})
-	s.PutField(testPrincipal.Scope, "c", "n1", "content.text", json.RawMessage(`"你好"`), 2)
+	s.PutNode(testPrincipal.UserID, "c", api.NodeRecord{ID: "n1", Type: "text", Version: 2})
+	s.PutField(testPrincipal.UserID, "c", "n1", "content.text", json.RawMessage(`"你好"`), 2)
 
 	r := newReader(t, s, contracttest.AllowAll{})
 	v, err := r.Canvas(context.Background(), testPrincipal, "c")
@@ -101,7 +102,7 @@ func TestCanvasAssemblesUserView(t *testing.T) {
 // commitRevision 经 store 提交一条 revision=rev 的命令，喂历史回放。
 func commitRevision(t *testing.T, s *contracttest.MemoryStore, canvasID string, rev int64) {
 	t.Helper()
-	err := s.Commit(context.Background(), testPrincipal.Scope, api.Tx{
+	err := s.Commit(context.Background(), testPrincipal.UserID, api.Tx{
 		CanvasID:     canvasID,
 		OpID:         fmt.Sprintf("op-%d", rev),
 		BaseRevision: rev - 1,

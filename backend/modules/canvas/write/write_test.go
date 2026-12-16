@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"bashart/backend/foundation/identity"
 	"bashart/backend/modules/canvas/api"
 	"bashart/backend/modules/canvas/api/contracttest"
 	"bashart/backend/modules/canvas/node"
@@ -37,13 +38,13 @@ func newFixture(t *testing.T, authz api.Authorizer) *fixture {
 		t.Fatalf("New: %v", err)
 	}
 	return &fixture{t: t, applier: a, store: store, sink: sink, canvasID: canvasID,
-		principal: api.Principal{Subject: "u_1", Scope: "owner-1"}}
+		principal: identity.Principal{UserID: "owner-1"}}
 }
 
 func (f *fixture) createCmd(content string) api.Command {
 	f.seq++
 	return api.Command{
-		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID),
+		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		Creates: []api.NodeCreate{{Type: "text", Fields: map[string]json.RawMessage{"content": json.RawMessage(`"` + content + `"`)}}},
 	}
 }
@@ -76,7 +77,7 @@ func (f *fixture) createNode(content string) string {
 func (f *fixture) setField(nodeID, path, value string, baseVersion int64) api.Command {
 	f.seq++
 	return api.Command{
-		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID),
+		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		FieldWrites: []api.FieldWrite{{NodeID: nodeID, Path: path, Value: json.RawMessage(value), BaseVersion: baseVersion}},
 	}
 }
@@ -102,11 +103,11 @@ func TestCreateWritesNodeAndFieldRows(t *testing.T) {
 		t.Fatalf("changes = %+v", rec.Changes)
 	}
 	id := rec.Changes[0].NodeID
-	n, ok := f.store.Node(f.principal.Scope, f.canvasID,id)
+	n, ok := f.store.Node(f.principal.UserID, f.canvasID, id)
 	if !ok || n.Type != "text" || n.Version != 1 || n.Deleted {
 		t.Fatalf("节点行 = %+v ok=%v", n, ok)
 	}
-	row, ok := f.store.Field(f.principal.Scope, f.canvasID,id, "content.text")
+	row, ok := f.store.Field(f.principal.UserID, f.canvasID, id, "content.text")
 	if !ok || string(row.Value) != `"你好"` || row.Version != 1 {
 		t.Fatalf("字段行 = %+v ok=%v", row, ok)
 	}
@@ -127,7 +128,7 @@ func TestIdempotentReplayReturnsOriginalReceipt(t *testing.T) {
 	if !reflect.DeepEqual(first, second) {
 		t.Fatalf("重放必须返回原回执\nfirst=%+v\nsecond=%+v", first, second)
 	}
-	if got := f.store.Revision(f.principal.Scope, f.canvasID); got != 1 {
+	if got := f.store.Revision(f.principal.UserID, f.canvasID); got != 1 {
 		t.Fatalf("重放不得推进 revision，实际 %d", got)
 	}
 	if got := len(f.sink.Changes()); got != 1 {
@@ -171,13 +172,13 @@ func TestLWWOverwriteAndSupersededNotice(t *testing.T) {
 	if len(rec.Conflicts) != 0 {
 		t.Fatalf("基线一致不应有冲突：%+v", rec.Conflicts)
 	}
-	if row, _ := f.store.Field(f.principal.Scope, f.canvasID,id, "content.text"); string(row.Value) != `"v2"` {
+	if row, _ := f.store.Field(f.principal.UserID, f.canvasID, id, "content.text"); string(row.Value) != `"v2"` {
 		t.Fatalf("字段未更新：%s", row.Value)
 	}
 
 	// 基线 1 已过期（当前 2）：写入仍然生效，事后通知 superseded。
 	rec = f.apply(f.setField(id, "content", `"v3"`, 1))
-	if row, _ := f.store.Field(f.principal.Scope, f.canvasID,id, "content.text"); string(row.Value) != `"v3"` {
+	if row, _ := f.store.Field(f.principal.UserID, f.canvasID, id, "content.text"); string(row.Value) != `"v3"` {
 		t.Fatalf("LWW 必须后到者生效：%s", row.Value)
 	}
 	if len(rec.Conflicts) != 1 {
@@ -204,10 +205,10 @@ func TestUnsetRemovesFieldRow(t *testing.T) {
 	id := f.createNode("v1")
 	f.seq++
 	rec := f.apply(api.Command{
-		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID),
+		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		FieldWrites: []api.FieldWrite{{NodeID: id, Path: "content", Op: api.FieldOpUnset}},
 	})
-	if _, ok := f.store.Field(f.principal.Scope, f.canvasID,id, "content.text"); ok {
+	if _, ok := f.store.Field(f.principal.UserID, f.canvasID, id, "content.text"); ok {
 		t.Fatal("unset 必须删除字段行")
 	}
 	if len(rec.Changes) != 1 || !reflect.DeepEqual(rec.Changes[0].Unset, []string{"content"}) {
@@ -216,10 +217,10 @@ func TestUnsetRemovesFieldRow(t *testing.T) {
 	// unset 一个本来就不存在的字段行是幂等空操作，不报错、也不造出行。
 	f.seq++
 	f.apply(api.Command{
-		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID),
+		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		FieldWrites: []api.FieldWrite{{NodeID: id, Path: "locked", Op: api.FieldOpUnset}},
 	})
-	if _, ok := f.store.Field(f.principal.Scope, f.canvasID,id, "structural.locked"); ok {
+	if _, ok := f.store.Field(f.principal.UserID, f.canvasID, id, "structural.locked"); ok {
 		t.Fatal("unset 不得凭空造出字段行")
 	}
 }
@@ -274,7 +275,7 @@ func TestCreateInitialFieldsValidated(t *testing.T) {
 		Creates: []api.NodeCreate{{Type: "html", Fields: map[string]json.RawMessage{}}}}
 	assertReason(t, f.applyErr(cmd), api.ReasonNotSupported)
 
-	if got := f.store.Revision(f.principal.Scope, f.canvasID); got != 0 {
+	if got := f.store.Revision(f.principal.UserID, f.canvasID); got != 0 {
 		t.Fatalf("失败命令不得推进 revision，实际 %d", got)
 	}
 }
@@ -284,7 +285,7 @@ func TestCreateFrameWithoutScopeIdSucceeds(t *testing.T) {
 	f.seq++
 	cmd := api.Command{
 		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
-		BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID),
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		Creates: []api.NodeCreate{{Type: "frame", Fields: map[string]json.RawMessage{
 			"title": json.RawMessage(`"背板"`),
 		}}},
@@ -300,7 +301,7 @@ func TestCreateFrameWithScopeIdRejected(t *testing.T) {
 	f.seq++
 	cmd := api.Command{
 		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
-		BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID),
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		Creates: []api.NodeCreate{{Type: "frame", Fields: map[string]json.RawMessage{
 			"scopeId": json.RawMessage(`"n_parent"`),
 		}}},
@@ -313,7 +314,7 @@ func TestScopeChildPointsToFrame(t *testing.T) {
 	f.seq++
 	frameCmd := api.Command{
 		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
-		BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID),
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		Creates: []api.NodeCreate{{Type: "frame", Fields: map[string]json.RawMessage{
 			"title": json.RawMessage(`"背板"`),
 		}}},
@@ -323,9 +324,9 @@ func TestScopeChildPointsToFrame(t *testing.T) {
 	f.seq++
 	childCmd := api.Command{
 		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
-		BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID),
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		Creates: []api.NodeCreate{{Type: "text", Fields: map[string]json.RawMessage{
-			"content":  json.RawMessage(`"子节点"`),
+			"content": json.RawMessage(`"子节点"`),
 			"scopeId": json.RawMessage(`"` + frameID + `"`),
 		}}},
 	}
@@ -333,7 +334,7 @@ func TestScopeChildPointsToFrame(t *testing.T) {
 	if len(rec.Changes) != 1 || rec.Changes[0].NodeType != "text" {
 		t.Fatalf("变更 = %+v", rec.Changes)
 	}
-	row, ok := f.store.Field(f.principal.Scope, f.canvasID,rec.Changes[0].NodeID, node.ScopePath())
+	row, ok := f.store.Field(f.principal.UserID, f.canvasID, rec.Changes[0].NodeID, node.ScopePath())
 	if !ok {
 		t.Fatal("子节点 scopeId 字段行未落库")
 	}
@@ -347,7 +348,7 @@ func TestCreateImageWithIllegalRatioRejected(t *testing.T) {
 	f.seq++
 	cmd := api.Command{
 		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
-		BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID),
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		Creates: []api.NodeCreate{{Type: "image", Fields: map[string]json.RawMessage{
 			"prompt": json.RawMessage(`"a cat"`),
 			"ratio":  json.RawMessage(`"1:2"`),
@@ -376,7 +377,7 @@ func TestShapeRejections(t *testing.T) {
 
 	// 同命令重复写同字段：不猜谁赢，直接拒绝。
 	f.seq++
-	cmd = api.Command{CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID),
+	cmd = api.Command{CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		FieldWrites: []api.FieldWrite{
 			{NodeID: id, Path: "content", Value: json.RawMessage(`"a"`)},
 			{NodeID: id, Path: "content", Value: json.RawMessage(`"b"`)},
@@ -385,14 +386,14 @@ func TestShapeRejections(t *testing.T) {
 
 	// 同命令既删又写：语义冲突，拒绝。
 	f.seq++
-	cmd = api.Command{CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID),
+	cmd = api.Command{CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		Deletes:     []string{id},
 		FieldWrites: []api.FieldWrite{{NodeID: id, Path: "content", Value: json.RawMessage(`"c"`)}}}
 	assertReason(t, f.applyErr(cmd), api.ReasonInvalidCommand)
 
 	// 删除列表重复。
 	f.seq++
-	cmd = api.Command{CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID),
+	cmd = api.Command{CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		Deletes: []string{id, id}}
 	assertReason(t, f.applyErr(cmd), api.ReasonInvalidCommand)
 }
@@ -402,45 +403,45 @@ func TestDeleteNodeAndWriteAfterDelete(t *testing.T) {
 	id := f.createNode("v1")
 	f.seq++
 	rec := f.apply(api.Command{CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
-		BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID), Deletes: []string{id}})
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID), Deletes: []string{id}})
 	if len(rec.Changes) != 1 || rec.Changes[0].Type != api.ChangeNodeDelete {
 		t.Fatalf("删除变更 = %+v", rec.Changes)
 	}
-	n, _ := f.store.Node(f.principal.Scope, f.canvasID,id)
+	n, _ := f.store.Node(f.principal.UserID, f.canvasID, id)
 	if !n.Deleted || n.Version != 2 {
 		t.Fatalf("节点行 = %+v", n)
 	}
 	// 字段行保留（软删不物理清理）。
-	if _, ok := f.store.Field(f.principal.Scope, f.canvasID,id, "content.text"); !ok {
+	if _, ok := f.store.Field(f.principal.UserID, f.canvasID, id, "content.text"); !ok {
 		t.Fatal("软删必须保留字段行")
 	}
 	// 写入已删节点：entity_deleted，且不复活。
 	assertReason(t, f.applyErr(f.setField(id, "content", `"v2"`, 0)), api.ReasonEntityDeleted)
-	if n, _ := f.store.Node(f.principal.Scope, f.canvasID,id); !n.Deleted {
+	if n, _ := f.store.Node(f.principal.UserID, f.canvasID, id); !n.Deleted {
 		t.Fatal("写入不得复活已删节点")
 	}
 	// 重复删除：entity_deleted。
 	f.seq++
 	assertReason(t, f.applyErr(api.Command{CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
-		BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID), Deletes: []string{id}}), api.ReasonEntityDeleted)
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID), Deletes: []string{id}}), api.ReasonEntityDeleted)
 	// 删除不存在的节点：entity_deleted。
 	f.seq++
 	assertReason(t, f.applyErr(api.Command{CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
-		BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID), Deletes: []string{"n_missing"}}), api.ReasonEntityDeleted)
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID), Deletes: []string{"n_missing"}}), api.ReasonEntityDeleted)
 }
 
 func TestCascadeDeleteIsOneLevel(t *testing.T) {
 	// 容器不允许嵌套，级联只有一层：给 A 挂两个子节点，删 A 时一并软删。
 	f := newFixture(t, nil)
-	f.store.PutNode(f.principal.Scope, f.canvasID, api.NodeRecord{ID: "n_parent", Type: "text", Version: 1})
-	f.store.PutNode(f.principal.Scope, f.canvasID, api.NodeRecord{ID: "n_child1", Type: "text", Version: 1})
-	f.store.PutNode(f.principal.Scope, f.canvasID, api.NodeRecord{ID: "n_child2", Type: "text", Version: 1})
-	f.store.PutField(f.principal.Scope, f.canvasID, "n_child1", node.ScopePath(), json.RawMessage(`"n_parent"`), 1)
-	f.store.PutField(f.principal.Scope, f.canvasID, "n_child2", node.ScopePath(), json.RawMessage(`"n_parent"`), 1)
+	f.store.PutNode(f.principal.UserID, f.canvasID, api.NodeRecord{ID: "n_parent", Type: "text", Version: 1})
+	f.store.PutNode(f.principal.UserID, f.canvasID, api.NodeRecord{ID: "n_child1", Type: "text", Version: 1})
+	f.store.PutNode(f.principal.UserID, f.canvasID, api.NodeRecord{ID: "n_child2", Type: "text", Version: 1})
+	f.store.PutField(f.principal.UserID, f.canvasID, "n_child1", node.ScopePath(), json.RawMessage(`"n_parent"`), 1)
+	f.store.PutField(f.principal.UserID, f.canvasID, "n_child2", node.ScopePath(), json.RawMessage(`"n_parent"`), 1)
 
 	f.seq++
 	rec := f.apply(api.Command{CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
-		BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID), Deletes: []string{"n_parent"}})
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID), Deletes: []string{"n_parent"}})
 
 	if len(rec.Changes) != 3 {
 		t.Fatalf("级联应删 3 个节点，实际 %+v", rec.Changes)
@@ -450,7 +451,7 @@ func TestCascadeDeleteIsOneLevel(t *testing.T) {
 		t.Fatalf("删除顺序必须确定性（显式在前、子节点按 id 排序）：%v", order)
 	}
 	for _, id := range order {
-		if n, _ := f.store.Node(f.principal.Scope, f.canvasID,id); !n.Deleted {
+		if n, _ := f.store.Node(f.principal.UserID, f.canvasID, id); !n.Deleted {
 			t.Fatalf("%s 未被软删", id)
 		}
 	}
@@ -468,13 +469,13 @@ func TestScopeRules(t *testing.T) {
 	}
 
 	// 指向普通节点（不是 frame / submap）：结构冲突。
-	f.store.PutNode(f.principal.Scope, f.canvasID, api.NodeRecord{ID: "n_other", Type: "text", Version: 1})
+	f.store.PutNode(f.principal.UserID, f.canvasID, api.NodeRecord{ID: "n_other", Type: "text", Version: 1})
 	assertReason(t, f.applyErr(f.setField(id, "scopeId", `"n_other"`, 0)), api.ReasonConflict)
 
 	// 解除归属走 unset（不是"指向空节点"）。
 	f.seq++
 	rec := f.apply(api.Command{CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
-		BaseRevision: f.store.Revision(f.principal.Scope, f.canvasID),
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		FieldWrites:  []api.FieldWrite{{NodeID: id, Path: "scopeId", Op: api.FieldOpUnset}}})
 	if len(rec.Changes) != 1 || len(rec.Changes[0].Unset) != 1 {
 		t.Fatalf("解除归属的变更 = %+v", rec.Changes)
@@ -548,7 +549,7 @@ func TestPublishFailureDoesNotFailCommittedWrite(t *testing.T) {
 	if rec.Revision != 1 {
 		t.Fatalf("通知失败不得让已提交写入失败：%+v", rec)
 	}
-	if n, ok := f.store.Node(f.principal.Scope, f.canvasID,rec.Changes[0].NodeID); !ok || n.Deleted {
+	if n, ok := f.store.Node(f.principal.UserID, f.canvasID, rec.Changes[0].NodeID); !ok || n.Deleted {
 		t.Fatal("写入必须已落库")
 	}
 }
