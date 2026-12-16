@@ -290,9 +290,10 @@ func TestSQLite_InsertReplayConflictAndClaimFence(t *testing.T) {
 	if err := s.FinishTask(ctx, "task-1", "worker-1", 2, api.Completion{Status: "failed"}, now); !errors.Is(err, api.ErrLeaseLost) {
 		t.Fatalf("finish after terminal err = %v", err)
 	}
-	status, restored, found, err := s.TaskFactForOrder(ctx, "order-1")
-	if err != nil || !found || status != "failed" || restored {
-		t.Fatalf("fact = %q restored=%v found=%v err=%v", status, restored, found, err)
+	status, restored, providerSucceeded, persistenceFailed, found, err := s.TaskFactForOrder(ctx, "order-1")
+	if err != nil || !found || status != "failed" || restored || providerSucceeded || persistenceFailed {
+		t.Fatalf("fact = %q restored=%v providerSucceeded=%v persistenceFailed=%v found=%v err=%v",
+			status, restored, providerSucceeded, persistenceFailed, found, err)
 	}
 }
 
