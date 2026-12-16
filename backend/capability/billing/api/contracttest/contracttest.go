@@ -885,6 +885,20 @@ func bigOf(value int64) big.Int {
 	return out
 }
 
+// assertQuoteLinesSumToTotal checks the breakdown invariant of every quote:
+// the component lines, including the optional multiplier adjustment, add up to
+// the quoted total.
+func assertQuoteLinesSumToTotal(t *testing.T, quote api.Quote) {
+	t.Helper()
+	sum := new(big.Int)
+	for i := range quote.Lines {
+		sum.Add(sum, &quote.Lines[i].Microcredits)
+	}
+	if sum.Cmp(&quote.Microcredits) != 0 {
+		t.Fatalf("quote lines sum to %s, total is %s", sum.String(), quote.Microcredits.String())
+	}
+}
+
 func contains(values []string, value string) bool {
 	for _, candidate := range values {
 		if candidate == value {
@@ -961,12 +975,161 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		if len(quote.Lines) < 2 {
 			t.Fatalf("breakdown missing: %+v", quote.Lines)
 		}
+		if quote.Capability != "text" || quote.BillingMode != "token" || quote.OutputTokens != 4096 || quote.Quantity != 4+4096 {
+			t.Fatalf("quote header = %+v", quote)
+		}
+		assertQuoteLinesSumToTotal(t, quote)
+	})
+
+	t.Run("quote_video_uses_the_documented_formula", func(t *testing.T) {
+		b := setup(t)
+		quote, err := b.quoter.Quote(ctx, api.QuoteRequest{Capability: "video", TokenMicrocredits: bigOf(1)})
+		if err != nil {
+			t.Fatalf("quote: %v", err)
+		}
+		// 15000ms * 1024*1024 pixels * 24 / 1_024_000 = 368640 formula tokens, +10%.
+		if quote.Capability != "video" || quote.BillingMode != "token" || quote.OutputTokens != 405504 || quote.Quantity != 405504 {
+			t.Fatalf("quote header = %+v", quote)
+		}
+		if want := bigOf(405504); quote.Microcredits.Cmp(&want) != 0 {
+			t.Fatalf("quote = %s, want %s", quote.Microcredits.String(), want.String())
+		}
+		assertQuoteLinesSumToTotal(t, quote)
+	})
+
+	t.Run("quote_image_fixed_uses_image_count_and_unit_price", func(t *testing.T) {
+		b := setup(t)
+		quote, err := b.quoter.Quote(ctx, api.QuoteRequest{
+			Capability:               "image",
+			BillingMode:              "fixed",
+			ImageCount:               3,
+			UnitPriceMicrocredits:    bigOf(250_000),
+			MultiplierBPS:            9000,
+			PriceCurrency:            "CNY",
+			CurrencyRateMicrocredits: bigOf(140_000),
+		})
+		if err != nil {
+			t.Fatalf("quote: %v", err)
+		}
+		// 3 images * 250000 microcredits * 9000 / 10000 = 675000 (floor).
+		want := bigOf(675_000)
+		if quote.Microcredits.Cmp(&want) != 0 {
+			t.Fatalf("quote = %s, want %s", quote.Microcredits.String(), want.String())
+		}
+		if quote.Capability != "image" || quote.BillingMode != "fixed" || quote.Quantity != 3 || quote.OutputTokens != 0 {
+			t.Fatalf("quote header = %+v", quote)
+		}
+		if quote.UnitPriceMicrocredits.Int64() != 250_000 || quote.MultiplierBPS != 9000 {
+			t.Fatalf("quote price snapshot = %+v", quote)
+		}
+		if quote.PriceCurrency != "CNY" || quote.CurrencyRateMicrocredits.Int64() != 140_000 {
+			t.Fatalf("quote currency snapshot = %q / %s", quote.PriceCurrency, quote.CurrencyRateMicrocredits.String())
+		}
+		assertQuoteLinesSumToTotal(t, quote)
+	})
+
+	t.Run("quote_image_defaults_to_fixed_and_accepts_the_fixed_request_alias", func(t *testing.T) {
+		b := setup(t)
+		defaulted, err := b.quoter.Quote(ctx, api.QuoteRequest{
+			Capability: "image", ImageCount: 2, UnitPriceMicrocredits: bigOf(100),
+		})
+		if err != nil {
+			t.Fatalf("defaulted quote: %v", err)
+		}
+		if defaulted.BillingMode != "fixed" || defaulted.Quantity != 2 || defaulted.Microcredits.Int64() != 200 {
+			t.Fatalf("defaulted image quote = %+v", defaulted)
+		}
+		aliased, err := b.quoter.Quote(ctx, api.QuoteRequest{
+			Capability: "image", BillingMode: "fixed_request", ImageCount: 2, UnitPriceMicrocredits: bigOf(100),
+		})
+		if err != nil {
+			t.Fatalf("alias quote: %v", err)
+		}
+		if aliased.BillingMode != "fixed" || aliased.Quantity != 2 || aliased.Microcredits.Int64() != 200 {
+			t.Fatalf("fixed_request image quote = %+v", aliased)
+		}
+	})
+
+	t.Run("quote_per_second_bills_whole_seconds_and_echoes_currency", func(t *testing.T) {
+		b := setup(t)
+		// 2500ms rounds up to 3 seconds; 3 * 1000 * 9500 / 10000 = 2850 (floor).
+		video, err := b.quoter.Quote(ctx, api.QuoteRequest{
+			Capability:               "video",
+			BillingMode:              "per_second",
+			DurationMillis:           2500,
+			UnitPriceMicrocredits:    bigOf(1000),
+			MultiplierBPS:            9500,
+			PriceCurrency:            "USD",
+			CurrencyRateMicrocredits: bigOf(700_000),
+		})
+		if err != nil {
+			t.Fatalf("video quote: %v", err)
+		}
+		want := bigOf(2850)
+		if video.Microcredits.Cmp(&want) != 0 {
+			t.Fatalf("video quote = %s, want %s", video.Microcredits.String(), want.String())
+		}
+		if video.Capability != "video" || video.BillingMode != "per_second" || video.Quantity != 3 || video.OutputTokens != 0 {
+			t.Fatalf("video quote header = %+v", video)
+		}
+		if video.UnitPriceMicrocredits.Int64() != 1000 || video.MultiplierBPS != 9500 {
+			t.Fatalf("video price snapshot = %+v", video)
+		}
+		if video.PriceCurrency != "USD" || video.CurrencyRateMicrocredits.Int64() != 700_000 {
+			t.Fatalf("video currency snapshot = %q / %s", video.PriceCurrency, video.CurrencyRateMicrocredits.String())
+		}
+		assertQuoteLinesSumToTotal(t, video)
+
+		// Audio uses Quantity seconds when it is set.
+		audio, err := b.quoter.Quote(ctx, api.QuoteRequest{
+			Capability: "audio", BillingMode: "per_second", Quantity: 4, UnitPriceMicrocredits: bigOf(500),
+			PriceCurrency: "CNY", CurrencyRateMicrocredits: bigOf(140_000),
+		})
+		if err != nil {
+			t.Fatalf("audio quote: %v", err)
+		}
+		if audio.BillingMode != "per_second" || audio.Quantity != 4 || audio.Microcredits.Int64() != 2000 {
+			t.Fatalf("audio per_second quote = %+v", audio)
+		}
+		if audio.PriceCurrency != "CNY" || audio.CurrencyRateMicrocredits.Int64() != 140_000 {
+			t.Fatalf("audio currency snapshot = %q / %s", audio.PriceCurrency, audio.CurrencyRateMicrocredits.String())
+		}
+		assertQuoteLinesSumToTotal(t, audio)
 	})
 
 	t.Run("quote_rejects_an_unknown_capability", func(t *testing.T) {
 		b := setup(t)
+		// audio is a real capability but has no token formula and no default
+		// billing mode, so a mode-less audio request is refused just like an
+		// unknown capability.
 		if _, err := b.quoter.Quote(ctx, api.QuoteRequest{Capability: "audio"}); !errors.Is(err, api.ErrInvalidRequest) {
-			t.Fatalf("want ErrInvalidRequest, got %v", err)
+			t.Fatalf("mode-less audio: want ErrInvalidRequest, got %v", err)
+		}
+		if _, err := b.quoter.Quote(ctx, api.QuoteRequest{Capability: "embedding"}); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("unknown capability: want ErrInvalidRequest, got %v", err)
+		}
+	})
+
+	t.Run("quote_rejects_invalid_fixed_and_per_second_inputs", func(t *testing.T) {
+		b := setup(t)
+		cases := []struct {
+			name string
+			req  api.QuoteRequest
+		}{
+			{"token image", api.QuoteRequest{Capability: "image", BillingMode: "token", UnitPriceMicrocredits: bigOf(1)}},
+			{"per_second text", api.QuoteRequest{Capability: "text", BillingMode: "per_second", Quantity: 1, UnitPriceMicrocredits: bigOf(1)}},
+			{"image count above 20", api.QuoteRequest{Capability: "image", BillingMode: "fixed", ImageCount: 21, UnitPriceMicrocredits: bigOf(1)}},
+			{"per_second without quantity or duration", api.QuoteRequest{Capability: "video", BillingMode: "per_second", UnitPriceMicrocredits: bigOf(1)}},
+			{"negative unit price", api.QuoteRequest{Capability: "audio", BillingMode: "fixed", UnitPriceMicrocredits: bigOf(-1)}},
+			{"negative currency rate", api.QuoteRequest{Capability: "video", BillingMode: "per_second", Quantity: 1, UnitPriceMicrocredits: bigOf(1), CurrencyRateMicrocredits: bigOf(-1)}},
+			{"unknown billing mode", api.QuoteRequest{Capability: "text", BillingMode: "fixed-request"}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, err := b.quoter.Quote(ctx, tc.req); !errors.Is(err, api.ErrInvalidRequest) {
+					t.Fatalf("want ErrInvalidRequest, got %v", err)
+				}
+			})
 		}
 	})
 

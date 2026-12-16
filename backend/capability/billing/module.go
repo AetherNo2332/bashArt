@@ -190,16 +190,11 @@ func (m *Module) auditThen(ctx context.Context, entry auditmodel.Entry) func(tx.
 	return func(txn tx.Tx) error { return m.audit.AppendTx(ctx, txn, entry) }
 }
 
-// Quote is the repository-wide pricing entry point; there is no other.
+// Quote is the repository-wide pricing entry point; there is no other. The
+// pricing facade owns capability normalization, the billing-mode default and
+// dispatch across the token, fixed and per_second formulas.
 func (m *Module) Quote(ctx context.Context, req api.QuoteRequest) (api.Quote, error) {
-	switch req.Capability {
-	case "text":
-		return m.pricing.QuoteText(req)
-	case "video":
-		return m.pricing.QuoteVideo(req)
-	default:
-		return api.Quote{}, fmt.Errorf("%w: capability %q has no pricing formula", api.ErrInvalidRequest, req.Capability)
-	}
+	return m.pricing.Quote(req)
 }
 
 // reserveCommand projects a ReserveRequest onto the order facade command. Both

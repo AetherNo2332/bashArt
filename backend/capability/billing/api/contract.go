@@ -73,7 +73,10 @@ const AutoRefundRunningCutoff = 40 * time.Minute
 
 // Quoter is the only pricing implementation in the repository. Business
 // domains ask it for a quote and persist the returned breakdown; they never
-// recompute prices themselves.
+// recompute prices themselves. One entry prices token (text/video), fixed (all
+// four capabilities; ImageCount for image) and per_second (video/audio)
+// quotes, and the returned Quote carries the canonical BillingMode plus the
+// price snapshot needed to build ReserveRequest.
 type Quoter interface {
 	Quote(ctx context.Context, req QuoteRequest) (Quote, error)
 }
@@ -218,9 +221,43 @@ type Pay interface {
 
 // QuoteRequest is a fully specified pricing input. The caller resolves model,
 // price tier and multiplier BPS before asking; the quoter never reads config.
+//
+// BillingMode selects one of the three formulas the rest of billing already
+// settles with: "token" (the text/video token formulas), "fixed" (a fixed
+// price per billable unit) and "per_second" (a per-second duration price).
+// Every formula applies the fused multiplier with one floor division, the same
+// convention as order.PlanSettle. UnitPriceMicrocredits is the final resolved
+// microcredit price: currency metadata is echoed for audit and never used to
+// convert an amount a second time.
 type QuoteRequest struct {
-	// Capability selects the formula: "text" or "video".
+	// Capability is one of "text", "image", "video" or "audio" (trimmed and
+	// lowercased). It is required: an empty or unknown capability is
+	// ErrInvalidRequest. Which capabilities each billing mode prices is
+	// documented on BillingMode.
 	Capability string
+	// BillingMode selects the formula. Empty means "token" for text and video
+	// and "fixed" for image; audio has no default and must name "fixed" or
+	// "per_second". Accepted inputs are "token", "fixed" (plus the legacy
+	// "fixed_request" alias, which is reported as canonical "fixed"), and
+	// "per_second" (trimmed, case-insensitive). The returned Quote.BillingMode
+	// is always canonical "token", "fixed" or "per_second", so it can be
+	// assigned to ReserveRequest.BillingMode unchanged.
+	//
+	//   - token: only text and video. The existing token formulas and fields
+	//     (Text, MaxOutputTokens, VideoMillis, VideoPixels, TokenMicrocredits
+	//     and the four token tier prices) are used unchanged.
+	//   - fixed: text, image, video and audio. The quantity is ImageCount for
+	//     image (0 means 1; 1..20) and 1 for every other capability; the unit
+	//     price is UnitPriceMicrocredits.
+	//   - per_second: only video and audio. The quantity is Quantity seconds
+	//     when Quantity > 0, otherwise ceil(DurationMillis/1000); the unit
+	//     price is UnitPriceMicrocredits.
+	//
+	// A capability/mode pair outside those sets is ErrInvalidRequest. Inputs
+	// belonging to another mode are ignored, matching how the text and video
+	// token formulas already ignore each other's fields; only the money
+	// snapshot fields are validated in every mode (all must be non-negative).
+	BillingMode string
 	// Text is the prompt: its rune count seeds the prompt-token estimate.
 	Text string
 	// MaxOutputTokens caps the completion. 0 means the default (4096); values
@@ -248,15 +285,73 @@ type QuoteRequest struct {
 	OutputTokenPriceMicrocredits     big.Int
 	CachedTokenPriceMicrocredits     big.Int
 	CacheWriteTokenPriceMicrocredits big.Int
+	// UnitPriceMicrocredits is the resolved unit price for fixed and per_second
+	// quotes, already in microcredits: no currency conversion is applied again.
+	// For fixed it prices one billable unit (one image for capability image, one
+	// request otherwise); for per_second it prices one second. 0 is a free unit
+	// and a negative value is ErrInvalidRequest. Token quotes do not read it
+	// (their units are priced per line).
+	UnitPriceMicrocredits big.Int
+	// ImageCount is the number of images of an image quote. Only fixed billing
+	// for capability image reads it: 0 means the default 1 and a value outside
+	// 1..20 is ErrInvalidRequest. Every other capability and mode derives its
+	// quantity from the mode (1, Quantity or DurationMillis) and ignores
+	// ImageCount, so a request that sets both ImageCount and Quantity is priced
+	// by the selected mode alone: fixed image uses ImageCount, per_second uses
+	// seconds and never ImageCount.
+	ImageCount int
+	// Quantity is the billable quantity of per_second billing, in seconds. When
+	// Quantity > 0 it takes precedence over DurationMillis. It is ignored by
+	// fixed (quantity is ImageCount for image and 1 otherwise) and token quotes
+	// (quantity is derived from the token lines). A negative value is
+	// ErrInvalidRequest for per_second.
+	Quantity int64
+	// DurationMillis is the per_second duration input in milliseconds. The
+	// quoter bills ceil(DurationMillis/1000) seconds, matching
+	// order.PlanSettle; it is read only when Quantity is 0. A missing
+	// (<= 0) duration with no Quantity is ErrInvalidRequest, and a negative
+	// value is always ErrInvalidRequest for per_second. Other modes ignore it.
+	DurationMillis int64
+	// PriceCurrency is the currency metadata of the frozen quote snapshot. It
+	// is echoed verbatim on the Quote and is never used to convert an amount:
+	// UnitPriceMicrocredits is already the final microcredit price.
+	PriceCurrency string
+	// CurrencyRateMicrocredits is the resolved rate metadata of the price
+	// snapshot (microcredits per currency unit). It must be non-negative, is
+	// echoed on the Quote, and is never applied to UnitPriceMicrocredits: the
+	// quote never converts currency a second time.
+	CurrencyRateMicrocredits big.Int
 }
 
 // Quote is an auditable price: the total plus one line per formula component.
 type Quote struct {
-	Capability    string
-	OutputTokens  int64
-	Microcredits  big.Int
-	MultiplierBPS int64
-	Lines         []QuoteLine
+	Capability string
+	// BillingMode is the canonical mode of this quote: "token", "fixed" or
+	// "per_second". A fixed_request input is always reported as "fixed".
+	BillingMode string
+	// OutputTokens is the text completion token count or the video headroom
+	// token count. Token quotes keep that documented meaning; fixed and
+	// per_second quotes leave it 0.
+	OutputTokens int64
+	// Quantity is the billable quantity of this quote. Fixed: the image count
+	// for image, 1 for every other capability. Per_second: the billed seconds
+	// (Quantity or ceil(DurationMillis/1000)). Token: the total quoted token
+	// count (prompt+output for text, formula+headroom for video); per-line
+	// quantities remain in Lines.
+	Quantity int64
+	// UnitPriceMicrocredits is the unit price used by fixed and per_second
+	// quotes: per image for fixed image, per request for other fixed
+	// capabilities, per second for per_second. It is the resolved microcredit
+	// price and is echoed unchanged from the request. Token quotes leave it 0
+	// because their units are priced per line.
+	UnitPriceMicrocredits big.Int
+	// PriceCurrency and CurrencyRateMicrocredits are the quote-time currency
+	// metadata echoed from the request. No amount is converted with them.
+	PriceCurrency            string
+	CurrencyRateMicrocredits big.Int
+	Microcredits             big.Int
+	MultiplierBPS            int64
+	Lines                    []QuoteLine
 }
 
 // QuoteLine is one component of a Quote.

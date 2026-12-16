@@ -301,6 +301,225 @@ func TestFakeConsumer_OrderPriceSnapshotComplete(t *testing.T) {
 	}
 }
 
+// quoterFake implements the api.Quoter for a task consumer. The real formulas
+// are proven by capability/billing's contract test over the wired Module; this
+// api-only file proves the consumer can phrase fixed/per_second/currency
+// requests and carry the returned snapshot into ReserveRequest without
+// importing the implementation.
+type quoterFake struct {
+	billingapi.Quoter
+	quote billingapi.Quote
+	err   error
+	req   *billingapi.QuoteRequest
+}
+
+func (f *quoterFake) Quote(_ context.Context, req billingapi.QuoteRequest) (billingapi.Quote, error) {
+	f.req = &req
+	if f.err != nil {
+		return billingapi.Quote{}, f.err
+	}
+	return f.quote, nil
+}
+
+// taskQuoteInput is what the task side knows before asking billing: the
+// capability, the trusted billing mode, the requested quantity or duration and
+// the resolved price snapshot. It never carries a computed amount.
+type taskQuoteInput struct {
+	Capability               string
+	BillingMode              string
+	ImageCount               int
+	Quantity                 int64
+	DurationMillis           int64
+	UnitPriceMicrocredits    int64
+	MultiplierBPS            int64
+	PriceCurrency            string
+	CurrencyRateMicrocredits int64
+}
+
+func (in taskQuoteInput) request() billingapi.QuoteRequest {
+	return billingapi.QuoteRequest{
+		Capability:               in.Capability,
+		BillingMode:              in.BillingMode,
+		ImageCount:               in.ImageCount,
+		Quantity:                 in.Quantity,
+		DurationMillis:           in.DurationMillis,
+		UnitPriceMicrocredits:    credits(in.UnitPriceMicrocredits),
+		MultiplierBPS:            in.MultiplierBPS,
+		PriceCurrency:            in.PriceCurrency,
+		CurrencyRateMicrocredits: credits(in.CurrencyRateMicrocredits),
+	}
+}
+
+// quoteTask asks the single billing quoter for the frozen price. A quoter
+// error stops the consumer: it has no amount to reserve and must not compute
+// one itself.
+func quoteTask(ctx context.Context, quoter billingapi.Quoter, in taskQuoteInput) (billingapi.Quote, error) {
+	return quoter.Quote(ctx, in.request())
+}
+
+// reserveRequestFromQuote projects a trusted Quote onto the reserve snapshot.
+// The canonical Quote.BillingMode ("fixed"/"per_second") is assigned directly:
+// there is no translation and no self-computed amount.
+func reserveRequestFromQuote(userID, idempotencyKey string, quote billingapi.Quote) billingapi.ReserveRequest {
+	return billingapi.ReserveRequest{
+		UserID:                   userID,
+		Capability:               quote.Capability,
+		IdempotencyKey:           idempotencyKey,
+		Microcredits:             quote.Microcredits,
+		BillingMode:              quote.BillingMode,
+		MultiplierBPS:            quote.MultiplierBPS,
+		PriceCurrency:            quote.PriceCurrency,
+		CurrencyRateMicrocredits: quote.CurrencyRateMicrocredits,
+		UnitPriceMicrocredits:    quote.UnitPriceMicrocredits,
+	}
+}
+
+// TestFakeConsumer_TaskQuoteImageFixedPerSecond proves the S2 task consumer can
+// ask the Quoter for an image fixed or per_second quote, hand the currency
+// snapshot through, and project the trusted Quote straight onto ReserveRequest.
+// The fake returns canned snapshots: the formula itself is covered by the
+// billing contract test (quote_image_fixed_* / quote_per_second_*), while this
+// test pins that the api surface is sufficient for the consumer.
+func TestFakeConsumer_TaskQuoteImageFixedPerSecond(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("image fixed carries count, unit price and currency into Reserve", func(t *testing.T) {
+		in := taskQuoteInput{
+			Capability: "image", BillingMode: "fixed", ImageCount: 3,
+			UnitPriceMicrocredits: 250_000, MultiplierBPS: 9000,
+			PriceCurrency: "CNY", CurrencyRateMicrocredits: 140_000,
+		}
+		quoter := &quoterFake{quote: billingapi.Quote{
+			Capability: "image", BillingMode: "fixed", Quantity: 3,
+			UnitPriceMicrocredits: credits(250_000), Microcredits: credits(675_000),
+			MultiplierBPS: 9000, PriceCurrency: "CNY", CurrencyRateMicrocredits: credits(140_000),
+		}}
+		quote, err := quoteTask(ctx, quoter, in)
+		if err != nil {
+			t.Fatalf("quoteTask: %v", err)
+		}
+		if quoter.req == nil {
+			t.Fatal("Quote was not called")
+		}
+		got := *quoter.req
+		if got.Capability != "image" || got.BillingMode != "fixed" || got.ImageCount != 3 ||
+			got.UnitPriceMicrocredits.Int64() != 250_000 || got.MultiplierBPS != 9000 ||
+			got.PriceCurrency != "CNY" || got.CurrencyRateMicrocredits.Int64() != 140_000 {
+			t.Fatalf("captured QuoteRequest = %+v, want the image fixed snapshot inputs", got)
+		}
+		if got.Quantity != 0 || got.DurationMillis != 0 {
+			t.Fatalf("fixed consumer set per_second inputs: %+v", got)
+		}
+		if quote.BillingMode != "fixed" || quote.Quantity != 3 ||
+			quote.UnitPriceMicrocredits.Int64() != 250_000 || quote.Microcredits.Int64() != 675_000 ||
+			quote.PriceCurrency != "CNY" || quote.CurrencyRateMicrocredits.Int64() != 140_000 {
+			t.Fatalf("quote snapshot = %+v", quote)
+		}
+		orders := &orderManagerFake{}
+		if _, err := orders.Reserve(ctx, reserveRequestFromQuote("u1", "task-image-fixed", quote)); err != nil {
+			t.Fatalf("Reserve: %v", err)
+		}
+		if orders.reserveReq == nil {
+			t.Fatal("Reserve was not called")
+		}
+		reserve := *orders.reserveReq
+		if reserve.Capability != "image" || reserve.BillingMode != "fixed" ||
+			reserve.Microcredits.Int64() != 675_000 || reserve.MultiplierBPS != 9000 ||
+			reserve.UnitPriceMicrocredits.Int64() != 250_000 || reserve.PriceCurrency != "CNY" ||
+			reserve.CurrencyRateMicrocredits.Int64() != 140_000 {
+			t.Fatalf("reserve projection = %+v, want the quote snapshot unchanged", reserve)
+		}
+	})
+
+	t.Run("per_second video by duration and audio by quantity", func(t *testing.T) {
+		cases := []struct {
+			name string
+			in   taskQuoteInput
+			want billingapi.Quote
+		}{
+			{
+				name: "video duration millis",
+				in: taskQuoteInput{
+					Capability: "video", BillingMode: "per_second", DurationMillis: 2500,
+					UnitPriceMicrocredits: 1000, MultiplierBPS: 9500,
+					PriceCurrency: "USD", CurrencyRateMicrocredits: 700_000,
+				},
+				want: billingapi.Quote{
+					Capability: "video", BillingMode: "per_second", Quantity: 3,
+					UnitPriceMicrocredits: credits(1000), Microcredits: credits(2850), MultiplierBPS: 9500,
+					PriceCurrency: "USD", CurrencyRateMicrocredits: credits(700_000),
+				},
+			},
+			{
+				name: "audio quantity seconds",
+				in: taskQuoteInput{
+					Capability: "audio", BillingMode: "per_second", Quantity: 4,
+					UnitPriceMicrocredits: 500, MultiplierBPS: 10_000,
+					PriceCurrency: "CNY", CurrencyRateMicrocredits: 140_000,
+				},
+				want: billingapi.Quote{
+					Capability: "audio", BillingMode: "per_second", Quantity: 4,
+					UnitPriceMicrocredits: credits(500), Microcredits: credits(2000), MultiplierBPS: 10_000,
+					PriceCurrency: "CNY", CurrencyRateMicrocredits: credits(140_000),
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				quoter := &quoterFake{quote: tc.want}
+				quote, err := quoteTask(ctx, quoter, tc.in)
+				if err != nil {
+					t.Fatalf("quoteTask: %v", err)
+				}
+				if quoter.req == nil {
+					t.Fatal("Quote was not called")
+				}
+				got := *quoter.req
+				if got.Capability != tc.in.Capability || got.BillingMode != "per_second" ||
+					got.Quantity != tc.in.Quantity || got.DurationMillis != tc.in.DurationMillis ||
+					got.UnitPriceMicrocredits.Int64() != tc.in.UnitPriceMicrocredits ||
+					got.MultiplierBPS != tc.in.MultiplierBPS ||
+					got.PriceCurrency != tc.in.PriceCurrency ||
+					got.CurrencyRateMicrocredits.Int64() != tc.in.CurrencyRateMicrocredits {
+					t.Fatalf("captured QuoteRequest = %+v, want %+v", got, tc.in)
+				}
+				if quote.BillingMode != "per_second" || quote.Quantity != tc.want.Quantity ||
+					quote.PriceCurrency != tc.want.PriceCurrency ||
+					quote.CurrencyRateMicrocredits.Cmp(&tc.want.CurrencyRateMicrocredits) != 0 ||
+					quote.UnitPriceMicrocredits.Cmp(&tc.want.UnitPriceMicrocredits) != 0 ||
+					quote.Microcredits.Cmp(&tc.want.Microcredits) != 0 {
+					t.Fatalf("quote snapshot = %+v, want %+v", quote, tc.want)
+				}
+				reserve := reserveRequestFromQuote("u1", "task-"+tc.name, quote)
+				if reserve.BillingMode != "per_second" || reserve.Microcredits.Cmp(&tc.want.Microcredits) != 0 ||
+					reserve.UnitPriceMicrocredits.Cmp(&tc.want.UnitPriceMicrocredits) != 0 ||
+					reserve.PriceCurrency != tc.want.PriceCurrency ||
+					reserve.CurrencyRateMicrocredits.Cmp(&tc.want.CurrencyRateMicrocredits) != 0 {
+					t.Fatalf("reserve projection = %+v, want the per_second quote snapshot", reserve)
+				}
+			})
+		}
+	})
+
+	t.Run("a capability the quoter refuses stops before any reserve", func(t *testing.T) {
+		for _, capability := range []string{"audio", "embedding"} {
+			quoter := &quoterFake{err: billingapi.ErrInvalidRequest}
+			// audio without BillingMode and the unknown embedding capability are
+			// both refused by the real quoter; the consumer passes the capability
+			// through and stops on the error instead of pricing it locally.
+			if _, err := quoteTask(ctx, quoter, taskQuoteInput{Capability: capability}); !errors.Is(err, billingapi.ErrInvalidRequest) {
+				t.Fatalf("capability %q: err = %v, want ErrInvalidRequest", capability, err)
+			}
+			if quoter.req == nil || quoter.req.Capability != capability {
+				t.Fatalf("capability %q was not passed to the quoter: %+v", capability, quoter.req)
+			}
+			if quoter.req.BillingMode != "" || quoter.req.ImageCount != 0 || quoter.req.Quantity != 0 {
+				t.Fatalf("consumer invented pricing inputs for %q: %+v", capability, *quoter.req)
+			}
+		}
+	})
+}
+
 // chargeRecoveredTask is the consumer side of refunded-media recovery: only an
 // explicit administrator charge calls Restore. A missing actor is refused before
 // the call (the capability enforces it too).

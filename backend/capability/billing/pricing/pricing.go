@@ -1,7 +1,8 @@
-// Package pricing owns the single pricing formula of the repository: text
-// token estimation, the Seedance video formula and multiplier fusion. It is a
-// pure function of its input — zero ports, zero IO, zero state — so the same
-// numbers come out of a unit test and out of production.
+// Package pricing owns the single pricing implementation of the repository:
+// token quotes (text and the Seedance video formula), fixed-price quotes,
+// per-second quotes and multiplier fusion. It is a pure function of its input —
+// zero ports, zero IO, zero state — so the same numbers come out of a unit
+// test and out of production.
 package pricing
 
 import (
@@ -39,15 +40,11 @@ const (
 // New freezes the (empty) dependency statement.
 func New(deps Deps) (*T, error) { return &T{}, nil }
 
-// QuoteText prices a text completion with the (runes+3)/4 estimate.
-func (t *T) QuoteText(req api.QuoteRequest) (api.Quote, error) {
-	return internal.QuoteText(req)
-}
-
-// QuoteVideo prices a Seedance video with the millis*pixels*24 formula plus the
-// 10% headroom.
-func (t *T) QuoteVideo(req api.QuoteRequest) (api.Quote, error) {
-	return internal.QuoteVideo(req)
+// Quote is the single pricing entry: it dispatches on the request capability
+// and billing mode to the token (text/video), fixed or per_second formula. The
+// returned BillingMode is canonical ("token", "fixed" or "per_second").
+func (t *T) Quote(req api.QuoteRequest) (api.Quote, error) {
+	return internal.Quote(req)
 }
 
 // CombineMultiplier fuses the capability-wide multiplier with the request one.
