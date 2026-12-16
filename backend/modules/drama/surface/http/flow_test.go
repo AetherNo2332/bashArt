@@ -138,6 +138,11 @@ func TestHandler_DramaProductionFlow(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("export package record = %d %s", rec.Code, rec.Body.String())
 	}
+	// The work-level advance route is a quiet no-op once every episode is done.
+	advance := decodeInto[api.WorkAdvance](t, doJSON(t, h, http.MethodPost, "/api/drama/works/"+work.ID+"/advance", ""), http.StatusOK)
+	if len(advance.Outcomes) != 0 || len(advance.Dispatch.Items) != 0 {
+		t.Fatalf("work-level advance after completion must be a quiet no-op: %+v", advance)
+	}
 	// Unknown route is a 404 and does not touch the store.
 	before := len(env.tasks.submits)
 	if rec := doJSON(t, h, http.MethodGet, "/api/drama/nope", ""); rec.Code != http.StatusNotFound {
