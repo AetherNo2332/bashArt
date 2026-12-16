@@ -195,3 +195,9 @@
 - 新 `capability/agentreceipt/projection`：`New(Deps{})` + `Project(Receipt) (View,error)`：intent→pending / succeeded→applied+HasResult / failed→failed / 未知→unknown；缺 operationKey/callID/toolName → ErrInvalid；nil receiver ErrInvalid。
 - VM3（go20，clean-sync）：`go test ./capability/agent/store ./capability/agentreceipt/... -count=1 -v` → store 8 tests PASS（新增 TestSessionListCursorPagesAreStableAndOpaque、TestContinuationKeepsDefinitionBinding），projection 2 tests PASS；arch scope capability/agent 与 capability/agentreceipt 均 OK 0 findings。因 stamp 改格式重跑 PG17 live：go21 → 4/4 PASS（approval/receipt/send+queue/concurrent duplicate）。PG 容器测试后已 rm。
 - 再次 `git merge --no-ff integration/s4-platform` → `552e613`（integration 390c8f4；Task 的 settlement recovery pricing guards + occupancy read 等）。检查：A02-A05 的可信 Task 创建入口仍未在 Task api/Module 中出现（Module 仅新增 InFlight/FailClaimedWithEvidence；无 agent task creation）→ 仍等主控/A 转发签名，不造假 Task。assembly/agent.go 保持我们的 tasklease.Tasks 断言。
+
+## B16：再次同步集成（A06 Task 创建入口到位）+ M1 复工状态
+
+- `git merge --no-ff integration/s4-platform` → `db8b98c`（integration cef5342，含 Task `SubmitControlLease`、agent.model_step 文本计价 trusted preparer 路径、durable terminal-result outbox、assets ledger）。M1 主控唯一入口/主控 A06 适配只留主控写；S4 不改 A 文件。
+- 确认 Task 现支持两条可信创建：`SubmitControlLease(ctx, principal, Submission{Target{Kind:"agent",ID:userID},ConsumerKind:"agent",Intent{Capability:"agent.run"}})` 为 unbilled Run 控制租约，`SubmitForPrincipal` + Intent{Capability:"agent.model_step", Model, Operation:"model_step", Options:{request,system/messages/max_output_tokens, step_index, run_id?}}` 走真实 text preflight 四档 token 价，ClaimScoped consumerKind=agent/capability=agent.model_step/taskType=agent_model_step。TypeForCapability 已映射 agent.run→agent_run、agent.model_step→agent_model_step。下一步：把 tasklease 适配器用于真实 run snapshot/internal-agent HTTP（T12）与 Pi runner/计费；Task 状态在本 worktree 已可见。
+- 本轮未改生产代码（仅 merge + 台账/看板），未重跑既有 VM3 测试（证据 B15 仍有效）。看板 HEAD 更新为 db8b98c 后的 docs commit。
