@@ -68,9 +68,13 @@ func TestNewBuildsSortedReadOnlyCatalog(t *testing.T) {
 		t.Fatalf("Catalog returned aliased memory: %s %v", again[0].InputSchema, again[0].Surfaces)
 	}
 
-	result, err := cat.Invoke(context.Background(), "canvas.node.get", 1, toolapi.Call{Name: "canvas.node.get"})
+	_, provider, err := cat.Resolve("canvas.node.get", 1)
+	if err != nil {
+		t.Fatalf("resolve for invocation: %v", err)
+	}
+	result, err := provider.Invoke(context.Background(), toolapi.Call{Name: "canvas.node.get"})
 	if err != nil || read.invoked != 1 || len(result.Content) != 1 || result.Content[0].Text != "ok:canvas.node.get" {
-		t.Fatalf("Invoke did not reach the owner provider: %+v %v", result, err)
+		t.Fatalf("resolved provider did not reach the owner provider: %+v %v", result, err)
 	}
 }
 
@@ -118,12 +122,12 @@ func TestNewRejectsBadRegistrations(t *testing.T) {
 			s.Approval = toolapi.Approval(9)
 			return s
 		}()}}
-		if _, err := New(Deps{Providers: []toolapi.Provider{p}}); !errors.Is(err, ErrInvalidPolicy) {
-			t.Errorf("want ErrInvalidPolicy for unknown approval, got %v", err)
+		if _, err := New(Deps{Providers: []toolapi.Provider{p}}); !errors.Is(err, ErrInvalidSpec) {
+			t.Errorf("want ErrInvalidSpec for unknown approval, got %v", err)
 		}
 		p = &stubProvider{specs: []toolapi.Spec{writeSpec("canvas.node.set", 1, toolapi.ApprovalNone)}}
-		if _, err := New(Deps{Providers: []toolapi.Provider{p}}); !errors.Is(err, ErrInvalidPolicy) {
-			t.Errorf("want ErrInvalidPolicy for write without approval, got %v", err)
+		if _, err := New(Deps{Providers: []toolapi.Provider{p}}); !errors.Is(err, ErrInvalidSpec) {
+			t.Errorf("want ErrInvalidSpec for write without approval, got %v", err)
 		}
 	})
 	t.Run("invalid specs", func(t *testing.T) {
