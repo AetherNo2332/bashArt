@@ -1,0 +1,72 @@
+package api
+
+import (
+	"context"
+	"time"
+
+	"bashart/backend/foundation/tx"
+)
+
+// authorizer is the TargetAuthorizer + control Grant seam. Assembly adapts the
+// identity capability into it; the task capability never reimplements owner
+// checks or grant signing. It is reachable through Deps.Authorizer (the api
+// export budget is full at 40 names).
+type authorizer interface {
+	Authorize(ctx context.Context, principal Principal, taskID string, target Target, consumerKind, workbenchKind, capability string) (Grant, error)
+}
+
+// preparer is the one preflight seam: generation specification validation,
+// logical-model route resolution and billing quotation happen behind it. It is
+// reachable through Deps.Preparer.
+type preparer interface {
+	Prepare(ctx context.Context, request PrepareRequest) (Prepared, error)
+}
+
+// Orders is the narrow billing order port needed by intake, worker settlement
+// and retries. Reserve owns the transaction that also inserts the task rows:
+// it writes the order and its hold, then calls then(tx) before commit. wrote is
+// true only when this call created the order and ran then; a replay of the
+// same (user, idempotency key) returns the stored order id with wrote=false and
+// never calls then.
+type Orders interface {
+	Reserve(ctx context.Context, request ReserveRequest, then func(tx.Tx) error) (orderID string, wrote bool, err error)
+	Order(ctx context.Context, orderID string) (Order, error)
+	MarkRunning(ctx context.Context, orderID, providerReqID string) error
+	Settle(ctx context.Context, orderID string, usage Usage) error
+}
+
+// wake is the post-commit notification seam. A wake failure never changes the
+// durable outcome; the worker still polls the durable task table. It is
+// reachable through Deps.Wake.
+type wake interface {
+	Wake(ctx context.Context, taskID string) error
+}
+
+// Store is the persistence port the task module freezes into its composition.
+// Store implementations own all fenced conditional writes. InsertSubmitted
+// executes inside the caller's billing transaction through txn and never opens,
+// commits or rolls back a transaction itself.
+type Store interface {
+	CheckIdempotency(ctx context.Context, keyHash, fingerprint string) (Handle, bool, error)
+	InsertSubmitted(ctx context.Context, txn tx.Tx, draft Draft) error
+	ReadTask(ctx context.Context, taskID string) (TaskSnapshot, error)
+	ClaimNext(ctx context.Context, workerID string, now time.Time, lease time.Duration) (Claim, bool, error)
+	LoadExecution(ctx context.Context, taskID string) (ExecutionTask, error)
+	MarkAccepted(ctx context.Context, taskID, workerID, providerRequestID string, epoch int64, now time.Time) error
+	FinishTask(ctx context.Context, taskID, workerID string, epoch int64, completion Completion, now time.Time) error
+	ReleaseLease(ctx context.Context, taskID, workerID string, now time.Time) error
+	LoadRetry(ctx context.Context, userID, taskID string) (maxCharge int64, maxChargeSet, mediaRecovery bool, billingOrderID string, found bool, err error)
+	TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, found bool, err error)
+}
+
+// Deps is the complete dependency statement of capability/task. The clock and
+// id generator are the only function fields; the rest are narrow ports.
+type Deps struct {
+	Store      Store
+	Authorizer authorizer
+	Preparer   preparer
+	Billing    Orders
+	Wake       wake
+	Now        func() time.Time
+	NewID      func() (string, error)
+}
