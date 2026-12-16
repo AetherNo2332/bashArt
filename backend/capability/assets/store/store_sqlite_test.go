@@ -37,7 +37,7 @@ func openSQLiteStore(t *testing.T, dialect Dialect) *S {
 	if err := migrations.Apply(context.Background(), sqlDB); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	store, err := New(Deps{DB: WrapSQL(sqlDB, dialect), Dialect: dialect})
+	store, err := New(Deps{DB: WrapSQL(sqlDB), Dialect: dialect})
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
