@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import type { AlignmentGuide } from '../model/alignment'
 import { nodeRect, unionRects } from '../model/geometry'
+import { useCanvasStore } from '../model/store'
 import type { CanvasNode } from '../model/types'
 import { useCanvasAlignment } from './use-canvas-alignment'
 
@@ -52,6 +53,7 @@ function isLocked(node: CanvasNode): boolean {
 export function useNodeDrag(args: {
   scale: number
   nodes: readonly CanvasNode[]
+  /** 保留入参形状供装配层传入；拖拽集合在 pointerdown 里从 store 同步锁定，不读这里。 */
   selection: readonly string[]
   onCommit: (moves: Array<{ nodeId: string; x: number; y: number }>) => void
   /** 手势结束（点击或拖动松手）后回传被按下的节点；装配层据此把面板绑到该节点。 */
@@ -162,7 +164,12 @@ export function useNodeDrag(args: {
       // 既不起拖也不唤面板（`use-canvas-selection-controller.ts:194-197`）。
       if (event.altKey) return
 
-      const { nodes, selection } = propsRef.current
+      const { nodes } = propsRef.current
+      // 按下瞬间锁定拖拽集合：canvas-node 在同一次 pointerdown 里先 `onSelect`（同步写
+      // zustand store），若从 propsRef.current.selection 读会拿到尚未重渲染的旧值，导致
+      // 成组拖拽集合随 React 批处理时序漂移。`getState()` 同步读、不受批处理影响，
+      // 与老项目 handleNodeMouseDown 里一次性算好 dragNodeIds 的口径一致。
+      const selection = useCanvasStore.getState().selection
       const selected = new Set(selection)
       const draggedIds = selected.has(node.id)
         ? nodes

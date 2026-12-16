@@ -120,7 +120,7 @@ const messages = {
   'canvas.create.node': '节点',
   'canvas.create.gap': '更多节点类型待后续批次',
   'canvas.create.atPointer': '在指针位置创建',
-  'canvas.empty.hint': '双击空白创建文本节点，或点底部的「+」',
+  'canvas.empty.hint': '点底部的「+」添加节点',
 
   'canvas.zoom.in': '放大',
   'canvas.zoom.out': '缩小',

@@ -120,7 +120,7 @@ const messages = {
   'canvas.create.node': 'Nodes',
   'canvas.create.gap': 'More node types land in later batches',
   'canvas.create.atPointer': 'Create at pointer',
-  'canvas.empty.hint': 'Double-click empty space to add a text node, or use “+” in the dock',
+  'canvas.empty.hint': 'Use “+” in the dock to add a node',
 
   'canvas.zoom.in': 'Zoom in',
   'canvas.zoom.out': 'Zoom out',

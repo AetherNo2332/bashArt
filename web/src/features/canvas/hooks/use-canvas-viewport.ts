@@ -44,7 +44,8 @@ export interface CanvasViewportApi {
   /** 屏幕增量平移（小地图拖动 / 键盘平移用）。 */
   panBy(dx: number, dy: number): void
   onWheel(event: React.WheelEvent<HTMLElement>): void
-  onPointerDownPan(event: React.PointerEvent<HTMLElement>): void
+  /** allowBareLeft：hand 工具下无修饰左键也可平移（意图已由装配层判定）。 */
+  onPointerDownPan(event: React.PointerEvent<HTMLElement>, allowBareLeft?: boolean): void
   onPointerMovePan(event: React.PointerEvent<HTMLElement>): void
   onPointerUpPan(event: React.PointerEvent<HTMLElement>): void
 }
@@ -246,23 +247,27 @@ export function useCanvasViewport(
     )
   }, [])
 
-  const onPointerDownPan = useCallback((event: React.PointerEvent<HTMLElement>) => {
-    const isMiddle = event.button === 1
-    const isLeft = event.button === 0 && spaceRef.current
-    if (!isMiddle && !isLeft) return
-    event.preventDefault()
-    event.currentTarget.setPointerCapture(event.pointerId)
-    const current = viewportRef.current
-    panRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: current.x,
-      originY: current.y,
-    }
-    setPanning(true)
-    document.body.style.cursor = 'grabbing'
-  }, [])
+  const onPointerDownPan = useCallback(
+    (event: React.PointerEvent<HTMLElement>, allowBareLeft = false) => {
+      const isMiddle = event.button === 1
+      // hand 工具下无修饰左键也平移；其余情况仅空格+左键平移（对齐老项目 intent 分流）。
+      const isLeft = event.button === 0 && (spaceRef.current || allowBareLeft)
+      if (!isMiddle && !isLeft) return
+      event.preventDefault()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      const current = viewportRef.current
+      panRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        originX: current.x,
+        originY: current.y,
+      }
+      setPanning(true)
+      document.body.style.cursor = 'grabbing'
+    },
+    [],
+  )
 
   const onPointerMovePan = useCallback(
     (event: React.PointerEvent<HTMLElement>) => {

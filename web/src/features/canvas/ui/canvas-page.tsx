@@ -74,7 +74,9 @@ export function CanvasPage(props: {
   const clipboard = useCanvasClipboard()
   const themeSignature = useThemeSignature()
   const [gridMode, setGridMode] = useState<GridMode>('dots')
-  const [panMode, setPanMode] = useState<'select' | 'hand'>('select')
+  // 默认 hand：空白左键平移、按住修饰键框选（用户选定口径，对齐老项目 hand 工具的
+  // resolveCanvasPointerIntent 分流）；点工具栏 select 后恢复无修饰框选。
+  const [panMode, setPanMode] = useState<'select' | 'hand'>('hand')
   const panel = useNodePanel()
   const panelNodeId = panel.panelNodeId
 
@@ -94,12 +96,13 @@ export function CanvasPage(props: {
     containerRef,
     viewport,
     nodes,
-    onSelect: (ids, mode) => {
-      // 空白单击（未拉出框）= 取消选择 + 关面板（老 `handleCanvasDeselect`）。
+    onSelect: (ids) => {
+      // hook 已按老项目四策略一次算出**最终选区**（replace/add/subtract/toggle 含按下锁定的
+      // 初始快照），这里只做落盘 + 视觉收尾，禁止再做增量 patch——否则 subtract 会被二次扣减。
+      // 空白单击（未拉出框）仅 replace 传空集：取消选择 + 关面板（老 `handleCanvasDeselect`）；
+      // 其余策略传回初始选区快照（非空），不关面板。
       if (ids.length === 0) panel.close()
-      if (mode === 'add') selectionApi.addMany(ids)
-      else if (mode === 'subtract') selectionApi.removeMany(ids)
-      else selectionApi.selectMany(ids)
+      selectionApi.selectMany(ids)
     },
   })
 
@@ -271,8 +274,8 @@ export function CanvasPage(props: {
           <CanvasViewport
             viewport={viewport}
             gridMode={gridMode}
+            panMode={panMode}
             marquee={marquee}
-            onBackgroundDoubleClick={(world) => createAt('text', world)}
             onBackgroundContextMenu={(world, client) => contextMenu.openCanvas(world, client)}
           >
             <EdgeLayer
@@ -293,7 +296,9 @@ export function CanvasPage(props: {
               onSelect={(nodeId, mode) => {
                 connection.selectEdge(null)
                 if (mode === 'single') {
-                  selectionApi.selectSingle(nodeId)
+                  // 老 project.tsx/controller :187-190：无修饰点击**已在选区**的节点时保留整组，
+                  // 不清空——否则「点已选节点拖整组」会被折叠成单选。仅点击未选节点才清为单选。
+                  if (!selectionApi.isSelected(nodeId)) selectionApi.selectSingle(nodeId)
                   return
                 }
                 // 多选 / 减选手势不绑面板，并先关掉已打开的那个（老 `handleNodeInteractionStart`）。

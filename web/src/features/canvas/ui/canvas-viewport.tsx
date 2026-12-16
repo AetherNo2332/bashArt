@@ -6,6 +6,7 @@ import type { CanvasViewportApi } from '../hooks/use-canvas-viewport'
 import type { MarqueeApi } from '../hooks/use-canvas-marquee'
 import type { GridMode } from '../model/viewport'
 import { screenToWorld, worldToScreen } from '../model/geometry'
+import { resolvePointerIntent } from '../model/pointer-intent'
 import { CanvasGrid } from './canvas-grid'
 
 /**
@@ -17,8 +18,9 @@ import { CanvasGrid } from './canvas-grid'
 export function CanvasViewport(props: {
   viewport: CanvasViewportApi
   gridMode: GridMode
+  /** select 工具=框选优先；hand 工具=无修饰左键平移。对齐老项目 canvasTool 分流。 */
+  panMode: 'select' | 'hand'
   marquee: MarqueeApi
-  onBackgroundDoubleClick: (world: { x: number; y: number }) => void
   onBackgroundContextMenu: (
     world: { x: number; y: number },
     client: { x: number; y: number },
@@ -30,20 +32,22 @@ export function CanvasViewport(props: {
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     const target = event.target as HTMLElement
-    const onNode = target.closest('[data-node]') !== null
-    if (!onNode) marquee.start(event)
-    viewport.onPointerDownPan(event)
-  }
-
-  const onDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
-    const target = event.target as HTMLElement
-    if (target.closest('[data-node]')) return
-    props.onBackgroundDoubleClick(
-      screenToWorld(viewport.viewport, viewport.origin, {
-        clientX: event.clientX,
-        clientY: event.clientY,
-      }),
-    )
+    const background = target.closest('[data-node]') === null
+    // 指针意图分流对齐老项目 resolveCanvasPointerIntent：select 走框选，pan 走平移，
+    // 节点上的手势交给节点自己（ignore）。hand 工具=boxSelectEnabled=false。
+    const intent = resolvePointerIntent({
+      button: event.button,
+      pointerType: event.pointerType,
+      background,
+      boxSelectEnabled: props.panMode === 'select',
+      spacePressed: viewport.spaceHeld,
+      altKey: event.altKey,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      shiftKey: event.shiftKey,
+    })
+    if (intent === 'select') marquee.start(event)
+    else if (intent === 'pan') viewport.onPointerDownPan(event, props.panMode === 'hand')
   }
 
   const onContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
@@ -91,7 +95,6 @@ export function CanvasViewport(props: {
       onPointerMove={viewport.onPointerMovePan}
       onPointerUp={viewport.onPointerUpPan}
       onPointerCancel={viewport.onPointerUpPan}
-      onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
     >
       <CanvasGrid mode={props.gridMode} viewport={viewport.viewport} />

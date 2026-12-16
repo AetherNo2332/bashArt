@@ -120,7 +120,7 @@ export function boundsOfNodesById(
   return unionRects(nodes.filter((node) => wanted.has(node.id)).map(nodeRect))
 }
 
-/** 框选：完全落在矩形内才算选中（旧行为：与框相交不算）。 */
+/** 框选 contain：节点四边完全落在矩形内才算选中（贴边算命中）。 */
 export function rectContains(outer: WorldRect, inner: WorldRect): boolean {
   return (
     inner.x >= outer.x &&
@@ -135,4 +135,25 @@ export function nodeIdsWithin(
   rect: WorldRect,
 ): string[] {
   return nodes.filter((node) => rectContains(rect, nodeRect(node))).map((node) => node.id)
+}
+
+/**
+ * 框选 intersect：矩形与节点严格相交（四边均为严格不等号，仅贴边不算命中）。
+ * 左拖（currentX < startX）走这一支，口径对齐老 canvas-selection.ts。
+ */
+export function rectIntersects(a: WorldRect, b: WorldRect): boolean {
+  return (
+    b.x + b.width > a.x &&
+    b.x < a.x + a.width &&
+    b.y + b.height > a.y &&
+    b.y < a.y + a.height
+  )
+}
+
+/** 框选 intersect 命中：与框严格相交的节点 id。 */
+export function nodeIdsIntersect(
+  nodes: readonly CanvasNode[],
+  rect: WorldRect,
+): string[] {
+  return nodes.filter((node) => rectIntersects(rect, nodeRect(node))).map((node) => node.id)
 }
