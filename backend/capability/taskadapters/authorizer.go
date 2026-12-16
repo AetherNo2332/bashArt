@@ -73,14 +73,7 @@ func (a *TargetAuthorizer) Authorize(ctx context.Context, principal taskapi.Prin
 	if owner != principal.UserID {
 		return taskapi.Grant{}, fmt.Errorf("%w: target is not owned by the acting principal", taskapi.ErrDenied)
 	}
-	subject := identityapi.Principal{
-		UserID: principal.UserID, SessionID: principal.SessionID, OwnerKind: principal.OwnerKind,
-		Actor: principal.Actor, Role: principal.Role, Status: principal.Status,
-		IssuedAt: principal.IssuedAt, ExpiresAt: principal.ExpiresAt,
-	}
-	for _, item := range principal.Capabilities {
-		subject.Capabilities = append(subject.Capabilities, identityapi.Capability(item))
-	}
+	subject := identitySubject(principal)
 	write := identityapi.Capability("write")
 	access := identityapi.AccessRequest{
 		Kind: target.Kind, Capability: write, Owners: []string{owner},
@@ -110,4 +103,53 @@ func (a *TargetAuthorizer) Authorize(ctx context.Context, principal taskapi.Prin
 		ID: grant.ID, ExpiresAt: grant.ExpiresAt, Subject: grant.Subject,
 		OwnerUserID: grant.OwnerUserID, Capabilities: capabilities,
 	}, nil
+}
+
+// AuthorizeCancel re-checks the current owner fact and permission of a task
+// target without minting a control grant. The task capability pairs this
+// answer with the durable task owner; the consuming domain's resolver is the
+// source of the owner/epoch fact and identity decides the permission.
+func (a *TargetAuthorizer) AuthorizeCancel(ctx context.Context, principal taskapi.Principal, target taskapi.Target, consumerKind string) error {
+	if a == nil || a.targets == nil || a.resolver == nil {
+		return fmt.Errorf("%w: authorizer is not wired", taskapi.ErrDenied)
+	}
+	if strings.TrimSpace(principal.UserID) == "" || principal.OwnerKind != "user" {
+		return fmt.Errorf("%w: a user principal is required", taskapi.ErrDenied)
+	}
+	if strings.TrimSpace(target.Kind) == "" || strings.TrimSpace(target.ID) == "" {
+		return fmt.Errorf("%w: target kind and target id are required", taskapi.ErrDenied)
+	}
+	if strings.TrimSpace(consumerKind) == "" {
+		return fmt.Errorf("%w: consumer kind is required", taskapi.ErrDenied)
+	}
+	owner, epoch, err := a.resolver.ResolveTarget(ctx, principal, target)
+	if err != nil {
+		return fmt.Errorf("%w: target owner resolution failed: %w", taskapi.ErrDenied, err)
+	}
+	owner = strings.TrimSpace(owner)
+	if owner == "" || epoch <= 0 {
+		return fmt.Errorf("%w: target owner or epoch is missing", taskapi.ErrDenied)
+	}
+	if owner != principal.UserID {
+		return fmt.Errorf("%w: target is not owned by the acting principal", taskapi.ErrDenied)
+	}
+	write := identityapi.Capability("write")
+	if err := a.targets.Authorize(ctx, identitySubject(principal), identityapi.AccessRequest{
+		Kind: target.Kind, Capability: write, Owners: []string{owner},
+	}); err != nil {
+		return fmt.Errorf("%w: %w", taskapi.ErrDenied, err)
+	}
+	return nil
+}
+
+func identitySubject(principal taskapi.Principal) identityapi.Principal {
+	subject := identityapi.Principal{
+		UserID: principal.UserID, SessionID: principal.SessionID, OwnerKind: principal.OwnerKind,
+		Actor: principal.Actor, Role: principal.Role, Status: principal.Status,
+		IssuedAt: principal.IssuedAt, ExpiresAt: principal.ExpiresAt,
+	}
+	for _, item := range principal.Capabilities {
+		subject.Capabilities = append(subject.Capabilities, identityapi.Capability(item))
+	}
+	return subject
 }

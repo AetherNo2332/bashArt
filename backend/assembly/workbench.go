@@ -187,7 +187,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		billing: slice1.Billing, now: now,
 	}
 	taskModule, err := task.New(taskapi.Deps{
-		Store: taskSQL, Authorizer: authorizer, Preparer: preparer,
+		Store: taskSQL, Authorizer: authorizer, CancelAuthorizer: authorizer, Preparer: preparer,
 		Billing: &taskBillingAdapter{billing: slice1.Billing}, Wake: taskWake{kv: deps.Slice1.KV},
 		Now: now, NewID: newID,
 	})
@@ -276,7 +276,11 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		channels: channelModule, generation: generationModule, assets: slice1.Assets,
 		billing: slice1.Billing, outbound: outboundClient,
 		now: now, workerID: workerID, lease: lease, pollInterval: pollInterval, pollTimeout: pollTimeout,
-		policy: slice1.Policy,
+		// The execution scope is fixed by assembly, never derived from a
+		// task row or a provider response. This worker class only ever sees
+		// the workbench consumer queue.
+		consumerKind: "workbench",
+		policy:       slice1.Policy,
 		Report: func(err error) {
 			log.Printf("assembly: worker: %v", err)
 		},

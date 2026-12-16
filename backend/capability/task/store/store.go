@@ -208,7 +208,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 func (s *S) ReadTask(ctx context.Context, taskID string) (api.TaskSnapshot, error) {
 	rows, err := s.db.Query(ctx, s.sql(`SELECT id, user_id, type, consumer_kind, target_kind, target_id,
  workbench_kind, application, business_ref, status, stage, progress, attempts, provider_request_id,
- error_text, result_json, billing_order_id, created_at, updated_at, COALESCE(completed_at, '')
+ error_text, result_json, billing_order_id, created_at, updated_at, COALESCE(completed_at, ''),
+ COALESCE(cancel_requested_at, ''), cancel_reason, provider_cancel_status
 FROM tasks WHERE id = ?`), taskID)
 	if err != nil {
 		return api.TaskSnapshot{}, fmt.Errorf("task/store: read task: %w", err)
@@ -221,15 +222,16 @@ FROM tasks WHERE id = ?`), taskID)
 		return api.TaskSnapshot{}, api.ErrNotFound
 	}
 	var (
-		snap                                   api.TaskSnapshot
-		progress, attempts                     int
-		providerRequestID, errText, resultJSON string
-		createdRaw, updatedRaw, completedRaw   string
+		snap                                            api.TaskSnapshot
+		progress, attempts                              int
+		providerRequestID, errText, resultJSON          string
+		createdRaw, updatedRaw, completedRaw, cancelRaw string
 	)
 	if err := rows.Scan(&snap.ID, &snap.UserID, &snap.Type, &snap.ConsumerKind, &snap.TargetKind,
 		&snap.TargetID, &snap.WorkbenchKind, &snap.Application, &snap.BusinessRef,
 		&snap.Execution.Status, &snap.Execution.Stage, &progress, &attempts, &providerRequestID,
-		&errText, &resultJSON, &snap.Billing.OrderID, &createdRaw, &updatedRaw, &completedRaw); err != nil {
+		&errText, &resultJSON, &snap.Billing.OrderID, &createdRaw, &updatedRaw, &completedRaw,
+		&cancelRaw, &snap.Execution.CancelReason, &snap.Execution.ProviderCancelStatus); err != nil {
 		return api.TaskSnapshot{}, fmt.Errorf("task/store: read task: %w", err)
 	}
 	if err := rows.Err(); err != nil {
@@ -239,6 +241,10 @@ FROM tasks WHERE id = ?`), taskID)
 	snap.Execution.Attempts = attempts
 	snap.Execution.ProviderRequestID = providerRequestID
 	snap.Execution.Error = errText
+	if snap.Execution.CancelRequestedAt, err = parseStamp(cancelRaw); err != nil {
+		return api.TaskSnapshot{}, err
+	}
+	snap.Execution.CancelRequested = !snap.Execution.CancelRequestedAt.IsZero()
 	if strings.TrimSpace(resultJSON) != "" {
 		snap.Result = json.RawMessage(resultJSON)
 		var envelope struct {
@@ -265,21 +271,22 @@ FROM tasks WHERE id = ?`), taskID)
 
 const executionColumns = `t.id, t.user_id, t.owner_kind, t.capability, t.operation, t.model, t.protocol, t.channel_id,
  t.input_json, t.plan_json, t.billing_order_id, t.provider_request_id, t.consumer_kind, t.target_kind,
- t.target_id, t.grant_id, b.grant_subject, b.capabilities_json, b.grant_expires_at, b.epoch,
+ t.target_id, t.type, t.business_ref, t.grant_id, b.grant_subject, b.capabilities_json, b.grant_expires_at, b.epoch,
  t.control_epoch, t.lease_owner, COALESCE(t.lease_expires_at, ''), t.status, t.stage, t.attempts,
- t.authorized_charge_microcredits`
+ t.authorized_charge_microcredits, COALESCE(t.cancel_requested_at, ''), t.cancel_reason, t.provider_cancel_status`
 
 func scanExecution(scanner interface{ Scan(...any) error }) (api.ExecutionTask, error) {
 	var (
-		task                       api.ExecutionTask
-		grantExpires, leaseExpires string
+		task                                  api.ExecutionTask
+		grantExpires, leaseExpires, cancelRaw string
 	)
 	if err := scanner.Scan(&task.TaskID, &task.UserID, &task.OwnerKind, &task.Capability,
 		&task.Operation, &task.Model, &task.Protocol, &task.ChannelID, &task.InputJSON, &task.PlanJSON,
 		&task.BillingOrderID, &task.ProviderRequestID, &task.ConsumerKind, &task.TargetKind,
-		&task.TargetID, &task.GrantID, &task.GrantSubject, &task.CapabilitiesJSON, &grantExpires,
+		&task.TargetID, &task.TaskType, &task.BusinessRef, &task.GrantID, &task.GrantSubject, &task.CapabilitiesJSON, &grantExpires,
 		&task.BindingEpoch, &task.TaskEpoch, &task.LeaseOwner, &leaseExpires, &task.Status,
-		&task.Stage, &task.Attempts, &task.AuthorizedMicrocredits); err != nil {
+		&task.Stage, &task.Attempts, &task.AuthorizedMicrocredits, &cancelRaw, &task.CancelReason,
+		&task.ProviderCancelStatus); err != nil {
 		return api.ExecutionTask{}, err
 	}
 	var err error
@@ -289,6 +296,9 @@ func scanExecution(scanner interface{ Scan(...any) error }) (api.ExecutionTask, 
 	if task.LeaseExpiresAt, err = parseStamp(leaseExpires); err != nil {
 		return api.ExecutionTask{}, err
 	}
+	if task.CancelRequestedAt, err = parseStamp(cancelRaw); err != nil {
+		return api.ExecutionTask{}, err
+	}
 	return task, nil
 }
 
@@ -296,23 +306,67 @@ func scanExecution(scanner interface{ Scan(...any) error }) (api.ExecutionTask, 
 // lost a race; the enclosing Atomic rolls back and the loop retries.
 var errClaimContended = errors.New("task/store: claim contended")
 
-// ClaimNext claims a queued task or reclaims one expired running lease. The
-// query is deliberately joined to the binding table: a task without a binding
-// is never claimable and there is no legacy unbound path.
-func (s *S) ClaimNext(ctx context.Context, workerID string, now time.Time, lease time.Duration) (api.Claim, bool, error) {
+// timeAfter / timeBefore compare a stored timestamp column with one parameter.
+// Timestamps are variable-width RFC3339Nano text ("...00Z" sorts after
+// "...00.5Z" as a string), so each dialect parses them with its native
+// timestamp function. NULL expiry values never match either comparison.
+func (s *S) timeAfter(column string) string {
+	if s.dialect == Postgres {
+		return "(" + column + ")::timestamptz > (?::timestamptz)"
+	}
+	return "julianday(" + column + ") > julianday(?)"
+}
+
+func (s *S) timeBefore(column string) string {
+	if s.dialect == Postgres {
+		return "(" + column + ")::timestamptz < (?::timestamptz)"
+	}
+	return "julianday(" + column + ") < julianday(?)"
+}
+
+// ClaimNext claims a queued task or reclaims one expired running lease inside
+// the trusted execution scope supplied by assembly. The scope and every
+// eligibility condition are part of the WHERE clause, before the LIMIT: an
+// ineligible head of the table (another consumer, a live lease, an expired
+// grant) can never starve a later claimable task. The query is deliberately
+// joined to the binding table: a task without a binding is never claimable and
+// there is no legacy unbound path.
+func (s *S) ClaimNext(ctx context.Context, consumerKind, capability, taskType, workerID string, now time.Time, lease time.Duration) (api.Claim, bool, error) {
+	consumer := strings.TrimSpace(consumerKind)
+	if consumer == "" {
+		return api.Claim{}, false, fmt.Errorf("%w: claim scope consumer kind is required", api.ErrInvalid)
+	}
+	capability = strings.TrimSpace(capability)
+	taskType = strings.TrimSpace(taskType)
+	nowStamp := stamp(now)
 	for attempt := 0; attempt < 6; attempt++ {
 		var (
 			claim   api.Claim
 			claimed bool
 		)
 		err := s.db.Atomic(ctx, func(txn tx.Tx) error {
-			rows, err := txn.Query(ctx, s.sql(`SELECT `+executionColumns+`
+			query := `SELECT ` + executionColumns + `
 FROM tasks t JOIN task_control_bindings b ON b.task_id = t.id
  AND b.owner_kind = t.owner_kind AND b.owner_id = t.user_id
  AND b.target_kind = t.target_kind AND b.target_id = t.target_id
  AND b.consumer_kind = t.consumer_kind AND b.grant_id = t.grant_id
-WHERE t.status = 'queued' OR (t.status = 'running' AND t.lease_expires_at IS NOT NULL)
-ORDER BY t.created_at LIMIT 50`))
+WHERE t.consumer_kind = ?
+ AND t.owner_kind = 'user'
+ AND t.billing_order_id <> ''
+ AND b.epoch = t.control_epoch AND b.epoch > 0
+ AND ` + s.timeAfter("b.grant_expires_at") + `
+ AND (t.status = 'queued' OR (t.status = 'running' AND t.lease_expires_at IS NOT NULL AND ` + s.timeBefore("t.lease_expires_at") + `))`
+			args := []any{consumer, nowStamp, nowStamp}
+			if capability != "" {
+				query += ` AND t.capability = ?`
+				args = append(args, capability)
+			}
+			if taskType != "" {
+				query += ` AND t.type = ?`
+				args = append(args, taskType)
+			}
+			query += ` ORDER BY t.created_at LIMIT 50`
+			rows, err := txn.Query(ctx, s.sql(query), args...)
 			if err != nil {
 				return err
 			}
@@ -388,6 +442,89 @@ ORDER BY t.created_at LIMIT 50`))
 	return api.Claim{}, false, nil
 }
 
+// RenewLease extends a claimed task's lease only while the same worker still
+// holds the same epoch, the task is running, the lease and control grant have
+// not expired, and the binding still agrees with the task epoch. Every check
+// and the write happen in one transaction; the row is locked on PostgreSQL so
+// a concurrent reclaim/release either waits or wins the epoch check and the
+// renewal returns ErrLeaseLost. An expired lease cannot renew itself.
+func (s *S) RenewLease(ctx context.Context, taskID, workerID string, epoch int64, now time.Time, extend time.Duration) (api.Lease, error) {
+	var out api.Lease
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		task, err := s.loadExecutionTx(ctx, txn, taskID, true)
+		if err != nil {
+			return err
+		}
+		if task.Status != "running" || task.LeaseOwner != workerID || task.TaskEpoch != epoch ||
+			task.BindingEpoch != task.TaskEpoch || task.BindingEpoch <= 0 {
+			return fmt.Errorf("%w: worker no longer owns the current epoch", api.ErrLeaseLost)
+		}
+		if task.LeaseExpiresAt.IsZero() || !task.LeaseExpiresAt.After(now) {
+			return fmt.Errorf("%w: execution lease expired and cannot renew itself", api.ErrLeaseLost)
+		}
+		if task.GrantExpiresAt.IsZero() || !task.GrantExpiresAt.After(now) {
+			return fmt.Errorf("%w: control grant expired", api.ErrLeaseInvalid)
+		}
+		newExpiry := now.Add(extend)
+		if newExpiry.After(task.GrantExpiresAt) {
+			newExpiry = task.GrantExpiresAt
+		}
+		affected, err := txn.Exec(ctx, s.sql(`UPDATE tasks SET lease_expires_at = ?, updated_at = ?
+ WHERE id = ? AND lease_owner = ? AND control_epoch = ? AND status = 'running'`),
+			stamp(newExpiry), stamp(now), taskID, workerID, epoch)
+		if err != nil {
+			return fmt.Errorf("task/store: renew lease: %w", err)
+		}
+		if affected == 0 {
+			return api.ErrLeaseLost
+		}
+		task.LeaseExpiresAt = newExpiry
+		out = leaseFromTask(task)
+		return nil
+	})
+	if err != nil {
+		return api.Lease{}, err
+	}
+	return out, nil
+}
+
+// loadExecutionTx reads the execution row inside a caller transaction. On
+// PostgreSQL forUpdate takes a row lock so a fenced check and the following
+// conditional write observe one state; SQLite serializes writers itself.
+func (s *S) loadExecutionTx(ctx context.Context, txn tx.Tx, taskID string, forUpdate bool) (api.ExecutionTask, error) {
+	query := `SELECT ` + executionColumns + `
+FROM tasks t JOIN task_control_bindings b ON b.task_id = t.id
+ AND b.owner_kind = t.owner_kind AND b.owner_id = t.user_id
+ AND b.target_kind = t.target_kind AND b.target_id = t.target_id
+ AND b.consumer_kind = t.consumer_kind AND b.grant_id = t.grant_id
+WHERE t.id = ?`
+	if forUpdate && s.dialect == Postgres {
+		query += ` FOR UPDATE`
+	}
+	rows, err := txn.Query(ctx, s.sql(query), taskID)
+	if err != nil {
+		return api.ExecutionTask{}, fmt.Errorf("task/store: load execution: %w", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return api.ExecutionTask{}, fmt.Errorf("task/store: load execution: %w", err)
+		}
+		return api.ExecutionTask{}, api.ErrNotFound
+	}
+	task, err := scanExecution(rows)
+	if err != nil {
+		return api.ExecutionTask{}, fmt.Errorf("task/store: load execution: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return api.ExecutionTask{}, fmt.Errorf("task/store: load execution: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return api.ExecutionTask{}, err
+	}
+	return task, nil
+}
+
 func leaseFromTask(task api.ExecutionTask) api.Lease {
 	return api.Lease{
 		TaskID: task.TaskID, WorkerID: task.LeaseOwner, UserID: task.UserID,
@@ -395,6 +532,8 @@ func leaseFromTask(task api.ExecutionTask) api.Lease {
 		TargetKind: task.TargetKind, TargetID: task.TargetID, Epoch: task.TaskEpoch,
 		ExpiresAt: task.LeaseExpiresAt, GrantExpiresAt: task.GrantExpiresAt,
 		AuthorizedMicrocredits: task.AuthorizedMicrocredits,
+		CancelRequested:        !task.CancelRequestedAt.IsZero(),
+		ProviderCancelStatus:   task.ProviderCancelStatus,
 	}
 }
 
@@ -525,6 +664,100 @@ func (s *S) ReleaseLease(ctx context.Context, taskID, workerID string, now time.
 		}
 		return nil
 	})
+}
+
+// FinishCanceled moves a queued task, or a running task whose lease has
+// already expired, to terminal canceled in one transaction. The conditional
+// epoch check is a compare-and-set: if a claim or completion won the race
+// first, changed=false and the caller re-reads the durable state. The control
+// epoch is bumped on both rows so every pre-existing lease is invalidated.
+func (s *S) FinishCanceled(ctx context.Context, taskID string, epoch int64, fromStatus, actor, reason string, now time.Time) (bool, error) {
+	if fromStatus != "queued" && fromStatus != "running" {
+		return false, fmt.Errorf("%w: cancel source status %q", api.ErrInvalid, fromStatus)
+	}
+	errorText := strings.TrimSpace(reason)
+	if errorText == "" {
+		errorText = "canceled by owner"
+	}
+	changed := false
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		affected, err := txn.Exec(ctx, s.sql(`UPDATE tasks
+SET status = 'canceled', stage = 'canceled', completed_at = ?, updated_at = ?,
+    error_text = ?, control_epoch = control_epoch + 1, lease_owner = '', lease_expires_at = NULL,
+    cancel_requested_at = CASE WHEN cancel_requested_at = '' THEN ? ELSE cancel_requested_at END,
+    cancel_reason = CASE WHEN cancel_reason = '' THEN ? ELSE cancel_reason END,
+    cancel_requested_by = CASE WHEN cancel_requested_by = '' THEN ? ELSE cancel_requested_by END
+WHERE id = ? AND status = ? AND control_epoch = ?`),
+			stamp(now), stamp(now), errorText, stamp(now), errorText, actor, taskID, fromStatus, epoch)
+		if err != nil {
+			return fmt.Errorf("task/store: finish canceled: %w", err)
+		}
+		if affected == 0 {
+			return nil
+		}
+		rows, err := txn.Query(ctx, s.sql(`SELECT control_epoch FROM tasks WHERE id = ?`), taskID)
+		if err != nil {
+			return err
+		}
+		if !rows.Next() {
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			_ = rows.Close()
+			return fmt.Errorf("task/store: finish canceled: task disappeared")
+		}
+		var newEpoch int64
+		if err := rows.Scan(&newEpoch); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if _, err := txn.Exec(ctx, s.sql(`UPDATE task_control_bindings SET epoch = ?, updated_at = ? WHERE task_id = ?`),
+			newEpoch, stamp(now), taskID); err != nil {
+			return err
+		}
+		changed = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return changed, nil
+}
+
+// RequestCancel records the durable cancellation request for a running task
+// whose lease is still live. It never writes a terminal state and never moves
+// money: the owning worker observes the request through its next lease renewal
+// and either stops (fail canceled) or reports the upstream terminal fact.
+// When the provider already accepted the task, provider_cancel_status records
+// "requested" so the unresolved upstream outcome stays inspectable.
+func (s *S) RequestCancel(ctx context.Context, taskID string, epoch int64, actor, reason string, providerAccepted bool, now time.Time) (bool, error) {
+	reasonText := strings.TrimSpace(reason)
+	if reasonText == "" {
+		reasonText = "canceled by owner"
+	}
+	set := `cancel_requested_at = CASE WHEN cancel_requested_at = '' THEN ? ELSE cancel_requested_at END,
+ cancel_reason = CASE WHEN cancel_reason = '' THEN ? ELSE cancel_reason END,
+ cancel_requested_by = CASE WHEN cancel_requested_by = '' THEN ? ELSE cancel_requested_by END,
+ updated_at = ?`
+	args := []any{stamp(now), reasonText, actor, stamp(now)}
+	if providerAccepted {
+		set += `, provider_cancel_status = CASE WHEN provider_cancel_status = '' THEN 'requested' ELSE provider_cancel_status END`
+	}
+	args = append(args, taskID, epoch)
+	affected, err := s.db.Exec(ctx, s.sql(`UPDATE tasks SET `+set+`
+WHERE id = ? AND control_epoch = ? AND status = 'running'`), args...)
+	if err != nil {
+		return false, fmt.Errorf("task/store: request cancel: %w", err)
+	}
+	return affected > 0, nil
 }
 
 // LoadRetry returns the persisted retry authorization evidence.
