@@ -72,10 +72,8 @@ func TestHandler_DramaProductionFlow(t *testing.T) {
 	if rec := doJSON(t, h, http.MethodPost, base+"/script", `{"content":"剧本正文"}`); rec.Code != http.StatusCreated {
 		t.Fatalf("script = %d %s", rec.Code, rec.Body.String())
 	}
-	for _, stage := range []string{"prompt", "confirm", "video"} {
-		if rec := doJSON(t, h, http.MethodPost, base+"/advance", fmt.Sprintf(`{"to_stage":%q}`, stage)); rec.Code != http.StatusOK {
-			t.Fatalf("advance to %s = %d %s", stage, rec.Code, rec.Body.String())
-		}
+	if rec := doJSON(t, h, http.MethodPost, base+"/advance", `{"to_stage":"prompt"}`); rec.Code != http.StatusOK {
+		t.Fatalf("advance to prompt = %d %s", rec.Code, rec.Body.String())
 	}
 	ctxView := decodeInto[api.EpisodeContext](t, doJSON(t, h, http.MethodGet, base+"/context", ""), http.StatusOK)
 	if len(ctxView.Shots) != 1 {
@@ -85,6 +83,11 @@ func TestHandler_DramaProductionFlow(t *testing.T) {
 	if rec := doJSON(t, h, http.MethodPost, "/api/drama/works/"+work.ID+"/shots/"+shotID+"/prompt",
 		fmt.Sprintf(`{"prompt":%q}`, strings.Repeat("字", 300))); rec.Code != http.StatusCreated {
 		t.Fatalf("prompt = %d %s", rec.Code, rec.Body.String())
+	}
+	for _, stage := range []string{"confirm", "video"} {
+		if rec := doJSON(t, h, http.MethodPost, base+"/advance", fmt.Sprintf(`{"to_stage":%q}`, stage)); rec.Code != http.StatusOK {
+			t.Fatalf("advance to %s = %d %s", stage, rec.Code, rec.Body.String())
+		}
 	}
 	if rec := doJSON(t, h, http.MethodPost, "/api/drama/works/"+work.ID+"/start", ""); rec.Code != http.StatusOK {
 		t.Fatalf("start = %d %s", rec.Code, rec.Body.String())
