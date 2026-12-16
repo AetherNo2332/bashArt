@@ -343,6 +343,7 @@ BEGIN RAISE EXCEPTION 'pg-task-control-trigger-fail'; END; $$ LANGUAGE plpgsql`)
 
 	// --- unbilled control lease: no order, claimable by its own scope only ---
 	control := pgTaskControlDraft("pg-control-1", "agent", "agent.run", "agent_run", base, base.Add(time.Hour))
+	control.OrderID = ""
 	control.Prepared.Unbilled = true
 	control.Prepared.ChargeMicrocredits = 0
 	control.Prepared.MultiplierBPS = 0
