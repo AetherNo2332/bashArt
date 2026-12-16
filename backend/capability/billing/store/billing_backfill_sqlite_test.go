@@ -578,3 +578,79 @@ func TestSQLite_ExpiredSameSecondBoundaries(t *testing.T) {
 		t.Fatalf("expired limit 2 = %+v, err %v", limited, err)
 	}
 }
+
+// TestSQLite_PaidOnUsesConfiguredBusinessDayAcrossDST exercises a real
+// timezone with DST transitions (America/New_York): spring-forward is a 23-hour
+// local day and fall-back is a 25-hour local day. Both local midnights convert
+// to different UTC instants, so a fixed UTC+offset or a UTC date prefix would
+// classify these rows on the wrong day.
+func TestSQLite_PaidOnUsesConfiguredBusinessDayAcrossDST(t *testing.T) {
+	location, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("load America/New_York: %v", err)
+	}
+	s, db := openSQLite(t)
+	s.location = location
+	ctx := context.Background()
+	seed(t, db, `INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, created_at, updated_at)
+		VALUES ('prod-1','credits',500,1000,'CNY',20,TRUE,?,?)`, queryTime(fixedAt), queryTime(fixedAt))
+
+	cases := []struct {
+		id      string
+		key     string
+		updated time.Time
+	}{
+		// 2026-03-08: 00:00 EST = 05:00Z, next local midnight 00:00 EDT = 04:00Z (23h day).
+		{"pay-spring-before", "k-spring-before", time.Date(2026, 3, 8, 4, 59, 59, 999_999_999, time.UTC)},
+		{"pay-spring-start", "k-spring-start", time.Date(2026, 3, 8, 5, 0, 0, 500_000_000, time.UTC)},
+		{"pay-spring-end", "k-spring-end", time.Date(2026, 3, 9, 3, 59, 59, 999_999_999, time.UTC)},
+		{"pay-spring-after", "k-spring-after", time.Date(2026, 3, 9, 4, 0, 0, 0, time.UTC)},
+		// 2026-11-01: 00:00 EDT = 04:00Z, next local midnight 00:00 EST = 05:00Z (25h day).
+		{"pay-fall-before", "k-fall-before", time.Date(2026, 11, 1, 3, 59, 59, 999_999_999, time.UTC)},
+		{"pay-fall-start", "k-fall-start", time.Date(2026, 11, 1, 4, 0, 0, 500_000_000, time.UTC)},
+		{"pay-fall-end", "k-fall-end", time.Date(2026, 11, 2, 4, 59, 59, 999_999_999, time.UTC)},
+		{"pay-fall-after", "k-fall-after", time.Date(2026, 11, 2, 5, 0, 0, 0, time.UTC)},
+	}
+	for _, tc := range cases {
+		draft := api.PaymentOrder{
+			ID: tc.id, UserID: "u1", ProductID: "prod-1", Provider: "testpay",
+			AmountCents: 1000, Currency: "CNY", Status: "pending", IdempotencyKey: tc.key,
+			CreatedAt: fixedAt, UpdatedAt: fixedAt,
+		}
+		draft.CreditedMicrocredits = bigOf(500)
+		if _, created, err := s.Create(ctx, draft); err != nil || !created {
+			t.Fatalf("create %s: created=%v err=%v", tc.id, created, err)
+		}
+		paid := draft
+		paid.Status, paid.StockReserved, paid.UpdatedAt = "paid", true, tc.updated
+		if _, err := s.Advance(ctx, paid, "pending"); err != nil {
+			t.Fatalf("advance %s: %v", tc.id, err)
+		}
+	}
+	want := map[string][]string{
+		"2026-03-07": {"pay-spring-before"},
+		"2026-03-08": {"pay-spring-start", "pay-spring-end"},
+		"2026-03-09": {"pay-spring-after"},
+		"2026-10-31": {"pay-fall-before"},
+		"2026-11-01": {"pay-fall-start", "pay-fall-end"},
+		"2026-11-02": {"pay-fall-after"},
+	}
+	for day, wantIDs := range want {
+		rows, err := s.PaidOn(ctx, day)
+		if err != nil {
+			t.Fatalf("PaidOn(%q): %v", day, err)
+		}
+		got := make(map[string]bool, len(rows))
+		for _, row := range rows {
+			got[row.ID] = true
+		}
+		if len(rows) != len(wantIDs) {
+			t.Fatalf("PaidOn(%q) rows = %v, want %v", day, got, wantIDs)
+		}
+		for _, id := range wantIDs {
+			if !got[id] {
+				t.Fatalf("PaidOn(%q) missing %s (rows=%v)", day, id, got)
+			}
+		}
+	}
+}
