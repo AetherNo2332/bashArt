@@ -2,9 +2,9 @@
 
 本文件是 bashArt 的设计定稿施工摘要（源自 bashcanvas greenfield 重写，迁入），**所有自动施工 agent 开工前必须先读**。用户当前指令优先于本文件；本文件优先于个人习惯。所有结论应能回溯到代码、配置、测试或 `docs/design/gen2/` 的设计定稿，不用历史印象替代现状。
 
-> **与 `backend/ARCHITECTURE.md` 的分工（迁入对齐 2026-12-15）**：本文件给**全局设计判据与各业务域边界**；`backend/ARCHITECTURE.md` 给 **`capability/*` / `foundation/*` 的实现契约与 G1–G7 静态守卫**。二者冲突时：架构守卫口径以 `backend/ARCHITECTURE.md` 为准，设计意图以本文件 + `docs/design/gen2/` 为准。
+> **与 `backend/ARCHITECTURE.md` 的分工（迁入对齐 2026-12-15；导出预算口径 2026-12-16 统一）**：本文件给**全局设计判据与各业务域边界**；`backend/ARCHITECTURE.md` 给 **`capability/*` / `foundation/*` 的实现契约与 G1–G7 静态守卫**。二者冲突时：架构守卫口径以 `backend/ARCHITECTURE.md` 为准，设计意图以本文件 + `docs/design/gen2/` 为准。**能力包导出预算口径已于 2026-12-16 在 本文件 / `backend/ARCHITECTURE.md` / `docs/design/gen2/domain-package-discipline-2026-12-14.md` 三处统一：数量阈值对 capability 与 modules 一律只观测、不判红；此处已统一，不再有冲突。**
 >
-> **守卫分层口径**：`capability/*` 是可复用能力轴，保持严格（导出预算、`New(Deps)` 形状、门面零兄弟 import、`api/deps.go` 端口仅组合根引用、禁裸事务令牌）；`modules/*` 是业务功能，其子包是同一功能的有机组成，数字预算降级为 `arch: observe` 观测（见 §2.1），能力包专属的形状/端口/事务约束不适用。纯性质检查（门面无状态、目录黑名单、声明单一真源、ORM 不外泄）对所有域一致生效。
+> **守卫分层口径（2026-12-16 统一）**：判据分**性质**与**数量**两类。**性质白名单对所有域（capability 与 modules）一致硬判**：`api/` 只导出接口/DTO/常量/错误分类（ORM 不外泄、禁导出函数）、门面唯一 `<sub>.go`、门面外禁导出、恰好一个 `New(deps)`、门面零兄弟 import、一条能力轴一个 New；`New(Deps)` 形状、`api/deps.go` 端口仅组合根引用、禁裸事务令牌等属能力专属约束。`40/12/10/3/1` 这类**数量只是观测阈值（advisory / 评审触发线），不再是能力包的准入硬门**：超线只 `arch: observe` 报告，评审需解释"涉及几条不变量 / 几条能力轴"，**不判红**（见 §2.1）；`modules/*` 同路径。`modules/*` 另在能力包专属的形式/端口/事务约束上放行。纯性质检查（门面无状态、目录黑名单、声明单一真源、ORM 不外泄）对所有域一致生效。
 
 **真相源**：`docs/design/gen2/` 是设计定稿（目标态），本文件是它的施工摘要。二者冲突时以 `docs/design/gen2/` 原文为准，并回来修订本文件。
 
@@ -76,7 +76,7 @@ docs/design/gen2/           设计定稿
 
 | 编号 | 规则 | 检查手段 |
 | --- | --- | --- |
-| **R1** | 域包唯一出口 `api/`，只导出 ①接口 ②DTO 值类型 ③常量 ④错误分类。禁导出实体、GORM model、repository、内部 struct、可变全局 | AST 扫 `api/` 顶层导出，计数 + 种类白名单 |
+| **R1** | 域包唯一出口 `api/`，只导出 ①接口 ②DTO 值类型 ③常量 ④错误分类。禁导出实体、GORM model、repository、内部 struct、可变全局。数量阈值（40/12 等）对 capability 与 modules 均为**观测**，非准入硬门 | AST 扫 `api/` 顶层导出：**种类白名单硬判**；数量只 `arch: observe`（见 §2.1），不作闸门 |
 | **R2** | 需要外部能力时在 `api/deps.go` 自己声明端口（一条能力轴一个接口），由 `assembly/` 注入；禁 import 别域实现、禁直读对方表/model | `deps.go` 接口只允许 `assembly/` 引用 |
 | **R3** | 跨域只发只读快照 DTO / 事件 DTO；禁 `repository.Repository`、`*gorm.DB`、共享 ORM model 当域间载体 | 域签名出现 `repository.` / `gorm.` 即失败；`api/` 类型不得带 ORM tag |
 | **R4** | 每个域包单独 `go build` / `go test`，理想可拆独立 module。一旦必须 import 另一域的实现，就是切分错误，不是"耦合度高" | CI matrix 逐域构建，不混跑 `./...` |
@@ -324,8 +324,6 @@ index.ts ── 门面：只再导出窄接口
 5. **大小只做体检，不做闸门**：守卫输出 top-10 文件规模报告（行数/字节）；> 400 行的文件在评审里被点名解释"它承担了几条不变量、为什么不拆"，但**数字本身不使 CI 失败**。
 
 **守卫落点**：`web/scripts/guard.mjs` 增加 `single-responsibility` 检查（上述禁共现对 + 层归属 + 主导出唯一），失败输出"文件 → 命中哪一对 → 行号"；`file-size` 只保留为报告项。每一对都要有"写错就红、删掉即绿"的夹具。
-
----
 
 ### 7.11 浮层「点外面收起」统一模式（2026-12-16 裁决）
 

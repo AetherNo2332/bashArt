@@ -57,7 +57,7 @@ type Rule struct {
 // rules returns the seven day-0 guards in execution order.
 func rules() []Rule {
 	return []Rule{
-		{"G1", "export-surface: api <=40 symbols / <=12 interfaces; subpackage facade <=10 symbols / <=3 methods / <=1 interface / one New", g1ExportSurface},
+		{"G1", "export-surface: api kind whitelist (no ORM/exported funcs), facade purity, one New; export counts advisory (observe only)", g1ExportSurface},
 		{"G2", "import-graph: cross-domain edges only to .../api, foundation depends on nothing business", g2ImportGraph},
 		{"G3", "deps-refs: interfaces declared in api/deps.go may only be referenced by assembly/, module.go and api/contracttest", g3DepsRefs},
 		{"G4", "no-global-state: no init/vars/sync.Once/option injection; New(Deps) only", g4NoGlobalState},

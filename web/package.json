@@ -12,8 +12,7 @@
     "lint": "node scripts/guard.mjs",
     "i18n:gen": "node scripts/gen-i18n.mjs",
     "i18n:check": "node scripts/gen-i18n.mjs --check",
-    "size": "node scripts/size-baseline.mjs",
-    "size:update": "node scripts/size-baseline.mjs --update",
+    "size": "node scripts/bundle-guard.mjs",
     "verify": "bun run i18n:check && bun run typecheck && bun run test && bun run build && bun run guard && bun run size"
   },
   "dependencies": {

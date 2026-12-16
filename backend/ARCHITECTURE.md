@@ -12,7 +12,7 @@ backend/
 │   ├── facade.go                仅别名 + 常量（零分支、零命名结构体字段）
 │   ├── module.go                唯一 `func New(deps api.Deps) (*Module, error)`
 │   ├── <sub>/                   平铺不变量子包：**只有 `<sub>.go` 可导出类型/函数/接口**
-│   │   ├── <sub>.go             唯一门面：New + ≤3 导出方法 + ≤1 interface + ≤10 符号
+│   │   ├── <sub>.go             唯一门面：New + 本不变量的操作集（种类白名单硬判；符号/方法/interface 数量仅 advisory 观测）
 │   │   ├── <sub>_test.go        必须有（守卫强制）
 │   │   ├── ports.go 等          只允许导出 const / Err sentinel
 │   │   └── internal/            算法与内脏；禁 database/sql、禁起 HTTP server
@@ -34,14 +34,19 @@ go test -race -count=1 ./...                               # 全量（含真实 
 
 ## 七条守卫（第二轮复审后已收紧）
 
-> **分层口径（2026-12-15 迁入对齐）**：守卫按包性质分两档。`capability/*` 是可复用能力轴，下表所有约束对其**全部硬性生效**；`modules/*` 是业务功能，其子包是同一功能的有机组成，因此**只生效纯性质检查**（ORM 不外泄、门面无状态、目录黑名单、声明单一真源、禁 init/后置注入、IO 隔离、测试无 t.Skip），而**能力包专属的形式约束对 modules 放行**：数字预算（G1 导出数、G4 函数袋）降级为 `arch: observe` 观测、`api/` 允许导出纯函数、`api/deps.go` 端口可由本域子包引用、子包门面允许兄弟依赖、域内声明表与自定义错误哨兵可置于包级、经注入 Store 端口的 `Commit(ctx, tx)` 不算裸事务令牌。判据依据见根 `AGENTS.md §2.1`「按性质判，不按数字判」。纯性质检查（G2 依赖方向、G6 schema owner、G7 独立构建）对所有域一致。
+> **分层口径（2026-12-16 导出预算口径统一；三处文档一致）**：判据分**性质**与**数量**两类，**不再按 capability/modules 分档决定数字是否判红**。
+> - **性质白名单硬判据对所有域（capability 与 modules）一致生效**：`api/` 只导出接口/DTO/常量/错误分类（ORM 不外泄、禁导出函数）、门面唯一 `<sub>.go` 且门面外禁导出、恰好一个 `New(deps)`、门面零兄弟 import、一条能力轴一个 New、禁 init/后置注入、IO 隔离、测试无 t.Skip、目录黑名单、声明单一真源。
+> - **数量阈值（`40/12/10/3/1` 导出计数、G4 `≥5` 函数字段袋）对所有域一律降级为 `arch: observe` 观测**（advisory / 评审触发线），**不再是能力包的准入硬门**：超线只报告，评审需解释"涉及几条不变量 / 几条能力轴"，**不判红**。常量保留为"观测参考值"。
+> - 仅在**能力包专属的形式/端口/事务约束**上对 modules 放行：`api/` 允许导出纯函数、`api/deps.go` 端口可由本域子包引用、子包门面允许兄弟依赖、域内声明表与自定义错误哨兵可置于包级、经注入 Store 端口的 `Commit(ctx, tx)` 不算裸事务令牌。
+>
+> 判据依据见根 `AGENTS.md §2.1`「按性质判，不按数字判」与 `docs/design/gen2/domain-package-discipline-2026-12-14.md`。G2 依赖方向、G6 schema owner、G7 独立构建对所有域一致。
 
-| 守卫 | 判定（标 `[cap]` 者仅 capability 硬性；modules 按上面分层口径放行/观测） |
+| 守卫 | 判定（性质白名单对所有域硬性；数量阈值对所有域一律 `arch: observe`、不判红） |
 | --- | --- |
-| G1 `export-surface` | `api/`：导出 ≤40 符号 / ≤12 interface、禁导出函数（contracttest 除外）、禁 GORM/repository；**不变量子包：统计根目录全部非测试 .go 文件**（≤10 符号 / ≤3 导出方法 / ≤1 interface / 恰好 1 个 `New`），**非 `<sub>.go` 只允许导出 const 与 `Err*`**；`module.go` 只允许一个 `New` |
+| G1 `export-surface` | `api/`：**种类白名单硬判**（接口/DTO/常量/错误分类；禁导出函数〔contracttest 除外〕、禁 GORM/repository）；导出数量（参考值 ≤40 符号 / ≤12 interface）仅 advisory 观测。**不变量子包：统计根目录全部非测试 .go 文件**——硬判恰好一个 `<sub>.go` 门面、`New` 恰好一个、非 `<sub>.go` 只允许导出 const 与 `Err*`；**数量（参考值 ≤10 符号 / ≤3 导出方法 / ≤1 interface）仅 advisory 观测**；`module.go` 只允许一个 `New`（硬判） |
 | G2 `import-graph` | 跨域只能 `→ 对方/api`；`capability/` 不 import `modules/`；不得 import `assembly/`、`cmd/`；`foundation/` 只 import 标准库/foundation（禁 gorm/redis/database/sql）；`cmd/` 只 import `assembly/`、`foundation/`、`migrations/`（启动时执行迁移）、自身；`assembly/` 不 import `cmd/`；**禁 dot import**；`migrations/` 作为 schema 资产允许被引用 |
 | G3 `deps-refs` | `api/deps.go` 接口只能被 `assembly/`、本域 `module.go`、本域 `api/**` 引用；子包声明自己的窄端口 |
-| G4 `no-global-state` | 禁 `init`；包级 `var` 只允许 `Err* = errors.New(...)`；禁 `sync.Once/OnceFunc/OnceValue/OnceValues`、`context.WithValue` 传依赖、`SetXxx` 后置注入、`With*/Inject*/Register*` 构造钩子（surface/store 除外）、≥5 个函数字段（含命名 func 类型）的依赖袋；`New` 必须 `func New(deps Deps) (T, error)`；子包/`module.go` 禁第二个 `New*` 构造器 |
+| G4 `no-global-state` | 禁 `init`；包级 `var` 只允许 `Err* = errors.New(...)`（modules 另见分层口径）；禁 `sync.Once/OnceFunc/OnceValue/OnceValues`、`context.WithValue` 传依赖、`SetXxx` 后置注入、`With*/Inject*/Register*` 构造钩子（surface/store 除外）——以上性质硬判；函数袋（≥5 个函数字段，含命名 func 类型）为数量近似，**仅 advisory 观测、不判红**；`New` 必须 `func New(deps Deps) (T, error)`；子包/`module.go` 禁第二个 `New*` 构造器 |
 | G5 `subpackage-discipline` | 目录黑名单；`facade.go` 零分支/零命名字段；`<sub>.go` 零兄弟 import；**结构体字段（含嵌入、`[]T`/`map[K]V`/`*T`/泛型）禁兄弟具名类型，覆盖 `internal/`**；`internal/` 只允许 标准库 + `foundation/` + `migrations/` + 本域 `api/` + 自身子树（同域门面边必须在 `scripts/arch/dag.txt` 登记），**禁 `database/sql`**，**禁 `net/http`（含仅用类型的写法）**：出口只经注入的 `Fetch` 中性端口；**事务令牌链式检测**（`t.deps.DB.Begin()` 也拦）；非 store/surface 禁 `log.`/`fmt.Print*`；`capability/`,`modules/` 禁 `os.Getenv`/`os.ReadFile`/`flag.`/`viper.`；**每个不变量子包必须有 `<sub>_test.go`**；子包测试（含 `internal/`）禁 `database/sql`、`net/http(/*)`、`httptest`、`net`、`t.Skip/Skipf/SkipNow` |
 | G6 `migration-ownership` | `NNNNN_<capability|domain>.sql` → `capability/x` 或 `modules/x` 必须存在；表必须在 `migrations/ownership.txt` 登记且 owner 一致；正则在整文件上匹配 `references` / `foreign key`（跨行也能抓） |
 | G7 `isolated-build` | 逐个 `foundation/*`、`capability/*`、`modules/*` 独立 `go build` + `go test -race` |
@@ -93,7 +98,7 @@ store, _ := New(Deps{DB: WrapSQL(sqlDB), Dialect: SQLite, Now: fixedClock})
 3. `identity/api.Deps.Fetch` 用中性 `OutboundRequest`（响应沿用 `foundation/outbound.Response`）：HTTP 细节只留在 `foundation/outbound` 与装配层，因此 `internal/` 可以完全禁掉 `net/http`。
 4. `outbound.Policy` 默认**忽略** `HTTP(S)_PROXY`（防止环境代理绕过 SSRF 校验与窥探流量）；只允许显式 `ProxyURL`（代理地址被信任、直接拨号），`AllowEnvironmentProxy` 为显式可选的降级开关。
 5. `scripts/arch/dag.txt` 是同域门面边的**邻接表声明**（非 baseline）：未登记的同域 `internal → sibling` import 直接红；当前仅登记 `identity scopeauthz principal`。
-6. `billing` 的计价是纯函数（`pricing` 零端口），价格档由调用方解析后经 `QuoteRequest` 传入；`model_pricings`/`payment_provider_configs` 的适配属 `Gateway` 适配器（装配层），不进 `api/`（12 interface 预算已满）。
+6. `billing` 的计价是纯函数（`pricing` 零端口），价格档由调用方解析后经 `QuoteRequest` 传入；`model_pricings`/`payment_provider_configs` 的适配属 `Gateway` 适配器（装配层），不进 `api/`（接口/DTO 种类白名单之故；interface 计数已到参考线，仅观测、非硬门）。
 
 ## 关键行为落测（施工单 §6.3）
 

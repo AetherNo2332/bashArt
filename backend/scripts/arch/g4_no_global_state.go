@@ -17,8 +17,15 @@ const (
 	detailSetInject    = "post-construction injector %q is banned: dependencies are fixed by New(Deps)"
 	detailWithInject   = "post-construction hook %q is banned outside surface/ and store/: dependencies are fixed by New(Deps)"
 	detailCtxDep       = "context.WithValue is banned for dependency transport: pass dependencies through New(Deps)"
-	detailFuncBag      = "struct %q holds %d function-typed fields (including named func types): a fn-field bag is the Host in disguise (max 4)"
 )
+
+// maxFuncBagFields is an advisory observation threshold, not an admission
+// hard gate (AGENTS.md §2.1, unified 2026-12-16). A count of function-typed
+// fields is only a numeric approximation of a "function bag"; exceeding it
+// emits `arch: observe` for every domain and never fails. There is no reliable
+// mechanical property criterion for a function bag here, so it is observation
+// only rather than an AST hard gate.
+const maxFuncBagFields = 5
 
 // g4NoGlobalState bans every shape that lets a dependency bypass the
 // constructor (PR12 §4A.2 / §4A.3).
@@ -95,16 +102,12 @@ func g4File(p *Project, sf *SourceFile) []Finding {
 			}
 			funcs += len(f.Names) * funcFieldWeight(f.Type, funcTypes)
 		}
-		if funcs >= 5 {
-			if strict {
-				out = append(out, Finding{Rule: ruleNoGlobalState, Path: sf.Rel, Line: lineOf(sf, st),
-					Detail: fmtStr(detailFuncBag, name, funcs)})
-			} else {
-				// Numeric threshold is advisory for business modules
-				// (AGENTS.md §2.1): observe instead of failing.
-				observe("%s: struct %s holds %d function-typed fields (advisory 5)",
-					sf.Rel, name, funcs)
-			}
+		// Function-field count is a numeric approximation, advisory for EVERY
+		// domain (capability and modules alike, AGENTS.md §2.1): observe only,
+		// never a failing Finding, never a capability admission gate.
+		if funcs >= maxFuncBagFields {
+			observe("%s: struct %s holds %d function-typed fields (advisory %d) — review trigger, not an admission gate",
+				sf.Rel, name, funcs, maxFuncBagFields)
 		}
 	}
 

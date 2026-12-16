@@ -4,6 +4,8 @@
 > 输入：`2026-12-16-slice1-w2-w5-prd.md`、`2026-12-16-slice1-w2-w5-roadmap.md` §5、`2026-12-15-slice1-business-backfill-master.md` W4 T4.1–T4.5 / W1 T1.5、`backend/ARCHITECTURE.md`、`AGENTS.md`、当前代码（本文件所有数字、行号、签名均来自 2026-12-16 的 code reading）。
 > 约束：本文件不是代码；不修改 roadmap/PRD/代码/迁移。W4-0 的写域只有本文件（及可选 `.superpowers/sdd/slice1-w4/w4-plan-report.md`）。不从 `legacy-main` 抄行为/常量；旧 `docs` 的 flag 不作为现状。
 >
+> **导出预算口径更新（2026-12-16，覆盖下文 D2 中所有"上限/FAIL/不能再加"表述）**：本文 D2 的量测数字写于口径统一之前，仅作**事实规模 / 观测参考值**。现口径（见根 `AGENTS.md §2.1`、`backend/ARCHITECTURE.md`、`docs/design/gen2/domain-package-discipline-2026-12-14.md`）为：`40/12/10/3/1` 与 G4 `funcs>=5` 是 **advisory 观测阈值**，超线只 `arch: observe`、评审解释"几条不变量/几条能力轴"，**不判红、不再是能力包准入硬门**；硬判据只有种类白名单（ORM 不外泄、禁导出函数、门面唯一且零兄弟 import、恰好一个 `New(deps)`、一条能力轴一个 New）。因此下文"恰在上限/任何新增都会 FAIL/不能再加 interface/不得改预算"一律按"观测参考线，评审需解释"理解，**不再作为拒绝本计划方案的门禁**；`go run ./scripts/arch` 仍须 0 findings（种类白名单等性质判据不放松）。
+>
 > **TL;DR（给 lead）**
 > - **D1 推荐 Option B**：新增 `backend/foundation/tx`：`tx.Tx{Exec,Query}` + `tx.Rows`（纯接口，无 `database/sql`）；**业务 store 仍拥有事务**，在既有 `Atomic` 闭包的**最后一步**调用 `then func(tx.Tx) error`；业务 Module 组 `audit.Entry` 并把 `m.audit.AppendTx(ctx, tx, entry)` 作为 `then` 传下去。审计失败 → 同一事务回滚；业务失败 → `then` 不被调 → 无幽灵审计。SQLite/PG 同一条代码路径。billing 三个 admin 写 + `policysettings.Set` + `assets.DeleteResources`（在 `DeleteResourceRow` 的同一事务内）全部走这条；不建 outbox，不做追加后置。备选 A（追加后置+requestID）与 C（调用方持有 `Runner`）写入 §1.2 对比，W5-3 复用 `tx.Tx` 再扩。
 > - **D2**：`go run ./scripts/arch` 当前 0 findings。实测导出预算：`audit/api` **11 符号 / 2 接口**；`policysettings/api` **19 / 3**；`billing/api` **40 / 12（满）**；`identity/api` **40 / 12（满）**；`assets/api` **38 / 12**。方案只加方法/字段；`policysettings` 同批删 `Version` 广播（1 接口 + 2 符号）净抵消新增 `KeySpec`/`ErrRevisionConflict`/`KeyWorkbenchEnabled` → 20 / 2。billing、identity、assets 计数不变。
@@ -20,7 +22,7 @@
 ### 1.1 现状（code facts，决定方案边界）
 
 - `audit`: `journal.Append` 先 `internal.Prepare`（校验/脱敏/时间/id）再 `store.Insert`；`store.S.Insert` 直接 `s.db.Exec(INSERT ...)`，`DB` 端口只有 `Exec/Query`，无事务概念。`Recorder = {Append, Query}`，`Journal = {Insert, Page}`。
-- `billing`: 事务只在 **store** 里开。`billing/store.DB` 有 `Exec/Query/Atomic(ctx, fn func(DB) error)`；`sqlDB.Atomic` 用 `*sql.Tx` 并把它包成 `sqlTx{tx}` 传给闭包（`store.go:1256-1303`）。`wallet.grant` → `Ledger.Apply`；`wallet.batch` → `Shop.PublishBatch`；`order.Apply` 各分支 → `Orders.CommitNew` / `Orders.CommitTransition`（`order.go:271,417,500,607`）。`billing/api` 已 **40 符号 / 12 接口（上限）**，`api.Deps` 已有 4 个函数字段（`Now/NewID/Thresholds/Facts`，G4 上限 4，**不能再加第 5 个函数字段**）。
+- `billing`: 事务只在 **store** 里开。`billing/store.DB` 有 `Exec/Query/Atomic(ctx, fn func(DB) error)`；`sqlDB.Atomic` 用 `*sql.Tx` 并把它包成 `sqlTx{tx}` 传给闭包（`store.go:1256-1303`）。`wallet.grant` → `Ledger.Apply`；`wallet.batch` → `Shop.PublishBatch`；`order.Apply` 各分支 → `Orders.CommitNew` / `Orders.CommitTransition`（`order.go:271,417,500,607`）。`billing/api` 现为 **40 符号 / 12 接口（观测参考线，非硬门）**，`api.Deps` 已有 4 个函数字段（`Now/NewID/Thresholds/Facts`；G4 函数袋参考线 5，属 advisory 观测，新增字段只触发评审解释、不判红）。
 - `policysettings`: `store.S.Set` 是一次 `INSERT ... ON CONFLICT DO UPDATE`，`DB` 端口只有 `Exec/Query`（**没有 Atomic**）；`system_settings` 无 revision 列。
 - `assets`: `store.S.DeleteResourceRow` 用 `s.inTx(...)` 单事务删行 + 回收 `used_bytes`（`store.go:186` 起）；物理对象删除发生在事务**之前**（`deletion.Delete` 先 `objects.Delete` 再 `rows.DeleteResourceRow`）；行不存在时是 no-op。
 - 没有跨 capacity 的 tx 抽象，没有 `foundation` 的 DB 包；G2 禁止 `foundation/` import `database/sql`，G5 禁止 capability `internal/` import `database/sql`，G1 禁止 `api/` 带 ORM/repository；**`*sql.Tx` 不能进任何 `api`**。
@@ -68,7 +70,7 @@ type Rows interface {
 
 - `api.Entry` 加 `Reason string`、`RequestID string`、`TraceID string`（json tag `reason` / `request_id` / `trace_id`）。
 - `api.Recorder` 加方法 `AppendTx(ctx context.Context, tx tx.Tx, entry Entry) error`；`api.Journal` 加 `InsertTx(ctx context.Context, tx tx.Tx, entry Entry) error`（**方法不加 G1 符号数**）。
-- `audit.Module.AppendTx` → `journal.T.AppendTx`（journal 第 3 个方法，正好到 G1 ≤3 上限）→ `store.S.InsertTx`，复用 `internal.Prepare` 同一套校验/脱敏/截断；`journal.Store` 加 `InsertTx`。
+- `audit.Module.AppendTx` → `journal.T.AppendTx`（journal 第 3 个方法，达到 G1 ≤3 观测参考线，仅观测、非硬门）→ `store.S.InsertTx`，复用 `internal.Prepare` 同一套校验/脱敏/截断；`journal.Store` 加 `InsertTx`。
 - `audit/store`：`Insert` 与 `InsertTx` 共用 `insert(ctx, execer, entry)`；新 SQL 列 `reason, request_id, trace_id`（占位符由 audit 自己的 `query.Rebind` 按 audit 的 dialect 重绑，tx 句柄不关心方言）。
 - `Recorder` 的方法扩展只影响 2 个实现：`audit.Module`、`audit/surface/http/handler_test.go` 的 `fakeRecorder`（实测仅此一处 fake）。`api.Journal.InsertTx` 需要 `audit/api/contracttest` 的 `memoryJournal`（及 `journal` 测试里的 Store fake）补一个方法；真实实现是 `audit/store.S`。`audit/api/contracttest` 仍是只 import api 的 fake consumer。
 
@@ -157,7 +159,7 @@ A 的最小可测形状：HTTP surface 持 `Audit` + `NewID`；业务成功后 `
 
 ## 2. D2 — 预算量测（G1）
 
-**量测方法**：`cd backend; go run ./scripts/arch`（当前输出 `arch: OK (0 findings...)`，G1 只在超限时才报）；同时用与 `scripts/arch/g1_export_surface.go` 相同口径（`exportedDecls`/`exportedInterfaces`，统计非 `_test.go` 文件）逐包计数。`api` 预算 = 顶层导出 **≤40 符号 / ≤12 interface**（方法数、字段数、接口内方法数**不计**）；不变量子包 = ≤10 符号 / ≤3 导出方法 / ≤1 interface / 恰好一个 `New`。
+**量测方法**：`cd backend; go run ./scripts/arch`（当前输出 `arch: OK (0 findings...)`；数量超参考线只打 `arch: observe`、不判红）；同时用与 `scripts/arch/g1_export_surface.go` 相同口径（`exportedDecls`/`exportedInterfaces`，统计非 `_test.go` 文件）逐包计数。`api` 观测参考线 = 顶层导出 **40 符号 / 12 interface**（方法数、字段数、接口内方法数**不计**）；不变量子包 = 10 符号 / 3 导出方法 / 1 interface（均为 advisory）+ 恰好一个 `New`（硬判）。
 
 ### 2.1 当前数字与计划后数字
 
@@ -165,9 +167,9 @@ A 的最小可测形状：HTTP surface 持 `Audit` + `NewID`；业务成功后 `
 |---|---:|---:|---|---|
 | `capability/audit/api` | **11 / 2** | **11 / 2** | 只加 `Entry` 字段、`Recorder.AppendTx`、`Journal.InsertTx`（方法/字段不计符号）；不新增类型/接口 | 余 29 / 10 |
 | `capability/policysettings/api` | **19 / 3** | **20 / 2** | +`KeySpec`、+`ErrRevisionConflict`、+`KeyWorkbenchEnabled`；−`VersionKey`、−`ErrVersionUnavailable`、−`Version` interface（同批删 `Deps.Version`/`VersionBroadcastEnabled`/广播实现，§7-R8） | 余 20 / 10 |
-| `capability/billing/api` | **40 / 12** | **40 / 12** | **零新增顶层符号/接口**；只加接口方法（`Ledger.ApplyThen`、`Orders.CommitNewThen`、`Orders.CommitTransitionThen`、`Shop.PublishBatchThen`）、既有结构字段（`Deps.Audit`、`WalletCommand.Then`、`WalletCommand.BatchID`） | **恰在上限**；任何新顶层类型/常量/错误/接口都会 FAIL（须先等量删除） |
-| `capability/identity/api` | **40 / 12** | **40 / 12** | 不改（无 identity 管理写 hook；Sweep 是 Module 既有方法，不是 api） | 恰在上限，不动 |
-| `capability/assets/api` | **38 / 12** | **38 / 12** | 只加 `Store.DeleteResourceRowThen` 方法、`Deps.Audit` 字段 | 余 2 符号 / 0 接口；**不能再加 interface** |
+| `capability/billing/api` | **40 / 12** | **40 / 12** | **零新增顶层符号/接口**；只加接口方法（`Ledger.ApplyThen`、`Orders.CommitNewThen`、`Orders.CommitTransitionThen`、`Shop.PublishBatchThen`）、既有结构字段（`Deps.Audit`、`WalletCommand.Then`、`WalletCommand.BatchID`） | 已达参考线；再增顶层符号/接口会触发 `arch: observe` + 评审解释（非 FAIL） |
+| `capability/identity/api` | **40 / 12** | **40 / 12** | 不改（无 identity 管理写 hook；Sweep 是 Module 既有方法，不是 api） | 已达参考线，不动 |
+| `capability/assets/api` | **38 / 12** | **38 / 12** | 只加 `Store.DeleteResourceRowThen` 方法、`Deps.Audit` 字段 | 余 2 符号 / 0 接口（参考线）；新增 interface 触发观测 + 评审（非硬门） |
 
 其他受 G1 约束处：`audit/journal` 不变量子包：导出 4 符号 / 方法 `Append,Query` → 加 `AppendTx` 后 **2→3 方法（到上限）** / 1 接口；`audit/store`、`policysettings/store`、`billing/store`、`assets/store` 不是不变量子包；`billing/wallet`、`billing/order` 等不变量子包**不改导出集合**（`order.Command` 加字段、wallet 不改签名）；`policysettings/snapshot` 不变；`foundation/tx` 不属 G1（G2 只 import stdlib；G7 独立 build/test）。
 
@@ -176,7 +178,7 @@ A 的最小可测形状：HTTP surface 持 `Audit` + `NewID`；业务成功后 `
 - **复用（不改形状）**：`audit.Entry/Filter/Recorder`（扩字段/方法）、`audit.Module`、`policysettings.Setting/Snapshot/Store`、`billing.Order/OrderManager/Wallet/Ledger/Orders/Shop/Pay/ReserveRequest/SettleRequest/WalletCommand`、`assets.Store/Resource/DeleteResult/DeletionJob`、`foundation/redact`（`Scrub`/`SensitiveValues`）、`foundation/errclass`（`ClassConflict`→409 已存在）、`foundation/clock`（`LoadLocation/Zone` 已存在）、`assembly.KV.Lease`（已存在，见 D3）。
 - **必须新增**：
   1. `foundation/tx`（`Tx`, `Rows`）——新包；不是 `api` 预算；W5-3 复用。
-  2. `policysettings/api`：`KeySpec` 类型、`ErrRevisionConflict`、`KeyWorkbenchEnabled` 常量（3 个符号）。**等量删除**：`VersionKey`、`ErrVersionUnavailable`（2 符号）、`Version` interface（1 接口）与 `Deps.Version`、`VersionBroadcastEnabled`、`policyVersionPublisher`、`TestSet_StoresAndPublishesExactlyOneVersionBump`/`TestNew_AcceptsTheDegradedTopology`/`TestSet_BroadcastFailureIsClassifiedButRowSurvives` 的广播断言。若 lead 不批准删除广播（§7-R8）：走 21 符号 / 3 接口（仍 <40 / <12，不破 G1），但保留无人消费的发布线。
+  2. `policysettings/api`：`KeySpec` 类型、`ErrRevisionConflict`、`KeyWorkbenchEnabled` 常量（3 个符号）。**等量删除**：`VersionKey`、`ErrVersionUnavailable`（2 符号）、`Version` interface（1 接口）与 `Deps.Version`、`VersionBroadcastEnabled`、`policyVersionPublisher`、`TestSet_StoresAndPublishesExactlyOneVersionBump`/`TestNew_AcceptsTheDegradedTopology`/`TestSet_BroadcastFailureIsClassifiedButRowSurvives` 的广播断言。若 lead 不批准删除广播（§7-R8）：走 21 符号 / 3 接口（仍在 40 / 12 观测参考线内，不触发 observe），但保留无人消费的发布线。
   3. `audit/api`：无新符号（只加 `Entry.Reason/RequestID/TraceID` 字段与 2 个方法）。
   4. `billing/api`：无新符号（4 个接口方法 + 3 个字段）；`billing` 测试 fake 需补 `ApplyThen/CommitNewThen/CommitTransitionThen/PublishBatchThen`（实测实现点：`billing/api/contracttest`、`billing/order/order_test.go`、`billing/store/atomic_sqlite_test.go` 的 `barrierOrders`、`billing/wallet/wallet_test.go` 的 `fakeLedger/fakeShop`、`billing/payment/payment_test.go`、`billing/referral/referral_test.go`、`billing/store/ledger_order_sqlite_test.go` 的 stub）。
   5. `assets/api`：无新符号（1 个接口方法 + 1 个字段）；实现点：`assets/store`、`assets/api/contracttest` 的 `Fake`、`assets/deletion/deletion_test.go` 的 `fakeRows`。

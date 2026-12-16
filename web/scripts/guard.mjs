@@ -19,9 +19,10 @@
  *  G14 主题单一实现：`bashcanvas:theme` / `data-theme` / `prefers-color-scheme` / `matchMedia`
  *      只允许出现在 `app/providers/theme-provider.tsx`（外加 index.html 的 paint 前脚本）。
  *  G15 token 引用必须已声明：`var(--bc-*)` / `var(--canvas-*)` 拼错即失败。
- *  G16 单一职责（AGENTS.md §7.10）：一个文件只属于一层；JSX 不得与 IO / 全局事件监听 /
- *      状态仓创建 / 契约校验 / 文案表共现；`ui/` 不得直接 import 兄弟 model 的写函数；
- *      `api/` 不得成套业务编排；页面装配文件不得夹带业务规则；一个文件只有一个取数入口。
+ *  G16 单一职责（AGENTS.md §2.1 按性质判、§7.10）：一个文件只属于一层；JSX 不得与 IO /
+ *      全局事件监听 / 状态仓创建 / 契约校验 / 文案表共现；`ui/` 不得直接 import 兄弟 model 写函数；
+ *      `api/` 只做线格式适配，值 import 业务 model/规则即红（type-only 放行）；页面装配文件不得
+ *      import features 内部路径（非门面）或夹带校验 / 取数；多个取数 hook 来源降级为观测警告。
  *      行数/字节只做体检报告（top-10 + >400 行点名），**不作闸门**。
  *  declaration-mirror：字段清单的唯一真源是后端声明生成物（`node-declarations.json`）。
  *      ① 手写字段清单（无 generated import / `path: '<字面量>'`）即失败；
@@ -297,6 +298,20 @@ const THEME_OWNERSHIP = [
 /** G16：`ui/` 里出现兄弟 model 写函数的直接 import 即红。 */
 const NAMED_IMPORT_RE = /import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+['"]([^'"]+)['"]/g
 const MODEL_LAYER_SPEC = /^(?:\.\.?\/model\/|@\/features\/[^/]+\/model\/)/
+/**
+ * G16 职能混用判据（AGENTS.md §2.1：按性质判，不按数字判）。
+ * - `api/` 与页面装配层只经 alias 深路径认识业务 model；门面 `@/features/<x>` 与本 feature
+ *   内部相对 `../model/` 适配（http-transport 的 wire↔model 翻译）是线格式适配，不算业务规则。
+ * - 整体 `import type` / 全 type 具名列表放行；只有"值"绑定才算依赖了业务规则。
+ */
+const FEATURE_DEEP_SPEC = /^@\/features\/[^/]+\//
+const MODEL_ALIAS_SPEC = /^@\/features\/[^/]+\/model\//
+/** 值 import 语句：整体 `import type` 不匹配；组 1 = 子句，组 2 = 来源 spec。 */
+const VALUE_IMPORT_RE = /import\s+(?!type\b)([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/g
+/** 子句剥掉 `type X` 后是否仍有值绑定（全 type 具名列表视为 type-only）。 */
+const hasValueBinding = (clause) => /[A-Za-z_$][\w$]*/.test(clause.replace(/\btype\s+[A-Za-z_$][\w$]*/g, ''))
+/** 取数 hook 名：只用于"多来源模块"观测警告，不作硬门。 */
+const DATA_HOOK_RE = /\buse(?:Query|Mutation|InfiniteQuery|SuspenseQuery)\b/
 
 for (const file of files) {
   const rel = relative(scanRoot, file).split(sep).join('/')
@@ -471,24 +486,51 @@ for (const file of files) {
       }
     }
 
-    // api/ 不做业务编排：成套 `reason ===` 分支属于领域规则，不属于线格式适配。
-    if (layer === 'api' && countOf(code, /\breason\s*===/g) >= 3) {
-      report(file, findLine(code, /\breason\s*===/), 'G16', 'api 层成套业务编排（reason === 分支）')
+    // api/ 只做线格式适配：值 import 业务 model/规则即红（type-only 放行，§2.1 按依赖方向判）。
+    // 相对 `../model/` 是本 feature 的 wire↔model 适配契约（http-transport.ts），不算业务规则。
+    if (layer === 'api') {
+      for (const match of code.matchAll(VALUE_IMPORT_RE)) {
+        if (!MODEL_ALIAS_SPEC.test(match[2]) || !hasValueBinding(match[1])) continue
+        report(
+          file,
+          lineOf(code, match.index),
+          'G16',
+          `api 层夹带业务规则：值 import ${match[2]}（api 只做线格式适配，业务规则归 model/规则层）`,
+        )
+        break
+      }
     }
 
-    // 页面装配只做装配：路由 / Provider / 布局槽位。
+    // 页面装配只做装配：路由 / Provider / 布局槽位。删掉 reason 计数（§2.1 不按数字判），
+    // 保留"校验/取数"结构项，补"import features 内部路径"职能混用判据（门面放行）。
     if (isPageAssembly(rel)) {
-      const ruleHits =
-        countOf(code, /\breason\s*===/g) >= 2 ||
-        /\bz\.(?:object|array|union)\s*\(/.test(code) ||
-        /\b(?:fetch|localforage|localStorage)\b/.test(code)
-      if (ruleHits) report(file, 0, 'G16', '页面装配文件夹带业务规则（校验/取数/reason 分支）')
+      const schemaLine = findLine(code, /\bz\.(?:object|array|union)\s*\(/)
+      const persistLine = findLine(code, /\b(?:fetch|localforage|localStorage)\b/)
+      let line = schemaLine !== -1 ? schemaLine : persistLine
+      let cause = schemaLine !== -1 ? 'zod 校验' : persistLine !== -1 ? '取数/持久化' : ''
+      if (line === -1) {
+        for (const match of code.matchAll(IMPORT_RE)) {
+          if (!FEATURE_DEEP_SPEC.test(match[1])) continue
+          line = lineOf(code, match.index)
+          cause = `import features 内部路径 ${match[1]}`
+          break
+        }
+      }
+      if (line !== -1) {
+        report(file, line, 'G16', `页面装配文件夹带业务规则（${cause}）：只经门面 @/features/<x> 装配，校验/取数归 services 与 hooks`)
+      }
     }
 
-    // 一个文件一个取数入口。
-    const entries = countOf(code, /\buse(?:Query|Mutation|InfiniteQuery|SuspenseQuery)\s*\(/g)
-    if (entries >= 2) {
-      report(file, findLine(code, /\buse(?:Query|Mutation)\s*\(/), 'G16', `${entries} 个取数入口（第二个入口应独立成文件/ hook）`)
+    // 多个取数入口：§2.1 的"第二个同类项"只作信号，不作硬门 —— 降级为观测警告。
+    // 结构判据：同文件出现两个不同来源模块的取数 hook import（= 两条取数职责混写）。
+    const hookSources = new Set()
+    for (const match of code.matchAll(VALUE_IMPORT_RE)) {
+      if (DATA_HOOK_RE.test(match[1])) hookSources.add(match[2])
+    }
+    if (hookSources.size >= 2) {
+      warnings.push(
+        `${rel}:0 ${hookSources.size} 个来源模块导入取数 hook，通常意味着两条取数职责混写（${[...hookSources].join('、')}），评审确认是否拆成独立文件/hook；仅观测不判红`,
+      )
     }
 
     // declaration-mirror：字段声明清单唯一来源是后端生成物，本文件只许适配。
@@ -539,10 +581,14 @@ for (const file of files) {
       }
     }
 
-    // 疑似第二套规则表：只警告不判红（机械判据分不清"两套规则"与"两条几何常数"）。
+    // 疑似第二套规则表：只警告不判红（§2.1 显式举例 + 性质解释）。
+    // `>= 3` 是触发评审的观测阈值，不是判红线：出现第二张常量表通常意味着第二套规则，
+    // 评审确认是否为同一张表的分区（有可能只是几条几何常数）。
     const tableExports = countOf(code, /export\s+const\s+[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=\s*[[{]/g)
     if (tableExports >= 3) {
-      warnings.push(`${rel}:0 导出 ${tableExports} 张常量表，评审需确认不是"第二套工具/快捷键/默认值表"`)
+      warnings.push(
+        `${rel}:0 观测到 ${tableExports} 张常量表（评审阈值 3，非判红线）：出现第二张常量表通常意味着第二套规则（工具/快捷键/默认值），评审确认是否为同一张表的分区`,
+      )
     }
   }
 

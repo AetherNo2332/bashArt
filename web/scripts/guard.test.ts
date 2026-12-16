@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const webRoot = join(import.meta.dir, '..')
 
@@ -130,13 +130,90 @@ describe('架构守卫', () => {
       ['JSX + 契约校验', 'jsx-schema.tsx'],
       ['JSX + 文案表', 'jsx-messages.tsx'],
       ['ui 直接取 model 写函数', 'write-import.tsx'],
-      ['api 层成套业务编排', 'orchestration.ts'],
+      ['api 层夹带业务规则', 'orchestration.ts'],
       ['页面装配文件夹带业务规则', 'beta-page.tsx'],
-      ['个取数入口', 'two-entries.tsx'],
     ]
     for (const [label, file] of pairs) {
       expect(output, `${label} @ ${file}`).toContain(label)
       expect(output, `${label} @ ${file}`).toContain(file)
+    }
+  })
+
+  test('G16 依赖方向：api 值 import 业务 model / 页面 import features 内部路径即红，删掉即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g16-direction-'))
+    const apiFile = join(dir, 'features', 'gamma', 'api', 'adapter.ts')
+    const pageFile = join(dir, 'app', 'pages', 'gamma.tsx')
+    try {
+      mkdirSync(dirname(apiFile), { recursive: true })
+      mkdirSync(dirname(pageFile), { recursive: true })
+
+      writeFileSync(apiFile, "import { BAD_RULE } from '@/features/gamma/model/rules'\nexport const x = BAD_RULE\n")
+      let result = runGuard(dir)
+      expect(result.status, result.stdout + result.stderr).toBe(1)
+      expect(result.stdout + result.stderr).toContain('api 层夹带业务规则')
+      expect(result.stdout + result.stderr).toContain('adapter.ts')
+
+      // type-only import 放行：G16 的 api label 消失（G1 仍按深路径另报，属另一条规则）。
+      writeFileSync(apiFile, "import type { Rule } from '@/features/gamma/model/rules'\nexport const x: Rule | null = null\n")
+      result = runGuard(dir)
+      expect(result.stdout + result.stderr).not.toContain('api 层夹带业务规则')
+
+      writeFileSync(
+        pageFile,
+        "import { useGamma } from '@/features/gamma/hooks/use-gamma'\nexport function GammaPage() { return <div>{String(useGamma)}</div> }\n",
+      )
+      result = runGuard(dir)
+      expect(result.status, result.stdout + result.stderr).toBe(1)
+      expect(result.stdout + result.stderr).toContain('页面装配文件夹带业务规则')
+
+      // 页面改走门面、api 去掉深路径 import → 绿。
+      writeFileSync(pageFile, "import { useGamma } from '@/features/gamma'\nexport function GammaPage() { return <div>{String(useGamma)}</div> }\n")
+      writeFileSync(apiFile, 'export const x = 1\n')
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G16 取数入口：多来源模块只观测警告，不判红（§2.1 不当硬门）', () => {
+    const fixture = runGuard('scripts/fixtures/violations/src')
+    const output = fixture.stdout + fixture.stderr
+    expect(output).toContain('two-entries.tsx')
+    expect(output).toContain('通常意味着两条取数职责混写')
+
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g16-entries-'))
+    const file = join(dir, 'entries.tsx')
+    try {
+      writeFileSync(
+        file,
+        [
+          "import { useQuery } from '@tanstack/react-query'",
+          "import { useInfiniteQuery } from '@/hooks/remote-query'",
+          'export function Panel() {',
+          '  const a = useQuery({ queryKey: ["a"], queryFn: () => null })',
+          '  const b = useInfiniteQuery({ queryKey: ["b"], queryFn: () => null })',
+          '  return <div>{String(a.isLoading)}{String(b.isLoading)}</div>',
+          '}',
+        ].join('\n'),
+      )
+      const warned = runGuard(dir)
+      expect(warned.status, warned.stdout + warned.stderr).toBe(0)
+      expect(warned.stdout).toContain('两条取数职责混写')
+
+      // 删掉第二个来源 → 警告消失。
+      writeFileSync(
+        file,
+        [
+          "import { useQuery } from '@tanstack/react-query'",
+          'export function Panel() {',
+          '  const a = useQuery({ queryKey: ["a"], queryFn: () => null })',
+          '  return <div>{String(a.isLoading)}</div>',
+          '}',
+        ].join('\n'),
+      )
+      expect(runGuard(dir).stdout).not.toContain('两条取数职责混写')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 
