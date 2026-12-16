@@ -187,3 +187,11 @@
   - `Fence(ctx, grant)`：调 `FenceClaimed(taskID,workerID)`，epoch 必须与 presented 一致，否则 task.ErrLeaseInvalid。
 - VM3：go18 测试 PASS 但 arch G4 2 findings（包级可变 var RunScope/ModelStepScope 被禁）→ 改为 const CapabilityRun/CapabilityModelStep + taskTypeFor 纯函数派发；go19：`go test ./capability/agent/tasklease -count=1` → ok 0.005s；`go build ./assembly` OK；arch scope capability/agent → OK 0 findings（无豁免）。
 - T09 仍 in_progress：租约/取消/fence 适配已实现+VM3 证据；scheduler、Run 创建、定义/工具目录/能力快照冻结、停用账户/授权撤销的即停检查、旧租约接管后推进拒绝的端到端集成仍待后续（本轮只交真实 Task lease port 适配）。
+
+## B15：复工续做 — T06 游标/定义绑定 + T11 agentreceipt 投影（VM3 双库）
+
+- 2026-12-17 用户解除停工后按 M1 文件续做；保留在途修改（store.go stamp、sessions.go chunk、send.go definition check、新 test、agentreceipt projection）并提交 `d8ac7c4`。
+- store：stamp 改固定 9 位纳秒 UTC（字典序=时间序，供 keyset cursor/ORDER BY）；`ListSessionsPage(ctx,userID,scopeType,scopeID,cursor,limit) ([]Session,string,error)` 游标为 base64(`updated_at|id`) 不透明串，按 updated_at DESC,id DESC；坏游标 ErrInvalid；owner 隔离；旧 `ListSessions` 走第一页。`SendFirst` 续聊若显式给 DefinitionID/Version 与会话绑定不符 → ErrConflict（保留原绑定，测试确认消息未写入）。
+- 新 `capability/agentreceipt/projection`：`New(Deps{})` + `Project(Receipt) (View,error)`：intent→pending / succeeded→applied+HasResult / failed→failed / 未知→unknown；缺 operationKey/callID/toolName → ErrInvalid；nil receiver ErrInvalid。
+- VM3（go20，clean-sync）：`go test ./capability/agent/store ./capability/agentreceipt/... -count=1 -v` → store 8 tests PASS（新增 TestSessionListCursorPagesAreStableAndOpaque、TestContinuationKeepsDefinitionBinding），projection 2 tests PASS；arch scope capability/agent 与 capability/agentreceipt 均 OK 0 findings。因 stamp 改格式重跑 PG17 live：go21 → 4/4 PASS（approval/receipt/send+queue/concurrent duplicate）。PG 容器测试后已 rm。
+- 再次 `git merge --no-ff integration/s4-platform` → `552e613`（integration 390c8f4；Task 的 settlement recovery pricing guards + occupancy read 等）。检查：A02-A05 的可信 Task 创建入口仍未在 Task api/Module 中出现（Module 仅新增 InFlight/FailClaimedWithEvidence；无 agent task creation）→ 仍等主控/A 转发签名，不造假 Task。assembly/agent.go 保持我们的 tasklease.Tasks 断言。

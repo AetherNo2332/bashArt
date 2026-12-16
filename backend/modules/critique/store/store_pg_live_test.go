@@ -91,7 +91,9 @@ func TestPG_Live_CritiqueStore(t *testing.T) {
 	if err != nil || old.Status != api.ReportSuperseded || old.Version != 1 {
 		t.Fatalf("old report = %+v err=%v", old, err)
 	}
-	replayed, err := s.AppendReportVersion(ctx, sampleReport("rep-1", "u1"))
+	replayReport := sampleReport("rep-1", "u1")
+	replayReport.CreatedAt = fixedNow.Add(5 * time.Minute)
+	replayed, err := s.AppendReportVersion(ctx, replayReport)
 	if err != nil || replayed.Status != api.ReportSuperseded || replayed.Version != 1 {
 		t.Fatalf("replay old report = %+v err=%v", replayed, err)
 	}

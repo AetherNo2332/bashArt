@@ -168,6 +168,7 @@ type moduleFixture struct {
 	access *fakeAccess
 	audit  *fakeAudit
 	now    time.Time
+	idMu   sync.Mutex
 	seq    int
 }
 
@@ -192,8 +193,13 @@ func newModuleFixture(t *testing.T) *moduleFixture {
 		now: time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)}
 	mod, err := project.New(api.Deps{
 		Store: st, Assets: f.assets, References: f.refs, Occupancy: f.occ, Access: f.access, Audit: f.audit,
-		Now:   func() time.Time { return f.now },
-		NewID: func() (string, error) { f.seq++; return fmt.Sprintf("m-%04d", f.seq), nil },
+		Now: func() time.Time { return f.now },
+		NewID: func() (string, error) {
+			f.idMu.Lock()
+			defer f.idMu.Unlock()
+			f.seq++
+			return fmt.Sprintf("m-%04d", f.seq), nil
+		},
 	})
 	if err != nil {
 		t.Fatalf("new module: %v", err)
@@ -708,6 +714,196 @@ func TestProject_DeleteRefusedWhileWriteClaimOpenThenCompletes(t *testing.T) {
 	// The late commit of a deleted project is not found.
 	if _, err := f.mod.CommitWrite(ctx, userA(), lease.ID); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("commit after delete err=%v", err)
+	}
+}
+
+// TestProject_ConcurrentCreateSameKeyCreatesOneProject: two identical create
+// requests race on the owner-scoped idempotency key; exactly one creates and
+// the other replays the same project, leaving one row and one event.
+func TestProject_ConcurrentCreateSameKeyCreatesOneProject(t *testing.T) {
+	ctx := context.Background()
+	for i := 0; i < 10; i++ {
+		f := newModuleFixture(t)
+		key := fmt.Sprintf("race-create-%d", i)
+		var wg sync.WaitGroup
+		results := make([]api.CreateProjectResult, 2)
+		errs := make([]error, 2)
+		for j := 0; j < 2; j++ {
+			wg.Add(1)
+			go func(j int) {
+				defer wg.Done()
+				results[j], errs[j] = f.mod.CreateProject(ctx, userA(), api.CreateProjectRequest{Name: "Concurrent", IdempotencyKey: key})
+			}(j)
+		}
+		wg.Wait()
+		created, replayed := 0, 0
+		for j := 0; j < 2; j++ {
+			if errs[j] != nil {
+				t.Fatalf("iteration %d: create err=%v", i, errs[j])
+			}
+			if results[j].Project.ID != results[0].Project.ID || results[j].Project.ID == "" {
+				t.Fatalf("iteration %d: different project ids: %+v", i, results)
+			}
+			if results[j].Replayed {
+				replayed++
+			} else {
+				created++
+			}
+		}
+		if created != 1 || replayed != 1 {
+			t.Fatalf("iteration %d: created=%d replayed=%d results=%+v", i, created, replayed, results)
+		}
+		page, err := f.mod.ListProjects(ctx, userA(), api.ListQuery{})
+		if err != nil || len(page.Items) != 1 {
+			t.Fatalf("iteration %d: project rows=%d err=%v", i, len(page.Items), err)
+		}
+		history, err := f.mod.History(ctx, userA(), results[0].Project.ID, 50)
+		if err != nil || len(history) != 1 || history[0].Action != "project.create" {
+			t.Fatalf("iteration %d: history=%+v err=%v", i, history, err)
+		}
+	}
+}
+
+// TestProject_LinkAssetAndDeleteRaceHasSingleWinner proves the reference and
+// delete deletes do not overlap: either the link wins (project kept, exactly one
+// reference held) or the delete wins (project gone and no reference leaks).
+func TestProject_LinkAssetAndDeleteRaceHasSingleWinner(t *testing.T) {
+	ctx := context.Background()
+	for i := 0; i < 12; i++ {
+		f := newModuleFixture(t)
+		p := f.createProject(userA(), fmt.Sprintf("LinkDeleteRace%d", i), fmt.Sprintf("race-link-del-%d", i))
+		var wg sync.WaitGroup
+		var link api.AssetLink
+		var linkErr, deleteErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			link, linkErr = f.mod.LinkAsset(ctx, userA(), p.ID, api.LinkAssetRequest{AssetID: "asset-1", Version: 2})
+		}()
+		go func() {
+			defer wg.Done()
+			deleteErr = f.mod.DeleteProject(ctx, userA(), p.ID)
+		}()
+		wg.Wait()
+		if (linkErr == nil) == (deleteErr == nil) {
+			t.Fatalf("iteration %d: linkErr=%v deleteErr=%v (both success or both failure)", i, linkErr, deleteErr)
+		}
+		if deleteErr == nil {
+			if _, err := f.mod.GetProject(ctx, userA(), p.ID); !errors.Is(err, api.ErrNotFound) {
+				t.Fatalf("iteration %d: deleted project still visible: %v", i, err)
+			}
+			if got := f.refs.countForResource("res-1"); got != 0 {
+				t.Fatalf("iteration %d: deleted project leaked %d asset references", i, got)
+			}
+			if len(f.refs.refs) != 0 {
+				t.Fatalf("iteration %d: deleted project left references: %+v", i, f.refs.refs)
+			}
+			continue
+		}
+		if !errors.Is(deleteErr, api.ErrInUse) {
+			t.Fatalf("iteration %d: delete failed with %v, want ErrInUse", i, deleteErr)
+		}
+		detail, err := f.mod.GetProject(ctx, userA(), p.ID)
+		if err != nil || len(detail.AssetLinks) != 1 || detail.AssetLinks[0].ID != link.ID {
+			t.Fatalf("iteration %d: link winner state detail=%+v err=%v", i, detail, err)
+		}
+		if got := f.refs.countForResource("res-1"); got != 1 {
+			t.Fatalf("iteration %d: link winner holds %d references, want 1", i, got)
+		}
+	}
+}
+
+// TestProject_ConcurrentLinkSameAssetVersionKeepsOneReference: two identical
+// link attempts race; one wins, the other is ErrConflict and gives its extra
+// acquired reference back (no double reference, no duplicate row).
+func TestProject_ConcurrentLinkSameAssetVersionKeepsOneReference(t *testing.T) {
+	ctx := context.Background()
+	for i := 0; i < 8; i++ {
+		f := newModuleFixture(t)
+		p := f.createProject(userA(), fmt.Sprintf("LinkSameVersion%d", i), fmt.Sprintf("race-link-same-%d", i))
+		var wg sync.WaitGroup
+		links := make([]api.AssetLink, 2)
+		errs := make([]error, 2)
+		for j := 0; j < 2; j++ {
+			wg.Add(1)
+			go func(j int) {
+				defer wg.Done()
+				links[j], errs[j] = f.mod.LinkAsset(ctx, userA(), p.ID, api.LinkAssetRequest{AssetID: "asset-1", Version: 2})
+			}(j)
+		}
+		wg.Wait()
+		ok, conflict := 0, 0
+		winner := -1
+		for j, err := range errs {
+			switch {
+			case err == nil:
+				ok++
+				winner = j
+			case errors.Is(err, api.ErrConflict):
+				conflict++
+			default:
+				t.Fatalf("iteration %d: unexpected link err=%v", i, err)
+			}
+		}
+		if ok != 1 || conflict != 1 {
+			t.Fatalf("iteration %d: ok=%d conflict=%d errs=%v", i, ok, conflict, errs)
+		}
+		got, err := f.mod.ListAssetLinks(ctx, userA(), p.ID)
+		if err != nil || len(got) != 1 || got[0].ID != links[winner].ID {
+			t.Fatalf("iteration %d: links=%+v err=%v", i, got, err)
+		}
+		if held := f.refs.countForResource("res-1"); held != 1 {
+			t.Fatalf("iteration %d: references held=%d, want 1", i, held)
+		}
+		if len(f.refs.refs) != 1 {
+			t.Fatalf("iteration %d: reference ledger=%+v, want one entry", i, f.refs.refs)
+		}
+	}
+}
+
+// TestProject_ContentWriteAndArchiveSerialise: an internal content write and
+// Archive compete on the same project row lock. Whichever runs first wins; no
+// folder is ever created after the archive succeeded.
+func TestProject_ContentWriteAndArchiveSerialise(t *testing.T) {
+	ctx := context.Background()
+	for i := 0; i < 12; i++ {
+		f := newModuleFixture(t)
+		p := f.createProject(userA(), fmt.Sprintf("FolderArchiveRace%d", i), fmt.Sprintf("race-folder-archive-%d", i))
+		var wg sync.WaitGroup
+		var folder api.Folder
+		var folderErr, archiveErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			folder, folderErr = f.mod.CreateFolder(ctx, userA(), p.ID, api.CreateFolderRequest{Name: "Race"})
+		}()
+		go func() {
+			defer wg.Done()
+			_, archiveErr = f.mod.ArchiveProject(ctx, userA(), p.ID, 0)
+		}()
+		wg.Wait()
+		if archiveErr != nil {
+			t.Fatalf("iteration %d: archive err=%v", i, archiveErr)
+		}
+		detail, err := f.mod.GetProject(ctx, userA(), p.ID)
+		if err != nil || detail.Project.Status != api.StatusArchived {
+			t.Fatalf("iteration %d: archived detail=%+v err=%v", i, detail, err)
+		}
+		if folderErr == nil {
+			if len(detail.Folders) != 1 || detail.Folders[0].ID != folder.ID {
+				t.Fatalf("iteration %d: folder winner state=%+v", i, detail.Folders)
+			}
+		} else {
+			if !errors.Is(folderErr, api.ErrArchived) {
+				t.Fatalf("iteration %d: folder err=%v, want ErrArchived", i, folderErr)
+			}
+			if len(detail.Folders) != 0 {
+				t.Fatalf("iteration %d: archived project contains a later folder: %+v", i, detail.Folders)
+			}
+		}
+		if _, err := f.mod.CreateFolder(ctx, userA(), p.ID, api.CreateFolderRequest{Name: "AfterArchive"}); !errors.Is(err, api.ErrArchived) {
+			t.Fatalf("iteration %d: write after archive err=%v", i, err)
+		}
 	}
 }
 

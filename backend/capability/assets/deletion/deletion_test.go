@@ -19,6 +19,9 @@ type fakeRows struct {
 	deleted   []string
 	deleteErr error
 	readErr   error
+	// sealReferenced simulates a binding acquired between arbitrate and the
+	// atomic delete seal.
+	sealReferenced map[string]bool
 }
 
 func (f *fakeRows) Resource(_ context.Context, userID, resourceID string) (api.Resource, error) {
@@ -57,6 +60,19 @@ func (f *fakeRows) DeleteResourceRowThen(_ context.Context, resourceID string, t
 	delete(f.resources, resourceID)
 	f.deleted = append(f.deleted, resourceID)
 	return nil
+}
+
+func (f *fakeRows) SealResourceForDelete(_ context.Context, userID, resourceID string, _ time.Time) (bool, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	row, ok := f.resources[resourceID]
+	if !ok || row.UserID != userID {
+		return false, false, nil
+	}
+	if f.sealReferenced[resourceID] {
+		return false, true, nil
+	}
+	return true, false, nil
 }
 
 // fakeTx is the non-nil transaction token the rows fake hands the audit hook.
@@ -248,6 +264,27 @@ func TestDelete_RefusesReferencedResourceAndNeverTouchesStorage(t *testing.T) {
 	}
 	if len(h.jobs.failed) != 0 || len(h.jobs.done) != 0 {
 		t.Fatalf("outbox touched: failed=%v done=%v", h.jobs.failed, h.jobs.done)
+	}
+}
+
+// A binding acquired after the arbitrate read makes the atomic delete seal
+// report referenced: the object is never touched and the resource row stays.
+func TestDelete_SealReferencedRaceSkipsObjectAndRow(t *testing.T) {
+	h := newHarness(t)
+	h.rows.sealReferenced = map[string]bool{"r1": true}
+	inner := h.deletion(t)
+	result, err := inner.Delete(context.Background(), "u1", []string{"r1"})
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if len(result.Deleted) != 0 || len(result.Referenced) != 1 || result.Referenced[0] != "r1" {
+		t.Fatalf("result = %+v, want referenced r1 only", result)
+	}
+	if len(h.objects.deleted) != 0 {
+		t.Fatalf("objects deleted = %v, want none", h.objects.deleted)
+	}
+	if _, ok := h.rows.resources["r1"]; !ok {
+		t.Fatal("sealed-referenced resource row disappeared")
 	}
 }
 

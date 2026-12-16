@@ -667,3 +667,98 @@ func TestSQLite_AdminSummaryCountsOnlyProjectTables(t *testing.T) {
 		t.Fatalf("summary=%+v", summary)
 	}
 }
+
+// TestSQLite_AppendHistoryAndDeleteRaceLeavesNoOrphanHistory: a task history
+// append racing a project delete either lands before the delete (and is
+// removed with the project) or is refused with ErrNotFound after the delete
+// won. It must never leave an event row behind for a deleted project.
+func TestSQLite_AppendHistoryAndDeleteRaceLeavesNoOrphanHistory(t *testing.T) {
+	ctx := context.Background()
+	f := newStoreFixture(t)
+	for i := 0; i < 20; i++ {
+		p := f.createProject("user-a", fmt.Sprintf("HistoryRace%d", i))
+		f.clock.advance(time.Millisecond)
+		now := f.clock.now
+		event := f.evt("user-a", "task.settled", api.EventKindHistory, "task-"+p.ID)
+		event.TargetType = "project_history"
+		claimID := fmt.Sprintf("del-hist-%d", i)
+		var wg sync.WaitGroup
+		var appendErr, deleteErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, appendErr = f.st.AppendHistory(ctx, "user-a", p.ID, event)
+		}()
+		go func() {
+			defer wg.Done()
+			if err := f.st.BeginDelete(ctx, "user-a", p.ID, claimID, now); err != nil {
+				deleteErr = err
+				return
+			}
+			deleteErr = f.st.FinalizeDelete(ctx, "user-a", p.ID, claimID, now)
+		}()
+		wg.Wait()
+		if deleteErr != nil {
+			t.Fatalf("iteration %d: deleteErr=%v appendErr=%v", i, deleteErr, appendErr)
+		}
+		if appendErr != nil && !errors.Is(appendErr, api.ErrNotFound) {
+			t.Fatalf("iteration %d: appendErr=%v", i, appendErr)
+		}
+		var events int
+		if err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM project_events WHERE project_id = ?`, p.ID).Scan(&events); err != nil {
+			t.Fatalf("iteration %d: count events: %v", i, err)
+		}
+		if events != 0 {
+			t.Fatalf("iteration %d: orphan history rows after delete = %d", i, events)
+		}
+		if _, err := f.st.Project(ctx, "user-a", p.ID); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("iteration %d: project after delete err=%v", i, err)
+		}
+	}
+}
+
+// TestSQLite_ConcurrentRenameSameRevisionOneWins: two renames with the same
+// expected business revision race; exactly one changes the name and the other
+// receives ErrRevisionConflict. The winning name is durable at revision+1.
+func TestSQLite_ConcurrentRenameSameRevisionOneWins(t *testing.T) {
+	ctx := context.Background()
+	f := newStoreFixture(t)
+	for i := 0; i < 12; i++ {
+		p := f.createProject("user-a", fmt.Sprintf("RenameRace%d", i))
+		names := []string{fmt.Sprintf("WinnerA%d", i), fmt.Sprintf("WinnerB%d", i)}
+		events := []api.EventRecord{
+			f.evt("user-a", "project.rename", api.EventKindMutation, p.ID),
+			f.evt("user-a", "project.rename", api.EventKindMutation, p.ID),
+		}
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		for j := 0; j < 2; j++ {
+			wg.Add(1)
+			go func(j int) {
+				defer wg.Done()
+				_, errs[j] = f.st.RenameProject(ctx, "user-a", p.ID, names[j], p.Revision, events[j])
+			}(j)
+		}
+		wg.Wait()
+		ok, conflict := 0, 0
+		winner := -1
+		for j, err := range errs {
+			switch {
+			case err == nil:
+				ok++
+				winner = j
+			case errors.Is(err, api.ErrRevisionConflict):
+				conflict++
+			default:
+				t.Fatalf("iteration %d: unexpected rename err=%v", i, err)
+			}
+		}
+		if ok != 1 || conflict != 1 {
+			t.Fatalf("iteration %d: ok=%d conflict=%d errs=%v", i, ok, conflict, errs)
+		}
+		after, err := f.st.Project(ctx, "user-a", p.ID)
+		if err != nil || after.Name != names[winner] || after.Revision != p.Revision+1 {
+			t.Fatalf("iteration %d: after=%+v err=%v", i, after, err)
+		}
+	}
+}

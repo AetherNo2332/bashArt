@@ -83,8 +83,12 @@ func TestPG_Live_TaskControl(t *testing.T) {
 	}
 	if got := pgTaskControlCount(t, db, `SELECT COUNT(*) FROM information_schema.columns
 		WHERE table_schema='public' AND table_name='tasks' AND column_name IN
-		('cancel_requested_at','cancel_reason','cancel_requested_by')`); got != 3 {
-		t.Fatalf("task cancellation columns = %d, want 3", got)
+		('cancel_requested_at','cancel_reason','cancel_requested_by','billing_kind')`); got != 4 {
+		t.Fatalf("task cancellation/control columns = %d, want 4", got)
+	}
+	if got := pgTaskControlCount(t, db, `SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_schema='public' AND table_name='tasks' AND column_name='delivery_state'`); got != 1 {
+		t.Fatalf("task delivery_state column = %d, want 1", got)
 	}
 
 	base := time.Date(2025, 12, 17, 9, 0, 0, 0, time.UTC)
@@ -339,5 +343,45 @@ BEGIN RAISE EXCEPTION 'pg-task-control-trigger-fail'; END; $$ LANGUAGE plpgsql`)
 	if err != nil || !evFound || evStatus != "failed" || evRestored || !evProviderSucceeded || !evPersistenceFailed {
 		t.Fatalf("PG evidence fact = status %q restored=%v providerSucceeded=%v persistenceFailed=%v found=%v err=%v",
 			evStatus, evRestored, evProviderSucceeded, evPersistenceFailed, evFound, err)
+	}
+
+	// --- unbilled control lease: no order, claimable by its own scope only ---
+	control := pgTaskControlDraft("pg-control-1", "agent", "agent.run", "agent_run", base, base.Add(time.Hour))
+	control.OrderID = ""
+	control.Prepared.Unbilled = true
+	control.Prepared.ChargeMicrocredits = 0
+	control.Prepared.MultiplierBPS = 0
+	control.Prepared.Reserve = taskapi.ReserveSnapshot{}
+	if err := store.InsertControlTask(ctx, control); err != nil {
+		t.Fatalf("PG insert control task: %v", err)
+	}
+	controlClaim, ok, err := store.ClaimNext(ctx, "agent", "agent.run", "agent_run", "worker-run", base, time.Minute)
+	if err != nil || !ok || controlClaim.Task.TaskID != "pg-control-1" || !controlClaim.Task.Unbilled ||
+		controlClaim.Lease.BillingOrderID != "" {
+		t.Fatalf("PG control claim = %+v ok=%v err=%v", controlClaim, ok, err)
+	}
+	if err := store.FinishTask(ctx, "pg-control-1", "worker-run", controlClaim.Lease.Epoch,
+		taskapi.Completion{Status: "succeeded"}, base.Add(time.Second)); err != nil {
+		t.Fatalf("PG finish control lease: %v", err)
+	}
+
+	// --- durable delivery outbox round-trip on PostgreSQL ---
+	due, err := store.ListDueDeliveries(ctx, base.Add(time.Hour), 100)
+	if err != nil || len(due) == 0 {
+		t.Fatalf("PG due deliveries = %d err=%v", len(due), err)
+	}
+	deliveryID := due[0].ID
+	if ok, err := store.ClaimDelivery(ctx, deliveryID, "pg-dispatcher", base.Add(time.Hour), time.Minute); err != nil || !ok {
+		t.Fatalf("PG claim delivery ok=%v err=%v", ok, err)
+	}
+	if ok, err := store.ClaimDelivery(ctx, deliveryID, "pg-dispatcher-2", base.Add(time.Hour), time.Minute); err != nil || ok {
+		t.Fatalf("PG second delivery claim ok=%v err=%v", ok, err)
+	}
+	if ok, err := store.MarkDelivered(ctx, deliveryID, "pg-dispatcher", base.Add(time.Hour)); err != nil || !ok {
+		t.Fatalf("PG mark delivered ok=%v err=%v", ok, err)
+	}
+	delivered, err := store.ReadTask(ctx, deliveryID)
+	if err != nil || delivered.Execution.DeliveryState != "delivered" {
+		t.Fatalf("PG delivery state = %q err=%v", delivered.Execution.DeliveryState, err)
 	}
 }

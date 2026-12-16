@@ -346,6 +346,30 @@ func (m *Module) DeleteResources(ctx context.Context, userID string, resourceIDs
 	return m.deletion.Delete(ctx, userID, resourceIDs)
 }
 
+// AcquireAssetReference records one durable consumer binding before that
+// consumer commits its own record. The store atomically verifies the owned
+// resource and the delete seal, so a resource deletion that won first refuses
+// this acquire and an acquired binding blocks a later seal.
+func (m *Module) AcquireAssetReference(ctx context.Context, ownerUserID, refID, resourceID, kind, assetID, versionID string) error {
+	ownerUserID, refID, resourceID = strings.TrimSpace(ownerUserID), strings.TrimSpace(refID), strings.TrimSpace(resourceID)
+	if ownerUserID == "" || refID == "" || resourceID == "" {
+		return fmt.Errorf("%w: owner_user_id, ref_id and resource_id are required", api.ErrInvalidInput)
+	}
+	return m.store.AcquireAssetReference(ctx, ownerUserID, refID, resourceID,
+		strings.TrimSpace(kind), strings.TrimSpace(assetID), strings.TrimSpace(versionID))
+}
+
+// ReleaseAssetReference removes exactly one binding (owner_user_id + ref_id)
+// from the assets ledger. It never deletes the resource and never another
+// binding; repeating it is idempotent.
+func (m *Module) ReleaseAssetReference(ctx context.Context, ownerUserID, refID string) error {
+	ownerUserID, refID = strings.TrimSpace(ownerUserID), strings.TrimSpace(refID)
+	if ownerUserID == "" || refID == "" {
+		return fmt.Errorf("%w: owner_user_id and ref_id are required", api.ErrInvalidInput)
+	}
+	return m.store.ReleaseAssetReference(ctx, ownerUserID, refID)
+}
+
 // ResolveURL signs one stable read URL.
 func (m *Module) ResolveURL(ctx context.Context, userID, resourceID, mode string) (api.ResolvedURL, error) {
 	return m.access.Sign(ctx, userID, resourceID, mode)
