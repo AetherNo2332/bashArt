@@ -297,7 +297,8 @@ VALUES ($1,$2,$3,$4,1,0,'','', $5, $5, '')`, "raw-pg-2", "user-raw", "R2", api.S
 	if _, err := f.st.BeginWrite(ctx, f.owner, e.ID, 0, api.WriteKindContent, "t", "pg-lease-exp", f.now, time.Millisecond); err != nil {
 		t.Fatalf("begin expiring claim: %v", err)
 	}
-	time.Sleep(10 * time.Millisecond)
+	// The store compares against the injected time, not the wall clock.
+	f.now = f.now.Add(time.Second)
 	if _, err := f.st.CommitWrite(ctx, f.owner, "pg-lease-exp", f.evt("project.write.commit", api.EventKindMutation, "pg-lease-exp")); !errors.Is(err, api.ErrWriteExpired) {
 		t.Fatalf("commit expired err=%v", err)
 	}
