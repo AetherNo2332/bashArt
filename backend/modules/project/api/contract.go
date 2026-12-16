@@ -199,9 +199,13 @@ type WriteIntent struct {
 	ExpectedRevision int64  `json:"expected_revision,omitempty"`
 }
 
-// WriteLease is the admitted write state. The caller must durably commit its
-// own content before CommitWrite; the lease is bound to the revision produced
-// by BeginWrite and expires at ExpiresAt.
+// WriteLease is the admitted write state. The caller writes and persists its
+// own content first and calls CommitWrite only afterwards; the lease is bound
+// to the revision produced by BeginWrite and expires at ExpiresAt. A failed
+// CommitWrite (expired, aborted or archived) means the gate did not accept the
+// write: the caller must compensate or roll back its own content. The gate
+// never rolls back another domain's rows and never accepts a commit after
+// archive.
 type WriteLease struct {
 	ID          string    `json:"id"`
 	ProjectID   string    `json:"project_id"`
@@ -326,10 +330,18 @@ type Service interface {
 
 // WriteGate is the project-owned write admission contract other business
 // domains consume. It is the minimal gate over project state, not a general
-// workflow or task lease. Callers must durably commit their own content after
-// BeginWrite and before CommitWrite. Archive and BeginDelete refuse while any
-// live claim is open, so an admitted write never races a successful archive;
-// once archived, CommitWrite is refused.
+// workflow, a task lease or a second transaction system.
+//
+// Lifecycle: BeginWrite succeeds → while the claim is open (until CommitWrite,
+// AbortWrite or ExpiresAt) ArchiveProject and BeginDelete return ErrWriteBusy
+// and the project head is unchanged. The caller persists its own content and
+// only then calls CommitWrite. If the claim has expired, was aborted or the
+// project is archived, CommitWrite returns ErrWriteExpired / ErrConflict /
+// ErrArchived and the caller must compensate or roll back its own content: the
+// gate records no commit and never rolls back another domain's tables. After
+// archive every CommitWrite is refused (including a replay) and BeginWrite
+// returns ErrArchived. AppendHistory stays available after archive and only
+// appends a history row; it never changes content, status or revision.
 type WriteGate interface {
 	BeginWrite(ctx context.Context, principal Principal, intent WriteIntent) (WriteLease, error)
 	CommitWrite(ctx context.Context, principal Principal, claimID string) (WriteReceipt, error)

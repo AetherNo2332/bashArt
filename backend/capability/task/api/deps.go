@@ -67,8 +67,13 @@ type Store interface {
 	ReleaseLease(ctx context.Context, taskID, workerID string, now time.Time) error
 	FinishCanceled(ctx context.Context, taskID string, epoch int64, fromStatus, actor, reason string, now time.Time) (bool, error)
 	RequestCancel(ctx context.Context, taskID string, epoch int64, actor, reason string, providerAccepted bool, now time.Time) (bool, error)
+	// ListInFlightByTarget returns every non-terminal (queued/running) task of
+	// one owner for one target. There is no page: an empty slice is clear, a
+	// non-empty slice is occupied, and any error is unknown (callers must not
+	// treat an error as clear).
+	ListInFlightByTarget(ctx context.Context, userID, targetKind, targetID string) ([]TaskSnapshot, error)
 	LoadRetry(ctx context.Context, userID, taskID string) (maxCharge int64, maxChargeSet, mediaRecovery bool, billingOrderID string, found bool, err error)
-	TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, found bool, err error)
+	TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error)
 }
 
 // Deps is the complete dependency statement of capability/task. The clock and

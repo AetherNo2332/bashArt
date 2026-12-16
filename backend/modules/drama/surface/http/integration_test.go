@@ -37,13 +37,28 @@ type fakeFeatures struct{ on bool }
 func (f *fakeFeatures) Enabled(context.Context, string) (bool, error) { return f.on, nil }
 
 type fakeProjects struct {
-	err   error
-	calls int
+	err     error
+	calls   int
+	commits int
+	aborts  int
 }
 
-func (p *fakeProjects) AllowWrite(context.Context, api.Caller, string, string, string) error {
+func (p *fakeProjects) BeginWrite(_ context.Context, _ api.Caller, projectID, _ string, _ string) (api.ProjectWriteLease, error) {
 	p.calls++
-	return p.err
+	if p.err != nil {
+		return api.ProjectWriteLease{}, p.err
+	}
+	return api.ProjectWriteLease{ID: "lease-" + projectID, ProjectID: projectID}, nil
+}
+
+func (p *fakeProjects) CommitWrite(context.Context, api.Caller, string) error {
+	p.commits++
+	return nil
+}
+
+func (p *fakeProjects) AbortWrite(context.Context, api.Caller, string) error {
+	p.aborts++
+	return nil
 }
 
 type fakeTasks struct {
@@ -279,6 +294,24 @@ func TestModule_CatalogOwnershipAndRules(t *testing.T) {
 	if err != nil || bound.ProjectID != "proj-1" {
 		t.Fatalf("explicit project binding must pass with gate: %+v %v", bound, err)
 	}
+	if env.projects.commits != 1 {
+		t.Fatalf("a successful project-bound create must commit its write lease: %+v", env.projects)
+	}
+	// A bound work write holds the project lease: denial fails, abort is called,
+	// and a successful write commits the lease.
+	env.projects.err = api.ErrDenied
+	if _, err := env.m.UpdateSettings(ctx, owner, api.UpdateSettingsRequest{WorkID: bound.ID, Revision: bound.Revision, Settings: bound.Settings}); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("a write on a bound work must go through the project lease, got %v", err)
+	}
+	env.projects.err = nil
+	updated, err := env.m.UpdateSettings(ctx, owner, api.UpdateSettingsRequest{WorkID: bound.ID, Revision: bound.Revision,
+		Settings: api.WorkSettings{Title: "改名", AspectRatio: "9:16", Language: "zh-CN", Mode: api.ModeAuto, Concurrency: 4, PromptMaxChars: 2000}})
+	if err != nil || updated.Settings.Title != "改名" {
+		t.Fatalf("bound work update failed: %+v %v", updated, err)
+	}
+	if env.projects.commits != 2 {
+		t.Fatalf("a successful bound write must commit its lease: %+v", env.projects)
+	}
 }
 
 func TestModule_VersioningConfirmationAndCuts(t *testing.T) {
@@ -386,6 +419,22 @@ func TestModule_VersioningConfirmationAndCuts(t *testing.T) {
 	eps, _ = env.m.ListEpisodes(ctx, owner, w.ID)
 	if eps[0].Stage != api.StageDone || eps[0].Status != api.EpisodeDone {
 		t.Fatalf("episode must be done after readable final cut, got %+v", eps[0])
+	}
+	afterFinal, err := env.m.EpisodeContext(ctx, owner, w.ID, ep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clipCurrent, finalCurrent := false, false
+	for _, c := range afterFinal.Cuts {
+		if c.Kind == api.CutClip && c.State == api.CutCurrent {
+			clipCurrent = true
+		}
+		if c.Kind == api.CutFinal && c.State == api.CutCurrent {
+			finalCurrent = true
+		}
+	}
+	if !clipCurrent || !finalCurrent {
+		t.Fatalf("recording a final cut must keep clips current and add a current final cut: %+v", afterFinal.Cuts)
 	}
 
 	// A later script change preserves the all cuts but marks them stale.

@@ -50,6 +50,8 @@ type fakeBilling struct {
 	settleErr        error
 	lastOrderID      string
 	lastUsage        api.Usage
+	order            api.Order
+	orderErr         error
 }
 
 func (b *fakeBilling) MarkRunning(context.Context, string, string) error { b.running++; return nil }
@@ -58,6 +60,10 @@ func (b *fakeBilling) Settle(_ context.Context, orderID string, usage api.Usage)
 	b.lastOrderID = orderID
 	b.lastUsage = usage
 	return b.settleErr
+}
+
+func (b *fakeBilling) Order(context.Context, string) (api.Order, error) {
+	return b.order, b.orderErr
 }
 
 func execFixture() (*T, *fakeStore, *fakeBilling, time.Time) {
@@ -237,5 +243,41 @@ func TestClaimScoped_RequiresScopeConsumer(t *testing.T) {
 	svc, _, _, _ := execFixture()
 	if _, err := svc.ClaimScoped(context.Background(), "", "", "", "worker-1", time.Minute); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("blank scope err=%v", err)
+	}
+}
+
+func TestApply_CompleteConvergesWhenOrderAlreadySettled(t *testing.T) {
+	svc, store, billing, _ := execFixture()
+	billing.settleErr = errors.New("order: already settled at 900; refusing a different actual 1000")
+	billing.order = api.Order{ID: "order-1", Status: "settled"}
+	err := svc.Apply(context.Background(), Command{
+		Kind: "complete", TaskID: "task-1", WorkerID: "worker-1",
+		Completion: api.Completion{Status: "succeeded", Usage: api.Usage{OutputTokens: 7}},
+	})
+	if err != nil {
+		t.Fatalf("already settled order did not converge the task: %v", err)
+	}
+	if store.finishCalls != 1 {
+		t.Fatalf("finishCalls = %d, want 1", store.finishCalls)
+	}
+	if billing.settled != 1 {
+		t.Fatalf("settle calls = %d, want only the failed attempt (no second settle)", billing.settled)
+	}
+}
+
+func TestApply_CompleteKeepsSettleErrorWhenOrderIsNotSettled(t *testing.T) {
+	svc, store, billing, _ := execFixture()
+	boom := errors.New("billing store unavailable")
+	billing.settleErr = boom
+	billing.order = api.Order{ID: "order-1", Status: "running"}
+	err := svc.Apply(context.Background(), Command{
+		Kind: "complete", TaskID: "task-1", WorkerID: "worker-1",
+		Completion: api.Completion{Status: "succeeded"},
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want the original settle error", err)
+	}
+	if store.finishCalls != 0 {
+		t.Fatalf("finishCalls = %d, want 0 when the order is not settled", store.finishCalls)
 	}
 }

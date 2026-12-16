@@ -151,9 +151,10 @@ func TestPG_Live_S2BStores(t *testing.T) {
 	if err != nil || snap.Execution.Status != "succeeded" || snap.Execution.Progress != 100 {
 		t.Fatalf("task snapshot = %+v err=%v", snap, err)
 	}
-	status, _, found, err := taskStore.TaskFactForOrder(ctx, "pg-order-1")
-	if err != nil || !found || status != "succeeded" {
-		t.Fatalf("TaskFactForOrder = %q found=%v err=%v", status, found, err)
+	status, _, providerSucceeded, persistenceFailed, found, err := taskStore.TaskFactForOrder(ctx, "pg-order-1")
+	if err != nil || !found || status != "succeeded" || !providerSucceeded || persistenceFailed {
+		t.Fatalf("TaskFactForOrder = %q providerSucceeded=%v persistenceFailed=%v found=%v err=%v",
+			status, providerSucceeded, persistenceFailed, found, err)
 	}
 
 	// InsertSubmitted rollback: the task and binding rows are written, then the
