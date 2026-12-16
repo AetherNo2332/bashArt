@@ -144,6 +144,7 @@ func (s *S) DecideApproval(ctx context.Context, userID, approvalID, decision, id
 		return Approval{}, fmt.Errorf("%w: idempotency key is required", ErrInvalid)
 	}
 	var out Approval
+	expiredNow := false
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		// Existing decision? Replay returns the same decided approval.
 		rows, err := txn.Query(ctx, s.sql(`SELECT owner_user_id, decision FROM agent_approval_decisions WHERE approval_id=?`), approvalID)
@@ -191,11 +192,17 @@ func (s *S) DecideApproval(ctx context.Context, userID, approvalID, decision, id
 		}
 		now := s.nowUTC()
 		if !a.ExpiresAt.After(now) {
-			if _, err := txn.Exec(ctx, s.sql(`UPDATE agent_approvals SET status='expired', updated_at=?
+			n, err := txn.Exec(ctx, s.sql(`UPDATE agent_approvals SET status='expired', updated_at=?
  WHERE id=? AND owner_user_id=? AND status='pending'`), stamp(now), approvalID, userID); err != nil {
 				return err
 			}
-			return ErrApprovalExpired
+			if n != 1 {
+				return ErrConflict
+			}
+			// Commit the expired marker, then report the refusal outside the
+			// transaction (returning an error here would roll the marker back).
+			expiredNow = true
+			return nil
 		}
 		if _, err := txn.Exec(ctx, s.sql(`INSERT INTO agent_approval_decisions
  (approval_id, owner_user_id, decision, idempotency_key, decided_at) VALUES (?,?,?,?,?)`),
@@ -227,6 +234,9 @@ func (s *S) DecideApproval(ctx context.Context, userID, approvalID, decision, id
 			}
 		}
 		return Approval{}, err
+	}
+	if expiredNow {
+		return Approval{}, ErrApprovalExpired
 	}
 	return out, nil
 }
