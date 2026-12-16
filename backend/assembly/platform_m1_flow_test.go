@@ -172,6 +172,7 @@ func TestPlatform_CritiqueProductionFlow(t *testing.T) {
 	}
 	resource, err := g.graph.Slice1.Assets.PutBytes(ctx, assetsapi.UploadRequest{
 		UserID: userID, UploadKey: "critique-image-1", TotalSize: int64(imageBytes.Len()), Kind: "image",
+		ObjectKey: "critique/image.png",
 	}, imageBytes.Bytes())
 	if err != nil {
 		t.Fatalf("upload critique image: %v", err)
