@@ -59,6 +59,16 @@
 
 `按 lock 实测` 的项，以 `bun pm ls` 输出为准回填到 `web/package.json`，本文档不复制第二份版本表——**版本号唯一真源是 `web/package.json` + `bun.lock`**，本文档只记策略与边界，避免两处数字互相漂移。
 
+### 2.1 新增依赖准入记录
+
+按 §3.4，每次新增依赖同批登记四问 + 体积对比 + 消费方。版本号真源仍在 `package.json` / `bun.lock`，本节只记裁决理由。
+
+| 依赖 | 引入批次 | 消费方 | 四问结论 | 体积影响 |
+| --- | --- | --- | --- | --- |
+| `@radix-ui/react-popover` | 2026-12-16 节点面板 footer 对齐老项目 | `shared/ui/popover.tsx` → 节点面板「生成设置」浮层（唯一消费方，通用外壳不带业务语义） | ①消费方真实且无业务私有语义（浮层外壳可被任何 popover 复用）；②不能手写——portal + DismissableLayer（点外面/Escape）+ Popper 定位（placement/flip/shift）手写易错且与既有 4 个 Radix 原语生态一致；③Radix 官方维护、CLI 不进 dependencies；④按需渲染不进首屏 modulepreload，落 canvas 懒加载 chunk | 主包 gzip ≈ 3.4 KB（`dist/index.mjs` 3,447 B 未压缩上界量级），落 canvas chunk；见下方体积基线欠账说明 |
+
+**体积基线欠账说明（2026-12-16）**：`web/size-baseline.json` 停在 PR15 迁入提交 `186e139` 的旧值（canvas 95,380 B / total 262,388 B），而本文档 §6 记录的原基线更低（canvas 52,121 B / total 181,394 B）——迁入后各批（交互/外观/控件批）均未同步基线，`bun run size` 早已红。本批 popover 只是增量中的一小部分，不单独 `size:update` 把基线改大（§6 明令禁止"为过闸改基线"）。基线统一刷新留作一次显式裁决批次，届时逐项列出各批增量再更新。
+
 ---
 
 ## 3. 锁版本规则

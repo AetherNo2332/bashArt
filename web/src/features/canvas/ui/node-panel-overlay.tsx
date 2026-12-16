@@ -13,7 +13,6 @@ import { useCanvasStore } from '../model/store'
 import type { FieldValue } from '../model/types'
 import { NodePanelFooter } from './node-panel-footer'
 import { NodePanelHeader } from './node-panel-header'
-import { NodePanelParams } from './node-panel-params'
 import { NodePromptPanel } from './node-prompt-panel'
 
 /**
@@ -31,7 +30,8 @@ import { NodePromptPanel } from './node-prompt-panel'
  * 老面板是"立刻出现在节点旁边的一张卡片"，不是带位移缩放的浮层。
  *
  * **几何不进面板**：`x` / `y` / `width` / `height` / `locked` 在画布上拖、在 toolbar 上锁；
- * 面板分区只剩 editor（正文）+ params（生成参数），字段全部来自声明派生。
+ * 面板正文只有 editor（正文），setting 参数字段移到 footer 的「生成设置」浮层
+ * （老 composer 的 `canvas-settings-popover` 形态），字段全部来自声明派生。
  * 头部是拖动句柄（老 `.canvas-node-composer-header` 的 `cursor-grab`）：按住标题拖节点。
  */
 export function NodePanelOverlay(props: {
@@ -87,18 +87,19 @@ export function NodePanelOverlay(props: {
         onClose={props.onClose}
         onPointerDown={props.onHeaderPointerDown}
       />
-      {/* 中段随内容增高，被 maxHeight 夹住后自己滚动；header / footer 常驻（shrink-0）。 */}
+      {/* 中段只剩编辑区：setting 字段已移到 footer 的生成设置浮层（老 composer 形态），
+          不再占面板正文；被 maxHeight 夹住后自己滚动，header / footer 常驻（shrink-0）。 */}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <NodePromptPanel node={node} panelWidth={width} onCommitField={props.onCommitField} />
-        <NodePanelParams
-          nodeId={node.id}
-          nodeType={node.type}
-          fields={paramsFields}
-          panelWidth={width}
-          onCommitField={props.onCommitField}
-        />
       </div>
-      <NodePanelFooter generatable={generatable} />
+      <NodePanelFooter
+        nodeId={node.id}
+        nodeType={node.type}
+        fields={paramsFields}
+        panelWidth={width}
+        onCommitField={props.onCommitField}
+        generatable={generatable}
+      />
     </div>
   )
 }
