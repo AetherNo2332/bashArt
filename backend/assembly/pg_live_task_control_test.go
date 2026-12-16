@@ -208,8 +208,8 @@ func TestPG_Live_TaskControl(t *testing.T) {
 	// Concurrent renewal just before expiry versus a claim just after expiry:
 	// never both. The locked read plus the conditional reclaim leave one owner.
 	now = base
-	insert(pgTaskControlDraft("pg-renew-race", "workbench", "image", "canvas_image", base, base.Add(time.Hour)))
-	raceClaim, ok, err := store.ClaimNext(ctx, "workbench", "", "", "race-owner-1", base, time.Minute)
+	insert(pgTaskControlDraft("pg-renew-race", "workbench", "race_only", "race_only", base, base.Add(time.Hour)))
+	raceClaim, ok, err := store.ClaimNext(ctx, "workbench", "race_only", "", "race-owner-1", base, time.Minute)
 	if err != nil || !ok {
 		t.Fatalf("PG race claim ok=%v err=%v", ok, err)
 	}
@@ -228,7 +228,7 @@ func TestPG_Live_TaskControl(t *testing.T) {
 	go func() {
 		defer wg2.Done()
 		<-start
-		_, claimOK, claimErr = store.ClaimNext(ctx, "workbench", "", "", "race-owner-2", expiry.Add(time.Second), time.Hour)
+		_, claimOK, claimErr = store.ClaimNext(ctx, "workbench", "race_only", "", "race-owner-2", expiry.Add(time.Second), time.Hour)
 	}()
 	close(start)
 	wg2.Wait()
