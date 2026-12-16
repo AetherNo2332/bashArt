@@ -158,6 +158,12 @@ func TestPlatform_CritiqueProductionFlow(t *testing.T) {
 		t.Fatalf("grant credits: %v", err)
 	}
 	g.setIntPolicy(t, policysettingsapi.KeyTaskExecutionTimeoutSeconds, 30)
+	// The real worker resolves input references through assets' signed URL
+	// reader; configure the system bucket the same way the assets HTTP tests do.
+	if _, err := g.graph.Slice1.Policy.Set(ctx, adminID, "storage.system", json.RawMessage(
+		`{"bucket":"critique","endpoint":"https://oss.example.test","cdn_base_url":"https://cdn.example.test"}`), 0); err != nil {
+		t.Fatalf("configure storage.system: %v", err)
+	}
 
 	// A real image resource in the assets catalog, pinned as version 1.
 	var imageBytes bytes.Buffer
