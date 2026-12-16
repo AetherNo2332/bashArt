@@ -83,3 +83,15 @@
 - VM3 测试（只跑受影响的新用例，不重跑 B2）：容器 `s4-agent-node5`，`/home/kemove/s4-agent-vm3-20261217/src/agent`：`npm run typecheck && npm run build && node --test --test-timeout=30000 dist/test/runner-contracts.test.js` → 7/7 PASS（duration 103ms）。typecheck+build 覆盖新增文件全局编译。
 - 缺口登记（详见 runner-contract.md §3）：T16-G1 snapshot.history 只 role/content，无 tool_call_id/tool_calls/name，无法无损配对 Pi 工具调用结果；T16-G2 无既有 Pi session entries/leafId；T17-G1 Pi scratch 目录；T18-G1 canonical→model-step 多模态缺失；T20-G1 checkpoint 仅 summary。
 - 本地 HEAD：B3 commit（runner-contract.md + runner-contract.ts/history.ts/model-stream.ts + runner-contracts.test.ts）。
+
+## B4：T03↔T05/T09 恢复契约（T16-G1/G2、T18-G1、T20-G1 设计落地）
+
+- 文档：`docs/superpowers/plans/2026-12-17-s4-recovery-contract.md`。
+- 单一恢复真源：`snapshot.recovery`（`agent-recovery/v1`）—— entries（id/parent_id/run_id/role/content）、leaf_id、injected_message_ids、confirmed_seq、checkpoint；`snapshot.history` 仅展示投影，不得用于恢复。`recovery` 是 snapshot 的可选新增字段（旧快照仍可解码）→ 纯新增不 bump，protocol 仍 `agentprotocol/v1`；`recovery.format` 独立命名空间。
+- 结构：assistant tool_calls（含 args、可选 receipt_id）、tool entries（tool_call_id/name/is_error/可选 receipt_id）配对；content[] 有序多模态 parts：text 或 asset{ref,version,kind,mime_type?,alt?}（Go 授权的不透明 asset 引用，Worker 只透传，无 URL/凭据）。
+- 活动分支：leaf→parent 链，null 为空分支；未知 leaf/parent 缺失/成环 → `broken_link`；非活动脏分支可复用 call_id，只校验活动分支；assistant 重复 call_id / 重复 tool 结果 / 重复 entry id / 重复 injected id → `duplicate_id`；tool 结果无匹配 call → `tool_call_mismatch`。
+- 检查点：`{id,summary,through_entry_id,confirmed_seq}`；through 不在活动分支或 checkpoint.confirmed_seq > recovery.confirmed_seq → `stale_checkpoint`（新 stop 错误码；不得静默忽略重放）。
+- injected_message_ids：已注入消息 id（唯一、必须在活动分支有 message_id 的 user/injected entry）；恢复不重复追加真人消息。新 stop 错误码：`duplicate_id`、`broken_link`、`tool_call_mismatch`、`stale_checkpoint`（Go ClassOf / TS STOP / schema error enum 同步）。
+- 共享样例 39 → 55 条（新增 17：2 正例+1 error 正例+14 反例）。
+- VM3 证据（只跑受影响窄测）：容器 `s4-agent-go3`：`go test ./foundation/agentprotocol -count=1 -v` → 4/4 PASS（ok 0.022s，含 55 条共享样例）；容器 `s4-agent-node6` 首轮 TS 因 snapshot verifyKeys 漏 allowed `recovery` 失败 1/4（已定位）；修复后容器 `s4-agent-node7`：`npm run build && node --test dist/test/protocol.test.js` → 4/4 PASS（93ms）。修复只复测受影响 TS 协议文件；Go 未重跑。本地只做 go build / tsc --noEmit 编译检查。
+- T17-G1 仅记录隔离目录生命周期（mkdtemp per run → finally 清理，不写入快照/不共享全局），未实现。未启真实执行、未改 S2B、未扩三域。
