@@ -302,3 +302,10 @@
 
 - `git merge --no-ff integration/s4-platform` → `591d2e2`（integration db2bf2b）。主控在 `backend/cmd/server/main.go:157` 调 `assembly.AttachAgent(graph, platformDeps, agentWorkerAuthenticator(os.Getenv))`，只接收 err、忽略返回的 *AgentRuntime → `/internal-agent` 已挂；但 **`RunDispatchLoop` 尚未启动**（返回值被丢弃），需主控保存 runtime 并启 loop（或后续在 BuildPlatform attach）；已在看板 phase 记录供主控读取。
 - VM3 build43：`go build ./assembly ./cmd/server` → BUILD_OK（merge 后编译通过，无冲突）。未重跑旧测试。
+
+## B32：M1 当前交接盘点（未完成，不宣告 M1/整批通过）
+
+- 当前 HEAD（写本条前）：`8435551`，分支 feat/s4-agent，worktree F:\bashart-s4-agent；已 merge integration db2bf2b。主控 cmd/server 已调 AttachAgent 挂 `/internal-agent`，但丢弃 *AgentRuntime → `RunDispatchLoop` 未启动（待主控接线）。
+- 已落并有 VM3 证据的关键件：store（session/queue/send/approval/receipt/run/snapshot/cancel/finish/dispatchable 查询，SQLite+PG live）、T10/T11 账本+agentreceipt 投影、tasklease（Claim/Renew/Fence + Authorize gate）、workerhttp（handler 严格帧/认证/伪造主体拒绝 + StoreControl 实 Service）、Dispatcher.Tick（queue→claim→StartRunForMessage→SubmitControlLease）+ AttachAgent/RunDispatchLoop 工厂；装配 make/build 与 arch 多数已过，详见 B12–B31。
+- **尚未做/未接（如实）**：Pi Worker `agent/src/server.ts` 与真实 Pi runner（run.request/snapshot 消费、model-step HTTP、toolBatch/advance、events、terminal、compaction、审批回执、恢复重放）；T30/T35 真执行链无用例无证据；T26 受控工具装配未接（AgentToolProviders 仍空）；T27 计费接线未跑；管理面 HTTP/SSE 未做；主控需启动 Dispatcher loop 并提供 worker token auth（auth 已由其 main 传 attacher）。T08/T09 状态机完整项与 T13–T21 runner 编排多数仍为契约/骨架。未 review、未合 main、未推送。
+- 复用证据索引：VM3 go24 tasklease gate PASS；go29 workerhttp handler+arch OK；go30 StoreControl PASS/store CancelRun ok/arch OK；build31 assembly OK；go32/33 StartRunForMessage 双库；go34/35 FinishRun 双库；go36/39 dispatchable SQLite+PG；go40 Dispatcher PASS+arch OK；build41 assembly OK；go42 dispatcher guard PASS；build43 cmd/server+assembly OK。所有容器为隔离 --rm 或测试后 rm；未打印 DSN。
