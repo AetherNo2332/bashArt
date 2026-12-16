@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -22,6 +23,7 @@ import (
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	critiqueapi "bashart/backend/modules/critique/api"
+	dramaapi "bashart/backend/modules/drama/api"
 )
 
 func (g *platformTestGraph) setIntPolicy(t *testing.T, key string, value int64) {
@@ -378,5 +380,114 @@ func TestPlatform_ProjectAssetAndArchiveFlow(t *testing.T) {
 	rec = g.request(http.MethodDelete, "/api/projects/"+projectID, g.user.Token, "")
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"project.occupancy_undecidable"`) {
 		t.Fatalf("delete without Canvas occupancy proof = %d %s, want fail-closed occupancy", rec.Code, rec.Body.String())
+	}
+}
+
+// TestPlatform_DramaPackageRoundtripFlow exercises the real Drama archive
+// executor on the unified graph: a current final cut is zipped from local asset
+// bytes and stored as a new assets resource, then read back and validated by the
+// import path. It also proves a malformed archive fails closed.
+func TestPlatform_DramaPackageRoundtripFlow(t *testing.T) {
+	g := newPlatformTestGraph(t)
+	ctx := g.ctx
+	userID := g.user.UserID
+	setting, ok, err := g.graph.Slice1.Policy.Get(ctx, dramaapi.FeatureDramaEnabled)
+	if err != nil || !ok {
+		t.Fatalf("drama.enabled policy: ok=%v err=%v", ok, err)
+	}
+	if _, err := g.graph.Slice1.Policy.Set(ctx, g.admin.UserID, dramaapi.FeatureDramaEnabled, json.RawMessage(`true`), setting.Revision); err != nil {
+		t.Fatalf("enable drama: %v", err)
+	}
+	caller := dramaapi.Caller{UserID: userID}
+	work, err := g.graph.Drama.CreateWork(ctx, caller, dramaapi.CreateWorkRequest{Title: "Package Flow", Mode: dramaapi.ModeAuto, Concurrency: 2})
+	if err != nil {
+		t.Fatalf("create drama work: %v", err)
+	}
+	imported, err := g.graph.Drama.ImportChapters(ctx, caller, dramaapi.ImportChaptersRequest{
+		WorkID: work.ID, Revision: work.Revision, Chapters: []dramaapi.ChapterInput{{Title: "第一章", Content: "第一章的正文内容足够用于分集测试。"}},
+	})
+	if err != nil {
+		t.Fatalf("import drama chapters: %v", err)
+	}
+	if _, err := g.graph.Drama.AutoSplitEpisodes(ctx, caller, dramaapi.AutoSplitRequest{WorkID: imported.Work.ID}); err != nil {
+		t.Fatalf("split drama episodes: %v", err)
+	}
+	episodes, err := g.graph.Drama.ListEpisodes(ctx, caller, imported.Work.ID)
+	if err != nil || len(episodes) == 0 {
+		t.Fatalf("list drama episodes: %v %v", episodes, err)
+	}
+	episode := episodes[0]
+	// RecordCut enforces the render-stage precondition; this fixture places the
+	// episode at that stage without claiming a real render happened.
+	if _, err := g.db.ExecContext(ctx, `UPDATE drama_episodes SET stage = 'render', status = 'running' WHERE id = ?`, episode.ID); err != nil {
+		t.Fatalf("stage drama episode fixture: %v", err)
+	}
+	videoBytes := []byte("\x00\x00\x00\x18ftypmp42bashart-drama-export-fixture-bytes")
+	resource, err := g.graph.Slice1.Assets.PutBytes(ctx, assetsapi.UploadRequest{
+		UserID: userID, UploadKey: "drama-package-final-1", TotalSize: int64(len(videoBytes)), Kind: "video",
+		ObjectKey: "drama/final-cut.mp4",
+	}, videoBytes)
+	if err != nil {
+		t.Fatalf("upload drama cut: %v", err)
+	}
+	asset, err := g.graph.Slice1.Assets.Create(ctx, userID, "", "Drama final cut", "video")
+	if err != nil {
+		t.Fatalf("create drama cut asset: %v", err)
+	}
+	version, err := g.graph.Slice1.Assets.AddVersion(ctx, userID, asset.ID, resource.ID)
+	if err != nil {
+		t.Fatalf("add drama cut version: %v", err)
+	}
+	cut, err := g.graph.Drama.RecordCut(ctx, caller, dramaapi.RecordCutRequest{
+		WorkID: imported.Work.ID, EpisodeID: episode.ID, Kind: dramaapi.CutFinal,
+		AssetID: asset.ID, AssetVersion: int(version.Version), ResourceID: resource.ID, DurationMillis: 5000,
+	})
+	if err != nil {
+		t.Fatalf("record current drama final cut: %v", err)
+	}
+	if cut.Kind != dramaapi.CutFinal || cut.State != dramaapi.CutCurrent {
+		t.Fatalf("recorded cut = %+v", cut)
+	}
+	pkg, err := g.graph.Drama.StartExport(ctx, caller, dramaapi.PackageManifest{WorkID: imported.Work.ID, Title: "Package Flow"})
+	if err != nil {
+		t.Fatalf("start real export: %v", err)
+	}
+	if pkg.State != dramaapi.PackageSucceeded || pkg.Direction != dramaapi.PackageExport || pkg.ZipBytes < 100 {
+		t.Fatalf("export package = %+v", pkg)
+	}
+	var exportView struct {
+		ZipResourceID string `json:"zip_resource_id"`
+		ZipBytes      int64  `json:"zip_bytes"`
+	}
+	if err := json.Unmarshal([]byte(pkg.ManifestJSON), &exportView); err != nil || exportView.ZipResourceID == "" || exportView.ZipBytes != pkg.ZipBytes {
+		t.Fatalf("export manifest view = %s err=%v pkg=%+v", pkg.ManifestJSON, err, pkg)
+	}
+	if _, err := g.graph.Slice1.Assets.Resource(ctx, userID, exportView.ZipResourceID); err != nil {
+		t.Fatalf("export ZIP resource missing from assets: %v", err)
+	}
+
+	importPkg, importedWork, err := g.graph.Drama.ImportWork(ctx, caller, dramaapi.PackageManifest{
+		Title: "Imported Package Flow", SourceResourceID: exportView.ZipResourceID,
+	})
+	if err != nil {
+		t.Fatalf("import real archive: %v", err)
+	}
+	if importPkg.State != dramaapi.PackageSucceeded || importedWork.ID == "" || importedWork.ID == work.ID || importedWork.OwnerUserID != userID {
+		t.Fatalf("import result pkg=%+v work=%+v", importPkg, importedWork)
+	}
+	var archiveManifest map[string]any
+	if err := json.Unmarshal([]byte(importPkg.ManifestJSON), &archiveManifest); err != nil || archiveManifest["work_id"] != work.ID {
+		t.Fatalf("import manifest = %s err=%v", importPkg.ManifestJSON, err)
+	}
+	// A non-ZIP source resource must fail, not become an empty successful import.
+	bad, err := g.graph.Slice1.Assets.PutBytes(ctx, assetsapi.UploadRequest{
+		UserID: userID, UploadKey: "drama-package-bad-zip", TotalSize: 11, Kind: "archive",
+		ObjectKey: "drama/not-a-zip.bin",
+	}, []byte("not a zip!!"))
+	if err != nil {
+		t.Fatalf("upload malformed import resource: %v", err)
+	}
+	if _, _, err := g.graph.Drama.ImportWork(ctx, caller, dramaapi.PackageManifest{Title: "Bad", SourceResourceID: bad.ID}); !errors.Is(err, dramaapi.ErrUnavailable) {
+		t.Fatalf("malformed import error = %v, want ErrUnavailable", err)
 	}
 }

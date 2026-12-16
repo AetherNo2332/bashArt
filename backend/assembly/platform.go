@@ -164,7 +164,8 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 		Assets:   &platformDramaAssets{assets: slice1.Assets},
 		Media:    &platformDramaMedia{assets: slice1.Assets},
 		Renderer: platformDramaRendererUnavailable{},
-		Packager: platformDramaPackagerUnavailable{}, Now: now, NewID: newID,
+		Packager: &platformDramaPackager{assets: slice1.Assets, local: deps.Workbench.Slice1.Assets.Local},
+		Now:      now, NewID: newID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("platform: drama: %w", err)
