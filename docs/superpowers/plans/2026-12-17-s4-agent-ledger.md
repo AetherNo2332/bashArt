@@ -251,3 +251,11 @@
 - `store/runs.go` 增 `CancelRun(ctx,userID,runID,reason)`：Atomic 载 run；终态直接返回同状态（幂等）；非终端用 `UPDATE ... WHERE id=? AND user_id=? AND status=旧状态` 单条条件写转 canceled + completed_at/error_code，冲突 ErrConflict（唯一终态）。
 - VM3 go30：`go test ./capability/agent/surface/workerhttp -run TestStoreControl -count=1 -v` → PASS；`go test ./capability/agent/store -run TestCancelRun -count=1` → ok 0.118s；arch scope capability/agent → OK 0 findings（no baseline/exemptions）。
 - 备注：单测用 SQLite 真 store + fake Task port（tasklease 本身已另行验证）；run/snapshot 由 create-run 路径尚未实现；AttachAgent 尚未挂 platform mux。
+
+## B24：AttachAgent 装配入口（S4 在 Platform 图上的真实接线）+ 同步 986a05c
+
+- `git merge --no-ff integration/s4-platform` → `3b572bd`（integration 986a05c）。新 `backend/assembly/agent_runtime.go`（commit `52507a8`）：`AgentRuntime{Store *agentstore.S, Leases *tasklease.T, Handler *workerhttp.Handler}`；`AttachAgent(p *Platform, deps PlatformDeps, authenticate func(ctx,token)(workerID,error)) (*AgentRuntime,error)`：
+  - 需 Platform DB/Task/Identity/Routes 与 Slice1 DB/Now/NewID；nil authenticate 拒绝（fail closed）。
+  - 构建 agent store（WrapSQL + dialect/Now/NewID）→ `NewAgentTaskLeases(p.Workbench.Task, Slice1.Identity)`（identity active+Authorize gate）→ `workerhttp.NewStoreControl(..., LeaseTTL=2m)` → `workerhttp.New(Deps{Service,Authenticate})` → `handler.Register(p.Routes)`（`/internal-agent/` 前缀）。
+- VM3 build31：`go build ./assembly` BUILD_ASSEMBLY_OK；`go vet ./assembly` VET_OK。未跑其他测试（仅装配入口新增，复用既有 go30 等）。
+- 下一步：主控 BuildPlatform 调 AttachAgent 并提供 worker token 认证；create-run 路径；Pi Worker runner 与模型步 HTTP。
