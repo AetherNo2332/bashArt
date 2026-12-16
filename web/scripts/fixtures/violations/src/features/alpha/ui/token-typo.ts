@@ -1,0 +1,1 @@
+export const surface = 'bg-[var(--bc-surface)] text-[var(--bc-foreground)] border-[var(--canvas-node-active)]'

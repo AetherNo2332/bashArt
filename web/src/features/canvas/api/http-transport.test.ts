@@ -1,0 +1,145 @@
+import { describe, expect, test } from 'bun:test'
+import { HttpError } from '../../../services/api/http'
+import { WireProtocolError, type WireChangeFrame, type WireView } from '../../../services/api/canvas'
+import {
+  createCanvasHttpTransport,
+  mapTransportError,
+  mapWireFrame,
+  mapWireReceipt,
+  mapWireView,
+  toWireCommand,
+} from './http-transport'
+import type { Command } from '../model/types'
+
+const wireView: WireView = {
+  canvasId: 'c1',
+  revision: 4,
+  nodes: [
+    {
+      id: 'n1',
+      type: 'text',
+      version: 2,
+      scopeId: null,
+      fields: { content: 'hi', x: 10, y: 20 },
+      runtime: { status: 'idle' },
+      slots: {},
+    },
+    {
+      id: 'n2',
+      type: 'image',
+      version: 1,
+      fields: { prompt: 'a cat', ratio: '16:9' },
+      settings: { ratio: '16:9', seed: 7 },
+      runtime: {},
+      slots: {},
+    },
+  ],
+  edges: [{ from: 'n1', to: 'n2', labels: ['参考图 1'] }],
+}
+
+const command: Command = {
+  surface: 'user',
+  opId: 'op-1',
+  baseRevision: 4,
+  creates: [],
+  deletes: [],
+  fieldWrites: [{ nodeId: 'n1', path: 'content', op: 'set', value: 'x', baseVersion: 2 }],
+  slots: [],
+}
+
+describe('wire → model 映射', () => {
+  test('按字段声明分 domain，key 保持扁平', () => {
+    const view = mapWireView(wireView)
+    const text = view.nodes[0]
+    const image = view.nodes[1]
+    expect(text?.fields['content']).toBe('hi')
+    expect(text?.fields['x']).toBe(10)
+    expect(text?.runtime['status']).toBe('idle')
+    expect(image?.fields['prompt']).toBe('a cat')
+    expect(image?.settings['ratio']).toBe('16:9')
+    expect(image?.settings['seed']).toBe(7)
+    expect('ratio' in (image?.fields ?? {})).toBe(false)
+    expect(view.edges[0]?.labels).toEqual(['参考图 1'])
+  })
+
+  test('未知类型保留 rawType，不猜测语义', () => {
+    const view = mapWireView({ ...wireView, nodes: [{ id: 'n9', type: 'hologram', fields: {} }] })
+    expect(view.nodes[0]?.type).toBe('unknown')
+    expect(view.nodes[0]?.rawType).toBe('hologram')
+  })
+
+  test('帧缺 revision 时保持 undefined（安装层据此阻断水位）', () => {
+    const frame: WireChangeFrame = {
+      cursor: 'r5',
+      final: true,
+      surface: 'user',
+      ops: [{ type: 'node.upsert', nodeId: 'n1', fields: { content: 'x' } }],
+    }
+    expect(mapWireFrame(frame).revision).toBeUndefined()
+  })
+
+  test('seq 可作 revision 的兼容位', () => {
+    const frame: WireChangeFrame = { cursor: 'r5', seq: 5, final: false, ops: [] }
+    expect(mapWireFrame(frame).revision).toBe(5)
+  })
+
+  test('未知变更 op 不被静默忽略', () => {
+    expect(() =>
+      mapWireFrame({ cursor: 'r5', revision: 5, ops: [{ type: 'node.teleport', nodeId: 'n1' }] }),
+    ).toThrow(WireProtocolError)
+  })
+
+  test('回执冲突区分 superseded 与结构冲突', () => {
+    const receipt = mapWireReceipt({
+      revision: 6,
+      changes: [],
+      conflicts: [
+        { type: 'superseded', nodeId: 'n1', path: 'content', serverVersion: 6, clientBaseVersion: 5 },
+        { type: 'scope_conflict', nodeId: 'n1' },
+      ],
+    })
+    expect(receipt.conflicts[0]?.type).toBe('superseded')
+    expect(receipt.conflicts[1]?.type).toBe('structure')
+  })
+
+  test('命令上送保持扁平 path，带 surface / opId / baseRevision', () => {
+    const wire = toWireCommand(command)
+    expect(wire.surface).toBe('user')
+    expect(wire.opId).toBe('op-1')
+    expect(wire.baseRevision).toBe(4)
+    expect(wire.fieldWrites?.[0]?.path).toBe('content')
+  })
+
+  test('reason 机器可读，UI 不解析 message', () => {
+    const mapped = mapTransportError(new HttpError(404, 'gone', 'entity_deleted'))
+    expect(mapped.reason).toBe('entity_deleted')
+    expect(mapTransportError(new HttpError(500, 'boom', 'weird_new_reason')).reason).toBe('unknown')
+  })
+
+  test('http transport 只做映射：read / apply / head', async () => {
+    const transport = createCanvasHttpTransport({
+      baseUrl: '/api',
+      client: {
+        async read() {
+          return wireView
+        },
+        async apply() {
+          return { revision: 5, changes: [], conflicts: [] }
+        },
+        async head() {
+          return { revision: 9 }
+        },
+        // eslint-disable-next-line require-yield
+        async *changes() {
+          return
+        },
+      },
+    })
+    const view = await transport.read('c1')
+    expect(view.revision).toBe(4)
+    const receipt = await transport.apply('c1', command)
+    expect(receipt.revision).toBe(5)
+    const head = await transport.head('c1')
+    expect(head.revision).toBe(9)
+  })
+})
