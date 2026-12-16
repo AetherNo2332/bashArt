@@ -176,3 +176,14 @@
 - VM3 容器 s4-agent-arch4：`go run ./scripts/arch --scope capability/agent` → **arch: OK (0 findings, no baseline, no exemptions)**；G6 migration-ownership 0（ownership.txt 已含 agent_sessions 等 12 行）。输出中 modules/* 的 observe 项是 advisory（非 finding），未改阈值/未加豁免。
 - 本次只同步集成基线与 ownership，未改我们的生产代码 → 复用既有 VM3 测试证据，未重跑。先前 store SQLite/PG、agentcontext/agentprofiles/tools/agentmemory 证据仍有效。
 - 注意到基线已含 A G1–G3：`api.ControlPlane.CancelTask`；`Module.ClaimScoped(consumerKind, capability, taskType, workerID, lease)`；`Module.RenewClaimed(ctx, lease, extend)`；Task 模板测试使用 consumerKind="agent"，capability="agent.run"/"agent.model_step"，taskType="agent_run"/"agent_model_step"。但 `ControlPlane` 没有 Agent 创建 Task 的入口、`TypeForCapability` 只认 text/image/video/audio；Run/模型步 Task 的生产创建路径需与 A/主控确认（T09/T27 前）。未改 A 任何文件。
+
+## B14：同步 ea248ce + T09 真实 Task 租约适配（tasklease）
+
+- 合入：`git merge --no-ff integration/s4-platform` → merge commit `60c8104`（integration ea248ce；含 A G1–G3 最终 API、ownership、P/C/D 检查点）。VM3 s4-agent-arch5：`go run ./scripts/arch --scope capability/agent` → OK 0 findings。
+- 新增 `backend/capability/agent/tasklease/tasklease.go(+test)`；`api.LeaseGrant` 增 `WorkerID,UserID,CancelRequested,ProviderCancelStatus`；`backend/assembly/agent.go` 增编译期断言 `var _ tasklease.Tasks = (*task.Module)(nil)`（唯一让 Task 具体类型满足消费方窄端口的地方）。
+- API：`ConsumerKind="agent"`；常量 `CapabilityRun="agent.run"`、`CapabilityModelStep="agent.model_step"`（taskType 确定性派生 `agent_run` / `agent_model_step`，未知 capability 在调用 Task 前 ErrInvalid）；`Tasks` 窄端口 = ClaimScoped/RenewClaimed/FenceClaimed（taskapi 类型）。
+  - `Claim(ctx, capability, workerID, ttl)`：调 `ClaimScoped(...)`；`task.ErrNoTask` → (zero,false,nil)；映射 LeaseGrant{LeaseID=Lease.TaskID,Fence=Lease.Epoch,RunID=Claim.Task.BusinessRef,WorkerID,UserID,ExpiresAt,GrantExpiresAt,AuthorizedMicrocredits,CancelRequested,ProviderCancelStatus}；若端口返回的 consumerKind/capability/taskType 不符 → task.ErrLeaseInvalid（防跨 family 误执行）。
+  - `Renew(ctx, grant, extend)`：只把 TaskID/WorkerID/Epoch 交给 `RenewClaimed`，保留 RunID，返回更新后的 LeaseGrant（含 CancelRequested/ProviderCancelStatus）；旧 epoch 的 ErrLeaseLost 原样上抛，不擅退/不重投。
+  - `Fence(ctx, grant)`：调 `FenceClaimed(taskID,workerID)`，epoch 必须与 presented 一致，否则 task.ErrLeaseInvalid。
+- VM3：go18 测试 PASS 但 arch G4 2 findings（包级可变 var RunScope/ModelStepScope 被禁）→ 改为 const CapabilityRun/CapabilityModelStep + taskTypeFor 纯函数派发；go19：`go test ./capability/agent/tasklease -count=1` → ok 0.005s；`go build ./assembly` OK；arch scope capability/agent → OK 0 findings（无豁免）。
+- T09 仍 in_progress：租约/取消/fence 适配已实现+VM3 证据；scheduler、Run 创建、定义/工具目录/能力快照冻结、停用账户/授权撤销的即停检查、旧租约接管后推进拒绝的端到端集成仍待后续（本轮只交真实 Task lease port 适配）。
