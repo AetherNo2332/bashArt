@@ -759,7 +759,7 @@ func TestModule_ReconcileMaterializesCutsAndComposesEpisode(t *testing.T) {
 		v.Status = "succeeded"
 		v.Resources = []api.TaskResource{{
 			ID: "res-" + j.ShotID, Kind: "video", ResourceID: "res-" + j.ShotID,
-			AssetID: "asset-" + j.ShotID, AssetVersion: 1, DurationMillis: 5000,
+			AssetID: "asset-" + j.ShotID, AssetVersion: 1,
 		}}
 		env.tasks.views[j.TaskID] = v
 		env.billing.orders[v.OrderID] = api.BillingOrder{OrderID: v.OrderID, Status: "settled", AmountMicrocredits: 100, ActualMicrocredits: 100}
