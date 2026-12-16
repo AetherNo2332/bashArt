@@ -551,7 +551,29 @@ func (m *dramaModule) invalidateEpisode(ctx context.Context, ep *api.Episode, st
 	if err := m.store.SaveEpisode(ctx, *ep, expected); err != nil {
 		return err
 	}
-	return m.store.MarkCutsStale(ctx, ep.ID, shotID, now)
+	if err := m.store.MarkCutsStale(ctx, ep.ID, shotID, now); err != nil {
+		return err
+	}
+	return m.reopenCompletedWork(ctx, ep.WorkID, now)
+}
+
+// reopenCompletedWork moves a completed work back to running when a later
+// edit or restart invalidates an episode, so the new version can be produced
+// and confirmed again without a manual status reset.
+func (m *dramaModule) reopenCompletedWork(ctx context.Context, workID string, now time.Time) error {
+	w, err := m.store.Work(ctx, workID)
+	if err != nil {
+		return err
+	}
+	if w.Status != api.WorkCompleted {
+		return nil
+	}
+	expected := w.Revision
+	w.Status = api.WorkRunning
+	w.Phase = "produce"
+	w.Revision++
+	w.UpdatedAt = now
+	return m.store.SaveWork(ctx, w, expected)
 }
 
 func (m *dramaModule) invalidateWork(ctx context.Context, w api.Work, change string, now time.Time) error {
@@ -1339,6 +1361,21 @@ func (m *dramaModule) StartWork(ctx context.Context, caller api.Caller, workID s
 	case api.WorkRunning:
 		return w, nil
 	case api.WorkDraft, api.WorkPaused:
+	case api.WorkCompleted:
+		episodes, listErr := m.store.Episodes(ctx, w.ID)
+		if listErr != nil {
+			return api.Work{}, listErr
+		}
+		allDone := len(episodes) > 0
+		for _, ep := range episodes {
+			if ep.Status != api.EpisodeDone {
+				allDone = false
+				break
+			}
+		}
+		if allDone {
+			return api.Work{}, fmt.Errorf("%w: a completed work has no open episode to start", api.ErrInvalidTransition)
+		}
 	default:
 		return api.Work{}, fmt.Errorf("%w: a %s work cannot start", api.ErrInvalidTransition, w.Status)
 	}
@@ -1442,6 +1479,9 @@ func (m *dramaModule) RestartEpisode(ctx context.Context, caller api.Caller, wor
 		return api.Episode{}, err
 	}
 	if err := m.store.MarkCutsStale(ctx, ep.ID, "", now); err != nil {
+		return api.Episode{}, err
+	}
+	if err := m.reopenCompletedWork(ctx, ep.WorkID, now); err != nil {
 		return api.Episode{}, err
 	}
 	return ep, nil
