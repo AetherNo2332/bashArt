@@ -1043,8 +1043,26 @@ func (m *dramaModule) RecordCut(ctx context.Context, caller api.Caller, req api.
 	if err != nil {
 		return api.Cut{}, err
 	}
-	if err := m.store.MarkCutsStale(ctx, ep.ID, req.ShotID, now); err != nil {
-		return api.Cut{}, err
+	if req.Kind == api.CutClip {
+		if err := m.store.MarkCutsStale(ctx, ep.ID, req.ShotID, now); err != nil {
+			return api.Cut{}, err
+		}
+	} else {
+		// A new final cut only supersedes the previous final cut; the clips it
+		// was assembled from stay current.
+		existingCuts, err := m.store.Cuts(ctx, ep.ID)
+		if err != nil {
+			return api.Cut{}, err
+		}
+		for i := range existingCuts {
+			if existingCuts[i].Kind == api.CutFinal && existingCuts[i].State == api.CutCurrent {
+				existingCuts[i].State = api.CutStale
+				existingCuts[i].UpdatedAt = now
+				if err := m.store.UpsertCut(ctx, existingCuts[i]); err != nil {
+					return api.Cut{}, err
+				}
+			}
+		}
 	}
 	cut := api.Cut{
 		ID: id, WorkID: w.ID, EpisodeID: ep.ID, ShotID: req.ShotID, Kind: req.Kind, AssetID: req.AssetID,

@@ -387,6 +387,22 @@ func TestModule_VersioningConfirmationAndCuts(t *testing.T) {
 	if eps[0].Stage != api.StageDone || eps[0].Status != api.EpisodeDone {
 		t.Fatalf("episode must be done after readable final cut, got %+v", eps[0])
 	}
+	afterFinal, err := env.m.EpisodeContext(ctx, owner, w.ID, ep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clipCurrent, finalCurrent := false, false
+	for _, c := range afterFinal.Cuts {
+		if c.Kind == api.CutClip && c.State == api.CutCurrent {
+			clipCurrent = true
+		}
+		if c.Kind == api.CutFinal && c.State == api.CutCurrent {
+			finalCurrent = true
+		}
+	}
+	if !clipCurrent || !finalCurrent {
+		t.Fatalf("recording a final cut must keep clips current and add a current final cut: %+v", afterFinal.Cuts)
+	}
 
 	// A later script change preserves the all cuts but marks them stale.
 	if _, err := env.m.SaveScript(ctx, owner, api.SaveScriptRequest{WorkID: w.ID, EpisodeID: ep.ID, Content: "新剧本"}); err != nil {
