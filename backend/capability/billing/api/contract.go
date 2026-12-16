@@ -84,6 +84,9 @@ type Quoter interface {
 // error, never a silent write.
 type OrderManager interface {
 	// Reserve places a hold: available -> reserved, and records order_reserve.
+	// When ReserveRequest.Then is set, it runs last inside that same store
+	// transaction, after the order and hold are written; see ReserveRequest.Then
+	// for the rollback and replay rules.
 	Reserve(ctx context.Context, req ReserveRequest) (Order, error)
 	// MarkRunning records that the provider accepted the work.
 	MarkRunning(ctx context.Context, orderID, providerReqID string) (Order, error)
@@ -295,6 +298,27 @@ type ReserveRequest struct {
 	CachedTokenPriceMicrocredits     big.Int
 	CacheWriteTokenPriceMicrocredits big.Int
 	UnitPriceMicrocredits            big.Int
+	// Then, when non-nil, runs inside the reserve transaction after the order
+	// row and its order_reserve hold are written and before the transaction
+	// commits. The billing store owns that transaction and hands the callback
+	// the open tx.Tx; the callback writes through that handle only and must not
+	// begin, commit or roll back. Statements reach the driver verbatim, so the
+	// callback rebinds its own SQL for the live dialect.
+	//
+	// A non-nil error from Then aborts the reserve: the order, the hold ledger
+	// entry and every write the callback made (including DDL) are rolled back
+	// together and Reserve returns an error. A reserve rejected before the
+	// write (validation, insufficient credits, ...) never runs Then.
+	//
+	// Then runs only when this call creates the order. A replay of the same
+	// (UserID, IdempotencyKey) returns the stored Order, writes nothing and
+	// does not run Then. A consumer must therefore distinguish "this call
+	// wrote" from "this call replayed": keep a local bool set inside Then (or
+	// observe a write it made there), and on replay reload its own row by the
+	// same idempotency key and compare the request fingerprint. Do not treat
+	// the second call with that key as a new write, and do not infer replay
+	// from the returned Order, which is the stored order in both cases.
+	Then func(tx.Tx) error
 }
 
 // SettleRequest reports the measured usage of one order. The caller sends

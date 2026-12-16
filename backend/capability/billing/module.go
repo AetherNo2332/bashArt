@@ -201,6 +201,7 @@ func (m *Module) Reserve(ctx context.Context, req api.ReserveRequest) (api.Order
 	cmd.CachedTokenPriceMicrocredits = req.CachedTokenPriceMicrocredits
 	cmd.CacheWriteTokenPriceMicrocredits = req.CacheWriteTokenPriceMicrocredits
 	cmd.UnitPriceMicrocredits = req.UnitPriceMicrocredits
+	cmd.Then = req.Then
 	return m.orders.Apply(ctx, cmd)
 }
 
