@@ -214,7 +214,14 @@ func TestPlatform_CritiqueProductionFlow(t *testing.T) {
 			}
 			if view.Review.Status == critiqueapi.ReviewFailed || view.Review.Status == critiqueapi.ReviewCanceled ||
 				view.Review.Status == critiqueapi.ReviewStale {
-				t.Fatalf("critique flow ended %q: %s", view.Review.Status, rec.Body.String())
+				diag := ""
+				if len(view.Steps) > 0 && view.Steps[0].TaskID != "" {
+					var status, stage, errorText string
+					_ = g.db.QueryRowContext(ctx, `SELECT status, stage, error_text FROM tasks WHERE id = ?`, view.Steps[0].TaskID).
+						Scan(&status, &stage, &errorText)
+					diag = fmt.Sprintf("; first task status=%q stage=%q error=%q", status, stage, errorText)
+				}
+				t.Fatalf("critique flow ended %q: %s%s", view.Review.Status, rec.Body.String(), diag)
 			}
 		}
 		if time.Now().After(deadline) {
