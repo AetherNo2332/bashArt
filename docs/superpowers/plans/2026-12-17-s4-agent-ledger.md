@@ -35,3 +35,37 @@
 ## 复用规则
 
 同实现/依赖/环境/用例的既有结果直接引用本台账；修复只复跑受影响用例。集中审查最多一轮（T37），现在不做逐任务 review。
+
+## B2（VM3 验证）：T14/T15 骨架 + Task 适配可行性
+
+| 批 | 任务 | 状态 | 改动 | 证据 | 阻塞与下一步 |
+| --- | --- | --- | --- | --- | --- |
+| B2 | T14（部分） | 已实现并 VM3 验证 `worker/session.ts`、`worker/event-scheduler.ts`、`worker/config.ts`；`server.ts` 待 T21 串起 | 无配置不领取（readWorkerConfig→null）、配置不全显式报错且不泄漏 token；并发/预占/分组/drain；空队列按 retry_after_ms 或 wake 等待不忙轮询；领取失败归还预占 | VM3 node:22.19.0-alpine：typecheck + 5 个测试文件 25/25 PASS（见下） | `server.ts` 接入在 T16–T21 后；真实租约依赖 A |
+| B2 | T15（骨架） | 已实现 `worker/lease.ts`（续租定时、AbortSignal、retryable/stop 分类、停止清理），用 fake bridge 单测；**真租约集成暂缓** | LeaseKeeper：到期 abort lease_lost、cancel_requested abort canceled、stop 清 timer、可重试失败 TTL 内退避重试 | VM3 node lease.test.ts 5/5 PASS | 生产续租需 Task api RenewClaimed（TASK-G2），A 未满足时不做生产接线 |
+| B2 | T16–T21 | 待做 | 下一步：T16 会话恢复/历史/系统提示；T17 Pi 会话执行入口；T18 model-step 流适配；T20 compaction/checkpoint；T21 server 串起调度与 runner | — | T19 依赖 T11(A)；T15 真租约待 A |
+
+### B2 · VM3 测试环境（隔离，可复用）
+
+- 主机：`192.168.90.200`（`myserver`，user `kemove`）；只读探测确认无 bashart 工作树、默认 PATH 无 go/node；docker 可用。
+- 隔离目录：`/home/kemove/s4-agent-vm3-20261217/{src,gocache,gomod,gopath,npm,go-dl}`；源码由 `git archive HEAD` 打包 `scp` 上传到 `src.tar.gz` 后解到 `src/`（不是 git 仓库，只用于测试）。
+- Go 工具链：官方 `golang:1.25` 镜像 + 挂载 `/home/kemove/s4-agent-vm3-20261217/go-dl/go`（从 golang.google.cn 下载的 go1.26.0 linux-amd64 解包）到 `/usr/local/go`；`GOTOOLCHAIN=local`。直接 `golang:1.25` 走 GOTOOLCHAIN=auto 下载 go1.26 在本机网速下 15 分钟未完成（已 kill 该容器），故改用镜像下载 tarball。
+- Node：`node:22.19.0-alpine` 独立容器，`/root/.npm` 用隔离缓存；首次 `npm ci` 成功（212 packages，19s），后续直接 build/test。
+- 运行方式：`docker run --rm --name s4-agent-... -v <isodir>/src:/src -w /src/agent ... node:22.19.0-alpine sh -c "npm run typecheck && npm run build && node --test ..."`；Go：`docker run --rm ... -e GOTOOLCHAIN=local ... golang:1.25 sh -c "go version && go test ..."`。全部 `--rm` 独立命名容器，未动 VM3 上既有服务/容器/数据库。
+
+### B2 测试命令与结果（VM3）
+
+- 目录 `/home/kemove/s4-agent-vm3-20261217/src/agent`（容器 `s4-agent-node4`）：
+  - `npm run typecheck` → PASS
+  - `npm run build && node --test --test-timeout=30000 dist/test/protocol.test.js dist/test/bridge.test.js dist/test/runtime-config.test.js dist/test/worker-session.test.js dist/test/lease.test.js`
+  - 结果：tests 25 / pass 25 / fail 0 / cancelled 0 / skipped 0（duration 719ms）。覆盖：协议 4、bridge 6、runtime-config 4、worker-session 6、lease 5。
+- 目录 `/home/kemove/s4-agent-vm3-20261217/src/backend`（容器 `s4-agent-go2`，`go version go1.26.0 linux/amd64`）：
+  - `go test ./foundation/agentprotocol -run "TestSharedCasesValidate|TestErrorTaxonomy|TestValidateRejectsMalformedBytes|TestValidateBounded" -count=1 -v`
+  - 结果：4/4 PASS，`ok bashart/backend/foundation/agentprotocol 0.012s`
+- 修复记录（只复测受影响项）：TS 首轮 typecheck 因 FakeTimers.now 字段与方法冲突、deferred<void> 类型、Map gate 类型失败；第二轮 worker-session 两处断言（queued 计数应为 2/3、failed-claim 用例显式 pollIntervalMs=10）失败。修复后仅重跑 VM3 同一 TS 测试文件集 → 25/25 PASS；未重跑 Go（无 Go 改动）。首轮失败的具体原因均在测试代码，不在生产代码。
+- 本地历史：B1 的 Go/TS 本地结果保留为本地证据（按纠正要求不补跑）；后续测试全走 VM3。
+
+### B2 随之核对到的 Task 适配缺口（详见 `docs/superpowers/plans/2026-12-17-s4-task-adapter-feasibility.md`）
+
+- `store.ClaimNext` SQL 未按 consumer/capability 过滤且 `assembly/workbench_worker.go:119` 也调用无范围 `ClaimNext` ⇒ **双向隔离**必须由 Task 所有者做，过滤须在 SQL `LIMIT 50` 之前，否则饥饿。
+- 缺 `api` 级 fenced renew / owner 取消；Run 租约与模型步 Task 租约未区分；`FailClaimed` 的 40 分钟仅是 Billing 扫描资格非必退；`CompleteClaimed` = Settle 成功 → FinishTask，两者间中断须恢复幂等（不能重复 Settle）。
+- A 未满足：只做契约/设计/测试骨架；T15 真租约与依赖 A 的生产接线暂缓。
