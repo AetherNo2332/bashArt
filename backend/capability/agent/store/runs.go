@@ -430,3 +430,48 @@ func (s *S) FinishRun(ctx context.Context, userID, runID, status string) error {
 		return err
 	})
 }
+
+// DispatchableMessage is one queued message whose session is ready for a
+// dispatcher: queued, owning a queue with no active run, queue not paused (or
+// the message is promoted), and the session is neither archived nor deleted.
+type DispatchableMessage struct {
+	UserID          string
+	SessionID       string
+	MessageID       string
+	QueueRevision   int64
+	MessageRevision int64
+	Promoted        bool
+}
+
+// NextDispatchableMessages returns the oldest ready queued messages across all
+// owners for the scheduler. The dispatcher still claims each via
+// ClaimQueuedMessage(queue revision)/StartRunForMessage, which re-check all CAS
+// conditions.
+func (s *S) NextDispatchableMessages(ctx context.Context, limit int) ([]DispatchableMessage, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := s.db.Query(ctx, s.sql(`SELECT m.user_id, m.session_id, m.id, q.revision, m.revision, m.promoted
+ FROM agent_messages m
+ JOIN agent_session_queues q ON q.session_id=m.session_id AND q.user_id=m.user_id
+ JOIN agent_sessions s ON s.id=m.session_id AND s.user_id=m.user_id
+ WHERE m.status='queued' AND COALESCE(q.active_run_id,'')='' AND (q.paused=FALSE OR m.promoted=TRUE)
+   AND s.deleted_at IS NULL AND s.archived_at IS NULL
+ ORDER BY m.promoted DESC, m.created_at ASC, m.id ASC LIMIT ?`), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]DispatchableMessage, 0)
+	for rows.Next() {
+		var d DispatchableMessage
+		if err := rows.Scan(&d.UserID, &d.SessionID, &d.MessageID, &d.QueueRevision, &d.MessageRevision, &d.Promoted); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}

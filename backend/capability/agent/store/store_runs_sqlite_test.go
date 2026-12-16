@@ -235,3 +235,47 @@ func TestFinishRunTerminalOnceAndReleasesQueue(t *testing.T) {
 		t.Fatalf("cross-owner FinishRun: %v", err)
 	}
 }
+
+func TestNextDispatchableMessagesSchedulerRead(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	sent, err := s.SendFirst(ctx, firstSend("alice", "dispatch-1", "dispatch-fp-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.NextDispatchableMessages(ctx, 10)
+	if err != nil || len(list) != 1 || list[0].SessionID != sent.SessionID || list[0].MessageID == "" || list[0].UserID != "alice" {
+		t.Fatalf("ready list = %+v %v", list, err)
+	}
+	q, msgs, _ := s.GetQueue(ctx, "alice", sent.SessionID)
+	if list[0].QueueRevision != q.Revision || list[0].MessageID != msgs[0].ID {
+		t.Fatalf("queue revision/message mismatch: %+v q=%+v", list[0], q)
+	}
+	// Pausing hides an ordinary queued message.
+	if _, err := s.UpdateQueue(ctx, "alice", sent.SessionID, q.Revision, boolPtr(true), ""); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.NextDispatchableMessages(ctx, 10); err != nil || len(list) != 0 {
+		t.Fatalf("paused queue still dispatchable: %+v %v", list, err)
+	}
+	// Resume then claim: once claimed the message is no longer dispatchable.
+	q2, _, _ := s.GetQueue(ctx, "alice", sent.SessionID)
+	if _, err := s.UpdateQueue(ctx, "alice", sent.SessionID, q2.Revision, boolPtr(false), ""); err != nil {
+		t.Fatal(err)
+	}
+	q3, msgs3, _ := s.GetQueue(ctx, "alice", sent.SessionID)
+	claimed, err := s.ClaimQueuedMessage(ctx, "alice", sent.SessionID, msgs3[0].ID, q3.Revision)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	run, err := s.StartRunForMessage(ctx, "alice", sent.SessionID, claimed.ID, Run{ID: "run_dispatch_01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = run
+	if list, err := s.NextDispatchableMessages(ctx, 10); err != nil || len(list) != 0 {
+		t.Fatalf("claimed/running message still dispatchable: %+v %v", list, err)
+	}
+}
+
+func boolPtr(v bool) *bool { return &v }

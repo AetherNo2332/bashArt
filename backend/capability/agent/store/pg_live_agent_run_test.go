@@ -113,3 +113,16 @@ func TestPG_Live_AgentFinishRunTerminalOnce(t *testing.T) {
 		t.Fatal("conflicting terminal must fail")
 	}
 }
+
+func TestPG_Live_AgentDispatchableMessages(t *testing.T) {
+	s, _, _ := openPGAgentStore(t)
+	ctx := context.Background()
+	sent, err := s.SendFirst(ctx, firstSend("alice", "pg-dispatch-1", "pg-dispatch-fp-1"))
+	if err != nil {
+		t.Fatalf("SendFirst: %v", err)
+	}
+	list, err := s.NextDispatchableMessages(ctx, 10)
+	if err != nil || len(list) != 1 || list[0].SessionID != sent.SessionID || list[0].UserID != "alice" {
+		t.Fatalf("dispatchable = %+v %v", list, err)
+	}
+}
