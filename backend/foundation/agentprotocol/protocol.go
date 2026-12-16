@@ -85,6 +85,14 @@ const (
 	// CodeInvalidErrorClass is returned when an error frame's class contradicts
 	// the frozen class of its code.
 	CodeInvalidErrorClass = "invalid_error_class"
+	// Recovery-ledger validation codes (all stop).
+	CodeDuplicateID      = "duplicate_id"
+	CodeBrokenLink       = "broken_link"
+	CodeToolCallMismatch = "tool_call_mismatch"
+	CodeStaleCheckpoint  = "stale_checkpoint"
+
+	// RecoveryFormat is the frozen format tag of snapshot.recovery.
+	RecoveryFormat = "agent-recovery/v1"
 )
 
 var retryable = map[string]bool{
@@ -104,7 +112,8 @@ func ClassOf(code string) string {
 		CodeForbidden, CodeRunNotFound, CodeLeaseLost, CodeCanceled, CodeDuplicateStepMismatch,
 		CodeApprovalPending, CodeBudgetExhausted, CodeScopeNotEnabled, CodeDefinitionMismatch,
 		CodePermissionDenied, CodeInternal, CodeMissingField, CodeInvalidType,
-		CodeInvalidValue, CodeInvalidErrorClass:
+		CodeInvalidValue, CodeInvalidErrorClass, CodeDuplicateID, CodeBrokenLink,
+		CodeToolCallMismatch, CodeStaleCheckpoint:
 		return ClassStop
 	}
 	return ""
@@ -448,6 +457,341 @@ func validateScope(raw json.RawMessage) error {
 	return err
 }
 
+// ---- recovery ledger (snapshot.recovery) ----
+//
+// The recovery object is the single source for reconstructing a session's
+// active branch. snapshot.history stays a display projection only.
+
+type recoveryEntryInfo struct {
+	id       string
+	parent   string
+	role     string
+	calls    []string
+	toolCall string
+	message  string
+}
+
+func nullableID(raw json.RawMessage, key string) (string, error) {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return "", nil
+	}
+	s, err := decodeString(raw, key)
+	if err != nil {
+		return "", err
+	}
+	if !validID(s) {
+		return "", fail(CodeInvalidValue, "%s is not a valid id", key)
+	}
+	return s, nil
+}
+
+func optID(m map[string]json.RawMessage, key string) (string, error) {
+	raw, ok := m[key]
+	if !ok {
+		return "", nil
+	}
+	s, err := decodeString(raw, key)
+	if err != nil {
+		return "", err
+	}
+	if !validID(s) {
+		return "", fail(CodeInvalidValue, "%s is not a valid id", key)
+	}
+	return s, nil
+}
+
+func validateContentParts(items []json.RawMessage) error {
+	for _, item := range items {
+		part, err := decodeObject(item, "content[]")
+		if err != nil {
+			return err
+		}
+		typ, err := enumField(part, "type", "text", "asset")
+		if err != nil {
+			return err
+		}
+		switch typ {
+		case "text":
+			if err := verifyKeys(part, []string{"type", "text"}); err != nil {
+				return err
+			}
+			if _, err := stringField(part, "text"); err != nil {
+				return err
+			}
+		case "asset":
+			if err := verifyKeys(part, []string{"type", "ref", "version", "kind"}, "mime_type", "alt"); err != nil {
+				return err
+			}
+			if _, err := idField(part, "ref"); err != nil {
+				return err
+			}
+			if _, err := stringField(part, "version"); err != nil {
+				return err
+			}
+			if _, err := enumField(part, "kind", "image", "video", "audio", "file"); err != nil {
+				return err
+			}
+			if _, err := optString(part, "mime_type"); err != nil {
+				return err
+			}
+			if _, err := optString(part, "alt"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateRecovery(raw json.RawMessage) error {
+	r, err := decodeObject(raw, "recovery")
+	if err != nil {
+		return err
+	}
+	if err := verifyKeys(r, []string{"format", "entries", "leaf_id", "injected_message_ids", "confirmed_seq"}, "checkpoint"); err != nil {
+		return err
+	}
+	format, err := stringField(r, "format")
+	if err != nil {
+		return err
+	}
+	if format != RecoveryFormat {
+		return fail(CodeInvalidValue, "recovery.format must be %q", RecoveryFormat)
+	}
+	entriesRaw, err := arrayField(r, "entries")
+	if err != nil {
+		return err
+	}
+	entries := map[string]recoveryEntryInfo{}
+	for _, item := range entriesRaw {
+		e, err := decodeObject(item, "recovery.entries[]")
+		if err != nil {
+			return err
+		}
+		role, err := enumField(e, "role", "user", "assistant", "tool", "injected")
+		if err != nil {
+			return err
+		}
+		switch role {
+		case "user", "injected":
+			if err := verifyKeys(e, []string{"id", "parent_id", "run_id", "role", "content"}, "message_id"); err != nil {
+				return err
+			}
+		case "assistant":
+			if err := verifyKeys(e, []string{"id", "parent_id", "run_id", "role", "content", "tool_calls"}); err != nil {
+				return err
+			}
+		case "tool":
+			if err := verifyKeys(e, []string{"id", "parent_id", "run_id", "role", "content", "tool_call_id", "name", "is_error"}, "receipt_id"); err != nil {
+				return err
+			}
+		}
+		id, err := idField(e, "id")
+		if err != nil {
+			return err
+		}
+		if _, ok := entries[id]; ok {
+			return fail(CodeDuplicateID, "duplicate recovery entry id %q", id)
+		}
+		parent, err := nullableID(e["parent_id"], "parent_id")
+		if err != nil {
+			return err
+		}
+		if _, err := idField(e, "run_id"); err != nil {
+			return err
+		}
+		content, err := decodeArray(e["content"], "content")
+		if err != nil {
+			return err
+		}
+		if err := validateContentParts(content); err != nil {
+			return err
+		}
+		info := recoveryEntryInfo{id: id, parent: parent, role: role}
+		switch role {
+		case "user", "injected":
+			msg, err := optID(e, "message_id")
+			if err != nil {
+				return err
+			}
+			info.message = msg
+		case "assistant":
+			calls, err := arrayField(e, "tool_calls")
+			if err != nil {
+				return err
+			}
+			for _, ci := range calls {
+				c, err := decodeObject(ci, "tool_calls[]")
+				if err != nil {
+					return err
+				}
+				if err := verifyKeys(c, []string{"call_id", "name", "args"}, "receipt_id"); err != nil {
+					return err
+				}
+				callID, err := idField(c, "call_id")
+				if err != nil {
+					return err
+				}
+				if _, err := idField(c, "name"); err != nil {
+					return err
+				}
+				if _, err := decodeObject(c["args"], "args"); err != nil {
+					return err
+				}
+				if _, err := optID(c, "receipt_id"); err != nil {
+					return err
+				}
+				info.calls = append(info.calls, callID)
+			}
+		case "tool":
+			callID, err := idField(e, "tool_call_id")
+			if err != nil {
+				return err
+			}
+			info.toolCall = callID
+			if _, err := idField(e, "name"); err != nil {
+				return err
+			}
+			if _, err := boolField(e, "is_error"); err != nil {
+				return err
+			}
+			if _, err := optID(e, "receipt_id"); err != nil {
+				return err
+			}
+		}
+		entries[id] = info
+	}
+
+	// Every persisted entry's parent must exist, even for branches that are
+	// not active: a dangling link is corrupt recovery data, never "end of chain".
+	for _, e := range entries {
+		if e.parent != "" {
+			if _, ok := entries[e.parent]; !ok {
+				return fail(CodeBrokenLink, "parent_id %q does not exist", e.parent)
+			}
+		}
+	}
+
+	leaf := ""
+	if raw, ok := r["leaf_id"]; !ok {
+		return fail(CodeMissingField, `missing field "leaf_id"`)
+	} else {
+		leaf, err = nullableID(raw, "leaf_id")
+		if err != nil {
+			return err
+		}
+	}
+	branch := make([]recoveryEntryInfo, 0, len(entries))
+	if leaf != "" {
+		if _, ok := entries[leaf]; !ok {
+			return fail(CodeBrokenLink, "leaf_id %q is not an entry", leaf)
+		}
+		seen := map[string]bool{}
+		cur := leaf
+		for cur != "" {
+			if seen[cur] {
+				return fail(CodeBrokenLink, "recovery parent cycle at %q", cur)
+			}
+			en, ok := entries[cur]
+			if !ok {
+				return fail(CodeBrokenLink, "parent_id %q does not exist", cur)
+			}
+			seen[cur] = true
+			branch = append(branch, en)
+			cur = en.parent
+		}
+		for i, j := 0, len(branch)-1; i < j; i, j = i+1, j-1 {
+			branch[i], branch[j] = branch[j], branch[i]
+		}
+	}
+
+	// Tool pairing is validated only on the active branch: discarded sibling
+	// branches may legitimately reuse a call id on a retry.
+	definedCalls := map[string]bool{}
+	resultSeen := map[string]bool{}
+	branchMessage := map[string]bool{}
+	onBranch := map[string]bool{}
+	for _, e := range branch {
+		onBranch[e.id] = true
+		if e.message != "" {
+			branchMessage[e.message] = true
+		}
+		switch e.role {
+		case "assistant":
+			for _, callID := range e.calls {
+				if definedCalls[callID] {
+					return fail(CodeDuplicateID, "duplicate tool call id %q on the active branch", callID)
+				}
+				definedCalls[callID] = true
+			}
+		case "tool":
+			if !definedCalls[e.toolCall] {
+				return fail(CodeToolCallMismatch, "tool result %q has no matching call on the active branch", e.toolCall)
+			}
+			if resultSeen[e.toolCall] {
+				return fail(CodeDuplicateID, "duplicate tool result for call %q", e.toolCall)
+			}
+			resultSeen[e.toolCall] = true
+		}
+	}
+
+	injRaw, err := arrayField(r, "injected_message_ids")
+	if err != nil {
+		return err
+	}
+	injected := map[string]bool{}
+	for _, item := range injRaw {
+		id, err := decodeString(item, "injected_message_ids[]")
+		if err != nil {
+			return err
+		}
+		if !validID(id) {
+			return fail(CodeInvalidValue, "injected_message_ids[] is not a valid id")
+		}
+		if injected[id] {
+			return fail(CodeDuplicateID, "duplicate injected message id %q", id)
+		}
+		injected[id] = true
+		if !branchMessage[id] {
+			return fail(CodeInvalidValue, "injected message id %q is not a user/injected entry on the active branch", id)
+		}
+	}
+
+	confirmedSeq, err := intField(r, "confirmed_seq", 0, 1<<50)
+	if err != nil {
+		return err
+	}
+	if rawCP, ok := r["checkpoint"]; ok && !bytes.Equal(bytes.TrimSpace(rawCP), []byte("null")) {
+		cp, err := decodeObject(rawCP, "checkpoint")
+		if err != nil {
+			return err
+		}
+		if err := verifyKeys(cp, []string{"id", "summary", "through_entry_id", "confirmed_seq"}); err != nil {
+			return err
+		}
+		if _, err := idField(cp, "id"); err != nil {
+			return err
+		}
+		if _, err := stringField(cp, "summary"); err != nil {
+			return err
+		}
+		through, err := idField(cp, "through_entry_id")
+		if err != nil {
+			return err
+		}
+		cpSeq, err := intField(cp, "confirmed_seq", 0, 1<<50)
+		if err != nil {
+			return err
+		}
+		if !onBranch[through] {
+			return fail(CodeStaleCheckpoint, "checkpoint through_entry_id %q is not on the active branch", through)
+		}
+		if cpSeq > confirmedSeq {
+			return fail(CodeStaleCheckpoint, "checkpoint confirmed_seq %d is ahead of recovery.confirmed_seq %d", cpSeq, confirmedSeq)
+		}
+	}
+	return nil
+}
+
 var validators = map[string]func(map[string]json.RawMessage) error{
 	TypeClaimRequest: func(m map[string]json.RawMessage) error {
 		if err := verifyKeys(m, []string{"type", "protocol", "worker_id", "slots_free"}); err != nil {
@@ -536,7 +880,7 @@ var validators = map[string]func(map[string]json.RawMessage) error{
 		if err != nil {
 			return err
 		}
-		if err := verifyKeys(s, []string{"run_id", "session_id", "definition_id", "definition_version", "scope", "owner_user_id", "status", "model", "input", "history", "tools", "budget", "cancel_requested"}); err != nil {
+		if err := verifyKeys(s, []string{"run_id", "session_id", "definition_id", "definition_version", "scope", "owner_user_id", "status", "model", "input", "history", "tools", "budget", "cancel_requested"}, "recovery"); err != nil {
 			return err
 		}
 		for _, k := range []string{"run_id", "session_id", "owner_user_id"} {
@@ -643,8 +987,13 @@ var validators = map[string]func(map[string]json.RawMessage) error{
 		if _, err := intField(budget, "max_cost_microcredits", 0, 1<<50); err != nil {
 			return err
 		}
-		_, err = boolField(s, "cancel_requested")
-		return err
+		if _, err = boolField(s, "cancel_requested"); err != nil {
+			return err
+		}
+		if raw, ok := s["recovery"]; ok {
+			return validateRecovery(raw)
+		}
+		return nil
 	},
 	TypeModelStepRequest: func(m map[string]json.RawMessage) error {
 		if err := verifyKeys(m, []string{"type", "protocol", "lease", "step_id", "step_index", "request"}); err != nil {

@@ -116,6 +116,66 @@
         "approval": {"enum": ["none", "always", "by_policy"]}
       }
     },
+    "content_part": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["type", "text"], "properties": {"type": {"const": "text"}, "text": {"type": "string", "minLength": 1}}},
+        {"type": "object", "additionalProperties": false, "required": ["type", "ref", "version", "kind"], "properties": {"type": {"const": "asset"}, "ref": {"$ref": "#/$defs/id"}, "version": {"type": "string", "minLength": 1}, "kind": {"enum": ["image", "video", "audio", "file"]}, "mime_type": {"type": "string", "minLength": 1}, "alt": {"type": "string", "minLength": 1}}}
+      ]
+    },
+    "recovery_tool_call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call_id", "name", "args"],
+      "properties": {
+        "call_id": {"$ref": "#/$defs/id"},
+        "name": {"$ref": "#/$defs/id"},
+        "args": {"type": "object"},
+        "receipt_id": {"$ref": "#/$defs/id"}
+      }
+    },
+    "recovery_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "role=user|injected requires content(+optional message_id); role=assistant requires content+tool_calls; role=tool requires content+tool_call_id+name+is_error(+optional receipt_id).",
+      "required": ["id", "parent_id", "run_id", "role", "content"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "parent_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "run_id": {"$ref": "#/$defs/id"},
+        "role": {"enum": ["user", "assistant", "tool", "injected"]},
+        "content": {"type": "array", "items": {"$ref": "#/$defs/content_part"}},
+        "message_id": {"$ref": "#/$defs/id"},
+        "tool_calls": {"type": "array", "items": {"$ref": "#/$defs/recovery_tool_call"}},
+        "tool_call_id": {"$ref": "#/$defs/id"},
+        "name": {"$ref": "#/$defs/id"},
+        "is_error": {"type": "boolean"},
+        "receipt_id": {"$ref": "#/$defs/id"}
+      }
+    },
+    "recovery_checkpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "summary", "through_entry_id", "confirmed_seq"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "summary": {"type": "string", "minLength": 1},
+        "through_entry_id": {"$ref": "#/$defs/id"},
+        "confirmed_seq": {"type": "integer", "minimum": 0}
+      }
+    },
+    "recovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "entries", "leaf_id", "injected_message_ids", "confirmed_seq"],
+      "properties": {
+        "format": {"const": "agent-recovery/v1"},
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/recovery_entry"}},
+        "leaf_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "injected_message_ids": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "confirmed_seq": {"type": "integer", "minimum": 0},
+        "checkpoint": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/recovery_checkpoint"}]}
+      }
+    },
     "claim_request": {
       "type": "object",
       "additionalProperties": false,
@@ -267,7 +327,8 @@
                 "max_cost_microcredits": {"type": "integer", "minimum": 0}
               }
             },
-            "cancel_requested": {"type": "boolean"}
+            "cancel_requested": {"type": "boolean"},
+            "recovery": {"$ref": "#/$defs/recovery"}
           }
         }
       }
@@ -521,7 +582,7 @@
             "forbidden", "run_not_found", "lease_lost", "canceled",
             "duplicate_step_mismatch", "approval_pending", "budget_exhausted",
             "scope_not_enabled", "definition_mismatch", "permission_denied", "internal",
-            "missing_field", "invalid_type", "invalid_value", "invalid_error_class"
+            "missing_field", "invalid_type", "invalid_value", "invalid_error_class", "duplicate_id", "broken_link", "tool_call_mismatch", "stale_checkpoint"
           ]
         },
         "class": {"enum": ["retryable", "stop"]},

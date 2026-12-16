@@ -4,6 +4,7 @@
 
 export const PROTOCOL = "agentprotocol/v1";
 export const MAX_FRAME_BYTES = 4 << 20;
+export const RECOVERY_FORMAT = "agent-recovery/v1";
 
 export const CLASS_RETRYABLE = "retryable";
 export const CLASS_STOP = "stop";
@@ -31,7 +32,11 @@ export type ErrorCode =
   | "missing_field"
   | "invalid_type"
   | "invalid_value"
-  | "invalid_error_class";
+  | "invalid_error_class"
+  | "duplicate_id"
+  | "broken_link"
+  | "tool_call_mismatch"
+  | "stale_checkpoint";
 
 const RETRYABLE = new Set<string>([
   "unavailable",
@@ -60,6 +65,10 @@ const STOP = new Set<string>([
   "invalid_type",
   "invalid_value",
   "invalid_error_class",
+  "duplicate_id",
+  "broken_link",
+  "tool_call_mismatch",
+  "stale_checkpoint",
 ]);
 
 export function classOf(code: string): typeof CLASS_RETRYABLE | typeof CLASS_STOP | "" {
@@ -248,6 +257,162 @@ function validateErrorFrame(m: Obj): void {
   optInt(m, "retry_after_ms", 0, 600000);
 }
 
+// ---- recovery ledger (snapshot.recovery) ----
+// Single source for reconstructing the active branch. snapshot.history stays
+// a display projection only.
+
+function optionalIdOf(o: Obj, key: string): string {
+  if (!(key in o)) return "";
+  const s = asString(o[key], key);
+  if (!ID_RE.test(s)) fail("invalid_value", `${key} is not a valid id`);
+  return s;
+}
+
+function nullableIdOf(v: unknown, key: string): string {
+  if (v === null) return "";
+  const s = asString(v, key);
+  if (!ID_RE.test(s)) fail("invalid_value", `${key} is not a valid id`);
+  return s;
+}
+
+function validateRecoveryContent(items: unknown[]): void {
+  for (const item of items) {
+    const part = objOf(item, "content[]");
+    const typ = enumOf(part, "type", ["text", "asset"]);
+    if (typ === "text") {
+      verifyKeys(part, ["type", "text"]);
+      str(part, "text");
+    } else {
+      verifyKeys(part, ["type", "ref", "version", "kind"], ["mime_type", "alt"]);
+      id(part, "ref");
+      str(part, "version");
+      enumOf(part, "kind", ["image", "video", "audio", "file"]);
+      optStr(part, "mime_type");
+      optStr(part, "alt");
+    }
+  }
+}
+
+interface RecoveryEntryShape {
+  id: string;
+  parent: string;
+  role: string;
+  calls: string[];
+  toolCall: string;
+  message: string;
+}
+
+function validateRecovery(v: unknown): void {
+  const r = objOf(v, "recovery");
+  verifyKeys(r, ["format", "entries", "leaf_id", "injected_message_ids", "confirmed_seq"], ["checkpoint"]);
+  const format = str(r, "format");
+  if (format !== RECOVERY_FORMAT) fail("invalid_value", `recovery.format must be ${RECOVERY_FORMAT}`);
+  const entries = new Map<string, RecoveryEntryShape>();
+  for (const item of arr(r, "entries")) {
+    const e = objOf(item, "recovery.entries[]");
+    const role = enumOf(e, "role", ["user", "assistant", "tool", "injected"]);
+    if (role === "user" || role === "injected") {
+      verifyKeys(e, ["id", "parent_id", "run_id", "role", "content"], ["message_id"]);
+    } else if (role === "assistant") {
+      verifyKeys(e, ["id", "parent_id", "run_id", "role", "content", "tool_calls"]);
+    } else {
+      verifyKeys(
+        e,
+        ["id", "parent_id", "run_id", "role", "content", "tool_call_id", "name", "is_error"],
+        ["receipt_id"],
+      );
+    }
+    const entryId = id(e, "id");
+    if (entries.has(entryId)) fail("duplicate_id", `duplicate recovery entry id ${entryId}`);
+    const parent = nullableIdOf(e["parent_id"], "parent_id");
+    id(e, "run_id");
+    validateRecoveryContent(arr(e, "content"));
+    const info: RecoveryEntryShape = { id: entryId, parent, role, calls: [], toolCall: "", message: "" };
+    if (role === "user" || role === "injected") {
+      info.message = optionalIdOf(e, "message_id");
+    } else if (role === "assistant") {
+      for (const ci of arr(e, "tool_calls")) {
+        const c = objOf(ci, "tool_calls[]");
+        verifyKeys(c, ["call_id", "name", "args"], ["receipt_id"]);
+        const callId = id(c, "call_id");
+        id(c, "name");
+        obj(c, "args");
+        optionalIdOf(c, "receipt_id");
+        info.calls.push(callId);
+      }
+    } else {
+      info.toolCall = id(e, "tool_call_id");
+      id(e, "name");
+      bool(e, "is_error");
+      optionalIdOf(e, "receipt_id");
+    }
+    entries.set(entryId, info);
+  }
+
+  for (const e of entries.values()) {
+    if (e.parent !== "" && !entries.has(e.parent)) fail("broken_link", `parent_id ${e.parent} does not exist`);
+  }
+
+  const leaf = nullableIdOf(r["leaf_id"], "leaf_id");
+  let branch: RecoveryEntryShape[] = [];
+  if (leaf !== "") {
+    if (!entries.has(leaf)) fail("broken_link", `leaf_id ${leaf} is not an entry`);
+    const seen = new Set<string>();
+    let cur = leaf;
+    while (cur !== "") {
+      if (seen.has(cur)) fail("broken_link", `recovery parent cycle at ${cur}`);
+      const en = entries.get(cur);
+      if (!en) fail("broken_link", `parent_id ${cur} does not exist`);
+      seen.add(cur);
+      branch.push(en);
+      cur = en.parent;
+    }
+    branch = branch.reverse();
+  }
+
+  const definedCalls = new Set<string>();
+  const resultSeen = new Set<string>();
+  const branchMessages = new Set<string>();
+  const onBranch = new Set<string>();
+  for (const e of branch) {
+    onBranch.add(e.id);
+    if (e.message !== "") branchMessages.add(e.message);
+    if (e.role === "assistant") {
+      for (const callId of e.calls) {
+        if (definedCalls.has(callId)) fail("duplicate_id", `duplicate tool call id ${callId} on the active branch`);
+        definedCalls.add(callId);
+      }
+    } else if (e.role === "tool") {
+      if (!definedCalls.has(e.toolCall)) fail("tool_call_mismatch", `tool result ${e.toolCall} has no matching call`);
+      if (resultSeen.has(e.toolCall)) fail("duplicate_id", `duplicate tool result for call ${e.toolCall}`);
+      resultSeen.add(e.toolCall);
+    }
+  }
+
+  const injected = new Set<string>();
+  for (const item of arr(r, "injected_message_ids")) {
+    const mid = asString(item, "injected_message_ids[]");
+    if (!ID_RE.test(mid)) fail("invalid_value", "injected_message_ids[] is not a valid id");
+    if (injected.has(mid)) fail("duplicate_id", `duplicate injected message id ${mid}`);
+    injected.add(mid);
+    if (!branchMessages.has(mid)) {
+      fail("invalid_value", `injected message id ${mid} is not a user/injected entry on the active branch`);
+    }
+  }
+
+  const confirmedSeq = int(r, "confirmed_seq", 0, 2 ** 50);
+  if ("checkpoint" in r && r["checkpoint"] !== null) {
+    const cp = objOf(r["checkpoint"], "checkpoint");
+    verifyKeys(cp, ["id", "summary", "through_entry_id", "confirmed_seq"]);
+    id(cp, "id");
+    str(cp, "summary");
+    const through = id(cp, "through_entry_id");
+    const cpSeq = int(cp, "confirmed_seq", 0, 2 ** 50);
+    if (!onBranch.has(through)) fail("stale_checkpoint", `checkpoint through_entry_id ${through} is not on the active branch`);
+    if (cpSeq > confirmedSeq) fail("stale_checkpoint", "checkpoint confirmed_seq is ahead of recovery.confirmed_seq");
+  }
+}
+
 function validateFrameObject(m: Obj): void {
   const type = str(m, "type");
   const proto = str(m, "protocol");
@@ -335,6 +500,7 @@ function validateFrameObject(m: Obj): void {
       int(budget, "max_steps", 1, 2 ** 20);
       int(budget, "max_cost_microcredits", 0, 2 ** 50);
       bool(s, "cancel_requested");
+      if ("recovery" in s) validateRecovery(s["recovery"]);
       return;
     }
     case "model-step.request": {

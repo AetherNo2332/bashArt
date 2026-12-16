@@ -66,6 +66,12 @@ func TestSharedCasesValidate(t *testing.T) {
 		"claim_request_unknown_field", "renew_request_unsupported_version",
 		"renew_request_fence_zero", "error_stream_interrupted_retryable_valid",
 		"error_duplicate_step_mismatch_stop_valid", "error_lease_lost_stop_valid",
+		"snapshot_recovery_valid", "snapshot_recovery_empty_valid",
+		"snapshot_recovery_duplicate_entry", "snapshot_recovery_broken_parent_link",
+		"snapshot_recovery_unknown_leaf", "snapshot_recovery_tool_result_mismatch",
+		"snapshot_recovery_duplicate_call", "snapshot_recovery_stale_checkpoint_off_branch",
+		"snapshot_recovery_stale_checkpoint_ahead_of_confirmed_seq",
+		"snapshot_recovery_duplicate_injected_message",
 	} {
 		if !seen[required] {
 			t.Errorf("shared cases missing required negative/positive case %q", required)
