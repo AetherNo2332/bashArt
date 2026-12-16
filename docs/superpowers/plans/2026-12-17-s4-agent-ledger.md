@@ -239,3 +239,15 @@
 - VM3 go28（初版 test PASS，arch G5 2 findings）→ rename 后 go29：`go test ./capability/agent/surface/workerhttp -count=1` ok 0.008s；`go run ./scripts/arch --scope capability/agent` → OK 0 findings（no baseline/exemptions）。
 - 未做：背靠真 store/tasklease 的 `Service` 实现与 claim→Run/snapshot 的接线（本轮 handler 单测用 fake Service）；单独路径按四 op 尚未在 platform mux 注册（需 AttachAgent）。
 
+
+## B23：T12 真 StoreControl（worker HTTP 表面背后的真实 Service）+ CancelRun 终态 CAS
+
+- commit `ea9a8ec`：`backend/capability/agent/surface/workerhttp/service.go` 实现 `Service`：`NewStoreControl(StoreControlDeps{*store.S,*tasklease.T,LeaseTTL})`。
+  - Claim → tasklease.Claim(CapabilityRun) → 无任务 Claim nil retry_after_ms=1000；有 → 检查 store.GetRun(user, runID) 存在 → claim.result 对象 {run_id, lease_id, fence, lease_expires_at}。
+  - Renew → tasklease.Renew → 检查 run 存在 → {lease_expires_at, cancel_requested}（CancelRequested 透传 Task）。
+  - Snapshot → 先 tasklease.Fence（同 worker/fence + 授权 gate）→ store.GetRunSnapshot(owner, run) → 返回 SnapshotResult；缺/非 json 对象 → internal。
+  - Cancel → 先 Fence → store.CancelRun → canceled 映射 "canceled"，其它已终态映射 "terminal"。
+  - 错误映射：taskapi.ErrLeaseLost/ErrLeaseInvalid→FrameError{lease_lost}；ErrDenied→forbidden；store.ErrNotFound→run_not_found；其余由 handler→internal。
+- `store/runs.go` 增 `CancelRun(ctx,userID,runID,reason)`：Atomic 载 run；终态直接返回同状态（幂等）；非终端用 `UPDATE ... WHERE id=? AND user_id=? AND status=旧状态` 单条条件写转 canceled + completed_at/error_code，冲突 ErrConflict（唯一终态）。
+- VM3 go30：`go test ./capability/agent/surface/workerhttp -run TestStoreControl -count=1 -v` → PASS；`go test ./capability/agent/store -run TestCancelRun -count=1` → ok 0.118s；arch scope capability/agent → OK 0 findings（no baseline/exemptions）。
+- 备注：单测用 SQLite 真 store + fake Task port（tasklease 本身已另行验证）；run/snapshot 由 create-run 路径尚未实现；AttachAgent 尚未挂 platform mux。
