@@ -1406,7 +1406,16 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 	})
 
 	t.Run("contract_shape_is_stable", func(t *testing.T) {
-		want := map[string]int{"Quoter": 1, "OrderManager": 8, "Wallet": 6, "Pay": 4}
+		// AUDIT-1 explicit contract extension: OrderManager gained four audited
+		// administrator order writes (AdminReserve, AdminMarkRunning,
+		// AdminSettle, AdminMarkUncertain) so the admin HTTP surface can name
+		// the live administrator actor in the same-transaction audit entry.
+		// The open and trusted entries (Reserve/MarkRunning/Settle/
+		// MarkUncertain) keep their non-audited semantics. This is the one
+		// deliberate change to the frozen interface shape (8 -> 12), not a
+		// drift: adding a top-level type or interface is still forbidden by the
+		// api export budget.
+		want := map[string]int{"Quoter": 1, "OrderManager": 12, "Wallet": 6, "Pay": 4}
 		for name, methods := range want {
 			iface := reflect.TypeOf((*any)(nil)).Elem()
 			_ = iface
