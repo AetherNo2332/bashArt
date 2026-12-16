@@ -84,16 +84,17 @@ func (f *fakeSource) ReviewSnapshot(ctx context.Context, caller api.Caller, sour
 }
 
 type fakeAuthorizer struct {
-	mu     sync.Mutex
-	denied bool
-	calls  []string
+	mu        sync.Mutex
+	denied    bool
+	denyWrite bool
+	calls     []string
 }
 
 func (f *fakeAuthorizer) Authorize(ctx context.Context, caller api.Caller, action string, target api.AuthTarget) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, action+":"+target.Scope.ID+":"+caller.UserID)
-	if f.denied || caller.UserID != "u1" {
+	if f.denied || caller.UserID != "u1" || (f.denyWrite && action == api.ActionWrite) {
 		return api.ErrDenied
 	}
 	return nil
@@ -1235,5 +1236,122 @@ func TestReview_ReportReadStillRequiresSourceReadPermission(t *testing.T) {
 	view, err := fx.svc.GetReport(ctx, fx.caller(), final.Report.ID)
 	if err != nil || view.ID != final.Report.ID {
 		t.Fatalf("GetReport after permission restored = %+v err=%v", view, err)
+	}
+}
+
+func TestReview_WriteDeniedBetweenStepsBlocksPaidDispatch(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	view := fx.start("deny-mid-1")
+	sceneTask := view.Steps[0].TaskID
+	fx.tasks.complete(sceneTask, validSceneJSON)
+	// Read stays allowed, but the write authorization is revoked before the
+	// dimension steps are dispatched: planning may record pending steps, yet
+	// no paid task may be submitted while the write check fails.
+	fx.auth.denyWrite = true
+	if _, err := fx.svc.SyncReview(ctx, fx.caller(), view.Review.ID); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("sync with revoked write = %v, want ErrDenied", err)
+	}
+	if fx.tasks.createdCount() != 1 {
+		t.Fatalf("write-denied sync submitted paid tasks: %d", fx.tasks.createdCount())
+	}
+	blocked, err := fx.svc.GetReview(ctx, fx.caller(), view.Review.ID)
+	if err != nil {
+		t.Fatalf("read while write denied: %v", err)
+	}
+	pendingDims := 0
+	for _, step := range blocked.Steps {
+		if step.Kind == api.StepKindDimension {
+			if step.Status != api.StepPending || step.TaskID != "" {
+				t.Fatalf("write-denied dimension step = %+v", step)
+			}
+			pendingDims++
+		}
+	}
+	if pendingDims != 5 || len(blocked.Steps) != 6 || blocked.Review.ReportID != "" {
+		t.Fatalf("write-denied view: dims=%d steps=%d report=%q", pendingDims, len(blocked.Steps), blocked.Review.ReportID)
+	}
+	// Authorization restored: the same pending steps dispatch and the review
+	// completes normally (no duplicate or lost step).
+	fx.auth.denyWrite = false
+	resumed, err := fx.svc.SyncReview(ctx, fx.caller(), view.Review.ID)
+	if err != nil {
+		t.Fatalf("resumed sync: %v", err)
+	}
+	if fx.tasks.createdCount() != 6 {
+		t.Fatalf("resumed dispatch tasks = %d, want 6", fx.tasks.createdCount())
+	}
+	final := fx.drive(resumed)
+	if final.Review.Status != api.ReviewSucceeded || final.Report == nil {
+		t.Fatalf("final after write restored = %+v", final.Review)
+	}
+}
+
+func TestReview_ActiveRubricVersionChangeInvalidatesOldReportAndNewReviewsUseIt(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	final := fx.drive(fx.start("rubric-v1"))
+	if final.Report == nil || final.Report.RubricVersion != api.DefaultRubricVersion {
+		t.Fatalf("v1 report = %+v", final.Report)
+	}
+	// Store an immutable v2 rubric with the same shape, then start a fresh
+	// service whose active rubric version is v2 over the same store.
+	base, err := rubric.ParseVersion(rubric.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.Version = "critique-rubric/v2"
+	payload, err := json.Marshal(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.store.PutRubric(ctx, api.RubricVersion{Version: "critique-rubric/v2", Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	seq := fx.seq
+	v2, err := New(Deps{
+		Store: fx.store, Source: fx.source, Authorizer: fx.auth, Steps: fx.tasks,
+		Now: func() time.Time { return fx.now },
+		NewID: func() (string, error) {
+			seq++
+			return fmt.Sprintf("id-%d", seq), nil
+		},
+		RubricVersion: "critique-rubric/v2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, err := v2.GetReport(ctx, fx.caller(), final.Report.ID)
+	if err != nil || !stale.Stale {
+		t.Fatalf("old report with active rubric v2 = stale %v err=%v", stale.Stale, err)
+	}
+	found := false
+	for _, reason := range stale.StaleReasons {
+		if reason == "rubric_changed" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("stale reasons = %v, want rubric_changed", stale.StaleReasons)
+	}
+	// A new review defaults to the active v2 rubric; the old v1 report stays
+	// readable and is superseded when the v2 report version is appended.
+	started, err := v2.StartReview(ctx, fx.caller(), api.StartReviewRequest{
+		Source: assetSource(""), Intent: api.ReviewIntent{Goal: "按新规则重评"}, IdempotencyKey: "rubric-v2-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.Review.RubricVersion != "critique-rubric/v2" {
+		t.Fatalf("new review rubric = %q", started.Review.RubricVersion)
+	}
+	fx.svc = v2
+	finished := fx.drive(started)
+	if finished.Report == nil || finished.Report.Version != 2 || finished.Report.RubricVersion != "critique-rubric/v2" {
+		t.Fatalf("v2 review report = %+v", finished.Report)
+	}
+	old, err := v2.GetReport(ctx, fx.caller(), final.Report.ID)
+	if err != nil || old.Status != api.ReportSuperseded || !old.Stale || string(old.Payload) != string(final.Report.Payload) {
+		t.Fatalf("old v1 report after v2 review = %+v err=%v", old.CritiqueReport, err)
 	}
 }
