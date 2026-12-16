@@ -1,4 +1,4 @@
-package drama
+package http_test
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bashart/backend/migrations"
+	drama "bashart/backend/modules/drama"
 	"bashart/backend/modules/drama/api"
 	"bashart/backend/modules/drama/store"
 
@@ -148,7 +149,7 @@ func (p *fakePackager) Import(_ context.Context, req api.ImportRequest) (api.Imp
 }
 
 type testEnv struct {
-	m        *dramaModule
+	m        *drama.Module
 	store    *store.S
 	tasks    *fakeTasks
 	billing  *fakeBilling
@@ -183,7 +184,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	env := &testEnv{store: st, tasks: &fakeTasks{quote: 100}, billing: &fakeBilling{orders: map[string]api.BillingOrder{}},
 		wallet: &fakeWallet{available: 1000}, assets: &fakeAssets{}, media: &fakeMedia{readable: true},
 		packager: &fakePackager{}, access: &fakeAccess{}, features: &fakeFeatures{on: true}, projects: &fakeProjects{}}
-	mod, err := New(api.Deps{
+	mod, err := drama.New(api.Deps{
 		Store: st, Access: env.access, Features: env.features, Projects: env.projects, Tasks: env.tasks,
 		Billing: env.billing, Wallet: env.wallet, Assets: env.assets, Media: env.media, Packager: env.packager,
 		Now:   func() time.Time { now = now.Add(time.Second); return now },
@@ -461,9 +462,16 @@ func TestModule_DispatchBillingRetryAndBalance(t *testing.T) {
 	if res.Items[0].JobID != j2.ID {
 		t.Fatalf("higher priority job must go first: %+v", res)
 	}
-	sub := env.tasks.submits[0]
-	if sub.IdempotencyKey == "" || len(sub.References) == 0 {
-		t.Fatalf("submission must carry idempotency key and pinned references: %+v", sub)
+	var sub api.TaskSubmission
+	foundRef := false
+	for _, candidate := range env.tasks.submits {
+		if candidate.JobID == j1.ID {
+			sub = candidate
+			foundRef = true
+		}
+	}
+	if !foundRef || sub.IdempotencyKey == "" || len(sub.References) == 0 {
+		t.Fatalf("submission of the referenced shot must carry idempotency key and pinned references: %+v", sub)
 	}
 	// Re-dispatch does not double-submit the running jobs.
 	if _, err := env.m.Dispatch(ctx, owner, w.ID); err != nil {

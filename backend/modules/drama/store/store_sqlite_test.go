@@ -122,6 +122,11 @@ func TestSQLite_VersionsStoryboardCutsConfirmations(t *testing.T) {
 	ctx := context.Background()
 	s, now := newDramaStore(t)
 	seedWork(t, s, now)
+	if err := s.ReplaceChapters(ctx, "w1", []api.Chapter{
+		{ID: "c1", WorkID: "w1", Index: 1, Title: "一", Content: "正文", CharCount: 2, CreatedAt: now},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.InsertCharacter(ctx, api.Character{ID: "ch1", WorkID: "w1", Name: "阿一", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
