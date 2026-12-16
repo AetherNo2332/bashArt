@@ -16,10 +16,12 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+	"time"
 
 	assetsapi "bashart/backend/capability/assets/api"
 	auditapi "bashart/backend/capability/audit/api"
 	billingapi "bashart/backend/capability/billing/api"
+	identityapi "bashart/backend/capability/identity/api"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	"bashart/backend/foundation/tx"
 )
@@ -873,5 +875,246 @@ func TestFakeConsumer_WorkbenchSwitchAccepted(t *testing.T) {
 	}
 	if got, err := workbenchFeature(ctx, video, policysettingsapi.KeyWorkbenchImageEnabled); err == nil || got {
 		t.Fatalf("unset image switch = (%v, err=%v), want fail-closed error", got, err)
+	}
+}
+
+// controlAuthorityFake models the control-grant half of TargetAuthorizer: it
+// stores issued grants, honours revocations and validates the full binding
+// (owner, target kind/id, epoch, capabilities, expiry) on every verification.
+type controlAuthorityFake struct {
+	identityapi.TargetAuthorizer
+	now     time.Time
+	next    int
+	grants  map[string]identityapi.Grant
+	revoked map[string]bool
+}
+
+func newControlAuthorityFake(now time.Time) *controlAuthorityFake {
+	return &controlAuthorityFake{
+		now: now, grants: map[string]identityapi.Grant{}, revoked: map[string]bool{},
+	}
+}
+
+func controlCapabilityAllowed(c identityapi.Capability) bool {
+	return c == identityapi.Capability("read") || c == identityapi.Capability("write")
+}
+
+func (f *controlAuthorityFake) IssueControlGrant(_ context.Context, principal identityapi.Principal, request identityapi.AccessRequest) (identityapi.Grant, error) {
+	if request.OwnerUserID == "" || request.OwnerUserID != principal.UserID {
+		return identityapi.Grant{}, identityapi.ErrDenied
+	}
+	if request.TargetID == "" || request.Epoch <= 0 || request.Kind == "" {
+		return identityapi.Grant{}, identityapi.ErrDenied
+	}
+	caps := request.Capabilities
+	if len(caps) == 0 {
+		caps = []identityapi.Capability{request.Capability}
+	}
+	for _, c := range caps {
+		if !controlCapabilityAllowed(c) {
+			return identityapi.Grant{}, identityapi.ErrDenied
+		}
+	}
+	f.next++
+	grant := identityapi.Grant{
+		Token: fmt.Sprintf("control-token-%d", f.next), ID: fmt.Sprintf("grant-%d", f.next),
+		Subject: principal.UserID, OwnerUserID: request.OwnerUserID,
+		TargetKind: request.Kind, TargetID: request.TargetID, Epoch: request.Epoch,
+		Capabilities: append([]identityapi.Capability(nil), caps...),
+		IssuedAt:     f.now, ExpiresAt: f.now.Add(24 * time.Hour),
+	}
+	f.grants[grant.Token] = grant
+	return grant, nil
+}
+
+func controlCapabilitiesCarry(have, need []identityapi.Capability) bool {
+	for _, n := range need {
+		found := false
+		for _, h := range have {
+			if h == n {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func (f *controlAuthorityFake) VerifyControlGrant(_ context.Context, raw string, expected identityapi.AccessRequest) (identityapi.Claims, error) {
+	grant, ok := f.grants[raw]
+	if !ok || f.revoked[grant.ID] || !f.now.Before(grant.ExpiresAt) {
+		return identityapi.Claims{}, identityapi.ErrDenied
+	}
+	if grant.Subject != expected.OwnerUserID || grant.OwnerUserID != expected.OwnerUserID {
+		return identityapi.Claims{}, identityapi.ErrDenied
+	}
+	if grant.TargetKind != expected.Kind || grant.TargetID != expected.TargetID || grant.Epoch != expected.Epoch {
+		return identityapi.Claims{}, identityapi.ErrDenied
+	}
+	if expected.Capability != "" && !controlCapabilitiesCarry(grant.Capabilities, []identityapi.Capability{expected.Capability}) {
+		return identityapi.Claims{}, identityapi.ErrDenied
+	}
+	if !controlCapabilitiesCarry(grant.Capabilities, expected.Capabilities) {
+		return identityapi.Claims{}, identityapi.ErrDenied
+	}
+	return identityapi.Claims{
+		Kind: "control_grant", UserID: grant.Subject, GrantID: grant.ID,
+		OwnerUserID: grant.OwnerUserID, TargetKind: grant.TargetKind, TargetID: grant.TargetID,
+		Epoch: grant.Epoch, Capabilities: append([]identityapi.Capability(nil), grant.Capabilities...),
+		IssuedAt: grant.IssuedAt, ExpiresAt: grant.ExpiresAt,
+	}, nil
+}
+
+func (f *controlAuthorityFake) RevokeControlGrant(_ context.Context, actor identityapi.Principal, expected identityapi.AccessRequest, raw string) error {
+	grant, ok := f.grants[raw]
+	if !ok {
+		return identityapi.ErrDenied
+	}
+	allowed := actor.UserID == grant.Subject || actor.UserID == grant.OwnerUserID || actor.Role == "admin"
+	if !allowed {
+		return identityapi.ErrDenied
+	}
+	if !f.now.Before(grant.ExpiresAt) {
+		return nil
+	}
+	f.revoked[grant.ID] = true
+	return nil
+}
+
+// taskBinding is the S2 task_control_bindings shape a consumer fills from the
+// granted binding. It is deliberately not an identity api type: S2 owns its
+// task-level projection, identity owns the grant.
+type taskBinding struct {
+	GrantID      string
+	Subject      string
+	OwnerUserID  string
+	TargetKind   string
+	TargetID     string
+	Epoch        int64
+	Capabilities []identityapi.Capability
+	ExpiresAt    time.Time
+}
+
+func bindTaskTarget(ctx context.Context, auth identityapi.TargetAuthorizer, principal identityapi.Principal, target identityapi.AccessRequest) (taskBinding, identityapi.Grant, error) {
+	grant, err := auth.IssueControlGrant(ctx, principal, target)
+	if err != nil {
+		return taskBinding{}, identityapi.Grant{}, err
+	}
+	claims, err := auth.VerifyControlGrant(ctx, grant.Token, target)
+	if err != nil {
+		return taskBinding{}, identityapi.Grant{}, err
+	}
+	if claims.TargetKind != target.Kind || claims.TargetID != target.TargetID ||
+		claims.Epoch != target.Epoch || claims.OwnerUserID != target.OwnerUserID || claims.UserID != target.OwnerUserID {
+		return taskBinding{}, identityapi.Grant{}, identityapi.ErrDenied
+	}
+	return taskBinding{
+		GrantID: claims.GrantID, Subject: claims.UserID, OwnerUserID: claims.OwnerUserID,
+		TargetKind: claims.TargetKind, TargetID: claims.TargetID, Epoch: claims.Epoch,
+		Capabilities: append([]identityapi.Capability(nil), claims.Capabilities...), ExpiresAt: claims.ExpiresAt,
+	}, grant, nil
+}
+
+func TestFakeConsumer_ControlGrantBoundToTargetEpoch(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+	principal := identityapi.Principal{
+		UserID: "u1", Role: "user", Status: "active", OwnerKind: "user",
+		Capabilities: []identityapi.Capability{"read", "write", "manage"},
+	}
+	target := identityapi.AccessRequest{
+		Kind: "canvas", Capability: "write", Owners: []string{"u1"},
+		TargetID: "canvas-1", OwnerUserID: "u1", Epoch: 7,
+		Capabilities: []identityapi.Capability{"read", "write"},
+	}
+	auth := newControlAuthorityFake(now)
+	binding, grant, err := bindTaskTarget(ctx, auth, principal, target)
+	if err != nil {
+		t.Fatalf("bindTaskTarget: %v", err)
+	}
+	if binding.GrantID == "" || binding.Subject != "u1" || binding.OwnerUserID != "u1" ||
+		binding.TargetKind != "canvas" || binding.TargetID != "canvas-1" || binding.Epoch != 7 {
+		t.Fatalf("binding = %+v, want full target/epoch/owner binding", binding)
+	}
+	if len(binding.Capabilities) != 2 || !controlCapabilitiesCarry(binding.Capabilities, []identityapi.Capability{"read", "write"}) {
+		t.Fatalf("binding capabilities = %v, want read and write", binding.Capabilities)
+	}
+	if !grant.ExpiresAt.Equal(now.Add(24*time.Hour)) || !grant.IssuedAt.Equal(now) {
+		t.Fatalf("grant lifetime = %s..%s, want exactly 24h from now", grant.IssuedAt, grant.ExpiresAt)
+	}
+	// Verification is repeatable (a control grant is not a one-shot nonce).
+	for i := 0; i < 2; i++ {
+		claims, err := auth.VerifyControlGrant(ctx, grant.Token, target)
+		if err != nil || claims.GrantID != binding.GrantID || claims.Epoch != 7 {
+			t.Fatalf("repeat verify %d = (%+v, err=%v), want the same binding", i, claims, err)
+		}
+	}
+
+	mutate := func(fn func(*identityapi.AccessRequest)) identityapi.AccessRequest {
+		req := target
+		req.Owners = append([]string(nil), target.Owners...)
+		req.Capabilities = append([]identityapi.Capability(nil), target.Capabilities...)
+		fn(&req)
+		return req
+	}
+	bad := []struct {
+		name string
+		req  identityapi.AccessRequest
+	}{
+		{"wrong target", mutate(func(r *identityapi.AccessRequest) { r.TargetID = "canvas-2" })},
+		{"wrong epoch", mutate(func(r *identityapi.AccessRequest) { r.Epoch = 8 })},
+		{"wrong owner", mutate(func(r *identityapi.AccessRequest) { r.OwnerUserID = "u2" })},
+		{"wrong capability", mutate(func(r *identityapi.AccessRequest) { r.Capability = "admin" })},
+		{"extra capability", mutate(func(r *identityapi.AccessRequest) {
+			r.Capabilities = []identityapi.Capability{"read", "write", "admin"}
+		})},
+	}
+	for _, tc := range bad {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := auth.VerifyControlGrant(ctx, grant.Token, tc.req); !errors.Is(err, identityapi.ErrDenied) {
+				t.Fatalf("verify with %s err = %v, want ErrDenied", tc.name, err)
+			}
+		})
+	}
+
+	// Issuing for someone else's target or epoch 0 is refused before a grant exists.
+	for _, req := range []identityapi.AccessRequest{
+		mutate(func(r *identityapi.AccessRequest) { r.OwnerUserID = "u2" }),
+		mutate(func(r *identityapi.AccessRequest) { r.Epoch = 0 }),
+	} {
+		if _, err := auth.IssueControlGrant(ctx, principal, req); !errors.Is(err, identityapi.ErrDenied) {
+			t.Fatalf("issue %+v err = %v, want ErrDenied", req, err)
+		}
+	}
+
+	// Revocation by the owner makes later verification fail; a non-owner cannot
+	// revoke it.
+	stranger := principal
+	stranger.UserID = "u2"
+	if err := auth.RevokeControlGrant(ctx, stranger, target, grant.Token); !errors.Is(err, identityapi.ErrDenied) {
+		t.Fatalf("stranger revoke err = %v, want ErrDenied", err)
+	}
+	if _, err := auth.VerifyControlGrant(ctx, grant.Token, target); err != nil {
+		t.Fatalf("verify after refused revoke: %v", err)
+	}
+	if err := auth.RevokeControlGrant(ctx, principal, target, grant.Token); err != nil {
+		t.Fatalf("owner revoke: %v", err)
+	}
+	if _, err := auth.VerifyControlGrant(ctx, grant.Token, target); !errors.Is(err, identityapi.ErrDenied) {
+		t.Fatalf("verify after revocation err = %v, want ErrDenied", err)
+	}
+
+	// Expiry: a grant is refused once the clock reaches its 24h boundary.
+	expiring := newControlAuthorityFake(now)
+	if _, grant2, err := bindTaskTarget(ctx, expiring, principal, target); err != nil {
+		t.Fatalf("bind expiring grant: %v", err)
+	} else {
+		expiring.now = now.Add(24 * time.Hour)
+		if _, err := expiring.VerifyControlGrant(ctx, grant2.Token, target); !errors.Is(err, identityapi.ErrDenied) {
+			t.Fatalf("verify at the 24h boundary err = %v, want ErrDenied", err)
+		}
 	}
 }

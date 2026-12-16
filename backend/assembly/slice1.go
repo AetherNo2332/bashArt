@@ -250,7 +250,9 @@ func wirePolicysettings(db *sql.DB, dialect string, now func() time.Time, newID 
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings.store", "settings store wiring failed", err)
 	}
-	module, err := policysettings.New(policysettingsapi.Deps{Values: store, Now: now, NewID: newID, Audit: audit})
+	module, err := policysettings.New(policysettingsapi.Deps{
+		Values: store, Now: now, NewID: newID, Audit: audit, Keys: s2SettingSpecs(),
+	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings", "settings module wiring failed", err)
 	}
@@ -698,6 +700,14 @@ func (i identityKV) Remember(ctx context.Context, key string, ttl time.Duration)
 
 func (i identityKV) TryAcquire(ctx context.Context, key string, ttl time.Duration) (func() error, bool, error) {
 	return i.kv.Lease(ctx, key, ttl)
+}
+
+// Exists reports whether a key is still recorded. The control-grant revocation
+// marker is a short-lived KV presence flag, so a read failure must surface as
+// an error (fail closed) rather than as "not revoked".
+func (i identityKV) Exists(ctx context.Context, key string) (bool, error) {
+	_, ok, err := i.kv.Get(ctx, key)
+	return ok, err
 }
 
 // identityFetch adapts the neutral identity request onto the hardened outbound

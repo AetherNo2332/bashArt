@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"testing"
 
+	assetsapi "bashart/backend/capability/assets/api"
 	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/foundation/tx"
 )
@@ -170,4 +171,92 @@ func TestPG_Live_ReserveThenTransaction(t *testing.T) {
 		t.Fatalf("retry after rollback = (%+v, err=%v), want reserved", retry, err)
 	}
 	t.Logf("PG_LIVE_RESERVE_THEN_OK order=%s callback_fail_rolled_back=true replay_skips_callback=true", order.ID)
+}
+
+// TestPG_Live_AssetsOwnerReadAndPutBytes is the PostgreSQL proof of the two W5
+// assets contracts: PutBytes stores bytes and registers the resource in one
+// admission-guarded path, owner reads return the row, foreign reads are
+// ErrNotFound, the upload key is idempotent, and a quota refusal writes neither
+// an object row nor used bytes.
+func TestPG_Live_AssetsOwnerReadAndPutBytes(t *testing.T) {
+	ctx := context.Background()
+	g := newPGGraph(t)
+	owner := g.user.UserID
+	other := g.admin.UserID
+	data := []byte("pg-live-image-bytes-for-owner-read-and-putbytes")
+
+	before, err := g.graph.Assets.Status(ctx, owner)
+	if err != nil {
+		t.Fatalf("quota before PutBytes: %v", err)
+	}
+	resource, err := g.graph.Assets.PutBytes(ctx, assetsapi.UploadRequest{
+		UserID: owner, UploadKey: "result:pg-task-1:0", TotalSize: int64(len(data)), Kind: "image",
+	}, data)
+	if err != nil {
+		t.Fatalf("PutBytes: %v", err)
+	}
+	if resource.ID == "" || resource.UserID != owner || resource.Kind != "image" ||
+		resource.StoredBytes != int64(len(data)) || resource.UploadKey != "result:pg-task-1:0" {
+		t.Fatalf("PutBytes resource = %+v, want owner %s kind image %d bytes", resource, owner, len(data))
+	}
+	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM resources WHERE id = $1 AND user_id = $2`, resource.ID, owner); got != 1 {
+		t.Fatalf("resources rows for PutBytes = %d, want 1", got)
+	}
+	after, err := g.graph.Assets.Status(ctx, owner)
+	if err != nil {
+		t.Fatalf("quota after PutBytes: %v", err)
+	}
+	if after.UsedBytes != before.UsedBytes+int64(len(data)) {
+		t.Fatalf("used bytes after PutBytes = %d, want %d + %d", after.UsedBytes, before.UsedBytes, len(data))
+	}
+
+	// Owner read returns the same row; a different account gets ErrNotFound.
+	got, err := g.graph.Assets.Resource(ctx, owner, resource.ID)
+	if err != nil {
+		t.Fatalf("owner Resource read: %v", err)
+	}
+	if got.ID != resource.ID || got.Kind != "image" || got.StoredBytes != resource.StoredBytes {
+		t.Fatalf("owner Resource = %+v, want the PutBytes row", got)
+	}
+	if _, err := g.graph.Assets.Resource(ctx, other, resource.ID); !errors.Is(err, assetsapi.ErrNotFound) {
+		t.Fatalf("foreign Resource read err = %v, want ErrNotFound", err)
+	}
+
+	// Same upload key is idempotent: same resource, no second row, no new used bytes.
+	again, err := g.graph.Assets.PutBytes(ctx, assetsapi.UploadRequest{
+		UserID: owner, UploadKey: "result:pg-task-1:0", TotalSize: int64(len(data)), Kind: "image",
+	}, data)
+	if err != nil {
+		t.Fatalf("PutBytes replay: %v", err)
+	}
+	if again.ID != resource.ID {
+		t.Fatalf("PutBytes replay resource id = %q, want %q", again.ID, resource.ID)
+	}
+	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM resources WHERE user_id = $1 AND upload_key = $2`, owner, "result:pg-task-1:0"); got != 1 {
+		t.Fatalf("resources rows after PutBytes replay = %d, want 1", got)
+	}
+	afterReplay, err := g.graph.Assets.Status(ctx, owner)
+	if err != nil {
+		t.Fatalf("quota after PutBytes replay: %v", err)
+	}
+	if afterReplay.UsedBytes != after.UsedBytes {
+		t.Fatalf("used bytes after PutBytes replay = %d, want unchanged %d", afterReplay.UsedBytes, after.UsedBytes)
+	}
+
+	// Quota refusal must not store bytes or register a row. Give the other user a
+	// tiny grant, then try to write a larger payload under a fresh upload key.
+	if err := g.graph.Assets.GrantStorage(ctx, other, 8); err != nil {
+		t.Fatalf("GrantStorage tiny: %v", err)
+	}
+	if _, err := g.graph.Assets.PutBytes(ctx, assetsapi.UploadRequest{
+		UserID: other, UploadKey: "result:pg-task-quota:0", Kind: "image",
+	}, data); err == nil {
+		t.Fatal("PutBytes succeeded although the payload exceeds the storage grant")
+	} else if !errors.Is(err, assetsapi.ErrQuotaExceeded) && !errors.Is(err, assetsapi.ErrOverLimit) && !errors.Is(err, assetsapi.ErrDailyBudgetExceeded) {
+		t.Fatalf("over-quota PutBytes err = %v, want a quota/limit classification", err)
+	}
+	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM resources WHERE user_id = $1 AND upload_key = $2`, other, "result:pg-task-quota:0"); got != 0 {
+		t.Fatalf("resources row after quota refusal = %d, want 0", got)
+	}
+	t.Logf("PG_LIVE_ASSETS_OWNER_PUTBYTES_OK resource=%s used=%d->%d", resource.ID, before.UsedBytes, after.UsedBytes)
 }

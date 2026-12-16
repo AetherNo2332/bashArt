@@ -229,6 +229,7 @@ func (k *oauthTestKey) sign(t *testing.T, claims map[string]any) string {
 
 type oauthTestKV struct{}
 
+func (oauthTestKV) Exists(context.Context, string) (bool, error)                    { return false, nil }
 func (oauthTestKV) Increment(context.Context, string, time.Duration) (int64, error) { return 1, nil }
 func (oauthTestKV) Remember(context.Context, string, time.Duration) (bool, error)   { return true, nil }
 func (oauthTestKV) TryAcquire(context.Context, string, time.Duration) (func() error, bool, error) {
