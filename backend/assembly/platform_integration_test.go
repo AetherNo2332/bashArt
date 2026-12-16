@@ -31,6 +31,7 @@ type platformTestGraph struct {
 	objects *memObjects
 	admin   identityapi.Session
 	user    identityapi.Session
+	other   identityapi.Session
 }
 
 func newPlatformTestGraph(t *testing.T) *platformTestGraph {
@@ -97,7 +98,11 @@ func newPlatformTestGraph(t *testing.T) *platformTestGraph {
 	if err != nil {
 		t.Fatalf("register user: %v", err)
 	}
-	return &platformTestGraph{ctx: ctx, graph: graph, clock: clock, db: db, objects: objects, admin: admin, user: user}
+	other, err := graph.Slice1.Identity.Register(ctx, "platform_other", "platform_other@example.com", "correct-horse", "Platform Other")
+	if err != nil {
+		t.Fatalf("register other user: %v", err)
+	}
+	return &platformTestGraph{ctx: ctx, graph: graph, clock: clock, db: db, objects: objects, admin: admin, user: user, other: other}
 }
 
 func (g *platformTestGraph) request(method, path, token, body string) *httptest.ResponseRecorder {
@@ -161,6 +166,9 @@ func TestPlatform_M1NonCanvasHTTPEntry(t *testing.T) {
 	}
 	if rec := g.request(http.MethodGet, "/api/projects", g.user.Token, ""); rec.Code != http.StatusOK {
 		t.Fatalf("list projects = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	if rec := g.request(http.MethodGet, "/api/projects/"+created.Project.ID, g.other.Token, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-account project read = %d %s, want owner-scoped 404", rec.Code, rec.Body.String())
 	}
 	if rec := g.request(http.MethodGet, "/api/admin/projects/summary", g.user.Token, ""); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-admin project summary = %d %s, want 403", rec.Code, rec.Body.String())

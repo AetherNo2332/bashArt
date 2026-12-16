@@ -205,6 +205,9 @@ func TestPlatform_CritiqueProductionFlow(t *testing.T) {
 		t.Fatalf("start critique body = %s err=%v", rec.Body.String(), err)
 	}
 	jobID := view.Review.ID
+	if rec := g.request(http.MethodGet, "/api/critique/reviews/"+jobID, g.other.Token, ""); rec.Code == http.StatusOK {
+		t.Fatalf("cross-account critique review read unexpectedly succeeded: %s", rec.Body.String())
+	}
 	deadline := time.Now().Add(12 * time.Second)
 	for {
 		rec = g.request(http.MethodGet, "/api/critique/reviews/"+jobID, g.user.Token, "")
@@ -405,6 +408,9 @@ func TestPlatform_DramaPackageRoundtripFlow(t *testing.T) {
 	work, err := g.graph.Drama.CreateWork(ctx, caller, dramaapi.CreateWorkRequest{Title: "Package Flow", Mode: dramaapi.ModeAuto, Concurrency: 2})
 	if err != nil {
 		t.Fatalf("create drama work: %v", err)
+	}
+	if _, err := g.graph.Drama.GetWork(ctx, dramaapi.Caller{UserID: g.other.UserID}, work.ID); !errors.Is(err, dramaapi.ErrDenied) {
+		t.Fatalf("cross-account drama work read error = %v, want ErrDenied", err)
 	}
 	imported, err := g.graph.Drama.ImportChapters(ctx, caller, dramaapi.ImportChaptersRequest{
 		WorkID: work.ID, Revision: work.Revision, Chapters: []dramaapi.ChapterInput{{Title: "第一章", Content: "第一章的正文内容足够用于分集测试。"}},
