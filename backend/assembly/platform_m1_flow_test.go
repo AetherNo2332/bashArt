@@ -127,7 +127,10 @@ func TestPlatform_CritiqueProductionFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("save critique channel model: %v", err)
 	}
-	spec, _ := json.Marshal(map[string]any{"version": 1, "capability": "text", "operations": []string{"text"}})
+	spec, _ := json.Marshal(map[string]any{
+		"version": 1, "capability": "text", "operations": []string{"text"},
+		"inputs": map[string]any{"image": map[string]any{"min": 1, "max": 1}},
+	})
 	model, err := g.graph.LogicalModel.CreateModel(ctx, adminID, logicalmodelapi.LogicalModel{
 		Code: "critique-text", Name: "Critique Text", Capability: "text", Enabled: true,
 		BillingMode: "token", CacheWritePriceMicrocredits: 7,

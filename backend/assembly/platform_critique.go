@@ -82,14 +82,14 @@ func (s *platformCritiqueSource) ReviewSnapshot(ctx context.Context, caller crit
 		return critiqueapi.ReviewSnapshot{}, fmt.Errorf("%w: asset kind %q is not an image", critiqueapi.ErrSourceMissing, asset.Kind)
 	}
 	if version == 0 {
-		next, err := s.versions.NextAssetVersion(ctx, assetID)
+		current, err := s.versions.NextAssetVersion(ctx, assetID)
 		if err != nil {
 			return critiqueapi.ReviewSnapshot{}, mapCritiqueSourceError(err)
 		}
-		if next <= 1 {
+		if current <= 0 {
 			return critiqueapi.ReviewSnapshot{}, fmt.Errorf("%w: asset %s has no version", critiqueapi.ErrSourceMissing, assetID)
 		}
-		version = next - 1
+		version = current
 	}
 	pinned, err := s.assets.Pin(ctx, caller.UserID, assetID, version)
 	if err != nil {
