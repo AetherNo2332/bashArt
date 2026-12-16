@@ -150,7 +150,7 @@ VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`),
 			return nil
 		}
 		// A conflicting row exists: only the same owner+create_key is a replay.
-		existing, err := scanProjectRow(ctx, txn, s.sql(`SELECT `+projectColumns+` FROM project_projects WHERE owner_user_id = ? AND create_key = ?`), project.OwnerUserID, createKey)
+		existing, err := scanProjectRow(ctx, txn, s.sql(`SELECT `+projectColumns+`, create_fingerprint FROM project_projects WHERE owner_user_id = ? AND create_key = ?`), project.OwnerUserID, createKey)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: project could not be created", api.ErrConflict)
 		}

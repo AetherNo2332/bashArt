@@ -607,7 +607,11 @@ func TestProject_FolderRulesCycleCrossProjectAndSiblingNames(t *testing.T) {
 	if _, err := f.mod.MoveFolder(ctx, userA(), p.ID, otherFolder.ID, root.ID); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("foreign folder move err=%v", err)
 	}
-	if _, err := f.mod.RenameFolder(ctx, userA(), p.ID, child.ID, "Root"); !errors.Is(err, api.ErrConflict) {
+	sibling, err := f.mod.CreateFolder(ctx, userA(), p.ID, api.CreateFolderRequest{ParentID: root.ID, Name: "Sibling"})
+	if err != nil {
+		t.Fatalf("create sibling: %v", err)
+	}
+	if _, err := f.mod.RenameFolder(ctx, userA(), p.ID, child.ID, "Sibling"); !errors.Is(err, api.ErrConflict) {
 		t.Fatalf("rename to sibling name err=%v", err)
 	}
 	renamed, err := f.mod.RenameFolder(ctx, userA(), p.ID, child.ID, "Renamed")
@@ -616,6 +620,9 @@ func TestProject_FolderRulesCycleCrossProjectAndSiblingNames(t *testing.T) {
 	}
 	if err := f.mod.DeleteFolder(ctx, userA(), p.ID, root.ID); !errors.Is(err, api.ErrConflict) {
 		t.Fatalf("delete non-empty folder err=%v", err)
+	}
+	if err := f.mod.DeleteFolder(ctx, userA(), p.ID, sibling.ID); err != nil {
+		t.Fatalf("delete sibling: %v", err)
 	}
 	if err := f.mod.DeleteFolder(ctx, userA(), p.ID, child.ID); err != nil {
 		t.Fatalf("delete empty child: %v", err)

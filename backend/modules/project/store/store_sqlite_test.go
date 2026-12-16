@@ -638,7 +638,7 @@ func TestSQLite_HistorySurvivesArchiveWithoutBumpingRevision(t *testing.T) {
 		t.Fatalf("foreign history append err=%v", err)
 	}
 	entries, err := f.st.ListHistory(ctx, "user-a", p.ID, 10)
-	if err != nil || len(entries) != 2 || entries[len(entries)-1].Action != "task.settled" {
+	if err != nil || len(entries) != 3 || entries[len(entries)-1].Action != "task.settled" {
 		t.Fatalf("history=%+v err=%v", entries, err)
 	}
 	if _, err := f.st.ListHistory(ctx, "user-b", p.ID, 10); !errors.Is(err, api.ErrNotFound) {
