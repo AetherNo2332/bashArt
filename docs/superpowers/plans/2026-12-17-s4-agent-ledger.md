@@ -160,3 +160,30 @@
 - VM3 SQLite：容器 s4-agent-go10（首轮 1 失败：deleted_at 写空串非 NULL 导致 Rename/List 过滤失败）→ 修 isoPtr 写 NULL、SendFirst 首次插入 NULL → go11 `go test ./capability/agent/store -count=1` 通过（4 测试：迁移两次幂等12表；SendFirst 原子/重放/owner 隔离/不建 Run；Session 生命周期；队列 CAS 全套）；外查并发回查修复后 go13 复跑仍 `ok 0.253s`。
 - VM3 PG17 live：隔离容器 `s4-agent-pg-20261217`（postgres:17-alpine，独立网络 `s4-agent-net-20261217`，DSN 只通过环境变量注入，不打印），容器 s4-agent-go12 设 BASHART_TEST_PG_DSN → `go test -tags pg_live ./capability/agent/store -run '^TestPG_Live_' -count=1 -v` → 2/2 PASS（`TestPG_Live_AgentSendFirstAndQueueCAS`：迁移两次=schema_migrations 行数、12 张表、首次 Send/replay、真实事务回滚无半条、并发 UpdateQueue 同 revision 恰一方胜；`TestPG_Live_AgentSendFirstConcurrentDuplicateReturnsSameResult`：两并发同 key 都成功且返回同 session/message/revision，表计数 1/1）。PG 容器测试后已 rm。
 - 状态：T05 架构/迁移+核心 store 已过双库（ownership 同步后才能过 arch G6）；T06 实现 session 生命周期（列表游标/定义解析/归档详情等仍可补）；T07 SendFirst 原子/幂等已验收；T08 队列编辑/撤回/暂停/提升/claim CAS 已验收（领取与 Run 绑定留 T09）。T10 只有 pure binding（`capability/agent/approval`，6f3a15e）DB ledger 未做；T11 ReceiptJournal 未做。
+
+## B12：T10 ApprovalLedger DB 账本 + T11 ReceiptJournal（SQLite + PG17 live）
+
+- 位置：`F:\bashart-s4-agent` feat/s4-agent；`backend/capability/agent/store/{approvals,receipts}.go` + `store_approval_receipt_sqlite_test.go` + `pg_live_agent_approval_receipt_test.go`。
+- T10（store.Approval ledger）：`CreateApproval`（校验 owner/run/operation/target/definition+version/tool+version/call digest/binding digest/expires；`(run_id, operation_id)` unique）、`GetApproval`（owner 过滤）、`ListRunApprovals`、`DecideApproval(ctx,user,id,decision("approve"|"deny"),idempotencyKey)`（同决定重放幂等仅 1 条 decision；冲突决定后续 ErrConflict；已过期 pending→标记 expired 持久化后返回 ErrApprovalExpired；跨账号 ErrNotFound）、`CheckApproval(ctx,user,id,bindingDigest,now)`（只允许 owner approved 且未过期且 binding digest 精确匹配；pending→ErrApprovalPending、denied→ErrApprovalDenied、expired→ErrApprovalExpired、digest 变→ErrApprovalMismatch）。并发同决定通过事后回查已提交 decision 重放（防 race）。纯绑定规则仍在 approval 包（6f3a15e）。
+- T11（store.ReceiptJournal）：`BeginReceipt`（intent 先写；同 operation_key+同 request digest → created=false 返回既有；diff digest / 同 run+call 异 key → ErrConflict）、`GetReceipt`、`CompleteReceipt`（intent→succeeded，保存 result_json；重复完成返回首个结果）、`FailReceipt`（succeeded 不可改；failed 不可 complete）、`ListPendingReceipts`（owner+run+intent）。并发 BeginReceipt 通过事后回查同 key 行返回 created=false。恢复语义：调用方拿到 created=false/status intent 必须先查业务操作结果，用稳定 operationKey 再 Complete；没有业务结果且无法去重时停止，不盲重派。
+- VM3 SQLite：容器 s4-agent-go14（新测试首轮失败：过期标记在同一 Atomic 内 return error 被回滚 → 改为 expiredNow 标记、事务提交后再返回 ErrApprovalExpired；期间 gofmt 后 go16）→ `go test ./capability/agent/store -count=1` 全部 PASS（新增 TestApprovalLedger...、TestReceiptJournal...，ok 0.388s）。
+- VM3 PG17 live：隔离容器 s4-agent-pg-20261217 + network s4-agent-net-20261217，go17 `go test -tags pg_live ./capability/agent/store -run '^TestPG_Live_' -count=1 -v` → 4/4 PASS（含 TestPG_Live_AgentApprovalLedger 并发同决定=1 条 decision/冲突决定恰一胜/错 digest/过期/跨账号；TestPG_Live_AgentReceiptConcurrentBeginAndComplete 并发 Begin 1 created/1 replay、pending→complete、跨账号拒绝；原 2 个 send/queue PG 用例仍 PASS）。测试后已 rm PG 容器。
+- 待办：T11 的独立 `capability/agentreceipt` 投影包未建（当前 Receipt 类型在 store）；ownership.txt 仍未登记（主控未通知同步）；arch G6 仍 pending；T09 租约/A05 未做。
+
+## B13：同步 ownership 注册与集成基线（含 A 的 G1–G3）→ arch G6 通过
+
+- 2026-12-17 `git merge --no-ff integration/s4-platform` 无冲突成功，merge commit `d92c8cb`（integration ac0b4bf：含主控 ownership.txt agent 12 表登记、A 的 G1–G3 冻结 API、Project/Critique/Drama 基线）。工作区此前临时 tar 已删；无未提交改动。
+- VM3 容器 s4-agent-arch4：`go run ./scripts/arch --scope capability/agent` → **arch: OK (0 findings, no baseline, no exemptions)**；G6 migration-ownership 0（ownership.txt 已含 agent_sessions 等 12 行）。输出中 modules/* 的 observe 项是 advisory（非 finding），未改阈值/未加豁免。
+- 本次只同步集成基线与 ownership，未改我们的生产代码 → 复用既有 VM3 测试证据，未重跑。先前 store SQLite/PG、agentcontext/agentprofiles/tools/agentmemory 证据仍有效。
+- 注意到基线已含 A G1–G3：`api.ControlPlane.CancelTask`；`Module.ClaimScoped(consumerKind, capability, taskType, workerID, lease)`；`Module.RenewClaimed(ctx, lease, extend)`；Task 模板测试使用 consumerKind="agent"，capability="agent.run"/"agent.model_step"，taskType="agent_run"/"agent_model_step"。但 `ControlPlane` 没有 Agent 创建 Task 的入口、`TypeForCapability` 只认 text/image/video/audio；Run/模型步 Task 的生产创建路径需与 A/主控确认（T09/T27 前）。未改 A 任何文件。
+
+## B14：同步 ea248ce + T09 真实 Task 租约适配（tasklease）
+
+- 合入：`git merge --no-ff integration/s4-platform` → merge commit `60c8104`（integration ea248ce；含 A G1–G3 最终 API、ownership、P/C/D 检查点）。VM3 s4-agent-arch5：`go run ./scripts/arch --scope capability/agent` → OK 0 findings。
+- 新增 `backend/capability/agent/tasklease/tasklease.go(+test)`；`api.LeaseGrant` 增 `WorkerID,UserID,CancelRequested,ProviderCancelStatus`；`backend/assembly/agent.go` 增编译期断言 `var _ tasklease.Tasks = (*task.Module)(nil)`（唯一让 Task 具体类型满足消费方窄端口的地方）。
+- API：`ConsumerKind="agent"`；常量 `CapabilityRun="agent.run"`、`CapabilityModelStep="agent.model_step"`（taskType 确定性派生 `agent_run` / `agent_model_step`，未知 capability 在调用 Task 前 ErrInvalid）；`Tasks` 窄端口 = ClaimScoped/RenewClaimed/FenceClaimed（taskapi 类型）。
+  - `Claim(ctx, capability, workerID, ttl)`：调 `ClaimScoped(...)`；`task.ErrNoTask` → (zero,false,nil)；映射 LeaseGrant{LeaseID=Lease.TaskID,Fence=Lease.Epoch,RunID=Claim.Task.BusinessRef,WorkerID,UserID,ExpiresAt,GrantExpiresAt,AuthorizedMicrocredits,CancelRequested,ProviderCancelStatus}；若端口返回的 consumerKind/capability/taskType 不符 → task.ErrLeaseInvalid（防跨 family 误执行）。
+  - `Renew(ctx, grant, extend)`：只把 TaskID/WorkerID/Epoch 交给 `RenewClaimed`，保留 RunID，返回更新后的 LeaseGrant（含 CancelRequested/ProviderCancelStatus）；旧 epoch 的 ErrLeaseLost 原样上抛，不擅退/不重投。
+  - `Fence(ctx, grant)`：调 `FenceClaimed(taskID,workerID)`，epoch 必须与 presented 一致，否则 task.ErrLeaseInvalid。
+- VM3：go18 测试 PASS 但 arch G4 2 findings（包级可变 var RunScope/ModelStepScope 被禁）→ 改为 const CapabilityRun/CapabilityModelStep + taskTypeFor 纯函数派发；go19：`go test ./capability/agent/tasklease -count=1` → ok 0.005s；`go build ./assembly` OK；arch scope capability/agent → OK 0 findings（无豁免）。
+- T09 仍 in_progress：租约/取消/fence 适配已实现+VM3 证据；scheduler、Run 创建、定义/工具目录/能力快照冻结、停用账户/授权撤销的即停检查、旧租约接管后推进拒绝的端到端集成仍待后续（本轮只交真实 Task lease port 适配）。
