@@ -2,9 +2,11 @@ package assembly
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	assetsapi "bashart/backend/capability/assets/api"
 	billingapi "bashart/backend/capability/billing/api"
@@ -12,6 +14,7 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
+	"bashart/backend/foundation/sqltext"
 	dramaapi "bashart/backend/modules/drama/api"
 	projectapi "bashart/backend/modules/project/api"
 )
@@ -130,6 +133,14 @@ type platformDramaTasks struct {
 	tasks     *task.Module
 	models    platformLogicalModelCatalog
 	preferred map[string]string
+	db        *sql.DB
+	dialect   string
+	catalog   interface {
+		Create(ctx context.Context, ownerUserID, folderID, name, kind string) (assetsapi.Asset, error)
+		AddVersion(ctx context.Context, ownerUserID, assetID, resourceID string) (assetsapi.AssetVersion, error)
+		Resource(ctx context.Context, userID, resourceID string) (assetsapi.Resource, error)
+	}
+	outputMu sync.Mutex
 }
 
 func mapDramaTaskError(err error) error {
@@ -278,15 +289,78 @@ func (t *platformDramaTasks) Snapshot(ctx context.Context, caller dramaapi.Calle
 	}
 	resources := make([]dramaapi.TaskResource, 0, len(snapshot.Resources))
 	for _, resource := range snapshot.Resources {
-		resources = append(resources, dramaapi.TaskResource{
+		out := dramaapi.TaskResource{
 			ID: resource.ID, Kind: resource.Kind, Role: resource.Role, Name: resource.Name,
-		})
+			ResourceID: resource.ID,
+		}
+		if platformDramaMediaKind(resource.Kind) && strings.TrimSpace(resource.ID) != "" {
+			// Task rows carry resource ids only. The consumer adapter attaches
+			// the generated media to the assets catalog so Drama can record a
+			// real, readable clip without reading assets tables itself.
+			if version, duration, linkErr := t.attachGeneratedAsset(ctx, caller.UserID, resource.ID, resource.Kind); linkErr == nil {
+				out.AssetID = version.AssetID
+				out.AssetVersion = int(version.Version)
+				out.ResourceID = version.ResourceID
+				out.DurationMillis = duration
+			}
+		}
+		resources = append(resources, out)
 	}
 	return dramaapi.TaskView{
 		TaskID: snapshot.ID, OrderID: snapshot.Billing.OrderID,
 		Status: snapshot.Execution.Status, BillingStatus: snapshot.Billing.Status,
 		ResultJSON: string(snapshot.Result), TailFramePending: false, Resources: resources,
 	}, nil
+}
+
+func platformDramaMediaKind(kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "image", "video", "audio":
+		return true
+	default:
+		return false
+	}
+}
+
+// attachGeneratedAsset is idempotent: an existing resource-to-asset-version
+// link is reused; only a genuinely unlinked generated resource is registered
+// through the assets capability's public write ports. The process mutex avoids
+// two local reconcile calls creating duplicate links for the same resource.
+func (t *platformDramaTasks) attachGeneratedAsset(ctx context.Context, ownerUserID, resourceID, kind string) (assetsapi.AssetVersion, int64, error) {
+	if t == nil || t.db == nil || t.catalog == nil || strings.TrimSpace(ownerUserID) == "" || strings.TrimSpace(resourceID) == "" {
+		return assetsapi.AssetVersion{}, 0, errors.New("generated asset linkage is not wired")
+	}
+	t.outputMu.Lock()
+	defer t.outputMu.Unlock()
+	query := sqltext.Rebind(`SELECT av.asset_id, av.version, av.id, av.resource_id, av.created_at
+FROM asset_versions av JOIN assets a ON a.id = av.asset_id
+WHERE av.resource_id = ? AND a.owner_user_id = ?
+ORDER BY av.created_at ASC, av.id ASC LIMIT 1`, t.dialect)
+	var assetID, versionID, linkedResource string
+	var versionNumber int32
+	var createdAt string
+	err := t.db.QueryRowContext(ctx, query, resourceID, ownerUserID).Scan(&assetID, &versionNumber, &versionID, &linkedResource, &createdAt)
+	var version assetsapi.AssetVersion
+	if errors.Is(err, sql.ErrNoRows) {
+		asset, createErr := t.catalog.Create(ctx, ownerUserID, "", "Task output "+resourceID, kind)
+		if createErr != nil {
+			return assetsapi.AssetVersion{}, 0, createErr
+		}
+		created, addErr := t.catalog.AddVersion(ctx, ownerUserID, asset.ID, resourceID)
+		if addErr != nil {
+			return assetsapi.AssetVersion{}, 0, addErr
+		}
+		version = created
+	} else if err != nil {
+		return assetsapi.AssetVersion{}, 0, err
+	} else {
+		version = assetsapi.AssetVersion{ID: versionID, AssetID: assetID, Version: versionNumber, ResourceID: linkedResource}
+	}
+	resource, err := t.catalog.Resource(ctx, ownerUserID, resourceID)
+	if err != nil {
+		return assetsapi.AssetVersion{}, 0, err
+	}
+	return version, resource.DurationMillis, nil
 }
 
 // platformDramaBilling projects the single billing ledger read-only for Drama.
@@ -412,4 +486,12 @@ func (platformDramaPackagerUnavailable) Export(context.Context, dramaapi.ExportR
 
 func (platformDramaPackagerUnavailable) Import(context.Context, dramaapi.ImportRequest) (dramaapi.ImportExecution, error) {
 	return dramaapi.ImportExecution{}, fmt.Errorf("%w: import unpackager is not implemented", dramaapi.ErrUnavailable)
+}
+
+// platformDramaRendererUnavailable is fail-closed until a real final-cut
+// renderer is injected. It never fabricates a completed final cut.
+type platformDramaRendererUnavailable struct{}
+
+func (platformDramaRendererUnavailable) Render(context.Context, dramaapi.RenderRequest) (dramaapi.RenderResult, error) {
+	return dramaapi.RenderResult{}, fmt.Errorf("%w: final-cut renderer is not implemented", dramaapi.ErrUnavailable)
 }

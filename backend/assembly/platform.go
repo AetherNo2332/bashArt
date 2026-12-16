@@ -91,7 +91,7 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	}
 	projectModule, err := project.New(projectapi.Deps{
 		Store: projectSQL, Assets: &platformProjectAssets{assets: slice1.Assets},
-		References: platformProjectReferencesUnavailable{},
+		References: &platformProjectReferences{assets: slice1.Assets},
 		Occupancy:  platformProjectOccupancyConservative{},
 		Access:     &platformProjectAccess{identity: slice1.Identity},
 		Audit:      auditSink{recorder: slice1.Audit}, Now: now, NewID: newID,
@@ -148,11 +148,13 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 		Projects: &platformDramaProjects{identity: slice1.Identity, gate: projectModule},
 		Tasks: &platformDramaTasks{
 			identity: slice1.Identity, tasks: wb.Task, models: wb.LogicalModel, preferred: deps.DramaModels,
+			db: db, dialect: dialect, catalog: slice1.Assets,
 		},
 		Billing:  &platformDramaBilling{billing: slice1.Billing},
 		Wallet:   &platformDramaWallet{billing: slice1.Billing},
 		Assets:   &platformDramaAssets{assets: slice1.Assets},
 		Media:    &platformDramaMedia{assets: slice1.Assets},
+		Renderer: platformDramaRendererUnavailable{},
 		Packager: platformDramaPackagerUnavailable{}, Now: now, NewID: newID,
 	})
 	if err != nil {
