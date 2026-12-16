@@ -331,17 +331,22 @@ func (m *dramaModule) ApplyJobResult(ctx context.Context, caller api.Caller, req
 		orderID = req.OrderID
 	}
 	if orderID != "" {
-		order, err := m.billing.Order(ctx, orderID)
-		if err != nil {
-			return api.JobResultOutcome{}, fmt.Errorf("%w: billing order %s: %w", api.ErrUnavailable, orderID, err)
-		}
-		if order.Status != "" {
-			obs.BillingStatus = order.Status
-		}
-		if order.ActualMicrocredits > 0 {
-			observedAmount = order.ActualMicrocredits
-		} else if order.AmountMicrocredits > 0 {
-			observedAmount = order.AmountMicrocredits
+		order, orderErr := m.billing.Order(ctx, orderID)
+		switch {
+		case orderErr == nil:
+			if order.Status != "" {
+				obs.BillingStatus = order.Status
+			}
+			if order.ActualMicrocredits > 0 {
+				observedAmount = order.ActualMicrocredits
+			} else if order.AmountMicrocredits > 0 {
+				observedAmount = order.AmountMicrocredits
+			}
+		case errors.Is(orderErr, api.ErrNotFound):
+			// The order is not readable yet: keep the task snapshot's billing
+			// state, which makes Decide defer instead of failing the job.
+		default:
+			return api.JobResultOutcome{}, fmt.Errorf("%w: billing order %s: %w", api.ErrUnavailable, orderID, orderErr)
 		}
 	}
 	decision, err := billing.Decide(obs)
