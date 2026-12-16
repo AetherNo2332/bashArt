@@ -235,6 +235,7 @@ func (t *T) RetryDue(ctx context.Context, owner string, limit int) (int, error) 
 			if err := t.jobs.DoneDeletionJob(ctx, job.ResourceID); err != nil {
 				return retried, internal.StoreError(err)
 			}
+			retried++
 			continue
 		}
 		if err := t.objects.Delete(ctx, job.ObjectKey); err != nil {

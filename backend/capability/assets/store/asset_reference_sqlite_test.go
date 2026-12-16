@@ -24,6 +24,7 @@ func TestAssetReference_AcquireReleaseAndDeleteArbitration(t *testing.T) {
 	fx := newSQLiteFixture(t)
 	ctx := fx.ctx()
 	resource := seededResource(t, fx, "ref-1")
+	fx.fake.Objects[resource.ObjectKey] = []byte("payload")
 	const kind = "project"
 
 	if err := fx.module.AcquireAssetReference(ctx, "u2", "ref-a", resource.ID, kind, "asset-1", "version-1"); !errors.Is(err, api.ErrNotFound) {
