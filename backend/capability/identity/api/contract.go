@@ -28,10 +28,47 @@ type PrincipalIssuer interface {
 }
 
 // TargetAuthorizer is the one place that answers "may this principal touch this
-// target". It is fail-closed: anything it does not explicitly recognise is a
-// denial.
+// target" and that issues, verifies and revokes the control grants a consumer
+// presents for a later target operation. It is fail-closed: anything it does
+// not explicitly recognise is a denial.
+//
+// A control grant is a 24-hour HMAC bearer token bound to one target identity
+// (Kind + TargetID), its owner account (OwnerUserID), the target's ownership
+// epoch and a non-empty subset of the read/write capabilities. It is unrelated
+// to the five-minute, one-shot worker grants of WorkerGrantManager: verifying a
+// control grant never spends a nonce and may be repeated. The owning entity of
+// a target is resolved by the consuming domain before it calls these methods;
+// identity only authenticates the principal and enforces the bindings it is
+// given.
 type TargetAuthorizer interface {
 	Authorize(ctx context.Context, principal Principal, request AccessRequest) error
+	// IssueControlGrant mints a control grant. It first runs the same
+	// fail-closed Authorize decision as for any target request (live active
+	// user principal, registered target kind, capability ceiling), then
+	// requires OwnerUserID == principal.UserID, Owners empty or naming only the
+	// principal, a non-empty TargetID, Epoch > 0 and a non-empty Capabilities
+	// set drawn from {read, write} (an empty set is derived from Capability).
+	// The lifetime is fixed at 24 hours; a caller cannot ask for a longer one.
+	IssueControlGrant(ctx context.Context, principal Principal, request AccessRequest) (Grant, error)
+	// VerifyControlGrant authenticates raw as a control grant and binds it to
+	// expected: the bearer subject and OwnerUserID must both equal
+	// expected.OwnerUserID, and TargetKind, TargetID and Epoch must equal
+	// expected.Kind, expected.TargetID and expected.Epoch. expected.Capability
+	// (when set) and every entry of expected.Capabilities must be carried by
+	// the grant. It rejects an unknown or rotated-out key, a bad signature, a
+	// non-control kind, a malformed, expired or future-issued token, a
+	// revoked grant (including an unreadable revocation ledger), and an owner
+	// account that is no longer active. A valid grant verifies repeatedly:
+	// nonces are not consumed. Claims is zero on error.
+	VerifyControlGrant(ctx context.Context, raw string, expected AccessRequest) (Claims, error)
+	// RevokeControlGrant records a revocation marker for the grant raw. The
+	// token must verify against expected first; an already expired or already
+	// revoked grant is an idempotent nil for an authorised actor. Only the
+	// grant's subject/owner or an administrator (Role "admin" or an admin
+	// capability) may revoke; anyone else is denied. A revocation that cannot
+	// be recorded is returned as an error (fail-closed), never reported as
+	// success.
+	RevokeControlGrant(ctx context.Context, actor Principal, expected AccessRequest, raw string) error
 }
 
 // WorkerGrantManager issues and verifies the short-lived HMAC grants workers
@@ -117,30 +154,77 @@ type Principal struct {
 	ExpiresAt    time.Time    `json:"expires_at"`
 }
 
-// AccessRequest names the target scope a principal wants to reach.
+// AccessRequest names the target scope a principal wants to reach. Kind,
+// Capability and Owners are the single-decision shape read by Authorize.
+//
+// The remaining fields are the control-grant binding shape read by
+// IssueControlGrant, VerifyControlGrant and RevokeControlGrant: the target
+// identity (Kind + TargetID), the owning account (OwnerUserID), the target's
+// ownership epoch and the read/write capability set the grant carries.
+// Authorize ignores them, so adding a binding never widens the existing
+// decision.
 type AccessRequest struct {
 	Kind       string     `json:"kind"`
 	Capability Capability `json:"capability"`
 	Owners     []string   `json:"owners"`
+
+	// TargetID identifies one target inside Kind. A control grant needs a
+	// non-empty value.
+	TargetID string `json:"target_id,omitempty"`
+	// OwnerUserID is the account that owns the target. Issuing requires it to
+	// equal the principal's UserID; verification requires the grant's bearer
+	// and owner claims to both equal it.
+	OwnerUserID string `json:"owner_user_id,omitempty"`
+	// Epoch is the target's ownership epoch. Zero and negative values are
+	// always refused: the consuming-domain resolver owns epoch discovery, not
+	// identity.
+	Epoch int64 `json:"epoch,omitempty"`
+	// Capabilities is the set a control grant carries (issue) or requires
+	// (verify). Only read and write are grantable; manage and admin are never
+	// delegated.
+	Capabilities []Capability `json:"capabilities,omitempty"`
 }
 
-// GrantRequest asks for one worker grant. Body is the payload the grant is bound
-// to: verifying a different body fails.
+// GrantRequest asks for one grant. For a worker grant (run lease or task grant)
+// Body is the payload the grant is bound to: verifying a different body fails.
+// For a control grant (Kind "control_grant") the binding fields below are
+// required, Body must be empty and the lifetime is fixed at 24 hours.
 type GrantRequest struct {
 	Kind   string
 	RunID  string
 	TaskID string
 	UserID string
 	Body   []byte
+
+	TargetKind   string
+	TargetID     string
+	OwnerUserID  string
+	Epoch        int64
+	Capabilities []Capability
 }
 
-// Grant is an issued bearer token.
+// Grant is an issued bearer token. For a worker grant only Token and ExpiresAt
+// are populated; a control grant additionally carries its binding: the grant
+// id (ID, also the revocation-marker key), the subject and owner accounts, the
+// target identity and epoch, the granted capabilities and the issue time.
 type Grant struct {
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expires_at"`
+
+	ID           string       `json:"id,omitempty"`
+	Subject      string       `json:"subject,omitempty"`
+	OwnerUserID  string       `json:"owner_user_id,omitempty"`
+	TargetKind   string       `json:"target_kind,omitempty"`
+	TargetID     string       `json:"target_id,omitempty"`
+	Epoch        int64        `json:"epoch,omitempty"`
+	Capabilities []Capability `json:"capabilities,omitempty"`
+	IssuedAt     time.Time    `json:"issued_at,omitempty"`
 }
 
-// Claims is the verified content of a grant.
+// Claims is the verified content of a grant. Worker grants and control grants
+// share the envelope: a worker grant fills RunID/TaskID/Nonce/BodyHash, while a
+// control grant fills the binding fields below (GrantID, OwnerUserID,
+// TargetKind, TargetID, Epoch, Capabilities) and leaves the nonce empty.
 type Claims struct {
 	Kind      string    `json:"kind"`
 	RunID     string    `json:"run_id"`
@@ -150,6 +234,13 @@ type Claims struct {
 	BodyHash  string    `json:"body_hash"`
 	IssuedAt  time.Time `json:"issued_at"`
 	ExpiresAt time.Time `json:"expires_at"`
+
+	GrantID      string       `json:"grant_id,omitempty"`
+	OwnerUserID  string       `json:"owner_user_id,omitempty"`
+	TargetKind   string       `json:"target_kind,omitempty"`
+	TargetID     string       `json:"target_id,omitempty"`
+	Epoch        int64        `json:"epoch,omitempty"`
+	Capabilities []Capability `json:"capabilities,omitempty"`
 }
 
 // User is one account row.
