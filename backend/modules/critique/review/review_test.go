@@ -100,21 +100,24 @@ func (f *fakeAuthorizer) Authorize(ctx context.Context, caller api.Caller, actio
 }
 
 type fakeTask struct {
-	id          string
-	submission  api.StepSubmission
-	status      string
-	result      []byte
-	errorText   string
-	cancelCalls int
+	id                   string
+	submission           api.StepSubmission
+	status               string
+	result               []byte
+	errorText            string
+	cancelCalls          int
+	cancelRequested      bool
+	providerCancelStatus string
 }
 
 type fakeTasks struct {
-	mu         sync.Mutex
-	next       int
-	byID       map[string]*fakeTask
-	byKey      map[string]string
-	submitErr  error
-	submitCall int
+	mu           sync.Mutex
+	next         int
+	byID         map[string]*fakeTask
+	byKey        map[string]string
+	submitErr    error
+	submitCall   int
+	aStyleCancel bool // mimic capability/task CancelTask: a running task gets a cancel request only
 }
 
 func newFakeTasks() *fakeTasks {
@@ -145,7 +148,8 @@ func (f *fakeTasks) StepState(ctx context.Context, caller api.Caller, taskID str
 	if !ok {
 		return api.StepState{}, fmt.Errorf("task %q not found", taskID)
 	}
-	return api.StepState{TaskID: task.id, Status: task.status, Result: append([]byte(nil), task.result...)}, nil
+	return api.StepState{TaskID: task.id, Status: task.status, Result: append([]byte(nil), task.result...),
+		CancelRequested: task.cancelRequested, ProviderCancelStatus: task.providerCancelStatus}, nil
 }
 
 func (f *fakeTasks) CancelStep(ctx context.Context, caller api.Caller, taskID string) (api.StepCancelResult, error) {
@@ -156,11 +160,40 @@ func (f *fakeTasks) CancelStep(ctx context.Context, caller api.Caller, taskID st
 		return api.StepCancelResult{}, fmt.Errorf("task %q not found", taskID)
 	}
 	task.cancelCalls++
+	if f.aStyleCancel {
+		switch task.status {
+		case api.TaskQueued:
+			task.status = api.TaskCanceled
+			task.cancelRequested = true
+			return api.StepCancelResult{Canceled: true, Status: api.TaskCanceled, CancelRequested: true}, nil
+		case api.TaskRunning:
+			task.cancelRequested = true
+			task.providerCancelStatus = "requested"
+			return api.StepCancelResult{Canceled: false, Status: api.TaskRunning, CancelRequested: true,
+				ProviderCancelStatus: "requested"}, nil
+		}
+		return api.StepCancelResult{Canceled: false, Status: task.status, CancelRequested: task.cancelRequested,
+			ProviderCancelStatus: task.providerCancelStatus}, nil
+	}
 	if task.status == api.TaskQueued || task.status == api.TaskRunning {
 		task.status = api.TaskCanceled
 		return api.StepCancelResult{Canceled: true, Status: api.TaskCanceled}, nil
 	}
 	return api.StepCancelResult{Canceled: false, Status: task.status}, nil
+}
+
+func (f *fakeTasks) running(taskID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.byID[taskID].status = api.TaskRunning
+}
+
+func (f *fakeTasks) taskState(taskID string) api.StepState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	task := f.byID[taskID]
+	return api.StepState{TaskID: task.id, Status: task.status, CancelRequested: task.cancelRequested,
+		ProviderCancelStatus: task.providerCancelStatus}
 }
 
 func (f *fakeTasks) complete(taskID, raw string) {
@@ -1098,4 +1131,100 @@ func (m *memStore) UpdateStep(ctx context.Context, step api.ReviewStep, expected
 	step.CreatedAt = existing.CreatedAt
 	m.steps[step.ID] = step
 	return step, nil
+}
+
+func TestReview_ACancelSemanticsKeepRunningStepSubmittedAndNeverDispatchNext(t *testing.T) {
+	fx := newFixture(t)
+	fx.tasks.aStyleCancel = true
+	ctx := context.Background()
+	view := fx.start("a-cancel-1")
+	sceneTask := view.Steps[0].TaskID
+	fx.tasks.running(sceneTask)
+	canceled, err := fx.svc.CancelReview(ctx, fx.caller(), view.Review.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Final A CancelTask answers running + cancel_requested for a live lease:
+	// the task is not terminal yet, so the step must stay submitted.
+	if canceled.Review.Status != api.ReviewCanceled || len(canceled.Steps) != 1 ||
+		canceled.Steps[0].Status != api.StepSubmitted {
+		t.Fatalf("after cancel request: job=%q steps=%+v", canceled.Review.Status, canceled.Steps)
+	}
+	state := fx.tasks.taskState(sceneTask)
+	if !state.CancelRequested || state.ProviderCancelStatus != "requested" {
+		t.Fatalf("cancel request state = %+v", state)
+	}
+	same, err := fx.svc.SyncReview(ctx, fx.caller(), view.Review.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same.Review.Status != api.ReviewCanceled || len(same.Steps) != 1 ||
+		same.Steps[0].Status != api.StepSubmitted || same.Report != nil || fx.tasks.createdCount() != 1 {
+		t.Fatalf("sync during cancel request: status=%q steps=%d tasks=%d", same.Review.Status, len(same.Steps), fx.tasks.createdCount())
+	}
+	// A late success after cancel stays on the original canceled job as a
+	// checkpoint only: no dimension planning, no report aggregation, no task.
+	fx.tasks.complete(sceneTask, validSceneJSON)
+	late, err := fx.svc.SyncReview(ctx, fx.caller(), view.Review.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if late.Review.Status != api.ReviewCanceled || len(late.Steps) != 1 ||
+		late.Steps[0].Status != api.StepSucceeded || late.Steps[0].ResultJSON == "" ||
+		late.Report != nil || fx.tasks.createdCount() != 1 {
+		t.Fatalf("late result after cancel: status=%q steps=%+v tasks=%d", late.Review.Status, late.Steps, fx.tasks.createdCount())
+	}
+	again, err := fx.svc.SyncReview(ctx, fx.caller(), view.Review.ID)
+	if err != nil || again.Review.Status != api.ReviewCanceled || len(again.Steps) != 1 || fx.tasks.createdCount() != 1 {
+		t.Fatalf("repeat sync after late result: %+v err=%v", again.Review, err)
+	}
+}
+
+func TestReview_CancelAfterTaskSucceededRecordsCheckpointButNeverPlansNext(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	view := fx.start("cancel-done-1")
+	fx.tasks.complete(view.Steps[0].TaskID, validSceneJSON)
+	canceled, err := fx.svc.CancelReview(ctx, fx.caller(), view.Review.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canceled.Review.Status != api.ReviewCanceled || len(canceled.Steps) != 1 ||
+		canceled.Steps[0].Status != api.StepSucceeded || canceled.Report != nil || fx.tasks.createdCount() != 1 {
+		t.Fatalf("cancel after completed task: status=%q steps=%+v tasks=%d", canceled.Review.Status, canceled.Steps, fx.tasks.createdCount())
+	}
+	after, err := fx.svc.SyncReview(ctx, fx.caller(), view.Review.ID)
+	if err != nil || len(after.Steps) != 1 || after.Report != nil || fx.tasks.createdCount() != 1 {
+		t.Fatalf("sync after canceled completed task: steps=%d err=%v", len(after.Steps), err)
+	}
+}
+
+func TestReview_ReportReadStillRequiresSourceReadPermission(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	final := fx.drive(fx.start("perm-1"))
+	if final.Report == nil {
+		t.Fatal("review produced no report")
+	}
+	fx.auth.denied = true
+	if _, err := fx.svc.GetReport(ctx, fx.caller(), final.Report.ID); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("denied GetReport = %v, want ErrDenied", err)
+	}
+	if _, err := fx.svc.ListReports(ctx, fx.caller(), assetSource("")); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("denied ListReports = %v, want ErrDenied", err)
+	}
+	if _, err := fx.svc.GetReview(ctx, fx.caller(), final.Review.ID); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("denied GetReview = %v, want ErrDenied", err)
+	}
+	if _, err := fx.svc.Rereview(ctx, fx.caller(), final.Report.ID, "perm-2"); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("denied Rereview = %v, want ErrDenied", err)
+	}
+	if fx.tasks.createdCount() != 6 {
+		t.Fatalf("denied rereview submitted tasks: %d", fx.tasks.createdCount())
+	}
+	fx.auth.denied = false
+	view, err := fx.svc.GetReport(ctx, fx.caller(), final.Report.ID)
+	if err != nil || view.ID != final.Report.ID {
+		t.Fatalf("GetReport after permission restored = %+v err=%v", view, err)
+	}
 }

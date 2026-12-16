@@ -322,17 +322,51 @@ type StepHandle struct {
 }
 
 // StepState is the normalized task snapshot the review engine reconciles.
+// Adapter mapping from the final capability/task api.ControlPlane.Snapshot
+// (api.TaskSnapshot) is purely mechanical:
+//
+//	TaskID               = snapshot.ID
+//	Status               = normalize snapshot.Execution.Status
+//	                       (queued|running|succeeded|failed|canceled)
+//	Progress, Stage      = snapshot.Execution.Progress, snapshot.Execution.Stage
+//	Error                = snapshot.Execution.Error
+//	Result               = snapshot.Result (raw JSON produced by this step)
+//	CancelRequested      = snapshot.Execution.CancelRequested
+//	ProviderCancelStatus = snapshot.Execution.ProviderCancelStatus
 type StepState struct {
-	TaskID   string `json:"task_id"`
-	Status   string `json:"status"`
-	Progress int    `json:"progress,omitempty"`
-	Stage    string `json:"stage,omitempty"`
-	Error    string `json:"error,omitempty"`
-	Result   []byte `json:"result,omitempty"`
+	TaskID               string `json:"task_id"`
+	Status               string `json:"status"`
+	Progress             int    `json:"progress,omitempty"`
+	Stage                string `json:"stage,omitempty"`
+	Error                string `json:"error,omitempty"`
+	Result               []byte `json:"result,omitempty"`
+	CancelRequested      bool   `json:"cancel_requested,omitempty"`
+	ProviderCancelStatus string `json:"provider_cancel_status,omitempty"`
 }
 
-// StepCancelResult is the task-side answer to a cancel request.
+// StepCancelResult is the task-side answer to a cancel request. Adapter
+// mapping from capability/task ControlPlane.CancelTask(principal, taskID,
+// reason) (api.Handle, error):
+//
+//   - Handle{Status:"canceled"} (queued, expired lease or replayed canceled):
+//     Canceled=true, Status=TaskCanceled, CancelRequested=true.
+//   - Handle{Status:"running", CancelRequested:true} (live lease, durable cancel
+//     request only): Canceled=false, Status=TaskRunning, CancelRequested=true,
+//     ProviderCancelStatus passed through. The step is NOT terminal yet; the
+//     review keeps it submitted and a later SyncReview reconciles whether the
+//     worker finishes (late result belongs to the original pinned job only) or
+//     the task becomes canceled.
+//   - Already succeeded/failed: CancelTask returns the terminal Handle together
+//     with api.ErrConflict. The adapter maps Handle.Status to the normalized
+//     terminal TaskSucceeded/TaskFailed state and returns StepCancelResult
+//     without error, so CancelReview can record the checkpoint immediately.
+//     (Returning the conflict error instead is also safe: the step stays
+//     submitted for the next SyncReview reconcile.)
+//   - Denied / not found / transport errors are returned as errors; the job is
+//     already canceled, no step is dispatched, and later SyncReview reconciles.
 type StepCancelResult struct {
-	Canceled bool   `json:"canceled"`
-	Status   string `json:"status"`
+	Canceled             bool   `json:"canceled"`
+	Status               string `json:"status"`
+	CancelRequested      bool   `json:"cancel_requested,omitempty"`
+	ProviderCancelStatus string `json:"provider_cancel_status,omitempty"`
 }
