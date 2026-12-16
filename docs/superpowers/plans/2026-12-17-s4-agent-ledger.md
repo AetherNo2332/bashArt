@@ -297,3 +297,8 @@
 
 - `workerhttp/dispatch.go`（commit cf1098d）：Tick 取到 `TaskPrincipal(userID)` 后校验 `principal.UserID == item.UserID` 且 `principal.Status == "active"`，否则返回错误不再提交 control lease；防主体串号/停用主体仍派发。
 - VM3 go42：`go test ./capability/agent/surface/workerhttp -run TestDispatcherTick -count=1` → ok 0.125s（原有测试 principal active/alice 仍通过）。未跑全量。
+
+## B31：同步主控 db2bf2b「server attach token-authenticated agent runtime」
+
+- `git merge --no-ff integration/s4-platform` → `591d2e2`（integration db2bf2b）。主控在 `backend/cmd/server/main.go:157` 调 `assembly.AttachAgent(graph, platformDeps, agentWorkerAuthenticator(os.Getenv))`，只接收 err、忽略返回的 *AgentRuntime → `/internal-agent` 已挂；但 **`RunDispatchLoop` 尚未启动**（返回值被丢弃），需主控保存 runtime 并启 loop（或后续在 BuildPlatform attach）；已在看板 phase 记录供主控读取。
+- VM3 build43：`go build ./assembly ./cmd/server` → BUILD_OK（merge 后编译通过，无冲突）。未重跑旧测试。
