@@ -76,6 +76,7 @@ go test -tags pg_live -p 1 ./capability/assets/store -run '^TestPG_Live' -count=
 - **W2 identity**：注册验证码+terms+`sms_email_registration` 门禁、EmailVerifiedAt、改邮/重置 reauth 绑定；OIDC JWKS/id_token 验签、nonce、`__Host-bashart-oidc-state`、`issuer\x1fbase64url(sub)`、OAuthProviders DTO `client_secret` 安全解码；`Update`/`Issue` 快照 CAS、KV 频控、统一 reset 429/body。
 - **W3 assets**：配额账（Reserve/Consume/Release、四条 ingest 路径、CommitResource 单事务、删除回收 used、GrantStorage、granted=0 不再无限、chunk 完整性、过期续用）；catalog 写侧/owner scope；有界 `ReadHead` probe、offload 预算/清理；引用感知删除；**HTTP 面**（quota、upload reserve/chunk/complete/release、register、probe、resolve + `?d=` 解码、资源 DELETE、catalog folder/asset/version/representation/pin、admin quota/grant/retry/offload/backfill）及写 guard 的 GET/DELETE 豁免。
 - **W4 治理与运行时**：`foundation/tx` neutral 事务 seam + `audit.Recorder.AppendTx/InsertTx`；billing AdminGrant/AdminResolve/CreateRedeemBatch、policysettings.Set、assets.DeleteResources 的**同事务审计**（失败回滚、非 admin/校验失败无幽灵审计；摘要 500 rune、文本/metadata 脱敏；其余 admin 写为 `AUDIT-1` debt）；policysettings 构造期 key 目录/validator/revision CAS/409/`SeedDefaults`/删无订阅者 Version 广播；maintenance runtime（8 个 job：identity sweep、assets retry/drain/probe、billing patrol/auto-refund/close-expired/reconcile；每 job 独立 lease/timeout/backoff，main 启停）；启动 stable keys fail-closed；`PaidOn` 按配置业务日边界（含 SQLite/PG 检验）。
+- **W5 S1→S2 契约**：identity 24h 控制 Grant（target kind/id/owner/epoch + read/write 绑定、Issue/Verify/Revoke、KV 撤销 marker、不建表；worker 5m grant 分离）；billing `ReserveRequest.Then` 单事务 seam（S2 在回调通过 `tx.Tx` 写 task/binding/idempotency；失败同事务回滚；replay 不执行回调）；assets `ResourceManager.Resource`（owner 读）与 `PutBytes`（服务端字节入库/结果登记；配额拒无字节/无行，upload_key 幂等）；policysettings 4 个 S2 key（workbench image/video、task timeout/max concurrency）经 `Deps.Keys` 构造期注入；`assembly/contracttest` api-only 假消费者 + import 守卫；W5-6 12 条 P0 回归表（6 已承载 / 5 W5 交付 / **P0-5 报价明确移出 W5-X**）。
 - 更细的已接受债务/后置门禁见 `docs/superpowers/plans` 与各 `.superpowers/sdd/slice1-*` 报告（工作区证据）。
 
 ## 验证结论与已知边界（诚实版）
@@ -87,6 +88,7 @@ go test -tags pg_live -p 1 ./capability/assets/store -run '^TestPG_Live' -count=
 ## 文档索引
 
 - [HTTP API 参考](docs/API.md)
+- [W5-6 S2 契约回归表](docs/superpowers/plans/2026-12-16-w5-s2-contract-regression.md) · [W5 计划](docs/superpowers/plans/2026-12-16-w5-contracts-plan.md)
 - [后端架构与守卫契约](backend/ARCHITECTURE.md)
 - [施工纪律 AGENTS](AGENTS.md)
 - [整体施工 Map](docs/greenfield/00-overall-construction-map.md)

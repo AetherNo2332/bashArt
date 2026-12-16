@@ -116,6 +116,7 @@ Provider 配置：`BASHART_OAUTH_PROVIDERS_JSON`（JSON array；字段 `name,aut
 - **GET `/admin/audit`** — query `actor_user_id,action,target_type,target_id,limit,offset` → `{"entries":[...],"total":N}`；调用者必须活管理员，否则 403 `audit.forbidden`。**POST `/admin/audit`** — body 为 `audit.api.Entry`（未知字段拒绝）；`ActorUserID`/`CreatedAt` 由服务端强制覆盖；201 `{"status":"recorded"}`。Entry 含 `Reason/RequestID/TraceID`，摘要按 500 rune 截断并脱敏，metadata 的 token/secret 类 key 也脱敏。审计覆盖本批 5 个 admin 写（billing AdminGrant/AdminResolve/CreateRedeemBatch、policysettings.Set、assets.DeleteResources）；其余 admin-gated billing 写记 `AUDIT-1` debt（见 README 已知边界）。
 - **GET `/admin/settings?key=...`** 或 `GET /admin/settings/{key}` — 读取一条 setting（返回内容带 `revision`）；**PUT `/admin/settings/{key}?expected_revision=N`** — body 为原始 JSON 值。`expected_revision` 省略/0 表示**仅新建**（行已存在则 409 `policysettings.conflict`），`>0` 表示**仅在当前 revision 相等时更新**（0 行→409）；200 `{"status":"stored","key":"...","revision":N}`。未知 key/非法类型 400，修改需要 live admin。
 - `/admin/settings` 的目录（启动时 seed，只插入缺行、不覆盖管理员值）：`auto_refund_enabled=false`、`email_domain_whitelist=[]`、`allow_user_s3=false`、`sms_email_registration=false`、`workbench.enabled=false`；另有 `storage.system` 与 `storage.setting.<id>` 前缀族（**不 seed**，只在管理员写后存在）。`email_domain_whitelist=[]` 表示不限制；**缺 key 或非法值会让邮箱策略失败关闭（503 identity.unavailable）**。`Get` 读已 seed 的键应有 revision ≥1；首次 PUT 需带当前 revision（或 0 建新键）。
+- W5 追加的 S2 key（经构造期 `Deps.Keys` 注入，不改变内置 7 条）：`workbench.image.enabled=false`、`workbench.video.enabled=false`（bool）；`task.max_concurrency=8`（int，1..999）；`task.execution_timeout_seconds`（int，≥1，**无 default、不 seed**，由消费方按需设置）。这些 key 同样走 `expected_revision`/revision CAS 和审计。
 
 ## 6. Assets HTTP
 
@@ -164,3 +165,13 @@ Admin sweeps 只是手动触发既有 capability 方法；周期调度由 W4 mai
 - `POST /billing/orders` 的 `reserve`、`running`、`settle`、`usage_settle`、`restore`、`refund`、`uncertain`、`resolve` 都是 admin-only；普通用户没有自助 reserve/settle 通道。 
 - 任何新 SQL/store/迁移变更必须按 `backend/ARCHITECTURE.md` 的「双数据库硬要求」跑真实 PostgreSQL live，同时保留 SQLite 测试。
 - **本切片未做 / 已知债务**：真实 `yingce.payment/v1` 支付 provider（`BASHART_BILLING_PROVIDER=disabled` 时 fail-closed）；`storage` 商品 defer（下单 fail-closed，等 assets grant 端口）；`payment_notifications` 的 durable inbox/retry worker 未注册（`DEBT-W4-NOTIFY-RETRY`；W4 maintenance 的其余 8 个 job——identity sweep、assets retry/drain/probe、billing patrol/auto-refund/close-expired/reconcile——已由 main 启动调度）；Billing 其余 7 个 admin-gated 写与自动退款未接审计（`AUDIT-1`）；topup/referral seed 未做（R2）；跨域 task/provider Facts（当前 `noEvidence` 下自动退款 scan 无 candidates）；T2.6 剩余（cookie 名/TTL、白名单上限、验证码窗口、头像裁方、停用 admin 补选）；assets 真视频转码/远端 8MB head 读端口/allow_user_s3 等（见各 slice 报告）。Sweep 调度已由 W4 maintenance 的 `identity_sweep` job 承担。
+
+## 8. S1→S2 契约（W5，capability API，不经 HTTP）
+
+W5 的消费面是 Go `capability/*/api`（S2 只 import `api`）。完整 12 条 P0 状态、api 坐标、fake consumer 与真实证据见 [W5-6 回归表](superpowers/plans/2026-12-16-w5-s2-contract-regression.md)。要点：
+
+- **控制 Grant**（`identity/api`）：`TargetAuthorizer` 增 `IssueControlGrant` / `VerifyControlGrant` / `RevokeControlGrant`；`AccessRequest`/`Grant`/`Claims`/`GrantRequest` 扩 `TargetID/OwnerUserID/Epoch/Capabilities` 绑定字段；TTL **固定 24h**；仅 `read|write`；校验可重复（不耗 nonce）；撤销走 `KV.Exists` 的 revocation marker；**不建 grant 表**。消费域适配器负责解析 target owner/epoch，S2 target kind 须加入 `identityapi.Deps.Scopes`。worker run/task grant 仍是 5m、one-shot，与 control grant 分离。
+- **Reserve 单事务 seam**（`billing/api`）：`ReserveRequest.Then func(tx.Tx) error`。billing store 在自己的 `db.Atomic` 内写 order+hold 后、commit 前调用；callback 用 `foundation/tx.Tx` 写 S2 的 task/binding/idempotency/audit；callback 错整笔回滚；校验/余额失败不调用；同 `(UserID,IdempotencyKey)` replay 返回原 order 且不执行 callback（consumer 用本地 `wrote` bool + 按幂等键回查/fingerprint）。`tx.Tx` 不做方言 rebind，callback SQL 自行按 SQLite `?` / PG `$n` 处理。
+- **assets owner 读 + 服务端字节入库**（`assets/api`）：`ResourceManager.Resource(ctx,userID,resourceID)`（owner-scoped，缺失/他人 `ErrNotFound`；行存在=ready，kind 由消费方比对）；`ResourceManager.PutBytes(ctx, UploadRequest, data)`（服务端保存字节 + 配额 admission + 资源行/used/reservation 同事务；`(user_id,upload_key)` 幂等；`Kind` 默认 `file`；不做 provider 下载/暂存预算）。
+- **S2 settings key 目录**：4 个 key 及默认见 §5；构造期 `Deps.Keys` 注入，消费方缺 key/非法 fail-closed。
+- **P0-5 报价移出 W5（`W5-X`）**：`Quoter` 仍只支持 text/video 报价（结算侧 fixed/per_second/token 已支持）。S2 接入前必须补齐 image/fixed_request/per_second/币种报价，不能由 S2 自算价。P1-3 worker claim grant 同样移出。
