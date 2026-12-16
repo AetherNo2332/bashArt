@@ -33,6 +33,9 @@ var importWhitelist = map[string]map[string]bool{
 	"view":               {"api": true, "node": true},
 	"read":               {"api": true, "node": true, "view": true},
 	"write":              {"api": true, "node": true},
+	// surface/identity 是装配适配面：只依赖本域契约 api。它对 capability/identity/api
+	// 的 import 是跨域 api 边（不在本 module 路径下，由仓库级 G2 判），不占本 DAG 条目。
+	"surface/identity":   {"api": true},
 	".":                  {"api": true, "node": true, "read": true, "write": true},
 	"internal/archguard": {"api": true, "node": true},
 }

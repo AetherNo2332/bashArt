@@ -79,8 +79,8 @@ func TestCanvasNotFoundReturnsEntityDeleted(t *testing.T) {
 func TestCanvasAssemblesUserView(t *testing.T) {
 	s := contracttest.NewMemoryStore()
 	s.SeedCanvas("c", "owner-1", 3)
-	s.PutNode("c", api.NodeRecord{ID: "n1", Type: "text", Version: 2})
-	s.PutField("c", "n1", "content.text", json.RawMessage(`"你好"`), 2)
+	s.PutNode(testPrincipal.Scope, "c", api.NodeRecord{ID: "n1", Type: "text", Version: 2})
+	s.PutField(testPrincipal.Scope, "c", "n1", "content.text", json.RawMessage(`"你好"`), 2)
 
 	r := newReader(t, s, contracttest.AllowAll{})
 	v, err := r.Canvas(context.Background(), testPrincipal, "c")
@@ -101,7 +101,7 @@ func TestCanvasAssemblesUserView(t *testing.T) {
 // commitRevision 经 store 提交一条 revision=rev 的命令，喂历史回放。
 func commitRevision(t *testing.T, s *contracttest.MemoryStore, canvasID string, rev int64) {
 	t.Helper()
-	err := s.Commit(context.Background(), api.Tx{
+	err := s.Commit(context.Background(), testPrincipal.Scope, api.Tx{
 		CanvasID:     canvasID,
 		OpID:         fmt.Sprintf("op-%d", rev),
 		BaseRevision: rev - 1,

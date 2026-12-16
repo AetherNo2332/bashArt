@@ -74,7 +74,7 @@ func (a *Applier) Apply(ctx context.Context, p api.Principal, cmd api.Command) (
 	}
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		snap, err := a.store.Snapshot(ctx, cmd.CanvasID)
+		snap, err := a.store.Snapshot(ctx, p.Scope, cmd.CanvasID)
 		if err != nil {
 			if errors.Is(err, api.ErrNotFound) {
 				// 写面不区分"不存在"与"无权"：统一 unauthorized，不给存在性侧信道。
@@ -83,7 +83,7 @@ func (a *Applier) Apply(ctx context.Context, p api.Principal, cmd api.Command) (
 			return api.Receipt{}, fmt.Errorf("canvas/write: 读快照失败: %w", err)
 		}
 
-		rec, found, err := a.store.Command(ctx, cmd.CanvasID, cmd.OpID)
+		rec, found, err := a.store.Command(ctx, p.Scope, cmd.CanvasID, cmd.OpID)
 		if err != nil {
 			if errors.Is(err, api.ErrNotFound) {
 				return api.Receipt{}, api.NewError(api.ReasonUnauthorized, "画布不存在或无权写 %s", cmd.CanvasID).Wrap(err)
@@ -102,7 +102,7 @@ func (a *Applier) Apply(ctx context.Context, p api.Principal, cmd api.Command) (
 		if err != nil {
 			return api.Receipt{}, err
 		}
-		switch err := a.store.Commit(ctx, tx); {
+		switch err := a.store.Commit(ctx, p.Scope, tx); {
 		case err == nil:
 			a.notify(ctx, change)
 			return tx.Receipt, nil

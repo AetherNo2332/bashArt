@@ -23,21 +23,30 @@ var (
 // 一条能力轴：画布状态的原子持久化。实现方（modules/canvas/store 或共享基础设施）
 // 只认字符串路径与 json.RawMessage 行，不认识节点语义、不 import 任何业务子包。
 //
+// ownerScope 是每个方法的**第一定位维度**：归属范围 = 拥有该画布的账号 ID（与
+// identity.Principal.UserID 同值）。所有读写都必须在 ownerScope 边界内定位，物理
+// 主键为复合键 (owner_scope, canvas_id)。这样归属判定下沉为一次索引命中——取数与
+// 隔离合并，不再依赖"先取行再比对 owner"。canvas 域不自己产生或解释 ownerScope，
+// 它来自调用方的 Principal.Scope（由认证边界经投影适配器铸造，见 surface/principal）。
+// 传入空 ownerScope 时实现方必须拒绝（fail-closed），不得退化成跨账号查询。
+//
 // 硬约束：
 //   - Snapshot 必须是**一致读**：画布行、节点行、字段行来自同一个读快照；
 //   - Commit 必须是**单事务**：revision CAS、op_id 唯一、节点 / 字段写入、命令日志要么全生效要么全不生效；
+//   - Commit 的写定位同样带 ownerScope：CAS 与 op_id 唯一都只在 (owner_scope, canvas_id) 内成立；
 //   - History 只回放已应用命令，按 revision 升序，Head 取画布当前 revision；
 //   - 实现方不得把 ORM 类型、DB 句柄或 DDL 暴露给 canvas。
 type Store interface {
-	// Snapshot 一次读出画布的一致快照（含已软删的节点行，由调用方决定如何用）。
-	Snapshot(ctx context.Context, canvasID string) (Snapshot, error)
+	// Snapshot 一次读出 (ownerScope, canvasID) 的一致快照（含已软删的节点行，由调用方决定如何用）。
+	Snapshot(ctx context.Context, ownerScope, canvasID string) (Snapshot, error)
 	// Commit 在一个事务内应用 tx：校验画布 revision 与 tx.BaseRevision 一致（否则 ErrStaleRevision）、
 	// 校验 op_id 未被占用（否则 ErrOpIDTaken）、写节点与字段行、推进画布 revision、记录命令日志与回执。
-	Commit(ctx context.Context, tx Tx) error
-	// Command 按 op_id 读已记录的命令（幂等判定用）；第二个返回值为是否存在。
-	Command(ctx context.Context, canvasID string, opID string) (CommandRecord, bool, error)
+	// 全部写只在 ownerScope 边界内定位；越界或空 scope 必须拒绝。
+	Commit(ctx context.Context, ownerScope string, tx Tx) error
+	// Command 按 (ownerScope, canvasID, op_id) 读已记录的命令（幂等判定用）；第二个返回值为是否存在。
+	Command(ctx context.Context, ownerScope, canvasID, opID string) (CommandRecord, bool, error)
 	// History 从 cur 之后按 revision 升序返回至多 limit 条已应用命令，并带上权威 Head。
-	History(ctx context.Context, canvasID string, cur Cursor, limit int) (Page, error)
+	History(ctx context.Context, ownerScope, canvasID string, cur Cursor, limit int) (Page, error)
 }
 
 // Action 是授权轴上的动作。读判定与写判定同属一条授权轴，不拆成两个方法。

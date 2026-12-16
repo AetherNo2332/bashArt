@@ -48,7 +48,8 @@ func (r *Reader) Canvas(ctx context.Context, p api.Principal, canvasID string) (
 		return api.View{}, err
 	}
 	// 读面固定装配 user 面全集；agent 面视图随 agent 批次经独立入口接入。
-	v, err := view.Assemble(ctx, r.store, canvasID, api.SurfaceUser)
+	// p.Scope 是认证边界铸造的归属范围，作为定位维度透传给 Store，不在域内比对。
+	v, err := view.Assemble(ctx, r.store, p.Scope, canvasID, api.SurfaceUser)
 	if err != nil {
 		if errors.Is(err, api.ErrNotFound) {
 			return api.View{}, api.ErrEntityDeleted.Wrap(err)
@@ -67,7 +68,7 @@ func (r *Reader) History(ctx context.Context, p api.Principal, canvasID string, 
 	if _, err := api.ParseCursor(cur); err != nil {
 		return api.Page{}, api.NewError(api.ReasonInvalidCommand, "游标不可解析或已失效").Wrap(err)
 	}
-	page, err := r.store.History(ctx, canvasID, cur, historyPageSize)
+	page, err := r.store.History(ctx, p.Scope, canvasID, cur, historyPageSize)
 	if err != nil {
 		if errors.Is(err, api.ErrNotFound) {
 			return api.Page{}, api.ErrEntityDeleted.Wrap(err)

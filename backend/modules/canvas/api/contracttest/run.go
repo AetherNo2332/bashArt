@@ -65,7 +65,7 @@ func Run(t *testing.T, newModule NewModule) {
 		if !reflect.DeepEqual(first, second) {
 			t.Fatalf("同 opId 同体必须返回原回执：\nfirst=%+v\nsecond=%+v", first, second)
 		}
-		if got := h.store.Revision(h.canvasID); got != 1 {
+		if got := h.store.Revision(h.principal.Scope, h.canvasID); got != 1 {
 			t.Fatalf("重放不得推进 revision，实际 %d", got)
 		}
 		if view := h.readCanvas(); len(view.Nodes) != 1 {
@@ -114,7 +114,7 @@ func Run(t *testing.T, newModule NewModule) {
 		nodeID := h.apply(h.cmd(createText("v1"))).Changes[0].NodeID
 		rec := h.apply(api.Command{
 			CanvasID: h.canvasID,
-			Surface:  api.SurfaceUser, OpID: "op-unset", BaseRevision: h.store.Revision(h.canvasID),
+			Surface:  api.SurfaceUser, OpID: "op-unset", BaseRevision: h.store.Revision(h.principal.Scope, h.canvasID),
 			FieldWrites: []api.FieldWrite{{NodeID: nodeID, Path: "content", Op: api.FieldOpUnset}},
 		})
 		if len(rec.Changes) != 1 || len(rec.Changes[0].Unset) != 1 || rec.Changes[0].Unset[0] != "content" {
@@ -148,7 +148,7 @@ func Run(t *testing.T, newModule NewModule) {
 		assertReason(t, h.applyErr(cmd), api.ReasonNotSupported)
 
 		// 上一个失败的命令不得落库（整条命令不生效）。
-		if got := h.store.Revision(h.canvasID); got != 1 {
+		if got := h.store.Revision(h.principal.Scope, h.canvasID); got != 1 {
 			t.Fatalf("失败命令不得推进 revision，实际 %d", got)
 		}
 	})
@@ -158,7 +158,7 @@ func Run(t *testing.T, newModule NewModule) {
 		nodeID := h.apply(h.cmd(createText("v1"))).Changes[0].NodeID
 		h.apply(api.Command{
 			CanvasID: h.canvasID,
-			Surface:  api.SurfaceUser, OpID: "op-del", BaseRevision: h.store.Revision(h.canvasID),
+			Surface:  api.SurfaceUser, OpID: "op-del", BaseRevision: h.store.Revision(h.principal.Scope, h.canvasID),
 			Deletes: []string{nodeID},
 		})
 		assertReason(t, h.applyErr(h.fieldWrite(nodeID, "content", `"v2"`, 0)), api.ReasonEntityDeleted)
@@ -235,6 +235,62 @@ func Run(t *testing.T, newModule NewModule) {
 		h.canvasID = "c_missing"
 		assertReason(t, h.applyErr(h.cmd(createText("v1"))), api.ReasonUnauthorized)
 	})
+
+	// owner 下沉为复合主键 (owner_scope, canvas_id) 的核心证据：同一 canvasID
+	// 在不同 scope 下是两块独立画布，一个账号的快照 / 命令 / 历史命中不到另一个账号的行。
+	// 这条用例只走公开门面（换 Principal.Scope），不碰 Store 内部，真实实现同样要满足。
+	t.Run("跨账号同 canvasID 互不可见", func(t *testing.T) {
+		h := newHarness(t, newModule, nil)
+		rec := h.apply(h.cmd(createText("alice")))
+		if rec.Revision != 1 {
+			t.Fatalf("首次写入 revision = %d，期望 1", rec.Revision)
+		}
+
+		bob := h.principal
+		bob.Subject = "u_2"
+		bob.Scope = "owner-2" // 另一个账号：同 canvasID，不同归属
+
+		// A) bob 名下还没有这块画布：拿 alice 的 canvasID 走公开读面只能得到
+		// entity_deleted，写则 unauthorized。取数在 ownerScope 边界内命中，
+		// 不会落到 alice 的行上。
+		_, err := h.read.Canvas(context.Background(), bob, h.canvasID)
+		assertReason(t, err, api.ReasonEntityDeleted)
+		_, err = h.read.History(context.Background(), bob, h.canvasID, "")
+		assertReason(t, err, api.ReasonEntityDeleted)
+		cmdDenied := h.cmd(createText("bob"))
+		cmdDenied.OpID = "op-bob-denied"
+		assertReason(t, h.applyErrAs(bob, cmdDenied), api.ReasonUnauthorized)
+
+		// B) bob 在自己的 scope 下建同 canvasID 的画布（种画布属装配，不是域内写入）。
+		// 复合主键意味着它与 alice 的同名画布 revision / 命令 / 内容完全独立。
+		h.store.SeedCanvas(h.canvasID, bob.Scope, 0)
+		cmd := h.cmd(createText("bob"))
+		cmd.BaseRevision = 0 // alice 已到 1；若跨账号共享 revision 会因 CAS 失败
+		cmd.OpID = "op-bob"
+		bobRec, applyErr := h.write.Apply(context.Background(), bob, cmd)
+		if applyErr != nil {
+			t.Fatalf("bob 在自己的 scope 下写同 canvasID 应成功: %v", applyErr)
+		}
+		if bobRec.Revision != 1 {
+			t.Fatalf("bob 的独立画布 revision = %d，期望 1（不得继承 alice 的 1）", bobRec.Revision)
+		}
+
+		// alice 的画布 revision 与内容不受 bob 影响。
+		if got := h.store.Revision(h.principal.Scope, h.canvasID); got != 1 {
+			t.Fatalf("alice 画布 revision 被 bob 影响，实际 %d", got)
+		}
+		if got := rawString(t, h.readCanvas().Nodes[0].Fields["content"]); got != "alice" {
+			t.Fatalf("alice 画布内容被 bob 覆盖，实际 %q", got)
+		}
+		// bob 读自己的画布看到的是 "bob"，不是 alice 的 "alice"。
+		bobView, readErr := h.read.Canvas(context.Background(), bob, h.canvasID)
+		if readErr != nil {
+			t.Fatalf("bob 读自己的画布失败: %v", readErr)
+		}
+		if got := rawString(t, bobView.Nodes[0].Fields["content"]); got != "bob" {
+			t.Fatalf("bob 画布内容 = %q，期望 bob（不得读到 alice 的行）", got)
+		}
+	})
 }
 
 type harness struct {
@@ -274,7 +330,7 @@ func (h *harness) cmd(creates ...api.NodeCreate) api.Command {
 		CanvasID:     h.canvasID,
 		Surface:      api.SurfaceUser,
 		OpID:         "op-" + string(rune('a'+h.seq)),
-		BaseRevision: h.store.Revision(h.canvasID),
+		BaseRevision: h.store.Revision(h.principal.Scope, h.canvasID),
 		Creates:      creates,
 	}
 }
@@ -285,7 +341,7 @@ func (h *harness) fieldWrite(nodeID, path, value string, baseVersion int64) api.
 		CanvasID:     h.canvasID,
 		Surface:      api.SurfaceUser,
 		OpID:         "op-" + string(rune('a'+h.seq)),
-		BaseRevision: h.store.Revision(h.canvasID),
+		BaseRevision: h.store.Revision(h.principal.Scope, h.canvasID),
 		FieldWrites: []api.FieldWrite{{
 			NodeID: nodeID, Path: path, Value: json.RawMessage(value), BaseVersion: baseVersion,
 		}},
@@ -302,8 +358,13 @@ func (h *harness) apply(cmd api.Command) api.Receipt {
 }
 
 func (h *harness) applyErr(cmd api.Command) error {
+	return h.applyErrAs(h.principal, cmd)
+}
+
+// applyErrAs 用指定 Principal 提交并断言失败，供跨账号隔离用例换主体。
+func (h *harness) applyErrAs(p api.Principal, cmd api.Command) error {
 	h.t.Helper()
-	if _, err := h.write.Apply(context.Background(), h.principal, cmd); err != nil {
+	if _, err := h.write.Apply(context.Background(), p, cmd); err != nil {
 		return err
 	}
 	h.t.Fatalf("Apply(%s) 期望失败，实际成功", cmd.OpID)

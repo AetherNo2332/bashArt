@@ -17,16 +17,17 @@ import (
 	"bashart/backend/modules/canvas/node"
 )
 
-// Assemble 从 store 读出一致快照，并按指定操作面装配视图。
+// Assemble 从 store 读出 (ownerScope, canvasID) 的一致快照，并按指定操作面装配视图。
 //
 // surface 只决定"哪些字段对这个面可见"，不是权限依据：能不能读这块画布由
-// api.Authorizer 判，本函数不做授权。
-func Assemble(ctx context.Context, store api.Store, canvasID string, surface api.Surface) (api.View, error) {
+// api.Authorizer 判，本函数不做授权。ownerScope 只作为定位维度透传给 Store，
+// 让取数在账号边界内命中；本函数不比对、不解释它。
+func Assemble(ctx context.Context, store api.Store, ownerScope, canvasID string, surface api.Surface) (api.View, error) {
 	if !surface.Valid() {
 		// 未知面若按"Readers 不含"处理，会安静地返回一份全空的视图；这里直接拒绝。
 		return api.View{}, fmt.Errorf("view: 未知操作面 %q", surface)
 	}
-	snap, err := store.Snapshot(ctx, canvasID)
+	snap, err := store.Snapshot(ctx, ownerScope, canvasID)
 	if err != nil {
 		// ErrNotFound 原样向上，由读门面翻译成 entity_deleted；
 		// 其它错误 wrap 后保留 errors.Is 链，不解析错误字符串。

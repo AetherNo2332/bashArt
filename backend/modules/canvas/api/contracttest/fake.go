@@ -16,10 +16,17 @@ import (
 	"bashart/backend/modules/canvas/api"
 )
 
+// canvasKey 是复合主键 (owner_scope, canvas_id)：同一 canvasID 在不同账号下是两块独立画布。
+type canvasKey struct {
+	ownerScope string
+	canvasID   string
+}
+
 // MemoryStore 是 api.Store 的内存实现：一致读快照、单事务提交、op_id 唯一、revision CAS。
+// 键为复合键 (ownerScope, canvasID)，与真实 store 的隔离语义一致。
 type MemoryStore struct {
 	mu       sync.Mutex
-	canvases map[string]*canvasState
+	canvases map[canvasKey]*canvasState
 	// OnCommit 是一次性提交钩子：测试用它注入 ErrStaleRevision / ErrOpIDTaken，
 	// 模拟"读到快照后、提交前被别的写入抢先"的并发窗口。触发一次后自动清空。
 	OnCommit func() error
@@ -35,14 +42,14 @@ type canvasState struct {
 
 // NewMemoryStore 建一个空 store。
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{canvases: map[string]*canvasState{}}
+	return &MemoryStore{canvases: map[canvasKey]*canvasState{}}
 }
 
 // SeedCanvas 种一块画布（画布行的创建属持久适配 / 装配，不是域内不变量）。
 func (s *MemoryStore) SeedCanvas(canvasID, ownerScope string, revision int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.canvases[canvasID] = &canvasState{
+	s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}] = &canvasState{
 		canvas:   api.CanvasRecord{ID: canvasID, OwnerScope: ownerScope, Revision: revision},
 		nodes:    map[string]api.NodeRecord{},
 		fields:   map[string]map[string]api.FieldRecord{},
@@ -51,18 +58,18 @@ func (s *MemoryStore) SeedCanvas(canvasID, ownerScope string, revision int64) {
 }
 
 // PutNode 直接写一条节点行（造读取 / 级联场景用）。
-func (s *MemoryStore) PutNode(canvasID string, n api.NodeRecord) {
+func (s *MemoryStore) PutNode(ownerScope, canvasID string, n api.NodeRecord) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := s.mustCanvas(canvasID)
+	st := s.mustCanvas(ownerScope, canvasID)
 	st.nodes[n.ID] = n
 }
 
 // PutField 直接写一条字段行（造读取 / 归属场景用）。
-func (s *MemoryStore) PutField(canvasID, nodeID, path string, value json.RawMessage, version int64) {
+func (s *MemoryStore) PutField(ownerScope, canvasID, nodeID, path string, value json.RawMessage, version int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := s.mustCanvas(canvasID)
+	st := s.mustCanvas(ownerScope, canvasID)
 	if st.fields[nodeID] == nil {
 		st.fields[nodeID] = map[string]api.FieldRecord{}
 	}
@@ -70,10 +77,10 @@ func (s *MemoryStore) PutField(canvasID, nodeID, path string, value json.RawMess
 }
 
 // Revision 返回画布当前 revision（测试断言水位用）。
-func (s *MemoryStore) Revision(canvasID string) int64 {
+func (s *MemoryStore) Revision(ownerScope, canvasID string) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, ok := s.canvases[canvasID]
+	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
 	if !ok {
 		return -1
 	}
@@ -81,10 +88,10 @@ func (s *MemoryStore) Revision(canvasID string) int64 {
 }
 
 // Field 返回某字段行的当前值（测试断言落库结果用）。
-func (s *MemoryStore) Field(canvasID, nodeID, path string) (api.FieldRecord, bool) {
+func (s *MemoryStore) Field(ownerScope, canvasID, nodeID, path string) (api.FieldRecord, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, ok := s.canvases[canvasID]
+	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
 	if !ok {
 		return api.FieldRecord{}, false
 	}
@@ -93,10 +100,10 @@ func (s *MemoryStore) Field(canvasID, nodeID, path string) (api.FieldRecord, boo
 }
 
 // Node 返回节点行。
-func (s *MemoryStore) Node(canvasID, nodeID string) (api.NodeRecord, bool) {
+func (s *MemoryStore) Node(ownerScope, canvasID, nodeID string) (api.NodeRecord, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, ok := s.canvases[canvasID]
+	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
 	if !ok {
 		return api.NodeRecord{}, false
 	}
@@ -105,13 +112,13 @@ func (s *MemoryStore) Node(canvasID, nodeID string) (api.NodeRecord, bool) {
 }
 
 // Snapshot 实现 api.Store。
-func (s *MemoryStore) Snapshot(ctx context.Context, canvasID string) (api.Snapshot, error) {
+func (s *MemoryStore) Snapshot(ctx context.Context, ownerScope, canvasID string) (api.Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return api.Snapshot{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, ok := s.canvases[canvasID]
+	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
 	if !ok {
 		return api.Snapshot{}, api.ErrNotFound
 	}
@@ -128,9 +135,12 @@ func (s *MemoryStore) Snapshot(ctx context.Context, canvasID string) (api.Snapsh
 }
 
 // Commit 实现 api.Store：单事务语义（先全部校验，再全部生效）。
-func (s *MemoryStore) Commit(ctx context.Context, tx api.Tx) error {
+func (s *MemoryStore) Commit(ctx context.Context, ownerScope string, tx api.Tx) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if ownerScope == "" {
+		return fmt.Errorf("contracttest: ownerScope 不得为空（fail-closed）")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -141,8 +151,11 @@ func (s *MemoryStore) Commit(ctx context.Context, tx api.Tx) error {
 			return err
 		}
 	}
-	st, ok := s.canvases[tx.CanvasID]
+	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: tx.CanvasID}]
 	if !ok {
+		return api.ErrNotFound
+	}
+	if st.canvas.OwnerScope != ownerScope {
 		return api.ErrNotFound
 	}
 	if st.canvas.Revision != tx.BaseRevision {
@@ -184,13 +197,13 @@ func (s *MemoryStore) Commit(ctx context.Context, tx api.Tx) error {
 }
 
 // Command 实现 api.Store。
-func (s *MemoryStore) Command(ctx context.Context, canvasID string, opID string) (api.CommandRecord, bool, error) {
+func (s *MemoryStore) Command(ctx context.Context, ownerScope, canvasID string, opID string) (api.CommandRecord, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return api.CommandRecord{}, false, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, ok := s.canvases[canvasID]
+	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
 	if !ok {
 		return api.CommandRecord{}, false, api.ErrNotFound
 	}
@@ -199,13 +212,13 @@ func (s *MemoryStore) Command(ctx context.Context, canvasID string, opID string)
 }
 
 // History 实现 api.Store。
-func (s *MemoryStore) History(ctx context.Context, canvasID string, cur api.Cursor, limit int) (api.Page, error) {
+func (s *MemoryStore) History(ctx context.Context, ownerScope, canvasID string, cur api.Cursor, limit int) (api.Page, error) {
 	if err := ctx.Err(); err != nil {
 		return api.Page{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, ok := s.canvases[canvasID]
+	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
 	if !ok {
 		return api.Page{}, api.ErrNotFound
 	}
@@ -230,10 +243,10 @@ func (s *MemoryStore) History(ctx context.Context, canvasID string, cur api.Curs
 	return page, nil
 }
 
-func (s *MemoryStore) mustCanvas(canvasID string) *canvasState {
-	st, ok := s.canvases[canvasID]
+func (s *MemoryStore) mustCanvas(ownerScope, canvasID string) *canvasState {
+	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
 	if !ok {
-		panic("contracttest: 画布未种入: " + canvasID)
+		panic("contracttest: 画布未种入: " + ownerScope + "/" + canvasID)
 	}
 	return st
 }

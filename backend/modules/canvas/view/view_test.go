@@ -11,17 +11,20 @@ import (
 	"bashart/backend/modules/canvas/api/contracttest"
 )
 
+// testScope 是本文件所有画布的归属范围（= 账号 ID），与 seedStore 一致。
+const testScope = "owner-1"
+
 // seedStore 种一块 revision=7 的空画布，供装配用例造节点与字段行。
 func seedStore(canvasID string) *contracttest.MemoryStore {
 	s := contracttest.NewMemoryStore()
-	s.SeedCanvas(canvasID, "owner-1", 7)
+	s.SeedCanvas(canvasID, testScope, 7)
 	return s
 }
 
 // putText 写一个 text 节点及其字段行；paths 给出 扁平key→存储路径 之外的行，
 // content 与 x 在各用例里按需单独铺。
 func putText(s *contracttest.MemoryStore, canvasID, nodeID string, version int64, deleted bool) {
-	s.PutNode(canvasID, api.NodeRecord{ID: nodeID, Type: "text", Version: version, Deleted: deleted})
+	s.PutNode(testScope, canvasID, api.NodeRecord{ID: nodeID, Type: "text", Version: version, Deleted: deleted})
 }
 
 func rawString(t *testing.T, raw json.RawMessage) string {
@@ -36,10 +39,10 @@ func rawString(t *testing.T, raw json.RawMessage) string {
 func TestAssembleGroupsFields(t *testing.T) {
 	s := seedStore("c_group")
 	putText(s, "c_group", "n1", 3, false)
-	s.PutField("c_group", "n1", "content.text", json.RawMessage(`"你好"`), 3)
-	s.PutField("c_group", "n1", "geometry.x", json.RawMessage(`12`), 3)
+	s.PutField(testScope, "c_group", "n1", "content.text", json.RawMessage(`"你好"`), 3)
+	s.PutField(testScope, "c_group", "n1", "geometry.x", json.RawMessage(`12`), 3)
 
-	v, err := Assemble(context.Background(), s, "c_group", api.SurfaceUser)
+	v, err := Assemble(context.Background(), s, testScope, "c_group", api.SurfaceUser)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -71,13 +74,13 @@ func TestAssembleGroupsFields(t *testing.T) {
 func TestAgentSurfaceFiltersStructural(t *testing.T) {
 	s := seedStore("c_surface")
 	putText(s, "c_surface", "n1", 1, false)
-	s.PutField("c_surface", "n1", "content.text", json.RawMessage(`"正文"`), 1)
-	s.PutField("c_surface", "n1", "geometry.x", json.RawMessage(`12`), 1)
-	s.PutField("c_surface", "n1", "geometry.y", json.RawMessage(`34`), 1)
-	s.PutField("c_surface", "n1", "structural.locked", json.RawMessage(`true`), 1)
+	s.PutField(testScope, "c_surface", "n1", "content.text", json.RawMessage(`"正文"`), 1)
+	s.PutField(testScope, "c_surface", "n1", "geometry.x", json.RawMessage(`12`), 1)
+	s.PutField(testScope, "c_surface", "n1", "geometry.y", json.RawMessage(`34`), 1)
+	s.PutField(testScope, "c_surface", "n1", "structural.locked", json.RawMessage(`true`), 1)
 
 	// agent 面：正文可见，结构字段全部裁掉。
-	av, err := Assemble(context.Background(), s, "c_surface", api.SurfaceAgent)
+	av, err := Assemble(context.Background(), s, testScope, "c_surface", api.SurfaceAgent)
 	if err != nil {
 		t.Fatalf("Assemble(agent): %v", err)
 	}
@@ -92,7 +95,7 @@ func TestAgentSurfaceFiltersStructural(t *testing.T) {
 	}
 
 	// user 面：全集可见。
-	uv, err := Assemble(context.Background(), s, "c_surface", api.SurfaceUser)
+	uv, err := Assemble(context.Background(), s, testScope, "c_surface", api.SurfaceUser)
 	if err != nil {
 		t.Fatalf("Assemble(user): %v", err)
 	}
@@ -108,12 +111,12 @@ func TestDeletedNodeAndFieldsSkipped(t *testing.T) {
 	s := seedStore("c_del")
 	putText(s, "c_del", "n_alive", 1, false)
 	putText(s, "c_del", "n_gone", 2, true)
-	s.PutField("c_del", "n_alive", "content.text", json.RawMessage(`"活节点"`), 1)
+	s.PutField(testScope, "c_del", "n_alive", "content.text", json.RawMessage(`"活节点"`), 1)
 	// 已删节点的字段行保留在快照里，但必须随节点一起跳过。
-	s.PutField("c_del", "n_gone", "content.text", json.RawMessage(`"已删"`), 2)
-	s.PutField("c_del", "n_gone", "geometry.x", json.RawMessage(`5`), 2)
+	s.PutField(testScope, "c_del", "n_gone", "content.text", json.RawMessage(`"已删"`), 2)
+	s.PutField(testScope, "c_del", "n_gone", "geometry.x", json.RawMessage(`5`), 2)
 
-	v, err := Assemble(context.Background(), s, "c_del", api.SurfaceUser)
+	v, err := Assemble(context.Background(), s, testScope, "c_del", api.SurfaceUser)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -126,9 +129,9 @@ func TestUnknownFieldPathDriftErrors(t *testing.T) {
 	s := seedStore("c_drift")
 	putText(s, "c_drift", "n1", 1, false)
 	// text 声明表里没有这条存储路径：字段行与声明漂移，必须报错，不得静默丢弃。
-	s.PutField("c_drift", "n1", "settings.ratio", json.RawMessage(`"1:1"`), 1)
+	s.PutField(testScope, "c_drift", "n1", "settings.ratio", json.RawMessage(`"1:1"`), 1)
 
-	_, err := Assemble(context.Background(), s, "c_drift", api.SurfaceUser)
+	_, err := Assemble(context.Background(), s, testScope, "c_drift", api.SurfaceUser)
 	if err == nil {
 		t.Fatal("路径不在声明表内必须返回错误")
 	}
@@ -142,10 +145,10 @@ func TestNodesSortedByID(t *testing.T) {
 	// 种子顺序故意乱序：b 先写、a 后写。
 	putText(s, "c_sort", "b", 1, false)
 	putText(s, "c_sort", "a", 1, false)
-	s.PutField("c_sort", "b", "content.text", json.RawMessage(`"B"`), 1)
-	s.PutField("c_sort", "a", "content.text", json.RawMessage(`"A"`), 1)
+	s.PutField(testScope, "c_sort", "b", "content.text", json.RawMessage(`"B"`), 1)
+	s.PutField(testScope, "c_sort", "a", "content.text", json.RawMessage(`"A"`), 1)
 
-	v, err := Assemble(context.Background(), s, "c_sort", api.SurfaceUser)
+	v, err := Assemble(context.Background(), s, testScope, "c_sort", api.SurfaceUser)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -159,7 +162,7 @@ func TestNodesSortedByID(t *testing.T) {
 
 func TestSnapshotNotFoundPropagates(t *testing.T) {
 	s := contracttest.NewMemoryStore()
-	_, err := Assemble(context.Background(), s, "c_missing", api.SurfaceUser)
+	_, err := Assemble(context.Background(), s, testScope, "c_missing", api.SurfaceUser)
 	if !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("ErrNotFound 必须原样向上，实际 %v", err)
 	}
@@ -168,9 +171,9 @@ func TestSnapshotNotFoundPropagates(t *testing.T) {
 func TestOrphanFieldRowErrors(t *testing.T) {
 	// 字段行没有对应节点行说明节点行丢了：静默跳过会让视图与真源分叉。
 	s := seedStore("c_orphan")
-	s.PutField("c_orphan", "n_missing", "content.text", json.RawMessage(`"x"`), 1)
+	s.PutField(testScope, "c_orphan", "n_missing", "content.text", json.RawMessage(`"x"`), 1)
 
-	_, err := Assemble(context.Background(), s, "c_orphan", api.SurfaceUser)
+	_, err := Assemble(context.Background(), s, testScope, "c_orphan", api.SurfaceUser)
 	if err == nil {
 		t.Fatal("孤立字段行必须报错")
 	}
@@ -182,9 +185,9 @@ func TestOrphanFieldRowErrors(t *testing.T) {
 func TestUnknownNodeTypeErrors(t *testing.T) {
 	// 未声明的节点类型无法判定字段语义（分组 / 裁剪都靠声明），不得以空视图蒙过去。
 	s := seedStore("c_unknowntype")
-	s.PutNode("c_unknowntype", api.NodeRecord{ID: "n1", Type: "html", Version: 1})
+	s.PutNode(testScope, "c_unknowntype", api.NodeRecord{ID: "n1", Type: "html", Version: 1})
 
-	_, err := Assemble(context.Background(), s, "c_unknowntype", api.SurfaceUser)
+	_, err := Assemble(context.Background(), s, testScope, "c_unknowntype", api.SurfaceUser)
 	if err == nil {
 		t.Fatal("未声明的节点类型必须报错")
 	}
@@ -197,9 +200,9 @@ func TestUnknownSurfaceRejected(t *testing.T) {
 	// 未知面若按"Readers 不含"处理，会安静返回全空视图；这里要求显式拒绝。
 	s := seedStore("c_badsurface")
 	putText(s, "c_badsurface", "n1", 1, false)
-	s.PutField("c_badsurface", "n1", "content.text", json.RawMessage(`"x"`), 1)
+	s.PutField(testScope, "c_badsurface", "n1", "content.text", json.RawMessage(`"x"`), 1)
 
-	if _, err := Assemble(context.Background(), s, "c_badsurface", api.Surface("robot")); err == nil {
+	if _, err := Assemble(context.Background(), s, testScope, "c_badsurface", api.Surface("robot")); err == nil {
 		t.Fatal("未知操作面必须报错")
 	}
 }
