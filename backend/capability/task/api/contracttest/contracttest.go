@@ -21,6 +21,7 @@ type controlPlane interface {
 	SubmitForPrincipal(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
 	QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.Quote, error)
 	Snapshot(ctx context.Context, principal api.Principal, taskID string) (api.TaskSnapshot, error)
+	CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error)
 	TypeForCapability(capability string) string
 }
 
@@ -134,7 +135,10 @@ func (s *memoryStore) ReadTask(_ context.Context, taskID string) (api.TaskSnapsh
 	return snap, nil
 }
 
-func (s *memoryStore) ClaimNext(_ context.Context, workerID string, now time.Time, lease time.Duration) (api.Claim, bool, error) {
+func (s *memoryStore) ClaimNext(_ context.Context, consumerKind, capability, taskType, workerID string, now time.Time, lease time.Duration) (api.Claim, bool, error) {
+	if strings.TrimSpace(consumerKind) == "" {
+		return api.Claim{}, false, api.ErrInvalid
+	}
 	if !s.claimOK {
 		return api.Claim{}, false, nil
 	}
@@ -173,6 +177,18 @@ func (s *memoryStore) ReleaseLease(context.Context, string, string, time.Time) e
 	return nil
 }
 
+func (s *memoryStore) RenewLease(context.Context, string, string, int64, time.Time, time.Duration) (api.Lease, error) {
+	return api.Lease{}, api.ErrLeaseLost
+}
+
+func (s *memoryStore) FinishCanceled(context.Context, string, int64, string, string, string, time.Time) (bool, error) {
+	return false, nil
+}
+
+func (s *memoryStore) RequestCancel(context.Context, string, int64, string, string, bool, time.Time) (bool, error) {
+	return false, nil
+}
+
 func (s *memoryStore) LoadRetry(context.Context, string, string) (int64, bool, bool, string, bool, error) {
 	if !s.retryFound {
 		return 0, false, false, "", false, nil
@@ -209,6 +225,20 @@ func (a *memoryAuthorizer) Authorize(_ context.Context, principal api.Principal,
 		ID: "grant-1", ExpiresAt: a.now.Add(time.Hour), Subject: principal.UserID,
 		OwnerUserID: principal.UserID, Capabilities: []string{"write"},
 	}, nil
+}
+
+func (a *memoryAuthorizer) AuthorizeCancel(_ context.Context, principal api.Principal, _ api.Target, consumerKind string) error {
+	a.log.add("authorize_cancel")
+	if a.err != nil {
+		return a.err
+	}
+	if a.deny {
+		return errors.New("target is not owned by principal")
+	}
+	if principal.UserID == "" || principal.OwnerKind != "user" || consumerKind == "" {
+		return errors.New("cancel authorization is incomplete")
+	}
+	return nil
 }
 
 type memoryPreparer struct {
@@ -363,7 +393,7 @@ func newFixture() *fixture {
 	wake := &memoryWake{log: log}
 	seq := 0
 	deps := api.Deps{
-		Store: store, Authorizer: auth, Preparer: prep, Billing: billing, Wake: wake,
+		Store: store, Authorizer: auth, CancelAuthorizer: auth, Preparer: prep, Billing: billing, Wake: wake,
 		Now: func() time.Time { return now },
 		NewID: func() (string, error) {
 			seq++

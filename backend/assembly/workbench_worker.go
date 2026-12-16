@@ -42,6 +42,7 @@ type WorkerRuntime struct {
 	outbound     *outbound.Client
 	now          func() time.Time
 	workerID     string
+	consumerKind string
 	lease        time.Duration
 	pollInterval time.Duration
 	pollTimeout  time.Duration
@@ -116,7 +117,7 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 		return false, errors.New("worker: task max concurrency setting must be at least 1")
 	}
 	executionTimeout := time.Duration(timeoutSeconds) * time.Second
-	claim, err := r.tasks.ClaimNext(ctx, r.workerID, r.lease)
+	claim, err := r.tasks.ClaimScoped(ctx, r.consumerKind, "", "", r.workerID, r.lease)
 	if errors.Is(err, taskapi.ErrNoTask) {
 		return false, nil
 	}
@@ -132,6 +133,16 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 		// false keeps the loop on its idle cadence instead of spinning on a
 		// persistent fence failure.
 		return false, err
+	}
+	// Refresh the lease before any provider work and read back the durable
+	// cancellation request. A cancel that was recorded while this worker was
+	// between claim and execution must stop it before upstream submission.
+	lease, err = r.tasks.RenewClaimed(ctx, lease, r.lease)
+	if err != nil {
+		return true, err
+	}
+	if lease.CancelRequested {
+		return true, r.cancel(ctx, lease, "canceled by owner")
 	}
 	var input preparedInput
 	var plan preparedPlan
@@ -240,6 +251,15 @@ func (r *WorkerRuntime) poll(ctx context.Context, lease taskapi.Lease, adapter p
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		// Keep the fenced lease alive while upstream work is in flight. A lost
+		// epoch stops this worker immediately; a cancel request recorded after
+		// provider acceptance is visible in the renewed lease and the poll
+		// loop keeps observing until the provider reports a terminal fact.
+		renewed, err := r.tasks.RenewClaimed(ctx, lease, r.lease)
+		if err != nil {
+			return err
+		}
+		lease = renewed
 		pollSpec, err := adapter.BuildPoll(ctx, protocolapi.PollContext{
 			BaseURL: baseURL, Model: plan.Model, Request: request, TaskID: providerTaskID,
 		})
@@ -311,6 +331,15 @@ func (r *WorkerRuntime) fail(ctx context.Context, lease taskapi.Lease, reason st
 		reason = "task execution failed"
 	}
 	return r.tasks.FailClaimed(ctx, lease, "failed", reason)
+}
+
+// cancel stores the terminal canceled state after a durable cancel request.
+// Billing stays authoritative for any refund: Task never touches the order.
+func (r *WorkerRuntime) cancel(ctx context.Context, lease taskapi.Lease, reason string) error {
+	if strings.TrimSpace(reason) == "" {
+		reason = "canceled by owner"
+	}
+	return r.tasks.FailClaimed(ctx, lease, "canceled", reason)
 }
 
 func (r *WorkerRuntime) completeResult(ctx context.Context, lease taskapi.Lease, result *protocolapi.Result, usage taskapi.Usage) error {

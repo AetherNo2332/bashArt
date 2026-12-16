@@ -598,7 +598,7 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 		"model": "image-logical", "idempotency_key": "fence-neg-1",
 	}
 	negResult := submit(negSubmit, http.StatusCreated)
-	claim, err := graph.Task.ClaimNext(ctx, "fence-worker", time.Minute)
+	claim, err := graph.Task.ClaimScoped(ctx, "workbench", "", "", "fence-worker", time.Minute)
 	if err != nil || claim.Task.TaskID == "" {
 		t.Fatalf("claim for fence negative: %+v err=%v", claim, err)
 	}

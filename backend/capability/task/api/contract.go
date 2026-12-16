@@ -15,6 +15,7 @@ type ControlPlane interface {
 	SubmitForPrincipal(ctx context.Context, principal Principal, submission Submission) (Handle, error)
 	QuoteTask(ctx context.Context, principal Principal, target Target, intent Intent) (Quote, error)
 	Snapshot(ctx context.Context, principal Principal, taskID string) (TaskSnapshot, error)
+	CancelTask(ctx context.Context, principal Principal, taskID, reason string) (Handle, error)
 	TypeForCapability(capability string) string
 }
 
@@ -75,13 +76,20 @@ type Submission struct {
 	Intent         Intent            `json:"intent"`
 }
 
-// Handle is the durable identity of a submission. Replayed is true when an
-// existing idempotency record answered the call.
+// Handle is the durable receipt of a submission or of an authorized
+// cancellation. Replayed is true when an existing idempotency record or the
+// already durable cancellation fact answered the call. CancelRequested and
+// ProviderCancelStatus are populated by CancelTask: a queued task (or one whose
+// lease already expired) answers Status "canceled"; a running task with a live
+// lease answers Status "running" plus CancelRequested, and ProviderCancelStatus
+// records "requested" when the provider had already accepted the work.
 type Handle struct {
-	TaskID   string `json:"task_id"`
-	OrderID  string `json:"order_id"`
-	Status   string `json:"status"`
-	Replayed bool   `json:"replayed"`
+	TaskID               string `json:"task_id"`
+	OrderID              string `json:"order_id,omitempty"`
+	Status               string `json:"status"`
+	Replayed             bool   `json:"replayed"`
+	CancelRequested      bool   `json:"cancel_requested,omitempty"`
+	ProviderCancelStatus string `json:"provider_cancel_status,omitempty"`
 }
 
 // Quote is a no-side-effect price and route answer.
@@ -235,12 +243,16 @@ type TaskSnapshot struct {
 
 // Execution is the task lifecycle projection.
 type Execution struct {
-	Status            string `json:"status"`
-	Stage             string `json:"stage"`
-	Progress          int    `json:"progress"`
-	Attempts          int    `json:"attempts"`
-	ProviderRequestID string `json:"provider_request_id,omitempty"`
-	Error             string `json:"error,omitempty"`
+	Status               string    `json:"status"`
+	Stage                string    `json:"stage"`
+	Progress             int       `json:"progress"`
+	Attempts             int       `json:"attempts"`
+	ProviderRequestID    string    `json:"provider_request_id,omitempty"`
+	Error                string    `json:"error,omitempty"`
+	CancelRequested      bool      `json:"cancel_requested,omitempty"`
+	CancelRequestedAt    time.Time `json:"cancel_requested_at,omitempty"`
+	CancelReason         string    `json:"cancel_reason,omitempty"`
+	ProviderCancelStatus string    `json:"provider_cancel_status,omitempty"`
 }
 
 // Billing is the order projection joined into the task snapshot.
@@ -286,6 +298,8 @@ type ExecutionTask struct {
 	ConsumerKind           string    `json:"consumer_kind"`
 	TargetKind             string    `json:"target_kind"`
 	TargetID               string    `json:"target_id"`
+	TaskType               string    `json:"task_type"`
+	BusinessRef            string    `json:"business_ref,omitempty"`
 	GrantID                string    `json:"grant_id"`
 	GrantSubject           string    `json:"grant_subject"`
 	CapabilitiesJSON       string    `json:"capabilities_json"`
@@ -298,6 +312,9 @@ type ExecutionTask struct {
 	Stage                  string    `json:"stage"`
 	Attempts               int       `json:"attempts"`
 	AuthorizedMicrocredits int64     `json:"authorized_microcredits"`
+	CancelRequestedAt      time.Time `json:"cancel_requested_at,omitempty"`
+	CancelReason           string    `json:"cancel_reason,omitempty"`
+	ProviderCancelStatus   string    `json:"provider_cancel_status,omitempty"`
 }
 
 // Lease is the only authority a claimed worker may present.
@@ -313,6 +330,8 @@ type Lease struct {
 	ExpiresAt              time.Time `json:"expires_at"`
 	GrantExpiresAt         time.Time `json:"grant_expires_at"`
 	AuthorizedMicrocredits int64     `json:"authorized_microcredits"`
+	CancelRequested        bool      `json:"cancel_requested,omitempty"`
+	ProviderCancelStatus   string    `json:"provider_cancel_status,omitempty"`
 }
 
 // Claim is one atomic worker claim carrying the initial fenced lease.
