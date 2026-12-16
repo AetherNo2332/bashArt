@@ -327,6 +327,25 @@ index.ts ── 门面：只再导出窄接口
 
 ---
 
+### 7.11 浮层「点外面收起」统一模式（2026-12-16 裁决）
+
+所有**自定义浮层**（节点面板、右键菜单及后续任何弹出类组件）的「点击外部即收起」只走一个 hook：
+`web/src/shared/hooks/use-dismiss-on-outside.ts`。新增浮层不许再自己 `window.addEventListener('pointerdown', …)`。
+
+- **唯一窗口监听**：hook 内部挂一条捕获阶段 `pointerdown`，`active` 时挂、关闭即卸；调用方只回答
+  `active` + `inside`（算作浮层内部的 CSS 选择器，命中自身/祖先即放行）+ `onDismiss`。
+- **`inside` 用 `data-*` 标记声明**，不用元素引用或分支判断：浮层容器各自带 `data-<浮层名>`，
+  锚点用 `data-node-id="<id>"`；浮层里 portal 出去的 Radix 内容统一并入 `RADIX_PORTAL_SELECTOR`
+  （否则点 Select/Dropdown 选项会误关宿主浮层）。
+- **Radix 自带DismissableLayer 的浮层**（Dialog / Dropdown / Select / Tooltip）不接这个 hook——
+  它们已有原生外部点击关闭，禁止二次挂监听。
+- **浮层特有收起条件不塞进通用 hook**：如右键菜单的 Escape / resize / wheel（坐标失真），
+  留在消费方自己的 `useEffect` 里。通用 hook 只守「点外面」这一条不变量。
+- **判定归属**：`close()` 语义属弹层开合 hook（如 `useNodePanel` / `useCanvasContextMenu`），
+  页面装配层只接线、不写关闭监听（与 §7.10「JSX 不装全局监听」一致）。
+
+---
+
 ## 8. canvas2 模块合同（前后端共同遵守）
 
 **字段是唯一真源，节点是字段的装配视图。** 没有 Document 对象、没有整份保存、没有快照差分、没有 `planner`。`materializer` / `mediaversions` 不保留：回写作业归 `task`，资产注册归 `assets`，媒体版本退化为节点 `outputs[]` + `currentOutputId` 字段 + 一条 CAS 规则。

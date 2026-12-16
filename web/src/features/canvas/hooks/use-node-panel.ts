@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
+import { RADIX_PORTAL_SELECTOR, useDismissOnOutside } from '@/shared/hooks/use-dismiss-on-outside'
 import { isContainerType } from '../model/field-declarations'
 import { panelHasEditableFields } from '../model/panel-fields'
 import { useCanvasStore } from '../model/store'
@@ -11,7 +12,9 @@ import { useCanvasStore } from '../model/store'
  *   容器（frame / submap）不是创作节点，不参与（老背板单击只切选中）；
  * - `open`：显式入口（工具条设置键、容器双击、新建节点），只校验"节点存在且声明里有可编辑字段"，
  *   不给菜单式类型名单——没有可编辑字段的类型（draw / submap）不开空面板；
- * - `close`：空白单击、ESC、右键节点、多选修饰键手势、删除节点、关闭按钮都走这里。
+ * - `close`：**点击面板与所属节点之外的任意位置**、ESC、空白单击、右键节点、多选修饰键手势、
+ *   删除节点、关闭按钮都走这里。点外面这一条走 `useDismissOnOutside` 统一模式：
+ *   `inside = 面板自身 + 所属节点 + 面板内 portal 出去的 Radix 浮层`（否则选下拉项会误关面板）。
  *
  * 状态是**本地投影**：面板开合不入库、不进导出，换设备不还原。
  */
@@ -47,6 +50,17 @@ export function useNodePanel(): NodePanelApi {
   const closeIfNode = useCallback((nodeId: string) => {
     setPanelNodeId((current) => (current === nodeId ? null : current))
   }, [])
+
+  // 点外面收起：内部 = 面板自身 + 所属节点 + 面板里 portal 出去的 Radix 浮层。
+  // 稳定字符串（随绑定节点变），交给统一 hook 挂唯一一处 window 捕获监听。
+  const inside = useMemo(
+    () =>
+      panelNodeId === null
+        ? ''
+        : `[data-node-panel],[data-node-id="${panelNodeId}"],${RADIX_PORTAL_SELECTOR}`,
+    [panelNodeId],
+  )
+  useDismissOnOutside({ active: panelNodeId !== null, inside, onDismiss: close })
 
   return useMemo(
     () => ({ panelNodeId, open, activate, close, closeIfNode }),

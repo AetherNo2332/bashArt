@@ -129,6 +129,9 @@ describe('画布节点手势 → 浮动面板（对齐老项目：单击唤出�
       fire(win, pointerEvent('pointermove', { clientX, clientY }))
     const pressEscape = () =>
       fire(win, new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }) as unknown as Event)
+    const click = (target: unknown) =>
+      fire(target, new win.MouseEvent('click', { bubbles: true }) as unknown as Event)
+    const selectToolButton = () => container.querySelector('[aria-label="框选"]') as HTMLElement | null
 
     const cleanup = async () => {
       await act(async () => {
@@ -138,7 +141,7 @@ describe('画布节点手势 → 浮动面板（对齐老项目：单击唤出�
       host.remove()
     }
 
-    return { node, viewport, panel, press, release, move, pressEscape, cleanup }
+    return { node, viewport, panel, press, release, move, pressEscape, click, selectToolButton, cleanup }
   }
 
   test('单击（未越过拖动阈值）即唤出面板；ESC 关闭；再点同一节点仍保持打开', async () => {
@@ -184,9 +187,34 @@ describe('画布节点手势 → 浮动面板（对齐老项目：单击唤出�
     }
   })
 
-  test('空白单击关面板（取消选择同一条路径）', async () => {
+  test('点面板与所属节点之外即收起；点所属节点保持打开', async () => {
     const page = await mountPage()
     try {
+      await page.press(page.node!, 100, 100)
+      await page.release(100, 100)
+      expect(page.panel()).not.toBeNull()
+
+      // 点回所属节点：算「内部」，不收起（老项目同节点单击保持打开）。
+      await page.press(page.node!, 100, 100)
+      await page.release(100, 100)
+      expect(page.panel()).not.toBeNull()
+
+      // 点空白视口：在面板与节点之外 → 立即收起（hand 工具的平移手势照旧，面板单独关）。
+      await page.press(page.viewport!, 900, 700)
+      await page.release(900, 700)
+      expect(page.panel()).toBeNull()
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('select 工具：空白单击关面板（取消选择同一条路径）', async () => {
+    const page = await mountPage()
+    try {
+      // 切到框选工具后，空白单击走 select 意图且未越阈值 → 取消选中 + 关面板。
+      expect(page.selectToolButton()).not.toBeNull()
+      await page.click(page.selectToolButton()!)
+
       await page.press(page.node!, 100, 100)
       await page.release(100, 100)
       expect(page.panel()).not.toBeNull()
