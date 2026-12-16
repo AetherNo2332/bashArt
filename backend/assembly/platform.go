@@ -7,9 +7,12 @@ import (
 	"sync"
 	"time"
 
+	"bashart/backend/capability/agent/route"
+	agentcontextapi "bashart/backend/capability/agentcontext/api"
 	assetsstore "bashart/backend/capability/assets/store"
 	taskadapters "bashart/backend/capability/taskadapters"
 	"bashart/backend/foundation/id"
+	"bashart/backend/foundation/toolapi"
 	"bashart/backend/modules/critique"
 	critiqueapi "bashart/backend/modules/critique/api"
 	critiquestore "bashart/backend/modules/critique/store"
@@ -50,8 +53,11 @@ type Platform struct {
 	Critique *critique.Module
 	Drama    *drama.Module
 
-	extraWorkers []*WorkerRuntime
-	taskSinks    map[string]taskadapters.ResultSink
+	extraWorkers     []*WorkerRuntime
+	taskSinks        map[string]taskadapters.ResultSink
+	toolProviders    []toolapi.Provider
+	contextProviders []agentcontextapi.Provider
+	toolCatalog      *route.T
 }
 
 // BuildPlatform constructs the local M1 entry: Workbench plus Project,
@@ -204,6 +210,9 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	p := &Platform{
 		Workbench: wb, Project: projectModule, Critique: critiqueModule, Drama: dramaModule,
 		taskSinks: taskSinks,
+	}
+	if err := wirePlatformAgentProviders(p); err != nil {
+		return nil, err
 	}
 	if wb.Worker != nil {
 		p.extraWorkers = []*WorkerRuntime{

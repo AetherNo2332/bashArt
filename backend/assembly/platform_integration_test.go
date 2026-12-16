@@ -194,4 +194,23 @@ func TestPlatform_M1NonCanvasHTTPEntry(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"unauthenticated"`) {
 		t.Fatalf("anonymous internal-agent = %d %s, want unauthenticated error frame", rec.Code, rec.Body.String())
 	}
+	if providers := g.graph.AgentToolProviders(); len(providers) != 2 {
+		t.Fatalf("agent tool providers = %d, want Critique and Drama", len(providers))
+	}
+	catalog := g.graph.AgentToolCatalog()
+	if catalog == nil || len(catalog.Catalog()) != 12 {
+		t.Fatalf("agent tool catalog = %+v, want the eight Critique and four Drama tools", catalog)
+	}
+	names := map[string]bool{}
+	for _, spec := range catalog.Catalog() {
+		names[string(spec.Name)] = true
+	}
+	for _, want := range []string{"critique.report.read", "critique.review.start", "drama.work.list", "drama.shot.list"} {
+		if !names[want] {
+			t.Fatalf("agent tool catalog lacks %q", want)
+		}
+	}
+	if providers := g.graph.AgentContextProviders(); len(providers) != 2 {
+		t.Fatalf("agent context providers = %d, want Critique and Drama", len(providers))
+	}
 }
