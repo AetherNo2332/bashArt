@@ -47,7 +47,12 @@
 
 ## 4. 测试 / 文档 / 未完成事项
 
-- **独立 review**：见 `.superpowers/sdd/slice1-w5/w5-review.md`（lead 运行后填 verdict）；review 只审 W5 diff + PRD §D + W5 plan + 本表。
-- **F3 证据**：`.superpowers/sdd/slice1-w5/f3-local.log`、`f3-vm.log`（VM PG17）。
+- **独立 review**：`.superpowers/sdd/slice1-w5/w5-review.md` → **PASS**（生产契约 0 Critical；3 个 Important 均针对 lead 新 PG 测试，已由 `3c68e16` 修复并由 reviewer 复核关闭：PG callback rows/rollback、首超限宽限语义、PG 测试文件波次命名）。
+- **F3 证据**（final head `3c68e16`，PG17 VM）：本地 `go test ./...` + `go test -race ./...` + `go vet ./...` + `arch` 0（`.superpowers/sdd/slice1-w5/f3-local.log`）；VM full + race PASS（`f3-vm-final-full-race.log`）；VM `pg_live`：assembly **12/12**（含 `TestPG_Live_ReserveThenTransaction`、`TestPG_Live_AssetsOwnerReadAndPutBytes`；`f3-vm-pg-assembly-retry.log`）、policysettings store 3/3、assets store 1/1。
 - **W5 已知未做**：P0-5 报价延后 `W5-X`；P1-3 worker claim grant；S2 接入 adapter（big.Int→数字、task store tx 写、target owner/epoch resolver、wrote/fingerprint replay 判法、PutBytes 结果登记替换 objects.Put）；W4 已登记债务（`AUDIT-1`、`DEBT-W4-NOTIFY-RETRY`、topup/referral seed、storage grant、T2.6 等）仍在。
 - **结论**：W5 的 12 条 P0 中 6 条已承载、5 条 W5 交付、1 条（P0-5）明确移出。W5 可完成 F3 + review 后把 PR17 转 ready / 进入 S2 接入评估；S2 接入前必须先做 `W5-X` 报价与 S2 adapter 事项。
+
+## 5. F3 / review 后的状态
+
+- **W5 exit：PASS**。W5 review PASS；F3 全绿；PR17 仍为 draft（lead 未擅自转 ready）。
+- 未阻塞的 follow-up（S2 接入前置）：fake consumer 的错误分类（过期/配额用 fake 近似）、`retryCapDecision` 未建模 `Reserved>0`/UserID、Verify 不再复查 `Deps.Scopes`、`PutBytes` 对 `req.ObjectKey`/`UploadKey` 无形状校验（HTTP 不暴露 objectKey，S2 必须服务端派生）；这些记为 S2-ADAPTER 注意，不是 S1 缺陷。
