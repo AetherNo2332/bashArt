@@ -286,3 +286,9 @@
   - 只做 dispatch tick；不消费 claim/steps、不负责 worker 通知，也未挂到 AttachAgent/RunLoop。
 - 测试 `TestDispatcherTickBindsRunAndSubmitsControlLease`：SQLite 真 store（from newStoreControl helper）+ fake TaskPrincipal/SubmitControlLease：SendFirst→Tick→1、提交字段/Principal 校验、run 与 queue active_run_id 绑定→第二次 tick 0→FinishRun→tick 0；NewDispatcher 缺依赖错。
 - VM3 go40：`go test ./capability/agent/surface/workerhttp -run TestDispatcherTick -count=1 -v` → PASS ok 0.132s；arch scope capability/agent → OK 0 findings no baseline/exemptions。未跑 PG（此 tick 仅复用既有 store 查询/事务路径，未新增 SQL）。
+
+## B29：AttachAgent 构造 Dispatcher + RunDispatchLoop ticker
+
+- `backend/assembly/agent_runtime.go`（commit 8733c0d）：`AgentRuntime` 增 `Dispatcher *workerhttp.Dispatcher`；`AttachAgent` 用真实 `Identity.TaskPrincipal` 方法值与 `Task.SubmitControlLease` 方法值构造 `workerhttp.NewDispatcher{Store,Now,NewID,...}`；`AgentRuntime.RunDispatchLoop(ctx, interval) error` 定时（默认 1s）`Dispatcher.Tick(ctx,20)` 直到 ctx 结束或 tick 错误返回。
+- VM3 build41：`go build ./assembly` BUILD_ASSEMBLY_OK；`go vet ./assembly` VET_OK（仅编译/vet，测试复用 go40 dispatcher tick 与既有 VM3 证据）。
+- 未做：无主控 BuildPlatform 调用 AttachAgent + 启 RunDispatchLoop（需主控在其写域接线）；Pi Worker runner/server (server.ts) 仍未实现；T30/T35 未跑。
