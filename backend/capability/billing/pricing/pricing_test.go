@@ -26,10 +26,12 @@ func TestNew_HasNoPorts(t *testing.T) {
 	}
 }
 
-// TestQuoteText_FacadeMatchesTheInternalFormula keeps the two layers aligned.
+// TestQuoteText_FacadeMatchesTheInternalFormula keeps the two layers aligned:
+// a text request with no billing mode goes through the token formula via the
+// single Quote entry.
 func TestQuoteText_FacadeMatchesTheInternalFormula(t *testing.T) {
 	inner, _ := New(Deps{})
-	quote, err := inner.QuoteText(api.QuoteRequest{
+	quote, err := inner.Quote(api.QuoteRequest{
 		Capability:        "text",
 		Text:              "Hello, world!",
 		TokenMicrocredits: bigOf(12345),
@@ -43,12 +45,15 @@ func TestQuoteText_FacadeMatchesTheInternalFormula(t *testing.T) {
 	if quote.Capability != "text" || quote.MultiplierBPS != 10000 {
 		t.Fatalf("quote header = %+v", quote)
 	}
+	if quote.BillingMode != "token" || quote.Quantity != 4+DefaultMaxOutputTokens {
+		t.Fatalf("quote snapshot = mode %q quantity %d", quote.BillingMode, quote.Quantity)
+	}
 }
 
 // TestQuoteVideo_FacadeUsesTheReferenceDuration pins the documented default.
 func TestQuoteVideo_FacadeUsesTheReferenceDuration(t *testing.T) {
 	inner, _ := New(Deps{})
-	quote, err := inner.QuoteVideo(api.QuoteRequest{Capability: "video", TokenMicrocredits: bigOf(1)})
+	quote, err := inner.Quote(api.QuoteRequest{Capability: "video", TokenMicrocredits: bigOf(1)})
 	if err != nil {
 		t.Fatalf("quote: %v", err)
 	}
@@ -59,16 +64,56 @@ func TestQuoteVideo_FacadeUsesTheReferenceDuration(t *testing.T) {
 	if quote.Microcredits.Int64() != 405504 {
 		t.Fatalf("quote = %s", quote.Microcredits.String())
 	}
+	if quote.BillingMode != "token" || quote.Quantity != 405504 {
+		t.Fatalf("quote snapshot = mode %q quantity %d", quote.BillingMode, quote.Quantity)
+	}
 }
 
-// TestQuote_RejectsTheWrongCapability keeps the two formulas separate.
+// TestQuote_RejectsTheWrongCapability keeps the formulas and modes separate: a
+// known capability paired with a mode that does not price it is refused, and
+// so is a capability outside the closed set.
 func TestQuote_RejectsTheWrongCapability(t *testing.T) {
 	inner, _ := New(Deps{})
-	if _, err := inner.QuoteText(api.QuoteRequest{Capability: "video"}); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := inner.Quote(api.QuoteRequest{Capability: "text", BillingMode: "per_second", Quantity: 1}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("want ErrInvalidRequest, got %v", err)
 	}
-	if _, err := inner.QuoteVideo(api.QuoteRequest{Capability: "text"}); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := inner.Quote(api.QuoteRequest{Capability: "image", BillingMode: "token"}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("want ErrInvalidRequest, got %v", err)
+	}
+	if _, err := inner.Quote(api.QuoteRequest{Capability: "embedding"}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("want ErrInvalidRequest, got %v", err)
+	}
+}
+
+// TestQuote_FacadeDispatchesFixedAndPerSecond proves the single facade entry
+// reaches the image fixed and per-second formulas (text/video token coverage is
+// above and in the contract test).
+func TestQuote_FacadeDispatchesFixedAndPerSecond(t *testing.T) {
+	inner, _ := New(Deps{})
+	image, err := inner.Quote(api.QuoteRequest{
+		Capability:            "image",
+		BillingMode:           "fixed_request",
+		ImageCount:            3,
+		UnitPriceMicrocredits: bigOf(250_000),
+		MultiplierBPS:         9000,
+	})
+	if err != nil {
+		t.Fatalf("image fixed: %v", err)
+	}
+	if image.BillingMode != "fixed" || image.Quantity != 3 || image.Microcredits.Int64() != 675_000 {
+		t.Fatalf("image fixed quote = %+v", image)
+	}
+	video, err := inner.Quote(api.QuoteRequest{
+		Capability:            "video",
+		BillingMode:           "per_second",
+		DurationMillis:        2500,
+		UnitPriceMicrocredits: bigOf(1000),
+	})
+	if err != nil {
+		t.Fatalf("video per_second: %v", err)
+	}
+	if video.BillingMode != "per_second" || video.Quantity != 3 || video.Microcredits.Int64() != 3000 {
+		t.Fatalf("video per_second quote = %+v", video)
 	}
 }
 
