@@ -111,7 +111,40 @@ func (m *dramaModule) recordFinalCutLocked(ctx context.Context, w api.Work, ep *
 	if err := m.store.SaveEpisode(ctx, *ep, expected); err != nil {
 		return api.Cut{}, err
 	}
+	if err := m.completeWorkIfDone(ctx, w.ID, now); err != nil {
+		return api.Cut{}, err
+	}
 	return cut, nil
+}
+
+// completeWorkIfDone marks a running work completed once every episode is done.
+// A paused work keeps its status until the caller resumes it.
+func (m *dramaModule) completeWorkIfDone(ctx context.Context, workID string, now time.Time) error {
+	episodes, err := m.store.Episodes(ctx, workID)
+	if err != nil {
+		return err
+	}
+	if len(episodes) == 0 {
+		return nil
+	}
+	for _, ep := range episodes {
+		if ep.Status != api.EpisodeDone {
+			return nil
+		}
+	}
+	w, err := m.store.Work(ctx, workID)
+	if err != nil {
+		return err
+	}
+	if w.Status != api.WorkRunning {
+		return nil
+	}
+	expected := w.Revision
+	w.Status = api.WorkCompleted
+	w.Phase = "done"
+	w.Revision++
+	w.UpdatedAt = now
+	return m.store.SaveWork(ctx, w, expected)
 }
 
 // advanceFromVideoIfComplete moves a video-stage episode to render once every
