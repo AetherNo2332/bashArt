@@ -7,16 +7,17 @@
 | 线 | 角色 / dsh 会话 | worktree | 分支 | 起点 / 进度 |
 | --- | --- | --- | --- | --- |
 | 主控 | bashArt 主控（session-45f5b5e9…） | `F:/bashart` | `integration/s4-platform` | 本地集成基线；含本台账 |
-| S4 | S4 Agent 与 Pi Worker（session-9c24067f…） | `F:/bashart-s4-agent` | `feat/s4-agent` | T22–T25/T05–T08；本地已合入集成基线 |
+| S4 | S4 Agent 与 Pi Worker（session-9c24067f…） | `F:/bashart-s4-agent` | `feat/s4-agent` | T22–T25/T05–T08 已合入；T10–T11 新提交待再次合入 |
 | A | Task 公共任务与 G1–G7（session-fb528d0c…） | `F:/bashart-task-control` | `feat/task-control-g1-g7` | G1–G3 @ `b4856db`；已合入集成基线 `a11ff17` |
-| P | Project 项目与素材空间（session-1727ce68…） | `F:/bashart-project-core` | `feat/project-core` | 首版实现已本地提交（@ `3b9cfef`）；待同步集成基线/核对 |
-| C | Critique AI 图片批改（session-68dad911…） | `F:/bashart-critique-core` | `feat/critique-core` | 实现已本地提交（@ `eaad103`）；待同步集成基线/核对 |
-| D | Drama 短剧制作（session-65c6c98b…） | `F:/bashart-drama-core` | `feat/drama-core` | @ `2fc6c43`，另有在途未提交修改；不得强切/清理 |
+| P | Project 项目与素材空间（session-1727ce68…） | `F:/bashart-project-core` | `feat/project-core` | @ `2f2c573`；已合入集成基线 `8920af5` |
+| C | Critique AI 图片批改（session-68dad911…） | `F:/bashart-critique-core` | `feat/critique-core` | @ `53161b1`；已合入集成基线 `dc347ff` |
+| D | Drama 短剧制作（session-65c6c98b…） | `F:/bashart-drama-core` | `feat/drama-core` | @ `6288e45`；已合入集成基线 `ac0b4bf` |
 | 参考 | — | `F:/bashart-s2b` | `feat/s2b@3e293e8` | 只读参考，不修改 |
 
 - 共通基线来源：`main@a34a36d`；S2B 单提交 `3e293e8`；S4 原先在根目录实现 B1–B4 后停在 `8308872`，主控保护其提交并把根目录施工单 `docs/greenfield/05-slice4-agent-execution-plan.md` 保留为 untracked（不提交），另建独立 worktree 给 S4。
 - 初始集成基线 `a91d8f2` = `feat/s4-agent@8308872` + 本地 merge `feat/s2b@3e293e8`，无冲突。
 - 2026-12-17 主控将 A 的 G1–G3 与 S4 的 T22–T25/T05–T08 依次本地 `--no-ff` 合入 `integration/s4-platform`（A→`a11ff17`，S4→`bfa93d4`）。未改远端、未合 main。
+- 接着合入 P→`8920af5`、C→`dc347ff`、D→`ac0b4bf`；在 `2699b08` 及本次归属提交中登记 agent 12 表、project 7 表、critique 4 表、drama 16 表到 `ownership.txt`。P/C/D 合入的是各线已提交检查点，不等于验收通过；其后续修复/证据由主控继续合入并在末尾更新。
 - Contract v2：所有线写 `F:/bashart/.superpowers/dashboard/<session-id>.json`（schema_version=2，session=文件名，仅写自己、不提交 Git）。主控看板 `session-45f5b5e9-455e-4ebe-b712-07018074d438.json`。
 
 ## 2. 写域（单写入者约定）
@@ -24,9 +25,9 @@
 | 所有者 | 写域 |
 | --- | --- |
 | A | `backend/capability/task/**`、`taskadapters/**`；G6/G7 必要且先报告的 `capability/billing/**`；`backend/assembly/**`（**除 `agent.go`**）、`backend/cmd/server/**`；迁移 `00020`（后续 `00040+` 先报主控） |
-| P | `backend/modules/project/**`；迁移 `00021–00024` |
-| C | `backend/modules/critique/**`（含 S4 已交的 `critique/api` 契约，现由 C 唯一写入）；迁移 `00025` |
-| D | `backend/modules/drama/**`；迁移 `00029–00033` |
+| P | `backend/modules/project/**`；迁移 `00021–00024`（最终 7 表：project_projects/folders/asset_links/events/write_claims/delete_claims/reference_releases） |
+| C | `backend/modules/critique/**`（含 S4 已交的 `critique/api` 契约，现由 C 唯一写入）；迁移 `00025`（4 表：critique_rubrics/reports/review_jobs/review_steps） |
+| D | `backend/modules/drama/**`；迁移 `00029–00033`（最终 16 表：drama_works/chapters/episodes/episode_chapters/characters/versions/paragraphs/shots/reference_bindings/cuts/confirmations/jobs/billing_items/cost_receipts/packages/export_artifacts） |
 | S4 | `backend/capability/agent/**`、`agentcontext/**`、`agentprofiles/**`、`agentmemory/**`、`capability/tools/**`、`agent/**`、`contracts/agentprotocol/**`、`backend/foundation/agentprotocol/**`、`backend/cmd/export-agent-tool-schema/**`、`backend/assembly/agent.go`；迁移 `00034–00038`（`00039` 未用） |
 | 主控 | 集成分支、共享 `docs/**`、`backend/migrations/ownership.txt`、最终合并/验收；不写业务实现 |
 

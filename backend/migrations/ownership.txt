@@ -77,3 +77,33 @@ agent_approvals agent
 agent_approval_decisions agent
 agent_receipts agent
 agent_memories agent
+
+project_projects project
+project_folders project
+project_asset_links project
+project_events project
+project_write_claims project
+project_delete_claims project
+project_reference_releases project
+
+critique_rubrics critique
+critique_reports critique
+critique_review_jobs critique
+critique_review_steps critique
+
+drama_works drama
+drama_chapters drama
+drama_episodes drama
+drama_episode_chapters drama
+drama_characters drama
+drama_versions drama
+drama_paragraphs drama
+drama_shots drama
+drama_reference_bindings drama
+drama_cuts drama
+drama_confirmations drama
+drama_jobs drama
+drama_billing_items drama
+drama_cost_receipts drama
+drama_packages drama
+drama_export_artifacts drama
