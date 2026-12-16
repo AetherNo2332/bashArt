@@ -1,0 +1,222 @@
+// Package api is the contract of capability/channeladmin: the system-channel
+// directory, channel models, declarative price tiers and the redacted call log.
+// The W1 scope is exclusively ScopeSystem; custom relay channels and model
+// probing are deliberately absent.
+package api
+
+import (
+	"context"
+	"time"
+)
+
+// ScopeSystem is the only channel scope this capability accepts in W1.
+const ScopeSystem = "system"
+
+// Channel is the display snapshot. It deliberately has no secret fields and no
+// free-form headers: credentials are available only through CredentialReader.
+type Channel struct {
+	ID                string    `json:"id"`
+	UserID            string    `json:"user_id,omitempty"`
+	Scope             string    `json:"scope"`
+	Enabled           bool      `json:"enabled"`
+	Name              string    `json:"name"`
+	SortOrder         int       `json:"sort_order"`
+	BaseURL           string    `json:"base_url"`
+	APIFormat         string    `json:"api_format"`
+	ConcurrencyLimit  int       `json:"concurrency_limit"`
+	ProxyURL          string    `json:"proxy_url,omitempty"`
+	ModelsJSON        string    `json:"models_json,omitempty"`
+	RetiredModelsJSON string    `json:"retired_models_json,omitempty"`
+	CatalogProviderID string    `json:"catalog_provider_id,omitempty"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+// ChannelSnapshot is the explicit name of the secret-free display projection
+// emitted by the store and directory. It is an alias so both names cannot drift.
+type ChannelSnapshot = Channel
+
+// ChannelWrite is the internal write shape. Only the Admin path and the SQL
+// store may carry credentials; projections returned to callers use Channel.
+type ChannelWrite struct {
+	ID                string    `json:"id,omitempty"`
+	UserID            string    `json:"user_id,omitempty"`
+	Scope             string    `json:"scope,omitempty"`
+	Enabled           bool      `json:"enabled"`
+	Name              string    `json:"name"`
+	SortOrder         int       `json:"sort_order"`
+	BaseURL           string    `json:"base_url"`
+	APIKey            string    `json:"api_key,omitempty"`
+	SecretKey         string    `json:"secret_key,omitempty"`
+	APIFormat         string    `json:"api_format,omitempty"`
+	ConcurrencyLimit  int       `json:"concurrency_limit"`
+	ProxyURL          string    `json:"proxy_url,omitempty"`
+	ModelsJSON        string    `json:"models_json,omitempty"`
+	RetiredModelsJSON string    `json:"retired_models_json,omitempty"`
+	HeadersJSON       string    `json:"headers_json,omitempty"`
+	CatalogProviderID string    `json:"catalog_provider_id,omitempty"`
+	CreatedAt         time.Time `json:"-"`
+	UpdatedAt         time.Time `json:"-"`
+}
+
+// ChannelCredentials is returned only to the trusted assembly execution
+// adapter through CredentialReader. It is never a display DTO.
+type ChannelCredentials struct {
+	APIKey      string
+	SecretKey   string
+	BaseURL     string
+	APIFormat   string
+	ProxyURL    string
+	HeadersJSON string
+}
+
+// ChannelModel is one model offered by a system channel.
+type ChannelModel struct {
+	ID                               string    `json:"id"`
+	ChannelID                        string    `json:"channel_id"`
+	ModelKey                         string    `json:"model_key"`
+	ProviderModelKey                 string    `json:"provider_model_key"`
+	DisplayName                      string    `json:"display_name"`
+	ChannelLabel                     string    `json:"channel_label"`
+	TagsJSON                         string    `json:"tags_json,omitempty"`
+	Description                      string    `json:"description,omitempty"`
+	SortOrder                        int       `json:"sort_order"`
+	Icon                             string    `json:"icon,omitempty"`
+	Capability                       string    `json:"capability"`
+	Protocol                         string    `json:"protocol"`
+	BillingMode                      string    `json:"billing_mode"`
+	UnitPriceMicrocredits            int64     `json:"unit_price_microcredits"`
+	InputTokenPriceMicrocredits      int64     `json:"input_token_price_microcredits"`
+	OutputTokenPriceMicrocredits     int64     `json:"output_token_price_microcredits"`
+	CachedTokenPriceMicrocredits     int64     `json:"cached_token_price_microcredits"`
+	CacheWriteTokenPriceMicrocredits int64     `json:"cache_write_token_price_microcredits"`
+	PriceConfigured                  bool      `json:"price_configured"`
+	Enabled                          bool      `json:"enabled"`
+	PriceVersion                     int64     `json:"price_version"`
+	PriceCurrency                    string    `json:"price_currency"`
+	CapabilityConfigJSON             string    `json:"capability_config_json,omitempty"`
+	CapabilityVersion                int64     `json:"capability_version"`
+	CatalogModelKey                  string    `json:"catalog_model_key,omitempty"`
+	ReferenceVideoBilling            string    `json:"reference_video_billing,omitempty"`
+	CreatedAt                        time.Time `json:"created_at"`
+	UpdatedAt                        time.Time `json:"updated_at"`
+}
+
+// PriceTier is one declarative selector-addressed price override.
+type PriceTier struct {
+	ID                                         string    `json:"id"`
+	ChannelModelID                             string    `json:"channel_model_id"`
+	SelectorKey                                string    `json:"selector_key"`
+	SelectorJSON                               string    `json:"selector_json"`
+	Resolution                                 string    `json:"resolution,omitempty"`
+	VideoSeconds                               int       `json:"video_seconds,omitempty"`
+	ProviderModelKey                           string    `json:"provider_model_key,omitempty"`
+	BillingMode                                string    `json:"billing_mode,omitempty"`
+	UnitPriceMicrocredits                      int64     `json:"unit_price_microcredits"`
+	InputTokenPriceMicrocredits                int64     `json:"input_token_price_microcredits"`
+	OutputTokenPriceMicrocredits               int64     `json:"output_token_price_microcredits"`
+	CachedTokenPriceMicrocredits               int64     `json:"cached_token_price_microcredits"`
+	CacheWriteTokenPriceMicrocredits           int64     `json:"cache_write_token_price_microcredits"`
+	TokenPriceRulesEnabled                     bool      `json:"token_price_rules_enabled"`
+	TokenPriceRulesJSON                        string    `json:"token_price_rules_json,omitempty"`
+	ReferenceVideoUnitPriceMicrocredits        int64     `json:"reference_video_unit_price_microcredits"`
+	ReferenceVideoOutputTokenPriceMicrocredits int64     `json:"reference_video_output_token_price_microcredits"`
+	PriceConfigured                            bool      `json:"price_configured"`
+	Enabled                                    bool      `json:"enabled"`
+	PriceVersion                               int64     `json:"price_version"`
+	CreatedAt                                  time.Time `json:"created_at"`
+	UpdatedAt                                  time.Time `json:"updated_at"`
+}
+
+// PriceTierSelector is the canonical selector used to match a tier.
+type PriceTierSelector struct {
+	Resolution       string         `json:"resolution,omitempty"`
+	VideoSeconds     int            `json:"videoSeconds,omitempty"`
+	ProviderModelKey string         `json:"providerModelKey,omitempty"`
+	BillingMode      string         `json:"billingMode,omitempty"`
+	ReferenceVideo   bool           `json:"referenceVideo,omitempty"`
+	ReferenceSeconds int            `json:"referenceSeconds,omitempty"`
+	Attributes       map[string]any `json:"attributes,omitempty"`
+}
+
+// ApiCallLog is one redacted upstream call record. It has no headers, cookies
+// or URL query field; ErrorSummary is sanitized before insert.
+type ApiCallLog struct {
+	ID           string    `json:"id"`
+	UserID       string    `json:"user_id,omitempty"`
+	TraceID      string    `json:"trace_id,omitempty"`
+	RequestID    string    `json:"request_id,omitempty"`
+	ChannelID    string    `json:"channel_id,omitempty"`
+	TaskID       string    `json:"task_id,omitempty"`
+	Capability   string    `json:"capability,omitempty"`
+	Protocol     string    `json:"protocol,omitempty"`
+	Model        string    `json:"model,omitempty"`
+	Status       string    `json:"status"`
+	HTTPStatus   int       `json:"http_status"`
+	LatencyMS    int64     `json:"latency_ms"`
+	ErrorSummary string    `json:"error_summary,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// Directory is the read-only system-channel directory.
+type Directory interface {
+	Channel(ctx context.Context, id string) (Channel, error)
+	Channels(ctx context.Context, scope string, includeDisabled bool) ([]Channel, error)
+	ChannelModel(ctx context.Context, channelID, modelKey string) (ChannelModel, error)
+	ChannelModelByID(ctx context.Context, id string) (ChannelModel, error)
+	ChannelModels(ctx context.Context, channelID string, includeDisabled bool) ([]ChannelModel, error)
+	PriceTier(ctx context.Context, id string) (PriceTier, error)
+	PriceTiers(ctx context.Context, channelModelID string, includeDisabled bool) ([]PriceTier, error)
+	MatchPriceTier(ctx context.Context, channelModelID string, selector PriceTierSelector) (PriceTier, error)
+}
+
+// Admin owns every channeladmin mutation. Every method records an audit entry.
+type Admin interface {
+	CreateChannel(ctx context.Context, actor string, channel ChannelWrite) (Channel, error)
+	UpdateChannel(ctx context.Context, actor string, channel ChannelWrite) (Channel, error)
+	DeleteChannel(ctx context.Context, actor, id string) error
+	UpdateChannelEnabled(ctx context.Context, actor, id string, enabled bool) (Channel, error)
+	UpdateConcurrencyLimit(ctx context.Context, actor, id string, limit int) (Channel, error)
+	SaveChannelModel(ctx context.Context, actor string, model ChannelModel) (ChannelModel, error)
+	DeleteChannelModel(ctx context.Context, actor, id string) error
+	SavePriceTier(ctx context.Context, actor string, tier PriceTier) (PriceTier, error)
+	DeletePriceTier(ctx context.Context, actor, id string) error
+}
+
+// CallLogger writes the redacted upstream call log.
+type CallLogger interface {
+	Log(ctx context.Context, log ApiCallLog) error
+}
+
+// CredentialReader is the only credential-returning port. It is consumed by the
+// trusted assembly execution adapter, never by a display or HTTP projection.
+type CredentialReader interface {
+	Credentials(ctx context.Context, channelID string) (ChannelCredentials, error)
+}
+
+// Store is the persistence port declared by this capability.
+type Store interface {
+	CreateChannel(ctx context.Context, channel ChannelWrite) (Channel, error)
+	UpdateChannel(ctx context.Context, channel ChannelWrite) (Channel, error)
+	DeleteChannel(ctx context.Context, id string, now time.Time) error
+	Channel(ctx context.Context, id string) (Channel, error)
+	Channels(ctx context.Context, scope string, includeDisabled bool) ([]Channel, error)
+	UpdateChannelEnabled(ctx context.Context, id string, enabled bool, now time.Time) (Channel, error)
+	UpdateConcurrencyLimit(ctx context.Context, id string, limit int, now time.Time) (Channel, error)
+	Credentials(ctx context.Context, id string) (ChannelCredentials, error)
+	SaveChannelModel(ctx context.Context, model ChannelModel) (ChannelModel, error)
+	ChannelModel(ctx context.Context, channelID, modelKey string) (ChannelModel, error)
+	ChannelModelByID(ctx context.Context, id string) (ChannelModel, error)
+	ChannelModels(ctx context.Context, channelID string, includeDisabled bool) ([]ChannelModel, error)
+	DeleteChannelModel(ctx context.Context, id string, now time.Time) error
+	SavePriceTier(ctx context.Context, tier PriceTier) (PriceTier, error)
+	PriceTier(ctx context.Context, id string) (PriceTier, error)
+	PriceTiers(ctx context.Context, channelModelID string, includeDisabled bool) ([]PriceTier, error)
+	DeletePriceTier(ctx context.Context, id string, now time.Time) error
+	InsertCallLog(ctx context.Context, log ApiCallLog) error
+}
+
+// Audit is the narrow audit sink adapted by assembly to audit.Recorder.
+type Audit interface {
+	Record(ctx context.Context, actor, action, targetType, targetID, summary string, metadata map[string]string) error
+}
