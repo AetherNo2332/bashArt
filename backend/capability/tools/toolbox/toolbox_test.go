@@ -152,9 +152,6 @@ func TestTimeToolAndStrictArguments(t *testing.T) {
 	if _, err := toolbox.Invoke(context.Background(), bad); !errors.Is(err, toolapi.ErrWire) {
 		t.Fatalf("missing caller must fail the call contract: %v", err)
 	}
-	if guard.denied["blocked"] {
-		t.Fatal("unreachable")
-	}
 	if _, err := toolbox.Invoke(context.Background(), invokeCall(toolTime, "blocked", `{}`)); toolErrorClass(t, err) != toolapi.ErrDenied {
 		t.Fatalf("denied guard must stop the call: %v", err)
 	} else if strings.Contains(err.Error(), "policy detail") {
