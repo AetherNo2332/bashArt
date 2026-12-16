@@ -46,7 +46,7 @@ func (m *dramaModule) ExportAssets(ctx context.Context, caller api.Caller, workI
 // missing/failed real executor fails the package with an explicit error; Drama
 // never fabricates an archive.
 func (m *dramaModule) StartExport(ctx context.Context, caller api.Caller, manifest api.PackageManifest) (api.Package, error) {
-	w, err := m.loadWork(ctx, caller, manifest.WorkID, api.ActionExport, "", true)
+	w, err := m.loadWork(ctx, caller, manifest.WorkID, api.ActionExport, "", false)
 	if err != nil {
 		return api.Package{}, err
 	}

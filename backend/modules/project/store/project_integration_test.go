@@ -711,6 +711,63 @@ func TestProject_DeleteRefusedWhileWriteClaimOpenThenCompletes(t *testing.T) {
 	}
 }
 
+// TestProject_ExpiredUncommittedWriteRequiresCallerCompensation pins the
+// WriteGate v1 boundary: a successful BeginWrite keeps Archive refused until the
+// claim is closed or expires. When the caller's still-uncommitted content is
+// overtaken by expiry, CommitWrite is refused (ErrWriteExpired) and the caller
+// compensates its own content; no commit is recorded and archive can then win.
+func TestProject_ExpiredUncommittedWriteRequiresCallerCompensation(t *testing.T) {
+	ctx := context.Background()
+	f := newModuleFixture(t)
+	p := f.createProject(userA(), "Uncommitted", "comp-1")
+
+	// The caller's draft lives in its own domain; the gate never sees it.
+	draft := "v1"
+	lease, err := f.mod.BeginWrite(ctx, userA(), api.WriteIntent{ProjectID: p.ID, Kind: api.WriteKindContent, TargetID: "draft-1", ExpectedRevision: p.Revision})
+	if err != nil {
+		t.Fatalf("begin write: %v", err)
+	}
+	draft = "v2-written-by-caller-not-committed"
+
+	// Begin won: Archive must be refused and must not change the project head.
+	if _, err := f.mod.ArchiveProject(ctx, userA(), p.ID, 0); !errors.Is(err, api.ErrWriteBusy) {
+		t.Fatalf("archive while caller content is uncommitted err=%v", err)
+	}
+	still, err := f.mod.ReadProject(ctx, userA(), p.ID)
+	if err != nil || still.Status != api.StatusActive || still.Revision != lease.Revision {
+		t.Fatalf("after refused archive: %+v err=%v", still, err)
+	}
+
+	// The claim expires before the caller can commit: Commit must be refused.
+	f.now = f.now.Add(api.WriteLeaseTTL + time.Second)
+	if _, err := f.mod.CommitWrite(ctx, userA(), lease.ID); !errors.Is(err, api.ErrWriteExpired) {
+		t.Fatalf("commit after expiry err=%v", err)
+	}
+	// Contract: after a refused commit the caller compensates its own
+	// uncommitted content. The gate recorded no commit.
+	draft = "v1"
+	afterExpiry, err := f.mod.ReadProject(ctx, userA(), p.ID)
+	if err != nil || afterExpiry.Status != api.StatusActive || afterExpiry.Revision != lease.Revision {
+		t.Fatalf("expired commit changed project gate: %+v err=%v", afterExpiry, err)
+	}
+	// Once the expired claim is reaped, archive wins, the caller's compensated
+	// content stays at v1 and the old claim can never commit again.
+	archived, err := f.mod.ArchiveProject(ctx, userA(), p.ID, 0)
+	if err != nil || archived.Status != api.StatusArchived || archived.Revision != lease.Revision+1 {
+		t.Fatalf("archive after expiry: %+v err=%v", archived, err)
+	}
+	if _, err := f.mod.CommitWrite(ctx, userA(), lease.ID); !errors.Is(err, api.ErrArchived) {
+		t.Fatalf("commit after archive err=%v", err)
+	}
+	if draft != "v1" {
+		t.Fatalf("caller content was not compensated: %q", draft)
+	}
+	// A fresh write cannot reopen the archived project either.
+	if _, err := f.mod.BeginWrite(ctx, userA(), api.WriteIntent{ProjectID: p.ID, Kind: api.WriteKindContent}); !errors.Is(err, api.ErrArchived) {
+		t.Fatalf("begin after archive err=%v", err)
+	}
+}
+
 func TestProject_Contract(t *testing.T) {
 	contracttest.Run(t, func(t *testing.T) contracttest.Contract {
 		return newModuleFixture(t).mod

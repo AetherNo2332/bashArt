@@ -825,7 +825,7 @@ func (s *T) CancelReview(ctx context.Context, caller api.Caller, jobID string) (
 				// business job already stops every future dispatch.
 				continue
 			}
-			if result.Canceled {
+			if result.Canceled || result.Status == api.TaskCanceled {
 				step.Status = api.StepCanceled
 				step.UpdatedAt = now
 				step.FinishedAt = now
@@ -977,6 +977,12 @@ func (s *T) GetReport(ctx context.Context, caller api.Caller, reportID string) (
 	}
 	report, err := s.store.GetReport(ctx, caller, reportID)
 	if err != nil {
+		return api.ReportView{}, err
+	}
+	// Reading a report still requires the caller's read permission on the
+	// source scope. Owner-scoped storage only says who stored the report; it
+	// does not replace the capability authorizer. A denied read fails closed.
+	if err := s.authorize(ctx, caller, api.ActionRead, report.Source.Scope); err != nil {
 		return api.ReportView{}, err
 	}
 	views, err := s.reportViews(ctx, caller, []api.CritiqueReport{report})

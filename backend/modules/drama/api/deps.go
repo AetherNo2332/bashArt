@@ -38,12 +38,28 @@ type FeatureGate interface {
 	Enabled(ctx context.Context, key string) (bool, error)
 }
 
-// ProjectWriteGate is the narrow port to the Project owner's write gate. It is
-// consulted before writes and dispatch only when a work has an explicit
-// ProjectID. Independent works never call it. The assembly adapter talks to
-// modules/project/api; Drama never guesses the relation from ID equality.
+// ProjectWriteLease is the narrow admission lease returned by the Project
+// write gate (modules/project/api.WriteGate.BeginWrite). The assembly adapter
+// obtains it; Drama writes its own content between Begin and Commit and
+// aborts on any error, so a project archive cannot race an admitted write.
+type ProjectWriteLease struct {
+	ID        string
+	ProjectID string
+	Kind      string
+	TargetID  string
+	Revision  int64
+	ExpiresAt time.Time
+}
+
+// ProjectWriteGate is the narrow lease-based port to the Project owner's write
+// gate. It is consulted only when a work has an explicit ProjectID; independent
+// works never call it. The assembly adapter talks to modules/project/api and
+// supplies the trusted project principal; Drama never guesses a relation from
+// ID equality and never imports the project implementation.
 type ProjectWriteGate interface {
-	AllowWrite(ctx context.Context, caller Caller, projectID, workID, action string) error
+	BeginWrite(ctx context.Context, caller Caller, projectID, workID, action string) (ProjectWriteLease, error)
+	CommitWrite(ctx context.Context, caller Caller, leaseID string) error
+	AbortWrite(ctx context.Context, caller Caller, leaseID string) error
 }
 
 // TaskReference is one frozen input reference of a generation task.
