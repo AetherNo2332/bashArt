@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"bashart/backend/modules/drama/api"
@@ -52,16 +54,35 @@ func (m *dramaModule) EnqueueJob(ctx context.Context, caller api.Caller, req api
 	if attempt <= 0 {
 		attempt = 1
 	}
+	idempotencyKey := ""
+	if strings.TrimSpace(req.IdempotencyKey) != "" {
+		key := "drama:" + caller.UserID + ":req:" + req.IdempotencyKey
+		if existing, findErr := m.store.JobByIdempotencyKey(ctx, key); findErr == nil {
+			if existing.WorkID != w.ID || existing.EpisodeID != req.EpisodeID || existing.ShotID != req.ShotID ||
+				existing.Kind != req.Kind || existing.Priority != req.Priority || existing.InputHash != inputHash ||
+				existing.InputJSON != req.InputJSON || existing.Attempt != attempt ||
+				existing.CondenseAttempts != req.CondenseAttempts || !slices.Equal(existing.DependsOn, req.DependsOn) {
+				return api.Job{}, fmt.Errorf("%w: idempotency key %q was already used for a different job request", api.ErrConflict, req.IdempotencyKey)
+			}
+			return existing, nil
+		} else if !errors.Is(findErr, api.ErrNotFound) {
+			return api.Job{}, findErr
+		}
+		idempotencyKey = key
+	}
 	id, err := m.newID()
 	if err != nil {
 		return api.Job{}, err
 	}
 	now := m.now().UTC()
+	if idempotencyKey == "" {
+		idempotencyKey = "drama:" + id
+	}
 	j := api.Job{
 		ID: id, WorkID: w.ID, EpisodeID: req.EpisodeID, ShotID: req.ShotID, Kind: req.Kind,
 		Priority: req.Priority, State: api.JobQueued, DependsOn: req.DependsOn, InputJSON: req.InputJSON,
 		InputHash: inputHash, Attempt: attempt, CondenseAttempts: req.CondenseAttempts,
-		IdempotencyKey: "drama:" + id, CreatedAt: now, UpdatedAt: now,
+		IdempotencyKey: idempotencyKey, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := m.store.InsertJob(ctx, j); err != nil {
 		return api.Job{}, err
@@ -340,11 +361,11 @@ func (m *dramaModule) ApplyJobResult(ctx context.Context, caller api.Caller, req
 		return api.JobResultOutcome{}, fmt.Errorf("%w: task snapshot: %w", api.ErrUnavailable, err)
 	}
 	obs := billing.Observation{TaskStatus: view.Status, BillingStatus: view.BillingStatus, TailFramePending: view.TailFramePending}
-	observedAmount := req.AmountMicrocredits
+	// The task snapshot and the order id bound to that task are the only
+	// authorities: a request-supplied status, order id or amount is ignored so a
+	// caller cannot point billing at another order or inflate the recorded cost.
+	observedAmount := int64(0)
 	orderID := view.OrderID
-	if orderID == "" {
-		orderID = req.OrderID
-	}
 	if orderID != "" {
 		order, orderErr := m.billing.Order(ctx, orderID)
 		switch {

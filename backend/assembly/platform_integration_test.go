@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -50,7 +51,7 @@ func newPlatformTestGraph(t *testing.T) *platformTestGraph {
 	if err != nil {
 		t.Fatal(err)
 	}
-	graph, err := assembly.BuildPlatform(assembly.PlatformDeps{Workbench: assembly.WorkbenchDeps{
+	platformDeps := assembly.PlatformDeps{Workbench: assembly.WorkbenchDeps{
 		Slice1: assembly.Slice1Deps{
 			DB: db, SQLDialect: "sqlite", KV: newMemKV(), Now: clock.Now, NewID: slice2ASeqIDs(),
 			Assets: assembly.AssetsDeps{Objects: objects, Local: objects, SealKey: bytes.Repeat([]byte("s"), 32)},
@@ -71,9 +72,18 @@ func newPlatformTestGraph(t *testing.T) *platformTestGraph {
 		WorkerLease:                 10 * time.Minute,
 		PollInterval:                time.Millisecond,
 		PollTimeout:                 30 * time.Second,
-	}})
+	}}
+	graph, err := assembly.BuildPlatform(platformDeps)
 	if err != nil {
 		t.Fatalf("BuildPlatform: %v", err)
+	}
+	if _, err := assembly.AttachAgent(graph, platformDeps, func(_ context.Context, token string) (string, error) {
+		if token == "platform-worker-token" {
+			return "platform-worker-1", nil
+		}
+		return "", errors.New("denied")
+	}); err != nil {
+		t.Fatalf("AttachAgent: %v", err)
 	}
 	admin, err := graph.Slice1.Identity.Register(ctx, "platform_admin", "platform_admin@example.com", "correct-horse", "Platform Admin")
 	if err != nil {
@@ -175,5 +185,9 @@ func TestPlatform_M1NonCanvasHTTPEntry(t *testing.T) {
 	critiquePath := "/api/critique/reports?scope_type=asset&scope_id=asset-none&object_id=asset-none"
 	if rec := g.request(http.MethodGet, critiquePath, g.user.Token, ""); rec.Code != http.StatusOK {
 		t.Fatalf("critique reports = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	rec = g.request(http.MethodPost, "/internal-agent/claim", "", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"unauthenticated"`) {
+		t.Fatalf("anonymous internal-agent = %d %s, want unauthenticated error frame", rec.Code, rec.Body.String())
 	}
 }

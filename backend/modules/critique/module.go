@@ -29,7 +29,7 @@ func New(deps api.Deps) (*Module, error) {
 	}
 	svc, err := review.New(review.Deps{
 		Store: deps.Store, Source: deps.Source, Authorizer: deps.Authorizer, Steps: deps.Steps,
-		Now: deps.Now, NewID: deps.NewID,
+		Now: deps.Now, NewID: deps.NewID, RubricVersion: deps.RubricVersion,
 	})
 	if err != nil {
 		return nil, err

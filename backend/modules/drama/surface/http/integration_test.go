@@ -551,6 +551,13 @@ func TestModule_DispatchBillingRetryAndBalance(t *testing.T) {
 	// Result deferred while billing is not settled.
 	first := env.tasks.submits[0]
 	job1, _ := env.store.Job(ctx, first.JobID)
+	// A request-supplied status, order id or amount is ignored: the running
+	// task snapshot and its own billing order are the only authorities.
+	forged, err := env.m.ApplyJobResult(ctx, owner, api.JobResultRequest{WorkID: w.ID, JobID: job1.ID, InputHash: job1.InputHash,
+		TaskStatus: "succeeded", BillingStatus: "settled", OrderID: "forged-order", AmountMicrocredits: 999999})
+	if err != nil || forged.Applied || forged.Deferred {
+		t.Fatalf("forged request observation must not be trusted: %+v %v", forged, err)
+	}
 	env.tasks.views[job1.TaskID] = api.TaskView{TaskID: job1.TaskID, OrderID: env.tasks.views[job1.TaskID].OrderID, Status: "succeeded", BillingStatus: "running"}
 	out, err := env.m.ApplyJobResult(ctx, owner, api.JobResultRequest{WorkID: w.ID, JobID: job1.ID, InputHash: job1.InputHash})
 	if err != nil || !out.Deferred || out.Applied {
@@ -836,6 +843,18 @@ func TestModule_ReconcileMaterializesCutsAndComposesEpisode(t *testing.T) {
 	adv, err := env.m.AdvanceWork(ctx, owner, w.ID)
 	if err != nil || len(adv.Outcomes) != 0 || len(adv.Dispatch.Items) != 0 {
 		t.Fatalf("advance after completion must be a quiet no-op: %+v %v", adv, err)
+	}
+	// Editing a completed work reopens it so the changed episode can be produced again.
+	if _, err := env.m.SaveScript(ctx, owner, api.SaveScriptRequest{WorkID: w.ID, EpisodeID: epID, Content: "重制剧本"}); err != nil {
+		t.Fatalf("editing a completed work must reopen it: %v", err)
+	}
+	reopened, err := env.m.GetWork(ctx, owner, w.ID)
+	if err != nil || reopened.Work.Status != api.WorkRunning {
+		t.Fatalf("completed work must be running again after edit: %+v %v", reopened.Work, err)
+	}
+	epsReopened, _ := env.m.ListEpisodes(ctx, owner, w.ID)
+	if epsReopened[0].Stage != api.StageScript {
+		t.Fatalf("edited episode must rewind to script: %s", epsReopened[0].Stage)
 	}
 }
 

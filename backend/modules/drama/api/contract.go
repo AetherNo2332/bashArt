@@ -569,6 +569,11 @@ type EnqueueJobRequest struct {
 	InputHash        string   `json:"input_hash,omitempty"`
 	Attempt          int      `json:"attempt,omitempty"`
 	CondenseAttempts int      `json:"condense_attempts,omitempty"`
+	// IdempotencyKey is optional. When set, enqueueing the same key for the
+	// same owner replays the original job (same id, no second job); reusing the
+	// key for a different request or another work is ErrConflict. Empty keeps
+	// the legacy per-job generated key.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 type DispatchItem struct {
@@ -584,6 +589,10 @@ type DispatchResult struct {
 	Items   []DispatchItem `json:"items"`
 }
 
+// JobResultRequest asks Drama to reconcile one running job. TaskStatus,
+// BillingStatus, TailFramePending, OrderID and AmountMicrocredits are accepted
+// for wire compatibility only and are ignored: the Task snapshot bound to the
+// job and the billing order bound to that task are the sole authorities.
 type JobResultRequest struct {
 	WorkID             string `json:"work_id"`
 	JobID              string `json:"job_id"`

@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -113,12 +114,14 @@ func run() error {
 		log.Printf("server: WARNING %s", providerWarning)
 	}
 
-	graph, err := assembly.BuildPlatform(assembly.PlatformDeps{
+	platformDeps := assembly.PlatformDeps{
 		Workbench: assembly.WorkbenchDeps{
 			Slice1: assembly.Slice1Deps{
 				DB:         db,
 				SQLDialect: cfg.Database.Driver,
 				KV:         kvAdapter{redis: redis},
+				Now:        time.Now,
+				NewID:      randomID,
 				Assets: assembly.AssetsDeps{
 					Objects: objects,
 					Local:   objects,
@@ -143,9 +146,16 @@ func run() error {
 			ProviderOutbound:            providerOutbound,
 			AllowInsecureChannelBaseURL: allowInsecureChannels,
 		},
-	})
+	}
+	graph, err := assembly.BuildPlatform(platformDeps)
 	if err != nil {
 		return err
+	}
+	// The internal Agent worker surface is always mounted behind a fail-closed
+	// token verifier. Without BASHART_AGENT_WORKER_TOKEN every call is refused;
+	// a configured token authenticates exactly one configured worker id.
+	if _, err := assembly.AttachAgent(graph, platformDeps, agentWorkerAuthenticator(os.Getenv)); err != nil {
+		return fmt.Errorf("agent wiring: %w", err)
 	}
 
 	// Maintenance starts with the graph and stops before the DB/Redis defers
@@ -290,6 +300,24 @@ func randomID() (string, error) {
 		return "", err
 	}
 	return generator.UUIDv7()
+}
+
+// agentWorkerAuthenticator verifies the internal worker bearer token without
+// logging it. The token is deployment configuration and never has a default;
+// when absent every authentication attempt fails closed.
+func agentWorkerAuthenticator(lookup func(string) string) func(context.Context, string) (string, error) {
+	token := strings.TrimSpace(lookup("BASHART_AGENT_WORKER_TOKEN"))
+	workerID := strings.TrimSpace(lookup("BASHART_AGENT_WORKER_ID"))
+	if workerID == "" {
+		workerID = "pi-worker-1"
+	}
+	return func(_ context.Context, presented string) (string, error) {
+		if token == "" || presented == "" ||
+			subtle.ConstantTimeCompare([]byte(strings.TrimSpace(presented)), []byte(token)) != 1 {
+			return "", fmt.Errorf("%w: worker authentication failed", errors.New("unauthorized"))
+		}
+		return workerID, nil
+	}
 }
 
 // newMailSender turns the SMTP configuration into the IdentityDeps.MailSender
