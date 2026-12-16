@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"bashart/backend/capability/task/api"
+	"bashart/backend/capability/task/cancel"
 	"bashart/backend/capability/task/execution"
 	"bashart/backend/capability/task/intake"
+	"bashart/backend/capability/task/renew"
 	"bashart/backend/capability/task/retry"
 	"bashart/backend/capability/task/view"
 )
@@ -18,14 +20,17 @@ type Module struct {
 	store     api.Store
 	intake    *intake.T
 	execution *execution.T
+	cancel    *cancel.T
+	renew     *renew.T
 	view      *view.T
 	retry     *retry.T
 }
 
 // New is the only constructor of capability/task.
 func New(deps api.Deps) (*Module, error) {
-	if deps.Store == nil || deps.Authorizer == nil || deps.Preparer == nil || deps.Billing == nil || deps.Wake == nil {
-		return nil, fmt.Errorf("%w: task Store, Authorizer, Preparer, Billing and Wake are required", api.ErrInvalid)
+	if deps.Store == nil || deps.Authorizer == nil || deps.CancelAuthorizer == nil || deps.Preparer == nil ||
+		deps.Billing == nil || deps.Wake == nil {
+		return nil, fmt.Errorf("%w: task Store, Authorizer, CancelAuthorizer, Preparer, Billing and Wake are required", api.ErrInvalid)
 	}
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, fmt.Errorf("%w: task Now and NewID are required", api.ErrInvalid)
@@ -41,6 +46,14 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	cancelSvc, err := cancel.New(cancel.Deps{Store: deps.Store, Authorizer: deps.CancelAuthorizer, Now: deps.Now})
+	if err != nil {
+		return nil, err
+	}
+	renewSvc, err := renew.New(renew.Deps{Store: deps.Store, Now: deps.Now})
+	if err != nil {
+		return nil, err
+	}
 	viewSvc, err := view.New(view.Deps{Store: deps.Store, Billing: deps.Billing})
 	if err != nil {
 		return nil, err
@@ -49,7 +62,8 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Module{store: deps.Store, intake: intakeSvc, execution: executionSvc, view: viewSvc, retry: retrySvc}, nil
+	return &Module{store: deps.Store, intake: intakeSvc, execution: executionSvc, cancel: cancelSvc,
+		renew: renewSvc, view: viewSvc, retry: retrySvc}, nil
 }
 
 // TypeForCapability is the single task-type naming rule.
@@ -70,6 +84,13 @@ func (m *Module) Snapshot(ctx context.Context, principal api.Principal, taskID s
 	return m.view.Snapshot(ctx, principal, taskID)
 }
 
+// CancelTask is the single authorized cancellation entry. The consuming
+// domain's owner fact and identity permission are re-checked on every call;
+// the task store applies the compare-and-set state rule.
+func (m *Module) CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error) {
+	return m.cancel.Cancel(ctx, principal, taskID, reason)
+}
+
 // TypeForCapability is the method form used through api.ControlPlane.
 func (m *Module) TypeForCapability(capability string) string { return TypeForCapability(capability) }
 
@@ -79,9 +100,17 @@ func (m *Module) ApplyRetryCap(ctx context.Context, userID, taskID, orderID stri
 	return m.retry.ApplyRetryCap(ctx, userID, taskID, orderID, requestedMicrocredits)
 }
 
-// ClaimNext claims one task that has a durable control binding.
-func (m *Module) ClaimNext(ctx context.Context, workerID string, lease time.Duration) (api.Claim, error) {
-	return m.execution.ClaimNext(ctx, workerID, lease)
+// ClaimScoped claims one task inside the trusted execution scope given by the
+// assembly. There is no unscoped claim entry.
+func (m *Module) ClaimScoped(ctx context.Context, consumerKind, capability, taskType, workerID string, lease time.Duration) (api.Claim, error) {
+	return m.execution.ClaimScoped(ctx, consumerKind, capability, taskType, workerID, lease)
+}
+
+// RenewClaimed extends the current lease atomically for the original holder
+// and epoch. The returned lease carries CancelRequested for the worker to act
+// on; an expired or superseded lease is refused with ErrLeaseLost.
+func (m *Module) RenewClaimed(ctx context.Context, lease api.Lease, extend time.Duration) (api.Lease, error) {
+	return m.renew.Renew(ctx, lease, extend)
 }
 
 // FenceClaimed validates the binding, epoch, grant and lease. Failure releases

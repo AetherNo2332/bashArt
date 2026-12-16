@@ -95,3 +95,68 @@
 - 共享样例 39 → 55 条（按 5b2a084→3fbfdc9 的 cases.name 差集：新增 16 条 = 3 正例（snapshot_recovery_valid、snapshot_recovery_empty_valid、error_stale_checkpoint_stop_valid）+ 13 反例；原 39 条全部保留）。
 - VM3 证据（只跑受影响窄测）：容器 `s4-agent-go3`：`go test ./foundation/agentprotocol -count=1 -v` → 4/4 PASS（ok 0.022s，含 55 条共享样例）；容器 `s4-agent-node6` 首轮 TS 因 snapshot verifyKeys 漏 allowed `recovery` 失败 1/4（已定位）；修复后容器 `s4-agent-node7`：`npm run build && node --test dist/test/protocol.test.js` → 4/4 PASS（93ms）。修复只复测受影响 TS 协议文件；Go 未重跑。本地只做 go build / tsc --noEmit 编译检查。
 - T17-G1 仅记录隔离目录生命周期（mkdtemp per run → finally 清理，不写入快照/不共享全局），未实现。未启真实执行、未改 S2B、未扩三域。
+
+## B5：T22 route catalog + 离线 TOOL_SCHEMA 导出（VM3 验证；G1 两条修复）
+
+- 位置：worktree `F:\bashart-s4-agent`（分支 feat/s4-agent）；提交 `f200e09`（T22 tests+schema）→ `a6bbdd7`（G1 预算修复）。
+- T22 落点：`backend/capability/agent/route/route.go`（`New(Deps{Providers})` 只读目录：拒绝 nil/typed-nil provider→ErrMissingExecutor；同名不同版本→ErrDuplicateName；同名同版本→ErrDuplicateVersion；保留域名 agent/system/internal→ErrReservedName；未知 approval 或 write+none→ErrInvalidSpec；名字格式/version/负 cost/非法 schema JSON→ErrInvalidSpec；Catalog 深拷贝按 name 排序；Lookup/Resolve 版本精确）；`route_test.go`；`backend/assembly/agent.go` `AgentToolProviders()` 显式注册点（目前空列表，T25/T26 填）；`backend/cmd/export-agent-tool-schema/main.go`（无 DB/无 env/无网络渲染确定性缩进 JSON + 末尾换行，`-out` 默认 `../agent/harness/TOOL_SCHEMA.json`）；`main_test.go` 字节级 stale 检查 + run 写字节断言；生成 `agent/harness/TOOL_SCHEMA.json`（0 tools，96 bytes）。
+- G1 arch 首次（VM3 arch1）2 findings：`capability/agent/api` 78 symbols（>40）且 `capability/agent/route` 12 symbols / 4 methods（>10/3）。修复：① 把 DTO 值类型移到 `capability/agent/api/dto`（28 types），状态常量移到 `capability/agent/api/status`（16 consts），`capability/agent/api/contract.go` 保留 7 个门面/端口接口 + SessionRef/请求定义 + 5 个 Action 常量 + errors，Subscription 留在 api；② route 去掉 Invoke 方法（调用方 Resolve 后直接 provider.Invoke）、ErrInvalidPolicy 并回 ErrInvalidSpec、SchemaVersion 改为未导出的 schemaVersion。复跑 `go run ./scripts/arch --scope capability/agent` → **arch: OK (0 findings, no baseline, no exemptions)**。未改守卫阈值、未加豁免。
+- VM3 测试（clean sync；容器 s4-agent-go4 / 之后 arch3 复跑）：`go test ./capability/agent/route ./cmd/export-agent-tool-schema -count=1 -v` → route 3 个测试函数（含 7 子用例）PASS，cmd 2 个测试 PASS（TestCommittedToolSchemaIsCurrent、TestRunWritesRenderedBytes）。修复后 arch3 同一容器再跑 `go run ./scripts/arch --scope capability/agent` + 两个测试包 → OK/ok。
+- 重要 VM3 同步教训：之前用 tar 覆盖解包留下已删文件 `backend/capability/agent/api/dto.go`（旧归档遗留）→ arch 误读 79 symbols。已改为 root alpine 容器 `rm -rf /w/src && mkdir /w/src && tar -xzf ...` 干净解包（node_modules 是 root 拥有，需该方式）；本次 clean-sync 也删掉了 agent/node_modules → 下次 TS 测试需在容器里 npm ci（npm 缓存仍在）。
+- 职责切换：自 2026-12-17 主控通知起 `backend/modules/critique/**` 归 C 线独占；本 worktree 未修改它（既有 T04 critique API 保留在分支/集成基线供 C 复用）。T33/T34 由 C；T32 只做注册/跨进程验收。
+
+## B6：T23 skills/agentprofiles 版本校验、工具全名解析、授权上限与运行快照绑定
+
+- 位置：`F:\bashart-s4-agent`（feat/s4-agent）；提交 `1de37eb`。仅新增 `backend/capability/agentprofiles/`（未碰 modules/critique）。
+- 新增 `capability/agentprofiles/api/types.go`：`Skill{ID,Version,ContentHash,Tools(full names),Instructions}`、`Profile{ID,Version,SystemPrompt,ModelID,PermissionMode,AllowedTools,SkillIDs(MUST id@vN),MaxSteps,MaxCostMicrocredits,MaxOutputTokens}`、`Request{ProfileID,Version}`、`Snapshot{definition fields, Tools []toolapi.Spec, Skills[], CatalogHash, DefinitionHash}`（4 symbols，满足 api G1）。
+- 新增 `capability/agentprofiles/profile/profile.go`（facade）：`Deps{Catalog []toolapi.Spec, Ceiling []string, Profiles, Skills}`、`New(Deps)`、`Resolve(Request)`、`Verify(Snapshot)`；错误 `ErrInvalid/ErrUnknownProfile/ErrUnregisteredTool/ErrOverCeiling/ErrDefinitionMismatch`。
+  - New 校验：catalog 重名/无效；ceiling 必须在 catalog；skill id/version/content_hash；skill Tools 必须已注册且在 ceiling；profile id/version/model/permission_mode/limits；AllowedTools 已注册且在 ceiling；SkillIDs 仅精确 `id@vN`（不存在→ErrInvalid，重复→ErrInvalid）；skill 的 tool 必须在 profile AllowedTools（否则 ErrOverCeiling）；所有持有 slice 深拷贝，不改 caller 输入。
+  - Resolve 仅按精确 `(ProfileID,Version)` 冻结；Tools 按 name 排序的深拷贝、Skills 按 SkillIDs 顺序；`CatalogHash=sha256(marshal(sorted tool specs))`、`DefinitionHash=sha256(marshal(snapshot with DefinitionHash blank))`。
+  - Verify：重新 Resolve 同版本；版本缺失/内容变更/工具规范（含 version/schema）漂移/快照被篡改/自哈希不符 → ErrDefinitionMismatch（stop）；绝不回退到最新的 profile 或目录；不返回 `latest`。
+- VM3（容器 s4-agent-go5，clean-sync 后）：`go test ./capability/agentprofiles/... -count=1 -v` → **PASS**（5 个顶级测试：Freeze/Verify、11 个子用例拒绝未注册/超 ceiling/unknown skill/duplicate/invalid limits、Drift 5 种、精确版本、防别名；ok 0.006s）；`go run ./scripts/arch --scope capability/agentprofiles` → **arch: OK（0 findings，无 baseline/豁免）**。
+- 说明：skills 的版本/授权校验并入 `capability/agentprofiles`（`api.Skill` + profile 绑定）；未另建第二个 capability/skills 包，避免重复声明。T24/T25/T26 仍未做（分别待 agentcontext 契约/工具实现）。未启真实执行、未改 A/B。
+
+## B7：T24 agentcontext 唯一 Provider runner（契约 + 纯规则测试；memory/store 部分待 A）
+
+- 位置：`F:\bashart-s4-agent` feat/s4-agent；提交 `84a8cb5`。新增 `backend/capability/agentcontext/{api/contract.go,runner/runner.go,runner/runner_test.go}`。
+- api：`Provider{Name(),Requirement(),Fetch(ctx,Turn)([]Fragment,error)}`；`Requirement{Required,Optional}`；`Turn{RunID,SessionID,OwnerUserID,Scope,Selections,StepIndex}`（注释明确 Selections 仅定位、不授予权限；Provider 必须用自己的可信端口按 scope 授权）；`Fragment{ID,Key,Provider,Title,Text,Tokens}`；`Omitted{Provider,Key,Reason}` + 三个 reason 常量；`Result{Fragments,Omitted,Limit,Used}`；`ProviderFailure{Provider,Index,Err}`（Unwrap/Is → ErrProviderFailed）；错误 `ErrInvalid/ErrRequiredMissing/ErrBudgetExceeded/ErrProviderFailed`。
+- runner facade：`Deps{Providers []api.Provider, LimitTokens int, Seen []string}`（Seen = 恢复/预读已交付 key）、`New(Deps)`（limit>0、provider 非 nil 含 typed-nil、name 非空唯一、Requirement 合法、Seen 非空）、`Run(ctx,api.Turn)`（1 个方法）。行为：按声明顺序执行；必需 provider 出错/空输出/输出非法/超预算 → 返回零值 Result + `ProviderFailure`（不泄漏部分输出、后续 provider 不执行；errors.Is 可判 ErrRequiredMissing/ErrBudgetExceeded/内部 cause）；可选失败/超预算 → Omitted 并继续；去重 key=Key 缺省 ID（先到先得）；预算按 Tokens 累加；合并按接受顺序；`Seen` 命中 → Omitted duplicate（恢复不重复）。
+- VM3（容器 s4-agent-go6，clean-sync）：`go test ./capability/agentcontext/... -count=1 -v` → PASS（6 顶级测试：有序+去重+合并、必需失败无部分输出+停止、required missing/budget 3 子用例、optional error/invalid、pre-Seen 去重、New 校验 7 子用例）；`go run ./scripts/arch --scope capability/agentcontext` → arch OK 0 findings（无豁免）。
+- 未做：agentmemory 规则接 agent store（T05 阻塞于 A）；未注册真实业务 Provider（T25/T26 后续）；选择不授予权限目前是契约+注释，未有可执行 authorizer 集成。T24 记 in_progress（runner 部分完成）。
+
+## B8：T25 capability/tools platform toolbox（时间/搜索/文件/工作区/HTTP/记忆 get+put）
+
+- 位置：`F:\bashart-s4-agent` feat/s4-agent；提交 `b222ed4` + 测试修正（去一条误写的 guard 断言）。新增 `backend/capability/tools/toolbox/toolbox.go` + `toolbox_test.go`。
+- 结构：`Deps{Guard guardPort, Now func() time.Time, Search searchPort, Files filesPort, HTTP httpPort, HTTPHosts []string, Memory memoryPort}`；`New(Deps)`、`Tools() []toolapi.Spec`、`Invoke(ctx, toolapi.Call)`。7 个工具：`platform.time.now`、`platform.search.web`、`platform.file.read`、`platform.workspace.list`、`platform.http.get`、`platform.memory.get`、`platform.memory.put`（write，ApprovalAlways）。
+- 规则：`Invoke` 先 `toolapi.ValidateCall`（必须有 Caller.UserID/RunID/LeaseID）→ `Guard.Authorize(ctx, call)`（主体/配额/作用域复核端口；guard 非 toolapi.Error 时统一 ErrDenied，不回显细节）→ 按 enabled 表分派；未注入口的工具不在 `Tools()` 披露，Invoke 返回与未知工具相同的 "tool unavailable"（ErrDenied）。参数严格 decode（DisallowUnknownFields + trailing 拒绝）。
+  - search：query 1..500，limit 缺省 5、1..10。
+  - file.read / workspace.list：路径必须相对，拒空、绝对、`\\`、`..` 逃逸；workspace 空 path 取 "."。
+  - http.get：只 http/https、无 userinfo，host 必须在 HTTPHosts（精确或子域后缀）；allow list 为空则整个工具不披露；status>=400 → ErrUnavailable。
+  - memory：key 1..200 无 NUL；scoped key = `owner:<UserID>\0scope:<Run.ScopeID>\0<key>` → 跨账号/跨 scope 隔离；value≤20000。put 为 write + ApprovalAlways。
+  - 每个成功 Result 无 Cost 时由 toolbox 补 `CostRecord{Unit:"call",Amount:1,Ledger:"platform.tools"}`（归属包只报成本，billing 落账）。
+- VM3（容器 s4-agent-go7 / 修复后 go8 仅复跑受影响 toolbox 包）：`go test ./capability/tools/... -count=1 -v`：首次 TestTimeToolAndStrictArguments 因测试里一条误写 `guard.denied["blocked"]` 断言失败 → 已删（只改测试）；修复后 `go test ./capability/tools/... -count=1` → ok 0.006s（6 个顶级测试：披露/禁用、time+严格参数、search 边界、路径逃逸、HTTP host allowlist、memory 隔离）；arch scope capability/tools → OK 0 findings（go7，生产码未变）。未重跑 arch（仅测试改动）。
+- 未做：未注册进 assembly/route（T26 才装配真实 providers + guard 适配 + quota/作用域真实实现）；search/files/http/memory 端口均为待注入的窄接口，当前只有测试 fake；未宣称 T25 完全完成（toolbox 已实现，装配留给 T26）。
+
+## B9：T24 agentmemory 纯规则（校验、owner+scope 存储键、TTL 可见性）
+
+- 位置：`F:\bashart-s4-agent` feat/s4-agent；提交 `e489a86`。新增 `backend/capability/agentmemory/rule/rule.go` + `rule_test.go`。
+- `rule.New(Deps{})`（纯规则无依赖）→ `T.Validate(Entry)`、`T.StorageKey(Entry)`、`T.Visible(Entry, owner, scope, now)`（3 方法/6 symbols，G1 0 finding）。
+- Entry{Owning fields: ID,OwnerUserID,Scope{Type,ID},Namespace,Key,Content,Version,ExpiresAt}。Validate：owner/scope 必填且无 NUL；key 1..200；content ≤20000；namespace ≤64（空=default）；version≥0。StorageKey=`owner:<uid>\0scope:<type>/<id>\0ns:<ns>\0key:<key>`（owner/scope/namespace/key 任一变化都不同且确定）。Visible：仅同 owner + 完全相同的 scope type/id 且未过期（`ExpiresAt` 为 nil 或 After(now)；now==Expiry 视为不可见）。无 DB、无 store（持久化仍归 capability/agent/store，待 T05/A）。
+- VM3（容器 s4-agent-go9，clean-sync）：`go test ./capability/agentmemory/... -count=1 -v` → PASS（3 顶级测试：validate 反例、storage key 隔离/确定性、owner/scope/TTL 可见性）；`go run ./scripts/arch --scope capability/agentmemory` → arch OK 0 findings（无豁免）。
+- 说明：T24 仍 in_progress：agentcontext runner + agentmemory 纯规则已交付并验证；「规则接 agent store」需要 T05 存储（A 阻塞），未做。`capability/tools/toolbox` 的 memory 工具 scoped key 也按 owner/scope 隔离（B8）。
+
+## B10：T16/T17 恢复账本 TS 投影（snapshot.recovery helper + tests）
+
+- 位置：`F:\bashart-s4-agent` feat/s4-agent；提交 `bf698aa`。`agent/src/frames.ts` 增补 Recovery 类型（RecoveryContentPart/RecoveryToolCall/RecoveryEntry/RecoveryCheckpoint/Recovery）；`Snapshot.recovery?`。新增 `agent/src/worker/recovery.ts` + `agent/test/recovery-ledger.test.ts`。
+- helper：`requireRecovery(snapshot)`（无 recovery→RecoveryError{code:"missing_recovery"}；格式不支持→unsupported_recovery_format；绝不回退 history）；`activeRecoveryBranch(recovery)`（leaf→parent→root 反序；null leaf=True 空分支；未知 leaf/缺 parent/环→broken_link）；`pendingToolCalls(recovery)`（活动分支上 assistant.tool_calls 中尚无匹配 tool result 的调用，按声明顺序；已完成的调用绝不返回 → 不重放已执行）；`checkpointUsable(recovery)`（checkpoint 存在、through entry 在活动分支、checkpoint.confirmed_seq ≤ recovery.confirmed_seq）；`injectedMessageIds(recovery)` Set（用于注入去重）。
+- VM3（容器 s4-agent-node8，clean-sync 后首次 npm ci 212 packages）：`npm run typecheck && npm run build && node --test dist/test/recovery-ledger.test.js` → 6/6 PASS（活动分支忽略 sibling；null leaf/broken link/cycle；pending 调用不重放已完成；checkpoint off-branch/ahead/null；injected set；missing/unsupported recovery 停止而不回退 history）。
+- 未做：真实 Pi session 重建/createAgentSession/session.prompt/runLease 仍未接（待设计/依赖）；全部 helper 只做纯投影。
+
+## B11：合入集成基线 + T05–T08 store/migrations（SQLite + PG live 通过；ownership 待主控登记）
+
+- 合入：2026-12-17 在 F:\bashart-s4-agent（feat/s4-agent，工作区干净）执行 `git merge --no-ff integration/s4-platform`，无冲突，merge commit `0f2f1e7`（含 S2B Task/Workbench 与 T10 纯绑定规则 `6f3a15e`）。
+- 迁移（owner=agent；未改 migrations/ownership.txt）：`00034_agent.sql`（agent_sessions、agent_session_queues、agent_messages、agent_send_requests）；`00035_agent.sql`（agent_runs、agent_run_snapshots、agent_run_events、agent_run_checkpoints）；`00036_agent.sql`（agent_approvals、agent_approval_decisions）；`00037_agent.sql`（agent_receipts）；`00038_agent.sql`（agent_memories）；00039 保留未用。已把 12 表/编号清单发主控登记 ownership.txt（集成基线暂未登记，arch G6 待同步后复跑）。
+- store：`backend/capability/agent/store/{store,types,sessions,send,queue}.go` —— Deps{DB,Dialect,Now,NewID}、New、WrapSQL(tx.DB 适配)；Session CreateSession(原子 session+queue)/GetSession(owner 过滤)/ListSessions(scope 过滤+排除 deleted)/Rename/Archive/SoftDelete(重入)。SendFirst：单事务 幂等查询/重放、首发 session+queue+message+send_request 原子写（不创建 Run）、已有 session 追发 revision CAS、fingerprint 不一致 ErrIdempotencyReuse；并发同 key 冲突后回查已提交记录返回 replay。队列：GetQueue、UpdateQueue(pause/promote, expectedRevision CAS)、WithdrawMessage、EditQueuedMessage、ClaimQueuedMessage（暂停时普通 claim → ErrQueuePaused 且不改 revision；显式 promoted 放行）。
+- VM3 SQLite：容器 s4-agent-go10（首轮 1 失败：deleted_at 写空串非 NULL 导致 Rename/List 过滤失败）→ 修 isoPtr 写 NULL、SendFirst 首次插入 NULL → go11 `go test ./capability/agent/store -count=1` 通过（4 测试：迁移两次幂等12表；SendFirst 原子/重放/owner 隔离/不建 Run；Session 生命周期；队列 CAS 全套）；外查并发回查修复后 go13 复跑仍 `ok 0.253s`。
+- VM3 PG17 live：隔离容器 `s4-agent-pg-20261217`（postgres:17-alpine，独立网络 `s4-agent-net-20261217`，DSN 只通过环境变量注入，不打印），容器 s4-agent-go12 设 BASHART_TEST_PG_DSN → `go test -tags pg_live ./capability/agent/store -run '^TestPG_Live_' -count=1 -v` → 2/2 PASS（`TestPG_Live_AgentSendFirstAndQueueCAS`：迁移两次=schema_migrations 行数、12 张表、首次 Send/replay、真实事务回滚无半条、并发 UpdateQueue 同 revision 恰一方胜；`TestPG_Live_AgentSendFirstConcurrentDuplicateReturnsSameResult`：两并发同 key 都成功且返回同 session/message/revision，表计数 1/1）。PG 容器测试后已 rm。
+- 状态：T05 架构/迁移+核心 store 已过双库（ownership 同步后才能过 arch G6）；T06 实现 session 生命周期（列表游标/定义解析/归档详情等仍可补）；T07 SendFirst 原子/幂等已验收；T08 队列编辑/撤回/暂停/提升/claim CAS 已验收（领取与 Run 绑定留 T09）。T10 只有 pure binding（`capability/agent/approval`，6f3a15e）DB ledger 未做；T11 ReceiptJournal 未做。

@@ -22,7 +22,7 @@ type fakeStore struct {
 	releaseErr   error
 }
 
-func (s *fakeStore) ClaimNext(context.Context, string, time.Time, time.Duration) (api.Claim, bool, error) {
+func (s *fakeStore) ClaimNext(context.Context, string, string, string, string, time.Time, time.Duration) (api.Claim, bool, error) {
 	return s.claim, s.claimOK, nil
 }
 func (s *fakeStore) LoadExecution(context.Context, string) (api.ExecutionTask, error) {
@@ -230,5 +230,12 @@ func TestApply_AcceptedThenCompleteAndFailKeepBillingSemantics(t *testing.T) {
 	}
 	if billing2.settled != 0 || store2.finishCalls != 1 {
 		t.Fatal("failure must not settle money; the billing auto-refund scan owns release")
+	}
+}
+
+func TestClaimScoped_RequiresScopeConsumer(t *testing.T) {
+	svc, _, _, _ := execFixture()
+	if _, err := svc.ClaimScoped(context.Background(), "", "", "", "worker-1", time.Minute); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("blank scope err=%v", err)
 	}
 }

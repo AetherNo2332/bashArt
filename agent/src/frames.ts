@@ -82,6 +82,47 @@ export interface ToolSpec {
   approval: "none" | "always" | "by_policy";
 }
 
+export type RecoveryContentPart =
+  | { type: "text"; text: string }
+  | { type: "asset"; ref: string; version: string; kind: "image" | "video" | "audio" | "file"; mime_type?: string; alt?: string };
+
+export interface RecoveryToolCall {
+  call_id: string;
+  name: string;
+  args: Record<string, unknown>;
+  receipt_id?: string;
+}
+
+export interface RecoveryEntry {
+  id: string;
+  parent_id: string | null;
+  run_id: string;
+  role: "user" | "assistant" | "tool" | "injected";
+  content: RecoveryContentPart[];
+  message_id?: string;
+  tool_calls?: RecoveryToolCall[];
+  tool_call_id?: string;
+  name?: string;
+  is_error?: boolean;
+  receipt_id?: string;
+}
+
+export interface RecoveryCheckpoint {
+  id: string;
+  summary: string;
+  through_entry_id: string;
+  confirmed_seq: number;
+}
+
+export interface Recovery {
+  format: "agent-recovery/v1";
+  entries: RecoveryEntry[];
+  leaf_id: string | null;
+  injected_message_ids: string[];
+  confirmed_seq: number;
+  checkpoint?: RecoveryCheckpoint | null;
+}
+
 export interface Snapshot {
   run_id: string;
   session_id: string;
@@ -96,6 +137,7 @@ export interface Snapshot {
   tools: ToolSpec[];
   budget: { max_steps: number; max_cost_microcredits: number };
   cancel_requested: boolean;
+  recovery?: Recovery;
 }
 
 export interface ToolDecision {

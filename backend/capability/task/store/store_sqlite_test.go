@@ -267,11 +267,11 @@ func TestSQLite_InsertReplayConflictAndClaimFence(t *testing.T) {
 		t.Fatalf("read task = %+v err=%v", snap, err)
 	}
 
-	claim, ok, err := s.ClaimNext(ctx, "worker-1", now, time.Minute)
+	claim, ok, err := s.ClaimNext(ctx, "workbench", "", "", "worker-1", now, time.Minute)
 	if err != nil || !ok || claim.Lease.Epoch != 2 || claim.Task.LeaseOwner != "worker-1" {
 		t.Fatalf("claim = %+v ok=%v err=%v", claim, ok, err)
 	}
-	if _, ok, err := s.ClaimNext(ctx, "worker-2", now, time.Minute); err != nil || ok {
+	if _, ok, err := s.ClaimNext(ctx, "workbench", "", "", "worker-2", now, time.Minute); err != nil || ok {
 		t.Fatalf("second claim before expiry: ok=%v err=%v", ok, err)
 	}
 	loaded, err := s.LoadExecution(ctx, "task-1")
@@ -303,7 +303,7 @@ func TestSQLite_FenceFailureReleasesLeaseAndRetryCapIsFailClosed(t *testing.T) {
 	if err := insertSubmitted(ctx, s, draft); err != nil {
 		t.Fatal(err)
 	}
-	claim, ok, err := s.ClaimNext(ctx, "worker-1", now, time.Minute)
+	claim, ok, err := s.ClaimNext(ctx, "workbench", "", "", "worker-1", now, time.Minute)
 	if err != nil || !ok {
 		t.Fatalf("claim ok=%v err=%v", ok, err)
 	}
