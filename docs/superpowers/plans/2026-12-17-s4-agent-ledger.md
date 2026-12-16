@@ -219,3 +219,35 @@
 
 - `git merge --no-ff integration/s4-platform` → `377663c`（integration 7aeee3a）。现可见 `backend/assembly/task_agent_preparer.go`（agent.run→unbilled control lease、agent.model_step→text 计价四档 token）+ `platform.go` 的 BuildPlatform/Platform 图（Project/Critique/Drama 已挂 `/api/...`，注释明确 Agent wiring 由 S4 的 assembly/agent*.go attach 同一 graph）。Platform 现有字段 Workbench(嵌入)/Project/Critique/Drama，路由通过 wb.Routes.Handle 注册；需由 S4 导出 Agent attach 入口并在 assembly/agent*.go 接线。
 - 本轮未改生产代码；既有 VM3 证据复用（B18 go24 tasklease ok/arch OK、B17 双库 run-store、B15 等）。下一步：用 Platform 图接 Agent store/tasklease + internal-agent `/internal-agent/*` 与 worker 入口。
+
+## B20：Run 快照存取与 confirmed_seq 单调确认（T12 支撑）
+
+- `store/runs.go` 增 `SaveRunSnapshot(ctx,userID,runID,snapshotJSON)`（json 校验、owner GetRun 检查、ON CONFLICT upsert 双方言兼容）、`GetRunSnapshot`（snapshot JOIN runs owner 过滤）、`ConfirmRunSeq(ctx,userID,runID,seq)`（CASE WHEN 单调只升不降；负值 ErrInvalid；非 owner ErrNotFound）。测试补 SQLite TestRunSnapshotAndConfirmedSeqOwnerScoped + PG TestPG_Live_AgentRunSnapshotAndConfirm。
+- VM3 go25 SQLite subset `TestRunStore|TestRunSnapshot` ok 0.227s；go26 PG17 live 全 `^TestPG_Live_` ok 3.879s；PG 容器已删。
+
+## B21：assembly/agent.go 导出 identity-backed tasklease 工厂
+
+- commit `bdaf2e0`：`AgentLeaseAuthorizer(subject *identity.Module)` 返回 tasklease.Authorize gate：`identity.TaskPrincipal(ctx,userID)` 取现行主体 → 校验 `principal.Status=="active"` → `identity.Authorize(ctx, principal, identityapi.AccessRequest{Kind:targetKind, Capability:"write", Owners:[]string{userID}})` fail-closed；Target kind/id 与 user 取自 Task lease 可信值，不用模型入参；缺 user 或 target 直接错误。
+- `NewAgentTaskLeases(tasks *task.Module, subject *identity.Module) (*tasklease.T,error)`：供主控统一入口/适配调用；缺 identity → gate nil → tasklease.New ErrInvalid。暴露 Agent 专属装配入口，未改 A/主控文件。
+- VM3：s4-agent-build27 `go build ./assembly` OK；`go vet ./capability/agent/tasklease` OK（未跑全测试，仅编译/vet 受影响入口）。
+
+## B22：T12 `/internal-agent` HTTP 表面（claim/renew/snapshot/cancel）
+
+- 新增 `backend/capability/agent/surface/workerhttp/handler.go(+test)`；提交 `3428c05`+`dde3e78`。表面提供 `New(Deps{Service Service, Authenticate func(ctx,token)(workerID,error)})`、`Register(mux)`、`ServeHTTP`。
+- 行为：POST `/internal-agent/{claim|renew|snapshot|cancel}`；Bearer token 必须由 Authenticate 验成 workerID（缺失/无效→error{unauthenticated,stop}）；claim 帧的 worker_id 必须等于已认证 workerID，否则 error{forbidden,stop} 且不调 Service；用统一 agentprotocol.Validate 严格校验帧（unknown_field/unsupported_version 等→stop error frame）；路径与 frame type 不一致→invalid_frame；Service 返回 *FrameError 映射 code/class，未知错误→internal 且不回显细节；成功分别编码 claim.result/renew.result/snapshot.result/cancel.result 信封。
+- 包改名：初版目录 `internalagent` 被 G5 视作 `/internal` 内部子包（测试 import net/http 触发禁止）→ git mv 为 `workerhttp`；重命名后测试/arch 通过。未改规则、无豁免。
+- VM3 go28（初版 test PASS，arch G5 2 findings）→ rename 后 go29：`go test ./capability/agent/surface/workerhttp -count=1` ok 0.008s；`go run ./scripts/arch --scope capability/agent` → OK 0 findings（no baseline/exemptions）。
+- 未做：背靠真 store/tasklease 的 `Service` 实现与 claim→Run/snapshot 的接线（本轮 handler 单测用 fake Service）；单独路径按四 op 尚未在 platform mux 注册（需 AttachAgent）。
+
+
+## B23：T12 真 StoreControl（worker HTTP 表面背后的真实 Service）+ CancelRun 终态 CAS
+
+- commit `ea9a8ec`：`backend/capability/agent/surface/workerhttp/service.go` 实现 `Service`：`NewStoreControl(StoreControlDeps{*store.S,*tasklease.T,LeaseTTL})`。
+  - Claim → tasklease.Claim(CapabilityRun) → 无任务 Claim nil retry_after_ms=1000；有 → 检查 store.GetRun(user, runID) 存在 → claim.result 对象 {run_id, lease_id, fence, lease_expires_at}。
+  - Renew → tasklease.Renew → 检查 run 存在 → {lease_expires_at, cancel_requested}（CancelRequested 透传 Task）。
+  - Snapshot → 先 tasklease.Fence（同 worker/fence + 授权 gate）→ store.GetRunSnapshot(owner, run) → 返回 SnapshotResult；缺/非 json 对象 → internal。
+  - Cancel → 先 Fence → store.CancelRun → canceled 映射 "canceled"，其它已终态映射 "terminal"。
+  - 错误映射：taskapi.ErrLeaseLost/ErrLeaseInvalid→FrameError{lease_lost}；ErrDenied→forbidden；store.ErrNotFound→run_not_found；其余由 handler→internal。
+- `store/runs.go` 增 `CancelRun(ctx,userID,runID,reason)`：Atomic 载 run；终态直接返回同状态（幂等）；非终端用 `UPDATE ... WHERE id=? AND user_id=? AND status=旧状态` 单条条件写转 canceled + completed_at/error_code，冲突 ErrConflict（唯一终态）。
+- VM3 go30：`go test ./capability/agent/surface/workerhttp -run TestStoreControl -count=1 -v` → PASS；`go test ./capability/agent/store -run TestCancelRun -count=1` → ok 0.118s；arch scope capability/agent → OK 0 findings（no baseline/exemptions）。
+- 备注：单测用 SQLite 真 store + fake Task port（tasklease 本身已另行验证）；run/snapshot 由 create-run 路径尚未实现；AttachAgent 尚未挂 platform mux。

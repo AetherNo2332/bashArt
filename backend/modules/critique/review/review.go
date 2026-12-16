@@ -29,16 +29,20 @@ type Deps struct {
 	Steps      api.StepTasks
 	Now        func() time.Time
 	NewID      func() (string, error)
+	// RubricVersion is the active rubric version; empty means
+	// api.DefaultRubricVersion.
+	RubricVersion string
 }
 
 // T is the review state machine.
 type T struct {
-	store  api.Store
-	source api.CanvasReviewSource
-	auth   api.Authorizer
-	tasks  api.StepTasks
-	now    func() time.Time
-	newID  func() (string, error)
+	store        api.Store
+	source       api.CanvasReviewSource
+	auth         api.Authorizer
+	tasks        api.StepTasks
+	now          func() time.Time
+	newID        func() (string, error)
+	activeRubric string
 }
 
 // New validates the state-machine dependencies.
@@ -49,8 +53,12 @@ func New(deps Deps) (*T, error) {
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, fmt.Errorf("%w: critique review Now and NewID are required", api.ErrInvalid)
 	}
+	activeRubric := strings.TrimSpace(deps.RubricVersion)
+	if activeRubric == "" {
+		activeRubric = api.DefaultRubricVersion
+	}
 	return &T{store: deps.Store, source: deps.Source, auth: deps.Authorizer, tasks: deps.Steps,
-		now: deps.Now, newID: deps.NewID}, nil
+		now: deps.Now, newID: deps.NewID, activeRubric: activeRubric}, nil
 }
 
 func (s *T) clock() time.Time { return s.now().UTC() }
@@ -111,7 +119,7 @@ func (s *T) StartReview(ctx context.Context, caller api.Caller, req api.StartRev
 	}
 	rubricVersion := strings.TrimSpace(req.RubricVersion)
 	if rubricVersion == "" {
-		rubricVersion = api.DefaultRubricVersion
+		rubricVersion = s.activeRubric
 	}
 	req.RubricVersion = rubricVersion
 	req.IdempotencyKey = strings.TrimSpace(req.IdempotencyKey)
@@ -437,7 +445,7 @@ func (s *T) syncOnce(ctx context.Context, caller api.Caller, jobID string) (api.
 		}
 		stale = current.Source.Version != job.Source.Version ||
 			current.InputFingerprint != job.InputFingerprint ||
-			job.RubricVersion != api.DefaultRubricVersion
+			job.RubricVersion != s.activeRubric
 		if stale {
 			job.Status = api.ReviewStale
 			job.ErrorCode = api.ErrorCodeStale
@@ -905,7 +913,7 @@ func (s *T) RetryReview(ctx context.Context, caller api.Caller, jobID string) (a
 		return api.ReviewView{}, err
 	}
 	if snap.Source.Version != job.Source.Version || snap.InputFingerprint != job.InputFingerprint ||
-		job.RubricVersion != api.DefaultRubricVersion {
+		job.RubricVersion != s.activeRubric {
 		return api.ReviewView{}, fmt.Errorf("%w: source, input or rubric changed; start a new review", api.ErrStale)
 	}
 	steps, err := s.store.ListSteps(ctx, caller, jobID)
@@ -959,7 +967,7 @@ func (s *T) Rereview(ctx context.Context, caller api.Caller, reportID, idempoten
 	}
 	return s.StartReview(ctx, caller, api.StartReviewRequest{
 		Source: api.SourceRef{Scope: previous.Source.Scope, ObjectID: previous.Source.ObjectID, Kind: previous.Source.Kind},
-		Intent: intent, RubricVersion: api.DefaultRubricVersion, IdempotencyKey: idempotencyKey,
+		Intent: intent, RubricVersion: s.activeRubric, IdempotencyKey: idempotencyKey,
 		MaxChargeMicrocredits: maxCharge,
 	})
 }
@@ -1031,8 +1039,8 @@ func (s *T) reportViews(ctx context.Context, caller api.Caller, reports []api.Cr
 			view.Stale = true
 			view.StaleReasons = []string{"source_unavailable"}
 		} else {
-			view.StaleReasons = api.StaleReasons(report, current, api.DefaultRubricVersion)
-			view.Stale = len(view.StaleReasons) > 0 || api.Stale(report, current, api.DefaultRubricVersion)
+			view.StaleReasons = api.StaleReasons(report, current, s.activeRubric)
+			view.Stale = len(view.StaleReasons) > 0 || api.Stale(report, current, s.activeRubric)
 			if view.Stale && len(view.StaleReasons) == 0 {
 				view.StaleReasons = []string{"stale"}
 			}

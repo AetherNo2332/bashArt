@@ -91,4 +91,8 @@ type Deps struct {
 	Steps      StepTasks
 	Now        func() time.Time
 	NewID      func() (string, error)
+	// RubricVersion is the active immutable rubric version. Empty means
+	// DefaultRubricVersion. New reviews default to it, and a stored report or
+	// in-flight job whose rubric version differs from it reads stale.
+	RubricVersion string
 }
