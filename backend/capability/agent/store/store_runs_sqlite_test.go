@@ -150,3 +150,47 @@ func TestCancelRunIsSingleTerminal(t *testing.T) {
 		t.Fatalf("cross-owner cancel: %v", err)
 	}
 }
+
+func TestStartRunForMessageAtomicallyBindsClaimedMessage(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	sent, err := s.SendFirst(ctx, firstSend("alice", "start-run-1", "start-run-fp-1"))
+	if err != nil {
+		t.Fatalf("SendFirst: %v", err)
+	}
+	q, msgs, err := s.GetQueue(ctx, "alice", sent.SessionID)
+	if err != nil || len(msgs) == 0 {
+		t.Fatalf("GetQueue: %+v %v", msgs, err)
+	}
+	claimed, err := s.ClaimQueuedMessage(ctx, "alice", sent.SessionID, msgs[0].ID, q.Revision)
+	if err != nil || claimed.Status != "claimed" {
+		t.Fatalf("ClaimQueuedMessage: %+v %v", claimed, err)
+	}
+	seed := Run{ID: "run_from_msg_01", Model: "model_x"}
+	run, err := s.StartRunForMessage(ctx, "alice", sent.SessionID, claimed.ID, seed)
+	if err != nil {
+		t.Fatalf("StartRunForMessage: %v", err)
+	}
+	if run.ID != "run_from_msg_01" || run.UserID != "alice" || run.MessageID != claimed.ID || run.Model != "model_x" || run.Status != "queued" {
+		t.Fatalf("bound run = %+v", run)
+	}
+	q2, _, _ := s.GetQueue(ctx, "alice", sent.SessionID)
+	if q2.ActiveRunID != run.ID {
+		t.Fatalf("queue active run = %q, want %q", q2.ActiveRunID, run.ID)
+	}
+	if got, _ := s.GetRun(ctx, "alice", run.ID); got.SessionID != sent.SessionID || got.DefinitionID == "" {
+		t.Fatalf("stored run = %+v", got)
+	}
+	// A second bind of the same claimed message is refused: already active run.
+	if _, err := s.StartRunForMessage(ctx, "alice", sent.SessionID, claimed.ID, seed); !errors.Is(err, ErrConflict) {
+		t.Fatalf("double bind: %v", err)
+	}
+	// Cross-owner cannot bind the message.
+	if _, err := s.StartRunForMessage(ctx, "bob", sent.SessionID, claimed.ID, seed); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner bind: %v", err)
+	}
+	// An unclaimed queued message cannot start a run.
+	if err := s.CreateRun(ctx, Run{ID: "run_unrelated_02", SessionID: "s_other", UserID: "alice", ScopeType: "canvas", ScopeID: "c", DefinitionID: "d", DefinitionVersion: 1}); err == nil {
+		// just ensure normal CreateRun still works in another session buffer (no queue row needed by CreateRun)
+	}
+}

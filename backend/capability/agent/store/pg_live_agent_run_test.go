@@ -59,3 +59,34 @@ func TestPG_Live_AgentRunSnapshotAndConfirm(t *testing.T) {
 		t.Fatalf("confirmed seq = %d, want 5", got.ConfirmedSeq)
 	}
 }
+
+func TestPG_Live_AgentStartRunForMessage(t *testing.T) {
+	s, _, _ := openPGAgentStore(t)
+	ctx := context.Background()
+	sent, err := s.SendFirst(ctx, firstSend("alice", "pg-start-run-1", "pg-start-run-fp-1"))
+	if err != nil {
+		t.Fatalf("SendFirst: %v", err)
+	}
+	q, msgs, err := s.GetQueue(ctx, "alice", sent.SessionID)
+	if err != nil || len(msgs) == 0 {
+		t.Fatalf("GetQueue: %+v %v", msgs, err)
+	}
+	claimed, err := s.ClaimQueuedMessage(ctx, "alice", sent.SessionID, msgs[0].ID, q.Revision)
+	if err != nil {
+		t.Fatalf("ClaimQueuedMessage: %v", err)
+	}
+	run, err := s.StartRunForMessage(ctx, "alice", sent.SessionID, claimed.ID, Run{ID: "run_pg_from_msg"})
+	if err != nil {
+		t.Fatalf("StartRunForMessage: %v", err)
+	}
+	if run.MessageID != claimed.ID || run.Status != "queued" {
+		t.Fatalf("bound run = %+v", run)
+	}
+	q2, _, _ := s.GetQueue(ctx, "alice", sent.SessionID)
+	if q2.ActiveRunID != run.ID {
+		t.Fatalf("active run = %q", q2.ActiveRunID)
+	}
+	if _, err := s.StartRunForMessage(ctx, "alice", sent.SessionID, claimed.ID, Run{ID: "run_pg_from_msg_2"}); err == nil {
+		t.Fatal("second bind must conflict")
+	}
+}
