@@ -14,6 +14,7 @@ import (
 
 type store interface {
 	ReadTask(ctx context.Context, taskID string) (api.TaskSnapshot, error)
+	ListInFlightByTarget(ctx context.Context, userID, targetKind, targetID string) ([]api.TaskSnapshot, error)
 }
 
 type billing interface {
@@ -71,6 +72,28 @@ func (t *T) Snapshot(ctx context.Context, principal api.Principal, taskID string
 	snapshot.Billing.Refunded = order.RefundedMicrocredits
 	snapshot.Actions = actionsFor(snapshot)
 	return snapshot, nil
+}
+
+// InFlight lists the caller's non-terminal tasks for one target. It is the
+// trusted occupancy read for delete gates: a nil-error empty slice is clear,
+// a non-empty slice is occupied and any error is unknown (fail-closed; never
+// interpret an error as clear). The read is owner-scoped and complete: there
+// is no page that could hide an in-flight task behind a page boundary.
+func (t *T) InFlight(ctx context.Context, principal api.Principal, target api.Target) ([]api.TaskSnapshot, error) {
+	if strings.TrimSpace(principal.UserID) == "" || principal.OwnerKind != "user" {
+		return nil, fmt.Errorf("%w: an owner user principal is required", api.ErrInvalid)
+	}
+	if strings.TrimSpace(target.Kind) == "" || strings.TrimSpace(target.ID) == "" {
+		return nil, fmt.Errorf("%w: target kind and id are required", api.ErrInvalid)
+	}
+	tasks, err := t.store.ListInFlightByTarget(ctx, principal.UserID, target.Kind, target.ID)
+	if err != nil {
+		return nil, err
+	}
+	if tasks == nil {
+		return []api.TaskSnapshot{}, nil
+	}
+	return tasks, nil
 }
 
 func actionsFor(snapshot api.TaskSnapshot) []api.Action {

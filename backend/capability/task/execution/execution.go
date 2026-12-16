@@ -25,6 +25,7 @@ type store interface {
 type billing interface {
 	MarkRunning(ctx context.Context, orderID, providerReqID string) error
 	Settle(ctx context.Context, orderID string, usage api.Usage) error
+	Order(ctx context.Context, orderID string) (api.Order, error)
 }
 
 // Deps is the execution facade's complete dependency statement.
@@ -181,6 +182,13 @@ func (t *T) Apply(ctx context.Context, command Command) error {
 		// Billing prices the measured usage against the reserved snapshot and
 		// owns any difference refund. Task never sends or injects an amount.
 		if err := t.billing.Settle(ctx, lease.BillingOrderID, usage); err != nil {
+			// Recovery window: a previous attempt may have settled the order
+			// and then lost the task write (process death, expired lease). The
+			// order is the money authority: when it is already settled, never
+			// settle again and never refund; converge the task to succeeded.
+			if order, orderErr := t.billing.Order(ctx, lease.BillingOrderID); orderErr == nil && order.Status == "settled" {
+				return t.store.FinishTask(ctx, command.TaskID, command.WorkerID, lease.Epoch, completion, now)
+			}
 			return err
 		}
 		return t.store.FinishTask(ctx, command.TaskID, command.WorkerID, lease.Epoch, completion, now)
