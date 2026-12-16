@@ -144,3 +144,10 @@
 - Entry{Owning fields: ID,OwnerUserID,Scope{Type,ID},Namespace,Key,Content,Version,ExpiresAt}。Validate：owner/scope 必填且无 NUL；key 1..200；content ≤20000；namespace ≤64（空=default）；version≥0。StorageKey=`owner:<uid>\0scope:<type>/<id>\0ns:<ns>\0key:<key>`（owner/scope/namespace/key 任一变化都不同且确定）。Visible：仅同 owner + 完全相同的 scope type/id 且未过期（`ExpiresAt` 为 nil 或 After(now)；now==Expiry 视为不可见）。无 DB、无 store（持久化仍归 capability/agent/store，待 T05/A）。
 - VM3（容器 s4-agent-go9，clean-sync）：`go test ./capability/agentmemory/... -count=1 -v` → PASS（3 顶级测试：validate 反例、storage key 隔离/确定性、owner/scope/TTL 可见性）；`go run ./scripts/arch --scope capability/agentmemory` → arch OK 0 findings（无豁免）。
 - 说明：T24 仍 in_progress：agentcontext runner + agentmemory 纯规则已交付并验证；「规则接 agent store」需要 T05 存储（A 阻塞），未做。`capability/tools/toolbox` 的 memory 工具 scoped key 也按 owner/scope 隔离（B8）。
+
+## B10：T16/T17 恢复账本 TS 投影（snapshot.recovery helper + tests）
+
+- 位置：`F:\bashart-s4-agent` feat/s4-agent；提交 `bf698aa`。`agent/src/frames.ts` 增补 Recovery 类型（RecoveryContentPart/RecoveryToolCall/RecoveryEntry/RecoveryCheckpoint/Recovery）；`Snapshot.recovery?`。新增 `agent/src/worker/recovery.ts` + `agent/test/recovery-ledger.test.ts`。
+- helper：`requireRecovery(snapshot)`（无 recovery→RecoveryError{code:"missing_recovery"}；格式不支持→unsupported_recovery_format；绝不回退 history）；`activeRecoveryBranch(recovery)`（leaf→parent→root 反序；null leaf=True 空分支；未知 leaf/缺 parent/环→broken_link）；`pendingToolCalls(recovery)`（活动分支上 assistant.tool_calls 中尚无匹配 tool result 的调用，按声明顺序；已完成的调用绝不返回 → 不重放已执行）；`checkpointUsable(recovery)`（checkpoint 存在、through entry 在活动分支、checkpoint.confirmed_seq ≤ recovery.confirmed_seq）；`injectedMessageIds(recovery)` Set（用于注入去重）。
+- VM3（容器 s4-agent-node8，clean-sync 后首次 npm ci 212 packages）：`npm run typecheck && npm run build && node --test dist/test/recovery-ledger.test.js` → 6/6 PASS（活动分支忽略 sibling；null leaf/broken link/cycle；pending 调用不重放已完成；checkpoint off-branch/ahead/null；injected set；missing/unsupported recovery 停止而不回退 history）。
+- 未做：真实 Pi session 重建/createAgentSession/session.prompt/runLease 仍未接（待设计/依赖）；全部 helper 只做纯投影。
