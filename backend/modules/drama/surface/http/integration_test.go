@@ -838,3 +838,90 @@ func TestModule_ReconcileMaterializesCutsAndComposesEpisode(t *testing.T) {
 		t.Fatalf("advance after completion must be a quiet no-op: %+v %v", adv, err)
 	}
 }
+
+func TestModule_SampleConfirmModeGatesLaterEpisodes(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	w, err := env.m.CreateWork(ctx, owner, api.CreateWorkRequest{Title: "样片剧", Mode: api.ModeSampleConfirm, Concurrency: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.m.ImportChapters(ctx, owner, api.ImportChaptersRequest{WorkID: w.ID, Revision: w.Revision,
+		Chapters: []api.ChapterInput{{Title: "一", Content: "第一章"}, {Title: "二", Content: "第二章"}}}); err != nil {
+		t.Fatal(err)
+	}
+	eps, err := env.m.AutoSplitEpisodes(ctx, owner, api.AutoSplitRequest{WorkID: w.ID, PerEpisode: 1})
+	if err != nil || len(eps) != 2 {
+		t.Fatalf("per-episode split must create two episodes: %v %v", eps, err)
+	}
+	shotIDs := make([]string, 2)
+	for i := range eps {
+		if _, err := env.m.SaveStoryboard(ctx, owner, api.SaveStoryboardRequest{WorkID: w.ID, EpisodeID: eps[i].ID,
+			Shots: []api.StoryboardShotInput{{Index: 1, DurationSeconds: 5, Action: "a"}}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, to := range []string{api.StagePrompt, api.StageConfirm} {
+			if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: eps[i].ID, ToStage: to}); err != nil {
+				t.Fatalf("episode %d advance to %s: %v", i+1, to, err)
+			}
+		}
+		ec, err := env.m.EpisodeContext(ctx, owner, w.ID, eps[i].ID)
+		if err != nil || len(ec.Shots) != 1 {
+			t.Fatalf("episode context: %v %v", ec, err)
+		}
+		shotIDs[i] = ec.Shots[0].ID
+	}
+	// First episode in sample mode requires the sample scope; the wrong scope is refused.
+	if _, _, err := env.m.ConfirmEpisode(ctx, owner, api.ConfirmRequest{WorkID: w.ID, EpisodeID: eps[0].ID, Scope: api.ScopeEpisode}); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("sample mode must require the sample scope for episode 1, got %v", err)
+	}
+	for i := range eps {
+		if _, err := env.m.EnqueueJob(ctx, owner, api.EnqueueJobRequest{WorkID: w.ID, EpisodeID: eps[i].ID, ShotID: shotIDs[i],
+			Kind: api.JobVideo, InputHash: fmt.Sprintf("sample-h%d", i+1)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := env.m.StartWork(ctx, owner, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Without the sample confirmation neither episode dispatches a video job.
+	res, err := env.m.Dispatch(ctx, owner, w.ID)
+	if err != nil || len(res.Items) != 0 || len(env.tasks.submits) != 0 {
+		t.Fatalf("unconfirmed sample must block all video dispatch: %+v %v submits=%d", res, err, len(env.tasks.submits))
+	}
+	if _, _, err := env.m.ConfirmEpisode(ctx, owner, api.ConfirmRequest{WorkID: w.ID, EpisodeID: eps[0].ID, Scope: api.ScopeSample}); err != nil {
+		t.Fatalf("sample confirmation failed: %v", err)
+	}
+	for i := range eps {
+		if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: eps[i].ID, ToStage: api.StageVideo}); err != nil {
+			t.Fatalf("episode %d advance to video: %v", i+1, err)
+		}
+	}
+	// Changing the sample prompt before dispatch makes the sample stale and
+	// blocks both episodes' queued video jobs.
+	if _, err := env.m.SavePrompt(ctx, owner, api.SavePromptRequest{WorkID: w.ID, ShotID: shotIDs[0], Prompt: strings.Repeat("字", 300)}); err != nil {
+		t.Fatalf("changing the sample prompt failed: %v", err)
+	}
+	staleRes, err := env.m.Dispatch(ctx, owner, w.ID)
+	if err != nil || len(staleRes.Items) != 0 || len(env.tasks.submits) != 0 {
+		t.Fatalf("a stale sample must block video dispatch: %+v %v submits=%d", staleRes, err, len(env.tasks.submits))
+	}
+	// The changed sample prompt must be confirmed again: the old sample
+	// confirmation cannot release the new prompt.
+	if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: eps[0].ID, ToStage: api.StageConfirm}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: eps[0].ID, ToStage: api.StageVideo}); !errors.Is(err, api.ErrConfirmationStale) {
+		t.Fatalf("old sample confirmation must not release the changed prompt, got %v", err)
+	}
+	if _, _, err := env.m.ConfirmEpisode(ctx, owner, api.ConfirmRequest{WorkID: w.ID, EpisodeID: eps[0].ID, Scope: api.ScopeSample}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: eps[0].ID, ToStage: api.StageVideo}); err != nil {
+		t.Fatalf("re-confirmed sample must enter video: %v", err)
+	}
+	res, err = env.m.Dispatch(ctx, owner, w.ID)
+	if err != nil || len(res.Items) != 2 || len(env.tasks.submits) != 2 {
+		t.Fatalf("a re-confirmed sample must release both video jobs: %+v %v submits=%d", res, err, len(env.tasks.submits))
+	}
+}
