@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -198,4 +199,60 @@ func (s *S) AppendRunEvent(ctx context.Context, userID, runID, kind, payloadJSON
 		return 0, err
 	}
 	return seq, nil
+}
+
+// SaveRunSnapshot stores or replaces the frozen run snapshot for the owner's run.
+func (s *S) SaveRunSnapshot(ctx context.Context, userID, runID, snapshotJSON string) error {
+	if strings.TrimSpace(snapshotJSON) == "" || !json.Valid([]byte(snapshotJSON)) {
+		return fmt.Errorf("%w: snapshot must be valid json", ErrInvalid)
+	}
+	if _, err := s.GetRun(ctx, userID, runID); err != nil {
+		return err
+	}
+	now := stamp(s.nowUTC())
+	_, err := s.db.Exec(ctx, s.sql(`INSERT INTO agent_run_snapshots (run_id, snapshot_json, updated_at)
+ VALUES (?,?,?)
+ ON CONFLICT (run_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at`), runID, snapshotJSON, now)
+	if err != nil {
+		return fmt.Errorf("%w: save run snapshot: %v", ErrConflict, err)
+	}
+	return nil
+}
+
+// GetRunSnapshot returns the frozen snapshot only for the owner of the run.
+func (s *S) GetRunSnapshot(ctx context.Context, userID, runID string) (string, error) {
+	rows, err := s.db.Query(ctx, s.sql(`SELECT s.snapshot_json FROM agent_run_snapshots s
+ JOIN agent_runs r ON r.id = s.run_id AND r.user_id = ? WHERE s.run_id = ?`), userID, runID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
+		return "", ErrNotFound
+	}
+	var body string
+	if err := rows.Scan(&body); err != nil {
+		return "", err
+	}
+	return body, rows.Err()
+}
+
+// ConfirmRunSeq advances confirmed_seq monotonically for the owner's run. A
+// stale/lower confirmation is a no-op and never moves the watermark backwards.
+func (s *S) ConfirmRunSeq(ctx context.Context, userID, runID string, seq int64) error {
+	if seq < 0 {
+		return fmt.Errorf("%w: confirmed seq must not be negative", ErrInvalid)
+	}
+	n, err := s.db.Exec(ctx, s.sql(`UPDATE agent_runs SET confirmed_seq = CASE WHEN confirmed_seq < ? THEN ? ELSE confirmed_seq END, updated_at = ?
+ WHERE id = ? AND user_id = ?`), seq, seq, stamp(s.nowUTC()), runID, userID)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }

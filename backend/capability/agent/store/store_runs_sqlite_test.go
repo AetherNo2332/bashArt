@@ -81,3 +81,49 @@ func TestRunStoreOwnerScopedAndEventSequence(t *testing.T) {
 		t.Fatalf("event seq order = %v", got)
 	}
 }
+
+func TestRunSnapshotAndConfirmedSeqOwnerScoped(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	if err := s.CreateRun(ctx, testRun()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveRunSnapshot(ctx, "alice", "run_01", `{"run_id":"run_01","status":"running"}`); err != nil {
+		t.Fatalf("SaveRunSnapshot: %v", err)
+	}
+	got, err := s.GetRunSnapshot(ctx, "alice", "run_01")
+	if err != nil || got != `{"run_id":"run_01","status":"running"}` {
+		t.Fatalf("GetRunSnapshot: %q %v", got, err)
+	}
+	if _, err := s.GetRunSnapshot(ctx, "bob", "run_01"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner snapshot read: %v", err)
+	}
+	if err := s.SaveRunSnapshot(ctx, "alice", "run_01", `{"v":2}`); err != nil {
+		t.Fatalf("replace snapshot: %v", err)
+	}
+	if got, _ := s.GetRunSnapshot(ctx, "alice", "run_01"); got != `{"v":2}` {
+		t.Fatalf("snapshot not replaced: %q", got)
+	}
+	if err := s.SaveRunSnapshot(ctx, "alice", "run_01", `not-json`); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("invalid snapshot json: %v", err)
+	}
+	if err := s.SaveRunSnapshot(ctx, "bob", "run_01", `{"v":3}`); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner snapshot write: %v", err)
+	}
+	if err := s.ConfirmRunSeq(ctx, "alice", "run_01", 3); err != nil {
+		t.Fatalf("ConfirmRunSeq: %v", err)
+	}
+	if err := s.ConfirmRunSeq(ctx, "alice", "run_01", 2); err != nil {
+		t.Fatalf("ConfirmRunSeq lower: %v", err)
+	}
+	r, _ := s.GetRun(ctx, "alice", "run_01")
+	if r.ConfirmedSeq != 3 {
+		t.Fatalf("confirmed seq moved backwards or not advanced: %d", r.ConfirmedSeq)
+	}
+	if err := s.ConfirmRunSeq(ctx, "bob", "run_01", 9); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner confirm: %v", err)
+	}
+	if err := s.ConfirmRunSeq(ctx, "alice", "run_01", -1); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("negative confirm: %v", err)
+	}
+}
