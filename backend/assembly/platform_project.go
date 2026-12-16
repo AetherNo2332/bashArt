@@ -32,18 +32,28 @@ func (a *platformProjectAssets) Pin(ctx context.Context, ownerUserID, assetID st
 	}, nil
 }
 
-// platformProjectReferencesUnavailable is the honest fail-closed placeholder
-// until the assets-owned reference ledger is exposed by its owning capability.
-// Project already keeps its release outbox, so an unavailable ledger leaves
-// links impossible to create instead of allowing an unregistered reference.
-type platformProjectReferencesUnavailable struct{}
-
-func (platformProjectReferencesUnavailable) Acquire(context.Context, projectapi.AssetReference) error {
-	return projectapi.ErrUnavailable
+// platformProjectReferences adapts Project's binding reference into the
+// assets-owned durable reference ledger. Assets atomically verifies ownership
+// and the delete seal; the Project domain keeps its own release outbox.
+type platformProjectReferences struct {
+	assets interface {
+		AcquireAssetReference(ctx context.Context, ownerUserID, refID, resourceID, kind, assetID, versionID string) error
+		ReleaseAssetReference(ctx context.Context, ownerUserID, refID string) error
+	}
 }
 
-func (platformProjectReferencesUnavailable) Release(context.Context, projectapi.AssetReference) error {
-	return projectapi.ErrUnavailable
+func (r *platformProjectReferences) Acquire(ctx context.Context, ref projectapi.AssetReference) error {
+	if r == nil || r.assets == nil {
+		return projectapi.ErrUnavailable
+	}
+	return r.assets.AcquireAssetReference(ctx, ref.OwnerUserID, ref.RefID, ref.ResourceID, ref.Kind, ref.AssetID, ref.VersionID)
+}
+
+func (r *platformProjectReferences) Release(ctx context.Context, ref projectapi.AssetReference) error {
+	if r == nil || r.assets == nil {
+		return projectapi.ErrUnavailable
+	}
+	return r.assets.ReleaseAssetReference(ctx, ref.OwnerUserID, ref.RefID)
 }
 
 // platformProjectOccupancyConservative reports every source as unknown. This is
