@@ -12,9 +12,12 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"strings"
 	"testing"
 
+	auditapi "bashart/backend/capability/audit/api"
 	billingapi "bashart/backend/capability/billing/api"
+	"bashart/backend/foundation/tx"
 )
 
 // errRetryDenied is a consumer-side classification: ApplyRetryCap must fail
@@ -399,6 +402,245 @@ func TestFakeConsumer_ApplyRetryCapFromOrderSnapshot(t *testing.T) {
 		}}
 		if err := retryCapDecision(ctx, orders, "ord-1", 500); err != nil {
 			t.Fatalf("err = %v, want allowed at the charge limit", err)
+		}
+	})
+}
+
+// fakeTx is a minimal in-memory transaction handle for the api-only consumer:
+// it records statements so the test can show that task/binding/idempotency and
+// audit writes go through the same transaction the Reserve callback receives.
+type fakeTx struct {
+	writes     []string
+	failSubstr string
+}
+
+func (f *fakeTx) Exec(_ context.Context, statement string, _ ...any) (int64, error) {
+	if f.failSubstr != "" && strings.Contains(statement, f.failSubstr) {
+		return 0, errors.New("injected transaction failure")
+	}
+	f.writes = append(f.writes, statement)
+	return 1, nil
+}
+
+func (f *fakeTx) Query(context.Context, string, ...any) (tx.Rows, error) {
+	return nil, errors.New("fakeTx query is not used by this consumer")
+}
+
+// reserveOrderManagerFake mimics the ReserveRequest.Then contract: on create it
+// runs Then on the transaction and commits only when Then succeeds; on replay
+// it returns the stored order without running Then; an up-front refusal never
+// runs Then.
+type reserveOrderManagerFake struct {
+	billingapi.OrderManager
+	tx         *fakeTx
+	created    bool
+	committed  bool
+	thenCalls  int
+	reserveErr error
+}
+
+func (f *reserveOrderManagerFake) Reserve(_ context.Context, req billingapi.ReserveRequest) (billingapi.Order, error) {
+	if f.reserveErr != nil {
+		return billingapi.Order{}, f.reserveErr
+	}
+	if f.created {
+		return billingapi.Order{ID: "ord-1", Status: "reserved", IdempotencyKey: req.IdempotencyKey}, nil
+	}
+	if req.Then != nil {
+		f.thenCalls++
+		if err := req.Then(f.tx); err != nil {
+			return billingapi.Order{}, err
+		}
+	}
+	f.created = true
+	f.committed = true
+	return billingapi.Order{
+		ID: "ord-1", UserID: req.UserID, Capability: req.Capability,
+		Status: "reserved", ReservedMicrocredits: req.Microcredits,
+		IdempotencyKey: req.IdempotencyKey,
+	}, nil
+}
+
+// taskIntake is a fake S2 consumer: it reserves the hold and, only inside the
+// Reserve callback, writes the task rows through the provided tx.Tx. The local
+// `wrote` flag distinguishes a fresh create from an idempotent replay.
+type taskIntake struct {
+	orders billingapi.OrderManager
+	byKey  map[string]string
+}
+
+func (t *taskIntake) submit(ctx context.Context, req billingapi.ReserveRequest, taskID string) (string, bool, error) {
+	wrote := false
+	req.Then = func(tn tx.Tx) error {
+		if _, err := tn.Exec(ctx, "INSERT INTO tasks (id, idem_key) VALUES (?, ?)", taskID, req.IdempotencyKey); err != nil {
+			return err
+		}
+		if _, err := tn.Exec(ctx, "INSERT INTO task_bindings (task_id) VALUES (?)", taskID); err != nil {
+			return err
+		}
+		if _, err := tn.Exec(ctx, "INSERT INTO task_idempotency (key, task_id) VALUES (?, ?)", req.IdempotencyKey, taskID); err != nil {
+			return err
+		}
+		wrote = true
+		return nil
+	}
+	if _, err := t.orders.Reserve(ctx, req); err != nil {
+		return "", false, err
+	}
+	if wrote {
+		t.byKey[req.IdempotencyKey] = taskID
+		return taskID, true, nil
+	}
+	existing, ok := t.byKey[req.IdempotencyKey]
+	if !ok {
+		return "", false, errors.New("consumer: replay has no stored task to reload")
+	}
+	return existing, false, nil
+}
+
+func TestFakeConsumer_ReserveJoinsCallerTransaction(t *testing.T) {
+	ctx := context.Background()
+	req := billingapi.ReserveRequest{
+		UserID: "u1", Capability: "text", IdempotencyKey: "task-1-reserve", Microcredits: credits(100),
+	}
+	t.Run("task writes share the reserve transaction", func(t *testing.T) {
+		orders := &reserveOrderManagerFake{tx: &fakeTx{}}
+		intake := &taskIntake{orders: orders, byKey: map[string]string{}}
+		taskID, wrote, err := intake.submit(ctx, req, "task-1")
+		if err != nil {
+			t.Fatalf("submit: %v", err)
+		}
+		if taskID != "task-1" || !wrote {
+			t.Fatalf("submit = task %q wrote=%v, want task-1 and a fresh write", taskID, wrote)
+		}
+		if orders.thenCalls != 1 || !orders.committed {
+			t.Fatalf("Then calls=%d committed=%v, want 1 and true", orders.thenCalls, orders.committed)
+		}
+		if len(orders.tx.writes) != 3 {
+			t.Fatalf("task writes in the reserve tx = %d, want 3 (task, binding, idempotency)", len(orders.tx.writes))
+		}
+		for _, statement := range orders.tx.writes {
+			if !strings.HasPrefix(statement, "INSERT INTO task") {
+				t.Fatalf("unexpected statement inside the reserve tx: %q", statement)
+			}
+		}
+	})
+	t.Run("replay returns the original task without rerunning Then", func(t *testing.T) {
+		orders := &reserveOrderManagerFake{tx: &fakeTx{}}
+		intake := &taskIntake{orders: orders, byKey: map[string]string{}}
+		if _, _, err := intake.submit(ctx, req, "task-1"); err != nil {
+			t.Fatalf("first submit: %v", err)
+		}
+		writesAfterFirst := len(orders.tx.writes)
+		taskID, wrote, err := intake.submit(ctx, req, "task-2")
+		if err != nil {
+			t.Fatalf("replay submit: %v", err)
+		}
+		if taskID != "task-1" || wrote {
+			t.Fatalf("replay submit = task %q wrote=%v, want original task-1 from a reload, not a new write", taskID, wrote)
+		}
+		if orders.thenCalls != 1 || len(orders.tx.writes) != writesAfterFirst {
+			t.Fatalf("replay reran Then: calls=%d writes=%d, want 1 and %d", orders.thenCalls, len(orders.tx.writes), writesAfterFirst)
+		}
+	})
+	t.Run("callback failure aborts the reserve", func(t *testing.T) {
+		orders := &reserveOrderManagerFake{tx: &fakeTx{failSubstr: "task_bindings"}}
+		intake := &taskIntake{orders: orders, byKey: map[string]string{}}
+		if _, _, err := intake.submit(ctx, req, "task-3"); err == nil {
+			t.Fatal("submit succeeded although a task write failed inside Then")
+		}
+		if orders.committed {
+			t.Fatal("reserve committed although Then returned an error")
+		}
+		if _, ok := intake.byKey[req.IdempotencyKey]; ok {
+			t.Fatal("consumer recorded a task after the reserve transaction failed")
+		}
+	})
+	t.Run("up-front reserve refusal never runs Then", func(t *testing.T) {
+		orders := &reserveOrderManagerFake{tx: &fakeTx{}, reserveErr: billingapi.ErrInsufficientCredits}
+		intake := &taskIntake{orders: orders, byKey: map[string]string{}}
+		if _, _, err := intake.submit(ctx, req, "task-4"); !errors.Is(err, billingapi.ErrInsufficientCredits) {
+			t.Fatalf("submit err = %v, want ErrInsufficientCredits", err)
+		}
+		if orders.thenCalls != 0 {
+			t.Fatalf("Then ran %d time(s) after an up-front refusal, want 0", orders.thenCalls)
+		}
+	})
+}
+
+// fakeAuditRecorder records AppendTx calls and the transaction handle they used.
+type fakeAuditRecorder struct {
+	auditapi.Recorder
+	entries []auditapi.Entry
+	tx      tx.Tx
+	fail    bool
+}
+
+func (f *fakeAuditRecorder) AppendTx(_ context.Context, txn tx.Tx, entry auditapi.Entry) error {
+	if f.fail {
+		return errors.New("injected audit failure")
+	}
+	f.tx = txn
+	f.entries = append(f.entries, entry)
+	return nil
+}
+
+// submitTaskWithAudit writes the task row and its audit entry through the same
+// Reserve transaction handle; an audit failure makes the reserve fail.
+func submitTaskWithAudit(ctx context.Context, orders billingapi.OrderManager, audit auditapi.Recorder, req billingapi.ReserveRequest, actor, taskID string) (billingapi.Order, bool, error) {
+	wrote := false
+	req.Then = func(tn tx.Tx) error {
+		if _, err := tn.Exec(ctx, "INSERT INTO tasks (id) VALUES (?)", taskID); err != nil {
+			return err
+		}
+		if err := audit.AppendTx(ctx, tn, auditapi.Entry{
+			ActorUserID: actor, Action: "task.create", TargetType: "task", TargetID: taskID,
+			Summary: "task created",
+		}); err != nil {
+			return err
+		}
+		wrote = true
+		return nil
+	}
+	order, err := orders.Reserve(ctx, req)
+	if err != nil {
+		return billingapi.Order{}, false, err
+	}
+	return order, wrote, nil
+}
+
+func TestFakeConsumer_AuditJoinsBusinessTx(t *testing.T) {
+	ctx := context.Background()
+	req := billingapi.ReserveRequest{
+		UserID: "u1", Capability: "text", IdempotencyKey: "task-audit-reserve", Microcredits: credits(100),
+	}
+	t.Run("audit and task share one transaction handle", func(t *testing.T) {
+		orders := &reserveOrderManagerFake{tx: &fakeTx{}}
+		audit := &fakeAuditRecorder{}
+		if _, wrote, err := submitTaskWithAudit(ctx, orders, audit, req, "admin-1", "task-1"); err != nil || !wrote {
+			t.Fatalf("submit = wrote %v err %v, want a committed write", wrote, err)
+		}
+		if len(audit.entries) != 1 || audit.entries[0].Action != "task.create" || audit.entries[0].ActorUserID != "admin-1" {
+			t.Fatalf("audit entries = %+v, want one task.create by admin-1", audit.entries)
+		}
+		if audit.tx != orders.tx {
+			t.Fatal("audit.AppendTx did not receive the Reserve transaction handle")
+		}
+		if len(orders.tx.writes) != 1 || !strings.Contains(orders.tx.writes[0], "INSERT INTO tasks") {
+			t.Fatalf("transaction writes = %v, want just the task insert", orders.tx.writes)
+		}
+	})
+	t.Run("audit failure rolls the reserve back", func(t *testing.T) {
+		orders := &reserveOrderManagerFake{tx: &fakeTx{}}
+		audit := &fakeAuditRecorder{fail: true}
+		if _, wrote, err := submitTaskWithAudit(ctx, orders, audit, req, "admin-1", "task-2"); err == nil || wrote {
+			t.Fatalf("submit = wrote %v err %v, want an error and no write", wrote, err)
+		}
+		if orders.committed {
+			t.Fatal("reserve committed although AppendTx failed")
+		}
+		if len(audit.entries) != 0 {
+			t.Fatalf("audit entries = %d, want 0", len(audit.entries))
 		}
 	})
 }
