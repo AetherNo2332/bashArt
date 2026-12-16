@@ -163,6 +163,26 @@ func validate(deps api.Deps) error {
 	return nil
 }
 
+// adminActor trims and validates the administrator actor of an audited order
+// write. The surface resolves the live administrator; a blank actor is refused
+// before any write so an audit entry can never be anonymous or fabricated.
+func adminActor(actorUserID, action string) (string, error) {
+	actor := strings.TrimSpace(actorUserID)
+	if actor == "" {
+		return "", fmt.Errorf("%w: %s requires a non-empty administrator actor", api.ErrInvalidRequest, action)
+	}
+	return actor, nil
+}
+
+// auditThen builds the governance callback that appends entry inside the store
+// transaction of the write that actually happened. The order facade hands it to
+// the store's CommitNewThen / CommitTransitionThen, which run it last; an append
+// failure rolls the order write and every ledger row back, and a refused or
+// replayed write never reaches it.
+func (m *Module) auditThen(ctx context.Context, entry auditmodel.Entry) func(tx.Tx) error {
+	return func(txn tx.Tx) error { return m.audit.AppendTx(ctx, txn, entry) }
+}
+
 // Quote is the repository-wide pricing entry point; there is no other.
 func (m *Module) Quote(ctx context.Context, req api.QuoteRequest) (api.Quote, error) {
 	switch req.Capability {
@@ -175,8 +195,11 @@ func (m *Module) Quote(ctx context.Context, req api.QuoteRequest) (api.Quote, er
 	}
 }
 
-// Reserve places a hold and records order_reserve.
-func (m *Module) Reserve(ctx context.Context, req api.ReserveRequest) (api.Order, error) {
+// reserveCommand projects a ReserveRequest onto the order facade command. Both
+// Reserve and AdminReserve use it so they carry the same frozen price snapshot;
+// only the audited administrator entry adds a pre-generated order id, the
+// actor and a governance callback. ReserveRequest.Then is preserved.
+func reserveCommand(req api.ReserveRequest) order.Command {
 	cmd := order.Command{
 		Kind:                         "reserve",
 		UserID:                       req.UserID,
@@ -202,12 +225,114 @@ func (m *Module) Reserve(ctx context.Context, req api.ReserveRequest) (api.Order
 	cmd.CacheWriteTokenPriceMicrocredits = req.CacheWriteTokenPriceMicrocredits
 	cmd.UnitPriceMicrocredits = req.UnitPriceMicrocredits
 	cmd.Then = req.Then
+	return cmd
+}
+
+// Reserve places a hold and records order_reserve. It is the trusted
+// in-process entry and writes no audit entry; AdminReserve is the audited
+// administrator entry.
+func (m *Module) Reserve(ctx context.Context, req api.ReserveRequest) (api.Order, error) {
+	return m.orders.Apply(ctx, reserveCommand(req))
+}
+
+// AdminReserve is the audited administrator reserve. It mints the order id
+// before the write so the audit target names the stored order, and composes
+// the caller's ReserveRequest.Then (the S2 seam) with the governance append:
+// the caller's Then runs first inside the same reserve transaction and the
+// audit append follows it. A failure from either callback rolls the order, its
+// hold and both callbacks' writes back together; a replay of the same
+// (UserID, IdempotencyKey) runs neither callback and writes no audit entry.
+func (m *Module) AdminReserve(ctx context.Context, actorUserID string, req api.ReserveRequest) (api.Order, error) {
+	actor, err := adminActor(actorUserID, "admin reserve")
+	if err != nil {
+		return api.Order{}, err
+	}
+	orderID, err := m.newID()
+	if err != nil {
+		return api.Order{}, err
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.Order{}, err
+	}
+	mode := strings.TrimSpace(req.BillingMode)
+	if mode == "" {
+		mode = "token"
+	}
+	entry := auditmodel.Entry{
+		ActorUserID: actor,
+		Action:      "billing.admin_reserve",
+		TargetType:  "billing_order",
+		TargetID:    orderID,
+		Summary:     fmt.Sprintf("admin reserve order %s for user %s amount=%s", orderID, req.UserID, req.Microcredits.String()),
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata: map[string]string{
+			"order_id":            orderID,
+			"user_id":             req.UserID,
+			"amount_microcredits": req.Microcredits.String(),
+			"billing_mode":        mode,
+			"capability":          req.Capability,
+		},
+	}
+	cmd := reserveCommand(req)
+	cmd.OrderID = orderID
+	cmd.ActorUserID = actor
+	callerThen := req.Then
+	cmd.Then = func(txn tx.Tx) error {
+		// The caller's reserve callback (the S2 task/binding seam) runs first;
+		// the audit append follows it in the same transaction. Either error
+		// aborts the reserve and rolls both back; CommitNewThen skips both on
+		// a replay.
+		if callerThen != nil {
+			if err := callerThen(txn); err != nil {
+				return err
+			}
+		}
+		return m.audit.AppendTx(ctx, txn, entry)
+	}
 	return m.orders.Apply(ctx, cmd)
 }
 
-// MarkRunning records the provider acceptance.
+// MarkRunning records the provider acceptance. It is the trusted in-process
+// entry and writes no audit entry; AdminMarkRunning is the audited
+// administrator entry.
 func (m *Module) MarkRunning(ctx context.Context, orderID, providerReqID string) (api.Order, error) {
 	return m.orders.Apply(ctx, order.Command{Kind: "running", OrderID: orderID, ProviderReqID: providerReqID})
+}
+
+// AdminMarkRunning is the audited administrator variant of MarkRunning. The
+// guarded status update and the billing.admin_running append share one store
+// transaction; a same-state replay is a no-op and records no audit entry.
+func (m *Module) AdminMarkRunning(ctx context.Context, actorUserID, orderID, providerReqID string) (api.Order, error) {
+	actor, err := adminActor(actorUserID, "admin running")
+	if err != nil {
+		return api.Order{}, err
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.Order{}, err
+	}
+	targetID := strings.TrimSpace(orderID)
+	entry := auditmodel.Entry{
+		ActorUserID: actor,
+		Action:      "billing.admin_running",
+		TargetType:  "billing_order",
+		TargetID:    targetID,
+		Summary:     fmt.Sprintf("admin mark order %s running provider_req_id=%s", targetID, providerReqID),
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata: map[string]string{
+			"order_id":        targetID,
+			"provider_req_id": providerReqID,
+		},
+	}
+	return m.orders.Apply(ctx, order.Command{
+		Kind:          "running",
+		OrderID:       orderID,
+		ProviderReqID: providerReqID,
+		Then:          m.auditThen(ctx, entry),
+	})
 }
 
 // Order reads one order snapshot by id straight from the order store. A blank
@@ -233,6 +358,8 @@ func (m *Module) Order(ctx context.Context, orderID string) (api.Order, error) {
 }
 
 // Settle charges measured usage against the order's recorded price snapshot.
+// It is the trusted in-process entry and writes no audit entry; AdminSettle is
+// the audited administrator entry.
 func (m *Module) Settle(ctx context.Context, req api.SettleRequest) (api.Order, error) {
 	return m.orders.Apply(ctx, order.Command{
 		Kind:                 "settle",
@@ -245,16 +372,137 @@ func (m *Module) Settle(ctx context.Context, req api.SettleRequest) (api.Order, 
 	})
 }
 
-// Refund returns the whole remaining hold to available. The order state
-// machine enforces the whole-refund rule and the caller's idempotency key; the
-// refund scan can only reach the same transition through the same command.
-func (m *Module) Refund(ctx context.Context, orderID string, amountMicrocredits big.Int, actorUserID, reason, idempotencyKey string) (api.Order, error) {
-	return m.orders.Refund(ctx, orderID, amountMicrocredits, actorUserID, reason, idempotencyKey)
+// AdminSettle is the audited administrator usage settlement (the HTTP
+// usage_settle action). The order update, its ledger rows and the
+// billing.admin_usage_settle append share one store transaction; a same-actual
+// replay of a settled order writes nothing and records no audit entry.
+func (m *Module) AdminSettle(ctx context.Context, actorUserID string, req api.SettleRequest) (api.Order, error) {
+	actor, err := adminActor(actorUserID, "admin usage settle")
+	if err != nil {
+		return api.Order{}, err
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.Order{}, err
+	}
+	targetID := strings.TrimSpace(req.OrderID)
+	entry := auditmodel.Entry{
+		ActorUserID: actor,
+		Action:      "billing.admin_usage_settle",
+		TargetType:  "billing_order",
+		TargetID:    targetID,
+		Summary: fmt.Sprintf("admin usage settle order %s input_tokens=%d output_tokens=%d cached_tokens=%d cache_write_tokens=%d actual_duration_ms=%d",
+			targetID, req.InputTokens, req.OutputTokens, req.CachedTokens, req.CacheWriteTokens, req.ActualDurationMillis),
+		RequestID: requestID,
+		TraceID:   requestID,
+		Metadata: map[string]string{
+			// The usage keys deliberately avoid the substring "token": the audit
+			// metadata scrubber redacts any key containing it, and these values
+			// are counts (non-sensitive), not credentials.
+			"order_id":           targetID,
+			"usage_input":        strconv.FormatInt(req.InputTokens, 10),
+			"usage_output":       strconv.FormatInt(req.OutputTokens, 10),
+			"usage_cached":       strconv.FormatInt(req.CachedTokens, 10),
+			"usage_cache_write":  strconv.FormatInt(req.CacheWriteTokens, 10),
+			"actual_duration_ms": strconv.FormatInt(req.ActualDurationMillis, 10),
+		},
+	}
+	return m.orders.Apply(ctx, order.Command{
+		Kind:                 "settle",
+		OrderID:              req.OrderID,
+		ActorUserID:          actor,
+		InputTokens:          req.InputTokens,
+		OutputTokens:         req.OutputTokens,
+		CachedTokens:         req.CachedTokens,
+		CacheWriteTokens:     req.CacheWriteTokens,
+		ActualDurationMillis: req.ActualDurationMillis,
+		Then:                 m.auditThen(ctx, entry),
+	})
 }
 
-// MarkUncertain parks the order for human review.
+// Refund returns the whole remaining hold to available. The order state
+// machine enforces the whole-refund rule and the caller's idempotency key.
+// This is the audited administrator entry: a successful first write appends
+// billing.admin_refund in the same transaction as the order and ledger rows.
+// The automatic refund scan reaches the order facade directly through the
+// refund facade, so a system refund is not an administrator audit action. The
+// command is built here (rather than through order.T.Refund) so the governance
+// callback is carried into CommitTransitionThen.
+func (m *Module) Refund(ctx context.Context, orderID string, amountMicrocredits big.Int, actorUserID, reason, idempotencyKey string) (api.Order, error) {
+	actor, err := adminActor(actorUserID, "refund")
+	if err != nil {
+		return api.Order{}, err
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.Order{}, err
+	}
+	targetID := strings.TrimSpace(orderID)
+	entry := auditmodel.Entry{
+		ActorUserID: actor,
+		Action:      "billing.admin_refund",
+		TargetType:  "billing_order",
+		TargetID:    targetID,
+		Summary:     fmt.Sprintf("admin refund order %s amount=%s", targetID, amountMicrocredits.String()),
+		Reason:      reason,
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata: map[string]string{
+			"order_id":            targetID,
+			"amount_microcredits": amountMicrocredits.String(),
+		},
+	}
+	return m.orders.Apply(ctx, order.Command{
+		Kind:           "refund",
+		OrderID:        orderID,
+		Microcredits:   amountMicrocredits,
+		ActorUserID:    actor,
+		Reason:         reason,
+		IdempotencyKey: idempotencyKey,
+		Then:           m.auditThen(ctx, entry),
+	})
+}
+
+// MarkUncertain parks the order for human review. It is the trusted in-process
+// entry and writes no audit entry; AdminMarkUncertain is the audited
+// administrator entry.
 func (m *Module) MarkUncertain(ctx context.Context, orderID, reason string) (api.Order, error) {
 	return m.orders.Apply(ctx, order.Command{Kind: "uncertain", OrderID: orderID, Reason: reason})
+}
+
+// AdminMarkUncertain is the audited administrator variant of MarkUncertain.
+// The guarded status update and the billing.admin_uncertain append share one
+// store transaction; an order already in uncertain is a no-op and records no
+// audit entry.
+func (m *Module) AdminMarkUncertain(ctx context.Context, actorUserID, orderID, reason string) (api.Order, error) {
+	actor, err := adminActor(actorUserID, "admin uncertain")
+	if err != nil {
+		return api.Order{}, err
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.Order{}, err
+	}
+	targetID := strings.TrimSpace(orderID)
+	entry := auditmodel.Entry{
+		ActorUserID: actor,
+		Action:      "billing.admin_uncertain",
+		TargetType:  "billing_order",
+		TargetID:    targetID,
+		Summary:     fmt.Sprintf("admin mark order %s uncertain", targetID),
+		Reason:      reason,
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata: map[string]string{
+			"order_id": targetID,
+		},
+	}
+	return m.orders.Apply(ctx, order.Command{
+		Kind:    "uncertain",
+		OrderID: orderID,
+		Reason:  reason,
+		Then:    m.auditThen(ctx, entry),
+	})
 }
 
 // Restore is the administrator-only reversal of a whole refund. It requires a
@@ -263,20 +511,49 @@ func (m *Module) MarkUncertain(ctx context.Context, orderID, reason string) (api
 // the same formula and charge limits as Settle, charges it from available and
 // moves the order back to settled. The HTTP surface gates Restore through its
 // administrator path, while this check also guarantees a programmatic caller
-// cannot restore anonymously.
+// cannot restore anonymously. A successful restore appends
+// billing.admin_restore in the same transaction as the order and its ledger
+// row; a same-state replay of a settled order records no audit entry.
 func (m *Module) Restore(ctx context.Context, actorUserID string, req api.SettleRequest) (api.Order, error) {
-	if strings.TrimSpace(actorUserID) == "" {
-		return api.Order{}, fmt.Errorf("%w: restore requires a non-empty administrator actor", api.ErrInvalidRequest)
+	actor, err := adminActor(actorUserID, "restore")
+	if err != nil {
+		return api.Order{}, err
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.Order{}, err
+	}
+	targetID := strings.TrimSpace(req.OrderID)
+	entry := auditmodel.Entry{
+		ActorUserID: actor,
+		Action:      "billing.admin_restore",
+		TargetType:  "billing_order",
+		TargetID:    targetID,
+		Summary: fmt.Sprintf("admin restore order %s input_tokens=%d output_tokens=%d cached_tokens=%d cache_write_tokens=%d actual_duration_ms=%d",
+			targetID, req.InputTokens, req.OutputTokens, req.CachedTokens, req.CacheWriteTokens, req.ActualDurationMillis),
+		RequestID: requestID,
+		TraceID:   requestID,
+		Metadata: map[string]string{
+			// Same non-sensitive count keys as AdminSettle; none contains "token"
+			// so the audit metadata scrubber keeps the measured usage.
+			"order_id":           targetID,
+			"usage_input":        strconv.FormatInt(req.InputTokens, 10),
+			"usage_output":       strconv.FormatInt(req.OutputTokens, 10),
+			"usage_cached":       strconv.FormatInt(req.CachedTokens, 10),
+			"usage_cache_write":  strconv.FormatInt(req.CacheWriteTokens, 10),
+			"actual_duration_ms": strconv.FormatInt(req.ActualDurationMillis, 10),
+		},
 	}
 	return m.orders.Apply(ctx, order.Command{
 		Kind:                 "restore",
 		OrderID:              req.OrderID,
-		ActorUserID:          actorUserID,
+		ActorUserID:          actor,
 		InputTokens:          req.InputTokens,
 		OutputTokens:         req.OutputTokens,
 		CachedTokens:         req.CachedTokens,
 		CacheWriteTokens:     req.CacheWriteTokens,
 		ActualDurationMillis: req.ActualDurationMillis,
+		Then:                 m.auditThen(ctx, entry),
 	})
 }
 

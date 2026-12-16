@@ -399,19 +399,21 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 		// internally with a trusted Quote snapshot; this route stays admin-only.
 		// The target account is the named user_id or, when omitted, the live
 		// administrator's own account.
-		if _, ok := h.requireAdmin(w, r); !ok {
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
 			return
 		}
 		userID := strings.TrimSpace(body.UserID)
 		if userID == "" {
 			userID = caller
 		}
-		order, err = h.orders.Reserve(r.Context(), body.reserveRequest(userID))
+		order, err = h.orders.AdminReserve(r.Context(), actor, body.reserveRequest(userID))
 	case "running":
-		if _, ok := h.requireAdmin(w, r); !ok {
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
 			return
 		}
-		order, err = h.orders.MarkRunning(r.Context(), body.OrderID, body.ProviderReqID)
+		order, err = h.orders.AdminMarkRunning(r.Context(), actor, body.OrderID, body.ProviderReqID)
 	case "settle":
 		actor, ok := h.requireAdmin(w, r)
 		if !ok {
@@ -428,10 +430,11 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 		// Usage-based settlement: the order's stored price snapshot prices the
 		// measured token/duration usage. This is the normal settle path; the
 		// legacy "settle" action above stays the operator-declared override.
-		if _, ok := h.requireAdmin(w, r); !ok {
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
 			return
 		}
-		order, err = h.orders.Settle(r.Context(), body.settleRequest())
+		order, err = h.orders.AdminSettle(r.Context(), actor, body.settleRequest())
 	case "restore":
 		// Restore is the administrator-only reversal of a whole refund. The
 		// actor comes from the live admin session and the measured usage in the
@@ -457,10 +460,11 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 		}
 		order, err = h.orders.Refund(r.Context(), body.OrderID, amount, actor, body.Reason, key)
 	case "uncertain":
-		if _, ok := h.requireAdmin(w, r); !ok {
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
 			return
 		}
-		order, err = h.orders.MarkUncertain(r.Context(), body.OrderID, body.Reason)
+		order, err = h.orders.AdminMarkUncertain(r.Context(), actor, body.OrderID, body.Reason)
 	case "resolve":
 		actor, ok := h.requireAdmin(w, r)
 		if !ok {
