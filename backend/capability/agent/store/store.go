@@ -77,7 +77,9 @@ func stamp(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.UTC().Format(time.RFC3339Nano)
+	// Fixed-width UTC timestamps sort lexicographically in the same order as
+	// time, which keyset cursors and ORDER BY updated_at rely on.
+	return t.UTC().Format("2006-01-02T15:04:05.000000000Z")
 }
 
 func parseStamp(raw string) (time.Time, error) {

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -108,7 +109,36 @@ func (s *S) GetSession(ctx context.Context, userID, id string) (Session, error) 
 
 // ListSessions lists the owner's non-deleted sessions, newest first. When
 // scopeType is non-empty the list is restricted to that exact scope.
+func encodeSessionCursor(sess Session) string {
+	raw := stamp(sess.UpdatedAt) + "|" + sess.ID
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+func decodeSessionCursor(cursor string) (updatedAt, id string, err error) {
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: invalid session cursor", ErrInvalid)
+	}
+	parts := strings.SplitN(string(raw), "|", 2)
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+		return "", "", fmt.Errorf("%w: invalid session cursor", ErrInvalid)
+	}
+	if _, err := parseStamp(parts[0]); err != nil {
+		return "", "", fmt.Errorf("%w: invalid session cursor", ErrInvalid)
+	}
+	return parts[0], parts[1], nil
+}
+
+// ListSessions is the first page (no cursor) convenience.
 func (s *S) ListSessions(ctx context.Context, userID, scopeType, scopeID string, limit int) ([]Session, error) {
+	out, _, err := s.ListSessionsPage(ctx, userID, scopeType, scopeID, "", limit)
+	return out, err
+}
+
+// ListSessionsPage returns one keyset page of the owner's non-deleted sessions,
+// newest first (updated_at DESC, id DESC). The opaque next cursor is generated
+// only here; a caller never constructs or parses it. A bad cursor is refused.
+func (s *S) ListSessionsPage(ctx context.Context, userID, scopeType, scopeID, cursor string, limit int) ([]Session, string, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -121,22 +151,38 @@ func (s *S) ListSessions(ctx context.Context, userID, scopeType, scopeID string,
 		query += ` AND scope_type=? AND scope_id=?`
 		args = append(args, scopeType, scopeID)
 	}
+	if cursor != "" {
+		updatedAt, id, err := decodeSessionCursor(cursor)
+		if err != nil {
+			return nil, "", err
+		}
+		query += ` AND (updated_at < ? OR (updated_at = ? AND id < ?))`
+		args = append(args, updatedAt, updatedAt, id)
+	}
 	query += ` ORDER BY updated_at DESC, id DESC LIMIT ?`
-	args = append(args, limit)
+	args = append(args, limit+1)
 	rows, err := s.db.Query(ctx, s.sql(query), args...)
 	if err != nil {
-		return nil, fmt.Errorf("agent/store: list sessions: %w", err)
+		return nil, "", fmt.Errorf("agent/store: list sessions: %w", err)
 	}
 	defer rows.Close()
 	out := make([]Session, 0)
 	for rows.Next() {
 		sess, err := scanSession(rows)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		out = append(out, sess)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > limit {
+		out = out[:limit]
+		next = encodeSessionCursor(out[len(out)-1])
+	}
+	return out, next, nil
 }
 
 // RenameSession updates the title only for the owner.
