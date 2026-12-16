@@ -17,47 +17,34 @@ import (
 	"bashart/backend/foundation/tx"
 )
 
-// Dialect selects SQL placeholder and literal rules.
-type Dialect string
+// Dialect selects SQL placeholder and literal rules; the vocabulary is shared
+// with every capability store through foundation/sqltext.
+type Dialect = sqltext.Dialect
 
 const (
-	Postgres Dialect = "postgres"
-	SQLite   Dialect = "sqlite"
+	Postgres = sqltext.Postgres
+	SQLite   = sqltext.SQLite
 )
 
 // Rows is the neutral row cursor (satisfied by *sql.Rows).
 type Rows = tx.Rows
 
-// DB is the narrow persistence port. A fake can exercise every SQL branch of
-// this package; only real transactions (CommitResource, DeleteResourceRow,
-// Grant) need Begin.
-type DB interface {
-	Exec(ctx context.Context, statement string, args ...any) (int64, error)
-	Query(ctx context.Context, statement string, args ...any) (Rows, error)
-	Begin(ctx context.Context) (Tx, error)
-}
-
-// Tx is one transaction on the same statement vocabulary as DB. Transaction
-// tokens live only in store/: a capability invariant is expressed as one atomic
-// store call (CommitResource, DeleteResourceRow, Grant), never as a
-// Begin/Commit sequence in domain code.
-type Tx interface {
-	Exec(ctx context.Context, statement string, args ...any) (int64, error)
-	Query(ctx context.Context, statement string, args ...any) (Rows, error)
-	Commit() error
-	Rollback() error
-}
+// Transactions are expressed through tx.DB.Atomic: the adapter owns commit and
+// rollback, while the callback sees only tx.Tx. Transaction tokens never leave
+// store/; a capability invariant is one atomic store call (CommitResource,
+// DeleteResourceRowThen, Release, Grant), never a Begin/Commit sequence in
+// domain code.
 
 // Deps is the store's complete dependency statement.
 type Deps struct {
-	DB      DB
+	DB      tx.DB
 	Dialect Dialect
 	Now     func() time.Time
 }
 
 // S implements api.Store and api.Reservations over one DB port.
 type S struct {
-	db      DB
+	db      tx.DB
 	dialect Dialect
 	now     func() time.Time
 }
@@ -92,24 +79,16 @@ func (s *S) rows(ctx context.Context, statement string, args ...any) (Rows, erro
 	return s.db.Query(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
 }
 
-// inTx runs fn inside one transaction: rollback on error, commit on success.
-func (s *S) inTx(ctx context.Context, fn func(tx Tx) error) error {
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := fn(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+// inTx runs fn inside one transaction; the DB port owns commit and rollback.
+func (s *S) inTx(ctx context.Context, fn func(tx.Tx) error) error {
+	return s.db.Atomic(ctx, fn)
 }
 
-func (s *S) txExec(ctx context.Context, tx Tx, statement string, args ...any) (int64, error) {
+func (s *S) txExec(ctx context.Context, tx tx.Tx, statement string, args ...any) (int64, error) {
 	return tx.Exec(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
 }
 
-func (s *S) txRows(ctx context.Context, tx Tx, statement string, args ...any) (Rows, error) {
+func (s *S) txRows(ctx context.Context, tx tx.Tx, statement string, args ...any) (Rows, error) {
 	return tx.Query(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
 }
 
@@ -190,7 +169,7 @@ func (s *S) DeleteResourceRow(ctx context.Context, resourceID string) error {
 // no-op that never calls the callback, so a retry cannot write a second audit
 // row. A callback error rolls the row deletion and the usage reclaim back.
 func (s *S) DeleteResourceRowThen(ctx context.Context, resourceID string, then func(tx.Tx) error) error {
-	return s.inTx(ctx, func(tx Tx) error {
+	return s.inTx(ctx, func(tx tx.Tx) error {
 		rows, err := s.txRows(ctx, tx, selectResourceForDeleteSQL, resourceID)
 		if err != nil {
 			return err
@@ -249,7 +228,7 @@ func (s *S) DeleteResourceRowThen(ctx context.Context, resourceID string, then f
 // charging usage or leaving the reservation consumed.
 func (s *S) CommitResource(ctx context.Context, r api.Resource, now time.Time) error {
 	ts := query.Timestamp(now)
-	return s.inTx(ctx, func(tx Tx) error {
+	return s.inTx(ctx, func(tx tx.Tx) error {
 		if _, err := s.txExec(ctx, tx, insertResourceSQL,
 			r.ID, r.UserID, r.Kind, r.ObjectKey, r.StoredBytes, r.IngestMode,
 			r.PlaybackStatus, r.PlaybackObjectKey, "", r.UploadKey, ts, ts, locationOf(r.StorageLocation)); err != nil {
@@ -815,7 +794,7 @@ func (s *S) Reservation(ctx context.Context, userID, uploadKey string) (api.Rese
 // row as released and roll the day counter back.
 func (s *S) Release(ctx context.Context, userID, uploadKey string, _ time.Time) (api.Reservation, error) {
 	var out api.Reservation
-	err := s.inTx(ctx, func(tx Tx) error {
+	err := s.inTx(ctx, func(tx tx.Tx) error {
 		rows, err := s.txRows(ctx, tx, selectReservationSQL, userID, uploadKey)
 		if err != nil {
 			return err
@@ -874,7 +853,7 @@ func (s *S) Release(ctx context.Context, userID, uploadKey string, _ time.Time) 
 // running yet.
 func (s *S) Grant(ctx context.Context, userID string, grantedBytes int64, now time.Time) error {
 	ts := query.Timestamp(now)
-	return s.inTx(ctx, func(tx Tx) error {
+	return s.inTx(ctx, func(tx tx.Tx) error {
 		if _, err := s.txExec(ctx, tx, upsertGrantSQL, userID, grantedBytes, ts, ts); err != nil {
 			return err
 		}
@@ -956,13 +935,13 @@ func scanResource(rows Rows) (api.Resource, error) {
 	return r, nil
 }
 
-// sqlDB adapts *sql.DB to the DB port. Drivers are registered by cmd/, never here.
+// sqlDB adapts *sql.DB to the tx.DB port. Drivers are registered by cmd/, never here.
 type sqlDB struct {
 	conn *sql.DB
 }
 
 // WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB, dialect Dialect) DB { return &sqlDB{conn: conn} }
+func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
 
 func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
 	res, err := s.conn.ExecContext(ctx, statement, args...)
@@ -976,16 +955,21 @@ func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (Rows,
 	return s.conn.QueryContext(ctx, statement, args...)
 }
 
-// Begin opens one transaction on the adapted connection pool.
-func (s *sqlDB) Begin(ctx context.Context) (Tx, error) {
-	tx, err := s.conn.BeginTx(ctx, nil)
+// Atomic opens one transaction on the adapted connection pool, runs fn inside
+// it and commits on success; a callback error rolls the transaction back.
+func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
+	txn, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return &sqlTx{tx: tx}, nil
+	if err := fn(&sqlTx{tx: txn}); err != nil {
+		_ = txn.Rollback()
+		return err
+	}
+	return txn.Commit()
 }
 
-// sqlTx adapts *sql.Tx to the Tx port.
+// sqlTx adapts *sql.Tx to the tx.Tx port; commit and rollback belong to sqlDB.Atomic.
 type sqlTx struct {
 	tx *sql.Tx
 }
@@ -1001,6 +985,3 @@ func (t *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64,
 func (t *sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
 	return t.tx.QueryContext(ctx, statement, args...)
 }
-
-func (t *sqlTx) Commit() error   { return t.tx.Commit() }
-func (t *sqlTx) Rollback() error { return t.tx.Rollback() }
