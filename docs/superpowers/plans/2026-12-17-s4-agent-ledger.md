@@ -292,3 +292,8 @@
 - `backend/assembly/agent_runtime.go`（commit 8733c0d）：`AgentRuntime` 增 `Dispatcher *workerhttp.Dispatcher`；`AttachAgent` 用真实 `Identity.TaskPrincipal` 方法值与 `Task.SubmitControlLease` 方法值构造 `workerhttp.NewDispatcher{Store,Now,NewID,...}`；`AgentRuntime.RunDispatchLoop(ctx, interval) error` 定时（默认 1s）`Dispatcher.Tick(ctx,20)` 直到 ctx 结束或 tick 错误返回。
 - VM3 build41：`go build ./assembly` BUILD_ASSEMBLY_OK；`go vet ./assembly` VET_OK（仅编译/vet，测试复用 go40 dispatcher tick 与既有 VM3 证据）。
 - 未做：无主控 BuildPlatform 调用 AttachAgent + 启 RunDispatchLoop（需主控在其写域接线）；Pi Worker runner/server (server.ts) 仍未实现；T30/T35 未跑。
+
+## B30：Dispatcher principal 核验（active owner）
+
+- `workerhttp/dispatch.go`（commit cf1098d）：Tick 取到 `TaskPrincipal(userID)` 后校验 `principal.UserID == item.UserID` 且 `principal.Status == "active"`，否则返回错误不再提交 control lease；防主体串号/停用主体仍派发。
+- VM3 go42：`go test ./capability/agent/surface/workerhttp -run TestDispatcherTick -count=1` → ok 0.125s（原有测试 principal active/alice 仍通过）。未跑全量。
