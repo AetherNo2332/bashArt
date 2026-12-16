@@ -102,6 +102,9 @@ func TestHandler_DramaProductionFlow(t *testing.T) {
 	if env.tasks.submits[0].Operation != "text_to_video" {
 		t.Fatalf("a video job without references must request text_to_video, got %q", env.tasks.submits[0].Operation)
 	}
+	if env.tasks.submits[0].Resolution != "" {
+		t.Fatalf("a job must not pass the display aspect ratio as a provider resolution preset: %q", env.tasks.submits[0].Resolution)
+	}
 
 	// The task snapshot now has a readable, asset-linked video output and the
 	// billing order is settled: reconcile must materialize the clip.

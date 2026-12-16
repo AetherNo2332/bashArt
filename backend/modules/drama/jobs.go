@@ -94,7 +94,10 @@ func (m *dramaModule) buildSubmission(w api.Work, j api.Job, bindings []api.Refe
 	sub := api.TaskSubmission{
 		JobID: j.ID, WorkID: w.ID, EpisodeID: j.EpisodeID, ShotID: j.ShotID, Kind: j.Kind,
 		IdempotencyKey: j.IdempotencyKey, Capability: j.Kind, Prompt: j.InputJSON,
-		Resolution: w.Settings.AspectRatio, Options: map[string]any{"drama_job_id": j.ID, "mode": w.Settings.Mode},
+		// Resolution stays empty so capability/generation uses the selected
+		// model capability's own default preset; the work's display aspect ratio
+		// ("9:16") is not a provider resolution preset name.
+		Options: map[string]any{"drama_job_id": j.ID, "mode": w.Settings.Mode},
 	}
 	for _, b := range bindings {
 		if b.ResourceID == "" {
