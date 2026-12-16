@@ -13,25 +13,39 @@ import (
 	"bashart/backend/foundation/tx"
 )
 
-// pgCountOn runs one COUNT(*) through the callback's open transaction handle.
-func pgCountOn(t *testing.T, tn tx.Tx, query string, args ...any) int {
-	t.Helper()
-	rows, err := tn.Query(context.Background(), query, args...)
+// pgTxCount runs one COUNT(*) through a callback's open transaction handle and
+// returns errors instead of failing the test. A transaction owns one
+// connection: the caller must close the rows before issuing the next statement
+// on the same tx, and a failing test inside the store-owned callback would
+// bypass the rollback path via Goexit.
+func pgTxCount(ctx context.Context, tn tx.Tx, query string, args ...any) (int, error) {
+	rows, err := tn.Query(ctx, query, args...)
 	if err != nil {
-		t.Fatalf("count on tx %q: %v", query, err)
+		return 0, err
 	}
-	defer func() { _ = rows.Close() }()
 	if !rows.Next() {
-		t.Fatalf("count on tx %q returned no row (err=%v)", query, rows.Err())
+		err := rows.Err()
+		if closeErr := rows.Close(); err == nil {
+			err = closeErr
+		}
+		if err == nil {
+			err = errors.New("count query returned no row")
+		}
+		return 0, err
 	}
 	var n int
 	if err := rows.Scan(&n); err != nil {
-		t.Fatalf("scan count %q: %v", query, err)
+		_ = rows.Close()
+		return 0, err
 	}
 	if err := rows.Err(); err != nil {
-		t.Fatalf("rows %q: %v", query, err)
+		_ = rows.Close()
+		return 0, err
 	}
-	return n
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // TestPG_Live_ReserveThenTransaction is the PostgreSQL proof of the transactional
@@ -68,17 +82,34 @@ func TestPG_Live_ReserveThenTransaction(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			defer func() { _ = rows.Close() }()
+			var found string
 			if rows.Next() {
-				sawOrder = rows.Scan(&orderIDIn) == nil
+				if err := rows.Scan(&found); err != nil {
+					_ = rows.Close()
+					return err
+				}
 			}
 			if err := rows.Err(); err != nil {
+				_ = rows.Close()
 				return err
 			}
-			sawHold = pgCountOn(t, tn,
+			// Close before the next statement on this transaction's single connection.
+			if err := rows.Close(); err != nil {
+				return err
+			}
+			if found == "" {
+				return errors.New("order row is not visible inside the reserve transaction")
+			}
+			orderIDIn = found
+			sawOrder = true
+			hold, err := pgTxCount(ctx, tn,
 				`SELECT COUNT(*) FROM credit_ledger_entries WHERE user_id = $1 AND entry_type = 'order_reserve'`, g.user.UserID)
+			if err != nil {
+				return err
+			}
+			sawHold = hold
 			_, err = tn.Exec(ctx,
-				`INSERT INTO reserve_then_live_tasks (id, order_id) VALUES ($1, $2)`, "task-ok", orderIDIn)
+				`INSERT INTO reserve_then_live_tasks (id, order_id) VALUES ($1, $2)`, "task-ok", found)
 			return err
 		},
 	})
@@ -90,6 +121,9 @@ func TestPG_Live_ReserveThenTransaction(t *testing.T) {
 	}
 	if order.Status != "reserved" || order.ReservedMicrocredits.Int64() != 1000 {
 		t.Fatalf("reserved order = %+v, want reserved 1000", order)
+	}
+	if orderIDIn != order.ID {
+		t.Fatalf("order id visible inside Then = %q, want the returned order %q", orderIDIn, order.ID)
 	}
 	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM reserve_then_live_tasks WHERE id = $1 AND order_id = $2`, "task-ok", order.ID); got != 1 {
 		t.Fatalf("task row after commit = %d, want 1 linked to %s", got, order.ID)
@@ -244,16 +278,34 @@ func TestPG_Live_AssetsOwnerReadAndPutBytes(t *testing.T) {
 	}
 
 	// Quota refusal must not store bytes or register a row. Give the other user a
-	// tiny grant, then try to write a larger payload under a fresh upload key.
+	// tiny grant: the FIRST write over the grant is allowed and opens the seven
+	// day grace window; backdating that window makes the next new upload refuse
+	// (ErrOverLimit) before any byte moves.
 	if err := g.graph.Assets.GrantStorage(ctx, other, 8); err != nil {
 		t.Fatalf("GrantStorage tiny: %v", err)
+	}
+	graceWrite, err := g.graph.Assets.PutBytes(ctx, assetsapi.UploadRequest{
+		UserID: other, UploadKey: "result:pg-task-grace:0", Kind: "image",
+	}, data)
+	if err != nil {
+		t.Fatalf("first over-grant PutBytes should open the grace window: %v", err)
+	}
+	if graceWrite.UserID != other {
+		t.Fatalf("grace write owner = %q, want %q", graceWrite.UserID, other)
+	}
+	if _, err := g.db.ExecContext(ctx,
+		`UPDATE user_storage_states SET over_limit_since = $1 WHERE user_id = $2`, "2026-12-01T00:00:00Z", other); err != nil {
+		t.Fatalf("backdate over_limit_since: %v", err)
+	}
+	if st, err := g.graph.Assets.Status(ctx, other); err != nil || !st.GraceExpired {
+		t.Fatalf("grace state after backdate = (%+v, err=%v), want GraceExpired", st, err)
 	}
 	if _, err := g.graph.Assets.PutBytes(ctx, assetsapi.UploadRequest{
 		UserID: other, UploadKey: "result:pg-task-quota:0", Kind: "image",
 	}, data); err == nil {
 		t.Fatal("PutBytes succeeded although the payload exceeds the storage grant")
-	} else if !errors.Is(err, assetsapi.ErrQuotaExceeded) && !errors.Is(err, assetsapi.ErrOverLimit) && !errors.Is(err, assetsapi.ErrDailyBudgetExceeded) {
-		t.Fatalf("over-quota PutBytes err = %v, want a quota/limit classification", err)
+	} else if !errors.Is(err, assetsapi.ErrOverLimit) {
+		t.Fatalf("over-quota PutBytes err = %v, want ErrOverLimit", err)
 	}
 	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM resources WHERE user_id = $1 AND upload_key = $2`, other, "result:pg-task-quota:0"); got != 0 {
 		t.Fatalf("resources row after quota refusal = %d, want 0", got)
