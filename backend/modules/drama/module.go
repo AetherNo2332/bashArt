@@ -93,15 +93,40 @@ func (m *dramaModule) loadWork(ctx context.Context, caller api.Caller, workID, a
 		}
 		return api.Work{}, fmt.Errorf("%w: access: %w", api.ErrDenied, err)
 	}
-	if write && w.ProjectID != "" {
-		if err := m.projects.AllowWrite(ctx, caller, w.ProjectID, w.ID, action); err != nil {
-			if errors.Is(err, api.ErrDenied) || errors.Is(err, api.ErrConflict) || errors.Is(err, api.ErrNotFound) || errors.Is(err, api.ErrUnavailable) {
-				return api.Work{}, err
-			}
-			return api.Work{}, fmt.Errorf("%w: project write gate: %w", api.ErrDenied, err)
-		}
-	}
+	_ = write // the project write lease is acquired by beginWorkWrite around the mutation
 	return w, nil
+}
+
+// beginWorkWrite acquires the Project write lease for an explicitly bound work.
+// The returned finish must be called with the operation's error: it aborts the
+// lease on failure and commits it on success. An independent work returns a
+// pass-through finish and never calls the project port.
+func (m *dramaModule) beginWorkWrite(ctx context.Context, caller api.Caller, w api.Work, action string) (func(error) error, error) {
+	if w.ProjectID == "" {
+		return func(err error) error { return err }, nil
+	}
+	lease, err := m.projects.BeginWrite(ctx, caller, w.ProjectID, w.ID, action)
+	if err != nil {
+		if errors.Is(err, api.ErrDenied) || errors.Is(err, api.ErrConflict) || errors.Is(err, api.ErrNotFound) || errors.Is(err, api.ErrUnavailable) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: project write gate: %w", api.ErrDenied, err)
+	}
+	done := false
+	return func(opErr error) error {
+		if done {
+			return opErr
+		}
+		done = true
+		if opErr != nil {
+			_ = m.projects.AbortWrite(ctx, caller, lease.ID)
+			return opErr
+		}
+		if cerr := m.projects.CommitWrite(ctx, caller, lease.ID); cerr != nil {
+			return fmt.Errorf("%w: project write gate commit: %w", api.ErrDenied, cerr)
+		}
+		return nil
+	}, nil
 }
 
 func (m *dramaModule) episodeOf(ctx context.Context, w api.Work, episodeID string) (api.Episode, error) {
@@ -153,11 +178,6 @@ func (m *dramaModule) CreateWork(ctx context.Context, caller api.Caller, req api
 	if err != nil {
 		return api.Work{}, err
 	}
-	if req.ProjectID != "" {
-		if err := m.projects.AllowWrite(ctx, caller, req.ProjectID, "", api.ActionWrite); err != nil {
-			return api.Work{}, fmt.Errorf("%w: project write gate: %w", api.ErrDenied, err)
-		}
-	}
 	id, err := m.newID()
 	if err != nil {
 		return api.Work{}, err
@@ -167,7 +187,15 @@ func (m *dramaModule) CreateWork(ctx context.Context, caller api.Caller, req api
 		ID: id, OwnerUserID: caller.UserID, ProjectID: req.ProjectID, Settings: settings,
 		Status: api.WorkDraft, Phase: "bible", Revision: 1, CreatedAt: now, UpdatedAt: now,
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return api.Work{}, err
+	}
 	if err := m.store.CreateWork(ctx, w); err != nil {
+		_ = finishWrite(err)
+		return api.Work{}, err
+	}
+	if err := finishWrite(nil); err != nil {
 		return api.Work{}, err
 	}
 	return w, nil
@@ -176,34 +204,44 @@ func (m *dramaModule) CreateWork(ctx context.Context, caller api.Caller, req api
 // BindProject explicitly binds or unbinds a work to a project. Binding always
 // asks the Project write gate; an empty projectID unbinds.
 func (m *dramaModule) BindProject(ctx context.Context, caller api.Caller, workID, projectID string) (api.Work, error) {
-	w, err := m.loadWork(ctx, caller, workID, api.ActionWrite, "", true)
+	w, err := m.loadWork(ctx, caller, workID, api.ActionWrite, "", false)
 	if err != nil {
 		return api.Work{}, err
 	}
-	if projectID != "" {
-		if err := m.projects.AllowWrite(ctx, caller, projectID, workID, api.ActionWrite); err != nil {
-			return api.Work{}, fmt.Errorf("%w: project write gate: %w", api.ErrDenied, err)
-		}
-	}
 	if w.ProjectID == projectID {
 		return w, nil
+	}
+	guardWork := w
+	guardWork.ProjectID = projectID
+	finishWrite, err := m.beginWorkWrite(ctx, caller, guardWork, api.ActionWrite)
+	if err != nil {
+		return api.Work{}, err
 	}
 	expected := w.Revision
 	w.ProjectID = projectID
 	w.Revision++
 	w.UpdatedAt = m.now().UTC()
 	if err := m.store.SaveWork(ctx, w, expected); err != nil {
+		_ = finishWrite(err)
+		return api.Work{}, err
+	}
+	if err := finishWrite(nil); err != nil {
 		return api.Work{}, err
 	}
 	return w, nil
 }
 
 // UpdateSettings changes the work settings under a revision CAS.
-func (m *dramaModule) UpdateSettings(ctx context.Context, caller api.Caller, req api.UpdateSettingsRequest) (api.Work, error) {
+func (m *dramaModule) UpdateSettings(ctx context.Context, caller api.Caller, req api.UpdateSettingsRequest) (out api.Work, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, "", true)
 	if err != nil {
 		return api.Work{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	if req.Revision != w.Revision {
 		return api.Work{}, fmt.Errorf("%w: expected revision %d, current %d", api.ErrConflict, req.Revision, w.Revision)
 	}
@@ -223,11 +261,16 @@ func (m *dramaModule) UpdateSettings(ctx context.Context, caller api.Caller, req
 
 // ImportChapters replaces the work's chapters while no episode exists. The
 // bounds and error locations come from catalog.ValidateChapterInputs.
-func (m *dramaModule) ImportChapters(ctx context.Context, caller api.Caller, req api.ImportChaptersRequest) (api.ImportResult, error) {
+func (m *dramaModule) ImportChapters(ctx context.Context, caller api.Caller, req api.ImportChaptersRequest) (out api.ImportResult, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, "", true)
 	if err != nil {
 		return api.ImportResult{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	if req.Revision != w.Revision {
 		return api.ImportResult{}, fmt.Errorf("%w: expected revision %d, current %d", api.ErrConflict, req.Revision, w.Revision)
 	}
@@ -272,11 +315,16 @@ func (m *dramaModule) ImportChapters(ctx context.Context, caller api.Caller, req
 
 // AutoSplitEpisodes splits the stored chapters by the automatic rule and
 // creates one episode per group. Existing episodes are never silently replaced.
-func (m *dramaModule) AutoSplitEpisodes(ctx context.Context, caller api.Caller, req api.AutoSplitRequest) ([]api.Episode, error) {
+func (m *dramaModule) AutoSplitEpisodes(ctx context.Context, caller api.Caller, req api.AutoSplitRequest) (out []api.Episode, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, "", true)
 	if err != nil {
 		return nil, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	existing, err := m.store.Episodes(ctx, w.ID)
 	if err != nil {
 		return nil, err
@@ -323,11 +371,16 @@ func (m *dramaModule) AutoSplitEpisodes(ctx context.Context, caller api.Caller, 
 }
 
 // CreateEpisodes creates manually selected episodes (by chapter indexes).
-func (m *dramaModule) CreateEpisodes(ctx context.Context, caller api.Caller, req api.CreateEpisodesRequest) ([]api.Episode, error) {
+func (m *dramaModule) CreateEpisodes(ctx context.Context, caller api.Caller, req api.CreateEpisodesRequest) (out []api.Episode, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, "", true)
 	if err != nil {
 		return nil, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	if len(req.Episodes) == 0 {
 		return nil, fmt.Errorf("%w: at least one episode selection is required", api.ErrInvalid)
 	}
@@ -545,11 +598,16 @@ func (m *dramaModule) ensureShotNotInFlight(ctx context.Context, shotID string) 
 // PutCharacter appends a character version (creating the character on first
 // use) and rewinds every episode to the script stage because character
 // settings feed script generation.
-func (m *dramaModule) PutCharacter(ctx context.Context, caller api.Caller, req api.PutCharacterRequest) (api.Character, api.Version, error) {
+func (m *dramaModule) PutCharacter(ctx context.Context, caller api.Caller, req api.PutCharacterRequest) (outCharacter api.Character, outVersion api.Version, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, "", true)
 	if err != nil {
 		return api.Character{}, api.Version{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		return api.Character{}, api.Version{}, fmt.Errorf("%w: character name is required", api.ErrInvalid)
@@ -593,11 +651,16 @@ func (m *dramaModule) PutCharacter(ctx context.Context, caller api.Caller, req a
 
 // PutStyling appends a styling version for a character and rewinds episodes to
 // the prompt stage (styling is consumed as a reference by prompts).
-func (m *dramaModule) PutStyling(ctx context.Context, caller api.Caller, req api.PutStylingRequest) (api.Version, error) {
+func (m *dramaModule) PutStyling(ctx context.Context, caller api.Caller, req api.PutStylingRequest) (out api.Version, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, "", true)
 	if err != nil {
 		return api.Version{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	chars, err := m.store.Characters(ctx, w.ID)
 	if err != nil {
 		return api.Version{}, err
@@ -635,11 +698,16 @@ func (m *dramaModule) PutStyling(ctx context.Context, caller api.Caller, req api
 
 // SaveScript appends an episode script version and rewinds the episode to the
 // script stage. An in-flight episode is never overwritten.
-func (m *dramaModule) SaveScript(ctx context.Context, caller api.Caller, req api.SaveScriptRequest) (api.Version, error) {
+func (m *dramaModule) SaveScript(ctx context.Context, caller api.Caller, req api.SaveScriptRequest) (out api.Version, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, req.EpisodeID, true)
 	if err != nil {
 		return api.Version{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	ep, err := m.episodeOf(ctx, w, req.EpisodeID)
 	if err != nil {
 		return api.Version{}, err
@@ -668,11 +736,16 @@ func (m *dramaModule) SaveScript(ctx context.Context, caller api.Caller, req api
 // SaveParagraphs replaces the paragraph list of an episode. IDs of existing
 // indexes are kept when titles are unchanged; otherwise the list is rewritten
 // only if no paragraph script version exists yet.
-func (m *dramaModule) SaveParagraphs(ctx context.Context, caller api.Caller, req api.SaveParagraphsRequest) ([]api.Paragraph, error) {
+func (m *dramaModule) SaveParagraphs(ctx context.Context, caller api.Caller, req api.SaveParagraphsRequest) (out []api.Paragraph, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, req.EpisodeID, true)
 	if err != nil {
 		return nil, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	ep, err := m.episodeOf(ctx, w, req.EpisodeID)
 	if err != nil {
 		return nil, err
@@ -729,11 +802,16 @@ func (m *dramaModule) SaveParagraphs(ctx context.Context, caller api.Caller, req
 
 // SaveParagraphScript appends a paragraph script version and rewinds the
 // episode to the script stage.
-func (m *dramaModule) SaveParagraphScript(ctx context.Context, caller api.Caller, req api.SaveParagraphScriptRequest) (api.Version, error) {
+func (m *dramaModule) SaveParagraphScript(ctx context.Context, caller api.Caller, req api.SaveParagraphScriptRequest) (out api.Version, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, req.EpisodeID, true)
 	if err != nil {
 		return api.Version{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	ep, err := m.episodeOf(ctx, w, req.EpisodeID)
 	if err != nil {
 		return api.Version{}, err
@@ -776,11 +854,16 @@ func (m *dramaModule) SaveParagraphScript(ctx context.Context, caller api.Caller
 // SaveStoryboard validates and appends a storyboard version, preserves shot IDs
 // by index and rewinds the episode to prompt. Old shots are replaced only when
 // no job of the episode is in flight.
-func (m *dramaModule) SaveStoryboard(ctx context.Context, caller api.Caller, req api.SaveStoryboardRequest) (api.Version, error) {
+func (m *dramaModule) SaveStoryboard(ctx context.Context, caller api.Caller, req api.SaveStoryboardRequest) (out api.Version, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, req.EpisodeID, true)
 	if err != nil {
 		return api.Version{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	ep, err := m.episodeOf(ctx, w, req.EpisodeID)
 	if err != nil {
 		return api.Version{}, err
@@ -876,11 +959,16 @@ func (m *dramaModule) SaveStoryboard(ctx context.Context, caller api.Caller, req
 // header, then appends a prompt version for the shot. On an over-long prompt it
 // returns ErrCondenseRequired until the second condense attempt fails closed
 // with ErrPromptTooLong.
-func (m *dramaModule) SavePrompt(ctx context.Context, caller api.Caller, req api.SavePromptRequest) (api.Version, error) {
+func (m *dramaModule) SavePrompt(ctx context.Context, caller api.Caller, req api.SavePromptRequest) (out api.Version, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, "", true)
 	if err != nil {
 		return api.Version{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	sh, err := m.store.Shot(ctx, req.ShotID)
 	if err != nil {
 		return api.Version{}, err
@@ -915,11 +1003,16 @@ func (m *dramaModule) SavePrompt(ctx context.Context, caller api.Caller, req api
 
 // BindReferences pins concrete asset versions (through the Assets port) to a
 // shot and rewinds that shot to prompt.
-func (m *dramaModule) BindReferences(ctx context.Context, caller api.Caller, req api.BindReferencesRequest) ([]api.ReferenceBinding, error) {
+func (m *dramaModule) BindReferences(ctx context.Context, caller api.Caller, req api.BindReferencesRequest) (out []api.ReferenceBinding, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, "", true)
 	if err != nil {
 		return nil, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	sh, err := m.store.Shot(ctx, req.ShotID)
 	if err != nil {
 		return nil, err
@@ -992,11 +1085,16 @@ func (m *dramaModule) BindReferences(ctx context.Context, caller api.Caller, req
 // RecordCut records a rendered clip or final cut only after the MediaReader
 // confirms the stored resource is really readable. A final cut is only accepted
 // at the render stage and completes the episode (stage done) when it lands.
-func (m *dramaModule) RecordCut(ctx context.Context, caller api.Caller, req api.RecordCutRequest) (api.Cut, error) {
+func (m *dramaModule) RecordCut(ctx context.Context, caller api.Caller, req api.RecordCutRequest) (out api.Cut, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, req.EpisodeID, true)
 	if err != nil {
 		return api.Cut{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	ep, err := m.episodeOf(ctx, w, req.EpisodeID)
 	if err != nil {
 		return api.Cut{}, err
@@ -1043,8 +1141,26 @@ func (m *dramaModule) RecordCut(ctx context.Context, caller api.Caller, req api.
 	if err != nil {
 		return api.Cut{}, err
 	}
-	if err := m.store.MarkCutsStale(ctx, ep.ID, req.ShotID, now); err != nil {
-		return api.Cut{}, err
+	if req.Kind == api.CutClip {
+		if err := m.store.MarkCutsStale(ctx, ep.ID, req.ShotID, now); err != nil {
+			return api.Cut{}, err
+		}
+	} else {
+		// A new final cut only supersedes the previous final cut; the clips it
+		// was assembled from stay current.
+		existingCuts, err := m.store.Cuts(ctx, ep.ID)
+		if err != nil {
+			return api.Cut{}, err
+		}
+		for i := range existingCuts {
+			if existingCuts[i].Kind == api.CutFinal && existingCuts[i].State == api.CutCurrent {
+				existingCuts[i].State = api.CutStale
+				existingCuts[i].UpdatedAt = now
+				if err := m.store.UpsertCut(ctx, existingCuts[i]); err != nil {
+					return api.Cut{}, err
+				}
+			}
+		}
 	}
 	cut := api.Cut{
 		ID: id, WorkID: w.ID, EpisodeID: ep.ID, ShotID: req.ShotID, Kind: req.Kind, AssetID: req.AssetID,
@@ -1073,11 +1189,16 @@ func (m *dramaModule) RecordCut(ctx context.Context, caller api.Caller, req api.
 // AdvanceEpisode moves the episode exactly one stage forward (a no-op on the
 // same stage). Entering video runs the version-bound confirmation gate; a
 // final cut is required before done.
-func (m *dramaModule) AdvanceEpisode(ctx context.Context, caller api.Caller, req api.AdvanceEpisodeRequest) (api.Episode, error) {
+func (m *dramaModule) AdvanceEpisode(ctx context.Context, caller api.Caller, req api.AdvanceEpisodeRequest) (out api.Episode, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionWrite, req.EpisodeID, true)
 	if err != nil {
 		return api.Episode{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionWrite)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	ep, err := m.episodeOf(ctx, w, req.EpisodeID)
 	if err != nil {
 		return api.Episode{}, err
@@ -1179,11 +1300,16 @@ func (m *dramaModule) checkVideoGate(ctx context.Context, w api.Work, ep api.Epi
 
 // ConfirmEpisode records a version-bound confirmation (sample or episode) at
 // the confirm stage. A repeated identical confirmation is idempotent.
-func (m *dramaModule) ConfirmEpisode(ctx context.Context, caller api.Caller, req api.ConfirmRequest) (api.Confirmation, api.Episode, error) {
+func (m *dramaModule) ConfirmEpisode(ctx context.Context, caller api.Caller, req api.ConfirmRequest) (outConfirmation api.Confirmation, outEpisode api.Episode, err error) {
 	w, err := m.loadWork(ctx, caller, req.WorkID, api.ActionConfirm, req.EpisodeID, true)
 	if err != nil {
 		return api.Confirmation{}, api.Episode{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionConfirm)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	ep, err := m.episodeOf(ctx, w, req.EpisodeID)
 	if err != nil {
 		return api.Confirmation{}, api.Episode{}, err
@@ -1251,11 +1377,16 @@ func (m *dramaModule) ConfirmEpisode(ctx context.Context, caller api.Caller, req
 }
 
 // StartWork moves a draft work to running.
-func (m *dramaModule) StartWork(ctx context.Context, caller api.Caller, workID string) (api.Work, error) {
+func (m *dramaModule) StartWork(ctx context.Context, caller api.Caller, workID string) (out api.Work, err error) {
 	w, err := m.loadWork(ctx, caller, workID, api.ActionProduce, "", true)
 	if err != nil {
 		return api.Work{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionProduce)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	switch w.Status {
 	case api.WorkRunning:
 		return w, nil
@@ -1276,11 +1407,16 @@ func (m *dramaModule) StartWork(ctx context.Context, caller api.Caller, workID s
 
 // PauseWork persists the paused state; no further job is dispatched while
 // paused. Pausing an already paused work is idempotent.
-func (m *dramaModule) PauseWork(ctx context.Context, caller api.Caller, workID string) (api.Work, error) {
+func (m *dramaModule) PauseWork(ctx context.Context, caller api.Caller, workID string) (out api.Work, err error) {
 	w, err := m.loadWork(ctx, caller, workID, api.ActionProduce, "", true)
 	if err != nil {
 		return api.Work{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionProduce)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	if w.Status == api.WorkPaused {
 		return w, nil
 	}
@@ -1298,11 +1434,16 @@ func (m *dramaModule) PauseWork(ctx context.Context, caller api.Caller, workID s
 }
 
 // ResumeWork continues a paused work.
-func (m *dramaModule) ResumeWork(ctx context.Context, caller api.Caller, workID string) (api.Work, error) {
+func (m *dramaModule) ResumeWork(ctx context.Context, caller api.Caller, workID string) (out api.Work, err error) {
 	w, err := m.loadWork(ctx, caller, workID, api.ActionProduce, "", true)
 	if err != nil {
 		return api.Work{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionProduce)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	if w.Status == api.WorkRunning {
 		return w, nil
 	}
@@ -1322,11 +1463,16 @@ func (m *dramaModule) ResumeWork(ctx context.Context, caller api.Caller, workID 
 // RestartEpisode resumes a failed/done episode from the restart stage. It is
 // refused while any job of the episode is in flight; cuts are kept and marked
 // stale.
-func (m *dramaModule) RestartEpisode(ctx context.Context, caller api.Caller, workID, episodeID string) (api.Episode, error) {
+func (m *dramaModule) RestartEpisode(ctx context.Context, caller api.Caller, workID, episodeID string) (out api.Episode, err error) {
 	w, err := m.loadWork(ctx, caller, workID, api.ActionProduce, episodeID, true)
 	if err != nil {
 		return api.Episode{}, err
 	}
+	finishWrite, err := m.beginWorkWrite(ctx, caller, w, api.ActionProduce)
+	if err != nil {
+		return
+	}
+	defer func() { err = finishWrite(err) }()
 	ep, err := m.episodeOf(ctx, w, episodeID)
 	if err != nil {
 		return api.Episode{}, err
