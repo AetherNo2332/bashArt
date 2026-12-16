@@ -8,13 +8,14 @@ const PROTOCOL = "agentprotocol/v1";
 const lease: Lease = { run_id: "run_01", lease_id: "lease_01", fence: 1 };
 
 class FakeTimers {
-  now = 0;
+  time = 0;
+  now = (): number => this.time;
   private sequence = 0;
   private timers = new Map<number, { at: number; fn: () => void }>();
 
   setTimeout = (fn: () => void, ms: number): unknown => {
     const id = ++this.sequence;
-    this.timers.set(id, { at: this.now + ms, fn });
+    this.timers.set(id, { at: this.time + ms, fn });
     return id;
   };
 
@@ -27,18 +28,18 @@ class FakeTimers {
   }
 
   async advance(ms: number): Promise<void> {
-    const target = this.now + ms;
+    const target = this.time + ms;
     for (;;) {
       const due = [...this.timers.entries()]
         .filter(([, timer]) => timer.at <= target)
         .sort((a, b) => a[1].at - b[1].at)[0];
       if (!due) break;
-      this.now = due[1].at;
+      this.time = due[1].at;
       this.timers.delete(due[0]);
       due[1].fn();
       for (let i = 0; i < 10; i++) await Promise.resolve();
     }
-    this.now = target;
+    this.time = target;
   }
 }
 
@@ -48,7 +49,7 @@ function okRenew(timers: FakeTimers, cancelRequested = false): RenewingBridge {
       return {
         type: "renew.result",
         protocol: PROTOCOL,
-        lease_expires_at: new Date(timers.now + 3000).toISOString(),
+        lease_expires_at: new Date(timers.now() + 3000).toISOString(),
         cancel_requested: cancelRequested,
       };
     },
@@ -64,7 +65,7 @@ test("renews before expiry, keeps the run alive and releases its timer on stop",
       return {
         type: "renew.result",
         protocol: PROTOCOL,
-        lease_expires_at: new Date(timers.now + 3000).toISOString(),
+        lease_expires_at: new Date(timers.now() + 3000).toISOString(),
         cancel_requested: false,
       };
     },
@@ -119,7 +120,7 @@ test("retryable renewal failures retry inside the ttl", async () => {
       return {
         type: "renew.result",
         protocol: PROTOCOL,
-        lease_expires_at: new Date(timers.now + 3000).toISOString(),
+        lease_expires_at: new Date(timers.now() + 3000).toISOString(),
         cancel_requested: false,
       };
     },

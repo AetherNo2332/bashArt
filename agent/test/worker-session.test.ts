@@ -14,12 +14,12 @@ function resultOf(claim: Claim | null, retryAfterMs = 0): ClaimResult {
   return { type: "claim.result", protocol: PROTOCOL, claim, retry_after_ms: retryAfterMs };
 }
 
-function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
+function deferred<T = void>(): { promise: Promise<T>; resolve: (value?: T) => void } {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((r) => {
     resolve = r;
   });
-  return { promise, resolve };
+  return { promise, resolve: (value?: T) => resolve(value as T) };
 }
 
 async function waitFor(predicate: () => boolean, timeoutMs = 1500): Promise<void> {
