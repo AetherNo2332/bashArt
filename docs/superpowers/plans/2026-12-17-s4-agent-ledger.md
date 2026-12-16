@@ -104,3 +104,14 @@
 - VM3 测试（clean sync；容器 s4-agent-go4 / 之后 arch3 复跑）：`go test ./capability/agent/route ./cmd/export-agent-tool-schema -count=1 -v` → route 3 个测试函数（含 7 子用例）PASS，cmd 2 个测试 PASS（TestCommittedToolSchemaIsCurrent、TestRunWritesRenderedBytes）。修复后 arch3 同一容器再跑 `go run ./scripts/arch --scope capability/agent` + 两个测试包 → OK/ok。
 - 重要 VM3 同步教训：之前用 tar 覆盖解包留下已删文件 `backend/capability/agent/api/dto.go`（旧归档遗留）→ arch 误读 79 symbols。已改为 root alpine 容器 `rm -rf /w/src && mkdir /w/src && tar -xzf ...` 干净解包（node_modules 是 root 拥有，需该方式）；本次 clean-sync 也删掉了 agent/node_modules → 下次 TS 测试需在容器里 npm ci（npm 缓存仍在）。
 - 职责切换：自 2026-12-17 主控通知起 `backend/modules/critique/**` 归 C 线独占；本 worktree 未修改它（既有 T04 critique API 保留在分支/集成基线供 C 复用）。T33/T34 由 C；T32 只做注册/跨进程验收。
+
+## B6：T23 skills/agentprofiles 版本校验、工具全名解析、授权上限与运行快照绑定
+
+- 位置：`F:\bashart-s4-agent`（feat/s4-agent）；提交 `1de37eb`。仅新增 `backend/capability/agentprofiles/`（未碰 modules/critique）。
+- 新增 `capability/agentprofiles/api/types.go`：`Skill{ID,Version,ContentHash,Tools(full names),Instructions}`、`Profile{ID,Version,SystemPrompt,ModelID,PermissionMode,AllowedTools,SkillIDs(MUST id@vN),MaxSteps,MaxCostMicrocredits,MaxOutputTokens}`、`Request{ProfileID,Version}`、`Snapshot{definition fields, Tools []toolapi.Spec, Skills[], CatalogHash, DefinitionHash}`（4 symbols，满足 api G1）。
+- 新增 `capability/agentprofiles/profile/profile.go`（facade）：`Deps{Catalog []toolapi.Spec, Ceiling []string, Profiles, Skills}`、`New(Deps)`、`Resolve(Request)`、`Verify(Snapshot)`；错误 `ErrInvalid/ErrUnknownProfile/ErrUnregisteredTool/ErrOverCeiling/ErrDefinitionMismatch`。
+  - New 校验：catalog 重名/无效；ceiling 必须在 catalog；skill id/version/content_hash；skill Tools 必须已注册且在 ceiling；profile id/version/model/permission_mode/limits；AllowedTools 已注册且在 ceiling；SkillIDs 仅精确 `id@vN`（不存在→ErrInvalid，重复→ErrInvalid）；skill 的 tool 必须在 profile AllowedTools（否则 ErrOverCeiling）；所有持有 slice 深拷贝，不改 caller 输入。
+  - Resolve 仅按精确 `(ProfileID,Version)` 冻结；Tools 按 name 排序的深拷贝、Skills 按 SkillIDs 顺序；`CatalogHash=sha256(marshal(sorted tool specs))`、`DefinitionHash=sha256(marshal(snapshot with DefinitionHash blank))`。
+  - Verify：重新 Resolve 同版本；版本缺失/内容变更/工具规范（含 version/schema）漂移/快照被篡改/自哈希不符 → ErrDefinitionMismatch（stop）；绝不回退到最新的 profile 或目录；不返回 `latest`。
+- VM3（容器 s4-agent-go5，clean-sync 后）：`go test ./capability/agentprofiles/... -count=1 -v` → **PASS**（5 个顶级测试：Freeze/Verify、11 个子用例拒绝未注册/超 ceiling/unknown skill/duplicate/invalid limits、Drift 5 种、精确版本、防别名；ok 0.006s）；`go run ./scripts/arch --scope capability/agentprofiles` → **arch: OK（0 findings，无 baseline/豁免）**。
+- 说明：skills 的版本/授权校验并入 `capability/agentprofiles`（`api.Skill` + profile 绑定）；未另建第二个 capability/skills 包，避免重复声明。T24/T25/T26 仍未做（分别待 agentcontext 契约/工具实现）。未启真实执行、未改 A/B。
