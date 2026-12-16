@@ -380,7 +380,7 @@ func TestRegister_RefusesOverQuotaWithoutResourceOrUsage(t *testing.T) {
 	store := &fakeStore{quotaErr: api.ErrOverLimit}
 	objects := &fakeObjects{}
 	inner := newIngest(t, store, objects, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
-	_, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 100, Mode: "direct"})
+	_, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 100, Mode: "direct"}, nil)
 	if !errors.Is(err, api.ErrOverLimit) {
 		t.Fatalf("want ErrOverLimit, got %v", err)
 	}
@@ -503,11 +503,11 @@ func TestRegister_IsIdempotentOnUploadKey(t *testing.T) {
 	inner := newIngest(t, store, &fakeObjects{}, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
 	ctx := context.Background()
 	req := api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 100, Mode: "direct"}
-	first, err := inner.Register(ctx, req)
+	first, err := inner.Register(ctx, req, nil)
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	second, err := inner.Register(ctx, req)
+	second, err := inner.Register(ctx, req, nil)
 	if err != nil {
 		t.Fatalf("second register: %v", err)
 	}
@@ -521,7 +521,7 @@ func TestRegister_IsIdempotentOnUploadKey(t *testing.T) {
 
 func TestRegister_RejectsUnknownMode(t *testing.T) {
 	inner := newIngest(t, &fakeStore{}, &fakeObjects{}, time.Now())
-	_, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1, Mode: "magic"})
+	_, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1, Mode: "magic"}, nil)
 	if !errors.Is(err, api.ErrInvalidInput) {
 		t.Fatalf("want ErrInvalidInput, got %v", err)
 	}
@@ -559,7 +559,7 @@ func TestCanWrite_ReservedUploadIsNotDoubleCounted(t *testing.T) {
 	t.Run("register_direct", func(t *testing.T) {
 		store := &fakeStore{reservations: []api.Reservation{live}}
 		inner := newIngest(t, store, &fakeObjects{}, now)
-		if _, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}); err != nil {
+		if _, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}, nil); err != nil {
 			t.Fatalf("register: %v", err)
 		}
 		if len(store.admitSizes) != 1 || store.admitSizes[0] != 0 {
@@ -594,7 +594,7 @@ func TestCanWrite_ReservedUploadIsNotDoubleCounted(t *testing.T) {
 	t.Run("no_reservation_asks_for_the_full_size", func(t *testing.T) {
 		store := &fakeStore{}
 		inner := newIngest(t, store, &fakeObjects{}, now)
-		if _, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}); err != nil {
+		if _, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}, nil); err != nil {
 			t.Fatalf("register: %v", err)
 		}
 		if len(store.admitSizes) != 1 || store.admitSizes[0] != 1000 {
@@ -606,7 +606,7 @@ func TestCanWrite_ReservedUploadIsNotDoubleCounted(t *testing.T) {
 		expired.ExpiresAt = now.Add(-time.Minute)
 		store := &fakeStore{reservations: []api.Reservation{expired}}
 		inner := newIngest(t, store, &fakeObjects{}, now)
-		if _, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}); err != nil {
+		if _, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}, nil); err != nil {
 			t.Fatalf("register: %v", err)
 		}
 		if store.reserveCalls != 1 {
@@ -627,7 +627,7 @@ func TestAdmission_RenewsAnExpiredReservationInsteadOfDoubleCounting(t *testing.
 	expired := api.Reservation{ID: "old", UserID: "u1", UploadKey: "k1", Size: 1000, Day: "2026-12-14", ExpiresAt: now.Add(-time.Minute)}
 	store := &fakeStore{reservations: []api.Reservation{expired}}
 	inner := newIngest(t, store, &fakeObjects{}, now)
-	if _, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}); err != nil {
+	if _, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}, nil); err != nil {
 		t.Fatalf("register after reservation expiry: %v", err)
 	}
 	if store.reserveCalls != 1 {

@@ -360,6 +360,177 @@ func TestSettings_CustomKeyDefinitionAccepted(t *testing.T) {
 	}
 }
 
+// TestSettings_S2CustomKeyDefinitionsAccepted: the four S2 key constants are
+// not part of the built-in seven-entry catalogue; assembly supplies their
+// definitions through Deps.Keys, where the built-in kind validators and the
+// per-key validators accept the documented values and refuse the rest.
+func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
+	ctx := context.Background()
+	wantKeys := []struct {
+		constant string
+		value    string
+	}{
+		{api.KeyWorkbenchImageEnabled, "workbench.image.enabled"},
+		{api.KeyWorkbenchVideoEnabled, "workbench.video.enabled"},
+		{api.KeyTaskExecutionTimeoutSeconds, "task.execution_timeout_seconds"},
+		{api.KeyTaskMaxConcurrency, "task.max_concurrency"},
+	}
+
+	// The constants are the agreed names, and none of them is a built-in key:
+	// the documented seven-entry catalogue and its W4 test stay untouched.
+	builtin, _ := newModule(t)
+	for _, tc := range wantKeys {
+		if tc.constant != tc.value {
+			t.Fatalf("key constant = %q, want %q", tc.constant, tc.value)
+		}
+		if _, err := builtin.Set(ctx, "admin-1", tc.constant, json.RawMessage(`1`), 0); !errors.Is(err, api.ErrUnknownKey) {
+			t.Fatalf("S2 key %q is in the built-in catalogue: %v", tc.constant, err)
+		}
+	}
+
+	memory := contracttest.NewMemory()
+	deps := memory.Deps()
+	deps.Keys = []api.KeySpec{
+		{Key: api.KeyWorkbenchImageEnabled, Kind: "bool", Default: json.RawMessage(`false`)},
+		{Key: api.KeyWorkbenchVideoEnabled, Kind: "bool", Default: json.RawMessage(`false`)},
+		{
+			Key: api.KeyTaskExecutionTimeoutSeconds, Kind: "int",
+			Validate: func(raw json.RawMessage) error {
+				var n int64
+				if err := json.Unmarshal(raw, &n); err != nil {
+					return err
+				}
+				if n <= 0 {
+					return errors.New("task.execution_timeout_seconds must be positive")
+				}
+				return nil
+			},
+		},
+		{
+			Key: api.KeyTaskMaxConcurrency, Kind: "int", Default: json.RawMessage(`8`),
+			Validate: func(raw json.RawMessage) error {
+				var n int64
+				if err := json.Unmarshal(raw, &n); err != nil {
+					return err
+				}
+				if n < 1 || n > 999 {
+					return errors.New("task.max_concurrency must be in [1, 999]")
+				}
+				return nil
+			},
+		},
+	}
+	module, err := New(deps)
+	if err != nil {
+		t.Fatalf("custom S2 key definitions rejected: %v", err)
+	}
+	for _, tc := range wantKeys {
+		if _, ok := module.catalog.exact[tc.constant]; !ok {
+			t.Fatalf("custom S2 key %q missing from the merged catalogue", tc.constant)
+		}
+	}
+
+	// Seeding fills the two switches (false) and the concurrency limit (8); the
+	// timeout key has no default and must stay absent until an admin sets it.
+	inserted, err := module.SeedDefaults(ctx)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if inserted != 8 {
+		t.Fatalf("seeded %d rows, want the five built-in defaults plus three S2 defaults", inserted)
+	}
+	for _, key := range []string{api.KeyWorkbenchImageEnabled, api.KeyWorkbenchVideoEnabled} {
+		enabled, err := module.Feature(ctx, key)
+		if err != nil || enabled {
+			t.Fatalf("%s seeded = %v, %v; want false", key, enabled, err)
+		}
+	}
+	concurrency, err := module.Limit(ctx, api.KeyTaskMaxConcurrency)
+	if err != nil || concurrency != 8 {
+		t.Fatalf("seeded max concurrency = %d, %v; want 8", concurrency, err)
+	}
+	if _, ok, err := module.Get(ctx, api.KeyTaskExecutionTimeoutSeconds); err != nil || ok {
+		t.Fatalf("timeout key was seeded: ok=%v err=%v", ok, err)
+	}
+	if _, err := module.Limit(ctx, api.KeyTaskExecutionTimeoutSeconds); !errors.Is(err, api.ErrMissingKey) {
+		t.Fatalf("missing timeout limit = %v, want ErrMissingKey", err)
+	}
+
+	// The public Set and typed readers accept the documented values.
+	image, ok, err := module.Get(ctx, api.KeyWorkbenchImageEnabled)
+	if err != nil || !ok {
+		t.Fatalf("read image switch: ok=%v err=%v", ok, err)
+	}
+	if _, err := module.Set(ctx, "admin-1", api.KeyWorkbenchImageEnabled, json.RawMessage(`true`), image.Revision); err != nil {
+		t.Fatalf("enable image generation: %v", err)
+	}
+	if enabled, err := module.Feature(ctx, api.KeyWorkbenchImageEnabled); err != nil || !enabled {
+		t.Fatalf("image switch = %v, %v; want true", enabled, err)
+	}
+	video, ok, err := module.Get(ctx, api.KeyWorkbenchVideoEnabled)
+	if err != nil || !ok {
+		t.Fatalf("read video switch: ok=%v err=%v", ok, err)
+	}
+	if _, err := module.Set(ctx, "admin-1", api.KeyWorkbenchVideoEnabled, json.RawMessage(`true`), video.Revision); err != nil {
+		t.Fatalf("enable video generation: %v", err)
+	}
+	if enabled, err := module.Feature(ctx, api.KeyWorkbenchVideoEnabled); err != nil || !enabled {
+		t.Fatalf("video switch = %v, %v; want true", enabled, err)
+	}
+	if _, err := module.Set(ctx, "admin-1", api.KeyTaskExecutionTimeoutSeconds, json.RawMessage(`30`), 0); err != nil {
+		t.Fatalf("set execution timeout: %v", err)
+	}
+	if timeout, err := module.Limit(ctx, api.KeyTaskExecutionTimeoutSeconds); err != nil || timeout != 30 {
+		t.Fatalf("execution timeout = %d, %v; want 30", timeout, err)
+	}
+	limit, ok, err := module.Get(ctx, api.KeyTaskMaxConcurrency)
+	if err != nil || !ok {
+		t.Fatalf("read max concurrency: ok=%v err=%v", ok, err)
+	}
+	if _, err := module.Set(ctx, "admin-1", api.KeyTaskMaxConcurrency, json.RawMessage(`999`), limit.Revision); err != nil {
+		t.Fatalf("set max concurrency: %v", err)
+	}
+	if concurrency, err := module.Limit(ctx, api.KeyTaskMaxConcurrency); err != nil || concurrency != 999 {
+		t.Fatalf("max concurrency = %d, %v; want 999", concurrency, err)
+	}
+
+	// Both the built-in kind validator and the per-key validator reject invalid
+	// values before the revision check, and nothing is stored.
+	invalid := []struct {
+		name  string
+		key   string
+		value json.RawMessage
+	}{
+		{"image wrong type", api.KeyWorkbenchImageEnabled, json.RawMessage(`"true"`)},
+		{"video wrong type", api.KeyWorkbenchVideoEnabled, json.RawMessage(`1`)},
+		{"timeout zero", api.KeyTaskExecutionTimeoutSeconds, json.RawMessage(`0`)},
+		{"timeout negative", api.KeyTaskExecutionTimeoutSeconds, json.RawMessage(`-5`)},
+		{"timeout wrong type", api.KeyTaskExecutionTimeoutSeconds, json.RawMessage(`"30"`)},
+		{"concurrency zero", api.KeyTaskMaxConcurrency, json.RawMessage(`0`)},
+		{"concurrency above 999", api.KeyTaskMaxConcurrency, json.RawMessage(`1000`)},
+		{"concurrency wrong type", api.KeyTaskMaxConcurrency, json.RawMessage(`"8"`)},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := module.Set(ctx, "admin-1", tc.key, tc.value, 0); !errors.Is(err, api.ErrInvalidValue) {
+				t.Fatalf("want ErrInvalidValue, got %v", err)
+			}
+		})
+	}
+	if enabled, err := module.Feature(ctx, api.KeyWorkbenchImageEnabled); err != nil || !enabled {
+		t.Fatalf("image switch changed by an invalid set: %v, %v", enabled, err)
+	}
+	if enabled, err := module.Feature(ctx, api.KeyWorkbenchVideoEnabled); err != nil || !enabled {
+		t.Fatalf("video switch changed by an invalid set: %v, %v", enabled, err)
+	}
+	if timeout, err := module.Limit(ctx, api.KeyTaskExecutionTimeoutSeconds); err != nil || timeout != 30 {
+		t.Fatalf("timeout changed by an invalid set: %d, %v", timeout, err)
+	}
+	if concurrency, err := module.Limit(ctx, api.KeyTaskMaxConcurrency); err != nil || concurrency != 999 {
+		t.Fatalf("max concurrency changed by an invalid set: %d, %v", concurrency, err)
+	}
+}
+
 func TestNew_RejectsInvalidCustomKeyDefinitions(t *testing.T) {
 	cases := []struct {
 		name string
