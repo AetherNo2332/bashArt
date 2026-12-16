@@ -154,7 +154,8 @@ func run() error {
 	// The internal Agent worker surface is always mounted behind a fail-closed
 	// token verifier. Without BASHART_AGENT_WORKER_TOKEN every call is refused;
 	// a configured token authenticates exactly one configured worker id.
-	if _, err := assembly.AttachAgent(graph, platformDeps, agentWorkerAuthenticator(os.Getenv)); err != nil {
+	agentRuntime, err := assembly.AttachAgent(graph, platformDeps, agentWorkerAuthenticator(os.Getenv))
+	if err != nil {
 		return fmt.Errorf("agent wiring: %w", err)
 	}
 
@@ -173,6 +174,14 @@ func run() error {
 	}
 	go graph.Worker.Run(runCtx, time.Second)
 	go graph.RunAdditionalWorkers(runCtx, time.Second)
+	go func() {
+		for runCtx.Err() == nil {
+			if err := agentRuntime.RunDispatchLoop(runCtx, time.Second); err != nil && runCtx.Err() == nil {
+				log.Printf("assembly: agent dispatcher: %v", err)
+				time.Sleep(time.Second)
+			}
+		}
+	}()
 
 	server := &http.Server{
 		Addr:         cfg.HTTPAddr,
