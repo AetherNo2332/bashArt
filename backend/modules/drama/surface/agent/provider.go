@@ -17,6 +17,7 @@ import (
 
 // Reader is the narrow read-only Drama seam the provider depends on.
 type Reader interface {
+	ListWorks(ctx context.Context, caller api.Caller) ([]api.Work, error)
 	ListEpisodes(ctx context.Context, caller api.Caller, workID string) ([]api.Episode, error)
 	EpisodeContext(ctx context.Context, caller api.Caller, workID, episodeID string) (api.EpisodeContext, error)
 }
@@ -42,6 +43,7 @@ func New(deps Deps) (*Provider, error) {
 
 // Tool name constants (fully qualified <domain>.<resource>.<verb>).
 const (
+	ToolWorkList    = "drama.work.list"
 	ToolEpisodeList = "drama.episode.list"
 	ToolEpisodeRead = "drama.episode.read"
 	ToolShotList    = "drama.shot.list"
@@ -50,6 +52,16 @@ const (
 // Tools returns the immutable read-only tool catalog of Drama.
 func (p *Provider) Tools() []toolapi.Spec {
 	return []toolapi.Spec{
+		{
+			Name:         toolapi.Name(ToolWorkList),
+			Version:      1,
+			Surfaces:     []string{"agent"},
+			Scopes:       []string{"drama"},
+			InputSchema:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`),
+			OutputSchema: json.RawMessage(`{"type":"object","required":["works"],"properties":{"works":{"type":"array"}}}`),
+			Write:        false,
+			Approval:     toolapi.ApprovalNone,
+		},
 		{
 			Name:         toolapi.Name(ToolEpisodeList),
 			Version:      1,
@@ -117,6 +129,16 @@ func (p *Provider) Invoke(ctx context.Context, call toolapi.Call) (toolapi.Resul
 	}
 	var payload any
 	switch string(call.Name) {
+	case ToolWorkList:
+		var args struct{}
+		if err := decodeArgs(call.Args, &args); err != nil {
+			return toolapi.Result{}, classify(err)
+		}
+		works, err := p.reader.ListWorks(ctx, caller)
+		if err != nil {
+			return toolapi.Result{}, classify(err)
+		}
+		payload = map[string]any{"works": works}
 	case ToolEpisodeList:
 		var args episodeListArgs
 		if err := decodeArgs(call.Args, &args); err != nil {

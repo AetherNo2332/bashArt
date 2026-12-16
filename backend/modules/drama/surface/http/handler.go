@@ -47,6 +47,7 @@ type service interface {
 	RetryShot(ctx context.Context, caller api.Caller, workID, shotID string) (api.Job, error)
 	RetryJob(ctx context.Context, caller api.Caller, workID, jobID string) (api.Job, error)
 	ReconcileWork(ctx context.Context, caller api.Caller, workID string) ([]api.JobResultOutcome, error)
+	AdvanceWork(ctx context.Context, caller api.Caller, workID string) (api.WorkAdvance, error)
 	StartExport(ctx context.Context, caller api.Caller, manifest api.PackageManifest) (api.Package, error)
 	GetPackage(ctx context.Context, caller api.Caller, packageID string) (api.Package, error)
 	ListPackages(ctx context.Context, caller api.Caller, workID string) ([]api.Package, error)
@@ -109,6 +110,7 @@ func (h *Handler) routes() {
 	m.HandleFunc("POST /api/drama/works/{workID}/jobs", h.enqueueJob)
 	m.HandleFunc("POST /api/drama/works/{workID}/dispatch", h.dispatch)
 	m.HandleFunc("POST /api/drama/works/{workID}/reconcile", h.reconcile)
+	m.HandleFunc("POST /api/drama/works/{workID}/advance", h.advanceWork)
 	m.HandleFunc("POST /api/drama/works/{workID}/jobs/{jobID}/result", h.applyJobResult)
 	m.HandleFunc("POST /api/drama/works/{workID}/jobs/{jobID}/retry", h.retryJob)
 	m.HandleFunc("POST /api/drama/works/{workID}/shots/{shotID}/retry", h.retryShot)
@@ -522,6 +524,15 @@ func (h *Handler) reconcile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := h.service.ReconcileWork(r.Context(), caller, r.PathValue("workID"))
+	respond(w, http.StatusOK, out, err)
+}
+
+func (h *Handler) advanceWork(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.caller(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.service.AdvanceWork(r.Context(), caller, r.PathValue("workID"))
 	respond(w, http.StatusOK, out, err)
 }
 

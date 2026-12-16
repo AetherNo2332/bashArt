@@ -576,3 +576,19 @@ func (m *dramaModule) ReconcileWork(ctx context.Context, caller api.Caller, work
 	}
 	return out, nil
 }
+
+// AdvanceWork runs one whole-work progression step: reconcile running jobs
+// from their task snapshots, then dispatch newly eligible queued jobs inside
+// the production window. A paused work reconciles but dispatches nothing.
+func (m *dramaModule) AdvanceWork(ctx context.Context, caller api.Caller, workID string) (api.WorkAdvance, error) {
+	outcomes, err := m.ReconcileWork(ctx, caller, workID)
+	if err != nil {
+		return api.WorkAdvance{WorkID: workID, Outcomes: outcomes}, err
+	}
+	dispatched, err := m.Dispatch(ctx, caller, workID)
+	res := api.WorkAdvance{WorkID: workID, Outcomes: outcomes, Dispatch: dispatched}
+	if err != nil {
+		return res, err
+	}
+	return res, nil
+}

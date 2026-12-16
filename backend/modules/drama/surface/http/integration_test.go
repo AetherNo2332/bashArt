@@ -829,4 +829,8 @@ func TestModule_ReconcileMaterializesCutsAndComposesEpisode(t *testing.T) {
 	if clips != 2 || finals != 1 {
 		t.Fatalf("expected 2 current clips and 1 current final, got clips=%d finals=%d", clips, finals)
 	}
+	adv, err := env.m.AdvanceWork(ctx, owner, w.ID)
+	if err != nil || len(adv.Outcomes) != 0 || len(adv.Dispatch.Items) != 0 {
+		t.Fatalf("advance after completion must be a quiet no-op: %+v %v", adv, err)
+	}
 }

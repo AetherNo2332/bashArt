@@ -604,6 +604,14 @@ type JobResultOutcome struct {
 	Cuts         []Cut  `json:"cuts,omitempty"`
 }
 
+// WorkAdvance is one whole-work progression step: reconcile running jobs from
+// their task snapshots, then dispatch newly eligible queued jobs.
+type WorkAdvance struct {
+	WorkID   string             `json:"work_id"`
+	Outcomes []JobResultOutcome `json:"outcomes,omitempty"`
+	Dispatch DispatchResult     `json:"dispatch"`
+}
+
 type RecordCutRequest struct {
 	WorkID          string `json:"work_id"`
 	EpisodeID       string `json:"episode_id"`
