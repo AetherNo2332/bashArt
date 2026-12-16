@@ -384,3 +384,42 @@ func TestSQLite_ListInFlightByTargetIsCompleteAndOwnerScoped(t *testing.T) {
 		t.Fatalf("owner-2 in-flight = %+v err=%v", got, err)
 	}
 }
+
+func TestSQLite_ControlLeaseTaskClaimsAndFinishesWithoutBillingOrder(t *testing.T) {
+	ctx := context.Background()
+	s, _, clock := newControlSQLite(t)
+	base := clock.now
+	d := controlDraft("control-1", "agent", "agent.run", "agent_run", base, base.Add(time.Hour))
+	d.OrderID = ""
+	d.Prepared.Unbilled = true
+	d.Prepared.ChargeMicrocredits = 0
+	d.Prepared.MultiplierBPS = 0
+	d.Prepared.Reserve = api.ReserveSnapshot{}
+	if err := s.InsertControlTask(ctx, d); err != nil {
+		t.Fatalf("insert control task: %v", err)
+	}
+	// A priced draft cannot take the unbilled path, and an unbilled draft
+	// cannot take the paid transaction path.
+	if err := s.InsertControlTask(ctx, controlDraft("control-bad", "agent", "agent.run", "agent_run", base, base.Add(time.Hour))); err == nil {
+		t.Fatal("priced plan inserted as a control lease")
+	}
+	claim, ok, err := s.ClaimNext(ctx, "agent", "agent.run", "agent_run", "worker-1", base, time.Minute)
+	if err != nil || !ok || claim.Task.TaskID != "control-1" || !claim.Task.Unbilled {
+		t.Fatalf("control claim = %+v ok=%v err=%v", claim, ok, err)
+	}
+	if claim.Lease.BillingOrderID != "" || claim.Lease.AuthorizedMicrocredits != 0 {
+		t.Fatalf("control lease billing fields = %+v", claim.Lease)
+	}
+	snap, err := s.ReadTask(ctx, "control-1")
+	if err != nil || !snap.Execution.Unbilled || snap.Billing.OrderID != "" {
+		t.Fatalf("control snapshot = %+v err=%v", snap.Execution, err)
+	}
+	// A workbench-scope worker must never claim it.
+	if _, ok, err := s.ClaimNext(ctx, "workbench", "", "", "wb-worker", base, time.Minute); err != nil || ok {
+		t.Fatalf("workbench claimed a control lease: ok=%v err=%v", ok, err)
+	}
+	if err := s.FinishTask(ctx, "control-1", "worker-1", claim.Lease.Epoch,
+		api.Completion{Status: "succeeded"}, base.Add(time.Second)); err != nil {
+		t.Fatalf("finish control lease: %v", err)
+	}
+}

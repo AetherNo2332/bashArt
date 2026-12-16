@@ -19,6 +19,7 @@ import (
 // *task.Module both satisfy it structurally, so callers never spell api.Deps.
 type controlPlane interface {
 	SubmitForPrincipal(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
+	SubmitControlLease(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
 	QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.Quote, error)
 	Snapshot(ctx context.Context, principal api.Principal, taskID string) (api.TaskSnapshot, error)
 	CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error)
@@ -123,6 +124,21 @@ func (s *memoryStore) InsertSubmitted(_ context.Context, txn tx.Tx, draft api.Dr
 		TargetID: draft.Submission.Target.ID, Execution: api.Execution{Status: "queued", Stage: "queued"},
 		Billing: api.Billing{OrderID: draft.OrderID}, Resources: []api.Resource{},
 		CreatedAt: draft.Now, UpdatedAt: draft.Now,
+	}
+	return nil
+}
+
+func (s *memoryStore) InsertControlTask(_ context.Context, draft api.Draft) error {
+	s.log.add("insert_control_task")
+	if draft.Prepared.Unbilled != true || draft.Prepared.Reserve.Microcredits != 0 {
+		return api.ErrInvalid
+	}
+	s.inserts++
+	s.tasks[draft.TaskID] = api.TaskSnapshot{
+		ID: draft.TaskID, UserID: draft.Principal.UserID, Type: draft.Prepared.TaskType,
+		ConsumerKind: draft.Submission.ConsumerKind, TargetKind: draft.Submission.Target.Kind,
+		TargetID: draft.Submission.Target.ID, Execution: api.Execution{Status: "queued", Stage: "queued", Unbilled: true},
+		Resources: []api.Resource{}, CreatedAt: draft.Now, UpdatedAt: draft.Now,
 	}
 	return nil
 }

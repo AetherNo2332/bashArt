@@ -281,3 +281,29 @@ func TestApply_CompleteKeepsSettleErrorWhenOrderIsNotSettled(t *testing.T) {
 		t.Fatalf("finishCalls = %d, want 0 when the order is not settled", store.finishCalls)
 	}
 }
+
+func TestApply_UnbilledControlLeaseNeverTouchesBilling(t *testing.T) {
+	svc, store, billing, _ := execFixture()
+	store.task.Unbilled = true
+	store.task.BillingOrderID = ""
+	if err := svc.Apply(context.Background(), Command{
+		Kind: "complete", TaskID: "task-1", WorkerID: "worker-1",
+		Completion: api.Completion{Status: "succeeded"},
+	}); err != nil {
+		t.Fatalf("unbilled complete: %v", err)
+	}
+	if store.finishCalls != 1 {
+		t.Fatalf("unbilled finish calls = %d", store.finishCalls)
+	}
+	if billing.settled != 0 || billing.running != 0 {
+		t.Fatalf("unbilled lease touched billing: settle=%d running=%d", billing.settled, billing.running)
+	}
+	if err := svc.Apply(context.Background(), Command{
+		Kind: "accepted", TaskID: "task-1", WorkerID: "worker-1", ProviderRequestID: "provider-1",
+	}); err != nil {
+		t.Fatalf("unbilled accepted: %v", err)
+	}
+	if billing.running != 0 || store.markAccepted != 1 {
+		t.Fatalf("unbilled accepted touched billing=%d markAccepted=%d", billing.running, store.markAccepted)
+	}
+}

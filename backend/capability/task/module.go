@@ -74,6 +74,13 @@ func (m *Module) SubmitForPrincipal(ctx context.Context, principal api.Principal
 	return m.intake.Submit(ctx, principal, submission)
 }
 
+// SubmitControlLease is the explicit generic non-billing control lease path.
+// The injected preparer must declare the plan unbilled; no billing order is
+// created, reserved, settled or refunded.
+func (m *Module) SubmitControlLease(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error) {
+	return m.intake.SubmitControlLease(ctx, principal, submission)
+}
+
 // QuoteTask prices a prospective submission without writing a task or an order.
 func (m *Module) QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.Quote, error) {
 	return m.intake.Quote(ctx, principal, target, intent)
