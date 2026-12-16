@@ -33,6 +33,7 @@ type service interface {
 	SavePrompt(ctx context.Context, caller api.Caller, req api.SavePromptRequest) (api.Version, error)
 	BindReferences(ctx context.Context, caller api.Caller, req api.BindReferencesRequest) ([]api.ReferenceBinding, error)
 	RecordCut(ctx context.Context, caller api.Caller, req api.RecordCutRequest) (api.Cut, error)
+	ComposeEpisode(ctx context.Context, caller api.Caller, workID, episodeID string) (api.Cut, error)
 	AdvanceEpisode(ctx context.Context, caller api.Caller, req api.AdvanceEpisodeRequest) (api.Episode, error)
 	ConfirmEpisode(ctx context.Context, caller api.Caller, req api.ConfirmRequest) (api.Confirmation, api.Episode, error)
 	StartWork(ctx context.Context, caller api.Caller, workID string) (api.Work, error)
@@ -46,6 +47,7 @@ type service interface {
 	RetryShot(ctx context.Context, caller api.Caller, workID, shotID string) (api.Job, error)
 	RetryJob(ctx context.Context, caller api.Caller, workID, jobID string) (api.Job, error)
 	ReconcileWork(ctx context.Context, caller api.Caller, workID string) ([]api.JobResultOutcome, error)
+	AdvanceWork(ctx context.Context, caller api.Caller, workID string) (api.WorkAdvance, error)
 	StartExport(ctx context.Context, caller api.Caller, manifest api.PackageManifest) (api.Package, error)
 	GetPackage(ctx context.Context, caller api.Caller, packageID string) (api.Package, error)
 	ListPackages(ctx context.Context, caller api.Caller, workID string) ([]api.Package, error)
@@ -97,6 +99,7 @@ func (h *Handler) routes() {
 	m.HandleFunc("POST /api/drama/works/{workID}/shots/{shotID}/prompt", h.savePrompt)
 	m.HandleFunc("POST /api/drama/works/{workID}/shots/{shotID}/references", h.bindReferences)
 	m.HandleFunc("POST /api/drama/works/{workID}/episodes/{episodeID}/cuts", h.recordCut)
+	m.HandleFunc("POST /api/drama/works/{workID}/episodes/{episodeID}/compose", h.composeEpisode)
 	m.HandleFunc("POST /api/drama/works/{workID}/episodes/{episodeID}/advance", h.advanceEpisode)
 	m.HandleFunc("POST /api/drama/works/{workID}/episodes/{episodeID}/confirm", h.confirmEpisode)
 	m.HandleFunc("POST /api/drama/works/{workID}/episodes/{episodeID}/restart", h.restartEpisode)
@@ -107,6 +110,7 @@ func (h *Handler) routes() {
 	m.HandleFunc("POST /api/drama/works/{workID}/jobs", h.enqueueJob)
 	m.HandleFunc("POST /api/drama/works/{workID}/dispatch", h.dispatch)
 	m.HandleFunc("POST /api/drama/works/{workID}/reconcile", h.reconcile)
+	m.HandleFunc("POST /api/drama/works/{workID}/advance", h.advanceWork)
 	m.HandleFunc("POST /api/drama/works/{workID}/jobs/{jobID}/result", h.applyJobResult)
 	m.HandleFunc("POST /api/drama/works/{workID}/jobs/{jobID}/retry", h.retryJob)
 	m.HandleFunc("POST /api/drama/works/{workID}/shots/{shotID}/retry", h.retryShot)
@@ -405,6 +409,15 @@ func (h *Handler) recordCut(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusCreated, out, err)
 }
 
+func (h *Handler) composeEpisode(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.caller(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.service.ComposeEpisode(r.Context(), caller, r.PathValue("workID"), r.PathValue("episodeID"))
+	respond(w, http.StatusCreated, out, err)
+}
+
 func (h *Handler) advanceEpisode(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.caller(w, r)
 	if !ok {
@@ -511,6 +524,15 @@ func (h *Handler) reconcile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := h.service.ReconcileWork(r.Context(), caller, r.PathValue("workID"))
+	respond(w, http.StatusOK, out, err)
+}
+
+func (h *Handler) advanceWork(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.caller(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.service.AdvanceWork(r.Context(), caller, r.PathValue("workID"))
 	respond(w, http.StatusOK, out, err)
 }
 

@@ -98,12 +98,21 @@ type TaskHandle struct {
 	Status  string
 }
 
-// TaskResource is one produced resource reported by a task snapshot.
+// TaskResource is one produced resource reported by a task snapshot. ID, Kind,
+// Role and Name are the raw task-snapshot projection. For a media output that
+// should become a Drama cut the Task adapter also resolves the produced
+// resource through capability/assets and fills ResourceID (defaults to ID when
+// empty), AssetID, AssetVersion and DurationMillis; Text carries a text output.
 type TaskResource struct {
-	ID   string
-	Kind string
-	Role string
-	Name string
+	ID             string
+	Kind           string
+	Role           string
+	Name           string
+	ResourceID     string
+	AssetID        string
+	AssetVersion   int
+	DurationMillis int64
+	Text           string
 }
 
 // TaskView is the subset of a task snapshot Drama needs for reconciliation.
@@ -171,6 +180,45 @@ type MediaProbe struct {
 // complete. Missing readable media must never be reported as a finished cut.
 type MediaReader interface {
 	Readable(ctx context.Context, ownerUserID, resourceID string) (MediaProbe, error)
+}
+
+// RenderClip is one current shot clip in episode order.
+type RenderClip struct {
+	ShotID         string
+	Index          int
+	AssetID        string
+	AssetVersion   int
+	ResourceID     string
+	DurationMillis int64
+}
+
+// RenderRequest asks the injected render executor to compose the current shot
+// clips of one episode into its final cut.
+type RenderRequest struct {
+	Caller               Caller
+	OwnerUserID          string
+	WorkID               string
+	EpisodeID            string
+	AspectRatio          string
+	OutputName           string
+	Clips                []RenderClip
+	TargetDurationMillis int64
+}
+
+// RenderResult is the final media produced by the render executor. The domain
+// checks MediaReader.Readable before the final cut is recorded.
+type RenderResult struct {
+	AssetID        string
+	AssetVersion   int
+	ResourceID     string
+	DurationMillis int64
+	Bytes          int64
+}
+
+// Renderer is the real final-cut composition seam. A missing or failed real
+// executor is reported as ErrUnavailable; Drama never fabricates a final cut.
+type Renderer interface {
+	Render(ctx context.Context, req RenderRequest) (RenderResult, error)
 }
 
 // ExportAssetRef is one authorized asset reference in an export manifest.
@@ -291,6 +339,7 @@ type Deps struct {
 	Wallet   WalletReader
 	Assets   AssetCatalog
 	Media    MediaReader
+	Renderer Renderer
 	Packager Packager
 	Now      func() time.Time
 	NewID    func() (string, error)

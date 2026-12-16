@@ -127,6 +127,37 @@ func (s *S) InsertSubmitted(ctx context.Context, txn tx.Tx, draft api.Draft) err
 		strings.TrimSpace(draft.KeyHash) == "" || strings.TrimSpace(draft.Fingerprint) == "" {
 		return fmt.Errorf("%w: draft task id, order id, key hash and fingerprint are required", api.ErrInvalid)
 	}
+	if draft.Prepared.Unbilled {
+		return fmt.Errorf("%w: an unbilled control plan requires InsertControlTask", api.ErrInvalid)
+	}
+	authorized := draft.Prepared.ChargeMicrocredits
+	if draft.Prepared.Reserve.Microcredits > 0 {
+		authorized = draft.Prepared.Reserve.Microcredits
+	}
+	if authorized <= 0 {
+		return fmt.Errorf("%w: a paid task requires a positive authorized charge", api.ErrInvalid)
+	}
+	return s.insertTaskRows(ctx, txn, draft, "order", draft.OrderID, authorized)
+}
+
+// InsertControlTask writes an explicitly unbilled control lease task in one
+// store-owned transaction. It never creates a billing order and never calls
+// Billing: the plan must be marked Unbilled and carry no price or reservation.
+func (s *S) InsertControlTask(ctx context.Context, draft api.Draft) error {
+	if strings.TrimSpace(draft.TaskID) == "" || strings.TrimSpace(draft.KeyHash) == "" ||
+		strings.TrimSpace(draft.Fingerprint) == "" {
+		return fmt.Errorf("%w: control draft task id, key hash and fingerprint are required", api.ErrInvalid)
+	}
+	if draft.OrderID != "" || !draft.Prepared.Unbilled || draft.Prepared.ChargeMicrocredits != 0 ||
+		draft.Prepared.Reserve.Microcredits != 0 {
+		return fmt.Errorf("%w: a control lease must be unbilled and carry no order or price", api.ErrInvalid)
+	}
+	return s.db.Atomic(ctx, func(txn tx.Tx) error {
+		return s.insertTaskRows(ctx, txn, draft, "none", "", 0)
+	})
+}
+
+func (s *S) insertTaskRows(ctx context.Context, txn tx.Tx, draft api.Draft, billingKind, orderID string, authorized int64) error {
 	// The binding is written from the minted control grant, never from a
 	// default subject or the principal's capability list. Missing fields fail
 	// closed before a single row is attempted.
@@ -155,19 +186,16 @@ func (s *S) InsertSubmitted(ctx context.Context, txn tx.Tx, draft api.Draft) err
 	if strings.TrimSpace(idempotencyID) == "" {
 		return errors.New("task/store: minted empty idempotency id")
 	}
-	authorized := draft.Prepared.ChargeMicrocredits
-	if draft.Prepared.Reserve.Microcredits > 0 {
-		authorized = draft.Prepared.Reserve.Microcredits
-	}
+	maxChargeSet := billingKind != "none"
 
 	if _, err := txn.Exec(ctx, s.sql(`INSERT INTO tasks
 (id, owner_kind, user_id, target_kind, target_id, consumer_kind, grant_id, grant_subject, control_epoch,
  workbench_kind, application, business_ref, authorized_charge_microcredits, type, capability, model, protocol,
  status, stage, progress, operation, logical_model_id, logical_model_revision_id, route_id, channel_model_id,
- channel_id, route_run, billing_order_id, provider_request_id, provider_cancel_status, media_recovery_json,
+ channel_id, route_run, billing_order_id, billing_kind, provider_request_id, provider_cancel_status, media_recovery_json,
  input_json, plan_json, result_json, error_text, poll_state_json, lease_owner, lease_expires_at, attempts,
  created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued', 0, ?, ?, ?, ?, ?, ?, 0, ?, '', '', '',
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued', 0, ?, ?, ?, ?, ?, ?, 0, ?, ?, '', '', '',
  ?, ?, '', '', '', '', NULL, 0, ?, ?)`),
 		draft.TaskID, draft.Principal.OwnerKind, draft.Principal.UserID,
 		draft.Submission.Target.Kind, draft.Submission.Target.ID, draft.Submission.ConsumerKind,
@@ -176,7 +204,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued', 0
 		authorized, draft.Prepared.TaskType, draft.Prepared.Capability,
 		draft.Prepared.Model, draft.Prepared.Protocol, draft.Prepared.Operation,
 		draft.Prepared.LogicalModelID, draft.Prepared.LogicalModelRevisionID, draft.Prepared.RouteID,
-		draft.Prepared.ChannelModelID, draft.Prepared.ChannelID, draft.OrderID,
+		draft.Prepared.ChannelModelID, draft.Prepared.ChannelID, orderID, billingKind,
 		draft.Prepared.InputJSON, draft.Prepared.PlanJSON, stamp(now), stamp(now)); err != nil {
 		return fmt.Errorf("task/store: insert task: %w", err)
 	}
@@ -198,7 +226,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		draft.Principal.OwnerKind, draft.Principal.UserID, draft.Submission.ConsumerKind,
 		draft.Submission.Target.Kind, draft.Submission.Target.ID, draft.Principal.Actor,
 		draft.Submission.ClientID, draft.Submission.OperationID, draft.Submission.Application,
-		draft.Submission.BusinessRef, true, authorized, stamp(now)); err != nil {
+		draft.Submission.BusinessRef, maxChargeSet, authorized, stamp(now)); err != nil {
 		return fmt.Errorf("task/store: insert idempotency: %w", err)
 	}
 	return nil
@@ -208,8 +236,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 func (s *S) ReadTask(ctx context.Context, taskID string) (api.TaskSnapshot, error) {
 	rows, err := s.db.Query(ctx, s.sql(`SELECT id, user_id, type, consumer_kind, target_kind, target_id,
  workbench_kind, application, business_ref, status, stage, progress, attempts, provider_request_id,
- error_text, result_json, billing_order_id, created_at, updated_at, COALESCE(completed_at, ''),
- COALESCE(cancel_requested_at, ''), cancel_reason, provider_cancel_status
+ error_text, result_json, billing_order_id, billing_kind, created_at, updated_at, COALESCE(completed_at, ''),
+ COALESCE(cancel_requested_at, ''), cancel_reason, provider_cancel_status, delivery_state,
+ delivery_attempts, delivery_last_error
 FROM tasks WHERE id = ?`), taskID)
 	if err != nil {
 		return api.TaskSnapshot{}, fmt.Errorf("task/store: read task: %w", err)
@@ -222,16 +251,18 @@ FROM tasks WHERE id = ?`), taskID)
 		return api.TaskSnapshot{}, api.ErrNotFound
 	}
 	var (
-		snap                                            api.TaskSnapshot
-		progress, attempts                              int
-		providerRequestID, errText, resultJSON          string
-		createdRaw, updatedRaw, completedRaw, cancelRaw string
+		snap                                                api.TaskSnapshot
+		progress, attempts, deliveryAttempts                int
+		providerRequestID, errText, resultJSON, billingKind string
+		createdRaw, updatedRaw, completedRaw, cancelRaw     string
+		deliveryState, deliveryLastError                    string
 	)
 	if err := rows.Scan(&snap.ID, &snap.UserID, &snap.Type, &snap.ConsumerKind, &snap.TargetKind,
 		&snap.TargetID, &snap.WorkbenchKind, &snap.Application, &snap.BusinessRef,
 		&snap.Execution.Status, &snap.Execution.Stage, &progress, &attempts, &providerRequestID,
-		&errText, &resultJSON, &snap.Billing.OrderID, &createdRaw, &updatedRaw, &completedRaw,
-		&cancelRaw, &snap.Execution.CancelReason, &snap.Execution.ProviderCancelStatus); err != nil {
+		&errText, &resultJSON, &snap.Billing.OrderID, &billingKind, &createdRaw, &updatedRaw, &completedRaw,
+		&cancelRaw, &snap.Execution.CancelReason, &snap.Execution.ProviderCancelStatus,
+		&deliveryState, &deliveryAttempts, &deliveryLastError); err != nil {
 		return api.TaskSnapshot{}, fmt.Errorf("task/store: read task: %w", err)
 	}
 	if err := rows.Err(); err != nil {
@@ -241,6 +272,10 @@ FROM tasks WHERE id = ?`), taskID)
 	snap.Execution.Attempts = attempts
 	snap.Execution.ProviderRequestID = providerRequestID
 	snap.Execution.Error = errText
+	snap.Execution.Unbilled = billingKind == "none"
+	snap.Execution.DeliveryState = deliveryState
+	snap.Execution.DeliveryAttempts = deliveryAttempts
+	snap.Execution.DeliveryLastError = deliveryLastError
 	if snap.Execution.CancelRequestedAt, err = parseStamp(cancelRaw); err != nil {
 		return api.TaskSnapshot{}, err
 	}
@@ -270,7 +305,7 @@ FROM tasks WHERE id = ?`), taskID)
 }
 
 const executionColumns = `t.id, t.user_id, t.owner_kind, t.capability, t.operation, t.model, t.protocol, t.channel_id,
- t.input_json, t.plan_json, t.billing_order_id, t.provider_request_id, t.consumer_kind, t.target_kind,
+ t.input_json, t.plan_json, t.billing_order_id, t.billing_kind, t.provider_request_id, t.consumer_kind, t.target_kind,
  t.target_id, t.type, t.business_ref, t.grant_id, b.grant_subject, b.capabilities_json, b.grant_expires_at, b.epoch,
  t.control_epoch, t.lease_owner, COALESCE(t.lease_expires_at, ''), t.status, t.stage, t.attempts,
  t.authorized_charge_microcredits, COALESCE(t.cancel_requested_at, ''), t.cancel_reason, t.provider_cancel_status`
@@ -279,10 +314,11 @@ func scanExecution(scanner interface{ Scan(...any) error }) (api.ExecutionTask, 
 	var (
 		task                                  api.ExecutionTask
 		grantExpires, leaseExpires, cancelRaw string
+		billingKind                           string
 	)
 	if err := scanner.Scan(&task.TaskID, &task.UserID, &task.OwnerKind, &task.Capability,
 		&task.Operation, &task.Model, &task.Protocol, &task.ChannelID, &task.InputJSON, &task.PlanJSON,
-		&task.BillingOrderID, &task.ProviderRequestID, &task.ConsumerKind, &task.TargetKind,
+		&task.BillingOrderID, &billingKind, &task.ProviderRequestID, &task.ConsumerKind, &task.TargetKind,
 		&task.TargetID, &task.TaskType, &task.BusinessRef, &task.GrantID, &task.GrantSubject, &task.CapabilitiesJSON, &grantExpires,
 		&task.BindingEpoch, &task.TaskEpoch, &task.LeaseOwner, &leaseExpires, &task.Status,
 		&task.Stage, &task.Attempts, &task.AuthorizedMicrocredits, &cancelRaw, &task.CancelReason,
@@ -299,6 +335,7 @@ func scanExecution(scanner interface{ Scan(...any) error }) (api.ExecutionTask, 
 	if task.CancelRequestedAt, err = parseStamp(cancelRaw); err != nil {
 		return api.ExecutionTask{}, err
 	}
+	task.Unbilled = billingKind == "none"
 	return task, nil
 }
 
@@ -352,7 +389,7 @@ FROM tasks t JOIN task_control_bindings b ON b.task_id = t.id
  AND b.consumer_kind = t.consumer_kind AND b.grant_id = t.grant_id
 WHERE t.consumer_kind = ?
  AND t.owner_kind = 'user'
- AND t.billing_order_id <> ''
+ AND (t.billing_kind = 'none' OR t.billing_order_id <> '')
  AND b.epoch = t.control_epoch AND b.epoch > 0
  AND ` + s.timeAfter("b.grant_expires_at") + `
  AND (t.status = 'queued' OR (t.status = 'running' AND t.lease_expires_at IS NOT NULL AND ` + s.timeBefore("t.lease_expires_at") + `))`
@@ -383,7 +420,8 @@ WHERE t.consumer_kind = ?
 				if task.BindingEpoch != task.TaskEpoch || task.BindingEpoch <= 0 {
 					continue
 				}
-				if !task.GrantExpiresAt.After(now) || task.OwnerKind != "user" || strings.TrimSpace(task.BillingOrderID) == "" {
+				if !task.GrantExpiresAt.After(now) || task.OwnerKind != "user" ||
+					(!task.Unbilled && strings.TrimSpace(task.BillingOrderID) == "") {
 					continue
 				}
 				copy := task
@@ -631,17 +669,21 @@ func (s *S) FinishTask(ctx context.Context, taskID, workerID string, epoch int64
 	}
 	query := `UPDATE tasks SET status = ?, stage = ?, progress = ` + progressExpr + `,
  result_json = ?, error_text = ?, completed_at = ?, lease_owner = '', lease_expires_at = NULL, updated_at = ?,
- provider_succeeded = ?, result_persist_failed = ?
+ provider_succeeded = ?, result_persist_failed = ?,
+ delivery_state = 'pending', delivery_attempts = 0, delivery_next_attempt_at = ?, delivery_lease_owner = '',
+ delivery_lease_expires_at = NULL, delivery_last_error = '', delivered_at = ''
  WHERE id = ? AND lease_owner = ? AND control_epoch = ? AND status = 'running'`
-	affected, err := s.db.Exec(ctx, s.sql(query), status, stage, resultJSON, errorText,
-		stamp(now), stamp(now), providerSucceeded, resultPersistenceFailed, taskID, workerID, epoch)
-	if err != nil {
-		return fmt.Errorf("task/store: finish task: %w", err)
-	}
-	if affected == 0 {
-		return api.ErrLeaseLost
-	}
-	return nil
+	return s.db.Atomic(ctx, func(txn tx.Tx) error {
+		affected, err := txn.Exec(ctx, s.sql(query), status, stage, resultJSON, errorText,
+			stamp(now), stamp(now), providerSucceeded, resultPersistenceFailed, stamp(now), taskID, workerID, epoch)
+		if err != nil {
+			return fmt.Errorf("task/store: finish task: %w", err)
+		}
+		if affected == 0 {
+			return api.ErrLeaseLost
+		}
+		return nil
+	})
 }
 
 // ReleaseLease returns a failed fence to the queue and invalidates the old
@@ -709,9 +751,11 @@ SET status = 'canceled', stage = 'canceled', completed_at = ?, updated_at = ?,
     error_text = ?, control_epoch = control_epoch + 1, lease_owner = '', lease_expires_at = NULL,
     cancel_requested_at = CASE WHEN cancel_requested_at = '' THEN ? ELSE cancel_requested_at END,
     cancel_reason = CASE WHEN cancel_reason = '' THEN ? ELSE cancel_reason END,
-    cancel_requested_by = CASE WHEN cancel_requested_by = '' THEN ? ELSE cancel_requested_by END
+    cancel_requested_by = CASE WHEN cancel_requested_by = '' THEN ? ELSE cancel_requested_by END,
+    delivery_state = 'pending', delivery_attempts = 0, delivery_next_attempt_at = ?, delivery_lease_owner = '',
+    delivery_lease_expires_at = NULL, delivery_last_error = '', delivered_at = ''
 WHERE id = ? AND status = ? AND control_epoch = ?`),
-			stamp(now), stamp(now), errorText, stamp(now), errorText, actor, taskID, fromStatus, epoch)
+			stamp(now), stamp(now), errorText, stamp(now), errorText, actor, stamp(now), taskID, fromStatus, epoch)
 		if err != nil {
 			return fmt.Errorf("task/store: finish canceled: %w", err)
 		}
@@ -869,6 +913,95 @@ func (s *S) ListInFlightByTarget(ctx context.Context, userID, targetKind, target
 		out = append(out, snapshot)
 	}
 	return out, nil
+}
+
+// ListDueDeliveries returns pending terminal-result deliveries whose lease is
+// free or expired and whose next attempt is due. Delivery rows live on the
+// task row itself; the terminal write enqueues them in the same transaction.
+func (s *S) ListDueDeliveries(ctx context.Context, now time.Time, limit int) ([]api.TaskSnapshot, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	nowStamp := stamp(now)
+	rows, err := s.db.Query(ctx, s.sql(`SELECT id FROM tasks
+ WHERE delivery_state = 'pending'
+   AND (delivery_lease_expires_at IS NULL OR delivery_lease_expires_at = '' OR `+s.timeBefore("delivery_lease_expires_at")+`)
+   AND (delivery_next_attempt_at = '' OR NOT (`+s.timeAfter("delivery_next_attempt_at")+`))
+ ORDER BY delivery_next_attempt_at, id LIMIT ?`), nowStamp, nowStamp, limit)
+	if err != nil {
+		return nil, fmt.Errorf("task/store: list due deliveries: %w", err)
+	}
+	ids := make([]string, 0, limit)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("task/store: list due deliveries scan: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("task/store: list due deliveries: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("task/store: list due deliveries close: %w", err)
+	}
+	out := make([]api.TaskSnapshot, 0, len(ids))
+	for _, id := range ids {
+		snapshot, err := s.ReadTask(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("task/store: list due deliveries read %s: %w", id, err)
+		}
+		out = append(out, snapshot)
+	}
+	return out, nil
+}
+
+// ClaimDelivery takes the delivery lease for one pending task. A lost lease or
+// another dispatcher holding it answers false; there is no double delivery
+// claim without an expiry.
+func (s *S) ClaimDelivery(ctx context.Context, taskID, workerID string, now time.Time, lease time.Duration) (bool, error) {
+	nowStamp := stamp(now)
+	affected, err := s.db.Exec(ctx, s.sql(`UPDATE tasks
+SET delivery_lease_owner = ?, delivery_lease_expires_at = ?, updated_at = ?
+WHERE id = ? AND delivery_state = 'pending'
+  AND (delivery_lease_expires_at IS NULL OR delivery_lease_expires_at = '' OR `+s.timeBefore("delivery_lease_expires_at")+`)`),
+		workerID, stamp(now.Add(lease)), nowStamp, taskID, nowStamp)
+	if err != nil {
+		return false, fmt.Errorf("task/store: claim delivery: %w", err)
+	}
+	return affected > 0, nil
+}
+
+// MarkDelivered completes one delivery lease exactly once. Repeated calls or a
+// stale lease change nothing (false).
+func (s *S) MarkDelivered(ctx context.Context, taskID, workerID string, now time.Time) (bool, error) {
+	affected, err := s.db.Exec(ctx, s.sql(`UPDATE tasks
+SET delivery_state = 'delivered', delivered_at = ?, delivery_lease_owner = '',
+    delivery_lease_expires_at = NULL, delivery_last_error = '', updated_at = ?
+WHERE id = ? AND delivery_lease_owner = ? AND delivery_state = 'pending'`),
+		stamp(now), stamp(now), taskID, workerID)
+	if err != nil {
+		return false, fmt.Errorf("task/store: mark delivered: %w", err)
+	}
+	return affected > 0, nil
+}
+
+// RecordDeliveryFailure releases the delivery lease, counts the attempt and
+// schedules the next due time. At the configured attempt ceiling the state
+// becomes "failed" so an unknown consumer or a permanently failing sink stays
+// inspectable instead of retrying forever.
+func (s *S) RecordDeliveryFailure(ctx context.Context, taskID, workerID, state, lastError string, next, now time.Time) (bool, error) {
+	affected, err := s.db.Exec(ctx, s.sql(`UPDATE tasks
+SET delivery_state = ?, delivery_attempts = delivery_attempts + 1, delivery_next_attempt_at = ?,
+    delivery_last_error = ?, delivery_lease_owner = '', delivery_lease_expires_at = NULL, updated_at = ?
+WHERE id = ? AND delivery_lease_owner = ? AND delivery_state = 'pending'`),
+		state, stamp(next), lastError, stamp(now), taskID, workerID)
+	if err != nil {
+		return false, fmt.Errorf("task/store: record delivery failure: %w", err)
+	}
+	return affected > 0, nil
 }
 
 // sqlDB adapts *sql.DB to the neutral store port. It is local by design:

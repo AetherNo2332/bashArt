@@ -111,8 +111,9 @@ func validate(task api.ExecutionTask, workerID string, now time.Time) error {
 	if task.OwnerKind != "user" || strings.TrimSpace(task.UserID) == "" {
 		return fmt.Errorf("%w: owner binding is incomplete", api.ErrLeaseInvalid)
 	}
+	billingBinding := strings.TrimSpace(task.BillingOrderID) != "" || task.Unbilled
 	if strings.TrimSpace(task.TargetKind) == "" || strings.TrimSpace(task.TargetID) == "" ||
-		strings.TrimSpace(task.ConsumerKind) == "" || strings.TrimSpace(task.BillingOrderID) == "" {
+		strings.TrimSpace(task.ConsumerKind) == "" || !billingBinding {
 		return fmt.Errorf("%w: target, consumer or billing binding is incomplete", api.ErrLeaseInvalid)
 	}
 	if strings.TrimSpace(task.GrantID) == "" || strings.TrimSpace(task.GrantSubject) == "" ||
@@ -161,8 +162,10 @@ func (t *T) Apply(ctx context.Context, command Command) error {
 		if strings.TrimSpace(command.ProviderRequestID) == "" {
 			return fmt.Errorf("%w: provider request id is required", api.ErrInvalid)
 		}
-		if err := t.billing.MarkRunning(ctx, lease.BillingOrderID, command.ProviderRequestID); err != nil {
-			return err
+		if lease.BillingOrderID != "" {
+			if err := t.billing.MarkRunning(ctx, lease.BillingOrderID, command.ProviderRequestID); err != nil {
+				return err
+			}
 		}
 		return t.store.MarkAccepted(ctx, command.TaskID, command.WorkerID, command.ProviderRequestID, lease.Epoch, now)
 
@@ -179,17 +182,21 @@ func (t *T) Apply(ctx context.Context, command Command) error {
 			usage.CacheWriteTokens < 0 || usage.ActualDurationMillis < 0 {
 			return fmt.Errorf("%w: usage counters must be non-negative", api.ErrInvalid)
 		}
-		// Billing prices the measured usage against the reserved snapshot and
-		// owns any difference refund. Task never sends or injects an amount.
-		if err := t.billing.Settle(ctx, lease.BillingOrderID, usage); err != nil {
-			// Recovery window: a previous attempt may have settled the order
-			// and then lost the task write (process death, expired lease). The
-			// order is the money authority: when it is already settled, never
-			// settle again and never refund; converge the task to succeeded.
-			if order, orderErr := t.billing.Order(ctx, lease.BillingOrderID); orderErr == nil && order.Status == "settled" {
-				return t.store.FinishTask(ctx, command.TaskID, command.WorkerID, lease.Epoch, completion, now)
+		// An unbilled control lease has no billing order: its terminal write
+		// never touches Billing (no reserve, settle or refund exists).
+		if lease.BillingOrderID != "" {
+			// Billing prices the measured usage against the reserved snapshot and
+			// owns any difference refund. Task never sends or injects an amount.
+			if err := t.billing.Settle(ctx, lease.BillingOrderID, usage); err != nil {
+				// Recovery window: a previous attempt may have settled the order
+				// and then lost the task write (process death, expired lease). The
+				// order is the money authority: when it is already settled, never
+				// settle again and never refund; converge the task to succeeded.
+				if order, orderErr := t.billing.Order(ctx, lease.BillingOrderID); orderErr == nil && order.Status == "settled" {
+					return t.store.FinishTask(ctx, command.TaskID, command.WorkerID, lease.Epoch, completion, now)
+				}
+				return err
 			}
-			return err
 		}
 		return t.store.FinishTask(ctx, command.TaskID, command.WorkerID, lease.Epoch, completion, now)
 

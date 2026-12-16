@@ -182,9 +182,8 @@ func sameReportContent(existing, incoming api.CritiqueReport) bool {
 	if incoming.Version != 0 && incoming.Version != existing.Version {
 		return false
 	}
-	if !incoming.CreatedAt.IsZero() && !existing.CreatedAt.Equal(incoming.CreatedAt) {
-		return false
-	}
+	// CreatedAt is the append timestamp of the first writer; a replay of the
+	// same job may carry a later clock reading and still names the same report.
 	return true
 }
 

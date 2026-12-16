@@ -628,7 +628,17 @@ func TestAdminMarkRunning_AuditFailureRollsBack(t *testing.T) {
 func TestAdminSettle_WritesAuditInSameTx(t *testing.T) {
 	ctx := context.Background()
 	f := newAdminAuditFixture(t, 1000)
-	order := reserveOrder(t, f.module, "admin-usage-settle", 500, 1)
+	// Every token tier the usage consumes must carry a frozen price: zero is a
+	// missing price, not a free tier.
+	order, err := f.module.Reserve(ctx, billingapi.ReserveRequest{
+		UserID: "user-1", Capability: "text", IdempotencyKey: "admin-usage-settle",
+		Microcredits: bigOf(500), InputTokenPriceMicrocredits: bigOf(1),
+		OutputTokenPriceMicrocredits: bigOf(1), CachedTokenPriceMicrocredits: bigOf(1),
+		CacheWriteTokenPriceMicrocredits: bigOf(1),
+	})
+	if err != nil {
+		t.Fatalf("seed reserve: %v", err)
+	}
 	if _, err := f.module.MarkRunning(ctx, order.ID, "provider-req-1"); err != nil {
 		t.Fatalf("seed mark running: %v", err)
 	}
@@ -644,9 +654,9 @@ func TestAdminSettle_WritesAuditInSameTx(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admin usage settle: %v", err)
 	}
-	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 200 ||
-		settled.RefundedMicrocredits.Int64() != 300 || !settled.UsageAvailable {
-		t.Fatalf("order after admin usage settle = %+v, want settled at 200 with 300 refunded", settled)
+	if settled.Status != "settled" || settled.ActualMicrocredits.Int64() != 210 ||
+		settled.RefundedMicrocredits.Int64() != 290 || !settled.UsageAvailable {
+		t.Fatalf("order after admin usage settle = %+v, want settled at 210 with 290 refunded", settled)
 	}
 	entry := onlyAuditEntry(t, f.audit)
 	requireAdminOrderAudit(t, entry, adminUsageSettleAction, "admin-1", order.ID)
@@ -668,14 +678,14 @@ func TestAdminSettle_WritesAuditInSameTx(t *testing.T) {
 		order.ID); got != 2 {
 		t.Fatalf("settle and settle-refund ledger rows = %d, want 2", got)
 	}
-	if available, reserved := atomicAccount(t, f.s, "user-1"); available != 800 || reserved != 0 {
-		t.Fatalf("account after admin usage settle = %d/%d, want 800/0", available, reserved)
+	if available, reserved := atomicAccount(t, f.s, "user-1"); available != 790 || reserved != 0 {
+		t.Fatalf("account after admin usage settle = %d/%d, want 790/0", available, reserved)
 	}
 	requireAuditRows(t, f.s, 1)
 
 	// Same-actual replay of a settled order is a no-op: no second audit row.
 	replay, err := f.module.AdminSettle(ctx, "admin-1", usage)
-	if err != nil || replay.Status != "settled" || replay.ActualMicrocredits.Int64() != 200 {
+	if err != nil || replay.Status != "settled" || replay.ActualMicrocredits.Int64() != 210 {
 		t.Fatalf("admin usage settle replay = %+v err=%v, want the stored settled order", replay, err)
 	}
 	if got := len(f.audit.Entries()); got != 1 {

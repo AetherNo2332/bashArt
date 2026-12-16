@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/task/api"
+	internalrules "bashart/backend/capability/task/intake/internal"
 	"bashart/backend/foundation/tx"
 )
 
@@ -46,6 +47,15 @@ func (s *fakeStore) InsertSubmitted(_ context.Context, txn tx.Tx, draft api.Draf
 	s.inserts++
 	s.lastDraft = draft
 	s.lastTxn = txn
+	if s.insertErr != nil {
+		return s.insertErr
+	}
+	return nil
+}
+
+func (s *fakeStore) InsertControlTask(_ context.Context, draft api.Draft) error {
+	s.inserts++
+	s.lastDraft = draft
 	if s.insertErr != nil {
 		return s.insertErr
 	}
@@ -507,7 +517,100 @@ func TestTypeForCapability_IsSingleNamingRule(t *testing.T) {
 	if TypeForCapability("image") != "canvas_image" || TypeForCapability(" VIDEO ") != "canvas_video" {
 		t.Fatal("task type mapping drifted")
 	}
+	if TypeForCapability("agent.run") != "agent_run" || TypeForCapability("agent.model_step") != "agent_model_step" {
+		t.Fatal("frozen agent task type mapping drifted")
+	}
 	if TypeForCapability("custom") != "" {
 		t.Fatal("unknown capability must not receive a fabricated task type")
+	}
+}
+
+func controlSubmission() api.Submission {
+	return api.Submission{
+		Target: api.Target{Kind: "agent", ID: "user-1"}, ConsumerKind: "agent",
+		BusinessRef: "run-1", IdempotencyKey: "agent.run:run-1",
+		Intent: api.Intent{Capability: "agent.run"},
+	}
+}
+
+func controlPrepared() api.Prepared {
+	return api.Prepared{TaskType: "agent_run", Capability: "agent.run", Operation: "run",
+		InputJSON: `{"run_id":"run-1","options":{"note":"sk-secret-token-123"}}`, PlanJSON: `{"kind":"control_lease"}`,
+		Unbilled: true}
+}
+
+func TestSubmitControlLease_CommitsWithoutBillingAndRedactsSecrets(t *testing.T) {
+	f := intakeFixture(t)
+	f.prep.out = controlPrepared()
+	handle, err := f.svc.SubmitControlLease(context.Background(), intakePrincipal(), controlSubmission())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handle.TaskID == "" || handle.Status != "queued" || handle.OrderID != "" || handle.Replayed {
+		t.Fatalf("handle = %+v", handle)
+	}
+	if f.auth.calls != 1 || f.prep.calls != 1 || f.store.checkCalls != 1 || f.store.inserts != 1 || f.wake.calls != 1 {
+		t.Fatalf("calls auth=%d prep=%d check=%d inserts=%d wake=%d", f.auth.calls, f.prep.calls,
+			f.store.checkCalls, f.store.inserts, f.wake.calls)
+	}
+	if f.billing.reserveCalls != 0 || f.billing.thenCalls != 0 {
+		t.Fatalf("control lease reached billing: reserve=%d then=%d", f.billing.reserveCalls, f.billing.thenCalls)
+	}
+	draft := f.store.lastDraft
+	if draft.OrderID != "" || !draft.Prepared.Unbilled || draft.Prepared.Reserve.Microcredits != 0 {
+		t.Fatalf("control draft = %+v", draft)
+	}
+	if strings.Contains(draft.Prepared.InputJSON, "sk-secret-token-123") {
+		t.Fatalf("secret survived control lease redaction: %s", draft.Prepared.InputJSON)
+	}
+}
+
+func TestSubmitControlLease_RefusesPricedOrUndeclaredPlans(t *testing.T) {
+	t.Run("priced plan", func(t *testing.T) {
+		f := intakeFixture(t)
+		if _, err := f.svc.SubmitControlLease(context.Background(), intakePrincipal(), controlSubmission()); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("priced control plan err=%v", err)
+		}
+		if f.store.inserts != 0 || f.billing.reserveCalls != 0 || f.wake.calls != 0 {
+			t.Fatal("priced control plan wrote or billed")
+		}
+	})
+	t.Run("unbilled plan with a price", func(t *testing.T) {
+		f := intakeFixture(t)
+		prepared := controlPrepared()
+		prepared.ChargeMicrocredits = 5
+		f.prep.out = prepared
+		if _, err := f.svc.SubmitControlLease(context.Background(), intakePrincipal(), controlSubmission()); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("priced unbilled plan err=%v", err)
+		}
+		if f.store.inserts != 0 {
+			t.Fatal("plan carrying a price was inserted as a control lease")
+		}
+	})
+}
+
+func TestSubmit_RefusesUnbilledControlPlanOnPaidPath(t *testing.T) {
+	f := intakeFixture(t)
+	f.prep.out = controlPrepared()
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), controlSubmission()); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("unbilled plan on paid path err=%v", err)
+	}
+	if f.store.inserts != 0 || f.billing.reserveCalls != 0 || f.wake.calls != 0 {
+		t.Fatal("unbilled plan on paid path wrote or billed")
+	}
+}
+
+func TestValidateIntent_AgentCapabilities(t *testing.T) {
+	if err := internalrules.ValidateIntent(api.Intent{Capability: "agent.run"}); err != nil {
+		t.Fatalf("agent.run intent rejected: %v", err)
+	}
+	if err := internalrules.ValidateIntent(api.Intent{Capability: "agent.model_step", Model: "text-logical"}); err != nil {
+		t.Fatalf("agent.model_step intent rejected: %v", err)
+	}
+	if err := internalrules.ValidateIntent(api.Intent{Capability: "agent.model_step"}); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("agent.model_step without a model err=%v", err)
+	}
+	if err := internalrules.ValidateIntent(api.Intent{Capability: "custom"}); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("unknown capability err=%v", err)
 	}
 }

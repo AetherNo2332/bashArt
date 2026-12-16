@@ -13,6 +13,7 @@ import (
 // implements it, and api/contracttest exercises the same methods with fakes.
 type ControlPlane interface {
 	SubmitForPrincipal(ctx context.Context, principal Principal, submission Submission) (Handle, error)
+	SubmitControlLease(ctx context.Context, principal Principal, submission Submission) (Handle, error)
 	QuoteTask(ctx context.Context, principal Principal, target Target, intent Intent) (Quote, error)
 	Snapshot(ctx context.Context, principal Principal, taskID string) (TaskSnapshot, error)
 	CancelTask(ctx context.Context, principal Principal, taskID, reason string) (Handle, error)
@@ -117,6 +118,8 @@ type PrepareRequest struct {
 	References            []Reference    `json:"references,omitempty"`
 	Options               map[string]any `json:"options,omitempty"`
 	MaxChargeMicrocredits int64          `json:"max_charge_microcredits,omitempty"`
+	BusinessRef           string         `json:"business_ref,omitempty"`
+	OperationID           string         `json:"operation_id,omitempty"`
 }
 
 // ReserveSnapshot is the frozen billing reservation snapshot produced by
@@ -206,6 +209,11 @@ type Prepared struct {
 	ChargeMicrocredits     int64           `json:"charge_microcredits"`
 	MultiplierBPS          int64           `json:"multiplier_bps"`
 	Reserve                ReserveSnapshot `json:"reserve"`
+	// Unbilled marks an explicitly non-billing control lease plan. Only a
+	// trusted preparer may set it; SubmitControlLease consumes it and the paid
+	// submission path refuses it. Such a task has no billing order and never
+	// reserves, settles or refunds money.
+	Unbilled bool `json:"unbilled,omitempty"`
 }
 
 // Grant is the minted task control grant projection. Only its opaque id and
@@ -253,6 +261,10 @@ type Execution struct {
 	CancelRequestedAt    time.Time `json:"cancel_requested_at,omitempty"`
 	CancelReason         string    `json:"cancel_reason,omitempty"`
 	ProviderCancelStatus string    `json:"provider_cancel_status,omitempty"`
+	Unbilled             bool      `json:"unbilled,omitempty"`
+	DeliveryState        string    `json:"delivery_state,omitempty"`
+	DeliveryAttempts     int       `json:"delivery_attempts,omitempty"`
+	DeliveryLastError    string    `json:"delivery_last_error,omitempty"`
 }
 
 // Billing is the order projection joined into the task snapshot.
@@ -300,6 +312,7 @@ type ExecutionTask struct {
 	TargetID               string    `json:"target_id"`
 	TaskType               string    `json:"task_type"`
 	BusinessRef            string    `json:"business_ref,omitempty"`
+	Unbilled               bool      `json:"unbilled,omitempty"`
 	GrantID                string    `json:"grant_id"`
 	GrantSubject           string    `json:"grant_subject"`
 	CapabilitiesJSON       string    `json:"capabilities_json"`

@@ -72,13 +72,19 @@ func ValidateSubmission(s api.Submission) error {
 // ValidateIntent validates generation intent and the actor-supplied cost cap.
 func ValidateIntent(i api.Intent) error {
 	capability := strings.ToLower(strings.TrimSpace(i.Capability))
-	if capability != "text" && capability != "image" && capability != "video" && capability != "audio" {
+	if TypeForCapability(capability) == "" {
 		return fmt.Errorf("%w: capability %q is not supported", api.ErrInvalid, i.Capability)
 	}
-	if strings.TrimSpace(i.Model) == "" {
+	// A control lease (agent.run) is a non-billing execution lease: it has no
+	// model route and no generation prompt to freeze. The injected preparer
+	// still has to declare the plan unbilled explicitly.
+	if capability != "agent.run" && strings.TrimSpace(i.Model) == "" {
 		return fmt.Errorf("%w: logical model is required", api.ErrInvalid)
 	}
-	if strings.TrimSpace(i.Prompt) == "" && capability != "image" {
+	// agent.model_step carries its frozen request object in Options["request"];
+	// it does not carry a generation prompt.
+	if strings.TrimSpace(i.Prompt) == "" && capability != "image" &&
+		capability != "agent.model_step" && capability != "agent.run" {
 		return fmt.Errorf("%w: prompt is required", api.ErrInvalid)
 	}
 	if len(i.References) > 20 {
@@ -93,6 +99,22 @@ func ValidateIntent(i api.Intent) error {
 		return fmt.Errorf("%w: max_charge_microcredits must be non-negative", api.ErrInvalid)
 	}
 	return nil
+}
+
+// TypeForCapability is the single task-type naming rule. The legacy media
+// capabilities keep their canvas_* names; the two agent task families keep
+// the frozen names the agent worker scope matches verbatim.
+func TypeForCapability(capability string) string {
+	switch strings.ToLower(strings.TrimSpace(capability)) {
+	case "text", "image", "video", "audio":
+		return "canvas_" + strings.ToLower(strings.TrimSpace(capability))
+	case "agent.run":
+		return "agent_run"
+	case "agent.model_step":
+		return "agent_model_step"
+	default:
+		return ""
+	}
 }
 
 // KeyHash scopes an idempotency key to the authenticated user.
@@ -154,6 +176,15 @@ func redactValue(value any) any {
 		out := make(map[string]any, len(typed))
 		for key, child := range typed {
 			lower := strings.ToLower(key)
+			// max_output_tokens is a generation bound (a number), not a
+			// credential: the agent model-step request schema names it and a
+			// frozen step must keep it.
+			if lower == "max_output_tokens" {
+				if _, ok := child.(float64); ok {
+					out[key] = child
+					continue
+				}
+			}
 			if strings.Contains(lower, "password") || strings.Contains(lower, "secret") ||
 				strings.Contains(lower, "token") || strings.Contains(lower, "api_key") ||
 				strings.Contains(lower, "apikey") || lower == "authorization" || lower == "cookie" {

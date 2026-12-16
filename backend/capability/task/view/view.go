@@ -59,6 +59,13 @@ func (t *T) Snapshot(ctx context.Context, principal api.Principal, taskID string
 	if snapshot.Resources == nil {
 		snapshot.Resources = []api.Resource{}
 	}
+	if snapshot.Execution.Unbilled {
+		// A non-billing control lease has no order to join. Its snapshot keeps
+		// the execution facts and advertises no priced action.
+		snapshot.Billing = api.Billing{OrderID: "", Status: "none"}
+		snapshot.Actions = actionsFor(snapshot)
+		return snapshot, nil
+	}
 	if strings.TrimSpace(snapshot.Billing.OrderID) == "" {
 		return api.TaskSnapshot{}, fmt.Errorf("%w: task has no billing order", api.ErrBillingUnavailable)
 	}
@@ -103,7 +110,10 @@ func actionsFor(snapshot api.TaskSnapshot) []api.Action {
 	case "queued", "running":
 		actions = append(actions, api.Action{Name: "cancel", Enabled: true})
 	case "failed", "canceled", "cancelled":
-		if snapshot.Billing.Status == "refunded" {
+		if snapshot.Execution.Unbilled {
+			actions = append(actions, api.Action{Name: "retry", Enabled: false,
+				Reason: "control lease carries no billing order"})
+		} else if snapshot.Billing.Status == "refunded" {
 			actions = append(actions, api.Action{Name: "retry", Enabled: false,
 				Reason: "refunded work requires a new authorized submission"})
 		} else {

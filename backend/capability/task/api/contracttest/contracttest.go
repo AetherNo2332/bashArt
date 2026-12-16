@@ -19,6 +19,7 @@ import (
 // *task.Module both satisfy it structurally, so callers never spell api.Deps.
 type controlPlane interface {
 	SubmitForPrincipal(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
+	SubmitControlLease(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
 	QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.Quote, error)
 	Snapshot(ctx context.Context, principal api.Principal, taskID string) (api.TaskSnapshot, error)
 	CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error)
@@ -127,6 +128,21 @@ func (s *memoryStore) InsertSubmitted(_ context.Context, txn tx.Tx, draft api.Dr
 	return nil
 }
 
+func (s *memoryStore) InsertControlTask(_ context.Context, draft api.Draft) error {
+	s.log.add("insert_control_task")
+	if draft.Prepared.Unbilled != true || draft.Prepared.Reserve.Microcredits != 0 {
+		return api.ErrInvalid
+	}
+	s.inserts++
+	s.tasks[draft.TaskID] = api.TaskSnapshot{
+		ID: draft.TaskID, UserID: draft.Principal.UserID, Type: draft.Prepared.TaskType,
+		ConsumerKind: draft.Submission.ConsumerKind, TargetKind: draft.Submission.Target.Kind,
+		TargetID: draft.Submission.Target.ID, Execution: api.Execution{Status: "queued", Stage: "queued", Unbilled: true},
+		Resources: []api.Resource{}, CreatedAt: draft.Now, UpdatedAt: draft.Now,
+	}
+	return nil
+}
+
 func (s *memoryStore) ReadTask(_ context.Context, taskID string) (api.TaskSnapshot, error) {
 	snap, ok := s.tasks[taskID]
 	if !ok {
@@ -191,6 +207,29 @@ func (s *memoryStore) RequestCancel(context.Context, string, int64, string, stri
 
 func (s *memoryStore) ListInFlightByTarget(context.Context, string, string, string) ([]api.TaskSnapshot, error) {
 	return []api.TaskSnapshot{}, nil
+}
+
+func (s *memoryStore) ListDueDeliveries(context.Context, time.Time, int) ([]api.TaskSnapshot, error) {
+	return nil, nil
+}
+
+func (s *memoryStore) ClaimDelivery(context.Context, string, string, time.Time, time.Duration) (bool, error) {
+	return false, nil
+}
+
+func (s *memoryStore) MarkDelivered(context.Context, string, string, time.Time) (bool, error) {
+	return false, nil
+}
+
+func (s *memoryStore) RecordDeliveryFailure(context.Context, string, string, string, string, time.Time, time.Time) (bool, error) {
+	return false, nil
+}
+
+type memorySink struct{ calls int }
+
+func (s *memorySink) Deliver(context.Context, string, string, api.Completion) error {
+	s.calls++
+	return nil
 }
 
 func (s *memoryStore) LoadRetry(context.Context, string, string) (int64, bool, bool, string, bool, error) {
@@ -398,7 +437,8 @@ func newFixture() *fixture {
 	seq := 0
 	deps := api.Deps{
 		Store: store, Authorizer: auth, CancelAuthorizer: auth, Preparer: prep, Billing: billing, Wake: wake,
-		Now: func() time.Time { return now },
+		Sinks: &memorySink{},
+		Now:   func() time.Time { return now },
 		NewID: func() (string, error) {
 			seq++
 			switch seq {
