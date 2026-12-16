@@ -601,6 +601,7 @@ type JobResultOutcome struct {
 	Applied      bool   `json:"applied"`
 	StaleReceipt bool   `json:"stale_receipt,omitempty"`
 	Reason       string `json:"reason,omitempty"`
+	Cuts         []Cut  `json:"cuts,omitempty"`
 }
 
 type RecordCutRequest struct {

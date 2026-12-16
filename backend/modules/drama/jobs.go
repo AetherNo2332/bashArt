@@ -386,6 +386,21 @@ func (m *dramaModule) ApplyJobResult(ctx context.Context, caller api.Caller, req
 		}
 		return outcome, nil
 	}
+	if decision.Action == billing.ActionComplete {
+		if readyErr := m.checkOutputsReady(ctx, w, j, view); readyErr != nil {
+			outcome.Deferred = true
+			outcome.Reason = readyErr.Error()
+			if hasItem {
+				item.State = billing.NextState(item.State, obs)
+				item.AmountMicrocredits = observedAmount
+				item.UpdatedAt = now
+				if err := m.store.SaveBillingItem(ctx, item); err != nil {
+					return api.JobResultOutcome{}, err
+				}
+			}
+			return outcome, nil
+		}
+	}
 	rid, err := m.newID()
 	if err != nil {
 		return api.JobResultOutcome{}, err
@@ -427,6 +442,17 @@ func (m *dramaModule) ApplyJobResult(ctx context.Context, caller api.Caller, req
 	}
 	outcome.Applied = true
 	outcome.Job = j
+	if j.State == api.JobSucceeded {
+		cuts, note, materializeErr := m.materializeJobOutputs(ctx, w, j, view, now)
+		if materializeErr != nil {
+			outcome.Reason = "materialize: " + materializeErr.Error()
+		} else {
+			outcome.Cuts = cuts
+			if note != "" {
+				outcome.Reason = note
+			}
+		}
+	}
 	return outcome, nil
 }
 

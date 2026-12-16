@@ -27,6 +27,7 @@ type dramaModule struct {
 	wallet   api.WalletReader
 	assets   api.AssetCatalog
 	media    api.MediaReader
+	renderer api.Renderer
 	packager api.Packager
 	now      func() time.Time
 	newID    func() (string, error)
@@ -36,8 +37,8 @@ type dramaModule struct {
 func New(deps api.Deps) (*dramaModule, error) {
 	if deps.Store == nil || deps.Access == nil || deps.Features == nil || deps.Projects == nil ||
 		deps.Tasks == nil || deps.Billing == nil || deps.Wallet == nil || deps.Assets == nil ||
-		deps.Media == nil || deps.Packager == nil {
-		return nil, fmt.Errorf("%w: drama Store, Access, Features, Projects, Tasks, Billing, Wallet, Assets, Media and Packager are required", api.ErrInvalid)
+		deps.Media == nil || deps.Renderer == nil || deps.Packager == nil {
+		return nil, fmt.Errorf("%w: drama Store, Access, Features, Projects, Tasks, Billing, Wallet, Assets, Media, Renderer and Packager are required", api.ErrInvalid)
 	}
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, fmt.Errorf("%w: drama Now and NewID are required", api.ErrInvalid)
@@ -45,7 +46,7 @@ func New(deps api.Deps) (*dramaModule, error) {
 	return &dramaModule{
 		store: deps.Store, access: deps.Access, features: deps.Features, projects: deps.Projects,
 		tasks: deps.Tasks, billing: deps.Billing, wallet: deps.Wallet, assets: deps.Assets,
-		media: deps.Media, packager: deps.Packager, now: deps.Now, newID: deps.NewID,
+		media: deps.Media, renderer: deps.Renderer, packager: deps.Packager, now: deps.Now, newID: deps.NewID,
 	}, nil
 }
 
@@ -1102,84 +1103,31 @@ func (m *dramaModule) RecordCut(ctx context.Context, caller api.Caller, req api.
 	if req.Kind != api.CutClip && req.Kind != api.CutFinal {
 		return api.Cut{}, fmt.Errorf("%w: unknown cut kind %q", api.ErrInvalid, req.Kind)
 	}
-	if strings.TrimSpace(req.AssetID) == "" || strings.TrimSpace(req.ResourceID) == "" {
-		return api.Cut{}, fmt.Errorf("%w: a cut needs asset_id and resource_id", api.ErrInvalid)
-	}
-	if req.Kind == api.CutFinal {
-		if ep.Stage != api.StageRender {
-			return api.Cut{}, fmt.Errorf("%w: a final cut is recorded at the render stage, current %s", api.ErrInvalidTransition, ep.Stage)
-		}
-	} else {
-		if ep.Stage != api.StageVideo && ep.Stage != api.StageRender {
-			return api.Cut{}, fmt.Errorf("%w: a clip is recorded at video/render, current %s", api.ErrInvalidTransition, ep.Stage)
-		}
-		if strings.TrimSpace(req.ShotID) == "" {
-			return api.Cut{}, fmt.Errorf("%w: a clip cut needs shot_id", api.ErrInvalid)
-		}
-		sh, err := m.store.Shot(ctx, req.ShotID)
-		if err != nil {
-			return api.Cut{}, err
-		}
-		if sh.WorkID != w.ID || sh.EpisodeID != ep.ID {
-			return api.Cut{}, fmt.Errorf("%w: shot %s is not part of episode %s", api.ErrCrossWork, req.ShotID, ep.ID)
-		}
-	}
-	probe, err := m.media.Readable(ctx, w.OwnerUserID, req.ResourceID)
-	if err != nil {
-		return api.Cut{}, fmt.Errorf("%w: check readable media: %w", api.ErrUnavailable, err)
-	}
-	if !probe.Readable {
-		return api.Cut{}, fmt.Errorf("%w: cut resource is not readable: %s", api.ErrInvalid, probe.Reason)
-	}
-	if req.Kind == api.CutClip {
-		if err := prompt.ValidateShotDuration(int((req.DurationMillis + 999) / 1000)); err != nil {
-			return api.Cut{}, err
-		}
-	}
 	now := m.now().UTC()
-	id, err := m.newID()
+	if req.Kind == api.CutFinal {
+		return m.recordFinalCutLocked(ctx, w, &ep, req.AssetID, req.AssetVersion, req.ResourceID,
+			req.DurationMillis, req.PromptVersionID, req.SourceHash, now)
+	}
+	if ep.Stage != api.StageVideo && ep.Stage != api.StageRender {
+		return api.Cut{}, fmt.Errorf("%w: a clip is recorded at video/render, current %s", api.ErrInvalidTransition, ep.Stage)
+	}
+	if strings.TrimSpace(req.ShotID) == "" {
+		return api.Cut{}, fmt.Errorf("%w: a clip cut needs shot_id", api.ErrInvalid)
+	}
+	sh, err := m.store.Shot(ctx, req.ShotID)
 	if err != nil {
 		return api.Cut{}, err
 	}
-	if req.Kind == api.CutClip {
-		if err := m.store.MarkCutsStale(ctx, ep.ID, req.ShotID, now); err != nil {
-			return api.Cut{}, err
-		}
-	} else {
-		// A new final cut only supersedes the previous final cut; the clips it
-		// was assembled from stay current.
-		existingCuts, err := m.store.Cuts(ctx, ep.ID)
-		if err != nil {
-			return api.Cut{}, err
-		}
-		for i := range existingCuts {
-			if existingCuts[i].Kind == api.CutFinal && existingCuts[i].State == api.CutCurrent {
-				existingCuts[i].State = api.CutStale
-				existingCuts[i].UpdatedAt = now
-				if err := m.store.UpsertCut(ctx, existingCuts[i]); err != nil {
-					return api.Cut{}, err
-				}
-			}
-		}
+	if sh.WorkID != w.ID || sh.EpisodeID != ep.ID {
+		return api.Cut{}, fmt.Errorf("%w: shot %s is not part of episode %s", api.ErrCrossWork, req.ShotID, ep.ID)
 	}
-	cut := api.Cut{
-		ID: id, WorkID: w.ID, EpisodeID: ep.ID, ShotID: req.ShotID, Kind: req.Kind, AssetID: req.AssetID,
-		AssetVersion: req.AssetVersion, ResourceID: req.ResourceID, DurationMillis: req.DurationMillis,
-		State: api.CutCurrent, PromptVersionID: req.PromptVersionID, SourceHash: req.SourceHash,
-		CreatedAt: now, UpdatedAt: now,
-	}
-	if err := m.store.UpsertCut(ctx, cut); err != nil {
+	cut, err := m.recordClipCutLocked(ctx, w, ep, sh, req.AssetID, req.AssetVersion, req.ResourceID,
+		req.DurationMillis, req.PromptVersionID, req.SourceHash, now)
+	if err != nil {
 		return api.Cut{}, err
 	}
-	if req.Kind == api.CutFinal {
-		expected := ep.Revision
-		ep.Stage = api.StageDone
-		ep.Status = api.EpisodeDone
-		ep.Revision++
-		ep.UpdatedAt = now
-		if err := m.store.SaveEpisode(ctx, ep, expected); err != nil {
-			return api.Cut{}, err
-		}
+	if err := m.advanceFromVideoIfComplete(ctx, &ep, now); err != nil {
+		return api.Cut{}, err
 	}
 	return cut, nil
 }
