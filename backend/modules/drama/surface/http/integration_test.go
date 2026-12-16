@@ -37,13 +37,28 @@ type fakeFeatures struct{ on bool }
 func (f *fakeFeatures) Enabled(context.Context, string) (bool, error) { return f.on, nil }
 
 type fakeProjects struct {
-	err   error
-	calls int
+	err     error
+	calls   int
+	commits int
+	aborts  int
 }
 
-func (p *fakeProjects) AllowWrite(context.Context, api.Caller, string, string, string) error {
+func (p *fakeProjects) BeginWrite(_ context.Context, _ api.Caller, projectID, _ string, _ string) (api.ProjectWriteLease, error) {
 	p.calls++
-	return p.err
+	if p.err != nil {
+		return api.ProjectWriteLease{}, p.err
+	}
+	return api.ProjectWriteLease{ID: "lease-" + projectID, ProjectID: projectID}, nil
+}
+
+func (p *fakeProjects) CommitWrite(context.Context, api.Caller, string) error {
+	p.commits++
+	return nil
+}
+
+func (p *fakeProjects) AbortWrite(context.Context, api.Caller, string) error {
+	p.aborts++
+	return nil
 }
 
 type fakeTasks struct {
@@ -278,6 +293,24 @@ func TestModule_CatalogOwnershipAndRules(t *testing.T) {
 	bound, err := env.m.CreateWork(ctx, owner, api.CreateWorkRequest{Title: "绑定项目", ProjectID: "proj-1"})
 	if err != nil || bound.ProjectID != "proj-1" {
 		t.Fatalf("explicit project binding must pass with gate: %+v %v", bound, err)
+	}
+	if env.projects.commits != 1 {
+		t.Fatalf("a successful project-bound create must commit its write lease: %+v", env.projects)
+	}
+	// A bound work write holds the project lease: denial fails, abort is called,
+	// and a successful write commits the lease.
+	env.projects.err = api.ErrDenied
+	if _, err := env.m.UpdateSettings(ctx, owner, api.UpdateSettingsRequest{WorkID: bound.ID, Revision: bound.Revision, Settings: bound.Settings}); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("a write on a bound work must go through the project lease, got %v", err)
+	}
+	env.projects.err = nil
+	updated, err := env.m.UpdateSettings(ctx, owner, api.UpdateSettingsRequest{WorkID: bound.ID, Revision: bound.Revision,
+		Settings: api.WorkSettings{Title: "改名", AspectRatio: "9:16", Language: "zh-CN", Mode: api.ModeAuto, Concurrency: 4, PromptMaxChars: 2000}})
+	if err != nil || updated.Settings.Title != "改名" {
+		t.Fatalf("bound work update failed: %+v %v", updated, err)
+	}
+	if env.projects.commits != 2 {
+		t.Fatalf("a successful bound write must commit its lease: %+v", env.projects)
 	}
 }
 
