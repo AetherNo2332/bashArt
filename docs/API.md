@@ -80,6 +80,8 @@
 
 状态机：`reserved → running | settled | uncertain | refunded`；`running → settled | uncertain | refunded`；`uncertain → settled | refunded`；`settled` 是普通动作终态；`refunded → settled` 只能经 admin `restore`。所有来源/去向与 ledger 写入在同一数据库事务内（`Orders.CommitNew`/`CommitTransition`，条件 UPDATE 防并发；异 key 并发退款只有一笔生效）。
 
+**程序内 `billing.Quoter`（无公开 HTTP 路由；S2 提交/预览的唯一报价入口）**：`Quote(ctx, QuoteRequest)`。`BillingMode`：`token`（text/video，原 token 公式不变）、`fixed`（text/image/video/audio；image 的数量=`ImageCount`，0→1、1..20，其余能力数量 1；兼容 `fixed_request` 输入但返回 canonical `fixed`）、`per_second`（仅 video/audio；`Quantity` 秒数优先，否则 `ceil(DurationMillis/1000)`）。`UnitPriceMicrocredits` 是最终微积分单价；`PriceCurrency`/`CurrencyRateMicrocredits` 只做快照回显，不再二次换算。三模式均经 `finish` 一次 floor；per_second 秒数 ceil 与 `order.PlanSettle` 一致。`Quote` 返回 canonical `BillingMode/Quantity/UnitPriceMicrocredits/PriceCurrency/CurrencyRateMicrocredits`，可直接映射 `ReserveRequest`（`MultiplierBPS` 用 `Quote.MultiplierBPS`，已 fused，切勿二次乘）；0 元 Quote 仍不可 Reserve。证据：`billing/pricing/internal/modes_test.go`、`billing/store/quote_settlement_sqlite_test.go`、`assembly/contracttest` 的 `quote_*` / `TestFakeConsumer_TaskQuoteImageFixedPerSecond`。
+
 ### 3.3 支付回调、对账与导出
 
 **POST `/billing/pay/notify`** — 无 session；headers：`X-Pay-Provider`、`X-Pay-Event`、`X-Pay-Signature`，query：`provider_order_id`；body 为渠道原始字节（不重编码，gateway 对原文验签；上限 1 MiB）。校验：
@@ -175,4 +177,4 @@ W5 的消费面是 Go `capability/*/api`（S2 只 import `api`）。完整 12 �
 - **Reserve 单事务 seam**（`billing/api`）：`ReserveRequest.Then func(tx.Tx) error`。billing store 在自己的 `db.Atomic` 内写 order+hold 后、commit 前调用；callback 用 `foundation/tx.Tx` 写 S2 的 task/binding/idempotency/audit；callback 错整笔回滚；校验/余额失败不调用；同 `(UserID,IdempotencyKey)` replay 返回原 order 且不执行 callback（consumer 用本地 `wrote` bool + 按幂等键回查/fingerprint）。`tx.Tx` 不做方言 rebind，callback SQL 自行按 SQLite `?` / PG `$n` 处理。
 - **assets owner 读 + 服务端字节入库**（`assets/api`）：`ResourceManager.Resource(ctx,userID,resourceID)`（owner-scoped，缺失/他人 `ErrNotFound`；行存在=ready，kind 由消费方比对）；`ResourceManager.PutBytes(ctx, UploadRequest, data)`（服务端保存字节 + 配额 admission + 资源行/used/reservation 同事务；`(user_id,upload_key)` 幂等；`Kind` 默认 `file`；不做 provider 下载/暂存预算）。
 - **S2 settings key 目录**：4 个 key 及默认见 §5；构造期 `Deps.Keys` 注入，消费方缺 key/非法 fail-closed。
-- **P0-5 报价移出 W5（`W5-X`）**：`Quoter` 仍只支持 text/video 报价（结算侧 fixed/per_second/token 已支持）。S2 接入前必须补齐 image/fixed_request/per_second/币种报价，不能由 S2 自算价。P1-3 worker claim grant 同样移出。
+- **P0-5 报价缺口已由 W5-X 关闭**（`billing.Quoter` 单入口 `Quote`；image/fixed/per_second/currency 快照；`16273d4`，PR19）：S2 必须经 Quoter 报价，不得自算价。P1-3 worker claim grant 仍移出（S2 worker 接入另行设计）；S2 域/适配器尚未开始。
