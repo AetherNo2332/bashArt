@@ -224,3 +224,9 @@
 
 - `store/runs.go` 增 `SaveRunSnapshot(ctx,userID,runID,snapshotJSON)`（json 校验、owner GetRun 检查、ON CONFLICT upsert 双方言兼容）、`GetRunSnapshot`（snapshot JOIN runs owner 过滤）、`ConfirmRunSeq(ctx,userID,runID,seq)`（CASE WHEN 单调只升不降；负值 ErrInvalid；非 owner ErrNotFound）。测试补 SQLite TestRunSnapshotAndConfirmedSeqOwnerScoped + PG TestPG_Live_AgentRunSnapshotAndConfirm。
 - VM3 go25 SQLite subset `TestRunStore|TestRunSnapshot` ok 0.227s；go26 PG17 live 全 `^TestPG_Live_` ok 3.879s；PG 容器已删。
+
+## B21：assembly/agent.go 导出 identity-backed tasklease 工厂
+
+- commit `bdaf2e0`：`AgentLeaseAuthorizer(subject *identity.Module)` 返回 tasklease.Authorize gate：`identity.TaskPrincipal(ctx,userID)` 取现行主体 → 校验 `principal.Status=="active"` → `identity.Authorize(ctx, principal, identityapi.AccessRequest{Kind:targetKind, Capability:"write", Owners:[]string{userID}})` fail-closed；Target kind/id 与 user 取自 Task lease 可信值，不用模型入参；缺 user 或 target 直接错误。
+- `NewAgentTaskLeases(tasks *task.Module, subject *identity.Module) (*tasklease.T,error)`：供主控统一入口/适配调用；缺 identity → gate nil → tasklease.New ErrInvalid。暴露 Agent 专属装配入口，未改 A/主控文件。
+- VM3：s4-agent-build27 `go build ./assembly` OK；`go vet ./capability/agent/tasklease` OK（未跑全测试，仅编译/vet 受影响入口）。
