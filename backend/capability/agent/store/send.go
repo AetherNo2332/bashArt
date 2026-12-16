@@ -126,6 +126,11 @@ func (s *S) SendFirst(ctx context.Context, in SendInput) (SendOutput, error) {
 			if in.ScopeType != "" && (in.ScopeType != sess.ScopeType || in.ScopeID != sess.ScopeID) {
 				return fmt.Errorf("%w: scope does not match the session", ErrConflict)
 			}
+			// 续聊保留原绑定: a continuation may not silently switch to another
+			// definition version.
+			if in.DefinitionID != "" && (in.DefinitionID != sess.DefinitionID || in.DefinitionVersion != sess.DefinitionVersion) {
+				return fmt.Errorf("%w: definition does not match the session binding", ErrConflict)
+			}
 		}
 
 		// 2. Queue revision CAS + message insert.
