@@ -209,6 +209,29 @@ func (s *memoryStore) ListInFlightByTarget(context.Context, string, string, stri
 	return []api.TaskSnapshot{}, nil
 }
 
+func (s *memoryStore) ListDueDeliveries(context.Context, time.Time, int) ([]api.TaskSnapshot, error) {
+	return nil, nil
+}
+
+func (s *memoryStore) ClaimDelivery(context.Context, string, string, time.Time, time.Duration) (bool, error) {
+	return false, nil
+}
+
+func (s *memoryStore) MarkDelivered(context.Context, string, string, time.Time) (bool, error) {
+	return false, nil
+}
+
+func (s *memoryStore) RecordDeliveryFailure(context.Context, string, string, string, string, time.Time, time.Time) (bool, error) {
+	return false, nil
+}
+
+type memorySink struct{ calls int }
+
+func (s *memorySink) Deliver(context.Context, string, string, api.Completion) error {
+	s.calls++
+	return nil
+}
+
 func (s *memoryStore) LoadRetry(context.Context, string, string) (int64, bool, bool, string, bool, error) {
 	if !s.retryFound {
 		return 0, false, false, "", false, nil
@@ -414,7 +437,8 @@ func newFixture() *fixture {
 	seq := 0
 	deps := api.Deps{
 		Store: store, Authorizer: auth, CancelAuthorizer: auth, Preparer: prep, Billing: billing, Wake: wake,
-		Now: func() time.Time { return now },
+		Sinks: &memorySink{},
+		Now:   func() time.Time { return now },
 		NewID: func() (string, error) {
 			seq++
 			switch seq {

@@ -77,6 +77,9 @@ func (r *WorkerRuntime) Run(ctx context.Context, idle time.Duration) {
 		if _, err := r.ProcessRefunds(ctx); err != nil && ctx.Err() == nil {
 			r.report(fmt.Errorf("worker refunds: %w", err))
 		}
+		if _, err := r.tasks.DeliverPending(ctx, r.workerID, 20); err != nil && ctx.Err() == nil {
+			r.report(fmt.Errorf("worker deliveries: %w", err))
+		}
 		if processed {
 			continue
 		}

@@ -423,3 +423,74 @@ func TestSQLite_ControlLeaseTaskClaimsAndFinishesWithoutBillingOrder(t *testing.
 		t.Fatalf("finish control lease: %v", err)
 	}
 }
+
+func TestSQLite_TerminalWriteEnqueuesDurableDelivery(t *testing.T) {
+	ctx := context.Background()
+	s, _, clock := newControlSQLite(t)
+	base := clock.now
+	mustInsertControl(t, s, controlDraft("deliver-1", "workbench", "image", "canvas_image", base, base.Add(time.Hour)))
+	claim, ok, err := s.ClaimNext(ctx, "workbench", "", "", "worker-1", base, time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim ok=%v err=%v", ok, err)
+	}
+	if err := s.FinishTask(ctx, "deliver-1", "worker-1", claim.Lease.Epoch,
+		api.Completion{Status: "succeeded", ResultJSON: `{"resources":[]}`}, base.Add(time.Second)); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	snap, err := s.ReadTask(ctx, "deliver-1")
+	if err != nil || snap.Execution.DeliveryState != "pending" || snap.Execution.DeliveryAttempts != 0 {
+		t.Fatalf("delivery state after terminal write = %q attempts=%d err=%v",
+			snap.Execution.DeliveryState, snap.Execution.DeliveryAttempts, err)
+	}
+	due, err := s.ListDueDeliveries(ctx, base.Add(2*time.Second), 10)
+	if err != nil || len(due) != 1 || due[0].ID != "deliver-1" || due[0].Execution.Status != "succeeded" {
+		t.Fatalf("due deliveries = %+v err=%v", due, err)
+	}
+	claimed, err := s.ClaimDelivery(ctx, "deliver-1", "dispatcher-1", base.Add(2*time.Second), 30*time.Second)
+	if err != nil || !claimed {
+		t.Fatalf("claim delivery claimed=%v err=%v", claimed, err)
+	}
+	if again, err := s.ClaimDelivery(ctx, "deliver-1", "dispatcher-2", base.Add(3*time.Second), 30*time.Second); err != nil || again {
+		t.Fatalf("second dispatcher claimed a leased delivery: %v %v", again, err)
+	}
+	if ok, err := s.MarkDelivered(ctx, "deliver-1", "dispatcher-1", base.Add(4*time.Second)); err != nil || !ok {
+		t.Fatalf("mark delivered ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.MarkDelivered(ctx, "deliver-1", "dispatcher-1", base.Add(5*time.Second)); err != nil || ok {
+		t.Fatalf("repeated mark delivered ok=%v err=%v", ok, err)
+	}
+	if due, err := s.ListDueDeliveries(ctx, base.Add(10*time.Second), 10); err != nil || len(due) != 0 {
+		t.Fatalf("delivered row still due: %+v err=%v", due, err)
+	}
+	delivered, _ := s.ReadTask(ctx, "deliver-1")
+	if delivered.Execution.DeliveryState != "delivered" {
+		t.Fatalf("delivery state = %q", delivered.Execution.DeliveryState)
+	}
+
+	// A failed dispatch keeps a durable attempt count, last error and backoff.
+	mustInsertControl(t, s, controlDraft("deliver-2", "workbench", "image", "canvas_image", base, base.Add(time.Hour)))
+	claim2, ok, err := s.ClaimNext(ctx, "workbench", "", "", "worker-1", base, time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim2 ok=%v err=%v", ok, err)
+	}
+	if err := s.FinishTask(ctx, "deliver-2", "worker-1", claim2.Lease.Epoch,
+		api.Completion{Status: "failed", Error: "upstream failed"}, base.Add(time.Second)); err != nil {
+		t.Fatalf("finish2: %v", err)
+	}
+	if ok, err := s.ClaimDelivery(ctx, "deliver-2", "dispatcher-1", base.Add(2*time.Second), 30*time.Second); err != nil || !ok {
+		t.Fatalf("claim delivery2 ok=%v err=%v", ok, err)
+	}
+	next := base.Add(7 * time.Second)
+	if ok, err := s.RecordDeliveryFailure(ctx, "deliver-2", "dispatcher-1", "pending", "sink down",
+		next, base.Add(2*time.Second)); err != nil || !ok {
+		t.Fatalf("record delivery failure ok=%v err=%v", ok, err)
+	}
+	if due, err := s.ListDueDeliveries(ctx, base.Add(3*time.Second), 10); err != nil || len(due) != 0 {
+		t.Fatalf("backed-off delivery still due: %+v err=%v", due, err)
+	}
+	due, err = s.ListDueDeliveries(ctx, next, 10)
+	if err != nil || len(due) != 1 || due[0].ID != "deliver-2" ||
+		due[0].Execution.DeliveryAttempts != 1 || due[0].Execution.DeliveryLastError != "sink down" {
+		t.Fatalf("retry due delivery = %+v err=%v", due, err)
+	}
+}
