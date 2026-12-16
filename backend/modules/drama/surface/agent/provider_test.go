@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"bashart/backend/foundation/toolapi"
@@ -11,10 +12,19 @@ import (
 )
 
 type fakeReader struct {
+	works    []api.Work
 	episodes []api.Episode
 	view     api.EpisodeContext
 	err      error
 	calls    int
+}
+
+func (f *fakeReader) ListWorks(_ context.Context, _ api.Caller) ([]api.Work, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.works, nil
 }
 
 func (f *fakeReader) ListEpisodes(_ context.Context, _ api.Caller, workID string) ([]api.Episode, error) {
@@ -39,8 +49,8 @@ func TestProviderToolsAreReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	specs := p.Tools()
-	if len(specs) != 3 {
-		t.Fatalf("expected 3 read tools, got %d", len(specs))
+	if len(specs) != 4 {
+		t.Fatalf("expected 4 read tools, got %d", len(specs))
 	}
 	for _, s := range specs {
 		if s.Write {
@@ -121,5 +131,30 @@ func TestAnalysisInputIsReadOnlyPayload(t *testing.T) {
 	in, err := p.AnalysisInput(context.Background(), api.Caller{UserID: "u1"}, "w1", "e1")
 	if err != nil || in.Instruction == "" || in.Context.Episode.ID != "e1" {
 		t.Fatalf("analysis input failed: %+v %v", in, err)
+	}
+}
+
+func TestProviderWorkListUsesTrustedCallerAndStrictArgs(t *testing.T) {
+	reader := &fakeReader{works: []api.Work{{ID: "w1", Settings: api.WorkSettings{Title: "剧"}}}}
+	p, _ := New(Deps{Reader: reader})
+	res, err := p.Invoke(context.Background(), toolapi.Call{
+		Name: toolapi.Name(ToolWorkList), Args: json.RawMessage(`{}`), Caller: toolapi.PrincipalView{UserID: "u1"},
+	})
+	if err != nil || len(res.Content) != 1 || !strings.Contains(res.Content[0].Text, `"w1"`) {
+		t.Fatalf("work list failed: %+v %v", res, err)
+	}
+	before := reader.calls
+	_, err = p.Invoke(context.Background(), toolapi.Call{
+		Name: toolapi.Name(ToolWorkList), Args: json.RawMessage(`{"all":true}`), Caller: toolapi.PrincipalView{UserID: "u1"},
+	})
+	var te *toolapi.Error
+	if !errors.As(err, &te) || te.Class != toolapi.ErrInvalid || reader.calls != before {
+		t.Fatalf("unknown work-list args must be rejected before the reader: %v", err)
+	}
+	_, err = p.Invoke(context.Background(), toolapi.Call{
+		Name: toolapi.Name(ToolWorkList), Args: json.RawMessage(`{}`),
+	})
+	if !errors.As(err, &te) || te.Class != toolapi.ErrDenied {
+		t.Fatalf("work list without a caller must be denied: %v", err)
 	}
 }

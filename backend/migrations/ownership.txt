@@ -25,6 +25,7 @@ asset_folders assets
 assets assets
 asset_versions assets
 asset_representations assets
+asset_references assets
 
 credit_accounts billing
 credit_ledger_entries billing

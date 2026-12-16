@@ -7,17 +7,18 @@
 | 线 | 角色 / dsh 会话 | worktree | 分支 | 起点 / 进度 |
 | --- | --- | --- | --- | --- |
 | 主控 | bashArt 主控（session-45f5b5e9…） | `F:/bashart` | `integration/s4-platform` | 本地集成基线；含本台账 |
-| S4 | S4 Agent 与 Pi Worker（session-9c24067f…） | `F:/bashart-s4-agent` | `feat/s4-agent` | T22–T25/T05–T08 已合入；T10–T11 新提交待再次合入 |
-| A | Task 公共任务与 G1–G7（session-fb528d0c…） | `F:/bashart-task-control` | `feat/task-control-g1-g7` | G1–G3 @ `b4856db`；已合入集成基线 `a11ff17` |
-| P | Project 项目与素材空间（session-1727ce68…） | `F:/bashart-project-core` | `feat/project-core` | @ `2f2c573`；已合入集成基线 `8920af5` |
-| C | Critique AI 图片批改（session-68dad911…） | `F:/bashart-critique-core` | `feat/critique-core` | @ `53161b1`；已合入集成基线 `dc347ff` |
-| D | Drama 短剧制作（session-65c6c98b…） | `F:/bashart-drama-core` | `feat/drama-core` | @ `6288e45`；已合入集成基线 `ac0b4bf` |
+| S4 | S4 Agent 与 Pi Worker（session-9c24067f…） | `F:/bashart-s4-agent` | `feat/s4-agent` | @ `c75f88f`（T05–T11、T09 `agent/tasklease`）；已合入集成基线 `403d18e` |
+| A | Task 公共任务与 G1–G7（session-fb528d0c…） | `F:/bashart-task-control` | `feat/task-control-g1-g7` | @ `079add9`（G1–G3、G6/G7、在途查询）；已合入集成基线 `f6f8154`；G4/G5 创建入口进行中 |
+| P | Project 项目与素材空间（session-1727ce68…） | `F:/bashart-project-core` | `feat/project-core` | @ `4a84c3a`（sync，代码=2f2c573）；已合入 `8920af5`，WriteGate v1 冻结 |
+| C | Critique AI 图片批改（session-68dad911…） | `F:/bashart-critique-core` | `feat/critique-core` | @ `aa4ba2a`（取消语义/读权限对齐）；已合入 `3b7417a` |
+| D | Drama 短剧制作（session-65c6c98b…） | `F:/bashart-drama-core` | `feat/drama-core` | @ `7bf3a53` 含 8f4ea29 + sync ea248ce，另有 G6 注释修复 WIP；待提交后并入（集成目前到 6288e45） |
 | 参考 | — | `F:/bashart-s2b` | `feat/s2b@3e293e8` | 只读参考，不修改 |
 
 - 共通基线来源：`main@a34a36d`；S2B 单提交 `3e293e8`；S4 原先在根目录实现 B1–B4 后停在 `8308872`，主控保护其提交并把根目录施工单 `docs/greenfield/05-slice4-agent-execution-plan.md` 保留为 untracked（不提交），另建独立 worktree 给 S4。
 - 初始集成基线 `a91d8f2` = `feat/s4-agent@8308872` + 本地 merge `feat/s2b@3e293e8`，无冲突。
 - 2026-12-17 主控将 A 的 G1–G3 与 S4 的 T22–T25/T05–T08 依次本地 `--no-ff` 合入 `integration/s4-platform`（A→`a11ff17`，S4→`bfa93d4`）。未改远端、未合 main。
 - 接着合入 P→`8920af5`、C→`dc347ff`、D→`ac0b4bf`；在 `2699b08` 及本次归属提交中登记 agent 12 表、project 7 表、critique 4 表、drama 16 表到 `ownership.txt`。P/C/D 合入的是各线已提交检查点，不等于验收通过；其后续修复/证据由主控继续合入并在末尾更新。
+- 增量合入：S4（T10/T11、T09 tasklease）→`403d18e`；A（G6/G7、占用查询）→`f6f8154`；C（取消语义/权限）→`3b7417a`。当前集成 HEAD `3b7417a`。未推远端、未合 main。
 - Contract v2：所有线写 `F:/bashart/.superpowers/dashboard/<session-id>.json`（schema_version=2，session=文件名，仅写自己、不提交 Git）。主控看板 `session-45f5b5e9-455e-4ebe-b712-07018074d438.json`。
 
 ## 2. 写域（单写入者约定）

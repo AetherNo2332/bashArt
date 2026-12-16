@@ -113,34 +113,36 @@ func run() error {
 		log.Printf("server: WARNING %s", providerWarning)
 	}
 
-	graph, err := assembly.BuildWorkbench(assembly.WorkbenchDeps{
-		Slice1: assembly.Slice1Deps{
-			DB:         db,
-			SQLDialect: cfg.Database.Driver,
-			KV:         kvAdapter{redis: redis},
-			Assets: assembly.AssetsDeps{
-				Objects: objects,
-				Local:   objects,
-				SealKey: descriptorKey(),
+	graph, err := assembly.BuildPlatform(assembly.PlatformDeps{
+		Workbench: assembly.WorkbenchDeps{
+			Slice1: assembly.Slice1Deps{
+				DB:         db,
+				SQLDialect: cfg.Database.Driver,
+				KV:         kvAdapter{redis: redis},
+				Assets: assembly.AssetsDeps{
+					Objects: objects,
+					Local:   objects,
+					SealKey: descriptorKey(),
+				},
+				Identity: assembly.IdentityDeps{
+					Providers:         providers,
+					Scopes:            splitList(valueOr(os.Getenv("BASHART_AUTHZ_SCOPES"), "user,asset,audit,settings,workbench,project,critique,drama,agent")),
+					GrantKeys:         grantKeys("BASHART_GRANT_KEYS"),
+					AcceptedGrantKeys: grantKeys("BASHART_ACCEPTED_GRANT_KEYS"),
+					Outbound:          outboundClient,
+					MailSender:        mailSender,
+				},
+				Billing: assembly.BillingDeps{
+					Provider: cfg.BillingProvider,
+					// Billing clocks come from BASHART_BILLING_*; the resolver still
+					// overlays the live auto_refund_enabled policysettings switch.
+					Thresholds: assembly.BillingThresholdsFromDurations(cfg.BillingReviewStaleAfter, cfg.BillingAutoRefundCutoff),
+					Location:   location,
+				},
 			},
-			Identity: assembly.IdentityDeps{
-				Providers:         providers,
-				Scopes:            splitList(valueOr(os.Getenv("BASHART_AUTHZ_SCOPES"), "user,asset,audit,settings,workbench")),
-				GrantKeys:         grantKeys("BASHART_GRANT_KEYS"),
-				AcceptedGrantKeys: grantKeys("BASHART_ACCEPTED_GRANT_KEYS"),
-				Outbound:          outboundClient,
-				MailSender:        mailSender,
-			},
-			Billing: assembly.BillingDeps{
-				Provider: cfg.BillingProvider,
-				// Billing clocks come from BASHART_BILLING_*; the resolver still
-				// overlays the live auto_refund_enabled policysettings switch.
-				Thresholds: assembly.BillingThresholdsFromDurations(cfg.BillingReviewStaleAfter, cfg.BillingAutoRefundCutoff),
-				Location:   location,
-			},
+			ProviderOutbound:            providerOutbound,
+			AllowInsecureChannelBaseURL: allowInsecureChannels,
 		},
-		ProviderOutbound:            providerOutbound,
-		AllowInsecureChannelBaseURL: allowInsecureChannels,
 	})
 	if err != nil {
 		return err
@@ -160,6 +162,7 @@ func run() error {
 		return fmt.Errorf("maintenance wiring: %w", err)
 	}
 	go graph.Worker.Run(runCtx, time.Second)
+	go graph.RunAdditionalWorkers(runCtx, time.Second)
 
 	server := &http.Server{
 		Addr:         cfg.HTTPAddr,
