@@ -1,6 +1,6 @@
 # Slice 1 W2–W5 Roadmap — W3 closeout → W4 governance/runtime → W5 S1→S2 contracts
 
-- **Status**: Active（W4 PASSED — F2 PASS + independent review PASS；next W5）
+- **Status**: **W5 PASSED** — F3 PASS + independent review PASS；PR17 draft；next user decision on S2 intake
 - **Date**: 2026-12-16
 - **PRD（需求真源）**: [2026-12-16-slice1-w2-w5-prd.md](./2026-12-16-slice1-w2-w5-prd.md)（`fea22a3`）
 - **Master plan / 既有契约**: [2026-12-15-slice1-business-backfill-master.md](./2026-12-15-slice1-business-backfill-master.md)、[docs/API.md](../../API.md)、[backend/ARCHITECTURE.md](../../../backend/ARCHITECTURE.md)、[AGENTS.md](../../../AGENTS.md)
@@ -302,6 +302,7 @@ NOW ── W3-C1 ── W3-C2 ── F1 ──┬── W4-1 ─┐
 - 2026-12-16：W3-C1/C2 done（`5fccd52`），PR17 文档同步（`23f4b80`）；**F1 PASS**（本地全量 + VM 全量 + assets/assembly PG live smoke）；开始 W4-1/2 与 W4-3 lanes。
 - 2026-12-16：W4 lanes done（`0c3f245` runtime、`a0ce26d` governance），merge `ff0ac26`，lead integration `234c480`（audit/seed/email fail-closed/PaidOn 业务日/测试适配）。**F2 PASS**：local full+race+arch+vet；VM full+race；VM PG live assembly 10/10、policysettings 3/3、assets 1/1（PG harness seed 修复 `c01dab9`、Governance PG test seed 适配 `b9e202d`）。补 T4.1 stable-key fail-closed `41a749c`。独立 W4 review 进行中；F2 重跑在最新 head 上确认。
 - 2026-12-16：W4 独立 review **PASS（0 Critical，2 Important）**；lead 以 `5705c13` 关闭两个 Important：补真实 SQLite assembly 级 `TestSlice1_GovernanceAuditWiredThroughRealGraph`（真实 Audit + 真 SQLite，成功写审计 + trigger 失败同事务回滚）、修 API docs 旧语义；并将 `w4_integration_test.go`→`governance_wiring_test.go`（无波次命名）。Final F2 @ `47339b3`（code `41a749c`）：local full+race+arch+vet PASS；VM full+race + PG live 10/10+3/3+1/1 PASS。W4 收口，下一步 W5。
+- 2026-12-16：W5 lanes done（`5e9b1ce` identity、`6a559dc` billing、`42ca014` assets/settings）；lead 接线/假消费者 `ee8d566`、`05f90fd`、`e231845`、`d610c08`；W5-6 文档/回归表 `25327a0`；PG 测试修复/改名 `3c68e16`。**W5 独立 review PASS**（生产契约 0 Critical；3 个 lead PG 测试 Important 由 `3c68e16` 关闭）。**F3 PASS**：local full+race+arch+vet；VM full+race；VM PG17 `pg_live` assembly 12/12、policysettings 3/3、assets 1/1。W5 退出；PR17 仍 draft，等用户决定 S2 接入（先 `W5-X` 报价 + S2 adapter）。
 - 待 W5-6 补：`s2-contracts` 12 条 P0 回归表。
 
 ---

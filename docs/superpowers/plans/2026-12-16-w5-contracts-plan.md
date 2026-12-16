@@ -246,15 +246,15 @@
 
 ## 8. 待办勾选（执行时填）
 
-- [ ] W5-2 A1 identity control grant（lane A）— Done: date/commit/commands/evidence
-- [ ] W5-3 B1 billing `ReserveRequest.Then`（lane B）— Done:
-- [ ] W5-4 B2 assets `Resource` + `PutBytes`（lane B）— Done:
-- [ ] W5-5 B3 policysettings 4 key 常量（lane B）— Done:
-- [ ] lead 接线：`identityKV.Exists`、`Deps.Keys`、fake 补齐 — Done:
-- [ ] `assembly/contracttest` 假消费者 + `TestFakeConsumer_ImportsOnlyCapabilityAPI` — Done:
-- [ ] PG live W5（ReserveThen / Assets owner read+PutBytes）— Done:
-- [ ] W5-6 回归表 + API.md + README — Done:
-- [ ] W5 review + F3 — Done:
+- [x] W5-2 A1 identity control grant（lane A）— Done: 2026-12-16, commit `5e9b1ce` (lane `lane/w5-identity-grant`); `go test ./capability/identity -run '^TestControlGrant_'` PASS; report `.superpowers/sdd/slice1-w5/identity-grant-report.md`.
+- [x] W5-3 B1 billing `ReserveRequest.Then`（lane B）— Done: 2026-12-16, commit `6a559dc`; `TestReserveThen_*` 4 个真实 SQLite 测试 PASS; report `billing-tx-report.md`.
+- [x] W5-4 B2 assets `Resource` + `PutBytes`（lane B）— Done: 2026-12-16, commit `42ca014`; `TestResource_OwnerScopedRead`、`TestPutBytes_*`（7 个）真实 SQLite PASS; `ingest.Register(ctx,req,data)` 扩展（ingest.T 仍 3/3），assets/api 38/12; report `assets-settings-report.md`.
+- [x] W5-5 B3 policysettings 4 key 常量（lane B）— Done: 同 `42ca014`; `TestSettings_S2CustomKeyDefinitionsAccepted` PASS; policysettings/api 23/2.
+- [x] lead 接线：`identityKV.Exists`、`Deps.Keys`、fake 补齐 — Done: `d610c08`（s2SettingSpecs + wirePolicysettings Keys + identityKV.Exists + oauthTestKV.Exists）；`TestSlice1_S2SettingsCatalogue` 真 SQLite PASS。
+- [x] `assembly/contracttest` 假消费者 + `TestFakeConsumer_ImportsOnlyCapabilityAPI` — Done: `ee8d566`、`05f90fd`、`e231845`、`d610c08`；13 个 `TestFakeConsumer_*` PASS（只 import capability api / foundation/tx / stdlib）。
+- [x] PG live W5（ReserveThen / Assets owner read+PutBytes）— Done: `d610c08` 文件 + `3c68e16` 修复；VM F3 assembly pg_live **12/12 PASS**（`PG_LIVE_RESERVE_THEN_OK`、`PG_LIVE_ASSETS_OWNER_PUTBYTES_OK used=0->47`），日志 `.superpowers/sdd/slice1-w5/f3-vm-pg-assembly-retry.log`。
+- [x] W5-6 回归表 + API.md + README — Done: `25327a0`（`2026-12-16-w5-s2-contract-regression.md`、`docs/API.md` §8、README W5）。
+- [x] W5 review + F3 — Done: F3 local full+race+arch+vet PASS（`.superpowers/sdd/slice1-w5/f3-local.log`）；VM full+race PASS（`f3-vm-final-full-race.log`）；VM pg_live assembly 12/12 + policysettings 3/3 + assets 1/1 PASS；W5 review PASS（`.superpowers/sdd/slice1-w5/w5-review.md`，I-1/I-2/I-3 关闭于 `3c68e16`）。
 
 ---
 

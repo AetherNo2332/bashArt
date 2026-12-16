@@ -81,7 +81,7 @@ go test -tags pg_live -p 1 ./capability/assets/store -run '^TestPG_Live' -count=
 
 ## 验证结论与已知边界（诚实版）
 
-- 本分支最终全量（F2，2026-12-16，PG17 VM）：本地与 VM `go test ./...`、VM `go test -race ./...`、`go run ./scripts/arch` 0 findings、`go vet ./...`；VM `pg_live` — assembly 10/10（含 W4 audit/CAS/rollback、PaidOn 业务日、PaidOn/PerUserLimit/并发退款等）、policysettings 3/3、assets 1/1，全部 PASS。
+- 本分支最终全量（F3，2026-12-16，PG17 VM，head `3c68e16`）：本地与 VM `go test ./...`、VM `go test -race ./...`、`go run ./scripts/arch` 0 findings、`go vet ./...`；VM `pg_live` — assembly **12/12**（含 W5 `TestPG_Live_ReserveThenTransaction`、`TestPG_Live_AssetsOwnerReadAndPutBytes`，及 W4 audit/CAS/rollback、PaidOn 业务日、并发退款等）、policysettings 3/3、assets 1/1，全部 PASS。W5 独立 review PASS。
 - 已知后置：真实 `yingce.payment/v1` provider 未接（`disabled` fail-closed）；`storage` 商品下单 fail-closed、实际 storage grant 等 assets additive/expiring grant 端口；W4 maintenance 仅注册 8 个真实可调度 job——`billing_notify_retry` 因 `payment_notifications` 无 inbox 写/store 读/public 入口，**未注册（DEBT-W4-NOTIFY-RETRY，不假装已调度）**；`topup_products`/`referral_profiles` seed 未做（待产品目录，R2）；其余 7 个 admin-gated billing 写与自动退款审计为 `AUDIT-1` debt；跨域 task/provider Facts 尚未注入（当前 `noEvidence`，自动退款 scan 暂 0 candidates）；T2.6 的 cookie 名/TTL、白名单上限、验证码窗口、头像裁方、停用 admin 补选等（Sweep 调度已由 W4 maintenance 承担）；assets 真视频转码、远端 8MB head 读端口、`allow_user_s3` 消费；`noReferences` 换真实 RefChecker 仍在 S2/3 集成轮。
 - `dev-dashboard.html` 与 `scripts/dev-dashboard-server.mjs` 是本地看板资产，不属于本后端 PR 的交付。
 
