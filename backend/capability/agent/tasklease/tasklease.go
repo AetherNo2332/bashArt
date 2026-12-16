@@ -31,17 +31,12 @@ type Tasks interface {
 	FenceClaimed(ctx context.Context, taskID, workerID string) (taskapi.Lease, error)
 }
 
-// Scope is one exact (capability, taskType) pair. Only the two values below are
-// accepted; Run and model-step leases can never be claimed or renewed as each
-// other.
-type Scope struct {
-	Capability string
-	TaskType   string
-}
-
-var (
-	RunScope       = Scope{Capability: "agent.run", TaskType: "agent_run"}
-	ModelStepScope = Scope{Capability: "agent.model_step", TaskType: "agent_model_step"}
+// The two mutually exclusive Agent task capabilities. The Task task-type is
+// derived deterministically ("." -> "_"); Run and model-step leases can never
+// be claimed or renewed as each other.
+const (
+	CapabilityRun       = "agent.run"
+	CapabilityModelStep = "agent.model_step"
 )
 
 // Deps is the complete dependency statement.
@@ -62,8 +57,14 @@ func New(deps Deps) (*T, error) {
 	return &T{tasks: deps.Tasks}, nil
 }
 
-func validScope(scope Scope) bool {
-	return scope == RunScope || scope == ModelStepScope
+func taskTypeFor(capability string) string {
+	switch capability {
+	case CapabilityRun:
+		return "agent_run"
+	case CapabilityModelStep:
+		return "agent_model_step"
+	}
+	return ""
 }
 
 func grantFromLease(lease taskapi.Lease, runID string) api.LeaseGrant {
@@ -84,14 +85,15 @@ func grantFromLease(lease taskapi.Lease, runID string) api.LeaseGrant {
 // Claim claims one task inside exactly the requested agent family. It maps
 // Lease.TaskID -> LeaseID, Lease.Epoch -> Fence and the task BusinessRef -> RunID.
 // task.ErrNoTask is the normal "nothing claimable" answer (found=false, nil).
-func (t *T) Claim(ctx context.Context, scope Scope, workerID string, leaseTTL time.Duration) (api.LeaseGrant, bool, error) {
+func (t *T) Claim(ctx context.Context, capability, workerID string, leaseTTL time.Duration) (api.LeaseGrant, bool, error) {
 	if t == nil || strings.TrimSpace(workerID) == "" || leaseTTL <= 0 {
 		return api.LeaseGrant{}, false, fmt.Errorf("%w: worker id and a positive lease are required", ErrInvalid)
 	}
-	if !validScope(scope) {
-		return api.LeaseGrant{}, false, fmt.Errorf("%w: unknown agent task scope %q/%q", ErrInvalid, scope.Capability, scope.TaskType)
+	taskType := taskTypeFor(capability)
+	if taskType == "" {
+		return api.LeaseGrant{}, false, fmt.Errorf("%w: unknown agent task capability %q", ErrInvalid, capability)
 	}
-	claim, err := t.tasks.ClaimScoped(ctx, ConsumerKind, scope.Capability, scope.TaskType, workerID, leaseTTL)
+	claim, err := t.tasks.ClaimScoped(ctx, ConsumerKind, capability, taskType, workerID, leaseTTL)
 	if err != nil {
 		if errors.Is(err, taskapi.ErrNoTask) {
 			return api.LeaseGrant{}, false, nil
@@ -100,8 +102,8 @@ func (t *T) Claim(ctx context.Context, scope Scope, workerID string, leaseTTL ti
 	}
 	// Defensive: ClaimScoped already filters in SQL, but a wrong family must
 	// never be accepted as this scope's lease (no cross-family execution).
-	if claim.Task.ConsumerKind != ConsumerKind || claim.Task.Capability != scope.Capability || claim.Task.TaskType != scope.TaskType {
-		return api.LeaseGrant{}, false, fmt.Errorf("%w: task %s is not in scope %s/%s", taskapi.ErrLeaseInvalid, claim.Task.TaskID, scope.Capability, scope.TaskType)
+	if claim.Task.ConsumerKind != ConsumerKind || claim.Task.Capability != capability || claim.Task.TaskType != taskType {
+		return api.LeaseGrant{}, false, fmt.Errorf("%w: task %s is not in scope %s/%s", taskapi.ErrLeaseInvalid, claim.Task.TaskID, capability, taskType)
 	}
 	grant := grantFromLease(claim.Lease, claim.Task.BusinessRef)
 	if grant.WorkerID == "" {

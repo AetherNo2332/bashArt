@@ -78,7 +78,7 @@ func TestClaimMapsExactScopeAndLeaseGrant(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	grant, found, err := adapter.Claim(context.Background(), RunScope, "worker-1", 2*time.Minute)
+	grant, found, err := adapter.Claim(context.Background(), CapabilityRun, "worker-1", 2*time.Minute)
 	if err != nil || !found {
 		t.Fatalf("Claim run: %v found=%v", err, found)
 	}
@@ -87,7 +87,7 @@ func TestClaimMapsExactScopeAndLeaseGrant(t *testing.T) {
 		!grant.GrantExpiresAt.Equal(now.Add(10*time.Minute)) {
 		t.Fatalf("mapped run grant = %+v", grant)
 	}
-	_, found, err = adapter.Claim(context.Background(), ModelStepScope, "worker-1", time.Minute)
+	_, found, err = adapter.Claim(context.Background(), CapabilityModelStep, "worker-1", time.Minute)
 	if err != nil || !found {
 		t.Fatalf("Claim step: %v found=%v", err, found)
 	}
@@ -103,21 +103,21 @@ func TestClaimMapsExactScopeAndLeaseGrant(t *testing.T) {
 	}
 
 	// Empty queue maps task.ErrNoTask to (zero, false, nil) - not an error.
-	grant2, found, err := adapter.Claim(context.Background(), RunScope, "worker-1", time.Minute)
+	grant2, found, err := adapter.Claim(context.Background(), CapabilityRun, "worker-1", time.Minute)
 	if err != nil || found || grant2 != (api.LeaseGrant{}) {
 		t.Fatalf("no-task claim: %+v found=%v %v", grant2, found, err)
 	}
 
-	// A scope may not be mixed (run capability with step task type).
+	// An unknown capability is refused before calling Task (task type is derived).
 	before := len(fake.claimCalls)
-	_, _, err = adapter.Claim(context.Background(), Scope{Capability: "agent.run", TaskType: "agent_model_step"}, "worker-1", time.Minute)
+	_, _, err = adapter.Claim(context.Background(), "agent.unknown", "worker-1", time.Minute)
 	if !errors.Is(err, ErrInvalid) || len(fake.claimCalls) != before {
-		t.Fatalf("mixed scope must be refused before Task: %v calls=%d", err, len(fake.claimCalls))
+		t.Fatalf("unknown capability must be refused before Task: %v calls=%d", err, len(fake.claimCalls))
 	}
-	if _, _, err := adapter.Claim(context.Background(), RunScope, "", time.Minute); !errors.Is(err, ErrInvalid) {
+	if _, _, err := adapter.Claim(context.Background(), CapabilityRun, "", time.Minute); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("empty worker must be refused: %v", err)
 	}
-	if _, _, err := adapter.Claim(context.Background(), RunScope, "worker-1", 0); !errors.Is(err, ErrInvalid) {
+	if _, _, err := adapter.Claim(context.Background(), CapabilityRun, "worker-1", 0); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("zero lease ttl must be refused: %v", err)
 	}
 }
@@ -126,13 +126,13 @@ func TestClaimDefensivelyRejectsWrongFamily(t *testing.T) {
 	now := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
 	bad := testClaim("task_other", "agent.model_step", "agent_model_step", "run_01", 1, now)
 	adapter, _ := New(Deps{Tasks: &fakeTasks{claims: []taskapi.Claim{bad}}})
-	if _, _, err := adapter.Claim(context.Background(), RunScope, "worker-1", time.Minute); !errors.Is(err, taskapi.ErrLeaseInvalid) {
+	if _, _, err := adapter.Claim(context.Background(), CapabilityRun, "worker-1", time.Minute); !errors.Is(err, taskapi.ErrLeaseInvalid) {
 		t.Fatalf("wrong family returned by port must be refused: %v", err)
 	}
 	bad2 := testClaim("task_other2", "agent.run", "agent_run", "run_01", 1, now)
 	bad2.Task.ConsumerKind = "workbench"
 	adapter2, _ := New(Deps{Tasks: &fakeTasks{claims: []taskapi.Claim{bad2}}})
-	if _, _, err := adapter2.Claim(context.Background(), RunScope, "worker-1", time.Minute); !errors.Is(err, taskapi.ErrLeaseInvalid) {
+	if _, _, err := adapter2.Claim(context.Background(), CapabilityRun, "worker-1", time.Minute); !errors.Is(err, taskapi.ErrLeaseInvalid) {
 		t.Fatalf("wrong consumerKind returned by port must be refused: %v", err)
 	}
 }
