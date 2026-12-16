@@ -169,3 +169,10 @@
 - VM3 SQLite：容器 s4-agent-go14（新测试首轮失败：过期标记在同一 Atomic 内 return error 被回滚 → 改为 expiredNow 标记、事务提交后再返回 ErrApprovalExpired；期间 gofmt 后 go16）→ `go test ./capability/agent/store -count=1` 全部 PASS（新增 TestApprovalLedger...、TestReceiptJournal...，ok 0.388s）。
 - VM3 PG17 live：隔离容器 s4-agent-pg-20261217 + network s4-agent-net-20261217，go17 `go test -tags pg_live ./capability/agent/store -run '^TestPG_Live_' -count=1 -v` → 4/4 PASS（含 TestPG_Live_AgentApprovalLedger 并发同决定=1 条 decision/冲突决定恰一胜/错 digest/过期/跨账号；TestPG_Live_AgentReceiptConcurrentBeginAndComplete 并发 Begin 1 created/1 replay、pending→complete、跨账号拒绝；原 2 个 send/queue PG 用例仍 PASS）。测试后已 rm PG 容器。
 - 待办：T11 的独立 `capability/agentreceipt` 投影包未建（当前 Receipt 类型在 store）；ownership.txt 仍未登记（主控未通知同步）；arch G6 仍 pending；T09 租约/A05 未做。
+
+## B13：同步 ownership 注册与集成基线（含 A 的 G1–G3）→ arch G6 通过
+
+- 2026-12-17 `git merge --no-ff integration/s4-platform` 无冲突成功，merge commit `d92c8cb`（integration ac0b4bf：含主控 ownership.txt agent 12 表登记、A 的 G1–G3 冻结 API、Project/Critique/Drama 基线）。工作区此前临时 tar 已删；无未提交改动。
+- VM3 容器 s4-agent-arch4：`go run ./scripts/arch --scope capability/agent` → **arch: OK (0 findings, no baseline, no exemptions)**；G6 migration-ownership 0（ownership.txt 已含 agent_sessions 等 12 行）。输出中 modules/* 的 observe 项是 advisory（非 finding），未改阈值/未加豁免。
+- 本次只同步集成基线与 ownership，未改我们的生产代码 → 复用既有 VM3 测试证据，未重跑。先前 store SQLite/PG、agentcontext/agentprofiles/tools/agentmemory 证据仍有效。
+- 注意到基线已含 A G1–G3：`api.ControlPlane.CancelTask`；`Module.ClaimScoped(consumerKind, capability, taskType, workerID, lease)`；`Module.RenewClaimed(ctx, lease, extend)`；Task 模板测试使用 consumerKind="agent"，capability="agent.run"/"agent.model_step"，taskType="agent_run"/"agent_model_step"。但 `ControlPlane` 没有 Agent 创建 Task 的入口、`TypeForCapability` 只认 text/image/video/audio；Run/模型步 Task 的生产创建路径需与 A/主控确认（T09/T27 前）。未改 A 任何文件。
