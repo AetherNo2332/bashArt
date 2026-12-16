@@ -176,6 +176,15 @@ func redactValue(value any) any {
 		out := make(map[string]any, len(typed))
 		for key, child := range typed {
 			lower := strings.ToLower(key)
+			// max_output_tokens is a generation bound (a number), not a
+			// credential: the agent model-step request schema names it and a
+			// frozen step must keep it.
+			if lower == "max_output_tokens" {
+				if _, ok := child.(float64); ok {
+					out[key] = child
+					continue
+				}
+			}
 			if strings.Contains(lower, "password") || strings.Contains(lower, "secret") ||
 				strings.Contains(lower, "token") || strings.Contains(lower, "api_key") ||
 				strings.Contains(lower, "apikey") || lower == "authorization" || lower == "cookie" {

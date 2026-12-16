@@ -414,7 +414,8 @@ WHERE t.consumer_kind = ?
 				if task.BindingEpoch != task.TaskEpoch || task.BindingEpoch <= 0 {
 					continue
 				}
-				if !task.GrantExpiresAt.After(now) || task.OwnerKind != "user" || strings.TrimSpace(task.BillingOrderID) == "" {
+				if !task.GrantExpiresAt.After(now) || task.OwnerKind != "user" ||
+					(!task.Unbilled && strings.TrimSpace(task.BillingOrderID) == "") {
 					continue
 				}
 				copy := task
