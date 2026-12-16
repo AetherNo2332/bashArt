@@ -1,0 +1,5 @@
+{
+  "schema_version": "agent-tool-schema/v1",
+  "protocol": "agentprotocol/v1",
+  "tools": []
+}

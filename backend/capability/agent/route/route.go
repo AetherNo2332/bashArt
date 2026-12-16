@@ -5,7 +5,6 @@
 package route
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +22,6 @@ var (
 	ErrReservedName     = errors.New("agent/route: reserved tool name")
 	ErrMissingExecutor  = errors.New("agent/route: missing executor")
 	ErrInvalidSpec      = errors.New("agent/route: invalid tool spec")
-	ErrInvalidPolicy    = errors.New("agent/route: invalid approval policy")
 	ErrUnknownTool      = errors.New("agent/route: unknown tool")
 )
 
@@ -103,10 +101,10 @@ func validateSpec(s toolapi.Spec) error {
 	switch s.Approval {
 	case toolapi.ApprovalNone, toolapi.ApprovalAlways, toolapi.ApprovalByPolicy:
 	default:
-		return fmt.Errorf("%w: %q has unknown approval %d", ErrInvalidPolicy, name, s.Approval)
+		return fmt.Errorf("%w: %q has unknown approval %d", ErrInvalidSpec, name, s.Approval)
 	}
 	if s.Write && s.Approval == toolapi.ApprovalNone {
-		return fmt.Errorf("%w: write tool %q needs an approval policy", ErrInvalidPolicy, name)
+		return fmt.Errorf("%w: write tool %q needs an approval policy", ErrInvalidSpec, name)
 	}
 	if s.Cost.PerCall < 0 {
 		return fmt.Errorf("%w: %q has a negative cost hint", ErrInvalidSpec, name)
@@ -199,23 +197,8 @@ func (t *T) Resolve(name toolapi.Name, version int) (toolapi.Spec, toolapi.Provi
 	return spec, p, nil
 }
 
-// Invoke is the single routing entry: the lookup happens first, then the owner
-// provider executes. Provider failures are returned unchanged and classified
-// by the owner; route does not invent a second error taxonomy.
-func (t *T) Invoke(ctx context.Context, name toolapi.Name, version int, call toolapi.Call) (toolapi.Result, error) {
-	spec, p, err := t.Resolve(name, version)
-	if err != nil {
-		return toolapi.Result{}, err
-	}
-	_ = spec
-	if call.Name == "" {
-		call.Name = name
-	}
-	return p.Invoke(ctx, call)
-}
-
-// SchemaVersion is the exported harness schema document version.
-const SchemaVersion = "agent-tool-schema/v1"
+// schemaVersion is the harness schema document version.
+const schemaVersion = "agent-tool-schema/v1"
 
 type exportTool struct {
 	Name         string           `json:"name"`
@@ -253,7 +236,7 @@ func ExportSchema(catalog []toolapi.Spec) ([]byte, error) {
 		})
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
-	doc := exportDocument{SchemaVersion: SchemaVersion, Protocol: "agentprotocol/v1", Tools: tools}
+	doc := exportDocument{SchemaVersion: schemaVersion, Protocol: "agentprotocol/v1", Tools: tools}
 	body, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return nil, err
