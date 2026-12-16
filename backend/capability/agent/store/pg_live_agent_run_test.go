@@ -34,3 +34,28 @@ func TestPG_Live_AgentRunEvents(t *testing.T) {
 		t.Fatalf("event rows = %d err=%v", rows, err)
 	}
 }
+
+func TestPG_Live_AgentRunSnapshotAndConfirm(t *testing.T) {
+	s, _, _ := openPGAgentStore(t)
+	ctx := context.Background()
+	run := testRun()
+	run.ID = "run_pg_snap"
+	if err := s.CreateRun(ctx, run); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	if err := s.SaveRunSnapshot(ctx, "alice", run.ID, `{"run_id":"run_pg_snap"}`); err != nil {
+		t.Fatalf("SaveRunSnapshot: %v", err)
+	}
+	if got, err := s.GetRunSnapshot(ctx, "alice", run.ID); err != nil || got != `{"run_id":"run_pg_snap"}` {
+		t.Fatalf("GetRunSnapshot: %q %v", got, err)
+	}
+	if err := s.ConfirmRunSeq(ctx, "alice", run.ID, 5); err != nil {
+		t.Fatalf("ConfirmRunSeq: %v", err)
+	}
+	if err := s.ConfirmRunSeq(ctx, "alice", run.ID, 2); err != nil {
+		t.Fatalf("ConfirmRunSeq lower: %v", err)
+	}
+	if got, _ := s.GetRun(ctx, "alice", run.ID); got.ConfirmedSeq != 5 {
+		t.Fatalf("confirmed seq = %d, want 5", got.ConfirmedSeq)
+	}
+}

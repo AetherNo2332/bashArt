@@ -1,0 +1,60 @@
+package assembly
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	agentstore "bashart/backend/capability/agent/store"
+	"bashart/backend/capability/agent/surface/workerhttp"
+	"bashart/backend/capability/agent/tasklease"
+)
+
+// AgentRuntime is the S4 wiring attached to the shared M1 platform graph: the
+// agent store, the Task lease adapter and the /internal-agent HTTP handler.
+type AgentRuntime struct {
+	Store   *agentstore.S
+	Leases  *tasklease.T
+	Handler *workerhttp.Handler
+}
+
+// AttachAgent builds the S4 agent runtime on the platform's existing DB, Task
+// and Identity modules, then registers /internal-agent on the same mux. The
+// caller supplies worker token authentication (the token must resolve to a
+// non-empty worker id); an absent authenticator refuses attach.
+func AttachAgent(p *Platform, deps PlatformDeps, authenticate func(ctx context.Context, token string) (string, error)) (*AgentRuntime, error) {
+	if p == nil || p.Workbench == nil || p.Workbench.Task == nil || p.Workbench.Slice1 == nil ||
+		p.Workbench.Slice1.Identity == nil || p.Routes == nil {
+		return nil, errors.New("assembly: AttachAgent requires the platform DB/Task/Identity/router graph")
+	}
+	if authenticate == nil {
+		return nil, errors.New("assembly: AttachAgent requires worker token authentication")
+	}
+	sd := deps.Workbench.Slice1
+	if sd.DB == nil || sd.Now == nil || sd.NewID == nil {
+		return nil, errors.New("assembly: AttachAgent requires Slice1 DB/Now/NewID")
+	}
+	st, err := agentstore.New(agentstore.Deps{
+		DB: agentstore.WrapSQL(sd.DB), Dialect: agentstore.Dialect(sd.SQLDialect), Now: sd.Now, NewID: sd.NewID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("assembly: agent store: %w", err)
+	}
+	leases, err := NewAgentTaskLeases(p.Workbench.Task, p.Workbench.Slice1.Identity)
+	if err != nil {
+		return nil, fmt.Errorf("assembly: agent task leases: %w", err)
+	}
+	control, err := workerhttp.NewStoreControl(workerhttp.StoreControlDeps{
+		Store: st, Leases: leases, LeaseTTL: 2 * time.Minute,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("assembly: agent control: %w", err)
+	}
+	handler, err := workerhttp.New(workerhttp.Deps{Service: control, Authenticate: authenticate})
+	if err != nil {
+		return nil, fmt.Errorf("assembly: agent HTTP: %w", err)
+	}
+	handler.Register(p.Routes)
+	return &AgentRuntime{Store: st, Leases: leases, Handler: handler}, nil
+}
