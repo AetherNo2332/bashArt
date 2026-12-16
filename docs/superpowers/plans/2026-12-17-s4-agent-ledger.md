@@ -266,3 +266,9 @@
 - 测试：SQLite `TestStartRunForMessageAtomicallyBindsClaimedMessage`（SendFirst→GetQueue→ClaimQueuedMessage→StartRun→GetRun/queue.active_run_id；重复绑定 ErrConflict；跨 owner ErrNotFound）；PG `TestPG_Live_AgentStartRunForMessage`。
 - VM3 go32：`go test ./capability/agent/store -run TestStartRunForMessage -count=1 -v` → PASS ok 0.119s；go33：PG17 live 全部 `^TestPG_Live_` → ok 4.776s；PG 容器已删。
 - 下一步：调度循环（claim→StartRunForMessage→发 run.request 给 worker→事件/完成），Message 状态推进与 run 状态机尚未接；AttachAgent 仅构建 store/leases/handler，不含 scheduler。
+
+## B26：FinishRun 单终态迁移 + 释放队列 active_run_id
+
+- `store/runs.go` 增 `FinishRun(ctx,userID,runID,status)`（commit 713bb06）：仅允许 succeeded|failed|canceled（否则 ErrInvalid）；Atomic 载 run；已终态且同 status → nil 幂等，不同终态 → ErrConflict；非终态一条条件 `UPDATE ... WHERE status=旧状态` 设 terminal+completed_at+updated_at；随后 `UPDATE agent_session_queues SET active_run_id='' WHERE session_id=? AND user_id=? AND active_run_id=?` 释放绑定（未绑定则 no-op）。
+- 测试 SQLite `TestFinishRunTerminalOnceAndReleasesQueue`（StartRunForMessage→FinishRun→queue active_run_id 清空→重复同态幂等→不同终态冲突→非法 status→跨 owner）；PG `TestPG_Live_AgentFinishRunTerminalOnce`。
+- VM3 go34：`go test ./capability/agent/store -run TestFinishRun -count=1` ok 0.126s；go35：PG17 live 全部 `^TestPG_Live_` ok 5.437s；PG 容器已删。未跑全量。
