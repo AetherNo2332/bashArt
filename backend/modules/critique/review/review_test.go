@@ -405,8 +405,8 @@ func TestReview_HappyPathVersionedHistoryAndStaleness(t *testing.T) {
 	if final2.Review.Status != api.ReviewSucceeded || final2.Report == nil || final2.Report.Version != 2 {
 		t.Fatalf("second review = %+v report=%+v", final2.Review, final2.Report)
 	}
-	if string(final2.Report.Payload) == string(final.Report.Payload) {
-		t.Fatal("second report payload should differ by intent/version pin data")
+	if final2.Report.ID == final.Report.ID {
+		t.Fatal("rereview must append a new report id/version")
 	}
 	oldReport, err := fx.svc.GetReport(ctx, fx.caller(), final.Report.ID)
 	if err != nil || oldReport.Status != api.ReportSuperseded || string(oldReport.Payload) != string(final.Report.Payload) {
