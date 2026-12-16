@@ -219,3 +219,8 @@
 
 - `git merge --no-ff integration/s4-platform` → `377663c`（integration 7aeee3a）。现可见 `backend/assembly/task_agent_preparer.go`（agent.run→unbilled control lease、agent.model_step→text 计价四档 token）+ `platform.go` 的 BuildPlatform/Platform 图（Project/Critique/Drama 已挂 `/api/...`，注释明确 Agent wiring 由 S4 的 assembly/agent*.go attach 同一 graph）。Platform 现有字段 Workbench(嵌入)/Project/Critique/Drama，路由通过 wb.Routes.Handle 注册；需由 S4 导出 Agent attach 入口并在 assembly/agent*.go 接线。
 - 本轮未改生产代码；既有 VM3 证据复用（B18 go24 tasklease ok/arch OK、B17 双库 run-store、B15 等）。下一步：用 Platform 图接 Agent store/tasklease + internal-agent `/internal-agent/*` 与 worker 入口。
+
+## B20：Run 快照存取与 confirmed_seq 单调确认（T12 支撑）
+
+- `store/runs.go` 增 `SaveRunSnapshot(ctx,userID,runID,snapshotJSON)`（json 校验、owner GetRun 检查、ON CONFLICT upsert 双方言兼容）、`GetRunSnapshot`（snapshot JOIN runs owner 过滤）、`ConfirmRunSeq(ctx,userID,runID,seq)`（CASE WHEN 单调只升不降；负值 ErrInvalid；非 owner ErrNotFound）。测试补 SQLite TestRunSnapshotAndConfirmedSeqOwnerScoped + PG TestPG_Live_AgentRunSnapshotAndConfirm。
+- VM3 go25 SQLite subset `TestRunStore|TestRunSnapshot` ok 0.227s；go26 PG17 live 全 `^TestPG_Live_` ok 3.879s；PG 容器已删。
