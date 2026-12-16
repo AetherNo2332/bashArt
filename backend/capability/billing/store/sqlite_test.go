@@ -43,7 +43,7 @@ func openSQLite(t *testing.T) (*S, *sql.DB) {
 	if err := migrations.Apply(context.Background(), sqlDB); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(sqlDB, SQLite), Dialect: SQLite, Now: fixedClock})
+	s, err := New(Deps{DB: WrapSQL(sqlDB), Dialect: SQLite, Now: fixedClock})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}

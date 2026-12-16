@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/billing/api"
+	"bashart/backend/foundation/tx"
 )
 
 type fakeRows struct {
@@ -75,12 +76,17 @@ func (f *fakeDB) Query(_ context.Context, statement string, args ...any) (Rows, 
 	return next()
 }
 
-func (f *fakeDB) Atomic(ctx context.Context, fn func(DB) error) error {
+func (f *fakeDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
 	if f.atomicErr != nil {
 		return f.atomicErr
 	}
 	return fn(f)
 }
+
+var (
+	_ tx.DB = (*fakeDB)(nil)
+	_ tx.Tx = (*fakeDB)(nil)
+)
 
 func bigOf(value int64) big.Int {
 	var out big.Int
@@ -125,7 +131,7 @@ func TestNew_ValidatesPortDialectAndClock(t *testing.T) {
 	if now := inner.now(); !now.Equal(fixedAt) {
 		t.Fatalf("clock not injected: %v", now)
 	}
-	if WrapSQL(nil, SQLite) == nil {
+	if WrapSQL(nil) == nil {
 		t.Fatal("WrapSQL returned nil")
 	}
 }

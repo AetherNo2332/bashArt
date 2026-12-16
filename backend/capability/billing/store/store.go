@@ -1,10 +1,11 @@
 // Package store is the SQL persistence adapter of capability/billing. It owns
-// every write path of the capability and speaks a narrow DB port, so the SQL
-// logic is testable without a live database. Concurrency safety comes from the
-// schema's unique indexes (reference_key, (user_id, idempotency_key),
-// redeem_codes.code, referral_bindings.referred_user_id), from the Postgres row
-// locks the two read-then-conditional-write paths take, and from row arithmetic
-// inside one transaction — never from a process mutex.
+// every write path of the capability and speaks the neutral foundation/tx DB
+// port, so the SQL logic is testable without a live database. Concurrency
+// safety comes from the schema's unique indexes (reference_key,
+// (user_id, idempotency_key), redeem_codes.code,
+// referral_bindings.referred_user_id), from the Postgres row locks the two
+// read-then-conditional-write paths take, and from row arithmetic inside one
+// transaction — never from a process mutex.
 //
 // Every dialect rule lives in store/internal/query and is asserted for both
 // dialects, and store/sqlite_test.go runs the whole port against a real migrated
@@ -27,28 +28,22 @@ import (
 	"bashart/backend/foundation/tx"
 )
 
-// Dialect selects SQL placeholder and boolean rules.
-type Dialect string
+// Dialect selects SQL placeholder and boolean rules. It is the shared
+// foundation/sqltext vocabulary, not a local copy.
+type Dialect = sqltext.Dialect
 
 const (
-	Postgres Dialect = "postgres"
-	SQLite   Dialect = "sqlite"
+	Postgres = sqltext.Postgres
+	SQLite   = sqltext.SQLite
 )
 
 // Rows is the neutral row cursor (satisfied by *sql.Rows).
 type Rows = tx.Rows
 
-// DB is the narrow persistence port. Atomic runs fn inside one transaction and
-// is the only place a transaction is opened: business subpackages never see it.
-type DB interface {
-	Exec(ctx context.Context, statement string, args ...any) (int64, error)
-	Query(ctx context.Context, statement string, args ...any) (Rows, error)
-	Atomic(ctx context.Context, fn func(DB) error) error
-}
-
-// Deps is the store's complete dependency statement.
+// Deps is the store's complete dependency statement. DB is the neutral
+// foundation/tx persistence port; this store's WrapSQL adapter implements it.
 type Deps struct {
-	DB      DB
+	DB      tx.DB
 	Dialect Dialect
 	// Now is the injected wall clock. Every timestamp the store mints itself
 	// (a reconciliation run and its items, a commission row) is read from it, so
@@ -64,7 +59,7 @@ type Deps struct {
 // and referral ports; the backoff KV and the payment gateway are external
 // adapters injected by assembly/.
 type S struct {
-	db       DB
+	db       tx.DB
 	dialect  Dialect
 	now      func() time.Time
 	location *time.Location
@@ -145,7 +140,7 @@ func (s *S) ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta
 		account api.Account
 		applied bool
 	)
-	err = s.db.Atomic(ctx, func(tx DB) error {
+	err = s.db.Atomic(ctx, func(tx tx.Tx) error {
 		var applyErr error
 		account, applied, applyErr = s.applyEntryTx(ctx, tx, entry, amount, available, reserved)
 		if applyErr != nil {
@@ -172,7 +167,7 @@ func (s *S) ApplyThen(ctx context.Context, entry api.LedgerEntry, availableDelta
 // runs the same read without FOR UPDATE and is serialized by its write
 // transaction instead. The applied deltas and the per-user entry_seq are
 // stored on the row.
-func (s *S) applyEntryTx(ctx context.Context, tx DB, entry api.LedgerEntry, amount, available, reserved int64) (api.Account, bool, error) {
+func (s *S) applyEntryTx(ctx context.Context, tx tx.Tx, entry api.LedgerEntry, amount, available, reserved int64) (api.Account, bool, error) {
 	if _, err := tx.Exec(ctx, s.sql(ensureAccountSQL), entry.UserID); err != nil {
 		return api.Account{}, false, err
 	}
@@ -233,7 +228,7 @@ func (s *S) applyEntryTx(ctx context.Context, tx DB, entry api.LedgerEntry, amou
 // movement's transaction: COALESCE(MAX(entry_seq), 0) + 1 over that user's rows.
 // The caller already holds the account row lock, so per-user writers serialise
 // and the sequence is monotonic and gap-free per committed row.
-func (s *S) nextEntrySeq(ctx context.Context, tx DB, userID string) (int64, error) {
+func (s *S) nextEntrySeq(ctx context.Context, tx tx.Tx, userID string) (int64, error) {
 	rows, err := tx.Query(ctx, s.sql(nextEntrySeqSQL), userID)
 	if err != nil {
 		return 0, err
@@ -258,17 +253,17 @@ func (s *S) Account(ctx context.Context, userID string) (api.Account, error) {
 }
 
 // account reads one account row inside the given handle.
-func (s *S) account(ctx context.Context, db DB, userID string) (api.Account, error) {
+func (s *S) account(ctx context.Context, db tx.Tx, userID string) (api.Account, error) {
 	return s.readAccount(ctx, db, s.sql(selectAccountSQL), userID)
 }
 
 // lockedAccount reads and locks one account row: the critical read of Apply.
-func (s *S) lockedAccount(ctx context.Context, db DB, userID string) (api.Account, error) {
+func (s *S) lockedAccount(ctx context.Context, db tx.Tx, userID string) (api.Account, error) {
 	return s.readAccount(ctx, db, s.lock(selectAccountSQL), userID)
 }
 
 // readAccount decodes one account row for the given statement.
-func (s *S) readAccount(ctx context.Context, db DB, statement, userID string) (api.Account, error) {
+func (s *S) readAccount(ctx context.Context, db tx.Tx, statement, userID string) (api.Account, error) {
 	rows, err := db.Query(ctx, statement, userID)
 	if err != nil {
 		return api.Account{}, err
@@ -373,7 +368,7 @@ func (s *S) Insert(ctx context.Context, order api.Order) (api.Order, bool, error
 // insertOrder runs the guarded INSERT on one handle. A zero affected count
 // means the partial unique (user_id, idempotency_key) index already owns the
 // row, so the caller reads the stored order instead.
-func (s *S) insertOrder(ctx context.Context, db DB, order api.Order) (int64, error) {
+func (s *S) insertOrder(ctx context.Context, db tx.Tx, order api.Order) (int64, error) {
 	reserved, err := query.Money(order.ReservedMicrocredits)
 	if err != nil {
 		return 0, err
@@ -428,7 +423,7 @@ func (s *S) Get(ctx context.Context, orderID string) (api.Order, error) {
 
 // getOrder reads one order through the given handle: the pool for a plain Get,
 // or a commit's transaction so the returned snapshot is the one it wrote.
-func (s *S) getOrder(ctx context.Context, db DB, orderID string) (api.Order, error) {
+func (s *S) getOrder(ctx context.Context, db tx.Tx, orderID string) (api.Order, error) {
 	rows, err := db.Query(ctx, s.sql(selectOrderSQL+" WHERE id = ?"), orderID)
 	if err != nil {
 		return api.Order{}, err
@@ -437,7 +432,7 @@ func (s *S) getOrder(ctx context.Context, db DB, orderID string) (api.Order, err
 }
 
 // orderByIdempotency loads the order a replay points at through the given handle.
-func (s *S) orderByIdempotency(ctx context.Context, db DB, userID, key string) (api.Order, error) {
+func (s *S) orderByIdempotency(ctx context.Context, db tx.Tx, userID, key string) (api.Order, error) {
 	rows, err := db.Query(ctx, s.sql(selectOrderSQL+" WHERE user_id = ? AND idempotency_key = ?"), userID, key)
 	if err != nil {
 		return api.Order{}, err
@@ -459,7 +454,7 @@ func (s *S) Update(ctx context.Context, order api.Order, expectedStatus string) 
 
 // updateOrder runs the status-guarded UPDATE on one handle. A zero affected
 // count means the row is no longer in expectedStatus.
-func (s *S) updateOrder(ctx context.Context, db DB, order api.Order, expectedStatus string) (int64, error) {
+func (s *S) updateOrder(ctx context.Context, db tx.Tx, order api.Order, expectedStatus string) (int64, error) {
 	actual, err := query.Money(order.ActualMicrocredits)
 	if err != nil {
 		return 0, err
@@ -525,7 +520,7 @@ func (s *S) CommitNewThen(ctx context.Context, order api.Order, entries []api.Le
 		stored  api.Order
 		created bool
 	)
-	err := s.db.Atomic(ctx, func(tx DB) error {
+	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
 		affected, err := s.insertOrder(ctx, tx, order)
 		if err != nil {
 			return err
@@ -564,7 +559,7 @@ func (s *S) CommitTransition(ctx context.Context, currentStatus string, order ap
 // row already applied; an error rolls all of it back.
 func (s *S) CommitTransitionThen(ctx context.Context, currentStatus string, order api.Order, entries []api.LedgerEntry, then func(tx.Tx) error) (api.Order, error) {
 	var stored api.Order
-	err := s.db.Atomic(ctx, func(tx DB) error {
+	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
 		affected, err := s.updateOrder(ctx, tx, order, currentStatus)
 		if err != nil {
 			return err
@@ -594,7 +589,7 @@ func (s *S) CommitTransitionThen(ctx context.Context, currentStatus string, orde
 // duplicate reference key is an error here: the order write is about to commit
 // and skipping its money movement would recreate the half-account this commit
 // exists to prevent.
-func (s *S) applyEntries(ctx context.Context, tx DB, order api.Order, entries []api.LedgerEntry) error {
+func (s *S) applyEntries(ctx context.Context, tx tx.Tx, order api.Order, entries []api.LedgerEntry) error {
 	for _, entry := range entries {
 		if entry.UserID != order.UserID || entry.OrderID != order.ID {
 			return fmt.Errorf("billing/store: ledger entry %s (%s/%s) does not belong to order %s of user %s",
@@ -696,7 +691,7 @@ func (s *S) RecordReconciliation(ctx context.Context, report api.ReconcileReport
 	// One clock read for the whole run: the header and every item share the
 	// instant the run was recorded, and a test can pin it.
 	at := s.stamp()
-	return s.db.Atomic(ctx, func(tx DB) error {
+	return s.db.Atomic(ctx, func(tx tx.Tx) error {
 		if err := s.lockReconciliationDay(ctx, tx, report.Day); err != nil {
 			return err
 		}
@@ -731,7 +726,7 @@ func (s *S) RecordReconciliation(ctx context.Context, report api.ReconcileReport
 // the upsert would replace the run id and leave the winner's items orphaned
 // under the old run id. SQLite has a single writer per database, which already
 // serializes these transactions (the transaction is opened by its first write).
-func (s *S) lockReconciliationDay(ctx context.Context, tx DB, day string) error {
+func (s *S) lockReconciliationDay(ctx context.Context, tx tx.Tx, day string) error {
 	if s.dialect != Postgres {
 		return nil
 	}
@@ -758,7 +753,7 @@ func (s *S) PublishBatchThen(ctx context.Context, batch api.RedeemBatch, then fu
 	if err != nil {
 		return err
 	}
-	return s.db.Atomic(ctx, func(tx DB) error {
+	return s.db.Atomic(ctx, func(tx tx.Tx) error {
 		if _, err := tx.Exec(ctx, s.sql(insertBatchSQL),
 			batch.ID, batch.CreatedBy, batch.Count, amount, batch.Note, query.Time(batch.CreatedAt)); err != nil {
 			return err
@@ -845,7 +840,7 @@ func (s *S) Create(ctx context.Context, order api.PaymentOrder) (api.PaymentOrde
 		stored  api.PaymentOrder
 		created bool
 	)
-	err = s.db.Atomic(ctx, func(tx DB) error {
+	err = s.db.Atomic(ctx, func(tx tx.Tx) error {
 		// Take the product row lock before the order INSERT. On PostgreSQL
 		// SELECT ... FOR UPDATE serializes two concurrent Create transactions for
 		// the same product; each later statement then sees the other's committed
@@ -892,7 +887,7 @@ func (s *S) Create(ctx context.Context, order api.PaymentOrder) (api.PaymentOrde
 // it locks the target topup_products row for the rest of the transaction, so
 // a competing checkout waits until this transaction commits before its
 // reserveStockSQL COUNT runs.
-func (s *S) lockProductRow(ctx context.Context, tx DB, productID string) error {
+func (s *S) lockProductRow(ctx context.Context, tx tx.Tx, productID string) error {
 	rows, err := tx.Query(ctx, s.lock("SELECT id FROM topup_products WHERE id = ?"), productID)
 	if err != nil {
 		return err
@@ -913,7 +908,7 @@ func (s *S) Find(ctx context.Context, provider, providerOrderID string) (api.Pay
 }
 
 // paymentByIdempotency loads the checkout a replay points at.
-func (s *S) paymentByIdempotency(ctx context.Context, db DB, userID, key string) (api.PaymentOrder, error) {
+func (s *S) paymentByIdempotency(ctx context.Context, db tx.Tx, userID, key string) (api.PaymentOrder, error) {
 	rows, err := db.Query(ctx, s.sql(selectPaymentOrderSQL+" WHERE user_id = ? AND idempotency_key = ?"), userID, key)
 	if err != nil {
 		return api.PaymentOrder{}, err
@@ -928,7 +923,7 @@ func (s *S) Advance(ctx context.Context, order api.PaymentOrder, expectedStatus 
 		return api.PaymentOrder{}, err
 	}
 	var stored api.PaymentOrder
-	err = s.db.Atomic(ctx, func(tx DB) error {
+	err = s.db.Atomic(ctx, func(tx tx.Tx) error {
 		// Lock the payment order row first (payment.go semantics in the old
 		// repository): the stock decision below depends on the row read here,
 		// so two concurrent closures of the same checkout must not both see
@@ -999,7 +994,7 @@ func (s *S) CommitPaid(ctx context.Context, order api.PaymentOrder, expectedStat
 	if err != nil {
 		return api.PaymentOrder{}, err
 	}
-	err = s.db.Atomic(ctx, func(tx DB) error {
+	err = s.db.Atomic(ctx, func(tx tx.Tx) error {
 		affected, execErr := tx.Exec(ctx, s.sql(updatePaymentOrderSQL),
 			order.Status, order.ProviderOrderID, credited, query.Bool(order.StockReserved, string(s.dialect)),
 			query.Time(order.UpdatedAt), order.TradeNo, order.PaidCents, order.PayURL,
@@ -1307,15 +1302,12 @@ func isUniqueViolation(err error) bool {
 		strings.Contains(msg, "SQLSTATE 23505")
 }
 
-// sqlDB adapts *sql.DB to the DB port. Drivers are registered by cmd/, never
-// here.
-type sqlDB struct {
-	conn    *sql.DB
-	dialect Dialect
-}
+// sqlDB adapts *sql.DB to the neutral tx.DB port. Drivers are registered by
+// cmd/, never here.
+type sqlDB struct{ conn *sql.DB }
 
 // WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB, dialect Dialect) DB { return &sqlDB{conn: conn, dialect: dialect} }
+func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
 
 func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
 	res, err := s.conn.ExecContext(ctx, statement, args...)
@@ -1325,22 +1317,23 @@ func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64,
 	return res.RowsAffected()
 }
 
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
+func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
 	return s.conn.QueryContext(ctx, statement, args...)
 }
 
 // Atomic runs fn inside one transaction; the transaction is committed only when
-// fn returns nil.
-func (s *sqlDB) Atomic(ctx context.Context, fn func(DB) error) error {
-	tx, err := s.conn.BeginTx(ctx, nil)
+// fn returns nil. The closure receives the store's neutral transaction view,
+// never *sql.Tx.
+func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
+	txn, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if err := fn(&sqlTx{tx: tx}); err != nil {
-		_ = tx.Rollback()
+	if err := fn(&sqlTx{tx: txn}); err != nil {
+		_ = txn.Rollback()
 		return err
 	}
-	return tx.Commit()
+	return txn.Commit()
 }
 
 // sqlTx is the transactional handle the store hands to its own closure.
@@ -1354,13 +1347,9 @@ func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64,
 	return res.RowsAffected()
 }
 
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
+func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
 	return s.tx.QueryContext(ctx, statement, args...)
 }
-
-// Atomic inside a transaction simply joins it: the outer transaction is the
-// only unit of atomicity.
-func (s *sqlTx) Atomic(ctx context.Context, fn func(DB) error) error { return fn(s) }
 
 // The statements below are the store's whole SQL surface. Three rules apply to
 // all of them:
