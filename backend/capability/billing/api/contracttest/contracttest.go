@@ -44,6 +44,7 @@ type memory struct {
 	codes    map[string]codeRow
 	payments map[string]api.PaymentOrder
 	payKey   map[string]string
+	notify   map[string]notificationRow
 	backoff  map[string]backoffRow
 	profiles map[string]profileRow
 	bindings map[string]string
@@ -127,6 +128,13 @@ type backoffRow struct {
 	attempt int
 }
 
+// notificationRow is one payment_notifications inbox row of the in-memory
+// implementation: the replayable notification plus its inbox status.
+type notificationRow struct {
+	notification api.Notification
+	status       string
+}
+
 // newMemory seeds one fake with a fixed clock and a deterministic id source.
 func newMemory() *memory {
 	return &memory{
@@ -141,6 +149,7 @@ func newMemory() *memory {
 		codes:    map[string]codeRow{},
 		payments: map[string]api.PaymentOrder{},
 		payKey:   map[string]string{},
+		notify:   map[string]notificationRow{},
 		backoff:  map[string]backoffRow{},
 		profiles: map[string]profileRow{},
 		bindings: map[string]string{},
@@ -706,6 +715,88 @@ func (m *memory) Expired(_ context.Context, before time.Time, limit int) ([]api.
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+func (m *memory) NotificationAttempts(_ context.Context, provider, eventID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, ok := m.notify[provider+"\x00"+eventID]
+	if !ok {
+		return 0, nil
+	}
+	return row.notification.Attempts, nil
+}
+
+func (m *memory) RecordNotificationFailure(_ context.Context, _ string, notification api.Notification, attempts int, nextAttemptAt time.Time, lastError string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if notification.Provider == "" || notification.EventID == "" {
+		return errors.New("contracttest: notification provider and event id are required")
+	}
+	key := notification.Provider + "\x00" + notification.EventID
+	row, ok := m.notify[key]
+	if !ok {
+		row = notificationRow{notification: api.Notification{
+			Provider: notification.Provider, EventID: notification.EventID, ReceivedAt: at,
+		}}
+	}
+	row.status = "failed"
+	if nextAttemptAt.IsZero() {
+		row.status = "exhausted"
+	}
+	row.notification.Provider = notification.Provider
+	row.notification.EventID = notification.EventID
+	row.notification.ProviderOrderID = notification.ProviderOrderID
+	row.notification.Signature = notification.Signature
+	row.notification.Raw = append([]byte(nil), notification.Raw...)
+	row.notification.Attempts = attempts
+	row.notification.NextAttemptAt = nextAttemptAt
+	row.notification.LastError = lastError
+	m.notify[key] = row
+	return nil
+}
+
+func (m *memory) DueNotifications(_ context.Context, now time.Time, limit int) ([]api.Notification, error) {
+	if limit <= 0 {
+		limit = 32
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var due []api.Notification
+	for _, row := range m.notify {
+		if row.status != "failed" || row.notification.NextAttemptAt.IsZero() || row.notification.NextAttemptAt.After(now) {
+			continue
+		}
+		due = append(due, row.notification)
+	}
+	sort.Slice(due, func(i, j int) bool {
+		if due[i].NextAttemptAt.Equal(due[j].NextAttemptAt) {
+			if due[i].Provider != due[j].Provider {
+				return due[i].Provider < due[j].Provider
+			}
+			return due[i].EventID < due[j].EventID
+		}
+		return due[i].NextAttemptAt.Before(due[j].NextAttemptAt)
+	})
+	if len(due) > limit {
+		due = due[:limit]
+	}
+	return due, nil
+}
+
+func (m *memory) MarkNotificationProcessed(_ context.Context, provider, eventID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := provider + "\x00" + eventID
+	row, ok := m.notify[key]
+	if !ok {
+		return nil
+	}
+	row.status = "processed"
+	row.notification.NextAttemptAt = time.Time{}
+	row.notification.LastError = ""
+	m.notify[key] = row
+	return nil
 }
 
 // ---- api.Gateway ----

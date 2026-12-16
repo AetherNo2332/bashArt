@@ -559,9 +559,11 @@ func intValueInTable(t *testing.T, db *sql.DB, statement string, args ...any) in
 // exists. Replaying the same callback after the failure clears is idempotent
 // for the top-up and completes exactly one 15% commission (75 on a 500 top-up).
 //
-// This healing relies on the provider delivering the callback at least once
-// (at-least-once replay) or an operator replaying the same raw callback; there
-// is no durable commission retry/outbox behind it. See the fix report.
+// This direct replay heals the commission either from the provider delivering
+// the callback at least once or from an operator replaying the same raw
+// callback. The failed first delivery is also recorded in the durable
+// payment_notifications inbox and can be replayed by the maintenance
+// billing_notify_retry job; this test exercises the explicit replay path.
 func TestBilling_ReferralCommissionHealsOnCallbackReplay(t *testing.T) {
 	f := newBillingTestGraph(t)
 	f.seedProduct("p1", "credits", 1000, 500, 10, 0)

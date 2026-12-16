@@ -44,6 +44,11 @@ type Module struct {
 	referrals    *referral.T
 	audit        auditmodel.Sink
 	newID        func() (string, error)
+	// now and provider support the durable payment-notification inbox: the
+	// first failed callback is stamped and keyed here, outside the payment
+	// facade, whose exported method budget stays at its three methods.
+	now      func() time.Time
+	provider string
 }
 
 // New is the only constructor of the billing capability.
@@ -120,6 +125,8 @@ func New(deps api.Deps) (*Module, error) {
 		referrals:    referralT,
 		audit:        deps.Audit,
 		newID:        deps.NewID,
+		now:          deps.Now,
+		provider:     deps.Provider,
 	}, nil
 }
 
@@ -730,9 +737,149 @@ func (m *Module) CreateOrder(ctx context.Context, userID, productID, idempotency
 	return m.payments.CreateOrder(ctx, userID, productID, idempotencyKey)
 }
 
-// HandleNotify credits a paid top-up exactly once.
+// HandleNotify credits a paid top-up exactly once. A retryable failure is also
+// recorded in the durable payment-notification inbox (or the existing row for
+// the same event is updated), so the maintenance retry can replay the callback
+// without the provider sending it again. A success writes no inbox row, and a
+// definitive refusal (bad signature, malformed request, unknown order, illegal
+// transition, refund/limit cap) is never retried. The original error is
+// returned; only an inbox write failure replaces it with a classified store
+// error.
 func (m *Module) HandleNotify(ctx context.Context, notification api.Notification) (api.PaymentOrder, error) {
-	return m.payments.HandleNotify(ctx, notification)
+	order, err := m.payments.HandleNotify(ctx, notification)
+	if err == nil {
+		return order, nil
+	}
+	if !notifyRetryableError(err) {
+		return api.PaymentOrder{}, err
+	}
+	provider, eventID := m.notificationInboxKey(notification)
+	if provider == "" || eventID == "" {
+		// No durable key to store the callback under; the provider can still
+		// redeliver it. Return the original failure rather than inventing one.
+		return api.PaymentOrder{}, err
+	}
+	at := m.now()
+	previous, attemptsErr := m.paymentStore.NotificationAttempts(ctx, provider, eventID)
+	if attemptsErr != nil {
+		return api.PaymentOrder{}, fmt.Errorf("%w: read notification attempts: %v", api.ErrStoreUnavailable, attemptsErr)
+	}
+	attempts := previous + 1
+	nextAttemptAt, ok := payment.NextNotifyAttempt(attempts, at)
+	if !ok {
+		nextAttemptAt = time.Time{}
+	}
+	stored := notification
+	stored.Provider = provider
+	stored.EventID = eventID
+	id, idErr := m.newID()
+	if idErr != nil {
+		return api.PaymentOrder{}, idErr
+	}
+	if recordErr := m.paymentStore.RecordNotificationFailure(ctx, id, stored, attempts, nextAttemptAt, notifyErrorText(err), at); recordErr != nil {
+		return api.PaymentOrder{}, fmt.Errorf("%w: record failed notification: %v", api.ErrStoreUnavailable, recordErr)
+	}
+	return api.PaymentOrder{}, err
+}
+
+// RetryPaymentNotifications replays the failed provider callbacks that are due
+// at now, at most limit rows (a non-positive limit means the default batch).
+// Each row goes directly to the payment facade's HandleNotify, not through
+// Module.HandleNotify, so a failed retry updates the inbox exactly once. A
+// success marks the row processed; a retryable failure advances the attempt
+// count and next attempt time; a definitive refusal or the twentieth failed
+// attempt retires the row as exhausted. A per-notification failure is recorded
+// on its row and does not fail the sweep. The first return value is the number
+// of rows processed to paid/closed; only a store failure aborts the sweep and
+// is returned as an error.
+func (m *Module) RetryPaymentNotifications(ctx context.Context, now time.Time, limit int) (int, error) {
+	if limit <= 0 {
+		limit = notifyRetryBatch
+	}
+	due, err := m.paymentStore.DueNotifications(ctx, now, limit)
+	if err != nil {
+		return 0, fmt.Errorf("%w: due notifications: %v", api.ErrStoreUnavailable, err)
+	}
+	processed := 0
+	for _, notification := range due {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return processed, ctxErr
+		}
+		_, handleErr := m.payments.HandleNotify(ctx, notification)
+		if handleErr == nil {
+			if markErr := m.paymentStore.MarkNotificationProcessed(ctx, notification.Provider, notification.EventID); markErr != nil {
+				return processed, fmt.Errorf("%w: mark notification processed: %v", api.ErrStoreUnavailable, markErr)
+			}
+			processed++
+			continue
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return processed, ctxErr
+		}
+		attempts := notification.Attempts + 1
+		nextAttemptAt, ok := payment.NextNotifyAttempt(attempts, now)
+		if !ok || !notifyRetryableError(handleErr) {
+			nextAttemptAt = time.Time{}
+		}
+		id, idErr := m.newID()
+		if idErr != nil {
+			return processed, idErr
+		}
+		if recordErr := m.paymentStore.RecordNotificationFailure(ctx, id, notification, attempts, nextAttemptAt, notifyErrorText(handleErr), now); recordErr != nil {
+			return processed, fmt.Errorf("%w: record failed notification: %v", api.ErrStoreUnavailable, recordErr)
+		}
+	}
+	return processed, nil
+}
+
+// notifyRetryBatch is the default number of due notifications one retry sweep
+// handles when the caller does not set a positive limit.
+const notifyRetryBatch = 32
+
+// notifyErrorLimit bounds the text kept in payment_notifications.last_error.
+const notifyErrorLimit = 1024
+
+// notificationInboxKey resolves the durable inbox key of a callback: the
+// provider (configured provider when the callback does not name one) and the
+// event id, or the provider order id when the callback carries no event id.
+func (m *Module) notificationInboxKey(notification api.Notification) (provider, eventID string) {
+	provider = strings.TrimSpace(notification.Provider)
+	if provider == "" {
+		provider = strings.TrimSpace(m.provider)
+	}
+	eventID = strings.TrimSpace(notification.EventID)
+	if eventID == "" {
+		eventID = strings.TrimSpace(notification.ProviderOrderID)
+	}
+	return provider, eventID
+}
+
+// notifyRetryableError classifies a callback failure: only the definitive
+// refusals are final. A store outage and any unclassified upstream error stay
+// retryable, so an ambiguous payment callback is never dropped.
+func notifyRetryableError(err error) bool {
+	for _, final := range []error{
+		api.ErrInvalidRequest, api.ErrSignatureInvalid, api.ErrNotFound,
+		api.ErrIllegalTransition, api.ErrRefundExceeds, api.ErrLimitExceeded,
+	} {
+		if errors.Is(err, final) {
+			return false
+		}
+	}
+	return true
+}
+
+// notifyErrorText renders the last error for the inbox row, capped at 1024
+// runes so one failure cannot bloat the row.
+func notifyErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := err.Error()
+	if runes := []rune(text); len(runes) > notifyErrorLimit {
+		text = string(runes[:notifyErrorLimit])
+	}
+	return text
 }
 
 // Reconcile runs the T+1 comparison of one day.

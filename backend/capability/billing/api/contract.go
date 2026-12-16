@@ -506,6 +506,11 @@ type Product struct {
 // Notification is a provider callback. Raw is the untouched body; Signature is
 // whatever the provider signed with. Status is the normalized provider status
 // ("paid", "closed", "failed"), filled by the Gateway parser.
+//
+// Attempts, NextAttemptAt and LastError are the durable inbox retry state read
+// back from payment_notifications. They are zero on a notification as it
+// arrives from the provider; the maintenance retry reads a failed inbox row
+// into a Notification to replay the same callback body.
 type Notification struct {
 	Provider        string
 	EventID         string
@@ -519,6 +524,13 @@ type Notification struct {
 	Status     string
 	Raw        []byte
 	ReceivedAt time.Time
+	// Attempts is how many delivery attempts have failed for this inbox row.
+	Attempts int
+	// NextAttemptAt is when a failed row becomes due again. The zero time means
+	// no retry remains (the row is exhausted).
+	NextAttemptAt time.Time
+	// LastError is the truncated text of the most recent failure.
+	LastError string
 }
 
 // Thresholds are the two operations clocks and are configurable per capability

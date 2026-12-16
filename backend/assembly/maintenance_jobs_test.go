@@ -1,6 +1,6 @@
 package assembly_test
 
-// Real-graph maintenance tests: the eight scheduled sweeps are driven through
+// Real-graph maintenance tests: the nine scheduled sweeps are driven through
 // NewMaintenance / RunOnce over a real Slice1 graph, a migrated SQLite file and
 // the production stores. Only the payment gateway and the task evidence source
 // are scripted where a top-up checkout or a failed-task incident is needed.
@@ -172,12 +172,14 @@ func (g *maintenanceGraph) count(query string, args ...any) int64 {
 	return total
 }
 
-// maintenanceBillingOptions are the two seams the production graph cannot vary
-// through Slice1Deps yet: task failure evidence (Facts) and the auto-refund
-// switch (Thresholds). Everything else is the real billing module/store.
+// maintenanceBillingOptions are the seams the production graph cannot vary
+// through Slice1Deps yet: task failure evidence (Facts), the auto-refund switch
+// (Thresholds) and the payment gateway (the notification retry test parses the
+// stored raw body). Everything else is the real billing module/store.
 type maintenanceBillingOptions struct {
 	facts      func(context.Context, []string) ([]billingapi.Incident, error)
 	thresholds func(string) billingapi.Thresholds
+	gateway    billingapi.Gateway
 }
 
 // useBillingModule swaps the graph's billing module for a real one over the
@@ -200,6 +202,10 @@ func (g *maintenanceGraph) useBillingModule(t *testing.T, opts maintenanceBillin
 	if thresholds == nil {
 		thresholds = func(string) billingapi.Thresholds { return billingapi.Thresholds{} }
 	}
+	gateway := opts.gateway
+	if gateway == nil {
+		gateway = &scriptedGateway{}
+	}
 	module, err := billing.New(billingapi.Deps{
 		Ledger:     store,
 		Orders:     store,
@@ -207,7 +213,7 @@ func (g *maintenanceGraph) useBillingModule(t *testing.T, opts maintenanceBillin
 		Backoff:    newMapBackoff(),
 		Shop:       store,
 		Payments:   store,
-		Gateway:    &scriptedGateway{},
+		Gateway:    gateway,
 		Profiles:   store,
 		Audit:      noopBillingAuditSink{},
 		Now:        g.nowFn,
@@ -252,10 +258,9 @@ func maintenancePNG(t *testing.T, width, height int) []byte {
 	return buf.Bytes()
 }
 
-// TestMaintenance_JobTableIsTheEightScheduledSweeps: the runtime exposes exactly
-// the eight real sweeps, sorted, and never billing_notify_retry (no public
-// retry method exists to schedule).
-func TestMaintenance_JobTableIsTheEightScheduledSweeps(t *testing.T) {
+// TestMaintenance_JobTableIsTheNineScheduledSweeps: the runtime exposes exactly
+// the nine real sweeps, sorted, including the durable notification retry job.
+func TestMaintenance_JobTableIsTheNineScheduledSweeps(t *testing.T) {
 	g := newMaintenanceGraph(t)
 	runtime := g.newRuntime(t, time.UTC)
 	want := []string{
@@ -264,15 +269,13 @@ func TestMaintenance_JobTableIsTheEightScheduledSweeps(t *testing.T) {
 		"assets_retry_deletions",
 		"billing_auto_refund",
 		"billing_close_expired",
+		"billing_notify_retry",
 		"billing_patrol",
 		"billing_reconcile",
 		"identity_sweep",
 	}
 	if got := runtime.Jobs(); !slices.Equal(got, want) {
 		t.Fatalf("Jobs() = %v, want %v", got, want)
-	}
-	if slices.Contains(runtime.Jobs(), "billing_notify_retry") {
-		t.Fatal("billing_notify_retry must not be registered")
 	}
 }
 

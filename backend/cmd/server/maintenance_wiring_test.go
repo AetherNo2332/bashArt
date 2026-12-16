@@ -217,15 +217,15 @@ func buildMaintenanceWiringGraph(t *testing.T) (*assembly.Slice1, *sql.DB, *main
 }
 
 // TestStartMaintenance_TriggersJobAfterGraphBuild: after BuildSlice1 the process
-// shell's startMaintenance helper launches the eight jobs; the identity sweep
+// shell's startMaintenance helper launches the nine jobs; the identity sweep
 // runs immediately and deletes an old email-log row from the real SQLite file.
 // stop then cancels every job goroutine and waits for Run to return.
 func TestStartMaintenance_TriggersJobAfterGraphBuild(t *testing.T) {
 	graph, db, kv := buildMaintenanceWiringGraph(t)
 	ctx := context.Background()
 
-	// The runtime exposes all eight real jobs and never the unschedulable notify
-	// retry job.
+	// The runtime exposes all nine real jobs, including the durable notification
+	// retry sweep.
 	inspect, err := assembly.NewMaintenance(graph, assembly.MaintenanceDeps{
 		KV: kv, Now: time.Now, Location: time.UTC,
 		NewID: func() (string, error) { return "wiring-inspect", nil },
@@ -233,13 +233,17 @@ func TestStartMaintenance_TriggersJobAfterGraphBuild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new maintenance for inspection: %v", err)
 	}
-	if got := len(inspect.Jobs()); got != 8 {
-		t.Fatalf("Jobs() count = %d, want 8", got)
+	if got := len(inspect.Jobs()); got != 9 {
+		t.Fatalf("Jobs() count = %d, want 9", got)
 	}
+	foundNotifyRetry := false
 	for _, name := range inspect.Jobs() {
 		if name == "billing_notify_retry" {
-			t.Fatal("billing_notify_retry must not be registered")
+			foundNotifyRetry = true
 		}
+	}
+	if !foundNotifyRetry {
+		t.Fatal("billing_notify_retry is not registered")
 	}
 
 	old := time.Now().UTC().Add(-100 * 24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
