@@ -136,3 +136,11 @@
   - 每个成功 Result 无 Cost 时由 toolbox 补 `CostRecord{Unit:"call",Amount:1,Ledger:"platform.tools"}`（归属包只报成本，billing 落账）。
 - VM3（容器 s4-agent-go7 / 修复后 go8 仅复跑受影响 toolbox 包）：`go test ./capability/tools/... -count=1 -v`：首次 TestTimeToolAndStrictArguments 因测试里一条误写 `guard.denied["blocked"]` 断言失败 → 已删（只改测试）；修复后 `go test ./capability/tools/... -count=1` → ok 0.006s（6 个顶级测试：披露/禁用、time+严格参数、search 边界、路径逃逸、HTTP host allowlist、memory 隔离）；arch scope capability/tools → OK 0 findings（go7，生产码未变）。未重跑 arch（仅测试改动）。
 - 未做：未注册进 assembly/route（T26 才装配真实 providers + guard 适配 + quota/作用域真实实现）；search/files/http/memory 端口均为待注入的窄接口，当前只有测试 fake；未宣称 T25 完全完成（toolbox 已实现，装配留给 T26）。
+
+## B9：T24 agentmemory 纯规则（校验、owner+scope 存储键、TTL 可见性）
+
+- 位置：`F:\bashart-s4-agent` feat/s4-agent；提交 `e489a86`。新增 `backend/capability/agentmemory/rule/rule.go` + `rule_test.go`。
+- `rule.New(Deps{})`（纯规则无依赖）→ `T.Validate(Entry)`、`T.StorageKey(Entry)`、`T.Visible(Entry, owner, scope, now)`（3 方法/6 symbols，G1 0 finding）。
+- Entry{Owning fields: ID,OwnerUserID,Scope{Type,ID},Namespace,Key,Content,Version,ExpiresAt}。Validate：owner/scope 必填且无 NUL；key 1..200；content ≤20000；namespace ≤64（空=default）；version≥0。StorageKey=`owner:<uid>\0scope:<type>/<id>\0ns:<ns>\0key:<key>`（owner/scope/namespace/key 任一变化都不同且确定）。Visible：仅同 owner + 完全相同的 scope type/id 且未过期（`ExpiresAt` 为 nil 或 After(now)；now==Expiry 视为不可见）。无 DB、无 store（持久化仍归 capability/agent/store，待 T05/A）。
+- VM3（容器 s4-agent-go9，clean-sync）：`go test ./capability/agentmemory/... -count=1 -v` → PASS（3 顶级测试：validate 反例、storage key 隔离/确定性、owner/scope/TTL 可见性）；`go run ./scripts/arch --scope capability/agentmemory` → arch OK 0 findings（无豁免）。
+- 说明：T24 仍 in_progress：agentcontext runner + agentmemory 纯规则已交付并验证；「规则接 agent store」需要 T05 存储（A 阻塞），未做。`capability/tools/toolbox` 的 memory 工具 scoped key 也按 owner/scope 隔离（B8）。
