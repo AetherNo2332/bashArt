@@ -123,3 +123,16 @@
 - runner facade：`Deps{Providers []api.Provider, LimitTokens int, Seen []string}`（Seen = 恢复/预读已交付 key）、`New(Deps)`（limit>0、provider 非 nil 含 typed-nil、name 非空唯一、Requirement 合法、Seen 非空）、`Run(ctx,api.Turn)`（1 个方法）。行为：按声明顺序执行；必需 provider 出错/空输出/输出非法/超预算 → 返回零值 Result + `ProviderFailure`（不泄漏部分输出、后续 provider 不执行；errors.Is 可判 ErrRequiredMissing/ErrBudgetExceeded/内部 cause）；可选失败/超预算 → Omitted 并继续；去重 key=Key 缺省 ID（先到先得）；预算按 Tokens 累加；合并按接受顺序；`Seen` 命中 → Omitted duplicate（恢复不重复）。
 - VM3（容器 s4-agent-go6，clean-sync）：`go test ./capability/agentcontext/... -count=1 -v` → PASS（6 顶级测试：有序+去重+合并、必需失败无部分输出+停止、required missing/budget 3 子用例、optional error/invalid、pre-Seen 去重、New 校验 7 子用例）；`go run ./scripts/arch --scope capability/agentcontext` → arch OK 0 findings（无豁免）。
 - 未做：agentmemory 规则接 agent store（T05 阻塞于 A）；未注册真实业务 Provider（T25/T26 后续）；选择不授予权限目前是契约+注释，未有可执行 authorizer 集成。T24 记 in_progress（runner 部分完成）。
+
+## B8：T25 capability/tools platform toolbox（时间/搜索/文件/工作区/HTTP/记忆 get+put）
+
+- 位置：`F:\bashart-s4-agent` feat/s4-agent；提交 `b222ed4` + 测试修正（去一条误写的 guard 断言）。新增 `backend/capability/tools/toolbox/toolbox.go` + `toolbox_test.go`。
+- 结构：`Deps{Guard guardPort, Now func() time.Time, Search searchPort, Files filesPort, HTTP httpPort, HTTPHosts []string, Memory memoryPort}`；`New(Deps)`、`Tools() []toolapi.Spec`、`Invoke(ctx, toolapi.Call)`。7 个工具：`platform.time.now`、`platform.search.web`、`platform.file.read`、`platform.workspace.list`、`platform.http.get`、`platform.memory.get`、`platform.memory.put`（write，ApprovalAlways）。
+- 规则：`Invoke` 先 `toolapi.ValidateCall`（必须有 Caller.UserID/RunID/LeaseID）→ `Guard.Authorize(ctx, call)`（主体/配额/作用域复核端口；guard 非 toolapi.Error 时统一 ErrDenied，不回显细节）→ 按 enabled 表分派；未注入口的工具不在 `Tools()` 披露，Invoke 返回与未知工具相同的 "tool unavailable"（ErrDenied）。参数严格 decode（DisallowUnknownFields + trailing 拒绝）。
+  - search：query 1..500，limit 缺省 5、1..10。
+  - file.read / workspace.list：路径必须相对，拒空、绝对、`\\`、`..` 逃逸；workspace 空 path 取 "."。
+  - http.get：只 http/https、无 userinfo，host 必须在 HTTPHosts（精确或子域后缀）；allow list 为空则整个工具不披露；status>=400 → ErrUnavailable。
+  - memory：key 1..200 无 NUL；scoped key = `owner:<UserID>\0scope:<Run.ScopeID>\0<key>` → 跨账号/跨 scope 隔离；value≤20000。put 为 write + ApprovalAlways。
+  - 每个成功 Result 无 Cost 时由 toolbox 补 `CostRecord{Unit:"call",Amount:1,Ledger:"platform.tools"}`（归属包只报成本，billing 落账）。
+- VM3（容器 s4-agent-go7 / 修复后 go8 仅复跑受影响 toolbox 包）：`go test ./capability/tools/... -count=1 -v`：首次 TestTimeToolAndStrictArguments 因测试里一条误写 `guard.denied["blocked"]` 断言失败 → 已删（只改测试）；修复后 `go test ./capability/tools/... -count=1` → ok 0.006s（6 个顶级测试：披露/禁用、time+严格参数、search 边界、路径逃逸、HTTP host allowlist、memory 隔离）；arch scope capability/tools → OK 0 findings（go7，生产码未变）。未重跑 arch（仅测试改动）。
+- 未做：未注册进 assembly/route（T26 才装配真实 providers + guard 适配 + quota/作用域真实实现）；search/files/http/memory 端口均为待注入的窄接口，当前只有测试 fake；未宣称 T25 完全完成（toolbox 已实现，装配留给 T26）。
