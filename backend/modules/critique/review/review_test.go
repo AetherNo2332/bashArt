@@ -736,6 +736,44 @@ func TestReview_SubmitFailureKeepsStepPendingAndRetryUsesSameKey(t *testing.T) {
 	}
 }
 
+func TestReview_SourceUnavailableDuringSyncBlocksFurtherDispatch(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	view := fx.start("unavailable-1")
+	if fx.tasks.createdCount() != 1 {
+		t.Fatalf("initial tasks = %d", fx.tasks.createdCount())
+	}
+	fx.tasks.complete(view.Steps[0].TaskID, validSceneJSON)
+	fx.source.mu.Lock()
+	fx.source.err = api.ErrNotFound
+	fx.source.mu.Unlock()
+	if _, err := fx.svc.SyncReview(ctx, fx.caller(), view.Review.ID); !errors.Is(err, api.ErrSourceMissing) {
+		t.Fatalf("sync with unavailable source = %v, want ErrSourceMissing", err)
+	}
+	if fx.tasks.createdCount() != 1 {
+		t.Fatalf("source unavailable dispatched new tasks: %d", fx.tasks.createdCount())
+	}
+	cur, err := fx.svc.GetReview(ctx, fx.caller(), view.Review.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cur.Review.Status != api.ReviewRunning || len(cur.Steps) != 1 || cur.Steps[0].Status != api.StepSucceeded {
+		t.Fatalf("after fail-closed sync: status=%q steps=%d", cur.Review.Status, len(cur.Steps))
+	}
+	// The scene checkpoint was reconciled before the source read failed; once
+	// the source is readable again the next refresh plans the dimensions.
+	fx.source.mu.Lock()
+	fx.source.err = nil
+	fx.source.mu.Unlock()
+	recovered, err := fx.svc.SyncReview(ctx, fx.caller(), view.Review.ID)
+	if err != nil || len(recovered.Steps) != 6 {
+		t.Fatalf("recovered sync: steps=%d err=%v", len(recovered.Steps), err)
+	}
+	if fx.tasks.createdCount() != 6 {
+		t.Fatalf("recovered tasks = %d, want 6", fx.tasks.createdCount())
+	}
+}
+
 // memStore is an in-memory api.Store double for the invariant-subpackage
 // tests. It mirrors the store contract (owner scoping, append-only versions,
 // revisioned CAS) without any database, HTTP or filesystem dependency.

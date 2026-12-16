@@ -416,29 +416,35 @@ func (s *T) syncOnce(ctx context.Context, caller api.Caller, jobID string) (api.
 	now := s.clock()
 	// 2. Detect a source / input / rubric change and stop dispatching further
 	// paid steps. Results already produced stay attributed to the pinned version.
-	stale := false
-	currentRequest := api.SourceRef{Scope: job.Source.Scope, ObjectID: job.Source.ObjectID, Kind: job.Source.Kind}
-	current, err := s.source.ReviewSnapshot(ctx, caller, currentRequest)
-	if err == nil {
+	// A source that can no longer be read (missing image or revoked access) is
+	// fail-closed: SyncReview returns before any dispatch, so no model request
+	// is issued from a stale prompt.
+	stale := job.Status == api.ReviewStale
+	if !stale {
+		currentRequest := api.SourceRef{Scope: job.Source.Scope, ObjectID: job.Source.ObjectID, Kind: job.Source.Kind}
+		current, serr := s.source.ReviewSnapshot(ctx, caller, currentRequest)
+		if serr != nil {
+			return api.ReviewView{}, sourceError(serr)
+		}
 		if verr := api.ValidateSnapshot(currentRequest, current); verr != nil {
 			return api.ReviewView{}, verr
 		}
 		stale = current.Source.Version != job.Source.Version ||
 			current.InputFingerprint != job.InputFingerprint ||
 			job.RubricVersion != api.DefaultRubricVersion
-	}
-	if stale && job.Status != api.ReviewStale {
-		job.Status = api.ReviewStale
-		job.ErrorCode = api.ErrorCodeStale
-		job.UpdatedAt = now
-		job.FinishedAt = now
-		job, err = s.store.UpdateJob(ctx, job, job.Revision)
-		if err != nil {
-			return api.ReviewView{}, err
-		}
-		steps, err = s.store.ListSteps(ctx, caller, jobID)
-		if err != nil {
-			return api.ReviewView{}, err
+		if stale {
+			job.Status = api.ReviewStale
+			job.ErrorCode = api.ErrorCodeStale
+			job.UpdatedAt = now
+			job.FinishedAt = now
+			job, err = s.store.UpdateJob(ctx, job, job.Revision)
+			if err != nil {
+				return api.ReviewView{}, err
+			}
+			steps, err = s.store.ListSteps(ctx, caller, jobID)
+			if err != nil {
+				return api.ReviewView{}, err
+			}
 		}
 	}
 	// 3. A succeeded scene judgement plans the specialized dimension steps.
