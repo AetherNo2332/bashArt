@@ -95,9 +95,9 @@ func parseNullableStamp(ns sql.NullString) (*time.Time, error) {
 	return &t, nil
 }
 
-func isoPtr(t *time.Time) string {
+func isoPtr(t *time.Time) any {
 	if t == nil {
-		return ""
+		return nil
 	}
 	return stamp(*t)
 }

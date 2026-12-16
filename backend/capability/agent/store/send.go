@@ -107,7 +107,7 @@ func (s *S) SendFirst(ctx context.Context, in SendInput) (SendOutput, error) {
   created_at, updated_at, archived_at, deleted_at)
  VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`),
 				sessionID, in.UserID, in.ScopeType, in.ScopeID, in.DefinitionID, in.DefinitionVersion,
-				title, "active", nowStr, nowStr, "", ""); err != nil {
+				title, "active", nowStr, nowStr, nil, nil); err != nil {
 				return fmt.Errorf("agent/store: insert first-send session: %w", err)
 			}
 			if _, err := txn.Exec(ctx, s.sql(`INSERT INTO agent_session_queues
