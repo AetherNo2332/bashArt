@@ -39,6 +39,20 @@ export const EDGE_GEOMETRY = {
   minCurvature: 50,
 } as const
 
+/**
+ * 聚焦 / 拖线时叠加的水滴流光：照抄老 canvas-connections.tsx BEAM_LAYERS（:123-126）。
+ * - 两层 dash 长度 36 / 20，opacity 0.35 / 0.7，前缘 offset 0 / -16；
+ * - dasharray `${length} ${100 - length}`：周期在 `pathLength=300` 上归一为 100；
+ * - 动画在 1.5s 内把 dashoffset 推进一个 100 周期（`canvas-connection-comet`），首尾无缝。
+ * 色值走 `--canvas-edge-beam` token，明暗两档由 styles.css 决定。
+ */
+export const EDGE_BEAM_PATH_LENGTH = 300
+export const EDGE_BEAM_DURATION = '1.5s'
+export const EDGE_BEAM_LAYERS = [
+  { length: 36, offset: 0, width: 0.6, opacity: 0.35 },
+  { length: 20, offset: -16, width: EDGE_GEOMETRY.strokeWidth, opacity: 0.7 },
+] as const
+
 /** 画布网格模式（P2 视口层消费；间距由 `--canvas-grid-size` 注入）。 */
 export type CanvasGridMode = 'dots' | 'lines' | 'blank'
 

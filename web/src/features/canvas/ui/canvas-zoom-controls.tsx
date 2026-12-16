@@ -34,7 +34,7 @@ export function CanvasZoomControls(props: {
       role="toolbar"
       data-canvas-zoom-controls
       aria-label={t('canvas.a11y.zoomControls')}
-      className="surface-float absolute bottom-inset-y left-inset-x z-panel flex items-center gap-1 rounded-full px-1.5 py-1.5"
+      className="surface-float absolute bottom-[calc(var(--canvas-inset-y)+var(--space-16))] left-inset-x z-panel flex items-center gap-1 rounded-full px-1.5 py-1.5 lg:bottom-inset-y"
     >
       <Tooltip label={t('canvas.zoom.fit')}>
         <Button

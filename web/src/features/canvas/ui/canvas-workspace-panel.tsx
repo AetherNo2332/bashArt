@@ -22,11 +22,12 @@ import type { CanvasNode, KnownNodeType } from '../model/types'
 
 type TabId = 'nodes' | 'assets' | 'tasks' | 'history'
 
-const TABS: ReadonlyArray<{ id: TabId; icon: LucideIcon; labelKey: MessageKey }> = [
+// 老项目左轨四项都可点；新架构只实现了 nodes 列表，assets / history 保留入口与禁用外观，不接线。
+const TABS: ReadonlyArray<{ id: TabId; icon: LucideIcon; labelKey: MessageKey; disabled?: boolean }> = [
   { id: 'nodes', icon: Boxes, labelKey: 'canvas.panel.tab.nodes' },
-  { id: 'assets', icon: Images, labelKey: 'canvas.panel.tab.assets' },
+  { id: 'assets', icon: Images, labelKey: 'canvas.panel.tab.assets', disabled: true },
   { id: 'tasks', icon: ListTodo, labelKey: 'canvas.panel.tab.tasks' },
-  { id: 'history', icon: History, labelKey: 'canvas.panel.tab.history' },
+  { id: 'history', icon: History, labelKey: 'canvas.panel.tab.history', disabled: true },
 ]
 
 const GAP_KEY: Record<Exclude<TabId, 'nodes'>, MessageKey> = {
@@ -75,12 +76,15 @@ export function CanvasWorkspacePanel(props: { onCreate?: (type: KnownNodeType) =
                 type="button"
                 aria-label={t(entry.labelKey)}
                 aria-pressed={tab === entry.id}
+                disabled={entry.disabled}
                 onClick={() => onSelectTab(entry.id)}
                 className={cn(
-                  'flex h-8 w-8 items-center justify-center rounded-md',
-                  tab === entry.id
-                    ? 'bg-accent-soft text-accent'
-                    : 'text-muted hover:bg-line-subtle hover:text-fg',
+                  'flex h-8 w-8 items-center justify-center rounded-md disabled:cursor-not-allowed disabled:opacity-50',
+                  entry.disabled
+                    ? 'text-faint'
+                    : tab === entry.id
+                      ? 'bg-accent-soft text-accent'
+                      : 'text-muted hover:bg-line-subtle hover:text-fg',
                 )}
               >
                 <entry.icon size={16} aria-hidden />

@@ -1,6 +1,7 @@
-import type { JSX } from 'react'
+import type { CSSProperties, JSX } from 'react'
 import {
   AlertCircle,
+  Check,
   CloudOff,
   FileQuestion,
   LoaderCircle,
@@ -39,32 +40,66 @@ export function inferNodeStatusKind(node: CanvasNode): NodeStatusKind | null {
   return null
 }
 
-export type NodeBadgeKind = 'loading' | 'error' | 'locked'
+export type NodeBadgeKind = 'loading' | 'error' | 'success' | 'locked'
 
 /**
- * 状态角标 chip（对齐老项目"节点角标"口径，recon B §3.3）：
- * 叠在内容体左上角，不替换内容体；生成中 / 失败优先走角标，
- * 审核 / 离线 / 未知类型 / 空态仍由 `NodeStatusContent` 占满内容体。
+ * 状态角标 chip（对齐老 `NodeStatusBadge` + `.canvas-node-status-chip`，globals.css:14424-14488）：
+ * 叠在内容体左上角 6px（`left-1.5 top-1.5`），pill 形（`rounded-full`），不替换内容体。
+ * - loading：6px 圆点 + 1.4s 脉冲（`canvas-node-status-pulse`，opacity .35↔1）；
+ * - success：实心成功色填充 + 2.4s 入场/退场（`canvas-node-done-chip`）；
+ * - error / locked：图标 + 文案，无动效。
  * 配色只走语义 token，文案只复用既有 key。
  */
-const BADGE_CONFIG: Readonly<
-  Record<NodeBadgeKind, { icon: LucideIcon; className: string; spin?: boolean; labelKey: MessageKey }>
+export const BADGE_CONFIG: Readonly<
+  Record<NodeBadgeKind, { className: string; labelKey: MessageKey; shape: 'dot' | 'icon'; icon?: LucideIcon }>
 > = {
   loading: {
-    icon: LoaderCircle,
     className: 'bg-info-soft text-info',
-    spin: true,
     labelKey: 'canvas.node.loading',
+    shape: 'dot',
   },
   error: {
-    icon: AlertCircle,
     className: 'bg-danger-soft text-danger',
     labelKey: 'canvas.node.error',
+    shape: 'icon',
+    icon: AlertCircle,
+  },
+  success: {
+    className: 'bg-success text-inverse',
+    labelKey: 'canvas.node.media.ready',
+    shape: 'icon',
+    icon: Check,
   },
   locked: {
-    icon: Lock,
     className: 'bg-line-subtle text-node-muted',
     labelKey: 'canvas.node.locked',
+    shape: 'icon',
+    icon: Lock,
+  },
+}
+
+/**
+ * 角标动效 keyframes：照抄老 globals.css:14465-14488（只含 opacity / transform，无色彩）。
+ * styles.css 由 token agent 独占，故在本组件就地注入；若后续上移到 styles.css，删掉此处即可。
+ * - `bc-status-pulse`：6px 圆点 1.4s ease-in-out infinite，opacity .35↔1；
+ * - `bc-done-chip`：success 实心 chip 2.4s ease-out both，入场上浮放大、退场淡出上移。
+ */
+const BADGE_KEYFRAMES = `
+@keyframes bc-status-pulse{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes bc-done-chip{0%{opacity:0;transform:translateY(-4px) scale(.92)}10%,78%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-2px)}}
+`
+
+/** duration / easing / fill 是运动参数，不是色值或字号，不触发 G12/G13/W4。 */
+export const BADGE_MOTION: Readonly<
+  Record<'loading' | 'success', { name: string; style: CSSProperties }>
+> = {
+  loading: {
+    name: 'bc-status-pulse',
+    style: { animationDuration: '1.4s', animationTimingFunction: 'ease-in-out', animationIterationCount: 'infinite' },
+  },
+  success: {
+    name: 'bc-done-chip',
+    style: { animationDuration: '2.4s', animationTimingFunction: 'var(--motion-ease-out)', animationFillMode: 'both' },
   },
 }
 
@@ -72,14 +107,27 @@ export function NodeStatusBadge(props: { kind: NodeBadgeKind }): JSX.Element {
   const t = useT()
   const badge = BADGE_CONFIG[props.kind]
   const Icon = badge.icon
+  const motion = props.kind === 'loading' || props.kind === 'success' ? BADGE_MOTION[props.kind] : undefined
   return (
-    <div
-      className={`pointer-events-none absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-caption ${badge.className}`}
-      title={t(badge.labelKey)}
-    >
-      <Icon size={12} aria-hidden className={badge.spin ? 'animate-spin' : undefined} />
-      <span>{t(badge.labelKey)}</span>
-    </div>
+    <>
+      {motion ? <style>{BADGE_KEYFRAMES}</style> : null}
+      <div
+        className={`pointer-events-none absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-caption ${badge.className}`}
+        style={props.kind === 'success' ? { animationName: motion?.name, ...motion?.style } : undefined}
+        title={t(badge.labelKey)}
+      >
+        {badge.shape === 'dot' ? (
+          <span
+            aria-hidden
+            className="size-1.5 rounded-full bg-current"
+            style={props.kind === 'loading' ? { animationName: motion?.name, ...motion?.style } : undefined}
+          />
+        ) : Icon ? (
+          <Icon size={12} aria-hidden strokeWidth={props.kind === 'success' ? 2.5 : 2} />
+        ) : null}
+        <span>{t(badge.labelKey)}</span>
+      </div>
+    </>
   )
 }
 

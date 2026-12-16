@@ -70,7 +70,7 @@
   --z-panel-floating: 80;
   --z-overlay: 100;
   --z-modal: 110;
-  --z-toast: 120;
+  --z-toast: 500;
 
   /* --- 动效：时长与缓动（motion 与 CSS 共用同一组数值）--- */
   --motion-dur-instant: 100ms;
@@ -145,10 +145,10 @@
   --bc-line: #e2e4e8;
   --bc-line-subtle: rgb(15 23 42 / 0.06);
   --bc-line-strong: #cbd5e1;
-  --bc-accent: #6d28d9;
+  --bc-accent: #171717;
   --bc-accent-hover: #5b21b6;
   --bc-accent-fg: #ffffff;
-  --bc-accent-soft: rgb(109 40 217 / 0.12);
+  --bc-accent-soft: rgb(17 17 17 / 0.1);
   --bc-success: #15803d;
   --bc-success-soft: rgb(21 128 61 / 0.12);
   --bc-warning: #b45309;
@@ -157,7 +157,7 @@
   --bc-danger-soft: rgb(220 38 38 / 0.12);
   --bc-info: #2563eb;
   --bc-info-soft: rgb(37 99 235 / 0.12);
-  --bc-focus: #7c3aed;
+  --bc-focus: rgb(17 17 17 / 0.55);
   --bc-shadow-xs: 0 1px 2px rgb(15 23 42 / 0.06);
   --bc-shadow-sm: 0 1px 3px rgb(15 23 42 / 0.1);
   --bc-shadow-md: 0 6px 18px rgb(15 23 42 / 0.1);
@@ -166,7 +166,7 @@
 
   /* ===== ③ 画布语义 · light ===== */
   --canvas-bg: #f0f0f0;
-  --canvas-dot: rgb(17 24 39 / 0.32);
+  --canvas-dot: rgb(0 0 0 / 0.8);
   --canvas-grid-line: rgb(17 24 39 / 0.14);
   --canvas-edge: #a3a3a3;
   --canvas-edge-beam: #404040;
@@ -211,10 +211,10 @@
   --bc-line: rgb(255 255 255 / 0.12);
   --bc-line-subtle: rgb(255 255 255 / 0.06);
   --bc-line-strong: rgb(255 255 255 / 0.2);
-  --bc-accent: #a78bfa;
+  --bc-accent: #f5f5f5;
   --bc-accent-hover: #c4b5fd;
   --bc-accent-fg: #131313;
-  --bc-accent-soft: rgb(167 139 250 / 0.16);
+  --bc-accent-soft: rgb(255 255 255 / 0.11);
   --bc-success: #34d399;
   --bc-success-soft: rgb(52 211 153 / 0.16);
   --bc-warning: #fbbf24;
@@ -223,7 +223,7 @@
   --bc-danger-soft: rgb(251 113 133 / 0.16);
   --bc-info: #60a5fa;
   --bc-info-soft: rgb(96 165 250 / 0.16);
-  --bc-focus: #a78bfa;
+  --bc-focus: rgb(245 245 245 / 0.6);
   --bc-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.4);
   --bc-shadow-sm: 0 1px 3px rgb(0 0 0 / 0.5);
   --bc-shadow-md: 0 8px 24px rgb(0 0 0 / 0.34);
@@ -233,7 +233,7 @@
   /* ===== ③ 画布语义 · dark ===== */
   --canvas-bg: #000000;
   --canvas-dot: rgb(255 255 255 / 0.32);
-  --canvas-grid-line: rgb(255 255 255 / 0.14);
+  --canvas-grid-line: rgb(255 255 255 / 0.32);
   --canvas-edge: #737373;
   --canvas-edge-beam: #e5e5e5;
   --canvas-selection-fill: rgb(255 255 255 / 0.12);

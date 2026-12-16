@@ -67,10 +67,10 @@ export function CanvasTopBar(props: {
           : t('canvas.status.live')
 
   return (
-    <header className="surface-glass absolute inset-x-0 top-0 z-toolbar h-topbar rounded-none border-b border-line px-4">
-      <div className="grid h-full grid-cols-[1fr_auto_1fr] items-center gap-3">
+    <header className="pointer-events-none surface-glass absolute inset-x-0 top-0 z-toolbar h-topbar rounded-none border-b border-line px-4 sm:px-5">
+      <div className="grid h-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
         {/* 左簇：菜单 + 标题 + 状态 */}
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="pointer-events-auto flex min-w-0 items-center gap-2">
           <Dropdown
             align="start"
             trigger={
@@ -152,7 +152,7 @@ export function CanvasTopBar(props: {
 
         {/* 中簇：视图胶囊 */}
         <nav
-          className="hidden items-center gap-1 rounded-full bg-sunken p-1 xl:flex"
+          className="pointer-events-auto hidden items-center gap-1 rounded-full bg-sunken p-1 xl:flex"
           aria-label={t('canvas.topbar.tabs')}
         >
           <span className="rounded-full bg-raised px-3 py-1 text-label font-medium text-fg shadow-xs">
@@ -170,7 +170,7 @@ export function CanvasTopBar(props: {
         </nav>
 
         {/* 右簇：产品控件 + 占位入口 */}
-        <div className="flex items-center justify-end gap-1.5">
+        <div className="pointer-events-auto flex items-center justify-end gap-1.5">
           {props.headerActions}
           <Tooltip label={t('canvas.dock.pending')}>
             <Button variant="ghost" size="icon-sm" disabled aria-label={t('canvas.topbar.search')}>

@@ -47,11 +47,12 @@ export function CanvasToolbar(props: {
   const [createOpen, setCreateOpen] = useState(false)
 
   return (
-    <div
-      role="toolbar"
-      aria-label={t('canvas.dock.group')}
-      className="surface-float absolute bottom-inset-y left-1/2 z-panel-floating flex -translate-x-1/2 items-center gap-1 rounded-full px-1.5 py-1.5"
-    >
+    <div className="pointer-events-none absolute inset-x-[var(--canvas-inset-x)] bottom-inset-y z-panel-floating flex justify-center">
+      <div
+        role="toolbar"
+        aria-label={t('canvas.dock.group')}
+        className="surface-float pointer-events-auto flex items-center gap-1 rounded-full px-1.5 py-1.5"
+      >
       <Tooltip label={t('canvas.dock.select')}>
         <Button
           variant={props.panMode === 'select' ? 'default' : 'ghost'}
@@ -181,6 +182,7 @@ export function CanvasToolbar(props: {
           <Trash2 size={15} aria-hidden />
         </Button>
       </Tooltip>
+      </div>
     </div>
   )
 }

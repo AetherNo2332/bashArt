@@ -54,7 +54,7 @@ export function ConflictBar({ conflicts }: { conflicts: ConflictActions }) {
 
   return (
     <section
-      className="absolute bottom-[calc(var(--canvas-inset-y)+64px)] left-1/2 z-panel flex w-80 -translate-x-1/2 flex-col gap-2"
+      className="absolute bottom-[calc(var(--canvas-inset-y)+var(--space-16))] left-1/2 z-panel flex w-80 -translate-x-1/2 flex-col gap-2"
       aria-label={t('canvas.a11y.conflict')}
     >
       <div className="text-caption font-medium text-node-muted">{t('canvas.conflict.title')}</div>

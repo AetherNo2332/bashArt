@@ -3,7 +3,7 @@ import type { ConnectionDraft } from '../hooks/use-connection-drag'
 import { draftPath, edgePath, portAnchor, visibleEdges } from '../model/connections'
 import { nodeRect, type WorldRect } from '../model/geometry'
 import type { DisplayEdge } from '../model/selectors'
-import { EDGE_GEOMETRY } from '../model/theme'
+import { EDGE_BEAM_DURATION, EDGE_BEAM_LAYERS, EDGE_BEAM_PATH_LENGTH, EDGE_GEOMETRY } from '../model/theme'
 import type { CanvasNode } from '../model/types'
 
 /**
@@ -41,6 +41,38 @@ interface EdgePathProps {
   emphasized: boolean
   selectable: boolean
   onSelectEdge(edgeId: string): void
+}
+
+/**
+ * 聚焦 / 拖线相关的水滴流光：照抄老 `CanvasConnectionBeam`（connections.tsx:122-152）。
+ * 两层 dash 36/20、opacity .35/.7、offset 0/-16，归一到 pathLength=300 的 100 周期；
+ * 1.5s 内推进一个周期，首尾无缝。位移用内联 SVG `<animate>` 而非全局 CSS keyframe，
+ * 这样动效随组件自包含，不需要改 styles.css（该由 token agent 独占）。
+ */
+function ConnectionBeam({ pathD }: { pathD: string }): JSX.Element {
+  const color = 'var(--canvas-edge-beam)'
+  return (
+    <g data-connection-beam aria-hidden="true" style={{ pointerEvents: 'none' }}>
+      {EDGE_BEAM_LAYERS.map(({ length, offset, width, opacity }) => (
+        <path
+          key={length}
+          d={pathD}
+          pathLength={EDGE_BEAM_PATH_LENGTH}
+          stroke={color}
+          strokeWidth={width}
+          strokeOpacity={opacity}
+          strokeDasharray={`${length} ${100 - length}`}
+          strokeDashoffset={offset}
+          strokeLinecap="round"
+          fill="none"
+          vectorEffect="non-scaling-stroke"
+          style={{ pointerEvents: 'none' }}
+        >
+          <animate attributeName="stroke-dashoffset" from={String(offset)} to={String(offset - 100)} dur={EDGE_BEAM_DURATION} repeatCount="indefinite" />
+        </path>
+      ))}
+    </g>
+  )
 }
 
 const EdgePath = memo(function EdgePath(props: EdgePathProps): JSX.Element {
@@ -93,6 +125,7 @@ const EdgePath = memo(function EdgePath(props: EdgePathProps): JSX.Element {
         fillOpacity={EDGE_GEOMETRY.opacity}
         style={{ pointerEvents: 'none' }}
       />
+      {active ? <ConnectionBeam pathD={pathD} /> : null}
     </g>
   )
 })

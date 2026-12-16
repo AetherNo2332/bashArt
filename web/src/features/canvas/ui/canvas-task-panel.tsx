@@ -14,10 +14,11 @@ export function CanvasTaskPanel() {
 
   return (
     <section
-      className="surface-float shrink-0 rounded-2xl"
+      className="surface-float pointer-events-none shrink-0 rounded-2xl"
       aria-label={t('canvas.tasks.title')}
       data-task-panel={open ? 'open' : 'closed'}
     >
+      <div className="pointer-events-auto">
       <header className="flex h-8 items-center gap-2 px-2">
         <ListTodo size={14} aria-hidden className="text-muted" />
         <span className="min-w-0 flex-1 truncate text-ui font-medium text-fg">
@@ -52,6 +53,7 @@ export function CanvasTaskPanel() {
           </m.div>
         ) : null}
       </AnimatePresence>
+      </div>
     </section>
   )
 }

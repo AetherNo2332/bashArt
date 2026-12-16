@@ -75,7 +75,7 @@ export function CanvasContextMenu(props: {
       animate={{ opacity: 1 }}
       transition={{ duration: 0.1, ease: 'easeOut' }}
       onPointerDown={(event) => event.stopPropagation()}
-      className="surface-float z-modal w-56 rounded-lg border border-line p-1"
+      className="surface-float z-modal w-56 rounded-lg border border-line p-1.5"
       style={{ position: 'fixed', left: target.client.x, top: target.client.y }}
     >
       {target.kind === 'node' ? (
