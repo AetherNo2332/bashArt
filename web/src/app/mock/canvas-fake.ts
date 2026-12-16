@@ -36,7 +36,6 @@ interface FakeCanvasState {
   receipts: Map<string, { fingerprint: string; receipt: Receipt }>
   log: ChangeBatch[]
   subscribers: Set<(batch: ChangeBatch) => void>
-  nodeSeq: number
 }
 
 function stableStringify(value: unknown): string {
@@ -71,7 +70,6 @@ export function createFakeCanvasTransport(): CanvasTransport {
         receipts: new Map(),
         log: [],
         subscribers: new Set(),
-        nodeSeq: 0,
       }
       canvases.set(canvasId, state)
     }
@@ -125,8 +123,9 @@ export function createFakeCanvasTransport(): CanvasTransport {
         if (type === 'unknown') {
           throw new CanvasTransportError('invalid_command', `unknown node type ${create.type}`)
         }
-        state.nodeSeq += 1
-        const nodeId = `n_${state.nodeSeq}`
+        // 对齐真后端 write.newNodeID（n_ + crypto/rand 16 字节 hex）：id 不可复用，
+        // 否则删建 / 重建会话后自增 id 会命中 localforage 里的旧视觉边（见 04 §5.3）。
+        const nodeId = `n_${crypto.randomUUID().replace(/-/g, '')}`
         const fields: FieldRecord = {
           x: resolveDefault(type, 'x'),
           y: resolveDefault(type, 'y'),

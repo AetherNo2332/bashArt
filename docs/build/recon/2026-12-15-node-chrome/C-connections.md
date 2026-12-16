@@ -82,7 +82,7 @@
   - `ui/edge-layer.tsx`：当前只画**中心点直线**（`centerOf` `:6-12`）；派生边实线 `--canvas-edge`，视觉边虚线 `4 4`（`:42-44`）；标签中点 `(a+b)/2, y-4`，`fontSize={11}` 硬编码（`:49-53`，brief §5 点名要改）；整层 `pointer-events-none`（`:20`）。
   - `model/selectors.ts:108-144`：`DisplayEdge { id, from, to, labels, source:'derived'|'visual' }`；派生来自 `viewEdges`，视觉来自 `visualEdges`；已知端点去重（`:130-132`）。
   - `model/types.ts:73-85`：`DerivedEdge { from, to, labels }`；`Command` 不接受 edges（`:119-122`）。
-  - `model/ports.ts:35-39`：`VisualEdge { id, from, to }`；`CanvasProjectionStore` 按账号 scope 本地投影（`:41-44`）。
+  - `model/ports.ts:35-39`：`VisualEdge { id, from, to }`；`CanvasProjectionStore` 本地投影，接口 `load(scope, canvasId)` / `save(scope, canvasId, edges)` 已带两段键（`:41-44`）；设计口径见 `gen2/canvas2/04` §5（落盘实现须用 `(账号 scope, canvasId)` 复合键、随会话关闭清空）。
   - `model/projection.ts:9-22`：id 派生 `${from}->${to}`；`withVisualEdge/withoutVisualEdge`；`loadVisualEdges/persistVisualEdges`（`:24-39`）；session 加载（`hooks/use-canvas-session.ts:56-68`）；**持久化函数当前无业务调用方**（仅测试引用）。
   - `model/store-ui.ts:12-13`：`viewEdges/visualEdges` UI 切片；`model/store-session.ts:123-124, 141, 175-179`：快照安装与变更后按存活节点裁剪派生边。
   - `model/theme.ts:33-40`：`EDGE_GEOMETRY { strokeWidth:1.4, hitStrokeWidth:16, endpointRadius:2.5, opacity:0.8, minCurvature:50 }` 已照抄老规则。

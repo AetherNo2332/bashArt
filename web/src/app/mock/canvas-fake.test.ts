@@ -25,6 +25,25 @@ const writeCmd = (opId: string, nodeId: string, value: string, baseVersion: numb
   })
 
 describe('开发 fake 与真实适配层同形', () => {
+  test('节点 id 不可复用：两次创建不同，且不是自增序号', async () => {
+    const transport = createFakeCanvasTransport()
+    const first = await transport.apply('c1', createCmd('op-1'))
+    const second = await transport.apply('c1', createCmd('op-2'))
+    const id1 = first.changes[0]?.nodeId ?? ''
+    const id2 = second.changes[0]?.nodeId ?? ''
+    expect(id1).not.toBe(id2)
+    expect(id1).toMatch(/^n_[0-9a-f]{32}$/)
+    expect(id2).toMatch(/^n_[0-9a-f]{32}$/)
+    expect(id1).not.toBe('n_1')
+  })
+
+  test('跨画布重建 id 不命中：新 transport 不会重现旧 id', async () => {
+    const old = await createFakeCanvasTransport().apply('c1', createCmd('op-1'))
+    const oldId = old.changes[0]?.nodeId ?? ''
+    const fresh = await createFakeCanvasTransport().apply('c1', createCmd('op-1'))
+    expect(fresh.changes[0]?.nodeId).not.toBe(oldId)
+  })
+
   test('建节点 → 事件带 revision → 读回节点表', async () => {
     const transport = createFakeCanvasTransport()
     const receipt = await transport.apply('c1', createCmd('op-1'))

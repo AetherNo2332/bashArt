@@ -246,7 +246,7 @@ interface CanvasTransport {
   changes(canvasId: string, cursor?: Cursor, signal?: AbortSignal): AsyncIterable<Change>
 }
 interface CanvasClock { now(): number }          // OpID 生成可单测
-interface CanvasProjectionStore {                // 视觉边 localforage，按账号 scope
+interface CanvasProjectionStore {                // 视觉边 localforage，键为 (账号 scope, canvasId) 复合键
   load(scope: string, canvasId: string): Promise<Edge[]>
   save(scope: string, canvasId: string, edges: Edge[]): Promise<void>
 }
@@ -260,7 +260,7 @@ IO 名册命中即端口边：`fetch`、`EventSource` / SSE、`localforage`、�
 | --- | --- | --- | --- |
 | 真源 | `model/store.ts`（Zustand 实例） | `entities.nodes` 规范化、`revision`、`pending[opId]`、`conflicts[]` | 只由 `apply` 回执与 `changes` 事件写入；服务端实体是唯一事实 |
 | 视图 | `model/selectors.ts` | `nodes[]`、`edges[]`（由槽位/字段派生）、选中集合 | 纯函数派生，**不写回真源** |
-| 投影 | `model/projection.ts` | 手工连线（视觉边） | 只进 `localforage`，跟随账号 scope；不进导出、不期望跨设备还原 |
+| 投影 | `model/projection.ts` | 手工连线（视觉边） | 只进 `localforage`，键为 `(账号 scope, canvasId)` 复合键；随画布会话关闭清空、重载由字段重解析；不进导出、不期望跨设备还原 |
 
 - `CanvasTransport` 之外的组件不持有 `revision`；`BaseRevision` 只能从 store 读，禁止写死 0。
 - 冲突不吞：`conflicts[]` 进 `conflicts` 切片并驱动 UI。`superseded`（你的写入被覆盖）给"以服务端为准 / 用草稿重试 / 导出草稿"；结构冲突（删除-编辑、`scopeId` 移动）给"重读 / 覆盖重试 / 导出草稿"；两类都二次确认 + `flight ref` 防重复提交。
@@ -464,7 +464,7 @@ type Setting struct { Key string; Kind SettingKind; String string; Number float6
 | **S2 订阅与 HTTP 面** | `foundation/sse` + `capability/eventbus` 最小（`Publish` / `Subscribe` / `Head`，追加日志 + 游标）+ `surface/http` + `assembly/canvas.go` | `foundation/sse/**`、`capability/eventbus/**`、`modules/canvas/surface/http/**`、`assembly/**`、`cmd/server/**` | SSE 断线按 `after` 续读；跨 scope 读 404 / 写 403；零事件≠追平；请求带 `edges` 报 `invalid_command` |
 | **S3 前端第一刀（text）** | `features/canvas/{model,api,ui,hooks,messages,index}` 最小 + `services/api/canvas.ts` + `app/providers/canvas-session` + fake + 路由 | `web/src/features/canvas/**`、`web/src/services/api/canvas.ts`、`web/src/app/**`、`web/src/i18n/**` | 建画布→建节点→字段写入（set / unset）→读视图→重放不重复；冲突条三动作可用；首屏无 i18n key 字符串；未改老项目任何文件 |
 | **S4 订阅消费与冲突** | 前端 SSE 消费（`frame` + `sse-transport`）、按 `revision` 单调安装、按批次渲染、待确认队列、不覆盖本地未确认、部分应用不得确认 | `web/src/services/event/**`、`features/canvas/model/**`、`hooks/**` | 06 §4 七条消费侧不变量逐条可验；同字段覆盖按 `revision` 定序；通知类事件不触发 `Read.Canvas` 全量拉取 |
-| **S5 视觉边与画布交互** | 本地投影边（localforage + 账号 scope）、拖拽/缩放 + 帧预算、可视区裁剪、深链加载时序；**结构字段的交互（拖拽写入 `x` / `y`、缩放写 `width` / `height`、锁定写 `locked`）**——声明表已在 S1 落地，本批不改声明 | `features/canvas/{ui,hooks,model}/**`、`web/src/lib/canvas/**` | 刷新后视觉边不期望服务端持久化；导出不含视觉边；深链当前路由 chunk 早于侧栏 chunk；结构字段读写走已声明的 `user` 面，`agent` 面读视图不含结构字段 |
+| **S5 视觉边与画布交互** | 本地投影边（localforage + `(账号 scope, canvasId)` 复合键，随会话关闭清空）、拖拽/缩放 + 帧预算、可视区裁剪、深链加载时序；**结构字段的交互（拖拽写入 `x` / `y`、缩放写 `width` / `height`、锁定写 `locked`）**——声明表已在 S1 落地，本批不改声明 | `features/canvas/{ui,hooks,model}/**`、`web/src/lib/canvas/**` | 刷新后视觉边不期望服务端持久化；切换 / 重建画布无旧边残留（投影随会话清空、重载由字段重解析）；导出不含视觉边；深链当前路由 chunk 早于侧栏 chunk；结构字段读写走已声明的 `user` 面，`agent` 面读视图不含结构字段 |
 | **S6 槽位批次（video 前）** | `slot` / `edge` / `refs` + 前端槽位 UI；`submission` 装配器与 `foundation/submission` 同批（产出泛化快照，`task` 批次消费） | `modules/canvas/{slot,edge,refs,submission}/**`、`foundation/submission/**`、前端槽位子模块 | 槽位单来源、`@` 指向不存在槽位写入即失败、边只投影、`ref1..N` 连续且二次解析字节相同、出域结构体无画布字段名 |
 
 **每批纪律**：类型检查 + 窄测试 + build + 全部守卫 + 体积对比；不跑全量；测试随实现同批；未验证的项不写成"已通过"。
