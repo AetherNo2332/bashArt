@@ -837,6 +837,18 @@ func TestModule_ReconcileMaterializesCutsAndComposesEpisode(t *testing.T) {
 	if err != nil || len(adv.Outcomes) != 0 || len(adv.Dispatch.Items) != 0 {
 		t.Fatalf("advance after completion must be a quiet no-op: %+v %v", adv, err)
 	}
+	// Editing a completed work reopens it so the changed episode can be produced again.
+	if _, err := env.m.SaveScript(ctx, owner, api.SaveScriptRequest{WorkID: w.ID, EpisodeID: epID, Content: "重制剧本"}); err != nil {
+		t.Fatalf("editing a completed work must reopen it: %v", err)
+	}
+	reopened, err := env.m.GetWork(ctx, owner, w.ID)
+	if err != nil || reopened.Work.Status != api.WorkRunning {
+		t.Fatalf("completed work must be running again after edit: %+v %v", reopened.Work, err)
+	}
+	epsReopened, _ := env.m.ListEpisodes(ctx, owner, w.ID)
+	if epsReopened[0].Stage != api.StageScript {
+		t.Fatalf("edited episode must rewind to script: %s", epsReopened[0].Stage)
+	}
 }
 
 func TestModule_SampleConfirmModeGatesLaterEpisodes(t *testing.T) {
