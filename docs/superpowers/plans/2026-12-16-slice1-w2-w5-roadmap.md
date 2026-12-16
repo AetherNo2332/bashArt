@@ -1,6 +1,6 @@
 # Slice 1 W2–W5 Roadmap — W3 closeout → W4 governance/runtime → W5 S1→S2 contracts
 
-- **Status**: **S1 merged (PR17 + PR18) + W5-X closed** — main `1cad155` = origin/main；W5-X `16273d4`（PR19）；S2 domain code not started；only SEED-1 / P1-3 / S2 adapters remain
+- **Status**: **S1 merged + W5-X closed + S2 Batch 2A implemented (PR20)** — main `1cad155`；W5-X `16273d4`（PR19）；S2A `feat/s2a` 五包 + 00015–00017 + wiring/PG live；Batch 2B not started
 - **Date**: 2026-12-16
 - **PRD（需求真源）**: [2026-12-16-slice1-w2-w5-prd.md](./2026-12-16-slice1-w2-w5-prd.md)（`fea22a3`）
 - **Master plan / 既有契约**: [2026-12-15-slice1-business-backfill-master.md](./2026-12-15-slice1-business-backfill-master.md)、[docs/API.md](../../API.md)、[backend/ARCHITECTURE.md](../../../backend/ARCHITECTURE.md)、[AGENTS.md](../../../AGENTS.md)
@@ -306,6 +306,7 @@ NOW ── W3-C1 ── W3-C2 ── F1 ──┬── W4-1 ─┐
 - 2026-12-16：W5-6 回归表已落盘 `2026-12-16-w5-s2-contract-regression.md`（6 已承载 / 5 W5 交付 / P0-5 移出 `W5-X`）。
 - 2026-12-16：**W4 debt closeout**（用户“直接开工”后）：M1/M2/M3 `bab2d5f`；AUDIT-1 lane `2e1a4e7`（merge `b1d85b4`，PG `dbabb6d`，OrderManager 8→12）；DEBT-W4-NOTIFY-RETRY lane `4c83086`（migration `00014_billing.sql`；maintenance 9 job；durable inbox 15s×20）。仅 `SEED-1` 仍 blocked（缺产品值）。**VM final @ `4c83086`**：full + race PASS；PG live assembly **15/15**、policy 3/3、assets 1/1 PASS；local full/arch/vet PASS。详见 `2026-12-16-w4-debt-register.md` §3。
 - 2026-12-16：**PR17 → main** `9922d69`；**PR18** SQL plumbing → `1cad155`（`foundation/sqltext` + `tx.DB` + 5 store canonical；onboarding doc）。**W5-X** `feat/w5x-quote` `16273d4`（PR19）：`pricing.T` 单入口 `Quote`，image/fixed/per_second/currency 快照，`fixed_request`→`fixed`；contracttest 7 子测试 + `TestFakeConsumer_TaskQuoteImageFixedPerSecond` + 真 SQLite `TestQuote_ReservedAndSettledAmountsMatchOnRealSQLite`；W5 回归表 P0-5 关闭。S2 域代码未开始：按 `docs/greenfield/04-slice2-w1bc-spec.md` 分批，但须按当前 main 适配（现有 migration 到 00014，`modules/` 尚不存在；旧 `.s2-import` 仅为 pre-S1 参考）。
+- 2026-12-16：**S2 Batch 2A**（`feat/s2a`，PR20，基于 PR19）：从 `.s2-import` 移植 `channeladmin/logicalmodel/protocol/provider/generation` 五包；迁移重排 `00015–00017` + ownership 12 表；三 store 规范化到 `tx.DB/Atomic(tx.Tx)/WrapSQL/sqltext`；`slice2a_wiring_test.go` 适配当前 S1（`Assets.Status`、policy seed、WrapSQL）；新增 `pg_live_s2a_test.go`。`arch` 0、local full/race、VM full/race、PG17 `PG_LIVE_S2A_OK` 通过。Batch 2B（task/taskadapters/modules workbench/HTTP/E2E）未开始。
 
 ---
 

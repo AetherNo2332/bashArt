@@ -1,5 +1,7 @@
 # 第二分片施工规范（Slice 2：W1-B 生成引擎与任务控制面 + W1-C Workbench 端到端闭环）
 
+> **2026-12-16 实施进度（Batch 2A 已落地，PR20）**：Batch 2A 已按当前 S1（main `1cad155` + PR19/W5-X）落地：五包由 `.s2-import` 参考移植，迁移编号从 `00006–00008` 重排为 `00015_channeladmin.sql` / `00016_logicalmodel.sql` / `00017_generation.sql`（原编号已被 S1/W4 占用），三 store 按 PR18 onboarding 规范使用 `tx.DB/Atomic(tx.Tx)/WrapSQL/sqltext`；`slice2a_wiring_test.go` 与 `pg_live_s2a_test.go` 已通过。**Batch 2B 尚未开始**；当前 main 无 `modules/`，`task`/`taskadapters`/`workbench` 与 `00018+` 迁移按本规范另行开始。
+>
 > **执行方式（串行两独立会话，严禁一锅端）**：
 > - **Batch 2A（本批先发，会话 A）**：`capability/{channeladmin,logicalmodel,protocol,provider,generation}` + `migrations/00006..00008` + `assembly/slice2a_wiring_test.go`。
 > - **Batch 2B（Batch 2A 验收通过后另起全新会话 B）**：`capability/{task,taskadapters}` + `modules/workbench` + `migrations/00009..00010` + `migrations.Apply` PG `$n` 与启动接入 + `assembly/workbench.go` + `cmd/server` W1 全线 HTTP 与 E2E 闭环。

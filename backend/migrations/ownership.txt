@@ -41,3 +41,16 @@ payment_reconciliation_items billing
 referral_profiles billing
 referral_bindings billing
 referral_commissions billing
+
+model_channels channeladmin
+channel_models channeladmin
+channel_model_price_tiers channeladmin
+api_call_logs channeladmin
+logical_models logicalmodel
+logical_model_revisions logicalmodel
+logical_model_routes logicalmodel
+logical_model_price_skus logicalmodel
+route_attempts logicalmodel
+user_groups logicalmodel
+user_group_channels logicalmodel
+generation_capability_cache generation
