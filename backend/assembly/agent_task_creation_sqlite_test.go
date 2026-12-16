@@ -55,7 +55,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 					TokenURL: "https://id.example.com/token", UserInfoURL: "https://id.example.com/userinfo",
 					RedirectURL: "https://app.example.com/callback", ClientID: "cid", ClientSecret: "csecret", Scopes: "openid",
 				}},
-				Scopes:    []string{"user", "asset", "audit", "settings", "workbench"},
+				Scopes:    []string{"user", "asset", "audit", "settings", "workbench", "agent"},
 				GrantKeys: [][]byte{bytes.Repeat([]byte("k"), 32)},
 				Outbound:  outboundClient,
 			},

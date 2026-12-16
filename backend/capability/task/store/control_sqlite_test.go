@@ -390,6 +390,7 @@ func TestSQLite_ControlLeaseTaskClaimsAndFinishesWithoutBillingOrder(t *testing.
 	s, _, clock := newControlSQLite(t)
 	base := clock.now
 	d := controlDraft("control-1", "agent", "agent.run", "agent_run", base, base.Add(time.Hour))
+	d.OrderID = ""
 	d.Prepared.Unbilled = true
 	d.Prepared.ChargeMicrocredits = 0
 	d.Prepared.MultiplierBPS = 0
