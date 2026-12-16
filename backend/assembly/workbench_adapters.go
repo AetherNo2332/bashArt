@@ -455,7 +455,11 @@ type workbenchTargetResolver struct{}
 
 func (workbenchTargetResolver) ResolveTarget(_ context.Context, principal taskapi.Principal, target taskapi.Target) (string, int64, error) {
 	switch target.Kind {
-	case "workbench", "agent", "agent.run", "agent.model_step":
+	case "workbench", "agent", "agent.run", "agent.model_step",
+		// Owner-bound business targets created by the non-Canvas domains. The
+		// domain authorized its concrete work/job before submitting the task;
+		// this resolver only binds the control grant to the authenticated owner.
+		"critique", "drama":
 	default:
 		return "", 0, fmt.Errorf("workbench target resolver: unsupported kind %q", target.Kind)
 	}

@@ -192,7 +192,7 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 			if created.Result == nil {
 				return true, r.failAfterProviderSuccess(ctx, lease, "provider returned success without a result", false)
 			}
-			return true, r.completeResult(ctx, lease, created.Result, plan.Settle.taskUsage())
+			return true, r.completeResult(ctx, lease, plan.Capability, created.Result, plan.Settle.taskUsage())
 		default:
 			providerTaskID = strings.TrimSpace(created.TaskID)
 			if providerTaskID == "" {
@@ -293,7 +293,7 @@ func (r *WorkerRuntime) poll(ctx context.Context, lease taskapi.Lease, adapter p
 			if polled.Result == nil {
 				return r.failAfterProviderSuccess(ctx, lease, "provider returned success without a result", false)
 			}
-			return r.completeResult(ctx, lease, polled.Result, plan.Settle.taskUsage())
+			return r.completeResult(ctx, lease, plan.Capability, polled.Result, plan.Settle.taskUsage())
 		case "failed", "cancelled", "canceled":
 			return r.fail(ctx, lease, "provider reported the task as failed")
 		}
@@ -354,7 +354,25 @@ func (r *WorkerRuntime) cancel(ctx context.Context, lease taskapi.Lease, reason 
 	return r.tasks.FailClaimed(ctx, lease, "canceled", reason)
 }
 
-func (r *WorkerRuntime) completeResult(ctx context.Context, lease taskapi.Lease, result *protocolapi.Result, usage taskapi.Usage) error {
+func (r *WorkerRuntime) completeResult(ctx context.Context, lease taskapi.Lease, capability string, result *protocolapi.Result, usage taskapi.Usage) error {
+	// Text-capable protocols return their structured answer as Text, not as a
+	// media reference. Preserve it as a JSON envelope so the task result stays
+	// valid JSON for every consumer (Critique steps read the text member).
+	if strings.EqualFold(strings.TrimSpace(capability), "text") {
+		if result == nil || strings.TrimSpace(result.Text) == "" {
+			return r.failAfterProviderSuccess(ctx, lease, "provider returned no text output", false)
+		}
+		encoded, err := json.Marshal(struct {
+			Text      string `json:"text"`
+			Reasoning string `json:"reasoning,omitempty"`
+		}{Text: result.Text, Reasoning: result.Reasoning})
+		if err != nil {
+			return r.failAfterProviderSuccess(ctx, lease, "provider text result snapshot encode failed", true)
+		}
+		return r.tasks.CompleteClaimed(ctx, lease, taskapi.Completion{
+			Status: "succeeded", ResultJSON: string(encoded), Usage: usage,
+		})
+	}
 	resources, outputs, err := r.persistMedia(ctx, lease, result)
 	if err != nil {
 		return r.failAfterProviderSuccess(ctx, lease, "provider result could not be stored as assets", true)
