@@ -176,9 +176,42 @@ func (s *S) SendFirst(ctx context.Context, in SendInput) (SendOutput, error) {
 		return nil
 	})
 	if err != nil {
+		// A concurrent request for the same (owner, idempotency key) may have
+		// committed while this transaction was losing the unique insert. Read
+		// the durable record after rollback and answer as its replay.
+		if replay, ok, lookupErr := s.lookupSendRequest(ctx, in.UserID, in.IdempotencyKey); lookupErr == nil && ok {
+			if replay.fingerprint != in.Fingerprint {
+				return SendOutput{}, fmt.Errorf("%w", ErrIdempotencyReuse)
+			}
+			return SendOutput{SessionID: replay.sessionID, MessageID: replay.messageID, Revision: replay.revision, Replayed: true}, nil
+		}
 		return SendOutput{}, err
 	}
 	return out, nil
+}
+
+type sendRequestRecord struct {
+	fingerprint string
+	sessionID   string
+	messageID   string
+	revision    int64
+}
+
+func (s *S) lookupSendRequest(ctx context.Context, userID, key string) (sendRequestRecord, bool, error) {
+	rows, err := s.db.Query(ctx, s.sql(`SELECT fingerprint, session_id, message_id, revision
+ FROM agent_send_requests WHERE user_id=? AND idempotency_key=?`), userID, key)
+	if err != nil {
+		return sendRequestRecord{}, false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return sendRequestRecord{}, false, rows.Err()
+	}
+	var rec sendRequestRecord
+	if err := rows.Scan(&rec.fingerprint, &rec.sessionID, &rec.messageID, &rec.revision); err != nil {
+		return sendRequestRecord{}, false, err
+	}
+	return rec, true, rows.Err()
 }
 
 // GetMessage returns one message for its owner (wrong owner = not found).
