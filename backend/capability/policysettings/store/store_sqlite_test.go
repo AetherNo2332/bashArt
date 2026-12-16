@@ -52,7 +52,7 @@ func newSQLFixture(t *testing.T) *sqlFixture {
 	if err := migrations.Apply(context.Background(), db); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(db, SQLite), Dialect: SQLite})
+	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
 	if err != nil {
 		t.Fatalf("new store over sqlite: %v", err)
 	}

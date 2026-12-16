@@ -261,7 +261,7 @@ func TestPG_Live_PaidOnSubsecondBoundary(t *testing.T) {
 	ctx := context.Background()
 	g := newPGGraph(t)
 	store, err := billingstore.New(billingstore.Deps{
-		DB:       billingstore.WrapSQL(g.db, billingstore.Postgres),
+		DB:       billingstore.WrapSQL(g.db),
 		Dialect:  billingstore.Postgres,
 		Now:      func() time.Time { return g.now },
 		Location: time.FixedZone("UTC+8", 8*60*60),

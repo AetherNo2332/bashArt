@@ -36,7 +36,7 @@ func newPolicyModuleForThresholds(t *testing.T) (*policysettings.Module, *sql.DB
 	}
 	dialect := policystore.Dialect("sqlite")
 	store, err := policystore.New(policystore.Deps{
-		DB:      policystore.WrapSQL(db, dialect),
+		DB:      policystore.WrapSQL(db),
 		Dialect: dialect,
 	})
 	if err != nil {

@@ -426,7 +426,7 @@ func TestSlice1_ContractSuitesRunThroughTheCompositionRoot(t *testing.T) {
 // adapter and the capability port: a signature drift here breaks assembly, so the
 // test asserts it explicitly.
 func TestSlice1_AuditStoreAdapterKeepsPortShape(t *testing.T) {
-	store, err := auditstore.New(auditstore.Deps{DB: auditstore.WrapSQL(zeroDB(), auditstore.Postgres)})
+	store, err := auditstore.New(auditstore.Deps{DB: auditstore.WrapSQL(zeroDB())})
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}

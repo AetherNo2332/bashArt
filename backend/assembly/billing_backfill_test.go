@@ -162,7 +162,7 @@ func newBillingTestGraph(t *testing.T) *billingTestGraph {
 		return f.now
 	}
 	store, err := billingstore.New(billingstore.Deps{
-		DB:      billingstore.WrapSQL(db, billingstore.SQLite),
+		DB:      billingstore.WrapSQL(db),
 		Dialect: billingstore.SQLite,
 		Now:     clock,
 	})

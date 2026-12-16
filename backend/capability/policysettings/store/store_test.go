@@ -125,7 +125,7 @@ func TestNew_ValidatesPortAndDialect(t *testing.T) {
 	if err != nil || s.dialect != Postgres {
 		t.Fatalf("default dialect = %v, %v", s.dialect, err)
 	}
-	if WrapSQL(nil, SQLite) == nil {
+	if WrapSQL(nil) == nil {
 		t.Fatal("WrapSQL returned nil")
 	}
 }

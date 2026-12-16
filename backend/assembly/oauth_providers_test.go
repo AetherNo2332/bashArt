@@ -272,7 +272,7 @@ func TestOAuthProviders_OIDCFlowSendsConfiguredClientSecret(t *testing.T) {
 		t.Fatalf("apply migrations: %v", err)
 	}
 	st, err := identitystore.New(identitystore.Deps{
-		DB:      identitystore.WrapSQL(db, identitystore.SQLite),
+		DB:      identitystore.WrapSQL(db),
 		Dialect: identitystore.SQLite,
 	})
 	if err != nil {

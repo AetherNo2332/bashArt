@@ -43,7 +43,7 @@ func openLedger(t *testing.T) (*S, *sql.DB) {
 	if err := migrations.Apply(ctx, db); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(db, SQLite), Dialect: SQLite})
+	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
@@ -746,7 +746,7 @@ func TestPostgresDialect_RebindsEveryPlaceholderForEveryFilterArity(t *testing.T
 
 	// A Postgres-dialect store freezes that dialect, so the same insert writes
 	// $1..$11 instead of ?.
-	pgStore, err := New(Deps{DB: WrapSQL(nil, Postgres), Dialect: Postgres})
+	pgStore, err := New(Deps{DB: WrapSQL(nil), Dialect: Postgres})
 	if err != nil {
 		t.Fatalf("new postgres store: %v", err)
 	}

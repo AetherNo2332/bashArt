@@ -79,11 +79,6 @@ func (s *S) rows(ctx context.Context, statement string, args ...any) (Rows, erro
 	return s.db.Query(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
 }
 
-// inTx runs fn inside one transaction; the DB port owns commit and rollback.
-func (s *S) inTx(ctx context.Context, fn func(tx.Tx) error) error {
-	return s.db.Atomic(ctx, fn)
-}
-
 func (s *S) txExec(ctx context.Context, tx tx.Tx, statement string, args ...any) (int64, error) {
 	return tx.Exec(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
 }
@@ -169,7 +164,7 @@ func (s *S) DeleteResourceRow(ctx context.Context, resourceID string) error {
 // no-op that never calls the callback, so a retry cannot write a second audit
 // row. A callback error rolls the row deletion and the usage reclaim back.
 func (s *S) DeleteResourceRowThen(ctx context.Context, resourceID string, then func(tx.Tx) error) error {
-	return s.inTx(ctx, func(tx tx.Tx) error {
+	return s.db.Atomic(ctx, func(tx tx.Tx) error {
 		rows, err := s.txRows(ctx, tx, selectResourceForDeleteSQL, resourceID)
 		if err != nil {
 			return err
@@ -228,7 +223,7 @@ func (s *S) DeleteResourceRowThen(ctx context.Context, resourceID string, then f
 // charging usage or leaving the reservation consumed.
 func (s *S) CommitResource(ctx context.Context, r api.Resource, now time.Time) error {
 	ts := query.Timestamp(now)
-	return s.inTx(ctx, func(tx tx.Tx) error {
+	return s.db.Atomic(ctx, func(tx tx.Tx) error {
 		if _, err := s.txExec(ctx, tx, insertResourceSQL,
 			r.ID, r.UserID, r.Kind, r.ObjectKey, r.StoredBytes, r.IngestMode,
 			r.PlaybackStatus, r.PlaybackObjectKey, "", r.UploadKey, ts, ts, locationOf(r.StorageLocation)); err != nil {
@@ -794,7 +789,7 @@ func (s *S) Reservation(ctx context.Context, userID, uploadKey string) (api.Rese
 // row as released and roll the day counter back.
 func (s *S) Release(ctx context.Context, userID, uploadKey string, _ time.Time) (api.Reservation, error) {
 	var out api.Reservation
-	err := s.inTx(ctx, func(tx tx.Tx) error {
+	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
 		rows, err := s.txRows(ctx, tx, selectReservationSQL, userID, uploadKey)
 		if err != nil {
 			return err
@@ -853,7 +848,7 @@ func (s *S) Release(ctx context.Context, userID, uploadKey string, _ time.Time) 
 // running yet.
 func (s *S) Grant(ctx context.Context, userID string, grantedBytes int64, now time.Time) error {
 	ts := query.Timestamp(now)
-	return s.inTx(ctx, func(tx tx.Tx) error {
+	return s.db.Atomic(ctx, func(tx tx.Tx) error {
 		if _, err := s.txExec(ctx, tx, upsertGrantSQL, userID, grantedBytes, ts, ts); err != nil {
 			return err
 		}

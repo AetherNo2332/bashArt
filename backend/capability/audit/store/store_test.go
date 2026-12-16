@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/audit/api"
+	"bashart/backend/foundation/tx"
 )
 
 type fakeRows struct {
@@ -60,6 +61,10 @@ func (f *fakeDB) Query(_ context.Context, statement string, args ...any) (Rows, 
 	return next()
 }
 
+// Atomic lets the fake act as its own transaction for the shared tx.DB port;
+// this store's own writes remain single statements.
+func (f *fakeDB) Atomic(_ context.Context, fn func(tx.Tx) error) error { return fn(f) }
+
 func TestNew_ValidatesPortAndDialect(t *testing.T) {
 	if _, err := New(Deps{}); !errors.Is(err, ErrMissingDB) {
 		t.Fatalf("nil DB accepted: %v", err)
@@ -71,7 +76,7 @@ func TestNew_ValidatesPortAndDialect(t *testing.T) {
 	if err != nil || s.dialect != Postgres {
 		t.Fatalf("default dialect = %v, %v", s.dialect, err)
 	}
-	if WrapSQL(nil, SQLite) == nil {
+	if WrapSQL(nil) == nil {
 		t.Fatal("WrapSQL returned nil")
 	}
 }

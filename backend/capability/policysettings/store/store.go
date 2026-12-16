@@ -22,38 +22,31 @@ import (
 	"bashart/backend/foundation/tx"
 )
 
-// Dialect selects the placeholder and upsert rules.
-type Dialect string
+// Dialect selects the placeholder and upsert rules. It is the shared pure
+// foundation/sqltext vocabulary, aliased here so this store's Deps surface keeps
+// its package-local name.
+type Dialect = sqltext.Dialect
 
 // The two dialects the migration is written for. Both support
 // INSERT ... ON CONFLICT (key) DO NOTHING.
 const (
-	Postgres Dialect = "postgres"
-	SQLite   Dialect = "sqlite"
+	Postgres = sqltext.Postgres
+	SQLite   = sqltext.SQLite
 )
 
 // Rows is the neutral row cursor (satisfied by *sql.Rows).
 type Rows = tx.Rows
 
-// DB is the narrow persistence port: Exec/Query for single statements plus
-// Atomic, the only place a transaction is opened. The closure receives the
-// neutral transaction view; *sql.Tx never leaves this package.
-type DB interface {
-	Exec(ctx context.Context, statement string, args ...any) (int64, error)
-	Query(ctx context.Context, statement string, args ...any) (Rows, error)
-	Atomic(ctx context.Context, fn func(tx.Tx) error) error
-}
-
 // Deps is the store's complete dependency statement.
 type Deps struct {
-	DB      DB
+	DB      tx.DB
 	Dialect Dialect
 }
 
 // S is the system_settings store. Its only state is the injected port and the
 // dialect, so one value serves every request concurrently.
 type S struct {
-	db      DB
+	db      tx.DB
 	dialect Dialect
 }
 
@@ -269,14 +262,13 @@ func scanSetting(rows Rows) (api.Setting, error) {
 	return setting, nil
 }
 
-// sqlDB adapts *sql.DB to the DB port.
-type sqlDB struct {
-	conn    *sql.DB
-	dialect Dialect
-}
+// sqlDB adapts *sql.DB to the neutral store port. It is local by design:
+// foundation may not import database/sql, so each store owns this small
+// adapter (see backend/ARCHITECTURE.md).
+type sqlDB struct{ conn *sql.DB }
 
 // WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB, _ Dialect) DB { return &sqlDB{conn: conn} }
+func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
 
 func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
 	result, err := s.conn.ExecContext(ctx, statement, args...)
@@ -321,6 +313,5 @@ func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows,
 
 var (
 	_ tx.Tx = (*sqlTx)(nil)
-	_ DB    = (*sqlDB)(nil)
-	_ tx.Tx = (DB)(nil)
+	_ tx.DB = (*sqlDB)(nil)
 )
