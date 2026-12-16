@@ -2,6 +2,9 @@ package assets
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/assets/access"
@@ -27,6 +30,18 @@ type Module struct {
 	offload  *offload.T
 	probe    *probe.T
 	catalog  *catalog.T
+
+	// The two quota writes that do not belong to a single invariant subpackage
+	// facade (whose exported-method budget is G1-capped): releasing a
+	// reservation restores the shared day counter, and granting capacity is an
+	// admin write to user_storage_grants. Both are expressed over the same
+	// ports the subpackages use. store is kept for ReserveUpload's idempotent
+	// short-circuit on an upload that already materialised a resource.
+	reservations api.Reservations
+	store        api.Store
+	kv           api.KV
+	now          func() time.Time
+	newID        func() (string, error)
 }
 
 // New is the only constructor of the assets capability. It validates every port
@@ -49,8 +64,12 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, wiring("api.Deps.IDGen is required")
 	case deps.Local == nil:
 		return nil, wiring("api.Deps.Local is required")
-	case deps.StorageSetting == nil || deps.UserStorageSetting == nil || deps.SystemStorageSetting == nil:
+	// D12: there is no user storage-history source in Slice 1, so the access
+	// fallback is StorageSetting -> System and no user-level lookup exists.
+	case deps.StorageSetting == nil || deps.SystemStorageSetting == nil:
 		return nil, wiring("api.Deps storage setting lookups are required")
+	case deps.Audit == nil:
+		return nil, wiring("api.Deps.Audit is required")
 	}
 
 	quotaT, err := quota.New(quota.Deps{
@@ -65,17 +84,18 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	ingestT, err := ingest.New(ingest.Deps{
-		Sessions:   deps.Store,
-		Active:     deps.Store,
-		Objects:    deps.Objects,
-		Resources:  deps.Store,
-		Usage:      deps.Store,
-		Now:        deps.Clock.Now,
-		NewID:      deps.IDGen.NewID,
-		ChunkSize:  ChunkSize,
-		Tolerance:  ChunkSizeTolerance,
-		SessionTTL: ChunkSessionTTL,
-		MaxActive:  MaxActiveChunkSessions,
+		Sessions:     deps.Store,
+		Active:       deps.Store,
+		Objects:      deps.Objects,
+		Resources:    deps.Store,
+		Quota:        quotaT,
+		Reservations: deps.Reservations,
+		Now:          deps.Clock.Now,
+		NewID:        deps.IDGen.NewID,
+		ChunkSize:    ChunkSize,
+		Tolerance:    ChunkSizeTolerance,
+		SessionTTL:   ChunkSessionTTL,
+		MaxActive:    MaxActiveChunkSessions,
 	})
 	if err != nil {
 		return nil, err
@@ -83,7 +103,6 @@ func New(deps api.Deps) (*Module, error) {
 	accessT, err := access.New(access.Deps{
 		Resources:      deps.Store,
 		StorageSetting: deps.StorageSetting,
-		UserHistory:    deps.UserStorageSetting,
 		System:         deps.SystemStorageSetting,
 		Now:            deps.Clock.Now,
 		SealKey:        deps.SealKey,
@@ -94,10 +113,11 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	deletionT, err := deletion.New(deletion.Deps{
-		Refs:        deps.Refs,
+		Refs:        compositeRefs{external: deps.Refs, catalog: deps.Store},
 		Rows:        deps.Store,
 		Objects:     deps.Objects,
 		Jobs:        deps.Store,
+		Audit:       deps.Audit,
 		Now:         deps.Clock.Now,
 		NewID:       deps.IDGen.NewID,
 		Batch:       DeletionClaimBatch,
@@ -127,11 +147,16 @@ func New(deps api.Deps) (*Module, error) {
 	}
 	probeT, err := probe.New(probe.Deps{
 		Lease: kvLease{kv: deps.KV},
+		Rows:  deps.Store,
+		Local: deps.Local,
 		Now:   deps.Clock.Now,
 		Limits: probe.Limits{
-			Timeout:      ProbeTimeout,
-			MaxDimension: MaxDimension,
-			MaxMoovSize:  MaxMoovSize,
+			Timeout:           ProbeTimeout,
+			MaxDimension:      MaxDimension,
+			MaxMoovSize:       MaxMoovSize,
+			MaxImageBytes:     MaxImageBytes,
+			RemoteHeadBytes:   RemoteHeadBytes,
+			MaxVideoReadBytes: MaxVideoReadBytes,
 		},
 	})
 	if err != nil {
@@ -148,19 +173,116 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	return &Module{
-		quota:    quotaT,
-		ingest:   ingestT,
-		access:   accessT,
-		deletion: deletionT,
-		offload:  offloadT,
-		probe:    probeT,
-		catalog:  catalogT,
+		quota:        quotaT,
+		ingest:       ingestT,
+		access:       accessT,
+		deletion:     deletionT,
+		offload:      offloadT,
+		probe:        probeT,
+		catalog:      catalogT,
+		reservations: deps.Reservations,
+		store:        deps.Store,
+		kv:           deps.KV,
+		now:          deps.Clock.Now,
+		newID:        deps.IDGen.NewID,
 	}, nil
 }
 
-// ReserveUpload checks quota and records the reservation of one upload.
+// ReserveUpload checks quota and records the reservation of one upload. It is
+// idempotent on (user_id, upload_key): a live reservation of the same size is
+// returned unchanged; an upload that already materialised a resource is never
+// reserved again (the zero Reservation is returned and any ghost reservation
+// left for that key is released); a live reservation of another size is
+// ErrInvalidInput; an expired one is released and replaced.
 func (m *Module) ReserveUpload(ctx context.Context, req api.UploadRequest) (api.Reservation, error) {
+	if req.UserID == "" || req.UploadKey == "" {
+		return api.Reservation{}, fmt.Errorf("%w: user_id and upload_key are required", api.ErrInvalidInput)
+	}
+	if req.TotalSize <= 0 {
+		return api.Reservation{}, fmt.Errorf("%w: total_size must be positive", api.ErrInvalidInput)
+	}
+	// A completed upload already owns its bytes. Re-reserving it would create a
+	// ghost reservation that no registration will consume (registration returns
+	// the existing resource before CommitResource), so it would hold capacity
+	// and the daily budget until its TTL. Answer with the zero Reservation
+	// instead and sweep any ghost that is still lying around for this key.
+	if _, err := m.store.ResourceByUploadKey(ctx, req.UserID, req.UploadKey); err == nil {
+		if err := m.ReleaseUpload(ctx, req.UserID, req.UploadKey); err != nil {
+			return api.Reservation{}, err
+		}
+		return api.Reservation{UserID: req.UserID, UploadKey: req.UploadKey}, nil
+	} else if !errors.Is(err, api.ErrNotFound) {
+		return api.Reservation{}, storeError(err)
+	}
 	return m.quota.Reserve(ctx, req)
+}
+
+// ReleaseUpload releases the reservation of an upload that will not complete
+// and subtracts only its share from the shared day counter, so the day's other
+// (and already consumed) usage survives. Releasing an absent reservation is a
+// no-op (release is idempotent).
+func (m *Module) ReleaseUpload(ctx context.Context, userID, uploadKey string) error {
+	if userID == "" || uploadKey == "" {
+		return fmt.Errorf("%w: user_id and upload_key are required", api.ErrInvalidInput)
+	}
+	released, err := m.reservations.Release(ctx, userID, uploadKey, m.now())
+	if errors.Is(err, api.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return storeError(err)
+	}
+	m.rollbackDayCounter(ctx, released)
+	return nil
+}
+
+// rollbackDayCounter subtracts one released reservation's bytes from the shared
+// day counter of the day it was booked on. Deleting the whole counter key would
+// drop the bytes of today's already-consumed reservations (their row is gone,
+// so only the counter remembers them) and reset the daily budget; a missing,
+// expired or already-zero counter is left alone. Clamped to the current count
+// so the counter never goes negative.
+func (m *Module) rollbackDayCounter(ctx context.Context, released api.Reservation) {
+	if released.Size <= 0 || released.Day == "" {
+		return
+	}
+	ttl := quotaDayTTL(released.Day, m.now())
+	if ttl <= 0 {
+		return
+	}
+	key := quotaDayKey(released.UserID, released.Day)
+	count, ok, err := m.kv.Get(ctx, key)
+	if err != nil || !ok {
+		return
+	}
+	delta := released.Size
+	if delta > count {
+		delta = count
+	}
+	if delta <= 0 {
+		return
+	}
+	if remaining, err := m.kv.Incr(ctx, key, -delta, ttl); err == nil && remaining < 0 {
+		_, _ = m.kv.Incr(ctx, key, -remaining, ttl)
+	}
+}
+
+// quotaDayKey is the shared day-counter key of one user (quota/internal.DayKey).
+func quotaDayKey(userID, day string) string {
+	return "assets:quota:day:" + userID + ":" + day
+}
+
+// quotaDayTTL is the time left until the end of one UTC day (quota/internal.DayTTL).
+func quotaDayTTL(day string, now time.Time) time.Duration {
+	start, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return 0
+	}
+	end := start.Add(24 * time.Hour)
+	if !end.After(now) {
+		return 0
+	}
+	return end.Sub(now)
 }
 
 // UploadChunk stores one chunk of a chunked upload.
@@ -176,13 +298,47 @@ func (m *Module) CompleteChunk(ctx context.Context, req api.UploadRequest) (api.
 // RegisterDirect records a client-side upload.
 func (m *Module) RegisterDirect(ctx context.Context, req api.UploadRequest) (api.Resource, error) {
 	req.Mode = IngestDirect
-	return m.ingest.Register(ctx, req)
+	return m.ingest.Register(ctx, req, nil)
 }
 
 // RegisterStore records a server-side stored object.
 func (m *Module) RegisterStore(ctx context.Context, req api.UploadRequest) (api.Resource, error) {
 	req.Mode = IngestStore
-	return m.ingest.Register(ctx, req)
+	return m.ingest.Register(ctx, req, nil)
+}
+
+// Resource reads one resource owned by userID. A foreign resource and a
+// missing one are both ErrNotFound: the capability never confirms that another
+// user's resource exists. The row is created only by a committed registration,
+// so a returned row means the resource is ready; the caller compares Kind.
+func (m *Module) Resource(ctx context.Context, userID, resourceID string) (api.Resource, error) {
+	if userID == "" || resourceID == "" {
+		return api.Resource{}, fmt.Errorf("%w: user_id and resource_id are required", api.ErrInvalidInput)
+	}
+	resource, err := m.store.Resource(ctx, userID, resourceID)
+	if errors.Is(err, api.ErrNotFound) {
+		return api.Resource{}, fmt.Errorf("%w: resource %s", api.ErrNotFound, resourceID)
+	}
+	if err != nil {
+		return api.Resource{}, storeError(err)
+	}
+	if resource.UserID != userID {
+		return api.Resource{}, fmt.Errorf("%w: resource %s", api.ErrNotFound, resourceID)
+	}
+	return resource, nil
+}
+
+// PutBytes stores server-supplied bytes and registers their resource (task
+// result persistence, media recovery). Admission runs before the object is
+// written; only after it passes are the bytes stored and the resource row,
+// used bytes and reservation consumption committed together. Repeating the
+// call on (user_id, upload_key) returns the existing resource untouched.
+func (m *Module) PutBytes(ctx context.Context, req api.UploadRequest, data []byte) (api.Resource, error) {
+	if len(data) == 0 {
+		return api.Resource{}, fmt.Errorf("%w: data must not be empty", api.ErrInvalidInput)
+	}
+	req.Mode = IngestStore
+	return m.ingest.Register(ctx, req, data)
 }
 
 // DeleteResources arbitrates references and deletes physical objects first.
@@ -195,6 +351,25 @@ func (m *Module) ResolveURL(ctx context.Context, userID, resourceID, mode string
 	return m.access.Sign(ctx, userID, resourceID, mode)
 }
 
+// DecodeReadToken authenticates a sealed read descriptor (the `?d=` parameter
+// of a signed URL) and returns it only to the user it was issued for. A token
+// issued to another user is reported as ErrNotFound so the endpoint never
+// confirms a foreign token; decryption and the descriptor format stay in the
+// access invariant (AES-256-GCM), never in the HTTP surface.
+func (m *Module) DecodeReadToken(ctx context.Context, userID, token string) (access.Descriptor, error) {
+	if userID == "" || token == "" {
+		return access.Descriptor{}, fmt.Errorf("%w: user_id and token are required", api.ErrInvalidInput)
+	}
+	descriptor, err := m.access.Open(token)
+	if err != nil {
+		return access.Descriptor{}, err
+	}
+	if descriptor.UserID != userID {
+		return access.Descriptor{}, fmt.Errorf("%w: read descriptor not found", api.ErrNotFound)
+	}
+	return descriptor, nil
+}
+
 // Status reports the storage quota of one user.
 func (m *Module) Status(ctx context.Context, userID string) (api.QuotaStatus, error) {
 	return m.quota.Status(ctx, userID)
@@ -205,19 +380,195 @@ func (m *Module) CanWrite(ctx context.Context, userID string, size int64) error 
 	return m.quota.CanWrite(ctx, userID, size)
 }
 
+// GrantStorage is the write path to user_storage_grants: it sets the user's
+// storage grant in bytes. A positive value replaces the finite default base
+// grant, zero resets the user to that default. Raising the grant above usage
+// clears the over-limit clock; lowering it below usage starts the grace clock.
+func (m *Module) GrantStorage(ctx context.Context, userID string, grantedBytes int64) error {
+	if userID == "" {
+		return fmt.Errorf("%w: user_id is required", api.ErrInvalidInput)
+	}
+	if grantedBytes < 0 {
+		return fmt.Errorf("%w: granted_bytes must be >= 0", api.ErrInvalidInput)
+	}
+	if err := m.reservations.Grant(ctx, userID, grantedBytes, m.now()); err != nil {
+		return storeError(err)
+	}
+	return nil
+}
+
 // Create registers one catalog asset.
 func (m *Module) Create(ctx context.Context, ownerUserID, folderID, name, kind string) (api.Asset, error) {
 	return m.catalog.Create(ctx, ownerUserID, folderID, name, kind)
 }
 
-// Get reads one catalog asset.
-func (m *Module) Get(ctx context.Context, assetID string) (api.Asset, error) {
-	return m.catalog.Get(ctx, assetID)
+// Get reads one catalog asset of ownerUserID.
+func (m *Module) Get(ctx context.Context, ownerUserID, assetID string) (api.Asset, error) {
+	return m.catalog.Get(ctx, ownerUserID, assetID)
 }
 
 // Pin validates that an asset version exists before a consumer references it.
-func (m *Module) Pin(ctx context.Context, assetID string, version int32) (api.AssetVersion, error) {
-	return m.catalog.Pin(ctx, assetID, version)
+func (m *Module) Pin(ctx context.Context, ownerUserID, assetID string, version int32) (api.AssetVersion, error) {
+	return m.catalog.Pin(ctx, ownerUserID, assetID, version)
+}
+
+// CreateFolder registers one catalog folder of ownerUserID. A parent folder must
+// exist and belong to the same owner; a foreign parent is reported as missing.
+func (m *Module) CreateFolder(ctx context.Context, ownerUserID, parentID, name string) (api.AssetFolder, error) {
+	ownerUserID = strings.TrimSpace(ownerUserID)
+	name = strings.TrimSpace(name)
+	parentID = strings.TrimSpace(parentID)
+	if ownerUserID == "" || name == "" {
+		return api.AssetFolder{}, fmt.Errorf("%w: owner_user_id and name are required", api.ErrInvalidInput)
+	}
+	if len(name) > 255 {
+		return api.AssetFolder{}, fmt.Errorf("%w: name is longer than 255 bytes", api.ErrInvalidInput)
+	}
+	if parentID != "" {
+		parent, err := m.store.AssetFolder(ctx, parentID)
+		if errors.Is(err, api.ErrNotFound) {
+			return api.AssetFolder{}, fmt.Errorf("%w: folder %s does not exist", api.ErrNotFound, parentID)
+		}
+		if err != nil {
+			return api.AssetFolder{}, storeError(err)
+		}
+		if parent.OwnerUserID != ownerUserID {
+			return api.AssetFolder{}, fmt.Errorf("%w: folder %s does not exist", api.ErrNotFound, parentID)
+		}
+	}
+	id, err := m.newID()
+	if err != nil {
+		return api.AssetFolder{}, err
+	}
+	folder := api.AssetFolder{
+		ID:          id,
+		OwnerUserID: ownerUserID,
+		ParentID:    parentID,
+		Name:        name,
+		CreatedAt:   m.now(),
+	}
+	if err := m.store.InsertAssetFolder(ctx, folder); err != nil {
+		return api.AssetFolder{}, storeError(err)
+	}
+	return folder, nil
+}
+
+// AddVersion appends the next version of an asset the caller owns, binding it
+// to a resource of the same owner. This is the write-side gap the catalog had:
+// Pin could never succeed because no version row could ever be written. The
+// catalog facade is G1-capped at three methods, so the write lives on the
+// aggregate over the same api.Store port (like GrantStorage / ReleaseUpload).
+func (m *Module) AddVersion(ctx context.Context, ownerUserID, assetID, resourceID string) (api.AssetVersion, error) {
+	ownerUserID = strings.TrimSpace(ownerUserID)
+	assetID = strings.TrimSpace(assetID)
+	resourceID = strings.TrimSpace(resourceID)
+	if ownerUserID == "" || assetID == "" || resourceID == "" {
+		return api.AssetVersion{}, fmt.Errorf("%w: owner_user_id, asset_id and resource_id are required", api.ErrInvalidInput)
+	}
+	if _, err := m.ownedAsset(ctx, ownerUserID, assetID); err != nil {
+		return api.AssetVersion{}, err
+	}
+	if err := m.ownedResource(ctx, ownerUserID, resourceID); err != nil {
+		return api.AssetVersion{}, err
+	}
+	id, err := m.newID()
+	if err != nil {
+		return api.AssetVersion{}, err
+	}
+	now := m.now()
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		current, err := m.store.NextAssetVersion(ctx, assetID)
+		if err != nil {
+			return api.AssetVersion{}, storeError(err)
+		}
+		version := api.AssetVersion{
+			ID:         id,
+			AssetID:    assetID,
+			Version:    current + 1,
+			ResourceID: resourceID,
+			CreatedAt:  now,
+		}
+		if err := m.store.InsertAssetVersion(ctx, version); err != nil {
+			// A concurrent writer took the same version number: re-read the
+			// maximum and try again. (asset_id, version) is the unique arbiter.
+			lastErr = err
+			continue
+		}
+		return version, nil
+	}
+	return api.AssetVersion{}, storeError(lastErr)
+}
+
+// AddRepresentation appends one derivative resource to a version whose asset
+// belongs to the caller. Both the version's asset and the derivative resource
+// must be owned by ownerUserID.
+func (m *Module) AddRepresentation(ctx context.Context, ownerUserID, versionID, kind, resourceID string) (api.AssetRepresentation, error) {
+	ownerUserID = strings.TrimSpace(ownerUserID)
+	versionID = strings.TrimSpace(versionID)
+	kind = strings.TrimSpace(kind)
+	resourceID = strings.TrimSpace(resourceID)
+	if ownerUserID == "" || versionID == "" || kind == "" || resourceID == "" {
+		return api.AssetRepresentation{}, fmt.Errorf("%w: owner_user_id, version_id, kind and resource_id are required", api.ErrInvalidInput)
+	}
+	if len(kind) > 64 {
+		return api.AssetRepresentation{}, fmt.Errorf("%w: kind is longer than 64 bytes", api.ErrInvalidInput)
+	}
+	version, err := m.store.AssetVersionByID(ctx, versionID)
+	if errors.Is(err, api.ErrNotFound) {
+		return api.AssetRepresentation{}, fmt.Errorf("%w: version %s does not exist", api.ErrNotFound, versionID)
+	}
+	if err != nil {
+		return api.AssetRepresentation{}, storeError(err)
+	}
+	if _, err := m.ownedAsset(ctx, ownerUserID, version.AssetID); err != nil {
+		return api.AssetRepresentation{}, err
+	}
+	if err := m.ownedResource(ctx, ownerUserID, resourceID); err != nil {
+		return api.AssetRepresentation{}, err
+	}
+	id, err := m.newID()
+	if err != nil {
+		return api.AssetRepresentation{}, err
+	}
+	rep := api.AssetRepresentation{
+		ID:             id,
+		AssetVersionID: versionID,
+		Kind:           kind,
+		ResourceID:     resourceID,
+		CreatedAt:      m.now(),
+	}
+	if err := m.store.InsertAssetRepresentation(ctx, rep); err != nil {
+		return api.AssetRepresentation{}, storeError(err)
+	}
+	return rep, nil
+}
+
+// ownedAsset reads one asset and enforces that it belongs to ownerUserID. A
+// foreign asset is ErrNotFound: the capability never confirms it exists.
+func (m *Module) ownedAsset(ctx context.Context, ownerUserID, assetID string) (api.Asset, error) {
+	asset, err := m.store.Asset(ctx, assetID)
+	if errors.Is(err, api.ErrNotFound) {
+		return api.Asset{}, fmt.Errorf("%w: asset %s", api.ErrNotFound, assetID)
+	}
+	if err != nil {
+		return api.Asset{}, storeError(err)
+	}
+	if asset.OwnerUserID != ownerUserID {
+		return api.Asset{}, fmt.Errorf("%w: asset %s", api.ErrNotFound, assetID)
+	}
+	return asset, nil
+}
+
+// ownedResource enforces that a resource exists and belongs to ownerUserID.
+func (m *Module) ownedResource(ctx context.Context, ownerUserID, resourceID string) error {
+	if _, err := m.store.Resource(ctx, ownerUserID, resourceID); err != nil {
+		if errors.Is(err, api.ErrNotFound) {
+			return fmt.Errorf("%w: resource %s", api.ErrNotFound, resourceID)
+		}
+		return storeError(err)
+	}
+	return nil
 }
 
 // Probe inspects media bytes with the pure-Go MP4 parser.
@@ -246,6 +597,27 @@ func (m *Module) BackfillProbe(ctx context.Context, owner string) (int, error) {
 	return m.probe.Backfill(ctx, owner)
 }
 
+// compositeRefs combines the externally injected cross-domain reference checker
+// with the capability's own catalog reference source (asset versions and
+// representations). A resource is referenced when either says so: an injected
+// checker can only add protection, never hide a pinned catalog reference.
+type compositeRefs struct {
+	external api.RefChecker
+	catalog  interface {
+		CatalogReferenced(ctx context.Context, resourceID string) (bool, error)
+	}
+}
+
+// Referenced reports whether any reference still points at the resource. A
+// checker error is returned as-is so deletion fails closed.
+func (c compositeRefs) Referenced(ctx context.Context, resourceID string) (bool, error) {
+	referenced, err := c.external.Referenced(ctx, resourceID)
+	if err != nil || referenced {
+		return referenced, err
+	}
+	return c.catalog.CatalogReferenced(ctx, resourceID)
+}
+
 // kvLease adapts the shared atomic counter to the probe lease port: the first
 // increment of a free key wins the lease, later increments do not.
 type kvLease struct {
@@ -263,4 +635,16 @@ func (l kvLease) TryAcquire(ctx context.Context, key, owner string, ttl time.Dur
 
 func wiring(message string) error {
 	return errclass.NewError(errclass.ClassInternal, "assets.wiring", message)
+}
+
+// storeError wraps a persistence failure in the capability sentinel while
+// keeping its already-classified errors (see quota/internal.StoreError).
+func storeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, api.ErrStoreUnavailable) || errors.Is(err, api.ErrNotFound) || errors.Is(err, api.ErrInvalidInput) {
+		return err
+	}
+	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
 }

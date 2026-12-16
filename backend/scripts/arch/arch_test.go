@@ -409,6 +409,35 @@ func TestG2_CMDReachesOnlyAssemblyFoundationAndItself(t *testing.T) {
 	wantFinding(t, runRule(t, "G2", files), "composition root")
 }
 
+// The architecture document allows migrations/ as a schema asset, and the
+// server's boot step must apply it before assembly.BuildSlice1. The cmd branch
+// of G2 therefore allows migrations/ specifically; capability implementations
+// stay forbidden, as the test above pins.
+func TestG2_CMDMayImportMigrationsForTheBootStep(t *testing.T) {
+	files := map[string]string{
+		"migrations/migrations.go": "package migrations\n\nfunc ApplyDialect() error { return nil }\n",
+		"cmd/server/main.go":       "package main\n\nimport \"example.test/backend/migrations\"\n\nfunc main() { _ = migrations.ApplyDialect() }\n",
+	}
+	wantClean(t, runRule(t, "G2", files))
+
+	// The allowance is narrow: a capability package imported next to migrations
+	// is still reported.
+	files["capability/audit/api/contract.go"] = "package api\n\ntype Recorder interface{ Append() error }\n"
+	files["cmd/server/main.go"] = `package main
+
+import (
+	"example.test/backend/capability/audit/api"
+	"example.test/backend/migrations"
+)
+
+func main() {
+	_ = migrations.ApplyDialect()
+	_ = api.Recorder(nil)
+}
+`
+	wantFinding(t, runRule(t, "G2", files), "may not import")
+}
+
 func TestG3_PortsAreReferencedOnlyByAssemblyAndModule(t *testing.T) {
 	base := map[string]string{
 		"capability/audit/api/contract.go": "package api\n\ntype Recorder interface{ Append() error }\n",

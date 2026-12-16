@@ -9,8 +9,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -185,9 +187,13 @@ func TestSQLite_UpdateRotatesTheCredentialAndRevokesSessionsInOneTransaction(t *
 	if err := s.Create(ctx, sqliteUser("u1", "alice", "alice@example.com")); err != nil {
 		t.Fatalf("create: %v", err)
 	}
+	snapshot, err := s.UserByID(ctx, "u1")
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
 	for _, session := range []api.Session{
-		{ID: "s1", UserID: "u1", TokenHash: "hash-1", ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow},
-		{ID: "s2", UserID: "u1", TokenHash: "hash-2", ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow},
+		{ID: "s1", UserID: "u1", TokenHash: "hash-1", ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow, User: snapshot},
+		{ID: "s2", UserID: "u1", TokenHash: "hash-2", ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow, User: snapshot},
 	} {
 		if err := s.Issue(ctx, session); err != nil {
 			t.Fatalf("issue %s: %v", session.ID, err)
@@ -202,7 +208,7 @@ func TestSQLite_UpdateRotatesTheCredentialAndRevokesSessionsInOneTransaction(t *
 	rotated.PasswordHash = "$2a$10$rotated"
 	rotated.LastLoginAt = sqliteNow.Add(5 * time.Minute)
 	rotated.UpdatedAt = sqliteNow.Add(5 * time.Minute)
-	revoked, err := s.Update(ctx, rotated, true)
+	revoked, err := s.Update(ctx, rotated, stored, true)
 	if err != nil {
 		t.Fatalf("update with revoke: %v", err)
 	}
@@ -229,10 +235,10 @@ func TestSQLite_UpdateRotatesTheCredentialAndRevokesSessionsInOneTransaction(t *
 	}
 	// The account itself is still usable.
 	if err := s.Issue(ctx, api.Session{ID: "s3", UserID: "u1", TokenHash: "hash-3",
-		ExpiresAt: sqliteNow.Add(2 * time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow}); err != nil {
+		ExpiresAt: sqliteNow.Add(2 * time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow, User: after}); err != nil {
 		t.Fatalf("issue after rotation: %v", err)
 	}
-	if _, err := s.Update(ctx, sqliteUser("ghost", "ghost", "ghost@example.com"), true); !errors.Is(err, api.ErrUnauthenticated) {
+	if _, err := s.Update(ctx, sqliteUser("ghost", "ghost", "ghost@example.com"), api.User{}, true); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("update of a missing account = %v, want unauthenticated", err)
 	}
 }
@@ -243,17 +249,22 @@ func TestSQLite_UpdateWithoutRevokeKeepsTheSessions(t *testing.T) {
 	if err := s.Create(ctx, sqliteUser("u1", "alice", "alice@example.com")); err != nil {
 		t.Fatalf("create: %v", err)
 	}
+	snapshot, err := s.UserByID(ctx, "u1")
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
 	if err := s.Issue(ctx, api.Session{ID: "s1", UserID: "u1", TokenHash: "hash-1",
-		ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow}); err != nil {
+		ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow, User: snapshot}); err != nil {
 		t.Fatalf("issue: %v", err)
 	}
 	stored, err := s.UserByID(ctx, "u1")
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
+	snapshot = stored
 	stored.AvatarVersion = 7
 	stored.UpdatedAt = sqliteNow.Add(time.Minute)
-	revoked, err := s.Update(ctx, stored, false)
+	revoked, err := s.Update(ctx, stored, snapshot, false)
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -349,12 +360,17 @@ func TestSQLite_SessionIssueResolveRevokeAndExpiry(t *testing.T) {
 	if err := s.Create(ctx, sqliteUser("u1", "alice", "alice@example.com")); err != nil {
 		t.Fatalf("create alice: %v", err)
 	}
+	alice, err := s.UserByID(ctx, "u1")
+	if err != nil {
+		t.Fatalf("snapshot alice: %v", err)
+	}
 	expired := api.Session{
 		ID: "s-expired", UserID: "u1", TokenHash: "hash-expired",
 		ReauthenticatedAt: sqliteNow.Add(-2 * time.Hour),
 		ExpiresAt:         sqliteNow.Add(-time.Minute),
 		CreatedAt:         sqliteNow.Add(-2 * time.Hour),
 		UpdatedAt:         sqliteNow.Add(-2 * time.Hour),
+		User:              alice,
 	}
 	if err := s.Issue(ctx, expired); err != nil {
 		t.Fatalf("issue expired session: %v", err)
@@ -375,7 +391,7 @@ func TestSQLite_SessionIssueResolveRevokeAndExpiry(t *testing.T) {
 
 	// token_hash is unique.
 	duplicate := api.Session{ID: "s-dup", UserID: "u1", TokenHash: "hash-expired",
-		ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow}
+		ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow, User: alice}
 	if err := s.Issue(ctx, duplicate); err == nil {
 		t.Fatal("duplicate token hash accepted")
 	}
@@ -387,7 +403,8 @@ func TestSQLite_SessionIssueResolveRevokeAndExpiry(t *testing.T) {
 		t.Fatalf("create suspended: %v", err)
 	}
 	err = s.Issue(ctx, api.Session{ID: "s-suspended", UserID: "u2", TokenHash: "hash-suspended",
-		ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow})
+		ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow,
+		User: api.User{Status: "active", Email: suspended.Email, PasswordHash: suspended.PasswordHash}})
 	if !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("session for a suspended account = %v, want unauthenticated", err)
 	}
@@ -470,7 +487,7 @@ func TestSQLite_OAuthStateIsConsumedExactlyOnce(t *testing.T) {
 	ctx := context.Background()
 	state := api.OAuthState{
 		ID: "st1", Provider: "oidc", StateHash: "state-hash", CodeVerifier: "pkce-verifier",
-		ReauthUserID: "u1", ReauthSessionID: "s1", NextPath: "/dashboard", AcceptedTerms: true,
+		Nonce: "oidc-nonce-1", ReauthUserID: "u1", ReauthSessionID: "s1", NextPath: "/dashboard", AcceptedTerms: true,
 		ExpiresAt: sqliteNow.Add(10 * time.Minute), CreatedAt: sqliteNow,
 	}
 	if err := s.SaveState(ctx, state); err != nil {
@@ -481,7 +498,7 @@ func TestSQLite_OAuthStateIsConsumedExactlyOnce(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("first consume = %+v, %v, %v", first, ok, err)
 	}
-	if first.ID != "st1" || first.CodeVerifier != "pkce-verifier" || first.ReauthUserID != "u1" ||
+	if first.ID != "st1" || first.CodeVerifier != "pkce-verifier" || first.Nonce != "oidc-nonce-1" || first.ReauthUserID != "u1" ||
 		first.ReauthSessionID != "s1" || first.NextPath != "/dashboard" || !first.AcceptedTerms {
 		t.Fatalf("consumed state = %+v", first)
 	}
@@ -705,14 +722,201 @@ func TestSQLite_UpdateClassifiesDuplicateEmailAsConflict(t *testing.T) {
 	}
 	clash := second
 	clash.Email = "alice@example.com"
-	if _, err := s.Update(ctx, clash, false); !errors.Is(err, api.ErrConflict) {
+	if _, err := s.Update(ctx, clash, second, false); !errors.Is(err, api.ErrConflict) {
 		t.Fatalf("duplicate email = %v, want ErrConflict", err)
 	} else if errors.Is(err, api.ErrUnavailable) {
 		t.Fatalf("duplicate email reported as unavailable: %v", err)
 	}
 
 	closed := closedStore(t)
-	if _, err := closed.Update(ctx, first, false); !errors.Is(err, api.ErrUnavailable) {
+	if _, err := closed.Update(ctx, first, first, false); !errors.Is(err, api.ErrUnavailable) {
 		t.Fatalf("closed pool = %v, want ErrUnavailable", err)
+	}
+}
+
+// TestSQLite_UserCountAndSessionByID pins the two port additions against the
+// real database: registration's first-account count and the stored-session read
+// that authorizes a five-minute reauthentication window.
+func TestSQLite_UserCountAndSessionByID(t *testing.T) {
+	s := sqliteStore(t)
+	ctx := context.Background()
+
+	if count, err := s.UserCount(ctx); err != nil || count != 0 {
+		t.Fatalf("UserCount on an empty database = %d, %v; want 0, nil", count, err)
+	}
+	for _, user := range []api.User{
+		sqliteUser("u1", "alice", "alice@example.com"),
+		sqliteUser("u2", "bob", "bob@example.com"),
+	} {
+		if err := s.Create(ctx, user); err != nil {
+			t.Fatalf("seed %s: %v", user.ID, err)
+		}
+	}
+	if count, err := s.UserCount(ctx); err != nil || count != 2 {
+		t.Fatalf("UserCount = %d, %v; want 2, nil", count, err)
+	}
+
+	reauth := sqliteNow.Add(-2 * time.Minute)
+	issued := api.Session{
+		ID: "s1", UserID: "u1", TokenHash: "hash-s1", ReauthenticatedAt: reauth,
+		ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow,
+		User: sqliteUser("u1", "alice", "alice@example.com"),
+	}
+	if err := s.Issue(ctx, issued); err != nil {
+		t.Fatalf("issue session: %v", err)
+	}
+	byID, err := s.ByID(ctx, "s1")
+	if err != nil {
+		t.Fatalf("ByID: %v", err)
+	}
+	if byID.ID != "s1" || byID.UserID != "u1" || byID.TokenHash != "hash-s1" {
+		t.Fatalf("ByID returned %+v", byID)
+	}
+	if !byID.ReauthenticatedAt.Equal(reauth) {
+		t.Fatalf("ByID ReauthenticatedAt = %s, want %s", byID.ReauthenticatedAt, reauth)
+	}
+	if !byID.ExpiresAt.Equal(issued.ExpiresAt) || !byID.CreatedAt.Equal(sqliteNow) {
+		t.Fatalf("ByID timestamps = expires %s created %s", byID.ExpiresAt, byID.CreatedAt)
+	}
+	byToken, err := s.ByTokenHash(ctx, "hash-s1")
+	if err != nil {
+		t.Fatalf("ByTokenHash: %v", err)
+	}
+	if byToken.ID != byID.ID || !byToken.ReauthenticatedAt.Equal(byID.ReauthenticatedAt) {
+		t.Fatalf("ByTokenHash returned a different row: %+v vs %+v", byToken, byID)
+	}
+
+	// A session without a reauthentication round-trips as the zero time, not as
+	// a bogus instant (the column is nullable and read back through COALESCE).
+	plain := api.Session{
+		ID: "s2", UserID: "u2", TokenHash: "hash-s2",
+		ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow,
+		User: sqliteUser("u2", "bob", "bob@example.com"),
+	}
+	if err := s.Issue(ctx, plain); err != nil {
+		t.Fatalf("issue plain session: %v", err)
+	}
+	got, err := s.ByID(ctx, "s2")
+	if err != nil {
+		t.Fatalf("ByID plain: %v", err)
+	}
+	if !got.ReauthenticatedAt.IsZero() {
+		t.Fatalf("plain session ReauthenticatedAt = %s, want zero", got.ReauthenticatedAt)
+	}
+
+	// Missing and empty ids are the same uniform unauthenticated answer as a
+	// missing token, so the module maps them to one error.
+	for _, id := range []string{"missing", ""} {
+		if _, err := s.ByID(ctx, id); !errors.Is(err, api.ErrUnauthenticated) {
+			t.Fatalf("ByID(%q) = %v, want ErrUnauthenticated", id, err)
+		}
+	}
+}
+
+// TestSQLite_CredentialSnapshotCASGuardsUpdateAndIssue proves the store-level
+// CAS against the real database: a stale whole-row write cannot restore an old
+// password hash, and a session cannot be minted for a stale credential snapshot.
+func TestSQLite_CredentialSnapshotCASGuardsUpdateAndIssue(t *testing.T) {
+	s := sqliteStore(t)
+	ctx := context.Background()
+	if err := s.Create(ctx, sqliteUser("u1", "alice", "alice@example.com")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	before, err := s.UserByID(ctx, "u1")
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+
+	// A login read `before`, then a password rotation commits using the same
+	// snapshot. The rotation wins and replaces the hash.
+	rotated := before
+	rotated.PasswordHash = "$2a$10$rotated"
+	rotated.UpdatedAt = before.UpdatedAt.Add(time.Minute)
+	if _, err := s.Update(ctx, rotated, before, true); err != nil {
+		t.Fatalf("rotation update: %v", err)
+	}
+
+	// The login's stale whole-row write (still carrying the old hash) must lose.
+	stale := before
+	stale.LastLoginAt = before.UpdatedAt.Add(2 * time.Minute)
+	stale.UpdatedAt = before.UpdatedAt.Add(2 * time.Minute)
+	if _, err := s.Update(ctx, stale, before, false); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("stale login update = %v, want ErrConflict", err)
+	}
+	after, err := s.UserByID(ctx, "u1")
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if after.PasswordHash != "$2a$10$rotated" {
+		t.Fatalf("password hash = %q, the stale write restored %q", after.PasswordHash, before.PasswordHash)
+	}
+	if !after.LastLoginAt.IsZero() {
+		t.Fatalf("the refused stale write changed LastLoginAt to %s", after.LastLoginAt)
+	}
+
+	// The stale snapshot cannot mint a session either.
+	staleSession := api.Session{
+		ID: "s-stale", UserID: "u1", TokenHash: "hash-stale",
+		ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow,
+		User: before,
+	}
+	if err := s.Issue(ctx, staleSession); !errors.Is(err, api.ErrUnauthenticated) {
+		t.Fatalf("stale session issue = %v, want ErrUnauthenticated", err)
+	}
+	if count := sqliteCount(t, s, "SELECT COUNT(*) FROM auth_sessions WHERE token_hash = ?", "hash-stale"); count != 0 {
+		t.Fatalf("sessions inserted for the stale snapshot = %d", count)
+	}
+
+	freshSession := api.Session{
+		ID: "s-fresh", UserID: "u1", TokenHash: "hash-fresh",
+		ExpiresAt: sqliteNow.Add(time.Hour), CreatedAt: sqliteNow, UpdatedAt: sqliteNow,
+		User: after,
+	}
+	if err := s.Issue(ctx, freshSession); err != nil {
+		t.Fatalf("fresh session issue: %v", err)
+	}
+	if _, err := s.ByTokenHash(ctx, "hash-fresh"); err != nil {
+		t.Fatalf("fresh session not stored: %v", err)
+	}
+}
+
+// TestSQLite_IdentitySubjectIsPostgresSafeRoundTrip pins the C1 fix at the
+// persistence layer: the normalized OIDC subject uses 0x1f + base64url(sub),
+// contains no NUL byte (PostgreSQL TEXT rejects 0x00) and round-trips through
+// Upsert/FindByProvider/ListByUser unchanged.
+func TestSQLite_IdentitySubjectIsPostgresSafeRoundTrip(t *testing.T) {
+	s := sqliteStore(t)
+	ctx := context.Background()
+	if err := s.Create(ctx, sqliteUser("u1", "alice", "alice@example.com")); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	subject := "https://idp.example.com\x1f" + base64.RawURLEncoding.EncodeToString([]byte("sub-42"))
+	if strings.ContainsRune(subject, '\x00') {
+		t.Fatalf("test subject contains NUL: %q", subject)
+	}
+	binding := api.Identity{
+		ID: "i1", UserID: "u1", Provider: "oidc", Subject: subject,
+		ProviderUsername: "alice", CreatedAt: sqliteNow, UpdatedAt: sqliteNow,
+	}
+	if err := s.Upsert(ctx, binding); err != nil {
+		t.Fatalf("upsert normalized subject: %v", err)
+	}
+	stored, found, err := s.FindByProvider(ctx, "oidc", subject)
+	if err != nil || !found {
+		t.Fatalf("find normalized subject: found=%v err=%v", found, err)
+	}
+	if stored.Subject != subject || stored.UserID != "u1" {
+		t.Fatalf("round-tripped binding = %+v, want subject %q", stored, subject)
+	}
+	if strings.ContainsRune(stored.Subject, '\x00') {
+		t.Fatalf("stored subject contains NUL: %q", stored.Subject)
+	}
+	bindings, err := s.ListByUser(ctx, "u1")
+	if err != nil || len(bindings) != 1 || bindings[0].Subject != subject {
+		t.Fatalf("list by user = %+v, %v", bindings, err)
+	}
+	// The old raw-sub key must not resolve the normalized binding.
+	if _, found, err := s.FindByProvider(ctx, "oidc", "sub-42"); err != nil || found {
+		t.Fatalf("raw sub unexpectedly matched the normalized binding: found=%v err=%v", found, err)
 	}
 }

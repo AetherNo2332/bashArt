@@ -6,6 +6,7 @@ package quota
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,6 +20,8 @@ type reservations interface {
 	Insert(ctx context.Context, r api.Reservation) error
 	Usage(ctx context.Context, userID, day string, now time.Time) (capacity, daily int64, err error)
 	State(ctx context.Context, userID string) (used, granted int64, overSince time.Time, err error)
+	Reservation(ctx context.Context, userID, uploadKey string) (api.Reservation, error)
+	Release(ctx context.Context, userID, uploadKey string, now time.Time) (api.Reservation, error)
 }
 
 // counters is the narrow shared-cache port: atomic day counters and their
@@ -106,7 +109,11 @@ func (t *T) CanWrite(ctx context.Context, userID string, size int64) error {
 }
 
 // Reserve admits one upload and records the bytes it promises. The row is the
-// durable fact; the shared counter is the fast path, invalidated on any failure.
+// durable fact; the shared counter is the fast path, rolled back on any failure.
+// It is idempotent on (user_id, upload_key): a live reservation of the same size
+// is returned unchanged, a live reservation of another size is ErrInvalidInput,
+// and an expired one is released (subtracting only its own share of the day
+// counter) and replaced.
 func (t *T) Reserve(ctx context.Context, req api.UploadRequest) (api.Reservation, error) {
 	if req.UserID == "" || req.UploadKey == "" {
 		return api.Reservation{}, fmt.Errorf("%w: user_id and upload_key are required", api.ErrInvalidInput)
@@ -115,6 +122,35 @@ func (t *T) Reserve(ctx context.Context, req api.UploadRequest) (api.Reservation
 		return api.Reservation{}, fmt.Errorf("%w: total_size must be positive", api.ErrInvalidInput)
 	}
 	now := t.now()
+	day := internal.Day(now)
+	key := internal.DayKey(req.UserID, day)
+
+	existing, err := t.reservations.Reservation(ctx, req.UserID, req.UploadKey)
+	switch {
+	case err == nil:
+		if existing.ExpiresAt.After(now) {
+			// A live reservation is only the same booking when the size matches;
+			// silently keeping a smaller promise would under-reserve the upload.
+			if existing.Size != req.TotalSize {
+				return api.Reservation{}, fmt.Errorf("%w: upload %q already has a live %d byte reservation, requested %d",
+					api.ErrInvalidInput, req.UploadKey, existing.Size, req.TotalSize)
+			}
+			return existing, nil
+		}
+		// The old promise expired: drop its row, roll back only its share of the
+		// day counter, then admit this request as a fresh reservation.
+		released, relErr := t.reservations.Release(ctx, req.UserID, req.UploadKey, now)
+		if relErr != nil && !errors.Is(relErr, api.ErrNotFound) {
+			return api.Reservation{}, internal.StoreError(relErr)
+		}
+		if relErr == nil {
+			t.rollbackCounter(ctx, released, now)
+		}
+	case errors.Is(err, api.ErrNotFound):
+	default:
+		return api.Reservation{}, internal.StoreError(err)
+	}
+
 	f, err := t.read(ctx, req.UserID)
 	if err != nil {
 		return api.Reservation{}, err
@@ -125,37 +161,86 @@ func (t *T) Reserve(ctx context.Context, req api.UploadRequest) (api.Reservation
 
 	// Atomic shared counter first: it is the cross-instance fast path. A counter
 	// failure degrades to the durable row instead of blocking the upload.
-	day := internal.Day(now)
-	key := internal.DayKey(req.UserID, day)
 	count, kvErr := t.counters.Incr(ctx, key, req.TotalSize, internal.UntilEndOfDay(now))
 	if kvErr == nil && t.dailyBudget > 0 && count > t.dailyBudget {
-		_ = t.counters.Del(ctx, key)
+		// Roll back only this request's increment: deleting the whole key would
+		// erase the day's other reservations from the fast path.
+		t.undoCounter(ctx, key, req.TotalSize, internal.UntilEndOfDay(now))
 		return api.Reservation{}, fmt.Errorf("%w: daily budget %d bytes, counter reached %d",
 			api.ErrDailyBudgetExceeded, t.dailyBudget, count)
 	}
 
+	// rollback undoes exactly the increment this call made.
+	rollback := func() {
+		if kvErr == nil {
+			t.undoCounter(ctx, key, req.TotalSize, internal.UntilEndOfDay(now))
+		}
+	}
+
 	id, err := t.newID()
 	if err != nil {
-		if kvErr == nil {
-			_ = t.counters.Del(ctx, key)
-		}
+		rollback()
 		return api.Reservation{}, err
 	}
 	reservation := api.Reservation{
 		ID:        id,
 		UserID:    req.UserID,
+		UploadKey: req.UploadKey,
 		Size:      req.TotalSize,
 		Day:       day,
 		ExpiresAt: now.Add(t.reservationTTL),
 		CreatedAt: now,
 	}
 	if err := t.reservations.Insert(ctx, reservation); err != nil {
-		if kvErr == nil {
-			_ = t.counters.Del(ctx, key)
+		rollback()
+		// A concurrent Reserve for the same upload won the unique
+		// (user_id, upload_key) index: return the live winner without charging.
+		if winner, readErr := t.reservations.Reservation(ctx, req.UserID, req.UploadKey); readErr == nil && winner.ExpiresAt.After(now) {
+			return winner, nil
 		}
 		return api.Reservation{}, internal.StoreError(err)
 	}
 	return reservation, nil
+}
+
+// undoCounter subtracts delta from one day counter, clamping a negative result
+// back to zero (a concurrent rollback may already have taken the count below
+// it). It never deletes the key: the counter also carries the bytes of today's
+// already-consumed reservations, which only the counter remembers.
+func (t *T) undoCounter(ctx context.Context, key string, delta int64, ttl time.Duration) {
+	if delta <= 0 {
+		return
+	}
+	if remaining, err := t.counters.Incr(ctx, key, -delta, ttl); err == nil && remaining < 0 {
+		_, _ = t.counters.Incr(ctx, key, -remaining, ttl)
+	}
+}
+
+// rollbackCounter returns one released reservation's bytes to the shared day
+// counter without touching the rest of the day. Deleting the whole key would
+// drop the bytes of uploads that were reserved and then registered earlier
+// today (their reservation row is gone, so only the counter remembers them) and
+// reset the daily budget. A missing or already-expired counter is left alone:
+// the durable live-reservation sum remains the fallback. The subtraction is
+// clamped to the current count so the counter never goes negative.
+func (t *T) rollbackCounter(ctx context.Context, released api.Reservation, now time.Time) {
+	if released.Size <= 0 || released.Day == "" {
+		return
+	}
+	ttl := internal.DayTTL(released.Day, now)
+	if ttl <= 0 {
+		return
+	}
+	key := internal.DayKey(released.UserID, released.Day)
+	count, ok, err := t.counters.Get(ctx, key)
+	if err != nil || !ok {
+		return
+	}
+	delta := released.Size
+	if delta > count {
+		delta = count
+	}
+	t.undoCounter(ctx, key, delta, ttl)
 }
 
 // read loads every quota input once. The shared counter wins over the row when

@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+	"time"
 
 	"bashart/backend/capability/billing/api"
 )
@@ -30,6 +31,10 @@ func TestClassify_IsTheReconciliationTable(t *testing.T) {
 		{"pending order", api.PaymentOrder{ID: "p1", Status: StatusPending, AmountCents: 1000},
 			api.PaymentOrder{ProviderOrderID: "ref", AmountCents: 1000, Status: StatusPaid}, KindMissingCredit, true},
 		{"amount mismatch", paid, api.PaymentOrder{ProviderOrderID: "ref", AmountCents: 999, Status: StatusPaid}, KindAmountMismatch, true},
+		{"currency mismatch", api.PaymentOrder{ID: "p1", Status: StatusPaid, AmountCents: 1000, Currency: "CNY"},
+			api.PaymentOrder{ProviderOrderID: "ref", AmountCents: 1000, Currency: "USD", Status: StatusPaid}, KindCurrencyMismatch, true},
+		{"trade number mismatch", api.PaymentOrder{ID: "p1", Status: StatusPaid, AmountCents: 1000, TradeNo: "t-local"},
+			api.PaymentOrder{ProviderOrderID: "ref", AmountCents: 1000, TradeNo: "t-provider", Status: StatusPaid}, KindTradeNoMismatch, true},
 		{"provider status", paid, api.PaymentOrder{ProviderOrderID: "ref", AmountCents: 1000, Status: "refunded"}, KindStatusMismatch, true},
 	}
 	for _, tc := range cases {
@@ -147,5 +152,68 @@ func TestMoneyIsNotAFloat(t *testing.T) {
 	value := bigOf(500)
 	if value.Int64() != 500 {
 		t.Fatal("amount helper drifted")
+	}
+}
+
+// TestValidatePaidEvidence_RequiresAmountCurrencyAndTradeNo is the paid
+// callback gate in isolation.
+func TestValidatePaidEvidence_RequiresAmountCurrencyAndTradeNo(t *testing.T) {
+	order := api.PaymentOrder{ID: "o1", AmountCents: 1000, Currency: "CNY"}
+	good := api.Notification{TradeNo: "t1", PaidCents: 1000, Currency: "CNY"}
+	if err := ValidatePaidEvidence(order, good); err != nil {
+		t.Fatalf("valid evidence rejected: %v", err)
+	}
+	cases := []struct {
+		name string
+		n    api.Notification
+	}{
+		{"missing trade_no", api.Notification{PaidCents: 1000, Currency: "CNY"}},
+		{"blank trade_no", api.Notification{TradeNo: "  ", PaidCents: 1000, Currency: "CNY"}},
+		{"amount", api.Notification{TradeNo: "t1", PaidCents: 999, Currency: "CNY"}},
+		{"currency", api.Notification{TradeNo: "t1", PaidCents: 1000, Currency: "USD"}},
+	}
+	for _, tc := range cases {
+		if err := ValidatePaidEvidence(order, tc.n); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Errorf("%s: want ErrInvalidRequest, got %v", tc.name, err)
+		}
+	}
+}
+
+// TestNotifyRetry_AtMost20Attempts pins the 15s x 20 notification retry budget.
+func TestNotifyRetry_AtMost20Attempts(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	if NotifyRetryInterval != 15*time.Second || MaxNotifyAttempts != 20 {
+		t.Fatalf("retry contract drifted: interval=%v max=%d", NotifyRetryInterval, MaxNotifyAttempts)
+	}
+	for attempts := 0; attempts < MaxNotifyAttempts; attempts++ {
+		next, ok := NextNotifyAttempt(attempts, now)
+		if !ok {
+			t.Fatalf("attempt %d of %d was refused", attempts+1, MaxNotifyAttempts)
+		}
+		if next != now.Add(15*time.Second) {
+			t.Fatalf("attempt %d next = %v, want now+15s", attempts+1, next)
+		}
+	}
+	for _, attempts := range []int{MaxNotifyAttempts, MaxNotifyAttempts + 1, 100} {
+		if _, ok := NextNotifyAttempt(attempts, now); ok {
+			t.Fatalf("attempt %d was allowed beyond the %d-attempt cap", attempts+1, MaxNotifyAttempts)
+		}
+	}
+}
+
+// TestExpired_UsesThePendingWindow pins the 30-minute close helper.
+func TestExpired_UsesThePendingWindow(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	pending := api.PaymentOrder{Status: StatusPending, CreatedAt: now.Add(-PendingPaymentTTL)}
+	if !Expired(pending, now) {
+		t.Fatal("an order at the TTL boundary was not expired")
+	}
+	pending.CreatedAt = now.Add(-PendingPaymentTTL + time.Second)
+	if Expired(pending, now) {
+		t.Fatal("a pending order inside the window was expired")
+	}
+	paid := api.PaymentOrder{Status: StatusPaid, CreatedAt: now.Add(-time.Hour)}
+	if Expired(paid, now) {
+		t.Fatal("a paid order was treated as expired")
 	}
 }

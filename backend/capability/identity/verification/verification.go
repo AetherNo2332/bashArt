@@ -40,15 +40,28 @@ type Ports interface {
 }
 
 // Request is the one request value of this subpackage. Issue reads UserID,
-// Target, Channel and Purpose; Redeem reads Target, Channel, Purpose and Code.
-// One value keeps the subpackage inside the G1 export budget without hiding
-// which fields each method reads (the doc lines above say exactly that).
+// SessionID, CredentialHash, Target, Channel, Purpose and Fake; Redeem reads
+// Target, Channel, Purpose, Code plus the UserID/SessionID/CredentialHash
+// binding. One value keeps the subpackage inside the G1 export budget without
+// hiding which fields each method reads (the doc lines above say exactly that).
+//
+// A code is either unbound (all three binding fields empty; anonymous purposes
+// such as "login" and pre-registration "verify_email") or bound (the row copies
+// exactly the caller's user, session and credential snapshot). Redeem requires
+// the two binding shapes to match: an unbound code can never satisfy a bound
+// request and a bound code can never be redeemed without its binding. Fake asks
+// Issue to run the full validation and shared throttle but store nothing and
+// send nothing, which is how unknown-account requests stay indistinguishable
+// from real ones without mailing a code to a stranger.
 type Request struct {
-	UserID  string
-	Target  string
-	Channel string
-	Purpose string
-	Code    string
+	UserID         string
+	SessionID      string
+	CredentialHash string
+	Target         string
+	Channel        string
+	Purpose        string
+	Code           string
+	Fake           bool
 }
 
 // Deps is the verification's dependency statement: the one port surface, the
@@ -121,14 +134,28 @@ func (t *T) Issue(ctx context.Context, request Request) (api.Challenge, error) {
 	}
 	now := t.now().UTC()
 	stored := api.Code{
-		ID:        id,
-		UserID:    request.UserID,
-		Target:    target,
-		Channel:   request.Channel,
-		Purpose:   request.Purpose,
-		CodeHash:  internal.Hash(code, request.Purpose, target),
-		ExpiresAt: now.Add(t.ttl),
-		CreatedAt: now,
+		ID:             id,
+		UserID:         request.UserID,
+		SessionID:      request.SessionID,
+		CredentialHash: request.CredentialHash,
+		Target:         target,
+		Channel:        request.Channel,
+		Purpose:        request.Purpose,
+		CodeHash:       internal.Hash(code, request.Purpose, target),
+		ExpiresAt:      now.Add(t.ttl),
+		CreatedAt:      now,
+	}
+	if request.Fake {
+		// The caller could not match a real account. Run the same shape check and
+		// shared throttle, then hand back a challenge-shaped answer with no row
+		// and no delivery: nothing is stored and no stranger receives a code.
+		return api.Challenge{
+			ID:        id,
+			Target:    target,
+			Channel:   request.Channel,
+			Purpose:   request.Purpose,
+			ExpiresAt: stored.ExpiresAt,
+		}, nil
 	}
 	if err := t.ports.Save(ctx, stored); err != nil {
 		return api.Challenge{}, internal.StoreError(err)
@@ -179,6 +206,12 @@ func (t *T) Redeem(ctx context.Context, request Request) error {
 	if code.Attempts >= internal.MaxAttempts {
 		return fmt.Errorf("%w: too many attempts", api.ErrRateLimited)
 	}
+	// The target matched, but a row issued for another account, session or
+	// credential snapshot is not this caller's code. The mismatch is one uniform
+	// invalid answer and does not spend an attempt of the real owner's code.
+	if !bindingMatches(code, request) {
+		return fmt.Errorf("%w: code is not bound to this account", api.ErrInvalid)
+	}
 	matched := internal.Equal(code.CodeHash, internal.Hash(request.Code, request.Purpose, target))
 	admitted, err := t.ports.Consume(ctx, code.ID, matched, t.now().UTC())
 	if err != nil {
@@ -191,6 +224,20 @@ func (t *T) Redeem(ctx context.Context, request Request) error {
 		return fmt.Errorf("%w: code already spent", api.ErrInvalid)
 	}
 	return nil
+}
+
+// bindingMatches compares the stored binding with the request's. Empty means
+// "unbound": both sides must agree on that too, so a legacy or anonymous row can
+// never be redeemed by a bound request and a bound row can never be redeemed by
+// a request that does not carry the same user, session and credential snapshot.
+func bindingMatches(code api.Code, request Request) bool {
+	if request.UserID == "" && request.SessionID == "" && request.CredentialHash == "" {
+		return code.UserID == "" && code.SessionID == "" && code.CredentialHash == ""
+	}
+	if code.UserID != request.UserID || code.SessionID != request.SessionID {
+		return false
+	}
+	return internal.Equal(code.CredentialHash, request.CredentialHash)
 }
 
 // ValidateEmail checks a delivery target before anything is stored or sent. The

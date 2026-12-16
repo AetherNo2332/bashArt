@@ -20,25 +20,61 @@ func InFlightStatuses() []string {
 // MaxScan bounds one scan.
 const MaxScan = 500
 
+// ScanPageSize is the page size of the (created_at, id) cursored scan.
+const ScanPageSize = 100
+
 // BackoffKey is the KV key of one order's retry window.
 func BackoffKey(orderID string) string {
 	return "bashart:billing:refund_backoff:" + orderID
 }
 
+// AutoRefundKey is the whole-refund idempotency key of the automatic refund
+// path. One order can be whole-refunded at most once, so the order id is the
+// stable retry identity: a scan retry reuses the same key instead of minting a
+// new refund.
+func AutoRefundKey(orderID string) string {
+	return "auto:" + orderID
+}
+
 const (
-	backoffBase = 30 * time.Second
-	backoffCeil = 30 * time.Minute
+	backoffBase = 2 * time.Minute
+	backoffCeil = time.Hour
 )
 
 // Recoverable is the eligibility rule: the work behind the order failed or was
-// canceled and no media was recovered. An absent incident is not evidence of
-// failure, so it is not refundable.
+// canceled, no media was recovered, the failure was not a result-persistence
+// failure and the upstream provider did not report success. An absent incident
+// is not evidence of failure, so it is not refundable.
 func Recoverable(incident api.Incident) bool {
+	if incident.MediaRestored || incident.ResultPersistenceFailed || incident.ProviderSucceeded {
+		return false
+	}
 	switch strings.ToLower(strings.TrimSpace(incident.TaskStatus)) {
 	case "failed", "canceled", "cancelled":
-		return !incident.MediaRestored
+		return true
 	}
 	return false
+}
+
+// Eligible is the D3 status clock: reserved and uncertain orders need no
+// minimum age (the failed/cancelled evidence is the gate), while a running
+// order must have been untouched for at least the capability's AutoRefundCutoff.
+// A disabled switch suppresses every status.
+func Eligible(status string, updatedAt, now time.Time, thresholds api.Thresholds) bool {
+	if thresholds.AutoRefundDisabled {
+		return false
+	}
+	switch status {
+	case "reserved", "uncertain":
+		return true
+	case "running":
+		if updatedAt.IsZero() {
+			return false
+		}
+		return now.Sub(updatedAt) >= thresholds.AutoRefundCutoff
+	default:
+		return false
+	}
 }
 
 // Remaining is the part of the hold that may still be released:
@@ -79,16 +115,20 @@ func Thresholds(resolve func(capability string) api.Thresholds, capability strin
 	return resolve(capability).Normalized()
 }
 
-// Backoff is the next retry window: 30s for the first failure, doubling on each
-// consecutive failure while the stored window is still in the future, capped at
-// 30 minutes.
-func Backoff(now, prior time.Time, found bool) time.Duration {
-	if !found || prior.IsZero() || !prior.After(now) {
+// Backoff is the retry window of the given consecutive failure attempt
+// (1-based): 2m for the first failure, doubling on each consecutive failure and
+// capped at 1h. The attempt count is persisted by the backoff port, so a
+// window that has elapsed does not reset the next delay to the base.
+func Backoff(attempt int) time.Duration {
+	if attempt <= 1 {
 		return backoffBase
 	}
-	window := prior.Sub(now) * 2
-	if window < backoffBase {
-		return backoffBase
+	window := backoffBase
+	for i := 1; i < attempt; i++ {
+		if window >= backoffCeil/2 {
+			return backoffCeil
+		}
+		window *= 2
 	}
 	if window > backoffCeil {
 		return backoffCeil
@@ -116,8 +156,14 @@ func StoreError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, api.ErrStoreUnavailable) {
-		return err
+	for _, sentinel := range []error{
+		api.ErrStoreUnavailable, api.ErrInvalidRequest, api.ErrLimitExceeded,
+		api.ErrNotFound, api.ErrIllegalTransition, api.ErrRefundExceeds,
+		api.ErrInsufficientCredits, api.ErrSignatureInvalid,
+	} {
+		if errors.Is(err, sentinel) {
+			return err
+		}
 	}
 	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
 }

@@ -30,6 +30,21 @@ func UntilEndOfDay(t time.Time) time.Duration {
 	return end.Sub(utc)
 }
 
+// DayTTL is the remaining lifetime of the shared counter of one UTC day: until
+// that day ends. It is zero when the day is already over (and its key expired),
+// which tells a rollback that there is no live counter left to adjust.
+func DayTTL(day string, now time.Time) time.Duration {
+	start, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return 0
+	}
+	end := start.Add(24 * time.Hour)
+	if !end.After(now) {
+		return 0
+	}
+	return end.Sub(now)
+}
+
 // GraceExpired reports whether the seven day write grace is over. The window is
 // half-open: writes are still allowed one nanosecond before overSince+grace and
 // refused from overSince+grace onwards.
@@ -40,19 +55,30 @@ func GraceExpired(overSince, now time.Time) bool {
 	return !now.Before(overSince.Add(api.StorageOverLimitGracePeriod))
 }
 
+// EffectiveGrant resolves the stored grant to the capacity the rule applies.
+// A missing or zero grant is NOT unlimited: it selects the finite default base
+// grant. Only a positive user_storage_grants row replaces that default.
+func EffectiveGrant(granted int64) int64 {
+	if granted > 0 {
+		return granted
+	}
+	return api.DefaultStorageGrantBytes
+}
+
 // Evaluate is the single write-admission rule of the capability. size is the
-// number of bytes the caller is about to write.
+// number of bytes the caller is about to add; zero asks whether the account is
+// currently writable without adding any bytes (ingest passes the remainder not
+// covered by the upload's own live reservation, which is already counted in
+// reserved and dailyUsed). Negative sizes are invalid.
 func Evaluate(used, reserved, granted, dailyUsed, dailyBudget int64, overSince, now time.Time, size int64) error {
-	if size <= 0 {
-		return fmt.Errorf("%w: size must be positive", api.ErrInvalidInput)
+	if size < 0 {
+		return fmt.Errorf("%w: size must not be negative", api.ErrInvalidInput)
 	}
 	if dailyBudget > 0 && dailyUsed+size > dailyBudget {
 		return fmt.Errorf("%w: daily budget %d bytes, already used %d, requested %d",
 			api.ErrDailyBudgetExceeded, dailyBudget, dailyUsed, size)
 	}
-	if granted <= 0 {
-		return nil
-	}
+	granted = EffectiveGrant(granted)
 	if used+reserved+size <= granted {
 		return nil
 	}
@@ -69,6 +95,7 @@ func Evaluate(used, reserved, granted, dailyUsed, dailyBudget int64, overSince, 
 
 // BuildStatus projects the same inputs onto the read model.
 func BuildStatus(userID string, used, reserved, granted, dailyUsed, dailyBudget int64, overSince, now time.Time) api.QuotaStatus {
+	granted = EffectiveGrant(granted)
 	return api.QuotaStatus{
 		UserID:           userID,
 		UsedBytes:        used,
@@ -77,7 +104,7 @@ func BuildStatus(userID string, used, reserved, granted, dailyUsed, dailyBudget 
 		DailyUsedBytes:   dailyUsed,
 		DailyBudgetBytes: dailyBudget,
 		OverLimitSince:   overSince,
-		OverLimit:        granted > 0 && (used+reserved > granted || !overSince.IsZero()),
+		OverLimit:        used+reserved > granted || !overSince.IsZero(),
 		GraceExpired:     GraceExpired(overSince, now),
 	}
 }

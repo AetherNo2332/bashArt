@@ -21,12 +21,21 @@ const (
 	StatusUncertain = "uncertain"
 )
 
+// Billing modes stored verbatim in billing_orders.billing_mode. An empty mode
+// means token, which keeps old callers and migrated rows on the safe default.
+const (
+	BillingModeToken     = "token"
+	BillingModePerSecond = "per_second"
+	BillingModeFixed     = "fixed"
+)
+
 // Command kinds accepted by the one transition entry.
 const (
 	KindReserve   = "reserve"
 	KindRunning   = "running"
 	KindSettle    = "settle"
 	KindRefund    = "refund"
+	KindRestore   = "restore"
 	KindUncertain = "uncertain"
 )
 
@@ -45,8 +54,11 @@ func InFlightStatuses() []string {
 	return []string{StatusReserved, StatusRunning, StatusUncertain}
 }
 
-// CanTransition is the legal transition matrix of the order state machine.
-// A refunded order accepts another partial refund while its cap allows it.
+// CanTransition is the legal transition matrix of the ordinary order state
+// machine. A settled order is terminal: the difference refund is written
+// inside Settle and keeps the status settled, so there is no settled ->
+// refunded edge. A refunded order has no ordinary outgoing edge either
+// (restoration is an explicit admin operation, not a transition of this table).
 func CanTransition(from, to string) bool {
 	switch from {
 	case StatusReserved:
@@ -55,10 +67,6 @@ func CanTransition(from, to string) bool {
 		return to == StatusSettled || to == StatusUncertain || to == StatusRefunded
 	case StatusUncertain:
 		return to == StatusSettled || to == StatusRefunded
-	case StatusSettled:
-		return to == StatusRefunded
-	case StatusRefunded:
-		return to == StatusRefunded
 	}
 	return false
 }
@@ -69,6 +77,14 @@ func RequireTransition(from, to string) error {
 		return nil
 	}
 	return Illegal("order: transition %s -> %s is not allowed", from, to)
+}
+
+// CanRestore is the explicit administrator reversal edge: Restore may move only
+// a whole-refunded order to settled (a settled order is the idempotent replay
+// handled before the gate). It is deliberately not part of CanTransition: no
+// ordinary transition leaves refunded.
+func CanRestore(from string) bool {
+	return from == StatusRefunded
 }
 
 // Thresholds resolves the clocks of one capability, defaulting when the
@@ -105,9 +121,10 @@ func ValidateReserve(userID, capability, idempotencyKey string, amount big.Int, 
 	return nil
 }
 
-// CheckSettle enforces the two settlement ceilings: the held amount and, when
-// configured, the charge limit. Either breach is a classified error and no
-// ledger row is written.
+// CheckSettle enforces the two ceilings of an operator-declared settlement
+// (AdminResolve): the held amount and, when configured, the charge limit.
+// Usage-based settlements use PlanSettle, whose token mode may supplement above
+// the hold and truncate at the charge limit instead.
 func CheckSettle(order api.Order, actual big.Int) error {
 	if actual.Sign() < 0 {
 		return Invalid("order: settled amount must be >= 0")
@@ -123,16 +140,253 @@ func CheckSettle(order api.Order, actual big.Int) error {
 	return nil
 }
 
-// CheckRefund enforces the cumulative refund invariant:
-// refunded + amount <= reserved - actual.
+// CheckRefund enforces the whole-refund invariant: a refund returns the entire
+// remaining hold R-A-F in one movement. A smaller amount is a partial refund
+// and is refused with ErrInvalidRequest; a larger amount exceeds the remainder
+// and is refused with ErrRefundExceeds. Both leave the order untouched.
 func CheckRefund(order api.Order, amount big.Int) error {
 	cap := new(big.Int).Sub(&order.ReservedMicrocredits, &order.ActualMicrocredits)
 	cap.Sub(cap, &order.RefundedMicrocredits)
+	// A supplement-settled order can have A > R; the clamp keeps a negative
+	// remainder from turning into an accidental credit. In-flight orders always
+	// have A = F = 0, so their whole hold is the remainder.
+	if cap.Sign() < 0 {
+		cap.SetInt64(0)
+	}
 	if amount.Cmp(cap) > 0 {
 		return RefundExceeds("order: refund %s is above the remaining %s of %s",
 			amount.String(), cap.String(), order.ID)
 	}
+	if amount.Cmp(cap) < 0 {
+		return Invalid("order: partial refunds are not supported: %s is below the whole remaining %s of %s",
+			amount.String(), cap.String(), order.ID)
+	}
 	return nil
+}
+
+// SettleMovement is the complete money outcome of one settlement:
+//
+//	Actual         charged amount A
+//	Refund         max(R-A, 0), written as an order_refund ledger row
+//	Supplement     max(A-R, 0), taken from available
+//	AvailableDelta available movement of the order_settle row (-supplement)
+//	ReservedDelta  reserved movement of the order_settle row (-min(A, R))
+//
+// The order_settle row plus, when Refund > 0, the order_refund row always
+// release the whole hold: ReservedDelta - Refund == -R.
+type SettleMovement struct {
+	Actual         big.Int
+	Refund         big.Int
+	Supplement     big.Int
+	AvailableDelta big.Int
+	ReservedDelta  big.Int
+}
+
+// movementFor derives the money split from a hold and a settled actual. It is
+// the single place where min/max(A, R) is decided.
+func movementFor(reserved, actual big.Int) SettleMovement {
+	var out SettleMovement
+	out.Actual.Set(&actual)
+	switch actual.Cmp(&reserved) {
+	case -1:
+		out.Refund.Sub(&reserved, &actual)
+		out.ReservedDelta.Neg(&actual)
+	case 0:
+		out.ReservedDelta.Neg(&actual)
+	case 1:
+		out.Supplement.Sub(&actual, &reserved)
+		out.ReservedDelta.Neg(&reserved)
+	}
+	out.AvailableDelta.Neg(&out.Supplement)
+	return out
+}
+
+// NormalizeBillingMode resolves the stored billing mode: empty means token and
+// an unknown mode is refused before an order can be written.
+func NormalizeBillingMode(mode string) (string, error) {
+	switch mode {
+	case "", BillingModeToken:
+		return BillingModeToken, nil
+	case BillingModePerSecond:
+		return BillingModePerSecond, nil
+	case BillingModeFixed:
+		return BillingModeFixed, nil
+	}
+	return "", Invalid("order: unknown billing mode %q", mode)
+}
+
+// NormalizeMultiplier resolves the stored multiplier: zero means 1.0x and a
+// negative multiplier is refused.
+func NormalizeMultiplier(bps int64) (int64, error) {
+	if bps < 0 {
+		return 0, Invalid("order: multiplier_bps must be >= 0")
+	}
+	if bps == 0 {
+		return 10_000, nil
+	}
+	return bps, nil
+}
+
+// PlanSettle turns measured usage into the money movement of a settlement.
+// It never reads config: the order's recorded prices, multiplier and charge
+// limit are the whole input.
+//
+//   - token: text is four-tier (output + billable input + cached + cache-write),
+//     video is output-only; the total is multiplied by multiplierBPS/10000 with
+//     one big.Int floor. ChargeLimitSet && actual > limit truncates to limit.
+//   - per_second: ceil(ActualDurationMillis/1000) * UnitPrice * bps/10000;
+//     ChargeLimitSet && actual > limit is a "requires review" error.
+//   - fixed: actual = Reserved; ChargeLimitSet && actual > limit is an error.
+//
+// A token order whose usage_available is false fails closed: unknown usage is
+// never treated as zero.
+func PlanSettle(order api.Order, req api.SettleRequest) (SettleMovement, error) {
+	if req.InputTokens < 0 || req.OutputTokens < 0 || req.CachedTokens < 0 || req.CacheWriteTokens < 0 {
+		return SettleMovement{}, Invalid("order: usage token counts must be >= 0")
+	}
+	if req.ActualDurationMillis < 0 {
+		return SettleMovement{}, Invalid("order: actual_duration_ms must be >= 0")
+	}
+	if err := ValidateSnapshot(order); err != nil {
+		return SettleMovement{}, err
+	}
+	mode := order.BillingMode
+	if mode == "" {
+		mode = BillingModeToken
+	}
+	var actual big.Int
+	switch mode {
+	case BillingModeToken:
+		if !order.UsageAvailable {
+			return SettleMovement{}, Invalid("order: usage is not available for %s: refusing to settle a legacy order without recorded usage", order.ID)
+		}
+		actual = tokenUsageCost(order, req)
+		if order.ChargeLimitSet && actual.Cmp(&order.ChargeLimitMicrocredits) > 0 {
+			actual.Set(&order.ChargeLimitMicrocredits)
+		}
+	case BillingModePerSecond:
+		// Ceil without adding 999: a duration near MaxInt64 would overflow the
+		// addition and wrap to a negative "seconds" value.
+		seconds := req.ActualDurationMillis / 1000
+		if req.ActualDurationMillis%1000 != 0 {
+			seconds++
+		}
+		raw := new(big.Int).Mul(&order.UnitPriceMicrocredits, big.NewInt(seconds))
+		actual = applyMultiplier(*raw, order.MultiplierBPS)
+		if order.ChargeLimitSet && actual.Cmp(&order.ChargeLimitMicrocredits) > 0 {
+			return SettleMovement{}, Insufficient("order: per_second settlement %s is above the charge limit %s of %s; requires review",
+				actual.String(), order.ChargeLimitMicrocredits.String(), order.ID)
+		}
+	case BillingModeFixed:
+		actual.Set(&order.ReservedMicrocredits)
+		if order.ChargeLimitSet && actual.Cmp(&order.ChargeLimitMicrocredits) > 0 {
+			return SettleMovement{}, Insufficient("order: fixed settlement %s is above the charge limit %s of %s; requires review",
+				actual.String(), order.ChargeLimitMicrocredits.String(), order.ID)
+		}
+	default:
+		return SettleMovement{}, Invalid("order: unknown billing mode %q", mode)
+	}
+	if actual.Sign() < 0 {
+		return SettleMovement{}, Invalid("order: settled amount must be >= 0")
+	}
+	return movementFor(order.ReservedMicrocredits, actual), nil
+}
+
+// PlanDeclaredSettle is the explicit operator override used only by
+// AdminResolve action "settle". The amount is declared by the operator rather
+// than computed from measured usage: billing mode formulas (token tiers,
+// per_second, fixed) are not consulted, usage_available is not required, and
+// the facade marks the order's usage snapshot untrusted (UsageAvailable=false).
+// This is the only declared settlement bypass; normal settlement must go
+// through PlanSettle. The declared amount must still fit the hold and the
+// charge limit (CheckSettle; no supplement above the hold), and the difference
+// to the hold is refunded exactly like a usage settlement.
+func PlanDeclaredSettle(order api.Order, actual big.Int) (SettleMovement, error) {
+	if err := CheckSettle(order, actual); err != nil {
+		return SettleMovement{}, err
+	}
+	return movementFor(order.ReservedMicrocredits, actual), nil
+}
+
+// PlanRestore recomputes the actual of a refunded order from the usage in req.
+// It uses the same billing-mode formulas and charge-limit rules as PlanSettle
+// (token tiers, video output-only, per_second duration, fixed hold, token
+// truncation), but refuses to guess when the formula has no input: a token
+// order whose usage snapshot is untrusted (UsageAvailable=false) and a
+// per_second order without a positive actual duration cannot be restored. The
+// returned movement's Refund is max(R-A, 0), the value Refunded takes after
+// the restore; its Supplement/ReservedDelta fields describe a settlement and
+// are not used by Restore (the hold was already released, so the whole Actual
+// is charged from available).
+func PlanRestore(order api.Order, req api.SettleRequest) (SettleMovement, error) {
+	mode := order.BillingMode
+	if mode == "" {
+		mode = BillingModeToken
+	}
+	switch mode {
+	case BillingModeToken:
+		if !order.UsageAvailable {
+			return SettleMovement{}, Invalid("order: usage is not available for %s: refusing to restore a legacy order without recorded usage", order.ID)
+		}
+	case BillingModePerSecond:
+		if req.ActualDurationMillis <= 0 {
+			return SettleMovement{}, Invalid("order: restore of per_second order %s needs a positive actual_duration_ms", order.ID)
+		}
+	}
+	return PlanSettle(order, req)
+}
+
+// ValidateSnapshot rejects a negative price snapshot before it can become a
+// negative charge. Reserve calls it before writing an order (so a negative
+// price cannot create an unsettleable hold) and PlanSettle calls it again on
+// the stored snapshot.
+func ValidateSnapshot(order api.Order) error {
+	if order.MultiplierBPS < 0 {
+		return Invalid("order: multiplier_bps must be >= 0")
+	}
+	for _, price := range []*big.Int{
+		&order.InputTokenPriceMicrocredits,
+		&order.OutputTokenPriceMicrocredits,
+		&order.CachedTokenPriceMicrocredits,
+		&order.CacheWriteTokenPriceMicrocredits,
+		&order.UnitPriceMicrocredits,
+	} {
+		if price.Sign() < 0 {
+			return Invalid("order: price snapshot contains a negative value")
+		}
+	}
+	return nil
+}
+
+// tokenUsageCost is the token formula before any charge-limit clamp. Video
+// bills output tokens only; every other capability uses all four tiers with the
+// billable input floored at zero.
+func tokenUsageCost(order api.Order, req api.SettleRequest) big.Int {
+	var raw *big.Int
+	if order.Capability == "video" {
+		raw = new(big.Int).Mul(big.NewInt(req.OutputTokens), &order.OutputTokenPriceMicrocredits)
+	} else {
+		billableInput := req.InputTokens - req.CachedTokens - req.CacheWriteTokens
+		if billableInput < 0 {
+			billableInput = 0
+		}
+		raw = new(big.Int)
+		raw.Add(raw, new(big.Int).Mul(big.NewInt(req.OutputTokens), &order.OutputTokenPriceMicrocredits))
+		raw.Add(raw, new(big.Int).Mul(big.NewInt(billableInput), &order.InputTokenPriceMicrocredits))
+		raw.Add(raw, new(big.Int).Mul(big.NewInt(req.CachedTokens), &order.CachedTokenPriceMicrocredits))
+		raw.Add(raw, new(big.Int).Mul(big.NewInt(req.CacheWriteTokens), &order.CacheWriteTokenPriceMicrocredits))
+	}
+	return applyMultiplier(*raw, order.MultiplierBPS)
+}
+
+// applyMultiplier applies basis points with the same floor convention as the
+// pricing quoter: zero means 1.0x and the product is divided once.
+func applyMultiplier(amount big.Int, bps int64) big.Int {
+	if bps == 0 {
+		bps = 10_000
+	}
+	out := new(big.Int).Mul(&amount, big.NewInt(bps))
+	return *out.Quo(out, big.NewInt(10_000))
 }
 
 // ReserveDeltas is the hold movement: available -R, reserved +R.
@@ -140,13 +394,6 @@ func ReserveDeltas(amount big.Int) (big.Int, big.Int) {
 	var available, reserved big.Int
 	available.Neg(&amount)
 	reserved.Set(&amount)
-	return available, reserved
-}
-
-// SettleDeltas is the charge movement: reserved -A, available untouched.
-func SettleDeltas(actual big.Int) (big.Int, big.Int) {
-	var available, reserved big.Int
-	reserved.Neg(&actual)
 	return available, reserved
 }
 
@@ -170,6 +417,28 @@ func Reference(orderID, entryType string) string {
 		phase = "refund"
 	}
 	return "order:" + orderID + ":" + phase
+}
+
+// SettleRefundReference is the ledger reference of the difference refund
+// written by a settlement. It is distinct from the whole-order refund
+// reference ("order:<id>:refund:<key>"), so both can coexist for one order.
+func SettleRefundReference(orderID string) string {
+	return "order:" + orderID + ":settle-refund"
+}
+
+// RefundReference is the unique ledger reference of a whole-order refund. The
+// caller-supplied idempotency key is part of the reference, so two different
+// keys can never move the ledger twice and a replay of one key is a no-op at
+// the ledger's unique index.
+func RefundReference(orderID, idempotencyKey string) string {
+	return "order:" + orderID + ":refund:" + idempotencyKey
+}
+
+// RestoreReference is the unique ledger reference of a restore. It is distinct
+// from the normal settle reference, so a refunded-then-restored order carries
+// both its original restore and its later settlements without colliding.
+func RestoreReference(orderID string) string {
+	return "order:" + orderID + ":restore"
 }
 
 // Invalid classifies a caller mistake.
@@ -202,8 +471,14 @@ func StoreError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, api.ErrStoreUnavailable) {
-		return err
+	for _, sentinel := range []error{
+		api.ErrStoreUnavailable, api.ErrInvalidRequest, api.ErrLimitExceeded,
+		api.ErrNotFound, api.ErrIllegalTransition, api.ErrRefundExceeds,
+		api.ErrInsufficientCredits, api.ErrSignatureInvalid,
+	} {
+		if errors.Is(err, sentinel) {
+			return err
+		}
 	}
 	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
 }

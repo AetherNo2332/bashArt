@@ -50,6 +50,10 @@ type IssueRequest struct {
 	TTL               time.Duration
 	ReauthenticatedAt time.Time
 	SessionID         string
+	// Snapshot is the account row the caller authenticated (its status, email
+	// and password hash are the CAS guard of the session insert). A session for
+	// a changed snapshot is refused by the store.
+	Snapshot api.User
 }
 
 // Deps is the session's dependency statement: the one port surface, the clock,
@@ -134,6 +138,7 @@ func (t *T) Issue(ctx context.Context, request IssueRequest) (api.Session, error
 		ExpiresAt:         now.Add(ttl),
 		CreatedAt:         now,
 		UpdatedAt:         now,
+		User:              request.Snapshot,
 		Cookie:            t.cookie,
 	}
 	if err := t.ports.Issue(ctx, storedSession(session)); err != nil {

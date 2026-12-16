@@ -84,9 +84,17 @@ func ResolveFilter(entryType string) []string {
 	}
 }
 
-// Deltas derives the (available, reserved) movement of one entry from its type
-// and magnitude. An unknown type is rejected: an entry that cannot be explained
-// must never move a balance.
+// Deltas derives the canonical (available, reserved) movement of one entry from
+// its type and magnitude. An unknown type is rejected: an entry that cannot be
+// explained must never move a balance.
+//
+// For order_settle Deltas is the plain below-the-hold convention (available 0,
+// reserved -amount). A real settlement may supplement above the hold and a
+// restore charges available directly, so every ledger row stores the exact
+// signed deltas it applied; VerifyChain checks those stored deltas (see
+// checkStoredDelta) rather than re-deriving the split from the type. Deltas
+// stays the vocabulary of the non-settlement types and the reference rule for
+// the plain settlement shape.
 func Deltas(entryType string, amount big.Int) (big.Int, big.Int, error) {
 	var available, reserved big.Int
 	switch entryType {
@@ -110,7 +118,19 @@ func Deltas(entryType string, amount big.Int) (big.Int, big.Int, error) {
 
 // VerifyChain re-verifies the snapshot chain of one ledger page (newest first):
 // the newest snapshot must equal the account, and every older row must be
-// explained exactly by the newer one minus its own movement.
+// explained exactly by the newer one minus the signed movement stored on that
+// row (AvailableDeltaMicrocredits / ReservedDeltaMicrocredits).
+//
+// The stored delta is the authority for order_settle rows. Their split depends
+// on the order state at write time (min(A,R) released from the hold, the
+// supplement charged from available; a restore charges available directly after
+// the whole refund returned the hold), so no type+amount rule can reconstruct
+// it. The stored delta still has to be a valid settlement movement: both
+// buckets only fall and the total fall equals the charged amount. Every other
+// entry type must carry exactly the canonical Deltas shape. The chain no longer
+// guesses a split from adjacent snapshots and no longer keys off reference
+// suffixes, so a supplement settlement or restore on the page boundary is as
+// exact as any other row.
 func VerifyChain(account api.Account, entries []api.LedgerEntry) error {
 	if len(entries) == 0 {
 		return nil
@@ -124,12 +144,13 @@ func VerifyChain(account api.Account, entries []api.LedgerEntry) error {
 	reserved := new(big.Int).Set(&newest.ReservedAfterMicrocredits)
 	for i := 0; i < len(entries); i++ {
 		entry := entries[i]
-		availableDelta, reservedDelta, err := Deltas(entry.EntryType, entry.AmountMicrocredits)
-		if err != nil {
+		availableDelta := new(big.Int).Set(&entry.AvailableDeltaMicrocredits)
+		reservedDelta := new(big.Int).Set(&entry.ReservedDeltaMicrocredits)
+		if err := checkStoredDelta(entry, *availableDelta, *reservedDelta); err != nil {
 			return err
 		}
-		previousAvailable := new(big.Int).Sub(available, &availableDelta)
-		previousReserved := new(big.Int).Sub(reserved, &reservedDelta)
+		previousAvailable := new(big.Int).Sub(available, availableDelta)
+		previousReserved := new(big.Int).Sub(reserved, reservedDelta)
 		if previousAvailable.Sign() < 0 || previousReserved.Sign() < 0 {
 			return Invalid("wallet: ledger imbalance: entry %s leaves a negative balance", entry.ID)
 		}
@@ -142,6 +163,34 @@ func VerifyChain(account api.Account, entries []api.LedgerEntry) error {
 		}
 		available = previousAvailable
 		reserved = previousReserved
+	}
+	return nil
+}
+
+// checkStoredDelta enforces the movement vocabulary on the stored deltas.
+//
+// Every entry type except order_settle must carry exactly the canonical Deltas
+// shape of its type (order_reserve -R/+R, order_refund +X/-X, income +amount/0,
+// ...). An order_settle row may have any non-positive split whose total fall is
+// the charged amount: the exact stored split is what the chain verifies, and
+// the split rules (hold release, supplement, restore) are the order package's
+// business. An unknown entry type is still rejected, never trusted as data.
+func checkStoredDelta(entry api.LedgerEntry, availableDelta, reservedDelta big.Int) error {
+	expectedAvailable, expectedReserved, err := Deltas(entry.EntryType, entry.AmountMicrocredits)
+	if err != nil {
+		return err
+	}
+	if entry.EntryType == EntryTypeOrderSettle {
+		var total big.Int
+		total.Add(&availableDelta, &reservedDelta)
+		if availableDelta.Sign() > 0 || reservedDelta.Sign() > 0 ||
+			total.Cmp(new(big.Int).Neg(&entry.AmountMicrocredits)) != 0 {
+			return Invalid("wallet: ledger imbalance: settlement entry %s carries an invalid stored delta", entry.ID)
+		}
+		return nil
+	}
+	if availableDelta.Cmp(&expectedAvailable) != 0 || reservedDelta.Cmp(&expectedReserved) != 0 {
+		return Invalid("wallet: ledger imbalance: entry %s carries a stored delta that does not match its type", entry.ID)
 	}
 	return nil
 }
@@ -242,8 +291,14 @@ func StoreError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, api.ErrStoreUnavailable) {
-		return err
+	for _, sentinel := range []error{
+		api.ErrStoreUnavailable, api.ErrInvalidRequest, api.ErrLimitExceeded,
+		api.ErrNotFound, api.ErrIllegalTransition, api.ErrRefundExceeds,
+		api.ErrInsufficientCredits, api.ErrSignatureInvalid,
+	} {
+		if errors.Is(err, sentinel) {
+			return err
+		}
 	}
 	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
 }

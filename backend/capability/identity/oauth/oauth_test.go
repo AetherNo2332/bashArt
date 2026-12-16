@@ -1,8 +1,10 @@
 package oauth
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -198,5 +200,85 @@ func TestNew_RejectsInsecureProviderAndEmptyTable(t *testing.T) {
 		Providers: []api.Provider{insecure}, Now: time.Now, NewID: func() (string, error) { return "x", nil },
 	}); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("http token url accepted: %v", err)
+	}
+}
+
+// TestStart_OIDCStoresNonceAndSendsItToTheProvider pins the nonce half of the
+// state row: a fresh random nonce is persisted (never the state or verifier) and
+// the OIDC authorize URL carries it as the nonce parameter.
+func TestStart_OIDCStoresNonceAndSendsItToTheProvider(t *testing.T) {
+	oidcRow := providerRow()
+	oidcRow.Issuer = "https://idp.example.com"
+	oidcRow.JWKSURL = "https://idp.example.com/.well-known/jwks.json"
+	states := newMemoryStates()
+	fake := &fakeProvider{hasAdmin: true}
+	entropy := make([]byte, 256)
+	for i := range entropy {
+		entropy[i] = byte(i + 1)
+	}
+	flow, err := New(Deps{
+		States: states, Fetch: fake.Fetch, HasAdmin: fake.HasAdmin,
+		Providers: []api.Provider{oidcRow},
+		Now:       func() time.Time { return now },
+		NewID:     func() (string, error) { return "state-row-1", nil },
+		Rand:      bytes.NewReader(entropy),
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	auth, err := flow.Start(context.Background(), BeginRequest{Provider: ProviderOIDC})
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if len(states.rows) != 1 {
+		t.Fatalf("stored states = %d", len(states.rows))
+	}
+	for _, row := range states.rows {
+		if row.Nonce == "" {
+			t.Fatal("OIDC state row carries no nonce")
+		}
+		if row.Nonce == auth.State || row.Nonce == row.CodeVerifier {
+			t.Fatal("nonce must be independent of the state and the PKCE verifier")
+		}
+		parsed, err := url.Parse(auth.URL)
+		if err != nil {
+			t.Fatalf("parse auth url: %v", err)
+		}
+		if got := parsed.Query().Get("nonce"); got != row.Nonce {
+			t.Fatalf("authorize nonce = %q, state row nonce = %q", got, row.Nonce)
+		}
+	}
+}
+
+// TestExchange_OIDCModeRequiresAnIDToken pins the fail-closed switch: an OIDC
+// row (issuer + JWKS configured) refuses a token response without an id_token
+// instead of falling back to userinfo, and a plain OAuth2 row refuses a token
+// response that unexpectedly carries an unverified id_token.
+func TestExchange_OIDCModeRequiresAnIDToken(t *testing.T) {
+	oidcRow := providerRow()
+	oidcRow.Issuer = "https://idp.example.com"
+	oidcRow.JWKSURL = "https://idp.example.com/.well-known/jwks.json"
+	fetch := func(_ context.Context, request api.OutboundRequest) (*outbound.Response, error) {
+		if strings.HasSuffix(request.URL, "/token") {
+			return &outbound.Response{Status: 200, Body: []byte(`{"access_token":"tok"}`)}, nil
+		}
+		return &outbound.Response{Status: 200, Body: []byte(`{"sub":"sub-9","email":"alice@example.com","email_verified":true}`)}, nil
+	}
+	flow, err := New(Deps{
+		States: newMemoryStates(), Fetch: fetch, HasAdmin: func(context.Context) (bool, error) { return true, nil },
+		Providers: []api.Provider{oidcRow},
+		Now:       func() time.Time { return now },
+		NewID:     func() (string, error) { return "state-row-1", nil },
+		Rand:      strings.NewReader(strings.Repeat("r", 256)),
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	auth, err := flow.Start(context.Background(), BeginRequest{Provider: ProviderOIDC})
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if _, err := flow.Exchange(context.Background(), ExchangeRequest{Provider: ProviderOIDC, Code: "code-1", State: auth.State}); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("OIDC exchange without id_token = %v, want ErrDenied", err)
 	}
 }

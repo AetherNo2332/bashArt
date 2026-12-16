@@ -7,12 +7,14 @@ package http
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/identity/api"
@@ -24,6 +26,16 @@ const (
 	maxJSONBody   = 1 << 20
 	maxAvatarBody = 5 << 20
 	avatarMIME    = "image/png"
+
+	// oauthStateCookieName binds one browser to the one-shot OAuth state. The
+	// __Host- prefix forces Secure + Path=/ + no Domain in every browser, so a
+	// sibling subdomain cannot plant or overwrite it.
+	oauthStateCookieName = "__Host-bashart-oidc-state"
+	oauthStateCookiePath = "/"
+	// oauthStateCookieMaxAge is the fixed browser lifetime (10 minutes). The
+	// cookie value also carries the server-side expiry of the state row, so an
+	// expired cookie is rejected even if a client ignores Max-Age.
+	oauthStateCookieMaxAge = 600
 )
 
 // AvatarStore is the surface's own port for the avatar bytes. Identity validates,
@@ -40,6 +52,10 @@ type Deps struct {
 	Issuer api.PrincipalIssuer
 	// Avatars is required for the avatar endpoints only.
 	Avatars AvatarStore
+	// Now is the clock used for the OAuth state-cookie expiry check; nil means
+	// time.Now. It exists so the cookie lifetime is judged by the same clock as
+	// the state row (the module's injected Now).
+	Now func() time.Time
 }
 
 // Handler serves the /identity routes.
@@ -47,6 +63,7 @@ type Handler struct {
 	auth    api.Authenticator
 	issuer  api.PrincipalIssuer
 	avatars AvatarStore
+	now     func() time.Time
 }
 
 // New validates the ports.
@@ -54,7 +71,11 @@ func New(deps Deps) (*Handler, error) {
 	if deps.Auth == nil || deps.Issuer == nil {
 		return nil, errors.New("identity/http: Deps.Auth and Deps.Issuer are required")
 	}
-	return &Handler{auth: deps.Auth, issuer: deps.Issuer, avatars: deps.Avatars}, nil
+	now := deps.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &Handler{auth: deps.Auth, issuer: deps.Issuer, avatars: deps.Avatars, now: now}, nil
 }
 
 // ServeHTTP routes one identity request.
@@ -70,6 +91,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.post(w, r, h.changePassword)
 	case "/identity/email":
 		h.post(w, r, h.changeEmail)
+	case "/identity/email/verify":
+		h.post(w, r, h.verifyEmail)
 	case "/identity/reset":
 		h.post(w, r, h.resetPassword)
 	case "/identity/codes":
@@ -112,15 +135,18 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, method string, h
 
 func (h *Handler) register(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
-		Username    string `json:"username"`
-		Email       string `json:"email"`
-		Password    string `json:"password"`
-		DisplayName string `json:"display_name"`
+		Username      string `json:"username"`
+		Email         string `json:"email"`
+		Password      string `json:"password"`
+		DisplayName   string `json:"display_name"`
+		EmailCode     string `json:"email_code"`
+		AcceptedTerms bool   `json:"accepted_terms"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		return err
 	}
-	account, err := h.auth.Register(r.Context(), body.Username, body.Email, body.Password, body.DisplayName)
+	account, err := h.auth.RegisterVerified(r.Context(), body.Username, body.Email, body.Password,
+		body.DisplayName, body.EmailCode, body.AcceptedTerms)
 	if err != nil {
 		return err
 	}
@@ -180,16 +206,35 @@ func (h *Handler) changeEmail(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var body struct {
-		Email string `json:"email"`
-		Code  string `json:"code"`
+		Email           string `json:"email"`
+		Code            string `json:"code"`
+		CurrentPassword string `json:"current_password"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		return err
 	}
-	if err := h.auth.ChangeEmail(r.Context(), principal.UserID, body.Email, body.Code); err != nil {
+	if err := h.auth.ChangeEmail(r.Context(), principal.UserID, principal.SessionID, body.Email, body.Code, body.CurrentPassword); err != nil {
 		return err
 	}
 	clearSessionCookie(w)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *Handler) verifyEmail(w http.ResponseWriter, r *http.Request) error {
+	principal, err := h.principal(r)
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		return err
+	}
+	if err := h.auth.VerifyEmail(r.Context(), principal.UserID, principal.SessionID, body.Code); err != nil {
+		return err
+	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -213,12 +258,30 @@ func (h *Handler) resetPassword(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Handler) requestCode(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
-		Target  string `json:"target"`
-		Channel string `json:"channel"`
-		Purpose string `json:"purpose"`
+		Target          string `json:"target"`
+		Channel         string `json:"channel"`
+		Purpose         string `json:"purpose"`
+		CurrentPassword string `json:"current_password"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		return err
+	}
+	// Account-bound purposes carry the caller's session: change_email needs a
+	// re-authenticated caller, and verify_email with a session cookie targets the
+	// signed-in account's own address. Without a cookie verify_email is the
+	// anonymous pre-registration code and goes through RequestCode.
+	if body.Purpose == "change_email" || (body.Purpose == "verify_email" && hasSessionCookie(r)) {
+		principal, err := h.principal(r)
+		if err != nil {
+			return err
+		}
+		challenge, err := h.auth.RequestAccountCode(r.Context(), principal.UserID, principal.SessionID,
+			body.Target, body.Channel, body.Purpose, body.CurrentPassword)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusAccepted, challenge)
+		return nil
 	}
 	challenge, err := h.auth.RequestCode(r.Context(), body.Target, body.Channel, body.Purpose)
 	if err != nil {
@@ -318,14 +381,26 @@ func (h *Handler) beginOAuth(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(w, r, &body); err != nil {
 		return err
 	}
-	auth, err := h.auth.BeginOAuth(r.Context(), api.OAuthBegin{
+	begin := api.OAuthBegin{
 		Provider:      body.Provider,
 		NextPath:      body.NextPath,
 		AcceptedTerms: body.AcceptedTerms,
-	})
+	}
+	// A signed-in caller starting OAuth is re-authenticating: bind the flow to
+	// that account and its current stored session (the state row carries both).
+	// An absent or stale cookie simply starts an anonymous login; reauth is
+	// never inferred from a caller-supplied field.
+	if cookie, err := r.Cookie(session.CookieName); err == nil && cookie.Value != "" {
+		if principal, err := h.issuer.ResolveSession(r.Context(), cookie.Value); err == nil {
+			begin.ReauthUserID = principal.UserID
+			begin.ReauthSessionID = principal.SessionID
+		}
+	}
+	auth, err := h.auth.BeginOAuth(r.Context(), begin)
 	if err != nil {
 		return err
 	}
+	setOAuthStateCookie(w, auth, h.now())
 	writeJSON(w, http.StatusOK, auth)
 	return nil
 }
@@ -339,6 +414,9 @@ func (h *Handler) completeOAuth(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(w, r, &body); err != nil {
 		return err
 	}
+	if err := requireOAuthStateCookie(r, body.State, h.now()); err != nil {
+		return err
+	}
 	account, err := h.auth.CompleteOAuth(r.Context(), api.OAuthComplete{
 		Provider: body.Provider,
 		Code:     body.Code,
@@ -347,7 +425,68 @@ func (h *Handler) completeOAuth(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	clearOAuthStateCookie(w)
 	return writeSession(w, http.StatusOK, account)
+}
+
+// setOAuthStateCookie writes the browser-bound state cookie. Its value is
+// "<state>.<unix expiry>": the state is a 256-bit random value from the module,
+// the expiry is the state row's own ExpiresAt so the server can reject a stale
+// cookie without trusting the browser to enforce Max-Age.
+func setOAuthStateCookie(w http.ResponseWriter, auth api.AuthURL, now time.Time) {
+	expiresAt := auth.ExpiresAt
+	if expiresAt.IsZero() {
+		expiresAt = now.Add(oauthStateCookieMaxAge * time.Second)
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     oauthStateCookieName,
+		Value:    auth.State + "." + strconv.FormatInt(expiresAt.Unix(), 10),
+		Path:     oauthStateCookiePath,
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   oauthStateCookieMaxAge,
+	})
+}
+
+// requireOAuthStateCookie enforces the browser binding of completeOAuth: the
+// cookie must exist, must not be past its embedded server-side expiry, and its
+// state must match the presented state in constant time. Every failure is the
+// same fail-closed ErrDenied (403), so missing/expired/mismatched states cannot
+// be told apart by a caller.
+func requireOAuthStateCookie(r *http.Request, state string, now time.Time) error {
+	cookie, err := r.Cookie(oauthStateCookieName)
+	if err != nil || cookie.Value == "" {
+		return fmt.Errorf("%w: oauth state cookie is missing", api.ErrDenied)
+	}
+	split := strings.LastIndexByte(cookie.Value, '.')
+	if split <= 0 || split == len(cookie.Value)-1 {
+		return fmt.Errorf("%w: oauth state cookie is malformed", api.ErrDenied)
+	}
+	cookieState, rawExpiry := cookie.Value[:split], cookie.Value[split+1:]
+	expiresUnix, err := strconv.ParseInt(rawExpiry, 10, 64)
+	if err != nil {
+		return fmt.Errorf("%w: oauth state cookie is malformed", api.ErrDenied)
+	}
+	if !now.Before(time.Unix(expiresUnix, 0)) {
+		return fmt.Errorf("%w: oauth state cookie expired", api.ErrDenied)
+	}
+	if state == "" || subtle.ConstantTimeCompare([]byte(cookieState), []byte(state)) != 1 {
+		return fmt.Errorf("%w: oauth state mismatch", api.ErrDenied)
+	}
+	return nil
+}
+
+func clearOAuthStateCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     oauthStateCookieName,
+		Value:    "",
+		Path:     oauthStateCookiePath,
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
 }
 
 func (h *Handler) principal(r *http.Request) (api.Principal, error) {
@@ -360,6 +499,11 @@ func (h *Handler) principal(r *http.Request) (api.Principal, error) {
 		return api.Principal{}, err
 	}
 	return principal, nil
+}
+
+func hasSessionCookie(r *http.Request) bool {
+	cookie, err := r.Cookie(session.CookieName)
+	return err == nil && cookie.Value != ""
 }
 
 func writeSession(w http.ResponseWriter, status int, account api.Session) error {

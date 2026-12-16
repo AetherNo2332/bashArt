@@ -54,15 +54,18 @@ func ParseTimestamp(raw string) (time.Time, error) {
 }
 
 // partsDoc is the persisted session payload. It keeps the received byte count
-// that the schema does not give its own column.
+// and the byte length of every received part, so a re-upload of one index can
+// replace its previous length instead of keeping a stale total.
 type partsDoc struct {
-	Parts    []int32 `json:"parts"`
-	Received int64   `json:"received"`
+	Parts    []int32         `json:"parts"`
+	Sizes    map[int32]int64 `json:"sizes,omitempty"`
+	Received int64           `json:"received"`
 }
 
-// PartsJSON serialises the session parts plus the received byte count.
-func PartsJSON(parts []int32, received int64) (string, error) {
-	doc := partsDoc{Parts: parts, Received: received}
+// PartsJSON serialises the session parts, their byte lengths and the received
+// byte count.
+func PartsJSON(parts []int32, sizes map[int32]int64, received int64) (string, error) {
+	doc := partsDoc{Parts: parts, Sizes: sizes, Received: received}
 	if doc.Parts == nil {
 		doc.Parts = []int32{}
 	}
@@ -74,22 +77,24 @@ func PartsJSON(parts []int32, received int64) (string, error) {
 }
 
 // DecodeParts reads both shapes: the object form written by PartsJSON and a
-// bare array of indices (the column default and hand-written rows).
-func DecodeParts(raw string) ([]int32, int64, error) {
+// bare array of indices (the column default and hand-written rows). An object
+// written before per-part sizes existed decodes with nil sizes; callers treat
+// that as "part lengths unknown".
+func DecodeParts(raw string) ([]int32, map[int32]int64, int64, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return nil, 0, nil
+		return nil, nil, 0, nil
 	}
 	if strings.HasPrefix(trimmed, "[") {
 		var indices []int32
 		if err := json.Unmarshal([]byte(trimmed), &indices); err != nil {
-			return nil, 0, fmt.Errorf("%w: parts_json is not an index array", api.ErrInvalidInput)
+			return nil, nil, 0, fmt.Errorf("%w: parts_json is not an index array", api.ErrInvalidInput)
 		}
-		return indices, 0, nil
+		return indices, nil, 0, nil
 	}
 	var doc partsDoc
 	if err := json.Unmarshal([]byte(trimmed), &doc); err != nil {
-		return nil, 0, fmt.Errorf("%w: parts_json is not a session document", api.ErrInvalidInput)
+		return nil, nil, 0, fmt.Errorf("%w: parts_json is not a session document", api.ErrInvalidInput)
 	}
-	return doc.Parts, doc.Received, nil
+	return doc.Parts, doc.Sizes, doc.Received, nil
 }

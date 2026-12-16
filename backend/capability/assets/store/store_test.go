@@ -92,6 +92,13 @@ func (f *fakeDB) Query(_ context.Context, statement string, args ...any) (Rows, 
 	return next()
 }
 
+// Begin is not supported by the statement-shape fake: the transaction paths
+// (CommitResource, DeleteResourceRow, Grant) are covered against real SQLite in
+// store_sqlite_test.go and the accounting test file.
+func (f *fakeDB) Begin(context.Context) (Tx, error) {
+	return nil, errors.New("fakeDB: transactions are covered by the SQLite tests")
+}
+
 func newStore(t *testing.T, db DB, dialect Dialect) *S {
 	t.Helper()
 	s, err := New(Deps{DB: db, Dialect: dialect, Now: func() time.Time {
@@ -133,15 +140,18 @@ func TestInsertResource_RebindsEveryPlaceholder(t *testing.T) {
 	if len(db.execs) != 1 {
 		t.Fatalf("execs = %d", len(db.execs))
 	}
-	if !strings.Contains(db.execs[0], "$12") || strings.Contains(db.execs[0], "?") {
+	if !strings.Contains(db.execs[0], "$13") || strings.Contains(db.execs[0], "?") {
 		t.Fatalf("statement not rebound: %s", db.execs[0])
 	}
 	args := db.execArgs[0]
-	if len(args) != 12 {
+	if len(args) != 13 {
 		t.Fatalf("args = %d", len(args))
 	}
 	if args[0] != "r1" || args[1] != "u1" || args[4] != int64(42) || args[10] != "2026-12-14T10:00:00.000000000Z" {
 		t.Fatalf("args = %#v", args)
+	}
+	if args[12] != "local" {
+		t.Fatalf("storage_location default = %#v, want local", args[12])
 	}
 }
 
@@ -161,6 +171,7 @@ func TestResource_ScansEveryColumn(t *testing.T) {
 		func() (Rows, error) {
 			return &fakeRows{data: [][]any{{
 				"r1", "u1", "video", "objects/u1/k", int64(42), "direct", "ready", "objects/u1/p", "none", "k", at.Format(time.RFC3339Nano),
+				"local", "mp4:isom", "avc1", "mp4a", int64(640), int64(480), int64(5000), int64(1), int64(0), at.Format(time.RFC3339Nano), "",
 			}}}, nil
 		},
 	}}, SQLite)
@@ -170,6 +181,10 @@ func TestResource_ScansEveryColumn(t *testing.T) {
 	}
 	if got.ID != "r1" || got.PlaybackObjectKey != "objects/u1/p" || got.StoredBytes != 42 || !got.CreatedAt.Equal(at) {
 		t.Fatalf("resource = %+v", got)
+	}
+	if got.StorageLocation != "local" || got.VideoCodec != "avc1" || got.Width != 640 || got.Height != 480 ||
+		!got.FastStart || got.NeedsTranscode || got.ProbedAt.IsZero() {
+		t.Fatalf("probe/location columns not scanned: %+v", got)
 	}
 }
 
@@ -216,11 +231,11 @@ func TestUpdateSessionParts_WritesTheDocument(t *testing.T) {
 	db := &fakeDB{}
 	s := newStore(t, db, Postgres)
 	at := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
-	if err := s.UpdateSessionParts(context.Background(), "s1", []int32{0, 1}, 100, "open", at); err != nil {
+	if err := s.UpdateSessionParts(context.Background(), "s1", []int32{0, 1}, map[int32]int64{0: 40, 1: 60}, 100, "open", at); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	doc, ok := db.execArgs[0][0].(string)
-	if !ok || !strings.Contains(doc, `"parts":[0,1]`) || !strings.Contains(doc, `"received":100`) {
+	if !ok || !strings.Contains(doc, `"parts":[0,1]`) || !strings.Contains(doc, `"received":100`) || !strings.Contains(doc, `"sizes"`) || !strings.Contains(doc, `"0":40`) || !strings.Contains(doc, `"1":60`) {
 		t.Fatalf("parts doc = %v", db.execArgs[0][0])
 	}
 }

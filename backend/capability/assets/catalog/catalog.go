@@ -102,10 +102,11 @@ func (t *T) Create(ctx context.Context, ownerUserID, folderID, name, kind string
 	return asset, nil
 }
 
-// Get returns one asset by identity.
-func (t *T) Get(ctx context.Context, assetID string) (api.Asset, error) {
-	if assetID == "" {
-		return api.Asset{}, fmt.Errorf("%w: asset_id is required", api.ErrInvalidInput)
+// Get returns one asset by identity, scoped to its owner: an asset of another
+// user is reported as ErrNotFound so its existence is never confirmed.
+func (t *T) Get(ctx context.Context, ownerUserID, assetID string) (api.Asset, error) {
+	if ownerUserID == "" || assetID == "" {
+		return api.Asset{}, fmt.Errorf("%w: owner_user_id and asset_id are required", api.ErrInvalidInput)
 	}
 	asset, err := t.assets.Asset(ctx, assetID)
 	if err != nil {
@@ -114,24 +115,32 @@ func (t *T) Get(ctx context.Context, assetID string) (api.Asset, error) {
 		}
 		return api.Asset{}, internal.StoreError(err)
 	}
+	if asset.OwnerUserID != ownerUserID {
+		return api.Asset{}, fmt.Errorf("%w: asset %s", api.ErrNotFound, assetID)
+	}
 	return asset, nil
 }
 
 // Pin is the reference-side check: the version must exist and carry a resource.
 // It returns the version with its representations so the consumer can store the
-// exact binding it verified.
-func (t *T) Pin(ctx context.Context, assetID string, version int32) (api.AssetVersion, error) {
-	if assetID == "" {
-		return api.AssetVersion{}, fmt.Errorf("%w: asset_id is required", api.ErrInvalidInput)
+// exact binding it verified. The asset must belong to ownerUserID: pinning a
+// foreign asset is ErrNotFound, exactly like a missing one.
+func (t *T) Pin(ctx context.Context, ownerUserID, assetID string, version int32) (api.AssetVersion, error) {
+	if ownerUserID == "" || assetID == "" {
+		return api.AssetVersion{}, fmt.Errorf("%w: owner_user_id and asset_id are required", api.ErrInvalidInput)
 	}
 	if version <= 0 {
 		return api.AssetVersion{}, fmt.Errorf("%w: version must be positive", api.ErrInvalidInput)
 	}
-	if _, err := t.assets.Asset(ctx, assetID); err != nil {
+	asset, err := t.assets.Asset(ctx, assetID)
+	if err != nil {
 		if errors.Is(err, api.ErrNotFound) {
 			return api.AssetVersion{}, fmt.Errorf("%w: asset %s", api.ErrNotFound, assetID)
 		}
 		return api.AssetVersion{}, internal.StoreError(err)
+	}
+	if asset.OwnerUserID != ownerUserID {
+		return api.AssetVersion{}, fmt.Errorf("%w: asset %s", api.ErrNotFound, assetID)
 	}
 	pinned, err := t.versions.AssetVersion(ctx, assetID, version)
 	if err != nil {

@@ -211,3 +211,116 @@ func TestTextTokens(t *testing.T) {
 		}
 	}
 }
+
+// TestQuoteText_UsesTierPrices pins the four-tier text quote: prompt tokens
+// use the input price, completion tokens the output price. Cached and
+// cache-write tiers are quote inputs for settlement, not quote lines.
+func TestQuoteText_UsesTierPrices(t *testing.T) {
+	quote, err := QuoteText(api.QuoteRequest{
+		Capability:                       "text",
+		Text:                             "Hello, world!", // (13+3)/4 = 4 prompt tokens
+		MaxOutputTokens:                  4096,
+		InputTokenPriceMicrocredits:      bigOf(10),
+		OutputTokenPriceMicrocredits:     bigOf(20),
+		CachedTokenPriceMicrocredits:     bigOf(1),
+		CacheWriteTokenPriceMicrocredits: bigOf(2),
+	})
+	if err != nil {
+		t.Fatalf("quote: %v", err)
+	}
+	// 4 prompt tokens * 10 + 4096 output tokens * 20 = 81960.
+	if got, want := quote.Microcredits.Int64(), int64(4*10+4096*20); got != want {
+		t.Fatalf("microcredits = %d, want %d", got, want)
+	}
+	if len(quote.Lines) != 2 {
+		t.Fatalf("lines = %+v, want prompt and output only", quote.Lines)
+	}
+	if quote.Lines[0].Label != "prompt_tokens" || quote.Lines[0].UnitMicrocredits.Int64() != 10 {
+		t.Fatalf("prompt line = %+v", quote.Lines[0])
+	}
+	if quote.Lines[1].Label != "output_tokens" || quote.Lines[1].UnitMicrocredits.Int64() != 20 {
+		t.Fatalf("output line = %+v", quote.Lines[1])
+	}
+}
+
+// TestQuoteVideo_UsesOutputTierPrice proves the video formula bills its tokens
+// at the output tier when any tier price is set.
+func TestQuoteVideo_UsesOutputTierPrice(t *testing.T) {
+	quote, err := QuoteVideo(api.QuoteRequest{
+		Capability:                       "video",
+		VideoMillis:                      1000,
+		VideoPixels:                      1024 * 1024,
+		InputTokenPriceMicrocredits:      bigOf(100),
+		OutputTokenPriceMicrocredits:     bigOf(3),
+		CachedTokenPriceMicrocredits:     bigOf(50),
+		CacheWriteTokenPriceMicrocredits: bigOf(60),
+	})
+	if err != nil {
+		t.Fatalf("quote: %v", err)
+	}
+	// ceil(24_576 * 1.1) = 27_034 output tokens * 3 = 81_102.
+	if got, want := quote.Microcredits.Int64(), int64(27_034*3); got != want {
+		t.Fatalf("microcredits = %d, want %d", got, want)
+	}
+	if len(quote.Lines) != 2 {
+		t.Fatalf("lines = %+v, want formula and headroom", quote.Lines)
+	}
+	for _, line := range quote.Lines {
+		if line.UnitMicrocredits.Int64() != 3 {
+			t.Fatalf("video line %s used unit %d, want the output tier 3", line.Label, line.UnitMicrocredits.Int64())
+		}
+	}
+}
+
+// TestQuoteTiers_FallBackToFlatTokenPrice proves the old flat price stays in
+// charge when all four tiers are zero, whichever formula is used.
+func TestQuoteTiers_FallBackToFlatTokenPrice(t *testing.T) {
+	text, err := QuoteText(api.QuoteRequest{Capability: "text", Text: "x", MaxOutputTokens: 3, TokenMicrocredits: bigOf(7)})
+	if err != nil {
+		t.Fatalf("flat text: %v", err)
+	}
+	if got, want := text.Microcredits.Int64(), int64((1+3)*7); got != want {
+		t.Fatalf("flat text = %d, want %d", got, want)
+	}
+	video, err := QuoteVideo(api.QuoteRequest{Capability: "video", VideoMillis: 1, VideoPixels: 1, TokenMicrocredits: bigOf(7)})
+	if err != nil {
+		t.Fatalf("flat video: %v", err)
+	}
+	if got, want := video.Microcredits.Int64(), int64(2*7); got != want {
+		t.Fatalf("flat video = %d, want %d", got, want)
+	}
+}
+
+// TestQuoteTiers_AnyNonZeroTierSelectsTierPricing pins the switch: a single
+// non-zero tier opts into tier prices for the whole quote (a zero input tier
+// then makes prompt tokens free rather than silently reusing the flat price).
+func TestQuoteTiers_AnyNonZeroTierSelectsTierPricing(t *testing.T) {
+	quote, err := QuoteText(api.QuoteRequest{
+		Capability:                   "text",
+		Text:                         "Hello, world!",
+		MaxOutputTokens:              1,
+		TokenMicrocredits:            bigOf(999),
+		OutputTokenPriceMicrocredits: bigOf(5),
+	})
+	if err != nil {
+		t.Fatalf("quote: %v", err)
+	}
+	if got, want := quote.Microcredits.Int64(), int64(5); got != want {
+		t.Fatalf("microcredits = %d, want %d (prompt at the zero input tier)", got, want)
+	}
+}
+
+// TestQuoteTiers_RejectNegativePrices keeps every price a non-negative big.Int.
+func TestQuoteTiers_RejectNegativePrices(t *testing.T) {
+	cases := []api.QuoteRequest{
+		{Capability: "text", InputTokenPriceMicrocredits: bigOf(-1)},
+		{Capability: "text", OutputTokenPriceMicrocredits: bigOf(-1)},
+		{Capability: "text", CachedTokenPriceMicrocredits: bigOf(-1)},
+		{Capability: "text", CacheWriteTokenPriceMicrocredits: bigOf(-1)},
+	}
+	for i, req := range cases {
+		if _, err := QuoteText(req); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Errorf("case %d: err = %v, want ErrInvalidRequest", i, err)
+		}
+	}
+}

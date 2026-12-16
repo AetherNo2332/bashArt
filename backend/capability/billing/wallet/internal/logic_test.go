@@ -96,10 +96,12 @@ func TestVerifyChain_AcceptsAHealthyPage(t *testing.T) {
 	entries := []api.LedgerEntry{
 		// newest first: reserve 300 -> available 700 / reserved 300
 		{ID: "e2", EntryType: EntryTypeOrderReserve, AmountMicrocredits: bigOf(300),
-			AvailableAfterMicrocredits: bigOf(700), ReservedAfterMicrocredits: bigOf(300)},
+			AvailableAfterMicrocredits: bigOf(700), ReservedAfterMicrocredits: bigOf(300),
+			AvailableDeltaMicrocredits: bigOf(-300), ReservedDeltaMicrocredits: bigOf(300)},
 		// then a grant of 1000 -> available 1000 / reserved 0
 		{ID: "e1", EntryType: EntryTypeAdminGrant, AmountMicrocredits: bigOf(1000),
-			AvailableAfterMicrocredits: bigOf(1000), ReservedAfterMicrocredits: bigOf(0)},
+			AvailableAfterMicrocredits: bigOf(1000), ReservedAfterMicrocredits: bigOf(0),
+			AvailableDeltaMicrocredits: bigOf(1000)},
 	}
 	account := api.Account{UserID: "u1"}
 	account.AvailableMicrocredits = bigOf(700)
@@ -112,39 +114,212 @@ func TestVerifyChain_AcceptsAHealthyPage(t *testing.T) {
 // TestVerifyChain_RejectsATamperedPage is the negative of the same invariant.
 func TestVerifyChain_RejectsATamperedPage(t *testing.T) {
 	cases := []struct {
-		name   string
-		mutate func(*api.Account, []api.LedgerEntry)
+		name          string
+		mutate        func(*api.Account, []api.LedgerEntry)
+		wantSubstring string
 	}{
 		{"newest snapshot does not match the account", func(account *api.Account, entries []api.LedgerEntry) {
 			account.AvailableMicrocredits = bigOf(999)
-		}},
+		}, ""},
 		{"older snapshot does not chain", func(_ *api.Account, entries []api.LedgerEntry) {
 			entries[1].AvailableAfterMicrocredits = bigOf(1234)
-		}},
+		}, ""},
 		{"unknown entry type", func(_ *api.Account, entries []api.LedgerEntry) {
 			entries[0].EntryType = "mystery"
-		}},
+		}, ""},
+		{"stored delta does not match the entry type", func(_ *api.Account, entries []api.LedgerEntry) {
+			entries[1].AvailableDeltaMicrocredits = bigOf(999)
+		}, "stored delta"},
+		// The snapshots still chain (700/300 -> 1000/1 -> 0/1 and the account
+		// stays 700/300); only the stored reserve delta (-300/+299) disagrees
+		// with Deltas for a 300 hold (-300/+300). A pure snapshot-chain check
+		// would accept this page; checkStoredDelta must be what rejects it.
+		{"stored reserve delta does not match its amount", func(_ *api.Account, entries []api.LedgerEntry) {
+			entries[0].ReservedDeltaMicrocredits = bigOf(299)
+			entries[1].ReservedAfterMicrocredits = bigOf(1)
+		}, "stored delta"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			entries := []api.LedgerEntry{
 				{ID: "e2", EntryType: EntryTypeOrderReserve, AmountMicrocredits: bigOf(300),
-					AvailableAfterMicrocredits: bigOf(700), ReservedAfterMicrocredits: bigOf(300)},
+					AvailableAfterMicrocredits: bigOf(700), ReservedAfterMicrocredits: bigOf(300),
+					AvailableDeltaMicrocredits: bigOf(-300), ReservedDeltaMicrocredits: bigOf(300)},
 				{ID: "e1", EntryType: EntryTypeAdminGrant, AmountMicrocredits: bigOf(1000),
-					AvailableAfterMicrocredits: bigOf(1000), ReservedAfterMicrocredits: bigOf(0)},
+					AvailableAfterMicrocredits: bigOf(1000), ReservedAfterMicrocredits: bigOf(0),
+					AvailableDeltaMicrocredits: bigOf(1000)},
 			}
 			account := api.Account{UserID: "u1"}
 			account.AvailableMicrocredits = bigOf(700)
 			account.ReservedMicrocredits = bigOf(300)
 			tc.mutate(&account, entries)
-			if err := VerifyChain(account, entries); err == nil {
+			err := VerifyChain(account, entries)
+			if err == nil {
 				t.Fatal("a tampered page passed the balance check")
+			}
+			if tc.wantSubstring != "" && !strings.Contains(err.Error(), tc.wantSubstring) {
+				t.Fatalf("error = %v, want it to mention %q (the stored-delta rule)", err, tc.wantSubstring)
 			}
 		})
 	}
 	if err := VerifyChain(api.Account{}, nil); err != nil {
 		t.Fatalf("an empty page must not fail: %v", err)
 	}
+}
+
+// TestVerifyChain_AcceptsRestoreAndSupplementSettlements pins the two order_settle
+// shapes beyond the plain below-the-hold convention: a supplement settlement
+// (available -supplement, reserved -min(A,R), total fall = A) and a restore row
+// (available -A, reserved 0) after a whole refund returned the hold to available.
+// Both are checked against the stored deltas, including when the settlement is
+// the oldest row on the page (no adjacent snapshot to infer a split from).
+func TestVerifyChain_AcceptsRestoreAndSupplementSettlements(t *testing.T) {
+	// Supplement settlement: grant 1000, hold 500, actual 600 -> available
+	// -100 and reserved -500, leaving 400/0.
+	supplement := []api.LedgerEntry{
+		{ID: "s-settle", EntryType: EntryTypeOrderSettle, ReferenceKey: "order:o1:settle", AmountMicrocredits: bigOf(600),
+			AvailableAfterMicrocredits: bigOf(400), ReservedAfterMicrocredits: bigOf(0),
+			AvailableDeltaMicrocredits: bigOf(-100), ReservedDeltaMicrocredits: bigOf(-500)},
+		{ID: "s-reserve", EntryType: EntryTypeOrderReserve, ReferenceKey: "order:o1:reserve", AmountMicrocredits: bigOf(500),
+			AvailableAfterMicrocredits: bigOf(500), ReservedAfterMicrocredits: bigOf(500),
+			AvailableDeltaMicrocredits: bigOf(-500), ReservedDeltaMicrocredits: bigOf(500)},
+		{ID: "s-grant", EntryType: EntryTypeAdminGrant, ReferenceKey: "admin_grant:seed", AmountMicrocredits: bigOf(1000),
+			AvailableAfterMicrocredits: bigOf(1000), ReservedAfterMicrocredits: bigOf(0),
+			AvailableDeltaMicrocredits: bigOf(1000)},
+	}
+	account := api.Account{UserID: "u1", AvailableMicrocredits: bigOf(400), ReservedMicrocredits: bigOf(0)}
+	if err := VerifyChain(account, supplement); err != nil {
+		t.Fatalf("supplement settlement chain rejected: %v", err)
+	}
+	if err := VerifyChain(account, supplement[:1]); err != nil {
+		t.Fatalf("supplement settlement on the page boundary rejected: %v", err)
+	}
+
+	// Restore: grant 1000, hold 500, whole refund 500 back to available, then a
+	// restore charging 200 directly from available -> 800/0.
+	restore := []api.LedgerEntry{
+		{ID: "r-restore", EntryType: EntryTypeOrderSettle, ReferenceKey: "order:o2:restore", AmountMicrocredits: bigOf(200),
+			AvailableAfterMicrocredits: bigOf(800), ReservedAfterMicrocredits: bigOf(0),
+			AvailableDeltaMicrocredits: bigOf(-200)},
+		{ID: "r-refund", EntryType: EntryTypeOrderRefund, ReferenceKey: "order:o2:refund:k1", AmountMicrocredits: bigOf(500),
+			AvailableAfterMicrocredits: bigOf(1000), ReservedAfterMicrocredits: bigOf(0),
+			AvailableDeltaMicrocredits: bigOf(500), ReservedDeltaMicrocredits: bigOf(-500)},
+		{ID: "r-reserve", EntryType: EntryTypeOrderReserve, ReferenceKey: "order:o2:reserve", AmountMicrocredits: bigOf(500),
+			AvailableAfterMicrocredits: bigOf(500), ReservedAfterMicrocredits: bigOf(500),
+			AvailableDeltaMicrocredits: bigOf(-500), ReservedDeltaMicrocredits: bigOf(500)},
+		{ID: "r-grant", EntryType: EntryTypeAdminGrant, ReferenceKey: "admin_grant:seed", AmountMicrocredits: bigOf(1000),
+			AvailableAfterMicrocredits: bigOf(1000), ReservedAfterMicrocredits: bigOf(0),
+			AvailableDeltaMicrocredits: bigOf(1000)},
+	}
+	account = api.Account{UserID: "u1", AvailableMicrocredits: bigOf(800), ReservedMicrocredits: bigOf(0)}
+	if err := VerifyChain(account, restore); err != nil {
+		t.Fatalf("restore chain rejected: %v", err)
+	}
+	if err := VerifyChain(account, restore[:1]); err != nil {
+		t.Fatalf("restore on the page boundary rejected: %v", err)
+	}
+
+	// The reference suffix no longer selects a movement shape: the stored
+	// delta does. This healthy supplement settlement is referenced as
+	// "order:o3:restore"; the old ":restore" suffix special-case would have
+	// demanded available -amount / reserved 0 and rejected it.
+	suffix := []api.LedgerEntry{
+		{ID: "x-settle", EntryType: EntryTypeOrderSettle, ReferenceKey: "order:o3:restore", AmountMicrocredits: bigOf(600),
+			AvailableAfterMicrocredits: bigOf(400), ReservedAfterMicrocredits: bigOf(0),
+			AvailableDeltaMicrocredits: bigOf(-100), ReservedDeltaMicrocredits: bigOf(-500)},
+		{ID: "x-reserve", EntryType: EntryTypeOrderReserve, ReferenceKey: "order:o3:reserve", AmountMicrocredits: bigOf(500),
+			AvailableAfterMicrocredits: bigOf(500), ReservedAfterMicrocredits: bigOf(500),
+			AvailableDeltaMicrocredits: bigOf(-500), ReservedDeltaMicrocredits: bigOf(500)},
+		{ID: "x-grant", EntryType: EntryTypeAdminGrant, ReferenceKey: "admin_grant:seed2", AmountMicrocredits: bigOf(1000),
+			AvailableAfterMicrocredits: bigOf(1000), ReservedAfterMicrocredits: bigOf(0),
+			AvailableDeltaMicrocredits: bigOf(1000)},
+	}
+	account = api.Account{UserID: "u1", AvailableMicrocredits: bigOf(400), ReservedMicrocredits: bigOf(0)}
+	if err := VerifyChain(account, suffix); err != nil {
+		t.Fatalf("a stored-delta supplement with a :restore reference was rejected: %v", err)
+	}
+}
+
+// TestVerifyChain_RejectsTamperedSettlementShapes keeps the stored-delta model
+// exact: a settlement movement whose total does not equal the charged amount,
+// one that increases a balance, a split that disagrees with the stored
+// snapshots (even when its total is right), a boundary row with a wrong delta,
+// and a restore that does not chain into the older snapshot are all rejected.
+func TestVerifyChain_RejectsTamperedSettlementShapes(t *testing.T) {
+	base := func() []api.LedgerEntry {
+		return []api.LedgerEntry{
+			{ID: "s-settle", EntryType: EntryTypeOrderSettle, ReferenceKey: "order:o1:settle", AmountMicrocredits: bigOf(600),
+				AvailableAfterMicrocredits: bigOf(400), ReservedAfterMicrocredits: bigOf(0),
+				AvailableDeltaMicrocredits: bigOf(-100), ReservedDeltaMicrocredits: bigOf(-500)},
+			{ID: "s-reserve", EntryType: EntryTypeOrderReserve, ReferenceKey: "order:o1:reserve", AmountMicrocredits: bigOf(500),
+				AvailableAfterMicrocredits: bigOf(500), ReservedAfterMicrocredits: bigOf(500),
+				AvailableDeltaMicrocredits: bigOf(-500), ReservedDeltaMicrocredits: bigOf(500)},
+			{ID: "s-grant", EntryType: EntryTypeAdminGrant, ReferenceKey: "admin_grant:seed", AmountMicrocredits: bigOf(1000),
+				AvailableAfterMicrocredits: bigOf(1000), ReservedAfterMicrocredits: bigOf(0),
+				AvailableDeltaMicrocredits: bigOf(1000)},
+		}
+	}
+	account := api.Account{UserID: "u1", AvailableMicrocredits: bigOf(400), ReservedMicrocredits: bigOf(0)}
+	t.Run("settlement total does not equal the charged amount", func(t *testing.T) {
+		entries := base()[:2]
+		// Stored deltas sum to -550 while the charged amount is 600. The older
+		// snapshot is moved along so the chain itself lines up: only the
+		// settlement-shape rule can reject this page.
+		entries[0].AvailableDeltaMicrocredits = bigOf(-50)
+		entries[1].AvailableAfterMicrocredits = bigOf(450)
+		if err := VerifyChain(account, entries); err == nil {
+			t.Fatal("a tampered settlement split passed the chain check")
+		}
+	})
+	t.Run("settlement increases a balance", func(t *testing.T) {
+		entries := base()[:2]
+		// A stored settlement delta with a positive available component, with
+		// the older snapshot moved to keep the snapshot chain consistent.
+		entries[0].AvailableDeltaMicrocredits = bigOf(100)
+		entries[1].AvailableAfterMicrocredits = bigOf(300)
+		if err := VerifyChain(account, entries); err == nil {
+			t.Fatal("a settlement that increases available passed the chain check")
+		}
+	})
+	t.Run("settlement split disagrees with the stored snapshots", func(t *testing.T) {
+		entries := base()[:2]
+		// Same total fall (-600) but a different split than the stored chain:
+		// the snapshot of the newer row no longer chains into the older one.
+		entries[0].AvailableDeltaMicrocredits = bigOf(-200)
+		entries[0].ReservedDeltaMicrocredits = bigOf(-400)
+		if err := VerifyChain(account, entries); err == nil {
+			t.Fatal("a settlement split that disagrees with the stored snapshots passed the chain check")
+		}
+	})
+	t.Run("settlement on the page boundary carries a wrong stored delta", func(t *testing.T) {
+		entries := base()[:1]
+		// With no older snapshot on the page the old chain check only required
+		// non-negative balances; the stored delta is now verified directly.
+		entries[0].AvailableDeltaMicrocredits = bigOf(-50)
+		if err := VerifyChain(account, entries); err == nil {
+			t.Fatal("a boundary settlement with a wrong stored delta passed the chain check")
+		}
+	})
+	t.Run("restore does not chain into the older snapshot", func(t *testing.T) {
+		entries := []api.LedgerEntry{
+			{ID: "r-restore", EntryType: EntryTypeOrderSettle, ReferenceKey: "order:o2:restore", AmountMicrocredits: bigOf(300),
+				AvailableAfterMicrocredits: bigOf(800), ReservedAfterMicrocredits: bigOf(0),
+				AvailableDeltaMicrocredits: bigOf(-300)},
+			{ID: "r-refund", EntryType: EntryTypeOrderRefund, ReferenceKey: "order:o2:refund:k1", AmountMicrocredits: bigOf(500),
+				AvailableAfterMicrocredits: bigOf(1000), ReservedAfterMicrocredits: bigOf(0),
+				AvailableDeltaMicrocredits: bigOf(500), ReservedDeltaMicrocredits: bigOf(-500)},
+			{ID: "r-reserve", EntryType: EntryTypeOrderReserve, ReferenceKey: "order:o2:reserve", AmountMicrocredits: bigOf(500),
+				AvailableAfterMicrocredits: bigOf(500), ReservedAfterMicrocredits: bigOf(500),
+				AvailableDeltaMicrocredits: bigOf(-500), ReservedDeltaMicrocredits: bigOf(500)},
+			{ID: "r-grant", EntryType: EntryTypeAdminGrant, ReferenceKey: "admin_grant:seed", AmountMicrocredits: bigOf(1000),
+				AvailableAfterMicrocredits: bigOf(1000), ReservedAfterMicrocredits: bigOf(0),
+				AvailableDeltaMicrocredits: bigOf(1000)},
+		}
+		account := api.Account{UserID: "u1", AvailableMicrocredits: bigOf(800), ReservedMicrocredits: bigOf(0)}
+		if err := VerifyChain(account, entries); err == nil {
+			t.Fatal("a restore that does not chain into the older snapshot passed the chain check")
+		}
+	})
 }
 
 // TestCode_IsThirtyTwoHexCharacters is the redeem code shape.

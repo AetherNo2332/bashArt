@@ -16,7 +16,10 @@ var (
 	// ErrOverLimit means the account is over its grant and the seven-day grace
 	// window has already expired: writes are refused until storage is freed.
 	ErrOverLimit = errors.New("assets: storage over limit")
-	// ErrReferenced means a cross-domain reference still points at the resource.
+	// ErrReferenced classifies a resource that is still referenced. DeleteResources
+	// no longer fails with it: it excludes the referenced resources (reported in
+	// DeleteResult.Referenced) and deletes the rest of the batch. The sentinel
+	// stays for callers that classify a shared resource.
 	ErrReferenced = errors.New("assets: resource is referenced")
 	// ErrNotFound covers a missing resource, asset, version or live session.
 	ErrNotFound = errors.New("assets: not found")

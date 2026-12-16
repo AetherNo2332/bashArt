@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"time"
+
+	"bashart/backend/foundation/tx"
 )
 
 // Journal is the persistence port this capability needs. It is declared here,
@@ -10,6 +12,7 @@ import (
 // never imports its store.
 type Journal interface {
 	Insert(ctx context.Context, entry Entry) error
+	InsertTx(ctx context.Context, txn tx.Tx, entry Entry) error
 	Page(ctx context.Context, filter Filter) ([]Entry, int64, error)
 }
 

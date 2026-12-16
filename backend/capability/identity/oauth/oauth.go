@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/identity/api"
@@ -25,10 +26,11 @@ type States interface {
 
 // BeginRequest starts one authorization-code flow.
 type BeginRequest struct {
-	Provider      string
-	ReauthUserID  string
-	NextPath      string
-	AcceptedTerms bool
+	Provider        string
+	ReauthUserID    string
+	ReauthSessionID string
+	NextPath        string
+	AcceptedTerms   bool
 }
 
 // ExchangeRequest finishes it.
@@ -46,10 +48,19 @@ type Result struct {
 	Username      string
 	Email         string
 	EmailVerified bool
-	AvatarURL     string
-	ReauthUserID  string
-	NextPath      string
-	AcceptedTerms bool
+	// EmailVerifiedAttested is true only when EmailVerified came from a
+	// signature-verified OIDC id_token. The plain OAuth2 userinfo path carries
+	// an unsigned profile (Linux.do has no email_verified field at all), so the
+	// module must not apply the OIDC verified-email admission gate to it.
+	EmailVerifiedAttested bool
+	AvatarURL             string
+	ReauthUserID          string
+	// ReauthSessionID is the session the reauthentication OAuth flow began from;
+	// the module only opens the five-minute window when both the user and this
+	// session still match the account.
+	ReauthSessionID string
+	NextPath        string
+	AcceptedTerms   bool
 }
 
 // Deps is the OAuth subpackage's dependency statement: the one-shot state table,
@@ -131,26 +142,36 @@ func (t *T) Start(ctx context.Context, request BeginRequest) (api.AuthURL, error
 	if err != nil {
 		return api.AuthURL{}, err
 	}
+	nonce, err := internal.NewNonce(t.rnd)
+	if err != nil {
+		return api.AuthURL{}, err
+	}
 	id, err := t.newID()
 	if err != nil {
 		return api.AuthURL{}, fmt.Errorf("%w: state id: %v", api.ErrUnavailable, err)
 	}
 	now := t.now().UTC()
 	row := api.OAuthState{
-		ID:            id,
-		Provider:      provider.Name,
-		StateHash:     internal.Hash(state),
-		CodeVerifier:  verifier,
-		ReauthUserID:  request.ReauthUserID,
-		NextPath:      nextPath,
-		AcceptedTerms: request.AcceptedTerms,
-		ExpiresAt:     now.Add(t.ttl),
-		CreatedAt:     now,
+		ID:              id,
+		Provider:        provider.Name,
+		StateHash:       internal.Hash(state),
+		CodeVerifier:    verifier,
+		Nonce:           nonce,
+		ReauthUserID:    request.ReauthUserID,
+		ReauthSessionID: request.ReauthSessionID,
+		NextPath:        nextPath,
+		AcceptedTerms:   request.AcceptedTerms,
+		ExpiresAt:       now.Add(t.ttl),
+		CreatedAt:       now,
 	}
 	if err := t.states.SaveState(ctx, row); err != nil {
 		return api.AuthURL{}, internal.StoreError(err)
 	}
-	authURL, err := internal.AuthorizeURL(provider, state, challenge)
+	authorizeNonce := ""
+	if internal.IsOIDC(provider) {
+		authorizeNonce = nonce
+	}
+	authURL, err := internal.AuthorizeURLWithNonce(provider, state, challenge, authorizeNonce)
 	if err != nil {
 		return api.AuthURL{}, err
 	}
@@ -183,24 +204,55 @@ func (t *T) Exchange(ctx context.Context, request ExchangeRequest) (Result, erro
 	if !t.now().UTC().Before(row.ExpiresAt) {
 		return Result{}, fmt.Errorf("%w: state expired", api.ErrDenied)
 	}
-	token, err := internal.ExchangeCode(ctx, t.fetch, provider, request.Code, row.CodeVerifier)
+	tokens, err := internal.ExchangeCodeSet(ctx, t.fetch, provider, request.Code, row.CodeVerifier)
 	if err != nil {
 		return Result{}, err
 	}
-	profile, err := internal.FetchProfile(ctx, t.fetch, provider, token)
+	if internal.IsOIDC(provider) {
+		// OIDC mode trusts only claims inside a signature-verified id_token:
+		// signature via JWKS, then iss/aud/nonce/exp. The userinfo endpoint is
+		// not consulted, so an unverified address can never create an account.
+		if strings.TrimSpace(tokens.IDToken) == "" {
+			return Result{}, fmt.Errorf("%w: OIDC token response carries no id_token", api.ErrDenied)
+		}
+		claims, err := internal.VerifyIDToken(ctx, t.fetch, provider, tokens.IDToken, row.Nonce, t.now().UTC())
+		if err != nil {
+			return Result{}, err
+		}
+		return Result{
+			Provider:              provider.Name,
+			Subject:               claims.Subject,
+			Username:              claims.Username,
+			Email:                 claims.Email,
+			EmailVerified:         claims.EmailVerified,
+			EmailVerifiedAttested: true,
+			AvatarURL:             claims.AvatarURL,
+			ReauthUserID:          row.ReauthUserID,
+			ReauthSessionID:       row.ReauthSessionID,
+			NextPath:              row.NextPath,
+			AcceptedTerms:         row.AcceptedTerms,
+		}, nil
+	}
+	if strings.TrimSpace(tokens.IDToken) != "" {
+		// Fail closed: an id_token from a row without issuer/JWKS configuration
+		// was never verified, so it must not silently fall back to userinfo.
+		return Result{}, fmt.Errorf("%w: provider returned an id_token but is not configured for OIDC", api.ErrDenied)
+	}
+	profile, err := internal.FetchProfile(ctx, t.fetch, provider, tokens.AccessToken)
 	if err != nil {
 		return Result{}, err
 	}
 	return Result{
-		Provider:      provider.Name,
-		Subject:       profile.Subject,
-		Username:      profile.Username,
-		Email:         profile.Email,
-		EmailVerified: profile.EmailVerified,
-		AvatarURL:     profile.AvatarURL,
-		ReauthUserID:  row.ReauthUserID,
-		NextPath:      row.NextPath,
-		AcceptedTerms: row.AcceptedTerms,
+		Provider:        provider.Name,
+		Subject:         profile.Subject,
+		Username:        profile.Username,
+		Email:           profile.Email,
+		EmailVerified:   profile.EmailVerified,
+		AvatarURL:       profile.AvatarURL,
+		ReauthUserID:    row.ReauthUserID,
+		ReauthSessionID: row.ReauthSessionID,
+		NextPath:        row.NextPath,
+		AcceptedTerms:   row.AcceptedTerms,
 	}, nil
 }
 

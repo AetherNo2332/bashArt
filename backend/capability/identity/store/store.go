@@ -129,11 +129,31 @@ func (s *S) HasAdmin(ctx context.Context) (bool, error) {
 	return count > 0, nil
 }
 
+// UserCount reports how many accounts exist. Registration uses it to tell the
+// first-account bootstrap (no switch or code needed) apart from self-registration.
+func (s *S) UserCount(ctx context.Context) (int, error) {
+	rows, err := s.query(ctx, "SELECT COUNT(*) FROM users")
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	count := int64(0)
+	if rows.Next() {
+		if err := rows.Scan(&count); err != nil {
+			return 0, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	return int(count), nil
+}
+
 // Create inserts one account. A uniqueness violation is reported as
 // api.ErrConflict and any other failure as api.ErrUnavailable, so the capability
 // can answer 409 vs 503 without reading driver text.
 func (s *S) Create(ctx context.Context, user api.User) error {
-	if _, err := s.exec(ctx, insertUserSQL, insertUserArgs(user)...); err != nil {
+	if _, err := s.exec(ctx, insertUserSQL, insertUserArgs(user, string(s.dialect))...); err != nil {
 		return conflictOrUnavailable(err)
 	}
 	return nil
@@ -149,11 +169,11 @@ func (s *S) CreateFirstAdmin(ctx context.Context, user api.User) (bool, error) {
 		if s.dialect == Postgres {
 			// A transaction-scoped advisory lock makes the check-then-insert
 			// serializable across instances without a table-wide lock.
-			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(?)", int64(7301)); err != nil {
+			if _, err := tx.Exec(ctx, s.rebind("SELECT pg_advisory_xact_lock(?)"), int64(7301)); err != nil {
 				return err
 			}
 		}
-		args := insertUserArgs(user)
+		args := insertUserArgs(user, string(s.dialect))
 		statement := s.rebind(`INSERT INTO users (` + userColumnNames + `)
 			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 			WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')`)
@@ -170,25 +190,39 @@ func (s *S) CreateFirstAdmin(ctx context.Context, user api.User) (bool, error) {
 	return inserted, nil
 }
 
-// Update writes the account row and, when revokeSessions is set, deletes every
-// session of that account in the same transaction. The boolean is the contract:
-// a password or email change can never leave an old session alive.
-func (s *S) Update(ctx context.Context, user api.User, revokeSessions bool) (int64, error) {
+// Update writes the account row only while its credential snapshot still
+// matches (status, email and password_hash equal the caller's snapshot), and,
+// when revokeSessions is set, deletes every session of that account in the same
+// transaction. The boolean is the contract: a password or email change can
+// never leave an old session alive. A stale snapshot is api.ErrConflict (the
+// concurrent writer won), a missing account is api.ErrUnauthenticated.
+func (s *S) Update(ctx context.Context, user, snapshot api.User, revokeSessions bool) (int64, error) {
 	revoked := int64(0)
 	err := s.inTx(ctx, func(tx Tx) error {
 		statement := s.rebind(`UPDATE users SET username = ?, email = ?, phone = ?,
 			email_verified_at = ?, phone_verified_at = ?, display_name = ?, avatar_mode = ?,
 			avatar_preset = ?, avatar_version = ?, avatar_object_key = ?, role = ?, status = ?,
 			is_promoter = ?, user_group = ?, password_hash = ?, last_login_at = ?, updated_at = ?
-			WHERE id = ?`)
-		affected, err := tx.Exec(ctx, statement, updateUserArgs(user)...)
+			WHERE id = ? AND status = ? AND email = ? AND password_hash = ?`)
+		args := append(updateUserArgs(user, string(s.dialect)),
+			snapshot.Status, snapshot.Email, snapshot.PasswordHash)
+		affected, err := tx.Exec(ctx, statement, args...)
 		if err != nil {
 			// A duplicate email/username is a 409, a dead connection is a 503:
 			// the classification decision belongs to this adapter, not to the caller.
 			return conflictOrUnavailable(err)
 		}
 		if affected == 0 {
-			return fmt.Errorf("%w: account %q does not exist", api.ErrUnauthenticated, user.ID)
+			// Distinguish a vanished account from a lost CAS race: both write
+			// nothing, but only one means "read the row again and retry".
+			exists, err := rowExists(ctx, tx, s.rebind("SELECT COUNT(*) FROM users WHERE id = ?"), user.ID)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return fmt.Errorf("%w: account %q does not exist", api.ErrUnauthenticated, user.ID)
+			}
+			return fmt.Errorf("%w: account %q changed after it was read", api.ErrConflict, user.ID)
 		}
 		if !revokeSessions {
 			return nil
@@ -211,18 +245,27 @@ func (s *S) Update(ctx context.Context, user api.User, revokeSessions bool) (int
 	return revoked, nil
 }
 
-// Issue stores one session. It first takes the account row lock, so concurrent
-// issuance for one user serializes and a concurrent rotation cannot slip a session
-// in between its write and its delete.
+// Issue stores one session. It first takes the account row lock with a CAS on
+// the credential snapshot the caller authenticated (Session.User), so concurrent
+// issuance serializes and a login racing a password/email/status change cannot
+// mint a session for the old credential. A missing account or a changed
+// snapshot is api.ErrUnauthenticated (sign in again).
 func (s *S) Issue(ctx context.Context, session api.Session) error {
 	return s.inTx(ctx, func(tx Tx) error {
-		locked, err := tx.Exec(ctx, s.rebind("UPDATE users SET updated_at = ? WHERE id = ? AND status = 'active'"),
-			query.Time(session.UpdatedAt), session.UserID)
+		expected := session.User
+		if expected.Status != "active" {
+			// The snapshot itself must say active: a suspended account can never
+			// hold a session even when the row still equals the snapshot.
+			return fmt.Errorf("%w: account %q cannot hold a session for this credential snapshot", api.ErrUnauthenticated, session.UserID)
+		}
+		locked, err := tx.Exec(ctx, s.rebind(
+			"UPDATE users SET updated_at = ? WHERE id = ? AND status = 'active' AND email = ? AND password_hash = ?"),
+			query.Time(session.UpdatedAt), session.UserID, expected.Email, expected.PasswordHash)
 		if err != nil {
 			return err
 		}
 		if locked == 0 {
-			return fmt.Errorf("%w: account %q cannot hold a session", api.ErrUnauthenticated, session.UserID)
+			return fmt.Errorf("%w: account %q cannot hold a session for this credential snapshot", api.ErrUnauthenticated, session.UserID)
 		}
 		_, err = tx.Exec(ctx, s.rebind(`INSERT INTO auth_sessions
 			(id, user_id, token_hash, reauthenticated_at, expires_at, created_at, updated_at)
@@ -236,9 +279,20 @@ func (s *S) Issue(ctx context.Context, session api.Session) error {
 
 // ByTokenHash reads one session by the only stored form of its token.
 func (s *S) ByTokenHash(ctx context.Context, tokenHash string) (api.Session, error) {
+	return s.sessionBy(ctx, `SELECT id, user_id, token_hash, COALESCE(reauthenticated_at, ''),
+		expires_at, created_at, updated_at FROM auth_sessions WHERE token_hash = ?`, tokenHash)
+}
+
+// ByID reads one session by its row id. Profile credential changes read the
+// stored ReauthenticatedAt here instead of trusting a value from the transport.
+func (s *S) ByID(ctx context.Context, sessionID string) (api.Session, error) {
+	return s.sessionBy(ctx, `SELECT id, user_id, token_hash, COALESCE(reauthenticated_at, ''),
+		expires_at, created_at, updated_at FROM auth_sessions WHERE id = ?`, sessionID)
+}
+
+func (s *S) sessionBy(ctx context.Context, statement, arg string) (api.Session, error) {
 	var session api.Session
-	rows, err := s.query(ctx, s.rebind(`SELECT id, user_id, token_hash, COALESCE(reauthenticated_at, ''),
-		expires_at, created_at, updated_at FROM auth_sessions WHERE token_hash = ?`), tokenHash)
+	rows, err := s.query(ctx, s.rebind(statement), arg)
 	if err != nil {
 		return api.Session{}, err
 	}
@@ -392,12 +446,12 @@ func (s *S) Consume(ctx context.Context, id string, matched bool, usedAt time.Ti
 // SaveState stores one one-shot OAuth state row.
 func (s *S) SaveState(ctx context.Context, state api.OAuthState) error {
 	_, err := s.exec(ctx, s.rebind(`INSERT INTO oauth_states
-		(id, provider, state_hash, code_verifier, reauth_user_id, reauth_session_id,
+		(id, provider, state_hash, code_verifier, nonce, reauth_user_id, reauth_session_id,
 		 next_path, accepted_terms, expires_at, used_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		state.ID, state.Provider, state.StateHash, state.CodeVerifier,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		state.ID, state.Provider, state.StateHash, state.CodeVerifier, state.Nonce,
 		state.ReauthUserID, state.ReauthSessionID, state.NextPath,
-		query.BoolInt(state.AcceptedTerms), query.Time(state.ExpiresAt),
+		query.BoolParam(state.AcceptedTerms, string(s.dialect)), query.Time(state.ExpiresAt),
 		query.NullableTime(state.UsedAt), query.Time(state.CreatedAt))
 	return err
 }
@@ -451,8 +505,30 @@ func (s *S) userBy(ctx context.Context, statement string, args ...any) (api.User
 	return scanUser(rows)
 }
 
+// rowExists runs a COUNT(*) query through the transaction's own port. It is the
+// only extra read Update needs to tell a vanished account apart from a lost CAS
+// race after an UPDATE matched no row.
+func rowExists(ctx context.Context, tx Tx, statement string, args ...any) (bool, error) {
+	rows, err := tx.Query(ctx, statement, args...)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return false, rows.Err()
+	}
+	var count int64
+	if err := rows.Scan(&count); err != nil {
+		return false, err
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 func (s *S) stateByHash(ctx context.Context, stateHash string) (api.OAuthState, error) {
-	rows, err := s.query(ctx, s.rebind(`SELECT id, provider, state_hash, code_verifier,
+	rows, err := s.query(ctx, s.rebind(`SELECT id, provider, state_hash, code_verifier, nonce,
 		reauth_user_id, reauth_session_id, next_path,
 		CASE WHEN accepted_terms THEN 1 ELSE 0 END, expires_at, COALESCE(used_at, ''), created_at
 		FROM oauth_states WHERE state_hash = ?`), stateHash)
@@ -471,7 +547,7 @@ func (s *S) stateByHash(ctx context.Context, stateHash string) (api.OAuthState, 
 		accepted                 any
 		expires, used, createdAt string
 	)
-	if err := rows.Scan(&state.ID, &state.Provider, &state.StateHash, &state.CodeVerifier,
+	if err := rows.Scan(&state.ID, &state.Provider, &state.StateHash, &state.CodeVerifier, &state.Nonce,
 		&state.ReauthUserID, &state.ReauthSessionID, &state.NextPath, &accepted, &expires, &used, &createdAt); err != nil {
 		return api.OAuthState{}, err
 	}
@@ -564,22 +640,22 @@ func assignTimes(pairs ...any) error {
 	return nil
 }
 
-func insertUserArgs(user api.User) []any {
+func insertUserArgs(user api.User, dialect string) []any {
 	return []any{
 		user.ID, user.Username, user.Email, user.Phone,
 		query.NullableTime(user.EmailVerifiedAt), query.NullableTime(user.PhoneVerifiedAt),
 		user.DisplayName, user.AvatarMode, user.AvatarPreset, user.AvatarVersion, user.AvatarObjectKey,
-		user.Role, user.Status, query.BoolInt(user.IsPromoter), user.UserGroup, user.PasswordHash,
+		user.Role, user.Status, query.BoolParam(user.IsPromoter, dialect), user.UserGroup, user.PasswordHash,
 		query.NullableTime(user.LastLoginAt), query.Time(user.CreatedAt), query.Time(user.UpdatedAt),
 	}
 }
 
-func updateUserArgs(user api.User) []any {
+func updateUserArgs(user api.User, dialect string) []any {
 	return []any{
 		user.Username, user.Email, user.Phone,
 		query.NullableTime(user.EmailVerifiedAt), query.NullableTime(user.PhoneVerifiedAt),
 		user.DisplayName, user.AvatarMode, user.AvatarPreset, user.AvatarVersion, user.AvatarObjectKey,
-		user.Role, user.Status, query.BoolInt(user.IsPromoter), user.UserGroup, user.PasswordHash,
+		user.Role, user.Status, query.BoolParam(user.IsPromoter, dialect), user.UserGroup, user.PasswordHash,
 		query.NullableTime(user.LastLoginAt), query.Time(user.UpdatedAt), user.ID,
 	}
 }

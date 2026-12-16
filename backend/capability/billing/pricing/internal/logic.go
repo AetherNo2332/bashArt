@@ -114,8 +114,8 @@ func QuoteText(req api.QuoteRequest) (api.Quote, error) {
 	if strings.TrimSpace(req.Capability) != "" && req.Capability != "text" {
 		return api.Quote{}, fmt.Errorf("%w: capability %q is not text", api.ErrInvalidRequest, req.Capability)
 	}
-	if req.TokenMicrocredits.Sign() < 0 {
-		return api.Quote{}, fmt.Errorf("%w: token price must be >= 0", api.ErrInvalidRequest)
+	if err := validateQuotePrices(req); err != nil {
+		return api.Quote{}, err
 	}
 	output, err := ResolveOutputTokens(req.MaxOutputTokens)
 	if err != nil {
@@ -127,11 +127,18 @@ func QuoteText(req api.QuoteRequest) (api.Quote, error) {
 	}
 
 	prompt := TextTokens(req.Text)
-	unit := req.TokenMicrocredits
+	inputUnit, outputUnit := req.TokenMicrocredits, req.TokenMicrocredits
+	if hasTierPrices(req) {
+		// Four-tier pricing: prompt tokens are input tokens, completion tokens
+		// are output tokens. Cached/cache-write prices matter at settlement, not
+		// in a quote (a quote has no cache usage to price).
+		inputUnit = req.InputTokenPriceMicrocredits
+		outputUnit = req.OutputTokenPriceMicrocredits
+	}
 	quote := api.Quote{Capability: "text", OutputTokens: output, MultiplierBPS: multiplier}
 	quote.Lines = append(quote.Lines,
-		line("prompt_tokens", prompt, unit),
-		line("output_tokens", output, unit),
+		line("prompt_tokens", prompt, inputUnit),
+		line("output_tokens", output, outputUnit),
 	)
 	if err := finish(&quote, multiplier); err != nil {
 		return api.Quote{}, err
@@ -144,8 +151,8 @@ func QuoteVideo(req api.QuoteRequest) (api.Quote, error) {
 	if strings.TrimSpace(req.Capability) != "" && req.Capability != "video" {
 		return api.Quote{}, fmt.Errorf("%w: capability %q is not video", api.ErrInvalidRequest, req.Capability)
 	}
-	if req.TokenMicrocredits.Sign() < 0 {
-		return api.Quote{}, fmt.Errorf("%w: token price must be >= 0", api.ErrInvalidRequest)
+	if err := validateQuotePrices(req); err != nil {
+		return api.Quote{}, err
 	}
 	formula, headroom, err := VideoTokens(req.VideoMillis, req.VideoPixels)
 	if err != nil {
@@ -160,6 +167,10 @@ func QuoteVideo(req api.QuoteRequest) (api.Quote, error) {
 	}
 
 	unit := req.TokenMicrocredits
+	if hasTierPrices(req) {
+		// Video output is billed at the output tier only.
+		unit = req.OutputTokenPriceMicrocredits
+	}
 	extra := new(big.Int).Sub(headroom, formula)
 	quote := api.Quote{Capability: "video", OutputTokens: headroom.Int64(), MultiplierBPS: multiplier}
 	quote.Lines = append(quote.Lines,
@@ -170,6 +181,32 @@ func QuoteVideo(req api.QuoteRequest) (api.Quote, error) {
 		return api.Quote{}, err
 	}
 	return quote, nil
+}
+
+// hasTierPrices switches a quote to the four-tier text prices when any tier is
+// non-zero. All four zero keeps the old flat TokenMicrocredits quote.
+func hasTierPrices(req api.QuoteRequest) bool {
+	return req.InputTokenPriceMicrocredits.Sign() != 0 ||
+		req.OutputTokenPriceMicrocredits.Sign() != 0 ||
+		req.CachedTokenPriceMicrocredits.Sign() != 0 ||
+		req.CacheWriteTokenPriceMicrocredits.Sign() != 0
+}
+
+// validateQuotePrices rejects any negative price, whether it is the flat one or
+// one of the four tiers.
+func validateQuotePrices(req api.QuoteRequest) error {
+	for _, price := range []*big.Int{
+		&req.TokenMicrocredits,
+		&req.InputTokenPriceMicrocredits,
+		&req.OutputTokenPriceMicrocredits,
+		&req.CachedTokenPriceMicrocredits,
+		&req.CacheWriteTokenPriceMicrocredits,
+	} {
+		if price.Sign() < 0 {
+			return fmt.Errorf("%w: token price must be >= 0", api.ErrInvalidRequest)
+		}
+	}
+	return nil
 }
 
 // finish sums the component lines, applies the multiplier and appends the

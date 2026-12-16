@@ -38,6 +38,46 @@ func TestLocalStore_PutReadDelete(t *testing.T) {
 	}
 }
 
+// ReadHead is the bounded read of the probe backfill: it must return at most
+// limit leading bytes without loading the rest of a large object.
+func TestLocalStore_ReadHeadIsBounded(t *testing.T) {
+	store := newLocal(t, 0)
+	ctx := context.Background()
+	body := make([]byte, 4096)
+	for i := range body {
+		body[i] = byte(i % 251)
+	}
+	if err := store.Put(ctx, "objects/big.mp4", body); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	head, err := store.ReadHead(ctx, "objects/big.mp4", 100)
+	if err != nil {
+		t.Fatalf("read head: %v", err)
+	}
+	if len(head) != 100 {
+		t.Fatalf("head length = %d, want 100", len(head))
+	}
+	for i := range head {
+		if head[i] != body[i] {
+			t.Fatalf("head[%d] = %d, want %d", i, head[i], body[i])
+		}
+	}
+	// A limit above the object size returns the whole object, not an error.
+	full, err := store.ReadHead(ctx, "objects/big.mp4", 1<<20)
+	if err != nil || len(full) != len(body) {
+		t.Fatalf("large-limit head = %d bytes, %v", len(full), err)
+	}
+	if _, err := store.ReadHead(ctx, "objects/big.mp4", 0); err == nil {
+		t.Fatal("zero limit accepted")
+	}
+	if _, err := store.ReadHead(ctx, "missing.mp4", 10); err == nil {
+		t.Fatal("missing object returned no error")
+	}
+	if _, err := store.ReadHead(ctx, "../escape.mp4", 10); err == nil {
+		t.Fatal("escaping key accepted")
+	}
+}
+
 func TestLocalStore_Join(t *testing.T) {
 	store := newLocal(t, 0)
 	ctx := context.Background()

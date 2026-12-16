@@ -3,29 +3,88 @@ package store
 // The statements below are the entire write/read surface of capability/assets.
 // Every placeholder is portable `?`; the dialect rebinds it to `$n`.
 const (
-	insertResourceSQL = `INSERT INTO resources
-	(id, user_id, kind, object_key, stored_bytes, ingest_mode, playback_status, playback_object_key, thumbnail_status, upload_key, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	resourceColumns = `id, user_id, kind, object_key, stored_bytes, ingest_mode,
+	playback_status, playback_object_key, thumbnail_status, upload_key, created_at,
+	storage_location, container, video_codec, audio_codec, width, height, duration_ms,
+	fast_start, needs_transcode, probed_at, probe_error`
 
-	selectResourceByIDSQL = `SELECT id, user_id, kind, object_key, stored_bytes, ingest_mode,
-	playback_status, playback_object_key, thumbnail_status, upload_key, created_at
+	insertResourceSQL = `INSERT INTO resources
+	(id, user_id, kind, object_key, stored_bytes, ingest_mode, playback_status, playback_object_key, thumbnail_status, upload_key, created_at, updated_at, storage_location)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+	selectResourceByIDSQL = `SELECT ` + resourceColumns + `
 	FROM resources WHERE user_id = ? AND id = ?`
 
-	selectResourceByUploadKeySQL = `SELECT id, user_id, kind, object_key, stored_bytes, ingest_mode,
-	playback_status, playback_object_key, thumbnail_status, upload_key, created_at
+	selectResourceByUploadKeySQL = `SELECT ` + resourceColumns + `
 	FROM resources WHERE user_id = ? AND upload_key = ?`
 
+	selectResourceForDeleteSQL = `SELECT user_id, stored_bytes FROM resources WHERE id = ?`
+
 	deleteResourceSQL = `DELETE FROM resources WHERE id = ?`
+
+	selectProbeCandidatesSQL = `SELECT ` + resourceColumns + `
+	FROM resources
+	WHERE kind IN ('video', 'image') AND probed_at = '' AND object_key <> ''
+	AND id > ? ORDER BY id LIMIT ?`
+
+	updateResourceProbeSQL = `UPDATE resources SET
+	container = ?, video_codec = ?, audio_codec = ?, width = ?, height = ?,
+	duration_ms = ?, fast_start = ?, needs_transcode = ?, probed_at = ?, probe_error = ?,
+	updated_at = ?
+	WHERE id = ?`
+
+	// switchResourceToObjectStorageSQL is a compare-and-swap on the local object
+	// key: a resource that was deleted, replaced or already switched is not
+	// touched. The playback copy only serves local resources.
+	switchResourceToObjectStorageSQL = `UPDATE resources SET
+	storage_location = 'object_storage', playback_status = 'none', playback_object_key = '',
+	updated_at = ?
+	WHERE id = ? AND user_id = ? AND storage_location = 'local' AND object_key = ?`
+
+	// localOffloadBytesSQL sums the outbox rows whose local copy still occupies
+	// disk: pending/failed copies waiting for transfer and done copies that are
+	// kept until their retention window ends. A removed row has no local copy.
+	localOffloadBytesSQL = `SELECT COALESCE(SUM(size), 0) FROM resource_offload_jobs
+	WHERE status IN ('pending', 'failed', 'done')`
+
+	// catalogReferencedSQL is the capability's own reference source: asset
+	// versions and their representations point at stored resources.
+	catalogReferencedSQL = `SELECT
+	(SELECT COUNT(*) FROM asset_versions WHERE resource_id = ?) +
+	(SELECT COUNT(*) FROM asset_representations WHERE resource_id = ?)`
 
 	upsertUsageSQL = `INSERT INTO user_storage_states (user_id, used_bytes, updated_at)
 	VALUES (?, ?, ?)
 	ON CONFLICT (user_id) DO UPDATE SET used_bytes = user_storage_states.used_bytes + ?, updated_at = ?`
 
+	// markOverLimitSQL starts the grace clock on the first over-limit state.
+	// The effective grant is granted_bytes when positive, else the finite
+	// default base grant: a missing or zero grant row is not unlimited.
 	markOverLimitSQL = `UPDATE user_storage_states SET over_limit_since = ?
 	WHERE user_id = ? AND over_limit_since IS NULL
-	  AND used_bytes > COALESCE((SELECT granted_bytes FROM user_storage_grants WHERE user_id = ?), 0)`
+	  AND used_bytes > COALESCE(
+	    (SELECT CASE WHEN granted_bytes > 0 THEN granted_bytes ELSE ? END FROM user_storage_grants WHERE user_id = ?),
+	    ?)`
+
+	// clearOverLimitSQL removes the grace clock once the account is back within
+	// its effective grant (a delete reclaimed bytes, or a grant was raised).
+	clearOverLimitSQL = `UPDATE user_storage_states SET over_limit_since = NULL, updated_at = ?
+	WHERE user_id = ? AND over_limit_since IS NOT NULL
+	  AND used_bytes <= COALESCE(
+	    (SELECT CASE WHEN granted_bytes > 0 THEN granted_bytes ELSE ? END FROM user_storage_grants WHERE user_id = ?),
+	    ?)`
+
+	// reclaimUsageSQL subtracts one deleted resource's bytes, clamping at zero
+	// so a row that was never committed cannot drive the counter negative.
+	reclaimUsageSQL = `UPDATE user_storage_states
+	SET used_bytes = CASE WHEN used_bytes >= ? THEN used_bytes - ? ELSE 0 END, updated_at = ?
+	WHERE user_id = ?`
 
 	selectOverSinceSQL = `SELECT COALESCE(over_limit_since, '') FROM user_storage_states WHERE user_id = ?`
+
+	upsertGrantSQL = `INSERT INTO user_storage_grants (user_id, granted_bytes, created_at, updated_at)
+	VALUES (?, ?, ?, ?)
+	ON CONFLICT (user_id) DO UPDATE SET granted_bytes = excluded.granted_bytes, updated_at = excluded.updated_at`
 
 	selectSessionSQL = `SELECT id, user_id, upload_key, total_size, chunk_size, status, parts_json, expires_at
 	FROM chunk_upload_sessions WHERE user_id = ? AND upload_key = ?`
@@ -36,6 +95,8 @@ const (
 
 	updateSessionPartsSQL = `UPDATE chunk_upload_sessions
 	SET parts_json = ?, status = ?, updated_at = ? WHERE id = ?`
+
+	deleteSessionSQL = `DELETE FROM chunk_upload_sessions WHERE id = ?`
 
 	countSessionsSQL = `SELECT COUNT(*) FROM chunk_upload_sessions
 	WHERE user_id = ? AND status = 'open' AND expires_at > ?`
@@ -72,8 +133,20 @@ const (
 	FROM resource_deletion_jobs WHERE lease_owner = ? ORDER BY next_attempt_at LIMIT ?`
 
 	insertOffloadJobSQL = `INSERT INTO resource_offload_jobs
-	(id, resource_id, user_id, local_path, status, attempts, lease_owner, lease_expires_at, next_attempt_at, last_error, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`
+	(id, resource_id, user_id, local_path, size, status, attempts, lease_owner, lease_expires_at, next_attempt_at, last_error, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
+	ON CONFLICT (resource_id) DO UPDATE SET
+	  id = excluded.id,
+	  user_id = excluded.user_id,
+	  local_path = excluded.local_path,
+	  size = excluded.size,
+	  status = excluded.status,
+	  attempts = excluded.attempts,
+	  lease_owner = '',
+	  lease_expires_at = NULL,
+	  next_attempt_at = excluded.next_attempt_at,
+	  last_error = excluded.last_error,
+	  updated_at = excluded.updated_at`
 
 	claimOffloadJobsSQL = `UPDATE resource_offload_jobs
 	SET lease_owner = ?, lease_expires_at = ?, updated_at = ?
@@ -100,17 +173,36 @@ const (
 	selectAssetSQL = `SELECT id, owner_user_id, folder_id, name, kind, status, created_at
 	FROM assets WHERE id = ?`
 
+	insertAssetFolderSQL = `INSERT INTO asset_folders (id, owner_user_id, parent_id, name, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?)`
+
 	selectAssetVersionSQL = `SELECT id, asset_id, version, resource_id, created_at
 	FROM asset_versions WHERE asset_id = ? AND version = ?`
+
+	selectAssetVersionByIDSQL = `SELECT id, asset_id, version, resource_id, created_at
+	FROM asset_versions WHERE id = ?`
+
+	nextAssetVersionSQL = `SELECT COALESCE(MAX(version), 0) FROM asset_versions WHERE asset_id = ?`
+
+	insertAssetVersionSQL = `INSERT INTO asset_versions (id, asset_id, version, resource_id, created_at)
+	VALUES (?, ?, ?, ?, ?)`
 
 	selectRepresentationsSQL = `SELECT id, asset_version_id, kind, resource_id, created_at
 	FROM asset_representations WHERE asset_version_id = ? ORDER BY kind, id`
 
+	insertAssetRepresentationSQL = `INSERT INTO asset_representations (id, asset_version_id, kind, resource_id, created_at)
+	VALUES (?, ?, ?, ?, ?)`
+
 	selectAssetFolderSQL = `SELECT id, owner_user_id, parent_id, name, created_at
 	FROM asset_folders WHERE id = ?`
 
-	insertReservationSQL = `INSERT INTO upload_reservations (id, user_id, size, day, expires_at, created_at)
-	VALUES (?, ?, ?, ?, ?, ?)`
+	insertReservationSQL = `INSERT INTO upload_reservations (id, user_id, size, day, upload_key, expires_at, created_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?)`
+
+	selectReservationSQL = `SELECT id, user_id, size, day, upload_key, expires_at, created_at
+	FROM upload_reservations WHERE user_id = ? AND upload_key = ?`
+
+	deleteReservationSQL = `DELETE FROM upload_reservations WHERE user_id = ? AND upload_key = ?`
 
 	selectUsageSQL = `SELECT
 	COALESCE(SUM(CASE WHEN expires_at > ? THEN size ELSE 0 END), 0),

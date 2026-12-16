@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -20,7 +21,10 @@ import (
 
 	"bashart/backend/assembly"
 	"bashart/backend/cmd/server/infra"
+	"bashart/backend/foundation/clock"
+	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/outbound"
+	"bashart/backend/migrations"
 )
 
 func main() {
@@ -37,6 +41,22 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if err := requireStableKeys(os.Getenv); err != nil {
+		return err
+	}
+	// The configured timezone is the business-day boundary used by maintenance
+	// reconciliation. LoadConfig already validated the name; Zone resolves it
+	// without a silent fallback.
+	location, err := clock.Zone(cfg.Timezone, infra.DefaultTimezone)
+	if err != nil {
+		return fmt.Errorf("timezone wiring: %w", err)
+	}
+	// Mail is built before anything else: an invalid SMTP block must stop the
+	// process instead of surfacing as a 503 on the first verification code.
+	mailSender, err := newMailSender(cfg.SMTP)
+	if err != nil {
+		return fmt.Errorf("smtp wiring: %w", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -49,6 +69,12 @@ func run() error {
 			log.Printf("server: close database: %v", err)
 		}
 	}()
+
+	// The schema must exist before any store is built or any request is served.
+	// The dialect is the one configuration selected, not a hard-coded default.
+	if err := applyMigrations(ctx, db, cfg.Database.Driver); err != nil {
+		return err
+	}
 
 	redisClient, err := infra.NewRESPClientFromConfig(cfg.Redis)
 	if err != nil {
@@ -97,10 +123,32 @@ func run() error {
 			GrantKeys:         grantKeys("BASHART_GRANT_KEYS"),
 			AcceptedGrantKeys: grantKeys("BASHART_ACCEPTED_GRANT_KEYS"),
 			Outbound:          outboundClient,
+			MailSender:        mailSender,
+		},
+		Billing: assembly.BillingDeps{
+			Provider: cfg.BillingProvider,
+			// Billing clocks come from BASHART_BILLING_*; the resolver still
+			// overlays the live auto_refund_enabled policysettings switch.
+			Thresholds: assembly.BillingThresholdsFromDurations(cfg.BillingReviewStaleAfter, cfg.BillingAutoRefundCutoff),
+			Location:   location,
 		},
 	})
 	if err != nil {
 		return err
+	}
+
+	// Maintenance starts with the graph and stops before the DB/Redis defers
+	// run: Run cancels every job on ctx and waits for all job goroutines.
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	stopMaintenance, err := startMaintenance(runCtx, graph, assembly.MaintenanceDeps{
+		KV:       kvAdapter{redis: redis},
+		Now:      time.Now,
+		Location: location,
+		NewID:    randomID,
+	})
+	if err != nil {
+		return fmt.Errorf("maintenance wiring: %w", err)
 	}
 
 	server := &http.Server{
@@ -117,21 +165,140 @@ func run() error {
 		errCh <- server.ListenAndServe()
 	}()
 
+	var listenErr error
 	select {
 	case <-ctx.Done():
 		log.Print("server: shutdown signal received")
 	case serveErr := <-errCh:
 		if !errors.Is(serveErr, http.ErrServerClosed) {
-			return fmt.Errorf("listen: %w", serveErr)
+			listenErr = fmt.Errorf("listen: %w", serveErr)
 		}
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("shutdown: %w", err)
+	// Maintenance gets its own bounded wait: it must be stopped before main
+	// returns, because the deferred DB and Redis closes run right after it.
+	maintenanceCtx, cancelMaintenance := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancelMaintenance()
+	if listenErr == nil {
+		// HTTP drains first; the maintenance context was already cancelled with
+		// the signal, so its goroutines wind down while Shutdown waits.
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			if stopErr := stopMaintenance(maintenanceCtx); stopErr != nil {
+				log.Printf("server: WARNING maintenance stop: %v", stopErr)
+			}
+			return fmt.Errorf("shutdown: %w", err)
+		}
+	}
+	if err := stopMaintenance(maintenanceCtx); err != nil {
+		log.Printf("server: WARNING maintenance did not stop before the shutdown timeout: %v", err)
+	}
+	return listenErr
+}
+
+// requireStableKeys refuses to start with the old per-process random fallbacks.
+// Worker-grant HMAC keys and the resource-descriptor key are shared state:
+// different instances (or a restart) must agree on them, so production always
+// supplies valid material. AcceptedGrantKeys is optional (it only validates a
+// retired key while rotating), but when present every entry must be valid.
+func requireStableKeys(lookup func(string) string) error {
+	if err := validateGrantKeyEnv(strings.TrimSpace(lookup("BASHART_GRANT_KEYS")), true); err != nil {
+		return fmt.Errorf("%w: BASHART_GRANT_KEYS %v", infra.ErrInvalidConfig, err)
+	}
+	if err := validateGrantKeyEnv(strings.TrimSpace(lookup("BASHART_ACCEPTED_GRANT_KEYS")), false); err != nil {
+		return fmt.Errorf("%w: BASHART_ACCEPTED_GRANT_KEYS %v", infra.ErrInvalidConfig, err)
+	}
+	rawDescriptor := strings.TrimSpace(lookup("BASHART_DESCRIPTOR_KEY"))
+	if rawDescriptor == "" {
+		return fmt.Errorf("%w: BASHART_DESCRIPTOR_KEY is required (64 hex characters)", infra.ErrInvalidConfig)
+	}
+	key, err := hex.DecodeString(rawDescriptor)
+	if err != nil || len(key) != 32 {
+		return fmt.Errorf("%w: BASHART_DESCRIPTOR_KEY must be 64 hex characters", infra.ErrInvalidConfig)
 	}
 	return nil
+}
+
+func validateGrantKeyEnv(raw string, required bool) error {
+	if raw == "" {
+		if required {
+			return fmt.Errorf("is required (comma-separated hex keys of at least 32 bytes)")
+		}
+		return nil
+	}
+	keys := 0
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		key, err := hex.DecodeString(part)
+		if err != nil || len(key) < 32 {
+			return fmt.Errorf("entry must be hex of at least 32 bytes")
+		}
+		keys++
+	}
+	if keys == 0 {
+		return fmt.Errorf("must contain at least one key")
+	}
+	return nil
+}
+
+// startMaintenance constructs the runtime and starts its job goroutines on a
+// context derived from ctx. The returned function cancels the runtime and waits
+// for Run to return (all job goroutines stopped), bounded by waitCtx.
+func startMaintenance(ctx context.Context, graph *assembly.Slice1, deps assembly.MaintenanceDeps) (func(context.Context) error, error) {
+	runtime, err := assembly.NewMaintenance(graph, deps)
+	if err != nil {
+		return nil, err
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runtime.Run(runCtx)
+	}()
+	return func(waitCtx context.Context) error {
+		cancel()
+		select {
+		case <-done:
+			return nil
+		case <-waitCtx.Done():
+			return waitCtx.Err()
+		}
+	}, nil
+}
+
+// randomID mints the UUIDv7 that names the maintenance runtime instance.
+func randomID() (string, error) {
+	generator, err := id.New(id.Deps{Now: time.Now, Rand: rand.Reader})
+	if err != nil {
+		return "", err
+	}
+	return generator.UUIDv7()
+}
+
+// newMailSender turns the SMTP configuration into the IdentityDeps.MailSender
+// port. An unconfigured block yields (nil, nil): identity then keeps its
+// fail-closed 503 path. A configured block yields the adapter's Send method.
+func newMailSender(cfg infra.SMTPConfig) (func(ctx context.Context, to, subject, body string) error, error) {
+	mailer, err := infra.NewSMTPMailer(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if mailer == nil {
+		return nil, nil
+	}
+	return mailer.Send, nil
+}
+
+// applyMigrations is the boot-time schema step: every pending embedded
+// migration is applied (or confirmed applied) before the graph is built. It is
+// a named helper so the startup test exercises the same call main makes, with
+// the dialect taken straight from cfg.Database.Driver.
+func applyMigrations(ctx context.Context, db *sql.DB, dialect string) error {
+	return migrations.ApplyDialect(ctx, db, dialect)
 }
 
 // kvAdapter is the rename layer between the process Redis adapter and the

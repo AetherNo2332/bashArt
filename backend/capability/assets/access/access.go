@@ -1,6 +1,11 @@
 // Package access owns one invariant: a read URL is signed once per window and
 // the storage coordinates it carries are sealed, never readable or forgeable by
-// the client. It also owns the three-level object-storage setting fallback.
+// the client. It also owns the object-storage setting fallback.
+//
+// D12 (Slice 1): there is no user storage-history source, so the fallback is
+// StorageSetting -> System. The old middle (user history) level is deleted from
+// this package rather than left as a lookup that could only answer "not
+// configured".
 package access
 
 import (
@@ -27,12 +32,11 @@ type Descriptor struct {
 	ExpiresAt  time.Time
 }
 
-// Deps is the subpackage's complete dependency statement. The three setting
+// Deps is the subpackage's complete dependency statement. The two setting
 // lookups are injected functions because the levels live in other capabilities.
 type Deps struct {
 	Resources      resources
 	StorageSetting func(ctx context.Context, id string) (bucket, endpoint, cdn string, ok bool, err error)
-	UserHistory    func(ctx context.Context, userID string) (bucket, endpoint, cdn string, ok bool, err error)
 	System         func(ctx context.Context) (bucket, endpoint, cdn string, ok bool, err error)
 	Now            func() time.Time
 	SealKey        []byte
@@ -44,7 +48,6 @@ type Deps struct {
 type T struct {
 	resources      resources
 	storageSetting func(ctx context.Context, id string) (bucket, endpoint, cdn string, ok bool, err error)
-	userHistory    func(ctx context.Context, userID string) (bucket, endpoint, cdn string, ok bool, err error)
 	system         func(ctx context.Context) (bucket, endpoint, cdn string, ok bool, err error)
 	now            func() time.Time
 	sealKey        []byte
@@ -57,8 +60,8 @@ func New(deps Deps) (*T, error) {
 	if deps.Resources == nil {
 		return nil, fmt.Errorf("%w: access needs Resources", api.ErrInvalidInput)
 	}
-	if deps.StorageSetting == nil || deps.UserHistory == nil || deps.System == nil {
-		return nil, fmt.Errorf("%w: access needs the three storage setting lookups", api.ErrInvalidInput)
+	if deps.StorageSetting == nil || deps.System == nil {
+		return nil, fmt.Errorf("%w: access needs the StorageSetting and System lookups", api.ErrInvalidInput)
 	}
 	if deps.Now == nil {
 		return nil, fmt.Errorf("%w: access needs Now", api.ErrInvalidInput)
@@ -77,7 +80,6 @@ func New(deps Deps) (*T, error) {
 	return &T{
 		resources:      deps.Resources,
 		storageSetting: deps.StorageSetting,
-		userHistory:    deps.UserHistory,
 		system:         deps.System,
 		now:            deps.Now,
 		sealKey:        append([]byte{}, deps.SealKey...),
@@ -162,8 +164,8 @@ func (t *T) Open(token string) (Descriptor, error) {
 	}, nil
 }
 
-// resolve runs the three-level fallback: storage setting, then the user's
-// history, then the system default.
+// resolve runs the Slice 1 fallback: the storage setting first, then the system
+// default. The user-history middle level is intentionally absent (D12).
 func (t *T) resolve(ctx context.Context, userID string) (internal.Setting, error) {
 	var levels [3]internal.Setting
 	bucket, endpoint, cdn, ok, err := t.storageSetting(ctx, "")
@@ -173,13 +175,6 @@ func (t *T) resolve(ctx context.Context, userID string) (internal.Setting, error
 	if ok {
 		levels[0] = internal.Setting{Bucket: bucket, Endpoint: endpoint, CDNBaseURL: cdn}
 	}
-	bucket, endpoint, cdn, ok, err = t.userHistory(ctx, userID)
-	if err != nil {
-		return internal.Setting{}, internal.StoreError(err)
-	}
-	if ok {
-		levels[1] = internal.Setting{Bucket: bucket, Endpoint: endpoint, CDNBaseURL: cdn}
-	}
 	bucket, endpoint, cdn, ok, err = t.system(ctx)
 	if err != nil {
 		return internal.Setting{}, internal.StoreError(err)
@@ -187,6 +182,7 @@ func (t *T) resolve(ctx context.Context, userID string) (internal.Setting, error
 	if ok {
 		levels[2] = internal.Setting{Bucket: bucket, Endpoint: endpoint, CDNBaseURL: cdn}
 	}
+	// levels[1] stays empty: D12 dropped the user storage-history level.
 	return internal.Resolve(levels[0], levels[1], levels[2])
 }
 

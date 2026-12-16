@@ -86,6 +86,7 @@ func TestInsert_UsesReboundSQLAndAllColumns(t *testing.T) {
 	err = s.Insert(context.Background(), api.Entry{
 		ID: "id-1", ActorUserID: "admin", Action: "user.suspend",
 		TargetType: "user", TargetID: "u9", Summary: "s",
+		Reason: "operator note", RequestID: "req-1", TraceID: "trace-1",
 		Metadata: map[string]string{"request_id": "r1"}, CreatedAt: at,
 	})
 	if err != nil {
@@ -94,11 +95,11 @@ func TestInsert_UsesReboundSQLAndAllColumns(t *testing.T) {
 	if len(db.execs) != 1 {
 		t.Fatalf("execs = %d", len(db.execs))
 	}
-	if !strings.Contains(db.execs[0], "$8") || strings.Contains(db.execs[0], "?") {
+	if !strings.Contains(db.execs[0], "$11") || strings.Contains(db.execs[0], "?") {
 		t.Fatalf("statement not rebound: %s", db.execs[0])
 	}
 	args := db.execArgs[0]
-	if len(args) != 8 {
+	if len(args) != 11 {
 		t.Fatalf("args = %d", len(args))
 	}
 	if args[0] != "id-1" || args[1] != "admin" || args[3] != "user" || args[7] != "2026-12-14T10:00:00.000000000Z" {
@@ -106,6 +107,9 @@ func TestInsert_UsesReboundSQLAndAllColumns(t *testing.T) {
 	}
 	if args[6] != `{"request_id":"r1"}` {
 		t.Fatalf("metadata = %v", args[6])
+	}
+	if args[8] != "operator note" || args[9] != "req-1" || args[10] != "trace-1" {
+		t.Fatalf("correlation args = %#v", args[8:])
 	}
 }
 
@@ -126,7 +130,7 @@ func TestPage_ReturnsEntriesAndTotal(t *testing.T) {
 		func() (Rows, error) { return &fakeRows{data: [][]any{{int64(2)}}}, nil },
 		func() (Rows, error) {
 			return &fakeRows{data: [][]any{
-				{"id-1", "admin", "user.suspend", "user", "u9", "s", `{"request_id":"r1"}`, at.Format(time.RFC3339Nano)},
+				{"id-1", "admin", "user.suspend", "user", "u9", "s", `{"request_id":"r1"}`, at.Format(time.RFC3339Nano), "why", "req-1", "trace-1"},
 			}}, nil
 		},
 	}}
@@ -140,6 +144,9 @@ func TestPage_ReturnsEntriesAndTotal(t *testing.T) {
 	}
 	if entries[0].Metadata["request_id"] != "r1" || !entries[0].CreatedAt.Equal(at) {
 		t.Fatalf("row = %+v", entries[0])
+	}
+	if entries[0].Reason != "why" || entries[0].RequestID != "req-1" || entries[0].TraceID != "trace-1" {
+		t.Fatalf("correlation columns not scanned: %+v", entries[0])
 	}
 	if strings.Contains(db.queries[1], "$") {
 		t.Fatalf("sqlite statement rebound: %s", db.queries[1])
@@ -156,7 +163,7 @@ func TestPage_PropagatesScanAndQueryErrors(t *testing.T) {
 	db := &fakeDB{script: []func() (Rows, error){
 		func() (Rows, error) { return &fakeRows{data: [][]any{{int64(1)}}}, nil },
 		func() (Rows, error) {
-			return &fakeRows{data: [][]any{{"id", "a", "x", "user", "", "", "{bad", time.Now().UTC().Format(time.RFC3339Nano)}}}, nil
+			return &fakeRows{data: [][]any{{"id", "a", "x", "user", "", "", "{bad", time.Now().UTC().Format(time.RFC3339Nano), "", "", ""}}}, nil
 		},
 	}}
 	s, _ := New(Deps{DB: db})

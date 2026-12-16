@@ -234,6 +234,9 @@ func TestCreateFirstAdmin_AdvisoryLockIsPostgresOnly(t *testing.T) {
 	if !strings.Contains(postgres.tx.execs[0], "pg_advisory_xact_lock") {
 		t.Fatalf("postgres branch lost the advisory lock: %s", postgres.tx.execs[0])
 	}
+	if !strings.Contains(postgres.tx.execs[0], "$1") || strings.Contains(postgres.tx.execs[0], "?") {
+		t.Fatalf("postgres advisory lock is not rebound: %s", postgres.tx.execs[0])
+	}
 	if !strings.Contains(postgres.tx.execs[1], "NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')") {
 		t.Fatalf("postgres branch lost the conditional insert: %s", postgres.tx.execs[1])
 	}
@@ -264,7 +267,8 @@ func TestCreateFirstAdmin_AdvisoryLockIsPostgresOnly(t *testing.T) {
 func TestUpdate_RevokesSessionsInTheSameTransaction(t *testing.T) {
 	db := &fakeDB{affected: []int64{1, 3}}
 	s := newStore(t, db, Postgres)
-	revoked, err := s.Update(context.Background(), api.User{ID: "u1", Username: "alice", Role: "user", Status: "active", CreatedAt: now, UpdatedAt: now}, true)
+	user := api.User{ID: "u1", Username: "alice", Role: "user", Status: "active", CreatedAt: now, UpdatedAt: now}
+	revoked, err := s.Update(context.Background(), user, user, true)
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -282,7 +286,8 @@ func TestUpdate_RevokesSessionsInTheSameTransaction(t *testing.T) {
 func TestUpdate_WithoutRevokeLeavesSessionsAlone(t *testing.T) {
 	db := &fakeDB{affected: []int64{1}}
 	s := newStore(t, db, SQLite)
-	revoked, err := s.Update(context.Background(), api.User{ID: "u1", UpdatedAt: now}, false)
+	user := api.User{ID: "u1", UpdatedAt: now}
+	revoked, err := s.Update(context.Background(), user, user, false)
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -294,8 +299,34 @@ func TestUpdate_WithoutRevokeLeavesSessionsAlone(t *testing.T) {
 func TestUpdate_MissingAccountIsUnauthenticated(t *testing.T) {
 	db := &fakeDB{affected: []int64{0}}
 	s := newStore(t, db, SQLite)
-	if _, err := s.Update(context.Background(), api.User{ID: "ghost", UpdatedAt: now}, true); !errors.Is(err, api.ErrUnauthenticated) {
+	ghost := api.User{ID: "ghost", UpdatedAt: now}
+	if _, err := s.Update(context.Background(), ghost, ghost, true); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("missing account update = %v", err)
+	}
+}
+
+// TestUpdate_StaleSnapshotIsConflict pins the CAS classification: when the row
+// still exists but its credential snapshot moved, the write is refused with
+// api.ErrConflict (not "missing account"), and nothing is deleted.
+func TestUpdate_StaleSnapshotIsConflict(t *testing.T) {
+	db := &fakeDB{
+		affected: []int64{0},
+		rowsScript: []func() (Rows, error){
+			func() (Rows, error) { return &fakeRows{data: [][]any{{int64(1)}}}, nil },
+		},
+	}
+	s := newStore(t, db, Postgres)
+	snapshot := api.User{ID: "u1", Status: "active", Email: "alice@example.com", PasswordHash: "old"}
+	stale := snapshot
+	stale.PasswordHash = "new"
+	if _, err := s.Update(context.Background(), stale, snapshot, true); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("stale update = %v, want ErrConflict", err)
+	}
+	if len(db.tx.execs) != 2 {
+		t.Fatalf("statements = %d, want the guarded UPDATE plus the existence read", len(db.tx.execs))
+	}
+	if !strings.Contains(db.tx.execs[0], "WHERE id = $18 AND status = $19 AND email = $20 AND password_hash = $21") {
+		t.Fatalf("update is not guarded by the credential snapshot: %s", db.tx.execs[0])
 	}
 }
 
@@ -305,6 +336,7 @@ func TestIssue_LocksTheAccountRowBeforeInserting(t *testing.T) {
 	err := s.Issue(context.Background(), api.Session{
 		ID: "s1", UserID: "u1", TokenHash: "hash", ExpiresAt: now.Add(time.Hour),
 		CreatedAt: now, UpdatedAt: now,
+		User: api.User{Status: "active", Email: "alice@example.com", PasswordHash: "hash"},
 	})
 	if err != nil {
 		t.Fatalf("issue: %v", err)
@@ -323,7 +355,8 @@ func TestIssue_LocksTheAccountRowBeforeInserting(t *testing.T) {
 func TestIssue_RefusesToMintASessionForAGhost(t *testing.T) {
 	db := &fakeDB{affected: []int64{0}}
 	s := newStore(t, db, SQLite)
-	err := s.Issue(context.Background(), api.Session{ID: "s1", UserID: "ghost", TokenHash: "h", CreatedAt: now, UpdatedAt: now})
+	err := s.Issue(context.Background(), api.Session{ID: "s1", UserID: "ghost", TokenHash: "h", CreatedAt: now, UpdatedAt: now,
+		User: api.User{Status: "active"}})
 	if !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("ghost session = %v", err)
 	}
@@ -369,7 +402,7 @@ func TestConsumeState_IsSingleUse(t *testing.T) {
 		rowsScript: []func() (Rows, error){
 			func() (Rows, error) {
 				return &fakeRows{data: [][]any{{
-					"st1", "oidc", "hash", "verifier", "u1", "", "/next", int64(1),
+					"st1", "oidc", "hash", "verifier", "nonce-1", "u1", "", "/next", int64(1),
 					"2026-12-14T12:10:00.000Z", "2026-12-14T12:00:01.000Z", "2026-12-14T12:00:00.000Z",
 				}}}, nil
 			},
@@ -382,6 +415,9 @@ func TestConsumeState_IsSingleUse(t *testing.T) {
 	}
 	if !state.AcceptedTerms || state.CodeVerifier != "verifier" {
 		t.Fatalf("state = %+v", state)
+	}
+	if state.Nonce != "nonce-1" {
+		t.Fatalf("state nonce = %q, want nonce-1", state.Nonce)
 	}
 	if !strings.Contains(db.execs[0], "used_at IS NULL") {
 		t.Fatalf("consume is not guarded: %s", db.execs[0])

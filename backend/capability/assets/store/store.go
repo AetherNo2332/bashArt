@@ -13,6 +13,7 @@ import (
 
 	"bashart/backend/capability/assets/api"
 	"bashart/backend/capability/assets/store/internal/query"
+	"bashart/backend/foundation/tx"
 )
 
 // Dialect selects SQL placeholder and literal rules.
@@ -23,19 +24,27 @@ const (
 	SQLite   Dialect = "sqlite"
 )
 
-// Rows is the narrow read port (satisfied by *sql.Rows).
-type Rows interface {
-	Next() bool
-	Scan(dest ...any) error
-	Err() error
-	Close() error
-}
+// Rows is the neutral row cursor (satisfied by *sql.Rows).
+type Rows = tx.Rows
 
-// DB is the narrow persistence port. A fake with two methods can exercise every
-// SQL branch of this package.
+// DB is the narrow persistence port. A fake can exercise every SQL branch of
+// this package; only real transactions (CommitResource, DeleteResourceRow,
+// Grant) need Begin.
 type DB interface {
 	Exec(ctx context.Context, statement string, args ...any) (int64, error)
 	Query(ctx context.Context, statement string, args ...any) (Rows, error)
+	Begin(ctx context.Context) (Tx, error)
+}
+
+// Tx is one transaction on the same statement vocabulary as DB. Transaction
+// tokens live only in store/: a capability invariant is expressed as one atomic
+// store call (CommitResource, DeleteResourceRow, Grant), never as a
+// Begin/Commit sequence in domain code.
+type Tx interface {
+	Exec(ctx context.Context, statement string, args ...any) (int64, error)
+	Query(ctx context.Context, statement string, args ...any) (Rows, error)
+	Commit() error
+	Rollback() error
 }
 
 // Deps is the store's complete dependency statement.
@@ -82,6 +91,27 @@ func (s *S) rows(ctx context.Context, statement string, args ...any) (Rows, erro
 	return s.db.Query(ctx, query.Rebind(statement, string(s.dialect)), args...)
 }
 
+// inTx runs fn inside one transaction: rollback on error, commit on success.
+func (s *S) inTx(ctx context.Context, fn func(tx Tx) error) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *S) txExec(ctx context.Context, tx Tx, statement string, args ...any) (int64, error) {
+	return tx.Exec(ctx, query.Rebind(statement, string(s.dialect)), args...)
+}
+
+func (s *S) txRows(ctx context.Context, tx Tx, statement string, args ...any) (Rows, error) {
+	return tx.Query(ctx, query.Rebind(statement, string(s.dialect)), args...)
+}
+
 // nullableTS writes a NULL for the zero time (lease columns are nullable).
 func nullableTS(t time.Time) any {
 	if t.IsZero() {
@@ -92,12 +122,29 @@ func nullableTS(t time.Time) any {
 
 // ---------------------------------------------------------------- resources
 
+// Storage location values stored in resources.storage_location. The root assets
+// package exports the same values (StorageLocationLocal / StorageLocationObject);
+// store repeats the literals so the persistence adapter stays a leaf.
+const (
+	storageLocationLocal         = "local"
+	storageLocationObjectStorage = "object_storage"
+)
+
+// locationOf normalises the location of a resource being inserted: a zero value
+// is the local store, the location every ingest path starts in.
+func locationOf(location string) string {
+	if location == "" {
+		return storageLocationLocal
+	}
+	return location
+}
+
 // InsertResource appends one resource row.
 func (s *S) InsertResource(ctx context.Context, r api.Resource) error {
 	_, err := s.exec(ctx, insertResourceSQL,
 		r.ID, r.UserID, r.Kind, r.ObjectKey, r.StoredBytes, r.IngestMode,
 		r.PlaybackStatus, r.PlaybackObjectKey, "", r.UploadKey,
-		query.Timestamp(r.CreatedAt), query.Timestamp(r.CreatedAt),
+		query.Timestamp(r.CreatedAt), query.Timestamp(r.CreatedAt), locationOf(r.StorageLocation),
 	)
 	return err
 }
@@ -127,20 +174,116 @@ func (s *S) oneResource(ctx context.Context, statement string, args ...any) (api
 	return scanResource(rows)
 }
 
-// DeleteResourceRow removes one resource row.
+// DeleteResourceRow removes one resource row and reclaims its stored bytes in
+// the same transaction. When the account is back within its effective grant the
+// over-limit clock is cleared, so a user who deletes files can write again. A
+// missing row (already deleted, or a retried outbox job) is a no-op and never
+// reclaims twice.
 func (s *S) DeleteResourceRow(ctx context.Context, resourceID string) error {
-	_, err := s.exec(ctx, deleteResourceSQL, resourceID)
-	return err
+	return s.DeleteResourceRowThen(ctx, resourceID, nil)
+}
+
+// DeleteResourceRowThen is DeleteResourceRow with a governance callback run as
+// the last step of the same transaction, and only when a row was actually
+// deleted. A missing row — already deleted, or a retried outbox job — is a
+// no-op that never calls the callback, so a retry cannot write a second audit
+// row. A callback error rolls the row deletion and the usage reclaim back.
+func (s *S) DeleteResourceRowThen(ctx context.Context, resourceID string, then func(tx.Tx) error) error {
+	return s.inTx(ctx, func(tx Tx) error {
+		rows, err := s.txRows(ctx, tx, selectResourceForDeleteSQL, resourceID)
+		if err != nil {
+			return err
+		}
+		var (
+			userID string
+			stored int64
+			found  bool
+		)
+		if rows.Next() {
+			if err := rows.Scan(&userID, &stored); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			found = true
+		}
+		scanErr := rows.Err()
+		if closeErr := rows.Close(); scanErr == nil {
+			scanErr = closeErr
+		}
+		if scanErr != nil {
+			return scanErr
+		}
+		if !found {
+			return nil
+		}
+		deleted, err := s.txExec(ctx, tx, deleteResourceSQL, resourceID)
+		if err != nil {
+			return err
+		}
+		if deleted == 0 {
+			// A concurrent deleter removed the row between our read and this
+			// delete: it owns the reclaim, so this transaction must not subtract
+			// the bytes a second time.
+			return nil
+		}
+		ts := query.Timestamp(s.now())
+		if _, err := s.txExec(ctx, tx, reclaimUsageSQL, stored, stored, ts, userID); err != nil {
+			return err
+		}
+		if _, err := s.txExec(ctx, tx, clearOverLimitSQL, ts, userID, api.DefaultStorageGrantBytes, userID, api.DefaultStorageGrantBytes); err != nil {
+			return err
+		}
+		if then != nil {
+			return then(tx)
+		}
+		return nil
+	})
+}
+
+// CommitResource is the single atomic registration commit: the resource row,
+// the used_bytes increment, the over-limit clock and the consumption of the
+// upload's reservation land together or not at all. A unique
+// (user_id, upload_key) conflict rolls the whole transaction back, so the loser
+// of a concurrent registration can read the winner's row without double
+// charging usage or leaving the reservation consumed.
+func (s *S) CommitResource(ctx context.Context, r api.Resource, now time.Time) error {
+	ts := query.Timestamp(now)
+	return s.inTx(ctx, func(tx Tx) error {
+		if _, err := s.txExec(ctx, tx, insertResourceSQL,
+			r.ID, r.UserID, r.Kind, r.ObjectKey, r.StoredBytes, r.IngestMode,
+			r.PlaybackStatus, r.PlaybackObjectKey, "", r.UploadKey, ts, ts, locationOf(r.StorageLocation)); err != nil {
+			return err
+		}
+		if _, err := s.txExec(ctx, tx, upsertUsageSQL, r.UserID, r.StoredBytes, ts, r.StoredBytes, ts); err != nil {
+			return err
+		}
+		if _, err := s.txExec(ctx, tx, markOverLimitSQL, ts, r.UserID, api.DefaultStorageGrantBytes, r.UserID, api.DefaultStorageGrantBytes); err != nil {
+			return err
+		}
+		// A commit can also bring the account back within a raised grant with a
+		// stale clock; clear it under the same rule the delete path uses.
+		if _, err := s.txExec(ctx, tx, clearOverLimitSQL, ts, r.UserID, api.DefaultStorageGrantBytes, r.UserID, api.DefaultStorageGrantBytes); err != nil {
+			return err
+		}
+		if r.UploadKey != "" {
+			if _, err := s.txExec(ctx, tx, deleteReservationSQL, r.UserID, r.UploadKey); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // CommitUsage moves the account's used counter and starts the over-limit clock
-// on the first breach.
+// on the first breach. It is the primitive without a resource row (kept for
+// callers that already own the transaction boundary); registration uses
+// CommitResource so the row and the counter can never diverge.
 func (s *S) CommitUsage(ctx context.Context, userID string, size int64, now time.Time) (time.Time, error) {
 	ts := query.Timestamp(now)
 	if _, err := s.exec(ctx, upsertUsageSQL, userID, size, ts, size, ts); err != nil {
 		return time.Time{}, err
 	}
-	if _, err := s.exec(ctx, markOverLimitSQL, ts, userID, userID); err != nil {
+	if _, err := s.exec(ctx, markOverLimitSQL, ts, userID, api.DefaultStorageGrantBytes, userID, api.DefaultStorageGrantBytes); err != nil {
 		return time.Time{}, err
 	}
 	rows, err := s.rows(ctx, selectOverSinceSQL, userID)
@@ -156,6 +299,110 @@ func (s *S) CommitUsage(ctx context.Context, userID string, size int64, now time
 		return time.Time{}, err
 	}
 	return query.ParseTimestamp(raw)
+}
+
+// UpdateResourceProbe writes one probe verdict back to the resource row. The
+// row must still exist: a resource deleted while its bytes were being probed is
+// reported as ErrNotFound so the backfill does not count it as updated.
+func (s *S) UpdateResourceProbe(ctx context.Context, r api.Resource) error {
+	updated, err := s.exec(ctx, updateResourceProbeSQL,
+		r.Container, r.VideoCodec, r.AudioCodec, r.Width, r.Height, r.DurationMillis,
+		boolInt(r.FastStart), boolInt(r.NeedsTranscode),
+		query.Timestamp(r.ProbedAt), r.ProbeError, query.Timestamp(s.now()), r.ID,
+	)
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		return api.ErrNotFound
+	}
+	return nil
+}
+
+// ListProbeCandidates returns up to limit video/image resources (ordered by id,
+// strictly after afterID) whose bytes were never probed (probed_at is empty) and
+// whose object key is known.
+func (s *S) ListProbeCandidates(ctx context.Context, afterID string, limit int) ([]api.Resource, error) {
+	rows, err := s.rows(ctx, selectProbeCandidatesSQL, afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.Resource
+	for rows.Next() {
+		r, err := scanResource(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// SwitchResourceToObjectStorage switches a local resource to object storage only
+// when the row still points at expectedObjectKey. It drops the local-only
+// playback copy, mirroring the rule that a remote video is played from its
+// original object. A false result means the row was deleted, replaced or already
+// switched, and the caller must not pretend the local copy became remote.
+func (s *S) SwitchResourceToObjectStorage(ctx context.Context, userID, resourceID, expectedObjectKey string, now time.Time) (bool, error) {
+	updated, err := s.exec(ctx, switchResourceToObjectStorageSQL,
+		query.Timestamp(now), resourceID, userID, expectedObjectKey,
+	)
+	if err != nil {
+		return false, err
+	}
+	return updated == 1, nil
+}
+
+// LocalOffloadBytes sums the sizes of the outbox rows that still own a local
+// copy on disk. It is the fallback budget's used figure.
+func (s *S) LocalOffloadBytes(ctx context.Context) (int64, error) {
+	rows, err := s.rows(ctx, localOffloadBytesSQL)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return 0, err
+		}
+		return 0, nil
+	}
+	var total int64
+	if err := rows.Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+// CatalogReferenced reports whether any asset version or representation still
+// points at the resource.
+func (s *S) CatalogReferenced(ctx context.Context, resourceID string) (bool, error) {
+	rows, err := s.rows(ctx, catalogReferencedSQL, resourceID, resourceID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	var count int
+	if err := rows.Scan(&count); err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// boolInt stores a boolean verdict as the portable 0/1 integer column value
+// (Postgres INTEGER does not accept a bool bind).
+func boolInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 // ----------------------------------------------------------------- sessions
@@ -182,11 +429,12 @@ func (s *S) Session(ctx context.Context, userID, uploadKey string) (api.ChunkSta
 		&state.ChunkSize, &state.Status, &partsRaw, &expires); err != nil {
 		return api.ChunkState{}, err
 	}
-	parts, received, err := query.DecodeParts(partsRaw)
+	parts, sizes, received, err := query.DecodeParts(partsRaw)
 	if err != nil {
 		return api.ChunkState{}, err
 	}
 	state.Parts = parts
+	state.PartSizes = sizes
 	state.ReceivedBytes = received
 	state.ExpiresAt, err = query.ParseTimestamp(expires)
 	if err != nil {
@@ -198,7 +446,7 @@ func (s *S) Session(ctx context.Context, userID, uploadKey string) (api.ChunkSta
 // InsertSession appends one chunk session. The session row is born now; only its
 // expiry belongs to the caller.
 func (s *S) InsertSession(ctx context.Context, state api.ChunkState) error {
-	parts, err := query.PartsJSON(state.Parts, state.ReceivedBytes)
+	parts, err := query.PartsJSON(state.Parts, state.PartSizes, state.ReceivedBytes)
 	if err != nil {
 		return err
 	}
@@ -210,9 +458,10 @@ func (s *S) InsertSession(ctx context.Context, state api.ChunkState) error {
 	return err
 }
 
-// UpdateSessionParts rewrites the parts document and the status.
-func (s *S) UpdateSessionParts(ctx context.Context, sessionID string, parts []int32, receivedBytes int64, status string, now time.Time) error {
-	doc, err := query.PartsJSON(parts, receivedBytes)
+// UpdateSessionParts rewrites the parts document (indices and per-part sizes)
+// and the status.
+func (s *S) UpdateSessionParts(ctx context.Context, sessionID string, parts []int32, partSizes map[int32]int64, receivedBytes int64, status string, now time.Time) error {
+	doc, err := query.PartsJSON(parts, partSizes, receivedBytes)
 	if err != nil {
 		return err
 	}
@@ -235,6 +484,13 @@ func (s *S) ActiveSessionCount(ctx context.Context, userID string, now time.Time
 		return 0, err
 	}
 	return count, nil
+}
+
+// DeleteSession removes one chunk session row, freeing its (user_id, upload_key)
+// unique identity so an expired or abandoned upload can be opened again.
+func (s *S) DeleteSession(ctx context.Context, sessionID string) error {
+	_, err := s.exec(ctx, deleteSessionSQL, sessionID)
+	return err
 }
 
 // ----------------------------------------------------------- deletion outbox
@@ -296,11 +552,14 @@ func (s *S) claimedJobs(ctx context.Context, statement, owner string, limit int)
 
 // ------------------------------------------------------------ offload outbox
 
-// EnqueueOffloadJob appends one offload outbox row.
+// EnqueueOffloadJob upserts the one offload outbox row of a resource: a new
+// local fallback for the same copy replaces the previous pending/failed record
+// (and clears its lease) instead of stacking rows that would double-count the
+// copy in the retained-copy budget.
 func (s *S) EnqueueOffloadJob(ctx context.Context, job api.OffloadJob) error {
 	ts := query.Timestamp(s.now())
 	_, err := s.exec(ctx, insertOffloadJobSQL,
-		job.ID, job.ResourceID, job.UserID, job.LocalPath, job.Status, job.Attempts,
+		job.ID, job.ResourceID, job.UserID, job.LocalPath, job.Size, job.Status, job.Attempts,
 		nullableTS(job.LeaseExpiresAt), query.Timestamp(job.NextAttemptAt), job.LastError, ts, ts,
 	)
 	return err
@@ -363,6 +622,13 @@ func (s *S) InsertAsset(ctx context.Context, a api.Asset) error {
 	return err
 }
 
+// InsertAssetFolder appends one catalog folder row.
+func (s *S) InsertAssetFolder(ctx context.Context, f api.AssetFolder) error {
+	ts := query.Timestamp(f.CreatedAt)
+	_, err := s.exec(ctx, insertAssetFolderSQL, f.ID, f.OwnerUserID, f.ParentID, f.Name, ts, ts)
+	return err
+}
+
 // Asset reads one asset row.
 func (s *S) Asset(ctx context.Context, assetID string) (api.Asset, error) {
 	rows, err := s.rows(ctx, selectAssetSQL, assetID)
@@ -389,7 +655,16 @@ func (s *S) Asset(ctx context.Context, assetID string) (api.Asset, error) {
 
 // AssetVersion reads one version of an asset.
 func (s *S) AssetVersion(ctx context.Context, assetID string, version int32) (api.AssetVersion, error) {
-	rows, err := s.rows(ctx, selectAssetVersionSQL, assetID, version)
+	return s.oneAssetVersion(ctx, selectAssetVersionSQL, assetID, version)
+}
+
+// AssetVersionByID reads one version by its own identity.
+func (s *S) AssetVersionByID(ctx context.Context, versionID string) (api.AssetVersion, error) {
+	return s.oneAssetVersion(ctx, selectAssetVersionByIDSQL, versionID)
+}
+
+func (s *S) oneAssetVersion(ctx context.Context, statement string, args ...any) (api.AssetVersion, error) {
+	rows, err := s.rows(ctx, statement, args...)
 	if err != nil {
 		return api.AssetVersion{}, err
 	}
@@ -409,6 +684,39 @@ func (s *S) AssetVersion(ctx context.Context, assetID string, version int32) (ap
 	}
 	out.CreatedAt, err = query.ParseTimestamp(created)
 	return out, err
+}
+
+// NextAssetVersion returns the current maximum version number of an asset, 0 if
+// it has none.
+func (s *S) NextAssetVersion(ctx context.Context, assetID string) (int32, error) {
+	rows, err := s.rows(ctx, nextAssetVersionSQL, assetID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return 0, err
+		}
+		return 0, nil
+	}
+	var maxVersion int64
+	if err := rows.Scan(&maxVersion); err != nil {
+		return 0, err
+	}
+	return int32(maxVersion), nil
+}
+
+// InsertAssetVersion appends one version row; (asset_id, version) is unique.
+func (s *S) InsertAssetVersion(ctx context.Context, v api.AssetVersion) error {
+	_, err := s.exec(ctx, insertAssetVersionSQL, v.ID, v.AssetID, v.Version, v.ResourceID, query.Timestamp(v.CreatedAt))
+	return err
+}
+
+// InsertAssetRepresentation appends one derivative row of a version.
+func (s *S) InsertAssetRepresentation(ctx context.Context, r api.AssetRepresentation) error {
+	_, err := s.exec(ctx, insertAssetRepresentationSQL, r.ID, r.AssetVersionID, r.Kind, r.ResourceID, query.Timestamp(r.CreatedAt))
+	return err
 }
 
 // Representations lists the derivatives of one version.
@@ -462,11 +770,119 @@ func (s *S) AssetFolder(ctx context.Context, folderID string) (api.AssetFolder, 
 
 // ------------------------------------------------------------------ quota rows
 
-// Insert records one upload reservation.
+// Insert records one upload reservation, bound to its (user_id, upload_key).
 func (s *S) Insert(ctx context.Context, r api.Reservation) error {
-	_, err := s.exec(ctx, insertReservationSQL, r.ID, r.UserID, r.Size, r.Day,
+	_, err := s.exec(ctx, insertReservationSQL, r.ID, r.UserID, r.Size, r.Day, r.UploadKey,
 		query.Timestamp(r.ExpiresAt), query.Timestamp(r.CreatedAt))
 	return err
+}
+
+// Reservation reads the reservation of one upload identity.
+func (s *S) Reservation(ctx context.Context, userID, uploadKey string) (api.Reservation, error) {
+	rows, err := s.rows(ctx, selectReservationSQL, userID, uploadKey)
+	if err != nil {
+		return api.Reservation{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return api.Reservation{}, err
+		}
+		return api.Reservation{}, api.ErrNotFound
+	}
+	var (
+		r            api.Reservation
+		expires, cre string
+	)
+	if err := rows.Scan(&r.ID, &r.UserID, &r.Size, &r.Day, &r.UploadKey, &expires, &cre); err != nil {
+		return api.Reservation{}, err
+	}
+	if r.ExpiresAt, err = query.ParseTimestamp(expires); err != nil {
+		return api.Reservation{}, err
+	}
+	if r.CreatedAt, err = query.ParseTimestamp(cre); err != nil {
+		return api.Reservation{}, err
+	}
+	return r, nil
+}
+
+// Release deletes the reservation row of one upload identity and returns the
+// deleted row so the caller can restore the day counter. Nothing deleted is
+// api.ErrNotFound: a second (or concurrently losing) release is a no-op for the
+// caller. The DELETE's affected-row count is authoritative: two instances may
+// both SELECT the row, but only the one whose DELETE removes it may report the
+// row as released and roll the day counter back.
+func (s *S) Release(ctx context.Context, userID, uploadKey string, _ time.Time) (api.Reservation, error) {
+	var out api.Reservation
+	err := s.inTx(ctx, func(tx Tx) error {
+		rows, err := s.txRows(ctx, tx, selectReservationSQL, userID, uploadKey)
+		if err != nil {
+			return err
+		}
+		if !rows.Next() {
+			scanErr := rows.Err()
+			_ = rows.Close()
+			if scanErr != nil {
+				return scanErr
+			}
+			return api.ErrNotFound
+		}
+		var (
+			r            api.Reservation
+			expires, cre string
+		)
+		if err := rows.Scan(&r.ID, &r.UserID, &r.Size, &r.Day, &r.UploadKey, &expires, &cre); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		scanErr := rows.Err()
+		if closeErr := rows.Close(); scanErr == nil {
+			scanErr = closeErr
+		}
+		if scanErr != nil {
+			return scanErr
+		}
+		if r.ExpiresAt, err = query.ParseTimestamp(expires); err != nil {
+			return err
+		}
+		if r.CreatedAt, err = query.ParseTimestamp(cre); err != nil {
+			return err
+		}
+		out = r
+		deleted, err := s.txExec(ctx, tx, deleteReservationSQL, userID, uploadKey)
+		if err != nil {
+			return err
+		}
+		if deleted == 0 {
+			// A concurrent Release removed the row between our SELECT and DELETE
+			// (or the DELETE did not take effect): that caller owns the day-counter
+			// rollback. Reporting this row as released would roll it back twice.
+			return api.ErrNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return api.Reservation{}, err
+	}
+	return out, nil
+}
+
+// Grant is the only write path to user_storage_grants. It upserts the grant
+// and reconciles the over-limit clock in one transaction: a grant that covers
+// current usage clears the clock, a grant below usage starts it if no clock is
+// running yet.
+func (s *S) Grant(ctx context.Context, userID string, grantedBytes int64, now time.Time) error {
+	ts := query.Timestamp(now)
+	return s.inTx(ctx, func(tx Tx) error {
+		if _, err := s.txExec(ctx, tx, upsertGrantSQL, userID, grantedBytes, ts, ts); err != nil {
+			return err
+		}
+		if _, err := s.txExec(ctx, tx, markOverLimitSQL, ts, userID, api.DefaultStorageGrantBytes, userID, api.DefaultStorageGrantBytes); err != nil {
+			return err
+		}
+		_, err := s.txExec(ctx, tx, clearOverLimitSQL, ts, userID, api.DefaultStorageGrantBytes, userID, api.DefaultStorageGrantBytes)
+		return err
+	})
 }
 
 // Usage sums the live reservations of a user: capacity across every day, and
@@ -511,11 +927,15 @@ func (s *S) State(ctx context.Context, userID string) (int64, int64, time.Time, 
 
 func scanResource(rows Rows) (api.Resource, error) {
 	var (
-		r                  api.Resource
-		thumbnail, created string
+		r                                api.Resource
+		thumbnail, created, probedAtText string
+		fastStart, needsTranscode        int64
 	)
 	if err := rows.Scan(&r.ID, &r.UserID, &r.Kind, &r.ObjectKey, &r.StoredBytes, &r.IngestMode,
-		&r.PlaybackStatus, &r.PlaybackObjectKey, &thumbnail, &r.UploadKey, &created); err != nil {
+		&r.PlaybackStatus, &r.PlaybackObjectKey, &thumbnail, &r.UploadKey, &created,
+		&r.StorageLocation, &r.Container, &r.VideoCodec, &r.AudioCodec,
+		&r.Width, &r.Height, &r.DurationMillis, &fastStart, &needsTranscode,
+		&probedAtText, &r.ProbeError); err != nil {
 		return api.Resource{}, err
 	}
 	parsed, err := query.ParseTimestamp(created)
@@ -523,6 +943,15 @@ func scanResource(rows Rows) (api.Resource, error) {
 		return api.Resource{}, err
 	}
 	r.CreatedAt = parsed
+	r.FastStart = fastStart != 0
+	r.NeedsTranscode = needsTranscode != 0
+	if probedAtText != "" {
+		probedAt, err := query.ParseTimestamp(probedAtText)
+		if err != nil {
+			return api.Resource{}, err
+		}
+		r.ProbedAt = probedAt
+	}
 	return r, nil
 }
 
@@ -545,3 +974,32 @@ func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64,
 func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
 	return s.conn.QueryContext(ctx, statement, args...)
 }
+
+// Begin opens one transaction on the adapted connection pool.
+func (s *sqlDB) Begin(ctx context.Context) (Tx, error) {
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &sqlTx{tx: tx}, nil
+}
+
+// sqlTx adapts *sql.Tx to the Tx port.
+type sqlTx struct {
+	tx *sql.Tx
+}
+
+func (t *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
+	res, err := t.tx.ExecContext(ctx, statement, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (t *sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
+	return t.tx.QueryContext(ctx, statement, args...)
+}
+
+func (t *sqlTx) Commit() error   { return t.tx.Commit() }
+func (t *sqlTx) Rollback() error { return t.tx.Rollback() }

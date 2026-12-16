@@ -4,12 +4,16 @@
 package http
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/foundation/errclass"
@@ -25,13 +29,22 @@ type Deps struct {
 	Wallet api.Wallet
 	Orders api.OrderManager
 	Pay    api.Pay
+	// UserID resolves the authenticated caller from the request (session
+	// cookie or bearer token). It is required: a nil port fails closed in New.
+	UserID func(*http.Request) (string, bool)
+	// AdminActor resolves a live administrator session and returns its account
+	// id. It is required: a nil port fails closed in New. A request field can
+	// never name the administrator actor.
+	AdminActor func(*http.Request) (string, error)
 }
 
 // Handler serves the billing routes.
 type Handler struct {
-	wallet api.Wallet
-	orders api.OrderManager
-	pay    api.Pay
+	wallet     api.Wallet
+	orders     api.OrderManager
+	pay        api.Pay
+	userID     func(*http.Request) (string, bool)
+	adminActor func(*http.Request) (string, error)
 }
 
 // New validates the ports.
@@ -39,7 +52,19 @@ func New(deps Deps) (*Handler, error) {
 	if deps.Wallet == nil || deps.Orders == nil || deps.Pay == nil {
 		return nil, errors.New("billing/http: Deps.Wallet, Deps.Orders and Deps.Pay are required")
 	}
-	return &Handler{wallet: deps.Wallet, orders: deps.Orders, pay: deps.Pay}, nil
+	if deps.UserID == nil {
+		return nil, errors.New("billing/http: Deps.UserID is required")
+	}
+	if deps.AdminActor == nil {
+		return nil, errors.New("billing/http: Deps.AdminActor is required")
+	}
+	return &Handler{
+		wallet:     deps.Wallet,
+		orders:     deps.Orders,
+		pay:        deps.Pay,
+		userID:     deps.UserID,
+		adminActor: deps.AdminActor,
+	}, nil
 }
 
 // ServeHTTP routes the billing endpoints.
@@ -47,6 +72,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/billing/ledger":
 		h.ledger(w, r)
+	case "/billing/account":
+		h.account(w, r)
+	case "/billing/redeem":
+		h.redeem(w, r)
+	case "/billing/admin/grant":
+		h.adminGrant(w, r)
+	case "/billing/admin/redeem-batches":
+		h.adminRedeemBatches(w, r)
+	case "/billing/referral/bind":
+		h.bindReferral(w, r)
 	case "/billing/orders":
 		h.order(w, r)
 	case "/billing/pay/notify":
@@ -54,12 +89,171 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/billing/recon/export":
 		h.export(w, r)
 	default:
+		if strings.HasPrefix(r.URL.Path, "/billing/orders/") {
+			h.orderByID(w, r)
+			return
+		}
 		writeError(w, http.StatusNotFound, "billing.route", "unknown billing route")
 	}
 }
 
-// ledger pages one user's ledger.
+// account returns the authenticated caller's own balance snapshot. A
+// user_id query naming another account is refused even for an administrator:
+// this route is the self view; operator reads go through the admin surface.
+func (h *Handler) account(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.caller(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	if userID := r.URL.Query().Get("user_id"); userID != "" && userID != caller {
+		writeError(w, http.StatusForbidden, "billing.forbidden", "a caller may only read its own account")
+		return
+	}
+	account, err := h.wallet.Account(r.Context(), caller)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"account": &account})
+}
+
+// redeemRequest is the wire shape of a redeem-code claim. The account is
+// always the authenticated caller; there is no user_id field.
+type redeemRequest struct {
+	Code string `json:"code"`
+}
+
+// redeem claims one redeem code for the authenticated caller.
+func (h *Handler) redeem(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.caller(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	var body redeemRequest
+	if !decode(w, r, &body) {
+		return
+	}
+	account, err := h.wallet.Redeem(r.Context(), caller, body.Code, clientIP(r))
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"account": &account})
+}
+
+// adminGrantRequest is the wire shape of an administrator adjustment.
+type adminGrantRequest struct {
+	UserID       string `json:"user_id"`
+	Microcredits int64  `json:"microcredits"`
+	Memo         string `json:"memo"`
+	Note         string `json:"note"`
+}
+
+// adminGrant credits (or docks) an administrator adjustment for one account.
+// The actor is always the resolved administrator session.
+func (h *Handler) adminGrant(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	var body adminGrantRequest
+	if !decode(w, r, &body) {
+		return
+	}
+	memo := body.Memo
+	if memo == "" {
+		memo = body.Note
+	}
+	account, err := h.wallet.AdminGrant(r.Context(), actor, strings.TrimSpace(body.UserID), amountOf(body.Microcredits), memo)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"account": &account})
+}
+
+// redeemBatchRequest is the wire shape of one generated redeem batch.
+type redeemBatchRequest struct {
+	Microcredits int64  `json:"microcredits"`
+	Count        int    `json:"count"`
+	Note         string `json:"note"`
+}
+
+// adminRedeemBatches generates one batch of redeem codes for an administrator.
+func (h *Handler) adminRedeemBatches(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	var body redeemBatchRequest
+	if !decode(w, r, &body) {
+		return
+	}
+	batch, err := h.wallet.CreateRedeemBatch(r.Context(), actor, amountOf(body.Microcredits), body.Count, body.Note)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"batch": &batch})
+}
+
+// referralBindRequest is the wire shape of a referral binding.
+type referralBindRequest struct {
+	Code string `json:"code"`
+}
+
+// bindReferral binds the authenticated caller to a referral code. The referred
+// user is always the caller, never a body field; self-bind and a conflicting
+// rebind are classified refusals from the capability.
+func (h *Handler) bindReferral(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.caller(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	var body referralBindRequest
+	if !decode(w, r, &body) {
+		return
+	}
+	referrer, err := h.wallet.BindReferral(r.Context(), body.Code, caller)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"referrer_user_id": referrer})
+}
+
+// ledger pages one user's ledger. The caller is always the authenticated
+// account: an omitted user_id defaults to the caller and any other account in
+// the query is refused, so the ledger cannot be read cross-account.
 func (h *Handler) ledger(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.caller(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
+		return
+	}
 	if r.Method != http.MethodGet {
 		methodNotAllowed(w, "GET")
 		return
@@ -67,7 +261,10 @@ func (h *Handler) ledger(w http.ResponseWriter, r *http.Request) {
 	params := r.URL.Query()
 	userID := params.Get("user_id")
 	if userID == "" {
-		writeError(w, http.StatusBadRequest, "billing.user_id", "user_id is required")
+		userID = caller
+	}
+	if userID != caller {
+		writeError(w, http.StatusForbidden, "billing.forbidden", "a caller may only read its own ledger")
 		return
 	}
 	limit, offset, err := pagination(params.Get("limit"), params.Get("offset"))
@@ -85,21 +282,99 @@ func (h *Handler) ledger(w http.ResponseWriter, r *http.Request) {
 
 // orderRequest is the wire shape of one order command.
 type orderRequest struct {
-	Action         string `json:"action"`
-	OrderID        string `json:"order_id"`
-	UserID         string `json:"user_id"`
-	Capability     string `json:"capability"`
+	Action     string `json:"action"`
+	OrderID    string `json:"order_id"`
+	UserID     string `json:"user_id"`
+	Capability string `json:"capability"`
+	// IdempotencyKey is the reserve key or, for action "refund", the caller's
+	// whole-refund idempotency key (empty derives a stable key from the
+	// operator request).
 	IdempotencyKey string `json:"idempotency_key"`
 	Microcredits   int64  `json:"microcredits"`
 	ProviderReqID  string `json:"provider_req_id"`
 	Reason         string `json:"reason"`
 	AdminAction    string `json:"admin_action"`
 	Note           string `json:"note"`
-	ActorUserID    string `json:"actor_user_id"`
+	// ActorUserID stays in the wire shape for compatibility and is ignored:
+	// refund and resolve attribute the movement to the resolved administrator.
+	ActorUserID string `json:"actor_user_id"`
+
+	// Reserve price snapshot. These fields are the quote result the caller
+	// froze when asking for the hold: billing never re-prices from config.
+	BillingMode                      string `json:"billing_mode"`
+	ChargeLimitSet                   bool   `json:"charge_limit_set"`
+	ChargeLimitMicrocredits          int64  `json:"charge_limit_microcredits"`
+	MultiplierBPS                    int64  `json:"multiplier_bps"`
+	PriceTierID                      string `json:"price_tier_id"`
+	PriceTierVersion                 int64  `json:"price_tier_version"`
+	UserGroup                        string `json:"user_group"`
+	PriceCurrency                    string `json:"price_currency"`
+	CurrencyRateMicrocredits         int64  `json:"currency_rate_microcredits"`
+	VideoFormulaTokens               int64  `json:"video_formula_tokens"`
+	ReferenceVideoDurationMillis     int64  `json:"reference_video_duration_ms"`
+	ReferenceVideoPixels             int64  `json:"reference_video_pixels"`
+	InputTokenPriceMicrocredits      int64  `json:"input_token_price_microcredits"`
+	OutputTokenPriceMicrocredits     int64  `json:"output_token_price_microcredits"`
+	CachedTokenPriceMicrocredits     int64  `json:"cached_token_price_microcredits"`
+	CacheWriteTokenPriceMicrocredits int64  `json:"cache_write_token_price_microcredits"`
+	UnitPriceMicrocredits            int64  `json:"unit_price_microcredits"`
+
+	// Measured usage for action "usage_settle" / "restore". action "settle"
+	// keeps the operator-declared amount semantics and ignores these.
+	InputTokens          int64 `json:"input_tokens"`
+	OutputTokens         int64 `json:"output_tokens"`
+	CachedTokens         int64 `json:"cached_tokens"`
+	CacheWriteTokens     int64 `json:"cache_write_tokens"`
+	ActualDurationMillis int64 `json:"actual_duration_ms"`
+}
+
+// reserveRequest projects the wire body onto the capability's ReserveRequest,
+// including the frozen price snapshot the settlement later computes from.
+func (b orderRequest) reserveRequest(userID string) api.ReserveRequest {
+	return api.ReserveRequest{
+		UserID:                           userID,
+		Capability:                       b.Capability,
+		IdempotencyKey:                   b.IdempotencyKey,
+		Microcredits:                     amountOf(b.Microcredits),
+		ChargeLimitSet:                   b.ChargeLimitSet,
+		ChargeLimitMicrocredits:          amountOf(b.ChargeLimitMicrocredits),
+		MultiplierBPS:                    b.MultiplierBPS,
+		BillingMode:                      b.BillingMode,
+		PriceTierID:                      b.PriceTierID,
+		PriceTierVersion:                 b.PriceTierVersion,
+		UserGroup:                        b.UserGroup,
+		PriceCurrency:                    b.PriceCurrency,
+		CurrencyRateMicrocredits:         amountOf(b.CurrencyRateMicrocredits),
+		VideoFormulaTokens:               b.VideoFormulaTokens,
+		ReferenceVideoDurationMillis:     b.ReferenceVideoDurationMillis,
+		ReferenceVideoPixels:             b.ReferenceVideoPixels,
+		InputTokenPriceMicrocredits:      amountOf(b.InputTokenPriceMicrocredits),
+		OutputTokenPriceMicrocredits:     amountOf(b.OutputTokenPriceMicrocredits),
+		CachedTokenPriceMicrocredits:     amountOf(b.CachedTokenPriceMicrocredits),
+		CacheWriteTokenPriceMicrocredits: amountOf(b.CacheWriteTokenPriceMicrocredits),
+		UnitPriceMicrocredits:            amountOf(b.UnitPriceMicrocredits),
+	}
+}
+
+// settleRequest projects the measured usage fields of the wire body.
+func (b orderRequest) settleRequest() api.SettleRequest {
+	return api.SettleRequest{
+		OrderID:              b.OrderID,
+		InputTokens:          b.InputTokens,
+		OutputTokens:         b.OutputTokens,
+		CachedTokens:         b.CachedTokens,
+		CacheWriteTokens:     b.CacheWriteTokens,
+		ActualDurationMillis: b.ActualDurationMillis,
+	}
 }
 
 // order applies one order command.
 func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.caller(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
+		return
+	}
 	if r.Method != http.MethodPost {
 		methodNotAllowed(w, "POST")
 		return
@@ -115,22 +390,87 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 	)
 	switch body.Action {
 	case "reserve":
-		order, err = h.orders.Reserve(r.Context(), api.ReserveRequest{
-			UserID:         body.UserID,
-			Capability:     body.Capability,
-			IdempotencyKey: body.IdempotencyKey,
-			Microcredits:   amount,
-		})
+		// HTTP Reserve is the administrator/operations surface, not a
+		// self-service user endpoint: the body carries the frozen price/usage
+		// snapshot that later prices the settlement, so the billed party must
+		// never be allowed to supply it. Self-reserve with a caller-supplied
+		// snapshot would hand pricing authority to the user (a zero-priced
+		// hold, a forged multiplier or charge limit). Task wiring calls Reserve
+		// internally with a trusted Quote snapshot; this route stays admin-only.
+		// The target account is the named user_id or, when omitted, the live
+		// administrator's own account.
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
+			return
+		}
+		userID := strings.TrimSpace(body.UserID)
+		if userID == "" {
+			userID = caller
+		}
+		order, err = h.orders.AdminReserve(r.Context(), actor, body.reserveRequest(userID))
 	case "running":
-		order, err = h.orders.MarkRunning(r.Context(), body.OrderID, body.ProviderReqID)
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
+			return
+		}
+		order, err = h.orders.AdminMarkRunning(r.Context(), actor, body.OrderID, body.ProviderReqID)
 	case "settle":
-		order, err = h.orders.Settle(r.Context(), body.OrderID, amount)
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
+			return
+		}
+		// The legacy settle action carries a declared microcredit amount, not measured usage
+		// or a price snapshot; measured usage goes through usage_settle with
+		// the price snapshot captured at Reserve. Keep the admin amount semantics by
+		// routing HTTP settle through the operator-declared AdminResolve path:
+		// it enforces the hold and charge-limit ceilings, marks the order's
+		// usage as untrusted (UsageAvailable=false) and leaves it settled.
+		order, err = h.orders.AdminResolve(r.Context(), actor, body.OrderID, "settle", amount, body.Reason)
+	case "usage_settle":
+		// Usage-based settlement: the order's stored price snapshot prices the
+		// measured token/duration usage. This is the normal settle path; the
+		// legacy "settle" action above stays the operator-declared override.
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
+			return
+		}
+		order, err = h.orders.AdminSettle(r.Context(), actor, body.settleRequest())
+	case "restore":
+		// Restore is the administrator-only reversal of a whole refund. The
+		// actor comes from the live admin session and the measured usage in the
+		// body is required for token/per_second orders.
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
+			return
+		}
+		order, err = h.orders.Restore(r.Context(), actor, body.settleRequest())
 	case "refund":
-		order, err = h.orders.Refund(r.Context(), body.OrderID, amount, body.ActorUserID, body.Reason)
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
+			return
+		}
+		// The caller's idempotency_key names the whole refund; when the
+		// wire omits it, derive a stable key from the operator request (actor,
+		// order, amount, reason) so retrying the same HTTP body is idempotent
+		// instead of a second movement. The actor is always the session admin,
+		// never the body's actor_user_id.
+		key := strings.TrimSpace(body.IdempotencyKey)
+		if key == "" {
+			key = syntheticRefundKey(actor, body.OrderID, amount, body.Reason)
+		}
+		order, err = h.orders.Refund(r.Context(), body.OrderID, amount, actor, body.Reason, key)
 	case "uncertain":
-		order, err = h.orders.MarkUncertain(r.Context(), body.OrderID, body.Reason)
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
+			return
+		}
+		order, err = h.orders.AdminMarkUncertain(r.Context(), actor, body.OrderID, body.Reason)
 	case "resolve":
-		order, err = h.orders.AdminResolve(r.Context(), body.ActorUserID, body.OrderID, body.AdminAction, amount, body.Note)
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
+			return
+		}
+		order, err = h.orders.AdminResolve(r.Context(), actor, body.OrderID, body.AdminAction, amount, body.Note)
 	default:
 		writeError(w, http.StatusBadRequest, "billing.action", "unknown order action")
 		return
@@ -139,7 +479,41 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, order)
+	// Encode through a pointer so the value-receiver big.Int fields use their
+	// pointer MarshalText implementation (a bare interface-held struct encodes
+	// them as {}).
+	writeJSON(w, http.StatusOK, &order)
+}
+
+// orderByID serves GET /billing/orders/{id}: the owner reads its own order and
+// a live administrator reads any order; any other signed-in caller is
+// forbidden. Authentication comes first, then the method.
+func (h *Handler) orderByID(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.caller(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/billing/orders/"), "/")
+	if id == "" || strings.Contains(id, "/") {
+		writeError(w, http.StatusNotFound, "billing.route", "unknown billing route")
+		return
+	}
+	order, err := h.orders.Order(r.Context(), id)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	if order.UserID != caller {
+		if _, ok := h.requireAdmin(w, r); !ok {
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, &order)
 }
 
 // notify accepts one provider callback. The raw body is forwarded untouched so
@@ -169,11 +543,15 @@ func (h *Handler) notify(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, order)
+	writeJSON(w, http.StatusOK, &order)
 }
 
-// export streams the reconciliation CSV of one day.
+// export streams the reconciliation CSV of one day. It is an administrator
+// read: both an anonymous request and a signed-in non-admin are refused.
 func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
 	if r.Method != http.MethodGet {
 		methodNotAllowed(w, "GET")
 		return
@@ -230,6 +608,30 @@ func pagination(rawLimit, rawOffset string) (int, int, error) {
 	return limit, offset, nil
 }
 
+// caller returns the authenticated account for the request. A blank id is
+// never an identity, even when the resolver reports success.
+func (h *Handler) caller(r *http.Request) (string, bool) {
+	userID, ok := h.userID(r)
+	userID = strings.TrimSpace(userID)
+	if !ok || userID == "" {
+		return "", false
+	}
+	return userID, true
+}
+
+// requireAdmin resolves the live administrator actor. Any failure, including
+// an empty actor, is a refusal: the actor can only come from the injected
+// resolver, never from a header or a body field.
+func (h *Handler) requireAdmin(w http.ResponseWriter, r *http.Request) (string, bool) {
+	actor, err := h.adminActor(r)
+	actor = strings.TrimSpace(actor)
+	if err != nil || actor == "" {
+		writeError(w, http.StatusForbidden, "billing.forbidden", "administrator authorization is required")
+		return "", false
+	}
+	return actor, true
+}
+
 // writeClassified maps a classified error onto its status code.
 func writeClassified(w http.ResponseWriter, err error) {
 	switch {
@@ -255,6 +657,25 @@ func amountOf(value int64) big.Int {
 	var amount big.Int
 	amount.SetInt64(value)
 	return amount
+}
+
+// clientIP extracts the remote host of a request for the redeem audit column.
+// Forwarded headers are not trusted here.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
+// syntheticRefundKey derives the whole-refund idempotency key of a refund
+// request that did not carry idempotency_key. It is deterministic for the
+// same operator request, so a timeout retry of the same body replays the same
+// refund rather than refunding twice.
+func syntheticRefundKey(actorUserID, orderID string, amount big.Int, reason string) string {
+	digest := sha256.Sum256([]byte(reason))
+	return "http:" + actorUserID + ":" + orderID + ":" + amount.String() + ":" + hex.EncodeToString(digest[:8])
 }
 
 func methodNotAllowed(w http.ResponseWriter, allow string) {

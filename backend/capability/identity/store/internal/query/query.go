@@ -88,10 +88,20 @@ func Bool(value any) (bool, error) {
 	return false, fmt.Errorf("identity/store: unparsable boolean %v", value)
 }
 
-// BoolInt renders a boolean for portable SQL parameters.
+// BoolInt renders a boolean as 0/1 for SQLite.
 func BoolInt(value bool) int {
 	if value {
 		return 1
 	}
 	return 0
+}
+
+// BoolParam renders a boolean for the active SQL dialect. PostgreSQL boolean
+// columns reject an integer bind ("cannot find encode plan for bool"), so PG
+// receives a native bool; SQLite keeps its 0/1 affinity.
+func BoolParam(value bool, dialect string) any {
+	if dialect == "postgres" {
+		return value
+	}
+	return BoolInt(value)
 }

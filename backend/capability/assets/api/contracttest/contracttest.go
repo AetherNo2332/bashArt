@@ -8,11 +8,14 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"sort"
 	"sync"
 	"testing"
 	"time"
 
 	"bashart/backend/capability/assets/api"
+	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/tx"
 )
 
 // Deps is the dependency statement of the capability. It is an alias of the
@@ -28,7 +31,9 @@ type Domain interface {
 	api.MediaProber
 }
 
-// SettingLevel is one of the three object-storage setting levels.
+// SettingLevel is one of the two object-storage setting levels: the
+// storage-specific setting and the system default (D12 dropped the user
+// history level).
 type SettingLevel struct {
 	Bucket   string
 	Endpoint string
@@ -49,6 +54,9 @@ type State struct {
 // multi-instance contract needs to prove.
 type Fake struct {
 	mu sync.Mutex
+	// auditMu is separate from mu: DeleteResourceRowThen holds mu while it runs
+	// the audit callback, and the callback must not deadlock on the same lock.
+	auditMu sync.Mutex
 
 	Objects      map[string][]byte
 	KV           map[string]int64
@@ -65,13 +73,53 @@ type Fake struct {
 
 	// Failure injection and local-disk simulation for the negative cases.
 	DeleteErr  error
+	PutErr     error
 	RefSet     map[string]bool
 	RefErr     error
 	DiskFree   int64
 	LocalFiles map[string][]byte
 	NowTime    time.Time
-	StorageSet [3]SettingLevel
+	StorageSet [2]SettingLevel
 	seq        int
+
+	// AuditEntries are the governance entries appended so far; FailAudit makes
+	// the next AppendTx fail (and therefore the caller's row write roll back).
+	AuditEntries []auditmodel.Entry
+	FailAudit    error
+}
+
+// fakeTx is the non-nil transaction token the fake hands its audit callback.
+type fakeTx struct{}
+
+func (fakeTx) Exec(context.Context, string, ...any) (int64, error) { return 0, nil }
+func (fakeTx) Query(context.Context, string, ...any) (tx.Rows, error) {
+	return nil, errors.New("assets fake: no query expected")
+}
+
+// AppendTx implements the audit sink: it records the entry, or fails when
+// FailAudit is set, which makes DeleteResourceRowThen roll its delete back.
+func (f *Fake) AppendTx(_ context.Context, txn tx.Tx, entry auditmodel.Entry) error {
+	if txn == nil {
+		return errors.New("assets fake: AppendTx requires an open transaction")
+	}
+	f.auditMu.Lock()
+	defer f.auditMu.Unlock()
+	if f.FailAudit != nil {
+		err := f.FailAudit
+		f.FailAudit = nil
+		return err
+	}
+	f.AuditEntries = append(f.AuditEntries, entry)
+	return nil
+}
+
+// Audits returns a copy of the recorded audit entries.
+func (f *Fake) Audits() []auditmodel.Entry {
+	f.auditMu.Lock()
+	defer f.auditMu.Unlock()
+	out := make([]auditmodel.Entry, len(f.AuditEntries))
+	copy(out, f.AuditEntries)
+	return out
 }
 
 // NewFake returns an empty fake plus the api.Deps wired to it.
@@ -92,8 +140,7 @@ func NewFake() (*Fake, api.Deps) {
 		LocalFiles:   map[string][]byte{},
 		NowTime:      time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC),
 		DiskFree:     100 << 30,
-		StorageSet: [3]SettingLevel{
-			{Bucket: "assets", Endpoint: "https://oss.example.com", CDN: "https://cdn.example.com", OK: true},
+		StorageSet: [2]SettingLevel{
 			{Bucket: "assets", Endpoint: "https://oss.example.com", CDN: "https://cdn.example.com", OK: true},
 			{Bucket: "assets", Endpoint: "https://oss.example.com", CDN: "https://cdn.example.com", OK: true},
 		},
@@ -111,15 +158,12 @@ func NewFake() (*Fake, api.Deps) {
 			level := f.StorageSet[0]
 			return level.Bucket, level.Endpoint, level.CDN, level.OK, level.Err
 		},
-		UserStorageSetting: func(_ context.Context, _ string) (string, string, string, bool, error) {
+		SystemStorageSetting: func(_ context.Context) (string, string, string, bool, error) {
 			level := f.StorageSet[1]
 			return level.Bucket, level.Endpoint, level.CDN, level.OK, level.Err
 		},
-		SystemStorageSetting: func(_ context.Context) (string, string, string, bool, error) {
-			level := f.StorageSet[2]
-			return level.Bucket, level.Endpoint, level.CDN, level.OK, level.Err
-		},
 		SealKey: sealKey(),
+		Audit:   f,
 	}
 	return f, deps
 }
@@ -143,6 +187,9 @@ func duplicate() error { return errors.New("duplicate key") }
 func (f *Fake) Put(_ context.Context, key string, data []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.PutErr != nil {
+		return f.PutErr
+	}
 	f.Objects[key] = append([]byte{}, data...)
 	return nil
 }
@@ -233,6 +280,42 @@ func (f *Fake) State(_ context.Context, userID string) (int64, int64, time.Time,
 	return state.Used, state.Granted, state.OverSince, nil
 }
 
+// Reservation reads the reservation of one upload identity.
+func (f *Fake) Reservation(_ context.Context, userID, uploadKey string) (api.Reservation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.Reservations {
+		if r.UserID == userID && r.UploadKey == uploadKey {
+			return r, nil
+		}
+	}
+	return api.Reservation{}, api.ErrNotFound
+}
+
+// Release removes the reservation of one upload identity and returns it.
+func (f *Fake) Release(_ context.Context, userID, uploadKey string, _ time.Time) (api.Reservation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, r := range f.Reservations {
+		if r.UserID == userID && r.UploadKey == uploadKey {
+			f.Reservations = append(f.Reservations[:i], f.Reservations[i+1:]...)
+			return r, nil
+		}
+	}
+	return api.Reservation{}, api.ErrNotFound
+}
+
+// Grant upserts the user's storage grant and reconciles the grace clock.
+func (f *Fake) Grant(_ context.Context, userID string, grantedBytes int64, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	state := f.States[userID]
+	state.Granted = grantedBytes
+	reconcileOverLimit(&state, now)
+	f.States[userID] = state
+	return nil
+}
+
 // ------------------------------------------------------------------ api.Store
 
 // InsertResource appends one resource row.
@@ -269,17 +352,40 @@ func (f *Fake) ResourceByUploadKey(_ context.Context, userID, uploadKey string) 
 	return r, nil
 }
 
-// DeleteResourceRow removes one resource row.
+// DeleteResourceRow removes one resource row and reclaims its bytes, clearing
+// the over-limit clock when the account is back within its effective grant. A
+// missing row is a no-op (the store contract makes delete idempotent).
 func (f *Fake) DeleteResourceRow(_ context.Context, resourceID string) error {
+	return f.DeleteResourceRowThen(context.Background(), resourceID, nil)
+}
+
+// DeleteResourceRowThen removes one resource row, reclaims its bytes and runs
+// the governance callback last in the same (in-memory) transaction. A missing
+// row is a no-op that never calls the callback; a callback error restores the
+// row and its usage.
+func (f *Fake) DeleteResourceRowThen(_ context.Context, resourceID string, then func(tx.Tx) error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for k, r := range f.Resources {
-		if r.ID == resourceID {
-			delete(f.Resources, k)
-			return nil
+		if r.ID != resourceID {
+			continue
 		}
+		state := f.States[r.UserID]
+		if then != nil {
+			if err := then(fakeTx{}); err != nil {
+				return err
+			}
+		}
+		delete(f.Resources, k)
+		state.Used -= r.StoredBytes
+		if state.Used < 0 {
+			state.Used = 0
+		}
+		reconcileOverLimit(&state, f.NowTime)
+		f.States[r.UserID] = state
+		return nil
 	}
-	return api.ErrNotFound
+	return nil
 }
 
 // CommitUsage moves the used counter and starts the grace clock.
@@ -288,11 +394,58 @@ func (f *Fake) CommitUsage(_ context.Context, userID string, size int64, now tim
 	defer f.mu.Unlock()
 	state := f.States[userID]
 	state.Used += size
-	if state.Granted > 0 && state.Used > state.Granted && state.OverSince.IsZero() {
+	if state.Used > effectiveGrant(state.Granted) && state.OverSince.IsZero() {
 		state.OverSince = now
 	}
 	f.States[userID] = state
 	return state.OverSince, nil
+}
+
+// effectiveGrant mirrors quota/internal.EffectiveGrant: a zero/missing grant
+// selects the finite default base grant, never unlimited capacity.
+func effectiveGrant(granted int64) int64 {
+	if granted > 0 {
+		return granted
+	}
+	return api.DefaultStorageGrantBytes
+}
+
+// reconcileOverLimit clears or starts the grace clock for one state after the
+// used bytes or the grant changed.
+func reconcileOverLimit(state *State, now time.Time) {
+	if state.Used <= effectiveGrant(state.Granted) {
+		state.OverSince = time.Time{}
+		return
+	}
+	if state.OverSince.IsZero() {
+		state.OverSince = now
+	}
+}
+
+// CommitResource is the atomic registration commit of the fake: resource row,
+// used counter, grace clock and reservation consumption together.
+func (f *Fake) CommitResource(_ context.Context, r api.Resource, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, exists := f.Resources[key(r.UserID, r.UploadKey)]; exists {
+		return duplicate()
+	}
+	f.Resources[key(r.UserID, r.UploadKey)] = r
+	state := f.States[r.UserID]
+	state.Used += r.StoredBytes
+	reconcileOverLimit(&state, now)
+	f.States[r.UserID] = state
+	if r.UploadKey != "" {
+		kept := f.Reservations[:0]
+		for _, res := range f.Reservations {
+			if res.UserID == r.UserID && res.UploadKey == r.UploadKey {
+				continue
+			}
+			kept = append(kept, res)
+		}
+		f.Reservations = kept
+	}
+	return nil
 }
 
 // Session reads one chunk session.
@@ -317,8 +470,8 @@ func (f *Fake) InsertSession(_ context.Context, s api.ChunkState) error {
 	return nil
 }
 
-// UpdateSessionParts rewrites the parts of a session.
-func (f *Fake) UpdateSessionParts(_ context.Context, sessionID string, parts []int32, receivedBytes int64, status string, _ time.Time) error {
+// UpdateSessionParts rewrites the parts (with their per-part sizes) of a session.
+func (f *Fake) UpdateSessionParts(_ context.Context, sessionID string, parts []int32, partSizes map[int32]int64, receivedBytes int64, status string, _ time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for k, s := range f.Sessions {
@@ -326,6 +479,7 @@ func (f *Fake) UpdateSessionParts(_ context.Context, sessionID string, parts []i
 			continue
 		}
 		s.Parts = append([]int32{}, parts...)
+		s.PartSizes = cloneSizes(partSizes)
 		s.ReceivedBytes = receivedBytes
 		s.Status = status
 		f.Sessions[k] = s
@@ -334,17 +488,41 @@ func (f *Fake) UpdateSessionParts(_ context.Context, sessionID string, parts []i
 	return api.ErrNotFound
 }
 
+func cloneSizes(sizes map[int32]int64) map[int32]int64 {
+	if sizes == nil {
+		return nil
+	}
+	out := make(map[int32]int64, len(sizes))
+	for index, size := range sizes {
+		out[index] = size
+	}
+	return out
+}
+
 // ActiveSessionCount counts the live sessions of a user.
 func (f *Fake) ActiveSessionCount(_ context.Context, userID string, now time.Time) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	count := 0
 	for _, s := range f.Sessions {
-		if s.UserID == userID && s.ExpiresAt.After(now) {
+		if s.UserID == userID && s.Status == "open" && s.ExpiresAt.After(now) {
 			count++
 		}
 	}
 	return count, nil
+}
+
+// DeleteSession removes one chunk session row.
+func (f *Fake) DeleteSession(_ context.Context, sessionID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for k, s := range f.Sessions {
+		if s.SessionID == sessionID {
+			delete(f.Sessions, k)
+			return nil
+		}
+	}
+	return nil
 }
 
 // FailDeletionJob upserts a failed deletion job.
@@ -392,10 +570,16 @@ func (f *Fake) ClaimDeletionJobs(_ context.Context, owner string, now time.Time,
 	return out, nil
 }
 
-// EnqueueOffloadJob appends one offload job.
+// EnqueueOffloadJob upserts the one offload job of a resource (a new local
+// fallback for the same copy replaces the previous record).
 func (f *Fake) EnqueueOffloadJob(_ context.Context, job api.OffloadJob) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	for id, existing := range f.OffloadJobs {
+		if existing.ResourceID == job.ResourceID {
+			delete(f.OffloadJobs, id)
+		}
+	}
 	f.OffloadJobs[job.ID] = job
 	return nil
 }
@@ -448,6 +632,14 @@ func (f *Fake) InsertAsset(_ context.Context, a api.Asset) error {
 	return nil
 }
 
+// InsertAssetFolder appends one asset folder row.
+func (f *Fake) InsertAssetFolder(_ context.Context, folder api.AssetFolder) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Folders[folder.ID] = folder
+	return nil
+}
+
 // Asset reads one asset row.
 func (f *Fake) Asset(_ context.Context, assetID string) (api.Asset, error) {
 	f.mu.Lock()
@@ -471,11 +663,60 @@ func (f *Fake) AssetVersion(_ context.Context, assetID string, version int32) (a
 	return api.AssetVersion{}, api.ErrNotFound
 }
 
+// AssetVersionByID reads one version by its own identity.
+func (f *Fake) AssetVersionByID(_ context.Context, versionID string) (api.AssetVersion, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	version, ok := f.Versions[versionID]
+	if !ok {
+		return api.AssetVersion{}, api.ErrNotFound
+	}
+	return version, nil
+}
+
+// NextAssetVersion returns the current maximum version number of an asset.
+func (f *Fake) NextAssetVersion(_ context.Context, assetID string) (int32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var max int32
+	for _, version := range f.Versions {
+		if version.AssetID == assetID && version.Version > max {
+			max = version.Version
+		}
+	}
+	return max, nil
+}
+
+// InsertAssetVersion appends one version row, enforcing the unique identity and
+// the unique (asset_id, version) pair.
+func (f *Fake) InsertAssetVersion(_ context.Context, version api.AssetVersion) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, exists := f.Versions[version.ID]; exists {
+		return duplicate()
+	}
+	for _, existing := range f.Versions {
+		if existing.AssetID == version.AssetID && existing.Version == version.Version {
+			return duplicate()
+		}
+	}
+	f.Versions[version.ID] = version
+	return nil
+}
+
 // Representations lists the derivatives of a version.
 func (f *Fake) Representations(_ context.Context, versionID string) ([]api.AssetRepresentation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.Reps[versionID], nil
+}
+
+// InsertAssetRepresentation appends one representation of a version.
+func (f *Fake) InsertAssetRepresentation(_ context.Context, rep api.AssetRepresentation) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Reps[rep.AssetVersionID] = append(f.Reps[rep.AssetVersionID], rep)
+	return nil
 }
 
 // AssetFolder reads one folder row.
@@ -487,6 +728,108 @@ func (f *Fake) AssetFolder(_ context.Context, folderID string) (api.AssetFolder,
 		return api.AssetFolder{}, api.ErrNotFound
 	}
 	return folder, nil
+}
+
+// UpdateResourceProbe writes one probe verdict back to a resource row.
+func (f *Fake) UpdateResourceProbe(_ context.Context, r api.Resource) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for k, existing := range f.Resources {
+		if existing.ID != r.ID {
+			continue
+		}
+		existing.Container = r.Container
+		existing.VideoCodec = r.VideoCodec
+		existing.AudioCodec = r.AudioCodec
+		existing.Width = r.Width
+		existing.Height = r.Height
+		existing.DurationMillis = r.DurationMillis
+		existing.FastStart = r.FastStart
+		existing.NeedsTranscode = r.NeedsTranscode
+		existing.ProbedAt = r.ProbedAt
+		existing.ProbeError = r.ProbeError
+		f.Resources[k] = existing
+		return nil
+	}
+	return api.ErrNotFound
+}
+
+// ListProbeCandidates returns the next batch of unprobed video/image resources
+// ordered by id.
+func (f *Fake) ListProbeCandidates(_ context.Context, afterID string, limit int) ([]api.Resource, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var rows []api.Resource
+	for _, r := range f.Resources {
+		if (r.Kind != "video" && r.Kind != "image") || r.ObjectKey == "" || !r.ProbedAt.IsZero() || r.ID <= afterID {
+			continue
+		}
+		rows = append(rows, r)
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	if limit >= 0 && len(rows) > limit {
+		rows = rows[:limit]
+	}
+	return rows, nil
+}
+
+// SwitchResourceToObjectStorage switches a local resource that still points at
+// expectedObjectKey to object storage.
+func (f *Fake) SwitchResourceToObjectStorage(_ context.Context, userID, resourceID, expectedObjectKey string, _ time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for k, r := range f.Resources {
+		if r.ID != resourceID || r.UserID != userID {
+			continue
+		}
+		location := r.StorageLocation
+		if location == "" {
+			location = "local"
+		}
+		if location != "local" || r.ObjectKey != expectedObjectKey {
+			return false, nil
+		}
+		r.StorageLocation = "object_storage"
+		r.PlaybackStatus = "none"
+		r.PlaybackObjectKey = ""
+		f.Resources[k] = r
+		return true, nil
+	}
+	return false, nil
+}
+
+// LocalOffloadBytes sums the outbox rows that still own a local copy on disk.
+func (f *Fake) LocalOffloadBytes(_ context.Context) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var total int64
+	for _, job := range f.OffloadJobs {
+		switch job.Status {
+		case "pending", "failed", "done":
+			total += job.Size
+		}
+	}
+	return total, nil
+}
+
+// CatalogReferenced reports whether an asset version or representation still
+// points at the resource.
+func (f *Fake) CatalogReferenced(_ context.Context, resourceID string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, version := range f.Versions {
+		if version.ResourceID == resourceID {
+			return true, nil
+		}
+	}
+	for _, reps := range f.Reps {
+		for _, rep := range reps {
+			if rep.ResourceID == resourceID {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // ------------------------------------------------------------ api.RefChecker
@@ -540,6 +883,23 @@ func (f *Fake) Read(_ context.Context, path string) ([]byte, error) {
 	return data, nil
 }
 
+// ReadHead returns at most limit leading bytes of one simulated local file.
+func (f *Fake) ReadHead(_ context.Context, path string, limit int64) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if limit <= 0 {
+		return nil, api.ErrInvalidInput
+	}
+	data, ok := f.LocalFiles[path]
+	if !ok {
+		return nil, api.ErrNotFound
+	}
+	if int64(len(data)) > limit {
+		data = data[:limit]
+	}
+	return data, nil
+}
+
 // Remove drops one simulated local file.
 func (f *Fake) Remove(_ context.Context, path string) error {
 	f.mu.Lock()
@@ -570,7 +930,7 @@ func Run(t *testing.T, newDomain func(Deps) (Domain, error)) {
 
 	t.Run("reserve_upload_records_one_reservation", func(t *testing.T) {
 		fake, deps := NewFake()
-		fake.States["u1"] = State{Granted: 1 << 40}
+		fake.States["u1"] = State{Granted: 1 << 20}
 		domain, err := newDomain(deps)
 		if err != nil {
 			t.Fatalf("new: %v", err)
@@ -582,6 +942,9 @@ func Run(t *testing.T, newDomain func(Deps) (Domain, error)) {
 		if reservation.ID == "" || reservation.Size != 1024 || reservation.Day == "" {
 			t.Fatalf("reservation = %+v", reservation)
 		}
+		if reservation.UploadKey != "k1" {
+			t.Fatalf("reservation is not bound to its upload: %+v", reservation)
+		}
 		if len(fake.Reservations) != 1 {
 			t.Fatalf("reservations = %d", len(fake.Reservations))
 		}
@@ -591,6 +954,92 @@ func Run(t *testing.T, newDomain func(Deps) (Domain, error)) {
 		}
 		if status.ReservedBytes != 1024 {
 			t.Fatalf("status reserved = %d", status.ReservedBytes)
+		}
+		// Reserving the same upload identity again is idempotent: the live row
+		// is returned unchanged and nothing is charged twice.
+		again, err := domain.ReserveUpload(ctx, api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1024, Mode: "direct"})
+		if err != nil || again.ID != reservation.ID || len(fake.Reservations) != 1 {
+			t.Fatalf("second reserve = %+v, %v (rows=%d)", again, err, len(fake.Reservations))
+		}
+	})
+
+	t.Run("reservation_is_consumed_once_on_registration_and_released_on_cancel", func(t *testing.T) {
+		fake, deps := NewFake()
+		fake.States["u1"] = State{Granted: 1 << 20}
+		domain, err := newDomain(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		if _, err := domain.ReserveUpload(ctx, api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}); err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		req := api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}
+		if _, err := domain.RegisterDirect(ctx, req); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		status, err := domain.Status(ctx, "u1")
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if status.ReservedBytes != 0 || status.UsedBytes != 1000 {
+			t.Fatalf("after registration reserved/used = %d/%d, want 0/1000", status.ReservedBytes, status.UsedBytes)
+		}
+		// A retried registration returns the same row and charges nothing again.
+		if _, err := domain.RegisterDirect(ctx, req); err != nil {
+			t.Fatalf("second register: %v", err)
+		}
+		status, err = domain.Status(ctx, "u1")
+		if err != nil || status.UsedBytes != 1000 || len(fake.Reservations) != 0 {
+			t.Fatalf("after retry used=%d reservations=%d err=%v", status.UsedBytes, len(fake.Reservations), err)
+		}
+		// Cancel: release restores reserved but must NOT wipe the 1000 bytes that
+		// were already consumed today by k1's registration.
+		if _, err := domain.ReserveUpload(ctx, api.UploadRequest{UserID: "u1", UploadKey: "k2", TotalSize: 500, Mode: "chunk"}); err != nil {
+			t.Fatalf("reserve k2: %v", err)
+		}
+		if err := domain.ReleaseUpload(ctx, "u1", "k2"); err != nil {
+			t.Fatalf("release: %v", err)
+		}
+		status, err = domain.Status(ctx, "u1")
+		if err != nil {
+			t.Fatalf("status after release: %v", err)
+		}
+		if status.ReservedBytes != 0 || status.DailyUsedBytes != 1000 {
+			t.Fatalf("after release reserved/daily = %d/%d, want 0/1000 (k1's consumed bytes stay counted)", status.ReservedBytes, status.DailyUsedBytes)
+		}
+	})
+
+	t.Run("reserve_after_completion_is_idempotent", func(t *testing.T) {
+		fake, deps := NewFake()
+		fake.States["u1"] = State{Granted: 1 << 20}
+		domain, err := newDomain(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		req := api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}
+		if _, err := domain.ReserveUpload(ctx, req); err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if _, err := domain.RegisterDirect(ctx, req); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		again, err := domain.ReserveUpload(ctx, req)
+		if err != nil {
+			t.Fatalf("reserve after completion: %v", err)
+		}
+		if again.ID != "" || again.Size != 0 {
+			t.Fatalf("a completed upload got a ghost reservation: %+v", again)
+		}
+		status, err := domain.Status(ctx, "u1")
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if status.ReservedBytes != 0 || status.UsedBytes != 1000 || status.DailyUsedBytes != 1000 {
+			t.Fatalf("after reserve-after-complete reserved/used/daily = %d/%d/%d, want 0/1000/1000",
+				status.ReservedBytes, status.UsedBytes, status.DailyUsedBytes)
+		}
+		if len(fake.Reservations) != 0 {
+			t.Fatalf("ghost reservation rows = %d, want 0", len(fake.Reservations))
 		}
 	})
 
@@ -612,7 +1061,7 @@ func Run(t *testing.T, newDomain func(Deps) (Domain, error)) {
 
 	t.Run("chunked_upload_completes_once", func(t *testing.T) {
 		fake, deps := NewFake()
-		fake.States["u1"] = State{Granted: 1 << 40}
+		fake.States["u1"] = State{Granted: 32 << 20}
 		domain, err := newDomain(deps)
 		if err != nil {
 			t.Fatalf("new: %v", err)
@@ -638,10 +1087,15 @@ func Run(t *testing.T, newDomain func(Deps) (Domain, error)) {
 		if len(fake.Resources) != 1 {
 			t.Fatalf("resources = %d, want 1", len(fake.Resources))
 		}
+		status, err := domain.Status(ctx, "u1")
+		if err != nil || status.UsedBytes != total || status.ReservedBytes != 0 {
+			t.Fatalf("status after complete = %+v, %v", status, err)
+		}
 	})
 
 	t.Run("register_direct_is_idempotent", func(t *testing.T) {
 		fake, deps := NewFake()
+		fake.States["u1"] = State{Granted: 1 << 20}
 		domain, err := newDomain(deps)
 		if err != nil {
 			t.Fatalf("new: %v", err)
@@ -660,6 +1114,119 @@ func Run(t *testing.T, newDomain func(Deps) (Domain, error)) {
 		}
 		if len(fake.Resources) != 1 {
 			t.Fatalf("resources = %d", len(fake.Resources))
+		}
+		status, err := domain.Status(ctx, "u1")
+		if err != nil || status.UsedBytes != 10 {
+			t.Fatalf("used after two registers = %+v, %v", status, err)
+		}
+	})
+
+	t.Run("resource_read_is_owner_scoped", func(t *testing.T) {
+		fake, deps := NewFake()
+		fake.States["u1"] = State{Granted: 1 << 20}
+		domain, err := newDomain(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		data := []byte("owner-scoped-bytes")
+		created, err := domain.PutBytes(ctx, api.UploadRequest{UserID: "u1", UploadKey: "k-read", Kind: "image"}, data)
+		if err != nil {
+			t.Fatalf("put bytes: %v", err)
+		}
+		got, err := domain.Resource(ctx, "u1", created.ID)
+		if err != nil {
+			t.Fatalf("resource: %v", err)
+		}
+		if got.ID != created.ID || got.UserID != "u1" || got.Kind != "image" || got.StoredBytes != int64(len(data)) || got.ObjectKey != created.ObjectKey {
+			t.Fatalf("resource = %+v, want the registered image row", got)
+		}
+		if _, err := domain.Resource(ctx, "u2", created.ID); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("foreign resource read = %v, want ErrNotFound", err)
+		}
+		if _, err := domain.Resource(ctx, "u1", "missing"); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("missing resource read = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("put_bytes_stores_the_object_and_is_idempotent", func(t *testing.T) {
+		fake, deps := NewFake()
+		fake.States["u1"] = State{Granted: 1 << 20}
+		domain, err := newDomain(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		data := []byte("result-bytes")
+		req := api.UploadRequest{UserID: "u1", UploadKey: "result:task-1:0"}
+		first, err := domain.PutBytes(ctx, req, data)
+		if err != nil {
+			t.Fatalf("put bytes: %v", err)
+		}
+		if first.ID == "" || first.UserID != "u1" || first.UploadKey != req.UploadKey ||
+			first.Kind != "file" || first.IngestMode != "store" || first.StoredBytes != int64(len(data)) || first.ObjectKey == "" {
+			t.Fatalf("resource = %+v", first)
+		}
+		if len(fake.Resources) != 1 || len(fake.Objects) != 1 {
+			t.Fatalf("resources=%d objects=%d, want 1/1", len(fake.Resources), len(fake.Objects))
+		}
+		if string(fake.Objects[first.ObjectKey]) != string(data) {
+			t.Fatalf("stored object = %q, want %q", fake.Objects[first.ObjectKey], data)
+		}
+		status, err := domain.Status(ctx, "u1")
+		if err != nil || status.UsedBytes != int64(len(data)) || status.ReservedBytes != 0 {
+			t.Fatalf("status after put = %+v, %v", status, err)
+		}
+		// A replay with the same upload key returns the first resource and
+		// leaves both the object and the usage untouched, even when the retry
+		// carries different bytes of the same length.
+		replay := []byte("other-result")
+		if len(replay) != len(data) {
+			t.Fatalf("test bug: replay length %d, first %d", len(replay), len(data))
+		}
+		second, err := domain.PutBytes(ctx, req, replay)
+		if err != nil {
+			t.Fatalf("replay: %v", err)
+		}
+		if second.ID != first.ID {
+			t.Fatalf("replay created a second resource: %q vs %q", second.ID, first.ID)
+		}
+		if string(fake.Objects[first.ObjectKey]) != string(data) {
+			t.Fatalf("replay rewrote the object: %q", fake.Objects[first.ObjectKey])
+		}
+		status, err = domain.Status(ctx, "u1")
+		if err != nil || status.UsedBytes != int64(len(data)) || len(fake.Resources) != 1 || len(fake.Objects) != 1 {
+			t.Fatalf("replay charged twice: status=%+v resources=%d objects=%d err=%v", status, len(fake.Resources), len(fake.Objects), err)
+		}
+		// Invalid input is refused before any byte or row is written.
+		if _, err := domain.PutBytes(ctx, api.UploadRequest{UserID: "u1", UploadKey: "k-size", TotalSize: 3}, data); !errors.Is(err, api.ErrInvalidInput) {
+			t.Fatalf("mismatched total size = %v, want ErrInvalidInput", err)
+		}
+		if _, err := domain.PutBytes(ctx, api.UploadRequest{UserID: "u1", UploadKey: "k-empty"}, nil); !errors.Is(err, api.ErrInvalidInput) {
+			t.Fatalf("empty data = %v, want ErrInvalidInput", err)
+		}
+		if len(fake.Resources) != 1 || len(fake.Objects) != 1 {
+			t.Fatalf("refused put wrote resources=%d objects=%d", len(fake.Resources), len(fake.Objects))
+		}
+	})
+
+	t.Run("grant_storage_clears_the_over_limit_clock", func(t *testing.T) {
+		fake, deps := NewFake()
+		fake.States["u1"] = State{Used: 1200, Granted: 1000, OverSince: fake.NowTime.Add(-8 * 24 * time.Hour)}
+		domain, err := newDomain(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		if err := domain.CanWrite(ctx, "u1", 10); !errors.Is(err, api.ErrOverLimit) {
+			t.Fatalf("want ErrOverLimit before the grant, got %v", err)
+		}
+		if err := domain.GrantStorage(ctx, "u1", 2000); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+		if err := domain.CanWrite(ctx, "u1", 10); err != nil {
+			t.Fatalf("write refused after the grant raised capacity: %v", err)
+		}
+		status, err := domain.Status(ctx, "u1")
+		if err != nil || status.GrantedBytes != 2000 || status.OverLimit {
+			t.Fatalf("status after grant = %+v, %v", status, err)
 		}
 	})
 
@@ -695,11 +1262,47 @@ func Run(t *testing.T, newDomain func(Deps) (Domain, error)) {
 		if err != nil {
 			t.Fatalf("new: %v", err)
 		}
-		if _, err := domain.DeleteResources(ctx, "u1", []string{"r1"}); !errors.Is(err, api.ErrReferenced) {
-			t.Fatalf("want ErrReferenced, got %v", err)
+		result, err := domain.DeleteResources(ctx, "u1", []string{"r1"})
+		if err != nil {
+			t.Fatalf("delete: %v", err)
+		}
+		if len(result.Deleted) != 0 || len(result.Referenced) != 1 || result.Referenced[0] != "r1" {
+			t.Fatalf("result = %+v, want r1 only in Referenced", result)
 		}
 		if _, ok := fake.Objects["objects/u1/k1"]; !ok {
 			t.Fatal("physical object deleted although the resource is referenced")
+		}
+		if len(fake.Resources) != 1 {
+			t.Fatal("resource row deleted although the resource is referenced")
+		}
+	})
+
+	t.Run("delete_skips_shared_resources_and_deletes_the_rest", func(t *testing.T) {
+		fake, deps := NewFake()
+		fake.Resources[key("u1", "k1")] = api.Resource{ID: "r1", UserID: "u1", ObjectKey: "objects/u1/k1", UploadKey: "k1"}
+		fake.Resources[key("u1", "k2")] = api.Resource{ID: "r2", UserID: "u1", ObjectKey: "objects/u1/k2", UploadKey: "k2"}
+		fake.Objects["objects/u1/k1"] = []byte("shared")
+		fake.Objects["objects/u1/k2"] = []byte("free")
+		fake.RefSet["r1"] = true
+		domain, err := newDomain(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		result, err := domain.DeleteResources(ctx, "u1", []string{"r1", "r2"})
+		if err != nil {
+			t.Fatalf("delete: %v", err)
+		}
+		if len(result.Deleted) != 1 || result.Deleted[0] != "r2" {
+			t.Fatalf("deleted = %v, want only r2", result.Deleted)
+		}
+		if len(result.Referenced) != 1 || result.Referenced[0] != "r1" {
+			t.Fatalf("referenced = %v, want r1", result.Referenced)
+		}
+		if _, ok := fake.Objects["objects/u1/k1"]; !ok {
+			t.Fatal("shared object was deleted")
+		}
+		if _, ok := fake.Objects["objects/u1/k2"]; ok {
+			t.Fatal("free object survived")
 		}
 	})
 
@@ -735,10 +1338,10 @@ func Run(t *testing.T, newDomain func(Deps) (Domain, error)) {
 		if err != nil {
 			t.Fatalf("new: %v", err)
 		}
-		if _, err := domain.Pin(ctx, "a1", 2); !errors.Is(err, api.ErrNotFound) {
+		if _, err := domain.Pin(ctx, "u1", "a1", 2); !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("want ErrNotFound, got %v", err)
 		}
-		pinned, err := domain.Pin(ctx, "a1", 1)
+		pinned, err := domain.Pin(ctx, "u1", "a1", 1)
 		if err != nil {
 			t.Fatalf("pin: %v", err)
 		}
@@ -757,12 +1360,48 @@ func Run(t *testing.T, newDomain func(Deps) (Domain, error)) {
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
-		got, err := domain.Get(ctx, created.ID)
+		got, err := domain.Get(ctx, "u1", created.ID)
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
 		if got.ID != created.ID || got.Kind != "image" {
 			t.Fatalf("asset = %+v", got)
+		}
+		if _, err := domain.Get(ctx, "intruder", created.ID); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("foreign asset read = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("catalog_add_version_and_pin", func(t *testing.T) {
+		fake, deps := NewFake()
+		fake.Resources[key("u1", "k1")] = api.Resource{ID: "r1", UserID: "u1", ObjectKey: "objects/u1/k1", UploadKey: "k1"}
+		domain, err := newDomain(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		asset, err := domain.Create(ctx, "u1", "", "hero", "image")
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		version, err := domain.AddVersion(ctx, "u1", asset.ID, "r1")
+		if err != nil {
+			t.Fatalf("add version: %v", err)
+		}
+		if version.Version != 1 || version.AssetID != asset.ID || version.ResourceID != "r1" {
+			t.Fatalf("version = %+v", version)
+		}
+		if _, err := domain.AddRepresentation(ctx, "u1", version.ID, "thumbnail", "r1"); err != nil {
+			t.Fatalf("add representation: %v", err)
+		}
+		pinned, err := domain.Pin(ctx, "u1", asset.ID, 1)
+		if err != nil {
+			t.Fatalf("pin: %v", err)
+		}
+		if len(pinned.Representations) != 1 || pinned.Representations[0].Kind != "thumbnail" {
+			t.Fatalf("pinned = %+v", pinned)
+		}
+		if _, err := domain.Pin(ctx, "intruder", asset.ID, 1); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("foreign pin = %v, want ErrNotFound", err)
 		}
 	})
 

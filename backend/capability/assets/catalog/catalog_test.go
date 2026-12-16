@@ -132,14 +132,14 @@ func TestPin_RejectsVersionThatDoesNotExist(t *testing.T) {
 		},
 	}
 	inner := newCatalog(t, store, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
-	_, err := inner.Pin(context.Background(), "a1", 2)
+	_, err := inner.Pin(context.Background(), "u1", "a1", 2)
 	if !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("want ErrNotFound, got %v", err)
 	}
-	if _, err := inner.Pin(context.Background(), "missing", 1); !errors.Is(err, api.ErrNotFound) {
+	if _, err := inner.Pin(context.Background(), "u1", "missing", 1); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("missing asset accepted: %v", err)
 	}
-	if _, err := inner.Pin(context.Background(), "a1", 0); !errors.Is(err, api.ErrInvalidInput) {
+	if _, err := inner.Pin(context.Background(), "u1", "a1", 0); !errors.Is(err, api.ErrInvalidInput) {
 		t.Fatalf("zero version accepted: %v", err)
 	}
 }
@@ -155,7 +155,7 @@ func TestPin_ReturnsTheVersionWithItsRepresentations(t *testing.T) {
 		},
 	}
 	inner := newCatalog(t, store, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
-	got, err := inner.Pin(context.Background(), "a1", 1)
+	got, err := inner.Pin(context.Background(), "u1", "a1", 1)
 	if err != nil {
 		t.Fatalf("pin: %v", err)
 	}
@@ -169,11 +169,37 @@ func TestPin_ReturnsTheVersionWithItsRepresentations(t *testing.T) {
 
 func TestGet_WrapsMissingAsset(t *testing.T) {
 	inner := newCatalog(t, &fakeStore{}, time.Now())
-	if _, err := inner.Get(context.Background(), "nope"); !errors.Is(err, api.ErrNotFound) {
+	if _, err := inner.Get(context.Background(), "u1", "nope"); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("want ErrNotFound, got %v", err)
 	}
-	if _, err := inner.Get(context.Background(), ""); !errors.Is(err, api.ErrInvalidInput) {
+	if _, err := inner.Get(context.Background(), "", "a1"); !errors.Is(err, api.ErrInvalidInput) {
 		t.Fatalf("want ErrInvalidInput, got %v", err)
+	}
+}
+
+// Owner scoping is part of the catalog invariant: a foreign asset is reported
+// exactly like a missing one on both Get and Pin, never confirmed to exist.
+func TestCatalog_OwnerScoped(t *testing.T) {
+	store := &fakeStore{
+		assets: map[string]api.Asset{"a1": {ID: "a1", OwnerUserID: "u1"}},
+		versions: map[string]api.AssetVersion{
+			"v1": {ID: "v1", AssetID: "a1", Version: 1, ResourceID: "r1"},
+		},
+	}
+	inner := newCatalog(t, store, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	ctx := context.Background()
+
+	if _, err := inner.Get(ctx, "u2", "a1"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("foreign Get = %v, want ErrNotFound", err)
+	}
+	if _, err := inner.Pin(ctx, "u2", "a1", 1); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("foreign Pin = %v, want ErrNotFound", err)
+	}
+	if asset, err := inner.Get(ctx, "u1", "a1"); err != nil || asset.ID != "a1" {
+		t.Fatalf("owned Get = %+v, %v", asset, err)
+	}
+	if version, err := inner.Pin(ctx, "u1", "a1", 1); err != nil || version.ResourceID != "r1" {
+		t.Fatalf("owned Pin = %+v, %v", version, err)
 	}
 }
 

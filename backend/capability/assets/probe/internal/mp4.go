@@ -4,8 +4,13 @@
 package internal
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"time"
 
 	"bashart/backend/capability/assets/api"
@@ -13,9 +18,10 @@ import (
 
 // Limits is the probe budget injected by the capability.
 type Limits struct {
-	Timeout      time.Duration
-	MaxDimension int
-	MaxMoovSize  int64
+	Timeout       time.Duration
+	MaxDimension  int
+	MaxMoovSize   int64
+	MaxImageBytes int64
 }
 
 // box is one ISO-BMFF box: a four-character type plus its payload.
@@ -27,14 +33,20 @@ type box struct {
 // Probe parses data and returns the media verdict. elapsed reports how much of
 // the probe budget has been spent so far.
 func Probe(data []byte, limits Limits, elapsed func() time.Duration) (api.ProbeInfo, error) {
-	if len(data) < 16 {
-		return api.ProbeInfo{}, fmt.Errorf("%w: media is too short", api.ErrInvalidInput)
-	}
 	if limits.MaxMoovSize <= 0 {
 		limits.MaxMoovSize = 128 << 20
 	}
 	if limits.MaxDimension <= 0 {
 		limits.MaxDimension = 16384
+	}
+	if limits.MaxImageBytes <= 0 {
+		limits.MaxImageBytes = 32 << 20
+	}
+	if IsImage(data) {
+		return probeImage(data, limits, elapsed)
+	}
+	if len(data) < 16 {
+		return api.ProbeInfo{}, fmt.Errorf("%w: media is too short", api.ErrInvalidInput)
 	}
 	top, err := walk(data)
 	if err != nil {
@@ -73,7 +85,6 @@ func Probe(data []byte, limits Limits, elapsed func() time.Duration) (api.ProbeI
 	}
 	var (
 		timescale, duration int64
-		hasVideo, hasAudio  bool
 	)
 	for _, child := range children {
 		switch child.typ {
@@ -97,7 +108,6 @@ func Probe(data []byte, limits Limits, elapsed func() time.Duration) (api.ProbeI
 					}
 					switch handler {
 					case "vide":
-						hasVideo = true
 						if codec != "" {
 							info.VideoCodec = codec
 						}
@@ -105,7 +115,6 @@ func Probe(data []byte, limits Limits, elapsed func() time.Duration) (api.ProbeI
 							info.Width, info.Height = width, height
 						}
 					case "soun":
-						hasAudio = true
 						if codec != "" {
 							info.AudioCodec = codec
 						}
@@ -124,10 +133,87 @@ func Probe(data []byte, limits Limits, elapsed func() time.Duration) (api.ProbeI
 		return api.ProbeInfo{}, fmt.Errorf("%w: probe exceeded %s", api.ErrInvalidInput, limits.Timeout)
 	}
 
-	videoNeeds := hasVideo && info.VideoCodec != "avc1" && info.VideoCodec != "avc3"
-	audioNeeds := hasAudio && info.AudioCodec != "mp4a"
-	info.NeedsTranscode = videoNeeds || audioNeeds || !info.FastStart
+	// Only the three legacy-incompatible video sample entries ask for a
+	// H.264/AAC faststart transcode. AV1/VP9, a non-AAC audio track and a moov
+	// at the tail are reported (audio codec, FastStart) but do not by themselves
+	// mark the file as needing a transcode.
+	switch info.VideoCodec {
+	case "hvc1", "hev1", "mp4v":
+		info.NeedsTranscode = true
+	}
 	return info, nil
+}
+
+// IsImage reports whether data starts with a supported still-image signature.
+func IsImage(data []byte) bool {
+	switch {
+	case len(data) >= 8 && bytes.Equal(data[:8], []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}):
+		return true
+	case len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff:
+		return true
+	case len(data) >= 6 && (string(data[:6]) == "GIF87a" || string(data[:6]) == "GIF89a"):
+		return true
+	}
+	return false
+}
+
+// HeadForProbe keeps only the complete top-level boxes that fit inside limit and
+// drops a box cut in half by the head boundary (or by a truncated read). The
+// caller may hand it a bounded head whose length equals limit, so a file is
+// never assumed complete just because len(data) <= limit. A faststart video
+// therefore reduces to ftyp+moov (the trailing mdat is dropped) and still
+// parses; a video whose moov sits after a large mdat has no moov inside the head
+// and fails to probe, which is exactly the remote-head rule: do not download a
+// whole remote video only to find its moov. The result is a sub-slice of data
+// (no second copy of a bounded 128 MiB head is allocated); for a complete object
+// it is the input slice itself.
+func HeadForProbe(data []byte, limit int64) []byte {
+	if limit <= 0 || limit > int64(len(data)) {
+		limit = int64(len(data))
+	}
+	pos := 0
+	for pos+8 <= len(data) {
+		size := int64(binary.BigEndian.Uint32(data[pos : pos+4]))
+		header := int64(8)
+		switch size {
+		case 1:
+			if pos+16 > len(data) {
+				return data[:pos]
+			}
+			size = int64(binary.BigEndian.Uint64(data[pos+8 : pos+16]))
+			header = 16
+		case 0:
+			size = int64(len(data) - pos)
+		}
+		if size < header || int64(pos)+size > int64(len(data)) || int64(pos)+size > limit {
+			return data[:pos]
+		}
+		pos += int(size)
+	}
+	return data[:pos]
+}
+
+// probeImage reads the dimensions of a PNG/JPEG/GIF image with the standard
+// library decoders. The whole payload is capped at MaxImageBytes (32 MiB): an
+// oversized image is rejected before any pixel data is decoded.
+func probeImage(data []byte, limits Limits, elapsed func() time.Duration) (api.ProbeInfo, error) {
+	if int64(len(data)) > limits.MaxImageBytes {
+		return api.ProbeInfo{}, fmt.Errorf("%w: image is %d bytes, limit %d", api.ErrInvalidInput, len(data), limits.MaxImageBytes)
+	}
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return api.ProbeInfo{}, fmt.Errorf("%w: image decode: %v", api.ErrInvalidInput, err)
+	}
+	if config.Width <= 0 || config.Height <= 0 {
+		return api.ProbeInfo{}, fmt.Errorf("%w: image has invalid dimensions %dx%d", api.ErrInvalidInput, config.Width, config.Height)
+	}
+	if config.Width > limits.MaxDimension || config.Height > limits.MaxDimension {
+		return api.ProbeInfo{}, fmt.Errorf("%w: %dx%d exceeds %d px", api.ErrInvalidInput, config.Width, config.Height, limits.MaxDimension)
+	}
+	if elapsed != nil && elapsed() > limits.Timeout {
+		return api.ProbeInfo{}, fmt.Errorf("%w: probe exceeded %s", api.ErrInvalidInput, limits.Timeout)
+	}
+	return api.ProbeInfo{Container: "image:" + format, Width: config.Width, Height: config.Height}, nil
 }
 
 // walk splits one byte range into boxes.

@@ -10,8 +10,10 @@ var (
 	// capability, a multiplier above 1<<40 or a body above the size cap.
 	ErrInvalidRequest = errors.New("billing: invalid request")
 	// ErrInsufficientCredits covers every "the user cannot pay for that"
-	// outcome: a reserve above the available balance and a settlement above
-	// the held amount or above the charge limit.
+	// outcome: a reserve above the available balance, a token supplement the
+	// available balance cannot cover, and a per_second/fixed (or operator-
+	// declared) settlement above its charge limit. A token settlement that
+	// exceeds its limit is truncated to the limit instead of failing.
 	ErrInsufficientCredits = errors.New("billing: insufficient credits")
 	// ErrRefundExceeds is the cumulative refund invariant:
 	// refunded + amount <= reserved - actual.

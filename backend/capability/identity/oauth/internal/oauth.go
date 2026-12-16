@@ -60,6 +60,8 @@ func NormalizeProviders(in []api.Provider) []api.Provider {
 		provider.TokenURL = strings.TrimSpace(provider.TokenURL)
 		provider.UserInfoURL = strings.TrimSpace(provider.UserInfoURL)
 		provider.RedirectURL = strings.TrimSpace(provider.RedirectURL)
+		provider.Issuer = strings.TrimSpace(provider.Issuer)
+		provider.JWKSURL = strings.TrimSpace(provider.JWKSURL)
 		if provider.Name == "" || seen[provider.Name] {
 			continue
 		}
@@ -89,12 +91,33 @@ func ValidateProvider(provider api.Provider) error {
 	if strings.TrimSpace(provider.ClientID) == "" {
 		return fmt.Errorf("%w: provider %q has no client id", api.ErrInvalid, provider.Name)
 	}
+	oidc := IsOIDC(provider)
+	if oidc {
+		// OIDC mode is all-or-nothing: an issuer without a JWKS URL (or the
+		// reverse) would either trust an unverified token or silently fall back
+		// to userinfo, so construction fails closed instead.
+		if strings.TrimSpace(provider.Issuer) == "" || strings.TrimSpace(provider.JWKSURL) == "" {
+			return fmt.Errorf("%w: provider %q OIDC mode requires both issuer and jwks url", api.ErrInvalid, provider.Name)
+		}
+		for label, raw := range map[string]string{
+			"issuer": provider.Issuer,
+			"jwks":   provider.JWKSURL,
+		} {
+			parsed, err := url.Parse(raw)
+			if err != nil || parsed.Host == "" || parsed.Scheme != "https" || parsed.User != nil {
+				return fmt.Errorf("%w: provider %q %s url must be an absolute https url", api.ErrInvalid, provider.Name, label)
+			}
+		}
+	}
 	for label, raw := range map[string]string{
 		"authorize": provider.AuthorizeURL,
 		"token":     provider.TokenURL,
 		"user_info": provider.UserInfoURL,
 		"redirect":  provider.RedirectURL,
 	} {
+		if label == "user_info" && oidc && strings.TrimSpace(raw) == "" {
+			continue // claims come from the verified id_token; userinfo is optional
+		}
 		parsed, err := url.Parse(raw)
 		if err != nil || parsed.Host == "" {
 			return fmt.Errorf("%w: provider %q %s url is not absolute", api.ErrInvalid, provider.Name, label)
@@ -144,6 +167,12 @@ func NewState(rnd io.Reader) (state, verifier, challenge string, err error) {
 	return state, verifier, challenge, nil
 }
 
+// NewNonce mints the OIDC nonce bound to one authorization-code state. It is a
+// second independent 256-bit value, never derived from the state or verifier.
+func NewNonce(rnd io.Reader) (string, error) {
+	return randomURL(rnd, stateBytes)
+}
+
 // Challenge is base64url(sha256(verifier)) with no padding: PKCE S256.
 func Challenge(verifier string) string {
 	sum := sha256.Sum256([]byte(verifier))
@@ -159,6 +188,12 @@ func Hash(state string) string {
 // AuthorizeURL builds the provider redirect, preserving any query the provider
 // endpoint already carries.
 func AuthorizeURL(provider api.Provider, state, challenge string) (string, error) {
+	return AuthorizeURLWithNonce(provider, state, challenge, "")
+}
+
+// AuthorizeURLWithNonce is AuthorizeURL plus the OIDC nonce parameter. A plain
+// OAuth2 row passes an empty nonce and keeps its query unchanged.
+func AuthorizeURLWithNonce(provider api.Provider, state, challenge, nonce string) (string, error) {
 	parsed, err := url.Parse(provider.AuthorizeURL)
 	if err != nil {
 		return "", fmt.Errorf("%w: authorize url is unparsable", api.ErrInvalid)
@@ -173,15 +208,39 @@ func AuthorizeURL(provider api.Provider, state, challenge string) (string, error
 	if provider.Scopes != "" {
 		query.Set("scope", provider.Scopes)
 	}
+	if nonce != "" {
+		query.Set("nonce", nonce)
+	}
 	parsed.RawQuery = query.Encode()
 	return parsed.String(), nil
+}
+
+// TokenSet is the token endpoint answer: the access token plus, for OIDC rows,
+// the id_token that must be verified before any claim is trusted.
+type TokenSet struct {
+	AccessToken string
+	IDToken     string
+	TokenType   string
 }
 
 // ExchangeCode redeems the authorization code at the token endpoint.
 func ExchangeCode(ctx context.Context, fetch Fetcher,
 	provider api.Provider, code, verifier string) (string, error) {
+	set, err := ExchangeCodeSet(ctx, fetch, provider, code, verifier)
+	if err != nil {
+		return "", err
+	}
+	return set.AccessToken, nil
+}
+
+// ExchangeCodeSet redeems the authorization code and returns both tokens. An
+// OIDC row reads the id_token (and only it); a plain OAuth2 row reads the
+// access token for userinfo. A token response that carries no access token is
+// still refused uniformly.
+func ExchangeCodeSet(ctx context.Context, fetch Fetcher,
+	provider api.Provider, code, verifier string) (TokenSet, error) {
 	if verifier == "" {
-		return "", fmt.Errorf("%w: state carries no PKCE verifier", api.ErrDenied)
+		return TokenSet{}, fmt.Errorf("%w: state carries no PKCE verifier", api.ErrDenied)
 	}
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
@@ -203,24 +262,25 @@ func ExchangeCode(ctx context.Context, fetch Fetcher,
 	}
 	response, err := fetch(ctx, request)
 	if err != nil {
-		return "", fmt.Errorf("%w: token request failed", api.ErrUnavailable)
+		return TokenSet{}, fmt.Errorf("%w: token request failed", api.ErrUnavailable)
 	}
 	if err := checkResponse(response); err != nil {
-		return "", err
+		return TokenSet{}, err
 	}
 	var wire struct {
 		AccessToken      string `json:"access_token"`
+		IDToken          string `json:"id_token"`
 		TokenType        string `json:"token_type"`
 		Error            string `json:"error"`
 		ErrorDescription string `json:"error_description"`
 	}
 	if err := json.Unmarshal(response.Body, &wire); err != nil {
-		return "", fmt.Errorf("%w: token response is not JSON", api.ErrUnavailable)
+		return TokenSet{}, fmt.Errorf("%w: token response is not JSON", api.ErrUnavailable)
 	}
 	if wire.Error != "" || wire.AccessToken == "" {
-		return "", fmt.Errorf("%w: token exchange refused", api.ErrDenied)
+		return TokenSet{}, fmt.Errorf("%w: token exchange refused", api.ErrDenied)
 	}
-	return wire.AccessToken, nil
+	return TokenSet{AccessToken: wire.AccessToken, IDToken: wire.IDToken, TokenType: wire.TokenType}, nil
 }
 
 // FetchProfile reads the provider profile with the bearer token. The subject is

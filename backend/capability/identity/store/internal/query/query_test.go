@@ -76,3 +76,20 @@ func TestBool_AcceptsEveryDriverShape(t *testing.T) {
 		t.Fatal("BoolInt is not 1/0")
 	}
 }
+
+// PostgreSQL boolean columns reject an integer bind with "cannot find encode
+// plan for bool"; SQLite wants 0/1. BoolParam must therefore be dialect-aware.
+func TestBoolParam_UsesNativeBoolForPostgres(t *testing.T) {
+	if got := BoolParam(true, "postgres"); got != true {
+		t.Fatalf("postgres true = %#v, want native bool true", got)
+	}
+	if got := BoolParam(false, "postgres"); got != false {
+		t.Fatalf("postgres false = %#v, want native bool false", got)
+	}
+	if got := BoolParam(true, "sqlite"); got != 1 {
+		t.Fatalf("sqlite true = %#v, want int 1", got)
+	}
+	if got := BoolParam(false, "sqlite"); got != 0 {
+		t.Fatalf("sqlite false = %#v, want int 0", got)
+	}
+}

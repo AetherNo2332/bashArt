@@ -68,13 +68,40 @@ func TestExpectedAndMissingChunks(t *testing.T) {
 }
 
 func TestMergePart_IsIdempotent(t *testing.T) {
-	parts, received := MergePart(nil, 0, 0, 100)
-	if len(parts) != 1 || received != 100 {
-		t.Fatalf("first merge = %v %d", parts, received)
+	parts, sizes, received := MergePart(nil, nil, 0, 0, 100)
+	if len(parts) != 1 || received != 100 || sizes[0] != 100 {
+		t.Fatalf("first merge = %v %v %d", parts, sizes, received)
 	}
-	parts, received = MergePart(parts, received, 0, 100)
-	if len(parts) != 1 || received != 100 {
-		t.Fatalf("replayed merge = %v %d", parts, received)
+	parts, sizes, received = MergePart(parts, sizes, received, 0, 100)
+	if len(parts) != 1 || received != 100 || sizes[0] != 100 {
+		t.Fatalf("replayed merge = %v %v %d", parts, sizes, received)
+	}
+}
+
+func TestMergePart_ReuploadReplacesThePartLength(t *testing.T) {
+	parts, sizes, received := MergePart(nil, nil, 0, 0, 16<<20)
+	if received != 16<<20 || sizes[0] != 16<<20 || !HasPart(parts, 0) || HasPart(parts, 1) {
+		t.Fatalf("first merge = %v %v %d", parts, sizes, received)
+	}
+	// A shorter re-upload of the same index lowers the received count to the
+	// new length: the old length must not be kept.
+	parts, sizes, received = MergePart(parts, sizes, received, 0, 1)
+	if len(parts) != 1 || received != 1 || sizes[0] != 1 {
+		t.Fatalf("short re-upload = %v %v %d, want received 1", parts, sizes, received)
+	}
+	// A longer re-upload raises it again, and the input sizes map is untouched.
+	before := sizes[0]
+	parts, grown, received := MergePart(parts, sizes, received, 0, 8<<20)
+	if received != 8<<20 || grown[0] != 8<<20 {
+		t.Fatalf("long re-upload = %v %v %d, want received %d", parts, grown, received, 8<<20)
+	}
+	if sizes[0] != before {
+		t.Fatalf("MergePart mutated its input sizes: %d -> %d", before, sizes[0])
+	}
+	// A new index adds its length to the total.
+	parts, grown, received = MergePart(parts, grown, received, 1, 4<<20)
+	if len(parts) != 2 || received != 12<<20 || grown[1] != 4<<20 {
+		t.Fatalf("second index = %v %v %d", parts, grown, received)
 	}
 }
 

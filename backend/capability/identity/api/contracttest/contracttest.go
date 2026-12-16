@@ -140,6 +140,59 @@ func Run(t *testing.T, newBundle func(Deps) (Bundle, error)) {
 		}
 	})
 
+	t.Run("control_grant_binds_target_epoch_and_revocation", func(t *testing.T) {
+		bundle, _ := newModule(t, newBundle)
+		if _, err := bundle.Accounts.Register(ctx, "root", "root@example.com", "correct-horse", ""); err != nil {
+			t.Fatalf("seed admin: %v", err)
+		}
+		account, err := bundle.Accounts.Register(ctx, "frank", "frank@example.com", "correct-horse", "")
+		if err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		principal, err := bundle.Principals.ResolveSession(ctx, account.Token)
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+		expected := api.AccessRequest{
+			Kind: "run", Capability: "write", Owners: []string{principal.UserID},
+			TargetID: "run-7", OwnerUserID: principal.UserID, Epoch: 3,
+			Capabilities: []api.Capability{"read", "write"},
+		}
+		grant, err := bundle.Authorizer.IssueControlGrant(ctx, principal, expected)
+		if err != nil {
+			t.Fatalf("issue control grant: %v", err)
+		}
+		if grant.ID == "" || grant.Token == "" || grant.Subject != principal.UserID || grant.OwnerUserID != principal.UserID ||
+			grant.TargetKind != "run" || grant.TargetID != "run-7" || grant.Epoch != 3 || grant.IssuedAt.IsZero() {
+			t.Fatalf("grant binding = %+v", grant)
+		}
+		if lifetime := grant.ExpiresAt.Sub(grant.IssuedAt); lifetime != 24*time.Hour {
+			t.Fatalf("control grant lifetime = %s, want 24h", lifetime)
+		}
+		claims, err := bundle.Authorizer.VerifyControlGrant(ctx, grant.Token, expected)
+		if err != nil {
+			t.Fatalf("verify control grant: %v", err)
+		}
+		if claims.GrantID != grant.ID || claims.UserID != principal.UserID || claims.OwnerUserID != principal.UserID ||
+			claims.TargetKind != "run" || claims.TargetID != "run-7" || claims.Epoch != 3 {
+			t.Fatalf("claims = %+v", claims)
+		}
+		if _, err := bundle.Authorizer.VerifyControlGrant(ctx, grant.Token, expected); err != nil {
+			t.Fatalf("control grant must verify repeatedly: %v", err)
+		}
+		wrong := expected
+		wrong.Epoch = 4
+		if _, err := bundle.Authorizer.VerifyControlGrant(ctx, grant.Token, wrong); !errors.Is(err, api.ErrDenied) {
+			t.Fatalf("wrong epoch = %v", err)
+		}
+		if err := bundle.Authorizer.RevokeControlGrant(ctx, principal, expected, grant.Token); err != nil {
+			t.Fatalf("revoke control grant: %v", err)
+		}
+		if _, err := bundle.Authorizer.VerifyControlGrant(ctx, grant.Token, expected); !errors.Is(err, api.ErrDenied) {
+			t.Fatalf("revoked control grant still verifies: %v", err)
+		}
+	})
+
 	t.Run("worker_grant_round_trip_rejects_replay", func(t *testing.T) {
 		bundle, fixture := newModule(t, newBundle)
 		grant, err := bundle.Grants.IssueRunLease(ctx, api.GrantRequest{RunID: "r1", UserID: "u1", Body: []byte("body")})
@@ -282,7 +335,7 @@ func (f *fixture) UserByID(_ context.Context, userID string) (api.User, error) {
 	defer f.mu.Unlock()
 	user, ok := f.users[userID]
 	if !ok {
-		return api.User{}, errors.New("no account")
+		return api.User{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
 	}
 	return user, nil
 }
@@ -295,7 +348,7 @@ func (f *fixture) UserByLogin(_ context.Context, login string) (api.User, error)
 			return user, nil
 		}
 	}
-	return api.User{}, errors.New("no account")
+	return api.User{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
 }
 
 func (f *fixture) HasAdmin(_ context.Context) (bool, error) {
@@ -307,6 +360,12 @@ func (f *fixture) HasAdmin(_ context.Context) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func (f *fixture) UserCount(_ context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.users), nil
 }
 
 func (f *fixture) Create(_ context.Context, user api.User) error {
@@ -334,11 +393,15 @@ func (f *fixture) CreateFirstAdmin(_ context.Context, user api.User) (bool, erro
 	return true, nil
 }
 
-func (f *fixture) Update(_ context.Context, user api.User, revokeSessions bool) (int64, error) {
+func (f *fixture) Update(_ context.Context, user, snapshot api.User, revokeSessions bool) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.users[user.ID]; !ok {
-		return 0, errors.New("no account")
+	current, ok := f.users[user.ID]
+	if !ok {
+		return 0, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+	}
+	if current.Status != snapshot.Status || current.Email != snapshot.Email || current.PasswordHash != snapshot.PasswordHash {
+		return 0, fmt.Errorf("%w: account changed after it was read", api.ErrConflict)
 	}
 	f.users[user.ID] = user
 	var revoked int64
@@ -356,8 +419,10 @@ func (f *fixture) Update(_ context.Context, user api.User, revokeSessions bool) 
 func (f *fixture) Issue(_ context.Context, session api.Session) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.users[session.UserID]; !ok {
-		return errors.New("no account")
+	current, ok := f.users[session.UserID]
+	if !ok || current.Status != "active" || session.User.Status != "active" || current.Email != session.User.Email ||
+		current.PasswordHash != session.User.PasswordHash {
+		return fmt.Errorf("%w: account cannot hold a session for this credential snapshot", api.ErrUnauthenticated)
 	}
 	f.sessions[session.TokenHash] = session
 	return nil
@@ -368,9 +433,20 @@ func (f *fixture) ByTokenHash(_ context.Context, tokenHash string) (api.Session,
 	defer f.mu.Unlock()
 	session, ok := f.sessions[tokenHash]
 	if !ok {
-		return api.Session{}, errors.New("no session")
+		return api.Session{}, fmt.Errorf("%w: session not found", api.ErrUnauthenticated)
 	}
 	return session, nil
+}
+
+func (f *fixture) ByID(_ context.Context, sessionID string) (api.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, session := range f.sessions {
+		if session.ID == sessionID {
+			return session, nil
+		}
+	}
+	return api.Session{}, fmt.Errorf("%w: session not found", api.ErrUnauthenticated)
 }
 
 func (f *fixture) RevokeForUser(_ context.Context, userID string) (int64, error) {
@@ -488,6 +564,12 @@ func (f *fixture) Remember(_ context.Context, key string, _ time.Duration) (bool
 	}
 	f.nonces[key] = true
 	return true, nil
+}
+
+func (f *fixture) Exists(_ context.Context, key string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.nonces[key], nil
 }
 
 func (f *fixture) TryAcquire(_ context.Context, _ string, _ time.Duration) (func() error, bool, error) {

@@ -147,6 +147,29 @@ func (s *LocalStore) Read(_ context.Context, path string) ([]byte, error) {
 	return body, nil
 }
 
+// ReadHead returns at most limit leading bytes of the object. It is the bounded
+// read of the probe backfill: a large video is never loaded whole into memory
+// just to inspect its header (a 20 GiB upload must not OOM the worker).
+func (s *LocalStore) ReadHead(_ context.Context, path string, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("%w: read limit %d must be positive", ErrLocalStorage, limit)
+	}
+	dest, err := s.resolve(path)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.Open(dest)
+	if err != nil {
+		return nil, fmt.Errorf("%w: read head: %v", ErrLocalStorage, err)
+	}
+	defer file.Close()
+	body, err := io.ReadAll(io.LimitReader(file, limit))
+	if err != nil {
+		return nil, fmt.Errorf("%w: read head: %v", ErrLocalStorage, err)
+	}
+	return body, nil
+}
+
 // Remove drops a local copy (retention window expiry).
 func (s *LocalStore) Remove(_ context.Context, path string) error {
 	return s.Delete(context.Background(), path)

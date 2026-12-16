@@ -89,7 +89,7 @@ func g5SubpackageDiscipline(p *Project) []Finding {
 func g5MissingSubTests(p *Project) []Finding {
 	var out []Finding
 	for _, pkg := range p.Packages {
-		if !InvariantSub(pkg.Rel) {
+		if !InvariantSub(pkg.Rel) || !isCapability(pkg.Rel) {
 			continue
 		}
 		sub := Entry(pkg.Rel)
@@ -205,6 +205,13 @@ func g5SubFacade(p *Project, pkg *Package, sf *SourceFile) []Finding {
 	sub := Entry(pkg.Rel)
 	facade := sub + ".go"
 	if sf.Name == facade {
+		// Capability facades import no sibling: sibling work lives in internal/
+		// (facade edge) or Deps (port edge). A business feature's subpackages
+		// (view→node, read→view, write→node) legitimately compose each other
+		// along a declared DAG — that is one feature, not two capability axes.
+		if !isCapability(pkg.Rel) {
+			return out
+		}
 		for _, imp := range imports(sf) {
 			rel, ok := p.RelOfImport(imp.Path)
 			if !ok {
@@ -418,7 +425,13 @@ func g5TxAndLogging(pkg *Package, sf *SourceFile) []Finding {
 	forEachCall(sf, func(call *ast.CallExpr, importPath, name string, chained bool) {
 		switch name {
 		case "Begin", "Commit", "Rollback", "Transaction":
-			if !InStore(sf.Rel) && ClassOf(pkg.Rel) != ClassAssembly {
+			// Capability code may never reach a transaction token (bare or
+			// chained) outside store/ — a chained t.deps.DB.Tx.Begin() is the
+			// exact shape the guard was hardened to catch. A business module,
+			// however, orchestrates one unit of work through its declared Store
+			// port (store.Commit(ctx, tx)): that is the "store owns the
+			// transaction" design, not a raw handle escape.
+			if isCapability(pkg.Rel) && !InStore(sf.Rel) && ClassOf(pkg.Rel) != ClassAssembly {
 				out = append(out, Finding{Rule: ruleSubDiscipline, Path: sf.Rel, Line: lineOf(sf, call),
 					Detail: fmtStr(detailTxToken, name)})
 			}

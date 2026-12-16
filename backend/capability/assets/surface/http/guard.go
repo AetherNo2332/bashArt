@@ -1,6 +1,7 @@
-// Package http is the HTTP surface of capability/assets. It owns the read-only
-// protection middleware: a write is refused once the account is over its
-// storage grant and the seven day grace window has passed.
+// The write guard of the assets HTTP surface: a write is refused once the
+// account is over its storage grant and the seven day grace window has passed.
+// Reads pass, and DELETE is the explicit exception: freeing storage must stay
+// possible while the account is over its grant.
 //
 // Defect fixed here (old storage_guard.go:54): the previous middleware exempted
 // any request whose route was empty or "NoRoute" from the quota check, so a
@@ -25,8 +26,8 @@ type Quota interface {
 	Status(ctx context.Context, userID string) (api.QuotaStatus, error)
 }
 
-// Deps is the surface's complete dependency statement.
-type Deps struct {
+// GuardDeps is the write guard's complete dependency statement.
+type GuardDeps struct {
 	Quota Quota
 	// UserID resolves the authenticated caller. It is injected because assets
 	// never imports the identity capability.
@@ -43,22 +44,22 @@ type Guard struct {
 // refusal (507, fixed: the write cannot be stored, and it is not a rate limit).
 const StatusInsufficientStorage = http.StatusInsufficientStorage
 
-// New validates the ports.
-func New(deps Deps) (*Guard, error) {
+// NewGuard validates the ports.
+func NewGuard(deps GuardDeps) (*Guard, error) {
 	if deps.Quota == nil {
-		return nil, errors.New("assets/http: Deps.Quota is required")
+		return nil, errors.New("assets/http: GuardDeps.Quota is required")
 	}
 	if deps.UserID == nil {
-		return nil, errors.New("assets/http: Deps.UserID is required")
+		return nil, errors.New("assets/http: GuardDeps.UserID is required")
 	}
 	return &Guard{quota: deps.Quota, userID: deps.UserID}, nil
 }
 
-// Wrap returns the guarded handler. Read-only methods pass; every other method
-// is checked against the quota before it reaches next.
+// Wrap returns the guarded handler. Read-only methods and DELETE pass; every
+// other method is checked against the quota before it reaches next.
 func (g *Guard) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isReadOnly(r.Method) {
+		if isExempt(r.Method) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -82,10 +83,11 @@ func (g *Guard) Wrap(next http.Handler) http.Handler {
 	})
 }
 
-// isReadOnly is the only exemption this middleware grants.
-func isReadOnly(method string) bool {
+// isExempt is the only exemption this middleware grants: reads, plus DELETE so
+// an over-limit account can still free storage (and get back under its grant).
+func isExempt(method string) bool {
 	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodDelete:
 		return true
 	}
 	return false
@@ -98,11 +100,11 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 }
 
 // WriteClassified maps a classified capability error to a status. Exported for
-// the route handlers assembly wires in a later slice.
+// the route handlers of this surface.
 func WriteClassified(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, api.ErrInvalidInput):
-		writeError(w, http.StatusBadRequest, errclass.Code(err), err.Error())
+		writeError(w, http.StatusBadRequest, assetCode(err, "assets.invalid_input"), err.Error())
 	case errors.Is(err, api.ErrNotFound):
 		writeError(w, http.StatusNotFound, "assets.not_found", "resource not found")
 	case errors.Is(err, api.ErrReferenced):
@@ -110,10 +112,19 @@ func WriteClassified(w http.ResponseWriter, err error) {
 	case errors.Is(err, api.ErrQuotaExceeded), errors.Is(err, api.ErrDailyBudgetExceeded), errors.Is(err, api.ErrOverLimit):
 		writeError(w, StatusInsufficientStorage, "assets.over_limit", err.Error())
 	case errors.Is(err, api.ErrTooManySessions):
-		writeError(w, http.StatusTooManyRequests, "assets.too_many_sessions", err.Error())
+		writeError(w, http.StatusTooManyRequests, "assets.too_many_sessions", "too many active upload sessions")
 	case errors.Is(err, api.ErrStoreUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "assets.unavailable", "assets store unavailable")
 	default:
-		writeError(w, errclass.ClassOf(err).HTTPStatus(), errclass.Code(err), "assets request failed")
+		writeError(w, errclass.ClassOf(err).HTTPStatus(), assetCode(err, "assets.request_failed"), "assets request failed")
 	}
+}
+
+// assetCode keeps the stable code of a classified error and falls back to the
+// capability's own code when the error is only a wrapped sentinel.
+func assetCode(err error, fallback string) string {
+	if code := errclass.Code(err); code != "" {
+		return code
+	}
+	return fallback
 }
