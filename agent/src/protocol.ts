@@ -465,6 +465,7 @@ function validateFrameObject(m: Obj): void {
       verifyKeys(
         s,
         ["run_id", "session_id", "definition_id", "definition_version", "scope", "owner_user_id", "status", "model", "input", "history", "tools", "budget", "cancel_requested"],
+        ["recovery"],
       );
       for (const k of ["run_id", "session_id", "owner_user_id", "definition_id"]) id(s, k);
       int(s, "definition_version", 1);
