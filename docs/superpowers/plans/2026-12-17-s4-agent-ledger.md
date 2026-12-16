@@ -230,3 +230,12 @@
 - commit `bdaf2e0`：`AgentLeaseAuthorizer(subject *identity.Module)` 返回 tasklease.Authorize gate：`identity.TaskPrincipal(ctx,userID)` 取现行主体 → 校验 `principal.Status=="active"` → `identity.Authorize(ctx, principal, identityapi.AccessRequest{Kind:targetKind, Capability:"write", Owners:[]string{userID}})` fail-closed；Target kind/id 与 user 取自 Task lease 可信值，不用模型入参；缺 user 或 target 直接错误。
 - `NewAgentTaskLeases(tasks *task.Module, subject *identity.Module) (*tasklease.T,error)`：供主控统一入口/适配调用；缺 identity → gate nil → tasklease.New ErrInvalid。暴露 Agent 专属装配入口，未改 A/主控文件。
 - VM3：s4-agent-build27 `go build ./assembly` OK；`go vet ./capability/agent/tasklease` OK（未跑全测试，仅编译/vet 受影响入口）。
+
+## B22：T12 `/internal-agent` HTTP 表面（claim/renew/snapshot/cancel）
+
+- 新增 `backend/capability/agent/surface/workerhttp/handler.go(+test)`；提交 `3428c05`+`dde3e78`。表面提供 `New(Deps{Service Service, Authenticate func(ctx,token)(workerID,error)})`、`Register(mux)`、`ServeHTTP`。
+- 行为：POST `/internal-agent/{claim|renew|snapshot|cancel}`；Bearer token 必须由 Authenticate 验成 workerID（缺失/无效→error{unauthenticated,stop}）；claim 帧的 worker_id 必须等于已认证 workerID，否则 error{forbidden,stop} 且不调 Service；用统一 agentprotocol.Validate 严格校验帧（unknown_field/unsupported_version 等→stop error frame）；路径与 frame type 不一致→invalid_frame；Service 返回 *FrameError 映射 code/class，未知错误→internal 且不回显细节；成功分别编码 claim.result/renew.result/snapshot.result/cancel.result 信封。
+- 包改名：初版目录 `internalagent` 被 G5 视作 `/internal` 内部子包（测试 import net/http 触发禁止）→ git mv 为 `workerhttp`；重命名后测试/arch 通过。未改规则、无豁免。
+- VM3 go28（初版 test PASS，arch G5 2 findings）→ rename 后 go29：`go test ./capability/agent/surface/workerhttp -count=1` ok 0.008s；`go run ./scripts/arch --scope capability/agent` → OK 0 findings（no baseline/exemptions）。
+- 未做：背靠真 store/tasklease 的 `Service` 实现与 claim→Run/snapshot 的接线（本轮 handler 单测用 fake Service）；单独路径按四 op 尚未在 platform mux 注册（需 AttachAgent）。
+
