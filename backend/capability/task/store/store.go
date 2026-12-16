@@ -402,10 +402,19 @@ WHERE t.consumer_kind = ?
 			}
 			newEpoch := chosen.TaskEpoch + 1
 			newExpiry := now.Add(lease)
-			affected, err := txn.Exec(ctx, s.sql(`UPDATE tasks SET status = 'running', stage = 'claimed',
+			// An expired running lease may only be reclaimed while it is still
+			// expired at the moment of the write: a concurrent renewal that
+			// wins the race must make this conditional update miss instead of
+			// handing the task to a second worker.
+			update := `UPDATE tasks SET status = 'running', stage = 'claimed',
  lease_owner = ?, lease_expires_at = ?, control_epoch = ?, attempts = attempts + 1, updated_at = ?
- WHERE id = ? AND control_epoch = ? AND status = ?`),
-				workerID, stamp(newExpiry), newEpoch, stamp(now), chosen.TaskID, chosen.TaskEpoch, chosen.Status)
+ WHERE id = ? AND control_epoch = ? AND status = ?`
+			updateArgs := []any{workerID, stamp(newExpiry), newEpoch, stamp(now), chosen.TaskID, chosen.TaskEpoch, chosen.Status}
+			if chosen.Status == "running" {
+				update += ` AND lease_expires_at IS NOT NULL AND ` + s.timeBefore("lease_expires_at")
+				updateArgs = append(updateArgs, nowStamp)
+			}
+			affected, err := txn.Exec(ctx, s.sql(update), updateArgs...)
 			if err != nil {
 				return err
 			}
@@ -492,16 +501,8 @@ func (s *S) RenewLease(ctx context.Context, taskID, workerID string, epoch int64
 // PostgreSQL forUpdate takes a row lock so a fenced check and the following
 // conditional write observe one state; SQLite serializes writers itself.
 func (s *S) loadExecutionTx(ctx context.Context, txn tx.Tx, taskID string, forUpdate bool) (api.ExecutionTask, error) {
-	query := `SELECT ` + executionColumns + `
-FROM tasks t JOIN task_control_bindings b ON b.task_id = t.id
- AND b.owner_kind = t.owner_kind AND b.owner_id = t.user_id
- AND b.target_kind = t.target_kind AND b.target_id = t.target_id
- AND b.consumer_kind = t.consumer_kind AND b.grant_id = t.grant_id
-WHERE t.id = ?`
-	if forUpdate && s.dialect == Postgres {
-		query += ` FOR UPDATE`
-	}
-	rows, err := txn.Query(ctx, s.sql(query), taskID)
+	query := s.executionSelect(forUpdate)
+	rows, err := txn.Query(ctx, query, taskID)
 	if err != nil {
 		return api.ExecutionTask{}, fmt.Errorf("task/store: load execution: %w", err)
 	}
@@ -523,6 +524,23 @@ WHERE t.id = ?`
 		return api.ExecutionTask{}, err
 	}
 	return task, nil
+}
+
+// executionSelect renders the one fenced read. The row lock is dialect-gated:
+// PostgreSQL takes FOR UPDATE so the following conditional write observes the
+// state the check saw; SQLite has no row locks and must never receive the
+// clause (its single writer already serializes transactions).
+func (s *S) executionSelect(forUpdate bool) string {
+	query := `SELECT ` + executionColumns + `
+FROM tasks t JOIN task_control_bindings b ON b.task_id = t.id
+ AND b.owner_kind = t.owner_kind AND b.owner_id = t.user_id
+ AND b.target_kind = t.target_kind AND b.target_id = t.target_id
+ AND b.consumer_kind = t.consumer_kind AND b.grant_id = t.grant_id
+WHERE t.id = ?`
+	if forUpdate && s.dialect == Postgres {
+		query += ` FOR UPDATE`
+	}
+	return s.sql(query)
 }
 
 func leaseFromTask(task api.ExecutionTask) api.Lease {
