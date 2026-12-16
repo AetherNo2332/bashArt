@@ -706,6 +706,16 @@ func TestModule_RetryShotOnlyAndExportImport(t *testing.T) {
 	if _, _, err := env.m.ImportWork(ctx, api.Caller{}, api.PackageManifest{Title: "x"}); !errors.Is(err, api.ErrDenied) {
 		t.Fatalf("import without a trusted caller must be denied, got %v", err)
 	}
+	// A manifest naming another owner's existing work must not be able to overwrite it.
+	now := time.Now().UTC()
+	if err := env.store.CreateWork(ctx, api.Work{ID: "foreign-work", OwnerUserID: "someone-else",
+		Settings: api.WorkSettings{Title: "别家作品", AspectRatio: "9:16", Language: "zh-CN", Mode: api.ModeAuto, Concurrency: 4, PromptMaxChars: 2000},
+		Status:   api.WorkDraft, Phase: "bible", Revision: 1, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.m.ImportWork(ctx, owner, api.PackageManifest{Title: "越权导入", WorkID: "foreign-work"}); !errors.Is(err, api.ErrImportConflict) {
+		t.Fatalf("import targeting another owner's work must be ErrImportConflict, got %v", err)
+	}
 }
 
 func TestModule_ReconcileMaterializesCutsAndComposesEpisode(t *testing.T) {
