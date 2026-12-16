@@ -569,6 +569,11 @@ type EnqueueJobRequest struct {
 	InputHash        string   `json:"input_hash,omitempty"`
 	Attempt          int      `json:"attempt,omitempty"`
 	CondenseAttempts int      `json:"condense_attempts,omitempty"`
+	// IdempotencyKey is optional. When set, enqueueing the same key for the
+	// same owner replays the original job (same id, no second job); reusing the
+	// key for a different request or another work is ErrConflict. Empty keeps
+	// the legacy per-job generated key.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 type DispatchItem struct {
