@@ -860,6 +860,9 @@ func TestModule_SampleConfirmModeGatesLaterEpisodes(t *testing.T) {
 			Shots: []api.StoryboardShotInput{{Index: 1, DurationSeconds: 5, Action: "a"}}}); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := env.m.SaveScript(ctx, owner, api.SaveScriptRequest{WorkID: w.ID, EpisodeID: eps[i].ID, Content: "剧本正文"}); err != nil {
+			t.Fatal(err)
+		}
 		for _, to := range []string{api.StagePrompt, api.StageConfirm} {
 			if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: eps[i].ID, ToStage: to}); err != nil {
 				t.Fatalf("episode %d advance to %s: %v", i+1, to, err)
