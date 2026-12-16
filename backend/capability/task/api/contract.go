@@ -348,6 +348,12 @@ type Completion struct {
 	Error      string     `json:"error,omitempty"`
 	Usage      Usage      `json:"usage"`
 	Resources  []Resource `json:"resources,omitempty"`
+	// ProviderSucceeded records that the upstream call returned success even
+	// though the task ends failed (for example result persistence failed).
+	// ResultPersistenceFailed records that the result could not be stored.
+	// Both facts feed billing's refund evidence; Task never refunds itself.
+	ProviderSucceeded       bool `json:"provider_succeeded,omitempty"`
+	ResultPersistenceFailed bool `json:"result_persistence_failed,omitempty"`
 }
 
 // Draft is the single transaction input of the store's InsertSubmitted. It is

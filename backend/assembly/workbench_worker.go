@@ -190,7 +190,7 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 			return true, r.fail(ctx, lease, "provider rejected the task")
 		case "succeeded":
 			if created.Result == nil {
-				return true, r.fail(ctx, lease, "provider returned success without a result")
+				return true, r.failAfterProviderSuccess(ctx, lease, "provider returned success without a result", false)
 			}
 			return true, r.completeResult(ctx, lease, created.Result, plan.Settle.taskUsage())
 		default:
@@ -291,7 +291,7 @@ func (r *WorkerRuntime) poll(ctx context.Context, lease taskapi.Lease, adapter p
 		switch status {
 		case "succeeded":
 			if polled.Result == nil {
-				return r.fail(ctx, lease, "provider returned success without a result")
+				return r.failAfterProviderSuccess(ctx, lease, "provider returned success without a result", false)
 			}
 			return r.completeResult(ctx, lease, polled.Result, plan.Settle.taskUsage())
 		case "failed", "cancelled", "canceled":
@@ -333,6 +333,18 @@ func (r *WorkerRuntime) fail(ctx context.Context, lease taskapi.Lease, reason st
 	return r.tasks.FailClaimed(ctx, lease, "failed", reason)
 }
 
+// failAfterProviderSuccess records a failure that happened after the upstream
+// call already reported success. The two incident facts keep billing's refund
+// rule from treating a failed status alone as proof the work is refundable.
+func (r *WorkerRuntime) failAfterProviderSuccess(ctx context.Context, lease taskapi.Lease, reason string, persistenceFailed bool) error {
+	if strings.TrimSpace(reason) == "" {
+		reason = "task execution failed after provider success"
+	}
+	return r.tasks.FailClaimedWithEvidence(ctx, lease, taskapi.Completion{
+		Status: "failed", Error: reason, ProviderSucceeded: true, ResultPersistenceFailed: persistenceFailed,
+	})
+}
+
 // cancel stores the terminal canceled state after a durable cancel request.
 // Billing stays authoritative for any refund: Task never touches the order.
 func (r *WorkerRuntime) cancel(ctx context.Context, lease taskapi.Lease, reason string) error {
@@ -345,17 +357,17 @@ func (r *WorkerRuntime) cancel(ctx context.Context, lease taskapi.Lease, reason 
 func (r *WorkerRuntime) completeResult(ctx context.Context, lease taskapi.Lease, result *protocolapi.Result, usage taskapi.Usage) error {
 	resources, outputs, err := r.persistMedia(ctx, lease, result)
 	if err != nil {
-		return r.fail(ctx, lease, "provider result could not be stored as assets")
+		return r.failAfterProviderSuccess(ctx, lease, "provider result could not be stored as assets", true)
 	}
 	if len(outputs) == 0 {
-		return r.fail(ctx, lease, "provider returned no media output")
+		return r.failAfterProviderSuccess(ctx, lease, "provider returned no media output", false)
 	}
 	encoded, err := json.Marshal(struct {
 		Outputs   []protocolapi.MediaReference `json:"outputs"`
 		Resources []taskapi.Resource           `json:"resources"`
 	}{Outputs: outputs, Resources: resources})
 	if err != nil {
-		return r.fail(ctx, lease, "provider result snapshot encode failed")
+		return r.failAfterProviderSuccess(ctx, lease, "provider result snapshot encode failed", true)
 	}
 	return r.tasks.CompleteClaimed(ctx, lease, taskapi.Completion{
 		Status: "succeeded", ResultJSON: string(encoded), Resources: resources,

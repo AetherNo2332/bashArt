@@ -196,8 +196,8 @@ func (s *memoryStore) LoadRetry(context.Context, string, string) (int64, bool, b
 	return 1000, true, false, "order-1", true, nil
 }
 
-func (s *memoryStore) TaskFactForOrder(context.Context, string) (string, bool, bool, error) {
-	return "", false, false, nil
+func (s *memoryStore) TaskFactForOrder(context.Context, string) (string, bool, bool, bool, bool, error) {
+	return "", false, false, false, false, nil
 }
 
 type memoryAuthorizer struct {

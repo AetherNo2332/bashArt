@@ -303,3 +303,41 @@ func TestSQLite_CancelVersusCompleteHasOneTerminalState(t *testing.T) {
 		t.Fatalf("status after reverse race = %q", snap2.Execution.Status)
 	}
 }
+
+func TestSQLite_TaskFactReportsProviderSuccessAndPersistenceFailure(t *testing.T) {
+	ctx := context.Background()
+	s, _, clock := newControlSQLite(t)
+	base := clock.now
+	mustInsertControl(t, s, controlDraft("evidence-1", "workbench", "image", "canvas_image", base, base.Add(time.Hour)))
+	claim, ok, err := s.ClaimNext(ctx, "workbench", "", "", "worker-1", base, time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim ok=%v err=%v", ok, err)
+	}
+	if err := s.FinishTask(ctx, "evidence-1", "worker-1", claim.Lease.Epoch, api.Completion{
+		Status: "failed", Error: "provider result could not be stored as assets",
+		ProviderSucceeded: true, ResultPersistenceFailed: true,
+	}, base.Add(time.Second)); err != nil {
+		t.Fatalf("finish evidence task: %v", err)
+	}
+	status, restored, providerSucceeded, persistenceFailed, found, err := s.TaskFactForOrder(ctx, "order-evidence-1")
+	if err != nil || !found || status != "failed" || restored || !providerSucceeded || !persistenceFailed {
+		t.Fatalf("fact = status %q restored=%v providerSucceeded=%v persistenceFailed=%v found=%v err=%v",
+			status, restored, providerSucceeded, persistenceFailed, found, err)
+	}
+
+	mustInsertControl(t, s, controlDraft("evidence-2", "workbench", "image", "canvas_image",
+		base.Add(2*time.Second), base.Add(time.Hour)))
+	claim2, ok, err := s.ClaimNext(ctx, "workbench", "", "", "worker-1", base.Add(2*time.Second), time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim2 ok=%v err=%v", ok, err)
+	}
+	if err := s.FinishTask(ctx, "evidence-2", "worker-1", claim2.Lease.Epoch,
+		api.Completion{Status: "succeeded"}, base.Add(3*time.Second)); err != nil {
+		t.Fatalf("finish succeeded task: %v", err)
+	}
+	status, restored, providerSucceeded, persistenceFailed, found, err = s.TaskFactForOrder(ctx, "order-evidence-2")
+	if err != nil || !found || status != "succeeded" || restored || !providerSucceeded || persistenceFailed {
+		t.Fatalf("succeeded fact = status %q restored=%v providerSucceeded=%v persistenceFailed=%v found=%v err=%v",
+			status, restored, providerSucceeded, persistenceFailed, found, err)
+	}
+}

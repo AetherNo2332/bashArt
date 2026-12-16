@@ -619,17 +619,22 @@ func (s *S) FinishTask(ctx context.Context, taskID, workerID string, epoch int64
 	}
 	stage, progressExpr := "failed", "progress"
 	errorText := completion.Error
+	providerSucceeded := completion.ProviderSucceeded
+	resultPersistenceFailed := completion.ResultPersistenceFailed
 	switch status {
 	case "succeeded":
 		stage, progressExpr, errorText = "completed", "100", ""
+		providerSucceeded = true
+		resultPersistenceFailed = false
 	case "canceled":
 		stage = "canceled"
 	}
 	query := `UPDATE tasks SET status = ?, stage = ?, progress = ` + progressExpr + `,
- result_json = ?, error_text = ?, completed_at = ?, lease_owner = '', lease_expires_at = NULL, updated_at = ?
+ result_json = ?, error_text = ?, completed_at = ?, lease_owner = '', lease_expires_at = NULL, updated_at = ?,
+ provider_succeeded = ?, result_persist_failed = ?
  WHERE id = ? AND lease_owner = ? AND control_epoch = ? AND status = 'running'`
 	affected, err := s.db.Exec(ctx, s.sql(query), status, stage, resultJSON, errorText,
-		stamp(now), stamp(now), taskID, workerID, epoch)
+		stamp(now), stamp(now), providerSucceeded, resultPersistenceFailed, taskID, workerID, epoch)
 	if err != nil {
 		return fmt.Errorf("task/store: finish task: %w", err)
 	}
@@ -802,27 +807,31 @@ FROM task_idempotency i JOIN tasks t ON t.id = i.task_id WHERE t.id = ? AND t.us
 	return maxCharge, maxChargeSet, strings.TrimSpace(mediaJSON) != "", billingOrderID, true, nil
 }
 
-// TaskFactForOrder reports the task evidence behind one billing order.
-func (s *S) TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, found bool, err error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT status, media_recovery_json FROM tasks WHERE billing_order_id = ? LIMIT 1`), orderID)
+// TaskFactForOrder reports the task evidence behind one billing order,
+// including the two facts billing's refund rule needs beyond failed/canceled:
+// whether the provider call actually succeeded and whether result persistence
+// failed.
+func (s *S) TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error) {
+	rows, err := s.db.Query(ctx, s.sql(`SELECT status, media_recovery_json, provider_succeeded, result_persist_failed
+ FROM tasks WHERE billing_order_id = ? LIMIT 1`), orderID)
 	if err != nil {
-		return "", false, false, fmt.Errorf("task/store: task fact: %w", err)
+		return "", false, false, false, false, fmt.Errorf("task/store: task fact: %w", err)
 	}
 	defer rows.Close()
 	if !rows.Next() {
 		if err := rows.Err(); err != nil {
-			return "", false, false, fmt.Errorf("task/store: task fact: %w", err)
+			return "", false, false, false, false, fmt.Errorf("task/store: task fact: %w", err)
 		}
-		return "", false, false, nil
+		return "", false, false, false, false, nil
 	}
 	var statusRaw, media string
-	if err := rows.Scan(&statusRaw, &media); err != nil {
-		return "", false, false, fmt.Errorf("task/store: task fact: %w", err)
+	if err := rows.Scan(&statusRaw, &media, &providerSucceeded, &resultPersistenceFailed); err != nil {
+		return "", false, false, false, false, fmt.Errorf("task/store: task fact: %w", err)
 	}
 	if err := rows.Err(); err != nil {
-		return "", false, false, fmt.Errorf("task/store: task fact: %w", err)
+		return "", false, false, false, false, fmt.Errorf("task/store: task fact: %w", err)
 	}
-	return statusRaw, strings.TrimSpace(media) != "", true, nil
+	return statusRaw, strings.TrimSpace(media) != "", providerSucceeded, resultPersistenceFailed, true, nil
 }
 
 // sqlDB adapts *sql.DB to the neutral store port. It is local by design:
