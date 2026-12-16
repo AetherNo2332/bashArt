@@ -115,3 +115,11 @@
   - Verify：重新 Resolve 同版本；版本缺失/内容变更/工具规范（含 version/schema）漂移/快照被篡改/自哈希不符 → ErrDefinitionMismatch（stop）；绝不回退到最新的 profile 或目录；不返回 `latest`。
 - VM3（容器 s4-agent-go5，clean-sync 后）：`go test ./capability/agentprofiles/... -count=1 -v` → **PASS**（5 个顶级测试：Freeze/Verify、11 个子用例拒绝未注册/超 ceiling/unknown skill/duplicate/invalid limits、Drift 5 种、精确版本、防别名；ok 0.006s）；`go run ./scripts/arch --scope capability/agentprofiles` → **arch: OK（0 findings，无 baseline/豁免）**。
 - 说明：skills 的版本/授权校验并入 `capability/agentprofiles`（`api.Skill` + profile 绑定）；未另建第二个 capability/skills 包，避免重复声明。T24/T25/T26 仍未做（分别待 agentcontext 契约/工具实现）。未启真实执行、未改 A/B。
+
+## B7：T24 agentcontext 唯一 Provider runner（契约 + 纯规则测试；memory/store 部分待 A）
+
+- 位置：`F:\bashart-s4-agent` feat/s4-agent；提交 `84a8cb5`。新增 `backend/capability/agentcontext/{api/contract.go,runner/runner.go,runner/runner_test.go}`。
+- api：`Provider{Name(),Requirement(),Fetch(ctx,Turn)([]Fragment,error)}`；`Requirement{Required,Optional}`；`Turn{RunID,SessionID,OwnerUserID,Scope,Selections,StepIndex}`（注释明确 Selections 仅定位、不授予权限；Provider 必须用自己的可信端口按 scope 授权）；`Fragment{ID,Key,Provider,Title,Text,Tokens}`；`Omitted{Provider,Key,Reason}` + 三个 reason 常量；`Result{Fragments,Omitted,Limit,Used}`；`ProviderFailure{Provider,Index,Err}`（Unwrap/Is → ErrProviderFailed）；错误 `ErrInvalid/ErrRequiredMissing/ErrBudgetExceeded/ErrProviderFailed`。
+- runner facade：`Deps{Providers []api.Provider, LimitTokens int, Seen []string}`（Seen = 恢复/预读已交付 key）、`New(Deps)`（limit>0、provider 非 nil 含 typed-nil、name 非空唯一、Requirement 合法、Seen 非空）、`Run(ctx,api.Turn)`（1 个方法）。行为：按声明顺序执行；必需 provider 出错/空输出/输出非法/超预算 → 返回零值 Result + `ProviderFailure`（不泄漏部分输出、后续 provider 不执行；errors.Is 可判 ErrRequiredMissing/ErrBudgetExceeded/内部 cause）；可选失败/超预算 → Omitted 并继续；去重 key=Key 缺省 ID（先到先得）；预算按 Tokens 累加；合并按接受顺序；`Seen` 命中 → Omitted duplicate（恢复不重复）。
+- VM3（容器 s4-agent-go6，clean-sync）：`go test ./capability/agentcontext/... -count=1 -v` → PASS（6 顶级测试：有序+去重+合并、必需失败无部分输出+停止、required missing/budget 3 子用例、optional error/invalid、pre-Seen 去重、New 校验 7 子用例）；`go run ./scripts/arch --scope capability/agentcontext` → arch OK 0 findings（无豁免）。
+- 未做：agentmemory 规则接 agent store（T05 阻塞于 A）；未注册真实业务 Provider（T25/T26 后续）；选择不授予权限目前是契约+注释，未有可执行 authorizer 集成。T24 记 in_progress（runner 部分完成）。
