@@ -1,0 +1,127 @@
+package task
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"bashart/backend/capability/task/api"
+	"bashart/backend/capability/task/execution"
+	"bashart/backend/capability/task/intake"
+	"bashart/backend/capability/task/retry"
+	"bashart/backend/capability/task/view"
+)
+
+// Module is the task aggregate. It holds only immutable subpackage facades and
+// the narrow store port needed by worker-fact queries.
+type Module struct {
+	store     api.Store
+	intake    *intake.T
+	execution *execution.T
+	view      *view.T
+	retry     *retry.T
+}
+
+// New is the only constructor of capability/task.
+func New(deps api.Deps) (*Module, error) {
+	if deps.Store == nil || deps.Authorizer == nil || deps.Preparer == nil || deps.Billing == nil || deps.Wake == nil {
+		return nil, fmt.Errorf("%w: task Store, Authorizer, Preparer, Billing and Wake are required", api.ErrInvalid)
+	}
+	if deps.Now == nil || deps.NewID == nil {
+		return nil, fmt.Errorf("%w: task Now and NewID are required", api.ErrInvalid)
+	}
+	intakeSvc, err := intake.New(intake.Deps{
+		Store: deps.Store, Authorizer: deps.Authorizer, Preparer: deps.Preparer,
+		Billing: deps.Billing, Wake: deps.Wake, Now: deps.Now, NewID: deps.NewID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	executionSvc, err := execution.New(execution.Deps{Store: deps.Store, Billing: deps.Billing, Now: deps.Now})
+	if err != nil {
+		return nil, err
+	}
+	viewSvc, err := view.New(view.Deps{Store: deps.Store, Billing: deps.Billing})
+	if err != nil {
+		return nil, err
+	}
+	retrySvc, err := retry.New(retry.Deps{Store: deps.Store, Billing: deps.Billing})
+	if err != nil {
+		return nil, err
+	}
+	return &Module{store: deps.Store, intake: intakeSvc, execution: executionSvc, view: viewSvc, retry: retrySvc}, nil
+}
+
+// TypeForCapability is the single task-type naming rule.
+func TypeForCapability(capability string) string { return intake.TypeForCapability(capability) }
+
+// SubmitForPrincipal is the single consumer submission gate (TSK-01).
+func (m *Module) SubmitForPrincipal(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error) {
+	return m.intake.Submit(ctx, principal, submission)
+}
+
+// QuoteTask prices a prospective submission without writing a task or an order.
+func (m *Module) QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.Quote, error) {
+	return m.intake.Quote(ctx, principal, target, intent)
+}
+
+// Snapshot returns the unified execution + billing + resources + actions view.
+func (m *Module) Snapshot(ctx context.Context, principal api.Principal, taskID string) (api.TaskSnapshot, error) {
+	return m.view.Snapshot(ctx, principal, taskID)
+}
+
+// TypeForCapability is the method form used through api.ControlPlane.
+func (m *Module) TypeForCapability(capability string) string { return TypeForCapability(capability) }
+
+// ApplyRetryCap fails closed when a retry lacks a recorded authorized cap or a
+// valid billing order. It never returns nil merely because a record is absent.
+func (m *Module) ApplyRetryCap(ctx context.Context, userID, taskID, orderID string, requestedMicrocredits int64) (int64, error) {
+	return m.retry.ApplyRetryCap(ctx, userID, taskID, orderID, requestedMicrocredits)
+}
+
+// ClaimNext claims one task that has a durable control binding.
+func (m *Module) ClaimNext(ctx context.Context, workerID string, lease time.Duration) (api.Claim, error) {
+	return m.execution.ClaimNext(ctx, workerID, lease)
+}
+
+// FenceClaimed validates the binding, epoch, grant and lease. Failure releases
+// the lease and returns an error; there is no fenced=false continuation.
+func (m *Module) FenceClaimed(ctx context.Context, taskID, workerID string) (api.Lease, error) {
+	return m.execution.FenceClaimed(ctx, taskID, workerID)
+}
+
+// MarkAccepted records provider acceptance and moves billing to running.
+func (m *Module) MarkAccepted(ctx context.Context, lease api.Lease, providerRequestID string) error {
+	return m.execution.Apply(ctx, execution.Command{
+		Kind: "accepted", TaskID: lease.TaskID, WorkerID: lease.WorkerID, ProviderRequestID: providerRequestID,
+	})
+}
+
+// CompleteClaimed sends the measured usage to billing and stores the terminal
+// succeeded result after re-fencing the lease. It never invents a settled
+// amount: billing prices Usage and settles the difference itself.
+func (m *Module) CompleteClaimed(ctx context.Context, lease api.Lease, completion api.Completion) error {
+	return m.execution.Apply(ctx, execution.Command{
+		Kind: "complete", TaskID: lease.TaskID, WorkerID: lease.WorkerID, Completion: completion,
+	})
+}
+
+// FailClaimed stores a failed/canceled terminal task without settling money.
+// The billing order remains in-flight for the 40 minute auto-refund scan.
+func (m *Module) FailClaimed(ctx context.Context, lease api.Lease, status, reason string) error {
+	if status == "" {
+		status = "failed"
+	}
+	return m.execution.Apply(ctx, execution.Command{
+		Kind: "fail", TaskID: lease.TaskID, WorkerID: lease.WorkerID,
+		Completion: api.Completion{Status: status, Error: reason},
+	})
+}
+
+// TaskFactForOrder returns the durable task evidence billing's refund scanner
+// asks for. A missing order has found=false and is not refund evidence.
+func (m *Module) TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, found bool, err error) {
+	return m.store.TaskFactForOrder(ctx, orderID)
+}
+
+var _ api.ControlPlane = (*Module)(nil)
