@@ -1,0 +1,609 @@
+package drama
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"bashart/backend/migrations"
+	"bashart/backend/modules/drama/api"
+	"bashart/backend/modules/drama/store"
+
+	_ "modernc.org/sqlite"
+)
+
+// ---- test doubles: unit tests only, never wired in production ----
+
+type fakeAccess struct{}
+
+func (a *fakeAccess) Authorize(_ context.Context, caller api.Caller, _ string, target api.AuthTarget) error {
+	if caller.UserID == "" {
+		return api.ErrDenied
+	}
+	if caller.UserID != target.OwnerUserID {
+		return fmt.Errorf("%w: not the owner", api.ErrDenied)
+	}
+	return nil
+}
+
+type fakeFeatures struct{ on bool }
+
+func (f *fakeFeatures) Enabled(context.Context, string) (bool, error) { return f.on, nil }
+
+type fakeProjects struct {
+	err   error
+	calls int
+}
+
+func (p *fakeProjects) AllowWrite(context.Context, api.Caller, string, string, string) error {
+	p.calls++
+	return p.err
+}
+
+type fakeTasks struct {
+	quote     int64
+	seq       int
+	submits   []api.TaskSubmission
+	views     map[string]api.TaskView
+	orders    map[string]string
+	submitErr error
+}
+
+func (t *fakeTasks) Submit(_ context.Context, _ api.Caller, sub api.TaskSubmission) (api.TaskHandle, error) {
+	if t.submitErr != nil {
+		return api.TaskHandle{}, t.submitErr
+	}
+	t.submits = append(t.submits, sub)
+	t.seq++
+	id := fmt.Sprintf("task-%d", t.seq)
+	if t.views == nil {
+		t.views = map[string]api.TaskView{}
+	}
+	order := "order-" + id
+	t.views[id] = api.TaskView{TaskID: id, OrderID: order, Status: "running", BillingStatus: "running"}
+	if t.orders == nil {
+		t.orders = map[string]string{}
+	}
+	t.orders[order] = "running"
+	return api.TaskHandle{TaskID: id, OrderID: order, Status: "running"}, nil
+}
+
+func (t *fakeTasks) Quote(context.Context, api.Caller, api.TaskSubmission) (int64, error) {
+	return t.quote, nil
+}
+
+func (t *fakeTasks) Snapshot(_ context.Context, _ api.Caller, taskID string) (api.TaskView, error) {
+	v, ok := t.views[taskID]
+	if !ok {
+		return api.TaskView{}, api.ErrNotFound
+	}
+	if b, ok := t.orders[v.OrderID]; ok {
+		v.BillingStatus = b
+	}
+	return v, nil
+}
+
+type fakeBilling struct{ orders map[string]api.BillingOrder }
+
+func (b *fakeBilling) Order(_ context.Context, orderID string) (api.BillingOrder, error) {
+	o, ok := b.orders[orderID]
+	if !ok {
+		return api.BillingOrder{}, api.ErrNotFound
+	}
+	return o, nil
+}
+
+type fakeWallet struct{ available int64 }
+
+func (w *fakeWallet) Available(context.Context, string) (int64, error) { return w.available, nil }
+
+type fakeAssets struct{ calls int }
+
+func (a *fakeAssets) Pin(_ context.Context, _ string, assetID string, version int) (api.AssetVersion, error) {
+	a.calls++
+	if strings.HasPrefix(assetID, "missing") {
+		return api.AssetVersion{}, api.ErrNotFound
+	}
+	return api.AssetVersion{AssetID: assetID, Version: version, AssetVersionID: fmt.Sprintf("%s-v%d", assetID, version), ResourceID: "res-" + assetID}, nil
+}
+
+type fakeMedia struct{ readable bool }
+
+func (m *fakeMedia) Readable(context.Context, string, string) (api.MediaProbe, error) {
+	return api.MediaProbe{Readable: m.readable, Bytes: 100, Reason: "test"}, nil
+}
+
+type fakePackager struct {
+	exportZip   int64
+	exportCover int64
+	exportErr   error
+	exports     []api.ExportRequest
+	imports     []api.ImportRequest
+}
+
+func (p *fakePackager) Export(_ context.Context, req api.ExportRequest) (api.ExportResult, error) {
+	if p.exportErr != nil {
+		return api.ExportResult{}, p.exportErr
+	}
+	p.exports = append(p.exports, req)
+	zip := p.exportZip
+	if zip == 0 {
+		zip = 1024
+	}
+	cover := p.exportCover
+	if cover == 0 {
+		cover = 128
+	}
+	return api.ExportResult{ZipResourceID: "zip-res", ZipBytes: zip, CoverResourceID: "cover-res", CoverBytes: cover, ManifestJSON: `{"ok":true}`}, nil
+}
+
+func (p *fakePackager) Import(_ context.Context, req api.ImportRequest) (api.ImportExecution, error) {
+	p.imports = append(p.imports, req)
+	return api.ImportExecution{ManifestJSON: `{"imported":true}`}, nil
+}
+
+type testEnv struct {
+	m        *dramaModule
+	store    *store.S
+	tasks    *fakeTasks
+	billing  *fakeBilling
+	wallet   *fakeWallet
+	assets   *fakeAssets
+	media    *fakeMedia
+	packager *fakePackager
+	access   *fakeAccess
+	features *fakeFeatures
+	projects *fakeProjects
+}
+
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "drama.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := migrations.Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 17, 2, 30, 0, 0, time.UTC)
+	seq := 0
+	st, err := store.New(store.Deps{DB: store.WrapSQL(db), Dialect: store.SQLite, Now: func() time.Time { return now },
+		NewID: func() (string, error) { seq++; return fmt.Sprintf("id%d", seq), nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &testEnv{store: st, tasks: &fakeTasks{quote: 100}, billing: &fakeBilling{orders: map[string]api.BillingOrder{}},
+		wallet: &fakeWallet{available: 1000}, assets: &fakeAssets{}, media: &fakeMedia{readable: true},
+		packager: &fakePackager{}, access: &fakeAccess{}, features: &fakeFeatures{on: true}, projects: &fakeProjects{}}
+	mod, err := New(api.Deps{
+		Store: st, Access: env.access, Features: env.features, Projects: env.projects, Tasks: env.tasks,
+		Billing: env.billing, Wallet: env.wallet, Assets: env.assets, Media: env.media, Packager: env.packager,
+		Now:   func() time.Time { now = now.Add(time.Second); return now },
+		NewID: func() (string, error) { seq++; return fmt.Sprintf("id%d", seq), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.m = mod
+	return env
+}
+
+var owner = api.Caller{UserID: "owner-1"}
+
+func (e *testEnv) createDraft(t *testing.T, mode string) api.Work {
+	t.Helper()
+	ctx := context.Background()
+	w, err := e.m.CreateWork(ctx, owner, api.CreateWorkRequest{Title: "短剧", Mode: mode, Concurrency: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.m.ImportChapters(ctx, owner, api.ImportChaptersRequest{WorkID: w.ID, Revision: w.Revision,
+		Chapters: []api.ChapterInput{{Title: "一", Content: "第一章正文"}, {Title: "二", Content: "第二章正文"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.AutoSplitEpisodes(ctx, owner, api.AutoSplitRequest{WorkID: res.Work.ID}); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func (e *testEnv) episode(t *testing.T, workID string) api.Episode {
+	t.Helper()
+	eps, err := e.m.ListEpisodes(context.Background(), owner, workID)
+	if err != nil || len(eps) == 0 {
+		t.Fatalf("list episodes: %v %v", eps, err)
+	}
+	return eps[0]
+}
+
+func TestModule_CatalogOwnershipAndRules(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	w := env.createDraft(t, api.ModeEpisodeConfirm)
+	if w.Settings.Concurrency != 2 || w.Status != api.WorkDraft {
+		t.Fatalf("unexpected created work: %+v", w)
+	}
+	if _, err := env.m.GetWork(ctx, api.Caller{UserID: "intruder"}, w.ID); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("foreign caller must be denied, got %v", err)
+	}
+	if _, err := env.m.ImportChapters(ctx, owner, api.ImportChaptersRequest{WorkID: w.ID, Revision: w.Revision,
+		Chapters: []api.ChapterInput{{Content: "x"}}}); err == nil {
+		t.Fatal("chapter replacement after episodes exist must be rejected")
+	}
+	if _, err := env.m.CreateEpisodes(ctx, owner, api.CreateEpisodesRequest{WorkID: w.ID,
+		Episodes: []api.EpisodeSelection{{Index: 2, ChapterIndexes: []int{1, 2}}}}); err != nil {
+		t.Fatalf("creating a non-overlapping episode must pass: %v", err)
+	}
+	if _, err := env.m.CreateEpisodes(ctx, owner, api.CreateEpisodesRequest{WorkID: w.ID,
+		Episodes: []api.EpisodeSelection{{Index: 3, ChapterIndexes: []int{2, 1}}}}); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("unsorted chapter selection must be invalid, got %v", err)
+	}
+
+	// Cross-work episodeID use is rejected.
+	other, err := env.m.CreateWork(ctx, owner, api.CreateWorkRequest{Title: "另一部"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := env.episode(t, w.ID)
+	if _, err := env.m.SaveScript(ctx, owner, api.SaveScriptRequest{WorkID: other.ID, EpisodeID: ep.ID, Content: "x"}); !errors.Is(err, api.ErrCrossWork) {
+		t.Fatalf("mixed episode id must be rejected with ErrCrossWork, got %v", err)
+	}
+
+	// Feature switch disabled fails closed.
+	env.features.on = false
+	if _, err := env.m.ListWorks(ctx, owner); !errors.Is(err, api.ErrFeatureDisabled) {
+		t.Fatalf("disabled feature must fail closed, got %v", err)
+	}
+	env.features.on = true
+
+	// Project binding calls the write gate.
+	env.projects.err = api.ErrDenied
+	if _, err := env.m.CreateWork(ctx, owner, api.CreateWorkRequest{Title: "绑定项目", ProjectID: "proj-1"}); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("project gate denial must propagate, got %v", err)
+	}
+	if env.projects.calls == 0 {
+		t.Fatal("project write gate was not called")
+	}
+	env.projects.err = nil
+	bound, err := env.m.CreateWork(ctx, owner, api.CreateWorkRequest{Title: "绑定项目", ProjectID: "proj-1"})
+	if err != nil || bound.ProjectID != "proj-1" {
+		t.Fatalf("explicit project binding must pass with gate: %+v %v", bound, err)
+	}
+}
+
+func TestModule_VersioningConfirmationAndCuts(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	w := env.createDraft(t, api.ModeEpisodeConfirm)
+	ep := env.episode(t, w.ID)
+
+	if _, err := env.m.SaveScript(ctx, owner, api.SaveScriptRequest{WorkID: w.ID, EpisodeID: ep.ID, Content: "剧本正文"}); err != nil {
+		t.Fatal(err)
+	}
+	ep, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: ep.ID, ToStage: api.StagePrompt})
+	if err != nil || ep.Stage != api.StagePrompt {
+		t.Fatalf("advance to prompt failed: %+v %v", ep, err)
+	}
+	sb, err := env.m.SaveStoryboard(ctx, owner, api.SaveStoryboardRequest{WorkID: w.ID, EpisodeID: ep.ID, Shots: []api.StoryboardShotInput{
+		{Index: 1, DurationSeconds: 5, Action: "动作一"}, {Index: 2, DurationSeconds: 0, Action: "bad"},
+	}})
+	if !errors.Is(err, api.ErrInvalid) || sb.Version != 0 {
+		t.Fatalf("invalid shot duration must be rejected before storing a version, got %+v %v", sb, err)
+	}
+	if _, err := env.m.SaveStoryboard(ctx, owner, api.SaveStoryboardRequest{WorkID: w.ID, EpisodeID: ep.ID, Shots: []api.StoryboardShotInput{
+		{Index: 1, DurationSeconds: 5, Action: "动作一"}, {Index: 2, DurationSeconds: 6, Action: "动作二"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	ec, err := env.m.EpisodeContext(ctx, owner, w.ID, ep.ID)
+	if err != nil || len(ec.Shots) != 2 {
+		t.Fatalf("episode context shots failed: %+v %v", ec, err)
+	}
+	shot1 := ec.Shots[0].ID
+
+	short := strings.Repeat("字", 299)
+	if _, err := env.m.SavePrompt(ctx, owner, api.SavePromptRequest{WorkID: w.ID, ShotID: shot1, Prompt: short}); !errors.Is(err, api.ErrPromptTooShort) {
+		t.Fatalf("short prompt must be rejected, got %v", err)
+	}
+	header := "[refs:hero]\n"
+	good := header + strings.Repeat("字", 300)
+	if _, err := env.m.SavePrompt(ctx, owner, api.SavePromptRequest{WorkID: w.ID, ShotID: shot1, Prompt: good, RefHeader: header}); err != nil {
+		t.Fatalf("valid prompt must be stored: %v", err)
+	}
+	long := strings.Repeat("字", 2500)
+	if _, err := env.m.SavePrompt(ctx, owner, api.SavePromptRequest{WorkID: w.ID, ShotID: shot1, Prompt: long, CondenseAttempts: 0}); !errors.Is(err, api.ErrCondenseRequired) {
+		t.Fatalf("overlong prompt must ask for condense, got %v", err)
+	}
+	if _, err := env.m.SavePrompt(ctx, owner, api.SavePromptRequest{WorkID: w.ID, ShotID: shot1, Prompt: long, CondenseAttempts: 2}); !errors.Is(err, api.ErrPromptTooLong) {
+		t.Fatalf("overlong prompt after two attempts must be rejected, got %v", err)
+	}
+
+	ep, _ = env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: ep.ID, ToStage: api.StageConfirm})
+	if ep.Stage != api.StageConfirm {
+		t.Fatalf("expected confirm stage, got %s", ep.Stage)
+	}
+	if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: ep.ID, ToStage: api.StageVideo}); !errors.Is(err, api.ErrConfirmationRequired) {
+		t.Fatalf("video without confirmation must fail, got %v", err)
+	}
+	conf, ep, err := env.m.ConfirmEpisode(ctx, owner, api.ConfirmRequest{WorkID: w.ID, EpisodeID: ep.ID, Scope: api.ScopeEpisode})
+	if err != nil || conf.Fingerprint == "" {
+		t.Fatalf("confirm failed: %+v %v", conf, err)
+	}
+	if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: ep.ID, ToStage: api.StageVideo}); err != nil {
+		t.Fatalf("confirmed episode must enter video: %v", err)
+	}
+
+	// A new prompt rewinds to prompt, keeps the old confirmation, and the old
+	// confirmation no longer releases the new prompt.
+	if _, err := env.m.SavePrompt(ctx, owner, api.SavePromptRequest{WorkID: w.ID, ShotID: shot1, Prompt: good + "改"}); err != nil {
+		t.Fatal(err)
+	}
+	eps, _ := env.m.ListEpisodes(ctx, owner, w.ID)
+	if eps[0].Stage != api.StagePrompt {
+		t.Fatalf("prompt change must rewind to prompt stage, got %s", eps[0].Stage)
+	}
+	if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: ep.ID, ToStage: api.StageConfirm}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: ep.ID, ToStage: api.StageVideo}); !errors.Is(err, api.ErrConfirmationStale) {
+		t.Fatalf("old confirmation must not release a new prompt, got %v", err)
+	}
+
+	// Confirm again, record a clip, then render and record the final cut.
+	if _, _, err := env.m.ConfirmEpisode(ctx, owner, api.ConfirmRequest{WorkID: w.ID, EpisodeID: ep.ID, Scope: api.ScopeEpisode}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: ep.ID, ToStage: api.StageVideo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.m.RecordCut(ctx, owner, api.RecordCutRequest{WorkID: w.ID, EpisodeID: ep.ID, ShotID: shot1, Kind: api.CutClip,
+		AssetID: "asset-clip", AssetVersion: 1, ResourceID: "res-clip", DurationMillis: 5000}); err != nil {
+		t.Fatalf("readable clip must be recorded: %v", err)
+	}
+	env.media.readable = false
+	if _, err := env.m.RecordCut(ctx, owner, api.RecordCutRequest{WorkID: w.ID, EpisodeID: ep.ID, Kind: api.CutFinal,
+		AssetID: "asset-final", AssetVersion: 1, ResourceID: "res-final", DurationMillis: 5000}); err == nil {
+		t.Fatal("unreadable final cut must not complete the episode")
+	}
+	env.media.readable = true
+	if _, err := env.m.AdvanceEpisode(ctx, owner, api.AdvanceEpisodeRequest{WorkID: w.ID, EpisodeID: ep.ID, ToStage: api.StageRender}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.m.RecordCut(ctx, owner, api.RecordCutRequest{WorkID: w.ID, EpisodeID: ep.ID, Kind: api.CutFinal,
+		AssetID: "asset-final", AssetVersion: 1, ResourceID: "res-final", DurationMillis: 5000}); err != nil {
+		t.Fatalf("readable final cut must complete: %v", err)
+	}
+	eps, _ = env.m.ListEpisodes(ctx, owner, w.ID)
+	if eps[0].Stage != api.StageDone || eps[0].Status != api.EpisodeDone {
+		t.Fatalf("episode must be done after readable final cut, got %+v", eps[0])
+	}
+
+	// A later script change preserves the all cuts but marks them stale.
+	if _, err := env.m.SaveScript(ctx, owner, api.SaveScriptRequest{WorkID: w.ID, EpisodeID: ep.ID, Content: "新剧本"}); err != nil {
+		t.Fatal(err)
+	}
+	ec, _ = env.m.EpisodeContext(ctx, owner, w.ID, ep.ID)
+	if ec.Episode.Stage != api.StageScript || len(ec.Cuts) < 2 {
+		t.Fatalf("change must rewind to script and keep cuts: %+v", ec)
+	}
+	for _, c := range ec.Cuts {
+		if c.State != api.CutStale {
+			t.Fatalf("old cut must be marked stale, got %+v", c)
+		}
+	}
+
+	// In-flight shot protection: a dispatching job blocks prompt overwrite.
+	job, err := env.m.EnqueueJob(ctx, owner, api.EnqueueJobRequest{WorkID: w.ID, EpisodeID: ep.ID, ShotID: shot1, Kind: api.JobVideo, InputHash: "h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := env.store.ClaimJob(ctx, job.ID, time.Now()); err != nil || !ok {
+		t.Fatalf("claim failed: %v %v", ok, err)
+	}
+	if _, err := env.m.SavePrompt(ctx, owner, api.SavePromptRequest{WorkID: w.ID, ShotID: shot1, Prompt: good + "again"}); !errors.Is(err, api.ErrShotInFlight) {
+		t.Fatalf("in-flight shot must not be overwritten, got %v", err)
+	}
+}
+
+func TestModule_DispatchBillingRetryAndBalance(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	w, err := env.m.CreateWork(ctx, owner, api.CreateWorkRequest{Title: "自动剧", Mode: api.ModeAuto, Concurrency: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.m.ImportChapters(ctx, owner, api.ImportChaptersRequest{WorkID: w.ID, Revision: w.Revision,
+		Chapters: []api.ChapterInput{{Content: "正文一"}}}); err != nil {
+		t.Fatal(err)
+	}
+	eps, err := env.m.AutoSplitEpisodes(ctx, owner, api.AutoSplitRequest{WorkID: w.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	epID := eps[0].ID
+	if _, err := env.m.SaveStoryboard(ctx, owner, api.SaveStoryboardRequest{WorkID: w.ID, EpisodeID: epID, Shots: []api.StoryboardShotInput{
+		{Index: 1, DurationSeconds: 5, Action: "a"}, {Index: 2, DurationSeconds: 5, Action: "b"}, {Index: 3, DurationSeconds: 5, Action: "c"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	ec, _ := env.m.EpisodeContext(ctx, owner, w.ID, epID)
+	shots := ec.Shots
+	if _, err := env.m.BindReferences(ctx, owner, api.BindReferencesRequest{WorkID: w.ID, ShotID: shots[0].ID, References: []api.ReferenceInput{
+		{Kind: "image", Role: "hero", AssetID: "a1", AssetVersion: 2},
+	}}); err != nil {
+		t.Fatalf("bind references failed: %v", err)
+	}
+	j1, err := env.m.EnqueueJob(ctx, owner, api.EnqueueJobRequest{WorkID: w.ID, EpisodeID: epID, ShotID: shots[0].ID, Kind: api.JobVideo, Priority: 5, InputHash: "in-1", InputJSON: "prompt-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j2, _ := env.m.EnqueueJob(ctx, owner, api.EnqueueJobRequest{WorkID: w.ID, EpisodeID: epID, ShotID: shots[1].ID, Kind: api.JobVideo, Priority: 9, InputHash: "in-2", InputJSON: "prompt-2"})
+	j3, _ := env.m.EnqueueJob(ctx, owner, api.EnqueueJobRequest{WorkID: w.ID, EpisodeID: epID, ShotID: shots[2].ID, Kind: api.JobVideo, Priority: 1, InputHash: "in-3", InputJSON: "prompt-3"})
+	if _, err := env.m.StartWork(ctx, owner, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	res, err := env.m.Dispatch(ctx, owner, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 2 || len(env.tasks.submits) != 2 {
+		t.Fatalf("concurrency 2 must dispatch exactly two jobs: %+v / %d", res, len(env.tasks.submits))
+	}
+	if res.Items[0].JobID != j2.ID {
+		t.Fatalf("higher priority job must go first: %+v", res)
+	}
+	sub := env.tasks.submits[0]
+	if sub.IdempotencyKey == "" || len(sub.References) == 0 {
+		t.Fatalf("submission must carry idempotency key and pinned references: %+v", sub)
+	}
+	// Re-dispatch does not double-submit the running jobs.
+	if _, err := env.m.Dispatch(ctx, owner, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.tasks.submits) != 2 {
+		t.Fatalf("running jobs must not be submitted twice: %d", len(env.tasks.submits))
+	}
+
+	// Result deferred while billing is not settled.
+	first := env.tasks.submits[0]
+	job1, _ := env.store.Job(ctx, first.JobID)
+	env.tasks.views[job1.TaskID] = api.TaskView{TaskID: job1.TaskID, OrderID: env.tasks.views[job1.TaskID].OrderID, Status: "succeeded", BillingStatus: "running"}
+	out, err := env.m.ApplyJobResult(ctx, owner, api.JobResultRequest{WorkID: w.ID, JobID: job1.ID, InputHash: job1.InputHash})
+	if err != nil || !out.Deferred || out.Applied {
+		t.Fatalf("unsettled result must defer: %+v %v", out, err)
+	}
+	// Settle billing: the same result now completes once.
+	orderID := env.tasks.views[job1.TaskID].OrderID
+	env.billing.orders[orderID] = api.BillingOrder{OrderID: orderID, Status: "settled", AmountMicrocredits: 100, ActualMicrocredits: 100}
+	out, err = env.m.ApplyJobResult(ctx, owner, api.JobResultRequest{WorkID: w.ID, JobID: job1.ID, InputHash: job1.InputHash})
+	if err != nil || !out.Applied || out.Job.State != api.JobSucceeded {
+		t.Fatalf("settled result must apply once: %+v %v", out, err)
+	}
+	out2, err := env.m.ApplyJobResult(ctx, owner, api.JobResultRequest{WorkID: w.ID, JobID: job1.ID, InputHash: job1.InputHash})
+	if err != nil || out2.Applied {
+		t.Fatalf("duplicate result must not apply twice: %+v %v", out2, err)
+	}
+	receipts, _ := env.store.Receipts(ctx, job1.ID)
+	if len(receipts) != 1 {
+		t.Fatalf("exactly one applied receipt expected, got %d", len(receipts))
+	}
+	item, _ := env.store.BillingItemByJob(ctx, job1.ID)
+	if item.State != api.BillingSettled || item.AmountMicrocredits != 100 {
+		t.Fatalf("billing item must observe settled amount: %+v", item)
+	}
+
+	// A third job was waiting for a slot; one is free now.
+	res, err = env.m.Dispatch(ctx, owner, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 1 || res.Items[0].JobID != j3.ID {
+		t.Fatalf("waiting job must dispatch once a slot frees: %+v", res)
+	}
+
+	// Stale receipt for an old input never overwrites the changed input.
+	otherJob := env.tasks.submits[0]
+	_ = j1
+	stale, err := env.m.ApplyJobResult(ctx, owner, api.JobResultRequest{WorkID: w.ID, JobID: otherJob.JobID, InputHash: "old-input", TaskStatus: "succeeded", BillingStatus: "settled"})
+	if err != nil || !stale.StaleReceipt || stale.Applied {
+		t.Fatalf("stale input receipt must be recorded without applying: %+v %v", stale, err)
+	}
+
+	// Insufficient balance pauses the work before any further submission.
+	before := len(env.tasks.submits)
+	env.wallet.available = 1
+	_, err = env.m.EnqueueJob(ctx, owner, api.EnqueueJobRequest{WorkID: w.ID, EpisodeID: epID, ShotID: shots[1].ID, Kind: api.JobImage, InputHash: "in-4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paused, err := env.m.Dispatch(ctx, owner, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(env.tasks.submits) != before {
+		t.Fatal("no submission may happen when the quote exceeds available balance")
+	}
+	if len(paused.Items) == 0 || !paused.Items[len(paused.Items)-1].Paused {
+		t.Fatalf("dispatch must report the pause: %+v", paused)
+	}
+	cur, _ := env.store.Work(ctx, w.ID)
+	if cur.Status != api.WorkPaused {
+		t.Fatalf("work must be paused on insufficient balance, got %s", cur.Status)
+	}
+	// Resume then pause explicitly.
+	if _, err := env.m.ResumeWork(ctx, owner, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.m.PauseWork(ctx, owner, w.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestModule_RetryShotOnlyAndExportImport(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	w := env.createDraft(t, api.ModeAuto)
+	ep := env.episode(t, w.ID)
+	if _, err := env.m.SaveStoryboard(ctx, owner, api.SaveStoryboardRequest{WorkID: w.ID, EpisodeID: ep.ID, Shots: []api.StoryboardShotInput{
+		{Index: 1, DurationSeconds: 5, Action: "a"}, {Index: 2, DurationSeconds: 5, Action: "b"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	ec, _ := env.m.EpisodeContext(ctx, owner, w.ID, ep.ID)
+	shotA, shotB := ec.Shots[0].ID, ec.Shots[1].ID
+	jobA, _ := env.m.EnqueueJob(ctx, owner, api.EnqueueJobRequest{WorkID: w.ID, EpisodeID: ep.ID, ShotID: shotA, Kind: api.JobVideo, InputHash: "a"})
+	jobB, _ := env.m.EnqueueJob(ctx, owner, api.EnqueueJobRequest{WorkID: w.ID, EpisodeID: ep.ID, ShotID: shotB, Kind: api.JobVideo, InputHash: "b"})
+	// Mark both failed directly through the store (unit setup only).
+	fail := func(id string) {
+		j, err := env.store.Job(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j.State = api.JobFailed
+		if err := env.store.SaveJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail(jobA.ID)
+	fail(jobB.ID)
+	retried, err := env.m.RetryShot(ctx, owner, w.ID, shotA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retried.Attempt != 2 || retried.ShotID != shotA || retried.State != api.JobQueued {
+		t.Fatalf("unexpected retry job: %+v", retried)
+	}
+	all, _ := env.store.JobsByWork(ctx, w.ID)
+	if len(all) != 3 {
+		t.Fatalf("retry must add exactly one job for the shot, got %d jobs", len(all))
+	}
+	// Export: real packager returns sizes within limits.
+	pkg, err := env.m.StartExport(ctx, owner, api.PackageManifest{WorkID: w.ID, Title: "导出", ZipBytes: 0})
+	if err != nil || pkg.State != api.PackageSucceeded || pkg.ZipBytes != 1024 {
+		t.Fatalf("export failed: %+v %v", pkg, err)
+	}
+	if len(env.packager.exports) != 1 {
+		t.Fatal("export executor was not called")
+	}
+	env.packager.exportZip = api.MaxExportZipBytes + 1
+	if _, err := env.m.StartExport(ctx, owner, api.PackageManifest{WorkID: w.ID}); !errors.Is(err, api.ErrLimitExceeded) {
+		t.Fatalf("oversize archive must be rejected, got %v", err)
+	}
+	// Import allocates a fresh work owned by the caller.
+	impPkg, impWork, err := env.m.ImportWork(ctx, owner, api.PackageManifest{Title: "导入剧", SourceResourceID: "zip-1"})
+	if err != nil || impWork.OwnerUserID != owner.UserID || impWork.ID == w.ID || impPkg.State != api.PackageSucceeded {
+		t.Fatalf("import failed: %+v %+v %v", impPkg, impWork, err)
+	}
+	if _, _, err := env.m.ImportWork(ctx, api.Caller{}, api.PackageManifest{Title: "x"}); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("import without a trusted caller must be denied, got %v", err)
+	}
+}
