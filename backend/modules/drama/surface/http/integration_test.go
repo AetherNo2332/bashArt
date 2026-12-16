@@ -526,6 +526,24 @@ func TestModule_DispatchBillingRetryAndBalance(t *testing.T) {
 		t.Fatalf("stale input receipt must be recorded without applying: %+v %v", stale, err)
 	}
 
+	// Free the two running slots by settling the remaining jobs, so the next
+	// dispatch has a candidate and hits the balance check instead of a full
+	// concurrency slot.
+	for _, id := range []string{j1.ID, j3.ID} {
+		jb, err := env.store.Job(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := env.tasks.views[jb.TaskID]
+		v.Status = "succeeded"
+		env.tasks.views[jb.TaskID] = v
+		env.billing.orders[v.OrderID] = api.BillingOrder{OrderID: v.OrderID, Status: "settled", AmountMicrocredits: 100, ActualMicrocredits: 100}
+		out, err := env.m.ApplyJobResult(ctx, owner, api.JobResultRequest{WorkID: w.ID, JobID: jb.ID, InputHash: jb.InputHash})
+		if err != nil || !out.Applied || out.Job.State != api.JobSucceeded {
+			t.Fatalf("settling %s failed: %+v %v", id, out, err)
+		}
+	}
+
 	// Insufficient balance pauses the work before any further submission.
 	before := len(env.tasks.submits)
 	env.wallet.available = 1
