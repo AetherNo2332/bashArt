@@ -69,3 +69,17 @@
 - `store.ClaimNext` SQL 未按 consumer/capability 过滤且 `assembly/workbench_worker.go:119` 也调用无范围 `ClaimNext` ⇒ **双向隔离**必须由 Task 所有者做，过滤须在 SQL `LIMIT 50` 之前，否则饥饿。
 - 缺 `api` 级 fenced renew / owner 取消；Run 租约与模型步 Task 租约未区分；`FailClaimed` 的 40 分钟仅是 Billing 扫描资格非必退；`CompleteClaimed` = Settle 成功 → FinishTask，两者间中断须恢复幂等（不能重复 Settle）。
 - A 未满足：只做契约/设计/测试骨架；T15 真租约与依赖 A 的生产接线暂缓。
+
+## B3：T16–T18/T20 独立契约与测试骨架（T21 调用图，未启生产）
+
+| 任务 | 状态 | 落点 | 证据 | 边界 |
+| --- | --- | --- | --- | --- |
+| T16 | 契约/测试骨架 | `agent/src/worker/history.ts`：`activeBranch`（leaf→parent 有效分支、null 空分支、未知回退最后 entry、环路停止）、`assertFrozenVersion`（`definition_mismatch` stop） | VM3 node:22.19.0-alpine：runner-contracts 7/7 PASS | 未落真实 Pi session 恢复/Pi entry 重建 |
+| T17 | 契约骨架 | `agent/src/worker/runner-contract.ts`：`PiSessionExecutor`、`RunOutcome`；`RunnerBridge` 由 `AgentBridge` 结构性满足（类型断言） | 同上（typecheck + 类型断言） | 未写 `createAgentSession`/`session.prompt`/`runLease` |
+| T18 | 契约/测试骨架 | `agent/src/worker/model-stream.ts`：`stepIdFor(runId,index)` 稳定 step id（`ms_`+sha256）、`TextDeltaAccumulator` 分片重组/尾差/重写 | 同上 | 未写 Pi stream adapter、未接 model-step 调用 |
+| T20 | 契约骨架 | `runner-contract.ts` `CheckpointCandidate`；缺口登记 T20-G1（仅 summary，无 Pi entry checkpoint） | 设计文档 | 未写 compaction/checkpoint 执行 |
+| T21 | 入口调用图（设计） | `docs/superpowers/plans/2026-12-17-s4-runner-contract.md` §1（server→config→bridge→runLeaseSessions→runLease→LeaseKeeper→snapshot→PiSessionExecutor→model-step/tool-batch/advance/compaction→terminal） | 只设计，不含生产 server 领取链路 | 待 T15 真租约 + T19 才接 |
+
+- VM3 测试（只跑受影响的新用例，不重跑 B2）：容器 `s4-agent-node5`，`/home/kemove/s4-agent-vm3-20261217/src/agent`：`npm run typecheck && npm run build && node --test --test-timeout=30000 dist/test/runner-contracts.test.js` → 7/7 PASS（duration 103ms）。typecheck+build 覆盖新增文件全局编译。
+- 缺口登记（详见 runner-contract.md §3）：T16-G1 snapshot.history 只 role/content，无 tool_call_id/tool_calls/name，无法无损配对 Pi 工具调用结果；T16-G2 无既有 Pi session entries/leafId；T17-G1 Pi scratch 目录；T18-G1 canonical→model-step 多模态缺失；T20-G1 checkpoint 仅 summary。
+- 本地 HEAD：B3 commit（runner-contract.md + runner-contract.ts/history.ts/model-stream.ts + runner-contracts.test.ts）。
