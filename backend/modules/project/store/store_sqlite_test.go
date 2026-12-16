@@ -716,3 +716,49 @@ func TestSQLite_AppendHistoryAndDeleteRaceLeavesNoOrphanHistory(t *testing.T) {
 		}
 	}
 }
+
+// TestSQLite_ConcurrentRenameSameRevisionOneWins: two renames with the same
+// expected business revision race; exactly one changes the name and the other
+// receives ErrRevisionConflict. The winning name is durable at revision+1.
+func TestSQLite_ConcurrentRenameSameRevisionOneWins(t *testing.T) {
+	ctx := context.Background()
+	f := newStoreFixture(t)
+	for i := 0; i < 12; i++ {
+		p := f.createProject("user-a", fmt.Sprintf("RenameRace%d", i))
+		names := []string{fmt.Sprintf("WinnerA%d", i), fmt.Sprintf("WinnerB%d", i)}
+		events := []api.EventRecord{
+			f.evt("user-a", "project.rename", api.EventKindMutation, p.ID),
+			f.evt("user-a", "project.rename", api.EventKindMutation, p.ID),
+		}
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		for j := 0; j < 2; j++ {
+			wg.Add(1)
+			go func(j int) {
+				defer wg.Done()
+				_, errs[j] = f.st.RenameProject(ctx, "user-a", p.ID, names[j], p.Revision, events[j])
+			}(j)
+		}
+		wg.Wait()
+		ok, conflict := 0, 0
+		winner := -1
+		for j, err := range errs {
+			switch {
+			case err == nil:
+				ok++
+				winner = j
+			case errors.Is(err, api.ErrRevisionConflict):
+				conflict++
+			default:
+				t.Fatalf("iteration %d: unexpected rename err=%v", i, err)
+			}
+		}
+		if ok != 1 || conflict != 1 {
+			t.Fatalf("iteration %d: ok=%d conflict=%d errs=%v", i, ok, conflict, errs)
+		}
+		after, err := f.st.Project(ctx, "user-a", p.ID)
+		if err != nil || after.Name != names[winner] || after.Revision != p.Revision+1 {
+			t.Fatalf("iteration %d: after=%+v err=%v", i, after, err)
+		}
+	}
+}

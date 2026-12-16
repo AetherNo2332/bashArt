@@ -717,6 +717,53 @@ func TestProject_DeleteRefusedWhileWriteClaimOpenThenCompletes(t *testing.T) {
 	}
 }
 
+// TestProject_ConcurrentCreateSameKeyCreatesOneProject: two identical create
+// requests race on the owner-scoped idempotency key; exactly one creates and
+// the other replays the same project, leaving one row and one event.
+func TestProject_ConcurrentCreateSameKeyCreatesOneProject(t *testing.T) {
+	ctx := context.Background()
+	for i := 0; i < 10; i++ {
+		f := newModuleFixture(t)
+		key := fmt.Sprintf("race-create-%d", i)
+		var wg sync.WaitGroup
+		results := make([]api.CreateProjectResult, 2)
+		errs := make([]error, 2)
+		for j := 0; j < 2; j++ {
+			wg.Add(1)
+			go func(j int) {
+				defer wg.Done()
+				results[j], errs[j] = f.mod.CreateProject(ctx, userA(), api.CreateProjectRequest{Name: "Concurrent", IdempotencyKey: key})
+			}(j)
+		}
+		wg.Wait()
+		created, replayed := 0, 0
+		for j := 0; j < 2; j++ {
+			if errs[j] != nil {
+				t.Fatalf("iteration %d: create err=%v", i, errs[j])
+			}
+			if results[j].Project.ID != results[0].Project.ID || results[j].Project.ID == "" {
+				t.Fatalf("iteration %d: different project ids: %+v", i, results)
+			}
+			if results[j].Replayed {
+				replayed++
+			} else {
+				created++
+			}
+		}
+		if created != 1 || replayed != 1 {
+			t.Fatalf("iteration %d: created=%d replayed=%d results=%+v", i, created, replayed, results)
+		}
+		page, err := f.mod.ListProjects(ctx, userA(), api.ListQuery{})
+		if err != nil || len(page.Items) != 1 {
+			t.Fatalf("iteration %d: project rows=%d err=%v", i, len(page.Items), err)
+		}
+		history, err := f.mod.History(ctx, userA(), results[0].Project.ID, 50)
+		if err != nil || len(history) != 1 || history[0].Action != "project.create" {
+			t.Fatalf("iteration %d: history=%+v err=%v", i, history, err)
+		}
+	}
+}
+
 // TestProject_LinkAssetAndDeleteRaceHasSingleWinner proves the reference and
 // delete deletes do not overlap: either the link wins (project kept, exactly one
 // reference held) or the delete wins (project gone and no reference leaks).

@@ -367,6 +367,54 @@ VALUES ($1,$2,$3,$4,1,0,'','', $5, $5, '')`, "raw-pg-2", "user-raw", "R2", api.S
 	if ok != 1 || conflict != 1 {
 		t.Fatalf("same-revision pg race: ok=%d conflict=%d errs=%v", ok, conflict, errs)
 	}
+	// Concurrent idempotent create on PostgreSQL: two identical requests with
+	// the same owner-scoped key end in one row and one event; one creates and
+	// the other replays the same project id.
+	for i := 0; i < 8; i++ {
+		key := fmt.Sprintf("pg-race-create-%d", i)
+		ids := []string{f.id("prj"), f.id("prj")}
+		events := []api.EventRecord{
+			f.evt("project.create", api.EventKindMutation, "pg-race-create"),
+			f.evt("project.create", api.EventKindMutation, "pg-race-create"),
+		}
+		results := make([]api.Project, 2)
+		replayed := make([]bool, 2)
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for j := 0; j < 2; j++ {
+			wg.Add(1)
+			go func(j int) {
+				defer wg.Done()
+				results[j], replayed[j], errs[j] = f.st.CreateProject(ctx, api.Project{ID: ids[j], OwnerUserID: f.owner,
+					Name: "ConcurrentPG", Status: api.StatusActive, Revision: 1, CreatedAt: f.now, UpdatedAt: f.now},
+					key, "fp-ConcurrentPG", events[j])
+			}(j)
+		}
+		wg.Wait()
+		created, replays := 0, 0
+		for j := 0; j < 2; j++ {
+			if errs[j] != nil {
+				t.Fatalf("pg create iteration %d: err=%v", i, errs[j])
+			}
+			if results[j].ID != results[0].ID || results[j].ID == "" {
+				t.Fatalf("pg create iteration %d: different ids: %+v", i, results)
+			}
+			if replayed[j] {
+				replays++
+			} else {
+				created++
+			}
+		}
+		if created != 1 || replays != 1 {
+			t.Fatalf("pg create iteration %d: created=%d replayed=%d", i, created, replays)
+		}
+		if got := pgLiveCountProject(t, db, `SELECT COUNT(*) FROM project_projects WHERE owner_user_id = $1 AND create_key = $2`, f.owner, key); got != 1 {
+			t.Fatalf("pg create iteration %d: rows=%d, want 1", i, got)
+		}
+		if got := pgLiveCountProject(t, db, `SELECT COUNT(*) FROM project_events WHERE project_id = $1 AND action = 'project.create'`, results[0].ID); got != 1 {
+			t.Fatalf("pg create iteration %d: create events=%d, want 1", i, got)
+		}
+	}
 
 	// AppendHistory vs delete on PostgreSQL: the project lock must keep the
 	// revision read and the history insert atomic with the delete, so after a
