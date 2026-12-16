@@ -458,7 +458,7 @@ func (s *S) NextDispatchableMessages(ctx context.Context, limit int) ([]Dispatch
  FROM agent_messages m
  JOIN agent_session_queues q ON q.session_id=m.session_id AND q.user_id=m.user_id
  JOIN agent_sessions s ON s.id=m.session_id AND s.user_id=m.user_id
- WHERE m.status='queued' AND COALESCE(q.active_run_id,'')='' AND (q.paused=FALSE OR m.promoted=TRUE)
+ WHERE m.status='queued' AND COALESCE(q.active_run_id,'')='' AND (q.paused=0 OR m.promoted=1)
    AND s.deleted_at IS NULL AND s.archived_at IS NULL
  ORDER BY m.promoted DESC, m.created_at ASC, m.id ASC LIMIT ?`), limit)
 	if err != nil {
