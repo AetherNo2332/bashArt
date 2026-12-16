@@ -90,3 +90,26 @@ func TestPG_Live_AgentStartRunForMessage(t *testing.T) {
 		t.Fatal("second bind must conflict")
 	}
 }
+
+func TestPG_Live_AgentFinishRunTerminalOnce(t *testing.T) {
+	s, _, _ := openPGAgentStore(t)
+	ctx := context.Background()
+	run := testRun()
+	run.ID = "run_pg_finish"
+	if err := s.CreateRun(ctx, run); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	if err := s.FinishRun(ctx, "alice", run.ID, "failed"); err != nil {
+		t.Fatalf("FinishRun: %v", err)
+	}
+	got, _ := s.GetRun(ctx, "alice", run.ID)
+	if got.Status != "failed" || got.CompletedAt == nil {
+		t.Fatalf("finished run = %+v", got)
+	}
+	if err := s.FinishRun(ctx, "alice", run.ID, "failed"); err != nil {
+		t.Fatalf("idempotent FinishRun: %v", err)
+	}
+	if err := s.FinishRun(ctx, "alice", run.ID, "succeeded"); err == nil {
+		t.Fatal("conflicting terminal must fail")
+	}
+}

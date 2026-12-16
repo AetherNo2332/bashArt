@@ -394,3 +394,39 @@ func (s *S) StartRunForMessage(ctx context.Context, userID, sessionID, messageID
 	}
 	return out, nil
 }
+
+// FinishRun applies one terminal transition (succeeded|failed|canceled) from a
+// non-terminal run, sets completed_at, and releases the session queue's active
+// run binding. Repeating the same terminal is a no-op; a different terminal
+// conflicts (there is only one terminal state).
+func (s *S) FinishRun(ctx context.Context, userID, runID, status string) error {
+	if status != "succeeded" && status != "failed" && status != "canceled" {
+		return fmt.Errorf("%w: invalid terminal status %q", ErrInvalid, status)
+	}
+	return s.db.Atomic(ctx, func(txn tx.Tx) error {
+		r, err := s.getRunQuery(ctx, txn, userID, runID)
+		if err != nil {
+			return err
+		}
+		if r.Status == "succeeded" || r.Status == "failed" || r.Status == "canceled" {
+			if r.Status == status {
+				return nil
+			}
+			return fmt.Errorf("%w: run is already %s", ErrConflict, r.Status)
+		}
+		now := stamp(s.nowUTC())
+		n, err := txn.Exec(ctx, s.sql(`UPDATE agent_runs SET status=?, completed_at=?, updated_at=?
+ WHERE id=? AND user_id=? AND status=?`), status, now, now, runID, userID, r.Status)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrConflict
+		}
+		// Release the active-run marker only when it still points at this run.
+		// A run created without a queue binding simply has no row to release.
+		_, err = txn.Exec(ctx, s.sql(`UPDATE agent_session_queues SET active_run_id='', updated_at=?
+ WHERE session_id=? AND user_id=? AND active_run_id=?`), now, r.SessionID, userID, runID)
+		return err
+	})
+}

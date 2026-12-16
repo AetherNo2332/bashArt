@@ -194,3 +194,44 @@ func TestStartRunForMessageAtomicallyBindsClaimedMessage(t *testing.T) {
 		// just ensure normal CreateRun still works in another session buffer (no queue row needed by CreateRun)
 	}
 }
+
+func TestFinishRunTerminalOnceAndReleasesQueue(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	sent, err := s.SendFirst(ctx, firstSend("alice", "finish-run-1", "finish-run-fp-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, msgs, _ := s.GetQueue(ctx, "alice", sent.SessionID)
+	claimed, err := s.ClaimQueuedMessage(ctx, "alice", sent.SessionID, msgs[0].ID, q.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.StartRunForMessage(ctx, "alice", sent.SessionID, claimed.ID, Run{ID: "run_finish_01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishRun(ctx, "alice", run.ID, "succeeded"); err != nil {
+		t.Fatalf("FinishRun: %v", err)
+	}
+	got, _ := s.GetRun(ctx, "alice", run.ID)
+	if got.Status != "succeeded" || got.CompletedAt == nil {
+		t.Fatalf("finished run = %+v", got)
+	}
+	q2, _, _ := s.GetQueue(ctx, "alice", sent.SessionID)
+	if q2.ActiveRunID != "" {
+		t.Fatalf("queue active run not released: %q", q2.ActiveRunID)
+	}
+	if err := s.FinishRun(ctx, "alice", run.ID, "succeeded"); err != nil {
+		t.Fatalf("idempotent FinishRun: %v", err)
+	}
+	if err := s.FinishRun(ctx, "alice", run.ID, "failed"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("conflicting terminal: %v", err)
+	}
+	if err := s.FinishRun(ctx, "alice", run.ID, "weird"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("invalid terminal: %v", err)
+	}
+	if err := s.FinishRun(ctx, "bob", run.ID, "failed"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner FinishRun: %v", err)
+	}
+}
