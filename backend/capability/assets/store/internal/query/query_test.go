@@ -6,24 +6,6 @@ import (
 	"time"
 )
 
-func TestRebind_TableDriven(t *testing.T) {
-	cases := []struct {
-		dialect string
-		in      string
-		want    string
-	}{
-		{dialect: "postgres", in: "SELECT 1 WHERE a = ? AND b = ?", want: "SELECT 1 WHERE a = $1 AND b = $2"},
-		{dialect: "sqlite", in: "SELECT 1 WHERE a = ?", want: "SELECT 1 WHERE a = ?"},
-		{dialect: "", in: "SELECT 1 WHERE a = ?", want: "SELECT 1 WHERE a = ?"},
-		{dialect: "postgres", in: "SELECT 1", want: "SELECT 1"},
-	}
-	for _, tc := range cases {
-		if got := Rebind(tc.in, tc.dialect); got != tc.want {
-			t.Fatalf("Rebind(%q,%q) = %q, want %q", tc.in, tc.dialect, got, tc.want)
-		}
-	}
-}
-
 func TestTimestamp_RoundTripsAndSorts(t *testing.T) {
 	at := time.Date(2026, 12, 14, 9, 0, 0, 123456789, time.FixedZone("CST", 8*3600))
 	raw := Timestamp(at)

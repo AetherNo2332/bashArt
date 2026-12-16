@@ -20,6 +20,7 @@ import (
 
 	"bashart/backend/capability/audit/api"
 	"bashart/backend/capability/audit/store/internal/query"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/migrations"
 )
 
@@ -42,7 +43,7 @@ func openLedger(t *testing.T) (*S, *sql.DB) {
 	if err := migrations.Apply(ctx, db); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(db, SQLite), Dialect: SQLite})
+	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
@@ -689,8 +690,8 @@ func TestPostgresDialect_RebindsEveryPlaceholderForEveryFilterArity(t *testing.T
 		where, args := query.Where(tc.filter)
 		bound := len(args)
 
-		countPG := query.Rebind(countStatement(where), string(Postgres))
-		pagePG := query.Rebind(pageStatement(where), string(Postgres))
+		countPG := sqltext.Rebind(countStatement(where), string(Postgres))
+		pagePG := sqltext.Rebind(pageStatement(where), string(Postgres))
 		if strings.Contains(countPG, "?") || strings.Contains(pagePG, "?") {
 			t.Fatalf("%s: postgres statement still holds '?': %q / %q", tc.name, countPG, pagePG)
 		}
@@ -722,7 +723,7 @@ func TestPostgresDialect_RebindsEveryPlaceholderForEveryFilterArity(t *testing.T
 			t.Fatalf("%s: page window not rebound last: %q", tc.name, pagePG)
 		}
 
-		sqlitePage := query.Rebind(pageStatement(where), string(SQLite))
+		sqlitePage := sqltext.Rebind(pageStatement(where), string(SQLite))
 		if sqlitePage != pageStatement(where) {
 			t.Fatalf("%s: sqlite statement was rebound: %q", tc.name, sqlitePage)
 		}
@@ -745,21 +746,21 @@ func TestPostgresDialect_RebindsEveryPlaceholderForEveryFilterArity(t *testing.T
 
 	// A Postgres-dialect store freezes that dialect, so the same insert writes
 	// $1..$11 instead of ?.
-	pgStore, err := New(Deps{DB: WrapSQL(nil, Postgres), Dialect: Postgres})
+	pgStore, err := New(Deps{DB: WrapSQL(nil), Dialect: Postgres})
 	if err != nil {
 		t.Fatalf("new postgres store: %v", err)
 	}
 	if pgStore.dialect != Postgres {
 		t.Fatalf("dialect = %v, want postgres", pgStore.dialect)
 	}
-	insertPG := query.Rebind(insertSQL, string(pgStore.dialect))
+	insertPG := sqltext.Rebind(insertSQL, string(pgStore.dialect))
 	if strings.Contains(insertPG, "?") {
 		t.Fatalf("insert statement still holds '?': %q", insertPG)
 	}
 	if got := placeholders(insertPG); len(got) != 11 || got[0] != 1 || got[10] != 11 {
 		t.Fatalf("insert placeholders = %v, want 1..11", got)
 	}
-	if bind := strings.Count(query.Rebind(insertSQL, string(SQLite)), "?"); bind != 11 {
+	if bind := strings.Count(sqltext.Rebind(insertSQL, string(SQLite)), "?"); bind != 11 {
 		t.Fatalf("sqlite insert bind count = %d, want 11", bind)
 	}
 }

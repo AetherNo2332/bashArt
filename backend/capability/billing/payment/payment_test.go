@@ -27,6 +27,13 @@ type fake struct {
 	seq          int
 	parseErr     error
 	commissioned []commissionCall
+	notify       map[string]fakeNotification
+}
+
+// fakeNotification is one payment_notifications inbox row of the fake.
+type fakeNotification struct {
+	notification api.Notification
+	status       string
 }
 
 type commissionCall struct {
@@ -42,6 +49,7 @@ func newFake() *fake {
 		orders:    map[string]api.PaymentOrder{},
 		orderKeys: map[string]string{},
 		refs:      map[string]bool{},
+		notify:    map[string]fakeNotification{},
 	}
 }
 
@@ -139,6 +147,71 @@ func (f *fake) PaidOn(_ context.Context, day string) ([]api.PaymentOrder, error)
 		}
 	}
 	return out, nil
+}
+
+func (f *fake) NotificationAttempts(_ context.Context, provider, eventID string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	row, ok := f.notify[provider+"\x00"+eventID]
+	if !ok {
+		return 0, nil
+	}
+	return row.notification.Attempts, nil
+}
+
+func (f *fake) RecordNotificationFailure(_ context.Context, _ string, notification api.Notification, attempts int, nextAttemptAt time.Time, lastError string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := notification.Provider + "\x00" + notification.EventID
+	row, ok := f.notify[key]
+	if !ok {
+		row = fakeNotification{notification: api.Notification{
+			Provider: notification.Provider, EventID: notification.EventID, ReceivedAt: at,
+		}}
+	}
+	row.status = "failed"
+	if nextAttemptAt.IsZero() {
+		row.status = "exhausted"
+	}
+	row.notification.ProviderOrderID = notification.ProviderOrderID
+	row.notification.Signature = notification.Signature
+	row.notification.Raw = append([]byte(nil), notification.Raw...)
+	row.notification.Attempts = attempts
+	row.notification.NextAttemptAt = nextAttemptAt
+	row.notification.LastError = lastError
+	f.notify[key] = row
+	return nil
+}
+
+func (f *fake) DueNotifications(_ context.Context, now time.Time, limit int) ([]api.Notification, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var due []api.Notification
+	for _, row := range f.notify {
+		if row.status != "failed" || row.notification.NextAttemptAt.IsZero() || row.notification.NextAttemptAt.After(now) {
+			continue
+		}
+		due = append(due, row.notification)
+	}
+	if limit > 0 && len(due) > limit {
+		due = due[:limit]
+	}
+	return due, nil
+}
+
+func (f *fake) MarkNotificationProcessed(_ context.Context, provider, eventID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := provider + "\x00" + eventID
+	row, ok := f.notify[key]
+	if !ok {
+		return nil
+	}
+	row.status = "processed"
+	row.notification.NextAttemptAt = time.Time{}
+	row.notification.LastError = ""
+	f.notify[key] = row
+	return nil
 }
 
 func (f *fake) Open(_ context.Context, order api.PaymentOrder) (string, string, error) {

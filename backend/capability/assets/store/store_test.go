@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/assets/api"
+	"bashart/backend/foundation/tx"
 )
 
 type fakeRows struct {
@@ -92,14 +93,14 @@ func (f *fakeDB) Query(_ context.Context, statement string, args ...any) (Rows, 
 	return next()
 }
 
-// Begin is not supported by the statement-shape fake: the transaction paths
-// (CommitResource, DeleteResourceRow, Grant) are covered against real SQLite in
-// store_sqlite_test.go and the accounting test file.
-func (f *fakeDB) Begin(context.Context) (Tx, error) {
-	return nil, errors.New("fakeDB: transactions are covered by the SQLite tests")
+// Atomic is not supported by the statement-shape fake: the transaction paths
+// (CommitResource, DeleteResourceRowThen, Release, Grant) are covered against
+// real SQLite in store_sqlite_test.go and the accounting test file.
+func (f *fakeDB) Atomic(context.Context, func(tx.Tx) error) error {
+	return errors.New("fakeDB: transactions are covered by the SQLite tests")
 }
 
-func newStore(t *testing.T, db DB, dialect Dialect) *S {
+func newStore(t *testing.T, db tx.DB, dialect Dialect) *S {
 	t.Helper()
 	s, err := New(Deps{DB: db, Dialect: dialect, Now: func() time.Time {
 		return time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
@@ -121,7 +122,7 @@ func TestNew_ValidatesPortAndDialect(t *testing.T) {
 	if err != nil || s.dialect != Postgres {
 		t.Fatalf("default dialect = %v, %v", s.dialect, err)
 	}
-	if WrapSQL(nil, SQLite) == nil {
+	if WrapSQL(nil) == nil {
 		t.Fatal("WrapSQL returned nil")
 	}
 }

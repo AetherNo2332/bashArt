@@ -114,6 +114,14 @@ func New(deps Deps) (*T, error) {
 	}, nil
 }
 
+// NextNotifyAttempt is the public schedule of the notification retry contract:
+// after attempts failed deliveries the next retry runs 15 seconds later, and ok
+// is false once the 20-attempt budget is exhausted. The payment facade keeps
+// its three methods; the billing module schedules retries by calling this.
+func NextNotifyAttempt(attempts int, now time.Time) (time.Time, bool) {
+	return internal.NextNotifyAttempt(attempts, now)
+}
+
 // CreateOrder starts one checkout and reserves one stock unit.
 func (t *T) CreateOrder(ctx context.Context, userID, productID, idempotencyKey string) (api.PaymentOrder, error) {
 	if err := internal.ValidateCreate(userID, productID, idempotencyKey); err != nil {

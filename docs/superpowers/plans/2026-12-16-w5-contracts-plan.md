@@ -5,6 +5,8 @@
 > 预算按 `scripts/arch/g1_export_surface.go` 的 G1 口径实测（非旧文档）：`billing/api 40/12`、`identity/api 40/12`、`assets/api 38/12`、`policysettings/api 19/2`、`audit/api 11/2`；`foundation/tx` 已存在（`tx.Tx{Exec,Query}` + `tx.Rows`，`foundation/tx/tx.go`）。
 > 输入：PRD §D、roadmap §6–7、master W5/G1、`.s1-gap/s2-contracts.md`、W4 plan §1/§4/§9、当前代码与测试。
 
+> **2026-12-16 更新（W5-X 已关闭）**：P0-5 已由 `feat/w5x-quote` `16273d4`（PR19）补齐——`billing.Quoter` 单入口 `Quote` 覆盖 token/fixed/per_second、image（`ImageCount` 0→1、1..20）、`fixed_request` 输入 alias → canonical `fixed`、`PriceCurrency`/`CurrencyRateMicrocredits` 快照回显；`Quote` 增 canonical `BillingMode/Quantity/UnitPriceMicrocredits` 等快照；真实 SQLite 证明 quote=hold=settle。下文 P0-5 / R3 / R-C 的“移出 W5”是 W5 当时的历史决策，现状以本更新和 `2026-12-16-w5-s2-contract-regression.md` 为准。
+
 ## 0. 一页结论
 
 - **P0 现状（12 条，逐条实测）**：**已承载 6**（P0-1/2/3/4/7/9）、**部分 2**（P0-5 报价侧缺、P0-10 缺 S2 key）、**仍缺 4**（P0-6/8/11/12）。W5 必补 **P0-6/8/10/11/12**；P0-5 **明确移出 W5**（登记为 S2 接入前置缺口，理由见 §1/R3）。

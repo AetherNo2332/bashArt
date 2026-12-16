@@ -577,9 +577,9 @@ func TestMaintenanceRuntime_JobTimeoutCancelsJob(t *testing.T) {
 	}
 }
 
-// TestMaintenanceRuntime_JobSchedule pins the eight-job table: every job has its
-// own interval, timeout, lease key/TTL and backoff base, and the unschedulable
-// billing_notify_retry job is not registered.
+// TestMaintenanceRuntime_JobSchedule pins the nine-job table: every job has its
+// own interval, timeout, lease key/TTL and backoff base, including the durable
+// payment-notification retry sweep.
 func TestMaintenanceRuntime_JobSchedule(t *testing.T) {
 	deps := MaintenanceDeps{
 		Now:      time.Now,
@@ -599,6 +599,7 @@ func TestMaintenanceRuntime_JobSchedule(t *testing.T) {
 		"billing_auto_refund":    {time.Minute, 2 * time.Minute, 3 * time.Minute, 10 * time.Second, "bashart:maintenance:billing_auto_refund"},
 		"billing_close_expired":  {time.Minute, time.Minute, 2 * time.Minute, 10 * time.Second, "bashart:maintenance:billing_close_expired"},
 		"billing_reconcile":      {time.Hour, 5 * time.Minute, 6 * time.Minute, time.Minute, "bashart:maintenance:billing_reconcile"},
+		"billing_notify_retry":   {15 * time.Second, 30 * time.Second, time.Minute, 5 * time.Second, "bashart:maintenance:billing_notify_retry"},
 	}
 	if len(jobs) != len(want) {
 		t.Fatalf("job count = %d, want %d", len(jobs), len(want))
@@ -627,10 +628,7 @@ func TestMaintenanceRuntime_JobSchedule(t *testing.T) {
 			t.Fatalf("job %q missing from the schedule", name)
 		}
 	}
-	if seen["billing_notify_retry"] {
-		t.Fatal("billing_notify_retry must not be registered: no public retry method exists")
-	}
-	for _, name := range []string{"identity_sweep", "assets_retry_deletions", "assets_drain_offloads", "assets_backfill_probe", "billing_patrol", "billing_auto_refund", "billing_close_expired", "billing_reconcile"} {
+	for _, name := range []string{"identity_sweep", "assets_retry_deletions", "assets_drain_offloads", "assets_backfill_probe", "billing_patrol", "billing_auto_refund", "billing_close_expired", "billing_reconcile", "billing_notify_retry"} {
 		if !seen[name] {
 			t.Fatalf("real job %q missing", name)
 		}

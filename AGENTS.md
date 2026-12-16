@@ -112,6 +112,13 @@ docs/design/gen2/           设计定稿
 
 - 拒绝：不命中任何准入项；只服务单一消费者却夹带它的私有语义；"先加个门面，以后可能有人用"的预留式抽象；**只增不删的抽象**——新增门面必须回答"删掉或合并了哪一个"。
 
+### 3.2 持久化样板与消费包边界（2026-12-16 收口）
+
+- **foundation 只放纯层**：`foundation/tx` 的 `Tx`/`Rows`/`DB`（`DB` = `Exec`/`Query`/`Atomic(func(Tx) error)`）与 `foundation/sqltext` 的 `Dialect`/`Rebind`/`Placeholders`；不 import `database/sql`。**不建 `foundation/dbstorage`，不开 G2 例外。**
+- **数据库适配器严格留在各自 `store/`**：每个 store 自己实现 `tx.DB` 的本地 `sqlDB`/`sqlTx` + `WrapSQL(conn *sql.DB) tx.DB`（固定模板）；`WrapSQL` 不跨 store 共享，不建共享 `sqlkit`、`capability/sqlstore` 或通用 Repository。多语句写只用 `s.db.Atomic(ctx, func(tx tx.Tx) error { ... })`；无 `Begin`/`InTx`/`Commit`/`Rollback`、无嵌套 `Atomic`。
+- **能力类代码严格放对应 capability 包**：authz/billing/task/assets/eventbus/generation/policysettings 等规则与表只归各自 `capability/*`；**业务域/消费包（如 `modules/canvas`）只留业务语义与编排**，不新建通用 DB/存储层、不复制别的 capability 规则；能力缺口改对应 capability 的 `api/` 合同与实现，再由 `assembly/` 注入。模块自己的 `store/` 只写本域表并同守模板；`canvas_commands` 的 `op_id` 只服务 canvas Command 语义，不扩成通用 task 幂等/租约。
+- 细则与可复制模板：`docs/design/gen2/store-adapter-onboarding-2026-12-16.md`；守卫口径：`backend/ARCHITECTURE.md`「Store 适配器归属与模板」。
+
 ---
 
 ## 4. 后端：子包级 S1–S6 与目录形状
@@ -428,6 +435,7 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 | `canvas2/07-reference-resolution.md` | `refs` 归一：三个入口 → `ref1..N` 与失败语义 |
 | `canvas2/08-settings-fields-and-defaults.md` | 切模型保留/回退规则、默认值唯一读取口径（提案） |
 | `canvas2/09-frontend-local-development.md` | canvas2 模块本地施工：三门面接入、第一刀、fake 边界、验收清单 |
+| `store-adapter-onboarding-2026-12-16.md` | Store 适配器接入：`tx.DB`/`sqltext` 纯层、本地 `WrapSQL` 模板、事务写法、assembly 接线、canvas 消费包边界与验收清单 |
 | `agent-sdk-v2.md` | Agent 门面、谁维护什么、会话规则、每轮执行规则、授权审批 |
 | `agent-sdk-v2-interfaces.md` | 包边界、工具/上下文合同、面板管理 API、`sdkapp` 生产桥、守卫 |
 | `2026-12-14-agent-session-management.md` | 面板协议冻结、会话持久化、M0–M6 施工排程 |

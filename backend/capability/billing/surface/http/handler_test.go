@@ -128,8 +128,18 @@ func (f *fakeOrders) Reserve(_ context.Context, req api.ReserveRequest) (api.Ord
 	return f.order, f.err
 }
 
+func (f *fakeOrders) AdminReserve(_ context.Context, actorUserID string, req api.ReserveRequest) (api.Order, error) {
+	f.calls = append(f.calls, orderCall{action: "admin_reserve", actor: actorUserID, reserve: req})
+	return f.order, f.err
+}
+
 func (f *fakeOrders) MarkRunning(_ context.Context, orderID, providerReqID string) (api.Order, error) {
 	f.calls = append(f.calls, orderCall{action: "running", orderID: orderID, providerReq: providerReqID})
+	return f.order, f.err
+}
+
+func (f *fakeOrders) AdminMarkRunning(_ context.Context, actorUserID, orderID, providerReqID string) (api.Order, error) {
+	f.calls = append(f.calls, orderCall{action: "admin_running", actor: actorUserID, orderID: orderID, providerReq: providerReqID})
 	return f.order, f.err
 }
 
@@ -143,6 +153,11 @@ func (f *fakeOrders) Settle(_ context.Context, req api.SettleRequest) (api.Order
 	return f.order, f.err
 }
 
+func (f *fakeOrders) AdminSettle(_ context.Context, actorUserID string, req api.SettleRequest) (api.Order, error) {
+	f.calls = append(f.calls, orderCall{action: "admin_settle", actor: actorUserID, orderID: req.OrderID, settle: req})
+	return f.order, f.err
+}
+
 func (f *fakeOrders) Refund(_ context.Context, orderID string, amount big.Int, actorUserID, reason, idempotencyKey string) (api.Order, error) {
 	f.calls = append(f.calls, orderCall{action: "refund", orderID: orderID, amount: amount, actor: actorUserID, reason: reason, idempotencyKey: idempotencyKey})
 	return f.order, f.err
@@ -150,6 +165,11 @@ func (f *fakeOrders) Refund(_ context.Context, orderID string, amount big.Int, a
 
 func (f *fakeOrders) MarkUncertain(_ context.Context, orderID, reason string) (api.Order, error) {
 	f.calls = append(f.calls, orderCall{action: "uncertain", orderID: orderID, reason: reason})
+	return f.order, f.err
+}
+
+func (f *fakeOrders) AdminMarkUncertain(_ context.Context, actorUserID, orderID, reason string) (api.Order, error) {
+	f.calls = append(f.calls, orderCall{action: "admin_uncertain", actor: actorUserID, orderID: orderID, reason: reason})
 	return f.order, f.err
 }
 
@@ -455,8 +475,8 @@ func TestServeHTTP_OrderCommands(t *testing.T) {
 	if !strings.Contains(response.Body.String(), `"o1"`) {
 		t.Fatalf("body = %s", response.Body.String())
 	}
-	if len(orders.calls) != 1 || orders.calls[0].action != "reserve" {
-		t.Fatalf("order calls = %+v, want one reserve", orders.calls)
+	if len(orders.calls) != 1 || orders.calls[0].action != "admin_reserve" || orders.calls[0].actor != adminUserID {
+		t.Fatalf("order calls = %+v, want one audited admin_reserve by %q", orders.calls, adminUserID)
 	}
 	reserve := orders.calls[0].reserve
 	if reserve.UserID != userOneID || reserve.Capability != "text" || reserve.IdempotencyKey != "k1" {
@@ -540,8 +560,8 @@ func TestBillingHTTP_ReserveForAnotherAccountNeedsAdmin(t *testing.T) {
 		if response.Code != http.StatusOK {
 			t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
 		}
-		if len(orders.calls) != 1 || orders.calls[0].action != "reserve" {
-			t.Fatalf("order calls = %+v, want one reserve", orders.calls)
+		if len(orders.calls) != 1 || orders.calls[0].action != "admin_reserve" || orders.calls[0].actor != adminUserID {
+			t.Fatalf("order calls = %+v, want one audited admin_reserve by %q", orders.calls, adminUserID)
 		}
 		if got := orders.calls[0].reserve.UserID; got != userTwoID {
 			t.Fatalf("reserve target = %q, want %q", got, userTwoID)
@@ -571,8 +591,10 @@ func TestBillingHTTP_ReserveForAnotherAccountNeedsAdmin(t *testing.T) {
 				}
 				continue
 			}
-			if len(orders.calls) != 1 || orders.calls[0].reserve.UserID != tc.want {
-				t.Fatalf("%s: order calls = %+v, want target %q", tc.name, orders.calls, tc.want)
+			if len(orders.calls) != 1 || orders.calls[0].action != "admin_reserve" ||
+				orders.calls[0].actor != adminUserID || orders.calls[0].reserve.UserID != tc.want {
+				t.Fatalf("%s: order calls = %+v, want audited admin_reserve by %q for target %q",
+					tc.name, orders.calls, adminUserID, tc.want)
 			}
 		}
 	})
@@ -590,9 +612,9 @@ func TestBillingHTTP_OrderAdminOnlyActions(t *testing.T) {
 		wantAction      string
 		wantAdminAction string
 	}{
-		{"running", `{"action":"running","order_id":"o1","provider_req_id":"p1"}`, "running", ""},
+		{"running", `{"action":"running","order_id":"o1","provider_req_id":"p1"}`, "admin_running", ""},
 		{"settle", `{"action":"settle","order_id":"o1","microcredits":100}`, "resolve", "settle"},
-		{"uncertain", `{"action":"uncertain","order_id":"o1","reason":"timeout"}`, "uncertain", ""},
+		{"uncertain", `{"action":"uncertain","order_id":"o1","reason":"timeout"}`, "admin_uncertain", ""},
 		{"resolve", `{"action":"resolve","order_id":"o1","admin_action":"refund","microcredits":100,"note":"op"}`, "resolve", "refund"},
 		{"refund", `{"action":"refund","order_id":"o1","microcredits":100,"reason":"op"}`, "refund", ""},
 	}
@@ -632,6 +654,9 @@ func TestBillingHTTP_OrderAdminOnlyActions(t *testing.T) {
 			if len(orders.calls) != 1 || orders.calls[0].action != tc.wantAction {
 				t.Fatalf("admin order calls = %+v, want one %s", orders.calls, tc.wantAction)
 			}
+			if orders.calls[0].actor != adminUserID {
+				t.Fatalf("admin %s actor = %q, want the live administrator %q", tc.name, orders.calls[0].actor, adminUserID)
+			}
 			if tc.wantAdminAction != "" && orders.calls[0].adminAction != tc.wantAdminAction {
 				t.Fatalf("admin order call = %+v, want admin_action %q", orders.calls[0], tc.wantAdminAction)
 			}
@@ -641,6 +666,108 @@ func TestBillingHTTP_OrderAdminOnlyActions(t *testing.T) {
 					t.Fatalf("admin settle call = %+v, want declared amount 100 for o1 by admin %q", call, adminUserID)
 				}
 			}
+		})
+	}
+}
+
+// TestBillingHTTP_OrderActionsForwardAdminActor distinguishes the live
+// administrator actor from the signed-in caller: the request resolves a
+// normal user as the caller and the administrator as AdminActor, while the
+// wire body also carries a forged actor_user_id. Every administrator-gated
+// order action must dispatch its audited Admin* method (or the actor-carrying
+// restore/refund entry) with the live administrator, never the caller or the
+// body value.
+func TestBillingHTTP_OrderActionsForwardAdminActor(t *testing.T) {
+	cases := []struct {
+		name       string
+		body       string
+		wantAction string
+		check      func(t *testing.T, call orderCall)
+	}{
+		{
+			name:       "reserve",
+			body:       `{"action":"reserve","user_id":"u1","capability":"text","idempotency_key":"k-actor","microcredits":300,"actor_user_id":"forged-evil"}`,
+			wantAction: "admin_reserve",
+			check: func(t *testing.T, call orderCall) {
+				if call.reserve.UserID != userOneID || call.reserve.IdempotencyKey != "k-actor" || call.reserve.Microcredits.Int64() != 300 {
+					t.Fatalf("reserve request = %+v", call.reserve)
+				}
+			},
+		},
+		{
+			name:       "running",
+			body:       `{"action":"running","order_id":"o1","provider_req_id":"p1","actor_user_id":"forged-evil"}`,
+			wantAction: "admin_running",
+			check: func(t *testing.T, call orderCall) {
+				if call.orderID != "o1" || call.providerReq != "p1" {
+					t.Fatalf("running call = %+v", call)
+				}
+			},
+		},
+		{
+			name:       "usage_settle",
+			body:       `{"action":"usage_settle","order_id":"o1","input_tokens":100,"output_tokens":20,"cached_tokens":5,"cache_write_tokens":3,"actual_duration_ms":12000,"actor_user_id":"forged-evil"}`,
+			wantAction: "admin_settle",
+			check: func(t *testing.T, call orderCall) {
+				if call.settle.OrderID != "o1" || call.settle.InputTokens != 100 || call.settle.OutputTokens != 20 ||
+					call.settle.CachedTokens != 5 || call.settle.CacheWriteTokens != 3 || call.settle.ActualDurationMillis != 12000 {
+					t.Fatalf("usage_settle request = %+v", call.settle)
+				}
+			},
+		},
+		{
+			name:       "uncertain",
+			body:       `{"action":"uncertain","order_id":"o1","reason":"timeout","actor_user_id":"forged-evil"}`,
+			wantAction: "admin_uncertain",
+			check: func(t *testing.T, call orderCall) {
+				if call.orderID != "o1" || call.reason != "timeout" {
+					t.Fatalf("uncertain call = %+v", call)
+				}
+			},
+		},
+		{
+			name:       "restore",
+			body:       `{"action":"restore","order_id":"o1","output_tokens":20,"actor_user_id":"forged-evil"}`,
+			wantAction: "restore",
+			check: func(t *testing.T, call orderCall) {
+				if call.orderID != "o1" || call.settle.OutputTokens != 20 {
+					t.Fatalf("restore call = %+v", call)
+				}
+			},
+		},
+		{
+			name:       "refund",
+			body:       `{"action":"refund","order_id":"o1","microcredits":100,"reason":"manual","actor_user_id":"forged-evil"}`,
+			wantAction: "refund",
+			check: func(t *testing.T, call orderCall) {
+				if call.orderID != "o1" || call.reason != "manual" || call.amount.Cmp(big.NewInt(100)) != 0 {
+					t.Fatalf("refund call = %+v", call)
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			orders := &fakeOrders{order: api.Order{ID: "o1", Status: "reserved"}}
+			handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+			// A regular user is the caller; the administrator session is a
+			// different account resolved by the AdminActor port.
+			request := asAdmin(asUser(httptest.NewRequest(http.MethodPost, "/billing/orders", strings.NewReader(tc.body)), userOneID), adminUserID)
+			rec := serve(handler, request)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+			}
+			if len(orders.calls) != 1 || orders.calls[0].action != tc.wantAction {
+				t.Fatalf("order calls = %+v, want one %s", orders.calls, tc.wantAction)
+			}
+			call := orders.calls[0]
+			if call.actor != adminUserID {
+				t.Fatalf("%s actor = %q, want the live administrator %q", tc.name, call.actor, adminUserID)
+			}
+			if call.actor == userOneID || call.actor == "forged-evil" {
+				t.Fatalf("%s actor = %q came from the caller or the wire body", tc.name, call.actor)
+			}
+			tc.check(t, call)
 		})
 	}
 }
@@ -1261,7 +1388,7 @@ func TestBillingHTTP_UsageSettleAndRestoreForwardUsageAndRequireAdmin(t *testing
 		action string
 		want   string
 	}{
-		{"usage settle", "usage_settle", "settle"},
+		{"usage settle", "usage_settle", "admin_settle"},
 		{"restore", "restore", "restore"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1290,8 +1417,8 @@ func TestBillingHTTP_UsageSettleAndRestoreForwardUsageAndRequireAdmin(t *testing
 				call.settle.CachedTokens != 5 || call.settle.CacheWriteTokens != 3 || call.settle.ActualDurationMillis != 12000 {
 				t.Fatalf("usage was not forwarded: %+v", call.settle)
 			}
-			if tc.want == "restore" && call.actor != adminUserID {
-				t.Fatalf("restore actor = %q, want admin %q", call.actor, adminUserID)
+			if call.actor != adminUserID {
+				t.Fatalf("%s actor = %q, want admin %q", tc.name, call.actor, adminUserID)
 			}
 		})
 	}
@@ -1324,6 +1451,9 @@ func TestBillingHTTP_ReserveForwardsPriceSnapshot(t *testing.T) {
 	}
 	if len(orders.calls) != 1 {
 		t.Fatalf("order calls = %+v", orders.calls)
+	}
+	if orders.calls[0].action != "admin_reserve" || orders.calls[0].actor != adminUserID {
+		t.Fatalf("reserve call = %+v, want audited admin_reserve by %q", orders.calls[0], adminUserID)
 	}
 	reserve := orders.calls[0].reserve
 	if reserve.UserID != userOneID {

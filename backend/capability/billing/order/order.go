@@ -75,7 +75,11 @@ type T struct {
 // Command is the single transition entry of the state machine. Kind is
 // "reserve", "running", "settle", "refund", "restore" or "uncertain".
 type Command struct {
-	Kind       string
+	Kind string
+	// OrderID identifies the order for every non-reserve kind. For a reserve it
+	// is the pre-generated draft id when non-empty (an audited administrator
+	// reserve mints it before the write so its audit target names the stored
+	// order); an empty OrderID still makes reserve mint its own id.
 	OrderID    string
 	UserID     string
 	Capability string
@@ -230,9 +234,12 @@ func (t *T) reserve(ctx context.Context, cmd Command) (api.Order, error) {
 		return api.Order{}, internal.Insufficient("order: available %s is below the requested %s",
 			account.AvailableMicrocredits.String(), cmd.Microcredits.String())
 	}
-	id, err := t.newID()
-	if err != nil {
-		return api.Order{}, err
+	id := strings.TrimSpace(cmd.OrderID)
+	if id == "" {
+		id, err = t.newID()
+		if err != nil {
+			return api.Order{}, err
+		}
 	}
 	draft := api.Order{
 		ID:                           id,
@@ -300,7 +307,7 @@ func (t *T) markRunning(ctx context.Context, cmd Command) (api.Order, error) {
 	updated.ProviderReqID = cmd.ProviderReqID
 	updated.StartedAt = now
 	updated.UpdatedAt = now
-	stored, err := t.orders.Update(ctx, updated, current.Status)
+	stored, err := t.statusTransition(ctx, current, updated, cmd.Then)
 	if err != nil {
 		return api.Order{}, internal.StoreError(err)
 	}
@@ -324,7 +331,7 @@ func (t *T) markUncertain(ctx context.Context, cmd Command) (api.Order, error) {
 	updated.Status = internal.StatusUncertain
 	updated.UncertainReason = cmd.Reason
 	updated.UpdatedAt = now
-	stored, err := t.orders.Update(ctx, updated, current.Status)
+	stored, err := t.statusTransition(ctx, current, updated, cmd.Then)
 	if err != nil {
 		return api.Order{}, internal.StoreError(err)
 	}
@@ -621,6 +628,18 @@ func (t *T) restore(ctx context.Context, cmd Command) (api.Order, error) {
 		return api.Order{}, internal.StoreError(err)
 	}
 	return stored, nil
+}
+
+// statusTransition writes a status-only order change (running or uncertain). A
+// command without Then keeps the plain guarded Update. A command that carries a
+// governance callback (the audited administrator write) goes through
+// CommitTransitionThen with no ledger entries, so the guarded UPDATE and the
+// audit append commit or roll back together in one store transaction.
+func (t *T) statusTransition(ctx context.Context, current, updated api.Order, then func(tx.Tx) error) (api.Order, error) {
+	if then == nil {
+		return t.orders.Update(ctx, updated, current.Status)
+	}
+	return t.orders.CommitTransitionThen(ctx, current.Status, updated, nil, then)
 }
 
 // load fetches one order and classifies a missing row.

@@ -11,36 +11,32 @@ import (
 
 	"bashart/backend/capability/audit/api"
 	"bashart/backend/capability/audit/store/internal/query"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/tx"
 )
 
-// Dialect selects SQL placeholder and literal rules.
-type Dialect string
+// Dialect selects SQL placeholder and literal rules. It is the shared pure
+// foundation/sqltext vocabulary, aliased here so this store's Deps surface keeps
+// its package-local name.
+type Dialect = sqltext.Dialect
 
 const (
-	Postgres Dialect = "postgres"
-	SQLite   Dialect = "sqlite"
+	Postgres = sqltext.Postgres
+	SQLite   = sqltext.SQLite
 )
 
 // Rows is the neutral row cursor (satisfied by *sql.Rows).
 type Rows = tx.Rows
 
-// DB is the narrow persistence port. It is small on purpose: a fake with two
-// methods can exercise every SQL branch of this package.
-type DB interface {
-	Exec(ctx context.Context, statement string, args ...any) (int64, error)
-	Query(ctx context.Context, statement string, args ...any) (Rows, error)
-}
-
 // Deps is the store's complete dependency statement.
 type Deps struct {
-	DB      DB
+	DB      tx.DB
 	Dialect Dialect
 }
 
 // S is the audit store.
 type S struct {
-	db      DB
+	db      tx.DB
 	dialect Dialect
 }
 
@@ -82,7 +78,7 @@ func (s *S) insert(ctx context.Context, db tx.Tx, entry api.Entry) error {
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec(ctx, query.Rebind(insertSQL, string(s.dialect)),
+	_, err = db.Exec(ctx, sqltext.Rebind(insertSQL, string(s.dialect)),
 		entry.ID,
 		entry.ActorUserID,
 		entry.Action,
@@ -108,7 +104,7 @@ func (s *S) Page(ctx context.Context, filter api.Filter) ([]api.Entry, int64, er
 
 	limit, offset := query.Window(filter)
 	pageArgs := append(append([]any{}, args...), limit, offset)
-	rows, err := s.db.Query(ctx, query.Rebind(pageStatement(where), string(s.dialect)), pageArgs...)
+	rows, err := s.db.Query(ctx, sqltext.Rebind(pageStatement(where), string(s.dialect)), pageArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -150,7 +146,7 @@ func (s *S) Page(ctx context.Context, filter api.Filter) ([]api.Entry, int64, er
 // issues the page query, so a one-connection pool (SQLite in tests) cannot
 // deadlock on a held row cursor.
 func (s *S) count(ctx context.Context, where string, args []any) (int64, error) {
-	rows, err := s.db.Query(ctx, query.Rebind(countStatement(where), string(s.dialect)), args...)
+	rows, err := s.db.Query(ctx, sqltext.Rebind(countStatement(where), string(s.dialect)), args...)
 	if err != nil {
 		return 0, err
 	}
@@ -188,14 +184,13 @@ const (
 	pageSQLSuffix = " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
 )
 
-// sqlDB adapts *sql.DB to the DB port. Drivers are registered by cmd/, never here.
-type sqlDB struct {
-	conn    *sql.DB
-	dialect Dialect
-}
+// sqlDB adapts *sql.DB to the neutral store port. It is local by design:
+// foundation may not import database/sql, so each store owns this small
+// adapter (see backend/ARCHITECTURE.md).
+type sqlDB struct{ conn *sql.DB }
 
 // WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB, dialect Dialect) DB { return &sqlDB{conn: conn, dialect: dialect} }
+func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
 
 func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
 	res, err := s.conn.ExecContext(ctx, statement, args...)
@@ -208,6 +203,42 @@ func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64,
 func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
 	return s.conn.QueryContext(ctx, statement, args...)
 }
+
+// Atomic runs fn inside one transaction: commit only when fn returns nil,
+// rollback otherwise. Audit's own writes are single statements, but the port
+// shape is the shared tx.DB so every capability store speaks one transaction
+// vocabulary.
+func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
+	txn, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(&sqlTx{tx: txn}); err != nil {
+		_ = txn.Rollback()
+		return err
+	}
+	return txn.Commit()
+}
+
+// sqlTx is the transactional handle satisfied by *sql.Tx.
+type sqlTx struct{ tx *sql.Tx }
+
+func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
+	res, err := s.tx.ExecContext(ctx, statement, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
+	return s.tx.QueryContext(ctx, statement, args...)
+}
+
+var (
+	_ tx.Tx = (*sqlTx)(nil)
+	_ tx.DB = (*sqlDB)(nil)
+)
 
 // timestampLayout is fixed width (always nine fractional digits) so the stored
 // text sorts in the same order as the instant: ORDER BY created_at DESC over a

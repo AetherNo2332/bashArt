@@ -24,7 +24,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"bashart/backend/capability/policysettings/api"
-	"bashart/backend/capability/policysettings/store/internal/query"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 )
@@ -52,7 +52,7 @@ func newSQLFixture(t *testing.T) *sqlFixture {
 	if err := migrations.Apply(context.Background(), db); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(db, SQLite), Dialect: SQLite})
+	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
 	if err != nil {
 		t.Fatalf("new store over sqlite: %v", err)
 	}
@@ -738,11 +738,11 @@ func TestPostgresDialect_StatementsAreRebound(t *testing.T) {
 		"updateCAS":  updateCASSQL,
 		"seed":       seedSQL,
 	} {
-		pg := query.Rebind(statement, string(Postgres))
+		pg := sqltext.Rebind(statement, string(Postgres))
 		if strings.Contains(pg, "?") || !strings.Contains(pg, "$1") {
 			t.Fatalf("%s: postgres statement not rebound: %s", name, pg)
 		}
-		lite := query.Rebind(statement, string(SQLite))
+		lite := sqltext.Rebind(statement, string(SQLite))
 		if strings.Contains(lite, "$") || !strings.Contains(lite, "?") {
 			t.Fatalf("%s: sqlite statement rebound: %s", name, lite)
 		}

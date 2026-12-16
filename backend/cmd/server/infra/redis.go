@@ -128,7 +128,12 @@ func (r *Redis) TryAcquire(ctx context.Context, key string, ttl time.Duration) (
 		return nil, false, nil
 	}
 	release := func() error {
-		released, err := r.cmd.CompareAndDelete(ctx, full, token)
+		// Releasing must survive the caller's context being cancelled: shutdown
+		// cancels the run context before maintenance gets to release its lease,
+		// and a cancelled release would leave the key alive until its TTL.
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		released, err := r.cmd.CompareAndDelete(releaseCtx, full, token)
 		if err != nil {
 			return fmt.Errorf("infra: release %s: %w", full, err)
 		}

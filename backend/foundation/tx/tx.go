@@ -23,3 +23,23 @@ type Rows interface {
 	Err() error
 	Close() error
 }
+
+// DB is the neutral root persistence port for capability stores. It has no
+// driver, no connection lifecycle and no business semantics: a store's own
+// adapter implements it over database/sql, while callers use Exec/Query for
+// one-statement work and Atomic for a multi-statement unit.
+//
+// Atomic owns commit and rollback; the closure must not commit itself. The
+// closure receives the same neutral Tx view that cross-capability callbacks
+// receive, so a capability's write and a caller's then-hook share one unit of
+// work without exposing *sql.Tx. A store that exposes a transaction-scoped view
+// as a DB (if any) must make Atomic join the enclosing transaction; the
+// canonical adapter here only hands Tx to the closure.
+//
+// The concrete WrapSQL adapter deliberately stays inside each store: foundation
+// cannot import database/sql (G2). This interface is the only shared shape.
+type DB interface {
+	Exec(ctx context.Context, statement string, args ...any) (int64, error)
+	Query(ctx context.Context, statement string, args ...any) (Rows, error)
+	Atomic(ctx context.Context, fn func(Tx) error) error
+}

@@ -289,3 +289,37 @@ func TestRedis_KeyValueAndPublish(t *testing.T) {
 		t.Fatalf("empty delete: %v", err)
 	}
 }
+
+// contextCheckingCommander refuses a CompareAndDelete on a cancelled context,
+// the same way the real RESP client stops an in-flight command.
+type contextCheckingCommander struct{ *fakeCommander }
+
+func (c *contextCheckingCommander) CompareAndDelete(ctx context.Context, key, value string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return c.fakeCommander.CompareAndDelete(ctx, key, value)
+}
+
+// TestRedis_LeaseReleaseSurvivesCallerContextCancellation pins the shutdown
+// path: maintenance cancels its run context before calling release, so release
+// must detach from that cancellation instead of leaving the key until its TTL.
+func TestRedis_LeaseReleaseSurvivesCallerContextCancellation(t *testing.T) {
+	fake := newFakeCommander()
+	r, err := NewRedis(RedisConfig{KeyPrefix: "bashart:"}, &contextCheckingCommander{fakeCommander: fake})
+	if err != nil {
+		t.Fatalf("new redis: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	release, ok, err := r.TryAcquire(ctx, "lock:shutdown", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("acquire = (%v, %v), want held", ok, err)
+	}
+	cancel()
+	if err := release(); err != nil {
+		t.Fatalf("release after the caller context was cancelled: %v", err)
+	}
+	if _, ok, _ := r.TryAcquire(context.Background(), "lock:shutdown", time.Minute); !ok {
+		t.Fatal("lease was not released after the caller context was cancelled")
+	}
+}

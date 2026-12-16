@@ -62,7 +62,7 @@ func TestQuoteText_ExactMicrocredits(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			quote, err := QuoteText(tc.req)
+			quote, err := Quote(tc.req)
 			if err != nil {
 				t.Fatalf("quote: %v", err)
 			}
@@ -119,7 +119,7 @@ func TestQuoteVideo_ExactMicrocredits(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			quote, err := QuoteVideo(tc.req)
+			quote, err := Quote(tc.req)
 			if err != nil {
 				t.Fatalf("quote: %v", err)
 			}
@@ -181,12 +181,8 @@ func TestQuote_RejectsOutOfRangeInputs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := QuoteText(tc.req); !errors.Is(err, api.ErrInvalidRequest) && !errors.Is(err, api.ErrInvalidRequest) {
-				// QuoteText rejects the text request; video fields are checked by
-				// QuoteVideo.
-				if _, videoErr := QuoteVideo(tc.req); !errors.Is(videoErr, api.ErrInvalidRequest) {
-					t.Fatalf("neither formula rejected the input: %v / %v", err, videoErr)
-				}
+			if _, err := Quote(tc.req); !errors.Is(err, api.ErrInvalidRequest) {
+				t.Fatalf("err = %v, want ErrInvalidRequest", err)
 			}
 		})
 	}
@@ -216,7 +212,7 @@ func TestTextTokens(t *testing.T) {
 // use the input price, completion tokens the output price. Cached and
 // cache-write tiers are quote inputs for settlement, not quote lines.
 func TestQuoteText_UsesTierPrices(t *testing.T) {
-	quote, err := QuoteText(api.QuoteRequest{
+	quote, err := Quote(api.QuoteRequest{
 		Capability:                       "text",
 		Text:                             "Hello, world!", // (13+3)/4 = 4 prompt tokens
 		MaxOutputTokens:                  4096,
@@ -246,7 +242,7 @@ func TestQuoteText_UsesTierPrices(t *testing.T) {
 // TestQuoteVideo_UsesOutputTierPrice proves the video formula bills its tokens
 // at the output tier when any tier price is set.
 func TestQuoteVideo_UsesOutputTierPrice(t *testing.T) {
-	quote, err := QuoteVideo(api.QuoteRequest{
+	quote, err := Quote(api.QuoteRequest{
 		Capability:                       "video",
 		VideoMillis:                      1000,
 		VideoPixels:                      1024 * 1024,
@@ -275,14 +271,14 @@ func TestQuoteVideo_UsesOutputTierPrice(t *testing.T) {
 // TestQuoteTiers_FallBackToFlatTokenPrice proves the old flat price stays in
 // charge when all four tiers are zero, whichever formula is used.
 func TestQuoteTiers_FallBackToFlatTokenPrice(t *testing.T) {
-	text, err := QuoteText(api.QuoteRequest{Capability: "text", Text: "x", MaxOutputTokens: 3, TokenMicrocredits: bigOf(7)})
+	text, err := Quote(api.QuoteRequest{Capability: "text", Text: "x", MaxOutputTokens: 3, TokenMicrocredits: bigOf(7)})
 	if err != nil {
 		t.Fatalf("flat text: %v", err)
 	}
 	if got, want := text.Microcredits.Int64(), int64((1+3)*7); got != want {
 		t.Fatalf("flat text = %d, want %d", got, want)
 	}
-	video, err := QuoteVideo(api.QuoteRequest{Capability: "video", VideoMillis: 1, VideoPixels: 1, TokenMicrocredits: bigOf(7)})
+	video, err := Quote(api.QuoteRequest{Capability: "video", VideoMillis: 1, VideoPixels: 1, TokenMicrocredits: bigOf(7)})
 	if err != nil {
 		t.Fatalf("flat video: %v", err)
 	}
@@ -295,7 +291,7 @@ func TestQuoteTiers_FallBackToFlatTokenPrice(t *testing.T) {
 // non-zero tier opts into tier prices for the whole quote (a zero input tier
 // then makes prompt tokens free rather than silently reusing the flat price).
 func TestQuoteTiers_AnyNonZeroTierSelectsTierPricing(t *testing.T) {
-	quote, err := QuoteText(api.QuoteRequest{
+	quote, err := Quote(api.QuoteRequest{
 		Capability:                   "text",
 		Text:                         "Hello, world!",
 		MaxOutputTokens:              1,
@@ -319,7 +315,7 @@ func TestQuoteTiers_RejectNegativePrices(t *testing.T) {
 		{Capability: "text", CacheWriteTokenPriceMicrocredits: bigOf(-1)},
 	}
 	for i, req := range cases {
-		if _, err := QuoteText(req); !errors.Is(err, api.ErrInvalidRequest) {
+		if _, err := Quote(req); !errors.Is(err, api.ErrInvalidRequest) {
 			t.Errorf("case %d: err = %v, want ErrInvalidRequest", i, err)
 		}
 	}

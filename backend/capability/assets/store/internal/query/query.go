@@ -1,36 +1,16 @@
 // Package query holds the pure SQL-building helpers of the assets store:
-// placeholder rebinding, timestamp codec and the chunk-parts codec.
+// the timestamp codec and the chunk-parts codec. Placeholder rebinding is the
+// shared foundation/sqltext rule, not a local copy.
 package query
 
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
 	"bashart/backend/capability/assets/api"
 )
-
-// Rebind converts portable `?` placeholders to Postgres `$n`. SQLite keeps `?`.
-func Rebind(statement, dialect string) string {
-	if dialect != "postgres" {
-		return statement
-	}
-	var b strings.Builder
-	b.Grow(len(statement) + 8)
-	n := 1
-	for i := 0; i < len(statement); i++ {
-		if statement[i] != '?' {
-			b.WriteByte(statement[i])
-			continue
-		}
-		b.WriteByte('$')
-		b.WriteString(strconv.Itoa(n))
-		n++
-	}
-	return b.String()
-}
 
 // timestampLayout is RFC3339 with a fixed nine-digit fraction. The fraction is
 // never trimmed, so the text sorts exactly like the instant: RFC3339Nano drops

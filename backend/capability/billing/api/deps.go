@@ -160,6 +160,25 @@ type Payments interface {
 	// Expired returns pending orders created at or before the cutoff, oldest
 	// first, at most limit rows. The caller closes them and releases stock.
 	Expired(ctx context.Context, before time.Time, limit int) ([]PaymentOrder, error)
+	// NotificationAttempts returns how many delivery attempts have already
+	// failed for the inbox key (provider, event id). A missing row is 0.
+	NotificationAttempts(ctx context.Context, provider, eventID string) (int, error)
+	// RecordNotificationFailure upserts the durable inbox row keyed by
+	// (notification.Provider, notification.EventID) without creating a second
+	// row. The row keeps the first insert's id and created_at; provider order
+	// id, signature, raw body, attempts and last error are overwritten. A zero
+	// nextAttemptAt marks the row exhausted with an empty next_attempt_at;
+	// otherwise the row is failed and due at nextAttemptAt. at is the attempt
+	// time used for created_at on the first insert.
+	RecordNotificationFailure(ctx context.Context, id string, notification Notification, attempts int, nextAttemptAt time.Time, lastError string, at time.Time) error
+	// DueNotifications returns the failed inbox rows whose next_attempt_at is
+	// at or before now, oldest due first, at most limit rows. Rows with no
+	// next attempt (processed or exhausted) and rows not yet due are excluded.
+	DueNotifications(ctx context.Context, now time.Time, limit int) ([]Notification, error)
+	// MarkNotificationProcessed marks the inbox row processed and clears its
+	// retry state (next_attempt_at and last_error) while keeping the attempt
+	// count as history.
+	MarkNotificationProcessed(ctx context.Context, provider, eventID string) error
 }
 
 // Gateway is the payment provider ABI seam (signature verification, checkout

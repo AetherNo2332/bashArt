@@ -82,7 +82,7 @@ func openPGPolicy(t *testing.T) (*policystore.S, *policysettings.Module, *contra
 		t.Fatalf("system_settings.revision column present = %d, want 1", got)
 	}
 	st, err := policystore.New(policystore.Deps{
-		DB:      policystore.WrapSQL(db, policystore.Postgres),
+		DB:      policystore.WrapSQL(db),
 		Dialect: policystore.Postgres,
 	})
 	if err != nil {

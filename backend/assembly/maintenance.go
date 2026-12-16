@@ -32,6 +32,9 @@ const (
 	// closeExpiredBatch is the per-sweep limit of CloseExpiredOrders.
 	closeExpiredBatch = 32
 
+	// notifyRetryBatch is the per-sweep limit of RetryPaymentNotifications.
+	notifyRetryBatch = 32
+
 	// The automatic refund job acts as the system account. Leaving the
 	// idempotency key empty lets billing derive the stable "auto:<orderID>" key,
 	// so a retried sweep never releases the same hold twice.
@@ -79,7 +82,7 @@ type maintenanceJob struct {
 	nextAllowed time.Time
 }
 
-// NewMaintenance validates the wiring and freezes the eight-job schedule. The
+// NewMaintenance validates the wiring and freezes the nine-job schedule. The
 // owner id ("maint:<uuid>") is minted once here and stays the same for every
 // sweep this runtime runs.
 func NewMaintenance(graph *Slice1, deps MaintenanceDeps) (*MaintenanceRuntime, error) {
@@ -355,13 +358,13 @@ func BillingThresholdsFromDurations(reviewStaleAfter, autoRefundCutoff time.Dura
 	}
 }
 
-// buildMaintenanceJobs freezes the eight real sweeps. Every Run closure calls
+// buildMaintenanceJobs freezes the nine real sweeps. Every Run closure calls
 // the capability's existing public maintenance method and logs counts only; no
 // business sweep logic is duplicated here.
 //
-// billing_notify_retry is intentionally absent: payment_notifications has no
-// store read/write and billing has no public retry method, so registering a job
-// would pretend to schedule work that cannot happen.
+// billing_notify_retry replays the durable payment-notification inbox: billing
+// records a retryable callback failure and this sweep retries the rows whose
+// next_attempt_at is due, until the 20-attempt budget is exhausted.
 func buildMaintenanceJobs(graph *Slice1, deps MaintenanceDeps, owner string) []Job {
 	return []Job{
 		{
@@ -516,6 +519,22 @@ func buildMaintenanceJobs(graph *Slice1, deps MaintenanceDeps, owner string) []J
 				}
 				log.Printf("maintenance: job=billing_reconcile day=%s checked=%d mismatched=%d items=%d",
 					report.Day, report.Checked, report.Mismatched, len(report.Items))
+				return nil
+			},
+		},
+		{
+			Name:        "billing_notify_retry",
+			Interval:    15 * time.Second,
+			Timeout:     30 * time.Second,
+			LeaseKey:    maintenanceLeasePrefix + "billing_notify_retry",
+			LeaseTTL:    time.Minute,
+			BackoffBase: 5 * time.Second,
+			Run: func(ctx context.Context) error {
+				processed, err := graph.Billing.RetryPaymentNotifications(ctx, deps.Now(), notifyRetryBatch)
+				if err != nil {
+					return fmt.Errorf("billing notify retry: %w", err)
+				}
+				log.Printf("maintenance: job=billing_notify_retry processed=%d", processed)
 				return nil
 			},
 		},

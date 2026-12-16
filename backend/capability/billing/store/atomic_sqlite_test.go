@@ -45,7 +45,7 @@ func openAtomicSQLite(t *testing.T) (*S, *sql.DB) {
 	if err := migrations.ApplyDialect(context.Background(), db, "sqlite"); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(db, SQLite), Dialect: SQLite, Now: fixedClock})
+	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite, Now: fixedClock})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}

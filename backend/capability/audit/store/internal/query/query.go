@@ -1,13 +1,12 @@
-// Package query holds the pure SQL-building helpers of the audit store:
-// placeholder rebinding, the WHERE clause, the LIMIT/OFFSET window and the
-// metadata codec.
+// Package query holds the pure SQL-building helpers of the audit store: the
+// WHERE clause, the LIMIT/OFFSET window and the metadata codec. Placeholder
+// rebinding is the shared foundation/sqltext rule, not a local copy.
 package query
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"bashart/backend/capability/audit/api"
@@ -16,26 +15,6 @@ import (
 // ErrInvalidMetadata marks a metadata_json column that is not a JSON object.
 // A corrupt ledger row is reported, never read back as an empty map.
 var ErrInvalidMetadata = errors.New("audit/store: metadata_json is not a JSON object")
-
-// Rebind converts portable `?` placeholders to Postgres `$n`. SQLite keeps `?`.
-func Rebind(statement, dialect string) string {
-	if dialect != "postgres" {
-		return statement
-	}
-	var b strings.Builder
-	b.Grow(len(statement) + 8)
-	n := 1
-	for i := 0; i < len(statement); i++ {
-		if statement[i] != '?' {
-			b.WriteByte(statement[i])
-			continue
-		}
-		b.WriteByte('$')
-		b.WriteString(strconv.Itoa(n))
-		n++
-	}
-	return b.String()
-}
 
 // Where builds the filter clause and its ordered arguments.
 func Where(filter api.Filter) (string, []any) {
