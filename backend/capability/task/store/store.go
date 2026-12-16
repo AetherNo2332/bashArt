@@ -834,6 +834,43 @@ func (s *S) TaskFactForOrder(ctx context.Context, orderID string) (status string
 	return statusRaw, strings.TrimSpace(media) != "", providerSucceeded, resultPersistenceFailed, true, nil
 }
 
+// ListInFlightByTarget returns every non-terminal (queued/running) task of
+// one owner for one target, oldest first. It is deliberately not paged: a
+// delete gate must see the complete occupancy set, not a list's first page.
+func (s *S) ListInFlightByTarget(ctx context.Context, userID, targetKind, targetID string) ([]api.TaskSnapshot, error) {
+	rows, err := s.db.Query(ctx, s.sql(`SELECT id FROM tasks
+ WHERE user_id = ? AND target_kind = ? AND target_id = ? AND status IN ('queued', 'running')
+ ORDER BY created_at, id`), userID, targetKind, targetID)
+	if err != nil {
+		return nil, fmt.Errorf("task/store: list in-flight: %w", err)
+	}
+	ids := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("task/store: list in-flight scan: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("task/store: list in-flight: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("task/store: list in-flight close: %w", err)
+	}
+	out := make([]api.TaskSnapshot, 0, len(ids))
+	for _, id := range ids {
+		snapshot, err := s.ReadTask(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("task/store: list in-flight read %s: %w", id, err)
+		}
+		out = append(out, snapshot)
+	}
+	return out, nil
+}
+
 // sqlDB adapts *sql.DB to the neutral store port. It is local by design:
 // foundation may not import database/sql, so each store owns this small
 // adapter (see backend/ARCHITECTURE.md).

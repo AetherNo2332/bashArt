@@ -189,6 +189,10 @@ func (s *memoryStore) RequestCancel(context.Context, string, int64, string, stri
 	return false, nil
 }
 
+func (s *memoryStore) ListInFlightByTarget(context.Context, string, string, string) ([]api.TaskSnapshot, error) {
+	return []api.TaskSnapshot{}, nil
+}
+
 func (s *memoryStore) LoadRetry(context.Context, string, string) (int64, bool, bool, string, bool, error) {
 	if !s.retryFound {
 		return 0, false, false, "", false, nil

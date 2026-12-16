@@ -341,3 +341,46 @@ func TestSQLite_TaskFactReportsProviderSuccessAndPersistenceFailure(t *testing.T
 			status, restored, providerSucceeded, persistenceFailed, found, err)
 	}
 }
+
+func TestSQLite_ListInFlightByTargetIsCompleteAndOwnerScoped(t *testing.T) {
+	ctx := context.Background()
+	s, _, clock := newControlSQLite(t)
+	base := clock.now
+	mustInsertControl(t, s, controlDraft("in-flight-1", "workbench", "image", "canvas_image", base, base.Add(time.Hour)))
+	mustInsertControl(t, s, controlDraft("in-flight-2", "workbench", "image", "canvas_image", base.Add(time.Second), base.Add(time.Hour)))
+
+	inFlight, err := s.ListInFlightByTarget(ctx, "user-1", "workbench", "user-1")
+	if err != nil || len(inFlight) != 2 || inFlight[0].ID != "in-flight-1" || inFlight[1].ID != "in-flight-2" {
+		t.Fatalf("queued in-flight = %+v err=%v", inFlight, err)
+	}
+	claim1, ok, err := s.ClaimNext(ctx, "workbench", "", "", "worker-1", base, time.Minute)
+	if err != nil || !ok || claim1.Task.TaskID != "in-flight-1" {
+		t.Fatalf("claim1 = %+v ok=%v err=%v", claim1, ok, err)
+	}
+	claim2, ok, err := s.ClaimNext(ctx, "workbench", "", "", "worker-1", base, time.Minute)
+	if err != nil || !ok || claim2.Task.TaskID != "in-flight-2" {
+		t.Fatalf("claim2 = %+v ok=%v err=%v", claim2, ok, err)
+	}
+	inFlight, err = s.ListInFlightByTarget(ctx, "user-1", "workbench", "user-1")
+	if err != nil || len(inFlight) != 2 || inFlight[0].Execution.Status != "running" {
+		t.Fatalf("running in-flight = %+v err=%v", inFlight, err)
+	}
+	if err := s.FinishTask(ctx, "in-flight-2", "worker-1", claim2.Lease.Epoch,
+		api.Completion{Status: "succeeded"}, base.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	inFlight, err = s.ListInFlightByTarget(ctx, "user-1", "workbench", "user-1")
+	if err != nil || len(inFlight) != 1 || inFlight[0].ID != "in-flight-1" {
+		t.Fatalf("after terminal in-flight = %+v err=%v", inFlight, err)
+	}
+	// Another owner cannot see user-1's occupancy; the owner filter scopes it.
+	other := controlDraft("in-flight-other", "workbench", "image", "canvas_image", base.Add(2*time.Second), base.Add(time.Hour))
+	other.Principal.UserID = "user-2"
+	mustInsertControl(t, s, other)
+	if got, err := s.ListInFlightByTarget(ctx, "user-1", "workbench", "user-1"); err != nil || len(got) != 1 {
+		t.Fatalf("cross-owner leak: %+v err=%v", got, err)
+	}
+	if got, err := s.ListInFlightByTarget(ctx, "user-2", "workbench", "user-1"); err != nil || len(got) != 1 || got[0].ID != "in-flight-other" {
+		t.Fatalf("owner-2 in-flight = %+v err=%v", got, err)
+	}
+}
