@@ -42,11 +42,18 @@ const (
 // Deps is the complete dependency statement.
 type Deps struct {
 	Tasks Tasks
+	// Authorize is the trusted subject/target gate supplied by assembly from
+	// identity's public contracts: it must mint the current principal for
+	// userID (active account) and run TargetAuthorizer.Authorize for the
+	// durable target binding. It is called before every claimed/renewed/fenced
+	// lease is handed to the worker; a nil gate refuses construction.
+	Authorize func(ctx context.Context, userID, targetKind, targetID string) error
 }
 
 // T is the immutable adapter.
 type T struct {
-	tasks Tasks
+	tasks     Tasks
+	authorize func(ctx context.Context, userID, targetKind, targetID string) error
 }
 
 // New validates the Task port.
@@ -54,7 +61,17 @@ func New(deps Deps) (*T, error) {
 	if deps.Tasks == nil {
 		return nil, fmt.Errorf("%w: Tasks is required", ErrInvalid)
 	}
-	return &T{tasks: deps.Tasks}, nil
+	if deps.Authorize == nil {
+		return nil, fmt.Errorf("%w: Authorize is required", ErrInvalid)
+	}
+	return &T{tasks: deps.Tasks, authorize: deps.Authorize}, nil
+}
+
+func (t *T) verified(ctx context.Context, userID, targetKind, targetID string) error {
+	if err := t.authorize(ctx, userID, targetKind, targetID); err != nil {
+		return fmt.Errorf("%w: subject or target authorization: %v", taskapi.ErrDenied, err)
+	}
+	return nil
 }
 
 func taskTypeFor(capability string) string {
@@ -109,6 +126,9 @@ func (t *T) Claim(ctx context.Context, capability, workerID string, leaseTTL tim
 	if grant.WorkerID == "" {
 		grant.WorkerID = workerID
 	}
+	if err := t.verified(ctx, claim.Lease.UserID, claim.Task.TargetKind, claim.Task.TargetID); err != nil {
+		return api.LeaseGrant{}, false, err
+	}
 	return grant, true, nil
 }
 
@@ -126,6 +146,9 @@ func (t *T) Renew(ctx context.Context, grant api.LeaseGrant, extend time.Duratio
 	if err != nil {
 		return api.LeaseGrant{}, err
 	}
+	if err := t.verified(ctx, lease.UserID, lease.TargetKind, lease.TargetID); err != nil {
+		return api.LeaseGrant{}, err
+	}
 	return grantFromLease(lease, grant.RunID), nil
 }
 
@@ -141,6 +164,9 @@ func (t *T) Fence(ctx context.Context, grant api.LeaseGrant) (api.LeaseGrant, er
 	}
 	if lease.Epoch != grant.Fence {
 		return api.LeaseGrant{}, fmt.Errorf("%w: fenced epoch %d does not match presented epoch %d", taskapi.ErrLeaseInvalid, lease.Epoch, grant.Fence)
+	}
+	if err := t.verified(ctx, lease.UserID, lease.TargetKind, lease.TargetID); err != nil {
+		return api.LeaseGrant{}, err
 	}
 	return grantFromLease(lease, grant.RunID), nil
 }

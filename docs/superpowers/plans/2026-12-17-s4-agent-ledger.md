@@ -195,3 +195,27 @@
 - 新 `capability/agentreceipt/projection`：`New(Deps{})` + `Project(Receipt) (View,error)`：intent→pending / succeeded→applied+HasResult / failed→failed / 未知→unknown；缺 operationKey/callID/toolName → ErrInvalid；nil receiver ErrInvalid。
 - VM3（go20，clean-sync）：`go test ./capability/agent/store ./capability/agentreceipt/... -count=1 -v` → store 8 tests PASS（新增 TestSessionListCursorPagesAreStableAndOpaque、TestContinuationKeepsDefinitionBinding），projection 2 tests PASS；arch scope capability/agent 与 capability/agentreceipt 均 OK 0 findings。因 stamp 改格式重跑 PG17 live：go21 → 4/4 PASS（approval/receipt/send+queue/concurrent duplicate）。PG 容器测试后已 rm。
 - 再次 `git merge --no-ff integration/s4-platform` → `552e613`（integration 390c8f4；Task 的 settlement recovery pricing guards + occupancy read 等）。检查：A02-A05 的可信 Task 创建入口仍未在 Task api/Module 中出现（Module 仅新增 InFlight/FailClaimedWithEvidence；无 agent task creation）→ 仍等主控/A 转发签名，不造假 Task。assembly/agent.go 保持我们的 tasklease.Tasks 断言。
+
+## B16：再次同步集成（A06 Task 创建入口到位）+ M1 复工状态
+
+- `git merge --no-ff integration/s4-platform` → `db8b98c`（integration cef5342，含 Task `SubmitControlLease`、agent.model_step 文本计价 trusted preparer 路径、durable terminal-result outbox、assets ledger）。M1 主控唯一入口/主控 A06 适配只留主控写；S4 不改 A 文件。
+- 确认 Task 现支持两条可信创建：`SubmitControlLease(ctx, principal, Submission{Target{Kind:"agent",ID:userID},ConsumerKind:"agent",Intent{Capability:"agent.run"}})` 为 unbilled Run 控制租约，`SubmitForPrincipal` + Intent{Capability:"agent.model_step", Model, Operation:"model_step", Options:{request,system/messages/max_output_tokens, step_index, run_id?}}` 走真实 text preflight 四档 token 价，ClaimScoped consumerKind=agent/capability=agent.model_step/taskType=agent_model_step。TypeForCapability 已映射 agent.run→agent_run、agent.model_step→agent_model_step。下一步：把 tasklease 适配器用于真实 run snapshot/internal-agent HTTP（T12）与 Pi runner/计费；Task 状态在本 worktree 已可见。
+- 本轮未改生产代码（仅 merge + 台账/看板），未重跑既有 VM3 测试（证据 B15 仍有效）。看板 HEAD 更新为 db8b98c 后的 docs commit。
+
+## B17：Run store 基础（T09/T12 支撑）— CRUD、会话历史列表、权威事件序号 CAS
+
+- `backend/capability/agent/store/runs.go`（commit d547fc4）：Run DTO（含 latest_seq/event_count/confirmed_seq/cleanup_pending/error/start/complete）、`CreateRun`（必填 id/session/owner/scope/definition）、`GetRun`（owner 过滤）、`ListSessionRuns(ctx,userID,sessionID,limit)`（created_at DESC,id DESC）、`AppendRunEvent(ctx,userID,runID,kind,payloadJSON) (seq,error)`（单事务：载 run→seq=latest+1→插 agent_run_events→CAS UPDATE agent_runs latest_seq/event_count/updated_at WHERE latest_seq=旧值）。
+- 单测 store_runs_sqlite_test.go + pg_live_agent_run_test.go：run roundtrip、跨 owner ErrNotFound、重复 ID 冲突、事件 seq 1,2 递增与计数、跨 owner append ErrNotFound、空 kind ErrInvalid。VM3 SQLite go22（`-run 'TestRunStore|TestSendFirst|TestApplyDialect'`）ok 0.330s；VM3 PG17 go23 `-tags pg_live ./capability/agent/store -run '^TestPG_Live_'` ok 3.286s（含新 run events，原有4用例仍过）；PG 容器已删。
+- 注：仍叫 store 基础，不宣告 T09/T12 完成（internal-agent HTTP/调度/Run 创建与快照冻结未接）。
+
+## B18：tasklease 主体/目标授权栅栏（Claim/Renew/Fence 每次复核）
+
+- commit `fb10ad2`：`tasklease.Deps` 增 `Authorize func(ctx, userID, targetKind, targetID) error` 必填（nil → New ErrInvalid）；`Claim` 映射成功后、`Renew` 成功返回的 lease、`Fence` 成功返回的 lease 均调用该 gate，拒绝时返回 `taskapi.ErrDenied`（Claim 返回 found=false 不交租约）。gate 由 assembly 用 identity 公开契约实现（TaskPrincipal active + TargetAuthorizer.Authorize 绑可信 lease 的 UserID/TargetKind/TargetID，不用模型入参）；S4 不自造 identity 规则。
+- 测试新增 TestAuthorizeGateCheckedOnClaimRenewAndFence：允许时 claim 调 gate 且参数为可信 `alice/node/node_7`；deny 后 Renew/Fence/Claim 均 ErrDenied 且 Claim found=false；缺 Authorize 构造 ErrInvalid。
+- VM3 go24：`go test ./capability/agent/tasklease -count=1` → ok 0.007s；`go build ./assembly` OK；arch scope capability/agent → OK 0 findings。
+- 仍未做：assembly 里用真实 identity TaskPrincipal/Authorize 的 gate 工厂接线、Run 创建/快照与 internal HTTP（等主控统一入口/适配）。不宣告 T09 完成。
+
+## B19：同步集成 7aeee3a（A06 agent preparer + M1 统一 HTTP 入口）
+
+- `git merge --no-ff integration/s4-platform` → `377663c`（integration 7aeee3a）。现可见 `backend/assembly/task_agent_preparer.go`（agent.run→unbilled control lease、agent.model_step→text 计价四档 token）+ `platform.go` 的 BuildPlatform/Platform 图（Project/Critique/Drama 已挂 `/api/...`，注释明确 Agent wiring 由 S4 的 assembly/agent*.go attach 同一 graph）。Platform 现有字段 Workbench(嵌入)/Project/Critique/Drama，路由通过 wb.Routes.Handle 注册；需由 S4 导出 Agent attach 入口并在 assembly/agent*.go 接线。
+- 本轮未改生产代码；既有 VM3 证据复用（B18 go24 tasklease ok/arch OK、B17 双库 run-store、B15 等）。下一步：用 Platform 图接 Agent store/tasklease + internal-agent `/internal-agent/*` 与 worker 入口。
