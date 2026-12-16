@@ -207,3 +207,10 @@
 - `backend/capability/agent/store/runs.go`（commit d547fc4）：Run DTO（含 latest_seq/event_count/confirmed_seq/cleanup_pending/error/start/complete）、`CreateRun`（必填 id/session/owner/scope/definition）、`GetRun`（owner 过滤）、`ListSessionRuns(ctx,userID,sessionID,limit)`（created_at DESC,id DESC）、`AppendRunEvent(ctx,userID,runID,kind,payloadJSON) (seq,error)`（单事务：载 run→seq=latest+1→插 agent_run_events→CAS UPDATE agent_runs latest_seq/event_count/updated_at WHERE latest_seq=旧值）。
 - 单测 store_runs_sqlite_test.go + pg_live_agent_run_test.go：run roundtrip、跨 owner ErrNotFound、重复 ID 冲突、事件 seq 1,2 递增与计数、跨 owner append ErrNotFound、空 kind ErrInvalid。VM3 SQLite go22（`-run 'TestRunStore|TestSendFirst|TestApplyDialect'`）ok 0.330s；VM3 PG17 go23 `-tags pg_live ./capability/agent/store -run '^TestPG_Live_'` ok 3.286s（含新 run events，原有4用例仍过）；PG 容器已删。
 - 注：仍叫 store 基础，不宣告 T09/T12 完成（internal-agent HTTP/调度/Run 创建与快照冻结未接）。
+
+## B18：tasklease 主体/目标授权栅栏（Claim/Renew/Fence 每次复核）
+
+- commit `fb10ad2`：`tasklease.Deps` 增 `Authorize func(ctx, userID, targetKind, targetID) error` 必填（nil → New ErrInvalid）；`Claim` 映射成功后、`Renew` 成功返回的 lease、`Fence` 成功返回的 lease 均调用该 gate，拒绝时返回 `taskapi.ErrDenied`（Claim 返回 found=false 不交租约）。gate 由 assembly 用 identity 公开契约实现（TaskPrincipal active + TargetAuthorizer.Authorize 绑可信 lease 的 UserID/TargetKind/TargetID，不用模型入参）；S4 不自造 identity 规则。
+- 测试新增 TestAuthorizeGateCheckedOnClaimRenewAndFence：允许时 claim 调 gate 且参数为可信 `alice/node/node_7`；deny 后 Renew/Fence/Claim 均 ErrDenied 且 Claim found=false；缺 Authorize 构造 ErrInvalid。
+- VM3 go24：`go test ./capability/agent/tasklease -count=1` → ok 0.007s；`go build ./assembly` OK；arch scope capability/agent → OK 0 findings。
+- 仍未做：assembly 里用真实 identity TaskPrincipal/Authorize 的 gate 工厂接线、Run 创建/快照与 internal HTTP（等主控统一入口/适配）。不宣告 T09 完成。
