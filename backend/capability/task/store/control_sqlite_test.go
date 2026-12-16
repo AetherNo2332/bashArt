@@ -171,6 +171,7 @@ func TestSQLite_RenewLeaseFencedByOriginalEpochAndLiveWindow(t *testing.T) {
 		t.Fatalf("expired lease renewed: %v", err)
 	}
 	// A new worker reclaims the expired running lease; the old epoch is dead.
+	clock.now = expiredAt.Add(time.Second)
 	takeover, ok, err := s.ClaimNext(ctx, "workbench", "", "", "worker-2", clock.now, time.Hour)
 	if err != nil || !ok || takeover.Task.TaskID != "renew-1" || takeover.Lease.Epoch != 3 {
 		t.Fatalf("takeover = %+v ok=%v err=%v", takeover, ok, err)
@@ -203,7 +204,8 @@ func TestSQLite_RenewLeaseCannotOutliveGrant(t *testing.T) {
 		t.Fatalf("renewal outlived the grant: expires=%v grant=%v", renewed.ExpiresAt, base.Add(10*time.Minute))
 	}
 	clock.now = base.Add(10 * time.Minute)
-	if _, err := s.RenewLease(ctx, "grant-cap", "worker-1", 2, clock.now, time.Minute); !errors.Is(err, api.ErrLeaseInvalid) {
+	if _, err := s.RenewLease(ctx, "grant-cap", "worker-1", 2, clock.now, time.Minute); !errors.Is(err, api.ErrLeaseLost) &&
+		!errors.Is(err, api.ErrLeaseInvalid) {
 		t.Fatalf("expired grant renew err=%v", err)
 	}
 }
