@@ -95,6 +95,21 @@ type Store interface {
 	// points at the resource. It is the capability's own reference source,
 	// composed with the externally injected RefChecker.
 	CatalogReferenced(ctx context.Context, resourceID string) (bool, error)
+	// AcquireAssetReference atomically records one durable consumer binding
+	// (owner_user_id + ref_id) to a resource after verifying the resource
+	// exists for the owner and is not sealed for deletion. Replaying the same
+	// binding is idempotent; a different target under the same ref_id fails.
+	AcquireAssetReference(ctx context.Context, ownerUserID, refID, resourceID, kind, assetID, versionID string) error
+	// ReleaseAssetReference removes only the one ref_id row; it never removes
+	// the resource and never another binding. A missing row is a no-op.
+	ReleaseAssetReference(ctx context.Context, ownerUserID, refID string) error
+	// SealResourceForDelete atomically claims a resource for physical deletion
+	// after re-checking the owned resource row, the durable reference ledger
+	// and the asset catalog references inside one transaction. It returns
+	// (sealed, referenced, err): referenced=true means a live binding exists
+	// and the caller must keep the resource. A missing/foreign row returns
+	// false,false,nil. Once sealed, AcquireAssetReference refuses that resource.
+	SealResourceForDelete(ctx context.Context, userID, resourceID string, now time.Time) (sealed, referenced bool, err error)
 
 	// chunk sessions
 	Session(ctx context.Context, userID, uploadKey string) (ChunkState, error)
