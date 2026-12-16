@@ -259,3 +259,10 @@
   - 构建 agent store（WrapSQL + dialect/Now/NewID）→ `NewAgentTaskLeases(p.Workbench.Task, Slice1.Identity)`（identity active+Authorize gate）→ `workerhttp.NewStoreControl(..., LeaseTTL=2m)` → `workerhttp.New(Deps{Service,Authenticate})` → `handler.Register(p.Routes)`（`/internal-agent/` 前缀）。
 - VM3 build31：`go build ./assembly` BUILD_ASSEMBLY_OK；`go vet ./assembly` VET_OK。未跑其他测试（仅装配入口新增，复用既有 go30 等）。
 - 下一步：主控 BuildPlatform 调 AttachAgent 并提供 worker token 认证；create-run 路径；Pi Worker runner 与模型步 HTTP。
+
+## B25：StartRunForMessage — 已 claim 队列消息 → Run 的原子绑定（Run 创建基础）
+
+- `store/runs.go` 增 `StartRunForMessage(ctx,userID,sessionID,messageID,run Run) (Run,error)`（commit 31f3bcb）：单事务 `queueInTx`→ 无 active run（有→ErrConflict）→ `getMessageQuery` owner/session 校验、状态必须 claimed → `liveSessionTx` → 用 session 的 scope/definition 覆盖 run，message 补 model/skill/budget（若 seed 未给）→ 插 `agent_runs` → `UPDATE agent_session_queues SET active_run_id=?, updated_at=? WHERE session_id=? AND user_id=? AND revision=? AND COALESCE(active_run_id,'')=''`，n!=1→ErrConflict。run.ID 空则用 newID 生成；队列 revision 不改；未改 message 状态。
+- 测试：SQLite `TestStartRunForMessageAtomicallyBindsClaimedMessage`（SendFirst→GetQueue→ClaimQueuedMessage→StartRun→GetRun/queue.active_run_id；重复绑定 ErrConflict；跨 owner ErrNotFound）；PG `TestPG_Live_AgentStartRunForMessage`。
+- VM3 go32：`go test ./capability/agent/store -run TestStartRunForMessage -count=1 -v` → PASS ok 0.119s；go33：PG17 live 全部 `^TestPG_Live_` → ok 4.776s；PG 容器已删。
+- 下一步：调度循环（claim→StartRunForMessage→发 run.request 给 worker→事件/完成），Message 状态推进与 run 状态机尚未接；AttachAgent 仅构建 store/leases/handler，不含 scheduler。
