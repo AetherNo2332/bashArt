@@ -7,9 +7,10 @@
 // read-then-conditional-write paths take, and from row arithmetic inside one
 // transaction — never from a process mutex.
 //
-// Every dialect rule lives in store/internal/query and is asserted for both
-// dialects, and store/sqlite_test.go runs the whole port against a real migrated
-// SQLite database so a statement that only works on one engine fails the build.
+// Dialect text rules live in foundation/sqltext; store-specific dialect rules
+// live in store/internal/query and are asserted for both dialects, and
+// store/sqlite_test.go runs the whole port against a real migrated SQLite
+// database so a statement that only works on one engine fails the build.
 package store
 
 import (
