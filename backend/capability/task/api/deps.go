@@ -58,6 +58,7 @@ type wake interface {
 type Store interface {
 	CheckIdempotency(ctx context.Context, keyHash, fingerprint string) (Handle, bool, error)
 	InsertSubmitted(ctx context.Context, txn tx.Tx, draft Draft) error
+	InsertControlTask(ctx context.Context, draft Draft) error
 	ReadTask(ctx context.Context, taskID string) (TaskSnapshot, error)
 	ClaimNext(ctx context.Context, consumerKind, capability, taskType, workerID string, now time.Time, lease time.Duration) (Claim, bool, error)
 	LoadExecution(ctx context.Context, taskID string) (ExecutionTask, error)

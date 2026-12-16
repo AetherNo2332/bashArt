@@ -454,7 +454,9 @@ func numericInt64(value any) (int64, bool) {
 type workbenchTargetResolver struct{}
 
 func (workbenchTargetResolver) ResolveTarget(_ context.Context, principal taskapi.Principal, target taskapi.Target) (string, int64, error) {
-	if target.Kind != "workbench" {
+	switch target.Kind {
+	case "workbench", "agent", "agent.run", "agent.model_step":
+	default:
 		return "", 0, fmt.Errorf("workbench target resolver: unsupported kind %q", target.Kind)
 	}
 	id := strings.TrimSpace(target.ID)

@@ -127,6 +127,37 @@ func (s *S) InsertSubmitted(ctx context.Context, txn tx.Tx, draft api.Draft) err
 		strings.TrimSpace(draft.KeyHash) == "" || strings.TrimSpace(draft.Fingerprint) == "" {
 		return fmt.Errorf("%w: draft task id, order id, key hash and fingerprint are required", api.ErrInvalid)
 	}
+	if draft.Prepared.Unbilled {
+		return fmt.Errorf("%w: an unbilled control plan requires InsertControlTask", api.ErrInvalid)
+	}
+	authorized := draft.Prepared.ChargeMicrocredits
+	if draft.Prepared.Reserve.Microcredits > 0 {
+		authorized = draft.Prepared.Reserve.Microcredits
+	}
+	if authorized <= 0 {
+		return fmt.Errorf("%w: a paid task requires a positive authorized charge", api.ErrInvalid)
+	}
+	return s.insertTaskRows(ctx, txn, draft, "order", draft.OrderID, authorized)
+}
+
+// InsertControlTask writes an explicitly unbilled control lease task in one
+// store-owned transaction. It never creates a billing order and never calls
+// Billing: the plan must be marked Unbilled and carry no price or reservation.
+func (s *S) InsertControlTask(ctx context.Context, draft api.Draft) error {
+	if strings.TrimSpace(draft.TaskID) == "" || strings.TrimSpace(draft.KeyHash) == "" ||
+		strings.TrimSpace(draft.Fingerprint) == "" {
+		return fmt.Errorf("%w: control draft task id, key hash and fingerprint are required", api.ErrInvalid)
+	}
+	if draft.OrderID != "" || !draft.Prepared.Unbilled || draft.Prepared.ChargeMicrocredits != 0 ||
+		draft.Prepared.Reserve.Microcredits != 0 {
+		return fmt.Errorf("%w: a control lease must be unbilled and carry no order or price", api.ErrInvalid)
+	}
+	return s.db.Atomic(ctx, func(txn tx.Tx) error {
+		return s.insertTaskRows(ctx, txn, draft, "none", "", 0)
+	})
+}
+
+func (s *S) insertTaskRows(ctx context.Context, txn tx.Tx, draft api.Draft, billingKind, orderID string, authorized int64) error {
 	// The binding is written from the minted control grant, never from a
 	// default subject or the principal's capability list. Missing fields fail
 	// closed before a single row is attempted.
@@ -155,19 +186,16 @@ func (s *S) InsertSubmitted(ctx context.Context, txn tx.Tx, draft api.Draft) err
 	if strings.TrimSpace(idempotencyID) == "" {
 		return errors.New("task/store: minted empty idempotency id")
 	}
-	authorized := draft.Prepared.ChargeMicrocredits
-	if draft.Prepared.Reserve.Microcredits > 0 {
-		authorized = draft.Prepared.Reserve.Microcredits
-	}
+	maxChargeSet := billingKind != "none"
 
 	if _, err := txn.Exec(ctx, s.sql(`INSERT INTO tasks
 (id, owner_kind, user_id, target_kind, target_id, consumer_kind, grant_id, grant_subject, control_epoch,
  workbench_kind, application, business_ref, authorized_charge_microcredits, type, capability, model, protocol,
  status, stage, progress, operation, logical_model_id, logical_model_revision_id, route_id, channel_model_id,
- channel_id, route_run, billing_order_id, provider_request_id, provider_cancel_status, media_recovery_json,
+ channel_id, route_run, billing_order_id, billing_kind, provider_request_id, provider_cancel_status, media_recovery_json,
  input_json, plan_json, result_json, error_text, poll_state_json, lease_owner, lease_expires_at, attempts,
  created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued', 0, ?, ?, ?, ?, ?, ?, 0, ?, '', '', '',
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued', 0, ?, ?, ?, ?, ?, ?, 0, ?, ?, '', '', '',
  ?, ?, '', '', '', '', NULL, 0, ?, ?)`),
 		draft.TaskID, draft.Principal.OwnerKind, draft.Principal.UserID,
 		draft.Submission.Target.Kind, draft.Submission.Target.ID, draft.Submission.ConsumerKind,
@@ -176,7 +204,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued', 0
 		authorized, draft.Prepared.TaskType, draft.Prepared.Capability,
 		draft.Prepared.Model, draft.Prepared.Protocol, draft.Prepared.Operation,
 		draft.Prepared.LogicalModelID, draft.Prepared.LogicalModelRevisionID, draft.Prepared.RouteID,
-		draft.Prepared.ChannelModelID, draft.Prepared.ChannelID, draft.OrderID,
+		draft.Prepared.ChannelModelID, draft.Prepared.ChannelID, orderID, billingKind,
 		draft.Prepared.InputJSON, draft.Prepared.PlanJSON, stamp(now), stamp(now)); err != nil {
 		return fmt.Errorf("task/store: insert task: %w", err)
 	}
@@ -198,7 +226,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		draft.Principal.OwnerKind, draft.Principal.UserID, draft.Submission.ConsumerKind,
 		draft.Submission.Target.Kind, draft.Submission.Target.ID, draft.Principal.Actor,
 		draft.Submission.ClientID, draft.Submission.OperationID, draft.Submission.Application,
-		draft.Submission.BusinessRef, true, authorized, stamp(now)); err != nil {
+		draft.Submission.BusinessRef, maxChargeSet, authorized, stamp(now)); err != nil {
 		return fmt.Errorf("task/store: insert idempotency: %w", err)
 	}
 	return nil
@@ -208,7 +236,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 func (s *S) ReadTask(ctx context.Context, taskID string) (api.TaskSnapshot, error) {
 	rows, err := s.db.Query(ctx, s.sql(`SELECT id, user_id, type, consumer_kind, target_kind, target_id,
  workbench_kind, application, business_ref, status, stage, progress, attempts, provider_request_id,
- error_text, result_json, billing_order_id, created_at, updated_at, COALESCE(completed_at, ''),
+ error_text, result_json, billing_order_id, billing_kind, created_at, updated_at, COALESCE(completed_at, ''),
  COALESCE(cancel_requested_at, ''), cancel_reason, provider_cancel_status
 FROM tasks WHERE id = ?`), taskID)
 	if err != nil {
@@ -222,15 +250,15 @@ FROM tasks WHERE id = ?`), taskID)
 		return api.TaskSnapshot{}, api.ErrNotFound
 	}
 	var (
-		snap                                            api.TaskSnapshot
-		progress, attempts                              int
-		providerRequestID, errText, resultJSON          string
-		createdRaw, updatedRaw, completedRaw, cancelRaw string
+		snap                                                api.TaskSnapshot
+		progress, attempts                                  int
+		providerRequestID, errText, resultJSON, billingKind string
+		createdRaw, updatedRaw, completedRaw, cancelRaw     string
 	)
 	if err := rows.Scan(&snap.ID, &snap.UserID, &snap.Type, &snap.ConsumerKind, &snap.TargetKind,
 		&snap.TargetID, &snap.WorkbenchKind, &snap.Application, &snap.BusinessRef,
 		&snap.Execution.Status, &snap.Execution.Stage, &progress, &attempts, &providerRequestID,
-		&errText, &resultJSON, &snap.Billing.OrderID, &createdRaw, &updatedRaw, &completedRaw,
+		&errText, &resultJSON, &snap.Billing.OrderID, &billingKind, &createdRaw, &updatedRaw, &completedRaw,
 		&cancelRaw, &snap.Execution.CancelReason, &snap.Execution.ProviderCancelStatus); err != nil {
 		return api.TaskSnapshot{}, fmt.Errorf("task/store: read task: %w", err)
 	}
@@ -241,6 +269,7 @@ FROM tasks WHERE id = ?`), taskID)
 	snap.Execution.Attempts = attempts
 	snap.Execution.ProviderRequestID = providerRequestID
 	snap.Execution.Error = errText
+	snap.Execution.Unbilled = billingKind == "none"
 	if snap.Execution.CancelRequestedAt, err = parseStamp(cancelRaw); err != nil {
 		return api.TaskSnapshot{}, err
 	}
@@ -270,7 +299,7 @@ FROM tasks WHERE id = ?`), taskID)
 }
 
 const executionColumns = `t.id, t.user_id, t.owner_kind, t.capability, t.operation, t.model, t.protocol, t.channel_id,
- t.input_json, t.plan_json, t.billing_order_id, t.provider_request_id, t.consumer_kind, t.target_kind,
+ t.input_json, t.plan_json, t.billing_order_id, t.billing_kind, t.provider_request_id, t.consumer_kind, t.target_kind,
  t.target_id, t.type, t.business_ref, t.grant_id, b.grant_subject, b.capabilities_json, b.grant_expires_at, b.epoch,
  t.control_epoch, t.lease_owner, COALESCE(t.lease_expires_at, ''), t.status, t.stage, t.attempts,
  t.authorized_charge_microcredits, COALESCE(t.cancel_requested_at, ''), t.cancel_reason, t.provider_cancel_status`
@@ -279,10 +308,11 @@ func scanExecution(scanner interface{ Scan(...any) error }) (api.ExecutionTask, 
 	var (
 		task                                  api.ExecutionTask
 		grantExpires, leaseExpires, cancelRaw string
+		billingKind                           string
 	)
 	if err := scanner.Scan(&task.TaskID, &task.UserID, &task.OwnerKind, &task.Capability,
 		&task.Operation, &task.Model, &task.Protocol, &task.ChannelID, &task.InputJSON, &task.PlanJSON,
-		&task.BillingOrderID, &task.ProviderRequestID, &task.ConsumerKind, &task.TargetKind,
+		&task.BillingOrderID, &billingKind, &task.ProviderRequestID, &task.ConsumerKind, &task.TargetKind,
 		&task.TargetID, &task.TaskType, &task.BusinessRef, &task.GrantID, &task.GrantSubject, &task.CapabilitiesJSON, &grantExpires,
 		&task.BindingEpoch, &task.TaskEpoch, &task.LeaseOwner, &leaseExpires, &task.Status,
 		&task.Stage, &task.Attempts, &task.AuthorizedMicrocredits, &cancelRaw, &task.CancelReason,
@@ -299,6 +329,7 @@ func scanExecution(scanner interface{ Scan(...any) error }) (api.ExecutionTask, 
 	if task.CancelRequestedAt, err = parseStamp(cancelRaw); err != nil {
 		return api.ExecutionTask{}, err
 	}
+	task.Unbilled = billingKind == "none"
 	return task, nil
 }
 
@@ -352,7 +383,7 @@ FROM tasks t JOIN task_control_bindings b ON b.task_id = t.id
  AND b.consumer_kind = t.consumer_kind AND b.grant_id = t.grant_id
 WHERE t.consumer_kind = ?
  AND t.owner_kind = 'user'
- AND t.billing_order_id <> ''
+ AND (t.billing_kind = 'none' OR t.billing_order_id <> '')
  AND b.epoch = t.control_epoch AND b.epoch > 0
  AND ` + s.timeAfter("b.grant_expires_at") + `
  AND (t.status = 'queued' OR (t.status = 'running' AND t.lease_expires_at IS NOT NULL AND ` + s.timeBefore("t.lease_expires_at") + `))`

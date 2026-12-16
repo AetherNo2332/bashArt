@@ -182,10 +182,11 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if err != nil {
 		return nil, err
 	}
-	preparer := &taskPreparer{
+	mediaPreparer := &taskPreparer{
 		logical: logicalModule, channelAdmin: channelModule, generation: generationModule,
 		billing: slice1.Billing, now: now,
 	}
+	preparer := newCapabilityTaskPreparer(mediaPreparer)
 	taskModule, err := task.New(taskapi.Deps{
 		Store: taskSQL, Authorizer: authorizer, CancelAuthorizer: authorizer, Preparer: preparer,
 		Billing: &taskBillingAdapter{billing: slice1.Billing}, Wake: taskWake{kv: deps.Slice1.KV},
