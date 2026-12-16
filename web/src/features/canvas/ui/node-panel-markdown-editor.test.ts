@@ -1,5 +1,9 @@
-import { describe, expect, test } from 'bun:test'
-import { isMarkdownSplitWide, MARKDOWN_SPLIT_MIN_WIDTH } from './node-panel-markdown-editor'
+import { describe, expect, test, mock } from 'bun:test'
+
+// W1 的 Segmented 与本谓词无关：先挂桩再动态导入，避免通用控件尚未落地时测试红。
+mock.module('@/shared/ui/segmented', () => ({ Segmented: () => null }))
+
+const { isMarkdownSplitWide, MARKDOWN_SPLIT_MIN_WIDTH } = await import('./node-panel-markdown-editor')
 
 describe('Markdown 编辑区分栏降级谓词', () => {
   test('达到阈值做源码 | 预览两栏', () => {

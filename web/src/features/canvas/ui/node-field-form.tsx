@@ -1,10 +1,10 @@
 import type { ReactElement } from 'react'
-import { Check } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Input } from '@/shared/ui/input'
+import { InputNumber } from '@/shared/ui/input-number'
+import { Select } from '@/shared/ui/select'
+import { Switch } from '@/shared/ui/switch'
 import { Textarea } from '@/shared/ui/textarea'
-import { Button } from '@/shared/ui/button'
-import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import type { FieldDeclaration } from '../model/field-declarations'
 import { fieldLabelKey } from '../model/panel-fields'
 import { descriptorFor } from '../model/registry'
@@ -20,6 +20,9 @@ import { NodePanelMarkdownEditor } from './node-panel-markdown-editor'
  * - **渲染哪些字段**：调用方按分区从 `panelFieldsForSection` 取（可写 + `control !== 'none'`）；
  * - **用什么控件**：`field.control`（`text` / `longtext` / `number` / `select` / `switch`）；
  * - **标签文案**：约定 `canvas.field.<key>`（`i18n:gen` 对照声明校验，缺则红）。
+ *
+ * 控件一律取 `shared/ui` 通用件（number→InputNumber、select→Select、switch→Switch，
+ * 其余→Input / Textarea）：只换外观实现，声明结构与事件流不变。
  *
  * 写路径与节点内嵌编辑一致：输入期只写本地草稿（带 baseRevision），
  * 失焦 / 选择项时经 `onCommitField` 提交一条字段写入。
@@ -158,7 +161,9 @@ function NumberField(props: FieldProps) {
   const { nodeId, field } = props
   const value = useCanvasStore((state) => selectFieldValue(state, nodeId, field.key))
   const clearDraft = useCanvasStore((state) => state.clearDraft)
-  const text = typeof value === 'number' || typeof value === 'string' ? String(value) : ''
+  // 草稿 / 服务端值可能是字符串（历史草稿），统一成有限 number 交给 InputNumber。
+  const parsed = typeof value === 'number' || typeof value === 'string' ? Number(value) : Number.NaN
+  const numeric = value !== '' && Number.isFinite(parsed) ? parsed : undefined
 
   const commit = () => {
     const draft = readDraft(nodeId, field.key)
@@ -176,11 +181,11 @@ function NumberField(props: FieldProps) {
   return (
     <label className="block">
       <FieldLabel field={field} />
-      <Input
-        type="number"
-        value={text}
-        onChange={(event) => writeDraft(nodeId, field.key, event.target.value)}
+      <InputNumber
+        value={numeric}
+        onChange={(next) => writeDraft(nodeId, field.key, next)}
         onBlur={commit}
+        className="w-full"
       />
     </label>
   )
@@ -192,30 +197,18 @@ function SelectField(props: FieldProps) {
   const value = useCanvasStore((state) => selectFieldValue(state, nodeId, field.key))
   // D-B02：候选目前是声明里的静态枚举；真实候选目录（模型 / 比例 / 尺寸）归 logicalmodel，未接。
   const options = field.values ?? []
-  const display = typeof value === 'string' && value.length > 0 ? value : t(fieldLabelKey(field))
+  const selected = typeof value === 'string' && value.length > 0 ? value : undefined
 
   return (
     <div className="block">
       <FieldLabel field={field} />
-      <Dropdown
-        align="start"
-        trigger={
-          <Button variant="outline" size="sm" className="w-full justify-between">
-            <span className="truncate">{display}</span>
-          </Button>
-        }
-      >
-        {options.map((option) => (
-          <DropdownItem key={option} onSelect={() => props.onCommitField(nodeId, field.key, option)}>
-            {value === option ? (
-              <Check size={14} aria-hidden className="text-accent" />
-            ) : (
-              <span className="w-3.5" aria-hidden />
-            )}
-            <span>{option}</span>
-          </DropdownItem>
-        ))}
-      </Dropdown>
+      <Select
+        value={selected}
+        onValueChange={(next: string) => props.onCommitField(nodeId, field.key, next)}
+        options={options.map((option) => ({ value: option, label: option }))}
+        placeholder={t(fieldLabelKey(field))}
+        className="w-full"
+      />
     </div>
   )
 }
@@ -226,13 +219,14 @@ function SwitchField(props: FieldProps) {
   const value = useCanvasStore((state) => selectFieldValue(state, nodeId, field.key))
 
   return (
-    <label className="flex items-center gap-2">
-      <input
-        type="checkbox"
+    // Switch 是 button 而非 input：用 div 承载标签，避免 <label> 转发点击导致二次切换。
+    <div className="flex items-center gap-2">
+      <Switch
         checked={value === true}
-        onChange={(event) => props.onCommitField(nodeId, field.key, event.target.checked)}
+        onCheckedChange={(checked: boolean) => props.onCommitField(nodeId, field.key, checked)}
+        aria-label={t(fieldLabelKey(field))}
       />
       <span className="text-label text-muted">{t(fieldLabelKey(field))}</span>
-    </label>
+    </div>
   )
 }

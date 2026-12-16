@@ -121,6 +121,16 @@
   --composer-editor-min-h: 160px;
   --composer-editor-max-h: 276px;
 
+  /* --- 通用控件尺寸 / 按钮常量（老 app-theme.ts:199-201 + button-tokens.css:8-10）---
+     控件高度随主题变化，故 light 写在 :root、dark 写在 .dark（同名，非 --bc-* 颜色 token，G11 不参与）。 */
+  --control-h: 36px;
+  --control-h-sm: 30px;
+  --control-h-lg: 42px;
+  --bc-menu-item-h: 36px;
+  --btn-icon-gap: 6px;
+  --btn-icon-stroke: 1.75;
+  --btn-disabled-opacity: 0.42;
+
   /* --- 节点类型色带（主题无关，只在有底色的徽章上用）--- */
   --node-tone-image: oklch(0.75 0.15 75);
   --node-tone-video: oklch(0.65 0.22 350);
@@ -146,7 +156,8 @@
   --bc-line-subtle: rgb(15 23 42 / 0.06);
   --bc-line-strong: #cbd5e1;
   --bc-accent: #171717;
-  --bc-accent-hover: #5b21b6;
+  --bc-accent-hover: #2a2a2e;
+  --bc-accent-active: #404040;
   --bc-accent-fg: #ffffff;
   --bc-accent-soft: rgb(17 17 17 / 0.1);
   --bc-success: #15803d;
@@ -154,20 +165,47 @@
   --bc-warning: #b45309;
   --bc-warning-soft: rgb(180 83 9 / 0.14);
   --bc-danger: #dc2626;
+  --bc-danger-hover: #c81e1e;
+  --bc-danger-active: #b91c1c;
   --bc-danger-soft: rgb(220 38 38 / 0.12);
   --bc-info: #2563eb;
   --bc-info-soft: rgb(37 99 235 / 0.12);
   --bc-focus: rgb(17 17 17 / 0.55);
-  --bc-shadow-xs: 0 1px 2px rgb(15 23 42 / 0.06);
-  --bc-shadow-sm: 0 1px 3px rgb(15 23 42 / 0.1);
-  --bc-shadow-md: 0 6px 18px rgb(15 23 42 / 0.1);
-  --bc-shadow-lg: 0 12px 30px rgb(15 23 42 / 0.14);
-  --bc-shadow-xl: 0 24px 48px rgb(15 23 42 / 0.18);
+  --bc-shadow-xs: 0 1px 2px rgb(20 20 32 / 0.06);
+  --bc-shadow-sm: 0 1px 2px rgb(20 20 32 / 0.06), 0 2px 8px rgb(20 20 32 / 0.04);
+  --bc-shadow-md: 0 1px 2px rgb(20 20 32 / 0.06), 0 4px 16px rgb(20 20 32 / 0.06);
+  --bc-shadow-lg: 0 1px 3px rgb(20 20 32 / 0.07), 0 8px 24px rgb(20 20 32 / 0.08);
+  --bc-shadow-xl: 0 2px 4px rgb(20 20 32 / 0.07), 0 16px 40px rgb(20 20 32 / 0.1);
+
+  /* ===== ②-b 通用控件语义色 · light（W1 复刻老 antd 控件外观）===== */
+  /* Switch（老 app-theme.ts:17-31 / globals.css:2914-2942） */
+  --bc-switch-on: #16a34a;
+  --bc-switch-on-hover: #15803d;
+  --bc-switch-off: #b8b8b8;
+  --bc-switch-off-hover: #9f9f9f;
+  --bc-switch-thumb-on: #ffffff;
+  --bc-switch-thumb-off: #ffffff;
+  /* Segmented / 选中态（老 app-theme.ts:133,359-369） */
+  --bc-control-selected-bg: rgb(17 17 17 / 0.09);
+  --bc-control-selected-hover: rgb(17 17 17 / 0.13);
+  --bc-control-selected-fg: #171717;
+  --bc-control-track: rgb(17 17 17 / 0.035);
+  /* Input / Select 透明叠加底色（老 unified-inputs.css:14-56；active 同时供 focus 态） */
+  --bc-control-surface: rgb(17 17 17 / 0.06);
+  --bc-control-surface-hover: rgb(17 17 17 / 0.1);
+  --bc-control-surface-active: rgb(17 17 17 / 0.12);
+  --bc-control-surface-disabled: rgb(17 17 17 / 0.04);
+  /* 浮层 / 面板（老 globals.css:9751-9802） */
+  --bc-elevated-bg: #ffffff;
+  /* Tag（老 globals.css:18397-18401：border fg 18% / bg fg 7% / fg fg 76%） */
+  --bc-tag-border: rgb(17 17 17 / 0.18);
+  --bc-tag-bg: rgb(17 17 17 / 0.07);
+  --bc-tag-fg: rgb(17 17 17 / 0.76);
 
   /* ===== ③ 画布语义 · light ===== */
   --canvas-bg: #f0f0f0;
   --canvas-dot: rgb(0 0 0 / 0.8);
-  --canvas-grid-line: rgb(17 24 39 / 0.14);
+  --canvas-grid-line: rgb(0 0 0 / 0.8);
   --canvas-edge: #a3a3a3;
   --canvas-edge-beam: #404040;
   --canvas-selection-fill: rgb(17 17 17 / 0.1);
@@ -212,7 +250,8 @@
   --bc-line-subtle: rgb(255 255 255 / 0.06);
   --bc-line-strong: rgb(255 255 255 / 0.2);
   --bc-accent: #f5f5f5;
-  --bc-accent-hover: #c4b5fd;
+  --bc-accent-hover: #ffffff;
+  --bc-accent-active: #e5e5e5;
   --bc-accent-fg: #131313;
   --bc-accent-soft: rgb(255 255 255 / 0.11);
   --bc-success: #34d399;
@@ -220,15 +259,42 @@
   --bc-warning: #fbbf24;
   --bc-warning-soft: rgb(251 191 36 / 0.16);
   --bc-danger: #fb7185;
+  --bc-danger-hover: #fca5a5;
+  --bc-danger-active: #ef4444;
   --bc-danger-soft: rgb(251 113 133 / 0.16);
   --bc-info: #60a5fa;
   --bc-info-soft: rgb(96 165 250 / 0.16);
   --bc-focus: rgb(245 245 245 / 0.6);
-  --bc-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.4);
-  --bc-shadow-sm: 0 1px 3px rgb(0 0 0 / 0.5);
-  --bc-shadow-md: 0 8px 24px rgb(0 0 0 / 0.34);
-  --bc-shadow-lg: 0 12px 30px rgb(0 0 0 / 0.46);
-  --bc-shadow-xl: 0 24px 48px rgb(0 0 0 / 0.6);
+  --bc-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.32);
+  --bc-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.32), 0 2px 8px rgb(0 0 0 / 0.2);
+  --bc-shadow-md: 0 1px 2px rgb(0 0 0 / 0.34), 0 4px 16px rgb(0 0 0 / 0.26);
+  --bc-shadow-lg: 0 1px 3px rgb(0 0 0 / 0.36), 0 8px 24px rgb(0 0 0 / 0.32);
+  --bc-shadow-xl: 0 2px 4px rgb(0 0 0 / 0.38), 0 16px 40px rgb(0 0 0 / 0.4);
+
+  /* ===== ②-b 通用控件语义色 · dark（同名齐备，值对齐老皮肤 dark）===== */
+  /* Switch（老 app-theme.ts:56-70） */
+  --bc-switch-on: #22c55e;
+  --bc-switch-on-hover: #4ade80;
+  --bc-switch-off: #525252;
+  --bc-switch-off-hover: #686868;
+  --bc-switch-thumb-on: #071a0f;
+  --bc-switch-thumb-off: #f5f5f5;
+  /* Segmented / 选中态（老 app-theme.ts:359-369） */
+  --bc-control-selected-bg: rgb(255 255 255 / 0.12);
+  --bc-control-selected-hover: rgb(255 255 255 / 0.16);
+  --bc-control-selected-fg: #f5f5f5;
+  --bc-control-track: rgb(255 255 255 / 0.055);
+  /* Input / Select 透明叠加底色（老 unified-inputs.css:14-56） */
+  --bc-control-surface: rgb(255 255 255 / 0.055);
+  --bc-control-surface-hover: rgb(255 255 255 / 0.1);
+  --bc-control-surface-active: rgb(255 255 255 / 0.12);
+  --bc-control-surface-disabled: rgb(255 255 255 / 0.06);
+  /* 浮层 / 面板（老 globals.css:9751-9802） */
+  --bc-elevated-bg: rgb(31 31 32 / 1);
+  /* Tag（fg 18% / 7% / 76%） */
+  --bc-tag-border: rgb(255 255 255 / 0.18);
+  --bc-tag-bg: rgb(255 255 255 / 0.07);
+  --bc-tag-fg: rgb(255 255 255 / 0.76);
 
   /* ===== ③ 画布语义 · dark ===== */
   --canvas-bg: #000000;
@@ -263,6 +329,10 @@
   /* 外观常量与主题无关，这里显式重复一份：dark 下改样式时不必回翻 :root（D-DS-01 / D-DS-02）。 */
   --node-title-opacity-dim: 0.78;
   --toolbar-h: 44px;
+  /* 控件高度随主题变化（老 button-tokens.css:8-10），dark 档比 light 各矮 2px。 */
+  --control-h: 34px;
+  --control-h-sm: 28px;
+  --control-h-lg: 40px;
 }
 
 /* @theme inline：工具类直接引用运行时变量，主题切换只改变量值，不重算类名。
@@ -290,6 +360,7 @@
 
   --color-accent: var(--bc-accent);
   --color-accent-hover: var(--bc-accent-hover);
+  --color-accent-active: var(--bc-accent-active);
   --color-accent-fg: var(--bc-accent-fg);
   --color-accent-soft: var(--bc-accent-soft);
 
@@ -298,10 +369,32 @@
   --color-warning: var(--bc-warning);
   --color-warning-soft: var(--bc-warning-soft);
   --color-danger: var(--bc-danger);
+  --color-danger-hover: var(--bc-danger-hover);
+  --color-danger-active: var(--bc-danger-active);
   --color-danger-soft: var(--bc-danger-soft);
   --color-info: var(--bc-info);
   --color-info-soft: var(--bc-info-soft);
   --color-focus: var(--bc-focus);
+
+  /* 通用控件语义投影（W1 写 bg-switch-off / bg-control-selected 等语义类） */
+  --color-switch-on: var(--bc-switch-on);
+  --color-switch-on-hover: var(--bc-switch-on-hover);
+  --color-switch-off: var(--bc-switch-off);
+  --color-switch-off-hover: var(--bc-switch-off-hover);
+  --color-switch-thumb-on: var(--bc-switch-thumb-on);
+  --color-switch-thumb-off: var(--bc-switch-thumb-off);
+  --color-control-selected-bg: var(--bc-control-selected-bg);
+  --color-control-selected-hover: var(--bc-control-selected-hover);
+  --color-control-selected-fg: var(--bc-control-selected-fg);
+  --color-control-track: var(--bc-control-track);
+  --color-control-surface: var(--bc-control-surface);
+  --color-control-surface-hover: var(--bc-control-surface-hover);
+  --color-control-surface-active: var(--bc-control-surface-active);
+  --color-control-surface-disabled: var(--bc-control-surface-disabled);
+  --color-elevated: var(--bc-elevated-bg);
+  --color-tag-border: var(--bc-tag-border);
+  --color-tag-bg: var(--bc-tag-bg);
+  --color-tag-fg: var(--bc-tag-fg);
 
   /* 画布语义投影：组件只在画布内用这几个 */
   --color-canvas: var(--canvas-bg);
@@ -363,6 +456,12 @@
   --spacing-dock-item-labeled: var(--canvas-dock-item-labeled);
   --spacing-node-header: var(--node-header-height);
   --spacing-toolbar: var(--toolbar-h);
+  /* 通用控件：h-control / h-control-sm / h-control-lg / h-menu-item / gap-icon */
+  --spacing-control: var(--control-h);
+  --spacing-control-sm: var(--control-h-sm);
+  --spacing-control-lg: var(--control-h-lg);
+  --spacing-menu-item: var(--bc-menu-item-h);
+  --spacing-icon-gap: var(--btn-icon-gap);
 }
 
 /* z 序与层级只从这里取；组件不写 z-[N] 这类裸值。 */

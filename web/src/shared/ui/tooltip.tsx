@@ -33,7 +33,7 @@ export function Tooltip(props: {
         <TooltipPrimitive.Content
           side={props.side ?? 'bottom'}
           sideOffset={6}
-          className="z-modal max-w-64 rounded-md border border-line bg-raised px-2 py-1 text-label text-fg shadow-md"
+          className="z-modal max-w-64 rounded-md border border-line bg-raised px-3 py-2 text-caption text-fg shadow-lg"
         >
           {props.label}
         </TooltipPrimitive.Content>

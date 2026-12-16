@@ -4,7 +4,11 @@ import { Button } from './button'
 
 /**
  * 二次确认对话框（Radix 原语）。冲突动作一律经它确认，避免误触改掉本地未保存内容。
- * 遮罩与内容都走 token：`--bc-overlay` / `--bc-surface` / `--bc-line` / `--bc-shadow-*`。
+ *
+ * 外观对齐老项目 Modal 覆盖层：radius 16（--r-2xl）、不透明实底（light #fff / dark rgba(31,31,32,1)）、
+ * 1px line 描边、大范围柔和阴影；header 12px 16 / body 16 / footer 8px 16、title 16px。
+ * z 序沿用新架构 `z-overlay`(100) / `z-modal`(110)，overlay 在下、content 在上。
+ * 遮罩不加 backdrop-filter（老项目浮层为不透明实底，无需模糊）。
  */
 export function ConfirmDialog(props: {
   open: boolean
@@ -21,16 +25,16 @@ export function ConfirmDialog(props: {
   return (
     <Dialog.Root open={open} onOpenChange={(next) => (next ? undefined : onCancel())}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-overlay bg-overlay backdrop-blur-[1px]" />
-        <Dialog.Content className="z-modal fixed left-1/2 top-1/2 w-[min(var(--modal-width-compact),calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-xl">
-          <Dialog.Title className="text-heading font-semibold text-fg">{title}</Dialog.Title>
+        <Dialog.Overlay className="fixed inset-0 z-overlay bg-overlay" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-modal w-[min(var(--modal-width-compact),calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-elevated shadow-xl">
+          <Dialog.Title className="px-4 pt-3 text-heading font-semibold text-fg">{title}</Dialog.Title>
           {description ? (
-            <Dialog.Description className="mt-2 text-caption leading-[var(--lh-body)] text-muted">
+            <Dialog.Description className="px-4 pb-4 pt-2 text-caption leading-[var(--lh-body)] text-muted">
               {description}
             </Dialog.Description>
           ) : null}
           {props.children}
-          <div className="mt-5 flex justify-end gap-2">
+          <div className="flex justify-end gap-2 px-4 pb-2 pt-2">
             <Button variant="ghost" size="sm" onClick={onCancel}>
               {cancelLabel}
             </Button>
