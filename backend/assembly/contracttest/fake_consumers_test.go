@@ -10,13 +10,17 @@ package contracttest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
 
+	assetsapi "bashart/backend/capability/assets/api"
 	auditapi "bashart/backend/capability/audit/api"
 	billingapi "bashart/backend/capability/billing/api"
+	policysettingsapi "bashart/backend/capability/policysettings/api"
 	"bashart/backend/foundation/tx"
 )
 
@@ -643,4 +647,231 @@ func TestFakeConsumer_AuditJoinsBusinessTx(t *testing.T) {
 			t.Fatalf("audit entries = %d, want 0", len(audit.entries))
 		}
 	})
+}
+
+// errResourceUnavailable is the consumer-side outcome for a missing, foreign or
+// wrong-kind resource: the reference is not usable and must be refused before
+// any route/quote work.
+var errResourceUnavailable = errors.New("consumer: resource is unavailable for this reference")
+
+// assetsManagerFake implements the ResourceManager methods the task/workbench
+// consumers need. The map key includes the owner so a foreign resource behaves
+// exactly like the capability (ErrNotFound, never a readable row).
+type assetsManagerFake struct {
+	assetsapi.ResourceManager
+	byID     map[string]assetsapi.Resource
+	byKey    map[string]assetsapi.Resource
+	putCalls int
+	created  int
+	putReqs  []assetsapi.UploadRequest
+	failPut  error
+}
+
+func (f *assetsManagerFake) Resource(_ context.Context, userID, resourceID string) (assetsapi.Resource, error) {
+	resource, ok := f.byID[resourceID]
+	if !ok || resource.UserID != userID {
+		return assetsapi.Resource{}, assetsapi.ErrNotFound
+	}
+	return resource, nil
+}
+
+func (f *assetsManagerFake) PutBytes(_ context.Context, req assetsapi.UploadRequest, data []byte) (assetsapi.Resource, error) {
+	f.putCalls++
+	f.putReqs = append(f.putReqs, req)
+	if f.failPut != nil {
+		return assetsapi.Resource{}, f.failPut
+	}
+	if f.byKey == nil {
+		f.byKey = map[string]assetsapi.Resource{}
+	}
+	if f.byID == nil {
+		f.byID = map[string]assetsapi.Resource{}
+	}
+	key := req.UserID + "\x00" + req.UploadKey
+	if existing, ok := f.byKey[key]; ok {
+		return existing, nil
+	}
+	kind := req.Kind
+	if kind == "" {
+		kind = "file"
+	}
+	resource := assetsapi.Resource{
+		ID: "res-" + fmt.Sprint(f.created+1), UserID: req.UserID, Kind: kind,
+		StoredBytes: int64(len(data)), UploadKey: req.UploadKey, IngestMode: "store",
+	}
+	f.created++
+	f.byKey[key] = resource
+	f.byID[resource.ID] = resource
+	return resource, nil
+}
+
+// checkReference is the task/workbench reference gate expressed with only the
+// assets api: owner read, then the consumer compares Kind itself.
+func checkReference(ctx context.Context, resources assetsapi.ResourceManager, userID, resourceID, wantKind string) error {
+	resource, err := resources.Resource(ctx, userID, resourceID)
+	if err != nil {
+		if errors.Is(err, assetsapi.ErrNotFound) {
+			return errResourceUnavailable
+		}
+		return err
+	}
+	if resource.UserID != userID || resource.Kind != wantKind {
+		return errResourceUnavailable
+	}
+	return nil
+}
+
+func TestFakeConsumer_OwnerReadsResource(t *testing.T) {
+	ctx := context.Background()
+	resources := &assetsManagerFake{byID: map[string]assetsapi.Resource{
+		"res-image": {ID: "res-image", UserID: "u1", Kind: "image", StoredBytes: 120},
+		"res-video": {ID: "res-video", UserID: "u2", Kind: "video", StoredBytes: 900},
+	}}
+	if err := checkReference(ctx, resources, "u1", "res-image", "image"); err != nil {
+		t.Fatalf("own ready resource of the expected kind: %v", err)
+	}
+	if err := checkReference(ctx, resources, "u1", "res-video", "video"); !errors.Is(err, errResourceUnavailable) {
+		t.Fatalf("foreign resource err = %v, want unavailable (ErrNotFound mapped)", err)
+	}
+	if err := checkReference(ctx, resources, "u2", "res-video", "image"); !errors.Is(err, errResourceUnavailable) {
+		t.Fatalf("wrong-kind resource err = %v, want unavailable", err)
+	}
+	if err := checkReference(ctx, resources, "u1", "missing", "image"); !errors.Is(err, errResourceUnavailable) {
+		t.Fatalf("missing resource err = %v, want unavailable", err)
+	}
+	if _, err := resources.Resource(ctx, "u1", "res-video"); !errors.Is(err, assetsapi.ErrNotFound) {
+		t.Fatalf("foreign read err = %v, want ErrNotFound", err)
+	}
+	if _, err := resources.Resource(ctx, "u1", "res-image"); err != nil {
+		t.Fatalf("owner read: %v", err)
+	}
+}
+
+// registerTaskResult is the worker-side result registration: the S2 worker
+// calls PutBytes with its stable upload key (task/result index) and never sees
+// an object store or an object key.
+func registerTaskResult(ctx context.Context, resources assetsapi.ResourceManager, userID, taskID string, index int, kind string, data []byte) (assetsapi.Resource, error) {
+	return resources.PutBytes(ctx, assetsapi.UploadRequest{
+		UserID: userID, UploadKey: fmt.Sprintf("result:%s:%d", taskID, index),
+		TotalSize: int64(len(data)), Kind: kind,
+	}, data)
+}
+
+func TestFakeConsumer_TaskRegistersResultThroughAssets(t *testing.T) {
+	ctx := context.Background()
+	data := []byte("\x89PNG\r\n\x1a\nfake-image-bytes")
+	resources := &assetsManagerFake{}
+	first, err := registerTaskResult(ctx, resources, "u1", "task-1", 0, "image", data)
+	if err != nil {
+		t.Fatalf("register result: %v", err)
+	}
+	if first.ID == "" || first.UserID != "u1" || first.Kind != "image" || first.StoredBytes != int64(len(data)) {
+		t.Fatalf("registered resource = %+v, want owner u1, kind image, stored %d", first, len(data))
+	}
+	if len(resources.putReqs) != 1 || resources.putReqs[0].UploadKey != "result:task-1:0" || resources.putReqs[0].ObjectKey != "" {
+		t.Fatalf("PutBytes requests = %+v, want derived upload key and no client object key", resources.putReqs)
+	}
+	if resources.created != 1 {
+		t.Fatalf("created objects after first PutBytes = %d, want 1", resources.created)
+	}
+	// A retry of the same task result is idempotent: same resource, no second row.
+	again, err := registerTaskResult(ctx, resources, "u1", "task-1", 0, "image", data)
+	if err != nil || again.ID != first.ID {
+		t.Fatalf("retry PutBytes = (%+v, err=%v), want the same resource %q", again, err, first.ID)
+	}
+	if resources.created != 1 {
+		t.Fatalf("created objects after retry = %d, want still 1 (idempotent upload key)", resources.created)
+	}
+	// The result is readable only by its owner, with the kind the worker declared.
+	if got, err := resources.Resource(ctx, "u1", first.ID); err != nil || got.Kind != "image" {
+		t.Fatalf("owner read after PutBytes = (%+v, err=%v), want kind image", got, err)
+	}
+	if _, err := resources.Resource(ctx, "u2", first.ID); !errors.Is(err, assetsapi.ErrNotFound) {
+		t.Fatalf("foreign read after PutBytes err = %v, want ErrNotFound", err)
+	}
+	// Quota refusal is an error and leaves no resource behind.
+	denied := &assetsManagerFake{failPut: assetsapi.ErrQuotaExceeded}
+	if _, err := registerTaskResult(ctx, denied, "u1", "task-2", 0, "video", data); !errors.Is(err, assetsapi.ErrQuotaExceeded) {
+		t.Fatalf("over-quota PutBytes err = %v, want ErrQuotaExceeded", err)
+	}
+	if denied.created != 0 {
+		t.Fatalf("over-quota PutBytes created %d resources, want 0", denied.created)
+	}
+}
+
+// settingsReaderFake exposes only the read side of the policysettings Store.
+type settingsReaderFake struct {
+	policysettingsapi.Store
+	values map[string]json.RawMessage
+}
+
+func (f *settingsReaderFake) Get(_ context.Context, key string) (policysettingsapi.Setting, bool, error) {
+	raw, ok := f.values[key]
+	if !ok {
+		return policysettingsapi.Setting{}, false, nil
+	}
+	return policysettingsapi.Setting{Key: key, Value: raw, Revision: 1}, true, nil
+}
+
+// workbenchFeature is the workbench feature gate read over the api Store:
+// missing or malformed values fail closed (error, never a truthy guess).
+func workbenchFeature(ctx context.Context, settings policysettingsapi.Store, key string) (bool, error) {
+	setting, ok, err := settings.Get(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, fmt.Errorf("%w: %s", policysettingsapi.ErrMissingKey, key)
+	}
+	var enabled bool
+	if err := json.Unmarshal(setting.Value, &enabled); err != nil {
+		return false, fmt.Errorf("%w: %s is not a boolean", policysettingsapi.ErrInvalidValue, key)
+	}
+	return enabled, nil
+}
+
+func TestFakeConsumer_WorkbenchSwitchAccepted(t *testing.T) {
+	ctx := context.Background()
+	key := policysettingsapi.KeyWorkbenchImageEnabled
+	cases := []struct {
+		name    string
+		value   json.RawMessage
+		want    bool
+		wantErr error
+	}{
+		{"seed default false", json.RawMessage(`false`), false, nil},
+		{"enabled true", json.RawMessage(`true`), true, nil},
+		{"missing fails closed", nil, false, policysettingsapi.ErrMissingKey},
+		{"malformed fails closed", json.RawMessage(`"yes"`), false, policysettingsapi.ErrInvalidValue},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			values := map[string]json.RawMessage{}
+			if tc.value != nil {
+				values[key] = tc.value
+			}
+			settings := &settingsReaderFake{values: values}
+			got, err := workbenchFeature(ctx, settings, key)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tc.wantErr)
+				}
+				if got {
+					t.Fatalf("gate returned %v alongside an error, want false", got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("gate = (%v, err=%v), want (%v, nil)", got, err, tc.want)
+			}
+		})
+	}
+	// The video switch is a distinct key with the same fail-closed contract.
+	video := &settingsReaderFake{values: map[string]json.RawMessage{policysettingsapi.KeyWorkbenchVideoEnabled: json.RawMessage(`true`)}}
+	if got, err := workbenchFeature(ctx, video, policysettingsapi.KeyWorkbenchVideoEnabled); err != nil || !got {
+		t.Fatalf("video switch = (%v, err=%v), want (true, nil)", got, err)
+	}
+	if got, err := workbenchFeature(ctx, video, policysettingsapi.KeyWorkbenchImageEnabled); err == nil || got {
+		t.Fatalf("unset image switch = (%v, err=%v), want fail-closed error", got, err)
+	}
 }
