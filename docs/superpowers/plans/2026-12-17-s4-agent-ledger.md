@@ -278,3 +278,11 @@
 - `store/runs.go` 增 `DispatchableMessage` 与 `NextDispatchableMessages(ctx,limit)`（commit 0822ffa，修 4664155）：JOIN messages/queues/sessions，条件 `m.status='queued' AND COALESCE(q.active_run_id,'')='' AND (q.paused=0 OR m.promoted=1) AND s.deleted_at IS NULL AND s.archived_at IS NULL`；按 promoted DESC, created_at, id 升序；返回 UserID/SessionID/MessageID/QueueRevision/MessageRevision/Promoted。调用方仍用 ClaimQueuedMessage/StartRunForMessage 的 CAS 重验。
 - 首轮 PG live FAIL：`q.paused=FALSE` 在 PG integer 列报 operator does not exist integer = boolean；改为整数 `q.paused=0 OR m.promoted=1` 双库一致 → 复跑通过。SQLite 测试 `TestNextDispatchableMessagesSchedulerRead`（ready→paused 隐藏→resume→claim→StartRun 后为空）+ PG `TestPG_Live_AgentDispatchableMessages`。
 - VM3 go36 SQLite `-run TestNextDispatchable` ok 0.123s；go37 PG 失败（诊断见上）；go39 PG17 live 全部 `^TestPG_Live_` ok 6.153s，RC=0；PG 容器已删。未跑全量。
+
+## B28：Dispatcher.Tick — 就绪队列→Claim→StartRun→SubmitControlLease（Run 控制租约真实创建）
+
+- 新 `backend/capability/agent/surface/workerhttp/dispatch.go(+test)`（commit cc62b71）：`DispatcherDeps{Store,* funcs TaskPrincipal/SubmitControlLease/Now/NewID}`，`NewDispatcher` 缺任一依赖错；`Tick(ctx,limit)`：
+  - `NextDispatchableMessages(limit)`（limit≤100）→ 每条 `GetQueue`+`ClaimQueuedMessage(q.Revision)`（ErrConflict/ErrQueuePaused 跳过）→ `NewID` 生成 runID → `StartRunForMessage` → `TaskPrincipal(userID)` → identity→taskapi Principal 转换（Capabilities []Capability→[]string）→ `SubmitControlLease(principal, Submission{Target{Kind:"agent",ID:userID},ConsumerKind:"agent",BusinessRef:run.ID,IdempotencyKey:"agent.run:"+run.ID,Intent{Capability:"agent.run",Operation:"run"}})`；要求返回非空 TaskID。提交失败返回错误（run 已绑定，调用方可按同幂等键重试）。
+  - 只做 dispatch tick；不消费 claim/steps、不负责 worker 通知，也未挂到 AttachAgent/RunLoop。
+- 测试 `TestDispatcherTickBindsRunAndSubmitsControlLease`：SQLite 真 store（from newStoreControl helper）+ fake TaskPrincipal/SubmitControlLease：SendFirst→Tick→1、提交字段/Principal 校验、run 与 queue active_run_id 绑定→第二次 tick 0→FinishRun→tick 0；NewDispatcher 缺依赖错。
+- VM3 go40：`go test ./capability/agent/surface/workerhttp -run TestDispatcherTick -count=1 -v` → PASS ok 0.132s；arch scope capability/agent → OK 0 findings no baseline/exemptions。未跑 PG（此 tick 仅复用既有 store 查询/事务路径，未新增 SQL）。
