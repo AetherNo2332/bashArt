@@ -26,6 +26,7 @@ type platformTestGraph struct {
 	ctx   context.Context
 	graph *assembly.Platform
 	clock *e2eClock
+	db    *sql.DB
 	admin identityapi.Session
 	user  identityapi.Session
 }
@@ -93,7 +94,7 @@ func newPlatformTestGraph(t *testing.T) *platformTestGraph {
 	if err != nil {
 		t.Fatalf("register user: %v", err)
 	}
-	return &platformTestGraph{ctx: ctx, graph: graph, clock: clock, admin: admin, user: user}
+	return &platformTestGraph{ctx: ctx, graph: graph, clock: clock, db: db, admin: admin, user: user}
 }
 
 func (g *platformTestGraph) request(method, path, token, body string) *httptest.ResponseRecorder {
