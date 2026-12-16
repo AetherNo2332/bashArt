@@ -3,23 +3,25 @@
 > 基线：PR17 分支 `feat/slice1-w1-billing-backfill` @ `5465a83`（W5 完成）。来源：W4 plan §7/§9 lead decisions、`w4-review.md` §3–§4、README/docs 已知债务、当前代码复核。以下只列 **W4 自身**未关闭项；W1/W2/W3/W5 债务在各自报告/回归表（例如 `W5-X` 报价、`T2.6`、`allow_user_s3`、`storage` grant 等不在本表）。
 >
 > 状态：`OPEN` 未做 / `BLOCKED` 等外部输入 / `ACCEPTED` 已接受不修（写明理由）/ `FIXED` 已关闭。
+>
+> **收口状态（2026-12-16）**：`AUDIT-1`、`DEBT-W4-NOTIFY-RETRY`、`W4-M1/M2/M3` 均已修复并通过本地 + VM PG17 live；仅 `SEED-1` 仍 `BLOCKED`（等产品值）。§1 保留为修复前的根因/证据记录，状态以 §0 与 §3 为准。
 
 ## 0. 一页结论
 
 | ID | 事项 | 状态 | 是否挡 S2 接入 | 预计 |
 |---|---|---|---|---:|
-| **AUDIT-1** | 7 个 admin-gated billing 写未接审计（+ 自动退款系统动作审计未定义） | OPEN | 不直接挡契约，但属计费治理硬门槛，建议 S2 前 | 3–4h |
-| **DEBT-W4-NOTIFY-RETRY** | `billing_notify_retry` job 未调度；`payment_notifications` 无 inbox 读写/public 入口 | OPEN | 不挡 S2；挡“支付通知可靠重试”宣称 | 3–4h + PG |
+| **AUDIT-1** | 7 个 admin-gated billing 写未接审计（+ 自动退款系统动作审计未定义） | **FIXED**（`2e1a4e7` / merge `b1d85b4`；PG `dbabb6d`） | — | 已关 |
+| **DEBT-W4-NOTIFY-RETRY** | `billing_notify_retry` job 未调度；`payment_notifications` 无 inbox 读写/public 入口 | **FIXED**（`4c83086`；migration `00014_billing.sql`；9 job；VM PG live PASS） | — | 已关 |
 | **SEED-1（R2）** | `topup_products` / `referral_profiles` 默认种子未做 | BLOCKED（缺产品目录/返佣值） | 不挡 S2 | 0.5–1h（给值后） |
-| **W4-M1-EMAIL-NIL** | `EmailAllowed` 在 `m.policy==nil` 时仍 return true（latent fail-open） | OPEN | 否（当前不可达） | 10min |
-| **W4-M2-DST** | `PaidOn` 业务日无真实 DST 日测试（只 FixedZone UTC+8） | OPEN（测试缺口） | 否（S2 不 depend） | 20min |
-| **W4-M3-LEASE-RELEASE** | 停机关闭时 lease release 用已取消 ctx，lease 残留至 TTL | OPEN（运维卫生） | 否 | 30min |
+| **W4-M1-EMAIL-NIL** | `EmailAllowed` 在 `m.policy==nil` 时仍 return true（latent fail-open） | **FIXED**（`bab2d5f`） | — | 已关 |
+| **W4-M2-DST** | `PaidOn` 业务日无真实 DST 日测试（只 FixedZone UTC+8） | **FIXED**（`bab2d5f`，`TestSQLite_PaidOnUsesConfiguredBusinessDayAcrossDST`） | — | 已关 |
+| **W4-M3-LEASE-RELEASE** | 停机关闭时 lease release 用已取消 ctx，lease 残留至 TTL | **FIXED**（`bab2d5f`，`TestRedis_LeaseReleaseSurvivesCallerContextCancellation`） | — | 已关 |
 | **W4-M5-RECONCILE-NOGATEWAY** | 无 provider 时 reconcile 每小时 fail-closed 失败/退避，需文档明示 | FIXED（docs/API 已写） | — | — |
 | **W4-M6-POLICY-NEWID** | policysettings `Deps.NewID` 可选（nil→RequestID=entry id） | ACCEPTED | — | — |
 | **W4-M7-PG-SEED-TEST** | PG governance 测试删 `allow_user_s3` seed 走 revision-0（SQLite 覆盖 seed 契约） | ACCEPTED | — | — |
 | W4-M4 命名 / W4-I1 docs / W4-I2 本地真实图审计测试 | 已修 | FIXED（`5705c13`） | — | — |
 
-**总计（不含已 ACCEPTED/FIXED）**：2 项功能债（AUDIT-1、NOTIFY-RETRY）+ 1 项等产品输入（SEED-1）+ 3 个小的 W4 review Minor（M1/M2/M3）。无 Critical 正确性/安全缺陷。**S2 契约本身不依赖这些**；但若要在 S2 前把 W4 治理与支付面“真正收口”，建议按 §2 的顺序清。
+**总计（不含已 ACCEPTED/FIXED）**：仅 **SEED-1**（等产品输入）。AUDIT-1、DEBT-W4-NOTIFY-RETRY 与 W4-M1/M2/M3 已关闭（见 §3）；无 Critical 正确性/安全缺陷。**S2 契约本身不依赖这些**。
 
 ---
 
@@ -103,3 +105,18 @@
 5. 其他已 accepted/W5-X（报价）和 T2.6 等不属本 W4 表；S2 接入前仍须先做 **W5-X（P0-5 报价）**（见 W5 回归表），与 W4 债务无关。
 
 > 如果只清一项：**AUDIT-1**（治理硬门槛）；如果只做廉价清理：**W4-M1/M2/M3 三小项**；**DEBT-W4-NOTIFY-RETRY** 与 **SEED-1** 可独立后置。
+
+---
+
+## 3. W4 债务收口记录（2026-12-16）
+
+| 项 | 处理 | 证据 |
+|---|---|---|
+| **W4-M1** | `EmailAllowed` nil policy 改 fail-closed（返回 `ClassUnavailable`）；新增内部测试 `TestIdentityMail_EmailAllowedRefusesNilPolicy` | commit `bab2d5f`（PR17） |
+| **W4-M2** | 新增真实 `America/New_York` DST 日测试：spring-forward 23h（2026-03-08）与 fall-back 25h（2026-11-01），本地日首/日末亚秒边界 | 同上，`TestSQLite_PaidOnUsesConfiguredBusinessDayAcrossDST` PASS |
+| **W4-M3** | `infra.Redis.TryAcquire` 的 release 改用 `context.WithoutCancel(ctx)` + 2s timeout；新增 `contextCheckingCommander` 测试证明 shutdown 取消后仍能释放 lease | 同上，`TestRedis_LeaseReleaseSurvivesCallerContextCancellation` PASS |
+| **AUDIT-1** | `api.OrderManager` 8→**12** 方法（显式契约扩展）：新增 `AdminReserve` / `AdminMarkRunning` / `AdminSettle` / `AdminMarkUncertain`；`Restore` / `Refund` 加同事务 audit；6 个新 action：`billing.admin_reserve` / `billing.admin_running` / `billing.admin_usage_settle` / `billing.admin_restore` / `billing.admin_refund` / `billing.admin_uncertain`（+ 既有 `billing.admin_resolve`/`admin_grant`/`redeem_batch_create`）。HTTP 的 reserve/running/usage_settle/uncertain 改调 `Admin*` 并传 live admin actor；审计改在 `Then` 内、audit 失败整体回滚；`AdminReserve` 先跑 S2 `req.Then` 再 audit、replay 两者都不执行；`billing/api` 仍 40/12；`contracttest` 方法数 fixture 8→12。自动退款（system:auto-refund）仍非 admin audit；`Module.Refund` 空 actor 现 `ErrInvalidRequest`。 | lane commit `2e1a4e7`，merge `b1d85b4`；真实 SQLite `store/admin_order_audit_sqlite_test.go` + handler 测试；PG live `TestPG_Live_AdminOrderAuditSameTx`（`dbabb6d`，VM PASS：`PG_LIVE_ADMIN_ORDER_AUDIT_OK`）；本地 billing 全量 + `-race`、assembly 全量、full、arch 0、vet 0 |
+| **DEBT-W4-NOTIFY-RETRY** | `migrations/00014_billing.sql` 加 `provider_order_id`；`api.Notification` 加 `Attempts/NextAttemptAt/LastError`；`api.Payments` +4 通知 inbox 方法（`NotificationAttempts` / `RecordNotificationFailure` / `DueNotifications` / `MarkNotificationProcessed`）；`payment.NextNotifyAttempt` 包装（payment 10/10 符号、3/3 方法）；`Module.HandleNotify` 可重试失败写 durable inbox；`Module.RetryPaymentNotifications`（15s×20，attempt/next/last_error，processed/exhausted）；maintenance 第 **9** job `billing_notify_retry`（15s/30s/lease 1m/backoff 5s）。不可重试六类不写 inbox；`ErrInsufficientCredits`/未知上游错误按可重试 fail-closed。 | lane commit `4c83086`；SQLite `store/notify_retry_sqlite_test.go`（6）+ `billing/notify_retry_test.go`（3）+ `assembly/maintenance_notify_test.go`（2）；PG live `TestPG_Live_NotifyRetry`、`TestPG_Live_NotifyRetryConcurrentSameEvent`（VM PASS：`PG_LIVE_NOTIFY_RETRY_OK` / `..._CONCURRENT_OK`）；VM `w4-debt-vm-final.log` |
+| **SEED-1** | 仍 `BLOCKED`：没有可信产品目录/返佣值，不编造；拿到后按退出条件补 | — |
+
+**最终验证（2026-12-16，PR17 head `4c83086`）**：本地 `go test ./...` + `go test -race ./...` + `go vet ./...` + `go run ./scripts/arch` 0；VM PG17 全量 `go test ./...` + `go test -race ./...` PASS；VM `pg_live` assembly **15/15**（新增 admin audit 1、notify 2）、policysettings store 3/3、assets store 1/1 PASS。日志 `.superpowers/sdd/slice1-w4/w4-debt-vm-final.log`。**W4 debts 除 SEED-1 外全部关闭**。
