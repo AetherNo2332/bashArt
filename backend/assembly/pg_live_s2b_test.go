@@ -133,7 +133,7 @@ func TestPG_Live_S2BStores(t *testing.T) {
 	}
 
 	// Claim, mark accepted, finish: real conditional writes on PG.
-	claim, claimed, err := taskStore.ClaimNext(ctx, "pg-worker", now, time.Minute)
+	claim, claimed, err := taskStore.ClaimNext(ctx, "workbench", "", "", "pg-worker", now, time.Minute)
 	if err != nil || !claimed || claim.Task.TaskID != "pg-task-1" {
 		t.Fatalf("ClaimNext = %+v claimed=%v err=%v", claim, claimed, err)
 	}

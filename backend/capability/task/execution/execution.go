@@ -15,7 +15,7 @@ import (
 )
 
 type store interface {
-	ClaimNext(ctx context.Context, workerID string, now time.Time, lease time.Duration) (api.Claim, bool, error)
+	ClaimNext(ctx context.Context, consumerKind, capability, taskType, workerID string, now time.Time, lease time.Duration) (api.Claim, bool, error)
 	LoadExecution(ctx context.Context, taskID string) (api.ExecutionTask, error)
 	MarkAccepted(ctx context.Context, taskID, workerID, providerRequestID string, epoch int64, now time.Time) error
 	FinishTask(ctx context.Context, taskID, workerID string, epoch int64, completion api.Completion, now time.Time) error
@@ -58,13 +58,18 @@ func New(deps Deps) (*T, error) {
 	return &T{store: deps.Store, billing: deps.Billing, now: deps.Now}, nil
 }
 
-// ClaimNext atomically claims one bound task. Unbound rows never enter the queue.
-func (t *T) ClaimNext(ctx context.Context, workerID string, lease time.Duration) (api.Claim, error) {
+// ClaimScoped atomically claims one bound task inside the assembly-supplied
+// execution scope. Unscoped claims do not exist: a worker class can only ever
+// see its own consumer queue.
+func (t *T) ClaimScoped(ctx context.Context, consumerKind, capability, taskType, workerID string, lease time.Duration) (api.Claim, error) {
+	if strings.TrimSpace(consumerKind) == "" {
+		return api.Claim{}, fmt.Errorf("%w: a claim scope consumer kind is required", api.ErrInvalid)
+	}
 	if strings.TrimSpace(workerID) == "" || lease <= 0 {
 		return api.Claim{}, fmt.Errorf("%w: worker_id and a positive lease are required", api.ErrInvalid)
 	}
 	now := t.now().UTC()
-	claim, ok, err := t.store.ClaimNext(ctx, workerID, now, lease)
+	claim, ok, err := t.store.ClaimNext(ctx, consumerKind, capability, taskType, workerID, now, lease)
 	if err != nil {
 		return api.Claim{}, err
 	}
@@ -136,6 +141,8 @@ func leaseOf(task api.ExecutionTask) api.Lease {
 		TargetKind: task.TargetKind, TargetID: task.TargetID,
 		Epoch: task.TaskEpoch, ExpiresAt: task.LeaseExpiresAt, GrantExpiresAt: task.GrantExpiresAt,
 		AuthorizedMicrocredits: task.AuthorizedMicrocredits,
+		CancelRequested:        !task.CancelRequestedAt.IsZero(),
+		ProviderCancelStatus:   task.ProviderCancelStatus,
 	}
 }
 

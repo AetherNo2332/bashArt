@@ -15,6 +15,15 @@ type authorizer interface {
 	Authorize(ctx context.Context, principal Principal, taskID string, target Target, consumerKind, workbenchKind, capability string) (Grant, error)
 }
 
+// cancelAuthorizer verifies that the acting principal still owns the task
+// target: the consuming domain supplies the owner fact through its resolver
+// and identity decides the permission. Cancellation never trusts an owner
+// copied into a request: the durable task owner and this fresh check must both
+// agree.
+type cancelAuthorizer interface {
+	AuthorizeCancel(ctx context.Context, principal Principal, target Target, consumerKind string) error
+}
+
 // preparer is the one preflight seam: generation specification validation,
 // logical-model route resolution and billing quotation happen behind it. It is
 // reachable through Deps.Preparer.
@@ -50,11 +59,14 @@ type Store interface {
 	CheckIdempotency(ctx context.Context, keyHash, fingerprint string) (Handle, bool, error)
 	InsertSubmitted(ctx context.Context, txn tx.Tx, draft Draft) error
 	ReadTask(ctx context.Context, taskID string) (TaskSnapshot, error)
-	ClaimNext(ctx context.Context, workerID string, now time.Time, lease time.Duration) (Claim, bool, error)
+	ClaimNext(ctx context.Context, consumerKind, capability, taskType, workerID string, now time.Time, lease time.Duration) (Claim, bool, error)
 	LoadExecution(ctx context.Context, taskID string) (ExecutionTask, error)
+	RenewLease(ctx context.Context, taskID, workerID string, epoch int64, now time.Time, extend time.Duration) (Lease, error)
 	MarkAccepted(ctx context.Context, taskID, workerID, providerRequestID string, epoch int64, now time.Time) error
 	FinishTask(ctx context.Context, taskID, workerID string, epoch int64, completion Completion, now time.Time) error
 	ReleaseLease(ctx context.Context, taskID, workerID string, now time.Time) error
+	FinishCanceled(ctx context.Context, taskID string, epoch int64, fromStatus, actor, reason string, now time.Time) (bool, error)
+	RequestCancel(ctx context.Context, taskID string, epoch int64, actor, reason string, providerAccepted bool, now time.Time) (bool, error)
 	LoadRetry(ctx context.Context, userID, taskID string) (maxCharge int64, maxChargeSet, mediaRecovery bool, billingOrderID string, found bool, err error)
 	TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, found bool, err error)
 }
@@ -62,11 +74,12 @@ type Store interface {
 // Deps is the complete dependency statement of capability/task. The clock and
 // id generator are the only function fields; the rest are narrow ports.
 type Deps struct {
-	Store      Store
-	Authorizer authorizer
-	Preparer   preparer
-	Billing    Orders
-	Wake       wake
-	Now        func() time.Time
-	NewID      func() (string, error)
+	Store            Store
+	Authorizer       authorizer
+	CancelAuthorizer cancelAuthorizer
+	Preparer         preparer
+	Billing          Orders
+	Wake             wake
+	Now              func() time.Time
+	NewID            func() (string, error)
 }
