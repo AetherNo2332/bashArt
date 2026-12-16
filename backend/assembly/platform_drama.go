@@ -253,7 +253,9 @@ func (t *platformDramaTasks) Submit(ctx context.Context, caller dramaapi.Caller,
 	}
 	handle, err := t.tasks.SubmitForPrincipal(ctx, principal, taskapi.Submission{
 		Target: t.target(caller), ConsumerKind: "drama", Application: "drama",
-		BusinessRef: submission.JobID, IdempotencyKey: submission.IdempotencyKey,
+		// The durable delivery sink can reconcile a whole work from its id;
+		// the concrete job/episode/shot ids are retained in task metadata.
+		BusinessRef: submission.WorkID, IdempotencyKey: submission.IdempotencyKey,
 		OperationID: submission.JobID, Metadata: metadata, Intent: intent,
 	})
 	if err != nil {
