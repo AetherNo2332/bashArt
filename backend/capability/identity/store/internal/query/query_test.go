@@ -5,15 +5,6 @@ import (
 	"time"
 )
 
-func TestRebind_ConvertsEveryPlaceholderForPostgres(t *testing.T) {
-	if got := Rebind("SELECT ? , ? FROM t WHERE a = ?", "postgres"); got != "SELECT $1 , $2 FROM t WHERE a = $3" {
-		t.Fatalf("postgres rebind = %q", got)
-	}
-	if got := Rebind("SELECT ? FROM t WHERE a = ?", "sqlite"); got != "SELECT ? FROM t WHERE a = ?" {
-		t.Fatalf("sqlite rebind = %q", got)
-	}
-}
-
 func TestTime_RoundTripsAndOrdersLexicographically(t *testing.T) {
 	early := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	late := early.Add(90 * time.Minute)

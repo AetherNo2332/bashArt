@@ -11,6 +11,7 @@ import (
 
 	"bashart/backend/capability/audit/api"
 	"bashart/backend/capability/audit/store/internal/query"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/tx"
 )
 
@@ -82,7 +83,7 @@ func (s *S) insert(ctx context.Context, db tx.Tx, entry api.Entry) error {
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec(ctx, query.Rebind(insertSQL, string(s.dialect)),
+	_, err = db.Exec(ctx, sqltext.Rebind(insertSQL, string(s.dialect)),
 		entry.ID,
 		entry.ActorUserID,
 		entry.Action,
@@ -108,7 +109,7 @@ func (s *S) Page(ctx context.Context, filter api.Filter) ([]api.Entry, int64, er
 
 	limit, offset := query.Window(filter)
 	pageArgs := append(append([]any{}, args...), limit, offset)
-	rows, err := s.db.Query(ctx, query.Rebind(pageStatement(where), string(s.dialect)), pageArgs...)
+	rows, err := s.db.Query(ctx, sqltext.Rebind(pageStatement(where), string(s.dialect)), pageArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -150,7 +151,7 @@ func (s *S) Page(ctx context.Context, filter api.Filter) ([]api.Entry, int64, er
 // issues the page query, so a one-connection pool (SQLite in tests) cannot
 // deadlock on a held row cursor.
 func (s *S) count(ctx context.Context, where string, args []any) (int64, error) {
-	rows, err := s.db.Query(ctx, query.Rebind(countStatement(where), string(s.dialect)), args...)
+	rows, err := s.db.Query(ctx, sqltext.Rebind(countStatement(where), string(s.dialect)), args...)
 	if err != nil {
 		return 0, err
 	}

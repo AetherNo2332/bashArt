@@ -19,6 +19,7 @@ import (
 
 	"bashart/backend/capability/identity/api"
 	"bashart/backend/capability/identity/store/internal/query"
+	"bashart/backend/foundation/sqltext"
 )
 
 // Dialect selects the placeholder style and the locking statement.
@@ -660,7 +661,7 @@ func updateUserArgs(user api.User, dialect string) []any {
 	}
 }
 
-func (s *S) rebind(statement string) string { return query.Rebind(statement, string(s.dialect)) }
+func (s *S) rebind(statement string) string { return sqltext.Rebind(statement, string(s.dialect)) }
 
 func (s *S) exec(ctx context.Context, statement string, args ...any) (int64, error) {
 	return s.db.Exec(ctx, s.rebind(statement), args...)

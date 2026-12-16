@@ -13,6 +13,7 @@ import (
 
 	"bashart/backend/capability/assets/api"
 	"bashart/backend/capability/assets/store/internal/query"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/tx"
 )
 
@@ -84,11 +85,11 @@ func New(deps Deps) (*S, error) {
 }
 
 func (s *S) exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	return s.db.Exec(ctx, query.Rebind(statement, string(s.dialect)), args...)
+	return s.db.Exec(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
 }
 
 func (s *S) rows(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return s.db.Query(ctx, query.Rebind(statement, string(s.dialect)), args...)
+	return s.db.Query(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
 }
 
 // inTx runs fn inside one transaction: rollback on error, commit on success.
@@ -105,11 +106,11 @@ func (s *S) inTx(ctx context.Context, fn func(tx Tx) error) error {
 }
 
 func (s *S) txExec(ctx context.Context, tx Tx, statement string, args ...any) (int64, error) {
-	return tx.Exec(ctx, query.Rebind(statement, string(s.dialect)), args...)
+	return tx.Exec(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
 }
 
 func (s *S) txRows(ctx context.Context, tx Tx, statement string, args ...any) (Rows, error) {
-	return tx.Query(ctx, query.Rebind(statement, string(s.dialect)), args...)
+	return tx.Query(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
 }
 
 // nullableTS writes a NULL for the zero time (lease columns are nullable).

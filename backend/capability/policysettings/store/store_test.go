@@ -393,7 +393,7 @@ func TestSnapshot_BuildsInClause(t *testing.T) {
 		t.Fatalf("row = %+v / %+v", rows[api.KeyAutoRefundEnabled], rows[api.KeyAllowUserS3])
 	}
 	statement := db.queries[0]
-	if !strings.Contains(statement, "key IN ($1,$2,$3)") {
+	if !strings.Contains(statement, "key IN ($1, $2, $3)") {
 		t.Fatalf("in clause = %s", statement)
 	}
 	if len(db.queryArgs[0]) != 3 || db.queryArgs[0][2] != api.KeySMSEmailRegistration {

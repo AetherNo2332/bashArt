@@ -23,6 +23,7 @@ import (
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/store/internal/query"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/tx"
 )
 
@@ -104,7 +105,7 @@ func New(deps Deps) (*S, error) {
 }
 
 // sql rebinds one statement for the configured dialect.
-func (s *S) sql(statement string) string { return query.Rebind(statement, string(s.dialect)) }
+func (s *S) sql(statement string) string { return sqltext.Rebind(statement, string(s.dialect)) }
 
 // lock renders the statement of a critical read: rebound placeholders plus, on
 // Postgres, the row-lock clause. The store's "read then conditionally update"

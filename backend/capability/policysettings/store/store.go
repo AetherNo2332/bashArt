@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/policysettings/api"
-	"bashart/backend/capability/policysettings/store/internal/query"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/tx"
 )
 
@@ -84,7 +84,7 @@ func (s *S) Get(ctx context.Context, key string) (api.Setting, bool, error) {
 }
 
 func (s *S) getWith(ctx context.Context, q tx.Tx, key string) (api.Setting, bool, error) {
-	rows, err := q.Query(ctx, query.Rebind(getSQL, string(s.dialect)), key)
+	rows, err := q.Query(ctx, sqltext.Rebind(getSQL, string(s.dialect)), key)
 	if err != nil {
 		return api.Setting{}, false, err
 	}
@@ -126,7 +126,7 @@ func (s *S) Set(ctx context.Context, setting api.Setting, expectedRevision int64
 			err      error
 		)
 		if expectedRevision == 0 {
-			affected, err = txn.Exec(ctx, query.Rebind(insertOnlySQL, string(s.dialect)),
+			affected, err = txn.Exec(ctx, sqltext.Rebind(insertOnlySQL, string(s.dialect)),
 				setting.Key,
 				string(setting.Value),
 				setting.UpdatedBy,
@@ -134,7 +134,7 @@ func (s *S) Set(ctx context.Context, setting api.Setting, expectedRevision int64
 				setting.UpdatedAt.UTC().Format(time.RFC3339Nano),
 			)
 		} else {
-			affected, err = txn.Exec(ctx, query.Rebind(updateCASSQL, string(s.dialect)),
+			affected, err = txn.Exec(ctx, sqltext.Rebind(updateCASSQL, string(s.dialect)),
 				string(setting.Value),
 				setting.UpdatedBy,
 				setting.UpdatedAt.UTC().Format(time.RFC3339Nano),
@@ -171,7 +171,7 @@ func (s *S) Set(ctx context.Context, setting api.Setting, expectedRevision int64
 // never updated: an administrator's value always wins over the default. The
 // boolean reports whether a row was inserted.
 func (s *S) Seed(ctx context.Context, setting api.Setting) (bool, error) {
-	affected, err := s.db.Exec(ctx, query.Rebind(seedSQL, string(s.dialect)),
+	affected, err := s.db.Exec(ctx, sqltext.Rebind(seedSQL, string(s.dialect)),
 		setting.Key,
 		string(setting.Value),
 		setting.UpdatedBy,
@@ -195,7 +195,7 @@ func (s *S) Snapshot(ctx context.Context, keys []string) (map[string]api.Setting
 	for i, key := range keys {
 		args[i] = key
 	}
-	statement := query.Rebind(snapshotSQL(len(keys)), string(s.dialect))
+	statement := sqltext.Rebind(snapshotSQL(len(keys)), string(s.dialect))
 	rows, err := s.db.Query(ctx, statement, args...)
 	if err != nil {
 		return nil, err
@@ -241,7 +241,7 @@ const (
 // that varies, so the statement is never concatenated from user input.
 func snapshotSQL(keys int) string {
 	return `SELECT key, value_json, updated_by, created_at, updated_at, revision
-	FROM system_settings WHERE key IN (` + query.Placeholders(keys) + `)`
+	FROM system_settings WHERE key IN (` + sqltext.Placeholders(keys) + `)`
 }
 
 // scanSetting decodes one row; the timestamps are stored as RFC3339Nano text.
