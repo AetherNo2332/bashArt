@@ -49,13 +49,14 @@ test("EventScheduler is fair, bounded and abort removes a queued step", async ()
   await waitFor(() => scheduler.active === 2);
   assert.equal(started.length, 2);
   assert.ok(scheduler.peak <= 2);
+  assert.equal(scheduler.queued, 2);
 
   const controller = new AbortController();
   const queued = scheduler.step("c", async () => "never", controller.signal);
-  assert.equal(scheduler.queued, 1);
+  assert.equal(scheduler.queued, 3);
   controller.abort(new Error("stop"));
   await assert.rejects(queued, /stop/);
-  assert.equal(scheduler.queued, 0);
+  assert.equal(scheduler.queued, 2);
 
   for (const gate of gates) gate.resolve();
   const resolved = await Promise.all(tasks);
@@ -136,6 +137,7 @@ test("a failed claim returns its reserved slot", async () => {
     run: async () => {},
     onError: (_runId, error) => errors.push(error),
     events,
+    pollIntervalMs: 10,
     onState: (active, reserved, maxSessions) => states.push([active, reserved, maxSessions]),
   });
   await waitFor(() => calls >= 2);
