@@ -166,20 +166,11 @@ func TestPlatform_CritiqueProductionFlow(t *testing.T) {
 	}
 
 	// A real image resource in the assets catalog, pinned as version 1.
-	var imageBytes bytes.Buffer
-	picture := image.NewRGBA(image.Rect(0, 0, 8, 8))
-	for y := 0; y < 8; y++ {
-		for x := 0; x < 8; x++ {
-			picture.Set(x, y, color.RGBA{R: 40, G: 90, B: 180, A: 255})
-		}
-	}
-	if err := png.Encode(&imageBytes, picture); err != nil {
-		t.Fatal(err)
-	}
+	imageBytes := miniPNG(t)
 	resource, err := g.graph.Slice1.Assets.PutBytes(ctx, assetsapi.UploadRequest{
-		UserID: userID, UploadKey: "critique-image-1", TotalSize: int64(imageBytes.Len()), Kind: "image",
+		UserID: userID, UploadKey: "critique-image-1", TotalSize: int64(len(imageBytes)), Kind: "image",
 		ObjectKey: "critique/image.png",
-	}, imageBytes.Bytes())
+	}, imageBytes)
 	if err != nil {
 		t.Fatalf("upload critique image: %v", err)
 	}
@@ -269,4 +260,123 @@ func TestPlatform_CritiqueProductionFlow(t *testing.T) {
 func mustJSONString(value string) string {
 	encoded, _ := json.Marshal(value)
 	return string(encoded)
+}
+
+func miniPNG(t *testing.T) []byte {
+	t.Helper()
+	var imageBytes bytes.Buffer
+	picture := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			picture.Set(x, y, color.RGBA{R: 40, G: 90, B: 180, A: 255})
+		}
+	}
+	if err := png.Encode(&imageBytes, picture); err != nil {
+		t.Fatal(err)
+	}
+	return imageBytes.Bytes()
+}
+
+// TestPlatform_ProjectAssetAndArchiveFlow exercises the Project HTTP surface
+// through the real assets reference ledger: link, durable reference, unlink,
+// archive and the fail-closed occupancy proof for physical deletion.
+func TestPlatform_ProjectAssetAndArchiveFlow(t *testing.T) {
+	g := newPlatformTestGraph(t)
+	ctx := g.ctx
+	userID := g.user.UserID
+	rec := g.request(http.MethodPost, "/api/projects", g.user.Token,
+		`{"name":"M1 Project Flow","idempotency_key":"project-flow-1"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create project = %d %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Project struct {
+			ID       string `json:"id"`
+			Revision int64  `json:"revision"`
+		} `json:"project"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Project.ID == "" {
+		t.Fatalf("decode project: %v body=%s", err, rec.Body.String())
+	}
+	projectID := created.Project.ID
+
+	pngBytes := miniPNG(t)
+	resource, err := g.graph.Slice1.Assets.PutBytes(ctx, assetsapi.UploadRequest{
+		UserID: userID, UploadKey: "project-image-1", TotalSize: int64(len(pngBytes)), Kind: "image",
+		ObjectKey: "project/image.png",
+	}, pngBytes)
+	if err != nil {
+		t.Fatalf("upload project image: %v", err)
+	}
+	asset, err := g.graph.Slice1.Assets.Create(ctx, userID, "", "Project image", "image")
+	if err != nil {
+		t.Fatalf("create project asset: %v", err)
+	}
+	version, err := g.graph.Slice1.Assets.AddVersion(ctx, userID, asset.ID, resource.ID)
+	if err != nil {
+		t.Fatalf("add project asset version: %v", err)
+	}
+	linkBody := fmt.Sprintf(`{"asset_id":%q,"version":%d}`, asset.ID, version.Version)
+	rec = g.request(http.MethodPost, "/api/projects/"+projectID+"/assets", g.user.Token, linkBody)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("link project asset = %d %s", rec.Code, rec.Body.String())
+	}
+	var linked struct {
+		AssetLink struct {
+			ID         string `json:"id"`
+			ResourceID string `json:"resource_id"`
+		} `json:"asset_link"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &linked); err != nil || linked.AssetLink.ID == "" {
+		t.Fatalf("decode asset link: %v body=%s", err, rec.Body.String())
+	}
+	var refs int
+	if err := g.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM asset_references WHERE owner_user_id = ? AND resource_id = ?`,
+		userID, resource.ID).Scan(&refs); err != nil || refs != 1 {
+		t.Fatalf("asset reference ledger after link = %d err=%v, want 1", refs, err)
+	}
+	deleted, err := g.graph.Slice1.Assets.DeleteResources(ctx, userID, []string{resource.ID})
+	if err != nil {
+		t.Fatalf("delete referenced resource: %v", err)
+	}
+	if len(deleted.Deleted) != 0 || len(deleted.Referenced) != 1 || deleted.Referenced[0] != resource.ID {
+		t.Fatalf("referenced delete result = %+v, want resource kept by project reference", deleted)
+	}
+	rec = g.request(http.MethodDelete, "/api/projects/"+projectID+"/assets/"+linked.AssetLink.ID, g.user.Token, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unlink project asset = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := g.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM asset_references WHERE owner_user_id = ? AND resource_id = ?`,
+		userID, resource.ID).Scan(&refs); err != nil || refs != 0 {
+		t.Fatalf("asset reference ledger after unlink = %d err=%v, want 0", refs, err)
+	}
+	if _, err := g.graph.Slice1.Assets.Resource(ctx, userID, resource.ID); err != nil {
+		t.Fatalf("unlink must not delete the resource: %v", err)
+	}
+
+	rec = g.request(http.MethodGet, "/api/projects/"+projectID, g.user.Token, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get project = %d %s", rec.Code, rec.Body.String())
+	}
+	var detail struct {
+		Project struct {
+			Revision int64 `json:"revision"`
+		} `json:"project"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatalf("decode project detail: %v body=%s", err, rec.Body.String())
+	}
+	rec = g.request(http.MethodPost, "/api/projects/"+projectID+"/archive", g.user.Token,
+		fmt.Sprintf(`{"expected_revision":%d}`, detail.Project.Revision))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"archived"`) {
+		t.Fatalf("archive project = %d %s, want archived", rec.Code, rec.Body.String())
+	}
+	rec = g.request(http.MethodPost, "/api/projects/"+projectID+"/assets", g.user.Token, linkBody)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"project.archived"`) {
+		t.Fatalf("link after archive = %d %s, want archived conflict", rec.Code, rec.Body.String())
+	}
+	rec = g.request(http.MethodDelete, "/api/projects/"+projectID, g.user.Token, "")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"project.occupancy_undecidable"`) {
+		t.Fatalf("delete without Canvas occupancy proof = %d %s, want fail-closed occupancy", rec.Code, rec.Body.String())
+	}
 }
