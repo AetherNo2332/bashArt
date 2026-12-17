@@ -26,6 +26,7 @@ import (
 type platformTestGraph struct {
 	ctx     context.Context
 	graph   *assembly.Platform
+	agent   *assembly.AgentRuntime
 	clock   *e2eClock
 	db      *sql.DB
 	objects *memObjects
@@ -82,12 +83,13 @@ func newPlatformTestGraph(t *testing.T) *platformTestGraph {
 	if err != nil {
 		t.Fatalf("BuildPlatform: %v", err)
 	}
-	if _, err := assembly.AttachAgent(graph, platformDeps, func(_ context.Context, token string) (string, error) {
+	agent, err := assembly.AttachAgent(graph, platformDeps, func(_ context.Context, token string) (string, error) {
 		if token == "platform-worker-token" {
 			return "platform-worker-1", nil
 		}
 		return "", errors.New("denied")
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("AttachAgent: %v", err)
 	}
 	admin, err := graph.Slice1.Identity.Register(ctx, "platform_admin", "platform_admin@example.com", "correct-horse", "Platform Admin")
@@ -102,7 +104,7 @@ func newPlatformTestGraph(t *testing.T) *platformTestGraph {
 	if err != nil {
 		t.Fatalf("register other user: %v", err)
 	}
-	return &platformTestGraph{ctx: ctx, graph: graph, clock: clock, db: db, objects: objects, admin: admin, user: user, other: other}
+	return &platformTestGraph{ctx: ctx, graph: graph, agent: agent, clock: clock, db: db, objects: objects, admin: admin, user: user, other: other}
 }
 
 func (g *platformTestGraph) request(method, path, token, body string) *httptest.ResponseRecorder {
