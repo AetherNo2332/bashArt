@@ -63,7 +63,7 @@ func (f *httpFakeReferences) Release(_ context.Context, ref api.AssetReference) 
 
 type httpFakeOccupancy struct{}
 
-func (httpFakeOccupancy) Check(context.Context, string) (api.OccupancyReport, error) {
+func (httpFakeOccupancy) Check(context.Context, string, string) (api.OccupancyReport, error) {
 	return api.OccupancyReport{Sources: []api.SourceOccupancy{
 		{Source: api.SourceTask, State: api.OccupancyClear},
 		{Source: api.SourcePendingDispatch, State: api.OccupancyClear},
