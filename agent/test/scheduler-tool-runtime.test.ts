@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { BridgeError } from "../src/bridge.js";
 import { PlatformError, type PlatformClaim } from "../src/platform/index.js";
 import {
@@ -169,6 +170,19 @@ test("canonical JSON and args digest are deterministic and key-sorted", () => {
   assert.match(approvalIdFor("run-1", "tb_1", 0, "c1"), /^apr_[0-9a-f]{32}$/);
   assert.match(operationKeyFor("run-1", "tb_1:0"), /^op_[0-9a-f]{32}$/);
   assert.notEqual(operationKeyFor("run-1", "tb_1:0"), operationKeyFor("run-1", "tb_1:1"));
+});
+
+test("shared contract args digest vectors: canonical JSON matches Go HTML/line-separator escaping", () => {
+  const doc = JSON.parse(
+    readFileSync(new URL("../../../contracts/agentworker/v1/cases.json", import.meta.url), "utf8"),
+  ) as {
+    args_digest_vectors: Array<{ name: string; args: Record<string, unknown>; canonical: string; sha256: string }>;
+  };
+  assert.ok(doc.args_digest_vectors.length > 0);
+  for (const vector of doc.args_digest_vectors) {
+    assert.equal(canonicalJson(vector.args), vector.canonical, `${vector.name}: canonical JSON`);
+    assert.equal(argsDigest(vector.args), vector.sha256, `${vector.name}: sha256`);
+  }
 });
 
 test("read-only tool: classify execute, intent receipt before invoke, complete, replay without dispatch", async () => {

@@ -94,16 +94,22 @@ function sha256Hex(text: string): string {
 
 /**
  * Canonical compact JSON: object keys sorted recursively, array order kept.
- * Mirrors Go `agentWorkerCanonicalJSON` for JSON values (numbers follow JS
- * JSON.stringify; integer/string args — the tool-spec vocabulary — match the
- * Go `json.Number` bytes exactly).
+ * Mirrors Go `agentWorkerCanonicalJSON` (`json.Marshal` with default HTML
+ * escaping): compact UTF-8, sorted keys, and `\u003c`/`\u003e`/`\u0026`/
+ * `\u2028`/`\u2029` escapes inside strings. Numbers follow JS JSON.stringify
+ * (integer/string args — the tool-spec vocabulary — match Go json.Number).
  */
+function canonicalString(value: string): string {
+  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 export function canonicalJson(value: unknown): string {
+  if (typeof value === "string") return canonicalString(value);
   if (value === null || typeof value !== "object") return JSON.stringify(value ?? null);
   if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record).sort();
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+  return `{${keys.map((key) => `${canonicalString(key)}:${canonicalJson(record[key])}`).join(",")}}`;
 }
 
 /** sha256(canonical args JSON) hex: same bytes Go checks as the approval call_digest. */

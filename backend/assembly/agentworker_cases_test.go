@@ -27,6 +27,12 @@ func TestAgentWorkerContractCasesFile(t *testing.T) {
 			Name   string          `json:"name"`
 			Expect json.RawMessage `json:"expect"`
 		} `json:"cases"`
+		ArgsDigestVectors []struct {
+			Name      string          `json:"name"`
+			Args      json.RawMessage `json:"args"`
+			Canonical string          `json:"canonical"`
+			SHA256    string          `json:"sha256"`
+		} `json:"args_digest_vectors"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("parse shared cases: %v", err)
@@ -48,5 +54,24 @@ func TestAgentWorkerContractCasesFile(t *testing.T) {
 	}
 	if len(doc.Cases) < 8 {
 		t.Fatalf("shared cases count = %d, want the frozen positive/negative matrix", len(doc.Cases))
+	}
+	if len(doc.ArgsDigestVectors) == 0 {
+		t.Fatal("shared cases missing cross-language args digest vectors")
+	}
+	for _, vector := range doc.ArgsDigestVectors {
+		canonical, err := agentWorkerCanonicalJSON(vector.Args)
+		if err != nil {
+			t.Fatalf("canonicalize %s: %v", vector.Name, err)
+		}
+		if string(canonical) != vector.Canonical {
+			t.Fatalf("%s canonical JSON = %s, want %s", vector.Name, canonical, vector.Canonical)
+		}
+		digest, err := agentWorkerArgsDigest(vector.Args)
+		if err != nil {
+			t.Fatalf("digest %s: %v", vector.Name, err)
+		}
+		if digest != vector.SHA256 {
+			t.Fatalf("%s digest = %s, want %s", vector.Name, digest, vector.SHA256)
+		}
 	}
 }

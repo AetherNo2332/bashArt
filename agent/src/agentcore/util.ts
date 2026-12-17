@@ -26,15 +26,21 @@ export function sha256Hex(text: string): string {
 
 /**
  * Canonical compact JSON: object keys sorted recursively, array order kept.
- * Matches the canonical JSON used by the worker/tool runtime so request
- * digests are stable across key-order differences.
+ * Mirrors Go `agentWorkerCanonicalJSON`: compact UTF-8, sorted keys and HTML /
+ * line-separator escapes (`\u003c`, `\u003e`, `\u0026`, `\u2028`, `\u2029`) so
+ * request digests are stable across key order and runtimes.
  */
+function canonicalString(value: string): string {
+  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 export function canonicalJson(value: unknown): string {
+  if (typeof value === "string") return canonicalString(value);
   if (value === null || typeof value !== "object") return JSON.stringify(value ?? null);
   if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record).sort();
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+  return `{${keys.map((key) => `${canonicalString(key)}:${canonicalJson(record[key])}`).join(",")}}`;
 }
 
 /** Stable step id for (run, step index); mirrors worker/model-stream.ts. */

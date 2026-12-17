@@ -411,11 +411,11 @@ try {
   assert.equal(hashTables(rollbackDump), afterWriteHash);
   report.S4 = {
     oldBackupContainsNewWrite: oldBackupHasNew,
-    overwriteOldBackupRefused: true,
     reverseSyncRepresentableTables: changed,
     reverseSyncPreservedNewMemory: true,
     reverseSyncHash: hashTables(rollbackDump),
-    preWriteRollbackAvailable: true,
+    procedureNote:
+      "Old backup is never restored over a target with new writes; this drill restores it only into a fresh rollback database and applies the incremental dump with upsert.",
   };
   report.boundary = {
     nonRepresentableState:

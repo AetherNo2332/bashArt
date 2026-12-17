@@ -177,7 +177,7 @@
 
 ## 19. B11 S0–S4 迁移/回退演练（SQLite + PG17）
 
-- 新增 `agent/scripts/migration-drill.mjs`（`npm run drill:migration -- --dialect sqlite|pg`）：S0 夹具覆盖历史会话、运行中 Run、终态待释放、待批、旧 approved 无凭证（不自动执行）、intent 回执/未知结果、软删会话保留证据、长期记忆；S1 排空后只读高水位/表 hash 不变；S2 备份→恢复→12 表 export/import/verify；S3 切换后只读校验零副作用 + 写入一个可表示的 memory 新记录；S4 证明旧备份无新记录、拒绝旧备份覆盖，增量 upsert 反向同步到恢复副本并保留新记录；不可表示控制态=停写/前向修复（边界写入脚本输出）。
+- 新增 `agent/scripts/migration-drill.mjs`（`npm run drill:migration -- --dialect sqlite|pg`）：S0 夹具覆盖历史会话、运行中 Run、终态待释放、待批、旧 approved 无凭证（不自动执行）、intent 回执/未知结果、软删会话保留证据、长期记忆；S1 排空后只读高水位/表 hash 不变；S2 备份→恢复→12 表 export/import/verify；S3 切换后只读校验零副作用 + 写入一个可表示的 memory 新记录；S4 演示旧备份无新记录，在新建恢复库上先恢复旧备份再增量 upsert 保留新记录（流程约束不覆盖新目标；**无自动拒绝覆盖守卫**）；不可表示控制态=停写/前向修复（边界写入脚本输出）。
 - **VM3 SQLite** `vm3-b11-drill-sqlite.log`：`ok=true`，S0/S1/S2 hash `fcbfb945…` 全一致；S3 hash `bed6a2e8…`；S4 反向同步 hash 等于 S3、新 memory 保留。**VM3 PG17** `vm3-b11-drill-pg.log`（临时容器 55488 + 独立 `agent_drill_*` schema，trap 清理）：`ok=true`，hash `919d22b0…` → `8be93f3a…` 全一致。两者均只启动单写者，未与旧 Go 或 Node 调度器同时写；legacy 00034–00038 升级由 `store-migration.test.ts` 另行覆盖。
 
 ## 20. B12 新边界 V2 真实通过（两 Go + 两 Node）
@@ -194,8 +194,8 @@
 - **文档/合同**：新增 `docs/greenfield/04-r02b-agent-worker-process-migration.md`；02/03 alignment、Gen2 agent-sdk-v2/interfaces 顶部标注 R02b 归属变更；B02 合同追加 §8 实施补记；`contracts/agentworker/v1/cases.json` 固化共享正反例。`05-slice4-agent-execution-plan.md` 未跟踪施工单保持原样未写。
 - **未执行/未宣称**：F1 集中 review 未跑（M1 其他硬门/D09 未裁定项仍单列）；CI 未触发（未推送）；Canvas/S5 UI/生产 cutover 不在范围；旧 00034–00038 历史迁移与旧数据/生产 DB 不删；旧平台测试仅重跑受影响包，历史 PG live 证据对未改动模块复用。
 
-## 22. Round 2 补充：V2 旧代次零写入 / E3 实端 / 撤权在途 / S5 恢复清单
+## 22. Round 2 补充：V2 旧代次零写入 / E3 实端 / 审批闸门撤权 / S5 恢复清单
 
 - 新增 [stale-guard-probe.mjs](F:/bashart/agent/scripts/stale-guard-probe.mjs)：用旧 `workerId/fence/epoch` `LeaseGuard` 打开共享 Agent PG 并尝试 guarded append；V2 在 takeover 后实跑，返回 `lease_lost` 且 `agent_run_events` 旧探针 `event_id` 行数 **0**（`staleRows=0`）。
-- V2 扩展（`vm3-b12-v2-ext.log`，16.92s PASS）：在首个 pending approval 阶段调用真实 Go `POST /internal/platform/agent/v1/control/inflight`（服务 token + contract）→ `true`；终态释放后轮询 → `false`，直接验证 E3 Task.InFlight 与 Node 的 `PlatformClient.taskInFlight` 线协议。另新增第二个真实 Run（新 session/新 review target），首步 model 调用后 pending approval；停用 owner 后新发送 4xx、Agent sessions/messages 不清增；尝试批准返回 `401`，随后 `review2=pending`、`goJournal2=0`、`nodeReceipts2=0`、上游仍 `3`（首 Run 2 + 第二 Run 首步 1），无 revoke 后工具副作用/二次结算/二次模型步。
+- V2 扩展（`vm3-b12-v2-ext.log`，16.92s PASS）：在首个 pending approval 阶段调用真实 Go `POST /internal/platform/agent/v1/control/inflight`（服务 token + contract）→ `true`；终态释放后轮询 → `false`，直接验证 E3 Task.InFlight 与 Node 的 `PlatformClient.taskInFlight` 线协议。另新增第二个真实 Run（新 session/新 review target），首步 model 调用后 pending approval；停用 owner 后新发送 4xx、Agent sessions/messages 不清增；尝试批准返回 `401`（审批闸门拒绝），随后 `review2=pending`、`goJournal2=0`、`nodeReceipts2=0`、上游仍 `3`（首 Run 2 + 第二 Run 首步 1），无工具副作用/二次模型步。**未验**：在途 model/tool 调用期间撤权交错、扣费后/终态前或释放前中断、丢通知。
 - 仍保持的边界：V2 的两 Go 为同进程两套独立 Platform 装配（共享真实 PG/Redis），两 Node 为真实独立子进程；`F1` 与 `D09` 仍未执行/裁定。S5 清单 [06-r02b-s5-recovery-checklist.md](F:/bashart/docs/greenfield/06-r02b-s5-recovery-checklist.md) 冻结旧可部署坐标 `9349844`（已验证含 legacy 运行时；当前 HEAD 已移除），记录切换前备份恢复、已有新写入的禁止覆盖/前向修复边界与核验项；旧数据/生产操作未执行。

@@ -247,6 +247,9 @@ func newAgentWorkerVerifyControl(p *Platform) AgentWorkerVerifyControl {
 		if lease.Epoch != control.Fence || !agentWorkerExecutionControlLeaseValid(lease, control.WorkerID, ownerUserID) {
 			return agentWorkerExecutionLeaseLostError("control lease is no longer valid")
 		}
+		if lease.CancelRequested {
+			return agentWorkerExecutionLeaseLostError("control lease has been canceled")
+		}
 		principal, err := p.Workbench.Slice1.Identity.TaskPrincipal(ctx, ownerUserID)
 		if err != nil {
 			if errors.Is(err, identityapi.ErrUnavailable) {

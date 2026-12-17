@@ -146,9 +146,11 @@ export async function runWorker(
  * When any Node-runtime (B02) environment variable is present the Node-owned
  * runtime is selected: private management handler (B07) + scheduler + Pi loop +
  * maintenance. B10 supplies the snapshot builder / management wiring through
- * `wiring` (the bare CLI entry fails closed with exit 2 until wired). Legacy
- * `BASHART_AGENT_ENDPOINT/TOKEN/WORKER_ID` configurations still use the old
- * `/internal-agent` worker loop until B13 removes it.
+ * `wiring` (the bare CLI entry fails closed with exit 2 until wired). The
+ * legacy `/internal-agent` Go routes were retired in B13; complete legacy-only
+ * worker env is now rejected as a configuration error instead of silently
+ * polling a deleted endpoint. `runWorker` remains exported for the historical
+ * bridge/worker contract unit tests only and is never selected by `main`.
  */
 export async function main(
   env: Record<string, string | undefined> = process.env,
@@ -180,13 +182,10 @@ export async function main(
     );
     return 0;
   }
-  try {
-    await runWorker(env);
-    return 0;
-  } catch (error) {
-    console.error(`agent worker stopped: ${describeError(error)}`);
-    return 1;
-  }
+  console.error(
+    "legacy /internal-agent worker configuration is retired; configure the Node runtime (BASHART_AGENT_PLATFORM_URL, BASHART_AGENT_PLATFORM_TOKEN, BASHART_AGENT_WORKER_ID, Agent DB/private listener env)",
+  );
+  return 2;
 }
 
 /**

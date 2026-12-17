@@ -31,6 +31,19 @@
       ]
     }
   },
+  "args_digest_vectors": [
+    {
+      "name": "html_and_line_separator_escaping",
+      "args": {
+        "review_id": "rv-1",
+        "goal": "审片 A & B，重点看 <结尾>",
+        "instructions": "第一行\u2028第二行\u2029 & <b>",
+        "nested": [{ "z": "<x>", "a": "a&b" }, true, 12]
+      },
+      "canonical": "{\"goal\":\"审片 A \\u0026 B，重点看 \\u003c结尾\\u003e\",\"instructions\":\"第一行\\u2028第二行\\u2029 \\u0026 \\u003cb\\u003e\",\"nested\":[{\"a\":\"a\\u0026b\",\"z\":\"\\u003cx\\u003e\"},true,12],\"review_id\":\"rv-1\"}",
+      "sha256": "db6cb7be8d52aa2a82c7800a62064db002a6e36bca7ad610d6123182ab491cc3"
+    }
+  ],
   "errors": [
     { "http": 426, "code": "contract_version_unsupported", "retryable": false },
     { "http": 401, "code": "unauthorized", "retryable": false },
