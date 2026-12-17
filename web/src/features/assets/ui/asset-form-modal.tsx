@@ -96,23 +96,23 @@ export function AssetFormModal(props: AssetFormModalProps) {
           <div className="grid gap-4 px-4 py-4 md:grid-cols-[1fr_220px]">
             <div className="flex flex-col gap-3">
               <label className="flex flex-col gap-1">
-                <span className="text-label text-muted">{t('assets.form.kind')}</span>
+                <span className="text-caption font-medium text-muted">{t('assets.form.kind')}</span>
                 <Select value={kind} onValueChange={(value) => setKind(value as AssetKind)} options={kindOptions} />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-label text-muted">{t('assets.form.category')}</span>
+                <span className="text-caption font-medium text-muted">{t('assets.form.category')}</span>
                 <Select value={category} onValueChange={setCategory} options={categoryOptions} disabled={!available} />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-label text-muted">{t('assets.form.title')}</span>
+                <span className="text-caption font-medium text-muted">{t('assets.form.title')}</span>
                 <Input value={name} onChange={(event) => setName(event.target.value)} placeholder={t('assets.form.title')} />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-label text-muted">{t('assets.form.tags')}</span>
+                <span className="text-caption font-medium text-muted">{t('assets.form.tags')}</span>
                 <Input value={tags} onChange={(event) => setTags(event.target.value)} placeholder={t('assets.form.tags')} />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-label text-muted">{t('assets.form.arkAssetId')}</span>
+                <span className="text-caption font-medium text-muted">{t('assets.form.arkAssetId')}</span>
                 <Input
                   value={arkAssetId}
                   onChange={(event) => setArkAssetId(event.target.value)}
@@ -122,16 +122,16 @@ export function AssetFormModal(props: AssetFormModalProps) {
                 {arkInvalid ? <span className="text-caption text-danger">{t('assets.form.arkAssetIdInvalid')}</span> : null}
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-label text-muted">{t('assets.form.source')}</span>
+                <span className="text-caption font-medium text-muted">{t('assets.form.source')}</span>
                 <Input value={source} onChange={(event) => setSource(event.target.value)} placeholder={t('assets.form.source')} />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-label text-muted">{t('assets.form.note')}</span>
+                <span className="text-caption font-medium text-muted">{t('assets.form.note')}</span>
                 <Textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} />
               </label>
               {kind === 'text' ? (
                 <label className="flex flex-col gap-1">
-                  <span className="text-label text-muted">{t('assets.form.body')}</span>
+                  <span className="text-caption font-medium text-muted">{t('assets.form.body')}</span>
                   <Textarea value={body} onChange={(event) => setBody(event.target.value)} rows={5} />
                 </label>
               ) : null}
@@ -139,7 +139,7 @@ export function AssetFormModal(props: AssetFormModalProps) {
 
             <div className="flex flex-col gap-3">
               <p className="text-label uppercase tracking-[var(--ls-caps)] text-faint">{t('assets.form.preview')}</p>
-              <div className="flex h-40 flex-col items-center justify-center gap-2 rounded-md border border-dashed border-line-strong bg-sunken p-3 text-center">
+              <div className="flex h-40 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong bg-sunken p-3 text-center">
                 <Upload className="size-6 text-faint" aria-hidden />
                 <span className="text-caption text-muted">{t('assets.form.uploadArea')}</span>
               </div>

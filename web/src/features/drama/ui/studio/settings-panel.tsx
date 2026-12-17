@@ -50,7 +50,7 @@ export function SettingsPanel({ cast }: SettingsPanelProps) {
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       {isVoice ? <Mic className="shrink-0 text-faint" /> : <ImageIcon className="shrink-0 text-faint" />}
-                      <span className="truncate text-ui text-fg">{item.label}</span>
+                      <span className="truncate text-label font-semibold text-fg">{item.label}</span>
                     </span>
                     {item.locked ? <Tag tone="warning">{t('drama.studio.settings.locked')}</Tag> : null}
                   </li>

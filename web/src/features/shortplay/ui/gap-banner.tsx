@@ -10,7 +10,7 @@ export interface GapBannerProps {
 export function GapBanner({ noticeKey }: GapBannerProps) {
   const t = useT()
   return (
-    <div className="flex items-start gap-2 rounded-md border border-line bg-sunken p-3">
+    <div className="flex items-start gap-2 rounded-lg border border-line-subtle bg-surface p-3">
       <Info className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden />
       <p className="text-caption leading-[var(--lh-body)] text-muted">{t(noticeKey)}</p>
     </div>

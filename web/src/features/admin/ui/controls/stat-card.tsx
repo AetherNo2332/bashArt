@@ -12,10 +12,10 @@ export function StatCard(props: {
 }) {
   const { label, value, hint, className } = props
   return (
-    <div className={cn('rounded-lg border border-line bg-surface px-4 py-3 shadow-xs', className)}>
-      <p className="text-caption text-muted">{label}</p>
-      <p className="mt-1 text-title font-medium text-fg">{value === null ? '—' : value}</p>
-      {hint ? <p className="mt-1 text-caption text-faint">{hint}</p> : null}
+    <div className={cn('rounded-md border border-line bg-surface p-5', className)}>
+      <p className="text-label font-semibold uppercase tracking-[var(--ls-caps)] text-muted">{label}</p>
+      <p className="mt-2 text-title font-semibold text-fg">{value === null ? '—' : value}</p>
+      {hint ? <p className="mt-2 text-caption text-muted">{hint}</p> : null}
     </div>
   )
 }

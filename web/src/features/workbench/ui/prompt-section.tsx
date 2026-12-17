@@ -62,7 +62,7 @@ export function PromptSection({
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
-        <span className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
+        <span className="text-ui font-semibold text-fg">
           {t('workbench.prompt.label')}
         </span>
         <span className="text-caption text-faint">
@@ -84,7 +84,7 @@ export function PromptSection({
               key={preset.id}
               type="button"
               onClick={() => onApplyPreset(preset)}
-              className="inline-flex items-center gap-1 rounded-md border border-tag-border bg-tag-bg px-2 py-1 text-caption text-tag-fg transition-colors hover:bg-line-subtle"
+              className="inline-flex h-7 items-center gap-1 rounded-md bg-sunken px-3 text-caption text-muted transition-colors hover:bg-control-surface-hover hover:text-fg"
             >
               {preset.title}
             </button>

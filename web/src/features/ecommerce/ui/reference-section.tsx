@@ -57,7 +57,7 @@ export function ReferenceSection(props: {
         {references.map((item) => (
           <div
             key={item.role}
-            className="flex flex-col gap-1.5 rounded-lg border border-line bg-surface px-3 py-2"
+            className="flex flex-col gap-1.5 rounded-lg border border-line-subtle bg-surface px-3 py-2"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-caption font-medium text-fg">{t(ROLE_KEYS[item.role]!)}</span>

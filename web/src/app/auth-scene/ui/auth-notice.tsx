@@ -31,7 +31,7 @@ export interface AuthNoticeProps {
 export function AuthNotice({ tone, title, description, actionLabel, onAction }: AuthNoticeProps) {
   const Icon = TONE_ICONS[tone]
   return (
-    <div data-tone={tone} role={tone === 'danger' ? 'alert' : 'status'} className={cn('flex gap-2 rounded-md border px-3 py-2', TONE_CLASSES[tone])}>
+    <div data-tone={tone} role={tone === 'danger' ? 'alert' : 'status'} className={cn('flex gap-2 rounded-lg border px-3 py-2', TONE_CLASSES[tone])}>
       <Icon className="mt-0.5 size-4 shrink-0" />
       <div className="min-w-0 flex-1">
         <p className="text-ui font-medium leading-[var(--lh-heading)]">{title}</p>

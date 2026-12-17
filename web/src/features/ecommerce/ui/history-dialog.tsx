@@ -32,11 +32,11 @@ export function HistoryDialog(props: {
           projects.map((project) => (
             <div
               key={project.id}
-              className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2"
+              className="flex items-center justify-between gap-2 rounded-lg border border-line-subtle bg-surface px-3 py-2"
             >
               <div className="flex flex-col gap-0.5">
-                <span className="text-ui font-medium text-fg">{project.title}</span>
-                <span className="text-caption text-faint">{project.updatedAt}</span>
+                <span className="text-ui font-semibold text-fg">{project.title}</span>
+                <span className="text-label text-muted">{project.updatedAt}</span>
               </div>
               <div className="flex gap-1.5">
                 <Button variant="subtle" size="sm" disabled={unavailable} onClick={() => onLoad(project.id)}>

@@ -59,11 +59,11 @@ export function DiagnosticsPane({ ports }: PaneProps) {
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="rounded-md bg-control-surface px-3 py-2">
             <p className="text-caption text-faint">{t('account.diagnostics.eventsCap')}</p>
-            <p className="mt-1 text-heading font-medium text-fg">{MAX_DIAGNOSTIC_EVENTS}</p>
+            <p className="mt-1 text-body font-semibold text-fg">{MAX_DIAGNOSTIC_EVENTS}</p>
           </div>
           <div className="rounded-md bg-control-surface px-3 py-2">
             <p className="text-caption text-faint">{t('account.diagnostics.taskApiCount')}</p>
-            <p className="mt-1 text-heading font-medium text-fg">—</p>
+            <p className="mt-1 text-body font-semibold text-fg">—</p>
           </div>
         </div>
 

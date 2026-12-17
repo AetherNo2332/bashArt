@@ -35,7 +35,7 @@ function NavList(props: { configs: readonly AdminConfig[]; activeId: string | nu
               to={config.route}
               aria-current={active ? 'page' : undefined}
               className={cn(
-                'flex h-menu-item items-center gap-2 rounded-md px-2 text-ui',
+                'flex h-menu-item items-center gap-2 rounded-md px-3 text-ui font-medium',
                 active
                   ? 'bg-control-selected-bg text-fg'
                   : 'text-muted hover:bg-line-subtle hover:text-fg',
@@ -80,14 +80,14 @@ export function AdminShell(props: { route: ResolvedRoute; ports?: AdminPorts }) 
 
   return (
     <div className="flex h-full min-h-0">
-      <aside className="flex w-workspace-panel shrink-0 flex-col gap-3 border-r border-line-subtle bg-sunken/40 p-3">
+      <aside className="flex w-64 shrink-0 flex-col gap-4 border-r border-line-subtle bg-app px-5 pb-3 pt-5">
         <Input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder={t('admin.shell.searchPlaceholder')}
           aria-label={t('admin.shell.label')}
         />
-        <nav aria-label={t('admin.shell.label')} className="flex min-h-0 flex-col gap-4 overflow-y-auto">
+        <nav aria-label={t('admin.shell.label')} className="flex min-h-0 flex-col gap-6 overflow-y-auto">
           {searching ? (
             <NavList configs={matched} activeId={props.route.config?.id ?? null} />
           ) : (

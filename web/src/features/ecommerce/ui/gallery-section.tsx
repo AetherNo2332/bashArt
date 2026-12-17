@@ -41,7 +41,7 @@ export function GallerySection(props: {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Segmented
           aria-label={t('ecommerce.gallery.filter.all')}
           value={filter.status}
@@ -51,16 +51,16 @@ export function GallerySection(props: {
             label: `${t(FILTER_KEYS[item.value]!)} · ${item.count}`,
           }))}
         />
+        <Input
+          className="min-w-40 flex-1"
+          value={filter.keyword}
+          placeholder={t('ecommerce.gallery.searchPlaceholder')}
+          onChange={(event) => onFilter({ keyword: event.target.value })}
+        />
         <Button variant="ghost" size="sm" onClick={onRefresh}>
           {t('ecommerce.common.refresh')}
         </Button>
       </div>
-
-      <Input
-        value={filter.keyword}
-        placeholder={t('ecommerce.gallery.searchPlaceholder')}
-        onChange={(event) => onFilter({ keyword: event.target.value })}
-      />
 
       {rounds.length === 0 ? (
         <EmptyState title={t('ecommerce.gallery.emptyTitle')} body={t('ecommerce.gallery.emptyBody')} />
@@ -70,7 +70,7 @@ export function GallerySection(props: {
             round.outputs.map((output) => (
               <div
                 key={output.id}
-                className="flex flex-col gap-1.5 rounded-lg border border-line bg-surface p-2"
+                className="flex flex-col gap-1.5 rounded-lg border border-line-subtle bg-surface p-3"
               >
                 <div className="flex aspect-[4/3] items-center justify-center rounded-md bg-sunken text-faint">
                   {t('ecommerce.gallery.progress')}

@@ -29,7 +29,7 @@ export function EpisodesTab({ episodes, available, onOpenEpisode }: EpisodesTabP
       {episodes.map((episode) => (
         <article
           key={episode.id}
-          className="flex flex-col gap-2 rounded-2xl border border-line bg-surface p-4"
+          className="flex flex-col gap-2 rounded-lg border border-line-subtle bg-surface p-4"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-ui font-medium text-fg">
@@ -46,7 +46,7 @@ export function EpisodesTab({ episodes, available, onOpenEpisode }: EpisodesTabP
             </div>
           </div>
           {episode.scriptText.trim() !== '' ? (
-            <div className="max-h-40 overflow-y-auto whitespace-pre-wrap text-body text-muted">
+            <div className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-md bg-sunken p-3 text-caption leading-[var(--lh-body)] text-muted">
               {episode.scriptText}
             </div>
           ) : (
@@ -55,7 +55,7 @@ export function EpisodesTab({ episodes, available, onOpenEpisode }: EpisodesTabP
           <div className="flex justify-end">
             <Tooltip label={t('shortplay.detail.openCanvasGap')}>
               <Button
-                variant="outline"
+                variant="default"
                 size="sm"
                 disabled={!available}
                 onClick={() => onOpenEpisode(episode.id)}

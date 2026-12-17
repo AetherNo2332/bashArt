@@ -62,10 +62,10 @@ export function FilterRail(props: FilterRailProps) {
             disabled={!available}
             onClick={() => onKind(null)}
             className={cn(
-              'rounded-md border px-2 py-1 text-caption',
+              'rounded-full border px-3 py-1 text-label',
               activeKind === null
-                ? 'border-line-strong bg-control-selected-bg text-fg'
-                : 'border-transparent text-muted hover:bg-line-subtle',
+                ? 'border-line bg-control-selected-bg text-fg'
+                : 'border-line text-muted hover:bg-line-subtle',
               'disabled:cursor-not-allowed disabled:opacity-[0.42]',
             )}
           >
@@ -79,10 +79,10 @@ export function FilterRail(props: FilterRailProps) {
               disabled={!available}
               onClick={() => onKind(kind)}
               className={cn(
-                'rounded-md border px-2 py-1 text-caption',
+                'rounded-full border px-3 py-1 text-label',
                 activeKind === kind
-                  ? 'border-line-strong bg-control-selected-bg text-fg'
-                  : 'border-transparent text-muted hover:bg-line-subtle',
+                  ? 'border-line bg-control-selected-bg text-fg'
+                  : 'border-line text-muted hover:bg-line-subtle',
                 'disabled:cursor-not-allowed disabled:opacity-[0.42]',
               )}
             >
@@ -126,11 +126,11 @@ export function FilterRail(props: FilterRailProps) {
                 <button
                   type="button"
                   onClick={() => onFolder(active ? null : folder.id)}
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left text-ui text-fg"
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left text-label text-fg"
                 >
                   {active ? <FolderOpen className="size-4 shrink-0" /> : <Folder className="size-4 shrink-0" />}
                   <span className="min-w-0 flex-1 truncate">{folder.name}</span>
-                  <span className="shrink-0 text-caption text-faint">{folder.count}</span>
+                  <span className="shrink-0 text-label text-faint">{folder.count}</span>
                 </button>
                 <Dropdown
                   trigger={
@@ -166,10 +166,10 @@ export function FilterRail(props: FilterRailProps) {
             disabled={!available}
             onClick={onToggleTrashed}
             className={cn(
-              'flex min-w-0 flex-1 items-center gap-2 rounded-md border px-2 py-2 text-ui',
+              'flex min-w-0 flex-1 items-center gap-2 rounded-full border px-3 py-2 text-label',
               trashed
-                ? 'border-line-strong bg-control-selected-bg text-fg'
-                : 'border-transparent text-muted hover:bg-line-subtle',
+                ? 'border-warning-soft bg-warning-soft font-semibold text-warning'
+                : 'border-line text-muted hover:bg-line-subtle',
               'disabled:cursor-not-allowed disabled:opacity-[0.42]',
             )}
           >

@@ -12,7 +12,7 @@ export function IdeStatusBar(props: IdeStatusBarProps) {
   const { dirtyCount, readonly } = props
 
   return (
-    <footer className="flex h-8 items-center gap-3 border-t border-line bg-sunken px-3 text-caption text-muted">
+    <footer className="flex h-6 items-center gap-3 border-t border-line bg-sunken px-3 text-label text-muted">
       {readonly ? (
         <Tag tone="warning">{t('skills.ide.status.readonly')}</Tag>
       ) : dirtyCount > 0 ? (

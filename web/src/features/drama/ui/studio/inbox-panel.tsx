@@ -44,7 +44,7 @@ export function InboxPanel({ inbox, unavailable }: InboxPanelProps) {
               <Tag tone={inboxTone(item.kind)}>
                 {t(INBOX_KEYS[item.kind])}
               </Tag>
-              <span className="truncate text-ui text-fg">{item.message}</span>
+              <span className="truncate text-body font-medium text-fg">{item.message}</span>
               <span className="shrink-0 text-caption text-faint">{item.episodeId}</span>
             </div>
             <Button variant="ghost" size="sm" disabled={unavailable}>

@@ -114,7 +114,7 @@ export function Toolbar(props: ToolbarProps) {
           options={densityOptions}
           aria-label={t('assets.toolbar.density')}
         />
-        <label className="flex items-center gap-2 text-ui text-muted">
+        <label className="flex items-center gap-2 text-caption text-muted">
           <Switch checked={batchSelect} onCheckedChange={onToggleBatchSelect} disabled={!available} />
           {t('assets.toolbar.batchSelect')}
         </label>

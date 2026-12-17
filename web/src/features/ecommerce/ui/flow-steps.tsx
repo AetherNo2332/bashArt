@@ -26,7 +26,7 @@ export function FlowSteps(props: { steps: readonly EcommerceFlowStepId[]; curren
               aria-current={status === 'current' ? 'step' : undefined}
               className={cn(
                 'size-2 rounded-full',
-                status === 'done' && 'bg-success',
+                status === 'done' && 'bg-control-track',
                 status === 'current' && 'bg-accent',
                 status === 'todo' && 'bg-line-strong',
               )}
@@ -34,7 +34,9 @@ export function FlowSteps(props: { steps: readonly EcommerceFlowStepId[]; curren
             <span
               className={cn(
                 'text-caption',
-                status === 'todo' ? 'text-faint' : 'text-fg',
+                status === 'current' && 'font-semibold text-fg',
+                status === 'done' && 'text-muted',
+                status === 'todo' && 'text-faint',
               )}
             >
               {t(STEP_KEYS[step]!)}

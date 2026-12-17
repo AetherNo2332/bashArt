@@ -3,7 +3,7 @@ import { episodeStageTones } from '../../model/rules'
 import type { DramaEpisode, StageTone } from '../../model/types'
 
 const TONE_CLASS: Record<StageTone, string> = {
-  idle: 'bg-line-subtle',
+  idle: 'bg-line-strong',
   active: 'bg-info',
   done: 'bg-success',
   review: 'bg-warning',
@@ -19,7 +19,7 @@ export function StagePips({ episode }: { episode: DramaEpisode }) {
       {tones.map((tone, index) => (
         <span
           key={index}
-          className={cn('h-1.5 w-1.5 rounded-full', TONE_CLASS[tone])}
+          className={cn('h-1 w-3.5 rounded-full', TONE_CLASS[tone])}
         />
       ))}
     </span>

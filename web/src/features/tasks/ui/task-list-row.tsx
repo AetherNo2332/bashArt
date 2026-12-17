@@ -29,13 +29,13 @@ export function TaskListRow({ task, available, onOpen, onRetry }: TaskListRowPro
   const progress = progressPercent(task)
 
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-line-subtle bg-surface p-3">
+    <div className="flex items-center gap-4 rounded-lg border border-line-subtle bg-surface p-3 hover:bg-line-subtle">
       <button
         type="button"
         onClick={() => onOpen(task)}
         className="flex min-w-0 flex-1 items-center gap-3 text-left"
       >
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-sunken text-muted">
+        <div className="flex h-12 w-16 shrink-0 items-center justify-center rounded-md bg-sunken text-muted">
           <KindIcon kind={task.kind} className="size-5" />
         </div>
         <div className="flex min-w-0 flex-col gap-1">

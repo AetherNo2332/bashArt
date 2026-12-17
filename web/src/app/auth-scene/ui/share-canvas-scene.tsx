@@ -27,7 +27,7 @@ export function ShareCanvasScene({ token, ports }: ShareCanvasSceneProps) {
       <header className="flex items-center justify-between gap-2 border-b border-line-subtle px-4 py-3 lg:px-8">
         <div className="flex items-center gap-2">
           <LockKeyhole className="size-4 text-muted" />
-          <span className="text-ui font-medium text-fg">{t('auth.share.badge')}</span>
+          <span className="text-body font-semibold text-fg">{t('auth.share.badge')}</span>
         </div>
         <Button variant="outline" size="sm" onClick={() => openDialog('login', null)}>
           {t('auth.share.loginEntry')}

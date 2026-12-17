@@ -91,7 +91,7 @@ export function WorkbenchGallery({
               onCancel={onCancel}
             />
           ))}
-          <span className="pt-1 text-caption text-faint">
+          <span className="pt-2 text-center text-caption text-faint">
             {t('workbench.gallery.moreRecordsHint')}
           </span>
         </div>
@@ -113,10 +113,10 @@ function BatchCard({ batch, unavailable, onOpenOutput, onRetry, onCancel }: Batc
   const tone = batchStatusTone(batch.status)
 
   return (
-    <article className="flex flex-col gap-2 rounded-lg border border-line-subtle bg-surface p-3">
+    <article className="flex flex-col gap-3 rounded-2xl bg-surface p-4">
       <div className="flex items-center gap-2">
         <Tag tone={tone}>{batch.status}</Tag>
-        <span className="min-w-0 flex-1 truncate text-ui text-muted">{batch.prompt}</span>
+        <span className="min-w-0 flex-1 truncate text-body text-fg">{batch.prompt}</span>
         <Dropdown
           trigger={
             <Button variant="ghost" size="icon-sm" aria-label={t('workbench.gallery.action.more')}>

@@ -25,25 +25,25 @@ export function ShortplayCard({
   onDelete,
 }: ShortplayCardProps) {
   return (
-    <div className="group relative flex flex-col gap-2 rounded-2xl border border-line bg-surface p-4 shadow-sm">
+    <div className="group relative flex flex-col gap-3 rounded-lg border border-line bg-surface p-4 shadow-xs transition-colors hover:border-line-strong">
       <button
         type="button"
         onClick={() => onOpen(project.id)}
         className="flex flex-col gap-1 text-left"
       >
-        <span className="text-heading font-medium text-fg">{project.name}</span>
+        <span className="text-ui font-medium text-fg">{project.name}</span>
         <span className="text-caption text-muted">{metaLine}</span>
       </button>
       <div className="flex items-center justify-between gap-2">
         <Tag>{tagLabel}</Tag>
-        <span className="text-caption text-faint">{updatedAtLabel}</span>
+        <span className="text-label text-faint">{updatedAtLabel}</span>
       </div>
       <button
         type="button"
         aria-label={deleteLabel}
         disabled={!available}
         onClick={() => onDelete(project.id)}
-        className="absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-md text-danger opacity-100 transition-colors hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-[0.42] sm:opacity-0 sm:group-hover:opacity-100"
+        className="absolute right-3 top-3 inline-flex h-control-sm w-control-sm items-center justify-center rounded-md text-danger opacity-100 transition-colors hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-[0.42] sm:opacity-0 sm:group-hover:opacity-100"
       >
         <Trash2 className="size-4" aria-hidden />
       </button>

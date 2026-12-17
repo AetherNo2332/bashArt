@@ -66,9 +66,9 @@ export function SettingsColumn({
                 disabled={unavailable}
                 onClick={() => setDraft({ ratio })}
                 className={cn(
-                  'rounded-md border border-line-subtle bg-control-surface px-2 py-2 text-caption text-fg transition-colors',
-                  'hover:bg-control-surface-hover disabled:cursor-not-allowed disabled:opacity-[0.42]',
-                  draft.ratio === ratio && 'border-line-strong bg-control-selected-bg',
+                  'rounded-lg border border-line bg-surface px-2 py-2 text-caption text-muted transition-colors',
+                  'hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-[0.42]',
+                  draft.ratio === ratio && 'border-line-strong bg-accent-soft',
                 )}
               >
                 {ratio}

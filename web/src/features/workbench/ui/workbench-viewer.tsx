@@ -66,7 +66,7 @@ export function WorkbenchViewer({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
+          <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 pb-5 pt-4">
             <Button
               variant="outline"
               size="sm"

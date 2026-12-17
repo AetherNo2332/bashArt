@@ -33,7 +33,7 @@ export function PluginCard(props: PluginCardProps) {
   return (
     <article className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-3 shadow-xs transition-colors duration-[var(--motion-dur-fast)] hover:border-line-strong">
       <div className="flex items-start gap-2">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-control-surface text-fg">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-control-surface text-muted">
           <Puzzle className="size-4" />
         </span>
         <div className="min-w-0 flex-1">
@@ -56,7 +56,7 @@ export function PluginCard(props: PluginCardProps) {
         </Button>
       </div>
 
-      <p className="line-clamp-2 text-body leading-[var(--lh-body)] text-muted">{plugin.description}</p>
+      <p className="line-clamp-2 text-caption leading-[var(--lh-body)] text-muted">{plugin.description}</p>
 
       {tags.length > 0 ? (
         <div className="flex flex-wrap gap-1">

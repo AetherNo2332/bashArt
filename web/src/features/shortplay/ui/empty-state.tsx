@@ -10,7 +10,7 @@ export interface EmptyStateProps {
 
 export function EmptyState({ title, hint, action }: EmptyStateProps) {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-line-subtle p-10 text-center">
+    <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
       <Film className="size-10 text-faint" aria-hidden />
       <div className="flex flex-col gap-1">
         <p className="text-heading font-medium text-fg">{title}</p>

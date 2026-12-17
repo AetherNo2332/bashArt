@@ -23,7 +23,7 @@ export function QueueBar({ queue, unavailable }: QueueBarProps) {
   const t = useT()
 
   return (
-    <footer className="flex items-center gap-3 border-t border-line-subtle bg-surface px-4 py-2">
+    <footer className="flex items-center gap-3 border-t border-line bg-surface px-4 py-2">
       <span className="shrink-0 text-caption font-medium text-muted">
         {t('drama.studio.queue.title')}
       </span>
@@ -39,7 +39,7 @@ export function QueueBar({ queue, unavailable }: QueueBarProps) {
               <Tag tone={queueStatusTone(item.status)}>
                 {t(QUEUE_KEYS[item.status])}
               </Tag>
-              <span className="text-caption text-fg">{item.label}</span>
+              <span className="text-caption text-muted">{item.label}</span>
               <Button variant="ghost" size="sm" disabled={unavailable}>
                 {t('drama.studio.queue.retry')}
               </Button>

@@ -40,7 +40,7 @@ export function NewShortplayPage({ ports: propPorts }: NewShortplayPageProps) {
       <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(320px,360px)_minmax(0,1fr)]">
         <section className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
-            <span className="text-caption text-muted">{t('shortplay.create.nameLabel')}</span>
+            <span className="text-caption font-medium text-muted">{t('shortplay.create.nameLabel')}</span>
             <Input
               value={create.draft.name}
               placeholder={t('shortplay.create.namePlaceholder')}
@@ -49,7 +49,7 @@ export function NewShortplayPage({ ports: propPorts }: NewShortplayPageProps) {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <span className="text-caption text-muted">{t('shortplay.create.aspectLabel')}</span>
+            <span className="text-caption font-medium text-muted">{t('shortplay.create.aspectLabel')}</span>
             <Segmented
               value={create.draft.aspectRatio}
               options={ASPECT_RATIO_VALUES.map((ratio) => ({ value: ratio, label: ratio }))}
@@ -57,7 +57,7 @@ export function NewShortplayPage({ ports: propPorts }: NewShortplayPageProps) {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <span className="text-caption text-muted">{t('shortplay.create.styleLabel')}</span>
+            <span className="text-caption font-medium text-muted">{t('shortplay.create.styleLabel')}</span>
             <Select
               value={create.draft.styleId ?? ''}
               disabled={!ports.available || vocab.styles.length === 0}
@@ -66,7 +66,7 @@ export function NewShortplayPage({ ports: propPorts }: NewShortplayPageProps) {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <span className="text-caption text-muted">{t('shortplay.create.languageLabel')}</span>
+            <span className="text-caption font-medium text-muted">{t('shortplay.create.languageLabel')}</span>
             <Select
               value={create.draft.languageId ?? ''}
               disabled={!ports.available || vocab.languages.length === 0}
@@ -79,9 +79,9 @@ export function NewShortplayPage({ ports: propPorts }: NewShortplayPageProps) {
 
         <section className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-ui font-medium text-fg">{t('shortplay.create.episodesLabel')}</h2>
+            <h2 className="text-caption font-medium text-muted">{t('shortplay.create.episodesLabel')}</h2>
             <Button
-              variant="subtle"
+              variant="outline"
               size="sm"
               disabled={!ports.available}
               onClick={create.appendEpisode}

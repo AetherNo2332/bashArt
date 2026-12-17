@@ -20,10 +20,10 @@ export function PageFrame(props: {
     <div className="flex flex-col gap-4">
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-title font-medium text-fg">
+          <h1 className="text-title font-semibold text-fg">
             {t(props.config.titleKey as MessageKey)}
           </h1>
-          <p className="mt-1 text-body text-muted">
+          <p className="mt-1 text-ui leading-[var(--lh-body)] text-muted">
             {t(props.config.descriptionKey as MessageKey)}
           </p>
         </div>

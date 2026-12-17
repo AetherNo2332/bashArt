@@ -182,14 +182,14 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
 function DetailBody({ task, logs, loading }: { task: TaskItem; logs: TaskLogEntry[]; loading: boolean }) {
   const t = useT()
   if (loading) {
-    return <p className="px-4 py-6 text-body text-muted">{t('tasks.common.loading')}</p>
+    return <p className="px-4 py-6 text-caption text-muted">{t('tasks.common.loading')}</p>
   }
   return (
-    <div className="grid min-h-0 gap-3 overflow-y-auto px-4 md:grid-cols-[1fr_240px]">
+    <div className="grid min-h-0 gap-3 overflow-y-auto px-4 md:grid-cols-[1fr_340px]">
       <section className="flex flex-col gap-3">
         <section className="flex flex-col gap-1">
           <p className="text-label uppercase tracking-[var(--ls-caps)] text-faint">{t(TAB_LABEL_KEY.prompt)}</p>
-          <p className="rounded-md bg-sunken p-3 text-body leading-[var(--lh-body)] text-fg">
+          <p className="rounded-lg bg-sunken p-3 text-ui leading-[var(--lh-body)] text-fg">
             {task.prompt.trim() !== '' ? task.prompt : t('tasks.detail.noPrompt')}
           </p>
         </section>
@@ -197,7 +197,7 @@ function DetailBody({ task, logs, loading }: { task: TaskItem; logs: TaskLogEntr
         <section className="flex flex-col gap-1">
           <p className="text-label uppercase tracking-[var(--ls-caps)] text-faint">{t(TAB_LABEL_KEY.gallery)}</p>
           {task.media.length === 0 ? (
-            <p className="text-body text-muted">{t('tasks.detail.noGallery')}</p>
+            <p className="text-caption text-muted">{t('tasks.detail.noGallery')}</p>
           ) : (
             <div className="grid grid-cols-3 gap-2">
               {task.media.map((media) => (
@@ -215,7 +215,7 @@ function DetailBody({ task, logs, loading }: { task: TaskItem; logs: TaskLogEntr
         <section className="flex flex-col gap-1">
           <p className="text-label uppercase tracking-[var(--ls-caps)] text-faint">{t(TAB_LABEL_KEY.logs)}</p>
           {logs.length === 0 ? (
-            <p className="text-body text-muted">{t('tasks.detail.noLogs')}</p>
+            <p className="text-caption text-muted">{t('tasks.detail.noLogs')}</p>
           ) : (
             <ul className="flex flex-col gap-1 rounded-md bg-sunken p-3">
               {logs.map((log, index) => (
@@ -230,13 +230,13 @@ function DetailBody({ task, logs, loading }: { task: TaskItem; logs: TaskLogEntr
         </section>
       </section>
 
-      <aside className="flex flex-col gap-3">
+      <aside className="flex flex-col gap-3 border-l border-line bg-sunken">
         <section className="flex flex-col gap-1">
           <p className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
             {t('tasks.detail.parameters')}
           </p>
           {Object.keys(task.parameters).length === 0 ? (
-            <p className="text-body text-muted">{t('tasks.detail.noParameters')}</p>
+            <p className="text-caption text-muted">{t('tasks.detail.noParameters')}</p>
           ) : (
             <dl className="flex flex-col gap-1 rounded-md bg-sunken p-3">
               {Object.entries(task.parameters).map(([key, value]) => (
@@ -254,7 +254,7 @@ function DetailBody({ task, logs, loading }: { task: TaskItem; logs: TaskLogEntr
             {t(TAB_LABEL_KEY.rawResult)}
           </p>
           {task.rawResult.trim() === '' ? (
-            <p className="text-body text-muted">{t('tasks.detail.noRawResult')}</p>
+            <p className="text-caption text-muted">{t('tasks.detail.noRawResult')}</p>
           ) : (
             <pre className="max-h-40 overflow-auto rounded-md bg-sunken p-3 text-caption text-fg">
               {task.rawResult}

@@ -85,7 +85,7 @@ export function ModelSettingsSection(props: {
               onChange={(value) => onCount(value ?? 1)}
             />
           </div>
-          <label className="flex items-center gap-2 pt-4">
+          <label className="flex items-center gap-2">
             <Switch checked={modelPhotos} disabled={unavailable} onCheckedChange={onToggleModelPhotos} />
             <span className="text-caption text-fg">{t('ecommerce.spec.modelPhotos')}</span>
           </label>

@@ -13,7 +13,7 @@ export function EmptyState(props: EmptyStateProps) {
   return (
     <div
       className={cn(
-        'flex flex-col items-center gap-2 rounded-lg border border-line bg-sunken px-4 py-10 text-center',
+        'flex h-full flex-col items-center gap-2 p-8 text-center',
         props.className,
       )}
     >

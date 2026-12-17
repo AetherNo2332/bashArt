@@ -28,11 +28,11 @@ export function TaskGridCard({ task, available, onOpen, onRetry }: TaskGridCardP
   )
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-line-subtle bg-surface p-3">
+    <div className="flex flex-col gap-1 rounded-lg border border-line-subtle bg-surface p-1.5">
       <button
         type="button"
         onClick={() => onOpen(task)}
-        className="relative flex h-36 items-center justify-center overflow-hidden rounded-md bg-sunken"
+        className="relative flex aspect-video items-center justify-center overflow-hidden rounded-lg bg-sunken"
       >
         <KindIcon kind={task.kind} className="size-8 text-faint" />
         <div className="absolute left-2 top-2">
@@ -46,7 +46,7 @@ export function TaskGridCard({ task, available, onOpen, onRetry }: TaskGridCardP
       </button>
 
       <div className="min-w-0">
-        <p className="truncate text-body font-medium text-fg">{task.title}</p>
+        <p className="truncate text-ui font-medium text-fg">{task.title}</p>
         <p className="truncate text-caption text-muted">{metaParts.join(' · ')}</p>
         {task.status === 'failed' ? (
           <p className="truncate text-caption text-danger">

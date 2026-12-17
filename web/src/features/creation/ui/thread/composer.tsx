@@ -67,6 +67,7 @@ export function ThreadComposer({
         placeholder={t('creation.home.inputPlaceholder')}
         rows={2}
         aria-label={t('creation.home.inputPlaceholder')}
+        className="text-body"
       />
 
       <div className="flex items-center gap-2">

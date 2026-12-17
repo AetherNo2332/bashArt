@@ -43,7 +43,7 @@ export function AssetCard({
   const locked = asset.locked
 
   return (
-    <article className="flex flex-col gap-2 rounded-2xl border border-line bg-surface p-4">
+    <article className="flex flex-col gap-2 rounded-lg border border-line-subtle bg-surface p-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-sunken text-muted">

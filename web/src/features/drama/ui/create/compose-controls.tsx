@@ -18,7 +18,7 @@ export function SectionCard(props: { title: string; description?: string; childr
 }
 
 export function FieldLabel({ children }: { children: ReactNode }) {
-  return <p className="text-caption font-medium text-muted">{children}</p>
+  return <p className="text-label font-semibold text-faint">{children}</p>
 }
 
 export function OptionCard(props: {
@@ -35,12 +35,12 @@ export function OptionCard(props: {
       disabled={props.disabled}
       onClick={props.onClick}
       className={cn(
-        'flex flex-col items-start gap-1 rounded-md border border-line-subtle bg-control-surface px-3 py-2 text-left transition-colors',
-        'hover:bg-control-surface-hover disabled:cursor-not-allowed disabled:opacity-[0.42]',
-        props.selected && 'border-line-strong bg-control-selected-bg',
+        'flex flex-col items-start gap-1 rounded-lg border border-line bg-surface px-3 py-2 text-left transition-colors',
+        'hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-[0.42]',
+        props.selected && 'border-line-strong bg-accent-soft',
       )}
     >
-      <span className="text-ui text-fg">{props.label}</span>
+      <span className="text-label font-semibold text-fg">{props.label}</span>
       {props.hint ? <span className="text-caption text-faint">{props.hint}</span> : null}
     </button>
   )

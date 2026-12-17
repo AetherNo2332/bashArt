@@ -74,7 +74,22 @@ export function Toolbar(props: ToolbarProps) {
     ] as const
   ).map(([value, count]) => ({
     value,
-    label: `${t(statusLabelKey[value])} ${count}`,
+    label: (
+      <span className="inline-flex items-center gap-1">
+        <span>{t(statusLabelKey[value])}</span>
+        <span
+          className={
+            value === 'failed' && count > 0
+              ? 'text-danger'
+              : value === 'active' && count > 0
+                ? 'text-info'
+                : undefined
+          }
+        >
+          {count}
+        </span>
+      </span>
+    ),
   }))
 
   const viewOptions: SegmentedOption<TaskViewMode>[] = [
@@ -103,7 +118,7 @@ export function Toolbar(props: ToolbarProps) {
       <div className="flex flex-wrap items-center gap-3">
         <Segmented value={status} onValueChange={onStatusChange} options={statusOptions} />
         <div className="ml-auto flex items-center gap-3">
-          <label className="flex items-center gap-2 text-ui text-muted">
+          <label className="flex items-center gap-2 text-caption text-muted">
             <Switch checked={groupByCanvas} onCheckedChange={onToggleGroup} disabled={!available} />
             {t('tasks.view.groupByCanvas')}
           </label>

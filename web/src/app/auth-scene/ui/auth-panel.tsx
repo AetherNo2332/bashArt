@@ -34,10 +34,10 @@ export function AuthPanel({ view, ports, settings, onSuccess, onNavigate }: Auth
   return (
     <div className="flex h-full flex-col gap-5">
       <header className="flex flex-col gap-1">
-        <h2 className="text-heading font-semibold leading-[var(--lh-heading)] text-fg">
+        <h2 className="text-title font-semibold leading-[var(--lh-heading)] text-fg">
           {t(TITLE_KEY[view] as Parameters<typeof t>[0])}
         </h2>
-        <p className="text-body leading-[var(--lh-body)] text-muted">
+        <p className="text-ui leading-[var(--lh-body)] text-muted">
           {t(SUBTITLE_KEY[view] as Parameters<typeof t>[0])}
         </p>
       </header>

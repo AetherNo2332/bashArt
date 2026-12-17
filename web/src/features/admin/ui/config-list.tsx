@@ -42,14 +42,14 @@ export function ConfigList(props: { config: AdminConfig; data: AdminConfigData }
           description={t('admin.common.emptyHint')}
         />
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-line-subtle">
+        <div className="overflow-x-auto rounded-md border border-line bg-surface">
           <table className="w-full border-collapse text-ui">
             <thead>
-              <tr className="border-b border-line-subtle bg-sunken">
+              <tr className="border-b border-line bg-raised">
                 {columns.map((column) => (
                   <th
                     key={column.key}
-                    className="px-3 py-2 text-left text-caption font-medium text-muted"
+                    className="px-3 py-2 text-left text-caption font-semibold text-muted"
                   >
                     {t(column.labelKey as MessageKey)}
                   </th>
@@ -58,7 +58,7 @@ export function ConfigList(props: { config: AdminConfig; data: AdminConfigData }
             </thead>
             <tbody>
               {rows.map((row, rowIndex) => (
-                <tr key={rowIndex} className="border-b border-line-subtle last:border-b-0">
+                <tr key={rowIndex} className="border-b border-line last:border-b-0 hover:bg-raised">
                   {columns.map((column) => {
                     const value = cellValue(row, column.key)
                     const text = value === null ? '' : String(value)

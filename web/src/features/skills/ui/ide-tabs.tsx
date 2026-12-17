@@ -18,7 +18,7 @@ function basename(path: string): string {
 export function IdeTabs(props: IdeTabsProps) {
   const { tabs, activePath, onSelect, onClose } = props
   return (
-    <div className="flex h-9 items-center gap-1 overflow-x-auto border-b border-line bg-surface px-2">
+    <div className="flex h-9 items-center gap-1 overflow-x-auto border-b border-line bg-sunken px-2">
       {tabs.map((tab) => {
         const selected = tab.path === activePath
         return (
@@ -33,7 +33,7 @@ export function IdeTabs(props: IdeTabsProps) {
               }
             }}
             className={cn(
-              'group flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-caption text-muted',
+              'group flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-label text-muted',
               'transition-colors duration-[var(--motion-dur-fast)] hover:text-fg',
               selected && 'bg-control-selected-bg text-fg',
             )}

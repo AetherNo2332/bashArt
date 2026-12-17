@@ -60,7 +60,7 @@ export function AssetsTab({
         if (group.length === 0) return null
         return (
           <section key={kind} className="flex flex-col gap-2">
-            <h2 className="text-ui font-medium text-fg">{t(GROUP_KEYS[kind])}</h2>
+            <h2 className="text-caption font-medium text-muted">{t(GROUP_KEYS[kind])}</h2>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {group.map((asset) => (
                 <AssetCard

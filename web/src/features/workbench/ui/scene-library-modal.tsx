@@ -44,7 +44,7 @@ export function SceneLibraryModal({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-overlay bg-overlay" />
         <Dialog.Content className="fixed left-1/2 top-1/2 z-modal flex max-h-[calc(100vh-2rem)] w-[min(var(--modal-width-wide),calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-2xl border border-line bg-elevated shadow-xl">
-          <header className="flex items-center justify-between gap-3 px-4 pt-3">
+          <header className="flex items-center justify-between gap-3 border-b border-line px-6 pb-3 pt-4">
             <Dialog.Title className="text-heading font-semibold text-fg">
               {t('workbench.sceneLibrary.title')}
             </Dialog.Title>
@@ -60,14 +60,14 @@ export function SceneLibraryModal({
             </Dialog.Close>
           </header>
 
-          <div className="flex min-h-0 flex-1 gap-3 px-4">
-            <nav className="flex w-40 shrink-0 flex-col gap-1 overflow-y-auto">
+          <div className="flex min-h-0 flex-1 gap-3">
+            <nav className="flex w-44 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line p-3">
               <button
                 type="button"
                 aria-pressed={categoryId === null}
                 onClick={() => setCategoryId(null)}
                 className={cn(
-                  'rounded-md px-3 py-2 text-ui text-muted transition-colors hover:text-fg',
+                  'rounded-md px-3 py-2 text-ui text-muted transition-colors hover:bg-sunken hover:text-fg',
                   categoryId === null && 'bg-control-selected-bg text-fg',
                 )}
               >
@@ -80,7 +80,7 @@ export function SceneLibraryModal({
                   aria-pressed={categoryId === category.id}
                   onClick={() => setCategoryId(category.id)}
                   className={cn(
-                    'rounded-md px-3 py-2 text-ui text-muted transition-colors hover:text-fg',
+                    'rounded-md px-3 py-2 text-ui text-muted transition-colors hover:bg-sunken hover:text-fg',
                     categoryId === category.id && 'bg-control-selected-bg text-fg',
                   )}
                 >
@@ -89,7 +89,7 @@ export function SceneLibraryModal({
               ))}
             </nav>
 
-            <div className="flex min-w-0 flex-1 flex-col gap-3 pb-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-3 px-5 pb-5">
               <Input
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
@@ -107,12 +107,12 @@ export function SceneLibraryModal({
                     aria-pressed={selectedSceneId === null}
                     onClick={() => pick('')}
                     className={cn(
-                      'flex flex-col items-start gap-1 rounded-lg border border-dashed border-line p-3 text-left transition-colors',
-                      selectedSceneId === null && 'border-info-soft bg-info-soft',
+                      'flex flex-col items-start gap-1 rounded-lg border border-dashed border-line bg-sunken p-4 text-left transition-colors',
+                      selectedSceneId === null && 'border-line-strong bg-control-selected-bg',
                     )}
                   >
                     <Sparkles />
-                    <span className="text-body text-fg">{t('workbench.scene.freeCreate')}</span>
+                    <span className="text-body font-semibold text-fg">{t('workbench.scene.freeCreate')}</span>
                   </button>
                   {filtered.map((scene) => {
                     const selected = selectedSceneId === scene.id
@@ -123,13 +123,15 @@ export function SceneLibraryModal({
                         aria-pressed={selected}
                         onClick={() => pick(scene.id)}
                         className={cn(
-                          'flex flex-col items-start gap-1 rounded-lg border border-line p-3 text-left transition-colors',
-                          selected ? 'border-info-soft bg-info-soft' : 'bg-surface hover:bg-line-subtle',
+                          'flex flex-col items-start gap-1 rounded-lg bg-sunken p-4 text-left transition-colors',
+                          selected
+                            ? 'border border-line-strong bg-control-selected-bg'
+                            : 'hover:bg-control-surface-hover',
                         )}
                       >
-                        <span className="text-body text-fg">{scene.title}</span>
+                        <span className="text-body font-semibold text-fg">{scene.title}</span>
                         {scene.description ? (
-                          <span className="text-caption text-muted">{scene.description}</span>
+                          <span className="text-caption text-faint">{scene.description}</span>
                         ) : null}
                       </button>
                     )

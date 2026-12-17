@@ -31,7 +31,7 @@ export function StorageUsage({ quota }: { quota: QuotaStatus }) {
         aria-valuemax={100}
         aria-valuenow={percent}
         aria-label={label}
-        className="h-2 min-w-32 flex-1 overflow-hidden rounded-full bg-control-surface"
+        className="h-1 min-w-32 flex-1 overflow-hidden rounded-full bg-control-surface"
       >
         <div
           className={cn('h-full rounded-full', quota.overLimit ? 'bg-danger' : 'bg-accent')}

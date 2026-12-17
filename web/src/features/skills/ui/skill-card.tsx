@@ -28,7 +28,7 @@ export function SkillCard(props: SkillCardProps) {
       className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-3 shadow-xs transition-colors duration-[var(--motion-dur-fast)] hover:border-line-strong"
     >
       <div className="flex items-start gap-2">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-control-surface text-fg">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
           <Sparkles className="size-4" />
         </span>
         <div className="min-w-0 flex-1">
@@ -73,7 +73,7 @@ export function SkillCard(props: SkillCardProps) {
         </Dropdown>
       </div>
 
-      <p className="line-clamp-2 text-body leading-[var(--lh-body)] text-muted">
+      <p className="line-clamp-2 text-caption leading-[var(--lh-body)] text-muted">
         {skill.summary || t('skills.card.summaryEmpty')}
       </p>
 

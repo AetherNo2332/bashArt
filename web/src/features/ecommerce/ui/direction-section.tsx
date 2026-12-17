@@ -24,9 +24,9 @@ export function DirectionSection(props: {
               type="button"
               disabled={unavailable}
               onClick={() => onSelect(direction.id)}
-              className="flex flex-col gap-1 rounded-lg border border-line bg-surface px-3 py-2 text-left transition-colors duration-[var(--motion-dur-fast)] hover:bg-line-subtle disabled:cursor-not-allowed disabled:opacity-[0.42]"
+              className="flex flex-col gap-1 rounded-lg border border-line-subtle bg-surface px-3 py-2 text-left transition-colors duration-[var(--motion-dur-fast)] hover:bg-line-subtle disabled:cursor-not-allowed disabled:opacity-[0.42]"
             >
-              <span className="text-ui font-medium text-fg">{direction.title}</span>
+              <span className="text-ui font-semibold text-fg">{direction.title}</span>
               <span className="text-caption text-muted">{direction.summary}</span>
             </button>
           ))}

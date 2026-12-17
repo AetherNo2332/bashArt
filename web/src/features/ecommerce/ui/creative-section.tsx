@@ -29,7 +29,7 @@ export function CreativeSection(props: {
 
   return (
     <ComposerBlock title={t('ecommerce.creative.label')}>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {CREATIVE_GROUPS.map((group) => {
           const groupOptions = options.filter((option) => option.group === group)
           return (

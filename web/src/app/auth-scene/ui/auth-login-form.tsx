@@ -158,7 +158,7 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
       ) : null}
 
       <div className="flex flex-col gap-1.5">
-        <label htmlFor="auth-account" className="text-ui text-muted">
+        <label htmlFor="auth-account" className="text-ui text-fg">
           {t('auth.login.accountLabel')}
         </label>
         <Input
@@ -184,7 +184,7 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
 
       {method === 'password' ? (
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="auth-password" className="text-ui text-muted">
+          <label htmlFor="auth-password" className="text-ui text-fg">
             {t('auth.login.passwordLabel')}
           </label>
           <Input
@@ -213,7 +213,7 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
       {mode === 'register' ? (
         <div className="flex flex-col gap-3 rounded-md border border-line-subtle bg-sunken p-3">
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="auth-confirm-password" className="text-ui text-muted">
+            <label htmlFor="auth-confirm-password" className="text-ui text-fg">
               {t('auth.register.confirmPasswordLabel')}
             </label>
             <Input
@@ -228,7 +228,7 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
           </div>
           {requirements.email ? (
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="auth-register-email" className="text-ui text-muted">
+              <label htmlFor="auth-register-email" className="text-ui text-fg">
                 {t('auth.register.emailLabel')}
               </label>
               <Input
@@ -246,7 +246,7 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
       ) : null}
 
       <div className="flex flex-col gap-1.5">
-        <label htmlFor="auth-referral" className="text-ui text-muted">
+        <label htmlFor="auth-referral" className="text-ui text-fg">
           {t('auth.login.referralLabel')}
         </label>
         <Input
@@ -259,7 +259,7 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
         />
       </div>
 
-      <label className="flex items-start gap-2 text-ui text-muted">
+      <label className="flex items-start gap-2 text-ui text-fg">
         <input
           type="checkbox"
           checked={agreementAccepted}

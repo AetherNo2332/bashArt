@@ -32,15 +32,15 @@ export function ReviewSection(props: {
   return (
     <ComposerBlock title={t('ecommerce.review.label')}>
       <div className="flex flex-col gap-2">
-        <div className="rounded-lg border border-line bg-surface px-3 py-2">
-          <p className="text-caption font-medium text-fg">{t('ecommerce.review.analysis')}</p>
+        <div className="rounded-lg border border-line-subtle bg-surface px-3 py-2">
+          <p className="text-ui font-semibold text-fg">{t('ecommerce.review.analysis')}</p>
         </div>
         <div className="flex flex-col gap-1">
           <p className="text-caption text-muted">{t('ecommerce.review.facts')}</p>
           <p className="text-caption text-faint">{t('ecommerce.review.factsPending')}</p>
         </div>
         {items.map((item) => (
-          <div key={item.id} className="flex flex-col gap-1.5 rounded-lg border border-line bg-surface px-3 py-2">
+          <div key={item.id} className="flex flex-col gap-1.5 rounded-lg border border-line-subtle bg-surface px-3 py-2">
             <div className="flex items-center justify-between gap-2">
               <Tag tone={STATUS_TONE[item.status]}>{item.kind}</Tag>
               <span className="text-caption text-faint">{item.modelId}</span>

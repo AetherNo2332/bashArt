@@ -29,9 +29,9 @@ export function EpisodeFormBlock({
   const overLimit = count > MAX_SCRIPT_CHARS
 
   return (
-    <section className="flex flex-col gap-2 rounded-2xl border border-line bg-surface p-4">
+    <section className="flex flex-col gap-2 rounded-lg border border-line-subtle bg-surface p-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-ui font-medium text-fg">
+        <span className="text-caption font-medium text-muted">
           {t('shortplay.create.episodeIndex', { n: index + 1 })}
         </span>
         <button
@@ -60,12 +60,12 @@ export function EpisodeFormBlock({
       />
       <div className="flex items-center justify-between gap-2">
         <span
-          className={overLimit ? 'text-caption text-danger' : 'text-caption text-faint'}
+          className={overLimit ? 'text-label text-danger' : 'text-label text-faint'}
         >
           {t('shortplay.create.scriptCount', { count, max: MAX_SCRIPT_CHARS })}
         </span>
         {overLimit ? (
-          <span className="text-caption text-danger">
+          <span className="text-label text-danger">
             {t('shortplay.create.scriptOverLimit', { max: MAX_SCRIPT_CHARS })}
           </span>
         ) : null}

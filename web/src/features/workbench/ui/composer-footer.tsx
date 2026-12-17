@@ -14,9 +14,9 @@ export function ComposerFooter({ quote, canSubmit, unavailable, onSubmit }: Comp
   const t = useT()
 
   return (
-    <footer className="flex flex-col gap-2 border-t border-line-subtle pt-3">
+    <footer className="flex flex-col gap-2 border-t border-line bg-surface px-4 pb-4 pt-3">
       <div className="flex items-center justify-between">
-        <span className="text-ui text-muted">
+        <span className="text-ui font-semibold text-fg">
           {quote.known && quote.credits !== null
             ? t('workbench.footer.quoteEstimate', { credits: quote.credits })
             : t('workbench.footer.quoteUnavailable')}
@@ -24,6 +24,7 @@ export function ComposerFooter({ quote, canSubmit, unavailable, onSubmit }: Comp
         <Button
           variant="default"
           size="lg"
+          className="min-w-[148px]"
           disabled={!canSubmit || unavailable}
           onClick={onSubmit}
         >

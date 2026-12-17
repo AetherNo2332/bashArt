@@ -161,10 +161,14 @@ export function EcommercePage(props: EcommercePageProps) {
             </Button>
           </div>
         </div>
-        {rounds.generationUnavailable ? <p className="text-caption text-warning">{t('ecommerce.page.featureClosed')}</p> : null}
+        {rounds.generationUnavailable ? (
+          <p className="rounded-md bg-warning-soft px-3 py-2 text-caption text-fg">
+            {t('ecommerce.page.featureClosed')}
+          </p>
+        ) : null}
       </header>
 
-      <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(360px,420px)_minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(360px,420px)_minmax(0,1fr)]">
         <div className="flex min-h-0 flex-col gap-3">
           <FlowSteps steps={flowSteps('ai')} current={0} />
           <ReviewSection items={[]} unavailable={rounds.generationUnavailable} onRevise={() => undefined} onExclude={() => undefined} />

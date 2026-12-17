@@ -75,10 +75,10 @@ export function ProductSection(props: {
                         aria-pressed={active}
                         onClick={() => onTogglePhrase(phrase.id)}
                         className={cn(
-                          'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-body transition-colors duration-[var(--motion-dur-fast)]',
+                          'inline-flex h-7 items-center gap-1 rounded-full border px-3 text-caption transition-colors duration-[var(--motion-dur-fast)]',
                           active
-                            ? 'border-info-soft bg-info-soft text-info'
-                            : 'border-tag-border bg-tag-bg text-tag-fg',
+                            ? 'border-tag-border bg-control-selected-bg text-control-selected-fg'
+                            : 'border-tag-border bg-tag-bg text-tag-fg hover:bg-line-subtle',
                         )}
                       >
                         {phrase.label}

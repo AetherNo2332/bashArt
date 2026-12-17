@@ -31,7 +31,7 @@ export function HistoryDrawer({ drawer, available }: { drawer: HistoryDrawerApi;
         className="absolute inset-0 bg-overlay"
         onClick={() => drawer.setOpen(false)}
       />
-      <aside className="absolute right-0 top-0 flex h-full w-[min(320px,calc(100vw-2rem))] flex-col border-l border-line bg-elevated shadow-xl">
+      <aside className="absolute right-0 top-0 flex h-full w-[min(440px,calc(100vw-2rem))] flex-col border-l border-line bg-elevated shadow-xl">
         <div className="flex items-center justify-between border-b border-line-subtle px-4 py-3">
           <span className="text-heading font-medium text-fg">{t('creation.history.title')}</span>
           <Button variant="ghost" size="icon-sm" onClick={() => drawer.setOpen(false)}>
@@ -59,16 +59,16 @@ export function HistoryDrawer({ drawer, available }: { drawer: HistoryDrawerApi;
           ) : (
             drawer.groups.map((group) => (
               <div key={group.key} className="flex flex-col gap-2 py-2">
-                <span className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
+                <span className="text-caption font-medium text-faint">
                   {t(GROUP_LABEL_KEYS[group.key])}
                 </span>
                 {group.entries.map((entry) => (
                   <div
                     key={entry.id}
-                    className="flex items-center gap-2 rounded-md border border-line-subtle bg-surface px-3 py-2"
+                    className="flex items-center gap-2 rounded-md px-3 py-2 hover:bg-line-subtle"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-ui text-fg">{entry.title}</p>
+                      <p className="truncate text-ui font-medium text-fg">{entry.title}</p>
                       <p className="text-caption text-faint">{entry.messageCount}</p>
                     </div>
                     <Dropdown

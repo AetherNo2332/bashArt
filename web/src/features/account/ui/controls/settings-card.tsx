@@ -19,9 +19,9 @@ export function SettingsCard(props: {
         props.className,
       )}
     >
-      <header className="flex items-start justify-between gap-3 border-b border-line-subtle px-4 py-3">
+      <header className="flex items-start justify-between gap-3 px-4 py-3">
         <div className="min-w-0">
-          <h2 className="text-heading font-medium text-fg">{props.title}</h2>
+          <h2 className="text-body font-medium text-fg">{props.title}</h2>
           {props.description ? (
             <p className="mt-1 text-caption leading-[var(--lh-body)] text-muted">
               {props.description}

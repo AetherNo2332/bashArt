@@ -11,8 +11,13 @@ const STATUS_TONE: Record<TaskStatus, TagTone> = {
   cancelled: 'default',
 }
 
-/** 状态胶囊：颜色随 tone，文案走状态枚举映射。 */
+/** 状态胶囊：圆点 + 文案，颜色随 tone，文案走状态枚举映射。 */
 export function TaskStatusBadge({ status }: { status: TaskStatus }) {
   const t = useT()
-  return <Tag tone={STATUS_TONE[status]}>{t(TASK_LABEL_KEYS.status[status])}</Tag>
+  return (
+    <Tag tone={STATUS_TONE[status]}>
+      <span className="size-1.5 rounded-full bg-current" aria-hidden />
+      {t(TASK_LABEL_KEYS.status[status])}
+    </Tag>
+  )
 }

@@ -33,7 +33,7 @@ export function EpisodeRail({
   const t = useT()
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col gap-3 border-r border-line-subtle bg-surface p-3">
+    <aside className="flex w-64 shrink-0 flex-col gap-3 border-r border-line bg-surface p-3">
       <Input
         placeholder={t('drama.studio.episode.search')}
         aria-label={t('drama.studio.episode.search')}
@@ -58,10 +58,10 @@ export function EpisodeRail({
               )}
             >
               <span className="flex items-center justify-between gap-2">
-                <span className="truncate text-ui text-fg">{episode.title}</span>
+                <span className="truncate text-body font-medium text-fg">{episode.title}</span>
                 <StagePips episode={episode} />
               </span>
-              <span className="text-caption text-faint">
+              <span className="text-label text-faint">
                 {t('drama.studio.episode.numberLabel', { number: episode.number })}
               </span>
             </button>

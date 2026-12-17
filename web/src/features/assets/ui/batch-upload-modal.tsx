@@ -78,10 +78,10 @@ export function BatchUploadModal(props: BatchUploadModalProps) {
               />
             </div>
 
-            <div className="flex flex-col items-center justify-center gap-2 rounded-md border border-dashed border-line-strong bg-sunken p-6 text-center">
+            <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong bg-sunken p-6 text-center">
               <Upload className="size-6 text-faint" aria-hidden />
-              <span className="text-ui text-muted">{t('assets.batch.dragArea')}</span>
-              <span className="text-caption text-faint">{t('assets.batch.dragHint')}</span>
+              <span className="text-body font-medium text-fg">{t('assets.batch.dragArea')}</span>
+              <span className="text-label text-faint">{t('assets.batch.dragHint')}</span>
             </div>
 
             {api.items.length > 0 ? (
@@ -89,8 +89,8 @@ export function BatchUploadModal(props: BatchUploadModalProps) {
                 {api.items.map((item) => (
                   <li key={item.key} className="flex items-center gap-3 rounded-md border border-line bg-surface px-3 py-2">
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-ui text-fg">{item.name}</p>
-                      <p className="text-caption text-muted">{formatBytes(item.sizeBytes)}</p>
+                      <p className="truncate text-label text-fg">{item.name}</p>
+                      <p className="text-label text-muted">{formatBytes(item.sizeBytes)}</p>
                     </div>
                     <Tag tone={STATUS_TONE[item.status]}>
                       {t(ASSET_LABEL_KEYS.status[item.status])}

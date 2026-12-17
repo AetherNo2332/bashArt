@@ -49,10 +49,10 @@ export function SettingsTab({
     <div className="flex flex-col gap-4">
       <GapBanner noticeKey="shortplay.detail.settings.gapNotice" />
 
-      <section className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">
+      <section className="flex flex-col gap-3 rounded-lg border border-line-subtle bg-surface p-4">
         <div className="flex flex-col gap-1">
           <span className="text-caption text-muted">{t('shortplay.detail.settings.aspectLabel')}</span>
-          <span className="text-ui text-fg">{settings.aspectRatio}</span>
+          <span className="text-body text-fg">{settings.aspectRatio}</span>
         </div>
         <div className="flex flex-col gap-1">
           <span className="text-caption text-muted">{t('shortplay.detail.settings.styleLabel')}</span>
@@ -85,9 +85,9 @@ export function SettingsTab({
         </div>
       </section>
 
-      <section className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">
+      <section className="flex flex-col gap-3 rounded-lg border border-line-subtle bg-surface p-4">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-ui font-medium text-fg">
+          <h2 className="text-caption font-medium text-muted">
             {t('shortplay.detail.settings.modelSlotsLabel')}
           </h2>
         </div>

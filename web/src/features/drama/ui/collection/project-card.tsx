@@ -27,10 +27,10 @@ export function ProjectCard({ project, onOpen, onDelete }: ProjectCardProps) {
   const coverLetter = project.title.trim().charAt(0) || '?'
 
   return (
-    <article className="flex flex-col gap-3 rounded-lg border border-line bg-surface shadow-xs transition-colors hover:border-line-strong">
+    <article className="flex flex-col gap-2 rounded-2xl bg-surface p-2 transition-colors hover:bg-sunken">
       <button
         type="button"
-        className="flex h-32 items-center justify-center overflow-hidden rounded-t-lg bg-sunken"
+        className="flex h-32 items-center justify-center overflow-hidden rounded-lg bg-sunken"
         onClick={() => onOpen?.(project.id)}
         aria-label={project.title}
       >
@@ -40,7 +40,7 @@ export function ProjectCard({ project, onOpen, onDelete }: ProjectCardProps) {
         </span>
       </button>
 
-      <div className="flex flex-col gap-2 px-4 pb-4">
+      <div className="flex flex-col gap-2 px-2 pb-2">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="truncate text-ui font-medium text-fg">{project.title}</p>

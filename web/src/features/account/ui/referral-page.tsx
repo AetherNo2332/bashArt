@@ -82,8 +82,8 @@ export function ReferralPage({ ports }: { ports?: AccountPorts }) {
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {stats.map((stat) => (
           <div key={stat.label} className="rounded-lg border border-line bg-surface px-4 py-3">
-            <p className="text-caption text-faint">{stat.label}</p>
-            <p className="mt-1 text-title font-medium text-fg">{stat.value}</p>
+            <p className="text-caption text-muted">{stat.label}</p>
+            <p className="mt-1 text-title font-semibold text-fg">{stat.value}</p>
           </div>
         ))}
       </div>

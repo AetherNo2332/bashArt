@@ -4,10 +4,10 @@
  */
 export function EmptyState(props: { title: string; description?: string }) {
   return (
-    <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line-subtle bg-sunken px-4 py-8 text-center">
-      <p className="text-ui text-muted">{props.title}</p>
+    <div className="flex flex-col items-center gap-2 rounded-lg border border-line bg-sunken px-4 py-10 text-center">
+      <p className="text-heading font-medium text-fg">{props.title}</p>
       {props.description ? (
-        <p className="max-w-md text-caption leading-[var(--lh-body)] text-faint">
+        <p className="max-w-md text-body leading-[var(--lh-body)] text-muted">
           {props.description}
         </p>
       ) : null}

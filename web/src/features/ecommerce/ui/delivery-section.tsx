@@ -29,9 +29,9 @@ export function DeliverySection(props: {
 
   return (
     <ComposerBlock title={t('ecommerce.delivery.label')}>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <div className="flex flex-wrap gap-2">
         <Button
-          variant="outline"
+          variant="default"
           size="md"
           disabled={deliveryUnavailable || currentRoundId === null}
           onClick={() => currentRoundId !== null && onZip(currentRoundId)}
@@ -54,10 +54,10 @@ export function DeliverySection(props: {
         >
           {t('ecommerce.delivery.video')}
         </Button>
-        <Button variant="subtle" size="md" disabled={nextBatchDisabled} onClick={onNextBatch}>
+        <Button variant="outline" size="md" disabled={nextBatchDisabled} onClick={onNextBatch}>
           {t('ecommerce.delivery.nextBatch')}
         </Button>
-        <Button variant="subtle" size="md" disabled={navigationUnavailable} onClick={onAssetLibrary}>
+        <Button variant="ghost" size="md" disabled={navigationUnavailable} onClick={onAssetLibrary}>
           {t('ecommerce.delivery.assetLibrary')}
         </Button>
       </div>

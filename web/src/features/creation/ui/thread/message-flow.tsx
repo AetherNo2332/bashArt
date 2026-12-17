@@ -21,30 +21,36 @@ export function MessageFlow({ messages }: { messages: CreationMessage[] }) {
 
   return (
     <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 py-6">
-      {messages.map((message) => (
-        <div
-          key={message.id}
-          className={message.role === 'user' ? 'flex justify-end' : 'flex justify-start'}
-        >
-          <div className="flex max-w-2xl flex-col gap-2">
-            <div className="rounded-lg border border-line bg-surface px-3 py-2 text-ui text-fg">
-              {message.text}
-            </div>
-            {message.results.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {message.results.map((result) => (
-                  <div
-                    key={result.id}
-                    className="flex h-24 w-40 items-center justify-center rounded-md border border-dashed border-line-subtle bg-sunken text-caption text-faint"
-                  >
-                    {t('creation.thread.resultPlaceholder')}
-                  </div>
-                ))}
+      {messages.map((message) => {
+        const isUser = message.role === 'user'
+        const bubbleClass = isUser
+          ? 'rounded-lg rounded-tr-xs bg-control-surface px-3 py-2 text-body text-fg shadow-xs'
+          : 'px-3 py-2 text-body text-fg'
+        return (
+          <div
+            key={message.id}
+            className={isUser ? 'flex justify-end' : 'flex justify-start'}
+          >
+            <div className="flex max-w-2xl flex-col gap-2">
+              <div className={bubbleClass}>
+                {message.text}
               </div>
-            ) : null}
+              {message.results.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {message.results.map((result) => (
+                    <div
+                      key={result.id}
+                      className="flex h-24 w-40 items-center justify-center rounded-md border border-dashed border-line-subtle bg-sunken text-caption text-faint"
+                    >
+                      {t('creation.thread.resultPlaceholder')}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           </div>
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }

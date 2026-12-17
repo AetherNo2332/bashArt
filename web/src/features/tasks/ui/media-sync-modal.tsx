@@ -65,7 +65,7 @@ export function MediaSyncModal({ ports, taskId, onClose }: MediaSyncModalProps) 
                   key={option}
                   className="flex items-center justify-between gap-3 rounded-md bg-sunken px-3 py-2"
                 >
-                  <span className="text-body text-fg">{t(MODE_LABEL_KEY[option])}</span>
+                  <span className="text-caption text-fg">{t(MODE_LABEL_KEY[option])}</span>
                   <Button
                     variant={mode === option ? 'default' : 'outline'}
                     size="sm"

@@ -45,7 +45,7 @@ export function SettingsNav(props: {
   return (
     <nav
       aria-label={t('account.nav.label')}
-      className="flex w-60 shrink-0 flex-col gap-5 overflow-y-auto border-r border-line bg-surface px-3 py-4"
+      className="flex w-52 shrink-0 flex-col gap-5 overflow-y-auto border-r border-line bg-surface px-3 py-4"
     >
       {SECTION_GROUPS.map((group) => {
         const visible = group.sections.filter((item) => isSectionEnabled(item, flags))
@@ -54,7 +54,7 @@ export function SettingsNav(props: {
           <div key={group.id} role="group" aria-labelledby={`account-group-${group.id}`}>
             <p
               id={`account-group-${group.id}`}
-              className="px-2 text-label uppercase tracking-[var(--ls-caps)] text-faint"
+              className="px-2 text-caption text-muted"
             >
               {t(GROUP_LABELS[group.id])}
             </p>
@@ -66,7 +66,7 @@ export function SettingsNav(props: {
                   aria-pressed={item === section}
                   onClick={() => onSelect(item)}
                   className={cn(
-                    'flex h-9 items-center rounded-md px-2 text-ui text-muted',
+                    'flex h-9 items-center rounded-md px-3 text-ui text-muted',
                     'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
                     'hover:bg-line-subtle hover:text-fg',
                     item === section && 'bg-control-selected-bg text-fg',

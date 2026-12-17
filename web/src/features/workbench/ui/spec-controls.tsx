@@ -37,7 +37,7 @@ export function SpecControls({
     <section className="flex flex-col gap-3">
       <div className="grid grid-cols-2 gap-3">
         <div className="flex flex-col gap-1.5">
-          <span className="text-label text-muted">{t('workbench.spec.model')}</span>
+          <span className="text-caption font-medium text-muted">{t('workbench.spec.model')}</span>
           <Select
             aria-label={t('workbench.spec.model')}
             placeholder={t('workbench.spec.model')}
@@ -48,7 +48,7 @@ export function SpecControls({
           />
         </div>
         <div className="flex flex-col gap-1.5">
-          <span className="text-label text-muted">{t('workbench.spec.specification')}</span>
+          <span className="text-caption font-medium text-muted">{t('workbench.spec.specification')}</span>
           <Select
             aria-label={t('workbench.spec.specification')}
             placeholder={t('workbench.spec.specification')}
@@ -60,12 +60,12 @@ export function SpecControls({
         </div>
       </div>
 
-      <div className="flex items-center justify-between rounded-lg border border-line-subtle bg-surface px-3 py-2">
-        <span className="text-ui text-fg">{t('workbench.spec.audio')}</span>
+      <div className="flex items-center justify-between rounded-md bg-sunken px-3 py-2">
+        <span className="text-ui font-medium text-fg">{t('workbench.spec.audio')}</span>
         <Switch checked={audio} disabled={unavailable} onCheckedChange={onAudio} />
       </div>
-      <div className="flex items-center justify-between rounded-lg border border-line-subtle bg-surface px-3 py-2">
-        <span className="text-ui text-fg">{t('workbench.spec.watermark')}</span>
+      <div className="flex items-center justify-between rounded-md bg-sunken px-3 py-2">
+        <span className="text-ui font-medium text-fg">{t('workbench.spec.watermark')}</span>
         <Switch checked={watermark} disabled={unavailable} onCheckedChange={onWatermark} />
       </div>
     </section>

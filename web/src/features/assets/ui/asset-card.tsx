@@ -54,15 +54,15 @@ export function AssetCard(props: AssetCardProps) {
         onOpen(asset)
       }}
       className={cn(
-        'group relative flex cursor-pointer flex-col gap-2 rounded-md border bg-surface p-2',
+        'group relative flex cursor-pointer flex-col gap-2 rounded-2xl border bg-surface p-2',
         selected ? 'border-accent shadow-sm' : 'border-line hover:border-line-strong',
       )}
     >
-      <div className="flex h-28 items-center justify-center rounded-md bg-sunken">
+      <div className="flex aspect-[4/3] items-center justify-center rounded-md bg-sunken">
         <Icon className="size-8 text-faint" aria-hidden />
       </div>
       <div className="min-w-0">
-        <p className="truncate text-ui text-fg">{asset.name}</p>
+        <p className="truncate text-heading font-semibold text-fg">{asset.name}</p>
         <p className="truncate text-caption text-muted">{t(ASSET_LABEL_KEYS.cover[asset.kind])}</p>
       </div>
       {asset.tags.length > 0 ? (

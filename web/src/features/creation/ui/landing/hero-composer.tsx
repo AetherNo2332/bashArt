@@ -46,7 +46,7 @@ export function LandingHero({
   )
 
   return (
-    <section className="mx-auto flex w-full max-w-3xl flex-col items-center gap-5 px-4 pt-16 pb-8 sm:pt-24">
+    <section className="mx-auto flex w-full max-w-[720px] flex-col items-center gap-5 px-4 pt-16 pb-8 sm:pt-24">
       <div className="flex flex-col items-center gap-2 text-center">
         <h1 className="text-title text-fg">{t('creation.home.greeting')}</h1>
         <p className="text-ui text-muted">{t('creation.home.subtitle')}</p>
@@ -59,6 +59,7 @@ export function LandingHero({
           placeholder={t('creation.home.inputPlaceholder')}
           rows={3}
           aria-label={t('creation.home.inputPlaceholder')}
+          className="text-body"
         />
         <div className="flex flex-wrap items-center gap-2">
           <Select
@@ -96,12 +97,12 @@ export function LandingHero({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-center gap-2">
+      <div className="flex flex-wrap items-center justify-center gap-2.5">
         {suggestions.map((suggestion) => (
           <button
             key={suggestion}
             type="button"
-            className="rounded-full border border-line bg-surface px-3 py-1.5 text-caption text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-line-subtle hover:text-fg"
+            className="inline-flex h-10 items-center rounded-full border border-line bg-control-surface px-3.5 text-body font-medium text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-line-subtle hover:text-fg"
             onClick={() => session.setDraft(suggestion)}
           >
             {suggestion}

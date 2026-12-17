@@ -71,7 +71,7 @@ export function ArkCertifyModal(props: ArkCertifyModalProps) {
               />
             ) : (
               <label className="flex flex-col gap-1">
-                <span className="text-label text-muted">{t('assets.ark.groupName')}</span>
+                <span className="text-caption font-medium text-muted">{t('assets.ark.groupName')}</span>
                 <Input
                   value={virtualGroupName}
                   onChange={(event) => setVirtualGroupName(event.target.value)}

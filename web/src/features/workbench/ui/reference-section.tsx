@@ -28,24 +28,22 @@ export function ReferenceSection({ slots, unavailable, onPick }: ReferenceSectio
 
   return (
     <section className="flex flex-col gap-2">
-      <span className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
-        {t('workbench.reference.label')}
-      </span>
+      <span className="text-ui font-semibold text-fg">{t('workbench.reference.label')}</span>
       <div className="flex flex-col gap-2">
         {slots.map((slot) => {
           const Icon = SLOT_ICONS[slot.kind]
           return (
             <div
               key={slot.kind}
-              className="flex items-center gap-3 rounded-lg border border-line-subtle bg-surface p-3"
+              className="flex items-center gap-3 rounded-md bg-sunken p-3"
             >
-              <span className="inline-flex h-control-sm w-control-sm shrink-0 items-center justify-center rounded-md bg-control-surface text-muted">
+              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-surface text-muted">
                 <Icon />
               </span>
               <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="text-ui text-fg">{t(labelKey(slot.kind))}</span>
+                <span className="text-caption font-medium text-fg">{t(labelKey(slot.kind))}</span>
                 {slot.refs.length === 0 ? (
-                  <span className="text-caption text-faint">
+                  <span className="text-label text-faint">
                     {t('workbench.reference.emptySlot')}
                   </span>
                 ) : (
@@ -53,7 +51,7 @@ export function ReferenceSection({ slots, unavailable, onPick }: ReferenceSectio
                     {slot.refs.map((ref) => (
                       <span
                         key={ref.resourceId}
-                        className="inline-flex max-w-40 items-center gap-1 rounded-md border border-tag-border bg-tag-bg px-2 py-0.5 text-caption text-tag-fg"
+                        className="inline-flex max-w-40 items-center gap-1 rounded-md bg-sunken px-2 py-0.5 text-caption text-muted"
                       >
                         <span className="truncate">{ref.label}</span>
                       </span>

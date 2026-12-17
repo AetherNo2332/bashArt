@@ -49,9 +49,9 @@ export function TemplateGallery({
   }
 
   return (
-    <section className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 pb-10">
+    <section className="mx-auto flex w-full max-w-[1264px] flex-col gap-4 px-6 pb-20">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-heading text-fg">{t('creation.gallery.title')}</h2>
+        <h2 className="text-heading font-semibold tracking-[var(--ls-title)] text-fg">{t('creation.gallery.title')}</h2>
         <div className="flex-1" />
         <Input
           className="w-auto min-w-48"
@@ -80,7 +80,7 @@ export function TemplateGallery({
           </p>
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((template) => (
             <article
               key={template.id}
@@ -93,7 +93,7 @@ export function TemplateGallery({
               }}
             >
               <div className="flex items-start justify-between gap-2">
-                <h3 className="min-w-0 truncate text-ui font-medium text-fg">{template.title}</h3>
+                <h3 className="min-w-0 truncate text-body font-semibold text-fg">{template.title}</h3>
                 <button
                   type="button"
                   aria-label={t('creation.gallery.favorite')}
@@ -113,7 +113,7 @@ export function TemplateGallery({
                 ))}
               </div>
               <div className="mt-1 flex items-center justify-between gap-2">
-                <span className="text-label text-faint">{template.author}</span>
+                <span className="text-caption text-muted">{template.author}</span>
                 <Button
                   size="sm"
                   variant="outline"

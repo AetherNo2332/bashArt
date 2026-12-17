@@ -15,7 +15,7 @@ export function EmptyState({ filtered }: EmptyStateProps) {
       <p className="text-heading font-medium text-fg">
         {filtered ? t('tasks.empty.filteredTitle') : t('tasks.empty.title')}
       </p>
-      <p className="text-body text-muted">
+      <p className="text-ui text-muted">
         {filtered ? t('tasks.empty.filteredDescription') : t('tasks.empty.description')}
       </p>
     </div>

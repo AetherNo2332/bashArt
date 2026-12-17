@@ -18,7 +18,7 @@ export function CountStepper({ kind, count, unavailable, onChange }: CountSteppe
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
-        <span className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
+        <span className="text-ui font-semibold text-fg">
           {t('workbench.count.label')}
         </span>
         <span className="text-caption text-faint">

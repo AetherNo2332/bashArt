@@ -100,7 +100,7 @@ export function AuthRecoveryForm({ ports, settings, onSuccess, onNavigate }: Aut
       ) : null}
 
       <div className="flex flex-col gap-1.5">
-        <label htmlFor="auth-recovery-email" className="text-ui text-muted">
+        <label htmlFor="auth-recovery-email" className="text-ui text-fg">
           {t('auth.recovery.emailLabel')}
         </label>
         <Input
@@ -117,7 +117,7 @@ export function AuthRecoveryForm({ ports, settings, onSuccess, onNavigate }: Aut
       {phase === 'reset' ? (
         <>
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="auth-recovery-code" className="text-ui text-muted">
+            <label htmlFor="auth-recovery-code" className="text-ui text-fg">
               {t('auth.recovery.codeLabel')}
             </label>
             <Input
@@ -130,7 +130,7 @@ export function AuthRecoveryForm({ ports, settings, onSuccess, onNavigate }: Aut
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="auth-recovery-password" className="text-ui text-muted">
+            <label htmlFor="auth-recovery-password" className="text-ui text-fg">
               {t('auth.recovery.newPasswordLabel')}
             </label>
             <Input
@@ -143,7 +143,7 @@ export function AuthRecoveryForm({ ports, settings, onSuccess, onNavigate }: Aut
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="auth-recovery-confirm" className="text-ui text-muted">
+            <label htmlFor="auth-recovery-confirm" className="text-ui text-fg">
               {t('auth.recovery.confirmPasswordLabel')}
             </label>
             <Input

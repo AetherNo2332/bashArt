@@ -39,7 +39,7 @@ export function SkillIdePage(props: SkillIdePageProps) {
           <PanelLeft />
         </Button>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-heading font-semibold text-fg">{t('skills.ide.title')}</h1>
+          <h1 className="truncate text-body font-semibold text-fg">{t('skills.ide.title')}</h1>
           <p className="truncate text-caption text-muted">{ide.skillId}</p>
         </div>
         <Segmented options={viewOptions} value={ide.view} onValueChange={(value) => ide.setView(value)} />

@@ -77,7 +77,7 @@ export function AssetGrid(props: AssetGridProps) {
 
   return (
     <div
-      className="grid min-h-0 flex-1 gap-3 overflow-y-auto"
+      className="grid min-h-0 flex-1 gap-x-4 gap-y-5 overflow-y-auto"
       style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${minWidth}px, 1fr))` }}
     >
       {items.map((asset) => (

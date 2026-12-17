@@ -36,13 +36,13 @@ export function AssetDrawer(props: AssetDrawerProps) {
           </Button>
         </header>
 
-        <div className="flex h-40 items-center justify-center rounded-md bg-sunken">
+        <div className="flex h-40 items-center justify-center rounded-lg bg-sunken">
           <Icon className="size-10 text-faint" aria-hidden />
         </div>
 
         <div className="flex flex-col gap-1">
-          <p className="text-body font-medium text-fg">{asset.name}</p>
-          <p className="text-caption text-muted">{t(ASSET_LABEL_KEYS.cover[asset.kind])}</p>
+          <p className="text-heading font-semibold text-fg">{asset.name}</p>
+          <p className="text-label text-muted">{t(ASSET_LABEL_KEYS.cover[asset.kind])}</p>
         </div>
 
         {asset.tags.length > 0 ? (

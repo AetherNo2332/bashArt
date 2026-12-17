@@ -19,7 +19,7 @@ export function Notice(props: { tone?: NoticeTone; children: ReactNode; classNam
     <div
       role="status"
       className={cn(
-        'rounded-md border px-3 py-2 text-caption leading-[var(--lh-body)]',
+        'rounded-lg border px-3 py-2 text-caption leading-[var(--lh-body)]',
         TONES[tone],
         props.className,
       )}

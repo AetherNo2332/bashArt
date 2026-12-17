@@ -12,11 +12,11 @@ export function ComposerBlock(props: {
 }) {
   const { title, hint, action, children } = props
   return (
-    <section className="flex flex-col gap-3 border-t border-line-subtle pt-3">
+    <section className="flex flex-col gap-3 border-t border-line pt-4">
       <div className="flex items-start justify-between gap-2">
         <div className="flex flex-col gap-0.5">
-          <h3 className="text-heading font-semibold text-fg">{title}</h3>
-          {hint ? <p className="text-caption text-muted">{hint}</p> : null}
+          <h3 className="text-ui font-semibold text-fg">{title}</h3>
+          {hint ? <p className="text-caption text-faint">{hint}</p> : null}
         </div>
         {action}
       </div>

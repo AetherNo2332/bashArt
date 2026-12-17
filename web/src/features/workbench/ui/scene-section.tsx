@@ -22,17 +22,15 @@ export function SceneSection({
 
   const chipClass = (selected: boolean) =>
     cn(
-      'inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-body transition-colors',
+      'inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-full border px-3 text-caption transition-colors',
       selected
-        ? 'border-info-soft bg-info-soft text-info'
-        : 'border-tag-border bg-tag-bg text-tag-fg hover:bg-line-subtle',
+        ? 'border-line-strong bg-control-selected-bg text-fg'
+        : 'border-line bg-transparent text-muted hover:bg-sunken hover:text-fg',
     )
 
   return (
     <section className="flex flex-col gap-2">
-      <span className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
-        {t('workbench.scene.label')}
-      </span>
+      <span className="text-ui font-semibold text-fg">{t('workbench.scene.label')}</span>
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"

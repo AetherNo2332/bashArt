@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useT } from '@/i18n/react'
+import { cn } from '@/shared/ui/cn'
 import { useWorkbenchBatches } from '../hooks/use-workbench-batches'
 import { useWorkbenchCatalog } from '../hooks/use-workbench-catalog'
 import { useWorkbenchDraft } from '../hooks/use-workbench-draft'
@@ -121,7 +122,7 @@ export function WorkbenchPage({
     kind === 'image' ? 'workbench.page.subtitle.image' : 'workbench.page.subtitle.video'
 
   return (
-    <div className="flex h-full flex-col gap-3 p-4">
+    <div className="flex h-full flex-col gap-4 px-4 py-3">
       <header className="flex flex-col gap-1">
         <h1 className="text-title font-semibold text-fg">{t(titleKey)}</h1>
         <p className="text-body text-muted">{t(subtitleKey)}</p>
@@ -132,7 +133,12 @@ export function WorkbenchPage({
           type="button"
           aria-pressed={mobileTab === 'compose'}
           onClick={() => setMobileTab('compose')}
-          className="rounded-md px-3 py-1.5 text-ui text-muted"
+          className={cn(
+            'h-7 rounded-md px-3 text-ui transition-colors',
+            mobileTab === 'compose'
+              ? 'bg-control-selected-bg text-fg'
+              : 'text-muted hover:bg-line-subtle hover:text-fg',
+          )}
         >
           {t('workbench.page.tab.compose')}
         </button>
@@ -140,13 +146,18 @@ export function WorkbenchPage({
           type="button"
           aria-pressed={mobileTab === 'gallery'}
           onClick={() => setMobileTab('gallery')}
-          className="rounded-md px-3 py-1.5 text-ui text-muted"
+          className={cn(
+            'h-7 rounded-md px-3 text-ui transition-colors',
+            mobileTab === 'gallery'
+              ? 'bg-control-selected-bg text-fg'
+              : 'text-muted hover:bg-line-subtle hover:text-fg',
+          )}
         >
           {t('workbench.page.tab.gallery')}
         </button>
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(360px,400px)_minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(360px,400px)_minmax(0,1fr)]">
         <div
           className={
             mobileTab === 'compose' ? 'flex min-h-0 flex-col gap-4' : 'hidden lg:flex lg:flex-col lg:gap-4'

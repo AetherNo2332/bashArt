@@ -17,10 +17,10 @@ export function ProgressBar({ value, label, className }: ProgressBarProps) {
       aria-valuemax={100}
       aria-valuenow={value}
       aria-label={label}
-      className={cn('h-1.5 overflow-hidden rounded-full bg-control-surface', className)}
+      className={cn('h-1 overflow-hidden rounded-full bg-control-surface', className)}
     >
       <div
-        className="h-full bg-accent transition-[width] duration-[var(--motion-dur-fast)] ease-out-soft"
+        className="h-full bg-info transition-[width] duration-[var(--motion-dur-fast)] ease-out-soft"
         style={{ width: `${value}%` }}
       />
     </div>

@@ -33,7 +33,7 @@ function Branch(props: {
     <div>
       <div
         className={cn(
-          'flex h-7 items-center gap-1.5 rounded-md px-2 text-caption text-muted',
+          'flex h-7 items-center gap-1.5 rounded-md px-2 text-label text-muted',
           'transition-colors duration-[var(--motion-dur-fast)] hover:text-fg',
           selected && 'bg-control-selected-bg text-fg',
         )}
@@ -81,7 +81,7 @@ export function IdeExplorer(props: IdeExplorerProps) {
   const tree = filterFileTree(buildFileTree(files.map((file) => file.path)), query)
 
   return (
-    <aside className="flex h-full shrink-0 flex-col gap-2 border-r border-line bg-surface p-2" style={{ width }}>
+    <aside className="flex h-full shrink-0 flex-col gap-2 border-r border-line bg-sunken p-2" style={{ width }}>
       <div className="flex items-center justify-between px-1">
         <span className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
           {t('skills.ide.explorer.title')}
