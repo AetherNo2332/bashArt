@@ -59,6 +59,10 @@ func statusOf(err error) int {
 		return nethttp.StatusConflict
 	case errors.Is(err, store.ErrApprovalExpired):
 		return nethttp.StatusConflict
+	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrQueuePaused), errors.Is(err, store.ErrIdempotencyReuse):
+		return nethttp.StatusConflict
+	case errors.Is(err, store.ErrInvalid):
+		return nethttp.StatusBadRequest
 	case errors.Is(err, store.ErrNotFound):
 		return nethttp.StatusNotFound
 	}
@@ -91,10 +95,13 @@ func (h *Handler) ServeHTTP(w nethttp.ResponseWriter, r *nethttp.Request) {
 		h.decideApproval(w, r, caller)
 	case strings.HasPrefix(path, "/agent/runs/") && strings.HasSuffix(path, "/cancel") && r.Method == nethttp.MethodPost:
 		h.cancelRun(w, r, caller)
+	case strings.HasPrefix(path, "/agent/runs/") && strings.HasSuffix(path, "/events") && r.Method == nethttp.MethodGet:
+		h.streamRunEvents(w, r, caller)
 	case strings.HasPrefix(path, "/agent/runs/") && r.Method == nethttp.MethodGet:
 		h.getRun(w, r, caller)
 	case strings.HasPrefix(path, "/agent/sessions/") && strings.HasSuffix(path, "/runs") && r.Method == nethttp.MethodGet:
 		h.listSessionRuns(w, r, caller)
+	case h.serveSessionRoutes(w, r, caller):
 	default:
 		writeErr(w, nethttp.StatusNotFound, "not_found")
 	}

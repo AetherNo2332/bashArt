@@ -219,20 +219,36 @@ func (s *S) ArchiveSession(ctx context.Context, userID, id string) (Session, err
 	return s.GetSession(ctx, userID, id)
 }
 
-// SoftDeleteSession sets the delete marker (re-entrant) and returns the row.
-// Cleanup of dependent rows is a separate idempotent resumer (T29).
+// SoftDeleteSession sets the delete marker (re-entrant) and marks the
+// session's runs cleanup_pending. Cleanup of dependent rows is the separate
+// idempotent resumer CleanupDeletedSessions (T29); it keeps the marker while a
+// run is live or a receipt intent is unresolved.
 func (s *S) SoftDeleteSession(ctx context.Context, userID, id string) (Session, error) {
-	sess, err := s.GetSession(ctx, userID, id)
-	if err != nil {
+	if _, err := s.GetSession(ctx, userID, id); err != nil {
 		return Session{}, err
 	}
-	if sess.DeletedAt != nil {
-		return sess, nil
-	}
-	now := stamp(s.nowUTC())
-	if _, err := s.db.Exec(ctx, s.sql(`UPDATE agent_sessions SET deleted_at=?, updated_at=? WHERE id=? AND user_id=? AND deleted_at IS NULL`),
-		now, now, id, userID); err != nil {
-		return Session{}, fmt.Errorf("agent/store: soft delete session: %w", err)
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		sess, err := s.liveSessionTx(ctx, txn, userID, id)
+		if err != nil {
+			if err == ErrNotFound {
+				// Already soft-deleted: idempotent no-op.
+				return nil
+			}
+			return err
+		}
+		now := stamp(s.nowUTC())
+		if _, err := txn.Exec(ctx, s.sql(`UPDATE agent_sessions SET deleted_at=?, updated_at=? WHERE id=? AND user_id=? AND deleted_at IS NULL`),
+			now, now, sess.ID, userID); err != nil {
+			return fmt.Errorf("agent/store: soft delete session: %w", err)
+		}
+		if _, err := txn.Exec(ctx, s.sql(`UPDATE agent_runs SET cleanup_pending=1, updated_at=? WHERE session_id=? AND user_id=?`),
+			now, sess.ID, userID); err != nil {
+			return fmt.Errorf("agent/store: mark cleanup pending: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return Session{}, err
 	}
 	return s.GetSession(ctx, userID, id)
 }
