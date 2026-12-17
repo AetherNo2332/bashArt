@@ -261,8 +261,11 @@ func TestWriteFramesGateWorkerLeaseAndNeverReportUnimplementedSuccess(t *testing
 			t.Fatalf("%s without a wired capability must be a classified stop, got %v", tc.path, out)
 		}
 	}
-	if len(svc.guardCalls) != len(writeFrameCases()) {
-		t.Fatalf("every write frame must pass the gate once: %d", len(svc.guardCalls))
+	// Only tool-batch/tool-advance still use the generic guard; model-step,
+	// terminal, events and compaction are wired to real service methods.
+	toolCases := writeFrameCases()[1:3]
+	if len(svc.guardCalls) != len(toolCases) {
+		t.Fatalf("the two unimplemented tool frames must pass the guard once: %d", len(svc.guardCalls))
 	}
 	for i, lease := range svc.guardCalls {
 		if lease.RunID != "run_01" || lease.LeaseID != "lease_01" || lease.Fence != 3 || svc.guardWorkers[i] != "worker-1" {
@@ -271,7 +274,7 @@ func TestWriteFramesGateWorkerLeaseAndNeverReportUnimplementedSuccess(t *testing
 	}
 	// A stale lease is classified stop and is never turned into a success.
 	svc.guardErr = &FrameError{Code: agentprotocol.CodeLeaseLost, Message: "stale lease"}
-	for _, tc := range writeFrameCases() {
+	for _, tc := range toolCases {
 		_, out := doFrame(t, h, http.MethodPost, tc.path, "good-token", tc.frame)
 		if out["type"] != "error" || out["code"] != "lease_lost" || out["class"] != "stop" {
 			t.Fatalf("%s stale lease response = %v", tc.path, out)
@@ -294,5 +297,102 @@ func TestWriteFrameWithoutGateImplementationStillNeverSucceeds(t *testing.T) {
 	_, out := doFrame(t, h, http.MethodPost, tc.path, "good-token", tc.frame)
 	if out["type"] != "error" || out["code"] != "internal" || out["class"] != "stop" {
 		t.Fatalf("service without write capability = %v", out)
+	}
+}
+
+type runtimeFakeService struct {
+	*fakeService
+	modelReq      ModelStepRequest
+	terminalReq   TerminalRequest
+	eventsReq     EventsRequest
+	compactionReq CompactionRequest
+	runtimeErr    error
+}
+
+func (f *runtimeFakeService) ModelStep(_ context.Context, workerID string, req ModelStepRequest) (ModelStepResult, error) {
+	f.guardWorkers = append(f.guardWorkers, workerID)
+	f.modelReq = req
+	if f.runtimeErr != nil {
+		return ModelStepResult{}, f.runtimeErr
+	}
+	return ModelStepResult{StepID: req.StepID, Status: "completed", Text: "ok", ToolCalls: []any{},
+		Usage: ModelUsage{InputTokens: 3, OutputTokens: 2}, StopReason: "stop", CostMicrocredits: 17}, nil
+}
+
+func (f *runtimeFakeService) Terminal(_ context.Context, workerID string, req TerminalRequest) (TerminalResult, error) {
+	f.guardWorkers = append(f.guardWorkers, workerID)
+	f.terminalReq = req
+	if f.runtimeErr != nil {
+		return TerminalResult{}, f.runtimeErr
+	}
+	return TerminalResult{Status: req.Status, Duplicate: false}, nil
+}
+
+func (f *runtimeFakeService) Events(_ context.Context, workerID string, req EventsRequest) (EventsResult, error) {
+	f.guardWorkers = append(f.guardWorkers, workerID)
+	f.eventsReq = req
+	if f.runtimeErr != nil {
+		return EventsResult{}, f.runtimeErr
+	}
+	return EventsResult{Accepted: 1, LatestSeq: 7}, nil
+}
+
+func (f *runtimeFakeService) Compaction(_ context.Context, workerID string, req CompactionRequest) (CompactionResult, error) {
+	f.guardWorkers = append(f.guardWorkers, workerID)
+	f.compactionReq = req
+	if f.runtimeErr != nil {
+		return CompactionResult{}, f.runtimeErr
+	}
+	return CompactionResult{CompactionID: req.CompactionID, Status: "accepted", CheckpointID: "cp_1"}, nil
+}
+
+func TestWiredRuntimeWriteFramesRoundTrip(t *testing.T) {
+	svc := &runtimeFakeService{fakeService: &fakeService{}}
+	h := newTestHandler(t, svc)
+	cases := writeFrameCases()
+	// model-step
+	_, out := doFrame(t, h, http.MethodPost, cases[0].path, "good-token", cases[0].frame)
+	if out["type"] != "model-step.result" || out["step_id"] != "step_1" || out["status"] != "completed" ||
+		out["stop_reason"] != "stop" || out["cost_microcredits"].(float64) != 17 {
+		t.Fatalf("model-step result = %v", out)
+	}
+	msg, _ := out["message"].(map[string]any)
+	if msg["text"] != "ok" || len(msg["tool_calls"].([]any)) != 0 {
+		t.Fatalf("model-step message = %v", out["message"])
+	}
+	usage, _ := out["usage"].(map[string]any)
+	if usage["input_tokens"].(float64) != 3 || usage["output_tokens"].(float64) != 2 {
+		t.Fatalf("model-step usage = %v", out["usage"])
+	}
+	if svc.modelReq.StepID != "step_1" || svc.modelReq.StepIndex != 0 || svc.guardWorkers[len(svc.guardWorkers)-1] != "worker-1" {
+		t.Fatalf("model-step service request = %+v", svc.modelReq)
+	}
+	// compaction
+	_, out = doFrame(t, h, http.MethodPost, cases[3].path, "good-token", cases[3].frame)
+	if out["type"] != "compaction.result" || out["compaction_id"] != "cmp_1" || out["status"] != "accepted" ||
+		out["checkpoint_id"] != "cp_1" {
+		t.Fatalf("compaction result = %v", out)
+	}
+	if svc.compactionReq.Checkpoint.TokensBefore != 100 || svc.compactionReq.Checkpoint.ReplacesThroughIndex != 0 {
+		t.Fatalf("compaction request = %+v", svc.compactionReq)
+	}
+	// events
+	_, out = doFrame(t, h, http.MethodPost, cases[4].path, "good-token", cases[4].frame)
+	if out["type"] != "events.result" || out["accepted"].(float64) != 1 || out["latest_seq"].(float64) != 7 {
+		t.Fatalf("events result = %v", out)
+	}
+	// terminal
+	_, out = doFrame(t, h, http.MethodPost, cases[5].path, "good-token", cases[5].frame)
+	if out["type"] != "terminal.result" || out["status"] != "failed" || out["duplicate"] != false {
+		t.Fatalf("terminal result = %v", out)
+	}
+	if svc.terminalReq.Error == nil || svc.terminalReq.Error.Code != "canceled" || svc.terminalReq.Error.Message != "stopped" {
+		t.Fatalf("terminal request = %+v", svc.terminalReq)
+	}
+	// A classified runtime failure reaches the worker as a stop error frame.
+	svc.runtimeErr = &FrameError{Code: agentprotocol.CodeBudgetExhausted, Message: "no budget"}
+	_, out = doFrame(t, h, http.MethodPost, cases[0].path, "good-token", cases[0].frame)
+	if out["type"] != "error" || out["code"] != "budget_exhausted" || out["class"] != "stop" {
+		t.Fatalf("model-step classified error = %v", out)
 	}
 }

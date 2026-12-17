@@ -3,9 +3,11 @@ package workerhttp
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,5 +226,179 @@ func TestStoreControlWriteGateRejectsWrongWorkerRunAndTerminalState(t *testing.T
 	result, err := ctrl.Cancel(ctx, "worker-1", lease, "late")
 	if err != nil || result.Status != "terminal" {
 		t.Fatalf("cancel after terminal: %+v %v", result, err)
+	}
+}
+
+type recordingModelRunner struct {
+	calls int
+	in    ModelStepInput
+	out   ModelStepOutput
+	err   error
+}
+
+func (r *recordingModelRunner) ModelStep(_ context.Context, in ModelStepInput) (ModelStepOutput, error) {
+	r.calls++
+	r.in = in
+	if r.err != nil {
+		return ModelStepOutput{}, r.err
+	}
+	return r.out, nil
+}
+
+func newRuntimeControl(t *testing.T, now time.Time) (*StoreControl, *fakeControlTasks, *store.S, Lease) {
+	t.Helper()
+	ctrl, fake, st := newStoreControl(t, now)
+	ctx := context.Background()
+	if err := st.CreateRun(ctx, store.Run{ID: "run_rt", SessionID: "sess_rt", UserID: "alice",
+		ScopeType: "drama", ScopeID: "w1", DefinitionID: "def_test", DefinitionVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveRunSnapshot(ctx, "alice", "run_rt",
+		`{"run_id":"run_rt","session_id":"sess_rt","owner_user_id":"alice","model":{"id":"model_a","context_window":8192,"max_output_tokens":512}}`); err != nil {
+		t.Fatal(err)
+	}
+	expires := now.Add(time.Minute)
+	fake.claim = taskapi.Claim{
+		Lease: taskapi.Lease{TaskID: "task_rt", WorkerID: "worker-1", UserID: "alice", Epoch: 2,
+			ExpiresAt: expires, TargetKind: "agent", TargetID: "alice"},
+		Task: taskapi.ExecutionTask{TaskID: "task_rt", ConsumerKind: "agent", Capability: "agent.run",
+			TaskType: "agent_run", BusinessRef: "run_rt", TargetKind: "agent", TargetID: "alice"},
+	}
+	if _, err := ctrl.Claim(ctx, "worker-1", 2); err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	fake.fenceLease = taskapi.Lease{TaskID: "task_rt", WorkerID: "worker-1", UserID: "alice", Epoch: 2,
+		ExpiresAt: expires, TargetKind: "agent", TargetID: "alice"}
+	return ctrl, fake, st, Lease{RunID: "run_rt", LeaseID: "task_rt", Fence: 2}
+}
+
+func TestStoreControlModelStepUsesFrozenModelAndValidatesRequest(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 17, 6, 0, 0, 0, time.UTC)
+	ctrl, _, st, lease := newRuntimeControl(t, now)
+	runner := &recordingModelRunner{out: ModelStepOutput{StepID: "step_1", Text: "hello",
+		Usage: ModelUsage{InputTokens: 5, OutputTokens: 2}, StopReason: "stop", CostMicrocredits: 12}}
+	ctrl.modelSteps = runner
+	raw := json.RawMessage(`{"messages":[{"role":"user","content":"hi"}]}`)
+	res, err := ctrl.ModelStep(ctx, "worker-1", ModelStepRequest{Lease: lease, StepID: "step_1", StepIndex: 0, Request: raw})
+	if err != nil {
+		t.Fatalf("ModelStep: %v", err)
+	}
+	if res.StepID != "step_1" || res.Status != "completed" || res.Text != "hello" ||
+		res.Usage.InputTokens != 5 || res.Usage.OutputTokens != 2 || res.StopReason != "stop" ||
+		res.CostMicrocredits != 12 || len(res.ToolCalls) != 0 {
+		t.Fatalf("model-step result = %+v", res)
+	}
+	if runner.calls != 1 || runner.in.OwnerUserID != "alice" || runner.in.RunID != "run_rt" ||
+		runner.in.WorkerID != "worker-1" || runner.in.ModelID != "model_a" || runner.in.MaxOutputTokens != 512 ||
+		runner.in.StepID != "step_1" || runner.in.StepIndex != 0 {
+		t.Fatalf("runner input = %+v calls=%d", runner.in, runner.calls)
+	}
+	if !strings.Contains(string(runner.in.RequestJSON), `"max_output_tokens":512`) {
+		t.Fatalf("frozen max output was not injected into the canonical request: %s", runner.in.RequestJSON)
+	}
+	// Requested max output above the frozen snapshot limit is refused before
+	// any runner/Task/provider work.
+	tooBig := json.RawMessage(`{"messages":[{"role":"user","content":"hi"}],"max_output_tokens":513}`)
+	if _, err := ctrl.ModelStep(ctx, "worker-1", ModelStepRequest{Lease: lease, StepID: "step_2", StepIndex: 1, Request: tooBig}); !isFrameError(err, agentprotocol.CodeInvalidValue) {
+		t.Fatalf("over-limit max_output_tokens: %v", err)
+	}
+	if runner.calls != 1 {
+		t.Fatalf("rejected request reached the runner: %d", runner.calls)
+	}
+	// The frozen tools list is part of the canonical request passed to the
+	// model port (tool-call execution itself belongs to the R09 tool port).
+	withTools := json.RawMessage(`{"messages":[{"role":"user","content":"hi"}],"tools":["critique.report.read"]}`)
+	runner.out.StepID = "step_3"
+	if _, err := ctrl.ModelStep(ctx, "worker-1", ModelStepRequest{Lease: lease, StepID: "step_3", StepIndex: 2, Request: withTools}); err != nil {
+		t.Fatalf("tool-name request canonicalization: %v", err)
+	}
+	if runner.calls != 2 || !strings.Contains(string(runner.in.RequestJSON), `"tools":["critique.report.read"]`) {
+		t.Fatalf("tools were not preserved in the canonical request: calls=%d %s", runner.calls, runner.in.RequestJSON)
+	}
+	stale := lease
+	stale.Fence = 1
+	if _, err := ctrl.ModelStep(ctx, "worker-1", ModelStepRequest{Lease: stale, StepID: "step_4", StepIndex: 3, Request: raw}); !isFrameError(err, agentprotocol.CodeLeaseLost) {
+		t.Fatalf("stale lease model-step: %v", err)
+	}
+	if err := st.FinishRun(ctx, "alice", "run_rt", "succeeded"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.ModelStep(ctx, "worker-1", ModelStepRequest{Lease: lease, StepID: "step_5", StepIndex: 4, Request: raw}); !isFrameError(err, agentprotocol.CodeLeaseLost) {
+		t.Fatalf("model-step after terminal: %v", err)
+	}
+	if runner.calls != 2 {
+		t.Fatalf("terminal/stale requests reached the runner: %d", runner.calls)
+	}
+}
+
+func isFrameError(err error, code string) bool {
+	var fe *FrameError
+	return errors.As(err, &fe) && fe.Code == code
+}
+
+func TestStoreControlTerminalEventsCompactionPersist(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 17, 6, 0, 0, 0, time.UTC)
+	ctrl, _, st, lease := newRuntimeControl(t, now)
+	events := []store.WorkerEvent{{EventID: "evt_1", Kind: "text_delta", Text: "hi"}}
+	ev, err := ctrl.Events(ctx, "worker-1", EventsRequest{Lease: lease, Events: events})
+	if err != nil || ev.Accepted != 1 || ev.LatestSeq != 2 { // seq 1 is the control_task association
+		t.Fatalf("Events: %+v %v", ev, err)
+	}
+	if got, _ := st.GetRun(ctx, "alice", "run_rt"); got.ConfirmedSeq != 2 || got.LatestSeq != 2 {
+		t.Fatalf("confirmed/latest after events = %+v", got)
+	}
+	if replay, err := ctrl.Events(ctx, "worker-1", EventsRequest{Lease: lease, Events: events}); err != nil || replay.Accepted != 1 || replay.LatestSeq != 2 {
+		t.Fatalf("event replay: %+v %v", replay, err)
+	}
+	cmp := CompactionRequest{Lease: lease, CompactionID: "cmp_1", Reason: "manual",
+		Checkpoint: CompactionCheckpoint{Summary: "short", ReplacesThroughIndex: 2, TokensBefore: 100, TokensAfter: 20}}
+	cr, err := ctrl.Compaction(ctx, "worker-1", cmp)
+	if err != nil || cr.Status != "accepted" || cr.CheckpointID != "cmp_1" || cr.CompactionID != "cmp_1" {
+		t.Fatalf("Compaction: %+v %v", cr, err)
+	}
+	cmp.Checkpoint.Summary = "changed"
+	if stale, err := ctrl.Compaction(ctx, "worker-1", cmp); err != nil || stale.Status != "stale" || stale.CheckpointID != "" {
+		t.Fatalf("stale compaction: %+v %v", stale, err)
+	}
+	if cp, ok, _ := st.GetRunCheckpoint(ctx, "alice", "run_rt"); !ok || cp.CheckpointID != "cmp_1" || cp.Summary != "short" {
+		t.Fatalf("checkpoint after stale attempt = %+v ok=%v", cp, ok)
+	}
+	// Advance confirmed_seq via a new accepted event before a newer checkpoint.
+	if _, err := ctrl.Events(ctx, "worker-1", EventsRequest{Lease: lease, Events: []store.WorkerEvent{{EventID: "evt_2", Kind: "status", Status: "running"}}}); err != nil {
+		t.Fatal(err)
+	}
+	cmp2 := CompactionRequest{Lease: lease, CompactionID: "cmp_2", Reason: "overflow",
+		Checkpoint: CompactionCheckpoint{Summary: "new", ReplacesThroughIndex: 4, TokensBefore: 120, TokensAfter: 30}}
+	if cr, err := ctrl.Compaction(ctx, "worker-1", cmp2); err != nil || cr.Status != "accepted" || cr.CheckpointID != "cmp_2" {
+		t.Fatalf("second compaction: %+v %v", cr, err)
+	}
+	term := TerminalRequest{Lease: lease, Status: "failed", FinalText: "partial",
+		Error: &TerminalErr{Code: agentprotocol.CodeInternal, Message: "boom", Retryable: true},
+		Usage: &TerminalUse{InputTokens: 10, OutputTokens: 3, CachedTokens: 1, CacheWriteTokens: 2}}
+	tr, err := ctrl.Terminal(ctx, "worker-1", term)
+	if err != nil || tr.Status != "failed" || tr.Duplicate {
+		t.Fatalf("Terminal: %+v %v", tr, err)
+	}
+	got, _ := st.GetRun(ctx, "alice", "run_rt")
+	if got.Status != "failed" || got.ErrorCode != agentprotocol.CodeInternal || got.ErrorMessage != "boom" ||
+		!got.ErrorRetryable || got.CompletedAt == nil {
+		t.Fatalf("terminal run = %+v", got)
+	}
+	if tr2, err := ctrl.Terminal(ctx, "worker-1", term); err != nil || !tr2.Duplicate || tr2.Status != "failed" {
+		t.Fatalf("duplicate terminal: %+v %v", tr2, err)
+	}
+	conflict := term
+	conflict.Status = "succeeded"
+	conflict.Error = nil
+	if _, err := ctrl.Terminal(ctx, "worker-1", conflict); !isFrameError(err, agentprotocol.CodeLeaseLost) {
+		t.Fatalf("conflicting terminal: %v", err)
+	}
+	if _, err := ctrl.Events(ctx, "worker-1", EventsRequest{Lease: lease, Events: events}); !isFrameError(err, agentprotocol.CodeLeaseLost) {
+		t.Fatalf("events after terminal: %v", err)
+	}
+	if _, err := ctrl.Compaction(ctx, "worker-1", cmp2); !isFrameError(err, agentprotocol.CodeLeaseLost) {
+		t.Fatalf("compaction after terminal: %v", err)
 	}
 }

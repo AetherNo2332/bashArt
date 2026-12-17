@@ -50,8 +50,12 @@ func AttachAgent(p *Platform, deps PlatformDeps, authenticate func(ctx context.C
 	if err != nil {
 		return nil, fmt.Errorf("assembly: agent task leases: %w", err)
 	}
+	modelSteps, err := newAgentModelStepRunner(p.Workbench)
+	if err != nil {
+		return nil, fmt.Errorf("assembly: agent model-step runner: %w", err)
+	}
 	control, err := workerhttp.NewStoreControl(workerhttp.StoreControlDeps{
-		Store: st, Leases: leases, LeaseTTL: 2 * time.Minute,
+		Store: st, Leases: leases, LeaseTTL: 2 * time.Minute, ModelSteps: modelSteps,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("assembly: agent control: %w", err)

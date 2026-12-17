@@ -31,6 +31,7 @@ var (
 	ErrApprovalDenied   = errors.New("agent/store: approval denied")
 	ErrApprovalExpired  = errors.New("agent/store: approval expired")
 	ErrApprovalMismatch = errors.New("agent/store: approval binding mismatch")
+	ErrDuplicateEvent   = errors.New("agent/store: worker event id reused with different content")
 )
 
 // Deps is the complete agent store dependency statement.

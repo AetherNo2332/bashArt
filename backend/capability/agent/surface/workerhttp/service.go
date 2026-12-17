@@ -17,18 +17,20 @@ import (
 
 // StoreControlDeps is the trusted control-service dependency statement.
 type StoreControlDeps struct {
-	Store    *store.S
-	Leases   *tasklease.T
-	LeaseTTL time.Duration
+	Store      *store.S
+	Leases     *tasklease.T
+	LeaseTTL   time.Duration
+	ModelSteps ModelStepRunner
 }
 
 // StoreControl is the real Service behind the internal-agent HTTP surface: it
 // uses Task's scoped claim/renew/fence through tasklease and the agent store for
 // run snapshots/cancel.
 type StoreControl struct {
-	store  *store.S
-	leases *tasklease.T
-	ttl    time.Duration
+	store      *store.S
+	leases     *tasklease.T
+	ttl        time.Duration
+	modelSteps ModelStepRunner
 }
 
 // NewStoreControl validates the dependencies (fail closed on nil).
@@ -36,7 +38,7 @@ func NewStoreControl(deps StoreControlDeps) (*StoreControl, error) {
 	if deps.Store == nil || deps.Leases == nil || deps.LeaseTTL <= 0 {
 		return nil, errors.New("agent/workerhttp: Store, Leases and a positive LeaseTTL are required")
 	}
-	return &StoreControl{store: deps.Store, leases: deps.Leases, ttl: deps.LeaseTTL}, nil
+	return &StoreControl{store: deps.Store, leases: deps.Leases, ttl: deps.LeaseTTL, modelSteps: deps.ModelSteps}, nil
 }
 
 var _ Service = (*StoreControl)(nil)

@@ -287,24 +287,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isWriteFrame(wantType) {
-		var req leaseRequest
-		if err := json.Unmarshal(body, &req); err != nil {
-			writeError(w, agentprotocol.CodeInvalidFrame, "invalid write frame")
-			return
-		}
-		guard, ok := h.service.(WriteGuard)
-		if !ok {
-			writeError(w, agentprotocol.CodeInternal, "write frame is not enabled by this control service")
-			return
-		}
-		if err := guard.GuardWrite(ctx, workerID, req.Lease); err != nil {
-			h.fail(w, err)
-			return
-		}
-		// The lease, owner, Run and terminal state passed the gate, but the
-		// capability itself (billing/tool execution/compaction/terminal apply)
-		// is not wired yet. Never report a fabricated success frame.
-		writeError(w, agentprotocol.CodeInternal, "write capability is not implemented by this control service")
+		h.serveWriteFrame(w, ctx, workerID, wantType, body)
 		return
 	}
 	var req leaseRequest
