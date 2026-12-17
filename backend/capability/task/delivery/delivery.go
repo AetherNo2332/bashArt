@@ -122,6 +122,7 @@ func completionOf(snapshot api.TaskSnapshot) api.Completion {
 	}
 	completion := api.Completion{
 		Status: status, Error: snapshot.Execution.Error, Resources: snapshot.Resources,
+		OwnerUserID: snapshot.UserID, BusinessRef: snapshot.BusinessRef,
 	}
 	if len(snapshot.Result) > 0 {
 		completion.ResultJSON = string(snapshot.Result)

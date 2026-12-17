@@ -205,7 +205,12 @@ const (
 	FROM asset_versions WHERE asset_id = ? AND version = ?`
 
 	selectAssetVersionByIDSQL = `SELECT id, asset_id, version, resource_id, created_at
-	FROM asset_versions WHERE id = ?`
+FROM asset_versions WHERE id = ?`
+
+	selectAssetVersionByResourceSQL = `SELECT av.id, av.asset_id, av.version, av.resource_id, av.created_at
+FROM asset_versions av JOIN assets a ON a.id = av.asset_id
+WHERE av.resource_id = ? AND a.owner_user_id = ?
+ORDER BY av.created_at ASC, av.id ASC LIMIT 1`
 
 	nextAssetVersionSQL = `SELECT COALESCE(MAX(version), 0) FROM asset_versions WHERE asset_id = ?`
 

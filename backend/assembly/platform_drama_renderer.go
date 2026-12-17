@@ -3,7 +3,6 @@ package assembly
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"strings"
 
 	assetsapi "bashart/backend/capability/assets/api"
-	"bashart/backend/foundation/sqltext"
 	dramaapi "bashart/backend/modules/drama/api"
 )
 
@@ -27,13 +25,12 @@ type platformDramaRenderer struct {
 		PutBytes(ctx context.Context, request assetsapi.UploadRequest, data []byte) (assetsapi.Resource, error)
 		Create(ctx context.Context, ownerUserID, folderID, name, kind string) (assetsapi.Asset, error)
 		AddVersion(ctx context.Context, ownerUserID, assetID, resourceID string) (assetsapi.AssetVersion, error)
+		AssetVersionByResource(ctx context.Context, ownerUserID, resourceID string) (assetsapi.AssetVersion, error)
 	}
 	local interface {
 		Read(ctx context.Context, path string) ([]byte, error)
 	}
-	db      *sql.DB
-	dialect string
-	ffmpeg  string
+	ffmpeg string
 }
 
 func dramaRenderDimensions(aspect string) (int, int) {
@@ -54,20 +51,12 @@ func dramaRenderDimensions(aspect string) (int, int) {
 }
 
 func (r *platformDramaRenderer) linkedAsset(ctx context.Context, ownerUserID, resourceID, name string) (assetsapi.AssetVersion, error) {
-	if r.db != nil {
-		query := sqltext.Rebind(`SELECT av.asset_id, av.version, av.id, av.resource_id
-FROM asset_versions av JOIN assets a ON a.id = av.asset_id
-WHERE av.resource_id = ? AND a.owner_user_id = ?
-ORDER BY av.created_at ASC, av.id ASC LIMIT 1`, r.dialect)
-		var assetID, versionID, linkedResource string
-		var version int32
-		err := r.db.QueryRowContext(ctx, query, resourceID, ownerUserID).Scan(&assetID, &version, &versionID, &linkedResource)
-		if err == nil {
-			return assetsapi.AssetVersion{ID: versionID, AssetID: assetID, Version: version, ResourceID: linkedResource}, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return assetsapi.AssetVersion{}, err
-		}
+	version, err := r.assets.AssetVersionByResource(ctx, ownerUserID, resourceID)
+	if err == nil {
+		return version, nil
+	}
+	if !errors.Is(err, assetsapi.ErrNotFound) {
+		return assetsapi.AssetVersion{}, err
 	}
 	asset, err := r.assets.Create(ctx, ownerUserID, "", name, "video")
 	if err != nil {

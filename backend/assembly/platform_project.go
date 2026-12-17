@@ -2,7 +2,6 @@ package assembly
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 
 	assetsapi "bashart/backend/capability/assets/api"
@@ -10,7 +9,6 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
-	"bashart/backend/foundation/sqltext"
 	"bashart/backend/modules/drama"
 	dramaapi "bashart/backend/modules/drama/api"
 	projectapi "bashart/backend/modules/project/api"
@@ -63,34 +61,18 @@ func (r *platformProjectReferences) Release(ctx context.Context, ref projectapi.
 	return r.assets.ReleaseAssetReference(ctx, ref.OwnerUserID, ref.RefID)
 }
 
-// platformProjectOccupancyConservative reports every source as unknown. This is
-// deliberate: no project may be physically deleted while its cross-domain
-// occupancy cannot be proved clear, and Canvas is outside this milestone.
-type platformProjectOccupancyConservative struct{}
-
-func (platformProjectOccupancyConservative) Check(_ context.Context, projectID string) (projectapi.OccupancyReport, error) {
-	return projectapi.OccupancyReport{Sources: []projectapi.SourceOccupancy{
-		{Source: projectapi.SourceTask, State: projectapi.OccupancyUnknown, Detail: "no owner-scoped project task query is wired"},
-		{Source: projectapi.SourcePendingDispatch, State: projectapi.OccupancyUnknown, Detail: "pending dispatch query is not wired"},
-		{Source: projectapi.SourceRelated, State: projectapi.OccupancyUnknown, Detail: "related-domain occupancy is not wired"},
-		{Source: projectapi.SourceCanvas, State: projectapi.OccupancyUnknown, Detail: "Canvas is outside this milestone"},
-	}}, nil
-}
-
 // platformProjectOccupancy answers the sources that can be proven today from
 // their owning APIs. A task targeted at the project is a real in-flight answer;
 // Drama works bound to the project are the real related-content answer. Pending
 // dispatch and Canvas still have no proof port in this milestone and remain
 // unknown, so deletion continues to fail closed rather than guessing clear.
 type platformProjectOccupancy struct {
-	db       *sql.DB
-	dialect  string
 	identity *identity.Module
 	tasks    *task.Module
 	drama    *drama.Module
 }
 
-func (o *platformProjectOccupancy) Check(ctx context.Context, projectID string) (projectapi.OccupancyReport, error) {
+func (o *platformProjectOccupancy) Check(ctx context.Context, ownerUserID, projectID string) (projectapi.OccupancyReport, error) {
 	taskSource := projectapi.SourceOccupancy{
 		Source: projectapi.SourceTask, State: projectapi.OccupancyUnknown,
 		Detail: "owner-scoped task occupancy could not be resolved",
@@ -108,12 +90,7 @@ func (o *platformProjectOccupancy) Check(ctx context.Context, projectID string) 
 		Detail: "Canvas is outside this milestone",
 	}
 	report := projectapi.OccupancyReport{Sources: []projectapi.SourceOccupancy{taskSource, pendingSource, relatedSource, canvasSource}}
-	if o == nil || o.db == nil {
-		return report, nil
-	}
-	var ownerUserID string
-	ownerQuery := sqltext.Rebind(`SELECT owner_user_id FROM project_projects WHERE id = ?`, o.dialect)
-	if err := o.db.QueryRowContext(ctx, ownerQuery, projectID).Scan(&ownerUserID); err != nil || ownerUserID == "" {
+	if o == nil || ownerUserID == "" || projectID == "" {
 		return report, nil
 	}
 	if o.identity != nil && o.tasks != nil {

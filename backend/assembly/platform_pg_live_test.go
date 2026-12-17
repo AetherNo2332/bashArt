@@ -5,17 +5,19 @@ package assembly
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"testing"
 	"time"
 
 	assetsapi "bashart/backend/capability/assets/api"
+	assetsstore "bashart/backend/capability/assets/store"
 	"bashart/backend/migrations"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-type pgPlatformCatalog struct{}
+type pgPlatformCatalog struct{ store *assetsstore.S }
 
 func (pgPlatformCatalog) Create(context.Context, string, string, string, string) (assetsapi.Asset, error) {
 	return assetsapi.Asset{}, os.ErrInvalid
@@ -26,10 +28,16 @@ func (pgPlatformCatalog) AddVersion(context.Context, string, string, string) (as
 func (pgPlatformCatalog) Resource(context.Context, string, string) (assetsapi.Resource, error) {
 	return assetsapi.Resource{ID: "pg-res-1", DurationMillis: 321}, nil
 }
+func (pgPlatformCatalog) PutBytes(context.Context, assetsapi.UploadRequest, []byte) (assetsapi.Resource, error) {
+	return assetsapi.Resource{}, os.ErrInvalid
+}
+func (c pgPlatformCatalog) AssetVersionByResource(ctx context.Context, ownerUserID, resourceID string) (assetsapi.AssetVersion, error) {
+	return c.store.AssetVersionByResource(ctx, ownerUserID, resourceID)
+}
 
-// TestPG_Live_PlatformAdapterQueries exercises the three PostgreSQL queries
-// added by the master adapters: task delivery routing identity, generated
-// output asset linkage and renderer asset linkage.
+// TestPG_Live_PlatformAdapterQueries exercises the PostgreSQL owner-scoped
+// assets lookup that replaced the master adapters' cross-table reads for task
+// outputs and rendered cuts.
 func TestPG_Live_PlatformAdapterQueries(t *testing.T) {
 	ctx := context.Background()
 	dsn := os.Getenv("BASHART_TEST_PG_DSN")
@@ -54,23 +62,24 @@ VALUES ('pg-asset-1', 'pg-owner', '', 'PG asset', 'video', 'active', $1, $1)`, s
 VALUES ('pg-assetv-1', 'pg-asset-1', 1, 'pg-res-1', $1)`, stamp); err != nil {
 		t.Fatalf("insert asset version: %v", err)
 	}
-	linked, duration, err := (&platformDramaTasks{db: db, dialect: "postgres", catalog: pgPlatformCatalog{}}).
+	catalogStore, err := assetsstore.New(assetsstore.Deps{
+		DB: assetsstore.WrapSQL(db), Dialect: assetsstore.Postgres, Now: time.Now,
+	})
+	if err != nil {
+		t.Fatalf("assets store: %v", err)
+	}
+	catalog := pgPlatformCatalog{store: catalogStore}
+	linked, duration, err := (&platformDramaTasks{catalog: catalog}).
 		attachGeneratedAsset(ctx, "pg-owner", "pg-res-1", "video")
 	if err != nil || linked.AssetID != "pg-asset-1" || linked.Version != 1 || linked.ResourceID != "pg-res-1" || duration != 321 {
 		t.Fatalf("PostgreSQL generated asset lookup = %+v duration=%d err=%v", linked, duration, err)
 	}
-	renderer := &platformDramaRenderer{db: db, dialect: "postgres"}
+	renderer := &platformDramaRenderer{assets: catalog}
 	renderLinked, err := renderer.linkedAsset(ctx, "pg-owner", "pg-res-1", "PG render")
 	if err != nil || renderLinked.AssetID != "pg-asset-1" || renderLinked.Version != 1 {
 		t.Fatalf("PostgreSQL renderer asset lookup = %+v err=%v", renderLinked, err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO tasks
-(id, owner_kind, user_id, target_kind, target_id, consumer_kind, grant_id, business_ref, type, status, created_at, updated_at)
-VALUES ('pg-task-1', 'user', 'pg-owner', 'drama', 'pg-owner', 'drama', 'grant-1', 'pg-work-1', 'drama', 'queued', $1, $1)`, stamp); err != nil {
-		t.Fatalf("insert task: %v", err)
-	}
-	owner, workID, err := platformTaskOwnerAndRef(ctx, db, "postgres", "pg-task-1")
-	if err != nil || owner != "pg-owner" || workID != "pg-work-1" {
-		t.Fatalf("PostgreSQL delivery routing lookup owner=%q ref=%q err=%v", owner, workID, err)
+	if _, err := catalogStore.AssetVersionByResource(ctx, "pg-other-owner", "pg-res-1"); !errors.Is(err, assetsapi.ErrNotFound) {
+		t.Fatalf("PostgreSQL foreign-owner version lookup error = %v, want ErrNotFound", err)
 	}
 }

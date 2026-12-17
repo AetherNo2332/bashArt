@@ -249,7 +249,7 @@ func (m *Module) DeleteProject(ctx context.Context, principal api.Principal, pro
 		release()
 		return fmt.Errorf("%w: project still has %d pending asset reference releases; retry them first", api.ErrInUse, counts.PendingReleases)
 	}
-	report, err := m.occupancy.Check(ctx, id)
+	report, err := m.occupancy.Check(ctx, principal.UserID, id)
 	if err != nil {
 		release()
 		return fmt.Errorf("%w: occupancy check failed: %v", api.ErrUndecidable, err)

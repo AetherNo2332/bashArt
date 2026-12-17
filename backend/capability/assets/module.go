@@ -436,6 +436,21 @@ func (m *Module) Pin(ctx context.Context, ownerUserID, assetID string, version i
 	return m.catalog.Pin(ctx, ownerUserID, assetID, version)
 }
 
+// AssetVersionByResource returns the owner's earliest catalog version linked to
+// a stored resource. It is the narrow read seam for consumers that only hold a
+// produced task resource id; a foreign or unlinked resource is ErrNotFound.
+func (m *Module) AssetVersionByResource(ctx context.Context, ownerUserID, resourceID string) (api.AssetVersion, error) {
+	ownerUserID, resourceID = strings.TrimSpace(ownerUserID), strings.TrimSpace(resourceID)
+	if ownerUserID == "" || resourceID == "" {
+		return api.AssetVersion{}, fmt.Errorf("%w: owner_user_id and resource_id are required", api.ErrInvalidInput)
+	}
+	version, err := m.store.AssetVersionByResource(ctx, ownerUserID, resourceID)
+	if err != nil {
+		return api.AssetVersion{}, storeError(err)
+	}
+	return version, nil
+}
+
 // CreateFolder registers one catalog folder of ownerUserID. A parent folder must
 // exist and belong to the same owner; a foreign parent is reported as missing.
 func (m *Module) CreateFolder(ctx context.Context, ownerUserID, parentID, name string) (api.AssetFolder, error) {

@@ -679,6 +679,32 @@ func (f *Fake) AssetVersionByID(_ context.Context, versionID string) (api.AssetV
 	return version, nil
 }
 
+// AssetVersionByResource reads the earliest owner-scoped version linked to a
+// resource. A foreign asset owner is indistinguishable from no link.
+func (f *Fake) AssetVersionByResource(_ context.Context, ownerUserID, resourceID string) (api.AssetVersion, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var best *api.AssetVersion
+	for _, version := range f.Versions {
+		if version.ResourceID != resourceID {
+			continue
+		}
+		asset, ok := f.Assets[version.AssetID]
+		if !ok || asset.OwnerUserID != ownerUserID {
+			continue
+		}
+		candidate := version
+		if best == nil || candidate.CreatedAt.Before(best.CreatedAt) ||
+			(candidate.CreatedAt.Equal(best.CreatedAt) && candidate.ID < best.ID) {
+			best = &candidate
+		}
+	}
+	if best == nil {
+		return api.AssetVersion{}, api.ErrNotFound
+	}
+	return *best, nil
+}
+
 // NextAssetVersion returns the current maximum version number of an asset.
 func (f *Fake) NextAssetVersion(_ context.Context, assetID string) (int32, error) {
 	f.mu.Lock()

@@ -108,7 +108,7 @@ type fakeOccupancy struct {
 	calls  int
 }
 
-func (f *fakeOccupancy) Check(_ context.Context, _ string) (api.OccupancyReport, error) {
+func (f *fakeOccupancy) Check(_ context.Context, _, _ string) (api.OccupancyReport, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++

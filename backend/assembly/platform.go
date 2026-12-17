@@ -109,7 +109,7 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	if err != nil {
 		return nil, fmt.Errorf("platform: project store: %w", err)
 	}
-	occupancy := &platformProjectOccupancy{db: db, dialect: dialect, identity: slice1.Identity, tasks: wb.Task}
+	occupancy := &platformProjectOccupancy{identity: slice1.Identity, tasks: wb.Task}
 	projectModule, err := project.New(projectapi.Deps{
 		Store: projectSQL, Assets: &platformProjectAssets{assets: slice1.Assets},
 		References: &platformProjectReferences{assets: slice1.Assets},
@@ -169,7 +169,7 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 		Projects: &platformDramaProjects{identity: slice1.Identity, gate: projectModule},
 		Tasks: &platformDramaTasks{
 			identity: slice1.Identity, tasks: wb.Task, models: wb.LogicalModel, preferred: deps.DramaModels,
-			db: db, dialect: dialect, catalog: slice1.Assets,
+			catalog: slice1.Assets,
 		},
 		Billing: &platformDramaBilling{billing: slice1.Billing},
 		Wallet:  &platformDramaWallet{billing: slice1.Billing},
@@ -177,7 +177,7 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 		Media:   &platformDramaMedia{assets: slice1.Assets},
 		Renderer: &platformDramaRenderer{
 			assets: slice1.Assets, local: deps.Workbench.Slice1.Assets.Local,
-			db: db, dialect: dialect, ffmpeg: deps.DramaFFmpeg,
+			ffmpeg: deps.DramaFFmpeg,
 		},
 		Packager: &platformDramaPackager{assets: slice1.Assets, local: deps.Workbench.Slice1.Assets.Local},
 		Now:      now, NewID: newID,
@@ -201,12 +201,12 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 
 	if _, exists := taskSinks["critique"]; !exists {
 		taskSinks["critique"] = &platformCritiqueDeliverySink{
-			db: db, dialect: dialect, identity: slice1.Identity, critique: critiqueModule,
+			identity: slice1.Identity, critique: critiqueModule,
 		}
 	}
 	if _, exists := taskSinks["drama"]; !exists {
 		taskSinks["drama"] = &platformDramaDeliverySink{
-			db: db, dialect: dialect, identity: slice1.Identity, drama: dramaModule,
+			identity: slice1.Identity, drama: dramaModule,
 		}
 	}
 	p := &Platform{

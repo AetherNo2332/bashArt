@@ -802,6 +802,12 @@ func (s *S) AssetVersionByID(ctx context.Context, versionID string) (api.AssetVe
 	return s.oneAssetVersion(ctx, selectAssetVersionByIDSQL, versionID)
 }
 
+// AssetVersionByResource returns the earliest owner-scoped version linking one
+// stored resource. A foreign owner is indistinguishable from no version.
+func (s *S) AssetVersionByResource(ctx context.Context, ownerUserID, resourceID string) (api.AssetVersion, error) {
+	return s.oneAssetVersion(ctx, selectAssetVersionByResourceSQL, resourceID, ownerUserID)
+}
+
 func (s *S) oneAssetVersion(ctx context.Context, statement string, args ...any) (api.AssetVersion, error) {
 	rows, err := s.rows(ctx, statement, args...)
 	if err != nil {

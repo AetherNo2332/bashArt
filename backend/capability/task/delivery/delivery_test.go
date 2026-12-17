@@ -63,7 +63,7 @@ func (r *fakeRouter) Deliver(_ context.Context, consumer, taskID string, complet
 func fixture() (*T, *fakeStore, *fakeRouter, time.Time) {
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	store := &fakeStore{claimable: true, due: []api.TaskSnapshot{{
-		ID: "task-1", ConsumerKind: "workbench",
+		ID: "task-1", UserID: "owner-1", ConsumerKind: "workbench", BusinessRef: "business-1",
 		Execution: api.Execution{Status: "succeeded", DeliveryState: "pending"},
 		Result:    json.RawMessage(`{"ok":true}`),
 		Resources: []api.Resource{{ID: "res-1", Kind: "image"}},
@@ -86,7 +86,8 @@ func TestDeliverPending_ClaimsDispatchesAndMarksDelivered(t *testing.T) {
 		t.Fatalf("router call = consumer %q task %q calls %d", router.lastConsumer, router.lastTaskID, router.calls)
 	}
 	if router.completion.Status != "succeeded" || router.completion.ResultJSON != `{"ok":true}` ||
-		len(router.completion.Resources) != 1 {
+		len(router.completion.Resources) != 1 || router.completion.OwnerUserID != "owner-1" ||
+		router.completion.BusinessRef != "business-1" {
 		t.Fatalf("completion = %+v", router.completion)
 	}
 	if len(store.delivered) != 1 || !store.deliveredAt[0].Equal(now) {

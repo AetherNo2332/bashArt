@@ -138,6 +138,11 @@ type Store interface {
 	Asset(ctx context.Context, assetID string) (Asset, error)
 	AssetVersion(ctx context.Context, assetID string, version int32) (AssetVersion, error)
 	AssetVersionByID(ctx context.Context, versionID string) (AssetVersion, error)
+	// AssetVersionByResource returns the earliest asset version of the owner
+	// that links this resource. Foreign owners and unlinked resources are not
+	// found. It exists for consumers that hold a task result resource id and
+	// need the catalog identity without reading asset tables themselves.
+	AssetVersionByResource(ctx context.Context, ownerUserID, resourceID string) (AssetVersion, error)
 	// NextAssetVersion returns the current maximum version number of an asset
 	// (0 when it has none); AddVersion inserts current + 1.
 	NextAssetVersion(ctx context.Context, assetID string) (int32, error)

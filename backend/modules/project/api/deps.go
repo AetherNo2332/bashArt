@@ -79,11 +79,13 @@ type AssetReferences interface {
 // owning domains' answers: task in-flight tasks, pending dispatch intents,
 // related content owned by other domains, and canvas references. Every required
 // source (task, pending_dispatch, related, canvas) must be present and clear;
-// anything else is undecidable. There is no empty implementation: when a source
-// cannot answer it reports unknown (or the assembly returns an error) and the
-// project is kept.
+// anything else is undecidable. The project supplies its trusted ownerUserID from
+// the authenticated delete principal so the assembly can query each owning
+// domain without reading another domain's table. There is no empty
+// implementation: when a source cannot answer it reports unknown (or the
+// assembly returns an error) and the project is kept.
 type Occupancy interface {
-	Check(ctx context.Context, projectID string) (OccupancyReport, error)
+	Check(ctx context.Context, ownerUserID, projectID string) (OccupancyReport, error)
 }
 
 // AccessGate is the administrator decision seam. Assembly adapts identity's

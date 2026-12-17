@@ -361,6 +361,11 @@ type Completion struct {
 	Error      string     `json:"error,omitempty"`
 	Usage      Usage      `json:"usage"`
 	Resources  []Resource `json:"resources,omitempty"`
+	// OwnerUserID and BusinessRef are the trusted routing identity rebuilt by
+	// Task from the durable snapshot at delivery time. Values on a caller's
+	// Completion are ignored; a registered ResultSink reads these facts only.
+	OwnerUserID string `json:"owner_user_id,omitempty"`
+	BusinessRef string `json:"business_ref,omitempty"`
 	// ProviderSucceeded records that the upstream call returned success even
 	// though the task ends failed (for example result persistence failed).
 	// ResultPersistenceFailed records that the result could not be stored.

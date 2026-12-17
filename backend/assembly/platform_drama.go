@@ -2,7 +2,6 @@ package assembly
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,7 +13,6 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
-	"bashart/backend/foundation/sqltext"
 	dramaapi "bashart/backend/modules/drama/api"
 	projectapi "bashart/backend/modules/project/api"
 )
@@ -133,12 +131,11 @@ type platformDramaTasks struct {
 	tasks     *task.Module
 	models    platformLogicalModelCatalog
 	preferred map[string]string
-	db        *sql.DB
-	dialect   string
 	catalog   interface {
 		Create(ctx context.Context, ownerUserID, folderID, name, kind string) (assetsapi.Asset, error)
 		AddVersion(ctx context.Context, ownerUserID, assetID, resourceID string) (assetsapi.AssetVersion, error)
 		Resource(ctx context.Context, userID, resourceID string) (assetsapi.Resource, error)
+		AssetVersionByResource(ctx context.Context, ownerUserID, resourceID string) (assetsapi.AssetVersion, error)
 	}
 	outputMu sync.Mutex
 }
@@ -329,21 +326,13 @@ func platformDramaMediaKind(kind string) bool {
 // through the assets capability's public write ports. The process mutex avoids
 // two local reconcile calls creating duplicate links for the same resource.
 func (t *platformDramaTasks) attachGeneratedAsset(ctx context.Context, ownerUserID, resourceID, kind string) (assetsapi.AssetVersion, int64, error) {
-	if t == nil || t.db == nil || t.catalog == nil || strings.TrimSpace(ownerUserID) == "" || strings.TrimSpace(resourceID) == "" {
+	if t == nil || t.catalog == nil || strings.TrimSpace(ownerUserID) == "" || strings.TrimSpace(resourceID) == "" {
 		return assetsapi.AssetVersion{}, 0, errors.New("generated asset linkage is not wired")
 	}
 	t.outputMu.Lock()
 	defer t.outputMu.Unlock()
-	query := sqltext.Rebind(`SELECT av.asset_id, av.version, av.id, av.resource_id, av.created_at
-FROM asset_versions av JOIN assets a ON a.id = av.asset_id
-WHERE av.resource_id = ? AND a.owner_user_id = ?
-ORDER BY av.created_at ASC, av.id ASC LIMIT 1`, t.dialect)
-	var assetID, versionID, linkedResource string
-	var versionNumber int32
-	var createdAt string
-	err := t.db.QueryRowContext(ctx, query, resourceID, ownerUserID).Scan(&assetID, &versionNumber, &versionID, &linkedResource, &createdAt)
-	var version assetsapi.AssetVersion
-	if errors.Is(err, sql.ErrNoRows) {
+	version, err := t.catalog.AssetVersionByResource(ctx, ownerUserID, resourceID)
+	if errors.Is(err, assetsapi.ErrNotFound) {
 		asset, createErr := t.catalog.Create(ctx, ownerUserID, "", "Task output "+resourceID, kind)
 		if createErr != nil {
 			return assetsapi.AssetVersion{}, 0, createErr
@@ -355,8 +344,6 @@ ORDER BY av.created_at ASC, av.id ASC LIMIT 1`, t.dialect)
 		version = created
 	} else if err != nil {
 		return assetsapi.AssetVersion{}, 0, err
-	} else {
-		version = assetsapi.AssetVersion{ID: versionID, AssetID: assetID, Version: versionNumber, ResourceID: linkedResource}
 	}
 	resource, err := t.catalog.Resource(ctx, ownerUserID, resourceID)
 	if err != nil {
