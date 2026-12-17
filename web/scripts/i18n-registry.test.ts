@@ -1,23 +1,52 @@
 import { describe, expect, test } from 'bun:test'
-import appZhCN from '../src/app/messages/zh-CN'
-import appEnUS from '../src/app/messages/en-US'
-import zhCN from '../src/features/canvas/messages/zh-CN'
-import enUS from '../src/features/canvas/messages/en-US'
+import { existsSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { MESSAGE_KEYS, localeChunks } from '../src/i18n/generated/registry'
 
-/** 源：业务域 messages + 装配层 app/messages，注册表必须正好等于两者并集。 */
-const sources = {
-  'zh-CN': { ...zhCN, ...appZhCN },
-  'en-US': { ...enUS, ...appEnUS },
-} as const
+/**
+ * 源：所有业务域 messages + 装配层 app/messages + app/auth-scene/messages。
+ * 从目录扫描派生，不手写域清单；注册表必须正好等于这些源文件的并集。
+ */
+type Table = Record<string, string>
+
+function collectSources(locale: string): string[] {
+  const srcRoot = join(import.meta.dir, '..', 'src')
+  const files: string[] = []
+  const featuresRoot = join(srcRoot, 'features')
+  if (existsSync(featuresRoot)) {
+    for (const name of readdirSync(featuresRoot)) {
+      const dir = join(featuresRoot, name)
+      if (!statSync(dir).isDirectory()) continue
+      const file = join(dir, 'messages', `${locale}.ts`)
+      if (existsSync(file)) files.push(file)
+    }
+  }
+  const appFile = join(srcRoot, 'app', 'messages', `${locale}.ts`)
+  if (existsSync(appFile)) files.push(appFile)
+  const authFile = join(srcRoot, 'app', 'auth-scene', 'messages', `${locale}.ts`)
+  if (existsSync(authFile)) files.push(authFile)
+  return files
+}
+
+async function loadSources(locale: string): Promise<Table> {
+  const merged: Table = {}
+  for (const file of collectSources(locale)) {
+    const mod = await import(file)
+    Object.assign(merged, mod.default as Table)
+  }
+  return merged
+}
 
 describe('文案注册表', () => {
-  test('两个 locale key 集合完全对齐（缺 key 由 codegen 拦）', () => {
-    expect(Object.keys(sources['en-US']).sort()).toEqual(Object.keys(sources['zh-CN']).sort())
+  test('两个 locale key 集合完全对齐（缺 key 由 codegen 拦）', async () => {
+    const zhCN = await loadSources('zh-CN')
+    const enUS = await loadSources('en-US')
+    expect(Object.keys(enUS).sort()).toEqual(Object.keys(zhCN).sort())
   })
 
-  test('生成 key 清单与实际文案一一对应，无幽灵 key', () => {
-    expect([...MESSAGE_KEYS].sort()).toEqual(Object.keys(sources['zh-CN']).sort())
+  test('生成 key 清单与实际文案一一对应，无幽灵 key', async () => {
+    const zhCN = await loadSources('zh-CN')
+    expect([...MESSAGE_KEYS].sort()).toEqual(Object.keys(zhCN).sort())
   })
 
   test('每个 locale 的域 chunk 都能加载出全量 key', async () => {
@@ -31,8 +60,9 @@ describe('文案注册表', () => {
     }
   })
 
-  test('不存在空文案', () => {
-    for (const [locale, table] of Object.entries(sources)) {
+  test('不存在空文案', async () => {
+    for (const locale of ['zh-CN', 'en-US']) {
+      const table = await loadSources(locale)
       for (const [key, value] of Object.entries(table)) {
         expect(value.length, `${locale} ${key}`).toBeGreaterThan(0)
       }

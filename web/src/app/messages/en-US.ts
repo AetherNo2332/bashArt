@@ -1,6 +1,21 @@
 const messages = {
+  'app.brand.name': 'bashArt',
+  'app.nav.label': 'Main navigation',
+  'app.nav.creation': 'Create',
   'app.nav.canvas': 'Canvas',
   'app.nav.assets': 'Assets',
+  'app.nav.tasks': 'Tasks',
+  'app.nav.workbench': 'Workbench',
+  'app.nav.drama': 'Drama',
+  'app.nav.ecommerce': 'E-commerce',
+  'app.nav.skills': 'Skills',
+  'app.nav.settings': 'Settings',
+  'app.nav.admin': 'Admin',
+  'app.route.auth': 'Sign in & sign up',
+  'app.route.welcome': 'Welcome',
+  'app.route.shareCanvas': 'Shared canvas',
+  'app.placeholder.title': 'Page placeholder',
+  'app.placeholder.body': 'This route is registered; page content arrives in a later batch.',
   'app.theme.label': 'Appearance',
   'app.theme.light': 'Light',
   'app.theme.dark': 'Dark',
@@ -10,7 +25,7 @@ const messages = {
   'app.error.routeBody': 'Refresh to retry; check the console if it keeps failing.',
   'app.notFound.title': 'Page not found',
   'app.notFound.body': 'This address has no matching page.',
-  'app.notFound.back': 'Back to canvas',
+  'app.notFound.back': 'Back to home',
 } as const
 
 export default messages

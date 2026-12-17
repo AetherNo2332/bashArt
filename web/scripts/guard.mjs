@@ -158,6 +158,7 @@ const LAYER_OF = [
   [/^features\/[^/]+\/(ui|hooks|model|api|messages)\//, 1],
   [/^features\/[^/]+\/index\.ts$/, () => 'index'],
   [/^app\/messages\//, () => 'messages'],
+  [/^app\/auth-scene\/messages\//, () => 'messages'],
 ]
 const layerOf = (rel) => {
   for (const [pattern, layer] of LAYER_OF) {
@@ -323,7 +324,7 @@ for (const file of files) {
   const featureMatch = rel.match(/^features\/([^/]+)\//)
   const inFeature = featureMatch !== null
   const featureName = featureMatch?.[1]
-  const isMessages = /^(?:features\/[^/]+\/messages|app\/messages)\//.test(rel)
+  const isMessages = /^(?:features\/[^/]+\/messages|app\/messages|app\/auth-scene\/messages)\//.test(rel)
   const isFacade = /^features\/[^/]+\/index\.ts$/.test(rel)
   const submodule = rel.match(/^features\/[^/]+\/([^/]+)\//)?.[1]
 

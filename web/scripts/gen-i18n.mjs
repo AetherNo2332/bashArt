@@ -57,6 +57,17 @@ function listSources() {
   if (existsSync(join(appDir, 'messages'))) {
     sources.push({ name: 'app', dir: appDir, importBase: '@/app/messages', label: 'app' })
   }
+  // auth-scene 是装配层场景（app/auth-scene/），不独立成域，但自带文案落点；
+  // 源名 `auth`：key 前缀 `auth.`，输出 chunk 仍按域共置、运行时按语言分发。
+  const authSceneDir = join(appDir, 'auth-scene')
+  if (existsSync(join(authSceneDir, 'messages'))) {
+    sources.push({
+      name: 'auth',
+      dir: authSceneDir,
+      importBase: '@/app/auth-scene/messages',
+      label: 'app/auth-scene',
+    })
+  }
   return sources
 }
 
@@ -64,7 +75,8 @@ function listMessagesFiles(featureDir) {
   const messagesDir = join(featureDir, 'messages')
   if (!existsSync(messagesDir)) return []
   return readdirSync(messagesDir)
-    .filter((name) => name.endsWith('.ts'))
+    // `index.ts` 是消息目录的再导出桶，不是语言表；语言文件仍按 `<locale>.ts` 严格校验。
+    .filter((name) => name.endsWith('.ts') && name !== 'index.ts')
     .map((name) => ({ locale: name.slice(0, -3), file: join(messagesDir, name) }))
 }
 

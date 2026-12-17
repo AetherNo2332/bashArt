@@ -23,10 +23,7 @@ export function NotFound() {
       <div className="max-w-md rounded-lg border border-line bg-surface p-6 text-center">
         <p className="text-heading font-medium text-fg">{t('app.notFound.title')}</p>
         <p className="mt-1 text-caption text-muted">{t('app.notFound.body')}</p>
-        <Link
-          to="/canvas/demo-canvas"
-          className="mt-4 inline-flex text-ui text-accent hover:text-accent-hover"
-        >
+        <Link to="/" className="mt-4 inline-flex text-ui text-accent hover:text-accent-hover">
           {t('app.notFound.back')}
         </Link>
       </div>
