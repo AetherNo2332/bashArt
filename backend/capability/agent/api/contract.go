@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/agent/api/dto"
+	"bashart/backend/foundation/toolapi"
 )
 
 // Sessions is the read/lifecycle facade of the unified agent panel. Every
@@ -51,6 +52,17 @@ type DefinitionResolver interface {
 type ResolveDefinitionRequest struct {
 	Scope        dto.ScopeRef
 	DefinitionID string
+	// Version pins one exact published definition version. Zero asks the
+	// resolver for the server's current default binding (first send only); an
+	// existing session/run always pins the version it froze.
+	Version int
+}
+
+// RunSkill is the exact skill version frozen into a run, never "latest".
+type RunSkill struct {
+	ID          string
+	Version     int
+	ContentHash string
 }
 
 // RunDefinition is the frozen, server-owned definition snapshot.
@@ -65,6 +77,14 @@ type RunDefinition struct {
 	MaxSteps            int
 	MaxTokensPerStep    int
 	MaxCostMicrocredits int64
+	// ModelContextWindow is the server-admitted input window of ModelID.
+	ModelContextWindow int
+	// Tools are the already scope-filtered specs the worker may disclose.
+	// ToolNames, when set, must be a subset of these names.
+	Tools []toolapi.Spec
+	// Skills are the frozen skill versions; SkillIDs, when set, name them as
+	// "<id>@v<n>".
+	Skills []RunSkill
 }
 
 // ScopeGate decides whether a scope is enabled for agent sessions. A disabled

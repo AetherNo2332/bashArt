@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	agentapi "bashart/backend/capability/agent/api"
 	agentstore "bashart/backend/capability/agent/store"
+	agenthttp "bashart/backend/capability/agent/surface/http"
 	"bashart/backend/capability/agent/surface/workerhttp"
 	"bashart/backend/capability/agent/tasklease"
 )
@@ -14,10 +16,12 @@ import (
 // AgentRuntime is the S4 wiring attached to the shared M1 platform graph: the
 // agent store, the Task lease adapter and the /internal-agent HTTP handler.
 type AgentRuntime struct {
-	Store      *agentstore.S
-	Leases     *tasklease.T
-	Handler    *workerhttp.Handler
-	Dispatcher *workerhttp.Dispatcher
+	Store       *agentstore.S
+	Leases      *tasklease.T
+	Handler     *workerhttp.Handler
+	Dispatcher  *workerhttp.Dispatcher
+	Send        *agenthttp.SendService
+	Definitions agentapi.DefinitionResolver
 }
 
 // AttachAgent builds the S4 agent runtime on the platform's existing DB, Task
@@ -57,15 +61,29 @@ func AttachAgent(p *Platform, deps PlatformDeps, authenticate func(ctx context.C
 		return nil, fmt.Errorf("assembly: agent HTTP: %w", err)
 	}
 	handler.Register(p.Routes)
+	catalog := p.AgentToolCatalog()
+	if catalog == nil {
+		return nil, errors.New("assembly: AttachAgent requires the assembled agent tool catalog")
+	}
+	definitions := newPlatformAgentDefinitionResolver(catalog, p.Workbench.LogicalModel)
+	scopes := newPlatformAgentScopeGate()
+	send, err := agenthttp.NewSend(agenthttp.SendDeps{
+		Store: st, Definitions: definitions, Scopes: scopes,
+		Authorizer: newPlatformAgentAuthorizer(p.Workbench.Slice1.Identity),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("assembly: agent message entry: %w", err)
+	}
 	dispatcher, err := workerhttp.NewDispatcher(workerhttp.DispatcherDeps{
-		Store: st, Now: sd.Now, NewID: sd.NewID,
+		Store: st, Definitions: definitions, Scopes: scopes, Now: sd.Now, NewID: sd.NewID,
 		TaskPrincipal:      p.Workbench.Slice1.Identity.TaskPrincipal,
 		SubmitControlLease: p.Workbench.Task.SubmitControlLease,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("assembly: agent dispatcher: %w", err)
 	}
-	return &AgentRuntime{Store: st, Leases: leases, Handler: handler, Dispatcher: dispatcher}, nil
+	return &AgentRuntime{Store: st, Leases: leases, Handler: handler, Dispatcher: dispatcher,
+		Send: send, Definitions: definitions}, nil
 }
 
 // RunDispatchLoop ticks the dispatcher on a fixed interval until ctx is done.

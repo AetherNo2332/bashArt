@@ -4,17 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	agentapi "bashart/backend/capability/agent/api"
+	"bashart/backend/capability/agent/api/dto"
+	"bashart/backend/capability/agent/snapshot"
 	"bashart/backend/capability/agent/store"
 	identityapi "bashart/backend/capability/identity/api"
 	taskapi "bashart/backend/capability/task/api"
 )
 
 // DispatcherDeps is the dispatch tick's external dependency statement: the
-// agent store, identity principal issuer and the Task control-lease submitter.
+// agent store, the server-side definition resolver and scope gate, the identity
+// principal issuer and the Task control-lease submitter.
 type DispatcherDeps struct {
 	Store              *store.S
+	Definitions        agentapi.DefinitionResolver
+	Scopes             agentapi.ScopeGate
 	TaskPrincipal      func(ctx context.Context, userID string) (identityapi.Principal, error)
 	SubmitControlLease func(ctx context.Context, principal taskapi.Principal, submission taskapi.Submission) (taskapi.Handle, error)
 	Now                func() time.Time
@@ -22,19 +29,32 @@ type DispatcherDeps struct {
 }
 
 // Dispatcher turns ready queued messages into a Run plus its unbilled
-// agent.run control lease: ClaimQueuedMessage → StartRunForMessage →
-// SubmitControlLease. A tick only claims what is dispatchable; all CAS
-// conditions are checked again by the store.
+// agent.run control lease. The durable order is:
+//
+//	claim message -> resolve definition/scope -> build frozen snapshot ->
+//	insert Run + snapshot + queue binding atomically -> submit the deterministic
+//	agent.run:<runID> Task -> bind the returned Task id to the Run.
+//
+// Every interruption point is resumable from durable state: a claimed message
+// without a run is bound again, a queued run without a Task is submitted again
+// with the same idempotency key, and a Task accepted before a lost response is
+// found by that same key. A tick never creates a second Run for one message.
 type Dispatcher struct {
 	deps DispatcherDeps
+	snap *snapshot.T
 }
 
 // NewDispatcher validates the dependency statement.
 func NewDispatcher(deps DispatcherDeps) (*Dispatcher, error) {
-	if deps.Store == nil || deps.TaskPrincipal == nil || deps.SubmitControlLease == nil || deps.Now == nil || deps.NewID == nil {
-		return nil, errors.New("agent/workerhttp: dispatcher requires Store, TaskPrincipal, SubmitControlLease, Now and NewID")
+	if deps.Store == nil || deps.Definitions == nil || deps.Scopes == nil ||
+		deps.TaskPrincipal == nil || deps.SubmitControlLease == nil || deps.Now == nil || deps.NewID == nil {
+		return nil, errors.New("agent/workerhttp: dispatcher requires Store, Definitions, Scopes, TaskPrincipal, SubmitControlLease, Now and NewID")
 	}
-	return &Dispatcher{deps: deps}, nil
+	snap, err := snapshot.New(snapshot.Deps{})
+	if err != nil {
+		return nil, err
+	}
+	return &Dispatcher{deps: deps, snap: snap}, nil
 }
 
 func identityToTaskPrincipal(p identityapi.Principal) taskapi.Principal {
@@ -48,10 +68,233 @@ func identityToTaskPrincipal(p identityapi.Principal) taskapi.Principal {
 	}
 }
 
-// Tick dispatches up to limit ready queued messages. It returns the number of
-// runs bound; a task-submit failure is returned after the run was bound (the
-// caller can retry the same Task idempotency key rather than starting a second
-// run).
+func controlSubmission(runID, owner string) taskapi.Submission {
+	return taskapi.Submission{
+		Target: taskapi.Target{Kind: "agent", ID: owner}, ConsumerKind: "agent",
+		BusinessRef: runID, IdempotencyKey: "agent.run:" + runID,
+		Intent: taskapi.Intent{Capability: "agent.run", Operation: "run"},
+	}
+}
+
+// resolveForRun resolves the exact definition version bound to the durable
+// session/run and the enabled scope type. It never accepts a wire-supplied
+// owner, scope or definition.
+func (d *Dispatcher) resolveForRun(ctx context.Context, owner, scopeType, scopeID, defID string, defVersion int, msg *store.Message) (agentapi.RunDefinition, error) {
+	if strings.TrimSpace(owner) == "" || strings.TrimSpace(scopeType) == "" || strings.TrimSpace(scopeID) == "" {
+		return agentapi.RunDefinition{}, fmt.Errorf("%w: owner and effective scope are required", agentapi.ErrInvalid)
+	}
+	scope := dto.ScopeRef{Type: scopeType, ID: scopeID}
+	caller := dto.Caller{UserID: owner}
+	if err := d.deps.Scopes.CheckScope(ctx, caller, scope); err != nil {
+		return agentapi.RunDefinition{}, err
+	}
+	def, err := d.deps.Definitions.Resolve(ctx, agentapi.ResolveDefinitionRequest{
+		Scope: scope, DefinitionID: defID, Version: defVersion,
+	})
+	if err != nil {
+		return agentapi.RunDefinition{}, err
+	}
+	if def.ID != defID || def.Version != defVersion {
+		return agentapi.RunDefinition{}, fmt.Errorf("%w: session binds %s@v%d, resolver returned %s@v%d",
+			agentapi.ErrDefinitionMismatch, defID, defVersion, def.ID, def.Version)
+	}
+	if msg != nil && strings.TrimSpace(msg.ModelID) != "" && msg.ModelID != def.ModelID {
+		return agentapi.RunDefinition{}, fmt.Errorf("%w: message model %q is not the definition model %q",
+			agentapi.ErrDefinitionMismatch, msg.ModelID, def.ModelID)
+	}
+	if _, err := d.snap.EffectiveSkills(def, "[]"); err != nil {
+		return agentapi.RunDefinition{}, fmt.Errorf("%w: %v", agentapi.ErrDefinitionMismatch, err)
+	}
+	return def, nil
+}
+
+// buildSnapshot resolves the session-bound definition and projects the fully
+// frozen initial snapshot for one tentatively identified run.
+func (d *Dispatcher) buildSnapshot(ctx context.Context, run store.Run, msg store.Message) (string, []byte, error) {
+	sess, err := d.deps.Store.GetSession(ctx, run.UserID, run.SessionID)
+	if err != nil {
+		return "", nil, err
+	}
+	if sess.ScopeType != run.ScopeType || sess.ScopeID != run.ScopeID ||
+		sess.DefinitionID != run.DefinitionID || sess.DefinitionVersion != run.DefinitionVersion {
+		return "", nil, fmt.Errorf("%w: run scope/definition does not match its session binding", agentapi.ErrDefinitionMismatch)
+	}
+	// The initial snapshot is the single recovery source. This build has no
+	// persisted assistant/tool ledger for earlier runs yet (checkpoint/merge
+	// comes with the execution loop); silently starting a continuation with a
+	// one-entry recovery branch would drop the session's prior context. Refuse
+	// the claimable snapshot until that ledger is stored instead.
+	previous, err := d.deps.Store.ListSessionRuns(ctx, run.UserID, run.SessionID, 2)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, prior := range previous {
+		if prior.ID != run.ID {
+			return "", nil, fmt.Errorf("%w: session has prior run %s", agentapi.ErrRecoveryUnavailable, prior.ID)
+		}
+	}
+	def, err := d.resolveForRun(ctx, run.UserID, run.ScopeType, run.ScopeID, run.DefinitionID, run.DefinitionVersion, &msg)
+	if err != nil {
+		return "", nil, err
+	}
+	skills, err := d.snap.EffectiveSkills(def, msg.SkillIDsJSON)
+	if err != nil {
+		return "", nil, fmt.Errorf("%w: %v", agentapi.ErrDefinitionMismatch, err)
+	}
+	body, err := d.snap.Build(snapshot.Input{
+		RunID: run.ID, SessionID: run.SessionID, OwnerUserID: run.UserID, MessageID: msg.ID,
+		ScopeType: run.ScopeType, ScopeID: run.ScopeID, Text: msg.Text,
+		SelectionsJSON: msg.SelectionsJSON, BudgetMicrocredits: msg.BudgetMicrocredits, Definition: def,
+	})
+	if err != nil {
+		return "", nil, fmt.Errorf("%w: %v", agentapi.ErrDefinitionMismatch, err)
+	}
+	return skills, body, nil
+}
+
+// verifyFrozenRun checks that an already persisted run still resolves to the
+// exact definition version and tool catalog that produced its snapshot. It is
+// the drift check used before a control Task is (re)submitted.
+func (d *Dispatcher) verifyFrozenRun(ctx context.Context, run store.Run) error {
+	if run.Status != "queued" {
+		return nil
+	}
+	raw, err := d.deps.Store.GetRunSnapshot(ctx, run.UserID, run.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("%w: queued run has no frozen snapshot", agentapi.ErrDefinitionMismatch)
+		}
+		return err
+	}
+	msg, err := d.deps.Store.GetMessage(ctx, run.UserID, run.MessageID)
+	if err != nil {
+		return err
+	}
+	if msg.SessionID != run.SessionID || msg.Status != "claimed" {
+		return fmt.Errorf("%w: run message is not the claimed message of this session", agentapi.ErrDefinitionMismatch)
+	}
+	_, expected, err := d.buildSnapshot(ctx, run, msg)
+	if err != nil {
+		return err
+	}
+	if string(expected) != raw {
+		return fmt.Errorf("%w: frozen snapshot differs from the current definition/tool catalog", agentapi.ErrDefinitionMismatch)
+	}
+	return nil
+}
+
+// activeTaskPrincipal mints and verifies the live background principal for the
+// run owner. It is called before an initial snapshot is persisted and again
+// before every control Task submit, so a suspended account cannot make work
+// claimable.
+func (d *Dispatcher) activeTaskPrincipal(ctx context.Context, userID string) (taskapi.Principal, error) {
+	principal, err := d.deps.TaskPrincipal(ctx, userID)
+	if err != nil {
+		return taskapi.Principal{}, err
+	}
+	if principal.UserID != userID || principal.Status != "active" {
+		return taskapi.Principal{}, fmt.Errorf("agent/workerhttp: dispatch principal for %s is not the active owner", userID)
+	}
+	return identityToTaskPrincipal(principal), nil
+}
+
+// submitControlLeaseWithPrincipal creates or finds the unbilled agent.run
+// control Task for the run using the deterministic idempotency key and business
+// ref, then binds its Task id to the run in the agent store. A response lost
+// after Task acceptance converges on the same Task on the next tick; no second
+// Run is ever created for that.
+func (d *Dispatcher) submitControlLeaseWithPrincipal(ctx context.Context, run store.Run, principal taskapi.Principal) error {
+	handle, err := d.deps.SubmitControlLease(ctx, principal, controlSubmission(run.ID, run.UserID))
+	if err != nil {
+		return fmt.Errorf("agent/workerhttp: submit run control lease for %s: %w", run.ID, err)
+	}
+	if strings.TrimSpace(handle.TaskID) == "" {
+		return fmt.Errorf("agent/workerhttp: submit run control lease for %s returned no task id", run.ID)
+	}
+	if err := d.deps.Store.BindRunControlTask(ctx, run.UserID, run.ID, handle.TaskID); err != nil {
+		return fmt.Errorf("agent/workerhttp: bind control task %s to run %s: %w", handle.TaskID, run.ID, err)
+	}
+	return nil
+}
+
+// submitControlLease re-verifies the active owner principal, then submits the
+// deterministic Task for an already frozen run.
+func (d *Dispatcher) submitControlLease(ctx context.Context, run store.Run) error {
+	principal, err := d.activeTaskPrincipal(ctx, run.UserID)
+	if err != nil {
+		return err
+	}
+	return d.submitControlLeaseWithPrincipal(ctx, run, principal)
+}
+
+// dispatchClaimedMessage completes the claim -> run+snapshot -> control Task
+// sequence for one already claimed message. It returns true only when this
+// tick created or found the control Task and bound it to the Run.
+func (d *Dispatcher) dispatchClaimedMessage(ctx context.Context, item store.DispatchableMessage) (bool, error) {
+	q, _, err := d.deps.Store.GetQueue(ctx, item.UserID, item.SessionID)
+	if err != nil {
+		return false, err
+	}
+	if q.ActiveRunID != "" || (q.Paused && !item.Promoted) {
+		return false, nil
+	}
+	msg, err := d.deps.Store.GetMessage(ctx, item.UserID, item.MessageID)
+	if err != nil {
+		return false, err
+	}
+	if msg.SessionID != item.SessionID || msg.Status != "claimed" {
+		return false, nil
+	}
+	sess, err := d.deps.Store.GetSession(ctx, item.UserID, item.SessionID)
+	if err != nil {
+		return false, err
+	}
+	runID, err := d.deps.NewID()
+	if err != nil {
+		return false, err
+	}
+	tentative := store.Run{
+		ID: runID, SessionID: sess.ID, UserID: item.UserID,
+		ScopeType: sess.ScopeType, ScopeID: sess.ScopeID, MessageID: msg.ID,
+		Model: msg.ModelID, SkillIDsJSON: msg.SkillIDsJSON, BudgetMicrocredits: msg.BudgetMicrocredits,
+		DefinitionID: sess.DefinitionID, DefinitionVersion: sess.DefinitionVersion,
+	}
+	def, err := d.resolveForRun(ctx, tentative.UserID, tentative.ScopeType, tentative.ScopeID,
+		tentative.DefinitionID, tentative.DefinitionVersion, &msg)
+	if err != nil {
+		return false, err
+	}
+	// Authorization precedes persistence: only an active, authorized owner can
+	// turn a claimed message into a frozen run snapshot.
+	principal, err := d.activeTaskPrincipal(ctx, item.UserID)
+	if err != nil {
+		return false, err
+	}
+	skills, body, err := d.buildSnapshot(ctx, tentative, msg)
+	if err != nil {
+		return false, err
+	}
+	seed := store.Run{ID: runID, Model: def.ModelID, SkillIDsJSON: skills}
+	run, err := d.deps.Store.StartRunForMessageWithSnapshot(ctx, item.UserID, item.SessionID, msg.ID, seed, string(body))
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrQueuePaused) {
+			// Another instance won the bind, or the queue was paused before the
+			// run could be created. Do not start a second run.
+			return false, nil
+		}
+		return false, err
+	}
+	if run.Model == "" {
+		run.Model = def.ModelID
+	}
+	if err := d.submitControlLeaseWithPrincipal(ctx, run, principal); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// Tick advances up to limit dispatchable runs. A tick error after a durable
+// intermediate state is safe: the next tick resumes from the store.
 func (d *Dispatcher) Tick(ctx context.Context, limit int) (int, error) {
 	if limit <= 0 {
 		limit = 20
@@ -59,51 +302,79 @@ func (d *Dispatcher) Tick(ctx context.Context, limit int) (int, error) {
 	if limit > 100 {
 		limit = 100
 	}
-	ready, err := d.deps.Store.NextDispatchableMessages(ctx, limit)
-	if err != nil {
-		return 0, err
-	}
 	processed := 0
-	for _, item := range ready {
-		q, _, err := d.deps.Store.GetQueue(ctx, item.UserID, item.SessionID)
+
+	// 1. Resume the "claimed message, no Run yet" crash window.
+	claimed, err := d.deps.Store.NextClaimedMessagesWithoutRun(ctx, limit)
+	if err != nil {
+		return processed, err
+	}
+	for _, item := range claimed {
+		if processed >= limit {
+			break
+		}
+		ok, err := d.dispatchClaimedMessage(ctx, item)
 		if err != nil {
 			return processed, err
 		}
-		msg, err := d.deps.Store.ClaimQueuedMessage(ctx, item.UserID, item.SessionID, item.MessageID, q.Revision)
+		if ok {
+			processed++
+		}
+	}
+
+	// 2. Claim fresh queued messages (revision CAS + pause/promote policy).
+	if processed < limit {
+		ready, err := d.deps.Store.NextDispatchableMessages(ctx, limit-processed)
 		if err != nil {
-			if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrQueuePaused) {
-				continue
+			return processed, err
+		}
+		for _, item := range ready {
+			if processed >= limit {
+				break
 			}
-			return processed, err
+			q, _, err := d.deps.Store.GetQueue(ctx, item.UserID, item.SessionID)
+			if err != nil {
+				return processed, err
+			}
+			msg, err := d.deps.Store.ClaimQueuedMessage(ctx, item.UserID, item.SessionID, item.MessageID, q.Revision)
+			if err != nil {
+				if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrQueuePaused) {
+					continue
+				}
+				return processed, err
+			}
+			ok, err := d.dispatchClaimedMessage(ctx, store.DispatchableMessage{
+				UserID: item.UserID, SessionID: item.SessionID, MessageID: msg.ID, Promoted: msg.Promoted,
+			})
+			if err != nil {
+				return processed, err
+			}
+			if ok {
+				processed++
+			}
 		}
-		runID, err := d.deps.NewID()
+	}
+
+	// 3. Resume the "Run bound, control Task missing or response lost" crash
+	// windows. The deterministic idempotency key returns the same Task if it
+	// was already accepted.
+	if processed < limit {
+		runs, err := d.deps.Store.NextQueuedRunsWithoutControlTask(ctx, limit-processed)
 		if err != nil {
 			return processed, err
 		}
-		run, err := d.deps.Store.StartRunForMessage(ctx, item.UserID, item.SessionID, msg.ID, store.Run{ID: runID})
-		if err != nil {
-			return processed, err
+		for _, run := range runs {
+			if processed >= limit {
+				break
+			}
+			if err := d.verifyFrozenRun(ctx, run); err != nil {
+				return processed, err
+			}
+			if err := d.submitControlLease(ctx, run); err != nil {
+				return processed, err
+			}
+			processed++
 		}
-		principal, err := d.deps.TaskPrincipal(ctx, item.UserID)
-		if err != nil {
-			return processed, err
-		}
-		if principal.UserID != item.UserID || principal.Status != "active" {
-			return processed, fmt.Errorf("agent/workerhttp: dispatch principal for %s is not the active owner", item.UserID)
-		}
-		taskPrincipal := identityToTaskPrincipal(principal)
-		handle, err := d.deps.SubmitControlLease(ctx, taskPrincipal, taskapi.Submission{
-			Target: taskapi.Target{Kind: "agent", ID: item.UserID}, ConsumerKind: "agent",
-			BusinessRef: run.ID, IdempotencyKey: "agent.run:" + run.ID,
-			Intent: taskapi.Intent{Capability: "agent.run", Operation: "run"},
-		})
-		if err != nil {
-			return processed, fmt.Errorf("agent/workerhttp: submit run control lease for %s: %w", run.ID, err)
-		}
-		if handle.TaskID == "" {
-			return processed, fmt.Errorf("agent/workerhttp: submit run control lease for %s returned no task id", run.ID)
-		}
-		processed++
 	}
 	return processed, nil
 }

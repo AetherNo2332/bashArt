@@ -219,6 +219,24 @@ func (s *S) lookupSendRequest(ctx context.Context, userID, key string) (sendRequ
 	return rec, true, rows.Err()
 }
 
+// LookupSendReplay answers a retry of a committed send without resolving the
+// definition or authorizing a new write again. The idempotency key is scoped by
+// owner; the same key with a different body is ErrIdempotencyReuse. When no
+// record exists the caller proceeds to create the first send.
+func (s *S) LookupSendReplay(ctx context.Context, userID, key, fingerprint string) (SendOutput, bool, error) {
+	if strings.TrimSpace(userID) == "" || strings.TrimSpace(key) == "" || strings.TrimSpace(fingerprint) == "" {
+		return SendOutput{}, false, fmt.Errorf("%w: owner, idempotency key and fingerprint are required", ErrInvalid)
+	}
+	rec, ok, err := s.lookupSendRequest(ctx, userID, key)
+	if err != nil || !ok {
+		return SendOutput{}, false, err
+	}
+	if rec.fingerprint != fingerprint {
+		return SendOutput{}, false, fmt.Errorf("%w", ErrIdempotencyReuse)
+	}
+	return SendOutput{SessionID: rec.sessionID, MessageID: rec.messageID, Revision: rec.revision, Replayed: true}, true, nil
+}
+
 // GetMessage returns one message for its owner (wrong owner = not found).
 func (s *S) GetMessage(ctx context.Context, userID, id string) (Message, error) {
 	return s.getMessageQuery(ctx, s.db, userID, id)

@@ -284,6 +284,19 @@ func (s *S) CancelRun(ctx context.Context, userID, runID, reason string) (string
 		if n != 1 {
 			return ErrConflict
 		}
+		// A terminal run releases the queue and closes its claimed message in
+		// the same transaction, so a recovery scan can never see a finished run
+		// as a fresh claimed message.
+		if _, err := txn.Exec(ctx, s.sql(`UPDATE agent_session_queues SET active_run_id='', updated_at=?
+ WHERE session_id=? AND user_id=? AND active_run_id=?`), now, r.SessionID, userID, runID); err != nil {
+			return err
+		}
+		if r.MessageID != "" {
+			if _, err := txn.Exec(ctx, s.sql(`UPDATE agent_messages SET status='completed', completed_at=?, updated_at=?
+ WHERE id=? AND user_id=? AND session_id=? AND status='claimed'`), now, now, r.MessageID, userID, r.SessionID); err != nil {
+				return err
+			}
+		}
 		status = "canceled"
 		return nil
 	})
@@ -298,6 +311,21 @@ func (s *S) CancelRun(ctx context.Context, userID, runID, reason string) (string
 // "claimed", the session has no active run, the run is inserted and the queue
 // active_run_id is set in the same transaction. A second bind conflicts.
 func (s *S) StartRunForMessage(ctx context.Context, userID, sessionID, messageID string, run Run) (Run, error) {
+	return s.startRunForMessage(ctx, userID, sessionID, messageID, run, "")
+}
+
+// StartRunForMessageWithSnapshot is the claim-to-run transaction used by the
+// real dispatcher: the queued run, its frozen initial snapshot and the queue
+// active_run_id binding commit together or not at all. A run can therefore
+// never become claimable without the exact snapshot the worker will read.
+func (s *S) StartRunForMessageWithSnapshot(ctx context.Context, userID, sessionID, messageID string, run Run, snapshotJSON string) (Run, error) {
+	if strings.TrimSpace(snapshotJSON) == "" || !json.Valid([]byte(snapshotJSON)) {
+		return Run{}, fmt.Errorf("%w: initial snapshot must be valid json", ErrInvalid)
+	}
+	return s.startRunForMessage(ctx, userID, sessionID, messageID, run, snapshotJSON)
+}
+
+func (s *S) startRunForMessage(ctx context.Context, userID, sessionID, messageID string, run Run, snapshotJSON string) (Run, error) {
 	if strings.TrimSpace(userID) == "" || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(messageID) == "" {
 		return Run{}, fmt.Errorf("%w: owner, session and message are required", ErrInvalid)
 	}
@@ -307,6 +335,16 @@ func (s *S) StartRunForMessage(ctx context.Context, userID, sessionID, messageID
 			return Run{}, err
 		}
 		run.ID = id
+	}
+	if snapshotJSON != "" {
+		var probe struct {
+			RunID     string `json:"run_id"`
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal([]byte(snapshotJSON), &probe); err != nil ||
+			probe.RunID != run.ID || probe.SessionID != sessionID {
+			return Run{}, fmt.Errorf("%w: initial snapshot does not belong to this run/session", ErrInvalid)
+		}
 	}
 	var out Run
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
@@ -326,6 +364,9 @@ func (s *S) StartRunForMessage(ctx context.Context, userID, sessionID, messageID
 		}
 		if m.Status != "claimed" {
 			return fmt.Errorf("%w: message is %s", ErrConflict, m.Status)
+		}
+		if q.Paused && !m.Promoted {
+			return ErrQueuePaused
 		}
 		sess, err := s.liveSessionTx(ctx, txn, userID, sessionID)
 		if err != nil {
@@ -374,6 +415,12 @@ func (s *S) StartRunForMessage(ctx context.Context, userID, sessionID, messageID
 			return fmt.Errorf("%w: insert run: %v", ErrConflict, err)
 		}
 		nowStr := stamp(now)
+		if snapshotJSON != "" {
+			if _, err := txn.Exec(ctx, s.sql(`INSERT INTO agent_run_snapshots (run_id, snapshot_json, updated_at)
+ VALUES (?,?,?)`), run.ID, snapshotJSON, nowStr); err != nil {
+				return fmt.Errorf("%w: insert initial snapshot: %v", ErrConflict, err)
+			}
+		}
 		n, err := txn.Exec(ctx, s.sql(`UPDATE agent_session_queues SET active_run_id=?, updated_at=?
  WHERE session_id=? AND user_id=? AND revision=? AND COALESCE(active_run_id,'')=''`), run.ID, nowStr, sessionID, userID, q.Revision)
 		if err != nil {
@@ -427,7 +474,16 @@ func (s *S) FinishRun(ctx context.Context, userID, runID, status string) error {
 		// A run created without a queue binding simply has no row to release.
 		_, err = txn.Exec(ctx, s.sql(`UPDATE agent_session_queues SET active_run_id='', updated_at=?
  WHERE session_id=? AND user_id=? AND active_run_id=?`), now, r.SessionID, userID, runID)
-		return err
+		if err != nil {
+			return err
+		}
+		if r.MessageID != "" {
+			if _, err := txn.Exec(ctx, s.sql(`UPDATE agent_messages SET status='completed', completed_at=?, updated_at=?
+ WHERE id=? AND user_id=? AND session_id=? AND status='claimed'`), now, now, r.MessageID, userID, r.SessionID); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

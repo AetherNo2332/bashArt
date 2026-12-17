@@ -149,3 +149,75 @@ func TestStoreControlClaimRenewSnapshotCancelUseTrustedLease(t *testing.T) {
 		t.Fatalf("claim for missing run: %v", err)
 	}
 }
+
+func TestStoreControlWriteGateRejectsWrongWorkerRunAndTerminalState(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 17, 6, 0, 0, 0, time.UTC)
+	ctrl, fake, st := newStoreControl(t, now)
+	for _, id := range []string{"run_gate_a", "run_gate_b"} {
+		if err := st.CreateRun(ctx, store.Run{ID: id, SessionID: "sess_" + id, UserID: "alice",
+			ScopeType: "drama", ScopeID: "w1", DefinitionID: "def_test", DefinitionVersion: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SaveRunSnapshot(ctx, "alice", id, `{"run_id":"`+id+`"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expires := now.Add(time.Minute)
+	fake.claim = taskapi.Claim{
+		Lease: taskapi.Lease{TaskID: "task_gate_a", WorkerID: "worker-1", UserID: "alice", Epoch: 4,
+			ExpiresAt: expires, TargetKind: "agent", TargetID: "alice"},
+		Task: taskapi.ExecutionTask{TaskID: "task_gate_a", ConsumerKind: "agent", Capability: "agent.run",
+			TaskType: "agent_run", BusinessRef: "run_gate_a", TargetKind: "agent", TargetID: "alice"},
+	}
+	claim, err := ctrl.Claim(ctx, "worker-1", 2)
+	if err != nil || claim.Claim == nil {
+		t.Fatalf("Claim: %+v %v", claim, err)
+	}
+	run, _ := st.GetRun(ctx, "alice", "run_gate_a")
+	if run.Status != "running" || run.StartedAt == nil {
+		t.Fatalf("claim must mark the run running once: %+v", run)
+	}
+	if taskID, err := st.GetRunControlTask(ctx, "alice", "run_gate_a"); err != nil || taskID != "task_gate_a" {
+		t.Fatalf("claim must durably bind its control task when the association was missing: %q %v", taskID, err)
+	}
+	lease := Lease{RunID: "run_gate_a", LeaseID: "task_gate_a", Fence: 4}
+	fake.fenceLease = taskapi.Lease{TaskID: "task_gate_a", WorkerID: "worker-1", UserID: "alice", Epoch: 4,
+		ExpiresAt: expires, TargetKind: "agent", TargetID: "alice"}
+	if err := ctrl.GuardWrite(ctx, "worker-1", lease); err != nil {
+		t.Fatalf("valid write gate: %v", err)
+	}
+	var fe *FrameError
+	if err := ctrl.GuardWrite(ctx, "worker-2", lease); !errors.As(err, &fe) || fe.Code != agentprotocol.CodeForbidden {
+		t.Fatalf("forged worker must be forbidden: %v", err)
+	}
+	otherRun := lease
+	otherRun.RunID = "run_gate_b"
+	if err := ctrl.GuardWrite(ctx, "worker-1", otherRun); !errors.As(err, &fe) || fe.Code != agentprotocol.CodeForbidden {
+		t.Fatalf("same-owner other run must be forbidden: %v", err)
+	}
+	otherLease := lease
+	otherLease.LeaseID = "task_other"
+	if err := ctrl.GuardWrite(ctx, "worker-1", otherLease); !errors.As(err, &fe) || fe.Code != agentprotocol.CodeForbidden {
+		t.Fatalf("a lease id not bound to the run must be forbidden: %v", err)
+	}
+	// A valid lease stops writing once the run is terminal; the same Terminal
+	// CAS keeps a later old-epoch write out via Task's fence.
+	if err := st.FinishRun(ctx, "alice", "run_gate_a", "succeeded"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.GuardWrite(ctx, "worker-1", lease); !errors.As(err, &fe) || fe.Code != agentprotocol.CodeLeaseLost {
+		t.Fatalf("write after terminal must be lease_lost: %v", err)
+	}
+	if _, err := ctrl.Renew(ctx, "worker-1", lease); !errors.As(err, &fe) || fe.Code != agentprotocol.CodeLeaseLost {
+		t.Fatalf("renew after terminal must be lease_lost: %v", err)
+	}
+	if _, err := ctrl.Snapshot(ctx, "worker-1", lease); !errors.As(err, &fe) || fe.Code != agentprotocol.CodeLeaseLost {
+		t.Fatalf("snapshot after terminal must be lease_lost: %v", err)
+	}
+	// Cancel stays idempotent and reports the already-existing terminal.
+	result, err := ctrl.Cancel(ctx, "worker-1", lease, "late")
+	if err != nil || result.Status != "terminal" {
+		t.Fatalf("cancel after terminal: %+v %v", result, err)
+	}
+}

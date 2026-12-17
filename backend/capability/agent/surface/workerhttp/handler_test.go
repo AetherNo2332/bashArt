@@ -19,6 +19,9 @@ type fakeService struct {
 	renewCalls    []Lease
 	snapshotCalls []Lease
 	cancelCalls   []Lease
+	guardCalls    []Lease
+	guardWorkers  []string
+	guardErr      error
 	claimResult   ClaimResult
 	claimErr      error
 	renewResult   RenewResult
@@ -48,6 +51,11 @@ func (f *fakeService) Snapshot(_ context.Context, _ string, lease Lease) (Snapsh
 func (f *fakeService) Cancel(_ context.Context, _ string, lease Lease, _ string) (CancelResult, error) {
 	f.cancelCalls = append(f.cancelCalls, lease)
 	return f.cancelResult, f.serviceErr
+}
+func (f *fakeService) GuardWrite(_ context.Context, workerID string, lease Lease) error {
+	f.guardCalls = append(f.guardCalls, lease)
+	f.guardWorkers = append(f.guardWorkers, workerID)
+	return f.guardErr
 }
 
 func newTestHandler(t *testing.T, svc Service) *Handler {
@@ -186,7 +194,7 @@ func TestStrictFrameValidationAndRouting(t *testing.T) {
 	if out["code"] != "unsupported_version" {
 		t.Fatalf("wrong version = %v", out)
 	}
-	code, _ := doFrame(t, h, http.MethodPost, "/internal-agent/model-step", "good-token", map[string]any{
+	code, _ := doFrame(t, h, http.MethodPost, "/internal-agent/not-a-frame", "good-token", map[string]any{
 		"type": "renew.request", "protocol": agentprotocol.Protocol, "lease": leaseObject()})
 	if code != http.StatusNotFound {
 		t.Fatalf("unhandled path status = %d", code)
@@ -199,5 +207,92 @@ func TestStrictFrameValidationAndRouting(t *testing.T) {
 		"type": "renew.request", "protocol": agentprotocol.Protocol, "lease": leaseObject()})
 	if out["code"] != "invalid_frame" || out["class"] != "stop" {
 		t.Fatalf("endpoint/type mismatch = %v", out)
+	}
+}
+
+func writeFrameCases() []struct {
+	path  string
+	frame map[string]any
+} {
+	return []struct {
+		path  string
+		frame map[string]any
+	}{
+		{"/internal-agent/model-step", map[string]any{
+			"type": "model-step.request", "protocol": agentprotocol.Protocol, "lease": leaseObject(),
+			"step_id": "step_1", "step_index": 0,
+			"request": map[string]any{
+				"system": "sys", "tools": []any{"critique.report.read"}, "max_output_tokens": 128,
+				"messages": []any{map[string]any{"role": "user", "content": "hi"}},
+			},
+		}},
+		{"/internal-agent/tool-batch", map[string]any{
+			"type": "tool-batch.request", "protocol": agentprotocol.Protocol, "lease": leaseObject(),
+			"batch_id": "batch_1", "step_id": "step_1",
+			"calls": []any{map[string]any{"call_id": "call_1", "name": "critique.report.read", "args": map[string]any{}}},
+		}},
+		{"/internal-agent/tool-advance", map[string]any{
+			"type": "tool-advance.request", "protocol": agentprotocol.Protocol, "lease": leaseObject(),
+			"batch_id": "batch_1", "after_index": 0,
+		}},
+		{"/internal-agent/compaction", map[string]any{
+			"type": "compaction.request", "protocol": agentprotocol.Protocol, "lease": leaseObject(),
+			"compaction_id": "cmp_1", "reason": "manual",
+			"checkpoint": map[string]any{"summary": "short summary", "replaces_through_index": 0,
+				"tokens_before": 100, "tokens_after": 20},
+		}},
+		{"/internal-agent/events", map[string]any{
+			"type": "events.request", "protocol": agentprotocol.Protocol, "lease": leaseObject(),
+			"events": []any{map[string]any{"event_id": "evt_1", "kind": "status", "status": "running"}},
+		}},
+		{"/internal-agent/terminal", map[string]any{
+			"type": "terminal.request", "protocol": agentprotocol.Protocol, "lease": leaseObject(),
+			"status": "failed", "error": map[string]any{"code": "canceled", "message": "stopped"},
+		}},
+	}
+}
+
+func TestWriteFramesGateWorkerLeaseAndNeverReportUnimplementedSuccess(t *testing.T) {
+	svc := &fakeService{}
+	h := newTestHandler(t, svc)
+	for _, tc := range writeFrameCases() {
+		_, out := doFrame(t, h, http.MethodPost, tc.path, "good-token", tc.frame)
+		if out["type"] != "error" || out["class"] != "stop" || out["code"] != "internal" {
+			t.Fatalf("%s without a wired capability must be a classified stop, got %v", tc.path, out)
+		}
+	}
+	if len(svc.guardCalls) != len(writeFrameCases()) {
+		t.Fatalf("every write frame must pass the gate once: %d", len(svc.guardCalls))
+	}
+	for i, lease := range svc.guardCalls {
+		if lease.RunID != "run_01" || lease.LeaseID != "lease_01" || lease.Fence != 3 || svc.guardWorkers[i] != "worker-1" {
+			t.Fatalf("write guard lease/worker = %+v/%q", lease, svc.guardWorkers[i])
+		}
+	}
+	// A stale lease is classified stop and is never turned into a success.
+	svc.guardErr = &FrameError{Code: agentprotocol.CodeLeaseLost, Message: "stale lease"}
+	for _, tc := range writeFrameCases() {
+		_, out := doFrame(t, h, http.MethodPost, tc.path, "good-token", tc.frame)
+		if out["type"] != "error" || out["code"] != "lease_lost" || out["class"] != "stop" {
+			t.Fatalf("%s stale lease response = %v", tc.path, out)
+		}
+	}
+	// Missing authentication never reaches the write gate.
+	before := len(svc.guardCalls)
+	tc := writeFrameCases()[0]
+	_, out := doFrame(t, h, http.MethodPost, tc.path, "", tc.frame)
+	if out["code"] != "unauthenticated" || len(svc.guardCalls) != before {
+		t.Fatalf("unauthenticated write frame = %v calls=%d", out, len(svc.guardCalls))
+	}
+}
+
+type controlOnlyService struct{ Service }
+
+func TestWriteFrameWithoutGateImplementationStillNeverSucceeds(t *testing.T) {
+	h := newTestHandler(t, controlOnlyService{Service: &fakeService{}})
+	tc := writeFrameCases()[0]
+	_, out := doFrame(t, h, http.MethodPost, tc.path, "good-token", tc.frame)
+	if out["type"] != "error" || out["code"] != "internal" || out["class"] != "stop" {
+		t.Fatalf("service without write capability = %v", out)
 	}
 }

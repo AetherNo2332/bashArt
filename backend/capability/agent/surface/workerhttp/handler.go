@@ -73,6 +73,24 @@ type Service interface {
 	Cancel(ctx context.Context, workerID string, lease Lease, reason string) (CancelResult, error)
 }
 
+// WriteGuard is the common pre-write gate the real control service implements
+// for the remaining internal-agent write frames. A Service that has not wired
+// those capabilities simply does not implement it; the handler then answers a
+// classified stop error and never registers a success response.
+type WriteGuard interface {
+	GuardWrite(ctx context.Context, workerID string, lease Lease) error
+}
+
+func isWriteFrame(frameType string) bool {
+	switch frameType {
+	case agentprotocol.TypeModelStepRequest, agentprotocol.TypeToolBatchRequest,
+		agentprotocol.TypeToolAdvanceRequest, agentprotocol.TypeCompactionRequest,
+		agentprotocol.TypeEventsRequest, agentprotocol.TypeTerminalRequest:
+		return true
+	}
+	return false
+}
+
 // Deps is the complete HTTP surface dependency statement.
 type Deps struct {
 	Service      Service
@@ -200,6 +218,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		wantType = agentprotocol.TypeSnapshotRequest
 	case "/internal-agent/cancel":
 		wantType = agentprotocol.TypeCancelRequest
+	case "/internal-agent/model-step":
+		wantType = agentprotocol.TypeModelStepRequest
+	case "/internal-agent/tool-batch":
+		wantType = agentprotocol.TypeToolBatchRequest
+	case "/internal-agent/tool-advance":
+		wantType = agentprotocol.TypeToolAdvanceRequest
+	case "/internal-agent/compaction":
+		wantType = agentprotocol.TypeCompactionRequest
+	case "/internal-agent/events":
+		wantType = agentprotocol.TypeEventsRequest
+	case "/internal-agent/terminal":
+		wantType = agentprotocol.TypeTerminalRequest
 	default:
 		http.NotFound(w, r)
 		return
@@ -254,6 +284,27 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, claimResultFrame{Type: agentprotocol.TypeClaimResult, Protocol: agentprotocol.Protocol,
 			Claim: result.Claim, RetryAfterMS: result.RetryAfterMS})
+		return
+	}
+	if isWriteFrame(wantType) {
+		var req leaseRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeError(w, agentprotocol.CodeInvalidFrame, "invalid write frame")
+			return
+		}
+		guard, ok := h.service.(WriteGuard)
+		if !ok {
+			writeError(w, agentprotocol.CodeInternal, "write frame is not enabled by this control service")
+			return
+		}
+		if err := guard.GuardWrite(ctx, workerID, req.Lease); err != nil {
+			h.fail(w, err)
+			return
+		}
+		// The lease, owner, Run and terminal state passed the gate, but the
+		// capability itself (billing/tool execution/compaction/terminal apply)
+		// is not wired yet. Never report a fabricated success frame.
+		writeError(w, agentprotocol.CodeInternal, "write capability is not implemented by this control service")
 		return
 	}
 	var req leaseRequest
