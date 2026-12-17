@@ -240,7 +240,7 @@ func TestSuspendedOwnerCannotPromoteResumeOrClaimQueuedWork(t *testing.T) {
 		t.Fatalf("suspended claim = %v, want ErrOwnerInactive", err)
 	}
 	got, items, err := s.GetQueue(ctx, "alice", first.SessionID)
-	if err != nil || got.Revision != 3 || got.Paused || len(items) != 1 || items[0].Status != "queued" || items[0].Promoted {
+	if err != nil || got.Revision != 3 || !got.Paused || len(items) != 1 || items[0].Status != "queued" || items[0].Promoted {
 		t.Fatalf("suspended promote/claim/resume changed durable state: %+v %+v %v", got, items, err)
 	}
 	if countRows(t, db, "agent_runs") != 0 {
