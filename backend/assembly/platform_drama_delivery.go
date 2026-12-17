@@ -128,8 +128,9 @@ func (p *platformDramaPackager) Export(ctx context.Context, req dramaapi.ExportR
 }
 
 // Import reads the authorized ZIP resource and validates its bytes and manifest
-// with the Drama-owned archive codec. The returned manifest is the real
-// manifest read from inside the archive (not a caller-supplied echo).
+// with the Drama-owned archive codec. The D09 engineering-restore scope is not
+// adjudicated yet: after validating the archive it explicitly refuses rather
+// than reporting an empty work as a successful import.
 func (p *platformDramaPackager) Import(ctx context.Context, req dramaapi.ImportRequest) (dramaapi.ImportExecution, error) {
 	if p == nil || p.assets == nil || p.local == nil {
 		return dramaapi.ImportExecution{}, fmt.Errorf("%w: import unpackager is not wired", dramaapi.ErrUnavailable)
@@ -155,9 +156,5 @@ func (p *platformDramaPackager) Import(ctx context.Context, req dramaapi.ImportR
 	if strings.TrimSpace(archiveManifest.WorkID) == "" {
 		return dramaapi.ImportExecution{}, errors.New("drama import: archive manifest has no source work id")
 	}
-	canonical, err := json.Marshal(archiveManifest)
-	if err != nil {
-		return dramaapi.ImportExecution{}, err
-	}
-	return dramaapi.ImportExecution{ManifestJSON: string(canonical)}, nil
+	return dramaapi.ImportExecution{}, fmt.Errorf("%w: archive validated, but content restoration is not supported; no work was restored", dramaapi.ErrUnavailable)
 }

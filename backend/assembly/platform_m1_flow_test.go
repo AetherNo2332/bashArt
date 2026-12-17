@@ -383,6 +383,20 @@ func TestPlatform_ProjectAssetAndArchiveFlow(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"project.archived"`) {
 		t.Fatalf("link after archive = %d %s, want archived conflict", rec.Code, rec.Body.String())
 	}
+	stamp := time.Now().UTC().Format(time.RFC3339)
+	if _, err := g.db.ExecContext(ctx, `INSERT INTO tasks
+(id, owner_kind, user_id, target_kind, target_id, consumer_kind, grant_id, business_ref, type, status, created_at, updated_at)
+VALUES ('project-inflight-1', 'user', ?, 'project', ?, 'project-test', 'grant-1', '', 'project_test', 'queued', ?, ?)`,
+		userID, projectID, stamp, stamp); err != nil {
+		t.Fatalf("seed project-targeted queued task: %v", err)
+	}
+	rec = g.request(http.MethodDelete, "/api/projects/"+projectID, g.user.Token, "")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"project.in_use"`) {
+		t.Fatalf("delete with in-flight project task = %d %s, want real Task occupancy in_use", rec.Code, rec.Body.String())
+	}
+	if _, err := g.db.ExecContext(ctx, `UPDATE tasks SET status = 'canceled' WHERE id = 'project-inflight-1'`); err != nil {
+		t.Fatalf("clear project occupancy task: %v", err)
+	}
 	rec = g.request(http.MethodDelete, "/api/projects/"+projectID, g.user.Token, "")
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"project.occupancy_undecidable"`) {
 		t.Fatalf("delete without Canvas occupancy proof = %d %s, want fail-closed occupancy", rec.Code, rec.Body.String())
@@ -475,18 +489,11 @@ func TestPlatform_DramaPackageRoundtripFlow(t *testing.T) {
 		t.Fatalf("export ZIP resource missing from assets: %v", err)
 	}
 
-	importPkg, importedWork, err := g.graph.Drama.ImportWork(ctx, caller, dramaapi.PackageManifest{
+	importPkg, _, err := g.graph.Drama.ImportWork(ctx, caller, dramaapi.PackageManifest{
 		Title: "Imported Package Flow", SourceResourceID: exportView.ZipResourceID,
 	})
-	if err != nil {
-		t.Fatalf("import real archive: %v", err)
-	}
-	if importPkg.State != dramaapi.PackageSucceeded || importedWork.ID == "" || importedWork.ID == work.ID || importedWork.OwnerUserID != userID {
-		t.Fatalf("import result pkg=%+v work=%+v", importPkg, importedWork)
-	}
-	var archiveManifest map[string]any
-	if err := json.Unmarshal([]byte(importPkg.ManifestJSON), &archiveManifest); err != nil || archiveManifest["work_id"] != work.ID {
-		t.Fatalf("import manifest = %s err=%v", importPkg.ManifestJSON, err)
+	if !errors.Is(err, dramaapi.ErrUnavailable) || importPkg.State != dramaapi.PackageFailed {
+		t.Fatalf("content-restoring import must be explicitly unavailable: pkg=%+v err=%v", importPkg, err)
 	}
 	// A non-ZIP source resource must fail, not become an empty successful import.
 	bad, err := g.graph.Slice1.Assets.PutBytes(ctx, assetsapi.UploadRequest{
