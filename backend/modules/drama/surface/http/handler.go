@@ -106,6 +106,8 @@ func (h *Handler) routes() {
 	m.HandleFunc("GET /api/drama/works/{workID}/episodes/{episodeID}/context", h.episodeContext)
 	m.HandleFunc("POST /api/drama/works/{workID}/start", h.startWork)
 	m.HandleFunc("POST /api/drama/works/{workID}/pause", h.pauseWork)
+	// "stop" is the same durable admission stop as pause: no new dispatch while stopped.
+	m.HandleFunc("POST /api/drama/works/{workID}/stop", h.pauseWork)
 	m.HandleFunc("POST /api/drama/works/{workID}/resume", h.resumeWork)
 	m.HandleFunc("POST /api/drama/works/{workID}/jobs", h.enqueueJob)
 	m.HandleFunc("POST /api/drama/works/{workID}/dispatch", h.dispatch)

@@ -99,6 +99,12 @@ func TestHandler_DramaProductionFlow(t *testing.T) {
 		t.Fatalf("expected one dispatched job, got %+v", dispatch)
 	}
 	taskID := dispatch.Items[0].TaskID
+	if env.tasks.submits[0].Operation != "text_to_video" {
+		t.Fatalf("a video job without references must request text_to_video, got %q", env.tasks.submits[0].Operation)
+	}
+	if env.tasks.submits[0].Resolution != "" {
+		t.Fatalf("a job must not pass the display aspect ratio as a provider resolution preset: %q", env.tasks.submits[0].Resolution)
+	}
 
 	// The task snapshot now has a readable, asset-linked video output and the
 	// billing order is settled: reconcile must materialize the clip.
@@ -131,6 +137,11 @@ func TestHandler_DramaProductionFlow(t *testing.T) {
 	rec := doJSON(t, h, http.MethodPost, "/api/drama/works/"+work.ID+"/exports", `{}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("export package record = %d %s", rec.Code, rec.Body.String())
+	}
+	// The work-level advance route is a quiet no-op once every episode is done.
+	advance := decodeInto[api.WorkAdvance](t, doJSON(t, h, http.MethodPost, "/api/drama/works/"+work.ID+"/advance", ""), http.StatusOK)
+	if len(advance.Outcomes) != 0 || len(advance.Dispatch.Items) != 0 {
+		t.Fatalf("work-level advance after completion must be a quiet no-op: %+v", advance)
 	}
 	// Unknown route is a 404 and does not touch the store.
 	before := len(env.tasks.submits)
