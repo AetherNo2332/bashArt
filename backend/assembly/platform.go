@@ -109,10 +109,11 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	if err != nil {
 		return nil, fmt.Errorf("platform: project store: %w", err)
 	}
+	occupancy := &platformProjectOccupancy{db: db, dialect: dialect, identity: slice1.Identity, tasks: wb.Task}
 	projectModule, err := project.New(projectapi.Deps{
 		Store: projectSQL, Assets: &platformProjectAssets{assets: slice1.Assets},
 		References: &platformProjectReferences{assets: slice1.Assets},
-		Occupancy:  platformProjectOccupancyConservative{},
+		Occupancy:  occupancy,
 		Access:     &platformProjectAccess{identity: slice1.Identity},
 		Audit:      auditSink{recorder: slice1.Audit}, Now: now, NewID: newID,
 	})
@@ -184,6 +185,7 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	if err != nil {
 		return nil, fmt.Errorf("platform: drama: %w", err)
 	}
+	occupancy.drama = dramaModule
 	dramaHandler, err := dramahttp.New(dramahttp.Deps{
 		Service: dramaModule, Principal: dramaPrincipalResolver(slice1.Identity),
 	})
