@@ -139,12 +139,14 @@ type Provider interface {
 	Invoke(ctx context.Context, call Call) (Result, error)
 }
 
-// Request is the /internal-agent call envelope.
+// Request is the legacy typed tool-call envelope retained for the foundation
+// codec contract tests only; no runtime route mounts it after R02b.
 type Request struct {
 	Tool Call `json:"tool"`
 }
 
-// Response is the /internal-agent result envelope.
+// Response is the legacy typed tool-result envelope retained for the
+// foundation codec contract tests only; no runtime route mounts it.
 type Response struct {
 	Result *Result `json:"result,omitempty"`
 	Error  *Error  `json:"error,omitempty"`

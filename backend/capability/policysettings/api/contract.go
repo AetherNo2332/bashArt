@@ -56,8 +56,9 @@ const MaxSnapshotKeys = 64
 
 // KeySpec is one entry of the immutable key catalogue a Module is built with:
 // the key shape, the value kind (and validator), and the optional seed default.
-// Custom keys are passed through Deps.Keys at construction time; there is no
-// runtime registration.
+// The built-in catalogue belongs to the capability; any other key, including a
+// product switch owned by a slice, is passed through Deps.Keys at construction
+// time. There is no runtime registration.
 type KeySpec struct {
 	// Key is the exact setting key. When Prefix is true it is the namespace
 	// prefix (for example "storage.setting.").
@@ -75,9 +76,12 @@ type KeySpec struct {
 	Validate func(json.RawMessage) error
 }
 
-// The dynamic switches this capability owns. Consumers reference these
-// constants instead of writing the key string, so a rename is a compile error
-// rather than a silently missing row.
+// The dynamic switch keys consumers reference by name: a rename is a compile
+// error rather than a silently missing row. A key marked as supplied through
+// Deps.Keys is not in the built-in catalogue; the composition root must register
+// its KeySpec at construction, and only that KeySpec's Default (if any) makes
+// the key seedable. The capability itself promises no seed default for such a
+// key.
 const (
 	// KeyAutoRefundEnabled gates automatic refunds on failed orders.
 	KeyAutoRefundEnabled = "auto_refund_enabled"
@@ -87,19 +91,22 @@ const (
 	KeyAllowUserS3 = "allow_user_s3"
 	// KeySMSEmailRegistration gates SMS/email self-registration.
 	KeySMSEmailRegistration = "sms_email_registration"
-	// KeyWorkbenchEnabled gates the S2 workbench surface. It is in the catalogue
-	// now so the key exists before its consumer does.
+	// KeyWorkbenchEnabled gates the S2 workbench surface.
 	KeyWorkbenchEnabled = "workbench.enabled"
-	// KeyWorkbenchImageEnabled gates image generation in the S2 workbench. Its
-	// seed default is false: a missing or malformed row fails closed.
+	// KeyWorkbenchImageEnabled gates image generation in the S2 workbench. It is
+	// supplied through Deps.Keys by the composition root, not built into the
+	// capability; a missing or malformed row fails closed in the consumer.
 	KeyWorkbenchImageEnabled = "workbench.image.enabled"
-	// KeyWorkbenchVideoEnabled gates video generation in the S2 workbench. Its
-	// seed default is false: a missing or malformed row fails closed.
+	// KeyWorkbenchVideoEnabled gates video generation in the S2 workbench. It is
+	// supplied through Deps.Keys by the composition root, not built into the
+	// capability; a missing or malformed row fails closed in the consumer.
 	KeyWorkbenchVideoEnabled = "workbench.video.enabled"
-	// KeyTaskExecutionTimeoutSeconds bounds one task execution. It has no seed
-	// default: the consumer supplies the value for its capability.
+	// KeyTaskExecutionTimeoutSeconds bounds one task execution. It is supplied
+	// through Deps.Keys by the composition root, not built into the capability;
+	// the consumer owns its value and fails closed when the row is absent.
 	KeyTaskExecutionTimeoutSeconds = "task.execution_timeout_seconds"
-	// KeyTaskMaxConcurrency caps concurrent task execution. Its seed default is
-	// 8; valid values are 1..999.
+	// KeyTaskMaxConcurrency caps concurrent task execution. It is supplied
+	// through Deps.Keys by the composition root, not built into the capability;
+	// the consumer fails closed when the row is absent or malformed.
 	KeyTaskMaxConcurrency = "task.max_concurrency"
 )

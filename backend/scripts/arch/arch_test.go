@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -55,6 +57,28 @@ func wantClean(t *testing.T, got []Finding) {
 	if len(got) != 0 {
 		t.Fatalf("expected no findings, got %d: %v", len(got), got)
 	}
+}
+
+// captureObserve runs fn with os.Stdout redirected to a pipe and returns what
+// `arch: observe` wrote. It is how the advisory (non-failing) path is tested:
+// a demoted budget check must emit observe text AND produce zero Findings.
+func captureObserve(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	os.Stdout = w
+	fn()
+	w.Close()
+	os.Stdout = old
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read observe pipe: %v", err)
+	}
+	r.Close()
+	return string(out)
 }
 
 // cleanModule is the intended shape: one capability with api, facade, module,
@@ -242,15 +266,35 @@ func TestGuardSuite_CleanModuleHasZeroFindings(t *testing.T) {
 	}
 }
 
-func TestG1_RejectsAPIBudgetOverflow(t *testing.T) {
+func TestG1_APIBudgetOverflowOnlyObserves(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("package api\n\nconst (\n")
 	for i := 0; i < maxAPISymbols+1; i++ {
 		b.WriteString("\tSymbol" + string(rune('A'+i%26)) + string(rune('a'+i/26)) + " = \"x\"\n")
 	}
 	b.WriteString(")\n")
-	got := runRule(t, "G1", map[string]string{"capability/audit/api/types.go": b.String()})
-	wantFinding(t, got, "export budget exceeded")
+	files := map[string]string{"capability/audit/api/types.go": b.String()}
+	// A capability API over the numeric reference line must NOT fail: it emits
+	// `arch: observe` for every domain and produces zero Findings.
+	obs := captureObserve(t, func() { wantClean(t, runRule(t, "G1", files)) })
+	if !strings.Contains(obs, "arch: observe:") || !strings.Contains(obs, "not an admission gate") {
+		t.Fatalf("expected advisory observe note, got %q", obs)
+	}
+	// Same overflow in a business module follows the identical observe path.
+	modFiles := map[string]string{"modules/canvas/api/types.go": b.String()}
+	obsMod := captureObserve(t, func() { wantClean(t, runRule(t, "G1", modFiles)) })
+	if !strings.Contains(obsMod, "arch: observe:") || !strings.Contains(obsMod, "modules/canvas/api") {
+		t.Fatalf("expected module api observe note, got %q", obsMod)
+	}
+}
+
+func TestG1_APIBudgetHardPropertyStillFails(t *testing.T) {
+	// Raising the numeric ceiling must not relax the kind whitelist: an exported
+	// function in a capability api/ stays a hard Finding.
+	got := runRule(t, "G1", map[string]string{
+		"capability/audit/api/contract.go": "package api\n\nfunc Helper() {}\n",
+	})
+	wantFinding(t, got, "may not export function")
 }
 
 func TestG1_RejectsORMInAPI(t *testing.T) {
@@ -265,8 +309,8 @@ type Entry struct {
 	wantFinding(t, got, "gorm struct tag")
 }
 
-func TestG1_RejectsSubpackageMethodOverflow(t *testing.T) {
-	got := runRule(t, "G1", map[string]string{
+func TestG1_SubpackageMethodOverflowOnlyObserves(t *testing.T) {
+	files := map[string]string{
 		"capability/audit/journal/journal.go": `package journal
 
 type Deps struct{}
@@ -280,8 +324,24 @@ func (t *T) B() {}
 func (t *T) C() {}
 func (t *T) D() {}
 `,
+		"capability/audit/journal/journal_test.go": "package journal\n\nimport \"testing\"\n\nfunc TestNew(t *testing.T) {}\n",
+	}
+	// Over the exported-method reference line: observe only, zero Findings.
+	obs := captureObserve(t, func() { wantClean(t, runRule(t, "G1", files)) })
+	if !strings.Contains(obs, "arch: observe:") || !strings.Contains(obs, "methods=4") {
+		t.Fatalf("expected advisory observe note for method overflow, got %q", obs)
+	}
+}
+
+func TestG1_SubpackageHardPropertyStillFails(t *testing.T) {
+	// Even with one constructor and a normal export count, exporting from a
+	// non-facade file stays a hard Finding — the property gate was not relaxed.
+	got := runRule(t, "G1", map[string]string{
+		"capability/audit/journal/journal.go":      "package journal\n\ntype Deps struct{}\ntype T struct{}\n\nfunc New(deps Deps) (*T, error) { return &T{}, nil }\n",
+		"capability/audit/journal/journal_test.go": "package journal\n\nimport \"testing\"\n\nfunc TestNew(t *testing.T) {}\n",
+		"capability/audit/journal/ports.go":        "package journal\n\ntype Leaked interface{ Do() }\n",
 	})
-	wantFinding(t, got, "exported methods=4")
+	wantFinding(t, got, "outside the \"journal\" facade")
 }
 
 func TestG1_RejectsMissingFacade(t *testing.T) {
@@ -507,11 +567,24 @@ func TestG4_RejectsSetterInjection(t *testing.T) {
 	wantFinding(t, got, "SetClock")
 }
 
-func TestG4_RejectsFuncFieldBag(t *testing.T) {
-	got := runRule(t, "G4", map[string]string{
+func TestG4_FuncFieldBagOnlyObserves(t *testing.T) {
+	files := map[string]string{
 		"capability/audit/journal/journal.go": "package journal\n\ntype Deps struct {\n\tA func()\n\tB func()\n\tC func()\n\tD func()\n\tE func()\n}\n",
+	}
+	// funcs>=5 is a numeric approximation: observe only, zero Findings, for
+	// capability too (no capability-only hard budget).
+	obs := captureObserve(t, func() { wantClean(t, runRule(t, "G4", files)) })
+	if !strings.Contains(obs, "arch: observe:") || !strings.Contains(obs, "function-typed fields") {
+		t.Fatalf("expected advisory observe note for func bag, got %q", obs)
+	}
+}
+
+func TestG4_HardPropertyStillFails(t *testing.T) {
+	// Demoting the numeric func-bag check must not relax the real property gates.
+	got := runRule(t, "G4", map[string]string{
+		"capability/audit/module.go": "package audit\n\nfunc init() {}\n",
 	})
-	wantFinding(t, got, "function-typed fields")
+	wantFinding(t, got, "func init()")
 }
 
 func TestG4_RejectsDependencyInContext(t *testing.T) {

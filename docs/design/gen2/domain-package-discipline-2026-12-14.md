@@ -1,4 +1,4 @@
-﻿# 域包与子包纪律：旧实现的错误形态与新实现的目标
+# 域包与子包纪律：旧实现的错误形态与新实现的目标
 
 > **本文性质**：本文只描述**重写后的目标实现**（greenfield 重写，不是重构）。文中出现的**所有文件路径与行号都是「旧实现证据」**，只用于说明“错在哪、为什么这种错会被结构允许”，**既不是新目录，也不是迁移清单**；与本文冲突的旧代码事实一律按“旧”被否决，不回灌进新实现。
 
@@ -7,6 +7,8 @@
 > **时态分隔约定**：**凡同一节内同时出现旧证据与目标，必须用独立小标题（如 `#### 9.1.1 【旧·病灶】…`）或列名/时态说明（如“本表第 2–3 列=目标，第 4 列=旧证据”）分隔时态**；两类内容不得在同一段里并列陈述。
 
 > **文档关系**：① 旧实现的现状与包角色以 `docs/design/architecture-current-state-2026-12-11.md` 为准；② canvas 的目标设计以 `canvas2/` 为准；③ 本文件是**跨域包与包内子包的两级纪律 + 边界判定台账**，只读引用上述两者，不覆盖它们的结论。
+>
+> **导出预算口径（2026-12-16 统一，与根 `AGENTS.md §2.1`、`backend/ARCHITECTURE.md` 一致）**：导出面的**种类白名单（接口/DTO/常量/错误分类、ORM 不外泄、禁导出函数、门面零兄弟 import、一条能力轴一个 New）是硬判据，对所有域一致生效**；`40/12/10/3/1` 这类**数量只是观测阈值（advisory / 评审触发线），超线只 `arch: observe`、评审需解释"几条不变量/几条能力轴"，不再是能力包的准入硬门、不判红**（§3 R1、§4A.12、§10 的"符号表只作报告"均按此口径）。"第二个导出 interface 通常意味着它既当需求方又当提供方"是 §2.1 的显式举例（性质解释 + "通常意味着"），不是 `≤1 interface` 硬门。
 
 > **路径口径**：本文所有路径均相对 `backend/` 目录，且**一律不写 `internal/` 前缀**。**目标骨架**（重写后）只有五类顶层：`cmd/`、`assembly/`、`modules/`（域包）、`capability/`（能力包）、`foundation/`（纯类型/协议），外加 `migrations/`；**旧实现证据**按包相对路径书写（如 `task/controlplane.go:113`、`handler/routes.go:44`、`cmd/server/bootstrap/host_0.go:234`），仅用于定位旧代码。
 
@@ -84,7 +86,7 @@
 | **薄厚：编排 vs 实现** | 只做语义映射与编排，通用能力全部消费（§3.7）；域内出现“某个能力的实现，或它自己那笔钱怎么算”即越界 | 子包只做它那条不变量的实现，同样不复制兄弟能力与通用能力；跨子包的组合顺序由域内编排声明，不由子包互相调用 |
 | **契约测试** | `api/contracttest/Run(t, New)`，消费者侧跑（R5） | 子包单测用 fake `Deps`；DAG 关键子包另加表驱动不变量测试（S6） |
 | **blast radius** | 改一个域内部，其他域只应牵动 `api` 变更 | 改一个子包，同域其他子包不应命中（S6）；命中文件数是观测度量，判据是"门面窄、无穿透读耦合" |
-| **守卫** | 导出面预算、跨域 import 图、单包可构建、deps 引用限制 | import 矩阵、内脏不可达、门面无逻辑、blast radius = 0 |
+| **守卫** | 导出面种类白名单（硬判）、跨域 import 图、单包可构建、deps 引用限制；导出数量只 `arch: observe` | import 矩阵、内脏不可达、门面无逻辑、blast radius = 0 |
 | **违规的后果** | 编译失败或 CI 红，不许 baseline 豁免 | 编译失败或 CI 红，不许 baseline 豁免 |
 
 **为什么这张表让重构不出门**：每一行都把“别人能不能碰到我内部”变成一个机器判据。内部怎么搬、怎么拆、怎么换实现，只要出口名不变，外部就编译通过——重构的成本被限制在包内，而不是扩散到调用方。
@@ -98,7 +100,7 @@
 **R1 导出面白名单。**
 *【旧·病灶】*：旧域包把实现类型直接导出——`canvas/host.go:14-27` 的 `CanvasQuotaCheck` 签名里就带着 `func(*repository.Repository, bool, int64) error`；`creationplatform/store/creation_store.go` 与 `application/` 摆在域根，谁都能 import。
 *【新·目标】*：每个域包唯一出口是 `api/`，只导出 ①接口 ②DTO 值类型 ③常量 ④错误分类。禁止导出实体、GORM model、repository、内部 struct、跨包可变全局、装配细节。包外可见的名字只有这四类，导出即承诺；搬文件、换实现、拆内部包都不改这些名字 → 调用方零改动。
-*检查*：AST 扫 `api/` 顶层导出，计数与种类白名单（`go doc -all ./modules/<域>/api` 亦可）。
+*检查*：AST 扫 `api/` 顶层导出，**种类白名单硬判**；计数（40/12 等）只作 `arch: observe` 观测、不作闸门——此口径对所有域（能力包与业务域）一致（`go doc -all ./modules/<域>/api` 亦可）。
 
 **R2 消费面：自己声明端口。**
 *【旧·病灶】*：旧实现的依赖是“对端暴露的整包能力集合”，于是组合根只能逐字段填满——`cmd/server/bootstrap/host_0.go:234-365`：58 个嵌入 `*XxxRuntime` + 约 65 个具名/函数字段，其中 15 个 `…ForStore func(*repository.Repository)`。
@@ -954,7 +956,7 @@ modules/canvas/
 - **`canvascommand`**：`plan` / `execute` / `gate` / `facade` 四个子包 + 一个只声明接口的 `ports.go`，自述“命令的计划/编排/门面层”。它的公开面已经长成 **S1** 的形状（`facade` 3 方法 + `Container` 12 个窄端口），S2 / S3 / S4 需逐条核对、S6（blast radius）未验证；**归属与形态待用户定型**（方向：agent 操作面**之上**的命令组合层——不是域内更内层组件、也不是第二条写通道；运行时编排归 agent 侧，canvas 域内只留声明形状），本稿不落设计（见 §9.4）。
   消费面实测：**13 处，全在 `canvas/**`**（`agentadapter/{canvasruntime,mediaflow,runops}`）+ **1 处 `agentreceipt`**（`canvasnew.go` 只借 `execute.Receipt` 类型），包外业务域 0 处。
   脚注：`codegraph` 报的“`Plan` 有 121 个调用方”是**按同名符号聚合**造成的误读——`provider/text/wire.go`、`drama/estimate.go` 里是自己定义的 `Plan` 字段/类型，并不 import `canvascommand`。
-- **`taskadapters`**：`canvas` / `drama` / `ecommerce` / `media` / `shortplay` / `taskcenter` / `terminal` / `worker` / `workergrant` 九个适配器子包，共用 `task` 的契约——**这是“一个契约 + N 个 adapter”合法模式的现成样板**（与 §6.2 的 Provider 同构）。
+- **`taskadapters`**（旧实现诊断；**2026-12-17 已改判撤销顶层包，见 §9.2 第 3 条**）：`canvas` / `drama` / `ecommerce` / `media` / `shortplay` / `taskcenter` / `terminal` / `worker` / `workergrant` 九个适配器子包，共用 `task` 的契约——当时视为“一个契约 + N 个 adapter”的样板（与 §6.2 的 Provider 同构）。
 - **`eventbus`**：`contract` / `frame` / `transport` / `bus` 四层切分方向是对的，但 `frame` 出现伪消费者（`application/zip` 借 `Flush()`），说明“层切得对”仍要配“接入清单”审查（§6.3）。
 
 ## 9. 边界判定台账：旧 → 新
@@ -999,11 +1001,13 @@ modules/canvas/
 
 1. **`platform` → 应拆**。`host.go` 只有 3 个方法却横跨授权、审计、渠道并发：这 3 个能力各有明确归属（`authz` / `audit` / `channeladmin`），留在 platform 只会让 platform 变成“什么都插一手”的治理壳。拆后 `features`/`worker`/`policy` 各自成 capability，`platform` 本身可以消失。
 2. **`ecommerce*` 四包 → 合一域 + 降一个**。`ecommercecatalog`（商品/定价）、`ecommerceknowledge`（知识）、`ecommerceskills`（技能清单）共享同一份数据所有权与同一条变更节奏，是“80% 一起改”的典型；`ecommerceagent` 是 agent 侧适配，应降为 `ecommerce` 的 `surface/agent/` 适配，不再单独出 `api/`。
-3. **`taskadapters` → 保留，但不是域包**。它是“一个 task 契约 + N 个 adapter”的合法多实现结构（与 §6.1 判据 6 同形），应显式登记为“适配器集合”，其子包不需要对外 `api/`，只实现 `task` 的 `TargetAuthorizer` / `ResultSink`。
+3. **`taskadapters` → 保留，但不是域包**（**2026-12-17 改判：撤销顶层 `capability/taskadapters`，见下方「改判」**）。它是“一个 task 契约 + N 个 adapter”的合法多实现结构（与 §6.1 判据 6 同形），应显式登记为“适配器集合”，其子包不需要对外 `api/`，只实现 `task` 的 `TargetAuthorizer` / `ResultSink`。
+
+   **改判（2026-12-17，用户批准的 R02a）**：撤销顶层 `capability/taskadapters`，**不建兼容层、不建 `task/adapters` 目录**。原“适配器集合”里实际只住着两件属于 `task` 能力自身不变量的适配：目标授权协调与结果投递路由——它们不是多个业务域的 adapter，而是 task 对外端口在本能力内的唯一实现。新目标：①目标授权协调移入 `task/authorization`（`authorization.New(authorization.Deps{Targets, Resolver, Now})`），Identity 继续做实际授权与 Grant 签发，业务域经 `TargetResolver` 解析 owner/epoch，提交与取消共用同一授权语义，Task 不依赖业务模块；②`SinkRouter` 与 `assembly.taskSinkTable` 收敛到 `task/delivery` 的唯一 `*delivery.Router`（零值可用，`Register`/`Deliver` 并发安全，构造后注册对已注入的 Task 模块立即可见，缺失/重复注册显式失败），assembly 只负责注册和注入，业务方处理回写，不复制注册表。理由：同一 task 端口在 `taskadapters` 与 `assembly` 两处各有一份，且它只服务 task 自身语义，不符合通用层准入的“同协议多域消费”；把它挪进 `task` 子包后组合根仍只做装配，无第二份 task 语义。被放弃的目标：把 `taskadapters` 作为独立“适配器集合”长期保留、允许业务适配器目录继续增长。回到旧选项的条件：不恢复；若将来出现真正的“同一 task 契约被多个独立业务能力以不同实现方式适配”的场景，应作为新的子包在能力归属判定中单独申报，而不是恢复兼容目录。
 4. **`creationplatform` → 拆**。它不是一个能力，而是两块台账 + 一套自带 generation runtime + 一个 HTTP 面；拆法与归位见 **§9.3**。
 5. **`canvascommand` → 本节不判定**。归属与形态**待用户定型**，方向见 §9.4；本稿不落具体设计，也不在正文给候选方案。
 
-**按 §3.7 复核后的结论（只加复核判定，不改上文结论）**：`platform` 拆三 —— **仍成立**（3 个方法各自对应通用能力 `authz` / `audit` / `channeladmin`，没有领域语义）；`ecommerce*` 合一 + `ecommerceagent` 降为 `surface/agent/` —— **仍成立**（商品/知识/skill 清单是同一份目录语义，agent 侧只是适配面）；`creationplatform` 拆 —— **仍成立**（它复制的正是 `billing` 的 `Quote`、`task` 的幂等键、`logicalmodel`+`generation` 的模型能力，§3.7.1 判据 2 的“自己算钱 / 自己做幂等键 / 自己推模型能力”三条全中）；`taskadapters` 保留为适配集合 —— **仍成立**（它只实现 `task` 的端口，没有第二份 task 语义）。**需调整的**：`workbench` 的定位在此原则下更清楚——它拥有独特的批次/目录/视图语义（薄），而 `AdminGate` 审计、资源访问签发必须消费 `audit` / `assets`，不是自己实现。
+**按 §3.7 复核后的结论（只加复核判定，不改上文结论）**：`platform` 拆三 —— **仍成立**（3 个方法各自对应通用能力 `authz` / `audit` / `channeladmin`，没有领域语义）；`ecommerce*` 合一 + `ecommerceagent` 降为 `surface/agent/` —— **仍成立**（商品/知识/skill 清单是同一份目录语义，agent 侧只是适配面）；`creationplatform` 拆 —— **仍成立**（它复制的正是 `billing` 的 `Quote`、`task` 的幂等键、`logicalmodel`+`generation` 的模型能力，§3.7.1 判据 2 的“自己算钱 / 自己做幂等键 / 自己推模型能力”三条全中）；`taskadapters` 保留为适配集合 —— **2026-12-17 改判为撤销顶层包**（授权协调归 `task/authorization`、投递路由归 `task/delivery`，见 §9.2 第 3 条「改判」）。**需调整的**：`workbench` 的定位在此原则下更清楚——它拥有独特的批次/目录/视图语义（薄），而 `AdminGate` 审计、资源访问签发必须消费 `audit` / `assets`，不是自己实现。
 
 ### 9.3 【新·目标】creationplatform 判定：拆
 

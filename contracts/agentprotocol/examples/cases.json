@@ -1,0 +1,2843 @@
+{
+  "protocol": "agentprotocol/v1",
+  "cases": [
+    {
+      "name": "claim_request_valid",
+      "valid": true,
+      "frame": {
+        "type": "claim.request",
+        "protocol": "agentprotocol/v1",
+        "worker_id": "worker-1",
+        "slots_free": 2
+      }
+    },
+    {
+      "name": "claim_result_valid",
+      "valid": true,
+      "frame": {
+        "type": "claim.result",
+        "protocol": "agentprotocol/v1",
+        "claim": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3,
+          "lease_expires_at": "2026-12-17T00:00:00Z"
+        },
+        "retry_after_ms": 0
+      }
+    },
+    {
+      "name": "claim_result_empty_valid",
+      "valid": true,
+      "frame": {
+        "type": "claim.result",
+        "protocol": "agentprotocol/v1",
+        "claim": null,
+        "retry_after_ms": 2500
+      }
+    },
+    {
+      "name": "renew_request_valid",
+      "valid": true,
+      "frame": {
+        "type": "renew.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        }
+      }
+    },
+    {
+      "name": "renew_result_valid",
+      "valid": true,
+      "frame": {
+        "type": "renew.result",
+        "protocol": "agentprotocol/v1",
+        "lease_expires_at": "2026-12-17T00:00:30Z",
+        "cancel_requested": false
+      }
+    },
+    {
+      "name": "cancel_request_valid",
+      "valid": true,
+      "frame": {
+        "type": "cancel.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        },
+        "reason": "user canceled"
+      }
+    },
+    {
+      "name": "cancel_result_valid",
+      "valid": true,
+      "frame": {
+        "type": "cancel.result",
+        "protocol": "agentprotocol/v1",
+        "status": "canceled"
+      }
+    },
+    {
+      "name": "snapshot_request_valid",
+      "valid": true,
+      "frame": {
+        "type": "snapshot.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        }
+      }
+    },
+    {
+      "name": "snapshot_result_valid",
+      "valid": true,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false
+        }
+      }
+    },
+    {
+      "name": "model_step_request_valid",
+      "valid": true,
+      "frame": {
+        "type": "model-step.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        },
+        "step_id": "step_01",
+        "step_index": 0,
+        "request": {
+          "system": "you are a helpful canvas agent",
+          "messages": [
+            {
+              "role": "user",
+              "content": "把标题改短"
+            }
+          ],
+          "tools": [
+            "canvas.node.set"
+          ],
+          "max_output_tokens": 1024
+        }
+      }
+    },
+    {
+      "name": "model_step_result_valid",
+      "valid": true,
+      "frame": {
+        "type": "model-step.result",
+        "protocol": "agentprotocol/v1",
+        "step_id": "step_01",
+        "status": "completed",
+        "message": {
+          "text": "",
+          "tool_calls": [
+            {
+              "call_id": "call_01",
+              "name": "canvas.node.set",
+              "args": {
+                "node_id": "node_7",
+                "path": "title",
+                "value": "短"
+              }
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 120,
+          "output_tokens": 34
+        },
+        "stop_reason": "tool_use",
+        "cost_microcredits": 150
+      }
+    },
+    {
+      "name": "tool_batch_request_valid",
+      "valid": true,
+      "frame": {
+        "type": "tool-batch.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        },
+        "batch_id": "batch_01",
+        "step_id": "step_01",
+        "calls": [
+          {
+            "call_id": "call_01",
+            "name": "canvas.node.set",
+            "args": {
+              "node_id": "node_7",
+              "path": "title",
+              "value": "短"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "tool_batch_result_valid",
+      "valid": true,
+      "frame": {
+        "type": "tool-batch.result",
+        "protocol": "agentprotocol/v1",
+        "batch_id": "batch_01",
+        "decisions": [
+          {
+            "call_id": "call_01",
+            "status": "pending_approval",
+            "approval_id": "appr_01"
+          }
+        ],
+        "next_index": 0
+      }
+    },
+    {
+      "name": "tool_advance_request_valid",
+      "valid": true,
+      "frame": {
+        "type": "tool-advance.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        },
+        "batch_id": "batch_01",
+        "after_index": 0
+      }
+    },
+    {
+      "name": "tool_advance_result_valid",
+      "valid": true,
+      "frame": {
+        "type": "tool-advance.result",
+        "protocol": "agentprotocol/v1",
+        "batch_id": "batch_01",
+        "status": "complete",
+        "results": [
+          {
+            "call_id": "call_01",
+            "status": "ok",
+            "content": [
+              {
+                "kind": "json",
+                "text": "{\"written\":true}"
+              }
+            ],
+            "cost": [
+              {
+                "unit": "call",
+                "amount": 2,
+                "ledger": "tools"
+              }
+            ]
+          }
+        ],
+        "next_index": 1,
+        "approval": {
+          "approval_id": "appr_01",
+          "status": "approved"
+        }
+      }
+    },
+    {
+      "name": "tool_advance_result_pending_valid",
+      "valid": true,
+      "frame": {
+        "type": "tool-advance.result",
+        "protocol": "agentprotocol/v1",
+        "batch_id": "batch_01",
+        "status": "pending_approval",
+        "results": [],
+        "next_index": 0,
+        "approval": {
+          "approval_id": "appr_01",
+          "status": "pending"
+        }
+      }
+    },
+    {
+      "name": "compaction_request_valid",
+      "valid": true,
+      "frame": {
+        "type": "compaction.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        },
+        "compaction_id": "cmp_01",
+        "reason": "budget",
+        "checkpoint": {
+          "summary": "short summary",
+          "replaces_through_index": 3,
+          "tokens_before": 9000,
+          "tokens_after": 1200
+        }
+      }
+    },
+    {
+      "name": "compaction_result_valid",
+      "valid": true,
+      "frame": {
+        "type": "compaction.result",
+        "protocol": "agentprotocol/v1",
+        "compaction_id": "cmp_01",
+        "status": "accepted",
+        "checkpoint_id": "ckpt_01"
+      }
+    },
+    {
+      "name": "events_request_valid",
+      "valid": true,
+      "frame": {
+        "type": "events.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        },
+        "events": [
+          {
+            "event_id": "evt_01",
+            "kind": "text_delta",
+            "text": "你好"
+          },
+          {
+            "event_id": "evt_02",
+            "kind": "tool_call",
+            "call_id": "call_01",
+            "name": "canvas.node.set"
+          }
+        ]
+      }
+    },
+    {
+      "name": "events_result_valid",
+      "valid": true,
+      "frame": {
+        "type": "events.result",
+        "protocol": "agentprotocol/v1",
+        "accepted": 2,
+        "latest_seq": 42
+      }
+    },
+    {
+      "name": "terminal_request_valid",
+      "valid": true,
+      "frame": {
+        "type": "terminal.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        },
+        "status": "succeeded",
+        "final_text": "完成",
+        "usage": {
+          "input_tokens": 320,
+          "output_tokens": 90
+        }
+      }
+    },
+    {
+      "name": "terminal_result_valid",
+      "valid": true,
+      "frame": {
+        "type": "terminal.result",
+        "protocol": "agentprotocol/v1",
+        "status": "succeeded",
+        "duplicate": false
+      }
+    },
+    {
+      "name": "error_lease_lost_stop_valid",
+      "valid": true,
+      "frame": {
+        "type": "error",
+        "protocol": "agentprotocol/v1",
+        "code": "lease_lost",
+        "class": "stop",
+        "message": "lease fence is stale"
+      }
+    },
+    {
+      "name": "error_duplicate_step_mismatch_stop_valid",
+      "valid": true,
+      "frame": {
+        "type": "error",
+        "protocol": "agentprotocol/v1",
+        "code": "duplicate_step_mismatch",
+        "class": "stop",
+        "message": "step_id already used with a different request",
+        "step_id": "step_01"
+      }
+    },
+    {
+      "name": "error_stream_interrupted_retryable_valid",
+      "valid": true,
+      "frame": {
+        "type": "error",
+        "protocol": "agentprotocol/v1",
+        "code": "stream_interrupted",
+        "class": "retryable",
+        "message": "upstream stream closed",
+        "step_id": "step_01",
+        "retry_after_ms": 500
+      }
+    },
+    {
+      "name": "error_canceled_stop_valid",
+      "valid": true,
+      "frame": {
+        "type": "error",
+        "protocol": "agentprotocol/v1",
+        "code": "canceled",
+        "class": "stop",
+        "message": "run canceled"
+      }
+    },
+    {
+      "name": "claim_request_unknown_field",
+      "valid": false,
+      "code": "unknown_field",
+      "frame": {
+        "type": "claim.request",
+        "protocol": "agentprotocol/v1",
+        "worker_id": "worker-1",
+        "slots_free": 2,
+        "extra": 1
+      }
+    },
+    {
+      "name": "claim_request_slots_free_wrong_type",
+      "valid": false,
+      "code": "invalid_type",
+      "frame": {
+        "type": "claim.request",
+        "protocol": "agentprotocol/v1",
+        "worker_id": "worker-1",
+        "slots_free": "2"
+      }
+    },
+    {
+      "name": "renew_request_missing_lease",
+      "valid": false,
+      "code": "missing_field",
+      "frame": {
+        "type": "renew.request",
+        "protocol": "agentprotocol/v1"
+      }
+    },
+    {
+      "name": "renew_request_unsupported_version",
+      "valid": false,
+      "code": "unsupported_version",
+      "frame": {
+        "type": "renew.request",
+        "protocol": "agentprotocol/v0",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        }
+      }
+    },
+    {
+      "name": "renew_request_fence_zero",
+      "valid": false,
+      "code": "invalid_value",
+      "frame": {
+        "type": "renew.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 0
+        }
+      }
+    },
+    {
+      "name": "renew_request_lease_unknown_field",
+      "valid": false,
+      "code": "unknown_field",
+      "frame": {
+        "type": "renew.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3,
+          "owner": "forged"
+        }
+      }
+    },
+    {
+      "name": "tool_batch_result_bad_decision",
+      "valid": false,
+      "code": "invalid_value",
+      "frame": {
+        "type": "tool-batch.result",
+        "protocol": "agentprotocol/v1",
+        "batch_id": "batch_01",
+        "decisions": [
+          {
+            "call_id": "call_01",
+            "status": "maybe"
+          }
+        ],
+        "next_index": 0
+      }
+    },
+    {
+      "name": "error_stream_interrupted_missing_step",
+      "valid": false,
+      "code": "missing_field",
+      "frame": {
+        "type": "error",
+        "protocol": "agentprotocol/v1",
+        "code": "stream_interrupted",
+        "class": "retryable",
+        "message": "upstream stream closed"
+      }
+    },
+    {
+      "name": "error_lease_lost_wrong_class",
+      "valid": false,
+      "code": "invalid_error_class",
+      "frame": {
+        "type": "error",
+        "protocol": "agentprotocol/v1",
+        "code": "lease_lost",
+        "class": "retryable",
+        "message": "stale"
+      }
+    },
+    {
+      "name": "snapshot_result_extra_events_field",
+      "valid": false,
+      "code": "unknown_field",
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "hi"
+          },
+          "history": [],
+          "tools": [],
+          "budget": {
+            "max_steps": 2,
+            "max_cost_microcredits": 0
+          },
+          "cancel_requested": false,
+          "events": []
+        }
+      }
+    },
+    {
+      "name": "terminal_request_bad_status",
+      "valid": false,
+      "code": "invalid_value",
+      "frame": {
+        "type": "terminal.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        },
+        "status": "done"
+      }
+    },
+    {
+      "name": "model_step_request_unknown_request_field",
+      "valid": false,
+      "code": "unknown_field",
+      "frame": {
+        "type": "model-step.request",
+        "protocol": "agentprotocol/v1",
+        "lease": {
+          "run_id": "run_01",
+          "lease_id": "lease_01",
+          "fence": 3
+        },
+        "step_id": "step_01",
+        "step_index": 0,
+        "request": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "temperature": 0.7
+        }
+      }
+    },
+    {
+      "name": "claim_result_missing_retry",
+      "valid": false,
+      "code": "missing_field",
+      "frame": {
+        "type": "claim.result",
+        "protocol": "agentprotocol/v1",
+        "claim": null
+      }
+    },
+    {
+      "name": "snapshot_recovery_valid",
+      "valid": true,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "version": "v3",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ]
+              },
+              {
+                "id": "e_02",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {
+                      "node_id": "node_7",
+                      "path": "title",
+                      "value": "短"
+                    },
+                    "receipt_id": "rcpt_01"
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_01",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              }
+            ],
+            "leaf_id": "e_04",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02",
+              "confirmed_seq": 10
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "snapshot_recovery_empty_valid",
+      "valid": true,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [],
+            "leaf_id": null,
+            "injected_message_ids": [],
+            "confirmed_seq": 0,
+            "checkpoint": null
+          }
+        }
+      }
+    },
+    {
+      "name": "snapshot_recovery_duplicate_entry",
+      "valid": false,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "version": "v3",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ]
+              },
+              {
+                "id": "e_01",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {
+                      "node_id": "node_7",
+                      "path": "title",
+                      "value": "短"
+                    },
+                    "receipt_id": "rcpt_01"
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_01",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              }
+            ],
+            "leaf_id": "e_04",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02",
+              "confirmed_seq": 10
+            }
+          }
+        }
+      },
+      "code": "duplicate_id"
+    },
+    {
+      "name": "snapshot_recovery_broken_parent_link",
+      "valid": false,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "version": "v3",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ]
+              },
+              {
+                "id": "e_02",
+                "parent_id": "e_missing",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {
+                      "node_id": "node_7",
+                      "path": "title",
+                      "value": "短"
+                    },
+                    "receipt_id": "rcpt_01"
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_01",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              }
+            ],
+            "leaf_id": "e_04",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02",
+              "confirmed_seq": 10
+            }
+          }
+        }
+      },
+      "code": "broken_link"
+    },
+    {
+      "name": "snapshot_recovery_unknown_leaf",
+      "valid": false,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "version": "v3",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ]
+              },
+              {
+                "id": "e_02",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {
+                      "node_id": "node_7",
+                      "path": "title",
+                      "value": "短"
+                    },
+                    "receipt_id": "rcpt_01"
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_01",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              }
+            ],
+            "leaf_id": "e_missing",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02",
+              "confirmed_seq": 10
+            }
+          }
+        }
+      },
+      "code": "broken_link"
+    },
+    {
+      "name": "snapshot_recovery_tool_result_mismatch",
+      "valid": false,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "version": "v3",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ]
+              },
+              {
+                "id": "e_02",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {
+                      "node_id": "node_7",
+                      "path": "title",
+                      "value": "短"
+                    },
+                    "receipt_id": "rcpt_01"
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_missing",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              }
+            ],
+            "leaf_id": "e_04",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02",
+              "confirmed_seq": 10
+            }
+          }
+        }
+      },
+      "code": "tool_call_mismatch"
+    },
+    {
+      "name": "snapshot_recovery_duplicate_call",
+      "valid": false,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "version": "v3",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ]
+              },
+              {
+                "id": "e_02",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {
+                      "node_id": "node_7",
+                      "path": "title",
+                      "value": "短"
+                    },
+                    "receipt_id": "rcpt_01"
+                  },
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {}
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_01",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              }
+            ],
+            "leaf_id": "e_04",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02",
+              "confirmed_seq": 10
+            }
+          }
+        }
+      },
+      "code": "duplicate_id"
+    },
+    {
+      "name": "snapshot_recovery_stale_checkpoint_off_branch",
+      "valid": false,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "version": "v3",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ]
+              },
+              {
+                "id": "e_02",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {
+                      "node_id": "node_7",
+                      "path": "title",
+                      "value": "短"
+                    },
+                    "receipt_id": "rcpt_01"
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_01",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              },
+              {
+                "id": "e_02b",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [],
+                "tool_calls": []
+              }
+            ],
+            "leaf_id": "e_04",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02b",
+              "confirmed_seq": 10
+            }
+          }
+        }
+      },
+      "code": "stale_checkpoint"
+    },
+    {
+      "name": "snapshot_recovery_stale_checkpoint_ahead_of_confirmed_seq",
+      "valid": false,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "version": "v3",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ]
+              },
+              {
+                "id": "e_02",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {
+                      "node_id": "node_7",
+                      "path": "title",
+                      "value": "短"
+                    },
+                    "receipt_id": "rcpt_01"
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_01",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              }
+            ],
+            "leaf_id": "e_04",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02",
+              "confirmed_seq": 13
+            }
+          }
+        }
+      },
+      "code": "stale_checkpoint"
+    },
+    {
+      "name": "snapshot_recovery_duplicate_injected_message",
+      "valid": false,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "version": "v3",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ]
+              },
+              {
+                "id": "e_02",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {
+                      "node_id": "node_7",
+                      "path": "title",
+                      "value": "短"
+                    },
+                    "receipt_id": "rcpt_01"
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_01",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              }
+            ],
+            "leaf_id": "e_04",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02",
+              "msg_01"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02",
+              "confirmed_seq": 10
+            }
+          }
+        }
+      },
+      "code": "duplicate_id"
+    },
+    {
+      "name": "snapshot_recovery_injected_message_not_on_branch",
+      "valid": false,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "version": "v3",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ]
+              },
+              {
+                "id": "e_02",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {
+                      "node_id": "node_7",
+                      "path": "title",
+                      "value": "短"
+                    },
+                    "receipt_id": "rcpt_01"
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_01",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              }
+            ],
+            "leaf_id": "e_04",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02",
+              "msg_unknown"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02",
+              "confirmed_seq": 10
+            }
+          }
+        }
+      },
+      "code": "invalid_value"
+    },
+    {
+      "name": "snapshot_recovery_bad_format",
+      "valid": false,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v0",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "version": "v3",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ]
+              },
+              {
+                "id": "e_02",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {
+                      "node_id": "node_7",
+                      "path": "title",
+                      "value": "短"
+                    },
+                    "receipt_id": "rcpt_01"
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_01",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              }
+            ],
+            "leaf_id": "e_04",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02",
+              "confirmed_seq": 10
+            }
+          }
+        }
+      },
+      "code": "invalid_value"
+    },
+    {
+      "name": "snapshot_recovery_asset_missing_version",
+      "valid": false,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ]
+              },
+              {
+                "id": "e_02",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {
+                      "node_id": "node_7",
+                      "path": "title",
+                      "value": "短"
+                    },
+                    "receipt_id": "rcpt_01"
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_01",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              }
+            ],
+            "leaf_id": "e_04",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02",
+              "confirmed_seq": 10
+            }
+          }
+        }
+      },
+      "code": "missing_field"
+    },
+    {
+      "name": "snapshot_recovery_user_role_unknown_field",
+      "valid": false,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "version": "v3",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ],
+                "is_error": false
+              },
+              {
+                "id": "e_02",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": {
+                      "node_id": "node_7",
+                      "path": "title",
+                      "value": "短"
+                    },
+                    "receipt_id": "rcpt_01"
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_01",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              }
+            ],
+            "leaf_id": "e_04",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02",
+              "confirmed_seq": 10
+            }
+          }
+        }
+      },
+      "code": "unknown_field"
+    },
+    {
+      "name": "snapshot_recovery_tool_args_not_object",
+      "valid": false,
+      "frame": {
+        "type": "snapshot.result",
+        "protocol": "agentprotocol/v1",
+        "snapshot": {
+          "run_id": "run_01",
+          "session_id": "sess_01",
+          "definition_id": "def_canvas",
+          "definition_version": 2,
+          "scope": {
+            "type": "canvas",
+            "id": "canvas_01"
+          },
+          "owner_user_id": "user_01",
+          "status": "running",
+          "model": {
+            "id": "model_a",
+            "context_window": 128000,
+            "max_output_tokens": 4096
+          },
+          "input": {
+            "text": "把标题改短",
+            "selections": [
+              {
+                "id": "sel_1",
+                "kind": "node",
+                "ref": "node_7"
+              }
+            ]
+          },
+          "history": [
+            {
+              "role": "user",
+              "content": "上一轮消息"
+            }
+          ],
+          "tools": [
+            {
+              "name": "canvas.node.set",
+              "version": 1,
+              "description": "set a field",
+              "input_schema": {
+                "type": "object"
+              },
+              "write": true,
+              "approval": "always"
+            }
+          ],
+          "budget": {
+            "max_steps": 12,
+            "max_cost_microcredits": 50000
+          },
+          "cancel_requested": false,
+          "recovery": {
+            "format": "agent-recovery/v1",
+            "entries": [
+              {
+                "id": "e_01",
+                "parent_id": null,
+                "run_id": "run_00",
+                "role": "user",
+                "message_id": "msg_01",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "把标题改短"
+                  },
+                  {
+                    "type": "asset",
+                    "ref": "asset_01",
+                    "version": "v3",
+                    "kind": "image",
+                    "mime_type": "image/png"
+                  }
+                ]
+              },
+              {
+                "id": "e_02",
+                "parent_id": "e_01",
+                "run_id": "run_00",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "正在修改"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "call_id": "call_01",
+                    "name": "canvas.node.set",
+                    "args": "not-an-object",
+                    "receipt_id": "rcpt_01"
+                  }
+                ]
+              },
+              {
+                "id": "e_03",
+                "parent_id": "e_02",
+                "run_id": "run_00",
+                "role": "tool",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{\"ok\":true}"
+                  }
+                ],
+                "tool_call_id": "call_01",
+                "name": "canvas.node.set",
+                "is_error": false,
+                "receipt_id": "rcpt_01"
+              },
+              {
+                "id": "e_04",
+                "parent_id": "e_03",
+                "run_id": "run_00",
+                "role": "injected",
+                "message_id": "msg_02",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "系统上下文"
+                  }
+                ]
+              }
+            ],
+            "leaf_id": "e_04",
+            "injected_message_ids": [
+              "msg_01",
+              "msg_02"
+            ],
+            "confirmed_seq": 12,
+            "checkpoint": {
+              "id": "ckpt_01",
+              "summary": "摘要",
+              "through_entry_id": "e_02",
+              "confirmed_seq": 10
+            }
+          }
+        }
+      },
+      "code": "invalid_type"
+    },
+    {
+      "name": "error_stale_checkpoint_stop_valid",
+      "valid": true,
+      "frame": {
+        "type": "error",
+        "protocol": "agentprotocol/v1",
+        "code": "stale_checkpoint",
+        "class": "stop",
+        "message": "checkpoint is stale for the active branch"
+      }
+    }
+  ]
+}

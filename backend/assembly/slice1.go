@@ -17,6 +17,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -116,6 +117,11 @@ type BillingDeps struct {
 	// Location is the business-day timezone for reconciliation. A nil value is
 	// UTC in the billing store (standalone stores keep that default).
 	Location *time.Location
+	// Facts is the optional task/media evidence provider for the automatic
+	// refund scan. A nil value keeps the Slice 1 default (no evidence): the S2
+	// workbench graph injects its task fact source here, since billing does
+	// not own task state.
+	Facts func(ctx context.Context, orderIDs []string) ([]billingapi.Incident, error)
 }
 
 // Slice1 is the wired Day-0 graph. Every field is an aggregate whose own
@@ -510,6 +516,10 @@ func OAuthProviders(rawJSON string) ([]identityapi.Provider, string, error) {
 // sessionUserID and adminActor adapters the assets and admin surfaces use, so
 // the live identity session is the only source of a caller or an administrator.
 func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), auth *identity.Module, policy *policysettings.Module, audit *audit.Module) (*billing.Module, http.Handler, error) {
+	facts := deps.Billing.Facts
+	if facts == nil {
+		facts = noEvidence
+	}
 	store, err := billingstore.New(billingstore.Deps{
 		DB:       billingstore.WrapSQL(deps.DB),
 		Dialect:  billingstore.Dialect(dialect),
@@ -532,7 +542,7 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 		Now:        now,
 		NewID:      newID,
 		Thresholds: billingThresholds(policy, deps.Billing.Thresholds),
-		Facts:      noEvidence,
+		Facts:      facts,
 		Provider:   deps.Billing.Provider,
 	})
 	if err != nil {
@@ -841,7 +851,12 @@ func (a avatarStore) Load(ctx context.Context, userID string) ([]byte, bool, err
 	body, err := a.local.Read(ctx, avatarKey(userID, profile.AvatarVersion))
 	if err != nil {
 		// A missing object is a normal state (avatar never uploaded or pruned).
-		return nil, false, nil
+		// Any other read failure is a real storage fault and must surface to the
+		// identity surface as unavailable rather than masquerade as no avatar.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, err
 	}
 	return body, true, nil
 }

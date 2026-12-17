@@ -178,11 +178,15 @@ func highestControlCapability(capabilities []api.Capability) api.Capability {
 
 // controlGrantOwnerActive re-reads the owner account on every verification: a
 // grant minted while the account was active stops verifying as soon as the row
-// leaves the active status. A read failure is a denial, never a pass.
+// leaves the active status. A missing account is unauthenticated; a
+// persistence failure is unavailable. Neither is a pass.
 func (m *Module) controlGrantOwnerActive(ctx context.Context, userID string) error {
 	user, err := m.deps.Directory.UserByID(ctx, userID)
 	if err != nil {
-		return fmt.Errorf("%w: control grant account could not be verified", api.ErrUnauthenticated)
+		if errors.Is(err, api.ErrUnauthenticated) {
+			return fmt.Errorf("%w: control grant account could not be verified", api.ErrUnauthenticated)
+		}
+		return fmt.Errorf("%w: control grant account lookup failed", api.ErrUnavailable)
 	}
 	if user.Status != statusActive {
 		return fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)

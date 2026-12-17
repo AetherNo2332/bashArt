@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/policysettings/api"
+	"bashart/backend/foundation/errclass"
 )
 
 type fakeStore struct {
@@ -290,10 +292,61 @@ func TestServeHTTP_MapsClassifiedErrors(t *testing.T) {
 	}{
 		{name: "invalid key", err: api.ErrInvalidKey, method: http.MethodGet, target: "/admin/settings?key=k", status: http.StatusBadRequest, code: "policysettings.key"},
 		{name: "unknown key", err: api.ErrUnknownKey, method: http.MethodPut, target: "/admin/settings/k", status: http.StatusBadRequest, code: "policysettings.unknown_key"},
+		{name: "missing key", err: api.ErrMissingKey, method: http.MethodGet, target: "/admin/settings?key=k", status: http.StatusNotFound, code: "policysettings.missing"},
 		{name: "invalid value", err: api.ErrInvalidValue, method: http.MethodPut, target: "/admin/settings/k", status: http.StatusBadRequest, code: "policysettings.value"},
 		{name: "invalid actor", err: api.ErrInvalidActor, method: http.MethodPut, target: "/admin/settings/k", status: http.StatusBadRequest, code: "policysettings.actor"},
 		{name: "revision conflict", err: api.ErrRevisionConflict, method: http.MethodPut, target: "/admin/settings/k", status: http.StatusConflict, code: "policysettings.conflict"},
 		{name: "store down", err: api.ErrStoreUnavailable, method: http.MethodGet, target: "/admin/settings?key=k", status: http.StatusServiceUnavailable, code: "policysettings.unavailable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// The sentinel itself must carry the wire code and the class whose
+			// HTTPStatus is the status the handler emits.
+			if got := errclass.Code(tc.err); got != tc.code {
+				t.Fatalf("sentinel errclass.Code = %q, want wire code %q", got, tc.code)
+			}
+			if got := errclass.ClassOf(tc.err).HTTPStatus(); got != tc.status {
+				t.Fatalf("sentinel %s HTTP status = %d, want wire status %d", errclass.ClassOf(tc.err), got, tc.status)
+			}
+			store := &fakeStore{found: true, getErr: tc.err, setErr: tc.err}
+			handler := newHandler(t, store)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(tc.method, tc.target, strings.NewReader(`true`)))
+			if response.Code != tc.status {
+				t.Fatalf("status = %d, want %d (body=%s)", response.Code, tc.status, response.Body.String())
+			}
+			if !strings.Contains(response.Body.String(), tc.code) {
+				t.Fatalf("body = %s, want code %s", response.Body.String(), tc.code)
+			}
+		})
+	}
+}
+
+func TestServeHTTP_WrappedSentinelsKeepTheirClassifiedResponse(t *testing.T) {
+	cases := []struct {
+		name   string
+		err    error
+		method string
+		target string
+		status int
+		code   string
+	}{
+		{
+			name:   "wrapped invalid value",
+			err:    fmt.Errorf("%w: %q is not a boolean", api.ErrInvalidValue, "k"),
+			method: http.MethodPut,
+			target: "/admin/settings/k",
+			status: http.StatusBadRequest,
+			code:   "policysettings.value",
+		},
+		{
+			name:   "wrapped store unavailable",
+			err:    fmt.Errorf("read setting: %w", api.ErrStoreUnavailable),
+			method: http.MethodGet,
+			target: "/admin/settings?key=k",
+			status: http.StatusServiceUnavailable,
+			code:   "policysettings.unavailable",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -304,7 +357,7 @@ func TestServeHTTP_MapsClassifiedErrors(t *testing.T) {
 			if response.Code != tc.status {
 				t.Fatalf("status = %d, want %d (body=%s)", response.Code, tc.status, response.Body.String())
 			}
-			if !strings.Contains(response.Body.String(), tc.code) {
+			if !strings.Contains(response.Body.String(), `"code":"`+tc.code+`"`) {
 				t.Fatalf("body = %s, want code %s", response.Body.String(), tc.code)
 			}
 		})

@@ -2,6 +2,8 @@ package contracttest
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"bashart/backend/capability/logicalmodel/api"
@@ -74,4 +76,37 @@ func (s *RecordingStore) DeleteGroup(ctx context.Context, id string) error {
 func (s *RecordingStore) ReplaceGroupChannels(ctx context.Context, groupID string, channelIDs []string, now time.Time) error {
 	s.calls++
 	return s.Store.ReplaceGroupChannels(ctx, groupID, channelIDs, now)
+}
+
+// FaultStore wraps a Store and injects wrapped sentinel or read errors on the
+// lookup seams module.go classifies with errors.Is. It stays in contracttest so
+// module tests never name api.Store directly (guard G3).
+type FaultStore struct {
+	api.Store
+	WrapModelNotFound bool
+	WrapGroupNotFound bool
+	ModelByCodeErr    error
+	GroupErr          error
+}
+
+func (s FaultStore) ModelByCode(ctx context.Context, code string) (api.LogicalModel, error) {
+	if s.ModelByCodeErr != nil {
+		return api.LogicalModel{}, s.ModelByCodeErr
+	}
+	model, err := s.Store.ModelByCode(ctx, code)
+	if err != nil && s.WrapModelNotFound && errors.Is(err, api.ErrNotFound) {
+		return api.LogicalModel{}, fmt.Errorf("store model lookup: %w", err)
+	}
+	return model, err
+}
+
+func (s FaultStore) Group(ctx context.Context, code string) (api.UserGroup, error) {
+	if s.GroupErr != nil {
+		return api.UserGroup{}, s.GroupErr
+	}
+	group, err := s.Store.Group(ctx, code)
+	if err != nil && s.WrapGroupNotFound && errors.Is(err, api.ErrGroupNotFound) {
+		return api.UserGroup{}, fmt.Errorf("store group lookup: %w", err)
+	}
+	return group, err
 }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
@@ -109,7 +108,7 @@ func (t *T) Execute(ctx context.Context, request api.ExecuteRequest) (api.Execut
 		if len(snippet) > maxErrorBytes {
 			snippet = snippet[:maxErrorBytes]
 		}
-		message := sanitizeText(string(snippet))
+		message := strings.ReplaceAll(redact.Text(string(snippet)), "\x00", "")
 		safeURL := redact.URL(fullURL)
 		return result, fmt.Errorf("%w: %s %s -> status %d: %s", api.ErrUpstreamStatus, method, safeURL, response.Status, message)
 	}
@@ -167,11 +166,4 @@ func sanitizeHeaders(input map[string]string) map[string]string {
 		out[key] = value
 	}
 	return out
-}
-
-func sanitizeText(raw string) string {
-	raw = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`).ReplaceAllString(raw, "Bearer "+redact.Placeholder)
-	raw = regexp.MustCompile(`(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|authorization|cookie)\s*[:=]\s*[^\s,;]+`).ReplaceAllString(raw, "${1}="+redact.Placeholder)
-	raw = strings.ReplaceAll(raw, "\x00", "")
-	return raw
 }

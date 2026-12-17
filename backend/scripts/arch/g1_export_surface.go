@@ -6,47 +6,54 @@ import (
 	"strings"
 )
 
-// isCapability reports whether rel lives under capability/. Capability
-// packages are reusable capability axes and keep the strict facade shape;
-// modules/* are business features (a feature's subpackages are parts of one
-// feature) and are exempt from capability-only shape constraints.
+// isCapability reports whether rel lives under capability/. Some property
+// gates (e.g. "api/ may not export functions") are capability-only; modules/*
+// are business features whose subpackages are parts of one feature. Numeric
+// export budgets are NOT gated by domain: they are advisory for every domain.
 func isCapability(rel string) bool {
 	return rel == "capability" || strings.HasPrefix(rel, "capability/")
 }
 
+// Numeric export limits are advisory observation thresholds, not admission
+// hard gates (AGENTS.md §2.1, unified 2026-12-16). Exceeding one only emits
+// `arch: observe` and asks review to explain how many invariants / capability
+// axes are involved. The values are kept as review reference lines only.
 const (
-	maxAPISymbols      = 40
-	maxAPIInterfaces   = 12
-	maxSubSymbols      = 10
-	maxSubMethods      = 3
-	maxSubInterfaces   = 1
+	maxAPISymbols      = 40 // advisory / 评审触发线，非准入硬门
+	maxAPIInterfaces   = 12 // advisory / 评审触发线，非准入硬门
+	maxSubSymbols      = 10 // advisory / 评审触发线，非准入硬门
+	maxSubMethods      = 3  // advisory / 评审触发线，非准入硬门
+	maxSubInterfaces   = 1  // advisory / 评审触发线，非准入硬门
 	ruleExportSurface  = "G1"
-	detailAPIBudget    = "api/ export budget exceeded: symbols=%d (max 40), interfaces=%d (max 12)"
+	detailAPIBudget    = "api/ export count: symbols=%d (advisory %d), interfaces=%d (advisory %d) — review trigger, not an admission gate"
 	detailAPIGorm      = "api/ must stay ORM-free: %s"
 	detailAPIFunc      = "api/ may not export function %q: the contract surface is interfaces, DTOs, constants and error sentinels only"
-	detailSubBudget    = "subpackage export budget exceeded: symbols=%d (max 10), exported methods=%d (max 3), interfaces=%d (max 1) across every file of the subpackage root"
+	detailSubBudget    = "subpackage export count: symbols=%d (advisory %d), exported methods=%d (advisory %d), interfaces=%d (advisory %d) across every file of the subpackage root — review trigger, not an admission gate"
 	detailSubManyNew   = "subpackage facade must expose exactly one constructor named New, found %d exported New* functions"
-	detailSubExtraFunc = "subpackage facade may not export helper function %q: constructor New + <=3 methods + value types + <=1 interface only"
+	detailSubExtraFunc = "subpackage facade may not export helper function %q: constructor New + value types + interfaces only"
 	detailSubNoFacade  = "invariant subpackage has no %q facade file; every invariant subpackage owns exactly one <sub>.go"
 	detailSubExtraDecl = "%q exports %q outside the %q facade: a subpackage may only export from its <sub>.go (constants stay allowed)"
 	detailModuleCtor   = "module.go may not export a second constructor %q: the domain has exactly one New(deps api.Deps)"
 )
 
 // g1ExportSurface enforces the api/ whitelist (interfaces, DTO values,
-// constants, error sentinels — no ORM) and the capability subpackage facade
+// constants, error sentinels — no ORM) and the invariant-subpackage facade
 // discipline.
 //
-// Scope rule (business modules vs capability packages): capability/* are
-// reusable capability axes and keep the strict facade budget; modules/* are
-// business features whose subpackages are parts of one feature, so the numeric
-// export budget and the "exactly one New" shape do not apply there — the
-// property checks (ORM-free api, no exported functions in api, one module.New)
-// still do. Numeric budgets are observation thresholds per AGENTS.md §2.1:
-// they are reported as `arch: observe` notes, never as failing findings.
+// Hard property gates (all domains unless noted): ORM-free api, no exported
+// functions in a capability api, exactly one <sub>.go facade, no exports from
+// outside that facade (const/Err* excepted), exactly one New(deps) on the
+// capability facade, and one module.New. These remain failing Findings.
 //
-// The subpackage budget is counted over EVERY non-test file of the subpackage
-// root, not just <sub>.go: a package could otherwise move its fifth interface
-// into ports.go and keep the facade file looking narrow.
+// Numeric export limits (40/12/10/3/1) are advisory observation thresholds per
+// AGENTS.md §2.1 (unified 2026-12-16): EVERY domain — capability and modules
+// alike — only emits `arch: observe`, never a failing Finding. This is not a
+// capability admission gate. Review must explain the number of invariants /
+// capability axes when a reference line is crossed.
+//
+// Observation counts include EVERY non-test file of the subpackage root, not
+// just <sub>.go: a package could otherwise move a fifth type into ports.go and
+// keep the facade file looking narrow.
 func g1ExportSurface(p *Project) []Finding {
 	var out []Finding
 	out = append(out, g1API(p)...)
@@ -55,8 +62,8 @@ func g1ExportSurface(p *Project) []Finding {
 	return out
 }
 
-// observe emits a non-failing note. Numeric budgets are advisory; only the
-// property checks above are hard gates.
+// observe emits a non-failing note. Numeric export limits are advisory for
+// every domain; only the property checks are hard gates.
 func observe(format string, args ...any) {
 	fmt.Printf("arch: observe: "+format+"\n", args...)
 }
@@ -88,21 +95,11 @@ func g1API(p *Project) []Finding {
 				}
 			}
 		}
-		// A capability's contract surface keeps the numeric hard gate; a
-		// business module's api budget is an observation threshold
-		// (AGENTS.md §2.1) — report for review, never fail on the count.
+		// Numeric api counts are advisory for EVERY domain (capability and
+		// modules alike, AGENTS.md §2.1): report for review, never fail.
 		if symbols > maxAPISymbols || ifaces > maxAPIInterfaces {
-			if isCapability(pkg.Rel) {
-				line := 0
-				if len(pkg.Files) > 0 {
-					line = lineOf(pkg.Files[0], pkg.Files[0].AST)
-				}
-				out = append(out, Finding{Rule: ruleExportSurface, Path: pkg.Rel, Line: line,
-					Detail: fmtStr(detailAPIBudget, symbols, ifaces)})
-			} else {
-				observe("api %s: symbols=%d (advisory %d), interfaces=%d (advisory %d)",
-					pkg.Rel, symbols, maxAPISymbols, ifaces, maxAPIInterfaces)
-			}
+			observe("api %s: %s", pkg.Rel,
+				fmtStr(detailAPIBudget, symbols, maxAPISymbols, ifaces, maxAPIInterfaces))
 		}
 	}
 	return out
@@ -135,16 +132,11 @@ func g1Subpackages(p *Project) []Finding {
 			// force everything through <sub>.go.
 			out = append(out, nonFacadeExports(sf, sub)...)
 		}
-		// Capability subpackages keep the numeric hard gate; business feature
-		// subpackages observe it only (AGENTS.md §2.1).
+		// Numeric subpackage counts are advisory for EVERY domain (capability
+		// and modules alike, AGENTS.md §2.1): report for review, never fail.
 		if symbols > maxSubSymbols || methods > maxSubMethods || ifaces > maxSubInterfaces {
-			if isCapability(pkg.Rel) {
-				out = append(out, Finding{Rule: ruleExportSurface, Path: pkg.Rel, Line: lineOf(pf, pf.AST),
-					Detail: fmtStr(detailSubBudget, symbols, methods, ifaces)})
-			} else {
-				observe("subpackage %s: symbols=%d (advisory %d), methods=%d (advisory %d), interfaces=%d (advisory %d)",
-					pkg.Rel, symbols, maxSubSymbols, methods, maxSubMethods, ifaces, maxSubInterfaces)
-			}
+			observe("subpackage %s: %s", pkg.Rel,
+				fmtStr(detailSubBudget, symbols, maxSubSymbols, methods, maxSubMethods, ifaces, maxSubInterfaces))
 		}
 
 		// "exactly one New on the facade" is a capability-only shape: a

@@ -1,0 +1,107 @@
+package api
+
+import (
+	"context"
+	"time"
+
+	"bashart/backend/foundation/tx"
+)
+
+// authorizer is the TargetAuthorizer + control Grant seam. Assembly adapts the
+// identity capability into it; the task capability never reimplements owner
+// checks or grant signing. It is reachable through Deps.Authorizer (the api
+// export budget is full at 40 names).
+type authorizer interface {
+	Authorize(ctx context.Context, principal Principal, taskID string, target Target, consumerKind, workbenchKind, capability string) (Grant, error)
+}
+
+// cancelAuthorizer verifies that the acting principal still owns the task
+// target: the consuming domain supplies the owner fact through its resolver
+// and identity decides the permission. Cancellation never trusts an owner
+// copied into a request: the durable task owner and this fresh check must both
+// agree. capability is the identity permission the cancel asks for (read or
+// write), never the semantic task capability.
+type cancelAuthorizer interface {
+	AuthorizeCancel(ctx context.Context, principal Principal, target Target, consumerKind, capability string) error
+}
+
+// preparer is the one preflight seam: generation specification validation,
+// logical-model route resolution and billing quotation happen behind it. It is
+// reachable through Deps.Preparer.
+type preparer interface {
+	Prepare(ctx context.Context, request PrepareRequest) (Prepared, error)
+}
+
+// Orders is the narrow billing order port needed by intake, worker settlement
+// and retries. Reserve owns the transaction that also inserts the task rows:
+// it writes the order and its hold, then calls then(tx) before commit. wrote is
+// true only when this call created the order and ran then; a replay of the
+// same (user, idempotency key) returns the stored order id with wrote=false and
+// never calls then.
+type Orders interface {
+	Reserve(ctx context.Context, request ReserveRequest, then func(tx.Tx) error) (orderID string, wrote bool, err error)
+	Order(ctx context.Context, orderID string) (Order, error)
+	MarkRunning(ctx context.Context, orderID, providerReqID string) error
+	Settle(ctx context.Context, orderID string, usage Usage) error
+}
+
+// wake is the post-commit notification seam. A wake failure never changes the
+// durable outcome; the worker still polls the durable task table. It is
+// reachable through Deps.Wake.
+type wake interface {
+	Wake(ctx context.Context, taskID string) error
+}
+
+// sinkRouter is the terminal-result delivery seam. Assembly registers the
+// consumer sinks; an unknown consumer fails closed. It is reachable through
+// Deps.Sinks.
+type sinkRouter interface {
+	Deliver(ctx context.Context, consumer, taskID string, completion Completion) error
+}
+
+// Store is the persistence port the task module freezes into its composition.
+// Store implementations own all fenced conditional writes. InsertSubmitted
+// executes inside the caller's billing transaction through txn and never opens,
+// commits or rolls back a transaction itself.
+type Store interface {
+	CheckIdempotency(ctx context.Context, keyHash, fingerprint string) (Handle, bool, error)
+	InsertSubmitted(ctx context.Context, txn tx.Tx, draft Draft) error
+	InsertControlTask(ctx context.Context, draft Draft) error
+	ReadTask(ctx context.Context, taskID string) (TaskSnapshot, error)
+	ClaimNext(ctx context.Context, consumerKind, capability, taskType, workerID string, now time.Time, lease time.Duration) (Claim, bool, error)
+	LoadExecution(ctx context.Context, taskID string) (ExecutionTask, error)
+	RenewLease(ctx context.Context, taskID, workerID string, epoch int64, now time.Time, extend time.Duration) (Lease, error)
+	MarkAccepted(ctx context.Context, taskID, workerID, providerRequestID string, epoch int64, now time.Time) error
+	FinishTask(ctx context.Context, taskID, workerID string, epoch int64, completion Completion, now time.Time) error
+	ReleaseLease(ctx context.Context, taskID, workerID string, now time.Time) error
+	FinishCanceled(ctx context.Context, taskID string, epoch int64, fromStatus, actor, reason string, now time.Time) (bool, error)
+	RequestCancel(ctx context.Context, taskID string, epoch int64, actor, reason string, providerAccepted bool, now time.Time) (bool, error)
+	// ListInFlightByTarget returns every non-terminal (queued/running) task of
+	// one owner for one target. There is no page: an empty slice is clear, a
+	// non-empty slice is occupied, and any error is unknown (callers must not
+	// treat an error as clear).
+	ListInFlightByTarget(ctx context.Context, userID, targetKind, targetID string) ([]TaskSnapshot, error)
+	LoadRetry(ctx context.Context, userID, taskID string) (maxCharge int64, maxChargeSet, mediaRecovery bool, billingOrderID string, found bool, err error)
+	TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error)
+	// Durable terminal-result delivery: a terminal write enqueues the task in
+	// the same transaction; dispatchers claim due rows with a lease, then mark
+	// them delivered or record a retryable failure.
+	ListDueDeliveries(ctx context.Context, now time.Time, limit int) ([]TaskSnapshot, error)
+	ClaimDelivery(ctx context.Context, taskID, workerID string, now time.Time, lease time.Duration) (bool, error)
+	MarkDelivered(ctx context.Context, taskID, workerID string, now time.Time) (bool, error)
+	RecordDeliveryFailure(ctx context.Context, taskID, workerID, state, lastError string, next, now time.Time) (bool, error)
+}
+
+// Deps is the complete dependency statement of capability/task. The clock and
+// id generator are the only function fields; the rest are narrow ports.
+type Deps struct {
+	Store            Store
+	Authorizer       authorizer
+	CancelAuthorizer cancelAuthorizer
+	Preparer         preparer
+	Billing          Orders
+	Wake             wake
+	Sinks            sinkRouter
+	Now              func() time.Time
+	NewID            func() (string, error)
+}

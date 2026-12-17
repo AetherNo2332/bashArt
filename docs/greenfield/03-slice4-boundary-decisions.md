@@ -68,4 +68,5 @@
 ## 裁定状态
 
 Slice 4 边界已全部裁定：管理 API、Context Provider、Critique 报告/输入指纹归属均已落定。后续实现按本文件与 `02-slice4-agent-sdk-v2-alignment.md` 执行。
+# R02b 归属变更（2026-12-17，已实施）：`capability/agent`、`capability/agentcontext` 与 `/internal-agent` 归属已退役，现行边界见 [04-r02b-agent-worker-process-migration.md](04-r02b-agent-worker-process-migration.md)。
 

@@ -2,7 +2,6 @@ package internal
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"bashart/backend/capability/channeladmin/api"
@@ -33,17 +32,7 @@ func (t *T) Sanitize(log api.ApiCallLog) (api.ApiCallLog, error) {
 
 // Summary removes secrets and URL query strings, then bounds the result.
 func (t *T) Summary(raw string) string {
-	raw = strings.TrimSpace(raw)
-	raw = regexp.MustCompile(`https?://[^\s"'<>]+`).ReplaceAllStringFunc(raw, func(candidate string) string {
-		suffix := ""
-		for strings.HasSuffix(candidate, ")") || strings.HasSuffix(candidate, ",") || strings.HasSuffix(candidate, ".") {
-			suffix = candidate[len(candidate)-1:] + suffix
-			candidate = candidate[:len(candidate)-1]
-		}
-		return redact.URL(candidate) + suffix
-	})
-	raw = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`).ReplaceAllString(raw, "Bearer "+redact.Placeholder)
-	raw = regexp.MustCompile(`(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|passwd|authorization|cookie)\s*[:=]\s*[^\s,;]+`).ReplaceAllString(raw, "${1}="+redact.Placeholder)
+	raw = redact.Text(strings.TrimSpace(raw))
 	if len(raw) > 4096 {
 		raw = raw[:4096]
 	}

@@ -1002,7 +1002,7 @@ func (s *S) CommitPaid(ctx context.Context, order api.PaymentOrder, expectedStat
 			order.ID, expectedStatus,
 		)
 		if execErr != nil {
-			if isUniqueViolation(execErr) {
+			if sqltext.IsUniqueViolation(execErr) {
 				return fmt.Errorf("%w: payment trade_no %q is already used by another order", api.ErrInvalidRequest, order.TradeNo)
 			}
 			return execErr
@@ -1287,20 +1287,6 @@ func scanPaymentOrderRow(rows Rows) (api.PaymentOrder, error) {
 		return api.PaymentOrder{}, err
 	}
 	return order, nil
-}
-
-// isUniqueViolation recognises the two drivers' unique-constraint errors
-// without importing either driver: modernc/sqlite says "UNIQUE constraint
-// failed", pgx reports the SQLSTATE 23505 text. Only the trade_no index can
-// raise a unique violation from the payment UPDATE this is used around.
-func isUniqueViolation(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "UNIQUE constraint failed") ||
-		strings.Contains(msg, "duplicate key value violates unique constraint") ||
-		strings.Contains(msg, "SQLSTATE 23505")
 }
 
 // sqlDB adapts *sql.DB to the neutral tx.DB port. Drivers are registered by

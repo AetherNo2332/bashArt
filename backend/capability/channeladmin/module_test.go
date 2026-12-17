@@ -142,3 +142,78 @@ func TestSavePriceTierMergesSelectorJSONAttributesAndReferenceSeconds(t *testing
 		t.Fatalf("unknown selector field = %v", err)
 	}
 }
+
+type scopeStubStore struct {
+	api.Store
+	channel api.Channel
+}
+
+func (s scopeStubStore) Channel(ctx context.Context, id string) (api.Channel, error) {
+	if id == s.channel.ID {
+		return s.channel, nil
+	}
+	return s.Store.Channel(ctx, id)
+}
+
+func TestChannelModelAccess_ProjectsLiveSystemEnablement(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := module.CreateChannel(ctx, "admin", api.ChannelWrite{
+		Name: "Primary", BaseURL: "https://api.example.com", APIKey: "k", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{
+		ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "video.ark", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, err := module.ChannelModelAccess(ctx, model.ID)
+	if err != nil || access.ChannelID != channel.ID || !access.ChannelEnabled || !access.ChannelModelEnabled {
+		t.Fatalf("access = %+v err=%v", access, err)
+	}
+	if _, err := module.UpdateChannelEnabled(ctx, "admin", channel.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if access, err := module.ChannelModelAccess(ctx, model.ID); err != nil || access.ChannelEnabled || !access.ChannelModelEnabled {
+		t.Fatalf("disabled channel access = %+v err=%v", access, err)
+	}
+	model.Enabled = false
+	if _, err := module.SaveChannelModel(ctx, "admin", model); err != nil {
+		t.Fatal(err)
+	}
+	if access, err := module.ChannelModelAccess(ctx, model.ID); err != nil || access.ChannelEnabled || access.ChannelModelEnabled {
+		t.Fatalf("disabled model access = %+v err=%v", access, err)
+	}
+	if _, err := module.ChannelModelAccess(ctx, "missing"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("missing model access = %v, want ErrNotFound", err)
+	}
+	if err := module.DeleteChannelModel(ctx, "admin", model.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.ChannelModelAccess(ctx, model.ID); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("deleted model access = %v, want ErrNotFound", err)
+	}
+
+	// A channel outside ScopeSystem is never exposed to routing.
+	if _, err := memory.SaveChannelModel(ctx, api.ChannelModel{
+		ID: "cm-custom", ChannelID: "custom-channel", ModelKey: "custom", Capability: "video", Protocol: "video.ark", Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deps := memory.Deps()
+	deps.Store = scopeStubStore{Store: memory, channel: api.Channel{ID: "custom-channel", Scope: "custom", Enabled: true}}
+	scoped, err := New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scoped.ChannelModelAccess(ctx, "cm-custom"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("non-system scope access = %v, want ErrNotFound", err)
+	}
+}

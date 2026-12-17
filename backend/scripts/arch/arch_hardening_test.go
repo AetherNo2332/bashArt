@@ -25,13 +25,13 @@ func TestG1_RejectsExportsOutsideSubpackageFacade(t *testing.T) {
 	wantFinding(t, got, "outside the \"journal\" facade")
 }
 
-func TestG1_CountsEverySubpackageFileForBudget(t *testing.T) {
+func TestG1_SubpackageBudgetCountsEveryFileAsObserve(t *testing.T) {
 	consts := "package journal\n\nconst (\n"
 	for i := 0; i < 6; i++ {
 		consts += "\tConst" + strings.Repeat("A", i+1) + " = " + string(rune('0'+i)) + "\n"
 	}
 	consts += ")\n"
-	got := runRule(t, "G1", map[string]string{
+	files := map[string]string{
 		"capability/audit/journal/journal.go": `package journal
 
 type Deps struct{}
@@ -43,8 +43,17 @@ func New(deps Deps) (*T, error) { return &T{}, nil }
 `,
 		"capability/audit/journal/journal_test.go": "package journal\n\nimport \"testing\"\n\nfunc TestNew(t *testing.T) {}\n",
 		"capability/audit/journal/table.go":        consts,
-	})
-	wantFinding(t, got, "export budget exceeded")
+	}
+	// The observation count spans EVERY non-test file (4 types in the facade +
+	// 6 consts in table.go = 10+ symbols). It is still only observe, never a
+	// Finding, even for a capability subpackage.
+	obs := captureObserve(t, func() { wantClean(t, runRule(t, "G1", files)) })
+	if !strings.Contains(obs, "arch: observe:") || !strings.Contains(obs, "subpackage capability/audit/journal") {
+		t.Fatalf("expected advisory observe note spanning all files, got %q", obs)
+	}
+	if !strings.Contains(obs, "symbols=") {
+		t.Fatalf("observe note must report the numeric reference line, got %q", obs)
+	}
 }
 
 func TestG1_RejectsSecondModuleConstructor(t *testing.T) {
@@ -68,8 +77,8 @@ func TestG4_RejectsSyncOnceFunc(t *testing.T) {
 	wantFinding(t, got, "sync.OnceValue")
 }
 
-func TestG4_RejectsNamedFuncTypeBag(t *testing.T) {
-	got := runRule(t, "G4", map[string]string{
+func TestG4_NamedFuncTypeBagOnlyObserves(t *testing.T) {
+	files := map[string]string{
 		"capability/audit/journal/journal.go": `package journal
 
 type Hook func() error
@@ -82,8 +91,35 @@ type Deps struct {
 	E Hook
 }
 `,
+	}
+	// Named func types still count toward the numeric approximation, but the
+	// whole check is advisory for every domain: observe, zero Findings.
+	obs := captureObserve(t, func() { wantClean(t, runRule(t, "G4", files)) })
+	if !strings.Contains(obs, "arch: observe:") || !strings.Contains(obs, "function-typed fields") {
+		t.Fatalf("expected advisory observe note for named func bag, got %q", obs)
+	}
+}
+
+func TestG4_NamedFuncTypeBagDoesNotHideHardProperty(t *testing.T) {
+	// A func-field bag alongside a banned init() still reports the init() as a
+	// hard Finding — the property gate survives the numeric demotion.
+	got := runRule(t, "G4", map[string]string{
+		"capability/audit/journal/journal.go": `package journal
+
+type Hook func() error
+
+type Deps struct {
+	A Hook
+	B Hook
+	C Hook
+	D Hook
+	E Hook
+}
+
+func init() {}
+`,
 	})
-	wantFinding(t, got, "function-typed fields")
+	wantFinding(t, got, "func init()")
 }
 
 func TestG4_RejectsPostConstructionHook(t *testing.T) {

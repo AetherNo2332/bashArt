@@ -1,0 +1,595 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bashart.local/contracts/agentprotocol/v1/agentprotocol.schema.json",
+  "title": "bashArt /internal-agent protocol v1",
+  "description": "Single shared JSON Schema for every /internal-agent frame. Go and TS strict decoders are validated against examples/cases.json; protocol changes bump only for breaking changes.",
+  "oneOf": [
+    {"$ref": "#/$defs/claim_request"},
+    {"$ref": "#/$defs/claim_result"},
+    {"$ref": "#/$defs/renew_request"},
+    {"$ref": "#/$defs/renew_result"},
+    {"$ref": "#/$defs/cancel_request"},
+    {"$ref": "#/$defs/cancel_result"},
+    {"$ref": "#/$defs/snapshot_request"},
+    {"$ref": "#/$defs/snapshot_result"},
+    {"$ref": "#/$defs/model_step_request"},
+    {"$ref": "#/$defs/model_step_result"},
+    {"$ref": "#/$defs/tool_batch_request"},
+    {"$ref": "#/$defs/tool_batch_result"},
+    {"$ref": "#/$defs/tool_advance_request"},
+    {"$ref": "#/$defs/tool_advance_result"},
+    {"$ref": "#/$defs/compaction_request"},
+    {"$ref": "#/$defs/compaction_result"},
+    {"$ref": "#/$defs/events_request"},
+    {"$ref": "#/$defs/events_result"},
+    {"$ref": "#/$defs/terminal_request"},
+    {"$ref": "#/$defs/terminal_result"},
+    {"$ref": "#/$defs/error"}
+  ],
+  "$defs": {
+    "protocol": {"const": "agentprotocol/v1"},
+    "id": {"type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$"},
+    "timestamp": {"type": "string", "format": "date-time"},
+    "lease": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "lease_id", "fence"],
+      "properties": {
+        "run_id": {"$ref": "#/$defs/id"},
+        "lease_id": {"$ref": "#/$defs/id"},
+        "fence": {"type": "integer", "minimum": 1}
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input_tokens", "output_tokens"],
+      "properties": {
+        "input_tokens": {"type": "integer", "minimum": 0},
+        "output_tokens": {"type": "integer", "minimum": 0},
+        "cached_tokens": {"type": "integer", "minimum": 0},
+        "cache_write_tokens": {"type": "integer", "minimum": 0}
+      }
+    },
+    "tool_call_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call_id", "name", "args"],
+      "properties": {
+        "call_id": {"$ref": "#/$defs/id"},
+        "name": {"$ref": "#/$defs/id"},
+        "args": {"type": "object"}
+      }
+    },
+    "tool_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call_id", "status"],
+      "properties": {
+        "call_id": {"$ref": "#/$defs/id"},
+        "status": {"enum": ["ok", "error", "denied", "pending_approval"]},
+        "content": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind"],
+            "properties": {"kind": {"type": "string"}, "text": {"type": "string"}, "ref": {"type": "string"}}
+          }
+        },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["class", "message"],
+          "properties": {
+            "class": {"enum": ["invalid", "denied", "unavailable", "rate_limited", "internal"]},
+            "message": {"type": "string", "minLength": 1},
+            "retryable": {"type": "boolean"}
+          }
+        },
+        "cost": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["unit", "amount", "ledger"],
+            "properties": {
+              "unit": {"type": "string", "minLength": 1},
+              "amount": {"type": "integer", "minimum": 0},
+              "ledger": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    },
+    "tool_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "input_schema", "write", "approval"],
+      "properties": {
+        "name": {"$ref": "#/$defs/id"},
+        "version": {"type": "integer", "minimum": 1},
+        "description": {"type": "string"},
+        "input_schema": {},
+        "output_schema": {},
+        "write": {"type": "boolean"},
+        "approval": {"enum": ["none", "always", "by_policy"]}
+      }
+    },
+    "content_part": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["type", "text"], "properties": {"type": {"const": "text"}, "text": {"type": "string", "minLength": 1}}},
+        {"type": "object", "additionalProperties": false, "required": ["type", "ref", "version", "kind"], "properties": {"type": {"const": "asset"}, "ref": {"$ref": "#/$defs/id"}, "version": {"type": "string", "minLength": 1}, "kind": {"enum": ["image", "video", "audio", "file"]}, "mime_type": {"type": "string", "minLength": 1}, "alt": {"type": "string", "minLength": 1}}}
+      ]
+    },
+    "recovery_tool_call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call_id", "name", "args"],
+      "properties": {
+        "call_id": {"$ref": "#/$defs/id"},
+        "name": {"$ref": "#/$defs/id"},
+        "args": {"type": "object"},
+        "receipt_id": {"$ref": "#/$defs/id"}
+      }
+    },
+    "recovery_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "role=user|injected requires content(+optional message_id); role=assistant requires content+tool_calls; role=tool requires content+tool_call_id+name+is_error(+optional receipt_id).",
+      "required": ["id", "parent_id", "run_id", "role", "content"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "parent_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "run_id": {"$ref": "#/$defs/id"},
+        "role": {"enum": ["user", "assistant", "tool", "injected"]},
+        "content": {"type": "array", "items": {"$ref": "#/$defs/content_part"}},
+        "message_id": {"$ref": "#/$defs/id"},
+        "tool_calls": {"type": "array", "items": {"$ref": "#/$defs/recovery_tool_call"}},
+        "tool_call_id": {"$ref": "#/$defs/id"},
+        "name": {"$ref": "#/$defs/id"},
+        "is_error": {"type": "boolean"},
+        "receipt_id": {"$ref": "#/$defs/id"}
+      }
+    },
+    "recovery_checkpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "summary", "through_entry_id", "confirmed_seq"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "summary": {"type": "string", "minLength": 1},
+        "through_entry_id": {"$ref": "#/$defs/id"},
+        "confirmed_seq": {"type": "integer", "minimum": 0}
+      }
+    },
+    "recovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "entries", "leaf_id", "injected_message_ids", "confirmed_seq"],
+      "properties": {
+        "format": {"const": "agent-recovery/v1"},
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/recovery_entry"}},
+        "leaf_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "injected_message_ids": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "confirmed_seq": {"type": "integer", "minimum": 0},
+        "checkpoint": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/recovery_checkpoint"}]}
+      }
+    },
+    "claim_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "worker_id", "slots_free"],
+      "properties": {
+        "type": {"const": "claim.request"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "worker_id": {"$ref": "#/$defs/id"},
+        "slots_free": {"type": "integer", "minimum": 1, "maximum": 64}
+      }
+    },
+    "claim_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "claim", "retry_after_ms"],
+      "properties": {
+        "type": {"const": "claim.result"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "claim": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["run_id", "lease_id", "fence", "lease_expires_at"],
+              "properties": {
+                "run_id": {"$ref": "#/$defs/id"},
+                "lease_id": {"$ref": "#/$defs/id"},
+                "fence": {"type": "integer", "minimum": 1},
+                "lease_expires_at": {"$ref": "#/$defs/timestamp"}
+              }
+            }
+          ]
+        },
+        "retry_after_ms": {"type": "integer", "minimum": 0, "maximum": 600000}
+      }
+    },
+    "renew_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "lease"],
+      "properties": {"type": {"const": "renew.request"}, "protocol": {"$ref": "#/$defs/protocol"}, "lease": {"$ref": "#/$defs/lease"}}
+    },
+    "renew_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "lease_expires_at", "cancel_requested"],
+      "properties": {
+        "type": {"const": "renew.result"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "lease_expires_at": {"$ref": "#/$defs/timestamp"},
+        "cancel_requested": {"type": "boolean"}
+      }
+    },
+    "cancel_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "lease"],
+      "properties": {
+        "type": {"const": "cancel.request"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "lease": {"$ref": "#/$defs/lease"},
+        "reason": {"type": "string"}
+      }
+    },
+    "cancel_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "status"],
+      "properties": {
+        "type": {"const": "cancel.result"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "status": {"enum": ["canceled", "terminal"]}
+      }
+    },
+    "snapshot_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "lease"],
+      "properties": {"type": {"const": "snapshot.request"}, "protocol": {"$ref": "#/$defs/protocol"}, "lease": {"$ref": "#/$defs/lease"}}
+    },
+    "snapshot_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "snapshot"],
+      "properties": {
+        "type": {"const": "snapshot.result"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "snapshot": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["run_id", "session_id", "definition_id", "definition_version", "scope", "owner_user_id", "status", "model", "input", "history", "tools", "budget", "cancel_requested"],
+          "properties": {
+            "run_id": {"$ref": "#/$defs/id"},
+            "session_id": {"$ref": "#/$defs/id"},
+            "definition_id": {"$ref": "#/$defs/id"},
+            "definition_version": {"type": "integer", "minimum": 1},
+            "scope": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type", "id"],
+              "properties": {"type": {"type": "string", "minLength": 1}, "id": {"$ref": "#/$defs/id"}}
+            },
+            "owner_user_id": {"$ref": "#/$defs/id"},
+            "status": {"const": "running"},
+            "model": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "context_window", "max_output_tokens"],
+              "properties": {
+                "id": {"type": "string", "minLength": 1},
+                "context_window": {"type": "integer", "minimum": 1},
+                "max_output_tokens": {"type": "integer", "minimum": 1}
+              }
+            },
+            "input": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["text"],
+              "properties": {
+                "text": {"type": "string", "minLength": 1},
+                "selections": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["id", "kind", "ref"],
+                    "properties": {"id": {"type": "string"}, "kind": {"type": "string"}, "ref": {"type": "string"}}
+                  }
+                }
+              }
+            },
+            "history": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["role", "content"],
+                "properties": {"role": {"enum": ["user", "assistant", "tool"]}, "content": {"type": "string", "minLength": 1}}
+              }
+            },
+            "tools": {"type": "array", "items": {"$ref": "#/$defs/tool_spec"}},
+            "budget": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["max_steps", "max_cost_microcredits"],
+              "properties": {
+                "max_steps": {"type": "integer", "minimum": 1},
+                "max_cost_microcredits": {"type": "integer", "minimum": 0}
+              }
+            },
+            "cancel_requested": {"type": "boolean"},
+            "recovery": {"$ref": "#/$defs/recovery"}
+          }
+        }
+      }
+    },
+    "model_step_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "lease", "step_id", "step_index", "request"],
+      "properties": {
+        "type": {"const": "model-step.request"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "lease": {"$ref": "#/$defs/lease"},
+        "step_id": {"$ref": "#/$defs/id"},
+        "step_index": {"type": "integer", "minimum": 0},
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["messages"],
+          "properties": {
+            "system": {"type": "string"},
+            "tools": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+            "max_output_tokens": {"type": "integer", "minimum": 1},
+            "messages": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["role", "content"],
+                "properties": {
+                  "role": {"enum": ["user", "assistant", "tool"]},
+                  "content": {"type": "string", "minLength": 1},
+                  "tool_call_id": {"type": "string", "minLength": 1},
+                  "name": {"type": "string", "minLength": 1}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "model_step_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "step_id", "status", "message", "usage", "stop_reason", "cost_microcredits"],
+      "properties": {
+        "type": {"const": "model-step.result"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "step_id": {"$ref": "#/$defs/id"},
+        "status": {"const": "completed"},
+        "message": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["text", "tool_calls"],
+          "properties": {
+            "text": {"type": "string"},
+            "tool_calls": {"type": "array", "items": {"$ref": "#/$defs/tool_call_request"}}
+          }
+        },
+        "usage": {"$ref": "#/$defs/usage"},
+        "stop_reason": {"enum": ["stop", "tool_use", "length"]},
+        "cost_microcredits": {"type": "integer", "minimum": 0}
+      }
+    },
+    "tool_batch_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "lease", "batch_id", "step_id", "calls"],
+      "properties": {
+        "type": {"const": "tool-batch.request"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "lease": {"$ref": "#/$defs/lease"},
+        "batch_id": {"$ref": "#/$defs/id"},
+        "step_id": {"$ref": "#/$defs/id"},
+        "calls": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/tool_call_request"}}
+      }
+    },
+    "tool_batch_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "batch_id", "decisions", "next_index"],
+      "properties": {
+        "type": {"const": "tool-batch.result"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "batch_id": {"$ref": "#/$defs/id"},
+        "next_index": {"type": "integer", "minimum": 0},
+        "decisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["call_id", "status"],
+            "properties": {
+              "call_id": {"$ref": "#/$defs/id"},
+              "status": {"enum": ["execute", "pending_approval", "denied"]},
+              "approval_id": {"$ref": "#/$defs/id"},
+              "reason": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    },
+    "tool_advance_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "lease", "batch_id", "after_index"],
+      "properties": {
+        "type": {"const": "tool-advance.request"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "lease": {"$ref": "#/$defs/lease"},
+        "batch_id": {"$ref": "#/$defs/id"},
+        "after_index": {"type": "integer", "minimum": 0}
+      }
+    },
+    "tool_advance_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "batch_id", "status", "results", "next_index"],
+      "properties": {
+        "type": {"const": "tool-advance.result"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "batch_id": {"$ref": "#/$defs/id"},
+        "status": {"enum": ["pending_approval", "partial", "complete", "denied"]},
+        "results": {"type": "array", "items": {"$ref": "#/$defs/tool_result"}},
+        "next_index": {"type": "integer", "minimum": 0},
+        "approval": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["approval_id", "status"],
+          "properties": {"approval_id": {"$ref": "#/$defs/id"}, "status": {"enum": ["pending", "approved", "denied"]}}
+        }
+      }
+    },
+    "compaction_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "lease", "compaction_id", "reason", "checkpoint"],
+      "properties": {
+        "type": {"const": "compaction.request"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "lease": {"$ref": "#/$defs/lease"},
+        "compaction_id": {"$ref": "#/$defs/id"},
+        "reason": {"enum": ["budget", "overflow", "manual"]},
+        "checkpoint": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["summary", "replaces_through_index", "tokens_before", "tokens_after"],
+          "properties": {
+            "summary": {"type": "string", "minLength": 1},
+            "replaces_through_index": {"type": "integer", "minimum": 0},
+            "tokens_before": {"type": "integer", "minimum": 0},
+            "tokens_after": {"type": "integer", "minimum": 0}
+          }
+        }
+      }
+    },
+    "compaction_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "compaction_id", "status"],
+      "properties": {
+        "type": {"const": "compaction.result"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "compaction_id": {"$ref": "#/$defs/id"},
+        "status": {"enum": ["accepted", "rejected", "stale"]},
+        "checkpoint_id": {"type": "string", "minLength": 1}
+      }
+    },
+    "events_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "lease", "events"],
+      "properties": {
+        "type": {"const": "events.request"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "lease": {"$ref": "#/$defs/lease"},
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["event_id", "kind"],
+            "properties": {
+              "event_id": {"$ref": "#/$defs/id"},
+              "kind": {"enum": ["text_delta", "tool_call", "tool_result", "status"]},
+              "text": {"type": "string", "minLength": 1},
+              "call_id": {"type": "string", "minLength": 1},
+              "name": {"type": "string", "minLength": 1},
+              "status": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    },
+    "events_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "accepted", "latest_seq"],
+      "properties": {
+        "type": {"const": "events.result"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "accepted": {"type": "integer", "minimum": 0},
+        "latest_seq": {"type": "integer", "minimum": 0}
+      }
+    },
+    "terminal_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "lease", "status"],
+      "properties": {
+        "type": {"const": "terminal.request"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "lease": {"$ref": "#/$defs/lease"},
+        "status": {"enum": ["succeeded", "failed", "canceled"]},
+        "final_text": {"type": "string", "minLength": 1},
+        "usage": {"$ref": "#/$defs/usage"},
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": {"type": "string", "minLength": 1},
+            "message": {"type": "string", "minLength": 1},
+            "retryable": {"type": "boolean"}
+          }
+        }
+      }
+    },
+    "terminal_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "status", "duplicate"],
+      "properties": {
+        "type": {"const": "terminal.result"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "status": {"enum": ["succeeded", "failed", "canceled"]},
+        "duplicate": {"type": "boolean"}
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "protocol", "code", "class", "message"],
+      "properties": {
+        "type": {"const": "error"},
+        "protocol": {"$ref": "#/$defs/protocol"},
+        "code": {
+          "enum": [
+            "unavailable", "rate_limited", "timeout", "stream_interrupted",
+            "invalid_frame", "unknown_field", "unsupported_version", "unauthenticated",
+            "forbidden", "run_not_found", "lease_lost", "canceled",
+            "duplicate_step_mismatch", "approval_pending", "budget_exhausted",
+            "scope_not_enabled", "definition_mismatch", "permission_denied", "internal",
+            "missing_field", "invalid_type", "invalid_value", "invalid_error_class", "duplicate_id", "broken_link", "tool_call_mismatch", "stale_checkpoint"
+          ]
+        },
+        "class": {"enum": ["retryable", "stop"]},
+        "message": {"type": "string", "minLength": 1},
+        "step_id": {"$ref": "#/$defs/id"},
+        "retry_after_ms": {"type": "integer", "minimum": 0, "maximum": 600000}
+      }
+    }
+  }
+}

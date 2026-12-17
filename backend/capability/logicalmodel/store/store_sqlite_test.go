@@ -32,12 +32,6 @@ func TestStore_RevisionPublishRouteJoinAndGroup(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	if _, err := db.ExecContext(ctx, `INSERT INTO model_channels (id, scope, enabled, name, base_url, created_at, updated_at) VALUES ('ch1','system',1,'Primary','https://api.example.com',?,?)`, ts(now), ts(now)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO channel_models (id, channel_id, model_key, capability, protocol, enabled, created_at, updated_at) VALUES ('cm1','ch1','video-1','video','acme',1,?,?)`, ts(now), ts(now)); err != nil {
-		t.Fatal(err)
-	}
 	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
 	if err != nil {
 		t.Fatal(err)
@@ -80,8 +74,9 @@ func TestStore_RevisionPublishRouteJoinAndGroup(t *testing.T) {
 		t.Fatalf("route = %+v", route)
 	}
 	cands, err := s.Candidates(ctx, "m1")
-	if err != nil || len(cands) != 1 || cands[0].ChannelID != "ch1" || !cands[0].ChannelEnabled || !cands[0].ChannelModelEnabled {
-		t.Fatalf("candidates = %+v err=%v", cands, err)
+	if err != nil || len(cands) != 1 || cands[0].ChannelModelID != "cm1" || cands[0].Route.ID != "rt1" ||
+		cands[0].Revision.ID != rev2.ID || cands[0].ChannelID != "" || cands[0].ChannelEnabled || cands[0].ChannelModelEnabled {
+		t.Fatalf("raw candidates = %+v err=%v", cands, err)
 	}
 	group, err := s.SaveGroup(ctx, api.UserGroup{ID: "g1", Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
 		PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: false, ModelOverridesJSON: "[]", CreatedAt: now, UpdatedAt: now})

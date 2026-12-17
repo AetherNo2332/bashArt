@@ -1,0 +1,126 @@
+// Package view owns the one unified task snapshot. Execution facts, the live
+// billing order, produced resources and available actions are joined for the
+// owner only; another principal receives the same not-found answer as a missing
+// task and cannot probe existence.
+package view
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"bashart/backend/capability/task/api"
+)
+
+type store interface {
+	ReadTask(ctx context.Context, taskID string) (api.TaskSnapshot, error)
+	ListInFlightByTarget(ctx context.Context, userID, targetKind, targetID string) ([]api.TaskSnapshot, error)
+}
+
+type billing interface {
+	Order(ctx context.Context, orderID string) (api.Order, error)
+}
+
+// Deps is the snapshot facade's dependency statement.
+type Deps struct {
+	Store   store
+	Billing billing
+}
+
+// T is the snapshot facade.
+type T struct {
+	store   store
+	billing billing
+}
+
+// New validates the snapshot dependencies.
+func New(deps Deps) (*T, error) {
+	if deps.Store == nil || deps.Billing == nil {
+		return nil, fmt.Errorf("%w: snapshot Store and Billing are required", api.ErrInvalid)
+	}
+	return &T{store: deps.Store, billing: deps.Billing}, nil
+}
+
+// Snapshot joins one task's execution, billing, resources and actions.
+func (t *T) Snapshot(ctx context.Context, principal api.Principal, taskID string) (api.TaskSnapshot, error) {
+	if strings.TrimSpace(principal.UserID) == "" || principal.OwnerKind != "user" {
+		return api.TaskSnapshot{}, fmt.Errorf("%w: an owner user principal is required", api.ErrInvalid)
+	}
+	if strings.TrimSpace(taskID) == "" {
+		return api.TaskSnapshot{}, fmt.Errorf("%w: task id is required", api.ErrInvalid)
+	}
+	snapshot, err := t.store.ReadTask(ctx, taskID)
+	if err != nil {
+		return api.TaskSnapshot{}, err
+	}
+	if snapshot.UserID != principal.UserID {
+		return api.TaskSnapshot{}, api.ErrNotFound
+	}
+	if snapshot.Resources == nil {
+		snapshot.Resources = []api.Resource{}
+	}
+	if snapshot.Execution.Unbilled {
+		// A non-billing control lease has no order to join. Its snapshot keeps
+		// the execution facts and advertises no priced action.
+		snapshot.Billing = api.Billing{OrderID: "", Status: "none"}
+		snapshot.Actions = actionsFor(snapshot)
+		return snapshot, nil
+	}
+	if strings.TrimSpace(snapshot.Billing.OrderID) == "" {
+		return api.TaskSnapshot{}, fmt.Errorf("%w: task has no billing order", api.ErrBillingUnavailable)
+	}
+	order, err := t.billing.Order(ctx, snapshot.Billing.OrderID)
+	if err != nil || order.ID == "" || order.ID != snapshot.Billing.OrderID || order.UserID != snapshot.UserID {
+		return api.TaskSnapshot{}, fmt.Errorf("%w: billing order evidence is missing or inconsistent", api.ErrBillingUnavailable)
+	}
+	snapshot.Billing.Status = order.Status
+	snapshot.Billing.Amount = order.ReservedMicrocredits
+	snapshot.Billing.Charged = order.ActualMicrocredits
+	snapshot.Billing.Refunded = order.RefundedMicrocredits
+	snapshot.Actions = actionsFor(snapshot)
+	return snapshot, nil
+}
+
+// InFlight lists the caller's non-terminal tasks for one target. It is the
+// trusted occupancy read for delete gates: a nil-error empty slice is clear,
+// a non-empty slice is occupied and any error is unknown (fail-closed; never
+// interpret an error as clear). The read is owner-scoped and complete: there
+// is no page that could hide an in-flight task behind a page boundary.
+func (t *T) InFlight(ctx context.Context, principal api.Principal, target api.Target) ([]api.TaskSnapshot, error) {
+	if strings.TrimSpace(principal.UserID) == "" || principal.OwnerKind != "user" {
+		return nil, fmt.Errorf("%w: an owner user principal is required", api.ErrInvalid)
+	}
+	if strings.TrimSpace(target.Kind) == "" || strings.TrimSpace(target.ID) == "" {
+		return nil, fmt.Errorf("%w: target kind and id are required", api.ErrInvalid)
+	}
+	tasks, err := t.store.ListInFlightByTarget(ctx, principal.UserID, target.Kind, target.ID)
+	if err != nil {
+		return nil, err
+	}
+	if tasks == nil {
+		return []api.TaskSnapshot{}, nil
+	}
+	return tasks, nil
+}
+
+func actionsFor(snapshot api.TaskSnapshot) []api.Action {
+	status := strings.ToLower(snapshot.Execution.Status)
+	actions := []api.Action{{Name: "view", Enabled: true}}
+	switch status {
+	case "queued", "running":
+		actions = append(actions, api.Action{Name: "cancel", Enabled: true})
+	case "failed", "canceled", "cancelled":
+		if snapshot.Execution.Unbilled {
+			actions = append(actions, api.Action{Name: "retry", Enabled: false,
+				Reason: "control lease carries no billing order"})
+		} else if snapshot.Billing.Status == "refunded" {
+			actions = append(actions, api.Action{Name: "retry", Enabled: false,
+				Reason: "refunded work requires a new authorized submission"})
+		} else {
+			actions = append(actions, api.Action{Name: "retry", Enabled: true})
+		}
+	case "succeeded":
+		actions = append(actions, api.Action{Name: "download", Enabled: len(snapshot.Resources) > 0})
+	}
+	return actions
+}

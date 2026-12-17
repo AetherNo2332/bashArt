@@ -239,5 +239,5 @@ func (t *T) probeRow(ctx context.Context, resource api.Resource) (bool, error) {
 }
 
 func isNotFound(err error) bool {
-	return err != nil && (err == api.ErrNotFound || errors.Is(err, api.ErrNotFound))
+	return errors.Is(err, api.ErrNotFound)
 }

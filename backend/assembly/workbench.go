@@ -1,0 +1,317 @@
+// Workbench assembly is the single W1 composition root. It constructs each
+// capability with explicit deps, adapts cross-capability ports here, mounts the
+// HTTP surfaces and builds one worker runtime. No Host object is stored globally.
+package assembly
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"log"
+	"net/http"
+	"time"
+
+	"bashart/backend/capability/channeladmin"
+	channeladminapi "bashart/backend/capability/channeladmin/api"
+	channeladminstore "bashart/backend/capability/channeladmin/store"
+	channelsurface "bashart/backend/capability/channeladmin/surface/http"
+	"bashart/backend/capability/generation"
+	generationapi "bashart/backend/capability/generation/api"
+	"bashart/backend/capability/logicalmodel"
+	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
+	logicalmodelstore "bashart/backend/capability/logicalmodel/store"
+	logicalsurface "bashart/backend/capability/logicalmodel/surface/http"
+	"bashart/backend/capability/protocol"
+	protocolapi "bashart/backend/capability/protocol/api"
+	"bashart/backend/capability/provider"
+	providerapi "bashart/backend/capability/provider/api"
+	"bashart/backend/capability/task"
+	taskapi "bashart/backend/capability/task/api"
+	"bashart/backend/capability/task/authorization"
+	"bashart/backend/capability/task/delivery"
+	taskstore "bashart/backend/capability/task/store"
+	"bashart/backend/foundation/id"
+	"bashart/backend/foundation/outbound"
+	"bashart/backend/migrations"
+	"bashart/backend/modules/workbench"
+	workbenchapi "bashart/backend/modules/workbench/api"
+	workbenchstore "bashart/backend/modules/workbench/store"
+	workbenchohttp "bashart/backend/modules/workbench/surface/http"
+)
+
+// WorkbenchDeps is the process input to the W1 composition root. The Slice 1
+// dependencies are carried unchanged; worker identity and lease default in
+// BuildWorkbench while the polling knobs keep their zero-value semantics
+// documented on each field.
+type WorkbenchDeps struct {
+	Slice1 Slice1Deps
+	// ProviderOutbound executes upstream generation calls. It is separate from
+	// identity's 15s/8 MiB egress client so provider calls can use their full
+	// 5m/64 MiB envelope without weakening other outbound traffic.
+	ProviderOutbound            *outbound.Client
+	AllowInsecureChannelBaseURL bool
+	WorkerID                    string
+	WorkerLease                 time.Duration
+	// PollInterval is an explicit override of the capability polling cadence.
+	// Zero (the production default) follows the polling state machine's
+	// Interval/NextPollAt, which the adapter's real declarative execution fact
+	// decides (2.5s for non-video declarative, 30s otherwise). Tests set a
+	// small positive value when they need bounded real waits.
+	PollInterval time.Duration
+	// PollTimeout caps one task's polling lifetime. Zero uses the task
+	// execution timeout alone; a positive value is applied as
+	// min(PollTimeout, task execution timeout), never zero.
+	PollTimeout time.Duration
+	// TaskSinks is the shared terminal-result sink router. When nil,
+	// BuildWorkbench allocates one and exposes it as Workbench.TaskSinks;
+	// consumers register after construction through the same *Router instance,
+	// so no copy of the registry is ever taken. A consumer with no registered
+	// sink fails closed and the terminal delivery stays pending with its last
+	// error; Task core carries no business branch.
+	TaskSinks *delivery.Router
+}
+
+// Workbench is the wired W1 graph. It is a per-process value, not a global
+// container; every field is one constructed aggregate of this graph.
+type Workbench struct {
+	Slice1       *Slice1
+	ChannelAdmin *channeladmin.Module
+	LogicalModel *logicalmodel.Module
+	Provider     *provider.Module
+	Protocol     *protocol.Module
+	Generation   *generation.Module
+	Task         *task.Module
+	TaskSinks    *delivery.Router
+	Workbench    *workbench.Module
+	Worker       *WorkerRuntime
+	Routes       *http.ServeMux
+}
+
+// ApplyMigrations is the process-shell migration entry. cmd/ cannot import the
+// migrations asset package under G2, so this one-line composition-root wrapper
+// is the explicit startup call.
+func ApplyMigrations(ctx context.Context, db *sql.DB) error {
+	return migrations.Apply(ctx, db)
+}
+
+// NewProviderOutbound builds the provider egress client with the transport's
+// documented 5m timeout and 64 MiB response bound. Channel URL validation and
+// actual egress share the same AllowInsecure setting.
+func NewProviderOutbound(allowInsecure bool) (*outbound.Client, error) {
+	return outbound.New(outbound.Deps{Policy: outbound.Policy{
+		Timeout:       5 * time.Minute,
+		MaxBodyBytes:  64 << 20,
+		AllowInsecure: allowInsecure,
+	}})
+}
+
+func selectProviderOutbound(deps WorkbenchDeps) *outbound.Client {
+	if deps.ProviderOutbound != nil {
+		return deps.ProviderOutbound
+	}
+	return deps.Slice1.Identity.Outbound
+}
+
+// BuildWorkbench builds every W1 capability and mounts all W1 HTTP routes.
+func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
+	if deps.Slice1.DB == nil {
+		return nil, errclassInternal("assembly.workbench", "WorkbenchDeps.Slice1.DB is required")
+	}
+	now := deps.Slice1.Now
+	if now == nil {
+		now = time.Now
+	}
+	newID := deps.Slice1.NewID
+	if newID == nil {
+		generator, err := id.New(id.Deps{Now: now, Rand: rand.Reader})
+		if err != nil {
+			return nil, err
+		}
+		newID = generator.UUIDv7
+	}
+	dialect := deps.Slice1.SQLDialect
+	if dialect == "" {
+		dialect = "postgres"
+	}
+
+	// Billing's refund scan asks for task facts at call time. The closure holder
+	// is a local pointer assigned after the task capability exists; there is no
+	// package-level state and no post-construction dependency injection.
+	facts := &taskFactSource{upstream: deps.Slice1.Billing.Facts}
+	deps.Slice1.Billing.Facts = facts.Facts
+	slice1, err := BuildSlice1(deps.Slice1)
+	if err != nil {
+		return nil, err
+	}
+	out := &Workbench{Slice1: slice1, Routes: slice1.Routes}
+
+	auditSink := auditSink{recorder: slice1.Audit}
+	channelStore, err := channeladminstore.New(channeladminstore.Deps{DB: channeladminstore.WrapSQL(deps.Slice1.DB), Dialect: channeladminstore.Dialect(dialect)})
+	if err != nil {
+		return nil, err
+	}
+	channelModule, err := channeladmin.New(channeladminapi.Deps{
+		Store: channelStore, Audit: auditSink, Now: now, NewID: newID,
+		AllowInsecureBaseURL: deps.AllowInsecureChannelBaseURL,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out.ChannelAdmin = channelModule
+
+	logicalStore, err := logicalmodelstore.New(logicalmodelstore.Deps{DB: logicalmodelstore.WrapSQL(deps.Slice1.DB), Dialect: logicalmodelstore.Dialect(dialect)})
+	if err != nil {
+		return nil, err
+	}
+	logicalModule, err := logicalmodel.New(logicalmodelapi.Deps{
+		Store: logicalStore, Audit: auditSink, Channels: NewLogicalModelChannelAccess(channelModule), Now: now, NewID: newID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out.LogicalModel = logicalModule
+
+	outboundClient := selectProviderOutbound(deps)
+	if outboundClient == nil {
+		return nil, errclassInternal("assembly.workbench", "ProviderOutbound or IdentityDeps.Outbound is required for provider execution")
+	}
+	providerModule, err := provider.New(providerapi.Deps{Fetch: providerFetch{client: outboundClient}})
+	if err != nil {
+		return nil, err
+	}
+	out.Provider = providerModule
+	protocolModule, err := protocol.New(protocolapi.Deps{Adapters: providerModule.Adapters()})
+	if err != nil {
+		return nil, err
+	}
+	out.Protocol = protocolModule
+	generationModule, err := generation.New(generationapi.Deps{})
+	if err != nil {
+		return nil, err
+	}
+	out.Generation = generationModule
+
+	taskSQL, err := taskstore.New(taskstore.Deps{
+		DB: taskstore.WrapSQL(deps.Slice1.DB), Dialect: taskstore.Dialect(dialect), Now: now, NewID: newID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	authorizer, err := authorization.New(authorization.Deps{
+		Targets: slice1.Identity, Resolver: workbenchTargetResolver{}, Now: now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	mediaPreparer := &taskPreparer{
+		logical: logicalModule, channelAdmin: channelModule, generation: generationModule,
+		billing: slice1.Billing, now: now,
+	}
+	preparer := newCapabilityTaskPreparer(mediaPreparer)
+	taskSinks := deps.TaskSinks
+	if taskSinks == nil {
+		taskSinks = &delivery.Router{}
+	}
+	taskModule, err := task.New(taskapi.Deps{
+		Store: taskSQL, Authorizer: authorizer, CancelAuthorizer: authorizer, Preparer: preparer,
+		Billing: &taskBillingAdapter{billing: slice1.Billing}, Wake: taskWake{kv: deps.Slice1.KV},
+		Sinks: taskSinks,
+		Now:   now, NewID: newID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out.Task = taskModule
+	out.TaskSinks = taskSinks
+	facts.task = taskModule
+
+	workbenchSQL, err := workbenchstore.New(workbenchstore.Deps{
+		DB: workbenchstore.WrapSQL(deps.Slice1.DB), Dialect: workbenchstore.Dialect(dialect), Now: now, NewID: newID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	workbenchModule, err := workbench.New(workbenchapi.Deps{
+		Store:     workbenchSQL,
+		Tasks:     &workbenchTasksAdapter{tasks: taskModule},
+		Access:    &workbenchAccessGate{identity: slice1.Identity, now: now},
+		Resources: &workbenchResourceGate{assets: slice1.Assets},
+		Features:  &workbenchFeatureGate{policy: slice1.Policy},
+		Audit:     auditSink, Now: now, NewID: newID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out.Workbench = workbenchModule
+
+	adminHook := func(ctx context.Context, r *http.Request) (string, error) {
+		return adminActor(slice1.Identity)(ctx, r)
+	}
+	channelHandler, err := channelsurface.New(channelsurface.Deps{
+		Directory: channelModule, Admin: channelModule, Authorize: adminHook,
+	})
+	if err != nil {
+		return nil, err
+	}
+	logicalHandler, err := logicalsurface.New(logicalsurface.Deps{
+		Directory: logicalModule, Admin: logicalModule, Groups: logicalModule, Authorize: adminHook,
+	})
+	if err != nil {
+		return nil, err
+	}
+	workbenchHandler, err := workbenchohttp.New(workbenchohttp.Deps{
+		Service: workbenchModule, Principal: workbenchPrincipalResolver(slice1.Identity),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out.Routes.Handle("/admin/channels", channelHandler)
+	out.Routes.Handle("/admin/channels/", channelHandler)
+	out.Routes.Handle("/admin/channel-models", channelHandler)
+	out.Routes.Handle("/admin/channel-models/", channelHandler)
+	out.Routes.Handle("/admin/price-tiers", channelHandler)
+	out.Routes.Handle("/admin/price-tiers/", channelHandler)
+	out.Routes.Handle("/admin/logical-models", logicalHandler)
+	out.Routes.Handle("/admin/logical-models/", logicalHandler)
+	out.Routes.Handle("/admin/logical-routes", logicalHandler)
+	out.Routes.Handle("/admin/logical-routes/", logicalHandler)
+	out.Routes.Handle("/admin/logical-price-skus", logicalHandler)
+	out.Routes.Handle("/admin/logical-price-skus/", logicalHandler)
+	out.Routes.Handle("/admin/user-groups", logicalHandler)
+	out.Routes.Handle("/admin/user-groups/", logicalHandler)
+	out.Routes.Handle("/api/models", logicalHandler)
+	out.Routes.Handle("/api/models/", logicalHandler)
+	out.Routes.Handle("/api/workbench/", workbenchHandler)
+
+	workerID := deps.WorkerID
+	if workerID == "" {
+		workerID = "w1-worker"
+	}
+	lease := deps.WorkerLease
+	if lease <= 0 {
+		lease = 2 * time.Hour
+	}
+	pollInterval := deps.PollInterval
+	if pollInterval < 0 {
+		pollInterval = 0
+	}
+	pollTimeout := deps.PollTimeout
+	if pollTimeout < 0 {
+		pollTimeout = 0
+	}
+	out.Worker = &WorkerRuntime{
+		tasks: taskModule, provider: providerModule, protocol: protocolModule,
+		channels: channelModule, generation: generationModule, assets: slice1.Assets,
+		billing: slice1.Billing, outbound: outboundClient,
+		now: now, workerID: workerID, lease: lease, pollInterval: pollInterval, pollTimeout: pollTimeout,
+		// The execution scope is fixed by assembly, never derived from a
+		// task row or a provider response. This worker class only ever sees
+		// the workbench consumer queue.
+		consumerKind: "workbench",
+		policy:       slice1.Policy,
+		Report: func(err error) {
+			log.Printf("assembly: worker: %v", err)
+		},
+	}
+	return out, nil
+}
