@@ -87,10 +87,17 @@ func NewAgentModelStepRunner(w *Workbench) (agentWorkerModelStepRunner, error) {
 
 var _ agentWorkerModelStepRunner = (*agentModelStepRunner)(nil)
 
+// storedModelStepResult is the durable Task result of one model step. It is
+// intentionally limited to the frozen B02 model-step result contract: the Node
+// worker's ModelStepResult frame and PlatformModelStepResponse carry only text
+// and tool calls (reasoning blocks are dropped when frozen requests are built;
+// see agent/src/worker/model.ts), and agentWorkerModelStepResponse has no
+// reasoning field. Provider reasoning is therefore not persisted or returned
+// here: storing it would be a dead write no consumer can read. Passing reasoning
+// through requires adding it to the frozen contract on both sides first.
 type storedModelStepResult struct {
 	StepID     string           `json:"step_id"`
 	Text       string           `json:"text"`
-	Reasoning  string           `json:"reasoning,omitempty"`
 	StopReason string           `json:"stop_reason"`
 	ToolCalls  []map[string]any `json:"tool_calls,omitempty"`
 	Usage      struct {
@@ -328,10 +335,13 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		return &agentWorkerModelStepError{Code: agentWorkerCodeInternal,
 			Message: "model-step task was reclaimed; unknown provider outcome was not retried"}
 	}
+	// Provider reasoning is deliberately not read or stored: the frozen
+	// model-step contract carries only text and tool calls (see
+	// storedModelStepResult).
 	var (
-		text, reasoning string
-		toolCalls       []map[string]any
-		rawUsage        map[string]any
+		text      string
+		toolCalls []map[string]any
+		rawUsage  map[string]any
 	)
 	if agentAdapter, ok := adapter.(protocolapi.AgentAdapter); ok {
 		var requestMap map[string]any
@@ -383,7 +393,7 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		if err != nil {
 			return r.failMalformedModelStep(ctx, lease, "provider model response was invalid")
 		}
-		text, reasoning, toolCalls, rawUsage = parsed.Text, parsed.Reasoning, parsed.ToolCalls, parsed.Usage
+		text, toolCalls, rawUsage = parsed.Text, parsed.ToolCalls, parsed.Usage
 	} else {
 		for _, message := range request.Messages {
 			if strings.HasPrefix(message.Content, canonicalModelContentMarker) {
@@ -436,13 +446,12 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 			}
 			return &agentWorkerModelStepError{Code: agentWorkerCodeInternal, Message: "provider returned success without a text result"}
 		}
-		text, reasoning, rawUsage = created.Result.Text, created.Result.Reasoning, created.Result.Usage
+		text, rawUsage = created.Result.Text, created.Result.Usage
 	}
 	usage := providerUsage(rawUsage, request, plan.Model)
 	var stored storedModelStepResult
 	stored.StepID = input.StepID
 	stored.Text = text
-	stored.Reasoning = reasoning
 	stored.StopReason = "stop"
 	if len(toolCalls) > 0 {
 		stored.ToolCalls = toolCalls

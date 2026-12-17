@@ -19,9 +19,10 @@ import (
 )
 
 // Module is the assets aggregate. It holds the seven invariant subpackages and
-// implements api.ResourceManager, api.QuotaChecker, api.AssetCatalog and
-// api.MediaProber. It has no state of its own: every mutable fact is behind an
-// injected port, so a second Module over the same ports is the same capability.
+// implements api.ResourceManager, api.ResourceReader, api.QuotaChecker,
+// api.AssetCatalog and api.MediaProber. It has no state of its own: every
+// mutable fact is behind an injected port, so a second Module over the same
+// ports is the same capability.
 type Module struct {
 	quota    *quota.T
 	ingest   *ingest.T
@@ -39,6 +40,8 @@ type Module struct {
 	// that already materialised a resource.
 	reservations api.Reservations
 	store        api.Store
+	objects      api.Objects
+	local        api.Local
 	now          func() time.Time
 	newID        func() (string, error)
 }
@@ -181,6 +184,8 @@ func New(deps api.Deps) (*Module, error) {
 		catalog:      catalogT,
 		reservations: deps.Reservations,
 		store:        deps.Store,
+		objects:      deps.Objects,
+		local:        deps.Local,
 		now:          deps.Clock.Now,
 		newID:        deps.IDGen.NewID,
 	}, nil
@@ -265,6 +270,42 @@ func (m *Module) Resource(ctx context.Context, userID, resourceID string) (api.R
 		return api.Resource{}, fmt.Errorf("%w: resource %s", api.ErrNotFound, resourceID)
 	}
 	return resource, nil
+}
+
+// ReadResource returns the stored bytes of one owner-scoped resource. The row's
+// StorageLocation decides where the bytes come from: local resources read
+// through the local port, object_storage resources read through the
+// object-storage port. Unknown locations and backing-store read failures fail
+// closed as ErrStoreUnavailable; a missing or foreign resource is ErrNotFound.
+// An empty StorageLocation is the schema default, local.
+func (m *Module) ReadResource(ctx context.Context, userID, resourceID string) ([]byte, error) {
+	resource, err := m.Resource(ctx, userID, resourceID)
+	if err != nil {
+		return nil, err
+	}
+	switch resource.StorageLocation {
+	case "", StorageLocationLocal:
+		if m.local == nil {
+			return nil, fmt.Errorf("%w: local store is not wired for resource %s", api.ErrStoreUnavailable, resourceID)
+		}
+		data, err := m.local.Read(ctx, resource.ObjectKey)
+		if err != nil {
+			return nil, fmt.Errorf("%w: read local resource %s: %w", api.ErrStoreUnavailable, resourceID, err)
+		}
+		return data, nil
+	case StorageLocationObjectStorage:
+		if m.objects == nil {
+			return nil, fmt.Errorf("%w: object storage is not wired for resource %s", api.ErrStoreUnavailable, resourceID)
+		}
+		data, err := m.objects.Read(ctx, resource.ObjectKey)
+		if err != nil {
+			return nil, fmt.Errorf("%w: read object-storage resource %s: %w", api.ErrStoreUnavailable, resourceID, err)
+		}
+		return data, nil
+	default:
+		return nil, fmt.Errorf("%w: resource %s has unknown storage location %q",
+			api.ErrStoreUnavailable, resourceID, resource.StorageLocation)
+	}
 }
 
 // PutBytes stores server-supplied bytes and registers their resource (task

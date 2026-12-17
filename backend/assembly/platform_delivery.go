@@ -6,11 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"bashart/backend/capability/identity"
 	taskapi "bashart/backend/capability/task/api"
-	"bashart/backend/modules/critique"
 	critiqueapi "bashart/backend/modules/critique/api"
-	"bashart/backend/modules/drama"
 	dramaapi "bashart/backend/modules/drama/api"
 )
 
@@ -27,9 +24,13 @@ func (platformWorkbenchDeliverySink) Deliver(context.Context, string, taskapi.Co
 // platformCritiqueDeliverySink wakes the Critique state machine with the
 // durable terminal result. SyncReview is idempotent; a repeated delivery does
 // not create a second report or duplicate a paid step.
+type critiqueDeliveryPort interface {
+	SyncReview(ctx context.Context, caller critiqueapi.Caller, jobID string) (critiqueapi.ReviewView, error)
+}
+
 type platformCritiqueDeliverySink struct {
-	identity *identity.Module
-	critique *critique.Module
+	identity identitySubjectReader
+	critique critiqueDeliveryPort
 }
 
 func (s *platformCritiqueDeliverySink) Deliver(ctx context.Context, taskID string, completion taskapi.Completion) error {
@@ -44,14 +45,10 @@ func (s *platformCritiqueDeliverySink) Deliver(ctx context.Context, taskID strin
 		return fmt.Errorf("critique delivery owner: %w", err)
 	}
 	if _, err := s.critique.SyncReview(ctx, critiqueapi.Caller{UserID: owner}, jobID); err != nil {
-		// Invalid model output is a durable, already-recorded review outcome;
-		// retrying the delivery cannot change it. Infrastructure errors still
-		// fail the sink so Task's outbox retries them with backoff.
-		if errors.Is(err, critiqueapi.ErrInvalidOutput) || errors.Is(err, critiqueapi.ErrStale) ||
-			errors.Is(err, critiqueapi.ErrSourceMissing) || errors.Is(err, critiqueapi.ErrDenied) {
-			return nil
-		}
-		return err
+		// Every refusal is surfaced to the Task outbox: the delivery row records
+		// the failure and retries with backoff, reaching the durable "failed"
+		// state instead of being silently acknowledged as delivered.
+		return fmt.Errorf("critique delivery task %s: %w", taskID, err)
 	}
 	return nil
 }
@@ -59,9 +56,13 @@ func (s *platformCritiqueDeliverySink) Deliver(ctx context.Context, taskID strin
 // platformDramaDeliverySink wakes the Drama reconciler for the work named by
 // the terminal task's BusinessRef. ReconcileWork is idempotent and re-reads the
 // Task/Billing snapshot before recording any cut, receipt or transition.
+type dramaDeliveryPort interface {
+	ReconcileWork(ctx context.Context, caller dramaapi.Caller, workID string) ([]dramaapi.JobResultOutcome, error)
+}
+
 type platformDramaDeliverySink struct {
-	identity *identity.Module
-	drama    *drama.Module
+	identity identitySubjectReader
+	drama    dramaDeliveryPort
 }
 
 func (s *platformDramaDeliverySink) Deliver(ctx context.Context, taskID string, completion taskapi.Completion) error {
@@ -76,14 +77,10 @@ func (s *platformDramaDeliverySink) Deliver(ctx context.Context, taskID string, 
 		return fmt.Errorf("drama delivery owner: %w", err)
 	}
 	if _, err := s.drama.ReconcileWork(ctx, dramaapi.Caller{UserID: owner}, workID); err != nil {
-		// Only a permanently classified refusal is already final. Deferred
-		// settlement/readiness, concurrent conflicts and confirmation-gated
-		// states stay retryable in the Task outbox instead of being silently
-		// acknowledged as delivered.
-		if errors.Is(err, dramaapi.ErrDenied) || errors.Is(err, dramaapi.ErrInvalid) {
-			return nil
-		}
-		return err
+		// Like Critique, every refusal is returned to the Task outbox so the
+		// delivery row records the failure and retries with backoff. Nothing is
+		// silently acknowledged as delivered.
+		return fmt.Errorf("drama delivery task %s: %w", taskID, err)
 	}
 	return nil
 }

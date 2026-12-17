@@ -165,6 +165,10 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	if err != nil {
 		return nil, fmt.Errorf("platform: drama store: %w", err)
 	}
+	// One linker instance is shared by the task snapshot adapter and the render
+	// executor so both register media through the same find-or-create rule and
+	// the same process serialization.
+	dramaLinker := &dramaAssetLinker{assets: slice1.Assets}
 	dramaModule, err := drama.New(dramaapi.Deps{
 		Store:    dramaSQL,
 		Access:   &platformDramaAccess{identity: slice1.Identity},
@@ -172,17 +176,17 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 		Projects: &platformDramaProjects{identity: slice1.Identity, gate: projectModule},
 		Tasks: &platformDramaTasks{
 			identity: slice1.Identity, tasks: wb.Task, models: wb.LogicalModel, preferred: deps.DramaModels,
-			catalog: slice1.Assets,
+			linker: dramaLinker,
 		},
 		Billing: &platformDramaBilling{billing: slice1.Billing},
 		Wallet:  &platformDramaWallet{billing: slice1.Billing},
 		Assets:  &platformDramaAssets{assets: slice1.Assets},
 		Media:   &platformDramaMedia{assets: slice1.Assets},
 		Renderer: &platformDramaRenderer{
-			assets: slice1.Assets, local: deps.Workbench.Slice1.Assets.Local,
+			assets: slice1.Assets, linker: dramaLinker,
 			ffmpeg: deps.DramaFFmpeg,
 		},
-		Packager: &platformDramaPackager{assets: slice1.Assets, local: deps.Workbench.Slice1.Assets.Local},
+		Packager: &platformDramaPackager{assets: slice1.Assets},
 		Now:      now, NewID: newID,
 	})
 	if err != nil {
@@ -229,10 +233,13 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 }
 
 // RegisterTaskSink adds another explicitly assembled consumer to the durable
-// Task delivery router. S4 registers the long-lived "agent" consumer after its
-// own graph is attached; the shared *delivery.Router is the same instance the
-// Task module already holds, so post-construction registration is immediately
-// visible to delivery without copying the table.
+// Task delivery router. BuildPlatform itself registers only the production
+// consumers it owns: workbench, critique and drama. There is no implicit
+// "agent" registration here: Agent control leases are claimed through the
+// scoped Task control plane and do not use a result sink unless a caller
+// explicitly registers one. The shared *delivery.Router is the same instance
+// the Task module already holds, so post-construction registration is
+// immediately visible to delivery without copying the table.
 func (p *Platform) RegisterTaskSink(consumer string, sink delivery.ResultSink) error {
 	if p == nil || p.taskSinks == nil {
 		return fmt.Errorf("platform: task sinks are not wired")

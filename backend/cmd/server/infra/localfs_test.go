@@ -38,6 +38,37 @@ func TestLocalStore_PutReadDelete(t *testing.T) {
 	}
 }
 
+func TestLocalStore_ReadDistinguishesMissingFromIOFailure(t *testing.T) {
+	store := newLocal(t, 0)
+	ctx := context.Background()
+
+	// Missing object: the storage family and os.ErrNotExist both stay matchable
+	// so callers can treat "never written" as a normal state.
+	if _, err := store.Read(ctx, "avatars/u1/7.png"); err == nil {
+		t.Fatal("missing object returned no error")
+	} else if !errors.Is(err, ErrLocalStorage) || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing read error = %v, want ErrLocalStorage and os.ErrNotExist", err)
+	}
+	if _, err := store.ReadHead(ctx, "avatars/u1/7.png", 16); err == nil {
+		t.Fatal("missing object head returned no error")
+	} else if !errors.Is(err, ErrLocalStorage) || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing read head error = %v, want ErrLocalStorage and os.ErrNotExist", err)
+	}
+
+	// A real IO failure is still ErrLocalStorage but must not be misclassified
+	// as a missing object. A directory cannot be read as a file on any target OS.
+	if err := os.MkdirAll(filepath.Join(store.Root(), "not-a-file"), 0o750); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if _, err := store.Read(ctx, "not-a-file"); err == nil {
+		t.Fatal("reading a directory returned no error")
+	} else if !errors.Is(err, ErrLocalStorage) {
+		t.Fatalf("IO read error = %v, want ErrLocalStorage", err)
+	} else if errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("IO read error %v was misclassified as os.ErrNotExist", err)
+	}
+}
+
 // ReadHead is the bounded read of the probe backfill: it must return at most
 // limit leading bytes without loading the rest of a large object.
 func TestLocalStore_ReadHeadIsBounded(t *testing.T) {

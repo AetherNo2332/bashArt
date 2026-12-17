@@ -70,6 +70,9 @@ func validateAgentWorkerControlSubmit(body *agentWorkerControlSubmitRequest) err
 	return nil
 }
 
+// validateAgentWorkerControlClaim accepts zero free slots: zero is an admission
+// decision, not an invalid request. A worker that reports no free slot is told
+// to retry instead of consuming a Task lease (see handleControlClaim).
 func validateAgentWorkerControlClaim(body *agentWorkerControlClaimRequest) error {
 	if err := requireAgentWorkerExecutionField("worker_id", body.WorkerID); err != nil {
 		return err
@@ -225,6 +228,13 @@ func (h *AgentWorkerExecutionHandler) handleControlSubmit(w http.ResponseWriter,
 // scheduler tick is not scoped to one user and carries no owner; a delegation,
 // when supplied, is still verified and must name the claimed task's owner.
 //
+// slots_free is a claim admission gate, not a Task parameter: Task.ClaimScoped
+// takes no slot argument and has no notion of worker capacity. A worker that
+// reports zero free slots must not consume (claim) a Task, so the handler
+// answers exactly like Task's no-task path (claim:null + retry_after_ms)
+// without calling ClaimScoped. Any positive count admits the claim; the worker
+// remains the owner of its own concurrency limit.
+//
 // If validation or owner/target authorization fails after Task has claimed the
 // row, no lease is returned and no renewal or release is attempted: the Task
 // lease is left to expire by its TTL, matching the old tasklease adapter's
@@ -243,6 +253,14 @@ func (h *AgentWorkerExecutionHandler) handleControlClaim(w http.ResponseWriter, 
 	}
 	if err := validateAgentWorkerControlClaim(&body); err != nil {
 		agentgateway.WritePlatformError(w, err)
+		return
+	}
+	if body.SlotsFree == 0 {
+		// No free slot: do not touch Task. The worker retries after
+		// retry_after_ms, the same shape as a claim that found no task.
+		agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerControlClaimResponse{
+			Claim: nil, RetryAfterMS: agentWorkerExecutionClaimRetryAfterMS,
+		})
 		return
 	}
 	ctx := r.Context()

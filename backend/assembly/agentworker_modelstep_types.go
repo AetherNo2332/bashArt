@@ -30,7 +30,11 @@ type agentWorkerModelStepInput struct {
 	RequestJSON     []byte
 }
 
-// agentWorkerModelStepOutput is the settled result of one model step.
+// agentWorkerModelStepOutput is the settled result of one model step. It
+// mirrors the frozen B02 model-step result: text and tool calls only. Provider
+// reasoning is intentionally absent because the frozen Node frame cannot carry
+// reasoning blocks; adding it here requires a contract change on both sides
+// first (see storedModelStepResult in agent_billing.go).
 type agentWorkerModelStepOutput struct {
 	StepID           string
 	Text             string

@@ -1451,6 +1451,38 @@ func TestAgentWorkerExecutionClaim(t *testing.T) {
 		}
 	})
 
+	t.Run("slots_free_is_a_claim_admission_gate", func(t *testing.T) {
+		t.Run("zero_free_slots_returns_retry_without_claiming", func(t *testing.T) {
+			env := newExecTestEnv(t)
+			env.tasks.setClaimFn(func(context.Context, string, string, string, string, time.Duration) (taskapi.Claim, error) {
+				t.Fatal("Task.ClaimScoped must not be called when slots_free is zero")
+				return taskapi.Claim{}, nil
+			})
+			body := execClaimBody()
+			body["slots_free"] = 0
+			rec := env.post(agentWorkerExecutionPathClaim, env.serviceHeaders(), body)
+			execRequireJSON(t, rec, map[string]any{"claim": nil, "retry_after_ms": 1000})
+			execRequireNoCalls(t, env)
+		})
+
+		t.Run("positive_free_slots_claims", func(t *testing.T) {
+			env := newExecTestEnv(t)
+			claim := execTestClaim(execTestOwner, env.now.Add(execTestLeaseTTL))
+			env.tasks.setClaimFn(func(context.Context, string, string, string, string, time.Duration) (taskapi.Claim, error) {
+				return claim, nil
+			})
+			body := execClaimBody()
+			body["slots_free"] = 4
+			rec := env.post(agentWorkerExecutionPathClaim, env.serviceHeaders(), body)
+			execRequireJSON(t, rec, execTestClaimResponse(execTestOwner, env.now.Add(execTestLeaseTTL), false))
+			if claims := env.tasks.claims(); len(claims) != 1 {
+				t.Fatalf("ClaimScoped calls = %d, want 1", len(claims))
+			}
+			execRequireIdentitySuccess(t, env, execTestOwner)
+			execRequireTaskCalls(t, env, "claim")
+		})
+	})
+
 	t.Run("delegation_for_other_owner_rejected_before_lease_returned", func(t *testing.T) {
 		env := newExecTestEnv(t)
 		claim := execTestClaim(execTestOwner, env.now.Add(execTestLeaseTTL))
