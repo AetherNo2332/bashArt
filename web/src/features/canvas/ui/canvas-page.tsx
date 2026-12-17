@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { LazyMotion, MotionConfig, domAnimation } from 'motion/react'
 import { useT } from '@/i18n/react'
@@ -14,13 +14,17 @@ import { useConflictActions } from '../hooks/use-conflict-actions'
 import { useConnectionDrag } from '../hooks/use-connection-drag'
 import { useContainerSize } from '../hooks/use-container-size'
 import { useCreatedNodeSelection } from '../hooks/use-created-node-selection'
+import { useFrameScheduler } from '../hooks/use-frame-scheduler'
+import { useAutoDowngrade } from '../hooks/use-auto-downgrade'
 import { useNodeDrag } from '../hooks/use-node-drag'
 import { useNodePanel } from '../hooks/use-node-panel'
 import { useNodeResize } from '../hooks/use-node-resize'
+import { usePerfProbe } from '../hooks/use-perf-probe'
+import { useSceneWindow } from '../hooks/use-scene-window'
 import { useThemeSignature } from '../hooks/use-theme-signature'
 import { declarationsFor, isContainerType } from '../model/field-declarations'
-import { visibleWorldRect } from '../model/connections'
 import { boundsOfNodes, boundsOfNodesById, nodeRect, renderedRect, screenToWorld, worldToScreen } from '../model/geometry'
+import { activePerfMetrics } from '../model/perf-metrics'
 import type { CanvasSessionPorts } from '../model/ports'
 import { panelHasEditableFields } from '../model/panel-fields'
 import { descriptorFor, defaultSizeFor } from '../model/registry'
@@ -40,6 +44,7 @@ import { CanvasContextMenu } from './context-menu'
 import { ConnectionDraftLayer, EdgeLayer } from './edge-layer'
 import { NodeLayer } from './node-layer'
 import { NodePanelOverlay } from './node-panel-overlay'
+import { PerfHud } from './perf-hud'
 import { SelectionLayer } from './selection-layer'
 
 /**
@@ -65,10 +70,13 @@ export function CanvasPage(props: {
   const edges = useCanvasStore(useShallow(selectEdges))
   const selection = useCanvasStore((state) => state.selection)
   const setSelection = useCanvasStore((state) => state.setSelection)
+  const performanceMode = useCanvasStore((state) => state.performanceMode)
 
   const containerRef = useRef<HTMLDivElement | null>(null)
   const containerSize = useContainerSize(containerRef)
   const viewport = useCanvasViewport(containerRef)
+  // 性能探针：仅 `?canvasPerf=1` 时开启帧耗时采集（B4 HUD 消费快照）。
+  usePerfProbe()
   const selectionApi = useCanvasSelection()
   const contextMenu = useCanvasContextMenu()
   const clipboard = useCanvasClipboard()
@@ -107,7 +115,7 @@ export function CanvasPage(props: {
   })
 
   const drag = useNodeDrag({
-    scale: viewport.viewport.scale,
+    controller: viewport.controller,
     nodes,
     selection,
     onCommit: (moves) => commands.moveNodes(moves),
@@ -115,7 +123,7 @@ export function CanvasPage(props: {
   })
 
   const resize = useNodeResize({
-    scale: viewport.viewport.scale,
+    controller: viewport.controller,
     onCommit: (nodeId, next) =>
       commands.commitFields(nodeId, {
         x: next.x,
@@ -127,17 +135,36 @@ export function CanvasPage(props: {
 
   const connection = useConnectionDrag({
     nodes,
-    viewport: viewport.viewport,
+    controller: viewport.controller,
     origin: viewport.origin,
     projection: ports.projection,
     accountScope: ports.accountScope,
     canvasId,
   })
 
-  const edgeViewportRect = useMemo(
-    () => visibleWorldRect(viewport.viewport, containerSize),
-    [viewport.viewport, containerSize],
-  )
+  // 全画布共享唯一调度器（与视口表面 / 手势 hook 同一实例，D2）。
+  const scheduler = useFrameScheduler()
+
+  // pinned：选中集合 + 面板绑定节点（强制留 hot 区，不随离屏卸载）。
+  const pinnedIds = useMemo(() => {
+    const set = new Set<string>(selection)
+    if (panelNodeId !== null) set.add(panelNodeId)
+    return set
+  }, [selection, panelNodeId])
+
+  // 场景窗口：文档快照 × live 位姿 → 挂载集合 / LOD（唯一双读接缝，D8）。
+  const sceneWindow = useSceneWindow({
+    nodes,
+    edges,
+    controller: viewport.controller,
+    containerSize,
+    budgetKey: performanceMode,
+    pinnedIds,
+    scheduler,
+  })
+
+  // 自动降级：滑动窗口 P95 连续超阈 → 降一档；手动切换后由 store 锁定，本会话不再自动改回。
+  useAutoDowngrade(scheduler)
 
   useCanvasKeyboard({
     viewport,
@@ -179,13 +206,14 @@ export function CanvasPage(props: {
 
   const createAtViewportCenter = useCallback(
     (type: KnownNodeType) => {
-      const center = screenToWorld(viewport.viewport, viewport.origin, {
+      // 事件换算读 live 位姿（双通道：交互侧换算世界坐标，命令只拿纯值）。
+      const center = screenToWorld(viewport.controller.getPose(), viewport.origin, {
         clientX: viewport.origin.left + containerSize.width / 2,
         clientY: viewport.origin.top + containerSize.height / 2,
       })
       createAt(type, center)
     },
-    [containerSize.height, containerSize.width, createAt, viewport],
+    [containerSize.height, containerSize.width, createAt, viewport.controller, viewport.origin],
   )
 
   const deleteSelection = useCallback(() => {
@@ -253,14 +281,14 @@ export function CanvasPage(props: {
       drag.offsetFor(node.id),
       resize.previewFor(node.id),
     )
-    const topLeft = worldToScreen(viewport.viewport, viewport.origin, { x: rect.x, y: rect.y })
+    const topLeft = worldToScreen(viewport.committed, viewport.origin, { x: rect.x, y: rect.y })
     return {
       x: topLeft.x - viewport.origin.left,
       y: topLeft.y - viewport.origin.top,
-      width: rect.width * viewport.viewport.scale,
-      height: rect.height * viewport.viewport.scale,
+      width: rect.width * viewport.committed.scale,
+      height: rect.height * viewport.committed.scale,
     }
-  }, [panelNode, drag, resize, viewport.origin, viewport.viewport])
+  }, [panelNode, drag, resize, viewport.origin, viewport.committed])
 
   const selectionBounds = useMemo(
     () => (selection.length > 0 ? boundsOfNodesById(nodes, selection) : null),
@@ -281,15 +309,18 @@ export function CanvasPage(props: {
             <EdgeLayer
               edges={edges}
               nodes={nodes}
-              viewportRect={edgeViewportRect}
-              draft={connection.draft}
+              edgeIds={sceneWindow.edgeIds}
+              draftSourceNodeId={connection.draftSourceNodeId}
+              draftTargetNodeId={connection.draftTargetNodeId}
               selectedEdgeId={connection.selectedEdgeId}
               onSelectEdge={connection.selectEdge}
             />
             <NodeLayer
               nodes={nodes}
+              nodeIds={sceneWindow.nodeIds}
+              lodById={sceneWindow.lodById}
               selection={selection}
-              scale={viewport.viewport.scale}
+              scale={viewport.committed.scale}
               drag={drag}
               resize={resize}
               connection={connection}
@@ -312,7 +343,7 @@ export function CanvasPage(props: {
                 panel.close()
                 contextMenu.openNode(
                   nodeId,
-                  screenToWorld(viewport.viewport, viewport.origin, { clientX, clientY }),
+                  screenToWorld(viewport.controller.getPose(), viewport.origin, { clientX, clientY }),
                   { x: clientX, y: clientY },
                 )
               }}
@@ -324,12 +355,13 @@ export function CanvasPage(props: {
               onDuplicateNode={duplicateNode}
               onViewNode={viewNode}
             />
-            <ConnectionDraftLayer draft={connection.draft} nodes={nodes} />
+            <ConnectionDraftLayer surface={connection.surface} />
             <SelectionLayer
               nodes={nodes}
               selection={selection}
-              marquee={marquee.rect}
-              guides={drag.guides}
+              marqueeRef={marquee.surfaceRef}
+              guideXRef={drag.guideXRef}
+              guideYRef={drag.guideYRef}
             />
           </CanvasViewport>
 
@@ -352,7 +384,7 @@ export function CanvasPage(props: {
           <CanvasWorkspacePanel onCreate={createAtViewportCenter} />
 
           <CanvasToolbar
-            scale={viewport.viewport.scale}
+            scale={viewport.committed.scale}
             selectionCount={selection.length}
             panMode={panMode}
             onPanModeChange={setPanMode}
@@ -367,7 +399,7 @@ export function CanvasPage(props: {
           />
 
           <CanvasZoomControls
-            scale={viewport.viewport.scale}
+            scale={viewport.committed.scale}
             gridMode={gridMode}
             onZoomIn={viewport.zoomIn}
             onZoomOut={viewport.zoomOut}
@@ -380,12 +412,13 @@ export function CanvasPage(props: {
           <CanvasMiniMap
             nodes={nodes}
             selection={selection}
-            viewport={viewport.viewport}
+            controller={viewport.controller}
             containerSize={containerSize}
             themeSignature={themeSignature}
-            onDragViewport={(dxWorld, dyWorld) =>
-              viewport.panBy(-dxWorld * viewport.viewport.scale, -dyWorld * viewport.viewport.scale)
-            }
+            onDragViewport={(dxWorld, dyWorld) => {
+              const liveScale = viewport.controller.getPose().scale
+              viewport.panBy(-dxWorld * liveScale, -dyWorld * liveScale)
+            }}
             onCenterAt={(world) => viewport.centerOn(world)}
           />
 
@@ -423,6 +456,8 @@ export function CanvasPage(props: {
           />
 
           <ConflictBar conflicts={conflicts} />
+
+          <PerfHud />
         </div>
       </MotionConfig>
     </LazyMotion>

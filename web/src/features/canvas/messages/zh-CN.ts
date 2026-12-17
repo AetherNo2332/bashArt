@@ -138,6 +138,17 @@ const messages = {
   'canvas.minimap.label': '小地图',
   'canvas.minimap.hint': '拖动视口框移动画布',
 
+  'canvas.perf.title': '性能观测',
+  'canvas.perf.frameP50.label': '帧 P50',
+  'canvas.perf.frameP95.label': '帧 P95',
+  'canvas.perf.nodes.label': '节点',
+  'canvas.perf.edges.label': '边',
+  'canvas.perf.minimap.label': '小地图',
+  'canvas.perf.mode.label': '档位',
+  'canvas.perf.reason.default': '依据设备与节点数自动选择',
+  'canvas.perf.reason.manual': '手动切换',
+  'canvas.perf.reason.degraded_p95': '帧耗时持续偏高，已自动降档',
+
   'canvas.menu.duplicate': '创建副本',
   'canvas.menu.copyText': '复制文本',
   'canvas.menu.copyMedia': '复制媒体地址',

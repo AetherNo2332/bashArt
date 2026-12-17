@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { MINIMAP_HEIGHT, MINIMAP_WIDTH } from '../model/minimap'
 
 /**
  * 布局骨架对齐回归：顶栏 / 左轨 / dock / 缩放 HUD / 任务面板 / 右键菜单 / 冲突条
@@ -69,11 +70,13 @@ describe('缩放 HUD：左下 inset 定位', () => {
 })
 
 describe('小地图：右下定位 + 240×160 尺寸', () => {
-  test('bottom/right inset 定位与常量尺寸', () => {
+  test('bottom/right inset 定位与 240×160 常量尺寸（常量归属 model/minimap.ts）', () => {
     const src = source('canvas-mini-map.tsx')
     expect(src).toContain('absolute bottom-inset-y right-inset-x z-panel cursor-crosshair')
-    expect(src).toContain('const MINIMAP_WIDTH = 240')
-    expect(src).toContain('const MINIMAP_HEIGHT = 160')
+    expect(src).toContain('MINIMAP_WIDTH')
+    expect(src).toContain('MINIMAP_HEIGHT')
+    expect(MINIMAP_WIDTH).toBe(240)
+    expect(MINIMAP_HEIGHT).toBe(160)
   })
 })
 

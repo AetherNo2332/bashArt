@@ -24,7 +24,6 @@ import { isContainerType } from '../model/field-declarations'
 import { nodeRect } from '../model/geometry'
 import { labelKeyFor } from '../model/registry'
 import { useCanvasStore } from '../model/store'
-import { VIEWPORT_MIN_SCALE } from '../model/viewport'
 import type { CanvasNode, FieldValue } from '../model/types'
 
 /**
@@ -143,7 +142,6 @@ export function NodeToolbar(props: {
 
   const rect = nodeRect(node)
   const level = toolbarLevelFor(rect.width * scale)
-  const inverse = 1 / Math.max(scale, VIEWPORT_MIN_SCALE)
   const locked = node.fields['locked'] === true
   const content = stringField(node, 'content')
   const prompt = stringField(node, 'prompt')
@@ -267,8 +265,9 @@ export function NodeToolbar(props: {
       data-canvas-no-zoom
       className="surface-float absolute left-1/2 z-node-toolbar flex h-toolbar items-center gap-0.5 rounded-[var(--r-2xl)] px-2"
       style={{
-        bottom: `calc(100% + ${TOOLBAR_OFFSET_TOP_PX * inverse}px)`,
-        transform: `translate(-50%, -100%) scale(${inverse})`,
+        // 逆缩放与屏显偏移走视口表面写入的 --vp-inv-scale（手势期由帧任务更新，不重渲染本条）。
+        bottom: `calc(100% + ${TOOLBAR_OFFSET_TOP_PX}px * var(--vp-inv-scale, 1))`,
+        transform: 'translate(-50%, -100%) scale(var(--vp-inv-scale, 1))',
         transformOrigin: 'bottom center',
       }}
     >

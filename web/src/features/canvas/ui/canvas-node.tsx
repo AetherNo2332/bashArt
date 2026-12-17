@@ -4,6 +4,7 @@ import type { NodeResizeApi } from '../hooks/use-node-resize'
 import { ConnectionPort, type ConnectionChrome } from './connection-port'
 import { isContainerType } from '../model/field-declarations'
 import { defaultSizeFor } from '../model/registry'
+import type { RenderLod } from '../model/render-budget'
 import { selectScopeChildCount } from '../model/selectors'
 import { useCanvasStore } from '../model/store'
 import type { CanvasNode, FieldValue } from '../model/types'
@@ -19,6 +20,7 @@ import { ResizeHandles } from './resize-handles'
 
 interface NodeDragApi {
   offsetFor(nodeId: string): { dx: number; dy: number } | undefined
+  dragging: boolean
   onPointerDown(event: React.PointerEvent<HTMLElement>, node: CanvasNode): void
   onPointerMove(event: React.PointerEvent<HTMLElement>): void
   onPointerUp(event: React.PointerEvent<HTMLElement>): void
@@ -27,6 +29,9 @@ interface NodeDragApi {
 export function CanvasNode(props: {
   node: CanvasNode
   selected: boolean
+  /** 窗口解析的 LOD 档位（落到节点元素 `data-lod`）。 */
+  lod: RenderLod
+  /** 提交位姿的缩放（B1 起由 canvas-page 传 `committed.scale`）：只做阈值/档位判定，逆缩放走 CSS 变量。 */
   scale: number
   drag: NodeDragApi
   resize: NodeResizeApi
@@ -40,12 +45,13 @@ export function CanvasNode(props: {
   onDuplicateNode?(nodeId: string): void
   onViewNode?(nodeId: string): void
 }): JSX.Element {
-  const { node, selected, scale, drag, resize, connection } = props
+  const { node, selected, lod, scale, drag, resize, connection } = props
   const locked = node.fields['locked'] === true
   const [hovered, setHovered] = useState(false)
 
   const offset = drag.offsetFor(node.id)
   const preview = resize.previewFor(node.id)
+  const dragging = drag.dragging
 
   const geo = renderedRect(node, defaultSizeFor(node.type), offset, preview)
 
@@ -109,12 +115,13 @@ export function CanvasNode(props: {
     <div
       data-node
       data-node-id={node.id}
+      data-lod={lod}
       className={cn(
         // 外壳照老 `.canvas-node-shell`：圆角 12px、1px 透明描边占位（不画环，只切阴影档位）、
         // hover 与选中都升到 `--canvas-node-hover-shadow`。
         'absolute flex flex-col rounded-[var(--node-radius)] border border-transparent bg-node text-node-text transition-shadow duration-[var(--motion-dur-fast)] ease-out-soft hover:shadow-[var(--canvas-node-hover-shadow)]',
         selected ? `${shellZ} shadow-[var(--canvas-node-hover-shadow)]` : `${shellZ} shadow-[var(--canvas-node-shadow)]`,
-        locked ? 'cursor-default' : offset ? 'cursor-grabbing' : 'cursor-grab',
+        locked ? 'cursor-default' : dragging ? 'cursor-grabbing' : 'cursor-grab',
       )}
       style={{ left: geo.x, top: geo.y, width: geo.width, height: geo.height }}
       onPointerDown={handlePointerDown}
@@ -144,7 +151,7 @@ export function CanvasNode(props: {
       <NodeToolbar
         node={node}
         scale={scale}
-        dragging={offset !== undefined}
+        dragging={dragging}
         actions={{
           onOpenPanel: props.onOpenPanel,
           onCommitField: props.onCommitField,

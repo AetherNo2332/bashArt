@@ -1,26 +1,22 @@
-import type { ReactElement } from 'react'
-import type { AlignmentGuide } from '../model/alignment'
-import { nodeRect, type WorldRect } from '../model/geometry'
+import type { ReactElement, RefObject } from 'react'
+import { nodeRect } from '../model/geometry'
 import type { CanvasNode } from '../model/types'
 
 /**
  * 选中 / 框选 / 吸附辅助线层：全部是本地投影，不写字段、不响应指针。
- * - 选中节点：1px 虚线外框；
- * - 框选：半透明填充矩形；
- * - 吸附：1px 对齐线（竖线比较水平位置，横线比较垂直位置）。
+ * - 选中节点：1px 虚线外框（数据通道，随 store selection 渲染）；
+ * - 框选矩形与对齐线：常驻元素，位置 / 显隐由手势帧任务经 ref 直写，手势期不触发 React 提交。
  */
 export function SelectionLayer(props: {
   nodes: readonly CanvasNode[]
   selection: readonly string[]
-  marquee: WorldRect | null
-  guides: readonly AlignmentGuide[]
-}): ReactElement | null {
-  const selected = new Set(props.selection)
-  const selectedNodes = props.nodes.filter((node) => selected.has(node.id))
-
-  if (selectedNodes.length === 0 && props.marquee === null && props.guides.length === 0) {
-    return null
-  }
+  marqueeRef: RefObject<HTMLDivElement | null>
+  guideXRef: RefObject<HTMLDivElement | null>
+  guideYRef: RefObject<HTMLDivElement | null>
+}): ReactElement {
+  const { nodes, selection, marqueeRef, guideXRef, guideYRef } = props
+  const selected = new Set(selection)
+  const selectedNodes = nodes.filter((node) => selected.has(node.id))
 
   return (
     <div className="pointer-events-none absolute inset-0" data-canvas-selection-layer aria-hidden>
@@ -34,28 +30,24 @@ export function SelectionLayer(props: {
           />
         )
       })}
-      {props.marquee === null ? null : (
-        <div
-          className="absolute border border-node-active bg-[var(--canvas-selection-fill)]"
-          style={{
-            left: props.marquee.x,
-            top: props.marquee.y,
-            width: props.marquee.width,
-            height: props.marquee.height,
-          }}
-        />
-      )}
-      {props.guides.map((guide, index) => (
-        <div
-          key={`${guide.orientation}-${guide.position}-${index}`}
-          className="absolute bg-[var(--canvas-edge-beam)]"
-          style={
-            guide.orientation === 'x'
-              ? { left: guide.position, top: guide.start, width: 1, height: guide.end - guide.start }
-              : { top: guide.position, left: guide.start, height: 1, width: guide.end - guide.start }
-          }
-        />
-      ))}
+      <div
+        ref={marqueeRef}
+        data-canvas-marquee
+        className="absolute border border-node-active bg-[var(--canvas-selection-fill)]"
+        style={{ display: 'none' }}
+      />
+      <div
+        ref={guideXRef}
+        data-alignment-guide="x"
+        className="absolute bg-[var(--canvas-edge-beam)]"
+        style={{ display: 'none' }}
+      />
+      <div
+        ref={guideYRef}
+        data-alignment-guide="y"
+        className="absolute bg-[var(--canvas-edge-beam)]"
+        style={{ display: 'none' }}
+      />
     </div>
   )
 }

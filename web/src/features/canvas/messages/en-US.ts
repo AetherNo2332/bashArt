@@ -138,6 +138,17 @@ const messages = {
   'canvas.minimap.label': 'Minimap',
   'canvas.minimap.hint': 'Drag the frame to pan',
 
+  'canvas.perf.title': 'Performance',
+  'canvas.perf.frameP50.label': 'Frame P50',
+  'canvas.perf.frameP95.label': 'Frame P95',
+  'canvas.perf.nodes.label': 'Nodes',
+  'canvas.perf.edges.label': 'Edges',
+  'canvas.perf.minimap.label': 'Minimap',
+  'canvas.perf.mode.label': 'Mode',
+  'canvas.perf.reason.default': 'Chosen from device and node count',
+  'canvas.perf.reason.manual': 'Manual override',
+  'canvas.perf.reason.degraded_p95': 'Frame time stayed high; lowered automatically',
+
   'canvas.menu.duplicate': 'Duplicate',
   'canvas.menu.copyText': 'Copy text',
   'canvas.menu.copyMedia': 'Copy media URL',

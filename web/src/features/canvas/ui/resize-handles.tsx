@@ -19,6 +19,10 @@ const HANDLES: ReadonlyArray<HandleSpec> = [
 
 export function ResizeHandles(props: {
   node: CanvasNode
+  /**
+   * 保留调用点签名（container-shell 不在本批写域）：手柄尺寸与缩放无关（屏显常数），
+   * 不读取此值。
+   */
   scale: number
   resize: NodeResizeApi
   hidden: boolean

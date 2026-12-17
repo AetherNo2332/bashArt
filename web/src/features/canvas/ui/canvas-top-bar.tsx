@@ -91,7 +91,7 @@ export function CanvasTopBar(props: {
             <DropdownItem onSelect={props.onResetView}>{t('canvas.dock.fit')}</DropdownItem>
             <DropdownSeparator />
             {MODES.map((item) => (
-              <DropdownItem key={item} onSelect={() => setPerformanceMode(item, item)}>
+              <DropdownItem key={item} onSelect={() => setPerformanceMode(item, 'manual')}>
                 <span
                   className="flex items-center gap-2"
                   title={t(MODE_REASON[item])}

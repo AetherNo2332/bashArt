@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { descriptorFor, type NodeTypeDescriptor } from '../model/registry'
 import type { CanvasNode } from '../model/types'
+import type { ViewportController } from '../model/viewport-controller'
+import { useFrameScheduler } from './use-frame-scheduler'
 
 export type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se'
 
@@ -17,6 +19,9 @@ export interface NodeResizeApi {
   resizing: boolean
   onPointerDown(event: React.PointerEvent<HTMLElement>, node: CanvasNode, corner: ResizeCorner): void
 }
+
+/** 帧任务在调度器里的注册键（一画布一个 job）。 */
+const RESIZE_SURFACE_TASK = 'node-resize-surface'
 
 interface ResizeSnapshot {
   x: number
@@ -56,18 +61,75 @@ function keepsAspectRatio(node: CanvasNode, descriptor: NodeTypeDescriptor | und
   return node.fields['freeResize'] !== true
 }
 
+/**
+ * 节点缩放手势（视口/交互通道，设计 §3.1 / §5）。
+ *
+ * live 预览矩形放 ref；帧任务把几何直写到目标节点元素与浮动面板锚点，手势期不通知 React。
+ * `pointerup` 一次 `commitFields`（现状不变）；`pointercancel` / `Escape` 中止并清理 DOM。
+ */
 export function useNodeResize(args: {
-  scale: number
+  controller: ViewportController
   onCommit: (nodeId: string, next: ResizeRect) => void
 }): NodeResizeApi {
-  const { scale, onCommit } = args
-  const [preview, setPreview] = useState<(ResizeRect & { nodeId: string }) | null>(null)
+  const scheduler = useFrameScheduler()
   const [resizing, setResizing] = useState(false)
+
   const gestureRef = useRef<ResizeGesture | null>(null)
   const previewRef = useRef<ResizeRect | null>(null)
   const detachRef = useRef<(() => void) | null>(null)
-  const onCommitRef = useRef(onCommit)
-  onCommitRef.current = onCommit
+  const nodeElRef = useRef<HTMLElement | null>(null)
+  const panelElRef = useRef<HTMLElement | null>(null)
+  const onCommitRef = useRef(args.onCommit)
+  onCommitRef.current = args.onCommit
+  const controllerRef = useRef(args.controller)
+  controllerRef.current = args.controller
+
+  const resolveNode = (nodeId: string): HTMLElement | null => {
+    if (nodeElRef.current && nodeElRef.current.isConnected) return nodeElRef.current
+    nodeElRef.current =
+      typeof document !== 'undefined'
+        ? (document.querySelector(`[data-node-id="${nodeId}"]`) as HTMLElement | null)
+        : null
+    return nodeElRef.current
+  }
+
+  const resolvePanel = (): HTMLElement | null => {
+    if (panelElRef.current && panelElRef.current.isConnected) return panelElRef.current
+    panelElRef.current =
+      typeof document !== 'undefined'
+        ? (document.querySelector('[data-node-panel]') as HTMLElement | null)
+        : null
+    return panelElRef.current
+  }
+
+  const writeGesture = useCallback(() => {
+    const gesture = gestureRef.current
+    if (!gesture) return
+    const preview = previewRef.current
+    const el = resolveNode(gesture.nodeId)
+    if (el && preview) {
+      el.style.left = `${preview.x}px`
+      el.style.top = `${preview.y}px`
+      el.style.width = `${preview.width}px`
+      el.style.height = `${preview.height}px`
+    }
+
+    const panel = resolvePanel()
+    if (!panel) return
+    if (!preview) {
+      panel.style.transform = ''
+      return
+    }
+    const snap = gesture.snapshot
+    const pose = controllerRef.current.getPose()
+    panel.style.transform = `translate3d(${(preview.x - snap.x) * pose.scale}px, ${(preview.y - snap.y) * pose.scale}px, 0)`
+  }, [])
+
+  useEffect(() => {
+    const job = () => writeGesture()
+    const unregister = scheduler.register(RESIZE_SURFACE_TASK, job)
+    return unregister
+  }, [scheduler, writeGesture])
 
   const teardown = useCallback(() => {
     detachRef.current?.()
@@ -80,6 +142,7 @@ export function useNodeResize(args: {
     (event: React.PointerEvent<HTMLElement>, node: CanvasNode, corner: ResizeCorner) => {
       if (event.button !== 0) return
       if (node.fields['locked'] === true) return
+      const scale = controllerRef.current.getPose().scale
       if (!(scale > 0) || !Number.isFinite(scale)) return
       event.stopPropagation()
       event.preventDefault()
@@ -104,7 +167,6 @@ export function useNodeResize(args: {
       gestureRef.current = gesture
       previewRef.current = { x: origin.x, y: origin.y, width, height }
       setResizing(true)
-      setPreview({ nodeId: node.id, ...previewRef.current })
 
       const solve = (delta: { x: number; y: number }): ResizeRect => {
         const s = gesture.snapshot
@@ -131,7 +193,15 @@ export function useNodeResize(args: {
         teardown()
         gestureRef.current = null
         setResizing(false)
-        setPreview(null)
+        const el = resolveNode(gesture.nodeId)
+        if (el) {
+          el.style.left = ''
+          el.style.top = ''
+          el.style.width = ''
+          el.style.height = ''
+        }
+        const panel = resolvePanel()
+        if (panel) panel.style.transform = ''
         if (committed && previewRef.current) {
           onCommitRef.current(gesture.nodeId, previewRef.current)
         }
@@ -141,12 +211,14 @@ export function useNodeResize(args: {
       const handleMove = (next: globalThis.PointerEvent) => {
         if (next.pointerId !== gesture.pointerId || gesture.aborted) return
         next.preventDefault()
+        const liveScale = controllerRef.current.getPose().scale
+        const safeScale = liveScale > 0 ? liveScale : 1
         const rect = solve({
-          x: (next.clientX - gesture.origin.x) / scale,
-          y: (next.clientY - gesture.origin.y) / scale,
+          x: (next.clientX - gesture.origin.x) / safeScale,
+          y: (next.clientY - gesture.origin.y) / safeScale,
         })
         previewRef.current = rect
-        setPreview({ nodeId: gesture.nodeId, ...rect })
+        scheduler.invalidate()
       }
       const handleUp = (next: globalThis.PointerEvent) => {
         if (next.pointerId !== gesture.pointerId || gesture.aborted) return
@@ -174,13 +246,13 @@ export function useNodeResize(args: {
         window.removeEventListener('keydown', handleKey)
       }
     },
-    [scale, teardown],
+    [scheduler, teardown],
   )
 
   const previewFor = useCallback(
     (nodeId: string): ResizeRect | null =>
-      preview && preview.nodeId === nodeId ? preview : null,
-    [preview],
+      gestureRef.current?.nodeId === nodeId ? previewRef.current : null,
+    [],
   )
 
   return { previewFor, resizing, onPointerDown }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { RefObject } from 'react'
 import type { Size, WorldRect } from '../model/geometry'
 import {
@@ -12,20 +12,27 @@ import {
   FIT_SELECTION_MAX_SCALE,
 } from '../model/viewport'
 import type { ViewportState } from '../model/viewport'
+import { createViewportController } from '../model/viewport-controller'
+import type { ViewportController } from '../model/viewport-controller'
+import { useFrameScheduler } from './use-frame-scheduler'
 
 /**
- * 视口控制器：平移 / 缩放 / 适配。
+ * 视口控制器：平移 / 缩放 / 适配（视口/交互通道，设计 §3.1 / §4.3）。
  *
  * 规则来源：`docs/build/recon/old-canvas-frontend-recon-2026-12-14.md` §4.1/§4.2
  * - 滚轮一律缩放（不是只有 ctrl），ctrl/meta 按 pinch 档位取增量；
  * - 锚点 = 指针位置（`zoomAtPoint`），按钮缩放锚点 = 容器中心；
  * - 平移 = 中键，或空格按住时左键；输入框内按空格不算；
- * - 手势期用 rAF 合帧，同一帧只提交一次视口状态；
+ * - 手势期只写 controller 的 live 位姿并 `onDirty → scheduler.invalidate()`，帧内由
+ *   `use-viewport-surface` 写 DOM；React 只订阅 committed（每手势最多一次提交）；
+ * - 滚轮手势：首个 wheel `beginGesture('wheel')`，尾随 120ms 静置 `endGesture()`；
  * - `document.body.style.cursor` 只在平移期改写，卸载时恢复。
  */
 
 export interface CanvasViewportApi {
-  viewport: ViewportState
+  controller: ViewportController
+  /** 提交位姿：只做显示/条件渲染的 React 消费者使用（每手势最多更新一次）。 */
+  committed: ViewportState
   /** 容器屏幕原点（getBoundingClientRect），resize / scroll 时刷新。 */
   origin: { left: number; top: number }
   panning: boolean
@@ -41,7 +48,7 @@ export interface CanvasViewportApi {
   fit(bounds: WorldRect | null): void
   fitSelection(bounds: WorldRect | null): void
   centerOn(point: { x: number; y: number }): void
-  /** 屏幕增量平移（小地图拖动 / 键盘平移用）。 */
+  /** 屏幕增量平移（小地图拖动 / 键盘平移用）；进行中手势走 live 通道，空闲时直接提交。 */
   panBy(dx: number, dy: number): void
   onWheel(event: React.WheelEvent<HTMLElement>): void
   /** allowBareLeft：hand 工具下无修饰左键也可平移（意图已由装配层判定）。 */
@@ -49,6 +56,9 @@ export interface CanvasViewportApi {
   onPointerMovePan(event: React.PointerEvent<HTMLElement>): void
   onPointerUpPan(event: React.PointerEvent<HTMLElement>): void
 }
+
+/** 滚轮手势静置提交窗口（ms）。 */
+export const WHEEL_GESTURE_IDLE_MS = 120
 
 /** 滚轮跳过的可编辑 / 自定义滚动目标（recon §4.1 忽略选择器，去掉 antd 弹窗部分）。 */
 const WHEEL_IGNORE_SELECTOR =
@@ -75,47 +85,43 @@ export function useCanvasViewport(
 ): CanvasViewportApi {
   const fallbackRef = useRef<HTMLDivElement | null>(null)
   const ref = containerRef ?? fallbackRef
+  const scheduler = useFrameScheduler()
 
-  const [viewport, setViewport] = useState<ViewportState>({ x: 0, y: 0, scale: 1 })
+  const controllerRef = useRef<ViewportController | null>(null)
+  if (controllerRef.current === null) {
+    controllerRef.current = createViewportController({
+      initial: { x: 0, y: 0, scale: 1 },
+      onDirty: () => scheduler.invalidate(),
+    })
+  }
+  const controller = controllerRef.current
+
+  const committed = useSyncExternalStore(
+    controller.subscribeCommitted,
+    controller.getCommittedPose,
+    controller.getCommittedPose,
+  )
+
   const [origin, setOrigin] = useState({ left: 0, top: 0 })
+  const originRef = useRef(origin)
   const [panning, setPanning] = useState(false)
   const [spaceHeld, setSpaceHeld] = useState(false)
 
-  const viewportRef = useRef(viewport)
-  viewportRef.current = viewport
-  const originRef = useRef(origin)
-  originRef.current = origin
   const sizeRef = useRef<Size>({ width: 0, height: 0 })
-
   const panRef = useRef<PanState | null>(null)
   const spaceRef = useRef(false)
-  const frameRef = useRef<number | null>(null)
-  const pendingRef = useRef<ViewportState | null>(null)
+  const wheelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  /** 帧预算合帧：同帧内多次指针移动合并成一次渲染。 */
-  const flush = useCallback(() => {
-    frameRef.current = null
-    const next = pendingRef.current
-    pendingRef.current = null
-    if (next) setViewport(next)
-  }, [])
-
-  const schedule = useCallback(
-    (next: ViewportState) => {
-      pendingRef.current = next
-      if (frameRef.current === null) frameRef.current = requestAnimationFrame(flush)
-    },
-    [flush],
-  )
-
-  // 容器尺寸与屏幕原点：ResizeObserver + window resize/scroll 刷新。
+  // 容器尺寸与屏幕原点：ResizeObserver + window resize/scroll 刷新（帧外测量）。
   useEffect(() => {
     const el = ref.current
     if (!el) return
     const measure = () => {
       const rect = el.getBoundingClientRect()
       sizeRef.current = { width: el.clientWidth, height: el.clientHeight }
-      setOrigin({ left: rect.left, top: rect.top })
+      const next = { left: rect.left, top: rect.top }
+      originRef.current = next
+      setOrigin((prev) => (prev.left === next.left && prev.top === next.top ? prev : next))
     }
     measure()
     const observer =
@@ -158,40 +164,44 @@ export function useCanvasViewport(
     }
   }, [])
 
-  // 卸载：取消合帧、恢复 body 光标、清平移态。
+  // 卸载：清平移态、恢复 body 光标、取消滚轮静置定时器（视图订阅在各自 effect 清理）。
   useEffect(
     () => () => {
-      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
       panRef.current = null
+      spaceRef.current = false
+      if (wheelTimerRef.current !== null) {
+        clearTimeout(wheelTimerRef.current)
+        wheelTimerRef.current = null
+      }
       document.body.style.cursor = ''
     },
     [],
   )
 
-  const zoomAtCenter = useCallback((nextScale: number) => {
-    setViewport((current) => {
+  const zoomAtCenter = useCallback(
+    (nextScale: number) => {
+      const current = controller.getPose()
       const size = sizeRef.current
       const localX = size.width / 2
       const localY = size.height / 2
       const worldX = (localX - current.x) / current.scale
       const worldY = (localY - current.y) / current.scale
-      return {
+      controller.applyCommitted({
         scale: nextScale,
         x: localX - worldX * nextScale,
         y: localY - worldY * nextScale,
-      }
-    })
-  }, [])
+      })
+    },
+    [controller],
+  )
 
   const zoomIn = useCallback(() => {
-    const next = stepScale(viewportRef.current.scale, 1)
-    zoomAtCenter(next)
-  }, [zoomAtCenter])
+    zoomAtCenter(stepScale(controller.getPose().scale, 1))
+  }, [controller, zoomAtCenter])
 
   const zoomOut = useCallback(() => {
-    const next = stepScale(viewportRef.current.scale, -1)
-    zoomAtCenter(next)
-  }, [zoomAtCenter])
+    zoomAtCenter(stepScale(controller.getPose().scale, -1))
+  }, [controller, zoomAtCenter])
 
   const setScale = useCallback(
     (scale: number) => {
@@ -202,50 +212,76 @@ export function useCanvasViewport(
 
   const reset = useCallback(() => {
     const size = sizeRef.current
-    setViewport(
+    controller.applyCommitted(
       size.width > 0 && size.height > 0 ? centeredViewport(size) : { x: 0, y: 0, scale: 1 },
     )
-  }, [])
+  }, [controller])
 
-  const fit = useCallback((bounds: WorldRect | null) => {
-    const next = fitToBounds(bounds, sizeRef.current, FIT_MAX_SCALE)
-    if (next) setViewport(next)
-  }, [])
+  const fit = useCallback(
+    (bounds: WorldRect | null) => {
+      const next = fitToBounds(bounds, sizeRef.current, FIT_MAX_SCALE)
+      if (next) controller.applyCommitted(next)
+    },
+    [controller],
+  )
 
-  const fitSelection = useCallback((bounds: WorldRect | null) => {
-    const next = fitToBounds(bounds, sizeRef.current, FIT_SELECTION_MAX_SCALE)
-    if (next) setViewport(next)
-  }, [])
+  const fitSelection = useCallback(
+    (bounds: WorldRect | null) => {
+      const next = fitToBounds(bounds, sizeRef.current, FIT_SELECTION_MAX_SCALE)
+      if (next) controller.applyCommitted(next)
+    },
+    [controller],
+  )
 
-  const centerOn = useCallback((point: { x: number; y: number }) => {
-    setViewport((current) => {
+  const centerOn = useCallback(
+    (point: { x: number; y: number }) => {
+      const current = controller.getPose()
       const size = sizeRef.current
-      return {
+      controller.applyCommitted({
         ...current,
         x: size.width / 2 - point.x * current.scale,
         y: size.height / 2 - point.y * current.scale,
+      })
+    },
+    [controller],
+  )
+
+  const panBy = useCallback(
+    (dx: number, dy: number) => {
+      if (dx === 0 && dy === 0) return
+      if (controller.isInteracting()) {
+        controller.panBy(dx, dy)
+        return
       }
-    })
-  }, [])
+      const current = controller.getPose()
+      controller.applyCommitted({ ...current, x: current.x + dx, y: current.y + dy })
+    },
+    [controller],
+  )
 
-  const panBy = useCallback((dx: number, dy: number) => {
-    setViewport((current) => ({ ...current, x: current.x + dx, y: current.y + dy }))
-  }, [])
-
-  const onWheel = useCallback((event: React.WheelEvent<HTMLElement>) => {
-    const target = event.target as HTMLElement | null
-    if (target?.closest?.(WHEEL_IGNORE_SELECTOR)) return
-    event.preventDefault()
-    const factor = zoomFactorFromWheel(event.deltaY, event.ctrlKey || event.metaKey)
-    setViewport((current) =>
-      zoomAtPoint(
+  const onWheel = useCallback(
+    (event: React.WheelEvent<HTMLElement>) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest?.(WHEEL_IGNORE_SELECTOR)) return
+      event.preventDefault()
+      const factor = zoomFactorFromWheel(event.deltaY, event.ctrlKey || event.metaKey)
+      const current = controller.getPose()
+      const next = zoomAtPoint(
         current,
         originRef.current,
         { clientX: event.clientX, clientY: event.clientY },
         factor,
-      ),
-    )
-  }, [])
+      )
+      if (wheelTimerRef.current === null) controller.beginGesture('wheel')
+      else clearTimeout(wheelTimerRef.current)
+      if (next !== current) controller.setPose(next)
+      wheelTimerRef.current = setTimeout(() => {
+        wheelTimerRef.current = null
+        controller.endGesture()
+      }, WHEEL_GESTURE_IDLE_MS)
+    },
+    [controller],
+  )
 
   const onPointerDownPan = useCallback(
     (event: React.PointerEvent<HTMLElement>, allowBareLeft = false) => {
@@ -255,7 +291,7 @@ export function useCanvasViewport(
       if (!isMiddle && !isLeft) return
       event.preventDefault()
       event.currentTarget.setPointerCapture(event.pointerId)
-      const current = viewportRef.current
+      const current = controller.getPose()
       panRef.current = {
         pointerId: event.pointerId,
         startX: event.clientX,
@@ -263,39 +299,46 @@ export function useCanvasViewport(
         originX: current.x,
         originY: current.y,
       }
+      controller.beginGesture('pan')
       setPanning(true)
       document.body.style.cursor = 'grabbing'
     },
-    [],
+    [controller],
   )
 
   const onPointerMovePan = useCallback(
     (event: React.PointerEvent<HTMLElement>) => {
       const pan = panRef.current
       if (!pan || pan.pointerId !== event.pointerId) return
-      const current = viewportRef.current
-      schedule({
+      const current = controller.getPose()
+      controller.setPose({
         scale: current.scale,
         x: pan.originX + (event.clientX - pan.startX),
         y: pan.originY + (event.clientY - pan.startY),
       })
     },
-    [schedule],
+    [controller],
   )
 
-  const endPan = useCallback((event: React.PointerEvent<HTMLElement>) => {
-    const pan = panRef.current
-    if (!pan || pan.pointerId !== event.pointerId) return
-    panRef.current = null
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId)
-    }
-    setPanning(false)
-    document.body.style.cursor = ''
-  }, [])
+  const endPan = useCallback(
+    (event: React.PointerEvent<HTMLElement>) => {
+      const pan = panRef.current
+      if (!pan || pan.pointerId !== event.pointerId) return
+      panRef.current = null
+      const target = event.currentTarget
+      if (typeof target.hasPointerCapture === 'function' && target.hasPointerCapture(event.pointerId)) {
+        target.releasePointerCapture(event.pointerId)
+      }
+      controller.endGesture()
+      setPanning(false)
+      document.body.style.cursor = ''
+    },
+    [controller],
+  )
 
   return {
-    viewport,
+    controller,
+    committed,
     origin,
     panning,
     spaceHeld,

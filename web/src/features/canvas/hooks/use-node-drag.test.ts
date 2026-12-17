@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:te
 import { Window } from 'happy-dom'
 import { useCanvasStore } from '../model/store'
 import type { CanvasNode } from '../model/types'
+import type { ViewportController } from '../model/viewport-controller'
 import type { NodeDragApi } from './use-node-drag'
 
 /**
@@ -45,6 +46,10 @@ beforeAll(async () => {
   ;({ createRoot } = await import('react-dom/client'))
   ;({ useNodeDrag } = await import('./use-node-drag'))
 })
+
+const fakeController = {
+  getPose: () => ({ x: 0, y: 0, scale: 1 }),
+} as unknown as ViewportController
 
 function node(id: string, x: number, y: number, locked = false): CanvasNode {
   return {
@@ -93,7 +98,7 @@ function mountDrag(args: {
   let api: NodeDragApi | null = null
   function Probe() {
     api = useNodeDrag({
-      scale: 1,
+      controller: fakeController,
       nodes: args.nodes,
       selection: args.selectionFromProps,
       onCommit: args.onCommit,

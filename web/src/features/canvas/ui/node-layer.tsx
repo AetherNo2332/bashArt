@@ -1,20 +1,27 @@
-import type { PointerEvent as ReactPointerEvent } from 'react'
+import { useMemo, type PointerEvent as ReactPointerEvent } from 'react'
 import type { NodeResizeApi } from '../hooks/use-node-resize'
 import type { ConnectionChrome } from './connection-port'
 import { isContainerType } from '../model/field-declarations'
+import type { RenderLod } from '../model/render-budget'
 import type { CanvasNode as CanvasNodeModel, FieldValue } from '../model/types'
 import { CanvasNode } from './canvas-node'
 
 /**
- * 节点层：把 store 里的节点列表映射成带交互回调的节点壳。
+ * 节点层：把场景窗口（`use-scene-window`）选出的节点集合映射成带交互回调的节点壳。
  * 只做装配：容器稳定排在普通节点之前，同组保持 `selectNodeList` 既有相对次序，不持有状态。
+ * 挂载集合 / LOD 由窗口收口，本层不再直接全量 `nodes.map`（D5）。
  */
 export function NodeLayer(props: {
   nodes: readonly CanvasNodeModel[]
+  /** 窗口选中的节点 id 集合；不在集合内的节点不建 DOM。 */
+  nodeIds: ReadonlySet<string>
+  /** 节点 id → LOD 档位（落到节点元素 `data-lod`）。 */
+  lodById: ReadonlyMap<string, RenderLod>
   selection: readonly string[]
   scale: number
   drag: {
     offsetFor(nodeId: string): { dx: number; dy: number } | undefined
+    dragging: boolean
     onPointerDown(event: ReactPointerEvent<HTMLElement>, node: CanvasNodeModel): void
     onPointerMove(event: ReactPointerEvent<HTMLElement>): void
     onPointerUp(event: ReactPointerEvent<HTMLElement>): void
@@ -30,14 +37,22 @@ export function NodeLayer(props: {
   onDuplicateNode?(nodeId: string): void
   onViewNode?(nodeId: string): void
 }) {
-  const selected = new Set(props.selection)
-  // 容器先渲染（背板 / 子画布压在普通节点之下）；同组保持 selectNodeList 既有相对次序。
-  const ordered = [...props.nodes].sort((a, b) => {
-    const aIsContainer = isContainerType(a.type)
-    const bIsContainer = isContainerType(b.type)
-    if (aIsContainer === bIsContainer) return 0
-    return aIsContainer ? -1 : 1
-  })
+  const selected = useMemo(() => new Set(props.selection), [props.selection])
+  // 容器先渲染（背板 / 子画布压在普通节点之下）；同组保持 selectNodeList 既有相对次序，
+  // 再按窗口集合过滤——次序与窗口口径一致，不回归全量排序行为。
+  const ordered = useMemo(
+    () =>
+      [...props.nodes]
+        .sort((a, b) => {
+          const aIsContainer = isContainerType(a.type)
+          const bIsContainer = isContainerType(b.type)
+          if (aIsContainer === bIsContainer) return 0
+          return aIsContainer ? -1 : 1
+        })
+        .filter((node) => props.nodeIds.has(node.id)),
+    [props.nodes, props.nodeIds],
+  )
+
   return (
     <div className="absolute inset-0" data-node-layer>
       {ordered.map((node) => (
@@ -45,6 +60,7 @@ export function NodeLayer(props: {
           key={node.id}
           node={node}
           selected={selected.has(node.id)}
+          lod={props.lodById.get(node.id) ?? 'full'}
           scale={props.scale}
           drag={props.drag}
           resize={props.resize}

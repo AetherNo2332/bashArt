@@ -1,9 +1,12 @@
+import { useRef } from 'react'
 import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode, RefObject } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { useT } from '@/i18n/react'
 import { cn } from '@/shared/ui/cn'
 import type { CanvasViewportApi } from '../hooks/use-canvas-viewport'
 import type { MarqueeApi } from '../hooks/use-canvas-marquee'
+import { useFrameScheduler } from '../hooks/use-frame-scheduler'
+import { useViewportSurface } from '../hooks/use-viewport-surface'
 import type { GridMode } from '../model/viewport'
 import { screenToWorld, worldToScreen } from '../model/geometry'
 import { resolvePointerIntent } from '../model/pointer-intent'
@@ -14,6 +17,9 @@ import { CanvasGrid } from './canvas-grid'
  *
  * 本组件只做布局与事件转发：不渲染节点 / 连线 / 小地图 / 缩放控件，
  * 那些由页面挂在兄弟位置；手势规则在 `use-canvas-viewport`，框选在 `use-canvas-marquee`。
+ *
+ * 世界层 `transform`、网格 `backgroundSize/Position`、宿主 `--vp-scale/--vp-inv-scale`
+ * 由 `useViewportSurface` 在调度器帧任务里直写 DOM：手势期本组件不重渲染。
  */
 export function CanvasViewport(props: {
   viewport: CanvasViewportApi
@@ -29,6 +35,18 @@ export function CanvasViewport(props: {
 }) {
   const t = useT()
   const { viewport, marquee } = props
+  const scheduler = useFrameScheduler()
+  const worldRef = useRef<HTMLDivElement | null>(null)
+  const gridRef = useRef<HTMLDivElement | null>(null)
+
+  useViewportSurface({
+    controller: viewport.controller,
+    scheduler,
+    hostRef: viewport.containerRef,
+    worldRef,
+    gridRef,
+    gridMode: props.gridMode,
+  })
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     const target = event.target as HTMLElement
@@ -55,7 +73,7 @@ export function CanvasViewport(props: {
     if (target.closest('[data-node]')) return
     event.preventDefault()
     props.onBackgroundContextMenu(
-      screenToWorld(viewport.viewport, viewport.origin, {
+      screenToWorld(viewport.controller.getPose(), viewport.origin, {
         clientX: event.clientX,
         clientY: event.clientY,
       }),
@@ -66,15 +84,17 @@ export function CanvasViewport(props: {
   const marqueeRect = marquee.rect
   let marqueeStyle: CSSProperties | null = null
   if (marqueeRect) {
-    const topLeft = worldToScreen(viewport.viewport, viewport.origin, {
+    // 框选预览仍是 React 状态（B2 迁帧通道）：渲染时直接读 live 位姿换算。
+    const pose = viewport.controller.getPose()
+    const topLeft = worldToScreen(pose, viewport.origin, {
       x: marqueeRect.x,
       y: marqueeRect.y,
     })
     marqueeStyle = {
       left: topLeft.x - viewport.origin.left,
       top: topLeft.y - viewport.origin.top,
-      width: marqueeRect.width * viewport.viewport.scale,
-      height: marqueeRect.height * viewport.viewport.scale,
+      width: marqueeRect.width * pose.scale,
+      height: marqueeRect.height * pose.scale,
     }
   }
 
@@ -97,13 +117,12 @@ export function CanvasViewport(props: {
       onPointerCancel={viewport.onPointerUpPan}
       onContextMenu={onContextMenu}
     >
-      <CanvasGrid mode={props.gridMode} viewport={viewport.viewport} />
+      <CanvasGrid mode={props.gridMode} gridRef={gridRef} />
 
       <div
-        className="absolute left-0 top-0 origin-top-left"
-        style={{
-          transform: `translate3d(${viewport.viewport.x}px, ${viewport.viewport.y}px, 0) scale(${viewport.viewport.scale})`,
-        }}
+        ref={worldRef}
+        data-canvas-world
+        className="absolute left-0 top-0 origin-top-left will-change-transform"
       >
         {props.children}
       </div>

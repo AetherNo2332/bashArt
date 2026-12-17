@@ -1,7 +1,7 @@
-import { memo, useState, type JSX } from 'react'
-import type { ConnectionDraft } from '../hooks/use-connection-drag'
-import { draftPath, edgePath, portAnchor, visibleEdges } from '../model/connections'
-import { nodeRect, type WorldRect } from '../model/geometry'
+import { memo, useMemo, useState, type JSX } from 'react'
+import type { ConnectionDraftSurface } from '../hooks/use-connection-drag'
+import { edgePath, portAnchor } from '../model/connections'
+import { nodeRect } from '../model/geometry'
 import type { DisplayEdge } from '../model/selectors'
 import { EDGE_BEAM_DURATION, EDGE_BEAM_LAYERS, EDGE_BEAM_PATH_LENGTH, EDGE_GEOMETRY } from '../model/theme'
 import type { CanvasNode } from '../model/types'
@@ -15,7 +15,10 @@ import type { CanvasNode } from '../model/types'
  * - 选中 / 悬停 / 草稿相关换 beam 色；草稿线叠在世界层、`pointer-events-none`；
  * - 持久边不渲染文字标签（老项目边上文字是分镜 / 批表裁剪提示，不是边标签）。
  *
- * 裁剪：端点节点都在视口 retain 矩形内才建 DOM；空间索引与渲染上限见 DEBT-C-03。
+ * 草稿层为常驻 SVG：path / 端点圆坐标由连线手势帧任务经 ref 直写，手势期不触发 React 提交。
+ *
+ * 裁剪：挂载集合 / 端点相交判定由场景窗口（`use-scene-window` → `selectSceneWindow`）收口，
+ * 本层只按窗口给出的 `edgeIds` 建 DOM；空间索引与渲染上限见 render-budget。
  *
  * 未做：目标节点 tilt / 高光 / comet 流光（DEBT-C-04，本轮只换色）；
  * 协作 presence / 多人光标 / 多人连线不做（DEBT-C-05，用户裁决）。
@@ -25,8 +28,10 @@ import type { CanvasNode } from '../model/types'
 interface EdgeLayerProps {
   edges: DisplayEdge[]
   nodes: CanvasNode[]
-  viewportRect: WorldRect
-  draft: ConnectionDraft | null
+  /** 场景窗口选出的边 id 集合；不在集合内的边不建 DOM。 */
+  edgeIds: ReadonlySet<string>
+  draftSourceNodeId: string | null
+  draftTargetNodeId: string | null
   selectedEdgeId: string | null
   onSelectEdge(edgeId: string | null): void
 }
@@ -130,13 +135,12 @@ const EdgePath = memo(function EdgePath(props: EdgePathProps): JSX.Element {
   )
 })
 
-export function ConnectionDraftLayer(props: { draft: ConnectionDraft | null; nodes: CanvasNode[] }): JSX.Element {
-  const { draft, nodes } = props
-  if (draft === null) return <svg aria-hidden className="pointer-events-none absolute left-0 top-0 overflow-visible" width={1} height={1} />
-  const source = nodes.find((node) => node.id === draft.sourceNodeId)
-  if (source === undefined) return <svg aria-hidden className="pointer-events-none absolute left-0 top-0 overflow-visible" width={1} height={1} />
-  const origin = portAnchor(nodeRect(source), draft.side)
-  const d = draftPath(origin, draft.free, draft.side)
+/**
+ * 草稿连线层：常驻 SVG，路径与端点圆由连线手势帧任务经 ref 直写；
+ * 无草稿时三条元素 `display: none`，不参与命中与命中判定。
+ */
+export function ConnectionDraftLayer(props: { surface: ConnectionDraftSurface }): JSX.Element {
+  const { pathRef, startCircleRef, endCircleRef } = props.surface
   return (
     <svg
       className="pointer-events-none absolute left-0 top-0 overflow-visible"
@@ -144,36 +148,43 @@ export function ConnectionDraftLayer(props: { draft: ConnectionDraft | null; nod
       height={1}
       aria-hidden
     >
-      <g>
-        <path
-          d={d}
-          fill="none"
-          stroke="var(--canvas-edge)"
-          strokeWidth={EDGE_GEOMETRY.strokeWidth}
-          strokeOpacity={0.72}
-          strokeLinecap="round"
-          vectorEffect="non-scaling-stroke"
-          style={{ pointerEvents: 'none' }}
-        />
-        <circle
-          cx={origin.x}
-          cy={origin.y}
-          r={EDGE_GEOMETRY.endpointRadius}
-          fill="var(--canvas-edge)"
-          fillOpacity={0.72}
-          style={{ pointerEvents: 'none' }}
-        />
-      </g>
+      <path
+        ref={pathRef}
+        fill="none"
+        stroke="var(--canvas-edge)"
+        strokeWidth={EDGE_GEOMETRY.strokeWidth}
+        strokeOpacity={0.72}
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
+        style={{ display: 'none', pointerEvents: 'none' }}
+      />
+      <circle
+        ref={startCircleRef}
+        r={EDGE_GEOMETRY.endpointRadius}
+        fill="var(--canvas-edge)"
+        fillOpacity={0.72}
+        style={{ display: 'none', pointerEvents: 'none' }}
+      />
+      <circle
+        ref={endCircleRef}
+        r={EDGE_GEOMETRY.endpointRadius}
+        fill="var(--canvas-edge)"
+        fillOpacity={0.72}
+        style={{ display: 'none', pointerEvents: 'none' }}
+      />
     </svg>
   )
 }
 
 export function EdgeLayer(props: EdgeLayerProps): JSX.Element {
-  const { edges, nodes, viewportRect, draft, selectedEdgeId, onSelectEdge } = props
-  const byId = new Map(nodes.map((node) => [node.id, node]))
-  const visible = visibleEdges(edges, nodes, viewportRect)
+  const { edges, nodes, edgeIds, draftSourceNodeId, draftTargetNodeId, selectedEdgeId, onSelectEdge } = props
+  const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
+  const visible = useMemo(() => edges.filter((edge) => edgeIds.has(edge.id)), [edges, edgeIds])
 
-  const relatedIds = draft === null ? null : new Set([draft.sourceNodeId, draft.targetNodeId])
+  const relatedIds =
+    draftSourceNodeId === null
+      ? null
+      : new Set([draftSourceNodeId, ...(draftTargetNodeId === null ? [] : [draftTargetNodeId])])
 
   return (
     <svg

@@ -262,6 +262,13 @@ describe('CanvasPage 首屏挂载', () => {
       expect(container.querySelector('[role="toolbar"]')).not.toBeNull()
       expect(container.textContent).toContain('画布')
       expect(container.textContent).toContain('hello')
+      // 节点由场景窗口挂载，LOD 档位落到节点元素 data-lod（happy-dom 容器零尺寸，
+      // 解析出的档位可能是 proxy；只要是合法 LOD 即符合装配约定）。
+      const nodeEl = container.querySelector('[data-node-id="n1"]')
+      expect(nodeEl).not.toBeNull()
+      expect(['full', 'compact', 'proxy']).toContain(nodeEl!.getAttribute('data-lod') as string)
+      // HUD 仅探针开启（?canvasPerf=1）时挂载；默认不渲染。
+      expect(container.querySelector('[data-perf-hud]')).toBeNull()
       // 首屏允许"渲染 + 快照安装后再渲染"，但绝不允许自触发成百上千轮。
       expect(renders).toBeGreaterThan(0)
       expect(renders).toBeLessThanOrEqual(4)
@@ -296,6 +303,346 @@ describe('CanvasPage 首屏挂载', () => {
       })
       container.remove()
       host.remove()
+    }
+  })
+})
+
+describe('视口帧通道：平移 / 滚轮手势期 React 提交 0 次', () => {
+  /** happy-dom 的 PointerEvent 与 MouseEvent 同源；没有 PointerEvent 时用 MouseEvent 兜底。 */
+  function pointerEvent(type: string, init: Record<string, unknown>): Event {
+    const Ctor =
+      (win as unknown as { PointerEvent?: typeof win.MouseEvent }).PointerEvent ?? win.MouseEvent
+    return new Ctor(type, { bubbles: true, cancelable: true, button: 0, ...init }) as unknown as Event
+  }
+
+  function wheelEvent(deltaY: number, clientX: number, clientY: number): Event {
+    const Ctor =
+      (win as unknown as { WheelEvent?: typeof win.MouseEvent }).WheelEvent ?? win.MouseEvent
+    const event = new Ctor('wheel', { bubbles: true, cancelable: true }) as unknown as Record<string, unknown>
+    // happy-dom 的 WheelEvent 不在 init 里落 clientX/clientY，显式定义与 deltaY 同口径。
+    Object.defineProperty(event, 'deltaY', { value: deltaY, configurable: true })
+    Object.defineProperty(event, 'clientX', { value: clientX, configurable: true })
+    Object.defineProperty(event, 'clientY', { value: clientY, configurable: true })
+    return event as unknown as Event
+  }
+
+  /** 可控 rAF 队列 + Profiler 提交计数（Profiler onRender 覆盖子树内任意一次 React 提交）。 */
+  async function mountWithFrames() {
+    const scope = globalThis as unknown as Record<string, unknown>
+    const originalRaf = scope.requestAnimationFrame
+    const originalCaf = scope.cancelAnimationFrame
+    const frames: Array<(t: number) => void> = []
+    scope.requestAnimationFrame = (cb: (t: number) => void) => {
+      frames.push(cb)
+      return frames.length
+    }
+    scope.cancelAnimationFrame = () => {}
+    const runFrame = (time: number) => {
+      const callbacks = frames.splice(0, frames.length)
+      for (const cb of callbacks) cb(time)
+    }
+
+    const { act, createElement, Profiler } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { initI18n } = await import('@/i18n')
+    const { TooltipProvider } = await import('@/shared/ui/tooltip')
+    const { CanvasPage } = await import('./canvas-page')
+
+    await initI18n()
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const container = host as unknown as HTMLDivElement
+    const root = createRoot(container)
+    const ports = stubPorts() as unknown as Parameters<typeof CanvasPage>[0]['ports']
+    let commits = 0
+
+    await act(async () => {
+      root.render(
+        createElement(
+          Profiler,
+          {
+            id: 'canvas',
+            onRender: () => {
+              commits += 1
+            },
+          },
+          createElement(TooltipProvider, null, createElement(CanvasPage, { canvasId: 'c1', ports })),
+        ),
+      )
+    })
+    await act(async () => {
+      runFrame(0)
+    })
+
+    const viewportEl = container.querySelector('[role="application"]') as HTMLElement
+    const worldEl = container.querySelector('[data-canvas-world]') as HTMLElement
+    const gridEl = container.querySelector('[data-canvas-grid]') as HTMLElement
+
+    const fire = async (target: unknown, event: Event) => {
+      await act(async () => {
+        ;(target as { dispatchEvent(next: Event): boolean }).dispatchEvent(event)
+      })
+    }
+
+    const cleanup = async () => {
+      await act(async () => {
+        root.unmount()
+      })
+      container.remove()
+      host.remove()
+      scope.requestAnimationFrame = originalRaf
+      scope.cancelAnimationFrame = originalCaf
+    }
+
+    return { act, commits: () => commits, runFrame, viewportEl, worldEl, gridEl, fire, cleanup }
+  }
+
+  test('平移 60 帧：每帧世界层 transform 贴合指针，提交 0 次；松手后 1 次', async () => {
+    const page = await mountWithFrames()
+    try {
+      // 默认 hand 工具：空白左键平移。
+      await page.fire(page.viewportEl, pointerEvent('pointerdown', { pointerId: 7, clientX: 100, clientY: 100 }))
+      const afterStart = page.commits()
+      let time = 0
+      for (let i = 1; i <= 60; i += 1) {
+        await page.act(async () => {
+          page.viewportEl.dispatchEvent(
+            pointerEvent('pointermove', { pointerId: 7, clientX: 100 + i * 2, clientY: 100 + i }),
+          )
+          time += 16
+          page.runFrame(time)
+        })
+        expect(page.worldEl.style.transform).toContain(`translate3d(${i * 2}px, ${i}px`)
+        expect(page.commits() - afterStart).toBe(0)
+      }
+      expect(page.worldEl.style.transform).toBe('translate3d(120px, 60px, 0px) scale(1)')
+      // 网格：dots 24 基准，step 24，offset = mod(pose, 24)。
+      expect(page.gridEl.style.backgroundSize).toBe('24px 24px')
+      expect(page.gridEl.style.backgroundPosition).toBe('0px 12px')
+
+      await page.fire(page.viewportEl, pointerEvent('pointerup', { pointerId: 7, clientX: 220, clientY: 160 }))
+      expect(page.commits() - afterStart).toBe(1)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('滚轮 60 帧：提交 0 次；静置 120ms 后 1 次', async () => {
+    const page = await mountWithFrames()
+    try {
+      const before = page.commits()
+      let time = 0
+      for (let i = 1; i <= 60; i += 1) {
+        await page.act(async () => {
+          page.viewportEl.dispatchEvent(wheelEvent(-40, 200, 200))
+          time += 16
+          page.runFrame(time)
+        })
+        expect(page.commits() - before).toBe(0)
+      }
+      expect(page.worldEl.style.transform).toContain('scale(')
+      expect(page.worldEl.style.transform).not.toBe('translate3d(0px, 0px, 0px) scale(1)')
+
+      await page.act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 150))
+      })
+      expect(page.commits() - before).toBe(1)
+    } finally {
+      await page.cleanup()
+    }
+  })
+})
+
+describe('手势帧通道：拖动 / 缩放 / 框选期 React 提交 0 次', () => {
+  function pointerEvent(type: string, init: Record<string, unknown>): Event {
+    const Ctor =
+      (win as unknown as { PointerEvent?: typeof win.MouseEvent }).PointerEvent ?? win.MouseEvent
+    return new Ctor(type, { bubbles: true, cancelable: true, button: 0, ...init }) as unknown as Event
+  }
+
+  /** 可控 rAF 队列 + Profiler 提交计数；暴露节点 / 框选元素与 store 供断言。 */
+  async function mountGesturePage() {
+    const scope = globalThis as unknown as Record<string, unknown>
+    const originalRaf = scope.requestAnimationFrame
+    const originalCaf = scope.cancelAnimationFrame
+    const frames: Array<(t: number) => void> = []
+    scope.requestAnimationFrame = (cb: (t: number) => void) => {
+      frames.push(cb)
+      return frames.length
+    }
+    scope.cancelAnimationFrame = () => {}
+    const runFrame = (time: number) => {
+      const callbacks = frames.splice(0, frames.length)
+      for (const cb of callbacks) cb(time)
+    }
+
+    const { act, createElement, Profiler } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { initI18n } = await import('@/i18n')
+    const { TooltipProvider } = await import('@/shared/ui/tooltip')
+    const { CanvasPage } = await import('./canvas-page')
+    const { useCanvasStore } = await import('../model/store')
+
+    await initI18n()
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const container = host as unknown as HTMLDivElement
+    const root = createRoot(container)
+    const ports = stubPorts() as unknown as Parameters<typeof CanvasPage>[0]['ports']
+    let commits = 0
+
+    await act(async () => {
+      root.render(
+        createElement(
+          Profiler,
+          { id: 'canvas-gesture', onRender: () => { commits += 1 } },
+          createElement(TooltipProvider, null, createElement(CanvasPage, { canvasId: 'c1', ports })),
+        ),
+      )
+    })
+    await act(async () => {
+      runFrame(0)
+    })
+
+    const viewportEl = container.querySelector('[role="application"]') as HTMLElement
+    const nodeEl = container.querySelector('[data-node-id="n1"]') as HTMLElement
+    const marqueeEl = container.querySelector('[data-canvas-marquee]') as HTMLElement
+
+    const fire = async (target: unknown, event: Event) => {
+      await act(async () => {
+        ;(target as { dispatchEvent(next: Event): boolean }).dispatchEvent(event)
+      })
+    }
+    const clickSelectTool = async () => {
+      const button = container.querySelector('[aria-label="框选"]') as HTMLElement | null
+      if (button) await fire(button, new win.MouseEvent('click', { bubbles: true }) as unknown as Event)
+    }
+    const cleanup = async () => {
+      await act(async () => {
+        root.unmount()
+      })
+      container.remove()
+      host.remove()
+      scope.requestAnimationFrame = originalRaf
+      scope.cancelAnimationFrame = originalCaf
+    }
+
+    return {
+      act,
+      commits: () => commits,
+      runFrame,
+      fire,
+      viewportEl,
+      nodeEl,
+      marqueeEl,
+      clickSelectTool,
+      cleanup,
+      useCanvasStore,
+    }
+  }
+
+  test('拖动 60 帧：节点元素 transform 由帧任务直写、提交 0 次；松手后 1 次并落库世界坐标', async () => {
+    const page = await mountGesturePage()
+    try {
+      await page.fire(page.nodeEl, pointerEvent('pointerdown', { pointerId: 3, clientX: 100, clientY: 100 }))
+      const afterStart = page.commits()
+
+      let time = 0
+      for (let i = 1; i <= 60; i += 1) {
+        await page.act(async () => {
+          page.viewportEl.dispatchEvent(
+            pointerEvent('pointermove', { pointerId: 3, clientX: 100 + i * 2, clientY: 100 + i }),
+          )
+          time += 16
+          page.runFrame(time)
+        })
+        expect(page.commits() - afterStart).toBe(0)
+      }
+      // 60 帧累计：dx=120，dy=60（scale=1，世界 = 屏幕偏移）。
+      expect(page.nodeEl.style.transform).toContain('translate3d(120px, 60px')
+
+      await page.fire(win, pointerEvent('pointerup', { pointerId: 3, clientX: 220, clientY: 160 }))
+      // 松手后由数据通道落库触发提交（草稿写入 + 回执 + 面板绑定）；命令次数 / 负载与现状一致。
+      expect(page.commits() - afterStart).toBeGreaterThanOrEqual(1)
+
+      const state = page.useCanvasStore.getState()
+      // 展示值 = 草稿优先；回执未安装前读 drafts（与 selectFieldValue 同口径）。
+      expect(state.drafts['n1:x']?.value).toBe(160)
+      expect(state.drafts['n1:y']?.value).toBe(120)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('缩放 60 帧：目标节点几何由帧任务直写、提交 0 次；松手后 1 次并落库尺寸', async () => {
+    const page = await mountGesturePage()
+    try {
+      await page.act(async () => {
+        page.useCanvasStore.getState().setSelection(['n1'])
+      })
+      const handle = page.viewportEl.querySelector(
+        '[data-resize-handle][data-corner="se"]',
+      ) as HTMLElement | null
+      expect(handle).not.toBeNull()
+
+      await page.fire(handle!, pointerEvent('pointerdown', { pointerId: 4, clientX: 100, clientY: 100 }))
+      const afterStart = page.commits()
+
+      let time = 0
+      for (let i = 1; i <= 60; i += 1) {
+        await page.act(async () => {
+          page.viewportEl.dispatchEvent(
+            pointerEvent('pointermove', { pointerId: 4, clientX: 100 + i, clientY: 100 + i }),
+          )
+          time += 16
+          page.runFrame(time)
+        })
+        expect(page.commits() - afterStart).toBe(0)
+      }
+      // 累计 dx=60、dy=60：320+60=380，168+60=228。
+      expect(page.nodeEl.style.width).toBe('380px')
+      expect(page.nodeEl.style.height).toBe('228px')
+
+      await page.fire(win, pointerEvent('pointerup', { pointerId: 4, clientX: 160, clientY: 160 }))
+      expect(page.commits() - afterStart).toBeGreaterThanOrEqual(1)
+
+      const state = page.useCanvasStore.getState()
+      expect(state.drafts['n1:width']?.value).toBe(380)
+      expect(state.drafts['n1:height']?.value).toBe(228)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('框选 60 帧：常驻框选元素由帧任务直写、提交 0 次；松手后 1 次并落库选区', async () => {
+    const page = await mountGesturePage()
+    try {
+      await page.clickSelectTool()
+      await page.fire(page.viewportEl, pointerEvent('pointerdown', { pointerId: 5, clientX: 400, clientY: 300 }))
+      const afterStart = page.commits()
+
+      let time = 0
+      for (let i = 1; i <= 60; i += 1) {
+        await page.act(async () => {
+          page.viewportEl.dispatchEvent(
+            pointerEvent('pointermove', { pointerId: 5, clientX: 400 - i * 5, clientY: 300 - i * 3 }),
+          )
+          time += 16
+          page.runFrame(time)
+        })
+        expect(page.commits() - afterStart).toBe(0)
+      }
+      expect(page.marqueeEl.style.display).not.toBe('none')
+      expect(Number.parseFloat(page.marqueeEl.style.width)).toBeGreaterThan(0)
+      expect(Number.parseFloat(page.marqueeEl.style.height)).toBeGreaterThan(0)
+
+      await page.fire(win, pointerEvent('pointerup', { pointerId: 5, clientX: 100, clientY: 120 }))
+      expect(page.commits() - afterStart).toBeGreaterThanOrEqual(1)
+
+      const state = page.useCanvasStore.getState()
+      expect(state.selection).toContain('n1')
+    } finally {
+      await page.cleanup()
     }
   })
 })
