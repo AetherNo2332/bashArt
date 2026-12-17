@@ -352,6 +352,16 @@ index.ts ── 门面：只再导出窄接口
 - **适配器只落 `app/`（或 `services/`）**：把后端能力包适配成本域端口；换后端能力包只改适配器，不改域包。「顺序与补偿是域的本分，单价与账本、权限判定、幂等键、模型能力探测是能力包的越界」这条后端判据同样适用于前端；域内出现能力包规则的第二份实现即违规。
 - **守卫口径与 §2.1 一致**：按性质、依赖方向、端口轴归属判（写错就红、删掉即绿，附夹具），不以端口数、接口数、文件数、行数等数量设闸门。
 
+### 7.13 前端基础包 / 能力包与后端对齐（2026-12-17 裁决）
+
+前端也要像后端一样把「无业务基础包」与「能力包」抽出来，业务域包（`features/<域>`，对应后端 `modules/*` 的业务消费域）只做编排与语义映射，后续接线直接对齐后端能力包边界（如 `identity`），不为前端另造第二套合同、也不让后端为前端再写一套复杂接线器。
+
+- **基础包 `web/src/foundation/`（无业务语义，对应后端 `foundation/*`）**：只放纯类型、端口声明与浏览器侧唯一适配器（如统一设备 IO、HTTP 信封解包、本地存储、错误分类、ID/时钟）。不 import 任何 `features/*` / `capabilities/*` 业务语义；浏览器 API 只允许出现在 foundation 的适配器实现里。
+- **统一设备 IO 端口**：`clipboard`、`URL.createObjectURL` / `Blob` URL、`document.createElement` 下载、视口尺寸 / `devicePixelRatio` / `getComputedStyle`、`MutationObserver`、`visibilityState`、主题态读取等设备/宿主 IO 一律经 foundation 的统一设备端口访问（单一端口接口 + 应用启动时注入的浏览器实现），不得散落在各 feature 各自声明设备端口或 hooks 直连；测试通过替换该端口即可伪造。主题态由主题 provider 订阅，不直接读 `classList`。
+- **能力包 `web/src/capabilities/<name>/`（与后端 `backend/capability/*` 同名同边界）**：如 `identity`、`assets`、`billing`、`generation`、`task`、`logicalmodel` + `provider`、`policysettings`、`audit`、`channeladmin`。前端能力包只含：与后端能力面一致的合同 DTO / 错误分类、客户端端口接口、真实适配器（调对应后端接口）与窄测；不含页面 JSX、不含业务域语义。横切 UI 域（`features/assets`、`features/account`、`features/tasks` 等）只是能力包的消费方，不重复实现能力规则。
+- **域包对齐**：`features/<域>/model/ports.ts` 的端口按能力轴与后端能力包对外面一一对应；适配器只做 DTO 与错误分类翻译，不新增领域外语义；换后端能力包实现只改 `app/` 适配器或对应 capability 包，不改域包与页面。端口参数/返回值仍只收本域自有类型，不直接引用后端/能力包类型。
+- **依赖方向**：`app/` → `capabilities/*` / `features/*` / `foundation/*`；`features/*` → 自家门面 + `shared` + `foundation` 端口类型（经注入）；`capabilities/*` → `foundation/*`；禁止 `foundation` 反向依赖，禁止能力包之间互相 import 实现（跨能力走 `app/` 注入），禁止 feature 直接调能力包适配器实现。守卫以「依赖方向 + 职责边界」判，不设数量闸门。
+
 ---
 
 ## 8. canvas2 模块合同（前后端共同遵守）
