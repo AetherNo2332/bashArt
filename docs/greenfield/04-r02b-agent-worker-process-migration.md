@@ -46,7 +46,7 @@ PostgreSQL（平台权威） + Redis（共享 KV）+ 受控模型/Critique/Drama
 | B09 AgentCore | `cd2b369` | `vm3-b09-agentcore-tests.log` 36/36 PASS |
 | B10 Go/Node 接线、E3 in-flight、V1 | `882ac07` | `vm3-b09b10-ts-all.log` 281/282 PASS；`vm3-b10-v1-worker.log` V1 PASS 2.51s（Go 旧 Agent 表 0 行） |
 | B11 S0–S4 迁移/回退演练 | `9349844` | `vm3-b11-drill-sqlite.log`、`vm3-b11-drill-pg.log` 均 `ok=true` |
-| B12 V2 双实例/接管/断流/回执间隙/停用 | `be59973` | `vm3-b13b-v2.log` PASS 15.15s；`vm3-b13b-v1.log` V1 复跑 2.51s |
+| B12 V2 双实例/接管/断流/回执间隙/停用 | `be59973` + Round 2 | `vm3-b12-v2-ext.log` PASS 16.92s（含旧代次零写入、E3 in-flight true→false、撤权在途无副作用）；`vm3-b13b-v2.log` PASS 15.15s；`vm3-b13b-v1.log` V1 2.51s |
 | B13 退役旧 Go Agent 运行时/包/路由 | `be59973` | assembly 全测 21.2s PASS；race 子集 66.8s PASS；`arch: OK 0 findings`；`scripts/arch` PASS；离线 schema 12 工具字节一致；`vm3-b13b-go-tests.log` |
 | B14 V3 三域/工作台/合同/离线 schema | 本批 | `vm3-b14-v3.log`、`vm3-b14-drama-compose.log`（真实 ffmpeg PASS 0.89s）、`vm3-b14-contract.log`（共享 cases PASS + 分区构建）；未执行 F1/CI |
 
@@ -61,3 +61,4 @@ V2 关键事实：两个独立 Go Platform（共享真实 PG17 + Redis）、两�
 - `Snapshot` 不含 system prompt 字段：Node 每步由 `createStepContextEnricher` 注入默认静态 prompt + 上下文块；skills 静态白名单默认空；工具 description 不进快照（仅展示缺失，不影响执行）。
 - 双副本抢发瞬间另一副本可能看到“已 claim 未建 run”并触发 continuation `recovery_inconsistent` 后安全跳过/不写；单写仍由 store/lease 保证，已记边界。
 - 旧 00034–00038 迁移历史保留；生产旧数据删除/生产 DB 操作未执行且需另行授权。D09 未裁定项仍单列；未推送到远端，PR #23 仍 DRAFT，CI 未因未授权推送而运行。
+- S5 可部署旧版本（`9349844`，最后含 legacy 模式与旧 Go Agent 运行时）与回退/恢复清单见 [06-r02b-s5-recovery-checklist.md](06-r02b-s5-recovery-checklist.md)。

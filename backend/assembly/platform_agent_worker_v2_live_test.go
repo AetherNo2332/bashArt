@@ -306,6 +306,57 @@ func v2NodeEnv(dsn, schema, workRoot, platformURL string, port int, workerID, to
 	return out
 }
 
+// v2ControlInflight calls the real Go E3 occupancy endpoint with the service
+// token and contract version. An optional delegation is omitted (the endpoint
+// is service-token only; Node's PlatformClient uses the same shape).
+func v2ControlInflight(t *testing.T, baseURL, platformToken, owner, runID string) bool {
+	t.Helper()
+	body := fmt.Sprintf(`{"owner_user_id":%q,"run_id":%q}`, owner, runID)
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/internal/platform/agent/v1/control/inflight", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Bashart-Agent-Contract-Version", "1")
+	req.Header.Set("Authorization", "Bearer "+platformToken)
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatalf("control/inflight: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("control/inflight status=%d body=%s", resp.StatusCode, raw)
+	}
+	var out struct {
+		InFlight bool `json:"in_flight"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("control/inflight body=%s err=%v", raw, err)
+	}
+	return out.InFlight
+}
+
+// v2RunStaleProbe opens the shared Agent PG schema with the old worker guard
+// and attempts one guarded append. The store must return lease_lost and write
+// no row after the fenced takeover.
+func v2RunStaleProbe(t *testing.T, nodePath, probePath, dsn, schema, workerID string, fence, epoch int64, owner, runID string) {
+	t.Helper()
+	cmd := exec.Command(nodePath, probePath, workerID, strconv.FormatInt(fence, 10), strconv.FormatInt(epoch, 10), owner, runID)
+	cmd.Env = append(nodeCleanEnv(),
+		"NODE_NO_WARNINGS=1",
+		"BASHART_AGENT_DB_URL="+dsn,
+		"BASHART_AGENT_DB_SCHEMA="+schema,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("stale-guard probe failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), `"result":"lease_lost"`) {
+		t.Fatalf("stale-guard probe did not return lease_lost: %s", out)
+	}
+}
+
 func readSSEPartial(t *testing.T, baseURL, token, runID, stopSubstring string, timeout time.Duration) (string, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -639,6 +690,10 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	}
 	script := v1WorkerScript(t)
 	cli := filepath.Join(filepath.Dir(script), "store", "cli.js")
+	probe := filepath.Join(filepath.Dir(script), "..", "..", "scripts", "stale-guard-probe.mjs")
+	if _, err := os.Stat(probe); err != nil {
+		t.Fatalf("missing stale-guard probe %s: %v", probe, err)
+	}
 	migrate := exec.Command(nodePath, cli, "up")
 	migrate.Env = append(nodeCleanEnv(),
 		"BASHART_AGENT_MIGRATION_DB_URL="+dsn,
@@ -746,6 +801,9 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	if upstreamCalls.Load() != 1 {
 		t.Fatalf("upstream calls before approval = %d, want 1", upstreamCalls.Load())
 	}
+	if !v2ControlInflight(t, serverA.URL, platformToken, userID, runID) {
+		t.Fatal("E3 control/inflight = false while the control Task is active")
+	}
 	// Partial SSE consumption then deliberate disconnect (stream interruption).
 	partialSSE, lastSSEID := readSSEPartial(t, serverA.URL, user.Token, runID, "event: tool_call", 10*time.Second)
 	if !strings.Contains(partialSSE, "event: snapshot") || !strings.Contains(partialSSE, "event: tool_call") {
@@ -802,6 +860,17 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	}
 	if afterControl.workerID != survivorID || afterControl.epoch <= beforeControl.epoch {
 		t.Fatalf("survivor %s did not take over fenced run: before=%+v after=%+v", survivorID, beforeControl, afterControl)
+	}
+	// Old-generation Node write is fenced by the Agent store: even if the old
+	// process had survived past the Go claim, its guarded append is rejected
+	// lease_lost and leaves zero rows.
+	staleEventID := fmt.Sprintf("stale-probe-%s-%d-%d", beforeControl.workerID, beforeControl.fence, beforeControl.epoch)
+	v2RunStaleProbe(t, nodePath, probe, dsn, agentSchema, beforeControl.workerID, beforeControl.fence, beforeControl.epoch, userID, runID)
+	var staleRows int
+	if err := dbA.QueryRowContext(ctx,
+		fmt.Sprintf(`SELECT COUNT(*) FROM %s.agent_run_events WHERE run_id=$1 AND event_id=$2`, agentSchema), runID, staleEventID).
+		Scan(&staleRows); err != nil || staleRows != 0 {
+		t.Fatalf("stale generation wrote event rows=%d err=%v, want zero", staleRows, err)
 	}
 	// Give the recovered worker a moment; it must wait on the existing pending
 	// approval rather than re-running the first model step.
@@ -1031,9 +1100,67 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	if terminalCount != 1 {
 		t.Fatalf("V2 terminal count=%d kinds=%v", terminalCount, kinds)
 	}
+	deadline = time.Now().Add(5 * time.Second)
+	for v2ControlInflight(t, serverA.URL, platformToken, userID, runID) {
+		if time.Now().After(deadline) {
+			t.Fatal("E3 control/inflight stayed true after terminal/release")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 
-	// Suspended owner: after the in-flight run has completed, a new send is
-	// refused and writes no Agent session/message; upstream calls stay at 2.
+	// In-flight revocation: a second Run reaches pending approval for a second
+	// real Critique target. Suspending the owner and then attempting approval
+	// must not execute the tool or start the next model step; the unresolved
+	// evidence must remain inspectable.
+	reviewID2 := "worker-v2-revoke-target"
+	reviewValue.Store(reviewID2)
+	now2 := nowFn()
+	if _, err := dbA.ExecContext(ctx, `INSERT INTO critique_review_jobs
+ (id, owner_user_id, scope_type, scope_id, source_object_id, source_version, source_kind, input_fingerprint,
+  rubric_version, intent_json, max_charge_microcredits, request_key, request_hash, status, revision,
+  report_id, error_code, created_at, updated_at, finished_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+		reviewID2, userID, "asset", asset.ID, asset.ID, fmt.Sprintf("%d", version.Version), "image",
+		"v2-revoke-fingerprint", "v2-revoke-rubric", "{}", int64(0), "", "", "pending", int64(1), "", "",
+		now2.Format(time.RFC3339Nano), now2.Format(time.RFC3339Nano), ""); err != nil {
+		t.Fatalf("seed second pending critique review: %v", err)
+	}
+	secondStatus, secondRaw := v1JSON(t, client, http.MethodPost, survivorURL+"/agent/conversations/messages", user.Token, map[string]any{
+		"scope":           map[string]string{"type": "asset", "id": asset.ID},
+		"idempotency_key": "worker-v2-send-2", "text": "第二次：请调用受控工具。",
+		"budget_microcredits": 50000, "queue_mode": "queue",
+	})
+	if secondStatus != http.StatusOK {
+		t.Fatalf("second send = %d %s", secondStatus, secondRaw)
+	}
+	var sent2 struct {
+		SessionID string `json:"session_id"`
+		MessageID string `json:"message_id"`
+	}
+	if err := json.Unmarshal(secondRaw, &sent2); err != nil || sent2.SessionID == "" || sent2.MessageID == "" {
+		t.Fatalf("second send body=%s err=%v", secondRaw, err)
+	}
+	var runID2, approval2 string
+	deadline = time.Now().Add(20 * time.Second)
+	for deadline2 := deadline; (approval2 == "" || upstreamCalls.Load() < 3) && time.Now().Before(deadline2); {
+		_ = dbA.QueryRowContext(ctx,
+			fmt.Sprintf(`SELECT id FROM %s.agent_runs WHERE session_id=$1 ORDER BY created_at DESC LIMIT 1`, agentSchema), sent2.SessionID).
+			Scan(&runID2)
+		if runID2 != "" {
+			_ = dbA.QueryRowContext(ctx,
+				fmt.Sprintf(`SELECT id FROM %s.agent_approvals WHERE run_id=$1 AND status='pending' AND tool_name='critique.review.cancel' ORDER BY requested_at DESC LIMIT 1`, agentSchema), runID2).
+				Scan(&approval2)
+		}
+		if approval2 == "" || upstreamCalls.Load() < 3 {
+			time.Sleep(30 * time.Millisecond)
+		}
+	}
+	if runID2 == "" || approval2 == "" || upstreamCalls.Load() != 3 {
+		t.Fatalf("second run pending approval not reached: run=%q approval=%q upstream=%d", runID2, approval2, upstreamCalls.Load())
+	}
+
+	// Suspended owner: a new send is refused and writes no Agent session or
+	// message; an already-pending approval cannot produce a business effect.
 	if _, err := dbA.ExecContext(ctx, `UPDATE users SET status='suspended' WHERE id=$1`, userID); err != nil {
 		t.Fatalf("suspend owner: %v", err)
 	}
@@ -1059,12 +1186,37 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	if err := dbA.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s.agent_messages", agentSchema)).Scan(&messagesAfter); err != nil {
 		t.Fatal(err)
 	}
-	if sessionsAfter != sessionsBefore || messagesAfter != messagesBefore || upstreamCalls.Load() != 2 {
+	if sessionsAfter != sessionsBefore || messagesAfter != messagesBefore || upstreamCalls.Load() != 3 {
 		t.Fatalf("suspended owner wrote state: sessions %d->%d messages %d->%d upstream=%d", sessionsBefore, sessionsAfter, messagesBefore, messagesAfter, upstreamCalls.Load())
 	}
+	revokeApproveStatus, revokeApproveBody := v1JSON(t, client, http.MethodPost,
+		survivorURL+"/agent/approvals/"+approval2+"/decide", user.Token,
+		map[string]string{"decision": "approve", "idempotency_key": "worker-v2-approval-2"})
+	if revokeApproveStatus != http.StatusOK && (revokeApproveStatus < 400 || revokeApproveStatus >= 500) {
+		t.Fatalf("revoked approval attempt = %d %s, want 200 or classified 4xx", revokeApproveStatus, revokeApproveBody)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	var review2Status string
+	if err := dbA.QueryRowContext(ctx, `SELECT status FROM critique_review_jobs WHERE id=$1`, reviewID2).Scan(&review2Status); err != nil || review2Status != "pending" {
+		t.Fatalf("revoked in-flight tool side effect: review2 status=%q err=%v, want pending", review2Status, err)
+	}
+	var goJournal2, nodeReceipts2 int
+	if err := dbA.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM agent_platform_operations WHERE owner_user_id=$1 AND run_id=$2 AND status='succeeded'`, userID, runID2).
+		Scan(&goJournal2); err != nil || goJournal2 != 0 {
+		t.Fatalf("revoked run Go journal rows=%d err=%v, want 0", goJournal2, err)
+	}
+	if err := dbA.QueryRowContext(ctx,
+		fmt.Sprintf(`SELECT COUNT(*) FROM %s.agent_receipts WHERE run_id=$1 AND status='succeeded'`, agentSchema), runID2).
+		Scan(&nodeReceipts2); err != nil || nodeReceipts2 != 0 {
+		t.Fatalf("revoked run Node succeeded receipts=%d err=%v, want 0", nodeReceipts2, err)
+	}
+	if upstreamCalls.Load() != 3 {
+		t.Fatalf("revoked run started another model step: upstream=%d, want 3", upstreamCalls.Load())
+	}
 
-	t.Logf("R02b V2 evidence: schema=%s holder=%s->%s epoch=%d->%d fence=%d->%d approval=%s faultInjected=%v resumedIDs=%v lastEvent=%s calls=%d balanceDelta=%d events=%v",
+	t.Logf("R02b V2 evidence: schema=%s holder=%s->%s epoch=%d->%d fence=%d->%d approval=%s faultInjected=%v staleRows=%d inflightBefore=true inflightAfter=false resumedIDs=%v lastEvent=%s calls=%d balanceDelta=%d events=%v revokeApproveStatus=%d revokeRun=%s review2=%s goJournal2=%d nodeReceipts2=%d",
 		agentSchema, beforeControl.workerID, afterControl.workerID, beforeControl.epoch, afterControl.epoch,
-		beforeControl.fence, afterControl.fence, approvalID, survivorProxy.fired.Load(), resumedIDs, lastEvent,
-		upstreamCalls.Load(), totalActual, kinds)
+		beforeControl.fence, afterControl.fence, approvalID, survivorProxy.fired.Load(), staleRows, resumedIDs, lastEvent,
+		upstreamCalls.Load(), totalActual, kinds, revokeApproveStatus, runID2, review2Status, goJournal2, nodeReceipts2)
 }
