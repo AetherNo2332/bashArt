@@ -1,14 +1,29 @@
 import { lazy, Suspense } from 'react'
+import { createAccountCapabilityPorts } from '@/app/adapters/account-capability-ports'
 
 /** account 路由：只经 `@/features/account` 门面懒加载，页面装配只做编排。 */
 const SettingsPage = lazy(async () => {
-  const module = await import('@/features/account')
-  return { default: module.SettingsPage }
+  const [module, runtime] = await Promise.all([
+    import('@/features/account'),
+    import('@/app/adapters/identity-runtime'),
+  ])
+  const ports = createAccountCapabilityPorts(
+    runtime.appIdentityAdapter,
+    module.createUnavailableAccountPorts(),
+  )
+  return { default: () => <module.SettingsPage ports={ports} /> }
 })
 
 const ReferralPage = lazy(async () => {
-  const module = await import('@/features/account')
-  return { default: module.ReferralPage }
+  const [module, runtime] = await Promise.all([
+    import('@/features/account'),
+    import('@/app/adapters/identity-runtime'),
+  ])
+  const ports = createAccountCapabilityPorts(
+    runtime.appIdentityAdapter,
+    module.createUnavailableAccountPorts(),
+  )
+  return { default: () => <module.ReferralPage ports={ports} /> }
 })
 
 function RouteFallback() {

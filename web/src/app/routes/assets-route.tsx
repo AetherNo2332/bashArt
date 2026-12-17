@@ -1,14 +1,23 @@
 import { lazy, Suspense } from 'react'
+import { createAssetsCapabilityPorts } from '@/app/adapters/assets-capability-ports'
 
 /** assets 路由：只经 `@/features/assets` 门面懒加载。 */
 const AssetsPage = lazy(async () => {
-  const module = await import('@/features/assets')
-  return { default: module.AssetsPage }
+  const [module, runtime] = await Promise.all([
+    import('@/features/assets'),
+    import('@/app/adapters/assets-runtime'),
+  ])
+  const ports = createAssetsCapabilityPorts(runtime.appAssetsAdapter, module.createUnavailableAssetsPorts())
+  return { default: () => <module.AssetsPage ports={ports} /> }
 })
 
 const EagleSourcePage = lazy(async () => {
-  const module = await import('@/features/assets')
-  return { default: module.EagleSourcePage }
+  const [module, runtime] = await Promise.all([
+    import('@/features/assets'),
+    import('@/app/adapters/assets-runtime'),
+  ])
+  const ports = createAssetsCapabilityPorts(runtime.appAssetsAdapter, module.createUnavailableAssetsPorts())
+  return { default: () => <module.EagleSourcePage ports={ports} /> }
 })
 
 function RouteFallback() {

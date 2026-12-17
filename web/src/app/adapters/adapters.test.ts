@@ -1,0 +1,392 @@
+import { describe, expect, test } from 'bun:test'
+import { createUnavailableAuthPorts } from '@/app/auth-scene'
+import { createUnavailableAccountPorts } from '@/features/account'
+import { createUnavailableAssetsPorts, UnavailablePortError } from '@/features/assets'
+import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
+import type { AssetsAdapter } from '@/capabilities/assets'
+import { createAccountCapabilityPorts } from './account-capability-ports'
+import { createAssetsCapabilityPorts } from './assets-capability-ports'
+import { createAuthCapabilityPorts } from './identity-auth-ports'
+
+function identityError(kind: IdentityError['kind'], status = 400): IdentityError {
+  return { kind, status, code: `identity.${kind}`, message: kind }
+}
+
+function assetsError(kind: 'referenced' | 'not_found' | 'unavailable'): {
+  kind: string
+  status: number
+  code: string
+  message: string
+} {
+  return { kind, status: 409, code: `assets.${kind}`, message: kind }
+}
+
+describe('identity → auth-scene 端口翻译', () => {
+  test('密码登录成功后拉取资料填充 displayName', async () => {
+    const calls: unknown[] = []
+    const identity = {
+      async login(req: { login: string; password: string }) {
+        calls.push(req)
+        return { user_id: 'u1', session_id: 's1', expires_at: '2026-12-18T00:00:00Z' }
+      },
+      async loginWithCode() {
+        throw new Error('unused')
+      },
+      async getProfile() {
+        return {
+          user_id: 'u1',
+          username: 'alice',
+          email: 'alice@example.com',
+          email_verified: true,
+          display_name: 'Alice',
+          role: 'user',
+          status: 'active',
+          avatar_mode: 'none',
+          avatar_preset: '',
+          avatar_version: 0,
+          created_at: '2026-12-17T00:00:00Z',
+        }
+      },
+      async requestCode() {
+        throw new Error('unused')
+      },
+      async resetPassword() {},
+    } satisfies Pick<
+      IdentityAdapter,
+      'login' | 'loginWithCode' | 'getProfile' | 'requestCode' | 'resetPassword'
+    >
+
+    const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
+    const outcome = await ports.login({
+      account: 'alice',
+      password: 'secret123',
+      method: 'password',
+      agreementAccepted: true,
+    })
+
+    expect(calls).toEqual([{ login: 'alice', password: 'secret123' }])
+    expect(outcome).toEqual({
+      ok: true,
+      session: { principalId: 'u1', displayName: 'Alice' },
+    })
+  })
+
+  test('验证码登录走 codes/login，目标按渠道取账号或邮箱', async () => {
+    const calls: unknown[] = []
+    const identity = {
+      async login() {
+        throw new Error('unused')
+      },
+      async loginWithCode(req: { target: string; channel: string; code: string }) {
+        calls.push(req)
+        return { user_id: 'u2', session_id: 's2', expires_at: '2026-12-18T00:00:00Z' }
+      },
+      async getProfile() {
+        throw new Error('profile unavailable')
+      },
+      async requestCode() {
+        throw new Error('unused')
+      },
+      async resetPassword() {},
+    } satisfies Pick<
+      IdentityAdapter,
+      'login' | 'loginWithCode' | 'getProfile' | 'requestCode' | 'resetPassword'
+    >
+
+    const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
+    const outcome = await ports.login({
+      account: 'alice',
+      password: '',
+      method: 'email',
+      verificationCode: '123456',
+      email: 'alice@example.com',
+      agreementAccepted: true,
+    })
+
+    expect(calls).toEqual([{ target: 'alice@example.com', channel: 'email', code: '123456' }])
+    expect(outcome).toEqual({
+      ok: true,
+      session: { principalId: 'u2', displayName: 'alice@example.com' },
+    })
+  })
+
+  test('身份错误分类映射为 AuthFailure，且对外保留 fallback 设置与分享画布', async () => {
+    const identity = {
+      async login() {
+        throw identityError('unauthenticated', 401)
+      },
+      async loginWithCode() {
+        throw identityError('rate_limited', 429)
+      },
+      async getProfile() {
+        throw new Error('unused')
+      },
+      async requestCode() {
+        throw identityError('rate_limited', 429)
+      },
+      async resetPassword() {
+        throw identityError('invalid', 400)
+      },
+    } satisfies Pick<
+      IdentityAdapter,
+      'login' | 'loginWithCode' | 'getProfile' | 'requestCode' | 'resetPassword'
+    >
+    const fallback = createUnavailableAuthPorts()
+    const ports = createAuthCapabilityPorts(identity, fallback)
+
+    expect(await ports.login({ account: 'a', password: 'bad', method: 'password', agreementAccepted: true })).toEqual({
+      ok: false,
+      failure: { kind: 'invalidCredentials' },
+    })
+    expect(await ports.login({ account: 'a', password: '', method: 'sms', verificationCode: '1', agreementAccepted: true })).toEqual({
+      ok: false,
+      failure: { kind: 'rateLimited' },
+    })
+    expect(await ports.startVerification({ channel: 'sms', account: '13800000000' })).toEqual({
+      ok: false,
+      failure: { kind: 'rateLimited' },
+    })
+    expect(await ports.resetPassword({ email: 'a@example.com', code: '1', newPassword: 'x', confirmPassword: 'x' })).toEqual({
+      ok: false,
+      failure: { kind: 'verificationInvalid' },
+    })
+    expect(await ports.loadSettings()).toEqual(await fallback.loadSettings())
+    expect(await ports.loadSharedCanvas('token')).toEqual(await fallback.loadSharedCanvas('token'))
+  })
+
+  test('验证码下发 / 找回密码按用途请求并从 expires_at 换算倒计时', async () => {
+    const calls: unknown[] = []
+    const identity = {
+      async login() {
+        throw new Error('unused')
+      },
+      async loginWithCode() {
+        throw new Error('unused')
+      },
+      async getProfile() {
+        throw new Error('unused')
+      },
+      async requestCode(req: { target: string; channel: string; purpose: string }) {
+        calls.push(req)
+        return {
+          id: 'c1',
+          target: req.target,
+          channel: req.channel,
+          purpose: req.purpose,
+          expires_at: '2026-12-17T00:05:00Z',
+        }
+      },
+      async resetPassword(req: { target: string; code: string; new_password: string }) {
+        calls.push(req)
+      },
+    } satisfies Pick<
+      IdentityAdapter,
+      'login' | 'loginWithCode' | 'getProfile' | 'requestCode' | 'resetPassword'
+    >
+    const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts(), {
+      now: () => Date.parse('2026-12-17T00:00:00Z'),
+    })
+
+    expect(await ports.startVerification({ channel: 'email', account: 'a@example.com' })).toEqual({
+      ok: true,
+      retryAfter: 300,
+    })
+    expect(await ports.requestRecovery('a@example.com')).toEqual({ ok: true, retryAfter: 300 })
+    expect(await ports.resetPassword({ email: 'a@example.com', code: '123456', newPassword: 'newpass123', confirmPassword: 'newpass123' })).toEqual({
+      ok: true,
+    })
+
+    expect(calls).toEqual([
+      { target: 'a@example.com', channel: 'email', purpose: 'login', current_password: '' },
+      { target: 'a@example.com', channel: 'email', purpose: 'reset_password', current_password: '' },
+      { target: 'a@example.com', code: '123456', new_password: 'newpass123' },
+    ])
+  })
+})
+
+describe('identity → account 端口翻译', () => {
+  test('getProfile 映射 displayName/email，未提供字段保持 null，其余沿用 fallback', async () => {
+    const fallback = createUnavailableAccountPorts()
+    const ports = createAccountCapabilityPorts(
+      {
+        async getProfile() {
+          return {
+            user_id: 'u1',
+            username: 'alice',
+            email: 'alice@example.com',
+            email_verified: true,
+            display_name: 'Alice',
+            role: 'user',
+            status: 'active',
+            avatar_mode: 'none',
+            avatar_preset: '',
+            avatar_version: 0,
+            created_at: '2026-12-17T00:00:00Z',
+          }
+        },
+      },
+      fallback,
+    )
+
+    expect(await ports.getProfile()).toEqual({
+      displayName: 'Alice',
+      email: 'alice@example.com',
+      avatarUrl: null,
+      oauthProvider: null,
+    })
+    expect(await ports.getFeatureFlags()).toEqual(await fallback.getFeatureFlags())
+    expect(await ports.getPreferences()).toBeNull()
+  })
+})
+
+describe('assets → assets 域端口翻译', () => {
+  const quota = {
+    UserID: 'u1',
+    UsedBytes: 10,
+    ReservedBytes: 2,
+    GrantedBytes: 100,
+    DailyUsedBytes: 3,
+    DailyBudgetBytes: 50,
+    OverLimitSince: '',
+    OverLimit: false,
+    GraceExpired: false,
+  }
+
+  function fakeAssets(overrides: Partial<AssetsAdapter> = {}): AssetsAdapter {
+    return {
+      async status() {
+        return quota
+      },
+      async resolve() {
+        return { URL: 'https://files.example/x', ExpiresAt: '2026-12-17T01:00:00Z' }
+      },
+      async resolveDescriptor() {
+        throw new Error('unused')
+      },
+      async remove() {
+        return { Deleted: [], Failed: [], Referenced: [] }
+      },
+      async releaseUpload() {},
+      async reserve() {
+        return {
+          ID: 'r1',
+          UserID: 'u1',
+          UploadKey: 'key-1',
+          Size: 42,
+          Day: '2026-12-17',
+          ExpiresAt: '',
+          CreatedAt: '',
+        }
+      },
+      async uploadChunk() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw new Error('unused')
+      },
+      async register() {
+        throw new Error('unused')
+      },
+      async createFolder() {
+        throw new Error('unused')
+      },
+      async createAsset() {
+        throw new Error('unused')
+      },
+      async getAsset() {
+        throw new Error('unused')
+      },
+      async addVersion() {
+        throw new Error('unused')
+      },
+      async pinVersion() {
+        throw new Error('unused')
+      },
+      async addRepresentation() {
+        throw new Error('unused')
+      },
+      async probe() {
+        throw new Error('unused')
+      },
+      ...overrides,
+    } as AssetsAdapter
+  }
+
+  test('quota / access.resolve / ingest.reserve 映射为域形状', async () => {
+    const fallback = createUnavailableAssetsPorts()
+    const ports = createAssetsCapabilityPorts(fakeAssets(), fallback)
+
+    expect(await ports.quota.status()).toEqual({
+      known: true,
+      usedBytes: 10,
+      grantedBytes: 100,
+      reservedBytes: 2,
+      dailyUsedBytes: 3,
+      dailyBudgetBytes: 50,
+      overLimit: false,
+      graceExpired: false,
+    })
+    expect(await ports.access.resolve({ resourceId: 'res-1', version: 2 })).toEqual({
+      url: 'https://files.example/x',
+      expiresAt: Date.parse('2026-12-17T01:00:00Z'),
+    })
+    expect(
+      await ports.ingest.reserve({
+        uploadKey: 'key-1',
+        fileName: 'a.png',
+        sizeBytes: 42,
+        kind: 'image',
+        folderId: null,
+        category: '',
+        tags: [],
+      }),
+    ).toEqual({ uploadKey: 'key-1', sizeBytes: 42 })
+    expect(ports.available).toBe(false)
+  })
+
+  test('deletion.remove 聚合多条仲裁结果并分类引用占用 / 失败', async () => {
+    const calls: string[] = []
+    const assets = fakeAssets({
+      async remove(id: string) {
+        calls.push(id)
+        if (id === 'ok') return { Deleted: ['ok'], Failed: [], Referenced: [] }
+        if (id === 'ref') throw assetsError('referenced')
+        if (id === 'gone') throw assetsError('not_found')
+        throw new Error('boom')
+      },
+    })
+    const ports = createAssetsCapabilityPorts(assets, createUnavailableAssetsPorts())
+
+    expect(await ports.deletion.remove(['ok', 'ref', 'gone'])).toEqual({
+      deleted: ['ok'],
+      failed: ['gone'],
+      referenced: ['ref'],
+    })
+    expect(calls).toEqual(['ok', 'ref', 'gone'])
+  })
+
+  test('未支持轴沿用 fallback 拒绝语义（不伪造成功）', async () => {
+    const ports = createAssetsCapabilityPorts(fakeAssets(), createUnavailableAssetsPorts())
+
+    await expect(
+      ports.catalog.list({ kind: null, category: null, folderId: null, keyword: '', trashed: false }),
+    ).resolves.toEqual([])
+    await expect(ports.catalog.get('a1')).rejects.toBeInstanceOf(UnavailablePortError)
+    await expect(
+      ports.ingest.uploadChunk(
+        {
+          uploadKey: 'k',
+          fileName: 'a.png',
+          sizeBytes: 1,
+          kind: 'image',
+          folderId: null,
+          category: '',
+          tags: [],
+        },
+        0,
+        1,
+      ),
+    ).rejects.toBeInstanceOf(UnavailablePortError)
+    await expect(ports.deletion.purge(['a1'])).rejects.toBeInstanceOf(UnavailablePortError)
+  })
+})
