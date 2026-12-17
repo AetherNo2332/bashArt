@@ -260,11 +260,32 @@ func PlanSettle(order api.Order, req api.SettleRequest) (SettleMovement, error) 
 		if !order.UsageAvailable {
 			return SettleMovement{}, Invalid("order: usage is not available for %s: refusing to settle a legacy order without recorded usage", order.ID)
 		}
+		if order.Capability != "video" {
+			// Every tier that measured usage actually consumed must have a
+			// frozen price. A zero tier price is a missing price, not a free
+			// tier: settling it would charge zero silently.
+			billableInput := req.InputTokens - req.CachedTokens - req.CacheWriteTokens
+			if billableInput > 0 && order.InputTokenPriceMicrocredits.Sign() <= 0 {
+				return SettleMovement{}, Invalid("order: input token usage has no frozen input token price")
+			}
+			if req.CachedTokens > 0 && order.CachedTokenPriceMicrocredits.Sign() <= 0 {
+				return SettleMovement{}, Invalid("order: cached token usage has no frozen cached token price")
+			}
+			if req.CacheWriteTokens > 0 && order.CacheWriteTokenPriceMicrocredits.Sign() <= 0 {
+				return SettleMovement{}, Invalid("order: cache-write token usage has no frozen cache-write token price")
+			}
+		}
+		if req.OutputTokens > 0 && order.OutputTokenPriceMicrocredits.Sign() <= 0 {
+			return SettleMovement{}, Invalid("order: output token usage has no frozen output token price")
+		}
 		actual = tokenUsageCost(order, req)
 		if order.ChargeLimitSet && actual.Cmp(&order.ChargeLimitMicrocredits) > 0 {
 			actual.Set(&order.ChargeLimitMicrocredits)
 		}
 	case BillingModePerSecond:
+		if req.ActualDurationMillis <= 0 {
+			return SettleMovement{}, Invalid("order: per_second settlement requires a positive actual duration")
+		}
 		// Ceil without adding 999: a duration near MaxInt64 would overflow the
 		// addition and wrap to a negative "seconds" value.
 		seconds := req.ActualDurationMillis / 1000

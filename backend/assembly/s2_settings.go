@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	policysettingsapi "bashart/backend/capability/policysettings/api"
+	dramaapi "bashart/backend/modules/drama/api"
 )
 
 // s2SettingSpecs is the construction-time catalogue of the dynamic switches and
@@ -37,6 +38,14 @@ func s2SettingSpecs() []policysettingsapi.KeySpec {
 			Kind:     "int",
 			Default:  json.RawMessage(`8`),
 			Validate: validateIntBetween(1, 999),
+		},
+		{
+			// Drama owns the switch key; the catalogue entry lives in the
+			// composition root so the capability package keeps its frozen
+			// built-in table. Closed by default until an administrator opts in.
+			Key:     dramaapi.FeatureDramaEnabled,
+			Kind:    "bool",
+			Default: json.RawMessage(`false`),
 		},
 	}
 }

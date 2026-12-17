@@ -1,0 +1,208 @@
+package internal
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"bashart/backend/capability/task/api"
+)
+
+// ValidatePrincipal rejects anything that is not a live user-owned subject.
+func ValidatePrincipal(p api.Principal) error {
+	if strings.TrimSpace(p.UserID) == "" {
+		return fmt.Errorf("%w: principal user_id is required", api.ErrInvalid)
+	}
+	if p.OwnerKind != "user" {
+		return fmt.Errorf("%w: principal owner_kind must be user", api.ErrInvalid)
+	}
+	if strings.TrimSpace(p.Actor) == "" {
+		return fmt.Errorf("%w: principal actor is required", api.ErrInvalid)
+	}
+	return nil
+}
+
+// ValidateGrant requires the authorizer to supply a live control grant that is
+// bound to a concrete subject and carries at least one capability. The task
+// scheme persists Subject and Capabilities verbatim, so neither is defaulted.
+func ValidateGrant(g api.Grant, now time.Time) error {
+	if strings.TrimSpace(g.ID) == "" {
+		return fmt.Errorf("%w: control grant id is required", api.ErrDenied)
+	}
+	if strings.TrimSpace(g.Subject) == "" {
+		return fmt.Errorf("%w: control grant subject is required", api.ErrDenied)
+	}
+	capabilities := 0
+	for _, capability := range g.Capabilities {
+		if strings.TrimSpace(capability) != "" {
+			capabilities++
+		}
+	}
+	if capabilities == 0 {
+		return fmt.Errorf("%w: control grant capabilities are required", api.ErrDenied)
+	}
+	if g.ExpiresAt.IsZero() || !g.ExpiresAt.After(now) {
+		return fmt.Errorf("%w: control grant is expired", api.ErrDenied)
+	}
+	return nil
+}
+
+// ValidateSubmission enforces the closed request shape before authorization.
+func ValidateSubmission(s api.Submission) error {
+	if strings.TrimSpace(s.Target.Kind) == "" || strings.TrimSpace(s.Target.ID) == "" {
+		return fmt.Errorf("%w: target kind and id are required", api.ErrInvalid)
+	}
+	if strings.TrimSpace(s.ConsumerKind) == "" {
+		return fmt.Errorf("%w: consumer_kind is required", api.ErrInvalid)
+	}
+	key := strings.TrimSpace(s.IdempotencyKey)
+	if key == "" {
+		return fmt.Errorf("%w: idempotency_key is required", api.ErrInvalid)
+	}
+	if len([]rune(key)) > 160 {
+		return fmt.Errorf("%w: idempotency_key exceeds 160 characters", api.ErrInvalid)
+	}
+	return ValidateIntent(s.Intent)
+}
+
+// ValidateIntent validates generation intent and the actor-supplied cost cap.
+func ValidateIntent(i api.Intent) error {
+	capability := strings.ToLower(strings.TrimSpace(i.Capability))
+	if TypeForCapability(capability) == "" {
+		return fmt.Errorf("%w: capability %q is not supported", api.ErrInvalid, i.Capability)
+	}
+	// A control lease (agent.run) is a non-billing execution lease: it has no
+	// model route and no generation prompt to freeze. The injected preparer
+	// still has to declare the plan unbilled explicitly.
+	if capability != "agent.run" && strings.TrimSpace(i.Model) == "" {
+		return fmt.Errorf("%w: logical model is required", api.ErrInvalid)
+	}
+	// agent.model_step carries its frozen request object in Options["request"];
+	// it does not carry a generation prompt.
+	if strings.TrimSpace(i.Prompt) == "" && capability != "image" &&
+		capability != "agent.model_step" && capability != "agent.run" {
+		return fmt.Errorf("%w: prompt is required", api.ErrInvalid)
+	}
+	if len(i.References) > 20 {
+		return fmt.Errorf("%w: too many references", api.ErrInvalid)
+	}
+	for _, ref := range i.References {
+		if strings.TrimSpace(ref.ResourceID) == "" {
+			return fmt.Errorf("%w: reference resource_id is required", api.ErrInvalid)
+		}
+	}
+	if i.MaxChargeMicrocredits < 0 {
+		return fmt.Errorf("%w: max_charge_microcredits must be non-negative", api.ErrInvalid)
+	}
+	return nil
+}
+
+// TypeForCapability is the single task-type naming rule. The legacy media
+// capabilities keep their canvas_* names; the two agent task families keep
+// the frozen names the agent worker scope matches verbatim.
+func TypeForCapability(capability string) string {
+	switch strings.ToLower(strings.TrimSpace(capability)) {
+	case "text", "image", "video", "audio":
+		return "canvas_" + strings.ToLower(strings.TrimSpace(capability))
+	case "agent.run":
+		return "agent_run"
+	case "agent.model_step":
+		return "agent_model_step"
+	default:
+		return ""
+	}
+}
+
+// KeyHash scopes an idempotency key to the authenticated user.
+func KeyHash(userID, key string) string {
+	sum := sha256.Sum256([]byte(userID + "\x00" + strings.TrimSpace(key)))
+	return hex.EncodeToString(sum[:])
+}
+
+// Fingerprint is the canonical, field-sensitive request fingerprint. The
+// transport idempotency fields are excluded; two replays of one logical request
+// must hash identically.
+func Fingerprint(s api.Submission) (string, error) {
+	value := struct {
+		Target        api.Target        `json:"target"`
+		ConsumerKind  string            `json:"consumer_kind"`
+		WorkbenchKind string            `json:"workbench_kind"`
+		Application   string            `json:"application"`
+		BusinessRef   string            `json:"business_ref"`
+		Metadata      map[string]string `json:"metadata"`
+		Intent        api.Intent        `json:"intent"`
+	}{
+		Target: s.Target, ConsumerKind: s.ConsumerKind, WorkbenchKind: s.WorkbenchKind,
+		Application: s.Application, BusinessRef: s.BusinessRef, Metadata: s.Metadata, Intent: s.Intent,
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "", fmt.Errorf("%w: cannot encode submission fingerprint", api.ErrInvalid)
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// ProtectText removes common credential shapes before any text reaches storage.
+func ProtectText(value string) string {
+	value = regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+`).ReplaceAllString(value, `${1}[REDACTED]`)
+	value = regexp.MustCompile(`(?i)\bsk-[A-Za-z0-9_-]{6,}\b`).ReplaceAllString(value, "[REDACTED]")
+	value = regexp.MustCompile(`(?i)((?:api[_-]?key|password|secret|token)\s*[=:]\s*)([^\s,&}"']+)`).ReplaceAllString(value, `${1}[REDACTED]`)
+	return value
+}
+
+// ProtectJSON redacts sensitive map keys recursively and scrubs credentials in
+// surviving string values. Invalid JSON falls back to text scrubbing.
+func ProtectJSON(raw string) string {
+	var decoded any
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		return ProtectText(raw)
+	}
+	decoded = redactValue(decoded)
+	encoded, err := json.Marshal(decoded)
+	if err != nil {
+		return ProtectText(raw)
+	}
+	return string(encoded)
+}
+
+func redactValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for key, child := range typed {
+			lower := strings.ToLower(key)
+			// max_output_tokens is a generation bound (a number), not a
+			// credential: the agent model-step request schema names it and a
+			// frozen step must keep it.
+			if lower == "max_output_tokens" {
+				if _, ok := child.(float64); ok {
+					out[key] = child
+					continue
+				}
+			}
+			if strings.Contains(lower, "password") || strings.Contains(lower, "secret") ||
+				strings.Contains(lower, "token") || strings.Contains(lower, "api_key") ||
+				strings.Contains(lower, "apikey") || lower == "authorization" || lower == "cookie" {
+				out[key] = "[REDACTED]"
+				continue
+			}
+			out[key] = redactValue(child)
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for i, child := range typed {
+			out[i] = redactValue(child)
+		}
+		return out
+	case string:
+		return ProtectText(typed)
+	default:
+		return value
+	}
+}

@@ -1,0 +1,29 @@
+{
+  "name": "bashart-agent-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:protocol": "npm run build && node --test --test-timeout=30000 dist/test/protocol.test.js",
+    "test:bridge": "npm run build && node --test --test-timeout=30000 dist/test/bridge.test.js",
+    "test:worker": "npm run build && node --test --test-timeout=30000 dist/test/runtime-config.test.js dist/test/worker-session.test.js dist/test/lease.test.js",
+    "test:runner-contracts": "npm run build && node --test --test-timeout=30000 dist/test/runner-contracts.test.js",
+    "test:lifecycle": "npm run build && node --test --test-timeout=30000 dist/test/pi-recovery.test.js dist/test/model.test.js dist/test/events.test.js dist/test/checkpoint.test.js dist/test/tools.test.js dist/test/pi-session.test.js dist/test/worker-run.test.js dist/test/server.test.js",
+    "start": "node dist/src/server.js"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "0.87.1",
+    "@earendil-works/pi-ai": "0.87.1",
+    "@earendil-works/pi-coding-agent": "0.87.1",
+    "typebox": "1.3.27"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.19",
+    "typescript": "5.9.3"
+  }
+}

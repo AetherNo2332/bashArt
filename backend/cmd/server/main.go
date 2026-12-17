@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -99,6 +100,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	allowInsecureChannels := valueOr(os.Getenv("BASHART_ALLOW_INSECURE_CHANNEL_BASE_URL"), "false") == "true"
+	providerOutbound, err := assembly.NewProviderOutbound(allowInsecureChannels)
+	if err != nil {
+		return err
+	}
 
 	providers, providerWarning, err := assembly.OAuthProviders(os.Getenv("BASHART_OAUTH_PROVIDERS_JSON"))
 	if err != nil {
@@ -108,40 +114,57 @@ func run() error {
 		log.Printf("server: WARNING %s", providerWarning)
 	}
 
-	graph, err := assembly.BuildSlice1(assembly.Slice1Deps{
-		DB:         db,
-		SQLDialect: cfg.Database.Driver,
-		KV:         kvAdapter{redis: redis},
-		Assets: assembly.AssetsDeps{
-			Objects: objects,
-			Local:   objects,
-			SealKey: descriptorKey(),
+	platformDeps := assembly.PlatformDeps{
+		Workbench: assembly.WorkbenchDeps{
+			Slice1: assembly.Slice1Deps{
+				DB:         db,
+				SQLDialect: cfg.Database.Driver,
+				KV:         kvAdapter{redis: redis},
+				Now:        time.Now,
+				NewID:      randomID,
+				Assets: assembly.AssetsDeps{
+					Objects: objects,
+					Local:   objects,
+					SealKey: descriptorKey(),
+				},
+				Identity: assembly.IdentityDeps{
+					Providers:         providers,
+					Scopes:            splitList(valueOr(os.Getenv("BASHART_AUTHZ_SCOPES"), "user,asset,audit,settings,workbench,project,critique,drama,agent,canvas")),
+					GrantKeys:         grantKeys("BASHART_GRANT_KEYS"),
+					AcceptedGrantKeys: grantKeys("BASHART_ACCEPTED_GRANT_KEYS"),
+					Outbound:          outboundClient,
+					MailSender:        mailSender,
+				},
+				Billing: assembly.BillingDeps{
+					Provider: cfg.BillingProvider,
+					// Billing clocks come from BASHART_BILLING_*; the resolver still
+					// overlays the live auto_refund_enabled policysettings switch.
+					Thresholds: assembly.BillingThresholdsFromDurations(cfg.BillingReviewStaleAfter, cfg.BillingAutoRefundCutoff),
+					Location:   location,
+				},
+			},
+			ProviderOutbound:            providerOutbound,
+			AllowInsecureChannelBaseURL: allowInsecureChannels,
 		},
-		Identity: assembly.IdentityDeps{
-			Providers:         providers,
-			Scopes:            splitList(valueOr(os.Getenv("BASHART_AUTHZ_SCOPES"), "user,asset,audit,settings,canvas")),
-			GrantKeys:         grantKeys("BASHART_GRANT_KEYS"),
-			AcceptedGrantKeys: grantKeys("BASHART_ACCEPTED_GRANT_KEYS"),
-			Outbound:          outboundClient,
-			MailSender:        mailSender,
-		},
-		Billing: assembly.BillingDeps{
-			Provider: cfg.BillingProvider,
-			// Billing clocks come from BASHART_BILLING_*; the resolver still
-			// overlays the live auto_refund_enabled policysettings switch.
-			Thresholds: assembly.BillingThresholdsFromDurations(cfg.BillingReviewStaleAfter, cfg.BillingAutoRefundCutoff),
-			Location:   location,
-		},
-	})
+DramaFFmpeg: strings.TrimSpace(valueOr(os.Getenv("BASHART_DRAMA_FFMPEG"), "ffmpeg")),
+	}
+	graph, err := assembly.BuildPlatform(platformDeps)
 	if err != nil {
 		return err
+	}
+	// The internal Agent worker surface is always mounted behind a fail-closed
+	// token verifier. Without BASHART_AGENT_WORKER_TOKEN every call is refused;
+	// a configured token authenticates exactly one configured worker id.
+	agentRuntime, err := assembly.AttachAgent(graph, platformDeps, agentWorkerAuthenticator(os.Getenv))
+	if err != nil {
+		return fmt.Errorf("agent wiring: %w", err)
 	}
 
 	// Maintenance starts with the graph and stops before the DB/Redis defers
 	// run: Run cancels every job on ctx and waits for all job goroutines.
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
-	stopMaintenance, err := startMaintenance(runCtx, graph, assembly.MaintenanceDeps{
+	stopMaintenance, err := startMaintenance(runCtx, graph.Slice1, assembly.MaintenanceDeps{
 		KV:       kvAdapter{redis: redis},
 		Now:      time.Now,
 		Location: location,
@@ -150,6 +173,16 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("maintenance wiring: %w", err)
 	}
+	go graph.Worker.Run(runCtx, time.Second)
+	go graph.RunAdditionalWorkers(runCtx, time.Second)
+	go func() {
+		for runCtx.Err() == nil {
+			if err := agentRuntime.RunDispatchLoop(runCtx, time.Second); err != nil && runCtx.Err() == nil {
+				log.Printf("assembly: agent dispatcher: %v", err)
+				time.Sleep(time.Second)
+			}
+		}
+	}()
 
 	server := &http.Server{
 		Addr:         cfg.HTTPAddr,
@@ -277,6 +310,24 @@ func randomID() (string, error) {
 		return "", err
 	}
 	return generator.UUIDv7()
+}
+
+// agentWorkerAuthenticator verifies the internal worker bearer token without
+// logging it. The token is deployment configuration and never has a default;
+// when absent every authentication attempt fails closed.
+func agentWorkerAuthenticator(lookup func(string) string) func(context.Context, string) (string, error) {
+	token := strings.TrimSpace(lookup("BASHART_AGENT_WORKER_TOKEN"))
+	workerID := strings.TrimSpace(lookup("BASHART_AGENT_WORKER_ID"))
+	if workerID == "" {
+		workerID = "pi-worker-1"
+	}
+	return func(_ context.Context, presented string) (string, error) {
+		if token == "" || presented == "" ||
+			subtle.ConstantTimeCompare([]byte(strings.TrimSpace(presented)), []byte(token)) != 1 {
+			return "", fmt.Errorf("%w: worker authentication failed", errors.New("unauthorized"))
+		}
+		return workerID, nil
+	}
 }
 
 // newMailSender turns the SMTP configuration into the IdentityDeps.MailSender

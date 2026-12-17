@@ -957,7 +957,7 @@ modules/canvas/
 - **`canvascommand`**：`plan` / `execute` / `gate` / `facade` 四个子包 + 一个只声明接口的 `ports.go`，自述“命令的计划/编排/门面层”。它的公开面已经长成 **S1** 的形状（`facade` 3 方法 + `Container` 12 个窄端口），S2 / S3 / S4 需逐条核对、S6（blast radius）未验证；**归属与形态待用户定型**（方向：agent 操作面**之上**的命令组合层——不是域内更内层组件、也不是第二条写通道；运行时编排归 agent 侧，canvas 域内只留声明形状），本稿不落设计（见 §9.4）。
   消费面实测：**13 处，全在 `canvas/**`**（`agentadapter/{canvasruntime,mediaflow,runops}`）+ **1 处 `agentreceipt`**（`canvasnew.go` 只借 `execute.Receipt` 类型），包外业务域 0 处。
   脚注：`codegraph` 报的“`Plan` 有 121 个调用方”是**按同名符号聚合**造成的误读——`provider/text/wire.go`、`drama/estimate.go` 里是自己定义的 `Plan` 字段/类型，并不 import `canvascommand`。
-- **`taskadapters`**：`canvas` / `drama` / `ecommerce` / `media` / `shortplay` / `taskcenter` / `terminal` / `worker` / `workergrant` 九个适配器子包，共用 `task` 的契约——**这是“一个契约 + N 个 adapter”合法模式的现成样板**（与 §6.2 的 Provider 同构）。
+- **`taskadapters`**（旧实现诊断；**2026-12-17 已改判撤销顶层包，见 §9.2 第 3 条**）：`canvas` / `drama` / `ecommerce` / `media` / `shortplay` / `taskcenter` / `terminal` / `worker` / `workergrant` 九个适配器子包，共用 `task` 的契约——当时视为“一个契约 + N 个 adapter”的样板（与 §6.2 的 Provider 同构）。
 - **`eventbus`**：`contract` / `frame` / `transport` / `bus` 四层切分方向是对的，但 `frame` 出现伪消费者（`application/zip` 借 `Flush()`），说明“层切得对”仍要配“接入清单”审查（§6.3）。
 
 ## 9. 边界判定台账：旧 → 新
@@ -1002,11 +1002,13 @@ modules/canvas/
 
 1. **`platform` → 应拆**。`host.go` 只有 3 个方法却横跨授权、审计、渠道并发：这 3 个能力各有明确归属（`authz` / `audit` / `channeladmin`），留在 platform 只会让 platform 变成“什么都插一手”的治理壳。拆后 `features`/`worker`/`policy` 各自成 capability，`platform` 本身可以消失。
 2. **`ecommerce*` 四包 → 合一域 + 降一个**。`ecommercecatalog`（商品/定价）、`ecommerceknowledge`（知识）、`ecommerceskills`（技能清单）共享同一份数据所有权与同一条变更节奏，是“80% 一起改”的典型；`ecommerceagent` 是 agent 侧适配，应降为 `ecommerce` 的 `surface/agent/` 适配，不再单独出 `api/`。
-3. **`taskadapters` → 保留，但不是域包**。它是“一个 task 契约 + N 个 adapter”的合法多实现结构（与 §6.1 判据 6 同形），应显式登记为“适配器集合”，其子包不需要对外 `api/`，只实现 `task` 的 `TargetAuthorizer` / `ResultSink`。
+3. **`taskadapters` → 保留，但不是域包**（**2026-12-17 改判：撤销顶层 `capability/taskadapters`，见下方「改判」**）。它是“一个 task 契约 + N 个 adapter”的合法多实现结构（与 §6.1 判据 6 同形），应显式登记为“适配器集合”，其子包不需要对外 `api/`，只实现 `task` 的 `TargetAuthorizer` / `ResultSink`。
+
+   **改判（2026-12-17，用户批准的 R02a）**：撤销顶层 `capability/taskadapters`，**不建兼容层、不建 `task/adapters` 目录**。原“适配器集合”里实际只住着两件属于 `task` 能力自身不变量的适配：目标授权协调与结果投递路由——它们不是多个业务域的 adapter，而是 task 对外端口在本能力内的唯一实现。新目标：①目标授权协调移入 `task/authorization`（`authorization.New(authorization.Deps{Targets, Resolver, Now})`），Identity 继续做实际授权与 Grant 签发，业务域经 `TargetResolver` 解析 owner/epoch，提交与取消共用同一授权语义，Task 不依赖业务模块；②`SinkRouter` 与 `assembly.taskSinkTable` 收敛到 `task/delivery` 的唯一 `*delivery.Router`（零值可用，`Register`/`Deliver` 并发安全，构造后注册对已注入的 Task 模块立即可见，缺失/重复注册显式失败），assembly 只负责注册和注入，业务方处理回写，不复制注册表。理由：同一 task 端口在 `taskadapters` 与 `assembly` 两处各有一份，且它只服务 task 自身语义，不符合通用层准入的“同协议多域消费”；把它挪进 `task` 子包后组合根仍只做装配，无第二份 task 语义。被放弃的目标：把 `taskadapters` 作为独立“适配器集合”长期保留、允许业务适配器目录继续增长。回到旧选项的条件：不恢复；若将来出现真正的“同一 task 契约被多个独立业务能力以不同实现方式适配”的场景，应作为新的子包在能力归属判定中单独申报，而不是恢复兼容目录。
 4. **`creationplatform` → 拆**。它不是一个能力，而是两块台账 + 一套自带 generation runtime + 一个 HTTP 面；拆法与归位见 **§9.3**。
 5. **`canvascommand` → 本节不判定**。归属与形态**待用户定型**，方向见 §9.4；本稿不落具体设计，也不在正文给候选方案。
 
-**按 §3.7 复核后的结论（只加复核判定，不改上文结论）**：`platform` 拆三 —— **仍成立**（3 个方法各自对应通用能力 `authz` / `audit` / `channeladmin`，没有领域语义）；`ecommerce*` 合一 + `ecommerceagent` 降为 `surface/agent/` —— **仍成立**（商品/知识/skill 清单是同一份目录语义，agent 侧只是适配面）；`creationplatform` 拆 —— **仍成立**（它复制的正是 `billing` 的 `Quote`、`task` 的幂等键、`logicalmodel`+`generation` 的模型能力，§3.7.1 判据 2 的“自己算钱 / 自己做幂等键 / 自己推模型能力”三条全中）；`taskadapters` 保留为适配集合 —— **仍成立**（它只实现 `task` 的端口，没有第二份 task 语义）。**需调整的**：`workbench` 的定位在此原则下更清楚——它拥有独特的批次/目录/视图语义（薄），而 `AdminGate` 审计、资源访问签发必须消费 `audit` / `assets`，不是自己实现。
+**按 §3.7 复核后的结论（只加复核判定，不改上文结论）**：`platform` 拆三 —— **仍成立**（3 个方法各自对应通用能力 `authz` / `audit` / `channeladmin`，没有领域语义）；`ecommerce*` 合一 + `ecommerceagent` 降为 `surface/agent/` —— **仍成立**（商品/知识/skill 清单是同一份目录语义，agent 侧只是适配面）；`creationplatform` 拆 —— **仍成立**（它复制的正是 `billing` 的 `Quote`、`task` 的幂等键、`logicalmodel`+`generation` 的模型能力，§3.7.1 判据 2 的“自己算钱 / 自己做幂等键 / 自己推模型能力”三条全中）；`taskadapters` 保留为适配集合 —— **2026-12-17 改判为撤销顶层包**（授权协调归 `task/authorization`、投递路由归 `task/delivery`，见 §9.2 第 3 条「改判」）。**需调整的**：`workbench` 的定位在此原则下更清楚——它拥有独特的批次/目录/视图语义（薄），而 `AdminGate` 审计、资源访问签发必须消费 `audit` / `assets`，不是自己实现。
 
 ### 9.3 【新·目标】creationplatform 判定：拆
 

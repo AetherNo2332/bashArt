@@ -204,6 +204,7 @@ func (m *Module) Quote(ctx context.Context, req api.QuoteRequest) (api.Quote, er
 func reserveCommand(req api.ReserveRequest) order.Command {
 	cmd := order.Command{
 		Kind:                         "reserve",
+		OrderID:                      req.OrderID,
 		UserID:                       req.UserID,
 		Capability:                   req.Capability,
 		IdempotencyKey:               req.IdempotencyKey,

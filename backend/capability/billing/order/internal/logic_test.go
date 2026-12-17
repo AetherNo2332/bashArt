@@ -697,3 +697,62 @@ func TestSettleUsage_NegativeSnapshotRejected(t *testing.T) {
 		t.Fatalf("negative snapshot err = %v, want ErrInvalidRequest", err)
 	}
 }
+
+// A token tier that measured usage consumed must carry a frozen price. A zero
+// tier price is a missing price and must fail closed instead of silently
+// billing that usage at zero.
+func TestSettleUsage_MissingTierPriceFailsClosed(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*api.Order)
+		req    api.SettleRequest
+	}{
+		{"input", func(o *api.Order) { o.InputTokenPriceMicrocredits = bigOf(0) }, api.SettleRequest{InputTokens: 10}},
+		{"output", func(o *api.Order) { o.OutputTokenPriceMicrocredits = bigOf(0) }, api.SettleRequest{OutputTokens: 10}},
+		{"cached", func(o *api.Order) { o.CachedTokenPriceMicrocredits = bigOf(0) }, api.SettleRequest{InputTokens: 20, CachedTokens: 10}},
+		{"cache_write", func(o *api.Order) { o.CacheWriteTokenPriceMicrocredits = bigOf(0) }, api.SettleRequest{InputTokens: 20, CacheWriteTokens: 10}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			order := textOrder()
+			tc.mutate(&order)
+			if _, err := PlanSettle(order, tc.req); !errors.Is(err, api.ErrInvalidRequest) {
+				t.Fatalf("missing %s price err = %v, want ErrInvalidRequest", tc.name, err)
+			}
+		})
+	}
+	// Video token billing is output-only by contract: its input tiers are not
+	// read, so a zero input-tier price is not a missing price there.
+	video := api.Order{
+		ID: "o-video", Capability: "video", BillingMode: BillingModeToken,
+		UsageAvailable: true, MultiplierBPS: 10000,
+	}
+	video.ReservedMicrocredits = bigOf(1000)
+	video.OutputTokenPriceMicrocredits = bigOf(5)
+	plan, err := PlanSettle(video, api.SettleRequest{InputTokens: 100, CachedTokens: 5, CacheWriteTokens: 5, OutputTokens: 10})
+	if err != nil || plan.Actual.Int64() != 50 {
+		t.Fatalf("video output-only plan = %+v err=%v", plan, err)
+	}
+}
+
+// A per_second order settled with no measured duration would bill zero seconds
+// and silently release the whole hold. Missing duration is not a zero second
+// usage.
+func TestSettleUsage_PerSecondRequiresPositiveDuration(t *testing.T) {
+	order := api.Order{
+		ID: "o-audio", Capability: "audio", BillingMode: BillingModePerSecond,
+		UsageAvailable: true, MultiplierBPS: 10000,
+	}
+	order.ReservedMicrocredits = bigOf(1000)
+	order.UnitPriceMicrocredits = bigOf(10)
+	if _, err := PlanSettle(order, api.SettleRequest{}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("zero duration err = %v, want ErrInvalidRequest", err)
+	}
+	if _, err := PlanSettle(order, api.SettleRequest{ActualDurationMillis: -1}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("negative duration err = %v, want ErrInvalidRequest", err)
+	}
+	plan, err := PlanSettle(order, api.SettleRequest{ActualDurationMillis: 1})
+	if err != nil || plan.Actual.Int64() != 10 {
+		t.Fatalf("one millisecond plan = %+v err=%v, want one billed second 10", plan, err)
+	}
+}

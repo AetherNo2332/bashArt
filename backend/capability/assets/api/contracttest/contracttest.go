@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"testing"
@@ -70,6 +71,8 @@ type Fake struct {
 	Reps         map[string][]api.AssetRepresentation
 	Folders      map[string]api.AssetFolder
 	States       map[string]State
+	AssetRefs    map[string]fakeAssetRef
+	Sealed       map[string]string
 
 	// Failure injection and local-disk simulation for the negative cases.
 	DeleteErr  error
@@ -136,6 +139,8 @@ func NewFake() (*Fake, api.Deps) {
 		Reps:         map[string][]api.AssetRepresentation{},
 		Folders:      map[string]api.AssetFolder{},
 		States:       map[string]State{},
+		AssetRefs:    map[string]fakeAssetRef{},
+		Sealed:       map[string]string{},
 		RefSet:       map[string]bool{},
 		LocalFiles:   map[string][]byte{},
 		NowTime:      time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC),
@@ -674,6 +679,32 @@ func (f *Fake) AssetVersionByID(_ context.Context, versionID string) (api.AssetV
 	return version, nil
 }
 
+// AssetVersionByResource reads the earliest owner-scoped version linked to a
+// resource. A foreign asset owner is indistinguishable from no link.
+func (f *Fake) AssetVersionByResource(_ context.Context, ownerUserID, resourceID string) (api.AssetVersion, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var best *api.AssetVersion
+	for _, version := range f.Versions {
+		if version.ResourceID != resourceID {
+			continue
+		}
+		asset, ok := f.Assets[version.AssetID]
+		if !ok || asset.OwnerUserID != ownerUserID {
+			continue
+		}
+		candidate := version
+		if best == nil || candidate.CreatedAt.Before(best.CreatedAt) ||
+			(candidate.CreatedAt.Equal(best.CreatedAt) && candidate.ID < best.ID) {
+			best = &candidate
+		}
+	}
+	if best == nil {
+		return api.AssetVersion{}, api.ErrNotFound
+	}
+	return *best, nil
+}
+
 // NextAssetVersion returns the current maximum version number of an asset.
 func (f *Fake) NextAssetVersion(_ context.Context, assetID string) (int32, error) {
 	f.mu.Lock()
@@ -829,7 +860,94 @@ func (f *Fake) CatalogReferenced(_ context.Context, resourceID string) (bool, er
 			}
 		}
 	}
+	for _, ref := range f.AssetRefs {
+		if ref.ResourceID == resourceID {
+			return true, nil
+		}
+	}
 	return false, nil
+}
+
+type fakeAssetRef struct {
+	OwnerUserID, RefID, ResourceID, Kind, AssetID, VersionID string
+}
+
+func fakeRefKey(ownerUserID, refID string) string { return ownerUserID + "\x00" + refID }
+
+// AcquireAssetReference records one durable reference ledger row in the fake.
+func (f *Fake) AcquireAssetReference(_ context.Context, ownerUserID, refID, resourceID, kind, assetID, versionID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	owned := false
+	for _, r := range f.Resources {
+		if r.ID == resourceID && r.UserID == ownerUserID {
+			owned = true
+			break
+		}
+	}
+	if !owned {
+		return api.ErrNotFound
+	}
+	if f.Sealed[resourceID] != "" {
+		return fmt.Errorf("%w: resource is sealed for deletion", api.ErrReferenced)
+	}
+	key := fakeRefKey(ownerUserID, refID)
+	if existing, ok := f.AssetRefs[key]; ok {
+		if existing.ResourceID == resourceID && existing.Kind == kind && existing.AssetID == assetID && existing.VersionID == versionID {
+			return nil
+		}
+		return fmt.Errorf("%w: asset reference %q already points at another target", api.ErrInvalidInput, refID)
+	}
+	f.AssetRefs[key] = fakeAssetRef{OwnerUserID: ownerUserID, RefID: refID, ResourceID: resourceID,
+		Kind: kind, AssetID: assetID, VersionID: versionID}
+	return nil
+}
+
+// ReleaseAssetReference removes exactly one ledger row.
+func (f *Fake) ReleaseAssetReference(_ context.Context, ownerUserID, refID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.AssetRefs, fakeRefKey(ownerUserID, refID))
+	return nil
+}
+
+// SealResourceForDelete claims a resource for delete in the fake: a live
+// ledger or catalog binding answers referenced, otherwise the row is sealed.
+func (f *Fake) SealResourceForDelete(_ context.Context, userID, resourceID string, now time.Time) (bool, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	owned := false
+	for _, r := range f.Resources {
+		if r.ID == resourceID && r.UserID == userID {
+			owned = true
+			break
+		}
+	}
+	if !owned {
+		return false, false, nil
+	}
+	if f.Sealed[resourceID] != "" {
+		return true, false, nil
+	}
+	for _, ref := range f.AssetRefs {
+		if ref.ResourceID == resourceID {
+			return false, true, nil
+		}
+	}
+	for _, version := range f.Versions {
+		if version.ResourceID == resourceID {
+			return false, true, nil
+		}
+	}
+	for _, reps := range f.Reps {
+		for _, rep := range reps {
+			if rep.ResourceID == resourceID {
+				return false, true, nil
+			}
+		}
+	}
+	f.Sealed[resourceID] = now.UTC().Format(time.RFC3339Nano)
+	return true, false, nil
 }
 
 // ------------------------------------------------------------ api.RefChecker

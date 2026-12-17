@@ -25,6 +25,7 @@ asset_folders assets
 assets assets
 asset_versions assets
 asset_representations assets
+asset_references assets
 
 credit_accounts billing
 credit_ledger_entries billing
@@ -59,3 +60,56 @@ route_attempts logicalmodel
 user_groups logicalmodel
 user_group_channels logicalmodel
 generation_capability_cache generation
+
+tasks task
+task_control_bindings task
+task_idempotency task
+task_text_deltas task
+task_logs task
+
+workbench_tools workbench
+workbench_presets workbench
+workbench_submissions workbench
+
+agent_sessions agent
+agent_session_queues agent
+agent_messages agent
+agent_send_requests agent
+agent_runs agent
+agent_run_snapshots agent
+agent_run_events agent
+agent_run_checkpoints agent
+agent_approvals agent
+agent_approval_decisions agent
+agent_receipts agent
+agent_memories agent
+
+project_projects project
+project_folders project
+project_asset_links project
+project_events project
+project_write_claims project
+project_delete_claims project
+project_reference_releases project
+
+critique_rubrics critique
+critique_reports critique
+critique_review_jobs critique
+critique_review_steps critique
+
+drama_works drama
+drama_chapters drama
+drama_episodes drama
+drama_episode_chapters drama
+drama_characters drama
+drama_versions drama
+drama_paragraphs drama
+drama_shots drama
+drama_reference_bindings drama
+drama_cuts drama
+drama_confirmations drama
+drama_jobs drama
+drama_billing_items drama
+drama_cost_receipts drama
+drama_packages drama
+drama_export_artifacts drama

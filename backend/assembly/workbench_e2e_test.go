@@ -1,0 +1,634 @@
+package assembly_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"bashart/backend/assembly"
+	channeladminapi "bashart/backend/capability/channeladmin/api"
+	identityapi "bashart/backend/capability/identity/api"
+	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
+	policysettingsapi "bashart/backend/capability/policysettings/api"
+	taskapi "bashart/backend/capability/task/api"
+	"bashart/backend/foundation/outbound"
+	"bashart/backend/migrations"
+	workbenchapi "bashart/backend/modules/workbench/api"
+
+	_ "modernc.org/sqlite"
+)
+
+type e2eClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *e2eClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *e2eClock) Set(t time.Time) {
+	c.mu.Lock()
+	c.now = t
+	c.mu.Unlock()
+}
+
+type e2eJSONClient struct {
+	base   string
+	client *http.Client
+}
+
+func (c *e2eJSONClient) do(t *testing.T, method, path string, body any, want int) []byte {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequest(method, c.base+path, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	response, err := c.client.Do(request)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer response.Body.Close()
+	payload, _ := io.ReadAll(response.Body)
+	if response.StatusCode != want {
+		t.Fatalf("%s %s status=%d want=%d body=%s", method, path, response.StatusCode, want, payload)
+	}
+	return payload
+}
+
+func e2eTaskPrincipal(t *testing.T, identity *identityapi.Principal) taskapi.Principal {
+	t.Helper()
+	if identity == nil {
+		t.Fatal("nil identity principal")
+	}
+	capabilities := make([]string, 0, len(identity.Capabilities))
+	for _, capability := range identity.Capabilities {
+		capabilities = append(capabilities, string(capability))
+	}
+	return taskapi.Principal{UserID: identity.UserID, SessionID: identity.SessionID,
+		OwnerKind: identity.OwnerKind, Actor: identity.Actor, Role: identity.Role,
+		Status: identity.Status, Capabilities: capabilities, IssuedAt: identity.IssuedAt, ExpiresAt: identity.ExpiresAt}
+}
+
+func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
+	ctx := context.Background()
+	// The session cookie writer projects MaxAge with the real clock, so a fixed
+	// clock in the past would make the cookie expire after one second on slow
+	// (for example -race) runs. Start from the real time and keep all later
+	// business-clock moves relative to it.
+	t0 := time.Now().UTC().Truncate(time.Second)
+	clock := &e2eClock{now: t0}
+
+	// Mock upstream: OpenAI image create, Ark async video create + two polls, and
+	// media downloads. The failing video model returns a terminal failed create.
+	imageBody := []byte("\x89PNG\r\n\x1a\nimage-bytes")
+	videoBody := []byte("\x00\x00\x00\x18ftypmp42video-bytes")
+	var (
+		mu             sync.Mutex
+		pollCount      int
+		createCalls    int
+		failedModelHit int
+		authOK         = true
+		upstream       *httptest.Server
+	)
+	upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/files/") {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			if strings.HasSuffix(r.URL.Path, ".png") {
+				w.Header().Set("Content-Type", "image/png")
+				_, _ = w.Write(imageBody)
+			} else {
+				w.Header().Set("Content-Type", "video/mp4")
+				_, _ = w.Write(videoBody)
+			}
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			authOK = false
+			http.Error(w, `{"error":"bad credential"}`, http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/images/generations":
+			createCalls++
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["model"] != "mock-image" {
+				http.Error(w, `{"error":"wrong model"}`, http.StatusBadRequest)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"data":[{"url":"http://%s/files/image.png"}]}`, r.Host)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v3/contents/generations/tasks":
+			createCalls++
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["model"] == "mock-video-fail" {
+				failedModelHit++
+				// Accepted first so billing moves to running; the failure is
+				// reported by polling. The 40-minute auto-refund cutoff then
+				// governs the running order.
+				_, _ = w.Write([]byte(`{"id":"vid-fail-1","status":"queued"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"vid-ok-1","status":"queued"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/contents/generations/tasks/vid-fail-1":
+			_, _ = w.Write([]byte(`{"id":"vid-fail-1","status":"failed","message":"upstream refusal"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/contents/generations/tasks/vid-ok-1":
+			pollCount++
+			if pollCount == 1 {
+				_, _ = w.Write([]byte(`{"id":"vid-ok-1","status":"running"}`))
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"id":"vid-ok-1","status":"completed","content":{"video_url":"http://%s/files/result.mp4"}}`, r.Host)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	dbPath := filepath.Join(t.TempDir(), "w1-e2e.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := migrations.Apply(ctx, db); err != nil {
+		t.Fatalf("migrations.Apply: %v", err)
+	}
+
+	objects := newMemObjects()
+	policy := outbound.Policy{AllowPrivate: true, AllowInsecure: true, MaxBodyBytes: 64 << 20, Timeout: 5 * time.Minute}
+	outboundClient, err := outbound.New(outbound.Deps{Policy: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := assembly.WorkbenchDeps{
+		Slice1: assembly.Slice1Deps{
+			DB: db, SQLDialect: "sqlite", KV: newMemKV(), Now: clock.Now, NewID: slice2ASeqIDs(),
+			Assets: assembly.AssetsDeps{Objects: objects, Local: objects, SealKey: bytes.Repeat([]byte("s"), 32)},
+			Identity: assembly.IdentityDeps{
+				Providers: []identityapi.Provider{{
+					Name: "test-oidc", AuthorizeURL: "https://id.example.com/authorize",
+					TokenURL: "https://id.example.com/token", UserInfoURL: "https://id.example.com/userinfo",
+					RedirectURL: "https://app.example.com/callback", ClientID: "cid", ClientSecret: "csecret", Scopes: "openid",
+				}},
+				Scopes:    []string{"user", "asset", "audit", "settings", "workbench"},
+				GrantKeys: [][]byte{bytes.Repeat([]byte("k"), 32)},
+				Outbound:  outboundClient,
+			},
+			Billing: assembly.BillingDeps{Provider: "test-provider"},
+		},
+		AllowInsecureChannelBaseURL: true,
+		WorkerID:                    "worker-e2e",
+		WorkerLease:                 10 * time.Minute,
+		PollInterval:                time.Millisecond,
+		PollTimeout:                 30 * time.Second,
+	}
+	graph, err := assembly.BuildWorkbench(deps)
+	if err != nil {
+		t.Fatalf("BuildWorkbench: %v", err)
+	}
+	httpServer := httptest.NewServer(graph.Routes)
+	defer httpServer.Close()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiClient := &e2eJSONClient{base: httpServer.URL, client: &http.Client{Jar: jar, Timeout: 20 * time.Second}}
+
+	// Register + login are real HTTP calls; the first account is the administrator.
+	registerBody := apiClient.do(t, http.MethodPost, "/identity/register", map[string]any{
+		"username": "adminuser", "email": "admin@example.com", "password": "correct-horse", "display_name": "Admin",
+		"accepted_terms": true,
+	}, http.StatusCreated)
+	var registered struct {
+		UserID string `json:"user_id"`
+	}
+	_ = json.Unmarshal(registerBody, &registered)
+	apiClient.do(t, http.MethodPost, "/identity/login", map[string]any{
+		"login": "adminuser", "password": "correct-horse",
+	}, http.StatusOK)
+	profileBody := apiClient.do(t, http.MethodGet, "/identity/profile", nil, http.StatusOK)
+	if err := json.Unmarshal(profileBody, &registered); err != nil || registered.UserID == "" {
+		t.Fatalf("profile response=%s err=%v", profileBody, err)
+	}
+	adminID := registered.UserID
+
+	// The workbench and per-capability switches are explicit policysettings
+	// rows. Each seeded row starts closed at revision 1 and is opened by an
+	// administrator here.
+	enableSetting := func(key string) {
+		t.Helper()
+		setting, ok, err := graph.Slice1.Policy.Get(ctx, key)
+		if err != nil {
+			t.Fatalf("read setting %s: %v", key, err)
+		}
+		revision := int64(0)
+		if ok {
+			revision = setting.Revision
+		}
+		if _, err := graph.Slice1.Policy.Set(ctx, adminID, key, json.RawMessage("true"), revision); err != nil {
+			t.Fatalf("enable setting %s: %v", key, err)
+		}
+	}
+	enableSetting(policysettingsapi.KeyWorkbenchEnabled)
+	enableSetting(policysettingsapi.KeyWorkbenchImageEnabled)
+	enableSetting(policysettingsapi.KeyWorkbenchVideoEnabled)
+	enableSetting(policysettingsapi.KeyAutoRefundEnabled)
+	setIntSetting := func(key string, value int64) {
+		t.Helper()
+		setting, ok, err := graph.Slice1.Policy.Get(ctx, key)
+		if err != nil {
+			t.Fatalf("read setting %s: %v", key, err)
+		}
+		revision := int64(0)
+		if ok {
+			revision = setting.Revision
+		}
+		if _, err := graph.Slice1.Policy.Set(ctx, adminID, key, json.RawMessage(strconv.FormatInt(value, 10)), revision); err != nil {
+			t.Fatalf("set setting %s: %v", key, err)
+		}
+	}
+	setIntSetting(policysettingsapi.KeyTaskExecutionTimeoutSeconds, 300)
+
+	// System channel + protocols (channeladmin) and logical routes (logicalmodel).
+	channel, err := graph.ChannelAdmin.CreateChannel(ctx, adminID, channeladminapi.ChannelWrite{
+		Name: "Mock W1 Upstream", BaseURL: upstream.URL, APIKey: "test-key", Enabled: true,
+		ModelsJSON: "[]", RetiredModelsJSON: "[]",
+	})
+	if err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	imageChannelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModel{
+		ChannelID: channel.ID, ModelKey: "mock-image", ProviderModelKey: "mock-image",
+		Capability: "image", Protocol: "image.openai", Enabled: true, PriceConfigured: true,
+	})
+	if err != nil {
+		t.Fatalf("save image channel model: %v", err)
+	}
+	videoChannelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModel{
+		ChannelID: channel.ID, ModelKey: "mock-video", ProviderModelKey: "mock-video",
+		Capability: "video", Protocol: "video.ark", Enabled: true, PriceConfigured: true,
+	})
+	if err != nil {
+		t.Fatalf("save video channel model: %v", err)
+	}
+	failChannelModel, err := graph.ChannelAdmin.SaveChannelModel(ctx, adminID, channeladminapi.ChannelModel{
+		ChannelID: channel.ID, ModelKey: "mock-video-fail", ProviderModelKey: "mock-video-fail",
+		Capability: "video", Protocol: "video.ark", Enabled: true, PriceConfigured: true,
+	})
+	if err != nil {
+		t.Fatalf("save failing channel model: %v", err)
+	}
+	if _, err := graph.LogicalModel.Create(ctx, adminID, logicalmodelapi.UserGroup{
+		Code: "default", Name: "Default", RatioBasisPoints: 10000, PointsPerUSD: 7000000,
+		PointsPerCNY: 1000000, AllChannels: true, ModelOverridesJSON: "[]",
+	}); err != nil {
+		t.Fatalf("create default group: %v", err)
+	}
+	imageSpec, _ := json.Marshal(map[string]any{
+		"version": 1, "capability": "image", "operations": []string{"text_to_image"},
+		"inputs":      map[string]any{"image": map[string]any{"min": 0, "max": 4}},
+		"resolutions": []any{map[string]any{"name": "1024x1024", "width": 1024, "height": 1024}},
+	})
+	videoSpec, _ := json.Marshal(map[string]any{
+		"version": 1, "capability": "video", "operations": []string{"text_to_video", "image_to_video", "reference_to_video"},
+		"inputs":      map[string]any{"image": map[string]any{"min": 0, "max": 3}},
+		"options":     map[string]any{"videoSeconds": map[string]any{"min": 1, "max": 8, "step": 1}},
+		"resolutions": []any{map[string]any{"name": "720p", "width": 1280, "height": 720}},
+	})
+	createLogical := func(code, capability string, spec []byte, channelModelID string, unit, outputToken int64) logicalmodelapi.LogicalModel {
+		t.Helper()
+		model, err := graph.LogicalModel.CreateModel(ctx, adminID, logicalmodelapi.LogicalModel{
+			Code: code, Name: code, Capability: capability, Enabled: true,
+		})
+		if err != nil {
+			t.Fatalf("create logical model %s: %v", code, err)
+		}
+		revision, err := graph.LogicalModel.PublishRevision(ctx, adminID, model.ID, string(spec), "{}")
+		if err != nil {
+			t.Fatalf("publish revision %s: %v", code, err)
+		}
+		billingMode := "token"
+		if capability == "image" {
+			billingMode = "fixed"
+		}
+		if _, err := graph.LogicalModel.SavePriceSKU(ctx, adminID, logicalmodelapi.PriceSKU{
+			LogicalModelRevisionID: revision.ID, Code: code + "-default", Name: "default",
+			SelectorKey: "{}", SelectorJSON: "{}", BillingMode: billingMode, UnitPriceMicrocredits: unit,
+			OutputTokenPriceMicrocredits: outputToken, Enabled: true,
+		}); err != nil {
+			t.Fatalf("save price sku %s: %v", code, err)
+		}
+		if _, err := graph.LogicalModel.SaveRoute(ctx, adminID, logicalmodelapi.Route{
+			LogicalModelRevisionID: revision.ID, ChannelModelID: channelModelID, Enabled: true, Priority: 10, Weight: 100,
+		}); err != nil {
+			t.Fatalf("save route %s: %v", code, err)
+		}
+		return model
+	}
+	imageModel := createLogical("image-logical", "image", imageSpec, imageChannelModel.ID, 1000, 0)
+	createLogical("video-logical", "video", videoSpec, videoChannelModel.ID, 0, 1)
+	createLogical("video-fail-logical", "video", videoSpec, failChannelModel.ID, 0, 1)
+
+	// Admin tool maintenance is real HTTP and goes through the injected admin gate.
+	saveTool := func(body map[string]any) workbenchapi.Tool {
+		t.Helper()
+		raw := apiClient.do(t, http.MethodPost, "/api/workbench/admin/tools", body, http.StatusCreated)
+		var tool workbenchapi.Tool
+		if err := json.Unmarshal(raw, &tool); err != nil || tool.ID == "" {
+			t.Fatalf("tool response=%s err=%v", raw, err)
+		}
+		return tool
+	}
+	imageTool := saveTool(map[string]any{
+		"kind": "image", "name": "Image Tool", "enabled": true,
+		"capability_json": `{"capability":"image","operation":"text_to_image","options":[],"reference_slots":[]}`,
+	})
+	videoTool := saveTool(map[string]any{
+		"kind": "video", "name": "Video Tool", "enabled": true,
+		"capability_json": `{"capability":"video","operation":"","options":["videoSeconds"],"reference_slots":[{"key":"first","kind":"image","roles":["first_frame"]},{"key":"ref","kind":"image","roles":["reference"]}]}`,
+	})
+	toolsRaw := apiClient.do(t, http.MethodGet, "/api/workbench/tools", nil, http.StatusOK)
+	if !strings.Contains(string(toolsRaw), imageTool.ID) || !strings.Contains(string(toolsRaw), videoTool.ID) {
+		t.Fatalf("public tools list missing saved tools: %s", toolsRaw)
+	}
+
+	// Recharge via an administrator redeem batch, then redeem it as the user over HTTP.
+	batchRaw := apiClient.do(t, http.MethodPost, "/billing/admin/redeem-batches",
+		map[string]any{"microcredits": 1_000_000, "count": 1, "note": "w1 e2e"}, http.StatusOK)
+	var redeemBatch struct {
+		Batch struct {
+			Codes []string `json:"Codes"`
+		} `json:"batch"`
+	}
+	if err := json.Unmarshal(batchRaw, &redeemBatch); err != nil || len(redeemBatch.Batch.Codes) != 1 {
+		t.Fatalf("redeem batch response=%s err=%v", batchRaw, err)
+	}
+	apiClient.do(t, http.MethodPost, "/billing/redeem",
+		map[string]any{"code": redeemBatch.Batch.Codes[0]}, http.StatusOK)
+	if account, err := graph.Slice1.Billing.Account(ctx, adminID); err != nil || account.AvailableMicrocredits.Cmp(big.NewInt(1_000_000)) != 0 {
+		t.Fatalf("account after redeem=%+v err=%v", account, err)
+	}
+	apiClient.do(t, http.MethodGet, "/billing/account", nil, http.StatusOK)
+
+	identityPrincipal, err := graph.Slice1.Identity.TaskPrincipal(ctx, adminID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskPrincipal := e2eTaskPrincipal(t, &identityPrincipal)
+	quote, err := graph.Task.QuoteTask(ctx, taskPrincipal,
+		taskapi.Target{Kind: "workbench", ID: adminID},
+		taskapi.Intent{Capability: "video", Model: "video-logical", Prompt: "quote only", Resolution: "720p",
+			Options: map[string]any{"videoSeconds": 5}})
+	if err != nil || quote.AmountMicrocredits <= 0 {
+		t.Fatalf("QuoteTask = %+v err=%v", quote, err)
+	}
+	videoCharge := quote.AmountMicrocredits
+	if account, _ := graph.Slice1.Billing.Account(ctx, adminID); account.ReservedMicrocredits.Sign() != 0 {
+		t.Fatalf("QuoteTask wrote a reservation: %+v", account)
+	}
+
+	submit := func(body map[string]any, want int) workbenchapi.Result {
+		t.Helper()
+		raw := apiClient.do(t, http.MethodPost, "/api/workbench/tasks", body, want)
+		var result workbenchapi.Result
+		if err := json.Unmarshal(raw, &result); err != nil || result.TaskID == "" {
+			t.Fatalf("submit response=%s err=%v", raw, err)
+		}
+		return result
+	}
+	imageRequest := map[string]any{
+		"kind": "image", "tool_id": imageTool.ID, "prompt": "a watercolor cat",
+		"model": "image-logical", "idempotency_key": "image-idem-1",
+	}
+	imageA := submit(imageRequest, http.StatusCreated)
+	imageAReplay := submit(imageRequest, http.StatusOK)
+	if !imageAReplay.Replayed || imageAReplay.TaskID != imageA.TaskID {
+		t.Fatalf("image replay=%+v first=%+v", imageAReplay, imageA)
+	}
+	conflictingImage := map[string]any{
+		"kind": "image", "tool_id": imageTool.ID, "prompt": "a different cat",
+		"model": "image-logical", "idempotency_key": "image-idem-1",
+	}
+	rawConflict := apiClient.do(t, http.MethodPost, "/api/workbench/tasks", conflictingImage, http.StatusConflict)
+	if !strings.Contains(string(rawConflict), "fingerprint") {
+		t.Fatalf("expected fingerprint conflict, got %s", rawConflict)
+	}
+	batchRequest := map[string]any{
+		"kind": "image", "tool_id": imageTool.ID, "prompt": "a batch cat", "model": "image-logical",
+		"batch": map[string]any{"id": "batch-image-001", "index": 0, "count": 2},
+	}
+	imageB := submit(batchRequest, http.StatusCreated)
+	if replay := submit(batchRequest, http.StatusOK); !replay.Replayed || replay.TaskID != imageB.TaskID {
+		t.Fatalf("batch replay=%+v first=%+v", replay, imageB)
+	}
+	conflictingBatch := map[string]any{
+		"kind": "image", "tool_id": imageTool.ID, "prompt": "a changed batch cat", "model": "image-logical",
+		"batch": map[string]any{"id": "batch-image-001", "index": 0, "count": 2},
+	}
+	rawBatchConflict := apiClient.do(t, http.MethodPost, "/api/workbench/tasks", conflictingBatch, http.StatusConflict)
+	if !strings.Contains(string(rawBatchConflict), "batch_conflict") {
+		t.Fatalf("expected batch conflict, got %s", rawBatchConflict)
+	}
+	videoRequest := map[string]any{
+		"kind": "video", "tool_id": videoTool.ID, "prompt": "rolling ocean waves", "model": "video-logical",
+		"resolution": "720p", "parameters": map[string]any{"videoSeconds": 5},
+		"batch": map[string]any{"id": "batch-video-001", "index": 0, "count": 2},
+	}
+	videoOK := submit(videoRequest, http.StatusCreated)
+	failingVideo := submit(map[string]any{
+		"kind": "video", "tool_id": videoTool.ID, "prompt": "failing waves", "model": "video-fail-logical",
+		"resolution": "720p", "parameters": map[string]any{"videoSeconds": 5}, "idempotency_key": "video-fail-1",
+	}, http.StatusCreated)
+
+	// Worker claims, fences, calls provider, polls, stores media and settles.
+	processed := 0
+	for i := 0; i < 20; i++ {
+		ok, err := graph.Worker.RunOnce(ctx)
+		if err != nil {
+			t.Fatalf("worker RunOnce: %v", err)
+		}
+		if !ok {
+			break
+		}
+		processed++
+	}
+	if processed != 4 {
+		t.Fatalf("worker processed %d tasks, want 4", processed)
+	}
+	mu.Lock()
+	if !authOK || createCalls != 4 || pollCount < 2 || failedModelHit != 1 {
+		t.Fatalf("upstream calls authOK=%v create=%d polls=%d fail=%d", authOK, createCalls, pollCount, failedModelHit)
+	}
+	mu.Unlock()
+
+	// task.Snapshot is the single read model; billing and produced assets agree.
+	imageSnapshot, err := graph.Task.Snapshot(ctx, taskPrincipal, imageA.TaskID)
+	if err != nil {
+		t.Fatalf("image snapshot: %v", err)
+	}
+	if imageSnapshot.Execution.Status != "succeeded" || imageSnapshot.Execution.Progress != 100 ||
+		imageSnapshot.Billing.Status != "settled" || imageSnapshot.Billing.Amount != 1000 ||
+		imageSnapshot.Billing.Charged != 1000 || imageSnapshot.Billing.Refunded != 0 ||
+		len(imageSnapshot.Resources) != 1 || imageSnapshot.Resources[0].Kind != "image" || len(imageSnapshot.Actions) == 0 {
+		t.Fatalf("image snapshot inconsistent: %+v", imageSnapshot)
+	}
+	videoSnapshot, err := graph.Task.Snapshot(ctx, taskPrincipal, videoOK.TaskID)
+	if err != nil {
+		t.Fatalf("video snapshot: %v", err)
+	}
+	if videoSnapshot.Execution.Status != "succeeded" || videoSnapshot.Billing.Status != "settled" ||
+		videoSnapshot.Billing.Amount != videoCharge || videoSnapshot.Billing.Charged != videoCharge ||
+		len(videoSnapshot.Resources) != 1 || videoSnapshot.Resources[0].Kind != "video" {
+		t.Fatalf("video snapshot inconsistent: %+v (expected charge %d)", videoSnapshot, videoCharge)
+	}
+	failedBeforeRefund, err := graph.Task.Snapshot(ctx, taskPrincipal, failingVideo.TaskID)
+	if err != nil {
+		t.Fatalf("failed snapshot before refund: %v", err)
+	}
+	if failedBeforeRefund.Execution.Status != "failed" || failedBeforeRefund.Billing.Status != "running" ||
+		failedBeforeRefund.Billing.Charged != 0 || failedBeforeRefund.Billing.Refunded != 0 {
+		t.Fatalf("failed snapshot before refund unexpected: %+v", failedBeforeRefund)
+	}
+	quotaStatus, err := graph.Slice1.Assets.Status(ctx, adminID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantUsed := int64(2*len(imageBody) + len(videoBody))
+	if quotaStatus.UsedBytes != wantUsed {
+		t.Fatalf("asset used bytes=%d want %d", quotaStatus.UsedBytes, wantUsed)
+	}
+	listedRaw := apiClient.do(t, http.MethodGet, "/api/workbench/tasks?limit=20&offset=0", nil, http.StatusOK)
+	var listed struct {
+		Items []workbenchapi.TaskItem `json:"items"`
+		Total int                     `json:"total"`
+	}
+	if err := json.Unmarshal(listedRaw, &listed); err != nil || listed.Total != 4 || len(listed.Items) != 4 {
+		t.Fatalf("workbench task list total=%d items=%d err=%v body=%s", listed.Total, len(listed.Items), err, listedRaw)
+	}
+
+	// Failure refund respects the 40 minute cutoff and is cumulative-exact.
+	accountBefore, err := graph.Slice1.Billing.Account(ctx, adminID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Set(t0.Add(39 * time.Minute))
+	applied, err := graph.Worker.ProcessRefunds(ctx)
+	if err != nil || applied != 0 {
+		t.Fatalf("refund before 40m cutoff applied=%d err=%v", applied, err)
+	}
+	clock.Set(t0.Add(41 * time.Minute))
+	applied, err = graph.Worker.ProcessRefunds(ctx)
+	if err != nil || applied != 1 {
+		t.Fatalf("refund after 40m cutoff applied=%d err=%v", applied, err)
+	}
+	refundedSnapshot, err := graph.Task.Snapshot(ctx, taskPrincipal, failingVideo.TaskID)
+	if err != nil {
+		t.Fatalf("failed snapshot after refund: %v", err)
+	}
+	if refundedSnapshot.Billing.Status != "refunded" || refundedSnapshot.Billing.Charged != 0 ||
+		refundedSnapshot.Billing.Refunded != refundedSnapshot.Billing.Amount ||
+		refundedSnapshot.Billing.Refunded != videoCharge {
+		t.Fatalf("refunded snapshot inconsistent: %+v", refundedSnapshot)
+	}
+	accountAfter, err := graph.Slice1.Billing.Account(ctx, adminID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSpent := int64(2000) + videoCharge
+	if accountAfter.ReservedMicrocredits.Sign() != 0 ||
+		accountAfter.AvailableMicrocredits.Cmp(new(big.Int).Sub(&accountBefore.AvailableMicrocredits, big.NewInt(videoCharge))) != 0 {
+		// Before the refund, the failed hold is still reserved: after refund its
+		// full amount comes back to available and reserved reaches zero.
+		wantAvailable := new(big.Int).Sub(big.NewInt(1_000_000), big.NewInt(wantSpent))
+		if accountAfter.AvailableMicrocredits.Cmp(wantAvailable) != 0 {
+			t.Fatalf("account after refund=%+v want available %s", accountAfter, wantAvailable)
+		}
+	}
+	applied, err = graph.Worker.ProcessRefunds(ctx)
+	if err != nil || applied != 0 {
+		t.Fatalf("second refund scan over-refunded: applied=%d err=%v", applied, err)
+	}
+	accountAgain, _ := graph.Slice1.Billing.Account(ctx, adminID)
+	if accountAgain.AvailableMicrocredits.Cmp(&accountAfter.AvailableMicrocredits) != 0 ||
+		accountAgain.ReservedMicrocredits.Cmp(&accountAfter.ReservedMicrocredits) != 0 {
+		t.Fatalf("second refund scan moved money: before=%+v after=%+v", accountAfter, accountAgain)
+	}
+
+	// Hard negative: a missing idempotency record refuses retry cap instead of nil.
+	if _, err := graph.Task.ApplyRetryCap(ctx, adminID, "missing-task", "missing-order", 100); err == nil {
+		t.Fatal("ApplyRetryCap accepted a task without a record")
+	}
+
+	// Hard negative: FenceClaimed never returns fenced=false. A broken binding is
+	// an error and releases the lease back to the queue.
+	negSubmit := map[string]any{
+		"kind": "image", "tool_id": imageTool.ID, "prompt": "a fence test cat",
+		"model": "image-logical", "idempotency_key": "fence-neg-1",
+	}
+	negResult := submit(negSubmit, http.StatusCreated)
+	claim, err := graph.Task.ClaimScoped(ctx, "workbench", "", "", "fence-worker", time.Minute)
+	if err != nil || claim.Task.TaskID == "" {
+		t.Fatalf("claim for fence negative: %+v err=%v", claim, err)
+	}
+	if claim.Task.TaskID != negResult.TaskID {
+		// The oldest queued task should be the just-submitted negative one; if a
+		// prior task somehow remained queued this assertion exposes it.
+		t.Fatalf("claimed %s, want %s", claim.Task.TaskID, negResult.TaskID)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE task_control_bindings SET epoch = epoch + 5 WHERE task_id = ?`, claim.Task.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := graph.Task.FenceClaimed(ctx, claim.Task.TaskID, "fence-worker"); err == nil {
+		t.Fatal("FenceClaimed accepted a mismatched binding epoch")
+	}
+	var negStatus, negLeaseOwner string
+	var negLeaseExpires sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT status, lease_owner, lease_expires_at FROM tasks WHERE id = ?`, claim.Task.TaskID).
+		Scan(&negStatus, &negLeaseOwner, &negLeaseExpires); err != nil {
+		t.Fatal(err)
+	}
+	if negStatus != "queued" || negLeaseOwner != "" || negLeaseExpires.Valid {
+		t.Fatalf("failed fence did not release lease: status=%s owner=%q expires=%v", negStatus, negLeaseOwner, negLeaseExpires)
+	}
+
+	// Final cross-check: snapshot billing is the durable billing order.
+	orderRead, err := graph.Slice1.Billing.Order(ctx, videoSnapshot.Billing.OrderID)
+	if err != nil || orderRead.Status != "settled" ||
+		orderRead.ActualMicrocredits.Int64() != videoCharge ||
+		orderRead.ReservedMicrocredits.Int64() != videoCharge {
+		t.Fatalf("durable order disagrees with snapshot: order=%+v err=%v", orderRead, err)
+	}
+	_ = imageModel
+}

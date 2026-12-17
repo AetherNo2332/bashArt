@@ -51,6 +51,31 @@ const (
 	// versions and their representations point at stored resources.
 	catalogReferencedSQL = `SELECT
 	(SELECT COUNT(*) FROM asset_versions WHERE resource_id = ?) +
+	(SELECT COUNT(*) FROM asset_representations WHERE resource_id = ?) +
+	(SELECT COUNT(*) FROM asset_references WHERE resource_id = ?)`
+
+	// selectAssetReferenceSQL reads one durable consumer binding by its owner
+	// scoped ref id. insertAssetReferenceSQL is idempotent on that key: a
+	// replay with an identical target leaves the row untouched, a different
+	// target is reported by the read-back comparison.
+	selectAssetReferenceSQL = `SELECT resource_id, kind, asset_id, version_id
+	FROM asset_references WHERE owner_user_id = ? AND ref_id = ?`
+
+	insertAssetReferenceSQL = `INSERT INTO asset_references
+	(ref_id, owner_user_id, resource_id, kind, asset_id, version_id, created_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT (owner_user_id, ref_id) DO NOTHING`
+
+	releaseAssetReferenceSQL = `DELETE FROM asset_references WHERE owner_user_id = ? AND ref_id = ?`
+
+	selectDeleteSealSQL = `SELECT user_id, delete_sealed_at FROM resources WHERE id = ?`
+
+	sealResourceForDeleteSQL = `UPDATE resources SET delete_sealed_at = ?, updated_at = ?
+	WHERE id = ? AND delete_sealed_at = ''`
+
+	referenceCountForResourceSQL = `SELECT
+	(SELECT COUNT(*) FROM asset_references WHERE resource_id = ?) +
+	(SELECT COUNT(*) FROM asset_versions WHERE resource_id = ?) +
 	(SELECT COUNT(*) FROM asset_representations WHERE resource_id = ?)`
 
 	upsertUsageSQL = `INSERT INTO user_storage_states (user_id, used_bytes, updated_at)
@@ -180,7 +205,12 @@ const (
 	FROM asset_versions WHERE asset_id = ? AND version = ?`
 
 	selectAssetVersionByIDSQL = `SELECT id, asset_id, version, resource_id, created_at
-	FROM asset_versions WHERE id = ?`
+FROM asset_versions WHERE id = ?`
+
+	selectAssetVersionByResourceSQL = `SELECT av.id, av.asset_id, av.version, av.resource_id, av.created_at
+FROM asset_versions av JOIN assets a ON a.id = av.asset_id
+WHERE av.resource_id = ? AND a.owner_user_id = ?
+ORDER BY av.created_at ASC, av.id ASC LIMIT 1`
 
 	nextAssetVersionSQL = `SELECT COALESCE(MAX(version), 0) FROM asset_versions WHERE asset_id = ?`
 

@@ -371,6 +371,38 @@ func TestPG_Live_Assets(t *testing.T) {
 		t.Fatalf("retried resource row survived: %v", err)
 	}
 
+	// Cross-domain asset reference ledger (00044): acquire on PG, delete is
+	// refused while the ledger holds the binding, release then delete succeeds,
+	// and a sealed resource refuses a concurrent acquire.
+	ledgerRes, err := module.RegisterDirect(ctx, assets.UploadRequest{UserID: "u1", UploadKey: "pg-k-ledger", TotalSize: 60, Mode: assets.IngestDirect})
+	if err != nil {
+		t.Fatalf("register ledger resource: %v", err)
+	}
+	fake.Objects["objects/u1/"+ledgerRes.ID] = []byte("ledger")
+	if err := module.AcquireAssetReference(ctx, "u1", "pg-ref-1", ledgerRes.ID, "project", "asset-pg", "ver-pg"); err != nil {
+		t.Fatalf("PG acquire asset reference: %v", err)
+	}
+	if err := module.AcquireAssetReference(ctx, "u2", "pg-ref-x", ledgerRes.ID, "project", "asset-pg", "ver-pg"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("PG foreign acquire err=%v, want ErrNotFound", err)
+	}
+	out, err := module.DeleteResources(ctx, "u1", []string{ledgerRes.ID})
+	if err != nil || len(out.Deleted) != 0 || len(out.Referenced) != 1 {
+		t.Fatalf("PG delete with ledger binding = %+v err=%v", out, err)
+	}
+	if err := module.ReleaseAssetReference(ctx, "u1", "pg-ref-1"); err != nil {
+		t.Fatalf("PG release asset reference: %v", err)
+	}
+	if sealed, referenced, err := st.SealResourceForDelete(ctx, "u1", ledgerRes.ID, fake.NowTime); err != nil || !sealed || referenced {
+		t.Fatalf("PG seal = %v/%v err=%v", sealed, referenced, err)
+	}
+	if err := module.AcquireAssetReference(ctx, "u1", "pg-ref-2", ledgerRes.ID, "project", "a", "v"); !errors.Is(err, api.ErrReferenced) {
+		t.Fatalf("PG acquire after seal err=%v, want ErrReferenced", err)
+	}
+	out, err = module.DeleteResources(ctx, "u1", []string{ledgerRes.ID})
+	if err != nil || len(out.Deleted) != 1 {
+		t.Fatalf("PG delete after release = %+v err=%v", out, err)
+	}
+
 	fmt.Printf("PG_LIVE_OK assets migrations=%d probed=%s/%dx%d versions={2,3} offload_removed=true references=[r-pinned] used=%d\n",
 		len(all), video.VideoCodec, video.Width, video.Height, beforeReclaim.UsedBytes)
 }
