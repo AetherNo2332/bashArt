@@ -19,8 +19,10 @@
  *  G14 主题单一实现：`bashcanvas:theme` / `data-theme` / `prefers-color-scheme` / `matchMedia`
  *      只允许出现在 `app/providers/theme-provider.tsx`（外加 index.html 的 paint 前脚本）。
  *  G15 token 引用必须已声明：`var(--bc-*)` / `var(--canvas-*)` 拼错即失败。
+ *  G15b 运行时样式变量：`var(--vp-*)` / `setProperty('--vp-*')` 必须在 RUNTIME_STYLE_VARS 登记。
  *  G16 单一职责（AGENTS.md §2.1 按性质判、§7.10）：一个文件只属于一层；JSX 不得与 IO /
  *      全局事件监听 / 状态仓创建 / 契约校验 / 文案表共现；`ui/` 不得直接 import 兄弟 model 写函数；
+ *      “写函数”按导出函数体是否写状态判（成员赋值 / 集合变异 / set），解析不到再退回写动词前缀。
  *      `api/` 只做线格式适配，值 import 业务 model/规则即红（type-only 放行）；页面装配文件不得
  *      import features 内部路径（非门面）或夹带校验 / 取数；多个取数 hook 来源降级为观测警告。
  *      行数/字节只做体检报告（top-10 + >400 行点名），**不作闸门**。
@@ -28,6 +30,10 @@
  *      ① 手写字段清单（无 generated import / `path: '<字面量>'`）即失败；
  *      ② 面板标签走 `canvas.nodePanel.field.*` 这类 key→文案映射表即失败（约定是 `canvas.field.<key>`）；
  *      ③ `field.key === '<声明字段名>'` 这类按字段名分派即失败（控件/分区必须从 `control` / `domain` 派生）。
+ *  G17 帧调度单点（canvas）：`requestAnimationFrame/cancelAnimationFrame` 只允许出现在
+ *      `features/canvas/hooks/use-frame-scheduler.ts`（每画布唯一 rAF 循环）。
+ *  G18 双通道依赖方向（canvas）：`features/canvas/model/viewport-controller.ts` 只允许依赖
+ *      `./viewport` 与 `./geometry`（视口/交互通道不碰 store/selectors/commands/节点类型）。
  *
  * 用法：
  *   node scripts/guard.mjs                 # 扫 src
@@ -36,7 +42,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { auditStyles, undeclaredTokenRefs } from './design-tokens.mjs'
+import { auditStyles, undeclaredTokenRefs, undeclaredRuntimeVars } from './design-tokens.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const webRoot = resolve(here, '..')
@@ -233,6 +239,79 @@ function stripComments(source) {
   return result
 }
 
+/** 去掉字符串/模板字面量内容（保留占位引号），避免把字面量里的 `.x =` 当写操作。 */
+function stripLiterals(source) {
+  return source
+    .replace(/'(?:\\.|[^'\\])*'/g, "''")
+    .replace(/"(?:\\.|[^"\\])*"/g, '""')
+    .replace(/`(?:\\.|[^`\\])*`/g, '``')
+}
+
+/** 从 `openIndex` 处的开括号起按配对找闭合位置；找不到返回 -1。 */
+function matchPair(code, openIndex, open = '{', close = '}') {
+  let depth = 0
+  for (let i = openIndex; i < code.length; i += 1) {
+    if (code[i] === open) depth += 1
+    else if (code[i] === close) {
+      depth -= 1
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+/** 取 model 文件里导出符号 `name` 的函数体文本（function 声明 / const 箭头）；找不到返回 null。 */
+function extractExportBody(code, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const fn = new RegExp(`export\\s+(?:async\\s+)?function\\s+${escaped}\\b`)
+  const fnMatch = fn.exec(code)
+  if (fnMatch) {
+    // 跳过参数列表（其中可能有 `{ x: number }` 这样的类型字面量），再取函数体大括号。
+    const openParen = code.indexOf('(', fnMatch.index)
+    if (openParen === -1) return null
+    const closeParen = matchPair(code, openParen, '(', ')')
+    if (closeParen === -1) return null
+    const open = code.indexOf('{', closeParen)
+    if (open === -1) return null
+    const end = matchPair(code, open)
+    return end === -1 ? null : code.slice(open, end + 1)
+  }
+  const arrow = new RegExp(`export\\s+const\\s+${escaped}\\s*(?::[^=]+)?=`).exec(code)
+  if (arrow) {
+    const rest = code.slice(arrow.index + arrow[0].length)
+    const nextExport = rest.search(/\nexport\s/)
+    return nextExport === -1 ? rest : rest.slice(0, nextExport)
+  }
+  return null
+}
+
+/**
+ * G16 模型写函数判定（按行为，不按函数名前缀）：
+ * 在兄弟 model 文件里找到导出符号的函数体，看它是否写状态——成员赋值（`tracker.consecutive = 0`）
+ * 或调用 `set(` / `setState(`。纯 `create*` 工厂、`select*` 读投影与构造新数组的 `.push(` 不判写。
+ * 返回 true（写）/ false（纯函数/读投影）/ null（文件或符号解析不到，退回写动词前缀兜底）。
+ */
+function modelExportMutates(scanRoot, fromFile, spec, name) {
+  let target
+  if (spec.startsWith('@/')) target = join(scanRoot, spec.slice(2))
+  else if (spec.startsWith('.')) target = resolve(dirname(fromFile), spec)
+  else return null
+  let source = null
+  for (const candidate of [target + '.ts', target + '.tsx', join(target, 'index.ts'), join(target, 'index.tsx')]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) {
+      source = readFileSync(candidate, 'utf8')
+      break
+    }
+  }
+  if (source === null) return null
+  const body = extractExportBody(stripLiterals(stripComments(source)), name)
+  if (body === null) return null
+  return (
+    /\.\w+\s*=[^=]/.test(body) ||
+    /(?:^|[^\w.])(?:set|setState)\s*\(/.test(body)
+  )
+}
+
 function loadMessageKeys() {
   if (!existsSync(registryFile)) return null
   const source = readFileSync(registryFile, 'utf8')
@@ -426,11 +505,42 @@ for (const file of files) {
     for (const problem of undeclaredTokenRefs(code, declaredTokens)) {
       report(file, 0, 'G15', problem)
     }
+    for (const problem of undeclaredRuntimeVars(code)) {
+      report(file, 0, 'G15b', problem)
+    }
     // W4 no-hardcoded-type：字号/行高必须走 token（--fs-* / --lh-*）或语义类。
     for (const [pattern, label] of HARDCODED_TYPE) {
       const line = findLine(code, pattern)
       if (line !== -1) {
         report(file, line, 'no-hardcoded-type', `硬编码排版（${label}）：改用 --fs-* / --lh-* token 或语义类 text-body/text-label`)
+      }
+    }
+  }
+
+  // G17 帧调度单点（canvas）：rAF 只允许出现在 hooks/use-frame-scheduler.ts（设计 D2）。
+  if (!isTest && rel.startsWith('features/canvas/') && rel !== 'features/canvas/hooks/use-frame-scheduler.ts') {
+    const rafLine = findLine(code, /\b(?:requestAnimationFrame|cancelAnimationFrame)\b/)
+    if (rafLine !== -1) {
+      report(
+        file,
+        rafLine,
+        'G17',
+        'rAF outside features/canvas/hooks/use-frame-scheduler.ts：帧任务统一走 use-frame-scheduler',
+      )
+    }
+  }
+
+  // G18 双通道依赖方向（canvas）：viewport-controller 只依赖 ./viewport 与 ./geometry（设计 §3.1 / D8）。
+  if (rel === 'features/canvas/model/viewport-controller.ts') {
+    for (const match of code.matchAll(IMPORT_RE)) {
+      const spec = match[1]
+      if (!/^\.\/(?:viewport|geometry)$/.test(spec)) {
+        report(
+          file,
+          lineOf(code, match.index),
+          'G18',
+          `viewport-controller 越界依赖 ${spec}：只允许 ./viewport、./geometry（视口/交互通道不得碰数据通道）`,
+        )
       }
     }
   }
@@ -475,7 +585,12 @@ for (const file of files) {
         if (!MODEL_LAYER_SPEC.test(match[2])) continue
         for (const raw of match[1].split(',')) {
           const name = raw.replace(/^\s*type\s+/, '').split(/\s+as\s+/)[0].trim()
-          if (name && MODEL_WRITE_FN.test(name)) {
+          if (!name) continue
+          // 读投影 selector 是约定放行项；其余按“导出函数体是否写状态”判，解析不到再退回写动词前缀兜底。
+          if (/^select[A-Z]/.test(name)) continue
+          const mutates = modelExportMutates(scanRoot, file, match[2], name)
+          const isWrite = mutates === null ? MODEL_WRITE_FN.test(name) : mutates
+          if (isWrite) {
             report(
               file,
               lineOf(code, match.index),

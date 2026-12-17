@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { auditStyles, undeclaredTokenRefs } from './design-tokens.mjs'
+import { auditStyles, undeclaredRuntimeVars, undeclaredTokenRefs } from './design-tokens.mjs'
 
 const webRoot = join(import.meta.dir, '..')
 
@@ -51,6 +51,17 @@ describe('设计系统 token 审计', () => {
     expect(undeclaredTokenRefs('bg-[var(--bc-surface)]', declared)).toEqual([])
     expect(undeclaredTokenRefs('bg-[var(--bc-surfce)]', declared)).toEqual([
       'undeclared token --bc-surfce',
+    ])
+  })
+
+  test('G15b 运行时样式变量：var(--vp-*) 与 setProperty(--vp-*) 必须在登记表内', () => {
+    expect(undeclaredRuntimeVars("width: calc(1px * var(--vp-scale, 1)); transform: scale(var(--vp-inv-scale, 1))")).toEqual([])
+    expect(undeclaredRuntimeVars("el.style.setProperty('--vp-scale', '2')")).toEqual([])
+    expect(undeclaredRuntimeVars('width: var(--vp-sclae, 1)')).toEqual([
+      'undeclared runtime css var --vp-sclae',
+    ])
+    expect(undeclaredRuntimeVars("el.style.setProperty('--vp-ghost', '1')")).toEqual([
+      'undeclared runtime css var --vp-ghost',
     ])
   })
 })

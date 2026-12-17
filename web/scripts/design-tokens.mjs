@@ -1,10 +1,11 @@
 /**
- * 设计系统 token 审计（守卫 G11 / G15 的实现，单测直接 import 本模块）。
+ * 设计系统 token 审计（守卫 G11 / G15 / G15b 的实现，单测直接 import 本模块）。
  *
  * 真相源：`src/styles.css`。
  * - `:root` = light + 与主题无关的常数；`.dark` = dark。
  * - 颜色型 token（`--bc-*` / `--canvas-*`）必须在两套里**同名同义齐备**，缺一组即红。
  * - 常数（尺寸/字号/圆角/z 序/动效）只放 `:root`，不进 `.dark`，避免同一数值两份真源。
+ * - 运行时变量（`--vp-*`，帧内由 JS 写入）不是设计 token：走 RUNTIME_STYLE_VARS 登记表校验（G15b）。
  */
 
 const COLOR_VALUE = /#|rgb|hsl|oklch|oklab|lab\(|lch\(|color\(|color-mix|transparent|currentcolor/i
@@ -77,6 +78,30 @@ export function undeclaredTokenRefs(source, declared) {
   for (const match of source.matchAll(/var\(\s*(--(?:bc|canvas)-[a-z0-9-]+)/gi)) {
     const name = match[1]
     if (!declared.has(name)) problems.push(`undeclared token ${name}`)
+  }
+  return [...new Set(problems)]
+}
+
+/**
+ * 运行时 CSS 自定义属性登记表（G15b）。
+ * 这些不是设计 token（不在 styles.css 声明、不随主题切换），而是由 TS 在帧内写入宿主元素的
+ * 会话态变量（见 docs/design/gen2/canvas-interaction-frame-and-scene-window-2026-12-16.md §4.3）。
+ * 新增运行时变量必须在此登记；引用或 setProperty 写入未登记即红。
+ */
+export const RUNTIME_STYLE_VARS = new Set(['--vp-scale', '--vp-inv-scale'])
+
+/** G15b：`var(--vp-*)` 与 `setProperty('--vp-*')` 必须已在 RUNTIME_STYLE_VARS 登记。 */
+export function undeclaredRuntimeVars(source) {
+  const problems = []
+  const patterns = [
+    /var\(\s*(--vp-[a-z0-9-]+)/gi,
+    /setProperty\(\s*['"](--vp-[a-z0-9-]+)['"]/g,
+  ]
+  for (const pattern of patterns) {
+    for (const match of source.matchAll(pattern)) {
+      const name = match[1]
+      if (!RUNTIME_STYLE_VARS.has(name)) problems.push(`undeclared runtime css var ${name}`)
+    }
   }
   return [...new Set(problems)]
 }

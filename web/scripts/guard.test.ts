@@ -262,4 +262,90 @@ describe('架构守卫', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  test('G16 写函数按行为判：纯 create* 工厂放行，非前缀命名的写状态函数仍拦', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g16-semantic-'))
+    const model = join(dir, 'features', 'beta', 'model', 'state.ts')
+    const ui = join(dir, 'features', 'beta', 'ui', 'panel.tsx')
+    try {
+      mkdirSync(dirname(model), { recursive: true })
+      mkdirSync(dirname(ui), { recursive: true })
+      writeFileSync(
+        model,
+        [
+          'export function createTracker() {',
+          '  return { count: 0 }',
+          '}',
+          'export function reconcileFields(target: { x: number }) {',
+          '  target.x = 1',
+          '}',
+        ].join('\n'),
+      )
+
+      // 纯 create* 工厂：名字命中旧写动词前缀，但函数体不写状态 → 放行。
+      writeFileSync(
+        ui,
+        "import { createTracker } from '../model/state'\nexport function Panel() {\n  return <div>{String(createTracker())}</div>\n}\n",
+      )
+      let result = runGuard(dir)
+      expect(result.status, result.stdout + result.stderr).toBe(0)
+      expect(result.stdout + result.stderr).not.toContain('ui 直接取 model 写函数')
+
+      // 不在写动词前缀表里、但函数体写成员 → 按行为拦下。
+      writeFileSync(
+        ui,
+        "import { reconcileFields } from '../model/state'\nexport function Panel() {\n  return <div>{String(reconcileFields({ x: 0 }))}</div>\n}\n",
+      )
+      result = runGuard(dir)
+      expect(result.status, result.stdout + result.stderr).toBe(1)
+      expect(result.stdout + result.stderr).toContain('ui 直接取 model 写函数 reconcileFields')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G17 帧调度单点：canvas 非调度器文件出现 rAF 即红，收进 use-frame-scheduler 即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g17-'))
+    const bad = join(dir, 'features', 'canvas', 'hooks', 'use-bad.ts')
+    const good = join(dir, 'features', 'canvas', 'hooks', 'use-frame-scheduler.ts')
+    try {
+      mkdirSync(dirname(bad), { recursive: true })
+      writeFileSync(bad, 'export const loop = () => requestAnimationFrame(() => {})\n')
+      let result = runGuard(dir)
+      expect(result.status, result.stdout + result.stderr).toBe(1)
+      expect(result.stdout + result.stderr).toContain('G17')
+
+      // 收进唯一调度器文件 → 绿。
+      writeFileSync(good, 'export const loop = () => requestAnimationFrame(() => {})\n')
+      rmSync(bad)
+      result = runGuard(dir)
+      expect(result.status, result.stdout + result.stderr).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G18 双通道依赖方向：viewport-controller 只允许依赖 ./viewport 与 ./geometry', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g18-'))
+    const file = join(dir, 'features', 'canvas', 'model', 'viewport-controller.ts')
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, "import { useCanvasStore } from './store'\nexport const x = useCanvasStore\n")
+      let result = runGuard(dir)
+      expect(result.status, result.stdout + result.stderr).toBe(1)
+      const output = result.stdout + result.stderr
+      expect(output).toContain('G18')
+      expect(output).toContain('./store')
+
+      // 只依赖视口/几何纯类型 → 绿。
+      writeFileSync(
+        file,
+        "import type { ViewportState } from './viewport'\nexport const x: ViewportState | null = null\n",
+      )
+      result = runGuard(dir)
+      expect(result.status, result.stdout + result.stderr).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
