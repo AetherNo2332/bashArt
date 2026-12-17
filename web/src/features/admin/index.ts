@@ -1,0 +1,36 @@
+/**
+ * admin 域唯一对外门面：只再导出窄接口，不含实现。
+ * 其他域 / 装配层只允许 `import ... from '@/features/admin'`。
+ */
+
+export { AdminPage } from './ui/admin-page'
+export { AdminShell } from './ui/admin-shell'
+export { createUnavailableAdminPorts } from './api/unavailable-ports'
+
+export { ADMIN_CONFIGS } from './model/configs/registry'
+export { GROUPS, GROUP_IDS } from './model/configs/groups'
+export {
+  resolveAdminRoute,
+  configById,
+  configsByGroup,
+  matchRoute,
+  routeTemplatesUnique,
+  allGroupsKnown,
+} from './model/route'
+
+export type { AdminPorts } from './model/ports'
+export type { AdminConfigData } from './hooks/use-admin-data'
+export type {
+  AdminConfig,
+  AdminRow,
+  AdminListPage,
+  AdminDataStatus,
+  AnalyticsOverview,
+  AnalyticsLogQuery,
+  GroupId,
+  ConfigKind,
+  ConfigField,
+  ConfigColumn,
+  ConfigAction,
+  GapId,
+} from './model/types'

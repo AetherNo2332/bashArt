@@ -1,0 +1,14 @@
+import { createUnavailableAdminPorts } from '../api/unavailable-ports'
+import { useAdminRoute } from '../hooks/use-admin-route'
+import type { AdminPorts } from '../model/ports'
+import { AdminShell } from './admin-shell'
+
+/**
+ * admin 域页面入口：解析当前 `/admin/*` 路由，装配外壳与配置对象视图。
+ * 端口由 app 装配层注入；未注入时走未接入回退，不造假数据。
+ */
+export function AdminPage(props: { ports?: AdminPorts }) {
+  const route = useAdminRoute()
+  const resolvedPorts = props.ports ?? createUnavailableAdminPorts()
+  return <AdminShell route={route} ports={resolvedPorts} />
+}

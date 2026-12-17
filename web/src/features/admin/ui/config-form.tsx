@@ -1,0 +1,153 @@
+import { useState, type ReactNode } from 'react'
+import { useT } from '@/i18n/react'
+import type { MessageKey } from '@/i18n'
+import { Button } from '@/shared/ui/button'
+import { Input } from '@/shared/ui/input'
+import { InputNumber } from '@/shared/ui/input-number'
+import { Select } from '@/shared/ui/select'
+import { Switch } from '@/shared/ui/switch'
+import { Textarea } from '@/shared/ui/textarea'
+import type { AdminConfigData } from '../hooks/use-admin-data'
+import type { AdminConfig, AdminRow, ConfigField } from '../model/types'
+import { validateDraft, type FieldErrorCode } from '../model/validation'
+import { FieldRow } from './controls/field-row'
+
+/**
+ * 声明驱动的配置表单：字段 / 控件 / 动作全部从注册表声明派生。
+ * 后端合同未到位时动作按声明禁用，表单只做本地草稿投影，不调用写端口、不造假回执。
+ */
+
+function fieldDefault(field: ConfigField): AdminRow[string] {
+  if (field.kind === 'switch') return false
+  if (field.kind === 'number') return null
+  return ''
+}
+
+function initDraft(fields: readonly ConfigField[], record: AdminRow | null): AdminRow {
+  const draft: AdminRow = {}
+  for (const field of fields) {
+    draft[field.key] = record?.[field.key] ?? fieldDefault(field)
+  }
+  return draft
+}
+
+function FieldControl(props: {
+  field: ConfigField
+  value: AdminRow[string]
+  disabled: boolean
+  onChange: (value: AdminRow[string]) => void
+}) {
+  const t = useT()
+  const { field, value, disabled, onChange } = props
+
+  if (field.kind === 'switch') {
+    return (
+      <Switch
+        checked={value === true}
+        disabled={disabled}
+        onCheckedChange={(next) => onChange(next)}
+      />
+    )
+  }
+  if (field.kind === 'number') {
+    return (
+      <InputNumber
+        value={typeof value === 'number' ? value : null}
+        min={field.min}
+        max={field.max}
+        disabled={disabled}
+        onChange={(next) => onChange(next)}
+      />
+    )
+  }
+  if (field.kind === 'select') {
+    return (
+      <Select
+        value={typeof value === 'string' ? value : undefined}
+        options={(field.options ?? []).map((option) => ({
+          value: option.value,
+          label: t(option.labelKey as MessageKey),
+        }))}
+        disabled={disabled}
+        placeholder=""
+        onValueChange={(next) => onChange(next)}
+      />
+    )
+  }
+  if (field.kind === 'textarea' || field.kind === 'json') {
+    return (
+      <Textarea
+        value={typeof value === 'string' ? value : ''}
+        disabled={disabled}
+        placeholder=""
+        rows={field.kind === 'json' ? 4 : 3}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    )
+  }
+  return (
+    <Input
+      value={typeof value === 'string' ? value : ''}
+      disabled={disabled}
+      placeholder=""
+      onChange={(event) => onChange(event.target.value)}
+    />
+  )
+}
+
+export function ConfigForm(props: { config: AdminConfig; data: AdminConfigData }) {
+  const t = useT()
+  const fields = props.config.fields ?? []
+  const [draft, setDraft] = useState<AdminRow>(() => initDraft(fields, props.data.record))
+  const errors = validateDraft(fields, draft)
+  const unavailable = props.data.status === 'unavailable'
+
+  const patch = (key: string, value: AdminRow[string]) =>
+    setDraft((current) => ({ ...current, [key]: value }))
+
+  const errorText = (code: FieldErrorCode): string => {
+    if (code === 'empty') return t('admin.error.empty')
+    if (code === 'invalid') return t('admin.error.invalid')
+    if (code === 'range') return t('admin.error.range')
+    return t('admin.error.json')
+  }
+
+  const actions: ReactNode = (props.config.actions ?? []).map((action) => (
+    <Button
+      key={action.key}
+      variant={action.variant ?? 'outline'}
+      size="sm"
+      disabled={action.disabled ?? unavailable}
+    >
+      {t(action.labelKey as MessageKey)}
+    </Button>
+  ))
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        {fields.map((field) => {
+          const error = errors[field.key]
+          const controlId = `admin-${props.config.id}-${field.key}`
+          return (
+            <FieldRow
+              key={field.key}
+              label={t(field.labelKey as MessageKey)}
+              hint={field.hintKey ? t(field.hintKey as MessageKey) : undefined}
+              htmlFor={controlId}
+            >
+              <FieldControl
+                field={field}
+                value={draft[field.key] ?? null}
+                disabled={unavailable}
+                onChange={(next) => patch(field.key, next)}
+              />
+              {error ? <p className="text-caption text-danger">{errorText(error)}</p> : null}
+            </FieldRow>
+          )
+        })}
+      </div>
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+    </div>
+  )
+}
