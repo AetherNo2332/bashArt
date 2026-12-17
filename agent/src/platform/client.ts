@@ -832,6 +832,23 @@ export class PlatformClient implements PlatformPort {
     return { providers };
   }
 
+  /**
+   * E3 Task occupancy read for deleted-session cleanup. Service-token only
+   * (an optional delegation is accepted when present). The Go Task module
+   * remains the source of truth; Node never reads a Task table.
+   */
+  async taskInFlight(ownerUserId: string, runId: string): Promise<boolean> {
+    const owner = this.requireText(ownerUserId, "ownerUserId");
+    const run = this.requireText(runId, "runId");
+    const parsed = await this.post(
+      "/control/inflight",
+      { owner_user_id: owner, run_id: run },
+      { timeoutMs: this.controlTimeoutMs, requireDelegation: false },
+    );
+    const obj = requireObject(parsed, "response");
+    return requireBool(obj, "in_flight");
+  }
+
   // -------------------------------------------------------------------------
 
   private async post<T>(

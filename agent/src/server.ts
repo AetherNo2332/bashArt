@@ -6,7 +6,7 @@
 
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
-import { AgentBridge } from "./bridge.js";
+import { AgentBridge, BridgeError } from "./bridge.js";
 import type { ClaimResult } from "./frames.js";
 import { readWorkerConfig, type WorkerConfig } from "./worker/config.js";
 import { RunEvents } from "./worker/event-scheduler.js";
@@ -14,6 +14,13 @@ import { describeError } from "./worker/run-error.js";
 import { executeClaimedRun, type ExecuteClaimedRunOptions, type RunBridge } from "./worker/run.js";
 import { runLeaseSessions, type ClaimBridge } from "./worker/session.js";
 import { SchedulerConfigError, isNodeRuntimeConfigured, runNodeRuntime, type NodeRuntimeWiring } from "./scheduler/index.js";
+import { readSchedulerConfig } from "./scheduler/config.js";
+import type { ModelStepEnricher } from "./scheduler/types.js";
+import { createPlatformClient } from "./platform/index.js";
+import { contextErrorToBridge } from "./agentcore/errors.js";
+import { createSnapshotBuilder } from "./agentcore/snapshot.js";
+import { createRecoverySnapshotProvider } from "./agentcore/recovery.js";
+import { createStepContextEnricher } from "./agentcore/context.js";
 
 export type { NodeRuntimeWiring };
 
@@ -182,6 +189,61 @@ export async function main(
   }
 }
 
+/**
+ * B10 default wiring for the real CLI entry: build the Go platform client,
+ * frozen snapshot builder, same-run recovery provider and the per-step
+ * context/system-prompt enricher. The same platform port is handed to the
+ * runtime so the private management handler resolves send defaults against
+ * the same Go profile authority. Kept out of `main(env, wiring)` so callers
+ * and tests can still inject every seam (and a missing wiring stays
+ * fail-closed there); the process entry below always supplies this wiring.
+ */
+export function createNodeRuntimeWiring(env: Record<string, string | undefined>): NodeRuntimeWiring {
+  if (!isNodeRuntimeConfigured(env)) return {};
+  const config = readSchedulerConfig(env);
+  if (!config) return {};
+  const platform = createPlatformClient({
+    baseUrl: config.platformUrl,
+    token: config.platformToken,
+    controlTimeoutMs: config.platformTimeoutMs,
+    modelTimeoutMs: config.modelTimeoutMs,
+  });
+  const buildSnapshot = createSnapshotBuilder({ platform });
+  const recoverySnapshot = createRecoverySnapshotProvider({ platform });
+  const stepContext = createStepContextEnricher({ platform });
+  const modelStepEnricher: ModelStepEnricher = async ({ snapshot, stepId, stepIndex, request, delegation, signal }) => {
+    try {
+      const enriched = await stepContext.enrich({
+        snapshot,
+        stepId,
+        stepIndex,
+        request,
+        delegation,
+        ...(signal ? { signal } : {}),
+      });
+      return enriched.request;
+    } catch (error) {
+      const mapped = contextErrorToBridge(error);
+      throw new BridgeError(mapped.code, mapped.message, mapped.retryable);
+    }
+  };
+  return { platform, buildSnapshot, recoverySnapshot, modelStepEnricher };
+}
+
+async function runCliMain(env: Record<string, string | undefined>): Promise<number> {
+  try {
+    const wiring = createNodeRuntimeWiring(env);
+    return await main(env, wiring);
+  } catch (error) {
+    if (error instanceof SchedulerConfigError) {
+      console.error(`agent node runtime configuration error: ${error.message}`);
+      return 2;
+    }
+    console.error(`agent worker fatal: ${describeError(error)}`);
+    return 1;
+  }
+}
+
 function isMainModule(): boolean {
   const entry = process.argv[1];
   if (!entry) return false;
@@ -193,7 +255,7 @@ function isMainModule(): boolean {
 }
 
 if (isMainModule()) {
-  main().then(
+  runCliMain(process.env).then(
     (code) => {
       process.exitCode = code;
     },

@@ -3,7 +3,7 @@
 // optional Pi session factory and (optionally) a custom tool runtime.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Snapshot } from "../frames.js";
+import type { ModelRequest, Snapshot } from "../frames.js";
 import type { PlatformPort } from "../platform/index.js";
 import type {
   AgentStore,
@@ -58,6 +58,18 @@ export interface RecoverySnapshotRequest {
 }
 
 export type RecoverySnapshotProvider = (input: RecoverySnapshotRequest) => Promise<Snapshot>;
+
+/** One model step's context enrichment (B09/B10): static system prompt + Go context providers. */
+export interface ModelStepEnrichmentInput {
+  snapshot: Snapshot;
+  stepId: string;
+  stepIndex: number;
+  request: ModelRequest;
+  delegation: string;
+  signal?: AbortSignal;
+}
+
+export type ModelStepEnricher = (input: ModelStepEnrichmentInput) => Promise<ModelRequest>;
 
 /** Node private management handler (B07): gateway forwards `/agent/*` and internal approval reads unchanged. */
 export type ManagementHandler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;

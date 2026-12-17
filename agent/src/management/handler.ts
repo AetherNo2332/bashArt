@@ -761,7 +761,7 @@ export function createManagementHandler(options: ManagementHandlerOptions): Mana
   if (!options || typeof options !== 'object') throw new Error('management: options are required');
   validateStore(options.store);
   const config = resolveManagementConfig(options.config);
-  const service = createManagementService({ store: options.store, config });
+  const service = createManagementService({ store: options.store, config, ...(options.platform ? { platform: options.platform } : {}) });
   const ctx: HandlerContext = { service, config };
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     // Early auth/decode errors answer before the request body is consumed.

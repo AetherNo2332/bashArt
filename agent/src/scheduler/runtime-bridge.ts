@@ -50,7 +50,7 @@ import {
 } from "../store/index.js";
 import type { RunBridge } from "../worker/run.js";
 import { LocalToolRuntime, type ToolRuntime, type ToolRuntimeFactory } from "./tool-runtime.js";
-import type { RecoverySnapshotProvider } from "./types.js";
+import type { ModelStepEnricher, RecoverySnapshotProvider } from "./types.js";
 
 export interface RuntimeBridgeInput {
   store: AgentStore;
@@ -68,6 +68,8 @@ export interface RuntimeBridgeInput {
   now?: () => number;
   /** Optional recovery enrichment (B10); defaults to the stored frozen snapshot. */
   snapshotProvider?: RecoverySnapshotProvider;
+  /** Optional per-step context/system-prompt enrichment (B09/B10). */
+  modelStepEnricher?: ModelStepEnricher;
   /** Optional custom tool runtime; defaults to LocalToolRuntime (store receipts/approvals + Go tools). */
   toolRuntimeFactory?: ToolRuntimeFactory;
   approvalTtlMs?: number;
@@ -521,6 +523,21 @@ export class LocalRuntimeBridge implements RunBridge {
     this.assertLocalTime();
     const snapshot = this.requireSnapshot();
     const delegation = await this.requireDelegation(signal);
+    let effectiveRequest = request;
+    if (this.input.modelStepEnricher) {
+      try {
+        effectiveRequest = await this.input.modelStepEnricher({
+          snapshot,
+          stepId,
+          stepIndex,
+          request,
+          delegation,
+          ...(signal ? { signal } : {}),
+        });
+      } catch (error) {
+        this.fail(error, "step context", signal);
+      }
+    }
     try {
       const result = await this.platform.modelStep({
         ownerUserId: this.owner,
@@ -530,7 +547,7 @@ export class LocalRuntimeBridge implements RunBridge {
         modelId: snapshot.model.id,
         maxOutputTokens: snapshot.model.max_output_tokens,
         control: this.control(),
-        request,
+        request: effectiveRequest,
         delegation,
         ...(signal ? { signal } : {}),
       });

@@ -50,6 +50,9 @@ import {
   type SessionPageDTO,
 } from './dto.js';
 import { resolveManagementConfig, type ManagementConfig, type ResolvedManagementConfig } from './config.js';
+import { resolveSendWireDefaults } from '../agentcore/profile.js';
+import { isAgentCoreError } from '../agentcore/errors.js';
+import type { PlatformPort } from '../platform/index.js';
 
 export interface SendManagementInput {
   ownerUserId: string;
@@ -84,12 +87,14 @@ export interface DecideApprovalManagementInput {
 
 export class ManagementService {
   readonly store: AgentStore;
+  private readonly platform: PlatformPort | undefined;
   private readonly defaultDefinitionId: string;
   private readonly defaultDefinitionVersion: number;
 
-  constructor(store: AgentStore, config: ManagementConfig | ResolvedManagementConfig) {
+  constructor(store: AgentStore, config: ManagementConfig | ResolvedManagementConfig, platform?: PlatformPort) {
     if (!store || typeof store !== 'object') throw new Error('management service: store is required');
     this.store = store;
+    this.platform = platform;
     // Resolve validation/defaults but retain only what the facades need: the
     // delegation key stays in the handler closure that verifies inbound tokens.
     const resolved = resolveManagementConfig(config as ManagementConfig);
@@ -166,6 +171,39 @@ export class ManagementService {
       definitionVersion = this.defaultDefinitionVersion;
     }
 
+    // Resolve the live Go profile before committing new work: the client may
+    // narrow the model/budget/skills but can never raise the platform ceiling.
+    // The idempotency fingerprint above stays over the raw wire request, while
+    // the committed message/session carry the effective frozen defaults.
+    let modelId = input.modelId;
+    let skillIds = input.skillIds;
+    let budgetMicrocredits = input.budgetMicrocredits;
+    if (this.platform) {
+      let profile;
+      try {
+        profile = await this.platform.profile({ ownerUserId: owner, scope, delegation: input.delegation });
+      } catch {
+        throw new AgentStoreError('unavailable', 'agent profile is unavailable', { retryable: true });
+      }
+      if (!profile.owner_active) throw new AgentStoreError('owner_inactive', 'owner is not active');
+      if (!profile.scope_enabled) throw new AgentStoreError('invalid', 'scope is not enabled for the agent');
+      try {
+        const resolved = resolveSendWireDefaults(profile, {
+          model_id: input.modelId,
+          budget_microcredits: input.budgetMicrocredits,
+          skill_ids: input.skillIds,
+        });
+        modelId = resolved.model_id;
+        skillIds = resolved.skill_ids;
+        budgetMicrocredits = resolved.budget_microcredits;
+      } catch (error) {
+        if (isAgentCoreError(error)) {
+          throw new AgentStoreError(error.code === 'model_not_allowed' || error.code === 'budget_exceeded' || error.code === 'skill_not_allowed' ? 'conflict' : 'invalid', error.message);
+        }
+        throw new AgentStoreError('invalid', 'agent send defaults are invalid');
+      }
+    }
+
     const stored = await this.store.sessions.sendFirst({
       ownerUserId: owner,
       idempotencyKey: input.idempotencyKey,
@@ -179,9 +217,9 @@ export class ManagementService {
       selectionsJson: JSON.stringify(
         input.selections.map((selection) => ({ id: selection.id, kind: selection.kind, ref: selection.ref })),
       ),
-      modelId: input.modelId,
-      skillIdsJson: JSON.stringify(input.skillIds),
-      budgetMicrocredits: input.budgetMicrocredits,
+      modelId,
+      skillIdsJson: JSON.stringify(skillIds),
+      budgetMicrocredits,
       mode: input.queueMode === '' ? 'queue' : input.queueMode,
     });
     await this.saveDelegationBestEffort(owner, stored.sessionId, input.delegation, input.delegationClaims);
@@ -441,10 +479,12 @@ export class ManagementService {
 }
 
 export function createManagementService(
-  options: { store: AgentStore; config: ManagementConfig } | { store: AgentStore; config: ResolvedManagementConfig },
+  options:
+    | { store: AgentStore; config: ManagementConfig; platform?: PlatformPort }
+    | { store: AgentStore; config: ResolvedManagementConfig; platform?: PlatformPort },
 ): ManagementService {
   if (!options || typeof options !== 'object' || !options.store) {
     throw new Error('management service: store is required');
   }
-  return new ManagementService(options.store, options.config);
+  return new ManagementService(options.store, options.config, options.platform);
 }

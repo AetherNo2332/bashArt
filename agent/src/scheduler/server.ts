@@ -27,6 +27,7 @@ import type {
   ExecuteRun,
   ManagementHandler,
   ManagementHandlerLike,
+  ModelStepEnricher,
   RecoverySnapshotProvider,
   RunSessionFactory,
 } from "./types.js";
@@ -145,6 +146,7 @@ export interface NodeRuntimeOptions {
   /** B09/B10 frozen snapshot builder (required; startup fails closed without it). */
   buildSnapshot?: BuildSnapshot;
   recoverySnapshot?: RecoverySnapshotProvider;
+  modelStepEnricher?: ModelStepEnricher;
   toolRuntimeFactory?: ToolRuntimeFactory;
   executeRun?: ExecuteRun;
   createSession?: RunSessionFactory;
@@ -178,6 +180,7 @@ export interface NodeRuntimeWiring {
   managementHandler?: ManagementHandlerLike;
   buildSnapshot?: BuildSnapshot;
   recoverySnapshot?: RecoverySnapshotProvider;
+  modelStepEnricher?: ModelStepEnricher;
   toolRuntimeFactory?: ToolRuntimeFactory;
   executeRun?: ExecuteRun;
   createSession?: RunSessionFactory;
@@ -274,6 +277,7 @@ export async function runNodeRuntime(
       const handler = createManagementHandler({
         store,
         config: readManagementConfigFromEnv(env, options.now ? { now: () => new Date(options.now!()) } : {}),
+        platform,
       });
       managementHandler = (req, res) => handler.handle(req, res);
     } catch (error) {
@@ -294,6 +298,7 @@ export async function runNodeRuntime(
       workRoot: config.workRoot,
       buildSnapshot,
       ...(options.recoverySnapshot ? { recoverySnapshot: options.recoverySnapshot } : {}),
+      ...(options.modelStepEnricher ? { modelStepEnricher: options.modelStepEnricher } : {}),
       ...(options.toolRuntimeFactory ? { toolRuntimeFactory: options.toolRuntimeFactory } : {}),
       ...(options.executeRun ? { executeRun: options.executeRun } : {}),
       ...(options.createSession ? { createSession: options.createSession } : {}),

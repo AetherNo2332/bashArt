@@ -8,6 +8,7 @@
  */
 import { DEFAULT_CLOCK_SKEW_MS } from '../auth/tokens.js';
 import type { AgentStore } from '../store/index.js';
+import type { PlatformPort } from '../platform/index.js';
 
 /** B02 §3.1: Node's internal static default profile binding for a first send. */
 export const DEFAULT_DEFINITION_ID = 'platform.agent';
@@ -34,6 +35,8 @@ export interface ManagementConfig {
 export interface ManagementHandlerOptions {
   store: AgentStore;
   config: ManagementConfig;
+  /** Go platform port used to resolve allowed model/budget/skills for new sends. */
+  platform?: PlatformPort;
 }
 
 export interface ResolvedManagementConfig {

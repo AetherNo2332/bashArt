@@ -152,12 +152,38 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// The internal Agent worker surface is always mounted behind a fail-closed
-	// token verifier. Without BASHART_AGENT_WORKER_TOKEN every call is refused;
-	// a configured token authenticates exactly one configured worker id.
-	agentRuntime, err := assembly.AttachAgent(graph, platformDeps, agentWorkerAuthenticator(os.Getenv))
-	if err != nil {
-		return fmt.Errorf("agent wiring: %w", err)
+	// The R02b cutover is a single-writer, process-level mode choice: legacy
+	// keeps the Go Agent loop/store as the only writer (VM3 migration/rollback
+	// baseline), while worker mounts the Go gateway/platform edge and leaves all
+	// Agent management/scheduling/storage to the Node worker. Never mount both
+	// writers in one process.
+	runtimeMode := strings.ToLower(strings.TrimSpace(os.Getenv("BASHART_AGENT_RUNTIME_MODE")))
+	if runtimeMode == "" {
+		runtimeMode = "legacy"
+	}
+	var agentRuntime *assembly.AgentRuntime
+	var agentWorkerRuntime *assembly.AgentWorkerRuntime
+	switch runtimeMode {
+	case "legacy":
+		// The internal Agent worker surface is always mounted behind a
+		// fail-closed token verifier. Without BASHART_AGENT_WORKER_TOKEN every
+		// call is refused; a configured token authenticates exactly one
+		// configured worker id.
+		agentRuntime, err = assembly.AttachAgent(graph, platformDeps, agentWorkerAuthenticator(os.Getenv))
+		if err != nil {
+			return fmt.Errorf("agent wiring: %w", err)
+		}
+	case "worker":
+		workerCfg, cfgErr := assembly.AgentWorkerWiringConfigFromEnv(os.Getenv)
+		if cfgErr != nil {
+			return fmt.Errorf("agent worker wiring config: %w", cfgErr)
+		}
+		agentWorkerRuntime, err = assembly.AttachAgentWorker(graph, platformDeps, workerCfg)
+		if err != nil {
+			return fmt.Errorf("agent worker wiring: %w", err)
+		}
+	default:
+		return fmt.Errorf("BASHART_AGENT_RUNTIME_MODE must be legacy or worker, got %q", runtimeMode)
 	}
 
 	// Maintenance starts with the graph and stops before the DB/Redis defers
@@ -175,14 +201,18 @@ func run() error {
 	}
 	go graph.Worker.Run(runCtx, time.Second)
 	go graph.RunAdditionalWorkers(runCtx, time.Second)
-	go func() {
-		for runCtx.Err() == nil {
-			if err := agentRuntime.RunDispatchLoop(runCtx, time.Second); err != nil && runCtx.Err() == nil {
-				log.Printf("assembly: agent dispatcher: %v", err)
-				time.Sleep(time.Second)
+	if agentRuntime != nil {
+		go func() {
+			for runCtx.Err() == nil {
+				if err := agentRuntime.RunDispatchLoop(runCtx, time.Second); err != nil && runCtx.Err() == nil {
+					log.Printf("assembly: agent dispatcher: %v", err)
+					time.Sleep(time.Second)
+				}
 			}
-		}
-	}()
+		}()
+	}
+	log.Printf("server: agent runtime mode=%s", runtimeMode)
+	_ = agentWorkerRuntime
 
 	server := &http.Server{
 		Addr:         cfg.HTTPAddr,

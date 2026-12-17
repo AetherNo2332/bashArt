@@ -36,6 +36,7 @@ import type {
   BuildSnapshot,
   BuiltSnapshot,
   ExecuteRun,
+  ModelStepEnricher,
   RecoverySnapshotProvider,
 } from "./types.js";
 
@@ -49,6 +50,7 @@ export interface NodeSchedulerOptions {
   /** Required frozen-snapshot builder (B09/B10). Missing/broken -> fail closed, message stays queued. */
   buildSnapshot: BuildSnapshot;
   recoverySnapshot?: RecoverySnapshotProvider;
+  modelStepEnricher?: ModelStepEnricher;
   toolRuntimeFactory?: ToolRuntimeFactory;
   /** Test/integration seam; default worker/run.ts executeClaimedRun (Pi session loop). */
   executeRun?: ExecuteRun;
@@ -102,6 +104,7 @@ export class NodeScheduler {
 
   private readonly buildSnapshot: BuildSnapshot;
   private readonly recoverySnapshot: RecoverySnapshotProvider | undefined;
+  private readonly modelStepEnricher: ModelStepEnricher | undefined;
   private readonly toolRuntimeFactory: ToolRuntimeFactory | undefined;
   private readonly executeRun: ExecuteRun;
   private readonly createSession: RunSessionFactory | undefined;
@@ -139,6 +142,7 @@ export class NodeScheduler {
     this.workRoot = options.workRoot;
     this.buildSnapshot = options.buildSnapshot;
     this.recoverySnapshot = options.recoverySnapshot;
+    this.modelStepEnricher = options.modelStepEnricher;
     this.toolRuntimeFactory = options.toolRuntimeFactory;
     this.executeRun = options.executeRun ?? executeClaimedRun;
     this.createSession =
@@ -652,6 +656,7 @@ export class NodeScheduler {
       now: this.now,
       approvalTtlMs: this.approvalTtlMs,
       ...(this.recoverySnapshot ? { snapshotProvider: this.recoverySnapshot } : {}),
+      ...(this.modelStepEnricher ? { modelStepEnricher: this.modelStepEnricher } : {}),
       ...(this.toolRuntimeFactory ? { toolRuntimeFactory: this.toolRuntimeFactory } : {}),
       log: (line: string) => this.log(`run ${run.id} ${line}`),
       onStop: (reason: unknown) => {
