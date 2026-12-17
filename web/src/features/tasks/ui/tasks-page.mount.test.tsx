@@ -33,12 +33,15 @@ describe('TasksPage 未接入端口挂载', () => {
     const { createRoot } = await import('react-dom/client')
     const { initI18n, changeLocale } = await import('@/i18n')
     const { TooltipProvider } = await import('@/shared/ui/tooltip')
+    const { DeviceProvider } = await import('@/shared/device/device-context')
+    const { createFakeDevicePorts } = await import('@/foundation/device')
     const { createUnavailableTasksPorts } = await import('../api/unavailable-ports')
     const { TasksPage } = await import('./tasks-page')
 
     await initI18n()
     await changeLocale('zh-CN')
     const zh = (await import('../messages/zh-CN')).default
+    const device = createFakeDevicePorts()
 
     const host = win.document.createElement('div')
     win.document.body.appendChild(host)
@@ -48,7 +51,11 @@ describe('TasksPage 未接入端口挂载', () => {
     let renders = 0
     function Probe() {
       renders += 1
-      return createElement(TooltipProvider, null, createElement(TasksPage, { ports: createUnavailableTasksPorts() }))
+      return createElement(
+        DeviceProvider,
+        { ports: device },
+        createElement(TooltipProvider, null, createElement(TasksPage, { ports: createUnavailableTasksPorts() })),
+      )
     }
 
     try {

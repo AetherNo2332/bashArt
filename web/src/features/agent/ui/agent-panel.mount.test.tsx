@@ -35,16 +35,25 @@ describe('AgentPanelHost 挂载', () => {
     const { createRoot } = await import('react-dom/client')
     const { initI18n } = await import('@/i18n')
     const { TooltipProvider } = await import('@/shared/ui/tooltip')
+    const { DeviceProvider } = await import('@/shared/device/device-context')
+    const { createFakeDevicePorts } = await import('@/foundation/device')
     const { AgentPanelHost } = await import('./agent-panel-host')
 
     await initI18n()
+    const device = createFakeDevicePorts()
     const host = win.document.createElement('div')
     win.document.body.appendChild(host)
     const container = host as unknown as HTMLDivElement
     const root = createRoot(container)
 
     await act(async () => {
-      root.render(createElement(TooltipProvider, null, createElement(AgentPanelHost)))
+      root.render(
+        createElement(
+          DeviceProvider,
+          { ports: device },
+          createElement(TooltipProvider, null, createElement(AgentPanelHost)),
+        ),
+      )
     })
 
     const cleanup = async () => {

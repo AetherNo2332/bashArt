@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
+import type { ViewportSize } from '@/foundation/device'
+import { useDevice } from '@/shared/device/device-context'
 import {
   COMPACT_VIEWPORT,
   applyWidthDelta,
@@ -46,15 +48,17 @@ export function useAgentPanelLayout(args: { docking: PanelDocking }): AgentPanel
   const setPanelWidth = useAgentStore((state) => state.setPanelWidth)
   const setFloating = useAgentStore((state) => state.setFloating)
 
-  const [viewport, setViewport] = useState({ width: 0, height: 0 })
+  const device = useDevice()
+  const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 })
   const dragRef = useRef<DragState | null>(null)
 
+  // 视口尺寸只在初始化与 resize 边界读一次并缓存；订阅更新缓存，不在指针 / 键盘热路径直读窗口。
   useEffect(() => {
-    const update = () => setViewport({ width: window.innerWidth, height: window.innerHeight })
+    const update = () => setViewport(device.viewport.size())
     update()
-    window.addEventListener('resize', update)
-    return () => window.removeEventListener('resize', update)
-  }, [])
+    const unsubscribe = device.viewport.subscribeResize(update)
+    return unsubscribe
+  }, [device])
 
   const compact = viewport.width > 0 && viewport.width < COMPACT_VIEWPORT
   const forcedFloating = args.docking === 'floating'

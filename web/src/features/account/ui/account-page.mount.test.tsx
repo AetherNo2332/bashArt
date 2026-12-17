@@ -56,17 +56,22 @@ describe('account 页面外壳（未接入回退）', () => {
     const { createRoot } = await import('react-dom/client')
     const { MemoryRouter } = await import('react-router-dom')
     const { initI18n, changeLocale } = await import('@/i18n')
+    const { DeviceProvider } = await import('@/shared/device/device-context')
+    const { createFakeDevicePorts } = await import('@/foundation/device')
     const { ReferralPage } = await import('./referral-page')
 
     await initI18n()
     await changeLocale('zh-CN')
     const zh = (await import('../messages/zh-CN')).default
+    const device = createFakeDevicePorts()
     const host = win.document.createElement('div')
     win.document.body.appendChild(host)
     const root = createRoot(host as unknown as HTMLDivElement)
 
     await act(async () => {
-      root.render(createElement(MemoryRouter, null, createElement(ReferralPage)))
+      root.render(
+        createElement(DeviceProvider, { ports: device }, createElement(MemoryRouter, null, createElement(ReferralPage))),
+      )
     })
 
     expect(win.document.body.textContent).toContain(zh['account.referral.unavailable'])
