@@ -177,6 +177,15 @@ func (t *T) Finish(ctx context.Context, grant api.LeaseGrant, status, reason str
 	return fmt.Errorf("%w: unsupported finish status %q", ErrInvalid, status)
 }
 
+// IsAlreadyReleased reports whether a Finish error means the control Task is
+// no longer held by the presented lease: it is already terminal, the lease was
+// superseded by another epoch, or the binding no longer matches. Callers may
+// treat that release as converged. Every other Finish error is a failed
+// release and must stay retryable until the Task converges.
+func IsAlreadyReleased(err error) bool {
+	return errors.Is(err, taskapi.ErrLeaseLost) || errors.Is(err, taskapi.ErrLeaseInvalid) || errors.Is(err, taskapi.ErrConflict)
+}
+
 // Fence re-validates the execution subject/binding after claim. Only the same
 // worker holding the same epoch can pass; a superseded lease is rejected.
 func (t *T) Fence(ctx context.Context, grant api.LeaseGrant) (api.LeaseGrant, error) {

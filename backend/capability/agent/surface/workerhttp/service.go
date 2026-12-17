@@ -15,6 +15,16 @@ import (
 	"bashart/backend/foundation/agentprotocol"
 )
 
+const (
+	// controlLeaseReleaseAttempts bounds how many fenced release attempts a
+	// pending trace is retried before it is marked abandoned (the Task lease
+	// then expires on its own; the run is already terminal).
+	controlLeaseReleaseAttempts = 8
+	// controlLeaseReleaseRetryBatch bounds the pending-release retries done at
+	// the start of one Claim tick.
+	controlLeaseReleaseRetryBatch = 16
+)
+
 // StoreControlDeps is the trusted control-service dependency statement.
 type StoreControlDeps struct {
 	Store      *store.S
@@ -61,6 +71,10 @@ func controlError(err error) error {
 // Claim claims one agent.run control lease for the authenticated worker and
 // maps it to the wire claim object (run id from the task business ref).
 func (c *StoreControl) Claim(ctx context.Context, workerID string, slotsFree int) (ClaimResult, error) {
+	// Converge control-Task leases whose release failed after their Run became
+	// terminal. Best effort: a still-failing release stays pending (with its
+	// attempt trace) for the next Claim tick and never blocks claiming work.
+	c.retryPendingControlLeaseReleases(ctx)
 	grant, found, err := c.leases.Claim(ctx, tasklease.CapabilityRun, workerID, c.ttl)
 	if err != nil {
 		return ClaimResult{}, controlError(err)
@@ -75,7 +89,11 @@ func (c *StoreControl) Claim(ctx context.Context, workerID string, slotsFree int
 	if runTerminal(run.Status) {
 		// A queued control task whose run was canceled/terminated before any
 		// worker claimed it must release the Task lease instead of spinning.
-		_ = c.leases.Finish(ctx, grant, run.Status, "run already terminal")
+		// The release outcome is durably traced: a failed Finish is recorded as
+		// pending and retried by a later Claim tick instead of being ignored.
+		if err := c.releaseControlLease(ctx, grant.UserID, run.ID, grant, run.Status, "run already terminal"); err != nil {
+			return ClaimResult{}, controlError(err)
+		}
 		return ClaimResult{}, terminalLeaseError()
 	}
 	// Binding the Task id to the Run in the agent store closes the race
@@ -167,8 +185,15 @@ func (c *StoreControl) Renew(ctx context.Context, workerID string, lease Lease) 
 	return RenewResult{LeaseExpiresAt: renewed.ExpiresAt.UTC(), CancelRequested: renewed.CancelRequested}, nil
 }
 
-// Snapshot returns the stored frozen snapshot after the Task fence/authorization
-// gate confirms the presented lease still belongs to this worker.
+// Snapshot returns the frozen snapshot for the presented lease after the Task
+// fence/authorization gate confirms it still belongs to this worker. For a Run
+// that has already made durably confirmed progress (a same-Run takeover after
+// the previous worker lost its lease or crashed), the view is re-projected
+// from the stored frozen initial snapshot plus this Run's current confirmed
+// events, tool batches, receipts and checkpoint: already-injected input stays
+// marked injected and completed tool calls carry their results so they are
+// never replayed. Everything frozen (definition, model, tool catalog, budget,
+// scope, owner) is preserved from the stored snapshot.
 func (c *StoreControl) Snapshot(ctx context.Context, workerID string, lease Lease) (SnapshotResult, error) {
 	fenced, run, err := c.authorizeLease(ctx, workerID, lease)
 	if err != nil {
@@ -185,7 +210,14 @@ func (c *StoreControl) Snapshot(ctx context.Context, workerID string, lease Leas
 	if err := json.Unmarshal([]byte(raw), &obj); err != nil || obj == nil {
 		return SnapshotResult{}, &FrameError{Code: agentprotocol.CodeInternal, Message: "stored snapshot is not a json object"}
 	}
-	return SnapshotResult{Snapshot: json.RawMessage(raw)}, nil
+	view, err := buildTakeoverSnapshot(ctx, c.store, run, []byte(raw))
+	if err != nil {
+		if errors.Is(err, agentapi.ErrRecoveryUnavailable) {
+			return SnapshotResult{}, &FrameError{Code: agentprotocol.CodeInternal, Message: err.Error()}
+		}
+		return SnapshotResult{}, controlError(err)
+	}
+	return SnapshotResult{Snapshot: json.RawMessage(view)}, nil
 }
 
 // Cancel reports the worker's stop intent. The lease must still fence; the run
@@ -201,10 +233,23 @@ func (c *StoreControl) Cancel(ctx context.Context, workerID string, lease Lease,
 	}
 	status, err := c.store.CancelRun(ctx, fenced.UserID, lease.RunID, reason)
 	if err != nil {
-		return CancelResult{}, controlError(err)
+		// On a database with row-level concurrency a terminal write may land
+		// between CancelRun's read and its conditional UPDATE. Re-read once: if
+		// the run is now terminal, answer that single terminal state instead of
+		// surfacing a raw CAS conflict. A canceled winner's release is handled
+		// idempotently below.
+		if errors.Is(err, store.ErrConflict) {
+			current, readErr := c.store.GetRun(ctx, fenced.UserID, lease.RunID)
+			if readErr != nil || !runTerminal(current.Status) {
+				return CancelResult{}, controlError(err)
+			}
+			status = current.Status
+		} else {
+			return CancelResult{}, controlError(err)
+		}
 	}
 	if status == "canceled" {
-		if err := c.leases.Finish(ctx, fenced, "canceled", reason); err != nil {
+		if err := c.releaseControlLease(ctx, fenced.UserID, lease.RunID, fenced, "canceled", reason); err != nil {
 			return CancelResult{}, controlError(err)
 		}
 		return CancelResult{Status: "canceled"}, nil
@@ -230,4 +275,88 @@ func (c *StoreControl) GuardWrite(ctx context.Context, workerID string, lease Le
 		return terminalLeaseError()
 	}
 	return nil
+}
+
+// controlReleaseErrorCode classifies one failed Finish attempt for the durable
+// release trace; it never records an unstructured transport error.
+func controlReleaseErrorCode(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case tasklease.IsAlreadyReleased(err):
+		return "already_released"
+	case errors.Is(err, taskapi.ErrDenied):
+		return "denied"
+	case errors.Is(err, taskapi.ErrNotFound):
+		return "not_found"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	}
+	return "finish_failed"
+}
+
+// releaseControlLease performs one fenced control-Task release attempt and
+// durably records its outcome in the Run's event log. Finish errors that mean
+// the lease is already gone or superseded are converged; any other failure is
+// traced as pending (with the classified cause and attempt number) and
+// returned so a later Claim tick retries it. The caller owns the Run's single
+// terminal state and must not write a second one.
+func (c *StoreControl) releaseControlLease(ctx context.Context, owner, runID string, grant agentapi.LeaseGrant, status, reason string) error {
+	finishErr := c.leases.Finish(ctx, grant, status, reason)
+	state := "released"
+	lastCode := controlReleaseErrorCode(finishErr)
+	if finishErr != nil && !tasklease.IsAlreadyReleased(finishErr) {
+		state = "pending"
+	}
+	rec := store.ControlLeaseRelease{
+		RunID: runID, UserID: owner, TaskID: grant.LeaseID, WorkerID: grant.WorkerID,
+		Fence: grant.Fence, Status: status, Reason: reason, State: state, LastCode: lastCode,
+	}
+	recErr := c.store.RecordControlLeaseRelease(ctx, rec)
+	if recErr != nil && errors.Is(recErr, store.ErrConflict) {
+		// A concurrent release trace (for the same or a superseded attempt)
+		// advanced latest_seq between our read and CAS; retry once on the
+		// current head. The Task's own epoch fence makes the release safe.
+		recErr = c.store.RecordControlLeaseRelease(ctx, rec)
+	}
+	if recErr != nil {
+		if finishErr != nil {
+			return fmt.Errorf("agent/workerhttp: release control lease for run %s: %v (trace: %v)", runID, finishErr, recErr)
+		}
+		return fmt.Errorf("agent/workerhttp: record control lease release for run %s: %v", runID, recErr)
+	}
+	if state == "pending" {
+		return fmt.Errorf("agent/workerhttp: control lease release pending for run %s: %w", runID, finishErr)
+	}
+	return nil
+}
+
+// retryPendingControlLeaseReleases converges terminal Runs whose control-Task
+// release was recorded as pending. It is best effort: a still-failing release
+// stays pending (or is abandoned after the bounded retry budget) and the next
+// Claim tick tries again. The Task's own epoch fence makes every retry safe.
+func (c *StoreControl) retryPendingControlLeaseReleases(ctx context.Context) {
+	pending, err := c.store.ListPendingControlLeaseReleases(ctx, controlLeaseReleaseRetryBatch)
+	if err != nil || len(pending) == 0 {
+		return
+	}
+	for _, p := range pending {
+		grant := agentapi.LeaseGrant{RunID: p.RunID, LeaseID: p.TaskID, Fence: p.Fence, WorkerID: p.WorkerID, UserID: p.UserID}
+		finishErr := c.leases.Finish(ctx, grant, p.Status, p.Reason)
+		state := "released"
+		lastCode := controlReleaseErrorCode(finishErr)
+		if finishErr != nil && !tasklease.IsAlreadyReleased(finishErr) {
+			if p.Attempt+1 >= controlLeaseReleaseAttempts {
+				state = "abandoned"
+			} else {
+				state = "pending"
+			}
+		}
+		_ = c.store.RecordControlLeaseRelease(ctx, store.ControlLeaseRelease{
+			RunID: p.RunID, UserID: p.UserID, TaskID: p.TaskID, WorkerID: p.WorkerID, Fence: p.Fence,
+			Status: p.Status, Reason: p.Reason, State: state, LastCode: lastCode,
+		})
+	}
 }

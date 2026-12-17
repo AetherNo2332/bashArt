@@ -328,3 +328,81 @@ func TestRunEventsSSEStrictResumeAndTerminalClose(t *testing.T) {
 		t.Fatal("live SSE did not close after terminal event")
 	}
 }
+
+func TestRunEventsSSEHidesInternalEventsAndEndsOnTerminal(t *testing.T) {
+	env := newOpsTestEnv(t)
+	ctx := context.Background()
+	sent, err := env.store.SendFirst(ctx, store.SendInput{
+		UserID: "alice", ScopeType: "drama", ScopeID: "work_1", IdempotencyKey: "k-internal-sse", Fingerprint: "fp-internal-sse",
+		Text: "hello", DefinitionID: "platform.agent", DefinitionVersion: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID := "run_internal_sse"
+	if err := env.store.CreateRun(ctx, store.Run{ID: runID, SessionID: sent.SessionID, UserID: "alice",
+		ScopeType: "drama", ScopeID: "work_1", DefinitionID: "platform.agent", DefinitionVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range []struct{ kind, payload string }{
+		{"control_task", `{"task_id":"task_internal"}`},
+		{"text_delta", `{"text":"visible"}`},
+		{"tool_batch", `{"batch_id":"batch_internal","calls":[]}`},
+		{"checkpoint", `{"checkpoint_id":"cmp_internal","summary":"internal"}`},
+	} {
+		if _, err := env.store.AppendRunEvent(ctx, "alice", runID, ev.kind, ev.payload); err != nil {
+			t.Fatalf("append %s: %v", ev.kind, err)
+		}
+	}
+	if _, err := env.store.FinishRunTerminal(ctx, "alice", runID, store.TerminalInput{Status: "succeeded", FinalText: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	// The post-terminal control-lease release trace is durable run evidence, but
+	// it is coordination state and must never appear in the management stream
+	// after the terminal close event.
+	if err := env.store.RecordControlLeaseRelease(ctx, store.ControlLeaseRelease{
+		RunID: runID, UserID: "alice", TaskID: "task_internal", WorkerID: "worker-1",
+		Fence: 2, Status: "succeeded", Reason: "succeeded", State: "released",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	status, raw := env.do(t, "GET", "/agent/runs/"+runID+"/events", "alice", "")
+	if status != 200 {
+		t.Fatalf("sse status=%d body=%s", status, raw)
+	}
+	body := string(raw)
+	for _, want := range []string{"event: snapshot", "event: text_delta", "id: 2\n", "event: terminal", `"text":"done"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("sse body missing %q: %s", want, body)
+		}
+	}
+	for _, hidden := range []string{"control_task", "control_lease_release", "tool_batch", "checkpoint", "task_internal", "batch_internal", "cmp_internal"} {
+		if strings.Contains(body, hidden) {
+			t.Fatalf("sse leaked internal event %q: %s", hidden, body)
+		}
+	}
+	if strings.LastIndex(body, "event: terminal") < strings.LastIndex(body, "event: text_delta") {
+		t.Fatalf("terminal must follow the visible events: %s", body)
+	}
+	if tail := body[strings.LastIndex(body, "event: terminal"):]; strings.Contains(tail, "event:") {
+		t.Fatalf("sse emitted an event after terminal: %s", body)
+	}
+
+	// Reconnecting just after the terminal event (last publicly visible id 5)
+	// skips the hidden release trace (seq 6), emits only the resume snapshot and
+	// closes instead of hanging for more work.
+	req, _ := nethttp.NewRequest("GET", env.server.URL+"/agent/runs/"+runID+"/events", nil)
+	req.Header.Set("X-User", "alice")
+	req.Header.Set("Last-Event-ID", "5")
+	resp, err := nethttp.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(resumed), "event: snapshot") || strings.Contains(string(resumed), "control_lease_release") ||
+		strings.Contains(string(resumed), "event: terminal") || strings.Contains(string(resumed), "id: 6\n") {
+		t.Fatalf("resume after terminal body = %s", resumed)
+	}
+}

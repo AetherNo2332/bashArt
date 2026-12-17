@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -182,5 +183,106 @@ func TestReceiptJournalIntentBeforeResultAndRecoveryReconciliation(t *testing.T)
 	}
 	if _, err := s.CompleteReceipt(ctx, "alice", "opkey-3", `{"ok":true}`); !errors.Is(err, ErrConflict) {
 		t.Fatalf("failed receipt must not complete: %v", err)
+	}
+}
+
+func TestApprovalGateFailsClosedForRevokedUnknownOrIncompleteApproval(t *testing.T) {
+	s, db, now := newTestStore(t)
+	ctx := context.Background()
+	for _, status := range []string{"revoked", "canceled", "unknown"} {
+		a := testApproval("appr_"+status, "alice", "run_"+status, "op_"+status, now)
+		if _, err := s.CreateApproval(ctx, a); err != nil {
+			t.Fatalf("create %s: %v", status, err)
+		}
+		if _, err := s.DecideApproval(ctx, "alice", a.ID, "approve", "idem-"+status); err != nil {
+			t.Fatalf("approve %s: %v", status, err)
+		}
+		// Simulate an execution-time revocation: the row keeps its approved
+		// binding fields and digest, but its status no longer authorizes.
+		if _, err := db.ExecContext(ctx, `UPDATE agent_approvals SET status=? WHERE id=?`, status, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CheckApproval(ctx, "alice", a.ID, a.BindingDigest, now); !errors.Is(err, ErrApprovalDenied) {
+			t.Fatalf("status %q gate = %v, want ErrApprovalDenied", status, err)
+		}
+	}
+	// An approved row without a decision timestamp is not a valid approval.
+	a := testApproval("appr_no_decided_at", "alice", "run_nd", "op_nd", now)
+	if _, err := s.CreateApproval(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DecideApproval(ctx, "alice", a.ID, "approve", "idem-no-decided"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE agent_approvals SET decided_at=NULL WHERE id=?`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CheckApproval(ctx, "alice", a.ID, a.BindingDigest, now); !errors.Is(err, ErrApprovalMismatch) {
+		t.Fatalf("approved row without decided_at = %v, want ErrApprovalMismatch", err)
+	}
+}
+
+func TestReceiptSameKeyRejectsChangedToolIdentityAndTerminalTransitionIsExclusive(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	intent := Receipt{
+		OperationKey: "opkey-identity", OwnerUserID: "alice", RunID: "run_identity", CallID: "call_identity",
+		ToolName: "canvas.node.set", ToolVersion: 1, RequestDigest: "dd-identity", IntentJSON: `{}`,
+	}
+	if _, created, err := s.BeginReceipt(ctx, intent); err != nil || !created {
+		t.Fatalf("BeginReceipt: created=%v err=%v", created, err)
+	}
+	for name, mutate := range map[string]func(*Receipt){
+		"tool name":    func(r *Receipt) { r.ToolName = "canvas.node.delete" },
+		"tool version": func(r *Receipt) { r.ToolVersion = 2 },
+		"run":          func(r *Receipt) { r.RunID = "run_other" },
+		"call":         func(r *Receipt) { r.CallID = "call_other" },
+		"args digest":  func(r *Receipt) { r.RequestDigest = "dd-other" },
+	} {
+		changed := intent
+		mutate(&changed)
+		if _, _, err := s.BeginReceipt(ctx, changed); !errors.Is(err, ErrConflict) {
+			t.Errorf("%s change on same operation key = %v, want ErrConflict", name, err)
+		}
+	}
+	// Concurrent terminal writers: exactly one terminal outcome may win.
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make([]error, 2)
+	for i, write := range []func() error{
+		func() error {
+			_, err := s.CompleteReceipt(ctx, "alice", intent.OperationKey, `{"call_id":"call_identity","status":"ok"}`)
+			return err
+		},
+		func() error {
+			_, err := s.FailReceipt(ctx, "alice", intent.OperationKey, `{"call_id":"call_identity","status":"error"}`)
+			return err
+		},
+	} {
+		wg.Add(1)
+		go func(i int, write func() error) {
+			defer wg.Done()
+			<-start
+			errs[i] = write()
+		}(i, write)
+	}
+	close(start)
+	wg.Wait()
+	wins, conflicts := 0, 0
+	for _, err := range errs {
+		if err == nil {
+			wins++
+		} else if errors.Is(err, ErrConflict) {
+			conflicts++
+		} else {
+			t.Fatalf("terminal race error = %v", err)
+		}
+	}
+	if wins != 1 || conflicts != 1 {
+		t.Fatalf("terminal race wins=%d conflicts=%d", wins, conflicts)
+	}
+	got, err := s.GetReceipt(ctx, "alice", intent.OperationKey)
+	if err != nil || (got.Status != "succeeded" && got.Status != "failed") {
+		t.Fatalf("terminal receipt = %+v err=%v", got, err)
 	}
 }

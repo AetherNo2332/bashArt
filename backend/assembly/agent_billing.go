@@ -4,17 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"bashart/backend/capability/agent/surface/workerhttp"
+	"bashart/backend/capability/assets"
 	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/channeladmin"
 	"bashart/backend/capability/identity"
 	"bashart/backend/capability/protocol"
 	protocolapi "bashart/backend/capability/protocol/api"
 	"bashart/backend/capability/provider"
+	textadapter "bashart/backend/capability/provider/text"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/foundation/agentprotocol"
@@ -24,6 +27,24 @@ const (
 	agentModelStepLeaseTTL    = 10 * time.Minute
 	agentModelStepExecTimeout = 5 * time.Minute
 	agentModelStepPoll        = 100 * time.Millisecond
+
+	// agentModelStepFailureTimeout bounds the detached write that records a
+	// terminal failure after the executor deadline has already expired. Without
+	// it a timed-out transport error could leave the task running and
+	// re-claimable, letting another worker call a provider that may already
+	// have executed.
+	agentModelStepFailureTimeout = 10 * time.Second
+	// agentModelStepCompletionAttempts bounds the CompleteClaimed retry loop. A
+	// failure after Billing settled is safe to retry: CompleteClaimed converges
+	// an already-settled order to the same task result without settling again.
+	agentModelStepCompletionAttempts = 3
+	agentModelStepRetryDelay         = 25 * time.Millisecond
+
+	// canonicalModelContentMarker mirrors agent/src/worker/content.ts and
+	// provider/text/internal/agent.go. It is only used to fail closed when a
+	// non-agent text adapter would otherwise receive a canonical envelope as
+	// literal prompt text.
+	canonicalModelContentMarker = "\u0001bashart/content/v1\u0001"
 )
 
 // agentModelStepRunner is the real Go model port: it uses the existing Task
@@ -38,19 +59,24 @@ type agentModelStepRunner struct {
 	protocol    *protocol.Module
 	channels    *channeladmin.Module
 	identity    *identity.Module
+	assets      *assets.Module
 	leaseTTL    time.Duration
 	execTimeout time.Duration
 	pollEvery   time.Duration
+
+	// completeClaimed is a test seam for injecting a transient Task terminal
+	// write failure after Billing settled. Nil uses the real Task module.
+	completeClaimed func(ctx context.Context, lease taskapi.Lease, completion taskapi.Completion) error
 }
 
 func newAgentModelStepRunner(w *Workbench) (*agentModelStepRunner, error) {
 	if w == nil || w.Task == nil || w.Provider == nil || w.Protocol == nil || w.ChannelAdmin == nil ||
-		w.Slice1 == nil || w.Slice1.Identity == nil {
-		return nil, errors.New("assembly: agent model-step runner requires Task, Identity, Provider, Protocol and ChannelAdmin")
+		w.Slice1 == nil || w.Slice1.Identity == nil || w.Slice1.Assets == nil {
+		return nil, errors.New("assembly: agent model-step runner requires Task, Identity, Assets, Provider, Protocol and ChannelAdmin")
 	}
 	return &agentModelStepRunner{
 		tasks: w.Task, provider: w.Provider, protocol: w.Protocol,
-		channels: w.ChannelAdmin, identity: w.Slice1.Identity,
+		channels: w.ChannelAdmin, identity: w.Slice1.Identity, assets: w.Slice1.Assets,
 		leaseTTL: agentModelStepLeaseTTL, execTimeout: agentModelStepExecTimeout, pollEvery: agentModelStepPoll,
 	}, nil
 }
@@ -127,7 +153,7 @@ func (r *agentModelStepRunner) ModelStep(ctx context.Context, in workerhttp.Mode
 		}
 		claim, claimErr := r.tasks.ClaimScoped(execCtx, "agent", "agent.model_step", "agent_model_step", workerID, r.leaseTTL)
 		if claimErr == nil {
-			if err := r.executeClaimedModelStep(execCtx, claim); err != nil {
+			if err := r.executeClaimedModelStep(execCtx, taskPrincipal, claim); err != nil {
 				return workerhttp.ModelStepOutput{}, modelStepRuntimeError(err)
 			}
 			continue
@@ -158,6 +184,10 @@ func modelStepSubmitError(err error) error {
 }
 
 func modelStepRuntimeError(err error) error {
+	var frameErr *workerhttp.FrameError
+	if errors.As(err, &frameErr) {
+		return frameErr
+	}
 	switch {
 	case errors.Is(err, taskapi.ErrLeaseLost), errors.Is(err, taskapi.ErrLeaseInvalid):
 		return &workerhttp.FrameError{Code: agentprotocol.CodeLeaseLost, Message: "model-step task lease was lost"}
@@ -220,7 +250,7 @@ type modelStepPlanObject struct {
 // claim returned. It never invents a success: provider/protocol failure marks
 // the task failed through Task, and only a real provider text response with
 // measured usage is completed and settled.
-func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, claim taskapi.Claim) error {
+func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, principal taskapi.Principal, claim taskapi.Claim) error {
 	lease, err := r.tasks.FenceClaimed(ctx, claim.Task.TaskID, claim.Lease.WorkerID)
 	if err != nil {
 		return err
@@ -230,10 +260,13 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, clai
 		return err
 	}
 	if lease.CancelRequested {
-		return r.tasks.FailClaimed(ctx, lease, "canceled", "canceled by owner")
+		if err := r.failModelStep(ctx, lease, "canceled", "canceled by owner"); err != nil {
+			return err
+		}
+		return &workerhttp.FrameError{Code: agentprotocol.CodeCanceled, Message: "model-step was canceled by the owner"}
 	}
 	if claim.Task.Capability != "agent.model_step" || claim.Task.TaskType != "agent_model_step" {
-		return r.tasks.FailClaimed(ctx, lease, "failed", "claim is not an agent.model_step task")
+		return r.failMalformedModelStep(ctx, lease, "claim is not an agent.model_step task")
 	}
 	var input modelStepInputSnapshot
 	var request modelStepRequestObject
@@ -241,19 +274,19 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, clai
 	if err := json.Unmarshal([]byte(claim.Task.InputJSON), &input); err != nil ||
 		json.Unmarshal(input.Request, &request) != nil ||
 		json.Unmarshal([]byte(claim.Task.PlanJSON), &plan) != nil {
-		return r.tasks.FailClaimed(ctx, lease, "failed", "frozen model-step input or plan is malformed")
+		return r.failMalformedModelStep(ctx, lease, "frozen model-step input or plan is malformed")
 	}
 	if plan.Capability != "agent.model_step" || strings.TrimSpace(plan.Protocol) == "" || strings.TrimSpace(plan.Model) == "" ||
 		len(request.Messages) == 0 || request.MaxOutputTokens < 1 {
-		return r.tasks.FailClaimed(ctx, lease, "failed", "frozen model-step plan is incomplete")
+		return r.failMalformedModelStep(ctx, lease, "frozen model-step plan is incomplete")
 	}
 	adapter, ok := r.protocol.Resolve(plan.Protocol)
 	if !ok {
-		return r.tasks.FailClaimed(ctx, lease, "failed", "provider protocol adapter is unavailable")
+		return r.failMalformedModelStep(ctx, lease, "provider protocol adapter is unavailable")
 	}
 	credentials, err := r.channels.Credentials(ctx, claim.Task.ChannelID)
 	if err != nil || strings.TrimSpace(credentials.BaseURL) == "" {
-		return r.tasks.FailClaimed(ctx, lease, "failed", "provider channel credentials are unavailable")
+		return r.failMalformedModelStep(ctx, lease, "provider channel credentials are unavailable")
 	}
 	extraHeaders := map[string]string{}
 	if strings.TrimSpace(credentials.APIKey) != "" {
@@ -261,8 +294,41 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, clai
 	}
 	for _, message := range request.Messages {
 		if strings.TrimSpace(message.Role) == "" || strings.TrimSpace(message.Content) == "" {
-			return r.tasks.FailClaimed(ctx, lease, "failed", "model-step message is incomplete")
+			return r.failMalformedModelStep(ctx, lease, "model-step message is incomplete")
 		}
+	}
+
+	// A previous attempt may have settled the billing order and then lost the
+	// task result (process death, persistent terminal-write failure, expired
+	// lease). The provider already ran and was charged once; calling it again
+	// could double-call and cannot settle a different actual. Fail closed with
+	// provider evidence instead of re-executing or auto-refunding.
+	if snap, snapErr := r.tasks.Snapshot(ctx, principal, claim.Task.TaskID); snapErr != nil {
+		return snapErr
+	} else if snap.Billing.Status == "settled" {
+		if err := r.failModelStepWithEvidence(ctx, lease, taskapi.Completion{
+			Status:            "failed",
+			Error:             "model-step result was lost after billing settlement; the step was not re-executed",
+			ProviderSucceeded: true, ResultPersistenceFailed: true,
+		}); err != nil {
+			return err
+		}
+		return &workerhttp.FrameError{Code: agentprotocol.CodeInternal,
+			Message: "model-step result was lost after billing settlement; the step was not re-executed"}
+	}
+	// A reclaimed task (Attempts > 1) or one carrying a provider request id
+	// means an earlier execution may already have dispatched the upstream
+	// request. Text protocols are synchronous one-shot calls: they expose no
+	// request id/poll endpoint to establish whether the provider executed, so
+	// an unknown outcome over a prior attempt cannot be reconciled. Fail closed
+	// instead of dispatching again; never retry, settle or invent a result.
+	if claim.Task.Attempts > 1 || strings.TrimSpace(claim.Task.ProviderRequestID) != "" {
+		if err := r.failModelStep(ctx, lease, "failed",
+			"model-step task was reclaimed after an earlier dispatch attempt; the provider outcome is unknown and the step was not re-executed"); err != nil {
+			return err
+		}
+		return &workerhttp.FrameError{Code: agentprotocol.CodeInternal,
+			Message: "model-step task was reclaimed; unknown provider outcome was not retried"}
 	}
 	var (
 		text, reasoning string
@@ -272,24 +338,60 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, clai
 	if agentAdapter, ok := adapter.(protocolapi.AgentAdapter); ok {
 		var requestMap map[string]any
 		if err := json.Unmarshal(input.Request, &requestMap); err != nil || requestMap == nil {
-			return r.tasks.FailClaimed(ctx, lease, "failed", "frozen model-step request is malformed")
+			return r.failMalformedModelStep(ctx, lease, "frozen model-step request is malformed")
 		}
-		agentSpec, err := agentAdapter.BuildAgent(ctx, protocolapi.AgentRequestContext{
+		agentContext := protocolapi.AgentRequestContext{
 			BaseURL: credentials.BaseURL, Model: plan.Model, Request: requestMap,
-		})
-		if err != nil {
-			return r.tasks.FailClaimed(ctx, lease, "failed", "provider agent request is unsupported")
 		}
+		var agentSpec protocolapi.RequestSpec
+		if assetAdapter, ok := adapter.(textadapter.AssetAgentAdapter); ok {
+			// Ownership comes from the durable Task claim, never from the model
+			// request. The resolver pins the requested asset version and signs a
+			// read URL only for the run owner; no URL enters the frozen request,
+			// Task input, fingerprint, prompt text or error.
+			agentSpec, err = assetAdapter.BuildAgentWithAssets(ctx, agentContext, r.textAssetResolver(claim.Task.UserID))
+		} else {
+			agentSpec, err = agentAdapter.BuildAgent(ctx, agentContext)
+		}
+		if err != nil {
+			return r.failMalformedModelStep(ctx, lease, "model-step request is invalid or its asset content is not authorized")
+		}
+		// Text agent protocol adapters are synchronous one-shot HTTP calls:
+		// BuildAgent emits stream:false, AgentResult has no provider request id
+		// and the text adapters expose no poll/cancel endpoint
+		// (Metadata.DetachedPolling and IdempotentCreate are false). There is
+		// therefore no safe probe that could learn whether the upstream executed
+		// after a transport error. Fail closed: never auto-retry an unknown
+		// outcome, never settle or report success. The terminal failure is
+		// written under a detached bounded context so a timed-out executor
+		// cannot leave the task running and re-claimable.
+		//
+		// Residual limitation: if the provider accepted the call and even this
+		// failure write cannot be persisted (process death or store outage),
+		// the lease eventually expires. A later reclaim is refused before any
+		// dispatch by the reclaimed-attempt guard (Attempts > 1) and failed with
+		// an unknown-outcome record rather than calling the provider twice. A
+		// crash before the first dispatch is conservatively failed the same way.
 		wire, err := r.provider.ExecuteProtocol(ctx, credentials.BaseURL, agentSpec, extraHeaders)
 		if err != nil {
-			return r.tasks.FailClaimed(ctx, lease, "failed", "provider model request failed")
+			if failErr := r.failModelStep(ctx, lease, "failed",
+				"provider model request failed or its outcome is unknown; the step was not retried"); failErr != nil {
+				return failErr
+			}
+			return &workerhttp.FrameError{Code: agentprotocol.CodeInternal,
+				Message: "model-step provider outcome is unknown; the step was failed without retry"}
 		}
 		parsed, err := agentAdapter.ParseAgent(ctx, wire.Body)
 		if err != nil {
-			return r.tasks.FailClaimed(ctx, lease, "failed", "provider model response was invalid")
+			return r.failMalformedModelStep(ctx, lease, "provider model response was invalid")
 		}
 		text, reasoning, toolCalls, rawUsage = parsed.Text, parsed.Reasoning, parsed.ToolCalls, parsed.Usage
 	} else {
+		for _, message := range request.Messages {
+			if strings.HasPrefix(message.Content, canonicalModelContentMarker) {
+				return r.failMalformedModelStep(ctx, lease, "text protocol adapter cannot carry canonical content or asset references")
+			}
+		}
 		genRequest := protocolapi.GenerationRequest{
 			Capability: protocolapi.Capability("text"), Model: plan.Model, Operation: "text",
 			Instructions: request.System, Extra: map[string]any{"max_tokens": request.MaxOutputTokens},
@@ -299,28 +401,42 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, clai
 		}
 		createSpec, err := adapter.BuildCreate(ctx, protocolapi.RequestContext{BaseURL: credentials.BaseURL, Request: genRequest})
 		if err != nil {
-			return r.tasks.FailClaimed(ctx, lease, "failed", "provider create request is unsupported")
+			return r.failMalformedModelStep(ctx, lease, "provider create request is unsupported")
 		}
 		wire, err := r.provider.ExecuteProtocol(ctx, credentials.BaseURL, createSpec, extraHeaders)
 		if err != nil {
-			return r.tasks.FailClaimed(ctx, lease, "failed", "provider model request failed")
+			if failErr := r.failModelStep(ctx, lease, "failed",
+				"provider model request failed or its outcome is unknown; the step was not retried"); failErr != nil {
+				return failErr
+			}
+			return &workerhttp.FrameError{Code: agentprotocol.CodeInternal,
+				Message: "model-step provider outcome is unknown; the step was failed without retry"}
 		}
 		created, err := parseCreate(ctx, adapter, genRequest, wire.Body)
 		if err != nil {
-			return r.tasks.FailClaimed(ctx, lease, "failed", "provider model response was invalid")
+			return r.failMalformedModelStep(ctx, lease, "provider model response was invalid")
 		}
 		status := strings.ToLower(strings.TrimSpace(string(created.Status)))
 		switch status {
 		case "failed", "cancelled", "canceled":
-			return r.tasks.FailClaimed(ctx, lease, "failed", "provider reported the model step as failed")
+			if err := r.failModelStep(ctx, lease, "failed", "provider reported the model step as failed"); err != nil {
+				return err
+			}
+			return &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "provider reported the model step as failed"}
 		case "succeeded":
 		default:
-			return r.tasks.FailClaimed(ctx, lease, "failed", "text provider returned an unsupported asynchronous status")
+			if err := r.failModelStep(ctx, lease, "failed", "text provider returned an unsupported asynchronous status"); err != nil {
+				return err
+			}
+			return &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "text provider returned an unsupported asynchronous status"}
 		}
 		if created.Result == nil {
-			return r.tasks.FailClaimedWithEvidence(ctx, lease, taskapi.Completion{
+			if err := r.failModelStepWithEvidence(ctx, lease, taskapi.Completion{
 				Status: "failed", Error: "provider returned success without a text result", ProviderSucceeded: true,
-			})
+			}); err != nil {
+				return err
+			}
+			return &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "provider returned success without a text result"}
 		}
 		text, reasoning, rawUsage = created.Result.Text, created.Result.Reasoning, created.Result.Usage
 	}
@@ -340,28 +456,213 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, clai
 	stored.Usage.CacheWriteTokens = usage.CacheWriteTokens
 	body, err := json.Marshal(stored)
 	if err != nil {
-		return r.tasks.FailClaimedWithEvidence(ctx, lease, taskapi.Completion{
+		if failErr := r.failModelStepWithEvidence(ctx, lease, taskapi.Completion{
 			Status: "failed", Error: "model-step result could not be persisted", ProviderSucceeded: true, ResultPersistenceFailed: true,
-		})
+		}); failErr != nil {
+			return failErr
+		}
+		return &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "model-step result could not be persisted"}
 	}
 	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
-		lastErr = r.tasks.CompleteClaimed(ctx, lease, taskapi.Completion{
+	for attempt := 0; attempt < agentModelStepCompletionAttempts; attempt++ {
+		lastErr = r.completeModelStep(ctx, lease, taskapi.Completion{
 			Status: "succeeded", ResultJSON: string(body), Usage: usage,
 		})
 		if lastErr == nil {
 			return nil
 		}
+		if errors.Is(lastErr, taskapi.ErrLeaseLost) || errors.Is(lastErr, taskapi.ErrLeaseInvalid) {
+			return lastErr
+		}
+		if attempt == agentModelStepCompletionAttempts-1 {
+			break
+		}
 		// CompleteClaimed already converges an order that Billing settled
 		// before a lost task write; a small retry also resolves a transient
-		// state write while the same fenced lease is still live.
+		// state write while the same fenced lease is still live. Refresh the
+		// fence first: a retry after Billing settlement must stay attributable to
+		// this worker and converge the same order and same result body without
+		// charging again.
+		renewed, renewErr := r.tasks.RenewClaimed(ctx, lease, r.leaseTTL)
+		if renewErr != nil {
+			if errors.Is(renewErr, taskapi.ErrLeaseLost) || errors.Is(renewErr, taskapi.ErrLeaseInvalid) {
+				return renewErr
+			}
+			return errors.Join(lastErr, renewErr)
+		}
+		lease = renewed
 		select {
 		case <-ctx.Done():
 			return lastErr
-		case <-time.After(25 * time.Millisecond):
+		case <-time.After(agentModelStepRetryDelay):
+		}
+	}
+	return r.failUnpersistedModelStep(ctx, principal, lease, lastErr)
+}
+
+func (r *agentModelStepRunner) completeModelStep(ctx context.Context, lease taskapi.Lease, completion taskapi.Completion) error {
+	if r.completeClaimed != nil {
+		return r.completeClaimed(ctx, lease, completion)
+	}
+	return r.tasks.CompleteClaimed(ctx, lease, completion)
+}
+
+// textAssetResolver authorizes one pinned canonical asset part for the durable
+// task owner through the Assets public API. The model request and the worker
+// never supply the owner, a URL or a version replacement: Pin checks ownership
+// and the exact version, Get checks the catalog kind, Resource checks resource
+// ownership and ResolveURL signs a short-lived read URL for that owner only.
+func (r *agentModelStepRunner) textAssetResolver(ownerUserID string) textadapter.AssetResolver {
+	return func(ctx context.Context, ref, version, kind string) (textadapter.ResolvedAsset, error) {
+		if r == nil || r.assets == nil || strings.TrimSpace(ownerUserID) == "" {
+			return textadapter.ResolvedAsset{}, errors.New("model-step asset resolver is not wired")
+		}
+		assetID := strings.TrimSpace(ref)
+		pinnedVersion, ok := parsePinnedAssetVersion(version)
+		if !ok || assetID == "" || !modelStepAssetKind(kind) {
+			return textadapter.ResolvedAsset{}, errors.New("model-step asset reference is invalid")
+		}
+		pinned, err := r.assets.Pin(ctx, ownerUserID, assetID, pinnedVersion)
+		if err != nil {
+			return textadapter.ResolvedAsset{}, errors.New("model-step asset version is not available to the run owner")
+		}
+		if pinned.ID == "" || pinned.AssetID != assetID || pinned.Version != pinnedVersion ||
+			strings.TrimSpace(pinned.ResourceID) == "" {
+			return textadapter.ResolvedAsset{}, errors.New("model-step asset version does not match the pinned reference")
+		}
+		asset, err := r.assets.Get(ctx, ownerUserID, assetID)
+		if err != nil || asset.ID != assetID || asset.OwnerUserID != ownerUserID || !strings.EqualFold(asset.Kind, kind) {
+			return textadapter.ResolvedAsset{}, errors.New("model-step asset is not owned by the run owner or has a different kind")
+		}
+		resource, err := r.assets.Resource(ctx, ownerUserID, pinned.ResourceID)
+		if err != nil || resource.ID != pinned.ResourceID || resource.UserID != ownerUserID ||
+			!strings.EqualFold(strings.TrimSpace(resource.Kind), kind) {
+			return textadapter.ResolvedAsset{}, errors.New("model-step asset resource is not owned by the run owner or has a different kind")
+		}
+		resolved, err := r.assets.ResolveURL(ctx, ownerUserID, resource.ID, "file")
+		if err != nil || strings.TrimSpace(resolved.URL) == "" {
+			return textadapter.ResolvedAsset{}, errors.New("model-step asset read URL is unavailable")
+		}
+		return textadapter.ResolvedAsset{URL: resolved.URL}, nil
+	}
+}
+
+// parsePinnedAssetVersion accepts the decimal version or its documented "vN"
+// form; anything else is refused before any Assets lookup.
+func parsePinnedAssetVersion(raw string) (int32, bool) {
+	value := strings.TrimSpace(raw)
+	if strings.HasPrefix(value, "v") || strings.HasPrefix(value, "V") {
+		value = value[1:]
+	}
+	if value == "" {
+		return 0, false
+	}
+	parsed, err := strconv.ParseInt(value, 10, 32)
+	if err != nil || parsed <= 0 {
+		return 0, false
+	}
+	return int32(parsed), true
+}
+
+func modelStepAssetKind(kind string) bool {
+	switch kind {
+	case "image", "video", "audio", "file":
+		return true
+	}
+	return false
+}
+
+// failModelStep records one terminal failed/canceled task with a bounded
+// context detached from the executor deadline, so a timed-out transport error
+// cannot leave the task running and re-claimable. A lease loss is returned
+// unchanged instead of retrying a write this worker no longer owns.
+func (r *agentModelStepRunner) failModelStep(ctx context.Context, lease taskapi.Lease, status, reason string) error {
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentModelStepFailureTimeout)
+	defer cancel()
+	var lastErr error
+	for attempt := 0; attempt < agentModelStepCompletionAttempts; attempt++ {
+		lastErr = r.tasks.FailClaimed(persistCtx, lease, status, reason)
+		if lastErr == nil {
+			return nil
+		}
+		if errors.Is(lastErr, taskapi.ErrLeaseLost) || errors.Is(lastErr, taskapi.ErrLeaseInvalid) ||
+			persistCtx.Err() != nil || attempt == agentModelStepCompletionAttempts-1 {
+			return lastErr
+		}
+		select {
+		case <-persistCtx.Done():
+			return lastErr
+		case <-time.After(agentModelStepRetryDelay):
 		}
 	}
 	return lastErr
+}
+
+// failMalformedModelStep persists a terminal failure for a request/protocol
+// problem before any provider call and returns a stop error.
+func (r *agentModelStepRunner) failMalformedModelStep(ctx context.Context, lease taskapi.Lease, reason string) error {
+	if err := r.failModelStep(ctx, lease, "failed", reason); err != nil {
+		return err
+	}
+	return &workerhttp.FrameError{Code: agentprotocol.CodeInvalidValue,
+		Message: "model-step request or provider protocol is invalid"}
+}
+
+// failModelStepWithEvidence writes a failure carrying provider evidence under a
+// detached bounded context. Billing reads this evidence so a provider success
+// is not auto-refunded after the result could not be persisted.
+func (r *agentModelStepRunner) failModelStepWithEvidence(ctx context.Context, lease taskapi.Lease, completion taskapi.Completion) error {
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentModelStepFailureTimeout)
+	defer cancel()
+	var lastErr error
+	for attempt := 0; attempt < agentModelStepCompletionAttempts; attempt++ {
+		lastErr = r.tasks.FailClaimedWithEvidence(persistCtx, lease, completion)
+		if lastErr == nil {
+			return nil
+		}
+		if errors.Is(lastErr, taskapi.ErrLeaseLost) || errors.Is(lastErr, taskapi.ErrLeaseInvalid) ||
+			persistCtx.Err() != nil || attempt == agentModelStepCompletionAttempts-1 {
+			return lastErr
+		}
+		select {
+		case <-persistCtx.Done():
+			return lastErr
+		case <-time.After(agentModelStepRetryDelay):
+		}
+	}
+	return lastErr
+}
+
+// failUnpersistedModelStep runs after all CompleteClaimed attempts failed even
+// though the provider returned a real result. It first checks whether the task
+// actually became terminal (a committed write whose reply was lost), then fails
+// closed with provider evidence so the settled charge stands and the provider
+// is never called again for this step. The result body is lost; only a failed
+// task with evidence is recorded, never an invented success.
+func (r *agentModelStepRunner) failUnpersistedModelStep(ctx context.Context, principal taskapi.Principal, lease taskapi.Lease, lastErr error) error {
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentModelStepFailureTimeout)
+	defer cancel()
+	if snap, snapErr := r.tasks.Snapshot(persistCtx, principal, lease.TaskID); snapErr == nil {
+		switch snap.Execution.Status {
+		case "succeeded":
+			return nil
+		case "failed", "canceled":
+			return &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "model-step task ended without a persisted result"}
+		}
+	}
+	completion := taskapi.Completion{
+		Status:            "failed",
+		Error:             "model-step result could not be persisted after the provider succeeded; the step was not re-executed",
+		ProviderSucceeded: true, ResultPersistenceFailed: true,
+	}
+	if err := r.failModelStepWithEvidence(ctx, lease, completion); err != nil {
+		if snap, snapErr := r.tasks.Snapshot(persistCtx, principal, lease.TaskID); snapErr == nil && snap.Execution.Status == "succeeded" {
+			return nil
+		}
+		return errors.Join(lastErr, err)
+	}
+	return &workerhttp.FrameError{Code: agentprotocol.CodeInternal,
+		Message: "model-step result could not be persisted after the provider succeeded; the step failed without re-execution"}
 }
 
 // providerUsage converts the provider-neutral usage map into Task's four token

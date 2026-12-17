@@ -89,7 +89,7 @@ func (s *S) BeginReceipt(ctx context.Context, in Receipt) (Receipt, bool, error)
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		existing, err := s.getReceiptQuery(ctx, txn, in.OwnerUserID, in.OperationKey)
 		if err == nil {
-			if existing.RequestDigest != in.RequestDigest || existing.RunID != in.RunID || existing.CallID != in.CallID {
+			if !sameReceiptRequest(existing, in) {
 				return fmt.Errorf("%w: receipt operation key reused for a different request", ErrConflict)
 			}
 			out = existing
@@ -139,7 +139,7 @@ func (s *S) BeginReceipt(ctx context.Context, in Receipt) (Receipt, bool, error)
 		// A concurrent BeginReceipt with the same operation key may have won:
 		// read the durable row and answer as its idempotent replay.
 		if existing, gerr := s.GetReceipt(ctx, in.OwnerUserID, in.OperationKey); gerr == nil {
-			if existing.RequestDigest != in.RequestDigest || existing.RunID != in.RunID || existing.CallID != in.CallID {
+			if !sameReceiptRequest(existing, in) {
 				return Receipt{}, false, fmt.Errorf("%w: receipt operation key reused for a different request", ErrConflict)
 			}
 			return existing, false, nil
@@ -152,6 +152,14 @@ func (s *S) BeginReceipt(ctx context.Context, in Receipt) (Receipt, bool, error)
 		return r, true, err
 	}
 	return out, false, nil
+}
+
+// sameReceiptRequest reports whether an existing receipt was minted for the
+// exact same request identity: owner, run, call, tool version and args digest.
+func sameReceiptRequest(existing, in Receipt) bool {
+	return existing.OwnerUserID == in.OwnerUserID && existing.RunID == in.RunID &&
+		existing.CallID == in.CallID && existing.ToolName == in.ToolName &&
+		existing.ToolVersion == in.ToolVersion && existing.RequestDigest == in.RequestDigest
 }
 
 // CompleteReceipt stores the owner-domain result for an intent row. A repeated

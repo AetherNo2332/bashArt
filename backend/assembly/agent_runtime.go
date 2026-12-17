@@ -26,6 +26,11 @@ type AgentRuntime struct {
 	Send        *agenthttp.SendService
 	HTTP        *agenthttp.Handler
 	Definitions agentapi.DefinitionResolver
+	// ModelSteps is the runtime model-step port handed to the worker control
+	// service. It wraps the real Task/Billing/provider runner with the
+	// platform's read-only context providers so context reaches every model
+	// step before any upstream call is quoted or made.
+	ModelSteps workerhttp.ModelStepRunner
 }
 
 // AttachAgent builds the S4 agent runtime on the platform's existing DB, Task
@@ -58,6 +63,14 @@ func AttachAgent(p *Platform, deps PlatformDeps, authenticate func(ctx context.C
 	if err != nil {
 		return nil, fmt.Errorf("assembly: agent model-step runner: %w", err)
 	}
+	contextProviders := p.AgentContextProviders()
+	if len(contextProviders) == 0 {
+		return nil, errors.New("assembly: AttachAgent requires the assembled agent context providers")
+	}
+	contextSteps, err := newAgentContextStepRunner(modelSteps, st, contextProviders, sd.Now)
+	if err != nil {
+		return nil, fmt.Errorf("assembly: agent context-step runner: %w", err)
+	}
 	catalog := p.AgentToolCatalog()
 	if catalog == nil {
 		return nil, errors.New("assembly: AttachAgent requires the assembled agent tool catalog")
@@ -67,7 +80,7 @@ func AttachAgent(p *Platform, deps PlatformDeps, authenticate func(ctx context.C
 		return nil, fmt.Errorf("assembly: agent tool runner: %w", err)
 	}
 	control, err := workerhttp.NewStoreControl(workerhttp.StoreControlDeps{
-		Store: st, Leases: leases, LeaseTTL: 2 * time.Minute, ModelSteps: modelSteps, Tools: toolRunner,
+		Store: st, Leases: leases, LeaseTTL: 2 * time.Minute, ModelSteps: contextSteps, Tools: toolRunner,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("assembly: agent control: %w", err)
@@ -102,7 +115,7 @@ func AttachAgent(p *Platform, deps PlatformDeps, authenticate func(ctx context.C
 		return nil, fmt.Errorf("assembly: agent dispatcher: %w", err)
 	}
 	return &AgentRuntime{Store: st, Leases: leases, Handler: handler, Dispatcher: dispatcher,
-		Send: send, HTTP: managementHandler, Definitions: definitions}, nil
+		Send: send, HTTP: managementHandler, Definitions: definitions, ModelSteps: contextSteps}, nil
 }
 
 func agentCallerResolver(auth *identity.Module) func(*nethttp.Request) (dto.Caller, error) {

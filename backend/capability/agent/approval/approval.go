@@ -6,6 +6,7 @@
 package approval
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -22,6 +23,49 @@ var (
 	ErrDenied   = errors.New("agent/approval: call was denied")
 	ErrExpired  = errors.New("agent/approval: approval has expired")
 )
+
+// PolicyDecision is the explicit outcome a by_policy rule returns for one
+// frozen call.
+type PolicyDecision string
+
+const (
+	// PolicyAllow lets this exact call execute without a human approval.
+	PolicyAllow PolicyDecision = "allow"
+	// PolicyRequireApproval asks for a durable, exactly bound approval row.
+	PolicyRequireApproval PolicyDecision = "require_approval"
+	// PolicyDeny refuses the call; nothing is dispatched and no approval row
+	// is created.
+	PolicyDeny PolicyDecision = "deny"
+)
+
+// Tool-batch decision values shared with the worker protocol.
+const (
+	DecisionExecute         = "execute"
+	DecisionPendingApproval = "pending_approval"
+	DecisionDenied          = "denied"
+)
+
+// PolicyRequest is everything a by_policy rule may decide over: the trusted,
+// complete call binding and the frozen tool's write flag. Model input reaches
+// it only through the already canonicalised CallDigest.
+type PolicyRequest struct {
+	Binding Binding
+	Write   bool
+}
+
+// Policy is the fail-closed by_policy port. Assembly injects it through Deps;
+// there is no global policy. A nil Policy never allows a by_policy call: the
+// executor falls back to an explicit human approval. An error, panic or
+// unknown decision is treated as a denial.
+type Policy interface {
+	Decide(ctx context.Context, req PolicyRequest) (PolicyDecision, error)
+}
+
+// ToolClass is the frozen approval declaration of one tool.
+type ToolClass struct {
+	Write    bool
+	Approval string
+}
 
 // Binding is every fact an approval is bound to. A change to any field changes
 // the digest and therefore invalidates every earlier decision.
@@ -49,16 +93,76 @@ type Decision struct {
 	ExpiresAt     time.Time `json:"expires_at"`
 }
 
-// Deps is an explicit empty dependency statement: the rules are pure.
-type Deps struct{}
+// Deps is the complete dependency statement. Policy is the only external rule
+// for by_policy tools; nil means "no by_policy rule is configured", which
+// requires explicit approval rather than silently allowing the call.
+type Deps struct {
+	Policy Policy
+}
 
 // T is the immutable rule set.
-type T struct{}
+type T struct {
+	policy Policy
+}
 
 // New returns the pure approval-binding rule set.
 func New(deps Deps) (*T, error) {
-	_ = deps
-	return &T{}, nil
+	return &T{policy: deps.Policy}, nil
+}
+
+// Classify returns the single fail-closed classification of one frozen tool
+// call. Only a read-only tool declaring approval=none executes without a
+// decision. A write tool without an approval policy is denied even if a
+// corrupted snapshot claims it is harmless. "always" requires an explicit
+// approval regardless of any policy. "by_policy" asks the injected Policy:
+// a missing policy requires explicit approval, an explicit allow executes, and
+// deny, an error, a panic or an unknown answer denies. The second return value
+// is a safe operator-facing reason for denials.
+func (t *T) Classify(ctx context.Context, b Binding, class ToolClass) (string, string) {
+	switch class.Approval {
+	case "none":
+		if class.Write {
+			return DecisionDenied, "write tool requires an approval policy"
+		}
+		return DecisionExecute, ""
+	case "always":
+		return DecisionPendingApproval, ""
+	case "by_policy":
+		if t == nil || t.policy == nil {
+			// Fail closed: no policy source means the user must decide.
+			return DecisionPendingApproval, ""
+		}
+		if _, err := t.Digest(b); err != nil {
+			return DecisionDenied, "approval binding is invalid"
+		}
+		decision, err := t.decidePolicy(ctx, PolicyRequest{Binding: b, Write: class.Write})
+		if err != nil {
+			return DecisionDenied, "approval policy could not decide the call"
+		}
+		switch decision {
+		case PolicyAllow:
+			return DecisionExecute, ""
+		case PolicyRequireApproval:
+			return DecisionPendingApproval, ""
+		case PolicyDeny:
+			return DecisionDenied, "approval policy denied the call"
+		default:
+			return DecisionDenied, "approval policy returned an unknown decision"
+		}
+	default:
+		return DecisionDenied, "tool has an unknown approval policy"
+	}
+}
+
+// decidePolicy isolates the injected policy so a panic fails closed as a
+// denial instead of taking down the worker.
+func (t *T) decidePolicy(ctx context.Context, req PolicyRequest) (decision PolicyDecision, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			decision, err = PolicyDeny, fmt.Errorf("%w: approval policy panicked", ErrInvalid)
+		}
+	}()
+	return t.policy.Decide(ctx, req)
 }
 
 // Digest is the single binding fingerprint. It is deterministic over the

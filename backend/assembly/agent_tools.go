@@ -32,18 +32,46 @@ type agentToolRunner struct {
 	newID     func() (string, error)
 }
 
+// agentToolRunnerDeps is the complete dependency statement of the S4 tool
+// runner. Policy is the assembly-owned by_policy rule; nil means no rule is
+// configured, so every by_policy call requires an explicit approval (fail
+// closed). The old four-argument constructor remains call-site compatible and
+// wires nil Policy.
+type agentToolRunnerDeps struct {
+	Catalog *route.T
+	Store   *store.S
+	Now     func() time.Time
+	NewID   func() (string, error)
+	Policy  approval.Policy
+}
+
 func newAgentToolRunner(catalog *route.T, st *store.S, now func() time.Time, newID func() (string, error)) (*agentToolRunner, error) {
-	if catalog == nil || st == nil || now == nil || newID == nil {
+	return newAgentToolRunnerWithDeps(agentToolRunnerDeps{Catalog: catalog, Store: st, Now: now, NewID: newID})
+}
+
+func newAgentToolRunnerWithDeps(deps agentToolRunnerDeps) (*agentToolRunner, error) {
+	if deps.Catalog == nil || deps.Store == nil || deps.Now == nil || deps.NewID == nil {
 		return nil, errors.New("assembly: agent tool runner requires catalog, store, Now and NewID")
 	}
-	rules, err := approval.New(approval.Deps{})
+	rules, err := approval.New(approval.Deps{Policy: deps.Policy})
 	if err != nil {
 		return nil, err
 	}
-	return &agentToolRunner{catalog: catalog, store: st, approvals: rules, now: now, newID: newID}, nil
+	return &agentToolRunner{catalog: deps.Catalog, store: deps.Store, approvals: rules, now: deps.Now, newID: deps.NewID}, nil
 }
 
 var _ workerhttp.ToolRunner = (*agentToolRunner)(nil)
+
+// toolReconciler is an optional provider capability used only to settle a
+// durable receipt intent whose outcome was not recorded (business success
+// before receipt completion, or a crash in that gap). A provider that can
+// confirm the committed outcome by the stable Call.IdemKey implements it and
+// returns confirmed=true with that result; it must not repeat a side effect.
+// A provider that does not implement it is never re-invoked for an intent: the
+// call stays unknown and the executor stops instead of guessing.
+type toolReconciler interface {
+	Reconcile(ctx context.Context, call toolapi.Call) (result toolapi.Result, confirmed bool, err error)
+}
 
 type frozenToolSpec struct {
 	Name        string          `json:"name"`
@@ -71,6 +99,7 @@ type toolCallState struct {
 	Name          string                 `json:"name"`
 	Args          json.RawMessage        `json:"args"`
 	Decision      string                 `json:"decision"`
+	Reason        string                 `json:"reason,omitempty"`
 	ApprovalID    string                 `json:"approval_id,omitempty"`
 	BindingDigest string                 `json:"binding_digest,omitempty"`
 	ToolVersion   int                    `json:"tool_version"`
@@ -138,9 +167,95 @@ func approvalIDFor(owner, runID, batchID, callID string) string {
 	return "ap_" + hex.EncodeToString(sum[:16])
 }
 
-func operationKeyFor(runID, callID, name string, version int) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%d", runID, callID, name, version)))
+// operationKeyFor is the stable operation id of one logical call: run, model
+// step batch and call id together identify it, so reusing a call id in another
+// step never shares a receipt (design: run + step + call). Retries of the same
+// call inside its batch reuse the same key.
+func operationKeyFor(runID, batchID, callID, name string, version int) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%d", runID, batchID, callID, name, version)))
 	return "op_" + hex.EncodeToString(sum[:20])
+}
+
+// approvalBindingFor rebuilds the trusted binding of one frozen call from the
+// stored runner inputs. Every field comes from the trusted run/snapshot/store
+// path or from the canonicalised call args; no model field is used raw.
+func approvalBindingFor(ownerUserID, runID, batchID string, snapshot *toolRunSnapshot, spec frozenToolSpec, call *toolCallState) approval.Binding {
+	targetKind, targetID := snapshot.Scope.Type, snapshot.Scope.ID
+	if strings.TrimSpace(targetKind) == "" || strings.TrimSpace(targetID) == "" {
+		targetKind, targetID = "agent", ownerUserID
+	}
+	// Recompute the args digest from the canonical stored args instead of
+	// trusting the separately persisted digest: a state row whose args and
+	// digest disagree must not authorize execution.
+	digest := argsDigest(call.Args)
+	return approval.Binding{
+		OwnerUserID: ownerUserID, RunID: runID, OperationID: batchID + ":" + call.CallID,
+		TargetKind: targetKind, TargetID: targetID, DefinitionID: snapshot.DefinitionID,
+		DefinitionVersion: snapshot.DefinitionVersion, ToolName: spec.Name,
+		ToolVersion: spec.Version, CallDigest: digest,
+	}
+}
+
+func toolSpecIn(snapshot *toolRunSnapshot, name string) (frozenToolSpec, bool) {
+	for _, spec := range snapshot.Tools {
+		if spec.Name == name {
+			return spec, true
+		}
+	}
+	return frozenToolSpec{}, false
+}
+
+// approvalMatchesBinding checks every bound field of the durable decision, not
+// only the digest string: a tampered approval row whose stale BindingDigest
+// still matches the call must not authorize execution.
+func approvalMatchesBinding(a store.Approval, b approval.Binding, digest string) bool {
+	return a.BindingDigest == digest && a.OwnerUserID == b.OwnerUserID && a.RunID == b.RunID &&
+		a.OperationID == b.OperationID && a.TargetKind == b.TargetKind && a.TargetID == b.TargetID &&
+		a.DefinitionID == b.DefinitionID && a.DefinitionVersion == b.DefinitionVersion &&
+		a.ToolName == b.ToolName && a.ToolVersion == b.ToolVersion && a.CallDigest == b.CallDigest
+}
+
+// toolapiCallFor is the single trusted call envelope handed to a provider. Its
+// IdemKey is the stable operation id derived from run, call, tool and version.
+func (r *agentToolRunner) toolapiCallFor(in workerhttp.ToolAdvanceInput, snapshot *toolRunSnapshot, call *toolCallState, spec frozenToolSpec, opKey string) toolapi.Call {
+	return toolapi.Call{
+		Name: toolapi.Name(call.Name), Run: toolapi.RunRef{RunID: in.RunID, LeaseID: in.LeaseID, Surface: "agent", ScopeID: snapshot.Scope.ID},
+		Caller: toolapi.PrincipalView{UserID: in.OwnerUserID}, Args: call.Args, IdemKey: opKey,
+	}
+}
+
+func toolResultFromAPI(callID string, result toolapi.Result) workerhttp.ToolResult {
+	out := workerhttp.ToolResult{CallID: callID, Status: "ok"}
+	for _, content := range result.Content {
+		out.Content = append(out.Content, workerhttp.ToolContent{Kind: content.Kind, Text: content.Text, Ref: content.Ref})
+	}
+	for _, cost := range result.Cost {
+		out.Cost = append(out.Cost, workerhttp.ToolCost{Unit: cost.Unit, Amount: cost.Amount, Ledger: cost.Ledger})
+	}
+	return out
+}
+
+// decodeStoredToolResult parses a terminal receipt result and checks its
+// call/status against the receipt state so a corrupt row is never replayed as
+// success.
+func decodeStoredToolResult(receipt store.Receipt, callID string) (workerhttp.ToolResult, error) {
+	var stored workerhttp.ToolResult
+	if err := json.Unmarshal([]byte(receipt.ResultJSON), &stored); err != nil || stored.CallID != callID || stored.Status == "" {
+		return workerhttp.ToolResult{}, errors.New("stored tool receipt is corrupt")
+	}
+	switch receipt.Status {
+	case "succeeded":
+		if stored.Status != "ok" {
+			return workerhttp.ToolResult{}, errors.New("stored tool receipt is corrupt")
+		}
+	case "failed":
+		if stored.Status == "ok" {
+			return workerhttp.ToolResult{}, errors.New("stored tool receipt is corrupt")
+		}
+	default:
+		return workerhttp.ToolResult{}, errors.New("stored tool receipt is not terminal")
+	}
+	return stored, nil
 }
 
 // ToolBatch classifies each model-requested call against the frozen snapshot.
@@ -154,7 +269,8 @@ func (r *agentToolRunner) ToolBatch(ctx context.Context, in workerhttp.ToolBatch
 	}
 	var snapshot toolRunSnapshot
 	if err := json.Unmarshal([]byte(rawSnapshot), &snapshot); err != nil || snapshot.RunID != in.RunID ||
-		snapshot.OwnerUserID != in.OwnerUserID || snapshot.DefinitionVersion < 1 {
+		snapshot.OwnerUserID != in.OwnerUserID || strings.TrimSpace(snapshot.DefinitionID) == "" ||
+		snapshot.DefinitionVersion < 1 {
 		return workerhttp.ToolBatchResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "frozen snapshot is invalid for tool batch"}
 	}
 	if state, ok, err := r.loadState(ctx, in.OwnerUserID, in.RunID, in.BatchID); err != nil {
@@ -183,36 +299,44 @@ func (r *agentToolRunner) ToolBatch(ctx context.Context, in workerhttp.ToolBatch
 		if aerr != nil {
 			return workerhttp.ToolBatchResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeInvalidValue, Message: "tool call args must be a JSON object"}
 		}
-		cs := toolCallState{CallID: call.CallID, Name: call.Name, Args: args, ArgsDigest: argsDigest(args), Decision: "denied"}
+		cs := toolCallState{CallID: call.CallID, Name: call.Name, Args: args, ArgsDigest: argsDigest(args), Decision: approval.DecisionDenied}
 		spec, known := specByName[call.Name]
 		if !known {
+			cs.Reason = "tool is not available in the frozen catalog"
 			state.Calls = append(state.Calls, cs)
 			continue
 		}
 		cs.ToolVersion = spec.Version
-		if _, _, resolveErr := r.catalog.Resolve(toolapi.Name(call.Name), spec.Version); resolveErr != nil {
+		live, _, resolveErr := r.catalog.Resolve(toolapi.Name(call.Name), spec.Version)
+		if resolveErr != nil {
+			cs.Reason = "tool is not available in the frozen catalog"
 			state.Calls = append(state.Calls, cs)
 			continue
 		}
-		if !spec.Write && spec.Approval == "none" {
-			cs.Decision = "execute"
+		// The frozen declaration and the live catalog must agree on the
+		// authority-bearing fields. A divergent snapshot can never downgrade a
+		// write/always tool into a read-only/no-approval call.
+		if live.Write != spec.Write || live.Approval.String() != spec.Approval {
+			cs.Reason = "frozen tool declaration does not match the live catalog"
 			state.Calls = append(state.Calls, cs)
 			continue
 		}
-		targetKind := snapshot.Scope.Type
-		targetID := snapshot.Scope.ID
-		if strings.TrimSpace(targetKind) == "" || strings.TrimSpace(targetID) == "" {
-			targetKind, targetID = "agent", in.OwnerUserID
+		binding := approvalBindingFor(in.OwnerUserID, in.RunID, in.BatchID, &snapshot, spec, &cs)
+		decision, reason := r.approvals.Classify(ctx, binding, approval.ToolClass{Write: spec.Write, Approval: spec.Approval})
+		switch decision {
+		case approval.DecisionExecute:
+			cs.Decision = decision
+			state.Calls = append(state.Calls, cs)
+			continue
+		case approval.DecisionDenied:
+			cs.Decision = decision
+			cs.Reason = reason
+			state.Calls = append(state.Calls, cs)
+			continue
+		case approval.DecisionPendingApproval:
+		default:
+			return workerhttp.ToolBatchResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "approval classification is invalid"}
 		}
-		binding := approval.Binding{
-			OwnerUserID: in.OwnerUserID, RunID: in.RunID, OperationID: in.BatchID + ":" + call.CallID,
-			TargetKind: targetKind, TargetID: targetID, DefinitionID: spec.Name,
-			DefinitionVersion: snapshot.DefinitionVersion, ToolName: spec.Name, ToolVersion: spec.Version,
-			CallDigest: argsDigest(args),
-		}
-		// Approval binding must carry the actual frozen definition id, not a
-		// tool name. Rebuild with the snapshot definition id.
-		binding.DefinitionID = snapshot.DefinitionID
 		digest, derr := r.approvals.Digest(binding)
 		if derr != nil {
 			return workerhttp.ToolBatchResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "approval binding is invalid"}
@@ -224,20 +348,19 @@ func (r *agentToolRunner) ToolBatch(ctx context.Context, in workerhttp.ToolBatch
 		}
 		created, cerr := r.store.CreateApproval(ctx, store.Approval{
 			ID: approvalID, OwnerUserID: in.OwnerUserID, RunID: in.RunID, OperationID: binding.OperationID,
-			TargetKind: targetKind, TargetID: targetID, DefinitionID: snapshot.DefinitionID,
+			TargetKind: binding.TargetKind, TargetID: binding.TargetID, DefinitionID: snapshot.DefinitionID,
 			DefinitionVersion: snapshot.DefinitionVersion, ToolName: spec.Name, ToolVersion: spec.Version,
 			CallDigest: binding.CallDigest, BindingDigest: digest, Summary: summary,
 			Status: "pending", RequestedAt: now, UpdatedAt: now, ExpiresAt: now.Add(agentToolApprovalTTL),
 		})
 		if cerr != nil {
 			existing, gerr := r.store.GetApproval(ctx, in.OwnerUserID, approvalID)
-			if gerr != nil || existing.BindingDigest != digest || existing.RunID != in.RunID ||
-				existing.ToolName != spec.Name || existing.ToolVersion != spec.Version {
+			if gerr != nil || !approvalMatchesBinding(existing, binding, digest) {
 				return workerhttp.ToolBatchResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeDuplicateStepMismatch, Message: "approval id collision or binding mismatch"}
 			}
 			created = existing
 		}
-		cs.Decision = "pending_approval"
+		cs.Decision = approval.DecisionPendingApproval
 		cs.ApprovalID = created.ID
 		cs.BindingDigest = digest
 		state.Calls = append(state.Calls, cs)
@@ -253,8 +376,11 @@ func toolBatchResultOf(state toolBatchState) workerhttp.ToolBatchResult {
 		Decisions: make([]workerhttp.ToolBatchDecision, 0, len(state.Calls))}
 	for _, call := range state.Calls {
 		d := workerhttp.ToolBatchDecision{CallID: call.CallID, Status: call.Decision, ApprovalID: call.ApprovalID}
-		if call.Decision == "denied" {
-			d.Reason = "tool is not available in the frozen catalog or its args are invalid"
+		if call.Decision == approval.DecisionDenied {
+			d.Reason = call.Reason
+			if d.Reason == "" {
+				d.Reason = "tool is not available in the frozen catalog or its args are invalid"
+			}
 		}
 		out.Decisions = append(out.Decisions, d)
 	}
@@ -271,10 +397,20 @@ func toolErrorResult(callID, class, message string, retryable bool) workerhttp.T
 	}}
 }
 
+type receiptState int
+
+const (
+	receiptAbsent receiptState = iota
+	receiptTerminal
+	receiptIntent
+)
+
 // ToolAdvance executes the batch in order from after_index. Durable receipts
 // make a retried call return its first result without a second side effect. A
-// pending/denied/expired approval stops before the tool call; a persisted
-// intent whose result is unknown stops with an error instead of re-dispatching.
+// pending/denied/expired/revoked approval stops before the tool call; a
+// persisted intent whose result is unknown stops with an error instead of
+// re-dispatching, unless a provider can reconcile it by the stable operation
+// id without a second side effect.
 func (r *agentToolRunner) ToolAdvance(ctx context.Context, in workerhttp.ToolAdvanceInput) (workerhttp.ToolAdvanceResult, error) {
 	state, ok, err := r.loadState(ctx, in.OwnerUserID, in.RunID, in.BatchID)
 	if err != nil {
@@ -286,6 +422,15 @@ func (r *agentToolRunner) ToolAdvance(ctx context.Context, in workerhttp.ToolAdv
 	if in.AfterIndex < 0 || in.AfterIndex > int64(len(state.Calls)) {
 		return workerhttp.ToolAdvanceResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeInvalidValue, Message: "after_index is out of range"}
 	}
+	// A terminal run (including an execution-time cancel or deactivation) never
+	// starts another side effect, even for an approved call.
+	run, err := r.store.GetRun(ctx, in.OwnerUserID, in.RunID)
+	if err != nil {
+		return workerhttp.ToolAdvanceResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeRunNotFound, Message: "run not found"}
+	}
+	if run.Status == "succeeded" || run.Status == "failed" || run.Status == "canceled" {
+		return workerhttp.ToolAdvanceResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeLeaseLost, Message: "run is terminal; tool batch is no longer writable"}
+	}
 	out := workerhttp.ToolAdvanceResult{BatchID: state.BatchID, Results: make([]workerhttp.ToolResult, 0),
 		NextIndex: int64(len(state.Calls)), Status: "complete"}
 	rawSnapshot, err := r.store.GetRunSnapshot(ctx, in.OwnerUserID, in.RunID)
@@ -293,31 +438,101 @@ func (r *agentToolRunner) ToolAdvance(ctx context.Context, in workerhttp.ToolAdv
 		return workerhttp.ToolAdvanceResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeRunNotFound, Message: "run snapshot not found"}
 	}
 	var snapshot toolRunSnapshot
-	if err := json.Unmarshal([]byte(rawSnapshot), &snapshot); err != nil {
+	if err := json.Unmarshal([]byte(rawSnapshot), &snapshot); err != nil || snapshot.RunID != in.RunID ||
+		snapshot.OwnerUserID != in.OwnerUserID || strings.TrimSpace(snapshot.DefinitionID) == "" ||
+		snapshot.DefinitionVersion < 1 {
 		return workerhttp.ToolAdvanceResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "frozen snapshot is invalid"}
 	}
+	now := r.now().UTC()
 	changed := false
+	// denyAt persists a denied call and stops the batch at that call (is one
+	// past the denied index), so later calls are never executed.
+	denyAt := func(i int, call *toolCallState, msg string) (workerhttp.ToolAdvanceResult, error) {
+		res := toolErrorResult(call.CallID, "denied", msg, false)
+		call.Result, call.Done = &res, true
+		changed = true
+		out.Results = append(out.Results, res)
+		out.Status, out.NextIndex = "denied", int64(i+1)
+		if err := r.saveState(ctx, in.OwnerUserID, in.RunID, &state); err != nil {
+			return workerhttp.ToolAdvanceResult{}, err
+		}
+		return out, nil
+	}
+	// unknownAt stops at an intent whose outcome cannot be confirmed (or may not
+	// be confirmed without dispatching again). The call stays un-done so a
+	// later advance can reconcile it once it is safe to do so.
+	unknownAt := func(i int, call *toolCallState) (workerhttp.ToolAdvanceResult, error) {
+		out.Results = append(out.Results, toolErrorResult(call.CallID, "internal", "tool operation outcome is unknown; not re-dispatched", false))
+		out.Status, out.NextIndex = "partial", int64(i)
+		if changed {
+			if err := r.saveState(ctx, in.OwnerUserID, in.RunID, &state); err != nil {
+				return workerhttp.ToolAdvanceResult{}, err
+			}
+		}
+		return out, nil
+	}
 	for i := int(in.AfterIndex); i < len(state.Calls); i++ {
 		call := &state.Calls[i]
 		if call.Done && call.Result != nil {
 			out.Results = append(out.Results, *call.Result)
+			if call.Result.Status == "denied" {
+				// A denied call stopped the batch when it first executed. A
+				// replay must stop there again instead of advancing to calls
+				// that were never executed.
+				out.Status, out.NextIndex = "denied", int64(i+1)
+				return out, nil
+			}
 			continue
 		}
 		switch call.Decision {
-		case "denied":
-			res := toolErrorResult(call.CallID, "denied", "tool is not available in the frozen catalog", false)
-			call.Result, call.Done = &res, true
-			changed = true
-			out.Results = append(out.Results, res)
-			out.Status, out.NextIndex = "denied", int64(i+1)
-			if changed {
-				if err := r.saveState(ctx, in.OwnerUserID, in.RunID, &state); err != nil {
-					return workerhttp.ToolAdvanceResult{}, err
-				}
+		case approval.DecisionDenied:
+			msg := call.Reason
+			if msg == "" {
+				msg = "tool is not available in the frozen catalog"
 			}
-			return out, nil
-		case "pending_approval":
-			_, checkErr := r.store.CheckApproval(ctx, in.OwnerUserID, call.ApprovalID, call.BindingDigest, r.now().UTC())
+			return denyAt(i, call, msg)
+		case approval.DecisionPendingApproval:
+			spec, found := toolSpecIn(&snapshot, call.Name)
+			if !found || spec.Version != call.ToolVersion {
+				return workerhttp.ToolAdvanceResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeDefinitionMismatch, Message: "tool version no longer matches the frozen snapshot"}
+			}
+			// Receipts are authoritative: a committed side effect is replayed
+			// even if its approval has since expired or been revoked. No side
+			// effect and no approval re-check is needed to return the already
+			// recorded result.
+			stored, rstate, rerr := r.inspectReceipt(ctx, in, call, spec)
+			if rerr != nil {
+				return workerhttp.ToolAdvanceResult{}, rerr
+			}
+			if rstate == receiptTerminal {
+				call.Result, call.Done = &stored, true
+				changed = true
+				out.Results = append(out.Results, stored)
+				if stored.Status == "denied" {
+					out.Status, out.NextIndex = "denied", int64(i+1)
+					if err := r.saveState(ctx, in.OwnerUserID, in.RunID, &state); err != nil {
+						return workerhttp.ToolAdvanceResult{}, err
+					}
+					return out, nil
+				}
+				continue
+			}
+			// Rebuild the expected binding from the frozen snapshot and the
+			// stored call state, then verify the durable approval row matches
+			// every bound field.
+			binding := approvalBindingFor(in.OwnerUserID, in.RunID, in.BatchID, &snapshot, spec, call)
+			expectedDigest, derr := r.approvals.Digest(binding)
+			if derr != nil {
+				return workerhttp.ToolAdvanceResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "approval binding is invalid"}
+			}
+			if (call.ArgsDigest != "" && call.ArgsDigest != binding.CallDigest) || call.BindingDigest != expectedDigest ||
+				call.ToolVersion != binding.ToolVersion || call.Name != binding.ToolName {
+				if rstate == receiptIntent {
+					return unknownAt(i, call)
+				}
+				return denyAt(i, call, "approval binding no longer matches the call")
+			}
+			existing, checkErr := r.store.CheckApproval(ctx, in.OwnerUserID, call.ApprovalID, expectedDigest, now)
 			if checkErr != nil {
 				if errors.Is(checkErr, store.ErrApprovalPending) {
 					out.Results = append(out.Results, workerhttp.ToolResult{CallID: call.CallID, Status: "pending_approval"})
@@ -328,23 +543,88 @@ func (r *agentToolRunner) ToolAdvance(ctx context.Context, in workerhttp.ToolAdv
 					}
 					return out, nil
 				}
-				class, msg := "denied", "approval was denied"
+				if rstate == receiptIntent {
+					// An intent may already have committed the side effect, so a
+					// revoked/expired approval forbids re-invoking the tool; the
+					// call stays unknown instead of being re-dispatched or
+					// reported as a clean denial.
+					return unknownAt(i, call)
+				}
+				msg := "approval was denied"
 				if errors.Is(checkErr, store.ErrApprovalExpired) {
 					msg = "approval has expired"
 				} else if errors.Is(checkErr, store.ErrApprovalMismatch) {
 					msg = "approval binding no longer matches the call"
 				}
-				res := toolErrorResult(call.CallID, class, msg, false)
+				return denyAt(i, call, msg)
+			}
+			if !approvalMatchesBinding(existing, binding, expectedDigest) {
+				if rstate == receiptIntent {
+					return unknownAt(i, call)
+				}
+				return denyAt(i, call, "approval binding no longer matches the call")
+			}
+			if rstate == receiptIntent {
+				opKey := operationKeyFor(in.RunID, in.BatchID, call.CallID, call.Name, spec.Version)
+				res, confirmed, rerr := r.reconcileIntent(ctx, in, &snapshot, call, spec, opKey)
+				if rerr != nil {
+					return workerhttp.ToolAdvanceResult{}, rerr
+				}
+				if !confirmed {
+					return unknownAt(i, call)
+				}
 				call.Result, call.Done = &res, true
 				changed = true
 				out.Results = append(out.Results, res)
-				out.Status, out.NextIndex = "denied", int64(i+1)
-				if err := r.saveState(ctx, in.OwnerUserID, in.RunID, &state); err != nil {
-					return workerhttp.ToolAdvanceResult{}, err
+				if res.Status == "denied" {
+					out.Status, out.NextIndex = "denied", int64(i+1)
+					if err := r.saveState(ctx, in.OwnerUserID, in.RunID, &state); err != nil {
+						return workerhttp.ToolAdvanceResult{}, err
+					}
+					return out, nil
 				}
-				return out, nil
+				continue
 			}
-		case "execute":
+		case approval.DecisionExecute:
+			spec, found := toolSpecIn(&snapshot, call.Name)
+			if !found || spec.Version != call.ToolVersion {
+				return workerhttp.ToolAdvanceResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeDefinitionMismatch, Message: "tool version no longer matches the frozen snapshot"}
+			}
+			stored, rstate, rerr := r.inspectReceipt(ctx, in, call, spec)
+			if rerr != nil {
+				return workerhttp.ToolAdvanceResult{}, rerr
+			}
+			if rstate == receiptTerminal {
+				call.Result, call.Done = &stored, true
+				changed = true
+				out.Results = append(out.Results, stored)
+				if stored.Status == "denied" {
+					out.Status, out.NextIndex = "denied", int64(i+1)
+					if err := r.saveState(ctx, in.OwnerUserID, in.RunID, &state); err != nil {
+						return workerhttp.ToolAdvanceResult{}, err
+					}
+					return out, nil
+				}
+				continue
+			}
+			if spec.Approval == "by_policy" {
+				// A policy allow is a decision for this exact call, not a
+				// permanent grant: re-evaluate it at execution time. A policy
+				// that no longer allows the call fails closed; with an intent
+				// receipt the call stays unknown because the tool must not be
+				// re-invoked without a current allow.
+				binding := approvalBindingFor(in.OwnerUserID, in.RunID, in.BatchID, &snapshot, spec, call)
+				current, reason := r.approvals.Classify(ctx, binding, approval.ToolClass{Write: spec.Write, Approval: spec.Approval})
+				if current != approval.DecisionExecute {
+					if rstate == receiptIntent {
+						return unknownAt(i, call)
+					}
+					if reason == "" {
+						reason = "approval policy no longer allows the call"
+					}
+					return denyAt(i, call, reason)
+				}
+			}
 		default:
 			return workerhttp.ToolAdvanceResult{}, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "tool batch has an unknown decision"}
 		}
@@ -380,17 +660,69 @@ func (r *agentToolRunner) ToolAdvance(ctx context.Context, in workerhttp.ToolAdv
 	return out, nil
 }
 
-// executeOneTool returns unknown=true when the durable receipt shows an intent
-// without a known result: it must not dispatch the side effect again.
-func (r *agentToolRunner) executeOneTool(ctx context.Context, in workerhttp.ToolAdvanceInput, snapshot *toolRunSnapshot, call *toolCallState) (workerhttp.ToolResult, bool, error) {
-	var spec frozenToolSpec
-	found := false
-	for _, candidate := range snapshot.Tools {
-		if candidate.Name == call.Name {
-			spec, found = candidate, true
-			break
+// inspectReceipt reads the durable receipt journal for one call without
+// dispatching anything. It returns the stored result only for a terminal
+// receipt (succeeded/failed), reports receiptIntent for an unsettled intent and
+// receiptAbsent when no receipt exists. A receipt for another request identity
+// or in an unknown state fails closed.
+func (r *agentToolRunner) inspectReceipt(ctx context.Context, in workerhttp.ToolAdvanceInput, call *toolCallState, spec frozenToolSpec) (workerhttp.ToolResult, receiptState, error) {
+	opKey := operationKeyFor(in.RunID, in.BatchID, call.CallID, call.Name, spec.Version)
+	receipt, err := r.store.GetReceipt(ctx, in.OwnerUserID, opKey)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return workerhttp.ToolResult{}, receiptAbsent, nil
 		}
+		return workerhttp.ToolResult{}, receiptAbsent, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "tool receipt could not be read"}
 	}
+	wantDigest := argsDigest(call.Args)
+	if receipt.OwnerUserID != in.OwnerUserID || receipt.RunID != in.RunID || receipt.CallID != call.CallID ||
+		receipt.ToolName != call.Name || receipt.ToolVersion != spec.Version || receipt.RequestDigest != wantDigest {
+		return workerhttp.ToolResult{}, receiptAbsent, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "stored tool receipt does not match the call"}
+	}
+	switch receipt.Status {
+	case "succeeded", "failed":
+		stored, derr := decodeStoredToolResult(receipt, call.CallID)
+		if derr != nil {
+			return workerhttp.ToolResult{}, receiptAbsent, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "stored tool receipt is corrupt"}
+		}
+		return stored, receiptTerminal, nil
+	case "intent":
+		return workerhttp.ToolResult{}, receiptIntent, nil
+	default:
+		return workerhttp.ToolResult{}, receiptAbsent, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "tool receipt is in an unknown state"}
+	}
+}
+
+// reconcileIntent asks a provider that can confirm the operation by its stable
+// idempotency key for the committed outcome and, on success, completes the
+// receipt under the same operation key. A provider that cannot confirm it, or
+// reports an error, leaves the receipt as intent so the caller stops with
+// partial/unknown. No false success and no blind re-dispatch.
+func (r *agentToolRunner) reconcileIntent(ctx context.Context, in workerhttp.ToolAdvanceInput, snapshot *toolRunSnapshot, call *toolCallState, spec frozenToolSpec, opKey string) (workerhttp.ToolResult, bool, error) {
+	_, provider, err := r.catalog.Resolve(toolapi.Name(call.Name), spec.Version)
+	if err != nil || provider == nil {
+		return workerhttp.ToolResult{}, false, nil
+	}
+	reconciler, ok := provider.(toolReconciler)
+	if !ok {
+		return workerhttp.ToolResult{}, false, nil
+	}
+	result, confirmed, rerr := reconciler.Reconcile(ctx, r.toolapiCallFor(in, snapshot, call, spec, opKey))
+	if rerr != nil || !confirmed {
+		return workerhttp.ToolResult{}, false, nil
+	}
+	res := toolResultFromAPI(call.CallID, result)
+	resultJSON, _ := json.Marshal(res)
+	if _, cerr := r.store.CompleteReceipt(ctx, in.OwnerUserID, opKey, string(resultJSON)); cerr != nil {
+		return workerhttp.ToolResult{}, false, nil
+	}
+	return res, true, nil
+}
+
+// executeOneTool returns unknown=true when the durable receipt shows an intent
+// without a confirmed result: the side effect must not be dispatched again.
+func (r *agentToolRunner) executeOneTool(ctx context.Context, in workerhttp.ToolAdvanceInput, snapshot *toolRunSnapshot, call *toolCallState) (workerhttp.ToolResult, bool, error) {
+	spec, found := toolSpecIn(snapshot, call.Name)
 	if !found || spec.Version != call.ToolVersion {
 		return workerhttp.ToolResult{}, false, &workerhttp.FrameError{Code: agentprotocol.CodeDefinitionMismatch, Message: "tool version no longer matches the frozen snapshot"}
 	}
@@ -401,33 +733,48 @@ func (r *agentToolRunner) executeOneTool(ctx context.Context, in workerhttp.Tool
 	if err != nil || provider == nil {
 		return toolErrorResult(call.CallID, "unavailable", "tool executor is unavailable", false), false, nil
 	}
-	_ = resolved
-	opKey := operationKeyFor(in.RunID, call.CallID, call.Name, spec.Version)
+	if resolved.Write != spec.Write || resolved.Approval.String() != spec.Approval {
+		return toolErrorResult(call.CallID, "denied", "frozen tool declaration no longer matches the live catalog", false), false, nil
+	}
+	opKey := operationKeyFor(in.RunID, in.BatchID, call.CallID, call.Name, spec.Version)
+	wantDigest := argsDigest(call.Args)
+	if call.ArgsDigest != "" && call.ArgsDigest != wantDigest {
+		return toolErrorResult(call.CallID, "denied", "persisted tool call digest does not match its args", false), false, nil
+	}
 	intentJSON, _ := json.Marshal(map[string]any{"args": json.RawMessage(call.Args), "name": call.Name, "version": spec.Version})
 	receipt, created, err := r.store.BeginReceipt(ctx, store.Receipt{
 		OperationKey: opKey, OwnerUserID: in.OwnerUserID, RunID: in.RunID, CallID: call.CallID,
-		ToolName: call.Name, ToolVersion: spec.Version, RequestDigest: call.ArgsDigest, IntentJSON: string(intentJSON),
+		ToolName: call.Name, ToolVersion: spec.Version, RequestDigest: wantDigest, IntentJSON: string(intentJSON),
 	})
 	if err != nil {
 		return workerhttp.ToolResult{}, false, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "tool intent could not be recorded"}
 	}
 	if !created {
+		if receipt.OwnerUserID != in.OwnerUserID || receipt.RunID != in.RunID || receipt.CallID != call.CallID ||
+			receipt.ToolName != call.Name || receipt.ToolVersion != spec.Version || receipt.RequestDigest != wantDigest {
+			return workerhttp.ToolResult{}, false, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "stored tool receipt does not match the call"}
+		}
 		switch receipt.Status {
 		case "succeeded", "failed":
-			var stored workerhttp.ToolResult
-			if json.Unmarshal([]byte(receipt.ResultJSON), &stored) == nil && stored.CallID == call.CallID && stored.Status != "" {
-				return stored, false, nil
+			stored, derr := decodeStoredToolResult(receipt, call.CallID)
+			if derr != nil {
+				return workerhttp.ToolResult{}, false, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "stored tool receipt is corrupt"}
 			}
-			return workerhttp.ToolResult{}, false, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "stored tool receipt is corrupt"}
-		default:
+			return stored, false, nil
+		case "intent":
+			res, confirmed, rerr := r.reconcileIntent(ctx, in, snapshot, call, spec, opKey)
+			if rerr != nil {
+				return workerhttp.ToolResult{}, false, rerr
+			}
+			if confirmed {
+				return res, false, nil
+			}
 			return toolErrorResult(call.CallID, "internal", "tool operation outcome is unknown; not re-dispatched", false), true, nil
+		default:
+			return toolErrorResult(call.CallID, "internal", "tool receipt is in an unknown state; not re-dispatched", false), true, nil
 		}
 	}
-	scopeID := snapshot.Scope.ID
-	toolResult, invokeErr := provider.Invoke(ctx, toolapi.Call{
-		Name: toolapi.Name(call.Name), Run: toolapi.RunRef{RunID: in.RunID, LeaseID: in.LeaseID, Surface: "agent", ScopeID: scopeID},
-		Caller: toolapi.PrincipalView{UserID: in.OwnerUserID}, Args: call.Args, IdemKey: opKey,
-	})
+	toolResult, invokeErr := provider.Invoke(ctx, r.toolapiCallFor(in, snapshot, call, spec, opKey))
 	result := workerhttp.ToolResult{CallID: call.CallID, Status: "ok"}
 	if invokeErr != nil {
 		class, message, retryable := "internal", "tool execution failed", false
@@ -442,16 +789,15 @@ func (r *agentToolRunner) executeOneTool(ctx context.Context, in workerhttp.Tool
 				Error: &workerhttp.ToolError{Class: class, Message: message, Retryable: retryable}}
 		}
 	} else {
-		for _, content := range toolResult.Content {
-			result.Content = append(result.Content, workerhttp.ToolContent{Kind: content.Kind, Text: content.Text, Ref: content.Ref})
-		}
-		for _, cost := range toolResult.Cost {
-			result.Cost = append(result.Cost, workerhttp.ToolCost{Unit: cost.Unit, Amount: cost.Amount, Ledger: cost.Ledger})
-		}
+		result = toolResultFromAPI(call.CallID, toolResult)
 	}
 	resultJSON, _ := json.Marshal(result)
 	if result.Status == "ok" {
 		if _, err := r.store.CompleteReceipt(ctx, in.OwnerUserID, opKey, string(resultJSON)); err != nil {
+			// The side effect committed but its receipt did not. Leave the
+			// receipt at intent and the batch call unfinished: the next advance
+			// reconciles by the stable operation key instead of re-dispatching
+			// or persisting a final tool error that would block recovery.
 			return toolErrorResult(call.CallID, "internal", "tool result receipt could not be completed", false), true, nil
 		}
 	} else {

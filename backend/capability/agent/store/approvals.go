@@ -272,13 +272,21 @@ func (s *S) CheckApproval(ctx context.Context, userID, approvalID, bindingDigest
 		if !a.ExpiresAt.After(now) {
 			return Approval{}, ErrApprovalExpired
 		}
+		if a.DecidedAt == nil {
+			return Approval{}, ErrApprovalMismatch
+		}
 		return a, nil
 	case "denied":
 		return Approval{}, ErrApprovalDenied
 	case "expired":
 		return Approval{}, ErrApprovalExpired
-	default:
+	case "pending":
 		return Approval{}, ErrApprovalPending
+	default:
+		// Any other status (for example a revoked/canceled approval) fails
+		// closed as a denial instead of looking like a pending approval that
+		// the worker would poll forever.
+		return Approval{}, ErrApprovalDenied
 	}
 }
 

@@ -238,6 +238,19 @@ func runTerminal(status string) bool {
 	return status == "succeeded" || status == "failed" || status == "canceled"
 }
 
+// internalRunEvent reports run-log rows that exist for durability and
+// coordination, not for the management stream. Control Task association,
+// tool-batch state, compaction checkpoints and post-terminal lease-release
+// traces stay server-side; exposing a lease release after terminal would also
+// break the "terminal is last, then close" rule.
+func internalRunEvent(kind string) bool {
+	switch kind {
+	case "control_task", "control_lease_release", "tool_batch", "checkpoint":
+		return true
+	}
+	return false
+}
+
 func eventDTO(ev store.RunEvent) dto.Event {
 	out := dto.Event{Seq: ev.Seq, RunID: ev.RunID, Kind: ev.Kind, At: ev.CreatedAt}
 	var payload struct {
@@ -325,8 +338,11 @@ func (h *Handler) streamRunEvents(w nethttp.ResponseWriter, r *nethttp.Request, 
 		if err != nil {
 			return
 		}
-		terminal := false
 		for _, ev := range events {
+			if internalRunEvent(ev.Kind) {
+				cursor = ev.Seq
+				continue
+			}
 			out := eventDTO(ev)
 			if ev.Kind == "terminal" {
 				latest, err := h.store.GetRun(r.Context(), caller.UserID, runID)
@@ -334,18 +350,18 @@ func (h *Handler) streamRunEvents(w nethttp.ResponseWriter, r *nethttp.Request, 
 					latestView := runDTO(latest)
 					out.Run = &latestView
 				}
-				terminal = true
 			}
 			if err := writeSSE(w, ev.Kind, strconv.FormatInt(ev.Seq, 10), out); err != nil {
 				return
 			}
 			cursor = ev.Seq
+			if ev.Kind == "terminal" {
+				flusher.Flush()
+				return
+			}
 		}
 		if len(events) > 0 {
 			flusher.Flush()
-		}
-		if terminal {
-			return
 		}
 		if runTerminal(run.Status) && cursor >= run.LatestSeq {
 			return

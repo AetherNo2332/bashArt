@@ -74,10 +74,17 @@ function waitUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 function piUsage(usage: WireUsage): Usage {
-  const input = usage.input_tokens;
+  // The frozen wire usage follows the billing contract: input_tokens already
+  // includes cache-read and cache-write tokens (Go prices the billable input as
+  // input_tokens - cached_tokens - cache_write_tokens). Pi's Usage contract is
+  // the opposite: input excludes cacheRead/cacheWrite and totalTokens is the
+  // sum of all four. Convert once here so Pi never double-counts cache tokens;
+  // the raw wire counters remain owned by Go and are exposed unchanged via
+  // stream.usage().
   const output = usage.output_tokens;
   const cacheRead = usage.cached_tokens ?? 0;
   const cacheWrite = usage.cache_write_tokens ?? 0;
+  const input = Math.max(0, usage.input_tokens - cacheRead - cacheWrite);
   return {
     input,
     output,

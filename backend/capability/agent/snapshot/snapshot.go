@@ -38,6 +38,21 @@ type Input struct {
 	Recovery *RecoveryInput
 }
 
+// RecoveryPart is one ordered content part of a recovery ledger entry in the
+// canonical agent-recovery/v1 shape. A text part carries Text; an asset part
+// carries a pinned reference (Ref + Version + Kind image|video|audio|file) and
+// optional MimeType/Alt. It never carries a URL, credentials or bytes: the
+// reference is minted and authorized when the snapshot is produced.
+type RecoveryPart struct {
+	Type     string // "text" or "asset"
+	Text     string
+	Ref      string
+	Version  string
+	Kind     string
+	MimeType string
+	Alt      string
+}
+
 // RecoveryEntry is one already-confirmed ledger entry rebuilt from durable
 // prior runs (messages, tool batch states, terminal text, checkpoints).
 type RecoveryEntry struct {
@@ -46,7 +61,7 @@ type RecoveryEntry struct {
 	RunID      string
 	Role       string // user, injected, assistant, tool
 	MessageID  string
-	Content    string
+	Content    []RecoveryPart
 	ToolCalls  []RecoveryToolCall
 	ToolCallID string
 	Name       string
@@ -64,18 +79,51 @@ type RecoveryToolCall struct {
 
 // RecoveryCheckpoint is the confirmed compaction checkpoint to carry forward.
 type RecoveryCheckpoint struct {
-	ID              string
-	Summary         string
-	ThroughEntryID  string
-	ConfirmedSeq    int64
+	ID             string
+	Summary        string
+	ThroughEntryID string
+	ConfirmedSeq   int64
 }
 
 // RecoveryInput is the confirmed prior branch of a session continuation.
+// ConfirmedSeq is the snapshot's confirmation watermark: the current Run's own
+// confirmed sequence (0 for a fresh continuation). It is never a maximum over
+// prior Runs, whose event sequences are independent per-Run numbers.
 type RecoveryInput struct {
 	Entries            []RecoveryEntry
 	InjectedMessageIDs []string
 	Checkpoint         *RecoveryCheckpoint
 	ConfirmedSeq       int64
+}
+
+// TakeoverInput is the frozen initial snapshot of one Run plus the Run's
+// durably confirmed progress when another worker takes the same Run over.
+//
+// Everything frozen (definition, model, tools, budget, scope, owner, input,
+// history) is carried verbatim from Stored; only the recovery ledger is
+// projected forward. Progress entries are appended after the stored ledger's
+// active leaf with fresh entry ids and a chained parent link.
+type TakeoverInput struct {
+	Stored       []byte
+	RunID        string
+	SessionID    string
+	OwnerUserID  string
+	MessageID    string
+	Progress     []RecoveryEntry
+	Injected     bool
+	Checkpoint   *RecoveryCheckpoint
+	ConfirmedSeq int64
+}
+
+// Takeover projects the same-Run takeover view over the frozen initial
+// snapshot. The caller has already authorized the presented lease and read the
+// Run's durable events/tool batches/receipts; this method is pure and never
+// interprets the frozen definition again.
+func (t *T) Takeover(in TakeoverInput) ([]byte, error) {
+	if t == nil {
+		return nil, fmt.Errorf("agent/snapshot: nil projector")
+	}
+	return buildTakeover(in)
 }
 
 // Deps is empty: the snapshot projector is a pure invariant with no IO.
@@ -130,17 +178,31 @@ type budgetDoc struct {
 }
 
 type recoveryEntry struct {
-	ID        string         `json:"id"`
-	ParentID  *string        `json:"parent_id"`
-	RunID     string         `json:"run_id"`
-	Role      string         `json:"role"`
-	MessageID string         `json:"message_id,omitempty"`
-	Content   []recoveryPart `json:"content"`
+	ID        string  `json:"id"`
+	ParentID  *string `json:"parent_id"`
+	RunID     string  `json:"run_id"`
+	Role      string  `json:"role"`
+	MessageID string  `json:"message_id,omitempty"`
+	Content   []any   `json:"content"`
 }
 
-type recoveryPart struct {
+// textPartDoc is the canonical text content part. The text key is always
+// present (an empty string is legal) so strict decoders never see a missing
+// field.
+type textPartDoc struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
+}
+
+// assetPartDoc is the canonical asset content part: a pinned (ref, version,
+// kind) reference with optional media metadata; no URL and no bytes.
+type assetPartDoc struct {
+	Type     string `json:"type"`
+	Ref      string `json:"ref"`
+	Version  string `json:"version"`
+	Kind     string `json:"kind"`
+	MimeType string `json:"mime_type,omitempty"`
+	Alt      string `json:"alt,omitempty"`
 }
 
 type recoveryToolCall struct {
@@ -155,20 +217,20 @@ type assistantRecoveryEntry struct {
 	ParentID  *string            `json:"parent_id"`
 	RunID     string             `json:"run_id"`
 	Role      string             `json:"role"`
-	Content   []recoveryPart     `json:"content"`
+	Content   []any              `json:"content"`
 	ToolCalls []recoveryToolCall `json:"tool_calls"`
 }
 
 type toolRecoveryEntry struct {
-	ID         string         `json:"id"`
-	ParentID   *string        `json:"parent_id"`
-	RunID      string         `json:"run_id"`
-	Role       string         `json:"role"`
-	Content    []recoveryPart `json:"content"`
-	ToolCallID string         `json:"tool_call_id"`
-	Name       string         `json:"name"`
-	IsError    bool           `json:"is_error"`
-	ReceiptID  string         `json:"receipt_id,omitempty"`
+	ID         string  `json:"id"`
+	ParentID   *string `json:"parent_id"`
+	RunID      string  `json:"run_id"`
+	Role       string  `json:"role"`
+	Content    []any   `json:"content"`
+	ToolCallID string  `json:"tool_call_id"`
+	Name       string  `json:"name"`
+	IsError    bool    `json:"is_error"`
+	ReceiptID  string  `json:"receipt_id,omitempty"`
 }
 
 type recoveryCheckpointDoc struct {
@@ -271,9 +333,13 @@ func buildSnapshot(in Input) ([]byte, error) {
 	if in.Recovery == nil {
 		entries = append(entries, recoveryEntry{
 			ID: initialEntryID, ParentID: nil, RunID: in.RunID, Role: "user",
-			MessageID: in.MessageID, Content: []recoveryPart{{Type: "text", Text: in.Text}},
+			MessageID: in.MessageID, Content: []any{textPartDoc{Type: "text", Text: in.Text}},
 		})
 	} else {
+		if in.Recovery.ConfirmedSeq < 0 {
+			return nil, fmt.Errorf("agent/snapshot: recovery confirmed seq is invalid")
+		}
+		confirmed = in.Recovery.ConfirmedSeq
 		ids := map[string]bool{}
 		messageIDs := map[string]bool{}
 		maxIndex := 0
@@ -289,43 +355,17 @@ func buildSnapshot(in Input) ([]byte, error) {
 				}
 			}
 			ids[id] = true
-			content := make([]recoveryPart, 0, 1)
-			if e.Content != "" {
-				content = append(content, recoveryPart{Type: "text", Text: e.Content})
+			e.ID = id
+			doc, err := encodeRecoveryEntry(e)
+			if err != nil {
+				return nil, err
 			}
-			switch e.Role {
-			case "user", "injected":
-				entries = append(entries, recoveryEntry{ID: id, ParentID: e.ParentID, RunID: e.RunID,
-					Role: e.Role, MessageID: e.MessageID, Content: content})
+			if e.Role == "user" || e.Role == "injected" {
 				if e.MessageID != "" {
 					messageIDs[e.MessageID] = true
 				}
-			case "assistant":
-				calls := make([]recoveryToolCall, 0, len(e.ToolCalls))
-				seenCall := map[string]bool{}
-				for _, c := range e.ToolCalls {
-					if strings.TrimSpace(c.CallID) == "" || strings.TrimSpace(c.Name) == "" || seenCall[c.CallID] {
-						return nil, fmt.Errorf("agent/snapshot: recovery tool call is invalid")
-					}
-					seenCall[c.CallID] = true
-					args := json.RawMessage(c.Args)
-					if len(args) == 0 || !json.Valid(args) || args[0] != '{' {
-						args = json.RawMessage(`{}`)
-					}
-					calls = append(calls, recoveryToolCall{CallID: c.CallID, Name: c.Name, Args: args, ReceiptID: c.ReceiptID})
-				}
-				entries = append(entries, assistantRecoveryEntry{ID: id, ParentID: e.ParentID, RunID: e.RunID,
-					Role: "assistant", Content: content, ToolCalls: calls})
-			case "tool":
-				if strings.TrimSpace(e.ToolCallID) == "" || strings.TrimSpace(e.Name) == "" {
-					return nil, fmt.Errorf("agent/snapshot: recovery tool entry is invalid")
-				}
-				entries = append(entries, toolRecoveryEntry{ID: id, ParentID: e.ParentID, RunID: e.RunID,
-					Role: "tool", Content: content, ToolCallID: e.ToolCallID, Name: e.Name,
-					IsError: e.IsError, ReceiptID: e.ReceiptID})
-			default:
-				return nil, fmt.Errorf("agent/snapshot: recovery entry role %q is invalid", e.Role)
 			}
+			entries = append(entries, doc)
 			lastID = id
 		}
 		if len(entries) > 0 {
@@ -356,14 +396,11 @@ func buildSnapshot(in Input) ([]byte, error) {
 			if cp.ConfirmedSeq < 0 {
 				return nil, fmt.Errorf("agent/snapshot: checkpoint confirmed seq is invalid")
 			}
+			if cp.ConfirmedSeq > confirmed {
+				return nil, fmt.Errorf("agent/snapshot: checkpoint confirmed seq %d is ahead of the snapshot watermark %d", cp.ConfirmedSeq, confirmed)
+			}
 			checkpoint = &recoveryCheckpointDoc{ID: cp.ID, Summary: cp.Summary,
 				ThroughEntryID: through, ConfirmedSeq: cp.ConfirmedSeq}
-		}
-		if in.Recovery.ConfirmedSeq > confirmed {
-			confirmed = in.Recovery.ConfirmedSeq
-		}
-		if confirmed < 0 {
-			return nil, fmt.Errorf("agent/snapshot: recovery confirmed seq is invalid")
 		}
 		nextID := fmt.Sprintf("e_%d", maxIndex+1)
 		var parent *string
@@ -373,7 +410,7 @@ func buildSnapshot(in Input) ([]byte, error) {
 		}
 		entries = append(entries, recoveryEntry{
 			ID: nextID, ParentID: parent, RunID: in.RunID, Role: "user",
-			MessageID: in.MessageID, Content: []recoveryPart{{Type: "text", Text: in.Text}},
+			MessageID: in.MessageID, Content: []any{textPartDoc{Type: "text", Text: in.Text}},
 		})
 		leafID = nextID
 	}
@@ -417,6 +454,97 @@ func buildSnapshot(in Input) ([]byte, error) {
 		return nil, fmt.Errorf("agent/snapshot: snapshot violates agentprotocol: %w", err)
 	}
 	return body, nil
+}
+
+// encodeRecoveryEntry validates one RecoveryEntry and projects it into the
+// canonical agent-recovery/v1 JSON shape. Build and the same-Run takeover
+// projection share it so text and pinned-asset parts follow one declaration.
+func encodeRecoveryEntry(e RecoveryEntry) (any, error) {
+	id := strings.TrimSpace(e.ID)
+	if id == "" {
+		return nil, fmt.Errorf("agent/snapshot: recovery entry id is empty")
+	}
+	content, err := encodeRecoveryParts(e.Content)
+	if err != nil {
+		return nil, err
+	}
+	switch e.Role {
+	case "user", "injected":
+		return recoveryEntry{ID: id, ParentID: e.ParentID, RunID: e.RunID,
+			Role: e.Role, MessageID: e.MessageID, Content: content}, nil
+	case "assistant":
+		calls := make([]recoveryToolCall, 0, len(e.ToolCalls))
+		seenCall := map[string]bool{}
+		for _, c := range e.ToolCalls {
+			if strings.TrimSpace(c.CallID) == "" || strings.TrimSpace(c.Name) == "" || seenCall[c.CallID] {
+				return nil, fmt.Errorf("agent/snapshot: recovery tool call is invalid")
+			}
+			seenCall[c.CallID] = true
+			args := json.RawMessage(c.Args)
+			if len(args) == 0 || !json.Valid(args) || args[0] != '{' {
+				args = json.RawMessage(`{}`)
+			}
+			calls = append(calls, recoveryToolCall{CallID: c.CallID, Name: c.Name, Args: args, ReceiptID: c.ReceiptID})
+		}
+		return assistantRecoveryEntry{ID: id, ParentID: e.ParentID, RunID: e.RunID,
+			Role: "assistant", Content: content, ToolCalls: calls}, nil
+	case "tool":
+		if strings.TrimSpace(e.ToolCallID) == "" || strings.TrimSpace(e.Name) == "" {
+			return nil, fmt.Errorf("agent/snapshot: recovery tool entry is invalid")
+		}
+		return toolRecoveryEntry{ID: id, ParentID: e.ParentID, RunID: e.RunID,
+			Role: "tool", Content: content, ToolCallID: e.ToolCallID, Name: e.Name,
+			IsError: e.IsError, ReceiptID: e.ReceiptID}, nil
+	default:
+		return nil, fmt.Errorf("agent/snapshot: recovery entry role %q is invalid", e.Role)
+	}
+}
+
+// encodeRecoveryParts validates ordered text/asset content parts. Empty
+// content encodes as [] (never null), and an asset part must carry a pinned
+// reference and one of the canonical asset kinds.
+func encodeRecoveryParts(parts []RecoveryPart) ([]any, error) {
+	out := make([]any, 0, len(parts))
+	for i, p := range parts {
+		part, err := encodeRecoveryPart(p)
+		if err != nil {
+			return nil, fmt.Errorf("agent/snapshot: recovery content part %d: %w", i, err)
+		}
+		out = append(out, part)
+	}
+	return out, nil
+}
+
+func encodeRecoveryPart(p RecoveryPart) (any, error) {
+	switch p.Type {
+	case "", "text":
+		if p.Ref != "" || p.Version != "" || p.Kind != "" || p.MimeType != "" || p.Alt != "" {
+			return nil, fmt.Errorf("asset fields require type \"asset\"")
+		}
+		return textPartDoc{Type: "text", Text: p.Text}, nil
+	case "asset":
+		if strings.TrimSpace(p.Ref) == "" {
+			return nil, fmt.Errorf("asset part ref is required")
+		}
+		if strings.TrimSpace(p.Version) == "" {
+			return nil, fmt.Errorf("asset part version is required")
+		}
+		switch p.Kind {
+		case "image", "video", "audio", "file":
+		default:
+			return nil, fmt.Errorf("asset part kind %q is invalid", p.Kind)
+		}
+		if p.MimeType != "" && strings.TrimSpace(p.MimeType) == "" {
+			return nil, fmt.Errorf("asset part mime_type must not be blank")
+		}
+		if p.Alt != "" && strings.TrimSpace(p.Alt) == "" {
+			return nil, fmt.Errorf("asset part alt must not be blank")
+		}
+		return assetPartDoc{Type: "asset", Ref: p.Ref, Version: p.Version, Kind: p.Kind,
+			MimeType: p.MimeType, Alt: p.Alt}, nil
+	default:
+		return nil, fmt.Errorf("unsupported content part type %q", p.Type)
+	}
 }
 
 func decodeSelections(raw string) ([]selection, error) {

@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"bashart/backend/capability/agent/store"
-	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/foundation/agentprotocol"
 )
 
@@ -320,16 +319,13 @@ func (c *StoreControl) Terminal(ctx context.Context, workerID string, req Termin
 	// Release the control Task lease so it is not held until expiry. A duplicate
 	// terminal retries the release in case the first attempt failed after the
 	// run state was already durable; an already-terminal Task is acceptable.
+	// The attempt outcome is durably traced: a transient Finish failure leaves a
+	// pending release that later Claim ticks retry (the run stays terminal).
 	reason := in.ErrorMessage
 	if reason == "" {
 		reason = req.Status
 	}
-	if err := c.leases.Finish(ctx, fenced, req.Status, reason); err != nil {
-		if duplicate {
-			if errors.Is(err, taskapi.ErrLeaseLost) || errors.Is(err, taskapi.ErrLeaseInvalid) || errors.Is(err, taskapi.ErrConflict) {
-				return TerminalResult{Status: req.Status, Duplicate: duplicate}, nil
-			}
-		}
+	if err := c.releaseControlLease(ctx, fenced.UserID, req.Lease.RunID, fenced, req.Status, reason); err != nil {
 		return TerminalResult{}, controlError(err)
 	}
 	return TerminalResult{Status: req.Status, Duplicate: duplicate}, nil

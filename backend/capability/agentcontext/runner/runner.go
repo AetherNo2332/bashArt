@@ -87,12 +87,32 @@ func failure(provider string, index int, cause error) error {
 // Result is returned. Optional failures/over-budget/duplicates are recorded in
 // Omitted and the remaining providers still run.
 func (t *T) Run(ctx context.Context, turn api.Turn) (api.Result, error) {
+	return t.run(ctx, turn, nil)
+}
+
+// RunWithSeen runs every provider exactly like Run while additionally treating
+// extraSeen keys as already delivered. It is the restored/prewarmed attempt
+// path: a runner built once for a step budget can dedupe against keys that an
+// earlier attempt (or an earlier step of the same run) already accepted without
+// rebuilding the immutable runner. Extra keys are combined with the frozen
+// Seen keys; an empty extra key fails closed with ErrInvalid.
+func (t *T) RunWithSeen(ctx context.Context, turn api.Turn, extraSeen []string) (api.Result, error) {
+	return t.run(ctx, turn, extraSeen)
+}
+
+func (t *T) run(ctx context.Context, turn api.Turn, extraSeen []string) (api.Result, error) {
 	if t == nil {
 		return api.Result{}, api.ErrInvalid
 	}
-	seen := make(map[string]bool, len(t.seen))
+	seen := make(map[string]bool, len(t.seen)+len(extraSeen))
 	for k := range t.seen {
 		seen[k] = true
+	}
+	for _, key := range extraSeen {
+		if strings.TrimSpace(key) == "" {
+			return api.Result{}, fmt.Errorf("%w: empty seen key", api.ErrInvalid)
+		}
+		seen[key] = true
 	}
 	result := api.Result{Fragments: []api.Fragment{}, Omitted: []api.Omitted{}, Limit: t.limit}
 	used := 0

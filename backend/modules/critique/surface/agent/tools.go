@@ -132,14 +132,14 @@ func (p *Provider) Invoke(ctx context.Context, call toolapi.Call) (toolapi.Resul
 					ObjectID: args.ObjectID, Version: args.Version, Kind: api.SourceKindImage},
 				Intent:                api.ReviewIntent{Goal: args.Goal, Instructions: args.Instructions},
 				RubricVersion:         args.RubricVersion,
-				IdempotencyKey:        args.IdempotencyKey,
+				IdempotencyKey:        stableIdemKey(args.IdempotencyKey, call.IdemKey),
 				MaxChargeMicrocredits: args.MaxChargeMicrocredits,
 			})
 		}
 	case ToolReviewRereview:
 		var args rereviewArgs
 		if err = decodeArgs(call.Args, &args); err == nil {
-			payload, err = p.service.Rereview(ctx, caller, args.ReportID, args.IdempotencyKey)
+			payload, err = p.service.Rereview(ctx, caller, args.ReportID, stableIdemKey(args.IdempotencyKey, call.IdemKey))
 		}
 	case ToolReviewCancel:
 		var args reviewIDArgs
@@ -162,6 +162,40 @@ func (p *Provider) Invoke(ctx context.Context, call toolapi.Call) (toolapi.Resul
 		return toolapi.Result{}, &toolapi.Error{Class: toolapi.ErrInternal, Message: "result cannot be encoded"}
 	}
 	return toolapi.Result{Content: []toolapi.Content{{Kind: "json", Text: string(body)}}}, nil
+}
+
+// stableIdemKey gives review starts a durable idempotency key even when the
+// model omitted one: the Go executor's stable operation id (Call.IdemKey) is
+// reused on retry, so a call whose outcome was unknown reconciles to the
+// original review instead of starting a second one. An explicit model key is
+// kept. Only the review-start tools are idempotent; state tools do not use it.
+func stableIdemKey(fromArgs, fromCall string) string {
+	if strings.TrimSpace(fromArgs) != "" {
+		return fromArgs
+	}
+	return fromCall
+}
+
+// Reconcile resolves a call whose durable receipt intent exists but whose
+// result was not recorded (business success before receipt completion). The
+// review starts are backed by the durable idempotency key, so re-invoking them
+// with the same stable Call.IdemKey returns the committed review without
+// creating a second one. State tools (cancel/retry) have no stable-key
+// idempotency and are never re-dispatched: Reconcile reports confirmed=false.
+func (p *Provider) Reconcile(ctx context.Context, call toolapi.Call) (toolapi.Result, bool, error) {
+	switch call.Name {
+	case ToolReviewStart, ToolReviewRereview:
+		if strings.TrimSpace(call.IdemKey) == "" {
+			return toolapi.Result{}, false, nil
+		}
+		res, err := p.Invoke(ctx, call)
+		if err != nil {
+			return toolapi.Result{}, false, err
+		}
+		return res, true, nil
+	default:
+		return toolapi.Result{}, false, nil
+	}
 }
 
 type reportIDArgs struct {

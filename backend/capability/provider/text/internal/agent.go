@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 
 	api "bashart/backend/capability/provider/api"
@@ -11,16 +12,46 @@ import (
 
 const canonicalContentPrefix = "\u0001bashart/content/v1\u0001"
 
+// canonicalPart mirrors the TS canonical envelope. Plain text stays a single
+// text part. The envelope carries ordered text, pinned asset references and
+// assistant tool calls; no URL or credential is ever encoded here.
 type canonicalPart struct {
-	Type    string         `json:"type"`
-	Text    string         `json:"text,omitempty"`
-	Ref     string         `json:"ref,omitempty"`
-	Version string         `json:"version,omitempty"`
-	Kind    string         `json:"kind,omitempty"`
-	CallID  string         `json:"call_id,omitempty"`
-	Name    string         `json:"name,omitempty"`
-	Args    map[string]any `json:"args,omitempty"`
+	Type     string         `json:"type"`
+	Text     string         `json:"text,omitempty"`
+	Ref      string         `json:"ref,omitempty"`
+	Version  string         `json:"version,omitempty"`
+	Kind     string         `json:"kind,omitempty"`
+	MIMEType string         `json:"mime_type,omitempty"`
+	Alt      string         `json:"alt,omitempty"`
+	CallID   string         `json:"call_id,omitempty"`
+	Name     string         `json:"name,omitempty"`
+	Args     map[string]any `json:"args,omitempty"`
 }
+
+// ResolvedAsset is one authorized asset location supplied by the trusted
+// composition root for a canonical asset part. The canonical envelope and the
+// frozen model-step request carry only (ref, version, kind); the provider
+// adapter never resolves ownership or versions itself, and never logs or
+// persists this URL.
+type ResolvedAsset struct {
+	URL string
+}
+
+// AssetResolver resolves one pinned canonical asset part for the run owner.
+// The composition root implements owner/version authorization (Assets Pin +
+// Resource + signed URL). The text adapter only formats the returned URL for
+// the selected protocol and fails closed when no resolution is available.
+type AssetResolver func(ctx context.Context, ref, version, kind string) (ResolvedAsset, error)
+
+// AssetAgentAdapter is the optional facet implemented by text adapters that
+// can carry authorized asset content to a provider. BuildAgent stays the
+// asset-less entry and rejects asset parts; a request with asset parts is
+// refused before any upstream call when the resolver is missing.
+type AssetAgentAdapter interface {
+	BuildAgentWithAssets(ctx context.Context, c api.AgentRequestContext, resolve AssetResolver) (api.RequestSpec, error)
+}
+
+var _ AssetAgentAdapter = (*Adapter)(nil)
 
 type agentRequest struct {
 	System   string `json:"system"`
@@ -54,34 +85,165 @@ func decodeAgentRequest(request map[string]any) (agentRequest, error) {
 	return out, nil
 }
 
-// decodeCanonicalContent mirrors the TS canonical envelope. Plain text stays a
-// single text part. The envelope carries ordered text, pinned asset references
-// and assistant tool calls; no URL or credential is ever encoded here.
+// validCanonicalID mirrors the TS ID_RE: an ASCII identifier, never a URL, a
+// path or a credential.
+func validCanonicalID(value string) bool {
+	if len(value) < 1 || len(value) > 96 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		if i > 0 && (c == '.' || c == '_' || c == ':' || c == '-') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func allowedAssetKind(kind string) bool {
+	switch kind {
+	case "image", "video", "audio", "file":
+		return true
+	}
+	return false
+}
+
+// decodeCanonicalPart performs the same strict validation as the TS
+// normalizeCanonicalPart: exact field sets, required fields and a pinned
+// (ref, version, kind) triple. The adapter refuses malformed envelopes and
+// never reinterprets them as plain text or drops an asset silently.
+func decodeCanonicalPart(raw json.RawMessage) (canonicalPart, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return canonicalPart{}, fmt.Errorf("%w: canonical content part must be an object", api.ErrInvalidRequest)
+	}
+	var part canonicalPart
+	if err := json.Unmarshal(raw, &part); err != nil {
+		return canonicalPart{}, fmt.Errorf("%w: canonical content part is malformed", api.ErrInvalidRequest)
+	}
+	allowed := map[string]bool{}
+	requireString := func(key string) error {
+		value, ok := fields[key]
+		if !ok || string(value) == "null" {
+			return fmt.Errorf("%w: canonical content part %s must be a string", api.ErrInvalidRequest, key)
+		}
+		return nil
+	}
+	switch part.Type {
+	case "text":
+		for _, key := range []string{"type", "text"} {
+			allowed[key] = true
+		}
+		if err := requireString("text"); err != nil {
+			return canonicalPart{}, err
+		}
+	case "asset":
+		for _, key := range []string{"type", "ref", "version", "kind", "mime_type", "alt"} {
+			allowed[key] = true
+		}
+		if err := requireString("ref"); err != nil {
+			return canonicalPart{}, err
+		}
+		if err := requireString("version"); err != nil {
+			return canonicalPart{}, err
+		}
+		if err := requireString("kind"); err != nil {
+			return canonicalPart{}, err
+		}
+		if !validCanonicalID(part.Ref) {
+			return canonicalPart{}, fmt.Errorf("%w: canonical asset part ref is not a valid id", api.ErrInvalidRequest)
+		}
+		if strings.TrimSpace(part.Version) == "" {
+			return canonicalPart{}, fmt.Errorf("%w: canonical asset part version must be a non-empty string", api.ErrInvalidRequest)
+		}
+		if strings.ContainsAny(part.Version, "\r\n\x00") {
+			return canonicalPart{}, fmt.Errorf("%w: canonical asset part version is invalid", api.ErrInvalidRequest)
+		}
+		if !allowedAssetKind(part.Kind) {
+			return canonicalPart{}, fmt.Errorf("%w: canonical asset part has an unsupported kind", api.ErrInvalidRequest)
+		}
+		if _, ok := fields["mime_type"]; ok {
+			if err := requireString("mime_type"); err != nil {
+				return canonicalPart{}, err
+			}
+			if strings.TrimSpace(part.MIMEType) == "" {
+				return canonicalPart{}, fmt.Errorf("%w: canonical asset part mime_type must be a non-empty string", api.ErrInvalidRequest)
+			}
+		}
+		if _, ok := fields["alt"]; ok {
+			if err := requireString("alt"); err != nil {
+				return canonicalPart{}, err
+			}
+			if strings.TrimSpace(part.Alt) == "" {
+				return canonicalPart{}, fmt.Errorf("%w: canonical asset part alt must be a non-empty string", api.ErrInvalidRequest)
+			}
+		}
+	case "tool_call":
+		for _, key := range []string{"type", "call_id", "name", "args"} {
+			allowed[key] = true
+		}
+		if err := requireString("call_id"); err != nil {
+			return canonicalPart{}, err
+		}
+		if err := requireString("name"); err != nil {
+			return canonicalPart{}, err
+		}
+		if !validCanonicalID(part.CallID) || !validCanonicalID(part.Name) {
+			return canonicalPart{}, fmt.Errorf("%w: tool_call part needs valid call_id and name", api.ErrInvalidRequest)
+		}
+		if _, ok := fields["args"]; !ok || part.Args == nil {
+			return canonicalPart{}, fmt.Errorf("%w: tool_call part needs an args object", api.ErrInvalidRequest)
+		}
+	default:
+		return canonicalPart{}, fmt.Errorf("%w: unsupported canonical content part %q", api.ErrInvalidRequest, part.Type)
+	}
+	for key := range fields {
+		if !allowed[key] {
+			return canonicalPart{}, fmt.Errorf("%w: canonical content part has unknown field %q", api.ErrInvalidRequest, key)
+		}
+	}
+	return part, nil
+}
+
+// decodeCanonicalContent mirrors the TS canonical envelope and validates it
+// strictly. Plain text stays a single text part. The envelope carries ordered
+// text, pinned asset references and assistant tool calls; no URL or credential
+// is ever encoded here.
 func decodeCanonicalContent(content string) ([]canonicalPart, error) {
 	if !strings.HasPrefix(content, canonicalContentPrefix) {
 		return []canonicalPart{{Type: "text", Text: content}}, nil
 	}
-	var envelope struct {
-		Parts []canonicalPart `json:"parts"`
-	}
+	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(content, canonicalContentPrefix)), &envelope); err != nil ||
-		len(envelope.Parts) == 0 {
+		envelope == nil {
 		return nil, fmt.Errorf("%w: malformed canonical content envelope", api.ErrInvalidRequest)
 	}
-	for _, part := range envelope.Parts {
-		switch part.Type {
-		case "text":
-		case "asset":
-			return nil, fmt.Errorf("%w: asset content needs an authorized resolver before provider submission", api.ErrInvalidRequest)
-		case "tool_call":
-			if strings.TrimSpace(part.CallID) == "" || strings.TrimSpace(part.Name) == "" {
-				return nil, fmt.Errorf("%w: tool_call part needs call_id and name", api.ErrInvalidRequest)
-			}
-		default:
-			return nil, fmt.Errorf("%w: unsupported canonical content part %q", api.ErrInvalidRequest, part.Type)
+	for key := range envelope {
+		if key != "parts" {
+			return nil, fmt.Errorf("%w: canonical content envelope has unknown field %q", api.ErrInvalidRequest, key)
 		}
 	}
-	return envelope.Parts, nil
+	rawParts, ok := envelope["parts"]
+	if !ok {
+		return nil, fmt.Errorf("%w: canonical content envelope has no parts", api.ErrInvalidRequest)
+	}
+	var partsJSON []json.RawMessage
+	if err := json.Unmarshal(rawParts, &partsJSON); err != nil || len(partsJSON) == 0 {
+		return nil, fmt.Errorf("%w: malformed canonical content envelope", api.ErrInvalidRequest)
+	}
+	parts := make([]canonicalPart, 0, len(partsJSON))
+	for _, raw := range partsJSON {
+		part, err := decodeCanonicalPart(raw)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, part)
+	}
+	return parts, nil
 }
 
 func textOfParts(parts []canonicalPart) string {
@@ -94,6 +256,59 @@ func textOfParts(parts []canonicalPart) string {
 	return strings.Join(values, "\n")
 }
 
+func hasAssetPart(parts []canonicalPart) bool {
+	for _, part := range parts {
+		if part.Type == "asset" {
+			return true
+		}
+	}
+	return false
+}
+
+// textOnlyParts refuses non-text parts for roles or protocols that cannot carry
+// them; an unsupported kind must fail explicitly, never be dropped silently.
+func textOnlyParts(parts []canonicalPart, where string) (string, error) {
+	for _, part := range parts {
+		if part.Type != "text" {
+			return "", fmt.Errorf("%w: %s cannot carry %s content", api.ErrInvalidRequest, where, part.Type)
+		}
+	}
+	return textOfParts(parts), nil
+}
+
+// resolveAssetPart turns one validated canonical asset part into the provider
+// transport URL authorized by the trusted host. The resolver error is never
+// echoed and the URL never enters a prompt, error string or log line.
+func resolveAssetPart(ctx context.Context, resolve AssetResolver, part canonicalPart) (string, error) {
+	if resolve == nil {
+		return "", fmt.Errorf("%w: asset content needs an authorized resolver before provider submission", api.ErrInvalidRequest)
+	}
+	resolved, err := resolve(ctx, part.Ref, part.Version, part.Kind)
+	if err != nil {
+		return "", fmt.Errorf("%w: asset reference is not authorized for provider transport", api.ErrInvalidRequest)
+	}
+	transport := strings.TrimSpace(resolved.URL)
+	if transport == "" || strings.ContainsAny(transport, "\r\n\x00") {
+		return "", fmt.Errorf("%w: authorized asset location is invalid", api.ErrInvalidRequest)
+	}
+	parsed, err := url.Parse(transport)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" ||
+		parsed.User != nil || parsed.Fragment != "" {
+		return "", fmt.Errorf("%w: authorized asset location is invalid", api.ErrInvalidRequest)
+	}
+	return transport, nil
+}
+
+// resolveImageAsset enforces that the selected text protocol can express this
+// asset kind before asking the host for a URL. The three built-in text
+// protocols carry images only; video/audio/file assets fail explicitly.
+func resolveImageAsset(ctx context.Context, resolve AssetResolver, part canonicalPart, protocol string) (string, error) {
+	if part.Kind != "image" {
+		return "", fmt.Errorf("%w: %s text protocol cannot carry %s asset content", api.ErrInvalidRequest, protocol, part.Kind)
+	}
+	return resolveAssetPart(ctx, resolve, part)
+}
+
 type toolCallOut struct {
 	CallID string         `json:"call_id"`
 	Name   string         `json:"name"`
@@ -102,9 +317,26 @@ type toolCallOut struct {
 
 // BuildAgent implements the optional tool-capable text facet. The request map
 // is the canonical model-step request plus resolved frozen tool schemas added
+// by the agent runtime. Asset parts are refused here: only the trusted
+// composition root can authorize them through BuildAgentWithAssets.
+func (a *Adapter) BuildAgent(ctx context.Context, c api.AgentRequestContext) (api.RequestSpec, error) {
+	return a.buildAgent(ctx, c, nil)
+}
+
+// BuildAgentWithAssets implements AssetAgentAdapter. The host supplies the
+// owner-scoped asset resolver; canonical content keeps only pinned references.
+func (a *Adapter) BuildAgentWithAssets(ctx context.Context, c api.AgentRequestContext, resolve AssetResolver) (api.RequestSpec, error) {
+	if resolve == nil {
+		return api.RequestSpec{}, fmt.Errorf("%w: asset content needs an authorized resolver before provider submission", api.ErrInvalidRequest)
+	}
+	return a.buildAgent(ctx, c, resolve)
+}
+
+// buildAgent implements the optional tool-capable text facet. The request map
+// is the canonical model-step request plus resolved frozen tool schemas added
 // by the agent runtime. The three text protocols keep their distinct wire
 // shapes; none accepts provider credentials from this layer.
-func (a *Adapter) BuildAgent(_ context.Context, c api.AgentRequestContext) (api.RequestSpec, error) {
+func (a *Adapter) buildAgent(ctx context.Context, c api.AgentRequestContext, resolve AssetResolver) (api.RequestSpec, error) {
 	req, err := decodeAgentRequest(c.Request)
 	if err != nil {
 		return api.RequestSpec{}, err
@@ -127,6 +359,9 @@ func (a *Adapter) BuildAgent(_ context.Context, c api.AgentRequestContext) (api.
 			}
 			switch message.Role {
 			case "assistant":
+				if hasAssetPart(parts) {
+					return api.RequestSpec{}, fmt.Errorf("%w: chat-completion assistant content cannot carry asset content", api.ErrInvalidRequest)
+				}
 				text := textOfParts(parts)
 				calls := make([]map[string]any, 0)
 				for _, part := range parts {
@@ -148,13 +383,21 @@ func (a *Adapter) BuildAgent(_ context.Context, c api.AgentRequestContext) (api.
 				}
 				messages = append(messages, msg)
 			case "tool":
-				msg := map[string]any{"role": "tool", "content": textOfParts(parts)}
+				text, err := textOnlyParts(parts, "chat-completion tool content")
+				if err != nil {
+					return api.RequestSpec{}, err
+				}
+				msg := map[string]any{"role": "tool", "content": text}
 				if strings.TrimSpace(message.ToolCallID) != "" {
 					msg["tool_call_id"] = message.ToolCallID
 				}
 				messages = append(messages, msg)
 			case "user":
-				messages = append(messages, map[string]any{"role": "user", "content": textOfParts(parts)})
+				content, err := a.chatUserContent(ctx, parts, resolve)
+				if err != nil {
+					return api.RequestSpec{}, err
+				}
+				messages = append(messages, map[string]any{"role": "user", "content": content})
 			default:
 				return api.RequestSpec{}, fmt.Errorf("%w: unsupported message role %q", api.ErrInvalidRequest, message.Role)
 			}
@@ -175,7 +418,19 @@ func (a *Adapter) BuildAgent(_ context.Context, c api.AgentRequestContext) (api.
 			if err != nil {
 				return api.RequestSpec{}, err
 			}
-			items = append(items, map[string]any{"role": message.Role, "content": textOfParts(parts)})
+			if message.Role == "user" && hasAssetPart(parts) {
+				content, err := a.responseUserContent(ctx, parts, resolve)
+				if err != nil {
+					return api.RequestSpec{}, err
+				}
+				items = append(items, map[string]any{"role": message.Role, "content": content})
+				continue
+			}
+			text, err := textOnlyParts(parts, "openai-response "+message.Role+" content")
+			if err != nil {
+				return api.RequestSpec{}, err
+			}
+			items = append(items, map[string]any{"role": message.Role, "content": text})
 		}
 		body := map[string]any{"model": c.Model, "input": items}
 		if strings.TrimSpace(req.System) != "" {
@@ -227,6 +482,8 @@ func (a *Adapter) BuildAgent(_ context.Context, c api.AgentRequestContext) (api.
 						if part.Text != "" {
 							blocks = append(blocks, map[string]any{"type": "text", "text": part.Text})
 						}
+					case "asset":
+						return api.RequestSpec{}, fmt.Errorf("%w: claude-api assistant content cannot carry asset content", api.ErrInvalidRequest)
 					case "tool_call":
 						blocks = append(blocks, map[string]any{"type": "tool_use", "id": part.CallID,
 							"name": part.Name, "input": part.Args})
@@ -234,11 +491,21 @@ func (a *Adapter) BuildAgent(_ context.Context, c api.AgentRequestContext) (api.
 				}
 				messages = append(messages, map[string]any{"role": "assistant", "content": blocks})
 			case "tool":
+				text, err := textOnlyParts(parts, "claude-api tool content")
+				if err != nil {
+					return api.RequestSpec{}, err
+				}
 				block := map[string]any{"type": "tool_result", "tool_use_id": message.ToolCallID,
-					"content": textOfParts(parts)}
+					"content": text}
 				messages = append(messages, map[string]any{"role": "user", "content": []map[string]any{block}})
 			case "user":
-				messages = append(messages, map[string]any{"role": "user", "content": textOfParts(parts)})
+				content, err := a.claudeUserContent(ctx, parts, resolve)
+				if err != nil {
+					return api.RequestSpec{}, err
+				}
+				messages = append(messages, map[string]any{"role": "user", "content": content})
+			default:
+				return api.RequestSpec{}, fmt.Errorf("%w: unsupported message role %q", api.ErrInvalidRequest, message.Role)
 			}
 		}
 		body["messages"] = messages
@@ -250,6 +517,92 @@ func (a *Adapter) BuildAgent(_ context.Context, c api.AgentRequestContext) (api.
 		return api.RequestSpec{}, fmt.Errorf("%w: text kind %q has no agent facet", api.ErrInvalidRequest, a.kind)
 	}
 	return spec, nil
+}
+
+// chatUserContent keeps a text-only user message as a plain string and uses
+// the OpenAI chat-completion content-parts array only when an image is present.
+// The signed URL appears only in image_url, never in a text part.
+func (a *Adapter) chatUserContent(ctx context.Context, parts []canonicalPart, resolve AssetResolver) (any, error) {
+	if !hasAssetPart(parts) {
+		return textOnlyParts(parts, "chat-completion user content")
+	}
+	blocks := make([]map[string]any, 0, len(parts))
+	for _, part := range parts {
+		switch part.Type {
+		case "text":
+			if part.Text != "" {
+				blocks = append(blocks, map[string]any{"type": "text", "text": part.Text})
+			}
+		case "asset":
+			transport, err := resolveImageAsset(ctx, resolve, part, "chat-completion")
+			if err != nil {
+				return nil, err
+			}
+			blocks = append(blocks, map[string]any{"type": "image_url", "image_url": map[string]any{"url": transport}})
+		case "tool_call":
+			return nil, fmt.Errorf("%w: user content cannot carry tool calls", api.ErrInvalidRequest)
+		}
+	}
+	if len(blocks) == 0 {
+		return nil, fmt.Errorf("%w: user message has no provider content", api.ErrInvalidRequest)
+	}
+	return blocks, nil
+}
+
+// responseUserContent uses the Responses API input parts: input_text for text
+// and input_image with the authorized URL for images (images only).
+func (a *Adapter) responseUserContent(ctx context.Context, parts []canonicalPart, resolve AssetResolver) ([]map[string]any, error) {
+	blocks := make([]map[string]any, 0, len(parts))
+	for _, part := range parts {
+		switch part.Type {
+		case "text":
+			if part.Text != "" {
+				blocks = append(blocks, map[string]any{"type": "input_text", "text": part.Text})
+			}
+		case "asset":
+			transport, err := resolveImageAsset(ctx, resolve, part, "openai-response")
+			if err != nil {
+				return nil, err
+			}
+			blocks = append(blocks, map[string]any{"type": "input_image", "image_url": transport})
+		case "tool_call":
+			return nil, fmt.Errorf("%w: user content cannot carry tool calls", api.ErrInvalidRequest)
+		}
+	}
+	if len(blocks) == 0 {
+		return nil, fmt.Errorf("%w: user message has no provider content", api.ErrInvalidRequest)
+	}
+	return blocks, nil
+}
+
+// claudeUserContent uses Anthropic content blocks: text plus an image block
+// whose source is the authorized URL (images only).
+func (a *Adapter) claudeUserContent(ctx context.Context, parts []canonicalPart, resolve AssetResolver) (any, error) {
+	if !hasAssetPart(parts) {
+		return textOnlyParts(parts, "claude-api user content")
+	}
+	blocks := make([]map[string]any, 0, len(parts))
+	for _, part := range parts {
+		switch part.Type {
+		case "text":
+			if part.Text != "" {
+				blocks = append(blocks, map[string]any{"type": "text", "text": part.Text})
+			}
+		case "asset":
+			transport, err := resolveImageAsset(ctx, resolve, part, "claude-api")
+			if err != nil {
+				return nil, err
+			}
+			blocks = append(blocks, map[string]any{"type": "image",
+				"source": map[string]any{"type": "url", "url": transport}})
+		case "tool_call":
+			return nil, fmt.Errorf("%w: user content cannot carry tool calls", api.ErrInvalidRequest)
+		}
+	}
+	if len(blocks) == 0 {
+		return nil, fmt.Errorf("%w: user message has no provider content", api.ErrInvalidRequest)
+	}
+	return blocks, nil
 }
 
 func chatTools(req agentRequest) []map[string]any {

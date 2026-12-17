@@ -362,3 +362,172 @@ func (s *S) GetRunCheckpoint(ctx context.Context, userID, runID string) (RunChec
 	}
 	return out, true, rows.Err()
 }
+
+// controlLeaseReleaseEventKind is the durable trace of one control-Task lease
+// release attempt for an already terminal Run. It lives in the authoritative
+// run event log (no new migration): a failed Finish is recorded as pending so
+// a later Claim can retry the same fenced release instead of the error being
+// dropped.
+const controlLeaseReleaseEventKind = "control_lease_release"
+
+// ControlLeaseRelease is one release attempt outcome. State is "pending" (the
+// Task lease is not yet released), "released" (converged: Finish succeeded or
+// the lease was already gone/superseded) or "abandoned" (retry budget spent;
+// the Task lease will expire on its own). LastCode is the classified failure
+// cause of this attempt, never an unstructured transport error.
+type ControlLeaseRelease struct {
+	RunID    string
+	UserID   string
+	TaskID   string
+	WorkerID string
+	Fence    int64
+	Status   string
+	Reason   string
+	State    string
+	LastCode string
+	Attempt  int
+}
+
+type controlLeaseReleasePayload struct {
+	TaskID   string `json:"task_id"`
+	WorkerID string `json:"worker_id"`
+	Fence    int64  `json:"fence"`
+	Status   string `json:"status"`
+	Reason   string `json:"reason,omitempty"`
+	State    string `json:"state"`
+	LastCode string `json:"last_code,omitempty"`
+	Attempt  int    `json:"attempt"`
+}
+
+type controlLeaseReleaseRow struct {
+	payload controlLeaseReleasePayload
+	state   string
+	attempt int
+}
+
+// RecordControlLeaseRelease appends one release attempt outcome for the
+// owner's terminal Run with the standard latest_seq CAS. Attempt numbers are
+// assigned from the previous release event. Recording the same already-terminal
+// "released" fact for the same Task/fence again is a no-op.
+func (s *S) RecordControlLeaseRelease(ctx context.Context, in ControlLeaseRelease) error {
+	if strings.TrimSpace(in.UserID) == "" || strings.TrimSpace(in.RunID) == "" ||
+		strings.TrimSpace(in.TaskID) == "" || strings.TrimSpace(in.WorkerID) == "" || in.Fence <= 0 {
+		return fmt.Errorf("%w: release owner, run, task, worker and fence are required", ErrInvalid)
+	}
+	switch in.Status {
+	case "succeeded", "failed", "canceled":
+	default:
+		return fmt.Errorf("%w: release status %q is not a terminal run status", ErrInvalid, in.Status)
+	}
+	switch in.State {
+	case "pending", "released", "abandoned":
+	default:
+		return fmt.Errorf("%w: release state %q is invalid", ErrInvalid, in.State)
+	}
+	return s.db.Atomic(ctx, func(txn tx.Tx) error {
+		r, err := s.getRunQuery(ctx, txn, in.UserID, in.RunID)
+		if err != nil {
+			return err
+		}
+		if r.Status != "succeeded" && r.Status != "failed" && r.Status != "canceled" {
+			return fmt.Errorf("%w: control lease release requires a terminal run", ErrConflict)
+		}
+		prev, ok, err := s.getControlLeaseReleaseQuery(ctx, txn, in.UserID, in.RunID)
+		if err != nil {
+			return err
+		}
+		if ok && in.State == "released" && prev.payload.State == "released" &&
+			prev.payload.TaskID == in.TaskID && prev.payload.Fence == in.Fence {
+			// Already recorded as converged: keep the trace idempotent.
+			return nil
+		}
+		attempt := 1
+		if ok {
+			attempt = prev.attempt + 1
+		}
+		payload, err := json.Marshal(controlLeaseReleasePayload{
+			TaskID: in.TaskID, WorkerID: in.WorkerID, Fence: in.Fence, Status: in.Status,
+			Reason: in.Reason, State: in.State, LastCode: in.LastCode, Attempt: attempt,
+		})
+		if err != nil {
+			return err
+		}
+		now := stamp(s.nowUTC())
+		seq := r.LatestSeq + 1
+		if _, err := txn.Exec(ctx, s.sql(`INSERT INTO agent_run_events (run_id, seq, kind, payload_json, created_at)
+ VALUES (?,?,?,?,?)`), in.RunID, seq, controlLeaseReleaseEventKind, string(payload), now); err != nil {
+			return fmt.Errorf("%w: insert control lease release trace: %v", ErrConflict, err)
+		}
+		n, err := txn.Exec(ctx, s.sql(`UPDATE agent_runs SET latest_seq=?, event_count=event_count+1, updated_at=?
+ WHERE id=? AND user_id=? AND latest_seq=?`), seq, now, in.RunID, in.UserID, r.LatestSeq)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrConflict
+		}
+		return nil
+	})
+}
+
+func (s *S) getControlLeaseReleaseQuery(ctx context.Context, q queryer, userID, runID string) (controlLeaseReleaseRow, bool, error) {
+	rows, err := q.Query(ctx, s.sql(`SELECT e.payload_json FROM agent_run_events e
+ JOIN agent_runs r ON r.id=e.run_id AND r.user_id=?
+ WHERE e.run_id=? AND e.kind=? ORDER BY e.seq DESC LIMIT 1`), userID, runID, controlLeaseReleaseEventKind)
+	if err != nil {
+		return controlLeaseReleaseRow{}, false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return controlLeaseReleaseRow{}, false, rows.Err()
+	}
+	var payload string
+	if err := rows.Scan(&payload); err != nil {
+		return controlLeaseReleaseRow{}, false, err
+	}
+	var p controlLeaseReleasePayload
+	if err := json.Unmarshal([]byte(payload), &p); err != nil {
+		return controlLeaseReleaseRow{}, false, fmt.Errorf("%w: corrupt control lease release trace", ErrInvalid)
+	}
+	return controlLeaseReleaseRow{payload: p, state: p.State, attempt: p.Attempt}, true, rows.Err()
+}
+
+// ListPendingControlLeaseReleases returns terminal Runs whose latest durable
+// release trace is still "pending", oldest first, so any Claim tick can retry
+// the fenced release even when the original worker is gone.
+func (s *S) ListPendingControlLeaseReleases(ctx context.Context, limit int) ([]ControlLeaseRelease, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	rows, err := s.db.Query(ctx, s.sql(`SELECT e.run_id, r.user_id, e.payload_json FROM agent_run_events e
+ JOIN agent_runs r ON r.id=e.run_id
+ WHERE e.kind=? AND r.status IN ('succeeded','failed','canceled')
+   AND e.seq = (SELECT MAX(e2.seq) FROM agent_run_events e2 WHERE e2.run_id=e.run_id AND e2.kind=?)
+ ORDER BY e.seq ASC LIMIT ?`), controlLeaseReleaseEventKind, controlLeaseReleaseEventKind, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ControlLeaseRelease, 0, 4)
+	for rows.Next() {
+		var runID, userID, payload string
+		if err := rows.Scan(&runID, &userID, &payload); err != nil {
+			return nil, err
+		}
+		var p controlLeaseReleasePayload
+		if err := json.Unmarshal([]byte(payload), &p); err != nil {
+			return nil, fmt.Errorf("%w: corrupt control lease release trace", ErrInvalid)
+		}
+		if p.State != "pending" {
+			continue
+		}
+		out = append(out, ControlLeaseRelease{
+			RunID: runID, UserID: userID, TaskID: p.TaskID, WorkerID: p.WorkerID, Fence: p.Fence,
+			Status: p.Status, Reason: p.Reason, State: p.State, LastCode: p.LastCode, Attempt: p.Attempt,
+		})
+	}
+	return out, rows.Err()
+}

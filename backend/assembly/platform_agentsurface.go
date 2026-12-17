@@ -6,42 +6,34 @@ import (
 	"bashart/backend/capability/agent/route"
 	agentcontextapi "bashart/backend/capability/agentcontext/api"
 	"bashart/backend/foundation/toolapi"
-	critiqueagent "bashart/backend/modules/critique/surface/agent"
-	dramaagent "bashart/backend/modules/drama/surface/agent"
 )
 
 // wirePlatformAgentProviders builds the explicit domain provider lists on the
-// same M1 graph. The S4 runtime consumes these lists (instead of constructing
-// a second catalog) when it registers the immutable tool catalog and context
-// runner. Constructing them here also fails startup on duplicate/invalid tool
-// specs before any worker can run.
+// same M1 graph through the shared registration path in agent.go (the same
+// constructors the offline schema export uses). The S4 runtime consumes these
+// lists (instead of constructing a second catalog) when it registers the
+// immutable tool catalog and context runner. Constructing them here also fails
+// startup on duplicate/invalid tool specs before any worker can run. Only the
+// live Critique and Drama modules are passed; the offline export stubs never
+// enter this graph.
 func wirePlatformAgentProviders(p *Platform) error {
 	if p == nil || p.Critique == nil || p.Drama == nil {
 		return fmt.Errorf("assembly: platform Critique and Drama are required for Agent providers")
 	}
-	critiqueTools, err := critiqueagent.New(p.Critique)
+	providers, err := newAgentToolProviders(p.Critique, p.Drama)
 	if err != nil {
-		return fmt.Errorf("assembly: critique agent tools: %w", err)
+		return fmt.Errorf("assembly: %w", err)
 	}
-	critiqueContext, err := critiqueagent.NewContextProvider(p.Critique)
+	contextProviders, err := newAgentContextProviders(p.Critique, p.Drama)
 	if err != nil {
-		return fmt.Errorf("assembly: critique agent context: %w", err)
+		return fmt.Errorf("assembly: %w", err)
 	}
-	dramaTools, err := dramaagent.New(dramaagent.Deps{Reader: p.Drama})
-	if err != nil {
-		return fmt.Errorf("assembly: drama agent tools: %w", err)
-	}
-	dramaContext, err := dramaagent.NewContextProvider(p.Drama)
-	if err != nil {
-		return fmt.Errorf("assembly: drama agent context: %w", err)
-	}
-	providers := []toolapi.Provider{critiqueTools, dramaTools}
 	catalog, err := route.New(route.Deps{Providers: providers})
 	if err != nil {
 		return fmt.Errorf("assembly: agent tool catalog: %w", err)
 	}
 	p.toolProviders = providers
-	p.contextProviders = []agentcontextapi.Provider{critiqueContext, dramaContext}
+	p.contextProviders = contextProviders
 	p.toolCatalog = catalog
 	return nil
 }

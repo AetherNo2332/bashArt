@@ -185,13 +185,17 @@ test("stream sends stable step ids, no system prompt, caps tokens, maps usage an
   assert.equal(events.find((event) => event.type === "text_delta")?.delta, "hello back");
   const done = events.find((event) => event.type === "done");
   const message = done?.message as AssistantMessage;
-  assert.equal(message.usage.input, 3);
+  // Wire input_tokens is inclusive of cache-read/cache-write (billing contract);
+  // Pi's Usage.input is exclusive, so the cache tokens are not double-counted.
+  assert.equal(message.usage.input, 0);
   assert.equal(message.usage.output, 4);
   assert.equal(message.usage.cacheRead, 1);
   assert.equal(message.usage.cacheWrite, 2);
+  assert.equal(message.usage.totalTokens, 7);
   assert.equal(message.usage.cost.total, 0);
   assert.equal(message.stopReason, "stop");
   assert.equal(stream.failure(), undefined);
+  // The raw wire usage stays owned by Go and is summed unchanged.
   assert.deepEqual(stream.usage?.(), {
     input_tokens: 3,
     output_tokens: 4,
@@ -208,6 +212,63 @@ test("stream sends stable step ids, no system prompt, caps tokens, maps usage an
     cached_tokens: 2,
     cache_write_tokens: 4,
   });
+});
+
+test("cache-inclusive wire usage maps to Pi-exclusive input without double counting", async () => {
+  const cases: Array<{
+    wire: ModelStepResult["usage"];
+    pi: { input: number; output: number; cacheRead: number; cacheWrite: number; totalTokens: number };
+  }> = [
+    {
+      wire: { input_tokens: 100, output_tokens: 20, cached_tokens: 60, cache_write_tokens: 10 },
+      pi: { input: 30, output: 20, cacheRead: 60, cacheWrite: 10, totalTokens: 120 },
+    },
+    {
+      wire: { input_tokens: 50, output_tokens: 5 },
+      pi: { input: 50, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 55 },
+    },
+    {
+      // Defensive clamp: a provider reporting cache tokens above input must not
+      // yield a negative Pi input bucket or an inflated total.
+      wire: { input_tokens: 3, output_tokens: 4, cached_tokens: 10 },
+      pi: { input: 0, output: 4, cacheRead: 10, cacheWrite: 0, totalTokens: 14 },
+    },
+  ];
+  for (const tc of cases) {
+    const bridge: ModelStepBridge = {
+      async modelStep(_lease, stepId) {
+        return resultOf(stepId, { usage: tc.wire });
+      },
+    };
+    const stream = createModelStream(contextWith(bridge));
+    const events = await run(stream, { messages: [userMessage("hi")] });
+    const done = events.find((event) => event.type === "done");
+    const message = done?.message as AssistantMessage;
+    assert.equal(message.usage.input, tc.pi.input);
+    assert.equal(message.usage.output, tc.pi.output);
+    assert.equal(message.usage.cacheRead, tc.pi.cacheRead);
+    assert.equal(message.usage.cacheWrite, tc.pi.cacheWrite);
+    assert.equal(message.usage.totalTokens, tc.pi.totalTokens);
+    assert.equal(message.usage.cost.total, 0);
+    assert.deepEqual(stream.usage?.(), tc.wire);
+  }
+});
+
+test("an unknown provider outcome (internal stop error) is not retried", async () => {
+  let calls = 0;
+  const bridge: ModelStepBridge = {
+    async modelStep() {
+      calls += 1;
+      throw new BridgeError("internal", "model-step provider outcome is unknown; the step was failed without retry", false);
+    },
+  };
+  const stream = createModelStream(contextWith(bridge), { maxAttempts: 4, retryBaseDelayMs: 1, sleep: async () => {} });
+  const events = await run(stream, { messages: [userMessage("hi")] });
+  assert.equal(calls, 1);
+  assert.ok(events.some((event) => event.type === "error"));
+  assert.equal(stream.failure()?.code, "internal");
+  assert.equal(stream.failure()?.retryable, false);
+  assert.equal(stream.usage?.(), undefined);
 });
 
 test("declared tools are passed by name; tool_use results become Pi tool calls and confirmed events", async () => {

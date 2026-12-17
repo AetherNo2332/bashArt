@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -141,5 +142,120 @@ func TestCheckAuthorizesOnlyExactApprovedUnexpiredDecision(t *testing.T) {
 	missingDecided.DecidedAt = time.Time{}
 	if err := r.Check(b, missingDecided, now); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("missing decided_at must be invalid: %v", err)
+	}
+}
+
+type stubPolicy struct {
+	decision PolicyDecision
+	err      error
+	panics   bool
+	calls    []PolicyRequest
+}
+
+func (p *stubPolicy) Decide(_ context.Context, req PolicyRequest) (PolicyDecision, error) {
+	p.calls = append(p.calls, req)
+	if p.panics {
+		panic("policy exploded")
+	}
+	return p.decision, p.err
+}
+
+func TestClassifyReadWriteAndAlwaysNeverAutoExecute(t *testing.T) {
+	ctx := context.Background()
+	b := baseBinding()
+	policy := &stubPolicy{decision: PolicyAllow}
+	r, err := New(Deps{Policy: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A read-only tool with approval=none executes without consulting policy.
+	if decision, reason := r.Classify(ctx, b, ToolClass{Write: false, Approval: "none"}); decision != DecisionExecute || reason != "" {
+		t.Fatalf("read none = %q %q", decision, reason)
+	}
+	if len(policy.calls) != 0 {
+		t.Fatalf("policy consulted for approval=none: %+v", policy.calls)
+	}
+	// A write tool without an approval policy is denied even in a corrupt snapshot.
+	if decision, reason := r.Classify(ctx, b, ToolClass{Write: true, Approval: "none"}); decision != DecisionDenied || reason == "" {
+		t.Fatalf("write none = %q %q", decision, reason)
+	}
+	// "always" requires approval for read and write tools, regardless of policy allow.
+	for _, write := range []bool{false, true} {
+		if decision, _ := r.Classify(ctx, b, ToolClass{Write: write, Approval: "always"}); decision != DecisionPendingApproval {
+			t.Fatalf("always write=%v = %q", write, decision)
+		}
+	}
+	if len(policy.calls) != 0 {
+		t.Fatalf("policy consulted for approval=always: %+v", policy.calls)
+	}
+	// Unknown approval mode is denied.
+	if decision, _ := r.Classify(ctx, b, ToolClass{Write: false, Approval: "sometimes"}); decision != DecisionDenied {
+		t.Fatalf("unknown approval = %q", decision)
+	}
+}
+
+func TestClassifyByPolicyFailsClosedWithoutExplicitAllow(t *testing.T) {
+	ctx := context.Background()
+	b := baseBinding()
+	// Missing policy must never auto-allow: explicit approval is required.
+	noPolicy, err := New(Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, write := range []bool{false, true} {
+		if decision, _ := noPolicy.Classify(ctx, b, ToolClass{Write: write, Approval: "by_policy"}); decision != DecisionPendingApproval {
+			t.Fatalf("nil policy write=%v = %q, want pending_approval", write, decision)
+		}
+	}
+	// A nil rule set also fails closed.
+	var nilRules *T
+	if decision, _ := nilRules.Classify(ctx, b, ToolClass{Write: true, Approval: "by_policy"}); decision != DecisionPendingApproval {
+		t.Fatalf("nil rules = %q", decision)
+	}
+
+	allow := &stubPolicy{decision: PolicyAllow}
+	allowRules, _ := New(Deps{Policy: allow})
+	decision, _ := allowRules.Classify(ctx, b, ToolClass{Write: true, Approval: "by_policy"})
+	if decision != DecisionExecute {
+		t.Fatalf("explicit allow = %q, want execute", decision)
+	}
+	if len(allow.calls) != 1 || allow.calls[0].Binding != b || !allow.calls[0].Write {
+		t.Fatalf("policy request = %+v", allow.calls)
+	}
+
+	require := &stubPolicy{decision: PolicyRequireApproval}
+	requireRules, _ := New(Deps{Policy: require})
+	if decision, _ := requireRules.Classify(ctx, b, ToolClass{Write: true, Approval: "by_policy"}); decision != DecisionPendingApproval {
+		t.Fatalf("explicit require = %q", decision)
+	}
+
+	deny := &stubPolicy{decision: PolicyDeny}
+	denyRules, _ := New(Deps{Policy: deny})
+	if decision, reason := denyRules.Classify(ctx, b, ToolClass{Write: true, Approval: "by_policy"}); decision != DecisionDenied || reason == "" {
+		t.Fatalf("explicit deny = %q %q", decision, reason)
+	}
+
+	// Errors, panics and unknown answers all fail closed as denials.
+	for name, p := range map[string]*stubPolicy{
+		"error":   {err: errors.New("policy backend unavailable")},
+		"panic":   {panics: true},
+		"unknown": {decision: PolicyDecision("maybe")},
+	} {
+		rules, _ := New(Deps{Policy: p})
+		if decision, _ := rules.Classify(ctx, b, ToolClass{Write: false, Approval: "by_policy"}); decision != DecisionDenied {
+			t.Errorf("%s policy = %q, want denied", name, decision)
+		}
+	}
+
+	// A policy is never consulted for an invalid binding: it fails closed first.
+	bad := b
+	bad.CallDigest = ""
+	called := &stubPolicy{decision: PolicyAllow}
+	badRules, _ := New(Deps{Policy: called})
+	if decision, _ := badRules.Classify(ctx, bad, ToolClass{Write: true, Approval: "by_policy"}); decision != DecisionDenied {
+		t.Fatalf("invalid binding = %q, want denied", decision)
+	}
+	if len(called.calls) != 0 {
+		t.Fatalf("policy consulted for invalid binding: %+v", called.calls)
 	}
 }

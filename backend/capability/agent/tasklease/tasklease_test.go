@@ -3,6 +3,7 @@ package tasklease
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -325,5 +326,26 @@ func TestFinishMapsTerminalRunStatusToTaskLeaseRelease(t *testing.T) {
 	}
 	if err := adapter.Finish(context.Background(), api.LeaseGrant{}, "succeeded", ""); err == nil {
 		t.Fatal("empty grant was accepted")
+	}
+}
+
+func TestIsAlreadyReleasedClassifiesConvergedAndFailedReleases(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"lease lost", fmt.Errorf("wrap: %w", taskapi.ErrLeaseLost), true},
+		{"lease invalid", fmt.Errorf("wrap: %w", taskapi.ErrLeaseInvalid), true},
+		{"conflict", fmt.Errorf("wrap: %w", taskapi.ErrConflict), true},
+		{"denied", fmt.Errorf("wrap: %w", taskapi.ErrDenied), false},
+		{"not found", fmt.Errorf("wrap: %w", taskapi.ErrNotFound), false},
+		{"invalid", fmt.Errorf("wrap: %w", taskapi.ErrInvalid), false},
+		{"transport", errors.New("connection reset"), false},
+		{"nil", nil, false},
+	} {
+		if got := IsAlreadyReleased(tc.err); got != tc.want {
+			t.Fatalf("%s: IsAlreadyReleased = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

@@ -190,6 +190,33 @@ func TestRestoredPreSeenSkipsPreviouslyDeliveredFragments(t *testing.T) {
 	}
 }
 
+func TestRunWithSeenDedupesPriorDeliveryWithoutRebuildingRunner(t *testing.T) {
+	p := &fakeProvider{name: "p", requirement: api.Required, fragments: []api.Fragment{frag("a", "k1", 3), frag("b", "k2", 4)}}
+	r, err := New(Deps{Providers: []api.Provider{p}, LimitTokens: 20})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	result, err := r.RunWithSeen(context.Background(), api.Turn{RunID: "run_01"}, []string{"k1"})
+	if err != nil {
+		t.Fatalf("RunWithSeen: %v", err)
+	}
+	if len(result.Fragments) != 1 || result.Fragments[0].ID != "b" || result.Used != 4 {
+		t.Fatalf("prior-delivered key was not deduped: %+v", result)
+	}
+	if len(result.Omitted) != 1 || result.Omitted[0].Key != "k1" || result.Omitted[0].Reason != api.ReasonDuplicate {
+		t.Fatalf("omitted = %+v", result.Omitted)
+	}
+	// The same immutable runner still starts from its frozen state on Run and
+	// on a later RunWithSeen call: one call's extra keys never leak into another.
+	again, err := r.Run(context.Background(), api.Turn{RunID: "run_01"})
+	if err != nil || len(again.Fragments) != 2 || again.Used != 7 {
+		t.Fatalf("runner state leaked after RunWithSeen: %+v %v", again, err)
+	}
+	if _, err := r.RunWithSeen(context.Background(), api.Turn{RunID: "run_01"}, []string{" "}); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("empty extra seen key: %v", err)
+	}
+}
+
 func TestNewValidation(t *testing.T) {
 	valid := &fakeProvider{name: "p", requirement: api.Required}
 	cases := []struct {
