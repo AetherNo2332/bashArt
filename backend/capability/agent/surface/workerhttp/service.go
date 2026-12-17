@@ -21,6 +21,7 @@ type StoreControlDeps struct {
 	Leases     *tasklease.T
 	LeaseTTL   time.Duration
 	ModelSteps ModelStepRunner
+	Tools      ToolRunner
 }
 
 // StoreControl is the real Service behind the internal-agent HTTP surface: it
@@ -31,6 +32,7 @@ type StoreControl struct {
 	leases     *tasklease.T
 	ttl        time.Duration
 	modelSteps ModelStepRunner
+	tools      ToolRunner
 }
 
 // NewStoreControl validates the dependencies (fail closed on nil).
@@ -38,7 +40,8 @@ func NewStoreControl(deps StoreControlDeps) (*StoreControl, error) {
 	if deps.Store == nil || deps.Leases == nil || deps.LeaseTTL <= 0 {
 		return nil, errors.New("agent/workerhttp: Store, Leases and a positive LeaseTTL are required")
 	}
-	return &StoreControl{store: deps.Store, leases: deps.Leases, ttl: deps.LeaseTTL, modelSteps: deps.ModelSteps}, nil
+	return &StoreControl{store: deps.Store, leases: deps.Leases, ttl: deps.LeaseTTL,
+		modelSteps: deps.ModelSteps, tools: deps.Tools}, nil
 }
 
 var _ Service = (*StoreControl)(nil)

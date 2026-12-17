@@ -64,10 +64,11 @@ func NewAgentModelStepRunner(w *Workbench) (workerhttp.ModelStepRunner, error) {
 var _ workerhttp.ModelStepRunner = (*agentModelStepRunner)(nil)
 
 type storedModelStepResult struct {
-	StepID     string `json:"step_id"`
-	Text       string `json:"text"`
-	Reasoning  string `json:"reasoning,omitempty"`
-	StopReason string `json:"stop_reason"`
+	StepID     string           `json:"step_id"`
+	Text       string           `json:"text"`
+	Reasoning  string           `json:"reasoning,omitempty"`
+	StopReason string           `json:"stop_reason"`
+	ToolCalls  []map[string]any `json:"tool_calls,omitempty"`
 	Usage      struct {
 		InputTokens      int64 `json:"input_tokens"`
 		OutputTokens     int64 `json:"output_tokens"`
@@ -174,10 +175,14 @@ func modelStepOutputFromTask(snap taskapi.TaskSnapshot, stepID string) (workerht
 	}
 	stop := stored.StopReason
 	if stop == "" {
-		stop = "stop"
+		if len(stored.ToolCalls) > 0 {
+			stop = "tool_use"
+		} else {
+			stop = "stop"
+		}
 	}
 	return workerhttp.ModelStepOutput{
-		StepID: stepID, Text: stored.Text, StopReason: stop,
+		StepID: stepID, Text: stored.Text, StopReason: stop, ToolCalls: stored.ToolCalls,
 		Usage: workerhttp.ModelUsage{
 			InputTokens: stored.Usage.InputTokens, OutputTokens: stored.Usage.OutputTokens,
 			CachedTokens: stored.Usage.CachedTokens, CacheWriteTokens: stored.Usage.CacheWriteTokens,
@@ -250,51 +255,85 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, clai
 	if err != nil || strings.TrimSpace(credentials.BaseURL) == "" {
 		return r.tasks.FailClaimed(ctx, lease, "failed", "provider channel credentials are unavailable")
 	}
-	genRequest := protocolapi.GenerationRequest{
-		Capability: protocolapi.Capability("text"), Model: plan.Model, Operation: "text",
-		Instructions: request.System, Extra: map[string]any{"max_tokens": request.MaxOutputTokens},
+	extraHeaders := map[string]string{}
+	if strings.TrimSpace(credentials.APIKey) != "" {
+		extraHeaders["Authorization"] = "Bearer " + strings.TrimSpace(credentials.APIKey)
 	}
 	for _, message := range request.Messages {
 		if strings.TrimSpace(message.Role) == "" || strings.TrimSpace(message.Content) == "" {
 			return r.tasks.FailClaimed(ctx, lease, "failed", "model-step message is incomplete")
 		}
-		genRequest.Messages = append(genRequest.Messages, protocolapi.Message{Role: message.Role, Content: message.Content})
 	}
-	createSpec, err := adapter.BuildCreate(ctx, protocolapi.RequestContext{BaseURL: credentials.BaseURL, Request: genRequest})
-	if err != nil {
-		return r.tasks.FailClaimed(ctx, lease, "failed", "provider create request is unsupported")
-	}
-	extraHeaders := map[string]string{}
-	if strings.TrimSpace(credentials.APIKey) != "" {
-		extraHeaders["Authorization"] = "Bearer " + strings.TrimSpace(credentials.APIKey)
-	}
-	wire, err := r.provider.ExecuteProtocol(ctx, credentials.BaseURL, createSpec, extraHeaders)
-	if err != nil {
-		return r.tasks.FailClaimed(ctx, lease, "failed", "provider model request failed")
-	}
-	created, err := parseCreate(ctx, adapter, genRequest, wire.Body)
-	if err != nil {
-		return r.tasks.FailClaimed(ctx, lease, "failed", "provider model response was invalid")
-	}
-	status := strings.ToLower(strings.TrimSpace(string(created.Status)))
-	switch status {
-	case "failed", "cancelled", "canceled":
-		return r.tasks.FailClaimed(ctx, lease, "failed", "provider reported the model step as failed")
-	case "succeeded":
-	default:
-		return r.tasks.FailClaimed(ctx, lease, "failed", "text provider returned an unsupported asynchronous status")
-	}
-	if created.Result == nil {
-		return r.tasks.FailClaimedWithEvidence(ctx, lease, taskapi.Completion{
-			Status: "failed", Error: "provider returned success without a text result", ProviderSucceeded: true,
+	var (
+		text, reasoning string
+		toolCalls       []map[string]any
+		rawUsage        map[string]any
+	)
+	if agentAdapter, ok := adapter.(protocolapi.AgentAdapter); ok {
+		var requestMap map[string]any
+		if err := json.Unmarshal(input.Request, &requestMap); err != nil || requestMap == nil {
+			return r.tasks.FailClaimed(ctx, lease, "failed", "frozen model-step request is malformed")
+		}
+		agentSpec, err := agentAdapter.BuildAgent(ctx, protocolapi.AgentRequestContext{
+			BaseURL: credentials.BaseURL, Model: plan.Model, Request: requestMap,
 		})
+		if err != nil {
+			return r.tasks.FailClaimed(ctx, lease, "failed", "provider agent request is unsupported")
+		}
+		wire, err := r.provider.ExecuteProtocol(ctx, credentials.BaseURL, agentSpec, extraHeaders)
+		if err != nil {
+			return r.tasks.FailClaimed(ctx, lease, "failed", "provider model request failed")
+		}
+		parsed, err := agentAdapter.ParseAgent(ctx, wire.Body)
+		if err != nil {
+			return r.tasks.FailClaimed(ctx, lease, "failed", "provider model response was invalid")
+		}
+		text, reasoning, toolCalls, rawUsage = parsed.Text, parsed.Reasoning, parsed.ToolCalls, parsed.Usage
+	} else {
+		genRequest := protocolapi.GenerationRequest{
+			Capability: protocolapi.Capability("text"), Model: plan.Model, Operation: "text",
+			Instructions: request.System, Extra: map[string]any{"max_tokens": request.MaxOutputTokens},
+		}
+		for _, message := range request.Messages {
+			genRequest.Messages = append(genRequest.Messages, protocolapi.Message{Role: message.Role, Content: message.Content})
+		}
+		createSpec, err := adapter.BuildCreate(ctx, protocolapi.RequestContext{BaseURL: credentials.BaseURL, Request: genRequest})
+		if err != nil {
+			return r.tasks.FailClaimed(ctx, lease, "failed", "provider create request is unsupported")
+		}
+		wire, err := r.provider.ExecuteProtocol(ctx, credentials.BaseURL, createSpec, extraHeaders)
+		if err != nil {
+			return r.tasks.FailClaimed(ctx, lease, "failed", "provider model request failed")
+		}
+		created, err := parseCreate(ctx, adapter, genRequest, wire.Body)
+		if err != nil {
+			return r.tasks.FailClaimed(ctx, lease, "failed", "provider model response was invalid")
+		}
+		status := strings.ToLower(strings.TrimSpace(string(created.Status)))
+		switch status {
+		case "failed", "cancelled", "canceled":
+			return r.tasks.FailClaimed(ctx, lease, "failed", "provider reported the model step as failed")
+		case "succeeded":
+		default:
+			return r.tasks.FailClaimed(ctx, lease, "failed", "text provider returned an unsupported asynchronous status")
+		}
+		if created.Result == nil {
+			return r.tasks.FailClaimedWithEvidence(ctx, lease, taskapi.Completion{
+				Status: "failed", Error: "provider returned success without a text result", ProviderSucceeded: true,
+			})
+		}
+		text, reasoning, rawUsage = created.Result.Text, created.Result.Reasoning, created.Result.Usage
 	}
-	usage := providerUsage(created.Result.Usage, request, plan.Model)
+	usage := providerUsage(rawUsage, request, plan.Model)
 	var stored storedModelStepResult
 	stored.StepID = input.StepID
-	stored.Text = created.Result.Text
-	stored.Reasoning = created.Result.Reasoning
+	stored.Text = text
+	stored.Reasoning = reasoning
 	stored.StopReason = "stop"
+	if len(toolCalls) > 0 {
+		stored.ToolCalls = toolCalls
+		stored.StopReason = "tool_use"
+	}
 	stored.Usage.InputTokens = usage.InputTokens
 	stored.Usage.OutputTokens = usage.OutputTokens
 	stored.Usage.CachedTokens = usage.CachedTokens

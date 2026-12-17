@@ -240,3 +240,41 @@ func TestSaveRunCheckpointStaleKeepsOldAndOnlyAcceptsConfirmedAdvance(t *testing
 		t.Fatalf("late checkpoint replaced old: %+v", got)
 	}
 }
+
+func TestToolBatchStateIsOwnerScopedAndAppendOnly(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	_, run := seedRunWithSnapshot(t, s, "tool-batch-1", "run_tool_batch_01")
+	first := json.RawMessage(`{"batch_id":"b1","next_index":0,"value":1}`)
+	if err := s.SaveToolBatch(ctx, "alice", run.ID, "b1", first); err != nil {
+		t.Fatalf("SaveToolBatch: %v", err)
+	}
+	if got, ok, err := s.GetToolBatch(ctx, "alice", run.ID, "b1"); err != nil || !ok || string(got) != string(first) {
+		t.Fatalf("GetToolBatch = %s ok=%v err=%v", got, ok, err)
+	}
+	second := json.RawMessage(`{"batch_id":"b1","next_index":1,"value":2}`)
+	if err := s.SaveToolBatch(ctx, "alice", run.ID, "b1", second); err != nil {
+		t.Fatalf("SaveToolBatch second: %v", err)
+	}
+	if got, ok, _ := s.GetToolBatch(ctx, "alice", run.ID, "b1"); !ok || string(got) != string(second) {
+		t.Fatalf("latest tool batch = %s ok=%v", got, ok)
+	}
+	if _, ok, err := s.GetToolBatch(ctx, "alice", run.ID, "missing"); err != nil || ok {
+		t.Fatalf("missing batch: ok=%v err=%v", ok, err)
+	}
+	if _, _, err := s.GetToolBatch(ctx, "bob", run.ID, "b1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-owner tool batch read: %v", err)
+	}
+	if err := s.SaveToolBatch(ctx, "alice", run.ID, "b1", json.RawMessage(`{"batch_id":"other"}`)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("mismatched batch payload: %v", err)
+	}
+	if err := s.SaveToolBatch(ctx, "alice", run.ID, "b1", json.RawMessage(`not-json`)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("invalid batch payload: %v", err)
+	}
+	if err := s.FinishRun(ctx, "alice", run.ID, "succeeded"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveToolBatch(ctx, "alice", run.ID, "b1", second); !errors.Is(err, ErrConflict) {
+		t.Fatalf("tool batch after terminal: %v", err)
+	}
+}

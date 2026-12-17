@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -162,7 +163,7 @@ func TestAgentModelStepRealTaskBillingProviderPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelStep replay: %v", err)
 	}
-	if replay != out {
+	if !reflect.DeepEqual(replay, out) {
 		t.Fatalf("replay output = %+v, want %+v", replay, out)
 	}
 	if upstreamCalls.Load() != 1 {

@@ -44,6 +44,24 @@ type compactionResultFrame struct {
 	CheckpointID string `json:"checkpoint_id,omitempty"`
 }
 
+type toolBatchResultFrame struct {
+	Type      string              `json:"type"`
+	Protocol  string              `json:"protocol"`
+	BatchID   string              `json:"batch_id"`
+	Decisions []ToolBatchDecision `json:"decisions"`
+	NextIndex int64               `json:"next_index"`
+}
+
+type toolAdvanceResultFrame struct {
+	Type      string        `json:"type"`
+	Protocol  string        `json:"protocol"`
+	BatchID   string        `json:"batch_id"`
+	Status    string        `json:"status"`
+	Results   []ToolResult  `json:"results"`
+	NextIndex int64         `json:"next_index"`
+	Approval  *ToolApproval `json:"approval,omitempty"`
+}
+
 // serveWriteFrame routes the six write frames. model-step, terminal, events and
 // compaction call their real service methods when implemented; tool-batch and
 // tool-advance remain on the conservative guard + stop-error path until R09.
@@ -125,25 +143,59 @@ func (h *Handler) serveWriteFrame(w http.ResponseWriter, ctx context.Context, wo
 		}
 		writeJSON(w, compactionResultFrame{Type: agentprotocol.TypeCompactionResult, Protocol: agentprotocol.Protocol,
 			CompactionID: res.CompactionID, Status: res.Status, CheckpointID: res.CheckpointID})
-	case agentprotocol.TypeToolBatchRequest, agentprotocol.TypeToolAdvanceRequest:
-		var req leaseRequest
+	case agentprotocol.TypeToolBatchRequest:
+		var req ToolBatchRequest
 		if err := json.Unmarshal(body, &req); err != nil {
-			writeError(w, agentprotocol.CodeInvalidFrame, "invalid write frame")
+			writeError(w, agentprotocol.CodeInvalidFrame, "invalid tool-batch frame")
 			return
 		}
-		guard, ok := h.service.(WriteGuard)
-		if !ok {
-			writeError(w, agentprotocol.CodeInternal, "write frame is not enabled by this control service")
+		if svc, ok := h.service.(ToolBatchService); ok {
+			res, err := svc.ToolBatch(ctx, workerID, req)
+			if err != nil {
+				h.fail(w, err)
+				return
+			}
+			writeJSON(w, toolBatchResultFrame{Type: agentprotocol.TypeToolBatchResult, Protocol: agentprotocol.Protocol,
+				BatchID: res.BatchID, Decisions: res.Decisions, NextIndex: res.NextIndex})
 			return
 		}
-		if err := guard.GuardWrite(ctx, workerID, req.Lease); err != nil {
-			h.fail(w, err)
+		h.guardUnimplementedWrite(w, ctx, workerID, body)
+	case agentprotocol.TypeToolAdvanceRequest:
+		var req ToolAdvanceRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeError(w, agentprotocol.CodeInvalidFrame, "invalid tool-advance frame")
 			return
 		}
-		// Tool execution/approval is wired by R09; never report a fabricated
-		// success before then.
-		writeError(w, agentprotocol.CodeInternal, "write capability is not implemented by this control service")
+		if svc, ok := h.service.(ToolAdvanceService); ok {
+			res, err := svc.ToolAdvance(ctx, workerID, req)
+			if err != nil {
+				h.fail(w, err)
+				return
+			}
+			writeJSON(w, toolAdvanceResultFrame{Type: agentprotocol.TypeToolAdvanceResult, Protocol: agentprotocol.Protocol,
+				BatchID: res.BatchID, Status: res.Status, Results: res.Results, NextIndex: res.NextIndex, Approval: res.Approval})
+			return
+		}
+		h.guardUnimplementedWrite(w, ctx, workerID, body)
 	default:
 		writeError(w, agentprotocol.CodeInvalidFrame, "unsupported write frame")
 	}
+}
+
+func (h *Handler) guardUnimplementedWrite(w http.ResponseWriter, ctx context.Context, workerID string, body []byte) {
+	var req leaseRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeError(w, agentprotocol.CodeInvalidFrame, "invalid write frame")
+		return
+	}
+	guard, ok := h.service.(WriteGuard)
+	if !ok {
+		writeError(w, agentprotocol.CodeInternal, "write frame is not enabled by this control service")
+		return
+	}
+	if err := guard.GuardWrite(ctx, workerID, req.Lease); err != nil {
+		h.fail(w, err)
+		return
+	}
+	writeError(w, agentprotocol.CodeInternal, "write capability is not implemented by this control service")
 }

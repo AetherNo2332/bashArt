@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	nethttp "net/http"
 	"time"
 
 	agentapi "bashart/backend/capability/agent/api"
+	"bashart/backend/capability/agent/api/dto"
 	agentstore "bashart/backend/capability/agent/store"
 	agenthttp "bashart/backend/capability/agent/surface/http"
 	"bashart/backend/capability/agent/surface/workerhttp"
 	"bashart/backend/capability/agent/tasklease"
+	"bashart/backend/capability/identity"
 )
 
 // AgentRuntime is the S4 wiring attached to the shared M1 platform graph: the
@@ -21,6 +24,7 @@ type AgentRuntime struct {
 	Handler     *workerhttp.Handler
 	Dispatcher  *workerhttp.Dispatcher
 	Send        *agenthttp.SendService
+	HTTP        *agenthttp.Handler
 	Definitions agentapi.DefinitionResolver
 }
 
@@ -54,8 +58,16 @@ func AttachAgent(p *Platform, deps PlatformDeps, authenticate func(ctx context.C
 	if err != nil {
 		return nil, fmt.Errorf("assembly: agent model-step runner: %w", err)
 	}
+	catalog := p.AgentToolCatalog()
+	if catalog == nil {
+		return nil, errors.New("assembly: AttachAgent requires the assembled agent tool catalog")
+	}
+	toolRunner, err := newAgentToolRunner(catalog, st, sd.Now, sd.NewID)
+	if err != nil {
+		return nil, fmt.Errorf("assembly: agent tool runner: %w", err)
+	}
 	control, err := workerhttp.NewStoreControl(workerhttp.StoreControlDeps{
-		Store: st, Leases: leases, LeaseTTL: 2 * time.Minute, ModelSteps: modelSteps,
+		Store: st, Leases: leases, LeaseTTL: 2 * time.Minute, ModelSteps: modelSteps, Tools: toolRunner,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("assembly: agent control: %w", err)
@@ -65,10 +77,6 @@ func AttachAgent(p *Platform, deps PlatformDeps, authenticate func(ctx context.C
 		return nil, fmt.Errorf("assembly: agent HTTP: %w", err)
 	}
 	handler.Register(p.Routes)
-	catalog := p.AgentToolCatalog()
-	if catalog == nil {
-		return nil, errors.New("assembly: AttachAgent requires the assembled agent tool catalog")
-	}
 	definitions := newPlatformAgentDefinitionResolver(catalog, p.Workbench.LogicalModel)
 	scopes := newPlatformAgentScopeGate()
 	send, err := agenthttp.NewSend(agenthttp.SendDeps{
@@ -78,6 +86,13 @@ func AttachAgent(p *Platform, deps PlatformDeps, authenticate func(ctx context.C
 	if err != nil {
 		return nil, fmt.Errorf("assembly: agent message entry: %w", err)
 	}
+	managementHandler, err := agenthttp.New(agenthttp.Deps{
+		Send: send, Store: st, ResolveCaller: agentCallerResolver(p.Workbench.Slice1.Identity),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("assembly: agent management HTTP: %w", err)
+	}
+	managementHandler.Register(p.Routes)
 	dispatcher, err := workerhttp.NewDispatcher(workerhttp.DispatcherDeps{
 		Store: st, Definitions: definitions, Scopes: scopes, Now: sd.Now, NewID: sd.NewID,
 		TaskPrincipal:      p.Workbench.Slice1.Identity.TaskPrincipal,
@@ -87,7 +102,18 @@ func AttachAgent(p *Platform, deps PlatformDeps, authenticate func(ctx context.C
 		return nil, fmt.Errorf("assembly: agent dispatcher: %w", err)
 	}
 	return &AgentRuntime{Store: st, Leases: leases, Handler: handler, Dispatcher: dispatcher,
-		Send: send, Definitions: definitions}, nil
+		Send: send, HTTP: managementHandler, Definitions: definitions}, nil
+}
+
+func agentCallerResolver(auth *identity.Module) func(*nethttp.Request) (dto.Caller, error) {
+	return func(r *nethttp.Request) (dto.Caller, error) {
+		principal, err := resolveRequestPrincipal(auth, r)
+		if err != nil {
+			return dto.Caller{}, err
+		}
+		return dto.Caller{UserID: principal.UserID, SessionID: principal.SessionID,
+			IssuedAt: principal.IssuedAt, ExpiresAt: principal.ExpiresAt}, nil
+	}
 }
 
 // RunDispatchLoop ticks the dispatcher on a fixed interval until ctx is done.

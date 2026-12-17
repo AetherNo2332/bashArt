@@ -57,6 +57,7 @@ type ModelStepInput struct {
 type ModelStepOutput struct {
 	StepID           string
 	Text             string
+	ToolCalls        []map[string]any
 	Usage            ModelUsage
 	StopReason       string
 	CostMicrocredits int64
@@ -159,6 +160,7 @@ type runSnapshotModel struct {
 		ID              string `json:"id"`
 		MaxOutputTokens int64  `json:"max_output_tokens"`
 	} `json:"model"`
+	Tools []json.RawMessage `json:"tools"`
 }
 
 // ModelStep is the real Go model port. It reads the frozen snapshot's model
@@ -185,7 +187,7 @@ func (c *StoreControl) ModelStep(ctx context.Context, workerID string, req Model
 		snap.OwnerUserID != fenced.UserID || strings.TrimSpace(snap.Model.ID) == "" || snap.Model.MaxOutputTokens < 1 {
 		return ModelStepResult{}, &FrameError{Code: agentprotocol.CodeDefinitionMismatch, Message: "frozen snapshot has no valid model limits"}
 	}
-	canonical, err := canonicalModelRequest(req.Request, snap.Model.MaxOutputTokens)
+	canonical, err := canonicalModelRequest(req.Request, snap.Model.MaxOutputTokens, snap.Tools)
 	if err != nil {
 		return ModelStepResult{}, &FrameError{Code: agentprotocol.CodeInvalidValue, Message: err.Error()}
 	}
@@ -204,11 +206,18 @@ func (c *StoreControl) ModelStep(ctx context.Context, workerID string, req Model
 	if stop == "" {
 		stop = "stop"
 	}
-	if stop != "stop" && stop != "length" {
+	if stop != "stop" && stop != "length" && stop != "tool_use" {
 		return ModelStepResult{}, &FrameError{Code: agentprotocol.CodeInvalidValue, Message: "model-step runner returned an unsupported stop reason"}
 	}
+	toolCalls := make([]any, 0, len(out.ToolCalls))
+	for _, call := range out.ToolCalls {
+		toolCalls = append(toolCalls, call)
+	}
+	if len(toolCalls) > 0 && stop == "stop" {
+		stop = "tool_use"
+	}
 	return ModelStepResult{
-		StepID: out.StepID, Status: "completed", Text: out.Text, ToolCalls: []any{},
+		StepID: out.StepID, Status: "completed", Text: out.Text, ToolCalls: toolCalls,
 		Usage: out.Usage, StopReason: stop, CostMicrocredits: out.CostMicrocredits,
 	}, nil
 }
@@ -219,7 +228,7 @@ func (c *StoreControl) ModelStep(ctx context.Context, workerID string, req Model
 // kept in the canonical request for the model port. Tool definitions and tool
 // calls require the provider's optional AgentAdapter facet (reported to the
 // integration owner); the plain text adapters ignore names they cannot bind.
-func canonicalModelRequest(raw json.RawMessage, frozenMax int64) ([]byte, error) {
+func canonicalModelRequest(raw json.RawMessage, frozenMax int64, frozenTools []json.RawMessage) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var obj map[string]any
@@ -230,10 +239,30 @@ func canonicalModelRequest(raw json.RawMessage, frozenMax int64) ([]byte, error)
 		if list, ok := tools.([]any); !ok {
 			return nil, fmt.Errorf("model request tools must be an array")
 		} else {
+			byName := make(map[string]json.RawMessage, len(frozenTools))
+			for _, rawTool := range frozenTools {
+				var spec struct {
+					Name string `json:"name"`
+				}
+				if err := json.Unmarshal(rawTool, &spec); err != nil || strings.TrimSpace(spec.Name) == "" {
+					return nil, fmt.Errorf("frozen snapshot contains an invalid tool spec")
+				}
+				byName[spec.Name] = rawTool
+			}
+			resolved := make([]json.RawMessage, 0, len(list))
 			for _, item := range list {
-				if _, ok := item.(string); !ok {
+				name, ok := item.(string)
+				if !ok {
 					return nil, fmt.Errorf("model request tools must be tool name strings")
 				}
+				spec, ok := byName[name]
+				if !ok {
+					return nil, fmt.Errorf("model request tool %q is not in the frozen catalog", name)
+				}
+				resolved = append(resolved, spec)
+			}
+			if len(resolved) > 0 {
+				obj["resolved_tools"] = resolved
 			}
 		}
 	}
