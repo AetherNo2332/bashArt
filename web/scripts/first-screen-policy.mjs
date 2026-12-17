@@ -42,6 +42,10 @@ export function auditIndexHtml(html) {
   if (!/var\s+SLOW_MS\s*=\s*20000\b/.test(html)) {
     problems.push('启动壳契约缺失：20s 慢提示阈值（SLOW_MS = 20000）')
   }
+  // 启动壳文案必须来自 i18n 生成物（Vite 注入 __BOOT_I18N__），index.html 不手写任何语言文案。
+  if (/<[a-z][^>]*\bdata-boot-message\b[^>]*>[^<\s]/.test(html)) {
+    problems.push('启动壳文案不得硬编码在 index.html（须走 i18n 注入）')
+  }
 
   return problems
 }
@@ -57,6 +61,7 @@ export const BOOT_RECOVERY_CONTRACT = [
   ['data-boot-recovery', '#boot-recovery 覆盖层标记'],
   ['data-boot-message', '启动文案节点'],
   ['data-boot-retry', '启动失败重试按钮'],
+  ['/*__BOOT_I18N__*/ null', '启动壳文案 i18n 注入占位'],
   ['--boot-signal-clock', '启动信号时钟变量'],
   ['performance.now()', 'performance.now() 时钟来源'],
   ['bashcanvas:boot-failed', '启动失败事件名'],

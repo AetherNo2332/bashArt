@@ -75,8 +75,8 @@
   --loader-z: 490;
 
   /* --- 加载信号（index.html 启动壳与 app 内 loader 共用同一节奏）--- */
-  --loader-dur: 1500ms;
-  --loader-ease: cubic-bezier(0.35, 0.05, 0.65, 0.95);
+  --loader-dur: 1100ms;
+  --loader-ease: ease-in-out;
 
   /* --- 动效：时长与缓动（motion 与 CSS 共用同一组数值）--- */
   --motion-dur-instant: 100ms;
@@ -719,27 +719,18 @@ select {
 
 /* =============================================================================
    加载态：全屏加载器 / 路由内容区 fallback / 统一信号条（docs §10.1）
-   - 信号条与 index.html 启动壳 .boot-hairline 同尺寸（112×2）、同时长/缓动/关键帧；
-     --loader-clock 与 --boot-signal-clock 同为 performance.now()，负延迟对齐扫光相位。
+   - 唯一发丝进度规格沿用 index.html 启动壳 .boot-hairline（160×1、1.1s ease-in-out、
+     translateX(-100% → 350%)）；--loader-clock 与 --boot-signal-clock 同为 performance.now()，
+     负延迟对齐扫光相位，启动壳切到 app 内 loader 时视觉连续、不出现第二套动画。
    - 入场动画延迟 calc(120ms - var(--loader-elapsed)) + both：400ms 会话窗口内换状态不重播。
-   - 降级：prefers-reduced-motion 下停扫光，改呼吸条 / 静态条。
+   - 降级：prefers-reduced-motion 下停扫光，保留静态满条（与启动壳一致）。
    ============================================================================= */
 @keyframes loading-signal-sweep {
   0% {
     transform: translateX(-100%);
   }
   100% {
-    transform: translateX(250%);
-  }
-}
-
-@keyframes loading-signal-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
+    transform: translateX(350%);
   }
 }
 
@@ -757,10 +748,10 @@ select {
 .loading-signal {
   position: relative;
   display: block;
-  width: 112px;
-  height: 2px;
+  width: 160px;
+  height: 1px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--bc-fg) 10%, transparent);
+  background: color-mix(in srgb, var(--bc-fg) 14%, transparent);
 }
 
 .loading-signal > i {
@@ -768,7 +759,7 @@ select {
   inset: 0 auto 0 0;
   width: 40%;
   height: 100%;
-  background: linear-gradient(90deg, transparent, var(--bc-fg), transparent);
+  background: var(--bc-fg);
   transform: translateX(-100%);
   animation: loading-signal-sweep var(--loader-dur) var(--loader-ease)
     calc(-1 * var(--loader-clock, 0ms)) infinite;
@@ -860,20 +851,12 @@ select {
     calc(120ms - var(--loader-elapsed, 0ms)) both;
 }
 
-.route-loading-fallback-signal {
-  width: 64px;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .loading-signal > i,
   .boot-hairline::after {
     animation: none !important;
     transform: none !important;
     width: 100% !important;
-  }
-
-  .loading-signal {
-    animation: loading-signal-breathe 1.5s ease-in-out infinite !important;
   }
 
   .full-screen-loader-copy,

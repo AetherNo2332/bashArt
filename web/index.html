@@ -30,10 +30,14 @@
         root.dataset.boot = 'pending'
       })()
     </script>
+    <script>window.__BOOT_I18N__ = /*__BOOT_I18N__*/ null</script>
     <script>
       // 启动壳状态 + 资源失败恢复（docs §10.1 / §4）：
-      // - 启动信号与 app 内 loader 共用 performance.now() 时钟，扫光相位对齐（--boot-signal-clock）；
+      // - 启动信号沿用原 .boot-shell / .boot-hairline 发丝进度（160×1、boot-slide 1.1s），
+      //   与 app 内 loader 共用 performance.now() 时钟对齐扫光相位（--boot-signal-clock）；
       // - 20s 慢提示、离线/在线切换、失败重试（#boot-recovery 覆盖层，React 提交首个子节点后移除）；
+      // - 文案全部来自 i18n（boot-messages.json 由 gen-i18n 生成，Vite 注入 __BOOT_I18N__），
+      //   本文件不手写任何语言文案；
       // - 入口模块脚本 404/410：HEAD 探测 + 取当前 HTML 比对入口 src，变了才带 ?recovered=1 重载；
       // - 其它 script / link / img 失败：一次性重载；双重防循环（sessionStorage 记名 + recovered=1）。
       (function () {
@@ -41,12 +45,21 @@
         var RECOVERY_KEY = 'bashcanvas.chunk-recovery'
         var RECOVERY_PARAM = 'recovered'
         var BOOT_FAILED_EVENT = 'bashcanvas:boot-failed'
-        var MESSAGES = {
-          loading: '正在打开创作空间',
-          slow: '加载较慢，仍在继续…',
-          offline: '网络连接中断，请检查连接。',
-          failed: '启动资源加载失败，请重试。',
+        var BOOT_KEY = {
+          loading: 'app.loading.boot',
+          slow: 'app.loading.slow',
+          offline: 'app.loading.offline',
+          failed: 'app.loading.failed',
+          retry: 'app.loading.retry',
         }
+        var BOOT_I18N = window.__BOOT_I18N__ || {
+          sourceLocale: 'zh-CN',
+          storageKey: 'bashcanvas.locale',
+          locales: [],
+          messages: {},
+        }
+        var locale = resolveBootLocale()
+        var MESSAGES = (BOOT_I18N.messages && BOOT_I18N.messages[locale]) || {}
         var messageEl = null
         var retryEl = null
         var done = false
@@ -55,11 +68,40 @@
         var rootObserver = null
         var versionChecked = false
 
+        function isBootLocale(value) {
+          return typeof value === 'string' && BOOT_I18N.locales.indexOf(value) !== -1
+        }
+
+        function resolveBootLocale() {
+          try {
+            var fromUrl = new URLSearchParams(window.location.search).get('lang')
+            if (isBootLocale(fromUrl)) return fromUrl
+            var stored = window.localStorage.getItem(BOOT_I18N.storageKey)
+            if (isBootLocale(stored)) return stored
+          } catch (_) {}
+          var languages = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language]
+          for (var i = 0; i < languages.length; i += 1) {
+            var primary = String(languages[i]).toLowerCase()
+            if (primary.indexOf('zh') === 0 && isBootLocale('zh-CN')) return 'zh-CN'
+            if (primary.indexOf('en') === 0 && isBootLocale('en-US')) return 'en-US'
+          }
+          return BOOT_I18N.sourceLocale || (BOOT_I18N.locales && BOOT_I18N.locales[0]) || 'zh-CN'
+        }
+
+        function textOf(status) {
+          var key = BOOT_KEY[status] || BOOT_KEY.loading
+          return MESSAGES[key] || key
+        }
+
+        if (document.documentElement) document.documentElement.lang = locale
         document.documentElement.style.setProperty('--boot-signal-clock', performance.now() + 'ms')
 
         function setStatus(next) {
-          if (messageEl) messageEl.textContent = MESSAGES[next] || MESSAGES.loading
-          if (retryEl) retryEl.hidden = !(next === 'offline' || next === 'failed')
+          if (messageEl) messageEl.textContent = textOf(next)
+          if (retryEl) {
+            retryEl.hidden = !(next === 'offline' || next === 'failed')
+            retryEl.textContent = MESSAGES[BOOT_KEY.retry] || BOOT_KEY.retry
+          }
           document.documentElement.dataset.bootStatus = next
           if (next === 'failed') document.documentElement.dataset.boot = 'failed'
           else if (next !== 'ready') document.documentElement.dataset.boot = 'pending'
@@ -253,8 +295,8 @@
         display: none;
       }
       .boot-hairline {
-        width: 112px;
-        height: 2px;
+        width: 160px;
+        height: 1px;
         background: color-mix(in srgb, CanvasText 14%, transparent);
         overflow: hidden;
       }
@@ -265,8 +307,7 @@
         height: 100%;
         background: CanvasText;
         transform: translateX(-100%);
-        animation: boot-signal-sweep 1.5s cubic-bezier(0.35, 0.05, 0.65, 0.95)
-          calc(-1 * var(--boot-signal-clock, 0ms)) infinite;
+        animation: boot-slide 1.1s ease-in-out calc(-1 * var(--boot-signal-clock, 0ms)) infinite;
       }
       .boot-message {
         margin: 0;
@@ -293,26 +334,17 @@
         transform: none;
         width: 100%;
       }
-      @keyframes boot-signal-sweep {
+      @keyframes boot-slide {
         0% {
           transform: translateX(-100%);
         }
         100% {
-          transform: translateX(250%);
-        }
-      }
-      @keyframes boot-signal-breathe {
-        0%,
-        100% {
-          opacity: 1;
-        }
-        50% {
-          opacity: 0.35;
+          transform: translateX(350%);
         }
       }
       @media (prefers-reduced-motion: reduce) {
         .boot-hairline::after {
-          animation: boot-signal-breathe 1.5s ease-in-out infinite;
+          animation: none;
           transform: none;
           width: 100%;
         }
@@ -330,8 +362,8 @@
       aria-busy="true"
     >
       <div class="boot-hairline" role="presentation"></div>
-      <p class="boot-message" data-boot-message>正在打开创作空间</p>
-      <button type="button" class="boot-retry" data-boot-retry hidden>重新加载</button>
+      <p class="boot-message" data-boot-message></p>
+      <button type="button" class="boot-retry" data-boot-retry hidden></button>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

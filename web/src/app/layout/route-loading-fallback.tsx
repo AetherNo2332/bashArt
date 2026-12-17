@@ -53,7 +53,7 @@ export function RouteLoadingFallback({ variant = 'content', className }: RouteLo
     >
       {visible ? (
         <div className="route-loading-fallback-content">
-          <LoadingSignal className="route-loading-fallback-signal" />
+          <LoadingSignal />
           <span>{t(copy.label)}</span>
         </div>
       ) : null}

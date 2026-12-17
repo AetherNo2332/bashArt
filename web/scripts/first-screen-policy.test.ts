@@ -96,6 +96,7 @@ describe('首屏静态策略：负例写错就红', () => {
       ['data-boot-recovery', 'data-x', '#boot-recovery 覆盖层标记'],
       ['data-boot-message', 'data-x', '启动文案节点'],
       ['data-boot-retry', 'data-x', '启动失败重试按钮'],
+      ['/*__BOOT_I18N__*/ null', 'null', '启动壳文案 i18n 注入占位'],
       ['--boot-signal-clock', '--x', '启动信号时钟变量'],
       ['var SLOW_MS = 20000', 'var SLOW_MS = 5000', '20s 慢提示阈值'],
       ['bashcanvas:boot-failed', 'bashcanvas:x', '启动失败事件名'],
@@ -106,6 +107,11 @@ describe('首屏静态策略：负例写错就红', () => {
       const html = base.replaceAll(from, to)
       expect(auditIndexHtml(html).some((p) => p.includes(expected))).toBe(true)
     }
+  })
+
+  test('启动壳文案硬编码在 HTML 节点里报红', () => {
+    const html = '<p class="boot-message" data-boot-message>正在打开创作空间</p>'
+    expect(auditIndexHtml(html).some((p) => p.includes('不得硬编码'))).toBe(true)
   })
 })
 
