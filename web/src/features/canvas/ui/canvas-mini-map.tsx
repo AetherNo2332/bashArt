@@ -1,5 +1,6 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { useT } from '@/i18n/react'
 import { Tooltip } from '@/shared/ui/tooltip'
 import type { CanvasNode } from '../model/types'
@@ -16,6 +17,8 @@ import {
 } from '../model/minimap'
 import type { ViewportController } from '../model/viewport-controller'
 import { activePerfMetrics } from '../model/perf-metrics'
+import { selectNodeList } from '../model/selectors'
+import { useCanvasStore } from '../model/store'
 import { useFrameScheduler } from '../hooks/use-frame-scheduler'
 
 /**
@@ -26,14 +29,10 @@ import { useFrameScheduler } from '../hooks/use-frame-scheduler'
  *   重新适配）时重画；主题色从 `getComputedStyle` 读取后按主题签名缓存，不在每次绘制里读。
  * - **视口框 DOM 元素**：叠加在 canvas 上；帧任务用 `controller.getPose()` + 当前 mapping
  *   写 `style.left/top/width/height`。平移/缩放期间静态 canvas 零重画，React 不因 live
- *   pose 重渲染（只订阅 committed，用于触发重适配判定）。
+ *   pose 重渲染；提交位姿回调只做命令式重适配判定，**不触发组件重渲染**。
  * - **指针交互**：命中视口框 → `beginGesture('minimap')` + live 平移，`pointerup/
  *   pointercancel` → `endGesture()` 一次提交；点空白 → `onCenterAt`（离散提交）。
- *   mapping 在静态包围盒重适配前保持稳定，不在每帧/每 move 重建。
- *
- * 双通道硬边界（§3.1）：小地图只读 controller（live 在帧任务/事件里命令式读，committed
- * 仅用于重适配判定/展示），不写 store/commands/document；相机位姿不落库；帧调度器只是
- * 共享时钟，不传状态。
+ *   mapping 在静态包围盒重适配前保持稳定，不在每帧 / 每 move 重建。
  */
 
 const VIEWPORT_FRAME_LINE = 1.5
@@ -70,12 +69,6 @@ export function CanvasMiniMap(props: {
   const t = useT()
   const { controller, containerSize, nodes, selection, themeSignature } = props
 
-  const committed = useSyncExternalStore(
-    controller.subscribeCommitted,
-    controller.getCommittedPose,
-    controller.getCommittedPose,
-  )
-
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const frameRef = useRef<HTMLDivElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -89,15 +82,94 @@ export function CanvasMiniMap(props: {
 
   const scheduler = useFrameScheduler()
 
-  // 回调引用：事件处理读到最新接线（canvas-page 接线不可改）。
+  // 回调与数据快照引用：帧任务 / 命令式提交回调读取最新值，不把组件重渲染引回来。
   const onDragViewportRef = useRef(props.onDragViewport)
   onDragViewportRef.current = props.onDragViewport
   const onCenterAtRef = useRef(props.onCenterAt)
   onCenterAtRef.current = props.onCenterAt
-
-  // 容器尺寸放 ref：帧任务不随 prop 重建。
   const containerSizeRef = useRef(containerSize)
   containerSizeRef.current = containerSize
+  const nodesRef = useRef(nodes)
+  nodesRef.current = nodes
+  const selectionRef = useRef(selection)
+  selectionRef.current = selection
+  const themeSignatureRef = useRef(themeSignature)
+  themeSignatureRef.current = themeSignature
+
+  /** 视口走出缓存包围盒时重适配 mapping（命令式，无 setState）。返回是否重建。 */
+  const syncMappingForPose = useCallback((pose: { x: number; y: number; scale: number }) => {
+    const nodesNow = nodesRef.current
+    const vpRect = viewportWorldRect(pose, containerSizeRef.current)
+    const nodeBounds = boundsOfNodes(nodesNow)
+    let bounds = boundsRef.current
+    const inside = bounds !== null && vpRect !== null && isViewportInside(bounds, vpRect)
+    if (bounds && inside) return false
+    bounds = minimapBounds(nodeBounds, vpRect)
+    boundsRef.current = bounds
+    mappingRef.current = minimapMapping(bounds, MINIMAP_WIDTH, MINIMAP_HEIGHT)
+    return true
+  }, [])
+
+  /** 静态底图重画：按签名去重，节点 / 选中 / 主题 / 包围盒变化才真正重画。 */
+  const drawBase = useCallback(() => {
+    const nodesNow = nodesRef.current
+    const selectionNow = selectionRef.current
+    const themeNow = themeSignatureRef.current
+    const bounds = boundsRef.current
+    if (!bounds) return
+    const mapping = mappingRef.current
+    if (!mapping) return
+
+    // 主题签名变化 → 重读 CSS 变量并缓存（帧外读取）。
+    if (colorsSigRef.current !== themeNow) {
+      colorsRef.current = readColors()
+      colorsSigRef.current = themeNow
+    }
+    const colors = colorsRef.current
+
+    const nodeSig = nodesNow
+      .map((node) => {
+        const rect = nodeRect(node)
+        return `${node.id}:${rect.x},${rect.y},${rect.width},${rect.height}`
+      })
+      .join(';')
+    const sig = [nodeSig, selectionNow.join(','), themeNow, bounds.x, bounds.y, bounds.width, bounds.height].join('|')
+    if (sig === lastDrawRef.current) return
+    lastDrawRef.current = sig
+
+    const start = performance.now()
+    const canvas = canvasRef.current
+    if (!canvas || !colors) return
+
+    const dpr = window.devicePixelRatio || 1
+    if (canvas.width !== MINIMAP_WIDTH * dpr || canvas.height !== MINIMAP_HEIGHT * dpr) {
+      canvas.width = MINIMAP_WIDTH * dpr
+      canvas.height = MINIMAP_HEIGHT * dpr
+    }
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, MINIMAP_WIDTH, MINIMAP_HEIGHT)
+
+    const selected = new Set(selectionNow)
+    for (const node of nodesNow) {
+      const rect = nodeRect(node)
+      const a = mapping.toMap(rect.x, rect.y)
+      const b = mapping.toMap(rect.x + rect.width, rect.y + rect.height)
+      ctx.strokeStyle = selected.has(node.id) ? colors.strokeActive : colors.strokeNode
+      ctx.lineWidth = 1
+      ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y)
+    }
+
+    // 视口框颜色 / 背景随主题缓存；位置由帧任务写。
+    const frame = frameRef.current
+    if (frame) {
+      frame.style.border = `${VIEWPORT_FRAME_LINE}px solid ${colors.strokeSelection}`
+      frame.style.background = colors.fillSelection
+    }
+
+    activePerfMetrics().recordMinimap(performance.now() - start)
+  }, [])
 
   // 帧任务：live 位姿 → 视口框 DOM 样式；不读 committed、不读布局、不重建 mapping。
   useEffect(() => {
@@ -124,72 +196,23 @@ export function CanvasMiniMap(props: {
     return unregister
   }, [controller, scheduler])
 
-  // 静态底图重画：仅在节点/选中/主题/包围盒适配变化时执行；平移缩放不触发。
+  // 静态底图 / 映射更新：节点、选中、主题、容器尺寸变化时同步一次（内部按签名去重）。
   useEffect(() => {
-    const nodeBounds = boundsOfNodes(nodes)
-    const vpRect = viewportWorldRect(committed, containerSizeRef.current)
+    syncMappingForPose(controller.getCommittedPose())
+    drawBase()
+  }, [nodes, selection, themeSignature, containerSize, controller, syncMappingForPose, drawBase])
 
-    let bounds = boundsRef.current
-    const inside = bounds !== null && vpRect !== null && isViewportInside(bounds, vpRect)
-    if (!bounds || !inside) {
-      bounds = minimapBounds(nodeBounds, vpRect)
-      boundsRef.current = bounds
-      mappingRef.current = minimapMapping(bounds, MINIMAP_WIDTH, MINIMAP_HEIGHT)
-    }
-
-    // 主题签名变化 → 重读 CSS 变量并缓存（帧外读取）。
-    if (colorsSigRef.current !== themeSignature) {
-      colorsRef.current = readColors()
-      colorsSigRef.current = themeSignature
-    }
-    const colors = colorsRef.current
-
-    const sig = [
-      nodes,
-      selection,
-      themeSignature,
-      bounds.x,
-      bounds.y,
-      bounds.width,
-      bounds.height,
-    ].join('|')
-    if (sig === lastDrawRef.current) return
-    lastDrawRef.current = sig
-
-    const start = performance.now()
-    const canvas = canvasRef.current
-    const mapping = mappingRef.current
-    if (!canvas || !mapping || !colors) return
-
-    const dpr = window.devicePixelRatio || 1
-    if (canvas.width !== MINIMAP_WIDTH * dpr || canvas.height !== MINIMAP_HEIGHT * dpr) {
-      canvas.width = MINIMAP_WIDTH * dpr
-      canvas.height = MINIMAP_HEIGHT * dpr
-    }
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, MINIMAP_WIDTH, MINIMAP_HEIGHT)
-
-    const selected = new Set(selection)
-    for (const node of nodes) {
-      const rect = nodeRect(node)
-      const a = mapping.toMap(rect.x, rect.y)
-      const b = mapping.toMap(rect.x + rect.width, rect.y + rect.height)
-      ctx.strokeStyle = selected.has(node.id) ? colors.strokeActive : colors.strokeNode
-      ctx.lineWidth = 1
-      ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y)
-    }
-
-    // 视口框颜色/背景随主题缓存；位置由帧任务写。
-    const frame = frameRef.current
-    if (frame) {
-      frame.style.border = `${VIEWPORT_FRAME_LINE}px solid ${colors.strokeSelection}`
-      frame.style.background = colors.fillSelection
-    }
-
-    activePerfMetrics().recordMinimap(performance.now() - start)
-  }, [nodes, selection, committed, themeSignature, containerSize])
+  // 提交位姿只做命令式重适配（不订阅 React state）：视口走出包围盒时重建 mapping 并重画。
+  useEffect(
+    () =>
+      controller.subscribeCommitted((pose) => {
+        if (syncMappingForPose(pose)) {
+          drawBase()
+          scheduler.invalidate()
+        }
+      }),
+    [controller, syncMappingForPose, drawBase, scheduler],
+  )
 
   const localPoint = (event: ReactPointerEvent<HTMLElement>) => {
     const rect = containerRef.current?.getBoundingClientRect()
@@ -271,4 +294,21 @@ export function CanvasMiniMap(props: {
       </div>
     </Tooltip>
   )
+}
+
+/**
+ * 小地图装配壳：自己按节点粒度订阅 store，页面不因节点/选区变化重渲染。
+ * 底图重画只跟 `nodes` 引用、选中集合与主题签名走；单节点内容编辑只重画小地图本身，
+ * 不牵动画布内容层。
+ */
+export function CanvasMiniMapConnected(props: {
+  controller: ViewportController
+  containerSize: Size
+  themeSignature: string
+  onDragViewport: (dxWorld: number, dyWorld: number) => void
+  onCenterAt: (world: { x: number; y: number }) => void
+}) {
+  const nodes = useCanvasStore(useShallow(selectNodeList))
+  const selection = useCanvasStore((state) => state.selection)
+  return <CanvasMiniMap nodes={nodes} selection={selection} {...props} />
 }

@@ -20,11 +20,13 @@ import { Button } from '@/shared/ui/button'
 import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import { cn } from '@/shared/ui/cn'
 import { useCanvasClipboard } from '../hooks/use-canvas-clipboard'
+import { useViewportCommitted } from '../hooks/use-viewport-committed'
 import { isContainerType } from '../model/field-declarations'
 import { nodeRect } from '../model/geometry'
 import { labelKeyFor } from '../model/registry'
 import { useCanvasStore } from '../model/store'
 import type { CanvasNode, FieldValue } from '../model/types'
+import type { ViewportController } from '../model/viewport-controller'
 
 /**
  * 节点工具条（单选非容器浮出）。
@@ -120,14 +122,19 @@ interface ToolbarMoreItem {
 
 export function NodeToolbar(props: {
   node: CanvasNode
-  scale: number
+  controller: ViewportController
   dragging: boolean
   actions: NodeToolbarActions
 }): JSX.Element | null {
   const t = useT()
   const selection = useCanvasStore((state) => state.selection)
   const clipboard = useCanvasClipboard()
-  const { node, scale, dragging, actions } = props
+  const { node, controller, dragging, actions } = props
+  const rect = nodeRect(node)
+  // 紧凑档位只订阅「档位标量」：缩放提交不跨阈值时不重渲染工具条（更不牵动节点）。
+  const level: ToolbarLevel = useViewportCommitted(controller, (pose) =>
+    toolbarLevelFor(rect.width * pose.scale),
+  )
 
   if (
     !shouldShowNodeToolbar({
@@ -140,8 +147,6 @@ export function NodeToolbar(props: {
     return null
   }
 
-  const rect = nodeRect(node)
-  const level = toolbarLevelFor(rect.width * scale)
   const locked = node.fields['locked'] === true
   const content = stringField(node, 'content')
   const prompt = stringField(node, 'prompt')
@@ -265,9 +270,9 @@ export function NodeToolbar(props: {
       data-canvas-no-zoom
       className="surface-float absolute left-1/2 z-node-toolbar flex h-toolbar items-center gap-0.5 rounded-[var(--r-2xl)] px-2"
       style={{
-        // 逆缩放与屏显偏移走视口表面写入的 --vp-inv-scale（手势期由帧任务更新，不重渲染本条）。
-        bottom: `calc(100% + ${TOOLBAR_OFFSET_TOP_PX}px * var(--vp-inv-scale, 1))`,
-        transform: 'translate(-50%, -100%) scale(var(--vp-inv-scale, 1))',
+        // 逆缩放与屏显偏移走视口表面写入的 --canvas-inv-scale（手势期由帧任务更新，不重渲染本条）。
+        bottom: `calc(100% + ${TOOLBAR_OFFSET_TOP_PX}px * var(--canvas-inv-scale, 1))`,
+        transform: 'translate(-50%, -100%) scale(var(--canvas-inv-scale, 1))',
         transformOrigin: 'bottom center',
       }}
     >

@@ -39,7 +39,7 @@ export function CanvasTopBar(props: {
   headerActions?: ReactNode
   onCreateText: () => void
   onDeleteSelected: () => void
-  onResetView: () => void
+  onFitView: () => void
   onRetryConnection: () => void
 }) {
   const t = useT()
@@ -88,7 +88,7 @@ export function CanvasTopBar(props: {
             <DropdownItem disabled={selectionCount === 0} onSelect={props.onDeleteSelected}>
               {t('canvas.toolbar.delete')}
             </DropdownItem>
-            <DropdownItem onSelect={props.onResetView}>{t('canvas.dock.fit')}</DropdownItem>
+            <DropdownItem onSelect={props.onFitView}>{t('canvas.dock.fit')}</DropdownItem>
             <DropdownSeparator />
             {MODES.map((item) => (
               <DropdownItem key={item} onSelect={() => setPerformanceMode(item, 'manual')}>

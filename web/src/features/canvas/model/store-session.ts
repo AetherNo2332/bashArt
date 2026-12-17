@@ -130,6 +130,7 @@ export const createSessionSlice: StateCreator<CanvasStoreState, [], [], SessionS
   installSnapshot(view) {
     const state = get()
     const install = installSnapshot(installStateOf(state), view)
+    const selection = state.selection.filter((id) => install.document.nodes[id] !== undefined)
     set({
       document: install.document,
       lastRevision: install.lastRevision,
@@ -140,7 +141,7 @@ export const createSessionSlice: StateCreator<CanvasStoreState, [], [], SessionS
       status: 'live',
       error: null,
       viewEdges: view.edges,
-      selection: state.selection.filter((id) => install.document.nodes[id] !== undefined),
+      selection: selection.length === state.selection.length ? state.selection : selection,
     })
   },
 
@@ -153,32 +154,51 @@ export const createSessionSlice: StateCreator<CanvasStoreState, [], [], SessionS
       state.document.canvasId,
     )
     if (outcome.kind === 'installed') {
-      const serverChanged = { ...state.serverChangedWhileDirty }
-      for (const key of outcome.deferred) serverChanged[key] = true
-      const drafts = { ...state.drafts }
+      const document = outcome.state.document
+
+      // 只在真有变更时复制对应切片，未受影响切片的引用保持不变：
+      // 订阅者按切片 / 节点引用选择器比较，不会因无关事件重渲染。
+      let serverChangedWhileDirty = state.serverChangedWhileDirty
+      for (const key of outcome.deferred) {
+        if (serverChangedWhileDirty === state.serverChangedWhileDirty) {
+          serverChangedWhileDirty = { ...state.serverChangedWhileDirty }
+        }
+        serverChangedWhileDirty[key] = true
+      }
+
+      let drafts = state.drafts
       for (const key of outcome.touched) {
         const draft = drafts[key]
         if (!draft?.committedOpId) continue
         // 权威事件已安装该字段，且对应 op 已不在途：草稿使命结束。
         if (state.pending[draft.committedOpId]) continue
+        if (drafts === state.drafts) drafts = { ...state.drafts }
         delete drafts[key]
-        delete serverChanged[key]
+        if (key in serverChangedWhileDirty) {
+          if (serverChangedWhileDirty === state.serverChangedWhileDirty) {
+            serverChangedWhileDirty = { ...state.serverChangedWhileDirty }
+          }
+          delete serverChangedWhileDirty[key]
+        }
       }
+
+      const viewEdges = state.viewEdges.filter(
+        (edge) =>
+          document.nodes[edge.from] !== undefined && document.nodes[edge.to] !== undefined,
+      )
+      const selection = state.selection.filter((id) => document.nodes[id] !== undefined)
+
       set({
-        document: outcome.state.document,
+        document,
         lastRevision: outcome.state.lastRevision,
         cursor: outcome.state.cursor,
         lastBatchFinal: outcome.state.lastBatchFinal,
         gapDetected: outcome.state.gapDetected,
         headMismatch: false,
-        serverChangedWhileDirty: serverChanged,
+        serverChangedWhileDirty,
         drafts,
-        viewEdges: state.viewEdges.filter(
-          (edge) =>
-            outcome.state.document.nodes[edge.from] !== undefined &&
-            outcome.state.document.nodes[edge.to] !== undefined,
-        ),
-        selection: state.selection.filter((id) => outcome.state.document.nodes[id] !== undefined),
+        viewEdges: viewEdges.length === state.viewEdges.length ? state.viewEdges : viewEdges,
+        selection: selection.length === state.selection.length ? state.selection : selection,
         status: outcome.state.gapDetected ? 'degraded' : 'live',
         error: null,
       })
@@ -195,13 +215,15 @@ export const createSessionSlice: StateCreator<CanvasStoreState, [], [], SessionS
     const state = get()
     const pending = { ...state.pending }
     delete pending[command.opId]
+    const nextConflicts = receiptConflicts(receipt, now)
+    const document = withReceiptRevision(state.document, receipt)
     set({
       // 只推进"命令基线"（document.revision → 下一次 baseRevision），
       // **不推进安装水位**：事件是安装的唯一权威，回执若同时抬高 `lastRevision`，
       // 同 revision 的权威事件会被当成 stale 丢弃，创建出来等事件回放的节点就永远装不上。
-      document: withReceiptRevision(state.document, receipt),
+      document,
       pending,
-      conflicts: [...state.conflicts, ...receiptConflicts(receipt, now)],
+      conflicts: nextConflicts.length > 0 ? [...state.conflicts, ...nextConflicts] : state.conflicts,
       status: 'live',
       error: null,
     })

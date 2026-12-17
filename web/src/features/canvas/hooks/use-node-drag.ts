@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -73,9 +74,6 @@ interface LiveDrag {
  */
 export function useNodeDrag(args: {
   controller: ViewportController
-  nodes: readonly CanvasNode[]
-  /** 保留入参形状供装配层传入；拖拽集合在 pointerdown 里从 store 同步锁定，不读这里。 */
-  selection: readonly string[]
   onCommit: (moves: Array<{ nodeId: string; x: number; y: number }>) => void
   /** 手势结束（点击或拖动松手）后回传被按下的节点；装配层据此把面板绑到该节点。 */
   onActivate: (nodeId: string) => void
@@ -97,21 +95,19 @@ export function useNodeDrag(args: {
 
   const propsRef = useRef(args)
   propsRef.current = args
-  const nodesRef = useRef(args.nodes)
-  nodesRef.current = args.nodes
   const gridRef = useRef<{
-    nodes: readonly CanvasNode[]
+    nodesMap: Record<string, CanvasNode>
     grid: ReturnType<typeof buildSpatialGrid>
   } | null>(null)
 
   const candidatesFor = (moving: WorldRect): CanvasNode[] => {
-    const nodes = nodesRef.current
-    if (!gridRef.current || gridRef.current.nodes !== nodes) {
-      gridRef.current = { nodes, grid: buildSpatialGrid(nodes) }
+    const nodeMap = useCanvasStore.getState().document.nodes
+    if (!gridRef.current || gridRef.current.nodesMap !== nodeMap) {
+      gridRef.current = { nodesMap: nodeMap, grid: buildSpatialGrid(Object.values(nodeMap)) }
     }
     const ids = gridRef.current.grid.queryRect(moving)
     return ids
-      .map((id) => nodes.find((item) => item.id === id))
+      .map((id) => nodeMap[id])
       .filter((item): item is CanvasNode => item !== undefined)
   }
 
@@ -174,9 +170,9 @@ export function useNodeDrag(args: {
     const scale = pose.scale > 0 ? pose.scale : 1
     const rawDx = (pending.x - drag.startClientX) / scale
     const rawDy = (pending.y - drag.startClientY) / scale
-    const nodes = nodesRef.current
+    const nodeMap = useCanvasStore.getState().document.nodes
     const movingRects = drag.draggedIds.map((id) => {
-      const node = nodes.find((candidate) => candidate.id === id)
+      const node = nodeMap[id]
       const base = node ? nodeRect(node) : { x: 0, y: 0, width: 1, height: 1 }
       return { x: base.x + rawDx, y: base.y + rawDy, width: base.width, height: base.height }
     })
@@ -321,14 +317,15 @@ export function useNodeDrag(args: {
       // 既不起拖也不唤面板。
       if (event.altKey) return
 
-      const { nodes } = propsRef.current
+      const nodeMap = useCanvasStore.getState().document.nodes
+      const allNodes = Object.values(nodeMap)
       // 按下瞬间锁定拖拽集合：canvas-node 在同一次 pointerdown 里先 `onSelect`（同步写
-      // zustand store），若从 propsRef.current.selection 读会拿到尚未重渲染的旧值，导致
-      // 成组拖拽集合随 React 批处理时序漂移。`getState()` 同步读、不受批处理影响。
+      // zustand store），若从 props 读会拿到尚未重渲染的旧值，导致成组拖拽集合随 React
+      // 批处理时序漂移。`getState()` 同步读、不受批处理影响。
       const selection = useCanvasStore.getState().selection
       const selected = new Set(selection)
       const draggedIds = selected.has(node.id)
-        ? nodes
+        ? allNodes
             .filter((candidate) => selected.has(candidate.id) && !isLocked(candidate))
             .map((candidate) => candidate.id)
         : [node.id]
@@ -336,7 +333,7 @@ export function useNodeDrag(args: {
 
       const origins = new Map<string, DragOrigin>()
       for (const id of draggedIds) {
-        const candidate = nodes.find((item) => item.id === id)
+        const candidate = nodeMap[id]
         const rect = candidate ? nodeRect(candidate) : { x: 0, y: 0, width: 1, height: 1 }
         origins.set(id, { x: rect.x, y: rect.y })
       }
@@ -381,5 +378,8 @@ export function useNodeDrag(args: {
     [],
   )
 
-  return { offsetFor, dragging, guideXRef, guideYRef, onPointerDown, onPointerMove, onPointerUp }
+  return useMemo(
+    () => ({ offsetFor, dragging, guideXRef, guideYRef, onPointerDown, onPointerMove, onPointerUp }),
+    [offsetFor, dragging, guideXRef, guideYRef, onPointerDown, onPointerMove, onPointerUp],
+  )
 }

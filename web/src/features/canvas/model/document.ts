@@ -116,6 +116,10 @@ export function applyChangeOps(document: CanvasDocument, ops: readonly ChangeOp[
   if (failures.length > 0) {
     return { document, failures, touched: [] }
   }
+  // 通知类 / 未命中任何节点的批次保持原文档引用：订阅者按切片选择器比较不会重渲染。
+  if (nodes === document.nodes) {
+    return { document, failures: [], touched: [...touched] }
+  }
   return { document: { ...document, nodes }, failures: [], touched: [...touched] }
 }
 
@@ -125,7 +129,9 @@ export function applyChangeOps(document: CanvasDocument, ops: readonly ChangeOp[
  * 因此下一次读取仍以 store 的 revision 为准，不写死 0。
  */
 export function withReceiptRevision(document: CanvasDocument, receipt: Receipt): CanvasDocument {
-  return { ...document, revision: Math.max(document.revision, receipt.revision) }
+  const revision = Math.max(document.revision, receipt.revision)
+  if (revision === document.revision) return document
+  return { ...document, revision }
 }
 
 export function nodeField(node: CanvasNode, key: string): unknown {

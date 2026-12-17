@@ -4,6 +4,7 @@ import { Button } from '@/shared/ui/button'
 import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import { Tooltip } from '@/shared/ui/tooltip'
 import type { GridMode } from '../model/viewport'
+import type { ViewportController } from '../model/viewport-controller'
 
 /**
  * 左下角缩放条：适配内容 / 适配选中 / 网格三档 / 步进缩放 / 百分比复位。
@@ -12,7 +13,7 @@ import type { GridMode } from '../model/viewport'
  * 百分比点击回到 1:1（`onReset`），步进 0.1 由视口 hook 处理。
  */
 export function CanvasZoomControls(props: {
-  scale: number
+  controller: ViewportController
   gridMode: GridMode
   onZoomIn: () => void
   onZoomOut: () => void
@@ -22,6 +23,7 @@ export function CanvasZoomControls(props: {
   onGridModeChange: (mode: GridMode) => void
 }) {
   const t = useT()
+  const initialScale = props.controller.getCommittedPose().scale
 
   const gridModes: { id: GridMode; label: string }[] = [
     { id: 'dots', label: t('canvas.grid.dots') },
@@ -104,7 +106,7 @@ export function CanvasZoomControls(props: {
           aria-label={t('canvas.zoom.level')}
           className="w-14 tabular-nums"
         >
-          {`${Math.round(props.scale * 100)}%`}
+          <span data-viewport-zoom-label>{`${Math.round(initialScale * 100)}%`}</span>
         </Button>
       </Tooltip>
 

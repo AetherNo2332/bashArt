@@ -18,7 +18,6 @@ export interface ContainerNodeProps {
   node: CanvasNode
   childCount: number
   selected: boolean
-  scale: number
   locked: boolean
   geometry: { x: number; y: number; width: number; height: number }
   resize: NodeResizeApi
@@ -37,7 +36,7 @@ interface ContainerShellProps extends ContainerNodeProps {
 
 export function ContainerShell(props: ContainerShellProps): JSX.Element {
   const t = useT()
-  const { node, childCount, selected, scale, locked, geometry, resize, connection, variant, onCommitField } = props
+  const { node, childCount, selected, locked, geometry, resize, connection, variant, onCommitField } = props
   const [hovered, setHovered] = useState(false)
   const portVisible = !connection.isConnecting && (hovered || selected || node.id === connection.targetNodeId)
 
@@ -153,18 +152,16 @@ export function ContainerShell(props: ContainerShellProps): JSX.Element {
         ) : null}
       </div>
 
-      <ResizeHandles node={node} scale={scale} resize={resize} hidden={!selected && !hovered} />
+      <ResizeHandles node={node} resize={resize} hidden={!selected && !hovered} />
       <ConnectionPort
         side="target"
         nodeId={node.id}
-        scale={scale}
         visible={portVisible}
         onPointerDown={connection.onPortPointerDown}
       />
       <ConnectionPort
         side="source"
         nodeId={node.id}
-        scale={scale}
         visible={portVisible}
         onPointerDown={connection.onPortPointerDown}
       />

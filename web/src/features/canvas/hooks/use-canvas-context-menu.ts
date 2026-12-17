@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useDismissOnOutside } from '@/shared/hooks/use-dismiss-on-outside'
 
 /**
@@ -59,5 +59,8 @@ export function useCanvasContextMenu() {
     }
   }, [target, close])
 
-  return { target, openNode, openCanvas, close }
+  return useMemo(
+    () => ({ target, openNode, openCanvas, close }),
+    [target, openNode, openCanvas, close],
+  )
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import type { Point, PortSide } from '../model/connections'
 import { draftPath, findSnapTarget, portAnchor, snapRadiusWorld } from '../model/connections'
 import { nodeRect, screenToWorld } from '../model/geometry'
@@ -49,7 +49,6 @@ export interface ConnectionDragApi {
   /** 非响应式：供 EdgeLayer 渲染期读取草稿源 / 目标节点做强调（不随帧提交 React）。 */
   draftSourceNodeId: string | null
   draftTargetNodeId: string | null
-  selectedEdgeId: string | null
   surface: ConnectionDraftSurface
   onPortPointerDown(event: ReactPointerEvent<HTMLElement>, nodeId: string, side: PortSide): void
   selectEdge(edgeId: string | null): void
@@ -57,7 +56,6 @@ export interface ConnectionDragApi {
 }
 
 interface ConnectionDragArgs {
-  nodes: readonly CanvasNode[]
   controller: ViewportController
   origin: { left: number; top: number }
   projection: CanvasProjectionStore
@@ -96,13 +94,13 @@ export function useConnectionDrag(args: ConnectionDragArgs): ConnectionDragApi {
     const current = draftRef.current
     const pending = pendingRef.current
     if (!current) return
-    const { nodes, controller, origin } = argsRef.current
+    const { controller, origin } = argsRef.current
     const pose = controller.getPose()
     const free = pending
       ? screenToWorld(pose, origin, { clientX: pending.x, clientY: pending.y })
       : current.free
     const targetNodeId = findSnapTarget(
-      nodes,
+      Object.values(useCanvasStore.getState().document.nodes),
       free,
       snapRadiusWorld(pose.scale),
       current.sourceNodeId,
@@ -140,8 +138,8 @@ export function useConnectionDrag(args: ConnectionDragArgs): ConnectionDragApi {
       if (event.button !== 0) return
       event.preventDefault()
       event.stopPropagation()
-      const { nodes, controller, origin } = argsRef.current
-      const node = nodes.find((candidate) => candidate.id === nodeId)
+      const { controller, origin } = argsRef.current
+      const node = useCanvasStore.getState().document.nodes[nodeId]
       if (!node) return
       const free = screenToWorld(controller.getPose(), origin, {
         clientX: event.clientX,
@@ -198,8 +196,6 @@ export function useConnectionDrag(args: ConnectionDragArgs): ConnectionDragApi {
     }
   }, [scheduler, clearSurface])
 
-  const selectedEdgeId = useCanvasStore((state) => state.selectedEdgeId)
-
   const selectEdge = useCallback((edgeId: string | null) => {
     useCanvasStore.getState().setSelectedEdgeId(edgeId)
   }, [])
@@ -217,15 +213,19 @@ export function useConnectionDrag(args: ConnectionDragArgs): ConnectionDragApi {
 
   const current = draftRef.current
 
-  return {
-    isConnecting,
-    targetNodeId: current?.targetNodeId ?? null,
-    draftSourceNodeId: current?.sourceNodeId ?? null,
-    draftTargetNodeId: current?.targetNodeId ?? null,
-    selectedEdgeId,
-    surface: { pathRef, startCircleRef, endCircleRef },
-    onPortPointerDown,
-    selectEdge,
-    deleteSelectedEdge,
-  }
+  return useMemo(
+    () => ({
+      isConnecting,
+      targetNodeId: current?.targetNodeId ?? null,
+      draftSourceNodeId: current?.sourceNodeId ?? null,
+      draftTargetNodeId: current?.targetNodeId ?? null,
+      surface: { pathRef, startCircleRef, endCircleRef },
+      onPortPointerDown,
+      selectEdge,
+      deleteSelectedEdge,
+    }),
+    // draftRef 非响应式；随 isConnecting 状态变化时重算草稿端点快照（与原返回口径一致）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isConnecting, onPortPointerDown, selectEdge, deleteSelectedEdge],
+  )
 }

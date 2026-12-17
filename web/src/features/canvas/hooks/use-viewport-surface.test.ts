@@ -5,6 +5,7 @@ import { applyViewportSurface } from './use-viewport-surface'
 function fakeElement() {
   const props = new Map<string, string>()
   return {
+    textContent: '',
     style: {
       transform: '',
       backgroundSize: '',
@@ -37,8 +38,25 @@ describe('viewport-surface 写样式', () => {
     expect(grid.style.backgroundSize).toBe(`${dots.step}px ${dots.step}px`)
     expect(grid.style.backgroundPosition).toBe(`${dots.offsetX}px ${dots.offsetY}px`)
 
-    expect(host.props.get('--vp-scale')).toBe('1.5')
-    expect(host.props.get('--vp-inv-scale')).toBe(String(1 / 1.5))
+    expect(host.props.get('--canvas-vp-scale')).toBe('1.5')
+    expect(host.props.get('--canvas-inv-scale')).toBe(String(1 / 1.5))
+  })
+
+  test('缩放百分比读数由帧任务直写文本（多读数同源）', () => {
+    const a = fakeElement()
+    const b = fakeElement()
+    applyViewportSurface(
+      { x: 0, y: 0, scale: 1.234 },
+      {
+        host: null,
+        world: null,
+        grid: null,
+        gridMode: 'dots',
+        zoomLabels: [a as unknown as HTMLElement, b as unknown as HTMLElement],
+      },
+    )
+    expect(a.textContent).toBe('123%')
+    expect(b.textContent).toBe('123%')
   })
 
   test('lines 模式用 32 基准；blank 模式不写网格尺寸', () => {

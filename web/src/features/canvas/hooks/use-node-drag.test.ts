@@ -91,7 +91,6 @@ const mounted: Harness[] = []
  */
 function mountDrag(args: {
   nodes: CanvasNode[]
-  selectionFromProps: string[]
   onCommit: (moves: Array<{ nodeId: string; x: number; y: number }>) => void
   onActivate: (nodeId: string) => void
 }): Harness {
@@ -99,13 +98,15 @@ function mountDrag(args: {
   function Probe() {
     api = useNodeDrag({
       controller: fakeController,
-      nodes: args.nodes,
-      selection: args.selectionFromProps,
       onCommit: args.onCommit,
       onActivate: args.onActivate,
     })
     return null
   }
+  // 节点集合由 store 持有：hook 在 pointerdown 里从 getState 同步锁定拖拽集合。
+  useCanvasStore.setState((state) => ({
+    document: { ...state.document, nodes: Object.fromEntries(args.nodes.map((item) => [item.id, item])) },
+  }))
   const host = win.document.createElement('div')
   win.document.body.appendChild(host)
   const root = createRoot(host as unknown as HTMLElement)
@@ -151,7 +152,6 @@ describe('useNodeDrag · 成组拖拽集合锁定（对齐老 handleNodeMouseDow
     const commits: Array<Array<{ nodeId: string; x: number; y: number }>> = []
     const h = mountDrag({
       nodes,
-      selectionFromProps: [], // 旧值：若 hook 读 props，这里只会拖 a
       onCommit: (moves) => commits.push(moves),
       onActivate: () => {},
     })
@@ -171,7 +171,6 @@ describe('useNodeDrag · 成组拖拽集合锁定（对齐老 handleNodeMouseDow
     const commits: Array<Array<{ nodeId: string; x: number; y: number }>> = []
     const h = mountDrag({
       nodes,
-      selectionFromProps: ['a'],
       onCommit: (moves) => commits.push(moves),
       onActivate: () => {},
     })
@@ -189,7 +188,6 @@ describe('useNodeDrag · 成组拖拽集合锁定（对齐老 handleNodeMouseDow
     const commits: Array<Array<{ nodeId: string; x: number; y: number }>> = []
     const h = mountDrag({
       nodes: withLocked,
-      selectionFromProps: [],
       onCommit: (moves) => commits.push(moves),
       onActivate: () => {},
     })
@@ -208,7 +206,6 @@ describe('useNodeDrag · 成组拖拽集合锁定（对齐老 handleNodeMouseDow
     const activated: string[] = []
     const h = mountDrag({
       nodes,
-      selectionFromProps: [],
       onCommit: (moves) => commits.push(moves),
       onActivate: (id) => activated.push(id),
     })
@@ -225,7 +222,6 @@ describe('useNodeDrag · 成组拖拽集合锁定（对齐老 handleNodeMouseDow
     const activated: string[] = []
     const h = mountDrag({
       nodes,
-      selectionFromProps: ['a'],
       onCommit: (moves) => commits.push(moves),
       onActivate: (id) => activated.push(id),
     })

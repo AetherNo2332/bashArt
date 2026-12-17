@@ -377,3 +377,16 @@ export function createPerfMetrics(capacity?: number): {
 - **DOM 直写与 React 重渲染竞争（B2）**：节点拖动位移走静态 `transform` + CSS 变量、缩放/框选走独立 overlay 元素，React 重渲染不会冲掉直写样式；提交时同步清理。
 - **窗口集合抖动（B4）**：retain 带滞回 + 仅成员相等才发布；极端快速平移时允许一帧内沿用旧集合，下一帧收敛。
 - **降级误触（B4）**：仅滑动窗口 P95 连续超阈值才降档；提供手动回退且不自动升档。
+
+## 12. 更新记录（2026-12-17）：编辑粒度收口与视口提交位姿脱离页面树
+
+**问题**：离散缩放（按钮/快捷键/适配/居中/小地图点击）经 `applyCommitted` 触发 `CanvasPage` 提交时，未 memo 的 `NodeLayer` / `CanvasNode` / `EdgeLayer` 会随页面整树重渲染；页面还直接订阅 `nodes` / `edges` / `selection` / `panelNode`，任何前端编辑或后端变更事件都会重渲染页面内容层。
+
+**重构原则**：无论是前端编辑还是后端变更事件，对 React 树的影响必须止于其数据粒度；视口位姿任何变化（含提交）不进入页面 React 树。
+
+- **视口提交位姿叶子级订阅**：`useCanvasViewport` 不再返回 `committed`；需要提交位姿的组件用 `useViewportCommitted(controller, selector)`，选择器结果相等不重渲染（如节点标题栏阈值只订阅布尔标量、节点工具栏只订阅档位标量）；缩放百分比由 `useViewportSurface` 帧任务直写 `[data-viewport-zoom-label]`（在 `[data-canvas-root]` 内查找）；`CanvasMiniMap` 不再 React 订阅 committed，只用命令式提交回调做越界重适配。
+- **文档 / 节点级粒度**：`CanvasPage` 不再订阅 `nodes` / `edges` / `selection` / `panelNode` / `performanceMode`；新增 `CanvasScene`（memo）自持场景订阅与 `useSceneWindow`。`NodeLayer` 只传 `nodeId`，`CanvasNode`（memo）按 id 订阅节点对象、选中布尔与子节点数；`EdgeLayer` 每条边用 `useNodeRect(from/to)` 只跟端点几何变化；`SelectionLayer` 每个选中框用 `useNodeRect`；工作区面板用 `selectNodeOutline`、小地图/右键菜单/工具栏/空画布提示/浮动节点面板各自按需订阅。
+- **手势 / 命令 hook 去 props 文档化**：框选、拖拽、连线、键盘等 hook 在触发时通过 `store.getState()` 同步读取状态，不再因文档变化重渲染页面；返回对象稳定化，保证 `CanvasScene` / 层 memo 生效。
+- **存储安装结构共享**：`applyChangeOps` 无节点变化、`withReceiptRevision` revision 未推进时返回原 document；`installChanges` 无 affected 时保留 `selection` / `viewEdges` / `drafts` 等引用；`installSnapshot` / `applyReceipt` 避免无谓新数组。
+- **命名对齐与清理**：运行期 CSS 变量改为 `--canvas-vp-scale` / `--canvas-inv-scale`（已登记 `RUNTIME_STYLE_VARS`，G15 将运行时变量并入已声明集合、G15b 同步识别新前缀）；移除恒空 marquee 预览分支与 `MarqueeApi.rect`；小地图底图 signature 改按节点几何拼接，内容编辑不触发重画；顶栏“适配视图”接 `fitAll`（修 R6）。
+- **验收**：`bun run typecheck`、`bun test src/features/canvas`（289 pass）、`node scripts/guard.mjs`、`node scripts/gen-i18n.mjs --check`、守卫/设计 token/i18n 脚本单测（34 pass）全绿。新增 `model/update-granularity.test.ts`（后端事件/字段编辑的结构共享）与 `hooks/use-viewport-committed.test.tsx`（选择器订阅粒度）。R4（LOD 按容器短边而非 zoom）未改动，属策略口径待确认。

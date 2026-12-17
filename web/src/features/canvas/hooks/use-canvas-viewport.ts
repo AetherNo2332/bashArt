@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import type { Size, WorldRect } from '../model/geometry'
 import {
@@ -24,15 +24,14 @@ import { useFrameScheduler } from './use-frame-scheduler'
  * - 锚点 = 指针位置（`zoomAtPoint`），按钮缩放锚点 = 容器中心；
  * - 平移 = 中键，或空格按住时左键；输入框内按空格不算；
  * - 手势期只写 controller 的 live 位姿并 `onDirty → scheduler.invalidate()`，帧内由
- *   `use-viewport-surface` 写 DOM；React 只订阅 committed（每手势最多一次提交）；
+ *   `use-viewport-surface` 写 DOM；本 hook **不订阅 committed pose**（不把视口位姿引回页面
+ *   React 树），需要提交位姿的叶子组件用 `useViewportCommitted(controller, selector)` 按需订阅；
  * - 滚轮手势：首个 wheel `beginGesture('wheel')`，尾随 120ms 静置 `endGesture()`；
  * - `document.body.style.cursor` 只在平移期改写，卸载时恢复。
  */
 
 export interface CanvasViewportApi {
   controller: ViewportController
-  /** 提交位姿：只做显示/条件渲染的 React 消费者使用（每手势最多更新一次）。 */
-  committed: ViewportState
   /** 容器屏幕原点（getBoundingClientRect），resize / scroll 时刷新。 */
   origin: { left: number; top: number }
   panning: boolean
@@ -105,12 +104,6 @@ export function useCanvasViewport(
     })
   }
   const controller = controllerRef.current
-
-  const committed = useSyncExternalStore(
-    controller.subscribeCommitted,
-    controller.getCommittedPose,
-    controller.getCommittedPose,
-  )
 
   // 提交位姿写回外部（本机偏好）：手势结束/离散操作才触发，不参与每帧 live 通道。
   const onCommitRef = useRef(options?.onCommit)
@@ -354,24 +347,44 @@ export function useCanvasViewport(
     [controller],
   )
 
-  return {
-    controller,
-    committed,
-    origin,
-    panning,
-    spaceHeld,
-    containerRef: ref,
-    zoomIn,
-    zoomOut,
-    setScale,
-    reset,
-    fit,
-    fitSelection,
-    centerOn,
-    panBy,
-    onWheel,
-    onPointerDownPan,
-    onPointerMovePan,
-    onPointerUpPan: endPan,
-  }
+  return useMemo(
+    () => ({
+      controller,
+      origin,
+      panning,
+      spaceHeld,
+      containerRef: ref,
+      zoomIn,
+      zoomOut,
+      setScale,
+      reset,
+      fit,
+      fitSelection,
+      centerOn,
+      panBy,
+      onWheel,
+      onPointerDownPan,
+      onPointerMovePan,
+      onPointerUpPan: endPan,
+    }),
+    [
+      controller,
+      origin,
+      panning,
+      spaceHeld,
+      ref,
+      zoomIn,
+      zoomOut,
+      setScale,
+      reset,
+      fit,
+      fitSelection,
+      centerOn,
+      panBy,
+      onWheel,
+      onPointerDownPan,
+      onPointerMovePan,
+      endPan,
+    ],
+  )
 }

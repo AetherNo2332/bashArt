@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { descriptorFor, type NodeTypeDescriptor } from '../model/registry'
 import type { CanvasNode } from '../model/types'
 import type { ViewportController } from '../model/viewport-controller'
@@ -255,5 +255,8 @@ export function useNodeResize(args: {
     [],
   )
 
-  return { previewFor, resizing, onPointerDown }
+  return useMemo(
+    () => ({ previewFor, resizing, onPointerDown }),
+    [previewFor, resizing, onPointerDown],
+  )
 }

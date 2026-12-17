@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react'
+import { memo, useCallback, useState, type JSX } from 'react'
 import { cn } from '@/shared/ui/cn'
 import type { NodeResizeApi } from '../hooks/use-node-resize'
 import { ConnectionPort, type ConnectionChrome } from './connection-port'
@@ -7,9 +7,9 @@ import { defaultSizeFor } from '../model/registry'
 import type { RenderLod } from '../model/render-budget'
 import { selectScopeChildCount } from '../model/selectors'
 import { useCanvasStore } from '../model/store'
-import type { CanvasNode, FieldValue } from '../model/types'
-import { NODE_HEADER_MIN_SCALE } from '../model/viewport'
+import type { CanvasNode as CanvasNodeModel, FieldValue } from '../model/types'
 import { renderedRect } from '../model/geometry'
+import type { ViewportController } from '../model/viewport-controller'
 import { FrameNode } from './nodes/frame-node'
 import { NodeBody } from './nodes/node-body'
 import { SubmapNode } from './nodes/submap-node'
@@ -21,18 +21,25 @@ import { ResizeHandles } from './resize-handles'
 interface NodeDragApi {
   offsetFor(nodeId: string): { dx: number; dy: number } | undefined
   dragging: boolean
-  onPointerDown(event: React.PointerEvent<HTMLElement>, node: CanvasNode): void
+  onPointerDown(event: React.PointerEvent<HTMLElement>, node: CanvasNodeModel): void
   onPointerMove(event: React.PointerEvent<HTMLElement>): void
   onPointerUp(event: React.PointerEvent<HTMLElement>): void
 }
 
-export function CanvasNode(props: {
-  node: CanvasNode
-  selected: boolean
+/**
+ * 节点壳（节点粒度订阅）：自己按 `nodeId` 订阅本节点对象与选中布尔值。
+ *
+ * 其它节点或后端事件修改别的内容时，本节点的选择器结果引用不变 → 不重渲染；
+ * 只有本节点对象 / 选中态 / 窗口 LOD / 标题阈值变化才进入渲染。
+ * 缩放只在跨过标题阈值时由父层切换 `showHeader`，不把完整 scale 传进内容层。
+ */
+export const CanvasNode = memo(function CanvasNode(props: {
+  nodeId: string
   /** 窗口解析的 LOD 档位（落到节点元素 `data-lod`）。 */
   lod: RenderLod
-  /** 提交位姿的缩放（B1 起由 canvas-page 传 `committed.scale`）：只做阈值/档位判定，逆缩放走 CSS 变量。 */
-  scale: number
+  /** 提交位姿是否高于标题栏显示阈值（父层布尔订阅，不逐节点订阅完整 scale）。 */
+  showHeader: boolean
+  controller: ViewportController
   drag: NodeDragApi
   resize: NodeResizeApi
   connection: ConnectionChrome
@@ -44,18 +51,25 @@ export function CanvasNode(props: {
   onDeleteNode?(nodeId: string): void
   onDuplicateNode?(nodeId: string): void
   onViewNode?(nodeId: string): void
-}): JSX.Element {
-  const { node, selected, lod, scale, drag, resize, connection } = props
-  const locked = node.fields['locked'] === true
+}): JSX.Element | null {
+  const { nodeId, lod, showHeader, controller, drag, resize, connection } = props
+  const node = useCanvasStore(
+    useCallback((state) => state.document.nodes[nodeId], [nodeId]),
+  )
+  const selected = useCanvasStore(
+    useCallback((state) => state.selection.includes(nodeId), [nodeId]),
+  )
+  const childCount = useCanvasStore((state) => selectScopeChildCount(state, nodeId))
   const [hovered, setHovered] = useState(false)
 
-  const offset = drag.offsetFor(node.id)
-  const preview = resize.previewFor(node.id)
+  if (!node) return null
+
+  const locked = node.fields['locked'] === true
+  const offset = drag.offsetFor(nodeId)
+  const preview = resize.previewFor(nodeId)
   const dragging = drag.dragging
 
   const geo = renderedRect(node, defaultSizeFor(node.type), offset, preview)
-
-  const childCount = useCanvasStore((state) => selectScopeChildCount(state, node.id))
 
   const statusKind = inferNodeStatusKind(node)
   const badgeKind: 'loading' | 'error' | null =
@@ -68,14 +82,14 @@ export function CanvasNode(props: {
         : event.altKey
           ? 'subtract'
           : 'single'
-    props.onSelect(node.id, mode)
+    props.onSelect(nodeId, mode)
 
     const target = event.target as HTMLElement
     // `[data-no-drag]` 是内容体自己接管指针的区域（如 draw 的落笔面）：选中照旧，但不拖动节点。
     if (target.closest('textarea,input,button,[data-resize-handle],[data-no-drag]')) return
     // 锁定节点不可拖，但按下即绑定面板（老 selection-controller 对 locked 节点直接 onNodeClick）。
     if (locked) {
-      props.onOpenPanel(node.id)
+      props.onOpenPanel(nodeId)
       return
     }
     drag.onPointerDown(event, node)
@@ -83,7 +97,7 @@ export function CanvasNode(props: {
 
   const handleContextMenu = (event: React.MouseEvent<HTMLElement>) => {
     event.preventDefault()
-    props.onContextMenu(node.id, event.clientX, event.clientY)
+    props.onContextMenu(nodeId, event.clientX, event.clientY)
   }
 
   // 容器（frame / submap）自带外壳、标题栏与缩放手柄，早返回，不再套通用外壳。
@@ -93,7 +107,6 @@ export function CanvasNode(props: {
       node,
       childCount,
       selected,
-      scale,
       locked,
       geometry: { x: geo.x, y: geo.y, width: geo.width, height: geo.height },
       resize,
@@ -101,7 +114,7 @@ export function CanvasNode(props: {
       onPointerDown: handlePointerDown,
       onPointerMove: drag.onPointerMove,
       onPointerUp: drag.onPointerUp,
-      onDoubleClick: () => props.onOpenPanel(node.id),
+      onDoubleClick: () => props.onOpenPanel(nodeId),
       onContextMenu: handleContextMenu,
       onCommitField: props.onCommitField,
     }
@@ -109,12 +122,12 @@ export function CanvasNode(props: {
   }
 
   const shellZ = selected ? (node.type === 'video' ? 'z-node-toolbar' : 'z-node-active') : 'z-node'
-  const portVisible = !connection.isConnecting && (hovered || selected || node.id === connection.targetNodeId)
+  const portVisible = !connection.isConnecting && (hovered || selected || nodeId === connection.targetNodeId)
 
   return (
     <div
       data-node
-      data-node-id={node.id}
+      data-node-id={nodeId}
       data-lod={lod}
       className={cn(
         // 外壳照老 `.canvas-node-shell`：圆角 12px、1px 透明描边占位（不画环，只切阴影档位）、
@@ -132,10 +145,8 @@ export function CanvasNode(props: {
       onPointerLeave={() => setHovered(false)}
       onContextMenu={handleContextMenu}
     >
-      {scale >= NODE_HEADER_MIN_SCALE ? (
-        <NodeHeader node={node} scale={scale} selected={selected} />
-      ) : null}
-      <ResizeHandles node={node} scale={scale} resize={resize} hidden={!selected && !hovered} />
+      {showHeader ? <NodeHeader node={node} selected={selected} /> : null}
+      <ResizeHandles node={node} resize={resize} hidden={!selected && !hovered} />
       <div className="relative min-h-0 flex-1">
         {badgeKind !== null ? (
           <>
@@ -148,32 +159,32 @@ export function CanvasNode(props: {
           <NodeBody node={node} onCommitField={props.onCommitField} />
         )}
       </div>
-      <NodeToolbar
-        node={node}
-        scale={scale}
-        dragging={dragging}
-        actions={{
-          onOpenPanel: props.onOpenPanel,
-          onCommitField: props.onCommitField,
-          onDelete: props.onDeleteNode,
-          onDuplicate: props.onDuplicateNode,
-          onView: props.onViewNode,
-        }}
-      />
+      {selected ? (
+        <NodeToolbar
+          node={node}
+          controller={controller}
+          dragging={dragging}
+          actions={{
+            onOpenPanel: props.onOpenPanel,
+            onCommitField: props.onCommitField,
+            onDelete: props.onDeleteNode,
+            onDuplicate: props.onDuplicateNode,
+            onView: props.onViewNode,
+          }}
+        />
+      ) : null}
       <ConnectionPort
         side="target"
-        nodeId={node.id}
-        scale={scale}
+        nodeId={nodeId}
         visible={portVisible}
         onPointerDown={connection.onPortPointerDown}
       />
       <ConnectionPort
         side="source"
-        nodeId={node.id}
-        scale={scale}
+        nodeId={nodeId}
         visible={portVisible}
         onPointerDown={connection.onPortPointerDown}
       />
     </div>
   )
-}
+})

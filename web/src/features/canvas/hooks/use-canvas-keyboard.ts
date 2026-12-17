@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react'
 import { boundsOfNodes, boundsOfNodesById, type WorldRect } from '../model/geometry'
-import type { CanvasNode } from '../model/types'
+import { useCanvasStore } from '../model/store'
 
 /**
  * 画布快捷键（唯一一处键盘监听）：缩放 / 适配 / 删除 / 全选 / 清空选中。
  * 输入框、textarea、select、contenteditable 目标跳过（`Escape` 除外）；不接管空格（视口 hook 自管）。
+ * 节点 / 选区在按键瞬间从 store 同步读取，不把文档列表接进页面渲染。
  */
 export function useCanvasKeyboard(args: {
   viewport: {
@@ -14,8 +15,6 @@ export function useCanvasKeyboard(args: {
     fit(bounds: WorldRect | null): void
     fitSelection(bounds: WorldRect | null): void
   }
-  selection: readonly string[]
-  nodes: readonly CanvasNode[]
   onDelete(ids: string[]): void
   /** `Escape` 的唯一出口：先关浮层（面板 / 菜单），没有浮层才清选中。 */
   onEscape(): void
@@ -55,12 +54,13 @@ export function useCanvasKeyboard(args: {
       }
       if (mod && key === '2') {
         event.preventDefault()
-        argsRef.current.viewport.fit(boundsOfNodes(argsRef.current.nodes))
+        argsRef.current.viewport.fit(boundsOfNodes(Object.values(useCanvasStore.getState().document.nodes)))
         return
       }
       if (mod && key === '3') {
         event.preventDefault()
-        const bounds = boundsOfNodesById(argsRef.current.nodes, argsRef.current.selection)
+        const { document, selection } = useCanvasStore.getState()
+        const bounds = boundsOfNodesById(Object.values(document.nodes), selection)
         if (bounds) argsRef.current.viewport.fitSelection(bounds)
         return
       }
@@ -71,7 +71,7 @@ export function useCanvasKeyboard(args: {
       }
       if (event.key === 'Delete' || event.key === 'Backspace') {
         event.preventDefault()
-        const selection = argsRef.current.selection
+        const selection = useCanvasStore.getState().selection
         if (selection.length === 0) return
         argsRef.current.onDelete([...selection])
         return

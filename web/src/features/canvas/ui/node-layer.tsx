@@ -1,24 +1,29 @@
-import { useMemo, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useMemo, type PointerEvent as ReactPointerEvent } from 'react'
 import type { NodeResizeApi } from '../hooks/use-node-resize'
 import type { ConnectionChrome } from './connection-port'
 import { isContainerType } from '../model/field-declarations'
 import type { RenderLod } from '../model/render-budget'
 import type { CanvasNode as CanvasNodeModel, FieldValue } from '../model/types'
+import type { ViewportController } from '../model/viewport-controller'
 import { CanvasNode } from './canvas-node'
 
 /**
- * 节点层：把场景窗口（`use-scene-window`）选出的节点集合映射成带交互回调的节点壳。
+ * 节点层：把场景窗口（`use-scene-window`）选出的节点集合映射成节点壳。
  * 只做装配：容器稳定排在普通节点之前，同组保持 `selectNodeList` 既有相对次序，不持有状态。
  * 挂载集合 / LOD 由窗口收口，本层不再直接全量 `nodes.map`（D5）。
+ *
+ * 粒度：本层只传 `nodeId` 与窗口数据；节点对象 / 选中态由 `CanvasNode` 自己按 id 订阅，
+ * 因此单节点内容编辑或后端事件只重渲染对应节点，不牵动兄弟节点。
  */
-export function NodeLayer(props: {
+export const NodeLayer = memo(function NodeLayer(props: {
   nodes: readonly CanvasNodeModel[]
   /** 窗口选中的节点 id 集合；不在集合内的节点不建 DOM。 */
   nodeIds: ReadonlySet<string>
   /** 节点 id → LOD 档位（落到节点元素 `data-lod`）。 */
   lodById: ReadonlyMap<string, RenderLod>
-  selection: readonly string[]
-  scale: number
+  /** 提交位姿是否高于节点标题栏显示阈值。 */
+  showHeaders: boolean
+  controller: ViewportController
   drag: {
     offsetFor(nodeId: string): { dx: number; dy: number } | undefined
     dragging: boolean
@@ -37,10 +42,9 @@ export function NodeLayer(props: {
   onDuplicateNode?(nodeId: string): void
   onViewNode?(nodeId: string): void
 }) {
-  const selected = useMemo(() => new Set(props.selection), [props.selection])
   // 容器先渲染（背板 / 子画布压在普通节点之下）；同组保持 selectNodeList 既有相对次序，
   // 再按窗口集合过滤——次序与窗口口径一致，不回归全量排序行为。
-  const ordered = useMemo(
+  const orderedIds = useMemo(
     () =>
       [...props.nodes]
         .sort((a, b) => {
@@ -49,19 +53,20 @@ export function NodeLayer(props: {
           if (aIsContainer === bIsContainer) return 0
           return aIsContainer ? -1 : 1
         })
-        .filter((node) => props.nodeIds.has(node.id)),
+        .filter((node) => props.nodeIds.has(node.id))
+        .map((node) => node.id),
     [props.nodes, props.nodeIds],
   )
 
   return (
     <div className="absolute inset-0" data-node-layer>
-      {ordered.map((node) => (
+      {orderedIds.map((nodeId) => (
         <CanvasNode
-          key={node.id}
-          node={node}
-          selected={selected.has(node.id)}
-          lod={props.lodById.get(node.id) ?? 'full'}
-          scale={props.scale}
+          key={nodeId}
+          nodeId={nodeId}
+          lod={props.lodById.get(nodeId) ?? 'full'}
+          showHeader={props.showHeaders}
+          controller={props.controller}
           drag={props.drag}
           resize={props.resize}
           connection={props.connection}
@@ -76,4 +81,4 @@ export function NodeLayer(props: {
       ))}
     </div>
   )
-}
+})

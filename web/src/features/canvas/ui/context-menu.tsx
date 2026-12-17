@@ -4,6 +4,7 @@ import { ClipboardCopy, Copy, Trash2 } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { cn } from '@/shared/ui/cn'
 import { CREATABLE_NODE_TYPES, iconFor, labelKeyFor } from '../model/registry'
+import { useCanvasStore } from '../model/store'
 import type { KnownNodeType } from '../model/types'
 import { nodeIcon } from './node-icon'
 
@@ -49,7 +50,6 @@ function MenuItem({ icon, label, badge, danger, disabled, onClick }: MenuItemPro
  */
 export function CanvasContextMenu(props: {
   target: CanvasContextMenuTarget | null
-  selectionCount: number
   onClose(): void
   onDuplicate(nodeId: string): void
   onDelete(): void
@@ -57,6 +57,7 @@ export function CanvasContextMenu(props: {
   onCreateAt(type: KnownNodeType, world: { x: number; y: number }): void
 }): ReactElement | null {
   const t = useT()
+  const selectionCount = useCanvasStore((state) => state.selection.length)
   const { target } = props
   if (target === null) return null
 
@@ -99,7 +100,7 @@ export function CanvasContextMenu(props: {
             icon={<Trash2 size={14} aria-hidden />}
             label={t('canvas.menu.delete')}
             danger
-            badge={t('canvas.selection.count', { count: props.selectionCount })}
+            badge={t('canvas.selection.count', { count: selectionCount })}
             onClick={run(props.onDelete)}
           />
         </>

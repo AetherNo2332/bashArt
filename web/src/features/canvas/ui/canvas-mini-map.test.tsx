@@ -254,7 +254,7 @@ describe('小地图静态底图：平移/缩放期间零重画', () => {
 })
 
 describe('小地图视口框手势：live 通道，松手一次提交', () => {
-  test('拖动视口框：手势期 live 改变、帧任务写框；松手 endGesture 提交一次且交互结束', async () => {
+  test('拖动视口框：手势期 live 改变、帧任务写框；松手 endGesture 提交一次，React 不重渲染', async () => {
     const page = await mountMinimap({
       nodes: [makeNode('n1', 40, 60)],
       selection: [],
@@ -304,7 +304,8 @@ describe('小地图视口框手势：live 通道，松手一次提交', () => {
       const committed = page.controller.getCommittedPose()
       expect(committed.x).toBe(live.x)
       expect(committed.y).toBe(live.y)
-      expect(page.commits() - afterStart).toBe(1)
+      // 提交位姿不再经 React state：手势结束只更新 controller，小地图组件不重渲染。
+      expect(page.commits() - afterStart).toBe(0)
     } finally {
       await page.cleanup()
     }

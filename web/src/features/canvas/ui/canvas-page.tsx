@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useShallow } from 'zustand/react/shallow'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { LazyMotion, MotionConfig, domAnimation } from 'motion/react'
 import { useT } from '@/i18n/react'
 import { useCanvasClipboard } from '../hooks/use-canvas-clipboard'
@@ -20,20 +19,18 @@ import { useNodeDrag } from '../hooks/use-node-drag'
 import { useNodePanel } from '../hooks/use-node-panel'
 import { useNodeResize } from '../hooks/use-node-resize'
 import { usePerfProbe } from '../hooks/use-perf-probe'
-import { useSceneWindow } from '../hooks/use-scene-window'
+import { useViewportCommitted } from '../hooks/use-viewport-committed'
 import { useThemeSignature } from '../hooks/use-theme-signature'
 import { useViewportPreference } from '../hooks/use-viewport-preference'
-import { declarationsFor, isContainerType } from '../model/field-declarations'
-import { boundsOfNodes, boundsOfNodesById, nodeRect, renderedRect, screenToWorld, worldToScreen } from '../model/geometry'
-import { activePerfMetrics } from '../model/perf-metrics'
+import { declarationsFor } from '../model/field-declarations'
+import { boundsOfNodes, boundsOfNodesById, nodeRect, screenToWorld } from '../model/geometry'
 import type { CanvasSessionPorts } from '../model/ports'
-import { panelHasEditableFields } from '../model/panel-fields'
-import { descriptorFor, defaultSizeFor } from '../model/registry'
-import { selectEdges, selectNodeList } from '../model/selectors'
+import { descriptorFor } from '../model/registry'
 import { useCanvasStore } from '../model/store'
-import type { CanvasNode, FieldRecord, KnownNodeType } from '../model/types'
-import type { GridMode } from '../model/viewport'
-import { CanvasMiniMap } from './canvas-mini-map'
+import type { FieldRecord, FieldValue, KnownNodeType } from '../model/types'
+import { NODE_HEADER_MIN_SCALE, type GridMode } from '../model/viewport'
+import { CanvasMiniMapConnected } from './canvas-mini-map'
+import { CanvasScene } from './canvas-scene'
 import { CanvasTaskPanel } from './canvas-task-panel'
 import { CanvasToolbar } from './canvas-toolbar'
 import { CanvasTopBar } from './canvas-top-bar'
@@ -42,19 +39,30 @@ import { CanvasWorkspacePanel } from './canvas-workspace-panel'
 import { CanvasZoomControls } from './canvas-zoom-controls'
 import { ConflictBar } from './conflict-bar'
 import { CanvasContextMenu } from './context-menu'
-import { ConnectionDraftLayer, EdgeLayer } from './edge-layer'
-import { NodeLayer } from './node-layer'
-import { NodePanelOverlay } from './node-panel-overlay'
+import { FloatingNodePanel } from './floating-node-panel'
 import { PerfHud } from './perf-hud'
-import { SelectionLayer } from './selection-layer'
+
+/** 空画布提示：自己订阅节点数，页面不因文档变化重渲染。 */
+function CanvasEmptyHint() {
+  const t = useT()
+  const empty = useCanvasStore((state) => Object.keys(state.document.nodes).length === 0)
+  if (!empty) return null
+  return (
+    <div className="pointer-events-none absolute inset-0 grid place-items-center">
+      <p className="text-ui text-muted">{t('canvas.empty.hint')}</p>
+    </div>
+  )
+}
 
 /**
  * 画布页面：只做编排。
  * - 真源在 store，写入只经 commands，冲突动作只经 useConflictActions；
  * - 视口状态、框选、拖拽、缩放手势都在 hooks（页面不装窗口监听、不做几何换算）；
  * - 布局 = 全幅视口 + 浮层（顶栏 / 左轨 / dock / 缩放条 / 小地图 / 浮动节点面板 / 任务面板）。
- * - 浮动节点面板的唤出照老项目：**单击（未越过拖动阈值）或拖动松手**都把面板绑到该节点，
- *   多选修饰键与空白点击关面板；三条规则都落在本文件的接线回调里，判定本身在 hook。
+ * - 粒度边界：页面本身不订阅 nodes / edges / selection / 视口 committed pose；
+ *   文档订阅在 `CanvasScene`（节点/边再按各自 id / 几何细分），视口百分比由 surface 直写 DOM，
+ *   面板在打开时由 `FloatingNodePanel` 自订阅，因此单节点编辑、后端事件、平移/缩放
+ *   都只触达真正受影响的那一块 UI。
  */
 export function CanvasPage(props: {
   canvasId: string
@@ -63,15 +71,9 @@ export function CanvasPage(props: {
   headerActions?: ReactNode
 }) {
   const { canvasId, ports, headerActions } = props
-  const t = useT()
   const { retry } = useCanvasSession(canvasId, ports)
   const commands = useCanvasCommands(canvasId, ports)
   const conflicts = useConflictActions(canvasId, ports)
-  const nodes = useCanvasStore(useShallow(selectNodeList))
-  const edges = useCanvasStore(useShallow(selectEdges))
-  const selection = useCanvasStore((state) => state.selection)
-  const setSelection = useCanvasStore((state) => state.setSelection)
-  const performanceMode = useCanvasStore((state) => state.performanceMode)
 
   const containerRef = useRef<HTMLDivElement | null>(null)
   const containerSize = useContainerSize(containerRef)
@@ -91,23 +93,30 @@ export function CanvasPage(props: {
   const panel = useNodePanel()
   const panelNodeId = panel.panelNodeId
 
+  // 节点标题栏阈值：只订阅布尔标量，缩放不跨阈值时页面零提交。
+  const showHeaders = useViewportCommitted(
+    viewport.controller,
+    (pose) => pose.scale >= NODE_HEADER_MIN_SCALE,
+  )
+
+  // 全画布共享唯一调度器（与视口表面 / 手势 hook 同一实例，D2）。
+  const scheduler = useFrameScheduler()
+  // 自动降级：滑动窗口 P95 连续超阈 → 降一档；手动切换后由 store 锁定，本会话不再自动改回。
+  useAutoDowngrade(scheduler)
+
   const created = useCreatedNodeSelection(
-    nodes,
     useCallback(
       (nodeId: string) => {
-        setSelection([nodeId])
+        selectionApi.selectSingle(nodeId)
         // 新建 / 粘贴 / 复制出来的节点：选中 + 绑面板（老 createNode 同口径）。
         panel.open(nodeId)
       },
-      [panel, setSelection],
+      [panel.open, selectionApi],
     ),
   )
 
-  const marquee = useCanvasMarquee({
-    containerRef,
-    viewport,
-    nodes,
-    onSelect: (ids) => {
+  const handleMarqueeSelect = useCallback(
+    (ids: string[]) => {
       // hook 已按老项目四策略一次算出**最终选区**（replace/add/subtract/toggle 含按下锁定的
       // 初始快照），这里只做落盘 + 视觉收尾，禁止再做增量 patch——否则 subtract 会被二次扣减。
       // 空白单击（未拉出框）仅 replace 传空集：取消选择 + 关面板（老 `handleCanvasDeselect`）；
@@ -115,29 +124,38 @@ export function CanvasPage(props: {
       if (ids.length === 0) panel.close()
       selectionApi.selectMany(ids)
     },
+    [panel.close, selectionApi],
+  )
+
+  const marquee = useCanvasMarquee({
+    containerRef,
+    viewport,
+    onSelect: handleMarqueeSelect,
   })
 
   const drag = useNodeDrag({
     controller: viewport.controller,
-    nodes,
-    selection,
-    onCommit: (moves) => commands.moveNodes(moves),
+    onCommit: commands.moveNodes,
     onActivate: panel.activate,
   })
 
-  const resize = useNodeResize({
-    controller: viewport.controller,
-    onCommit: (nodeId, next) =>
+  const handleResizeCommit = useCallback(
+    (nodeId: string, next: { x: number; y: number; width: number; height: number }) =>
       commands.commitFields(nodeId, {
         x: next.x,
         y: next.y,
         width: next.width,
         height: next.height,
       }),
+    [commands.commitFields],
+  )
+
+  const resize = useNodeResize({
+    controller: viewport.controller,
+    onCommit: handleResizeCommit,
   })
 
   const connection = useConnectionDrag({
-    nodes,
     controller: viewport.controller,
     origin: viewport.origin,
     projection: ports.projection,
@@ -145,36 +163,22 @@ export function CanvasPage(props: {
     canvasId,
   })
 
-  // 全画布共享唯一调度器（与视口表面 / 手势 hook 同一实例，D2）。
-  const scheduler = useFrameScheduler()
-
-  // pinned：选中集合 + 面板绑定节点（强制留 hot 区，不随离屏卸载）。
-  const pinnedIds = useMemo(() => {
-    const set = new Set<string>(selection)
-    if (panelNodeId !== null) set.add(panelNodeId)
-    return set
-  }, [selection, panelNodeId])
-
-  // 场景窗口：文档快照 × live 位姿 → 挂载集合 / LOD（唯一双读接缝，D8）。
-  const sceneWindow = useSceneWindow({
-    nodes,
-    edges,
-    controller: viewport.controller,
-    containerSize,
-    budgetKey: performanceMode,
-    pinnedIds,
-    scheduler,
-  })
-
-  // 自动降级：滑动窗口 P95 连续超阈 → 降一档；手动切换后由 store 锁定，本会话不再自动改回。
-  useAutoDowngrade(scheduler)
+  const deleteSelection = useCallback(() => {
+    const state = useCanvasStore.getState()
+    if (state.selectedEdgeId !== null) {
+      connection.deleteSelectedEdge()
+      return
+    }
+    if (state.selection.length === 0) return
+    commands.deleteNodes(state.selection)
+    selectionApi.clear()
+    panel.close()
+  }, [connection.deleteSelectedEdge, commands.deleteNodes, panel.close, selectionApi])
 
   useCanvasKeyboard({
     viewport,
-    selection,
-    nodes,
     onDelete: (ids) => {
-      if (connection.selectedEdgeId !== null) {
+      if (useCanvasStore.getState().selectedEdgeId !== null) {
         connection.deleteSelectedEdge()
         return
       }
@@ -193,7 +197,7 @@ export function CanvasPage(props: {
       }
       selectionApi.clear()
     },
-    onSelectAll: () => selectionApi.selectAll(nodes.map((node) => node.id)),
+    onSelectAll: () => selectionApi.selectAll(Object.keys(useCanvasStore.getState().document.nodes)),
   })
 
   const createAt = useCallback(
@@ -204,7 +208,7 @@ export function CanvasPage(props: {
       commands.createNode(type, { x: world.x - width / 2, y: world.y - height / 2, width, height })
       created.markPending()
     },
-    [commands, created],
+    [commands.createNode, created],
   )
 
   const createAtViewportCenter = useCallback(
@@ -218,17 +222,6 @@ export function CanvasPage(props: {
     },
     [containerSize.height, containerSize.width, createAt, viewport.controller, viewport.origin],
   )
-
-  const deleteSelection = useCallback(() => {
-    if (connection.selectedEdgeId !== null) {
-      connection.deleteSelectedEdge()
-      return
-    }
-    if (selection.length === 0) return
-    commands.deleteNodes(selection)
-    selectionApi.clear()
-    panel.close()
-  }, [connection, commands, selection, selectionApi, panel])
 
   const duplicateNode = useCallback(
     (nodeId: string) => {
@@ -254,11 +247,7 @@ export function CanvasPage(props: {
       })
       created.markPending()
     },
-    [commands, created],
-  )
-
-  const panelNode = useCanvasStore((state) =>
-    panelNodeId === null ? undefined : state.document.nodes[panelNodeId],
+    [commands.createNode, created],
   )
 
   // 工具条"查看"：把视口中心对到节点中心（命令本体是 viewport.centerOn，不另造一套）。
@@ -269,126 +258,138 @@ export function CanvasPage(props: {
       const rect = nodeRect(node)
       viewport.centerOn({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 })
     },
-    [viewport],
+    [viewport.centerOn],
   )
 
-  // 面板锚点：绑定节点的**渲染几何**（含拖拽偏移 / 缩放预览）换算成容器内屏幕矩形。
-  // 面板靠它做"下方居中 / 上方翻转 / 视口夹取"，所以拖动过程中面板会跟着节点走，
-  // 而不是等松手落库后跳到新位置（老 `CanvasNodePanelOverlay` 用同一套跟随订阅）。
-  const panelAnchor = useMemo(() => {
-    const node: CanvasNode | undefined = panelNode
-    if (!node) return null
-    const rect = renderedRect(
-      node,
-      defaultSizeFor(node.type),
-      drag.offsetFor(node.id),
-      resize.previewFor(node.id),
-    )
-    const topLeft = worldToScreen(viewport.committed, viewport.origin, { x: rect.x, y: rect.y })
-    return {
-      x: topLeft.x - viewport.origin.left,
-      y: topLeft.y - viewport.origin.top,
-      width: rect.width * viewport.committed.scale,
-      height: rect.height * viewport.committed.scale,
-    }
-  }, [panelNode, drag, resize, viewport.origin, viewport.committed])
+  const fitAll = useCallback(() => {
+    viewport.fit(boundsOfNodes(Object.values(useCanvasStore.getState().document.nodes)))
+  }, [viewport.fit])
 
-  const selectionBounds = useMemo(
-    () => (selection.length > 0 ? boundsOfNodesById(nodes, selection) : null),
-    [nodes, selection],
+  const fitSelectionNow = useCallback(() => {
+    const { document, selection } = useCanvasStore.getState()
+    const bounds = selection.length > 0 ? boundsOfNodesById(Object.values(document.nodes), selection) : null
+    viewport.fitSelection(bounds)
+  }, [viewport.fitSelection])
+
+  const handleSelectNode = useCallback(
+    (nodeId: string, mode: 'single' | 'toggle' | 'subtract') => {
+      connection.selectEdge(null)
+      if (mode === 'single') {
+        // 老 project.tsx/controller :187-190：无修饰点击**已在选区**的节点时保留整组，
+        // 不清空——否则「点已选节点拖整组」会被折叠成单选。仅点击未选节点才清为单选。
+        if (!useCanvasStore.getState().selection.includes(nodeId)) selectionApi.selectSingle(nodeId)
+        return
+      }
+      // 多选 / 减选手势不绑面板，并先关掉已打开的那个（老 `handleNodeInteractionStart`）。
+      panel.close()
+      if (mode === 'toggle') selectionApi.toggle(nodeId)
+      else selectionApi.subtract(nodeId)
+    },
+    [connection.selectEdge, panel.close, selectionApi],
+  )
+
+  const handleNodeContextMenu = useCallback(
+    (nodeId: string, clientX: number, clientY: number) => {
+      // 右键节点：关面板（老同路径 `setDialogNodeId(null)`），只留右键菜单。
+      panel.close()
+      contextMenu.openNode(
+        nodeId,
+        screenToWorld(viewport.controller.getPose(), viewport.origin, { clientX, clientY }),
+        { x: clientX, y: clientY },
+      )
+    },
+    [contextMenu.openNode, panel.close, viewport.controller, viewport.origin],
+  )
+
+  const handleCommitField = useCallback(
+    (nodeId: string, path: string, value: FieldValue) => commands.commitField(nodeId, path, value),
+    [commands.commitField],
+  )
+
+  const handleClearField = useCallback(
+    (nodeId: string, path: string) => commands.clearField(nodeId, path),
+    [commands.clearField],
+  )
+
+  const handleDeleteNode = useCallback(
+    (nodeId: string) => {
+      commands.deleteNodes([nodeId])
+      panel.closeIfNode(nodeId)
+    },
+    [commands.deleteNodes, panel.closeIfNode],
+  )
+
+  const handleBackgroundContextMenu = useCallback(
+    (world: { x: number; y: number }, client: { x: number; y: number }) => {
+      contextMenu.openCanvas(world, client)
+    },
+    [contextMenu.openCanvas],
+  )
+
+  const handleCopyText = useCallback(
+    (nodeId: string) => {
+      const node = useCanvasStore.getState().document.nodes[nodeId]
+      const content = node?.fields['content']
+      if (typeof content === 'string') void clipboard.copyText(content)
+    },
+    [clipboard],
+  )
+
+  const handleMiniMapDrag = useCallback(
+    (dxWorld: number, dyWorld: number) => {
+      const liveScale = viewport.controller.getPose().scale
+      viewport.panBy(-dxWorld * liveScale, -dyWorld * liveScale)
+    },
+    [viewport.controller, viewport.panBy],
   )
 
   return (
     <LazyMotion features={domAnimation} strict>
       <MotionConfig reducedMotion="user">
-        <div className="relative h-full min-h-0 overflow-hidden bg-canvas">
+        <div data-canvas-root className="relative h-full min-h-0 overflow-hidden bg-canvas">
           <CanvasViewport
             viewport={viewport}
             gridMode={gridMode}
             panMode={panMode}
             marquee={marquee}
-            onBackgroundContextMenu={(world, client) => contextMenu.openCanvas(world, client)}
+            onBackgroundContextMenu={handleBackgroundContextMenu}
           >
-            <EdgeLayer
-              edges={edges}
-              nodes={nodes}
-              edgeIds={sceneWindow.edgeIds}
-              draftSourceNodeId={connection.draftSourceNodeId}
-              draftTargetNodeId={connection.draftTargetNodeId}
-              selectedEdgeId={connection.selectedEdgeId}
-              onSelectEdge={connection.selectEdge}
-            />
-            <NodeLayer
-              nodes={nodes}
-              nodeIds={sceneWindow.nodeIds}
-              lodById={sceneWindow.lodById}
-              selection={selection}
-              scale={viewport.committed.scale}
+            <CanvasScene
+              controller={viewport.controller}
+              containerSize={containerSize}
+              showHeaders={showHeaders}
+              panelNodeId={panelNodeId}
               drag={drag}
               resize={resize}
               connection={connection}
-              onSelect={(nodeId, mode) => {
-                connection.selectEdge(null)
-                if (mode === 'single') {
-                  // 老 project.tsx/controller :187-190：无修饰点击**已在选区**的节点时保留整组，
-                  // 不清空——否则「点已选节点拖整组」会被折叠成单选。仅点击未选节点才清为单选。
-                  if (!selectionApi.isSelected(nodeId)) selectionApi.selectSingle(nodeId)
-                  return
-                }
-                // 多选 / 减选手势不绑面板，并先关掉已打开的那个（老 `handleNodeInteractionStart`）。
-                panel.close()
-                if (mode === 'toggle') selectionApi.toggle(nodeId)
-                else selectionApi.subtract(nodeId)
-              }}
+              marqueeSurfaceRef={marquee.surfaceRef}
+              guideXRef={drag.guideXRef}
+              guideYRef={drag.guideYRef}
+              onSelect={handleSelectNode}
               onOpenPanel={panel.open}
-              onContextMenu={(nodeId, clientX, clientY) => {
-                // 右键节点：关面板（老同路径 `setDialogNodeId(null)`），只留右键菜单。
-                panel.close()
-                contextMenu.openNode(
-                  nodeId,
-                  screenToWorld(viewport.controller.getPose(), viewport.origin, { clientX, clientY }),
-                  { x: clientX, y: clientY },
-                )
-              }}
-              onCommitField={(nodeId, path, value) => commands.commitField(nodeId, path, value)}
-              onDeleteNode={(nodeId) => {
-                commands.deleteNodes([nodeId])
-                panel.closeIfNode(nodeId)
-              }}
+              onContextMenu={handleNodeContextMenu}
+              onCommitField={handleCommitField}
+              onDeleteNode={handleDeleteNode}
               onDuplicateNode={duplicateNode}
               onViewNode={viewNode}
             />
-            <ConnectionDraftLayer surface={connection.surface} />
-            <SelectionLayer
-              nodes={nodes}
-              selection={selection}
-              marqueeRef={marquee.surfaceRef}
-              guideXRef={drag.guideXRef}
-              guideYRef={drag.guideYRef}
-            />
           </CanvasViewport>
 
-          {/* 空画布提示：渲染在视口外层（不随世界坐标缩放/平移），只做引导，不接指针。 */}
-          {nodes.length === 0 ? (
-            <div className="pointer-events-none absolute inset-0 grid place-items-center">
-              <p className="text-ui text-muted">{t('canvas.empty.hint')}</p>
-            </div>
-          ) : null}
+          <CanvasEmptyHint />
 
           <CanvasTopBar
             canvasId={canvasId}
             headerActions={headerActions}
             onCreateText={() => createAtViewportCenter('text')}
             onDeleteSelected={deleteSelection}
-            onResetView={viewport.reset}
+            onFitView={fitAll}
             onRetryConnection={retry}
           />
 
           <CanvasWorkspacePanel onCreate={createAtViewportCenter} />
 
           <CanvasToolbar
-            scale={viewport.committed.scale}
-            selectionCount={selection.length}
+            controller={viewport.controller}
             panMode={panMode}
             onPanModeChange={setPanMode}
             onCreate={createAtViewportCenter}
@@ -396,66 +397,55 @@ export function CanvasPage(props: {
             onZoomIn={viewport.zoomIn}
             onZoomOut={viewport.zoomOut}
             onReset={viewport.reset}
-            onFit={() => viewport.fit(boundsOfNodes(nodes))}
+            onFit={fitAll}
             gridMode={gridMode}
             onGridModeChange={setGridMode}
           />
 
           <CanvasZoomControls
-            scale={viewport.committed.scale}
+            controller={viewport.controller}
             gridMode={gridMode}
             onZoomIn={viewport.zoomIn}
             onZoomOut={viewport.zoomOut}
             onReset={viewport.reset}
-            onFit={() => viewport.fit(boundsOfNodes(nodes))}
-            onFitSelection={() => viewport.fitSelection(selectionBounds)}
+            onFit={fitAll}
+            onFitSelection={fitSelectionNow}
             onGridModeChange={setGridMode}
           />
 
-          <CanvasMiniMap
-            nodes={nodes}
-            selection={selection}
+          <CanvasMiniMapConnected
             controller={viewport.controller}
             containerSize={containerSize}
             themeSignature={themeSignature}
-            onDragViewport={(dxWorld, dyWorld) => {
-              const liveScale = viewport.controller.getPose().scale
-              viewport.panBy(-dxWorld * liveScale, -dyWorld * liveScale)
-            }}
-            onCenterAt={(world) => viewport.centerOn(world)}
+            onDragViewport={handleMiniMapDrag}
+            onCenterAt={viewport.centerOn}
           />
 
           <div className="absolute right-inset-x top-topbar-offset z-panel-floating w-[var(--canvas-panel-width)]">
             <CanvasTaskPanel />
           </div>
 
-          {panelNodeId === null || panelAnchor === null ? null : (
-            <NodePanelOverlay
+          {panelNodeId === null ? null : (
+            <FloatingNodePanel
               nodeId={panelNodeId}
-              anchor={panelAnchor}
+              controller={viewport.controller}
+              origin={viewport.origin}
               viewportSize={containerSize}
+              drag={drag}
+              resize={resize}
               onClose={panel.close}
-              onCommitField={(nodeId, path, value) => commands.commitField(nodeId, path, value)}
-              onClearField={(nodeId, path) => commands.clearField(nodeId, path)}
-              onHeaderPointerDown={(event) => {
-                const node = useCanvasStore.getState().document.nodes[panelNodeId]
-                if (node) drag.onPointerDown(event, node)
-              }}
+              onCommitField={handleCommitField}
+              onClearField={handleClearField}
             />
           )}
 
           <CanvasContextMenu
             target={contextMenu.target}
-            selectionCount={selection.length}
             onClose={contextMenu.close}
             onDuplicate={duplicateNode}
             onDelete={deleteSelection}
-            onCopyText={(nodeId) => {
-              const node = useCanvasStore.getState().document.nodes[nodeId]
-              const content = node?.fields['content']
-              if (typeof content === 'string') void clipboard.copyText(content)
-            }}
-            onCreateAt={(type, world) => createAt(type, world)}
+            onCopyText={handleCopyText}
+            onCreateAt={createAt}
           />
 
           <ConflictBar conflicts={conflicts} />

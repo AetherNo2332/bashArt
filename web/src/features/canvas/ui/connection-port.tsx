@@ -8,7 +8,7 @@ import { PORT_HANDLE_MIN_SIZE, PORT_HANDLE_SCALE_FACTOR, PORT_RAIL_SIZE, type Po
  * 对齐老 `ConnectionSideRail`（canvas-node.tsx:905-995）：
  * - 只有左右两侧；命中区 80 屏幕像素，与缩放无关；
  * - 内部加号圆 `max(20px, 8px / scale)`，远看不缩成亚像素点——逆缩放由 CSS 变量
- *   `--vp-inv-scale`（视口表面帧内写）驱动，手势期不再随 React 重渲染改尺寸；
+ *   `--canvas-inv-scale`（视口表面帧内写）驱动，手势期不再随 React 重渲染改尺寸；
  * - 显隐由外壳按 `!isConnecting && (hovered || selected || focusRelated)` 判定；
  * - `data-no-drag`：节点拖拽选择器已排除 button，端口按下不拖走节点。
  *
@@ -29,18 +29,13 @@ export interface ConnectionChrome {
 
 interface ConnectionPortProps {
   side: PortSide
-  /**
-   * 保留调用点签名（container-shell 不在本批写域）：尺寸已改由 `--vp-inv-scale` 驱动，
-   * 不读取此值。
-   */
-  scale: number
   visible: boolean
   onPointerDown: ConnectionPortHandler
   nodeId: string
 }
 
 /** 加号圆屏显尺寸：`max(20px, 8px × invScale)`，与 `portHandleSize(scale)` 同口径。 */
-const HANDLE_SIZE = `max(${PORT_HANDLE_MIN_SIZE}px, ${PORT_HANDLE_SCALE_FACTOR}px * var(--vp-inv-scale, 1))`
+const HANDLE_SIZE = `max(${PORT_HANDLE_MIN_SIZE}px, ${PORT_HANDLE_SCALE_FACTOR}px * var(--canvas-inv-scale, 1))`
 
 export function ConnectionPort(props: ConnectionPortProps): JSX.Element {
   const { side, visible, onPointerDown, nodeId } = props

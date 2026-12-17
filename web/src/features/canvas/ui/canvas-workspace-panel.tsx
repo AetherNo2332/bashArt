@@ -10,15 +10,14 @@ import {
   Plus,
   type LucideIcon,
 } from 'lucide-react'
-import { useShallow } from 'zustand/react/shallow'
 import type { MessageKey } from '@/i18n'
 import { useT } from '@/i18n/react'
 import { Tooltip } from '@/shared/ui/tooltip'
 import { cn } from '@/shared/ui/cn'
 import { labelKeyFor } from '../model/registry'
-import { selectNodeList } from '../model/selectors'
+import { selectNodeOutline, type NodeOutline } from '../model/selectors'
 import { useCanvasStore } from '../model/store'
-import type { CanvasNode, KnownNodeType } from '../model/types'
+import type { KnownNodeType } from '../model/types'
 
 type TabId = 'nodes' | 'assets' | 'tasks' | 'history'
 
@@ -45,7 +44,7 @@ export function CanvasWorkspacePanel(props: { onCreate?: (type: KnownNodeType) =
   const t = useT()
   const [collapsed, setCollapsed] = useState(true)
   const [tab, setTab] = useState<TabId>('nodes')
-  const nodes = useCanvasStore(useShallow(selectNodeList))
+  const nodes = useCanvasStore((state) => selectNodeOutline(state))
   const selection = useCanvasStore((state) => state.selection)
   const setSelection = useCanvasStore((state) => state.setSelection)
 
@@ -164,7 +163,7 @@ export function CanvasWorkspacePanel(props: { onCreate?: (type: KnownNodeType) =
 }
 
 function NodeList(props: {
-  nodes: CanvasNode[]
+  nodes: NodeOutline[]
   selection: string[]
   onSelect: (nodeId: string) => void
 }) {

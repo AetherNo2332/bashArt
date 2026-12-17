@@ -47,6 +47,39 @@ export function selectNodeList(state: CanvasStoreState): CanvasNode[] {
   return memo.value
 }
 
+export type NodeOutline = {
+  id: string
+  type: CanvasNode['type']
+}
+
+let outlineMemo: { nodes: Record<string, CanvasNode>; value: NodeOutline[] } | null = null
+
+/**
+ * 左工作区节点列表摘要（id + type）：只跟节点集合 / 顺序 / 类型走。
+ * 节点内容或状态字段变化（本节点内容编辑、后端事件回写字段）时复用上一个数组引用，
+ * 列表不重渲染——影响局限在真正改动的那一块 UI。
+ */
+export function selectNodeOutline(state: CanvasStoreState): NodeOutline[] {
+  const nodes = state.document.nodes
+  if (outlineMemo && outlineMemo.nodes === nodes) return outlineMemo.value
+  const previous = outlineMemo?.value ?? []
+  const sorted = selectNodeList(state)
+  let same = previous.length === sorted.length
+  if (same) {
+    for (let i = 0; i < sorted.length; i += 1) {
+      const prev = previous[i]!
+      const next = sorted[i]!
+      if (prev.id !== next.id || prev.type !== next.type) {
+        same = false
+        break
+      }
+    }
+  }
+  const value = same ? previous : sorted.map((node) => ({ id: node.id, type: node.type }))
+  outlineMemo = { nodes, value }
+  return value
+}
+
 export function selectNodeById(state: CanvasStoreState, nodeId: string): CanvasNode | undefined {
   return state.document.nodes[nodeId]
 }

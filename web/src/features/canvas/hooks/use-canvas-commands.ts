@@ -173,15 +173,18 @@ export function useCanvasCommands(canvasId: string, ports: CanvasSessionPorts) {
     [submit],
   )
 
-  return {
-    submit,
-    createNode,
-    createTextNode,
-    moveNodes,
-    commitField,
-    commitFields,
-    clearField,
-    deleteNodes,
-    retryFailed,
-  }
+  return useMemo(
+    () => ({
+      submit,
+      createNode,
+      createTextNode,
+      moveNodes,
+      commitField,
+      commitFields,
+      clearField,
+      deleteNodes,
+      retryFailed,
+    }),
+    [submit, createNode, createTextNode, moveNodes, commitField, commitFields, clearField, deleteNodes, retryFailed],
+  )
 }

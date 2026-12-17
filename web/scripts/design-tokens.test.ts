@@ -55,8 +55,8 @@ describe('设计系统 token 审计', () => {
   })
 
   test('G15b 运行时样式变量：var(--vp-*) 与 setProperty(--vp-*) 必须在登记表内', () => {
-    expect(undeclaredRuntimeVars("width: calc(1px * var(--vp-scale, 1)); transform: scale(var(--vp-inv-scale, 1))")).toEqual([])
-    expect(undeclaredRuntimeVars("el.style.setProperty('--vp-scale', '2')")).toEqual([])
+    expect(undeclaredRuntimeVars("width: calc(1px * var(--canvas-vp-scale, 1)); transform: scale(var(--canvas-inv-scale, 1))")).toEqual([])
+    expect(undeclaredRuntimeVars("el.style.setProperty('--canvas-vp-scale', '2')")).toEqual([])
     expect(undeclaredRuntimeVars('width: var(--vp-sclae, 1)')).toEqual([
       'undeclared runtime css var --vp-sclae',
     ])

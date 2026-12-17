@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { CanvasViewportApi } from './use-canvas-viewport'
-import type { CanvasNode } from '../model/types'
 import type { WorldRect } from '../model/geometry'
 import { rectFromPoints, screenToWorld } from '../model/geometry'
 import {
@@ -33,8 +32,6 @@ const MARQUEE_SURFACE_TASK = 'canvas-marquee-surface'
 export type MarqueeMode = SelectionStrategy
 
 export interface MarqueeApi {
-  /** 保留兼容形状：恒为 null；预览由 `surfaceRef` 承接的常驻元素在帧内直写。 */
-  rect: WorldRect | null
   active: boolean
   /** 常驻框选元素引用（SelectionLayer 挂载，帧任务写样式）。 */
   surfaceRef: RefObject<HTMLDivElement | null>
@@ -56,7 +53,6 @@ const NODE_SELECTOR = '[data-node]'
 export function useCanvasMarquee(args: {
   containerRef: RefObject<HTMLElement | null>
   viewport: CanvasViewportApi
-  nodes: readonly CanvasNode[]
   onSelect: (ids: string[], mode: MarqueeMode) => void
 }): MarqueeApi {
   const scheduler = useFrameScheduler()
@@ -67,8 +63,6 @@ export function useCanvasMarquee(args: {
   const surfaceRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef(args.viewport)
   viewportRef.current = args.viewport
-  const nodesRef = useRef(args.nodes)
-  nodesRef.current = args.nodes
   const onSelectRef = useRef(args.onSelect)
   onSelectRef.current = args.onSelect
 
@@ -116,7 +110,7 @@ export function useCanvasMarquee(args: {
     })
     const hitMode = resolveHitMode(drag.start.x, world.x)
     const finalRect = rectFromPoints(drag.start, world)
-    const hits = nodeIdsHit(nodesRef.current, finalRect, hitMode)
+    const hits = nodeIdsHit(Object.values(useCanvasStore.getState().document.nodes), finalRect, hitMode)
     const finalIds = applySelectionStrategy(drag.initialSelection, hits, drag.strategy)
     onSelectRef.current(finalIds, drag.strategy)
   }, [writeSurface])
@@ -177,5 +171,5 @@ export function useCanvasMarquee(args: {
     setActive(true)
   }, [])
 
-  return { rect: null, active, surfaceRef, start }
+  return useMemo(() => ({ active, surfaceRef, start }), [active, start])
 }

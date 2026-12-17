@@ -92,7 +92,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { auditStyles, undeclaredTokenRefs, undeclaredRuntimeVars } from './design-tokens.mjs'
+import { auditStyles, undeclaredTokenRefs, undeclaredRuntimeVars, RUNTIME_STYLE_VARS } from './design-tokens.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const webRoot = resolve(here, '..')
@@ -386,6 +386,7 @@ if (existsSync(stylesFile)) {
   const audit = auditStyles(readFileSync(stylesFile, 'utf8'))
   for (const problem of audit.problems) report(stylesFile, 0, 'G11', problem.replace(/^G11\s+/, ''))
   declaredTokens = audit.declared
+  for (const name of RUNTIME_STYLE_VARS) declaredTokens.add(name)
 } else {
   report(stylesFile, 0, 'G11', 'styles.css 不存在：设计系统 token 唯一真源缺失')
 }

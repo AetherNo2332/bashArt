@@ -16,6 +16,8 @@ import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import { Tooltip } from '@/shared/ui/tooltip'
 import type { GridMode } from '../model/viewport'
 import type { KnownNodeType } from '../model/types'
+import type { ViewportController } from '../model/viewport-controller'
+import { useCanvasStore } from '../model/store'
 import { CanvasCreateMenu } from './canvas-create-menu'
 
 /**
@@ -30,8 +32,7 @@ const GRID_MODES: ReadonlyArray<{ value: GridMode; labelKey: MessageKey }> = [
 ]
 
 export function CanvasToolbar(props: {
-  scale: number
-  selectionCount: number
+  controller: ViewportController
   panMode: 'select' | 'hand'
   onPanModeChange(mode: 'select' | 'hand'): void
   onCreate(type: KnownNodeType): void
@@ -45,6 +46,9 @@ export function CanvasToolbar(props: {
 }) {
   const t = useT()
   const [createOpen, setCreateOpen] = useState(false)
+  const selectionCount = useCanvasStore((state) => state.selection.length)
+  // 初始读数；之后缩放提交只由 viewport surface 直写 [data-viewport-zoom-label] 文本。
+  const initialScale = props.controller.getCommittedPose().scale
 
   return (
     <div className="pointer-events-none absolute inset-x-[var(--canvas-inset-x)] bottom-inset-y z-panel-floating flex justify-center">
@@ -113,7 +117,7 @@ export function CanvasToolbar(props: {
           onClick={props.onReset}
           className="w-12 tabular-nums text-caption"
         >
-          {`${Math.round(props.scale * 100)}%`}
+          <span data-viewport-zoom-label>{`${Math.round(initialScale * 100)}%`}</span>
         </Button>
       </Tooltip>
 
@@ -174,7 +178,7 @@ export function CanvasToolbar(props: {
         <Button
           variant="ghost"
           size="icon"
-          disabled={props.selectionCount === 0}
+          disabled={selectionCount === 0}
           aria-label={t('canvas.dock.delete')}
           title={t('canvas.dock.delete')}
           onClick={props.onDeleteSelected}

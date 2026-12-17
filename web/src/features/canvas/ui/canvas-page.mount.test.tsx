@@ -400,7 +400,7 @@ describe('视口帧通道：平移 / 滚轮手势期 React 提交 0 次', () => 
       scope.cancelAnimationFrame = originalCaf
     }
 
-    return { act, commits: () => commits, runFrame, viewportEl, worldEl, gridEl, fire, cleanup }
+    return { act, commits: () => commits, runFrame, viewportEl, worldEl, gridEl, container, fire, cleanup }
   }
 
   test('平移 60 帧：每帧世界层 transform 贴合指针，提交 0 次；松手后 1 次', async () => {
@@ -433,7 +433,7 @@ describe('视口帧通道：平移 / 滚轮手势期 React 提交 0 次', () => 
     }
   })
 
-  test('滚轮 60 帧：提交 0 次；静置 120ms 后 1 次', async () => {
+  test('滚轮 60 帧：提交 0 次；静置 120ms 提交到 controller 后仍不触发 React 重渲染', async () => {
     const page = await mountWithFrames()
     try {
       const before = page.commits()
@@ -452,7 +452,63 @@ describe('视口帧通道：平移 / 滚轮手势期 React 提交 0 次', () => 
       await page.act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 150))
       })
-      expect(page.commits() - before).toBe(1)
+      // 提交位姿不进页面 React 树：静置提交后内容层 / 页面同样零提交，百分比读数由帧任务直写。
+      expect(page.commits() - before).toBe(0)
+      const labels = Array.from(page.container.querySelectorAll('[data-viewport-zoom-label]'))
+      expect(labels.length).toBeGreaterThan(0)
+      expect(labels.every((el) => /^\d+%$/.test(el.textContent ?? ''))).toBe(true)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('离散缩放：快捷键 0 次 React 重渲染、按钮更新读数且不牵动内容层', async () => {
+    const page = await mountWithFrames()
+    try {
+      const before = page.commits()
+      const controls = page.container.querySelector('[data-canvas-zoom-controls]') as HTMLElement
+      const buttons = Array.from(controls.querySelectorAll('button'))
+      const zoomIn = buttons[buttons.length - 1]!
+      const labelText = () => page.container.querySelector('[data-viewport-zoom-label]')?.textContent ?? ''
+      const scaleFromTransform = () =>
+        Number(/scale\(([^)]+)\)/.exec(page.worldEl.style.transform)?.[1] ?? 'NaN')
+
+      // 键盘 Ctrl+= / Ctrl+0：同一 applyCommitted 通道，不进 React。
+      await page.fire(
+        win as unknown as EventTarget,
+        new win.KeyboardEvent('keydown', { key: '=', ctrlKey: true, bubbles: true, cancelable: true }) as unknown as Event,
+      )
+      await page.act(async () => {
+        page.runFrame(8)
+      })
+      expect(scaleFromTransform()).not.toBe(1)
+      expect(labelText()).toBe(`${Math.round(scaleFromTransform() * 100)}%`)
+      expect(page.commits() - before).toBe(0)
+
+      await page.fire(
+        win as unknown as EventTarget,
+        new win.KeyboardEvent('keydown', { key: '0', ctrlKey: true, bubbles: true, cancelable: true }) as unknown as Event,
+      )
+      await page.act(async () => {
+        page.runFrame(16)
+      })
+      expect(page.worldEl.style.transform).toContain('scale(1)')
+      expect(
+        Array.from(page.container.querySelectorAll('[data-viewport-zoom-label]')).every(
+          (el) => el.textContent === '100%',
+        ),
+      ).toBe(true)
+      expect(page.commits() - before).toBe(0)
+
+      // 按钮：zoom 通道同上；点击只可能触发 Tooltip 自身同值 setOpen 提交，内容层不参与。
+      const beforeClick = page.commits()
+      await page.fire(zoomIn, new win.MouseEvent('click', { bubbles: true, cancelable: true }) as unknown as Event)
+      await page.act(async () => {
+        page.runFrame(24)
+      })
+      expect(scaleFromTransform()).not.toBe(1)
+      expect(labelText()).toBe(`${Math.round(scaleFromTransform() * 100)}%`)
+      expect(page.commits() - beforeClick).toBeLessThanOrEqual(1)
     } finally {
       await page.cleanup()
     }
