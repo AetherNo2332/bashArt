@@ -77,6 +77,12 @@ const messages = {
   'workbench.viewer.useAsReference': 'Use as reference',
   'workbench.viewer.makeVideo': 'Make video',
   'workbench.viewer.actionGap': 'Asset and output actions are not connected yet',
+
+  'workbench.error.unavailable': 'Not connected yet',
+  'workbench.error.validation': 'Invalid submission; please check and retry',
+  'workbench.error.conflict': 'State changed; please refresh and retry',
+  'workbench.error.not_found': 'Record not found or removed',
+  'workbench.error.unknown': 'Operation failed; please try again later',
 }
 
 export default messages

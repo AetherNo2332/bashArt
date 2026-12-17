@@ -77,6 +77,12 @@ const messages = {
   'workbench.viewer.useAsReference': '用作参考图',
   'workbench.viewer.makeVideo': '做成视频',
   'workbench.viewer.actionGap': '素材与产物操作待接入',
+
+  'workbench.error.unavailable': '功能待接入，暂不可用',
+  'workbench.error.validation': '提交内容不合法，请检查后重试',
+  'workbench.error.conflict': '状态已变更，请刷新后重试',
+  'workbench.error.not_found': '记录不存在或已被删除',
+  'workbench.error.unknown': '操作失败，请稍后重试',
 }
 
 export default messages

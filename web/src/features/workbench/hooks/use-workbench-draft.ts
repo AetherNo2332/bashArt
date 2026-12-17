@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { WorkbenchPorts } from '../model/ports'
+import type { WorkbenchQuotePort } from '../model/ports'
 import type { DraftIssue } from '../model/rules'
 import {
   canSubmit,
@@ -52,17 +52,22 @@ function initialDraft(kind: WorkbenchKind): WorkbenchDraft {
   }
 }
 
-export function useWorkbenchDraft(ports: WorkbenchPorts, kind: WorkbenchKind): WorkbenchDraftApi {
+export function useWorkbenchDraft(
+  ports: { quote?: WorkbenchQuotePort; accountScope?: string },
+  kind: WorkbenchKind,
+): WorkbenchDraftApi {
+  const quotePort = ports.quote
+  const accountScope = ports.accountScope
   const [draft, setDraft] = useState<WorkbenchDraft>(() => initialDraft(kind))
   const [quote, setQuote] = useState<WorkbenchQuote>(unavailableQuote())
 
   useEffect(() => {
-    if (!ports.available) {
+    if (!quotePort) {
       setQuote(unavailableQuote())
       return
     }
     const controller = new AbortController()
-    ports.quote
+    quotePort
       .quote(draft, controller.signal)
       .then((result) => {
         if (!controller.signal.aborted) setQuote(result)
@@ -71,7 +76,7 @@ export function useWorkbenchDraft(ports: WorkbenchPorts, kind: WorkbenchKind): W
         if (!controller.signal.aborted) setQuote(unavailableQuote())
       })
     return () => controller.abort()
-  }, [ports, draft])
+  }, [quotePort, accountScope, draft])
 
   const setScene = useCallback((id: string | null) => {
     setDraft((prev) => ({ ...prev, sceneId: id }))

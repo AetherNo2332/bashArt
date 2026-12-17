@@ -1,7 +1,10 @@
+import type { MessageKey } from '@/i18n/index'
 import type {
   WorkbenchBatchItem,
   WorkbenchBatchStatus,
   WorkbenchDraft,
+  WorkbenchFailure,
+  WorkbenchFailureReason,
   WorkbenchKind,
   WorkbenchQuote,
   WorkbenchScene,
@@ -131,6 +134,27 @@ export function filterScenes(
 /** 报价暂不可用占位（B-03）。 */
 export function unavailableQuote(): WorkbenchQuote {
   return { known: false, credits: null }
+}
+
+/** 失败 reason → messages key（展示文案由视图经 t() 取；此处只做声明映射，不在模块级翻译）。 */
+const FAILURE_MESSAGE_KEYS: Readonly<Record<WorkbenchFailureReason, MessageKey>> = {
+  unavailable: 'workbench.error.unavailable',
+  validation: 'workbench.error.validation',
+  conflict: 'workbench.error.conflict',
+  not_found: 'workbench.error.not_found',
+  unknown: 'workbench.error.unknown',
+}
+
+export function failureReasonKey(reason: WorkbenchFailureReason): MessageKey {
+  return FAILURE_MESSAGE_KEYS[reason]
+}
+
+/** 把端口抛出的未知错误归类为分类化失败；不可识别一律 `unknown`，原始文案可选保留。 */
+export function classifyPortFailure(reason: unknown): WorkbenchFailure {
+  return {
+    reason: 'unknown',
+    message: reason instanceof Error ? reason.message : null,
+  }
 }
 
 /** 状态 → 展示色调（与 Tag tone 对齐；neutral 走 default）。 */

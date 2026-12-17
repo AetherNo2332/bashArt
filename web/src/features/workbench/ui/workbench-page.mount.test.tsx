@@ -33,7 +33,6 @@ describe('WorkbenchPage 未接入端口挂载', () => {
     const { createRoot } = await import('react-dom/client')
     const { initI18n, changeLocale } = await import('@/i18n')
     const { TooltipProvider } = await import('@/shared/ui/tooltip')
-    const { createUnavailableWorkbenchPorts } = await import('../api/unavailable-ports')
     const { WorkbenchPage } = await import('./workbench-page')
 
     await initI18n()
@@ -51,10 +50,7 @@ describe('WorkbenchPage 未接入端口挂载', () => {
       return createElement(
         TooltipProvider,
         null,
-        createElement(WorkbenchPage, {
-          kind: 'image',
-          ports: createUnavailableWorkbenchPorts(),
-        }),
+        createElement(WorkbenchPage, { kind: 'image' }),
       )
     }
 

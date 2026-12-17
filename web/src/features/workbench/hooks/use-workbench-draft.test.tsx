@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
-import type { WorkbenchPorts } from '../model/ports'
+import type { WorkbenchQuotePort } from '../model/ports'
 import type { WorkbenchQuote } from '../model/types'
 import type { useWorkbenchDraft } from './use-workbench-draft'
 
@@ -34,33 +34,8 @@ beforeAll(async () => {
   await import('@/i18n').then((module) => module.initI18n())
 })
 
-function makePorts(quote: WorkbenchQuote): WorkbenchPorts {
-  return {
-    available: true,
-    accountScope: 'test',
-    catalog: {
-      listCategories: async () => [],
-      listScenes: async () => [],
-      listModels: async () => [],
-      listSpecs: async () => [],
-      listPresets: async () => [],
-    },
-    assets: { pickRefs: async () => [] },
-    generation: {
-      submit: async () => {
-        throw new Error('not connected')
-      },
-      listBatches: async () => [],
-      retry: async () => {
-        throw new Error('not connected')
-      },
-      cancel: async () => undefined,
-      downloadOutput: async () => undefined,
-      useAsReference: async () => ({ resourceId: 'ref-1', version: null, label: 'Reference' }),
-      makeVideo: async () => undefined,
-    },
-    quote: { quote: async () => quote },
-  }
+function makePorts(quote: WorkbenchQuote): { quote: WorkbenchQuotePort } {
+  return { quote: { quote: async () => quote } }
 }
 
 interface Harness {
@@ -68,7 +43,7 @@ interface Harness {
   dispose: () => void
 }
 
-function mount(ports: WorkbenchPorts): Harness {
+function mount(ports: { quote?: WorkbenchQuotePort }): Harness {
   let api: ReturnType<typeof useDraft> | null = null
   function Probe() {
     api = useDraft(ports, 'image')
@@ -104,6 +79,17 @@ describe('useWorkbenchDraft', () => {
     }
   })
 
+  test('报价轴未接入时报价未知且不可提交', () => {
+    const h = mount({})
+    try {
+      expect(h.api.quote.known).toBe(false)
+      expect(h.api.quote.credits).toBeNull()
+      expect(h.api.canSubmit).toBe(false)
+    } finally {
+      h.dispose()
+    }
+  })
+
   test('表单齐备且报价已知时可提交', async () => {
     const h = mount(makePorts({ known: true, credits: 12 }))
     try {
@@ -113,7 +99,7 @@ describe('useWorkbenchDraft', () => {
         h.api.setSpec('spec-1')
       })
       await act(async () => {
-        //  flush 报价 effect
+        // flush 报价 effect
       })
       expect(h.api.issues).toEqual([])
       expect(h.api.canSubmit).toBe(true)

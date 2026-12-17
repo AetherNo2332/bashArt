@@ -1,10 +1,19 @@
 import { useState } from 'react'
 import { useT } from '@/i18n/react'
-import { createUnavailableWorkbenchPorts } from '../api/unavailable-ports'
 import { useWorkbenchBatches } from '../hooks/use-workbench-batches'
 import { useWorkbenchCatalog } from '../hooks/use-workbench-catalog'
 import { useWorkbenchDraft } from '../hooks/use-workbench-draft'
-import type { WorkbenchPorts } from '../model/ports'
+import type {
+  WorkbenchActionOutcome,
+  WorkbenchAssetsPort,
+  WorkbenchCatalogPort,
+  WorkbenchGenerationPort,
+  WorkbenchNavigationPort,
+  WorkbenchOutputPort,
+  WorkbenchQuotePort,
+  WorkbenchReferenceOutcome,
+  WorkbenchReferencePort,
+} from '../model/ports'
 import type {
   WorkbenchKind,
   WorkbenchOutput,
@@ -24,62 +33,87 @@ import { WorkbenchViewer } from './workbench-viewer'
 
 export interface WorkbenchPageProps {
   kind: WorkbenchKind
-  /** 装配层注入的端口；缺省回退未接入占位，页面仍完整渲染表单、空态与外壳。 */
-  ports?: WorkbenchPorts
+  /** 账号作用域：账号切换后旧结果由 hook 丢弃（session scope）；缺省 = 未接入账号。 */
+  accountScope?: string
+  /** 目录读端口（分类 / 场景 / 模型 / 规格 / 预设）；缺省该轴不可用。 */
+  catalog?: WorkbenchCatalogPort
+  /** 素材选择端口；缺省该轴不可用。 */
+  assets?: WorkbenchAssetsPort
+  /** 生成提交与批次端口；缺省该轴不可用。 */
+  generation?: WorkbenchGenerationPort
+  /** 积分报价端口；缺省该轴不可用，报价为未知占位。 */
+  quote?: WorkbenchQuotePort
+  /** 产物操作端口（下载等）；缺省该轴不可用。 */
+  output?: WorkbenchOutputPort
+  /** 产物转参考图端口；缺省该轴不可用。 */
+  reference?: WorkbenchReferencePort
+  /** 跨域导航 / 他域动作端口；缺省该轴不可用。 */
+  navigation?: WorkbenchNavigationPort
 }
 
 /**
  * 工作台单页双壳：左创作区（场景 / 参考 / 描述 / 规格 / 数量 / 提交），右批次画廊。
  * 页面只做编排：取数与写操作经 hooks 与端口，视图不直接摸 IO。
+ * 各轴端口缺省即不可用，页面仍渲染表单、空态与外壳，不造本地假成功链路。
  */
-export function WorkbenchPage({ kind, ports: propPorts }: WorkbenchPageProps) {
+export function WorkbenchPage({
+  kind,
+  accountScope,
+  catalog,
+  assets,
+  generation,
+  quote,
+  output,
+  reference,
+  navigation,
+}: WorkbenchPageProps) {
   const t = useT()
-  const ports = propPorts ?? createUnavailableWorkbenchPorts()
 
-  const catalog = useWorkbenchCatalog(ports, kind)
-  const draft = useWorkbenchDraft(ports, kind)
-  const batches = useWorkbenchBatches(ports)
+  const catalogApi = useWorkbenchCatalog({ catalog, accountScope }, kind)
+  const draftApi = useWorkbenchDraft({ quote, accountScope }, kind)
+  const batchesApi = useWorkbenchBatches({ generation, output, reference, navigation })
 
   const [sceneLibraryOpen, setSceneLibraryOpen] = useState(false)
   const [viewerOutput, setViewerOutput] = useState<WorkbenchOutput | null>(null)
   const [mobileTab, setMobileTab] = useState<'compose' | 'gallery'>('compose')
 
   const pickScene = (id: string) => {
-    draft.setScene(id === '' ? null : id)
+    draftApi.setScene(id === '' ? null : id)
   }
 
   const pickReference = (slotKind: WorkbenchSlotKind, current: WorkbenchSlotRef[]) => {
-    void ports.assets
+    if (!assets) return
+    void assets
       .pickRefs(kind, slotKind, current)
-      .then((refs) => draft.replaceSlotRefs(slotKind, refs))
+      .then((refs) => draftApi.replaceSlotRefs(slotKind, refs))
       .catch(() => undefined)
   }
 
   const applyPreset = (preset: WorkbenchPromptPreset) => {
-    const next = draft.draft.prompt.trim()
-    draft.setPrompt(next === '' ? preset.title : `${next} ${preset.title}`)
+    const next = draftApi.draft.prompt.trim()
+    draftApi.setPrompt(next === '' ? preset.title : `${next} ${preset.title}`)
   }
 
   const submit = () => {
-    if (batches.unavailable) return
-    void ports.generation
-      .submit(draft.draft)
-      .then(() => batches.reload())
-      .catch(() => undefined)
-  }
-
-  const useAsReference = (output: WorkbenchOutput) => {
-    void batches
-      .useAsReference(output)
-      .then((ref) => {
-        if (ref) draft.replaceSlotRefs('reference', [ref])
+    if (!generation) return
+    void batchesApi
+      .submit(draftApi.draft)
+      .then((outcome) => {
+        if (outcome.ok) batchesApi.reload()
       })
-      .finally(() => setViewerOutput(null))
   }
 
-  const makeVideo = (output: WorkbenchOutput) => {
-    batches.makeVideo(output)
+  const handleUseAsReference = async (output: WorkbenchOutput): Promise<WorkbenchReferenceOutcome> => {
+    const outcome = await batchesApi.useAsReference(output)
+    if (outcome.ok) draftApi.replaceSlotRefs('reference', [outcome.ref])
     setViewerOutput(null)
+    return outcome
+  }
+
+  const handleMakeVideo = async (output: WorkbenchOutput): Promise<WorkbenchActionOutcome> => {
+    const outcome = await batchesApi.makeVideo(output)
+    setViewerOutput(null)
+    return outcome
   }
 
   const titleKey = kind === 'image' ? 'workbench.page.title.image' : 'workbench.page.title.video'
@@ -119,48 +153,48 @@ export function WorkbenchPage({ kind, ports: propPorts }: WorkbenchPageProps) {
           }
         >
           <SceneSection
-            currentScene={catalog.scenes.find((scene) => scene.id === draft.draft.sceneId) ?? null}
-            quickScenes={catalog.scenes}
+            currentScene={catalogApi.scenes.find((scene) => scene.id === draftApi.draft.sceneId) ?? null}
+            quickScenes={catalogApi.scenes}
             onSelectScene={pickScene}
             onOpenLibrary={() => setSceneLibraryOpen(true)}
           />
           <ReferenceSection
-            slots={draft.draft.slots}
-            unavailable={batches.unavailable}
+            slots={draftApi.draft.slots}
+            unavailable={!assets}
             onPick={pickReference}
           />
           <PromptSection
             kind={kind}
-            prompt={draft.draft.prompt}
-            presets={catalog.presets}
-            mentionRefs={draft.draft.slots.flatMap((slot) => slot.refs)}
-            onPrompt={draft.setPrompt}
+            prompt={draftApi.draft.prompt}
+            presets={catalogApi.presets}
+            mentionRefs={draftApi.draft.slots.flatMap((slot) => slot.refs)}
+            onPrompt={draftApi.setPrompt}
             onApplyPreset={applyPreset}
-            onPickMention={draft.insertMention}
+            onPickMention={draftApi.insertMention}
           />
           <SpecControls
-            models={catalog.models}
-            specs={catalog.specs}
-            modelId={draft.draft.modelId}
-            specId={draft.draft.specId}
-            audio={draft.draft.audio}
-            watermark={draft.draft.watermark}
-            unavailable={batches.unavailable}
-            onModel={draft.setModel}
-            onSpec={draft.setSpec}
-            onAudio={draft.toggleAudio}
-            onWatermark={draft.toggleWatermark}
+            models={catalogApi.models}
+            specs={catalogApi.specs}
+            modelId={draftApi.draft.modelId}
+            specId={draftApi.draft.specId}
+            audio={draftApi.draft.audio}
+            watermark={draftApi.draft.watermark}
+            unavailable={!generation}
+            onModel={draftApi.setModel}
+            onSpec={draftApi.setSpec}
+            onAudio={draftApi.toggleAudio}
+            onWatermark={draftApi.toggleWatermark}
           />
           <CountStepper
             kind={kind}
-            count={draft.draft.count}
-            unavailable={batches.unavailable}
-            onChange={draft.setCount}
+            count={draftApi.draft.count}
+            unavailable={!generation}
+            onChange={draftApi.setCount}
           />
           <ComposerFooter
-            quote={draft.quote}
-            canSubmit={draft.canSubmit}
-            unavailable={batches.unavailable}
+            quote={draftApi.quote}
+            canSubmit={draftApi.canSubmit}
+            unavailable={!generation}
             onSubmit={submit}
           />
         </div>
@@ -171,34 +205,36 @@ export function WorkbenchPage({ kind, ports: propPorts }: WorkbenchPageProps) {
           }
         >
           <WorkbenchGallery
-            batches={batches.batches}
-            filter={batches.filter}
-            onFilter={batches.setFilter}
-            onRefresh={batches.reload}
+            batches={batchesApi.batches}
+            filter={batchesApi.filter}
+            onFilter={batchesApi.setFilter}
+            onRefresh={batchesApi.reload}
             onOpenOutput={setViewerOutput}
-            onRetry={batches.retry}
-            onCancel={batches.cancel}
-            unavailable={batches.unavailable}
+            onRetry={batchesApi.retry}
+            onCancel={batchesApi.cancel}
+            unavailable={!generation}
           />
         </div>
       </div>
 
       <SceneLibraryModal
         open={sceneLibraryOpen}
-        categories={catalog.categories}
-        scenes={catalog.scenes}
-        selectedSceneId={draft.draft.sceneId}
+        categories={catalogApi.categories}
+        scenes={catalogApi.scenes}
+        selectedSceneId={draftApi.draft.sceneId}
         onSelect={pickScene}
         onClose={() => setSceneLibraryOpen(false)}
       />
 
       <WorkbenchViewer
         output={viewerOutput}
-        unavailable={batches.unavailable}
+        outputAvailable={batchesApi.outputAvailable}
+        referenceAvailable={batchesApi.referenceAvailable}
+        navigationAvailable={batchesApi.navigationAvailable}
         onClose={() => setViewerOutput(null)}
-        onDownload={batches.download}
-        onUseAsReference={useAsReference}
-        onMakeVideo={makeVideo}
+        onDownload={batchesApi.download}
+        onUseAsReference={handleUseAsReference}
+        onMakeVideo={handleMakeVideo}
       />
     </div>
   )

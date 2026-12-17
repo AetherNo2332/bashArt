@@ -1,46 +1,78 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { WorkbenchPorts } from '../model/ports'
+import type {
+  WorkbenchActionOutcome,
+  WorkbenchGenerationPort,
+  WorkbenchNavigationPort,
+  WorkbenchOutputPort,
+  WorkbenchReferenceOutcome,
+  WorkbenchReferencePort,
+  WorkbenchSubmitOutcome,
+} from '../model/ports'
 import type { BatchFilter } from '../model/rules'
-import { emptyBatchFilter, filterBatches } from '../model/rules'
-import type { WorkbenchBatchItem, WorkbenchOutput, WorkbenchSlotRef } from '../model/types'
+import { classifyPortFailure, emptyBatchFilter, filterBatches } from '../model/rules'
+import type {
+  WorkbenchBatchItem,
+  WorkbenchDraft,
+  WorkbenchFailure,
+  WorkbenchOutput,
+} from '../model/types'
 
 /**
  * 批次画廊读模型：批次列表 / 状态筛选 / 关键词经端口读取，本地持有筛选状态。
- * 后端未接入（B-04 task 能力包）时列表为空，所有产物操作 disabled。
+ * 各写动作（提交 / 重试 / 取消 / 下载 / 转参考图 / 跨域动作）返回判别联合结果，
+ * 不用 boolean / null 吞掉失败；未接入轴返回 `unavailable` 分类失败。
  *
- * 动作失败不抛到视图：未接入端口返回明确错误，由 `unavailable` 状态统一标注缺口；
- * 真实链路的取消 / 重试 / 下载 / 交接由装配层注入的适配器实现。
+ * 后端未接入（B-04 task 能力包）时列表为空；真实链路的取消 / 重试 / 下载 /
+ * 交接由装配层注入的适配器实现。
  */
 export interface WorkbenchBatchesApi {
   batches: WorkbenchBatchItem[]
   filter: BatchFilter
   setFilter: (patch: Partial<BatchFilter>) => void
   reload: () => void
-  retry: (batchId: string) => void
-  cancel: (batchId: string) => void
-  download: (output: WorkbenchOutput) => void
-  useAsReference: (output: WorkbenchOutput) => Promise<WorkbenchSlotRef | null>
-  makeVideo: (output: WorkbenchOutput) => void
-  unavailable: boolean
+  submit: (draft: WorkbenchDraft) => Promise<WorkbenchSubmitOutcome>
+  retry: (batchId: string) => Promise<WorkbenchActionOutcome>
+  cancel: (batchId: string) => Promise<WorkbenchActionOutcome>
+  download: (output: WorkbenchOutput) => Promise<WorkbenchActionOutcome>
+  useAsReference: (output: WorkbenchOutput) => Promise<WorkbenchReferenceOutcome>
+  makeVideo: (output: WorkbenchOutput) => Promise<WorkbenchActionOutcome>
+  generationAvailable: boolean
+  outputAvailable: boolean
+  referenceAvailable: boolean
+  navigationAvailable: boolean
 }
 
-export function useWorkbenchBatches(ports: WorkbenchPorts): WorkbenchBatchesApi {
+function unavailableFailure(): WorkbenchFailure {
+  return { reason: 'unavailable', message: null }
+}
+
+export function useWorkbenchBatches(ports: {
+  generation?: WorkbenchGenerationPort
+  output?: WorkbenchOutputPort
+  reference?: WorkbenchReferencePort
+  navigation?: WorkbenchNavigationPort
+}): WorkbenchBatchesApi {
+  const generation = ports.generation
+  const output = ports.output
+  const reference = ports.reference
+  const navigation = ports.navigation
+
   const [batches, setBatches] = useState<WorkbenchBatchItem[]>([])
   const [filter, setFilterState] = useState<BatchFilter>(emptyBatchFilter())
 
   const reload = useCallback(() => {
-    if (!ports.available) return
+    if (!generation) return
     const controller = new AbortController()
-    ports.generation
+    generation
       .listBatches(controller.signal)
       .then((list) => {
         if (!controller.signal.aborted) setBatches(list)
       })
       .catch(() => {
-        // 列表读失败保持上一次结果；缺口由 unavailable 状态与空态文案表达。
+        // 列表读失败保持上一次结果；缺口由 available 状态与空态文案表达。
       })
     return () => controller.abort()
-  }, [ports])
+  }, [generation])
 
   useEffect(() => {
     const dispose = reload()
@@ -51,43 +83,82 @@ export function useWorkbenchBatches(ports: WorkbenchPorts): WorkbenchBatchesApi 
     setFilterState((prev) => ({ ...prev, ...patch }))
   }, [])
 
-  const retry = useCallback(
-    (batchId: string) => {
-      void ports.generation.retry(batchId).then(() => reload()).catch(() => undefined)
+  const submit = useCallback(
+    async (draft: WorkbenchDraft): Promise<WorkbenchSubmitOutcome> => {
+      if (!generation) return { ok: false, failure: unavailableFailure() }
+      try {
+        return await generation.submit(draft)
+      } catch (reason: unknown) {
+        return { ok: false, failure: classifyPortFailure(reason) }
+      }
     },
-    [ports, reload],
+    [generation],
+  )
+
+  const retry = useCallback(
+    async (batchId: string): Promise<WorkbenchActionOutcome> => {
+      if (!generation) return { ok: false, failure: unavailableFailure() }
+      let outcome: WorkbenchActionOutcome
+      try {
+        outcome = await generation.retry(batchId)
+      } catch (reason: unknown) {
+        outcome = { ok: false, failure: classifyPortFailure(reason) }
+      }
+      if (outcome.ok) reload()
+      return outcome
+    },
+    [generation, reload],
   )
 
   const cancel = useCallback(
-    (batchId: string) => {
-      void ports.generation.cancel(batchId).then(() => reload()).catch(() => undefined)
+    async (batchId: string): Promise<WorkbenchActionOutcome> => {
+      if (!generation) return { ok: false, failure: unavailableFailure() }
+      let outcome: WorkbenchActionOutcome
+      try {
+        outcome = await generation.cancel(batchId)
+      } catch (reason: unknown) {
+        outcome = { ok: false, failure: classifyPortFailure(reason) }
+      }
+      if (outcome.ok) reload()
+      return outcome
     },
-    [ports, reload],
+    [generation, reload],
   )
 
   const download = useCallback(
-    (output: WorkbenchOutput) => {
-      void ports.generation.downloadOutput(output).catch(() => undefined)
+    async (out: WorkbenchOutput): Promise<WorkbenchActionOutcome> => {
+      if (!output) return { ok: false, failure: unavailableFailure() }
+      try {
+        return await output.downloadOutput(out)
+      } catch (reason: unknown) {
+        return { ok: false, failure: classifyPortFailure(reason) }
+      }
     },
-    [ports],
+    [output],
   )
 
   const useAsReference = useCallback(
-    async (output: WorkbenchOutput): Promise<WorkbenchSlotRef | null> => {
+    async (out: WorkbenchOutput): Promise<WorkbenchReferenceOutcome> => {
+      if (!reference) return { ok: false, failure: unavailableFailure() }
       try {
-        return await ports.generation.useAsReference(output)
-      } catch {
-        return null
+        return await reference.useAsReference(out)
+      } catch (reason: unknown) {
+        return { ok: false, failure: classifyPortFailure(reason) }
       }
     },
-    [ports],
+    [reference],
   )
 
   const makeVideo = useCallback(
-    (output: WorkbenchOutput) => {
-      void ports.generation.makeVideo(output).catch(() => undefined)
+    async (out: WorkbenchOutput): Promise<WorkbenchActionOutcome> => {
+      if (!navigation) return { ok: false, failure: unavailableFailure() }
+      try {
+        return await navigation.makeVideo(out)
+      } catch (reason: unknown) {
+        return { ok: false, failure: classifyPortFailure(reason) }
+      }
     },
-    [ports],
+    [navigation],
   )
 
   const filtered = useMemo(() => filterBatches(batches, filter), [batches, filter])
@@ -97,11 +168,15 @@ export function useWorkbenchBatches(ports: WorkbenchPorts): WorkbenchBatchesApi 
     filter,
     setFilter,
     reload,
+    submit,
     retry,
     cancel,
     download,
     useAsReference,
     makeVideo,
-    unavailable: !ports.available,
+    generationAvailable: generation !== undefined,
+    outputAvailable: output !== undefined,
+    referenceAvailable: reference !== undefined,
+    navigationAvailable: navigation !== undefined,
   }
 }

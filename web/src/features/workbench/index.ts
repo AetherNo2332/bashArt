@@ -5,11 +5,22 @@
 
 export { WorkbenchPage, ImageWorkbenchPage, VideoWorkbenchPage } from './ui/workbench-page'
 
-export { createUnavailableWorkbenchPorts, UnavailablePortError } from './api/unavailable-ports'
-
-export type { WorkbenchPorts } from './model/ports'
+export type {
+  WorkbenchActionOutcome,
+  WorkbenchAssetsPort,
+  WorkbenchCatalogPort,
+  WorkbenchGenerationPort,
+  WorkbenchNavigationPort,
+  WorkbenchOutputPort,
+  WorkbenchQuotePort,
+  WorkbenchReferenceOutcome,
+  WorkbenchReferencePort,
+  WorkbenchSubmitOutcome,
+} from './model/ports'
 
 export type {
+  WorkbenchFailure,
+  WorkbenchFailureReason,
   WorkbenchBatchItem,
   WorkbenchBatchStatus,
   WorkbenchDraft,

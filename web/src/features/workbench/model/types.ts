@@ -80,6 +80,27 @@ export interface WorkbenchQuote {
   credits: number | null
 }
 
+/**
+ * 写操作失败原因分类：
+ * - `unavailable`：该轴端口未接入（缺省占位，不造假成功链路）；
+ * - `validation`：提交内容不合法；
+ * - `conflict`：状态冲突（需刷新后重试）；
+ * - `not_found`：记录不存在或已被删除；
+ * - `unknown`：其余业务 / 链路失败。
+ */
+export type WorkbenchFailureReason =
+  | 'unavailable'
+  | 'validation'
+  | 'conflict'
+  | 'not_found'
+  | 'unknown'
+
+/** 分类化写失败：机器可读 reason，原始错误文案可选；展示文案归 messages。 */
+export interface WorkbenchFailure {
+  reason: WorkbenchFailureReason
+  message: string | null
+}
+
 /** 提交前的表单草稿（本地形状，不直接落库）。 */
 export interface WorkbenchDraft {
   kind: WorkbenchKind

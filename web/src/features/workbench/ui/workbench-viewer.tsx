@@ -2,21 +2,29 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { Clapperboard, Download, Star, X } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
+import type {
+  WorkbenchActionOutcome,
+  WorkbenchReferenceOutcome,
+} from '../model/ports'
 import type { WorkbenchOutput } from '../model/types'
 
 interface WorkbenchViewerProps {
   output: WorkbenchOutput | null
-  unavailable: boolean
+  outputAvailable: boolean
+  referenceAvailable: boolean
+  navigationAvailable: boolean
   onClose: () => void
-  onDownload: (output: WorkbenchOutput) => void
-  onUseAsReference: (output: WorkbenchOutput) => void
-  onMakeVideo: (output: WorkbenchOutput) => void
+  onDownload: (output: WorkbenchOutput) => Promise<WorkbenchActionOutcome>
+  onUseAsReference: (output: WorkbenchOutput) => Promise<WorkbenchReferenceOutcome>
+  onMakeVideo: (output: WorkbenchOutput) => Promise<WorkbenchActionOutcome>
 }
 
-/** 作品查看器：大图 / 播放占位 + 下载 / 用作参考 / 做成视频；产物操作未接入时 disabled。 */
+/** 作品查看器：大图 / 播放占位 + 下载 / 用作参考 / 做成视频；各产物轴未接入时对应按钮 disabled。 */
 export function WorkbenchViewer({
   output,
-  unavailable,
+  outputAvailable,
+  referenceAvailable,
+  navigationAvailable,
   onClose,
   onDownload,
   onUseAsReference,
@@ -24,8 +32,8 @@ export function WorkbenchViewer({
 }: WorkbenchViewerProps) {
   const t = useT()
 
-  const run = (action: (output: WorkbenchOutput) => void) => {
-    if (output) action(output)
+  const run = (action: (output: WorkbenchOutput) => Promise<unknown>) => {
+    if (output) void action(output)
   }
 
   return (
@@ -62,7 +70,7 @@ export function WorkbenchViewer({
             <Button
               variant="outline"
               size="sm"
-              disabled={unavailable}
+              disabled={!outputAvailable}
               onClick={() => run(onDownload)}
             >
               <Download />
@@ -71,7 +79,7 @@ export function WorkbenchViewer({
             <Button
               variant="outline"
               size="sm"
-              disabled={unavailable}
+              disabled={!referenceAvailable}
               onClick={() => run(onUseAsReference)}
             >
               <Star />
@@ -80,13 +88,13 @@ export function WorkbenchViewer({
             <Button
               variant="outline"
               size="sm"
-              disabled={unavailable}
+              disabled={!navigationAvailable}
               onClick={() => run(onMakeVideo)}
             >
               <Clapperboard />
               {t('workbench.viewer.makeVideo')}
             </Button>
-            {unavailable ? (
+            {!outputAvailable && !referenceAvailable && !navigationAvailable ? (
               <span className="text-caption text-faint">{t('workbench.viewer.actionGap')}</span>
             ) : null}
           </div>
