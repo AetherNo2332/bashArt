@@ -82,6 +82,18 @@ func TestNew_AppliesDefaultsAndHardensHTTPClient(t *testing.T) {
 	if gw.clockSkew != DefaultClockSkew || gw.clockSkew.Seconds() != 5 {
 		t.Fatalf("default clock skew = %s, want 5s", gw.clockSkew)
 	}
+	// An explicit zero is distinguishable from an unset zero and disables the
+	// skew allowance instead of being silently replaced by the 5s default.
+	explicitZero := validGatewayDeps()
+	explicitZero.Config.ClockSkew = 0
+	explicitZero.Config.ClockSkewSet = true
+	zeroGateway, err := New(explicitZero)
+	if err != nil {
+		t.Fatalf("New with explicit zero clock skew: %v", err)
+	}
+	if zeroGateway.clockSkew != 0 {
+		t.Fatalf("explicit zero clock skew = %s, want 0", zeroGateway.clockSkew)
+	}
 	if gw.now == nil {
 		t.Fatal("default clock is nil")
 	}
@@ -130,25 +142,25 @@ func TestNew_AppliesDefaultsAndHardensHTTPClient(t *testing.T) {
 	}
 	deps.Config.DelegationKey[0] = 'X'
 	deps.Config.ApprovalKey[0] = 'X'
-	delegation, err := signDelegation(first.delegationKey, delegationClaims{
+	delegation, err := SignDelegation(first.delegationKey, DelegationClaims{
 		Sub: "alice", Iat: testNow.Unix(), Exp: testNow.Add(time.Hour).Unix(),
 	})
 	if err != nil {
 		t.Fatalf("sign with gateway delegation key: %v", err)
 	}
-	if _, err := verifyDelegation(delegation, originalDelegationKey, testNow, DefaultClockSkew); err != nil {
+	if _, err := VerifyDelegation(delegation, originalDelegationKey, testNow, DefaultClockSkew); err != nil {
 		t.Fatalf("gateway delegation key was mutated through the caller slice: %v", err)
 	}
-	approval, err := signApproval(first.approvalKey, approvalClaims{
+	approval, err := SignApproval(first.approvalKey, ApprovalClaims{
 		ApprovalID: "appr_1", OwnerUserID: "alice", RunID: "run_1", OperationID: "op_1",
-		Target: approvalTarget{Type: "asset", ID: "asset_1"}, DefinitionID: "critique.agent",
+		Target: ApprovalTarget{Type: "asset", ID: "asset_1"}, DefinitionID: "critique.agent",
 		DefinitionVersion: 2, ToolName: "critique.review.cancel", ToolVersion: 1,
 		CallDigest: "digest-abc", Iat: testNow.Unix(), Exp: testNow.Add(time.Hour).Unix(),
 	})
 	if err != nil {
 		t.Fatalf("sign with gateway approval key: %v", err)
 	}
-	if _, err := verifyApproval(approval, originalApprovalKey, testNow, DefaultClockSkew); err != nil {
+	if _, err := VerifyApproval(approval, originalApprovalKey, testNow, DefaultClockSkew); err != nil {
 		t.Fatalf("gateway approval key was mutated through the caller slice: %v", err)
 	}
 }

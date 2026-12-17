@@ -11,11 +11,12 @@ import (
 	"sort"
 	"testing"
 
-	route "bashart/backend/foundation/toolcatalog"
-	agentcontextapi "bashart/backend/foundation/turncontext"
+	"bashart/backend/capability/agentgateway"
 	"bashart/backend/capability/agentgateway/operations"
 	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/foundation/toolapi"
+	route "bashart/backend/foundation/toolcatalog"
+	agentcontextapi "bashart/backend/foundation/turncontext"
 	critiqueapi "bashart/backend/modules/critique/api"
 	critiqueagent "bashart/backend/modules/critique/surface/agent"
 	dramaapi "bashart/backend/modules/drama/api"
@@ -110,7 +111,7 @@ type agentWorkerProfileWire struct {
 func (e *agentWorkerTestEnv) profile(owner string, scopeType, scopeID string) *agentWorkerProfileWire {
 	e.t.Helper()
 	body := map[string]any{"owner_user_id": owner, "scope": map[string]any{"type": scopeType, "id": scopeID}}
-	rec := e.do(agentWorkerPlatformBase+"/profile", e.headers(owner), body)
+	rec := e.do(agentgateway.PlatformBasePath+"/profile", e.headers(owner), body)
 	if rec.Code != http.StatusOK {
 		e.t.Fatalf("profile status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -279,9 +280,9 @@ func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
 		}
 	})
 	t.Run("profile_is_deterministic_and_has_only_the_twelve_registered_tools", func(t *testing.T) {
-		firstBody := env.do(agentWorkerPlatformBase+"/profile", env.headers(agentWorkerTestOwner),
+		firstBody := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),
 			map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "drama", "id": "work-1"}})
-		secondBody := env.do(agentWorkerPlatformBase+"/profile", env.headers(agentWorkerTestOwner),
+		secondBody := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),
 			map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "drama", "id": "work-1"}})
 		if firstBody.Body.String() != secondBody.Body.String() {
 			t.Fatalf("profile output is not deterministic:\nfirst=%s\nsecond=%s", firstBody.Body.String(), secondBody.Body.String())
@@ -333,7 +334,7 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 		if len(wire.Models) != 2 {
 			t.Fatalf("disabled scope returned models = %+v", wire.Models)
 		}
-		rec := env.do(agentWorkerPlatformBase+"/profile", env.headers(agentWorkerTestOwner),
+		rec := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),
 			map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "canvas", "id": "canvas-1"}})
 		var raw map[string]json.RawMessage
 		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
@@ -347,7 +348,7 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{catalog: agentWorkerRealCatalog(t)})
 		for _, owner := range []string{"suspended", "ghost"} {
 			body := map[string]any{"owner_user_id": owner, "scope": map[string]any{"type": "drama", "id": "work-1"}}
-			rec := env.do(agentWorkerPlatformBase+"/profile", env.headers(owner), body)
+			rec := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(owner), body)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("owner %s profile status=%d body=%s", owner, rec.Code, rec.Body.String())
 			}
@@ -362,13 +363,13 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 	})
 	t.Run("model_catalog_failure_is_unavailable", func(t *testing.T) {
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{modelsErr: errors.New("model store down")})
-		rec := env.do(agentWorkerPlatformBase+"/profile", env.headers(agentWorkerTestOwner),
+		rec := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),
 			map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "asset", "id": "asset-1"}})
 		requireAgentWorkerError(t, rec, http.StatusServiceUnavailable, "unavailable")
 	})
 	t.Run("invalid_requests_and_auth", func(t *testing.T) {
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{})
-		path := agentWorkerPlatformBase + "/profile"
+		path := agentgateway.PlatformBasePath + "/profile"
 		requireAgentWorkerError(t, env.do(path, env.headers(agentWorkerTestOwner),
 			map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "asset"}}), http.StatusBadRequest, "invalid")
 		requireAgentWorkerError(t, env.do(path, env.headers(agentWorkerTestOwner),
@@ -376,10 +377,10 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 		requireAgentWorkerError(t, env.do(path, env.headers(agentWorkerTestOwner),
 			map[string]any{"owner_user_id": "bob", "scope": map[string]any{"type": "asset", "id": "asset-1"}}), http.StatusForbidden, "forbidden")
 		headers := env.headers(agentWorkerTestOwner)
-		delete(headers, agentWorkerDelegationHeader)
+		delete(headers, agentgateway.DelegationHeader)
 		requireAgentWorkerError(t, env.do(path, headers, map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "asset", "id": "asset-1"}}), http.StatusUnauthorized, "unauthorized")
 		headers = env.headers(agentWorkerTestOwner)
-		headers[agentWorkerContractHeader] = "9"
+		headers[agentgateway.ContractVersionHeader] = "9"
 		requireAgentWorkerError(t, env.do(path, headers, map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "asset", "id": "asset-1"}}), http.StatusUpgradeRequired, "contract_version_unsupported")
 	})
 	t.Run("profile_reads_only_the_live_catalog", func(t *testing.T) {

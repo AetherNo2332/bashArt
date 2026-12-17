@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"bashart/backend/capability/agentgateway"
 	"bashart/backend/capability/identity"
 	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/task"
@@ -28,7 +29,6 @@ import (
 
 const (
 	agentWorkerExecutionDefaultLeaseTTL    = 120 * time.Second
-	agentWorkerExecutionDefaultClockSkew   = 5 * time.Second
 	agentWorkerExecutionClaimRetryAfterMS  = 1000
 	agentWorkerExecutionMaxControlBody     = 64 << 10
 	agentWorkerExecutionMaxModelStepBody   = 4 << 20
@@ -44,11 +44,11 @@ const (
 // endpoints (owner/check, profile, tools, context) belong to other files and
 // are mounted independently so no handler claims the whole subtree.
 const (
-	agentWorkerExecutionPathSubmit    = agentWorkerPlatformBase + "/control/submit"
-	agentWorkerExecutionPathClaim     = agentWorkerPlatformBase + "/control/claim"
-	agentWorkerExecutionPathRenew     = agentWorkerPlatformBase + "/control/renew"
-	agentWorkerExecutionPathRelease   = agentWorkerPlatformBase + "/control/release"
-	agentWorkerExecutionPathModelStep = agentWorkerPlatformBase + "/model-step"
+	agentWorkerExecutionPathSubmit    = agentgateway.PlatformBasePath + "/control/submit"
+	agentWorkerExecutionPathClaim     = agentgateway.PlatformBasePath + "/control/claim"
+	agentWorkerExecutionPathRenew     = agentgateway.PlatformBasePath + "/control/renew"
+	agentWorkerExecutionPathRelease   = agentgateway.PlatformBasePath + "/control/release"
+	agentWorkerExecutionPathModelStep = agentgateway.PlatformBasePath + "/model-step"
 )
 
 const (
@@ -94,8 +94,9 @@ var (
 
 // AgentWorkerExecutionConfig is the deployment configuration for the platform
 // execution routes. PlatformToken and DelegationKey are shared with the
-// gateway/service identity (B02 §1). ControlLeaseTTL defaults to 120 seconds;
-// ClockSkew defaults to 5 seconds.
+// gateway/service identity (B02 §1). AgentWorkerExecutionConfigFromEnv
+// supplies the defaults (ControlLeaseTTL 120 seconds, ClockSkew 5 seconds);
+// ClockSkew is otherwise used as given, so an explicit zero is honored.
 type AgentWorkerExecutionConfig struct {
 	PlatformToken   string
 	DelegationKey   string
@@ -117,7 +118,7 @@ func AgentWorkerExecutionConfigFromEnv(lookup func(string) string) (AgentWorkerE
 		PlatformToken:   strings.TrimSpace(lookup(agentWorkerExecutionEnvPlatformToken)),
 		DelegationKey:   strings.TrimSpace(lookup(agentWorkerExecutionEnvDelegationKey)),
 		ControlLeaseTTL: agentWorkerExecutionDefaultLeaseTTL,
-		ClockSkew:       agentWorkerExecutionDefaultClockSkew,
+		ClockSkew:       agentgateway.DefaultClockSkew,
 	}
 	if cfg.PlatformToken == "" {
 		return AgentWorkerExecutionConfig{}, fmt.Errorf("assembly: %s is required", agentWorkerExecutionEnvPlatformToken)
@@ -132,14 +133,32 @@ func AgentWorkerExecutionConfigFromEnv(lookup func(string) string) (AgentWorkerE
 		}
 		cfg.ControlLeaseTTL = time.Duration(seconds) * time.Second
 	}
-	if raw := strings.TrimSpace(lookup(agentWorkerExecutionEnvClockSkew)); raw != "" {
-		millis, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || millis < 0 {
-			return AgentWorkerExecutionConfig{}, fmt.Errorf("assembly: %s must be a non-negative integer number of milliseconds", agentWorkerExecutionEnvClockSkew)
-		}
-		cfg.ClockSkew = time.Duration(millis) * time.Millisecond
+	var err error
+	if cfg.ClockSkew, err = parseAgentWorkerClockSkewEnv(lookup); err != nil {
+		return AgentWorkerExecutionConfig{}, err
 	}
 	return cfg, nil
+}
+
+// parseAgentWorkerClockSkewEnv parses BASHART_AGENT_CLOCK_SKEW_MS. An unset
+// variable yields agentgateway.DefaultClockSkew; an explicit non-negative
+// integer in milliseconds (including 0) is returned unchanged. Errors name
+// only the variable, never its value.
+func parseAgentWorkerClockSkewEnv(lookup func(string) string) (time.Duration, error) {
+	raw := strings.TrimSpace(lookup(agentWorkerExecutionEnvClockSkew))
+	if raw == "" {
+		return agentgateway.DefaultClockSkew, nil
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, fmt.Errorf("assembly: %s must be a non-negative integer number of milliseconds", agentWorkerExecutionEnvClockSkew)
+		}
+	}
+	millis, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || millis > int64((1<<63-1)/int64(time.Millisecond)) {
+		return 0, fmt.Errorf("assembly: %s must be a non-negative integer number of milliseconds", agentWorkerExecutionEnvClockSkew)
+	}
+	return time.Duration(millis) * time.Millisecond, nil
 }
 
 // AgentWorkerExecutionDeps is the composition-root input for the execution
@@ -190,8 +209,8 @@ func newAgentWorkerExecutionHandler(ports agentWorkerExecutionPorts) (*AgentWork
 	if ports.leaseTTL <= 0 {
 		ports.leaseTTL = agentWorkerExecutionDefaultLeaseTTL
 	}
-	if ports.clockSkew <= 0 {
-		ports.clockSkew = agentWorkerExecutionDefaultClockSkew
+	if ports.clockSkew < 0 {
+		return nil, errors.New("assembly: agent worker execution clock skew must not be negative")
 	}
 	if ports.now == nil {
 		ports.now = time.Now
@@ -254,11 +273,11 @@ func (h *AgentWorkerExecutionHandler) Register(mux *http.ServeMux) error {
 // five POST paths and answers every other request with a classified envelope.
 func (h *AgentWorkerExecutionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h == nil {
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusInternalServerError, "internal", "internal error", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "internal error", false))
 		return
 	}
 	if r == nil || r.Method != http.MethodPost {
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
 		return
 	}
 	switch r.URL.Path {
@@ -273,7 +292,7 @@ func (h *AgentWorkerExecutionHandler) ServeHTTP(w http.ResponseWriter, r *http.R
 	case agentWorkerExecutionPathModelStep:
 		h.handleModelStep(w, r)
 	default:
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusNotFound, "not_found", "route not found", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusNotFound, "not_found", "route not found", false))
 	}
 }
 
@@ -287,32 +306,36 @@ func (h *AgentWorkerExecutionHandler) nowUTC() time.Time {
 // authenticate applies the shared service token + contract version check and,
 // unless allowServiceOnly, requires a valid user delegation. A supplied
 // delegation is always verified even on service-only endpoints.
-func (h *AgentWorkerExecutionHandler) authenticate(r *http.Request, allowServiceOnly bool) (agentDelegationClaims, error) {
-	return agentWorkerPlatformAuth(r, h.platformToken, h.delegationKey, h.nowUTC(), h.clockSkew, allowServiceOnly)
+func (h *AgentWorkerExecutionHandler) authenticate(r *http.Request, allowServiceOnly bool) (agentgateway.DelegationClaims, error) {
+	claims, perr := agentgateway.VerifyPlatformAuth(r, h.platformToken, []byte(h.delegationKey), h.nowUTC(), h.clockSkew, allowServiceOnly)
+	if perr != nil {
+		return agentgateway.DelegationClaims{}, perr
+	}
+	return claims, nil
 }
 
 // decodeAgentWorkerRequest strictly decodes one bounded JSON object.
 func decodeAgentWorkerRequest(r *http.Request, dst any, maxBytes int64) error {
 	if r == nil || r.Body == nil {
-		return newAgentWorkerError(http.StatusBadRequest, "invalid", "request body is required", false)
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is required", false)
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
 	if err != nil {
-		return newAgentWorkerError(http.StatusBadRequest, "invalid", "request body could not be read", false)
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body could not be read", false)
 	}
 	if int64(len(body)) > maxBytes {
-		return newAgentWorkerError(http.StatusRequestEntityTooLarge, "invalid", "request body is too large", false)
+		return agentgateway.NewPlatformError(http.StatusRequestEntityTooLarge, "invalid", "request body is too large", false)
 	}
 	if len(bytes.TrimSpace(body)) == 0 {
-		return newAgentWorkerError(http.StatusBadRequest, "invalid", "request body is required", false)
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is required", false)
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return newAgentWorkerError(http.StatusBadRequest, "invalid", "request body is invalid", false)
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is invalid", false)
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return newAgentWorkerError(http.StatusBadRequest, "invalid", "request body must contain a single JSON object", false)
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body must contain a single JSON object", false)
 	}
 	return nil
 }
@@ -323,29 +346,29 @@ func agentWorkerExecutionValidID(value string) bool {
 
 func requireAgentWorkerExecutionField(field, value string) error {
 	if !agentWorkerExecutionValidID(value) {
-		return newAgentWorkerError(http.StatusBadRequest, "invalid", field+" is required and must be a trimmed non-empty string", false)
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", field+" is required and must be a trimmed non-empty string", false)
 	}
 	return nil
 }
 
-func agentWorkerExecutionOwnerInactiveError() *agentWorkerError {
-	return newAgentWorkerError(http.StatusForbidden, "owner_inactive", "owner account is not active", false)
+func agentWorkerExecutionOwnerInactiveError() *agentgateway.PlatformError {
+	return agentgateway.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner account is not active", false)
 }
 
-func agentWorkerExecutionForbiddenError(message string) *agentWorkerError {
-	return newAgentWorkerError(http.StatusForbidden, "forbidden", message, false)
+func agentWorkerExecutionForbiddenError(message string) *agentgateway.PlatformError {
+	return agentgateway.NewPlatformError(http.StatusForbidden, "forbidden", message, false)
 }
 
-func agentWorkerExecutionLeaseLostError(message string) *agentWorkerError {
-	return newAgentWorkerError(http.StatusConflict, "lease_lost", message, false)
+func agentWorkerExecutionLeaseLostError(message string) *agentgateway.PlatformError {
+	return agentgateway.NewPlatformError(http.StatusConflict, "lease_lost", message, false)
 }
 
-func agentWorkerExecutionInvalidError(message string) *agentWorkerError {
-	return newAgentWorkerError(http.StatusBadRequest, "invalid", message, false)
+func agentWorkerExecutionInvalidError(message string) *agentgateway.PlatformError {
+	return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", message, false)
 }
 
-func agentWorkerExecutionUnavailableError(message string) *agentWorkerError {
-	return newAgentWorkerError(http.StatusServiceUnavailable, "unavailable", message, true)
+func agentWorkerExecutionUnavailableError(message string) *agentgateway.PlatformError {
+	return agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", message, true)
 }
 
 // requireActiveOwner mints the current background principal for owner and
@@ -453,7 +476,7 @@ func agentWorkerClaimFromClaim(claim taskapi.Claim, workerID string) (*agentWork
 		lease.TargetKind != agentWorkerExecutionControlTargetKind || lease.TargetID != task.UserID ||
 		strings.TrimSpace(lease.BillingOrderID) != "" || lease.AuthorizedMicrocredits != 0 ||
 		lease.ExpiresAt.IsZero() {
-		return nil, newAgentWorkerError(http.StatusInternalServerError, "internal", "claimed task is not a valid agent control lease", false)
+		return nil, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "claimed task is not a valid agent control lease", false)
 	}
 	return &agentWorkerClaim{
 		TaskID: lease.TaskID, LeaseID: lease.TaskID, Fence: lease.Epoch, RunID: task.BusinessRef,

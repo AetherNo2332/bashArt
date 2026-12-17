@@ -20,30 +20,30 @@ func (g *AgentWorkerGateway) OwnerCheckHandler() http.Handler {
 }
 
 func (g *AgentWorkerGateway) serveOwnerCheck(w http.ResponseWriter, r *http.Request) {
-	claims, perr := verifyPlatformAuth(r, g.platformToken, g.delegationKey, g.now(), g.clockSkew, true)
+	claims, perr := VerifyPlatformAuth(r, g.platformToken, g.delegationKey, g.now(), g.clockSkew, true)
 	if perr != nil {
-		writePlatformError(w, perr)
+		WritePlatformError(w, perr)
 		return
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
-		writePlatformError(w, &platformError{status: http.StatusMethodNotAllowed, code: "invalid", message: "method not allowed"})
+		WritePlatformError(w, NewPlatformError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
 		return
 	}
 	var body struct {
 		OwnerUserID string `json:"owner_user_id"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxOwnerCheckBodyBytes+1)).Decode(&body); err != nil {
-		writePlatformError(w, &platformError{status: http.StatusBadRequest, code: "invalid", message: "invalid request body"})
+		WritePlatformError(w, NewPlatformError(http.StatusBadRequest, "invalid", "invalid request body", false))
 		return
 	}
 	owner := body.OwnerUserID
 	if owner == "" || owner != strings.TrimSpace(owner) {
-		writePlatformError(w, &platformError{status: http.StatusBadRequest, code: "invalid", message: "owner_user_id is required"})
+		WritePlatformError(w, NewPlatformError(http.StatusBadRequest, "invalid", "owner_user_id is required", false))
 		return
 	}
 	if claims.Sub != "" && claims.Sub != owner {
-		writePlatformError(w, requireDelegatedOwner(claims, owner))
+		WritePlatformError(w, RequireDelegatedOwner(claims, owner))
 		return
 	}
 
@@ -55,42 +55,48 @@ func (g *AgentWorkerGateway) serveOwnerCheck(w http.ResponseWriter, r *http.Requ
 		switch {
 		case errors.Is(err, identityapi.ErrDenied):
 			// Identity refuses to mint a principal for an inactive account.
-			writePlatformError(w, &platformError{status: http.StatusForbidden, code: "owner_inactive", message: "owner is not active"})
+			WritePlatformError(w, NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false))
 		case errors.Is(err, identityapi.ErrUnauthenticated):
 			// TaskPrincipal reports a missing account as unauthenticated.
-			writePlatformError(w, &platformError{status: http.StatusNotFound, code: "not_found", message: "owner was not found"})
+			WritePlatformError(w, NewPlatformError(http.StatusNotFound, "not_found", "owner was not found", false))
 		case errors.Is(err, identityapi.ErrUnavailable):
 			g.log("agentgateway: owner lookup unavailable: %v", err)
-			writePlatformError(w, &platformError{status: http.StatusServiceUnavailable, code: "unavailable", message: "identity is unavailable", retryable: true})
+			WritePlatformError(w, NewPlatformError(http.StatusServiceUnavailable, "unavailable", "identity is unavailable", true))
 		default:
 			g.log("agentgateway: owner lookup failed: %v", err)
-			writePlatformError(w, &platformError{status: http.StatusServiceUnavailable, code: "unavailable", message: "identity is unavailable", retryable: true})
+			WritePlatformError(w, NewPlatformError(http.StatusServiceUnavailable, "unavailable", "identity is unavailable", true))
 		}
 		return
 	}
 	if principal.UserID != owner {
-		writePlatformError(w, &platformError{status: http.StatusNotFound, code: "not_found", message: "owner was not found"})
+		WritePlatformError(w, NewPlatformError(http.StatusNotFound, "not_found", "owner was not found", false))
 		return
 	}
 	if principal.Status != "active" {
-		writePlatformError(w, &platformError{status: http.StatusForbidden, code: "owner_inactive", message: "owner is not active"})
+		WritePlatformError(w, NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false))
 		return
 	}
-	writePlatformJSON(w, http.StatusOK, map[string]any{"active": true, "status": "active"})
+	WritePlatformJSON(w, http.StatusOK, map[string]any{"active": true, "status": "active"})
 }
 
-func writePlatformError(w http.ResponseWriter, e *platformError) {
-	if e == nil {
-		e = &platformError{status: http.StatusInternalServerError, code: "internal", message: "internal error"}
+// WritePlatformError writes the frozen platform/gateway JSON error envelope.
+// An error that is not a *PlatformError maps to the generic 500/internal body;
+// a message from an arbitrary error is never echoed.
+func WritePlatformError(w http.ResponseWriter, err error) {
+	var e *PlatformError
+	if !errors.As(err, &e) || e == nil {
+		e = NewPlatformError(http.StatusInternalServerError, "internal", "internal error", false)
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(e.status)
+	w.WriteHeader(e.HTTPStatus)
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{
-		"code": e.code, "message": e.message, "retryable": e.retryable,
+		"code": e.Code, "message": e.Message, "retryable": e.Retryable,
 	}})
 }
 
-func writePlatformJSON(w http.ResponseWriter, status int, body any) {
+// WritePlatformJSON writes one JSON success or error body with the frozen
+// platform content type and status.
+func WritePlatformJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)

@@ -6,8 +6,9 @@ import (
 	"net/http"
 	"strings"
 
-	agentcontextapi "bashart/backend/foundation/turncontext"
+	"bashart/backend/capability/agentgateway"
 	identityapi "bashart/backend/capability/identity/api"
+	agentcontextapi "bashart/backend/foundation/turncontext"
 	critiqueapi "bashart/backend/modules/critique/api"
 	dramaapi "bashart/backend/modules/drama/api"
 )
@@ -60,38 +61,38 @@ type agentWorkerContextFetchResponse struct {
 func (h *AgentWorkerPlatform) serveAgentWorkerContextFetch(w http.ResponseWriter, r *http.Request) {
 	claims, err := h.authenticate(r)
 	if err != nil {
-		writeAgentWorkerError(w, err)
+		agentgateway.WritePlatformError(w, err)
 		return
 	}
 	var req agentWorkerContextFetchRequest
 	if err := agentWorkerDecodeJSON(r, agentWorkerMaxContextBodyBytes, &req); err != nil {
-		writeAgentWorkerError(w, err)
+		agentgateway.WritePlatformError(w, err)
 		return
 	}
 	owner := strings.TrimSpace(req.OwnerUserID)
 	if owner == "" {
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusBadRequest, "invalid", "owner_user_id is required", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "owner_user_id is required", false))
 		return
 	}
-	if err := agentWorkerRequireOwner(claims, owner); err != nil {
-		writeAgentWorkerError(w, err)
+	if err := agentgateway.RequireDelegatedOwner(claims, owner); err != nil {
+		agentgateway.WritePlatformError(w, err)
 		return
 	}
 	if req.Scope == nil || strings.TrimSpace(req.Scope.Type) == "" || strings.TrimSpace(req.Scope.ID) == "" {
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusBadRequest, "invalid", "scope.type and scope.id are required", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "scope.type and scope.id are required", false))
 		return
 	}
 	scope := agentWorkerScopeRef{Type: strings.TrimSpace(req.Scope.Type), ID: strings.TrimSpace(req.Scope.ID)}
 	if len(scope.Type) > 64 || len(scope.ID) > agentWorkerMaxScopeIDLength {
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusBadRequest, "invalid", "scope is invalid", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "scope is invalid", false))
 		return
 	}
 	if !agentWorkerScopeEnabled(scope.Type) {
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusForbidden, "scope_not_enabled", "scope type is not enabled for context", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusForbidden, "scope_not_enabled", "scope type is not enabled for context", false))
 		return
 	}
 	if len(req.Selections) > agentWorkerMaxContextSelections {
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusBadRequest, "invalid", "too many context selections", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "too many context selections", false))
 		return
 	}
 	selections := make([]agentcontextapi.Selection, 0, len(req.Selections))
@@ -106,7 +107,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerContextFetch(w http.ResponseWriter
 		if id == "" || kind == "" ||
 			len(id) > agentWorkerMaxSelectionIDLength || len(kind) > agentWorkerMaxSelectionKindLength ||
 			len(ref) > agentWorkerMaxSelectionRefLength {
-			writeAgentWorkerError(w, newAgentWorkerError(http.StatusBadRequest, "invalid", "context selection is invalid", false))
+			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "context selection is invalid", false))
 			return
 		}
 		selections = append(selections, agentcontextapi.Selection{ID: id, Kind: kind, Ref: ref})
@@ -120,14 +121,14 @@ func (h *AgentWorkerPlatform) serveAgentWorkerContextFetch(w http.ResponseWriter
 			return
 		}
 		if errors.Is(oerr, identityapi.ErrDenied) || errors.Is(oerr, identityapi.ErrUnauthenticated) {
-			writeAgentWorkerError(w, newAgentWorkerError(http.StatusForbidden, "owner_inactive", "owner is not active", false))
+			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false))
 			return
 		}
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusServiceUnavailable, "unavailable", "owner directory is unavailable", true))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "owner directory is unavailable", true))
 		return
 	}
 	if principal.Status != "active" || principal.UserID != owner {
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusForbidden, "owner_inactive", "owner is not active", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false))
 		return
 	}
 
@@ -163,7 +164,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerContextFetch(w http.ResponseWriter
 		}
 		views = append(views, view)
 	}
-	agentWorkerWriteJSON(w, http.StatusOK, agentWorkerContextFetchResponse{Providers: views})
+	agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerContextFetchResponse{Providers: views})
 }
 
 // classifyAgentWorkerContextError reduces any domain/provider error to the

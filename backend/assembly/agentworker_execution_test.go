@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"bashart/backend/capability/agentgateway"
 	identityapi "bashart/backend/capability/identity/api"
 	taskapi "bashart/backend/capability/task/api"
 )
@@ -502,7 +503,7 @@ func newExecTestEnv(t *testing.T) *execTestEnv {
 
 func (e *execTestEnv) delegation(subject string, expires time.Time) string {
 	e.t.Helper()
-	token, err := agentWorkerSignDelegation([]byte(execTestDelegationKey), agentDelegationClaims{
+	token, err := agentgateway.SignDelegation([]byte(execTestDelegationKey), agentgateway.DelegationClaims{
 		Sub: subject, Iat: e.now.Unix(), Exp: expires.Unix(),
 	})
 	if err != nil {
@@ -515,15 +516,15 @@ func (e *execTestEnv) delegation(subject string, expires time.Time) string {
 // valid user delegation for subject.
 func (e *execTestEnv) signedHeaders(subject string) map[string]string {
 	headers := e.serviceHeaders()
-	headers[agentWorkerDelegationHeader] = e.delegation(subject, e.now.Add(time.Hour))
+	headers[agentgateway.DelegationHeader] = e.delegation(subject, e.now.Add(time.Hour))
 	return headers
 }
 
 // serviceHeaders returns only the shared service identity and contract version.
 func (e *execTestEnv) serviceHeaders() map[string]string {
 	return map[string]string{
-		"Authorization":           "Bearer " + execTestServiceToken,
-		agentWorkerContractHeader: agentWorkerContractVersion,
+		"Authorization":                    "Bearer " + execTestServiceToken,
+		agentgateway.ContractVersionHeader: agentgateway.ContractVersion,
 	}
 }
 
@@ -846,10 +847,10 @@ func TestAgentWorkerExecutionAuth(t *testing.T) {
 				name   string
 				mutate func(map[string]string)
 			}{
-				{"missing", func(h map[string]string) { delete(h, agentWorkerContractHeader) }},
-				{"version_2", func(h map[string]string) { h[agentWorkerContractHeader] = "2" }},
-				{"version_1_0", func(h map[string]string) { h[agentWorkerContractHeader] = "1.0" }},
-				{"empty", func(h map[string]string) { h[agentWorkerContractHeader] = "" }},
+				{"missing", func(h map[string]string) { delete(h, agentgateway.ContractVersionHeader) }},
+				{"version_2", func(h map[string]string) { h[agentgateway.ContractVersionHeader] = "2" }},
+				{"version_1_0", func(h map[string]string) { h[agentgateway.ContractVersionHeader] = "1.0" }},
+				{"empty", func(h map[string]string) { h[agentgateway.ContractVersionHeader] = "" }},
 			}
 			for _, tc := range cases {
 				tc := tc
@@ -878,22 +879,22 @@ func TestAgentWorkerExecutionAuth(t *testing.T) {
 					apply func(*testing.T, *execTestEnv, map[string]string)
 				}{
 					{"missing", func(_ *testing.T, _ *execTestEnv, h map[string]string) {
-						delete(h, agentWorkerDelegationHeader)
+						delete(h, agentgateway.DelegationHeader)
 					}},
 					{"whitespace", func(_ *testing.T, _ *execTestEnv, h map[string]string) {
-						h[agentWorkerDelegationHeader] = "   "
+						h[agentgateway.DelegationHeader] = "   "
 					}},
 					{"expired", func(_ *testing.T, env *execTestEnv, h map[string]string) {
-						h[agentWorkerDelegationHeader] = env.delegation(execTestOwner, env.now.Add(-time.Minute))
+						h[agentgateway.DelegationHeader] = env.delegation(execTestOwner, env.now.Add(-time.Minute))
 					}},
 					{"wrong_key", func(t *testing.T, env *execTestEnv, h map[string]string) {
-						token, err := agentWorkerSignDelegation([]byte("a-different-delegation-key"), agentDelegationClaims{
+						token, err := agentgateway.SignDelegation([]byte("a-different-delegation-key"), agentgateway.DelegationClaims{
 							Sub: execTestOwner, Iat: env.now.Unix(), Exp: env.now.Add(time.Hour).Unix(),
 						})
 						if err != nil {
 							t.Fatalf("sign wrong-key delegation: %v", err)
 						}
-						h[agentWorkerDelegationHeader] = token
+						h[agentgateway.DelegationHeader] = token
 					}},
 					{"tampered_payload", func(t *testing.T, env *execTestEnv, h map[string]string) {
 						token := env.delegation(execTestOwner, env.now.Add(time.Hour))
@@ -910,39 +911,39 @@ func TestAgentWorkerExecutionAuth(t *testing.T) {
 							last = 'B'
 						}
 						parts[1] = string(last) + payload[1:]
-						h[agentWorkerDelegationHeader] = strings.Join(parts, ".")
+						h[agentgateway.DelegationHeader] = strings.Join(parts, ".")
 					}},
 					{"approval_token_as_delegation", func(t *testing.T, env *execTestEnv, h map[string]string) {
-						token, err := agentWorkerSignApproval([]byte(execTestDelegationKey), agentApprovalClaims{
+						token, err := agentgateway.SignApproval([]byte(execTestDelegationKey), agentgateway.ApprovalClaims{
 							ApprovalID: "approval-1", OwnerUserID: execTestOwner, RunID: execTestRunID,
-							OperationID: "op-1", Target: agentApprovalTarget{Type: "asset", ID: "asset-1"},
+							OperationID: "op-1", Target: agentgateway.ApprovalTarget{Type: "asset", ID: "asset-1"},
 							DefinitionID: "platform.agent", DefinitionVersion: 1, ToolName: "critique.review.cancel",
 							ToolVersion: 1, CallDigest: "digest", Iat: env.now.Unix(), Exp: env.now.Add(time.Hour).Unix(),
 						})
 						if err != nil {
 							t.Fatalf("sign approval: %v", err)
 						}
-						h[agentWorkerDelegationHeader] = token
+						h[agentgateway.DelegationHeader] = token
 					}},
 					{"wrong_audience", func(t *testing.T, env *execTestEnv, h map[string]string) {
-						token, err := agentWorkerSignToken(agentDelegationTokenType, agentDelegationClaims{
+						token, err := agentgateway.SignToken(agentgateway.DelegationTokenType, agentgateway.DelegationClaims{
 							V: 1, Aud: "agent-platform", Sub: execTestOwner, Scope: "agent",
 							Iat: env.now.Unix(), Exp: env.now.Add(time.Hour).Unix(),
 						}, []byte(execTestDelegationKey))
 						if err != nil {
 							t.Fatalf("sign wrong-audience delegation: %v", err)
 						}
-						h[agentWorkerDelegationHeader] = token
+						h[agentgateway.DelegationHeader] = token
 					}},
 					{"wrong_scope", func(t *testing.T, env *execTestEnv, h map[string]string) {
-						token, err := agentWorkerSignToken(agentDelegationTokenType, agentDelegationClaims{
-							V: 1, Aud: agentDelegationAudience, Sub: execTestOwner, Scope: "admin",
+						token, err := agentgateway.SignToken(agentgateway.DelegationTokenType, agentgateway.DelegationClaims{
+							V: 1, Aud: agentgateway.DelegationAudience, Sub: execTestOwner, Scope: "admin",
 							Iat: env.now.Unix(), Exp: env.now.Add(time.Hour).Unix(),
 						}, []byte(execTestDelegationKey))
 						if err != nil {
 							t.Fatalf("sign wrong-scope delegation: %v", err)
 						}
-						h[agentWorkerDelegationHeader] = token
+						h[agentgateway.DelegationHeader] = token
 					}},
 				}
 				for _, tc := range badTokens {
@@ -977,7 +978,7 @@ func TestAgentWorkerExecutionAuth(t *testing.T) {
 					t.Run(strings.ReplaceAll(token, ".", "_"), func(t *testing.T) {
 						env := newExecTestEnv(t)
 						headers := ep.headers(env)
-						headers[agentWorkerDelegationHeader] = token
+						headers[agentgateway.DelegationHeader] = token
 						rec := env.post(ep.path, headers, ep.body())
 						execRequireError(t, rec, http.StatusUnauthorized, "unauthorized", false)
 						execRequireNoCalls(t, env)
@@ -986,7 +987,7 @@ func TestAgentWorkerExecutionAuth(t *testing.T) {
 				t.Run("expired", func(t *testing.T) {
 					env := newExecTestEnv(t)
 					headers := ep.headers(env)
-					headers[agentWorkerDelegationHeader] = env.delegation(execTestOwner, env.now.Add(-time.Minute))
+					headers[agentgateway.DelegationHeader] = env.delegation(execTestOwner, env.now.Add(-time.Minute))
 					rec := env.post(ep.path, headers, ep.body())
 					execRequireError(t, rec, http.StatusUnauthorized, "unauthorized", false)
 					execRequireNoCalls(t, env)
@@ -1013,10 +1014,10 @@ func TestAgentWorkerExecutionRoutes(t *testing.T) {
 		}
 	}
 	for _, path := range []string{
-		agentWorkerPlatformBase + "/unknown",
+		agentgateway.PlatformBasePath + "/unknown",
 		agentWorkerExecutionPathSubmit + "/extra",
 		agentWorkerExecutionPathClaim + "s",
-		agentWorkerPlatformBase + "/control",
+		agentgateway.PlatformBasePath + "/control",
 		"/agent/control/claim",
 	} {
 		rec := env.post(path, env.signedHeaders(execTestOwner), map[string]any{})
@@ -1033,7 +1034,7 @@ func TestAgentWorkerExecutionRoutes(t *testing.T) {
 	env.handler.ServeHTTP(rec, req)
 	execRequireError(t, rec, http.StatusMethodNotAllowed, "invalid", false)
 
-	req = httptest.NewRequest(http.MethodPost, agentWorkerPlatformBase+"/unknown", nil)
+	req = httptest.NewRequest(http.MethodPost, agentgateway.PlatformBasePath+"/unknown", nil)
 	rec = httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, req)
 	execRequireError(t, rec, http.StatusNotFound, "not_found", false)
@@ -1116,6 +1117,14 @@ func TestAgentWorkerExecutionConfigFromEnv(t *testing.T) {
 	}))
 	if err != nil || cfg.ControlLeaseTTL != 45*time.Second || cfg.ClockSkew != 1500*time.Millisecond {
 		t.Fatalf("overridden config = %+v, err=%v", cfg, err)
+	}
+	// An explicit zero is a valid value and must not be replaced by the
+	// unset-env default of 5s.
+	cfg, err = AgentWorkerExecutionConfigFromEnv(lookup(map[string]string{
+		agentWorkerExecutionEnvClockSkew: "0",
+	}))
+	if err != nil || cfg.ClockSkew != 0 {
+		t.Fatalf("explicit zero clock skew config = %+v, err=%v, want 0", cfg, err)
 	}
 	if cfg, err := AgentWorkerExecutionConfigFromEnv(nil); err == nil || cfg.PlatformToken != "" || cfg.DelegationKey != "" {
 		t.Fatalf("nil lookup config = %+v, err=%v, want error", cfg, err)

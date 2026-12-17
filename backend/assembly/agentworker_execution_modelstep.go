@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"bashart/backend/capability/agentgateway"
 	taskapi "bashart/backend/capability/task/api"
 )
 
@@ -211,52 +212,52 @@ func agentWorkerExecutionModelStepError(err error) error {
 	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return newAgentWorkerError(http.StatusGatewayTimeout, "timeout", "model-step execution timed out", true)
+		return agentgateway.NewPlatformError(http.StatusGatewayTimeout, "timeout", "model-step execution timed out", true)
 	case errors.Is(err, context.Canceled):
-		return newAgentWorkerError(http.StatusConflict, "conflict", "model-step request was canceled", false)
+		return agentgateway.NewPlatformError(http.StatusConflict, "conflict", "model-step request was canceled", false)
 	default:
-		return newAgentWorkerError(http.StatusServiceUnavailable, "unavailable", "model-step execution is unavailable", true)
+		return agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "model-step execution is unavailable", true)
 	}
 }
 
 func agentWorkerExecutionModelStepFrameError(code string) error {
 	switch code {
 	case agentWorkerCodeBudgetExhausted:
-		return newAgentWorkerError(http.StatusPaymentRequired, "budget_exhausted", "model-step budget is insufficient", false)
+		return agentgateway.NewPlatformError(http.StatusPaymentRequired, "budget_exhausted", "model-step budget is insufficient", false)
 	case agentWorkerCodeDuplicateStepMismatch, agentWorkerCodeDuplicateID:
-		return newAgentWorkerError(http.StatusConflict, "duplicate_step_mismatch", "step id was already used with a different request", false)
+		return agentgateway.NewPlatformError(http.StatusConflict, "duplicate_step_mismatch", "step id was already used with a different request", false)
 	case agentWorkerCodeLeaseLost:
-		return newAgentWorkerError(http.StatusConflict, "lease_lost", "model-step control lease is no longer valid", false)
+		return agentgateway.NewPlatformError(http.StatusConflict, "lease_lost", "model-step control lease is no longer valid", false)
 	case agentWorkerCodeForbidden, agentWorkerCodePermissionDenied:
-		return newAgentWorkerError(http.StatusForbidden, "forbidden", "model-step is not authorized", false)
+		return agentgateway.NewPlatformError(http.StatusForbidden, "forbidden", "model-step is not authorized", false)
 	case agentWorkerCodeInvalidValue, agentWorkerCodeInvalidFrame, agentWorkerCodeMissingField,
 		agentWorkerCodeInvalidType, agentWorkerCodeUnknownField, agentWorkerCodeInvalidErrorClass,
 		agentWorkerCodeDefinitionMismatch:
-		return newAgentWorkerError(http.StatusBadRequest, "invalid", "model-step request is invalid", false)
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "model-step request is invalid", false)
 	case agentWorkerCodeUnavailable:
-		return newAgentWorkerError(http.StatusServiceUnavailable, "unavailable", "model-step execution is unavailable", true)
+		return agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "model-step execution is unavailable", true)
 	case agentWorkerCodeRateLimited:
-		return newAgentWorkerError(http.StatusServiceUnavailable, "unavailable", "model-step execution is rate limited", true)
+		return agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "model-step execution is rate limited", true)
 	case agentWorkerCodeTimeout:
-		return newAgentWorkerError(http.StatusGatewayTimeout, "timeout", "model-step execution timed out", true)
+		return agentgateway.NewPlatformError(http.StatusGatewayTimeout, "timeout", "model-step execution timed out", true)
 	case agentWorkerCodeStreamInterrupted:
-		return newAgentWorkerError(http.StatusServiceUnavailable, "unavailable", "model-step stream was interrupted", true)
+		return agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "model-step stream was interrupted", true)
 	case agentWorkerCodeCanceled:
-		return newAgentWorkerError(http.StatusConflict, "conflict", "model-step was canceled", false)
+		return agentgateway.NewPlatformError(http.StatusConflict, "conflict", "model-step was canceled", false)
 	case agentWorkerCodeRunNotFound:
-		return newAgentWorkerError(http.StatusNotFound, "not_found", "model-step run was not found", false)
+		return agentgateway.NewPlatformError(http.StatusNotFound, "not_found", "model-step run was not found", false)
 	case agentWorkerCodeUnauthenticated:
-		return newAgentWorkerError(http.StatusUnauthorized, "unauthorized", "model-step authentication failed", false)
+		return agentgateway.NewPlatformError(http.StatusUnauthorized, "unauthorized", "model-step authentication failed", false)
 	case agentWorkerCodeUnsupportedVersion:
-		return newAgentWorkerError(http.StatusUpgradeRequired, "contract_version_unsupported", "model-step contract version is not supported", false)
+		return agentgateway.NewPlatformError(http.StatusUpgradeRequired, "contract_version_unsupported", "model-step contract version is not supported", false)
 	case agentWorkerCodeApprovalPending:
-		return newAgentWorkerError(http.StatusForbidden, "approval_required", "model-step requires approval", false)
+		return agentgateway.NewPlatformError(http.StatusForbidden, "approval_required", "model-step requires approval", false)
 	case agentWorkerCodeScopeNotEnabled:
-		return newAgentWorkerError(http.StatusForbidden, "scope_not_enabled", "model-step scope is not enabled", false)
+		return agentgateway.NewPlatformError(http.StatusForbidden, "scope_not_enabled", "model-step scope is not enabled", false)
 	case agentWorkerCodeInternal:
-		return newAgentWorkerError(http.StatusInternalServerError, "internal", "model-step execution failed", false)
+		return agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "model-step execution failed", false)
 	default:
-		return newAgentWorkerError(http.StatusInternalServerError, "internal", "model-step execution failed", false)
+		return agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "model-step execution failed", false)
 	}
 }
 
@@ -267,69 +268,69 @@ func agentWorkerExecutionModelStepFrameError(code string) error {
 func (h *AgentWorkerExecutionHandler) handleModelStep(w http.ResponseWriter, r *http.Request) {
 	claims, err := h.authenticate(r, false)
 	if err != nil {
-		writeAgentWorkerError(w, err)
+		agentgateway.WritePlatformError(w, err)
 		return
 	}
 	var body agentWorkerModelStepRequest
 	if err := decodeAgentWorkerRequest(r, &body, agentWorkerExecutionMaxModelStepBody); err != nil {
-		writeAgentWorkerError(w, err)
+		agentgateway.WritePlatformError(w, err)
 		return
 	}
 	if err := validateAgentWorkerModelStepRequest(&body); err != nil {
-		writeAgentWorkerError(w, err)
+		agentgateway.WritePlatformError(w, err)
 		return
 	}
-	if err := agentWorkerRequireOwner(claims, body.OwnerUserID); err != nil {
-		writeAgentWorkerError(w, err)
+	if err := agentgateway.RequireDelegatedOwner(claims, body.OwnerUserID); err != nil {
+		agentgateway.WritePlatformError(w, err)
 		return
 	}
 	requestJSON, err := agentWorkerCanonicalModelStepRequest(body.Request, body.MaxOutputTokens)
 	if err != nil {
-		writeAgentWorkerError(w, agentWorkerExecutionInvalidError(err.Error()))
+		agentgateway.WritePlatformError(w, agentWorkerExecutionInvalidError(err.Error()))
 		return
 	}
 	ctx := r.Context()
 	principal, err := h.requireActiveOwner(ctx, body.OwnerUserID)
 	if err != nil {
-		writeAgentWorkerError(w, err)
+		agentgateway.WritePlatformError(w, err)
 		return
 	}
 	if err := h.authorizeOwnerTarget(ctx, principal, body.OwnerUserID); err != nil {
-		writeAgentWorkerError(w, err)
+		agentgateway.WritePlatformError(w, err)
 		return
 	}
 	fenced, err := h.tasks.FenceClaimed(ctx, body.Control.LeaseID, body.Control.WorkerID)
 	if err != nil {
-		writeAgentWorkerError(w, agentWorkerExecutionLeaseError(err))
+		agentgateway.WritePlatformError(w, agentWorkerExecutionLeaseError(err))
 		return
 	}
 	if fenced.TaskID != body.Control.LeaseID || fenced.WorkerID != body.Control.WorkerID || fenced.Epoch != body.Control.Fence {
-		writeAgentWorkerError(w, agentWorkerExecutionLeaseLostError("model-step control lease is no longer valid"))
+		agentgateway.WritePlatformError(w, agentWorkerExecutionLeaseLostError("model-step control lease is no longer valid"))
 		return
 	}
 	if !agentWorkerExecutionControlLeaseValid(fenced, body.Control.WorkerID, body.OwnerUserID) {
-		writeAgentWorkerError(w, agentWorkerExecutionForbiddenError("model-step control lease binding mismatch"))
+		agentgateway.WritePlatformError(w, agentWorkerExecutionForbiddenError("model-step control lease binding mismatch"))
 		return
 	}
 	if fenced.CancelRequested {
-		writeAgentWorkerError(w, agentWorkerExecutionLeaseLostError("model-step control lease was canceled"))
+		agentgateway.WritePlatformError(w, agentWorkerExecutionLeaseLostError("model-step control lease was canceled"))
 		return
 	}
 	snapshot, err := h.tasks.Snapshot(ctx, taskPrincipalFromIdentity(principal), body.Control.LeaseID)
 	if err != nil {
 		if errors.Is(err, taskapi.ErrNotFound) {
-			writeAgentWorkerError(w, agentWorkerExecutionLeaseLostError("model-step control lease is no longer bound to this run"))
+			agentgateway.WritePlatformError(w, agentWorkerExecutionLeaseLostError("model-step control lease is no longer bound to this run"))
 			return
 		}
-		writeAgentWorkerError(w, agentWorkerExecutionUnavailableError("model-step control lease state is unavailable"))
+		agentgateway.WritePlatformError(w, agentWorkerExecutionUnavailableError("model-step control lease state is unavailable"))
 		return
 	}
 	if !agentWorkerExecutionControlSnapshotValid(snapshot, body.OwnerUserID, body.RunID) {
-		writeAgentWorkerError(w, agentWorkerExecutionForbiddenError("model-step control lease binding mismatch"))
+		agentgateway.WritePlatformError(w, agentWorkerExecutionForbiddenError("model-step control lease binding mismatch"))
 		return
 	}
 	if snapshot.Execution.Status != "running" {
-		writeAgentWorkerError(w, agentWorkerExecutionLeaseLostError("model-step control lease is no longer valid"))
+		agentgateway.WritePlatformError(w, agentWorkerExecutionLeaseLostError("model-step control lease is no longer valid"))
 		return
 	}
 	out, err := h.modelSteps.ModelStep(ctx, agentWorkerModelStepInput{
@@ -338,13 +339,13 @@ func (h *AgentWorkerExecutionHandler) handleModelStep(w http.ResponseWriter, r *
 		MaxOutputTokens: body.MaxOutputTokens, RequestJSON: requestJSON,
 	})
 	if err != nil {
-		writeAgentWorkerError(w, agentWorkerExecutionModelStepError(err))
+		agentgateway.WritePlatformError(w, agentWorkerExecutionModelStepError(err))
 		return
 	}
 	response, err := agentWorkerModelStepResponseFromOutput(body.StepID, out)
 	if err != nil {
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusInternalServerError, "internal", "model-step runner returned an invalid result", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "model-step runner returned an invalid result", false))
 		return
 	}
-	agentWorkerWriteJSON(w, http.StatusOK, response)
+	agentgateway.WritePlatformJSON(w, http.StatusOK, response)
 }

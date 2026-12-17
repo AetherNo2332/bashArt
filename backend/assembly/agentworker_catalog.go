@@ -11,12 +11,13 @@ import (
 	"strings"
 	"time"
 
-	route "bashart/backend/foundation/toolcatalog"
-	agentcontextapi "bashart/backend/foundation/turncontext"
+	"bashart/backend/capability/agentgateway"
 	"bashart/backend/capability/agentgateway/operations"
 	identityapi "bashart/backend/capability/identity/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	"bashart/backend/foundation/toolapi"
+	route "bashart/backend/foundation/toolcatalog"
+	agentcontextapi "bashart/backend/foundation/turncontext"
 )
 
 // Default limits and the frozen default Agent definition identity returned by
@@ -30,7 +31,6 @@ const (
 	agentWorkerDefaultContextWindow       = 131_072
 	agentWorkerDefaultDefinitionID        = "platform.agent"
 	agentWorkerDefaultDefinitionVersion   = 1
-	agentWorkerDefaultClockSkew           = 5 * time.Second
 
 	agentWorkerMaxProfileBodyBytes    = 64 << 10
 	agentWorkerMaxInvokeBodyBytes     = 2 << 20
@@ -80,7 +80,10 @@ type AgentWorkerPlatformDeps struct {
 	DelegationKey string
 	ApprovalKey   string
 	Now           func() time.Time
-	ClockSkew     time.Duration
+	// ClockSkew is used as given when verifying delegations; zero disables the
+	// skew allowance. AgentWorkerWiringConfigFromEnv supplies
+	// agentgateway.DefaultClockSkew when the environment leaves it unset.
+	ClockSkew time.Duration
 
 	Catalog          *route.T
 	Models           AgentWorkerModelCatalog
@@ -147,8 +150,8 @@ func NewAgentWorkerPlatform(deps AgentWorkerPlatformDeps) (*AgentWorkerPlatform,
 		now = time.Now
 	}
 	skew := deps.ClockSkew
-	if skew <= 0 {
-		skew = agentWorkerDefaultClockSkew
+	if skew < 0 {
+		return nil, errors.New("assembly: agent worker platform clock skew must not be negative")
 	}
 	limits := deps.Limits
 	if limits.MaxSteps <= 0 {
@@ -196,10 +199,10 @@ func (h *AgentWorkerPlatform) Register(mux *http.ServeMux) {
 		return
 	}
 	for _, path := range []string{
-		agentWorkerPlatformBase + "/profile",
-		agentWorkerPlatformBase + "/tools/invoke",
-		agentWorkerPlatformBase + "/tools/result",
-		agentWorkerPlatformBase + "/context/fetch",
+		agentgateway.PlatformBasePath + "/profile",
+		agentgateway.PlatformBasePath + "/tools/invoke",
+		agentgateway.PlatformBasePath + "/tools/result",
+		agentgateway.PlatformBasePath + "/context/fetch",
 	} {
 		mux.Handle(path, h)
 	}
@@ -210,34 +213,34 @@ func (h *AgentWorkerPlatform) Register(mux *http.ServeMux) {
 // is written to the response.
 func (h *AgentWorkerPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h == nil {
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusInternalServerError, "internal", "agent worker platform is not wired", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "agent worker platform is not wired", false))
 		return
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
 		return
 	}
 	switch r.URL.Path {
-	case agentWorkerPlatformBase + "/profile":
+	case agentgateway.PlatformBasePath + "/profile":
 		h.serveAgentWorkerProfile(w, r)
-	case agentWorkerPlatformBase + "/tools/invoke":
+	case agentgateway.PlatformBasePath + "/tools/invoke":
 		h.serveAgentWorkerToolInvoke(w, r)
-	case agentWorkerPlatformBase + "/tools/result":
+	case agentgateway.PlatformBasePath + "/tools/result":
 		h.serveAgentWorkerToolResult(w, r)
-	case agentWorkerPlatformBase + "/context/fetch":
+	case agentgateway.PlatformBasePath + "/context/fetch":
 		h.serveAgentWorkerContextFetch(w, r)
 	default:
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusNotFound, "not_found", "unknown platform endpoint", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusNotFound, "not_found", "unknown platform endpoint", false))
 	}
 }
 
 // authenticate validates the shared service identity, contract version and
 // required user delegation. A service token never replaces delegation here.
-func (h *AgentWorkerPlatform) authenticate(r *http.Request) (agentDelegationClaims, error) {
-	claims, err := agentWorkerPlatformAuth(r, h.serviceToken, string(h.delegationKey), h.now(), h.skew, false)
+func (h *AgentWorkerPlatform) authenticate(r *http.Request) (agentgateway.DelegationClaims, error) {
+	claims, err := agentgateway.VerifyPlatformAuth(r, h.serviceToken, h.delegationKey, h.now(), h.skew, false)
 	if err != nil {
-		return agentDelegationClaims{}, err
+		return agentgateway.DelegationClaims{}, err
 	}
 	return claims, nil
 }
@@ -376,30 +379,30 @@ func agentWorkerToolViewFromSpec(spec toolapi.Spec, scopeType string) agentWorke
 func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *http.Request) {
 	claims, err := h.authenticate(r)
 	if err != nil {
-		writeAgentWorkerError(w, err)
+		agentgateway.WritePlatformError(w, err)
 		return
 	}
 	var req agentWorkerProfileRequest
 	if err := agentWorkerDecodeJSON(r, agentWorkerMaxProfileBodyBytes, &req); err != nil {
-		writeAgentWorkerError(w, err)
+		agentgateway.WritePlatformError(w, err)
 		return
 	}
 	owner := strings.TrimSpace(req.OwnerUserID)
 	if owner == "" {
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusBadRequest, "invalid", "owner_user_id is required", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "owner_user_id is required", false))
 		return
 	}
-	if err := agentWorkerRequireOwner(claims, owner); err != nil {
-		writeAgentWorkerError(w, err)
+	if err := agentgateway.RequireDelegatedOwner(claims, owner); err != nil {
+		agentgateway.WritePlatformError(w, err)
 		return
 	}
 	if req.Scope == nil || strings.TrimSpace(req.Scope.Type) == "" {
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusBadRequest, "invalid", "scope.type is required", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "scope.type is required", false))
 		return
 	}
 	scope := agentWorkerScopeRef{Type: strings.TrimSpace(req.Scope.Type), ID: strings.TrimSpace(req.Scope.ID)}
 	if scope.ID == "" || len(scope.ID) > agentWorkerMaxScopeIDLength {
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusBadRequest, "invalid", "scope.id is required", false))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "scope.id is required", false))
 		return
 	}
 
@@ -409,14 +412,14 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 			return
 		}
 		if errors.Is(err, identityapi.ErrDenied) || errors.Is(err, identityapi.ErrUnauthenticated) {
-			agentWorkerWriteJSON(w, http.StatusOK, h.agentWorkerInactiveProfile())
+			agentgateway.WritePlatformJSON(w, http.StatusOK, h.agentWorkerInactiveProfile())
 			return
 		}
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusServiceUnavailable, "unavailable", "owner directory is unavailable", true))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "owner directory is unavailable", true))
 		return
 	}
 	if principal.Status != "active" || principal.UserID != owner {
-		agentWorkerWriteJSON(w, http.StatusOK, h.agentWorkerInactiveProfile())
+		agentgateway.WritePlatformJSON(w, http.StatusOK, h.agentWorkerInactiveProfile())
 		return
 	}
 
@@ -425,7 +428,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 		if r.Context().Err() != nil {
 			return
 		}
-		writeAgentWorkerError(w, newAgentWorkerError(http.StatusServiceUnavailable, "unavailable", "model catalog is unavailable", true))
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "model catalog is unavailable", true))
 		return
 	}
 	eligible := make([]logicalmodelapi.LogicalModel, 0, len(allModels))
@@ -470,7 +473,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 			return tools[i].Version < tools[j].Version
 		})
 	}
-	agentWorkerWriteJSON(w, http.StatusOK, agentWorkerProfileResponse{
+	agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerProfileResponse{
 		OwnerActive: true, ScopeEnabled: scopeEnabled, Models: models,
 		Limits: h.limits, Tools: tools,
 	})
@@ -487,23 +490,23 @@ func (h *AgentWorkerPlatform) agentWorkerInactiveProfile() agentWorkerProfileRes
 // trailing values are rejected so a client cannot smuggle an alternate shape.
 func agentWorkerDecodeJSON(r *http.Request, maxBytes int64, dst any) error {
 	if r == nil || r.Body == nil {
-		return newAgentWorkerError(http.StatusBadRequest, "invalid", "request body is required", false)
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is required", false)
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
 	if err != nil {
-		return newAgentWorkerError(http.StatusBadRequest, "invalid", "request body could not be read", false)
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body could not be read", false)
 	}
 	if int64(len(body)) > maxBytes {
-		return newAgentWorkerError(http.StatusBadRequest, "invalid", "request body is too large", false)
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is too large", false)
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return newAgentWorkerError(http.StatusBadRequest, "invalid", "request body is invalid", false)
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is invalid", false)
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		return newAgentWorkerError(http.StatusBadRequest, "invalid", "request body has trailing content", false)
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body has trailing content", false)
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package agentgateway
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,8 +11,8 @@ import (
 
 func testDelegationToken(t *testing.T, subject, sessionID string, issued, expires time.Time) string {
 	t.Helper()
-	token, err := signDelegation([]byte(testDelegationKey), delegationClaims{
-		Aud: delegationAudience, Sub: subject, Sid: sessionID, Scope: delegationScope,
+	token, err := SignDelegation([]byte(testDelegationKey), DelegationClaims{
+		Aud: DelegationAudience, Sub: subject, Sid: sessionID, Scope: DelegationScope,
 		Iat: issued.Unix(), Exp: expires.Unix(),
 	})
 	if err != nil {
@@ -40,12 +41,12 @@ func TestDelegationToken_WireFormatAndVerification(t *testing.T) {
 		}
 	}
 
-	claims, err := verifyDelegation(token, []byte(testDelegationKey), testNow, DefaultClockSkew)
+	claims, err := VerifyDelegation(token, []byte(testDelegationKey), testNow, DefaultClockSkew)
 	if err != nil {
 		t.Fatalf("verify delegation: %v", err)
 	}
 	if claims.Sub != "alice" || claims.Sid != "login-session-1" || claims.V != 1 ||
-		claims.Aud != delegationAudience || claims.Scope != delegationScope ||
+		claims.Aud != DelegationAudience || claims.Scope != DelegationScope ||
 		claims.Iat != testNow.Unix() || claims.Exp != expires.Unix() {
 		t.Fatalf("claims = %+v", claims)
 	}
@@ -66,24 +67,24 @@ func TestDelegationToken_RejectsForgeryExpiryAndWrongSubject(t *testing.T) {
 	t.Run("forged signature", func(t *testing.T) {
 		parts := strings.Split(token, ".")
 		forged := parts[0] + "." + parts[1] + "." + tokenB64([]byte("not-the-real-signature"))
-		if _, err := verifyDelegation(forged, key, testNow, DefaultClockSkew); err == nil {
+		if _, err := VerifyDelegation(forged, key, testNow, DefaultClockSkew); err == nil {
 			t.Fatal("forged signature was accepted")
 		}
 	})
 	t.Run("signed with another key", func(t *testing.T) {
-		other, err := signDelegation([]byte("some-other-delegation-key"), delegationClaims{
+		other, err := SignDelegation([]byte("some-other-delegation-key"), DelegationClaims{
 			Sub: "alice", Iat: testNow.Unix(), Exp: expires.Unix(),
 		})
 		if err != nil {
 			t.Fatalf("sign with other key: %v", err)
 		}
-		if _, err := verifyDelegation(other, key, testNow, DefaultClockSkew); err == nil {
+		if _, err := VerifyDelegation(other, key, testNow, DefaultClockSkew); err == nil {
 			t.Fatal("token signed with a different key was accepted")
 		}
 	})
 	t.Run("tampered payload", func(t *testing.T) {
 		parts := strings.Split(token, ".")
-		claims, err := signDelegation(key, delegationClaims{
+		claims, err := SignDelegation(key, DelegationClaims{
 			Sub: "mallory", Iat: testNow.Unix(), Exp: expires.Unix(),
 		})
 		if err != nil {
@@ -92,58 +93,58 @@ func TestDelegationToken_RejectsForgeryExpiryAndWrongSubject(t *testing.T) {
 		tampered := strings.Split(claims, ".")
 		// Keep Alice's signature but substitute Mallory's payload.
 		replaced := parts[0] + "." + tampered[1] + "." + parts[2]
-		if _, err := verifyDelegation(replaced, key, testNow, DefaultClockSkew); err == nil {
+		if _, err := VerifyDelegation(replaced, key, testNow, DefaultClockSkew); err == nil {
 			t.Fatal("tampered payload was accepted")
 		}
 	})
 	t.Run("expired and skew boundary", func(t *testing.T) {
-		if _, err := verifyDelegation(token, key, testNow.Add(DefaultDelegationTTL+DefaultClockSkew), DefaultClockSkew); err != nil {
+		if _, err := VerifyDelegation(token, key, testNow.Add(DefaultDelegationTTL+DefaultClockSkew), DefaultClockSkew); err != nil {
 			t.Fatalf("token at the skew boundary should be accepted: %v", err)
 		}
-		if _, err := verifyDelegation(token, key, testNow.Add(DefaultDelegationTTL+DefaultClockSkew+time.Second), DefaultClockSkew); err == nil {
+		if _, err := VerifyDelegation(token, key, testNow.Add(DefaultDelegationTTL+DefaultClockSkew+time.Second), DefaultClockSkew); err == nil {
 			t.Fatal("expired delegation was accepted")
 		}
 	})
 	t.Run("issued in the future", func(t *testing.T) {
-		future, err := signDelegation(key, delegationClaims{
+		future, err := SignDelegation(key, DelegationClaims{
 			Sub: "alice", Iat: testNow.Add(20 * time.Second).Unix(), Exp: expires.Unix(),
 		})
 		if err != nil {
 			t.Fatalf("sign future token: %v", err)
 		}
-		if _, err := verifyDelegation(future, key, testNow, DefaultClockSkew); err == nil {
+		if _, err := VerifyDelegation(future, key, testNow, DefaultClockSkew); err == nil {
 			t.Fatal("future-issued delegation was accepted")
 		}
 	})
 	t.Run("unsupported claims version", func(t *testing.T) {
 		// Same signature path, but the signed payload declares v=2.
-		bad, err := signToken(delegationTokenType, delegationClaims{
-			V: 2, Aud: delegationAudience, Sub: "alice", Scope: delegationScope,
+		bad, err := SignToken(DelegationTokenType, DelegationClaims{
+			V: 2, Aud: DelegationAudience, Sub: "alice", Scope: DelegationScope,
 			Iat: testNow.Unix(), Exp: expires.Unix(),
 		}, key)
 		if err != nil {
 			t.Fatalf("sign v2 token: %v", err)
 		}
-		if _, err := verifyDelegation(bad, key, testNow, DefaultClockSkew); err == nil {
+		if _, err := VerifyDelegation(bad, key, testNow, DefaultClockSkew); err == nil {
 			t.Fatal("delegation with unknown payload version was accepted")
 		}
 	})
 	t.Run("wrong token type", func(t *testing.T) {
-		approval, err := signApproval(key, approvalClaims{
+		approval, err := SignApproval(key, ApprovalClaims{
 			ApprovalID: "appr_1", OwnerUserID: "alice", RunID: "run_1", OperationID: "op_1",
-			Target: approvalTarget{Type: "asset", ID: "asset_1"}, DefinitionID: "critique.agent",
+			Target: ApprovalTarget{Type: "asset", ID: "asset_1"}, DefinitionID: "critique.agent",
 			DefinitionVersion: 2, ToolName: "critique.review.cancel", ToolVersion: 1,
 			CallDigest: "digest-abc", Iat: testNow.Unix(), Exp: expires.Unix(),
 		})
 		if err != nil {
 			t.Fatalf("sign approval: %v", err)
 		}
-		if _, err := verifyDelegation(approval, key, testNow, DefaultClockSkew); err == nil {
+		if _, err := VerifyDelegation(approval, key, testNow, DefaultClockSkew); err == nil {
 			t.Fatal("an approval token was accepted as a delegation")
 		}
 	})
 	t.Run("missing token", func(t *testing.T) {
-		if _, err := verifyDelegation("", key, testNow, DefaultClockSkew); err == nil {
+		if _, err := VerifyDelegation("", key, testNow, DefaultClockSkew); err == nil {
 			t.Fatal("empty delegation was accepted")
 		}
 	})
@@ -173,14 +174,14 @@ func TestDelegationToken_RejectsForgeryExpiryAndWrongSubject(t *testing.T) {
 
 func TestApprovalToken_WireFormatAndVerification(t *testing.T) {
 	expires := testNow.Add(10 * time.Minute)
-	claims := approvalClaims{
-		Aud: approvalAudience, ApprovalID: "appr_1", OwnerUserID: "alice", RunID: "run_1",
-		OperationID: "op_1", Target: approvalTarget{Type: "asset", ID: "asset_1"},
+	claims := ApprovalClaims{
+		Aud: ApprovalAudience, ApprovalID: "appr_1", OwnerUserID: "alice", RunID: "run_1",
+		OperationID: "op_1", Target: ApprovalTarget{Type: "asset", ID: "asset_1"},
 		DefinitionID: "critique.agent", DefinitionVersion: 2,
 		ToolName: "critique.review.cancel", ToolVersion: 1,
 		CallDigest: "digest-abc", Iat: testNow.Unix(), Exp: expires.Unix(),
 	}
-	token, err := signApproval([]byte(testApprovalKey), claims)
+	token, err := SignApproval([]byte(testApprovalKey), claims)
 	if err != nil {
 		t.Fatalf("sign approval: %v", err)
 	}
@@ -207,7 +208,7 @@ func TestApprovalToken_WireFormatAndVerification(t *testing.T) {
 		}
 	}
 
-	verified, err := verifyApproval(token, []byte(testApprovalKey), testNow, DefaultClockSkew)
+	verified, err := VerifyApproval(token, []byte(testApprovalKey), testNow, DefaultClockSkew)
 	if err != nil {
 		t.Fatalf("verify approval: %v", err)
 	}
@@ -219,23 +220,23 @@ func TestApprovalToken_WireFormatAndVerification(t *testing.T) {
 		t.Fatalf("verified claims = %+v", verified)
 	}
 
-	if _, err := verifyApproval(token, []byte("another-approval-key"), testNow, DefaultClockSkew); err == nil {
+	if _, err := VerifyApproval(token, []byte("another-approval-key"), testNow, DefaultClockSkew); err == nil {
 		t.Fatal("approval token verified with the wrong key")
 	}
 	parts := strings.Split(token, ".")
 	forged := parts[0] + "." + parts[1] + "." + tokenB64([]byte("forged"))
-	if _, err := verifyApproval(forged, []byte(testApprovalKey), testNow, DefaultClockSkew); err == nil {
+	if _, err := VerifyApproval(forged, []byte(testApprovalKey), testNow, DefaultClockSkew); err == nil {
 		t.Fatal("approval token with a forged signature was accepted")
 	}
-	if _, err := verifyApproval(token, []byte(testApprovalKey), expires.Add(DefaultClockSkew+time.Second), DefaultClockSkew); err == nil {
+	if _, err := VerifyApproval(token, []byte(testApprovalKey), expires.Add(DefaultClockSkew+time.Second), DefaultClockSkew); err == nil {
 		t.Fatal("expired approval token was accepted")
 	}
-	if _, err := verifyDelegation(token, []byte(testApprovalKey), testNow, DefaultClockSkew); err == nil {
+	if _, err := VerifyDelegation(token, []byte(testApprovalKey), testNow, DefaultClockSkew); err == nil {
 		t.Fatal("approval token was accepted as a delegation")
 	}
-	if _, err := signApproval([]byte(testApprovalKey), approvalClaims{
+	if _, err := SignApproval([]byte(testApprovalKey), ApprovalClaims{
 		ApprovalID: "appr_1", OwnerUserID: "alice", RunID: "run_1", OperationID: "op_1",
-		Target: approvalTarget{Type: "asset", ID: "asset_1"}, DefinitionID: "critique.agent",
+		Target: ApprovalTarget{Type: "asset", ID: "asset_1"}, DefinitionID: "critique.agent",
 		DefinitionVersion: 2, ToolName: "critique.review.cancel", ToolVersion: 1,
 		Exp: expires.Unix(),
 	}); err == nil {
@@ -243,11 +244,82 @@ func TestApprovalToken_WireFormatAndVerification(t *testing.T) {
 	}
 }
 
+func TestApprovalToken_ExpiredSentinel(t *testing.T) {
+	expires := testNow.Add(10 * time.Minute)
+	claims := ApprovalClaims{
+		Aud: ApprovalAudience, ApprovalID: "appr_1", OwnerUserID: "alice", RunID: "run_1",
+		OperationID: "op_1", Target: ApprovalTarget{Type: "asset", ID: "asset_1"},
+		DefinitionID: "critique.agent", DefinitionVersion: 2,
+		ToolName: "critique.review.cancel", ToolVersion: 1,
+		CallDigest: "digest-abc", Iat: testNow.Unix(), Exp: expires.Unix(),
+	}
+	key := []byte(testApprovalKey)
+	token, err := SignApproval(key, claims)
+	if err != nil {
+		t.Fatalf("sign approval: %v", err)
+	}
+	if _, err := VerifyApproval(token, key, expires.Add(DefaultClockSkew), DefaultClockSkew); err != nil {
+		t.Fatalf("approval at the skew boundary should be accepted: %v", err)
+	}
+	if _, err := VerifyApproval(token, key, expires.Add(DefaultClockSkew+time.Second), DefaultClockSkew); !errors.Is(err, ErrApprovalExpired) {
+		t.Fatalf("expired approval err = %v, want ErrApprovalExpired", err)
+	}
+
+	wrongKey, err := SignApproval([]byte("another-approval-key"), claims)
+	if err != nil {
+		t.Fatalf("sign with wrong key: %v", err)
+	}
+	parts := strings.Split(token, ".")
+	forged := parts[0] + "." + parts[1] + "." + tokenB64([]byte("forged"))
+	delegation, err := SignToken(DelegationTokenType, DelegationClaims{
+		V: 1, Aud: DelegationAudience, Sub: "alice", Scope: DelegationScope,
+		Iat: testNow.Unix(), Exp: expires.Unix(),
+	}, key)
+	if err != nil {
+		t.Fatalf("sign delegation envelope with approval key: %v", err)
+	}
+	badVersion, err := SignToken(ApprovalTokenType, struct {
+		V   int    `json:"v"`
+		Aud string `json:"aud"`
+		Exp int64  `json:"exp"`
+	}{V: 2, Aud: ApprovalAudience, Exp: expires.Unix()}, key)
+	if err != nil {
+		t.Fatalf("sign v2 approval: %v", err)
+	}
+	nonExpiry := map[string]struct {
+		token string
+		at    time.Time
+	}{
+		"missing token":       {"", testNow},
+		"malformed token":     {"a.b.c", testNow},
+		"wrong signing key":   {wrongKey, testNow},
+		"forged signature":    {forged, testNow},
+		"wrong token type":    {delegation, testNow},
+		"unsupported version": {badVersion, testNow},
+		"delegation token":    {testDelegationToken(t, "alice", "", testNow, expires), testNow},
+	}
+	for name, tc := range nonExpiry {
+		t.Run(name, func(t *testing.T) {
+			// Verify before expiry so only the token's own non-expiry defect
+			// can explain the failure.
+			if _, err := VerifyApproval(tc.token, key, tc.at.Add(-time.Hour), 0); err == nil || errors.Is(err, ErrApprovalExpired) {
+				t.Fatalf("err = %v, want non-expiry failure", err)
+			}
+		})
+	}
+
+	// A delegation that expires is not misclassified as an approval expiry.
+	expiredDelegation := testDelegationToken(t, "alice", "", testNow, testNow.Add(time.Minute))
+	if _, err := VerifyDelegation(expiredDelegation, []byte(testDelegationKey), testNow.Add(2*time.Minute+DefaultClockSkew), DefaultClockSkew); err == nil || errors.Is(err, ErrApprovalExpired) {
+		t.Fatalf("expired delegation err = %v, want non-approval failure", err)
+	}
+}
+
 func TestPlatformAuth_ServiceTokenAndDelegation(t *testing.T) {
 	key := []byte(testDelegationKey)
 	validDelegation := testDelegationToken(t, "alice", "login-session-1", testNow, testNow.Add(time.Hour))
 	expiredDelegation := testDelegationToken(t, "alice", "login-session-1", testNow.Add(-2*time.Hour), testNow.Add(-time.Hour))
-	forgedDelegation, err := signDelegation([]byte("another-key"), delegationClaims{
+	forgedDelegation, err := SignDelegation([]byte("another-key"), DelegationClaims{
 		Sub: "alice", Iat: testNow.Unix(), Exp: testNow.Add(time.Hour).Unix(),
 	})
 	if err != nil {
@@ -356,7 +428,7 @@ func TestPlatformAuth_ServiceTokenAndDelegation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			claims, perr := verifyPlatformAuth(withHeaders(tc.headers), testPlatformToken, key, testNow, DefaultClockSkew, tc.allowServiceOnly)
+			claims, perr := VerifyPlatformAuth(withHeaders(tc.headers), testPlatformToken, key, testNow, DefaultClockSkew, tc.allowServiceOnly)
 			if tc.wantStatus == 0 {
 				if perr != nil {
 					t.Fatalf("unexpected error: %v", perr)
@@ -369,15 +441,15 @@ func TestPlatformAuth_ServiceTokenAndDelegation(t *testing.T) {
 			if perr == nil {
 				t.Fatalf("expected status %d (%s), got success claims=%+v", tc.wantStatus, tc.wantCode, claims)
 			}
-			if perr.status != tc.wantStatus || perr.code != tc.wantCode {
-				t.Fatalf("error = %d/%s, want %d/%s", perr.status, perr.code, tc.wantStatus, tc.wantCode)
+			if perr.HTTPStatus != tc.wantStatus || perr.Code != tc.wantCode {
+				t.Fatalf("error = %d/%s, want %d/%s", perr.HTTPStatus, perr.Code, tc.wantStatus, tc.wantCode)
 			}
 		})
 	}
 
 	// The platform errors serialize with the frozen envelope and retryable flag.
 	rec := httptest.NewRecorder()
-	writePlatformError(rec, &platformError{status: http.StatusUnauthorized, code: "unauthorized", message: "nope"})
+	WritePlatformError(rec, NewPlatformError(http.StatusUnauthorized, "unauthorized", "nope", false))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -388,20 +460,20 @@ func TestPlatformAuth_ServiceTokenAndDelegation(t *testing.T) {
 }
 
 func TestRequireDelegatedOwner(t *testing.T) {
-	claims := delegationClaims{Sub: "alice"}
-	if perr := requireDelegatedOwner(claims, "alice"); perr != nil {
+	claims := DelegationClaims{Sub: "alice"}
+	if perr := RequireDelegatedOwner(claims, "alice"); perr != nil {
 		t.Fatalf("matching owner rejected: %v", perr)
 	}
 	for _, owner := range []string{"bob", "", "   "} {
-		perr := requireDelegatedOwner(claims, owner)
+		perr := RequireDelegatedOwner(claims, owner)
 		if perr == nil {
 			t.Fatalf("owner %q was accepted", owner)
 		}
-		if perr.status != http.StatusForbidden || perr.code != "forbidden" {
-			t.Fatalf("owner %q: error = %d/%s, want 403/forbidden", owner, perr.status, perr.code)
+		if perr.HTTPStatus != http.StatusForbidden || perr.Code != "forbidden" {
+			t.Fatalf("owner %q: error = %d/%s, want 403/forbidden", owner, perr.HTTPStatus, perr.Code)
 		}
 	}
-	if perr := requireDelegatedOwner(delegationClaims{}, "alice"); perr == nil {
+	if perr := RequireDelegatedOwner(DelegationClaims{}, "alice"); perr == nil {
 		t.Fatal("an empty delegation subject was accepted")
 	}
 }

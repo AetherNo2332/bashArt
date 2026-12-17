@@ -12,24 +12,36 @@ import (
 	"time"
 )
 
-// Token constants mirror backend/assembly/agentworker_contract.go and B02.
-// They are intentionally duplicated here so the gateway is independently
-// buildable and testable while the shared helper is assembly-private.
+// Wire constants frozen by the B02 worker contract for the HS256
+// AgentDelegation and AgentApproval tokens. Both the Go verifier and the Node
+// worker use these values; this package is the single Go source.
 const (
-	delegationAudience  = "agent-worker"
-	approvalAudience    = "agent-platform"
-	delegationTokenType = "AgentDelegation"
-	approvalTokenType   = "AgentApproval"
-	delegationScope     = "agent"
+	DelegationAudience  = "agent-worker"
+	ApprovalAudience    = "agent-platform"
+	DelegationTokenType = "AgentDelegation"
+	ApprovalTokenType   = "AgentApproval"
+	DelegationScope     = "agent"
 )
 
+// ErrApprovalExpired classifies an AgentApproval credential whose signed
+// expiry is in the past (or absent). Other verification failures such as a
+// forged signature, wrong token type or invalid claims never match it.
+var ErrApprovalExpired = errors.New("agentgateway: approval credential has expired")
+
+// errTokenExpired is the internal expiry cause shared by delegation and
+// approval verification; only VerifyApproval maps it to ErrApprovalExpired.
+var errTokenExpired = errors.New("agentgateway: token is expired")
+
+// tokenHeader is the frozen HS256 token header shape.
 type tokenHeader struct {
 	Alg string `json:"alg"`
 	Typ string `json:"typ"`
 	V   int    `json:"v"`
 }
 
-type delegationClaims struct {
+// DelegationClaims is the signed user delegation claim set for the platform
+// and gateway v1 worker contract.
+type DelegationClaims struct {
 	V     int    `json:"v"`
 	Aud   string `json:"aud"`
 	Sub   string `json:"sub"`
@@ -39,19 +51,22 @@ type delegationClaims struct {
 	Exp   int64  `json:"exp"`
 }
 
-type approvalTarget struct {
+// ApprovalTarget is the frozen target binding inside an approval credential.
+type ApprovalTarget struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
 }
 
-type approvalClaims struct {
+// ApprovalClaims is the signed AgentApproval credential bound to one exact
+// run, operation, tool and target.
+type ApprovalClaims struct {
 	V                 int            `json:"v"`
 	Aud               string         `json:"aud"`
 	ApprovalID        string         `json:"approval_id"`
 	OwnerUserID       string         `json:"owner_user_id"`
 	RunID             string         `json:"run_id"`
 	OperationID       string         `json:"operation_id"`
-	Target            approvalTarget `json:"target"`
+	Target            ApprovalTarget `json:"target"`
 	DefinitionID      string         `json:"definition_id"`
 	DefinitionVersion int            `json:"definition_version"`
 	ToolName          string         `json:"tool_name"`
@@ -63,9 +78,11 @@ type approvalClaims struct {
 
 func tokenB64(data []byte) string { return base64.RawURLEncoding.EncodeToString(data) }
 
-// signToken emits base64url(header).base64url(payload).base64url(HMAC-SHA256)
-// with the exact header/payload shapes frozen by B02.
-func signToken(typ string, payload any, key []byte) (string, error) {
+// SignToken emits base64url(header).base64url(payload).base64url(HMAC-SHA256)
+// with the exact header/payload shapes frozen by B02. Production flows should
+// use SignDelegation or SignApproval; SignToken exposes the same wire codec so
+// verification can be exercised with deliberately non-conforming claim sets.
+func SignToken(typ string, payload any, key []byte) (string, error) {
 	if len(key) == 0 {
 		return "", errors.New("agentgateway: token signing key is empty")
 	}
@@ -129,7 +146,7 @@ func verifyToken(token, typ string, key []byte, now time.Time, skew time.Duratio
 	}
 	nowUnix := now.Unix()
 	if envelope.Exp <= 0 || nowUnix > envelope.Exp+skewSeconds {
-		return nil, errors.New("agentgateway: token is expired")
+		return nil, errTokenExpired
 	}
 	if envelope.Iat > 0 && envelope.Iat > nowUnix+skewSeconds {
 		return nil, errors.New("agentgateway: token issued in the future")
@@ -137,118 +154,138 @@ func verifyToken(token, typ string, key []byte, now time.Time, skew time.Duratio
 	return json.RawMessage(bodyBytes), nil
 }
 
-func signDelegation(key []byte, claims delegationClaims) (string, error) {
+// SignDelegation signs a user delegation for the platform service. Empty aud
+// and scope default to the frozen values; the claim set must otherwise be
+// complete and unexpired at signing time.
+func SignDelegation(key []byte, claims DelegationClaims) (string, error) {
 	claims.V = 1
 	if claims.Aud == "" {
-		claims.Aud = delegationAudience
+		claims.Aud = DelegationAudience
 	}
 	if claims.Scope == "" {
-		claims.Scope = delegationScope
+		claims.Scope = DelegationScope
 	}
-	if claims.Sub == "" || claims.Aud != delegationAudience || claims.Scope != delegationScope || claims.Exp <= 0 {
+	if claims.Sub == "" || claims.Aud != DelegationAudience || claims.Scope != DelegationScope || claims.Exp <= 0 {
 		return "", errors.New("agentgateway: invalid delegation claims")
 	}
-	return signToken(delegationTokenType, claims, key)
+	return SignToken(DelegationTokenType, claims, key)
 }
 
-func verifyDelegation(token string, key []byte, now time.Time, skew time.Duration) (delegationClaims, error) {
-	raw, err := verifyToken(token, delegationTokenType, key, now, skew)
+// VerifyDelegation verifies a user delegation token and returns its claims.
+func VerifyDelegation(token string, key []byte, now time.Time, skew time.Duration) (DelegationClaims, error) {
+	raw, err := verifyToken(token, DelegationTokenType, key, now, skew)
 	if err != nil {
-		return delegationClaims{}, err
+		return DelegationClaims{}, err
 	}
-	var claims delegationClaims
+	var claims DelegationClaims
 	if err := json.Unmarshal(raw, &claims); err != nil {
-		return delegationClaims{}, errors.New("agentgateway: invalid delegation payload")
+		return DelegationClaims{}, errors.New("agentgateway: invalid delegation payload")
 	}
-	if claims.V != 1 || claims.Sub == "" || claims.Aud != delegationAudience || claims.Scope != delegationScope {
-		return delegationClaims{}, errors.New("agentgateway: invalid delegation claims")
+	if claims.V != 1 || claims.Sub == "" || claims.Aud != DelegationAudience || claims.Scope != DelegationScope {
+		return DelegationClaims{}, errors.New("agentgateway: invalid delegation claims")
 	}
 	return claims, nil
 }
 
-func signApproval(key []byte, claims approvalClaims) (string, error) {
+// SignApproval signs an AgentApproval credential for an eligible approval. Empty
+// aud defaults to the frozen value; all binding fields and a positive exp are
+// required.
+func SignApproval(key []byte, claims ApprovalClaims) (string, error) {
 	claims.V = 1
 	if claims.Aud == "" {
-		claims.Aud = approvalAudience
+		claims.Aud = ApprovalAudience
 	}
 	if claims.ApprovalID == "" || claims.OwnerUserID == "" || claims.RunID == "" || claims.OperationID == "" ||
 		claims.ToolName == "" || claims.ToolVersion < 1 || claims.CallDigest == "" || claims.DefinitionVersion < 1 ||
 		claims.Target.Type == "" || claims.Target.ID == "" || claims.Exp <= 0 {
 		return "", errors.New("agentgateway: invalid approval claims")
 	}
-	return signToken(approvalTokenType, claims, key)
+	return SignToken(ApprovalTokenType, claims, key)
 }
 
-func verifyApproval(token string, key []byte, now time.Time, skew time.Duration) (approvalClaims, error) {
-	raw, err := verifyToken(token, approvalTokenType, key, now, skew)
+// VerifyApproval verifies an AgentApproval credential and returns its claims.
+// A correctly signed credential past its expiry returns ErrApprovalExpired;
+// every other verification failure returns a distinct error.
+func VerifyApproval(token string, key []byte, now time.Time, skew time.Duration) (ApprovalClaims, error) {
+	raw, err := verifyToken(token, ApprovalTokenType, key, now, skew)
 	if err != nil {
-		return approvalClaims{}, err
+		if errors.Is(err, errTokenExpired) {
+			return ApprovalClaims{}, ErrApprovalExpired
+		}
+		return ApprovalClaims{}, err
 	}
-	var claims approvalClaims
+	var claims ApprovalClaims
 	if err := json.Unmarshal(raw, &claims); err != nil {
-		return approvalClaims{}, errors.New("agentgateway: invalid approval payload")
+		return ApprovalClaims{}, errors.New("agentgateway: invalid approval payload")
 	}
-	if claims.V != 1 || claims.Aud != approvalAudience || claims.OwnerUserID == "" || claims.RunID == "" ||
+	if claims.V != 1 || claims.Aud != ApprovalAudience || claims.OwnerUserID == "" || claims.RunID == "" ||
 		claims.OperationID == "" || claims.ToolName == "" || claims.ToolVersion < 1 || claims.CallDigest == "" ||
 		claims.DefinitionVersion < 1 || claims.Target.Type == "" || claims.Target.ID == "" {
-		return approvalClaims{}, errors.New("agentgateway: invalid approval claims")
+		return ApprovalClaims{}, errors.New("agentgateway: invalid approval claims")
 	}
 	return claims, nil
 }
 
-// platformError is the frozen platform v1 JSON error envelope payload.
-type platformError struct {
-	status    int
-	code      string
-	message   string
-	retryable bool
+// PlatformError is the frozen platform v1 JSON error payload. HTTPStatus,
+// Code, Message and Retryable form the error envelope written by
+// WritePlatformError; secret values never belong in Message.
+type PlatformError struct {
+	HTTPStatus int
+	Code       string
+	Message    string
+	Retryable  bool
 }
 
-func (e *platformError) Error() string {
+// NewPlatformError builds one classified platform/gateway error.
+func NewPlatformError(status int, code, message string, retryable bool) *PlatformError {
+	return &PlatformError{HTTPStatus: status, Code: code, Message: message, Retryable: retryable}
+}
+
+func (e *PlatformError) Error() string {
 	if e == nil {
 		return ""
 	}
-	return e.code + ": " + e.message
+	return e.Code + ": " + e.Message
 }
 
-// verifyPlatformAuth mirrors the shared platform auth helper: contract
-// version, constant-time service token and (unless allowServiceOnly) a valid
-// user delegation. A supplied delegation is always verified, even on
-// service-only endpoints.
-func verifyPlatformAuth(r *http.Request, serviceToken string, delegationKey []byte, now time.Time, skew time.Duration, allowServiceOnly bool) (delegationClaims, *platformError) {
+// VerifyPlatformAuth validates the shared service identity and (unless
+// allowServiceOnly) the user delegation. A valid service token never replaces
+// user delegation for user-scoped platform execution; a supplied delegation is
+// always verified, even on service-only endpoints.
+func VerifyPlatformAuth(r *http.Request, serviceToken string, delegationKey []byte, now time.Time, skew time.Duration, allowServiceOnly bool) (DelegationClaims, *PlatformError) {
 	if r == nil {
-		return delegationClaims{}, &platformError{status: http.StatusUnauthorized, code: "unauthorized", message: "missing request"}
+		return DelegationClaims{}, NewPlatformError(http.StatusUnauthorized, "unauthorized", "missing request", false)
 	}
 	if strings.TrimSpace(r.Header.Get(ContractVersionHeader)) != ContractVersion {
-		return delegationClaims{}, &platformError{status: http.StatusUpgradeRequired, code: "contract_version_unsupported", message: "agent worker contract version is not supported"}
+		return DelegationClaims{}, NewPlatformError(http.StatusUpgradeRequired, "contract_version_unsupported", "agent worker contract version is not supported", false)
 	}
 	if serviceToken == "" {
-		return delegationClaims{}, &platformError{status: http.StatusUnauthorized, code: "unauthorized", message: "platform service token is not configured"}
+		return DelegationClaims{}, NewPlatformError(http.StatusUnauthorized, "unauthorized", "platform service token is not configured", false)
 	}
 	raw := strings.TrimSpace(r.Header.Get("Authorization"))
 	if !strings.HasPrefix(raw, "Bearer ") ||
 		subtle.ConstantTimeCompare([]byte(strings.TrimSpace(strings.TrimPrefix(raw, "Bearer "))), []byte(serviceToken)) != 1 {
-		return delegationClaims{}, &platformError{status: http.StatusUnauthorized, code: "unauthorized", message: "platform service authentication failed"}
+		return DelegationClaims{}, NewPlatformError(http.StatusUnauthorized, "unauthorized", "platform service authentication failed", false)
 	}
 	token := strings.TrimSpace(r.Header.Get(DelegationHeader))
 	if token == "" {
 		if allowServiceOnly {
-			return delegationClaims{}, nil
+			return DelegationClaims{}, nil
 		}
-		return delegationClaims{}, &platformError{status: http.StatusUnauthorized, code: "unauthorized", message: "user delegation is required"}
+		return DelegationClaims{}, NewPlatformError(http.StatusUnauthorized, "unauthorized", "user delegation is required", false)
 	}
-	claims, err := verifyDelegation(token, delegationKey, now, skew)
+	claims, err := VerifyDelegation(token, delegationKey, now, skew)
 	if err != nil {
-		return delegationClaims{}, &platformError{status: http.StatusUnauthorized, code: "unauthorized", message: "user delegation is invalid or expired"}
+		return DelegationClaims{}, NewPlatformError(http.StatusUnauthorized, "unauthorized", "user delegation is invalid or expired", false)
 	}
 	return claims, nil
 }
 
-// requireDelegatedOwner enforces that a body's owner_user_id equals the
+// RequireDelegatedOwner enforces that a body's owner_user_id equals the
 // delegated subject. It is the frozen 403 forbidden semantic.
-func requireDelegatedOwner(claims delegationClaims, ownerUserID string) *platformError {
+func RequireDelegatedOwner(claims DelegationClaims, ownerUserID string) *PlatformError {
 	if claims.Sub == "" || strings.TrimSpace(ownerUserID) == "" || claims.Sub != ownerUserID {
-		return &platformError{status: http.StatusForbidden, code: "forbidden", message: "owner does not match the delegated subject"}
+		return NewPlatformError(http.StatusForbidden, "forbidden", "owner does not match the delegated subject", false)
 	}
 	return nil
 }

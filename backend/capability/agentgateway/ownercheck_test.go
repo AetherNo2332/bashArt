@@ -159,7 +159,7 @@ func TestOwnerCheck_MapsIdentityStates(t *testing.T) {
 func TestOwnerCheck_PlatformAuthIsServiceOnly(t *testing.T) {
 	validDelegation := testDelegationToken(t, "alice", "login-session-1", testNow, testNow.Add(time.Hour))
 	expiredDelegation := testDelegationToken(t, "alice", "login-session-1", testNow.Add(-2*time.Hour), testNow.Add(-time.Hour))
-	forgedDelegation, err := signDelegation([]byte("another-key"), delegationClaims{
+	forgedDelegation, err := SignDelegation([]byte("another-key"), DelegationClaims{
 		Sub: "alice", Iat: testNow.Unix(), Exp: testNow.Add(time.Hour).Unix(),
 	})
 	if err != nil {

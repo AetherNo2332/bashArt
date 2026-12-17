@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"bashart/backend/capability/agentgateway"
 	agentcontextapi "bashart/backend/foundation/turncontext"
 	critiqueapi "bashart/backend/modules/critique/api"
 	critiqueagent "bashart/backend/modules/critique/surface/agent"
@@ -77,7 +78,7 @@ func agentWorkerContextBody(owner, scopeType, scopeID string, selections []map[s
 
 func (e *agentWorkerTestEnv) contextFetch(owner string, body any) *agentWorkerContextWire {
 	e.t.Helper()
-	rec := e.do(agentWorkerPlatformBase+"/context/fetch", e.headers(owner), body)
+	rec := e.do(agentgateway.PlatformBasePath+"/context/fetch", e.headers(owner), body)
 	if rec.Code != http.StatusOK {
 		e.t.Fatalf("context fetch status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -141,7 +142,7 @@ func TestAgentWorkerContextFetch_PassesThroughProvidersWithoutRunnerRules(t *tes
 		{"id": "sel-1", "kind": "asset_image", "ref": "asset-7"},
 		{"id": "sel-2", "kind": "drama_episode", "ref": "episode-3"},
 	}
-	rec := env.do(agentWorkerPlatformBase+"/context/fetch", env.headers(agentWorkerTestOwner),
+	rec := env.do(agentgateway.PlatformBasePath+"/context/fetch", env.headers(agentWorkerTestOwner),
 		agentWorkerContextBody(agentWorkerTestOwner, "drama", "work-9", selections))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("context fetch status=%d body=%s", rec.Code, rec.Body.String())
@@ -245,7 +246,7 @@ func TestAgentWorkerContextFetch_ErrorClassificationIsMinimalAndContinues(t *tes
 	if len(last) != 1 || last[0].Text != "kept" {
 		t.Fatalf("good provider after errors = %+v", last)
 	}
-	rec := env.do(agentWorkerPlatformBase+"/context/fetch", env.headers(agentWorkerTestOwner),
+	rec := env.do(agentgateway.PlatformBasePath+"/context/fetch", env.headers(agentWorkerTestOwner),
 		agentWorkerContextBody(agentWorkerTestOwner, "asset", "asset-1", nil))
 	if strings.Contains(rec.Body.String(), secret) || strings.Contains(rec.Body.String(), "postgres") {
 		t.Fatalf("context response leaked raw provider error: %s", rec.Body.String())
@@ -285,7 +286,7 @@ func TestAgentWorkerContextFetch_OwnerIsolationAndLocatorOnlySelections(t *testi
 	if string(wire.Providers[0].Fragments) != "[]" {
 		t.Fatalf("cross-account fragments = %s, want []", wire.Providers[0].Fragments)
 	}
-	rec := env.do(agentWorkerPlatformBase+"/context/fetch", env.headers(agentWorkerTestOtherOwner), body)
+	rec := env.do(agentgateway.PlatformBasePath+"/context/fetch", env.headers(agentWorkerTestOtherOwner), body)
 	if strings.Contains(rec.Body.String(), "alice") || strings.Contains(rec.Body.String(), aliceTitle) {
 		t.Fatalf("cross-account response disclosed owner data: %s", rec.Body.String())
 	}
@@ -297,7 +298,7 @@ func TestAgentWorkerContextFetch_OwnerIsolationAndLocatorOnlySelections(t *testi
 	// requested with bob's delegation and no provider is called.
 	before, _ := provider.snapshot()
 	mismatch := agentWorkerContextBody(agentWorkerTestOwner, "asset", "asset-1", selections)
-	rec = env.do(agentWorkerPlatformBase+"/context/fetch", env.headers(agentWorkerTestOtherOwner), mismatch)
+	rec = env.do(agentgateway.PlatformBasePath+"/context/fetch", env.headers(agentWorkerTestOtherOwner), mismatch)
 	requireAgentWorkerError(t, rec, http.StatusForbidden, "forbidden")
 	if after, _ := provider.snapshot(); after != before {
 		t.Fatalf("owner mismatch reached provider: before=%d after=%d", before, after)
@@ -307,7 +308,7 @@ func TestAgentWorkerContextFetch_OwnerIsolationAndLocatorOnlySelections(t *testi
 func TestAgentWorkerContextFetch_ValidationAndAuthGates(t *testing.T) {
 	provider := &agentWorkerTestContextProvider{name: "gate.provider", requirement: agentcontextapi.Optional}
 	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{contextProviders: []agentcontextapi.Provider{provider}})
-	path := agentWorkerPlatformBase + "/context/fetch"
+	path := agentgateway.PlatformBasePath + "/context/fetch"
 	valid := agentWorkerContextBody(agentWorkerTestOwner, "asset", "asset-1", []map[string]any{{"id": "s1", "kind": "asset_image", "ref": "asset-1"}})
 
 	requireAgentWorkerError(t, env.do(path, env.headers(agentWorkerTestOwner), `{"owner_user_id":`), http.StatusBadRequest, "invalid")
@@ -315,10 +316,10 @@ func TestAgentWorkerContextFetch_ValidationAndAuthGates(t *testing.T) {
 		"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "asset", "id": "asset-1"}, "unexpected": true,
 	}), http.StatusBadRequest, "invalid")
 	headers := env.headers(agentWorkerTestOwner)
-	delete(headers, agentWorkerDelegationHeader)
+	delete(headers, agentgateway.DelegationHeader)
 	requireAgentWorkerError(t, env.do(path, headers, valid), http.StatusUnauthorized, "unauthorized")
 	headers = env.headers(agentWorkerTestOwner)
-	headers[agentWorkerContractHeader] = "0"
+	headers[agentgateway.ContractVersionHeader] = "0"
 	requireAgentWorkerError(t, env.do(path, headers, valid), http.StatusUpgradeRequired, "contract_version_unsupported")
 
 	for name, body := range map[string]any{

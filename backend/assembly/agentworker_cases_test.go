@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"bashart/backend/capability/agentgateway"
 )
 
 // TestAgentWorkerContractCasesFile pins the cross-language R02b contract
@@ -37,8 +39,8 @@ func TestAgentWorkerContractCasesFile(t *testing.T) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("parse shared cases: %v", err)
 	}
-	if doc.SchemaVersion != "bashart-agentworker-cases/v1" || doc.ContractVersion != agentWorkerContractVersion {
-		t.Fatalf("shared cases version = %q/%q, want contract %q", doc.SchemaVersion, doc.ContractVersion, agentWorkerContractVersion)
+	if doc.SchemaVersion != "bashart-agentworker-cases/v1" || doc.ContractVersion != agentgateway.ContractVersion {
+		t.Fatalf("shared cases version = %q/%q, want contract %q", doc.SchemaVersion, doc.ContractVersion, agentgateway.ContractVersion)
 	}
 	codes := map[string]bool{}
 	for _, item := range doc.Errors {

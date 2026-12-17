@@ -18,7 +18,9 @@ import (
 // AgentWorkerWiringConfig is the composition-root configuration for the R02b
 // Node-worked Agent path. The same service token, delegation key and approval
 // key are shared with the Node worker through the deployment environment;
-// they are never logged or returned.
+// they are never logged or returned. AgentWorkerWiringConfigFromEnv applies
+// the defaults; ClockSkew is passed through as parsed, so explicit zero is
+// honored by every mounted handler.
 type AgentWorkerWiringConfig struct {
 	NodeBaseURL         string
 	PlatformToken       string
@@ -52,9 +54,9 @@ func AgentWorkerWiringConfigFromEnv(lookup func(string) string) (AgentWorkerWiri
 	}
 	cfg := AgentWorkerWiringConfig{
 		ControlLeaseTTL:     120 * time.Second,
-		ClockSkew:           5 * time.Second,
-		DelegationTTL:       24 * time.Hour,
-		ApprovalTTL:         30 * time.Minute,
+		ClockSkew:           agentgateway.DefaultClockSkew,
+		DelegationTTL:       agentgateway.DefaultDelegationTTL,
+		ApprovalTTL:         agentgateway.DefaultApprovalTTL,
 		MaxSteps:            12,
 		MaxTokensPerStep:    4096,
 		MaxCostMicrocredits: 50000,
@@ -96,12 +98,8 @@ func AgentWorkerWiringConfigFromEnv(lookup func(string) string) (AgentWorkerWiri
 	if cfg.ApprovalTTL, err = seconds("BASHART_AGENT_APPROVAL_TTL_SECONDS", cfg.ApprovalTTL); err != nil {
 		return AgentWorkerWiringConfig{}, err
 	}
-	if raw := strings.TrimSpace(lookup("BASHART_AGENT_CLOCK_SKEW_MS")); raw != "" {
-		ms, parseErr := strconv.ParseInt(raw, 10, 64)
-		if parseErr != nil || ms < 0 {
-			return AgentWorkerWiringConfig{}, errors.New("assembly: BASHART_AGENT_CLOCK_SKEW_MS must be a non-negative integer")
-		}
-		cfg.ClockSkew = time.Duration(ms) * time.Millisecond
+	if cfg.ClockSkew, err = parseAgentWorkerClockSkewEnv(lookup); err != nil {
+		return AgentWorkerWiringConfig{}, err
 	}
 	return cfg, nil
 }
@@ -135,9 +133,6 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 	if cfg.ControlLeaseTTL <= 0 {
 		cfg.ControlLeaseTTL = 120 * time.Second
 	}
-	if cfg.ClockSkew <= 0 {
-		cfg.ClockSkew = 5 * time.Second
-	}
 	if cfg.DelegationTTL <= 0 {
 		cfg.DelegationTTL = agentgateway.DefaultDelegationTTL
 	}
@@ -164,6 +159,7 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 			DelegationTTL: cfg.DelegationTTL,
 			ApprovalTTL:   cfg.ApprovalTTL,
 			ClockSkew:     cfg.ClockSkew,
+			ClockSkewSet:  true,
 		},
 		Now: cfg.Now,
 		ResolveRequest: func(r *http.Request) (identityapi.Principal, error) {
@@ -279,7 +275,7 @@ func newAgentWorkerVerifyControl(p *Platform) AgentWorkerVerifyControl {
 	}
 }
 
-const agentWorkerInflightPath = agentWorkerPlatformBase + "/control/inflight"
+const agentWorkerInflightPath = agentgateway.PlatformBasePath + "/control/inflight"
 
 // agentTaskInFlight is the narrow Task read used for E3 cleanup occupancy.
 type agentTaskInFlight interface {
@@ -321,36 +317,36 @@ func newAgentWorkerInFlightHandler(p *Platform, cfg AgentWorkerWiringConfig) htt
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
-			writeAgentWorkerError(w, newAgentWorkerError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
+			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
 			return
 		}
-		claims, err := agentWorkerPlatformAuth(r, cfg.PlatformToken, cfg.DelegationKey, cfg.Now(), cfg.ClockSkew, true)
-		if err != nil {
-			writeAgentWorkerError(w, err)
+		claims, perr := agentgateway.VerifyPlatformAuth(r, cfg.PlatformToken, []byte(cfg.DelegationKey), cfg.Now(), cfg.ClockSkew, true)
+		if perr != nil {
+			agentgateway.WritePlatformError(w, perr)
 			return
 		}
 		var req agentWorkerInflightRequest
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, agentWorkerExecutionMaxControlBody))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&req); err != nil {
-			writeAgentWorkerError(w, newAgentWorkerError(http.StatusBadRequest, "invalid", "invalid request body", false))
+			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "invalid request body", false))
 			return
 		}
 		req.OwnerUserID = strings.TrimSpace(req.OwnerUserID)
 		req.RunID = strings.TrimSpace(req.RunID)
 		if req.OwnerUserID == "" || req.RunID == "" {
-			writeAgentWorkerError(w, newAgentWorkerError(http.StatusBadRequest, "invalid", "owner_user_id and run_id are required", false))
+			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "owner_user_id and run_id are required", false))
 			return
 		}
 		if claims.Sub != "" && claims.Sub != req.OwnerUserID {
-			writeAgentWorkerError(w, newAgentWorkerError(http.StatusForbidden, "forbidden", "owner does not match the delegated subject", false))
+			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusForbidden, "forbidden", "owner does not match the delegated subject", false))
 			return
 		}
 		inFlight, err := (agentTaskRunOccupancy{tasks: p.Workbench.Task}).InFlightForRun(r.Context(), req.OwnerUserID, req.RunID)
 		if err != nil {
-			writeAgentWorkerError(w, agentWorkerExecutionUnavailableError("task in-flight read is unavailable"))
+			agentgateway.WritePlatformError(w, agentWorkerExecutionUnavailableError("task in-flight read is unavailable"))
 			return
 		}
-		agentWorkerWriteJSON(w, http.StatusOK, map[string]any{"in_flight": inFlight})
+		agentgateway.WritePlatformJSON(w, http.StatusOK, map[string]any{"in_flight": inFlight})
 	})
 }

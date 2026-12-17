@@ -121,22 +121,22 @@ func TestGateway_ForwardsPublicRequestWithSignedDelegation(t *testing.T) {
 		t.Fatalf("node contract check rejected the forwarded request: %v", err)
 	}
 	if claims.Sub != "alice" || claims.Sid != "login-session-1" || claims.V != 1 ||
-		claims.Aud != delegationAudience || claims.Scope != delegationScope {
+		claims.Aud != DelegationAudience || claims.Scope != DelegationScope {
 		t.Fatalf("unexpected delegation claims: %+v", claims)
 	}
 	if claims.Iat != testNow.Unix() || claims.Exp != testNow.Unix()+int64(DefaultDelegationTTL/time.Second) {
 		t.Fatalf("delegation iat/exp = %d/%d, want %d/%d", claims.Iat, claims.Exp, testNow.Unix(), testNow.Unix()+86400)
 	}
 	header, payload, _ := tokenParts(t, observed.header.Get(DelegationHeader))
-	if header.Alg != "HS256" || header.Typ != delegationTokenType || header.V != 1 {
+	if header.Alg != "HS256" || header.Typ != DelegationTokenType || header.V != 1 {
 		t.Fatalf("unexpected delegation header: %+v", header)
 	}
 	if len(payload) != 7 {
 		t.Fatalf("delegation payload has %d fields, want exactly 7: %v", len(payload), payload)
 	}
 	for key, want := range map[string]any{
-		"v": float64(1), "aud": delegationAudience, "sub": "alice", "sid": "login-session-1",
-		"scope": delegationScope, "iat": float64(testNow.Unix()), "exp": float64(testNow.Unix() + 86400),
+		"v": float64(1), "aud": DelegationAudience, "sub": "alice", "sid": "login-session-1",
+		"scope": DelegationScope, "iat": float64(testNow.Unix()), "exp": float64(testNow.Unix() + 86400),
 	} {
 		if payload[key] != want {
 			t.Errorf("delegation payload[%q] = %v, want %v", key, payload[key], want)
@@ -197,7 +197,7 @@ func TestGateway_DelegationTTLIsConfigurable(t *testing.T) {
 	mu.Lock()
 	observed := got
 	mu.Unlock()
-	claims, err := verifyDelegation(observed.header.Get(DelegationHeader), []byte(testDelegationKey), testNow, DefaultClockSkew)
+	claims, err := VerifyDelegation(observed.header.Get(DelegationHeader), []byte(testDelegationKey), testNow, DefaultClockSkew)
 	if err != nil {
 		t.Fatalf("verify delegation: %v", err)
 	}

@@ -69,7 +69,7 @@ func New(deps Deps) (*AgentWorkerGateway, error) {
 		return nil, errors.New("agentgateway: ApprovalTTL must be at least one second")
 	}
 	skew := cfg.ClockSkew
-	if skew == 0 {
+	if skew == 0 && !cfg.ClockSkewSet {
 		skew = DefaultClockSkew
 	}
 	if skew < 0 {
@@ -194,12 +194,12 @@ func (g *AgentWorkerGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writePublicError(w, http.StatusInternalServerError, "internal")
 		return
 	}
-	delegation, err := signDelegation(g.delegationKey, delegationClaims{
+	delegation, err := SignDelegation(g.delegationKey, DelegationClaims{
 		V:     1,
-		Aud:   delegationAudience,
+		Aud:   DelegationAudience,
 		Sub:   principal.UserID,
 		Sid:   principal.SessionID,
-		Scope: delegationScope,
+		Scope: DelegationScope,
 		Iat:   now.Unix(),
 		Exp:   now.Add(g.delegationTTL).Unix(),
 	})

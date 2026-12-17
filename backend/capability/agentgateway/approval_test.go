@@ -246,17 +246,17 @@ func TestApprovalDecide_ApproveSignsBoundCredentialAndForwardsUnchanged(t *testi
 		t.Fatalf("decide did not receive a freshly signed credential: %q", credential)
 	}
 	header, payload, _ := tokenParts(t, credential)
-	if header.Alg != "HS256" || header.Typ != approvalTokenType || header.V != 1 {
+	if header.Alg != "HS256" || header.Typ != ApprovalTokenType || header.V != 1 {
 		t.Fatalf("approval credential header = %+v", header)
 	}
-	verified, err := verifyApproval(credential, []byte(testApprovalKey), testNow, DefaultClockSkew)
+	verified, err := VerifyApproval(credential, []byte(testApprovalKey), testNow, DefaultClockSkew)
 	if err != nil {
 		t.Fatalf("gateway-signed approval credential is not verifiable: %v", err)
 	}
-	want := approvalClaims{
-		V: 1, Aud: approvalAudience, ApprovalID: "appr_1", OwnerUserID: "alice",
+	want := ApprovalClaims{
+		V: 1, Aud: ApprovalAudience, ApprovalID: "appr_1", OwnerUserID: "alice",
 		RunID: "run_1", OperationID: "op_1",
-		Target:       approvalTarget{Type: "asset", ID: "asset_1"},
+		Target:       ApprovalTarget{Type: "asset", ID: "asset_1"},
 		DefinitionID: "critique.agent", DefinitionVersion: 2,
 		ToolName: "critique.review.cancel", ToolVersion: 1,
 		CallDigest: "digest-abc",
@@ -316,7 +316,7 @@ func TestApprovalDecide_ApproveCredentialExpiryIsCappedByApprovalOrMaxTTL(t *tes
 				t.Fatalf("decide calls = %d, want 1", len(decides))
 			}
 			credential := decides[0].header.Get(ApprovalCredentialHeader)
-			verified, err := verifyApproval(credential, []byte(testApprovalKey), testNow, DefaultClockSkew)
+			verified, err := VerifyApproval(credential, []byte(testApprovalKey), testNow, DefaultClockSkew)
 			if err != nil {
 				t.Fatalf("verify approval credential: %v", err)
 			}
@@ -404,7 +404,7 @@ func TestApprovalDecide_CrossOwnerIsLegacyNotFoundWithoutForwarding(t *testing.T
 			if len(introspections) != 1 {
 				t.Fatalf("introspection calls = %d, want 1", len(introspections))
 			}
-			claims, err := verifyDelegation(introspections[0].header.Get(DelegationHeader), []byte(testDelegationKey), testNow, DefaultClockSkew)
+			claims, err := VerifyDelegation(introspections[0].header.Get(DelegationHeader), []byte(testDelegationKey), testNow, DefaultClockSkew)
 			if err != nil || claims.Sub != "alice" {
 				t.Fatalf("introspection delegation = %+v, err=%v; want caller alice", claims, err)
 			}
@@ -714,7 +714,7 @@ func TestApprovalDecide_AcceptsWrappedBindingObject(t *testing.T) {
 	if len(decides) != 1 {
 		t.Fatalf("decide calls = %d, want 1", len(decides))
 	}
-	verified, err := verifyApproval(decides[0].header.Get(ApprovalCredentialHeader), []byte(testApprovalKey), testNow, DefaultClockSkew)
+	verified, err := VerifyApproval(decides[0].header.Get(ApprovalCredentialHeader), []byte(testApprovalKey), testNow, DefaultClockSkew)
 	if err != nil {
 		t.Fatalf("verify approval credential: %v", err)
 	}

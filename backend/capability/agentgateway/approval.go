@@ -15,7 +15,7 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 )
 
-// approvalTarget/approvalClaims are declared in tokens.go; the wire binding
+// ApprovalTarget/ApprovalClaims are declared in tokens.go; the wire binding
 // below is the Node -> Go introspection payload from B02 section 4.
 
 type approvalTime struct {
@@ -75,7 +75,7 @@ type approvalBinding struct {
 	OwnerUserID       string         `json:"owner_user_id"`
 	RunID             string         `json:"run_id"`
 	OperationID       string         `json:"operation_id"`
-	Target            approvalTarget `json:"target"`
+	Target            ApprovalTarget `json:"target"`
 	DefinitionID      string         `json:"definition_id"`
 	DefinitionVersion int            `json:"definition_version"`
 	ToolName          string         `json:"tool_name"`
@@ -257,7 +257,7 @@ func (g *AgentWorkerGateway) serveApprovalDecide(w http.ResponseWriter, r *http.
 				writePublicError(w, http.StatusConflict, "approval_decision_failed")
 				return
 			}
-			signed, err := signApproval(g.approvalKey, claims)
+			signed, err := SignApproval(g.approvalKey, claims)
 			if err != nil {
 				g.log("agentgateway: approval credential signing failed: %v", err)
 				writePublicError(w, http.StatusInternalServerError, "internal")
@@ -280,9 +280,9 @@ func (g *AgentWorkerGateway) serveApprovalDecide(w http.ResponseWriter, r *http.
 // approvalClaimsFor builds the frozen AgentApproval claims for an eligible
 // binding. exp is min(approval.expires_at, now+ApprovalTTL) and must be in the
 // future; iat is the issuing clock.
-func (g *AgentWorkerGateway) approvalClaimsFor(binding approvalBinding, now time.Time) (approvalClaims, bool) {
+func (g *AgentWorkerGateway) approvalClaimsFor(binding approvalBinding, now time.Time) (ApprovalClaims, bool) {
 	if !binding.EligibleForApproval(now) {
-		return approvalClaims{}, false
+		return ApprovalClaims{}, false
 	}
 	nowUnix := now.Unix()
 	exp := binding.ExpiresAt.Time.Unix()
@@ -290,16 +290,16 @@ func (g *AgentWorkerGateway) approvalClaimsFor(binding approvalBinding, now time
 		exp = capExp
 	}
 	if exp <= nowUnix {
-		return approvalClaims{}, false
+		return ApprovalClaims{}, false
 	}
-	return approvalClaims{
+	return ApprovalClaims{
 		V:                 1,
-		Aud:               approvalAudience,
+		Aud:               ApprovalAudience,
 		ApprovalID:        binding.ID,
 		OwnerUserID:       binding.OwnerUserID,
 		RunID:             binding.RunID,
 		OperationID:       binding.OperationID,
-		Target:            approvalTarget{Type: binding.Target.Type, ID: binding.Target.ID},
+		Target:            ApprovalTarget{Type: binding.Target.Type, ID: binding.Target.ID},
 		DefinitionID:      binding.DefinitionID,
 		DefinitionVersion: binding.DefinitionVersion,
 		ToolName:          binding.ToolName,

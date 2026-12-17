@@ -16,8 +16,8 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 )
 
-// Wire constants frozen by the B02 worker contract, version 1. The same
-// values are used by the Node worker and the shared assembly helper.
+// Wire constants frozen by the B02 worker contract, version 1. This package is
+// the single Go source; the Node worker and assembly use the same values.
 const (
 	// ContractVersion is the only contract version this gateway speaks.
 	ContractVersion = "1"
@@ -78,8 +78,14 @@ type Config struct {
 	// now+ApprovalTTL).
 	ApprovalTTL time.Duration
 	// ClockSkew is the skew allowed when verifying the platform service token
-	// request's optional delegation. Zero uses DefaultClockSkew (5s).
+	// request's optional delegation. When ClockSkewSet is false, zero uses
+	// DefaultClockSkew (5s). When ClockSkewSet is true, ClockSkew is used as
+	// given, so an explicit zero disables the skew allowance.
 	ClockSkew time.Duration
+	// ClockSkewSet marks ClockSkew as explicitly chosen, distinguishing an
+	// explicit zero from an unset zero. The composition root sets it when it
+	// forwards an already-parsed configuration value.
+	ClockSkewSet bool
 }
 
 // OwnerIdentity is the narrow live Identity active-account port used by

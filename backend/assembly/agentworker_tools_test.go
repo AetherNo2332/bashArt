@@ -14,13 +14,14 @@ import (
 	"testing"
 	"time"
 
-	route "bashart/backend/foundation/toolcatalog"
-	agentcontextapi "bashart/backend/foundation/turncontext"
+	"bashart/backend/capability/agentgateway"
 	"bashart/backend/capability/agentgateway/operations"
 	opsstore "bashart/backend/capability/agentgateway/operations/store"
 	identityapi "bashart/backend/capability/identity/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	"bashart/backend/foundation/toolapi"
+	route "bashart/backend/foundation/toolcatalog"
+	agentcontextapi "bashart/backend/foundation/turncontext"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
@@ -251,7 +252,7 @@ func newAgentWorkerTestEnv(t *testing.T, cfg agentWorkerTestConfig) *agentWorker
 	}
 	handler, err := NewAgentWorkerPlatform(AgentWorkerPlatformDeps{
 		ServiceToken: agentWorkerTestServiceToken, DelegationKey: agentWorkerTestDelegationKey, ApprovalKey: agentWorkerTestApprovalKey,
-		Now: func() time.Time { return *clock }, ClockSkew: agentWorkerDefaultClockSkew,
+		Now: func() time.Time { return *clock }, ClockSkew: agentgateway.DefaultClockSkew,
 		Catalog: catalog, Models: models, Owners: owners, ContextProviders: cfg.contextProviders,
 		Journal: journal,
 		VerifyControl: func(ctx context.Context, owner, runID string, control AgentWorkerControlRef) error {
@@ -270,7 +271,7 @@ func newAgentWorkerTestEnv(t *testing.T, cfg agentWorkerTestConfig) *agentWorker
 
 func (e *agentWorkerTestEnv) delegation(owner string) string {
 	e.t.Helper()
-	token, err := agentWorkerSignDelegation([]byte(agentWorkerTestDelegationKey), agentDelegationClaims{
+	token, err := agentgateway.SignDelegation([]byte(agentWorkerTestDelegationKey), agentgateway.DelegationClaims{
 		Sub: owner, Iat: e.clock.Unix(), Exp: e.clock.Add(time.Hour).Unix(),
 	})
 	if err != nil {
@@ -281,9 +282,9 @@ func (e *agentWorkerTestEnv) delegation(owner string) string {
 
 func (e *agentWorkerTestEnv) headers(owner string) map[string]string {
 	headers := map[string]string{
-		"Authorization":             "Bearer " + agentWorkerTestServiceToken,
-		agentWorkerContractHeader:   agentWorkerContractVersion,
-		agentWorkerDelegationHeader: e.delegation(owner),
+		"Authorization":                    "Bearer " + agentWorkerTestServiceToken,
+		agentgateway.ContractVersionHeader: agentgateway.ContractVersion,
+		agentgateway.DelegationHeader:      e.delegation(owner),
 	}
 	return headers
 }
@@ -323,12 +324,12 @@ func (e *agentWorkerTestEnv) invoke(body any) *httptest.ResponseRecorder {
 			owner = raw
 		}
 	}
-	return e.do(agentWorkerPlatformBase+"/tools/invoke", e.headers(owner), body)
+	return e.do(agentgateway.PlatformBasePath+"/tools/invoke", e.headers(owner), body)
 }
 
 func (e *agentWorkerTestEnv) result(owner string, body any) *httptest.ResponseRecorder {
 	e.t.Helper()
-	return e.do(agentWorkerPlatformBase+"/tools/result", e.headers(owner), body)
+	return e.do(agentgateway.PlatformBasePath+"/tools/result", e.headers(owner), body)
 }
 
 func agentWorkerInvokeBody(owner, idemKey, toolName string) map[string]any {
@@ -345,7 +346,7 @@ func agentWorkerInvokeBody(owner, idemKey, toolName string) map[string]any {
 	}
 }
 
-func (e *agentWorkerTestEnv) approvalClaimsFor(body map[string]any) agentApprovalClaims {
+func (e *agentWorkerTestEnv) approvalClaimsFor(body map[string]any) agentgateway.ApprovalClaims {
 	e.t.Helper()
 	owner, _ := body["owner_user_id"].(string)
 	runID, _ := body["run_id"].(string)
@@ -360,16 +361,16 @@ func (e *agentWorkerTestEnv) approvalClaimsFor(body map[string]any) agentApprova
 	if err != nil {
 		e.t.Fatalf("args digest: %v", err)
 	}
-	return agentApprovalClaims{
+	return agentgateway.ApprovalClaims{
 		ApprovalID: "ap_test", OwnerUserID: owner, RunID: runID, OperationID: operationID,
-		Target:       agentApprovalTarget{Type: scopeType, ID: scopeID},
+		Target:       agentgateway.ApprovalTarget{Type: scopeType, ID: scopeID},
 		DefinitionID: "platform.agent", DefinitionVersion: 1,
 		ToolName: toolName, ToolVersion: toolVersion, CallDigest: digest,
 		Iat: e.clock.Unix(), Exp: e.clock.Add(10 * time.Minute).Unix(),
 	}
 }
 
-func (e *agentWorkerTestEnv) signApproval(claims agentApprovalClaims) string {
+func (e *agentWorkerTestEnv) signApproval(claims agentgateway.ApprovalClaims) string {
 	e.t.Helper()
 	if claims.Exp <= 0 {
 		claims.Exp = e.clock.Add(10 * time.Minute).Unix()
@@ -377,7 +378,7 @@ func (e *agentWorkerTestEnv) signApproval(claims agentApprovalClaims) string {
 	if claims.Iat == 0 {
 		claims.Iat = e.clock.Unix()
 	}
-	token, err := agentWorkerSignApproval([]byte(agentWorkerTestApprovalKey), claims)
+	token, err := agentgateway.SignApproval([]byte(agentWorkerTestApprovalKey), claims)
 	if err != nil {
 		e.t.Fatalf("sign approval: %v", err)
 	}
@@ -469,7 +470,7 @@ func assertNoAgentWorkerSecrets(t *testing.T, body string, extras ...string) {
 
 func TestAgentWorkerTools_AuthenticationAndRequestValidation(t *testing.T) {
 	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{})
-	path := agentWorkerPlatformBase + "/tools/invoke"
+	path := agentgateway.PlatformBasePath + "/tools/invoke"
 	body := agentWorkerInvokeBody(agentWorkerTestOwner, "op_auth", "test.tool.read")
 
 	t.Run("missing_service_token", func(t *testing.T) {
@@ -486,19 +487,19 @@ func TestAgentWorkerTools_AuthenticationAndRequestValidation(t *testing.T) {
 	})
 	t.Run("missing_delegation", func(t *testing.T) {
 		headers := env.headers(agentWorkerTestOwner)
-		delete(headers, agentWorkerDelegationHeader)
+		delete(headers, agentgateway.DelegationHeader)
 		rec := env.do(path, headers, body)
 		requireAgentWorkerError(t, rec, http.StatusUnauthorized, "unauthorized")
 	})
 	t.Run("tampered_delegation", func(t *testing.T) {
 		headers := env.headers(agentWorkerTestOwner)
-		headers[agentWorkerDelegationHeader] = headers[agentWorkerDelegationHeader] + "x"
+		headers[agentgateway.DelegationHeader] = headers[agentgateway.DelegationHeader] + "x"
 		rec := env.do(path, headers, body)
 		requireAgentWorkerError(t, rec, http.StatusUnauthorized, "unauthorized")
 	})
 	t.Run("unsupported_contract_version", func(t *testing.T) {
 		headers := env.headers(agentWorkerTestOwner)
-		headers[agentWorkerContractHeader] = "2"
+		headers[agentgateway.ContractVersionHeader] = "2"
 		rec := env.do(path, headers, body)
 		requireAgentWorkerError(t, rec, http.StatusUpgradeRequired, "contract_version_unsupported")
 	})
@@ -638,7 +639,7 @@ func TestAgentWorkerTools_WriteAndByPolicyRequireValidApproval(t *testing.T) {
 	})
 	t.Run("signed_with_wrong_key", func(t *testing.T) {
 		body := agentWorkerInvokeBody(agentWorkerTestOwner, "op_ap_wrongkey", "test.tool.write")
-		wrong, err := agentWorkerSignApproval([]byte("another-approval-key"), env.approvalClaimsFor(body))
+		wrong, err := agentgateway.SignApproval([]byte("another-approval-key"), env.approvalClaimsFor(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -649,21 +650,21 @@ func TestAgentWorkerTools_WriteAndByPolicyRequireValidApproval(t *testing.T) {
 	// Every binding dimension is re-checked against the actual request.
 	bindingCases := []struct {
 		name   string
-		mutate func(*agentApprovalClaims)
+		mutate func(*agentgateway.ApprovalClaims)
 	}{
-		{"wrong_owner", func(c *agentApprovalClaims) { c.OwnerUserID = agentWorkerTestOtherOwner }},
-		{"wrong_run", func(c *agentApprovalClaims) { c.RunID = "run-other" }},
-		{"wrong_operation", func(c *agentApprovalClaims) { c.OperationID = "batch-other:0" }},
-		{"wrong_tool_name", func(c *agentApprovalClaims) { c.ToolName = "test.tool.policy" }},
-		{"wrong_tool_version", func(c *agentApprovalClaims) { c.ToolVersion = 2 }},
-		{"wrong_target_type", func(c *agentApprovalClaims) { c.Target.Type = "drama" }},
-		{"wrong_target_id", func(c *agentApprovalClaims) { c.Target.ID = "asset-other" }},
-		{"wrong_args_digest", func(c *agentApprovalClaims) {
+		{"wrong_owner", func(c *agentgateway.ApprovalClaims) { c.OwnerUserID = agentWorkerTestOtherOwner }},
+		{"wrong_run", func(c *agentgateway.ApprovalClaims) { c.RunID = "run-other" }},
+		{"wrong_operation", func(c *agentgateway.ApprovalClaims) { c.OperationID = "batch-other:0" }},
+		{"wrong_tool_name", func(c *agentgateway.ApprovalClaims) { c.ToolName = "test.tool.policy" }},
+		{"wrong_tool_version", func(c *agentgateway.ApprovalClaims) { c.ToolVersion = 2 }},
+		{"wrong_target_type", func(c *agentgateway.ApprovalClaims) { c.Target.Type = "drama" }},
+		{"wrong_target_id", func(c *agentgateway.ApprovalClaims) { c.Target.ID = "asset-other" }},
+		{"wrong_args_digest", func(c *agentgateway.ApprovalClaims) {
 			other, _ := agentWorkerArgsDigest(json.RawMessage(`{"report_id":"report-other"}`))
 			c.CallDigest = other
 		}},
-		{"wrong_definition_id", func(c *agentApprovalClaims) { c.DefinitionID = "platform.other" }},
-		{"wrong_definition_version", func(c *agentApprovalClaims) { c.DefinitionVersion = 2 }},
+		{"wrong_definition_id", func(c *agentgateway.ApprovalClaims) { c.DefinitionID = "platform.other" }},
+		{"wrong_definition_version", func(c *agentgateway.ApprovalClaims) { c.DefinitionVersion = 2 }},
 	}
 	for _, tc := range bindingCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -750,7 +751,7 @@ func TestAgentWorkerTools_ControlOwnerScopeAndArgGates(t *testing.T) {
 	t.Run("control_verifier_classified_error_preserved", func(t *testing.T) {
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{
 			verifyControl: func(context.Context, string, string, AgentWorkerControlRef) error {
-				return newAgentWorkerError(http.StatusForbidden, "owner_inactive", "owner is not active", false)
+				return agentgateway.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false)
 			},
 		})
 		rec := env.invoke(agentWorkerInvokeBody(agentWorkerTestOwner, "op_ctl_owner", "test.tool.read"))
@@ -1118,10 +1119,10 @@ func TestAgentWorkerTools_ResultLookupIsolationAndShape(t *testing.T) {
 	t.Run("auth_and_owner_checks", func(t *testing.T) {
 		req := map[string]any{"owner_user_id": agentWorkerTestOwner, "run_id": "run-1", "operation_id": "batch-1:0", "idem_key": "op_lookup"}
 		headers := env.headers(agentWorkerTestOwner)
-		delete(headers, agentWorkerDelegationHeader)
-		requireAgentWorkerError(t, env.do(agentWorkerPlatformBase+"/tools/result", headers, req), http.StatusUnauthorized, "unauthorized")
+		delete(headers, agentgateway.DelegationHeader)
+		requireAgentWorkerError(t, env.do(agentgateway.PlatformBasePath+"/tools/result", headers, req), http.StatusUnauthorized, "unauthorized")
 		mismatch := map[string]any{"owner_user_id": agentWorkerTestOwner, "run_id": "run-1", "operation_id": "batch-1:0", "idem_key": "op_lookup"}
-		requireAgentWorkerError(t, env.do(agentWorkerPlatformBase+"/tools/result", env.headers(agentWorkerTestOtherOwner), mismatch), http.StatusForbidden, "forbidden")
+		requireAgentWorkerError(t, env.do(agentgateway.PlatformBasePath+"/tools/result", env.headers(agentWorkerTestOtherOwner), mismatch), http.StatusForbidden, "forbidden")
 		requireAgentWorkerError(t, env.result(agentWorkerTestOwner, map[string]any{"owner_user_id": agentWorkerTestOwner, "idem_key": "op_lookup"}), http.StatusBadRequest, "invalid")
 		requireAgentWorkerError(t, env.result(agentWorkerTestOwner, `{"owner_user_id":"alice","unknown":1}`), http.StatusBadRequest, "invalid")
 	})

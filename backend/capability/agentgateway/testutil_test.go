@@ -184,23 +184,23 @@ func tokenParts(t *testing.T, token string) (tokenHeader, map[string]any, string
 // nodeCheckTrustedRequest simulates the Node worker's v1 checks for a gateway
 // -> Node management request: contract header, user header, valid delegation
 // bound to that user, and no leaked browser credentials.
-func nodeCheckTrustedRequest(r recordedHTTPRequest, key []byte, now time.Time, skew time.Duration) (delegationClaims, error) {
+func nodeCheckTrustedRequest(r recordedHTTPRequest, key []byte, now time.Time, skew time.Duration) (DelegationClaims, error) {
 	if r.header.Get(ContractVersionHeader) != ContractVersion {
-		return delegationClaims{}, errors.New("contract version missing or unsupported")
+		return DelegationClaims{}, errors.New("contract version missing or unsupported")
 	}
 	user := r.header.Get(UserIDHeader)
 	if strings.TrimSpace(user) == "" {
-		return delegationClaims{}, errors.New("user header is missing")
+		return DelegationClaims{}, errors.New("user header is missing")
 	}
-	claims, err := verifyDelegation(r.header.Get(DelegationHeader), key, now, skew)
+	claims, err := VerifyDelegation(r.header.Get(DelegationHeader), key, now, skew)
 	if err != nil {
-		return delegationClaims{}, err
+		return DelegationClaims{}, err
 	}
 	if claims.Sub != user {
-		return delegationClaims{}, errors.New("delegation subject does not match user header")
+		return DelegationClaims{}, errors.New("delegation subject does not match user header")
 	}
 	if r.header.Get("Cookie") != "" || r.header.Get("Authorization") != "" {
-		return delegationClaims{}, errors.New("browser credentials leaked to the node worker")
+		return DelegationClaims{}, errors.New("browser credentials leaked to the node worker")
 	}
 	return claims, nil
 }
