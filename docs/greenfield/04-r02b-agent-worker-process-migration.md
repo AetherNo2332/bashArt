@@ -52,6 +52,8 @@ PostgreSQL（平台权威） + Redis（共享 KV）+ 受控模型/Critique/Drama
 
 V1 关键事实（新边界）：上游调用 2 次、余额差 39、审批 `approve` + 幂等重放、真实 Critique `cancel` 一次、两步各自唯一结算、Go/Node operation key 一致、事件 seq 1..7 且 terminal 最后、Node release succeeded、Go 旧 12 表全 0 行。
 
+E3 真实清理闭环（F1 轮补充，`vm3-f1-e3-v1.log` 2.63s PASS）：V1 完成后以 `SubmitControlLease` 注入与 runID 绑定的在飞 `agent.run` probe Task → 公共 `DELETE /agent/sessions/{sid}` 仅软删保留（`e3SoftDeleteRetained=true`）→ 取消 probe Task → Node 维护 `cleaned=1`，session/messages/runs/events 全 0（`e3CleanupPurged=true`）。V2 另验真实 `/control/inflight` 线协议 true→false。
+
 V2 关键事实：两个独立 Go Platform（共享真实 PG17 + Redis）、两个 Node 副本（共享 Agent PG schema）；holder `node-worker-a` 在审批前被 kill 后 `node-worker-b` 以 epoch/fence 递增接管；survivor 的 `tools/invoke` 响应被丢弃（Go 已执行并记账、Node 回执间隙），Node 经 `tools/result` 取回已成功结果并完成 receipt，上游仍仅 2 次、余额差 39、无二次调用/结算；SSE 断流后以 `Last-Event-ID` 续读严格 `seq > cursor` 且 terminal 收尾；停用所有者后新发送 4xx、Agent 行数不变、上游仍 2 次。
 
 ## 5. 明确边界 / 未决项

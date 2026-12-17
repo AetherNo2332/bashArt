@@ -27,6 +27,7 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
+	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/migrations"
 )
@@ -773,8 +774,75 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 		t.Fatalf("expected exactly one terminal event at the tail: kinds=%v", kinds)
 	}
 
-	t.Logf("R02b V1 evidence: session=%s run=%s steps=%v approval=%s nodeOperation=%s goOperation=%s controlTask=%s modelTasks=%v upstreamCalls=%d balanceDelta=%d eventSeqs=%v eventKinds=%v goAgentRows=0 release=%s/%d",
-		sent.SessionID, runID, stepIDs, approvalID, operationKey, journalKey, controlTaskID, modelTaskIDs, upstreamCalls.Load(), totalActual, seqs, kinds, releaseStatus, releaseAttempt)
+	// E3: real Go Task.InFlight -> Node RunOccupancy -> cleanup. Inject one
+	// active control Task bound to this already-completed Run, then delete the
+	// session through the real public API. All Agent evidence is resolved, so
+	// only the Go Task occupancy keeps the soft-deleted session. Once the probe
+	// Task is canceled, Node maintenance must purge it.
+	ip, err := g.graph.Slice1.Identity.TaskPrincipal(ctx, userID)
+	if err != nil {
+		t.Fatalf("identity principal for E3 probe: %v", err)
+	}
+	caps := make([]string, 0, len(ip.Capabilities))
+	for _, capability := range ip.Capabilities {
+		caps = append(caps, string(capability))
+	}
+	taskPrincipal := taskapi.Principal{
+		UserID: ip.UserID, SessionID: ip.SessionID, OwnerKind: ip.OwnerKind, Actor: ip.Actor,
+		Role: ip.Role, Status: ip.Status, Capabilities: caps, IssuedAt: ip.IssuedAt, ExpiresAt: ip.ExpiresAt,
+	}
+	probeHandle, err := g.graph.Workbench.Task.SubmitControlLease(ctx, taskPrincipal, taskapi.Submission{
+		Target: taskapi.Target{Kind: "agent", ID: userID}, ConsumerKind: "agent",
+		BusinessRef: runID, OperationID: "e3-cleanup-probe", IdempotencyKey: "agent.run:e3-cleanup-probe:" + runID,
+		Intent: taskapi.Intent{Capability: "agent.run", Operation: "run"},
+	})
+	if err != nil || strings.TrimSpace(probeHandle.TaskID) == "" {
+		t.Fatalf("submit E3 occupancy probe task: handle=%+v err=%v", probeHandle, err)
+	}
+	delStatus, delBody := v1JSON(t, client, http.MethodDelete, server.URL+"/agent/sessions/"+sent.SessionID, g.user.Token, nil)
+	if delStatus != http.StatusOK {
+		t.Fatalf("delete session with in-flight Task = %d %s", delStatus, delBody)
+	}
+	var deletedAt sql.NullString
+	if err := agentDBHandle.QueryRowContext(ctx, `SELECT deleted_at FROM agent_sessions WHERE id=? AND user_id=?`, sent.SessionID, userID).Scan(&deletedAt); err != nil {
+		t.Fatalf("E3: soft-deleted session missing while task in-flight: %v", err)
+	}
+	if !deletedAt.Valid || strings.TrimSpace(deletedAt.String) == "" {
+		t.Fatalf("E3: session deleted_at=%v, want soft-deleted marker while in-flight Task retains evidence", deletedAt)
+	}
+	if _, err := g.graph.Workbench.Task.CancelTask(ctx, taskPrincipal, probeHandle.TaskID, "E3 occupancy released"); err != nil {
+		t.Fatalf("cancel E3 probe task: %v", err)
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		var retained int
+		if err := agentDBHandle.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_sessions WHERE id=? AND user_id=?`, sent.SessionID, userID).Scan(&retained); err != nil {
+			t.Fatalf("E3: read session after occupancy release: %v", err)
+		}
+		if retained == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("E3: cleanup did not purge session after Task occupancy released (rows=%d)", retained)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	var retainedMessages, retainedRuns, retainedEvents int
+	if err := agentDBHandle.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_messages WHERE session_id=?`, sent.SessionID).Scan(&retainedMessages); err != nil {
+		t.Fatal(err)
+	}
+	if err := agentDBHandle.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_runs WHERE session_id=?`, sent.SessionID).Scan(&retainedRuns); err != nil {
+		t.Fatal(err)
+	}
+	if err := agentDBHandle.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_run_events WHERE run_id=?`, runID).Scan(&retainedEvents); err != nil {
+		t.Fatal(err)
+	}
+	if retainedMessages != 0 || retainedRuns != 0 || retainedEvents != 0 {
+		t.Fatalf("E3: cleanup left Agent rows messages=%d runs=%d events=%d, want zero", retainedMessages, retainedRuns, retainedEvents)
+	}
+
+	t.Logf("R02b V1 evidence: session=%s run=%s steps=%v approval=%s nodeOperation=%s goOperation=%s controlTask=%s modelTasks=%v upstreamCalls=%d balanceDelta=%d eventSeqs=%v eventKinds=%v goAgentRows=0 release=%s/%d e3ProbeTask=%s e3SoftDeleteRetained=true e3CleanupPurged=true",
+		sent.SessionID, runID, stepIDs, approvalID, operationKey, journalKey, controlTaskID, modelTaskIDs, upstreamCalls.Load(), totalActual, seqs, kinds, releaseStatus, releaseAttempt, probeHandle.TaskID)
 }
 
 func v1WorkerScript(t *testing.T) string {

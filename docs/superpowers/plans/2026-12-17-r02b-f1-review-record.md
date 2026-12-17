@@ -31,7 +31,7 @@
 4. **对称委托密钥**：`BASHART_AGENT_DELEGATION_KEY` 由 Go/Node 共享以验签入站委托；持有 Node 密钥/环境者可伪造任意用户的委托调用 Go 平台。批准凭证密钥仅 Go 持有，Node 不能签批准凭证；部署必须隔离密钥并限制 Node 主机访问。
 5. **计划内交接/撤销屏障**：仅到期接管；无 Go seal/revoke-without-complete 端点；不声称两库瞬时一致撤销。
 6. **Node 旧代码残留**：旧 `runWorker`/`AgentBridge`/`worker/**` 历史合同测试仍保留；`main` 已不选择旧回退；若要求彻底删除 Node 旧协议模块及测试，需另立批（当前 F1 仅按原问题修 main 入口）。
-7. **E3 完整清理链**：真实 `/control/inflight` 线协议与 true/false 已通过 V2 验证；`createPlatformRunOccupancy` 有 fake 适配器测试；B03 cleanup 有 SQLite 证据；但未做“跨进程 Node delete-session → Go task in-flight → 保留 → Task 完成 → 自动清理”端到端 live 用例（B11 模式下的完整 E3 迁移对等验证仍属缺口）。
+7. **E3 完整清理链已补证**：V2 验证真实 `/control/inflight` 线协议 true→false；V1 扩展（`vm3-f1-e3-v1.log`，2.63s）用真实 SQLite/Node/Go 链验证：注入在飞 `agent.run` control probe Task → 公共 DELETE session 后仅软删保留（`e3SoftDeleteRetained=true`）→ `Task.CancelTask` 取消 probe → Node 维护清理 `cleaned=1`，session/messages/runs/events 全 0（`e3CleanupPurged=true`）。该缺口已闭合（probe 直接 `SubmitControlLease` 构造，非调度器领取；调度路径由 V1/V2 正常 run 覆盖）。
 8. **B11 S4**：旧备份不覆盖新数据是流程约束（无自动拒绝守卫）；S0 夹具在 Node schema 上构造；旧 Go 00034–00038 真实数据迁入仅由 `store-migration.test.ts` 覆盖；PG 运行时/迁移角色分离是运维流程，代码只校验同 URL/表前缀，不强制角色权限。
 9. **AgentCore/上下文边界**：context 去重缓存仅进程内存；Snapshot 无 system prompt 字段（每步 enricher 注入）；skills 默认空白名单；工具 description 不进快照；同一未确认 stepId 的 context provider 内容变化会撞 `duplicate_step_mismatch` fail-closed；Live 多轮续聊（跨 Run prior history）未做端到端 live 用例。
 10. **时钟/配置**：`CLOCK_SKEW_MS=0` 被强制回退到默认 5s（仅边界精度）；`cmd/server` 强制要求 4 个 Agent worker env，缺任一项启动失败；`V2` 双副本抢发时可能短暂出现一次 `snapshot build skipped ... recovery_inconsistent`（另一副本未建 Run 窗口，安全跳过、无双写，已观察记录）。
@@ -44,6 +44,7 @@
 - `vm3-f1-ts-all.log`：全量 `dist/test/*.test.js` 283 tests / **282 pass / 1 skip（PG 占位）/ 0 fail**。
 - `vm3-f1-go-fixes.log`：`TestAgentWorkerContractCasesFile|TestAgentWorker|TestNewAgentWorkerPlatform` PASS；v1/v2 live 测试二进制重建成功。
 - `vm3-f1-v1.log`：V1 新边界 2.52s PASS（2 upstream calls、balanceDelta 39、Go 旧 Agent 表 0 行）。
+- `vm3-f1-e3-v1.log`：V1 + E3 闭环 2.63s PASS（`e3ProbeTask=00000000-…44`、`e3SoftDeleteRetained=true`、维护 `cleaned=1`、`e3CleanupPurged=true`，session/messages/runs/events 全 0）。
 - `vm3-f1-v2.log`：V2 扩展 16.93s PASS（holder B→A 接管 epoch/fence 递增；`staleRows=0`、`faultInjected=true`、`inflightBefore=true→after=false`、`resumeIDs=[3 4 5 6 7]` terminal；`revokeApproveStatus=401`、`review2=pending`、`goJournal2=0`、`nodeReceipts2=0`、calls=3；第二次执行出现同一双副本抢发 `recovery_inconsistent` 安全跳过日志）。
 - `vm3-b11-drill-sqlite-2.log`、`vm3-b11-drill-pg-2.log`：S0–S4 复跑均 `ok=true`，S4 仅流程约束/增量 upsert（无硬编码拒绝字段）。
 - `vm3-f1-arch-schema.log`：`go build ./...`、`arch --quiet` **0 findings/no baseline/no exemptions**、离线 `TOOL_SCHEMA.json` 12 工具 `cmp` 字节一致。

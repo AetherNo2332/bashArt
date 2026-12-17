@@ -208,4 +208,5 @@
 - **F4**：Node `main` 完整旧式 worker 配置改退出 2（`legacy /internal-agent worker configuration is retired`），不再静默轮询；`server.test.ts` 新增断言；`runWorker`/旧 bridge 模块仅留作历史合同测试对象（残余边界）。
 - **F5**：Go `VerifyControl` 增 `lease.CancelRequested` → `lease_lost`（与 model-step 一致）；无公开 cancel 端点故无 live 专门用例，列为缺口。
 - **F1 后守卫**：`vm3-f1-arch-schema.log` — `go build ./...`、`arch --quiet` 0 findings/no baseline/no exemptions、离线 12 工具 `cmp` 字节一致。V3 单次说明：`vm3-b14-v3.log` 首次含 contract 相对路径 FAIL + ffmpeg SKIP，分别由 `vm3-b14-contract.log`/`vm3-b14-drama-compose.log` 重跑 PASS，无一次全绿日志。
+- **E3 硬门补证**：V1 扩展 `vm3-f1-e3-v1.log`（2.63s PASS）真实 SQLite/Node/Go 链：`SubmitControlLease` 注入在飞 `agent.run` probe Task → 公共 DELETE 会话仅软删保留（`e3SoftDeleteRetained=true`）→ `CancelTask` 取消 probe → Node 维护 `cleaned=1`、session/messages/runs/events 全 0（`e3CleanupPurged=true`）。此前 E3 端到端 live 缺口关闭；首次尝试用 `SubmitForPrincipal` 被设计拒绝（unbilled control lease 需 `SubmitControlLease`），改调用后通过。
 - **残留清单见 F1 记录 §4**（V2 未验故障点、两 Go 同进程装配、D4 签发前独立比对、对称委托密钥、到期接管/撤销屏障、Node 旧 bridge 残留、E3 跨进程清理 live 缺口、S4 无自动拒绝守卫、AgentCore 缓存/技能/system prompt/多轮续聊 live、时钟/配置、F5 测试缺口、Canvas/CI/D09/生产未执行）；**不宣称完整 S4 已通过**。
