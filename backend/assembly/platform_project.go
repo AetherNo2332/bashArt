@@ -3,6 +3,7 @@ package assembly
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	assetsapi "bashart/backend/capability/assets/api"
 	"bashart/backend/capability/identity"
@@ -98,12 +99,26 @@ func (o *platformProjectOccupancy) Check(ctx context.Context, ownerUserID, proje
 		if err == nil {
 			snapshots, queryErr := o.tasks.InFlight(ctx, taskPrincipalFromIdentity(subject), taskapi.Target{Kind: "project", ID: projectID})
 			if queryErr == nil {
-				if len(snapshots) == 0 {
-					taskSource.State, taskSource.Count, taskSource.Detail = projectapi.OccupancyClear, 0, "no non-terminal task targets this project"
+				running, queued := 0, 0
+				for i := range snapshots {
+					if strings.EqualFold(strings.TrimSpace(snapshots[i].Execution.Status), "queued") {
+						queued++
+					} else {
+						running++
+					}
+				}
+				if running == 0 {
+					taskSource.State, taskSource.Count, taskSource.Detail = projectapi.OccupancyClear, 0, "no running task targets this project"
 				} else {
-					taskSource.State, taskSource.Count, taskSource.Detail = projectapi.OccupancyOccupied, len(snapshots), "non-terminal tasks target this project"
+					taskSource.State, taskSource.Count, taskSource.Detail = projectapi.OccupancyOccupied, running, "running tasks target this project"
+				}
+				if queued == 0 {
+					pendingSource.State, pendingSource.Count, pendingSource.Detail = projectapi.OccupancyClear, 0, "no queued Task is waiting for dispatch"
+				} else {
+					pendingSource.State, pendingSource.Count, pendingSource.Detail = projectapi.OccupancyOccupied, queued, "queued Tasks await dispatch"
 				}
 				report.Sources[0] = taskSource
+				report.Sources[1] = pendingSource
 			}
 		}
 	}

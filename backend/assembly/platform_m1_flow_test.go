@@ -391,7 +391,8 @@ VALUES ('project-inflight-1', 'user', ?, 'project', ?, 'project-test', 'grant-1'
 		t.Fatalf("seed project-targeted queued task: %v", err)
 	}
 	rec = g.request(http.MethodDelete, "/api/projects/"+projectID, g.user.Token, "")
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"project.in_use"`) {
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"project.in_use"`) ||
+		!strings.Contains(rec.Body.String(), "pending_dispatch") {
 		t.Fatalf("delete with in-flight project task = %d %s, want real Task occupancy in_use", rec.Code, rec.Body.String())
 	}
 	if _, err := g.db.ExecContext(ctx, `UPDATE tasks SET status = 'canceled' WHERE id = 'project-inflight-1'`); err != nil {
@@ -400,6 +401,44 @@ VALUES ('project-inflight-1', 'user', ?, 'project', ?, 'project-test', 'grant-1'
 	rec = g.request(http.MethodDelete, "/api/projects/"+projectID, g.user.Token, "")
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"project.occupancy_undecidable"`) {
 		t.Fatalf("delete without Canvas occupancy proof = %d %s, want fail-closed occupancy", rec.Code, rec.Body.String())
+	}
+}
+
+// TestPlatform_ProjectOccupancyReportsDramaRelated proves the Project deletion
+// probe sees a real Drama work bound to the project through the public module
+// APIs, so the in-use answer names the related source instead of guessing clear.
+func TestPlatform_ProjectOccupancyReportsDramaRelated(t *testing.T) {
+	g := newPlatformTestGraph(t)
+	ctx := g.ctx
+	rec := g.request(http.MethodPost, "/api/projects", g.user.Token,
+		`{"name":"M1 Project Related","idempotency_key":"project-related-1"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create project = %d %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Project struct {
+			ID string `json:"id"`
+		} `json:"project"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Project.ID == "" {
+		t.Fatalf("decode project: %v body=%s", err, rec.Body.String())
+	}
+	setting, ok, err := g.graph.Slice1.Policy.Get(ctx, dramaapi.FeatureDramaEnabled)
+	if err != nil || !ok {
+		t.Fatalf("drama.enabled policy: ok=%v err=%v", ok, err)
+	}
+	if _, err := g.graph.Slice1.Policy.Set(ctx, g.admin.UserID, dramaapi.FeatureDramaEnabled, json.RawMessage(`true`), setting.Revision); err != nil {
+		t.Fatalf("enable drama: %v", err)
+	}
+	if _, err := g.graph.Drama.CreateWork(ctx, dramaapi.Caller{UserID: g.user.UserID}, dramaapi.CreateWorkRequest{
+		Title: "Bound to project", Mode: dramaapi.ModeAuto, Concurrency: 2, ProjectID: created.Project.ID,
+	}); err != nil {
+		t.Fatalf("bind Drama work to project: %v", err)
+	}
+	rec = g.request(http.MethodDelete, "/api/projects/"+created.Project.ID, g.user.Token, "")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"project.in_use"`) ||
+		!strings.Contains(rec.Body.String(), "related") {
+		t.Fatalf("delete project with bound Drama work = %d %s, want related in-use", rec.Code, rec.Body.String())
 	}
 }
 
