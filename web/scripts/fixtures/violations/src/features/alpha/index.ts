@@ -7,3 +7,5 @@ export function facadeWithLogic(): number {
 }
 
 export { CanvasPage }
+export { useAlpha } from './hooks/use-alpha'
+export { pureFn } from './model/pure'

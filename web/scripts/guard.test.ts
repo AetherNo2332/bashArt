@@ -20,7 +20,7 @@ describe('架构守卫', () => {
     const result = runGuard()
     expect(result.status, result.stdout + result.stderr).toBe(0)
     expect(result.stdout).toContain('[guard]')
-  })
+  }, 15000)
 
   test('违规夹具逐条报出（自测证明守卫会红）', () => {
     const result = runGuard('scripts/fixtures/violations/src')
@@ -40,6 +40,9 @@ describe('架构守卫', () => {
       'G14',
       'G15',
       'G16',
+      'G19',
+      'G21',
+      'G25',
       'declaration-mirror',
       'no-hardcoded-type',
     ]) {
@@ -85,7 +88,7 @@ describe('架构守卫', () => {
     const real = runGuard()
     expect(real.status, real.stdout + real.stderr).toBe(0)
     expect(real.stdout + real.stderr).not.toContain('declaration-mirror')
-  })
+  }, 15000)
 
   test('declaration-mirror（控件/标签侧）：按字段名分派与 key→文案表即红', () => {
     const fixture = runGuard('scripts/fixtures/violations/src')
@@ -99,7 +102,7 @@ describe('架构守卫', () => {
     const realOutput = real.stdout + real.stderr
     expect(real.status, realOutput).toBe(0)
     expect(realOutput).not.toContain('二次判断字段名')
-  })
+  }, 15000)
 
   test('declaration-mirror（控件/标签侧）：写错就红、删掉即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-decl-'))
@@ -344,6 +347,156 @@ describe('架构守卫', () => {
       )
       result = runGuard(dir)
       expect(result.status, result.stdout + result.stderr).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G19 跨域门面纯度：值导入对方 hook 实现即红，model 纯函数 / type-only 即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g19-'))
+    const alphaIndex = join(dir, 'features', 'alpha', 'index.ts')
+    const alphaHook = join(dir, 'features', 'alpha', 'hooks', 'use-alpha.ts')
+    const alphaModel = join(dir, 'features', 'alpha', 'model', 'pure.ts')
+    const betaFile = join(dir, 'features', 'beta', 'hooks', 'use-cross.ts')
+    try {
+      mkdirSync(dirname(alphaIndex), { recursive: true })
+      mkdirSync(dirname(alphaHook), { recursive: true })
+      mkdirSync(dirname(alphaModel), { recursive: true })
+      mkdirSync(dirname(betaFile), { recursive: true })
+      writeFileSync(alphaHook, 'export function useAlpha(): number { return 1 }\n')
+      writeFileSync(alphaModel, 'export const pureFn = (n: number): number => n + 1\n')
+      writeFileSync(
+        alphaIndex,
+        ["export { useAlpha } from './hooks/use-alpha'", "export { pureFn } from './model/pure'"].join('\n') + '\n',
+      )
+
+      writeFileSync(betaFile, "import { useAlpha } from '@/features/alpha'\nexport const x = useAlpha\n")
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G19')
+      expect(red.stdout + red.stderr).toContain('hooks 层')
+
+      // model 纯函数值导入 → 绿。
+      writeFileSync(betaFile, "import { pureFn } from '@/features/alpha'\nexport const x = pureFn(1)\n")
+      expect(runGuard(dir).status).toBe(0)
+
+      // type-only 导入 → 绿。
+      writeFileSync(betaFile, "import type { PureFn } from '@/features/alpha'\nexport const x: PureFn | null = null\n")
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G21 端口类型纯洁：引别域/服务类型即红，改本域相对路径即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g21-'))
+    const ports = join(dir, 'features', 'gamma', 'model', 'ports.ts')
+    const types = join(dir, 'features', 'gamma', 'model', 'types.ts')
+    try {
+      mkdirSync(dirname(ports), { recursive: true })
+      writeFileSync(types, 'export interface LocalDto { id: string }\n')
+      writeFileSync(
+        ports,
+        "import type { OtherDto } from '@/features/alpha/model/types'\nexport interface GammaPorts { inspect(d: OtherDto): void }\n",
+      )
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G21')
+
+      writeFileSync(
+        ports,
+        "import type { LocalDto } from './types'\nexport interface GammaPorts { inspect(d: LocalDto): void }\n",
+      )
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G25 适配器落点：hooks 直连 services 即红；api 仅 services/api 线合同放行，其它 services 即红', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g25-'))
+    const hooks = join(dir, 'features', 'gamma', 'hooks', 'use-x.ts')
+    const apiOk = join(dir, 'features', 'gamma', 'api', 'adapter.ts')
+    const apiBad = join(dir, 'features', 'gamma', 'api', 'storage-adapter.ts')
+    try {
+      mkdirSync(dirname(hooks), { recursive: true })
+      mkdirSync(dirname(apiOk), { recursive: true })
+      mkdirSync(dirname(apiBad), { recursive: true })
+      writeFileSync(hooks, "import { http } from '@/services/api/http'\nexport const caller = http\n")
+      let result = runGuard(dir)
+      expect(result.status, result.stdout + result.stderr).toBe(1)
+      expect(result.stdout + result.stderr).toContain('G25')
+      expect(result.stdout + result.stderr).toContain('hooks 层直连 services')
+
+      // api 层引 services/api 线合同 → 绿。
+      writeFileSync(hooks, 'export const caller = null\n')
+      writeFileSync(apiOk, "import { http } from '@/services/api/http'\nexport const caller = http\n")
+      result = runGuard(dir)
+      expect(result.status, result.stdout + result.stderr).toBe(0)
+
+      // api 层引非线合同 services（storage）→ 红。
+      writeFileSync(apiBad, "import { store } from '@/services/storage/x'\nexport const caller = store\n")
+      result = runGuard(dir)
+      expect(result.status, result.stdout + result.stderr).toBe(1)
+      expect(result.stdout + result.stderr).toContain('G25')
+      expect(result.stdout + result.stderr).toContain('非线合同 services')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G20/G22a/G22b/G23/G24/G24b/G26/G27：观测项出现且退出 0，删除后消失', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-observe-'))
+    const apiPorts = join(dir, 'features', 'delta', 'api', 'ports.ts')
+    const modelPorts = join(dir, 'features', 'delta', 'model', 'ports.ts')
+    const hook = join(dir, 'features', 'delta', 'hooks', 'use-x.ts')
+    try {
+      mkdirSync(dirname(apiPorts), { recursive: true })
+      mkdirSync(dirname(modelPorts), { recursive: true })
+      mkdirSync(dirname(hook), { recursive: true })
+      writeFileSync(apiPorts, 'export interface DeltaTransport { ping(): Promise<void> }\n')
+      writeFileSync(
+        modelPorts,
+        [
+          'export interface DeltaPorts {',
+          '  available: boolean',
+          '  openVideoWorkbench(): Promise<void>',
+          '  saveDraft(): Promise<boolean>',
+          '  getProfile(): Promise<Profile | null>',
+          '}',
+          'export interface Profile { id: string }',
+        ].join('\n'),
+      )
+      writeFileSync(
+        hook,
+        [
+          "import { useLocation } from 'react-router-dom'",
+          'export function useX() {',
+          '  const loc = useLocation()',
+          '  const clip = navigator.clipboard',
+          '  const dark = document.documentElement.classList.contains("dark")',
+          '  return { loc, clip, dark }',
+          '}',
+        ].join('\n'),
+      )
+
+      const observed = runGuard(dir)
+      expect(observed.status, observed.stdout + observed.stderr).toBe(0)
+      const observedOut = observed.stdout + observed.stderr
+      for (const rule of ['G20', 'G22a', 'G22b', 'G23', 'G24', 'G24b', 'G26', 'G27']) {
+        expect(observedOut, `${rule} should be observed`).toContain(rule)
+      }
+
+      // 清空负例：api/ports.ts 归位删除，端口与 hook 只留干净形态 → 观测消失。
+      rmSync(apiPorts)
+      writeFileSync(modelPorts, 'export interface Profile { id: string }\n')
+      writeFileSync(hook, 'export function useX() { return null }\n')
+      const clean = runGuard(dir)
+      expect(clean.status, clean.stdout + clean.stderr).toBe(0)
+      const cleanOut = clean.stdout + clean.stderr
+      for (const rule of ['G20', 'G22a', 'G22b', 'G23', 'G24', 'G24b', 'G26', 'G27']) {
+        expect(cleanOut, `${rule} should disappear`).not.toContain(rule)
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
