@@ -254,7 +254,7 @@ func newRuntimeControl(t *testing.T, now time.Time) (*StoreControl, *fakeControl
 		t.Fatal(err)
 	}
 	if err := st.SaveRunSnapshot(ctx, "alice", "run_rt",
-		`{"run_id":"run_rt","session_id":"sess_rt","owner_user_id":"alice","model":{"id":"model_a","context_window":8192,"max_output_tokens":512}}`); err != nil {
+		`{"run_id":"run_rt","session_id":"sess_rt","owner_user_id":"alice","model":{"id":"model_a","context_window":8192,"max_output_tokens":512},"tools":[{"name":"critique.report.read","version":1,"input_schema":{"type":"object"},"write":false,"approval":"none"}]}`); err != nil {
 		t.Fatal(err)
 	}
 	expires := now.Add(time.Minute)
