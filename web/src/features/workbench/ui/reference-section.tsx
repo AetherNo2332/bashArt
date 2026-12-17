@@ -43,7 +43,7 @@ export function ReferenceSection({ slots, unavailable, onPick }: ReferenceSectio
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="text-caption font-medium text-fg">{t(labelKey(slot.kind))}</span>
                 {slot.refs.length === 0 ? (
-                  <span className="text-label text-faint">
+                  <span className="text-label text-muted">
                     {t('workbench.reference.emptySlot')}
                   </span>
                 ) : (

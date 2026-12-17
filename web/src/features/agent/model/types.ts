@@ -45,6 +45,8 @@ export interface AgentPanelConfig {
   controls: PanelControls
   extensions: readonly string[]
   docking: PanelDocking
+  /** 输入字数上限（可选；缺省不限制）。 */
+  charLimit?: number
 }
 
 /** 模型能力需求（文本 / 工具调用 / 流式 / 视觉）。 */
@@ -80,6 +82,10 @@ export interface AgentContextUsage {
   remaining: number
   cacheHitRatio: number | null
   breakdown: readonly ContextBreakdown[]
+  /** 读数来源：模型实测 / 本地估算（缺省按 estimate 展示）。 */
+  source?: 'provider' | 'estimate'
+  /** 本轮已完成压缩后的注记（可选）。 */
+  lastCompaction?: string
 }
 
 export type ContextPhase = 'idle' | 'unknown' | 'ok' | 'watch' | 'compress' | 'compacting' | 'stale'
@@ -89,6 +95,16 @@ export interface ApprovalObject {
   opId: string
   label: string
   decision: 'allow' | 'skip' | 'pending'
+  /** 业务操作枚举（用于操作标签与着色；未知值回落 other）。 */
+  operation?: string
+  /** 对象类型小标签（如「文本节点」）。 */
+  nodeTypeLabel?: string
+  /** 字段 / 明细 chip。 */
+  fields?: readonly string[]
+  details?: readonly string[]
+  resultTitle?: string
+  /** 可定位的画布对象 id。 */
+  nodeId?: string
 }
 
 export interface AgentApprovalSnapshot {
@@ -105,6 +121,10 @@ export interface MediaAttachment {
   kind: 'image' | 'video' | 'audio' | 'file'
   label: string
   previewUrl?: string
+  status?: 'uploading' | 'done' | 'failed' | 'missing'
+  progress?: number
+  error?: string
+  retryable?: boolean
 }
 
 export type AgentMessageKind = 'user' | 'assistant' | 'tool' | 'error' | 'system'
@@ -112,20 +132,124 @@ export type AgentMessageKind = 'user' | 'assistant' | 'tool' | 'error' | 'system
 export interface ReasoningEntry {
   id: string
   text: string
+  /** 流式思考中：标题切「正在思考」并播放呼吸动画。 */
+  streaming?: boolean
+}
+
+export type ToolCategory = 'vision' | 'read' | 'info' | 'create' | 'operate' | 'other'
+
+export type ToolCallStatus = 'running' | 'done' | 'failed' | 'noop' | 'rejected' | 'pending'
+
+/** 工具结果里可定位的节点链接。 */
+export interface ToolNodeAction {
+  nodeId: string
+  title: string
+}
+
+/** 自动纠正重试记录。 */
+export interface ToolRetryRecord {
+  attempt: number
+  total: number
+  label: string
 }
 
 export interface ToolCallEntry {
   id: string
   toolName: string
-  status: 'running' | 'done' | 'failed'
+  status: ToolCallStatus
   summary?: string
+  category?: ToolCategory
+  /** 失败时的完整错误文本（超长折叠）。 */
+  error?: string
+  taskId?: string
+  actions?: readonly ToolNodeAction[]
+  retries?: readonly ToolRetryRecord[]
+  /** 是否只读清单类工具（默认只露 1 个节点链接）。 */
+  listed?: boolean
 }
 
 export interface MessageError {
   runId?: string
   diagnostic?: string
   message: string
+  severity?: 'warning' | 'error'
+  retrying?: boolean
+  meta?: string
 }
+
+/** 执行计划步骤（计划条 / 消息内嵌计划共用）。 */
+export type PlanStepState = 'done' | 'doing' | 'pending'
+
+export interface PlanStep {
+  id: string
+  label: string
+  state: PlanStepState
+}
+
+/** 问题 / 快捷选项条目。 */
+export interface ReplyOption {
+  label: string
+  detail?: string
+}
+
+export interface UserQuestion {
+  question: string
+  options: readonly ReplyOption[]
+  allowFreeform?: boolean
+}
+
+/** 记忆更新变更条目。 */
+export interface MemoryChange {
+  kind: 'add' | 'replace' | 'remove'
+  section: 'user' | 'notes'
+  before?: string
+  after?: string
+}
+
+export interface MemoryUpdate {
+  revisionId?: string
+  status: 'pending' | 'applied' | 'undone'
+  summary?: string
+  changes: readonly MemoryChange[]
+}
+
+/** 上下文压缩提示。 */
+export interface CompactionState {
+  status: 'running' | 'done'
+  mode?: 'structured' | 'fallback'
+  text: string
+  meta?: string
+}
+
+/** 批量生成进度条目。 */
+export interface MediaBatchItem {
+  index: number
+  nodeId?: string
+  title: string
+  status: 'pending' | 'submitted' | 'succeeded' | 'failed' | 'cancelled'
+  error?: string
+}
+
+export interface MediaBatch {
+  total: number
+  phase: string
+  items: readonly MediaBatchItem[]
+}
+
+/** 运行状态（头部状态副标题与状态色）。 */
+export type AgentRunStatus =
+  | 'idle'
+  | 'queued'
+  | 'running'
+  | 'waiting_model'
+  | 'waiting_tool'
+  | 'waiting_resource'
+  | 'waiting_approval'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'rejected'
+  | 'compacting'
 
 /** 会话消息（本域唯一消息形状；不做整份文档快照）。 */
 export interface AgentMessage {
@@ -138,6 +262,20 @@ export interface AgentMessage {
   attachments: readonly MediaAttachment[]
   error?: MessageError
   createdAt: number
+  /** 助手消息流式进行中。 */
+  streaming?: boolean
+  /** 弱字段尾注。 */
+  meta?: string
+  /** 插话状态标签。 */
+  interjection?: 'sent' | 'delivered' | 'undelivered' | 'withdrawn'
+  plan?: { steps: readonly PlanStep[]; stopped?: boolean }
+  question?: UserQuestion
+  replyOptions?: readonly ReplyOption[]
+  memoryUpdate?: MemoryUpdate
+  compaction?: CompactionState
+  mediaBatch?: MediaBatch
+  /** 消息级状态（用于头部状态/调试导出）。 */
+  status?: AgentRunStatus
 }
 
 export type SendMode = 'queue' | 'interject'
@@ -150,6 +288,9 @@ export interface AgentQueueEntry {
   text: string
   mode: SendMode
   status: QueueEntryStatus
+  error?: string
+  awaitingQuestion?: boolean
+  dispatching?: boolean
 }
 
 /** 引用选择：节点 / 资产 / @提及 / 技能。 */
@@ -193,6 +334,13 @@ export interface SkillSummary {
   label: string
   description: string
   locked: boolean
+  author?: string
+  version?: string
+  category?: string
+  usageCount?: number
+  source?: 'market' | 'installed' | 'default'
+  selected?: boolean
+  coverUrl?: string
 }
 
 /** 域扩展槽：只传 data/声明，业务域不往统一 UI 塞 JSX。 */
@@ -215,6 +363,8 @@ export interface AgentSessionSummary {
   pinned: boolean
   updatedAt: number
   preview: string
+  lastRunAt?: number
+  createdAt?: number
 }
 
 /** 轨迹统计卡（数据缺口 B-02/B-03）。 */
@@ -222,6 +372,9 @@ export interface AgentTraceStats {
   requests: number
   totalUsed: number
   cacheHitRatio: number | null
+  recentInputTokens?: number
+  recentCacheHitRatio?: number | null
+  recentDelta?: number | null
 }
 
 export interface AgentTraceRow {
@@ -230,4 +383,17 @@ export interface AgentTraceRow {
   used: number
   cached: number
   at: number
+  step?: number
+  phase?: 'after' | 'before'
+  requestId?: string
+  cacheHitRatio?: number | null
+  inputTokens?: number
+  delta?: number | null
+  runId?: string
+  systemTokens?: number
+  toolTokens?: number
+  messageTokens?: number
+  totalBytes?: number
+  envelopeBytes?: number
+  description?: string
 }

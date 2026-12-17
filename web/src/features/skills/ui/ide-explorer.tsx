@@ -83,7 +83,7 @@ export function IdeExplorer(props: IdeExplorerProps) {
   return (
     <aside className="flex h-full shrink-0 flex-col gap-2 border-r border-line bg-sunken p-2" style={{ width }}>
       <div className="flex items-center justify-between px-1">
-        <span className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
+        <span className="text-label uppercase tracking-[var(--ls-caps)] text-muted">
           {t('skills.ide.explorer.title')}
         </span>
         <div className="flex items-center gap-1">
@@ -109,12 +109,12 @@ export function IdeExplorer(props: IdeExplorerProps) {
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tree.length === 0 ? (
-          <p className="px-2 py-3 text-caption text-faint">{t('skills.ide.empty.files')}</p>
+          <p className="px-2 py-3 text-caption text-muted">{t('skills.ide.empty.files')}</p>
         ) : (
           tree.map((node) => <Branch key={node.path} node={node} activePath={activePath} onOpen={onOpen} />)
         )}
       </div>
-      <div className="flex items-center gap-1 px-1 text-faint">
+      <div className="flex items-center gap-1 px-1 text-muted">
         <Folder className="size-3.5" />
         <span className="text-caption">{files.length}</span>
       </div>

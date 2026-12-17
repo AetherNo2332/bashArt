@@ -44,17 +44,17 @@ export function SegmentDialog({ open, onClose, unavailable }: SegmentDialogProps
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="flex flex-col items-center gap-2 rounded-md border border-dashed border-line-subtle bg-sunken px-3 py-6 text-center">
                 <ImageIcon className="text-faint" />
-                <p className="text-caption text-faint">{t('drama.studio.segment.referenceImage')}</p>
+                <p className="text-caption text-muted">{t('drama.studio.segment.referenceImage')}</p>
               </div>
               <div className="flex flex-col items-center gap-2 rounded-md border border-dashed border-line-subtle bg-sunken px-3 py-6 text-center">
                 <Mic className="text-faint" />
-                <p className="text-caption text-faint">{t('drama.studio.segment.voice')}</p>
+                <p className="text-caption text-muted">{t('drama.studio.segment.voice')}</p>
               </div>
             </div>
 
             <div className="flex flex-col gap-1 rounded-md border border-line-subtle p-3">
               <p className="text-caption font-medium text-muted">{t('drama.studio.segment.takes')}</p>
-              <p className="text-caption text-faint">{t('drama.studio.settings.empty')}</p>
+              <p className="text-caption text-muted">{t('drama.studio.settings.empty')}</p>
             </div>
           </div>
 

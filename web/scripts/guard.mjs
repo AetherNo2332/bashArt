@@ -69,6 +69,11 @@
  *  G33 适配器落点复核：真实 HTTP / IO 适配器只允许落在 `app/`、`capabilities/<name>/adapter.ts`、
  *      `services/api/*` 线合同；沿用 G25 / G29 白名单，不另设数量闸门（能力包 adapter 对
  *      `@/foundation/http` 的导入是合法底座依赖，不误伤）。
+ *  G34 禁用态整钮压暗：`disabled:opacity-*` / `data-[disabled]:opacity-*` 且值 ≤ 0.55 即红
+ *      （整元素透明度同时压灰底色与文字，灰底灰字看不清；禁用配色落显式 disabled:bg-* 与 disabled:text-*）。
+ *  G35 低对比配色：同一 className 显式出现的「底 + 字」（含 hover/active/disabled/selected 态继承）
+ *      按 styles.css token 实值算 WCAG 对比度，任一主题 < 4.5:1 即红（只查同框显式组合，不猜继承背景）。
+ *  G36 文字叠透明度：同框出现字号类 + 文字色 + 基础 opacity（0.25–0.75）即红（整层压淡可读文字）。
  *
  * advisory（观测，不判红；存量清零后逐项升硬判）：
  *  G20  端口文件落点：端口声明出现在 `model/ports.ts` 之外（如 `api/ports.ts`）→ 列出文件/行。
@@ -93,6 +98,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { auditStyles, undeclaredTokenRefs, undeclaredRuntimeVars, RUNTIME_STYLE_VARS } from './design-tokens.mjs'
+import { buildVisibilityPalette, checkVisibility } from './visibility-guard.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const webRoot = resolve(here, '..')
@@ -380,13 +386,16 @@ function loadMessageKeys() {
 const messageKeys = loadMessageKeys()
 const files = existsSync(scanRoot) ? walk(scanRoot) : []
 
-/** 设计系统：token 声明表（G11 审计后的并集）+ G15 引用校验用。 */
+/** 设计系统：token 声明表（G11 审计后的并集）+ G15 引用校验 + G34–G36 可见性调色板。 */
 let declaredTokens = new Set()
+let visibilityPalette = null
 if (existsSync(stylesFile)) {
-  const audit = auditStyles(readFileSync(stylesFile, 'utf8'))
+  const stylesSource = readFileSync(stylesFile, 'utf8')
+  const audit = auditStyles(stylesSource)
   for (const problem of audit.problems) report(stylesFile, 0, 'G11', problem.replace(/^G11\s+/, ''))
   declaredTokens = audit.declared
   for (const name of RUNTIME_STYLE_VARS) declaredTokens.add(name)
+  visibilityPalette = buildVisibilityPalette(stylesSource)
 } else {
   report(stylesFile, 0, 'G11', 'styles.css 不存在：设计系统 token 唯一真源缺失')
 }
@@ -738,6 +747,12 @@ for (const file of files) {
       const line = findLine(code, pattern)
       if (line !== -1) {
         report(file, line, 'no-hardcoded-type', `硬编码排版（${label}）：改用 --fs-* / --lh-* token 或语义类 text-body/text-label`)
+      }
+    }
+    // G34–G36 可见性：禁用整钮压暗 / 显式底+字对比度 / 整层 opacity 压字（只看 .tsx className 字符串）。
+    if (visibilityPalette !== null && rel.endsWith('.tsx')) {
+      for (const problem of checkVisibility(code, visibilityPalette)) {
+        report(file, problem.line, problem.rule, problem.message)
       }
     }
   }

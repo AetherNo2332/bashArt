@@ -21,7 +21,7 @@ export function CountStepper({ kind, count, unavailable, onChange }: CountSteppe
         <span className="text-ui font-semibold text-fg">
           {t('workbench.count.label')}
         </span>
-        <span className="text-caption text-faint">
+        <span className="text-caption text-muted">
           {t('workbench.count.max', { max: MAX_COUNT[kind] })}
         </span>
       </div>

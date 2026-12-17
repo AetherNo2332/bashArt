@@ -67,7 +67,7 @@ export function WelcomePage() {
         </section>
 
         <section className={`flex flex-col gap-3 rounded-2xl border p-6 ${LOOK_PREVIEW[look]}`}>
-          <span className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
+          <span className="text-label uppercase tracking-[var(--ls-caps)] text-muted">
             {t('creation.welcome.lookLabel')}
           </span>
           <p className="text-title text-fg">{t('creation.welcome.heroTitle')}</p>
@@ -77,7 +77,7 @@ export function WelcomePage() {
         <section className="flex flex-col gap-3">
           <h2 className="text-heading text-fg">{t('creation.welcome.showcaseTitle')}</h2>
           <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line-subtle bg-sunken px-4 py-8 text-center">
-            <p className="text-caption leading-[var(--lh-body)] text-faint">
+            <p className="text-caption leading-[var(--lh-body)] text-muted">
               {t('creation.welcome.showcaseEmpty')}
             </p>
           </div>
@@ -86,14 +86,14 @@ export function WelcomePage() {
         <section className="flex flex-col gap-3">
           <h2 className="text-heading text-fg">{t('creation.welcome.contributorsTitle')}</h2>
           <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line-subtle bg-sunken px-4 py-8 text-center">
-            <p className="text-caption leading-[var(--lh-body)] text-faint">
+            <p className="text-caption leading-[var(--lh-body)] text-muted">
               {t('creation.welcome.contributorsEmpty')}
             </p>
           </div>
         </section>
       </main>
 
-      <footer className="border-t border-line-subtle px-4 py-6 text-center text-caption text-faint">
+      <footer className="border-t border-line-subtle px-4 py-6 text-center text-caption text-muted">
         {t('creation.footer.tagline')}
       </footer>
     </div>

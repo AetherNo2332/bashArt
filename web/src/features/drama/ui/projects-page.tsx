@@ -51,7 +51,7 @@ export function ProjectsPage({ projectRead, projectCommand, onNavigate }: Projec
           <h1 className="text-title font-semibold text-fg">{t('drama.list.title')}</h1>
           <p className="mt-1 text-ui text-muted">{t('drama.list.subtitle')}</p>
           {!list.readAvailable ? (
-            <p className="mt-1 text-caption text-faint">{t('drama.list.unavailable')}</p>
+            <p className="mt-1 text-caption text-muted">{t('drama.list.unavailable')}</p>
           ) : null}
         </div>
         <div className="flex items-center gap-2">

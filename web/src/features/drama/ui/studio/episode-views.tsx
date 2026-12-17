@@ -34,7 +34,7 @@ export function EpisodeViews({ episode, tab, onTab, onOpenSegment, unavailable }
 
   if (episode === null) {
     return (
-      <div className="flex flex-1 items-center justify-center text-body text-faint">
+      <div className="flex flex-1 items-center justify-center text-body text-muted">
         {t('drama.studio.episode.empty')}
       </div>
     )
@@ -62,13 +62,13 @@ export function EpisodeViews({ episode, tab, onTab, onOpenSegment, unavailable }
           onClick={onOpenSegment}
           className={cn(
             'flex items-center gap-2 rounded-md border border-line-subtle bg-surface px-3 py-2 text-ui text-fg transition-colors',
-            'hover:bg-line-subtle disabled:cursor-not-allowed disabled:opacity-[0.42]',
+            'hover:bg-line-subtle disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:border-line-subtle disabled:hover:bg-control-surface-disabled disabled:hover:text-muted disabled:hover:border-line-subtle',
           )}
         >
           <Clapperboard />
           {t('drama.studio.segment.title')}
         </button>
-        <div className="flex items-center gap-4 text-faint">
+        <div className="flex items-center gap-4 text-muted">
           <span className="inline-flex items-center gap-1 text-caption">
             <ImageIcon />
             {t('drama.studio.segment.referenceImage')}

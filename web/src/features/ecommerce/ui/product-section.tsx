@@ -62,7 +62,7 @@ export function ProductSection(props: {
           {phraseOptions.length > 0 ? (
             phraseGroups(phraseOptions).map((group) => (
               <div key={group.group} className="flex flex-col gap-1.5">
-                <span className="text-label text-faint">
+                <span className="text-label text-muted">
                   {PHRASE_GROUP_KEYS[group.group] ? t(PHRASE_GROUP_KEYS[group.group]!) : group.group}
                 </span>
                 <div className="flex flex-wrap gap-1.5">
@@ -89,7 +89,7 @@ export function ProductSection(props: {
               </div>
             ))
           ) : (
-            <span className="text-caption text-faint">{t('ecommerce.gap.catalog')}</span>
+            <span className="text-caption text-muted">{t('ecommerce.gap.catalog')}</span>
           )}
         </div>
 

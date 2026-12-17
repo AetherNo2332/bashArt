@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ComponentType } from 'react'
+import { type ComponentType } from 'react'
 import { NavLink, Outlet, useMatch } from 'react-router-dom'
 import {
   Blocks,
@@ -12,18 +12,33 @@ import {
   Sparkles,
   Wrench,
 } from 'lucide-react'
+import type { AgentPanelDeclaration } from '@/features/agent'
 import type { MessageKey } from '@/i18n'
 import { useT } from '@/i18n/react'
 import { cn } from '@/shared/ui/cn'
 import { preloadFeature } from '../routes/route-modules'
 import { resolveRouteFeature } from '../routes/route-paths'
+import { AgentPanelMount } from './agent-panel-mount'
 import { ProductControls } from './product-controls'
 
-/** 全局 Agent 面板宿主：无路由，按需懒加载，装配层唯一挂载点。 */
-const AgentPanelHost = lazy(async () => {
-  const module = await import('@/features/agent')
-  return { default: module.AgentPanelHost }
-})
+/** 页面级 agent 声明：非画布页面用平台助手；画布路由绑定当前画布作用域。 */
+const PLATFORM_DECLARATION: AgentPanelDeclaration = {
+  configId: 'platform',
+  businessType: 'platform',
+  definitionId: 'platform.default',
+  scope: { kind: 'platform', id: 'self' },
+  enabled: true,
+}
+
+function canvasDeclaration(canvasId: string): AgentPanelDeclaration {
+  return {
+    configId: 'canvas',
+    businessType: 'canvas',
+    definitionId: 'canvas.default',
+    scope: { kind: 'canvas', id: canvasId },
+    enabled: true,
+  }
+}
 
 interface NavItem {
   to: string
@@ -34,7 +49,7 @@ interface NavItem {
 
 const PRIMARY_NAV: readonly NavItem[] = [
   { to: '/', labelKey: 'app.nav.creation', icon: Sparkles, end: true },
-  { to: '/canvas/demo-canvas', labelKey: 'app.nav.canvas', icon: Frame },
+  { to: '/canvas', labelKey: 'app.nav.canvas', icon: Frame },
   { to: '/assets', labelKey: 'app.nav.assets', icon: Images },
   { to: '/tasks', labelKey: 'app.nav.tasks', icon: ListChecks },
   { to: '/toolbox/image', labelKey: 'app.nav.workbench', icon: Wrench },
@@ -86,15 +101,15 @@ function NavItemLink({ item }: { item: NavItem }) {
  */
 export function AppShell() {
   const t = useT()
-  const isCanvas = useMatch('/canvas/:canvasId') !== null
+  const canvasMatch = useMatch('/canvas/:canvasId')
+  const isCanvas = canvasMatch !== null
+  const declaration = canvasMatch ? canvasDeclaration(canvasMatch.params.canvasId ?? '') : PLATFORM_DECLARATION
 
   if (isCanvas) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-app text-fg">
         <Outlet />
-        <Suspense fallback={null}>
-          <AgentPanelHost />
-        </Suspense>
+        <AgentPanelMount declaration={declaration} />
       </div>
     )
   }
@@ -126,9 +141,7 @@ export function AppShell() {
       <main className="min-w-0 flex-1 overflow-y-auto">
         <Outlet />
       </main>
-      <Suspense fallback={null}>
-        <AgentPanelHost />
-      </Suspense>
+      <AgentPanelMount declaration={declaration} />
     </div>
   )
 }

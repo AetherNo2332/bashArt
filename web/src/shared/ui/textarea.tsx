@@ -18,7 +18,7 @@ export function Textarea({ className, ...rest }: TextareaProps) {
         'leading-[var(--lh-body)] placeholder:text-faint',
         'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
         'hover:bg-control-surface-hover focus:bg-control-surface-active focus:shadow-none focus-visible:outline-none!',
-        'disabled:bg-control-surface-disabled disabled:text-faint disabled:cursor-not-allowed',
+        'disabled:bg-control-surface-disabled disabled:text-muted disabled:cursor-not-allowed',
         className,
       )}
       {...rest}

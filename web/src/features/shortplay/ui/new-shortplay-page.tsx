@@ -107,7 +107,7 @@ export function NewShortplayPage({ ports: propPorts }: NewShortplayPageProps) {
       </div>
 
       <footer className="flex items-center justify-between gap-2">
-        <span className="text-caption text-faint">{t('shortplay.create.submitDisabledHint')}</span>
+        <span className="text-caption text-muted">{t('shortplay.create.submitDisabledHint')}</span>
         <Button
           variant="default"
           disabled={!create.ready || !ports.available || create.busy}

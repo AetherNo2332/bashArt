@@ -53,7 +53,7 @@ export function ProjectCard({ project, onOpen, onDelete }: ProjectCardProps) {
         </div>
 
         <div className="flex items-center justify-between gap-2">
-          <span className="text-caption text-faint">
+          <span className="text-caption text-muted">
             {t('drama.list.card.episodes', { done: project.doneEpisodes, total: project.totalEpisodes })}
           </span>
           {project.draft ? <Tag tone="warning">{t('drama.list.card.draft')}</Tag> : null}

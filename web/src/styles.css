@@ -86,7 +86,6 @@
   --canvas-inset-x: 16px;
   --canvas-inset-y: 16px;
   --canvas-dock-popover-offset: 50px;
-  --canvas-panel-width: min(332px, calc(100vw - 24px));
   --canvas-rail-width: 56px;
   --canvas-rail-inset: 8px;
   --canvas-workspace-panel-width: 320px;
@@ -129,7 +128,8 @@
   --bc-menu-item-h: 36px;
   --btn-icon-gap: 6px;
   --btn-icon-stroke: 1.75;
-  --btn-disabled-opacity: 0.42;
+  /* 禁用按钮改用 control-surface-disabled 底 + fg-muted 字（对齐老项目 control-disabled-bg/fg，opacity:1），
+     不再保留整钮 0.42 压暗（会同时压灰底与字，导致灰底灰字看不清）。 */
 
   /* --- 节点类型色带（主题无关，只在有底色的徽章上用）--- */
   --node-tone-image: oklch(0.75 0.15 75);
@@ -150,7 +150,7 @@
   --bc-overlay: rgb(15 23 42 / 0.45);
   --bc-fg: #111827;
   --bc-fg-muted: #4b5563;
-  --bc-fg-faint: #9ca3af;
+  --bc-fg-faint: #767a82;
   --bc-fg-inverse: #ffffff;
   --bc-line: #e2e4e8;
   --bc-line-subtle: rgb(15 23 42 / 0.06);
@@ -160,15 +160,15 @@
   --bc-accent-active: #404040;
   --bc-accent-fg: #ffffff;
   --bc-accent-soft: rgb(17 17 17 / 0.1);
-  --bc-success: #15803d;
+  --bc-success: #166534;
   --bc-success-soft: rgb(21 128 61 / 0.12);
-  --bc-warning: #b45309;
+  --bc-warning: #92400e;
   --bc-warning-soft: rgb(180 83 9 / 0.14);
-  --bc-danger: #dc2626;
-  --bc-danger-hover: #c81e1e;
-  --bc-danger-active: #b91c1c;
+  --bc-danger: #b91c1c;
+  --bc-danger-hover: #991b1b;
+  --bc-danger-active: #7f1d1d;
   --bc-danger-soft: rgb(220 38 38 / 0.12);
-  --bc-info: #2563eb;
+  --bc-info: #1d4ed8;
   --bc-info-soft: rgb(37 99 235 / 0.12);
   --bc-focus: rgb(17 17 17 / 0.55);
   --bc-shadow-xs: 0 1px 2px rgb(20 20 32 / 0.06);
@@ -244,7 +244,7 @@
   --bc-overlay: rgb(0 0 0 / 0.6);
   --bc-fg: #ededed;
   --bc-fg-muted: #a3a3a3;
-  --bc-fg-faint: #666666;
+  --bc-fg-faint: #8a8a8a;
   --bc-fg-inverse: #131313;
   --bc-line: rgb(255 255 255 / 0.12);
   --bc-line-subtle: rgb(255 255 255 / 0.06);
@@ -566,5 +566,147 @@ select {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* ---------- agent 对话面板动效（对齐老 agent-panel.css 的节奏与名字语义） ---------- */
+@keyframes agent-chat-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes agent-chat-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes agent-caret-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes agent-activity-breathe {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes agent-operation-sheen {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -30% 0;
+  }
+}
+
+@keyframes agent-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes agent-progress-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes agent-ring-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@utility animate-agent-rise {
+  animation: agent-chat-rise var(--motion-dur-base) var(--motion-ease-out) both;
+}
+
+@utility animate-agent-slide-in {
+  animation: agent-chat-slide-in var(--motion-dur-base) var(--motion-ease-out) both;
+}
+
+@utility animate-agent-panel-in {
+  animation: agent-panel-in var(--motion-dur-slow) var(--motion-ease-out) both;
+}
+
+@utility animate-agent-caret {
+  animation: agent-caret-blink calc(var(--motion-dur-base) * 5) steps(1, end) infinite;
+}
+
+@utility animate-agent-breathe {
+  animation: agent-activity-breathe 1.8s var(--motion-ease-in-out) infinite alternate;
+}
+
+@utility animate-agent-sheen {
+  background-image: linear-gradient(
+    90deg,
+    var(--bc-fg-muted) 0%,
+    var(--bc-fg) 50%,
+    var(--bc-fg-muted) 100%
+  );
+  background-size: 220% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: agent-operation-sheen 3.6s linear infinite;
+}
+
+@utility animate-agent-progress {
+  animation: agent-progress-breathe 1.4s var(--motion-ease-in-out) infinite;
+}
+
+@utility animate-agent-ring-spin {
+  animation: agent-ring-spin 1.4s linear infinite;
+}
+
+/* 消息操作条：hover / focus-within 显现，触屏常显（对齐老 agent-message-actions）。 */
+@utility agent-message-actions {
+  opacity: 0;
+  transition: opacity var(--motion-dur-fast) var(--motion-ease-out);
+}
+
+.group\/message:hover .agent-message-actions,
+.group\/message:focus-within .agent-message-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .agent-message-actions {
+    opacity: 1;
   }
 }

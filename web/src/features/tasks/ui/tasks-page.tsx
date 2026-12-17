@@ -16,6 +16,9 @@ import { TaskListRow } from './task-list-row'
 import { MediaSyncModal } from './media-sync-modal'
 import { Toolbar } from './toolbar'
 
+/** 缺省回退端口：模块级单例，保证未注入 ports 时身份稳定（每渲染新建会触发读 hook 的 effect 反复重跑，形成无限重渲染）。 */
+const fallbackPorts = createUnavailableTasksPorts()
+
 export interface TasksPageProps {
   /** 装配层注入的端口；缺省回退未接入占位，页面仍完整渲染筛选 / 分组 / 列表 / 空态 / 弹窗外壳。 */
   ports?: TasksPorts
@@ -24,7 +27,7 @@ export interface TasksPageProps {
 /** 任务中心页面：只做编排，取数 / 写操作经 hooks 与端口，视图不直接摸 IO。 */
 export function TasksPage({ ports: portsProp }: TasksPageProps) {
   const t = useT()
-  const ports = portsProp ?? createUnavailableTasksPorts()
+  const ports = portsProp ?? fallbackPorts
 
   const tasks = useTasks(ports)
   const detail = useTaskDetail(ports)
@@ -64,7 +67,7 @@ export function TasksPage({ ports: portsProp }: TasksPageProps) {
     [actions],
   )
 
-  const openTask = useCallback((task: TaskItem) => detail.open(task.id), [detail])
+  const openTask = useCallback((task: TaskItem) => detail.open(task.id), [detail.open])
   const retryTask = useCallback((task: TaskItem) => retryById(task.id), [retryById])
 
   const filters = tasks.filters
@@ -92,7 +95,7 @@ export function TasksPage({ ports: portsProp }: TasksPageProps) {
         </Button>
       </header>
 
-      {!ports.available ? <p className="text-caption text-faint">{t('tasks.page.gap')}</p> : null}
+      {!ports.available ? <p className="text-caption text-muted">{t('tasks.page.gap')}</p> : null}
 
       <Toolbar
         counts={tasks.counts}

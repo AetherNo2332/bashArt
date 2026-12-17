@@ -16,7 +16,7 @@ export function AssetEmptyState(props: AssetEmptyStateProps): JSX.Element {
       <Icon className="size-10 text-faint" aria-hidden />
       <p className="text-heading font-medium text-fg">{title}</p>
       {body ? <p className="max-w-sm text-ui text-muted">{body}</p> : null}
-      {hint ? <p className="text-caption text-faint">{hint}</p> : null}
+      {hint ? <p className="text-caption text-muted">{hint}</p> : null}
     </div>
   )
 }

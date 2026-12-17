@@ -16,7 +16,7 @@ export function ComposerBlock(props: {
       <div className="flex items-start justify-between gap-2">
         <div className="flex flex-col gap-0.5">
           <h3 className="text-ui font-semibold text-fg">{title}</h3>
-          {hint ? <p className="text-caption text-faint">{hint}</p> : null}
+          {hint ? <p className="text-caption text-muted">{hint}</p> : null}
         </div>
         {action}
       </div>

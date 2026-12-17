@@ -36,14 +36,14 @@ export function ShortplayCard({
       </button>
       <div className="flex items-center justify-between gap-2">
         <Tag>{tagLabel}</Tag>
-        <span className="text-label text-faint">{updatedAtLabel}</span>
+        <span className="text-label text-muted">{updatedAtLabel}</span>
       </div>
       <button
         type="button"
         aria-label={deleteLabel}
         disabled={!available}
         onClick={() => onDelete(project.id)}
-        className="absolute right-3 top-3 inline-flex h-control-sm w-control-sm items-center justify-center rounded-md text-danger opacity-100 transition-colors hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-[0.42] sm:opacity-0 sm:group-hover:opacity-100"
+        className="absolute right-3 top-3 inline-flex h-control-sm w-control-sm items-center justify-center rounded-md text-danger opacity-100 transition-colors hover:bg-danger-soft disabled:cursor-not-allowed disabled:border-line-subtle disabled:bg-control-surface-disabled disabled:text-muted disabled:hover:bg-control-surface-disabled disabled:hover:text-muted sm:opacity-0 sm:group-hover:opacity-100"
       >
         <Trash2 className="size-4" aria-hidden />
       </button>

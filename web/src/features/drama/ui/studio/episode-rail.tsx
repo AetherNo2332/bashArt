@@ -43,7 +43,7 @@ export function EpisodeRail({
 
       <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
         {episodes.length === 0 ? (
-          <p className="px-2 py-4 text-caption text-faint">{t('drama.studio.episode.empty')}</p>
+          <p className="px-2 py-4 text-caption text-muted">{t('drama.studio.episode.empty')}</p>
         ) : (
           episodes.map((episode) => (
             <button
@@ -53,7 +53,7 @@ export function EpisodeRail({
               onClick={() => onSelect(episode.id)}
               className={cn(
                 'flex flex-col gap-1.5 rounded-md border border-transparent px-3 py-2 text-left transition-colors',
-                'hover:bg-line-subtle disabled:cursor-not-allowed disabled:opacity-[0.42]',
+                'hover:bg-line-subtle disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted',
                 episode.id === activeId && 'bg-control-selected-bg',
               )}
             >
@@ -61,7 +61,7 @@ export function EpisodeRail({
                 <span className="truncate text-body font-medium text-fg">{episode.title}</span>
                 <StagePips episode={episode} />
               </span>
-              <span className="text-label text-faint">
+              <span className="text-label text-muted">
                 {t('drama.studio.episode.numberLabel', { number: episode.number })}
               </span>
             </button>

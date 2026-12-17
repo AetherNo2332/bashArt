@@ -91,7 +91,7 @@ export function WorkbenchGallery({
               onCancel={onCancel}
             />
           ))}
-          <span className="pt-2 text-center text-caption text-faint">
+          <span className="pt-2 text-center text-caption text-muted">
             {t('workbench.gallery.moreRecordsHint')}
           </span>
         </div>
@@ -145,7 +145,7 @@ function BatchCard({ batch, unavailable, onOpenOutput, onRetry, onCancel }: Batc
       </div>
 
       {batch.outputs.length === 0 ? (
-        <div className="flex h-24 items-center justify-center rounded-md bg-sunken text-caption text-faint">
+        <div className="flex h-24 items-center justify-center rounded-md bg-sunken text-caption text-muted">
           {batch.status}
         </div>
       ) : (
@@ -155,7 +155,7 @@ function BatchCard({ batch, unavailable, onOpenOutput, onRetry, onCancel }: Batc
               key={output.id}
               type="button"
               onClick={() => onOpenOutput(output)}
-              className="flex aspect-square items-center justify-center rounded-md bg-sunken text-caption text-faint transition-colors hover:bg-line-subtle"
+              className="flex aspect-square items-center justify-center rounded-md bg-sunken text-caption text-muted transition-colors hover:bg-line-subtle"
             >
               <Download />
             </button>

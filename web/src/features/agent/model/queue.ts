@@ -67,3 +67,13 @@ export function queuePendingCount(entries: readonly AgentQueueEntry[]): number {
 export function defaultEntryMode(defaultMode: SendMode): SendMode {
   return defaultMode
 }
+
+/** 头部是否可见：多条目、暂停中或存在等待回答条目。 */
+export function queueShowsHeader(entries: readonly AgentQueueEntry[], paused: boolean): boolean {
+  return entries.length > 1 || paused || entries.some((entry) => entry.awaitingQuestion)
+}
+
+/** 条目是否处于忙碌（派发中 / 发送中），操作钮应禁用。 */
+export function queueEntryBusy(entry: AgentQueueEntry): boolean {
+  return entry.dispatching === true || entry.status === 'sending'
+}

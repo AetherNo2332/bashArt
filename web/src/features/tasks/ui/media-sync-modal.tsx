@@ -56,7 +56,7 @@ export function MediaSyncModal({ ports, taskId, onClose }: MediaSyncModalProps) 
               ) : (
                 <Tag tone="success">{t('tasks.sync.cloudCopy')}</Tag>
               )}
-              <span className="text-caption text-faint">{t('tasks.sync.estimate')}</span>
+              <span className="text-caption text-muted">{t('tasks.sync.estimate')}</span>
             </div>
 
             <ul className="flex flex-col gap-2">
@@ -79,7 +79,7 @@ export function MediaSyncModal({ ports, taskId, onClose }: MediaSyncModalProps) 
             </ul>
 
             {!ports.available ? (
-              <p className="text-caption text-faint">{t('tasks.sync.gap')}</p>
+              <p className="text-caption text-muted">{t('tasks.sync.gap')}</p>
             ) : null}
           </div>
 

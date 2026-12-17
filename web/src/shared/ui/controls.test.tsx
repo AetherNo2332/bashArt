@@ -68,7 +68,8 @@ describe('Button 外观档', () => {
     expect(buttons[3]?.className).toContain('bg-danger-hover')
     expect(buttons[3]?.className).toContain('h-[42px]')
     for (const button of buttons) {
-      expect(button.className).toContain('disabled:opacity-[0.42]')
+      expect(button.className).not.toContain('disabled:opacity-[0.42]')
+      expect(button.className).toContain('disabled:text-muted')
       expect(button.className).toContain('ease-out-soft')
     }
     await view.cleanup()

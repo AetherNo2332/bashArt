@@ -60,11 +60,11 @@ export function AssetDrawer(props: AssetDrawerProps) {
             <ShieldCheck className="size-4" />
             {t('assets.drawer.arkSection')}
           </div>
-          <p className="text-caption text-faint">{t('assets.drawer.arkGap')}</p>
+          <p className="text-caption text-muted">{t('assets.drawer.arkGap')}</p>
         </section>
 
         <section className="flex flex-col gap-2">
-          <p className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
+          <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">
             {t('assets.drawer.facts')}
           </p>
           {facts.length > 0 ? (
@@ -74,12 +74,12 @@ export function AssetDrawer(props: AssetDrawerProps) {
               ))}
             </ul>
           ) : (
-            <p className="text-caption text-faint">{t('assets.drawer.previewUnavailable')}</p>
+            <p className="text-caption text-muted">{t('assets.drawer.previewUnavailable')}</p>
           )}
         </section>
 
         <section className="flex flex-col gap-1">
-          <p className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
+          <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">
             {t('assets.drawer.project')}
           </p>
           <p className="text-ui text-muted">{asset.source || '—'}</p>
@@ -94,7 +94,7 @@ export function AssetDrawer(props: AssetDrawerProps) {
             {t('assets.drawer.download')}
           </Button>
         </footer>
-        {loading ? <p className="text-caption text-faint">{t('assets.common.loading')}</p> : null}
+        {loading ? <p className="text-caption text-muted">{t('assets.common.loading')}</p> : null}
       </aside>
     </>
   )

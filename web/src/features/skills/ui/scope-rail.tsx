@@ -38,7 +38,7 @@ export function ScopeRail(props: ScopeRailProps) {
             )}
           >
             <span className="min-w-0 flex-1 truncate text-left">{t(SCOPE_LABEL_KEY[scope] as MessageKey)}</span>
-            <span className="text-caption text-faint">{t('skills.scope.count', { count: props.counts[scope] })}</span>
+            <span className="text-caption text-muted">{t('skills.scope.count', { count: props.counts[scope] })}</span>
           </button>
         )
       })}

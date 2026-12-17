@@ -72,7 +72,7 @@ export function GallerySection(props: {
                 key={output.id}
                 className="flex flex-col gap-1.5 rounded-lg border border-line-subtle bg-surface p-3"
               >
-                <div className="flex aspect-[4/3] items-center justify-center rounded-md bg-sunken text-faint">
+                <div className="flex aspect-[4/3] items-center justify-center rounded-md bg-sunken text-muted">
                   {t('ecommerce.gallery.progress')}
                 </div>
                 <Tag tone={outputStatusTone(output.status)}>{t(FILTER_KEYS[output.status]!)}</Tag>

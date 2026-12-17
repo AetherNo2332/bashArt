@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { isUnavailableTransport } from '../api/unavailable-ports'
 import type { ApprovalDecision, AgentPorts } from '../api/ports'
 import type { AgentPanelAdapter } from '../model/adapters/types'
@@ -35,6 +35,10 @@ export interface AgentConversationActions {
   setSendMode: (mode: SendMode) => void
   canSubmit: boolean
   connected: boolean
+  sending: boolean
+  running: boolean
+  stopping: boolean
+  stopRun: () => void
   send: (mode: SendMode) => void
 
   queue: Store['queue']
@@ -96,6 +100,17 @@ export function useAgentConversation(args: {
   const connected = !isUnavailableTransport(args.ports.transport)
   const idRef = useRef(0)
   const nextId = () => `entry-${++idRef.current}`
+  const [sending, setSending] = useState(false)
+  const [stopping, setStopping] = useState(false)
+
+  const running = messages.some((message) => message.streaming)
+
+  const stopRun = () => {
+    // 取消运行合同缺口 B-06：端口未接，动作空转；仅重置本地停止态。
+    if (!connected) return
+    setStopping(true)
+    queueMicrotask(() => setStopping(false))
+  }
 
   const send = (mode: SendMode) => {
     if (!connected || !canSubmitText(draft)) return
@@ -109,6 +124,7 @@ export function useAgentConversation(args: {
     }
     const request = args.adapter?.buildRequest(selection, capabilities)
     if (!request) return
+    setSending(true)
     args.ports.transport
       .sendMessage(sessionId, request)
       .then((receipt) => {
@@ -117,6 +133,7 @@ export function useAgentConversation(args: {
       .catch(() => {
         // 提交失败回执由后续批次接入；当前端口未接，动作本就 disabled。
       })
+      .finally(() => setSending(false))
     setDraft('')
   }
 
@@ -156,6 +173,10 @@ export function useAgentConversation(args: {
     setSendMode,
     canSubmit: canSubmitText(draft),
     connected,
+    sending,
+    running,
+    stopping,
+    stopRun,
     send,
     queue,
     queuePaused,

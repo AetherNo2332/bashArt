@@ -10,7 +10,7 @@ import {
   RegisterRoute,
   ShareCanvasRoute,
 } from './routes/auth-scene-route'
-import { CanvasRoute } from './routes/canvas-route'
+import { CanvasLibraryRoute, CanvasRoute } from './routes/canvas-route'
 import {
   CreationHomeRoute,
   CreationSessionRoute,
@@ -47,6 +47,7 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <CreationHomeRoute />, handle: { feature: 'creation' } },
       { path: 'create', element: <CreationSessionRoute />, handle: { feature: 'creation' } },
+      { path: 'canvas', element: <CanvasLibraryRoute />, handle: { feature: 'canvas' } },
       { path: 'canvas/:canvasId', element: <CanvasRoute />, handle: { feature: 'canvas' } },
       { path: 'assets', element: <AssetsRoute />, handle: { feature: 'assets' } },
       { path: 'plugins/eagle', element: <EagleSourceRoute />, handle: { feature: 'assets' } },

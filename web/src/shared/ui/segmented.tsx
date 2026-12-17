@@ -65,7 +65,7 @@ export function Segmented<T extends string = string>({
               'inline-flex h-full select-none items-center justify-center whitespace-nowrap rounded-md px-3 text-ui text-muted',
               'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:text-fg',
               'data-[selected=true]:bg-control-selected-bg data-[selected=true]:text-fg',
-              'disabled:cursor-not-allowed disabled:opacity-[0.42]',
+              'disabled:cursor-not-allowed disabled:text-muted disabled:hover:text-muted',
             )}
           >
             {option.label}

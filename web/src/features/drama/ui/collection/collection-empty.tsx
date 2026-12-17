@@ -56,7 +56,7 @@ export function CollectionEmpty({ disabled, onPaste, onUpload }: CollectionEmpty
               <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-control-surface text-muted">
                 <step.icon />
               </span>
-              <span className="text-caption font-medium text-faint">{index + 1}</span>
+              <span className="text-caption font-medium text-muted">{index + 1}</span>
             </div>
             <p className="text-ui font-medium text-fg">{t(step.titleKey)}</p>
             <p className="text-caption leading-[var(--lh-body)] text-muted">{t(step.descKey)}</p>
@@ -64,7 +64,7 @@ export function CollectionEmpty({ disabled, onPaste, onUpload }: CollectionEmpty
         ))}
       </div>
 
-      <p className="text-center text-caption text-faint">{t('drama.list.empty.hint')}</p>
+      <p className="text-center text-caption text-muted">{t('drama.list.empty.hint')}</p>
     </div>
   )
 }

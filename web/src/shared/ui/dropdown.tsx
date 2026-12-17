@@ -57,7 +57,7 @@ export function DropdownItem(props: {
       className={cn(
         'flex min-h-9 cursor-default select-none items-center gap-2 rounded-md px-3 py-2 text-ui outline-none',
         'data-[highlighted]:bg-line-subtle data-[selected=true]:bg-control-selected-bg',
-        'data-[disabled]:cursor-not-allowed data-[disabled]:opacity-[0.42]',
+        'data-[disabled]:cursor-not-allowed data-[disabled]:text-muted!',
         props.destructive ? 'text-danger' : 'text-fg',
       )}
     >
@@ -71,7 +71,7 @@ export function DropdownItem(props: {
 
 export function DropdownLabel({ children }: { children: ReactNode }) {
   return (
-    <DropdownPrimitive.Label className="px-3 py-2 text-label uppercase tracking-[var(--ls-caps)] text-faint">
+    <DropdownPrimitive.Label className="px-3 py-2 text-label uppercase tracking-[var(--ls-caps)] text-muted">
       {children}
     </DropdownPrimitive.Label>
   )

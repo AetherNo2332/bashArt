@@ -9,7 +9,7 @@ export function HomeFooter() {
   const t = useT()
   return (
     <footer className="flex flex-col items-center gap-3 border-t border-line-subtle px-6 py-6">
-      <p className="text-caption text-faint">{t('creation.footer.tagline')}</p>
+      <p className="text-caption text-muted">{t('creation.footer.tagline')}</p>
       <div className="flex items-center gap-2">
         <Button variant="ghost" size="sm" disabled>
           {t('creation.footer.docs')}

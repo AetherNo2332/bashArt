@@ -138,7 +138,7 @@ export function AssetFormModal(props: AssetFormModalProps) {
             </div>
 
             <div className="flex flex-col gap-3">
-              <p className="text-label uppercase tracking-[var(--ls-caps)] text-faint">{t('assets.form.preview')}</p>
+              <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">{t('assets.form.preview')}</p>
               <div className="flex h-40 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong bg-sunken p-3 text-center">
                 <Upload className="size-6 text-faint" aria-hidden />
                 <span className="text-caption text-muted">{t('assets.form.uploadArea')}</span>
@@ -149,7 +149,7 @@ export function AssetFormModal(props: AssetFormModalProps) {
                   <div className="h-full w-0 bg-accent" />
                 </div>
               </div>
-              {!available ? <p className="text-caption text-faint">{t('assets.form.gap')}</p> : null}
+              {!available ? <p className="text-caption text-muted">{t('assets.form.gap')}</p> : null}
             </div>
           </div>
 

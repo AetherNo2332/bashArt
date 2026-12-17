@@ -91,7 +91,7 @@ export function PluginSettingsModal(props: PluginSettingsModalProps) {
 
           <div className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto px-4 py-3">
             {fields.length === 0 ? (
-              <p className="text-caption text-faint">{t('skills.plugins.settings.unavailable')}</p>
+              <p className="text-caption text-muted">{t('skills.plugins.settings.unavailable')}</p>
             ) : (
               fields.map((field) => (
                 <label key={field.key} className="flex flex-col gap-1.5">
@@ -105,7 +105,7 @@ export function PluginSettingsModal(props: PluginSettingsModalProps) {
                     disabled={unavailable}
                     onPatch={(next) => onPatch(field.key, next)}
                   />
-                  {field.help ? <span className="text-caption text-faint">{field.help}</span> : null}
+                  {field.help ? <span className="text-caption text-muted">{field.help}</span> : null}
                 </label>
               ))
             )}

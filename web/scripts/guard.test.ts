@@ -656,4 +656,54 @@ describe('架构守卫', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  test('G34–G36 可见性：禁用整钮 opacity / 灰底灰字 / 文字叠 opacity 即红，显式禁用配色即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g34-'))
+    const file = join(dir, 'features', 'agent', 'ui', 'bad-visibility.tsx')
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(
+        file,
+        [
+          'export function Bad() {',
+          '  return (',
+          '    <div>',
+          `      <button className="rounded-md bg-control-surface-disabled text-ui text-muted disabled:opacity-50">x</button>`,
+          `      <span className="bg-line-subtle px-2 text-label text-faint">y</span>`,
+          `      <span className="text-label opacity-50 text-muted">z</span>`,
+          '    </div>',
+          '  )',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const red = runGuard(dir)
+      const out = red.stdout + red.stderr
+      expect(red.status, out).toBe(1)
+      for (const rule of ['G34', 'G35', 'G36']) {
+        expect(out, `${rule} should be reported`).toContain(rule)
+      }
+
+      // 改成显式禁用配色 + 高对比语义文字色 + 去整层 opacity → 绿。
+      writeFileSync(
+        file,
+        [
+          'export function Good() {',
+          '  return (',
+          '    <div>',
+          `      <button className="rounded-md disabled:bg-control-surface-disabled disabled:text-muted">x</button>`,
+          `      <span className="bg-line-subtle px-2 text-label text-muted">y</span>`,
+          `      <span className="text-label text-muted">z</span>`,
+          '    </div>',
+          '  )',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const green = runGuard(dir)
+      expect(green.status, green.stdout + green.stderr).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

@@ -96,7 +96,7 @@ export function ReferralPage({ ports }: { ports?: AccountPorts }) {
             onValueChange={switchKind}
             aria-label={t('account.referral.tab.label')}
           />
-          <span className="text-caption text-faint">
+          <span className="text-caption text-muted">
             {t('account.referral.total', { total })}
           </span>
         </div>
@@ -112,7 +112,7 @@ export function ReferralPage({ ports }: { ports?: AccountPorts }) {
               >
                 <span className="min-w-0 flex-1 truncate text-ui text-fg">{record.description}</span>
                 <span className="shrink-0 text-ui text-muted">{formatMoney(record.amount)}</span>
-                <span className="shrink-0 text-caption text-faint">
+                <span className="shrink-0 text-caption text-muted">
                   {formatRecordTime(record.createdAt)}
                 </span>
               </li>
@@ -129,7 +129,7 @@ export function ReferralPage({ ports }: { ports?: AccountPorts }) {
           >
             {t('account.referral.page.prev')}
           </Button>
-          <span className="text-caption text-faint">
+          <span className="text-caption text-muted">
             {t('account.referral.pageIndicator', { page, count: pageCount })}
           </span>
           <Button

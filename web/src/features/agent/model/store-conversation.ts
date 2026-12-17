@@ -1,4 +1,5 @@
 import type { StateCreator } from 'zustand'
+import { DEFAULT_REASONING_LEVEL } from './reasoning-options'
 import type {
   AgentApprovalSnapshot,
   AgentMessage,
@@ -59,7 +60,7 @@ export const createConversationSlice: StateCreator<
   approval: null,
   expandedReasoning: [],
   modelId: undefined,
-  reasoningLevel: 'balanced',
+  reasoningLevel: DEFAULT_REASONING_LEVEL,
   permissionMode: 'request_approval',
   skillIds: [],
 

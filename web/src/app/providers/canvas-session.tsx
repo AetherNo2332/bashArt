@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import type {
   CanvasFileSink,
+  CanvasLibraryPorts,
   CanvasProjectionStore,
   CanvasSessionPorts,
   CanvasTransport,
@@ -84,9 +85,15 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
     void (async () => {
       try {
         let transport: CanvasTransport
+        let library: CanvasLibraryPorts | undefined
         if (import.meta.env.DEV && import.meta.env.VITE_CANVAS_BACKEND !== 'http') {
-          const { createFakeCanvasTransport } = await import('@/app/mock/canvas-fake')
+          const [{ createFakeCanvasTransport }, { createFakeCanvasLibraryPorts }] = await Promise.all([
+            import('@/app/mock/canvas-fake'),
+            import('@/app/mock/canvas-library-fake'),
+          ])
           transport = createFakeCanvasTransport()
+          // 列表与编辑器复用同一个 transport 实例，nodeCount 与 fake 画布同源。
+          library = createFakeCanvasLibraryPorts(transport, 'local-account')
         } else {
           const { createCanvasHttpTransport } = await import('@/features/canvas')
           transport = createCanvasHttpTransport({
@@ -104,6 +111,7 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
           files: createFileSink(device),
           viewportPreference: createViewportPreferenceStore(),
           accountScope: 'local-account',
+          ...(library ? { library } : {}),
         })
       } catch (cause) {
         if (!alive) return

@@ -66,7 +66,7 @@ export function FilterRail(props: FilterRailProps) {
               activeKind === null
                 ? 'border-line bg-control-selected-bg text-fg'
                 : 'border-line text-muted hover:bg-line-subtle',
-              'disabled:cursor-not-allowed disabled:opacity-[0.42]',
+              'disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:border-line-subtle disabled:hover:bg-control-surface-disabled disabled:hover:text-muted disabled:hover:border-line-subtle disabled:active:bg-control-surface-disabled disabled:active:text-muted disabled:active:border-line-subtle',
             )}
           >
             {t('assets.filter.allTypes')}
@@ -83,7 +83,7 @@ export function FilterRail(props: FilterRailProps) {
                 activeKind === kind
                   ? 'border-line bg-control-selected-bg text-fg'
                   : 'border-line text-muted hover:bg-line-subtle',
-                'disabled:cursor-not-allowed disabled:opacity-[0.42]',
+                'disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:border-line-subtle disabled:hover:bg-control-surface-disabled disabled:hover:text-muted disabled:hover:border-line-subtle disabled:active:bg-control-surface-disabled disabled:active:text-muted disabled:active:border-line-subtle',
               )}
             >
               {t(ASSET_LABEL_KEYS.kind[kind])}
@@ -130,7 +130,7 @@ export function FilterRail(props: FilterRailProps) {
                 >
                   {active ? <FolderOpen className="size-4 shrink-0" /> : <Folder className="size-4 shrink-0" />}
                   <span className="min-w-0 flex-1 truncate">{folder.name}</span>
-                  <span className="shrink-0 text-label text-faint">{folder.count}</span>
+                  <span className="shrink-0 text-label text-muted">{folder.count}</span>
                 </button>
                 <Dropdown
                   trigger={
@@ -138,7 +138,7 @@ export function FilterRail(props: FilterRailProps) {
                       type="button"
                       aria-label={t('assets.filter.renameFolder')}
                       disabled={!available}
-                      className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-line-subtle disabled:cursor-not-allowed disabled:opacity-[0.42]"
+                      className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-line-subtle disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted disabled:active:bg-transparent"
                     >
                       <MoreHorizontal />
                     </button>
@@ -170,7 +170,7 @@ export function FilterRail(props: FilterRailProps) {
               trashed
                 ? 'border-warning-soft bg-warning-soft font-semibold text-warning'
                 : 'border-line text-muted hover:bg-line-subtle',
-              'disabled:cursor-not-allowed disabled:opacity-[0.42]',
+              'disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:border-line-subtle disabled:hover:bg-control-surface-disabled disabled:hover:text-muted disabled:hover:border-line-subtle disabled:active:bg-control-surface-disabled disabled:active:text-muted disabled:active:border-line-subtle',
             )}
           >
             <Trash2 className="size-4 shrink-0" />
@@ -180,7 +180,7 @@ export function FilterRail(props: FilterRailProps) {
             {t('assets.trash.clearAll')}
           </Button>
         </div>
-        <p className="mt-2 px-1 text-caption text-faint">{t('assets.filter.retentionHint')}</p>
+        <p className="mt-2 px-1 text-caption text-muted">{t('assets.filter.retentionHint')}</p>
       </section>
     </aside>
   )

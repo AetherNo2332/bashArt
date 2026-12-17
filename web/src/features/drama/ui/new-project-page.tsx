@@ -42,7 +42,7 @@ export function NewProjectPage({
       <header className="flex flex-col gap-1">
         <h1 className="text-title font-semibold text-fg">{t('drama.create.title')}</h1>
         {!draft.commandAvailable ? (
-          <p className="text-caption text-faint">{t('drama.list.unavailable')}</p>
+          <p className="text-caption text-muted">{t('drama.list.unavailable')}</p>
         ) : null}
       </header>
 

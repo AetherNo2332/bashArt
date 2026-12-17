@@ -25,7 +25,7 @@ export function InboxPanel({ inbox, unavailable }: InboxPanelProps) {
 
   if (inbox.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center text-body text-faint">
+      <div className="flex flex-1 items-center justify-center text-body text-muted">
         {t('drama.studio.inbox.empty')}
       </div>
     )
@@ -45,7 +45,7 @@ export function InboxPanel({ inbox, unavailable }: InboxPanelProps) {
                 {t(INBOX_KEYS[item.kind])}
               </Tag>
               <span className="truncate text-body font-medium text-fg">{item.message}</span>
-              <span className="shrink-0 text-caption text-faint">{item.episodeId}</span>
+              <span className="shrink-0 text-caption text-muted">{item.episodeId}</span>
             </div>
             <Button variant="ghost" size="sm" disabled={unavailable}>
               {t('drama.studio.inbox.retry')}

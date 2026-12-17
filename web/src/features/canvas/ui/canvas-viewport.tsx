@@ -93,7 +93,6 @@ export function CanvasViewport(props: {
         'relative h-full w-full select-none overflow-hidden bg-canvas touch-none',
         cursor,
       )}
-      onWheel={viewport.onWheel}
       onPointerDown={onPointerDown}
       onPointerMove={viewport.onPointerMovePan}
       onPointerUp={viewport.onPointerUpPan}

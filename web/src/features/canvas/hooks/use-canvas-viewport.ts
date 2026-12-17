@@ -27,6 +27,8 @@ import { useFrameScheduler } from './use-frame-scheduler'
  *   `use-viewport-surface` 写 DOM；本 hook **不订阅 committed pose**（不把视口位姿引回页面
  *   React 树），需要提交位姿的叶子组件用 `useViewportCommitted(controller, selector)` 按需订阅；
  * - 滚轮手势：首个 wheel `beginGesture('wheel')`，尾随 120ms 静置 `endGesture()`；
+ *   监听以原生 `addEventListener('wheel', handler, { passive: false })` 绑在视口容器上
+ *   （React 17+ 根委托对 wheel 是 passive，合成事件里 `preventDefault()` 无效并告警）；
  * - `document.body.style.cursor` 只在平移期改写，卸载时恢复。
  */
 
@@ -49,7 +51,6 @@ export interface CanvasViewportApi {
   centerOn(point: { x: number; y: number }): void
   /** 屏幕增量平移（小地图拖动 / 键盘平移用）；进行中手势走 live 通道，空闲时直接提交。 */
   panBy(dx: number, dy: number): void
-  onWheel(event: React.WheelEvent<HTMLElement>): void
   /** allowBareLeft：hand 工具下无修饰左键也可平移（意图已由装配层判定）。 */
   onPointerDownPan(event: React.PointerEvent<HTMLElement>, allowBareLeft?: boolean): void
   onPointerMovePan(event: React.PointerEvent<HTMLElement>): void
@@ -270,9 +271,9 @@ export function useCanvasViewport(
     [controller],
   )
 
-  const onWheel = useCallback(
-    (event: React.WheelEvent<HTMLElement>) => {
-      const target = event.target as HTMLElement | null
+  const handleWheel = useCallback(
+    (event: WheelEvent) => {
+      const target = event.target as Element | null
       if (target?.closest?.(WHEEL_IGNORE_SELECTOR)) return
       event.preventDefault()
       const factor = zoomFactorFromWheel(event.deltaY, event.ctrlKey || event.metaKey)
@@ -293,6 +294,19 @@ export function useCanvasViewport(
     },
     [controller],
   )
+
+  // 滚轮缩放必须原生非 passive 监听：React 根容器对 wheel 的委托是 passive，
+  // 合成事件里 preventDefault 不会生效（浏览器告警且页面/pinch 默认滚动拦不住）。
+  // 只绑在视口容器自身（不挂 window/document），忽略选择器提前放行输入框与
+  // data-canvas-wheel-scroll 等可滚动目标，避免劫持其原生滚动；卸载时移除。
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.addEventListener('wheel', handleWheel, { passive: false })
+    return () => {
+      el.removeEventListener('wheel', handleWheel)
+    }
+  }, [ref, handleWheel])
 
   const onPointerDownPan = useCallback(
     (event: React.PointerEvent<HTMLElement>, allowBareLeft = false) => {
@@ -362,7 +376,6 @@ export function useCanvasViewport(
       fitSelection,
       centerOn,
       panBy,
-      onWheel,
       onPointerDownPan,
       onPointerMovePan,
       onPointerUpPan: endPan,
@@ -381,7 +394,6 @@ export function useCanvasViewport(
       fitSelection,
       centerOn,
       panBy,
-      onWheel,
       onPointerDownPan,
       onPointerMovePan,
       endPan,

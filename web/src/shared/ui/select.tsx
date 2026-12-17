@@ -59,7 +59,7 @@ export function Select({
             'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
             'hover:bg-control-surface-hover data-[state=open]:bg-control-surface-active',
             'focus:shadow-none focus-visible:outline-none!',
-            'disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-faint',
+            'disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted',
             '[&>svg]:size-4 [&>svg]:shrink-0',
             className,
           )}
@@ -93,7 +93,7 @@ export function Select({
                 className={cn(
                   'flex min-h-9 cursor-default select-none items-center gap-2 rounded-md px-3 py-2 text-ui text-fg outline-none',
                   'data-[highlighted]:bg-line-subtle data-[selected=true]:bg-control-selected-bg',
-                  'data-[disabled]:cursor-not-allowed data-[disabled]:opacity-[0.42]',
+                  'data-[disabled]:cursor-not-allowed data-[disabled]:text-muted!',
                   '[&>svg]:size-4 [&>svg]:shrink-0',
                 )}
               >

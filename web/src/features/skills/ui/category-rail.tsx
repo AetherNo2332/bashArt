@@ -21,7 +21,7 @@ export function CategoryRail(props: CategoryRailProps) {
   return (
     <div className="flex w-full flex-col gap-1">
       <div className="flex items-center justify-between px-3 pb-1">
-        <span className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
+        <span className="text-label uppercase tracking-[var(--ls-caps)] text-muted">
           {t('skills.category.all')}
         </span>
         <div className="flex items-center gap-1">
@@ -65,12 +65,12 @@ export function CategoryRail(props: CategoryRailProps) {
             >
               {category.name}
             </button>
-            <span className="text-caption text-faint">{category.count}</span>
+            <span className="text-caption text-muted">{category.count}</span>
             <button
               type="button"
               aria-label={t('skills.category.delete')}
               disabled={!available}
-              className="inline-flex items-center rounded-xs text-faint opacity-0 transition-colors hover:bg-line-subtle hover:text-danger group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-[0.42]"
+              className="inline-flex items-center rounded-xs text-muted opacity-0 transition-colors hover:bg-line-subtle hover:text-danger group-hover:opacity-100 disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted"
             >
               <Trash2 className="size-3.5" />
             </button>

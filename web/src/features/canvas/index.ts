@@ -4,11 +4,26 @@
  */
 
 export { CanvasPage } from './ui/canvas-page'
+export { CanvasLibraryPage, type CanvasLibraryPageProps } from './ui/canvas-library-page'
 export { createCanvasHttpTransport } from './api/http-transport'
+export { createUnavailableCanvasLibraryPorts } from './api/canvas-library-unavailable'
+export { filterAndSortCanvases } from './model/library'
+
+export type {
+  CanvasCreateResult,
+  CanvasLibraryFailureReason,
+  CanvasLibraryQuery,
+  CanvasSort,
+  CanvasSummary,
+  CanvasWriteResult,
+} from './model/library'
 
 export type {
   CanvasClock,
   CanvasFileSink,
+  CanvasLibraryCommandPort,
+  CanvasLibraryPorts,
+  CanvasLibraryReadPort,
   CanvasProjectionStore,
   CanvasSessionPorts,
   CanvasTransport,

@@ -28,7 +28,7 @@ function ModelCard({ model }: { model: ModelDefaultOption }) {
       disabled
       className={cn(
         'flex flex-col gap-2 rounded-md border border-line-subtle bg-control-surface px-3 py-2 text-left',
-        'disabled:cursor-not-allowed disabled:opacity-[0.42]',
+        'disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:border-line-subtle disabled:hover:bg-control-surface-disabled disabled:hover:border-line-subtle disabled:active:bg-control-surface-disabled disabled:active:border-line-subtle',
         model.selected && 'border-line-strong bg-control-selected-bg',
       )}
     >
@@ -77,7 +77,7 @@ export function ModelsPane({ data }: PaneProps) {
           </div>
         </SettingsCard>
       ))}
-      <p className="text-caption text-faint">{t('account.models.hint')}</p>
+      <p className="text-caption text-muted">{t('account.models.hint')}</p>
     </div>
   )
 }

@@ -58,11 +58,11 @@ export function DiagnosticsPane({ ports }: PaneProps) {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="rounded-md bg-control-surface px-3 py-2">
-            <p className="text-caption text-faint">{t('account.diagnostics.eventsCap')}</p>
+            <p className="text-caption text-muted">{t('account.diagnostics.eventsCap')}</p>
             <p className="mt-1 text-body font-semibold text-fg">{MAX_DIAGNOSTIC_EVENTS}</p>
           </div>
           <div className="rounded-md bg-control-surface px-3 py-2">
-            <p className="text-caption text-faint">{t('account.diagnostics.taskApiCount')}</p>
+            <p className="text-caption text-muted">{t('account.diagnostics.taskApiCount')}</p>
             <p className="mt-1 text-body font-semibold text-fg">—</p>
           </div>
         </div>
@@ -78,7 +78,7 @@ export function DiagnosticsPane({ ports }: PaneProps) {
             onChange={(event) => setDescription(event.target.value)}
             placeholder={t('account.diagnostics.descriptionPlaceholder')}
           />
-          <p className={diag.ok ? 'text-caption text-faint' : 'text-caption text-danger'}>
+          <p className={diag.ok ? 'text-caption text-muted' : 'text-caption text-danger'}>
             {t('account.diagnostics.remaining', { count: Math.max(0, diag.remaining) })}
           </p>
         </FieldRow>

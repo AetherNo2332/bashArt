@@ -169,7 +169,7 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
           placeholder={t('auth.login.accountPlaceholder')}
           autoComplete="username"
         />
-        {mode === 'register' ? <p className="text-caption text-faint">{t('auth.register.accountLocked')}</p> : null}
+        {mode === 'register' ? <p className="text-caption text-muted">{t('auth.register.accountLocked')}</p> : null}
       </div>
 
       <Segmented
@@ -292,7 +292,7 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-3">
           <span className="h-px flex-1 bg-line-subtle" />
-          <span className="text-caption text-faint">{t('auth.login.thirdPartyDivider')}</span>
+          <span className="text-caption text-muted">{t('auth.login.thirdPartyDivider')}</span>
           <span className="h-px flex-1 bg-line-subtle" />
         </div>
         <div className="grid grid-cols-2 gap-2">

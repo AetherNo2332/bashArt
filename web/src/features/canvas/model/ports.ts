@@ -1,4 +1,9 @@
 import type {
+  CanvasCreateResult,
+  CanvasSummary,
+  CanvasWriteResult,
+} from './library'
+import type {
   CanvasView,
   ChangeBatch,
   Command,
@@ -58,6 +63,28 @@ export interface CanvasViewportPreferenceStore {
   save(scope: string, canvasId: string, raw: string): void
 }
 
+/** 画布目录读轴：列出当前账号可见的画布摘要。 */
+export interface CanvasLibraryReadPort {
+  list(signal?: AbortSignal): Promise<CanvasSummary[]>
+}
+
+/** 画布目录命令轴：建档 / 重命名 / 删除；写操作返回可分类结果。 */
+export interface CanvasLibraryCommandPort {
+  create(title: string, signal?: AbortSignal): Promise<CanvasCreateResult>
+  rename(canvasId: string, title: string, signal?: AbortSignal): Promise<CanvasWriteResult>
+  remove(canvasId: string, signal?: AbortSignal): Promise<CanvasWriteResult>
+}
+
+export type CanvasLibraryStatus = 'ready' | 'unavailable'
+
+/** 画布目录完整端口集；`status='unavailable'` 时页面渲染外壳 + disabled 占位 + 缺口文案。 */
+export interface CanvasLibraryPorts {
+  status: CanvasLibraryStatus
+  accountScope: string
+  read: CanvasLibraryReadPort
+  command: CanvasLibraryCommandPort
+}
+
 export interface CanvasSessionPorts {
   transport: CanvasTransport
   clock: CanvasClock
@@ -66,6 +93,8 @@ export interface CanvasSessionPorts {
   viewportPreference: CanvasViewportPreferenceStore
   /** 账号 scope：本地投影按账号隔离。 */
   accountScope: string
+  /** 画布目录（列表页）端口；未接入时由页面缺省回退未接入占位。 */
+  library?: CanvasLibraryPorts
 }
 
 export type FieldDraft = {

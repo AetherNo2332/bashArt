@@ -39,7 +39,7 @@ export function EpisodeFormBlock({
           aria-label={t('shortplay.create.removeEpisode')}
           disabled={!canRemove || !available}
           onClick={onRemove}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-line-subtle hover:text-danger disabled:cursor-not-allowed disabled:opacity-[0.42]"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-line-subtle hover:text-danger disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted"
         >
           <Trash2 className="size-4" aria-hidden />
         </button>
@@ -60,7 +60,7 @@ export function EpisodeFormBlock({
       />
       <div className="flex items-center justify-between gap-2">
         <span
-          className={overLimit ? 'text-label text-danger' : 'text-label text-faint'}
+          className={overLimit ? 'text-label text-danger' : 'text-label text-muted'}
         >
           {t('shortplay.create.scriptCount', { count, max: MAX_SCRIPT_CHARS })}
         </span>

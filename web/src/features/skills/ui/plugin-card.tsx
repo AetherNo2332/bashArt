@@ -39,7 +39,7 @@ export function PluginCard(props: PluginCardProps) {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <h3 className="min-w-0 truncate text-ui font-medium text-fg">{plugin.name}</h3>
-            <span className="text-caption text-faint">{plugin.version}</span>
+            <span className="text-caption text-muted">{plugin.version}</span>
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-1">
             <Tag>{t(SOURCE_LABEL_KEY[plugin.source] as MessageKey)}</Tag>

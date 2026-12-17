@@ -36,7 +36,7 @@ export function FlowSteps(props: { steps: readonly EcommerceFlowStepId[]; curren
                 'text-caption',
                 status === 'current' && 'font-semibold text-fg',
                 status === 'done' && 'text-muted',
-                status === 'todo' && 'text-faint',
+                status === 'todo' && 'text-muted',
               )}
             >
               {t(STEP_KEYS[step]!)}

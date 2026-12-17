@@ -48,14 +48,16 @@ export function SceneSection(props: {
               onClick={() => onSelect(scene.id)}
               className={cn(
                 'flex flex-col gap-1 rounded-md border px-3 py-2 text-left transition-colors duration-[var(--motion-dur-fast)]',
-                'disabled:cursor-not-allowed disabled:opacity-[0.42]',
+                'disabled:cursor-not-allowed disabled:text-muted disabled:bg-control-surface-disabled disabled:border-line-subtle',
+                'disabled:hover:bg-control-surface-disabled disabled:hover:border-line-subtle',
+                'disabled:active:bg-control-surface-disabled disabled:active:border-line-subtle',
                 selected
                   ? 'border-tag-border bg-control-selected-bg'
                   : 'border-transparent bg-control-track hover:bg-control-surface-hover',
               )}
             >
               <span className="text-ui font-medium text-fg">{scene.label}</span>
-              <span className="text-label text-faint">{scene.note}</span>
+              <span className="text-label text-muted">{scene.note}</span>
             </button>
           )
         })}

@@ -32,7 +32,7 @@ export function ComposerFooter({ quote, canSubmit, unavailable, onSubmit }: Comp
         </Button>
       </div>
       {unavailable ? (
-        <span className="text-caption text-faint">{t('workbench.footer.submitGap')}</span>
+        <span className="text-caption text-muted">{t('workbench.footer.submitGap')}</span>
       ) : null}
     </footer>
   )

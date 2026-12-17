@@ -44,7 +44,7 @@ export function FeedbacksPane({ data }: PaneProps) {
             >
               <Tag tone={item.status === 'open' ? 'info' : 'default'}>{item.type}</Tag>
               <span className="min-w-0 flex-1 truncate text-ui text-fg">{item.title}</span>
-              <span className="shrink-0 text-caption text-faint">{formatRecordTime(item.createdAt)}</span>
+              <span className="shrink-0 text-caption text-muted">{formatRecordTime(item.createdAt)}</span>
             </li>
           ))}
         </ul>

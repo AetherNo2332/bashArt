@@ -52,14 +52,14 @@ export function HistoryDrawer({ drawer, available }: { drawer: HistoryDrawerApi;
           {drawer.groups.length === 0 ? (
             <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line-subtle bg-sunken px-4 py-8 text-center">
               <p className="text-ui text-muted">{t('creation.history.empty')}</p>
-              <p className="text-caption leading-[var(--lh-body)] text-faint">
+              <p className="text-caption leading-[var(--lh-body)] text-muted">
                 {t('creation.history.emptyHint')}
               </p>
             </div>
           ) : (
             drawer.groups.map((group) => (
               <div key={group.key} className="flex flex-col gap-2 py-2">
-                <span className="text-caption font-medium text-faint">
+                <span className="text-caption font-medium text-muted">
                   {t(GROUP_LABEL_KEYS[group.key])}
                 </span>
                 {group.entries.map((entry) => (
@@ -69,7 +69,7 @@ export function HistoryDrawer({ drawer, available }: { drawer: HistoryDrawerApi;
                   >
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-ui font-medium text-fg">{entry.title}</p>
-                      <p className="text-caption text-faint">{entry.messageCount}</p>
+                      <p className="text-caption text-muted">{entry.messageCount}</p>
                     </div>
                     <Dropdown
                       trigger={
@@ -101,7 +101,7 @@ export function HistoryDrawer({ drawer, available }: { drawer: HistoryDrawerApi;
         </div>
 
         {drawer.groups.length === 0 ? (
-          <p className="px-4 pb-3 text-caption text-faint">{t('creation.history.unavailable')}</p>
+          <p className="px-4 pb-3 text-caption text-muted">{t('creation.history.unavailable')}</p>
         ) : null}
       </aside>
 

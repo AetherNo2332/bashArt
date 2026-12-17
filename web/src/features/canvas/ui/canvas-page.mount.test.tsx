@@ -279,7 +279,7 @@ describe('CanvasPage 首屏挂载', () => {
       expect(renders).toBeGreaterThan(0)
       expect(renders).toBeLessThanOrEqual(4)
 
-      // 浮层全部挂载：底部 dock、缩放条、小地图、右上下拉任务面板。
+      // 浮层全部挂载：底部 dock、缩放条、小地图。
       const { useCanvasStore } = await import('../model/store')
       expect(container.querySelector('[data-canvas-minimap]')).not.toBeNull()
       expect(container.querySelector('[data-canvas-zoom-controls]')).not.toBeNull()
@@ -459,6 +459,77 @@ describe('视口帧通道：平移 / 滚轮手势期 React 提交 0 次', () => 
       expect(labels.every((el) => /^\d+%$/.test(el.textContent ?? ''))).toBe(true)
     } finally {
       await page.cleanup()
+    }
+  })
+
+  test('滚轮缩放走容器原生 wheel 监听（passive: false）：preventDefault 生效，忽略目标放行', async () => {
+    type WheelRegistration = { target: unknown; options: unknown }
+    const registrations: WheelRegistration[] = []
+    // happy-dom 的 Window.EventTarget 与元素原型链上的 EventTarget 不是同一个类，沿元素原型链定位监听实现。
+    const probe = win.document.createElement('div')
+    let proto = Object.getPrototypeOf(probe) as object | null
+    while (proto && !Object.prototype.hasOwnProperty.call(proto, 'addEventListener')) {
+      proto = Object.getPrototypeOf(proto) as object | null
+    }
+    const targetProto = proto as {
+      addEventListener: (type: string, listener: unknown, options?: unknown) => unknown
+    }
+    const originalAdd = targetProto.addEventListener
+    targetProto.addEventListener = function (
+      this: unknown,
+      type: string,
+      listener: unknown,
+      options?: unknown,
+    ) {
+      if (type === 'wheel') registrations.push({ target: this, options })
+      return originalAdd.call(this, type, listener, options)
+    }
+    let page: Awaited<ReturnType<typeof mountWithFrames>> | null = null
+    try {
+      page = await mountWithFrames()
+
+      // 视口容器上必须注册的是原生非 passive listener（React 根委托的 wheel 是 passive）。
+      const containerReg = registrations.find((entry) => entry.target === page!.viewportEl)
+      expect(containerReg).toBeDefined()
+      const passive =
+        typeof containerReg!.options === 'object' && containerReg!.options !== null
+          ? (containerReg!.options as AddEventListenerOptions).passive
+          : undefined
+      expect(passive).toBe(false)
+
+      // 可取消的原生 wheel：preventDefault 生效（dispatchEvent 返回 false 且 defaultPrevented）。
+      const zoomEvent = wheelEvent(-40, 200, 200)
+      let dispatchResult = true
+      await page.act(async () => {
+        dispatchResult = page!.viewportEl.dispatchEvent(zoomEvent)
+        page!.runFrame(16)
+      })
+      expect(zoomEvent.defaultPrevented).toBe(true)
+      expect(dispatchResult).toBe(false)
+      expect(page.worldEl.style.transform).not.toContain('scale(1)')
+
+      // 忽略目标（输入框 / data-canvas-no-zoom / data-canvas-wheel-scroll）：
+      // 不缩放也不 preventDefault，保留其原生滚动。
+      const transformBefore = page.worldEl.style.transform
+      const input = win.document.createElement('input') as unknown as HTMLElement
+      const noZoom = win.document.createElement('div') as unknown as HTMLElement
+      noZoom.setAttribute('data-canvas-no-zoom', '')
+      const wheelScroll = win.document.createElement('div') as unknown as HTMLElement
+      wheelScroll.setAttribute('data-canvas-wheel-scroll', '')
+      for (const target of [input, noZoom, wheelScroll]) {
+        page.viewportEl.appendChild(target as unknown as Node)
+        const ignoredEvent = wheelEvent(-40, 200, 200)
+        await page.act(async () => {
+          ;(target as unknown as { dispatchEvent(next: Event): boolean }).dispatchEvent(ignoredEvent)
+          page!.runFrame(32)
+        })
+        expect(ignoredEvent.defaultPrevented).toBe(false)
+        expect(page.worldEl.style.transform).toBe(transformBefore)
+        target.remove()
+      }
+    } finally {
+      targetProto.addEventListener = originalAdd
+      if (page) await page.cleanup()
     }
   })
 

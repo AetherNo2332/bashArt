@@ -78,9 +78,9 @@ export function CanvasWorkspacePanel(props: { onCreate?: (type: KnownNodeType) =
                 disabled={entry.disabled}
                 onClick={() => onSelectTab(entry.id)}
                 className={cn(
-                  'flex h-8 w-8 items-center justify-center rounded-md disabled:cursor-not-allowed disabled:opacity-50',
+                  'flex h-8 w-8 items-center justify-center rounded-md disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted',
                   entry.disabled
-                    ? 'text-faint'
+                    ? 'text-muted'
                     : tab === entry.id
                       ? 'bg-accent-soft text-accent'
                       : 'text-muted hover:bg-line-subtle hover:text-fg',

@@ -67,7 +67,7 @@ export function SettingsColumn({
                 onClick={() => setDraft({ ratio })}
                 className={cn(
                   'rounded-lg border border-line bg-surface px-2 py-2 text-caption text-muted transition-colors',
-                  'hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-[0.42]',
+                  'hover:border-line-strong disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:border-line-subtle disabled:hover:bg-control-surface-disabled disabled:hover:text-muted disabled:hover:border-line-subtle',
                   draft.ratio === ratio && 'border-line-strong bg-accent-soft',
                 )}
               >
@@ -153,7 +153,7 @@ export function SettingsColumn({
             ) : null}
           </>
         ) : (
-          <p className="text-caption text-faint">{t('drama.create.quote.unavailable')}</p>
+          <p className="text-caption text-muted">{t('drama.create.quote.unavailable')}</p>
         )}
       </section>
 
@@ -168,7 +168,7 @@ export function SettingsColumn({
           {t('drama.create.action.saveDraft')}
         </Button>
         {!canCreate ? (
-          <p className="text-caption text-faint">{t('drama.create.action.disabledHint')}</p>
+          <p className="text-caption text-muted">{t('drama.create.action.disabledHint')}</p>
         ) : null}
       </div>
     </aside>

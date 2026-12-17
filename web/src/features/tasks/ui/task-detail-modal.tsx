@@ -188,14 +188,14 @@ function DetailBody({ task, logs, loading }: { task: TaskItem; logs: TaskLogEntr
     <div className="grid min-h-0 gap-3 overflow-y-auto px-4 md:grid-cols-[1fr_340px]">
       <section className="flex flex-col gap-3">
         <section className="flex flex-col gap-1">
-          <p className="text-label uppercase tracking-[var(--ls-caps)] text-faint">{t(TAB_LABEL_KEY.prompt)}</p>
+          <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">{t(TAB_LABEL_KEY.prompt)}</p>
           <p className="rounded-lg bg-sunken p-3 text-ui leading-[var(--lh-body)] text-fg">
             {task.prompt.trim() !== '' ? task.prompt : t('tasks.detail.noPrompt')}
           </p>
         </section>
 
         <section className="flex flex-col gap-1">
-          <p className="text-label uppercase tracking-[var(--ls-caps)] text-faint">{t(TAB_LABEL_KEY.gallery)}</p>
+          <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">{t(TAB_LABEL_KEY.gallery)}</p>
           {task.media.length === 0 ? (
             <p className="text-caption text-muted">{t('tasks.detail.noGallery')}</p>
           ) : (
@@ -213,14 +213,14 @@ function DetailBody({ task, logs, loading }: { task: TaskItem; logs: TaskLogEntr
         </section>
 
         <section className="flex flex-col gap-1">
-          <p className="text-label uppercase tracking-[var(--ls-caps)] text-faint">{t(TAB_LABEL_KEY.logs)}</p>
+          <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">{t(TAB_LABEL_KEY.logs)}</p>
           {logs.length === 0 ? (
             <p className="text-caption text-muted">{t('tasks.detail.noLogs')}</p>
           ) : (
             <ul className="flex flex-col gap-1 rounded-md bg-sunken p-3">
               {logs.map((log, index) => (
                 <li key={index} className="flex items-center gap-2 text-caption">
-                  <span className="shrink-0 font-mono text-faint">{formatLogTime(log.at)}</span>
+                  <span className="shrink-0 font-mono text-muted">{formatLogTime(log.at)}</span>
                   <Tag tone={LOG_TONE[log.level]}>{log.level}</Tag>
                   <span className="min-w-0 flex-1 truncate text-fg">{log.message}</span>
                 </li>
@@ -232,7 +232,7 @@ function DetailBody({ task, logs, loading }: { task: TaskItem; logs: TaskLogEntr
 
       <aside className="flex flex-col gap-3 border-l border-line bg-sunken">
         <section className="flex flex-col gap-1">
-          <p className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
+          <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">
             {t('tasks.detail.parameters')}
           </p>
           {Object.keys(task.parameters).length === 0 ? (
@@ -250,7 +250,7 @@ function DetailBody({ task, logs, loading }: { task: TaskItem; logs: TaskLogEntr
         </section>
 
         <section className="flex flex-col gap-1">
-          <p className="text-label uppercase tracking-[var(--ls-caps)] text-faint">
+          <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">
             {t(TAB_LABEL_KEY.rawResult)}
           </p>
           {task.rawResult.trim() === '' ? (

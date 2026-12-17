@@ -111,7 +111,7 @@ export function LandingHero({
       </div>
 
       {!ports.available ? (
-        <p className="max-w-md text-center text-caption leading-[var(--lh-body)] text-faint">
+        <p className="max-w-md text-center text-caption leading-[var(--lh-body)] text-muted">
           {t('creation.generation.unavailableHint')}
         </p>
       ) : null}

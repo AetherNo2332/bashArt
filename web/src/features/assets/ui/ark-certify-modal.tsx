@@ -94,7 +94,7 @@ export function ArkCertifyModal(props: ArkCertifyModalProps) {
               </ul>
             ) : null}
 
-            {!api.enabled ? <p className="text-caption text-faint">{t('assets.ark.gap')}</p> : null}
+            {!api.enabled ? <p className="text-caption text-muted">{t('assets.ark.gap')}</p> : null}
           </div>
 
           <div className="flex justify-end gap-2 px-4 pb-3">

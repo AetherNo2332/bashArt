@@ -1,8 +1,12 @@
+import { Check, ListOrdered, MessageSquare, ShieldCheck, Sparkles } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
-import { Segmented } from '@/shared/ui/segmented'
+import { Select } from '@/shared/ui/select'
 import { Tag } from '@/shared/ui/tag'
+import { Button } from '@/shared/ui/button'
+import { cn } from '@/shared/ui/cn'
 import { controlEnabled } from '../model/panel-config'
+import { REASONING_LEVEL_OPTIONS } from '../model/reasoning-options'
 import type {
   AgentCapabilities,
   AgentPanelBindings,
@@ -10,11 +14,13 @@ import type {
   AgentPermissionMode,
   PanelControls,
   SendMode,
+  SkillSummary,
 } from '../model/types'
+import { AgentViewHeader } from './agent-view-header'
 
 /**
- * 设置视图：默认发送方式、控件与范围、能力说明、域扩展槽。
- * 只读说明不写第二份能力表；扩展槽只展示声明，业务域不往这里塞 JSX。
+ * 设置视图：默认发送方式卡片、推理 / 模型 / 权限控件、技能段、能力只读明细、域扩展槽。
+ * 间距 / 圆角 / 底色对齐老 `AgentPanelSettings`：卡片底 bg-sunken，分区 space-y-6。
  */
 
 const CONTROL_LABEL_KEY: Record<keyof PanelControls, string> = {
@@ -24,6 +30,21 @@ const CONTROL_LABEL_KEY: Record<keyof PanelControls, string> = {
   permissions: 'agent.control.permission',
   skills: 'agent.control.skills',
   approvalAccessory: 'agent.approval.badge',
+}
+
+const SEND_MODE_META: readonly { value: SendMode; icon: typeof ListOrdered; descKey: MessageKey }[] = [
+  { value: 'queue', icon: ListOrdered, descKey: 'agent.settings.sendModeQueue.desc' },
+  { value: 'interject', icon: MessageSquare, descKey: 'agent.settings.sendModeInterject.desc' },
+]
+
+
+function SectionLabel({ label, hint }: { label: string; hint?: string }) {
+  return (
+    <div className="mb-2 flex items-center justify-between text-ui font-semibold text-fg">
+      <span>{label}</span>
+      {hint ? <span className="text-label font-normal text-muted">{hint}</span> : null}
+    </div>
+  )
 }
 
 export interface AgentPanelSettingsProps {
@@ -36,6 +57,11 @@ export interface AgentPanelSettingsProps {
   onReasoningChange: (level: string) => void
   permissionMode: AgentPermissionMode
   onPermissionChange: (mode: AgentPermissionMode) => void
+  skillIds: string[]
+  skills: SkillSummary[]
+  onToggleSkill: (id: string) => void
+  onBack: () => void
+  onOpenSkills: () => void
 }
 
 export function AgentPanelSettings(props: AgentPanelSettingsProps) {
@@ -49,88 +75,178 @@ export function AgentPanelSettings(props: AgentPanelSettingsProps) {
     ...props.bindings.extensions.map((slot) => slot.id),
   ]
 
+  const defaultSkills = props.skills.filter((skill) => skill.source === 'default' || skill.locked)
+  const selectableSkills = props.skills.filter((skill) => skill.source !== 'default' && !skill.locked)
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-3">
-      <section className="flex flex-col gap-2">
-        <h3 className="text-caption font-medium text-fg">{t('agent.settings.defaultSendMode')}</h3>
-        <Segmented
-          value={props.sendMode}
-          options={[
-            { value: 'queue', label: t('agent.composer.queue') },
-            { value: 'interject', label: t('agent.composer.interject') },
-          ]}
-          onValueChange={props.onSendModeChange}
-          aria-label={t('agent.settings.defaultSendMode')}
-        />
-        <Segmented
-          value={props.reasoningLevel}
-          options={[
-            { value: 'low', label: t('agent.reasoning.low') },
-            { value: 'balanced', label: t('agent.reasoning.balanced') },
-            { value: 'high', label: t('agent.reasoning.high') },
-          ]}
-          onValueChange={props.onReasoningChange}
-          aria-label={t('agent.control.reasoning')}
-        />
-        <Segmented
-          value={props.permissionMode}
-          options={[
-            { value: 'request_approval', label: t('agent.control.permission.requestApproval') },
-            { value: 'auto', label: t('agent.control.permission.auto') },
-          ]}
-          onValueChange={props.onPermissionChange}
-          aria-label={t('agent.control.permission')}
-        />
-      </section>
+    <div className="flex min-h-0 flex-1 flex-col bg-raised">
+      <AgentViewHeader
+        titleKey="agent.settings.title"
+        subtitleKey="agent.settings.subtitle"
+        onBack={props.onBack}
+        trailing={<Tag tone="default">{t('agent.settings.enabledCount', { n: props.skillIds.length })}</Tag>}
+      />
 
-      <section className="flex flex-col gap-2">
-        <h3 className="text-caption font-medium text-fg">{t('agent.settings.controls')}</h3>
-        {enabledControls.length === 0 ? (
-          <span className="text-caption text-muted">{t('agent.settings.controlsEmpty')}</span>
-        ) : (
-          <div className="flex flex-wrap gap-1.5">
-            {enabledControls.map((key) => (
-              <Tag key={key} tone="default">
-                {t(CONTROL_LABEL_KEY[key] as MessageKey)}
-              </Tag>
-            ))}
+      <div className="thin-scrollbar flex min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
+        <section>
+          <SectionLabel label={t('agent.settings.defaultSendMode')} hint={t('agent.settings.sendModeHint')} />
+          <div className="grid grid-cols-2 gap-2">
+            {SEND_MODE_META.map((meta) => {
+              const Icon = meta.icon
+              const selected = props.sendMode === meta.value
+              return (
+                <button
+                  key={meta.value}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => props.onSendModeChange(meta.value)}
+                  className={cn(
+                    'rounded-xl border bg-sunken p-3 text-left transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
+                    selected ? 'border-accent' : 'border-transparent hover:bg-line-subtle',
+                  )}
+                >
+                  <span className="flex items-center gap-2 text-label font-semibold text-fg">
+                    <Icon className="size-4 text-muted" />
+                    {meta.value === 'queue' ? t('agent.composer.queue') : t('agent.composer.interject')}
+                  </span>
+                  <span className="mt-2 block text-caption leading-5 text-muted">{t(meta.descKey)}</span>
+                </button>
+              )
+            })}
           </div>
-        )}
-      </section>
+          <p className="mt-2 text-caption leading-5 text-muted">{t('agent.settings.sendModeFootnote')}</p>
+        </section>
 
-      <section className="flex flex-col gap-2">
-        <h3 className="text-caption font-medium text-fg">{t('agent.settings.capabilities')}</h3>
-        <div className="flex flex-wrap gap-1.5">
-          <Tag tone={props.capabilities.available ? 'success' : 'warning'}>
-            {props.capabilities.available ? t('agent.ring.phase.ok') : t('agent.gap.capabilities')}
-          </Tag>
-          {props.capabilities.permissionModes.map((mode) => (
-            <Tag key={mode} tone="default">
-              {mode === 'auto' ? t('agent.control.permission.auto') : t('agent.control.permission.requestApproval')}
-            </Tag>
-          ))}
-          {props.capabilities.skills.map((skill) => (
-            <Tag key={skill} tone="info">
-              {skill}
-            </Tag>
-          ))}
-        </div>
-      </section>
-
-      <section className="flex flex-col gap-2">
-        <h3 className="text-caption font-medium text-fg">{t('agent.settings.extensions')}</h3>
-        {extensionSlots.length === 0 ? (
-          <span className="text-caption text-muted">{t('agent.settings.controlsEmpty')}</span>
-        ) : (
-          <div className="flex flex-wrap gap-1.5">
-            {extensionSlots.map((slot) => (
-              <Tag key={slot} tone="default">
-                {t('agent.settings.extensionSlot' as MessageKey, { slot })}
-              </Tag>
-            ))}
+        <section>
+          <SectionLabel label={t('agent.control.reasoning')} hint={t('agent.settings.reasoningHint')} />
+          <div className="rounded-xl bg-sunken px-2 py-1.5">
+            <Select
+              value={props.reasoningLevel}
+              options={REASONING_LEVEL_OPTIONS.map((option) => ({
+                value: option.value,
+                label: t(option.labelKey),
+              }))}
+              onValueChange={props.onReasoningChange}
+              aria-label={t('agent.control.reasoning')}
+              className="h-8 bg-transparent"
+            />
           </div>
-        )}
-      </section>
+        </section>
+
+        <section>
+          <SectionLabel label={t('agent.control.model')} hint={t('agent.settings.modelHint')} />
+          <div className="rounded-xl bg-sunken px-2 py-1.5">
+            <Tag tone="warning">{t('agent.control.modelUnavailable')}</Tag>
+          </div>
+        </section>
+
+        <section>
+          <SectionLabel label={t('agent.control.permission')} hint={t('agent.settings.permissionHint')} />
+          <div className="flex items-center gap-3 rounded-xl bg-sunken p-3">
+            <ShieldCheck className="size-4 shrink-0 text-muted" />
+            <div className="min-w-0 flex-1">
+              <div className="text-caption font-medium text-fg">
+                {props.permissionMode === 'auto' ? t('agent.control.permission.auto') : t('agent.control.permission.requestApproval')}
+              </div>
+              <div className="mt-0.5 text-label text-muted">
+                {props.capabilities.permissionModes.map((mode) => (mode === 'auto' ? t('agent.control.permission.auto') : t('agent.control.permission.requestApproval'))).join(' / ')}
+              </div>
+            </div>
+            <div className="flex shrink-0 gap-1">
+              {props.capabilities.permissionModes.map((mode) =>
+                mode === props.permissionMode ? null : (
+                  <Button key={mode} size="sm" variant="outline" onClick={() => props.onPermissionChange(mode)}>
+                    {mode === 'auto' ? t('agent.control.permission.auto') : t('agent.control.permission.requestApproval')}
+                  </Button>
+                ),
+              )}
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <SectionLabel label={t('agent.control.skills')} hint={t('agent.settings.skillsHint.selectable')} />
+          <div className="space-y-1.5">
+            {defaultSkills.map((skill) => (
+              <div key={skill.id} className="flex items-start gap-3 rounded-xl bg-sunken p-3">
+                <Check className="mt-0.5 size-4 shrink-0 text-muted" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-ui font-medium text-fg">{skill.label}</div>
+                  <div className="mt-1 text-caption text-muted">{t('agent.settings.defaultSkillNote')}</div>
+                </div>
+              </div>
+            ))}
+            {selectableSkills.map((skill) => {
+              const checked = props.skillIds.includes(skill.id)
+              return (
+                <button
+                  key={skill.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={checked}
+                  onClick={() => props.onToggleSkill(skill.id)}
+                  className="flex w-full items-start gap-3 rounded-xl bg-sunken p-3 text-left transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-line-subtle"
+                >
+                  <span className={cn('mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border', checked ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong')}>
+                    {checked ? <Check className="size-3" /> : null}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-ui font-medium text-fg">{skill.label}</span>
+                    <span className="mt-1 line-clamp-2 block text-caption text-muted">{skill.description || t('agent.settings.skillEmptyDesc')}</span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <Button variant="outline" size="sm" className="mt-1.5 w-full" onClick={props.onOpenSkills} disabled={props.skills.length === 0}>
+            <Sparkles className="size-3.5" />
+            {t('agent.settings.openLibrary')}
+          </Button>
+        </section>
+
+        <section>
+          <SectionLabel label={t('agent.settings.capabilitiesTitle')} />
+          <div className="space-y-1 rounded-xl border border-line-subtle p-3 text-caption text-muted">
+            <p>
+              {t('agent.settings.req.text')}：{props.capabilities.available ? t('agent.settings.req.text') : t('agent.settings.req.undeclared')}
+            </p>
+            <p>
+              {t('agent.settings.userSkills.allow')}：{props.capabilities.skills.length > 0 ? t('agent.settings.userSkills.allow') : t('agent.settings.userSkills.deny')}
+            </p>
+            <p>
+              {t('agent.settings.writeTools.granted')}：{props.capabilities.writeTools.length > 0 ? t('agent.settings.writeTools.granted') : t('agent.settings.writeTools.readonly')}
+            </p>
+          </div>
+        </section>
+
+        {enabledControls.length > 0 ? (
+          <section>
+            <SectionLabel label={t('agent.settings.controls')} />
+            <div className="flex flex-wrap gap-1.5">
+              {enabledControls.map((key) => (
+                <Tag key={key} tone="default">
+                  {t(CONTROL_LABEL_KEY[key] as MessageKey)}
+                </Tag>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        <section>
+          <SectionLabel label={t('agent.settings.extensions')} />
+          {extensionSlots.length === 0 ? (
+            <span className="text-caption text-muted">{t('agent.settings.controlsEmpty')}</span>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {extensionSlots.map((slot) => (
+                <Tag key={slot} tone="default">
+                  {t('agent.settings.extensionSlot' as MessageKey, { slot })}
+                </Tag>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   )
 }

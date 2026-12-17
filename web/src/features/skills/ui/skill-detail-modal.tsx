@@ -104,11 +104,11 @@ export function SkillDetailModal(props: SkillDetailModalProps) {
 
           <div className="flex min-h-0 flex-1 gap-3 px-4 pb-3">
             <aside className="flex w-56 shrink-0 flex-col gap-1 overflow-y-auto rounded-lg border border-line-subtle bg-sunken p-2">
-              <span className="px-2 text-label uppercase tracking-[var(--ls-caps)] text-faint">
+              <span className="px-2 text-label uppercase tracking-[var(--ls-caps)] text-muted">
                 {t('skills.detail.files')}
               </span>
               {tree.length === 0 ? (
-                <p className="px-2 py-3 text-caption text-faint">{t('skills.detail.empty')}</p>
+                <p className="px-2 py-3 text-caption text-muted">{t('skills.detail.empty')}</p>
               ) : (
                 tree.map((node) => (
                   <TreeBranch
@@ -131,7 +131,7 @@ export function SkillDetailModal(props: SkillDetailModalProps) {
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto p-3">
                 {file === null ? (
-                  <p className="text-caption text-faint">{t('skills.detail.empty')}</p>
+                  <p className="text-caption text-muted">{t('skills.detail.empty')}</p>
                 ) : (
                   <pre className="whitespace-pre-wrap break-words font-mono text-caption leading-[var(--lh-body)] text-fg">
                     {file.content}

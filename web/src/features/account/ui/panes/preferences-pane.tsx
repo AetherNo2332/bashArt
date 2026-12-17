@@ -63,14 +63,14 @@ export function PreferencesPane({ data }: PaneProps) {
         <div className="flex items-center justify-between gap-4">
           <div className="flex flex-col gap-1">
             <span className="text-ui text-fg">{t('account.preferences.notifyDone')}</span>
-            <span className="text-caption text-faint">{t('account.preferences.notifyDoneHint')}</span>
+            <span className="text-caption text-muted">{t('account.preferences.notifyDoneHint')}</span>
           </div>
           <Switch checked={prefs?.notifyOnGenerationDone ?? false} disabled />
         </div>
         <div className="flex items-center justify-between gap-4">
           <div className="flex flex-col gap-1">
             <span className="text-ui text-fg">{t('account.preferences.notifySound')}</span>
-            <span className="text-caption text-faint">{t('account.preferences.notifySoundHint')}</span>
+            <span className="text-caption text-muted">{t('account.preferences.notifySoundHint')}</span>
           </div>
           <Switch checked={prefs?.playNotificationSound ?? false} disabled />
         </div>

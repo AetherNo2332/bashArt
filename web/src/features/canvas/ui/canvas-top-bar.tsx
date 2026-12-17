@@ -162,7 +162,7 @@ export function CanvasTopBar(props: {
             <button
               type="button"
               disabled
-              className="rounded-full px-3 py-1 text-label text-muted disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-full px-3 py-1 text-label text-muted disabled:cursor-not-allowed disabled:bg-control-surface-disabled"
             >
               {t('canvas.topbar.tabs.assets')}
             </button>

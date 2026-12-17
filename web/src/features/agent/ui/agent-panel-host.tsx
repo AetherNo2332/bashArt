@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Sparkles } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { createUnavailableAgentPorts } from '../api/unavailable-ports'
@@ -9,15 +9,16 @@ import { useAgentPanelSurface } from '../hooks/use-agent-panel-surface'
 import { registerBuiltinAgentPanelAdapters } from '../model/adapters'
 import type { AgentPanelAdapter } from '../model/adapters/types'
 import { getAgentPanelAdapter } from '../model/adapters/registry'
-import { registerBuiltinAgentPanelConfigs } from '../model/configs'
+import { registerBuiltinAgentPanelConfigs, platformPanelDeclaration } from '../model/configs'
 import { describeConfigStatus } from '../model/panel-config'
 import { useAgentStore } from '../model/store'
 import type { AgentPanelBindings, AgentPanelDeclaration } from '../model/types'
 import { AgentPanel } from './agent-panel'
+import { cn } from '@/shared/ui/cn'
 
 /**
  * 全局宿主：常驻装配层挂载；Ctrl/⌘+J 开合，账号切换关闭并清会话态。
- * 按页面声明解析静态 config 与适配器；未接入端口回退空实现，面板外壳仍可完整渲染。
+ * 未收到 declaration 时回落内置 platform 声明；端口兜底实现用 useMemo 稳定引用。
  * 本域不反向 import 任何业务域；业务域经 app 注入 declaration / ports / bindings。
  */
 
@@ -29,8 +30,8 @@ export interface AgentPanelHostProps {
 
 export function AgentPanelHost(props: AgentPanelHostProps) {
   const t = useT()
-  const ports = props.ports ?? createUnavailableAgentPorts()
-  const declaration = props.declaration ?? null
+  const ports = useMemo(() => props.ports ?? createUnavailableAgentPorts(), [props.ports])
+  const declaration = props.declaration ?? platformPanelDeclaration
   const bindings = props.bindings ?? { extensions: [] }
 
   useEffect(() => {
@@ -43,6 +44,7 @@ export function AgentPanelHost(props: AgentPanelHostProps) {
 
   const setDraft = useAgentStore((state) => state.setDraft)
   const setPrefill = useAgentStore((state) => state.setPrefill)
+  const approval = useAgentStore((state) => state.approval)
 
   // 业务页一次性投递草稿：落入草稿态后清空投递缓存。
   useEffect(() => {
@@ -54,7 +56,8 @@ export function AgentPanelHost(props: AgentPanelHostProps) {
   const config = useAgentPanelConfig(declaration)
 
   const adapter: AgentPanelAdapter | null = config ? getAgentPanelAdapter(config.id) : null
-  const status = declaration ? describeConfigStatus(declaration.configId) : 'unknown'
+  const status = describeConfigStatus(declaration.configId)
+  const approvalPresent = approval !== null
 
   return (
     <>
@@ -63,10 +66,26 @@ export function AgentPanelHost(props: AgentPanelHostProps) {
           type="button"
           onClick={surface.toggle}
           aria-label={t('agent.host.launcher')}
-          className="fixed bottom-4 right-4 z-panel-floating inline-flex h-control items-center gap-2 rounded-full bg-accent px-4 text-accent-fg shadow-lg transition-colors hover:bg-accent-hover"
+          title={approvalPresent ? t('agent.host.launcherApproval') : t('agent.host.launcher')}
+          className="fixed bottom-4 right-4 z-panel-floating grid size-16 place-items-center rounded-full border-0 bg-transparent shadow-xl transition-transform duration-[var(--motion-dur-base)] ease-out-soft hover:scale-[1.035] active:scale-95"
         >
-          <Sparkles className="size-4" />
-          <span className="text-ui">{t('agent.host.launcher')}</span>
+          <span aria-hidden className="absolute inset-3 rounded-full border border-line-subtle bg-raised/82 shadow-sm backdrop-blur-md" />
+          <Sparkles className="relative z-10 size-6 text-fg" />
+          <span
+            className={cn(
+              'absolute right-1.5 top-1.5 size-2.5 rounded-full border-2 border-raised',
+              approvalPresent ? 'bg-warning ring-4 ring-warning/20' : 'bg-success',
+            )}
+            aria-hidden
+          />
+          {approvalPresent ? (
+            <span className="absolute right-14 top-1 whitespace-nowrap rounded-full border border-line-subtle bg-raised/94 px-2 py-1 text-label font-semibold leading-none text-fg shadow-md">
+              {t('agent.host.approvalBadge')}
+            </span>
+          ) : null}
+          <span className="absolute -bottom-[17px] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-line-subtle bg-raised/92 px-1.5 py-0.5 text-label font-semibold leading-none text-muted backdrop-blur">
+            {t('agent.host.launcherShort')}
+          </span>
         </button>
       ) : null}
       <AgentPanel

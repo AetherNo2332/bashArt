@@ -35,7 +35,6 @@ describe('TasksPage 未接入端口挂载', () => {
     const { TooltipProvider } = await import('@/shared/ui/tooltip')
     const { DeviceProvider } = await import('@/shared/device/device-context')
     const { createFakeDevicePorts } = await import('@/foundation/device')
-    const { createUnavailableTasksPorts } = await import('../api/unavailable-ports')
     const { TasksPage } = await import('./tasks-page')
 
     await initI18n()
@@ -54,7 +53,8 @@ describe('TasksPage 未接入端口挂载', () => {
       return createElement(
         DeviceProvider,
         { ports: device },
-        createElement(TooltipProvider, null, createElement(TasksPage, { ports: createUnavailableTasksPorts() })),
+        // 与 app 路由一致：不注入 ports，走缺省回退端口（身份必须稳定，否则读 hook 的 effect 会无限重跑）。
+        createElement(TooltipProvider, null, createElement(TasksPage)),
       )
     }
 

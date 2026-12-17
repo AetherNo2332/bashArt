@@ -90,7 +90,7 @@ export function ModelSettingsSection(props: {
             <span className="text-caption text-fg">{t('ecommerce.spec.modelPhotos')}</span>
           </label>
         </div>
-        <p className="text-caption text-faint">{t('ecommerce.spec.countMax', { max: MAX_COUNT })}</p>
+        <p className="text-caption text-muted">{t('ecommerce.spec.countMax', { max: MAX_COUNT })}</p>
       </div>
     </ComposerBlock>
   )

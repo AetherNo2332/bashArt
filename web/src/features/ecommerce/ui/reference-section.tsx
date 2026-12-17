@@ -61,7 +61,7 @@ export function ReferenceSection(props: {
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-caption font-medium text-fg">{t(ROLE_KEYS[item.role]!)}</span>
-              <span className="text-caption text-faint">{item.refs.length}</span>
+              <span className="text-caption text-muted">{item.refs.length}</span>
             </div>
             {item.refs.length > 0 ? (
               <div className="flex flex-wrap gap-1">
@@ -70,7 +70,7 @@ export function ReferenceSection(props: {
                 ))}
               </div>
             ) : (
-              <span className="text-caption text-faint">{t('ecommerce.reference.emptySlot')}</span>
+              <span className="text-caption text-muted">{t('ecommerce.reference.emptySlot')}</span>
             )}
             <Button
               variant="subtle"

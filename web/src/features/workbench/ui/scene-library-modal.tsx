@@ -97,7 +97,7 @@ export function SceneLibraryModal({
                 aria-label={t('workbench.sceneLibrary.searchPlaceholder')}
               />
               {filtered.length === 0 ? (
-                <div className="flex flex-1 items-center justify-center text-body text-faint">
+                <div className="flex flex-1 items-center justify-center text-body text-muted">
                   {t('workbench.sceneLibrary.emptyTitle')}
                 </div>
               ) : (
@@ -131,7 +131,7 @@ export function SceneLibraryModal({
                       >
                         <span className="text-body font-semibold text-fg">{scene.title}</span>
                         {scene.description ? (
-                          <span className="text-caption text-faint">{scene.description}</span>
+                          <span className="text-caption text-muted">{scene.description}</span>
                         ) : null}
                       </button>
                     )

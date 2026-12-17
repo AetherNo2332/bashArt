@@ -45,7 +45,7 @@ export function BrandStage({ variant, videoSrc, posterSrc }: BrandStageProps) {
           type="button"
           disabled={!hasVideo}
           aria-label={t('auth.brand.play')}
-          className="inline-flex size-11 items-center justify-center rounded-full bg-accent text-accent-fg shadow-sm transition-colors duration-[var(--motion-dur-fast)] hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-[0.42]"
+          className="inline-flex size-11 items-center justify-center rounded-full bg-accent text-accent-fg shadow-sm transition-colors duration-[var(--motion-dur-fast)] hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:border-line-subtle disabled:hover:bg-control-surface-disabled disabled:active:bg-control-surface-disabled"
         >
           <Play className="size-5" />
         </button>

@@ -50,7 +50,7 @@ export function CategoryManagementDialog(props: CategoryManagementDialogProps) {
                       type="button"
                       aria-label={t('skills.category.delete')}
                       disabled={!available}
-                      className="inline-flex items-center rounded-xs text-faint transition-colors hover:bg-line-subtle hover:text-danger disabled:cursor-not-allowed disabled:opacity-[0.42]"
+                      className="inline-flex items-center rounded-xs text-muted transition-colors hover:bg-line-subtle hover:text-danger disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted"
                     >
                       <Trash2 className="size-3.5" />
                     </button>

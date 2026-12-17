@@ -62,7 +62,7 @@ export function WorkbenchViewer({
               // 真实产物 URL 由端口解析；未接入前不渲染 <img>，避免悬空引用。
               <span className="text-body text-fg">{output.resourceId}</span>
             ) : (
-              <span className="text-body text-faint">{t('workbench.viewer.title')}</span>
+              <span className="text-body text-muted">{t('workbench.viewer.title')}</span>
             )}
           </div>
 
@@ -95,7 +95,7 @@ export function WorkbenchViewer({
               {t('workbench.viewer.makeVideo')}
             </Button>
             {!outputAvailable && !referenceAvailable && !navigationAvailable ? (
-              <span className="text-caption text-faint">{t('workbench.viewer.actionGap')}</span>
+              <span className="text-caption text-muted">{t('workbench.viewer.actionGap')}</span>
             ) : null}
           </div>
         </Dialog.Content>

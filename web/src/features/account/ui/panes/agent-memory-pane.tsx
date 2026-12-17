@@ -18,7 +18,7 @@ export function AgentMemoryPane({ data }: PaneProps) {
         <div className="flex items-center justify-between gap-4">
           <div className="flex flex-col gap-1">
             <span className="text-ui text-fg">{t('account.memory.capacity')}</span>
-            <span className="text-caption text-faint">{t('account.memory.capacityHint')}</span>
+            <span className="text-caption text-muted">{t('account.memory.capacityHint')}</span>
           </div>
           <Button variant="outline" size="sm" disabled>
             {t('account.memory.add')}
@@ -46,7 +46,7 @@ export function AgentMemoryPane({ data }: PaneProps) {
                   </span>
                 </div>
                 <p className="text-caption leading-[var(--lh-body)] text-muted">{item.note}</p>
-                <p className="text-caption text-faint">{formatRecordTime(item.updatedAt)}</p>
+                <p className="text-caption text-muted">{formatRecordTime(item.updatedAt)}</p>
               </li>
             ))}
           </ul>

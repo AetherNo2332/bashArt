@@ -33,7 +33,7 @@ function MenuItem({ icon, label, badge, danger, disabled, onClick }: MenuItemPro
       onClick={onClick}
       className={cn(
         'flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-ui transition-colors duration-[var(--motion-dur-fast)]',
-        'enabled:hover:bg-line-subtle disabled:cursor-not-allowed disabled:opacity-50',
+        'enabled:hover:bg-line-subtle disabled:cursor-not-allowed disabled:text-muted',
         danger ? 'text-danger' : 'text-fg',
       )}
     >

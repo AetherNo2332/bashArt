@@ -28,7 +28,7 @@ export function QueueBar({ queue, unavailable }: QueueBarProps) {
         {t('drama.studio.queue.title')}
       </span>
       {queue.length === 0 ? (
-        <span className="text-caption text-faint">{t('drama.studio.queue.empty')}</span>
+        <span className="text-caption text-muted">{t('drama.studio.queue.empty')}</span>
       ) : (
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
           {queue.map((item) => (

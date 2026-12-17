@@ -46,7 +46,7 @@ export function AuthScene({ view, ports, onSuccess, onNavigate }: AuthSceneProps
           <AuthPanel view={view} ports={ports} settings={settings} onSuccess={onSuccess} onNavigate={onNavigate} />
         </main>
 
-        <footer className="px-4 py-3 text-caption leading-[var(--lh-body)] text-faint lg:px-8">
+        <footer className="px-4 py-3 text-caption leading-[var(--lh-body)] text-muted lg:px-8">
           {t('auth.common.footerPrefix')}
         </footer>
       </div>

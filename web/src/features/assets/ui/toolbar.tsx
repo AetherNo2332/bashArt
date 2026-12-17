@@ -94,7 +94,7 @@ export function Toolbar(props: ToolbarProps) {
           {t('assets.more.uploadModel3d')}
         </DropdownItem>
         <DropdownSeparator />
-        <p className="px-3 py-2 text-caption text-faint">{t('assets.more.gap')}</p>
+        <p className="px-3 py-2 text-caption text-muted">{t('assets.more.gap')}</p>
       </Dropdown>
 
       <div className="ml-auto flex items-center gap-2">

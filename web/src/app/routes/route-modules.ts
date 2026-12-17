@@ -27,6 +27,7 @@ export const WelcomePage = componentFrom('creation', (module) => module.WelcomeP
 
 // canvas
 export const CanvasPage = componentFrom('canvas', (module) => module.CanvasPage)
+export const CanvasLibraryPage = componentFrom('canvas', (module) => module.CanvasLibraryPage)
 
 // drama
 export const DramaProjectsPage = componentFrom('drama', (module) => module.ProjectsPage)
@@ -123,7 +124,7 @@ interface Preloadable {
 /** 预取某域时一并预热的页面组件（同一域模块 Promise 合并，仅各自记住已解析组件）。 */
 const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   creation: [CreationHomePage, CreationSessionPage, WelcomePage],
-  canvas: [CanvasPage],
+  canvas: [CanvasPage, CanvasLibraryPage],
   drama: [DramaProjectsPage, DramaNewProjectPage, DramaProjectWorkspacePage, DramaEpisodeWorkspacePage],
   assets: [AssetsPage, EagleSourcePage],
   tasks: [TasksPage],

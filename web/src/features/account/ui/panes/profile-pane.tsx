@@ -40,7 +40,7 @@ export function ProfilePane({ data }: PaneProps) {
             <Button variant="outline" size="sm" disabled>
               {t('account.profile.avatarUpload')}
             </Button>
-            <p className="text-caption text-faint">{t('account.profile.avatarHint')}</p>
+            <p className="text-caption text-muted">{t('account.profile.avatarHint')}</p>
           </div>
         </div>
 
@@ -127,14 +127,14 @@ export function ProfilePane({ data }: PaneProps) {
         <div className="flex items-center justify-between gap-4">
           <div className="flex flex-col gap-1">
             <span className="text-ui text-fg">{t('account.profile.notifyDone')}</span>
-            <span className="text-caption text-faint">{t('account.profile.notifyDoneHint')}</span>
+            <span className="text-caption text-muted">{t('account.profile.notifyDoneHint')}</span>
           </div>
           <Switch checked={prefs?.notifyOnGenerationDone ?? false} disabled />
         </div>
         <div className="flex items-center justify-between gap-4">
           <div className="flex flex-col gap-1">
             <span className="text-ui text-fg">{t('account.profile.notifySound')}</span>
-            <span className="text-caption text-faint">{t('account.profile.notifySoundHint')}</span>
+            <span className="text-caption text-muted">{t('account.profile.notifySoundHint')}</span>
           </div>
           <Switch checked={prefs?.playNotificationSound ?? false} disabled />
         </div>
@@ -144,7 +144,7 @@ export function ProfilePane({ data }: PaneProps) {
         <div className="flex items-center justify-between gap-4">
           <div className="flex flex-col gap-1">
             <span className="text-ui text-fg">{t('account.profile.oauthProvider')}</span>
-            <span className="text-caption text-faint">
+            <span className="text-caption text-muted">
               {profile?.oauthProvider ?? t('account.profile.oauthNone')}
             </span>
           </div>

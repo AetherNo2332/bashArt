@@ -74,14 +74,14 @@ export function BatchUploadModal(props: BatchUploadModalProps) {
                 onChange={(event) => setTags(event.target.value)}
                 placeholder={t('assets.batch.tags')}
                 disabled={!api.enabled}
-                className="h-9 w-full rounded-md border border-transparent bg-control-surface px-3 text-ui text-fg placeholder:text-faint disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-faint"
+                className="h-9 w-full rounded-md border border-transparent bg-control-surface px-3 text-ui text-fg placeholder:text-faint disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted"
               />
             </div>
 
             <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong bg-sunken p-6 text-center">
               <Upload className="size-6 text-faint" aria-hidden />
               <span className="text-body font-medium text-fg">{t('assets.batch.dragArea')}</span>
-              <span className="text-label text-faint">{t('assets.batch.dragHint')}</span>
+              <span className="text-label text-muted">{t('assets.batch.dragHint')}</span>
             </div>
 
             {api.items.length > 0 ? (
@@ -111,7 +111,7 @@ export function BatchUploadModal(props: BatchUploadModalProps) {
               </ul>
             ) : null}
 
-            {!api.enabled ? <p className="text-caption text-faint">{t('assets.batch.gap')}</p> : null}
+            {!api.enabled ? <p className="text-caption text-muted">{t('assets.batch.gap')}</p> : null}
           </div>
 
           <div className="flex items-center justify-between gap-2 px-4 pb-3">

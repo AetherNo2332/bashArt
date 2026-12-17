@@ -65,7 +65,7 @@ export function SourceColumn({ draft, issues, setDraft }: SourceColumnProps) {
         </div>
         <div className="flex flex-col gap-2 rounded-md border border-dashed border-line-subtle p-3">
           <FieldLabel>{t('drama.create.chapters.title')}</FieldLabel>
-          <p className="text-caption text-faint">{t('drama.create.chapters.empty')}</p>
+          <p className="text-caption text-muted">{t('drama.create.chapters.empty')}</p>
         </div>
       </SectionCard>
     </aside>

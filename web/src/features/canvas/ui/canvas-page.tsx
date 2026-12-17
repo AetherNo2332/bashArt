@@ -31,7 +31,6 @@ import type { FieldRecord, FieldValue, KnownNodeType } from '../model/types'
 import { NODE_HEADER_MIN_SCALE, type GridMode } from '../model/viewport'
 import { CanvasMiniMapConnected } from './canvas-mini-map'
 import { CanvasScene } from './canvas-scene'
-import { CanvasTaskPanel } from './canvas-task-panel'
 import { CanvasToolbar } from './canvas-toolbar'
 import { CanvasTopBar } from './canvas-top-bar'
 import { CanvasViewport } from './canvas-viewport'
@@ -58,7 +57,7 @@ function CanvasEmptyHint() {
  * 画布页面：只做编排。
  * - 真源在 store，写入只经 commands，冲突动作只经 useConflictActions；
  * - 视口状态、框选、拖拽、缩放手势都在 hooks（页面不装窗口监听、不做几何换算）；
- * - 布局 = 全幅视口 + 浮层（顶栏 / 左轨 / dock / 缩放条 / 小地图 / 浮动节点面板 / 任务面板）。
+ * - 布局 = 全幅视口 + 浮层（顶栏 / 左轨 / dock / 缩放条 / 小地图 / 浮动节点面板）。
  * - 粒度边界：页面本身不订阅 nodes / edges / selection / 视口 committed pose；
  *   文档订阅在 `CanvasScene`（节点/边再按各自 id / 几何细分），视口百分比由 surface 直写 DOM，
  *   面板在打开时由 `FloatingNodePanel` 自订阅，因此单节点编辑、后端事件、平移/缩放
@@ -420,10 +419,6 @@ export function CanvasPage(props: {
             onDragViewport={handleMiniMapDrag}
             onCenterAt={viewport.centerOn}
           />
-
-          <div className="absolute right-inset-x top-topbar-offset z-panel-floating w-[var(--canvas-panel-width)]">
-            <CanvasTaskPanel />
-          </div>
 
           {panelNodeId === null ? null : (
             <FloatingNodePanel

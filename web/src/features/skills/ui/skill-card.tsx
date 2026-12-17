@@ -83,7 +83,7 @@ export function SkillCard(props: SkillCardProps) {
           aria-pressed={skill.isFavorite}
           className={cn(
             'inline-flex items-center gap-1 text-caption text-muted',
-            !available && 'cursor-not-allowed opacity-[0.42]',
+            !available && 'cursor-not-allowed bg-control-surface-disabled text-muted disabled:hover:bg-control-surface-disabled disabled:hover:text-muted',
           )}
           disabled={!available}
           onClick={() => props.onToggleFavorite(skill)}

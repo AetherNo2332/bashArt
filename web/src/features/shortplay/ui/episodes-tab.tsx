@@ -50,7 +50,7 @@ export function EpisodesTab({ episodes, available, onOpenEpisode }: EpisodesTabP
               {episode.scriptText}
             </div>
           ) : (
-            <p className="text-body text-faint">{t('shortplay.detail.noScript')}</p>
+            <p className="text-body text-muted">{t('shortplay.detail.noScript')}</p>
           )}
           <div className="flex justify-end">
             <Tooltip label={t('shortplay.detail.openCanvasGap')}>

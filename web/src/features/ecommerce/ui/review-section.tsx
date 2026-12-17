@@ -37,13 +37,13 @@ export function ReviewSection(props: {
         </div>
         <div className="flex flex-col gap-1">
           <p className="text-caption text-muted">{t('ecommerce.review.facts')}</p>
-          <p className="text-caption text-faint">{t('ecommerce.review.factsPending')}</p>
+          <p className="text-caption text-muted">{t('ecommerce.review.factsPending')}</p>
         </div>
         {items.map((item) => (
           <div key={item.id} className="flex flex-col gap-1.5 rounded-lg border border-line-subtle bg-surface px-3 py-2">
             <div className="flex items-center justify-between gap-2">
               <Tag tone={STATUS_TONE[item.status]}>{item.kind}</Tag>
-              <span className="text-caption text-faint">{item.modelId}</span>
+              <span className="text-caption text-muted">{item.modelId}</span>
             </div>
             <p className="text-ui text-fg">{item.prompt}</p>
             {item.copy ? <p className="text-caption text-muted">{item.copy}</p> : null}

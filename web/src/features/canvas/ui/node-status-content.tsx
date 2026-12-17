@@ -71,7 +71,7 @@ export const BADGE_CONFIG: Readonly<
     icon: Check,
   },
   locked: {
-    className: 'bg-line-subtle text-node-muted',
+    className: 'bg-line-subtle text-node-label',
     labelKey: 'canvas.node.locked',
     shape: 'icon',
     icon: Lock,

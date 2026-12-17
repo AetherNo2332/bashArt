@@ -75,7 +75,7 @@ export function TemplateGallery({
       {filtered.length === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line-subtle bg-sunken px-4 py-8 text-center">
           <p className="text-ui text-muted">{t('creation.gallery.empty')}</p>
-          <p className="max-w-md text-caption leading-[var(--lh-body)] text-faint">
+          <p className="max-w-md text-caption leading-[var(--lh-body)] text-muted">
             {t('creation.gallery.emptyHint')}
           </p>
         </div>
@@ -97,7 +97,7 @@ export function TemplateGallery({
                 <button
                   type="button"
                   aria-label={t('creation.gallery.favorite')}
-                  className="inline-flex shrink-0 items-center justify-center rounded-xs text-faint transition-colors duration-[var(--motion-dur-fast)] hover:text-fg"
+                  className="inline-flex shrink-0 items-center justify-center rounded-xs text-muted transition-colors duration-[var(--motion-dur-fast)] hover:text-fg"
                   onClick={(event) => {
                     event.stopPropagation()
                     toggleFavorite(template.id)
@@ -150,7 +150,7 @@ export function TemplateGallery({
                 <Tag key={tag}>{tag}</Tag>
               ))}
             </div>
-            <p className="text-caption text-faint">
+            <p className="text-caption text-muted">
               {t('creation.gallery.author')}: {detail.author}
             </p>
           </div>

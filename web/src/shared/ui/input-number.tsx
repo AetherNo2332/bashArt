@@ -58,7 +58,7 @@ export function InputNumber({
         'relative inline-flex h-9 w-full items-center rounded-md border border-transparent bg-control-surface',
         'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
         'hover:bg-control-surface-hover focus-within:bg-control-surface-active',
-        'disabled:bg-control-surface-disabled disabled:text-faint',
+        'disabled:bg-control-surface-disabled disabled:text-muted',
         className,
       )}
     >
@@ -83,7 +83,7 @@ export function InputNumber({
         }}
         className={cn(
           'h-full w-full min-w-0 bg-transparent pl-3 pr-9 text-ui text-fg outline-none!',
-          'placeholder:text-faint disabled:cursor-not-allowed disabled:text-faint',
+          'placeholder:text-faint disabled:cursor-not-allowed disabled:text-muted',
         )}
       />
       <div className="absolute right-0 top-0 flex h-full w-7 flex-col items-stretch justify-center [&_svg]:size-3.5">
@@ -93,7 +93,7 @@ export function InputNumber({
           disabled={disabled}
           aria-label="increase"
           onClick={() => stepBy(1)}
-          className="flex h-1/2 items-center justify-center text-faint hover:bg-line-subtle hover:text-fg disabled:cursor-not-allowed disabled:opacity-[0.42]"
+          className="flex h-1/2 items-center justify-center text-faint hover:bg-line-subtle hover:text-fg disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-faint"
         >
           <ChevronUp />
         </button>
@@ -103,7 +103,7 @@ export function InputNumber({
           disabled={disabled}
           aria-label="decrease"
           onClick={() => stepBy(-1)}
-          className="flex h-1/2 items-center justify-center text-faint hover:bg-line-subtle hover:text-fg disabled:cursor-not-allowed disabled:opacity-[0.42]"
+          className="flex h-1/2 items-center justify-center text-faint hover:bg-line-subtle hover:text-fg disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-faint"
         >
           <ChevronDown />
         </button>

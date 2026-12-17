@@ -27,7 +27,7 @@ export function HistoryDialog(props: {
       onCancel={onClose}
     >
       <div className="flex max-h-[var(--modal-width-standard)] flex-col gap-2 px-4 py-2">
-        {loading ? <p className="text-caption text-faint">{t('ecommerce.common.refresh')}</p> : null}
+        {loading ? <p className="text-caption text-muted">{t('ecommerce.common.refresh')}</p> : null}
         {projects.length > 0 ? (
           projects.map((project) => (
             <div

@@ -3,6 +3,8 @@ import {
   addQueueEntry,
   editQueueEntry,
   promoteQueueEntry,
+  queueEntryBusy,
+  queueShowsHeader,
   removeQueueEntry,
   retryQueueEntry,
   setQueueEntryStatus,
@@ -41,5 +43,20 @@ describe('队列纯操作', () => {
     expect(retried[0]!.status).toBe('pending')
     const marked = setQueueEntryStatus([entry('a')], 'a', 'sending')
     expect(marked[0]!.status).toBe('sending')
+  })
+
+  test('头部可见性：多条 / 暂停 / 等待回答任一命中即显示', () => {
+    expect(queueShowsHeader([entry('a')], false)).toBe(false)
+    expect(queueShowsHeader([entry('a'), entry('b')], false)).toBe(true)
+    expect(queueShowsHeader([entry('a')], true)).toBe(true)
+    const awaiting: AgentQueueEntry = { ...entry('a'), awaitingQuestion: true }
+    expect(queueShowsHeader([awaiting], false)).toBe(true)
+  })
+
+  test('条目忙碌：派发中或发送中；待发送 / 失败不忙碌', () => {
+    expect(queueEntryBusy(entry('a'))).toBe(false)
+    expect(queueEntryBusy(entry('a', 'x', 'failed'))).toBe(false)
+    expect(queueEntryBusy(entry('a', 'x', 'sending'))).toBe(true)
+    expect(queueEntryBusy({ ...entry('a'), dispatching: true })).toBe(true)
   })
 })

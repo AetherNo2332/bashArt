@@ -53,9 +53,9 @@ export function ThreadComposer({
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-label text-faint">{t('creation.composer.references')}:</span>
+        <span className="text-label text-muted">{t('creation.composer.references')}:</span>
         {composer.references.length === 0 ? (
-          <span className="text-caption text-faint">{t('creation.composer.referencesEmpty')}</span>
+          <span className="text-caption text-muted">{t('creation.composer.referencesEmpty')}</span>
         ) : (
           composer.references.map((reference) => <Tag key={reference.id}>{reference.label}</Tag>)
         )}
@@ -79,7 +79,7 @@ export function ThreadComposer({
         {composer.quote.available && composer.quote.credits !== null ? (
           <span className="text-caption text-muted">{composer.quote.note}</span>
         ) : (
-          <span className="text-caption text-faint">{t('creation.composer.quoteUnavailable')}</span>
+          <span className="text-caption text-muted">{t('creation.composer.quoteUnavailable')}</span>
         )}
         <Button
           variant="default"

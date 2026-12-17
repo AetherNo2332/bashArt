@@ -65,7 +65,7 @@ export function PromptSection({
         <span className="text-ui font-semibold text-fg">
           {t('workbench.prompt.label')}
         </span>
-        <span className="text-caption text-faint">
+        <span className="text-caption text-muted">
           {t('workbench.prompt.remaining', { count: remaining })}
         </span>
       </div>
@@ -110,7 +110,7 @@ export function PromptSection({
           width={280}
         >
           {candidates.length === 0 ? (
-            <div className="py-2 text-body text-faint">{t('workbench.prompt.mentionEmpty')}</div>
+            <div className="py-2 text-body text-muted">{t('workbench.prompt.mentionEmpty')}</div>
           ) : (
             <div className="flex flex-col gap-1">
               {candidates.map((ref) => (

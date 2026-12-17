@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { MINIMAP_HEIGHT, MINIMAP_WIDTH } from '../model/minimap'
 
 /**
- * 布局骨架对齐回归：顶栏 / 左轨 / dock / 缩放 HUD / 任务面板 / 右键菜单 / 冲突条
+ * 布局骨架对齐回归：顶栏 / 左轨 / dock / 缩放 HUD / 右键菜单 / 冲突条
  * 的定位、尺寸、inset、层级必须与老项目契约一致。断言锁定的是 DOM class 契约，
  * 主体组件由各域独占维护，改动类名时这里会第一时间变红。
  */
@@ -45,7 +45,8 @@ describe('左工作区：rail 宽 + 展开 320px aside', () => {
     expect(src).toContain("{ id: 'assets', icon: Images, labelKey: 'canvas.panel.tab.assets', disabled: true }")
     expect(src).toContain("{ id: 'history', icon: History, labelKey: 'canvas.panel.tab.history', disabled: true }")
     expect(src).toContain('disabled={entry.disabled}')
-    expect(src).toContain('disabled:cursor-not-allowed disabled:opacity-50')
+    expect(src).toContain('disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted')
+    expect(src).not.toContain('disabled:opacity-')
   })
 })
 
@@ -77,14 +78,6 @@ describe('小地图：右下定位 + 240×160 尺寸', () => {
     expect(src).toContain('MINIMAP_HEIGHT')
     expect(MINIMAP_WIDTH).toBe(240)
     expect(MINIMAP_HEIGHT).toBe(160)
-  })
-})
-
-describe('右上任务面板：pointer-events 分层', () => {
-  test('容器 pointer-events-none，内容 pointer-events-auto（页面层负责 absolute/z/顶栏偏移）', () => {
-    const src = source('canvas-task-panel.tsx')
-    expect(src).toContain('surface-float pointer-events-none shrink-0 rounded-2xl')
-    expect(src).toContain('<div className="pointer-events-auto">')
   })
 })
 

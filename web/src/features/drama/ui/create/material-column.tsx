@@ -24,7 +24,7 @@ export function MaterialColumn({ draft, unavailable, setDraft }: MaterialColumnP
           <FieldLabel>{t('drama.create.material.referenceImages')}</FieldLabel>
           <div className="flex flex-col items-center gap-2 rounded-md border border-dashed border-line-subtle bg-sunken px-3 py-6 text-center">
             <ImageIcon className="text-faint" />
-            <p className="text-caption text-faint">{t('drama.create.material.referenceImagesHint')}</p>
+            <p className="text-caption text-muted">{t('drama.create.material.referenceImagesHint')}</p>
           </div>
         </div>
         <div className="flex flex-col gap-1">

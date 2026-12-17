@@ -61,7 +61,7 @@ export function DeliverySection(props: {
           {t('ecommerce.delivery.assetLibrary')}
         </Button>
       </div>
-      <p className="text-caption text-faint">{t('ecommerce.delivery.gap')}</p>
+      <p className="text-caption text-muted">{t('ecommerce.delivery.gap')}</p>
     </ComposerBlock>
   )
 }

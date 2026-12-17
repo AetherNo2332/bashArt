@@ -36,11 +36,11 @@ export function SettingsPanel({ cast }: SettingsPanelProps) {
               <h2 className="text-heading font-medium text-fg">
                 {t(CAST_KEYS[kind])}
               </h2>
-              <span className="text-caption text-faint">{items.length}</span>
+              <span className="text-caption text-muted">{items.length}</span>
             </header>
 
             {items.length === 0 ? (
-              <p className="text-caption text-faint">{t('drama.studio.settings.empty')}</p>
+              <p className="text-caption text-muted">{t('drama.studio.settings.empty')}</p>
             ) : (
               <ul className="flex flex-col gap-2">
                 {items.map((item) => (

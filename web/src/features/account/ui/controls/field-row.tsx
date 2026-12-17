@@ -15,7 +15,7 @@ export function FieldRow(props: {
         {props.label}
       </label>
       {props.children}
-      {props.hint ? <p className="text-caption text-faint">{props.hint}</p> : null}
+      {props.hint ? <p className="text-caption text-muted">{props.hint}</p> : null}
     </div>
   )
 }

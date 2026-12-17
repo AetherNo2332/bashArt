@@ -1,0 +1,56 @@
+import type { ToolCallEntry, ToolCategory } from './types'
+
+/**
+ * 工具卡片呈现投影：类别 / 状态文案映射，纯函数。
+ * 文案 key 在 ui 层经 `t()` 取值；本文件不引入 React 与 i18n。
+ */
+
+const CATEGORY_BY_NAME: ReadonlyArray<readonly [RegExp, ToolCategory]> = [
+  [/vision|image|picture|photo|screenshot|node_image/i, 'vision'],
+  [/read|list|state|search|list_nodes|get_state/i, 'read'],
+  [/note|memory|info|describe|summary/i, 'info'],
+  [/create|add|insert|new_node|generate_media/i, 'create'],
+  [/update|edit|operate|connect|delete|arrange|bind|reorder|replace/i, 'operate'],
+]
+
+/** 推断工具类别；`call.category` 显式声明优先。未知回落 other。 */
+export function toolCategory(call: ToolCallEntry): ToolCategory {
+  if (call.category) return call.category
+  for (const [pattern, category] of CATEGORY_BY_NAME) {
+    if (pattern.test(call.toolName)) return category
+  }
+  return 'other'
+}
+
+export const CATEGORY_KEY: Record<ToolCategory, string> = {
+  read: 'agent.message.tool.category.read',
+  info: 'agent.message.tool.category.info',
+  vision: 'agent.message.tool.category.vision',
+  create: 'agent.message.tool.category.create',
+  operate: 'agent.message.tool.category.operate',
+  other: 'agent.message.tool.category.other',
+}
+
+export type ToolStatus = ToolCallEntry['status']
+
+export const STATUS_KEY: Record<ToolStatus, string> = {
+  running: 'agent.message.tool.running',
+  done: 'agent.message.tool.done',
+  failed: 'agent.message.tool.failed',
+  noop: 'agent.message.tool.status.noop',
+  rejected: 'agent.message.tool.status.rejected',
+  pending: 'agent.message.tool.status.pending',
+}
+
+/** 状态语义色 tone（与 shared/ui Tag 的 tone 对齐）。 */
+export const STATUS_TONE: Record<ToolStatus, 'success' | 'danger' | 'warning' | 'info' | 'default'> = {
+  running: 'info',
+  done: 'success',
+  failed: 'danger',
+  noop: 'warning',
+  rejected: 'danger',
+  pending: 'default',
+}
+
+/** 错误详情折叠阈值：超过该长度收进 `<details>`。 */
+export const ERROR_DETAIL_LIMIT = 180

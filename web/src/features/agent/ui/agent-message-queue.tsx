@@ -1,26 +1,27 @@
-import { Pause, Pin, Play, RefreshCw, Trash2, Zap } from 'lucide-react'
+import { useState } from 'react'
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  CornerUpLeft,
+  ListOrdered,
+  Pencil,
+  Play,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
-import { Tag, type TagTone } from '@/shared/ui/tag'
-import type { AgentQueueEntry, QueueEntryStatus } from '../model/types'
+import { cn } from '@/shared/ui/cn'
+import { queueEntryBusy, queueShowsHeader } from '../model/queue'
+import type { AgentQueueEntry } from '../model/types'
 
 /**
- * 待发队列：编辑 / 插队 / 移除 / 暂停续发 / 重试。
+ * 待发队列：头部展开 / 收起、行内编辑、插队、移除、暂停续发、失败提示。
  * 队列提交链路缺口 B-04/B-06；本组件只维护前端本地态。
+ * 外观对齐老 agent-message-queue：落在 composer 外壳内、输入卡片之上，无独立边框与外边距。
  */
-
-const STATUS_TONE: Record<QueueEntryStatus, TagTone> = {
-  pending: 'default',
-  sending: 'info',
-  failed: 'danger',
-}
-
-const STATUS_KEY: Record<QueueEntryStatus, string> = {
-  pending: 'agent.queue.status.pending',
-  sending: 'agent.queue.status.sending',
-  failed: 'agent.queue.status.failed',
-}
 
 export interface AgentMessageQueueProps {
   queue: readonly AgentQueueEntry[]
@@ -30,53 +31,184 @@ export interface AgentMessageQueueProps {
   onRemove: (id: string) => void
   onRetry: (id: string) => void
   onTogglePause: () => void
+  /** 全局提交忙碌：条目操作钮禁用。 */
+  busy?: boolean
 }
 
 export function AgentMessageQueue(props: AgentMessageQueueProps) {
   const t = useT()
+  const [expanded, setExpanded] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingText, setEditingText] = useState('')
 
   if (props.queue.length === 0) return null
 
-  return (
-    <div className="flex flex-col gap-1.5 rounded-md bg-sunken px-2 py-1.5">
-      <div className="flex items-center gap-2">
-        <Zap className="size-3.5 text-muted" />
-        <span className="text-caption font-medium text-fg">{t('agent.queue.title')}</span>
-        <Tag tone="default">{props.queue.length}</Tag>
-        <div className="flex-1" />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={props.onTogglePause}
-          aria-label={props.paused ? t('agent.queue.resume') : t('agent.queue.paused')}
-        >
-          {props.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
-        </Button>
-      </div>
+  const showsHeader = queueShowsHeader(props.queue, props.paused)
+  const visibleEntries = expanded ? props.queue : props.queue.slice(0, 1)
 
-      {props.queue.map((entry) => (
-        <div
-          key={entry.id}
-          className="flex items-center gap-2 rounded-md bg-surface px-2 py-1.5"
-        >
-          <span className="min-w-0 flex-1 truncate text-ui text-fg">{entry.text}</span>
-          <Tag tone={entry.mode === 'interject' ? 'info' : 'default'}>
-            {entry.mode === 'queue' ? t('agent.composer.queue') : t('agent.composer.interject')}
-          </Tag>
-          <Tag tone={STATUS_TONE[entry.status]}>{t(STATUS_KEY[entry.status] as MessageKey)}</Tag>
-          <Button variant="ghost" size="icon-sm" onClick={() => props.onPromote(entry.id)} aria-label={t('agent.queue.promote')}>
-            <Pin className="size-3.5" />
-          </Button>
-          {entry.status === 'failed' ? (
-            <Button variant="ghost" size="icon-sm" onClick={() => props.onRetry(entry.id)} aria-label={t('agent.queue.retry')}>
-              <RefreshCw className="size-3.5" />
-            </Button>
+  const startEdit = (entry: AgentQueueEntry) => {
+    setEditingId(entry.id)
+    setEditingText(entry.text)
+  }
+
+  const saveEdit = () => {
+    const text = editingText.trim()
+    if (!editingId || !text) return
+    props.onEdit(editingId, text)
+    setEditingId(null)
+  }
+
+  const stopPointer = (event: React.SyntheticEvent) => event.stopPropagation()
+
+  return (
+    <section aria-label={t('agent.queue.title')} data-expanded={expanded || undefined} className="flex flex-col gap-1">
+      {showsHeader ? (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={expanded ? t('agent.queue.collapse') : t('agent.queue.expand')}
+            onClick={() => setExpanded((value) => !value)}
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-label text-fg transition-colors duration-[var(--motion-dur-fast)] hover:bg-line-subtle"
+          >
+            <ListOrdered aria-hidden="true" className="size-3.5 shrink-0 text-muted" />
+            <span className="truncate">
+              {t('agent.queue.title')} {props.queue.length}
+            </span>
+            {expanded ? <ChevronUp className="size-3.5 shrink-0 text-faint" /> : <ChevronDown className="size-3.5 shrink-0 text-faint" />}
+          </button>
+
+          {props.queue.some((entry) => entry.awaitingQuestion) ? (
+            <span className="shrink-0 text-label text-muted">{t('agent.queue.awaitingQuestion')}</span>
           ) : null}
-          <Button variant="ghost" size="icon-sm" onClick={() => props.onRemove(entry.id)} aria-label={t('agent.queue.remove')}>
-            <Trash2 className="size-3.5" />
-          </Button>
+
+          {props.paused ? (
+            <>
+              <span className="shrink-0 text-label text-muted">{t('agent.queue.paused')}</span>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="size-7 rounded-md"
+                disabled={props.busy}
+                onClick={props.onTogglePause}
+                aria-label={t('agent.queue.resume')}
+                title={t('agent.queue.resume')}
+              >
+                <Play className="size-3.5" />
+              </Button>
+            </>
+          ) : null}
         </div>
-      ))}
-    </div>
+      ) : null}
+
+      <ol className="flex max-h-[min(240px,30dvh)] flex-col overflow-y-auto overscroll-contain">
+        {visibleEntries.map((entry, index) => {
+          const busy = props.busy || queueEntryBusy(entry)
+          const editing = editingId === entry.id
+          return (
+            <li
+              key={entry.id}
+              className="flex items-center gap-2 border-t border-line-subtle px-1 py-1 first:border-t-0"
+            >
+              <span className="flex w-5 shrink-0 items-center tabular-nums opacity-50">
+                {props.queue.length > 1 ? index + 1 : <ListOrdered className="size-3.5" />}
+              </span>
+
+              {editing ? (
+                <div className="grid w-full min-w-0 grid-cols-1 gap-1">
+                  <textarea
+                    aria-label={t('agent.queue.edit')}
+                    value={editingText}
+                    onChange={(event) => setEditingText(event.target.value)}
+                    disabled={busy}
+                    className="min-h-20 w-full resize-y rounded-md border border-line bg-surface px-2 py-1 text-ui leading-relaxed text-fg placeholder:text-faint focus:shadow-none focus-visible:outline-none!"
+                  />
+                  <div className="flex items-center justify-end gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-7 rounded-md"
+                      disabled={busy || !editingText.trim()}
+                      onClick={saveEdit}
+                      aria-label={t('agent.queue.editing.save')}
+                    >
+                      <Check className="size-3.5" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-7 rounded-md"
+                      disabled={busy}
+                      onClick={() => setEditingId(null)}
+                      aria-label={t('agent.queue.editing.cancel')}
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+                  <p
+                    title={entry.text}
+                    className={cn('min-w-0 truncate whitespace-pre-wrap text-ui text-fg', expanded && 'line-clamp-2')}
+                  >
+                    {entry.text}
+                  </p>
+
+                  {entry.dispatching ? (
+                    <span className="shrink-0 text-label text-muted">{t('agent.queue.dispatching')}</span>
+                  ) : (
+                    <div className="flex items-center gap-0">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="size-7 rounded-md"
+                        disabled={busy}
+                        onClick={() => startEdit(entry)}
+                        aria-label={t('agent.queue.edit')}
+                        onMouseDown={stopPointer}
+                        onPointerDown={stopPointer}
+                      >
+                        <Pencil className="size-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="size-7 rounded-md"
+                        disabled={busy}
+                        onClick={() => props.onPromote(entry.id)}
+                        aria-label={t('agent.queue.promote')}
+                        onMouseDown={stopPointer}
+                        onPointerDown={stopPointer}
+                      >
+                        <CornerUpLeft className="size-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="size-7 rounded-md"
+                        disabled={busy}
+                        onClick={() => props.onRemove(entry.id)}
+                        aria-label={t('agent.queue.remove')}
+                        onMouseDown={stopPointer}
+                        onPointerDown={stopPointer}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
+                  )}
+
+                  {entry.error ? (
+                    <span role="status" className="col-span-full text-label text-danger" title={entry.error}>
+                      {entry.error}
+                    </span>
+                  ) : null}
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+    </section>
   )
 }

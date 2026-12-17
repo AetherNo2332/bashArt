@@ -93,7 +93,7 @@ export {
 export {
   resolveLayoutKind,
   clampPanelWidth,
-  keyboardWidthDelta,
+  keyboardSizeDelta,
   applyWidthDelta,
   shouldInlineSidebar,
   clampFloatingPosition,

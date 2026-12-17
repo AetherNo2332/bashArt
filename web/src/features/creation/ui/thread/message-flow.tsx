@@ -12,7 +12,7 @@ export function MessageFlow({ messages }: { messages: CreationMessage[] }) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-10">
         <p className="text-ui text-muted">{t('creation.thread.empty')}</p>
-        <p className="max-w-md text-center text-caption leading-[var(--lh-body)] text-faint">
+        <p className="max-w-md text-center text-caption leading-[var(--lh-body)] text-muted">
           {t('creation.thread.emptyHint')}
         </p>
       </div>
@@ -40,7 +40,7 @@ export function MessageFlow({ messages }: { messages: CreationMessage[] }) {
                   {message.results.map((result) => (
                     <div
                       key={result.id}
-                      className="flex h-24 w-40 items-center justify-center rounded-md border border-dashed border-line-subtle bg-sunken text-caption text-faint"
+                      className="flex h-24 w-40 items-center justify-center rounded-md border border-dashed border-line-subtle bg-sunken text-caption text-muted"
                     >
                       {t('creation.thread.resultPlaceholder')}
                     </div>

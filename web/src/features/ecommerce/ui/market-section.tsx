@@ -37,8 +37,8 @@ function MultiToggle(props: {
               onClick={() => onToggle(option.id)}
               className={
                 active
-                  ? 'flex min-h-9 items-center rounded-md bg-control-selected-bg px-3 text-ui text-fg'
-                  : 'flex min-h-9 items-center rounded-md px-3 text-ui text-muted hover:bg-line-subtle'
+                  ? 'flex min-h-9 items-center rounded-md bg-control-selected-bg px-3 text-ui text-fg disabled:cursor-not-allowed'
+                  : 'flex min-h-9 items-center rounded-md px-3 text-ui text-muted hover:bg-line-subtle disabled:cursor-not-allowed disabled:hover:bg-transparent'
               }
             >
               {option.label}
@@ -80,7 +80,7 @@ export function MarketSection(props: {
   if (platforms.length === 0 && languages.length === 0 && regions.length === 0) {
     return (
       <ComposerBlock title={t('ecommerce.market.label')}>
-        <p className="text-caption text-faint">{t('ecommerce.market.emptyCatalog')}</p>
+        <p className="text-caption text-muted">{t('ecommerce.market.emptyCatalog')}</p>
       </ComposerBlock>
     )
   }
