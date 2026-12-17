@@ -1,9 +1,14 @@
+import { useEffect } from 'react'
 import { Link, useRouteError } from 'react-router-dom'
 import { useT } from '@/i18n/react'
+import { markFirstScreenReady } from '../first-screen'
 
 export function RouteError() {
   const t = useT()
   const error = useRouteError()
+  useEffect(() => {
+    markFirstScreenReady()
+  }, [])
   const message = error instanceof Error ? error.message : String(error)
   return (
     <div className="grid h-full place-items-center p-6">
@@ -18,6 +23,9 @@ export function RouteError() {
 
 export function NotFound() {
   const t = useT()
+  useEffect(() => {
+    markFirstScreenReady()
+  }, [])
   return (
     <div className="grid h-full place-items-center p-6">
       <div className="max-w-md rounded-lg border border-line bg-surface p-6 text-center">

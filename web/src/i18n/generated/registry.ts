@@ -36,40 +36,48 @@ export type MessageKey = keyof (typeof account_zhCN & typeof admin_zhCN & typeof
 /** 一份完整语言表的形状。 */
 export type Messages = Record<MessageKey, string>
 
-/** 语言 → 该语言的域 chunk 加载器（构建期生成，运行期只加载当前语言）。 */
-export const localeChunks: Record<Locale, ReadonlyArray<() => Promise<{ default: Partial<Messages> }>>> = {
-  'zh-CN': [
-    () => import('@/features/account/messages/zh-CN'),
-    () => import('@/features/admin/messages/zh-CN'),
-    () => import('@/features/agent/messages/zh-CN'),
-    () => import('@/features/assets/messages/zh-CN'),
-    () => import('@/features/canvas/messages/zh-CN'),
-    () => import('@/features/creation/messages/zh-CN'),
-    () => import('@/features/drama/messages/zh-CN'),
-    () => import('@/features/ecommerce/messages/zh-CN'),
-    () => import('@/features/shortplay/messages/zh-CN'),
-    () => import('@/features/skills/messages/zh-CN'),
-    () => import('@/features/tasks/messages/zh-CN'),
-    () => import('@/features/workbench/messages/zh-CN'),
-    () => import('@/app/messages/zh-CN'),
-    () => import('@/app/auth-scene/messages/zh-CN'),
-  ],
-  'en-US': [
-    () => import('@/features/account/messages/en-US'),
-    () => import('@/features/admin/messages/en-US'),
-    () => import('@/features/agent/messages/en-US'),
-    () => import('@/features/assets/messages/en-US'),
-    () => import('@/features/canvas/messages/en-US'),
-    () => import('@/features/creation/messages/en-US'),
-    () => import('@/features/drama/messages/en-US'),
-    () => import('@/features/ecommerce/messages/en-US'),
-    () => import('@/features/shortplay/messages/en-US'),
-    () => import('@/features/skills/messages/en-US'),
-    () => import('@/features/tasks/messages/en-US'),
-    () => import('@/features/workbench/messages/en-US'),
-    () => import('@/app/messages/en-US'),
-    () => import('@/app/auth-scene/messages/en-US'),
-  ],
+/** 文案域（源名 = key 前缀）：首屏只加载当前路由域，其余域随路由按需加载。 */
+export type LocaleArea = 'account' | 'admin' | 'agent' | 'assets' | 'canvas' | 'creation' | 'drama' | 'ecommerce' | 'shortplay' | 'skills' | 'tasks' | 'workbench' | 'app' | 'auth'
+
+export const LOCALE_AREAS: readonly LocaleArea[] = ['account', 'admin', 'agent', 'assets', 'canvas', 'creation', 'drama', 'ecommerce', 'shortplay', 'skills', 'tasks', 'workbench', 'app', 'auth']
+
+/**
+ * 语言 → 文案域 → 该域的 chunk 加载器（构建期生成，运行期只加载当前语言）。
+ * 每个文案源独立成 chunk：启动门只等当前路由域，不为别的页面付首屏下载。
+ */
+export const localeChunks: Record<Locale, Record<LocaleArea, () => Promise<{ default: Partial<Messages> }>>> = {
+  'zh-CN': {
+    'account': () => import('@/features/account/messages/zh-CN'),
+    'admin': () => import('@/features/admin/messages/zh-CN'),
+    'agent': () => import('@/features/agent/messages/zh-CN'),
+    'assets': () => import('@/features/assets/messages/zh-CN'),
+    'canvas': () => import('@/features/canvas/messages/zh-CN'),
+    'creation': () => import('@/features/creation/messages/zh-CN'),
+    'drama': () => import('@/features/drama/messages/zh-CN'),
+    'ecommerce': () => import('@/features/ecommerce/messages/zh-CN'),
+    'shortplay': () => import('@/features/shortplay/messages/zh-CN'),
+    'skills': () => import('@/features/skills/messages/zh-CN'),
+    'tasks': () => import('@/features/tasks/messages/zh-CN'),
+    'workbench': () => import('@/features/workbench/messages/zh-CN'),
+    'app': () => import('@/app/messages/zh-CN'),
+    'auth': () => import('@/app/auth-scene/messages/zh-CN'),
+  },
+  'en-US': {
+    'account': () => import('@/features/account/messages/en-US'),
+    'admin': () => import('@/features/admin/messages/en-US'),
+    'agent': () => import('@/features/agent/messages/en-US'),
+    'assets': () => import('@/features/assets/messages/en-US'),
+    'canvas': () => import('@/features/canvas/messages/en-US'),
+    'creation': () => import('@/features/creation/messages/en-US'),
+    'drama': () => import('@/features/drama/messages/en-US'),
+    'ecommerce': () => import('@/features/ecommerce/messages/en-US'),
+    'shortplay': () => import('@/features/shortplay/messages/en-US'),
+    'skills': () => import('@/features/skills/messages/en-US'),
+    'tasks': () => import('@/features/tasks/messages/en-US'),
+    'workbench': () => import('@/features/workbench/messages/en-US'),
+    'app': () => import('@/app/messages/en-US'),
+    'auth': () => import('@/app/auth-scene/messages/en-US'),
+  },
 }
 
 /** key 清单（构建期生成，避免为取 key 而静态引入整份译文）。 */

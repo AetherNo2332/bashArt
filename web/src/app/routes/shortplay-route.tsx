@@ -1,26 +1,13 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { NewShortplayPage, ShortplayDetailPage, ShortplaysPage } from './route-modules'
 
 /** shortplay 路由：两层切片页面，只经 `@/features/shortplay` 门面懒加载。 */
-const ShortplaysPage = lazy(async () => {
-  const module = await import('@/features/shortplay')
-  return { default: module.ShortplaysPage }
-})
-
-const NewShortplayPage = lazy(async () => {
-  const module = await import('@/features/shortplay')
-  return { default: module.NewShortplayPage }
-})
-
-const ShortplayDetailPage = lazy(async () => {
-  const module = await import('@/features/shortplay')
-  return { default: module.ShortplayDetailPage }
-})
 
 function RouteFallback() {
   return (
     <div
-      className="grid h-full min-h-64 place-items-center text-caption text-faint"
+      className="grid h-full min-h-64 place-items-center text-caption text-muted"
       aria-busy="true"
     >
       <span className="font-mono">shortplay</span>

@@ -1,20 +1,12 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
+import { ImageWorkbenchPage, VideoWorkbenchPage } from './route-modules'
 
 /** workbench 路由：单页双壳，`kind` 由路由决定。 */
-const ImageWorkbenchPage = lazy(async () => {
-  const module = await import('@/features/workbench')
-  return { default: module.ImageWorkbenchPage }
-})
-
-const VideoWorkbenchPage = lazy(async () => {
-  const module = await import('@/features/workbench')
-  return { default: module.VideoWorkbenchPage }
-})
 
 function RouteFallback() {
   return (
     <div
-      className="grid h-full min-h-64 place-items-center text-caption text-faint"
+      className="grid h-full min-h-64 place-items-center text-caption text-muted"
       aria-busy="true"
     >
       <span className="font-mono">workbench</span>

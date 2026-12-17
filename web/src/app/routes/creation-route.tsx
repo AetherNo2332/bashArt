@@ -1,25 +1,12 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
+import { CreationHomePage, CreationSessionPage, WelcomePage } from './route-modules'
 
 /** creation 路由：只经 `@/features/creation` 门面懒加载。 */
-const HomePage = lazy(async () => {
-  const module = await import('@/features/creation')
-  return { default: module.HomePage }
-})
-
-const CreatePage = lazy(async () => {
-  const module = await import('@/features/creation')
-  return { default: module.CreatePage }
-})
-
-const WelcomePage = lazy(async () => {
-  const module = await import('@/features/creation')
-  return { default: module.WelcomePage }
-})
 
 function RouteFallback() {
   return (
     <div
-      className="grid h-full min-h-64 place-items-center text-caption text-faint"
+      className="grid h-full min-h-64 place-items-center text-caption text-muted"
       aria-busy="true"
     >
       <span className="font-mono">creation</span>
@@ -30,7 +17,7 @@ function RouteFallback() {
 export function CreationHomeRoute() {
   return (
     <Suspense fallback={<RouteFallback />}>
-      <HomePage />
+      <CreationHomePage />
     </Suspense>
   )
 }
@@ -38,7 +25,7 @@ export function CreationHomeRoute() {
 export function CreationSessionRoute() {
   return (
     <Suspense fallback={<RouteFallback />}>
-      <CreatePage />
+      <CreationSessionPage />
     </Suspense>
   )
 }
@@ -49,7 +36,7 @@ export function WelcomeRoute() {
     <Suspense
       fallback={
         <div
-          className="grid min-h-dvh place-items-center bg-app text-caption text-faint"
+          className="grid min-h-dvh place-items-center bg-app text-caption text-muted"
           aria-busy="true"
         >
           <span className="font-mono">welcome</span>

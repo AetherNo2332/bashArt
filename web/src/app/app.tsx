@@ -1,28 +1,21 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
 import { RouterProvider } from 'react-router-dom'
-import { createAuthCapabilityPorts } from '@/app/adapters/identity-auth-ports'
+import { useFirstScreenReady } from './first-screen'
 import { AppProviders } from './providers/app-providers'
+import { AuthDialogHost } from './routes/route-modules'
 import { router } from './router'
 
-const AuthDialogHost = lazy(async () => {
-  const [module, runtime] = await Promise.all([
-    import('@/app/auth-scene'),
-    import('@/app/adapters/identity-runtime'),
-  ])
-  const ports = createAuthCapabilityPorts(
-    runtime.appIdentityAdapter,
-    module.createUnavailableAuthPorts(),
-  )
-  return { default: () => <module.AuthDialogHost ports={ports} /> }
-})
-
 export function App() {
+  const firstScreenReady = useFirstScreenReady()
   return (
     <AppProviders>
       <RouterProvider router={router} />
-      <Suspense fallback={null}>
-        <AuthDialogHost />
-      </Suspense>
+      {/* 登录弹窗宿主不是首屏必需：等当前路由内容渲染完再挂载，避免和当前页抢首屏带宽。 */}
+      {firstScreenReady ? (
+        <Suspense fallback={null}>
+          <AuthDialogHost />
+        </Suspense>
+      ) : null}
     </AppProviders>
   )
 }

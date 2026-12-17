@@ -15,6 +15,8 @@ import {
 import type { MessageKey } from '@/i18n'
 import { useT } from '@/i18n/react'
 import { cn } from '@/shared/ui/cn'
+import { preloadFeature } from '../routes/route-modules'
+import { resolveRouteFeature } from '../routes/route-paths'
 import { ProductControls } from './product-controls'
 
 /** 全局 Agent 面板宿主：无路由，按需懒加载，装配层唯一挂载点。 */
@@ -49,10 +51,16 @@ const SECONDARY_NAV: readonly NavItem[] = [
 function NavItemLink({ item }: { item: NavItem }) {
   const t = useT()
   const Icon = item.icon
+  const feature = resolveRouteFeature(item.to)
+  const warmRoute = (): void => {
+    if (feature) void preloadFeature(feature)
+  }
   return (
     <NavLink
       to={item.to}
       end={item.end}
+      onMouseEnter={warmRoute}
+      onFocus={warmRoute}
       className={({ isActive }) =>
         cn(
           // 老项目侧栏导航链接：min-height 40px、圆角 12px、padding-inline 12px（globals.css L2079）。

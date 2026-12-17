@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { MESSAGE_KEYS, localeChunks } from '../src/i18n/generated/registry'
+import { LOCALE_AREAS, MESSAGE_KEYS, localeChunks } from '../src/i18n/generated/registry'
 
 /**
  * 源：所有业务域 messages + 装配层 app/messages + app/auth-scene/messages。
@@ -52,11 +52,12 @@ describe('文案注册表', () => {
   test('每个 locale 的域 chunk 都能加载出全量 key', async () => {
     for (const locale of Object.keys(localeChunks) as Array<keyof typeof localeChunks>) {
       const merged: Record<string, string> = {}
-      for (const load of localeChunks[locale]) {
+      for (const load of Object.values(localeChunks[locale])) {
         const chunk = await load()
         Object.assign(merged, chunk.default)
       }
       expect(Object.keys(merged).sort(), locale).toEqual([...MESSAGE_KEYS].sort())
+      expect(Object.keys(localeChunks[locale]).sort(), locale).toEqual([...LOCALE_AREAS].sort())
     }
   })
 
