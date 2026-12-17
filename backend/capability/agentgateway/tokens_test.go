@@ -150,27 +150,22 @@ func TestDelegationToken_RejectsForgeryExpiryAndWrongSubject(t *testing.T) {
 
 	// Simulated Node request checks: good header set is accepted, a token for
 	// Alice presented under Bob's user header is rejected, expired is rejected.
-	good := recordedHTTPRequest{header: http.Header{
-		ContractVersionHeader: {ContractVersion},
-		UserIDHeader:          {"alice"},
-		DelegationHeader:      {token},
-	}}
+	trustedHeader := func(user string) http.Header {
+		header := make(http.Header)
+		header.Set(ContractVersionHeader, ContractVersion)
+		header.Set(UserIDHeader, user)
+		header.Set(DelegationHeader, token)
+		return header
+	}
+	good := recordedHTTPRequest{header: trustedHeader("alice")}
 	if claims, err := nodeCheckTrustedRequest(good, key, testNow, DefaultClockSkew); err != nil || claims.Sub != "alice" {
 		t.Fatalf("node check rejected a valid request: claims=%+v err=%v", claims, err)
 	}
-	wrongUser := recordedHTTPRequest{header: http.Header{
-		ContractVersionHeader: {ContractVersion},
-		UserIDHeader:          {"bob"},
-		DelegationHeader:      {token},
-	}}
+	wrongUser := recordedHTTPRequest{header: trustedHeader("bob")}
 	if _, err := nodeCheckTrustedRequest(wrongUser, key, testNow, DefaultClockSkew); err == nil {
 		t.Fatal("node accepted Alice's delegation under Bob's user header")
 	}
-	expiredRequest := recordedHTTPRequest{header: http.Header{
-		ContractVersionHeader: {ContractVersion},
-		UserIDHeader:          {"alice"},
-		DelegationHeader:      {token},
-	}}
+	expiredRequest := recordedHTTPRequest{header: trustedHeader("alice")}
 	if _, err := nodeCheckTrustedRequest(expiredRequest, key, testNow.Add(2*DefaultDelegationTTL), DefaultClockSkew); err == nil {
 		t.Fatal("node accepted an expired delegation")
 	}
