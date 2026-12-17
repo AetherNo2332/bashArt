@@ -1,7 +1,9 @@
 // Small pure helpers shared by agentcore modules. No IO, no platform/worker
 // imports: everything here is deterministic.
 
-import { createHash } from "node:crypto";
+import { canonicalJson, sha256Hex } from "../canonical-json.js";
+
+export { canonicalJson, sha256Hex };
 
 /** Same id pattern the frozen agentprotocol validator applies to ids. */
 export const PROTOCOL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/;
@@ -18,29 +20,6 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 
 export function trimmed(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
-}
-
-export function sha256Hex(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
-/**
- * Canonical compact JSON: object keys sorted recursively, array order kept.
- * Mirrors Go `agentWorkerCanonicalJSON`: compact UTF-8, sorted keys and HTML /
- * line-separator escapes (`\u003c`, `\u003e`, `\u0026`, `\u2028`, `\u2029`) so
- * request digests are stable across key order and runtimes.
- */
-function canonicalString(value: string): string {
-  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
-}
-
-export function canonicalJson(value: unknown): string {
-  if (typeof value === "string") return canonicalString(value);
-  if (value === null || typeof value !== "object") return JSON.stringify(value ?? null);
-  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  return `{${keys.map((key) => `${canonicalString(key)}:${canonicalJson(record[key])}`).join(",")}}`;
 }
 
 /** Stable step id for (run, step index); mirrors worker/model-stream.ts. */

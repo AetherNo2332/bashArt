@@ -3,6 +3,9 @@
 // optional `bridgeCode`/`retryable` let B10 map a context failure onto the
 // worker's BridgeError taxonomy without parsing messages.
 
+import { PlatformError } from "../platform/index.js";
+import { bridgeErrorFromPlatform } from "../scheduler/error-mapping.js";
+
 export type AgentCoreErrorCode =
   | "invalid_input"
   | "invalid_profile"
@@ -77,58 +80,31 @@ export function isAgentCoreError(value: unknown): value is AgentCoreError {
   return value instanceof AgentCoreError;
 }
 
-import { PlatformError } from "../platform/index.js";
-
 /**
  * Maps an AgentCoreError (or a classified PlatformError thrown while fetching
- * step context) onto the worker's `{code, message, retryable}` shape so B10
- * can `throw new BridgeError(mapped.code, mapped.message, mapped.retryable)`
- * inside the runtime bridge. Platform errors keep the same worker bridge code
- * the scheduler runtime bridge uses for them, so lease loss/revocation still
- * stops local work. Unknown values are reported as internal.
+ * step context) onto the worker's `{code, message, retryable, retryAfterMs?}`
+ * shape so B10 can `throw new BridgeError(...)` inside the runtime bridge.
+ * Platform errors keep the same worker bridge classification the scheduler
+ * runtime bridge uses for them, so lease loss/revocation still stops local
+ * work. Unknown values are reported as internal.
  */
-export function contextErrorToBridge(error: unknown): { code: string; message: string; retryable: boolean } {
+export function contextErrorToBridge(
+  error: unknown,
+): { code: string; message: string; retryable: boolean; retryAfterMs?: number } {
   if (error instanceof AgentCoreError) {
     return { code: error.bridgeCode, message: error.message, retryable: error.retryable };
   }
   if (error instanceof PlatformError) {
-    const message = error.message;
-    switch (error.code) {
-      case "lease_lost":
-        return { code: "lease_lost", message: message || "control lease is no longer valid", retryable: false };
-      case "owner_inactive":
-        return { code: "forbidden", message: "owner account is not active", retryable: false };
-      case "unauthorized":
-        return { code: "unauthenticated", message: "platform rejected the user delegation", retryable: false };
-      case "forbidden":
-        return { code: "forbidden", message, retryable: false };
-      case "not_found":
-        return { code: "run_not_found", message, retryable: false };
-      case "invalid":
-      case "conflict":
-      case "idempotency_conflict":
-        return { code: "invalid_value", message, retryable: false };
-      case "budget_exhausted":
-        return { code: "budget_exhausted", message, retryable: false };
-      case "scope_not_enabled":
-        return { code: "scope_not_enabled", message, retryable: false };
-      case "approval_required":
-        return { code: "approval_pending", message, retryable: false };
-      case "approval_invalid":
-        return { code: "permission_denied", message, retryable: false };
-      case "approval_expired":
-        return { code: "invalid_value", message, retryable: false };
-      case "duplicate_step_mismatch":
-        return { code: "duplicate_step_mismatch", message, retryable: false };
-      case "contract_version_unsupported":
-        return { code: "unsupported_version", message, retryable: false };
-      case "unavailable":
-      case "timeout":
-      case "internal":
-        return { code: error.code, message, retryable: error.retryable };
-      default:
-        return { code: "internal", message, retryable: false };
-    }
+    // The runtime bridge owns the PlatformError -> BridgeError table (clip,
+    // retryAfterMs, stop semantics). Reuse it so step-context failures keep the
+    // exact same code/retryable classification as every other platform call.
+    const mapped = bridgeErrorFromPlatform(error, "step context");
+    return {
+      code: mapped.error.code,
+      message: mapped.error.message,
+      retryable: mapped.error.retryable,
+      ...(mapped.error.retryAfterMs !== undefined ? { retryAfterMs: mapped.error.retryAfterMs } : {}),
+    };
   }
   return { code: "internal", message: "step context could not be prepared", retryable: false };
 }

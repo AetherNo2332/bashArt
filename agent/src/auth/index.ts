@@ -12,6 +12,7 @@ export {
   USER_ID_HEADER,
   AgentAuthError,
   authenticateGatewayRequest,
+  parseClockSkewMsEnv,
   readApprovalCredentialHeader,
   verifyDelegation,
   type AuthFailureKind,

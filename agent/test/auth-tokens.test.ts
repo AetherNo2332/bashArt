@@ -22,6 +22,7 @@ import {
   USER_ID_HEADER,
   AgentAuthError,
   authenticateGatewayRequest,
+  parseClockSkewMsEnv,
   readApprovalCredentialHeader,
   verifyDelegation,
 } from '../src/auth/tokens.js';
@@ -99,6 +100,29 @@ test('header constants and defaults match the frozen B02 wire contract', () => {
   assert.equal(DELEGATION_AUDIENCE, 'agent-worker');
   assert.equal(DELEGATION_SCOPE, 'agent');
   assert.equal(DEFAULT_CLOCK_SKEW_MS, 5000);
+});
+
+test('parseClockSkewMsEnv is the single strict BASHART_AGENT_CLOCK_SKEW_MS parser', () => {
+  assert.equal(parseClockSkewMsEnv(undefined), DEFAULT_CLOCK_SKEW_MS);
+  assert.equal(parseClockSkewMsEnv(''), DEFAULT_CLOCK_SKEW_MS);
+  assert.equal(parseClockSkewMsEnv('   '), DEFAULT_CLOCK_SKEW_MS);
+  assert.equal(parseClockSkewMsEnv('0'), 0);
+  assert.equal(parseClockSkewMsEnv(' 250 '), 250);
+  assert.equal(parseClockSkewMsEnv('0007'), 7);
+  assert.equal(parseClockSkewMsEnv('9007199254740991'), 9007199254740991);
+  for (const bad of ['-1', '+1', '5.5', '1e3', '0x10', 'abc', '12abc', '9007199254740992']) {
+    assert.throws(
+      () => parseClockSkewMsEnv(bad),
+      /BASHART_AGENT_CLOCK_SKEW_MS must be a non-negative integer/,
+      `expected ${JSON.stringify(bad)} to be rejected`,
+    );
+  }
+  try {
+    parseClockSkewMsEnv('secret-garbage-value');
+    assert.fail('expected a parse error');
+  } catch (error) {
+    assert.equal(String(error).includes('secret-garbage-value'), false);
+  }
 });
 
 test('Go gateway-signed token vector verifies and our signer reproduces it byte-for-byte', () => {

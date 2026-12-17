@@ -9,7 +9,7 @@
  *    lease/terminal/approval conflict family -> 409
  *  - everything else (internal, unavailable, unknown) -> 500
  */
-import { AgentStoreError } from '../store/index.js';
+import { AgentStoreError, toPlatformErrorCode } from '../store/errors.js';
 
 const STATUS_BY_CODE: Record<string, number> = {
   invalid: 400,
@@ -42,38 +42,6 @@ export function httpStatusForError(error: unknown): number {
 
 /** Frozen B02 platform error code for a store failure (used on internal routes). */
 export function platformErrorCodeFor(error: unknown): string {
-  if (error instanceof AgentStoreError) {
-    switch (error.code) {
-      case 'not_found':
-        return 'not_found';
-      case 'invalid':
-        return 'invalid';
-      case 'owner_inactive':
-        return 'owner_inactive';
-      case 'conflict':
-      case 'queue_paused':
-      case 'lease_held':
-      case 'terminal_conflict':
-      case 'duplicate_event':
-        return 'conflict';
-      case 'idempotency_conflict':
-        return 'idempotency_conflict';
-      case 'lease_lost':
-        return 'lease_lost';
-      case 'approval_pending':
-        return 'approval_required';
-      case 'approval_expired':
-        return 'approval_expired';
-      case 'approval_denied':
-      case 'approval_mismatch':
-      case 'approval_invalid':
-      case 'approval_consumed':
-        return 'approval_invalid';
-      case 'unavailable':
-        return 'unavailable';
-      default:
-        return 'internal';
-    }
-  }
+  if (error instanceof AgentStoreError) return toPlatformErrorCode(error.code);
   return 'internal';
 }

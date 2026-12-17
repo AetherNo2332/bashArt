@@ -18,6 +18,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isPublicRunEventKind, type Run, type RunEvent } from '../store/index.js';
+import { isTerminalRunStatus } from '../store/types.js';
 import { eventDTO, rfc3339Nano, runDTO, type EventDTO } from './dto.js';
 
 export interface RunStreamPort {
@@ -39,10 +40,6 @@ export interface StreamRunEventsOptions {
   now: () => Date;
   pollIntervalMs: number;
   batchLimit: number;
-}
-
-function runTerminal(status: string): boolean {
-  return status === 'succeeded' || status === 'failed' || status === 'canceled';
 }
 
 function sseFrame(event: string, id: string | null, payload: unknown): string {
@@ -182,7 +179,7 @@ export async function streamRunEvents(options: StreamRunEventsOptions): Promise<
         if (terminal) return; // terminal is always the last frame
       }
       if (signal.aborted || res.destroyed) return;
-      if (runTerminal(run.status) && cursor >= run.latestSeq) return;
+      if (isTerminalRunStatus(run.status) && cursor >= run.latestSeq) return;
       await sleep(options.pollIntervalMs, signal);
       if (signal.aborted || res.destroyed) return;
       try {

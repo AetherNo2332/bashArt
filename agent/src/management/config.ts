@@ -6,7 +6,7 @@
  * `BASHART_AGENT_CLOCK_SKEW_MS` (default 5000). Secrets are validated here and
  * never logged.
  */
-import { DEFAULT_CLOCK_SKEW_MS } from '../auth/tokens.js';
+import { DEFAULT_CLOCK_SKEW_MS, parseClockSkewMsEnv } from '../auth/tokens.js';
 import type { AgentStore } from '../store/index.js';
 import type { PlatformPort } from '../platform/index.js';
 
@@ -81,16 +81,12 @@ export function readManagementConfigFromEnv(
 ): ManagementConfig {
   const rawKey = env.BASHART_AGENT_DELEGATION_KEY ?? '';
   if (rawKey.trim() === '') throw new Error('management config: BASHART_AGENT_DELEGATION_KEY is required');
-  const rawSkew = (env.BASHART_AGENT_CLOCK_SKEW_MS ?? '').trim();
-  let clockSkewMs = DEFAULT_CLOCK_SKEW_MS;
-  if (rawSkew !== '') {
-    if (!/^\d+$/.test(rawSkew)) {
-      throw new Error('management config: BASHART_AGENT_CLOCK_SKEW_MS must be a non-negative integer');
-    }
-    clockSkewMs = Number(rawSkew);
-    if (!Number.isSafeInteger(clockSkewMs)) {
-      throw new Error('management config: BASHART_AGENT_CLOCK_SKEW_MS must be a non-negative integer');
-    }
+  let clockSkewMs: number;
+  try {
+    clockSkewMs = parseClockSkewMsEnv(env.BASHART_AGENT_CLOCK_SKEW_MS);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'BASHART_AGENT_CLOCK_SKEW_MS must be a non-negative integer';
+    throw new Error(`management config: ${message}`);
   }
   const config: ManagementConfig = { delegationKey: rawKey, clockSkewMs };
   if (options.now !== undefined) config.now = options.now;

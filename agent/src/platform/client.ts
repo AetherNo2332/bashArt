@@ -10,8 +10,11 @@
 // request headers/bodies and are never included in errors or logs.
 
 import type { ModelRequest, ToolCall, Usage } from "../frames.js";
+import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, DELEGATION_HEADER } from "../auth/tokens.js";
+import { isTerminalRunStatus } from "../store/types.js";
 
-export const PLATFORM_CONTRACT_VERSION = "1";
+/** Same frozen wire contract version as the gateway/management auth layer. */
+export const PLATFORM_CONTRACT_VERSION = CONTRACT_VERSION;
 export const PLATFORM_BASE_PATH = "/internal/platform/agent/v1";
 
 /** Frozen B02 error vocabulary (unknown envelope codes are normalized to `internal`). */
@@ -603,7 +606,7 @@ export class PlatformClient implements PlatformPort {
     const runId = this.requireText(input.runId, "runId");
     const leaseId = this.requireText(input.leaseId, "leaseId");
     this.requireFence(input.fence);
-    if (input.status !== "succeeded" && input.status !== "failed" && input.status !== "canceled") {
+    if (!isTerminalRunStatus(input.status)) {
       throw new PlatformError("invalid", "release status must be succeeded, failed or canceled", { retryable: false });
     }
     const reason = typeof input.reason === "string" && input.reason.trim() !== "" ? clip(input.reason, 300) : input.status;
@@ -864,9 +867,9 @@ export class PlatformClient implements PlatformPort {
       "content-type": "application/json",
       accept: "application/json",
       authorization: `Bearer ${this.token}`,
-      "x-bashart-agent-contract-version": PLATFORM_CONTRACT_VERSION,
+      [CONTRACT_VERSION_HEADER]: PLATFORM_CONTRACT_VERSION,
     };
-    if (delegation !== "") headers["x-bashart-agent-delegation"] = delegation;
+    if (delegation !== "") headers[DELEGATION_HEADER] = delegation;
 
     const timeout = AbortSignal.timeout(options.timeoutMs);
     const combined = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;

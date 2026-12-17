@@ -17,6 +17,7 @@
 import type { SqlTx } from './sql.js';
 import { toInt, toText } from './sql.js';
 import { stamp } from './time.js';
+import { isTerminalRunStatus } from './types.js';
 
 interface LegacyEventRow {
   run_id: string;
@@ -135,7 +136,7 @@ export async function backfillLegacyControlState(tx: SqlTx, now: () => Date): Pr
     // A bound control Task without any release trace: keep the association. A
     // terminal run becomes a pending release so cleanup blocks and maintenance
     // retries; a live run stays available for a new worker to register.
-    if (run.status === 'succeeded' || run.status === 'failed' || run.status === 'canceled') {
+    if (isTerminalRunStatus(run.status)) {
       await tx.run(
         `UPDATE agent_runs SET
            control_task_id=?, control_state='active', control_release_state='pending',

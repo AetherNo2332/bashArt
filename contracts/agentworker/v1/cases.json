@@ -42,6 +42,16 @@
       },
       "canonical": "{\"goal\":\"审片 A \\u0026 B，重点看 \\u003c结尾\\u003e\",\"instructions\":\"第一行\\u2028第二行\\u2029 \\u0026 \\u003cb\\u003e\",\"nested\":[{\"a\":\"a\\u0026b\",\"z\":\"\\u003cx\\u003e\"},true,12],\"review_id\":\"rv-1\"}",
       "sha256": "db6cb7be8d52aa2a82c7800a62064db002a6e36bca7ad610d6123182ab491cc3"
+    },
+    {
+      "name": "lone_surrogate_replaced_with_ufffd",
+      "args": {
+        "note": "before\ud800after",
+        "nested": [{ "k": "low\udc00end" }, "\ud800\ud800"],
+        "review_id": "rv-2"
+      },
+      "canonical": "{\"nested\":[{\"k\":\"low\ufffdend\"},\"\ufffd\ufffd\"],\"note\":\"before\ufffdafter\",\"review_id\":\"rv-2\"}",
+      "sha256": "0e22da9524a179cd4c42d0651a84dedf95d9defa81a6a51c3b08bdfd8506f224"
     }
   ],
   "errors": [

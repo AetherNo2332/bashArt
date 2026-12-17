@@ -223,7 +223,7 @@ export function createNodeRuntimeWiring(env: Record<string, string | undefined>)
       return enriched.request;
     } catch (error) {
       const mapped = contextErrorToBridge(error);
-      throw new BridgeError(mapped.code, mapped.message, mapped.retryable);
+      throw new BridgeError(mapped.code, mapped.message, mapped.retryable, mapped.retryAfterMs);
     }
   };
   return { platform, buildSnapshot, recoverySnapshot, modelStepEnricher };

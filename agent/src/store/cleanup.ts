@@ -16,6 +16,7 @@
  * cannot double count.
  */
 import { AgentStoreError } from './errors.js';
+import { isTerminalRunStatus } from './types.js';
 import { requireText, type StoreContext } from './core.js';
 import { toInt, toText, type SqlDb, type SqlTx } from './sql.js';
 import type { RunOccupancy } from './types.js';
@@ -184,7 +185,7 @@ export class CleanupStore {
     }));
     const runIds: string[] = [];
     for (const run of runs) {
-      if (run.status !== 'succeeded' && run.status !== 'failed' && run.status !== 'canceled') {
+      if (!isTerminalRunStatus(run.status)) {
         // Still executing: keep the marker for a later pass.
         return { runIds: [], blocked: true };
       }

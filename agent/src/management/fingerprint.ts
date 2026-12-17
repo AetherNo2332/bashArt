@@ -13,7 +13,9 @@
  * U+2029. Reproducing it byte-for-byte keeps legacy-key replays idempotent
  * instead of turning them into `idempotency_conflict`.
  */
-import { createHash } from 'node:crypto';
+import { goJsonString, sha256Hex } from '../canonical-json.js';
+
+export { goJsonString } from '../canonical-json.js';
 
 export interface SendFingerprintInput {
   scope: { type: string; id: string };
@@ -24,34 +26,6 @@ export interface SendFingerprintInput {
   skillIds: readonly string[];
   budgetMicrocredits: number;
   queueMode: string;
-}
-
-const HEX = '0123456789abcdef';
-
-function unicodeEscape(code: number): string {
-  return `\\u${HEX[(code >> 12) & 0xf]}${HEX[(code >> 8) & 0xf]}${HEX[(code >> 4) & 0xf]}${HEX[code & 0xf]}`;
-}
-
-/** Encode one JS string the way Go `encoding/json` does with HTML escaping. */
-export function goJsonString(value: string): string {
-  let out = '"';
-  for (const ch of value) {
-    const code = ch.codePointAt(0)!;
-    if (code === 0x22) out += '\\"';
-    else if (code === 0x5c) out += '\\\\';
-    else if (code === 0x0a) out += '\\n';
-    else if (code === 0x0d) out += '\\r';
-    else if (code === 0x09) out += '\\t';
-    else if (code < 0x20) out += unicodeEscape(code);
-    else if (code === 0x3c) out += '\\u003c';
-    else if (code === 0x3e) out += '\\u003e';
-    else if (code === 0x26) out += '\\u0026';
-    else if (code === 0x2028) out += '\\u2028';
-    else if (code === 0x2029) out += '\\u2029';
-    else if (code >= 0xd800 && code <= 0xdfff) out += '\ufffd';
-    else out += ch;
-  }
-  return `${out}"`;
 }
 
 /** Canonical JSON bytes (as a string) hashed by the legacy fingerprint. */
@@ -77,5 +51,5 @@ export function sendFingerprintBody(input: SendFingerprintInput): string {
 
 /** Lowercase SHA-256 hex digest of the canonical send body. */
 export function sendFingerprint(input: SendFingerprintInput): string {
-  return createHash('sha256').update(sendFingerprintBody(input), 'utf8').digest('hex');
+  return sha256Hex(sendFingerprintBody(input));
 }

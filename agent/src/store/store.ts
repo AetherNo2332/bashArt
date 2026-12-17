@@ -5,6 +5,7 @@
  * takeover, leases, maintenance) and B09 (memory).
  */
 import { AgentStoreError } from './errors.js';
+import { parseClockSkewMsEnv } from '../auth/tokens.js';
 import { createContext, type StoreContext, type StoreDeps } from './core.js';
 import { ApprovalsStore } from './approvals.js';
 import { CleanupStore } from './cleanup.js';
@@ -159,14 +160,12 @@ export async function createAgentStoreFromEnv(
   }
   let leaseSkewMs = options.leaseSkewMs;
   if (leaseSkewMs === undefined) {
-    const raw = (env.BASHART_AGENT_CLOCK_SKEW_MS ?? '').trim();
-    if (raw !== '') {
-      const parsed = Number(raw);
-      if (!Number.isFinite(parsed) || parsed < 0) {
-        await db.close();
-        throw new AgentStoreError('invalid', 'BASHART_AGENT_CLOCK_SKEW_MS must be a non-negative integer');
-      }
-      leaseSkewMs = Math.trunc(parsed);
+    try {
+      leaseSkewMs = parseClockSkewMsEnv(env.BASHART_AGENT_CLOCK_SKEW_MS);
+    } catch (error) {
+      await db.close();
+      const message = error instanceof Error ? error.message : 'BASHART_AGENT_CLOCK_SKEW_MS must be a non-negative integer';
+      throw new AgentStoreError('invalid', message);
     }
   }
   try {

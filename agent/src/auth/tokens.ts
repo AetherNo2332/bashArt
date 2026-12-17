@@ -28,6 +28,27 @@ export const DELEGATION_SCOPE = 'agent';
 /** `BASHART_AGENT_CLOCK_SKEW_MS` default (B02 §1/§2). */
 export const DEFAULT_CLOCK_SKEW_MS = 5000;
 
+/**
+ * Single strict parser for `BASHART_AGENT_CLOCK_SKEW_MS`.
+ *
+ * Unset / blank keeps the default 5000; an explicit `0` stays 0. Anything else
+ * must be a base-10 non-negative safe integer — no sign, fraction, exponent,
+ * trailing characters or `Number`/`Math.trunc` coercion. Throws a `RangeError`
+ * naming only the variable (never its value or a secret).
+ */
+export function parseClockSkewMsEnv(raw: string | undefined): number {
+  const text = (raw ?? '').trim();
+  if (text === '') return DEFAULT_CLOCK_SKEW_MS;
+  if (!/^\d+$/.test(text)) {
+    throw new RangeError('BASHART_AGENT_CLOCK_SKEW_MS must be a non-negative integer');
+  }
+  const value = Number(text);
+  if (!Number.isSafeInteger(value)) {
+    throw new RangeError('BASHART_AGENT_CLOCK_SKEW_MS must be a non-negative integer');
+  }
+  return value;
+}
+
 /** Verified `AgentDelegation` payload (only the fields the contract freezes). */
 export interface DelegationClaims {
   v: 1;

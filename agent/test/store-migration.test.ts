@@ -526,6 +526,36 @@ test('dedicated database guard and runtime env construction', async () => {
       await store.close();
     }
 
+    // The shared strict CLOCK_SKEW parser keeps explicit 0 and the unset default,
+    // and rejects every value the old Number/Math.trunc path would have truncated.
+    const zeroStore = await createAgentStoreFromEnv(
+      { BASHART_AGENT_SQLITE_PATH: runtimePath, BASHART_AGENT_CLOCK_SKEW_MS: '0' },
+      { ownerGate: async () => true, runOccupancy: async () => false },
+    );
+    try {
+      assert.equal(zeroStore.ctx.leaseSkewMs, 0);
+    } finally {
+      await zeroStore.close();
+    }
+    const defaultStore = await createAgentStoreFromEnv(
+      { BASHART_AGENT_SQLITE_PATH: runtimePath },
+      { ownerGate: async () => true, runOccupancy: async () => false },
+    );
+    try {
+      assert.equal(defaultStore.ctx.leaseSkewMs, 5000);
+    } finally {
+      await defaultStore.close();
+    }
+    for (const bad of ['-1', '+1', '5.5', '1e3', '0x10', 'abc', '12abc', '9007199254740992']) {
+      await expectCode(
+        createAgentStoreFromEnv(
+          { BASHART_AGENT_SQLITE_PATH: runtimePath, BASHART_AGENT_CLOCK_SKEW_MS: bad },
+          { ownerGate: async () => true, runOccupancy: async () => false },
+        ),
+        'invalid',
+      );
+    }
+
     // Migration-only env is never used at runtime; ambiguous env is refused.
     await expectCode(
       createAgentStoreFromEnv(

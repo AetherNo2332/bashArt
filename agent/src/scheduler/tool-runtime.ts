@@ -16,8 +16,8 @@
 // cross-step policies) through `toolRuntimeFactory`; the store/platform
 // boundaries stay the same.
 
-import { createHash } from "node:crypto";
 import { BridgeError } from "../bridge.js";
+import { argsDigest, canonicalJson, sha256Hex } from "../canonical-json.js";
 import { PROTOCOL } from "../protocol.js";
 import type {
   Lease,
@@ -43,6 +43,9 @@ import type {
   PlatformToolsResultResponse,
   PlatformToolResult,
 } from "../platform/index.js";
+import { bridgeErrorFromPlatform, bridgeErrorFromStore, isStopBridgeError } from "./error-mapping.js";
+
+export { argsDigest, canonicalJson };
 
 export interface ToolRuntimeContext {
   store: AgentStore;
@@ -88,35 +91,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function sha256Hex(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
-/**
- * Canonical compact JSON: object keys sorted recursively, array order kept.
- * Mirrors Go `agentWorkerCanonicalJSON` (`json.Marshal` with default HTML
- * escaping): compact UTF-8, sorted keys, and `\u003c`/`\u003e`/`\u0026`/
- * `\u2028`/`\u2029` escapes inside strings. Numbers follow JS JSON.stringify
- * (integer/string args — the tool-spec vocabulary — match Go json.Number).
- */
-function canonicalString(value: string): string {
-  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
-}
-
-export function canonicalJson(value: unknown): string {
-  if (typeof value === "string") return canonicalString(value);
-  if (value === null || typeof value !== "object") return JSON.stringify(value ?? null);
-  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  return `{${keys.map((key) => `${canonicalString(key)}:${canonicalJson(record[key])}`).join(",")}}`;
-}
-
-/** sha256(canonical args JSON) hex: same bytes Go checks as the approval call_digest. */
-export function argsDigest(args: Record<string, unknown>): string {
-  return sha256Hex(canonicalJson(args ?? {}));
-}
-
 export function approvalIdFor(runId: string, batchId: string, index: number, callId: string): string {
   return `apr_${sha256Hex(`${runId}\u0000${batchId}\u0000${index}\u0000${callId}`).slice(0, 32)}`;
 }
@@ -153,24 +127,6 @@ function errorClassForPlatform(code: string): string {
   }
 }
 
-function isStopPlatformError(error: PlatformError): boolean {
-  return (
-    error.code === "lease_lost" ||
-    error.code === "owner_inactive" ||
-    error.code === "unauthorized" ||
-    error.code === "forbidden" ||
-    error.code === "contract_version_unsupported"
-  );
-}
-
-function mapStopPlatform(error: PlatformError): BridgeError {
-  if (error.code === "lease_lost") return new BridgeError("lease_lost", clip(error.message) || "control lease is no longer valid", false);
-  if (error.code === "owner_inactive") return new BridgeError("forbidden", "owner account is not active", false);
-  if (error.code === "unauthorized") return new BridgeError("unauthenticated", "platform rejected the user delegation", false);
-  if (error.code === "contract_version_unsupported") return new BridgeError("unsupported_version", "platform contract version is not supported", false);
-  return new BridgeError("forbidden", clip(error.message) || "platform denied the request", false);
-}
-
 export class LocalToolRuntime implements ToolRuntime {
   private readonly ctx: ToolRuntimeContext;
   private readonly store: AgentStore;
@@ -205,25 +161,15 @@ export class LocalToolRuntime implements ToolRuntime {
     throw error;
   }
 
-  private mapStoreError(error: AgentStoreError): BridgeError {
-    if (error.code === "lease_lost") return new BridgeError("lease_lost", "lease is not valid: write permission expired or holder changed", false);
-    if (error.code === "owner_inactive") return new BridgeError("forbidden", "owner account is not active", false);
-    if (error.code === "unavailable") return new BridgeError("unavailable", "agent store is unavailable", true);
-    if (error.code === "conflict" || error.code === "idempotency_conflict") {
-      return new BridgeError("unavailable", "agent store state changed concurrently", true);
-    }
-    return new BridgeError("internal", "agent store operation failed", false);
-  }
-
   private handleError(error: unknown): never {
     if (error instanceof BridgeError) {
-      if (error.code === "lease_lost" || error.code === "forbidden" || error.code === "unauthenticated") this.ctx.onStop(error);
+      if (isStopBridgeError(error)) this.ctx.onStop(error);
       throw error;
     }
     if (error instanceof AgentStoreError) {
-      const mapped = this.mapStoreError(error);
-      if (mapped.code === "lease_lost" || mapped.code === "forbidden") this.ctx.onStop(mapped);
-      throw mapped;
+      const mapped = bridgeErrorFromStore(error, "tool runtime");
+      if (mapped.stop) this.ctx.onStop(mapped.error);
+      throw mapped.error;
     }
     throw new BridgeError("internal", "tool runtime failed", false);
   }
@@ -683,8 +629,9 @@ export class LocalToolRuntime implements ToolRuntime {
     }
 
     const platformError = failure!;
-    if (isStopPlatformError(platformError)) {
-      this.stop(mapStopPlatform(platformError));
+    const mappedPlatformError = bridgeErrorFromPlatform(platformError, "tool invoke");
+    if (mappedPlatformError.stop) {
+      this.stop(mappedPlatformError.error);
     }
 
     if (isDefiniteRejection(platformError)) {
@@ -735,7 +682,8 @@ export class LocalToolRuntime implements ToolRuntime {
       });
     } catch (error) {
       if (error instanceof PlatformError) {
-        if (isStopPlatformError(error)) this.stop(mapStopPlatform(error));
+        const mapped = bridgeErrorFromPlatform(error, "tool reconcile");
+        if (mapped.stop) this.stop(mapped.error);
         return {
           kind: "unknown",
           result: errorResult(call, "unavailable", "tool outcome could not be verified; reconcile through tools/result before retrying"),

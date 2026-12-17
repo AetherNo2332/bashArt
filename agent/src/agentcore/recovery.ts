@@ -35,6 +35,7 @@ import type {
 import { PROTOCOL, validateFrame } from "../protocol.js";
 import type { PlatformPort } from "../platform/index.js";
 import type { AgentStore, Run, RunEvent } from "../store/index.js";
+import { isTerminalRunStatus } from "../store/types.js";
 import type { RecoverySnapshotProvider, RecoverySnapshotRequest } from "../scheduler/types.js";
 import { AgentCoreError } from "./errors.js";
 import {
@@ -51,8 +52,6 @@ export const RECOVERY_EVENT_PAGE_SIZE = 500;
 export const DENIED_NOT_EXECUTED_TEXT = "Tool call was not executed because an earlier tool call was denied.";
 export const PRIOR_NOT_EXECUTED_TEXT = "tool call was not executed before the prior run ended";
 export const PRIOR_UNKNOWN_OUTCOME_TEXT = "tool call outcome is unknown; the prior run ended before its result was confirmed";
-
-const TERMINAL_STATUSES = new Set(["succeeded", "failed", "canceled"]);
 
 function inconsistent(message: string): AgentCoreError {
   return new AgentCoreError("recovery_inconsistent", `recovery failed closed: ${message}`);
@@ -293,7 +292,7 @@ function parseToolBatch(payload: Record<string, unknown>, runId: string, seq: nu
 
 function parseTerminalFact(payload: Record<string, unknown>, runId: string, seq: number): TerminalFact {
   const status = payload["status"];
-  if (typeof status !== "string" || !TERMINAL_STATUSES.has(status)) {
+  if (typeof status !== "string" || !isTerminalRunStatus(status)) {
     throw inconsistent(`run ${runId} terminal event at seq ${seq} has an invalid status`);
   }
   const finalText = payload["final_text"];
@@ -926,7 +925,7 @@ export async function buildContinuationRecovery(input: BuildContinuationRecovery
     if (typeof prior.id !== "string" || trimmed(prior.id) === "") throw inconsistent("prior run has no id");
     if (prior.ownerUserId !== ownerUserId) throw inconsistent(`prior run ${prior.id} belongs to another owner`);
     if (prior.sessionId !== sessionId) throw inconsistent(`prior run ${prior.id} belongs to another session`);
-    if (!TERMINAL_STATUSES.has(prior.status)) {
+    if (!isTerminalRunStatus(prior.status)) {
       throw inconsistent(`prior run ${prior.id} is not terminal (${prior.status})`);
     }
     if (typeof prior.messageId !== "string" || trimmed(prior.messageId) === "") {
@@ -1105,7 +1104,7 @@ export async function recoverRunSnapshot(input: RecoverRunSnapshotInput): Promis
   const cpOk = cp !== null && cp !== undefined;
   const evidence = scan.sawWorker || scan.sawBatch || scan.batches.size > 0 || cpOk;
   if (!evidence) return snapshot;
-  if (TERMINAL_STATUSES.has(run.status)) {
+  if (isTerminalRunStatus(run.status)) {
     throw inconsistent(`run ${run.id} is already terminal (${run.status})`);
   }
   if (typeof run.messageId !== "string" || trimmed(run.messageId) === "") {
