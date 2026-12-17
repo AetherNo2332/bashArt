@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { File, Film, Image as ImageIcon, Music, X } from 'lucide-react'
 import { useT } from '@/i18n/react'
+import { MediaImage } from '@/shared/ui/media-image'
 import type { MediaAttachment } from '../model/types'
 
 /**
@@ -66,7 +67,8 @@ export function AgentMessageAttachments({ attachments, onPreview }: AgentMessage
                 }}
                 className="group relative aspect-square overflow-hidden rounded-lg"
               >
-                <img
+                <MediaImage
+                  priority="lazy"
                   src={attachment.previewUrl}
                   alt={attachment.label}
                   className="size-full object-cover transition-transform group-hover:scale-105"
@@ -103,7 +105,8 @@ export function AgentMessageAttachments({ attachments, onPreview }: AgentMessage
           >
             <X className="size-5" />
           </button>
-          <img
+          <MediaImage
+            priority="eager"
             src={previewed.previewUrl}
             alt={previewed.label}
             className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain"
