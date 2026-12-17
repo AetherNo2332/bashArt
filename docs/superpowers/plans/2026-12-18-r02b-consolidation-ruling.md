@@ -118,3 +118,12 @@ Node agent 进程（私网 HTTP，agent/src/management/handler.ts）
 1. **T0（D1–D8）**：1 个 Go 提交 + 1 个 TS 提交 → VM3 合批跑定向 + 全量 TS/Go + `cases.json` 向量 + V1/V2 回归 + `arch --quiet`。
 2. **身份与审批边界 + T1（D9–D12）**：分离委托密钥签发/验证、Go 侧审批签发前独立核对、撤销屏障/角色隔离证明，顺手合入 D9–D12。
 3. **T2（D13–D16）**：按触发条件另立批次推进，不与上述两批混改。
+
+---
+
+## 9　实施记录（2026-12-18，仅 T0 + 后续方案 A）
+
+- **T0 Go `5adbb86`**（D1–D4）：`agentgateway` 唯一 Go 协议/令牌/鉴权/错误真源导出；`assembly/agentworker_contract.go` 仅留 canonical JSON/argsDigest；D2 sentinel `ErrApprovalExpired`；D3 零时钟偏差单点解析/透传；D4 canonical binding digest。VM3 `vm3-t0-go-tests-2.log` PASS、arch 0。
+- **T0 TS `d7e16b0`**（D3/D5–D8）：单一 `canonical-json.ts`（HTML/行分隔符/控制字符/孤立代理项 + `sha256Hex`/`argsDigest`）；协议头常量复用；严格 `parseClockSkewMsEnv`；单一 `error-mapping.ts`（runtime-bridge 公开 owner/re-export，保留 clip/retryAfterMs）；`isTerminalRunStatus` 逻辑处复用。VM3 `vm3-t0-ts-targeted.log` 162/162、`vm3-t0-ts-all.log` 295/296 pass（1 skip）。
+- **方案 A `0c75f4a`**：删除 `backend/capability/agent/doc.go`、`00034–00038_agent.sql`、ownership 12 行；移除依赖旧 Go 迁移文件的 legacy upgrade 用例；V1/V2 改断言旧表不存在；同步文档/README/drill note。VM3 `vm3-plana-ts-all.log` 294/295 pass（1 skip）、`vm3-plana-go-tests-2.log` PASS、arch 0、`vm3-plana-v1.log` 3.55s、`vm3-plana-v2.log` 16.83s。
+- 本记录不改写 §4–§8 的裁决与债务归属；D9–D12/T1、D13–D16/T2、D17–D19/T3 仍未实施；详证与残余见交付台账 §24。
