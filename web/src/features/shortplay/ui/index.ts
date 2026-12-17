@@ -1,0 +1,6 @@
+export { ShortplaysPage } from './shortplays-page'
+export type { ShortplaysPageProps } from './shortplays-page'
+export { NewShortplayPage } from './new-shortplay-page'
+export type { NewShortplayPageProps } from './new-shortplay-page'
+export { ShortplayDetailPage } from './shortplay-detail-page'
+export type { ShortplayDetailPageProps } from './shortplay-detail-page'
