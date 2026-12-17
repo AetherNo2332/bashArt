@@ -695,9 +695,9 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 			beforeAvailable-afterAvailable, beforeAvailable, afterAvailable, afterReserved, totalActual)
 	}
 
-	// Single-writer proof: the legacy Go Agent tables stayed completely empty;
-	// the Node-owned Agent SQLite file holds the durable run, approval, receipt
-	// and ordered events.
+	// Plan A removal: the platform DB no longer receives the historical Go
+	// Agent migrations, so no legacy agent_* table exists there; the Node-owned
+	// Agent SQLite file holds the durable run, approval, receipt and events.
 	legacyTables := []string{
 		"agent_sessions", "agent_session_queues", "agent_messages", "agent_send_requests",
 		"agent_runs", "agent_run_snapshots", "agent_run_events", "agent_run_checkpoints",
@@ -705,11 +705,11 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 	}
 	for _, table := range legacyTables {
 		var count int
-		if err := g.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil {
-			t.Fatalf("count legacy Go table %s: %v", table, err)
+		if err := g.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&count); err != nil {
+			t.Fatalf("check legacy Go table %s absence: %v", table, err)
 		}
 		if count != 0 {
-			t.Fatalf("legacy Go table %s was written in Node-worker mode: rows=%d", table, count)
+			t.Fatalf("legacy Go table %s still exists in platform DB after Plan A removal", table)
 		}
 	}
 
@@ -841,7 +841,7 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 		t.Fatalf("E3: cleanup left Agent rows messages=%d runs=%d events=%d, want zero", retainedMessages, retainedRuns, retainedEvents)
 	}
 
-	t.Logf("R02b V1 evidence: session=%s run=%s steps=%v approval=%s nodeOperation=%s goOperation=%s controlTask=%s modelTasks=%v upstreamCalls=%d balanceDelta=%d eventSeqs=%v eventKinds=%v goAgentRows=0 release=%s/%d e3ProbeTask=%s e3SoftDeleteRetained=true e3CleanupPurged=true",
+	t.Logf("R02b V1 evidence: session=%s run=%s steps=%v approval=%s nodeOperation=%s goOperation=%s controlTask=%s modelTasks=%v upstreamCalls=%d balanceDelta=%d eventSeqs=%v eventKinds=%v goAgentTables=0 release=%s/%d e3ProbeTask=%s e3SoftDeleteRetained=true e3CleanupPurged=true",
 		sent.SessionID, runID, stepIDs, approvalID, operationKey, journalKey, controlTaskID, modelTaskIDs, upstreamCalls.Load(), totalActual, seqs, kinds, releaseStatus, releaseAttempt, probeHandle.TaskID)
 }
 

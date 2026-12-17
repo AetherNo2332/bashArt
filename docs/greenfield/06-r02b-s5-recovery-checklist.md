@@ -44,4 +44,4 @@
 
 - 旧版（`9349844`）：`BASHART_AGENT_RUNTIME_MODE=legacy`（或省略）、`BASHART_AGENT_WORKER_TOKEN`、`BASHART_AGENT_ENDPOINT/TOKEN/WORKER_ID` 供旧 Node Pi 调 `/internal-agent/*`；迁移/恢复使用隔离备份。
 - 新版（当前）：Go `BASHART_AGENT_WORKER_URL`、`BASHART_AGENT_PLATFORM_TOKEN`、`BASHART_AGENT_DELEGATION_KEY`、`BASHART_AGENT_APPROVAL_KEY`（+可选 TTL/限额）；Node 平台/私网/独立 Agent DB/委托/批准键按 `04-r02b-agent-worker-process-migration.md` §3 与 `agent/src/scheduler/config.ts`。
-- 旧 `00034–00038_agent.sql` 与 Node 迁移历史均保留；`backend/capability/agent/doc.go` 仅为 G6 迁移归属标记，无运行代码。
+- 2026-12-18 方案 A：当前树已删除旧 `00034–00038_agent.sql` 与 `backend/capability/agent/doc.go`；旧可部署坐标 `9349844`（含这些文件与 legacy 运行时）仍保留用于回退恢复；Node 自身迁移历史（0001/0002 等）保留。

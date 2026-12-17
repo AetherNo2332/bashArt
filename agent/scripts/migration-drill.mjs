@@ -422,7 +422,7 @@ try {
       "S4 with new non-representable control state (e.g. new Task/control lease semantics absent from the legacy Go schema) is stop-write + forward repair; the old backup is never restored over new data.",
     writers: "drill ran single-writer; no Go legacy writer or Node scheduler was started against the same Agent DB",
     legacySchemaNote:
-      "legacy 00034-00038 upgrade/backfill is covered by store-migration.test.ts; this drill verifies the S0-S4 copy/backup/new-write/rollback path on Node schema",
+      "old Go 00034-00038 migrations were removed from the current tree by Plan A (2026-12-18); Node 0001 baseline owns the 12-table schema and this drill verifies the S0-S4 copy/backup/new-write/rollback path on Node schema",
   };
 
   if (dialect === "sqlite") {

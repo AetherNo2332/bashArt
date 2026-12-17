@@ -6,9 +6,9 @@
 
 - **Node/TS Pi Worker 是唯一 Agent 写者**：`agent/src/scheduler/**` 调度、`agent/src/management/**` 私有管理 HTTP/SSE、`agent/src/agentcore/**` profile/快照/上下文/恢复、`agent/src/store/**` Agent 专属 12 表存储与迁移、`agent/src/platform/**` Go 平台 v1 客户端。Node 不访问平台表、不持渠道密钥/用户登录凭据。
 - **Go 保留平台权力**：`cmd/server` 装配公共 `/agent/*` 网关（`capability/agentgateway`：登录/主体、委托 HMAC、批准凭证、owner check、SSE 转发/背压）、私有平台端口 `/internal/platform/agent/v1/*`（control submit/claim/renew/release/inflight、model-step、profile、tools/invoke、tools/result、context/fetch）以及 Task/Billing/Identity/LogicalModel/Assets/Provider/Critique/Drama 权威。Go 无 Agent 调度循环、无 Agent 存储写权、无 `/internal-agent/*` 路由。
-- **数据隔离**：12 张 `agent_*` 表归 Node 独占库（SQLite 独立文件或 PG 独立 schema + 独立运行时/迁移角色）；Go 平台 DB 保留历史迁移 `00034–00038_agent.sql` 的只读结构历史，运行时不为此写入。Go 新平台操作账本 `agent_platform_operations` 归 Go（`00045_agentgateway.sql`）。
+- **数据隔离**：12 张 `agent_*` 表归 Node 独占库（SQLite 独立文件或 PG 独立 schema + 独立运行时/迁移角色）；Go 平台 DB 不再包含历史 `00034–00038_agent.sql` 的 `agent_*` 结构（2026-12-18 方案 A 已从当前树移除，旧可部署坐标 `9349844` 仍可从 Git 历史恢复）。Go 新平台操作账本 `agent_platform_operations` 归 Go（`00045_agentgateway.sql`）。
 - **旧五辅助包**：`agentcontext` 的排序/预算/裁剪/去重已进 Node `agentcore`，Go 仅留中立 `foundation/turncontext` 读契约；`tools/toolbox`、`agentprofiles`、`agentmemory`、`agentreceipt` 无生产调用方，已移除（对应规则/持久化在 Node `agentcore`/`store.memories`/`store.receipts`）。旧 `foundation/agentprotocol` 帧校验删除，仅 B05 需要的错误码保留为 assembly 常量。
-- **旧 `capability/agent`**：运行时/store/路由/快照/审批/tasklease 全部移除。仅保留 `backend/capability/agent/doc.go` 作为 G6 历史迁移 00034–00038 的归属标记（无代码/无导出/无调用），以满足“已执行迁移不改名”的守卫要求。
+- **旧 `capability/agent`**：运行时/store/路由/快照/审批/tasklease 全部移除；2026-12-18 方案 A 进一步删除空壳 `doc.go` 与历史迁移 `00034–00038_agent.sql`（连同 ownership 12 行），当前树不再有 `backend/capability/agent/`，G6 守卫在无旧表清单下保持 0 findings。
 
 ## 2. 进程拓扑
 
@@ -65,5 +65,5 @@ V2 关键事实：两个独立 Go Platform（共享真实 PG17 + Redis）、两�
 - `context` 去重缓存仅进程内；跨进程重启重新读取只读上下文；不持久化缓存。
 - `Snapshot` 不含 system prompt 字段：Node 每步由 `createStepContextEnricher` 注入默认静态 prompt + 上下文块；skills 静态白名单默认空；工具 description 不进快照（仅展示缺失，不影响执行）。
 - 双副本抢发瞬间另一副本可能看到“已 claim 未建 run”并触发 continuation `recovery_inconsistent` 后安全跳过/不写；单写仍由 store/lease 保证，已记边界。
-- 旧 00034–00038 迁移历史保留；生产旧数据删除/生产 DB 操作未执行且需另行授权。D09 未裁定项仍单列；未推送到远端，PR #23 仍 DRAFT，CI 未因未授权推送而运行。
+- 2026-12-18 方案 A：当前树已删除旧 `00034–00038_agent.sql` 与空壳 `capability/agent/doc.go`；旧可部署版本 `9349844` 仍保留它们用于回退恢复（见 06 清单）。生产旧数据删除/生产 DB 操作未执行且需另行授权。D09 未裁定项仍单列；未推送到远端，PR #23 仍 DRAFT，CI 未因未授权推送而运行。
 - S5 可部署旧版本（`9349844`，最后含 legacy 模式与旧 Go Agent 运行时）与回退/恢复清单见 [06-r02b-s5-recovery-checklist.md](06-r02b-s5-recovery-checklist.md)。

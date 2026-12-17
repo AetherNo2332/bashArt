@@ -16,7 +16,7 @@ operational/test commands.
 
 ```
 agent/migrations/
-  0001_baseline.ts                    # 12 Agent tables, copied from Go 00034–00038
+  0001_baseline.ts                    # 12 Agent tables (Node-owned baseline; old Go 00034–00038 files removed 2026-12-18)
   0002_control_lease_and_credentials.ts  # control/lease/credential/delegation/meta
   index.ts                            # Migration types, MIGRATIONS, table lists
 agent/src/store/
@@ -126,8 +126,9 @@ node dist/src/store/cli.js import --in <dump.json> [--upsert] [--no-verify]
 migrations in one transaction each. Repeating `up` returns `applied: []`; a
 ledger row whose checksum differs from the code fails closed.
 
-- **0001 baseline**: the 12 tables and indexes from Go `00034–00038_agent.sql`
-  (copied DDL, identical names/columns; no runtime read of the Go files).
+- **0001 baseline**: the 12 Agent tables and indexes. The historical Go
+  `00034–00038_agent.sql` source files were removed from the current tree by
+  Plan A (2026-12-18); Node owns this baseline DDL and no runtime reads Go files.
 - **0002 control/lease/credentials** (all `ADD COLUMN` with defaults, so old
   rows survive):
   - `agent_runs`: `control_task_id`, `control_lease_id`, `control_worker_id`,
@@ -147,7 +148,8 @@ ledger row whose checksum differs from the code fails closed.
     `agent_meta` (`schema_version`, `schema_source`, `imported_*`).
   - Indexes: takeover/release/cleanup scans on `agent_runs`, event
     `(run_id, kind, seq)`, deleted-session keyset, approval/receipt owner+run.
-- **Legacy upgrade**: on a database with the old 12 tables and no ledger, 0001
+- **Legacy upgrade** (for pre-Plan-A databases only; old Go migration files are
+  no longer shipped): on a database with the old 12 tables and no ledger, 0001
   is a no-op (`IF NOT EXISTS`), 0002 adds missing columns (introspected, so it
   also tolerates a partially-applied legacy DB) and backfills from the old
   event log: latest `control_task` → `control_task_id`; latest

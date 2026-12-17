@@ -1033,11 +1033,11 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	}
 	for _, table := range []string{"agent_sessions", "agent_runs", "agent_run_events", "agent_approvals", "agent_receipts"} {
 		var count int
-		if err := dbA.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil {
-			t.Fatalf("count legacy %s: %v", table, err)
+		if err := dbA.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=$1`, table).Scan(&count); err != nil {
+			t.Fatalf("check legacy Go table %s absence: %v", table, err)
 		}
 		if count != 0 {
-			t.Fatalf("legacy Go table %s has %d rows in worker mode", table, count)
+			t.Fatalf("legacy Go table %s still exists in platform DB after Plan A removal", table)
 		}
 	}
 

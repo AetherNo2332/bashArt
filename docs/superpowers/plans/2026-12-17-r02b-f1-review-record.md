@@ -32,11 +32,11 @@
 5. **计划内交接/撤销屏障**：仅到期接管；无 Go seal/revoke-without-complete 端点；不声称两库瞬时一致撤销。
 6. **Node 旧代码残留**：旧 `runWorker`/`AgentBridge`/`worker/**` 历史合同测试仍保留；`main` 已不选择旧回退；若要求彻底删除 Node 旧协议模块及测试，需另立批（当前 F1 仅按原问题修 main 入口）。
 7. **E3 完整清理链已补证**：V2 验证真实 `/control/inflight` 线协议 true→false；V1 扩展（`vm3-f1-e3-v1.log`，2.63s）用真实 SQLite/Node/Go 链验证：注入在飞 `agent.run` control probe Task → 公共 DELETE session 后仅软删保留（`e3SoftDeleteRetained=true`）→ `Task.CancelTask` 取消 probe → Node 维护清理 `cleaned=1`，session/messages/runs/events 全 0（`e3CleanupPurged=true`）。该缺口已闭合（probe 直接 `SubmitControlLease` 构造，非调度器领取；调度路径由 V1/V2 正常 run 覆盖）。
-8. **B11 S4**：旧备份不覆盖新数据是流程约束（无自动拒绝守卫）；S0 夹具在 Node schema 上构造；旧 Go 00034–00038 真实数据迁入仅由 `store-migration.test.ts` 覆盖；PG 运行时/迁移角色分离是运维流程，代码只校验同 URL/表前缀，不强制角色权限。
+8. **B11 S4**：旧备份不覆盖新数据是流程约束（无自动拒绝守卫）；S0 夹具在 Node schema 上构造；F1 当时旧 Go 00034–00038 真实数据迁入仅由 `store-migration.test.ts` 覆盖；**2026-12-18 方案 A 已删除旧迁移文件与该升级用例**（未上线无存量；Node 自身 0001/0002 迁移、ledger、幂等/guard 测试保留；旧可部署坐标 `9349844` 仍含旧迁移）。PG 运行时/迁移角色分离是运维流程，代码只校验同 URL/表前缀，不强制角色权限。
 9. **AgentCore/上下文边界**：context 去重缓存仅进程内存；Snapshot 无 system prompt 字段（每步 enricher 注入）；skills 默认空白名单；工具 description 不进快照；同一未确认 stepId 的 context provider 内容变化会撞 `duplicate_step_mismatch` fail-closed；Live 多轮续聊（跨 Run prior history）未做端到端 live 用例。
 10. **时钟/配置**：`CLOCK_SKEW_MS=0` 被强制回退到默认 5s（仅边界精度）；`cmd/server` 强制要求 4 个 Agent worker env，缺任一项启动失败；`V2` 双副本抢发时可能短暂出现一次 `snapshot build skipped ... recovery_inconsistent`（另一副本未建 Run 窗口，安全跳过、无双写，已观察记录）。
 11. **F5 专门测试缺口**：`cancel_requested` 拒绝仅在 `VerifyControl` 新增检查，无公开 Go cancel API 供 live 单测；靠代码审查与编译/回归验证。
-12. **F1 声明范围**：Canvas、S5 面板 UI、生产 cutover 不在 R02b/F1 范围；D09 工程重建范围未裁定单列；CI 未运行（未授权推送）；旧历史迁移 00034–00038 未删除、旧数据/生产 DB 未操作；F1 不等于完整 S4 验收。
+12. **F1 声明范围**：Canvas、S5 面板 UI、生产 cutover 不在 R02b/F1 范围；D09 工程重建范围未裁定单列；CI 未运行（未授权推送）；F1 当时旧历史迁移 00034–00038 未删除、旧数据/生产 DB 未操作；**2026-12-18 方案 A 已将旧 00034–00038 与空壳 `capability/agent/doc.go` 从当前树删除**（旧可部署 `9349844` 仍保留用于回退），生产数据删除仍未执行；F1 不等于完整 S4 验收。
 
 ## 5. F1 后验证汇总（VM3）
 
