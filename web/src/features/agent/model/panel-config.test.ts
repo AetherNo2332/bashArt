@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, test } from 'bun:test'
 import {
   UNDECLARED_CONFIG_IDS,
   applyCapabilities,
@@ -24,8 +24,12 @@ const fixture: AgentPanelConfig = {
 }
 
 describe('配置注册表', () => {
-  test('注册后可解析；未注册返回 null', () => {
+  // 注册表是模块级单例：每个用例自备已注册基线，不依赖兄弟用例先跑。
+  beforeEach(() => {
     registerAgentPanelConfig(fixture)
+  })
+
+  test('注册后可解析；未注册返回 null', () => {
     expect(resolveAgentPanelConfig('platform')?.id).toBe('platform')
     expect(resolveAgentPanelConfig('missing')).toBeNull()
   })

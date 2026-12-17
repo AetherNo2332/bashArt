@@ -16,7 +16,7 @@ bun run verify     # i18n:check → typecheck → test → build → guard → s
 | --- | --- |
 | `dev` / `build` / `preview` | Vite（build 前先 `tsc --noEmit`） |
 | `typecheck` | TS strict，无 emit |
-| `test` | `bun test`，窄单测（model / api / fake / i18n / 守卫自测） |
+| `test` | `bun test --isolate`，窄单测（model / api / fake / i18n / 守卫自测）；每文件独立全局与模块注册表，`mock.module` / happy-dom / i18n 单例不跨文件泄漏 |
 | `guard` / `lint` | 架构守卫（G1–G10），零 baseline |
 | `i18n:gen` / `i18n:check` | 文案注册表 codegen / 一致性校验 |
 | `size` / `size:update` | 构建产物 gzip 基线对比 / 更新基线 |

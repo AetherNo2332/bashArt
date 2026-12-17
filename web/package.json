@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit --pretty false",
-    "test": "bun test",
+    "test": "bun test --isolate",
     "guard": "node scripts/guard.mjs",
     "lint": "node scripts/guard.mjs",
     "i18n:gen": "node scripts/gen-i18n.mjs",

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
+import type { AgentStoreState } from '../model/store'
 
 /**
  * 宿主挂载回归：未接入端口时外壳完整渲染，launcher 开合；
@@ -31,6 +32,9 @@ class StubResizeObserver {
 scope.ResizeObserver = StubResizeObserver
 
 describe('AgentPanelHost 挂载', () => {
+  // 单测内每个用例都从干净的面板真源起步：Zustand 单例的开合 / 草稿态不跨用例残留，随机顺序也稳定。
+  let storeBaseline: AgentStoreState | null = null
+
   async function mountHost() {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
@@ -39,6 +43,10 @@ describe('AgentPanelHost 挂载', () => {
     const { DeviceProvider } = await import('@/shared/device/device-context')
     const { createFakeDevicePorts } = await import('@/foundation/device')
     const { AgentPanelHost } = await import('./agent-panel-host')
+    const { useAgentStore } = await import('../model/store')
+
+    if (storeBaseline === null) storeBaseline = useAgentStore.getState()
+    useAgentStore.setState(storeBaseline, true)
 
     await initI18n()
     const device = createFakeDevicePorts()
@@ -63,6 +71,7 @@ describe('AgentPanelHost 挂载', () => {
       })
       container.remove()
       host.remove()
+      if (storeBaseline !== null) useAgentStore.setState(storeBaseline, true)
     }
 
     return { container, cleanup }
