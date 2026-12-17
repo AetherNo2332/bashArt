@@ -2,9 +2,9 @@
 
 本文件是 bashArt 的设计定稿施工摘要（源自 bashcanvas greenfield 重写，迁入），**所有自动施工 agent 开工前必须先读**。用户当前指令优先于本文件；本文件优先于个人习惯。所有结论应能回溯到代码、配置、测试或 `docs/design/gen2/` 的设计定稿，不用历史印象替代现状。
 
-> **与 `backend/ARCHITECTURE.md` 的分工（迁入对齐 2026-12-15）**：本文件给**全局设计判据与各业务域边界**；`backend/ARCHITECTURE.md` 给 **`capability/*` / `foundation/*` 的实现契约与 G1–G7 静态守卫**。二者冲突时：架构守卫口径以 `backend/ARCHITECTURE.md` 为准，设计意图以本文件 + `docs/design/gen2/` 为准。
+> **与 `backend/ARCHITECTURE.md` 的分工（迁入对齐 2026-12-15；导出预算口径 2026-12-16 统一）**：本文件给**全局设计判据与各业务域边界**；`backend/ARCHITECTURE.md` 给 **`capability/*` / `foundation/*` 的实现契约与 G1–G7 静态守卫**。二者冲突时：架构守卫口径以 `backend/ARCHITECTURE.md` 为准，设计意图以本文件 + `docs/design/gen2/` 为准。**能力包导出预算口径已于 2026-12-16 在 本文件 / `backend/ARCHITECTURE.md` / `docs/design/gen2/domain-package-discipline-2026-12-14.md` 三处统一：数量阈值对 capability 与 modules 一律只观测、不判红；此处已统一，不再有冲突。**
 >
-> **守卫分层口径**：`capability/*` 是可复用能力轴，保持严格（导出预算、`New(Deps)` 形状、门面零兄弟 import、`api/deps.go` 端口仅组合根引用、禁裸事务令牌）；`modules/*` 是业务功能，其子包是同一功能的有机组成，数字预算降级为 `arch: observe` 观测（见 §2.1），能力包专属的形状/端口/事务约束不适用。纯性质检查（门面无状态、目录黑名单、声明单一真源、ORM 不外泄）对所有域一致生效。
+> **守卫分层口径（2026-12-16 统一）**：判据分**性质**与**数量**两类。**性质白名单对所有域（capability 与 modules）一致硬判**：`api/` 只导出接口/DTO/常量/错误分类（ORM 不外泄、禁导出函数）、门面唯一 `<sub>.go`、门面外禁导出、恰好一个 `New(deps)`、门面零兄弟 import、一条能力轴一个 New；`New(Deps)` 形状、`api/deps.go` 端口仅组合根引用、禁裸事务令牌等属能力专属约束。`40/12/10/3/1` 这类**数量只是观测阈值（advisory / 评审触发线），不再是能力包的准入硬门**：超线只 `arch: observe` 报告，评审需解释"涉及几条不变量 / 几条能力轴"，**不判红**（见 §2.1）；`modules/*` 同路径。`modules/*` 另在能力包专属的形式/端口/事务约束上放行。纯性质检查（门面无状态、目录黑名单、声明单一真源、ORM 不外泄）对所有域一致生效。
 
 **真相源**：`docs/design/gen2/` 是设计定稿（目标态），本文件是它的施工摘要。二者冲突时以 `docs/design/gen2/` 原文为准，并回来修订本文件。
 
@@ -76,7 +76,7 @@ docs/design/gen2/           设计定稿
 
 | 编号 | 规则 | 检查手段 |
 | --- | --- | --- |
-| **R1** | 域包唯一出口 `api/`，只导出 ①接口 ②DTO 值类型 ③常量 ④错误分类。禁导出实体、GORM model、repository、内部 struct、可变全局 | AST 扫 `api/` 顶层导出，计数 + 种类白名单 |
+| **R1** | 域包唯一出口 `api/`，只导出 ①接口 ②DTO 值类型 ③常量 ④错误分类。禁导出实体、GORM model、repository、内部 struct、可变全局。数量阈值（40/12 等）对 capability 与 modules 均为**观测**，非准入硬门 | AST 扫 `api/` 顶层导出：**种类白名单硬判**；数量只 `arch: observe`（见 §2.1），不作闸门 |
 | **R2** | 需要外部能力时在 `api/deps.go` 自己声明端口（一条能力轴一个接口），由 `assembly/` 注入；禁 import 别域实现、禁直读对方表/model | `deps.go` 接口只允许 `assembly/` 引用 |
 | **R3** | 跨域只发只读快照 DTO / 事件 DTO；禁 `repository.Repository`、`*gorm.DB`、共享 ORM model 当域间载体 | 域签名出现 `repository.` / `gorm.` 即失败；`api/` 类型不得带 ORM tag |
 | **R4** | 每个域包单独 `go build` / `go test`，理想可拆独立 module。一旦必须 import 另一域的实现，就是切分错误，不是"耦合度高" | CI matrix 逐域构建，不混跑 `./...` |
@@ -324,6 +324,48 @@ index.ts ── 门面：只再导出窄接口
 5. **大小只做体检，不做闸门**：守卫输出 top-10 文件规模报告（行数/字节）；> 400 行的文件在评审里被点名解释"它承担了几条不变量、为什么不拆"，但**数字本身不使 CI 失败**。
 
 **守卫落点**：`web/scripts/guard.mjs` 增加 `single-responsibility` 检查（上述禁共现对 + 层归属 + 主导出唯一），失败输出"文件 → 命中哪一对 → 行号"；`file-size` 只保留为报告项。每一对都要有"写错就红、删掉即绿"的夹具。
+
+### 7.11 浮层「点外面收起」统一模式（2026-12-16 裁决）
+
+所有**自定义浮层**（节点面板、右键菜单及后续任何弹出类组件）的「点击外部即收起」只走一个 hook：
+`web/src/shared/hooks/use-dismiss-on-outside.ts`。新增浮层不许再自己 `window.addEventListener('pointerdown', …)`。
+
+- **唯一窗口监听**：hook 内部挂一条捕获阶段 `pointerdown`，`active` 时挂、关闭即卸；调用方只回答
+  `active` + `inside`（算作浮层内部的 CSS 选择器，命中自身/祖先即放行）+ `onDismiss`。
+- **`inside` 用 `data-*` 标记声明**，不用元素引用或分支判断：浮层容器各自带 `data-<浮层名>`，
+  锚点用 `data-node-id="<id>"`；浮层里 portal 出去的 Radix 内容统一并入 `RADIX_PORTAL_SELECTOR`
+  （否则点 Select/Dropdown 选项会误关宿主浮层）。
+- **Radix 自带DismissableLayer 的浮层**（Dialog / Dropdown / Select / Tooltip）不接这个 hook——
+  它们已有原生外部点击关闭，禁止二次挂监听。
+- **浮层特有收起条件不塞进通用 hook**：如右键菜单的 Escape / resize / wheel（坐标失真），
+  留在消费方自己的 `useEffect` 里。通用 hook 只守「点外面」这一条不变量。
+- **判定归属**：`close()` 语义属弹层开合 hook（如 `useNodePanel` / `useCanvasContextMenu`），
+  页面装配层只接线、不写关闭监听（与 §7.10「JSX 不装全局监听」一致）。
+
+### 7.12 前端域包与能力包同等解耦（2026-12-17 裁决）
+
+前端的 13 个域 / `app/auth-scene` 与后端 `modules/*`、`capability/*` 同一纪律：**域包自持全部类型、规则、文案与端口声明，域间完全解耦，且必须满足 §7 的严格架构**。
+
+- **跨域只有两条边**：① 门面边——`@/features/<x>` 只再导出的纯类型 / 纯常量 / 纯函数（只读、不夹带业务私有语义）；② 端口边——在本域 `model/ports.ts` 声明接口，由 `app/` 装配注入。**禁止** import 另一域的实现、hook、store、页面、messages 或 `services/*` 实现；禁止深层路径。
+- **端口按能力轴切分，不打包依赖袋**：一条能力轴一个端口接口（如模型目录 / 能力探测、素材引用、生成提交、任务进度订阅、积分报价、账号作用域）。禁止一个 `XxxPorts` 把多条轴混进同一接口，也禁止用整域单个 `available` 布尔决定整域启停——**可用性按端口 / 能力轴表达**，以支持能力包逐个接通。端口参数与返回值只收本域自有类型，不引用别域类型或后端能力包类型。
+- **写操作返回可分类结果**（机器可读 reason / typed error），不得用 `boolean` / `null` 含糊表达失败。导航 / 路由 / 存储 / 媒体 / 网络等 IO 一律走 `app/` 注入的端口或回调（如 `onNavigate`、`pickRefs`），**不得混进 generation 等能力端口**，也不得在 feature 内直接读 `window.location` / router。
+- **适配器只落 `app/`（或 `services/`）**：把后端能力包适配成本域端口；换后端能力包只改适配器，不改域包。「顺序与补偿是域的本分，单价与账本、权限判定、幂等键、模型能力探测是能力包的越界」这条后端判据同样适用于前端；域内出现能力包规则的第二份实现即违规。
+- **守卫口径与 §2.1 一致**：按性质、依赖方向、端口轴归属判（写错就红、删掉即绿，附夹具），不以端口数、接口数、文件数、行数等数量设闸门。
+
+### 7.13 前端基础包 / 能力包与后端对齐（2026-12-17 裁决）
+
+前端也要像后端一样把「无业务基础包」与「能力包」抽出来，业务域包（`features/<域>`，对应后端 `modules/*` 的业务消费域）只做编排与语义映射，后续接线直接对齐后端能力包边界（如 `identity`），不为前端另造第二套合同、也不让后端为前端再写一套复杂接线器。
+
+- **基础包 `web/src/foundation/`（无业务语义，对应后端 `foundation/*`）**：只放纯类型、端口声明与浏览器侧唯一适配器（如统一设备 IO、HTTP 信封解包、本地存储、错误分类、ID/时钟）。不 import 任何 `features/*` / `capabilities/*` 业务语义；浏览器 API 只允许出现在 foundation 的适配器实现与已登记的单域私有观测适配点（IO 名册）里。
+- **设备 IO：跨域同源原语进 `foundation/device`，单域私有观测留域内（2026-12-17 收紧）**：
+  - **进 `foundation/device`**：被多个域以相同形状消费、无业务私有语义的宿主原语——`clipboard`、对象 URL / Blob 下载（`URL.createObjectURL`/`revokeObjectURL`、`document.createElement` 下载）、`visibilityState`、窗口尺寸 / `devicePixelRatio` 等。按轴拆窄接口（如 clipboard / download+objectUrl / visibility / viewport，不做万能 `Device` 服务），foundation 只提供纯类型 + 唯一浏览器适配器；`app/` 挂 provider 并以 `useDevice()` 注入（或等价注入点），feature 在 hook 内取用、测试替换 provider 即可伪造，不做跨组件 prop drilling 或全局 mock。
+  - **只收原语，不收业务动作**：设备端口只做 I/O 原语，不含 toast / i18n 文案 / 重试 / 权限提示；「何时复制、何时 revoke、复制后提示什么」等编排与生命周期留在各 feature hook。
+  - **热路径约束**：canvas 等逐帧阶段禁止每帧调 hook / 读 context；基础数据在初始化或 resize 边界读一次并缓存，或由运行时装配时一次性注入。
+  - **不进通用端口**：单域私有且带性能/语义约束的设备观测（如 canvas 帧探针的 dpr / `getComputedStyle` / `MutationObserver`）留在所属域自己的端口 / 模块，不塞进 foundation；主题态由 theme provider 订阅，不直接读 `classList`。
+  - **守卫**：浏览器/设备 API 只允许出现在 `foundation/device` 唯一浏览器适配器与已登记的单域私有观测适配点（IO 名册），其余 feature / hook 直连按性质报红（存量清零后由 advisory 转硬判）；不设数量闸门。
+- **能力包 `web/src/capabilities/<name>/`（与后端 `backend/capability/*` 同名同边界）**：如 `identity`、`assets`、`billing`、`generation`、`task`、`logicalmodel` + `provider`、`policysettings`、`audit`、`channeladmin`。前端能力包只含：与后端能力面一致的合同 DTO / 错误分类、客户端端口接口、真实适配器（调对应后端接口）与窄测；不含页面 JSX、不含业务域语义。横切 UI 域（`features/assets`、`features/account`、`features/tasks` 等）只是能力包的消费方，不重复实现能力规则。
+- **域包对齐**：`features/<域>/model/ports.ts` 的端口按能力轴与后端能力包对外面一一对应；适配器只做 DTO 与错误分类翻译，不新增领域外语义；换后端能力包实现只改 `app/` 适配器或对应 capability 包，不改域包与页面。端口参数/返回值仍只收本域自有类型，不直接引用后端/能力包类型。
+- **依赖方向**：`app/` → `capabilities/*` / `features/*` / `foundation/*`；`features/*` → 自家门面 + `shared` + `foundation` 端口类型（经注入）；`capabilities/*` → `foundation/*`；禁止 `foundation` 反向依赖，禁止能力包之间互相 import 实现（跨能力走 `app/` 注入），禁止 feature 直接调能力包适配器实现。守卫以「依赖方向 + 职责边界」判，不设数量闸门。
 
 ---
 
