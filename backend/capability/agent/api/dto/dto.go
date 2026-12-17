@@ -204,8 +204,9 @@ type WithdrawResult struct {
 	Queue Queue `json:"queue"`
 }
 
-// UpdateQueueRequest pauses/resumes or explicitly promotes one queued message.
-// Revision is a CAS precondition on the queue control row.
+// UpdateQueueRequest pauses/resumes or explicitly promotes one not-yet-dispatched
+// message (queued, or claimed and waiting to bind a run). Revision is a CAS
+// precondition on the queue control row.
 type UpdateQueueRequest struct {
 	Caller           Caller
 	SessionID        string

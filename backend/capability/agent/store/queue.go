@@ -84,8 +84,9 @@ func (s *S) GetQueue(ctx context.Context, userID, sessionID string) (Queue, []Me
 	return q, items, mrows.Err()
 }
 
-// UpdateQueue pauses/resumes and/or promotes one queued message with a
-// revision CAS on the queue control row; a stale revision is a conflict.
+// UpdateQueue pauses/resumes and/or promotes one not-yet-dispatched message
+// (queued, or claimed while still waiting to bind a run) with a revision CAS
+// on the queue control row; a stale revision is a conflict.
 func (s *S) UpdateQueue(ctx context.Context, userID, sessionID string, expectedRevision int64, paused *bool, promoteMessageID string) (Queue, error) {
 	var out Queue
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
@@ -104,7 +105,7 @@ func (s *S) UpdateQueue(ctx context.Context, userID, sessionID string, expectedR
 		newRev := q.Revision + 1
 		if strings.TrimSpace(promoteMessageID) != "" {
 			n, err := txn.Exec(ctx, s.sql(`UPDATE agent_messages SET promoted=1, updated_at=?
- WHERE id=? AND session_id=? AND user_id=? AND status='queued'`), now, promoteMessageID, sessionID, userID)
+ WHERE id=? AND session_id=? AND user_id=? AND status IN ('queued','claimed')`), now, promoteMessageID, sessionID, userID)
 			if err != nil {
 				return err
 			}

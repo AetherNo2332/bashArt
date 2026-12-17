@@ -57,8 +57,9 @@ func TestStartRunForMessageWithSnapshotIsAtomic(t *testing.T) {
 	if q, _, _ := s.GetQueue(ctx, "alice", sent.SessionID); q.ActiveRunID != run.ID {
 		t.Fatalf("queue active run = %q", q.ActiveRunID)
 	}
+	secondBody := fmt.Sprintf(`{"run_id":"run_atomic_2","session_id":"%s"}`, sent.SessionID)
 	if _, err := s.StartRunForMessageWithSnapshot(ctx, "alice", sent.SessionID, msg.ID,
-		Run{ID: "run_atomic_2"}, body); !errors.Is(err, ErrConflict) {
+		Run{ID: "run_atomic_2"}, secondBody); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second run bind must conflict: %v", err)
 	}
 	if countRows(t, db, "agent_runs") != 1 || countRows(t, db, "agent_run_snapshots") != 1 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -56,9 +57,13 @@ func newStoreControl(t *testing.T, now time.Time) (*StoreControl, *fakeControlTa
 	if err := migrations.ApplyDialect(context.Background(), db, "sqlite"); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
+	idSeq := 0
 	st, err := store.New(store.Deps{
 		DB: store.WrapSQL(db), Dialect: store.SQLite, Now: func() time.Time { return now },
-		NewID: func() (string, error) { return "id", nil },
+		NewID: func() (string, error) {
+			idSeq++
+			return fmt.Sprintf("id-%04d", idSeq), nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
