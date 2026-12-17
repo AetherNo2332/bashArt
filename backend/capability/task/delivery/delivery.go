@@ -8,8 +8,11 @@ package delivery
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"bashart/backend/capability/task/api"
@@ -24,6 +27,84 @@ type store interface {
 
 type router interface {
 	Deliver(ctx context.Context, consumer, taskID string, completion api.Completion) error
+}
+
+// ResultSink is the consumer callback seam. The task capability remains the
+// durable owner of delivery state; the consumer handles its own writeback and
+// must de-duplicate by the stable task id and terminal completion.
+type ResultSink interface {
+	Deliver(ctx context.Context, taskID string, completion api.Completion) error
+}
+
+var (
+	// ErrInvalidSink rejects a blank consumer kind or a nil sink.
+	ErrInvalidSink = errors.New("task/delivery: consumer kind and sink must be non-empty")
+	// ErrDuplicateSink rejects a second registration for the same consumer.
+	ErrDuplicateSink = errors.New("task/delivery: result sink is already registered")
+	// ErrUnknownConsumer rejects delivery when no sink is registered.
+	ErrUnknownConsumer = errors.New("task/delivery: no result sink registered for consumer")
+)
+
+// Router is the single result-sink registry of capability/task. Its zero value
+// is ready to use and remains visible through delivery.T after construction:
+// assembly injects the same *Router into task.New and later calls Register for
+// Workbench/Critique/Drama/Agent consumers. Register and Deliver are safe for
+// concurrent use; Deliver copies the sink under the read lock and invokes it
+// after releasing the lock, so a slow consumer cannot block registrations.
+type Router struct {
+	mu    sync.RWMutex
+	sinks map[string]ResultSink
+}
+
+func nilResultSink(sink ResultSink) bool {
+	if sink == nil {
+		return true
+	}
+	value := reflect.ValueOf(sink)
+	switch value.Kind() {
+	case reflect.Ptr, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		return value.IsNil()
+	}
+	return false
+}
+
+// Register adds one consumer sink. It accepts post-construction registration,
+// trims the consumer kind, and fails explicitly for a blank consumer, a nil
+// sink, or a duplicate consumer kind.
+func (r *Router) Register(consumer string, sink ResultSink) error {
+	if r == nil {
+		return fmt.Errorf("%w: router is nil", ErrInvalidSink)
+	}
+	consumer = strings.TrimSpace(consumer)
+	if consumer == "" || nilResultSink(sink) {
+		return ErrInvalidSink
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.sinks == nil {
+		r.sinks = make(map[string]ResultSink)
+	}
+	if _, exists := r.sinks[consumer]; exists {
+		return fmt.Errorf("%w: %q", ErrDuplicateSink, consumer)
+	}
+	r.sinks[consumer] = sink
+	return nil
+}
+
+// Deliver routes one terminal completion to the registered consumer. An empty
+// router and an unknown consumer both fail closed with ErrUnknownConsumer.
+func (r *Router) Deliver(ctx context.Context, consumer, taskID string, completion api.Completion) error {
+	if r == nil {
+		return fmt.Errorf("%w: router is nil", ErrUnknownConsumer)
+	}
+	consumer = strings.TrimSpace(consumer)
+	r.mu.RLock()
+	sink, ok := r.sinks[consumer]
+	r.mu.RUnlock()
+	if !ok || nilResultSink(sink) {
+		return fmt.Errorf("%w: %q", ErrUnknownConsumer, consumer)
+	}
+	return sink.Deliver(ctx, taskID, completion)
 }
 
 // Deps is the delivery facade's complete dependency statement.

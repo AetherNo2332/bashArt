@@ -1,4 +1,4 @@
-package taskadapters
+package authorization
 
 import (
 	"context"
@@ -80,7 +80,7 @@ func TestTargetAuthorizer_IdentityAuthorizeThenControlGrant(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	targets := &fakeTargets{}
 	resolver := &fakeResolver{owner: "user-1", epoch: 7}
-	adapter, err := NewTargetAuthorizer(AuthorizerDeps{Targets: targets, Resolver: resolver, Now: func() time.Time { return now }})
+	adapter, err := New(Deps{Targets: targets, Resolver: resolver, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestTargetAuthorizer_DenialNeverMintsGrant(t *testing.T) {
 	now := time.Now().UTC()
 	targets := &fakeTargets{deny: true}
 	resolver := &fakeResolver{owner: "user-2", epoch: 1}
-	adapter, _ := NewTargetAuthorizer(AuthorizerDeps{Targets: targets, Resolver: resolver, Now: func() time.Time { return now }})
+	adapter, _ := New(Deps{Targets: targets, Resolver: resolver, Now: func() time.Time { return now }})
 	_, err := adapter.Authorize(context.Background(), testPrincipal(now), "task-1",
 		taskapi.Target{Kind: "workbench", ID: "user-2"}, "workbench", "image", "image")
 	if !errors.Is(err, taskapi.ErrDenied) {
@@ -130,7 +130,7 @@ func TestTargetAuthorizer_IdentityDenialDoesNotIssue(t *testing.T) {
 	now := time.Now().UTC()
 	targets := &fakeTargets{deny: true}
 	resolver := &fakeResolver{owner: "user-1", epoch: 1}
-	adapter, _ := NewTargetAuthorizer(AuthorizerDeps{Targets: targets, Resolver: resolver, Now: func() time.Time { return now }})
+	adapter, _ := New(Deps{Targets: targets, Resolver: resolver, Now: func() time.Time { return now }})
 	_, err := adapter.Authorize(context.Background(), testPrincipal(now), "task-1",
 		taskapi.Target{Kind: "workbench", ID: "user-1"}, "workbench", "image", "image")
 	if !errors.Is(err, taskapi.ErrDenied) {
@@ -155,7 +155,7 @@ func TestTargetAuthorizer_ResolverFailureOrMissingEpochFailsClosed(t *testing.T)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			targets := &fakeTargets{}
-			adapter, _ := NewTargetAuthorizer(AuthorizerDeps{Targets: targets, Resolver: tc.res, Now: func() time.Time { return now }})
+			adapter, _ := New(Deps{Targets: targets, Resolver: tc.res, Now: func() time.Time { return now }})
 			_, err := adapter.Authorize(context.Background(), testPrincipal(now), "task-1",
 				taskapi.Target{Kind: "workbench", ID: "user-1"}, "workbench", "image", "image")
 			if !errors.Is(err, taskapi.ErrDenied) {
@@ -172,7 +172,7 @@ func TestTargetAuthorizer_ExpiredGrantIsRejected(t *testing.T) {
 	now := time.Now().UTC()
 	targets := &fakeTargets{expired: true}
 	resolver := &fakeResolver{owner: "user-1", epoch: 1}
-	adapter, _ := NewTargetAuthorizer(AuthorizerDeps{Targets: targets, Resolver: resolver, Now: func() time.Time { return now }})
+	adapter, _ := New(Deps{Targets: targets, Resolver: resolver, Now: func() time.Time { return now }})
 	_, err := adapter.Authorize(context.Background(), testPrincipal(now), "task-1",
 		taskapi.Target{Kind: "workbench", ID: "user-1"}, "workbench", "image", "image")
 	if !errors.Is(err, taskapi.ErrDenied) {
@@ -180,29 +180,74 @@ func TestTargetAuthorizer_ExpiredGrantIsRejected(t *testing.T) {
 	}
 }
 
-type fakeSink struct{ calls int }
-
-func (s *fakeSink) Deliver(context.Context, string, taskapi.Completion) error {
-	s.calls++
-	return nil
-}
-
-func TestSinkRouter_RoutesByConsumerAndFailsClosedForUnknown(t *testing.T) {
-	workbench := &fakeSink{}
-	router, err := NewSinkRouter(SinkDeps{Sinks: map[string]ResultSink{"workbench": workbench}})
+func TestTargetAuthorizer_CancelAuthorizesWithoutIssuingGrant(t *testing.T) {
+	now := time.Now().UTC()
+	targets := &fakeTargets{}
+	resolver := &fakeResolver{owner: "user-1", epoch: 3}
+	adapter, err := New(Deps{Targets: targets, Resolver: resolver, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := router.Deliver(context.Background(), "workbench", "task-1", taskapi.Completion{Status: "succeeded"}); err != nil {
-		t.Fatal(err)
+	if err := adapter.AuthorizeCancel(context.Background(), testPrincipal(now),
+		taskapi.Target{Kind: "workbench", ID: "user-1"}, "workbench"); err != nil {
+		t.Fatalf("AuthorizeCancel: %v", err)
 	}
-	if workbench.calls != 1 {
-		t.Fatalf("sink calls = %d", workbench.calls)
+	if targets.authorizeCalls != 1 || targets.issueCalls != 0 || resolver.calls != 1 {
+		t.Fatalf("cancel calls authorize=%d issue=%d resolver=%d", targets.authorizeCalls, targets.issueCalls, resolver.calls)
 	}
-	if err := router.Deliver(context.Background(), "missing", "task-1", taskapi.Completion{Status: "succeeded"}); err == nil {
-		t.Fatal("unknown consumer was accepted")
+	if targets.lastAuthorize.Kind != "workbench" || targets.lastAuthorize.Capability != "write" {
+		t.Fatalf("cancel authorization request = %+v", targets.lastAuthorize)
 	}
-	if _, err := NewSinkRouter(SinkDeps{}); err == nil {
-		t.Fatal("empty sink table was accepted")
+	if err := adapter.AuthorizeCancel(context.Background(), testPrincipal(now),
+		taskapi.Target{Kind: "workbench", ID: "user-1"}, "  "); !errors.Is(err, taskapi.ErrDenied) {
+		t.Fatalf("blank consumer kind: %v", err)
+	}
+}
+
+func TestTargetAuthorizer_CancelRejectsCrossAccountResolverFailureAndInvalidEpoch(t *testing.T) {
+	now := time.Now().UTC()
+	cases := []struct {
+		name     string
+		resolver *fakeResolver
+		targets  *fakeTargets
+	}{
+		{name: "cross account", resolver: &fakeResolver{owner: "user-2", epoch: 1}, targets: &fakeTargets{}},
+		{name: "resolver error", resolver: &fakeResolver{err: errors.New("resolver failed")}, targets: &fakeTargets{}},
+		{name: "zero epoch", resolver: &fakeResolver{owner: "user-1", epoch: 0}, targets: &fakeTargets{}},
+		{name: "negative epoch", resolver: &fakeResolver{owner: "user-1", epoch: -4}, targets: &fakeTargets{}},
+		{name: "missing owner", resolver: &fakeResolver{owner: " ", epoch: 2}, targets: &fakeTargets{}},
+		{name: "identity denial", resolver: &fakeResolver{owner: "user-1", epoch: 1}, targets: &fakeTargets{deny: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter, err := New(Deps{Targets: tc.targets, Resolver: tc.resolver, Now: func() time.Time { return now }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = adapter.AuthorizeCancel(context.Background(), testPrincipal(now),
+				taskapi.Target{Kind: "workbench", ID: "user-1"}, "workbench")
+			if !errors.Is(err, taskapi.ErrDenied) {
+				t.Fatalf("want ErrDenied, got %v", err)
+			}
+			if tc.targets.issueCalls != 0 {
+				t.Fatalf("cancel issued a grant: %d", tc.targets.issueCalls)
+			}
+			if tc.name == "cross account" && tc.targets.authorizeCalls != 0 {
+				t.Fatalf("cross-account cancel reached identity: %d", tc.targets.authorizeCalls)
+			}
+		})
+	}
+}
+
+func TestAuthorizationNewRequiresDependencies(t *testing.T) {
+	now := time.Now()
+	if _, err := New(Deps{}); err == nil {
+		t.Fatal("empty authorization deps accepted")
+	}
+	if _, err := New(Deps{Targets: &fakeTargets{}, Now: func() time.Time { return now }}); err == nil {
+		t.Fatal("missing resolver accepted")
+	}
+	if _, err := New(Deps{Resolver: &fakeResolver{}, Now: func() time.Time { return now }}); err == nil {
+		t.Fatal("missing targets accepted")
 	}
 }

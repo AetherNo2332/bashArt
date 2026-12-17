@@ -27,8 +27,9 @@ import (
 	providerapi "bashart/backend/capability/provider/api"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
+	"bashart/backend/capability/task/authorization"
+	"bashart/backend/capability/task/delivery"
 	taskstore "bashart/backend/capability/task/store"
-	taskadapters "bashart/backend/capability/taskadapters"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/migrations"
@@ -51,10 +52,13 @@ type WorkbenchDeps struct {
 	WorkerLease                 time.Duration
 	PollInterval                time.Duration
 	PollTimeout                 time.Duration
-	// TaskSinks is the explicit consumer result-sink registration. A consumer
-	// with no registered sink fails closed and the terminal delivery stays
-	// pending with its last error; Task core carries no business branch.
-	TaskSinks map[string]taskadapters.ResultSink
+	// TaskSinks is the shared terminal-result sink router. When nil,
+	// BuildWorkbench allocates one and exposes it as Workbench.TaskSinks;
+	// consumers register after construction through the same *Router instance,
+	// so no copy of the registry is ever taken. A consumer with no registered
+	// sink fails closed and the terminal delivery stays pending with its last
+	// error; Task core carries no business branch.
+	TaskSinks *delivery.Router
 }
 
 // Workbench is the wired W1 graph. It is a per-process value, not a global
@@ -67,6 +71,7 @@ type Workbench struct {
 	Protocol     *protocol.Module
 	Generation   *generation.Module
 	Task         *task.Module
+	TaskSinks    *delivery.Router
 	Workbench    *workbench.Module
 	Worker       *WorkerRuntime
 	Routes       *http.ServeMux
@@ -180,7 +185,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if err != nil {
 		return nil, err
 	}
-	authorizer, err := taskadapters.NewTargetAuthorizer(taskadapters.AuthorizerDeps{
+	authorizer, err := authorization.New(authorization.Deps{
 		Targets: slice1.Identity, Resolver: workbenchTargetResolver{}, Now: now,
 	})
 	if err != nil {
@@ -191,16 +196,21 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		billing: slice1.Billing, now: now,
 	}
 	preparer := newCapabilityTaskPreparer(mediaPreparer)
+	taskSinks := deps.TaskSinks
+	if taskSinks == nil {
+		taskSinks = &delivery.Router{}
+	}
 	taskModule, err := task.New(taskapi.Deps{
 		Store: taskSQL, Authorizer: authorizer, CancelAuthorizer: authorizer, Preparer: preparer,
 		Billing: &taskBillingAdapter{billing: slice1.Billing}, Wake: taskWake{kv: deps.Slice1.KV},
-		Sinks: taskSinkTable{sinks: deps.TaskSinks},
+		Sinks: taskSinks,
 		Now:   now, NewID: newID,
 	})
 	if err != nil {
 		return nil, err
 	}
 	out.Task = taskModule
+	out.TaskSinks = taskSinks
 	facts.task = taskModule
 
 	workbenchSQL, err := workbenchstore.New(workbenchstore.Deps{

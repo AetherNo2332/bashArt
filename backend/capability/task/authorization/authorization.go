@@ -1,8 +1,8 @@
-// Package taskadapters holds the small adapter set between consumer domains
-// and capability/task. It carries no business rule, no api/ contract of its
-// own and no storage: target authorization is delegated to identity and result
-// delivery routes to a consumer callback registered by assembly.
-package taskadapters
+// Package authorization owns the task capability's target-authorization
+// coordination. Identity remains the authority that checks the live principal
+// and issues control grants; the consuming domain resolves the target owner
+// and epoch through TargetResolver. No business module is imported here.
+package authorization
 
 import (
 	"context"
@@ -22,9 +22,9 @@ type TargetResolver interface {
 	ResolveTarget(ctx context.Context, principal taskapi.Principal, target taskapi.Target) (ownerUserID string, epoch int64, err error)
 }
 
-// AuthorizerDeps are the identity ports, the consumer-owned target resolver and
-// the clock the adapter needs.
-type AuthorizerDeps struct {
+// Deps are the identity ports, the consumer-owned target resolver and the
+// clock this adapter needs.
+type Deps struct {
 	Targets  identityapi.TargetAuthorizer
 	Resolver TargetResolver
 	Now      func() time.Time
@@ -38,10 +38,10 @@ type TargetAuthorizer struct {
 	now      func() time.Time
 }
 
-// NewTargetAuthorizer validates and freezes the identity adapters.
-func NewTargetAuthorizer(deps AuthorizerDeps) (*TargetAuthorizer, error) {
+// New validates and freezes the identity adapters.
+func New(deps Deps) (*TargetAuthorizer, error) {
 	if deps.Targets == nil || deps.Resolver == nil || deps.Now == nil {
-		return nil, errors.New("taskadapters: Targets, Resolver and Now are required")
+		return nil, errors.New("task/authorization: Targets, Resolver and Now are required")
 	}
 	return &TargetAuthorizer{targets: deps.Targets, resolver: deps.Resolver, now: deps.Now}, nil
 }

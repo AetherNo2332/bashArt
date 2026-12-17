@@ -15,7 +15,7 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	taskapi "bashart/backend/capability/task/api"
-	taskadapters "bashart/backend/capability/taskadapters"
+	"bashart/backend/capability/task/delivery"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/migrations"
 
@@ -60,6 +60,10 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := &recordingSink{}
+	taskSinks := &delivery.Router{}
+	if err := taskSinks.Register("agent", sink); err != nil {
+		t.Fatalf("register agent sink: %v", err)
+	}
 	deps := assembly.WorkbenchDeps{
 		Slice1: assembly.Slice1Deps{
 			DB: db, SQLDialect: "sqlite", KV: newMemKV(), Now: clock.Now, NewID: slice2ASeqIDs(),
@@ -81,7 +85,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 		WorkerLease:                 10 * time.Minute,
 		PollInterval:                time.Millisecond,
 		PollTimeout:                 30 * time.Second,
-		TaskSinks:                   map[string]taskadapters.ResultSink{"agent": sink},
+		TaskSinks:                   taskSinks,
 	}
 	graph, err := assembly.BuildWorkbench(deps)
 	if err != nil {
