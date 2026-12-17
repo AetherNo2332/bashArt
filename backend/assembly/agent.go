@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"bashart/backend/capability/agent/route"
 	"bashart/backend/capability/agent/tasklease"
 	agentcontextapi "bashart/backend/capability/agentcontext/api"
 	"bashart/backend/capability/identity"
@@ -129,6 +130,21 @@ func AgentToolProviders() []toolapi.Provider {
 		return nil
 	}
 	return providers
+}
+
+// ExportAgentToolSchema renders the offline tool-schema document from the
+// same explicit AgentToolProviders registration. The command in cmd/ imports
+// only assembly (never a capability implementation package).
+func ExportAgentToolSchema() ([]byte, int, error) {
+	catalog, err := route.New(route.Deps{Providers: AgentToolProviders()})
+	if err != nil {
+		return nil, 0, err
+	}
+	body, err := route.ExportSchema(catalog.Catalog())
+	if err != nil {
+		return nil, 0, err
+	}
+	return body, len(catalog.Catalog()), nil
 }
 
 // The live domain modules are the production implementations of the two seams

@@ -108,3 +108,5 @@ drama_billing_items drama
 drama_cost_receipts drama
 drama_packages drama
 drama_export_artifacts drama
+
+agent_platform_operations agentgateway
