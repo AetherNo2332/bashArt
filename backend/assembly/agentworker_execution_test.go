@@ -14,10 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"bashart/backend/capability/agent/surface/workerhttp"
 	identityapi "bashart/backend/capability/identity/api"
 	taskapi "bashart/backend/capability/task/api"
-	"bashart/backend/foundation/agentprotocol"
 )
 
 // The platform execution routes under test are the five B02 §3.1 endpoints:
@@ -424,26 +422,26 @@ func (f *execTestTasks) setSnapshotFn(fn func(context.Context, taskapi.Principal
 type execTestModelSteps struct {
 	mu   sync.Mutex
 	log  *execTestLog
-	fn   func(context.Context, workerhttp.ModelStepInput) (workerhttp.ModelStepOutput, error)
-	seen []workerhttp.ModelStepInput
+	fn   func(context.Context, agentWorkerModelStepInput) (agentWorkerModelStepOutput, error)
+	seen []agentWorkerModelStepInput
 }
 
-func (m *execTestModelSteps) ModelStep(ctx context.Context, in workerhttp.ModelStepInput) (workerhttp.ModelStepOutput, error) {
+func (m *execTestModelSteps) ModelStep(ctx context.Context, in agentWorkerModelStepInput) (agentWorkerModelStepOutput, error) {
 	m.mu.Lock()
 	m.seen = append(m.seen, in)
 	fn := m.fn
 	m.mu.Unlock()
 	m.log.add("model-step")
 	if fn == nil {
-		return workerhttp.ModelStepOutput{}, errors.New("unexpected model-step backend call")
+		return agentWorkerModelStepOutput{}, errors.New("unexpected model-step backend call")
 	}
 	return fn(ctx, in)
 }
 
-func (m *execTestModelSteps) inputs() []workerhttp.ModelStepInput {
+func (m *execTestModelSteps) inputs() []agentWorkerModelStepInput {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]workerhttp.ModelStepInput, len(m.seen))
+	out := make([]agentWorkerModelStepInput, len(m.seen))
 	for i, in := range m.seen {
 		copied := in
 		copied.RequestJSON = append([]byte(nil), in.RequestJSON...)
@@ -452,7 +450,7 @@ func (m *execTestModelSteps) inputs() []workerhttp.ModelStepInput {
 	return out
 }
 
-func (m *execTestModelSteps) setFn(fn func(context.Context, workerhttp.ModelStepInput) (workerhttp.ModelStepOutput, error)) {
+func (m *execTestModelSteps) setFn(fn func(context.Context, agentWorkerModelStepInput) (agentWorkerModelStepOutput, error)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.fn = fn
@@ -2461,13 +2459,13 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 	t.Run("success_checks_fence_and_snapshot_before_backend", func(t *testing.T) {
 		env := newExecTestEnv(t)
 		primeModelStep(t, env)
-		env.steps.setFn(func(_ context.Context, in workerhttp.ModelStepInput) (workerhttp.ModelStepOutput, error) {
-			return workerhttp.ModelStepOutput{
+		env.steps.setFn(func(_ context.Context, in agentWorkerModelStepInput) (agentWorkerModelStepOutput, error) {
+			return agentWorkerModelStepOutput{
 				StepID: "ms_1", Text: "hello back",
 				ToolCalls: []map[string]any{{
 					"call_id": "call_1", "name": "tool.name", "args": map[string]any{"value": "x"},
 				}},
-				Usage: workerhttp.ModelUsage{
+				Usage: agentWorkerModelUsage{
 					InputTokens: 12, OutputTokens: 5, CachedTokens: 2, CacheWriteTokens: 1,
 				},
 				StopReason: "tool_use", CostMicrocredits: 17,
@@ -2489,7 +2487,7 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 		})
 
 		canonical := `{"max_output_tokens":128,"messages":[{"content":"hello","role":"user"}],"system":"sys","tools":["t1"]}`
-		wantInput := workerhttp.ModelStepInput{
+		wantInput := agentWorkerModelStepInput{
 			WorkerID: execTestWorkerID, OwnerUserID: execTestOwner, RunID: execTestRunID,
 			StepID: "ms_1", StepIndex: 0, ModelID: "model-a", MaxOutputTokens: 128,
 			RequestJSON: []byte(canonical),
@@ -2514,8 +2512,8 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 	t.Run("canonical_request_sorts_keys_preserves_explicit_limit_and_forwards_step_index", func(t *testing.T) {
 		env := newExecTestEnv(t)
 		primeModelStep(t, env)
-		env.steps.setFn(func(_ context.Context, in workerhttp.ModelStepInput) (workerhttp.ModelStepOutput, error) {
-			return workerhttp.ModelStepOutput{StepID: "ms_1", Text: "ok"}, nil
+		env.steps.setFn(func(_ context.Context, in agentWorkerModelStepInput) (agentWorkerModelStepOutput, error) {
+			return agentWorkerModelStepOutput{StepID: "ms_1", Text: "ok"}, nil
 		})
 		body := execModelStepBody()
 		body["step_index"] = int64(3)
@@ -2533,7 +2531,7 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 			"cost_microcredits": 0,
 		})
 		canonical := `{"alpha":{"a":2,"z":1},"max_output_tokens":64,"messages":[{"content":"hi","role":"user"}]}`
-		wantInput := workerhttp.ModelStepInput{
+		wantInput := agentWorkerModelStepInput{
 			WorkerID: execTestWorkerID, OwnerUserID: execTestOwner, RunID: execTestRunID,
 			StepID: "ms_1", StepIndex: 3, ModelID: "model-a", MaxOutputTokens: 128,
 			RequestJSON: []byte(canonical),
@@ -2568,8 +2566,8 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				env := newExecTestEnv(t)
 				primeModelStep(t, env)
-				env.steps.setFn(func(context.Context, workerhttp.ModelStepInput) (workerhttp.ModelStepOutput, error) {
-					return workerhttp.ModelStepOutput{
+				env.steps.setFn(func(context.Context, agentWorkerModelStepInput) (agentWorkerModelStepOutput, error) {
+					return agentWorkerModelStepOutput{
 						StepID: "ms_1", Text: "text", ToolCalls: tc.toolCalls, StopReason: tc.stopReason,
 					}, nil
 				})
@@ -2593,17 +2591,17 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 	t.Run("invalid_backend_output_is_internal_error", func(t *testing.T) {
 		cases := []struct {
 			name   string
-			output workerhttp.ModelStepOutput
+			output agentWorkerModelStepOutput
 		}{
-			{"step_id_mismatch", workerhttp.ModelStepOutput{StepID: "ms_other", Text: "x"}},
-			{"unsupported_stop_reason", workerhttp.ModelStepOutput{StepID: "ms_1", Text: "x", StopReason: "weird"}},
+			{"step_id_mismatch", agentWorkerModelStepOutput{StepID: "ms_other", Text: "x"}},
+			{"unsupported_stop_reason", agentWorkerModelStepOutput{StepID: "ms_1", Text: "x", StopReason: "weird"}},
 		}
 		for _, tc := range cases {
 			tc := tc
 			t.Run(tc.name, func(t *testing.T) {
 				env := newExecTestEnv(t)
 				primeModelStep(t, env)
-				env.steps.setFn(func(context.Context, workerhttp.ModelStepInput) (workerhttp.ModelStepOutput, error) {
+				env.steps.setFn(func(context.Context, agentWorkerModelStepInput) (agentWorkerModelStepOutput, error) {
 					return tc.output, nil
 				})
 				rec := env.post(agentWorkerExecutionPathModelStep, env.signedHeaders(execTestOwner), execModelStepBody())
@@ -2971,30 +2969,30 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 			wantCode   string
 			wantRetry  bool
 		}{
-			{agentprotocol.CodeBudgetExhausted, 402, "budget_exhausted", false},
-			{agentprotocol.CodeDuplicateStepMismatch, 409, "duplicate_step_mismatch", false},
-			{agentprotocol.CodeDuplicateID, 409, "duplicate_step_mismatch", false},
-			{agentprotocol.CodeLeaseLost, 409, "lease_lost", false},
-			{agentprotocol.CodeForbidden, 403, "forbidden", false},
-			{agentprotocol.CodePermissionDenied, 403, "forbidden", false},
-			{agentprotocol.CodeInvalidValue, 400, "invalid", false},
-			{agentprotocol.CodeMissingField, 400, "invalid", false},
-			{agentprotocol.CodeInvalidType, 400, "invalid", false},
-			{agentprotocol.CodeUnknownField, 400, "invalid", false},
-			{agentprotocol.CodeInvalidFrame, 400, "invalid", false},
-			{agentprotocol.CodeInvalidErrorClass, 400, "invalid", false},
-			{agentprotocol.CodeDefinitionMismatch, 400, "invalid", false},
-			{agentprotocol.CodeUnavailable, 503, "unavailable", true},
-			{agentprotocol.CodeRateLimited, 503, "unavailable", true},
-			{agentprotocol.CodeTimeout, 504, "timeout", true},
-			{agentprotocol.CodeStreamInterrupted, 503, "unavailable", true},
-			{agentprotocol.CodeCanceled, 409, "conflict", false},
-			{agentprotocol.CodeRunNotFound, 404, "not_found", false},
-			{agentprotocol.CodeUnauthenticated, 401, "unauthorized", false},
-			{agentprotocol.CodeUnsupportedVersion, 426, "contract_version_unsupported", false},
-			{agentprotocol.CodeApprovalPending, 403, "approval_required", false},
-			{agentprotocol.CodeScopeNotEnabled, 403, "scope_not_enabled", false},
-			{agentprotocol.CodeInternal, 500, "internal", false},
+			{agentWorkerCodeBudgetExhausted, 402, "budget_exhausted", false},
+			{agentWorkerCodeDuplicateStepMismatch, 409, "duplicate_step_mismatch", false},
+			{agentWorkerCodeDuplicateID, 409, "duplicate_step_mismatch", false},
+			{agentWorkerCodeLeaseLost, 409, "lease_lost", false},
+			{agentWorkerCodeForbidden, 403, "forbidden", false},
+			{agentWorkerCodePermissionDenied, 403, "forbidden", false},
+			{agentWorkerCodeInvalidValue, 400, "invalid", false},
+			{agentWorkerCodeMissingField, 400, "invalid", false},
+			{agentWorkerCodeInvalidType, 400, "invalid", false},
+			{agentWorkerCodeUnknownField, 400, "invalid", false},
+			{agentWorkerCodeInvalidFrame, 400, "invalid", false},
+			{agentWorkerCodeInvalidErrorClass, 400, "invalid", false},
+			{agentWorkerCodeDefinitionMismatch, 400, "invalid", false},
+			{agentWorkerCodeUnavailable, 503, "unavailable", true},
+			{agentWorkerCodeRateLimited, 503, "unavailable", true},
+			{agentWorkerCodeTimeout, 504, "timeout", true},
+			{agentWorkerCodeStreamInterrupted, 503, "unavailable", true},
+			{agentWorkerCodeCanceled, 409, "conflict", false},
+			{agentWorkerCodeRunNotFound, 404, "not_found", false},
+			{agentWorkerCodeUnauthenticated, 401, "unauthorized", false},
+			{agentWorkerCodeUnsupportedVersion, 426, "contract_version_unsupported", false},
+			{agentWorkerCodeApprovalPending, 403, "approval_required", false},
+			{agentWorkerCodeScopeNotEnabled, 403, "scope_not_enabled", false},
+			{agentWorkerCodeInternal, 500, "internal", false},
 			{"unknown_code", 500, "internal", false},
 		}
 		for _, tc := range cases {
@@ -3002,8 +3000,8 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 			t.Run(tc.code, func(t *testing.T) {
 				env := newExecTestEnv(t)
 				primeModelStep(t, env)
-				env.steps.setFn(func(context.Context, workerhttp.ModelStepInput) (workerhttp.ModelStepOutput, error) {
-					return workerhttp.ModelStepOutput{}, &workerhttp.FrameError{
+				env.steps.setFn(func(context.Context, agentWorkerModelStepInput) (agentWorkerModelStepOutput, error) {
+					return agentWorkerModelStepOutput{}, &agentWorkerModelStepError{
 						Code: tc.code, Message: "secret upstream provider detail",
 					}
 				})
@@ -3038,8 +3036,8 @@ func TestAgentWorkerExecutionModelStep(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				env := newExecTestEnv(t)
 				primeModelStep(t, env)
-				env.steps.setFn(func(context.Context, workerhttp.ModelStepInput) (workerhttp.ModelStepOutput, error) {
-					return workerhttp.ModelStepOutput{}, tc.err
+				env.steps.setFn(func(context.Context, agentWorkerModelStepInput) (agentWorkerModelStepOutput, error) {
+					return agentWorkerModelStepOutput{}, tc.err
 				})
 				rec := env.post(agentWorkerExecutionPathModelStep, env.signedHeaders(execTestOwner), execModelStepBody())
 				execRequireError(t, rec, tc.wantStatus, tc.wantCode, tc.wantRetry)

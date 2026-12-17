@@ -1,4 +1,4 @@
-﻿# Agent SDK 2.0 设计草案：Go 业务接入门面
+# Agent SDK 2.0 设计草案：Go 业务接入门面
 
 **业务方只注册工具和上下文提供器。** Agent 团队维护 Go 门面、每轮执行规则和 TypeScript Worker。业务团队决定可以读写哪些对象、数据如何取得、操作如何提交。接入新业务的验收标准是只增加业务侧注册与实现，Agent 内核和 Worker 均无需修改。
 
@@ -183,3 +183,4 @@ Worker 身份只允许领取和推进获租的任务。Go 接管运行时从可�
 | 第二个业务接入 | 只增加业务侧注册、域实现和对应测试，通用 Go 内核及 Worker 无业务分支变更 |
 
 实现时由架构检查限制 Agent 对业务域的导入，使用消费者编译测试确保业务方不需要内部运行类型。工具 Schema 由同一注册目录导出，同步 `agent/harness` 并验证 Worker 加载结果。每个旧入口在替代路径通过对应验收后随调用点一起删除。
+# R02b 归属变更（2026-12-17，已实施）：Go `capability/agent` 管理/调度/存储与 `/internal-agent` 已退役；Node/Pi Worker 为唯一 Agent 写者，Go 保留公共 `/agent/*` 网关与平台 v1 端口。现行拓扑见 `docs/greenfield/04-r02b-agent-worker-process-migration.md`。

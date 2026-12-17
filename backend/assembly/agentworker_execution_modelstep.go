@@ -9,9 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"bashart/backend/capability/agent/surface/workerhttp"
 	taskapi "bashart/backend/capability/task/api"
-	"bashart/backend/foundation/agentprotocol"
 )
 
 // model-step is the only user-scoped model execution port of the platform API.
@@ -175,7 +173,7 @@ func agentWorkerCanonicalModelStepRequest(raw json.RawMessage, maxOutputTokens i
 
 // agentWorkerModelStepResponseFromOutput validates the port output and builds
 // the B02 §3.1 response. Stop reasons follow the old workerhttp contract.
-func agentWorkerModelStepResponseFromOutput(stepID string, out workerhttp.ModelStepOutput) (agentWorkerModelStepResponse, error) {
+func agentWorkerModelStepResponseFromOutput(stepID string, out agentWorkerModelStepOutput) (agentWorkerModelStepResponse, error) {
 	if out.StepID != stepID {
 		return agentWorkerModelStepResponse{}, errors.New("model-step runner returned an invalid step id")
 	}
@@ -207,7 +205,7 @@ func agentWorkerModelStepResponseFromOutput(stepID string, out workerhttp.ModelS
 // provider text is never copied into a response, so credentials, URLs or
 // upstream bodies cannot leak through an error message.
 func agentWorkerExecutionModelStepError(err error) error {
-	var frameErr *workerhttp.FrameError
+	var frameErr *agentWorkerModelStepError
 	if errors.As(err, &frameErr) && frameErr != nil {
 		return agentWorkerExecutionModelStepFrameError(frameErr.Code)
 	}
@@ -223,39 +221,39 @@ func agentWorkerExecutionModelStepError(err error) error {
 
 func agentWorkerExecutionModelStepFrameError(code string) error {
 	switch code {
-	case agentprotocol.CodeBudgetExhausted:
+	case agentWorkerCodeBudgetExhausted:
 		return newAgentWorkerError(http.StatusPaymentRequired, "budget_exhausted", "model-step budget is insufficient", false)
-	case agentprotocol.CodeDuplicateStepMismatch, agentprotocol.CodeDuplicateID:
+	case agentWorkerCodeDuplicateStepMismatch, agentWorkerCodeDuplicateID:
 		return newAgentWorkerError(http.StatusConflict, "duplicate_step_mismatch", "step id was already used with a different request", false)
-	case agentprotocol.CodeLeaseLost:
+	case agentWorkerCodeLeaseLost:
 		return newAgentWorkerError(http.StatusConflict, "lease_lost", "model-step control lease is no longer valid", false)
-	case agentprotocol.CodeForbidden, agentprotocol.CodePermissionDenied:
+	case agentWorkerCodeForbidden, agentWorkerCodePermissionDenied:
 		return newAgentWorkerError(http.StatusForbidden, "forbidden", "model-step is not authorized", false)
-	case agentprotocol.CodeInvalidValue, agentprotocol.CodeInvalidFrame, agentprotocol.CodeMissingField,
-		agentprotocol.CodeInvalidType, agentprotocol.CodeUnknownField, agentprotocol.CodeInvalidErrorClass,
-		agentprotocol.CodeDefinitionMismatch:
+	case agentWorkerCodeInvalidValue, agentWorkerCodeInvalidFrame, agentWorkerCodeMissingField,
+		agentWorkerCodeInvalidType, agentWorkerCodeUnknownField, agentWorkerCodeInvalidErrorClass,
+		agentWorkerCodeDefinitionMismatch:
 		return newAgentWorkerError(http.StatusBadRequest, "invalid", "model-step request is invalid", false)
-	case agentprotocol.CodeUnavailable:
+	case agentWorkerCodeUnavailable:
 		return newAgentWorkerError(http.StatusServiceUnavailable, "unavailable", "model-step execution is unavailable", true)
-	case agentprotocol.CodeRateLimited:
+	case agentWorkerCodeRateLimited:
 		return newAgentWorkerError(http.StatusServiceUnavailable, "unavailable", "model-step execution is rate limited", true)
-	case agentprotocol.CodeTimeout:
+	case agentWorkerCodeTimeout:
 		return newAgentWorkerError(http.StatusGatewayTimeout, "timeout", "model-step execution timed out", true)
-	case agentprotocol.CodeStreamInterrupted:
+	case agentWorkerCodeStreamInterrupted:
 		return newAgentWorkerError(http.StatusServiceUnavailable, "unavailable", "model-step stream was interrupted", true)
-	case agentprotocol.CodeCanceled:
+	case agentWorkerCodeCanceled:
 		return newAgentWorkerError(http.StatusConflict, "conflict", "model-step was canceled", false)
-	case agentprotocol.CodeRunNotFound:
+	case agentWorkerCodeRunNotFound:
 		return newAgentWorkerError(http.StatusNotFound, "not_found", "model-step run was not found", false)
-	case agentprotocol.CodeUnauthenticated:
+	case agentWorkerCodeUnauthenticated:
 		return newAgentWorkerError(http.StatusUnauthorized, "unauthorized", "model-step authentication failed", false)
-	case agentprotocol.CodeUnsupportedVersion:
+	case agentWorkerCodeUnsupportedVersion:
 		return newAgentWorkerError(http.StatusUpgradeRequired, "contract_version_unsupported", "model-step contract version is not supported", false)
-	case agentprotocol.CodeApprovalPending:
+	case agentWorkerCodeApprovalPending:
 		return newAgentWorkerError(http.StatusForbidden, "approval_required", "model-step requires approval", false)
-	case agentprotocol.CodeScopeNotEnabled:
+	case agentWorkerCodeScopeNotEnabled:
 		return newAgentWorkerError(http.StatusForbidden, "scope_not_enabled", "model-step scope is not enabled", false)
-	case agentprotocol.CodeInternal:
+	case agentWorkerCodeInternal:
 		return newAgentWorkerError(http.StatusInternalServerError, "internal", "model-step execution failed", false)
 	default:
 		return newAgentWorkerError(http.StatusInternalServerError, "internal", "model-step execution failed", false)
@@ -334,7 +332,7 @@ func (h *AgentWorkerExecutionHandler) handleModelStep(w http.ResponseWriter, r *
 		writeAgentWorkerError(w, agentWorkerExecutionLeaseLostError("model-step control lease is no longer valid"))
 		return
 	}
-	out, err := h.modelSteps.ModelStep(ctx, workerhttp.ModelStepInput{
+	out, err := h.modelSteps.ModelStep(ctx, agentWorkerModelStepInput{
 		WorkerID: body.Control.WorkerID, OwnerUserID: body.OwnerUserID, RunID: body.RunID,
 		StepID: body.StepID, StepIndex: body.StepIndex, ModelID: body.ModelID,
 		MaxOutputTokens: body.MaxOutputTokens, RequestJSON: requestJSON,

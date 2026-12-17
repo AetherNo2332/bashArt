@@ -1,4 +1,4 @@
-//go:build v1_live
+//go:build v1_live || v2_live
 
 package assembly_test
 
@@ -775,4 +775,58 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 
 	t.Logf("R02b V1 evidence: session=%s run=%s steps=%v approval=%s nodeOperation=%s goOperation=%s controlTask=%s modelTasks=%v upstreamCalls=%d balanceDelta=%d eventSeqs=%v eventKinds=%v goAgentRows=0 release=%s/%d",
 		sent.SessionID, runID, stepIDs, approvalID, operationKey, journalKey, controlTaskID, modelTaskIDs, upstreamCalls.Load(), totalActual, seqs, kinds, releaseStatus, releaseAttempt)
+}
+
+func v1WorkerScript(t *testing.T) string {
+	t.Helper()
+	script := strings.TrimSpace(os.Getenv("BASHART_AGENT_NODE_SCRIPT"))
+	if script == "" {
+		script = filepath.Join("..", "agent", "dist", "src", "server.js")
+	}
+	abs, err := filepath.Abs(script)
+	if err != nil {
+		t.Fatalf("resolve worker script: %v", err)
+	}
+	if _, err := os.Stat(abs); err != nil {
+		t.Fatalf("V1/V2 requires the built TypeScript worker at %s (set BASHART_AGENT_NODE_SCRIPT): %v", abs, err)
+	}
+	return abs
+}
+
+func v1JSON(t *testing.T, client *http.Client, method, target, token string, payload any) (int, []byte) {
+	t.Helper()
+	var body io.Reader
+	switch value := payload.(type) {
+	case nil:
+	case string:
+		body = strings.NewReader(value)
+	case []byte:
+		body = bytes.NewReader(value)
+	default:
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatalf("marshal %s %s: %v", method, target, err)
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, target, body)
+	if err != nil {
+		t.Fatalf("request %s %s: %v", method, target, err)
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, target, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read %s %s: %v", method, target, err)
+	}
+	return resp.StatusCode, raw
 }

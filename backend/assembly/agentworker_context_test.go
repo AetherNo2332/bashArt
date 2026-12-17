@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	agentcontextapi "bashart/backend/capability/agentcontext/api"
+	agentcontextapi "bashart/backend/foundation/turncontext"
 	critiqueapi "bashart/backend/modules/critique/api"
 	critiqueagent "bashart/backend/modules/critique/surface/agent"
 	dramaapi "bashart/backend/modules/drama/api"

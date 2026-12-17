@@ -11,8 +11,8 @@ import (
 	"sort"
 	"testing"
 
-	"bashart/backend/capability/agent/route"
-	agentcontextapi "bashart/backend/capability/agentcontext/api"
+	route "bashart/backend/foundation/toolcatalog"
+	agentcontextapi "bashart/backend/foundation/turncontext"
 	"bashart/backend/capability/agentgateway/operations"
 	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/foundation/toolapi"

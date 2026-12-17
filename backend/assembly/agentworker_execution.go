@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"bashart/backend/capability/agent/surface/workerhttp"
 	"bashart/backend/capability/identity"
 	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/task"
@@ -63,7 +62,7 @@ const (
 // the real runner returned by NewAgentModelStepRunner; tests inject a fake and
 // assert a denied or lost control lease never reaches it.
 type agentWorkerModelStepBackend interface {
-	ModelStep(ctx context.Context, in workerhttp.ModelStepInput) (workerhttp.ModelStepOutput, error)
+	ModelStep(ctx context.Context, in agentWorkerModelStepInput) (agentWorkerModelStepOutput, error)
 }
 
 // agentWorkerExecutionIdentity is the narrow Identity port used to re-check the
@@ -90,7 +89,7 @@ type agentWorkerExecutionTasks interface {
 var (
 	_ agentWorkerExecutionIdentity = (*identity.Module)(nil)
 	_ agentWorkerExecutionTasks    = (*task.Module)(nil)
-	_ agentWorkerModelStepBackend  = workerhttp.ModelStepRunner(nil)
+	_ agentWorkerModelStepBackend  = agentWorkerModelStepRunner(nil)
 )
 
 // AgentWorkerExecutionConfig is the deployment configuration for the platform
@@ -152,7 +151,7 @@ type AgentWorkerExecutionDeps struct {
 	Config    AgentWorkerExecutionConfig
 	// ModelSteps optionally overrides the real runner built from Workbench.
 	// Nil uses NewAgentModelStepRunner(Workbench).
-	ModelSteps workerhttp.ModelStepRunner
+	ModelSteps agentWorkerModelStepRunner
 }
 
 // agentWorkerExecutionPorts is the validated internal dependency statement;

@@ -7,12 +7,12 @@ import (
 	"sync"
 	"time"
 
-	"bashart/backend/capability/agent/route"
-	agentcontextapi "bashart/backend/capability/agentcontext/api"
 	assetsstore "bashart/backend/capability/assets/store"
 	"bashart/backend/capability/task/delivery"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/toolapi"
+	route "bashart/backend/foundation/toolcatalog"
+	turncontext "bashart/backend/foundation/turncontext"
 	"bashart/backend/modules/critique"
 	critiqueapi "bashart/backend/modules/critique/api"
 	critiquestore "bashart/backend/modules/critique/store"
@@ -56,7 +56,7 @@ type Platform struct {
 	extraWorkers     []*WorkerRuntime
 	taskSinks        *delivery.Router
 	toolProviders    []toolapi.Provider
-	contextProviders []agentcontextapi.Provider
+	contextProviders []turncontext.Provider
 	toolCatalog      *route.T
 }
 

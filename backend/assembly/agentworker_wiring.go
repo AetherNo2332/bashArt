@@ -12,6 +12,7 @@ import (
 
 	"bashart/backend/capability/agentgateway"
 	identityapi "bashart/backend/capability/identity/api"
+	taskapi "bashart/backend/capability/task/api"
 )
 
 // AgentWorkerWiringConfig is the composition-root configuration for the R02b
@@ -117,9 +118,8 @@ type AgentWorkerRuntime struct {
 }
 
 // AttachAgentWorker builds and mounts the Node-worked Agent edge on the
-// platform router. It is mutually exclusive with AttachAgent (the legacy Go
-// Agent runtime): the composition root chooses one single-writer mode per
-// process. No Agent table is read or written by this wiring.
+// platform router. The Node worker is the only Agent writer; no Agent table is
+// read or written by this wiring.
 func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConfig) (*AgentWorkerRuntime, error) {
 	if p == nil || p.Workbench == nil || p.Workbench.Task == nil || p.Workbench.Slice1 == nil ||
 		p.Workbench.Slice1.Identity == nil || p.Workbench.LogicalModel == nil || p.Routes == nil {
@@ -277,6 +277,33 @@ func newAgentWorkerVerifyControl(p *Platform) AgentWorkerVerifyControl {
 }
 
 const agentWorkerInflightPath = agentWorkerPlatformBase + "/control/inflight"
+
+// agentTaskInFlight is the narrow Task read used for E3 cleanup occupancy.
+type agentTaskInFlight interface {
+	InFlight(ctx context.Context, principal taskapi.Principal, target taskapi.Target) ([]taskapi.TaskSnapshot, error)
+}
+
+// agentTaskRunOccupancy adapts the public owner-scoped Task read. The owner is
+// the durable Agent run owner and is only used as a read subject, so cleanup
+// still works after an account is disabled.
+type agentTaskRunOccupancy struct{ tasks agentTaskInFlight }
+
+func (o agentTaskRunOccupancy) InFlightForRun(ctx context.Context, userID, runID string) (bool, error) {
+	if o.tasks == nil || strings.TrimSpace(userID) == "" || strings.TrimSpace(runID) == "" {
+		return false, errors.New("assembly: agent run occupancy requires the task module, an owner and a run")
+	}
+	snapshots, err := o.tasks.InFlight(ctx, taskapi.Principal{UserID: userID, OwnerKind: "user"},
+		taskapi.Target{Kind: "agent", ID: userID})
+	if err != nil {
+		return false, err
+	}
+	for _, snapshot := range snapshots {
+		if snapshot.BusinessRef == runID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 
 type agentWorkerInflightRequest struct {
 	OwnerUserID string `json:"owner_user_id"`

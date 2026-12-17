@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	agentcontextapi "bashart/backend/capability/agentcontext/api"
+	agentcontextapi "bashart/backend/foundation/turncontext"
 	identityapi "bashart/backend/capability/identity/api"
 	critiqueapi "bashart/backend/modules/critique/api"
 	dramaapi "bashart/backend/modules/drama/api"

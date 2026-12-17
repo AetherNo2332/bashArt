@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,7 +25,6 @@ import (
 type platformTestGraph struct {
 	ctx     context.Context
 	graph   *assembly.Platform
-	agent   *assembly.AgentRuntime
 	clock   *e2eClock
 	db      *sql.DB
 	objects *memObjects
@@ -83,15 +81,6 @@ func newPlatformTestGraph(t *testing.T) *platformTestGraph {
 	if err != nil {
 		t.Fatalf("BuildPlatform: %v", err)
 	}
-	agent, err := assembly.AttachAgent(graph, platformDeps, func(_ context.Context, token string) (string, error) {
-		if token == "platform-worker-token" {
-			return "platform-worker-1", nil
-		}
-		return "", errors.New("denied")
-	})
-	if err != nil {
-		t.Fatalf("AttachAgent: %v", err)
-	}
 	admin, err := graph.Slice1.Identity.Register(ctx, "platform_admin", "platform_admin@example.com", "correct-horse", "Platform Admin")
 	if err != nil {
 		t.Fatalf("register admin: %v", err)
@@ -104,7 +93,7 @@ func newPlatformTestGraph(t *testing.T) *platformTestGraph {
 	if err != nil {
 		t.Fatalf("register other user: %v", err)
 	}
-	return &platformTestGraph{ctx: ctx, graph: graph, agent: agent, clock: clock, db: db, objects: objects, admin: admin, user: user, other: other}
+	return &platformTestGraph{ctx: ctx, graph: graph, clock: clock, db: db, objects: objects, admin: admin, user: user, other: other}
 }
 
 func (g *platformTestGraph) request(method, path, token, body string) *httptest.ResponseRecorder {
@@ -199,10 +188,6 @@ func TestPlatform_M1NonCanvasHTTPEntry(t *testing.T) {
 	critiquePath := "/api/critique/reports?scope_type=asset&scope_id=asset-none&object_id=asset-none"
 	if rec := g.request(http.MethodGet, critiquePath, g.user.Token, ""); rec.Code != http.StatusOK {
 		t.Fatalf("critique reports = %d %s, want 200", rec.Code, rec.Body.String())
-	}
-	rec = g.request(http.MethodPost, "/internal-agent/claim", "", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"unauthenticated"`) {
-		t.Fatalf("anonymous internal-agent = %d %s, want unauthenticated error frame", rec.Code, rec.Body.String())
 	}
 	if providers := g.graph.AgentToolProviders(); len(providers) != 2 {
 		t.Fatalf("agent tool providers = %d, want Critique and Drama", len(providers))

@@ -1,4 +1,4 @@
-﻿# Agent SDK 2.0 接口设计
+# Agent SDK 2.0 接口设计
 
 本文以 `codex/agent-sdk-v2` 的 `412d6ae64` 为实现快照。第 5 节描述统一面板的目标接口，第 6.4 节说明现有 Runtime 的迁移边界。会话规则见 [Agent SDK 2.0 设计草案](./agent-sdk-v2.md)。
 
@@ -402,3 +402,4 @@ func (a *Adapter) contextProviders() []sdk.Provider {
 - 架构守卫：`go test ./internal/architecture -count=1`；`sdk` 不得 import 业务域或内核子包。
 - 工具合同变化时同步 `agent/harness/TOOL_SCHEMA.json`、`ToolSchemaVersion`、`DirectoryVersion` 与 Worker 契约测试；本文不授权升版。
 - 每个旧入口在替代路径通过对应验收后随调用点删除；禁止保留双写路径或第二份回执实现。
+# R02b 归属变更（2026-12-17，已实施）：Go `capability/agent` 管理/调度/存储与 `/internal-agent` 已退役；Node/Pi Worker 为唯一 Agent 写者，Go 保留公共 `/agent/*` 网关与平台 v1 端口。现行拓扑见 `docs/greenfield/04-r02b-agent-worker-process-migration.md`。

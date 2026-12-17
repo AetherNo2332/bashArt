@@ -6,14 +6,14 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	agentcontextapi "bashart/backend/capability/agentcontext/api"
+	agentcontextapi "bashart/backend/foundation/turncontext"
 	"bashart/backend/modules/drama/api"
 )
 
 // ContextProviderName is the S4 agentcontext provider name of Drama.
 const ContextProviderName = "drama.episode.context"
 
-// ContextProvider implements capability/agentcontext/api.Provider over the
+// ContextProvider implements foundation/agentcontextapi.Provider over the
 // Drama read-only episode context. Fetch is retryable and side-effect free: it
 // only calls EpisodeContext, which authorizes the caller on every attempt, so a
 // restored session re-checks the current permission. Suggestions never write a

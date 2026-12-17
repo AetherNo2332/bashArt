@@ -3,15 +3,10 @@ package assembly
 import (
 	"context"
 	"fmt"
-	"strings"
 
-	"bashart/backend/capability/agent/route"
-	"bashart/backend/capability/agent/tasklease"
-	agentcontextapi "bashart/backend/capability/agentcontext/api"
-	"bashart/backend/capability/identity"
-	identityapi "bashart/backend/capability/identity/api"
-	"bashart/backend/capability/task"
 	"bashart/backend/foundation/toolapi"
+	"bashart/backend/foundation/toolcatalog"
+	"bashart/backend/foundation/turncontext"
 	"bashart/backend/modules/critique"
 	critiqueapi "bashart/backend/modules/critique/api"
 	critiqueagent "bashart/backend/modules/critique/surface/agent"
@@ -103,7 +98,7 @@ func newAgentToolProviders(critique critiqueToolService, drama dramaagent.Reader
 // newAgentContextProviders is the single context provider registration path
 // over the same two domain seams. Context providers read the frozen turn and
 // authorize every fetch through their own domain ports; they never write.
-func newAgentContextProviders(critique critiqueToolService, drama dramaagent.Reader) ([]agentcontextapi.Provider, error) {
+func newAgentContextProviders(critique critiqueToolService, drama dramaagent.Reader) ([]turncontext.Provider, error) {
 	if critique == nil || drama == nil {
 		return nil, fmt.Errorf("assembly: agent context providers require Critique and Drama")
 	}
@@ -115,7 +110,7 @@ func newAgentContextProviders(critique critiqueToolService, drama dramaagent.Rea
 	if err != nil {
 		return nil, fmt.Errorf("drama agent context: %w", err)
 	}
-	return []agentcontextapi.Provider{critiqueContext, dramaContext}, nil
+	return []turncontext.Provider{critiqueContext, dramaContext}, nil
 }
 
 // AgentToolProviders is the offline schema export entry. It renders the tool
@@ -136,11 +131,11 @@ func AgentToolProviders() []toolapi.Provider {
 // same explicit AgentToolProviders registration. The command in cmd/ imports
 // only assembly (never a capability implementation package).
 func ExportAgentToolSchema() ([]byte, int, error) {
-	catalog, err := route.New(route.Deps{Providers: AgentToolProviders()})
+	catalog, err := toolcatalog.New(toolcatalog.Deps{Providers: AgentToolProviders()})
 	if err != nil {
 		return nil, 0, err
 	}
-	body, err := route.ExportSchema(catalog.Catalog())
+	body, err := toolcatalog.ExportSchema(catalog.Catalog())
 	if err != nil {
 		return nil, 0, err
 	}
@@ -154,41 +149,3 @@ var (
 	_ critiqueToolService = (*critique.Module)(nil)
 	_ dramaagent.Reader   = (*drama.Module)(nil)
 )
-
-// The concrete Task module is the production implementation of the agent
-// task-lease consumer port. This compile-time assertion is the only place the
-// adapter names the implementation; no capability/agent code imports task.
-var _ tasklease.Tasks = (*task.Module)(nil)
-
-// AgentLeaseAuthorizer is the production tasklease subject/target gate backed
-// by identity's public contracts: it mints the current background principal
-// for userID, requires an active account and asks the single fail-closed
-// TargetAuthorizer about the durable target binding. The userID and target are
-// always the trusted values from the Task lease, never model-provided fields.
-func AgentLeaseAuthorizer(subject *identity.Module) func(ctx context.Context, userID, targetKind, targetID string) error {
-	if subject == nil {
-		return nil
-	}
-	return func(ctx context.Context, userID, targetKind, targetID string) error {
-		if strings.TrimSpace(userID) == "" || strings.TrimSpace(targetKind) == "" || strings.TrimSpace(targetID) == "" {
-			return fmt.Errorf("agent lease subject/target is required")
-		}
-		principal, err := subject.TaskPrincipal(ctx, userID)
-		if err != nil {
-			return err
-		}
-		if principal.Status != "active" {
-			return fmt.Errorf("agent lease subject is not active")
-		}
-		return subject.Authorize(ctx, principal, identityapi.AccessRequest{
-			Kind: targetKind, Capability: identityapi.Capability("write"), Owners: []string{userID},
-		})
-	}
-}
-
-// NewAgentTaskLeases is the S4 assembly entry the controller can call to build
-// the Agent task-lease adapter over the shared Task module and identity module.
-// It fails closed when identity is missing (the gate would otherwise be nil).
-func NewAgentTaskLeases(tasks *task.Module, subject *identity.Module) (*tasklease.T, error) {
-	return tasklease.New(tasklease.Deps{Tasks: tasks, Authorize: AgentLeaseAuthorizer(subject)})
-}

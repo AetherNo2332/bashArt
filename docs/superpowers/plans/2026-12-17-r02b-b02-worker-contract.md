@@ -186,3 +186,12 @@ B06 在 Go 新平台能力中增加专属操作账本（新迁移，表中不放
 | B06 Go 业务能力 | 新 Go 工具/上下文/操作记录实现路径、测试；`/tools/invoke`, `/tools/result`, `/context/fetch`, 工具目录/profile | 12 项工具基线、schema/version/approval 校验、用户批准凭证、业务域授权/幂等/查回、两域 context 真实读取、跨账号/同键异参/撤权负例；工具不因迁移新增启用 |
 
 主控冻结 B02 并负责共享装配、网关路由接入、Node 管理/运行集成、迁移演练、V1/V2/V3 与最终提交。B03–B06 的 Go/TS 合同测试共享 `contracts/agentworker/v1/cases.json` 的版本/错误/未知版本/委托/批准/租约字段正反例（实现后由主控/B04/B07 补齐并核对）；**任何一方不得改写本合同字段含义**，确需变更先回报主控升版本。
+
+## 8　实施补记（B10–B13 落地记录，2026-12-17）
+
+- 共享合同正反例已落 `contracts/agentworker/v1/cases.json`（版本/错误/委托/批准/租约/幂等），Go 侧由 `assembly.TestAgentWorkerContractCasesFile` 固定；B04/B07 的 token/错误/批准/租约测试覆盖同一矩阵。`/internal/platform/agent/v1` 的 `owner/check` 等平台路径与本版本保持；原十帧已全部退役，不存在旧 `/internal-agent/*` 路由。
+- **E3 扩展端点**：新增 `POST /internal/platform/agent/v1/control/inflight`，服务 token（可选委托且须同 owner）鉴权、`{"owner_user_id","run_id"}` → `{"in_flight":bool}`，只读 Task `InFlight` 公共 DTO；Node `PlatformClient.taskInFlight` 用于删除会话清理占用判断。属于 B02 §3 的增量只读端口，不改变任何既有操作语义。
+- **租约/接管实现参数**：B05 control 租约默认 TTL 120s、时钟偏差 5s；Node `BASHART_AGENT_CLOCK_SKEW_MS` 默认 5000（V2 可配 500）；`write_expires_at = expires_at - skew` 与 §6 一致；计划内交接首版未新增 Go seal 端点，按到期接管（边界见 `04-r02b-agent-worker-process-migration.md`）。B03 拒绝复用已持写权代次（必须新 Task fence）；`decideApproval` 新决定需当前 live guard，纯幂等 replay 除外。
+- **Node 私有管理面内部审批读取**：`GET /internal/agent/approvals/{id}` 走网关签发的可信头校验，返回 B04 约定绑定对象（无凭证）；B04 在 approve 时签发 `X-Bashart-Agent-Approval-Credential`，deny/冲突重放不签发；客户端同名头始终被网关剥离。
+- **运行模式**：B10 期间临时用 `BASHART_AGENT_RUNTIME_MODE=legacy|worker` 做单写切换；**B13 已删除 legacy 分支与 `BASHART_AGENT_WORKER_TOKEN` 旧鉴权**。`cmd/server` 现无模式开关，始终装配 `AttachAgentWorker`；Go 必需 env 为 `BASHART_AGENT_WORKER_URL`、`BASHART_AGENT_PLATFORM_TOKEN`、`BASHART_AGENT_DELEGATION_KEY`、`BASHART_AGENT_APPROVAL_KEY`（numeric env 见 `assembly.AgentWorkerWiringConfigFromEnv`）。回退只能通过 B11 已验证的备份/恢复流程与前一版本二进制，不能在同一进程同时挂旧/新写者。
+- **B13 退役**：删除 `capability/agent`（仅留无代码 `doc.go` 作 G6 历史迁移归属标记）、`capability/agentcontext`、`capability/tools/toolbox`、`capability/agentmemory`、`capability/agentprofiles`、`capability/agentreceipt`、旧 assembly Agent 运行时/存储/路由/帧与旧测试、`foundation/agentprotocol` 帧校验（仅保留 B05 所需 11 个错误码为 assembly 常量）。中性契约移至 `foundation/toolcatalog`、`foundation/turncontext`；Go 模型步类型收敛为 `assembly` 内 neutral 类型。

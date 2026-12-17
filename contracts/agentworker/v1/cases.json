@@ -1,0 +1,106 @@
+{
+  "schema_version": "bashart-agentworker-cases/v1",
+  "contract_version": "1",
+  "contract_header": "X-Bashart-Agent-Contract-Version",
+  "gateway_to_node_headers": [
+    "X-Bashart-Agent-Contract-Version",
+    "X-Bashart-Agent-User-ID",
+    "X-Bashart-Agent-Session-ID",
+    "X-Bashart-Agent-Delegation",
+    "X-Bashart-Agent-Request-ID",
+    "X-Bashart-Agent-Approval-Credential"
+  ],
+  "tokens": {
+    "delegation": {
+      "typ": "AgentDelegation",
+      "v": 1,
+      "aud": "agent-worker",
+      "scope": "agent",
+      "required": ["v", "aud", "sub", "scope", "iat", "exp"],
+      "optional": ["sid"],
+      "clock_skew_ms_default": 5000
+    },
+    "approval": {
+      "typ": "AgentApproval",
+      "v": 1,
+      "aud": "agent-platform",
+      "required": [
+        "v", "aud", "approval_id", "owner_user_id", "run_id", "operation_id",
+        "target", "definition_id", "definition_version", "tool_name", "tool_version",
+        "call_digest", "iat", "exp"
+      ]
+    }
+  },
+  "errors": [
+    { "http": 426, "code": "contract_version_unsupported", "retryable": false },
+    { "http": 401, "code": "unauthorized", "retryable": false },
+    { "http": 403, "code": "forbidden", "retryable": false },
+    { "http": 403, "code": "owner_inactive", "retryable": false },
+    { "http": 403, "code": "scope_not_enabled", "retryable": false },
+    { "http": 403, "code": "approval_required", "retryable": false },
+    { "http": 403, "code": "approval_invalid", "retryable": false },
+    { "http": 403, "code": "approval_expired", "retryable": false },
+    { "http": 404, "code": "not_found", "retryable": false },
+    { "http": 409, "code": "conflict", "retryable": false },
+    { "http": 409, "code": "idempotency_conflict", "retryable": false },
+    { "http": 409, "code": "lease_lost", "retryable": false },
+    { "http": 409, "code": "duplicate_step_mismatch", "retryable": false },
+    { "http": 503, "code": "unavailable", "retryable": true },
+    { "http": 503, "code": "timeout", "retryable": true }
+  ],
+  "cases": [
+    {
+      "name": "valid_contract_and_delegation",
+      "forward_headers": {
+        "X-Bashart-Agent-Contract-Version": "1",
+        "X-Bashart-Agent-User-ID": "alice",
+        "X-Bashart-Agent-Delegation": "valid-hs256-delegation"
+      },
+      "expect": "forward"
+    },
+    {
+      "name": "unknown_contract_version",
+      "forward_headers": { "X-Bashart-Agent-Contract-Version": "2" },
+      "expect": { "status": 426, "error_code": "contract_version_unsupported" }
+    },
+    {
+      "name": "forged_or_other_subject_delegation",
+      "forward_headers": {
+        "X-Bashart-Agent-Contract-Version": "1",
+        "X-Bashart-Agent-User-ID": "bob",
+        "X-Bashart-Agent-Delegation": "valid-for-alice"
+      },
+      "expect": { "status": 401, "error_code": "unauthorized" }
+    },
+    {
+      "name": "expired_delegation",
+      "forward_headers": {
+        "X-Bashart-Agent-Contract-Version": "1",
+        "X-Bashart-Agent-User-ID": "alice",
+        "X-Bashart-Agent-Delegation": "expired"
+      },
+      "expect": { "status": 401, "error_code": "unauthorized" }
+    },
+    {
+      "name": "approval_missing_or_wrong_binding",
+      "approval": "missing-or-mismatched",
+      "expect": { "status": 403, "error_code": "approval_invalid" }
+    },
+    {
+      "name": "control_lease_lost_or_wrong_fence",
+      "control": { "worker_id": "other", "lease_id": "lease", "fence": 0 },
+      "expect": { "status": 409, "error_code": "lease_lost" }
+    },
+    {
+      "name": "old_lease_writer_zero_mutation",
+      "task_generation": "old",
+      "expect": "lease_lost and zero mutation"
+    },
+    {
+      "name": "same_operation_key_different_request",
+      "operation_key": "same",
+      "request_digest": "different",
+      "expect": { "status": 409, "error_code": "idempotency_conflict" }
+    }
+  ]
+}
