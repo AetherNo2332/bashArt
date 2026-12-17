@@ -73,8 +73,9 @@ func controlError(err error) error {
 func (c *StoreControl) Claim(ctx context.Context, workerID string, slotsFree int) (ClaimResult, error) {
 	// Converge control-Task leases whose release failed after their Run became
 	// terminal. Best effort: a still-failing release stays pending (with its
-	// attempt trace) for the next Claim tick and never blocks claiming work.
-	c.retryPendingControlLeaseReleases(ctx)
+	// attempt trace) for the next Claim tick or maintenance sweep and never
+	// blocks claiming work.
+	_, _ = c.RetryPendingControlLeaseReleases(ctx, controlLeaseReleaseRetryBatch)
 	grant, found, err := c.leases.Claim(ctx, tasklease.CapabilityRun, workerID, c.ttl)
 	if err != nil {
 		return ClaimResult{}, controlError(err)
@@ -314,13 +315,7 @@ func (c *StoreControl) releaseControlLease(ctx context.Context, owner, runID str
 		RunID: runID, UserID: owner, TaskID: grant.LeaseID, WorkerID: grant.WorkerID,
 		Fence: grant.Fence, Status: status, Reason: reason, State: state, LastCode: lastCode,
 	}
-	recErr := c.store.RecordControlLeaseRelease(ctx, rec)
-	if recErr != nil && errors.Is(recErr, store.ErrConflict) {
-		// A concurrent release trace (for the same or a superseded attempt)
-		// advanced latest_seq between our read and CAS; retry once on the
-		// current head. The Task's own epoch fence makes the release safe.
-		recErr = c.store.RecordControlLeaseRelease(ctx, rec)
-	}
+	recErr := c.recordControlLeaseRelease(ctx, rec)
 	if recErr != nil {
 		if finishErr != nil {
 			return fmt.Errorf("agent/workerhttp: release control lease for run %s: %v (trace: %v)", runID, finishErr, recErr)
@@ -333,15 +328,44 @@ func (c *StoreControl) releaseControlLease(ctx context.Context, owner, runID str
 	return nil
 }
 
-// retryPendingControlLeaseReleases converges terminal Runs whose control-Task
-// release was recorded as pending. It is best effort: a still-failing release
-// stays pending (or is abandoned after the bounded retry budget) and the next
-// Claim tick tries again. The Task's own epoch fence makes every retry safe.
-func (c *StoreControl) retryPendingControlLeaseReleases(ctx context.Context) {
-	pending, err := c.store.ListPendingControlLeaseReleases(ctx, controlLeaseReleaseRetryBatch)
-	if err != nil || len(pending) == 0 {
-		return
+// recordControlLeaseRelease appends one release trace with the Run event CAS.
+// A concurrent release trace (for the same or a superseded attempt) may have
+// advanced latest_seq between read and write; retry once on the new head. The
+// Task's own epoch fence makes the release itself safe.
+func (c *StoreControl) recordControlLeaseRelease(ctx context.Context, rec store.ControlLeaseRelease) error {
+	err := c.store.RecordControlLeaseRelease(ctx, rec)
+	if err != nil && errors.Is(err, store.ErrConflict) {
+		err = c.store.RecordControlLeaseRelease(ctx, rec)
 	}
+	return err
+}
+
+// RetryPendingControlLeaseReleases converges terminal Runs whose control-Task
+// release was recorded as pending. It is bounded, idempotent and restart-safe:
+// candidates come from the durable release trace, a still-failing Finish stays
+// pending (or is abandoned after the bounded attempt budget), and a row whose
+// trace write fails stays at its previous pending state for a later pass. The
+// Task's own epoch fence makes every Finish retry safe. Control Tasks are
+// unbilled, so this sweep never settles or refunds money and repeated
+// convergence never writes a second terminal release.
+//
+// converged counts rows this call moved to "released" or "abandoned". A Finish
+// failure recorded as still pending is not itself an error; a list or
+// trace-write failure is returned (after attempting the remaining rows) so the
+// caller can back off while all durable rows stay available to the next scan.
+func (c *StoreControl) RetryPendingControlLeaseReleases(ctx context.Context, limit int) (int, error) {
+	if limit <= 0 {
+		limit = controlLeaseReleaseRetryBatch
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	pending, err := c.store.ListPendingControlLeaseReleases(ctx, limit)
+	if err != nil {
+		return 0, err
+	}
+	converged := 0
+	var firstErr error
 	for _, p := range pending {
 		grant := agentapi.LeaseGrant{RunID: p.RunID, LeaseID: p.TaskID, Fence: p.Fence, WorkerID: p.WorkerID, UserID: p.UserID}
 		finishErr := c.leases.Finish(ctx, grant, p.Status, p.Reason)
@@ -354,9 +378,19 @@ func (c *StoreControl) retryPendingControlLeaseReleases(ctx context.Context) {
 				state = "pending"
 			}
 		}
-		_ = c.store.RecordControlLeaseRelease(ctx, store.ControlLeaseRelease{
+		rec := store.ControlLeaseRelease{
 			RunID: p.RunID, UserID: p.UserID, TaskID: p.TaskID, WorkerID: p.WorkerID, Fence: p.Fence,
 			Status: p.Status, Reason: p.Reason, State: state, LastCode: lastCode,
-		})
+		}
+		if recErr := c.recordControlLeaseRelease(ctx, rec); recErr != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("agent/workerhttp: record control lease release for run %s: %w", p.RunID, recErr)
+			}
+			continue
+		}
+		if state != "pending" {
+			converged++
+		}
 	}
+	return converged, firstErr
 }

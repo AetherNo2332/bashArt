@@ -177,6 +177,8 @@ func newTakeoverEnv(t *testing.T, now time.Time) *takeoverEnv {
 			idSeq++
 			return fmt.Sprintf("id_%04d", idSeq), nil
 		},
+		OwnerGate:    workerOwnerGate{},
+		RunOccupancy: workerRunOccupancy{},
 	})
 	if err != nil {
 		t.Fatal(err)

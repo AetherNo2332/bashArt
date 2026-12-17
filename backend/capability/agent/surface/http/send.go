@@ -212,6 +212,8 @@ func (t *SendService) Send(ctx context.Context, req dto.SendRequest) (dto.SendRe
 		switch {
 		case errors.Is(err, store.ErrIdempotencyReuse):
 			return dto.SendResult{}, api.ErrIdempotencyReuse
+		case errors.Is(err, store.ErrOwnerInactive):
+			return dto.SendResult{}, fmt.Errorf("%w: %v", api.ErrDenied, err)
 		case errors.Is(err, store.ErrConflict):
 			return dto.SendResult{}, fmt.Errorf("%w: %v", api.ErrConflict, err)
 		case errors.Is(err, store.ErrNotFound):

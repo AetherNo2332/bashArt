@@ -32,22 +32,47 @@ var (
 	ErrApprovalExpired  = errors.New("agent/store: approval expired")
 	ErrApprovalMismatch = errors.New("agent/store: approval binding mismatch")
 	ErrDuplicateEvent   = errors.New("agent/store: worker event id reused with different content")
+	// ErrOwnerInactive means the trusted account gate refused a new send,
+	// promotion, claim or run start. Nothing was written by that call.
+	ErrOwnerInactive = errors.New("agent/store: owner is not active")
 )
+
+// OwnerGate is the trusted identity account-status gate for work-creating and
+// work-claiming store operations. assembly adapts identity's live active-account
+// decision into it; any error refuses. Cleanup deliberately does not consult
+// this gate: a suspended account's deleted sessions must still be purged once
+// their evidence is resolved.
+type OwnerGate interface {
+	CheckActiveOwner(ctx context.Context, userID string) error
+}
+
+// RunOccupancy is the Task-domain gate used by session cleanup. It reports
+// whether the owner still has a non-terminal Task (control lease or model-step)
+// bound to one run. assembly adapts capability/task's public InFlight read into
+// it; the agent store never reads task or billing tables. An error means the
+// occupancy is unknown and cleanup must keep the durable evidence.
+type RunOccupancy interface {
+	InFlightForRun(ctx context.Context, userID, runID string) (bool, error)
+}
 
 // Deps is the complete agent store dependency statement.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
-	Now     func() time.Time
-	NewID   func() (string, error)
+	DB           tx.DB
+	Dialect      Dialect
+	Now          func() time.Time
+	NewID        func() (string, error)
+	OwnerGate    OwnerGate
+	RunOccupancy RunOccupancy
 }
 
 // S is the agent SQL store.
 type S struct {
-	db      tx.DB
-	dialect Dialect
-	now     func() time.Time
-	newID   func() (string, error)
+	db        tx.DB
+	dialect   Dialect
+	now       func() time.Time
+	newID     func() (string, error)
+	ownerGate OwnerGate
+	occupancy RunOccupancy
 }
 
 // New validates the store dependencies.
@@ -58,6 +83,9 @@ func New(deps Deps) (*S, error) {
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, errors.New("agent/store: Now and NewID are required")
 	}
+	if deps.OwnerGate == nil || deps.RunOccupancy == nil {
+		return nil, errors.New("agent/store: OwnerGate and RunOccupancy are required")
+	}
 	dialect := deps.Dialect
 	if dialect == "" {
 		dialect = Postgres
@@ -65,11 +93,21 @@ func New(deps Deps) (*S, error) {
 	if dialect != Postgres && dialect != SQLite {
 		return nil, fmt.Errorf("agent/store: unsupported dialect %q", dialect)
 	}
-	return &S{db: deps.DB, dialect: dialect, now: deps.Now, newID: deps.NewID}, nil
+	return &S{db: deps.DB, dialect: dialect, now: deps.Now, newID: deps.NewID,
+		ownerGate: deps.OwnerGate, occupancy: deps.RunOccupancy}, nil
 }
 
 func (s *S) sql(statement string) string {
 	return sqltext.Rebind(statement, string(s.dialect))
+}
+
+// requireActiveOwner is the one trusted account gate for new work. The gate is
+// injected from identity by assembly; every error refuses and nothing is written.
+func (s *S) requireActiveOwner(ctx context.Context, userID string) error {
+	if err := s.ownerGate.CheckActiveOwner(ctx, userID); err != nil {
+		return fmt.Errorf("%w: %v", ErrOwnerInactive, err)
+	}
+	return nil
 }
 
 func (s *S) nowUTC() time.Time { return s.now().UTC() }

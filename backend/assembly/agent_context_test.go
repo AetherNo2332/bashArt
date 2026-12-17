@@ -113,7 +113,8 @@ func newContextTestStore(t *testing.T) *store.S {
 	}
 	st, err := store.New(store.Deps{
 		DB: store.WrapSQL(db), Dialect: store.SQLite, Now: contextTestNow,
-		NewID: func() (string, error) { return "id_fixed", nil },
+		NewID:     func() (string, error) { return "id_fixed", nil },
+		OwnerGate: agentUnitOwnerGate{}, RunOccupancy: agentUnitOccupancy{},
 	})
 	if err != nil {
 		t.Fatalf("store.New: %v", err)

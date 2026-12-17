@@ -88,6 +88,14 @@ func (s *S) GetQueue(ctx context.Context, userID, sessionID string) (Queue, []Me
 // (queued, or claimed while still waiting to bind a run) with a revision CAS
 // on the queue control row; a stale revision is a conflict.
 func (s *S) UpdateQueue(ctx context.Context, userID, sessionID string, expectedRevision int64, paused *bool, promoteMessageID string) (Queue, error) {
+	// Promoting a message or resuming a paused queue makes queued work
+	// dispatchable, so a suspended account may not do either. Pausing stays
+	// allowed: stopping work never dispatches it.
+	if promoteMessageID != "" || (paused != nil && !*paused) {
+		if err := s.requireActiveOwner(ctx, userID); err != nil {
+			return Queue{}, err
+		}
+	}
 	var out Queue
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		q, err := s.queueInTx(ctx, txn, userID, sessionID)
@@ -238,6 +246,11 @@ func (s *S) EditQueuedMessage(ctx context.Context, userID, sessionID, messageID,
 // CAS. A paused queue rejects a normal claim; only an explicitly promoted
 // message is allowed through while paused.
 func (s *S) ClaimQueuedMessage(ctx context.Context, userID, sessionID, messageID string, expectedRevision int64) (Message, error) {
+	// Claiming is the durable entry into dispatch: a suspended account may not
+	// turn queued work into claimed work. The queued row stays untouched.
+	if err := s.requireActiveOwner(ctx, userID); err != nil {
+		return Message{}, err
+	}
 	var out Message
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		q, err := s.queueInTx(ctx, txn, userID, sessionID)

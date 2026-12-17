@@ -34,6 +34,8 @@ func newTestStore(t *testing.T) (*S, *sql.DB, time.Time) {
 			seq++
 			return fmt.Sprintf("id_%03d", seq), nil
 		},
+		OwnerGate:    newTestOwnerGate(),
+		RunOccupancy: newTestRunOccupancy(),
 	})
 	if err != nil {
 		t.Fatal(err)

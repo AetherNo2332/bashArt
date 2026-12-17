@@ -99,7 +99,10 @@ func TestStoreControlToolFramesRecheckCurrentAuthorizationAtExecutionTime(t *tes
 		Now: func() time.Time { return now }, NewID: func() (string, error) {
 			seq++
 			return fmt.Sprintf("id-%04d", seq), nil
-		}})
+		},
+		OwnerGate:    workerOwnerGate{},
+		RunOccupancy: workerRunOccupancy{},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -56,6 +56,17 @@ func (s *S) SendFirst(ctx context.Context, in SendInput) (SendOutput, error) {
 			return SendOutput{}, fmt.Errorf("%w: first send requires scope and definition binding", ErrConflict)
 		}
 	}
+	// A committed send replays from its durable receipt even after the account
+	// was suspended: a replay creates nothing new. A new first send or
+	// continuation needs the trusted active-owner gate before any row is written.
+	if replay, ok, err := s.LookupSendReplay(ctx, in.UserID, in.IdempotencyKey, in.Fingerprint); err != nil {
+		return SendOutput{}, err
+	} else if ok {
+		return replay, nil
+	}
+	if err := s.requireActiveOwner(ctx, in.UserID); err != nil {
+		return SendOutput{}, err
+	}
 	var out SendOutput
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		// 1. Idempotency check inside the same transaction.

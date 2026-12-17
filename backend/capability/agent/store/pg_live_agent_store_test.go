@@ -72,6 +72,8 @@ func openPGAgentStore(t *testing.T) (*S, *sql.DB, time.Time) {
 		NewID: func() (string, error) {
 			return fmt.Sprintf("pg_%04d", seq.Add(1)), nil
 		},
+		OwnerGate:    newTestOwnerGate(),
+		RunOccupancy: newTestRunOccupancy(),
 	})
 	if err != nil {
 		t.Fatal(err)

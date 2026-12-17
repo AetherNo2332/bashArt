@@ -97,7 +97,8 @@ func newAssemblyMessageFixture(t *testing.T) *assemblyMessageFixture {
 	seq := 0
 	st, err := store.New(store.Deps{
 		DB: store.WrapSQL(db), Dialect: store.SQLite, Now: func() time.Time { return now },
-		NewID: func() (string, error) { seq++; return fmt.Sprintf("id_%d", seq), nil },
+		NewID:     func() (string, error) { seq++; return fmt.Sprintf("id_%d", seq), nil },
+		OwnerGate: agentLifecycleOwnerGate{}, RunOccupancy: agentLifecycleOccupancy{},
 	})
 	if err != nil {
 		t.Fatal(err)

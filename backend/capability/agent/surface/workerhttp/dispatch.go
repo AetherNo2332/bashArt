@@ -178,17 +178,30 @@ func (d *Dispatcher) verifyFrozenRun(ctx context.Context, run store.Run) error {
 	return nil
 }
 
+// errDispatchOwnerInactive classifies the trusted account gate refusing an
+// owner. A Tick skips that owner without touching its durable queued/claimed
+// rows: nothing is dispatched, no error aborts dispatch for other owners, and a
+// re-activated account's work can still be picked up by a later tick.
+var errDispatchOwnerInactive = errors.New("agent/workerhttp: owner is not active")
+
 // activeTaskPrincipal mints and verifies the live background principal for the
-// run owner. It is called before an initial snapshot is persisted and again
-// before every control Task submit, so a suspended account cannot make work
-// claimable.
+// run owner. It is called before claiming, before an initial snapshot is
+// persisted and again before every control Task submit, so a suspended account
+// cannot make work claimable or callable.
 func (d *Dispatcher) activeTaskPrincipal(ctx context.Context, userID string) (taskapi.Principal, error) {
 	principal, err := d.deps.TaskPrincipal(ctx, userID)
 	if err != nil {
+		// identity answers a missing or suspended account with classified
+		// authentication/authorization errors. Only those mean "not active";
+		// any other failure stays an error so the caller does not mistake an
+		// identity outage for a suspended owner.
+		if errors.Is(err, identityapi.ErrDenied) || errors.Is(err, identityapi.ErrUnauthenticated) {
+			return taskapi.Principal{}, errDispatchOwnerInactive
+		}
 		return taskapi.Principal{}, err
 	}
 	if principal.UserID != userID || principal.Status != "active" {
-		return taskapi.Principal{}, fmt.Errorf("agent/workerhttp: dispatch principal for %s is not the active owner", userID)
+		return taskapi.Principal{}, errDispatchOwnerInactive
 	}
 	return identityToTaskPrincipal(principal), nil
 }
@@ -254,14 +267,14 @@ func (d *Dispatcher) dispatchClaimedMessage(ctx context.Context, item store.Disp
 		Model: msg.ModelID, SkillIDsJSON: msg.SkillIDsJSON, BudgetMicrocredits: msg.BudgetMicrocredits,
 		DefinitionID: sess.DefinitionID, DefinitionVersion: sess.DefinitionVersion,
 	}
-	def, err := d.resolveForRun(ctx, tentative.UserID, tentative.ScopeType, tentative.ScopeID,
-		tentative.DefinitionID, tentative.DefinitionVersion, &msg)
+	// Authorization precedes resolution and persistence: only an active,
+	// authorized owner can turn a claimed message into a frozen run snapshot.
+	principal, err := d.activeTaskPrincipal(ctx, item.UserID)
 	if err != nil {
 		return false, err
 	}
-	// Authorization precedes persistence: only an active, authorized owner can
-	// turn a claimed message into a frozen run snapshot.
-	principal, err := d.activeTaskPrincipal(ctx, item.UserID)
+	def, err := d.resolveForRun(ctx, tentative.UserID, tentative.ScopeType, tentative.ScopeID,
+		tentative.DefinitionID, tentative.DefinitionVersion, &msg)
 	if err != nil {
 		return false, err
 	}
@@ -289,7 +302,11 @@ func (d *Dispatcher) dispatchClaimedMessage(ctx context.Context, item store.Disp
 }
 
 // Tick advances up to limit dispatchable runs. A tick error after a durable
-// intermediate state is safe: the next tick resumes from the store.
+// intermediate state is safe: the next tick resumes from the store. An owner
+// whose trusted account gate refuses is skipped: its queued or already-claimed
+// rows stay durable with no Run and no control Task, and a later tick picks
+// them up again once the account is active. A skipped owner never aborts
+// dispatch for other owners.
 func (d *Dispatcher) Tick(ctx context.Context, limit int) (int, error) {
 	if limit <= 0 {
 		limit = 20
@@ -297,10 +314,23 @@ func (d *Dispatcher) Tick(ctx context.Context, limit int) (int, error) {
 	if limit > 100 {
 		limit = 100
 	}
+	// Scan a wider candidate window than the work budget so suspended owners at
+	// the head of the durable order do not starve active owners behind them.
+	// The store queries cap a single page at 200.
+	scan := limit
+	if scan < 200 {
+		scan = 200
+	}
+	// A classified "this owner may not dispatch now" answer from the identity
+	// gate (or from the store's matching gate) is a skip, never a tick failure.
+	skipOwner := func(err error) bool {
+		return errors.Is(err, errDispatchOwnerInactive) || errors.Is(err, store.ErrOwnerInactive) ||
+			errors.Is(err, taskapi.ErrDenied)
+	}
 	processed := 0
 
 	// 1. Resume the "claimed message, no Run yet" crash window.
-	claimed, err := d.deps.Store.NextClaimedMessagesWithoutRun(ctx, limit)
+	claimed, err := d.deps.Store.NextClaimedMessagesWithoutRun(ctx, scan)
 	if err != nil {
 		return processed, err
 	}
@@ -308,8 +338,17 @@ func (d *Dispatcher) Tick(ctx context.Context, limit int) (int, error) {
 		if processed >= limit {
 			break
 		}
+		if _, err := d.activeTaskPrincipal(ctx, item.UserID); err != nil {
+			if errors.Is(err, errDispatchOwnerInactive) {
+				continue
+			}
+			return processed, err
+		}
 		ok, err := d.dispatchClaimedMessage(ctx, item)
 		if err != nil {
+			if skipOwner(err) {
+				continue
+			}
 			return processed, err
 		}
 		if ok {
@@ -319,7 +358,7 @@ func (d *Dispatcher) Tick(ctx context.Context, limit int) (int, error) {
 
 	// 2. Claim fresh queued messages (revision CAS + pause/promote policy).
 	if processed < limit {
-		ready, err := d.deps.Store.NextDispatchableMessages(ctx, limit-processed)
+		ready, err := d.deps.Store.NextDispatchableMessages(ctx, scan)
 		if err != nil {
 			return processed, err
 		}
@@ -327,13 +366,19 @@ func (d *Dispatcher) Tick(ctx context.Context, limit int) (int, error) {
 			if processed >= limit {
 				break
 			}
+			if _, err := d.activeTaskPrincipal(ctx, item.UserID); err != nil {
+				if errors.Is(err, errDispatchOwnerInactive) {
+					continue
+				}
+				return processed, err
+			}
 			q, _, err := d.deps.Store.GetQueue(ctx, item.UserID, item.SessionID)
 			if err != nil {
 				return processed, err
 			}
 			msg, err := d.deps.Store.ClaimQueuedMessage(ctx, item.UserID, item.SessionID, item.MessageID, q.Revision)
 			if err != nil {
-				if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrQueuePaused) {
+				if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrQueuePaused) || errors.Is(err, store.ErrOwnerInactive) {
 					continue
 				}
 				return processed, err
@@ -342,6 +387,9 @@ func (d *Dispatcher) Tick(ctx context.Context, limit int) (int, error) {
 				UserID: item.UserID, SessionID: item.SessionID, MessageID: msg.ID, Promoted: msg.Promoted,
 			})
 			if err != nil {
+				if skipOwner(err) {
+					continue
+				}
 				return processed, err
 			}
 			if ok {
@@ -352,9 +400,10 @@ func (d *Dispatcher) Tick(ctx context.Context, limit int) (int, error) {
 
 	// 3. Resume the "Run bound, control Task missing or response lost" crash
 	// windows. The deterministic idempotency key returns the same Task if it
-	// was already accepted.
+	// was already accepted. An owner suspended before the control Task exists
+	// keeps the frozen Run queued without submitting anything new.
 	if processed < limit {
-		runs, err := d.deps.Store.NextQueuedRunsWithoutControlTask(ctx, limit-processed)
+		runs, err := d.deps.Store.NextQueuedRunsWithoutControlTask(ctx, scan)
 		if err != nil {
 			return processed, err
 		}
@@ -362,10 +411,21 @@ func (d *Dispatcher) Tick(ctx context.Context, limit int) (int, error) {
 			if processed >= limit {
 				break
 			}
+			if _, err := d.activeTaskPrincipal(ctx, run.UserID); err != nil {
+				if errors.Is(err, errDispatchOwnerInactive) {
+					continue
+				}
+				return processed, err
+			}
 			if err := d.verifyFrozenRun(ctx, run); err != nil {
 				return processed, err
 			}
 			if err := d.submitControlLease(ctx, run); err != nil {
+				if skipOwner(err) {
+					// The account was suspended between the pre-check and the
+					// Task submit; leave the already-frozen Run queued.
+					continue
+				}
 				return processed, err
 			}
 			processed++

@@ -183,6 +183,12 @@ func (s *S) BindRunControlTask(ctx context.Context, userID, runID, taskID string
 // started_at. A terminal run is never revived; repeated calls for an already
 // running run are idempotent and return its current row.
 func (s *S) MarkRunRunning(ctx context.Context, userID, runID string) (Run, error) {
+	// Starting execution is a claim: a suspended account's Run is not marked
+	// running. The call fails before any durable write, so an in-flight Run
+	// keeps its current state and evidence for an operator or re-activation.
+	if err := s.requireActiveOwner(ctx, userID); err != nil {
+		return Run{}, err
+	}
 	var out Run
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		r, err := s.getRunQuery(ctx, txn, userID, runID)

@@ -47,6 +47,8 @@ func newOpsTestEnv(t *testing.T) *opsTestEnv {
 			seq++
 			return fmt.Sprintf("id_%03d", seq), nil
 		},
+		OwnerGate:    httpOwnerGate{},
+		RunOccupancy: httpRunOccupancy{},
 	})
 	if err != nil {
 		t.Fatal(err)

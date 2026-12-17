@@ -56,7 +56,8 @@ func TestAgentToolBatchApprovalAdvanceReceiptAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := store.New(store.Deps{DB: store.WrapSQL(db), Dialect: store.SQLite,
-		Now: func() time.Time { return now }, NewID: func() (string, error) { return "id_fixed", nil }})
+		Now: func() time.Time { return now }, NewID: func() (string, error) { return "id_fixed", nil },
+		OwnerGate: agentUnitOwnerGate{}, RunOccupancy: agentUnitOccupancy{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +305,8 @@ func newToolTestEnv(t *testing.T, runID string, provider toolapi.Provider, tools
 		t.Fatalf("migrate: %v", err)
 	}
 	st, err := store.New(store.Deps{DB: store.WrapSQL(db), Dialect: store.SQLite, Now: clock.Now,
-		NewID: func() (string, error) { return "id_fixed", nil }})
+		NewID:     func() (string, error) { return "id_fixed", nil },
+		OwnerGate: agentUnitOwnerGate{}, RunOccupancy: agentUnitOccupancy{}})
 	if err != nil {
 		t.Fatal(err)
 	}

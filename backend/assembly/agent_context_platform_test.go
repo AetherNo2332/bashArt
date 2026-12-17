@@ -142,6 +142,7 @@ func newContextPlatformAgentStore(t *testing.T, g *platformTestGraph) *store.S {
 	t.Helper()
 	st, err := store.New(store.Deps{
 		DB: store.WrapSQL(g.db), Dialect: store.SQLite, Now: g.clock.Now, NewID: slice2ASeqIDs(),
+		OwnerGate: agentLifecycleOwnerGate{}, RunOccupancy: agentLifecycleOccupancy{},
 	})
 	if err != nil {
 		t.Fatalf("agent store: %v", err)

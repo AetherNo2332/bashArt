@@ -83,6 +83,10 @@ func (s *S) CreateRun(ctx context.Context, run Run) error {
 		run.DefinitionVersion < 1 {
 		return fmt.Errorf("%w: run id/session/owner/scope/definition are required", ErrInvalid)
 	}
+	// A new Run is new dispatchable work: a suspended account may not create it.
+	if err := s.requireActiveOwner(ctx, run.UserID); err != nil {
+		return err
+	}
 	now := s.nowUTC()
 	if run.Status == "" {
 		run.Status = "queued"
@@ -328,6 +332,11 @@ func (s *S) StartRunForMessageWithSnapshot(ctx context.Context, userID, sessionI
 func (s *S) startRunForMessage(ctx context.Context, userID, sessionID, messageID string, run Run, snapshotJSON string) (Run, error) {
 	if strings.TrimSpace(userID) == "" || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(messageID) == "" {
 		return Run{}, fmt.Errorf("%w: owner, session and message are required", ErrInvalid)
+	}
+	// Binding a claimed message to a Run is the durable dispatch step; a
+	// suspended account may not create the Run or its frozen snapshot.
+	if err := s.requireActiveOwner(ctx, userID); err != nil {
+		return Run{}, err
 	}
 	if strings.TrimSpace(run.ID) == "" {
 		id, err := s.newID()

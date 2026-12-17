@@ -49,7 +49,7 @@ func statusOf(err error) int {
 	switch {
 	case errors.Is(err, agentapi.ErrInvalid):
 		return nethttp.StatusBadRequest
-	case errors.Is(err, agentapi.ErrDenied):
+	case errors.Is(err, agentapi.ErrDenied), errors.Is(err, store.ErrOwnerInactive):
 		return nethttp.StatusForbidden
 	case errors.Is(err, agentapi.ErrNotFound):
 		return nethttp.StatusNotFound

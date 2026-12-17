@@ -21,12 +21,12 @@ import (
 )
 
 type fakeControlTasks struct {
-	claim      taskapi.Claim
-	claimErr   error
-	renewLease taskapi.Lease
-	renewErr   error
-	fenceLease taskapi.Lease
-	fenceErr   error
+	claim       taskapi.Claim
+	claimErr    error
+	renewLease  taskapi.Lease
+	renewErr    error
+	fenceLease  taskapi.Lease
+	fenceErr    error
 	claimCalls  int
 	renewCalls  int
 	fenceCalls  int
@@ -82,6 +82,8 @@ func newStoreControl(t *testing.T, now time.Time) (*StoreControl, *fakeControlTa
 			idSeq++
 			return fmt.Sprintf("id-%04d", idSeq), nil
 		},
+		OwnerGate:    workerOwnerGate{},
+		RunOccupancy: workerRunOccupancy{},
 	})
 	if err != nil {
 		t.Fatal(err)
