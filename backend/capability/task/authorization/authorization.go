@@ -15,6 +15,14 @@ import (
 	taskapi "bashart/backend/capability/task/api"
 )
 
+// The task binding only delegates read or write; manage and admin never cross
+// this seam. The caller names the identity permission explicitly so this
+// adapter never guesses or widens it.
+const (
+	identityRead  = identityapi.Capability("read")
+	identityWrite = identityapi.Capability("write")
+)
+
 // TargetResolver resolves the owning account and ownership epoch of a task
 // target. The consuming domain owns this fact; identity only binds the grant
 // once it is told the owner and epoch.
@@ -60,6 +68,10 @@ func (a *TargetAuthorizer) Authorize(ctx context.Context, principal taskapi.Prin
 	if strings.TrimSpace(taskID) == "" || strings.TrimSpace(target.Kind) == "" || strings.TrimSpace(target.ID) == "" {
 		return taskapi.Grant{}, fmt.Errorf("%w: task, target kind and target id are required", taskapi.ErrDenied)
 	}
+	permission, err := identityPermission(capability)
+	if err != nil {
+		return taskapi.Grant{}, err
+	}
 	owner, epoch, err := a.resolver.ResolveTarget(ctx, principal, target)
 	if err != nil {
 		return taskapi.Grant{}, fmt.Errorf("%w: target owner resolution failed: %w", taskapi.ErrDenied, err)
@@ -74,20 +86,19 @@ func (a *TargetAuthorizer) Authorize(ctx context.Context, principal taskapi.Prin
 		return taskapi.Grant{}, fmt.Errorf("%w: target is not owned by the acting principal", taskapi.ErrDenied)
 	}
 	subject := identitySubject(principal)
-	write := identityapi.Capability("write")
 	access := identityapi.AccessRequest{
-		Kind: target.Kind, Capability: write, Owners: []string{owner},
+		Kind: target.Kind, Capability: permission, Owners: []string{owner},
 	}
 	if err := a.targets.Authorize(ctx, subject, access); err != nil {
-		return taskapi.Grant{}, fmt.Errorf("%w: %w", taskapi.ErrDenied, err)
+		return taskapi.Grant{}, identityFailure(err)
 	}
 	grant, err := a.targets.IssueControlGrant(ctx, subject, identityapi.AccessRequest{
-		Kind: target.Kind, Capability: write, Owners: []string{owner},
+		Kind: target.Kind, Capability: permission, Owners: []string{owner},
 		TargetID: target.ID, OwnerUserID: owner, Epoch: epoch,
-		Capabilities: []identityapi.Capability{write},
+		Capabilities: []identityapi.Capability{permission},
 	})
 	if err != nil {
-		return taskapi.Grant{}, fmt.Errorf("%w: %w", taskapi.ErrDenied, err)
+		return taskapi.Grant{}, identityFailure(err)
 	}
 	if strings.TrimSpace(grant.ID) == "" || strings.TrimSpace(grant.Subject) == "" || !grant.ExpiresAt.After(a.now()) {
 		return taskapi.Grant{}, fmt.Errorf("%w: minted control grant is missing or expired", taskapi.ErrDenied)
@@ -106,10 +117,12 @@ func (a *TargetAuthorizer) Authorize(ctx context.Context, principal taskapi.Prin
 }
 
 // AuthorizeCancel re-checks the current owner fact and permission of a task
-// target without minting a control grant. The task capability pairs this
-// answer with the durable task owner; the consuming domain's resolver is the
-// source of the owner/epoch fact and identity decides the permission.
-func (a *TargetAuthorizer) AuthorizeCancel(ctx context.Context, principal taskapi.Principal, target taskapi.Target, consumerKind string) error {
+// target without minting a control grant. capability is the identity permission
+// the cancellation asks for (read or write), never the semantic task capability.
+// The task capability pairs this answer with the durable task owner; the
+// consuming domain's resolver is the source of the owner/epoch fact and identity
+// decides the permission.
+func (a *TargetAuthorizer) AuthorizeCancel(ctx context.Context, principal taskapi.Principal, target taskapi.Target, consumerKind, capability string) error {
 	if a == nil || a.targets == nil || a.resolver == nil {
 		return fmt.Errorf("%w: authorizer is not wired", taskapi.ErrDenied)
 	}
@@ -122,6 +135,10 @@ func (a *TargetAuthorizer) AuthorizeCancel(ctx context.Context, principal taskap
 	if strings.TrimSpace(consumerKind) == "" {
 		return fmt.Errorf("%w: consumer kind is required", taskapi.ErrDenied)
 	}
+	permission, err := identityPermission(capability)
+	if err != nil {
+		return err
+	}
 	owner, epoch, err := a.resolver.ResolveTarget(ctx, principal, target)
 	if err != nil {
 		return fmt.Errorf("%w: target owner resolution failed: %w", taskapi.ErrDenied, err)
@@ -133,13 +150,34 @@ func (a *TargetAuthorizer) AuthorizeCancel(ctx context.Context, principal taskap
 	if owner != principal.UserID {
 		return fmt.Errorf("%w: target is not owned by the acting principal", taskapi.ErrDenied)
 	}
-	write := identityapi.Capability("write")
 	if err := a.targets.Authorize(ctx, identitySubject(principal), identityapi.AccessRequest{
-		Kind: target.Kind, Capability: write, Owners: []string{owner},
+		Kind: target.Kind, Capability: permission, Owners: []string{owner},
 	}); err != nil {
-		return fmt.Errorf("%w: %w", taskapi.ErrDenied, err)
+		return identityFailure(err)
 	}
 	return nil
+}
+
+// identityPermission accepts only the two capabilities a task binding can
+// delegate. Anything else is refused before identity is consulted.
+func identityPermission(capability string) (identityapi.Capability, error) {
+	permission := identityapi.Capability(strings.TrimSpace(capability))
+	switch permission {
+	case identityRead, identityWrite:
+		return permission, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported identity capability %q", taskapi.ErrDenied, capability)
+	}
+}
+
+// identityFailure preserves an identity persistence outage: it stays
+// recognisable as identityapi.ErrUnavailable and is never folded into a denial.
+// Every other identity refusal is a denied grant.
+func identityFailure(err error) error {
+	if errors.Is(err, identityapi.ErrUnavailable) {
+		return fmt.Errorf("%w: identity authorization unavailable: %v", identityapi.ErrUnavailable, err)
+	}
+	return fmt.Errorf("%w: %w", taskapi.ErrDenied, err)
 }
 
 func identitySubject(principal taskapi.Principal) identityapi.Principal {

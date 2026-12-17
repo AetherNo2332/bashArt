@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"strings"
 
 	api "bashart/backend/capability/provider/api"
+	"bashart/backend/foundation/outbound"
 )
 
 const canonicalContentPrefix = "\u0001bashart/content/v1\u0001"
@@ -291,9 +291,8 @@ func resolveAssetPart(ctx context.Context, resolve AssetResolver, part canonical
 	if transport == "" || strings.ContainsAny(transport, "\r\n\x00") {
 		return "", fmt.Errorf("%w: authorized asset location is invalid", api.ErrInvalidRequest)
 	}
-	parsed, err := url.Parse(transport)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" ||
-		parsed.User != nil || parsed.Fragment != "" {
+	parsed, err := outbound.CheckURL(transport, outbound.Policy{})
+	if err != nil || parsed.Fragment != "" {
 		return "", fmt.Errorf("%w: authorized asset location is invalid", api.ErrInvalidRequest)
 	}
 	return transport, nil

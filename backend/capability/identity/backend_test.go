@@ -41,6 +41,19 @@ type memoryBackend struct {
 	// backend lock is taken. It exists only so a test can pause one particular
 	// writer and force a deterministic interleaving with another writer.
 	updateBeforeApply func(user, snapshot api.User, revokeSessions bool)
+	// The *Err fields let a test fail one port method with the exact error a
+	// store adapter would return (not-found sentinel or a persistence failure)
+	// without replacing the whole in-memory backend.
+	userByIDErr     error
+	userByLoginErr  error
+	createErr       error
+	createAdminErr  error
+	updateErr       error
+	upsertErr       error
+	findProviderErr error
+	listByUserErr   error
+	issueSessionErr error
+	byIDErr         error
 }
 
 func newBackend() *memoryBackend {
@@ -119,6 +132,9 @@ func (m *memoryBackend) seedUser(user api.User) {
 func (m *memoryBackend) UserByID(_ context.Context, userID string) (api.User, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.userByIDErr != nil {
+		return api.User{}, m.userByIDErr
+	}
 	user, ok := m.users[userID]
 	if !ok {
 		return api.User{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
@@ -130,6 +146,9 @@ func (m *memoryBackend) UserByLogin(_ context.Context, login string) (api.User, 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.userLookups++
+	if m.userByLoginErr != nil {
+		return api.User{}, m.userByLoginErr
+	}
 	for _, user := range m.users {
 		if user.Username == login || user.Email == login || user.Phone == login {
 			return user, nil
@@ -157,6 +176,9 @@ func (m *memoryBackend) UserCount(_ context.Context) (int, error) {
 func (m *memoryBackend) Create(_ context.Context, user api.User) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.createErr != nil {
+		return m.createErr
+	}
 	for _, existing := range m.users {
 		if existing.Username == user.Username || (user.Email != "" && existing.Email == user.Email) {
 			return errors.New("duplicate account")
@@ -171,6 +193,9 @@ func (m *memoryBackend) Create(_ context.Context, user api.User) error {
 func (m *memoryBackend) CreateFirstAdmin(_ context.Context, user api.User) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.createAdminErr != nil {
+		return false, m.createAdminErr
+	}
 	for _, existing := range m.users {
 		if existing.Role == "admin" {
 			return false, nil
@@ -187,6 +212,9 @@ func (m *memoryBackend) Update(_ context.Context, user, snapshot api.User, revok
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.updateErr != nil {
+		return 0, m.updateErr
+	}
 	current, ok := m.users[user.ID]
 	if !ok {
 		return 0, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
@@ -212,6 +240,9 @@ func (m *memoryBackend) Update(_ context.Context, user, snapshot api.User, revok
 func (m *memoryBackend) Issue(_ context.Context, session api.Session) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.issueSessionErr != nil {
+		return m.issueSessionErr
+	}
 	user, ok := m.users[session.UserID]
 	if !ok || user.Status != "active" || session.User.Status != "active" || user.Email != session.User.Email ||
 		user.PasswordHash != session.User.PasswordHash {
@@ -234,6 +265,9 @@ func (m *memoryBackend) ByTokenHash(_ context.Context, tokenHash string) (api.Se
 func (m *memoryBackend) ByID(_ context.Context, sessionID string) (api.Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.byIDErr != nil {
+		return api.Session{}, m.byIDErr
+	}
 	for _, session := range m.sessions {
 		if session.ID == sessionID {
 			return session, nil
@@ -258,6 +292,9 @@ func (m *memoryBackend) RevokeForUser(_ context.Context, userID string) (int64, 
 func (m *memoryBackend) FindByProvider(_ context.Context, provider, subject string) (api.Identity, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.findProviderErr != nil {
+		return api.Identity{}, false, m.findProviderErr
+	}
 	identity, ok := m.identities[provider+"|"+subject]
 	return identity, ok, nil
 }
@@ -265,6 +302,9 @@ func (m *memoryBackend) FindByProvider(_ context.Context, provider, subject stri
 func (m *memoryBackend) Upsert(_ context.Context, identity api.Identity) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.upsertErr != nil {
+		return m.upsertErr
+	}
 	key := identity.Provider + "|" + identity.Subject
 	if _, ok := m.identities[key]; ok {
 		return errors.New("identity already bound")
@@ -276,6 +316,9 @@ func (m *memoryBackend) Upsert(_ context.Context, identity api.Identity) error {
 func (m *memoryBackend) ListByUser(_ context.Context, userID string) ([]api.Identity, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.listByUserErr != nil {
+		return nil, m.listByUserErr
+	}
 	var out []api.Identity
 	for _, identity := range m.identities {
 		if identity.UserID == userID {

@@ -5,6 +5,7 @@ package intake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -23,6 +24,12 @@ type store interface {
 type authorizer interface {
 	Authorize(ctx context.Context, principal api.Principal, taskID string, target api.Target, consumerKind, workbenchKind, capability string) (api.Grant, error)
 }
+
+// identityWriteCapability is the identity permission this gate asks for: every
+// submission and quote is a write-side decision on the target. A submission's
+// Intent.Capability ("image", "video", "agent.run"…) is the semantic work kind
+// used for task naming and pricing, never an identity permission.
+const identityWriteCapability = "write"
 
 type preparer interface {
 	Prepare(ctx context.Context, request api.PrepareRequest) (api.Prepared, error)
@@ -91,9 +98,12 @@ func (t *T) Submit(ctx context.Context, principal api.Principal, submission api.
 
 	// 2. Target authorization and control Grant happen before route or pricing.
 	grant, err := t.authorizer.Authorize(ctx, principal, taskID, submission.Target,
-		submission.ConsumerKind, submission.WorkbenchKind, submission.Intent.Capability)
+		submission.ConsumerKind, submission.WorkbenchKind, identityWriteCapability)
 	if err != nil {
-		return api.Handle{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
+		if errors.Is(err, api.ErrDenied) {
+			return api.Handle{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
+		}
+		return api.Handle{}, err
 	}
 	if err := internal.ValidateGrant(grant, t.now()); err != nil {
 		return api.Handle{}, err
@@ -202,9 +212,12 @@ func (t *T) SubmitControlLease(ctx context.Context, principal api.Principal, sub
 		return api.Handle{}, err
 	}
 	grant, err := t.authorizer.Authorize(ctx, principal, taskID, submission.Target,
-		submission.ConsumerKind, submission.WorkbenchKind, submission.Intent.Capability)
+		submission.ConsumerKind, submission.WorkbenchKind, identityWriteCapability)
 	if err != nil {
-		return api.Handle{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
+		if errors.Is(err, api.ErrDenied) {
+			return api.Handle{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
+		}
+		return api.Handle{}, err
 	}
 	if err := internal.ValidateGrant(grant, t.now()); err != nil {
 		return api.Handle{}, err
@@ -299,9 +312,12 @@ func (t *T) Quote(ctx context.Context, principal api.Principal, target api.Targe
 	if err != nil || strings.TrimSpace(taskID) == "" {
 		return api.Quote{}, fmt.Errorf("%w: cannot mint preview id", api.ErrInvalid)
 	}
-	grant, err := t.authorizer.Authorize(ctx, principal, taskID, target, "", "", intent.Capability)
+	grant, err := t.authorizer.Authorize(ctx, principal, taskID, target, "", "", identityWriteCapability)
 	if err != nil {
-		return api.Quote{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
+		if errors.Is(err, api.ErrDenied) {
+			return api.Quote{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
+		}
+		return api.Quote{}, err
 	}
 	if err := internal.ValidateGrant(grant, t.now()); err != nil {
 		return api.Quote{}, err

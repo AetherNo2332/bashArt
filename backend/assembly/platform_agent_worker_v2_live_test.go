@@ -562,7 +562,7 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	t.Cleanup(upstream.Close)
 
 	channel, err := graphA.ChannelAdmin.CreateChannel(ctx, adminID, channeladminapi.ChannelWrite{
-		Name: "V2 Agent Text Upstream", BaseURL: upstream.URL, APIKey: "test-key", Enabled: true,
+		Name: "V2 Agent Text Upstream", BaseURL: strings.Replace(upstream.URL, "127.0.0.1", "localhost", 1), APIKey: "test-key", Enabled: true,
 		ModelsJSON: "[]", RetiredModelsJSON: "[]",
 	})
 	if err != nil {

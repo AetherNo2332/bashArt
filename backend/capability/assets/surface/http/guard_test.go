@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -193,31 +194,56 @@ func TestGuard_FailsClosedWhenQuotaIsUnavailable(t *testing.T) {
 	}
 }
 
+// TestWriteClassified_MapsTheCapabilityErrors pins the public wire contract:
+// each sentinel keeps its status and code, whether passed directly or wrapped.
+// The three quota sentinels carry distinct errclass codes for callers, but the
+// assets surface deliberately collapses them to 507 assets.over_limit.
 func TestWriteClassified_MapsTheCapabilityErrors(t *testing.T) {
 	cases := []struct {
+		name   string
 		err    error
 		status int
+		code   string
 	}{
-		{err: api.ErrInvalidInput, status: http.StatusBadRequest},
-		{err: api.ErrNotFound, status: http.StatusNotFound},
-		{err: api.ErrReferenced, status: http.StatusConflict},
-		{err: api.ErrQuotaExceeded, status: StatusInsufficientStorage},
-		{err: api.ErrDailyBudgetExceeded, status: StatusInsufficientStorage},
-		{err: api.ErrOverLimit, status: StatusInsufficientStorage},
-		{err: api.ErrTooManySessions, status: http.StatusTooManyRequests},
-		{err: api.ErrStoreUnavailable, status: http.StatusServiceUnavailable},
+		{"invalid input", api.ErrInvalidInput, http.StatusBadRequest, "assets.invalid_input"},
+		{"not found", api.ErrNotFound, http.StatusNotFound, "assets.not_found"},
+		{"referenced", api.ErrReferenced, http.StatusConflict, "assets.referenced"},
+		{"quota exceeded", api.ErrQuotaExceeded, StatusInsufficientStorage, "assets.over_limit"},
+		{"daily budget exceeded", api.ErrDailyBudgetExceeded, StatusInsufficientStorage, "assets.over_limit"},
+		{"over limit", api.ErrOverLimit, StatusInsufficientStorage, "assets.over_limit"},
+		{"too many sessions", api.ErrTooManySessions, http.StatusTooManyRequests, "assets.too_many_sessions"},
+		{"store unavailable", api.ErrStoreUnavailable, http.StatusServiceUnavailable, "assets.unavailable"},
 	}
 	for _, tc := range cases {
-		rec := httptest.NewRecorder()
-		WriteClassified(rec, tc.err)
-		if rec.Code != tc.status {
-			t.Fatalf("%v mapped to %d, want %d", tc.err, rec.Code, tc.status)
+		for _, variant := range []struct {
+			name string
+			err  error
+		}{
+			{"direct", tc.err},
+			{"wrapped", fmt.Errorf("assets: %w: detail", tc.err)},
+			{"joined", errors.Join(tc.err, errors.New("detail"))},
+		} {
+			t.Run(tc.name+"/"+variant.name, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				WriteClassified(rec, variant.err)
+				if rec.Code != tc.status {
+					t.Fatalf("%v mapped to %d, want %d", variant.err, rec.Code, tc.status)
+				}
+				var body map[string]string
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+					t.Fatalf("body is not JSON: %v", err)
+				}
+				if body["code"] != tc.code {
+					t.Fatalf("code = %q, want %q (body=%v)", body["code"], tc.code, body)
+				}
+			})
 		}
 	}
 }
 
-// A wrapped sentinel that carries no errclass code still gets the capability's
-// stable wire code instead of an empty string.
+// A joined sentinel keeps the capability's stable wire code: the classified
+// sentinel supplies "assets.invalid_input" through errclass.Code, so joining a
+// detail error does not collapse the wire code to the fallback.
 func TestWriteClassified_InvalidInputCarriesAStableCode(t *testing.T) {
 	rec := httptest.NewRecorder()
 	WriteClassified(rec, errors.Join(api.ErrInvalidInput, errors.New("total_size must be positive")))

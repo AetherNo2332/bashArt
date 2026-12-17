@@ -14,6 +14,7 @@ import (
 	"time"
 
 	identityapi "bashart/backend/capability/identity/api"
+	"bashart/backend/foundation/outbound"
 )
 
 // AgentWorkerGateway implements http.Handler for the public /agent/ surface
@@ -125,7 +126,10 @@ func parseNodeBaseURL(raw string) (*url.URL, error) {
 	if raw == "" {
 		return nil, errors.New("agentgateway: NodeBaseURL is required")
 	}
-	u, err := url.Parse(raw)
+	// NodeBaseURL is trusted internal wiring (loopback/private Node is valid),
+	// so it uses the single outbound URL validator with explicit private and
+	// insecure allowances while keeping the stricter control-URL checks below.
+	u, err := outbound.CheckURL(raw, outbound.Policy{AllowPrivate: true, AllowInsecure: true})
 	if err != nil {
 		return nil, fmt.Errorf("agentgateway: invalid NodeBaseURL: %w", err)
 	}

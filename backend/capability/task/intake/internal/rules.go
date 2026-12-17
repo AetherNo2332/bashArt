@@ -5,11 +5,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
 	"bashart/backend/capability/task/api"
+	"bashart/backend/foundation/redact"
 )
 
 // ValidatePrincipal rejects anything that is not a live user-owned subject.
@@ -147,12 +147,13 @@ func Fingerprint(s api.Submission) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// ProtectText removes common credential shapes before any text reaches storage.
+// ProtectText removes credential shapes before any text reaches storage. The
+// only sanitizer is foundation/redact.Text: bearer tokens, key=value
+// credentials (token/password/secret/api_key/client_secret/secret_key/
+// api_secret/session_token/id_token…) and URL userinfo/query are its contract,
+// so task never maintains a second sensitive-word list or regexp set.
 func ProtectText(value string) string {
-	value = regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+`).ReplaceAllString(value, `${1}[REDACTED]`)
-	value = regexp.MustCompile(`(?i)\bsk-[A-Za-z0-9_-]{6,}\b`).ReplaceAllString(value, "[REDACTED]")
-	value = regexp.MustCompile(`(?i)((?:api[_-]?key|password|secret|token)\s*[=:]\s*)([^\s,&}"']+)`).ReplaceAllString(value, `${1}[REDACTED]`)
-	return value
+	return redact.Text(value)
 }
 
 // ProtectJSON redacts sensitive map keys recursively and scrubs credentials in
@@ -188,7 +189,7 @@ func redactValue(value any) any {
 			if strings.Contains(lower, "password") || strings.Contains(lower, "secret") ||
 				strings.Contains(lower, "token") || strings.Contains(lower, "api_key") ||
 				strings.Contains(lower, "apikey") || lower == "authorization" || lower == "cookie" {
-				out[key] = "[REDACTED]"
+				out[key] = redact.Placeholder
 				continue
 			}
 			out[key] = redactValue(child)

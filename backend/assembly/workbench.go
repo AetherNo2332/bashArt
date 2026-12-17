@@ -153,7 +153,9 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if err != nil {
 		return nil, err
 	}
-	logicalModule, err := logicalmodel.New(logicalmodelapi.Deps{Store: logicalStore, Audit: auditSink, Now: now, NewID: newID})
+	logicalModule, err := logicalmodel.New(logicalmodelapi.Deps{
+		Store: logicalStore, Audit: auditSink, Channels: NewLogicalModelChannelAccess(channelModule), Now: now, NewID: newID,
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -31,15 +31,14 @@ type Module struct {
 	probe    *probe.T
 	catalog  *catalog.T
 
-	// The two quota writes that do not belong to a single invariant subpackage
-	// facade (whose exported-method budget is G1-capped): releasing a
-	// reservation restores the shared day counter, and granting capacity is an
-	// admin write to user_storage_grants. Both are expressed over the same
-	// ports the subpackages use. store is kept for ReserveUpload's idempotent
-	// short-circuit on an upload that already materialised a resource.
+	// Granting capacity is an admin write to user_storage_grants that does not
+	// belong to a single invariant subpackage facade; it is expressed over the
+	// same reservations port the quota subpackage uses. Releasing a reservation
+	// (durable row + shared day-counter rollback) is owned by quota.Release.
+	// store is kept for ReserveUpload's idempotent short-circuit on an upload
+	// that already materialised a resource.
 	reservations api.Reservations
 	store        api.Store
-	kv           api.KV
 	now          func() time.Time
 	newID        func() (string, error)
 }
@@ -182,7 +181,6 @@ func New(deps api.Deps) (*Module, error) {
 		catalog:      catalogT,
 		reservations: deps.Reservations,
 		store:        deps.Store,
-		kv:           deps.KV,
 		now:          deps.Clock.Now,
 		newID:        deps.IDGen.NewID,
 	}, nil
@@ -220,69 +218,10 @@ func (m *Module) ReserveUpload(ctx context.Context, req api.UploadRequest) (api.
 // ReleaseUpload releases the reservation of an upload that will not complete
 // and subtracts only its share from the shared day counter, so the day's other
 // (and already consumed) usage survives. Releasing an absent reservation is a
-// no-op (release is idempotent).
+// no-op (release is idempotent). The durable row release and the day-counter
+// rollback (key, TTL and clamp) are owned by the quota subpackage.
 func (m *Module) ReleaseUpload(ctx context.Context, userID, uploadKey string) error {
-	if userID == "" || uploadKey == "" {
-		return fmt.Errorf("%w: user_id and upload_key are required", api.ErrInvalidInput)
-	}
-	released, err := m.reservations.Release(ctx, userID, uploadKey, m.now())
-	if errors.Is(err, api.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return storeError(err)
-	}
-	m.rollbackDayCounter(ctx, released)
-	return nil
-}
-
-// rollbackDayCounter subtracts one released reservation's bytes from the shared
-// day counter of the day it was booked on. Deleting the whole counter key would
-// drop the bytes of today's already-consumed reservations (their row is gone,
-// so only the counter remembers them) and reset the daily budget; a missing,
-// expired or already-zero counter is left alone. Clamped to the current count
-// so the counter never goes negative.
-func (m *Module) rollbackDayCounter(ctx context.Context, released api.Reservation) {
-	if released.Size <= 0 || released.Day == "" {
-		return
-	}
-	ttl := quotaDayTTL(released.Day, m.now())
-	if ttl <= 0 {
-		return
-	}
-	key := quotaDayKey(released.UserID, released.Day)
-	count, ok, err := m.kv.Get(ctx, key)
-	if err != nil || !ok {
-		return
-	}
-	delta := released.Size
-	if delta > count {
-		delta = count
-	}
-	if delta <= 0 {
-		return
-	}
-	if remaining, err := m.kv.Incr(ctx, key, -delta, ttl); err == nil && remaining < 0 {
-		_, _ = m.kv.Incr(ctx, key, -remaining, ttl)
-	}
-}
-
-// quotaDayKey is the shared day-counter key of one user (quota/internal.DayKey).
-func quotaDayKey(userID, day string) string {
-	return "assets:quota:day:" + userID + ":" + day
-}
-
-// quotaDayTTL is the time left until the end of one UTC day (quota/internal.DayTTL).
-func quotaDayTTL(day string, now time.Time) time.Duration {
-	start, err := time.Parse("2006-01-02", day)
-	if err != nil {
-		return 0
-	}
-	end := start.Add(24 * time.Hour)
-	if !end.After(now) {
-		return 0
-	}
-	return end.Sub(now)
+	return m.quota.Release(ctx, userID, uploadKey)
 }
 
 // UploadChunk stores one chunk of a chunked upload.

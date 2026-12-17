@@ -5,6 +5,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -163,7 +164,10 @@ func (t *T) Resolve(ctx context.Context, rawToken string) (api.Session, error) {
 	}
 	session, err := t.ports.ByTokenHash(ctx, internal.HashToken(token))
 	if err != nil {
-		return api.Session{}, fmt.Errorf("%w: session lookup failed", api.ErrUnauthenticated)
+		if errors.Is(err, api.ErrUnauthenticated) {
+			return api.Session{}, fmt.Errorf("%w: session lookup failed", api.ErrUnauthenticated)
+		}
+		return api.Session{}, fmt.Errorf("%w: session lookup failed", internal.StoreError(err))
 	}
 	now := t.now().UTC()
 	if !session.ExpiresAt.IsZero() && !now.Before(session.ExpiresAt) {
@@ -171,7 +175,10 @@ func (t *T) Resolve(ctx context.Context, rawToken string) (api.Session, error) {
 	}
 	user, err := t.ports.UserByID(ctx, session.UserID)
 	if err != nil {
-		return api.Session{}, fmt.Errorf("%w: session account missing", api.ErrUnauthenticated)
+		if errors.Is(err, api.ErrUnauthenticated) {
+			return api.Session{}, fmt.Errorf("%w: session account missing", api.ErrUnauthenticated)
+		}
+		return api.Session{}, fmt.Errorf("%w: session account lookup failed", internal.StoreError(err))
 	}
 	if user.Status != internal.StatusActive {
 		return api.Session{}, fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)

@@ -390,36 +390,7 @@ func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
 
 	memory := contracttest.NewMemory()
 	deps := memory.Deps()
-	deps.Keys = []api.KeySpec{
-		{Key: api.KeyWorkbenchImageEnabled, Kind: "bool", Default: json.RawMessage(`false`)},
-		{Key: api.KeyWorkbenchVideoEnabled, Kind: "bool", Default: json.RawMessage(`false`)},
-		{
-			Key: api.KeyTaskExecutionTimeoutSeconds, Kind: "int",
-			Validate: func(raw json.RawMessage) error {
-				var n int64
-				if err := json.Unmarshal(raw, &n); err != nil {
-					return err
-				}
-				if n <= 0 {
-					return errors.New("task.execution_timeout_seconds must be positive")
-				}
-				return nil
-			},
-		},
-		{
-			Key: api.KeyTaskMaxConcurrency, Kind: "int", Default: json.RawMessage(`8`),
-			Validate: func(raw json.RawMessage) error {
-				var n int64
-				if err := json.Unmarshal(raw, &n); err != nil {
-					return err
-				}
-				if n < 1 || n > 999 {
-					return errors.New("task.max_concurrency must be in [1, 999]")
-				}
-				return nil
-			},
-		},
-	}
+	deps.Keys = externallyInjectedKeySpecs()
 	module, err := New(deps)
 	if err != nil {
 		t.Fatalf("custom S2 key definitions rejected: %v", err)

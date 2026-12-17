@@ -248,8 +248,11 @@ BEGIN RAISE EXCEPTION 's2a-pg-trigger-fail'; END; $$ LANGUAGE plpgsql`); err != 
 		t.Fatalf("save route: %v", err)
 	}
 	cands, err := lgStore.Candidates(ctx, "pg-lm1")
-	if err != nil || len(cands) != 1 || cands[0].ChannelID != "pg-ch1" || !cands[0].ChannelEnabled || !cands[0].ChannelModelEnabled {
-		t.Fatalf("candidates = %+v err=%v", cands, err)
+	// The store returns the logicalmodel-owned route rows only; channel facts
+	// are attached by routing through the ChannelDirectory port.
+	if err != nil || len(cands) != 1 || cands[0].ChannelModelID != "pg-cm1" || cands[0].Route.ID != "pg-rt1" ||
+		cands[0].Revision.ID != rev2.ID || cands[0].ChannelID != "" {
+		t.Fatalf("raw candidates = %+v err=%v", cands, err)
 	}
 	savedSKU, err := lgStore.SavePriceSKU(ctx, logicalmodelapi.PriceSKU{
 		ID: "pg-s1", LogicalModelRevisionID: rev2.ID, Code: "base", Name: "Base",

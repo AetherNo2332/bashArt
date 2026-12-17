@@ -775,9 +775,10 @@ func (s *S) UpdateAttempt(ctx context.Context, a api.RouteAttempt, expected api.
 	return nil
 }
 
-// Candidates builds enabled route candidates for the active revision. Channel
-// enablement is read from the channeladmin-owned tables as indexed values and
-// returned as flags for the routing invariant to apply.
+// Candidates returns the enabled routes of the active revision from the
+// logicalmodel-owned rows only. Channel access facts are attached by the
+// routing invariant through its injected ChannelDirectory port; this store
+// never reads another capability's tables.
 func (s *S) Candidates(ctx context.Context, modelID string) ([]api.RouteCandidate, error) {
 	model, err := s.Model(ctx, modelID)
 	if err != nil {
@@ -802,29 +803,8 @@ func (s *S) Candidates(ctx context.Context, modelID string) ([]api.RouteCandidat
 		if !route.Enabled || route.Weight <= 0 {
 			continue
 		}
-		var channelID string
-		var channelModelEnabled, modelDeleted bool
-		err := s.queryRow(ctx, `SELECT channel_id, enabled, deleted_at IS NOT NULL FROM channel_models WHERE id=?`, route.ChannelModelID).
-			Scan(&channelID, &channelModelEnabled, &modelDeleted)
-		if errors.Is(err, sql.ErrNoRows) || modelDeleted {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		var channelEnabled, channelDeleted bool
-		var scope string
-		err = s.queryRow(ctx, `SELECT enabled, deleted_at IS NOT NULL, scope FROM model_channels WHERE id=?`, channelID).
-			Scan(&channelEnabled, &channelDeleted, &scope)
-		if errors.Is(err, sql.ErrNoRows) || channelDeleted || scope != "system" {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
 		out = append(out, api.RouteCandidate{
 			Route: route, LogicalModel: model, Revision: revision, ChannelModelID: route.ChannelModelID,
-			ChannelID: channelID, ChannelModelEnabled: channelModelEnabled, ChannelEnabled: channelEnabled,
 			CapabilitySpecJSON: revision.CapabilitySpecJSON,
 		})
 	}
@@ -857,13 +837,6 @@ func (r *singleRow) Scan(dest ...any) error {
 // rowOf adapts the (rows, err) pair of a Query call to a one-row scanner.
 func rowOf(rows tx.Rows, err error) rowScanner {
 	return &singleRow{rows: rows, err: err}
-}
-
-// queryRow runs a one-row read through the store port. The returned scanner
-// must be scanned exactly once (or the rows are never closed); Scan closes the
-// rows before returning, so a caller can run further queries immediately.
-func (s *S) queryRow(ctx context.Context, statement string, args ...any) rowScanner {
-	return rowOf(s.query(ctx, statement, args...))
 }
 
 // sqlDB adapts *sql.DB to the neutral store port. It is local by design:

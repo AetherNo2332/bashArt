@@ -2,11 +2,11 @@ package internal
 
 import (
 	"fmt"
-	"net/url"
 	"strings"
 	"unicode/utf8"
 
 	"bashart/backend/capability/channeladmin/api"
+	"bashart/backend/foundation/outbound"
 )
 
 // Deps is the immutable URL policy.
@@ -56,18 +56,12 @@ func validateBaseURL(raw string, allowInsecure bool) error {
 	if raw == "" {
 		return fmt.Errorf("%w: base URL is required", api.ErrUnsafeURL)
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return fmt.Errorf("%w: base URL must have a host and no userinfo, query or fragment", api.ErrUnsafeURL)
+	u, err := outbound.CheckURL(raw, outbound.Policy{AllowInsecure: allowInsecure})
+	if err != nil {
+		return fmt.Errorf("%w: base URL must be an allowed http(s) URL with a public host", api.ErrUnsafeURL)
 	}
-	switch strings.ToLower(u.Scheme) {
-	case "https":
-	case "http":
-		if !allowInsecure {
-			return fmt.Errorf("%w: HTTPS is required", api.ErrUnsafeURL)
-		}
-	default:
-		return fmt.Errorf("%w: unsupported scheme", api.ErrUnsafeURL)
+	if u.Hostname() == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return fmt.Errorf("%w: base URL must have a host and no userinfo, query or fragment", api.ErrUnsafeURL)
 	}
 	return nil
 }
@@ -78,12 +72,14 @@ func (t *T) ValidateProxy(raw string) error {
 	if raw == "" {
 		return nil
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+	// Proxies are explicit operator wiring; http proxies stay allowed, but the
+	// shared outbound guard still refuses credentials and non-public literal IPs.
+	u, err := outbound.CheckURL(raw, outbound.Policy{AllowInsecure: true})
+	if err != nil {
 		return fmt.Errorf("%w: malformed proxy URL", api.ErrUnsafeProxy)
 	}
-	if strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https" {
-		return fmt.Errorf("%w: unsupported proxy scheme", api.ErrUnsafeProxy)
+	if u.Hostname() == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return fmt.Errorf("%w: malformed proxy URL", api.ErrUnsafeProxy)
 	}
 	if u.Path != "" && u.Path != "/" {
 		return fmt.Errorf("%w: proxy URL cannot carry a path", api.ErrUnsafeProxy)

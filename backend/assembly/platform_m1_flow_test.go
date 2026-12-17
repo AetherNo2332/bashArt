@@ -113,7 +113,7 @@ func TestPlatform_CritiqueProductionFlow(t *testing.T) {
 
 	// A real channel + protocol + logical model + price SKU route for text.
 	channel, err := g.graph.ChannelAdmin.CreateChannel(ctx, adminID, channeladminapi.ChannelWrite{
-		Name: "M1 Critique Text Upstream", BaseURL: upstream.URL, APIKey: "test-key", Enabled: true,
+		Name: "M1 Critique Text Upstream", BaseURL: strings.Replace(upstream.URL, "127.0.0.1", "localhost", 1), APIKey: "test-key", Enabled: true,
 		ModelsJSON: "[]", RetiredModelsJSON: "[]",
 	})
 	if err != nil {

@@ -6,3 +6,8 @@
 # identity/scopeauthz decides authorization policy from the principal value
 # objects; principal is a zero-port value package (facade edge, §4A.5).
 identity scopeauthz principal
+
+# billing/order orchestrates one charge through the pure pricing facade; pricing
+# owns the billing modes / multiplier ceiling / ceilSeconds rules as a single
+# source (zero ports, no cycle).
+billing order pricing

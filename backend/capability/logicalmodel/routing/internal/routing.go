@@ -14,24 +14,31 @@ type Source interface {
 	Candidates(ctx context.Context, modelID string) ([]api.RouteCandidate, error)
 }
 
+// Channels is the channel access port applied to each candidate route.
+type Channels interface {
+	ChannelAccess(ctx context.Context, channelModelID string) (api.ChannelAccess, error)
+}
+
 // Deps is the routing constructor input.
 type Deps struct {
-	Source Source
-	Policy func(ctx context.Context, code string) (api.GroupPolicy, error)
+	Source   Source
+	Channels Channels
+	Policy   func(ctx context.Context, code string) (api.GroupPolicy, error)
 }
 
 // T filters and selects candidates.
 type T struct {
-	source Source
-	policy func(ctx context.Context, code string) (api.GroupPolicy, error)
+	source   Source
+	channels Channels
+	policy   func(ctx context.Context, code string) (api.GroupPolicy, error)
 }
 
 // New validates the port and policy function.
 func New(deps Deps) (*T, error) {
-	if deps.Source == nil || deps.Policy == nil {
-		return nil, errors.New("logicalmodel/routing: Source and Policy are required")
+	if deps.Source == nil || deps.Channels == nil || deps.Policy == nil {
+		return nil, errors.New("logicalmodel/routing: Source, Channels and Policy are required")
 	}
-	return &T{source: deps.Source, policy: deps.Policy}, nil
+	return &T{source: deps.Source, channels: deps.Channels, policy: deps.Policy}, nil
 }
 
 // Candidates applies group visibility, enabled flags and priority ordering.
@@ -56,6 +63,14 @@ func (t *T) Candidates(ctx context.Context, modelID, groupCode string) ([]api.Ro
 		if !item.Route.Enabled || item.Route.Weight <= 0 {
 			continue
 		}
+		access, err := t.channels.ChannelAccess(ctx, item.ChannelModelID)
+		if errors.Is(err, api.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		item.ChannelID, item.ChannelEnabled, item.ChannelModelEnabled = access.ChannelID, access.ChannelEnabled, access.ChannelModelEnabled
 		if !item.ChannelEnabled || !item.ChannelModelEnabled {
 			continue
 		}

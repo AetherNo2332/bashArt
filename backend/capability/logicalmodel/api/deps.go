@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// Store is the persistence port. Route candidates are produced by one
-// read-only SQL join that applies channel/model enablement at the source.
+// Store is the persistence port for logicalmodel-owned tables only. Channel
+// access facts are supplied separately through ChannelDirectory.
 type Store interface {
 	Model(ctx context.Context, id string) (LogicalModel, error)
 	ModelByCode(ctx context.Context, code string) (LogicalModel, error)
@@ -36,10 +36,21 @@ type Store interface {
 	Candidates(ctx context.Context, modelID string) ([]RouteCandidate, error)
 }
 
+// ChannelDirectory is the narrow read-only port through which route
+// resolution observes the channel-owned channel models behind routes. It
+// returns ErrNotFound when the channel model is not available to routing
+// (absent, deleted, or outside its owning capability's routable scope); any
+// other error is a read failure and must abort resolution. Assembly supplies
+// the adapter; logicalmodel reads no channel-admin table.
+type ChannelDirectory interface {
+	ChannelAccess(ctx context.Context, channelModelID string) (ChannelAccess, error)
+}
+
 // Deps is the complete dependency statement of capability/logicalmodel.
 type Deps struct {
-	Store Store
-	Audit Audit
-	Now   func() time.Time
-	NewID func() (string, error)
+	Store    Store
+	Audit    Audit
+	Channels ChannelDirectory
+	Now      func() time.Time
+	NewID    func() (string, error)
 }

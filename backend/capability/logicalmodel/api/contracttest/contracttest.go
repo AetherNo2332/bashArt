@@ -63,13 +63,27 @@ func (m *Memory) BindChannelModel(channelModelID, channelID string, modelEnabled
 // Deps returns the fake dependency bundle.
 func (m *Memory) Deps() api.Deps {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	return api.Deps{Store: m, Audit: m, Now: func() time.Time { return now },
+	return api.Deps{Store: m, Audit: m, Channels: m, Now: func() time.Time { return now },
 		NewID: func() (string, error) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			m.seq++
 			return fmt.Sprintf("id-%d", m.seq), nil
 		}}
+}
+
+// ChannelAccess implements api.ChannelDirectory. Unbound channel models are
+// ErrNotFound, matching an absent, deleted, or out-of-scope channel model.
+func (m *Memory) ChannelAccess(_ context.Context, channelModelID string) (api.ChannelAccess, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cm, ok := m.channelModels[channelModelID]
+	if !ok {
+		return api.ChannelAccess{}, api.ErrNotFound
+	}
+	return api.ChannelAccess{
+		ChannelID: cm.channelID, ChannelEnabled: cm.channelEnabled, ChannelModelEnabled: cm.modelEnabled,
+	}, nil
 }
 
 // Audits reports recorded mutations.
@@ -378,7 +392,9 @@ func (m *Memory) UpdateAttempt(_ context.Context, attempt api.RouteAttempt, expe
 	return nil
 }
 
-// Candidates implements api.Store.
+// Candidates implements api.Store. Like the SQL store it returns only the
+// logicalmodel-owned route rows; routing attaches channel access through the
+// ChannelDirectory port.
 func (m *Memory) Candidates(_ context.Context, modelID string) ([]api.RouteCandidate, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -395,13 +411,8 @@ func (m *Memory) Candidates(_ context.Context, modelID string) ([]api.RouteCandi
 		if route.LogicalModelRevisionID != revision.ID || !route.Enabled || route.Weight <= 0 {
 			continue
 		}
-		cm, ok := m.channelModels[route.ChannelModelID]
-		if !ok {
-			continue
-		}
 		out = append(out, api.RouteCandidate{Route: route, LogicalModel: model, Revision: revision,
-			ChannelModelID: route.ChannelModelID, ChannelID: cm.channelID, ChannelModelEnabled: cm.modelEnabled,
-			ChannelEnabled: cm.channelEnabled, CapabilitySpecJSON: revision.CapabilitySpecJSON})
+			ChannelModelID: route.ChannelModelID, CapabilitySpecJSON: revision.CapabilitySpecJSON})
 	}
 	return out, nil
 }
@@ -515,6 +526,46 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		all, err := b.Router.Select(ctx, model.ID, "default" /* missing default group */, 1)
 		if !errors.Is(err, api.ErrGroupNotFound) {
 			t.Fatalf("missing default group = %+v err=%v", all, err)
+		}
+	})
+
+	t.Run("channel_access_facts_filter_disabled_and_missing_models", func(t *testing.T) {
+		b, memory := build()
+		memory.BindChannelModel("cm-model-off", "ch-model-off", false, true)
+		memory.BindChannelModel("cm-channel-off", "ch-channel-off", true, false)
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			t.Fatal(err)
+		}
+		model, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "access", Name: "Access", Capability: "video", Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev, err := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"video"}`, `{}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, route := range []api.Route{
+			{LogicalModelRevisionID: rev.ID, ChannelModelID: "cm-1", Enabled: true, Priority: 10, Weight: 100},
+			{LogicalModelRevisionID: rev.ID, ChannelModelID: "cm-model-off", Enabled: true, Priority: 20, Weight: 100},
+			{LogicalModelRevisionID: rev.ID, ChannelModelID: "cm-channel-off", Enabled: true, Priority: 30, Weight: 100},
+			{LogicalModelRevisionID: rev.ID, ChannelModelID: "cm-missing", Enabled: true, Priority: 40, Weight: 100},
+		} {
+			if _, err := b.Admin.SaveRoute(ctx, "admin", route); err != nil {
+				t.Fatal(err)
+			}
+		}
+		candidates, err := b.Router.Candidates(ctx, model.ID, "default")
+		if err != nil || len(candidates) != 1 {
+			t.Fatalf("candidates = %+v err=%v, want only the live enabled channel model", candidates, err)
+		}
+		got := candidates[0]
+		if got.ChannelModelID != "cm-1" || got.ChannelID != "ch-1" || !got.ChannelEnabled || !got.ChannelModelEnabled {
+			t.Fatalf("candidate channel facts = %+v", got)
+		}
+		chosen, err := b.Router.Select(ctx, model.ID, "default", 7)
+		if err != nil || chosen.ChannelModelID != "cm-1" {
+			t.Fatalf("select = %+v err=%v", chosen, err)
 		}
 	})
 

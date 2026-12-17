@@ -270,7 +270,7 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 
 	adminID, userID := g.admin.UserID, g.user.UserID
 	channel, err := g.graph.ChannelAdmin.CreateChannel(ctx, adminID, channeladminapi.ChannelWrite{
-		Name: "V1 Agent Text Upstream", BaseURL: upstream.URL, APIKey: "test-key", Enabled: true,
+		Name: "V1 Agent Text Upstream", BaseURL: strings.Replace(upstream.URL, "127.0.0.1", "localhost", 1), APIKey: "test-key", Enabled: true,
 		ModelsJSON: "[]", RetiredModelsJSON: "[]",
 	})
 	if err != nil {
