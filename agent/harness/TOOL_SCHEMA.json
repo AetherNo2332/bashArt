@@ -1,5 +1,383 @@
 {
   "schema_version": "agent-tool-schema/v1",
   "protocol": "agentprotocol/v1",
-  "tools": []
+  "tools": [
+    {
+      "name": "critique.report.read",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "report_id"
+        ],
+        "additionalProperties": false
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "none",
+        "per_call": 0
+      }
+    },
+    {
+      "name": "critique.report.suggestions",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "report_id"
+        ],
+        "additionalProperties": false
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "none",
+        "per_call": 0
+      }
+    },
+    {
+      "name": "critique.review.cancel",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "review_id"
+        ],
+        "additionalProperties": false
+      },
+      "write": true,
+      "approval": "by_policy",
+      "cost": {
+        "unit": "none",
+        "per_call": 0
+      }
+    },
+    {
+      "name": "critique.review.context",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "scope_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "object_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "scope_id",
+          "object_id"
+        ],
+        "additionalProperties": false
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "none",
+        "per_call": 0
+      }
+    },
+    {
+      "name": "critique.review.rereview",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "report_id"
+        ],
+        "additionalProperties": false
+      },
+      "write": true,
+      "approval": "always",
+      "cost": {
+        "unit": "task",
+        "per_call": 0,
+        "note": "charged by ordinary Task/Generation per step; critique never prices or settles"
+      }
+    },
+    {
+      "name": "critique.review.retry",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "review_id"
+        ],
+        "additionalProperties": false
+      },
+      "write": true,
+      "approval": "by_policy",
+      "cost": {
+        "unit": "task",
+        "per_call": 0,
+        "note": "charged by ordinary Task/Generation per step; critique never prices or settles"
+      }
+    },
+    {
+      "name": "critique.review.start",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "scope_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "object_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "goal": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "instructions": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "rubric_version": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "max_charge_microcredits": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "scope_id",
+          "object_id"
+        ],
+        "additionalProperties": false
+      },
+      "write": true,
+      "approval": "always",
+      "cost": {
+        "unit": "task",
+        "per_call": 0,
+        "note": "charged by ordinary Task/Generation per step; critique never prices or settles"
+      }
+    },
+    {
+      "name": "critique.review.status",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "review_id"
+        ],
+        "additionalProperties": false
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "none",
+        "per_call": 0
+      }
+    },
+    {
+      "name": "drama.episode.list",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "work_id"
+        ],
+        "properties": {
+          "work_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "episodes"
+        ],
+        "properties": {
+          "episodes": {
+            "type": "array"
+          }
+        }
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "",
+        "per_call": 0
+      }
+    },
+    {
+      "name": "drama.episode.read",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "work_id",
+          "episode_id"
+        ],
+        "properties": {
+          "work_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "episode_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "episode",
+          "shots"
+        ],
+        "properties": {
+          "episode": {
+            "type": "object"
+          },
+          "shots": {
+            "type": "array"
+          }
+        }
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "",
+        "per_call": 0
+      }
+    },
+    {
+      "name": "drama.shot.list",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "work_id",
+          "episode_id"
+        ],
+        "properties": {
+          "work_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "episode_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "shots"
+        ],
+        "properties": {
+          "shots": {
+            "type": "array"
+          }
+        }
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "",
+        "per_call": 0
+      }
+    },
+    {
+      "name": "drama.work.list",
+      "version": 1,
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "works"
+        ],
+        "properties": {
+          "works": {
+            "type": "array"
+          }
+        }
+      },
+      "write": false,
+      "approval": "none",
+      "cost": {
+        "unit": "",
+        "per_call": 0
+      }
+    }
+  ]
 }
