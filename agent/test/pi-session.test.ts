@@ -299,3 +299,148 @@ test("a host failure becomes a failed outcome and its workspace is still cleaned
     assert.deepEqual(await readdir(workRoot), []);
   });
 });
+
+test("high context usage triggers one native compaction confirmed through compaction.request", async () => {
+  await withBaseDir(async (base) => {
+    const compactions: Array<{ id: string; reason: string; checkpoint: Record<string, number | string> }> = [];
+    const bridge = {
+      modelStep: unusedBridge.modelStep,
+      async compaction(
+        _lease: unknown,
+        compactionId: string,
+        reason: "budget" | "overflow" | "manual",
+        checkpoint: { summary: string; replaces_through_index: number; tokens_before: number; tokens_after: number },
+      ) {
+        compactions.push({ id: compactionId, reason, checkpoint: { ...checkpoint } });
+        return {
+          type: "compaction.result" as const,
+          protocol: "agentprotocol/v1",
+          compaction_id: compactionId,
+          status: "accepted" as const,
+          checkpoint_id: "ck_new",
+        };
+      },
+    };
+    let promptTexts: string[] = [];
+    let compactCalls = 0;
+    const host: PiSessionHost = async () => ({
+      async prompt(text: string): Promise<void> {
+        promptTexts = [text];
+      },
+      async abort(): Promise<void> {},
+      dispose(): void {},
+      finalAssistant(): AssistantFinalState | undefined {
+        return { text: "done", stopReason: "stop" };
+      },
+      contextUsage() {
+        return { tokens: 900, contextWindow: 1000, percent: 90 };
+      },
+      async compact() {
+        compactCalls += 1;
+        return { summary: "native summary", firstKeptEntryId: "e2", tokensBefore: 900, estimatedTokensAfter: 100 };
+      },
+      branchEntryIds(): string[] {
+        return ["e1", "e2"];
+      },
+    });
+    const session = new PiRunSession({
+      snapshot: snapshotOf(freshRecovery),
+      bridge,
+      lease,
+      workRoot: join(base, "work"),
+      host,
+      createModelStream: unusedStream,
+    });
+    const outcome = await session.execute(new AbortController().signal);
+    assert.deepEqual(outcome, { status: "succeeded", finalText: "done" });
+    assert.deepEqual(promptTexts, ["hi"]);
+    assert.equal(compactCalls, 1);
+    assert.equal(compactions.length, 1);
+    assert.equal(compactions[0]?.reason, "budget");
+    assert.equal(compactions[0]?.checkpoint.summary, "native summary");
+    assert.equal(compactions[0]?.checkpoint.replaces_through_index, 0);
+    assert.equal(compactions[0]?.checkpoint.tokens_before, 900);
+    assert.equal(compactions[0]?.checkpoint.tokens_after, 100);
+    assert.match(compactions[0]?.id ?? "", /^cmp_[0-9a-f]{32}$/);
+    await session.dispose();
+  });
+});
+
+test("a rejected compaction fails the run instead of continuing on an unconfirmed checkpoint", async () => {
+  await withBaseDir(async (base) => {
+    let compactions = 0;
+    const bridge = {
+      modelStep: unusedBridge.modelStep,
+      async compaction(_lease: unknown, compactionId: string) {
+        compactions += 1;
+        return {
+          type: "compaction.result" as const,
+          protocol: "agentprotocol/v1",
+          compaction_id: compactionId,
+          status: "rejected" as const,
+        };
+      },
+    };
+    const host: PiSessionHost = async () => ({
+      async prompt(): Promise<void> {},
+      async abort(): Promise<void> {},
+      dispose(): void {},
+      finalAssistant(): AssistantFinalState | undefined {
+        return { text: "done", stopReason: "stop" };
+      },
+      contextUsage() {
+        return { tokens: 950, contextWindow: 1000, percent: 95 };
+      },
+      async compact() {
+        return { summary: "native summary", firstKeptEntryId: "e2", tokensBefore: 950, estimatedTokensAfter: 100 };
+      },
+      branchEntryIds(): string[] {
+        return ["e1", "e2"];
+      },
+    });
+    const session = new PiRunSession({
+      snapshot: snapshotOf(freshRecovery),
+      bridge,
+      lease,
+      workRoot: join(base, "work"),
+      host,
+      createModelStream: unusedStream,
+    });
+    const outcome = await session.execute(new AbortController().signal);
+    assert.equal(outcome.status, "failed");
+    if (outcome.status === "failed") assert.equal(outcome.error.code, "invalid_value");
+    assert.equal(compactions, 1);
+    await session.dispose();
+  });
+});
+
+test("an events-capable bridge receives the run's outbox and pending events are flushed after prompt", async () => {
+  await withBaseDir(async (base) => {
+    const sent: Array<Array<{ event_id: string; kind: string }>> = [];
+    const bridge = {
+      modelStep: unusedBridge.modelStep,
+      async events(_lease: unknown, events: Array<{ event_id: string; kind: string }>) {
+        sent.push(events);
+        return { type: "events.result" as const, protocol: "agentprotocol/v1", accepted: events.length, latest_seq: 2 };
+      },
+    };
+    const captures: Captured[] = [];
+    const session = new PiRunSession({
+      snapshot: snapshotOf(freshRecovery),
+      bridge,
+      lease,
+      workRoot: join(base, "work"),
+      host: fakeHost(captures),
+      createModelStream: (context) => {
+        context.events?.add("status:run", 0, { kind: "status", status: "started" });
+        return unusedStream(context);
+      },
+    });
+    const outcome = await session.execute(new AbortController().signal);
+    assert.equal(outcome.status, "succeeded");
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]?.length, 1);
+    assert.equal(sent[0]?.[0]?.kind, "status");
+    await session.dispose();
+  });
+});

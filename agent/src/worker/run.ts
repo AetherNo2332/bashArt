@@ -41,6 +41,9 @@ export interface ExecuteClaimedRunOptions {
   now?: () => number;
   timers?: LeaseTimers;
   renewEveryMs?: number;
+  /** Bounded idempotent retry of terminal writes on retryable bridge errors. */
+  terminalMaxAttempts?: number;
+  terminalRetryDelayMs?: number;
   log?: RunLog;
 }
 
@@ -81,6 +84,11 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
   });
   const stopSignal = options.stopSignal;
   const requestSignal = stopSignal ? AbortSignal.any([keeper.signal, stopSignal]) : keeper.signal;
+  const terminalRetry = {
+    stopSignal,
+    maxAttempts: Math.max(1, Math.min(10, Math.floor(options.terminalMaxAttempts ?? 3))),
+    delayMs: Math.max(0, Math.floor(options.terminalRetryDelayMs ?? 100)),
+  };
 
   const stopKind = (): StopKind => {
     if (stopSignal?.aborted) return "shutdown";
@@ -114,6 +122,8 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
       const kind = stopKind();
       let cancelRequested = snapshot?.cancel_requested === true;
       if (kind === "canceled") cancelRequested = true;
+      const usage = session?.usage?.();
+      const usageField = usage ? { usage } : {};
 
       if (cancelRequested) {
         try {
@@ -128,18 +138,16 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
         await reportTerminal(bridge, lease, {
           status: "failed",
           error: { code: failure.code, message: failure.message || "run failed", retryable: failure.retryable },
-        }, log);
+          ...usageField,
+        }, log, terminalRetry);
       } else if (outcome?.status === "succeeded") {
-        await reportTerminal(
-          bridge,
-          lease,
-          // The wire frame rejects an empty final_text; success with no text is
-          // still a valid terminal status (final_text is optional).
+        // The wire frame rejects an empty final_text; success with no text is
+        // still a valid terminal status (final_text is optional).
+        const terminalInput =
           outcome.finalText === ""
-            ? { status: "succeeded" }
-            : { status: "succeeded", final_text: outcome.finalText },
-          log,
-        );
+            ? { status: "succeeded" as const, ...usageField }
+            : { status: "succeeded" as const, final_text: outcome.finalText, ...usageField };
+        await reportTerminal(bridge, lease, terminalInput, log, terminalRetry);
       } else if (outcome?.status === "failed") {
         const code = toTerminalError(new RunFailure(outcome.error.code, outcome.error.message)).code;
         await reportTerminal(bridge, lease, {
@@ -149,7 +157,8 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
             message: clipMessage(outcome.error.message) || "run failed",
             retryable: classOf(code) === "retryable",
           },
-        }, log);
+          ...usageField,
+        }, log, terminalRetry);
       } else if (outcome?.status === "canceled") {
         try {
           await bridge.cancel(lease, "canceled");
@@ -160,7 +169,8 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
         await reportTerminal(bridge, lease, {
           status: "failed",
           error: { code: "internal", message: "run ended without an outcome", retryable: false },
-        }, log);
+          ...usageField,
+        }, log, terminalRetry);
       }
     } finally {
       if (session) {
@@ -180,11 +190,48 @@ async function reportTerminal(
   lease: Lease,
   input: Parameters<RunBridge["terminal"]>[1],
   log: RunLog,
+  retry: { stopSignal?: AbortSignal; maxAttempts: number; delayMs: number },
 ): Promise<TerminalResult | undefined> {
-  try {
-    return await bridge.terminal(lease, input);
-  } catch (error) {
-    log("terminal report failed", { run_id: lease.run_id, error: clipMessage(String(error instanceof Error ? error.message : error)) });
-    return undefined;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const result = await bridge.terminal(lease, input);
+      if (result.status !== input.status) {
+        log("terminal already settled with a different status", {
+          run_id: lease.run_id,
+          requested: input.status,
+          settled: result.status,
+        });
+      }
+      return result;
+    } catch (error) {
+      const retryable = error instanceof BridgeError && error.retryable;
+      if (!retryable || attempt >= retry.maxAttempts || retry.stopSignal?.aborted) {
+        log("terminal report failed", { run_id: lease.run_id, error: clipMessage(String(error instanceof Error ? error.message : error)) });
+        return undefined;
+      }
+      const delay = retry.delayMs * attempt;
+      log("terminal report retry scheduled", { run_id: lease.run_id, attempt, retry_after_ms: delay });
+      if (delay > 0) await waitForRetry(delay, retry.stopSignal);
+      if (retry.stopSignal?.aborted) {
+        log("terminal report failed", { run_id: lease.run_id, error: "worker stopped during terminal retry" });
+        return undefined;
+      }
+    }
   }
+}
+
+function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    signal?.addEventListener("abort", finish, { once: true });
+  });
 }

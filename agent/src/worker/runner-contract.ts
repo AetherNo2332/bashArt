@@ -119,10 +119,13 @@ export interface CheckpointCandidate {
  *                    -> planRecovery            [worker/pi-recovery.ts]
  *                    -> createAgentSession(...) [Pi SDK, once per run]
  *                    -> session.prompt(...)     [Pi SDK loop]
- *                    -> model-step.request      [worker/bridge-model.ts: text-only until R07]
+ *                    -> model-step.request      [worker/model.ts: canonical content, events/retries]
+ *                    -> events.request          [worker/events.ts: confirmed outbox]
+ *                    -> compaction.request      [worker/checkpoint.ts: confirmed checkpoint]
  *               -> bridge.terminal(...) / bridge.cancel(...)
  *               -> session.dispose() + workspace cleanup
  *
- * Tool batches/advance, native compaction and event checkpointing are not
- * registered here yet; runs declaring tools stop before a session is created.
+ * Tool batches/advance are not registered here yet; runs declaring tools stop
+ * before a session is created. Native compaction is driven post-turn with
+ * Go confirmation; overflow-triggered automatic compaction is not enabled.
  */

@@ -1,22 +1,38 @@
-// Narrow seam between the R06 Pi session lifecycle and the model-step transport.
-// The default implementation (bridge-model.ts) speaks ONLY the frozen
-// model-step.request / model-step.result frames as they exist today (plain
-// text). A richer implementation (multimodal, billing-aware streaming) can be
-// injected without touching the session/lifecycle code.
+// Narrow seam between the Pi session lifecycle and the model-step transport.
+// The default implementation is worker/model.ts. Larger billing or protocol
+// changes stay behind this interface so the session/lifecycle code is stable.
 
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-import type { Lease, ModelStepResult, Snapshot } from "../frames.js";
+import type {
+  BridgeEvent,
+  CompactionResult,
+  EventsResult,
+  Lease,
+  ModelRequest,
+  ModelStepResult,
+  Snapshot,
+  Usage,
+} from "../frames.js";
+import type { EventOutbox } from "./events.js";
 import type { TerminalErrorInfo } from "./run-error.js";
 
-/** The model-step slice of the bridge that a Pi provider needs. */
+/** The model-step slice plus the optional R10 event/checkpoint writes. */
 export interface ModelStepBridge {
   modelStep(
     lease: Lease,
     stepId: string,
     stepIndex: number,
-    request: import("../frames.js").ModelRequest,
+    request: ModelRequest,
     signal?: AbortSignal,
   ): Promise<ModelStepResult>;
+  events?(lease: Lease, events: BridgeEvent[], signal?: AbortSignal): Promise<EventsResult>;
+  compaction?(
+    lease: Lease,
+    compactionId: string,
+    reason: "budget" | "overflow" | "manual",
+    checkpoint: { summary: string; replaces_through_index: number; tokens_before: number; tokens_after: number },
+    signal?: AbortSignal,
+  ): Promise<CompactionResult>;
 }
 
 export interface RunModelContext {
@@ -27,6 +43,8 @@ export interface RunModelContext {
   signal: AbortSignal;
   /** Next step index after the assistant turns restored from recovery. */
   firstStepIndex: number;
+  /** Confirmed event outbox for this run (omitted by narrow fakes). */
+  events?: EventOutbox;
 }
 
 export interface RunModelStream {
@@ -34,6 +52,8 @@ export interface RunModelStream {
   readonly streamSimple: StreamFn;
   /** Classified failure of the last failed stream, when the transport knows one. */
   failure(): TerminalErrorInfo | undefined;
+  /** Sum of wire usage across all completed model steps of this run. */
+  usage?(): Usage | undefined;
 }
 
 export type RunModelStreamFactory = (context: RunModelContext) => RunModelStream;

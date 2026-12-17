@@ -18,8 +18,10 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { BridgeError } from "../bridge.js";
-import type { Lease, Snapshot } from "../frames.js";
-import { createBridgeTextModelStream } from "./bridge-model.js";
+import type { Lease, Snapshot, Usage as WireUsage } from "../frames.js";
+import { candidateFromPiCompaction, CheckpointGate } from "./checkpoint.js";
+import { EventOutbox } from "./events.js";
+import { createModelStream } from "./model.js";
 import type { ModelStepBridge, RunModelStream, RunModelStreamFactory } from "./model-port.js";
 import {
   PI_API_ID,
@@ -43,11 +45,28 @@ export interface AssistantFinalState {
   errorMessage?: string;
 }
 
+export interface PiContextUsage {
+  tokens: number | null;
+  contextWindow: number;
+  percent: number | null;
+}
+
+export interface PiCompactionOutcome {
+  summary: string;
+  firstKeptEntryId: string;
+  tokensBefore: number;
+  estimatedTokensAfter?: number;
+}
+
 export interface PiSessionHandle {
   prompt(text: string): Promise<void>;
   abort(): Promise<void>;
   dispose(): void;
   finalAssistant(): AssistantFinalState | undefined;
+  /** R10 native compaction hooks; omitted by narrow test fakes. */
+  contextUsage?(): PiContextUsage | null;
+  compact?(): Promise<PiCompactionOutcome>;
+  branchEntryIds?(): string[];
 }
 
 export interface OpenPiSessionInput {
@@ -88,6 +107,23 @@ function wrapAgentSession(session: AgentSession): PiSessionHandle {
         };
       }
       return undefined;
+    },
+    contextUsage(): PiContextUsage | null {
+      const usage = session.getSessionStats().contextUsage;
+      if (!usage) return null;
+      return { tokens: usage.tokens, contextWindow: usage.contextWindow, percent: usage.percent };
+    },
+    async compact(): Promise<PiCompactionOutcome> {
+      const result = await session.compact();
+      return {
+        summary: result.summary,
+        firstKeptEntryId: result.firstKeptEntryId,
+        tokensBefore: result.tokensBefore,
+        ...(result.estimatedTokensAfter !== undefined ? { estimatedTokensAfter: result.estimatedTokensAfter } : {}),
+      };
+    },
+    branchEntryIds(): string[] {
+      return session.sessionManager.getBranch().map((entry) => entry.id);
     },
   };
 }
@@ -130,8 +166,9 @@ export const openRealPiSession: PiSessionHost = async (input: OpenPiSessionInput
 
   const settingsManager = SettingsManager.create(cwd, agentDir);
   settingsManager.setRetryEnabled(false);
-  // Native compaction (and its checkpoint contract) is wired later; disabling
-  // it now prevents unconfirmed extra model calls or local-only checkpoints.
+  // Keep Pi auto-compaction disabled: threshold compaction is driven
+  // explicitly after a turn so the checkpoint can be confirmed through Go
+  // before it becomes authoritative.
   settingsManager.applyOverrides({ compaction: { enabled: false } });
   const resourceLoader = new DefaultResourceLoader({
     cwd,
@@ -175,6 +212,8 @@ export interface PiRunSessionOptions {
   workRoot: string;
   createModelStream?: RunModelStreamFactory;
   host?: PiSessionHost;
+  /** Context usage percentage that triggers one confirmed native compaction. */
+  compactionThresholdPercent?: number;
 }
 
 export class PiRunSession implements RunSession {
@@ -184,6 +223,8 @@ export class PiRunSession implements RunSession {
   private workDir: string | undefined;
   private handle: PiSessionHandle | undefined;
   private modelStream: RunModelStream | undefined;
+  private outbox: EventOutbox | undefined;
+  private checkpointGate: CheckpointGate | undefined;
 
   constructor(options: PiRunSessionOptions) {
     this.options = options;
@@ -209,6 +250,7 @@ export class PiRunSession implements RunSession {
         throw new RunFailure("tool_call_mismatch", "recovered run has tool calls without results; no tool port is wired");
       }
       restoreEntries = buildPiRestoreEntries(snapshot, plan);
+      this.checkpointGate = new CheckpointGate(plan.checkpoint);
     } catch (error) {
       const failure = toTerminalError(error);
       return { status: "failed", error: { code: failure.code, message: failure.message } };
@@ -221,13 +263,25 @@ export class PiRunSession implements RunSession {
       const agentDir = join(this.workDir, "agent");
       await mkdir(cwd, { recursive: true, mode: 0o700 });
       await mkdir(agentDir, { recursive: true, mode: 0o700 });
-      const createStream = this.options.createModelStream ?? createBridgeTextModelStream;
+      const eventMethod = this.options.bridge.events;
+      if (eventMethod) {
+        this.outbox = new EventOutbox({
+          bridge: {
+            events: (lease, events, sig) => eventMethod.call(this.options.bridge, lease, events, sig),
+          },
+          lease: this.options.lease,
+          runId: this.options.lease.run_id,
+          initialConfirmedSeq: snapshot.recovery?.confirmed_seq ?? 0,
+        });
+      }
+      const createStream = this.options.createModelStream ?? createModelStream;
       const modelStream = createStream({
         bridge: this.options.bridge,
         lease: this.options.lease,
         snapshot,
         signal,
         firstStepIndex: assistantTurnsOnBranch(plan),
+        ...(this.outbox ? { events: this.outbox } : {}),
       });
       this.modelStream = modelStream;
       const host = this.options.host ?? openRealPiSession;
@@ -259,7 +313,15 @@ export class PiRunSession implements RunSession {
         await handle.prompt(snapshot.input.text);
       }
       if (signal.aborted) return { status: "canceled" };
-      return this.outcomeOf(handle);
+      if (this.outbox) {
+        await this.outbox.flush(signal);
+        if (this.outbox.pendingCount > 0) {
+          throw new RunFailure("unavailable", "events were not confirmed by the server", true);
+        }
+      }
+      const outcome = this.outcomeOf(handle);
+      if (outcome.status !== "succeeded") return outcome;
+      return await this.maybeCompact(handle, signal, outcome);
     } catch (error) {
       if (signal.aborted || (error instanceof BridgeError && error.code === "canceled")) {
         return { status: "canceled" };
@@ -271,6 +333,58 @@ export class PiRunSession implements RunSession {
     } finally {
       signal.removeEventListener("abort", abortListener);
     }
+  }
+
+  /**
+   * Post-turn native Pi compaction, confirmed through compaction.request. Only
+   * after the server accepts the candidate does the checkpoint advance; a
+   * rejected/stale answer fails the run and leaves the previous checkpoint
+   * untouched. No compaction is attempted without a server-side bridge.
+   */
+  private async maybeCompact(
+    handle: PiSessionHandle,
+    signal: AbortSignal,
+    outcome: Extract<RunOutcome, { status: "succeeded" }>,
+  ): Promise<RunOutcome> {
+    if (!handle.contextUsage || !handle.compact || !handle.branchEntryIds) return outcome;
+    const compactionMethod = this.options.bridge.compaction;
+    if (!compactionMethod || !this.checkpointGate) return outcome;
+    const usage = handle.contextUsage();
+    if (!usage || usage.tokens === null || usage.contextWindow <= 0) return outcome;
+    const percent = usage.percent ?? (usage.tokens / usage.contextWindow) * 100;
+    const threshold = this.options.compactionThresholdPercent ?? 85;
+    if (!(percent >= threshold)) return outcome;
+
+    const branchEntryIds = handle.branchEntryIds();
+    let result: PiCompactionOutcome;
+    try {
+      result = await handle.compact();
+    } catch (error) {
+      if (signal.aborted) return { status: "canceled" };
+      if (error instanceof Error && /nothing to compact|already compacted/i.test(error.message)) return outcome;
+      const streamFailure = this.modelStream?.failure();
+      if (streamFailure) return { status: "failed", error: { code: streamFailure.code, message: streamFailure.message } };
+      const failure = toTerminalError(error);
+      return { status: "failed", error: { code: failure.code, message: failure.message } };
+    }
+    if (signal.aborted) return { status: "canceled" };
+    const candidate = candidateFromPiCompaction({
+      runId: this.options.lease.run_id,
+      summary: result.summary,
+      firstKeptEntryId: result.firstKeptEntryId,
+      tokensBefore: result.tokensBefore,
+      ...(result.estimatedTokensAfter !== undefined ? { tokensAfter: result.estimatedTokensAfter } : {}),
+      branchEntryIds,
+    });
+    const confirmedSeq = this.outbox?.confirmedSeq ?? 0;
+    await this.checkpointGate.submit(
+      { compaction: (lease, id, reason, checkpoint, sig) => compactionMethod.call(this.options.bridge, lease, id, reason, checkpoint, sig) },
+      this.options.lease,
+      candidate,
+      confirmedSeq,
+      signal,
+    );
+    return outcome;
   }
 
   private outcomeOf(handle: PiSessionHandle): RunOutcome {
@@ -307,6 +421,10 @@ export class PiRunSession implements RunSession {
     } catch {
       // Local abort is best effort; the lease layer owns the failure reason.
     }
+  }
+
+  usage(): WireUsage | undefined {
+    return this.modelStream?.usage?.();
   }
 
   async dispose(): Promise<void> {

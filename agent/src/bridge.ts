@@ -56,13 +56,16 @@ export class BridgeError extends Error {
   readonly code: string;
   readonly retryable: boolean;
   readonly retryAfterMs: number | undefined;
+  /** Step the server attributed a classified error to (e.g. stream_interrupted). */
+  readonly stepId: string | undefined;
 
-  constructor(code: string, message: string, retryable?: boolean, retryAfterMs?: number) {
+  constructor(code: string, message: string, retryable?: boolean, retryAfterMs?: number, stepId?: string) {
     super(message);
     this.name = "BridgeError";
     this.code = code;
     this.retryable = retryable ?? classOf(code) === "retryable";
     this.retryAfterMs = retryAfterMs;
+    this.stepId = stepId;
   }
 }
 
@@ -206,7 +209,8 @@ export class AgentBridge {
       if (check.valid) {
         const code = String(parsed.code);
         const retryAfter = typeof parsed.retry_after_ms === "number" ? parsed.retry_after_ms : undefined;
-        throw new BridgeError(code, String(parsed.message), parsed.class === "retryable", retryAfter);
+        const stepId = typeof parsed.step_id === "string" ? parsed.step_id : undefined;
+        throw new BridgeError(code, String(parsed.message), parsed.class === "retryable", retryAfter, stepId);
       }
     }
     if (!response.ok) throw this.statusError(response.status);

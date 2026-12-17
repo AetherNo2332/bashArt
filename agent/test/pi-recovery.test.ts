@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Recovery, RecoveryEntry, Snapshot } from "../src/frames.js";
+import { CANONICAL_CONTENT_PREFIX, decodeCanonicalContent } from "../src/worker/content.js";
 import { RecoveryError } from "../src/worker/recovery.js";
 import {
   assistantTurnsOnBranch,
   buildPiRestoreEntries,
   planRecovery,
   pendingCallsOnBranch,
+  recoveryContent,
   recoveryText,
 } from "../src/worker/pi-recovery.js";
 
@@ -155,7 +157,7 @@ test("pending tool calls are reported and mismatched pairs stop recovery", () =>
   );
 });
 
-test("asset content is rejected explicitly rather than dropped from the restored context", () => {
+test("asset content is serialized in order and validated instead of being dropped", () => {
   const user = entry({
     id: "e1",
     role: "user",
@@ -166,13 +168,87 @@ test("asset content is rejected explicitly rather than dropped from the restored
     ],
   });
   const recovery = recoveryOf([user], { leaf_id: "e1", injected_message_ids: ["msg_01"] });
-  assert.throws(
-    () => planRecovery(snapshotOf(recovery, "look")),
-    (error: unknown) => error instanceof RecoveryError && error.code === "unsupported_content",
+  const snapshot = snapshotOf(recovery, "look");
+  const plan = planRecovery(snapshot);
+  assert.equal(plan.alreadyInjectedInput, true);
+  assert.equal(recoveryText(user.content), "look");
+  assert.equal(
+    recoveryContent(user.content),
+    CANONICAL_CONTENT_PREFIX +
+      JSON.stringify({
+        parts: [
+          { type: "text", text: "look" },
+          { type: "asset", ref: "asset_01", version: "v1", kind: "image" },
+        ],
+      }),
   );
+  const restored = buildPiRestoreEntries(snapshot, plan);
+  assert.equal(restored[0]?.type, "message");
+  if (restored[0]?.type === "message" && restored[0].message.role === "user") {
+    const content = restored[0].message.content;
+    const text = typeof content === "string" ? content : content[0]?.type === "text" ? content[0].text : "";
+    assert.deepEqual(decodeCanonicalContent(text), [
+      { type: "text", text: "look" },
+      { type: "asset", ref: "asset_01", version: "v1", kind: "image" },
+    ]);
+  } else {
+    assert.fail("restored user entry was not projected as a Pi message");
+  }
   assert.throws(
-    () => recoveryText([{ type: "asset", ref: "a", version: "v", kind: "file" }]),
-    (error: unknown) => error instanceof RecoveryError && error.code === "unsupported_content",
+    () => recoveryContent([{ type: "asset", ref: "not a valid id", version: "v", kind: "file" }]),
+    /not a valid id/,
+  );
+});
+
+test("a usable checkpoint prepends a Pi compaction summary and drops the entries it replaced", () => {
+  const e1 = entry({ id: "e1", role: "user", run_id: "run_00", message_id: "msg_01", content: [{ type: "text", text: "first" }] });
+  const e2 = entry({ id: "e2", parent_id: "e1", role: "assistant", run_id: "run_00", content: [{ type: "text", text: "one" }], tool_calls: [] });
+  const e3 = entry({ id: "e3", parent_id: "e2", role: "user", run_id: "run_00", message_id: "msg_02", content: [{ type: "text", text: "second" }] });
+  const e4 = entry({ id: "e4", parent_id: "e3", role: "assistant", run_id: "run_00", content: [{ type: "text", text: "two" }], tool_calls: [] });
+  const recovery = recoveryOf([e1, e2, e3, e4], {
+    leaf_id: "e4",
+    injected_message_ids: ["msg_01", "msg_02"],
+    confirmed_seq: 9,
+    checkpoint: { id: "ck_1", summary: "summary text", through_entry_id: "e2", confirmed_seq: 8 },
+  });
+  const snapshot = snapshotOf(recovery, "new question");
+  const plan = planRecovery(snapshot);
+  assert.equal(plan.checkpoint?.id, "ck_1");
+  const entries = buildPiRestoreEntries(snapshot, plan);
+  assert.equal(entries.length, 3);
+  const compaction = entries[0];
+  assert.equal(compaction?.type, "compaction");
+  if (compaction?.type === "compaction") {
+    assert.equal(compaction.summary, "summary text");
+    assert.equal(compaction.firstKeptEntryId, "e3");
+  }
+  assert.deepEqual(entries.slice(1).map((item) => item.id), ["e3", "e4"]);
+  assert.equal(entries[1]?.parentId, compaction?.id);
+  assert.equal(entries[2]?.parentId, "e3");
+});
+
+test("a checkpoint that is off the active branch or ahead of confirmed_seq is rejected", () => {
+  const e1 = entry({ id: "e1", role: "user", run_id: "run_00", message_id: "msg_01", content: [{ type: "text", text: "hi" }] });
+  const e2 = entry({ id: "e2", parent_id: "e1", role: "assistant", run_id: "run_00", content: [{ type: "text", text: "ok" }], tool_calls: [] });
+  const offBranch = recoveryOf([e1, e2], {
+    leaf_id: "e2",
+    injected_message_ids: ["msg_01"],
+    confirmed_seq: 5,
+    checkpoint: { id: "ck_bad", summary: "s", through_entry_id: "e_missing", confirmed_seq: 4 },
+  });
+  assert.throws(
+    () => planRecovery(snapshotOf(offBranch, "new")),
+    (error: unknown) => error instanceof RecoveryError && error.code === "stale_checkpoint",
+  );
+  const ahead = recoveryOf([e1, e2], {
+    leaf_id: "e2",
+    injected_message_ids: ["msg_01"],
+    confirmed_seq: 5,
+    checkpoint: { id: "ck_ahead", summary: "s", through_entry_id: "e1", confirmed_seq: 6 },
+  });
+  assert.throws(
+    () => planRecovery(snapshotOf(ahead, "new")),
+    (error: unknown) => error instanceof RecoveryError && error.code === "stale_checkpoint",
   );
 });
 

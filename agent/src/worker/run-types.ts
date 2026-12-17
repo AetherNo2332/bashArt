@@ -3,6 +3,7 @@
 // coordinator drives and disposes.
 
 import type { RunOutcome } from "./runner-contract.js";
+import type { Usage } from "../frames.js";
 
 export type { RunOutcome };
 
@@ -11,4 +12,6 @@ export interface RunSession {
   execute(signal: AbortSignal): Promise<RunOutcome>;
   /** Stops local work and releases the temporary workspace/session resources. */
   dispose(): Promise<void>;
+  /** Optional aggregate of model-step usage for terminal reporting. */
+  usage?(): Usage | undefined;
 }

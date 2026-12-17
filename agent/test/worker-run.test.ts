@@ -189,6 +189,36 @@ test("a failed outcome is reported with its code and retryable classification", 
   });
 });
 
+test("aggregate model usage from the session is included in the terminal request", async () => {
+  let terminalInput: unknown;
+  const bridge = bridgeWith({
+    async snapshot() {
+      return snapshotOf();
+    },
+    async terminal(_lease, input) {
+      terminalInput = input;
+      return { type: "terminal.result", protocol: PROTOCOL, status: input.status, duplicate: false } as TerminalResult;
+    },
+  });
+  await executeClaimedRun({
+    bridge,
+    claim: claimOf(),
+    workRoot: "unused",
+    createSession: () => ({
+      async execute(): Promise<RunOutcome> {
+        return { status: "succeeded", finalText: "done" };
+      },
+      async dispose(): Promise<void> {},
+      usage: () => ({ input_tokens: 5, output_tokens: 6, cached_tokens: 2 }),
+    }),
+  });
+  assert.deepEqual(terminalInput, {
+    status: "succeeded",
+    final_text: "done",
+    usage: { input_tokens: 5, output_tokens: 6, cached_tokens: 2 },
+  });
+});
+
 test("a thrown RunFailure is reported failed without retryability for a stop class", async () => {
   let terminalInput: unknown;
   let disposed = 0;
@@ -439,4 +469,85 @@ test("a failed terminal report is logged, does not throw and still disposes the 
   });
   assert.equal(disposed, 1);
   assert.ok(logs.includes("terminal report failed"), `unexpected logs: ${logs.join(",")}`);
+});
+
+test("a retryable terminal write failure is retried with the identical terminal request", async () => {
+  let terminalCalls = 0;
+  let disposed = 0;
+  const inputs: unknown[] = [];
+  const bridge = bridgeWith({
+    async snapshot() {
+      return snapshotOf();
+    },
+    async terminal(_lease, input) {
+      terminalCalls += 1;
+      inputs.push(input);
+      if (terminalCalls < 3) throw new BridgeError("unavailable", "temporary outage", true);
+      return { type: "terminal.result", protocol: PROTOCOL, status: input.status, duplicate: true } as TerminalResult;
+    },
+  });
+  await executeClaimedRun({
+    bridge,
+    claim: claimOf(),
+    workRoot: "unused",
+    terminalRetryDelayMs: 0,
+    terminalMaxAttempts: 3,
+    createSession: sessionWith({ status: "succeeded", finalText: "done" }, () => {
+      disposed += 1;
+    }),
+  });
+  assert.equal(terminalCalls, 3);
+  assert.deepEqual(inputs[1], inputs[0]);
+  assert.deepEqual(inputs[2], inputs[0]);
+  assert.equal(disposed, 1);
+});
+
+test("a non-retryable terminal failure is attempted only once", async () => {
+  let terminalCalls = 0;
+  const logs: string[] = [];
+  const bridge = bridgeWith({
+    async snapshot() {
+      return snapshotOf();
+    },
+    async terminal() {
+      terminalCalls += 1;
+      throw new BridgeError("invalid_value", "server rejected terminal", false);
+    },
+  });
+  await executeClaimedRun({
+    bridge,
+    claim: claimOf(),
+    workRoot: "unused",
+    terminalRetryDelayMs: 0,
+    createSession: sessionWith({ status: "succeeded", finalText: "done" }),
+    log: (event) => logs.push(event),
+  });
+  assert.equal(terminalCalls, 1);
+  assert.ok(logs.includes("terminal report failed"));
+});
+
+test("terminal retry stops at the configured attempt cap and logs failure", async () => {
+  let terminalCalls = 0;
+  const logs: string[] = [];
+  const bridge = bridgeWith({
+    async snapshot() {
+      return snapshotOf();
+    },
+    async terminal() {
+      terminalCalls += 1;
+      throw new BridgeError("unavailable", "still down", true);
+    },
+  });
+  await executeClaimedRun({
+    bridge,
+    claim: claimOf(),
+    workRoot: "unused",
+    terminalRetryDelayMs: 0,
+    terminalMaxAttempts: 2,
+    createSession: sessionWith({ status: "succeeded", finalText: "done" }),
+    log: (event) => logs.push(event),
+  });
+  assert.equal(terminalCalls, 2);
+  assert.ok(logs.includes("terminal report retry scheduled"));
+  assert.ok(logs.includes("terminal report failed"));
 });
