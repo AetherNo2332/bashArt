@@ -13,6 +13,9 @@ import { RunEvents } from "./worker/event-scheduler.js";
 import { describeError } from "./worker/run-error.js";
 import { executeClaimedRun, type ExecuteClaimedRunOptions, type RunBridge } from "./worker/run.js";
 import { runLeaseSessions, type ClaimBridge } from "./worker/session.js";
+import { SchedulerConfigError, isNodeRuntimeConfigured, runNodeRuntime, type NodeRuntimeWiring } from "./scheduler/index.js";
+
+export type { NodeRuntimeWiring };
 
 export interface WorkerBridge extends RunBridge, ClaimBridge {
   claim(slotsFree: number, signal?: AbortSignal): Promise<ClaimResult>;
@@ -130,8 +133,33 @@ export async function runWorker(
   return "drained";
 }
 
-/** Process entry: 0 = clean exit/unconfigured, 1 = runtime failure, 2 = bad config. */
-export async function main(env: Record<string, string | undefined> = process.env): Promise<number> {
+/**
+ * Process entry: 0 = clean exit/unconfigured, 1 = runtime failure, 2 = bad config.
+ *
+ * When any Node-runtime (B02) environment variable is present the Node-owned
+ * runtime is selected: private management handler (B07) + scheduler + Pi loop +
+ * maintenance. B10 supplies the snapshot builder / management wiring through
+ * `wiring` (the bare CLI entry fails closed with exit 2 until wired). Legacy
+ * `BASHART_AGENT_ENDPOINT/TOKEN/WORKER_ID` configurations still use the old
+ * `/internal-agent` worker loop until B13 removes it.
+ */
+export async function main(
+  env: Record<string, string | undefined> = process.env,
+  wiring: NodeRuntimeWiring = {},
+): Promise<number> {
+  if (isNodeRuntimeConfigured(env)) {
+    try {
+      await runNodeRuntime(env, wiring);
+      return 0;
+    } catch (error) {
+      if (error instanceof SchedulerConfigError) {
+        console.error(`agent node runtime configuration error: ${error.message}`);
+        return 2;
+      }
+      console.error(`agent node runtime stopped: ${describeError(error)}`);
+      return 1;
+    }
+  }
   let config: WorkerConfig | null;
   try {
     config = readWorkerConfig(env);
