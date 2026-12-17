@@ -43,6 +43,10 @@ describe('架构守卫', () => {
       'G19',
       'G21',
       'G25',
+      'G28',
+      'G29',
+      'G30',
+      'G31',
       'declaration-mirror',
       'no-hardcoded-type',
     ]) {
@@ -450,10 +454,13 @@ describe('架构守卫', () => {
     const apiPorts = join(dir, 'features', 'delta', 'api', 'ports.ts')
     const modelPorts = join(dir, 'features', 'delta', 'model', 'ports.ts')
     const hook = join(dir, 'features', 'delta', 'hooks', 'use-x.ts')
+    // G26/G27 的设备/主题直读在 G32 下只允许落在已登记的 canvas 名册文件内。
+    const rosterHook = join(dir, 'features', 'canvas', 'hooks', 'use-theme-signature.ts')
     try {
       mkdirSync(dirname(apiPorts), { recursive: true })
       mkdirSync(dirname(modelPorts), { recursive: true })
       mkdirSync(dirname(hook), { recursive: true })
+      mkdirSync(dirname(rosterHook), { recursive: true })
       writeFileSync(apiPorts, 'export interface DeltaTransport { ping(): Promise<void> }\n')
       writeFileSync(
         modelPorts,
@@ -473,9 +480,17 @@ describe('架构守卫', () => {
           "import { useLocation } from 'react-router-dom'",
           'export function useX() {',
           '  const loc = useLocation()',
+          '  return { loc }',
+          '}',
+        ].join('\n'),
+      )
+      writeFileSync(
+        rosterHook,
+        [
+          'export function observeTheme() {',
           '  const clip = navigator.clipboard',
           '  const dark = document.documentElement.classList.contains("dark")',
-          '  return { loc, clip, dark }',
+          '  return { clip, dark }',
           '}',
         ].join('\n'),
       )
@@ -487,8 +502,9 @@ describe('架构守卫', () => {
         expect(observedOut, `${rule} should be observed`).toContain(rule)
       }
 
-      // 清空负例：api/ports.ts 归位删除，端口与 hook 只留干净形态 → 观测消失。
+      // 清空负例：api/ports.ts 归位删除，端口 / hook / 名册文件只留干净形态 → 观测消失。
       rmSync(apiPorts)
+      rmSync(rosterHook)
       writeFileSync(modelPorts, 'export interface Profile { id: string }\n')
       writeFileSync(hook, 'export function useX() { return null }\n')
       const clean = runGuard(dir)
@@ -497,6 +513,145 @@ describe('架构守卫', () => {
       for (const rule of ['G20', 'G22a', 'G22b', 'G23', 'G24', 'G24b', 'G26', 'G27']) {
         expect(cleanOut, `${rule} should disappear`).not.toContain(rule)
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G28 foundation 不反向依赖：引 feature/capability/app/shared/services 即红，内部相对引用即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g28-'))
+    const file = join(dir, 'foundation', 'result', 'flags.ts')
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, "import { accountFeature } from '@/features/account'\nexport const flag = accountFeature\n")
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G28')
+
+      // 基础包内部相对引用 + @/foundation/* 放行。
+      writeFileSync(file, "import { ok } from './result'\nexport const flag = ok\n")
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G29 capabilities 方向 + 包间禁互引实现：跨包值导入/引 feature 即红；同包/foundation/type-only 即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g29-'))
+    const adapter = join(dir, 'capabilities', 'assets', 'adapter.ts')
+    const ownPorts = join(dir, 'capabilities', 'assets', 'ports.ts')
+    const identityPorts = join(dir, 'capabilities', 'identity', 'ports.ts')
+    try {
+      mkdirSync(dirname(adapter), { recursive: true })
+      mkdirSync(dirname(ownPorts), { recursive: true })
+      mkdirSync(dirname(identityPorts), { recursive: true })
+      writeFileSync(identityPorts, 'export type IdentityDto = { id: string }\n')
+      writeFileSync(ownPorts, 'export const ok = 1\n')
+
+      // 跨能力包值导入实现 → 红。
+      writeFileSync(adapter, "import { IdentityDto } from '@/capabilities/identity/ports'\nexport const a = IdentityDto\n")
+      let red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G29')
+      expect(red.stdout + red.stderr).toContain('跨能力包实现引用')
+
+      // 跨包 type-only 合同形状复用 → 绿。
+      writeFileSync(adapter, "import type { IdentityDto } from '@/capabilities/identity/ports'\nexport const a: IdentityDto | null = null\n")
+      expect(runGuard(dir).status).toBe(0)
+
+      // 引 feature 业务域 → 红。
+      writeFileSync(adapter, "import { accountState } from '@/features/account'\nexport const a = accountState\n")
+      red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G29')
+
+      // 本包相对路径 + @/foundation/* 底座 → 绿（G33：能力包 adapter 引 foundation/http 合法）。
+      writeFileSync(
+        adapter,
+        "import { ok } from './ports'\nimport { requestJson } from '@/foundation/http'\nexport const a = { ok, requestJson }\n",
+      )
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G30 capabilities 禁 JSX：.tsx / react import / JSX 即红；纯合同 .ts 即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g30-'))
+    const ui = join(dir, 'capabilities', 'identity', 'ui.tsx')
+    const contract = join(dir, 'capabilities', 'identity', 'contracts.ts')
+    try {
+      mkdirSync(dirname(ui), { recursive: true })
+      writeFileSync(ui, "import { useState } from 'react'\nexport function Panel() { return <div>x</div> }\n")
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      const out = red.stdout + red.stderr
+      expect(out).toContain('G30')
+      expect(out).toContain('.tsx')
+
+      // 纯合同 / 端口 .ts，无 React 无 JSX → 绿。
+      rmSync(ui)
+      writeFileSync(contract, 'export type IdentityDto = { id: string }\nexport const REASON = "ok"\n')
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G31 feature 不直连能力包实现：值导入 capabilities 即红；import type / 删去即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g31-'))
+    const hook = join(dir, 'features', 'gamma', 'hooks', 'use-x.ts')
+    const capAdapter = join(dir, 'capabilities', 'identity', 'adapter.ts')
+    try {
+      mkdirSync(dirname(hook), { recursive: true })
+      mkdirSync(dirname(capAdapter), { recursive: true })
+      writeFileSync(capAdapter, 'export const adapter = {}\n')
+
+      // alias 值导入能力包实现 → 红。
+      writeFileSync(hook, "import { adapter } from '@/capabilities/identity/adapter'\nexport const caller = adapter\n")
+      let red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G31')
+
+      // type-only 合同引用 → 绿。
+      writeFileSync(hook, "import type { Adapter } from '@/capabilities/identity/adapter'\nexport const caller: Adapter | null = null\n")
+      expect(runGuard(dir).status).toBe(0)
+
+      // 深层相对路径解析进 capabilities 同样判红。
+      writeFileSync(hook, "import { adapter } from '../../../capabilities/identity/adapter'\nexport const caller = adapter\n")
+      red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G31')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G32 设备 API 落点：未登记文件直连即红；名册内文件 / 删去 API 即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g32-'))
+    const hook = join(dir, 'features', 'gamma', 'hooks', 'use-copy.ts')
+    const rosterFile = join(dir, 'features', 'canvas', 'hooks', 'use-theme-signature.ts')
+    const adapter = join(dir, 'foundation', 'device', 'browser-device.ts')
+    try {
+      mkdirSync(dirname(hook), { recursive: true })
+      mkdirSync(dirname(rosterFile), { recursive: true })
+      mkdirSync(dirname(adapter), { recursive: true })
+
+      // 未登记 feature hook 直连 clipboard → 红。
+      writeFileSync(hook, 'export function useCopy() { return navigator.clipboard }\n')
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G32')
+
+      // 名册内 canvas 私有观测文件 + foundation 唯一适配器命中设备 API → 绿。
+      writeFileSync(
+        rosterFile,
+        "export function observe() { const m = new MutationObserver(() => {})\n  const dark = document.documentElement.classList.contains('dark')\n  return { m, dark } }\n",
+      )
+      writeFileSync(adapter, 'export function save() { const url = URL.createObjectURL(new Blob())\n  return url }\n')
+      // 删掉 hook 里的直连 → 绿。
+      writeFileSync(hook, 'export function useCopy() { return null }\n')
+      expect(runGuard(dir).status).toBe(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

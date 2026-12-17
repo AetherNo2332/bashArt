@@ -48,7 +48,29 @@
  *  G25 适配器落点：`hooks/ ui/ model/ messages/` 不得 import services 包；`api/` 只允许
  *      `@/services/api/` 线合同，其它 services 包（如 storage）即红。
  *
- * advisory（观测，不判红）：
+ * 以下为 §7.13「前端基础包 / 能力包与后端对齐」补口（2026-12-17 收紧）。同口径：只按性质 /
+ * 依赖方向 / 路径白名单 / 职责边界判，不设端口数、接口数、文件数、行数、方法数硬门。
+ * 硬判：
+ *  G28 foundation 不反向依赖：`foundation/**` 不得值/类型导入 `@/features/*`、`@/capabilities/*`、
+ *      `@/app/*`、`@/shared/*`、`@/services/*`；foundation 内部相对 / `@/foundation/*` 与第三方纯包放行。
+ *  G29 capabilities 方向 + 包间禁互引实现：`capabilities/**` 不得 import `@/features/*`、`@/app/*`、
+ *      `@/services/*`、`@/shared/*`；跨能力包实现引用（`@/capabilities/<other>/**` 值导入）即红；
+ *      本包内相对路径 / 同包 alias / `@/foundation/*` 放行；跨包 `import type` 放行（合同形状复用，
+ *      实现协作经 `app/` 装配注入），若后续出现第二套合同规则再评审收紧。
+ *  G30 capabilities 禁 JSX：`capabilities/**` 不得含 `.tsx`、不得 import `react` / `react-*`、
+ *      不得出现 JSX 语法或状态仓创建；能力包只做合同 / 端口 / HTTP 翻译，无视图职责。
+ *  G31 feature 不直连能力包实现：`features/**` 生产文件不得值导入 `@/capabilities/*`；仅允许
+ *      `import type ... from '@/capabilities/...'`（协议 / 合同类型边界）；深层相对路径解析到
+ *      capabilities 同样判。实现经 `app/` 装配注入。
+ *  G32 浏览器 / 设备 API 落点：`features/ shared/ capabilities/ foundation/` 生产代码中，
+ *      clipboard / 对象 URL / createElement / 可见性 / 视口尺寸 / dpr / getComputedStyle /
+ *      MutationObserver / 主题 class 直读只允许落在显式 roster（唯一通用设备适配器 + 已登记的
+ *      单域私有观测债务文件）；其余未登记落点命中即红。roster 条目删除后守卫自动更严。
+ *  G33 适配器落点复核：真实 HTTP / IO 适配器只允许落在 `app/`、`capabilities/<name>/adapter.ts`、
+ *      `services/api/*` 线合同；沿用 G25 / G29 白名单，不另设数量闸门（能力包 adapter 对
+ *      `@/foundation/http` 的导入是合法底座依赖，不误伤）。
+ *
+ * advisory（观测，不判红；存量清零后逐项升硬判）：
  *  G20  端口文件落点：端口声明出现在 `model/ports.ts` 之外（如 `api/ports.ts`）→ 列出文件/行。
  *  G22a 整域 `available` 布尔：端口接口顶层字段 `available: boolean` → 列出文件/接口/行。
  *  G22b 端口轴混合：跨轴动作词（open 前缀 / navigate 前缀 / handoff 前缀 / ensureEpisodeCanvas /
@@ -58,8 +80,10 @@
  *  G24  写操作含蓄返回：写动词方法返回 `Promise<boolean>` 或 `Promise<X | null>` → 清单；
  *  G24b 非写动词读方法返回 `Promise<X | null>` → 单独清单（区分实体缺失与失败）。
  *  G26  IO 名册补全观测：clipboard / 对象 URL / createElement / 视口尺寸 / dpr /
- *      getComputedStyle / MutationObserver / visibilityState → 清单（只观测不判红）。
- *  G27  主题态直读观测：`classList.contains('dark'|'light')` 等直读主题态信号 → 清单。
+ *      getComputedStyle / MutationObserver / visibilityState → 清单（只观测不判红；待非 canvas
+ *      同源原语改走 foundation/device、canvas owner 清理（FE712-11）后随 G32 升硬判）。
+ *  G27  主题态直读观测：`classList.contains('dark'|'light')` 等直读主题态信号 → 清单
+ *      （待 canvas owner 清理（FE712-11）后升硬判）。
  *
  * 用法：
  *   node scripts/guard.mjs                 # 扫 src
@@ -487,6 +511,51 @@ const IO_OBSERVE_PATTERNS = [
 /** G27 主题态直读信号。 */
 const THEME_READ_PATTERN = /\bclassList\.contains\(\s*['"](?:dark|light)['"]\s*\)/
 
+/* ---------- §7.13 补口：G28–G33 ---------- */
+
+/** G28：foundation 禁反向依赖的业务 / 装配 / 服务 / 共享前缀。 */
+const FOUNDATION_FORBIDDEN_PREFIX = [
+  /^@\/features\//,
+  /^@\/capabilities\//,
+  /^@\/app\//,
+  /^@\/shared\//,
+  /^@\/services\//,
+]
+/** G29：capabilities 禁引入的业务 / 装配 / 服务 / 共享前缀。 */
+const CAPABILITY_FORBIDDEN_PREFIX = [
+  /^@\/features\//,
+  /^@\/app\//,
+  /^@\/services\//,
+  /^@\/shared\//,
+]
+/**
+ * G32 浏览器 / 设备 API 落点显式 roster（相对 scanRoot）。
+ * 前两条是通用底座适配器；后三条是 canvas 单域私有观测 / 既有直连债务例外（FE712-11 / FE713-05），
+ * 由 canvas owner 批次清理后从名册删除，守卫即自动更严。条目之外的生产文件命中设备 API 即红。
+ */
+const DEVICE_API_ROSTER = new Set([
+  'foundation/device/browser-device.ts',
+  'foundation/storage/browser-storage.ts',
+  'features/canvas/hooks/use-theme-signature.ts',
+  'features/canvas/ui/canvas-mini-map.tsx',
+  'features/canvas/hooks/use-canvas-clipboard.ts',
+])
+/** G32：浏览器 / 设备原语符号（端口声明 / 纯类型 / 合同文件不得出现；未登记落点即红）。 */
+const DEVICE_API_PATTERNS = [
+  [/\bnavigator\.clipboard\b/, 'navigator.clipboard'],
+  [/\bURL\.createObjectURL\b/, 'URL.createObjectURL'],
+  [/\bURL\.revokeObjectURL\b/, 'URL.revokeObjectURL'],
+  [/\bdocument\.createElement\b/, 'document.createElement'],
+  [/\bdocument\.visibilityState\b/, 'document.visibilityState'],
+  [/\bvisibilitychange\b/, 'visibilitychange 监听'],
+  [/\bwindow\.innerWidth\b/, 'window.innerWidth'],
+  [/\bwindow\.innerHeight\b/, 'window.innerHeight'],
+  [/\bwindow\.devicePixelRatio\b/, 'window.devicePixelRatio'],
+  [/\bgetComputedStyle\b/, 'getComputedStyle'],
+  [/\bMutationObserver\b/, 'MutationObserver'],
+  [/\bclassList\.contains\(\s*['"](?:dark|light)['"]\s*\)/, "classList.contains('dark'|'light')"],
+]
+
 /** 解析代码里的 interface 声明：返回 [{ name, body, startLine }]。 */
 function parseInterfaces(code) {
   const out = []
@@ -785,6 +854,83 @@ for (const file of files) {
     }
   }
 
+  // G28 foundation 不反向依赖（§7.13）：基础包不得引用 features/capabilities/app/shared/services。
+  if (rel.startsWith('foundation/') && !isTest) {
+    for (const match of code.matchAll(IMPORT_RE)) {
+      const spec = match[1]
+      if (FOUNDATION_FORBIDDEN_PREFIX.some((re) => re.test(spec))) {
+        report(file, lineOf(code, match.index), 'G28', `foundation 反向依赖 ${spec}：基础包只允许内部相对 / @/foundation/* 与第三方纯包`)
+      }
+    }
+  }
+
+  // G29 capabilities 方向 + 包间禁互引实现（§7.13）。
+  if (rel.startsWith('capabilities/') && !isTest) {
+    const ownCap = rel.match(/^capabilities\/([^/]+)/)?.[1]
+    for (const match of code.matchAll(IMPORT_RE)) {
+      const spec = match[1]
+      if (CAPABILITY_FORBIDDEN_PREFIX.some((re) => re.test(spec))) {
+        report(file, lineOf(code, match.index), 'G29', `capability 包引入业务/装配/服务/共享包：${spec}（能力包不夹带业务域语义）`)
+        continue
+      }
+      const cross = spec.match(/^@\/capabilities\/([^/]+)/)
+      if (cross && ownCap && cross[1] !== ownCap) {
+        // 跨包 import type 放行（合同形状复用）；值导入实现即红，协作经 app/ 装配注入。
+        if (!/^import\s+type\b/.test(match[0])) {
+          report(file, lineOf(code, match.index), 'G29', `跨能力包实现引用 ${spec}：能力包间不互引实现，协作经 app/ 装配注入`)
+        }
+      }
+    }
+  }
+
+  // G30 capabilities 禁 JSX / 组件 / 状态仓（§7.13）。
+  if (rel.startsWith('capabilities/') && !isTest) {
+    if (rel.endsWith('.tsx')) {
+      report(file, 0, 'G30', 'capability 包不得含 .tsx 文件：能力包无视图职责，组件归 features/ui 与 app/')
+    }
+    for (const match of code.matchAll(IMPORT_RE)) {
+      const spec = match[1]
+      if (spec === 'react' || spec.startsWith('react-')) {
+        report(file, lineOf(code, match.index), 'G30', `capability 包引入 React：${spec}（能力包无组件 / 状态仓职责）`)
+      }
+    }
+    if (rendersJsx(rel, code)) {
+      report(file, 0, 'G30', 'capability 包出现 JSX 语法；视图归 features/ui 与 app/')
+    }
+    const storeLine = findLine(code, /\b(?:createStore|create)\s*(?:<[^>]*>)?\s*\(/)
+    if (storeLine !== -1) {
+      report(file, storeLine, 'G30', 'capability 包出现状态仓创建；真源归 features/model，能力包只做合同与翻译')
+    }
+  }
+
+  // G31 feature 不直连能力包实现（§7.13）：仅 import type 引用合同/端口类型放行。
+  if (inFeature && !isTest) {
+    for (const match of code.matchAll(VALUE_IMPORT_RE)) {
+      const spec = match[2]
+      let capSpec = null
+      if (spec.startsWith('@/capabilities/')) {
+        capSpec = spec
+      } else if (spec.startsWith('.')) {
+        const resolved = resolve(dirname(file), spec)
+        const relRes = relative(scanRoot, resolved).split(sep).join('/')
+        if (relRes.startsWith('capabilities/')) capSpec = relRes
+      }
+      if (capSpec) {
+        report(file, lineOf(code, match.index), 'G31', `feature 直连能力包实现 ${capSpec}：只允许 import type 引用合同/端口类型，实现经 app/ 装配注入`)
+      }
+    }
+  }
+
+  // G32 浏览器 / 设备 API 落点：未登记 roster 的生产文件命中即红（测试文件跳过）。
+  if (!isTest && /^(features|shared|capabilities|foundation)\//.test(rel) && !DEVICE_API_ROSTER.has(rel)) {
+    for (const [pattern, label] of DEVICE_API_PATTERNS) {
+      const line = findLine(code, pattern)
+      if (line !== -1) {
+        report(file, line, 'G32', `浏览器/设备 API 落点越界：${label}；只允许落 foundation/device 唯一适配器或已登记的单域私有观测名册`)
+      }
+    }
+  }
+
   // G20 端口文件落点（advisory）：端口声明出现在 model/ports.ts 之外。
   if (inFeature && !isTest) {
     const portLayer = rel.match(PORT_LAYER_RE)?.[1]
@@ -845,10 +991,12 @@ for (const file of files) {
     }
     for (const [pattern, label] of IO_OBSERVE_PATTERNS) {
       const line = findLine(code, pattern)
-      if (line !== -1) observe(file, line, 'G26', `名册外 IO：${label}（是否端口化待裁定）`)
+      if (line !== -1) {
+        observe(file, line, 'G26', `名册外 IO：${label}（待非 canvas 同源原语改走 foundation/device、canvas owner 清理（FE712-11）后随 G32 升硬判）`)
+      }
     }
     const themeLine = findLine(code, THEME_READ_PATTERN)
-    if (themeLine !== -1) observe(file, themeLine, 'G27', '直读主题态 class；应经 theme-provider 订阅')
+    if (themeLine !== -1) observe(file, themeLine, 'G27', '直读主题态 class；应经 theme-provider 订阅（待 canvas owner 清理（FE712-11）后升硬判）')
   }
 
   // G16 单一职责：按"对"判职能混用，不按行数判（AGENTS.md §7.10）
