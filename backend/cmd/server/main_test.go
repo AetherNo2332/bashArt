@@ -45,6 +45,13 @@ func baseServerEnv(dir, dsn string) map[string]string {
 		"BASHART_SMTP_USERNAME":              "",
 		"BASHART_SMTP_PASSWORD":              "",
 		"BASHART_SMTP_FROM":                  "",
+		// R02b: the Node-owned Agent worker edge is mandatory at startup; the
+		// startup tests exercise wiring before any listener/platform dial, so
+		// these values only need to satisfy config validation.
+		"BASHART_AGENT_WORKER_URL":     "http://127.0.0.1:1",
+		"BASHART_AGENT_PLATFORM_TOKEN": "test-agent-platform-token",
+		"BASHART_AGENT_DELEGATION_KEY": "test-agent-delegation-key",
+		"BASHART_AGENT_APPROVAL_KEY":   "test-agent-approval-key",
 	}
 }
 

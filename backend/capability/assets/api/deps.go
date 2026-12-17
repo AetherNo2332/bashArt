@@ -12,8 +12,13 @@ import (
 // volume, S3, COS, Qiniu, Volcengine); the capability never knows which one is
 // wired. Join is the multipart completion: it turns the stored chunk objects
 // into the final object without the capability holding the bytes in memory.
+// Read is the whole-object read of the object_storage storage location: it
+// serves resources whose bytes are no longer available through the local
+// fallback, and its failure is reported as an unavailable store (never a
+// silent local fallback).
 type Objects interface {
 	Put(ctx context.Context, key string, data []byte) error
+	Read(ctx context.Context, key string) ([]byte, error)
 	Delete(ctx context.Context, key string) error
 	Join(ctx context.Context, destKey string, partKeys []string) error
 }
@@ -95,6 +100,21 @@ type Store interface {
 	// points at the resource. It is the capability's own reference source,
 	// composed with the externally injected RefChecker.
 	CatalogReferenced(ctx context.Context, resourceID string) (bool, error)
+	// AcquireAssetReference atomically records one durable consumer binding
+	// (owner_user_id + ref_id) to a resource after verifying the resource
+	// exists for the owner and is not sealed for deletion. Replaying the same
+	// binding is idempotent; a different target under the same ref_id fails.
+	AcquireAssetReference(ctx context.Context, ownerUserID, refID, resourceID, kind, assetID, versionID string) error
+	// ReleaseAssetReference removes only the one ref_id row; it never removes
+	// the resource and never another binding. A missing row is a no-op.
+	ReleaseAssetReference(ctx context.Context, ownerUserID, refID string) error
+	// SealResourceForDelete atomically claims a resource for physical deletion
+	// after re-checking the owned resource row, the durable reference ledger
+	// and the asset catalog references inside one transaction. It returns
+	// (sealed, referenced, err): referenced=true means a live binding exists
+	// and the caller must keep the resource. A missing/foreign row returns
+	// false,false,nil. Once sealed, AcquireAssetReference refuses that resource.
+	SealResourceForDelete(ctx context.Context, userID, resourceID string, now time.Time) (sealed, referenced bool, err error)
 
 	// chunk sessions
 	Session(ctx context.Context, userID, uploadKey string) (ChunkState, error)
@@ -123,6 +143,11 @@ type Store interface {
 	Asset(ctx context.Context, assetID string) (Asset, error)
 	AssetVersion(ctx context.Context, assetID string, version int32) (AssetVersion, error)
 	AssetVersionByID(ctx context.Context, versionID string) (AssetVersion, error)
+	// AssetVersionByResource returns the earliest asset version of the owner
+	// that links this resource. Foreign owners and unlinked resources are not
+	// found. It exists for consumers that hold a task result resource id and
+	// need the catalog identity without reading asset tables themselves.
+	AssetVersionByResource(ctx context.Context, ownerUserID, resourceID string) (AssetVersion, error)
 	// NextAssetVersion returns the current maximum version number of an asset
 	// (0 when it has none); AddVersion inserts current + 1.
 	NextAssetVersion(ctx context.Context, assetID string) (int32, error)

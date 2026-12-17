@@ -142,36 +142,35 @@ func settingBody(setting api.Setting) map[string]any {
 
 // writeClassified maps the capability's sentinels onto errclass classes and then
 // onto statuses through Class.HTTPStatus, so the transport never invents a
-// status code of its own. Codes are stable strings, never the driver's error.
+// status code of its own. Class and code are the sentinel's own values
+// (foundation/errclass), never the driver's error text.
 func writeClassified(w http.ResponseWriter, err error) {
 	class, code, message := classify(err)
 	writeError(w, class.HTTPStatus(), code, message)
 }
 
-// classify is the one place that decides the wire shape of a failure.
+// classify is the one place that decides the wire shape of a failure: the
+// matched sentinel supplies the class and stable code, and the surface supplies
+// the message an operator sees.
 func classify(err error) (errclass.Class, string, string) {
+	class, code := errclass.ClassOf(err), errclass.Code(err)
 	switch {
 	case errors.Is(err, api.ErrMissingKey):
-		return errclass.ClassNotFound, "policysettings.missing", "setting is not configured"
-	case errors.Is(err, api.ErrInvalidKey):
-		return errclass.ClassInvalid, "policysettings.key", err.Error()
-	case errors.Is(err, api.ErrUnknownKey):
-		return errclass.ClassInvalid, "policysettings.unknown_key", err.Error()
-	case errors.Is(err, api.ErrInvalidValue):
-		return errclass.ClassInvalid, "policysettings.value", err.Error()
-	case errors.Is(err, api.ErrInvalidActor):
-		return errclass.ClassInvalid, "policysettings.actor", err.Error()
+		return class, code, "setting is not configured"
+	case errors.Is(err, api.ErrInvalidKey), errors.Is(err, api.ErrUnknownKey),
+		errors.Is(err, api.ErrInvalidValue), errors.Is(err, api.ErrInvalidActor):
+		return class, code, err.Error()
 	case errors.Is(err, api.ErrRevisionConflict):
-		return errclass.ClassConflict, "policysettings.conflict", "setting revision is stale"
+		return class, code, "setting revision is stale"
 	case errors.Is(err, api.ErrStoreUnavailable):
-		return errclass.ClassUnavailable, "policysettings.unavailable", "settings store unavailable"
+		return class, code, "settings store unavailable"
 	}
 	// Anything already classified keeps its class and code; everything else is
 	// internal and its detail stays in the store, not on the wire.
-	if code := errclass.Code(err); code != "" {
-		return errclass.ClassOf(err), code, "settings request failed"
+	if code != "" {
+		return class, code, "settings request failed"
 	}
-	return errclass.ClassOf(err), "policysettings.internal", "settings request failed"
+	return class, "policysettings.internal", "settings request failed"
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {

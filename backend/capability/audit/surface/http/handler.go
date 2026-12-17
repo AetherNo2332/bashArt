@@ -120,15 +120,27 @@ func (h *Handler) append(w http.ResponseWriter, r *http.Request, actor string) {
 	writeJSON(w, http.StatusCreated, map[string]string{"status": "recorded"})
 }
 
+// writeClassified maps a classified error onto its status code and a fixed,
+// redacted message. The validation detail stays server-side: an error message
+// may name columns, ids or other internals and is never echoed to the caller.
 func writeClassified(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, api.ErrInvalidEntry), errors.Is(err, api.ErrLimitOutOfRange):
-		writeError(w, http.StatusBadRequest, errclass.Code(err), err.Error())
+		writeError(w, http.StatusBadRequest, classifiedCode(err, "audit.invalid_request"), "audit request rejected")
 	case errors.Is(err, api.ErrStoreUnavailable):
-		writeError(w, http.StatusServiceUnavailable, "audit.unavailable", "audit store unavailable")
+		writeError(w, http.StatusServiceUnavailable, classifiedCode(err, "audit.unavailable"), "audit store unavailable")
 	default:
-		writeError(w, errclass.ClassOf(err).HTTPStatus(), errclass.Code(err), "audit request failed")
+		writeError(w, errclass.ClassOf(err).HTTPStatus(), classifiedCode(err, "audit.internal"), "audit request failed")
 	}
+}
+
+// classifiedCode keeps the stable code of a classified error and falls back to
+// the capability's own code when the error carries none.
+func classifiedCode(err error, fallback string) string {
+	if code := errclass.Code(err); code != "" {
+		return code
+	}
+	return fallback
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {

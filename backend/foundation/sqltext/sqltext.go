@@ -1,10 +1,12 @@
 // Package sqltext holds the pure SQL text vocabulary shared by capability
-// stores: the two supported dialects, portable placeholder rebinding and the
-// IN(...) placeholder list. It has no driver, no database/sql and no IO, so it
-// stays a neutral foundation protocol rather than a capability or adapter.
+// stores: the two supported dialects, portable placeholder rebinding, the
+// IN(...) placeholder list and the structured uniqueness-violation predicate.
+// It has no driver, no database/sql and no IO, so it stays a neutral foundation
+// protocol rather than a capability or adapter.
 package sqltext
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 )
@@ -58,4 +60,41 @@ func Placeholders(n int) string {
 		b.WriteByte('?')
 	}
 	return b.String()
+}
+
+// Driver result codes that mean "a uniqueness constraint was violated". The
+// values are the stable parts of the two drivers' public error contracts, not
+// text: PostgreSQL reports SQLSTATE 23505 (unique_violation); SQLite reports
+// the extended result codes for a UNIQUE index (2067) or a PRIMARY KEY (1555).
+const (
+	sqlStateUniqueViolation    = "23505"
+	sqliteConstraintUnique     = 2067
+	sqliteConstraintPrimaryKey = 1555
+)
+
+// IsUniqueViolation reports whether err is a database uniqueness violation.
+//
+// It recognises the drivers through their structured error interfaces
+// (pgconn.PgError.SQLState() string and modernc.org/sqlite's Error.Code() int),
+// including when the driver error is wrapped. Error text is never inspected:
+// a driver message is diagnostic prose, not a contract, and a non-unique
+// constraint (NOT NULL, CHECK, FOREIGN KEY) must not be reported as a conflict.
+// The predicate stays driver-import-free so the pure foundation package does
+// not pull either database driver into its dependency surface.
+func IsUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	var pgErr interface{ SQLState() string }
+	if errors.As(err, &pgErr) && pgErr.SQLState() == sqlStateUniqueViolation {
+		return true
+	}
+	var sqliteErr interface{ Code() int }
+	if errors.As(err, &sqliteErr) {
+		switch sqliteErr.Code() {
+		case sqliteConstraintUnique, sqliteConstraintPrimaryKey:
+			return true
+		}
+	}
+	return false
 }

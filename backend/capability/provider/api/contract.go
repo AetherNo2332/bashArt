@@ -1,6 +1,9 @@
-// Package api is the narrow contract of capability/provider. Its DTO aliases are
-// identical unnamed types to those in capability/protocol/api, so provider internal
-// packages can implement protocol.Adapter without importing another api package.
+// Package api is the narrow contract of capability/provider. It mirrors the
+// protocol DTO types from capability/protocol/api field-for-field as structurally
+// identical unnamed types. They cannot be type aliases to protocolapi: G2 forbids
+// a capability api/ package from importing another capability's api/ package.
+// Tests in the provider root package lock the mirror and the full RequestSpec
+// round-trip.
 package api
 
 import "context"

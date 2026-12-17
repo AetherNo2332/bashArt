@@ -1,6 +1,7 @@
 package main
 
 import (
+	"go/ast"
 	"strings"
 )
 
@@ -168,4 +169,285 @@ func internalLeak(importerRel, importedRel string) string {
 		return ""
 	}
 	return fmtStr(detailInternalLeak, importerRel, importedRel)
+}
+
+// --- G2-outbound -----------------------------------------------------------
+//
+// Hand-written URL validation is how the SSRF guard gets bypassed: parsing a
+// URL and looking at .Scheme/.User/.Hostname() in a capability or module
+// without ever calling foundation/outbound means the private/loopback/reserved
+// address checks never run. A package that imports foundation/outbound is
+// assumed to delegate its URL checking there. surface/http is excluded because
+// it parses inbound request URLs, not outbound targets.
+
+const (
+	ruleOutbound = "G2-outbound"
+	ruleRedact   = "G2-redact"
+
+	detailOutbound = "%s calls url.%s and inspects .%s without importing foundation/outbound: outbound URL checks must go through foundation/outbound"
+	detailRedact   = "regexp.%s pattern contains sensitive word %q: redaction must go through foundation/redact instead of a second hand-written word list"
+)
+
+var sensitiveRegexWords = []string{
+	"bearer", "api_key", "client_secret", "secret_key", "api_secret", "session_token", "id_token", "password",
+}
+
+func g2Outbound(p *Project) []Finding {
+	outboundPath := p.Module + "/foundation/outbound"
+	var out []Finding
+	for _, pkg := range p.Packages {
+		if ClassOf(pkg.Rel) != ClassCapability && ClassOf(pkg.Rel) != ClassModules {
+			continue
+		}
+		if packageImportsPath(pkg, outboundPath) {
+			continue
+		}
+		for _, sf := range pkg.Files { // production files only
+			if inHTTPSurface(sf.Rel) {
+				continue
+			}
+			alias := aliasPath(sf)
+			for _, d := range sf.AST.Decls {
+				fd, ok := d.(*ast.FuncDecl)
+				if !ok || fd.Body == nil {
+					continue
+				}
+				parse, access, line := urlInspection(sf, fd.Body, alias)
+				if parse == "" || access == "" {
+					continue
+				}
+				// A URL builder rewrites the parsed *url.URL's fields and then
+				// stringifies it; that is construction, not an SSRF/URL
+				// validation decision, so it is not reported. A validator only
+				// reads .Scheme/.User/.Hostname() to accept or reject.
+				if urlConstruction(fd.Body, alias) {
+					continue
+				}
+				out = append(out, Finding{Rule: ruleOutbound, Path: sf.Rel, Line: line,
+					Detail: fmtStr(detailOutbound, fd.Name.Name, parse, access)})
+			}
+		}
+	}
+	return out
+}
+
+// urlConstruction reports the URL-builder shape: the value returned by
+// net/url.Parse/ParseRequestURI is mutated field-by-field (Path, RawQuery,
+// Fragment, ...) and then stringified (u.String()) or returned. A validator
+// never rewrites and prints the parsed URL, so this pure AST shape separates
+// "build a URL" (joinURL) from "check a URL" (validateBaseURL) without naming
+// any file, package or function.
+func urlConstruction(body *ast.BlockStmt, alias map[string]string) bool {
+	parsed := map[string]bool{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			for i, rhs := range s.Rhs {
+				if !isURLParseCall(rhs, alias) {
+					continue
+				}
+				target := 0
+				if len(s.Lhs) == len(s.Rhs) {
+					target = i
+				}
+				if target < len(s.Lhs) {
+					if id, ok := s.Lhs[target].(*ast.Ident); ok && id.Name != "_" {
+						parsed[id.Name] = true
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			for i, value := range s.Values {
+				if !isURLParseCall(value, alias) {
+					continue
+				}
+				if i < len(s.Names) && s.Names[i].Name != "_" {
+					parsed[s.Names[i].Name] = true
+				}
+			}
+		}
+		return true
+	})
+	if len(parsed) == 0 {
+		return false
+	}
+	mutated := map[string]bool{}
+	stringified := map[string]bool{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			for _, lhs := range s.Lhs {
+				sel, ok := lhs.(*ast.SelectorExpr)
+				if !ok {
+					continue
+				}
+				if id, ok := sel.X.(*ast.Ident); ok && parsed[id.Name] {
+					mutated[id.Name] = true
+				}
+			}
+		case *ast.CallExpr:
+			sel, ok := s.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "String" {
+				return true
+			}
+			if id, ok := sel.X.(*ast.Ident); ok && parsed[id.Name] {
+				stringified[id.Name] = true
+			}
+		case *ast.ReturnStmt:
+			for _, result := range s.Results {
+				if id, ok := result.(*ast.Ident); ok && parsed[id.Name] {
+					stringified[id.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	for name := range parsed {
+		if mutated[name] && stringified[name] {
+			return true
+		}
+	}
+	return false
+}
+
+func isURLParseCall(expr ast.Expr, alias map[string]string) bool {
+	call, ok := unparenExpr(expr).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok || alias[id.Name] != "net/url" {
+		return false
+	}
+	return sel.Sel.Name == "Parse" || sel.Sel.Name == "ParseRequestURI"
+}
+
+// urlInspection reports whether one function body both calls net/url.Parse or
+// ParseRequestURI and reads .Scheme / .User / .Hostname().
+func urlInspection(sf *SourceFile, body *ast.BlockStmt, alias map[string]string) (parse, access string, line int) {
+	ast.Inspect(body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || parse != "" {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		id, ok := sel.X.(*ast.Ident)
+		if !ok || alias[id.Name] != "net/url" {
+			return true
+		}
+		if sel.Sel.Name == "Parse" || sel.Sel.Name == "ParseRequestURI" {
+			parse = sel.Sel.Name
+		}
+		return true
+	})
+	if parse == "" {
+		return "", "", 0
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if access != "" {
+			return false
+		}
+		switch node := n.(type) {
+		case *ast.CallExpr:
+			sel, ok := node.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Hostname" {
+				return true
+			}
+			access, line = "Hostname()", lineOf(sf, sel)
+			return false
+		case *ast.SelectorExpr:
+			switch node.Sel.Name {
+			case "Scheme", "User":
+				access, line = node.Sel.Name, lineOf(sf, node)
+				return false
+			}
+		}
+		return true
+	})
+	return parse, access, line
+}
+
+func inHTTPSurface(rel string) bool {
+	domain := DomainRoot(rel)
+	if domain == "" {
+		return false
+	}
+	rest := strings.TrimPrefix(rel, domain)
+	return rest == "/surface/http" || strings.HasPrefix(rest, "/surface/http/")
+}
+
+func packageImportsPath(pkg *Package, importPath string) bool {
+	for _, sf := range pkg.Files {
+		for _, imp := range imports(sf) {
+			if imp.Path == importPath {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// --- G2-redact -------------------------------------------------------------
+//
+// A second hand-written credential-word regex is how fields such as
+// client_secret / secret_key / session_token / id_token get missed. Only
+// regexp.Compile / regexp.MustCompile constant arguments are inspected: struct
+// fields, log messages and ordinary string comparisons are not redaction
+// rules and are deliberately left alone.
+
+func g2Redact(p *Project) []Finding {
+	var out []Finding
+	for _, pkg := range p.Packages {
+		if ClassOf(pkg.Rel) != ClassCapability && ClassOf(pkg.Rel) != ClassModules {
+			continue
+		}
+		if strings.HasPrefix(pkg.Rel, "foundation/redact") {
+			continue
+		}
+		consts := packageStringConsts(pkg)
+		for _, sf := range pkg.Files { // production files only
+			alias := aliasPath(sf)
+			ast.Inspect(sf.AST, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				qualifier, ok := sel.X.(*ast.Ident)
+				if !ok || alias[qualifier.Name] != "regexp" {
+					return true
+				}
+				if sel.Sel.Name != "Compile" && sel.Sel.Name != "MustCompile" {
+					return true
+				}
+				if len(call.Args) == 0 {
+					return true
+				}
+				pattern, ok := evalConstString(call.Args[0], consts)
+				if !ok {
+					return true
+				}
+				lower := strings.ToLower(pattern)
+				for _, word := range sensitiveRegexWords {
+					if strings.Contains(lower, word) {
+						out = append(out, Finding{Rule: ruleRedact, Path: sf.Rel, Line: lineOf(sf, call),
+							Detail: fmtStr(detailRedact, sel.Sel.Name, word)})
+						break
+					}
+				}
+				return true
+			})
+		}
+	}
+	return out
 }

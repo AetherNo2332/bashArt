@@ -3,6 +3,7 @@ package logicalmodel
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -29,8 +30,8 @@ type Module struct {
 
 // New is the only constructor of capability/logicalmodel.
 func New(deps api.Deps) (*Module, error) {
-	if deps.Store == nil || deps.Audit == nil || deps.Now == nil || deps.NewID == nil {
-		return nil, fmt.Errorf("logicalmodel: Store, Audit, Now and NewID are required")
+	if deps.Store == nil || deps.Audit == nil || deps.Channels == nil || deps.Now == nil || deps.NewID == nil {
+		return nil, fmt.Errorf("logicalmodel: Store, Audit, Channels, Now and NewID are required")
 	}
 	groupSvc, err := group.New(group.Deps{})
 	if err != nil {
@@ -46,7 +47,7 @@ func New(deps api.Deps) (*Module, error) {
 	}
 	m := &Module{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID,
 		group: groupSvc, catalog: catalogSvc, attempts: attemptSvc}
-	routingSvc, err := routing.New(routing.Deps{Source: deps.Store, Policy: m.Policy})
+	routingSvc, err := routing.New(routing.Deps{Source: deps.Store, Channels: deps.Channels, Policy: m.Policy})
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +123,7 @@ func (m *Module) CreateModel(ctx context.Context, actor string, model api.Logica
 	}
 	if existing, err := m.store.ModelByCode(ctx, model.Code); err == nil && existing.ID != "" {
 		return api.LogicalModel{}, fmt.Errorf("%w: model code %q already exists", api.ErrConflict, model.Code)
-	} else if err != nil && err != api.ErrNotFound {
+	} else if err != nil && !errors.Is(err, api.ErrNotFound) {
 		return api.LogicalModel{}, err
 	}
 	if strings.TrimSpace(model.ID) == "" {
@@ -173,7 +174,7 @@ func (m *Module) UpdateModel(ctx context.Context, actor string, model api.Logica
 	}
 	if other, err := m.store.ModelByCode(ctx, model.Code); err == nil && other.ID != model.ID {
 		return api.LogicalModel{}, fmt.Errorf("%w: model code %q already exists", api.ErrConflict, model.Code)
-	} else if err != nil && err != api.ErrNotFound {
+	} else if err != nil && !errors.Is(err, api.ErrNotFound) {
 		return api.LogicalModel{}, err
 	}
 	model.CreatedAt = existing.CreatedAt
@@ -383,7 +384,7 @@ func (m *Module) Create(ctx context.Context, actor string, g api.UserGroup) (api
 	}
 	if _, err := m.store.Group(ctx, g.Code); err == nil {
 		return api.UserGroup{}, fmt.Errorf("%w: group code %q already exists", api.ErrConflict, g.Code)
-	} else if err != api.ErrGroupNotFound {
+	} else if !errors.Is(err, api.ErrGroupNotFound) {
 		return api.UserGroup{}, err
 	}
 	if err := m.validateGroup(g); err != nil {
@@ -492,7 +493,7 @@ func (m *Module) Policy(ctx context.Context, code string) (api.GroupPolicy, erro
 	}
 	g, err := m.store.Group(ctx, code)
 	if err != nil {
-		if err == api.ErrGroupNotFound {
+		if errors.Is(err, api.ErrGroupNotFound) {
 			return api.GroupPolicy{}, api.ErrGroupNotFound
 		}
 		return api.GroupPolicy{}, err

@@ -27,6 +27,10 @@ type refs interface {
 type rows interface {
 	Resource(ctx context.Context, userID, resourceID string) (api.Resource, error)
 	DeleteResourceRowThen(ctx context.Context, resourceID string, then func(tx.Tx) error) error
+	// SealResourceForDelete atomically claims the resource for physical
+	// deletion after re-checking the durable reference ledger and catalog.
+	// referenced=true means a live binding exists and the resource must stay.
+	SealResourceForDelete(ctx context.Context, userID, resourceID string, now time.Time) (sealed, referenced bool, err error)
 }
 
 // objects is the narrow physical-delete port.
@@ -132,6 +136,21 @@ func (t *T) Delete(ctx context.Context, userID string, resourceIDs []string) (ap
 	now := t.now()
 	result := api.DeleteResult{Referenced: referenced}
 	for _, resource := range targets {
+		// The reference decision and the delete claim are one atomic store
+		// step: a binding acquired after arbitrate makes the seal return
+		// referenced, so the object is never touched.
+		sealed, referencedNow, sealErr := t.rows.SealResourceForDelete(ctx, userID, resource.ID, now)
+		if sealErr != nil {
+			return result, internal.StoreError(sealErr)
+		}
+		if referencedNow {
+			result.Referenced = append(result.Referenced, resource.ID)
+			continue
+		}
+		if !sealed {
+			// The row vanished or another deleter owns it; nothing to delete.
+			continue
+		}
 		if err := t.objects.Delete(ctx, resource.ObjectKey); err != nil {
 			if jobErr := t.jobs.FailDeletionJob(ctx, t.failedJob(resource, 1, now, err)); jobErr != nil {
 				return result, internal.StoreError(jobErr)
@@ -195,6 +214,28 @@ func (t *T) RetryDue(ctx context.Context, owner string, limit int) (int, error) 
 				fmt.Errorf("%w: resource %s is referenced", api.ErrReferenced, job.ResourceID)); jobErr != nil {
 				return retried, internal.StoreError(jobErr)
 			}
+			continue
+		}
+		sealed, referencedNow, sealErr := t.rows.SealResourceForDelete(ctx, job.UserID, job.ResourceID, now)
+		if sealErr != nil {
+			if jobErr := t.recordFailedAttempt(ctx, job, attempts, now, sealErr); jobErr != nil {
+				return retried, internal.StoreError(jobErr)
+			}
+			continue
+		}
+		if referencedNow {
+			if jobErr := t.recordFailedAttempt(ctx, job, attempts, now,
+				fmt.Errorf("%w: resource %s is referenced", api.ErrReferenced, job.ResourceID)); jobErr != nil {
+				return retried, internal.StoreError(jobErr)
+			}
+			continue
+		}
+		if !sealed {
+			// The row is gone; the retry has nothing left to delete.
+			if err := t.jobs.DoneDeletionJob(ctx, job.ResourceID); err != nil {
+				return retried, internal.StoreError(err)
+			}
+			retried++
 			continue
 		}
 		if err := t.objects.Delete(ctx, job.ObjectKey); err != nil {

@@ -1,0 +1,512 @@
+package assembly
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"bashart/backend/capability/agentgateway"
+	"bashart/backend/capability/agentgateway/operations"
+	identityapi "bashart/backend/capability/identity/api"
+	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
+	"bashart/backend/foundation/toolapi"
+	route "bashart/backend/foundation/toolcatalog"
+	agentcontextapi "bashart/backend/foundation/turncontext"
+)
+
+// Default limits and the frozen default Agent definition identity returned by
+// the platform profile endpoint. These mirror the server-owned defaults the
+// old Go path froze into every run; Node may only shrink the returned set and
+// can never raise a platform ceiling through the request.
+const (
+	agentWorkerDefaultMaxSteps            = 12
+	agentWorkerDefaultMaxTokensPerStep    = 4096
+	agentWorkerDefaultMaxCostMicrocredits = int64(50_000)
+	agentWorkerDefaultContextWindow       = 131_072
+	agentWorkerDefaultDefinitionID        = "platform.agent"
+	agentWorkerDefaultDefinitionVersion   = 1
+
+	agentWorkerMaxProfileBodyBytes    = 64 << 10
+	agentWorkerMaxInvokeBodyBytes     = 2 << 20
+	agentWorkerMaxResultBodyBytes     = 64 << 10
+	agentWorkerMaxContextBodyBytes    = 256 << 10
+	agentWorkerMaxContextSelections   = 64
+	agentWorkerMaxRunIDLength         = 256
+	agentWorkerMaxOperationIDLength   = 512
+	agentWorkerMaxIdemKeyLength       = 256
+	agentWorkerMaxToolNameLength      = 128
+	agentWorkerMaxScopeIDLength       = 512
+	agentWorkerMaxWorkerIDLength      = 256
+	agentWorkerMaxSelectionIDLength   = 256
+	agentWorkerMaxSelectionKindLength = 64
+	agentWorkerMaxSelectionRefLength  = 1024
+)
+
+// AgentWorkerModelCatalog is the read-only logical-model directory needed by
+// the profile endpoint. *logicalmodel.Module satisfies it.
+type AgentWorkerModelCatalog interface {
+	Models(ctx context.Context, includeArchived bool) ([]logicalmodelapi.LogicalModel, error)
+}
+
+// AgentWorkerOwnerDirectory is the trusted Identity seam used by the platform
+// endpoints: live owner status and the fail-closed target authorization.
+// *identity.Module satisfies it.
+type AgentWorkerOwnerDirectory interface {
+	TaskPrincipal(ctx context.Context, userID string) (identityapi.Principal, error)
+	Authorize(ctx context.Context, principal identityapi.Principal, request identityapi.AccessRequest) error
+}
+
+// AgentWorkerLimits are the policy ceilings returned in the platform profile.
+// Node owns its static default profile; it can only narrow these limits.
+type AgentWorkerLimits struct {
+	MaxSteps            int   `json:"max_steps"`
+	MaxTokensPerStep    int   `json:"max_tokens_per_step"`
+	MaxCostMicrocredits int64 `json:"max_cost_microcredits"`
+	ContextWindow       int   `json:"context_window"`
+}
+
+// AgentWorkerPlatformDeps is the closed dependency statement of the v1
+// platform endpoints owned by B06: /profile, /tools/invoke, /tools/result and
+// /context/fetch. Keys and tokens are passed in by the composition root and
+// are never logged or returned.
+type AgentWorkerPlatformDeps struct {
+	ServiceToken  string
+	DelegationKey string
+	ApprovalKey   string
+	Now           func() time.Time
+	// ClockSkew is used as given when verifying delegations; zero disables the
+	// skew allowance. AgentWorkerWiringConfigFromEnv supplies
+	// agentgateway.DefaultClockSkew when the environment leaves it unset.
+	ClockSkew time.Duration
+
+	Catalog          *route.T
+	Models           AgentWorkerModelCatalog
+	Owners           AgentWorkerOwnerDirectory
+	ContextProviders []agentcontextapi.Provider
+	Journal          *operations.T
+	VerifyControl    AgentWorkerVerifyControl
+
+	Limits            AgentWorkerLimits
+	DefinitionID      string
+	DefinitionVersion int
+}
+
+// AgentWorkerPlatform serves the Node -> Go platform v1 endpoints. It is a
+// per-process value with immutable dependencies; every request re-authenticates
+// the service token, the user delegation and the live owner/target state.
+type AgentWorkerPlatform struct {
+	serviceToken      string
+	delegationKey     []byte
+	approvalKey       []byte
+	now               func() time.Time
+	skew              time.Duration
+	catalog           *route.T
+	models            AgentWorkerModelCatalog
+	owners            AgentWorkerOwnerDirectory
+	contextProviders  []agentcontextapi.Provider
+	journal           *operations.T
+	verifyControl     AgentWorkerVerifyControl
+	limits            AgentWorkerLimits
+	definitionID      string
+	definitionVersion int
+}
+
+// NewAgentWorkerPlatform validates the complete dependency statement and
+// returns the platform handler. Missing security inputs fail closed at
+// construction; optional limits fall back to the server defaults.
+func NewAgentWorkerPlatform(deps AgentWorkerPlatformDeps) (*AgentWorkerPlatform, error) {
+	if strings.TrimSpace(deps.ServiceToken) == "" {
+		return nil, errors.New("assembly: agent worker platform service token is required")
+	}
+	if deps.DelegationKey == "" {
+		return nil, errors.New("assembly: agent worker platform delegation key is required")
+	}
+	if deps.ApprovalKey == "" {
+		return nil, errors.New("assembly: agent worker platform approval key is required")
+	}
+	if deps.Catalog == nil {
+		return nil, errors.New("assembly: agent worker platform tool catalog is required")
+	}
+	if deps.Models == nil {
+		return nil, errors.New("assembly: agent worker platform model catalog is required")
+	}
+	if deps.Owners == nil {
+		return nil, errors.New("assembly: agent worker platform owner directory is required")
+	}
+	if deps.Journal == nil {
+		return nil, errors.New("assembly: agent worker platform operation journal is required")
+	}
+	if deps.VerifyControl == nil {
+		return nil, errors.New("assembly: agent worker platform control verifier is required")
+	}
+	now := deps.Now
+	if now == nil {
+		now = time.Now
+	}
+	skew := deps.ClockSkew
+	if skew < 0 {
+		return nil, errors.New("assembly: agent worker platform clock skew must not be negative")
+	}
+	limits := deps.Limits
+	if limits.MaxSteps <= 0 {
+		limits.MaxSteps = agentWorkerDefaultMaxSteps
+	}
+	if limits.MaxTokensPerStep <= 0 {
+		limits.MaxTokensPerStep = agentWorkerDefaultMaxTokensPerStep
+	}
+	if limits.MaxCostMicrocredits <= 0 {
+		limits.MaxCostMicrocredits = agentWorkerDefaultMaxCostMicrocredits
+	}
+	if limits.ContextWindow <= 0 {
+		limits.ContextWindow = agentWorkerDefaultContextWindow
+	}
+	definitionID := strings.TrimSpace(deps.DefinitionID)
+	if definitionID == "" {
+		definitionID = agentWorkerDefaultDefinitionID
+	}
+	definitionVersion := deps.DefinitionVersion
+	if definitionVersion <= 0 {
+		definitionVersion = agentWorkerDefaultDefinitionVersion
+	}
+	return &AgentWorkerPlatform{
+		serviceToken:  deps.ServiceToken,
+		delegationKey: append([]byte(nil), []byte(deps.DelegationKey)...),
+		approvalKey:   append([]byte(nil), []byte(deps.ApprovalKey)...),
+		now:           now, skew: skew,
+		catalog:           deps.Catalog,
+		models:            deps.Models,
+		owners:            deps.Owners,
+		contextProviders:  append([]agentcontextapi.Provider(nil), deps.ContextProviders...),
+		journal:           deps.Journal,
+		verifyControl:     deps.VerifyControl,
+		limits:            limits,
+		definitionID:      definitionID,
+		definitionVersion: definitionVersion,
+	}, nil
+}
+
+// Register mounts this handler's exact platform v1 routes on the mux. Each
+// route is registered individually so another owner can add sibling platform
+// endpoints on the same base without a pattern conflict.
+func (h *AgentWorkerPlatform) Register(mux *http.ServeMux) {
+	if h == nil || mux == nil {
+		return
+	}
+	for _, path := range []string{
+		agentgateway.PlatformBasePath + "/profile",
+		agentgateway.PlatformBasePath + "/tools/invoke",
+		agentgateway.PlatformBasePath + "/tools/result",
+		agentgateway.PlatformBasePath + "/context/fetch",
+	} {
+		mux.Handle(path, h)
+	}
+}
+
+// ServeHTTP dispatches the four v1 platform endpoints. Every non-2xx response
+// uses the frozen platform error envelope; no credential, key or provider prose
+// is written to the response.
+func (h *AgentWorkerPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h == nil {
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "agent worker platform is not wired", false))
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
+		return
+	}
+	switch r.URL.Path {
+	case agentgateway.PlatformBasePath + "/profile":
+		h.serveAgentWorkerProfile(w, r)
+	case agentgateway.PlatformBasePath + "/tools/invoke":
+		h.serveAgentWorkerToolInvoke(w, r)
+	case agentgateway.PlatformBasePath + "/tools/result":
+		h.serveAgentWorkerToolResult(w, r)
+	case agentgateway.PlatformBasePath + "/context/fetch":
+		h.serveAgentWorkerContextFetch(w, r)
+	default:
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusNotFound, "not_found", "unknown platform endpoint", false))
+	}
+}
+
+// authenticate validates the shared service identity, contract version and
+// required user delegation. A service token never replaces delegation here.
+func (h *AgentWorkerPlatform) authenticate(r *http.Request) (agentgateway.DelegationClaims, error) {
+	claims, err := agentgateway.VerifyPlatformAuth(r, h.serviceToken, h.delegationKey, h.now(), h.skew, false)
+	if err != nil {
+		return agentgateway.DelegationClaims{}, err
+	}
+	return claims, nil
+}
+
+// agentWorkerScopeRef is the trusted scope target carried by platform calls.
+type agentWorkerScopeRef struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+}
+
+// agentWorkerModelView is one allowed text model in the profile response.
+type agentWorkerModelView struct {
+	ID            string `json:"id"`
+	Capability    string `json:"capability"`
+	ContextWindow int    `json:"context_window"`
+}
+
+// agentWorkerToolView projects a live catalog spec into the profile response.
+// The toolapi.Spec has no description field, so description stays empty; the
+// name/version/schema/write/approval/cost fields match the offline export.
+type agentWorkerToolView struct {
+	Name         string           `json:"name"`
+	Version      int              `json:"version"`
+	Description  string           `json:"description"`
+	InputSchema  json.RawMessage  `json:"input_schema"`
+	OutputSchema json.RawMessage  `json:"output_schema"`
+	Write        bool             `json:"write"`
+	Approval     string           `json:"approval"`
+	Cost         toolapi.CostHint `json:"cost"`
+	Surfaces     []string         `json:"surfaces"`
+	Scopes       []string         `json:"scopes"`
+}
+
+type agentWorkerProfileResponse struct {
+	OwnerActive  bool                   `json:"owner_active"`
+	ScopeEnabled bool                   `json:"scope_enabled"`
+	Models       []agentWorkerModelView `json:"models"`
+	Limits       AgentWorkerLimits      `json:"limits"`
+	Tools        []agentWorkerToolView  `json:"tools"`
+}
+
+type agentWorkerProfileRequest struct {
+	OwnerUserID string               `json:"owner_user_id"`
+	Scope       *agentWorkerScopeRef `json:"scope"`
+}
+
+// agentWorkerScopeEnabled is the closed list of scope types with a live
+// business tool/context provider on this platform.
+func agentWorkerScopeEnabled(scopeType string) bool {
+	switch scopeType {
+	case "asset", "drama", "drama_episode":
+		return true
+	}
+	return false
+}
+
+// agentWorkerToolScopeMatches preserves the old authorized catalog rule: a
+// tool with no declared scope is a cross-scope capability; a drama work-scoped
+// tool also applies to drama_episode runs.
+func agentWorkerToolScopeMatches(toolScopes []string, scopeType string) bool {
+	if len(toolScopes) == 0 {
+		return true
+	}
+	for _, scope := range toolScopes {
+		if scope == scopeType || (scopeType == "drama_episode" && scope == "drama") {
+			return true
+		}
+	}
+	return false
+}
+
+// agentWorkerEffectiveScopes reports the scope types a tool is allowed under
+// for this profile response. A cross-scope tool (no declared scopes) is
+// reported as scoped to the requested effective scope; a drama work-scoped
+// tool also reports drama_episode because the old rule lets it run in episode
+// runs. The returned list always contains the requested scope type, so Node can
+// check membership without re-deriving the old inheritance rule, and the set
+// of tools disclosed is unchanged.
+func agentWorkerEffectiveScopes(declared []string, scopeType string) []string {
+	if len(declared) == 0 {
+		return []string{scopeType}
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(declared)+1)
+	for _, scope := range declared {
+		scope = strings.TrimSpace(scope)
+		if scope == "" || seen[scope] {
+			continue
+		}
+		seen[scope] = true
+		out = append(out, scope)
+		if scope == "drama" && !seen["drama_episode"] {
+			seen["drama_episode"] = true
+			out = append(out, "drama_episode")
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// agentWorkerEffectiveSurfaces defaults an undeclared surface list to the only
+// surface the old catalog served: the agent surface.
+func agentWorkerEffectiveSurfaces(declared []string) []string {
+	if len(declared) == 0 {
+		return []string{"agent"}
+	}
+	out := make([]string, 0, len(declared))
+	for _, surface := range declared {
+		if trimmed := strings.TrimSpace(surface); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"agent"}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func agentWorkerToolViewFromSpec(spec toolapi.Spec, scopeType string) agentWorkerToolView {
+	view := agentWorkerToolView{
+		Name:         string(spec.Name),
+		Version:      spec.Version,
+		Description:  "",
+		Write:        spec.Write,
+		Approval:     spec.Approval.String(),
+		Cost:         spec.Cost,
+		Surfaces:     agentWorkerEffectiveSurfaces(spec.Surfaces),
+		Scopes:       agentWorkerEffectiveScopes(spec.Scopes, scopeType),
+		InputSchema:  append(json.RawMessage(nil), spec.InputSchema...),
+		OutputSchema: append(json.RawMessage(nil), spec.OutputSchema...),
+	}
+	return view
+}
+
+func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *http.Request) {
+	claims, err := h.authenticate(r)
+	if err != nil {
+		agentgateway.WritePlatformError(w, err)
+		return
+	}
+	var req agentWorkerProfileRequest
+	if err := agentWorkerDecodeJSON(r, agentWorkerMaxProfileBodyBytes, &req); err != nil {
+		agentgateway.WritePlatformError(w, err)
+		return
+	}
+	owner := strings.TrimSpace(req.OwnerUserID)
+	if owner == "" {
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "owner_user_id is required", false))
+		return
+	}
+	if err := agentgateway.RequireDelegatedOwner(claims, owner); err != nil {
+		agentgateway.WritePlatformError(w, err)
+		return
+	}
+	if req.Scope == nil || strings.TrimSpace(req.Scope.Type) == "" {
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "scope.type is required", false))
+		return
+	}
+	scope := agentWorkerScopeRef{Type: strings.TrimSpace(req.Scope.Type), ID: strings.TrimSpace(req.Scope.ID)}
+	if scope.ID == "" || len(scope.ID) > agentWorkerMaxScopeIDLength {
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "scope.id is required", false))
+		return
+	}
+
+	principal, err := h.owners.TaskPrincipal(r.Context(), owner)
+	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		if errors.Is(err, identityapi.ErrDenied) || errors.Is(err, identityapi.ErrUnauthenticated) {
+			agentgateway.WritePlatformJSON(w, http.StatusOK, h.agentWorkerInactiveProfile())
+			return
+		}
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "owner directory is unavailable", true))
+		return
+	}
+	if principal.Status != "active" || principal.UserID != owner {
+		agentgateway.WritePlatformJSON(w, http.StatusOK, h.agentWorkerInactiveProfile())
+		return
+	}
+
+	allModels, err := h.models.Models(r.Context(), false)
+	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "model catalog is unavailable", true))
+		return
+	}
+	eligible := make([]logicalmodelapi.LogicalModel, 0, len(allModels))
+	for _, model := range allModels {
+		if model.Enabled && strings.EqualFold(strings.TrimSpace(model.Capability), "text") && strings.TrimSpace(model.Code) != "" {
+			eligible = append(eligible, model)
+		}
+	}
+	sort.SliceStable(eligible, func(i, j int) bool {
+		if eligible[i].Code != eligible[j].Code {
+			return eligible[i].Code < eligible[j].Code
+		}
+		return eligible[i].ID < eligible[j].ID
+	})
+	models := make([]agentWorkerModelView, 0, len(eligible))
+	seenCodes := make(map[string]bool, len(eligible))
+	for _, model := range eligible {
+		// Node selects a model by its logical code; two revisions sharing a
+		// code must not produce duplicate ids in the allowed list.
+		if seenCodes[model.Code] {
+			continue
+		}
+		seenCodes[model.Code] = true
+		models = append(models, agentWorkerModelView{
+			ID: model.Code, Capability: "text", ContextWindow: h.limits.ContextWindow,
+		})
+	}
+
+	scopeEnabled := agentWorkerScopeEnabled(scope.Type)
+	tools := make([]agentWorkerToolView, 0)
+	if scopeEnabled && h.catalog != nil {
+		for _, spec := range h.catalog.Catalog() {
+			if !agentWorkerToolScopeMatches(spec.Scopes, scope.Type) {
+				continue
+			}
+			tools = append(tools, agentWorkerToolViewFromSpec(spec, scope.Type))
+		}
+		sort.SliceStable(tools, func(i, j int) bool {
+			if tools[i].Name != tools[j].Name {
+				return tools[i].Name < tools[j].Name
+			}
+			return tools[i].Version < tools[j].Version
+		})
+	}
+	agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerProfileResponse{
+		OwnerActive: true, ScopeEnabled: scopeEnabled, Models: models,
+		Limits: h.limits, Tools: tools,
+	})
+}
+
+func (h *AgentWorkerPlatform) agentWorkerInactiveProfile() agentWorkerProfileResponse {
+	return agentWorkerProfileResponse{
+		OwnerActive: false, ScopeEnabled: false,
+		Models: []agentWorkerModelView{}, Limits: h.limits, Tools: []agentWorkerToolView{},
+	}
+}
+
+// agentWorkerDecodeJSON reads one bounded strict JSON body: unknown fields and
+// trailing values are rejected so a client cannot smuggle an alternate shape.
+func agentWorkerDecodeJSON(r *http.Request, maxBytes int64, dst any) error {
+	if r == nil || r.Body == nil {
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is required", false)
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
+	if err != nil {
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body could not be read", false)
+	}
+	if int64(len(body)) > maxBytes {
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is too large", false)
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is invalid", false)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body has trailing content", false)
+	}
+	return nil
+}

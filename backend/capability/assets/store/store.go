@@ -9,6 +9,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/assets/api"
@@ -77,6 +79,15 @@ func (s *S) exec(ctx context.Context, statement string, args ...any) (int64, err
 
 func (s *S) rows(ctx context.Context, statement string, args ...any) (Rows, error) {
 	return s.db.Query(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
+}
+
+// forUpdate gates the row lock clause on PostgreSQL; SQLite has no row locks
+// and single-writer transactions serialize there.
+func (s *S) forUpdate() string {
+	if s.dialect == Postgres {
+		return " FOR UPDATE"
+	}
+	return ""
 }
 
 func (s *S) txExec(ctx context.Context, tx tx.Tx, statement string, args ...any) (int64, error) {
@@ -353,7 +364,7 @@ func (s *S) LocalOffloadBytes(ctx context.Context) (int64, error) {
 // CatalogReferenced reports whether any asset version or representation still
 // points at the resource.
 func (s *S) CatalogReferenced(ctx context.Context, resourceID string) (bool, error) {
-	rows, err := s.rows(ctx, catalogReferencedSQL, resourceID, resourceID)
+	rows, err := s.rows(ctx, catalogReferencedSQL, resourceID, resourceID, resourceID)
 	if err != nil {
 		return false, err
 	}
@@ -369,6 +380,159 @@ func (s *S) CatalogReferenced(ctx context.Context, resourceID string) (bool, err
 		return false, err
 	}
 	return count > 0, nil
+}
+
+// AcquireAssetReference records one durable consumer binding for a resource.
+// Inside one transaction it locks the resource row, refuses a missing/foreign
+// or already sealed resource, then inserts the owner-scoped ledger row. A
+// replay with the same target is idempotent; the same ref_id pointing at a
+// different target is refused.
+func (s *S) AcquireAssetReference(ctx context.Context, ownerUserID, refID, resourceID, kind, assetID, versionID string) error {
+	return s.db.Atomic(ctx, func(txn tx.Tx) error {
+		rows, err := s.txRows(ctx, txn, selectDeleteSealSQL+s.forUpdate(), resourceID)
+		if err != nil {
+			return err
+		}
+		if !rows.Next() {
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			_ = rows.Close()
+			return api.ErrNotFound
+		}
+		var owner, sealedAt string
+		if err := rows.Scan(&owner, &sealedAt); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if owner != ownerUserID {
+			return api.ErrNotFound
+		}
+		if strings.TrimSpace(sealedAt) != "" {
+			return fmt.Errorf("%w: resource %s is sealed for deletion", api.ErrReferenced, resourceID)
+		}
+		affected, err := s.txExec(ctx, txn, insertAssetReferenceSQL,
+			refID, ownerUserID, resourceID, kind, assetID, versionID, query.Timestamp(s.now()))
+		if err != nil {
+			return err
+		}
+		if affected > 0 {
+			return nil
+		}
+		existing, err := s.txRows(ctx, txn, selectAssetReferenceSQL, ownerUserID, refID)
+		if err != nil {
+			return err
+		}
+		defer existing.Close()
+		if !existing.Next() {
+			if err := existing.Err(); err != nil {
+				return err
+			}
+			return api.ErrStoreUnavailable
+		}
+		var existingResource, existingKind, existingAsset, existingVersion string
+		if err := existing.Scan(&existingResource, &existingKind, &existingAsset, &existingVersion); err != nil {
+			return err
+		}
+		if existingResource != resourceID || existingKind != kind || existingAsset != assetID || existingVersion != versionID {
+			return fmt.Errorf("%w: asset reference %q already points at another target", api.ErrInvalidInput, refID)
+		}
+		return nil
+	})
+}
+
+// ReleaseAssetReference removes exactly one owner-scoped binding. It never
+// removes a resource and never another binding; a missing row is a no-op.
+func (s *S) ReleaseAssetReference(ctx context.Context, ownerUserID, refID string) error {
+	if _, err := s.exec(ctx, releaseAssetReferenceSQL, ownerUserID, refID); err != nil {
+		return err
+	}
+	return nil
+}
+
+// SealResourceForDelete atomically claims a resource for physical deletion.
+// It locks the resource row, refuses when a durable ledger or catalog binding
+// still points at the resource, and otherwise writes delete_sealed_at so a
+// concurrent AcquireAssetReference sees the sealed row and fails. A resource
+// already sealed by an earlier attempt stays sealed (retry may continue).
+func (s *S) SealResourceForDelete(ctx context.Context, userID, resourceID string, now time.Time) (bool, bool, error) {
+	sealed, referenced := false, false
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		rows, err := s.txRows(ctx, txn, selectDeleteSealSQL+s.forUpdate(), resourceID)
+		if err != nil {
+			return err
+		}
+		if !rows.Next() {
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			_ = rows.Close()
+			return nil
+		}
+		var owner, sealedAt string
+		if err := rows.Scan(&owner, &sealedAt); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if owner != userID {
+			return nil
+		}
+		if strings.TrimSpace(sealedAt) != "" {
+			sealed = true
+			return nil
+		}
+		countRows, err := s.txRows(ctx, txn, referenceCountForResourceSQL, resourceID, resourceID, resourceID)
+		if err != nil {
+			return err
+		}
+		var count int
+		if countRows.Next() {
+			if err := countRows.Scan(&count); err != nil {
+				_ = countRows.Close()
+				return err
+			}
+		}
+		if err := countRows.Err(); err != nil {
+			_ = countRows.Close()
+			return err
+		}
+		if err := countRows.Close(); err != nil {
+			return err
+		}
+		if count > 0 {
+			referenced = true
+			return nil
+		}
+		ts := query.Timestamp(now)
+		affected, err := s.txExec(ctx, txn, sealResourceForDeleteSQL, ts, ts, resourceID)
+		if err != nil {
+			return err
+		}
+		if affected > 0 {
+			sealed = true
+		}
+		return nil
+	})
+	if err != nil {
+		return false, false, err
+	}
+	return sealed, referenced, nil
 }
 
 // boolInt stores a boolean verdict as the portable 0/1 integer column value
@@ -636,6 +800,12 @@ func (s *S) AssetVersion(ctx context.Context, assetID string, version int32) (ap
 // AssetVersionByID reads one version by its own identity.
 func (s *S) AssetVersionByID(ctx context.Context, versionID string) (api.AssetVersion, error) {
 	return s.oneAssetVersion(ctx, selectAssetVersionByIDSQL, versionID)
+}
+
+// AssetVersionByResource returns the earliest owner-scoped version linking one
+// stored resource. A foreign owner is indistinguishable from no version.
+func (s *S) AssetVersionByResource(ctx context.Context, ownerUserID, resourceID string) (api.AssetVersion, error) {
+	return s.oneAssetVersion(ctx, selectAssetVersionByResourceSQL, resourceID, ownerUserID)
 }
 
 func (s *S) oneAssetVersion(ctx context.Context, statement string, args ...any) (api.AssetVersion, error) {

@@ -481,25 +481,70 @@ func TestSettleUsage_RejectsNegativeAndUnknownInputs(t *testing.T) {
 }
 
 // TestNormalizeBillingModeAndMultiplier pins the reserve defaults: empty mode
-// is token and a zero multiplier is 1.0x.
+// is token, a zero multiplier is 1.0x, and the mode spelling rules and the
+// multiplier ceiling are the pricing facade's shared ones.
 func TestNormalizeBillingModeAndMultiplier(t *testing.T) {
-	for in, want := range map[string]string{"": BillingModeToken, "token": BillingModeToken, "per_second": BillingModePerSecond, "fixed": BillingModeFixed} {
-		got, err := NormalizeBillingMode(in)
-		if err != nil || got != want {
-			t.Errorf("NormalizeBillingMode(%q) = %q, %v; want %q", in, got, err, want)
+	modes := []struct {
+		in   string
+		want string
+	}{
+		{"", BillingModeToken},
+		{"token", BillingModeToken},
+		{" TOKEN ", BillingModeToken},
+		{"per_second", BillingModePerSecond},
+		{" Per_Second ", BillingModePerSecond},
+		{"fixed", BillingModeFixed},
+		{" FIXED ", BillingModeFixed},
+		// The legacy quote alias canonicalizes to fixed before storage, so a
+		// quote's canonical mode and the stored order agree.
+		{"fixed_request", BillingModeFixed},
+		{"  FIXED_REQUEST ", BillingModeFixed},
+	}
+	for _, tc := range modes {
+		got, err := NormalizeBillingMode(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("NormalizeBillingMode(%q) = %q, %v; want %q", tc.in, got, err, tc.want)
 		}
 	}
 	if _, err := NormalizeBillingMode("bogus"); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("bogus billing mode err = %v, want ErrInvalidRequest", err)
 	}
-	if got, err := NormalizeMultiplier(0); err != nil || got != 10000 {
-		t.Fatalf("NormalizeMultiplier(0) = %d, %v; want 10000", got, err)
+
+	multipliers := []struct {
+		in      int64
+		want    int64
+		wantErr bool
+	}{
+		{0, 10_000, false},
+		{1, 1, false},
+		{12_000, 12_000, false},
+		{1 << 40, 1 << 40, false},
+		{1<<40 + 1, 0, true},
+		{math.MaxInt64, 0, true},
+		{-1, 0, true},
 	}
-	if got, err := NormalizeMultiplier(12000); err != nil || got != 12000 {
-		t.Fatalf("NormalizeMultiplier(12000) = %d, %v; want 12000", got, err)
+	for _, tc := range multipliers {
+		got, err := NormalizeMultiplier(tc.in)
+		if tc.wantErr {
+			if !errors.Is(err, api.ErrInvalidRequest) {
+				t.Errorf("NormalizeMultiplier(%d) err = %v, want ErrInvalidRequest", tc.in, err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("NormalizeMultiplier(%d) = %d, %v; want %d", tc.in, got, err, tc.want)
+		}
 	}
-	if _, err := NormalizeMultiplier(-1); !errors.Is(err, api.ErrInvalidRequest) {
-		t.Fatalf("negative multiplier err = %v, want ErrInvalidRequest", err)
+
+	// A stored snapshot above the shared ceiling is refused before a settle
+	// formula can multiply money by it.
+	over := api.Order{BillingMode: BillingModeFixed, MultiplierBPS: 1<<40 + 1}
+	if err := ValidateSnapshot(over); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("ValidateSnapshot(above ceiling) = %v, want ErrInvalidRequest", err)
+	}
+	atCeiling := api.Order{BillingMode: BillingModeFixed, MultiplierBPS: 1 << 40}
+	if err := ValidateSnapshot(atCeiling); err != nil {
+		t.Fatalf("ValidateSnapshot(at ceiling) = %v, want nil", err)
 	}
 }
 
@@ -695,5 +740,64 @@ func TestSettleUsage_NegativeSnapshotRejected(t *testing.T) {
 	order.OutputTokenPriceMicrocredits = bigOf(-1)
 	if _, err := PlanSettle(order, api.SettleRequest{OutputTokens: 10}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("negative snapshot err = %v, want ErrInvalidRequest", err)
+	}
+}
+
+// A token tier that measured usage consumed must carry a frozen price. A zero
+// tier price is a missing price and must fail closed instead of silently
+// billing that usage at zero.
+func TestSettleUsage_MissingTierPriceFailsClosed(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*api.Order)
+		req    api.SettleRequest
+	}{
+		{"input", func(o *api.Order) { o.InputTokenPriceMicrocredits = bigOf(0) }, api.SettleRequest{InputTokens: 10}},
+		{"output", func(o *api.Order) { o.OutputTokenPriceMicrocredits = bigOf(0) }, api.SettleRequest{OutputTokens: 10}},
+		{"cached", func(o *api.Order) { o.CachedTokenPriceMicrocredits = bigOf(0) }, api.SettleRequest{InputTokens: 20, CachedTokens: 10}},
+		{"cache_write", func(o *api.Order) { o.CacheWriteTokenPriceMicrocredits = bigOf(0) }, api.SettleRequest{InputTokens: 20, CacheWriteTokens: 10}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			order := textOrder()
+			tc.mutate(&order)
+			if _, err := PlanSettle(order, tc.req); !errors.Is(err, api.ErrInvalidRequest) {
+				t.Fatalf("missing %s price err = %v, want ErrInvalidRequest", tc.name, err)
+			}
+		})
+	}
+	// Video token billing is output-only by contract: its input tiers are not
+	// read, so a zero input-tier price is not a missing price there.
+	video := api.Order{
+		ID: "o-video", Capability: "video", BillingMode: BillingModeToken,
+		UsageAvailable: true, MultiplierBPS: 10000,
+	}
+	video.ReservedMicrocredits = bigOf(1000)
+	video.OutputTokenPriceMicrocredits = bigOf(5)
+	plan, err := PlanSettle(video, api.SettleRequest{InputTokens: 100, CachedTokens: 5, CacheWriteTokens: 5, OutputTokens: 10})
+	if err != nil || plan.Actual.Int64() != 50 {
+		t.Fatalf("video output-only plan = %+v err=%v", plan, err)
+	}
+}
+
+// A per_second order settled with no measured duration would bill zero seconds
+// and silently release the whole hold. Missing duration is not a zero second
+// usage.
+func TestSettleUsage_PerSecondRequiresPositiveDuration(t *testing.T) {
+	order := api.Order{
+		ID: "o-audio", Capability: "audio", BillingMode: BillingModePerSecond,
+		UsageAvailable: true, MultiplierBPS: 10000,
+	}
+	order.ReservedMicrocredits = bigOf(1000)
+	order.UnitPriceMicrocredits = bigOf(10)
+	if _, err := PlanSettle(order, api.SettleRequest{}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("zero duration err = %v, want ErrInvalidRequest", err)
+	}
+	if _, err := PlanSettle(order, api.SettleRequest{ActualDurationMillis: -1}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("negative duration err = %v, want ErrInvalidRequest", err)
+	}
+	plan, err := PlanSettle(order, api.SettleRequest{ActualDurationMillis: 1})
+	if err != nil || plan.Actual.Int64() != 10 {
+		t.Fatalf("one millisecond plan = %+v err=%v, want one billed second 10", plan, err)
 	}
 }

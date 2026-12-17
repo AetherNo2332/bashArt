@@ -7,16 +7,23 @@ import (
 	"bashart/backend/capability/logicalmodel/routing/internal"
 )
 
-// Source provides the raw enabled-route join rows.
+// Source provides the logicalmodel-owned route rows before channel facts.
 type Source interface {
 	Candidates(ctx context.Context, modelID string) ([]api.RouteCandidate, error)
+}
+
+// Channels is the read-only port supplying channel access facts for a route's
+// channel model. ErrNotFound means the route's channel model is not available.
+type Channels interface {
+	ChannelAccess(ctx context.Context, channelModelID string) (api.ChannelAccess, error)
 }
 
 // Deps is the routing dependency statement. Policy is a narrow function over
 // api.GroupPolicy, keeping this subpackage free of a group-service instance.
 type Deps struct {
-	Source Source
-	Policy func(ctx context.Context, code string) (api.GroupPolicy, error)
+	Source   Source
+	Channels Channels
+	Policy   func(ctx context.Context, code string) (api.GroupPolicy, error)
 }
 
 // T filters candidates by group visibility and selects by priority/weight.
@@ -24,9 +31,9 @@ type T struct {
 	inner *internal.T
 }
 
-// New validates the two pure dependencies.
+// New validates the audit-free routing dependencies.
 func New(deps Deps) (*T, error) {
-	inner, err := internal.New(internal.Deps{Source: deps.Source, Policy: deps.Policy})
+	inner, err := internal.New(internal.Deps{Source: deps.Source, Channels: deps.Channels, Policy: deps.Policy})
 	if err != nil {
 		return nil, err
 	}
