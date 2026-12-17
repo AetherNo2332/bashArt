@@ -22,6 +22,7 @@ import { useNodeResize } from '../hooks/use-node-resize'
 import { usePerfProbe } from '../hooks/use-perf-probe'
 import { useSceneWindow } from '../hooks/use-scene-window'
 import { useThemeSignature } from '../hooks/use-theme-signature'
+import { useViewportPreference } from '../hooks/use-viewport-preference'
 import { declarationsFor, isContainerType } from '../model/field-declarations'
 import { boundsOfNodes, boundsOfNodesById, nodeRect, renderedRect, screenToWorld, worldToScreen } from '../model/geometry'
 import { activePerfMetrics } from '../model/perf-metrics'
@@ -74,7 +75,9 @@ export function CanvasPage(props: {
 
   const containerRef = useRef<HTMLDivElement | null>(null)
   const containerSize = useContainerSize(containerRef)
-  const viewport = useCanvasViewport(containerRef)
+  // 视口相机本机偏好（不落库）：挂载注入初始 pose，提交帧写回；数据/主题变化不重置视口。
+  const viewportPreference = useViewportPreference(ports, canvasId)
+  const viewport = useCanvasViewport(containerRef, viewportPreference)
   // 性能探针：仅 `?canvasPerf=1` 时开启帧耗时采集（B4 HUD 消费快照）。
   usePerfProbe()
   const selectionApi = useCanvasSelection()

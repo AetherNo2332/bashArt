@@ -97,7 +97,7 @@
 - **数据变化不得重置视口**：`nodes/edges` 引用变化、提交落库、订阅事件都不改 controller 的 live/committed pose；主题切换也不得重置视口（§7.5）。
 - **展示订阅只订阅 committed**：React 中不允许出现对 live pose 的 `useState/useSyncExternalStore` 订阅（`use-scene-window` 的成员/档位发布除外）。
 - **节点几何的归属**：节点的 `x/y/width/height` 是**画布数据通道**的文档字段（结构域，`document.nodes[id].fields`），不是视口数据。手势期的拖拽偏移/缩放预览只是交互通道的临时预览；`pointerup` 在提交接缝把它换算成世界坐标纯值，经 `commands.moveNodes` / `commands.commitFields` 一次落库（现状即如此，见 `hooks/use-node-drag.ts:126-136`、`hooks/use-node-resize.ts` 的 onCommit），因此别的设备重开由 `Read.Canvas` 自然恢复排布，不需要“隔一段时间再持久化”。
-- **相机位姿不落库**：`viewport-controller` 的 `x/y/scale` 是本地会话态，不进文档、不进历史、不进导出；重开新设备以 `fit` / `centeredViewport` 起步（判据同 §7.4：丢了它画布业务内容不变）。若产品要“记住上次视野”，只能作为本机 UI 偏好按 `(账号 scope, canvasId)` 存 `localStorage`，由装配层注入初始 pose，且读写都不得进入 store/commands。
+- **相机位姿不落库**：`viewport-controller` 的 `x/y/scale` 是本地会话态，不进文档、不进历史、不进导出；重开新设备以 `fit` / `centeredViewport` 起步（判据同 §7.4：丢了它画布业务内容不变）。若产品要“记住上次视野”，只能作为本机 UI 偏好按 `(账号 scope, canvasId)` 存 `localStorage`，由装配层注入初始 pose，且读写都不得进入 store/commands。**已落地**：纯编解码 `model/viewport-preference.ts`、端口 `CanvasSessionPorts.viewportPreference`（`model/ports.ts`）、装配层适配器 `services/storage/viewport-preference-local.ts`、接线 `hooks/use-viewport-preference.ts`；`CanvasPage` 挂载时注入初始 pose、提交帧写回，`canvas-route` 以 `key={canvasId}` 重挂载保证按画布隔离。
 
 ## 4. 模块规格（接口冻结）
 
@@ -369,6 +369,7 @@ export function createPerfMetrics(capacity?: number): {
 
 - 第一个媒体节点渲染 PR 必须同批落 `model/media-queue.ts`（按 §6.10：图片并发 4、视频 1、音频 1；每槽 30s 超时释放；`pointerdown`/`focus` 抢占；视频离屏暂停但保留播放意图）与最小单测，并在 `use-scene-window` 判定离屏时通知队列。
 - 队列实现采用注入时钟/定时器，保持 `model/` 纯 TS。
+- **生成用相机（镜头 / 机位 / 运镜，老 `CanvasCameraControlPopover`）**：与视口相机是两回事，不共用本机偏好模块。旧项目挂在节点 composer 底部（图片/视频模式切换）；新项目目前只在节点面板底栏 `ui/node-panel-footer.tsx` 留了 disabled 占位 `data-footer-camera`（D-B02/D-B03），node 声明里还没有相机字段与候选目录，不画假控件。等后端声明字段与目录合同接入后独立成相机模块（候选目录/预设/注入纯 model + 面板浮层 UI），选择结果经 `onCommitField`/commands 写节点字段，由生成请求装配，**不得进入视口通道**。
 
 ## 11. 风险与回退
 

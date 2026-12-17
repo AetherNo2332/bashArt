@@ -12,6 +12,7 @@ export type {
   CanvasProjectionStore,
   CanvasSessionPorts,
   CanvasTransport,
+  CanvasViewportPreferenceStore,
   FieldDraft,
   VisualEdge,
 } from './model/ports'

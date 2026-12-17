@@ -48,11 +48,22 @@ export interface CanvasFileSink {
   save(filename: string, content: string, mime: string): void
 }
 
+/**
+ * 视口相机本机偏好（按账号 scope + canvasId 隔离，本机存储适配）。
+ * 只存 raw 字符串；校验/序列化归 `model/viewport-preference.ts`。
+ * 不是画布文档数据：不落库、不进历史/导出、不跨设备同步（设计 §3.1 澄清②）。
+ */
+export interface CanvasViewportPreferenceStore {
+  load(scope: string, canvasId: string): string | null
+  save(scope: string, canvasId: string, raw: string): void
+}
+
 export interface CanvasSessionPorts {
   transport: CanvasTransport
   clock: CanvasClock
   projection: CanvasProjectionStore
   files: CanvasFileSink
+  viewportPreference: CanvasViewportPreferenceStore
   /** 账号 scope：本地投影按账号隔离。 */
   accountScope: string
 }

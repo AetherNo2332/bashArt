@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import type { CanvasSessionPorts, CanvasTransport } from '@/features/canvas'
 import { createBrowserFileSink } from '@/services/storage/file-download'
 import { createLocalforageProjectionStore } from '@/services/storage/projection-localforage'
+import { createLocalViewportPreferenceStore } from '@/services/storage/viewport-preference-local'
 
 const CanvasPortsContext = createContext<CanvasSessionPorts | null>(null)
 
@@ -45,6 +46,7 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
           },
           projection: createLocalforageProjectionStore(),
           files: createBrowserFileSink(),
+          viewportPreference: createLocalViewportPreferenceStore(),
           accountScope: 'local-account',
         })
       } catch (cause) {

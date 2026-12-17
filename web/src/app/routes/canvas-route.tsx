@@ -24,7 +24,8 @@ export function CanvasRoute() {
         </div>
       }
     >
-      <CanvasPage canvasId={canvasId} ports={ports} headerActions={<ProductControls />} />
+      {/* key=canvasId：切换画布时重挂载页面，视口本机偏好按画布各自注入初始 pose。 */}
+      <CanvasPage key={canvasId} canvasId={canvasId} ports={ports} headerActions={<ProductControls />} />
     </Suspense>
   )
 }

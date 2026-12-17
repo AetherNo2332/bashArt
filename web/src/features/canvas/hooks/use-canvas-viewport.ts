@@ -60,6 +60,15 @@ export interface CanvasViewportApi {
 /** 滚轮手势静置提交窗口（ms）。 */
 export const WHEEL_GESTURE_IDLE_MS = 120
 
+const DEFAULT_VIEWPORT: ViewportState = { x: 0, y: 0, scale: 1 }
+
+export interface CanvasViewportOptions {
+  /** 初始位姿（装配层本机偏好注入；null/undefined 回退 {0,0,1}）。只在首帧读取一次。 */
+  initial?: ViewportState | null
+  /** 提交位姿回调（手势结束 / 离散操作）：供装配层写回本机偏好，不参与每帧。 */
+  onCommit?: (pose: ViewportState) => void
+}
+
 /** 滚轮跳过的可编辑 / 自定义滚动目标（recon §4.1 忽略选择器，去掉 antd 弹窗部分）。 */
 const WHEEL_IGNORE_SELECTOR =
   "input,textarea,select,[contenteditable]:not([contenteditable='false']),[data-canvas-no-zoom],[data-canvas-wheel-scroll]"
@@ -82,6 +91,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function useCanvasViewport(
   containerRef?: RefObject<HTMLElement | null>,
+  options?: CanvasViewportOptions,
 ): CanvasViewportApi {
   const fallbackRef = useRef<HTMLDivElement | null>(null)
   const ref = containerRef ?? fallbackRef
@@ -90,7 +100,7 @@ export function useCanvasViewport(
   const controllerRef = useRef<ViewportController | null>(null)
   if (controllerRef.current === null) {
     controllerRef.current = createViewportController({
-      initial: { x: 0, y: 0, scale: 1 },
+      initial: options?.initial ?? DEFAULT_VIEWPORT,
       onDirty: () => scheduler.invalidate(),
     })
   }
@@ -100,6 +110,14 @@ export function useCanvasViewport(
     controller.subscribeCommitted,
     controller.getCommittedPose,
     controller.getCommittedPose,
+  )
+
+  // 提交位姿写回外部（本机偏好）：手势结束/离散操作才触发，不参与每帧 live 通道。
+  const onCommitRef = useRef(options?.onCommit)
+  onCommitRef.current = options?.onCommit
+  useEffect(
+    () => controller.subscribeCommitted((pose) => onCommitRef.current?.(pose)),
+    [controller],
   )
 
   const [origin, setOrigin] = useState({ left: 0, top: 0 })

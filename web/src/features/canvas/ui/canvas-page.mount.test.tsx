@@ -76,6 +76,12 @@ function stubPorts() {
     files: {
       async save() {},
     },
+    viewportPreference: {
+      load() {
+        return null
+      },
+      save() {},
+    },
     accountScope: 'test-account',
   }
 }
