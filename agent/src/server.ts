@@ -75,7 +75,6 @@ export async function runWorker(
     drainTimer = setTimeout(() => {
       hardStop.abort(new Error("drain grace elapsed"));
     }, config.drainGraceMs);
-    drainTimer.unref();
   };
 
   const onSigint = (): void => beginDrain("SIGINT");
