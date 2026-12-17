@@ -18,6 +18,7 @@
     "test:store:pg": "npm run build && node --test --test-timeout=180000 dist/test/store-pg-live.test.js",
     "migrate": "node dist/src/store/cli.js up",
     "migrate:status": "node dist/src/store/cli.js status",
+    "drill:migration": "node scripts/migration-drill.mjs",
     "start": "node dist/src/server.js"
   },
   "dependencies": {
