@@ -3,6 +3,9 @@
 // null); malformed configuration is an explicit startup error. Secrets are
 // never included in error messages.
 
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
 export interface WorkerConfig {
   endpoint: string;
   token: string;
@@ -12,6 +15,10 @@ export interface WorkerConfig {
   maxSessionsPerGroup: number;
   pollIntervalMs: number;
   requestTimeoutMs: number;
+  /** Root under which every run gets a private mkdtemp workspace. */
+  workRoot: string;
+  /** Time active runs may keep going after shutdown before local work is aborted. */
+  drainGraceMs: number;
 }
 
 export class WorkerConfigError extends Error {
@@ -61,6 +68,10 @@ export function readWorkerConfig(env: Record<string, string | undefined>): Worke
   const maxSessionsPerGroup = positiveInt(env["BASHART_AGENT_MAX_PER_GROUP"], maxSessions, 1, 64, "BASHART_AGENT_MAX_PER_GROUP");
   const pollIntervalMs = positiveInt(env["BASHART_AGENT_POLL_MS"], 5000, 50, 600000, "BASHART_AGENT_POLL_MS");
   const requestTimeoutMs = positiveInt(env["BASHART_AGENT_REQUEST_TIMEOUT_MS"], 60000, 100, 600000, "BASHART_AGENT_REQUEST_TIMEOUT_MS");
+  const drainGraceMs = positiveInt(env["BASHART_AGENT_DRAIN_MS"], 30000, 0, 600000, "BASHART_AGENT_DRAIN_MS");
+  const rawWorkRoot = (env["BASHART_AGENT_WORK_ROOT"] ?? "").trim();
+  if (rawWorkRoot.includes("\0")) throw new WorkerConfigError("BASHART_AGENT_WORK_ROOT is not a valid path");
+  const workRoot = rawWorkRoot ? resolve(rawWorkRoot) : join(tmpdir(), "bashart-agent-worker");
 
   return {
     endpoint: url.toString().replace(/\/+$/, ""),
@@ -71,5 +82,7 @@ export function readWorkerConfig(env: Record<string, string | undefined>): Worke
     maxSessionsPerGroup,
     pollIntervalMs,
     requestTimeoutMs,
+    workRoot,
+    drainGraceMs,
   };
 }

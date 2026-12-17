@@ -1,7 +1,7 @@
-// T16–T21 runner contracts (types only). The production Pi session runner is
-// intentionally NOT wired yet: A (Task lease/billing) is missing, so this file
-// freezes the surfaces the eventual runner.ts, worker/model.ts and
-// worker/tools.ts implement and lets the independent test skeletons compile.
+// Frozen runner contracts (types only). The lease-bound lifecycle and the Pi
+// session entry now live in worker/run.ts, worker/pi-session.ts and
+// worker/pi-recovery.ts. Rich model billing, the tool port and native
+// compaction remain separate pending ports.
 
 import type {
   BridgeEvent,
@@ -104,26 +104,25 @@ export interface CheckpointCandidate {
   tokensAfter: number;
 }
 
-/** T21 entry call graph (to be wired after T15/T19 are real):
+/**
+ * Entry call graph now wired by server.ts:
  *
  *   server.main
  *     -> readWorkerConfig(env)                  [worker/config.ts]
- *     -> AgentBridge per slot                    [bridge.ts]
- *     -> runLeaseSessions                        [worker/session.ts]
- *          -> claim -> lease (Claim)
- *          -> runLease(bridge, claim, signal)    [runner entry, NOT YET WRITTEN]
- *               -> LeaseKeeper.start()           [worker/lease.ts]
- *               -> bridge.snapshot(lease)        [snapshot.result]
- *               -> PiSessionExecutor.execute     [T16/T17, NOT YET WRITTEN]
- *                    -> createAgentSession(...)  [Pi SDK, T17]
- *                    -> session.prompt(...)      [Pi SDK loop]
- *                    -> model-step.request       [T18, worker/model.ts]
- *                    -> tool-batch/advance       [T19, blocked on T11]
- *                    -> compaction.request       [T20]
- *                    -> events.request
- *               -> bridge.terminal(status)       [terminal.report]
+ *     -> AgentBridge per scheduling slot        [bridge.ts]
+ *     -> runLeaseSessions                       [worker/session.ts]
+ *          -> claim -> Claim
+ *          -> executeClaimedRun                 [worker/run.ts]
+ *               -> LeaseKeeper.start()          [worker/lease.ts]
+ *               -> bridge.snapshot(lease)       [snapshot.result]
+ *               -> PiRunSession.execute         [worker/pi-session.ts]
+ *                    -> planRecovery            [worker/pi-recovery.ts]
+ *                    -> createAgentSession(...) [Pi SDK, once per run]
+ *                    -> session.prompt(...)     [Pi SDK loop]
+ *                    -> model-step.request      [worker/bridge-model.ts: text-only until R07]
+ *               -> bridge.terminal(...) / bridge.cancel(...)
+ *               -> session.dispose() + workspace cleanup
  *
- * Server claiming stays disabled until T15 (real lease) and T19 (approval +
- * receipt) are real; no production entry point exists in this skeleton.
+ * Tool batches/advance, native compaction and event checkpointing are not
+ * registered here yet; runs declaring tools stop before a session is created.
  */
-export const ENTRY_GRAPH_PENDING = "T21-not-wired";

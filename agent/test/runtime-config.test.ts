@@ -51,3 +51,22 @@ test("bad url, protocol, worker id and numeric bounds are rejected", () => {
   );
   assert.throws(() => readWorkerConfig({ ...base, BASHART_AGENT_POLL_MS: "10" }), WorkerConfigError);
 });
+
+test("work root and drain grace defaults are bounded and explicit overrides are parsed", () => {
+  const defaults = readWorkerConfig(base);
+  assert.ok(defaults);
+  assert.equal(defaults.drainGraceMs, 30000);
+  assert.ok(defaults.workRoot.length > 0);
+
+  const overridden = readWorkerConfig({
+    ...base,
+    BASHART_AGENT_WORK_ROOT: "agent-work-test",
+    BASHART_AGENT_DRAIN_MS: "0",
+  });
+  assert.ok(overridden);
+  assert.equal(overridden.drainGraceMs, 0);
+  assert.ok(overridden.workRoot.endsWith("agent-work-test"));
+
+  assert.throws(() => readWorkerConfig({ ...base, BASHART_AGENT_DRAIN_MS: "-1" }), WorkerConfigError);
+  assert.throws(() => readWorkerConfig({ ...base, BASHART_AGENT_DRAIN_MS: "600001" }), WorkerConfigError);
+});

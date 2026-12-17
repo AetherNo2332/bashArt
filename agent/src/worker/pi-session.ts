@@ -1,0 +1,336 @@
+// Per-run Pi session lifecycle. One run gets one private workspace and at most
+// one createAgentSession call. The transcript is rebuilt from the recovery
+// ledger (never snapshot.history), and prompt is only called for a new input
+// or to continue after already-injected messages. The Go-owned model-step
+// stream is the only model path; no provider credentials are read here.
+
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  DefaultResourceLoader,
+  ModelRuntime,
+  SessionManager,
+  SettingsManager,
+  createAgentSession,
+  type AgentSession,
+  type FileEntry,
+  type SessionEntry,
+} from "@earendil-works/pi-coding-agent";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { BridgeError } from "../bridge.js";
+import type { Lease, Snapshot } from "../frames.js";
+import { createBridgeTextModelStream } from "./bridge-model.js";
+import type { ModelStepBridge, RunModelStream, RunModelStreamFactory } from "./model-port.js";
+import {
+  PI_API_ID,
+  PI_BRIDGE_BASE_URL,
+  PI_PROVIDER_ID,
+  assistantTurnsOnBranch,
+  buildPiRestoreEntries,
+  planRecovery,
+  recoveryText,
+  type RecoveryPlan,
+} from "./pi-recovery.js";
+import { RunFailure, toTerminalError } from "./run-error.js";
+import type { RunOutcome, RunSession } from "./run-types.js";
+
+/** Same recovery-only continuation input the earlier Pi runner used. */
+export const CONTINUATION_PROMPT = "请继续（恢复上次中断的步骤）。";
+
+export interface AssistantFinalState {
+  text: string;
+  stopReason: string;
+  errorMessage?: string;
+}
+
+export interface PiSessionHandle {
+  prompt(text: string): Promise<void>;
+  abort(): Promise<void>;
+  dispose(): void;
+  finalAssistant(): AssistantFinalState | undefined;
+}
+
+export interface OpenPiSessionInput {
+  snapshot: Snapshot;
+  cwd: string;
+  agentDir: string;
+  stream: RunModelStream;
+  restoreEntries: SessionEntry[];
+}
+
+export type PiSessionHost = (input: OpenPiSessionInput) => Promise<PiSessionHandle>;
+
+function wrapAgentSession(session: AgentSession): PiSessionHandle {
+  return {
+    async prompt(text: string): Promise<void> {
+      await session.prompt(text, { expandPromptTemplates: false });
+    },
+    async abort(): Promise<void> {
+      await session.abort();
+    },
+    dispose(): void {
+      session.dispose();
+    },
+    finalAssistant(): AssistantFinalState | undefined {
+      const messages = session.state.messages;
+      for (let index = messages.length - 1; index >= 0; index--) {
+        const message = messages[index];
+        if (!message || message.role !== "assistant") continue;
+        const assistant = message as AssistantMessage;
+        const texts: string[] = [];
+        for (const part of assistant.content) {
+          if (part.type === "text") texts.push(part.text);
+        }
+        return {
+          text: texts.join(""),
+          stopReason: assistant.stopReason,
+          ...(assistant.errorMessage !== undefined ? { errorMessage: assistant.errorMessage } : {}),
+        };
+      }
+      return undefined;
+    },
+  };
+}
+
+/**
+ * Production host: creates the Pi SDK session once. The model runtime is
+ * isolated to the run's agentDir and has no network catalog refresh; the only
+ * provider is the Go-owned model-step bridge injected by the caller.
+ */
+export const openRealPiSession: PiSessionHost = async (input: OpenPiSessionInput): Promise<PiSessionHandle> => {
+  const { snapshot, cwd, agentDir, stream } = input;
+  const modelId = snapshot.model.id;
+  const runtime = await ModelRuntime.create({
+    modelsPath: null,
+    refreshOnCreate: false,
+    allowModelNetwork: false,
+    authPath: join(agentDir, "auth.json"),
+  });
+  runtime.registerProvider(PI_PROVIDER_ID, {
+    name: "bashArt agent bridge",
+    api: PI_API_ID,
+    baseUrl: PI_BRIDGE_BASE_URL,
+    models: [
+      {
+        id: modelId,
+        name: modelId,
+        api: PI_API_ID,
+        reasoning: false,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: snapshot.model.context_window,
+        maxTokens: snapshot.model.max_output_tokens,
+      },
+    ],
+    streamSimple: stream.streamSimple,
+  } as never);
+  await runtime.setRuntimeApiKey(PI_PROVIDER_ID, "bashart-agent-bridge-internal");
+  const model = runtime.getModel(PI_PROVIDER_ID, modelId);
+  if (!model) throw new RunFailure("internal", "Pi model runtime did not resolve the snapshot model");
+
+  const settingsManager = SettingsManager.create(cwd, agentDir);
+  settingsManager.setRetryEnabled(false);
+  // Native compaction (and its checkpoint contract) is wired later; disabling
+  // it now prevents unconfirmed extra model calls or local-only checkpoints.
+  settingsManager.applyOverrides({ compaction: { enabled: false } });
+  const resourceLoader = new DefaultResourceLoader({
+    cwd,
+    agentDir,
+    settingsManager,
+    // No host/global discovery: the snapshot does not yet carry frozen
+    // system prompts, skills or context files, so nothing may leak in from disk.
+    // Pi will synthesize its own default coding prompt locally, but the
+    // text-only model port deliberately sends no `system` field because the
+    // frozen Snapshot has none. A future prompt field belongs to the model port.
+    noExtensions: true,
+    noSkills: true,
+    noPromptTemplates: true,
+    noThemes: true,
+    noContextFiles: true,
+    systemPrompt: "",
+  });
+  await resourceLoader.reload();
+
+  // Session id is generated by Pi's in-memory manager: protocol ids may use
+  // characters Pi does not accept for a session id, and nothing is persisted.
+  const sessionManager = SessionManager.inMemory(cwd, undefined, input.restoreEntries as FileEntry[]);
+  const { session } = await createAgentSession({
+    cwd,
+    agentDir,
+    model,
+    modelRuntime: runtime,
+    sessionManager,
+    settingsManager,
+    resourceLoader,
+    noTools: "all",
+    tools: [],
+  });
+  return wrapAgentSession(session);
+};
+
+export interface PiRunSessionOptions {
+  snapshot: Snapshot;
+  bridge: ModelStepBridge;
+  lease: Lease;
+  workRoot: string;
+  createModelStream?: RunModelStreamFactory;
+  host?: PiSessionHost;
+}
+
+export class PiRunSession implements RunSession {
+  private readonly options: PiRunSessionOptions;
+  private started = false;
+  private disposed = false;
+  private workDir: string | undefined;
+  private handle: PiSessionHandle | undefined;
+  private modelStream: RunModelStream | undefined;
+
+  constructor(options: PiRunSessionOptions) {
+    this.options = options;
+  }
+
+  async execute(signal: AbortSignal): Promise<RunOutcome> {
+    if (this.disposed) throw new Error("PiRunSession is disposed");
+    if (this.started) throw new Error("PiRunSession.execute may be called only once per run");
+    this.started = true;
+    if (signal.aborted) return { status: "canceled" };
+
+    const snapshot = this.options.snapshot;
+    let plan: RecoveryPlan;
+    let restoreEntries: SessionEntry[];
+    try {
+      // No tool port is wired in this build; running without the frozen tools
+      // would silently change the run's contract, so refuse explicitly.
+      if (snapshot.tools.length > 0) {
+        throw new RunFailure("internal", "run declares tools, but no tool port is wired in this worker build");
+      }
+      plan = planRecovery(snapshot);
+      if (plan.pendingToolCalls.length > 0) {
+        throw new RunFailure("tool_call_mismatch", "recovered run has tool calls without results; no tool port is wired");
+      }
+      restoreEntries = buildPiRestoreEntries(snapshot, plan);
+    } catch (error) {
+      const failure = toTerminalError(error);
+      return { status: "failed", error: { code: failure.code, message: failure.message } };
+    }
+
+    try {
+      await mkdir(this.options.workRoot, { recursive: true, mode: 0o700 });
+      this.workDir = await mkdtemp(join(this.options.workRoot, "run-"));
+      const cwd = join(this.workDir, "cwd");
+      const agentDir = join(this.workDir, "agent");
+      await mkdir(cwd, { recursive: true, mode: 0o700 });
+      await mkdir(agentDir, { recursive: true, mode: 0o700 });
+      const createStream = this.options.createModelStream ?? createBridgeTextModelStream;
+      const modelStream = createStream({
+        bridge: this.options.bridge,
+        lease: this.options.lease,
+        snapshot,
+        signal,
+        firstStepIndex: assistantTurnsOnBranch(plan),
+      });
+      this.modelStream = modelStream;
+      const host = this.options.host ?? openRealPiSession;
+      this.handle = await host({ snapshot, cwd, agentDir, stream: modelStream, restoreEntries });
+    } catch (error) {
+      const failure = toTerminalError(error);
+      return { status: "failed", error: { code: failure.code, message: failure.message } };
+    }
+
+    const handle = this.handle;
+    const abortListener = (): void => {
+      void handle.abort().catch(() => undefined);
+    };
+    if (signal.aborted) {
+      await this.abortQuietly();
+      return { status: "canceled" };
+    }
+    signal.addEventListener("abort", abortListener, { once: true });
+    try {
+      if (plan.alreadyInjectedInput) {
+        const last = plan.restored.at(-1);
+        if (last && last.role === "assistant" && (last.tool_calls?.length ?? 0) === 0) {
+          // The run already received its final assistant answer before the
+          // previous worker died. Do not inject the user message a second time.
+          return { status: "succeeded", finalText: recoveryText(last.content) };
+        }
+        await handle.prompt(CONTINUATION_PROMPT);
+      } else {
+        await handle.prompt(snapshot.input.text);
+      }
+      if (signal.aborted) return { status: "canceled" };
+      return this.outcomeOf(handle);
+    } catch (error) {
+      if (signal.aborted || (error instanceof BridgeError && error.code === "canceled")) {
+        return { status: "canceled" };
+      }
+      const streamFailure = this.modelStream?.failure();
+      if (streamFailure) return { status: "failed", error: { code: streamFailure.code, message: streamFailure.message } };
+      const failure = toTerminalError(error);
+      return { status: "failed", error: { code: failure.code, message: failure.message } };
+    } finally {
+      signal.removeEventListener("abort", abortListener);
+    }
+  }
+
+  private outcomeOf(handle: PiSessionHandle): RunOutcome {
+    const last = handle.finalAssistant();
+    if (!last) {
+      const streamFailure = this.modelStream?.failure();
+      if (streamFailure) return { status: "failed", error: { code: streamFailure.code, message: streamFailure.message } };
+      return { status: "failed", error: { code: "internal", message: "Pi session ended without an assistant message" } };
+    }
+    if (last.stopReason === "aborted") return { status: "canceled" };
+    if (last.stopReason === "error") {
+      const streamFailure = this.modelStream?.failure();
+      if (streamFailure) return { status: "failed", error: { code: streamFailure.code, message: streamFailure.message } };
+      return {
+        status: "failed",
+        error: { code: "internal", message: last.errorMessage ?? "model call failed" },
+      };
+    }
+    if (last.stopReason === "toolUse") {
+      return {
+        status: "failed",
+        error: { code: "invalid_value", message: "Pi session requested tool use, but no tool port is wired in this build" },
+      };
+    }
+    if (last.stopReason === "pending" || last.stopReason === "deferred") {
+      return { status: "failed", error: { code: "internal", message: "Pi session ended without a settled assistant message" } };
+    }
+    return { status: "succeeded", finalText: last.text };
+  }
+
+  private async abortQuietly(): Promise<void> {
+    try {
+      await this.handle?.abort();
+    } catch {
+      // Local abort is best effort; the lease layer owns the failure reason.
+    }
+  }
+
+  async dispose(): Promise<void> {
+    if (this.disposed) return;
+    this.disposed = true;
+    const handle = this.handle;
+    this.handle = undefined;
+    try {
+      handle?.dispose();
+    } catch {
+      // Session disposal must not keep the temporary workspace alive.
+    }
+    const dir = this.workDir;
+    this.workDir = undefined;
+    if (dir) {
+      try {
+        await rm(dir, { recursive: true, force: true });
+      } catch {
+        // The workspace lives under the run root; cleanup failures are not terminal.
+      }
+    }
+  }
+}
+
+export function createPiRunSession(options: PiRunSessionOptions): RunSession {
+  return new PiRunSession(options);
+}

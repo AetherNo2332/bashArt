@@ -1,0 +1,190 @@
+// Lease-bound run coordinator. A claimed control lease gets a renewing
+// LeaseKeeper, one snapshot fetch, at most one session loop, and a terminal
+// report only while that lease is still alive. Lease loss / cancel / drain
+// abort local work immediately and always release the workspace afterwards.
+
+import { BridgeError } from "../bridge.js";
+import type { Claim, Lease, Snapshot, TerminalResult } from "../frames.js";
+import { classOf } from "../protocol.js";
+import type { RunnerBridge } from "./runner-contract.js";
+import { LeaseKeeper, type LeaseTimers } from "./lease.js";
+import { createPiRunSession } from "./pi-session.js";
+import { RunFailure, clipMessage, toTerminalError } from "./run-error.js";
+import type { RunOutcome, RunSession } from "./run-types.js";
+
+export interface RunBridge extends RunnerBridge {
+  cancel(lease: Lease, reason: string, signal?: AbortSignal): Promise<import("../frames.js").CancelResult>;
+}
+
+export interface RunSessionFactoryInput {
+  bridge: RunBridge;
+  lease: Lease;
+  snapshot: Snapshot;
+  workRoot: string;
+}
+
+export type RunSessionFactory = (input: RunSessionFactoryInput) => RunSession;
+
+export type RunLog = (event: string, detail?: Record<string, string | number | boolean | undefined>) => void;
+
+export interface ExecuteClaimedRunOptions {
+  bridge: RunBridge;
+  claim: Claim;
+  workRoot: string;
+  /**
+   * Hard-stop signal fired once the drain grace has elapsed. It only aborts
+   * local work: the run stays recoverable (no terminal/cancel write).
+   */
+  stopSignal?: AbortSignal;
+  /** Test seams. Production uses the Pi session and bridge model stream. */
+  createSession?: RunSessionFactory;
+  now?: () => number;
+  timers?: LeaseTimers;
+  renewEveryMs?: number;
+  log?: RunLog;
+}
+
+type StopKind = "canceled" | "lease_lost" | "shutdown" | undefined;
+
+function defaultSessionFactory(input: RunSessionFactoryInput): RunSession {
+  return createPiRunSession({
+    snapshot: input.snapshot,
+    bridge: input.bridge,
+    lease: input.lease,
+    workRoot: input.workRoot,
+  });
+}
+
+/**
+ * Executes one claimed lease to completion and reports exactly one outcome.
+ * The caller (runLeaseSessions) owns the scheduling slot; this function owns
+ * the lease keeper and the per-run workspace.
+ */
+export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Promise<void> {
+  const { bridge, claim, workRoot } = options;
+  const log: RunLog = options.log ?? (() => {});
+  const now = options.now ?? Date.now;
+  const lease: Lease = { run_id: claim.run_id, lease_id: claim.lease_id, fence: claim.fence };
+  const expiry = Date.parse(claim.lease_expires_at);
+  const ttlMs = Number.isFinite(expiry) ? expiry - now() : Number.NaN;
+  if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
+    log("lease expired before start", { run_id: claim.run_id });
+    return;
+  }
+
+  const keeper = new LeaseKeeper({
+    bridge,
+    lease,
+    ttlMs,
+    ...(options.timers ? { timers: options.timers } : {}),
+    ...(options.renewEveryMs !== undefined ? { renewEveryMs: options.renewEveryMs } : {}),
+  });
+  const stopSignal = options.stopSignal;
+  const requestSignal = stopSignal ? AbortSignal.any([keeper.signal, stopSignal]) : keeper.signal;
+
+  const stopKind = (): StopKind => {
+    if (stopSignal?.aborted) return "shutdown";
+    if (!keeper.signal.aborted) return undefined;
+    const reason = keeper.signal.reason;
+    if (reason instanceof BridgeError && reason.code === "canceled") return "canceled";
+    return "lease_lost";
+  };
+
+  let session: RunSession | undefined;
+  let snapshot: Snapshot | undefined;
+  let outcome: RunOutcome | undefined;
+  let runError: unknown;
+
+  keeper.start();
+  try {
+    snapshot = await bridge.snapshot(lease, requestSignal);
+    if (snapshot.run_id !== claim.run_id) {
+      throw new RunFailure("invalid_frame", "snapshot run_id does not match the claimed run");
+    }
+    if (stopKind() !== undefined) return;
+    if (snapshot.cancel_requested) return;
+
+    const factory = options.createSession ?? defaultSessionFactory;
+    session = factory({ bridge, lease, snapshot, workRoot });
+    outcome = await session.execute(requestSignal);
+  } catch (error) {
+    runError = error;
+  } finally {
+    try {
+      const kind = stopKind();
+      let cancelRequested = snapshot?.cancel_requested === true;
+      if (kind === "canceled") cancelRequested = true;
+
+      if (cancelRequested) {
+        try {
+          await bridge.cancel(lease, "canceled");
+        } catch (error) {
+          log("cancel report failed", { run_id: lease.run_id, error: clipMessage(String(error instanceof Error ? error.message : error)) });
+        }
+      } else if (kind !== undefined) {
+        log("run stopped without terminal report", { run_id: lease.run_id, reason: kind });
+      } else if (runError !== undefined) {
+        const failure = toTerminalError(runError);
+        await reportTerminal(bridge, lease, {
+          status: "failed",
+          error: { code: failure.code, message: failure.message || "run failed", retryable: failure.retryable },
+        }, log);
+      } else if (outcome?.status === "succeeded") {
+        await reportTerminal(
+          bridge,
+          lease,
+          // The wire frame rejects an empty final_text; success with no text is
+          // still a valid terminal status (final_text is optional).
+          outcome.finalText === ""
+            ? { status: "succeeded" }
+            : { status: "succeeded", final_text: outcome.finalText },
+          log,
+        );
+      } else if (outcome?.status === "failed") {
+        const code = toTerminalError(new RunFailure(outcome.error.code, outcome.error.message)).code;
+        await reportTerminal(bridge, lease, {
+          status: "failed",
+          error: {
+            code,
+            message: clipMessage(outcome.error.message) || "run failed",
+            retryable: classOf(code) === "retryable",
+          },
+        }, log);
+      } else if (outcome?.status === "canceled") {
+        try {
+          await bridge.cancel(lease, "canceled");
+        } catch (error) {
+          log("cancel report failed", { run_id: lease.run_id, error: clipMessage(String(error instanceof Error ? error.message : error)) });
+        }
+      } else {
+        await reportTerminal(bridge, lease, {
+          status: "failed",
+          error: { code: "internal", message: "run ended without an outcome", retryable: false },
+        }, log);
+      }
+    } finally {
+      if (session) {
+        try {
+          await session.dispose();
+        } catch (error) {
+          log("session cleanup failed", { run_id: lease.run_id, error: clipMessage(String(error instanceof Error ? error.message : error)) });
+        }
+      }
+      keeper.stop();
+    }
+  }
+}
+
+async function reportTerminal(
+  bridge: RunBridge,
+  lease: Lease,
+  input: Parameters<RunBridge["terminal"]>[1],
+  log: RunLog,
+): Promise<TerminalResult | undefined> {
+  try {
+    return await bridge.terminal(lease, input);
+  } catch (error) {
+    log("terminal report failed", { run_id: lease.run_id, error: clipMessage(String(error instanceof Error ? error.message : error)) });
+    return undefined;
+  }
+}
