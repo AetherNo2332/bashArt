@@ -694,7 +694,13 @@ func TestAgentModelStepAuthorizedAssetDenialsDispatchNothing(t *testing.T) {
 }
 
 func TestAgentModelStepUnknownOutcomeAfterDispatchFailsClosed(t *testing.T) {
+	var served atomic.Int32
 	h := newModelStepHarness(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		if served.Add(1) > 1 {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(modelStepTestSuccessBody))
+			return
+		}
 		hijacker, ok := w.(http.Hijacker)
 		if !ok {
 			t.Error("test upstream cannot hijack the connection")

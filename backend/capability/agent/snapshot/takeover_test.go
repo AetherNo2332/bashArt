@@ -277,6 +277,15 @@ func TestTakeoverRejectsInconsistentProgressAndCheckpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var noRecoveryObj map[string]json.RawMessage
+	if err := json.Unmarshal(noRecovery, &noRecoveryObj); err != nil {
+		t.Fatal(err)
+	}
+	delete(noRecoveryObj, "recovery")
+	noRecovery, err = json.Marshal(noRecoveryObj)
+	if err != nil {
+		t.Fatal(err)
+	}
 	in := base
 	in.Stored = noRecovery
 	if _, err := p.Takeover(in); err == nil || !strings.Contains(err.Error(), "recovery") {

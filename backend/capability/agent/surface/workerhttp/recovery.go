@@ -224,7 +224,7 @@ func resolvePriorCheckpoint(cp store.RunCheckpoint, pr store.Run, entries []snap
 // stored initial snapshot is returned unchanged so a fresh worker injects the
 // input exactly as before.
 func buildTakeoverSnapshot(ctx context.Context, st *store.S, run store.Run, stored []byte) ([]byte, error) {
-	if strings.TrimSpace(run.ID) == "" || strings.TrimSpace(run.MessageID) == "" {
+	if strings.TrimSpace(run.ID) == "" {
 		return nil, fmt.Errorf("%w: takeover run id and message id are required", agentapi.ErrRecoveryUnavailable)
 	}
 	scan, err := scanRunState(ctx, st, run)
@@ -243,6 +243,9 @@ func buildTakeoverSnapshot(ctx context.Context, st *store.S, run store.Run, stor
 		// No durably confirmed progress yet: the stored initial snapshot is the
 		// view a fresh worker must read, even for legacy minimal snapshots.
 		return stored, nil
+	}
+	if strings.TrimSpace(run.MessageID) == "" {
+		return nil, fmt.Errorf("%w: takeover run id and message id are required", agentapi.ErrRecoveryUnavailable)
 	}
 	baseAssistants, err := storedRecoveryAssistantCount(stored)
 	if err != nil {

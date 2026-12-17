@@ -167,7 +167,7 @@ func TestPG_Live_AgentApprovalRevocationAndGateFailClosed(t *testing.T) {
 	// Execution-time revocation: a status that is no longer 'approved' must
 	// fail closed as denied, regardless of the still-matching binding digest.
 	for _, status := range []string{"revoked", "canceled", "unknown"} {
-		if _, err := db.ExecContext(ctx, `UPDATE agent_approvals SET status=? WHERE id=?`, status, a.ID); err != nil {
+		if _, err := db.ExecContext(ctx, `UPDATE agent_approvals SET status=$1 WHERE id=$2`, status, a.ID); err != nil {
 			t.Fatalf("revoke to %s: %v", status, err)
 		}
 		if _, err := s.CheckApproval(ctx, "alice", a.ID, a.BindingDigest, now); !errors.Is(err, ErrApprovalDenied) {

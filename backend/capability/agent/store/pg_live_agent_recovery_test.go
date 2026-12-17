@@ -114,7 +114,7 @@ func TestPG_Live_AgentRecoveryReadsAndControlLeaseReleaseTrace(t *testing.T) {
 		t.Fatalf("terminal state/latest seq changed: before=%+v after=%+v", after, got)
 	}
 	var terminalEvents int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_run_events WHERE run_id=? AND kind='terminal'`, current.ID).Scan(&terminalEvents); err != nil || terminalEvents != 1 {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_run_events WHERE run_id=$1 AND kind='terminal'`, current.ID).Scan(&terminalEvents); err != nil || terminalEvents != 1 {
 		t.Fatalf("terminal events = %d err=%v", terminalEvents, err)
 	}
 	// Cross-owner trace is refused.

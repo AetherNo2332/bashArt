@@ -385,7 +385,7 @@ func TestRunEventsSSEHidesInternalEventsAndEndsOnTerminal(t *testing.T) {
 	if strings.LastIndex(body, "event: terminal") < strings.LastIndex(body, "event: text_delta") {
 		t.Fatalf("terminal must follow the visible events: %s", body)
 	}
-	if tail := body[strings.LastIndex(body, "event: terminal"):]; strings.Contains(tail, "event:") {
+	if tail := body[strings.LastIndex(body, "event: terminal")+len("event: terminal"):]; strings.Contains(tail, "event:") {
 		t.Fatalf("sse emitted an event after terminal: %s", body)
 	}
 
