@@ -17,7 +17,7 @@ interface StudioTopbarProps {
   inboxCount: number
   unavailable: boolean
   onBack: () => void
-  onHandoff: () => void
+  onHandoff?: () => void
 }
 
 const VIEW_ORDER: readonly StudioView[] = ['production', 'settings', 'inbox', 'setup']
@@ -89,7 +89,7 @@ export function StudioTopbar({
           {t('drama.studio.action.assetTransfer')}
         </Button>
         <Tooltip label={t('drama.studio.canvasUnavailable')}>
-          <Button variant="ghost" size="sm" disabled={unavailable} onClick={onHandoff}>
+          <Button variant="ghost" size="sm" disabled={!onHandoff} onClick={onHandoff}>
             <Frame />
             {t('drama.studio.action.openCanvas')}
           </Button>

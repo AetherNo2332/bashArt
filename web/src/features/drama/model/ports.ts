@@ -14,55 +14,105 @@ import type {
  * drama 域端口（纯类型声明）。IO（fetch / localStorage / localforage / EventSource）
  * 一律经此注入，业务组件不直接访问 services / 存储（守卫 G4）。
  *
- * 后端合同未对齐的能力，端口返回 null / 空数组 / 不可用结果，页面据此渲染外壳与空态；
- * 不造本地假成功提交链路（recon 02 §6：B-03 / B-04 / B-05 / B-06 / B-01·B-07·B-08）。
+ * 端口按能力轴拆分：一条轴一个可选接口，页面 props 按轴接收；缺省某轴即不可用，
+ * 仍渲染完整外壳 / 空态 / disabled 占位，不造本地假成功链路（§7.12）。
  */
-export interface DramaPorts {
-  /** 域整体是否接入；false 时所有写链路与候选列表按不可用处理。 */
-  available: boolean
 
-  /** 项目列表（B-06：drama module 读模型合同未定义；未接入返回空数组）。 */
-  listProjects(): Promise<DramaProject[]>
+/** 写操作失败分类。`unavailable` = 该端口轴未接入；其余为业务失败。 */
+export type DramaFailureReason =
+  | 'unavailable'
+  | 'validation'
+  | 'conflict'
+  | 'notFound'
+  | 'unknown'
 
-  /** 项目详情；未接入返回 null。 */
-  getProject(projectId: string): Promise<DramaProject | null>
-
-  /** 剧集列表（B-06）；未接入返回空数组。 */
-  listEpisodes(projectId: string): Promise<DramaEpisode[]>
-
-  /** 设定条目（角色 / 道具 / 场景 / 造型 / 音色）；未接入返回空数组。 */
-  listCast(projectId: string, kind: CastItem['kind']): Promise<CastItem[]>
-
-  /** 待处理收件箱（B-02 eventbus 唤醒未接；静态读模型占位）。 */
-  listInbox(projectId: string): Promise<InboxItem[]>
-
-  /** 底部任务队列条；未接入返回空数组。 */
-  listQueue(projectId: string): Promise<QueueItem[]>
-
-  /** 模型目录候选（B-03：logicalmodel/provider 能力探测；未接入返回空数组）。 */
-  listModels(): Promise<ModelOption[]>
-
-  /** 积分报价预估（B-03：模型单价 / 能力矩阵；未接入返回不可用估算）。 */
-  estimateQuote(draft: DramaDraft): Promise<DramaQuote>
-
-  /** 创建项目（B-04 task 提交链路未接；未接入返回 null）。 */
-  createProject(draft: DramaDraft): Promise<{ projectId: string } | null>
-
-  /** 保存草稿；未接入返回 false。 */
-  saveDraft(draft: DramaDraft): Promise<boolean>
-
-  /** 删除项目（级联删除原文 / 剧本 / 分镜 / 成片记录）；未接入返回 false。 */
-  deleteProject(projectId: string): Promise<boolean>
-
-  /** 重命名剧集；未接入返回 false。 */
-  renameEpisode(projectId: string, episodeId: string, title: string): Promise<boolean>
-
-  /** 在指定剧集后插入一集（afterEpisodeId=null 表示追加到末尾）；未接入返回 false。 */
-  addEpisode(projectId: string, afterEpisodeId: string | null): Promise<boolean>
-
-  /** 删除剧集；未接入返回 false。 */
-  deleteEpisode(projectId: string, episodeId: string): Promise<boolean>
-
-  /** 转画布交接（B-01/B-07/B-08：canvas 三端口 + Surface=program 回写；未接入返回 null）。 */
-  handoffToCanvas(focus: DramaCanvasFocus): Promise<{ canvasId: string } | null>
+/** 写操作失败结果（判别联合的失败分支）。 */
+export interface DramaWriteFailure {
+  ok: false
+  reason: DramaFailureReason
+  /** 调试用补充信息；不直接面向用户，用户文案归 messages。 */
+  detail?: string
 }
+
+/** 项目命令写结果：成功带新项目 ID；失败按 reason 分类。 */
+export type CreateProjectResult = { ok: true; projectId: string } | DramaWriteFailure
+/** 存草稿结果。 */
+export type SaveDraftResult = { ok: true } | DramaWriteFailure
+/** 删除项目结果。 */
+export type DeleteProjectResult = { ok: true } | DramaWriteFailure
+/** 重命名剧集结果。 */
+export type RenameEpisodeResult = { ok: true } | DramaWriteFailure
+/** 插入剧集结果。 */
+export type AddEpisodeResult = { ok: true } | DramaWriteFailure
+/** 删除剧集结果。 */
+export type DeleteEpisodeResult = { ok: true } | DramaWriteFailure
+
+/** 项目读模型轴：列表 / 详情。 */
+export interface DramaProjectReadPort {
+  listProjects(): Promise<DramaProject[]>
+  getProject(projectId: string): Promise<DramaProject | null>
+}
+
+/** 剧集读模型轴。 */
+export interface DramaEpisodeReadPort {
+  listEpisodes(projectId: string): Promise<DramaEpisode[]>
+}
+
+/** 设定读模型轴（角色 / 道具 / 场景 / 造型 / 音色）。 */
+export interface DramaCastReadPort {
+  listCast(projectId: string, kind: CastItem['kind']): Promise<CastItem[]>
+}
+
+/** 待处理收件箱读模型轴（eventbus 唤醒未接前为静态读模型占位）。 */
+export interface DramaInboxReadPort {
+  listInbox(projectId: string): Promise<InboxItem[]>
+}
+
+/** 任务队列读模型轴。 */
+export interface DramaQueueReadPort {
+  listQueue(projectId: string): Promise<QueueItem[]>
+}
+
+/** 模型目录轴（logicalmodel/provider 能力探测）。 */
+export interface DramaModelCatalogPort {
+  listModels(): Promise<ModelOption[]>
+}
+
+/** 积分报价轴。 */
+export interface DramaQuotePort {
+  estimateQuote(draft: DramaDraft): Promise<DramaQuote>
+}
+
+/** 项目命令写轴：创建 / 存草稿 / 删除。 */
+export interface DramaProjectCommandPort {
+  createProject(draft: DramaDraft): Promise<CreateProjectResult>
+  saveDraft(draft: DramaDraft): Promise<SaveDraftResult>
+  deleteProject(projectId: string): Promise<DeleteProjectResult>
+}
+
+/** 剧集命令写轴：重命名 / 插入 / 删除。 */
+export interface DramaEpisodeCommandPort {
+  renameEpisode(projectId: string, episodeId: string, title: string): Promise<RenameEpisodeResult>
+  addEpisode(projectId: string, afterEpisodeId: string | null): Promise<AddEpisodeResult>
+  deleteEpisode(projectId: string, episodeId: string): Promise<DeleteEpisodeResult>
+}
+
+/**
+ * 制作台页面装配端口集：各读轴 / 命令轴按可选注入，缺省某轴即不可用。
+ * 这是页面 DI 形状，不是新的能力轴；单轴接口仍归上面各自声明。
+ */
+export interface DramaWorkspacePorts {
+  projectRead?: DramaProjectReadPort
+  episodeRead?: DramaEpisodeReadPort
+  castRead?: DramaCastReadPort
+  inboxRead?: DramaInboxReadPort
+  queueRead?: DramaQueueReadPort
+  modelCatalog?: DramaModelCatalogPort
+  episodeCommand?: DramaEpisodeCommandPort
+}
+
+/**
+ * 转画布交接动作回调（装配层注入，与 `onNavigate` 同口径）。
+ * 交接是跨域动作，不属于数据读 / 生成写端口；回调缺失即该轴不可用。
+ */
+export type DramaCanvasHandoff = (focus: DramaCanvasFocus) => void

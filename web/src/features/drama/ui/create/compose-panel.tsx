@@ -11,6 +11,7 @@ interface ComposePanelProps {
   quote: DramaQuote
   models: ModelOption[]
   unavailable: boolean
+  modelsAvailable: boolean
   setDraft: (patch: Partial<DramaDraft>) => void
   setModel: (id: string | null) => void
   toggleChapter: (chapterId: string) => void
@@ -26,6 +27,7 @@ export function ComposePanel({
   quote,
   models,
   unavailable,
+  modelsAvailable,
   setDraft,
   setModel,
   onSubmit,
@@ -42,6 +44,7 @@ export function ComposePanel({
         quote={quote}
         models={models}
         unavailable={unavailable}
+        modelsAvailable={modelsAvailable}
         setDraft={setDraft}
         setModel={setModel}
         onSubmit={onSubmit}

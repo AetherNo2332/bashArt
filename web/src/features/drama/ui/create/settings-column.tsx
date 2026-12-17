@@ -17,6 +17,7 @@ interface SettingsColumnProps {
   quote: DramaQuote
   models: ModelOption[]
   unavailable: boolean
+  modelsAvailable: boolean
   setDraft: (patch: Partial<DramaDraft>) => void
   setModel: (id: string | null) => void
   onSubmit: () => void
@@ -31,6 +32,7 @@ export function SettingsColumn({
   quote,
   models,
   unavailable,
+  modelsAvailable,
   setDraft,
   setModel,
   onSubmit,
@@ -120,7 +122,7 @@ export function SettingsColumn({
         <div className="flex flex-col gap-1">
           <FieldLabel>{t('drama.create.settings.model')}</FieldLabel>
           <Select
-            disabled={unavailable || models.length === 0}
+            disabled={!modelsAvailable || models.length === 0}
             placeholder={t('drama.create.model.unavailable')}
             value={draft.modelId ?? undefined}
             onValueChange={setModel}

@@ -164,6 +164,12 @@ const messages = {
   'drama.common.b04': 'The generation task pipeline is not enabled yet',
   'drama.common.b05': 'The skill library is not enabled yet',
   'drama.common.b01b08': 'Canvas handoff awaits the backend',
+
+  'drama.reason.unavailable': 'This capability is not connected yet',
+  'drama.reason.validation': 'The input is invalid; please review and retry',
+  'drama.reason.conflict': 'The state has changed; please refresh and retry',
+  'drama.reason.notFound': 'The target does not exist or has been removed',
+  'drama.reason.unknown': 'The operation failed; please try again later',
 }
 
 export default messages

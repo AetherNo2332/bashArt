@@ -1,7 +1,6 @@
 import { useT } from '@/i18n/react'
-import { createUnavailableDramaPorts } from '../../api/unavailable-ports'
+import type { DramaCanvasHandoff, DramaWorkspacePorts } from '../../model/ports'
 import { useDramaStudio } from '../../hooks/use-drama-studio'
-import type { DramaPorts } from '../../model/ports'
 import { EpisodeRail } from './episode-rail'
 import { EpisodeViews } from './episode-views'
 import { InboxPanel } from './inbox-panel'
@@ -11,17 +10,23 @@ import { SettingsPanel } from './settings-panel'
 import { StudioEmpty } from './studio-empty'
 import { StudioTopbar } from './studio-topbar'
 
-interface DramaStudioProps {
+export interface DramaStudioProps extends DramaWorkspacePorts {
   projectId: string
   episodeId?: string
-  ports?: DramaPorts
   onNavigate?: (to: string) => void
+  /** 转画布交接动作回调；缺省即交接轴不可用。 */
+  onHandoff?: DramaCanvasHandoff
 }
 
 /** 制作台外壳：顶栏四视图 + 剧集 rail + 单集三标签 + 设定 / 收件箱 + 队列条 + 段弹窗。 */
-export function DramaStudio({ projectId, episodeId, ports: propPorts, onNavigate }: DramaStudioProps) {
+export function DramaStudio({
+  projectId,
+  episodeId,
+  onNavigate,
+  onHandoff,
+  ...ports
+}: DramaStudioProps) {
   const t = useT()
-  const ports = propPorts ?? createUnavailableDramaPorts()
   const studio = useDramaStudio(ports, projectId, episodeId)
 
   const activeEpisode =
@@ -37,9 +42,11 @@ export function DramaStudio({ projectId, episodeId, ports: propPorts, onNavigate
         inboxCount={studio.inbox.length}
         unavailable={studio.unavailable}
         onBack={() => onNavigate?.('/projects')}
-        onHandoff={() => {
-          void studio.handoffToCanvas()
-        }}
+        onHandoff={
+          onHandoff
+            ? () => onHandoff({ projectId, episodeId: studio.activeEpisodeId, segmentId: null })
+            : undefined
+        }
       />
 
       <div className="flex min-h-0 flex-1">

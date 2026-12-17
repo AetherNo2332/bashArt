@@ -6,15 +6,20 @@ import { ConfirmDialog } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Select } from '@/shared/ui/select'
 import { Segmented } from '@/shared/ui/segmented'
-import { createUnavailableDramaPorts } from '../api/unavailable-ports'
+import type {
+  DramaProjectCommandPort,
+  DramaProjectReadPort,
+} from '../model/ports'
 import { useDramaList } from '../hooks/use-drama-list'
-import type { DramaPorts } from '../model/ports'
 import type { DramaProjectStatus } from '../model/types'
 import { CollectionEmpty } from './collection/collection-empty'
 import { ProjectCard } from './collection/project-card'
 
 export interface ProjectsPageProps {
-  ports?: DramaPorts
+  /** 项目读轴；缺省即不可用，列表渲染空态与 disabled 占位。 */
+  projectRead?: DramaProjectReadPort
+  /** 项目命令轴；缺省时删除动作不可用。 */
+  projectCommand?: DramaProjectCommandPort
   /** 装配层路由跳转；缺省时入口按钮仅作占位。 */
   onNavigate?: (to: string) => void
 }
@@ -29,10 +34,9 @@ const STATUS_FILTERS: readonly { value: DramaProjectStatus | 'all'; key: Message
 ]
 
 /** 短剧列表（`/projects`）：搜索 / 状态筛选 / 分页 / 卡片 / 删除确认 / 空态流水线。 */
-export function ProjectsPage({ ports: propPorts, onNavigate }: ProjectsPageProps) {
+export function ProjectsPage({ projectRead, projectCommand, onNavigate }: ProjectsPageProps) {
   const t = useT()
-  const ports = propPorts ?? createUnavailableDramaPorts()
-  const list = useDramaList(ports)
+  const list = useDramaList(projectRead, projectCommand)
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
 
   const statusOptions = STATUS_FILTERS.map((entry) => ({
@@ -46,19 +50,23 @@ export function ProjectsPage({ ports: propPorts, onNavigate }: ProjectsPageProps
         <div className="min-w-0">
           <h1 className="text-title font-semibold text-fg">{t('drama.list.title')}</h1>
           <p className="mt-1 text-body text-muted">{t('drama.list.subtitle')}</p>
-          {list.unavailable ? (
+          {!list.readAvailable ? (
             <p className="mt-1 text-caption text-faint">{t('drama.list.unavailable')}</p>
           ) : null}
         </div>
         <div className="flex items-center gap-2">
           <Button
             variant="outline"
-            disabled={list.unavailable}
+            disabled={!list.readAvailable}
             onClick={() => onNavigate?.('/projects/new')}
           >
             {t('drama.list.action.upload')}
           </Button>
-          <Button variant="default" disabled={list.unavailable} onClick={() => onNavigate?.('/projects/new')}>
+          <Button
+            variant="default"
+            disabled={!list.readAvailable}
+            onClick={() => onNavigate?.('/projects/new')}
+          >
             {t('drama.list.action.new')}
           </Button>
         </div>
@@ -79,7 +87,7 @@ export function ProjectsPage({ ports: propPorts, onNavigate }: ProjectsPageProps
         />
         <Select
           className="max-w-36"
-          disabled={list.unavailable}
+          disabled={!list.readAvailable}
           placeholder={t('drama.list.pagination.size', { size: 24 })}
           options={[
             { value: '24', label: t('drama.list.pagination.size', { size: 24 }) },
@@ -91,7 +99,7 @@ export function ProjectsPage({ ports: propPorts, onNavigate }: ProjectsPageProps
 
       {list.projects.length === 0 ? (
         <CollectionEmpty
-          disabled={list.unavailable}
+          disabled={!list.readAvailable}
           onPaste={() => onNavigate?.('/projects/new')}
           onUpload={() => onNavigate?.('/projects/new')}
         />
@@ -102,7 +110,7 @@ export function ProjectsPage({ ports: propPorts, onNavigate }: ProjectsPageProps
               key={project.id}
               project={project}
               onOpen={(id) => onNavigate?.(`/projects/${id}`)}
-              onDelete={list.unavailable ? undefined : setPendingDelete}
+              onDelete={list.commandAvailable ? setPendingDelete : undefined}
             />
           ))}
         </div>
@@ -116,7 +124,7 @@ export function ProjectsPage({ ports: propPorts, onNavigate }: ProjectsPageProps
         cancelLabel={t('drama.list.delete.cancel')}
         danger
         onConfirm={() => {
-          if (pendingDelete) list.deleteProject(pendingDelete)
+          if (pendingDelete) void list.deleteProject(pendingDelete)
           setPendingDelete(null)
         }}
         onCancel={() => setPendingDelete(null)}

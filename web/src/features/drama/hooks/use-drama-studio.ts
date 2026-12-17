@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { DramaPorts } from '../model/ports'
+import type {
+  AddEpisodeResult,
+  DeleteEpisodeResult,
+  DramaWorkspacePorts,
+  RenameEpisodeResult,
+} from '../model/ports'
 import type {
   CastItem,
   DramaEpisode,
@@ -34,25 +39,35 @@ export interface DramaStudioApi {
   closeSegment: () => void
   episodeSearch: string
   setEpisodeSearch: (query: string) => void
-  renameEpisode: (episodeId: string, title: string) => void
-  addEpisode: (afterId: string | null) => void
-  deleteEpisode: (episodeId: string) => void
-  handoffToCanvas: () => Promise<{ canvasId: string } | null>
+  renameEpisode: (episodeId: string, title: string) => Promise<RenameEpisodeResult>
+  addEpisode: (afterId: string | null) => Promise<AddEpisodeResult>
+  deleteEpisode: (episodeId: string) => Promise<DeleteEpisodeResult>
+  /** 剧集命令轴是否接入；未接入时各写动作返回 unavailable，UI 保持 disabled 占位。 */
   unavailable: boolean
 }
 
 /**
- * 制作台读模型：项目摘要 / 剧集 / 设定 / 收件箱 / 队列 / 模型目录经端口读取；
+ * 制作台读模型：项目摘要 / 剧集 / 设定 / 收件箱 / 队列 / 模型目录经对应读轴读取；
  * 视图 / 选中集 / 标签 / 段弹窗 / 搜索为本地 UI 态。
  *
  * 后端未接入（B-06 读模型 / B-04 任务 / B-02 订阅）时各列表为空，所有生成与画布联动
  * 操作 disabled；真实进度订阅与结果回写由装配层接入适配器后替换本投影。
  */
 export function useDramaStudio(
-  ports: DramaPorts,
+  ports: DramaWorkspacePorts,
   projectId: string,
   episodeId?: string,
 ): DramaStudioApi {
+  const {
+    projectRead,
+    episodeRead,
+    castRead,
+    inboxRead,
+    queueRead,
+    modelCatalog,
+    episodeCommand,
+  } = ports
+
   const [project, setProject] = useState<DramaProject | null>(null)
   const [episodes, setEpisodes] = useState<DramaEpisode[]>([])
   const [cast, setCast] = useState<CastItem[]>([])
@@ -67,33 +82,44 @@ export function useDramaStudio(
   const [episodeSearch, setEpisodeSearch] = useState('')
 
   const reload = useCallback(() => {
-    if (!ports.available) return
     const controller = new AbortController()
-    void ports
-      .getProject(projectId)
-      .then(setProject)
-      .catch(() => undefined)
-    void ports
-      .listEpisodes(projectId)
-      .then(setEpisodes)
-      .catch(() => undefined)
-    void Promise.all(CAST_KINDS.map((kind) => ports.listCast(projectId, kind)))
-      .then((groups) => setCast(groups.flat()))
-      .catch(() => undefined)
-    void ports
-      .listInbox(projectId)
-      .then(setInbox)
-      .catch(() => undefined)
-    void ports
-      .listQueue(projectId)
-      .then(setQueue)
-      .catch(() => undefined)
-    void ports
-      .listModels()
-      .then(setModels)
-      .catch(() => undefined)
+    if (projectRead) {
+      projectRead
+        .getProject(projectId)
+        .then(setProject)
+        .catch(() => undefined)
+    }
+    if (episodeRead) {
+      episodeRead
+        .listEpisodes(projectId)
+        .then(setEpisodes)
+        .catch(() => undefined)
+    }
+    if (castRead) {
+      Promise.all(CAST_KINDS.map((kind) => castRead.listCast(projectId, kind)))
+        .then((groups) => setCast(groups.flat()))
+        .catch(() => undefined)
+    }
+    if (inboxRead) {
+      inboxRead
+        .listInbox(projectId)
+        .then(setInbox)
+        .catch(() => undefined)
+    }
+    if (queueRead) {
+      queueRead
+        .listQueue(projectId)
+        .then(setQueue)
+        .catch(() => undefined)
+    }
+    if (modelCatalog) {
+      modelCatalog
+        .listModels()
+        .then(setModels)
+        .catch(() => undefined)
+    }
     return () => controller.abort()
-  }, [ports, projectId])
+  }, [projectRead, episodeRead, castRead, inboxRead, queueRead, modelCatalog, projectId])
 
   useEffect(() => {
     const dispose = reload()
@@ -125,42 +151,46 @@ export function useDramaStudio(
   }, [])
 
   const renameEpisode = useCallback(
-    (episodeId: string, title: string) => {
-      void ports
-        .renameEpisode(projectId, episodeId, title)
-        .then(() => reload())
-        .catch(() => undefined)
+    async (episodeId: string, title: string): Promise<RenameEpisodeResult> => {
+      if (!episodeCommand) return { ok: false, reason: 'unavailable' }
+      try {
+        const result = await episodeCommand.renameEpisode(projectId, episodeId, title)
+        if (result.ok) reload()
+        return result
+      } catch {
+        return { ok: false, reason: 'unknown' }
+      }
     },
-    [ports, projectId, reload],
+    [episodeCommand, projectId, reload],
   )
 
   const addEpisode = useCallback(
-    (afterId: string | null) => {
-      void ports
-        .addEpisode(projectId, afterId)
-        .then(() => reload())
-        .catch(() => undefined)
+    async (afterId: string | null): Promise<AddEpisodeResult> => {
+      if (!episodeCommand) return { ok: false, reason: 'unavailable' }
+      try {
+        const result = await episodeCommand.addEpisode(projectId, afterId)
+        if (result.ok) reload()
+        return result
+      } catch {
+        return { ok: false, reason: 'unknown' }
+      }
     },
-    [ports, projectId, reload],
+    [episodeCommand, projectId, reload],
   )
 
   const deleteEpisode = useCallback(
-    (episodeId: string) => {
-      void ports
-        .deleteEpisode(projectId, episodeId)
-        .then(() => reload())
-        .catch(() => undefined)
+    async (episodeId: string): Promise<DeleteEpisodeResult> => {
+      if (!episodeCommand) return { ok: false, reason: 'unavailable' }
+      try {
+        const result = await episodeCommand.deleteEpisode(projectId, episodeId)
+        if (result.ok) reload()
+        return result
+      } catch {
+        return { ok: false, reason: 'unknown' }
+      }
     },
-    [ports, projectId, reload],
+    [episodeCommand, projectId, reload],
   )
-
-  const handoffToCanvas = useCallback(async () => {
-    return ports.handoffToCanvas({
-      projectId,
-      episodeId: activeEpisodeId,
-      segmentId: null,
-    })
-  }, [ports, projectId, activeEpisodeId])
 
   const filteredEpisodes = useMemo(
     () => filterEpisodes(episodes, episodeSearch),
@@ -188,7 +218,6 @@ export function useDramaStudio(
     renameEpisode,
     addEpisode,
     deleteEpisode,
-    handoffToCanvas,
-    unavailable: !ports.available,
+    unavailable: episodeCommand == null,
   }
 }

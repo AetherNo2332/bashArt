@@ -164,6 +164,12 @@ const messages = {
   'drama.common.b04': '生成任务链路尚未开通',
   'drama.common.b05': '技能库尚未开通',
   'drama.common.b01b08': '画布联动待后端就绪',
+
+  'drama.reason.unavailable': '该能力尚未接入',
+  'drama.reason.validation': '输入内容不合法，请检查后重试',
+  'drama.reason.conflict': '内容状态已变更，请刷新后重试',
+  'drama.reason.notFound': '目标不存在或已被删除',
+  'drama.reason.unknown': '操作失败，请稍后重试',
 }
 
 export default messages

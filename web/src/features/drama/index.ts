@@ -8,9 +8,27 @@ export { NewProjectPage } from './ui/new-project-page'
 export { ProjectWorkspacePage } from './ui/project-workspace-page'
 export { EpisodeWorkspacePage } from './ui/episode-workspace-page'
 
-export { createUnavailableDramaPorts, UnavailablePortError } from './api/unavailable-ports'
-
-export type { DramaPorts } from './model/ports'
+export type {
+  AddEpisodeResult,
+  CreateProjectResult,
+  DeleteEpisodeResult,
+  DeleteProjectResult,
+  DramaCanvasHandoff,
+  DramaCastReadPort,
+  DramaEpisodeCommandPort,
+  DramaEpisodeReadPort,
+  DramaFailureReason,
+  DramaInboxReadPort,
+  DramaModelCatalogPort,
+  DramaProjectCommandPort,
+  DramaProjectReadPort,
+  DramaQueueReadPort,
+  DramaQuotePort,
+  DramaWorkspacePorts,
+  DramaWriteFailure,
+  RenameEpisodeResult,
+  SaveDraftResult,
+} from './model/ports'
 
 export type {
   CastItem,
