@@ -655,7 +655,7 @@ test('queue: pause/resume/promote CAS, edit, withdraw, revision errors, inactive
 
   // Withdraw message 2 via DELETE (same handler as POST .../withdraw): queue revision bumps and excludes it.
   const withdrawn = await request(h, 'DELETE', `/agent/sessions/${sid}/messages/${mid2}`, alice(), { revision: 10 });
-  assert.equal(withdrawn.res.status, 200, withdrawn.res.body);
+  assert.equal(withdrawn.res.status, 200, JSON.stringify(withdrawn.res));
   assert.deepEqual(Object.keys(withdrawn.json), ['queue']);
   assert.deepEqual(Object.keys(withdrawn.json.queue), ['session_id', 'paused', 'revision', 'items']);
   assert.equal(withdrawn.json.queue.revision, 11);
@@ -1397,7 +1397,7 @@ test('approvals: a new decision needs a live generation; pure replays need none;
     runId,
     taskId: seed.taskId,
     leaseId: seed.leaseId,
-    fence: seed.guard.fence,
+    fence: seed.guard.fence + 1,
     workerId: seed.guard.workerId,
     expiresAt: new Date(h.env.clock.value.getTime() + 120_000),
   });

@@ -764,6 +764,13 @@ export function createManagementHandler(options: ManagementHandlerOptions): Mana
   const service = createManagementService({ store: options.store, config });
   const ctx: HandlerContext = { service, config };
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    // Early auth/decode errors answer before the request body is consumed.
+    // Drain any remaining body once the response is finished so a keep-alive
+    // connection is not poisoned by unread bytes (which would surface as a
+    // socket hang up on the next request).
+    res.once('finish', () => {
+      if (!req.readableEnded) req.resume();
+    });
     try {
       await route(ctx, req, res);
     } catch {

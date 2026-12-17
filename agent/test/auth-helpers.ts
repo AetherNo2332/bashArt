@@ -130,13 +130,17 @@ export interface HttpCallResult {
 /** One-shot raw HTTP request for assertions on status, headers and exact body text. */
 export function httpCall(port: number, options: HttpCallOptions): Promise<HttpCallResult> {
   return new Promise((resolve, reject) => {
+    const headers: Record<string, string> = { ...(options.headers ?? {}) };
+    if (options.body !== undefined && !Object.keys(headers).some((key) => key.toLowerCase() === 'content-length')) {
+      headers['content-length'] = String(Buffer.byteLength(options.body, 'utf8'));
+    }
     const req = httpRequest(
       {
         host: '127.0.0.1',
         port,
         method: options.method ?? 'GET',
         path: options.path,
-        headers: options.headers,
+        headers,
       },
       (res) => {
         const chunks: Buffer[] = [];
