@@ -10,7 +10,7 @@ const baseEnv: Record<string, string> = {
   BASHART_AGENT_ENDPOINT: "http://127.0.0.1:18080/",
   BASHART_AGENT_TOKEN: "secret-token-value",
   BASHART_AGENT_WORKER_ID: "worker-1",
-  BASHART_AGENT_POLL_MS: "20",
+  BASHART_AGENT_POLL_MS: "50",
   BASHART_AGENT_DRAIN_MS: "40",
 };
 
