@@ -1,15 +1,22 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
-import { createUnavailableEcommercePorts } from '../api/unavailable-ports'
 import { useEcommerceCatalog } from '../hooks/use-ecommerce-catalog'
 import { useEcommerceDraft } from '../hooks/use-ecommerce-draft'
 import { useEcommerceHistory } from '../hooks/use-ecommerce-history'
 import { useEcommerceRounds } from '../hooks/use-ecommerce-rounds'
-import { useEcommerceUrlParams } from '../hooks/use-ecommerce-url-params'
-import type { EcommercePorts } from '../model/ports'
-import type { EcommerceReferenceRole, EcommerceUrlParams } from '../model/types'
-import { flowSteps, summaryRows } from '../model/rules'
+import type {
+  EcommerceAssetPort,
+  EcommerceCatalogPort,
+  EcommerceDeliveryPort,
+  EcommerceGenerationPort,
+  EcommerceNavigationPort,
+  EcommerceProjectPort,
+  EcommerceQuotePort,
+  EcommerceResult,
+} from '../model/ports'
+import type { EcommerceReferenceRef, EcommerceReferenceRole, EcommerceUrlParams } from '../model/types'
+import { emptyUrlParams, flowSteps, parseEcommerceUrlParams, summaryRows } from '../model/rules'
 import { ConfirmDialogSection } from './confirm-dialog'
 import { CreativeSection } from './creative-section'
 import { DeliverySection } from './delivery-section'
@@ -25,10 +32,26 @@ import { ReviewSection } from './review-section'
 import { SceneSection } from './scene-section'
 
 export interface EcommercePageProps {
-  /** 装配层注入的端口；缺省回退未接入占位，页面仍完整渲染表单、空态与外壳。 */
-  ports?: EcommercePorts
-  /** 外部深链入参（画布 Agent 节点跳入等）；缺省由 URL 入参 hook 读取。 */
+  /** 目录轴：场景 / 平台 / 语言 / 地区 / 模型 / 比例 / 清晰度 / 创意 / 短语。 */
+  catalog?: EcommerceCatalogPort
+  /** 素材引用轴：从素材库挑选引用。 */
+  assets?: EcommerceAssetPort
+  /** 生成与轮次轴：提交 / 轮次 / 重试 / 取消 / 方向。 */
+  generation?: EcommerceGenerationPort
+  /** 项目 / 草稿轴：列表 / 载入 / 保存草稿 / 删除。 */
+  project?: EcommerceProjectPort
+  /** 报价轴：积分估算。 */
+  quote?: EcommerceQuotePort
+  /** 交付产物轴：ZIP / 长图下载。 */
+  delivery?: EcommerceDeliveryPort
+  /** 跨域导航轴：视频工作台 / 资产库。 */
+  navigation?: EcommerceNavigationPort
+  /** 账号作用域：账号切换后旧结果由消费方丢弃；不作为端口轴打包。 */
+  accountScope?: string
+  /** 外部深链入参；缺省空入参。feature 内不读 window.location / router。 */
   initialUrlParams?: EcommerceUrlParams
+  /** app 路由注入的 location.search 原文；由本域纯函数解析，feature 不读 window.location。 */
+  initialSearch?: string
 }
 
 /**
@@ -37,13 +60,14 @@ export interface EcommercePageProps {
  */
 export function EcommercePage(props: EcommercePageProps) {
   const t = useT()
-  const ports = props.ports ?? createUnavailableEcommercePorts()
-  const urlParams = props.initialUrlParams ?? useEcommerceUrlParams()
+  const urlParams =
+    props.initialUrlParams ??
+    (props.initialSearch !== undefined ? parseEcommerceUrlParams(props.initialSearch) : emptyUrlParams())
 
-  const catalog = useEcommerceCatalog(ports)
-  const draft = useEcommerceDraft(ports, urlParams)
-  const rounds = useEcommerceRounds(ports)
-  const history = useEcommerceHistory(ports)
+  const catalog = useEcommerceCatalog(props.catalog, props.accountScope)
+  const draft = useEcommerceDraft(props.quote, urlParams, props.accountScope)
+  const rounds = useEcommerceRounds(props.generation, props.delivery, props.navigation)
+  const history = useEcommerceHistory(props.project)
 
   const [historyOpen, setHistoryOpen] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -83,22 +107,37 @@ export function EcommercePage(props: EcommercePageProps) {
     }
   }
 
-  const pickReference = (role: EcommerceReferenceRole, refs: { resourceId: string; version: number | null; label: string }[]) => {
-    void ports.assets
-      .pickRefs(role, refs)
-      .then((nextRefs) => draft.replaceReferences(role, nextRefs))
-      .catch(() => undefined)
-  }
+  const pickReference = useCallback(
+    async (role: EcommerceReferenceRole, refs: EcommerceReferenceRef[]): Promise<EcommerceResult<void>> => {
+      if (!props.assets) return { ok: false, failure: { reason: 'unavailable' } }
+      const result = await props.assets.pickRefs(role, refs)
+      if (result.ok) draft.replaceReferences(role, result.value)
+      return result.ok ? { ok: true, value: undefined } : { ok: false, failure: result.failure }
+    },
+    [props.assets, draft.replaceReferences],
+  )
 
-  const submit = () => {
-    void ports.generation
-      .submit(draft.draft)
-      .then(() => {
+  const handlePickReference = useCallback(
+    (role: EcommerceReferenceRole, refs: EcommerceReferenceRef[]) => {
+      void pickReference(role, refs)
+    },
+    [pickReference],
+  )
+
+  const submit = useCallback(() => {
+    if (!props.generation) return
+    void props.generation.submit(draft.draft).then((result) => {
+      if (result.ok) {
         setConfirmOpen(false)
         rounds.reload()
-      })
-      .catch(() => undefined)
-  }
+      }
+    })
+  }, [props.generation, draft.draft, rounds.reload])
+
+  const saveDraft = useCallback(() => {
+    if (!props.project) return
+    void props.project.saveDraft(draft.draft)
+  }, [props.project, draft.draft])
 
   const currentRoundId = rounds.rounds[0]?.id ?? null
 
@@ -111,30 +150,30 @@ export function EcommercePage(props: EcommercePageProps) {
             <p className="text-body text-muted">{t('ecommerce.page.subtitle')}</p>
           </div>
           <div className="flex gap-1.5">
-            <Button variant="ghost" size="sm" disabled={rounds.unavailable} onClick={() => void ports.generation.saveDraft(draft.draft).catch(() => undefined)}>
+            <Button variant="ghost" size="sm" disabled={history.unavailable} onClick={saveDraft}>
               {t('ecommerce.header.saveDraft')}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setHistoryOpen(true)}>
               {t('ecommerce.header.history')}
             </Button>
-            <Button variant="ghost" size="sm" disabled={rounds.unavailable} onClick={draft.resetDraft}>
+            <Button variant="ghost" size="sm" onClick={draft.resetDraft}>
               {t('ecommerce.header.newProject')}
             </Button>
           </div>
         </div>
-        {rounds.unavailable ? <p className="text-caption text-warning">{t('ecommerce.page.featureClosed')}</p> : null}
+        {rounds.generationUnavailable ? <p className="text-caption text-warning">{t('ecommerce.page.featureClosed')}</p> : null}
       </header>
 
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(360px,420px)_minmax(0,1fr)]">
         <div className="flex min-h-0 flex-col gap-3">
           <FlowSteps steps={flowSteps('ai')} current={0} />
-          <ReviewSection items={[]} unavailable={rounds.unavailable} onRevise={() => undefined} onExclude={() => undefined} />
-          <DirectionSection directions={[]} unavailable={rounds.unavailable} onSelect={() => undefined} onSkip={() => undefined} />
+          <ReviewSection items={[]} unavailable={rounds.generationUnavailable} onRevise={() => undefined} onExclude={() => undefined} />
+          <DirectionSection directions={[]} unavailable={rounds.generationUnavailable} onSelect={() => undefined} onSkip={() => undefined} />
           <GallerySection
             rounds={rounds.rounds}
             filter={rounds.filter}
             statusCounts={rounds.statusCounts}
-            unavailable={rounds.unavailable}
+            unavailable={rounds.generationUnavailable}
             onFilter={rounds.setFilter}
             onRetry={rounds.retry}
             onCancel={rounds.cancel}
@@ -142,7 +181,9 @@ export function EcommercePage(props: EcommercePageProps) {
           />
           <DeliverySection
             currentRoundId={currentRoundId}
-            unavailable={rounds.unavailable}
+            deliveryUnavailable={rounds.deliveryUnavailable}
+            navigationUnavailable={rounds.navigationUnavailable}
+            nextBatchDisabled={rounds.generationUnavailable}
             onZip={rounds.downloadZip}
             onLongImage={rounds.downloadLongImage}
             onVideo={rounds.openVideoWorkbench}
@@ -155,15 +196,15 @@ export function EcommercePage(props: EcommercePageProps) {
           <SceneSection
             scenes={catalog.scenes}
             selectedId={draft.draft.sceneId}
-            unavailable={rounds.unavailable}
+            unavailable={catalog.unavailable}
             onSelect={draft.setScene}
           />
           <ReferenceSection
             references={draft.draft.references}
             method={draft.draft.referenceMethod}
-            unavailable={rounds.unavailable}
+            unavailable={props.assets === undefined}
             onMethodChange={draft.setReferenceMethod}
-            onPick={pickReference}
+            onPick={handlePickReference}
           />
           <ProductSection
             productName={draft.draft.productName}
@@ -182,7 +223,7 @@ export function EcommercePage(props: EcommercePageProps) {
             selectedPlatforms={draft.draft.platformIds}
             languageId={draft.draft.languageId}
             selectedRegions={draft.draft.regionIds}
-            unavailable={rounds.unavailable}
+            unavailable={catalog.unavailable}
             onTogglePlatform={draft.togglePlatform}
             onLanguage={draft.setLanguage}
             onToggleRegion={draft.toggleRegion}
@@ -196,7 +237,7 @@ export function EcommercePage(props: EcommercePageProps) {
             clarityId={draft.draft.clarityId}
             count={draft.draft.count}
             modelPhotos={draft.draft.modelPhotos}
-            unavailable={rounds.unavailable}
+            unavailable={catalog.unavailable}
             onModel={draft.setModel}
             onRatio={draft.setRatio}
             onClarity={draft.setClarity}
@@ -206,7 +247,7 @@ export function EcommercePage(props: EcommercePageProps) {
           <CreativeSection
             options={catalog.creativeOptions}
             creative={draft.draft.creative}
-            unavailable={rounds.unavailable}
+            unavailable={catalog.unavailable}
             onCreative={draft.setCreative}
           />
           <div className="flex justify-end gap-2 pt-1">
@@ -235,7 +276,7 @@ export function EcommercePage(props: EcommercePageProps) {
         loading={history.loading}
         unavailable={history.unavailable}
         onLoad={(id) => void history.load(id)}
-        onDelete={history.remove}
+        onDelete={(id) => void history.remove(id)}
         onClose={() => setHistoryOpen(false)}
       />
     </div>

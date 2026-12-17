@@ -145,6 +145,12 @@ const messages = {
   'ecommerce.gap.catalog': '目录待接入，暂无可选项',
   'ecommerce.gap.generation': '生成与任务链路待接入，暂不可提交',
   'ecommerce.gap.quoteUnavailable': '报价暂不可用',
+
+  'ecommerce.error.unavailable': '功能暂未接入',
+  'ecommerce.error.validation': '提交内容不合法，请检查后重试',
+  'ecommerce.error.conflict': '状态已变更，请刷新后重试',
+  'ecommerce.error.notFound': '目标不存在或已被删除',
+  'ecommerce.error.unknown': '操作失败，请稍后重试',
 }
 
 export default messages

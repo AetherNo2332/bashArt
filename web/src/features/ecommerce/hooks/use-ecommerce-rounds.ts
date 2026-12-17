@@ -1,39 +1,73 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { EcommercePorts } from '../model/ports'
+import type {
+  EcommerceDeliveryPort,
+  EcommerceFailure,
+  EcommerceGenerationPort,
+  EcommerceNavigationPort,
+  EcommerceResult,
+} from '../model/ports'
 import type { OutputFilter } from '../model/rules'
 import { countOutputsByStatus, emptyOutputFilter, filterRounds } from '../model/rules'
 import type { EcommerceOutput, EcommerceRound } from '../model/types'
 
 /**
- * 作品画廊读模型：轮次列表 / 状态筛选 / 关键词经端口读取，本地持有筛选状态。
- * 后端未接入（B-04 task 能力包）时列表为空，所有产物操作 disabled。
+ * 作品画廊读模型：轮次列表 / 状态筛选 / 关键词经生成端口读取，本地持有筛选状态。
+ * 动作按轴拆分：重试 / 取消归生成端口；ZIP / 长图归交付端口；视频工作台 / 资产库归
+ * 导航端口。动作全部返回可分类结果，不用 boolean / null 吞失败。
  *
- * 动作失败不抛到视图：未接入端口返回明确错误，由 `unavailable` 状态统一标注缺口；
- * 真实链路的取消 / 重试 / 下载 / 交接由装配层注入的适配器实现。
+ * 后端未接入（B-04 task 能力包）时列表为空，对应轴动作 disabled。
  */
 export interface EcommerceRoundsApi {
   rounds: EcommerceRound[]
   filter: OutputFilter
   setFilter: (patch: Partial<OutputFilter>) => void
-  reload: () => void
-  retry: (roundId: string) => void
-  cancel: (roundId: string) => void
-  downloadZip: (roundId: string) => void
-  downloadLongImage: (roundId: string) => void
-  openVideoWorkbench: (roundId: string) => void
-  openAssetLibrary: () => void
   statusCounts: Record<EcommerceOutput['status'], number>
-  unavailable: boolean
+  reload: () => void
+  retry: (roundId: string) => Promise<EcommerceResult<EcommerceRound>>
+  cancel: (roundId: string) => Promise<EcommerceResult<void>>
+  downloadZip: (roundId: string) => Promise<EcommerceResult<void>>
+  downloadLongImage: (roundId: string) => Promise<EcommerceResult<void>>
+  openVideoWorkbench: (roundId: string) => Promise<EcommerceResult<void>>
+  openAssetLibrary: () => Promise<EcommerceResult<void>>
+  generationUnavailable: boolean
+  deliveryUnavailable: boolean
+  navigationUnavailable: boolean
 }
 
-export function useEcommerceRounds(ports: EcommercePorts): EcommerceRoundsApi {
+const unavailableFailure: EcommerceFailure = { reason: 'unavailable' }
+
+function unknownFailure(reason: unknown): EcommerceFailure {
+  return {
+    reason: 'unknown',
+    message: reason instanceof Error ? reason.message : undefined,
+  }
+}
+
+async function callVoid(
+  action: (signal?: AbortSignal) => Promise<EcommerceResult<void>>,
+): Promise<EcommerceResult<void>> {
+  try {
+    return await action()
+  } catch (reason) {
+    return { ok: false, failure: unknownFailure(reason) }
+  }
+}
+
+export function useEcommerceRounds(
+  generation?: EcommerceGenerationPort,
+  delivery?: EcommerceDeliveryPort,
+  navigation?: EcommerceNavigationPort,
+): EcommerceRoundsApi {
   const [rounds, setRounds] = useState<EcommerceRound[]>([])
   const [filter, setFilterState] = useState<OutputFilter>(emptyOutputFilter())
 
   const reload = useCallback(() => {
-    if (!ports.available) return
+    if (!generation) {
+      setRounds([])
+      return
+    }
     const controller = new AbortController()
-    ports.generation
+    generation
       .listRounds(controller.signal)
       .then((list) => {
         if (!controller.signal.aborted) setRounds(list)
@@ -42,7 +76,7 @@ export function useEcommerceRounds(ports: EcommercePorts): EcommerceRoundsApi {
         // 列表读失败保持上一次结果；缺口由 unavailable 状态与空态文案表达。
       })
     return () => controller.abort()
-  }, [ports])
+  }, [generation])
 
   useEffect(() => {
     const dispose = reload()
@@ -54,43 +88,57 @@ export function useEcommerceRounds(ports: EcommercePorts): EcommerceRoundsApi {
   }, [])
 
   const retry = useCallback(
-    (roundId: string) => {
-      void ports.generation.retry(roundId).then(() => reload()).catch(() => undefined)
+    async (roundId: string): Promise<EcommerceResult<EcommerceRound>> => {
+      if (!generation) return { ok: false, failure: unavailableFailure }
+      try {
+        const result = await generation.retry(roundId)
+        if (result.ok) reload()
+        return result
+      } catch (reason) {
+        return { ok: false, failure: unknownFailure(reason) }
+      }
     },
-    [ports, reload],
+    [generation, reload],
   )
 
   const cancel = useCallback(
-    (roundId: string) => {
-      void ports.generation.cancel(roundId).then(() => reload()).catch(() => undefined)
+    async (roundId: string): Promise<EcommerceResult<void>> => {
+      if (!generation) return { ok: false, failure: unavailableFailure }
+      const result = await callVoid((signal) => generation.cancel(roundId, signal))
+      if (result.ok) reload()
+      return result
     },
-    [ports, reload],
+    [generation, reload],
   )
 
   const downloadZip = useCallback(
-    (roundId: string) => {
-      void ports.generation.downloadZip(roundId).catch(() => undefined)
+    async (roundId: string): Promise<EcommerceResult<void>> => {
+      if (!delivery) return { ok: false, failure: unavailableFailure }
+      return callVoid((signal) => delivery.downloadZip(roundId, signal))
     },
-    [ports],
+    [delivery],
   )
 
   const downloadLongImage = useCallback(
-    (roundId: string) => {
-      void ports.generation.downloadLongImage(roundId).catch(() => undefined)
+    async (roundId: string): Promise<EcommerceResult<void>> => {
+      if (!delivery) return { ok: false, failure: unavailableFailure }
+      return callVoid((signal) => delivery.downloadLongImage(roundId, signal))
     },
-    [ports],
+    [delivery],
   )
 
   const openVideoWorkbench = useCallback(
-    (roundId: string) => {
-      void ports.generation.openVideoWorkbench(roundId).catch(() => undefined)
+    async (roundId: string): Promise<EcommerceResult<void>> => {
+      if (!navigation) return { ok: false, failure: unavailableFailure }
+      return callVoid((signal) => navigation.openVideoWorkbench(roundId, signal))
     },
-    [ports],
+    [navigation],
   )
 
-  const openAssetLibrary = useCallback(() => {
-    void ports.generation.openAssetLibrary().catch(() => undefined)
-  }, [ports])
+  const openAssetLibrary = useCallback(async (): Promise<EcommerceResult<void>> => {
+    if (!navigation) return { ok: false, failure: unavailableFailure }
+    return callVoid((signal) => navigation.openAssetLibrary(signal))
+  }, [navigation])
 
   const filtered = useMemo(() => filterRounds(rounds, filter), [rounds, filter])
   const statusCounts = useMemo(
@@ -102,6 +150,7 @@ export function useEcommerceRounds(ports: EcommercePorts): EcommerceRoundsApi {
     rounds: filtered,
     filter,
     setFilter,
+    statusCounts,
     reload,
     retry,
     cancel,
@@ -109,7 +158,8 @@ export function useEcommerceRounds(ports: EcommercePorts): EcommerceRoundsApi {
     downloadLongImage,
     openVideoWorkbench,
     openAssetLibrary,
-    statusCounts,
-    unavailable: !ports.available,
+    generationUnavailable: generation === undefined,
+    deliveryUnavailable: delivery === undefined,
+    navigationUnavailable: navigation === undefined,
   }
 }

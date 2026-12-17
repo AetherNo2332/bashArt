@@ -145,6 +145,12 @@ const messages = {
   'ecommerce.gap.catalog': 'Catalog not connected yet; no options available',
   'ecommerce.gap.generation': 'Generation and task pipeline are not connected yet; submission is disabled',
   'ecommerce.gap.quoteUnavailable': 'Quote unavailable',
+
+  'ecommerce.error.unavailable': 'Not connected yet',
+  'ecommerce.error.validation': 'Invalid input; please review and retry',
+  'ecommerce.error.conflict': 'State changed; refresh and retry',
+  'ecommerce.error.notFound': 'Not found or removed',
+  'ecommerce.error.unknown': 'Action failed; please retry later',
 }
 
 export default messages

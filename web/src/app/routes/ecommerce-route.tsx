@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react'
+import { useLocation } from 'react-router-dom'
 
 /** ecommerce 路由：单页创作流，只经 `@/features/ecommerce` 门面懒加载。 */
 const EcommercePage = lazy(async () => {
@@ -18,9 +19,10 @@ function RouteFallback() {
 }
 
 export function EcommerceRoute() {
+  const location = useLocation()
   return (
     <Suspense fallback={<RouteFallback />}>
-      <EcommercePage />
+      <EcommercePage initialSearch={location.search} />
     </Suspense>
   )
 }

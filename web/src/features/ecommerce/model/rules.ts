@@ -215,7 +215,8 @@ export function emptyUrlParams(): EcommerceUrlParams {
 }
 
 /**
- * 从 location search 解析外部入参（纯函数；读取 window.location.search 在 hooks）。
+ * 从 location search 解析外部入参（纯函数；feature 内不读 window.location / router，
+ * 由 app 路由解析后经 `initialUrlParams` 注入）。
  * 支持 `project / focus / canvas / agentNode / reference[] / imageModel / new`。
  */
 export function parseEcommerceUrlParams(search: string): EcommerceUrlParams {

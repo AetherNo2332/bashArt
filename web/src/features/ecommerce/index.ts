@@ -6,9 +6,18 @@
 export { EcommercePage } from './ui/ecommerce-page'
 export type { EcommercePageProps } from './ui/ecommerce-page'
 
-export { createUnavailableEcommercePorts, UnavailablePortError } from './api/unavailable-ports'
-
-export type { EcommercePorts } from './model/ports'
+export type {
+  EcommerceAssetPort,
+  EcommerceCatalogPort,
+  EcommerceDeliveryPort,
+  EcommerceFailure,
+  EcommerceFailureReason,
+  EcommerceGenerationPort,
+  EcommerceNavigationPort,
+  EcommerceProjectPort,
+  EcommerceQuotePort,
+  EcommerceResult,
+} from './model/ports'
 
 export type {
   EcommerceCreativeOptions,
@@ -30,3 +39,5 @@ export type {
 } from './model/types'
 
 export type { DraftIssue, OutputFilter, SummaryRow, SummaryRowId } from './model/rules'
+
+export { emptyUrlParams, parseEcommerceUrlParams } from './model/rules'

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { EcommercePorts } from '../model/ports'
+import type { EcommerceQuotePort } from '../model/ports'
 import type { DraftIssue } from '../model/rules'
 import {
   canSubmit,
@@ -72,17 +72,21 @@ function initialDraft(initialParams?: EcommerceUrlParams): EcommerceDraft {
   }
 }
 
-export function useEcommerceDraft(ports: EcommercePorts, initialParams?: EcommerceUrlParams): EcommerceDraftApi {
+export function useEcommerceDraft(
+  quotePort?: EcommerceQuotePort,
+  initialParams?: EcommerceUrlParams,
+  accountScope?: string,
+): EcommerceDraftApi {
   const [draft, setDraft] = useState<EcommerceDraft>(() => initialDraft(initialParams))
   const [quote, setQuote] = useState<EcommerceQuote>(unavailableQuote())
 
   useEffect(() => {
-    if (!ports.available) {
+    if (!quotePort) {
       setQuote(unavailableQuote())
       return
     }
     const controller = new AbortController()
-    ports.quote
+    quotePort
       .quote(draft, controller.signal)
       .then((result) => {
         if (!controller.signal.aborted) setQuote(result)
@@ -91,7 +95,7 @@ export function useEcommerceDraft(ports: EcommercePorts, initialParams?: Ecommer
         if (!controller.signal.aborted) setQuote(unavailableQuote())
       })
     return () => controller.abort()
-  }, [ports, draft])
+  }, [quotePort, draft, accountScope])
 
   const setScene = useCallback((id: string | null) => {
     setDraft((prev) => ({ ...prev, sceneId: id }))

@@ -184,7 +184,7 @@ export interface EcommerceQuote {
   credits: number | null
 }
 
-/** 从 URL 搜索串解析的外部入参（画布 Agent 节点跳入等；纯解析，IO 在 hooks）。 */
+/** 从 URL 搜索串解析的外部入参（画布 Agent 节点跳入等；纯解析，路由读取在 app 层）。 */
 export interface EcommerceUrlParams {
   projectId: string | null
   focus: string | null

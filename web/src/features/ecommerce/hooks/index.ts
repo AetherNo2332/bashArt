@@ -9,5 +9,3 @@ export type { EcommerceRoundsApi } from './use-ecommerce-rounds'
 
 export { useEcommerceHistory } from './use-ecommerce-history'
 export type { EcommerceHistoryApi } from './use-ecommerce-history'
-
-export { useEcommerceUrlParams } from './use-ecommerce-url-params'

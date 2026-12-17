@@ -45,9 +45,14 @@ export {
 export type {
   EcommerceAssetPort,
   EcommerceCatalogPort,
+  EcommerceDeliveryPort,
+  EcommerceFailure,
+  EcommerceFailureReason,
   EcommerceGenerationPort,
-  EcommercePorts,
+  EcommerceNavigationPort,
+  EcommerceProjectPort,
   EcommerceQuotePort,
+  EcommerceResult,
 } from './ports'
 
 export type {
