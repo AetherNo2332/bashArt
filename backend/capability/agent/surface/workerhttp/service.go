@@ -73,6 +73,9 @@ func (c *StoreControl) Claim(ctx context.Context, workerID string, slotsFree int
 		return ClaimResult{}, &FrameError{Code: agentprotocol.CodeRunNotFound, Message: "claimed control lease has no run"}
 	}
 	if runTerminal(run.Status) {
+		// A queued control task whose run was canceled/terminated before any
+		// worker claimed it must release the Task lease instead of spinning.
+		_ = c.leases.Finish(ctx, grant, run.Status, "run already terminal")
 		return ClaimResult{}, terminalLeaseError()
 	}
 	// Binding the Task id to the Run in the agent store closes the race
@@ -201,6 +204,9 @@ func (c *StoreControl) Cancel(ctx context.Context, workerID string, lease Lease,
 		return CancelResult{}, controlError(err)
 	}
 	if status == "canceled" {
+		if err := c.leases.Finish(ctx, fenced, "canceled", reason); err != nil {
+			return CancelResult{}, controlError(err)
+		}
 		return CancelResult{Status: "canceled"}, nil
 	}
 	if status != "succeeded" && status != "failed" && status != "canceled" {

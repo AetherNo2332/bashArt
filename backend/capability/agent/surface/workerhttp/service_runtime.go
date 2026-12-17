@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"bashart/backend/capability/agent/store"
+	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/foundation/agentprotocol"
 )
 
@@ -313,6 +314,21 @@ func (c *StoreControl) Terminal(ctx context.Context, workerID string, req Termin
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			return TerminalResult{}, &FrameError{Code: agentprotocol.CodeLeaseLost, Message: "run already has a different terminal state"}
+		}
+		return TerminalResult{}, controlError(err)
+	}
+	// Release the control Task lease so it is not held until expiry. A duplicate
+	// terminal retries the release in case the first attempt failed after the
+	// run state was already durable; an already-terminal Task is acceptable.
+	reason := in.ErrorMessage
+	if reason == "" {
+		reason = req.Status
+	}
+	if err := c.leases.Finish(ctx, fenced, req.Status, reason); err != nil {
+		if duplicate {
+			if errors.Is(err, taskapi.ErrLeaseLost) || errors.Is(err, taskapi.ErrLeaseInvalid) || errors.Is(err, taskapi.ErrConflict) {
+				return TerminalResult{Status: req.Status, Duplicate: duplicate}, nil
+			}
 		}
 		return TerminalResult{}, controlError(err)
 	}

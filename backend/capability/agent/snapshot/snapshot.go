@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"bashart/backend/capability/agent/api"
@@ -32,6 +33,49 @@ type Input struct {
 	SelectionsJSON     string
 	BudgetMicrocredits int64
 	Definition         api.RunDefinition
+	// Recovery carries the server-confirmed prior branch of a continuation.
+	// Nil means this is the session's first run and starts a one-entry ledger.
+	Recovery *RecoveryInput
+}
+
+// RecoveryEntry is one already-confirmed ledger entry rebuilt from durable
+// prior runs (messages, tool batch states, terminal text, checkpoints).
+type RecoveryEntry struct {
+	ID         string
+	ParentID   *string
+	RunID      string
+	Role       string // user, injected, assistant, tool
+	MessageID  string
+	Content    string
+	ToolCalls  []RecoveryToolCall
+	ToolCallID string
+	Name       string
+	IsError    bool
+	ReceiptID  string
+}
+
+// RecoveryToolCall is one frozen assistant tool call.
+type RecoveryToolCall struct {
+	CallID    string
+	Name      string
+	Args      json.RawMessage
+	ReceiptID string
+}
+
+// RecoveryCheckpoint is the confirmed compaction checkpoint to carry forward.
+type RecoveryCheckpoint struct {
+	ID              string
+	Summary         string
+	ThroughEntryID  string
+	ConfirmedSeq    int64
+}
+
+// RecoveryInput is the confirmed prior branch of a session continuation.
+type RecoveryInput struct {
+	Entries            []RecoveryEntry
+	InjectedMessageIDs []string
+	Checkpoint         *RecoveryCheckpoint
+	ConfirmedSeq       int64
 }
 
 // Deps is empty: the snapshot projector is a pure invariant with no IO.
@@ -99,12 +143,48 @@ type recoveryPart struct {
 	Text string `json:"text"`
 }
 
+type recoveryToolCall struct {
+	CallID    string          `json:"call_id"`
+	Name      string          `json:"name"`
+	Args      json.RawMessage `json:"args"`
+	ReceiptID string          `json:"receipt_id,omitempty"`
+}
+
+type assistantRecoveryEntry struct {
+	ID        string             `json:"id"`
+	ParentID  *string            `json:"parent_id"`
+	RunID     string             `json:"run_id"`
+	Role      string             `json:"role"`
+	Content   []recoveryPart     `json:"content"`
+	ToolCalls []recoveryToolCall `json:"tool_calls"`
+}
+
+type toolRecoveryEntry struct {
+	ID         string         `json:"id"`
+	ParentID   *string        `json:"parent_id"`
+	RunID      string         `json:"run_id"`
+	Role       string         `json:"role"`
+	Content    []recoveryPart `json:"content"`
+	ToolCallID string         `json:"tool_call_id"`
+	Name       string         `json:"name"`
+	IsError    bool           `json:"is_error"`
+	ReceiptID  string         `json:"receipt_id,omitempty"`
+}
+
+type recoveryCheckpointDoc struct {
+	ID             string `json:"id"`
+	Summary        string `json:"summary"`
+	ThroughEntryID string `json:"through_entry_id"`
+	ConfirmedSeq   int64  `json:"confirmed_seq"`
+}
+
 type recoveryDoc struct {
-	Format             string          `json:"format"`
-	Entries            []recoveryEntry `json:"entries"`
-	LeafID             *string         `json:"leaf_id"`
-	InjectedMessageIDs []string        `json:"injected_message_ids"`
-	ConfirmedSeq       int64           `json:"confirmed_seq"`
+	Format             string                 `json:"format"`
+	Entries            []any                  `json:"entries"`
+	LeafID             *string                `json:"leaf_id"`
+	InjectedMessageIDs []string               `json:"injected_message_ids"`
+	ConfirmedSeq       int64                  `json:"confirmed_seq"`
+	Checkpoint         *recoveryCheckpointDoc `json:"checkpoint,omitempty"`
 }
 
 type snapshotDoc struct {
@@ -183,9 +263,120 @@ func buildSnapshot(in Input) ([]byte, error) {
 		return nil, err
 	}
 
-	entryID := initialEntryID
-	noParent := (*string)(nil)
-	leafID := entryID
+	leafID := initialEntryID
+	entries := make([]any, 0, 8)
+	injected := []string{}
+	confirmed := int64(0)
+	var checkpoint *recoveryCheckpointDoc
+	if in.Recovery == nil {
+		entries = append(entries, recoveryEntry{
+			ID: initialEntryID, ParentID: nil, RunID: in.RunID, Role: "user",
+			MessageID: in.MessageID, Content: []recoveryPart{{Type: "text", Text: in.Text}},
+		})
+	} else {
+		ids := map[string]bool{}
+		messageIDs := map[string]bool{}
+		maxIndex := 0
+		lastID := ""
+		for _, e := range in.Recovery.Entries {
+			id := strings.TrimSpace(e.ID)
+			if id == "" || ids[id] {
+				return nil, fmt.Errorf("agent/snapshot: recovery entry id is empty or duplicated")
+			}
+			if strings.HasPrefix(id, "e_") {
+				if n, err := strconv.Atoi(strings.TrimPrefix(id, "e_")); err == nil && n > maxIndex {
+					maxIndex = n
+				}
+			}
+			ids[id] = true
+			content := make([]recoveryPart, 0, 1)
+			if e.Content != "" {
+				content = append(content, recoveryPart{Type: "text", Text: e.Content})
+			}
+			switch e.Role {
+			case "user", "injected":
+				entries = append(entries, recoveryEntry{ID: id, ParentID: e.ParentID, RunID: e.RunID,
+					Role: e.Role, MessageID: e.MessageID, Content: content})
+				if e.MessageID != "" {
+					messageIDs[e.MessageID] = true
+				}
+			case "assistant":
+				calls := make([]recoveryToolCall, 0, len(e.ToolCalls))
+				seenCall := map[string]bool{}
+				for _, c := range e.ToolCalls {
+					if strings.TrimSpace(c.CallID) == "" || strings.TrimSpace(c.Name) == "" || seenCall[c.CallID] {
+						return nil, fmt.Errorf("agent/snapshot: recovery tool call is invalid")
+					}
+					seenCall[c.CallID] = true
+					args := json.RawMessage(c.Args)
+					if len(args) == 0 || !json.Valid(args) || args[0] != '{' {
+						args = json.RawMessage(`{}`)
+					}
+					calls = append(calls, recoveryToolCall{CallID: c.CallID, Name: c.Name, Args: args, ReceiptID: c.ReceiptID})
+				}
+				entries = append(entries, assistantRecoveryEntry{ID: id, ParentID: e.ParentID, RunID: e.RunID,
+					Role: "assistant", Content: content, ToolCalls: calls})
+			case "tool":
+				if strings.TrimSpace(e.ToolCallID) == "" || strings.TrimSpace(e.Name) == "" {
+					return nil, fmt.Errorf("agent/snapshot: recovery tool entry is invalid")
+				}
+				entries = append(entries, toolRecoveryEntry{ID: id, ParentID: e.ParentID, RunID: e.RunID,
+					Role: "tool", Content: content, ToolCallID: e.ToolCallID, Name: e.Name,
+					IsError: e.IsError, ReceiptID: e.ReceiptID})
+			default:
+				return nil, fmt.Errorf("agent/snapshot: recovery entry role %q is invalid", e.Role)
+			}
+			lastID = id
+		}
+		if len(entries) > 0 {
+			for _, id := range in.Recovery.InjectedMessageIDs {
+				if !messageIDs[id] {
+					return nil, fmt.Errorf("agent/snapshot: injected message id %q is not on the prior branch", id)
+				}
+				injected = append(injected, id)
+			}
+		} else if len(in.Recovery.InjectedMessageIDs) > 0 {
+			return nil, fmt.Errorf("agent/snapshot: injected message ids need prior entries")
+		}
+		if in.Recovery.Checkpoint != nil {
+			cp := in.Recovery.Checkpoint
+			through := cp.ThroughEntryID
+			// A checkpoint persisted with the index basis recorded by the
+			// worker (index:N) is resolved to the real ledger entry id.
+			if strings.HasPrefix(through, "index:") {
+				n, err := strconv.Atoi(strings.TrimPrefix(through, "index:"))
+				if err != nil || n < 0 || n >= len(in.Recovery.Entries) {
+					return nil, fmt.Errorf("agent/snapshot: checkpoint through entry %q is outside the prior branch", through)
+				}
+				through = in.Recovery.Entries[n].ID
+			}
+			if strings.TrimSpace(cp.ID) == "" || strings.TrimSpace(cp.Summary) == "" || !ids[through] {
+				return nil, fmt.Errorf("agent/snapshot: checkpoint through entry %q is not on the active branch", cp.ThroughEntryID)
+			}
+			if cp.ConfirmedSeq < 0 {
+				return nil, fmt.Errorf("agent/snapshot: checkpoint confirmed seq is invalid")
+			}
+			checkpoint = &recoveryCheckpointDoc{ID: cp.ID, Summary: cp.Summary,
+				ThroughEntryID: through, ConfirmedSeq: cp.ConfirmedSeq}
+		}
+		if in.Recovery.ConfirmedSeq > confirmed {
+			confirmed = in.Recovery.ConfirmedSeq
+		}
+		if confirmed < 0 {
+			return nil, fmt.Errorf("agent/snapshot: recovery confirmed seq is invalid")
+		}
+		nextID := fmt.Sprintf("e_%d", maxIndex+1)
+		var parent *string
+		if lastID != "" {
+			p := lastID
+			parent = &p
+		}
+		entries = append(entries, recoveryEntry{
+			ID: nextID, ParentID: parent, RunID: in.RunID, Role: "user",
+			MessageID: in.MessageID, Content: []recoveryPart{{Type: "text", Text: in.Text}},
+		})
+		leafID = nextID
+	}
 	doc := snapshotDoc{
 		RunID:             in.RunID,
 		SessionID:         in.SessionID,
@@ -202,14 +393,12 @@ func buildSnapshot(in Input) ([]byte, error) {
 		Budget:          budgetDoc{MaxSteps: def.MaxSteps, MaxCostMicrocredits: budget},
 		CancelRequested: false,
 		Recovery: &recoveryDoc{
-			Format: agentprotocol.RecoveryFormat,
-			Entries: []recoveryEntry{{
-				ID: entryID, ParentID: noParent, RunID: in.RunID, Role: "user",
-				MessageID: in.MessageID, Content: []recoveryPart{{Type: "text", Text: in.Text}},
-			}},
+			Format:             agentprotocol.RecoveryFormat,
+			Entries:            entries,
 			LeafID:             &leafID,
-			InjectedMessageIDs: []string{},
-			ConfirmedSeq:       0,
+			InjectedMessageIDs: injected,
+			ConfirmedSeq:       confirmed,
+			Checkpoint:         checkpoint,
 		},
 	}
 	body, err := json.Marshal(doc)

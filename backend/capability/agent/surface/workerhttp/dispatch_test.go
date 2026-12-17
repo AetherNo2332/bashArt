@@ -484,14 +484,42 @@ func TestDispatcherRefusesContinuationWithoutPersistedRecoveryLedger(t *testing.
 		t.Fatalf("continuation SendFirst: %v", err)
 	}
 	before := tasks.calls
-	if n, err := d.Tick(ctx, 10); !errors.Is(err, agentapi.ErrRecoveryUnavailable) || n != 0 {
+	if n, err := d.Tick(ctx, 10); err != nil || n != 1 {
 		t.Fatalf("continuation tick: n=%d err=%v", n, err)
 	}
-	if tasks.calls != before {
-		t.Fatalf("continuation without a recovery ledger must not submit a control task: %d -> %d", before, tasks.calls)
+	if tasks.calls != before+1 {
+		t.Fatalf("continuation must submit one control task: %d -> %d", before, tasks.calls)
 	}
 	runs, _ := st.ListSessionRuns(ctx, "alice", first.SessionID, 10)
-	if len(runs) != 1 {
-		t.Fatalf("continuation without recovery ledger created a run: %+v", runs)
+	if len(runs) != 2 {
+		t.Fatalf("continuation created %d runs, want 2", len(runs))
+	}
+	var contRun store.Run
+	for _, r := range runs {
+		if r.ID != "run_cont_01" {
+			contRun = r
+		}
+	}
+	raw, err := st.GetRunSnapshot(ctx, "alice", contRun.ID)
+	if err != nil {
+		t.Fatalf("continuation snapshot: %v", err)
+	}
+	var doc struct {
+		Recovery struct {
+			Entries []struct {
+				ID        string `json:"id"`
+				Role      string `json:"role"`
+				MessageID string `json:"message_id"`
+			} `json:"entries"`
+			InjectedMessageIDs []string `json:"injected_message_ids"`
+			LeafID             *string  `json:"leaf_id"`
+		} `json:"recovery"`
+	}
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Recovery.Entries) != 2 || doc.Recovery.Entries[0].Role != "user" ||
+		len(doc.Recovery.InjectedMessageIDs) != 1 || doc.Recovery.InjectedMessageIDs[0] == doc.Recovery.Entries[1].MessageID {
+		t.Fatalf("continuation recovery ledger = %+v", doc.Recovery)
 	}
 }

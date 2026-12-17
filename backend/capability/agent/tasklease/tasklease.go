@@ -29,6 +29,8 @@ type Tasks interface {
 	ClaimScoped(ctx context.Context, consumerKind, capability, taskType, workerID string, lease time.Duration) (taskapi.Claim, error)
 	RenewClaimed(ctx context.Context, lease taskapi.Lease, extend time.Duration) (taskapi.Lease, error)
 	FenceClaimed(ctx context.Context, taskID, workerID string) (taskapi.Lease, error)
+	CompleteClaimed(ctx context.Context, lease taskapi.Lease, completion taskapi.Completion) error
+	FailClaimed(ctx context.Context, lease taskapi.Lease, status, reason string) error
 }
 
 // The two mutually exclusive Agent task capabilities. The Task task-type is
@@ -150,6 +152,29 @@ func (t *T) Renew(ctx context.Context, grant api.LeaseGrant, extend time.Duratio
 		return api.LeaseGrant{}, err
 	}
 	return grantFromLease(lease, grant.RunID), nil
+}
+
+// Finish releases the control Task lease once a run reaches a terminal state.
+// It only completes/fails an already claimed lease through the Task api, with
+// the same epoch fence the worker presented; a superseded lease is rejected by
+// Task (task.ErrLeaseLost). Terminal run statuses map directly: succeeded ->
+// CompleteClaimed, failed/canceled -> FailClaimed (control tasks are unbilled,
+// so no money is settled or refunded here).
+func (t *T) Finish(ctx context.Context, grant api.LeaseGrant, status, reason string) error {
+	if t == nil || strings.TrimSpace(grant.LeaseID) == "" || strings.TrimSpace(grant.WorkerID) == "" || grant.Fence <= 0 {
+		return fmt.Errorf("%w: lease id, worker and fence are required", ErrInvalid)
+	}
+	lease := taskapi.Lease{TaskID: grant.LeaseID, WorkerID: grant.WorkerID, Epoch: grant.Fence}
+	switch status {
+	case "succeeded":
+		return t.tasks.CompleteClaimed(ctx, lease, taskapi.Completion{Status: "succeeded"})
+	case "failed", "canceled":
+		if strings.TrimSpace(reason) == "" {
+			reason = status
+		}
+		return t.tasks.FailClaimed(ctx, lease, status, reason)
+	}
+	return fmt.Errorf("%w: unsupported finish status %q", ErrInvalid, status)
 }
 
 // Fence re-validates the execution subject/binding after claim. Only the same

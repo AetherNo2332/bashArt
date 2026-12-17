@@ -27,9 +27,13 @@ type fakeControlTasks struct {
 	renewErr   error
 	fenceLease taskapi.Lease
 	fenceErr   error
-	claimCalls int
-	renewCalls int
-	fenceCalls int
+	claimCalls  int
+	renewCalls  int
+	fenceCalls  int
+	finishCalls int
+	finishState string
+	finishNote  string
+	finishErr   error
 }
 
 func (f *fakeControlTasks) ClaimScoped(_ context.Context, _, _, _, _ string, _ time.Duration) (taskapi.Claim, error) {
@@ -46,6 +50,18 @@ func (f *fakeControlTasks) RenewClaimed(_ context.Context, _ taskapi.Lease, _ ti
 func (f *fakeControlTasks) FenceClaimed(_ context.Context, _, _ string) (taskapi.Lease, error) {
 	f.fenceCalls++
 	return f.fenceLease, f.fenceErr
+}
+func (f *fakeControlTasks) CompleteClaimed(_ context.Context, lease taskapi.Lease, completion taskapi.Completion) error {
+	f.finishCalls++
+	f.finishState = completion.Status
+	f.finishNote = lease.TaskID + "/" + lease.WorkerID
+	return f.finishErr
+}
+func (f *fakeControlTasks) FailClaimed(_ context.Context, lease taskapi.Lease, status, reason string) error {
+	f.finishCalls++
+	f.finishState = status
+	f.finishNote = lease.TaskID + "/" + lease.WorkerID + ":" + reason
+	return f.finishErr
 }
 
 func newStoreControl(t *testing.T, now time.Time) (*StoreControl, *fakeControlTasks, *store.S) {
@@ -340,7 +356,7 @@ func isFrameError(err error, code string) bool {
 func TestStoreControlTerminalEventsCompactionPersist(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 17, 6, 0, 0, 0, time.UTC)
-	ctrl, _, st, lease := newRuntimeControl(t, now)
+	ctrl, fake, st, lease := newRuntimeControl(t, now)
 	events := []store.WorkerEvent{{EventID: "evt_1", Kind: "text_delta", Text: "hi"}}
 	ev, err := ctrl.Events(ctx, "worker-1", EventsRequest{Lease: lease, Events: events})
 	if err != nil || ev.Accepted != 1 || ev.LatestSeq != 2 { // seq 1 is the control_task association
@@ -381,6 +397,9 @@ func TestStoreControlTerminalEventsCompactionPersist(t *testing.T) {
 	if err != nil || tr.Status != "failed" || tr.Duplicate {
 		t.Fatalf("Terminal: %+v %v", tr, err)
 	}
+	if fake.finishCalls != 1 || fake.finishState != "failed" || !strings.HasPrefix(fake.finishNote, "task_rt/worker-1:") {
+		t.Fatalf("terminal did not release the control task lease: %+v", fake)
+	}
 	got, _ := st.GetRun(ctx, "alice", "run_rt")
 	if got.Status != "failed" || got.ErrorCode != agentprotocol.CodeInternal || got.ErrorMessage != "boom" ||
 		!got.ErrorRetryable || got.CompletedAt == nil {
@@ -389,6 +408,15 @@ func TestStoreControlTerminalEventsCompactionPersist(t *testing.T) {
 	if tr2, err := ctrl.Terminal(ctx, "worker-1", term); err != nil || !tr2.Duplicate || tr2.Status != "failed" {
 		t.Fatalf("duplicate terminal: %+v %v", tr2, err)
 	}
+	if fake.finishCalls != 2 {
+		t.Fatalf("duplicate terminal did not retry control lease release: calls=%d", fake.finishCalls)
+	}
+	// An already-terminal control Task on the duplicate path is harmless.
+	fake.finishErr = taskapi.ErrLeaseLost
+	if tr3, err := ctrl.Terminal(ctx, "worker-1", term); err != nil || !tr3.Duplicate {
+		t.Fatalf("duplicate terminal with released task: %+v %v", tr3, err)
+	}
+	fake.finishErr = nil
 	conflict := term
 	conflict.Status = "succeeded"
 	conflict.Error = nil
@@ -400,5 +428,28 @@ func TestStoreControlTerminalEventsCompactionPersist(t *testing.T) {
 	}
 	if _, err := ctrl.Compaction(ctx, "worker-1", cmp2); !isFrameError(err, agentprotocol.CodeLeaseLost) {
 		t.Fatalf("compaction after terminal: %v", err)
+	}
+}
+
+func TestStoreControlClaimOfTerminalRunReleasesControlTaskLease(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 17, 6, 0, 0, 0, time.UTC)
+	ctrl, fake, st := newStoreControl(t, now)
+	if err := st.CreateRun(ctx, store.Run{ID: "run_term", SessionID: "sess_term", UserID: "alice",
+		ScopeType: "drama", ScopeID: "w1", DefinitionID: "def_test", DefinitionVersion: 1, Status: "canceled"}); err != nil {
+		t.Fatal(err)
+	}
+	expires := now.Add(time.Minute)
+	fake.claim = taskapi.Claim{
+		Lease: taskapi.Lease{TaskID: "task_term", WorkerID: "worker-1", UserID: "alice", Epoch: 3,
+			ExpiresAt: expires, TargetKind: "agent", TargetID: "alice"},
+		Task: taskapi.ExecutionTask{TaskID: "task_term", ConsumerKind: "agent", Capability: "agent.run",
+			TaskType: "agent_run", BusinessRef: "run_term", TargetKind: "agent", TargetID: "alice"},
+	}
+	if _, err := ctrl.Claim(ctx, "worker-1", 2); !isFrameError(err, agentprotocol.CodeLeaseLost) {
+		t.Fatalf("claim of terminal run error = %v, want lease_lost", err)
+	}
+	if fake.finishCalls != 1 || fake.finishState != "canceled" || !strings.HasPrefix(fake.finishNote, "task_term/worker-1") {
+		t.Fatalf("terminal-run claim did not release control task: %+v", fake)
 	}
 }

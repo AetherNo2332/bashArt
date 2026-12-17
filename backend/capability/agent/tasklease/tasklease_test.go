@@ -25,6 +25,21 @@ type fakeTasks struct {
 
 	fenceCalls []string
 	fenceFn    func(taskID, workerID string) (taskapi.Lease, error)
+
+	completed []taskapi.Lease
+	failed    []string
+}
+
+func (f *fakeTasks) CompleteClaimed(_ context.Context, lease taskapi.Lease, completion taskapi.Completion) error {
+	f.completed = append(f.completed, lease)
+	f.failed = append(f.failed, completion.Status)
+	return nil
+}
+
+func (f *fakeTasks) FailClaimed(_ context.Context, lease taskapi.Lease, status, reason string) error {
+	f.completed = append(f.completed, lease)
+	f.failed = append(f.failed, status+":"+reason+":"+lease.TaskID+"/"+lease.WorkerID)
+	return nil
 }
 
 func (f *fakeTasks) ClaimScoped(_ context.Context, consumerKind, capability, taskType, workerID string, lease time.Duration) (taskapi.Claim, error) {
@@ -280,5 +295,35 @@ func TestAuthorizeGateCheckedOnClaimRenewAndFence(t *testing.T) {
 	}
 	if _, err := New(Deps{Tasks: fake}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("New without Authorize: %v", err)
+	}
+}
+
+func TestFinishMapsTerminalRunStatusToTaskLeaseRelease(t *testing.T) {
+	fake := &fakeTasks{}
+	adapter, err := New(Deps{Tasks: fake, Authorize: allowAll})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	grant := api.LeaseGrant{RunID: "run_01", LeaseID: "task_01", WorkerID: "worker-1", Fence: 4}
+	if err := adapter.Finish(context.Background(), grant, "succeeded", ""); err != nil {
+		t.Fatalf("Finish succeeded: %v", err)
+	}
+	if err := adapter.Finish(context.Background(), grant, "failed", "boom"); err != nil {
+		t.Fatalf("Finish failed: %v", err)
+	}
+	if err := adapter.Finish(context.Background(), grant, "canceled", "user cancel"); err != nil {
+		t.Fatalf("Finish canceled: %v", err)
+	}
+	if len(fake.completed) != 3 || fake.completed[0].TaskID != "task_01" || fake.completed[0].WorkerID != "worker-1" || fake.completed[0].Epoch != 4 {
+		t.Fatalf("released leases = %+v", fake.completed)
+	}
+	if fake.failed[0] != "succeeded" || fake.failed[1] != "failed:boom:task_01/worker-1" || fake.failed[2] != "canceled:user cancel:task_01/worker-1" {
+		t.Fatalf("finish states = %v", fake.failed)
+	}
+	if err := adapter.Finish(context.Background(), grant, "weird", ""); err == nil {
+		t.Fatal("unsupported finish status was accepted")
+	}
+	if err := adapter.Finish(context.Background(), api.LeaseGrant{}, "succeeded", ""); err == nil {
+		t.Fatal("empty grant was accepted")
 	}
 }

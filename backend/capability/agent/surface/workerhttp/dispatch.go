@@ -119,19 +119,13 @@ func (d *Dispatcher) buildSnapshot(ctx context.Context, run store.Run, msg store
 		sess.DefinitionID != run.DefinitionID || sess.DefinitionVersion != run.DefinitionVersion {
 		return "", nil, fmt.Errorf("%w: run scope/definition does not match its session binding", agentapi.ErrDefinitionMismatch)
 	}
-	// The initial snapshot is the single recovery source. This build has no
-	// persisted assistant/tool ledger for earlier runs yet (checkpoint/merge
-	// comes with the execution loop); silently starting a continuation with a
-	// one-entry recovery branch would drop the session's prior context. Refuse
-	// the claimable snapshot until that ledger is stored instead.
-	previous, err := d.deps.Store.ListSessionRuns(ctx, run.UserID, run.SessionID, 2)
+	// Rebuild the confirmed recovery branch from durable prior-run state:
+	// user messages, persisted tool batch states, terminal text and the latest
+	// confirmed checkpoint. The new run's user message is appended as the leaf
+	// and is not marked injected until its own run delivers it.
+	recovery, err := d.buildRecovery(ctx, run)
 	if err != nil {
 		return "", nil, err
-	}
-	for _, prior := range previous {
-		if prior.ID != run.ID {
-			return "", nil, fmt.Errorf("%w: session has prior run %s", agentapi.ErrRecoveryUnavailable, prior.ID)
-		}
 	}
 	def, err := d.resolveForRun(ctx, run.UserID, run.ScopeType, run.ScopeID, run.DefinitionID, run.DefinitionVersion, &msg)
 	if err != nil {
@@ -145,6 +139,7 @@ func (d *Dispatcher) buildSnapshot(ctx context.Context, run store.Run, msg store
 		RunID: run.ID, SessionID: run.SessionID, OwnerUserID: run.UserID, MessageID: msg.ID,
 		ScopeType: run.ScopeType, ScopeID: run.ScopeID, Text: msg.Text,
 		SelectionsJSON: msg.SelectionsJSON, BudgetMicrocredits: msg.BudgetMicrocredits, Definition: def,
+		Recovery: recovery,
 	})
 	if err != nil {
 		return "", nil, fmt.Errorf("%w: %v", agentapi.ErrDefinitionMismatch, err)
