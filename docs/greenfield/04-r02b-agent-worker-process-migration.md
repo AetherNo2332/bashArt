@@ -32,7 +32,7 @@ PostgreSQL（平台权威） + Redis（共享 KV）+ 受控模型/Critique/Drama
 ## 3. 运行配置与切换
 
 - Go 必需：`BASHART_AGENT_WORKER_URL`、`BASHART_AGENT_PLATFORM_TOKEN`、`BASHART_AGENT_DELEGATION_KEY`、`BASHART_AGENT_APPROVAL_KEY`；可选 TTL/时钟/限额变量见 `assembly.AgentWorkerWiringConfigFromEnv`。`cmd/server` 只装配 Node-worker 边界；已无 `BASHART_AGENT_RUNTIME_MODE`/legacy 分支。
-- Node 必需：`BASHART_AGENT_PLATFORM_URL`、`BASHART_AGENT_PLATFORM_TOKEN`、`BASHART_AGENT_WORKER_ID`、Agent DB（`BASHART_AGENT_DB_URL`+`BASHART_AGENT_DB_SCHEMA` 或 `BASHART_AGENT_SQLITE_PATH`）、`BASHART_AGENT_DELEGATION_KEY`、`BASHART_AGENT_APPROVAL_KEY`、`BASHART_AGENT_PRIVATE_HOST/PORT`、`BASHART_AGENT_WORK_ROOT`；完整变量见 `agent/src/scheduler/config.ts` 与 `agent/src/management/README.md`。
+- Node 必需：`BASHART_AGENT_PLATFORM_URL`、`BASHART_AGENT_PLATFORM_TOKEN`、`BASHART_AGENT_WORKER_ID`、Agent DB（`BASHART_AGENT_DB_URL`+`BASHART_AGENT_DB_SCHEMA` 或 `BASHART_AGENT_SQLITE_PATH`）、`BASHART_AGENT_DELEGATION_KEY`、`BASHART_AGENT_PRIVATE_HOST/PORT`、`BASHART_AGENT_WORK_ROOT`（`BASHART_AGENT_APPROVAL_KEY` 仅 Go 持有，Node 不需要）；完整变量见 `agent/src/scheduler/config.ts` 与 `agent/src/management/README.md`。
 - SQLite 先执行 `node dist/src/store/cli.js up`（`BASHART_AGENT_MIGRATION_SQLITE_PATH`）；PG 先创建 `agent_*` 独立 schema 并由迁移角色执行 `BASHART_AGENT_MIGRATION_DB_URL=... BASHART_AGENT_MIGRATION_SCHEMA=... node dist/src/store/cli.js up`。运行时角色不得与迁移角色混用，日志不得出现 DSN/令牌/凭据。
 
 ## 4. 已交付批次与验证证据（PR #23 DRAFT）
@@ -61,7 +61,7 @@ V2 关键事实：两个独立 Go Platform（共享真实 PG17 + Redis）、两�
 - 计划内交接首版只实现“等到期后接管”；无 Go `seal/revoke-without-complete` API。V2 已验：到期接管、旧代次 guarded append `lease_lost` 零行、SSE 断流续读、回执间隙经 `tools/result` 对账、E3 in-flight、停用后新发送拒绝、pending approval 时停用后批准被 401 拒绝且无工具/二次模型步；**未验**：在途 model/tool 调用期间撤权交错、扣费后/终态前或释放前中断、Redis 通知丢失、真实旧进程被杀后仍尝试写（旧代次写由独立 probe 模拟 guarded append 验证）。不声称两库瞬时原子撤销。
 - D4 残留：Go 网关在 decide 时读取 Node 绑定并据此签发批准凭证，Go `tools/invoke` 独立校验凭证绑定、当前 owner/target 授权与工具 live 目录；但“Go 在签发前独立核对目标/内容对冻结快照”的独立待批记录未落 Go 侧（绑定源自 Node），业务域最终授权/幂等/事实仍在 Go，记为交付边界。
 - Node 旧 `/internal-agent` worker/`bridge` 模块仍作为历史合同测试对象存在；`main` 已不再选择旧回退，完整旧式 env 会以配置错误退出 2。共享 `DELEGATION_KEY` 为对称密钥（Node 可验委托但不能签批准凭证）；启用旧/新配置时须按部署清单授权。
-- F1 唯一集中 review 记录与残余清单见 [2026-12-17-r02b-f1-review-record.md](../superpowers/plans/2026-12-17-r02b-f1-review-record.md)：F1 修复 `d160dc1`（call_digest 跨语言 HTML/行分隔符转义、共享向量、旧配置退出 2、`cancel_requested` 校验、S4/V2 声明收紧）；本地 DRAFT，未合 main、未推送、CI 未运行，不宣称完整 S4。
+- F1 唯一集中 review 记录与残余清单见 [2026-12-17-r02b-f1-review-record.md](../superpowers/plans/2026-12-17-r02b-f1-review-record.md)：F1 修复 `d160dc1`（call_digest 跨语言 HTML/行分隔符转义、共享向量、旧配置退出 2、`cancel_requested` 校验、S4/V2 声明收紧）；本地 DRAFT，未合 main、未推送、CI 未运行，不宣称完整 S4。分散逻辑与硬编码收口裁决（D1–D19）及债务登记见 [2026-12-18-r02b-consolidation-ruling.md](../superpowers/plans/2026-12-18-r02b-consolidation-ruling.md)。
 - `context` 去重缓存仅进程内；跨进程重启重新读取只读上下文；不持久化缓存。
 - `Snapshot` 不含 system prompt 字段：Node 每步由 `createStepContextEnricher` 注入默认静态 prompt + 上下文块；skills 静态白名单默认空；工具 description 不进快照（仅展示缺失，不影响执行）。
 - 双副本抢发瞬间另一副本可能看到“已 claim 未建 run”并触发 continuation `recovery_inconsistent` 后安全跳过/不写；单写仍由 store/lease 保证，已记边界。
