@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { access, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import type { Recovery, RecoveryEntry, Snapshot } from "../src/frames.js";
+import type { Lease, Recovery, RecoveryEntry, Snapshot, ToolCall } from "../src/frames.js";
 import type { ModelStepBridge, RunModelStream, RunModelStreamFactory } from "../src/worker/model-port.js";
+import { stepIdFor } from "../src/worker/model-stream.js";
 import {
   CONTINUATION_PROMPT,
   PiRunSession,
@@ -13,6 +14,7 @@ import {
   type PiSessionHandle,
   type PiSessionHost,
 } from "../src/worker/pi-session.js";
+import { toolBatchIdFor } from "../src/worker/tools.js";
 
 const lease = { run_id: "run_01", lease_id: "lease_01", fence: 1 };
 
@@ -441,6 +443,247 @@ test("an events-capable bridge receives the run's outbox and pending events are 
     assert.equal(sent.length, 1);
     assert.equal(sent[0]?.length, 1);
     assert.equal(sent[0]?.[0]?.kind, "status");
+    await session.dispose();
+  });
+});
+
+const TOOL_A = { name: "tool.a", version: 1, description: "A tool", input_schema: { type: "object" }, write: false, approval: "none" as const };
+
+test("frozen tools are registered with Pi and a model tool call completes through toolBatch/toolAdvance", async () => {
+  await withBaseDir(async (base) => {
+    const snapshot = snapshotOf(freshRecovery, { tools: [TOOL_A] });
+    const calls: ToolCall[] = [{ call_id: "c1", name: "tool.a", args: { x: 1 } }];
+    const batchIds: string[] = [];
+    const advances: number[] = [];
+    const bridge: ModelStepBridge = {
+      modelStep: unusedBridge.modelStep,
+      async toolBatch(_lease: Lease, batchId: string, stepId: string, gotCalls: ToolCall[]) {
+        batchIds.push(batchId);
+        assert.equal(stepId, stepIdFor("run_01", 0));
+        assert.deepEqual(gotCalls, calls);
+        return { type: "tool-batch.result", protocol: "agentprotocol/v1", batch_id: batchId, decisions: [{ call_id: "c1", status: "execute" }], next_index: 0 };
+      },
+      async toolAdvance(_lease: Lease, batchId: string, afterIndex: number) {
+        advances.push(afterIndex);
+        return {
+          type: "tool-advance.result",
+          protocol: "agentprotocol/v1",
+          batch_id: batchId,
+          status: "complete",
+          results: [{ call_id: "c1", status: "ok", content: [{ kind: "text", text: "first" }] }],
+          next_index: 1,
+        };
+      },
+    };
+    let captured: OpenPiSessionInput | undefined;
+    let toolText = "";
+    let finished: AssistantFinalState | undefined;
+    const host: PiSessionHost = async (input) => {
+      captured = input;
+      return {
+        async prompt(): Promise<void> {
+          const definition = input.customTools?.[0];
+          assert.ok(definition);
+          const result = (await definition.execute("c1", { x: 1 }, undefined, undefined, {} as never)) as {
+            content: Array<{ type: string; text?: string }>;
+          };
+          toolText = result.content.map((part) => part.text ?? "").join("");
+          finished = { text: "answer", stopReason: "stop" };
+        },
+        async abort(): Promise<void> {},
+        dispose(): void {},
+        finalAssistant(): AssistantFinalState | undefined {
+          return finished;
+        },
+      };
+    };
+    const session = new PiRunSession({
+      snapshot,
+      bridge,
+      lease,
+      workRoot: join(base, "work"),
+      host,
+      createModelStream: (context) => {
+        context.onToolCalls?.(stepIdFor("run_01", 0), 0, calls);
+        return unusedStream(context);
+      },
+    });
+    const outcome = await session.execute(new AbortController().signal);
+    assert.deepEqual(outcome, { status: "succeeded", finalText: "answer" });
+    assert.ok(captured);
+    assert.deepEqual(captured?.toolNames, ["tool.a"]);
+    assert.equal(captured?.customTools?.length, 1);
+    assert.equal(captured?.customTools?.[0]?.executionMode, "sequential");
+    assert.equal(toolText, "first");
+    assert.equal(batchIds.length, 1);
+    assert.deepEqual(advances, [0]);
+    await session.dispose();
+  });
+});
+
+test("a pending approval pauses in the tool call, keeps polling from the first unfinished index and continues after approval", async () => {
+  await withBaseDir(async (base) => {
+    const snapshot = snapshotOf(freshRecovery, { tools: [TOOL_A] });
+    const calls: ToolCall[] = [{ call_id: "c1", name: "tool.a", args: {} }];
+    let polls = 0;
+    const advances: number[] = [];
+    const bridge: ModelStepBridge = {
+      modelStep: unusedBridge.modelStep,
+      async toolBatch(_lease: Lease, batchId: string) {
+        return {
+          type: "tool-batch.result",
+          protocol: "agentprotocol/v1",
+          batch_id: batchId,
+          decisions: [{ call_id: "c1", status: "pending_approval", approval_id: "ap_1" }],
+          next_index: 0,
+        };
+      },
+      async toolAdvance(_lease: Lease, batchId: string, afterIndex: number) {
+        advances.push(afterIndex);
+        polls += 1;
+        if (polls > 1) {
+          return {
+            type: "tool-advance.result",
+            protocol: "agentprotocol/v1",
+            batch_id: batchId,
+            status: "complete",
+            results: [{ call_id: "c1", status: "ok", content: [{ kind: "text", text: "approved result" }] }],
+            next_index: 1,
+            approval: { approval_id: "ap_1", status: "approved" },
+          };
+        }
+        return {
+          type: "tool-advance.result",
+          protocol: "agentprotocol/v1",
+          batch_id: batchId,
+          status: "pending_approval",
+          results: [{ call_id: "c1", status: "pending_approval" }],
+          next_index: 0,
+          approval: { approval_id: "ap_1", status: "pending" },
+        };
+      },
+    };
+    let toolResult: { terminate?: boolean; content?: Array<{ text?: string }> } | undefined;
+    let promptCalls = 0;
+    let finished: AssistantFinalState | undefined;
+    const host: PiSessionHost = async (input) => ({
+      async prompt(): Promise<void> {
+        promptCalls += 1;
+        toolResult = (await input.customTools?.[0]?.execute("c1", {}, undefined, undefined, {} as never)) as {
+          terminate?: boolean;
+          content?: Array<{ text?: string }>;
+        };
+        finished = { text: "answer", stopReason: "stop" };
+      },
+      async abort(): Promise<void> {},
+      dispose(): void {},
+      finalAssistant(): AssistantFinalState | undefined {
+        return finished;
+      },
+    });
+    const session = new PiRunSession({
+      snapshot,
+      bridge,
+      lease,
+      workRoot: join(base, "work"),
+      host,
+      approvalPollMs: 0,
+      createModelStream: (context) => {
+        context.onToolCalls?.(stepIdFor("run_01", 0), 0, calls);
+        return unusedStream(context);
+      },
+    });
+    const outcome = await session.execute(new AbortController().signal);
+    assert.deepEqual(outcome, { status: "succeeded", finalText: "answer" });
+    assert.equal(toolResult?.terminate, undefined);
+    assert.equal(toolResult?.content?.[0]?.text, "approved result");
+    assert.equal(promptCalls, 1);
+    assert.equal(polls, 2);
+    assert.deepEqual(advances, [0, 0]);
+    await session.dispose();
+  });
+});
+
+test("a recovered pending tool batch resumes via toolAdvance and injects the toolResult before continuation", async () => {
+  await withBaseDir(async (base) => {
+    const e0 = entry({ id: "e0", role: "user", message_id: "msg_01", content: [{ type: "text", text: "hi" }] });
+    const e1 = entry({
+      id: "e1",
+      parent_id: "e0",
+      role: "assistant",
+      content: [],
+      tool_calls: [{ call_id: "c1", name: "tool.a", args: { x: 1 } }],
+    });
+    const snapshot = snapshotOf(recoveryOf([e0, e1], ["msg_01"]), { tools: [TOOL_A] });
+    const batchCalls: string[] = [];
+    const advanceCalls: number[] = [];
+    const bridge: ModelStepBridge = {
+      modelStep: unusedBridge.modelStep,
+      async toolBatch(_lease: Lease, batchId: string, stepId: string, calls: ToolCall[]) {
+        batchCalls.push(`${batchId}|${stepId}|${calls.length}`);
+        return {
+          type: "tool-batch.result",
+          protocol: "agentprotocol/v1",
+          batch_id: batchId,
+          decisions: [{ call_id: "c1", status: "execute" }],
+          next_index: 0,
+        };
+      },
+      async toolAdvance(_lease: Lease, batchId: string, afterIndex: number) {
+        advanceCalls.push(afterIndex);
+        return {
+          type: "tool-advance.result",
+          protocol: "agentprotocol/v1",
+          batch_id: batchId,
+          status: "complete",
+          results: [{ call_id: "c1", status: "ok", content: [{ kind: "text", text: "first" }] }],
+          next_index: 1,
+        };
+      },
+    };
+    let captured: OpenPiSessionInput | undefined;
+    let promptTexts: string[] = [];
+    let finished: AssistantFinalState | undefined;
+    const host: PiSessionHost = async (input) => {
+      captured = input;
+      return {
+        async prompt(text: string): Promise<void> {
+          promptTexts.push(text);
+          finished = { text: "answer", stopReason: "stop" };
+        },
+        async abort(): Promise<void> {},
+        dispose(): void {},
+        finalAssistant(): AssistantFinalState | undefined {
+          return finished;
+        },
+      };
+    };
+    const session = new PiRunSession({
+      snapshot,
+      bridge,
+      lease,
+      workRoot: join(base, "work"),
+      host,
+      createModelStream: unusedStream,
+    });
+    const outcome = await session.execute(new AbortController().signal);
+    assert.deepEqual(outcome, { status: "succeeded", finalText: "answer" });
+    assert.deepEqual(promptTexts, [CONTINUATION_PROMPT]);
+    assert.equal(batchCalls.length, 1);
+    const stableStep = stepIdFor("run_01", 0);
+    assert.equal(batchCalls[0], `${toolBatchIdFor("run_01", stableStep)}|${stableStep}|1`);
+    assert.deepEqual(advanceCalls, [0]);
+    const entries = captured?.restoreEntries ?? [];
+    assert.equal(entries.length, 3);
+    const last = entries[2];
+    assert.equal(last?.type, "message");
+    if (last?.type === "message" && last.message.role === "toolResult") {
+      assert.equal(last.message.toolCallId, "c1");
+      assert.equal(last.message.toolName, "tool.a");
+      assert.equal(last.message.content[0]?.type === "text" ? last.message.content[0].text : "", "first");
+    } else {
+      assert.fail("missing recovered toolResult entry");
+    }
     await session.dispose();
   });
 });

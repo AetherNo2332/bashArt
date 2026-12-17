@@ -1,7 +1,8 @@
 // Frozen runner contracts (types only). The lease-bound lifecycle and the Pi
 // session entry now live in worker/run.ts, worker/pi-session.ts and
-// worker/pi-recovery.ts. Rich model billing, the tool port and native
-// compaction remain separate pending ports.
+// worker/pi-recovery.ts. The R07 model port, R09 tool port and post-turn
+// confirmed compaction are wired; overflow-triggered automatic compaction and
+// richer provider features remain separate pending work.
 
 import type {
   BridgeEvent,
@@ -122,10 +123,13 @@ export interface CheckpointCandidate {
  *                    -> model-step.request      [worker/model.ts: canonical content, events/retries]
  *                    -> events.request          [worker/events.ts: confirmed outbox]
  *                    -> compaction.request      [worker/checkpoint.ts: confirmed checkpoint]
+ *                    -> tool-batch.request      [worker/tools.ts: frozen tools, ordered calls]
+ *                    -> tool-advance.request    [worker/tools.ts: approvals/results/receipts]
  *               -> bridge.terminal(...) / bridge.cancel(...)
  *               -> session.dispose() + workspace cleanup
  *
- * Tool batches/advance are not registered here yet; runs declaring tools stop
- * before a session is created. Native compaction is driven post-turn with
- * Go confirmation; overflow-triggered automatic compaction is not enabled.
+ * Tool batches are driven by Pi's sequential tool definitions and pause
+ * without a terminal write while approval is pending. Native compaction is
+ * driven post-turn with Go confirmation; overflow-triggered automatic
+ * compaction is not enabled.
  */

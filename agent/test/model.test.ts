@@ -233,9 +233,11 @@ test("declared tools are passed by name; tool_use results become Pi tool calls a
     lease,
     runId: "run_01",
   });
+  const registered: Array<{ stepId: string; stepIndex: number; calls: Array<{ call_id: string }> }> = [];
   const context = contextWith(bridge, {
     snapshot: snapshotOf({ tools: [{ name: "tool.a", version: 1, input_schema: {}, write: false, approval: "none" }] }),
     events: outbox,
+    onToolCalls: (stepId, stepIndex, calls) => registered.push({ stepId, stepIndex, calls }),
   });
   const stream = createModelStream(context);
   const events = await run(stream, { messages: [userMessage("hi")] });
@@ -254,6 +256,10 @@ test("declared tools are passed by name; tool_use results become Pi tool calls a
   assert.equal(sent[0]?.[0]?.call_id, "call_01");
   assert.equal(outbox.confirmedSeq, 4);
   assert.equal(outbox.pendingCount, 0);
+  assert.equal(registered.length, 1);
+  assert.equal(registered[0]?.stepId, stepIdFor("run_01", 0));
+  assert.equal(registered[0]?.stepIndex, 0);
+  assert.equal(registered[0]?.calls[0]?.call_id, "call_01");
 });
 
 test("retryable step errors retry the exact same step id and request, and stream_interrupted names the step", async () => {

@@ -345,6 +345,9 @@ export function createModelStream(
         }
 
         await flushStepEvents(context.events, result, stepId, context.signal, emitOptions);
+        if (result.message.tool_calls.length > 0) {
+          context.onToolCalls?.(stepId, stepIndex, result.message.tool_calls);
+        }
 
         const accumulated = totalUsage ?? { input_tokens: 0, output_tokens: 0 };
         accumulated.input_tokens += result.usage.input_tokens;

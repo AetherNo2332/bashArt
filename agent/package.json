@@ -13,7 +13,7 @@
     "test:bridge": "npm run build && node --test --test-timeout=30000 dist/test/bridge.test.js",
     "test:worker": "npm run build && node --test --test-timeout=30000 dist/test/runtime-config.test.js dist/test/worker-session.test.js dist/test/lease.test.js",
     "test:runner-contracts": "npm run build && node --test --test-timeout=30000 dist/test/runner-contracts.test.js",
-    "test:lifecycle": "npm run build && node --test --test-timeout=30000 dist/test/pi-recovery.test.js dist/test/model.test.js dist/test/events.test.js dist/test/checkpoint.test.js dist/test/pi-session.test.js dist/test/worker-run.test.js dist/test/server.test.js",
+    "test:lifecycle": "npm run build && node --test --test-timeout=30000 dist/test/pi-recovery.test.js dist/test/model.test.js dist/test/events.test.js dist/test/checkpoint.test.js dist/test/tools.test.js dist/test/pi-session.test.js dist/test/worker-run.test.js dist/test/server.test.js",
     "start": "node dist/src/server.js"
   },
   "dependencies": {

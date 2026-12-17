@@ -11,6 +11,9 @@ import type {
   ModelRequest,
   ModelStepResult,
   Snapshot,
+  ToolAdvanceResult,
+  ToolBatchResult,
+  ToolCall,
   Usage,
 } from "../frames.js";
 import type { EventOutbox } from "./events.js";
@@ -33,6 +36,20 @@ export interface ModelStepBridge {
     checkpoint: { summary: string; replaces_through_index: number; tokens_before: number; tokens_after: number },
     signal?: AbortSignal,
   ): Promise<CompactionResult>;
+  /** R09 ordered tool batch (classification + execution bridge). */
+  toolBatch?(
+    lease: Lease,
+    batchId: string,
+    stepId: string,
+    calls: ToolCall[],
+    signal?: AbortSignal,
+  ): Promise<ToolBatchResult>;
+  toolAdvance?(
+    lease: Lease,
+    batchId: string,
+    afterIndex: number,
+    signal?: AbortSignal,
+  ): Promise<ToolAdvanceResult>;
 }
 
 export interface RunModelContext {
@@ -45,6 +62,8 @@ export interface RunModelContext {
   firstStepIndex: number;
   /** Confirmed event outbox for this run (omitted by narrow fakes). */
   events?: EventOutbox;
+  /** R09: registers the ordered tool calls of one completed model step. */
+  onToolCalls?: (stepId: string, stepIndex: number, calls: ToolCall[]) => void;
 }
 
 export interface RunModelStream {

@@ -15,6 +15,7 @@ import {
   type AgentSession,
   type FileEntry,
   type SessionEntry,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { BridgeError } from "../bridge.js";
@@ -35,6 +36,12 @@ import {
 } from "./pi-recovery.js";
 import { RunFailure, toTerminalError } from "./run-error.js";
 import type { RunOutcome, RunSession } from "./run-types.js";
+import {
+  appendRecoveredToolResultEntries,
+  buildPiToolDefinitions,
+  pendingBatchInfo,
+  ToolTurnCoordinator,
+} from "./tools.js";
 
 /** Same recovery-only continuation input the earlier Pi runner used. */
 export const CONTINUATION_PROMPT = "请继续（恢复上次中断的步骤）。";
@@ -75,6 +82,9 @@ export interface OpenPiSessionInput {
   agentDir: string;
   stream: RunModelStream;
   restoreEntries: SessionEntry[];
+  /** R09 frozen tool definitions registered with Pi. */
+  customTools?: ToolDefinition[];
+  toolNames?: string[];
 }
 
 export type PiSessionHost = (input: OpenPiSessionInput) => Promise<PiSessionHandle>;
@@ -200,7 +210,8 @@ export const openRealPiSession: PiSessionHost = async (input: OpenPiSessionInput
     settingsManager,
     resourceLoader,
     noTools: "all",
-    tools: [],
+    tools: input.toolNames ?? [],
+    customTools: input.customTools ?? [],
   });
   return wrapAgentSession(session);
 };
@@ -214,6 +225,8 @@ export interface PiRunSessionOptions {
   host?: PiSessionHost;
   /** Context usage percentage that triggers one confirmed native compaction. */
   compactionThresholdPercent?: number;
+  /** Approval poll interval while a tool call waits; the lease is kept renewed. */
+  approvalPollMs?: number;
 }
 
 export class PiRunSession implements RunSession {
@@ -225,6 +238,7 @@ export class PiRunSession implements RunSession {
   private modelStream: RunModelStream | undefined;
   private outbox: EventOutbox | undefined;
   private checkpointGate: CheckpointGate | undefined;
+  private tools: ToolTurnCoordinator | undefined;
 
   constructor(options: PiRunSessionOptions) {
     this.options = options;
@@ -239,18 +253,67 @@ export class PiRunSession implements RunSession {
     const snapshot = this.options.snapshot;
     let plan: RecoveryPlan;
     let restoreEntries: SessionEntry[];
+    let customTools: ToolDefinition[] | undefined;
     try {
-      // No tool port is wired in this build; running without the frozen tools
-      // would silently change the run's contract, so refuse explicitly.
-      if (snapshot.tools.length > 0) {
-        throw new RunFailure("internal", "run declares tools, but no tool port is wired in this worker build");
-      }
       plan = planRecovery(snapshot);
-      if (plan.pendingToolCalls.length > 0) {
-        throw new RunFailure("tool_call_mismatch", "recovered run has tool calls without results; no tool port is wired");
-      }
       restoreEntries = buildPiRestoreEntries(snapshot, plan);
       this.checkpointGate = new CheckpointGate(plan.checkpoint);
+
+      const eventMethod = this.options.bridge.events;
+      if (eventMethod) {
+        this.outbox = new EventOutbox({
+          bridge: {
+            events: (lease, events, sig) => eventMethod.call(this.options.bridge, lease, events, sig),
+          },
+          lease: this.options.lease,
+          runId: this.options.lease.run_id,
+          initialConfirmedSeq: snapshot.recovery?.confirmed_seq ?? 0,
+        });
+      }
+
+      if (snapshot.tools.length > 0) {
+        const toolBatchMethod = this.options.bridge.toolBatch;
+        const toolAdvanceMethod = this.options.bridge.toolAdvance;
+        if (!toolBatchMethod || !toolAdvanceMethod) {
+          throw new RunFailure("internal", "run declares tools, but the tool port is not wired in this worker build");
+        }
+        const bridge = this.options.bridge;
+        this.tools = new ToolTurnCoordinator({
+          bridge: {
+            toolBatch: (lease, batchId, stepId, calls, sig) =>
+              toolBatchMethod.call(bridge, lease, batchId, stepId, calls, sig),
+            toolAdvance: (lease, batchId, afterIndex, sig) =>
+              toolAdvanceMethod.call(bridge, lease, batchId, afterIndex, sig),
+          },
+          lease: this.options.lease,
+          snapshot,
+          signal,
+          ...(this.outbox ? { outbox: this.outbox } : {}),
+          ...(this.options.approvalPollMs !== undefined ? { approvalPollMs: this.options.approvalPollMs } : {}),
+        });
+        customTools = buildPiToolDefinitions(snapshot, this.tools);
+      }
+
+      if (plan.pendingToolCalls.length > 0) {
+        if (!this.tools) {
+          throw new RunFailure("tool_call_mismatch", "recovered run has tool calls without results; no tool port is wired");
+        }
+        const info = pendingBatchInfo(snapshot.run_id, plan);
+        if (!info) throw new RunFailure("tool_call_mismatch", "pending tool calls have no resumable batch");
+        const resumed = await this.tools.resumeBatch(info);
+        if (this.tools.failure) {
+          const failure = this.tools.failure;
+          throw new RunFailure(failure.code, failure.message, failure.retryable);
+        }
+        appendRecoveredToolResultEntries(
+          restoreEntries,
+          info.batchId,
+          info.calls,
+          resumed.results,
+          info.afterIndex,
+          resumed.disposition,
+        );
+      }
     } catch (error) {
       const failure = toTerminalError(error);
       return { status: "failed", error: { code: failure.code, message: failure.message } };
@@ -263,17 +326,6 @@ export class PiRunSession implements RunSession {
       const agentDir = join(this.workDir, "agent");
       await mkdir(cwd, { recursive: true, mode: 0o700 });
       await mkdir(agentDir, { recursive: true, mode: 0o700 });
-      const eventMethod = this.options.bridge.events;
-      if (eventMethod) {
-        this.outbox = new EventOutbox({
-          bridge: {
-            events: (lease, events, sig) => eventMethod.call(this.options.bridge, lease, events, sig),
-          },
-          lease: this.options.lease,
-          runId: this.options.lease.run_id,
-          initialConfirmedSeq: snapshot.recovery?.confirmed_seq ?? 0,
-        });
-      }
       const createStream = this.options.createModelStream ?? createModelStream;
       const modelStream = createStream({
         bridge: this.options.bridge,
@@ -282,16 +334,33 @@ export class PiRunSession implements RunSession {
         signal,
         firstStepIndex: assistantTurnsOnBranch(plan),
         ...(this.outbox ? { events: this.outbox } : {}),
+        ...(this.tools
+          ? {
+              onToolCalls: (stepId: string, stepIndex: number, calls: import("../frames.js").ToolCall[]) =>
+                this.tools?.registerModelToolCalls(stepId, stepIndex, calls),
+            }
+          : {}),
       });
       this.modelStream = modelStream;
       const host = this.options.host ?? openRealPiSession;
-      this.handle = await host({ snapshot, cwd, agentDir, stream: modelStream, restoreEntries });
+      this.handle = await host({
+        snapshot,
+        cwd,
+        agentDir,
+        stream: modelStream,
+        restoreEntries,
+        ...(customTools ? { customTools } : {}),
+        ...(snapshot.tools.length > 0 ? { toolNames: snapshot.tools.map((tool) => tool.name) } : {}),
+      });
     } catch (error) {
       const failure = toTerminalError(error);
       return { status: "failed", error: { code: failure.code, message: failure.message } };
     }
 
     const handle = this.handle;
+    this.tools?.setAbortHandler(() => {
+      void handle.abort().catch(() => undefined);
+    });
     const abortListener = (): void => {
       void handle.abort().catch(() => undefined);
     };
@@ -319,12 +388,19 @@ export class PiRunSession implements RunSession {
           throw new RunFailure("unavailable", "events were not confirmed by the server", true);
         }
       }
+      if (signal.aborted) return { status: "canceled" };
+      if (this.tools?.failure) {
+        return { status: "failed", error: { code: this.tools.failure.code, message: this.tools.failure.message } };
+      }
       const outcome = this.outcomeOf(handle);
       if (outcome.status !== "succeeded") return outcome;
       return await this.maybeCompact(handle, signal, outcome);
     } catch (error) {
       if (signal.aborted || (error instanceof BridgeError && error.code === "canceled")) {
         return { status: "canceled" };
+      }
+      if (this.tools?.failure) {
+        return { status: "failed", error: { code: this.tools.failure.code, message: this.tools.failure.message } };
       }
       const streamFailure = this.modelStream?.failure();
       if (streamFailure) return { status: "failed", error: { code: streamFailure.code, message: streamFailure.message } };
@@ -406,7 +482,7 @@ export class PiRunSession implements RunSession {
     if (last.stopReason === "toolUse") {
       return {
         status: "failed",
-        error: { code: "invalid_value", message: "Pi session requested tool use, but no tool port is wired in this build" },
+        error: { code: "invalid_value", message: "Pi session ended on a tool-use message without a settled tool batch" },
       };
     }
     if (last.stopReason === "pending" || last.stopReason === "deferred") {
