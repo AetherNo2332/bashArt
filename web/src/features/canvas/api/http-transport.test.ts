@@ -20,9 +20,20 @@ const wireView: WireView = {
       type: 'text',
       version: 2,
       scopeId: null,
-      fields: { content: 'hi', x: 10, y: 20 },
+      fields: {
+        content: 'hi',
+        x: 10,
+        y: 20,
+        references: {
+          'slot-0': {
+            kind: 'text',
+            label: '源文本',
+            role: '',
+            source: { type: 'node', nodeId: 'n2' },
+          },
+        },
+      },
       runtime: { status: 'idle' },
-      slots: {},
     },
     {
       id: 'n2',
@@ -31,10 +42,8 @@ const wireView: WireView = {
       fields: { prompt: 'a cat', ratio: '16:9' },
       settings: { ratio: '16:9', seed: 7 },
       runtime: {},
-      slots: {},
     },
   ],
-  edges: [{ from: 'n1', to: 'n2', labels: ['参考图 1'] }],
 }
 
 const command: Command = {
@@ -44,7 +53,6 @@ const command: Command = {
   creates: [],
   deletes: [],
   fieldWrites: [{ nodeId: 'n1', path: 'content', op: 'set', value: 'x', baseVersion: 2 }],
-  slots: [],
 }
 
 describe('wire → model 映射', () => {
@@ -59,7 +67,7 @@ describe('wire → model 映射', () => {
     expect(image?.settings['ratio']).toBe('16:9')
     expect(image?.settings['seed']).toBe(7)
     expect('ratio' in (image?.fields ?? {})).toBe(false)
-    expect(view.edges[0]?.labels).toEqual(['参考图 1'])
+    expect(text?.slots['slot-0']?.source).toEqual({ type: 'node', nodeId: 'n2' })
   })
 
   test('未知类型保留 rawType，不猜测语义', () => {

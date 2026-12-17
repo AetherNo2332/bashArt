@@ -1,9 +1,10 @@
 {
-  "version": 2,
+  "version": 3,
   "types": [
     {
       "type": "audio",
       "container": false,
+      "offers": "media.audio",
       "fields": [
         {
           "key": "prompt",
@@ -87,6 +88,34 @@
           ]
         },
         {
+          "key": "references",
+          "path": "slots",
+          "domain": "content",
+          "kind": "json",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ],
+          "ref": {
+            "kind": "slot",
+            "accept": [
+              "character",
+              "text"
+            ],
+            "sources": [
+              "node",
+              "literal"
+            ],
+            "max": 1
+          }
+        },
+        {
           "key": "x",
           "path": "geometry.x",
           "domain": "structural",
@@ -168,7 +197,12 @@
           "writers": [
             "user",
             "program"
-          ]
+          ],
+          "ref": {
+            "kind": "scope",
+            "max": 0,
+            "containerTarget": true
+          }
         },
         {
           "key": "status",
@@ -259,6 +293,7 @@
     {
       "type": "draw",
       "container": false,
+      "offers": "media.image",
       "fields": [
         {
           "key": "drawing",
@@ -275,6 +310,33 @@
             "program",
             "agent"
           ]
+        },
+        {
+          "key": "references",
+          "path": "slots",
+          "domain": "content",
+          "kind": "json",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ],
+          "ref": {
+            "kind": "slot",
+            "accept": [
+              "media.image"
+            ],
+            "sources": [
+              "node",
+              "literal"
+            ],
+            "max": 1
+          }
         },
         {
           "key": "x",
@@ -358,7 +420,12 @@
           "writers": [
             "user",
             "program"
-          ]
+          ],
+          "ref": {
+            "kind": "scope",
+            "max": 0,
+            "containerTarget": true
+          }
         }
       ]
     },
@@ -457,6 +524,7 @@
     {
       "type": "image",
       "container": false,
+      "offers": "media.image",
       "fields": [
         {
           "key": "prompt",
@@ -565,6 +633,35 @@
           ]
         },
         {
+          "key": "references",
+          "path": "slots",
+          "domain": "content",
+          "kind": "json",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ],
+          "ref": {
+            "kind": "slot",
+            "accept": [
+              "character",
+              "media.image",
+              "text"
+            ],
+            "sources": [
+              "node",
+              "literal"
+            ],
+            "max": 0
+          }
+        },
+        {
           "key": "x",
           "path": "geometry.x",
           "domain": "structural",
@@ -646,7 +743,12 @@
           "writers": [
             "user",
             "program"
-          ]
+          ],
+          "ref": {
+            "kind": "scope",
+            "max": 0,
+            "containerTarget": true
+          }
         },
         {
           "key": "status",
@@ -813,6 +915,7 @@
     {
       "type": "text",
       "container": false,
+      "offers": "text",
       "fields": [
         {
           "key": "content",
@@ -912,13 +1015,19 @@
           "writers": [
             "user",
             "program"
-          ]
+          ],
+          "ref": {
+            "kind": "scope",
+            "max": 0,
+            "containerTarget": true
+          }
         }
       ]
     },
     {
       "type": "video",
       "container": false,
+      "offers": "media.video",
       "fields": [
         {
           "key": "prompt",
@@ -1043,6 +1152,44 @@
           ]
         },
         {
+          "key": "references",
+          "path": "slots",
+          "domain": "content",
+          "kind": "json",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ],
+          "ref": {
+            "kind": "slot",
+            "accept": [
+              "character",
+              "media.image",
+              "media.video",
+              "media.audio",
+              "text"
+            ],
+            "sources": [
+              "node",
+              "literal"
+            ],
+            "roles": [
+              "",
+              "first_frame",
+              "last_frame",
+              "start_frame",
+              "style"
+            ],
+            "max": 0
+          }
+        },
+        {
           "key": "x",
           "path": "geometry.x",
           "domain": "structural",
@@ -1124,7 +1271,12 @@
           "writers": [
             "user",
             "program"
-          ]
+          ],
+          "ref": {
+            "kind": "scope",
+            "max": 0,
+            "containerTarget": true
+          }
         },
         {
           "key": "status",

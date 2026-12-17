@@ -188,7 +188,7 @@ billingStore, err := billingstore.New(billingstore.Deps{
 ### 4.2 不放 canvas（去对应 capability 包）
 
 - **通用 DB/storage 抽象**：`dbstorage`、共享 `WrapSQL`、通用 `Repository`、通用事务框架；不导出给 canvas 其他子包复用。
-- `authz` 判定/owner 归属；`billing` 计价/账本/退款；`task` 的提交幂等/租约/状态机/重试；`assets` 元数据/URL/版本钉住；`eventbus` 游标/SSE；`generation` 模型目录/冻结；`policysettings` 策略读取；其他域表的 SQL。
+- `authz` 判定/owner 归属；`billing` 计价/账本/退款；`task` 的提交幂等/租约/状态机/重试；`assets` 元数据/URL/版本钉住/按 scope（`canvasId` / project / `userId` 等）查询归属（scope 语义由调用处编排）；`eventbus` 游标/SSE；`logicalmodel` 模型目录与能力规格/默认值；`generation` 提交冻结/执行；`policysettings` 策略读取；其他域表的 SQL。
 - 如果某个规则会被第二个域需要：先加到**对应 capability 的 `api/` 合同**并在该 capability 内实现，canvas 通过端口消费；**不在 canvas 保留第二份实现**。
 - `canvas_commands` 的 `op_id` 只服务画布 Command 的 CAS/回执语义，不扩成通用 task 幂等/租约/重试表；task 的提交幂等仍在 `task`。
 

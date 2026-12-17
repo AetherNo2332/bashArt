@@ -1,5 +1,5 @@
 import type { MessageKey } from '@/i18n'
-import type { FieldRecord, KnownNodeType, NodeType, SlotKind } from './types'
+import type { FieldRecord, KnownNodeType, NodeType } from './types'
 
 /**
  * 节点类型注册表（域内单一清单）。
@@ -30,10 +30,12 @@ export interface NodeTypeDescriptor {
   keepAspectRatio: 'always' | 'toggle' | 'never'
   /** 新建时的内容字段（设定字段由字段声明的默认值补齐）。 */
   createFields: FieldRecord
-  /** 该类型接受的槽位种类（S6 起使用）。 */
-  acceptsSlotKinds: readonly SlotKind[]
   /** 是否可在属性面板直接编辑文本内容。 */
   editableContent: boolean
+  /** 容器外壳变体（仅容器类型声明；UI 按它选外壳，不按节点类型字面量分派）。 */
+  containerChrome?: 'frame' | 'submap'
+  /** 选中时的层级类（默认 z-node-active；视频节点用 z-node-toolbar）。 */
+  selectedShellZ?: 'z-node-toolbar' | 'z-node-active'
 }
 
 export const DEFAULT_MIN_SIZE = { width: 220, height: 160 } as const
@@ -50,7 +52,6 @@ export const NODE_TYPE_REGISTRY: Partial<Record<NodeType, NodeTypeDescriptor>> =
     minHeight: DEFAULT_MIN_SIZE.height,
     keepAspectRatio: 'never',
     createFields: { content: '' },
-    acceptsSlotKinds: ['text'],
     editableContent: true,
   },
   draw: {
@@ -63,7 +64,6 @@ export const NODE_TYPE_REGISTRY: Partial<Record<NodeType, NodeTypeDescriptor>> =
     minHeight: DEFAULT_MIN_SIZE.height,
     keepAspectRatio: 'never',
     createFields: { drawing: '' },
-    acceptsSlotKinds: ['media.image'],
     editableContent: false,
   },
   image: {
@@ -76,7 +76,6 @@ export const NODE_TYPE_REGISTRY: Partial<Record<NodeType, NodeTypeDescriptor>> =
     minHeight: MEDIA_MIN_SIZE.height,
     keepAspectRatio: 'toggle',
     createFields: { prompt: '', count: 1 },
-    acceptsSlotKinds: ['character', 'media.image', 'text'],
     editableContent: false,
   },
   video: {
@@ -89,8 +88,8 @@ export const NODE_TYPE_REGISTRY: Partial<Record<NodeType, NodeTypeDescriptor>> =
     minHeight: MEDIA_MIN_SIZE.height,
     keepAspectRatio: 'always',
     createFields: { prompt: '', count: 1 },
-    acceptsSlotKinds: ['character', 'media.image', 'media.video', 'media.audio', 'text'],
     editableContent: false,
+    selectedShellZ: 'z-node-toolbar',
   },
   audio: {
     type: 'audio',
@@ -102,7 +101,6 @@ export const NODE_TYPE_REGISTRY: Partial<Record<NodeType, NodeTypeDescriptor>> =
     minHeight: 120,
     keepAspectRatio: 'never',
     createFields: { prompt: '', count: 1 },
-    acceptsSlotKinds: ['character', 'text'],
     editableContent: false,
   },
   frame: {
@@ -115,8 +113,8 @@ export const NODE_TYPE_REGISTRY: Partial<Record<NodeType, NodeTypeDescriptor>> =
     minHeight: DEFAULT_MIN_SIZE.height,
     keepAspectRatio: 'never',
     createFields: { title: '' },
-    acceptsSlotKinds: [],
     editableContent: false,
+    containerChrome: 'frame',
   },
   submap: {
     type: 'submap',
@@ -128,8 +126,8 @@ export const NODE_TYPE_REGISTRY: Partial<Record<NodeType, NodeTypeDescriptor>> =
     minHeight: 260,
     keepAspectRatio: 'never',
     createFields: {},
-    acceptsSlotKinds: [],
     editableContent: false,
+    containerChrome: 'submap',
   },
 }
 

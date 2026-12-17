@@ -24,7 +24,14 @@ export type KnownNodeType =
 /** 服务端返回未知类型时保留可观测性，不猜测。 */
 export type NodeType = KnownNodeType | 'unknown'
 
-export type FieldValue = string | number | boolean | null
+/** 字段值：references 等 json 字段承载对象 / 数组；null 仅用于变更合并表达 unset。 */
+export type FieldValue =
+  | string
+  | number
+  | boolean
+  | null
+  | Record<string, unknown>
+  | unknown[]
 
 export type FieldRecord = Record<string, FieldValue>
 
@@ -33,12 +40,12 @@ export type SettingRecord = Record<string, FieldValue>
 /** 运行域：只读、只由 program 回写。前端永不写入。 */
 export type RuntimeRecord = Record<string, unknown>
 
+/** 槽位 Kind 词表；scope 槽位已禁止实现，不在词表内。 */
 export type SlotKind =
   | 'media.image'
   | 'media.video'
   | 'media.audio'
   | 'character'
-  | 'scope'
   | 'text'
 
 export type SlotSource =
@@ -70,18 +77,10 @@ export interface CanvasNode {
   slots: SlotRecord
 }
 
-/** 派生边：`(from, to)` 去重，labels 聚合。 */
-export interface DerivedEdge {
-  from: string
-  to: string
-  labels: string[]
-}
-
 export interface CanvasView {
   canvasId: string
   revision: number
   nodes: CanvasNode[]
-  edges: DerivedEdge[]
 }
 
 /** 不透明游标：客户端不得解析，也不得当 revision 使用。 */
@@ -109,16 +108,9 @@ export interface NodeCreate {
   fields: FieldRecord
 }
 
-export interface SlotWrite {
-  nodeId: string
-  slotId: string
-  /** null 表示删除该槽位。 */
-  slot: Slot | null
-}
-
 /**
  * 唯一写形状：一条 Command = 一个 op = 一次 Apply，分配一个 OpID 与一个画布级 revision。
- * 写面不接受 edges（出现即报错）。
+ * 槽位写入走 `fieldWrites` 的 `references` 字段；写面不接受 edges。
  */
 export interface Command {
   surface: Surface
@@ -127,7 +119,6 @@ export interface Command {
   creates: NodeCreate[]
   deletes: string[]
   fieldWrites: FieldWrite[]
-  slots: SlotWrite[]
 }
 
 export type ChangeOp =
@@ -141,7 +132,6 @@ export type ChangeOp =
       fields?: FieldRecord
       settings?: SettingRecord
       runtime?: RuntimeRecord
-      slots?: SlotRecord
     }
   | { type: 'node.delete'; nodeId: string }
   /** 通知类变更：只更新可观测状态，不触发全量读，也不改变字段。 */

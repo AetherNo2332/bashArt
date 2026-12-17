@@ -139,6 +139,60 @@ func defaultControl(k Kind) Control {
 // 代码不得另写路径字面量。
 const KeyScopeID = "scopeId"
 
+// KeyReferences 是参考/关联槽位字段的扁平暴露 key；存储路径为 slots（见 RefSlot）。
+const KeyReferences = "references"
+
+// RefKind 区分一条参考/关联字段是输入槽位还是归属关联字段。
+type RefKind string
+
+const (
+	// RefSlot 是参考槽位字段：暴露 key references → 存储 slots，承接节点 / 文本等输入。
+	RefSlot RefKind = "slot"
+	// RefScope 是归属关联字段（scopeId）：目标必须是 frame / submap 容器。
+	RefScope RefKind = "scope"
+)
+
+// 槽位 Kind 词表（RefSlot.Accept 的合法取值；scope 槽位已禁止实现，不开放）。
+var slotKinds = map[string]struct{}{
+	"media.image": {},
+	"media.video": {},
+	"media.audio": {},
+	"character":   {},
+	"text":        {},
+}
+
+// Source.Type 词表（RefSlot.Sources 的合法取值；本轮声明实际只给 node / literal）。
+var sourceTypes = map[string]struct{}{
+	"node":    {},
+	"asset":   {},
+	"literal": {},
+}
+
+// Role 词表（RefSlot.Roles 的合法取值；空串表示无角色）。
+var roleValues = map[string]struct{}{
+	"":               {},
+	"first_frame":    {},
+	"last_frame":     {},
+	"start_frame":    {},
+	"style":          {},
+}
+
+// RefSpec 是字段上的参考/关联约束；nil 表示普通值字段，求值引擎跳过。
+type RefSpec struct {
+	// Kind 是参考字段类型：输入槽位或归属关联。
+	Kind RefKind
+	// Accept 仅 RefSlot：槽位可接受的 Kind（media.image / media.video / media.audio / character / text）。
+	Accept []string
+	// Sources 仅 RefSlot：允许的 Source.Type（node / asset / literal）；空 = 不限。
+	Sources []string
+	// Roles 仅 RefSlot：允许的 Role（"" 表示无角色）；空 = 不限。
+	Roles []string
+	// Max 仅 RefSlot：槽位数上限；0 = 不限。
+	Max int
+	// ContainerTarget 仅 RefScope：归属目标必须是 frame / submap 容器。
+	ContainerTarget bool
+}
+
 // Field 是一条字段声明。每个节点类型一张表，本表是字段归属与暴露面的唯一声明源。
 type Field struct {
 	// Key 是扁平暴露 key："content" / "x"。Command.Path 只接受它。
@@ -162,6 +216,8 @@ type Field struct {
 	Readers []api.Surface
 	// Writers 是允许经 Write.Apply 写入该字段的操作面：user | program | agent。
 	Writers []api.Surface
+	// Ref 非 nil 即参考/关联字段，写入期由 constraint 引擎按它求值。
+	Ref *RefSpec
 }
 
 // ReadableBy 报告该字段是否出现在某操作面的读视图里。
@@ -310,6 +366,22 @@ func IsContainer(nodeType string) bool {
 	return ok
 }
 
+// offers 是节点类型 → 它作为引用源能提供的槽位 Kind；未列出 = 不能被引用。
+// frame / submap 只做结构化整理，禁止作为输入/输出，不列；convert 本轮未声明字段，不列。
+var offers = map[string]string{
+	"text":  "text",
+	"draw":  "media.image",
+	"image": "media.image",
+	"video": "media.video",
+	"audio": "media.audio",
+}
+
+// OfferedKind 返回某类型作为引用源能提供的槽位 Kind；第二个返回值表示是否登记。
+func OfferedKind(nodeType string) (string, bool) {
+	k, ok := offers[nodeType]
+	return k, ok
+}
+
 func containsSurface(list []api.Surface, s api.Surface) bool {
 	for _, x := range list {
 		if x == s {
@@ -379,6 +451,28 @@ func contentOpaqueField(key, path string, kind Kind, def string) Field {
 	return f
 }
 
+// referencesField 是参考/关联槽位字段：暴露 key references → 存储 slots；
+// Kind=json、Control=none，不由普通设置面板编辑。槽位内部四字段不进本表（见 slot 包）。
+func referencesField(accept, sources, roles []string, max int) Field {
+	return Field{
+		Key:     KeyReferences,
+		Path:    "slots",
+		Domain:  DomainContent,
+		Kind:    KindJSON,
+		Control: ControlNone,
+		Readers: readAll,
+		Writers: writeAll,
+		Ref: &RefSpec{
+			Kind:            RefSlot,
+			Accept:          accept,
+			Sources:         sources,
+			Roles:           roles,
+			Max:             max,
+			ContainerTarget: false,
+		},
+	}
+}
+
 // settingField 是设定域字段：生成参数，可反复编辑的持久属性。
 func settingField(key, path string, kind Kind, def string) Field {
 	return Field{
@@ -434,8 +528,15 @@ func structuralNonContainer() []Field {
 		structural("height", "geometry.height", KindNumber),
 		structural("locked", "structural.locked", KindBool),
 		// 归属不在面板编辑：scopeId 的唯一真源在后端（面板写归属会绕过容器归属校验）。
-		structuralOpaque(KeyScopeID, "structural.scopeId", KindString),
+		scopeIDField(),
 	}
+}
+
+// scopeIDField 是归属关联字段：目标必须是 frame / submap 容器（RefScope）。
+func scopeIDField() Field {
+	f := structuralOpaque(KeyScopeID, "structural.scopeId", KindString)
+	f.Ref = &RefSpec{Kind: RefScope, ContainerTarget: true}
+	return f
 }
 
 // structuralContainer 是容器类型的结构字段：容器自身不带 scopeId，归属由子节点持有。
@@ -473,7 +574,10 @@ var declarations = map[string][]Field{
 	),
 	// draw：笔迹（笔画 JSON 字符串，形状由前端定义；面板不作文本编辑）。
 	"draw": append(
-		[]Field{contentOpaqueField("drawing", "content.drawing", KindString, "")},
+		[]Field{
+			contentOpaqueField("drawing", "content.drawing", KindString, ""),
+			referencesField([]string{"media.image"}, []string{"node", "literal"}, nil, 1),
+		},
 		structuralNonContainer()...,
 	),
 	// markdown 不是独立节点类型（用户 2026-12-15 裁决）：Markdown 源码存 `text.content`，
@@ -494,6 +598,7 @@ var declarations = map[string][]Field{
 			enumSetting("ratio", "settings.ratio", ratioValues, "1:1"),
 			settingField("size", "settings.size", KindString, ""),
 			settingField("seed", "settings.seed", KindNumber, ""),
+			referencesField([]string{"character", "media.image", "text"}, []string{"node", "literal"}, nil, 0),
 		},
 		append(structuralNonContainer(), runtimeFields()...)...,
 	),
@@ -507,6 +612,12 @@ var declarations = map[string][]Field{
 			settingField("seed", "settings.seed", KindNumber, ""),
 			settingField("duration", "settings.duration", KindNumber, ""),
 			settingField("size", "settings.size", KindString, ""),
+			referencesField(
+				[]string{"character", "media.image", "media.video", "media.audio", "text"},
+				[]string{"node", "literal"},
+				[]string{"", "first_frame", "last_frame", "start_frame", "style"},
+				0,
+			),
 		},
 		append(structuralNonContainer(), runtimeFields()...)...,
 	),
@@ -518,6 +629,7 @@ var declarations = map[string][]Field{
 			settingField("model", "settings.model", KindString, ""),
 			settingField("seed", "settings.seed", KindNumber, ""),
 			settingField("duration", "settings.duration", KindNumber, ""),
+			referencesField([]string{"character", "text"}, []string{"node", "literal"}, nil, 1),
 		},
 		append(structuralNonContainer(), runtimeFields()...)...,
 	),
@@ -578,6 +690,14 @@ func checkAll(decls map[string][]Field) error {
 		}
 		if !hasScope {
 			return fmt.Errorf("node/%s: 非容器类型必须声明 scopeId", typ)
+		}
+	}
+	for typ, kind := range offers {
+		if _, ok := decls[typ]; !ok {
+			return fmt.Errorf("node: offers 登记的类型 %q 未登记字段表", typ)
+		}
+		if _, ok := slotKinds[kind]; !ok {
+			return fmt.Errorf("node: offers/%s 含非法槽位 Kind %q", typ, kind)
 		}
 	}
 	return nil
@@ -644,11 +764,56 @@ func checkTable(nodeType string, fs []Field) (scopePath string, err error) {
 				return "", fmt.Errorf("node/%s/%s: 结构字段默认 Writers 必须是 [user program]，实际 %v", nodeType, f.Key, f.Writers)
 			}
 		}
+		if err := checkRef(nodeType, f); err != nil {
+			return "", err
+		}
 		if f.Key == KeyScopeID {
 			scopePath = f.Path
 		}
 	}
 	return scopePath, nil
+}
+
+// checkRef 校验字段上的参考/关联约束自身自洽（词表、Kind 搭配、字段形状）。
+func checkRef(nodeType string, f Field) error {
+	ref := f.Ref
+	if ref == nil {
+		return nil
+	}
+	if ref.Max < 0 {
+		return fmt.Errorf("node/%s/%s: Ref.Max 不能为负数，实际 %d", nodeType, f.Key, ref.Max)
+	}
+	switch ref.Kind {
+	case RefSlot:
+		if f.Kind != KindJSON {
+			return fmt.Errorf("node/%s/%s: RefSlot 字段 Kind 必须是 json，实际 %q", nodeType, f.Key, f.Kind)
+		}
+		if ref.ContainerTarget {
+			return fmt.Errorf("node/%s/%s: ContainerTarget 只能配 RefScope", nodeType, f.Key)
+		}
+		for _, kind := range ref.Accept {
+			if _, ok := slotKinds[kind]; !ok {
+				return fmt.Errorf("node/%s/%s: Accept 含非法槽位 Kind %q（scope 槽位已禁止）", nodeType, f.Key, kind)
+			}
+		}
+	case RefScope:
+		if !ref.ContainerTarget {
+			return fmt.Errorf("node/%s/%s: RefScope 必须配 ContainerTarget", nodeType, f.Key)
+		}
+	default:
+		return fmt.Errorf("node/%s/%s: 非法 RefKind %q", nodeType, f.Key, ref.Kind)
+	}
+	for _, src := range ref.Sources {
+		if _, ok := sourceTypes[src]; !ok {
+			return fmt.Errorf("node/%s/%s: Sources 含非法来源类型 %q", nodeType, f.Key, src)
+		}
+	}
+	for _, role := range ref.Roles {
+		if _, ok := roleValues[role]; !ok {
+			return fmt.Errorf("node/%s/%s: Roles 含非法角色 %q", nodeType, f.Key, role)
+		}
+	}
+	return nil
 }
 
 func checkSurfaces(nodeType string, f Field) error {

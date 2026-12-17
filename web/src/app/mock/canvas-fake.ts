@@ -88,7 +88,6 @@ export function createFakeCanvasTransport(): CanvasTransport {
         canvasId,
         revision: state.revision,
         nodes: [...state.nodes.values()].map(cloneNode),
-        edges: [],
       }
     },
 
@@ -106,10 +105,6 @@ export function createFakeCanvasTransport(): CanvasTransport {
         }
         return cached.receipt
       }
-      if ('edges' in (command as unknown as Record<string, unknown>)) {
-        throw new CanvasTransportError('invalid_command', 'write surface rejects edges')
-      }
-
       const revision = state.revision + 1
       const nodes = new Map(state.nodes)
       const fieldVersions = new Map(state.fieldVersions)

@@ -20,7 +20,7 @@ backend/
 │   └── surface/http/            对外投影（可 import net/http、可 log）
 ├── foundation/                  纯类型/协议
 ├── migrations/                  migrations.go（embed + Apply）+ 00001..00005 + ownership.txt
-└── scripts/arch/                G1–G7 守卫 + 自测 + check.ps1/check.sh + dag.txt
+└── scripts/arch/                G1–G8 守卫 + 自测 + check.ps1/check.sh + dag.txt
 ```
 
 ## 一键验证
@@ -32,7 +32,7 @@ go run ./scripts/arch --scope capability/x                 # 只报本包
 go test -race -count=1 ./...                               # 全量（含真实 SQLite 迁移与 store 实库测试）
 ```
 
-## 七条守卫（第二轮复审后已收紧）
+## 八条守卫（第二轮复审后已收紧；G8 禁轮询 2026-12-17 追加）
 
 > **分层口径（2026-12-16 导出预算口径统一；三处文档一致）**：判据分**性质**与**数量**两类，**不再按 capability/modules 分档决定数字是否判红**。
 > - **性质白名单硬判据对所有域（capability 与 modules）一致生效**：`api/` 只导出接口/DTO/常量/错误分类（ORM 不外泄、禁导出函数）、门面唯一 `<sub>.go` 且门面外禁导出、恰好一个 `New(deps)`、门面零兄弟 import、一条能力轴一个 New、禁 init/后置注入、IO 隔离、测试无 t.Skip、目录黑名单、声明单一真源。
@@ -50,6 +50,15 @@ go test -race -count=1 ./...                               # 全量（含真实 
 | G5 `subpackage-discipline` | 目录黑名单；`facade.go` 零分支/零命名字段；`<sub>.go` 零兄弟 import；**结构体字段（含嵌入、`[]T`/`map[K]V`/`*T`/泛型）禁兄弟具名类型，覆盖 `internal/`**；`internal/` 只允许 标准库 + `foundation/` + `migrations/` + 本域 `api/` + 自身子树（同域门面边必须在 `scripts/arch/dag.txt` 登记），**禁 `database/sql`**，**禁 `net/http`（含仅用类型的写法）**：出口只经注入的 `Fetch` 中性端口；**事务令牌链式检测**（`t.deps.DB.Begin()` 也拦）；非 store/surface 禁 `log.`/`fmt.Print*`；`capability/`,`modules/` 禁 `os.Getenv`/`os.ReadFile`/`flag.`/`viper.`；**每个不变量子包必须有 `<sub>_test.go`**；子包测试（含 `internal/`）禁 `database/sql`、`net/http(/*)`、`httptest`、`net`、`t.Skip/Skipf/SkipNow` |
 | G6 `migration-ownership` | `NNNNN_<capability|domain>.sql` → `capability/x` 或 `modules/x` 必须存在；表必须在 `migrations/ownership.txt` 登记且 owner 一致；正则在整文件上匹配 `references` / `foreign key`（跨行也能抓） |
 | G7 `isolated-build` | 逐个 `foundation/*`、`capability/*`、`modules/*` 独立 `go build` + `go test -race` |
+| G8 `no-polling` | `capability/`、`modules/` 非测试文件禁 `time.NewTicker` / `time.Tick` / `time.After` / `time.NewTimer` / `time.AfterFunc` 定时轮询循环——进度/状态变化经 `eventbus` 发布/订阅（SSE 推送），不靠定时拉取；唯一 roster：`capability/generation/polling/`（上游 provider 状态轮询机，见 `docs/greenfield/04-slice2-w1bc-spec.md §1.4`）。`foundation/`（`foundation/clock` 原语）、`assembly/`（进程级维护调度）、`migrations/`、`*_test.go`（测试超时）不在范围内 |
+
+## 消费包-能力包对齐（advisory 守卫，2026-12-17）
+
+口径见根 `AGENTS.md §3.3` 与 `docs/design/gen2/consumer-capability-alignment-2026-12-17.md`：消费端优先对齐能力包公开契约（能力包是供多个消费包共同使用的高层基座），能力不够就扩展能力包自己的 `api/` 合同与实现；能力包 DTO 留在各自 `api/`，**不下沉 `foundation/`**（`foundation/` 只收业务中立纯值 / 底层公共契约；identity 词汇、以及更底层被多消费方共用的 generation 侧共享契约才是候选）。能零适配器直注就不写翻译 / 投影 / 缓存接线层（判例：canvas ↔ identity，`foundation/identity` + `assembly/canvas.go` 编译期断言）。`generation` 不直接与 canvas 相连：后期 canvas 只经 `task` 提交生成任务，`generation` 更底层；模型目录、能力规格与默认值事实来自 `logicalmodel`。`scripts/arch` 在 G1–G8 之外额外运行**不判红**的对齐提示（`align_advisory.go`）：扫描每个 `modules/<d>/api/deps.go` 的导出端口接口，与 `capability/<x>` 根包 `Module` 的导出方法集、`capability/<x>/api/contract.go` 的导出合同接口比对方法名与参数 / 返回个数。
+
+- 命中能力包 `Module`：输出 `arch: observe: capability alignment: …`，提示直接注入并在 `assembly/` 加 `var _ <consumerapi>.<Port> = (*<capability>.Module)(nil)` 编译期断言；已有断言则标注 `compile-time assertion present`。
+- 命中能力包 `api/` 合同接口（形状同形）：提示消费端对齐该能力包契约——DTO 留在能力包 `api/`、能力不足先扩能力包合同与实现、`assembly/` 只做薄转发端口；**不再提示将 DTO 下沉 foundation**。
+- 该检查**永不产生 Finding、不改变退出码**；它是方法提示，不是准入闸门。实际判红仍是 G1–G8 的性质守卫。
 
 ## Store 适配器归属与模板（2026-12-16 收口）
 

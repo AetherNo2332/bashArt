@@ -28,26 +28,39 @@ const artifactRelPath = "../../../../web/src/features/canvas/model/generated/nod
 
 // artifactVersion 是生成物 schema 版本；形状变更时递增。
 // v2：每条字段带 `control`（面板控件形状，与 kind 并列）。
-const artifactVersion = 2
+// v3：类型增 `offers`；字段增 `ref` 块（参考/关联约束）。
+const artifactVersion = 3
+
+type artifactRef struct {
+	Kind            string   `json:"kind"`
+	Accept          []string `json:"accept,omitempty"`
+	Sources         []string `json:"sources,omitempty"`
+	Roles           []string `json:"roles,omitempty"`
+	Max             int      `json:"max"`
+	ContainerTarget bool     `json:"containerTarget,omitempty"`
+}
 
 type artifactField struct {
-	Key          string   `json:"key"`
-	Path         string   `json:"path"`
-	Domain       string   `json:"domain"`
-	Kind         string   `json:"kind"`
-	Control      string   `json:"control"`
-	Values       []string `json:"values,omitempty"`
-	DefaultValue string   `json:"defaultValue,omitempty"`
-	Required     bool     `json:"required,omitempty"`
-	Readers      []string `json:"readers"`
-	Writers      []string `json:"writers"`
+	Key          string      `json:"key"`
+	Path         string      `json:"path"`
+	Domain       string      `json:"domain"`
+	Kind         string      `json:"kind"`
+	Control      string      `json:"control"`
+	Values       []string    `json:"values,omitempty"`
+	DefaultValue string      `json:"defaultValue,omitempty"`
+	Required     bool        `json:"required,omitempty"`
+	Readers      []string    `json:"readers"`
+	Writers      []string    `json:"writers"`
+	Ref          *artifactRef `json:"ref,omitempty"`
 }
 
 type artifactType struct {
 	Type string `json:"type"`
 	// Container 来自 containerTypes（权威），前端不再用"没有 scopeId"反推。
 	Container bool            `json:"container"`
-	Fields    []artifactField `json:"fields"`
+	// Offers 是该类型作为引用源能提供的槽位 Kind；未列出 = 不能被引用。
+	Offers string          `json:"offers,omitempty"`
+	Fields []artifactField `json:"fields"`
 }
 
 type artifactDoc struct {
@@ -62,8 +75,11 @@ func buildArtifact() artifactDoc {
 	for _, typ := range types {
 		fields := declarations[typ]
 		out := artifactType{Type: typ, Container: IsContainer(typ), Fields: make([]artifactField, 0, len(fields))}
+		if offered, ok := OfferedKind(typ); ok {
+			out.Offers = offered
+		}
 		for _, f := range fields {
-			out.Fields = append(out.Fields, artifactField{
+			af := artifactField{
 				Key:          f.Key,
 				Path:         f.Path,
 				Domain:       string(f.Domain),
@@ -74,7 +90,18 @@ func buildArtifact() artifactDoc {
 				Required:     f.Required,
 				Readers:      surfaces(f.Readers),
 				Writers:      surfaces(f.Writers),
-			})
+			}
+			if f.Ref != nil {
+				af.Ref = &artifactRef{
+					Kind:            string(f.Ref.Kind),
+					Accept:          f.Ref.Accept,
+					Sources:         f.Ref.Sources,
+					Roles:           f.Ref.Roles,
+					Max:             f.Ref.Max,
+					ContainerTarget: f.Ref.ContainerTarget,
+				}
+			}
+			out.Fields = append(out.Fields, af)
 		}
 		doc.Types = append(doc.Types, out)
 	}

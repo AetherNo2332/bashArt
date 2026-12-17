@@ -2,25 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import type { Point, PortSide } from '../model/connections'
 import { draftPath, findSnapTarget, portAnchor, snapRadiusWorld } from '../model/connections'
 import { nodeRect, screenToWorld } from '../model/geometry'
-import type { CanvasProjectionStore } from '../model/ports'
-import { persistVisualEdges, withVisualEdge, withoutVisualEdge } from '../model/projection'
+import { evaluateSlotBinding, type SlotBindingReason } from '../model/constraint-slots'
+import { offeredKindOfType } from '../model/field-declarations'
 import { useCanvasStore } from '../model/store'
-import type { CanvasNode } from '../model/types'
+import type { CanvasNode, Slot, SlotKind } from '../model/types'
 import type { ViewportController } from '../model/viewport-controller'
 import { useFrameScheduler } from './use-frame-scheduler'
 
 /**
- * 连线拖拽状态机（本地视觉投影，不落库、不进 Command；视口/交互通道，设计 §3.1 / §5）。
+ * 连线拖拽状态机：**连接 = 写目标节点 references 槽位**。
  *
- * 对齐老 `use-canvas-connection-controller.ts`：
  * - 端口 `pointerdown` 起拖：preventDefault / stopPropagation，记录 pointerId 与起点；
  * - window `pointermove` 只留最新候选指针，经共享帧调度器合帧；帧任务直写草稿 `<path d>`
- *   与端点圆坐标；吸附命中用 live free + `controller.getPose()` 计算；
- * - 吸附半径 56/k（k 下限 0.05）；松手命中可连且非自连 → 写本地投影；
- * - 空白 / 不可连投递只取消草稿；新建节点菜单见 DEBT-C-01。
- *
- * // DEBT-C-07（硬门禁）：松手只写本地视觉投影，**没有**物化成槽位的落库路径；
- * `edges` 不落库、不进 Command，刷新即丢。UI 不得把它伪装成已持久化。
+ *   与端点圆坐标；吸附命中后跑本地预检（不逐帧提交、不发请求）；
+ * - 松手：预检失败 → 清草稿、不构造 Command、调 `onReject(reason)`；预检通过 → 调 `onCommit`；
+ *   落空白静默取消。
+ * - 不写本地视觉边、不写 localforage；边均为槽位纯投影，不可选中、不可删除。
  *
  * 全局监听成对挂载卸载；本 hook 不持有兄弟节点实例，不碰 transport / 导出 / 快照。
  */
@@ -49,22 +46,52 @@ export interface ConnectionDragApi {
   /** 非响应式：供 EdgeLayer 渲染期读取草稿源 / 目标节点做强调（不随帧提交 React）。 */
   draftSourceNodeId: string | null
   draftTargetNodeId: string | null
+  /** 悬停候选不可落的预检原因；可落为 null。 */
+  draftReason: SlotBindingReason | null
   surface: ConnectionDraftSurface
   onPortPointerDown(event: ReactPointerEvent<HTMLElement>, nodeId: string, side: PortSide): void
-  selectEdge(edgeId: string | null): void
-  deleteSelectedEdge(): void
 }
 
 interface ConnectionDragArgs {
   controller: ViewportController
   origin: { left: number; top: number }
-  projection: CanvasProjectionStore
-  accountScope: string
-  canvasId: string
+  /** 预检通过后提交：由页面接线到命令层（写 references 槽位）。 */
+  onCommit(sourceNodeId: string, targetNodeId: string): void
+  /** 预检失败：机器可读 reason，文案由页面经 messages 渲染期取译文。 */
+  onReject(reason: SlotBindingReason): void
 }
 
 /** 帧任务在调度器里的注册键（一画布一个 job）。 */
 const CONNECTION_SURFACE_TASK = 'connection-draft-surface'
+
+function buildSlot(sourceNode: CanvasNode): Slot | null {
+  const kind = offeredKindOfType(sourceNode.type)
+  if (kind === undefined) return null
+  const sourceTitle = sourceNode.fields['title'] ?? sourceNode.fields['content']
+  return {
+    kind: kind as SlotKind,
+    label: typeof sourceTitle === 'string' ? sourceTitle : '',
+    role: '',
+    source: { type: 'node', nodeId: sourceNode.id },
+  }
+}
+
+function evaluate(
+  nodes: Record<string, CanvasNode>,
+  source: CanvasNode,
+  target: CanvasNode | undefined,
+): { ok: boolean; reason: SlotBindingReason | null; slot: Slot | null } {
+  const slot = buildSlot(source)
+  if (slot === null) return { ok: false, reason: 'offered_kind_unknown', slot: null }
+  const result = evaluateSlotBinding({
+    source: { nodeId: source.id, type: source.type },
+    target: target ? { nodeId: target.id, type: target.type, locked: target.fields['locked'] === true } : undefined,
+    candidate: slot,
+    targetSlots: target?.slots ?? {},
+    graph: new Map(Object.entries(nodes).map(([id, node]) => [id, node.slots])),
+  })
+  return result.ok ? { ok: true, reason: null, slot } : { ok: false, reason: result.reason, slot }
+}
 
 export function useConnectionDrag(args: ConnectionDragArgs): ConnectionDragApi {
   const argsRef = useRef(args)
@@ -76,6 +103,7 @@ export function useConnectionDrag(args: ConnectionDragArgs): ConnectionDragApi {
   const draftRef = useRef<InternalDraft | null>(null)
   const pointerIdRef = useRef<number | null>(null)
   const pendingRef = useRef<{ x: number; y: number } | null>(null)
+  const reasonRef = useRef<SlotBindingReason | null>(null)
 
   const pathRef = useRef<SVGPathElement | null>(null)
   const startCircleRef = useRef<SVGCircleElement | null>(null)
@@ -99,14 +127,20 @@ export function useConnectionDrag(args: ConnectionDragArgs): ConnectionDragApi {
     const free = pending
       ? screenToWorld(pose, origin, { clientX: pending.x, clientY: pending.y })
       : current.free
+    const nodes = useCanvasStore.getState().document.nodes
     const targetNodeId = findSnapTarget(
-      Object.values(useCanvasStore.getState().document.nodes),
+      Object.values(nodes),
       free,
       snapRadiusWorld(pose.scale),
       current.sourceNodeId,
       current.side,
     )
     draftRef.current = { ...current, free, targetNodeId }
+
+    // 悬停候选跑本地预检：可落高亮，不可落禁用并记录 reason；不提交、不发请求。
+    const source = nodes[current.sourceNodeId]
+    const target = targetNodeId ? nodes[targetNodeId] : undefined
+    reasonRef.current = source && target ? evaluate(nodes, source, target).reason : null
 
     const d = draftPath(current.origin, free, current.side)
     const path = pathRef.current
@@ -146,6 +180,7 @@ export function useConnectionDrag(args: ConnectionDragArgs): ConnectionDragApi {
         clientY: event.clientY,
       })
       pointerIdRef.current = event.pointerId
+      reasonRef.current = null
       draftRef.current = {
         sourceNodeId: nodeId,
         side,
@@ -155,7 +190,6 @@ export function useConnectionDrag(args: ConnectionDragArgs): ConnectionDragApi {
       }
       pendingRef.current = null
       setIsConnecting(true)
-      useCanvasStore.getState().setSelectedEdgeId(null)
       scheduler.invalidate()
     },
     [scheduler],
@@ -173,17 +207,27 @@ export function useConnectionDrag(args: ConnectionDragArgs): ConnectionDragApi {
       const current = draftRef.current
       pointerIdRef.current = null
       pendingRef.current = null
-      if (!current) return
-      if (current.targetNodeId !== null && current.targetNodeId !== current.sourceNodeId) {
-        const state = useCanvasStore.getState()
-        const next = withVisualEdge(state.visualEdges, current.sourceNodeId, current.targetNodeId)
-        state.setVisualEdges(next)
-        const { projection, accountScope, canvasId } = argsRef.current
-        void persistVisualEdges(projection, accountScope, canvasId, next)
-      }
       draftRef.current = null
       setIsConnecting(false)
       clearSurface()
+      if (!current) return
+
+      // 落空白：静默取消，不构造命令。
+      if (current.targetNodeId === null) return
+
+      const nodes = useCanvasStore.getState().document.nodes
+      const source = nodes[current.sourceNodeId]
+      const target = nodes[current.targetNodeId]
+      if (!source || !target) {
+        argsRef.current.onReject('target_missing_or_deleted')
+        return
+      }
+      const outcome = evaluate(nodes, source, target)
+      if (!outcome.ok || outcome.reason !== null || !outcome.slot) {
+        argsRef.current.onReject(outcome.reason ?? 'target_missing_or_deleted')
+        return
+      }
+      argsRef.current.onCommit(source.id, target.id)
     }
 
     window.addEventListener('pointermove', onPointerMove)
@@ -196,21 +240,6 @@ export function useConnectionDrag(args: ConnectionDragArgs): ConnectionDragApi {
     }
   }, [scheduler, clearSurface])
 
-  const selectEdge = useCallback((edgeId: string | null) => {
-    useCanvasStore.getState().setSelectedEdgeId(edgeId)
-  }, [])
-
-  const deleteSelectedEdge = useCallback(() => {
-    const state = useCanvasStore.getState()
-    const id = state.selectedEdgeId
-    if (id === null) return
-    const next = withoutVisualEdge(state.visualEdges, id)
-    state.setVisualEdges(next)
-    state.setSelectedEdgeId(null)
-    const { projection, accountScope, canvasId } = argsRef.current
-    void persistVisualEdges(projection, accountScope, canvasId, next)
-  }, [])
-
   const current = draftRef.current
 
   return useMemo(
@@ -219,13 +248,12 @@ export function useConnectionDrag(args: ConnectionDragArgs): ConnectionDragApi {
       targetNodeId: current?.targetNodeId ?? null,
       draftSourceNodeId: current?.sourceNodeId ?? null,
       draftTargetNodeId: current?.targetNodeId ?? null,
+      draftReason: reasonRef.current,
       surface: { pathRef, startCircleRef, endCircleRef },
       onPortPointerDown,
-      selectEdge,
-      deleteSelectedEdge,
     }),
-    // draftRef 非响应式；随 isConnecting 状态变化时重算草稿端点快照（与原返回口径一致）。
+    // draftRef / reasonRef 非响应式；随 isConnecting 状态变化时重算草稿端点快照。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isConnecting, onPortPointerDown, selectEdge, deleteSelectedEdge],
+    [isConnecting, onPortPointerDown],
   )
 }

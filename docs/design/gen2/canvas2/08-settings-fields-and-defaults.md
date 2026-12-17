@@ -94,12 +94,12 @@ default(k, model, nodeType)
 
 | 包 | 新增/改动 | 说明 |
 | --- | --- | --- |
-| `node` | `SettingField` 扩为 `{Key, Path, Domain, Kind, Values, Min, Max, Step, Default, Required, Readers, Writers}`（与 `02` §5 的字段声明同形）；新增 `Capability` / `OptionCapability` 自有类型；新增纯函数 `Defaults(fields, cap) map[string]string` 与 `ReconcileSettings(fields, current, cap, explicit) (writes, notes)` | 只依赖 foundation；不 import `generation`/`provider`；不持端口；**字段归属面由 `Readers` / `Writers` 声明，不另设 agent 可编辑清单** |
-| `port` | `ModelCatalog.Capabilities(ctx, modelID) (node.Capability, error)` | 参数与返回值都是 canvas2 自有类型（`01` §3 已有该端口，只是要扩返回形状） |
+| `node` | `SettingField` 扩为 `{Key, Path, Domain, Kind, Values, Min, Max, Step, Default, Required, Readers, Writers}`（与 `02` §5 的字段声明同形）；新增 `Capability` / `OptionCapability` 自有类型；新增纯函数 `Defaults(fields, cap) map[string]string` 与 `ReconcileSettings(fields, current, cap, explicit) (writes, notes)` | 只依赖 foundation；不 import `generation`/`logicalmodel`/`provider`/`channeladmin`；不持端口；**字段归属面由 `Readers` / `Writers` 声明，不另设 agent 可编辑清单** |
+| `port` | `ModelCatalog.Capabilities(ctx, modelID) (node.Capability, error)` | 参数与返回值都是 canvas2 自有类型（`01` §3 已有该端口，只是要扩返回形状）；模型能力事实来自 `logicalmodel` 已发布能力规格 |
 | `write` | 在 `Command.FieldWrites` 命中 `settings.model` 时：取能力 → 调 `node.ReconcileSettings` → 同事务应用 → 回执 changes 标注 `capability_reconcile`；能力不可用 → 整个命令失败 `capability_unavailable`（fail closed） | 写核不自己做归一，只编排 |
 | `view` | 只装配字段行；`Defaults` 供 UI 展示「未设时是什么」，不做写回 | 不 normalize、不落库 |
 | `submission` | 冻结时用 `node.Defaults` 补齐缺省（不进画布） | 快照归 task |
-| `adapters`（`cmd/server`） | `generation.CapabilitySpec + CapabilityView.Defaults → node.Capability` | 唯一认识外部类型的地方；外部泛化只改这里 |
+| `adapters`（`cmd/server`） | `logicalmodel` 已发布能力规格 + 默认值 → `node.Capability` | 唯一认识外部类型的地方；模型能力事实来自 `logicalmodel`（不是 `generation`），外部泛化只改这里 |
 
 ### 4.2 类型形状（提案）
 
@@ -131,9 +131,9 @@ func ReconcileSettings(fields []SettingField, current map[string]string,
 
 ### 4.3 依赖与禁止
 
-- `node` 不得 import canvas2 内其他包，也不得 import `generation`/`provider`/`channeladmin` 的任何默认表（`01` §2 硬约束 1、6）。
-- `write` 可以用 `port.ModelCatalog`，但**不得**把 `generation` 类型泄漏进 `Command`/`Receipt`。
-- 全仓只允许 `adapters` 出现 `generation.CapabilitySpec` 与 `CapabilityView.Defaults` 的字段读取。
+- `node` 不得 import canvas2 内其他包，也不得 import `generation`/`logicalmodel`/`provider`/`channeladmin` 的任何默认表（`01` §2 硬约束 1、6）。
+- `write` 可以用 `port.ModelCatalog`，但**不得**把 `logicalmodel` / `generation` 类型泄漏进 `Command`/`Receipt`。
+- 全仓只允许 `adapters` 读取 `logicalmodel` 发布的能力规格与默认值并映射为 `node.Capability`；能力包 DTO 留在能力包 `api/`，不下沉 `foundation/`。
 
 ### 4.4 能力声明下发（供前端消费）
 
@@ -210,7 +210,7 @@ export function resolveSettingValue(field, profile, value): string; // 委托 mo
 
 1. **批次 0（可不依赖 canvas2）**：建前端门面 `canvas-settings-defaults.ts`，把 `defaultImageParamsForModel` / 提交缺省 / 面板候选的默认读取迁进去；加守卫规则；baseline 只降不升。产物：一份口径、一处合并点，行为不变。
 2. **批次 1**：`node` 扩 `SettingField` + 新增 `Capability` + `Defaults`/`ReconcileSettings` 纯函数与不变量测试（表驱动：保留/回退/auto/显式优先/count 不参与/无默认且 Required）。
-3. **批次 2**：`port.ModelCatalog` 类型 + adapter（`generation` → `node.Capability`）+ 写核接入（`settings.model` 触发 reconcile，fail closed，回执标注）。等价测试：同一操作序列 vs canvas1 在「两模型都支持」时输出逐字段一致。
+3. **批次 2**：`port.ModelCatalog` 类型 + adapter（`logicalmodel` 能力规格/默认值 → `node.Capability`）+ 写核接入（`settings.model` 触发 reconcile，fail closed，回执标注）。等价测试：同一操作序列 vs canvas1 在「两模型都支持」时输出逐字段一致。
 4. **批次 3**：前端切模型改为只发 `settings.model`（新画布路由下），删除写库路径里 `defaultImageParamsForModel` 的预填；批量/编辑弹窗/短剧接入门面。
 5. **批次 4**：候选表收敛——12 份比例清单与 `1:1`/`16:9`/`720p` 硬编码逐条归并到 codegen/能力；每删一处留下对照证据（`usage-before/after`）。
 6. **批次 5**：文档、baseline、技术债（含 canvas1 两处 fail-open 缺口）落档。

@@ -54,7 +54,7 @@ type Rule struct {
 	Run  func(*Project) []Finding
 }
 
-// rules returns the seven day-0 guards in execution order.
+// rules returns the eight day-0 guards in execution order.
 func rules() []Rule {
 	return []Rule{
 		{"G1", "export-surface: api kind whitelist (no ORM/exported funcs), facade purity, one New; export counts advisory (observe only)", g1ExportSurface},
@@ -64,6 +64,7 @@ func rules() []Rule {
 		{"G5", "subpackage-discipline: flat invariant subpackages, pure facade, edges, tx/log/config/test red lines", g5SubpackageDiscipline},
 		{"G6", "migration-ownership: one owner prefix per file, no cross-domain REFERENCES/FOREIGN KEY", g6MigrationOwnership},
 		{"G7", "isolated-build: build + race-test each capability/foundation/modules package separately (--isolated)", g7IsolatedBuildReport},
+		{"G8", "no-polling: capability/ and modules/ must not run time.Ticker/Tick/After/NewTimer/AfterFunc polling loops (publish/consume via eventbus); roster: capability/generation/polling/", g8NoPolling},
 	}
 }
 

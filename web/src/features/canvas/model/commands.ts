@@ -9,6 +9,8 @@ import type {
   KnownNodeType,
   NodeCreate,
   NodeType,
+  Slot,
+  SlotRecord,
   Surface,
 } from './types'
 
@@ -54,7 +56,6 @@ function nextCommand(
     creates: parts.creates,
     deletes: parts.deletes,
     fieldWrites: parts.fieldWrites,
-    slots: [],
   }
 }
 
@@ -185,4 +186,49 @@ export function deleteNodesCommand(context: CommandContext, nodeIds: readonly st
   const deletes = [...new Set(nodeIds)].filter((id) => context.nodeOf(id) !== undefined)
   if (deletes.length === 0) throw new CommandBuildError('nothing to delete')
   return nextCommand(context, { creates: [], deletes, fieldWrites: [] })
+}
+
+/**
+ * 新增槽位：走唯一写入口 `fieldWrites` 的 `references` 字段（存储路径 slots），
+ * 一条 Command / 一个 OpID。值 = 合并现有槽位 map 后的完整 JSON。
+ */
+export function addSlotCommand(
+  context: CommandContext,
+  targetNodeId: string,
+  slotId: string,
+  slot: Slot,
+  existingSlots: SlotRecord = {},
+): Command {
+  const node = context.nodeOf(targetNodeId)
+  if (!node) throw new CommandBuildError(`node "${targetNodeId}" is not in the local view`)
+  assertWritable(node.type, 'references')
+  const slots: SlotRecord = { ...existingSlots, [slotId]: slot }
+  return nextCommand(context, {
+    creates: [],
+    deletes: [],
+    fieldWrites: [
+      { nodeId: targetNodeId, path: 'references', op: 'set', value: slots, baseVersion: node.version },
+    ],
+  })
+}
+
+/** 移除槽位：清空后 references 整行 unset；仍有其余槽位则写回剩余 map。 */
+export function removeSlotCommand(
+  context: CommandContext,
+  targetNodeId: string,
+  slotId: string,
+  existingSlots: SlotRecord = {},
+): Command {
+  const node = context.nodeOf(targetNodeId)
+  if (!node) throw new CommandBuildError(`node "${targetNodeId}" is not in the local view`)
+  assertWritable(node.type, 'references')
+  const remaining: SlotRecord = {}
+  for (const [id, slot] of Object.entries(existingSlots)) {
+    if (id !== slotId) remaining[id] = slot
+  }
+  const write: FieldWrite =
+    Object.keys(remaining).length === 0
+      ? { nodeId: targetNodeId, path: 'references', op: 'unset', baseVersion: node.version }
+      : { nodeId: targetNodeId, path: 'references', op: 'set', value: remaining, baseVersion: node.version }
+  return nextCommand(context, { creates: [], deletes: [], fieldWrites: [write] })
 }

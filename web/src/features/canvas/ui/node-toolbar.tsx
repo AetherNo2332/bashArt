@@ -21,9 +21,9 @@ import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import { cn } from '@/shared/ui/cn'
 import { useCanvasClipboard } from '../hooks/use-canvas-clipboard'
 import { useViewportCommitted } from '../hooks/use-viewport-committed'
-import { isContainerType } from '../model/field-declarations'
+import { findDeclaration, isContainerType } from '../model/field-declarations'
 import { nodeRect } from '../model/geometry'
-import { labelKeyFor } from '../model/registry'
+import { descriptorFor, labelKeyFor } from '../model/registry'
 import { useCanvasStore } from '../model/store'
 import type { CanvasNode, FieldValue } from '../model/types'
 import type { ViewportController } from '../model/viewport-controller'
@@ -150,9 +150,9 @@ export function NodeToolbar(props: {
   const locked = node.fields['locked'] === true
   const content = stringField(node, 'content')
   const prompt = stringField(node, 'prompt')
-  const media = node.type === 'image' || node.type === 'video' || node.type === 'audio'
+  const media = findDeclaration(node.type, 'prompt') !== undefined
 
-  const canCopyText = node.type === 'text' && content.trim() !== ''
+  const canCopyText = descriptorFor(node.type)?.editableContent === true && content.trim() !== ''
   const canCopyPrompt = media && prompt.trim() !== ''
 
   const primary: ToolbarPrimaryButton[] = []
@@ -268,7 +268,9 @@ export function NodeToolbar(props: {
     <div
       role="toolbar"
       data-canvas-no-zoom
-      className="surface-float absolute left-1/2 z-node-toolbar flex h-toolbar items-center gap-0.5 rounded-[var(--r-2xl)] px-2"
+      // `w-max`：绝对定位在节点壳 `left-1/2` 时仅剩半节点宽可用，shrink-to-fit 会按
+      // 内块可用宽压缩容器盒，而按钮 `shrink-0` 不收缩 → 内容穿出胶囊背景；显式 max-content 定宽。
+      className="surface-float absolute left-1/2 z-node-toolbar flex h-toolbar w-max items-center gap-0.5 whitespace-nowrap rounded-[var(--r-2xl)] px-2"
       style={{
         // 逆缩放与屏显偏移走视口表面写入的 --canvas-inv-scale（手势期由帧任务更新，不重渲染本条）。
         bottom: `calc(100% + ${TOOLBAR_OFFSET_TOP_PX}px * var(--canvas-inv-scale, 1))`,

@@ -136,7 +136,7 @@ export function WorkbenchPage({
           className={cn(
             'h-7 rounded-md px-3 text-ui transition-colors',
             mobileTab === 'compose'
-              ? 'bg-control-selected-bg text-fg'
+              ? 'bg-control-selected-bg text-control-selected-fg'
               : 'text-muted hover:bg-line-subtle hover:text-fg',
           )}
         >
@@ -149,7 +149,7 @@ export function WorkbenchPage({
           className={cn(
             'h-7 rounded-md px-3 text-ui transition-colors',
             mobileTab === 'gallery'
-              ? 'bg-control-selected-bg text-fg'
+              ? 'bg-control-selected-bg text-control-selected-fg'
               : 'text-muted hover:bg-line-subtle hover:text-fg',
           )}
         >

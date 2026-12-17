@@ -33,7 +33,7 @@ function TreeBranch(props: {
         className={cn(
           'flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-caption text-muted',
           'transition-colors duration-[var(--motion-dur-fast)] hover:text-fg',
-          selected && 'bg-control-selected-bg text-fg',
+          selected && 'bg-control-selected-bg text-control-selected-fg',
         )}
       >
         <FileText className="size-3.5 shrink-0" />

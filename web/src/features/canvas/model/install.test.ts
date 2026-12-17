@@ -19,7 +19,7 @@ function node(overrides: Partial<CanvasNode> = {}): CanvasNode {
 }
 
 function view(revision = 1, nodes: CanvasNode[] = [node()]): CanvasView {
-  return { canvasId: 'c1', revision, nodes, edges: [] }
+  return { canvasId: 'c1', revision, nodes }
 }
 
 function batch(overrides: Partial<ChangeBatch> = {}): ChangeBatch {

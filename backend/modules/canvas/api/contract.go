@@ -204,6 +204,8 @@ const (
 	ConflictSuperseded ConflictType = "superseded"
 	// ConflictScope 是结构性冲突：scopeId 归属移动违反 frame / submap 互斥与不嵌套约束。
 	ConflictScope ConflictType = "scope_conflict"
+	// ConflictRef 是结构性冲突：参考/关联槽位图不变量违规（自连 / 成环 / 重复来源 / 源缺失或已删）。
+	ConflictRef ConflictType = "ref_conflict"
 	// ConflictPointerCAS 是结构性冲突：运行态指针（currentOutputId）改指向时 CAS 不一致。
 	ConflictPointerCAS ConflictType = "pointer_cas"
 )

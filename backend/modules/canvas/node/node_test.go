@@ -15,6 +15,79 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+func TestReferencesRefDeclared(t *testing.T) {
+	for _, typ := range []string{"draw", "image", "video", "audio"} {
+		f, ok := FieldOf(typ, "references")
+		if !ok {
+			t.Errorf("%s 缺 references 字段", typ)
+			continue
+		}
+		if f.Ref == nil || f.Ref.Kind != RefSlot {
+			t.Errorf("%s references 未声明 RefSlot", typ)
+		}
+	}
+	// text 无槽位字段。
+	if _, ok := FieldOf("text", "references"); ok {
+		t.Error("text 不得声明 references 槽位")
+	}
+	// scopeId 是 RefScope 且 ContainerTarget。
+	scope, ok := FieldOf("text", KeyScopeID)
+	if !ok || scope.Ref == nil || scope.Ref.Kind != RefScope || !scope.Ref.ContainerTarget {
+		t.Errorf("scopeId 未声明 RefScope/ContainerTarget: %+v", scope.Ref)
+	}
+}
+
+func TestOffersDeclaration(t *testing.T) {
+	if k, ok := OfferedKind("image"); !ok || k != "media.image" {
+		t.Errorf("image offers = %q,%v", k, ok)
+	}
+	if k, ok := OfferedKind("video"); !ok || k != "media.video" {
+		t.Errorf("video offers = %q,%v", k, ok)
+	}
+	for _, container := range []string{"frame", "submap"} {
+		if _, ok := OfferedKind(container); ok {
+			t.Errorf("%s 不得作为引用源列入 offers", container)
+		}
+	}
+}
+
+func TestCheckRejectsInvalidRefDeclarations(t *testing.T) {
+	saved := declarations
+	defer func() { declarations = saved }()
+
+	mutate := func(ref *RefSpec) {
+		fields := make([]Field, len(declarations["image"]))
+		copy(fields, declarations["image"])
+		fields[0].Ref = ref
+		declarations["image"] = fields
+	}
+
+	cases := map[string]*RefSpec{
+		"scope 槽位 Kind":              {Kind: RefSlot, Accept: []string{"scope"}},
+		"负上限":                      {Kind: RefSlot, Accept: []string{"media.image"}, Max: -1},
+		"非法来源":                    {Kind: RefSlot, Sources: []string{"http"}},
+		"非法角色":                    {Kind: RefSlot, Roles: []string{"bad_role"}},
+		"ContainerTarget 配 RefSlot":   {Kind: RefSlot, ContainerTarget: true},
+		"RefScope 缺 ContainerTarget": {Kind: RefScope, ContainerTarget: false},
+		"非法 Accept Kind":            {Kind: RefSlot, Accept: []string{"blob"}},
+	}
+	for name, ref := range cases {
+		mutate(ref)
+		if err := Check(); err == nil {
+			t.Errorf("%s: 期望 Check 报错", name)
+		}
+	}
+}
+
+func TestCheckRejectsInvalidOffers(t *testing.T) {
+	saved := offers
+	defer func() { offers = saved }()
+	offers["html"] = "scope"
+	if err := Check(); err == nil {
+		t.Error("offers 含非法 Kind 未被拒绝")
+	}
+}
+
 func TestTypeFieldPaths(t *testing.T) {
 	// 扁平 key ↔ 存储路径是正式合同（canvas2/02 §3），不是兼容层。
 	want := map[string]map[string]string{
@@ -28,7 +101,8 @@ func TestTypeFieldPaths(t *testing.T) {
 			"scopeId": "structural.scopeId",
 		},
 		"draw": {
-			"drawing": "content.drawing",
+			"drawing":   "content.drawing",
+			"references": "slots",
 			"x":       "geometry.x",
 			"y":       "geometry.y",
 			"width":   "geometry.width",
@@ -58,6 +132,7 @@ func TestTypeFieldPaths(t *testing.T) {
 			"ratio":           "settings.ratio",
 			"size":            "settings.size",
 			"seed":            "settings.seed",
+			"references":      "slots",
 			"x":               "geometry.x",
 			"y":               "geometry.y",
 			"width":           "geometry.width",
@@ -79,6 +154,7 @@ func TestTypeFieldPaths(t *testing.T) {
 			"seed":            "settings.seed",
 			"duration":        "settings.duration",
 			"size":            "settings.size",
+			"references":      "slots",
 			"x":               "geometry.x",
 			"y":               "geometry.y",
 			"width":           "geometry.width",
@@ -98,6 +174,7 @@ func TestTypeFieldPaths(t *testing.T) {
 			"model":           "settings.model",
 			"seed":            "settings.seed",
 			"duration":        "settings.duration",
+			"references":      "slots",
 			"x":               "geometry.x",
 			"y":               "geometry.y",
 			"width":           "geometry.width",

@@ -1,7 +1,23 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { LazyMotion, MotionConfig, domAnimation } from 'motion/react'
 import { useT } from '@/i18n/react'
+import type { MessageKey } from '@/i18n'
+import type { SlotBindingReason } from '../model/constraint-slots'
 import { useCanvasClipboard } from '../hooks/use-canvas-clipboard'
+
+/** reason 码 → 声明文案 key（键名由 reason 码机械派生，无第二套规则）。 */
+const rejectMessageKeys: Record<SlotBindingReason, MessageKey> = {
+  self_loop: 'canvas.connection.reject.self_loop',
+  target_missing_or_deleted: 'canvas.connection.reject.target_missing_or_deleted',
+  node_locked: 'canvas.connection.reject.node_locked',
+  slot_kind_not_accepted: 'canvas.connection.reject.slot_kind_not_accepted',
+  offered_kind_unknown: 'canvas.connection.reject.offered_kind_unknown',
+  slot_limit_reached: 'canvas.connection.reject.slot_limit_reached',
+  duplicate_source: 'canvas.connection.reject.duplicate_source',
+  cycle: 'canvas.connection.reject.cycle',
+  role_not_allowed: 'canvas.connection.reject.role_not_allowed',
+  source_type_not_allowed: 'canvas.connection.reject.source_type_not_allowed',
+}
 import { useCanvasCommands } from '../hooks/use-canvas-commands'
 import { useCanvasContextMenu } from '../hooks/use-canvas-context-menu'
 import { useCanvasKeyboard } from '../hooks/use-canvas-keyboard'
@@ -70,6 +86,7 @@ export function CanvasPage(props: {
   headerActions?: ReactNode
 }) {
   const { canvasId, ports, headerActions } = props
+  const t = useT()
   const { retry } = useCanvasSession(canvasId, ports)
   const commands = useCanvasCommands(canvasId, ports)
   const conflicts = useConflictActions(canvasId, ports)
@@ -154,33 +171,32 @@ export function CanvasPage(props: {
     onCommit: handleResizeCommit,
   })
 
+  // 连线预检被拒绝的临时提示：文案在渲染期经 useT 取译文，超时自动收起。
+  const [rejectReason, setRejectReason] = useState<SlotBindingReason | null>(null)
+  useEffect(() => {
+    if (rejectReason === null) return
+    const timer = window.setTimeout(() => setRejectReason(null), 2600)
+    return () => window.clearTimeout(timer)
+  }, [rejectReason])
+
   const connection = useConnectionDrag({
     controller: viewport.controller,
     origin: viewport.origin,
-    projection: ports.projection,
-    accountScope: ports.accountScope,
-    canvasId,
+    onCommit: commands.connectSlot,
+    onReject: setRejectReason,
   })
 
   const deleteSelection = useCallback(() => {
     const state = useCanvasStore.getState()
-    if (state.selectedEdgeId !== null) {
-      connection.deleteSelectedEdge()
-      return
-    }
     if (state.selection.length === 0) return
     commands.deleteNodes(state.selection)
     selectionApi.clear()
     panel.close()
-  }, [connection.deleteSelectedEdge, commands.deleteNodes, panel.close, selectionApi])
+  }, [commands.deleteNodes, panel.close, selectionApi])
 
   useCanvasKeyboard({
     viewport,
     onDelete: (ids) => {
-      if (useCanvasStore.getState().selectedEdgeId !== null) {
-        connection.deleteSelectedEdge()
-        return
-      }
       commands.deleteNodes(ids)
       selectionApi.clear()
     },
@@ -272,7 +288,6 @@ export function CanvasPage(props: {
 
   const handleSelectNode = useCallback(
     (nodeId: string, mode: 'single' | 'toggle' | 'subtract') => {
-      connection.selectEdge(null)
       if (mode === 'single') {
         // 老 project.tsx/controller :187-190：无修饰点击**已在选区**的节点时保留整组，
         // 不清空——否则「点已选节点拖整组」会被折叠成单选。仅点击未选节点才清为单选。
@@ -284,7 +299,7 @@ export function CanvasPage(props: {
       if (mode === 'toggle') selectionApi.toggle(nodeId)
       else selectionApi.subtract(nodeId)
     },
-    [connection.selectEdge, panel.close, selectionApi],
+    [panel.close, selectionApi],
   )
 
   const handleNodeContextMenu = useCallback(
@@ -442,6 +457,15 @@ export function CanvasPage(props: {
             onCopyText={handleCopyText}
             onCreateAt={createAt}
           />
+
+          {rejectReason !== null ? (
+            <div
+              role="status"
+              className="pointer-events-none absolute bottom-[calc(var(--canvas-inset-y)+var(--space-16))] left-1/2 z-panel -translate-x-1/2 rounded-lg border border-line bg-canvas-panel px-3 py-1.5 text-caption text-fg shadow-[var(--canvas-panel-shadow)]"
+            >
+              {t(rejectMessageKeys[rejectReason])}
+            </div>
+          ) : null}
 
           <ConflictBar conflicts={conflicts} />
 

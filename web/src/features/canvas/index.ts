@@ -24,12 +24,10 @@ export type {
   CanvasLibraryCommandPort,
   CanvasLibraryPorts,
   CanvasLibraryReadPort,
-  CanvasProjectionStore,
   CanvasSessionPorts,
   CanvasTransport,
   CanvasViewportPreferenceStore,
   FieldDraft,
-  VisualEdge,
 } from './model/ports'
 
 export type {
@@ -39,7 +37,6 @@ export type {
   ChangeOp,
   Command,
   Cursor,
-  DerivedEdge,
   FieldRecord,
   FieldValue,
   FieldWrite,
@@ -53,10 +50,11 @@ export type {
   RuntimeRecord,
   SettingRecord,
   Slot,
-  SlotWrite,
   Surface,
 } from './model/types'
 
 export { CanvasTransportError, toCursor } from './model/types'
 export { isWritableField, resolveDefault, findDeclaration } from './model/field-declarations'
 export { parseNodeType } from './model/document'
+export { evaluateSlotBinding, type SlotBindingReason } from './model/constraint-slots'
+export { evaluateFieldWrite, type FieldWriteReason } from './model/constraint-fields'

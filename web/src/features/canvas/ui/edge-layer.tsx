@@ -1,18 +1,16 @@
-import { memo, useMemo, useState, type JSX } from 'react'
+import { memo, useMemo, type JSX } from 'react'
 import type { ConnectionDraftSurface } from '../hooks/use-connection-drag'
 import { useNodeRect } from '../hooks/use-node-rect'
 import { edgePath, portAnchor } from '../model/connections'
 import type { DisplayEdge } from '../model/selectors'
 import { EDGE_BEAM_DURATION, EDGE_BEAM_LAYERS, EDGE_BEAM_PATH_LENGTH, EDGE_GEOMETRY } from '../model/theme'
-import { useCanvasStore } from '../model/store'
 
 /**
- * 连线层：派生边（读面快照）与本地视觉边的 SVG 呈现。
+ * 连线层：边是节点槽位的纯投影（04 §2），SVG 呈现。
  *
  * 几何全部来自 `model/connections.ts` 纯函数，本层只负责画：
- * - 16px 透明拾取线（`non-scaling-stroke`，不随缩放变粗）；
  * - 可见主线 1.4px、圆角端点；两端实心圆 r=2.5；无箭头；
- * - 选中 / 悬停 / 草稿相关换 beam 色；草稿线叠在世界层、`pointer-events-none`；
+ * - 草稿相关换 beam 色；草稿线叠在世界层、`pointer-events-none`；
  * - 持久边不渲染文字标签（老项目边上文字是分镜 / 批表裁剪提示，不是边标签）。
  *
  * 草稿层为常驻 SVG：path / 端点圆坐标由连线手势帧任务经 ref 直写，手势期不触发 React 提交。
@@ -20,9 +18,7 @@ import { useCanvasStore } from '../model/store'
  * 裁剪：挂载集合 / 端点相交判定由场景窗口（`use-scene-window` → `selectSceneWindow`）收口，
  * 本层只按窗口给出的 `edgeIds` 建 DOM；空间索引与渲染上限见 render-budget。
  *
- * 未做：目标节点 tilt / 高光 / comet 流光（DEBT-C-04，本轮只换色）；
- * 协作 presence / 多人光标 / 多人连线不做（DEBT-C-05，用户裁决）。
- * 持久边来自派生快照，前端不可删——断开必须走后端写路径（DEBT-C-07）。
+ * 边不可选中、不可删除——断开必须走后端写路径（DEBT-C-07）。
  */
 
 interface EdgeLayerProps {
@@ -31,7 +27,6 @@ interface EdgeLayerProps {
   edgeIds: ReadonlySet<string>
   draftSourceNodeId: string | null
   draftTargetNodeId: string | null
-  onSelectEdge(edgeId: string | null): void
 }
 
 interface EdgePathProps {
@@ -42,8 +37,6 @@ interface EdgePathProps {
   endX: number
   endY: number
   emphasized: boolean
-  selectable: boolean
-  onSelectEdge(edgeId: string): void
 }
 
 /**
@@ -79,10 +72,8 @@ function ConnectionBeam({ pathD }: { pathD: string }): JSX.Element {
 }
 
 const EdgePath = memo(function EdgePath(props: EdgePathProps): JSX.Element {
-  const { edge, pathD, startX, startY, endX, endY, emphasized, selectable, onSelectEdge } = props
-  const [hovered, setHovered] = useState(false)
-  const active = emphasized || hovered
-  const color = active ? 'var(--canvas-edge-beam)' : 'var(--canvas-edge)'
+  const { edge, pathD, startX, startY, endX, endY, emphasized } = props
+  const color = emphasized ? 'var(--canvas-edge-beam)' : 'var(--canvas-edge)'
   return (
     <g>
       <path
@@ -92,14 +83,7 @@ const EdgePath = memo(function EdgePath(props: EdgePathProps): JSX.Element {
         strokeWidth={EDGE_GEOMETRY.hitStrokeWidth}
         vectorEffect="non-scaling-stroke"
         fill="none"
-        style={{ pointerEvents: 'stroke', cursor: selectable ? 'pointer' : 'default' }}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
-        onClick={(event) => {
-          if (!selectable) return
-          event.stopPropagation()
-          onSelectEdge(edge.id)
-        }}
+        style={{ pointerEvents: 'none' }}
       />
       <path
         d={pathD}
@@ -128,7 +112,7 @@ const EdgePath = memo(function EdgePath(props: EdgePathProps): JSX.Element {
         fillOpacity={EDGE_GEOMETRY.opacity}
         style={{ pointerEvents: 'none' }}
       />
-      {active ? <ConnectionBeam pathD={pathD} /> : null}
+      {emphasized ? <ConnectionBeam pathD={pathD} /> : null}
     </g>
   )
 })
@@ -181,10 +165,8 @@ export function ConnectionDraftLayer(props: { surface: ConnectionDraftSurface })
 const EdgeItem = memo(function EdgeItem(props: {
   edge: DisplayEdge
   emphasized: boolean
-  selectable: boolean
-  onSelectEdge(edgeId: string | null): void
 }): JSX.Element | null {
-  const { edge, emphasized, selectable, onSelectEdge } = props
+  const { edge, emphasized } = props
   const fromRect = useNodeRect(edge.from)
   const toRect = useNodeRect(edge.to)
   if (!fromRect || !toRect) return null
@@ -198,15 +180,12 @@ const EdgeItem = memo(function EdgeItem(props: {
       endX={geometry.end.x}
       endY={geometry.end.y}
       emphasized={emphasized}
-      selectable={selectable}
-      onSelectEdge={onSelectEdge}
     />
   )
 })
 
 export const EdgeLayer = memo(function EdgeLayer(props: EdgeLayerProps): JSX.Element {
-  const { edges, edgeIds, draftSourceNodeId, draftTargetNodeId, onSelectEdge } = props
-  const selectedEdgeId = useCanvasStore((state) => state.selectedEdgeId)
+  const { edges, edgeIds, draftSourceNodeId, draftTargetNodeId } = props
   const visible = useMemo(() => edges.filter((edge) => edgeIds.has(edge.id)), [edges, edgeIds])
 
   const relatedIds =
@@ -223,19 +202,8 @@ export const EdgeLayer = memo(function EdgeLayer(props: EdgeLayerProps): JSX.Ele
     >
       {visible.map((edge) => {
         const emphasized =
-          selectedEdgeId === edge.id ||
-          (relatedIds !== null && (relatedIds.has(edge.from) || relatedIds.has(edge.to)))
-        // 派生边来自读面快照，前端没有删除路径；只有本地视觉边可选中。
-        const selectable = edge.source === 'visual'
-        return (
-          <EdgeItem
-            key={edge.id}
-            edge={edge}
-            emphasized={emphasized}
-            selectable={selectable}
-            onSelectEdge={onSelectEdge}
-          />
-        )
+          relatedIds !== null && (relatedIds.has(edge.from) || relatedIds.has(edge.to))
+        return <EdgeItem key={edge.id} edge={edge} emphasized={emphasized} />
       })}
     </svg>
   )

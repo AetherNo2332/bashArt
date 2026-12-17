@@ -58,19 +58,16 @@ describe('更新粒度：文档安装的结构共享', () => {
 })
 
 describe('更新粒度：会话安装保留无关切片引用', () => {
-  test('后端事件只改 n1 时，n2 / selection / viewEdges / drafts 引用不变', () => {
+  test('后端事件只改 n1 时，n2 / selection / drafts 引用不变', () => {
     const n1 = node('n1', 'old', 0)
     const n2 = node('n2', 'keep', 400)
     const document = docFor([n1, n2], 2)
-    const viewEdges = [{ from: 'n1', to: 'n2', labels: [] }]
     const drafts = {}
     useCanvasStore.setState({
       document,
       lastRevision: 2,
       cursor: 'c2' as unknown as Cursor,
       selection: ['n1', 'n2'],
-      viewEdges,
-      visualEdges: [],
       drafts,
       serverChangedWhileDirty: {},
       pending: {},
@@ -93,7 +90,6 @@ describe('更新粒度：会话安装保留无关切片引用', () => {
     expect(after.document.nodes['n1']!.fields['content']).toBe('remote')
     expect(after.document.nodes['n2']).toBe(before.document.nodes['n2'])
     expect(after.selection).toBe(before.selection)
-    expect(after.viewEdges).toBe(before.viewEdges)
     expect(after.drafts).toBe(before.drafts)
     expect(selectEdges(after)).toBe(selectEdges(before))
   })

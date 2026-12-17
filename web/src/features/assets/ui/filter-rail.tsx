@@ -64,7 +64,7 @@ export function FilterRail(props: FilterRailProps) {
             className={cn(
               'rounded-full border px-3 py-1 text-label',
               activeKind === null
-                ? 'border-line bg-control-selected-bg text-fg'
+                ? 'border-line bg-control-selected-bg text-control-selected-fg'
                 : 'border-line text-muted hover:bg-line-subtle',
               'disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:border-line-subtle disabled:hover:bg-control-surface-disabled disabled:hover:text-muted disabled:hover:border-line-subtle disabled:active:bg-control-surface-disabled disabled:active:text-muted disabled:active:border-line-subtle',
             )}
@@ -81,7 +81,7 @@ export function FilterRail(props: FilterRailProps) {
               className={cn(
                 'rounded-full border px-3 py-1 text-label',
                 activeKind === kind
-                  ? 'border-line bg-control-selected-bg text-fg'
+                  ? 'border-line bg-control-selected-bg text-control-selected-fg'
                   : 'border-line text-muted hover:bg-line-subtle',
                 'disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:border-line-subtle disabled:hover:bg-control-surface-disabled disabled:hover:text-muted disabled:hover:border-line-subtle disabled:active:bg-control-surface-disabled disabled:active:text-muted disabled:active:border-line-subtle',
               )}

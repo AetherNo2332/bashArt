@@ -82,7 +82,7 @@ function NavItemLink({ item }: { item: NavItem }) {
           'inline-flex min-h-10 items-center gap-2 rounded-lg px-3 text-ui text-muted',
           'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
           'hover:bg-line-subtle hover:text-fg',
-          isActive && 'bg-control-selected-bg text-fg',
+          isActive && 'bg-control-selected-bg text-control-selected-fg',
         )
       }
     >

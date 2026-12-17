@@ -2,7 +2,7 @@
 
 本文件是 bashArt 的设计定稿施工摘要（源自 bashcanvas greenfield 重写，迁入），**所有自动施工 agent 开工前必须先读**。用户当前指令优先于本文件；本文件优先于个人习惯。所有结论应能回溯到代码、配置、测试或 `docs/design/gen2/` 的设计定稿，不用历史印象替代现状。
 
-> **与 `backend/ARCHITECTURE.md` 的分工（迁入对齐 2026-12-15；导出预算口径 2026-12-16 统一）**：本文件给**全局设计判据与各业务域边界**；`backend/ARCHITECTURE.md` 给 **`capability/*` / `foundation/*` 的实现契约与 G1–G7 静态守卫**。二者冲突时：架构守卫口径以 `backend/ARCHITECTURE.md` 为准，设计意图以本文件 + `docs/design/gen2/` 为准。**能力包导出预算口径已于 2026-12-16 在 本文件 / `backend/ARCHITECTURE.md` / `docs/design/gen2/domain-package-discipline-2026-12-14.md` 三处统一：数量阈值对 capability 与 modules 一律只观测、不判红；此处已统一，不再有冲突。**
+> **与 `backend/ARCHITECTURE.md` 的分工（迁入对齐 2026-12-15；导出预算口径 2026-12-16 统一）**：本文件给**全局设计判据与各业务域边界**；`backend/ARCHITECTURE.md` 给 **`capability/*` / `foundation/*` 的实现契约与 G1–G8 静态守卫**。二者冲突时：架构守卫口径以 `backend/ARCHITECTURE.md` 为准，设计意图以本文件 + `docs/design/gen2/` 为准。**能力包导出预算口径已于 2026-12-16 在 本文件 / `backend/ARCHITECTURE.md` / `docs/design/gen2/domain-package-discipline-2026-12-14.md` 三处统一：数量阈值对 capability 与 modules 一律只观测、不判红；此处已统一，不再有冲突。**
 >
 > **守卫分层口径（2026-12-16 统一）**：判据分**性质**与**数量**两类。**性质白名单对所有域（capability 与 modules）一致硬判**：`api/` 只导出接口/DTO/常量/错误分类（ORM 不外泄、禁导出函数）、门面唯一 `<sub>.go`、门面外禁导出、恰好一个 `New(deps)`、门面零兄弟 import、一条能力轴一个 New；`New(Deps)` 形状、`api/deps.go` 端口仅组合根引用、禁裸事务令牌等属能力专属约束。`40/12/10/3/1` 这类**数量只是观测阈值（advisory / 评审触发线），不再是能力包的准入硬门**：超线只 `arch: observe` 报告，评审需解释"涉及几条不变量 / 几条能力轴"，**不判红**（见 §2.1）；`modules/*` 同路径。`modules/*` 另在能力包专属的形式/端口/事务约束上放行。纯性质检查（门面无状态、目录黑名单、声明单一真源、ORM 不外泄）对所有域一致生效。
 
@@ -100,11 +100,11 @@ docs/design/gen2/           设计定稿
 | --- | --- | --- |
 | `authz` | 判权限、owner / tenant 归属、target 授权（fail-closed） | `if user.Role == "admin"`；从请求正文 / metadata / 持久记录反推 owner；自拼 `OwnerScope` |
 | `billing` | 计价规则与唯一账本写（`Quote` / `Charge` / `Refund`） | `price := tokens * unitPrice`；自开账本表；自划退款边界 |
-| `assets` + `storage` | 资源 URL 签发、媒体元数据、版本钉住 | 自拼 `https://…/files/…`；自探测尺寸/时长；自缓存签名 URL；自写 asset 表 |
+| `assets` + `storage` | 资源 URL 签发、媒体元数据、版本钉住、**按 scope（如 `canvasId` / project / `userId`）查询归属**（具体 scope 语义由对应编排处决定） | 自拼 `https://…/files/…`；自探测尺寸/时长；自缓存签名 URL；自写 asset 表 |
 | `task` | 幂等键、租约、状态机、重试/取消、结果路由 | 自己的 `op_id` 表、`lease_id` 心跳、重试计数、cancel 标记 |
-| `generation` | 模型能力探测、提交冻结、执行与上游调用 | 自判"模型支不支持 image"；自冻结快照；自连 provider |
+| `generation` | 提交冻结（依据 `logicalmodel` 的能力规格）、执行与上游调用；**比 canvas 更底层，不与 canvas 直连** | 自判"模型支不支持 image"；自冻结快照；自连 provider |
 | `eventbus` | 发布/订阅、`Event{OwnerScope,Stream,Sequence,Payload}`、游标 | 手搓 SSE 帧；自维护 `Last-Event-ID`；开通知表当总线 |
-| `logicalmodel` + `provider` | 模型目录、渠道清单、协议 adapter 注册表 | 自维护"模型 ID → 渠道/价格/能力"映射；第二份渠道清单 |
+| `logicalmodel` + `provider` | 模型目录、模型能力规格与默认值、渠道清单、协议 adapter 注册表（**模型内容唯一来源**） | 自维护"模型 ID → 渠道/价格/能力"映射；第二份渠道清单 |
 | `policysettings` | 策略与限额快照 | 读 `os.Getenv` 判限额；自开 `feature_flags` 表 |
 | `skills` + `tools` | skill 目录、工具契约与调用、catalog 制品 | 域内第二份工具清单；按字符串路由工具 |
 
@@ -118,6 +118,23 @@ docs/design/gen2/           设计定稿
 - **数据库适配器严格留在各自 `store/`**：每个 store 自己实现 `tx.DB` 的本地 `sqlDB`/`sqlTx` + `WrapSQL(conn *sql.DB) tx.DB`（固定模板）；`WrapSQL` 不跨 store 共享，不建共享 `sqlkit`、`capability/sqlstore` 或通用 Repository。多语句写只用 `s.db.Atomic(ctx, func(tx tx.Tx) error { ... })`；无 `Begin`/`InTx`/`Commit`/`Rollback`、无嵌套 `Atomic`。
 - **能力类代码严格放对应 capability 包**：authz/billing/task/assets/eventbus/generation/policysettings 等规则与表只归各自 `capability/*`；**业务域/消费包（如 `modules/canvas`）只留业务语义与编排**，不新建通用 DB/存储层、不复制别的 capability 规则；能力缺口改对应 capability 的 `api/` 合同与实现，再由 `assembly/` 注入。模块自己的 `store/` 只写本域表并同守模板；`canvas_commands` 的 `op_id` 只服务 canvas Command 语义，不扩成通用 task 幂等/租约。
 - 细则与可复制模板：`docs/design/gen2/store-adapter-onboarding-2026-12-16.md`；守卫口径：`backend/ARCHITECTURE.md`「Store 适配器归属与模板」。
+
+### 3.3 消费包与能力包对齐（2026-12-17 裁决）
+
+**消费端优先对齐能力包公开契约：能力包是供多个消费包共同使用的高层基座，消费包（`modules/*`）应适配能力包，而不是让能力包为单一消费方改形，也不在 `assembly/` 另造翻译 / 投影 / 缓存接线层。** 能力包对外暴露的能力不够时，**扩展的是能力包自己的 `api/` 合同与实现**（例如 canvas 等业务域消费生成侧 DTO 遇到缺口 → 扩生成侧/对应能力包的能力），不得在消费包另造等价类型，也不得把 `assets` 这样的业务能力包 DTO 下沉 `foundation/`。
+
+判例 canvas ↔ identity：`Principal` / `AccessRequest` / `Capability` 是**业务中立的身份纯值词汇**，下沉 `foundation/identity`，`modules/canvas/api` 与 `capability/identity/api` 双方别名同一类型；`canvasapi.Authorizer` 与 `TargetAuthorizer.Authorize` 逐字一致，`identity.Module` 零适配器直注，`assembly/canvas.go` 用 `var _ canvasapi.Authorizer = (*identity.Module)(nil)` 固定。`foundation/` 只收业务中立纯值 / 底层公共契约（identity 词汇、`tx` / `sqltext` 纯层；更底层、被多消费方共用的 generation 侧共享契约才是候选），**不是 capability DTO 的投放处——assets 等能力包 DTO 留在各自 `api/`**。
+
+对齐优先级，能上就不下：
+
+1. **消费端对齐能力包契约（首选）**：端口语义、方法形状与 DTO 归属对齐能力包公开契约；能力不够先扩能力包 `api/` 合同与实现，再由 `assembly/` 注入。如 `assets` 还须提供按 scope（`canvasId` / project / `userId` 等）查询归属的能力；具体怎么 scope 由对应编排处决定，assets 不自认业务对象。
+2. **零适配器直注**：能力包 `Module` 方法集已满足消费包端口时直接注入，并在 `assembly/` 加编译期断言；只有业务中立纯值词汇才考虑下沉 `foundation/<轴>` 并由两侧别名（identity 判例）。**禁止把 `assets` 等能力包 DTO 搬进 `foundation`。**
+3. **薄转发端口**：能力包 DTO 留在能力包 `api/`，消费包在 `api/deps.go` 只声明自有类型窄端口，`assembly/` 只做 DTO 映射与单行转发；适配器里不得重算能力规则（计费 / 权限 / 幂等键 / URL 签发 / 模型能力事实），也不得加投影器、Grant 翻译或 TTL 缓存——那等于第二份实现或第二层接线器。
+4. **反向消费（不建端口）**：能力包是消费方时，消费包只提供稳定门面。**`generation` 不直接与 canvas 相连**：后期 canvas 只通过 `task` 提交生成任务，`generation` 更底层（由 task / worker 驱动），canvas 不建出向 generation 端口。
+
+- **模型内容口径**：模型目录、模型能力规格与默认值事实来自 `logicalmodel`（`Directory` / `Revision.CapabilitySpecJSON` / `DefaultOptionsJSON`）；`generation` 只消费规格做提交冻结与执行，不拥有模型目录。文档与代码统一按此口径。
+- **禁止**：端口与能力包合同同义却另造等价类型；同一语义出现两份契约；在 `assembly/` 用适配器补能力包缺口；把业务能力包 DTO 下沉 foundation。
+- **守卫**：`scripts/arch` 专项对齐检查**只提示方法、不判红**（`arch: observe: capability alignment: …`）：端口方法集与某能力包 `Module` 签名一致时提示直注 + 编译期断言；与某能力包 `api/` 合同接口同形时提示消费端对齐该能力包契约（DTO 留能力包、不足扩能力包、assembly 仅薄转发），不提示下沉 foundation；不匹配则静默。真正硬门仍是 G2 依赖方向、G3 端口引用面与 `api/` 种类白名单。
 
 ---
 
@@ -173,6 +190,8 @@ modules/<域>/
 
 白名单内的边 = 允许门面边；白名单外的兄弟能力不是"不能用"，而是必须走端口边。
 
+> **2026-12-17 裁决新增 `constraint` 子包**（节点参考/关联关系字段的声明驱动纯求值引擎）：`constraint→node,slot`，`write→node,slot,constraint,store`；`view/read/refs/submission/edge` 不 import `constraint`。规则声明仍在 `node`（`Field.Ref` + `offers`），`slot` 只做槽位值模型。详见 `docs/design/gen2/canvas-reference-constraint-module-2026-12-17.md`。
+
 其他子包约束：子包**不得缓存跨请求状态**（显式声明的缓存子包除外）；`T` 字段只能在 `New` 内初始化且是不可变引用；默认方法可并发调用，非并发安全必须在 `New` 上方注释声明；错误只返分类化错误，底层错误必须 `fmt.Errorf("%w: …", ErrXxx)` wrap 后再返回，调用方用 `errors.Is` 判类型，不解析字符串。
 
 ---
@@ -187,7 +206,7 @@ modules/<域>/
 
 一句话：**契约边是"我要什么"，注入边是"谁来满足"，实现边是"我知道你是谁"**——前两个能拆，第三个拆不动，所以实现边不许进任何业务代码。不设 `adapters/` 大杂烩目录：什么都往里的适配目录半年后就会长成第四种 Host。
 
-**端口只收自有类型**：端口参数里不得出现 `task.Input`、`generation.Input`、`eventbus.Frame` 这类外部类型；外部能力泛化后要改的只有适配器。也禁"按消费方分支"的 switch 改变写语义（`Surface` 只用于回执标注与事件，不作权限依据）。
+**端口只收自有类型**：端口参数里不得出现 `task.Input`、`generation.Input`、`eventbus.Frame` 这类外部类型；外部能力泛化后要改的只有适配器。**例外（§3.3 对齐）**：仅业务中立纯值词汇已下沉 `foundation/<轴>` 时，消费包与能力包双方别名同一类型不属于"外部类型"（identity 判例）；**能力包业务 DTO（assets 等）留在能力包 `api/`，不下沉 foundation**。也禁"按消费方分支"的 switch 改变写语义（`Surface` 只用于回执标注与事件，不作权限依据）。
 
 **接线只统一字节布局**：`Envelope` / 帧格式 / 序列化可跨 adapter 共用；"不可解析 / 不支持 / 已失效"等失败语义必须留在各域调用点，不得为了"统一"压成单一 `ErrInvalid`。
 
@@ -206,6 +225,8 @@ modules/<域>/
 | 同域 import 白名单 | 子包 `internal/` 只能 import DAG 白名单内的兄弟门面；门面文件零兄弟 import |
 | 门面边 / 端口边分流 + **IO 能力名册** | `Deps` 若是兄弟纯值类型 → 应改门面边；`T` 字段若是兄弟具名类型 → 两种边都禁；名册内的 IO 门面（`store`/`billing`/`assets`/`task`/`generation`/`audit`/`eventbus` 等碰库、网络、账本、上游者）被直接 import 调用 → 失败 |
 | 跨域 import 图 | 只允许 `A → B/api`；禁 `A → B` 的任何非 `api/` 子包 |
+| 禁轮询（前端 G37 / 后端 G8，2026-12-17 追加） | **进度/状态变化一律消费 eventbus / SSE 订阅，不做定时拉取**。前端生产代码 `setInterval` / `refetchInterval` / 自递归 `setTimeout` 即红（roster 只收纯本地 UI 时钟：`app/auth-scene/hooks/use-verification-countdown.ts`）；后端 `capability/`、`modules/` 非测试文件 `time.NewTicker/Tick/After/NewTimer/AfterFunc` 即红（唯一 roster：`capability/generation/polling/` 上游 provider 状态轮询机）。`foundation/`、`assembly/`、`migrations/`、测试文件不在后端规则范围 |
+| 消费包-能力包对齐（advisory） | 消费包端口与能力包 `Module` 方法集同形 → 提示直注 + 编译期断言；与能力包 `api/` 合同接口同形 → 提示消费端对齐该能力包契约（DTO 留能力包、不足扩能力包、assembly 仅薄转发；**不提示下沉 foundation**）；只出 `arch: observe` 方法提示，不判红 |
 | blast radius | 命中兄弟子包 = 0；命中 `api/` = 需标注 |
 | 单包可构建 | 每域独立 job `go build && go test ./modules/<x>/...`；能力包同理 |
 | 目录黑名单 | 域根无技术分层目录；子包内无 `shared` / `common` / `pkg` / `utils` |
@@ -400,6 +421,7 @@ type Subscribe interface {
 - **游标**：`nextCursor` 不透明，客户端不得解析、不得当水位；零事件 ≠ 已追平，必须核对权威 head；游标失效/reset 时明确"从快照冷启动或报错"，不静默从头重放。
 - **越权读**统一 404 + `reason=entity_deleted`（不用 403，避免存在性侧信道）；权限仍由 `Authorizer` 判。
 - **并发与覆盖（2026-12-14 改判）**：同一 `(nodeId, path)` 的多来源写入按服务端到达顺序 **LWW 覆盖**——不拒绝、不合并、不回退；定序权威是画布 `revision`，客户端不得自行推断。`BaseVersion` 降级为观测值，只在客户端做本地未确认保护，不再作拒绝条件。`conflicts[]` 只表达两类事：①你的写入已被后来者覆盖（`superseded`，事后通知，不改变已发生的写入）；②结构不变量冲突（写入已删节点、`scopeId` 归属移动、运行态 `currentOutputId` 指针 CAS）。不做 OT/CRDT、不逐字符合并、不做光标/presence。
+- **参考/关联关系字段的约束检测（2026-12-17 裁决）**：规则唯一真源是 `node` 的字段声明 `Field.Ref *RefSpec`（参考字段 `references` / 归属字段 `scopeId`）与类型级 `offers`（节点作为引用源可提供的槽位 Kind）；槽位值模型归 `slot`；域内纯求值引擎 `modules/canvas/constraint` 只按声明求值（零 IO、无节点类型/字段名分支，唯一内置的是跨类型一致的图不变量：自连/重复/成环/源节点存在未删/`offers` 匹配/容器目标）。写入走唯一入口 `FieldWrite{Path:"references"}`（连线落槽位 = 写目标节点槽位，不另设 `Command.slots` 第二条入口）；`write.plan` 在静态 `Validate` 之后、组事务之前按「快照 + 本命令写后态」一次批量求值，违规整条命令拒绝不落库——声明合同类 `invalid_command`，图不变量类 `conflict` + `ConflictRef`（`scopeId` 沿用 `ConflictScope`）；原 `checkScope` 规则体迁入引擎。模型能力、资产版本/输出/临时素材留提交期 `refs`/`generation`；`asset` 源归属等外部事实经 `api/deps.go` 窄端口注入，未接前 fail-closed 并记债务；`@mention` 归提示词路径与 `refs`，不并入本模块。前端只读同一份 `node-declarations.json` v3 生成物（字段 `ref` 块 + 类型 `offers`）做本地预检，不建第二份清单、不开运行期约束接口；预检失败直接打回不发命令，服务端写核仍是唯一权威。**2026-12-17 二次裁决**：`image` 不接受 `media.video`/`media.audio`、`audio` 不接受 `media.audio`，`Max` 参考旧项目已上线口径（`image`/`video` 不限、`audio`=1、`draw`=1、`convert`=1）；槽位通路单一且原生强泛用（唯一入口 `FieldWrite{Path:"references"}`，`Command.slots[]`/`SlotWrite[]` 脚手架删除）；`asset` 源本轮 fail-closed（`Sources` 先只给 `node`/`literal`，债务 W-07）；`@mention` 独立解析器、`write` 写提示词时调用并复用 `invalid_command`+子码、`constraint` 不感知；**不存在纯视觉边**（边只从字段解析，连线 = 写 `references` 槽位，`visualEdges`/本地自由视觉边删除）。不建 capability、不下沉 foundation。**2026-12-17 四次裁决**：`scope` 类槽位禁止实现、明确不开放（「把一整个 submap 整组作为输入」是禁止功能；单个 `node` 作为输入才是真的，`frame` / `submap` 只用于结构化整理，**禁止作为输入/输出**）；所有类型 `Accept` 不含 `scope`，`offers` 不列 `submap` / `frame` 为引用源；容器合法性校验（`RefScope{ContainerTarget:true}`）仍只服务 `scopeId` 归属字段，不产生输入槽位。详见 `docs/design/gen2/canvas-reference-constraint-module-2026-12-17.md`。
 
 ### 8.3 引用归一：只有一个模块
 
@@ -411,7 +433,8 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 
 - 槽位统一：参考节点、`@mention`、资产绑定走同一个 slot；槽位只有 `Kind` / `Label` / `Role` / `Source` 四字段，**不支持槽位级覆盖**，生成参数只在节点上。
 - 两层分离：编辑层（画布字段）只存**意图**（参考哪个节点、哪个资产的哪个版本、prompt、ratio）；快照层（task）存**事实**（实际用了哪张图、哪段音频、提交那一刻的 ratio）。画布不存解析结果，快照不回写画布。
-- 连线只是**投影**：不落库、不做真源；写入时物化成槽位，`refs` 不读 `edge`。
+- 连线只是**投影**：不落库、不做真源；写入时物化成槽位，`refs` 不读 `edge`。**不存在纯视觉边**（2026-12-17 裁决）：边只反映 node 间关系、从字段解析而来；前端连线只为人直观，唯一语义是「连线 = 写目标节点 `references` 槽位」，`visualEdges`/本地自由视觉边删除（见 `04-connection-projection.md` §3）。
+- **容器不是输入/输出源**（2026-12-17 四次裁决）：`frame` / `submap` 只用于结构化整理（子节点经 `scopeId` 归属），禁止作为引用源、禁止整组作为输入/输出；`scope` 类槽位禁止实现。`refs` / `submission` / `generation` 不得出现 submap/frame 整组展开为输入的路径。
 
 ### 8.4 提交路径与端口
 
@@ -419,14 +442,14 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 前端 → POST /tasks → task → worker → generation.Engine.Execute
 ```
 
-画布不在这条写路径里：只提供 `submission` 只读视图，并用 `Write.Apply`（`Surface=program`）把 `lastTaskId` / `status` 等运行态写回。**canvas 不调用 `task`、不调用 `generation`、不认识 provider、不下载媒体。**
+画布不在这条写路径里：只提供 `submission` 只读视图，并用 `Write.Apply`（`Surface=program`）把 `lastTaskId` / `status` 等运行态写回。**canvas 不直接连接 `generation`：后期 canvas 只通过 `task` 提交生成任务，`generation` 更底层（由 task / worker 驱动）；canvas 不认识 provider、不下载媒体。** 模型目录、能力规格与默认值事实来自 `logicalmodel`。
 
 两条硬边界：
 
 - **`task` 是泛化接口**：只认 `foundation/submission.Submission`（`Kind` + 内容 + 有序设定 + `ref1..N` + `fingerprint`），不认识 node / slot / edge / 坐标 / 画布 `revision`，不按业务 `Kind` 分支；同一合同服务 canvas、workbench、drama、ecommerce。
 - **画布语义不出域**：能力组合顺序、失败补偿、槽位校验、`@` 解析、引用归一全部留在 `modules/canvas`；出域结构体（含 JSON tag）出现 `nodeId` / `slotId` / `canvasId` / `scopeId` / `edge` 即失败。快照只进 task、不回写画布。
 
-端口只收自有类型：`ModelCatalog` / `ChangeSink` / `AssetResolver` / `Authorizer` / `Store`，实现方分别是 `generation` / `eventbus` / `assets` / `authz` / `repository`，泛化后只改适配器。`Authorizer` 走单一授权轴 `Authorize(action, target)`（`action` = read / write），不拆成 `CanRead` / `CanWrite` 两方法。
+端口只收自有类型：`ModelCatalog` / `ChangeSink` / `AssetResolver` / `Authorizer` / `Store`，实现方分别是 `logicalmodel` / `eventbus` / `assets` / `identity` / `repository`，能力包 DTO 留在能力包 `api/`（不下沉 foundation），泛化后只改适配器；能零适配器直注就不写适配器（§3.3）。`Authorizer` 走单一授权轴 `Authorize(action, target)`（`action` = read / write），不拆成 `CanRead` / `CanWrite` 两方法。
 
 ---
 
@@ -477,7 +500,9 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 | `canvas2/07-reference-resolution.md` | `refs` 归一：三个入口 → `ref1..N` 与失败语义 |
 | `canvas2/08-settings-fields-and-defaults.md` | 切模型保留/回退规则、默认值唯一读取口径（提案） |
 | `canvas2/09-frontend-local-development.md` | canvas2 模块本地施工：三门面接入、第一刀、fake 边界、验收清单 |
+| `canvas-reference-constraint-module-2026-12-17.md` | 【已裁决】节点参考/关联关系字段检测：`node` `RefSpec`/`offers` 声明真源、`slot` 值模型、`constraint` 纯求值引擎、`write.plan` 挂点与错误分类、生成物 v3、前端预检与连线打回、DAG 与施工顺序、5 个开放项 |
 | `store-adapter-onboarding-2026-12-16.md` | Store 适配器接入：`tx.DB`/`sqltext` 纯层、本地 `WrapSQL` 模板、事务写法、assembly 接线、canvas 消费包边界与验收清单 |
+| `consumer-capability-alignment-2026-12-17.md` | 消费包与能力包对齐裁决：消费端优先对齐能力包、能力不够扩能力包、能力包 DTO 不下沉 foundation、零适配器直注 / 薄转发端口 / 反向消费、assets scope 查询要求、模型目录归 logicalmodel、advisory 对齐守卫口径 |
 | `agent-sdk-v2.md` | Agent 门面、谁维护什么、会话规则、每轮执行规则、授权审批 |
 | `agent-sdk-v2-interfaces.md` | 包边界、工具/上下文合同、面板管理 API、`sdkapp` 生产桥、守卫 |
 | `2026-12-14-agent-session-management.md` | 面板协议冻结、会话持久化、M0–M6 施工排程 |

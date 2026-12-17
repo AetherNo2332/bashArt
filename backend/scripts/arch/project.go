@@ -1,4 +1,4 @@
-// Package main implements the zero-exemption architecture guards (G1..G7)
+// Package main implements the zero-exemption architecture guards (G1..G8)
 // described in docs/greenfield/01-slice-day0-and-w1a-spec.md §2 and in the
 // reference discipline document §4A / §7 / §7.1.
 //

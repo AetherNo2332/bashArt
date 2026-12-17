@@ -60,6 +60,8 @@ type Ref struct {
 
 不写在 `refs` 里。`node` 的生成字段声明给每个 `Role` 一个 `Rank`（如 `first_frame=10`、`last_frame=20`、`start_frame=30`），`refs` 只按声明排序。模型换代、顺序要求变了，改声明，不动 `refs`。
 
+**面板拖拽排序（2026-12-17 三次裁决）**：拖拽是前端的投影与操作入口——拖拽结果经 `FieldWrite{Path:"references"}` 写回后端，**顺序真源在后端**（持久槽位数据 + 上述排序键派生）；前端不保留第二份顺序真源，槽位不加 `order` 字段。
+
 ## 7. 失败语义：全部在创建 task 之前
 
 | 情况 | 返回 | 谁判 |
@@ -86,6 +88,7 @@ task          :  只存 ref1..N + 冻结 settings + fingerprint
 - `refs` 只依赖 `node` 与 `slot`；不得 import `edge`、`view`、`write`。
 - 交给 `task` 的结构体不得出现 `nodeId` / `slotId` / `canvasId` / `scopeId` 字段名，沿用形状泄漏检查（出现即拒）。
 - `@` 展开只允许在 `refs`；其它包出现"`@` + 字符串替换"视为第二实现。
+- **写入期约束不归 `refs`（2026-12-17 裁决，见 `canvas-reference-constraint-module-2026-12-17.md`）**：参考/关联关系字段的写入期校验（槽位形状、Kind/Role/Source/上限、自连/重复/成环、`scopeId` 容器目标）由域内纯引擎 `constraint` 按 `node` 声明 `Field.Ref` 求值，`write.plan` 在入事务前调用；`refs` / `submission` / `edge` 不 import `constraint`，也不重复这些检查。`refs` 只做提交前快照层的归一与失效判定（`stale_binding` / `invalid_reference`），与写入期约束分层不重叠。
 
 ## 10. 与 05 的关系
 

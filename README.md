@@ -4,7 +4,7 @@
 
 本仓当前承载 **Slice 1 后端**：在 `backend/` 里以域包/能力包纪律重建 audit / policysettings / identity / assets / billing 五个核心能力，并把 W1 账务主链做完整（token 分档结算、ChargeLimit/差额退、整笔退与 Restore、订单+流水同事务、支付回调/对账/导出、D3 自动退款、钱包 HTTP/返佣与 assembly 接线）。同一工作分支也包含了并行的 identity 主链（注册验证码/邮件、OIDC、CAS/频控）与 assets 配额链（配额账/分片完整性/目录写侧/probe/offload）回补。
 
-> **入口文档**：HTTP 接口与错误约定见 [docs/API.md](docs/API.md)；后端实现契约与 G1–G7 守卫见 [backend/ARCHITECTURE.md](backend/ARCHITECTURE.md)；全局施工纪律见 [AGENTS.md](AGENTS.md)；Sliver 1 总图见 [docs/greenfield/00-overall-construction-map.md](docs/greenfield/00-overall-construction-map.md)。
+> **入口文档**：HTTP 接口与错误约定见 [docs/API.md](docs/API.md)；后端实现契约与 G1–G8 守卫见 [backend/ARCHITECTURE.md](backend/ARCHITECTURE.md)；全局施工纪律见 [AGENTS.md](AGENTS.md)；Sliver 1 总图见 [docs/greenfield/00-overall-construction-map.md](docs/greenfield/00-overall-construction-map.md)。
 
 ## 仓库结构
 
@@ -14,7 +14,7 @@
   - `capability/{audit,policysettings,identity,assets,billing}/` — 可复用能力包，`api/` 是唯一对外契约
   - `foundation/` — 无业务语义的基础件（errclass、id、outbound、redact、sseframe、toolapi、clock）
   - `migrations/` — 唯一 schema 来源（`00001..00011` 嵌入 SQL；PG 事务级 advisory lock + SQLite 幂等）
-  - `scripts/arch/` — G1–G7 静态/隔离构建守卫（PR15 分层：capability 严格；未来 modules 只做纯性质检查）
+  - `scripts/arch/` — G1–G8 静态/隔离构建守卫（PR15 分层：capability 严格；未来 modules 只做纯性质检查）
 - `docs/` — API、设计定稿、Slice 1 回补计划/审计/S2 映射
 - `AGENTS.md` — 自动施工 agent 的全局判据与纪律
 

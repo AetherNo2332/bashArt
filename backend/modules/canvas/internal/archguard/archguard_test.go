@@ -30,9 +30,11 @@ var importWhitelist = map[string]map[string]bool{
 	"api":                {},
 	"api/contracttest":   {"api": true},
 	"node":               {"api": true},
+	"slot":               {"api": true},
+	"constraint":         {"api": true, "node": true, "slot": true},
 	"view":               {"api": true, "node": true},
 	"read":               {"api": true, "node": true, "view": true},
-	"write":              {"api": true, "node": true},
+	"write":              {"api": true, "node": true, "slot": true, "constraint": true},
 	// store 是本域的持久适配层（AGENTS.md §4）：只依赖契约 api，落 database/sql
 	// 的规范本地适配器。业务核（node/view/read/write）仍零 IO，见 forbiddenImports。
 	"store":              {"api": true},
@@ -268,6 +270,54 @@ func TestWriteCoreHasNoSurfaceBranch(t *testing.T) {
 			}
 			return true
 		})
+	}
+}
+
+func TestNoNodeTypeLiteralBranch(t *testing.T) {
+	// 类型语义只走 node 声明表：constraint / write 不得出现按节点类型名的比较或 case 分支。
+	root, _ := moduleInfo(t)
+	typeNames := map[string]bool{}
+	for _, ty := range node.Types() {
+		typeNames[ty] = true
+	}
+	for _, rel := range []string{"constraint", "write"} {
+		dir := filepath.Join(root, rel)
+		for _, file := range goFiles(t, dir) {
+			if isTestFile(file) {
+				continue
+			}
+			f := parseFile(t, file)
+			ast.Inspect(f, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.BinaryExpr:
+					if x.Op == token.EQL || x.Op == token.NEQ {
+						checkTypeLit(t, x.X, typeNames, rel, file)
+						checkTypeLit(t, x.Y, typeNames, rel, file)
+					}
+				case *ast.CaseClause:
+					for _, e := range x.List {
+						checkTypeLit(t, e, typeNames, rel, file)
+					}
+				}
+				return true
+			})
+		}
+	}
+}
+
+func checkTypeLit(t *testing.T, e ast.Expr, typeNames map[string]bool, rel, file string) {
+	t.Helper()
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return
+	}
+	s, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		return
+	}
+	if typeNames[s] {
+		t.Errorf("%s/%s: 出现节点类型字面量分支 %q：类型语义只走 node 声明，不得按类型名分支",
+			rel, filepath.Base(file), s)
 	}
 }
 

@@ -6,8 +6,9 @@ import { cn } from './cn'
  * 分段控制器：无对应 Radix 原语，用一组 `aria-pressed` 按钮自建；不引入额外运行时。
  *
  * 外观对齐老项目 antd Segmented 覆盖层：
- * 容器 trackBg 前景 3.5%（dark 5.5%）、padding 2、radius 8；
- * 选中块 bg 前景 9%（selectedBg）、前景主色；item 高继承控件高（容器 36 / p 2 → item 32）。
+ * 容器 trackBg 前景 3.5%（dark 5.5%）、padding 2、radius 8（rounded-md）；
+ * 选中块 bg 前景 9%（selectedBg）、前景主色；item 高 32（容器 36 − 上下 2）且圆角与轨道同心：8 − 2 = 6。
+ * （老 canvas-node-toolbar / canvas-image-settings 处另有 rounded-full 覆盖，由调用方 className 处理。）
  */
 export interface SegmentedOption<T extends string = string> {
   value: T
@@ -62,10 +63,10 @@ export function Segmented<T extends string = string>({
               onValueChange?.(option.value)
             }}
             className={cn(
-              'inline-flex h-full select-none items-center justify-center whitespace-nowrap rounded-md px-3 text-ui text-muted',
-              'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:text-fg',
-              'data-[selected=true]:bg-control-selected-bg data-[selected=true]:text-fg',
-              'disabled:cursor-not-allowed disabled:text-muted disabled:hover:text-muted',
+              'inline-flex h-full select-none items-center justify-center whitespace-nowrap rounded-[6px] px-3 text-ui text-muted',
+              'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-control-selected-bg hover:text-control-selected-fg active:bg-control-selected-active',
+              'data-[selected=true]:bg-control-selected-bg data-[selected=true]:text-control-selected-fg data-[selected=true]:hover:bg-control-selected-hover',
+              'disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted',
             )}
           >
             {option.label}

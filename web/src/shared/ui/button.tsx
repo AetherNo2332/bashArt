@@ -13,21 +13,23 @@ export type ButtonVariant = 'default' | 'outline' | 'ghost' | 'subtle' | 'danger
 export type ButtonSize = 'sm' | 'md' | 'lg' | 'icon' | 'icon-sm'
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  // 主实心：实底 → hover → active；fg 固定反色；禁用落中性禁用底 + 可读 muted 字（不再整体 .42 压暗）。
+  // 主实心：实底 → hover → active；fg 固定反色；质感阴影取老 button-tokens.css。
+  // 禁用保留墨色实底 + 反色字，只整体降透明度并去阴影（老 primary-buttons.css:25-31）。
   default:
-    'bg-accent text-accent-fg hover:bg-accent-hover active:bg-accent-active shadow-xs disabled:bg-control-surface-disabled disabled:text-muted disabled:hover:bg-control-surface-disabled disabled:active:bg-control-surface-disabled',
-  // 次/描边：实体键，1px 边缘；hover/active 走浅灰阶
+    'bg-accent text-accent-fg hover:bg-accent-hover active:bg-accent-active shadow-button-primary active:shadow-button-primary-active disabled:bg-accent disabled:text-accent-fg disabled:opacity-[var(--bc-button-disabled-opacity)] disabled:shadow-none disabled:hover:bg-accent disabled:active:bg-accent',
+  // 次/描边：实体键，1px 边缘；hover/active/fg 对齐老 button-tokens.css 次要按钮一组；
+  // 禁用保留实体键底色/边缘/字色，只降透明度（老 unified-buttons.css:57-64）。
   outline:
-    'bg-surface text-fg border border-line hover:border-line-strong hover:bg-line-subtle active:bg-control-surface-hover shadow-xs disabled:bg-surface disabled:text-muted disabled:border-line-subtle disabled:hover:bg-surface disabled:hover:border-line-subtle disabled:active:bg-surface',
-  // 幽灵：透明底，只在 hover/active 出现底色；默认字色低于主字色
+    'bg-button-secondary text-button-secondary-fg border border-button-secondary-border hover:border-button-secondary-border-hover hover:bg-button-secondary-hover active:bg-button-secondary-active shadow-button-secondary active:shadow-none disabled:bg-button-secondary disabled:text-button-secondary-fg disabled:border-button-secondary-border disabled:opacity-[var(--bc-button-disabled-opacity)] disabled:shadow-none disabled:hover:bg-button-secondary disabled:hover:border-button-secondary-border disabled:active:bg-button-secondary',
+  // 幽灵：透明底，只在 hover/active 出现底色；禁用保留原字色并整体降透明度（老 unified-buttons.css:66-69）。
   ghost:
-    'bg-transparent text-muted border border-transparent hover:bg-line-subtle hover:text-fg active:bg-control-surface-hover disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted disabled:active:bg-transparent',
+    'bg-transparent text-button-ghost-fg border border-transparent hover:bg-button-ghost-hover-bg hover:text-button-ghost-hover-fg active:bg-button-ghost-active-bg active:text-button-ghost-hover-fg disabled:bg-transparent disabled:text-button-ghost-fg disabled:opacity-[var(--bc-button-disabled-opacity)] disabled:hover:bg-transparent disabled:hover:text-button-ghost-fg disabled:active:bg-transparent',
   // 浅底（tonal）：放在已有表面里的触发器，不画边，只用一层浅底
   subtle:
-    'bg-control-surface text-fg border border-transparent hover:bg-control-surface-hover active:bg-control-surface-active disabled:bg-control-surface-disabled disabled:text-muted disabled:hover:bg-control-surface-disabled disabled:active:bg-control-surface-disabled',
-  // 危险：独立红阶，hover/active 各自收深，不用 opacity 近似；禁用同样落中性禁用底
+    'bg-button-tonal text-fg border border-transparent hover:bg-button-tonal-hover-bg active:bg-control-surface-active disabled:bg-button-tonal disabled:text-fg disabled:opacity-[var(--bc-button-disabled-opacity)] disabled:hover:bg-button-tonal disabled:active:bg-button-tonal',
+  // 危险：独立红阶（老 button-tokens.css / primary-buttons.css 实心危险档）；禁用保留红底白字降透明度
   danger:
-    'bg-danger text-inverse border border-transparent hover:bg-danger-hover active:bg-danger-active shadow-xs disabled:bg-control-surface-disabled disabled:text-muted disabled:hover:bg-control-surface-disabled disabled:active:bg-control-surface-disabled',
+    'bg-danger-solid text-danger-solid-fg border border-transparent hover:bg-danger-solid-hover active:bg-danger-solid-active shadow-button-danger active:shadow-none disabled:bg-danger-solid disabled:text-danger-solid-fg disabled:opacity-[var(--bc-button-disabled-opacity)] disabled:shadow-none disabled:hover:bg-danger-solid disabled:active:bg-danger-solid',
 }
 
 const SIZES: Record<ButtonSize, string> = {
@@ -58,10 +60,15 @@ export function Button({
       type={type}
       className={cn(
         'inline-flex shrink-0 select-none items-center font-medium transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
-        // 老项目 icon 口径：16px / stroke 1.75；调用方自带的尺寸类可覆盖
-        '[&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]',
-        // disabled：不再整钮 opacity 压暗（灰底灰字看不清）；禁用配色由各 variant 的显式 token 组合负责，
-        // 这里只统一去阴影与光标（对齐老项目 control-disabled-bg/fg 的 opacity:1 口径）。
+        // 老项目 icon 口径：16px / stroke 1.75；图标侧光学内边距 -2px（老 unified-buttons.css:89-91）。
+        '[&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.75] [&>svg:first-child:not(:only-child)]:-ml-0.5',
+        // 持久选择态（老 globals.css `.ant-btn[aria-pressed="true"]`）：软选中底 + selected 前景，
+        // 不把反相主按钮色复用到普通选中态；hover/active 走 selected-hover/active。
+        'aria-pressed:border-transparent aria-pressed:bg-control-selected-bg aria-pressed:text-control-selected-fg aria-pressed:shadow-none',
+        'aria-pressed:hover:bg-control-selected-hover aria-pressed:hover:text-control-selected-fg aria-pressed:active:bg-control-selected-active aria-pressed:active:text-control-selected-fg',
+        'aria-pressed:disabled:bg-control-surface-disabled aria-pressed:disabled:text-muted',
+        // disabled：老项目口径是保留原按钮层级（主按钮墨底、次要实体键、幽灵字色）整体降透明度到 .42，
+        // 不再切灰底灰字；禁用配色与阴影由各 variant 的显式 token 负责，这里只统一光标。
         'disabled:cursor-not-allowed disabled:shadow-none',
         VARIANTS[variant],
         SIZES[size],

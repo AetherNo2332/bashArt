@@ -1,4 +1,4 @@
-# One-click gate: static guards G1..G6 + guard self-tests + G7 isolated
+# One-click gate: static guards G1..G6 + G8 + guard self-tests + G7 isolated
 # build/race-test per package. There is no baseline and no exemption flag.
 #
 #   pwsh -File scripts/arch/check.ps1                 # full gate

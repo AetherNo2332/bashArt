@@ -11,7 +11,7 @@ import {
 } from '@/services/api/canvas'
 import { HttpError } from '@/services/api/http'
 import { groupFieldsByDomain } from '../model/field-declarations'
-import { parseNodeType } from '../model/document'
+import { parseNodeType, slotsFromReferences } from '../model/document'
 import type { CanvasTransport } from '../model/ports'
 import {
   CanvasTransportError,
@@ -21,9 +21,7 @@ import {
   type ChangeBatch,
   type ChangeOp,
   type Command,
-  type DerivedEdge,
   type FieldRecord,
-  type FieldValue,
   type KnownNodeType,
   type NodeCreate,
   type NodeType,
@@ -31,8 +29,6 @@ import {
   type Receipt,
   type ReceiptConflict,
   type RuntimeRecord,
-  type Slot,
-  type SlotKind,
   type Surface,
 } from '../model/types'
 
@@ -63,15 +59,6 @@ const KNOWN_NODE_TYPES: readonly KnownNodeType[] = [
   'submap',
 ]
 
-const SLOT_KINDS: readonly SlotKind[] = [
-  'media.image',
-  'media.video',
-  'media.audio',
-  'character',
-  'scope',
-  'text',
-]
-
 function parseSurface(value: string | undefined): Surface {
   return value === 'program' || value === 'agent' ? value : 'user'
 }
@@ -89,22 +76,6 @@ function mergeFlat(node: WireNode): FieldRecord {
   return flat
 }
 
-function mapSlots(raw: WireNode['slots']): Record<string, Slot> {
-  if (!raw) return {}
-  const slots: Record<string, Slot> = {}
-  for (const [id, slot] of Object.entries(raw)) {
-    // S6 起由槽位声明校验；本轮只做结构搬运，未知 kind 保留原样字符串。
-    const kind = SLOT_KINDS.includes(slot.kind as SlotKind) ? (slot.kind as SlotKind) : 'text'
-    slots[id] = {
-      kind,
-      label: slot.label ?? id,
-      role: slot.role ?? '',
-      source: slot.source as Slot['source'],
-    }
-  }
-  return slots
-}
-
 export function mapWireNode(node: WireNode): CanvasNode {
   const type: NodeType = parseNodeType(node.type)
   const grouped = groupFieldsByDomain(type, mergeFlat(node))
@@ -117,21 +88,15 @@ export function mapWireNode(node: WireNode): CanvasNode {
     fields: grouped.fields,
     settings: grouped.settings,
     runtime: { ...(node.runtime ?? {}) } as RuntimeRecord,
-    slots: mapSlots(node.slots),
+    slots: slotsFromReferences(grouped.fields['references']),
   }
 }
 
 export function mapWireView(view: WireView): CanvasView {
-  const edges: DerivedEdge[] = (view.edges ?? []).map((edge) => ({
-    from: edge.from,
-    to: edge.to,
-    labels: edge.labels ?? [],
-  }))
   return {
     canvasId: view.canvasId,
     revision: view.revision,
     nodes: view.nodes.map(mapWireNode),
-    edges,
   }
 }
 
@@ -148,7 +113,6 @@ function mapOp(op: WireChangeOp): ChangeOp | null {
         ...(op.fields === undefined ? {} : { fields: op.fields as FieldRecord }),
         ...(op.settings === undefined ? {} : { settings: op.settings as FieldRecord }),
         ...(op.runtime === undefined ? {} : { runtime: op.runtime as RuntimeRecord }),
-        ...(op.slots === undefined ? {} : { slots: mapSlots(op.slots) }),
       }
     }
     case 'node.delete': {
@@ -221,7 +185,6 @@ export function toWireCommand(command: Command): WireCommand {
       ...(write.value === undefined ? {} : { value: write.value }),
       ...(write.baseVersion === undefined ? {} : { baseVersion: write.baseVersion }),
     })),
-    slots: command.slots.map((slot) => ({ ...slot })),
   }
 }
 
@@ -278,10 +241,4 @@ export function createCanvasHttpTransport(options: HttpCanvasTransportOptions): 
       }
     },
   }
-}
-
-export function fieldValueOrNull(value: unknown): FieldValue {
-  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
-    ? value
-    : null
 }

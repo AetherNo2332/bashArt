@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 )
 
-// arch runs the zero-exemption architecture guards G1..G7 over this module.
+// arch runs the zero-exemption architecture guards G1..G8 over this module.
 //
 //	cd backend
-//	go run ./scripts/arch                 # G1..G6 static sweep
-//	go run ./scripts/arch --isolated      # G1..G7 (builds and race-tests every package)
+//	go run ./scripts/arch                 # G1..G6 + G8 static sweep
+//	go run ./scripts/arch --isolated      # G1..G8 (builds and race-tests every package)
 //	go run ./scripts/arch --scope capability/identity
 //
 // Exit code 1 on any finding. There is no baseline file and no ignore list.
@@ -49,6 +49,11 @@ func main() {
 		got := filterScope(r.Run(p), *scope)
 		perRule[r.ID] = len(got)
 		findings = append(findings, got...)
+	}
+	// Advisory only (AGENTS.md §3.3): emits `arch: observe:` hints and never
+	// appends a Finding or changes the exit code.
+	if !*jsonOut {
+		runAlignmentAdvisory(p, *scope)
 	}
 
 	if *isolated {

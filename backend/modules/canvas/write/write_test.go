@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -79,6 +80,41 @@ func (f *fixture) setField(nodeID, path, value string, baseVersion int64) api.Co
 	return api.Command{
 		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(), BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		FieldWrites: []api.FieldWrite{{NodeID: nodeID, Path: path, Value: json.RawMessage(value), BaseVersion: baseVersion}},
+	}
+}
+
+func (f *fixture) createNodeOf(typ string, fields map[string]json.RawMessage) string {
+	f.t.Helper()
+	f.seq++
+	cmd := api.Command{
+		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
+		Creates:      []api.NodeCreate{{Type: typ, Fields: fields}},
+	}
+	return f.apply(cmd).Changes[0].NodeID
+}
+
+func refSlot(kind, role, nodeID string) string {
+	return fmt.Sprintf(`{"kind":%q,"role":%q,"source":{"type":"node","nodeId":%q}}`, kind, role, nodeID)
+}
+
+func refsObject(slots ...string) string {
+	out := "{"
+	for i, s := range slots {
+		if i > 0 {
+			out += ","
+		}
+		out += fmt.Sprintf(`"ref-%d":%s`, i+1, s)
+	}
+	return out + "}"
+}
+
+func (f *fixture) setRefs(nodeID, value string) api.Command {
+	f.seq++
+	return api.Command{
+		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
+		FieldWrites:  []api.FieldWrite{{NodeID: nodeID, Path: "references", Value: json.RawMessage(value)}},
 	}
 }
 
@@ -566,6 +602,128 @@ func TestNewRequiresAllPorts(t *testing.T) {
 	}
 	if _, err := New(Deps{Store: contracttest.NewMemoryStore(), Authorizer: contracttest.AllowAll{}, ChangeSink: &contracttest.RecordingSink{}}); err != nil {
 		t.Fatalf("端口齐全时必须可构造: %v", err)
+	}
+}
+
+func TestReferencesValidBindingPersists(t *testing.T) {
+	f := newFixture(t, nil)
+	src := f.createNodeOf("image", map[string]json.RawMessage{"prompt": json.RawMessage(`"src"`)})
+	dst := f.createNodeOf("image", map[string]json.RawMessage{
+		"references": json.RawMessage(refsObject(refSlot("media.image", "", src))),
+	})
+	row, ok := f.store.Field(f.principal.UserID, f.canvasID, dst, "slots")
+	if !ok {
+		t.Fatal("槽位字段行未落库")
+	}
+	if !strings.Contains(string(row.Value), `"nodeId":"`+src+`"`) {
+		t.Fatalf("槽位来源 = %s", row.Value)
+	}
+}
+
+func TestReferencesInvalidKindRejectedAndNotPersisted(t *testing.T) {
+	f := newFixture(t, nil)
+	src := f.createNodeOf("image", map[string]json.RawMessage{"prompt": json.RawMessage(`"src"`)})
+	dst := f.createNodeOf("image", map[string]json.RawMessage{"prompt": json.RawMessage(`"dst"`)})
+
+	before := f.store.Revision(f.principal.UserID, f.canvasID)
+	err := f.applyErr(f.setRefs(dst, refsObject(refSlot("media.video", "", src))))
+	assertReason(t, err, api.ReasonInvalidCommand)
+
+	if got := f.store.Revision(f.principal.UserID, f.canvasID); got != before {
+		t.Fatalf("拒绝命令不得推进 revision：%d → %d", before, got)
+	}
+	if _, ok := f.store.Field(f.principal.UserID, f.canvasID, dst, "slots"); ok {
+		t.Fatal("违规槽位不得落库")
+	}
+}
+
+func TestReferencesSelfLoopConflict(t *testing.T) {
+	f := newFixture(t, nil)
+	a := f.createNodeOf("image", map[string]json.RawMessage{"prompt": json.RawMessage(`"a"`)})
+	err := f.applyErr(f.setRefs(a, refsObject(refSlot("media.image", "", a))))
+	assertReason(t, err, api.ReasonConflict)
+	cs := api.ConflictsOf(err)
+	if len(cs) != 1 || cs[0].Type != api.ConflictRef || cs[0].Path != "references" {
+		t.Fatalf("冲突明细 = %+v", cs)
+	}
+}
+
+func TestReferencesCycleConflict(t *testing.T) {
+	f := newFixture(t, nil)
+	a := f.createNodeOf("image", map[string]json.RawMessage{"prompt": json.RawMessage(`"a"`)})
+	b := f.createNodeOf("image", map[string]json.RawMessage{"prompt": json.RawMessage(`"b"`)})
+	f.seq++
+	cmd := api.Command{
+		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
+		FieldWrites: []api.FieldWrite{
+			{NodeID: a, Path: "references", Value: json.RawMessage(refsObject(refSlot("media.image", "", b)))},
+			{NodeID: b, Path: "references", Value: json.RawMessage(refsObject(refSlot("media.image", "", a)))},
+		},
+	}
+	err := f.applyErr(cmd)
+	assertReason(t, err, api.ReasonConflict)
+	if cs := api.ConflictsOf(err); len(cs) != 1 || cs[0].Type != api.ConflictRef {
+		t.Fatalf("冲突明细 = %+v", cs)
+	}
+}
+
+func TestReferencesMissingSourceConflict(t *testing.T) {
+	f := newFixture(t, nil)
+	a := f.createNodeOf("image", map[string]json.RawMessage{"prompt": json.RawMessage(`"a"`)})
+	err := f.applyErr(f.setRefs(a, refsObject(refSlot("media.image", "", "n_missing"))))
+	assertReason(t, err, api.ReasonConflict)
+	if cs := api.ConflictsOf(err); len(cs) != 1 || cs[0].Type != api.ConflictRef {
+		t.Fatalf("冲突明细 = %+v", cs)
+	}
+}
+
+func TestAssetSourceRejected(t *testing.T) {
+	f := newFixture(t, nil)
+	a := f.createNodeOf("image", map[string]json.RawMessage{"prompt": json.RawMessage(`"a"`)})
+	value := `{"ref-1":{"kind":"character","source":{"type":"asset","assetId":"a1","assetVersion":3}}}`
+	err := f.applyErr(f.setRefs(a, value))
+	assertReason(t, err, api.ReasonInvalidCommand)
+}
+
+func TestLiteralOnMediaSlotRejected(t *testing.T) {
+	f := newFixture(t, nil)
+	a := f.createNodeOf("image", map[string]json.RawMessage{"prompt": json.RawMessage(`"a"`)})
+	value := refsObject(fmt.Sprintf(`{"kind":"media.image","source":{"type":"literal","literal":"x"}}`))
+	err := f.applyErr(f.setRefs(a, value))
+	assertReason(t, err, api.ReasonInvalidCommand)
+}
+
+func TestReplaceSlotDropsStaleSnapshot(t *testing.T) {
+	f := newFixture(t, nil)
+	src := f.createNodeOf("image", map[string]json.RawMessage{"prompt": json.RawMessage(`"src"`)})
+	a := f.createNodeOf("image", map[string]json.RawMessage{"prompt": json.RawMessage(`"a"`)})
+	// 快照里旧槽位指向缺失源 n2；本次整字段替换为指向现存 src，旧槽位按写后态不再判违规。
+	f.store.PutField(f.principal.UserID, f.canvasID, a, "slots",
+		json.RawMessage(refsObject(refSlot("media.image", "", "n2"))), 1)
+	rec := f.apply(f.setRefs(a, refsObject(refSlot("media.image", "", src))))
+	if len(rec.Changes) != 1 {
+		t.Fatalf("变更 = %+v", rec.Changes)
+	}
+	row, _ := f.store.Field(f.principal.UserID, f.canvasID, a, "slots")
+	if !strings.Contains(string(row.Value), src) {
+		t.Fatalf("槽位未被替换为现存源：%s", row.Value)
+	}
+}
+
+func TestIdempotentReplayOfRejectedCommandDoesNotPersist(t *testing.T) {
+	f := newFixture(t, nil)
+	a := f.createNodeOf("image", map[string]json.RawMessage{"prompt": json.RawMessage(`"a"`)})
+	cmd := f.setRefs(a, refsObject(refSlot("media.image", "", "n_missing")))
+	if err := f.applyErr(cmd); err == nil {
+		t.Fatal("缺失源必须拒绝")
+	}
+	// 同一命令体重放：幂等判定不会把上一次未落库的命令当成已提交。
+	if err := f.applyErr(cmd); err == nil {
+		t.Fatal("重放仍应拒绝")
+	}
+	if _, ok := f.store.Field(f.principal.UserID, f.canvasID, a, "slots"); ok {
+		t.Fatal("两次尝试都不得落库槽位")
 	}
 }
 

@@ -24,8 +24,22 @@ const view: CanvasView = {
       runtime: {},
       slots: {},
     },
+    {
+      id: 'n2',
+      type: 'image',
+      rawType: 'image',
+      scopeId: null,
+      version: 1,
+      fields: {
+        references: {
+          'slot-0': { kind: 'text', label: '源文本', role: '', source: { type: 'node', nodeId: 'n1' } },
+        },
+      },
+      settings: {},
+      runtime: {},
+      slots: {},
+    },
   ],
-  edges: [{ from: 'n1', to: 'n1', labels: [] }],
 }
 
 const state = () => useCanvasStore.getState()
@@ -33,7 +47,6 @@ const state = () => useCanvasStore.getState()
 beforeEach(() => {
   state().resetSession('c1')
   state().installSnapshot(view)
-  state().setVisualEdges([{ id: 'e1', from: 'n1', to: 'n2' }])
   state().setDraft({ nodeId: 'n1', path: 'content', value: 'typing', baseRevision: 1 })
 })
 
@@ -44,7 +57,7 @@ describe('selector 引用稳定性（无限重渲染回归）', () => {
     expect(selectEdges(state())).toBe(selectEdges(state()))
   })
 
-  test('视觉边的元素对象也不每次新建', () => {
+  test('派生边的元素对象也不每次新建', () => {
     const [firstEdge] = selectEdges(state())
     const [secondEdge] = selectEdges(state())
     expect(secondEdge).toBe(firstEdge)
@@ -66,15 +79,19 @@ describe('selector 引用稳定性（无限重渲染回归）', () => {
     state().installSnapshot({
       ...view,
       revision: 2,
-      nodes: [...view.nodes, { ...view.nodes[0]!, id: 'n2', fields: { x: 0, y: 0 } }],
+      nodes: [...view.nodes, { ...view.nodes[0]!, id: 'n3', fields: { x: 0, y: 0 } }],
     })
     const afterNodes = selectNodeList(state())
     expect(afterNodes).not.toBe(beforeNodes)
-    expect(afterNodes.map((node) => node.id)).toEqual(['n2', 'n1'])
+    expect(afterNodes.map((node) => node.id)).toEqual(['n2', 'n3', 'n1'])
 
-    state().installSnapshot({ ...view, revision: 3, nodes: [], edges: [] })
+    state().installSnapshot({ ...view, revision: 3, nodes: [] })
+    expect(selectEdges(state())).toEqual([])
+  })
+
+  test('边从目标节点槽位纯投影：node 源出边，asset/literal 不投影', () => {
     expect(selectEdges(state())).toEqual([
-      { id: 'v:e1', from: 'n1', to: 'n2', labels: [], source: 'visual' },
+      { id: 'd:n1->n2', from: 'n1', to: 'n2', labels: ['源文本'], source: 'derived' },
     ])
   })
 })
@@ -90,7 +107,6 @@ describe('selectScopeChildCount', () => {
         { id: 'c2', type: 'text', rawType: 'text', scopeId: null, version: 1, fields: { scopeId: 'f1' }, settings: {}, runtime: {}, slots: {} },
         { id: 'c3', type: 'text', rawType: 'text', scopeId: null, version: 1, fields: { scopeId: 'other' }, settings: {}, runtime: {}, slots: {} },
       ],
-      edges: [],
     })
     expect(selectScopeChildCount(state(), 'f1')).toBe(2)
     expect(selectScopeChildCount(state(), 'missing')).toBe(0)

@@ -74,6 +74,8 @@
  *  G35 低对比配色：同一 className 显式出现的「底 + 字」（含 hover/active/disabled/selected 态继承）
  *      按 styles.css token 实值算 WCAG 对比度，任一主题 < 4.5:1 即红（只查同框显式组合，不猜继承背景）。
  *  G36 文字叠透明度：同框出现字号类 + 文字色 + 基础 opacity（0.25–0.75）即红（整层压淡可读文字）。
+ *  G37 禁轮询：生产代码禁 `setInterval` / `refetchInterval` / 自递归 `setTimeout`——任务与进度变化
+ *      消费 eventbus / SSE 订阅，不靠定时拉取；纯本地 UI 时钟走显式 roster（写明"为什么不是轮询"）。
  *
  * advisory（观测，不判红；存量清零后逐项升硬判）：
  *  G20  端口文件落点：端口声明出现在 `model/ports.ts` 之外（如 `api/ports.ts`）→ 列出文件/行。
@@ -142,6 +144,47 @@ const DECLARED_FIELD_KEYS = (() => {
   }
   return keys
 })()
+
+/** 声明里的全部节点类型（唯一真源：后端生成物）。 */
+const DECLARED_NODE_TYPES = (() => {
+  const artifact = join(webRoot, 'src', 'features', 'canvas', 'model', 'generated', 'node-declarations.json')
+  if (!existsSync(artifact)) return new Set()
+  const doc = JSON.parse(readFileSync(artifact, 'utf8'))
+  return new Set((doc.types ?? []).map((type) => type.type).filter((type) => typeof type === 'string'))
+})()
+
+/**
+ * 找"按节点类型字面量分派"的行：`node.type === 'video'` / `'text' !== type` 等。
+ * 与字段名分派同族判据：类型行为必须从生成物/注册表派生，不许前端二次判断类型。
+ */
+function findDeclaredTypeComparison(code, types) {
+  if (types.size === 0) return -1
+  const lines = code.split(/\r?\n/)
+  const forward = /(?:^|[^\w.])(?:[A-Za-z_$][\w$]*\.)*type\s*(?:===|!==|==|!=)\s*(['"])([A-Za-z_$][\w$]*)\1/
+  const backward = /(['"])([A-Za-z_$][\w$]*)\1\s*(?:===|!==|==|!=)\s*(?:[A-Za-z_$][\w$]*\.)*type\b/
+  for (let index = 0; index < lines.length; index += 1) {
+    const hit = forward.exec(lines[index]) ?? backward.exec(lines[index])
+    if (!hit) continue
+    if (types.has(hit[2])) return index
+  }
+  return -1
+}
+
+/**
+ * 手写槽位接受关系表（第二份清单）：
+ * 命名为 acceptKinds / acceptsSlotKinds 等表，或 model/ui 里出现字面量槽位 Kind 的数组/映射表。
+ * 接受关系只能从声明生成物派生（slotDeclarationFor / acceptsSlotKind）。
+ */
+function findHandwrittenSlotAccept(code) {
+  const lines = code.split(/\r?\n/)
+  const named = /\b(?:acceptKinds|acceptsSlotKinds|ACCEPT_KINDS|ACCEPTED_SLOT_KINDS|acceptedSlotKinds|SLOT_ACCEPT_TABLE)\b/
+  const kindList = /\[\s*['"](?:media\.image|media\.video|media\.audio|character|text)['"]\s*,\s*['"](?:media\.image|media\.video|media\.audio|character|text)['"]/
+  const kindMap = /\{\s*['"]?(?:text|draw|image|video|audio|frame|submap)['"]?\s*:\s*\[/
+  for (let index = 0; index < lines.length; index += 1) {
+    if (named.test(lines[index]) || kindList.test(lines[index]) || kindMap.test(lines[index])) return index
+  }
+  return -1
+}
 
 /**
  * 找"按声明字段名分派"的行：`key === 'prompt'` / `field.key !== 'x'` / 反向写法。
@@ -410,6 +453,62 @@ const IO_PATTERNS = [
   [/\bcrypto\.randomUUID\b/, 'crypto.randomUUID'],
   [/\bindexedDB\b/, 'indexedDB'],
 ]
+
+/**
+ * G37 禁轮询：进度 / 状态变化一律消费 eventbus / SSE 订阅，不做定时拉取。
+ * - `setInterval`（含 window. / globalThis.）全域生产代码禁止；
+ * - `refetchInterval`（TanStack Query 轮询选项）禁止；
+ * - 自递归 `setTimeout`（回调内再次调用所在函数）即 setTimeout 轮询变体，禁止。
+ * 测试文件跳过；roster 只收纯本地 UI 时钟，必须写明"为什么不是轮询"。
+ */
+const POLLING_TIMER_ROSTER = new Map([
+  ['app/auth-scene/hooks/use-verification-countdown.ts', '验证码倒计时：纯本地 UI 时钟，无任何 IO 与状态拉取'],
+])
+const SET_INTERVAL_RE = /\b(?:window\.|globalThis\.)?setInterval\s*\(/
+const REFETCH_INTERVAL_RE = /\brefetchInterval(?:InBackground)?\s*:/
+const POLLING_MESSAGE =
+  '轮询定时器：任务/进度变化消费 eventbus / SSE 订阅，不要定时拉取（纯本地 UI 时钟须登记 POLLING_TIMER_ROSTER 并注明理由）'
+
+/**
+ * G37：找自递归 `setTimeout`（function 声明 / 具名函数表达式 / const 箭头函数体内，
+ * setTimeout 回调参数区间再次调用所在函数）。返回命中行号（1 基），-1 干净。
+ */
+function findRecursiveSetTimeout(code) {
+  const decls = []
+  const pushDecl = (name, bodyStart) => {
+    const brace = code.indexOf('{', bodyStart)
+    if (brace === -1) return
+    const end = matchPair(code, brace)
+    if (end === -1) return
+    decls.push({ name, start: brace, end })
+  }
+  const fnRe = /\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g
+  let match
+  while ((match = fnRe.exec(code))) {
+    const openParen = match.index + match[0].length - 1
+    const closeParen = matchPair(code, openParen, '(', ')')
+    if (closeParen !== -1) pushDecl(match[1], closeParen)
+  }
+  const arrowRe =
+    /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)\s*\{/g
+  while ((match = arrowRe.exec(code))) {
+    pushDecl(match[1], match.index + match[0].length - 1)
+  }
+  for (const decl of decls) {
+    const body = code.slice(decl.start, decl.end)
+    const escaped = decl.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const selfRef = new RegExp(`\\b${escaped}\\b`)
+    const timerRe = /\bsetTimeout\s*\(/g
+    let timer
+    while ((timer = timerRe.exec(body))) {
+      const closeParen = matchPair(body, timer.index + timer[0].length - 1, '(', ')')
+      if (closeParen === -1) continue
+      const args = body.slice(timer.index + timer[0].length, closeParen)
+      if (selfRef.test(args)) return code.slice(0, decl.start + timer.index).split('\n').length
+    }
+  }
+  return -1
+}
 
 /** G12：色值字面量（`var(--token)` 不算，因为不含字面量）。 */
 const COLOR_LITERAL = [
@@ -696,6 +795,18 @@ for (const file of files) {
     lines.forEach((line, index) => {
       if (cjk.test(line)) report(file, index + 1, 'G6', 'hardcoded CJK outside messages/')
     })
+  }
+
+  // G37 禁轮询：进度 / 状态变化消费 eventbus / SSE 订阅，不做定时拉取（测试文件跳过）。
+  if (!isTest) {
+    if (!POLLING_TIMER_ROSTER.has(rel)) {
+      const intervalLine = findLine(code, SET_INTERVAL_RE)
+      if (intervalLine !== -1) report(file, intervalLine, 'G37', `setInterval ${POLLING_MESSAGE}`)
+    }
+    const refetchLine = findLine(code, REFETCH_INTERVAL_RE)
+    if (refetchLine !== -1) report(file, refetchLine, 'G37', `refetchInterval ${POLLING_MESSAGE}`)
+    const recursiveLine = findRecursiveSetTimeout(code)
+    if (recursiveLine !== -1) report(file, recursiveLine, 'G37', `自递归 setTimeout ${POLLING_MESSAGE}`)
   }
 
   // G7 门面只再导出
@@ -1163,6 +1274,24 @@ for (const file of files) {
           dispatched,
           'declaration-mirror',
           '按声明字段名字面量分派（控件/分区必须从声明的 control / domain 派生，不许前端二次判断字段名）',
+        )
+      }
+      const acceptTable = findHandwrittenSlotAccept(code)
+      if (acceptTable !== -1) {
+        report(
+          file,
+          acceptTable,
+          'declaration-mirror',
+          '手写槽位接受关系表（第二份清单）：Accept / offers 只能从生成物派生（slotDeclarationFor / acceptsSlotKind / offeredKindOfType）',
+        )
+      }
+      const typeDispatched = findDeclaredTypeComparison(code, DECLARED_NODE_TYPES)
+      if (typeDispatched !== -1) {
+        report(
+          file,
+          typeDispatched,
+          'declaration-mirror',
+          '按节点类型字面量分派（类型行为必须从生成物/注册表描述派生，不许前端 node.type === ... 二次判断类型）',
         )
       }
     }

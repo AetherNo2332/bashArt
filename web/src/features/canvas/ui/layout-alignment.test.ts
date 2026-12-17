@@ -31,6 +31,17 @@ describe('顶栏：绝对浮层 + 三列栅格', () => {
     // 三个占位控件都带 disabled。
     expect((src.match(/\bdisabled\b/g) ?? []).length).toBeGreaterThanOrEqual(3)
   })
+
+  test('视图切换对齐老 canvas-topbar-view-switch：浮簇玻璃胶囊 + 32px 圆形图标按钮 + 反色实心选中圆', () => {
+    const src = source('canvas-top-bar.tsx')
+    expect(src).toContain('surface-topbar-cluster pointer-events-auto hidden items-center gap-1 rounded-full p-1 xl:flex')
+    expect(src).toContain('size-8 place-items-center rounded-full')
+    expect(src).toContain('bg-canvas-view-switch-active-bg')
+    expect(src).toContain('text-canvas-view-switch-active-fg')
+    expect(src).toContain('shadow-canvas-view-switch-active')
+    expect(src).not.toContain('rounded-full bg-sunken p-1')
+    expect(src).not.toContain('bg-raised px-3 py-1')
+  })
 })
 
 describe('左工作区：rail 宽 + 展开 320px aside', () => {
@@ -56,7 +67,29 @@ describe('底部 dock：inset-x 居中胶囊', () => {
     expect(src).toContain(
       'pointer-events-none absolute inset-x-[var(--canvas-inset-x)] bottom-inset-y z-panel-floating flex justify-center',
     )
-    expect(src).toContain('surface-float pointer-events-auto flex items-center gap-1 rounded-full')
+    expect(src).toContain('surface-float pointer-events-auto flex items-center gap-0.5 rounded-lg p-2')
+  })
+
+  test('Dock 子按钮半径与容器同心：容器 12 / 命令 8（32px）/ 开关轨道 10 / 滑块 8（28px）', () => {
+    const src = source('canvas-toolbar.tsx')
+    expect(src).toContain('inline-flex size-8 shrink-0 items-center justify-center rounded-md')
+    expect(src).toContain('inline-flex items-center gap-0.5 rounded-[10px] bg-canvas-toolbar-item-hover p-0.5')
+    expect(src).toContain('relative grid size-7 place-items-center rounded-md')
+    expect(src).not.toContain('rounded-full px-1.5 py-1.5')
+  })
+
+  test('抓手 / 框选对齐老 dock 分段开关：role=radio + aria-checked，选中走滑块 token 而非反相主按钮', () => {
+    const src = source('canvas-toolbar.tsx')
+    expect(src).toContain('role="radiogroup"')
+    expect(src).toContain('role="radio"')
+    expect(src).toContain('aria-checked={checked}')
+    expect(src).toContain('items-center gap-0.5 rounded-[10px] bg-canvas-toolbar-item-hover p-0.5')
+    expect(src).toContain('bg-canvas-toolbar-thumb text-canvas-toolbar-thumb-fg')
+    expect(src).toContain('text-canvas-toolbar-item opacity-[0.62]')
+    // 普通命令 hover/active 走 canvas-toolbar 语义色
+    expect(src).toContain('hover:bg-canvas-toolbar-item-hover')
+    expect(src).toContain('active:bg-canvas-toolbar-active-bg')
+    expect(src).not.toContain("variant={props.panMode === 'hand' ? 'default' : 'ghost'}")
   })
 })
 
@@ -86,6 +119,15 @@ describe('右键菜单：fixed 定位 + 224px 宽', () => {
     const src = source('context-menu.tsx')
     expect(src).toContain("position: 'fixed'")
     expect(src).toContain('surface-float z-modal w-56 rounded-lg border border-line p-1.5')
+  })
+})
+
+describe('节点工具条：内容定宽不穿出胶囊', () => {
+  test('absolute left-1/2 下用 w-max + nowrap，避免被半节点宽压缩盒宽', () => {
+    const src = source('node-toolbar.tsx')
+    expect(src).toContain(
+      'surface-float absolute left-1/2 z-node-toolbar flex h-toolbar w-max items-center gap-0.5 whitespace-nowrap',
+    )
   })
 })
 

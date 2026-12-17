@@ -16,7 +16,7 @@
 
 同一件事在槽位上更明显：画布存的是「参考 7 号节点」「用 asset-a 的 v3」，**不存**「这次实际用的是 asset-a@v3 的哪张图」。解析结果只进快照。两层的数据边界与不等价性见 `03-asset-bindings.md` §2。
 
-`buildGenerationSubmission`（唯一冻结函数）按 2026-12-12 定稿由 `generation` 实现，只读 canvas 门面；canvas2 **不写冻结逻辑**，也不保存冻结结果。
+`buildGenerationSubmission`（唯一冻结函数）由 `task` 提交链驱动 `generation` 侧实现（`generation` 不直接连接 canvas 域），只消费只读提交视图；模型能力事实来自 `logicalmodel` 的能力规格。canvas2 **不写冻结逻辑**，也不保存冻结结果。
 
 ## 2. 四域到三层的映射
 
@@ -78,14 +78,16 @@ canvas1 的教训：扁平键的翻译表（`LegacyNodeOptionKeys`）曾被当�
 | --- | --- | --- | --- | --- |
 | `text` | `content`（纯文本或 Markdown 源码，前端给预览） | 无 | 无 | 可属 `frame` / `submap` |
 | `draw` | `drawing`（笔画） | 无 | 0..1 图片（底图） | 同上 |
-| `image` | `prompt`、`count` | model / ratio / size / count / seed | 0..N 媒体 | 同上 |
-| `video` | `prompt`、`count` | model / ratio / duration / count / seed | 0..N 媒体，可带 `Role` | 同上 |
-| `audio` | `prompt`、`count` | model / duration / count / seed | 0..1（文本或音频） | 同上 |
+| `image` | `prompt`、`count` | model / ratio / size / count / seed | 0..N 槽位：`character` / `media.image` / `text`（**不接受** `media.video` / `media.audio`；上限按旧项目口径不限） | 同上 |
+| `video` | `prompt`、`count` | model / ratio / duration / count / seed | 0..N 槽位：`character` / `media.image` / `media.video` / `media.audio` / `text`，可带 `Role`（首帧/尾帧/起始帧/风格；上限按旧项目口径不限） | 同上 |
+| `audio` | `prompt`、`count` | model / duration / count / seed | 0..1 槽位：`character` / `text`（**不接受** `media.audio`） | 同上 |
 | `convert` | `conversion`（操作 + 参数） | 无 | 固定 1（图片 / 视频） | 同上 |
-| `frame` | `title` | 无 | 无 | 容器**自身不带 `scopeId`**；子节点的 `scopeId` 指向它 |
-| `submap` | 无 | 无 | 无 | 容器**自身不带 `scopeId`**；子节点的 `scopeId` 指向它 |
+| `frame` | `title` | 无 | 无 | 容器**自身不带 `scopeId`**；子节点的 `scopeId` 指向它；只做结构化整理，禁止作为输入/输出 |
+| `submap` | 无 | 无 | 无 | 容器**自身不带 `scopeId`**；子节点的 `scopeId` 指向它；只做结构化整理，禁止作为输入/输出 |
 
 > 2026-12-15 修正：本表原「`frame` 可自持 `scopeId`」「`submap` 必须持 `scopeId`」两处与下面第 2 条硬约束冲突，按硬约束改为容器自身不带 `scopeId`；归属只存在子节点上。
+>
+> **2026-12-17 裁决（槽位接受词表与上限，已定稿，见 `docs/design/gen2/canvas-reference-constraint-module-2026-12-17.md` §4.2 / §10-1）**：`image` **不接受** `media.video` / `media.audio`；`audio` **不接受** `media.audio`；`text` 无槽位（`text` 仅作为 `offers` 的引用源 Kind）。`Max` 参考旧项目已上线口径：`image` / `video` 不限（0），`audio` = 1，`draw` = 1（底图），`convert` 固定 1。词表唯一真源是 `node` 声明的 `Field.Ref *RefSpec` 与 `offers`（与旧项目 `open-ai-canvas-pr3/backend/internal/canvas/capability/builtin.go:36-44` 的 `AcceptedInputKinds` / `MaxInputCount` 及 `connection/policy.go:133-146` 的 mode 规则一致）。**`scope` 类槽位已禁止（2026-12-17 四次裁决）**：不开放、不列入任何 `Accept`；`frame` / `submap` 只做结构化整理，禁止作为输入/输出，`offers` 不列。**代码已同步（2026-12-17 批次 ③）**：`web/src/features/canvas/model/registry.ts` 的 `acceptsSlotKinds` 已删除，接受/提供关系改由 `node-declarations.json` v3 经 `field-declarations.ts` 的 `acceptsSlotKind` / `offeredKindOfType` 派生。
 >
 > 2026-12-15 追加裁决：**`markdown` 不做独立节点类型**（撤销同日先行加入的那一行）。`text` 的 `content`
 > 允许 Markdown 源码，Markdown 的呈现放在文本节点自己的编辑/预览里，不靠"换一个节点类型"解决；
@@ -102,6 +104,7 @@ canvas1 的教训：扁平键的翻译表（`LegacyNodeOptionKeys`）曾被当�
 2. `frame` 与 `submap` 自身**不带** `scopeId`，因此不存在嵌套。
 3. 同一个子节点不能既属于某个 `frame` 又属于某个 `submap`；两种容器也不互相归属。
 4. 违反以上任一条的写请求直接拒绝，不做自动改归属或静默丢弃。
+5. **容器只做结构化整理（2026-12-17 四次裁决）**：`frame` / `submap` **禁止作为输入/输出**，`offers` 不列、不能被引用；`scope` 类输入槽位禁止实现、不开放（单个 `node` 作为输入才是真的）。容器合法性校验（`RefScope{ContainerTarget:true}`）只服务 `scopeId` 归属字段，不产生输入槽位。详见 `canvas-reference-constraint-module-2026-12-17.md` §4.2 / §11.5-5。
 
 ## 5. 字段声明：唯一声明源
 
@@ -180,6 +183,8 @@ web/src/features/canvas/model/generated/node-declarations.json   （v2：type / 
 model/field-declarations.ts   （适配器：不再含任何 `path:` 字面量）
 ```
 
+> **2026-12-17 裁决增补（参考/关联字段约束）**：生成物升 **v3**，只增不改——字段增 `ref` 块（来自 `node.Field.Ref *RefSpec`：`kind/accept/sources/roles/max/containerTarget`），类型增 `offers`（节点作为引用源可提供的槽位 Kind）。`references`（暴露 key）→ `slots` 既是普通声明字段（`Kind=json`、`Control=none`），又带 `ref` 约束；槽位内部四字段不进本表。生成命令、字节稳定规则、陈旧检查与 `declaration-mirror` 守卫沿用本节；前端 `slotDeclarationFor/offeredKindOfType` 只读生成物。完整裁决见 `docs/design/gen2/canvas-reference-constraint-module-2026-12-17.md`。
+
 | 环节 | 规则 |
 | --- | --- |
 | 真源 | 只在 `node` 包；`container` 取自 `containerTypes`，前端不靠"没有 `scopeId`"反推 |
@@ -195,7 +200,7 @@ model/field-declarations.ts   （适配器：不再含任何 `path:` 字面量�
 
 1. `node` 声明表加一张表（容器同时进 `containerTypes`，且表里不带 `scopeId`）；
 2. 跑生成命令，提交 `node-declarations.json`；
-3. 前端 `registry.ts` 加描述项（图标、默认尺寸、`createFields`、`acceptsSlotKinds`——**UI 策略不进声明**）；
+3. 前端 `registry.ts` 加描述项（图标、默认尺寸、`createFields`、`acceptsSlotKinds`——**UI 策略不进声明**；**2026-12-17 裁决：`acceptsSlotKinds` 属领域合同，已收回 `node` 声明 / 生成物 v3 的 `ref` 块，registry 只留纯 UI 策略**，见 `docs/design/gen2/canvas-reference-constraint-module-2026-12-17.md` §6）；
 4. `ui/nodes/<type>-node.tsx` 加内容体，`node-body.tsx` 加一行分派；
 5. 文案 + 验收（`go test ./node ./write ./view ./read ./internal/archguard .`、`bun run typecheck/test/guard/build`）。
 

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { mapTransportError } from '../api/http-transport'
 import type { CanvasSessionPorts } from '../model/ports'
-import { loadVisualEdges } from '../model/projection'
 import { useCanvasStore } from '../model/store'
 
 /**
@@ -52,20 +51,6 @@ export function useCanvasSession(
 
     return () => controller.abort()
   }, [canvasId, ports, attempt])
-
-  useEffect(() => {
-    let alive = true
-    void loadVisualEdges(ports.projection, ports.accountScope, canvasId)
-      .then((edges) => {
-        if (alive) useCanvasStore.getState().setVisualEdges(edges)
-      })
-      .catch(() => {
-        // 视觉边是本地投影，读失败不影响画布主链路。
-      })
-    return () => {
-      alive = false
-    }
-  }, [canvasId, ports])
 
   return { retry }
 }

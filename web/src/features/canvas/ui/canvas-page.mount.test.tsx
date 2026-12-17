@@ -51,9 +51,6 @@ function stubPorts() {
               slots: {},
             },
           ],
-          // 带一条派生边：`selectEdges` 会构造新元素对象，
-          // useShallow 对此无能为力 —— 这正是第二处无限重渲染的来源。
-          edges: [{ from: 'n1', to: 'n1', labels: ['ref1'] }],
         }
       },
       async apply() {
@@ -67,12 +64,6 @@ function stubPorts() {
       },
     },
     clock: { now: () => Date.now(), newOpId: () => 'op-test' },
-    projection: {
-      async load() {
-        return []
-      },
-      async save() {},
-    },
     files: {
       async save() {},
     },

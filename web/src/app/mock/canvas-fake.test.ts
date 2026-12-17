@@ -10,7 +10,6 @@ function command(overrides: Partial<Command>): Command {
     creates: [],
     deletes: [],
     fieldWrites: [],
-    slots: [],
     ...overrides,
   }
 }

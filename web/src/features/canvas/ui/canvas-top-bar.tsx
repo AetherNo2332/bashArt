@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Check, Coins, Menu, Search, Share2, Wifi, WifiOff } from 'lucide-react'
+import { Check, Coins, Menu, PanelsLeftBottom, Search, Share2, Wifi, WifiOff, Workflow } from 'lucide-react'
 import type { MessageKey } from '@/i18n'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
@@ -150,21 +150,29 @@ export function CanvasTopBar(props: {
           </span>
         </div>
 
-        {/* 中簇：视图胶囊 */}
+        {/* 中簇：视图切换胶囊（对齐老 .canvas-topbar-view-switch：浮簇玻璃轨道 + 32px 圆形图标按钮，当前视图反色实心圆） */}
         <nav
-          className="pointer-events-auto hidden items-center gap-1 rounded-full bg-sunken p-1 xl:flex"
+          className="surface-topbar-cluster pointer-events-auto hidden items-center gap-1 rounded-full p-1 xl:flex"
           aria-label={t('canvas.topbar.tabs')}
         >
-          <span className="rounded-full bg-raised px-3 py-1 text-label font-medium text-fg shadow-xs">
-            {t('canvas.topbar.tabs.canvas')}
-          </span>
+          <Tooltip label={t('canvas.topbar.tabs.canvas')}>
+            <button
+              type="button"
+              aria-label={t('canvas.topbar.tabs.canvas')}
+              aria-pressed="true"
+              className="grid size-8 place-items-center rounded-full border-0 bg-canvas-view-switch-active-bg p-0 text-canvas-view-switch-active-fg shadow-canvas-view-switch-active outline-none transition-colors duration-[var(--motion-dur-fast)] ease-out-soft focus-visible:ring-2 focus-visible:ring-focus [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]"
+            >
+              <Workflow aria-hidden />
+            </button>
+          </Tooltip>
           <Tooltip label={t('canvas.panel.gap.assets')}>
             <button
               type="button"
               disabled
-              className="rounded-full px-3 py-1 text-label text-muted disabled:cursor-not-allowed disabled:bg-control-surface-disabled"
+              aria-label={t('canvas.topbar.tabs.assets')}
+              className="grid size-8 place-items-center rounded-full border-0 bg-transparent p-0 text-node-muted outline-none transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-canvas-toolbar-item-hover hover:text-node-text disabled:cursor-not-allowed disabled:bg-transparent disabled:text-faint disabled:hover:text-faint focus-visible:ring-2 focus-visible:ring-focus [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]"
             >
-              {t('canvas.topbar.tabs.assets')}
+              <PanelsLeftBottom aria-hidden />
             </button>
           </Tooltip>
         </nav>

@@ -9,25 +9,16 @@ import { HttpError, requestJson, type FetchLike } from './http'
  * `features/canvas/api/http-transport.ts`。外协后端若改名/改路径，只改本文件。
  */
 
-const fieldValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()])
-
-const fieldRecordSchema = z.record(z.string(), fieldValueSchema)
-
-const slotSourceSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('node'), nodeId: z.string() }).passthrough(),
-  z.object({ type: z.literal('asset'), assetId: z.string(), assetVersion: z.number() }).passthrough(),
-  z.object({ type: z.literal('literal'), literal: z.string() }).passthrough(),
-  z.object({ type: z.literal('empty') }).passthrough(),
+const fieldValueSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.null(),
+  z.record(z.string(), z.unknown()),
+  z.array(z.unknown()),
 ])
 
-const slotSchema = z
-  .object({
-    kind: z.string(),
-    label: z.string().optional(),
-    role: z.string().optional(),
-    source: slotSourceSchema,
-  })
-  .passthrough()
+const fieldRecordSchema = z.record(z.string(), fieldValueSchema)
 
 export const wireNodeSchema = z
   .object({
@@ -38,7 +29,6 @@ export const wireNodeSchema = z
     fields: fieldRecordSchema.optional(),
     settings: fieldRecordSchema.optional(),
     runtime: z.record(z.string(), z.unknown()).optional(),
-    slots: z.record(z.string(), slotSchema).optional(),
   })
   .passthrough()
 
@@ -85,7 +75,6 @@ export const wireCommandSchema = z
       .optional(),
     deletes: z.array(z.string()).optional(),
     fieldWrites: z.array(wireFieldWriteSchema).optional(),
-    slots: z.array(z.unknown()).optional(),
   })
   .passthrough()
 
@@ -109,7 +98,6 @@ export const wireChangeOpSchema = z
     fields: fieldRecordSchema.optional(),
     settings: fieldRecordSchema.optional(),
     runtime: z.record(z.string(), z.unknown()).optional(),
-    slots: z.record(z.string(), slotSchema).optional(),
     notice: z.string().optional(),
   })
   .passthrough()

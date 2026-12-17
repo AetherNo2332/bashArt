@@ -1,4 +1,4 @@
-import { applyChangeOps, type CanvasDocument } from './document'
+import { applyChangeOps, documentFromView, type CanvasDocument } from './document'
 import type { CanvasView, ChangeBatch, Cursor } from './types'
 
 /**
@@ -44,11 +44,7 @@ export function emptyInstallState(document: CanvasDocument): InstallState {
 }
 
 export function installSnapshot(state: InstallState, view: CanvasView): InstallState {
-  const document: CanvasDocument = {
-    canvasId: view.canvasId,
-    revision: view.revision,
-    nodes: Object.fromEntries(view.nodes.map((node) => [node.id, node])),
-  }
+  const document = documentFromView(view)
   return {
     document,
     lastRevision: view.revision,

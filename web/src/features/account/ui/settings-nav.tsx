@@ -69,7 +69,7 @@ export function SettingsNav(props: {
                     'flex h-9 items-center rounded-md px-3 text-ui text-muted',
                     'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
                     'hover:bg-line-subtle hover:text-fg',
-                    item === section && 'bg-control-selected-bg text-fg',
+                    item === section && 'bg-control-selected-bg text-control-selected-fg',
                   )}
                 >
                   {t(SECTION_LABELS[item])}

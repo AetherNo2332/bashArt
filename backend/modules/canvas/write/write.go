@@ -18,6 +18,7 @@ import (
 
 	"bashart/backend/foundation/identity"
 	"bashart/backend/modules/canvas/api"
+	"bashart/backend/modules/canvas/constraint"
 	"bashart/backend/modules/canvas/node"
 )
 
@@ -193,18 +194,25 @@ func plan(snap api.Snapshot, cmd api.Command, body string) (api.Tx, api.Change, 
 			"结构操作基线失效：命令基线 %d，画布当前 %d", cmd.BaseRevision, snap.Canvas.Revision)
 	}
 
-	var txNodes []api.NodeWrite
-	var mutations []api.FieldMutation
-	var changes []api.ChangeOp
-	var conflicts []api.Conflict
+	type validCreate struct {
+		id     string
+		typ    string
+		fields map[string]json.RawMessage
+	}
+	type validWrite struct {
+		fw       api.FieldWrite
+		nodeType string
+	}
 
-	// 1) 新建节点：id 由服务端分配，初始字段按声明校验后直接落行。
+	var creates []validCreate
+	var writes []validWrite
+
+	// 1) 静态校验 + 服务端分配 id；初始字段按声明校验（存在性 / 面归属 / 类型）。
 	for _, c := range cmd.Creates {
 		id, err := newNodeID()
 		if err != nil {
 			return api.Tx{}, api.Change{}, err
 		}
-		op := api.ChangeOp{Seq: rev, Type: api.ChangeNodeUpsert, NodeID: id, NodeType: c.Type, Fields: map[string]json.RawMessage{}}
 		for _, key := range sortedKeys(c.Fields) {
 			f, ok := node.FieldOf(c.Type, key)
 			if !ok {
@@ -216,30 +224,11 @@ func plan(snap api.Snapshot, cmd api.Command, body string) (api.Tx, api.Change, 
 			if err := f.Validate(c.Fields[key]); err != nil {
 				return api.Tx{}, api.Change{}, invalid("%s", err.Error())
 			}
-			if f.Key == node.KeyScopeID {
-				target, err := scopeTarget(c.Fields[key])
-				if err != nil {
-					return api.Tx{}, api.Change{}, err
-				}
-				if err := checkScope(c.Type, target, nodes); err != nil {
-					return api.Tx{}, api.Change{}, err
-				}
-			}
-			mutations = append(mutations, api.FieldMutation{NodeID: id, Path: f.Path, Value: c.Fields[key], Version: rev})
-			op.Fields[key] = c.Fields[key]
 		}
-		txNodes = append(txNodes, api.NodeWrite{ID: id, Type: c.Type, Version: 1})
-		changes = append(changes, op)
+		creates = append(creates, validCreate{id: id, typ: c.Type, fields: c.Fields})
 	}
 
-	// 2) 字段写入：LWW 覆盖，不因 baseVersion 不符被拒；被覆盖方收到事后通知。
-	type nodeMutation struct {
-		nodeType string
-		fields   map[string]json.RawMessage
-		unset    []string
-	}
-	var order []string
-	perNode := map[string]*nodeMutation{}
+	// 2) 字段写入静态校验（存在性 / 面归属 / 类型）；LWW 覆盖与 superseded 通知在组装阶段算。
 	for _, fw := range cmd.FieldWrites {
 		n, ok := nodes[fw.NodeID]
 		if !ok {
@@ -265,18 +254,59 @@ func plan(snap api.Snapshot, cmd api.Command, body string) (api.Tx, api.Change, 
 			if err := f.Validate(fw.Value); err != nil {
 				return api.Tx{}, api.Change{}, invalid("%s", err.Error())
 			}
-			if f.Key == node.KeyScopeID {
-				target, err := scopeTarget(fw.Value)
-				if err != nil {
-					return api.Tx{}, api.Change{}, err
-				}
-				if err := checkScope(n.Type, target, nodes); err != nil {
-					return api.Tx{}, api.Change{}, err
-				}
-			}
 		}
+		writes = append(writes, validWrite{fw: fw, nodeType: n.Type})
+	}
+
+	// 3) 约束引擎：按「快照 + 本命令写后态」批量求值参考/关联不变量；
+	//    违规整条命令拒绝、不落库。声明合同类返回 invalid_command，图/归属类返回 conflict。
+	pending := make([]constraint.Pending, 0, len(creates)+len(writes))
+	for _, c := range creates {
+		for _, key := range sortedKeys(c.fields) {
+			pending = append(pending, constraint.Pending{
+				NodeID: c.id, Type: c.typ, Key: key, Op: api.FieldOpSet, Value: c.fields[key],
+			})
+		}
+	}
+	for _, w := range writes {
+		pending = append(pending, constraint.Pending{
+			NodeID: w.fw.NodeID, Type: w.nodeType, Key: w.fw.Path, Op: w.fw.Op, Value: w.fw.Value,
+		})
+	}
+	if violations := constraint.Check(constraint.Env{Nodes: nodes, Fields: rows}, pending); len(violations) > 0 {
+		return api.Tx{}, api.Change{}, violationsError(violations)
+	}
+
+	var txNodes []api.NodeWrite
+	var mutations []api.FieldMutation
+	var changes []api.ChangeOp
+	var conflicts []api.Conflict
+
+	// 4) 组装新建节点的事务与变更通知。
+	for _, c := range creates {
+		op := api.ChangeOp{Seq: rev, Type: api.ChangeNodeUpsert, NodeID: c.id, NodeType: c.typ, Fields: map[string]json.RawMessage{}}
+		for _, key := range sortedKeys(c.fields) {
+			f, _ := node.FieldOf(c.typ, key)
+			mutations = append(mutations, api.FieldMutation{NodeID: c.id, Path: f.Path, Value: c.fields[key], Version: rev})
+			op.Fields[key] = c.fields[key]
+		}
+		txNodes = append(txNodes, api.NodeWrite{ID: c.id, Type: c.typ, Version: 1})
+		changes = append(changes, op)
+	}
+
+	// 5) 组装字段写入事务与变更通知：LWW 覆盖，不因 baseVersion 不符被拒；被覆盖方收到事后通知。
+	type nodeMutation struct {
+		nodeType string
+		fields   map[string]json.RawMessage
+		unset    []string
+	}
+	var order []string
+	perNode := map[string]*nodeMutation{}
+	for _, w := range writes {
+		fw := w.fw
+		decl, _ := node.FieldOf(w.nodeType, fw.Path)
 		// superseded 只在两边都有基线时通知（BaseVersion=0 表示客户端未跟踪，不制造噪音）。
-		if row, ok := rows[fw.NodeID][f.Path]; ok && fw.BaseVersion > 0 && row.Version > fw.BaseVersion {
+		if row, ok := rows[fw.NodeID][decl.Path]; ok && fw.BaseVersion > 0 && row.Version > fw.BaseVersion {
 			conflicts = append(conflicts, api.Conflict{
 				Type:              api.ConflictSuperseded,
 				NodeID:            fw.NodeID,
@@ -287,7 +317,7 @@ func plan(snap api.Snapshot, cmd api.Command, body string) (api.Tx, api.Change, 
 		}
 		nm := perNode[fw.NodeID]
 		if nm == nil {
-			nm = &nodeMutation{nodeType: n.Type, fields: map[string]json.RawMessage{}}
+			nm = &nodeMutation{nodeType: w.nodeType, fields: map[string]json.RawMessage{}}
 			perNode[fw.NodeID] = nm
 			order = append(order, fw.NodeID)
 		}
@@ -296,7 +326,7 @@ func plan(snap api.Snapshot, cmd api.Command, body string) (api.Tx, api.Change, 
 		} else {
 			nm.fields[fw.Path] = fw.Value
 		}
-		mutations = append(mutations, api.FieldMutation{NodeID: fw.NodeID, Path: f.Path, Unset: fw.Op.IsUnset(), Value: fw.Value, Version: rev})
+		mutations = append(mutations, api.FieldMutation{NodeID: fw.NodeID, Path: decl.Path, Unset: fw.Op.IsUnset(), Value: fw.Value, Version: rev})
 	}
 	for _, id := range order {
 		nm := perNode[id]
@@ -363,43 +393,24 @@ func plan(snap api.Snapshot, cmd api.Command, body string) (api.Tx, api.Change, 
 	return tx, change, nil
 }
 
-// checkScope 实现 frame / submap 的归属硬规则：容器自身不带 scopeId、
-// scopeId 只能指向未删除的容器、不能指向普通节点（不嵌套、不互属）。
-func checkScope(selfType, targetID string, nodes map[string]api.NodeRecord) error {
-	if node.IsContainer(selfType) {
-		return scopeConflict(selfType, "容器 %s 自身不得携带 scopeId（frame / submap 互斥且不嵌套）", selfType)
+// violationsError 把引擎违规汇总成分类错误：含任一 conflict 类违规即归 conflict，
+// 其余按 invalid_command；冲突明细原样挂到错误上。
+func violationsError(violations []constraint.Violation) *api.Error {
+	var conflicts []api.Conflict
+	reason := api.ReasonInvalidCommand
+	for _, v := range violations {
+		if v.Reason == api.ReasonConflict {
+			reason = api.ReasonConflict
+		}
+		if v.Conflict != nil {
+			conflicts = append(conflicts, *v.Conflict)
+		}
 	}
-	if targetID == "" {
-		return scopeConflict(selfType, "scopeId 不能是空节点 id")
+	msg := violations[0].Msg
+	if len(violations) > 1 {
+		msg = fmt.Sprintf("%d 条约束违规：%s", len(violations), msg)
 	}
-	target, ok := nodes[targetID]
-	if !ok {
-		return scopeConflict(selfType, "scopeId 指向的节点 %s 不存在", targetID)
-	}
-	if target.Deleted {
-		return scopeConflict(selfType, "scopeId 指向的节点 %s 已删除", targetID)
-	}
-	if !node.IsContainer(target.Type) {
-		return scopeConflict(selfType, "scopeId 只能指向 frame / submap，%s 是 %s", targetID, target.Type)
-	}
-	return nil
-}
-
-func scopeConflict(nodeID, format string, args ...any) *api.Error {
-	return api.NewError(api.ReasonConflict, format, args...).WithConflicts([]api.Conflict{{
-		Type:   api.ConflictScope,
-		NodeID: nodeID,
-		Path:   node.KeyScopeID,
-	}})
-}
-
-// scopeTarget 从字段值取节点 id。值已被声明校验为字符串，这里只做安全解包。
-func scopeTarget(v json.RawMessage) (string, error) {
-	var s string
-	if err := json.Unmarshal(v, &s); err != nil {
-		return "", invalid("scopeId 必须是节点 id 字符串: %v", err)
-	}
-	return s, nil
+	return api.NewError(reason, "%s", msg).WithConflicts(conflicts)
 }
 
 func (a *Applier) authorize(ctx context.Context, p api.Principal, canvasID string) error {

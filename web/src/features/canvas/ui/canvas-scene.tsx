@@ -111,7 +111,6 @@ export const CanvasScene = memo(function CanvasScene(props: {
         edgeIds={sceneWindow.edgeIds}
         draftSourceNodeId={connection.draftSourceNodeId}
         draftTargetNodeId={connection.draftTargetNodeId}
-        onSelectEdge={connection.selectEdge}
       />
       <NodeLayer
         nodes={nodes}
