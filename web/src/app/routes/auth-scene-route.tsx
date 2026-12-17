@@ -1,5 +1,6 @@
 import { Suspense } from 'react'
 import { useParams } from 'react-router-dom'
+import { RouteLoadingFallback } from '../layout/route-loading-fallback'
 import {
   ForgotPasswordPage,
   LoginPage,
@@ -7,21 +8,11 @@ import {
   ShareCanvasScene,
 } from './route-modules'
 
-/** auth-scene 场景路由：只经 `@/app/auth-scene` 门面懒加载，深链只拉当前路由。 */
-function RouteFallback() {
-  return (
-    <div
-      className="grid h-dvh place-items-center bg-app text-caption text-muted"
-      aria-busy="true"
-    >
-      <span className="font-mono">auth</span>
-    </div>
-  )
-}
+/** auth-scene 场景路由：只经 `@/app/auth-scene` 门面懒加载，深链只拉当前路由。独立场景整屏覆盖。 */
 
 export function LoginRoute() {
   return (
-    <Suspense fallback={<RouteFallback />}>
+    <Suspense fallback={<RouteLoadingFallback variant="page" />}>
       <LoginPage />
     </Suspense>
   )
@@ -29,7 +20,7 @@ export function LoginRoute() {
 
 export function RegisterRoute() {
   return (
-    <Suspense fallback={<RouteFallback />}>
+    <Suspense fallback={<RouteLoadingFallback variant="page" />}>
       <RegisterPage />
     </Suspense>
   )
@@ -37,7 +28,7 @@ export function RegisterRoute() {
 
 export function ForgotPasswordRoute() {
   return (
-    <Suspense fallback={<RouteFallback />}>
+    <Suspense fallback={<RouteLoadingFallback variant="page" />}>
       <ForgotPasswordPage />
     </Suspense>
   )
@@ -46,7 +37,7 @@ export function ForgotPasswordRoute() {
 export function ShareCanvasRoute() {
   const params = useParams<{ token: string }>()
   return (
-    <Suspense fallback={<RouteFallback />}>
+    <Suspense fallback={<RouteLoadingFallback variant="page" />}>
       <ShareCanvasScene token={params.token ?? ''} />
     </Suspense>
   )

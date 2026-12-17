@@ -23,7 +23,7 @@ export function auditIndexHtml(html) {
   if (!/<style[\s>]/.test(html)) {
     problems.push('缺少内联 <style>（关键 CSS）')
   }
-  if (!/\.boot-shell/.test(html)) {
+  if (!/\.boot-shell|class=["'][^"']*\bboot-shell\b/.test(html)) {
     problems.push('缺少 .boot-shell 引导壳')
   }
   if (!/\.boot-hairline/.test(html)) {
@@ -35,8 +35,36 @@ export function auditIndexHtml(html) {
     problems.push('缺少 <script type="module" src="/src/main.tsx">')
   }
 
+  // 启动壳 / 失败恢复契约（docs §10.1 / §4）：
+  for (const [token, label] of BOOT_RECOVERY_CONTRACT) {
+    if (!html.includes(token)) problems.push(`启动壳契约缺失：${label}`)
+  }
+  if (!/var\s+SLOW_MS\s*=\s*20000\b/.test(html)) {
+    problems.push('启动壳契约缺失：20s 慢提示阈值（SLOW_MS = 20000）')
+  }
+
   return problems
 }
+
+/**
+ * 启动恢复契约（index.html 必须包含的标记 / 事件 / 时钟变量）：
+ * - `#boot-recovery` 覆盖层与文案、重试按钮；
+ * - 入口模块脚本 404/410 版本比对（HEAD + 当前 HTML 比对入口 src）与一次性重载参数；
+ * - 与 app 内 loader 共用的 `performance.now()` 时钟变量；
+ * - main.tsx 启动失败时派发的事件名。
+ */
+export const BOOT_RECOVERY_CONTRACT = [
+  ['data-boot-recovery', '#boot-recovery 覆盖层标记'],
+  ['data-boot-message', '启动文案节点'],
+  ['data-boot-retry', '启动失败重试按钮'],
+  ['--boot-signal-clock', '启动信号时钟变量'],
+  ['performance.now()', 'performance.now() 时钟来源'],
+  ['bashcanvas:boot-failed', '启动失败事件名'],
+  ['bashcanvas.chunk-recovery', '防循环恢复记录键'],
+  ["RECOVERY_PARAM = 'recovered'", '一次性重载参数'],
+  ['HEAD', '入口版本探测方法'],
+  ['DOMParser', '入口版本比对解析器'],
+]
 
 /** 提取每个 `@font-face { ... }` 块的声明文本（供审计与测试复用）。 */
 export function listFontFaceBlocks(css) {

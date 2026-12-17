@@ -1,9 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { createBrowserDevicePorts } from '@/foundation/device/browser-device'
 import { DeviceProvider } from '@/shared/device/device-context'
 import { TooltipProvider } from '@/shared/ui/tooltip'
 import { CanvasSessionProvider } from './canvas-session'
+import { createAppQueryClient } from './query-client'
 import { ThemeProvider } from './theme-provider'
 
 /**
@@ -12,17 +13,9 @@ import { ThemeProvider } from './theme-provider'
  * 设备端口由 app 装配层注入唯一浏览器适配器；feature hook 只经 `useDevice()` 取轴，
  * 测试换 `DeviceProvider` 为 fake 即可伪造，不做 prop drilling / 全局 mock。
  * Tooltip 只在这里挂一次：业务组件与 shared 组件都不自建 Provider（守卫 G14 的同类纪律）。
- * 服务端态归 Query（key 带 user scope），画布会话镜像由 canvas 域自持。
+ * 服务端态归 Query（key 必须带 user scope；默认值见 `./query-client`），画布会话镜像由 canvas 域自持。
  */
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      staleTime: 30_000,
-      refetchOnWindowFocus: false,
-    },
-  },
-})
+const queryClient = createAppQueryClient()
 
 /** 浏览器设备端口实例：只装配一次，引用稳定（feature hook 的 effect 依赖它）。 */
 const browserDevicePorts = createBrowserDevicePorts()

@@ -64,4 +64,18 @@ describe('设计系统 token 审计', () => {
       'undeclared runtime css var --vp-ghost',
     ])
   })
+
+  test('G15b 加载会话时钟：--loader-clock / --loader-elapsed / --boot-signal-clock 已登记，近似名仍报红', () => {
+    expect(undeclaredRuntimeVars("transform: translateX(calc(-1 * var(--loader-clock, 0ms)));")).toEqual([])
+    expect(undeclaredRuntimeVars("animation-delay: calc(120ms - var(--loader-elapsed, 0ms));")).toEqual([])
+    expect(undeclaredRuntimeVars("root.style.setProperty('--boot-signal-clock', t + 'ms')")).toEqual([])
+    // 设计 token（--loader-z / --loader-dur）不属 G15b 运行时变量命名空间，不在此报红。
+    expect(undeclaredRuntimeVars('color: var(--loader-z);')).toEqual([])
+    expect(undeclaredRuntimeVars('right: var(--loader-clock-ghost, 0ms);')).toEqual([
+      'undeclared runtime css var --loader-clock-ghost',
+    ])
+    expect(undeclaredRuntimeVars("el.style.setProperty('--boot-signal-clock-drift', '1')")).toEqual([
+      'undeclared runtime css var --boot-signal-clock-drift',
+    ])
+  })
 })

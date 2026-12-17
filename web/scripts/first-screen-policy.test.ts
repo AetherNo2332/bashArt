@@ -88,6 +88,25 @@ describe('首屏静态策略：负例写错就红', () => {
     expect(problems.length).toBe(1)
     expect(problems[0]).toContain('app/')
   })
+
+  test('启动壳缺任一恢复契约（覆盖层 / 20s 阈值 / 事件名 / 版本比对）都报红', () => {
+    const base = readFileSync(join(webRoot, 'index.html'), 'utf8')
+    expect(auditIndexHtml(base)).toEqual([])
+    const cases: Array<[string, string, string]> = [
+      ['data-boot-recovery', 'data-x', '#boot-recovery 覆盖层标记'],
+      ['data-boot-message', 'data-x', '启动文案节点'],
+      ['data-boot-retry', 'data-x', '启动失败重试按钮'],
+      ['--boot-signal-clock', '--x', '启动信号时钟变量'],
+      ['var SLOW_MS = 20000', 'var SLOW_MS = 5000', '20s 慢提示阈值'],
+      ['bashcanvas:boot-failed', 'bashcanvas:x', '启动失败事件名'],
+      ['bashcanvas.chunk-recovery', 'x', '防循环恢复记录键'],
+      ["RECOVERY_PARAM = 'recovered'", "RECOVERY_PARAM = 'x'", '一次性重载参数'],
+    ]
+    for (const [from, to, expected] of cases) {
+      const html = base.replaceAll(from, to)
+      expect(auditIndexHtml(html).some((p) => p.includes(expected))).toBe(true)
+    }
+  })
 })
 
 describe('首屏静态策略：合法样例删掉即绿', () => {

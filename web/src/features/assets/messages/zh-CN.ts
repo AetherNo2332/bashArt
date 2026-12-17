@@ -8,12 +8,14 @@ const messages = {
   'assets.common.close': '关闭',
   'assets.common.retry': '重试',
   'assets.common.loading': '加载中…',
+  'assets.error.loadFailed': '素材列表读取失败',
 
   'assets.page.title': '素材库',
   'assets.page.subtitle': '图片、视频、音频、文本、模型与角色素材',
 
   'assets.storage.usage': '已用 {used} / {granted}',
   'assets.storage.unknown': '配额未知',
+  'assets.storage.counting': '正在统计容量…',
   'assets.storage.overLimit': '存储已超限',
   'assets.storage.graceExpired': '宽限期已过，写入已被拒绝',
   'assets.storage.expand': '扩容',

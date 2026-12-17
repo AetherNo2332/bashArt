@@ -40,6 +40,10 @@ const messages = {
   'drama.list.pipeline.step5.title': '成片合成',
   'drama.list.pipeline.step5.desc': '汇总剧集成片，审阅与导出。',
   'drama.list.unavailable': '作品数据服务尚未接入，现为预览外壳。',
+  'drama.list.loading': '正在读取作品…',
+  'drama.list.loadFailed': '作品列表读取失败',
+  'drama.list.retry': '重试',
+  'drama.list.stale': '正在显示上次缓存的列表',
 
   'drama.create.title': '新建短剧',
   'drama.create.draftTitle': '编辑草稿',

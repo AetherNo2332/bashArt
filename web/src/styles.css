@@ -71,6 +71,12 @@
   --z-overlay: 100;
   --z-modal: 110;
   --z-toast: 500;
+  /* 全屏加载覆盖层（identity 恢复门 / 独立场景页 fallback）：压在浮层之上、toast 之下。 */
+  --loader-z: 490;
+
+  /* --- 加载信号（index.html 启动壳与 app 内 loader 共用同一节奏）--- */
+  --loader-dur: 1500ms;
+  --loader-ease: cubic-bezier(0.35, 0.05, 0.65, 0.95);
 
   /* --- 动效：时长与缓动（motion 与 CSS 共用同一组数值）--- */
   --motion-dur-instant: 100ms;
@@ -708,5 +714,170 @@ select {
 @media (hover: none) {
   .agent-message-actions {
     opacity: 1;
+  }
+}
+
+/* =============================================================================
+   加载态：全屏加载器 / 路由内容区 fallback / 统一信号条（docs §10.1）
+   - 信号条与 index.html 启动壳 .boot-hairline 同尺寸（112×2）、同时长/缓动/关键帧；
+     --loader-clock 与 --boot-signal-clock 同为 performance.now()，负延迟对齐扫光相位。
+   - 入场动画延迟 calc(120ms - var(--loader-elapsed)) + both：400ms 会话窗口内换状态不重播。
+   - 降级：prefers-reduced-motion 下停扫光，改呼吸条 / 静态条。
+   ============================================================================= */
+@keyframes loading-signal-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+@keyframes loading-signal-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes loader-copy-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.loading-signal {
+  position: relative;
+  display: block;
+  width: 112px;
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bc-fg) 10%, transparent);
+}
+
+.loading-signal > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, var(--bc-fg), transparent);
+  transform: translateX(-100%);
+  animation: loading-signal-sweep var(--loader-dur) var(--loader-ease)
+    calc(-1 * var(--loader-clock, 0ms)) infinite;
+}
+
+.full-screen-loader {
+  position: fixed;
+  inset: 0;
+  z-index: var(--loader-z);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  padding-inline: var(--space-6);
+  overflow: hidden;
+  background: var(--bc-bg);
+  color: var(--bc-fg);
+  text-align: center;
+}
+
+.full-screen-loader-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  animation: loader-copy-enter 0.56s var(--motion-ease-out)
+    calc(120ms - var(--loader-elapsed, 0ms)) both;
+}
+
+.full-screen-loader-copy strong {
+  font-size: var(--fs-body);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.full-screen-loader-copy span {
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+  color: var(--bc-fg-muted);
+}
+
+.startup-error-retry {
+  min-height: 32px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--bc-line);
+  border-radius: var(--r-md);
+  background: var(--bc-surface);
+  color: var(--bc-fg);
+  font-size: var(--fs-ui);
+  cursor: pointer;
+}
+
+.startup-error-retry:hover {
+  background: var(--bc-sunken);
+}
+
+/* 路由内容区 fallback：绝对定位在 <main> / 画布壳 / 独立场景页里，不遮 AppShell 侧栏。 */
+.route-loading-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--bc-bg);
+  color: var(--bc-fg);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-dur-instant) var(--motion-ease-out);
+}
+
+.route-loading-fallback.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.route-loading-fallback-page {
+  position: fixed;
+  z-index: var(--loader-z);
+}
+
+.route-loading-fallback-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--fs-caption);
+  color: var(--bc-fg-muted);
+  animation: loader-copy-enter 0.56s var(--motion-ease-out)
+    calc(120ms - var(--loader-elapsed, 0ms)) both;
+}
+
+.route-loading-fallback-signal {
+  width: 64px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-signal > i,
+  .boot-hairline::after {
+    animation: none !important;
+    transform: none !important;
+    width: 100% !important;
+  }
+
+  .loading-signal {
+    animation: loading-signal-breathe 1.5s ease-in-out infinite !important;
+  }
+
+  .full-screen-loader-copy,
+  .route-loading-fallback-content {
+    animation: none !important;
   }
 }

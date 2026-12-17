@@ -218,3 +218,75 @@ T4  首屏信号之后：
 - `node scripts/guard.mjs`：exit 0，`[guard] 通过（741 文件）`（施工前 733）；触达文件在报告（违规 / 警告 / observe）中零命中，既有 feature 的 advisory 观测未新增。
 - 字体（§9.2）：维持系统栈，未新增字体二进制；`first-screen-policy.test.ts` 锁住「无 Google Fonts 域 / `@font-face` 必本地自托管 + `font-display: swap`」。缓存口径（§9.4）：仓库无部署配置，按 AGENTS.md §7.6 不写厂商文件，仅口径落档。
 - 浏览器 Performance/Network 现场取证未做（§5 / §10，本轮为静态核验）。
+
+---
+
+## 10. 外部实践评审：影策（yingce.tv）加载拆解的采纳边界（2026-12-17）
+
+> 证据来源：`docs/design/gen2/yingce-loading-teardown-2026-12-17.md`（2026-12-17 真实浏览器登录态 + 静态层取证）。
+> 本节只记录逐项采纳边界、与 `AGENTS.md` §1 / §7 的冲突项、拒绝项与落点；现场单次数值（单次采样、Resource Timing 250 条上限）不作基线。
+
+### 10.1 采纳项（按收益 / 成本，全部为结构 / 体验类低成本项）
+
+| 项 | 影策做法（证据见拆解报告 §4 / §5） | 新项目落地形态 | 落点 |
+| --- | --- | --- | --- |
+| 启动信号相位对齐 | HTML 壳 `#root:empty::before` 发丝条与全屏 loader `.loading-signal` 同尺寸（112×2 px）/ 同 1.5 s 扫光 / 同缓动，负延迟 = `−1 × performance.now()` 时钟；React 接管时扫光原地继续 | `index.html` 启动壳 `.boot-hairline` 与 `styles.css` `.loading-signal` 同为 112×2 px、1.5 s `cubic-bezier(.35,.05,.65,.95)`、`translateX(-100% → 250%)`；壳内联脚本写 `--boot-signal-clock`，loader 挂载时写 `--loader-clock`，同一 `performance.now()` 时钟，负延迟对齐相位 | `web/index.html`、`web/src/styles.css`、`web/src/app/layout/loader-clock.ts` |
+| 400 ms 会话连续动画 | `Rre()`：400 ms 窗口内连续挂载的 loader 视为同一会话，`--loader-elapsed` 累计；入场动画延迟 `calc(40/120 ms − elapsed)` + `fill-mode: both` → 跨状态切换不重播；`prefers-reduced-motion` 降级为静态 / 呼吸 | `createLoaderClock`：`read()` 计算 `--loader-clock` / `--loader-elapsed`（间隔 > 400 ms 才开新会话），`enter()/leave()` 维护活跃数；`FullScreenLoader` 与 `RouteLoadingFallback` 内容入场动画 `calc(120 ms − var(--loader-elapsed, 0ms))` + `both`；纯 CSS 动画，无 JS 帧循环；降级为呼吸条 / 静态条（`styles.css` 与 `index.html` 各自 reduced-motion 规则） | `web/src/app/layout/loader-clock.ts`、`full-screen-loader.tsx`、`route-loading-fallback.tsx`、`web/src/styles.css` |
+| 启动 / 入口失败恢复链 | 静态壳 20 s 慢提示、离线 / 失败文案 + 重试；入口脚本 404/410 时 HEAD 探测 + 重取当前 HTML 比对入口 `src`，变了才带一次性标记重载；error boundary 分类 + 重试 / 重新加载页面 | `index.html` `#boot-recovery` 覆盖层：`正在打开创作空间` → 20 s `加载较慢，仍在继续…`；`offline / online` 切 `网络连接中断，请检查连接。` 并显示重试；入口模块脚本 error → HEAD 探测 404/410 → 取当前 HTML 用 `DOMParser` 比对 `script[type=module][src]` → 变了才 `location.replace(?recovered=1)`；**保留双重防循环**：sessionStorage 按资源记名 + `recovered=1` 参数，任一命中不再自动重载，只显示失败与重试；其它 script / link / img 仍走一次性重载；`RouteError` 按离线 / 资源加载失败（404/410、chunk 失败文案）/ 通用错误分类给「重试 / 重新加载页面 / 返回首页」；`BootErrorBoundary` 兜底渲染失败 | `web/index.html`、`web/src/app/boot-recovery.ts`、`web/src/main.tsx`、`web/src/app/pages/errors.tsx`、`web/src/app/boot-error-boundary.tsx`、`web/src/app/app.tsx` |
+| 140 ms 延迟的内容区路由 fallback | `.workspace-route-loader` 挂载 140 ms 后才 `is-visible`；`position:absolute; inset:0` 只覆盖右侧内容区，不遮侧栏 | `RouteLoadingFallback`：挂载先渲染透明空占位（`opacity:0`，无文案、无 `aria-label`），140 ms 后才显示「正在打开页面」+ 信号条；绝对定位在 `<main>` / 画布壳 / 独立场景页容器内，**不遮 AppShell 侧栏**；**匿名首屏主路径不变**：仍等当前域 `preload` 后 `createRoot` 首帧真实内容，不引入全屏 loader | `web/src/app/layout/route-loading-fallback.tsx`、`app-shell.tsx`、`web/src/app/routes/*-route.tsx` |
+| 分层加载文案状态机（为 identity 恢复预留） | 恢复工作区（同步账号、模型和项目数据）→ 准备创作环境（连接本地能力与模型配置）→ 打开页面 | 单一声明 `LOADING_PHASES`（`session` / `workspace` / `route` → label/detail key）+ 纯状态机 `STARTUP_STAGE_VIEWS`（`restoring-session` / `preparing-workspace` / `ready` / `session-error` / `workspace-error`）；`FullScreenLoader phase="session\|workspace"` 与 `StartupGate` 只按声明渲染 loader / 错误 / children；**当前不挂到匿名首屏**（`RequireAuth` 仍直通，不伪造会话恢复）；接入 identity 恢复时由 `app/` 装配层把恢复状态映射到 `StartupGate` | `web/src/app/layout/loading-phases.ts`、`full-screen-loader.tsx`、`startup-gate.tsx` |
+| 页面 / 分区加载态与不闪零值 | 分区级 loading 文案 + 错误重试；反例：`/assets` 冷启动先画「0 个素材」再跳 2063 | 短剧列表 `useDramaList` 增 `loading / error / reload`：加载中显示 `正在读取作品…`（不渲染空态与零计数），失败显示 `作品列表读取失败` + `重试` + 保留上次缓存提示；素材库接上已有 `error` 状态（失败态 + 重试）；配额未知 / 统计中显示 `正在统计容量…` 而非 0% 进度条 | `web/src/features/drama/**`、`web/src/features/assets/**`、两域 messages |
+| 路由数据 30 s 复用 + user scope key | React Query `staleTime: 30000` + `refetchOnWindowFocus:false`，30 s 内重访 0 请求；`user-scope` 维护账号作用域与切换 abort | 现网 `app-providers.tsx` 已一致（`staleTime: 30_000`、`refetchOnWindowFocus: false`）；抽成可测的 `createAppQueryClient()` 固定默认值并加窄测。**user scope key 暂不造**：前端 identity 能力包当前无「当前会话」读轴、也无 `useQuery` 消费方，按 §2.1 不预造 key 生成器；身份恢复接入时由 identity 作用域提供，所有查询 key 必须带 user scope（key 规范写入 `query-client.ts` 注释） | `web/src/app/providers/query-client.ts`、`app-providers.tsx` |
+
+### 10.2 拒绝 / 不照搬项（含与 `AGENTS.md` §1 / §7 的冲突）
+
+| 影策做法（现场证据） | 冲突项 / 拒绝依据 |
+| --- | --- |
+| head 13 条 modulepreload 把 React / request / appearance / 全语言 i18n 全塞进首屏静态闭包（578,087 B gzip / 1,830,695 B 解码） | `AGENTS.md` §1 不变量 1（入口轻壳）、不变量 2（当前页只付当前页首屏成本）、§7.6 资源与加载、§5 预算（入口约 4.8 KB gzip、`/` 约 182 KB gzip）；`bundle-guard` B3 与 `first-screen-policy` 禁 modulepreload；与 higgsfield 198 条 modulepreload 同属拒绝项 |
+| 全语言单 chunk `i18n-BiV2MnXE.js`（354,877 B gzip / 1,139,766 B 解码，占 preload 61.4%） | `AGENTS.md` §7.7：唯一运行时内核 + 按「语言 × 域」按需 chunk、启动门只 2 个文案 chunk、缺 key 显示 key；§1 不变量 2。**不照搬全语言聚合大 chunk** |
+| 巨型共享 chunk：vendor-antd 1.34 MB 解码、app-bootstrap 1.05 MB 解码、app-bootstrap.css 1.33 MB 解码、路由级 CSS（drama 162 KB 解码） | `AGENTS.md` §7.5 禁 AntD（Radix + shadcn）；§7.6 单一 `styles.css`（约 14 KB gzip）；§7 非目标不做 CSS 拆分；§5 首屏 JS 预算 181 / 292 KB gzip |
+| 首页冷启动 13+ 个 `/api/*` 无差别扇出（含公告、插件状态、团队邀请、埋点） | §1 不变量 2「当前页只付当前页首屏成本」；`AGENTS.md` §7.4 唯一读取口径、§7.12 端口按能力轴；不照搬 |
+| 把全屏 loader 作为匿名首屏主路径（先全屏等，再壳，再内容） | 首屏目标「更快看到当前页面内容，不是更快看到空壳或 Suspense 占位」；§2 T3 `mountApp` 等当前域 preload 后 `createRoot` 首帧即内容。全屏 loader 只服务未来 identity 恢复门，匿名首屏不挂 |
+| Cloudflare Insights beacon + `/cdn-cgi/rum` + 站内 `/api/traffic/events` | `AGENTS.md` §1.3「不做 E2E / RUM / SSR / 预渲染正文」；§9.3 第三方脚本声明清单 + 首屏后门控（当前清单为空） |
+| `/assets` 冷启动先渲染「素材库 0 个素材… 正在统计已用容量…」约 1.7 s 再跳 2063 | 反例，不照搬：加载中用显式 loading 态，不先渲染默认零值；`AGENTS.md` §7.5 UI 必须区分「本地已存」与「服务端已存」 |
+| `:root[data-skin]` 品牌皮肤覆写加载信号 / SVG mask 品牌 glyph | `AGENTS.md` §7.5 统一设计系统 + 深浅双主题（只 `:root` / `.dark` + token），不引入第二套皮肤机制；仅借「CSS-only + token + reduced-motion」原则 |
+| 路由 loader 非全路由统一（`/canvas`、`/ecommerce` 未观测到）、`__chunk_recovery` URL 参数写入地址栏 | 前者是缺陷不是范式（新项目路由 fallback 统一走 `RouteLoadingFallback`）；后者沿用 `?recovered=1` + sessionStorage 记名双重防循环，不新增 URL 参数污染分享 / 埋点 |
+| 修改 `open-ai-canvas-pr3` / 复制其目录结构 / legacy 兼容 / 「顺手搬老代码」 | `AGENTS.md` §1.1 老仓只读侦察、§1.2 无存量不写兼容层、§1.4 不复刻 canvas1 形态 |
+
+### 10.3 验收口径
+
+- 窄测试：`loader-clock.test.ts`（400 ms 会话窗口 / elapsed 连续）、`loading-phases.test.ts`（阶段与错误文案声明）、`route-loading-fallback.test.tsx`（140 ms 隐藏 → 可见 + 状态语义）、`startup-gate.test.tsx`（五态映射）、`boot-recovery.test.ts`、`errors.test.tsx`（离线 / 资源 / 通用分类 + 重试）、`query-client.test.ts`、`projects-page` / `use-drama-list` / 素材库加载态窄测；全部 `bun test --isolate` 限文件运行。
+- 静态策略：`first-screen-policy.test.ts` 增补启动壳契约（`data-boot-recovery`、`data-boot-message`、`data-boot-retry`、`--boot-signal-clock`、20 s 慢阈值、`bashcanvas:boot-failed` 事件）与负例；`design-tokens.test.ts` 增补运行时变量（`--loader-clock` / `--loader-elapsed` / `--boot-signal-clock`）登记校验与负例。
+- 工程守卫：`bun run typecheck`、`bun run i18n:check`、`bun run build` + `node scripts/bundle-guard.mjs`（B1/B2/B3 通过、入口 chunk gzip ≤ 5 KB 且无 feature / React / 静态 import 回归）、`node scripts/guard.mjs` 触达文件零新增违规。
+- 不做：浏览器 E2E / RUM / 现场 Performance 采样（按 `AGENTS.md` §10 留待真实页面联调；本批为源码 + 窄测 + 构建产物静态核验）。
+
+### 10.4 核验记录（2026-12-17 施工后回填）
+
+**改动面（`web/`，未提交，主 agent 汇总提交）**
+
+- 启动壳与静态策略：`index.html`（`#root` + `#boot-recovery` 覆盖层、内联时钟/恢复脚本、内联 CSS）；`scripts/first-screen-policy.mjs`（`BOOT_RECOVERY_CONTRACT` 契约 + 20 s 阈值断言）、`scripts/design-tokens.mjs`（`RUNTIME_STYLE_VARS` 增补 `--loader-clock` / `--loader-elapsed` / `--boot-signal-clock`，正则覆盖 `--loader-*` / `--boot-signal-*` 拼错）。
+- 共享 loader 契约：`src/styles.css`（`--loader-z` / `--loader-dur` / `--loader-ease` token、`.loading-signal`、`.full-screen-loader`、`.route-loading-fallback` / `-page` / `-content`、`.startup-error-retry`、keyframes、reduced-motion 降级）；`src/app/layout/` 新增 `loader-clock.ts`、`loading-phases.ts`、`loading-signal.tsx`、`full-screen-loader.tsx`、`route-loading-fallback.tsx`、`startup-gate.tsx` 及 4 个窄测。
+- 启动恢复与错误态：新增 `src/app/boot-recovery.ts`（`reportBootFailure` → `dataset.boot/bootStatus=failed` + `bashcanvas:boot-failed`）、`src/app/route-error-classify.ts`（`classifyRouteError` 三分类，独立成文件避开 G16 页面装配禁 `fetch` 字面量）、`src/app/boot-error-boundary.tsx`（class 边界，重试重置 + 重新加载）；修改 `src/main.tsx`（catch → `reportBootFailure()`）、`src/app/pages/errors.tsx`（离线 / 资源失败 / 通用分支 + 重试 / 重新加载 / 返回首页）、`src/app/app.tsx`（`BootErrorBoundary` 包住 `RouterProvider` / `AfterFirstScreen` / 第三方脚本宿主）。
+- 路由级 fallback：`src/app/layout/app-shell.tsx`（非画布 `<main>` 与画布分支容器补 `relative`）；12 个 `src/app/routes/*-route.tsx` 删除局部 `RouteFallback` / `CanvasFallback` 改用 `<RouteLoadingFallback />`（`auth-scene` 4 条与 `creation` Welcome 用 `variant="page"`，其余 `content`）；新增静态契约测试 `src/app/routes/route-fallback.test.ts`。
+- 页面 / 分区加载态：`features/drama/hooks/use-drama-list.ts` 增 `loading` / `error` / `stale`（Abort 守卫、失败保留旧数据置 stale）、`features/drama/ui/projects-page.tsx` 接加载区 / 错误区 / stale 提示 + 重试；`features/assets/ui/assets-page.tsx`（无数据错误区 + 重试）、`asset-grid.tsx`（`role="status"` / `aria-busy`）、`storage-usage.tsx`（统计中显示 `assets.storage.counting`，不渲染 0% progressbar）；新增窄测 3 个。
+- 查询层默认值：新增 `src/app/providers/query-client.ts`（`APP_QUERY_STALE_TIME_MS = 30_000`、`APP_QUERY_DEFAULTS`、`createAppQueryClient()`，JSDoc 写明查询 key 必须带 user scope、**当前不预造 key 生成器**）与 `query-client.test.ts`；`app-providers.tsx` 改用 `createAppQueryClient()`。
+- 文案：`app` / `assets` / `drama` 三域 zh-CN / en-US 补 key 并 `bun run i18n:gen` 重建 `src/i18n/generated/registry.ts`（2194 keys × 2 locales）。
+
+**验证结果（均在 `web/` 执行，2026-12-17）**
+
+| 项 | 命令 | 结果 |
+| --- | --- | --- |
+| 类型检查 | `bun run typecheck` | exit 0（`tsc --noEmit` 无错误） |
+| i18n 一致 | `bun run i18n:check` | 通过：注册表一致（2194 keys × 2 locales） |
+| 窄测试 | `bun test --isolate`（18 个文件：4 个守卫脚本测试 + 14 个本批新增/既有触达测试） | **66 pass / 0 fail，307 expect** |
+| 构建 | `bun run build` | 成功（`vite build` 1.68 s）；入口 `assets/index-DnXnydb8.js` 11.98 kB / **gzip 4.89 kB**（≤ 5 KB 预算）；`dist/index.html` 保留 `#boot-recovery` / `--boot-signal-clock` / `bashcanvas:boot-failed` 5 处命中 |
+| 产物守卫 | `node scripts/bundle-guard.mjs` | B1 / B2 / B3 全部通过（业务归属、vendor 纯净、入口轻壳） |
+| 工程守卫 | `node scripts/guard.mjs` | 通过（763 文件）；仅既有 advisory 观测项（G22a/G24/G24b/G26/G27 等），本批触达文件零新增硬违规 |
+
+**刻意未落地 / 留待项（理由）**
+
+- **user scope key 生成器**：前端 identity 能力包当前没有「当前会话」读轴、前端也无 `useQuery` 消费方；按 §2.1 不预造第二份声明或假门，待 identity 恢复轴接入时由 identity 作用域提供并在所有查询 key 上强制携带。
+- **`StartupGate` / `FullScreenLoader` 接线**：`RequireAuth` 仍直通槽位、无真实会话恢复状态，不把匿名首屏改成全屏等待（§10.2）；identity 恢复接入时由 `app/` 装配层映射 `restoring-session → preparing-workspace → ready / *-error`。
+- **`BootErrorBoundary` 语言切换订阅**：class 边界直接读运行时 `t` 在 render 期求值，边界态下切换语言不会原地刷新（失败兜底态可接受；后续可包 `useSyncExternalStore`）。
+- **assets 刷新失败保留旧数据时的 stale 提示条**：本批只覆盖无数据错误区 + 重试（与拆解报告 §8 的优先级一致），有旧数据时的 stale 提示先落 drama。
+- **现场浏览器 Performance / Network 取证**：按 §10.3 与 `AGENTS.md` §10/§1.3，不做 E2E / RUM；首屏时序与 chunk 体积以构建产物与窄测为准，真实页面联调留给集成环境。

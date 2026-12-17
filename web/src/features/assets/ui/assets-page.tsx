@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n/index'
+import { Button } from '@/shared/ui/button'
 import { ConfirmDialog } from '@/shared/ui/dialog'
 import { createUnavailableAssetsPorts } from '../api/unavailable-ports'
 import { useArkCertify } from '../hooks/use-ark-certify'
@@ -113,7 +114,7 @@ export function AssetsPage(props: AssetsPageProps) {
         <p className="text-body text-muted">{t('assets.page.subtitle')}</p>
       </header>
 
-      <StorageUsage quota={library.quota} />
+      <StorageUsage quota={library.quota} loading={library.loading} />
 
       <Toolbar
         keyword={library.filter.keyword}
@@ -148,23 +149,35 @@ export function AssetsPage(props: AssetsPageProps) {
           onClearAll={askClear}
           available={ports.available}
         />
-        <AssetGrid
-          items={library.filtered}
-          selection={selection}
-          density={density}
-          trashed={library.filter.trashed}
-          hasKeyword={library.filter.keyword.trim() !== ''}
-          available={ports.available}
-          loading={library.loading}
-          onEdit={openEdit}
-          onCopy={copyAsset}
-          onDownload={downloadAsset}
-          onMoveToCategory={moveToCategory}
-          onMoveToTrash={moveToTrash}
-          onRestore={restore}
-          onPurge={askPurge}
-          onOpen={(asset) => drawer.open(asset.id)}
-        />
+        {library.error !== null && library.filtered.length === 0 ? (
+          <div
+            role="alert"
+            className="flex flex-1 flex-col items-center justify-center gap-3 rounded-md border border-line bg-surface p-8 text-center"
+          >
+            <p className="text-body text-danger">{t('assets.error.loadFailed')}</p>
+            <Button variant="outline" onClick={() => library.reload()}>
+              {t('assets.common.retry')}
+            </Button>
+          </div>
+        ) : (
+          <AssetGrid
+            items={library.filtered}
+            selection={selection}
+            density={density}
+            trashed={library.filter.trashed}
+            hasKeyword={library.filter.keyword.trim() !== ''}
+            available={ports.available}
+            loading={library.loading}
+            onEdit={openEdit}
+            onCopy={copyAsset}
+            onDownload={downloadAsset}
+            onMoveToCategory={moveToCategory}
+            onMoveToTrash={moveToTrash}
+            onRestore={restore}
+            onPurge={askPurge}
+            onOpen={(asset) => drawer.open(asset.id)}
+          />
+        )}
       </div>
 
       <AssetDrawer

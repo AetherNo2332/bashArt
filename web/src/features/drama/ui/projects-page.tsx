@@ -39,6 +39,10 @@ export function ProjectsPage({ projectRead, projectCommand, onNavigate }: Projec
   const list = useDramaList(projectRead, projectCommand)
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
 
+  const showLoading = list.loading && list.projects.length === 0
+  const showError = list.error !== null && list.projects.length === 0
+  const showStale = list.error !== null && list.stale
+
   const statusOptions = STATUS_FILTERS.map((entry) => ({
     value: entry.value,
     label: t(entry.key),
@@ -97,22 +101,50 @@ export function ProjectsPage({ projectRead, projectCommand, onNavigate }: Projec
         />
       </div>
 
-      {list.projects.length === 0 ? (
+      {showLoading ? (
+        <div
+          role="status"
+          aria-busy="true"
+          className="flex h-full items-center justify-center text-body text-muted"
+        >
+          {t('drama.list.loading')}
+        </div>
+      ) : showError ? (
+        <div
+          role="alert"
+          className="flex flex-col items-center gap-3 rounded-md border border-line bg-surface p-8 text-center"
+        >
+          <p className="text-body text-danger">{t('drama.list.loadFailed')}</p>
+          <Button variant="outline" onClick={() => list.reload()}>
+            {t('drama.list.retry')}
+          </Button>
+        </div>
+      ) : list.projects.length === 0 ? (
         <CollectionEmpty
           disabled={!list.readAvailable}
           onPaste={() => onNavigate?.('/projects/new')}
           onUpload={() => onNavigate?.('/projects/new')}
         />
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {list.projects.map((project) => (
-            <ProjectCard
-              key={project.id}
-              project={project}
-              onOpen={(id) => onNavigate?.(`/projects/${id}`)}
-              onDelete={list.commandAvailable ? setPendingDelete : undefined}
-            />
-          ))}
+        <div className="flex flex-col gap-3">
+          {showStale ? (
+            <div className="flex flex-wrap items-center gap-3 rounded-md border border-line bg-danger-soft px-3 py-2">
+              <p className="text-ui text-muted">{t('drama.list.stale')}</p>
+              <Button variant="ghost" size="sm" onClick={() => list.reload()}>
+                {t('drama.list.retry')}
+              </Button>
+            </div>
+          ) : null}
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {list.projects.map((project) => (
+              <ProjectCard
+                key={project.id}
+                project={project}
+                onOpen={(id) => onNavigate?.(`/projects/${id}`)}
+                onDelete={list.commandAvailable ? setPendingDelete : undefined}
+              />
+            ))}
+          </div>
         </div>
       )}
 

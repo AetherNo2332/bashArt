@@ -107,7 +107,7 @@ export function AppShell() {
 
   if (isCanvas) {
     return (
-      <div className="flex h-full min-h-0 flex-col bg-app text-fg">
+      <div className="relative flex h-full min-h-0 flex-col bg-app text-fg">
         <Outlet />
         <AgentPanelMount declaration={declaration} />
       </div>
@@ -138,7 +138,7 @@ export function AppShell() {
           <ProductControls />
         </div>
       </aside>
-      <main className="min-w-0 flex-1 overflow-y-auto">
+      <main className="relative min-w-0 flex-1 overflow-y-auto">
         <Outlet />
       </main>
       <AgentPanelMount declaration={declaration} />
