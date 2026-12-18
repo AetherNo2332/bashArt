@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { createUnavailableAuthPorts } from '@/app/auth-scene'
 import { createUnavailableAccountPorts } from '@/features/account'
+import { createUnavailableAdminPorts } from '@/features/admin'
 import { createUnavailableAssetsPorts, UnavailablePortError } from '@/features/assets'
 import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
-import type { AssetsAdapter } from '@/capabilities/assets'
+import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
+import type { PolicySettingsError } from '@/capabilities/policysettings'
 import { createAccountCapabilityPorts } from './account-capability-ports'
+import { createAdminCapabilityPorts } from './admin-capability-ports'
 import { createAssetsCapabilityPorts } from './assets-capability-ports'
 import { createAuthCapabilityPorts } from './identity-auth-ports'
 
@@ -388,5 +391,196 @@ describe('assets → assets 域端口翻译', () => {
       ),
     ).rejects.toBeInstanceOf(UnavailablePortError)
     await expect(ports.deletion.purge(['a1'])).rejects.toBeInstanceOf(UnavailablePortError)
+  })
+})
+
+describe('policysettings / assets → admin 域端口翻译', () => {
+  function resource(overrides: Partial<AdminResource>): AdminResource {
+    return {
+      ID: 'res1',
+      UserID: 'u1',
+      Kind: 'image',
+      ObjectKey: 'obj-1',
+      StoredBytes: 2048,
+      IngestMode: 'direct',
+      PlaybackStatus: '',
+      PlaybackObjectKey: '',
+      UploadKey: '',
+      CreatedAt: '2026-12-18T00:00:00Z',
+      StorageLocation: 'local',
+      Container: '',
+      VideoCodec: '',
+      AudioCodec: '',
+      Width: 0,
+      Height: 0,
+      DurationMillis: 0,
+      FastStart: false,
+      NeedsTranscode: false,
+      ProbedAt: '0001-01-01T00:00:00Z',
+      ProbeError: '',
+      ...overrides,
+    }
+  }
+
+  test('getPolicySetting 解码 storage.system 值为草稿行，保留 revision', async () => {
+    const policySettings = {
+      async get(scope: string) {
+        expect(scope).toBe('storage.system')
+        return {
+          key: 'storage.system',
+          value: { bucket: 'bashart', endpoint: 's3.example.com', cdn_base_url: 'https://cdn.example.com' },
+          updatedBy: 'admin',
+          createdAt: '2026-12-18T00:00:00Z',
+          updatedAt: '2026-12-18T01:00:00Z',
+          revision: 3,
+        }
+      },
+      async set() {
+        throw new Error('unused')
+      },
+    }
+    const ports = createAdminCapabilityPorts(
+      policySettings,
+      {
+        async listResources() {
+          throw new Error('unused')
+        },
+        async storageStats() {
+          throw new Error('unused')
+        },
+        async deleteResources() {
+          throw new Error('unused')
+        },
+      },
+      createUnavailableAdminPorts(),
+    )
+
+    await expect(ports.getPolicySetting('storage.system')).resolves.toEqual({
+      bucket: 'bashart',
+      endpoint: 's3.example.com',
+      cdnBaseUrl: 'https://cdn.example.com',
+      revision: 3,
+    })
+  })
+
+  test('savePolicySetting 编码草稿为 wire 值；成功返回 revision，冲突分类为 conflict', async () => {
+    const calls: Array<{ scope: string; value: Record<string, string>; revision?: number }> = []
+    const policySettings = {
+      async get() {
+        throw new Error('unused')
+      },
+      async set(scope: string, value: Record<string, string>, expectedRevision?: number) {
+        calls.push({ scope, value, revision: expectedRevision })
+        return { key: scope, revision: 4 }
+      },
+    }
+    const ports = createAdminCapabilityPorts(
+      policySettings,
+      {
+        async listResources() {
+          throw new Error('unused')
+        },
+        async storageStats() {
+          throw new Error('unused')
+        },
+        async deleteResources() {
+          throw new Error('unused')
+        },
+      },
+      createUnavailableAdminPorts(),
+    )
+
+    const saved = await ports.savePolicySetting(
+      'storage.system',
+      { bucket: ' bashart ', endpoint: '', cdnBaseUrl: 'https://cdn.example.com' },
+      3,
+    )
+    expect(saved).toEqual({ ok: true, key: 'storage.system', revision: 4 })
+    expect(calls[0]).toEqual({
+      scope: 'storage.system',
+      value: { bucket: 'bashart', cdn_base_url: 'https://cdn.example.com' },
+      revision: 3,
+    })
+
+    const conflict: PolicySettingsError = {
+      kind: 'conflict',
+      status: 409,
+      code: 'policysettings.conflict',
+      message: 'setting revision is stale',
+    }
+    const failing = {
+      async get() {
+        throw new Error('unused')
+      },
+      async set() {
+        throw conflict
+      },
+    }
+    const failingPorts = createAdminCapabilityPorts(
+      failing,
+      {
+        async listResources() {
+          throw new Error('unused')
+        },
+        async storageStats() {
+          throw new Error('unused')
+        },
+        async deleteResources() {
+          throw new Error('unused')
+        },
+      },
+      createUnavailableAdminPorts(),
+    )
+    await expect(failingPorts.savePolicySetting('storage.system', { bucket: 'x' })).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'setting revision is stale',
+    })
+  })
+
+  test('listStorageResources / deleteStorageResources 映射为域行与仲裁摘要', async () => {
+    const ports = createAdminCapabilityPorts(
+      {
+        async get() {
+          throw new Error('unused')
+        },
+        async set() {
+          throw new Error('unused')
+        },
+      },
+      {
+        async listResources(query) {
+          expect(query).toEqual({ user_id: 'u1', keyword: 'cat', kind: 'image', location: 'local', page: 1, page_size: 20 })
+          return {
+            items: [resource({ ID: 'res1', UserID: 'u1', Kind: 'image', StorageLocation: 'local', StoredBytes: 2048, CreatedAt: '2026-12-18T00:00:00Z' })],
+            total: 1,
+            page: 1,
+            page_size: 20,
+          }
+        },
+        async storageStats() {
+          throw new Error('unused')
+        },
+        async deleteResources(ids) {
+          expect(ids).toEqual(['res1'])
+          return { Deleted: ['res1'], Failed: [], Referenced: [] }
+        },
+      },
+      createUnavailableAdminPorts(),
+    )
+
+    const page = await ports.listStorageResources({ userId: 'u1', keyword: 'cat', kind: 'image', location: 'local', page: 1, pageSize: 20 })
+    expect(page).toEqual({
+      rows: [
+        { id: 'res1', user: 'u1', kind: 'image', storageLocation: 'local', size: 2048, time: '2026-12-18T00:00:00Z' },
+      ],
+      total: 1,
+      page: 1,
+    })
+    await expect(ports.deleteStorageResources(['res1'])).resolves.toEqual({
+      deleted: ['res1'],
+      failed: [],
+      referenced: [],
+    })
   })
 })

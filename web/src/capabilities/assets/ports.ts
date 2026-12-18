@@ -6,13 +6,19 @@
  *   其它能力包类型；
  * - 端口只声明形状，不含 IO 实现；真实 HTTP 适配在 `adapter.ts`。
  *
- * 管理面（`/assets/admin/quota`、`/grants`、删除 / 卸载 / 探测回填）是受信管理链路，
- * 不纳入客户端端口；额度写路径 `GrantStorage` 不在前端暴露。
+ * 管理面分两条链路：
+ * - 后台资源管理轴（§3.3：`/assets/admin/resources` 列表 / 统计 / 删除）已纳入
+ *   客户端端口 `AssetAdminPort`，由 admin 域经装配注入；
+ * - 额度授予（`/grants`）、卸载 / 探测回填等受信运维链路不在前端暴露。
  */
 
 import type {
   AddRepresentationRequest,
   AddVersionRequest,
+  AdminDeleteResult,
+  AdminResourceFilter,
+  AdminResourcePage,
+  AdminStorageStats,
   AssetsAsset,
   AssetsAssetFolder,
   AssetsAssetRepresentation,
@@ -89,4 +95,17 @@ export interface AssetCatalogPort {
 /** 探测轴：对原始媒体字节做纯解析（无 ffmpeg / shell）。 */
 export interface AssetProbePort {
   probe(body: Uint8Array, signal?: AbortSignal): Promise<AssetsProbeInfo>
+}
+
+/**
+ * 后台资源管理轴（§3.3）：跨用户查询资源、读取存储统计、仲裁批量删除。
+ * 写操作返回分类仲裁结果（`Deleted / Failed / Referenced`），不用 boolean 含糊表达失败。
+ */
+export interface AssetAdminPort {
+  /** 分页查询资源；筛选条件缺省由后端兜底。 */
+  listResources(query?: AdminResourceFilter, signal?: AbortSignal): Promise<AdminResourcePage>
+  /** 读取存储容量与分布统计。 */
+  storageStats(signal?: AbortSignal): Promise<AdminStorageStats>
+  /** 按 ID 批量删除（走既有删除仲裁；被引用归 `Referenced`，失败归 `Failed`）。 */
+  deleteResources(ids: string[], signal?: AbortSignal): Promise<AdminDeleteResult>
 }

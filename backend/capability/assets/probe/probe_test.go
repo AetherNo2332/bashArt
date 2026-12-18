@@ -30,20 +30,20 @@ func (f *fakeLease) TryAcquire(_ context.Context, key, owner string, _ time.Dura
 
 func newProbe(t *testing.T, lease *fakeLease, now time.Time) *T {
 	t.Helper()
-	return newProbeWith(t, lease, &fakeProbeRows{}, &fakeProbeLocal{files: map[string][]byte{}}, now, Limits{
+	return newProbeWith(t, lease, &fakeProbeRows{}, &fakeProbeObjects{files: map[string][]byte{}}, now, Limits{
 		Timeout: 20 * time.Second, MaxDimension: 16384, MaxMoovSize: 128 << 20,
 		MaxImageBytes: 32 << 20, RemoteHeadBytes: 8 << 20,
 	})
 }
 
-func newProbeWith(t *testing.T, lease *fakeLease, rows *fakeProbeRows, local *fakeProbeLocal, now time.Time, limits Limits) *T {
+func newProbeWith(t *testing.T, lease *fakeLease, rows *fakeProbeRows, objects *fakeProbeObjects, now time.Time, limits Limits) *T {
 	t.Helper()
 	inner, err := New(Deps{
-		Lease:  lease,
-		Rows:   rows,
-		Local:  local,
-		Now:    func() time.Time { return now },
-		Limits: limits,
+		Lease:   lease,
+		Rows:    rows,
+		Objects: objects,
+		Now:     func() time.Time { return now },
+		Limits:  limits,
 	})
 	if err != nil {
 		t.Fatalf("new: %v", err)
@@ -94,7 +94,7 @@ func (f *fakeProbeRows) UpdateResourceProbe(_ context.Context, row api.Resource)
 	return api.ErrNotFound
 }
 
-type fakeProbeLocal struct {
+type fakeProbeObjects struct {
 	mu         sync.Mutex
 	files      map[string][]byte
 	readCalls  int
@@ -102,7 +102,7 @@ type fakeProbeLocal struct {
 	returned   []int
 }
 
-func (f *fakeProbeLocal) Read(_ context.Context, path string) ([]byte, error) {
+func (f *fakeProbeObjects) Read(_ context.Context, path string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.readCalls++
@@ -113,7 +113,7 @@ func (f *fakeProbeLocal) Read(_ context.Context, path string) ([]byte, error) {
 	return data, nil
 }
 
-func (f *fakeProbeLocal) ReadHead(_ context.Context, path string, limit int64) ([]byte, error) {
+func (f *fakeProbeObjects) ReadHead(_ context.Context, path string, limit int64) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if limit <= 0 {
@@ -220,8 +220,8 @@ func TestBackfill_ProbesRowsAndUpdatesThem(t *testing.T) {
 	if err := png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 64, 48))); err != nil {
 		t.Fatalf("encode png: %v", err)
 	}
-	local := &fakeProbeLocal{files: map[string][]byte{"v1": minimalMP4("hvc1"), "img1": pngBuf.Bytes()}}
-	inner := newProbeWith(t, &fakeLease{acquired: true}, rows, local, now, Limits{
+	objects := &fakeProbeObjects{files: map[string][]byte{"v1": minimalMP4("hvc1"), "img1": pngBuf.Bytes()}}
+	inner := newProbeWith(t, &fakeLease{acquired: true}, rows, objects, now, Limits{
 		Timeout: 20 * time.Second, MaxDimension: 16384, MaxMoovSize: 128 << 20,
 		MaxImageBytes: 32 << 20, RemoteHeadBytes: 8 << 20,
 	})
@@ -249,7 +249,7 @@ func TestBackfill_ProbesRowsAndUpdatesThem(t *testing.T) {
 	}
 	// Another instance holding the lease skips the sweep entirely.
 	rows.rows = append(rows.rows, api.Resource{ID: "r3", UserID: "u1", Kind: "video", ObjectKey: "v1"})
-	other := newProbeWith(t, &fakeLease{acquired: false}, rows, local, now, Limits{})
+	other := newProbeWith(t, &fakeLease{acquired: false}, rows, objects, now, Limits{})
 	if scanned, err := other.Backfill(context.Background(), "instance-b"); err != nil || scanned != 0 {
 		t.Fatalf("lease held elsewhere = %d, %v", scanned, err)
 	}
@@ -262,8 +262,8 @@ func TestBackfill_RecordsDecodeFailureWithoutRetrying(t *testing.T) {
 	rows := &fakeProbeRows{rows: []api.Resource{
 		{ID: "r1", UserID: "u1", Kind: "video", ObjectKey: "bad", StorageLocation: "local"},
 	}}
-	local := &fakeProbeLocal{files: map[string][]byte{"bad": []byte("not media bytes at all")}}
-	inner := newProbeWith(t, &fakeLease{acquired: true}, rows, local, now, Limits{})
+	objects := &fakeProbeObjects{files: map[string][]byte{"bad": []byte("not media bytes at all")}}
+	inner := newProbeWith(t, &fakeLease{acquired: true}, rows, objects, now, Limits{})
 	scanned, err := inner.Backfill(context.Background(), "instance-a")
 	if err != nil || scanned != 0 {
 		t.Fatalf("backfill = %d, %v; want 0 updated", scanned, err)
@@ -286,7 +286,7 @@ func TestBackfill_LeavesAnUnreadableRowForARetry(t *testing.T) {
 	rows := &fakeProbeRows{rows: []api.Resource{
 		{ID: "r1", UserID: "u1", Kind: "video", ObjectKey: "missing", StorageLocation: "local"},
 	}}
-	inner := newProbeWith(t, &fakeLease{acquired: true}, rows, &fakeProbeLocal{files: map[string][]byte{}}, now, Limits{})
+	inner := newProbeWith(t, &fakeLease{acquired: true}, rows, &fakeProbeObjects{files: map[string][]byte{}}, now, Limits{})
 	if scanned, err := inner.Backfill(context.Background(), "instance-a"); err != nil || scanned != 0 {
 		t.Fatalf("backfill = %d, %v; want 0", scanned, err)
 	}
@@ -304,8 +304,8 @@ func TestBackfill_UsesTheRemoteHeadForObjectStorageRows(t *testing.T) {
 	rows := &fakeProbeRows{rows: []api.Resource{
 		{ID: "r1", UserID: "u1", Kind: "video", ObjectKey: "remote", StorageLocation: "object_storage"},
 	}}
-	local := &fakeProbeLocal{files: map[string][]byte{"remote": mp4}}
-	inner := newProbeWith(t, &fakeLease{acquired: true}, rows, local, now, Limits{
+	objects := &fakeProbeObjects{files: map[string][]byte{"remote": mp4}}
+	inner := newProbeWith(t, &fakeLease{acquired: true}, rows, objects, now, Limits{
 		Timeout: 20 * time.Second, MaxDimension: 16384, MaxMoovSize: 128 << 20,
 		MaxImageBytes: 32 << 20, RemoteHeadBytes: headLimit,
 	})
@@ -319,7 +319,7 @@ func TestBackfill_UsesTheRemoteHeadForObjectStorageRows(t *testing.T) {
 }
 
 // TestProbe_ReadIsBounded: the backfill never calls the whole-object Read. It
-// asks Local.ReadHead for at most a per-kind budget: a local video is capped at
+// asks Objects.ReadHead for at most a per-kind budget: a local video is capped at
 // MaxVideoReadBytes, an object-storage video at RemoteHeadBytes, an image at
 // MaxImageBytes+1. An image above the ceiling is rejected without reading the
 // rest of the file, and the bytes handed to the probe never exceed the limit.
@@ -344,13 +344,13 @@ func TestProbe_ReadIsBounded(t *testing.T) {
 		{ID: "r-image", UserID: "u1", Kind: "image", ObjectKey: "img", StorageLocation: "local"},
 		{ID: "r-big-image", UserID: "u1", Kind: "image", ObjectKey: "big", StorageLocation: "local"},
 	}}
-	local := &fakeProbeLocal{files: map[string][]byte{
+	objects := &fakeProbeObjects{files: map[string][]byte{
 		"lv":  videoBytes,
 		"rv":  videoBytes,
 		"img": pngBuf.Bytes(),
 		"big": oversized,
 	}}
-	inner := newProbeWith(t, &fakeLease{acquired: true}, rows, local, now, Limits{
+	inner := newProbeWith(t, &fakeLease{acquired: true}, rows, objects, now, Limits{
 		Timeout: 20 * time.Second, MaxDimension: 16384, MaxMoovSize: 128 << 20,
 		MaxImageBytes: imageCap, RemoteHeadBytes: remoteCap, MaxVideoReadBytes: videoCap,
 	})
@@ -362,25 +362,25 @@ func TestProbe_ReadIsBounded(t *testing.T) {
 		t.Fatalf("updated rows = %d, want 3 (two videos + small image; oversized image is an error)", scanned)
 	}
 	// The whole-object Read port must never be used by the probe backfill.
-	if local.readCalls != 0 {
-		t.Fatalf("backfill called the whole-object Read %d time(s)", local.readCalls)
+	if objects.readCalls != 0 {
+		t.Fatalf("backfill called the whole-object Read %d time(s)", objects.readCalls)
 	}
 	wantLimits := []int64{videoCap, remoteCap, imageCap + 1, imageCap + 1}
-	if len(local.headLimits) != len(wantLimits) {
-		t.Fatalf("ReadHead calls = %v, want limits %v", local.headLimits, wantLimits)
+	if len(objects.headLimits) != len(wantLimits) {
+		t.Fatalf("ReadHead calls = %v, want limits %v", objects.headLimits, wantLimits)
 	}
 	for i, want := range wantLimits {
-		if local.headLimits[i] != want {
-			t.Fatalf("ReadHead call %d limit = %d, want %d (all limits %v)", i, local.headLimits[i], want, local.headLimits)
+		if objects.headLimits[i] != want {
+			t.Fatalf("ReadHead call %d limit = %d, want %d (all limits %v)", i, objects.headLimits[i], want, objects.headLimits)
 		}
-		if local.returned[i] > int(want) {
-			t.Fatalf("ReadHead call %d returned %d bytes, exceeding its limit %d", i, local.returned[i], want)
+		if objects.returned[i] > int(want) {
+			t.Fatalf("ReadHead call %d returned %d bytes, exceeding its limit %d", i, objects.returned[i], want)
 		}
 	}
 	// The oversized image read only imageCap+1 bytes of its 4 KiB payload and was
 	// recorded as a probe error, not silently accepted.
-	if local.returned[3] != int(imageCap+1) || local.returned[3] >= len(oversized) {
-		t.Fatalf("oversized image read %d of %d bytes, want a bounded %d", local.returned[3], len(oversized), imageCap+1)
+	if objects.returned[3] != int(imageCap+1) || objects.returned[3] >= len(oversized) {
+		t.Fatalf("oversized image read %d of %d bytes, want a bounded %d", objects.returned[3], len(oversized), imageCap+1)
 	}
 	last := rows.rows[3]
 	if last.ProbeError == "" || last.ProbedAt.IsZero() {

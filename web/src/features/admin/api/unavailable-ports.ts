@@ -1,4 +1,4 @@
-import type { AdminPorts } from '../model/ports'
+import type { AdminDeleteSummary, AdminPorts, AdminWriteResult } from '../model/ports'
 import type { AdminListPage, AdminRow, AnalyticsOverview } from '../model/types'
 
 /**
@@ -10,6 +10,11 @@ import type { AdminListPage, AdminRow, AnalyticsOverview } from '../model/types'
  */
 
 const EMPTY_PAGE: AdminListPage<AdminRow> = { rows: [], total: 0, page: 1 }
+
+const EMPTY_DELETE_SUMMARY: AdminDeleteSummary = { deleted: [], failed: [], referenced: [] }
+
+/** 未接入写路径：明确分类为 unavailable，不造假成功回执。 */
+const UNAVAILABLE_WRITE: AdminWriteResult = { ok: false, kind: 'unavailable', message: '' }
 
 const UNAVAILABLE_OVERVIEW: AnalyticsOverview = {
   quality: null,
@@ -53,7 +58,9 @@ export function createUnavailableAdminPorts(): AdminPorts {
     listEcommerceCategories: emptyPage,
 
     getPolicySetting: nullRow,
+    savePolicySetting: async () => UNAVAILABLE_WRITE,
     listStorageResources: emptyPage,
+    deleteStorageResources: async () => EMPTY_DELETE_SUMMARY,
 
     listAnnouncements: emptyPage,
     listBannerAnnouncements: emptyPage,

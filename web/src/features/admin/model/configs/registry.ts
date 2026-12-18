@@ -33,6 +33,8 @@ const COL_ORDER: ConfigColumn = { key: 'order', labelKey: 'admin.column.order' }
 const COL_AMOUNT: ConfigColumn = { key: 'amount', labelKey: 'admin.column.amount' }
 const COL_CODE: ConfigColumn = { key: 'code', labelKey: 'admin.column.code' }
 const COL_SIZE: ConfigColumn = { key: 'size', labelKey: 'admin.column.size' }
+const COL_ID: ConfigColumn = { key: 'id', labelKey: 'admin.column.id' }
+const COL_LOCATION: ConfigColumn = { key: 'storageLocation', labelKey: 'admin.column.location' }
 
 // ── 表单字段定义 ────────────────────────────────────────────────────────────
 
@@ -100,13 +102,15 @@ const EMAIL_FIELDS: readonly ConfigField[] = [
   { key: 'smtpPassword', labelKey: 'admin.field.smtpPassword', kind: 'text', placeholderKey: 'admin.field.smtpPassword.placeholder' },
 ]
 
+/**
+ * 存储设置字段，对齐后端 `storage.system` 校验形状 `{bucket, endpoint?, cdn_base_url?}`。
+ * 凭证（AccessKey / SecretKey）只走环境变量，不进后台表单；provider / region 不属于
+ * 本设置值，已移除（见 storage-s3-construction-2026-12-18 §1 / §3）。
+ */
 const STORAGE_FIELDS: readonly ConfigField[] = [
-  { key: 'provider', labelKey: 'admin.field.provider', kind: 'select', options: [] },
+  { key: 'bucket', labelKey: 'admin.field.bucket', kind: 'text', required: true, placeholderKey: 'admin.field.bucket.placeholder' },
   { key: 'endpoint', labelKey: 'admin.field.endpoint', kind: 'text', placeholderKey: 'admin.field.endpoint.placeholder' },
-  { key: 'bucket', labelKey: 'admin.field.bucket', kind: 'text', placeholderKey: 'admin.field.bucket.placeholder' },
-  { key: 'region', labelKey: 'admin.field.region', kind: 'text', placeholderKey: 'admin.field.region.placeholder' },
-  { key: 'accessKey', labelKey: 'admin.field.accessKey', kind: 'text', placeholderKey: 'admin.field.accessKey.placeholder' },
-  { key: 'secretKey', labelKey: 'admin.field.secretKey', kind: 'text', placeholderKey: 'admin.field.secretKey.placeholder' },
+  { key: 'cdnBaseUrl', labelKey: 'admin.field.cdnBaseUrl', kind: 'text', placeholderKey: 'admin.field.cdnBaseUrl.placeholder' },
 ]
 
 const ARK_FIELDS: readonly ConfigField[] = [
@@ -566,9 +570,11 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'storage.system',
     fields: STORAGE_FIELDS,
     actions: [
-      { key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true },
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
+      // 债务（storage-s3-construction §6）：后端暂无 S3 连接测试端点，probe 保持禁用。
       { key: 'probe', labelKey: 'admin.action.probe', variant: 'outline', disabled: true },
     ],
   },
@@ -689,7 +695,10 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
     port: 'listStorageResources',
-    columns: [COL_NAME, COL_KIND, COL_SIZE, COL_TIME],
+    // 列键与端口投影出的 AdminRow 键一一对应（id / user / kind / storageLocation / size / time）。
+    columns: [COL_ID, COL_USER, COL_KIND, COL_LOCATION, COL_SIZE, COL_TIME],
+    // 债务：当前列表无勾选 / 行选择机制，批量删除待选择 UI 落地后启用；端口已接
+    // `deleteStorageResources`，不在此造假删除链路。
     actions: [{ key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', disabled: true }],
   },
 ]

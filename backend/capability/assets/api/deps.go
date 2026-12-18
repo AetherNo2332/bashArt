@@ -12,10 +12,20 @@ import (
 // volume, S3, COS, Qiniu, Volcengine); the capability never knows which one is
 // wired. Join is the multipart completion: it turns the stored chunk objects
 // into the final object without the capability holding the bytes in memory.
+// Read and ReadHead read final-object bytes from whichever backend owns them:
+// the probe backfill's bounded header read and the avatar/head reads go through
+// this port. Local stays the local staging-disk port (offload fallback), it is
+// not the object store.
 type Objects interface {
 	Put(ctx context.Context, key string, data []byte) error
 	Delete(ctx context.Context, key string) error
 	Join(ctx context.Context, destKey string, partKeys []string) error
+	// Read returns the whole object bytes.
+	Read(ctx context.Context, key string) ([]byte, error)
+	// ReadHead returns at most limit leading bytes of the object (limit must be
+	// positive). It is the bounded read of the probe backfill: a large video is
+	// never loaded whole into memory just to inspect its header.
+	ReadHead(ctx context.Context, key string, limit int64) ([]byte, error)
 }
 
 // KV is the shared cache port (Redis in production): atomic counters, leases
@@ -58,6 +68,17 @@ type Store interface {
 	InsertResource(ctx context.Context, r Resource) error
 	Resource(ctx context.Context, userID, resourceID string) (Resource, error)
 	ResourceByUploadKey(ctx context.Context, userID, uploadKey string) (Resource, error)
+	// ResourceByID reads one resource by its own identity, with no owner filter
+	// (the admin management surface resolves across users). A missing row is
+	// ErrNotFound.
+	ResourceByID(ctx context.Context, resourceID string) (Resource, error)
+	// ListResourcesAdmin applies the admin filter and returns one page ordered by
+	// created_at DESC, id DESC. An empty result is a non-nil empty slice.
+	ListResourcesAdmin(ctx context.Context, filter AdminResourceFilter) (AdminResourcePage, error)
+	// AdminStorageStats aggregates the resources totals, per-kind and
+	// per-location breakdowns, plus the pending/failed offload count and the
+	// failed deletion count.
+	AdminStorageStats(ctx context.Context) (AdminStorageStats, error)
 	// DeleteResourceRow removes one resource row and reclaims its stored bytes
 	// from used_bytes in the same transaction; when the account is back within
 	// its grant the over-limit clock is cleared. A missing row is a no-op.

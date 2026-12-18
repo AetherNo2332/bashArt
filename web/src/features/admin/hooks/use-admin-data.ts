@@ -47,7 +47,7 @@ async function invokePort(
     case 'getEcommerceAgentConfig':
       return { kind: 'record', row: await ports.getEcommerceAgentConfig() }
     case 'getPolicySetting':
-      return { kind: 'record', row: await ports.getPolicySetting(config.id) }
+      return { kind: 'record', row: await ports.getPolicySetting(config.policyKey ?? config.id) }
     case 'listAnalyticsLogs':
       return { kind: 'list', page: await ports.listAnalyticsLogs(query) }
     default: {

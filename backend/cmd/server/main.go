@@ -91,7 +91,10 @@ func run() error {
 		return err
 	}
 
-	objects, err := infra.NewLocalStore(valueOr(os.Getenv("BASHART_STORAGE_LOCAL_ROOT"), "./data/objects"), intEnv("BASHART_STORAGE_FREE_BUDGET_BYTES"))
+	// Storage pairs the final-object backend (local volume by default, or an
+	// S3-compatible endpoint when BASHART_STORAGE_DRIVER=s3) with the local
+	// staging volume used by the offload fallback and probing.
+	storage, err := infra.NewStorage(cfg.Storage, valueOr(os.Getenv("BASHART_STORAGE_LOCAL_ROOT"), "./data/objects"), intEnv("BASHART_STORAGE_FREE_BUDGET_BYTES"))
 	if err != nil {
 		return err
 	}
@@ -129,8 +132,8 @@ func run() error {
 				Now:        time.Now,
 				NewID:      randomID,
 				Assets: assembly.AssetsDeps{
-					Objects: objects,
-					Local:   objects,
+					Objects: storage.Objects,
+					Local:   storage.Local,
 					SealKey: descriptorKey(),
 				},
 				Identity: assembly.IdentityDeps{

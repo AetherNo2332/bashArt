@@ -142,6 +142,53 @@ export interface AssetsAssetFolder {
   CreatedAt: string
 }
 
+// ---------------------------------------------------------------------------
+// 管理面 DTO（§3.3：`/assets/admin/resources` 端点；PascalCase wire）
+// ---------------------------------------------------------------------------
+
+/** `GET /assets/admin/resources` 查询参数（snake_case，缺省由后端兜底）。 */
+export interface AdminResourceFilter {
+  user_id?: string
+  /** 匹配资源 ID 或对象 key 子串。 */
+  keyword?: string
+  kind?: string
+  /** `"local" | "object_storage" | ""`。 */
+  location?: string
+  page?: number
+  page_size?: number
+}
+
+/** 一条管理面资源行；复用后端 `Resource` 形状（见上方 `AssetsResource`）。 */
+export type AdminResource = AssetsResource
+
+/** `GET /assets/admin/resources` 分页响应。 */
+export interface AdminResourcePage {
+  items: AdminResource[]
+  total: number
+  page: number
+  page_size: number
+}
+
+/** 按 kind / location 聚合的一条统计（后端 `AdminResourceStat`）。 */
+export interface AdminResourceStat {
+  Key: string
+  Resources: number
+  StoredBytes: number
+}
+
+/** `GET /assets/admin/resources/stats` 响应内的存储统计（后端 `AdminStorageStats`）。 */
+export interface AdminStorageStats {
+  TotalResources: number
+  TotalStoredBytes: number
+  ByKind: AdminResourceStat[]
+  ByLocation: AdminResourceStat[]
+  PendingOffload: number
+  FailedDeletion: number
+}
+
+/** 管理面批量删除仲裁结果；复用本人删除的 `Deleted / Failed / Referenced` 形状。 */
+export type AdminDeleteResult = AssetsDeleteResult
+
 /** 媒体探测结论（后端 `ProbeInfo`）。 */
 export interface AssetsProbeInfo {
   Container: string

@@ -1,5 +1,6 @@
 import { createElement, type ComponentType } from 'react'
 import { createAccountCapabilityPorts } from '../adapters/account-capability-ports'
+import { createAdminCapabilityPorts } from '../adapters/admin-capability-ports'
 import { createAssetsCapabilityPorts } from '../adapters/assets-capability-ports'
 import { createAuthCapabilityPorts } from '../adapters/identity-auth-ports'
 import { loadFeature, type FeatureModule } from './route-loaders'
@@ -79,8 +80,19 @@ export const ReferralPage = componentFrom<'account', Record<string, never>>('acc
   return () => createElement(module.ReferralPage, { ports })
 })
 
-// admin
-export const AdminPage = componentFrom('admin', (module) => module.AdminPage)
+// admin（需要 policysettings / assets 能力适配器提供真实端口）
+export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', async (module) => {
+  const [policySettings, assets] = await Promise.all([
+    import('../adapters/policysettings-runtime'),
+    import('../adapters/assets-runtime'),
+  ])
+  const ports = createAdminCapabilityPorts(
+    policySettings.appPolicySettingsAdapter,
+    assets.appAssetsAdapter,
+    module.createUnavailableAdminPorts(),
+  )
+  return () => createElement(module.AdminPage, { ports })
+})
 
 // agent（全局面板宿主，首屏后挂载）
 export const AgentPanelHost = componentFrom('agent', (module) => module.AgentPanelHost)

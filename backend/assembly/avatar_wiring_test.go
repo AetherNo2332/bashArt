@@ -31,24 +31,19 @@ func (m *memoryObjects) Join(_ context.Context, destKey string, partKeys []strin
 	return nil
 }
 
-// memoryLocal is the assets Local port in memory (Read only is needed here).
-type memoryLocal struct{ blobs map[string][]byte }
-
-func (m *memoryLocal) FreeBytes(context.Context, string) (int64, error) { return 1 << 40, nil }
-
-func (m *memoryLocal) Read(_ context.Context, path string) ([]byte, error) {
-	body, ok := m.blobs[path]
+func (m *memoryObjects) Read(_ context.Context, key string) ([]byte, error) {
+	body, ok := m.blobs[key]
 	if !ok {
 		return nil, context.Canceled
 	}
 	return body, nil
 }
 
-func (m *memoryLocal) ReadHead(_ context.Context, path string, limit int64) ([]byte, error) {
+func (m *memoryObjects) ReadHead(_ context.Context, key string, limit int64) ([]byte, error) {
 	if limit <= 0 {
 		return nil, context.Canceled
 	}
-	body, ok := m.blobs[path]
+	body, ok := m.blobs[key]
 	if !ok {
 		return nil, context.Canceled
 	}
@@ -58,22 +53,15 @@ func (m *memoryLocal) ReadHead(_ context.Context, path string, limit int64) ([]b
 	return body, nil
 }
 
-func (m *memoryLocal) Remove(_ context.Context, path string) error {
-	delete(m.blobs, path)
-	return nil
-}
-
 // TestAvatarStore_WiresTheIdentitySurfaceToTheObjectStore is the wiring the
 // reviewer asked for: the identity HTTP surface gets a real Avatars port built
 // from the assets object store plus identity's own profile projection, and the
 // versioned key is what keeps stale avatars unreachable.
 func TestAvatarStore_WiresTheIdentitySurfaceToTheObjectStore(t *testing.T) {
 	objects := &memoryObjects{blobs: map[string][]byte{}}
-	local := &memoryLocal{blobs: objects.blobs}
 	version := int64(7)
 	store := avatarStore{
 		objects: objects,
-		local:   local,
 		profile: func(context.Context, string) (identityapi.Profile, error) {
 			return identityapi.Profile{UserID: "u1", AvatarVersion: version}, nil
 		},

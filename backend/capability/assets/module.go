@@ -19,9 +19,10 @@ import (
 )
 
 // Module is the assets aggregate. It holds the seven invariant subpackages and
-// implements api.ResourceManager, api.QuotaChecker, api.AssetCatalog and
-// api.MediaProber. It has no state of its own: every mutable fact is behind an
-// injected port, so a second Module over the same ports is the same capability.
+// implements api.ResourceManager, api.QuotaChecker, api.AssetCatalog,
+// api.MediaProber and api.AdminResources. It has no state of its own: every
+// mutable fact is behind an injected port, so a second Module over the same
+// ports is the same capability.
 type Module struct {
 	quota    *quota.T
 	ingest   *ingest.T
@@ -146,10 +147,10 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	probeT, err := probe.New(probe.Deps{
-		Lease: kvLease{kv: deps.KV},
-		Rows:  deps.Store,
-		Local: deps.Local,
-		Now:   deps.Clock.Now,
+		Lease:   kvLease{kv: deps.KV},
+		Rows:    deps.Store,
+		Objects: deps.Objects,
+		Now:     deps.Clock.Now,
 		Limits: probe.Limits{
 			Timeout:           ProbeTimeout,
 			MaxDimension:      MaxDimension,
@@ -344,6 +345,62 @@ func (m *Module) PutBytes(ctx context.Context, req api.UploadRequest, data []byt
 // DeleteResources arbitrates references and deletes physical objects first.
 func (m *Module) DeleteResources(ctx context.Context, userID string, resourceIDs []string) (api.DeleteResult, error) {
 	return m.deletion.Delete(ctx, userID, resourceIDs)
+}
+
+// ListResources applies the admin filter and returns one ordered page of
+// resources across users.
+func (m *Module) ListResources(ctx context.Context, filter api.AdminResourceFilter) (api.AdminResourcePage, error) {
+	page, err := m.store.ListResourcesAdmin(ctx, filter)
+	if err != nil {
+		return api.AdminResourcePage{}, storeError(err)
+	}
+	return page, nil
+}
+
+// StorageStats returns the aggregate resource and outbox counters.
+func (m *Module) StorageStats(ctx context.Context) (api.AdminStorageStats, error) {
+	stats, err := m.store.AdminStorageStats(ctx)
+	if err != nil {
+		return api.AdminStorageStats{}, storeError(err)
+	}
+	return stats, nil
+}
+
+// DeleteResourcesAsAdmin resolves each ID across users and runs the existing
+// deletion arbitration per owner. A missing resource is reported in Failed; a
+// referenced resource stays in Referenced; a physically undeletable resource
+// lands in Failed after the outbox records the retry. The arbitration itself
+// (reference checks, seal, physical delete, row reclaim) belongs to the
+// deletion invariant and is never re-implemented here.
+func (m *Module) DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []string) (api.DeleteResult, error) {
+	seen := make(map[string]bool, len(resourceIDs))
+	for _, id := range resourceIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			seen[id] = true
+		}
+	}
+	if len(seen) == 0 {
+		return api.DeleteResult{}, fmt.Errorf("%w: at least one resource_id is required", api.ErrInvalidInput)
+	}
+	var result api.DeleteResult
+	for id := range seen {
+		resource, err := m.store.ResourceByID(ctx, id)
+		if errors.Is(err, api.ErrNotFound) {
+			result.Failed = append(result.Failed, id)
+			continue
+		}
+		if err != nil {
+			return api.DeleteResult{}, storeError(err)
+		}
+		owned, err := m.deletion.Delete(ctx, resource.UserID, []string{id})
+		if err != nil {
+			return result, err
+		}
+		result.Deleted = append(result.Deleted, owned.Deleted...)
+		result.Failed = append(result.Failed, owned.Failed...)
+		result.Referenced = append(result.Referenced, owned.Referenced...)
+	}
+	return result, nil
 }
 
 // AcquireAssetReference records one durable consumer binding before that

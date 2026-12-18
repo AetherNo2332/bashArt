@@ -69,6 +69,8 @@ export interface AdminConfig {
   gapLabelKey: string
   /** 端口方法名（对应 AdminPorts 上的一条能力轴）。 */
   port: string
+  /** 声明的后端设置 key（policysettings 写入 / 读取用）；缺省回退到 `id`。 */
+  policyKey?: string
   fields?: readonly ConfigField[]
   columns?: readonly ConfigColumn[]
   actions?: readonly ConfigAction[]

@@ -393,7 +393,7 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.identity", "identity module wiring failed", err)
 	}
-	avatars := avatarStore{objects: deps.Assets.Objects, local: deps.Assets.Local, profile: module.Profile}
+	avatars := avatarStore{objects: deps.Assets.Objects, profile: module.Profile}
 	handler, err := identitysurface.New(identitysurface.Deps{Auth: module, Issuer: module, Avatars: avatars})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.identity.surface", "identity http wiring failed", err)
@@ -439,6 +439,7 @@ func wireAssets(deps Slice1Deps, dialect string, now func() time.Time, newID fun
 	userID := sessionUserID(auth)
 	handler, err := assetssurface.New(assetssurface.Deps{
 		Resources:   module,
+		Admin:       module,
 		Quota:       module,
 		Catalog:     module,
 		Media:       module,
@@ -811,7 +812,6 @@ func identityFetch(client *outbound.Client) func(ctx context.Context, request id
 // adapter is the only place that knows both.
 type avatarStore struct {
 	objects assetsapi.Objects
-	local   assetsapi.Local
 	profile func(ctx context.Context, userID string) (identityapi.Profile, error)
 }
 
@@ -827,7 +827,7 @@ func (a avatarStore) Put(ctx context.Context, userID string, version int64, png 
 }
 
 func (a avatarStore) Load(ctx context.Context, userID string) ([]byte, bool, error) {
-	if a.local == nil || a.profile == nil {
+	if a.objects == nil || a.profile == nil {
 		return nil, false, nil
 	}
 	profile, err := a.profile(ctx, userID)
@@ -837,7 +837,7 @@ func (a avatarStore) Load(ctx context.Context, userID string) ([]byte, bool, err
 	if profile.AvatarVersion <= 0 {
 		return nil, false, nil
 	}
-	body, err := a.local.Read(ctx, avatarKey(userID, profile.AvatarVersion))
+	body, err := a.objects.Read(ctx, avatarKey(userID, profile.AvatarVersion))
 	if err != nil {
 		// A missing object is a normal state (avatar never uploaded or pruned).
 		return nil, false, nil

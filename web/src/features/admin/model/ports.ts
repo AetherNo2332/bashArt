@@ -16,6 +16,31 @@ import type {
  *  D skills/tools（B-05/B-06）；E ecommerce module（B-06）；
  *  F policysettings/assets，其余 B-06；G assets/audit，其余 B-06；H 聚合看板（B-06，明细恢复 B-04）。
  */
+/**
+ * 写操作分类结果：`ok=true` 携带存储后的 key 与新 revision；`ok=false` 携带机器可读
+ * kind 与后端 message。不用 boolean / null 含糊表达失败。
+ */
+export type AdminWriteResult =
+  | { ok: true; key: string; revision: number }
+  | { ok: false; kind: string; message: string }
+
+/** 存储资源查询筛选（对齐 assets 管理面端口）。 */
+export interface AdminStorageResourceQuery {
+  userId?: string
+  keyword?: string
+  kind?: string
+  location?: string
+  page?: number
+  pageSize?: number
+}
+
+/** 批量删除仲裁摘要。 */
+export interface AdminDeleteSummary {
+  deleted: string[]
+  failed: string[]
+  referenced: string[]
+}
+
 export interface AdminPorts {
   // ── A 用户 / 权限 ────────────────────────────────────────────────────────
   listUsers(): Promise<AdminListPage<AdminRow> | null>
@@ -50,7 +75,13 @@ export interface AdminPorts {
 
   // ── F 系统设置 ──────────────────────────────────────────────────────────
   getPolicySetting(scope: string): Promise<AdminRow | null>
-  listStorageResources(): Promise<AdminListPage<AdminRow> | null>
+  savePolicySetting(
+    scope: string,
+    draft: AdminRow,
+    expectedRevision?: number,
+  ): Promise<AdminWriteResult>
+  listStorageResources(query?: AdminStorageResourceQuery): Promise<AdminListPage<AdminRow> | null>
+  deleteStorageResources(ids: string[]): Promise<AdminDeleteSummary>
 
   // ── G 公告 / 资源 / 记忆 ────────────────────────────────────────────────
   listAnnouncements(): Promise<AdminListPage<AdminRow> | null>

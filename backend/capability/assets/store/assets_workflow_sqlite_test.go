@@ -230,9 +230,10 @@ func TestProbe_BackfillUpdatesRows(t *testing.T) {
 			t.Fatalf("seed %s: %v", row.ID, err)
 		}
 	}
-	fx.fake.LocalFiles["objects/u1/r-video"] = videoBytes
-	fx.fake.LocalFiles["objects/u1/r-image"] = imageBytes
-	fx.fake.LocalFiles["objects/u1/r-bad"] = []byte("not a real media file")
+	// The probe backfill reads final-object bytes through the Objects port.
+	fx.fake.Objects["objects/u1/r-video"] = videoBytes
+	fx.fake.Objects["objects/u1/r-image"] = imageBytes
+	fx.fake.Objects["objects/u1/r-bad"] = []byte("not a real media file")
 
 	updated, err := fx.module.BackfillProbe(ctx, "owner-a")
 	if err != nil {

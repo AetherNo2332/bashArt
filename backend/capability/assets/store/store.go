@@ -145,6 +145,195 @@ func (s *S) ResourceByUploadKey(ctx context.Context, userID, uploadKey string) (
 	return s.oneResource(ctx, selectResourceByUploadKeySQL, userID, uploadKey)
 }
 
+// ResourceByID reads one resource by its own identity, with no owner filter.
+func (s *S) ResourceByID(ctx context.Context, resourceID string) (api.Resource, error) {
+	return s.oneResource(ctx, adminResourceByIDSQL, resourceID)
+}
+
+// ListResourcesAdmin applies the admin filter and returns one page ordered by
+// created_at DESC, id DESC. An empty result is a non-nil empty slice.
+func (s *S) ListResourcesAdmin(ctx context.Context, filter api.AdminResourceFilter) (api.AdminResourcePage, error) {
+	page, pageSize := normalizeAdminPage(filter.Page, filter.PageSize)
+	where, args := adminResourceWhere(filter)
+
+	countRows, err := s.rows(ctx, adminResourceCountSQL+where, args...)
+	if err != nil {
+		return api.AdminResourcePage{}, err
+	}
+	var total int64
+	if countRows.Next() {
+		if err := countRows.Scan(&total); err != nil {
+			_ = countRows.Close()
+			return api.AdminResourcePage{}, err
+		}
+	}
+	if err := countRows.Err(); err != nil {
+		_ = countRows.Close()
+		return api.AdminResourcePage{}, err
+	}
+	_ = countRows.Close()
+
+	listArgs := make([]any, 0, len(args)+2)
+	listArgs = append(listArgs, args...)
+	listArgs = append(listArgs, pageSize, (page-1)*pageSize)
+	rows, err := s.rows(ctx, adminResourceListSQL+where+" "+adminResourceOrderSQL, listArgs...)
+	if err != nil {
+		return api.AdminResourcePage{}, err
+	}
+	defer rows.Close()
+	items := make([]api.Resource, 0)
+	for rows.Next() {
+		r, err := scanResource(rows)
+		if err != nil {
+			return api.AdminResourcePage{}, err
+		}
+		items = append(items, r)
+	}
+	if err := rows.Err(); err != nil {
+		return api.AdminResourcePage{}, err
+	}
+	return api.AdminResourcePage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// AdminStorageStats aggregates the resources totals, the per-kind and
+// per-location breakdowns, the pending/failed offload count and the failed
+// deletion count. Empty breakdowns are non-nil empty slices.
+func (s *S) AdminStorageStats(ctx context.Context) (api.AdminStorageStats, error) {
+	stats := api.AdminStorageStats{
+		ByKind:     []api.AdminResourceStat{},
+		ByLocation: []api.AdminResourceStat{},
+	}
+
+	totalRows, err := s.rows(ctx, adminResourceTotalsSQL)
+	if err != nil {
+		return api.AdminStorageStats{}, err
+	}
+	if totalRows.Next() {
+		if err := totalRows.Scan(&stats.TotalResources, &stats.TotalStoredBytes); err != nil {
+			_ = totalRows.Close()
+			return api.AdminStorageStats{}, err
+		}
+	}
+	if err := totalRows.Err(); err != nil {
+		_ = totalRows.Close()
+		return api.AdminStorageStats{}, err
+	}
+	_ = totalRows.Close()
+
+	kindRows, err := s.rows(ctx, adminResourceByKindSQL)
+	if err != nil {
+		return api.AdminStorageStats{}, err
+	}
+	for kindRows.Next() {
+		var stat api.AdminResourceStat
+		if err := kindRows.Scan(&stat.Key, &stat.Resources, &stat.StoredBytes); err != nil {
+			_ = kindRows.Close()
+			return api.AdminStorageStats{}, err
+		}
+		stats.ByKind = append(stats.ByKind, stat)
+	}
+	if err := kindRows.Err(); err != nil {
+		_ = kindRows.Close()
+		return api.AdminStorageStats{}, err
+	}
+	_ = kindRows.Close()
+
+	locationRows, err := s.rows(ctx, adminResourceByLocationSQL)
+	if err != nil {
+		return api.AdminStorageStats{}, err
+	}
+	for locationRows.Next() {
+		var stat api.AdminResourceStat
+		if err := locationRows.Scan(&stat.Key, &stat.Resources, &stat.StoredBytes); err != nil {
+			_ = locationRows.Close()
+			return api.AdminStorageStats{}, err
+		}
+		stats.ByLocation = append(stats.ByLocation, stat)
+	}
+	if err := locationRows.Err(); err != nil {
+		_ = locationRows.Close()
+		return api.AdminStorageStats{}, err
+	}
+	_ = locationRows.Close()
+
+	pendingRows, err := s.rows(ctx, adminPendingOffloadSQL)
+	if err != nil {
+		return api.AdminStorageStats{}, err
+	}
+	if pendingRows.Next() {
+		if err := pendingRows.Scan(&stats.PendingOffload); err != nil {
+			_ = pendingRows.Close()
+			return api.AdminStorageStats{}, err
+		}
+	}
+	if err := pendingRows.Err(); err != nil {
+		_ = pendingRows.Close()
+		return api.AdminStorageStats{}, err
+	}
+	_ = pendingRows.Close()
+
+	failedRows, err := s.rows(ctx, adminFailedDeletionSQL)
+	if err != nil {
+		return api.AdminStorageStats{}, err
+	}
+	if failedRows.Next() {
+		if err := failedRows.Scan(&stats.FailedDeletion); err != nil {
+			_ = failedRows.Close()
+			return api.AdminStorageStats{}, err
+		}
+	}
+	if err := failedRows.Err(); err != nil {
+		_ = failedRows.Close()
+		return api.AdminStorageStats{}, err
+	}
+	_ = failedRows.Close()
+
+	return stats, nil
+}
+
+// normalizeAdminPage clamps the admin listing page and page size to the wire
+// contract: page >= 1, page_size 1..100 (default 20).
+func normalizeAdminPage(page, pageSize int) (int, int) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	return page, pageSize
+}
+
+// adminResourceWhere assembles the optional filter clause. Empty fields match
+// everything; keyword matches the resource id or object key as a substring.
+func adminResourceWhere(filter api.AdminResourceFilter) (string, []any) {
+	var clauses []string
+	var args []any
+	if filter.UserID != "" {
+		clauses = append(clauses, "user_id = ?")
+		args = append(args, filter.UserID)
+	}
+	if filter.Kind != "" {
+		clauses = append(clauses, "kind = ?")
+		args = append(args, filter.Kind)
+	}
+	if filter.Location != "" {
+		clauses = append(clauses, "storage_location = ?")
+		args = append(args, filter.Location)
+	}
+	if filter.Keyword != "" {
+		clauses = append(clauses, "(id LIKE ? OR object_key LIKE ?)")
+		like := "%" + filter.Keyword + "%"
+		args = append(args, like, like)
+	}
+	if len(clauses) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(clauses, " AND "), args
+}
+
 func (s *S) oneResource(ctx context.Context, statement string, args ...any) (api.Resource, error) {
 	rows, err := s.rows(ctx, statement, args...)
 	if err != nil {

@@ -50,6 +50,8 @@ const messages = {
   'admin.error.invalid': '请输入有效数值',
   'admin.error.range': '数值超出允许范围',
   'admin.error.json': 'JSON 格式不正确',
+  'admin.form.saveSuccess': '保存成功',
+  'admin.form.saveFailed': '保存失败，请稍后重试',
 
   // ── 总览 ────────────────────────────────────────────────────────────────
   'admin.overview.emptyTitle': '运行总览暂不可用',
@@ -97,6 +99,8 @@ const messages = {
   'admin.column.amount': '金额',
   'admin.column.code': '兑换码',
   'admin.column.size': '大小',
+  'admin.column.id': '资源 ID',
+  'admin.column.location': '存储位置',
 
   // ── 配置对象：H 分析看板 ─────────────────────────────────────────────────
   'admin.config.overview.title': '运行总览',
@@ -234,12 +238,9 @@ const messages = {
   'admin.field.sender': '发件人',
   'admin.field.smtpUser': 'SMTP 用户名',
   'admin.field.smtpPassword': 'SMTP 密码',
-  'admin.field.provider': '存储厂商',
   'admin.field.endpoint': 'Endpoint',
   'admin.field.bucket': 'Bucket',
-  'admin.field.region': '地域',
-  'admin.field.accessKey': 'Access Key',
-  'admin.field.secretKey': 'Secret Key',
+  'admin.field.cdnBaseUrl': 'CDN 地址',
   'admin.field.group': '分组',
   'admin.field.session': '会话',
   'admin.field.reviewEnabled': '审核启用',
@@ -274,9 +275,7 @@ const messages = {
   'admin.field.smtpPassword.placeholder': 'SMTP 登录密码',
   'admin.field.endpoint.placeholder': '对象存储接口地址',
   'admin.field.bucket.placeholder': '存储桶名称',
-  'admin.field.region.placeholder': '存储地域',
-  'admin.field.accessKey.placeholder': 'Access Key',
-  'admin.field.secretKey.placeholder': 'Secret Key',
+  'admin.field.cdnBaseUrl.placeholder': 'https://cdn.example.com',
   'admin.field.group.placeholder': '私域分组名称',
   'admin.field.session.placeholder': '会话标识',
   'admin.field.rules.placeholder': '按规则描述响应拦截条件',

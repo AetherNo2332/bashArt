@@ -50,6 +50,8 @@ const messages = {
   'admin.error.invalid': 'Enter a valid number',
   'admin.error.range': 'Number is out of allowed range',
   'admin.error.json': 'Invalid JSON format',
+  'admin.form.saveSuccess': 'Saved',
+  'admin.form.saveFailed': 'Save failed, please try again later',
 
   // ── Overview ────────────────────────────────────────────────────────────
   'admin.overview.emptyTitle': 'Overview unavailable',
@@ -97,6 +99,8 @@ const messages = {
   'admin.column.amount': 'Amount',
   'admin.column.code': 'Code',
   'admin.column.size': 'Size',
+  'admin.column.id': 'Resource ID',
+  'admin.column.location': 'Storage location',
 
   // ── Config: H Analytics ─────────────────────────────────────────────────
   'admin.config.overview.title': 'Overview',
@@ -234,12 +238,9 @@ const messages = {
   'admin.field.sender': 'Sender',
   'admin.field.smtpUser': 'SMTP username',
   'admin.field.smtpPassword': 'SMTP password',
-  'admin.field.provider': 'Provider',
   'admin.field.endpoint': 'Endpoint',
   'admin.field.bucket': 'Bucket',
-  'admin.field.region': 'Region',
-  'admin.field.accessKey': 'Access Key',
-  'admin.field.secretKey': 'Secret Key',
+  'admin.field.cdnBaseUrl': 'CDN base URL',
   'admin.field.group': 'Group',
   'admin.field.session': 'Session',
   'admin.field.reviewEnabled': 'Review',
@@ -274,9 +275,7 @@ const messages = {
   'admin.field.smtpPassword.placeholder': 'SMTP password',
   'admin.field.endpoint.placeholder': 'Object storage endpoint',
   'admin.field.bucket.placeholder': 'Bucket name',
-  'admin.field.region.placeholder': 'Storage region',
-  'admin.field.accessKey.placeholder': 'Access Key',
-  'admin.field.secretKey.placeholder': 'Secret Key',
+  'admin.field.cdnBaseUrl.placeholder': 'https://cdn.example.com',
   'admin.field.group.placeholder': 'Private group name',
   'admin.field.session.placeholder': 'Session identifier',
   'admin.field.rules.placeholder': 'Describe interception conditions',
