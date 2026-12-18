@@ -46,9 +46,7 @@ type memory struct {
 	payKey   map[string]string
 	notify   map[string]notificationRow
 	backoff  map[string]backoffRow
-	profiles map[string]profileRow
-	bindings map[string]string
-	commits  map[string]api.CommissionRequest
+	topups   []api.TopupPaidEvent
 	runs     []api.ReconcileReport
 	facts    map[string]api.Incident
 	settle   []api.PaymentOrder
@@ -118,11 +116,6 @@ type codeRow struct {
 	at       time.Time
 }
 
-type profileRow struct {
-	userID string
-	bps    int64
-}
-
 type backoffRow struct {
 	until   time.Time
 	attempt int
@@ -151,9 +144,6 @@ func newMemory() *memory {
 		payKey:   map[string]string{},
 		notify:   map[string]notificationRow{},
 		backoff:  map[string]backoffRow{},
-		profiles: map[string]profileRow{},
-		bindings: map[string]string{},
-		commits:  map[string]api.CommissionRequest{},
 		facts:    map[string]api.Incident{},
 		audit:    &auditRecorder{},
 	}
@@ -168,7 +158,7 @@ func (m *memory) deps() api.Deps {
 		Shop:       m,
 		Payments:   m,
 		Gateway:    m,
-		Profiles:   m,
+		TopupPaid:  m,
 		Now:        func() time.Time { return m.now },
 		NewID:      m.newID,
 		Thresholds: func(string) api.Thresholds { return api.Thresholds{} },
@@ -828,53 +818,21 @@ func (m *memory) Settlements(_ context.Context, _ string) ([]api.PaymentOrder, e
 
 // ---- api.Profiles ----
 
-func (m *memory) Lookup(_ context.Context, code string) (string, int64, error) {
+// TopupPaid records the paid top-up hook calls. Billing fires it after a
+// top-up credit commits; the affiliate capability consumes it in production.
+func (m *memory) TopupPaid(_ context.Context, event api.TopupPaidEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	row, ok := m.profiles[code]
-	if !ok {
-		return "", 0, nil
-	}
-	return row.userID, row.bps, nil
+	m.topups = append(m.topups, event)
+	return nil
 }
 
-func (m *memory) Bind(_ context.Context, code, referredUserID string, _ time.Time) (string, bool, error) {
+func (m *memory) topupEvents() []api.TopupPaidEvent {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	row, ok := m.profiles[code]
-	if !ok {
-		return "", false, nil
-	}
-	if _, bound := m.bindings[referredUserID]; bound {
-		return row.userID, false, nil
-	}
-	m.bindings[referredUserID] = row.userID
-	return row.userID, true, nil
-}
-
-func (m *memory) Binding(_ context.Context, referredUserID string) (string, int64, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	referrer, ok := m.bindings[referredUserID]
-	if !ok {
-		return "", 0, nil
-	}
-	for _, row := range m.profiles {
-		if row.userID == referrer {
-			return referrer, row.bps, nil
-		}
-	}
-	return referrer, 0, nil
-}
-
-func (m *memory) Record(_ context.Context, commission api.CommissionRequest) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, exists := m.commits[commission.ReferenceKey]; exists {
-		return false, nil
-	}
-	m.commits[commission.ReferenceKey] = commission
-	return true, nil
+	out := make([]api.TopupPaidEvent, len(m.topups))
+	copy(out, m.topups)
+	return out
 }
 
 // ---- helpers ----
@@ -1568,19 +1526,9 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		}
 	})
 
-	t.Run("payment_credits_referral_commission_once", func(t *testing.T) {
+	t.Run("payment_reports_paid_topup_on_every_delivery", func(t *testing.T) {
 		b := setup(t)
 		b.fake.products["p1"] = api.Product{ID: "p1", Name: "starter", PriceCents: 1000, Currency: "CNY", Stock: 2, Active: true, Microcredits: bigOf(500)}
-		b.fake.profiles["promo"] = profileRow{userID: "referrer", bps: 1500}
-		if _, err := b.wallet.BindReferral(ctx, " PROMO ", "u1"); err != nil {
-			t.Fatalf("bind: %v", err)
-		}
-		if _, err := b.wallet.BindReferral(ctx, "promo", "u1"); err != nil {
-			t.Fatalf("same-binding replay: %v", err)
-		}
-		if _, err := b.wallet.BindReferral(ctx, "promo", "referrer"); !errors.Is(err, api.ErrInvalidRequest) {
-			t.Fatalf("self-bind: want ErrInvalidRequest, got %v", err)
-		}
 		order, err := b.pay.CreateOrder(ctx, "u1", "p1", "pay-ref")
 		if err != nil {
 			t.Fatalf("create: %v", err)
@@ -1599,16 +1547,17 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		if _, err := b.pay.HandleNotify(ctx, notification); err != nil {
 			t.Fatalf("notify replay: %v", err)
 		}
-		account, err := b.wallet.Account(ctx, "referrer")
-		if err != nil {
-			t.Fatalf("referrer account: %v", err)
+		// The paid top-up seam is an at-least-once hook: it fires on every paid
+		// delivery (including replays) and consumers are idempotent by order
+		// id. The top-up credit itself stays exactly once.
+		events := b.fake.topupEvents()
+		if len(events) != 2 {
+			t.Fatalf("paid top-up hook calls = %d, want 2 (first delivery + replay)", len(events))
 		}
-		if account.AvailableMicrocredits.Int64() != 75 {
-			t.Fatalf("referrer commission = %s, want 75", account.AvailableMicrocredits.String())
-		}
-		commissions, _, err := b.wallet.Ledger(ctx, "referrer", "referral_commission", 10, 0)
-		if err != nil || len(commissions) != 1 {
-			t.Fatalf("referral_commission rows = %d, err %v", len(commissions), err)
+		for _, event := range events {
+			if event.OrderID != order.ID || event.UserID != "u1" || event.CreditedMicrocredits.Int64() != 500 {
+				t.Fatalf("paid top-up event = %+v, want order %s user u1 amount 500", event, order.ID)
+			}
 		}
 	})
 
@@ -1669,7 +1618,7 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		// deliberate change to the frozen interface shape (8 -> 12), not a
 		// drift: adding a top-level type or interface is still forbidden by the
 		// api export budget.
-		want := map[string]int{"Quoter": 1, "OrderManager": 12, "Wallet": 6, "Pay": 4}
+		want := map[string]int{"Quoter": 1, "OrderManager": 12, "Wallet": 5, "Pay": 4}
 		for name, methods := range want {
 			iface := reflect.TypeOf((*any)(nil)).Elem()
 			_ = iface

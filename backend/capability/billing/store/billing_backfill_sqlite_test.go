@@ -345,30 +345,6 @@ func TestSQLite_ProductReadsD10FieldsAndPerUserLimit(t *testing.T) {
 	}
 }
 
-// TestSQLite_BindingJoinsCommissionBPS pins the referral binding lookup used
-// by the payment commission: the referrer and its profile bps come from the
-// binding, and an unbound user is the zero result.
-func TestSQLite_BindingJoinsCommissionBPS(t *testing.T) {
-	s, db := openSQLite(t)
-	ctx := context.Background()
-	seed(t, db, `INSERT INTO referral_profiles (user_id, code, commission_bps, created_at, updated_at)
-		VALUES ('u-ref','refcode',1500,?,?)`, queryTime(fixedAt), queryTime(fixedAt))
-	seed(t, db, `INSERT INTO referral_bindings (id, referrer_user_id, referred_user_id, created_at)
-		VALUES ('b1','u-ref','u-new',?)`, queryTime(fixedAt))
-
-	referrer, bps, err := s.Binding(ctx, "u-new")
-	if err != nil {
-		t.Fatalf("binding: %v", err)
-	}
-	if referrer != "u-ref" || bps != 1500 {
-		t.Fatalf("binding = %q/%d, want u-ref/1500", referrer, bps)
-	}
-	referrer, bps, err = s.Binding(ctx, "u-stranger")
-	if err != nil || referrer != "" || bps != 0 {
-		t.Fatalf("unbound = %q/%d err %v, want zero", referrer, bps, err)
-	}
-}
-
 // TestSQLite_NotificationRetryColumns pins the notification inbox retry columns
 // added by the backfill migration: attempts, next_attempt_at and last_error are
 // storable on payment_notifications and default to zero/empty on a fresh row.

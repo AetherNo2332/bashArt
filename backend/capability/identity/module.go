@@ -298,6 +298,17 @@ func (m *Module) Register(ctx context.Context, username, email, password, displa
 // code supplied then is still redeemed so that a bootstrap admin can start with
 // a verified address.
 func (m *Module) RegisterVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool) (api.Session, error) {
+	return m.registerVerified(ctx, username, email, password, displayName, code, acceptedTerms, "")
+}
+
+// RegisterVerifiedWithReferral is RegisterVerified plus the affiliate code the
+// registration carried. The binding is attempted after the account exists and
+// is best-effort: a binding failure never fails or rolls back the registration.
+func (m *Module) RegisterVerifiedWithReferral(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string) (api.Session, error) {
+	return m.registerVerified(ctx, username, email, password, displayName, code, acceptedTerms, referralCode)
+}
+
+func (m *Module) registerVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string) (api.Session, error) {
 	username = strings.TrimSpace(username)
 	email = normalizeEmail(email)
 	if !acceptedTerms {
@@ -360,6 +371,7 @@ func (m *Module) RegisterVerified(ctx context.Context, username, email, password
 			return api.Session{}, classify(api.ErrConflict, err)
 		}
 		if created {
+			m.bindPromoterBestEffort(ctx, user.ID, referralCode)
 			return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
 		}
 		// Another instance created the first account between the count and the
@@ -387,7 +399,19 @@ func (m *Module) RegisterVerified(ctx context.Context, username, email, password
 	if err := m.deps.Registrar.Create(ctx, user); err != nil {
 		return api.Session{}, classify(api.ErrConflict, err)
 	}
+	m.bindPromoterBestEffort(ctx, user.ID, referralCode)
 	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+}
+
+// bindPromoterBestEffort forwards the registration affiliate code to the
+// injected narrow port. It never fails the registration: the account already
+// exists, and a failed binding can still be repaired later through the
+// authenticated bind endpoint.
+func (m *Module) bindPromoterBestEffort(ctx context.Context, userID, code string) {
+	if m.deps.PromoterBinder == nil || strings.TrimSpace(code) == "" {
+		return
+	}
+	_ = m.deps.PromoterBinder.BindReferral(ctx, userID, code)
 }
 
 // Login checks a password and issues a session. Every failure is the same
@@ -971,6 +995,7 @@ func (m *Module) project(user api.User) api.Profile {
 		AvatarMode:    user.AvatarMode,
 		AvatarPreset:  user.AvatarPreset,
 		AvatarVersion: user.AvatarVersion,
+		IsPromoter:    user.IsPromoter,
 		CreatedAt:     user.CreatedAt,
 		LastLoginAt:   user.LastLoginAt,
 	}

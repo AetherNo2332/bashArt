@@ -30,8 +30,9 @@ const (
 // Reference key prefixes. The unique index on reference_key is the capability's
 // concurrency guarantee: a replay cannot apply twice.
 const (
-	ReferenceRedeem     = "redeem:"
-	ReferenceAdminGrant = "admin_grant:"
+	ReferenceRedeem             = "redeem:"
+	ReferenceAdminGrant         = "admin_grant:"
+	ReferenceReferralCommission = "referral_commission:"
 )
 
 // IncomeEntryType is the aggregate filter value documented in api.
@@ -215,6 +216,27 @@ func NormalizePage(limit, offset int) (int, int, error) {
 func ValidateUserID(userID string) error {
 	if strings.TrimSpace(userID) == "" {
 		return Invalid("wallet: user_id is required")
+	}
+	return nil
+}
+
+// ValidateCommissionCredit checks one commission credit submitted through the
+// billing public contract: a payee, an idempotent reference key bound to the
+// order, a positive amount and an entry id.
+func ValidateCommissionCredit(req api.CommissionCreditRequest) error {
+	switch {
+	case strings.TrimSpace(req.EntryID) == "":
+		return Invalid("wallet: commission entry id is required")
+	case strings.TrimSpace(req.UserID) == "":
+		return Invalid("wallet: commission user_id is required")
+	case strings.TrimSpace(req.OrderID) == "":
+		return Invalid("wallet: commission order_id is required")
+	case strings.TrimSpace(req.ReferenceKey) == "":
+		return Invalid("wallet: commission reference_key is required")
+	case !strings.HasPrefix(req.ReferenceKey, ReferenceReferralCommission):
+		return Invalid("wallet: commission reference_key must start with %q", ReferenceReferralCommission)
+	case req.AmountMicrocredits.Sign() <= 0:
+		return Invalid("wallet: commission amount must be positive")
 	}
 	return nil
 }

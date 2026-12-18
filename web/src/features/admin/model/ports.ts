@@ -32,7 +32,8 @@ export interface AdminPorts {
   listPayments(): Promise<AdminListPage<AdminRow> | null>
   listCreditOperations(): Promise<AdminListPage<AdminRow> | null>
   listRedemptionCodes(): Promise<AdminListPage<AdminRow> | null>
-  getReferralOverview(): Promise<AdminRow | null>
+  /** 推广佣金列表（capabilities/affiliate 后台佣金读轴）。 */
+  listAffiliateCommissions(): Promise<AdminListPage<AdminRow> | null>
 
   // ── D 技能 / 扩展（B-05/B-06）───────────────────────────────────────────
   listPlugins(): Promise<AdminListPage<AdminRow> | null>

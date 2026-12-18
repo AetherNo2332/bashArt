@@ -1,0 +1,154 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"math/big"
+	"testing"
+	"time"
+
+	"bashart/backend/capability/affiliate/api"
+	"bashart/backend/migrations"
+
+	_ "modernc.org/sqlite"
+)
+
+func fixedClock() time.Time { return time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC) }
+
+func openSQLite(t *testing.T) (*S, *sql.DB) {
+	t.Helper()
+	sqlDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := migrations.Apply(context.Background(), sqlDB); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	s, err := New(Deps{DB: WrapSQL(sqlDB), Dialect: SQLite, Now: fixedClock})
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	return s, sqlDB
+}
+
+func seed(t *testing.T, db *sql.DB, statement string, args ...any) {
+	t.Helper()
+	if _, err := db.ExecContext(context.Background(), statement, args...); err != nil {
+		t.Fatalf("seed %q: %v", statement, err)
+	}
+}
+
+func countRows(t *testing.T, db *sql.DB, statement string, args ...any) int64 {
+	t.Helper()
+	var total int64
+	if err := db.QueryRowContext(context.Background(), statement, args...).Scan(&total); err != nil {
+		t.Fatalf("count %q: %v", statement, err)
+	}
+	return total
+}
+
+// TestSQLite_LookupBindAndBinding covers the affiliate profile/binding port on
+// a real migrated SQLite schema: the unique referred_user_id index makes a
+// second bind a no-op, the binding join returns the promoter override, and an
+// unknown code/user is the zero result.
+func TestSQLite_LookupBindAndBinding(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seed(t, db, `INSERT INTO affiliate_profiles (user_id, code, commission_bps, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+		"promoter-1", "promo", 1500, "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z")
+
+	userID, bps, err := s.Lookup(ctx, "promo")
+	if err != nil || userID != "promoter-1" || bps != 1500 {
+		t.Fatalf("Lookup = %q %d %v", userID, bps, err)
+	}
+	if userID, bps, err := s.Lookup(ctx, "missing"); err != nil || userID != "" || bps != 0 {
+		t.Fatalf("Lookup missing = %q %d %v", userID, bps, err)
+	}
+
+	promoter, bound, err := s.Bind(ctx, "promo", "u1", fixedClock())
+	if err != nil || promoter != "promoter-1" || !bound {
+		t.Fatalf("Bind = %q %v %v", promoter, bound, err)
+	}
+	againPromoter, againBound, err := s.Bind(ctx, "promo", "u1", fixedClock())
+	if err != nil || againPromoter != "promoter-1" || againBound {
+		t.Fatalf("repeat Bind = %q %v %v", againPromoter, againBound, err)
+	}
+	if rows := countRows(t, db, `SELECT COUNT(*) FROM affiliate_bindings`); rows != 1 {
+		t.Fatalf("binding rows = %d, want 1", rows)
+	}
+	if promoter, bound, err := s.Bind(ctx, "missing", "u2", fixedClock()); err != nil || promoter != "" || bound {
+		t.Fatalf("unknown code Bind = %q %v %v", promoter, bound, err)
+	}
+
+	promoter, bps, err = s.Binding(ctx, "u1")
+	if err != nil || promoter != "promoter-1" || bps != 1500 {
+		t.Fatalf("Binding = %q %d %v", promoter, bps, err)
+	}
+	if promoter, bps, err := s.Binding(ctx, "unbound"); err != nil || promoter != "" || bps != 0 {
+		t.Fatalf("Binding unbound = %q %d %v", promoter, bps, err)
+	}
+}
+
+// TestSQLite_RecordIsIdempotentAndPages covers the commission row port: a
+// replay of the same reference_key inserts nothing, and Page returns rows
+// newest first with the full total.
+func TestSQLite_RecordIsIdempotentAndPages(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	first := api.CommissionRecord{
+		ID: "c1", ReferrerUserID: "promoter-1", ReferredUserID: "u1", OrderID: "order-1",
+		AmountMicrocredits: *big.NewInt(75), ReferenceKey: "referral_commission:order-1",
+		CreatedAt: time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC),
+	}
+	recorded, err := s.Record(ctx, first)
+	if err != nil || !recorded {
+		t.Fatalf("first Record = %v %v; want recorded", recorded, err)
+	}
+	replayed, err := s.Record(ctx, api.CommissionRecord{
+		ID: "c1-replay", ReferrerUserID: "promoter-1", ReferredUserID: "u1", OrderID: "order-1",
+		AmountMicrocredits: *big.NewInt(75), ReferenceKey: "referral_commission:order-1",
+		CreatedAt: first.CreatedAt,
+	})
+	if err != nil || replayed {
+		t.Fatalf("replayed Record = %v %v; want not recorded", replayed, err)
+	}
+	if rows := countRows(t, db, `SELECT COUNT(*) FROM affiliate_commissions`); rows != 1 {
+		t.Fatalf("commission rows = %d, want 1", rows)
+	}
+	if _, err := s.Record(ctx, api.CommissionRecord{
+		ID: "c2", ReferrerUserID: "promoter-1", ReferredUserID: "u2", OrderID: "order-2",
+		AmountMicrocredits: *big.NewInt(100), ReferenceKey: "referral_commission:order-2",
+		CreatedAt: time.Date(2026, 12, 18, 2, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("second Record: %v", err)
+	}
+
+	page, total, err := s.Page(ctx, api.CommissionQuery{Page: 1, PageSize: 1})
+	if err != nil || total != 2 || len(page) != 1 {
+		t.Fatalf("Page = %d rows, total %d, err %v; want 1/2", len(page), total, err)
+	}
+	if page[0].ID != "c2" || page[0].AmountMicrocredits.Int64() != 100 {
+		t.Fatalf("newest row = %+v, want c2/100", page[0])
+	}
+	if page[0].CreatedAt.UTC() != time.Date(2026, 12, 18, 2, 0, 0, 0, time.UTC) {
+		t.Fatalf("created_at = %v", page[0].CreatedAt)
+	}
+	second, total, err := s.Page(ctx, api.CommissionQuery{Page: 2, PageSize: 1})
+	if err != nil || total != 2 || len(second) != 1 || second[0].ID != "c1" {
+		t.Fatalf("second page = %+v total %d err %v", second, total, err)
+	}
+}
+
+func TestNewValidatesDeps(t *testing.T) {
+	if _, err := New(Deps{}); err != ErrMissingDB {
+		t.Fatalf("missing db error = %v", err)
+	}
+	if _, err := New(Deps{DB: WrapSQL(nil)}); err != ErrMissingClock {
+		t.Fatalf("missing clock error = %v", err)
+	}
+	if _, err := New(Deps{DB: WrapSQL(nil), Now: fixedClock, Dialect: "mysql"}); err != ErrUnknownDialect {
+		t.Fatalf("dialect error = %v", err)
+	}
+}

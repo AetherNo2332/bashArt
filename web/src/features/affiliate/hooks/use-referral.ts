@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AccountPorts } from '../model/ports'
+import type { AffiliatePorts } from '../model/ports'
 import type {
   ReferralOverview,
   ReferralRecord,
@@ -12,7 +12,7 @@ export const REFERRAL_PAGE_SIZE = 10
  * 推广中心数据投影：概览 + 双 Tab 记录分页。
  * 不可用 / 403 由概览 `available=false` 表达；记录源缺失时为空页。
  */
-export function useReferral(ports: AccountPorts) {
+export function useReferral(ports: AffiliatePorts) {
   const [overview, setOverview] = useState<ReferralOverview | null>(null)
   const [records, setRecords] = useState<ReferralRecord[]>([])
   const [total, setTotal] = useState(0)
@@ -62,3 +62,4 @@ export function useReferral(ports: AccountPorts) {
 
   return { overview, records, total, kind, page, pageCount, switchKind, setPage }
 }
+

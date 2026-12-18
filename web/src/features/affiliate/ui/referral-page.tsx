@@ -2,11 +2,11 @@ import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Segmented } from '@/shared/ui/segmented'
-import { createUnavailableAccountPorts } from '../api/unavailable'
+import { createUnavailableAffiliatePorts } from '../api/unavailable'
 import { useCopyText } from '../hooks/use-copy-text'
 import { useReferral } from '../hooks/use-referral'
 import { formatMoney, formatPercent, formatRecordTime } from '../model/format'
-import type { AccountPorts } from '../model/ports'
+import type { AffiliatePorts } from '../model/ports'
 import type { ReferralRecordKind } from '../model/types'
 import { EmptyState } from './controls/empty-state'
 import { Notice } from './controls/notice'
@@ -15,9 +15,9 @@ import { Notice } from './controls/notice'
  * 推广中心：推广链接 / 推广码复制、返佣比例、四项统计、邀请 / 返佣双 Tab 记录分页。
  * 入口不可见 / 403 由概览 `available=false` 表达，页面渲染不可用空态。
  */
-export function ReferralPage({ ports }: { ports?: AccountPorts }) {
+export function ReferralPage({ ports }: { ports?: AffiliatePorts }) {
   const t = useT()
-  const resolvedPorts = ports ?? createUnavailableAccountPorts()
+  const resolvedPorts = ports ?? createUnavailableAffiliatePorts()
   const { overview, records, total, kind, page, pageCount, switchKind, setPage } =
     useReferral(resolvedPorts)
   const { copied, copy } = useCopyText()
@@ -26,57 +26,57 @@ export function ReferralPage({ ports }: { ports?: AccountPorts }) {
     return (
       <div className="flex h-full items-center justify-center p-4">
         <EmptyState
-          title={t('account.referral.unavailable')}
-          description={t('account.referral.unavailableHint')}
+          title={t('affiliate.referral.unavailable')}
+          description={t('affiliate.referral.unavailableHint')}
         />
       </div>
     )
   }
 
   const stats = [
-    { label: t('account.referral.stat.registered'), value: formatMoney(overview.stats.registered) },
-    { label: t('account.referral.stat.paidUsers'), value: formatMoney(overview.stats.paidUsers) },
-    { label: t('account.referral.stat.recharge'), value: formatMoney(overview.stats.rechargeAmount) },
-    { label: t('account.referral.stat.commission'), value: formatMoney(overview.stats.commissionCredits) },
+    { label: t('affiliate.referral.stat.registered'), value: formatMoney(overview.stats.registered) },
+    { label: t('affiliate.referral.stat.paidUsers'), value: formatMoney(overview.stats.paidUsers) },
+    { label: t('affiliate.referral.stat.recharge'), value: formatMoney(overview.stats.rechargeAmount) },
+    { label: t('affiliate.referral.stat.commission'), value: formatMoney(overview.stats.commissionCredits) },
   ]
 
   const tabs: { value: ReferralRecordKind; label: string }[] = [
-    { value: 'invite', label: t('account.referral.tab.invite') },
-    { value: 'commission', label: t('account.referral.tab.commission') },
+    { value: 'invite', label: t('affiliate.referral.tab.invite') },
+    { value: 'commission', label: t('affiliate.referral.tab.commission') },
   ]
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
       <header className="flex flex-col gap-1">
         <h1 className="text-title font-medium tracking-[var(--ls-title)] text-fg">
-          {t('account.referral.title')}
+          {t('affiliate.referral.title')}
         </h1>
-        <p className="text-caption text-muted">{t('account.referral.description')}</p>
+        <p className="text-caption text-muted">{t('affiliate.referral.description')}</p>
       </header>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-4">
-          <span className="text-ui text-fg">{t('account.referral.link')}</span>
+          <span className="text-ui text-fg">{t('affiliate.referral.link')}</span>
           <div className="flex items-center gap-2">
-            <Input readOnly value={overview.link} aria-label={t('account.referral.link')} />
+            <Input readOnly value={overview.link} aria-label={t('affiliate.referral.link')} />
             <Button variant="outline" size="sm" onClick={() => void copy(overview.link)}>
-              {copied ? t('account.referral.copied') : t('account.referral.copy')}
+              {copied ? t('affiliate.referral.copied') : t('affiliate.referral.copy')}
             </Button>
           </div>
         </div>
         <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-4">
-          <span className="text-ui text-fg">{t('account.referral.code')}</span>
+          <span className="text-ui text-fg">{t('affiliate.referral.code')}</span>
           <div className="flex items-center gap-2">
-            <Input readOnly value={overview.code} aria-label={t('account.referral.code')} />
+            <Input readOnly value={overview.code} aria-label={t('affiliate.referral.code')} />
             <Button variant="outline" size="sm" onClick={() => void copy(overview.code)}>
-              {copied ? t('account.referral.copied') : t('account.referral.copy')}
+              {copied ? t('affiliate.referral.copied') : t('affiliate.referral.copy')}
             </Button>
           </div>
         </div>
       </div>
 
       <Notice tone="info">
-        {t('account.referral.commissionRate', { rate: formatPercent(overview.commissionRate) })}
+        {t('affiliate.referral.commissionRate', { rate: formatPercent(overview.commissionRate) })}
       </Notice>
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -94,15 +94,15 @@ export function ReferralPage({ ports }: { ports?: AccountPorts }) {
             value={kind}
             options={tabs}
             onValueChange={switchKind}
-            aria-label={t('account.referral.tab.label')}
+            aria-label={t('affiliate.referral.tab.label')}
           />
           <span className="text-caption text-muted">
-            {t('account.referral.total', { total })}
+            {t('affiliate.referral.total', { total })}
           </span>
         </div>
 
         {records.length === 0 ? (
-          <EmptyState title={t('account.referral.recordsEmpty')} />
+          <EmptyState title={t('affiliate.referral.recordsEmpty')} />
         ) : (
           <ul className="flex flex-col gap-2">
             {records.map((record) => (
@@ -127,10 +127,10 @@ export function ReferralPage({ ports }: { ports?: AccountPorts }) {
             disabled={page <= 1}
             onClick={() => setPage(page - 1)}
           >
-            {t('account.referral.page.prev')}
+            {t('affiliate.referral.page.prev')}
           </Button>
           <span className="text-caption text-muted">
-            {t('account.referral.pageIndicator', { page, count: pageCount })}
+            {t('affiliate.referral.pageIndicator', { page, count: pageCount })}
           </span>
           <Button
             variant="ghost"
@@ -138,10 +138,11 @@ export function ReferralPage({ ports }: { ports?: AccountPorts }) {
             disabled={page >= pageCount}
             onClick={() => setPage(page + 1)}
           >
-            {t('account.referral.page.next')}
+            {t('affiliate.referral.page.next')}
           </Button>
         </div>
       </div>
     </div>
   )
 }
+

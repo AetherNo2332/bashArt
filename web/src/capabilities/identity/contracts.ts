@@ -72,6 +72,8 @@ export interface RegisterRequest {
   display_name: string
   email_code: string
   accepted_terms: boolean
+  /** 注册携带的推广码（小写归一后）；空串等价未填。 */
+  referral_code?: string
 }
 
 /** POST `/identity/login` 请求体。 */

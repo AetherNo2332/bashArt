@@ -102,6 +102,10 @@ type Authenticator interface {
 	// redeemed code marks the address verified. The first account bootstraps
 	// the administrator without a code or switch.
 	RegisterVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool) (Session, error)
+	// RegisterVerifiedWithReferral is RegisterVerified plus the affiliate code
+	// the registration carried. Binding is best-effort through the injected
+	// narrow port: an unknown code or a binding failure never fails registration.
+	RegisterVerifiedWithReferral(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string) (Session, error)
 	// Login checks a password. Failures are uniform (no account enumeration).
 	Login(ctx context.Context, login, password string) (Session, error)
 	// RequestCode sends a one-shot verification code for target/purpose.
@@ -416,6 +420,7 @@ type Profile struct {
 	AvatarMode    string    `json:"avatar_mode"`
 	AvatarPreset  string    `json:"avatar_preset"`
 	AvatarVersion int64     `json:"avatar_version"`
+	IsPromoter    bool      `json:"is_promoter"`
 	Avatar        []byte    `json:"-"`
 	CreatedAt     time.Time `json:"created_at"`
 	LastLoginAt   time.Time `json:"last_login_at,omitempty"`

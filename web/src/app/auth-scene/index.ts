@@ -23,6 +23,7 @@ export type {
   AuthPorts,
   LoginInput,
   LoginOutcome,
+  RegisterInput,
   ResetPasswordInput,
   ResetPasswordOutcome,
   SharedCanvasOutcome,

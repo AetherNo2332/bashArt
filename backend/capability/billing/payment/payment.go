@@ -58,11 +58,12 @@ type patrol interface {
 	RecordReconciliation(ctx context.Context, report api.ReconcileReport) error
 }
 
-// referrals is the referral commission seam: payment never reads the referral
-// tables, it hands the paid order to the referral facade, which resolves the
-// binding and credits the commission through the same ledger.
-type referrals interface {
-	CommissionForOrder(ctx context.Context, orderID, referredUserID string, baseMicrocredits big.Int) error
+// topupPaid is the paid-top-up callback seam: payment never reads affiliate
+// tables, it hands the credited order to the consumer injected by assembly
+// (capability/affiliate), which resolves the binding and credits the commission
+// through the billing public contract.
+type topupPaid interface {
+	TopupPaid(ctx context.Context, orderID, userID string, creditedMicrocredits big.Int) error
 }
 
 // Deps is the payment's own dependency statement.
@@ -71,7 +72,7 @@ type Deps struct {
 	Shop      shop
 	Gateway   gateway
 	Patrol    patrol
-	Referrals referrals
+	TopupPaid topupPaid
 	// Provider is the active provider name (config comes from the assembly
 	// step, never from the environment).
 	Provider string
@@ -85,7 +86,7 @@ type T struct {
 	shop      shop
 	gateway   gateway
 	patrol    patrol
-	referrals referrals
+	topupPaid topupPaid
 	provider  string
 	now       func() time.Time
 	newID     func() (string, error)
@@ -93,8 +94,8 @@ type T struct {
 
 // New validates the ports and freezes them.
 func New(deps Deps) (*T, error) {
-	if deps.Payments == nil || deps.Shop == nil || deps.Gateway == nil || deps.Patrol == nil || deps.Referrals == nil {
-		return nil, internal.Invalid("payment: Deps.Payments, Deps.Shop, Deps.Gateway, Deps.Patrol and Deps.Referrals are required")
+	if deps.Payments == nil || deps.Shop == nil || deps.Gateway == nil || deps.Patrol == nil || deps.TopupPaid == nil {
+		return nil, internal.Invalid("payment: Deps.Payments, Deps.Shop, Deps.Gateway, Deps.Patrol and Deps.TopupPaid are required")
 	}
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, internal.Invalid("payment: Deps.Now and Deps.NewID are required")
@@ -107,7 +108,7 @@ func New(deps Deps) (*T, error) {
 		shop:      deps.Shop,
 		gateway:   deps.Gateway,
 		patrol:    deps.Patrol,
-		referrals: deps.Referrals,
+		topupPaid: deps.TopupPaid,
 		provider:  deps.Provider,
 		now:       deps.Now,
 		newID:     deps.NewID,
@@ -288,9 +289,9 @@ func (t *T) Reconcile(ctx context.Context, day string) (api.ReconcileReport, err
 // credit writes the top-up entry once and marks the order paid. The paid
 // callback must prove the amount, currency and trade number; the order update,
 // the ledger entry and the provider-trade uniqueness commit in one transaction
-// (CommitPaid). After a successful credit the referral commission is attempted
-// through the referral facade: the commission is idempotent per order, so a
-// retried callback repairs a transient commission failure.
+// (CommitPaid). After a successful credit the injected paid-top-up hook is
+// attempted (capability/affiliate via assembly): the hook is idempotent per
+// order, so a retried callback repairs a transient failure.
 func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notification) (api.PaymentOrder, error) {
 	if err := internal.ValidatePaidEvidence(order, parsed); err != nil {
 		return api.PaymentOrder{}, err
@@ -355,12 +356,12 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notif
 	return stored, nil
 }
 
-// commission hands one paid credits order to the referral seam. It runs after
-// the paid state and the top-up ledger row are committed, so a referral
-// failure never un-credits the top-up; the callback retry re-runs this
+// commission hands one paid credits order to the injected paid-top-up seam. It
+// runs after the paid state and the top-up ledger row are committed, so a
+// consumer failure never un-credits the top-up; the callback retry re-runs this
 // idempotent step.
 func (t *T) commission(ctx context.Context, order api.PaymentOrder) error {
-	if err := t.referrals.CommissionForOrder(ctx, order.ID, order.UserID, order.CreditedMicrocredits); err != nil {
+	if err := t.topupPaid.TopupPaid(ctx, order.ID, order.UserID, order.CreditedMicrocredits); err != nil {
 		if errors.Is(err, api.ErrStoreUnavailable) || errors.Is(err, api.ErrInvalidRequest) || errors.Is(err, api.ErrNotFound) {
 			return err
 		}

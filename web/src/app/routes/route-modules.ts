@@ -73,14 +73,20 @@ export const SettingsPage = componentFrom<'account', Record<string, never>>('acc
   const ports = createAccountCapabilityPorts(runtime.appIdentityAdapter, module.createUnavailableAccountPorts())
   return () => createElement(module.SettingsPage, { ports })
 })
-export const ReferralPage = componentFrom<'account', Record<string, never>>('account', async (module) => {
-  const runtime = await import('../adapters/identity-runtime')
-  const ports = createAccountCapabilityPorts(runtime.appIdentityAdapter, module.createUnavailableAccountPorts())
+export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('affiliate', async (module) => {
+  const ports = module.createUnavailableAffiliatePorts()
   return () => createElement(module.ReferralPage, { ports })
 })
 
-// admin
-export const AdminPage = componentFrom('admin', (module) => module.AdminPage)
+// admin（经 capabilities/affiliate 注入后台佣金列表的真实端口）
+export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', async (module) => {
+  const [runtime, adminPorts] = await Promise.all([
+    import('../adapters/affiliate-runtime'),
+    import('../adapters/admin-capability-ports'),
+  ])
+  const ports = adminPorts.createAdminCapabilityPorts(runtime.appAffiliateAdapter, module.createUnavailableAdminPorts())
+  return () => createElement(module.AdminPage, { ports })
+})
 
 // agent（全局面板宿主，首屏后挂载）
 export const AgentPanelHost = componentFrom('agent', (module) => module.AgentPanelHost)
@@ -132,7 +138,8 @@ const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   skills: [SkillsPage, SkillIdePage, PluginsPage],
   ecommerce: [EcommercePage],
   shortplay: [ShortplaysPage, NewShortplayPage, ShortplayDetailPage],
-  account: [SettingsPage, ReferralPage],
+  account: [SettingsPage],
+  affiliate: [ReferralPage],
   admin: [AdminPage],
   agent: [AgentPanelHost],
   auth: [LoginPage, RegisterPage, ForgotPasswordPage, ShareCanvasScene, AuthDialogHost],

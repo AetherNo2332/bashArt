@@ -120,6 +120,35 @@ func (b *mapBackoff) Clear(_ context.Context, key string) error {
 	return nil
 }
 
+// topupPaidSpy is the paid top-up hook test double. Billing only fires the
+// narrow api.TopupPaid port after a top-up credit commits; the affiliate
+// capability consumes it in production.
+type topupPaidSpy struct {
+	mu       sync.Mutex
+	events   []billingapi.TopupPaidEvent
+	failNext error
+}
+
+func (s *topupPaidSpy) TopupPaid(_ context.Context, event billingapi.TopupPaidEvent) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failNext != nil {
+		err := s.failNext
+		s.failNext = nil
+		return err
+	}
+	s.events = append(s.events, event)
+	return nil
+}
+
+func (s *topupPaidSpy) snapshot() []billingapi.TopupPaidEvent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]billingapi.TopupPaidEvent, len(s.events))
+	copy(out, s.events)
+	return out
+}
+
 // billingTestGraph is one real billing module over a real SQLite file plus its
 // scripted gateway and mutable clock.
 type billingTestGraph struct {
@@ -130,6 +159,7 @@ type billingTestGraph struct {
 	store   *billingstore.S
 	gateway *scriptedGateway
 	backoff *mapBackoff
+	topups  *topupPaidSpy
 	now     time.Time
 	seq     int
 	mu      sync.Mutex
@@ -155,6 +185,7 @@ func newBillingTestGraph(t *testing.T) *billingTestGraph {
 		now:     time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC),
 		gateway: &scriptedGateway{},
 		backoff: newMapBackoff(),
+		topups:  &topupPaidSpy{},
 	}
 	clock := func() time.Time {
 		f.mu.Lock()
@@ -178,7 +209,7 @@ func newBillingTestGraph(t *testing.T) *billingTestGraph {
 		Shop:       store,
 		Payments:   store,
 		Gateway:    f.gateway,
-		Profiles:   store,
+		TopupPaid:  f.topups,
 		Now:        clock,
 		NewID:      f.newID,
 		Thresholds: func(string) billingapi.Thresholds { return billingapi.Thresholds{} },
@@ -215,16 +246,6 @@ func (f *billingTestGraph) seedProduct(id, kind string, priceCents, microcredits
 		id, id, microcredits, priceCents, stock, "2026-12-15T10:00:00Z", "2026-12-15T10:00:00Z", kind, perUserLimit)
 	if err != nil {
 		f.t.Fatalf("seed product %s: %v", id, err)
-	}
-}
-
-func (f *billingTestGraph) seedProfile(userID, code string, bps int64) {
-	f.t.Helper()
-	_, err := f.db.ExecContext(f.ctx,
-		`INSERT INTO referral_profiles (user_id, code, commission_bps, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-		userID, code, bps, "2026-12-15T10:00:00Z", "2026-12-15T10:00:00Z")
-	if err != nil {
-		f.t.Fatalf("seed referral profile: %v", err)
 	}
 }
 
@@ -552,89 +573,69 @@ func intValueInTable(t *testing.T, db *sql.DB, statement string, args ...any) in
 	return value
 }
 
-// TestBilling_ReferralCommissionHealsOnCallbackReplay is the I-4 failure path:
-// the first paid callback commits the top-up and the paid order, then fails in
-// the referral commission (a SQLite trigger aborts the referral_commissions
-// insert). Nothing is rolled back — the top-up stays credited and no commission
-// exists. Replaying the same callback after the failure clears is idempotent
-// for the top-up and completes exactly one 15% commission (75 on a 500 top-up).
-//
-// This direct replay heals the commission either from the provider delivering
-// the callback at least once or from an operator replaying the same raw
-// callback. The failed first delivery is also recorded in the durable
-// payment_notifications inbox and can be replayed by the maintenance
-// billing_notify_retry job; this test exercises the explicit replay path.
-func TestBilling_ReferralCommissionHealsOnCallbackReplay(t *testing.T) {
+// TestBilling_TopupPaidHookHealsOnCallbackReplay is the hook failure path: the
+// first paid callback commits the top-up and the paid order, then the injected
+// paid top-up hook (the seam affiliate consumes) fails. Nothing is rolled back —
+// the top-up stays credited and the hook never succeeded. Replaying the same
+// callback after the failure clears is idempotent for the top-up and delivers
+// the paid top-up event exactly once.
+func TestBilling_TopupPaidHookHealsOnCallbackReplay(t *testing.T) {
 	f := newBillingTestGraph(t)
 	f.seedProduct("p1", "credits", 1000, 500, 10, 0)
-	f.seedProfile("referrer-1", "promo", 1500)
 	ctx := f.ctx
-	if referrer, err := f.module.BindReferral(ctx, "promo", "u1"); err != nil || referrer != "referrer-1" {
-		t.Fatalf("bind = %q, %v", referrer, err)
-	}
-	order := f.createOrder("u1", "p1", "k-referral-heal")
+	order := f.createOrder("u1", "p1", "k-hook-heal")
 	notification := billingapi.Notification{
-		ProviderOrderID: order.ProviderOrderID, TradeNo: "trade-referral-heal",
+		ProviderOrderID: order.ProviderOrderID, TradeNo: "trade-hook-heal",
 		PaidCents: order.AmountCents, Currency: order.Currency, Signature: "good", Raw: []byte(`{}`),
 	}
-	if _, err := f.db.ExecContext(ctx,
-		`CREATE TRIGGER fail_referral_commission BEFORE INSERT ON referral_commissions BEGIN SELECT RAISE(ABORT, 'injected referral failure'); END`); err != nil {
-		t.Fatalf("create referral failure trigger: %v", err)
-	}
+	f.topups.failNext = errors.New("injected top-up hook failure")
 	if _, err := f.module.HandleNotify(ctx, notification); err == nil {
-		t.Fatal("first notify should surface the commission failure")
+		t.Fatal("first notify should surface the paid top-up hook failure")
 	}
-	// The top-up and the paid state committed before the commission failed.
+	// The top-up and the paid state committed before the hook failed.
 	if status := textValueInTable(t, f.db, `SELECT status FROM payment_orders WHERE id = ?`, order.ID); status != "paid" {
-		t.Fatalf("order status after commission failure = %q, want paid", status)
+		t.Fatalf("order status after hook failure = %q, want paid", status)
 	}
 	if got := f.count("credit_ledger_entries"); got != 1 {
-		t.Fatalf("ledger rows after commission failure = %d, want only the top-up row", got)
+		t.Fatalf("ledger rows after hook failure = %d, want only the top-up row", got)
 	}
-	if got := f.count("referral_commissions"); got != 0 {
-		t.Fatalf("referral commission rows after failure = %d, want 0", got)
+	if got := len(f.topups.snapshot()); got != 0 {
+		t.Fatalf("delivered top-up hook events after failure = %d, want 0", got)
 	}
 	userAccount, err := f.module.Account(ctx, "u1")
 	if err != nil || userAccount.AvailableMicrocredits.Int64() != 500 {
-		t.Fatalf("payer account after commission failure = %+v, err %v; want top-up 500 credited", userAccount, err)
-	}
-	referrerAccount, err := f.module.Account(ctx, "referrer-1")
-	if err != nil || referrerAccount.AvailableMicrocredits.Sign() != 0 {
-		t.Fatalf("referrer account after commission failure = %+v, err %v; want 0", referrerAccount, err)
+		t.Fatalf("payer account after hook failure = %+v, err %v; want top-up 500 credited", userAccount, err)
 	}
 
 	// Clear the injected failure and replay the exact same callback.
-	if _, err := f.db.ExecContext(ctx, `DROP TRIGGER fail_referral_commission`); err != nil {
-		t.Fatalf("drop referral failure trigger: %v", err)
-	}
 	if _, err := f.module.HandleNotify(ctx, notification); err != nil {
 		t.Fatalf("replayed callback: %v", err)
 	}
-	if got := f.count("credit_ledger_entries"); got != 2 {
-		t.Fatalf("ledger rows after healing replay = %d, want top-up + one commission", got)
+	if got := f.count("credit_ledger_entries"); got != 1 {
+		t.Fatalf("ledger rows after healing replay = %d, want the top-up row once", got)
 	}
-	if got := f.count("referral_commissions"); got != 1 {
-		t.Fatalf("referral commission rows after healing replay = %d, want 1", got)
+	events := f.topups.snapshot()
+	if len(events) != 1 {
+		t.Fatalf("delivered top-up hook events after healing replay = %d, want 1", len(events))
 	}
-	referrerAccount, _ = f.module.Account(ctx, "referrer-1")
-	if referrerAccount.AvailableMicrocredits.Int64() != 75 {
-		t.Fatalf("referrer balance after healing replay = %s, want 75", referrerAccount.AvailableMicrocredits.String())
-	}
-	userAccount, _ = f.module.Account(ctx, "u1")
-	if userAccount.AvailableMicrocredits.Int64() != 500 {
-		t.Fatalf("payer balance after healing replay = %s, want 500 (top-up credited once)", userAccount.AvailableMicrocredits.String())
+	if events[0].OrderID != order.ID || events[0].UserID != "u1" || events[0].CreditedMicrocredits.Int64() != 500 {
+		t.Fatalf("paid top-up event = %+v, want order %s user u1 amount 500", events[0], order.ID)
 	}
 
-	// A further replay keeps the commission exactly once.
+	// A further replay re-fires the at-least-once hook with the same event; the
+	// top-up itself is never credited twice.
 	if _, err := f.module.HandleNotify(ctx, notification); err != nil {
 		t.Fatalf("second replay: %v", err)
 	}
-	if got := f.count("credit_ledger_entries"); got != 2 {
-		t.Fatalf("ledger rows after second replay = %d, want 2", got)
+	if got := f.count("credit_ledger_entries"); got != 1 {
+		t.Fatalf("ledger rows after second replay = %d, want the top-up row once", got)
 	}
-	referrerAccount, _ = f.module.Account(ctx, "referrer-1")
-	if referrerAccount.AvailableMicrocredits.Int64() != 75 {
-		t.Fatalf("referrer balance after second replay = %s, want 75", referrerAccount.AvailableMicrocredits.String())
+	if got := len(f.topups.snapshot()); got != 2 {
+		t.Fatalf("delivered top-up hook events after second replay = %d, want 2", got)
+	}
+	userAccount, _ = f.module.Account(ctx, "u1")
+	if userAccount.AvailableMicrocredits.Int64() != 500 {
+		t.Fatalf("payer balance after second replay = %s, want 500 (top-up credited once)", userAccount.AvailableMicrocredits.String())
 	}
 }
 
@@ -654,23 +655,19 @@ func TestBilling_PerUserLimitEnforcedByStore(t *testing.T) {
 	}
 }
 
-// TestBilling_ReferralCommissionOnPayment: payment.credit hands the paid
-// order to the referral port; the bound referrer receives the commission once
-// and a replayed callback does not credit again.
-func TestBilling_ReferralCommissionOnPayment(t *testing.T) {
+// TestBilling_TopupPaidHookFiresOnEachPaidDelivery: payment.credit hands a paid
+// top-up order to the api.TopupPaid port after the top-up commits. The seam is
+// at-least-once: every paid delivery (including a replay) re-fires it so a
+// consumer that failed earlier can heal, and the consumer is idempotent by
+// order id. Affiliate commission lives in capability/affiliate and consumes
+// this event through the injected narrow port.
+func TestBilling_TopupPaidHookFiresOnEachPaidDelivery(t *testing.T) {
 	f := newBillingTestGraph(t)
 	f.seedProduct("p1", "credits", 1000, 500, 10, 0)
-	f.seedProfile("referrer-1", "promo", 1500)
 	ctx := f.ctx
-	if referrer, err := f.module.BindReferral(ctx, " PROMO ", "u1"); err != nil || referrer != "referrer-1" {
-		t.Fatalf("bind = %q, %v", referrer, err)
-	}
-	if _, err := f.module.BindReferral(ctx, "promo", "referrer-1"); !errors.Is(err, billingapi.ErrInvalidRequest) {
-		t.Fatalf("self-bind: want ErrInvalidRequest, got %v", err)
-	}
-	order := f.createOrder("u1", "p1", "k-referral")
+	order := f.createOrder("u1", "p1", "k-topup-hook")
 	notification := billingapi.Notification{
-		ProviderOrderID: order.ProviderOrderID, TradeNo: "trade-referral",
+		ProviderOrderID: order.ProviderOrderID, TradeNo: "trade-topup-hook",
 		PaidCents: order.AmountCents, Currency: order.Currency, Signature: "good", Raw: []byte(`{}`),
 	}
 	if _, err := f.module.HandleNotify(ctx, notification); err != nil {
@@ -679,16 +676,18 @@ func TestBilling_ReferralCommissionOnPayment(t *testing.T) {
 	if _, err := f.module.HandleNotify(ctx, notification); err != nil {
 		t.Fatalf("notify replay: %v", err)
 	}
-	account, err := f.module.Account(ctx, "referrer-1")
-	if err != nil {
-		t.Fatalf("referrer account: %v", err)
+	events := f.topups.snapshot()
+	if len(events) != 2 {
+		t.Fatalf("paid top-up hook events = %d, want 2 (first delivery + replay)", len(events))
 	}
-	if account.AvailableMicrocredits.Int64() != 75 {
-		t.Fatalf("referrer commission = %s, want 75 (15%% of 500)", account.AvailableMicrocredits.String())
+	for _, event := range events {
+		if event.OrderID != order.ID || event.UserID != "u1" || event.CreditedMicrocredits.Int64() != 500 {
+			t.Fatalf("paid top-up event = %+v, want order %s user u1 amount 500", event, order.ID)
+		}
 	}
-	entries, total, err := f.module.Ledger(ctx, "referrer-1", "referral_commission", 10, 0)
-	if err != nil || total != 1 || len(entries) != 1 {
-		t.Fatalf("referral commission entries = %d/%d, err %v; want 1", len(entries), total, err)
+	account, err := f.module.Account(ctx, "u1")
+	if err != nil || account.AvailableMicrocredits.Int64() != 500 {
+		t.Fatalf("payer account = %+v, err %v; want 500 credited once", account, err)
 	}
 }
 
@@ -902,25 +901,5 @@ func TestBilling_WalletHTTPRoutes(t *testing.T) {
 	}
 	if rec := serveSlice1(g.graph, cookieRequest(http.MethodPost, "/billing/redeem", redeemBody, &g.user)); rec.Code != http.StatusBadRequest {
 		t.Fatalf("second redeem of the same code status = %d, want 400", rec.Code)
-	}
-
-	// POST /billing/referral/bind: self-service, referrer resolved from the code.
-	if _, err := g.db.ExecContext(ctx,
-		`INSERT INTO referral_profiles (user_id, code, commission_bps, created_at, updated_at) VALUES (?, 'promo', 1500, ?, ?)`,
-		g.admin.UserID, "2026-12-15T09:00:00Z", "2026-12-15T09:00:00Z"); err != nil {
-		t.Fatalf("seed referral profile: %v", err)
-	}
-	bindBody := `{"code":" promo "}`
-	if rec := serveSlice1(g.graph, httptest.NewRequest(http.MethodPost, "/billing/referral/bind", strings.NewReader(bindBody))); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("anonymous bind status = %d, want 401", rec.Code)
-	}
-	rec = serveSlice1(g.graph, cookieRequest(http.MethodPost, "/billing/referral/bind", bindBody, &g.user))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"referrer_user_id":"`+g.admin.UserID+`"`) {
-		t.Fatalf("bind status = %d body=%s", rec.Code, rec.Body.String())
-	}
-	// The same bind replays idempotently.
-	rec = serveSlice1(g.graph, cookieRequest(http.MethodPost, "/billing/referral/bind", bindBody, &g.user))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("bind replay status = %d body=%s", rec.Code, rec.Body.String())
 	}
 }

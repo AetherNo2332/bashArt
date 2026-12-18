@@ -85,8 +85,9 @@ func (a *billingAuditRecorder) Entries() []auditmodel.Entry {
 
 // newBillingOverSQL wires the real billing Module over the real store and the
 // supplied audit sink. Only the persistence ports that are actually exercised
-// (ledger, orders, patrol, shop, payments, profiles) are replaced; the rest
-// stay on contracttest's in-memory doubles.
+// (ledger, orders, patrol, shop, payments) are replaced; the rest stay on
+// contracttest's in-memory doubles (including the paid top-up hook, which no
+// admin write fires).
 func newBillingOverSQL(t *testing.T, s *S, audit auditmodel.Sink) *billing.Module {
 	t.Helper()
 	deps, _ := contracttest.NewDeps()
@@ -95,7 +96,6 @@ func newBillingOverSQL(t *testing.T, s *S, audit auditmodel.Sink) *billing.Modul
 	deps.Patrol = s
 	deps.Shop = s
 	deps.Payments = s
-	deps.Profiles = s
 	deps.Audit = audit
 	fixed := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	deps.Now = func() time.Time { return fixed }

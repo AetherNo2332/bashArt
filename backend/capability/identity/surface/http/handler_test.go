@@ -43,6 +43,10 @@ func (f *fakeAuth) Register(_ context.Context, _, _, _, _ string) (api.Session, 
 }
 
 func (f *fakeAuth) RegisterVerified(_ context.Context, _, _, _, _, code string, acceptedTerms bool) (api.Session, error) {
+	return f.RegisterVerifiedWithReferral(context.Background(), "", "", "", "", code, acceptedTerms, "")
+}
+
+func (f *fakeAuth) RegisterVerifiedWithReferral(_ context.Context, _, _, _, _, code string, acceptedTerms bool, referralCode string) (api.Session, error) {
 	f.lastEmailCode = code
 	f.lastTerms = acceptedTerms
 	if f.registerErr != nil {
