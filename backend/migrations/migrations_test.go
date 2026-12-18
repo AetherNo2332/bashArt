@@ -142,7 +142,7 @@ func TestApply_CreatesEveryTableOnSQLite(t *testing.T) {
 		"chunk_upload_sessions", "user_storage_grants", "user_storage_states",
 		"asset_folders", "assets", "asset_versions", "asset_representations",
 		"credit_accounts", "credit_ledger_entries", "billing_orders", "redeem_batches", "redeem_codes",
-		"model_pricings", "topup_products", "payment_provider_configs", "payment_orders",
+		"topup_products", "payment_orders",
 		"payment_notifications", "payment_reconciliation_runs", "payment_reconciliation_items",
 		"affiliate_profiles", "affiliate_bindings", "affiliate_commissions",
 		"schema_migrations",

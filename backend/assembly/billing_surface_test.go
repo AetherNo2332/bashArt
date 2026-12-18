@@ -4,9 +4,8 @@ package assembly_test
 // Every request goes through the real ServeMux, a real SQLite file migrated by
 // migrations.ApplyDialect, the real identity module (the first registered
 // account is the administrator, the second is a plain user) and the real
-// billing module/store. The only stub is Slice 1's fail-closed payment gateway
-// (noGateway), so an authorized admin export reaches the gateway and reports
-// 503 instead of the 404 of an unmounted route.
+// billing module/store. Payment notify/reconcile surface coverage lives in
+// capability/payment.
 
 import (
 	"context"
@@ -95,7 +94,6 @@ func TestBillingSurfaces_AnonymousRequestsAreRefused(t *testing.T) {
 	}{
 		{"ledger", http.MethodGet, "/billing/ledger", "", http.StatusUnauthorized, "billing.unauthenticated"},
 		{"ledger for another user", http.MethodGet, "/billing/ledger?user_id=" + g.admin.UserID, "", http.StatusUnauthorized, "billing.unauthenticated"},
-		{"export", http.MethodGet, "/billing/recon/export?day=2026-12-15", "", http.StatusForbidden, "billing.forbidden"},
 		{"reserve", http.MethodPost, "/billing/orders", billingReserveBody(g.user.UserID, "anon-reserve", 1000), http.StatusUnauthorized, "billing.unauthenticated"},
 		{"running", http.MethodPost, "/billing/orders", `{"action":"running","order_id":"o1","provider_req_id":"p1"}`, http.StatusUnauthorized, "billing.unauthenticated"},
 		{"settle", http.MethodPost, "/billing/orders", `{"action":"settle","order_id":"o1","microcredits":1}`, http.StatusUnauthorized, "billing.unauthenticated"},
@@ -441,62 +439,6 @@ func TestBillingSurfaces_OrderCommandsEnforceAdminPolicy(t *testing.T) {
 	if account.AvailableMicrocredits.Cmp(big.NewInt(1_900_000)) != 0 || account.ReservedMicrocredits.Sign() != 0 {
 		t.Fatalf("final account = available %s reserved %s, want 1900000 / 0",
 			account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
-	}
-}
-
-// TestBillingSurfaces_AdminExportPassesTheGate proves /billing/recon/export is
-// mounted: anonymous and non-admin are 403, while an administrator passes the
-// gate and reaches the unconfigured Slice 1 gateway (503, not 404).
-func TestBillingSurfaces_AdminExportPassesTheGate(t *testing.T) {
-	g := newAdminSurfaceGraph(t)
-	const target = "/billing/recon/export?day=2026-12-15"
-
-	rec := serveSlice1(g.graph, httptest.NewRequest(http.MethodGet, target, nil))
-	requireForbidden(t, rec, "billing.forbidden")
-	rec = serveSlice1(g.graph, cookieRequest(http.MethodGet, target, "", &g.user))
-	requireForbidden(t, rec, "billing.forbidden")
-	rec = serveSlice1(g.graph, bearerRequest(http.MethodGet, target, "", g.user.Token))
-	requireForbidden(t, rec, "billing.forbidden")
-
-	// Admin cookie: authorization passed, so the request reaches ExportCSV and
-	// the fail-closed gateway answers 503 - never the 404 of an unmounted route.
-	rec = serveSlice1(g.graph, cookieRequest(http.MethodGet, target, "", &g.admin))
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("admin export status = %d, want 503 from the unconfigured gateway (body=%s)", rec.Code, rec.Body.String())
-	}
-	if strings.Contains(rec.Body.String(), "unknown billing route") {
-		t.Fatalf("admin export hit the unknown-route fallback: %s", rec.Body.String())
-	}
-	// Bearer is the second admin transport.
-	rec = serveSlice1(g.graph, bearerRequest(http.MethodGet, target, "", g.admin.Token))
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("admin bearer export status = %d, want 503 (body=%s)", rec.Code, rec.Body.String())
-	}
-	// Authorization passed; the missing day is now the surface's own 400.
-	rec = serveSlice1(g.graph, cookieRequest(http.MethodGet, "/billing/recon/export", "", &g.admin))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("admin export without day: status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), `"code":"billing.day"`) {
-		t.Fatalf("admin export without day body = %s", rec.Body.String())
-	}
-}
-
-// TestBillingSurfaces_PayNotifyStaysPublic keeps the provider callback outside
-// the session gate: with no credential at all the request reaches the gateway
-// adapter instead of being refused with 401/403.
-func TestBillingSurfaces_PayNotifyStaysPublic(t *testing.T) {
-	g := newAdminSurfaceGraph(t)
-	req := httptest.NewRequest(http.MethodPost, "/billing/pay/notify?provider_order_id=provider-1", strings.NewReader(`{"paid":true}`))
-	req.Header.Set("X-Pay-Signature", "sig")
-	req.Header.Set("X-Pay-Provider", "testpay")
-	req.Header.Set("X-Pay-Event", "evt-1")
-	rec := serveSlice1(g.graph, req)
-	if rec.Code == http.StatusUnauthorized || rec.Code == http.StatusForbidden {
-		t.Fatalf("public notify was refused by auth: status = %d body=%s", rec.Code, rec.Body.String())
-	}
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("notify status = %d, want 503 from the unconfigured gateway (body=%s)", rec.Code, rec.Body.String())
 	}
 }
 

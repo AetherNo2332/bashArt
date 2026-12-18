@@ -5,9 +5,10 @@ package assembly_test
 //   - TestAffiliate_HTTPRoutesOverRealGraph drives /affiliate/* and /admin/settings
 //     through the real ServeMux built by BuildSlice1 over a migrated SQLite file
 //     and the real identity sessions;
-//   - TestAffiliate_PaymentCommissionEndToEnd wires the real billing module,
-//     billing store, affiliate store and affiliate module the same way assembly
-//     does (paid top-up hook + commission ledger port) and proves the paid
+//   - TestAffiliate_PaymentCommissionEndToEnd wires the real payment module,
+//     payment store, billing module, billing store, affiliate store and
+//     affiliate module the same way assembly does (billing Creditor adapter and
+//     payment CommissionSink adapter onto affiliate) and proves the paid
 //     callback credits the bound promoter's commission exactly once, heals on
 //     callback replay after a failed hook, and never double-credits.
 
@@ -33,6 +34,9 @@ import (
 	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/api/contracttest"
 	billingstore "bashart/backend/capability/billing/store"
+	"bashart/backend/capability/payment"
+	paymentapi "bashart/backend/capability/payment/api"
+	paymentstore "bashart/backend/capability/payment/store"
 	"bashart/backend/migrations"
 )
 
@@ -153,30 +157,71 @@ func (l affiliateLedgerAdapter) CreditCommission(ctx context.Context, req affili
 	return affiliateapi.CreditResult{Applied: result.Applied}, nil
 }
 
-// affiliateTopupAdapter mirrors assembly.affiliateTopupHook: billing fires it
-// after a paid top-up commits; failNext injects one failure to prove healing.
-type affiliateTopupAdapter struct {
+// affiliateCreditorAdapter mirrors assembly.billingCreditor: payment's
+// idempotent top-up credit lands on the billing ledger.
+type affiliateCreditorAdapter struct{ billing *billing.Module }
+
+func (c affiliateCreditorAdapter) CreditTopup(ctx context.Context, credit paymentapi.TopupCredit) (paymentapi.CreditResult, error) {
+	result, err := c.billing.CreditTopup(ctx, billingapi.TopupEntry{
+		UserID:             credit.UserID,
+		OrderID:            credit.OrderID,
+		ReferenceKey:       credit.ReferenceKey,
+		AmountMicrocredits: credit.AmountMicrocredits,
+		Memo:               credit.Memo,
+	})
+	if err != nil {
+		return paymentapi.CreditResult{}, err
+	}
+	return paymentapi.CreditResult{
+		AvailableMicrocredits: result.AvailableMicrocredits,
+		AlreadyCredited:       result.AlreadyCredited,
+	}, nil
+}
+
+// affiliateCommissionAdapter mirrors assembly.affiliateCommissionSink: payment
+// records the commission through the affiliate capability; failNext injects one
+// failure to prove callback replay heals.
+type affiliateCommissionAdapter struct {
 	module   *affiliate.Module
 	failNext error
 }
 
-func (a *affiliateTopupAdapter) TopupPaid(ctx context.Context, event billingapi.TopupPaidEvent) error {
+func (a *affiliateCommissionAdapter) RecordCommission(ctx context.Context, req paymentapi.CommissionRequest) error {
 	if a.failNext != nil {
 		err := a.failNext
 		a.failNext = nil
 		return err
 	}
 	_, err := a.module.CommissionForOrder(ctx, affiliateapi.CommissionForOrderRequest{
-		OrderID:          event.OrderID,
-		ReferredUserID:   event.UserID,
-		BaseMicrocredits: event.CreditedMicrocredits,
+		OrderID:          req.OrderID,
+		ReferredUserID:   req.ReferredUserID,
+		BaseMicrocredits: req.BaseMicrocredits,
 	})
 	return err
 }
 
+// affiliateTestGateway is the scripted provider gateway: Open opens a pending
+// checkout and Parse normalizes the callback as paid.
+type affiliateTestGateway struct{}
+
+func (affiliateTestGateway) Open(_ context.Context, order paymentapi.PaymentOrder) (string, string, error) {
+	return "prov-" + order.ID, "https://pay.example/" + order.ID, nil
+}
+
+func (affiliateTestGateway) Parse(_ context.Context, notification paymentapi.Notification) (paymentapi.Notification, error) {
+	notification.Provider = "testpay"
+	notification.Status = "paid"
+	return notification, nil
+}
+
+func (affiliateTestGateway) Settlements(context.Context, string) ([]paymentapi.PaymentOrder, error) {
+	return nil, nil
+}
+
 // TestAffiliate_PaymentCommissionEndToEnd proves the cross-capability seam on a
-// real migrated SQLite file: paid callback -> billing top-up credit -> injected
-// paid-top-up hook -> affiliate commission record + billing commission credit.
+// real migrated SQLite file: paid callback -> payment checkout -> billing
+// top-up credit -> injected commission adapter -> affiliate commission record
+// + billing commission credit.
 func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "affiliate-payment.db"))
@@ -203,19 +248,18 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("affiliate store: %v", err)
 	}
-	// The billing module is built first (it only needs a TopupPaid placeholder),
-	// then affiliate (whose ledger port points at billing), then the hook is
-	// bound to affiliate — the same order assembly uses.
-	hook := &affiliateTopupAdapter{}
+	ps, err := paymentstore.New(paymentstore.Deps{DB: paymentstore.WrapSQL(db), Dialect: paymentstore.SQLite, Now: clock})
+	if err != nil {
+		t.Fatalf("payment store: %v", err)
+	}
+	// Billing is built first, affiliate's ledger port points at billing, then
+	// payment is built over the billing creditor adapter and the affiliate
+	// commission adapter — the same order assembly uses.
 	billingDeps, _ := contracttest.NewDeps()
 	billingDeps.Ledger = bs
 	billingDeps.Orders = bs
 	billingDeps.Patrol = bs
 	billingDeps.Shop = bs
-	billingDeps.Payments = bs
-	billingDeps.Gateway = &scriptedGateway{}
-	billingDeps.TopupPaid = hook
-	billingDeps.Provider = "testpay"
 	billingDeps.Now = clock
 	billingDeps.NewID = newID
 	billingDeps.Thresholds = func(string) billingapi.Thresholds { return billingapi.Thresholds{} }
@@ -237,7 +281,21 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("affiliate module: %v", err)
 	}
-	hook.module = affiliateMod
+	commission := &affiliateCommissionAdapter{module: affiliateMod}
+	paymentMod, err := payment.New(paymentapi.Deps{
+		Payments:    ps,
+		Shop:        ps,
+		Gateway:     affiliateTestGateway{},
+		Patrol:      ps,
+		Creditor:    affiliateCreditorAdapter{billing: billingMod},
+		Commissions: commission,
+		Now:         clock,
+		NewID:       newID,
+		Provider:    "testpay",
+	})
+	if err != nil {
+		t.Fatalf("payment module: %v", err)
+	}
 
 	if _, err := db.ExecContext(ctx,
 		`INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, created_at, updated_at)
@@ -254,11 +312,12 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 		t.Fatalf("bind = %q, %v", promoter, err)
 	}
 
-	order, err := billingMod.CreateOrder(ctx, "u1", "p1", "k-affiliate-e2e")
+	order, err := paymentMod.CreateOrder(ctx, "u1", "p1", "k-affiliate-e2e")
 	if err != nil {
 		t.Fatalf("create order: %v", err)
 	}
-	notification := billingapi.Notification{
+	notification := paymentapi.Notification{
+		Provider: "testpay", EventID: "evt-affiliate-e2e",
 		ProviderOrderID: order.ProviderOrderID, TradeNo: "trade-affiliate-e2e",
 		PaidCents: order.AmountCents, Currency: order.Currency, Signature: "good", Raw: []byte(`{}`),
 	}
@@ -271,10 +330,10 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 		return total
 	}
 
-	// First delivery: the hook fails after the top-up committed. The payer keeps
-	// the top-up, nothing is rolled back, no commission exists yet.
-	hook.failNext = errors.New("injected affiliate hook failure")
-	if _, err := billingMod.HandleNotify(ctx, notification); err == nil {
+	// First delivery: the commission hook fails after the top-up committed. The
+	// payer keeps the top-up, nothing is rolled back, no commission exists yet.
+	commission.failNext = errors.New("injected affiliate hook failure")
+	if _, err := paymentMod.HandleNotify(ctx, notification); err == nil {
 		t.Fatal("first notify should surface the injected hook failure")
 	}
 	payer, err := billingMod.Account(ctx, "u1")
@@ -293,7 +352,7 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 	}
 
 	// Callback replay after the failure clears: heals exactly once.
-	if _, err := billingMod.HandleNotify(ctx, notification); err != nil {
+	if _, err := paymentMod.HandleNotify(ctx, notification); err != nil {
 		t.Fatalf("healing replay: %v", err)
 	}
 	referrer, err = billingMod.Account(ctx, "referrer-1")
@@ -307,9 +366,9 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 		t.Fatalf("ledger rows after healing replay = %d, want top-up + one commission", got)
 	}
 
-	// Further replays never double-credit, even though the at-least-once hook
+	// Further replays never double-credit, even though the commission adapter
 	// fires again and affiliate re-attempts the commission.
-	if _, err := billingMod.HandleNotify(ctx, notification); err != nil {
+	if _, err := paymentMod.HandleNotify(ctx, notification); err != nil {
 		t.Fatalf("second replay: %v", err)
 	}
 	if _, err := affiliateMod.CommissionForOrder(ctx, affiliateapi.CommissionForOrderRequest{

@@ -1,5 +1,5 @@
 // Package http is the HTTP surface of the billing capability. It projects
-// api.Wallet, api.OrderManager and api.Pay onto wire JSON and maps classified
+// api.Wallet and api.OrderManager onto wire JSON and maps classified
 // errors onto statuses; it owns no business rule of its own.
 package http
 
@@ -21,14 +21,12 @@ import (
 
 const (
 	maxRequestBody = 1 << 20
-	maxNotifyBody  = 1 << 20
 )
 
 // Deps is the surface's complete dependency statement.
 type Deps struct {
 	Wallet api.Wallet
 	Orders api.OrderManager
-	Pay    api.Pay
 	// UserID resolves the authenticated caller from the request (session
 	// cookie or bearer token). It is required: a nil port fails closed in New.
 	UserID func(*http.Request) (string, bool)
@@ -42,15 +40,14 @@ type Deps struct {
 type Handler struct {
 	wallet     api.Wallet
 	orders     api.OrderManager
-	pay        api.Pay
 	userID     func(*http.Request) (string, bool)
 	adminActor func(*http.Request) (string, error)
 }
 
 // New validates the ports.
 func New(deps Deps) (*Handler, error) {
-	if deps.Wallet == nil || deps.Orders == nil || deps.Pay == nil {
-		return nil, errors.New("billing/http: Deps.Wallet, Deps.Orders and Deps.Pay are required")
+	if deps.Wallet == nil || deps.Orders == nil {
+		return nil, errors.New("billing/http: Deps.Wallet and Deps.Orders are required")
 	}
 	if deps.UserID == nil {
 		return nil, errors.New("billing/http: Deps.UserID is required")
@@ -61,7 +58,6 @@ func New(deps Deps) (*Handler, error) {
 	return &Handler{
 		wallet:     deps.Wallet,
 		orders:     deps.Orders,
-		pay:        deps.Pay,
 		userID:     deps.UserID,
 		adminActor: deps.AdminActor,
 	}, nil
@@ -82,10 +78,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.adminRedeemBatches(w, r)
 	case "/billing/orders":
 		h.order(w, r)
-	case "/billing/pay/notify":
-		h.notify(w, r)
-	case "/billing/recon/export":
-		h.export(w, r)
 	default:
 		if strings.HasPrefix(r.URL.Path, "/billing/orders/") {
 			h.orderByID(w, r)
@@ -484,62 +476,6 @@ func (h *Handler) orderByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, &order)
 }
 
-// notify accepts one provider callback. The raw body is forwarded untouched so
-// the gateway adapter can verify the signature over the exact bytes.
-func (h *Handler) notify(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		methodNotAllowed(w, "POST")
-		return
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxNotifyBody+1))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "billing.body", "unreadable request body")
-		return
-	}
-	if len(raw) > maxNotifyBody {
-		writeError(w, http.StatusRequestEntityTooLarge, "billing.body", "notification body is too large")
-		return
-	}
-	order, err := h.pay.HandleNotify(r.Context(), api.Notification{
-		Provider:        r.Header.Get("X-Pay-Provider"),
-		EventID:         r.Header.Get("X-Pay-Event"),
-		Signature:       r.Header.Get("X-Pay-Signature"),
-		ProviderOrderID: r.URL.Query().Get("provider_order_id"),
-		Raw:             raw,
-	})
-	if err != nil {
-		writeClassified(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, &order)
-}
-
-// export streams the reconciliation CSV of one day. It is an administrator
-// read: both an anonymous request and a signed-in non-admin are refused.
-func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.requireAdmin(w, r); !ok {
-		return
-	}
-	if r.Method != http.MethodGet {
-		methodNotAllowed(w, "GET")
-		return
-	}
-	day := r.URL.Query().Get("day")
-	if day == "" {
-		writeError(w, http.StatusBadRequest, "billing.day", "day is required")
-		return
-	}
-	body, err := h.pay.ExportCSV(r.Context(), day)
-	if err != nil {
-		writeClassified(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="reconciliation-`+day+`.csv"`)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
-}
-
 // decode reads one bounded JSON body and rejects trailing content.
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
@@ -603,7 +539,7 @@ func (h *Handler) requireAdmin(w http.ResponseWriter, r *http.Request) (string, 
 // writeClassified maps a classified error onto its status code.
 func writeClassified(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, api.ErrInvalidRequest), errors.Is(err, api.ErrSignatureInvalid):
+	case errors.Is(err, api.ErrInvalidRequest):
 		writeError(w, http.StatusBadRequest, errclass.Code(err), "billing request rejected")
 	case errors.Is(err, api.ErrInsufficientCredits):
 		writeError(w, http.StatusPaymentRequired, errclass.Code(err), "insufficient credits")

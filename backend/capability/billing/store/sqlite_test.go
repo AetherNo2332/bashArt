@@ -471,7 +471,7 @@ func TestSQLite_OrdersUpdateIsStatusGuarded(t *testing.T) {
 // real timestamp text: only the requested statuses at or before the cutoff, at
 // most limit rows, newest first.
 func TestSQLite_PatrolScanFiltersByStatusAndCutoff(t *testing.T) {
-	s, db := openSQLite(t)
+	s, _ := openSQLite(t)
 	ctx := context.Background()
 	fixtures := []struct {
 		id, status string
@@ -522,88 +522,10 @@ func TestSQLite_PatrolScanFiltersByStatusAndCutoff(t *testing.T) {
 	if len(none) != 0 {
 		t.Fatalf("empty status list returned %d rows", len(none))
 	}
-
-	// ActivePayments counts pending top-ups only.
-	seed(t, db, `INSERT INTO payment_orders (id, user_id, product_id, provider, amount_cents, currency, status, created_at, updated_at)
-		VALUES ('p1','u1','prod','testpay',100,'CNY','pending',?,'x')`, queryTime(fixedAt))
-	seed(t, db, `INSERT INTO payment_orders (id, user_id, product_id, provider, amount_cents, currency, status, created_at, updated_at)
-		VALUES ('p2','u1','prod','testpay',100,'CNY','pending',?,'x')`, queryTime(fixedAt))
-	seed(t, db, `INSERT INTO payment_orders (id, user_id, product_id, provider, amount_cents, currency, status, created_at, updated_at)
-		VALUES ('p3','u1','prod','testpay',100,'CNY','paid',?,'x')`, queryTime(fixedAt))
-	seed(t, db, `INSERT INTO payment_orders (id, user_id, product_id, provider, amount_cents, currency, status, created_at, updated_at)
-		VALUES ('p4','u2','prod','testpay',100,'CNY','pending',?,'x')`, queryTime(fixedAt))
-	active, err := s.ActivePayments(ctx, "u1")
-	if err != nil {
-		t.Fatalf("active payments: %v", err)
-	}
-	if active != 2 {
-		t.Fatalf("active payments = %d, want 2", active)
-	}
-	if active, err := s.ActivePayments(ctx, "u-unknown"); err != nil || active != 0 {
-		t.Fatalf("unknown user active = %d, err %v", active, err)
-	}
 }
 
 // queryTime mirrors the store's timestamp codec for fixture rows.
 func queryTime(at time.Time) string { return at.UTC().Format(time.RFC3339Nano) }
-
-// TestSQLite_PatrolRecordsReconciliationRunAndItems proves the T+1 run is
-// written as one header plus one row per item, stamped by the injected clock.
-func TestSQLite_PatrolRecordsReconciliationRunAndItems(t *testing.T) {
-	s, db := openSQLite(t)
-	ctx := context.Background()
-	report := api.ReconcileReport{
-		Day: "2026-12-14", RunID: "run-2026-12-14", Checked: 42, Mismatched: 2,
-		Items: []string{
-			"missing_order||prov-1 has no local order",
-			"amount_mismatch|p1|local 100 cents, provider 200 cents",
-		},
-	}
-	if err := s.RecordReconciliation(ctx, report); err != nil {
-		t.Fatalf("record: %v", err)
-	}
-	if rows := countRows(t, db, `SELECT COUNT(*) FROM payment_reconciliation_runs`); rows != 1 {
-		t.Fatalf("run rows = %d, want 1", rows)
-	}
-	if status := textValue(t, db, `SELECT status FROM payment_reconciliation_runs WHERE id = ?`, report.RunID); status != "done" {
-		t.Fatalf("run status = %q", status)
-	}
-	if checked := intValue(t, db, `SELECT checked FROM payment_reconciliation_runs WHERE id = ?`, report.RunID); checked != 42 {
-		t.Fatalf("checked = %d", checked)
-	}
-	if mismatched := intValue(t, db, `SELECT mismatched FROM payment_reconciliation_runs WHERE id = ?`, report.RunID); mismatched != 2 {
-		t.Fatalf("mismatched = %d", mismatched)
-	}
-	if rows := countRows(t, db, `SELECT COUNT(*) FROM payment_reconciliation_items WHERE run_id = ?`, report.RunID); rows != 2 {
-		t.Fatalf("item rows = %d, want 2", rows)
-	}
-	// Item rows are "kind|payment_order_id|detail", split on the first two pipes
-	// so a detail may contain anything else.
-	if kind := textValue(t, db, `SELECT kind FROM payment_reconciliation_items WHERE id = ?`, report.RunID+"-0"); kind != "missing_order" {
-		t.Fatalf("item 0 kind = %q", kind)
-	}
-	if order := textValue(t, db, `SELECT payment_order_id FROM payment_reconciliation_items WHERE id = ?`, report.RunID+"-0"); order != "" {
-		t.Fatalf("item 0 payment order = %q, want empty", order)
-	}
-	if detail := textValue(t, db, `SELECT detail FROM payment_reconciliation_items WHERE id = ?`, report.RunID+"-0"); detail != "prov-1 has no local order" {
-		t.Fatalf("item 0 detail = %q", detail)
-	}
-	if kind := textValue(t, db, `SELECT kind FROM payment_reconciliation_items WHERE id = ?`, report.RunID+"-1"); kind != "amount_mismatch" {
-		t.Fatalf("item 1 kind = %q", kind)
-	}
-	if order := textValue(t, db, `SELECT payment_order_id FROM payment_reconciliation_items WHERE id = ?`, report.RunID+"-1"); order != "p1" {
-		t.Fatalf("item 1 payment order = %q", order)
-	}
-	// The injected clock, not the process clock, stamps the run and its items.
-	if created := textValue(t, db, `SELECT created_at FROM payment_reconciliation_runs WHERE id = ?`, report.RunID); created != queryTime(fixedAt) {
-		t.Fatalf("run created_at = %q, want %q", created, queryTime(fixedAt))
-	}
-	for _, id := range []string{report.RunID + "-0", report.RunID + "-1"} {
-		if created := textValue(t, db, `SELECT created_at FROM payment_reconciliation_items WHERE id = ?`, id); created != queryTime(fixedAt) {
-			t.Fatalf("item %s created_at = %q, want %q", id, created, queryTime(fixedAt))
-		}
-	}
-}
 
 // TestSQLite_ShopPublishesABatchAndClaimsACodeOnce covers the redeem batch write
 // (up to the documented 5000-code ceiling) and the atomic claim.
@@ -673,157 +595,6 @@ func TestSQLite_ShopPublishesABatchAndClaimsACodeOnce(t *testing.T) {
 	}
 	if rows := countRows(t, db, `SELECT COUNT(*) FROM redeem_codes WHERE batch_id = ?`, broken.ID); rows != 0 {
 		t.Fatalf("a failed batch left %d code rows behind", rows)
-	}
-}
-
-// TestSQLite_ShopReadsTheTopupProduct pins the product projection payment relies
-// on: the price is the stored value, an inactive product still reads back (the
-// caller refuses it), and an unknown id is the empty product, not an error.
-func TestSQLite_ShopReadsTheTopupProduct(t *testing.T) {
-	s, db := openSQLite(t)
-	ctx := context.Background()
-	seed(t, db, `INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, created_at, updated_at)
-		VALUES ('prod-1','100 credits',100000000,999,'CNY',3,TRUE,?,?)`, queryTime(fixedAt), queryTime(fixedAt))
-	seed(t, db, `INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, created_at, updated_at)
-		VALUES ('prod-off','retired',50000000,499,'CNY',0,FALSE,?,?)`, queryTime(fixedAt), queryTime(fixedAt))
-
-	product, err := s.Product(ctx, "prod-1")
-	if err != nil {
-		t.Fatalf("product: %v", err)
-	}
-	if product.ID != "prod-1" || product.Name != "100 credits" {
-		t.Fatalf("product = %+v", product)
-	}
-	if product.Microcredits.Int64() != 100_000_000 || product.PriceCents != 999 || product.Currency != "CNY" {
-		t.Fatalf("product price = %+v", product)
-	}
-	if product.Stock != 3 || !product.Active {
-		t.Fatalf("product stock/active = %d/%v", product.Stock, product.Active)
-	}
-	retired, err := s.Product(ctx, "prod-off")
-	if err != nil {
-		t.Fatalf("retired product: %v", err)
-	}
-	if retired.Active || retired.Stock != 0 {
-		t.Fatalf("retired product = %+v", retired)
-	}
-
-	missing, err := s.Product(ctx, "prod-unknown")
-	if err != nil {
-		t.Fatalf("unknown product must be the empty product, got error %v", err)
-	}
-	if missing.ID != "" {
-		// payment.CreateOrder refuses the purchase on exactly this test.
-		t.Fatalf("unknown product id = %q, want the empty product", missing.ID)
-	}
-}
-
-// TestSQLite_PaymentsReserveStockOnceAndReleaseItOnClose is the checkout
-// inventory proof: reserve in the same transaction, replay without a second
-// reservation, refuse an empty stock, and return the unit when the order closes.
-func TestSQLite_PaymentsReserveStockOnceAndReleaseItOnClose(t *testing.T) {
-	s, db := openSQLite(t)
-	ctx := context.Background()
-	seed(t, db, `INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, created_at, updated_at)
-		VALUES ('prod-1','100 credits',100000000,999,'CNY',1,TRUE,?,?)`, queryTime(fixedAt), queryTime(fixedAt))
-
-	draft := api.PaymentOrder{
-		ID: "p1", UserID: "u1", ProductID: "prod-1", Provider: "testpay",
-		AmountCents: 999, Currency: "CNY", Status: "pending", IdempotencyKey: "k1",
-		CreatedAt: fixedAt, UpdatedAt: fixedAt,
-	}
-	draft.CreditedMicrocredits = bigOf(100_000_000)
-	stored, created, err := s.Create(ctx, draft)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if !created || stored.ID != "p1" || !stored.StockReserved {
-		t.Fatalf("create = created %v, %+v", created, stored)
-	}
-	if stock := intValue(t, db, `SELECT stock FROM topup_products WHERE id = ?`, "prod-1"); stock != 0 {
-		t.Fatalf("stock after reserve = %d, want 0", stock)
-	}
-	if reserved := intValue(t, db, `SELECT stock_reserved FROM payment_orders WHERE id = ?`, "p1"); reserved != 1 {
-		t.Fatalf("stock_reserved = %d, want 1", reserved)
-	}
-
-	// Replay: same (user_id, idempotency_key), different row id.
-	replay := draft
-	replay.ID = "p2"
-	replayed, created, err := s.Create(ctx, replay)
-	if err != nil {
-		t.Fatalf("replay: %v", err)
-	}
-	if created {
-		t.Fatal("a replay was reported as a new checkout")
-	}
-	if replayed.ID != "p1" || !replayed.StockReserved {
-		t.Fatalf("replay returned %+v", replayed)
-	}
-	if rows := countRows(t, db, `SELECT COUNT(*) FROM payment_orders`); rows != 1 {
-		t.Fatalf("payment rows = %d, want 1", rows)
-	}
-	if stock := intValue(t, db, `SELECT stock FROM topup_products WHERE id = ?`, "prod-1"); stock != 0 {
-		t.Fatalf("a replay reserved a second unit: stock %d", stock)
-	}
-
-	// No stock left: the whole checkout is rolled back, not partially written.
-	second := draft
-	second.ID, second.IdempotencyKey = "p3", "k2"
-	if _, _, err := s.Create(ctx, second); !errors.Is(err, api.ErrLimitExceeded) {
-		t.Fatalf("empty stock = %v, want ErrLimitExceeded", err)
-	}
-	if rows := countRows(t, db, `SELECT COUNT(*) FROM payment_orders WHERE idempotency_key = ?`, "k2"); rows != 0 {
-		t.Fatalf("a refused checkout left %d rows behind", rows)
-	}
-
-	// Closing the order returns the unit exactly once.
-	closed := stored
-	closed.Status, closed.StockReserved = "closed", false
-	closed.ProviderOrderID = "prov-1"
-	closed.UpdatedAt = fixedAt.Add(time.Minute)
-	advanced, err := s.Advance(ctx, closed, "pending")
-	if err != nil {
-		t.Fatalf("advance: %v", err)
-	}
-	if advanced.Status != "closed" || advanced.StockReserved {
-		t.Fatalf("advanced = %+v", advanced)
-	}
-	if stock := intValue(t, db, `SELECT stock FROM topup_products WHERE id = ?`, "prod-1"); stock != 1 {
-		t.Fatalf("stock after close = %d, want 1", stock)
-	}
-	if status := textValue(t, db, `SELECT status FROM payment_orders WHERE id = ?`, "p1"); status != "closed" {
-		t.Fatalf("stored status = %q", status)
-	}
-	if reserved := intValue(t, db, `SELECT stock_reserved FROM payment_orders WHERE id = ?`, "p1"); reserved != 0 {
-		t.Fatalf("stored stock_reserved = %d, want 0", reserved)
-	}
-
-	// A second close cannot match the expected status and must not return a
-	// second unit.
-	if _, err := s.Advance(ctx, closed, "pending"); !errors.Is(err, api.ErrIllegalTransition) {
-		t.Fatalf("second close = %v, want ErrIllegalTransition", err)
-	}
-	if stock := intValue(t, db, `SELECT stock FROM topup_products WHERE id = ?`, "prod-1"); stock != 1 {
-		t.Fatalf("a refused close returned another unit: stock %d", stock)
-	}
-
-	// Find resolves the provider reference written by Advance.
-	found, err := s.Find(ctx, "testpay", "prov-1")
-	if err != nil {
-		t.Fatalf("find: %v", err)
-	}
-	if found.ID != "p1" || found.Status != "closed" || found.AmountCents != 999 {
-		t.Fatalf("found = %+v", found)
-	}
-	if found.CreditedMicrocredits.Int64() != 100_000_000 {
-		t.Fatalf("found credited = %s", found.CreditedMicrocredits.String())
-	}
-	if !found.CreatedAt.Equal(fixedAt) || !found.UpdatedAt.Equal(fixedAt.Add(time.Minute)) {
-		t.Fatalf("found timestamps = %v/%v", found.CreatedAt, found.UpdatedAt)
-	}
-	if unknown, err := s.Find(ctx, "testpay", "prov-unknown"); err != nil || unknown.ID != "" {
-		t.Fatalf("unknown reference = %+v, err %v", unknown, err)
 	}
 }
 

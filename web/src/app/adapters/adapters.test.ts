@@ -5,11 +5,13 @@ import { createUnavailableAdminPorts } from '@/features/admin'
 import { createUnavailableAssetsPorts, UnavailablePortError } from '@/features/assets'
 import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
 import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
+import type { PaymentAdapter } from '@/capabilities/payment'
 import type { PolicySettingsError } from '@/capabilities/policysettings'
 import { createAccountCapabilityPorts } from './account-capability-ports'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
 import { createAssetsCapabilityPorts } from './assets-capability-ports'
 import { createAuthCapabilityPorts } from './identity-auth-ports'
+import { createPaymentAdminPorts } from './payment-admin-ports'
 
 function identityError(kind: IdentityError['kind'], status = 400): IdentityError {
   return { kind, status, code: `identity.${kind}`, message: kind }
@@ -451,6 +453,10 @@ describe('assets → assets 域端口翻译', () => {
 })
 
 describe('policysettings / assets → admin 域端口翻译', () => {
+  const affiliateAdmin = {
+    commissions: async () => ({ commissions: [], total: 0, page: 1, page_size: 20 }),
+  }
+
   function resource(overrides: Partial<AdminResource>): AdminResource {
     return {
       ID: 'res1',
@@ -508,6 +514,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           throw new Error('unused')
         },
       },
+      affiliateAdmin,
       createUnavailableAdminPorts(),
     )
 
@@ -543,6 +550,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           throw new Error('unused')
         },
       },
+      affiliateAdmin,
       createUnavailableAdminPorts(),
     )
 
@@ -585,6 +593,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           throw new Error('unused')
         },
       },
+      affiliateAdmin,
       createUnavailableAdminPorts(),
     )
     await expect(failingPorts.savePolicySetting('storage.system', { bucket: 'x' })).resolves.toEqual({
@@ -622,6 +631,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           return { Deleted: ['res1'], Failed: [], Referenced: [] }
         },
       },
+      affiliateAdmin,
       createUnavailableAdminPorts(),
     )
 
@@ -638,5 +648,25 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       failed: [],
       referenced: [],
     })
+  })
+})
+describe('payment → admin 端口翻译', () => {
+  test('exportPaymentReconciliationCsv 透传对账 CSV；无真实端点的 C 组轴沿用 fallback', async () => {
+    const fallback = createUnavailableAdminPorts()
+    const blob = new Blob(['day,order\n2026-12-18,o1\n'], { type: 'text/csv; charset=utf-8' })
+    const payment = {
+      async exportCsv(day: string, signal?: AbortSignal) {
+        expect(day).toBe('2026-12-18')
+        expect(signal).toBeUndefined()
+        return blob
+      },
+    } satisfies Pick<PaymentAdapter, 'exportCsv'>
+    const ports = createPaymentAdminPorts(payment, fallback)
+
+    await expect(ports.exportPaymentReconciliationCsv('2026-12-18')).resolves.toBe(blob)
+    await expect(ports.listPayments()).resolves.toEqual(await fallback.listPayments())
+    await expect(ports.listCreditOperations()).resolves.toEqual(await fallback.listCreditOperations())
+    await expect(ports.listRedemptionCodes()).resolves.toEqual(await fallback.listRedemptionCodes())
+    await expect(ports.listAffiliateCommissions()).resolves.toEqual(await fallback.listAffiliateCommissions())
   })
 })

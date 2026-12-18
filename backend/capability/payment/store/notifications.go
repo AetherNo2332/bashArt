@@ -1,7 +1,7 @@
 package store
 
 // Durable payment-notification inbox: the four payment_notifications
-// operations the billing module uses to record a retryable callback failure,
+// operations the payment module uses to record a retryable callback failure,
 // list the rows that are due again, and close a row once its callback lands.
 //
 // The row key is the unique (provider, provider_event_id) index. A callback
@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"bashart/backend/capability/billing/api"
-	"bashart/backend/capability/billing/store/internal/query"
+	"bashart/backend/capability/payment/api"
+	"bashart/backend/capability/payment/store/internal/query"
 	"bashart/backend/foundation/tx"
 )
 
@@ -85,7 +85,7 @@ func (s *S) RecordNotificationFailure(ctx context.Context, id string, notificati
 	provider := strings.TrimSpace(notification.Provider)
 	eventID := strings.TrimSpace(notification.EventID)
 	if provider == "" || eventID == "" {
-		return fmt.Errorf("billing/store: notification provider and event id are required")
+		return fmt.Errorf("payment/store: notification provider and event id are required")
 	}
 	if at.IsZero() {
 		at = s.now()
@@ -119,7 +119,7 @@ func (s *S) RecordNotificationFailure(ctx context.Context, id string, notificati
 			return err
 		}
 		if strings.TrimSpace(id) == "" {
-			return fmt.Errorf("billing/store: notification id is required on the first insert")
+			return fmt.Errorf("payment/store: notification id is required on the first insert")
 		}
 		_, err = tx.Exec(ctx, s.sql(insertNotificationSQL),
 			id, provider, eventID, notification.ProviderOrderID, notification.Signature, string(notification.Raw),
@@ -152,9 +152,9 @@ func (s *S) DueNotifications(ctx context.Context, now time.Time, limit int) ([]a
 	}
 	// Stored timestamps are variable-width RFC3339Nano text: a plain
 	// next_attempt_at <= query.Time(now) would drop a due whole-second row when
-	// now carries a fractional part ("...15Z" sorts after "...15.5Z"). The SQL
-	// bound is deliberately one whole second wider than now; the exact due
-	// comparison and the final LIMIT happen on the parsed times below.
+	// now carries a fractional part. The SQL bound is deliberately one whole
+	// second wider than now; the exact due comparison and the final LIMIT
+	// happen on the parsed times below.
 	bound := now.UTC().Truncate(time.Second).Add(time.Second)
 	rows, err := s.db.Query(ctx, s.sql(selectDueNotificationsSQL), notificationStatusFailed, query.Time(bound))
 	if err != nil {
@@ -175,10 +175,6 @@ func (s *S) DueNotifications(ctx context.Context, now time.Time, limit int) ([]a
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// The SQL text order agrees with chronological order for every pair of
-	// stored whole-second values; only the fractional-width case could differ,
-	// so sort by the parsed time. RFC3339Nano renders equal instants
-	// identically, so the SQL id tie-break is preserved by the stable sort.
 	sort.SliceStable(due, func(i, j int) bool {
 		if due[i].NextAttemptAt.Equal(due[j].NextAttemptAt) {
 			return false
@@ -235,10 +231,10 @@ func scanNotificationRow(rows Rows) (api.Notification, error) {
 	notification.LastError = lastError
 	var err error
 	if notification.NextAttemptAt, err = query.ParseTime(nextAttemptRaw); err != nil {
-		return api.Notification{}, fmt.Errorf("billing/store: parse notification next_attempt_at: %w", err)
+		return api.Notification{}, fmt.Errorf("payment/store: parse notification next_attempt_at: %w", err)
 	}
 	if notification.ReceivedAt, err = query.ParseTime(createdRaw); err != nil {
-		return api.Notification{}, fmt.Errorf("billing/store: parse notification created_at: %w", err)
+		return api.Notification{}, fmt.Errorf("payment/store: parse notification created_at: %w", err)
 	}
 	return notification, nil
 }

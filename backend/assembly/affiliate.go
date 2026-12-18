@@ -172,35 +172,6 @@ func (b *affiliateRegistrationBinder) BindReferral(ctx context.Context, userID, 
 	return err
 }
 
-// affiliateTopupHook is the late-bound narrow port billing calls after a paid
-// top-up credit commits. Payment never imports affiliate; assembly injects the
-// affiliate module here before any request is served.
-type affiliateTopupHook struct {
-	mu     sync.RWMutex
-	module *affiliate.Module
-}
-
-func (h *affiliateTopupHook) set(module *affiliate.Module) {
-	h.mu.Lock()
-	h.module = module
-	h.mu.Unlock()
-}
-
-func (h *affiliateTopupHook) TopupPaid(ctx context.Context, event billingapi.TopupPaidEvent) error {
-	h.mu.RLock()
-	module := h.module
-	h.mu.RUnlock()
-	if module == nil {
-		return errors.New("assembly.affiliate: topup paid hook is not wired")
-	}
-	_, err := module.CommissionForOrder(ctx, affiliateapi.CommissionForOrderRequest{
-		OrderID:          event.OrderID,
-		ReferredUserID:   event.UserID,
-		BaseMicrocredits: event.CreditedMicrocredits,
-	})
-	return err
-}
-
 // wireAffiliate builds the affiliate store, module and HTTP surface and mounts
 // them at /affiliate/.
 func wireAffiliate(db *sql.DB, dialect string, now func() time.Time, newID func() (string, error), auth *identity.Module,

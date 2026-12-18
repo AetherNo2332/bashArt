@@ -89,8 +89,8 @@ func NewMaintenance(graph *Slice1, deps MaintenanceDeps) (*MaintenanceRuntime, e
 	if graph == nil {
 		return nil, maintenanceWiring("Slice1 graph is required")
 	}
-	if graph.Identity == nil || graph.Assets == nil || graph.Billing == nil {
-		return nil, maintenanceWiring("Slice1 graph must carry identity, assets and billing before maintenance can start")
+	if graph.Identity == nil || graph.Assets == nil || graph.Billing == nil || graph.Payment == nil {
+		return nil, maintenanceWiring("Slice1 graph must carry identity, assets, billing and payment before maintenance can start")
 	}
 	if deps.KV == nil {
 		return nil, maintenanceWiring("MaintenanceDeps.KV is required: leases are shared state")
@@ -362,9 +362,11 @@ func BillingThresholdsFromDurations(reviewStaleAfter, autoRefundCutoff time.Dura
 // the capability's existing public maintenance method and logs counts only; no
 // business sweep logic is duplicated here.
 //
-// billing_notify_retry replays the durable payment-notification inbox: billing
-// records a retryable callback failure and this sweep retries the rows whose
-// next_attempt_at is due, until the 20-attempt budget is exhausted.
+// billing_notify_retry replays the durable payment-notification inbox: the
+// payment capability records a retryable callback failure and this sweep
+// retries the rows whose next_attempt_at is due, until the 20-attempt budget
+// is exhausted. The legacy job name keeps the billing prefix for compatibility
+// with the existing scheduler registration.
 func buildMaintenanceJobs(graph *Slice1, deps MaintenanceDeps, owner string) []Job {
 	return []Job{
 		{
@@ -495,7 +497,7 @@ func buildMaintenanceJobs(graph *Slice1, deps MaintenanceDeps, owner string) []J
 			LeaseTTL:    2 * time.Minute,
 			BackoffBase: 10 * time.Second,
 			Run: func(ctx context.Context) error {
-				closed, err := graph.Billing.CloseExpiredOrders(ctx, deps.Now(), closeExpiredBatch)
+				closed, err := graph.Payment.CloseExpiredOrders(ctx, deps.Now(), closeExpiredBatch)
 				if err != nil {
 					return fmt.Errorf("close expired orders: %w", err)
 				}
@@ -513,7 +515,7 @@ func buildMaintenanceJobs(graph *Slice1, deps MaintenanceDeps, owner string) []J
 			Run: func(ctx context.Context) error {
 				// Business-day boundary: yesterday in the configured timezone.
 				day := deps.Now().In(deps.Location).AddDate(0, 0, -1).Format(maintenanceDateLayout)
-				report, err := graph.Billing.Reconcile(ctx, day)
+				report, err := graph.Payment.Reconcile(ctx, day)
 				if err != nil {
 					return fmt.Errorf("billing reconcile %s: %w", day, err)
 				}
@@ -530,7 +532,7 @@ func buildMaintenanceJobs(graph *Slice1, deps MaintenanceDeps, owner string) []J
 			LeaseTTL:    time.Minute,
 			BackoffBase: 5 * time.Second,
 			Run: func(ctx context.Context) error {
-				processed, err := graph.Billing.RetryPaymentNotifications(ctx, deps.Now(), notifyRetryBatch)
+				processed, err := graph.Payment.RetryPaymentNotifications(ctx, deps.Now(), notifyRetryBatch)
 				if err != nil {
 					return fmt.Errorf("billing notify retry: %w", err)
 				}

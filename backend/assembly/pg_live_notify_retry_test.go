@@ -2,12 +2,17 @@
 
 package assembly_test
 
-// PostgreSQL live proof of the durable payment-notification retry: migration
-// 00014's provider_order_id column, the INSERT / UPDATE-by-key inbox upsert,
-// the due query with its time filter and limit, MarkNotificationProcessed, the
-// exhausted terminal state, and two same-event writers racing on the first
-// insert. The SQLite tests cover the full 20-attempt loop; this file proves the
-// same SQL on a real PostgreSQL instance.
+// PostgreSQL live proof of the durable payment-notification retry: the
+// provider_order_id column, the INSERT / UPDATE-by-key inbox upsert, the due
+// query with its time filter and limit, MarkNotificationProcessed, the exhausted
+// terminal state, and two same-event writers racing on the first insert. The
+// SQLite tests cover the full 20-attempt loop; this file proves the same SQL on
+// a real PostgreSQL instance.
+//
+// The fixture builds its own payment module over the real PostgreSQL payment
+// store: the provider gateway is scripted, and the ledger/commission seams are
+// recording fakes. The real billing ledger lives behind payment's Creditor
+// adapter in the assembly graph; this fixture does not touch a billing store.
 
 import (
 	"context"
@@ -17,56 +22,58 @@ import (
 	"testing"
 	"time"
 
-	"bashart/backend/capability/billing"
-	billingapi "bashart/backend/capability/billing/api"
-	"bashart/backend/capability/billing/api/contracttest"
-	billingstore "bashart/backend/capability/billing/store"
+	"bashart/backend/capability/payment"
+	paymentapi "bashart/backend/capability/payment/api"
+	paymentstore "bashart/backend/capability/payment/store"
 )
 
-// pgNotifyFixture wires the real billing module over the real PostgreSQL store
-// built by newPGGraph. Only the gateway is scripted.
+// pgNotifyFixture wires the payment module over the real PostgreSQL store
+// built by newPGGraph. Only the gateway and the ledger/commission seams are
+// scripted.
 type pgNotifyFixture struct {
 	t       *testing.T
 	ctx     context.Context
 	graph   *adminSurfaceGraph
-	store   *billingstore.S
-	module  *billing.Module
+	store   *paymentstore.S
+	module  *payment.Module
 	gateway *notifyGateway
 	clockMu sync.Mutex
 	now     time.Time
 	idMu    sync.Mutex
 	seq     int
+	creditMu sync.Mutex
+	credits []paymentapi.TopupCredit
 }
 
 func newPGNotifyFixture(t *testing.T) *pgNotifyFixture {
 	t.Helper()
 	g := newPGGraph(t)
-	f := &pgNotifyFixture{t: t, ctx: context.Background(), graph: g, now: g.now, gateway: &notifyGateway{fail: errors.New("provider timeout")}}
-	store, err := billingstore.New(billingstore.Deps{
-		DB: billingstore.WrapSQL(g.db), Dialect: billingstore.Postgres, Now: f.nowFn,
+	f := &pgNotifyFixture{t: t, ctx: context.Background(), graph: g, now: g.now, gateway: &notifyGateway{}}
+	store, err := paymentstore.New(paymentstore.Deps{
+		DB: paymentstore.WrapSQL(g.db), Dialect: paymentstore.Postgres, Now: f.nowFn,
 	})
 	if err != nil {
-		t.Fatalf("billing store for notification retry: %v", err)
+		t.Fatalf("payment store for notification retry: %v", err)
 	}
 	f.store = store
-	deps, _ := contracttest.NewDeps()
-	deps.Ledger = store
-	deps.Orders = store
-	deps.Patrol = store
-	deps.Shop = store
-	deps.Payments = store
-	deps.Profiles = store
-	deps.Gateway = f.gateway
-	deps.Provider = "testpay"
-	deps.Now = f.nowFn
-	deps.NewID = f.newID
-	module, err := billing.New(deps)
+	deps := paymentapi.Deps{
+		Payments:    store,
+		Shop:        store,
+		Gateway:     f.gateway,
+		Patrol:      store,
+		Creditor:    f,
+		Commissions: f,
+		Now:         f.nowFn,
+		NewID:       f.newID,
+		Provider:    "testpay",
+	}
+	module, err := payment.New(deps)
 	if err != nil {
-		t.Fatalf("billing module for notification retry: %v", err)
+		t.Fatalf("payment module for notification retry: %v", err)
 	}
 	f.module = module
-	if _, err := g.db.ExecContext(f.ctx, `INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, created_at, updated_at)
-		VALUES ('pg-notify', 'notify credits', 1000, 100, 'CNY', 20, TRUE, $1, $2)`,
+	if _, err := g.db.ExecContext(f.ctx, `INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, created_at, updated_at, kind, storage_bytes, storage_days, per_user_limit)
+		VALUES ('pg-notify', 'notify credits', 1000, 100, 'CNY', 20, TRUE, $1, $2, 'credits', 0, 0, 0)`,
 		f.nowFn().UTC().Format(time.RFC3339Nano), f.nowFn().UTC().Format(time.RFC3339Nano)); err != nil {
 		t.Fatalf("seed notify product: %v", err)
 	}
@@ -92,13 +99,118 @@ func (f *pgNotifyFixture) newID() (string, error) {
 	return fmt.Sprintf("00000000-0000-7000-8000-%012d", f.seq), nil
 }
 
-func (f *pgNotifyFixture) createOrder(key string) billingapi.PaymentOrder {
+func (f *pgNotifyFixture) createOrder(key string) paymentapi.PaymentOrder {
 	f.t.Helper()
 	order, err := f.module.CreateOrder(f.ctx, f.graph.user.UserID, "pg-notify", key)
 	if err != nil {
 		f.t.Fatalf("create order %s: %v", key, err)
 	}
 	return order
+}
+
+// CreditTopup records one idempotent ledger landing; a repeat reference key
+// reports AlreadyCredited without adding a second entry.
+func (f *pgNotifyFixture) CreditTopup(_ context.Context, credit paymentapi.TopupCredit) (paymentapi.CreditResult, error) {
+	f.creditMu.Lock()
+	defer f.creditMu.Unlock()
+	for _, existing := range f.credits {
+		if existing.ReferenceKey == credit.ReferenceKey {
+			return paymentapi.CreditResult{AvailableMicrocredits: credit.AmountMicrocredits, AlreadyCredited: true}, nil
+		}
+	}
+	f.credits = append(f.credits, credit)
+	return paymentapi.CreditResult{AvailableMicrocredits: credit.AmountMicrocredits, AlreadyCredited: false}, nil
+}
+
+// RecordCommission records one paid-order commission. The fixture keeps no
+// commission ledger: the seam's idempotency is covered by the payment contract
+// test.
+func (f *pgNotifyFixture) RecordCommission(_ context.Context, _ paymentapi.CommissionRequest) error {
+	return nil
+}
+
+// creditCount records how many distinct ledger landings the creditor accepted.
+func (f *pgNotifyFixture) creditCount() int {
+	f.creditMu.Lock()
+	defer f.creditMu.Unlock()
+	return len(f.credits)
+}
+
+// notifyGateway scripts the provider ABI seam: while fail is non-nil every
+// Open/Parse returns a numbered timeout; clearing fail makes Parse echo the
+// callback as a verified-and-normalized one.
+type notifyGateway struct {
+	mu        sync.Mutex
+	fail      error
+	failSeq   int
+	callCount int
+}
+
+func (g *notifyGateway) setFailure(err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.fail = err
+	g.failSeq = 0
+}
+
+func (g *notifyGateway) calls() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.callCount
+}
+
+func (g *notifyGateway) Open(_ context.Context, order paymentapi.PaymentOrder) (string, string, error) {
+	g.mu.Lock()
+	g.callCount++
+	fail := g.fail
+	g.mu.Unlock()
+	if fail != nil {
+		return "", "", fmt.Errorf("provider timeout #%d", g.nextSeq())
+	}
+	return "prov-" + order.ID, "https://pay.example/" + order.ID, nil
+}
+
+func (g *notifyGateway) Parse(_ context.Context, notification paymentapi.Notification) (paymentapi.Notification, error) {
+	g.mu.Lock()
+	g.callCount++
+	fail := g.fail
+	g.mu.Unlock()
+	if fail != nil {
+		return paymentapi.Notification{}, fmt.Errorf("provider timeout #%d", g.nextSeq())
+	}
+	return notification, nil
+}
+
+func (g *notifyGateway) Settlements(_ context.Context, _ string) ([]paymentapi.PaymentOrder, error) {
+	return nil, nil
+}
+
+func (g *notifyGateway) nextSeq() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.failSeq++
+	return g.failSeq
+}
+
+// notifyCallback builds one paid callback the fixture hands to HandleNotify.
+// The event id falls back to the provider order id, matching the payment store's
+// inbox key rule.
+func notifyCallback(order paymentapi.PaymentOrder, tradeNo string) paymentapi.Notification {
+	return paymentapi.Notification{
+		Provider:        "testpay",
+		EventID:         order.ProviderOrderID,
+		ProviderOrderID: order.ProviderOrderID,
+		Signature:       "good",
+		TradeNo:         tradeNo,
+		PaidCents:       order.AmountCents,
+		Currency:        order.Currency,
+		Status:          "paid",
+		Raw:             notifyCallbackRaw(order, tradeNo),
+	}
+}
+
+func notifyCallbackRaw(order paymentapi.PaymentOrder, tradeNo string) []byte {
+	return []byte(`{"trade_no":"` + tradeNo + `","provider_order_id":"` + order.ProviderOrderID + `"}`)
 }
 
 // TestPG_Live_NotifyRetry exercises the durable inbox on PostgreSQL: a
@@ -134,7 +246,7 @@ func TestPG_Live_NotifyRetry(t *testing.T) {
 		t.Fatalf("inbox row after first failure = status %q attempts %d last_error %q", status, attempts, lastError)
 	}
 	if want := f.nowFn().Add(15 * time.Second).UTC().Format(time.RFC3339Nano); nextAttemptAt != want {
-		t.Fatalf("next_attempt_at = %q, want %q (migration 00014 column and retry schedule)", nextAttemptAt, want)
+		t.Fatalf("next_attempt_at = %q, want %q (migration column and retry schedule)", nextAttemptAt, want)
 	}
 	if providerOrderID != order.ProviderOrderID || signature != "good" || rawBody != string(callback.Raw) {
 		t.Fatalf("inbox evidence = provider_order_id %q signature %q raw %q", providerOrderID, signature, rawBody)
@@ -192,23 +304,22 @@ func TestPG_Live_NotifyRetry(t *testing.T) {
 	if paidStatus != "paid" || tradeNo != "pg-trade-notify-1" {
 		t.Fatalf("order after retry = status %q trade_no %q, want paid / pg-trade-notify-1", paidStatus, tradeNo)
 	}
-	if got := countLedgerRows(t, f, `SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = $1 AND entry_type = 'payment_topup'`, order.ID); got != 1 {
-		t.Fatalf("payment_topup rows after retry = %d, want 1", got)
-	}
-	account, err := f.module.Account(ctx, f.graph.user.UserID)
-	if err != nil || account.AvailableMicrocredits.Int64() != 1000 {
-		t.Fatalf("account after retry = %+v, %v; want available 1000", account, err)
+	if got := f.creditCount(); got != 1 {
+		t.Fatalf("creditor entries after retry = %d, want 1", got)
 	}
 
-	// A replay of the same callback stays idempotent and adds no inbox row.
+	// A replay of the same callback stays idempotent and adds no ledger entry.
 	if _, err := f.module.HandleNotify(ctx, callback); err != nil {
 		t.Fatalf("replayed paid callback: %v", err)
 	}
-	if got := countLedgerRows(t, f, `SELECT COUNT(*) FROM credit_ledger_entries`); got != 1 {
-		t.Fatalf("ledger rows after the replay = %d, want 1", got)
+	if got := f.creditCount(); got != 1 {
+		t.Fatalf("creditor entries after the replay = %d, want 1", got)
 	}
-	if got := countLedgerRows(t, f, `SELECT COUNT(*) FROM payment_notifications`); got != 1 {
-		t.Fatalf("inbox rows after the replay = %d, want 1", got)
+	if err := f.graph.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM payment_notifications`).Scan(&rows); err != nil {
+		t.Fatalf("count inbox rows after replay: %v", err)
+	}
+	if rows != 1 {
+		t.Fatalf("inbox rows after the replay = %d, want 1", rows)
 	}
 
 	// An exhausted row (zero next attempt) is inert: not due at the boundary or
@@ -219,7 +330,7 @@ func TestPG_Live_NotifyRetry(t *testing.T) {
 	if _, err := f.module.HandleNotify(ctx, notifyCallback(second, "pg-trade-notify-2")); err == nil {
 		t.Fatal("HandleNotify succeeded while the gateway was failing")
 	}
-	if err := f.store.RecordNotificationFailure(ctx, "pg-exhausted", billingapi.Notification{
+	if err := f.store.RecordNotificationFailure(ctx, "pg-exhausted", paymentapi.Notification{
 		Provider: "testpay", EventID: second.ProviderOrderID, ProviderOrderID: second.ProviderOrderID,
 		Signature: "good", Raw: notifyCallbackRaw(second, "pg-trade-notify-2"),
 	}, 20, time.Time{}, "retry budget exhausted", f.nowFn()); err != nil {
@@ -272,7 +383,7 @@ func TestPG_Live_NotifyRetryConcurrentSameEvent(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		if err := <-errs; err == nil {
 			t.Fatal("HandleNotify succeeded while the gateway was failing")
-		} else if errors.Is(err, billingapi.ErrStoreUnavailable) {
+		} else if errors.Is(err, paymentapi.ErrStoreUnavailable) {
 			t.Fatalf("concurrent first failure surfaced a store error instead of the gateway error: %v", err)
 		}
 	}
@@ -303,8 +414,8 @@ func TestPG_Live_NotifyRetryConcurrentSameEvent(t *testing.T) {
 	if processed, err := f.module.RetryPaymentNotifications(ctx, f.nowFn(), 32); err != nil || processed != 1 {
 		t.Fatalf("retry after concurrent failures = %d, %v; want 1, nil", processed, err)
 	}
-	if got := countLedgerRows(t, f, `SELECT COUNT(*) FROM credit_ledger_entries WHERE order_id = $1 AND entry_type = 'payment_topup'`, order.ID); got != 1 {
-		t.Fatalf("payment_topup rows after the concurrent event healed = %d, want 1", got)
+	if got := f.creditCount(); got != 1 {
+		t.Fatalf("creditor entries after the concurrent event healed = %d, want 1", got)
 	}
 	if err := f.graph.db.QueryRowContext(ctx,
 		`SELECT status FROM payment_notifications WHERE provider = 'testpay' AND provider_event_id = $1`,
@@ -315,13 +426,4 @@ func TestPG_Live_NotifyRetryConcurrentSameEvent(t *testing.T) {
 		t.Fatalf("inbox status after the retry = %q, want processed", status)
 	}
 	t.Logf("PG_LIVE_NOTIFY_RETRY_CONCURRENT_OK order=%s attempts=%d", order.ID, attempts)
-}
-
-func countLedgerRows(t *testing.T, f *pgNotifyFixture, query string, args ...any) int64 {
-	t.Helper()
-	var total int64
-	if err := f.graph.db.QueryRowContext(f.ctx, query, args...).Scan(&total); err != nil {
-		t.Fatalf("count %q: %v", query, err)
-	}
-	return total
 }

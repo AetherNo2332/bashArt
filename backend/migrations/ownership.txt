@@ -33,16 +33,15 @@ credit_ledger_entries billing
 billing_orders billing
 redeem_batches billing
 redeem_codes billing
-model_pricings billing
-topup_products billing
-payment_provider_configs billing
-payment_orders billing
-payment_notifications billing
-payment_reconciliation_runs billing
-payment_reconciliation_items billing
 affiliate_profiles affiliate
 affiliate_bindings affiliate
 affiliate_commissions affiliate
+
+topup_products payment
+payment_orders payment
+payment_notifications payment
+payment_reconciliation_runs payment
+payment_reconciliation_items payment
 
 canvas_canvases canvas
 canvas_nodes canvas

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"bashart/backend/capability/billing/api"
+	"bashart/backend/capability/payment/api"
 )
 
 // Checkout statuses stored in payment_orders.status.
@@ -40,12 +40,12 @@ const (
 	// KindMissingLocal marks a locally paid order that the provider settlements
 	// of the day do not contain: the local credit exists but the channel report
 	// is missing it.
-	KindMissingLocal     = "missing_local"
-	KindMissingCredit    = "missing_credit"
-	KindAmountMismatch   = "amount_mismatch"
+	KindMissingLocal    = "missing_local"
+	KindMissingCredit   = "missing_credit"
+	KindAmountMismatch  = "amount_mismatch"
 	KindCurrencyMismatch = "currency_mismatch"
-	KindTradeNoMismatch  = "trade_no_mismatch"
-	KindStatusMismatch   = "status_mismatch"
+	KindTradeNoMismatch = "trade_no_mismatch"
+	KindStatusMismatch  = "status_mismatch"
 )
 
 // Notification retry contract: the payment worker retries a failed callback
@@ -200,8 +200,7 @@ func StoreError(err error) error {
 	}
 	for _, sentinel := range []error{
 		api.ErrStoreUnavailable, api.ErrInvalidRequest, api.ErrLimitExceeded,
-		api.ErrNotFound, api.ErrIllegalTransition, api.ErrRefundExceeds,
-		api.ErrInsufficientCredits, api.ErrSignatureInvalid,
+		api.ErrNotFound, api.ErrIllegalTransition, api.ErrSignatureInvalid,
 	} {
 		if errors.Is(err, sentinel) {
 			return err

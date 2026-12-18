@@ -1,0 +1,130 @@
+package api
+
+import (
+	"context"
+	"time"
+)
+
+// The interfaces below are the persistence and integration ports of the
+// capability. They are declared here so assembly/ can implement them once and
+// inject them; every invariant subpackage declares a structurally identical
+// local interface instead of importing this file (guard G3).
+
+// Payments is the payment_orders persistence seam. State changes are
+// conditional updates, so an illegal transition is rejected by the database
+// as well as by the state machine.
+//
+// The ledger landing no longer shares this store's transaction: after a paid
+// callback the credit goes through Creditor (the billing ledger), and the order
+// is advanced to paid through Advance. A duplicate reference key credits
+// nothing a second time; the callback retry and the reconciliation repair can
+// re-run that sequence safely.
+type Payments interface {
+	// Create stores a checkout and reserves one stock unit of its product,
+	// returning the stored row with StockReserved set. A replay of the same
+	// (user_id, idempotency_key) returns the stored row with created=false. An
+	// empty product stock is ErrLimitExceeded.
+	Create(ctx context.Context, order PaymentOrder) (PaymentOrder, bool, error)
+	// Find returns the payment order a provider reference points at; an
+	// unknown reference is reported as the zero PaymentOrder.
+	Find(ctx context.Context, provider, providerOrderID string) (PaymentOrder, error)
+	// Advance writes order if its status is still expectedStatus. When the
+	// stored row had StockReserved set and order.StockReserved is false, the
+	// adapter returns that stock unit to the product.
+	Advance(ctx context.Context, order PaymentOrder, expectedStatus string) (PaymentOrder, error)
+	// PaidOn returns the paid orders whose paid update falls on the UTC day
+	// (YYYY-MM-DD); the reconciliation compares them against the provider
+	// settlements for the same day.
+	PaidOn(ctx context.Context, day string) ([]PaymentOrder, error)
+	// Expired returns pending orders created at or before the cutoff, oldest
+	// first, at most limit rows. The caller closes them and releases stock.
+	Expired(ctx context.Context, before time.Time, limit int) ([]PaymentOrder, error)
+	// NotificationAttempts returns how many delivery attempts have already
+	// failed for the inbox key (provider, event id). A missing row is 0.
+	NotificationAttempts(ctx context.Context, provider, eventID string) (int, error)
+	// RecordNotificationFailure upserts the durable inbox row keyed by
+	// (notification.Provider, notification.EventID) without creating a second
+	// row. The row keeps the first insert's id and created_at; provider order
+	// id, signature, raw body, attempts and last error are overwritten. A zero
+	// nextAttemptAt marks the row exhausted with an empty next_attempt_at;
+	// otherwise the row is failed and due at nextAttemptAt. at is the attempt
+	// time used for created_at on the first insert.
+	RecordNotificationFailure(ctx context.Context, id string, notification Notification, attempts int, nextAttemptAt time.Time, lastError string, at time.Time) error
+	// DueNotifications returns the failed inbox rows whose next_attempt_at is
+	// at or before now, oldest due first, at most limit rows. Rows with no
+	// next attempt (processed or exhausted) and rows not yet due are excluded.
+	DueNotifications(ctx context.Context, now time.Time, limit int) ([]Notification, error)
+	// MarkNotificationProcessed marks the inbox row processed and clears its
+	// retry state (next_attempt_at and last_error) while keeping the attempt
+	// count as history.
+	MarkNotificationProcessed(ctx context.Context, provider, eventID string) error
+}
+
+// ShopProduct reads the top-up product catalogue.
+type ShopProduct interface {
+	// Product returns one top-up product. A missing row is reported as the zero Product.
+	Product(ctx context.Context, productID string) (Product, error)
+}
+
+// Gateway is the payment provider ABI seam (signature verification, checkout
+// creation, settlement pulls). The concrete adapter owns transport and retry;
+// this capability owns the accounting.
+type Gateway interface {
+	// Open starts a checkout and returns the provider order id and pay URL.
+	Open(ctx context.Context, order PaymentOrder) (providerOrderID, payURL string, err error)
+	// Parse verifies the callback signature and normalizes the wire body. A
+	// bad signature is ErrSignatureInvalid.
+	Parse(ctx context.Context, notification Notification) (Notification, error)
+	// Settlements returns the provider-side paid records of one day, each
+	// projected onto the provider fields of PaymentOrder.
+	Settlements(ctx context.Context, day string) ([]PaymentOrder, error)
+}
+
+// Patrol answers the per-user in-flight count and records the reconciliation.
+type Patrol interface {
+	// ActivePayments counts the user's in-flight top-up orders.
+	ActivePayments(ctx context.Context, userID string) (int64, error)
+	// RecordReconciliation stores one reconciliation run and its item rows.
+	// The day is the run key: a second run of the same day replaces the stored
+	// header and its items in one transaction instead of colliding with the
+	// unique day index.
+	RecordReconciliation(ctx context.Context, report ReconcileReport) error
+}
+
+// Creditor is the idempotent ledger landing point owned by billing. Payment
+// calls it through the contract edge; the billing adapter translates the
+// payment-owned TopupCredit onto the billing ledger entry. A repeat call with
+// the same ReferenceKey returns the already-credited result and never writes a
+// second row, so a callback retry or a reconciliation repair cannot double
+// credit.
+type Creditor interface {
+	CreditTopup(ctx context.Context, credit TopupCredit) (CreditResult, error)
+}
+
+// CommissionSink records the affiliate commission after a paid credits order.
+// It is injected by assembly, which adapts this port onto the affiliate
+// capability (commission rule and idempotency stay in affiliate). Payment never
+// imports an affiliate package.
+type CommissionSink interface {
+	RecordCommission(ctx context.Context, request CommissionRequest) error
+}
+
+// Deps is the complete dependency statement of the payment capability: five
+// narrow ports plus the injected pure functions and provider name. There is
+// no option bag and no post-construction injection.
+type Deps struct {
+	Payments    Payments
+	Shop        ShopProduct
+	Gateway     Gateway
+	Patrol      Patrol
+	Creditor    Creditor
+	Commissions CommissionSink
+
+	// Now is injected so every timestamp is deterministic in tests.
+	Now func() time.Time
+	// NewID mints order, entry and notification identities (UUIDv7 in prod).
+	NewID func() (string, error)
+	// Provider is the active payment provider name. It is configuration, read
+	// once by assembly/ and injected — never a process environment lookup.
+	Provider string
+}

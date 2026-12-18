@@ -316,7 +316,7 @@ func StoreError(err error) error {
 	for _, sentinel := range []error{
 		api.ErrStoreUnavailable, api.ErrInvalidRequest, api.ErrLimitExceeded,
 		api.ErrNotFound, api.ErrIllegalTransition, api.ErrRefundExceeds,
-		api.ErrInsufficientCredits, api.ErrSignatureInvalid,
+		api.ErrInsufficientCredits,
 	} {
 		if errors.Is(err, sentinel) {
 			return err
