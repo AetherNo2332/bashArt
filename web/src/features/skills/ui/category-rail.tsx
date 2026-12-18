@@ -41,7 +41,7 @@ export function CategoryRail(props: CategoryRailProps) {
         className={cn(
           'flex h-9 items-center gap-2 rounded-md px-3 text-ui text-muted',
           'transition-colors duration-[var(--motion-dur-fast)] hover:bg-line-subtle hover:text-fg',
-          activeCategory === null && 'bg-control-selected-bg text-fg',
+          activeCategory === null && 'bg-control-selected-bg text-control-selected-fg',
         )}
       >
         <span className="min-w-0 flex-1 truncate text-left">{t('skills.category.all')}</span>
@@ -54,7 +54,7 @@ export function CategoryRail(props: CategoryRailProps) {
             key={category.id}
             className={cn(
               'group flex h-9 items-center gap-2 rounded-md px-3 text-ui text-muted',
-              selected && 'bg-control-selected-bg text-fg',
+              selected && 'bg-control-selected-bg text-control-selected-fg',
             )}
           >
             <button

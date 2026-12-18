@@ -143,37 +143,57 @@ export type DisplayEdge = {
   from: string
   to: string
   labels: string[]
-  source: 'derived' | 'visual'
+  source: 'derived'
 }
 
-let edgesMemo: RefMemo<DisplayEdge[]> | null = null
+let edgesMemo: { nodes: Record<string, CanvasNode>; value: DisplayEdge[] } | null = null
 
-/** 视觉边是投影、派生边来自读面：两者都未变时必须返回同一数组（元素也不重建）。 */
+/**
+ * 边是节点槽位的纯投影（04 §2）：目标节点 N 的槽位 S 源为节点 M → 边 M→N；
+ * asset / literal / empty 不投影。同 `(from, to)` 合并标签。
+ * 边不可选中、不可删除；槽位投影未变（仅其他字段变化）时复用上一个数组引用。
+ */
 export function selectEdges(state: CanvasStoreState): DisplayEdge[] {
-  const viewEdges = state.viewEdges
-  const visualEdges = state.visualEdges
-  const memo = memoByRefs(edgesMemo, [viewEdges, visualEdges], () => {
-    const derived: DisplayEdge[] = viewEdges.map((edge) => ({
-      id: `d:${edge.from}->${edge.to}`,
-      from: edge.from,
-      to: edge.to,
-      labels: edge.labels,
-      source: 'derived',
-    }))
-    const known = new Set(derived.map((edge) => `${edge.from}->${edge.to}`))
-    const visual: DisplayEdge[] = visualEdges
-      .filter((edge) => !known.has(`${edge.from}->${edge.to}`))
-      .map((edge) => ({
-        id: `v:${edge.id}`,
-        from: edge.from,
-        to: edge.to,
-        labels: [],
-        source: 'visual',
-      }))
-    return [...derived, ...visual]
-  })
-  edgesMemo = memo
-  return memo.value
+  const nodes = state.document.nodes
+  const previous = edgesMemo?.value ?? []
+  if (edgesMemo && edgesMemo.nodes === nodes) return previous
+
+  const computed: DisplayEdge[] = []
+  const byPair = new Map<string, string[]>()
+  for (const target of Object.values(nodes)) {
+    for (const slot of Object.values(target.slots)) {
+      if (slot.source.type !== 'node') continue
+      const from = slot.source.nodeId
+      if (from === '') continue
+      const key = `${from}->${target.id}`
+      const labels = byPair.get(key) ?? []
+      if (slot.label !== '') labels.push(slot.label)
+      byPair.set(key, labels)
+    }
+  }
+  for (const [key, labels] of byPair) {
+    const [from, to] = key.split('->') as [string, string]
+    computed.push({ id: `d:${key}`, from, to, labels, source: 'derived' as const })
+  }
+
+  let same = previous.length === computed.length
+  if (same) {
+    for (let i = 0; i < computed.length; i += 1) {
+      const prev = previous[i]!
+      const next = computed[i]!
+      if (prev.id !== next.id || prev.from !== next.from || prev.to !== next.to) {
+        same = false
+        break
+      }
+      if (prev.labels.length !== next.labels.length || prev.labels.some((label, j) => next.labels[j] !== label)) {
+        same = false
+        break
+      }
+    }
+  }
+  const value = same ? previous : computed
+  edgesMemo = { nodes, value }
+  return value
 }
 
 export function selectNodeCount(state: CanvasStoreState): number {

@@ -9,7 +9,7 @@ import { cn } from './cn'
  *
  * 外观对齐老项目覆盖层：
  * 触发器与 Input 同族（透明前景叠加 6%/10%/12%、border transparent、focus 无阴影无光圈、
- * 字号 13），radius 12（Select 独立档）；面板实底 popover 色、radius 8、1px line、
+ * 字号 13），radius 8（老 app-theme.ts Input/Select borderRadius 8）；面板实底 popover 色、radius 8、1px line、
  * 浮层阴影、无 backdrop-filter；菜单项 min-height 36 / padding 8px 12px / radius 8，
  * hover 前景 6%、selected 前景 12%。
  */
@@ -55,7 +55,7 @@ export function Select({
           type="button"
           disabled={disabled}
           className={cn(
-            'inline-flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-transparent bg-control-surface px-3 text-ui text-fg',
+            'inline-flex h-9 w-full items-center justify-between gap-2 rounded-md border border-transparent bg-control-surface px-3 text-ui text-fg',
             'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
             'hover:bg-control-surface-hover data-[state=open]:bg-control-surface-active',
             'focus:shadow-none focus-visible:outline-none!',
@@ -76,7 +76,7 @@ export function Select({
           align="start"
           sideOffset={6}
           className={cn(
-            'z-modal min-w-[var(--radix-dropdown-menu-trigger-width)] rounded-md border border-line bg-raised p-1 text-ui shadow-lg',
+            'z-modal min-w-[var(--radix-dropdown-menu-trigger-width)] rounded-md border border-line bg-elevated p-1 text-ui shadow-lg',
           )}
         >
           {options.map((option) => {
@@ -92,7 +92,7 @@ export function Select({
                 }}
                 className={cn(
                   'flex min-h-9 cursor-default select-none items-center gap-2 rounded-md px-3 py-2 text-ui text-fg outline-none',
-                  'data-[highlighted]:bg-line-subtle data-[selected=true]:bg-control-selected-bg',
+                  'data-[highlighted]:bg-menu-item-hover data-[selected=true]:bg-menu-item-selected',
                   'data-[disabled]:cursor-not-allowed data-[disabled]:text-muted!',
                   '[&>svg]:size-4 [&>svg]:shrink-0',
                 )}

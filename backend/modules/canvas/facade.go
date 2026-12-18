@@ -14,8 +14,26 @@ type (
 	Read = api.Read
 	// Write 是写门面（唯一的写入口）。
 	Write = api.Write
-	// Subscribe 是订阅门面（实现随 eventbus 批次接入）。
+	// Lifecycle 是画布目录与生命周期门面。
+	Lifecycle = api.Lifecycle
+	// CanvasSummary 是画布目录条目。
+	CanvasSummary = api.CanvasSummary
+	// CanvasCreated 是创建画布的返回。
+	CanvasCreated = api.CanvasCreated
+	// Directory 是画布目录 / 生命周期持久端口。
+	Directory = api.Directory
+	// Subscribe 是订阅门面（命令日志为权威，ChangeSource 只唤醒）。
 	Subscribe = api.Subscribe
+	// Submission 是只读提交视图门面（泛化快照，不落库）。
+	Submission = api.Submission
+	// Writeback 是运行态回写门面（program 面写 outputs / currentOutputId / status）。
+	Writeback = api.Writeback
+	// SubmissionView 是提交视图（画布本地投影 + 泛化快照）。
+	SubmissionView = api.SubmissionView
+	// TaskResult 是 task 终态的 canvas 本地投影。
+	TaskResult = api.TaskResult
+	// TaskResource 是任务终态产出的一条资源事实。
+	TaskResource = api.TaskResource
 
 	// Principal 是写入 / 读取主体，只能由认证边界铸造。
 	Principal = api.Principal
@@ -52,6 +70,8 @@ type (
 	Authorizer = api.Authorizer
 	// ChangeSink 是变更通知端口。
 	ChangeSink = api.ChangeSink
+	// ChangeSource 是订阅唤醒端口。
+	ChangeSource = api.ChangeSource
 
 	// Reason 是机器可读失败分类。
 	Reason = api.Reason
@@ -114,4 +134,30 @@ const (
 	ReasonUnauthorized = api.ReasonUnauthorized
 	// ReasonNotSupported 本阶段未支持的形状。
 	ReasonNotSupported = api.ReasonNotSupported
+)
+
+// 错误子码（配合 reason 给出机器可读细分）。
+const (
+	// SubcodeMentionUnresolved 提示词 @ 未命中任何槽位标签或 id。
+	SubcodeMentionUnresolved = api.SubcodeMentionUnresolved
+	// SubcodeInvalidReference 槽位 / 引用 / 运行态值形状非法。
+	SubcodeInvalidReference = api.SubcodeInvalidReference
+	// SubcodeStaleBinding 槽位绑定的源已失效（源节点已删、产出缺失、资产源暂不支持）。
+	SubcodeStaleBinding = api.SubcodeStaleBinding
+	// SubcodeNotSubmittable 节点类型不承载生成提交。
+	SubcodeNotSubmittable = api.SubcodeNotSubmittable
+	// SubcodeCursorInvalid 订阅游标不可解析或超前 head。
+	SubcodeCursorInvalid = api.SubcodeCursorInvalid
+	// SubcodeModelMissing 节点没有选出模型。
+	SubcodeModelMissing = api.SubcodeModelMissing
+)
+
+// 任务终态取值（与泛化任务状态对齐，不依赖 task 包常量）。
+const (
+	// TaskStatusSucceeded 任务成功：追加 outputs 并 CAS 改指向。
+	TaskStatusSucceeded = api.TaskStatusSucceeded
+	// TaskStatusFailed 任务失败：写 status / error，不动 outputs 指针。
+	TaskStatusFailed = api.TaskStatusFailed
+	// TaskStatusCanceled 任务取消：写 status，不动 outputs 指针。
+	TaskStatusCanceled = api.TaskStatusCanceled
 )

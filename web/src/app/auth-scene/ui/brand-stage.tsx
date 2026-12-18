@@ -1,5 +1,7 @@
 import { Bot, Clapperboard, Frame, Play, ShoppingBag } from 'lucide-react'
 import { useT } from '@/i18n/react'
+import { MediaImage } from '@/shared/ui/media-image'
+import { MediaVideo } from '@/shared/ui/media-video'
 import { cn } from '@/shared/ui/cn'
 
 export type BrandStageVariant = 'scene' | 'dialog'
@@ -30,16 +32,14 @@ export function BrandStage({ variant, videoSrc, posterSrc }: BrandStageProps) {
     >
       <div className="relative flex min-h-40 items-center justify-center rounded-lg border border-line bg-sunken">
         {hasVideo ? (
-          <video
-            src={videoSrc}
-            poster={posterSrc}
-            muted
-            playsInline
-            loop
+          <MediaVideo src={videoSrc} poster={posterSrc} className="h-full w-full object-cover" />
+        ) : posterSrc ? (
+          <MediaImage
+            priority={variant === 'scene' ? 'hero' : 'lazy'}
+            src={posterSrc}
+            alt={t('auth.brand.posterAlt')}
             className="h-full w-full object-cover"
           />
-        ) : posterSrc ? (
-          <img src={posterSrc} alt={t('auth.brand.posterAlt')} className="h-full w-full object-cover" />
         ) : null}
         <button
           type="button"

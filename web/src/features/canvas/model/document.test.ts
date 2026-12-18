@@ -18,7 +18,6 @@ const view: CanvasView = {
       slots: {},
     },
   ],
-  edges: [{ from: 'n1', to: 'n1', labels: [] }],
 }
 
 describe('文档真源', () => {

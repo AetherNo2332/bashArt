@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	taskapi "bashart/backend/capability/task/api"
+	"bashart/backend/modules/canvas"
+	canvasapi "bashart/backend/modules/canvas/api"
 	critiqueapi "bashart/backend/modules/critique/api"
 	dramaapi "bashart/backend/modules/drama/api"
 )
@@ -49,6 +52,54 @@ func (s *platformCritiqueDeliverySink) Deliver(ctx context.Context, taskID strin
 		// the failure and retries with backoff, reaching the durable "failed"
 		// state instead of being silently acknowledged as delivered.
 		return fmt.Errorf("critique delivery task %s: %w", taskID, err)
+	}
+	return nil
+}
+
+// platformCanvasDeliverySink writes a terminal generation result back onto the
+// canvas node named by the trusted BusinessRef. It is a pure value mapping:
+// taskapi.Completion → canvasapi.TaskResult, then the canvas Writeback façade
+// folds it into one Surface=program command (outputs append, currentOutputId
+// CAS, status/error/lastTaskId). Permanent refusals (canvas or node deleted,
+// undecodable ref) are already final, so they are acknowledged; everything
+// else stays retryable in the Task outbox.
+type platformCanvasDeliverySink struct {
+	identity identitySubjectReader
+	canvas   *canvas.Module
+}
+
+func (s *platformCanvasDeliverySink) Deliver(ctx context.Context, taskID string, completion taskapi.Completion) error {
+	if s == nil || s.canvas == nil || s.identity == nil {
+		return errors.New("canvas delivery sink is not wired")
+	}
+	owner := strings.TrimSpace(completion.OwnerUserID)
+	if owner == "" {
+		return fmt.Errorf("canvas task %q completion lacks a trusted owner", taskID)
+	}
+	principal, err := platformIdentitySubject(ctx, s.identity, owner)
+	if err != nil {
+		return fmt.Errorf("canvas delivery owner: %w", err)
+	}
+	resources := make([]canvasapi.TaskResource, 0, len(completion.Resources))
+	for _, resource := range completion.Resources {
+		resources = append(resources, canvasapi.TaskResource{
+			ID: resource.ID, Kind: resource.Kind, Role: resource.Role, Name: resource.Name,
+		})
+	}
+	result := canvasapi.TaskResult{
+		TaskID:      taskID,
+		BusinessRef: completion.BusinessRef,
+		Status:      completion.Status,
+		Error:       completion.Error,
+		At:          time.Now().UTC().Format(time.RFC3339),
+		Resources:   resources,
+	}
+	if _, err := s.canvas.ApplyResult(ctx, principal, result); err != nil {
+		if errors.Is(err, canvasapi.ErrEntityDeleted) || errors.Is(err, canvasapi.ErrInvalidCommand) ||
+			errors.Is(err, canvasapi.ErrUnauthorized) {
+			return nil
+		}
+		return err
 	}
 	return nil
 }

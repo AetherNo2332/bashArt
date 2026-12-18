@@ -152,16 +152,17 @@
 | --- | --- | --- | --- |
 | `authz` | 判权限、owner / tenant 归属、target 授权（fail-closed） | canvas / drama / shortplay / ecommerce / workbench | `if user.Role == "admin"`；从请求正文、metadata 或持久化记录反推 owner；自己拼 `OwnerScope` |
 | `billing` | 计价规则与唯一账本写（`Quote` / `Charge` / `Refund`） | drama（计价预告）、shortplay、workbench | 域内 `price := tokens * unitPrice`；自己开账本表；自己划退款边界 |
-| `assets` + `storage` | 资源 URL 签发、媒体元数据（尺寸/时长/类型）、版本钉住 | canvas / shortplay / drama / ecommerce / workbench | 自己拼 `https://…/files/…`；自己探测图片尺寸或视频时长；自己缓存签名 URL；自己写 asset 表 |
+| `assets` + `storage` | 资源 URL 签发、媒体元数据（尺寸/时长/类型）、版本钉住、按 scope（`canvasId` / project / `userId` 等）查询归属（scope 语义由调用处编排） | canvas / shortplay / drama / ecommerce / workbench | 自己拼 `https://…/files/…`；自己探测图片尺寸或视频时长；自己缓存签名 URL；自己写 asset 表 |
 | `task` | 幂等键、租约、状态机、重试 / 取消、结果路由 | canvas / drama / shortplay / ecommerce / workbench | 自己的 `op_id` 表；自己的 `lease_id` 心跳；自己的重试计数；自己的 cancel 标记 |
-| `generation` | 模型能力探测、提交冻结（submission）、执行与上游调用 | canvas / drama / shortplay / ecommerce / workbench | 自己判“这个模型支不支持 image”；自己冻结请求快照；自己直连 provider |
+| `generation` | 提交冻结（依据 `logicalmodel` 能力规格）、执行与上游调用；比 canvas 更底层，不与 canvas 直连 | task / worker / drama / shortplay / ecommerce / workbench（经 task 提交） | 自己判“这个模型支不支持 image”；自己冻结请求快照；自己直连 provider |
 | `eventbus` | 事件发布 / 订阅、`Event{OwnerScope,Stream,Sequence,Payload}`、游标 | canvas / drama / shortplay / handler 侧 | 自己手搓 SSE 帧；自己维护 `Last-Event-ID` 游标；开一张通知表当总线 |
 | `audit` | 审计追加（谁、做什么、结果、耗时） | workbench（`AdminGate`）、admin 面、`platform` 拆出的审计 | 用 `log.Printf` 当审计；自己开 `admin_logs` 表 |
-| `logicalmodel` + `provider` | 模型目录、渠道清单、协议 adapter 注册表 | generation / drama / canvas（选模型） | 自己维护“模型 ID → 渠道 / 价格 / 能力”映射表；自己写第二份渠道清单 |
+| `logicalmodel` + `provider` | 模型目录、模型能力规格与默认值、渠道清单、协议 adapter 注册表（**模型内容唯一来源**） | generation / task / drama / canvas（选模型） | 自己维护“模型 ID → 渠道 / 价格 / 能力”映射表；自己写第二份渠道清单 |
 | `policysettings` | 策略与限额快照（`Get` / `Set` / `Snapshot`） | `platform` 拆出的 policy、channeladmin、各域限额判断 | 自己读 `os.Getenv` 判限额；自己开 `feature_flags` 表 |
 | `skills` + `tools` | skill 目录、工具契约与调用、catalog 制品 | agent / 各域 `surface/agent/tools` | 域内自建第二份工具清单；自己按字符串路由工具 |
 
 > **时态说明**：本表**第 2–3 列是目标**（能力包该提供什么、谁该消费），**第 4 列是旧证据**（旧实现里常见的自造形态，作为反面清单）。
+> **对齐裁决（2026-12-17）**：消费端优先对齐能力包公开契约（能力包是供多个消费包共同使用的高层基座）；能力不足扩展能力包自己的 `api/` 合同与实现；`assets` 等能力包业务 DTO 留在能力包 `api/`，**不下沉 `foundation/`**；`generation` 不与 canvas 直接相连（canvas 只经 `task` 提交生成任务，`generation` 更底层）。详见 `consumer-capability-alignment-2026-12-17.md`。
 
 用法：写完一个域的新方法，先扫这张表的最后两列——命中任一行就是“第二份实现”，改成 `api/deps.go` 声明端口 + `assembly/` 注入。
 

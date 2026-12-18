@@ -68,7 +68,7 @@ export function useConflictActions(canvasId: string, ports: CanvasSessionPorts) 
         }
         for (const [opId, command] of Object.entries(state.failedOps)) {
           if (
-            command.creates.some((create) => create.type === 'text') ||
+            command.creates.length > 0 ||
             command.deletes.includes(conflict.nodeId) ||
             command.fieldWrites.some((write) => write.nodeId === conflict.nodeId)
           ) {

@@ -24,7 +24,7 @@ export function SceneSection({
     cn(
       'inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-full border px-3 text-caption transition-colors',
       selected
-        ? 'border-line-strong bg-control-selected-bg text-fg'
+        ? 'border-line-strong bg-control-selected-bg text-control-selected-fg'
         : 'border-line bg-transparent text-muted hover:bg-sunken hover:text-fg',
     )
 

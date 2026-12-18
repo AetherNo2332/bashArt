@@ -40,6 +40,10 @@ const messages = {
   'drama.list.pipeline.step5.title': 'Final assembly',
   'drama.list.pipeline.step5.desc': 'Review and export the assembled episode finals.',
   'drama.list.unavailable': 'The project data service is not connected yet; this is a preview shell.',
+  'drama.list.loading': 'Loading projects…',
+  'drama.list.loadFailed': 'Couldn’t load projects',
+  'drama.list.retry': 'Retry',
+  'drama.list.stale': 'Showing cached projects',
 
   'drama.create.title': 'New Drama',
   'drama.create.draftTitle': 'Edit draft',

@@ -4,7 +4,7 @@
 
 canvas2 对外只暴露三个接口，`facade.go` 里只有类型别名与聚合，不含逻辑：
 
-`Read` 的两个方法分别落在两个包：`Canvas` 由 `view` 装配节点视图（所有读方共用），`SubmissionView` 由 `submission` 装配提交载荷（只有 `generation` 读）。两者不合并成一个包——一个面向 UI，一个面向提交，合起来会被两条方向相反的调用拉动。
+`Read` 的两个方法分别落在两个包：`Canvas` 由 `view` 装配节点视图（所有读方共用），`SubmissionView` 由 `submission` 装配提交载荷（只有 task 提交/冻结链读；canvas 不直接连 generation）。两者不合并成一个包——一个面向 UI，一个面向提交，合起来会被两条方向相反的调用拉动。
 
 ```go
 type Read interface {
@@ -31,13 +31,15 @@ type Command struct {
     Creates      []NodeCreate
     Deletes      []string
     FieldWrites  []FieldWrite // {NodeID, Path, Value, BaseVersion}；Path 必须是字段声明里的 key
-    Slots        []SlotWrite  // 见 03
+    // 槽位不设独立写字段（2026-12-17 裁决）：写 FieldWrites 的 Path "references"（见 03 §8 与 canvas-reference-constraint-module-2026-12-17.md）
 }
 ```
 
 三个操作面 `user` / `program` / `agent` 在写路径、校验、回执与冲突语义上**同级**：都走同一个 `Write.Apply`、同一套字段声明校验、同一个 `Receipt` 与 `Change` 形状。不同级的只有各面自己的声明——可写字段集合（`Writers`）、词汇表来源（前端命令构造 / 回写作业 / 工具声明）、以及 agent 面的审批环节。这些差异写在声明里，不写成写核内的 `if surface == ...` 分支。
 
 `FieldWrites` 的每个 `Path` 必须在该节点类型的字段声明表内，且命令 `Surface` ∈ 该字段 `Writers`（`02` §5）；否则 `invalid_command`，整条命令不落库，不裁剪也不忽略。
+
+**槽位 / 参考字段写入（2026-12-17 裁决，见 `canvas-reference-constraint-module-2026-12-17.md`）**：槽位是节点字段的一部分，唯一写入口是 `FieldWrites` 的 `Path: "references"`（暴露 key `references` → 存储 `slots`）；`Command` 不设 `Slots []SlotWrite` 第二入口（前端既有 `slots[]` 脚手架同批收敛）。写入期参考/关联约束由域内纯引擎 `constraint` 按 `node` 声明 `Field.Ref *RefSpec` 与类型级 `offers` 求值，`write.plan` 在静态 `Validate` 之后、组事务之前按「快照 + 本命令写后态」一次批量求值；违规整条拒绝不落库：声明合同类 `invalid_command`，自连/重复/成环/源节点缺失为 `conflict` + 新增 `ConflictRef`（`ConflictType="ref_conflict"`），`scopeId` 目标非法沿用 `ConflictScope`。`refs` 提交期归一与 `generation` 能力校验不在此列。
 
 `Receipt` 返回 `revision`、`changes[]`、`conflicts[]`。**没有「整份保存」入口，没有「文档计划」入口。**
 
@@ -112,16 +114,19 @@ type Command struct {
 
 | 端口 | canvas2 定义 | 外部实现 | 泛化后要改的只有 |
 | --- | --- | --- | --- |
-| `ModelCatalog` | `Capabilities(modelID)` | `generation` 模型目录 | 适配器 |
+| `ModelCatalog` | `Capabilities(modelID)` | `logicalmodel` 模型目录与能力规格 | 适配器 |
 | `ChangeSink` | `Publish(Change)` | `eventbus` / `eventsync` | 适配器 |
-| `AssetResolver` | `Resolve(AssetRef)` | `assets` | 适配器 |
-| `Authorizer` | `Authorize(Principal, action, TargetRef)` | `authz` | 无（签名稳定）；读判定与写判定同属一条授权轴，不拆成两个方法 |
+| `AssetResolver` | `Resolve(AssetRef)` | `assets`（DTO 留能力包；按 scope 查询归属由 assets 提供，scope 语义由调用处编排） | 适配器 |
+| `Authorizer` | `Authorize(Principal, action, TargetRef)` | `identity` | 无（签名稳定）；读判定与写判定同属一条授权轴，不拆成两个方法 |
 | `Store` | 字段行 CRUD + 事务 | `repository` | 仓储实现 |
+
+能力包是供多个消费包共同使用的高层基座：消费端优先对齐能力包公开契约；能力不够时扩展能力包自己的 `api/` 合同与实现；能力包 DTO 留在能力包 `api/`，**不下沉 `foundation/`**（见 `docs/design/gen2/consumer-capability-alignment-2026-12-17.md`）。
 
 禁止：
 
 - 端口参数里出现 `task.Input`、`generation.Input`、`eventbus.Frame` 这类外部类型。
 - canvas2 里出现「按消费方分支」的 switch（`if surface == ...` 只允许出现在回执标注，不允许改变写语义）。字段存在性与面可写性判断由 `node` 的字段声明纯函数查表完成，写核只编排。
+- 把 `assets` 等能力包业务 DTO 下沉 `foundation/`；或在 `assembly/` 写翻译 / 投影 / TTL 缓存接线层。
 
 ## 4. 生成提交：归一在画布，映射在 generation
 
@@ -144,11 +149,11 @@ generation    :  ref1..N + settings + capability → provider payload
 task          :  只存 ref1..N + 冻结 settings + fingerprint
 ```
 
-冻结、`fingerprint`、wire payload 渲染由 `generation` 的 `buildGenerationSubmission` 完成，它只读 canvas 门面，不回写画布。能力校验（数量、时长、比例）也在这一步做，失败即返回，不入队、不扣费。
+冻结、`fingerprint`、wire payload 渲染由 `task` 提交链驱动 `generation` 完成（`generation` 不直接连接 canvas，只消费只读提交视图 / 任务快照），不回写画布。能力校验（数量、时长、比例）也在这一步做，失败即返回，不入队、不扣费；模型能力事实来自 `logicalmodel` 的能力规格。
 
 它读到的 `SubmissionView` 里已经没有任何 `nodeId` / `slotId` / 连线 / 坐标，所以它没有机会把画布语义带进 `task`；反过来，`task` 也不可能靠字段名反推画布结构。
 
-canvas2 不调用 `task`、不调用 `generation`、不认识 provider、不下载媒体。
+canvas2 不直接调用 `generation`、不认识 provider、不下载媒体；生成任务只经 `task` 提交（`前端 → POST /tasks → task → generation`）。`generation` 更底层，由 task / worker 驱动。
 
 ## 5. Agent 面（形状先定，实现后接）
 

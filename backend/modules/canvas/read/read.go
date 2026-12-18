@@ -76,6 +76,9 @@ func (r *Reader) History(ctx context.Context, p api.Principal, canvasID string, 
 		}
 		return api.Page{}, err
 	}
+	if page.Items == nil {
+		page.Items = []api.HistoryItem{}
+	}
 	return page, nil
 }
 

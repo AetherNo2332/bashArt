@@ -120,10 +120,7 @@ export const createSessionSlice: StateCreator<CanvasStoreState, [], [], SessionS
       drafts: {},
       serverChangedWhileDirty: {},
       conflicts: [],
-      viewEdges: [],
-      visualEdges: [],
       selection: [],
-      selectedEdgeId: null,
     })
   },
 
@@ -140,7 +137,6 @@ export const createSessionSlice: StateCreator<CanvasStoreState, [], [], SessionS
       headMismatch: false,
       status: 'live',
       error: null,
-      viewEdges: view.edges,
       selection: selection.length === state.selection.length ? state.selection : selection,
     })
   },
@@ -182,10 +178,6 @@ export const createSessionSlice: StateCreator<CanvasStoreState, [], [], SessionS
         }
       }
 
-      const viewEdges = state.viewEdges.filter(
-        (edge) =>
-          document.nodes[edge.from] !== undefined && document.nodes[edge.to] !== undefined,
-      )
       const selection = state.selection.filter((id) => document.nodes[id] !== undefined)
 
       set({
@@ -197,7 +189,6 @@ export const createSessionSlice: StateCreator<CanvasStoreState, [], [], SessionS
         headMismatch: false,
         serverChangedWhileDirty,
         drafts,
-        viewEdges: viewEdges.length === state.viewEdges.length ? state.viewEdges : viewEdges,
         selection: selection.length === state.selection.length ? state.selection : selection,
         status: outcome.state.gapDetected ? 'degraded' : 'live',
         error: null,

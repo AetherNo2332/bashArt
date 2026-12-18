@@ -1,12 +1,15 @@
 // Package api is the only public contract of capability/task: one submission
 // gate, one snapshot read, one quote read and the fenced execution vocabulary.
-// It deliberately imports only the standard library and foundation/tx.
+// It deliberately imports only the standard library and foundation pure values
+// (foundation/tx, foundation/submission).
 package api
 
 import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"bashart/backend/foundation/submission"
 )
 
 // ControlPlane is the consumer-facing task contract. The concrete module
@@ -75,6 +78,12 @@ type Submission struct {
 	OperationID    string            `json:"operation_id,omitempty"`
 	Metadata       map[string]string `json:"metadata,omitempty"`
 	Intent         Intent            `json:"intent"`
+	// Snapshot is the optional generic frozen submission produced by a
+	// consumer domain (foundation/submission: content + ordered settings +
+	// ref1..N + fingerprint). Task stores it verbatim, folds its fingerprint
+	// into idempotency and never interprets it; a snapshot whose OwnerScope is
+	// not the submitting principal is refused.
+	Snapshot *submission.Submission `json:"snapshot,omitempty"`
 }
 
 // Handle is the durable receipt of a submission or of an authorized
@@ -120,6 +129,9 @@ type PrepareRequest struct {
 	MaxChargeMicrocredits int64          `json:"max_charge_microcredits,omitempty"`
 	BusinessRef           string         `json:"business_ref,omitempty"`
 	OperationID           string         `json:"operation_id,omitempty"`
+	// Snapshot is the frozen generic submission carried by the consumer, when
+	// present. Preflight may copy it into the frozen plan input verbatim.
+	Snapshot *submission.Submission `json:"snapshot,omitempty"`
 }
 
 // ReserveSnapshot is the frozen billing reservation snapshot produced by

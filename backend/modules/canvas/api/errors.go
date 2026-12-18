@@ -27,9 +27,27 @@ const (
 	ReasonNotSupported Reason = "not_supported"
 )
 
-// Error 是 canvas 唯一的跨层失败形状：分类 reason + 可选冲突明细 + 底层原因。
+// 机器可读子码：进一步区分同一 reason 下的具体失败面（出网为 "subcode" 字段）。
+// 只声明有明确消费方的子码，不预造。
+const (
+	// SubcodeMentionUnresolved 提示词里的 @ 别名引用无法解析到本节点槽位（invalid_command）。
+	SubcodeMentionUnresolved = "mention_unresolved"
+	// SubcodeInvalidReference 槽位 / 引用本身不合形（未知槽位 Kind、literal 不可解析等，invalid_command）。
+	SubcodeInvalidReference = "invalid_reference"
+	// SubcodeStaleBinding 引用源已删 / 源节点没有可解析的当前产出 / 资产源未接通（conflict）。
+	SubcodeStaleBinding = "stale_binding"
+	// SubcodeNotSubmittable 目标节点不承载生成提交（非 image / video / audio，invalid_command）。
+	SubcodeNotSubmittable = "not_submittable"
+	// SubcodeCursorInvalid 订阅游标不可解析或超前 head（invalid_command）。
+	SubcodeCursorInvalid = "cursor_invalid"
+	// SubcodeModelMissing 提交装配时目标节点没有选出模型（invalid_command）。
+	SubcodeModelMissing = "model_missing"
+)
+
+// Error 是 canvas 唯一的跨层失败形状：分类 reason + 可选子码 + 可选冲突明细 + 底层原因。
 type Error struct {
 	Reason    Reason
+	Subcode   string
 	Conflicts []Conflict
 	msg       string
 	cause     error
@@ -51,6 +69,13 @@ func (e *Error) Wrap(cause error) *Error {
 func (e *Error) WithConflicts(cs []Conflict) *Error {
 	c := *e
 	c.Conflicts = cs
+	return &c
+}
+
+// WithSubcode 附带机器可读子码。
+func (e *Error) WithSubcode(code string) *Error {
+	c := *e
+	c.Subcode = code
 	return &c
 }
 
@@ -97,4 +122,13 @@ func ConflictsOf(err error) []Conflict {
 		return e.Conflicts
 	}
 	return nil
+}
+
+// SubcodeOf 取出错误链上的子码；没有则返回空串。
+func SubcodeOf(err error) string {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Subcode
+	}
+	return ""
 }

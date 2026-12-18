@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
+import { slotDeclarationFor } from '../model/field-declarations'
 import { panelFieldsForSection } from '../model/panel-sections'
-import { descriptorFor } from '../model/registry'
 import type { CanvasNode, FieldValue } from '../model/types'
 import { NodeFieldForm } from './node-field-form'
 import { NodePanelReferences } from './node-panel-references'
@@ -21,7 +21,7 @@ export function NodePromptPanel(props: {
 }): ReactElement {
   const { node, panelWidth, onCommitField } = props
   const fields = panelFieldsForSection(node.type, 'editor')
-  const acceptedKindCount = descriptorFor(node.type)?.acceptsSlotKinds.length ?? 0
+  const acceptedKindCount = slotDeclarationFor(node.type)?.accept?.length ?? 0
 
   return (
     <div className="mt-1 flex flex-col gap-3 overflow-hidden rounded-[var(--r-md)]">

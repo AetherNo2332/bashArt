@@ -21,7 +21,6 @@ const initialView: CanvasView = {
       slots: {},
     },
   ],
-  edges: [],
 }
 
 function command(overrides: Partial<Command> = {}): Command {
@@ -32,7 +31,6 @@ function command(overrides: Partial<Command> = {}): Command {
     creates: [],
     deletes: [],
     fieldWrites: [{ nodeId: 'n1', path: 'content', op: 'set', value: 'sent', baseVersion: 1 }],
-    slots: [],
     ...overrides,
   }
 }

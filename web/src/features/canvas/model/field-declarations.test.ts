@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import { CREATABLE_NODE_TYPES } from './registry'
 import { parseNodeType } from './document'
-import { declarationsFor, findDeclaration, isContainerType } from './field-declarations'
+import {
+  acceptsSlotKind,
+  declarationsFor,
+  findDeclaration,
+  isContainerType,
+  offeredKindOfType,
+  slotDeclarationFor,
+} from './field-declarations'
 import artifact from './generated/node-declarations.json'
 import type { NodeType } from './types'
 
@@ -9,6 +16,15 @@ import type { NodeType } from './types'
  * 语义检查（§9.5）：声明收敛后前端只剩适配器，这里校验生成物本身的形状与不变量。
  * 陈旧与否由后端 `TestDeclarationArtifactCurrent` 判（逐字节），本文件判"生成物说得通"。
  */
+
+interface GeneratedRef {
+  kind: 'slot' | 'scope'
+  accept?: string[]
+  sources?: string[]
+  roles?: string[]
+  max?: number
+  containerTarget?: boolean
+}
 
 interface GeneratedField {
   key: string
@@ -20,11 +36,13 @@ interface GeneratedField {
   required?: boolean
   readers: string[]
   writers: string[]
+  ref?: GeneratedRef
 }
 
 interface GeneratedType {
   type: string
   container: boolean
+  offers?: string
   fields: GeneratedField[]
 }
 
@@ -151,5 +169,31 @@ describe('生成物 ↔ 适配器（B3 收敛）', () => {
         expect(field.control, `${entry.type}.scopeId 不得可编辑`).toBe('none')
       }
     }
+  })
+
+  test('⑨ v3 槽位声明：references 字段带 ref 块；offers 与 accept 从生成物派生', () => {
+    for (const type of ['image', 'video', 'draw', 'audio'] as const) {
+      const slotDecl = slotDeclarationFor(type)
+      expect(slotDecl, `${type} 缺 references 槽位声明`).toBeDefined()
+      expect(slotDecl?.kind).toBe('slot')
+      expect(slotDecl?.accept?.length).toBeGreaterThan(0)
+      expect(slotDecl?.sources).toEqual(['node', 'literal'])
+    }
+    // frame / submap / text 不登记输入槽位。
+    expect(slotDeclarationFor('frame')).toBeUndefined()
+    expect(slotDeclarationFor('submap')).toBeUndefined()
+    expect(slotDeclarationFor('text')).toBeUndefined()
+
+    expect(offeredKindOfType('text')).toBe('text')
+    expect(offeredKindOfType('image')).toBe('media.image')
+    expect(offeredKindOfType('video')).toBe('media.video')
+    expect(offeredKindOfType('draw')).toBe('media.image')
+    expect(offeredKindOfType('audio')).toBe('media.audio')
+
+    expect(acceptsSlotKind('image', 'text')).toBe(true)
+    expect(acceptsSlotKind('image', 'media.audio')).toBe(false)
+    // 未知类型 / 未声明槽位 → undefined，调用方 fail-closed，不猜。
+    expect(offeredKindOfType('unknown')).toBeUndefined()
+    expect(acceptsSlotKind('unknown', 'text')).toBeUndefined()
   })
 })

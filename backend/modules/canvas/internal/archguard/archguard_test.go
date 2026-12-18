@@ -27,16 +27,30 @@ import (
 //     域根（module.go）与装配面除外——本 module 的域根就是 "."；
 //   - 跨层捷径（read→write、write→view、view→read、任何包→contracttest）一律不允许。
 var importWhitelist = map[string]map[string]bool{
-	"api":                {},
-	"api/contracttest":   {"api": true},
-	"node":               {"api": true},
-	"view":               {"api": true, "node": true},
-	"read":               {"api": true, "node": true, "view": true},
-	"write":              {"api": true, "node": true},
+	"api":              {},
+	"api/contracttest": {"api": true},
+	"node":             {"api": true},
+	"slot":             {"api": true},
+	"constraint":       {"api": true, "node": true, "slot": true},
+	"view":             {"api": true, "node": true},
+	"read":             {"api": true, "node": true, "view": true},
+	"write":            {"api": true, "node": true, "slot": true, "constraint": true, "refs": true},
+	// lifecycle 只守画布目录 / 生命周期一条轴：授权 + 目录端口 + 标题校验。
+	"lifecycle": {"api": true},
+	// refs 是唯一引用归一模块：槽位 + @mention 解析 + 资产事实，只依赖声明与槽位值模型。
+	"refs": {"api": true, "node": true, "slot": true},
+	// submission 是只读提交视图：读快照 + 授权 + refs 归一，不改画布不调 task。
+	"submission": {"api": true, "node": true, "refs": true},
+	// subscribe 是订阅门面：命令日志追平 + 唤醒源，不信任唤醒载荷。
+	"subscribe": {"api": true},
+	// writeback 是运行态回写：把 task 终态折算成一条 program 面命令，经 Write 落库。
+	"writeback": {"api": true, "node": true},
+	// surface/http 是 HTTP 适配面，只依赖契约 api（不 import 任何业务子包）。
+	"surface/http": {"api": true},
 	// store 是本域的持久适配层（AGENTS.md §4）：只依赖契约 api，落 database/sql
 	// 的规范本地适配器。业务核（node/view/read/write）仍零 IO，见 forbiddenImports。
 	"store":              {"api": true},
-	".":                  {"api": true, "node": true, "read": true, "write": true},
+	".":                  {"api": true, "node": true, "read": true, "write": true, "lifecycle": true, "subscribe": true, "submission": true, "writeback": true},
 	"internal/archguard": {"api": true, "node": true},
 }
 
@@ -100,9 +114,9 @@ func TestBusinessCodeHasNoIOImports(t *testing.T) {
 			}
 			for _, imp := range parseImports(t, file) {
 				if reason, bad := forbiddenImports[imp]; bad {
-					// store 是持久适配层：database/sql 只在此处的规范本地适配器出现，
-					// 业务核（node/view/read/write/域根）零 IO 的约束不变。
-					if !(rel == "store" && imp == "database/sql") {
+					// store 是持久适配层：database/sql 只在此处的规范本地适配器出现；
+					// surface/http 是 HTTP 适配面：net/http 只在此处出现。业务核零 IO 不变。
+					if !(rel == "store" && imp == "database/sql") && !(rel == "surface/http" && imp == "net/http") {
 						t.Errorf("%s: import %q 违规：%s", rel, imp, reason)
 					}
 				}
@@ -178,7 +192,7 @@ func TestFacadeHasNoLogic(t *testing.T) {
 
 func TestSingleConstructorPerSubpackage(t *testing.T) {
 	root, _ := moduleInfo(t)
-	for _, rel := range []string{"read", "write"} {
+	for _, rel := range []string{"read", "write", "lifecycle"} {
 		dir := filepath.Join(root, filepath.FromSlash(rel))
 		var news []*ast.FuncDecl
 		for _, file := range goFiles(t, dir) {
@@ -268,6 +282,54 @@ func TestWriteCoreHasNoSurfaceBranch(t *testing.T) {
 			}
 			return true
 		})
+	}
+}
+
+func TestNoNodeTypeLiteralBranch(t *testing.T) {
+	// 类型语义只走 node 声明表：constraint / write 不得出现按节点类型名的比较或 case 分支。
+	root, _ := moduleInfo(t)
+	typeNames := map[string]bool{}
+	for _, ty := range node.Types() {
+		typeNames[ty] = true
+	}
+	for _, rel := range []string{"constraint", "write"} {
+		dir := filepath.Join(root, rel)
+		for _, file := range goFiles(t, dir) {
+			if isTestFile(file) {
+				continue
+			}
+			f := parseFile(t, file)
+			ast.Inspect(f, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.BinaryExpr:
+					if x.Op == token.EQL || x.Op == token.NEQ {
+						checkTypeLit(t, x.X, typeNames, rel, file)
+						checkTypeLit(t, x.Y, typeNames, rel, file)
+					}
+				case *ast.CaseClause:
+					for _, e := range x.List {
+						checkTypeLit(t, e, typeNames, rel, file)
+					}
+				}
+				return true
+			})
+		}
+	}
+}
+
+func checkTypeLit(t *testing.T, e ast.Expr, typeNames map[string]bool, rel, file string) {
+	t.Helper()
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return
+	}
+	s, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		return
+	}
+	if typeNames[s] {
+		t.Errorf("%s/%s: 出现节点类型字面量分支 %q：类型语义只走 node 声明，不得按类型名分支",
+			rel, filepath.Base(file), s)
 	}
 }
 

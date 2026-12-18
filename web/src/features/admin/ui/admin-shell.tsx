@@ -37,7 +37,7 @@ function NavList(props: { configs: readonly AdminConfig[]; activeId: string | nu
               className={cn(
                 'flex h-menu-item items-center gap-2 rounded-md px-3 text-ui font-medium',
                 active
-                  ? 'bg-control-selected-bg text-fg'
+                  ? 'bg-control-selected-bg text-control-selected-fg'
                   : 'text-muted hover:bg-line-subtle hover:text-fg',
               )}
             >

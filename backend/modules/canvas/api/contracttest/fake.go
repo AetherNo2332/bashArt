@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"sync"
 
 	"bashart/backend/foundation/identity"
@@ -34,11 +35,15 @@ type MemoryStore struct {
 }
 
 type canvasState struct {
-	canvas   api.CanvasRecord
-	nodes    map[string]api.NodeRecord
-	fields   map[string]map[string]api.FieldRecord // nodeID → path → row
-	commands map[string]api.CommandRecord          // opID → 已记录命令
-	log      []api.HistoryItem                     // 按 revision 升序
+	canvas    api.CanvasRecord
+	title     string
+	createdAt string
+	updatedAt string
+	deleted   bool
+	nodes     map[string]api.NodeRecord
+	fields    map[string]map[string]api.FieldRecord // nodeID → path → row
+	commands  map[string]api.CommandRecord          // opID → 已记录命令
+	log       []api.HistoryItem                     // 按 revision 升序
 }
 
 // NewMemoryStore 建一个空 store。
@@ -120,7 +125,7 @@ func (s *MemoryStore) Snapshot(ctx context.Context, ownerScope, canvasID string)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
-	if !ok {
+	if !ok || st.deleted {
 		return api.Snapshot{}, api.ErrNotFound
 	}
 	snap := api.Snapshot{Canvas: st.canvas}
@@ -153,7 +158,7 @@ func (s *MemoryStore) Commit(ctx context.Context, ownerScope string, tx api.Tx) 
 		}
 	}
 	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: tx.CanvasID}]
-	if !ok {
+	if !ok || st.deleted {
 		return api.ErrNotFound
 	}
 	if st.canvas.OwnerScope != ownerScope {
@@ -205,7 +210,7 @@ func (s *MemoryStore) Command(ctx context.Context, ownerScope, canvasID string, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
-	if !ok {
+	if !ok || st.deleted {
 		return api.CommandRecord{}, false, api.ErrNotFound
 	}
 	rec, ok := st.commands[opID]
@@ -220,7 +225,7 @@ func (s *MemoryStore) History(ctx context.Context, ownerScope, canvasID string, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
-	if !ok {
+	if !ok || st.deleted {
 		return api.Page{}, api.ErrNotFound
 	}
 	after, err := api.ParseCursor(cur)
@@ -230,7 +235,7 @@ func (s *MemoryStore) History(ctx context.Context, ownerScope, canvasID string, 
 	if limit <= 0 {
 		return api.Page{}, fmt.Errorf("contracttest: limit 必须为正，收到 %d", limit)
 	}
-	page := api.Page{Head: st.canvas.Revision}
+	page := api.Page{Head: st.canvas.Revision, Items: []api.HistoryItem{}}
 	for _, item := range st.log {
 		if item.Revision <= after {
 			continue
@@ -250,6 +255,113 @@ func (s *MemoryStore) mustCanvas(ownerScope, canvasID string) *canvasState {
 		panic("contracttest: 画布未种入: " + ownerScope + "/" + canvasID)
 	}
 	return st
+}
+
+// List 实现 api.Directory。
+func (s *MemoryStore) List(ctx context.Context, ownerScope string) ([]api.CanvasSummary, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if ownerScope == "" {
+		return nil, fmt.Errorf("contracttest: ownerScope 不得为空（fail-closed）")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []api.CanvasSummary{}
+	for key, st := range s.canvases {
+		if key.ownerScope != ownerScope || st.deleted {
+			continue
+		}
+		out = append(out, summaryOf(st))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].UpdatedAt != out[j].UpdatedAt {
+			return out[i].UpdatedAt > out[j].UpdatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+// Create 实现 api.Directory。
+func (s *MemoryStore) Create(ctx context.Context, ownerScope, canvasID, title, now string) (api.CanvasSummary, error) {
+	if err := ctx.Err(); err != nil {
+		return api.CanvasSummary{}, err
+	}
+	if ownerScope == "" {
+		return api.CanvasSummary{}, fmt.Errorf("contracttest: ownerScope 不得为空（fail-closed）")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := canvasKey{ownerScope: ownerScope, canvasID: canvasID}
+	if _, exists := s.canvases[key]; exists {
+		return api.CanvasSummary{}, fmt.Errorf("contracttest: canvas %s already exists", canvasID)
+	}
+	st := &canvasState{
+		canvas:    api.CanvasRecord{ID: canvasID, OwnerScope: ownerScope, Revision: 0},
+		title:     title,
+		createdAt: now,
+		updatedAt: now,
+		nodes:     map[string]api.NodeRecord{},
+		fields:    map[string]map[string]api.FieldRecord{},
+		commands:  map[string]api.CommandRecord{},
+	}
+	s.canvases[key] = st
+	return summaryOf(st), nil
+}
+
+// Rename 实现 api.Directory。
+func (s *MemoryStore) Rename(ctx context.Context, ownerScope, canvasID, title, now string) (api.CanvasSummary, error) {
+	if err := ctx.Err(); err != nil {
+		return api.CanvasSummary{}, err
+	}
+	if ownerScope == "" {
+		return api.CanvasSummary{}, fmt.Errorf("contracttest: ownerScope 不得为空（fail-closed）")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
+	if !ok || st.deleted {
+		return api.CanvasSummary{}, api.ErrNotFound
+	}
+	st.title = title
+	st.updatedAt = now
+	return summaryOf(st), nil
+}
+
+// Delete 实现 api.Directory。
+func (s *MemoryStore) Delete(ctx context.Context, ownerScope, canvasID, now string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if ownerScope == "" {
+		return fmt.Errorf("contracttest: ownerScope 不得为空（fail-closed）")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
+	if !ok || st.deleted {
+		return api.ErrNotFound
+	}
+	st.deleted = true
+	st.updatedAt = now
+	return nil
+}
+
+func summaryOf(st *canvasState) api.CanvasSummary {
+	count := 0
+	for _, n := range st.nodes {
+		if !n.Deleted {
+			count++
+		}
+	}
+	return api.CanvasSummary{
+		ID:        st.canvas.ID,
+		Title:     st.title,
+		NodeCount: count,
+		CreatedAt: st.createdAt,
+		UpdatedAt: st.updatedAt,
+	}
 }
 
 // AllowAll 是放行一切的 Authorizer fake（只用于域内单测；生产实现必须判归属）。
@@ -290,21 +402,43 @@ func (p Policy) Authorize(_ context.Context, _ identity.Principal, req identity.
 
 // RecordingSink 是记录型 ChangeSink fake。
 type RecordingSink struct {
-	mu      sync.Mutex
-	changes []api.Change
+	mu        sync.Mutex
+	changes   []api.Change
+	canvasIDs []string
 	// Fail 让 Publish 返回错误：已提交的写入不得因通知失败而失败。
 	Fail error
 }
 
 // Publish 实现 api.ChangeSink。
-func (s *RecordingSink) Publish(_ context.Context, c api.Change) error {
+func (s *RecordingSink) Publish(_ context.Context, canvasID string, c api.Change) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.Fail != nil {
 		return s.Fail
 	}
+	s.canvasIDs = append(s.canvasIDs, canvasID)
 	s.changes = append(s.changes, c)
 	return nil
+}
+
+// CanvasIDs 返回已记录通知的 canvasID 序列（与 Changes 同序）。
+func (s *RecordingSink) CanvasIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.canvasIDs...)
+}
+
+// NeverWake 是 ChangeSource fake：只返回一个随 ctx 结束而关闭的空 channel，从不到达唤醒。
+type NeverWake struct{}
+
+// Watch 实现 api.ChangeSource。
+func (NeverWake) Watch(ctx context.Context, _ string) (<-chan struct{}, error) {
+	ch := make(chan struct{})
+	go func() {
+		<-ctx.Done()
+		close(ch)
+	}()
+	return ch, nil
 }
 
 // Changes 返回已记录的通知帧。

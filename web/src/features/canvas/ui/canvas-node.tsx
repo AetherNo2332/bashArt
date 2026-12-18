@@ -3,7 +3,7 @@ import { cn } from '@/shared/ui/cn'
 import type { NodeResizeApi } from '../hooks/use-node-resize'
 import { ConnectionPort, type ConnectionChrome } from './connection-port'
 import { isContainerType } from '../model/field-declarations'
-import { defaultSizeFor } from '../model/registry'
+import { defaultSizeFor, descriptorFor } from '../model/registry'
 import type { RenderLod } from '../model/render-budget'
 import { selectScopeChildCount } from '../model/selectors'
 import { useCanvasStore } from '../model/store'
@@ -118,10 +118,14 @@ export const CanvasNode = memo(function CanvasNode(props: {
       onContextMenu: handleContextMenu,
       onCommitField: props.onCommitField,
     }
-    return node.type === 'frame' ? <FrameNode {...containerProps} /> : <SubmapNode {...containerProps} />
+    return descriptorFor(node.type)?.containerChrome === 'frame' ? (
+      <FrameNode {...containerProps} />
+    ) : (
+      <SubmapNode {...containerProps} />
+    )
   }
 
-  const shellZ = selected ? (node.type === 'video' ? 'z-node-toolbar' : 'z-node-active') : 'z-node'
+  const shellZ = selected ? (descriptorFor(node.type)?.selectedShellZ ?? 'z-node-active') : 'z-node'
   const portVisible = !connection.isConnecting && (hovered || selected || nodeId === connection.targetNodeId)
 
   return (

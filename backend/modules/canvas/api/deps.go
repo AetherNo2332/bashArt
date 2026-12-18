@@ -51,6 +51,18 @@ type Store interface {
 	History(ctx context.Context, ownerScope, canvasID string, cur Cursor, limit int) (Page, error)
 }
 
+// Directory 是画布目录 / 生命周期的持久能力端口（一条能力轴：画布行的存在与元数据）。
+//
+// 所有方法按 ownerScope 边界定位（ownerScope = Principal.UserID），空 ownerScope 必须拒绝
+// （fail-closed）；Rename / Delete 找不到未软删画布时返回 ErrNotFound。List 只返回未软删
+// 画布，NodeCount 统计未软删节点数。时间戳（now）由域内生命周期入口生成后传入，存储层不自造时间。
+type Directory interface {
+	List(ctx context.Context, ownerScope string) ([]CanvasSummary, error)
+	Create(ctx context.Context, ownerScope, canvasID, title, now string) (CanvasSummary, error)
+	Rename(ctx context.Context, ownerScope, canvasID, title, now string) (CanvasSummary, error)
+	Delete(ctx context.Context, ownerScope, canvasID, now string) error
+}
+
 // TargetCanvas 是 canvas 传给身份授权器的目标种类。identity 的授权是 kind 白名单制，
 // 装配层须把 "canvas" 注册进 identity scopes；canvas 只声明这个常量，不维护第二份清单。
 const TargetCanvas = "canvas"
@@ -73,14 +85,25 @@ type Authorizer interface {
 // 订阅方按日志追平。因此 Publish 失败不会让一次已提交的写入变成失败；
 // 实现方（eventbus 适配器）不得在 canvas 里新增事件表。
 type ChangeSink interface {
-	Publish(ctx context.Context, c Change) error
+	Publish(ctx context.Context, canvasID string, c Change) error
+}
+
+// ChangeSource 是订阅唤醒端口：等待某块画布"有新已提交变更"的唤醒信号。
+//
+// 一条能力轴：只唤醒、不携带权威数据；channel 可以合并多条唤醒（容量 1 的合并语义），
+// 订阅方醒来后用 Store.History 从游标追平。返回的 channel 在 ctx 结束或源关闭时关闭；
+// 实现方（eventbus 适配器）不得在 canvas 里新增事件表。
+type ChangeSource interface {
+	Watch(ctx context.Context, canvasID string) (<-chan struct{}, error)
 }
 
 // Deps 是 canvas 域的外部能力清单。字段数 = 真实外部能力条数，一条能力轴一个端口。
 type Deps struct {
-	Store      Store
-	Authorizer Authorizer
-	ChangeSink ChangeSink
+	Store        Store
+	Directory    Directory
+	Authorizer   Authorizer
+	ChangeSink   ChangeSink
+	ChangeSource ChangeSource
 }
 
 // Validate 是 fail-closed 的装配校验：任一端口缺失即拒绝构造，
@@ -89,11 +112,17 @@ func (d Deps) Validate() error {
 	if d.Store == nil {
 		return errors.New("canvas: Deps.Store 未注入")
 	}
+	if d.Directory == nil {
+		return errors.New("canvas: Deps.Directory 未注入")
+	}
 	if d.Authorizer == nil {
 		return errors.New("canvas: Deps.Authorizer 未注入（授权必须 fail-closed）")
 	}
 	if d.ChangeSink == nil {
 		return errors.New("canvas: Deps.ChangeSink 未注入")
+	}
+	if d.ChangeSource == nil {
+		return errors.New("canvas: Deps.ChangeSource 未注入")
 	}
 	return nil
 }

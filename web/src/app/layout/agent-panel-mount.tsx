@@ -1,7 +1,7 @@
-import { Suspense, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { AgentPanelDeclaration, AgentPorts } from '@/features/agent'
-import { useFirstScreenReady } from '../first-screen'
+import { AfterFirstScreen } from '../after-first-screen'
 import { AgentPanelHost } from '../routes/route-modules'
 
 /**
@@ -11,7 +11,6 @@ import { AgentPanelHost } from '../routes/route-modules'
  * 宿主 chunk 体积不小且不是首屏必需：等当前路由内容渲染完（first-screen）再挂载。
  */
 export function AgentPanelMount({ declaration }: { declaration: AgentPanelDeclaration }) {
-  const firstScreenReady = useFirstScreenReady()
   const [params] = useSearchParams()
   const demoRequested = import.meta.env.DEV && params.get('agentDemo') === '1'
   const [ports, setPorts] = useState<AgentPorts | undefined>(undefined)
@@ -30,12 +29,11 @@ export function AgentPanelMount({ declaration }: { declaration: AgentPanelDeclar
     }
   }, [demoRequested])
 
-  if (!firstScreenReady) return null
   if (demoRequested && !ports) return null
 
   return (
-    <Suspense fallback={null}>
+    <AfterFirstScreen>
       <AgentPanelHost declaration={declaration} ports={ports} />
-    </Suspense>
+    </AfterFirstScreen>
   )
 }

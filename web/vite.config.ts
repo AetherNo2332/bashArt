@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { relative } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
@@ -41,13 +41,33 @@ function bundleModuleSidecar(): Plugin {
 }
 
 /**
+ * 启动壳文案注入：index.html 在入口模块执行前就要显示文字，无法等到 i18n runtime。
+ * 真源仍是 src/app/messages/<locale>.ts；gen-i18n 生成 boot-messages.json，这里在 dev/build
+ * 时替换 index.html 的 `/*__BOOT_I18N__* / null` 占位（源码不包含任何硬编码文案）。
+ */
+function bootI18n(): Plugin {
+  return {
+    name: 'boot-i18n',
+    transformIndexHtml(html) {
+      const marker = '/*__BOOT_I18N__*/ null'
+      if (!html.includes(marker)) {
+        throw new Error('index.html 缺少启动壳文案占位 /*__BOOT_I18N__*/ null')
+      }
+      const file = fileURLToPath(new URL('./src/i18n/generated/boot-messages.json', import.meta.url))
+      const json = JSON.stringify(JSON.parse(readFileSync(file, 'utf8')))
+      return html.replace(marker, json)
+    },
+  }
+}
+
+/**
  * 资源模型（对应 docs/gen2 §4）：
  * - 唯一稳定 index.html，hash 产物长缓存；
  * - 不设递归合并 vendor group，避免 L2/L3 资源被拖进入口图；
  * - 当前路由 chunk 由 app/router 懒加载，入口只含壳与 i18n 门。
  */
 export default defineConfig({
-  plugins: [react(), tailwindcss(), bundleModuleSidecar()],
+  plugins: [bootI18n(), react(), tailwindcss(), bundleModuleSidecar()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

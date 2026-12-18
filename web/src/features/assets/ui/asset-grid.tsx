@@ -47,7 +47,11 @@ export function AssetGrid(props: AssetGridProps) {
 
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center text-body text-muted">
+      <div
+        role="status"
+        aria-busy="true"
+        className="flex h-full items-center justify-center text-body text-muted"
+      >
         {t('assets.common.loading')}
       </div>
     )

@@ -68,7 +68,7 @@ export function SceneLibraryModal({
                 onClick={() => setCategoryId(null)}
                 className={cn(
                   'rounded-md px-3 py-2 text-ui text-muted transition-colors hover:bg-sunken hover:text-fg',
-                  categoryId === null && 'bg-control-selected-bg text-fg',
+                  categoryId === null && 'bg-control-selected-bg text-control-selected-fg',
                 )}
               >
                 {t('workbench.sceneLibrary.allCategories')}
@@ -81,7 +81,7 @@ export function SceneLibraryModal({
                   onClick={() => setCategoryId(category.id)}
                   className={cn(
                     'rounded-md px-3 py-2 text-ui text-muted transition-colors hover:bg-sunken hover:text-fg',
-                    categoryId === category.id && 'bg-control-selected-bg text-fg',
+                    categoryId === category.id && 'bg-control-selected-bg text-control-selected-fg',
                   )}
                 >
                   {category.title}

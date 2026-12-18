@@ -96,7 +96,7 @@
 
 - `prompt` → `content.prompt`，content，string，默认 `""`
 - `count` → `content.count`，content，number，默认 `"1"`
-- `model` → `settings.model`，setting，string（无枚举：模型目录属 generation/logicalmodel）
+- `model` → `settings.model`，setting，string（无枚举：模型目录属 `logicalmodel`）
 - `ratio` → `settings.ratio`，setting，enum `1:1 / 16:9 / 9:16 / 4:3 / 3:4`，默认 `"1:1"`，Required
 - `size` → `settings.size`，setting，string
 - `seed` → `settings.seed`，setting，number

@@ -82,7 +82,7 @@ function NavItemLink({ item }: { item: NavItem }) {
           'inline-flex min-h-10 items-center gap-2 rounded-lg px-3 text-ui text-muted',
           'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
           'hover:bg-line-subtle hover:text-fg',
-          isActive && 'bg-control-selected-bg text-fg',
+          isActive && 'bg-control-selected-bg text-control-selected-fg',
         )
       }
     >
@@ -107,7 +107,7 @@ export function AppShell() {
 
   if (isCanvas) {
     return (
-      <div className="flex h-full min-h-0 flex-col bg-app text-fg">
+      <div className="relative flex h-full min-h-0 flex-col bg-app text-fg">
         <Outlet />
         <AgentPanelMount declaration={declaration} />
       </div>
@@ -138,7 +138,7 @@ export function AppShell() {
           <ProductControls />
         </div>
       </aside>
-      <main className="min-w-0 flex-1 overflow-y-auto">
+      <main className="relative min-w-0 flex-1 overflow-y-auto">
         <Outlet />
       </main>
       <AgentPanelMount declaration={declaration} />

@@ -87,6 +87,7 @@ function listMessagesFiles(featureDir) {
 function parseMessages(source, file) {
   const text = readFileSync(file, 'utf8')
   const keys = new Map()
+  const values = new Map()
   const lines = text.split(/\r?\n/)
   lines.forEach((line, index) => {
     const match = line.match(/^\s*'([^']+)':\s*(['"`])(.*)\2,\s*$/)
@@ -95,14 +96,32 @@ function parseMessages(source, file) {
     if (keys.has(key)) fail(source, `${relative(webRoot, file)}:${index + 1} 重复 key "${key}"`)
     const placeholders = [...value.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]).sort()
     keys.set(key, placeholders)
+    values.set(key, value.replace(/\\(['"`])/g, '$1'))
   })
   if (keys.size === 0) fail(source, `${relative(webRoot, file)} 未解析出任何 key（格式必须为 'key': '值',）`)
-  return keys
+  return { keys, values }
+}
+
+/** index.html 启动壳在 JS bundle 之前就要显示文案；这些 key 由 codegen 生成供 Vite 注入 HTML。 */
+const BOOT_MESSAGE_KEYS = [
+  'app.loading.boot',
+  'app.loading.slow',
+  'app.loading.offline',
+  'app.loading.failed',
+  'app.loading.retry',
+]
+
+function readLocaleStorageKey() {
+  const localesFile = join(srcRoot, 'i18n', 'locales.ts')
+  const source = existsSync(localesFile) ? readFileSync(localesFile, 'utf8') : ''
+  const match = source.match(/LOCALE_STORAGE_KEY\s*=\s*'([^']+)'/)
+  return match ? match[1] : 'bashcanvas.locale'
 }
 
 const locales = readLocales()
 const sources = listSources()
 const perLocale = new Map(locales.map((locale) => [locale, new Map()]))
+const bootMessages = Object.fromEntries(locales.map((locale) => [locale, {}]))
 const sourceLocale = locales[0]
 /** 源语言下每个文案源(label)的 key 清单：注册表漂移归因用。 */
 const sourceKeysBySource = {}
@@ -122,7 +141,7 @@ for (const source of sources) {
   }
   for (const { locale, file } of files) {
     if (!locales.includes(locale)) continue
-    const keys = parseMessages(source.label, file)
+    const { keys, values } = parseMessages(source.label, file)
     if (locale === sourceLocale) sourceKeysBySource[source.label] = [...keys.keys()]
     const bucket = perLocale.get(locale)
     for (const [key, placeholders] of keys) {
@@ -131,6 +150,9 @@ for (const source of sources) {
       }
       if (bucket.has(key)) fail(source.label, `${locale}: 跨源重复 key "${key}"`)
       bucket.set(key, { source: source.label, file, placeholders })
+      if (source.name === 'app' && BOOT_MESSAGE_KEYS.includes(key)) {
+        bootMessages[locale][key] = values.get(key) ?? ''
+      }
     }
   }
 }
@@ -151,6 +173,17 @@ for (const locale of locales.slice(1)) {
   }
   for (const [key, meta] of bucket) {
     if (!sourceBucket.has(key)) fail(meta.source, `${locale}: 多出 key "${key}"（源语言没有）`)
+  }
+}
+
+const hasAppSource = sources.some((source) => source.name === 'app')
+if (hasAppSource) {
+  for (const locale of locales) {
+    for (const key of BOOT_MESSAGE_KEYS) {
+      if (!Object.prototype.hasOwnProperty.call(bootMessages[locale], key)) {
+        fail('app', `${locale}: 启动壳文案缺少 key "${key}"（在 src/app/messages/${locale}.ts 补）`)
+      }
+    }
   }
 }
 
@@ -238,6 +271,30 @@ ${keyLines}
 mkdirSync(dirname(outFile), { recursive: true })
 const previous = existsSync(outFile) ? readFileSync(outFile, 'utf8') : null
 
+// 启动壳文案快照：index.html 在模块执行前就需要文字；Vite transformIndexHtml 把它注入 HTML。
+// 真源仍是 src/app/messages/<locale>.ts（app.loading.*），这里只是逐字节校验的生成物。
+const bootFile = join(srcRoot, 'i18n', 'generated', 'boot-messages.json')
+const bootPayload = {
+  sourceLocale,
+  storageKey: readLocaleStorageKey(),
+  locales,
+  keys: BOOT_MESSAGE_KEYS,
+  messages: Object.fromEntries(
+    locales.map((locale) => [
+      locale,
+      Object.fromEntries(BOOT_MESSAGE_KEYS.map((key) => [key, bootMessages[locale]?.[key] ?? ''])),
+    ]),
+  ),
+}
+const bootGenerated = JSON.stringify(bootPayload, null, 2) + '\n'
+const previousBoot = existsSync(bootFile) ? readFileSync(bootFile, 'utf8') : null
+if (checkOnly && previousBoot !== bootGenerated && hasAppSource) {
+  problems.push({
+    source: 'i18n/boot',
+    message: 'boot-messages.json 与 app 文案不一致 → 运行 `bun run i18n:gen`',
+  })
+}
+
 if (checkOnly && previous !== generated) {
   // 漂移归因到 feature：哪些源的 key 还没生成 / 多了幽灵 key / 缺 chunk 加载器。
   const drift = attributeRegistryDrift({
@@ -273,5 +330,6 @@ if (checkOnly) {
   console.log(`[i18n] 注册表一致（${allKeys.length} keys × ${locales.length} locales）。`)
 } else {
   if (previous !== generated) writeFileSync(outFile, generated, 'utf8')
+  if (previousBoot !== bootGenerated && hasAppSource) writeFileSync(bootFile, bootGenerated, 'utf8')
   console.log(`[i18n] 已生成 ${relative(webRoot, outFile)}（${allKeys.length} keys × ${locales.length} locales）。`)
 }

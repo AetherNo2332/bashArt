@@ -35,7 +35,7 @@ export function IdeTabs(props: IdeTabsProps) {
             className={cn(
               'group flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-label text-muted',
               'transition-colors duration-[var(--motion-dur-fast)] hover:text-fg',
-              selected && 'bg-control-selected-bg text-fg',
+              selected && 'bg-control-selected-bg text-control-selected-fg',
             )}
           >
             {tab.pinned ? <Pin className="size-3 shrink-0" /> : null}

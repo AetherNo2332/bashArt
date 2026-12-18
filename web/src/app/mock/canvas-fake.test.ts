@@ -10,13 +10,12 @@ function command(overrides: Partial<Command>): Command {
     creates: [],
     deletes: [],
     fieldWrites: [],
-    slots: [],
     ...overrides,
   }
 }
 
 const createCmd = (opId: string) =>
-  command({ opId, creates: [{ type: 'text', scopeId: null, fields: { content: '' } }] })
+  command({ opId, creates: [{ type: 'text', fields: { content: '' } }] })
 
 const writeCmd = (opId: string, nodeId: string, value: string, baseVersion: number) =>
   command({
@@ -68,7 +67,7 @@ describe('开发 fake 与真实适配层同形', () => {
     const transport = createFakeCanvasTransport()
     await transport.apply('c1', createCmd('op-1'))
     await expect(
-      transport.apply('c1', command({ opId: 'op-1', creates: [{ type: 'text', scopeId: null, fields: {} }] })),
+      transport.apply('c1', command({ opId: 'op-1', creates: [{ type: 'text', fields: {} }] })),
     ).rejects.toMatchObject({ reason: 'operation_id_reused' })
   })
 

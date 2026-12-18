@@ -1,0 +1,31 @@
+{
+  "sourceLocale": "zh-CN",
+  "storageKey": "bashcanvas.locale",
+  "locales": [
+    "zh-CN",
+    "en-US"
+  ],
+  "keys": [
+    "app.loading.boot",
+    "app.loading.slow",
+    "app.loading.offline",
+    "app.loading.failed",
+    "app.loading.retry"
+  ],
+  "messages": {
+    "zh-CN": {
+      "app.loading.boot": "正在打开创作空间",
+      "app.loading.slow": "加载较慢，仍在继续…",
+      "app.loading.offline": "网络连接中断，请检查连接。",
+      "app.loading.failed": "启动资源加载失败，请重试。",
+      "app.loading.retry": "重新加载"
+    },
+    "en-US": {
+      "app.loading.boot": "Opening your workspace",
+      "app.loading.slow": "Taking longer than usual — still loading…",
+      "app.loading.offline": "You're offline. Check your connection.",
+      "app.loading.failed": "Failed to load startup resources. Please try again.",
+      "app.loading.retry": "Reload"
+    }
+  }
+}

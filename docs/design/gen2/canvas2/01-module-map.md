@@ -6,10 +6,11 @@
 backend/internal/canvas2/
 ├── node/        节点类型与字段声明（唯一声明源）+ 字段级写入与校验（FieldWrite / Validate）
 ├── view/        字段行 → 节点视图（读模型装配）+ 字段版本区间
-├── slot/        槽位模型：参考节点 / 资产 / 字面量，解析与校验
+├── slot/        槽位值模型：Kind/Label/Role/Source 四字段与 Parse/Encode（值形状）
+├── constraint/  参考/关联字段约束求值：按 node 声明 `Field.Ref` 求值的纯引擎（无 IO、无类型分支；2026-12-17 裁决新增）
 ├── edge/        连线投影（只读，不落库）
 ├── refs/        引用归一：槽位 + @ + 资产 → ref1..N（画布语义的最后一站）
-├── submission/  提交视图（只读）：内容 + 设定 + ref1..N，供 generation 冻结
+├── submission/  提交视图（只读）：内容 + 设定 + ref1..N，供 task 提交生成任务读取（canvas 不直接连 generation）
 ├── write/       提交内核：幂等、CAS、回执、变更集
 ├── read/        读面：文档、历史
 ├── port/        端口接口（model catalog / eventbus / assets / authz）
@@ -18,7 +19,7 @@ backend/internal/canvas2/
 
 不设 `canvas2/agentadapter`：agent 面的 **op 形状先冻结**（`Surface=agent` 与 `user` / `program` 同级映射到同一 `Write.Apply`），工具目录、上下文组装与批量命令编排待 `agent` 重构完成后，作为 `canvas2/surface/agent` 适配接入，本批不建目录。
 
-`view` 与 `submission` 保持两个包，不合并：`view` 装配节点视图（UI、`refs`、`submission` 都读），`submission` 装配提交载荷（只有 `generation` 读）。合并后 `view` 会被两条方向相反的调用拉动，职责变糊；多一个包换一条清楚的不变式，值得。
+`view` 与 `submission` 保持两个包，不合并：`view` 装配节点视图（UI、`refs`、`submission` 都读），`submission` 装配提交载荷（只有 task 提交/冻结链读；canvas 不直接调用 generation）。合并后 `view` 会被两条方向相反的调用拉动，职责变糊；多一个包换一条清楚的不变式，值得。
 
 ## 2. 依赖方向
 
@@ -31,7 +32,7 @@ backend/internal/canvas2/
         │               ▼                ▼
         │           view               refs
         ▼               │                │
-      slot ◄────────────┘                │
+      slot ◄────────────┘          constraint ──► node, slot
         │                                │
         ▼                                ▼
       node ◄─────────────────────────────┘
@@ -39,6 +40,7 @@ backend/internal/canvas2/
         │  edge（只读投影；write / refs 都不消费它）
 
      write / read / submission ──► port（接口） ◄── adapters（在 cmd/server 接线）
+     写核另依赖 constraint（写后态一次批量求值；见 canvas-reference-constraint-module-2026-12-17.md）
 ```
 
 硬约束：
@@ -46,6 +48,7 @@ backend/internal/canvas2/
 1. `node` 只依赖 `model` / `identity` 这类 foundation 包，不依赖 canvas2 内其他包。
 2. `view`、`slot`、`edge` 只向下依赖 `node`，彼此不互相 import（`edge` 同时要 node + slot 时，由调用方传入已解析的 slot，不反向依赖 `slot` 的实现）。
 3. `write`、`read` 可以依赖 `node`、`view`、`slot`、`refs`，但**不得依赖 `edge`**（投影不是写路径输入，也不是解析输入）。
+3a. `constraint`（2026-12-17 裁决新增）只依赖 `node` 与 `slot`；`write` 额外依赖 `constraint`（纯门面边，写核不写规则）；`view` / `read` / `refs` / `submission` / `edge` 不 import `constraint`。细则见 `docs/design/gen2/canvas-reference-constraint-module-2026-12-17.md`。
 4. `refs` 只依赖 `node` 与 `slot`：它是"槽位 → ref1..N"的唯一实现，不得 import `edge` / `view` / `write`（详见 `07`）。
 5. `submission` 只能经 `refs` 得到引用，不得自己再解析一遍槽位或提示词里的 `@`。
 6. 任何 canvas2 子包**不得** import `internal/task`、`internal/generation`、`internal/assets`、`internal/eventbus`、`internal/creationplatform`。
@@ -55,13 +58,13 @@ backend/internal/canvas2/
 
 | 端口 | 方向 | 方法（canvas2 自有类型） | 现在谁实现 |
 | --- | --- | --- | --- |
-| `ModelCatalog` | 出 | `Capabilities(ctx, modelID) (Capability, error)` | `generation` 的模型目录 |
+| `ModelCatalog` | 出 | `Capabilities(ctx, modelID) (Capability, error)` | `logicalmodel` 的模型目录与能力规格（模型内容唯一来源；`generation` 只消费规格做冻结） |
 | `ChangeSink` | 出 | `Publish(ctx, Change)` | `eventbus` / `eventsync` |
-| `AssetResolver` | 出 | `Resolve(ctx, AssetRef) (Asset, error)` | `assets` |
-| `Authorizer` | 出 | `Authorize(ctx, Principal, action, TargetRef) (Grant, error)` | `authz` |
+| `AssetResolver` | 出 | `Resolve(ctx, AssetRef) (Asset, error)` | `assets`（DTO 留 `capability/assets/api`；按 scope 查询归属由 assets 提供、调用处编排 scope） |
+| `Authorizer` | 出 | `Authorize(ctx, Principal, action, TargetRef) (Grant, error)` | `identity`（`authz` 纯类型下沉 `foundation/identity`，零适配直注） |
 | `Store` | 出 | 字段行读写 / 事务 | `repository` |
 
-没有 `TaskSubmitter` 端口：画布提交按 2026-12-12 定稿走 `handler → POST /tasks → task → generation`，`generation` 的冻结函数只读 canvas 门面。canvas2 既不提交任务，也不组装 wire payload。
+没有 `TaskSubmitter` 端口：画布提交走 `handler → POST /tasks → task → generation`；canvas 后期只通过 `task` 提交生成任务，不直接连接 `generation`（`generation` 更底层，由 task / worker 驱动）；canvas2 不组装 wire payload。
 
 ## 4. 数据形态
 
@@ -102,7 +105,8 @@ task / generation / eventbus / assets / authz ──► adapters
 | --- | --- |
 | `node` | 新写；字段清单可对照 `capability/builtin.go` 重排，不搬 Descriptor 结构 |
 | `view` | 新写；只做"字段行 → 节点视图 + 字段版本区间"，不搬 canvas1 的 Document/快照差分 |
-| `slot` | 新写（canvas1 没有统一模型） |
+| `slot` | 新写（canvas1 没有统一模型）：槽位值模型 `Slot{Kind,Label,Role,Source}` 与解析（`slot.Parse/Encode`） |
+| `constraint` | 新写（2026-12-17 裁决）：节点参考/关联关系字段的声明驱动纯求值引擎；规则来自 `node` 的 `Field.Ref` / `offers`，替代 canvas1 `connection.Validate` + `references.reconcile` + 前端镜像的四处校验；写核在 `plan` 内调用，违规整条拒绝（见 `canvas-reference-constraint-module-2026-12-17.md`） |
 | `edge` | 新写；`canvas/connection` 只作输入格式参考 |
 | `submission` | 参考 `canvas/references` 的解析思路，新写；只产出视图，不做冻结 |
 | `refs` | 新写：`references` / `connection` / `referenceBindings` / `MentionHost` 四处解析的替代品，产出 `ref1..N` |

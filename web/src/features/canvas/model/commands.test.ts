@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  addSlotCommand,
   CommandBuildError,
   createNodeCommand,
   createTextNodeCommand,
@@ -10,6 +11,7 @@ import {
   unsetFieldCommand,
   type CommandContext,
 } from './commands'
+import type { Slot } from './types'
 
 function context(overrides: Partial<CommandContext> = {}): CommandContext {
   let seq = 0
@@ -27,7 +29,7 @@ describe('command 构造', () => {
     expect(command.baseRevision).toBe(12)
     expect(command.surface).toBe('user')
     expect(command.opId).toBe('op-1')
-    expect(command.slots).toEqual([])
+    expect('slots' in command).toBe(false)
   })
 
   test('字段写入带 baseVersion 与 set 语义', () => {
@@ -118,5 +120,36 @@ describe('command 构造', () => {
     const second = setFieldCommand(ctx, 'n1', 'content', 'b')
     expect(retry.opId).toBe(first.opId)
     expect(second.opId).not.toBe(first.opId)
+  })
+
+  test('槽位写入走唯一入口 references 字段，命令不带 slots', () => {
+    const ctx = context({
+      nodeOf: (nodeId) => (nodeId === 'n1' ? { type: 'image', version: 3 } : undefined),
+    })
+    const slot: Slot = {
+      kind: 'text',
+      label: '源文本',
+      role: '',
+      source: { type: 'node', nodeId: 'n2' },
+    }
+    const existing: Record<string, Slot> = {
+      'slot-0': {
+        kind: 'media.image',
+        label: '已有',
+        role: '',
+        source: { type: 'node', nodeId: 'n3' },
+      },
+    }
+    const command = addSlotCommand(ctx, 'n1', 'slot-1', slot, existing)
+    expect('slots' in command).toBe(false)
+    expect(command.fieldWrites).toEqual([
+      {
+        nodeId: 'n1',
+        path: 'references',
+        op: 'set',
+        value: { 'slot-0': existing['slot-0'], 'slot-1': slot },
+        baseVersion: 3,
+      },
+    ])
   })
 })

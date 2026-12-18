@@ -47,10 +47,55 @@ describe('架构守卫', () => {
       'G29',
       'G30',
       'G31',
+      'G37',
       'declaration-mirror',
       'no-hardcoded-type',
     ]) {
       expect(output, `${rule} should be reported`).toContain(rule)
+    }
+  })
+
+  test('G37 禁轮询：setInterval / refetchInterval / 自递归 setTimeout 即红，一次性 setTimeout 与登记倒计时即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-polling-'))
+    const hook = join(dir, 'features', 'gamma', 'hooks', 'use-polling.ts')
+    mkdirSync(dirname(hook), { recursive: true })
+    try {
+      writeFileSync(hook, 'export function usePoll() {\n  const timer = setInterval(() => undefined, 1000)\n  void timer\n}\n')
+      const redInterval = runGuard(dir)
+      expect(redInterval.status, redInterval.stdout + redInterval.stderr).toBe(1)
+      expect(redInterval.stdout + redInterval.stderr).toContain('G37')
+
+      writeFileSync(hook, 'export const opts = { refetchInterval: 5000 }\n')
+      const redRefetch = runGuard(dir)
+      expect(redRefetch.status).toBe(1)
+      expect(redRefetch.stdout + redRefetch.stderr).toContain('refetchInterval')
+
+      writeFileSync(
+        hook,
+        'export function useRecursive() {\n  const tick = () => {\n    setTimeout(tick, 1000)\n  }\n  tick()\n  void tick\n}\n',
+      )
+      const redRecursive = runGuard(dir)
+      expect(redRecursive.status).toBe(1)
+      expect(redRecursive.stdout + redRecursive.stderr).toContain('自递归 setTimeout')
+
+      // 一次性 setTimeout（复制反馈 / 防抖）不是轮询 → 绿。
+      writeFileSync(
+        hook,
+        'export function useCopied() {\n  const timer = setTimeout(() => undefined, 2000)\n  void timer\n}\n',
+      )
+      expect(runGuard(dir).status).toBe(0)
+
+      // 只有登记在 roster 的纯本地 UI 时钟（验证码倒计时）放行。
+      rmSync(hook)
+      const countdown = join(dir, 'app', 'auth-scene', 'hooks', 'use-verification-countdown.ts')
+      mkdirSync(dirname(countdown), { recursive: true })
+      writeFileSync(
+        countdown,
+        'export function useCountdown() {\n  const timer = setInterval(() => undefined, 1000)\n  void timer\n}\n',
+      )
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 
@@ -99,14 +144,47 @@ describe('架构守卫', () => {
     const output = fixture.stdout + fixture.stderr
     expect(output).toContain('bad-field-dispatch.ts')
     expect(output).toContain('bad-field-labels.ts')
+    expect(output).toContain('bad-slot-accept.ts')
     expect(output).toContain('不许前端二次判断字段名')
+    expect(output).toContain('手写槽位接受关系表')
+    expect(output).toContain('按节点类型字面量分派')
 
-    // 真实源码：面板/表单只按 control 分派、标签走 canvas.field.<key> → 不命中。
+    // 真实源码：面板/表单只按 control 分派、标签走 canvas.field.<key>、槽位接受关系走生成物 → 不命中。
     const real = runGuard()
     const realOutput = real.stdout + real.stderr
     expect(real.status, realOutput).toBe(0)
     expect(realOutput).not.toContain('二次判断字段名')
+    expect(realOutput).not.toContain('按节点类型字面量分派')
+    expect(realOutput).not.toContain('手写槽位接受关系表')
   }, 15000)
+
+  test('declaration-mirror（槽位接受/节点类型分派）：写错就红、删掉即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-slot-accept-'))
+    const file = join(dir, 'features', 'gamma', 'model', 'accept.ts')
+    try {
+      mkdirSync(join(dir, 'features', 'gamma', 'model'), { recursive: true })
+      writeFileSync(
+        file,
+        "export const acceptKinds = { image: ['media.image', 'text'] }\n" +
+          "export const pick = (node: { type: string }) => node.type === 'video'\n",
+      )
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('手写槽位接受关系表')
+      expect(red.stdout + red.stderr).toContain('按节点类型字面量分派')
+
+      // 改成从生成物派生/不比较类型字面量 → 绿。
+      writeFileSync(
+        file,
+        "import { acceptsSlotKind } from './field-declarations'\n" +
+          "export const pick = (type: string, kind: string) => acceptsSlotKind(type, kind)\n",
+      )
+      const green = runGuard(dir)
+      expect(green.status, green.stdout + green.stderr).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 
   test('declaration-mirror（控件/标签侧）：写错就红、删掉即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-decl-'))

@@ -20,7 +20,7 @@ import type {
  * `features/**`，只能经这些端口注入（守卫 checks/io-roster）。
  */
 export interface CanvasTransport {
-  /** 读：字段装配出来的节点视图（含派生 edges）。 */
+  /** 读：字段装配出来的节点视图。 */
   read(canvasId: string, signal?: AbortSignal): Promise<CanvasView>
   /** 写：唯一写形状 Command。 */
   apply(canvasId: string, command: Command, signal?: AbortSignal): Promise<Receipt>
@@ -34,18 +34,6 @@ export interface CanvasTransport {
 export interface CanvasClock {
   now(): number
   newOpId(): string
-}
-
-/** 手工连线（视觉边）：只进本地投影，不入库、不进导出、不跨设备还原。 */
-export interface VisualEdge {
-  id: string
-  from: string
-  to: string
-}
-
-export interface CanvasProjectionStore {
-  load(scope: string, canvasId: string): Promise<VisualEdge[]>
-  save(scope: string, canvasId: string, edges: VisualEdge[]): Promise<void>
 }
 
 /** 导出未保存草稿的执行端口（下载属于 IO，不在业务组件里做）。 */
@@ -88,10 +76,9 @@ export interface CanvasLibraryPorts {
 export interface CanvasSessionPorts {
   transport: CanvasTransport
   clock: CanvasClock
-  projection: CanvasProjectionStore
   files: CanvasFileSink
   viewportPreference: CanvasViewportPreferenceStore
-  /** 账号 scope：本地投影按账号隔离。 */
+  /** 账号 scope：本机偏好按账号隔离。 */
   accountScope: string
   /** 画布目录（列表页）端口；未接入时由页面缺省回退未接入占位。 */
   library?: CanvasLibraryPorts

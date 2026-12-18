@@ -129,7 +129,7 @@ export function visibleWorldRect(
 
 /**
  * 可见性派生：端点节点都在视口 retain 矩形内才保留；端点缺失的边丢弃。
- * 派生边 / 视觉边统一过这套裁剪；不做每帧全量重算。
+ * 边均为槽位纯投影；不做每帧全量重算。
  */
 export function visibleEdges(
   edges: readonly DisplayEdge[],

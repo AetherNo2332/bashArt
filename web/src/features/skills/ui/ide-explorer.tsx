@@ -35,7 +35,7 @@ function Branch(props: {
         className={cn(
           'flex h-7 items-center gap-1.5 rounded-md px-2 text-label text-muted',
           'transition-colors duration-[var(--motion-dur-fast)] hover:text-fg',
-          selected && 'bg-control-selected-bg text-fg',
+          selected && 'bg-control-selected-bg text-control-selected-fg',
         )}
       >
         {node.children.length > 0 ? (

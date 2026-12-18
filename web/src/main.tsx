@@ -2,6 +2,7 @@ import './styles.css'
 import { initI18n, type LocaleArea } from '@/i18n'
 import { featureMessageArea, preloadFeatureModule } from '@/app/routes/route-loaders'
 import { resolveRouteFeature } from '@/app/routes/route-paths'
+import { reportBootFailure } from '@/app/boot-recovery'
 
 /**
  * 启动时序（docs/gen2 §4.3 + 渐进式加载）：
@@ -32,6 +33,6 @@ async function boot(): Promise<void> {
 }
 
 void boot().catch((error: unknown) => {
-  document.documentElement.dataset.boot = 'failed'
+  reportBootFailure()
   console.error('[boot]', error)
 })

@@ -7,8 +7,16 @@ CREATE TABLE IF NOT EXISTS canvas_canvases (
   owner_scope TEXT    NOT NULL,
   canvas_id   TEXT    NOT NULL,
   revision    BIGINT  NOT NULL,
+  title       TEXT    NOT NULL DEFAULT '',
+  created_at  TEXT    NOT NULL DEFAULT '',
+  updated_at  TEXT    NOT NULL DEFAULT '',
+  deleted_at  TEXT    NOT NULL DEFAULT '',
   PRIMARY KEY (owner_scope, canvas_id)
 );
+
+-- Canvas library lists only one owner's live canvases in updated order.
+CREATE INDEX IF NOT EXISTS idx_canvas_canvases_owner_active
+  ON canvas_canvases (owner_scope, deleted_at, updated_at);
 
 CREATE TABLE IF NOT EXISTS canvas_nodes (
   owner_scope TEXT    NOT NULL,

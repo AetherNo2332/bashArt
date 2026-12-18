@@ -33,18 +33,18 @@
 type Slots map[string]Slot // key 即槽位 ID（"ref-1"），提示词里的 @ 别名指向它
 
 type Slot struct {
-    Kind   SlotKind    // media.image / media.video / media.audio / character / scope / text
+    Kind   SlotKind    // media.image / media.video / media.audio / character / text（scope 槽位已禁止，不开放）
     Label  string      // "参考图 1"，@ 别名
     Role   string      // "" | first_frame | last_frame | start_frame | style
-    Source SlotSource  // node | asset | literal；源失效后由写核置 empty，不自动改指向
+    Source SlotSource  // node | asset | literal（仅文本槽位）；源失效后由写核置 empty，不自动改指向
 }
 
 type SlotSource struct {
-    Type         SourceType // node | asset | literal | empty
+    Type         SourceType // node | asset | literal（仅文本） | empty
     NodeID       string     // node：引用同一画布内的节点
     AssetID      string     // asset：账号资产
     AssetVersion int        // asset：钉住版本；node 不钉
-    Literal      string     // literal：文本或 URL
+    Literal      string     // literal：仅文本（只用于 Kind=text 槽位，不承接媒体）
 }
 ```
 
@@ -64,9 +64,13 @@ type SlotSource struct {
 
 | 类别 | Kind | 来源 | 说明 |
 | --- | --- | --- | --- |
-| 媒体输入 | `media.image` / `media.video` / `media.audio` | node / asset / literal | 生成输入、转换输入、底图 |
+| 媒体输入 | `media.image` / `media.video` / `media.audio` | node / asset（`literal` 仅文本，不承接媒体） | 生成输入、转换输入、底图 |
 | 角色与声音 | `character` | asset + `AssetVersion` | 形象图、三视图、声音是同一资产的不同 facet；设定文本也从这里取 |
-| 结构输入 | `scope` | `scopeId` | 把一个 submap 整组作为输入；只对 `video` 开放 |
+| 结构输入（已禁止） | ~~`scope`~~ | — | **禁止实现、不开放（2026-12-17 四次裁决）**：「把一整个 submap 整组作为输入」是禁止功能；单个 `node` 作为输入才是真的，`frame` / `submap` 只用于结构化整理，禁止作为输入/输出。 |
+
+**`literal` 来源（2026-12-17 三次裁决）**：literal **仅限文本**，只允许用于 `Kind=text` 槽位；媒体槽位（`media.image` / `media.video` / `media.audio`）只接受 `node` / `asset`，写 `Source.Type=literal` 即 `invalid_command`。
+
+**`scope` 槽位禁止（2026-12-17 四次裁决，定稿）**：本条原"只对 `video` 开放"口径作废改为禁止/不适用。`scope` 类槽位明确不开放且禁止实现：所有类型 `Accept` 不含 `scope`，`offers` 不列 `submap` / `frame` 为引用源。与 `scopeId` 归属字段（`RefScope{ContainerTarget:true}` 容器目标约束）区分清楚：容器合法性校验只服务 `scopeId` 字段，不产生输入槽位，容器不是输入/输出源。详见 `canvas-reference-constraint-module-2026-12-17.md` §4.2 / §11.5-5。
 
 首帧 / 尾帧 / 起始帧不是独立分组，而是媒体槽的 `Role`。这与 canvas1 的双通道（`referenceImages[].role` + `metadata.videoStartFrameNodeId`）不同，canvas2 只保留 `Role`。
 
@@ -75,16 +79,21 @@ type SlotSource struct {
 - 画布内 `@参考图1`：**只是槽位别名**。解析顺序 `Label` → `ID`，解析到槽位后再由 `Source` 决定真实来源。
 - 解析在**写入时**完成：提示词引用了不存在的槽位 → 写请求直接失败。不留到提交、不留到 worker。
 - 工具 / 技能 `@mention`（现在由 `task.MentionHost` 解析）**不属于画布**，由提交层处理。两者共用「@」符号但走不同解析器，互不兜底。
+- **2026-12-17 二次裁决（选 A）**：`@` 解析器独立（放 `refs` 或专门 `mention` 纯函数/子包），`write` 在写提示词字段时调用并复用 `invalid_command` + 子码；`constraint` 引擎不感知 `@`、不解析提示词文本。`@` 展开只允许在 `refs`（`07` §9）。见 `canvas-reference-constraint-module-2026-12-17.md` §10-4。
 
 ## 6. 校验
 
 | 时机 | 层 | 校验什么 | 失败语义 |
 | --- | --- | --- | --- |
-| 写槽位 | 编辑层 | Kind 是否被该节点接受；数量是否超上限；`node` 源是否在同一画布；`asset` 源是否属于当前账号；`scope` 源是否存在 | 写请求失败，槽位不落库 |
+| 写槽位 | 编辑层 | Kind 是否被该节点接受；数量是否超上限；`node` 源是否在同一画布；`asset` 源是否归属当前 scope（`userId` / project / `canvasId` 等） | 写请求失败，槽位不落库（`scope` 槽位禁止实现、不适用） |
 | 写提示词 | 编辑层 | 每个 `@` 是否能解析到槽位 | 写请求失败 |
 | 引用归一（创建 task 前，`refs`） | 快照层 | 源是否仍可解析（节点未删、资产版本未变、literal 可读） | `stale_binding` / `invalid_reference`，不入队、不扣费 |
-| 提交（`generation`） | 快照层 | 模型能力（数量、时长、比例） | `capability_unsupported`，不入队、不扣费 |
+| 提交（`generation`） | 快照层 | 模型能力（数量、时长、比例；事实来自 `logicalmodel` 能力规格） | `capability_unsupported`，不入队、不扣费 |
 | 运行态 | 回写 | 不参与上述任何校验 | — |
+
+**assets 归属查询（2026-12-17 裁决）**：资产是否归属某 scope 由 `assets` 能力包提供通用查询（支持按 `userId` / project / `canvasId` 等 scope 查询归属）；**具体怎么 scope 由对应编排处（canvas、项目域等）决定**，canvas 不自己查 asset 表、不自认业务归属。`assets` DTO 留在 `capability/assets/api`，不下沉 `foundation/`。
+
+**「写槽位」一行的落点（2026-12-17 裁决，见 `canvas-reference-constraint-module-2026-12-17.md`）**：编辑层写槽位 = 向 `references` 字段写入（`FieldWrite`，唯一入口），由域内纯引擎 `modules/canvas/constraint` 按 `node` 声明的 `Field.Ref` 求值（形状 / Kind / Role / Source / 上限 / 自连 / 重复 / 成环 / `node` 源存在 / `scopeId` 容器目标），违规整条命令拒绝、槽位不落库。**`asset` 源归属本轮 fail-closed（2026-12-17 二次裁决选 A）**：声明 `Sources` 本轮只给 `["node","literal"]`，`asset` 源写入直接拒绝（`invalid_command`）；等 `assets` 归属查询端口接入后再放开（端口走 `api/deps.go` 窄端口、引擎零 IO）。债务已登记 `docs/build/canvas-external-capability-wiring-debt-2026-12-15.md` **W-07**。**`literal` 仅限文本（2026-12-17 三次裁决）**：literal 只允许用于 `Kind=text` 槽位，媒体槽写 literal 直接 `invalid_command`。**`scope` 槽位禁止实现（2026-12-17 四次裁决）**：`scope` 不属可用槽位 Kind，写入直接拒绝；`frame` / `submap` 只做结构化整理，禁止作为输入/输出，`scopeId` 容器目标校验仍只服务归属字段。
 
 ## 7. 版本钉住与失效
 
@@ -103,10 +112,10 @@ type SlotSource struct {
 | `assetBindings`、角色卡的 `imageReference` / `audioReference` | `slots[]`，`Kind=character`、`Source=asset+version` |
 | `batch-table` 的 `@参考图N` 列 | 不做（行表退役） |
 | 工具 `@mention` | 提交层，不属于画布 |
-| `connection` 连线 | 投影结果，不是输入来源；连线在写入时物化为槽位 |
+| `connection` 连线 | 投影结果，不是输入来源；连线在写入时物化为槽位（落点 = 写目标节点 `references` 字段，经 `constraint` 引擎校验；前端预检失败直接打回不发命令，见 `canvas-reference-constraint-module-2026-12-17.md`） |
 | 四处各算一遍的引用解析 | `refs` 一处（见 `07`） |
 
-四个机制合成一个之后，画布层只剩一种「输入」概念：`slots`（暴露面 key 是 `references`）。
+四个机制合成一个之后，画布层只剩一种「输入」概念：`slots`（暴露面 key 是 `references`）。**2026-12-17 二次裁决（旧仓只读调研见 `canvas-reference-constraint-module-2026-12-17.md` §11）**：一个节点只有一份 `references` 槽位 map，旧仓 `inputBindings` / 平铺 `referenceNodeIds` / 首尾帧标量 / `assetBindings` 全部按 `Kind/Role/Source` 收进这份 map，不拆多个引用字段；不搬 `priority` 权重与持久化 `Order`。
 
 ## 9. 槽位之后：归一成 `ref1..N`
 

@@ -11,7 +11,7 @@ import {
 } from '@/services/api/canvas'
 import { HttpError } from '@/services/api/http'
 import { groupFieldsByDomain } from '../model/field-declarations'
-import { parseNodeType } from '../model/document'
+import { parseNodeType, slotsFromReferences } from '../model/document'
 import type { CanvasTransport } from '../model/ports'
 import {
   CanvasTransportError,
@@ -21,9 +21,7 @@ import {
   type ChangeBatch,
   type ChangeOp,
   type Command,
-  type DerivedEdge,
   type FieldRecord,
-  type FieldValue,
   type KnownNodeType,
   type NodeCreate,
   type NodeType,
@@ -31,8 +29,7 @@ import {
   type Receipt,
   type ReceiptConflict,
   type RuntimeRecord,
-  type Slot,
-  type SlotKind,
+  type SettingRecord,
   type Surface,
 } from '../model/types'
 
@@ -63,15 +60,6 @@ const KNOWN_NODE_TYPES: readonly KnownNodeType[] = [
   'submap',
 ]
 
-const SLOT_KINDS: readonly SlotKind[] = [
-  'media.image',
-  'media.video',
-  'media.audio',
-  'character',
-  'scope',
-  'text',
-]
-
 function parseSurface(value: string | undefined): Surface {
   return value === 'program' || value === 'agent' ? value : 'user'
 }
@@ -89,49 +77,29 @@ function mergeFlat(node: WireNode): FieldRecord {
   return flat
 }
 
-function mapSlots(raw: WireNode['slots']): Record<string, Slot> {
-  if (!raw) return {}
-  const slots: Record<string, Slot> = {}
-  for (const [id, slot] of Object.entries(raw)) {
-    // S6 起由槽位声明校验；本轮只做结构搬运，未知 kind 保留原样字符串。
-    const kind = SLOT_KINDS.includes(slot.kind as SlotKind) ? (slot.kind as SlotKind) : 'text'
-    slots[id] = {
-      kind,
-      label: slot.label ?? id,
-      role: slot.role ?? '',
-      source: slot.source as Slot['source'],
-    }
-  }
-  return slots
-}
-
 export function mapWireNode(node: WireNode): CanvasNode {
   const type: NodeType = parseNodeType(node.type)
   const grouped = groupFieldsByDomain(type, mergeFlat(node))
+  const scope = grouped.fields['scopeId']
   return {
     id: node.id,
     type,
     rawType: node.type,
-    scopeId: node.scopeId ?? null,
+    // 后端 NodeView 无顶层 scopeId：归属字段在 fields.scopeId，视图侧从字段派生。
+    scopeId: typeof scope === 'string' ? scope : null,
     version: node.version ?? 1,
     fields: grouped.fields,
     settings: grouped.settings,
     runtime: { ...(node.runtime ?? {}) } as RuntimeRecord,
-    slots: mapSlots(node.slots),
+    slots: slotsFromReferences(grouped.fields['references']),
   }
 }
 
 export function mapWireView(view: WireView): CanvasView {
-  const edges: DerivedEdge[] = (view.edges ?? []).map((edge) => ({
-    from: edge.from,
-    to: edge.to,
-    labels: edge.labels ?? [],
-  }))
   return {
     canvasId: view.canvasId,
     revision: view.revision,
     nodes: view.nodes.map(mapWireNode),
-    edges,
   }
 }
 
@@ -139,24 +107,35 @@ function mapOp(op: WireChangeOp): ChangeOp | null {
   switch (op.type) {
     case 'node.upsert': {
       if (op.nodeId === undefined) throw new WireProtocolError('node.upsert missing nodeId')
+      // 后端 ChangeOp 是扁平 fields + unset；unset 映射为 null，由模型 mergeRecord 删除。
+      const flat: FieldRecord = { ...(op.fields ?? {}) }
+      for (const key of op.unset ?? []) flat[key] = null
+      let fields: FieldRecord | undefined
+      let settings: SettingRecord | undefined
+      let runtime: RuntimeRecord | undefined
+      if (Object.keys(flat).length > 0) {
+        if (op.nodeType === undefined) {
+          fields = flat
+        } else {
+          const grouped = groupFieldsByDomain(parseNodeType(op.nodeType), flat)
+          if (Object.keys(grouped.fields).length > 0) fields = grouped.fields
+          if (Object.keys(grouped.settings).length > 0) settings = grouped.settings
+          if (Object.keys(grouped.runtime).length > 0) runtime = grouped.runtime as RuntimeRecord
+        }
+      }
       return {
         type: 'node.upsert',
         nodeId: op.nodeId,
         ...(op.nodeType === undefined ? {} : { nodeType: parseNodeType(op.nodeType) }),
-        ...(op.version === undefined ? {} : { version: op.version }),
-        ...(op.scopeId === undefined ? {} : { scopeId: op.scopeId }),
-        ...(op.fields === undefined ? {} : { fields: op.fields as FieldRecord }),
-        ...(op.settings === undefined ? {} : { settings: op.settings as FieldRecord }),
-        ...(op.runtime === undefined ? {} : { runtime: op.runtime as RuntimeRecord }),
-        ...(op.slots === undefined ? {} : { slots: mapSlots(op.slots) }),
+        ...(fields === undefined ? {} : { fields }),
+        ...(settings === undefined ? {} : { settings }),
+        ...(runtime === undefined ? {} : { runtime }),
       }
     }
     case 'node.delete': {
       if (op.nodeId === undefined) throw new WireProtocolError('node.delete missing nodeId')
       return { type: 'node.delete', nodeId: op.nodeId }
     }
-    case 'node.notice':
-      return { type: 'node.notice', notice: op.notice ?? 'notice', ...(op.nodeId === undefined ? {} : { nodeId: op.nodeId }) }
     default:
       // 未知变更类型不得静默忽略：宁可让水位停住并可见，也不假装已同步。
       throw new WireProtocolError(`unknown change op: ${op.type}`)
@@ -180,7 +159,7 @@ export function mapWireReceipt(receipt: WireReceipt): Receipt {
     if (conflict.type === 'superseded' && conflict.path !== undefined) {
       conflicts.push({
         type: 'superseded',
-        nodeId: conflict.nodeId,
+        nodeId: conflict.nodeId ?? '',
         path: conflict.path,
         serverVersion: conflict.serverVersion ?? 0,
         clientBaseVersion: conflict.clientBaseVersion ?? 0,
@@ -188,7 +167,7 @@ export function mapWireReceipt(receipt: WireReceipt): Receipt {
     } else if (conflict.type !== 'superseded') {
       conflicts.push({
         type: 'structure',
-        nodeId: conflict.nodeId,
+        nodeId: conflict.nodeId ?? '',
         ...(conflict.path === undefined ? {} : { path: conflict.path }),
         reason: 'conflict',
       })
@@ -210,7 +189,6 @@ export function toWireCommand(command: Command): WireCommand {
     baseRevision: command.baseRevision,
     creates: command.creates.map((create) => ({
       type: create.type,
-      scopeId: create.scopeId,
       fields: { ...create.fields },
     })),
     deletes: [...command.deletes],
@@ -221,7 +199,6 @@ export function toWireCommand(command: Command): WireCommand {
       ...(write.value === undefined ? {} : { value: write.value }),
       ...(write.baseVersion === undefined ? {} : { baseVersion: write.baseVersion }),
     })),
-    slots: command.slots.map((slot) => ({ ...slot })),
   }
 }
 
@@ -278,10 +255,4 @@ export function createCanvasHttpTransport(options: HttpCanvasTransportOptions): 
       }
     },
   }
-}
-
-export function fieldValueOrNull(value: unknown): FieldValue {
-  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
-    ? value
-    : null
 }

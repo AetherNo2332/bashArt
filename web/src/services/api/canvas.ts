@@ -9,36 +9,25 @@ import { HttpError, requestJson, type FetchLike } from './http'
  * `features/canvas/api/http-transport.ts`。外协后端若改名/改路径，只改本文件。
  */
 
-const fieldValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()])
-
-const fieldRecordSchema = z.record(z.string(), fieldValueSchema)
-
-const slotSourceSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('node'), nodeId: z.string() }).passthrough(),
-  z.object({ type: z.literal('asset'), assetId: z.string(), assetVersion: z.number() }).passthrough(),
-  z.object({ type: z.literal('literal'), literal: z.string() }).passthrough(),
-  z.object({ type: z.literal('empty') }).passthrough(),
+const fieldValueSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.null(),
+  z.record(z.string(), z.unknown()),
+  z.array(z.unknown()),
 ])
 
-const slotSchema = z
-  .object({
-    kind: z.string(),
-    label: z.string().optional(),
-    role: z.string().optional(),
-    source: slotSourceSchema,
-  })
-  .passthrough()
+const fieldRecordSchema = z.record(z.string(), fieldValueSchema)
 
 export const wireNodeSchema = z
   .object({
     id: z.string(),
     type: z.string(),
-    scopeId: z.string().nullable().optional(),
     version: z.number().optional(),
     fields: fieldRecordSchema.optional(),
     settings: fieldRecordSchema.optional(),
     runtime: z.record(z.string(), z.unknown()).optional(),
-    slots: z.record(z.string(), slotSchema).optional(),
   })
   .passthrough()
 
@@ -47,13 +36,6 @@ export const wireViewSchema = z
     canvasId: z.string(),
     revision: z.number(),
     nodes: z.array(wireNodeSchema),
-    edges: z
-      .array(
-        z
-          .object({ from: z.string(), to: z.string(), labels: z.array(z.string()).optional() })
-          .passthrough(),
-      )
-      .optional(),
   })
   .passthrough()
 
@@ -77,7 +59,6 @@ export const wireCommandSchema = z
         z
           .object({
             type: z.string(),
-            scopeId: z.string().nullable().optional(),
             fields: fieldRecordSchema.optional(),
           })
           .passthrough(),
@@ -85,32 +66,28 @@ export const wireCommandSchema = z
       .optional(),
     deletes: z.array(z.string()).optional(),
     fieldWrites: z.array(wireFieldWriteSchema).optional(),
-    slots: z.array(z.unknown()).optional(),
   })
   .passthrough()
 
 const wireConflictSchema = z
   .object({
     type: z.string(),
-    nodeId: z.string(),
+    nodeId: z.string().optional(),
     path: z.string().optional(),
     serverVersion: z.number().optional(),
     clientBaseVersion: z.number().optional(),
   })
   .passthrough()
 
+/** 与后端 api.ChangeOp 一致：扁平 fields + unset，不再携带 version/scopeId/settings/runtime/notice。 */
 export const wireChangeOpSchema = z
   .object({
+    seq: z.number().optional(),
     type: z.string(),
     nodeId: z.string().optional(),
     nodeType: z.string().optional(),
-    version: z.number().optional(),
-    scopeId: z.string().nullable().optional(),
     fields: fieldRecordSchema.optional(),
-    settings: fieldRecordSchema.optional(),
-    runtime: z.record(z.string(), z.unknown()).optional(),
-    slots: z.record(z.string(), slotSchema).optional(),
-    notice: z.string().optional(),
+    unset: z.array(z.string()).optional(),
   })
   .passthrough()
 
@@ -135,6 +112,23 @@ export const wireChangeFrameSchema = z
 
 export const wireHeadSchema = z.object({ revision: z.number() }).passthrough()
 
+export const wireCanvasSummarySchema = z
+  .object({
+    id: z.string(),
+    title: z.string(),
+    nodeCount: z.number(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    projectId: z.string().nullable().optional(),
+  })
+  .passthrough()
+
+export const wireCanvasListSchema = z.object({ items: z.array(wireCanvasSummarySchema) }).passthrough()
+
+export const wireCanvasCreatedSchema = z
+  .object({ canvasId: z.string(), revision: z.number() })
+  .passthrough()
+
 export type WireView = z.infer<typeof wireViewSchema>
 export type WireNode = z.infer<typeof wireNodeSchema>
 export type WireChangeOp = z.infer<typeof wireChangeOpSchema>
@@ -142,6 +136,9 @@ export type WireReceipt = z.infer<typeof wireReceiptSchema>
 export type WireChangeFrame = z.infer<typeof wireChangeFrameSchema>
 export type WireFieldWrite = z.infer<typeof wireFieldWriteSchema>
 export type WireCommand = z.infer<typeof wireCommandSchema>
+export type WireCanvasSummary = z.infer<typeof wireCanvasSummarySchema>
+export type WireCanvasList = z.infer<typeof wireCanvasListSchema>
+export type WireCanvasCreated = z.infer<typeof wireCanvasCreatedSchema>
 
 export class WireProtocolError extends Error {
   constructor(message: string) {
@@ -163,6 +160,10 @@ export interface CanvasHttpClient {
   apply(canvasId: string, command: WireCommand, signal?: AbortSignal): Promise<WireReceipt>
   head(canvasId: string, signal?: AbortSignal): Promise<{ revision: number }>
   changes(canvasId: string, cursor: string | null, signal: AbortSignal): AsyncIterable<WireChangeFrame>
+  list(signal?: AbortSignal): Promise<WireCanvasList>
+  create(title: string, signal?: AbortSignal): Promise<WireCanvasCreated>
+  rename(canvasId: string, title: string, signal?: AbortSignal): Promise<WireCanvasSummary>
+  remove(canvasId: string, signal?: AbortSignal): Promise<void>
 }
 
 function sseFrameToJson(raw: string): unknown | null {
@@ -265,6 +266,57 @@ export function createCanvasHttpClient(options: CanvasHttpClientOptions): Canvas
       } finally {
         reader.releaseLock()
       }
+    },
+
+    async list(signal) {
+      const body = await requestJson<unknown>(
+        `${base}/canvases`,
+        { method: 'GET', headers: headers('application/json'), ...(signal ? { signal } : {}) },
+        fetchImpl,
+      )
+      const parsed = wireCanvasListSchema.safeParse(body)
+      if (!parsed.success) throw new WireProtocolError(`canvas list 形状不符: ${parsed.error.message}`)
+      return parsed.data
+    },
+
+    async create(title, signal) {
+      const body = await requestJson<unknown>(
+        `${base}/canvases`,
+        {
+          method: 'POST',
+          headers: { ...headers('application/json'), 'content-type': 'application/json' },
+          body: JSON.stringify({ title }),
+          ...(signal ? { signal } : {}),
+        },
+        fetchImpl,
+      )
+      const parsed = wireCanvasCreatedSchema.safeParse(body)
+      if (!parsed.success) throw new WireProtocolError(`canvas created 形状不符: ${parsed.error.message}`)
+      return parsed.data
+    },
+
+    async rename(canvasId, title, signal) {
+      const body = await requestJson<unknown>(
+        canvasUrl(canvasId),
+        {
+          method: 'PATCH',
+          headers: { ...headers('application/json'), 'content-type': 'application/json' },
+          body: JSON.stringify({ title }),
+          ...(signal ? { signal } : {}),
+        },
+        fetchImpl,
+      )
+      const parsed = wireCanvasSummarySchema.safeParse(body)
+      if (!parsed.success) throw new WireProtocolError(`canvas summary 形状不符: ${parsed.error.message}`)
+      return parsed.data
+    },
+
+    async remove(canvasId, signal) {
+      await requestJson<unknown>(
+        canvasUrl(canvasId),
+        { method: 'DELETE', headers: headers('application/json'), ...(signal ? { signal } : {}) },
+        fetchImpl,
+      )
     },
   }
 }

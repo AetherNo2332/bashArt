@@ -100,8 +100,8 @@ describe('visibleEdges 视口裁剪', () => {
   const nodes = [node('a', 0, 0, 100, 100), node('b', 500, 0, 100, 100), node('c', 0, 500, 100, 100)]
   const edges = [
     { id: 'a->b', from: 'a', to: 'b', labels: [], source: 'derived' as const },
-    { id: 'a->c', from: 'a', to: 'c', labels: [], source: 'visual' as const },
-    { id: 'a->missing', from: 'a', to: 'missing', labels: [], source: 'visual' as const },
+    { id: 'a->c', from: 'a', to: 'c', labels: [], source: 'derived' as const },
+    { id: 'a->missing', from: 'a', to: 'missing', labels: [], source: 'derived' as const },
   ]
 
   test('两端都在 retain 矩形内才保留；端点缺失丢弃', () => {

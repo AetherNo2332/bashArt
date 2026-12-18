@@ -38,8 +38,8 @@ export function TabStrip<T extends string>({
             onClick={() => onChange(tab.id)}
             className={cn(
               'inline-flex h-8 select-none items-center whitespace-nowrap rounded-md px-3 text-ui text-muted',
-              'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:text-fg',
-              'data-[selected=true]:bg-control-selected-bg data-[selected=true]:text-fg',
+              'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-control-selected-bg hover:text-control-selected-fg active:bg-control-selected-active',
+              'data-[selected=true]:bg-control-selected-bg data-[selected=true]:text-control-selected-fg data-[selected=true]:hover:bg-control-selected-hover',
             )}
           >
             {tab.label}

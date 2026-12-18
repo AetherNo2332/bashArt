@@ -55,7 +55,7 @@ type Rule struct {
 }
 
 // rules returns the day-0 guards plus the property guards added by the
-// capability-safety ruling, in execution order.
+// capability-safety ruling and no-polling guard, in execution order.
 func rules() []Rule {
 	return []Rule{
 		{"G1", "export-surface: api kind whitelist (no ORM/exported funcs), facade purity, one New; export counts advisory (observe only)", g1ExportSurface},
@@ -69,6 +69,7 @@ func rules() []Rule {
 		{"G6-sql-owner", "sql-owner: SQL in a domain's production code may only name tables that domain owns in migrations/ownership.txt", g6SQLOwner},
 		{"G8-error-hygiene", "error-hygiene: no string matching on *.Error(), no direct err ==/!= Err*, errclass.Code callers need errclass.* sentinels", g8ErrorHygiene},
 		{"G7", "isolated-build: build + race-test each capability/foundation/modules package separately (--isolated)", g7IsolatedBuildReport},
+		{"G8", "no-polling: capability/ and modules/ must not run time.Ticker/Tick/After/NewTimer/AfterFunc polling loops (publish/consume via eventbus); roster: capability/generation/polling/", g8NoPolling},
 	}
 }
 

@@ -10,7 +10,12 @@ import (
 	"encoding/json"
 
 	"bashart/backend/foundation/identity"
+	fsubmission "bashart/backend/foundation/submission"
 )
+
+// SubmissionSnapshot 是泛化提交快照（单一真源在 foundation/submission），
+// canvas 只别名引用，不另造等价类型。
+type SubmissionSnapshot = fsubmission.Submission
 
 // Surface 是写入来源标注。user / program / agent 三个操作面同级：
 // 同一条写路径（Write.Apply）、同一套字段声明校验、同一个回执与冲突语义。
@@ -86,13 +91,45 @@ type Write interface {
 	Apply(ctx context.Context, p Principal, cmd Command) (Receipt, error)
 }
 
+// Lifecycle 是画布目录与生命周期门面：当前账号下画布的列出、创建、重命名与删除。
+// 它是画布行的存在性入口，不承载节点内容写入（内容仍只经 Write.Apply）。
+type Lifecycle interface {
+	List(ctx context.Context, p Principal) ([]CanvasSummary, error)
+	Create(ctx context.Context, p Principal, title string) (CanvasCreated, error)
+	Rename(ctx context.Context, p Principal, canvasID, title string) (CanvasSummary, error)
+	Delete(ctx context.Context, p Principal, canvasID string) error
+}
+
 // Subscribe 是订阅门面，形状已冻结：订阅事件是安装变更的唯一权威，
 // 回执 changes[] 只作 ACK / 水位提示。
 //
-// 实现随 eventbus 批次接入（订阅需要 ChangeSource 端口，本批不声明、不实现），
-// 本 module 当前不提供 Subscribe 实现。
+// 语义（AGENTS.md §8.2 / 04-connection-projection.md §3.5）：
+//   - 变更权威是命令日志（Store.History），ChangeSource 只负责唤醒；订阅实现每次唤醒
+//     都回命令日志追平，不信任唤醒载荷；
+//   - 空游标 = 从当前 head 起"只看新变更"（不静默从头重放整条历史）；非空游标 = 从该
+//     游标之后续读；游标不可解析或超前 head 返回 invalid_command + subcode=cursor_invalid
+//     （调用方显式报错或从 Read.Canvas 冷启动，服务端不替他决定）；
+//   - 追平到 head 后发一帧空 Ops 的水位帧（Revision=Head，Cursor=rev:Head，Final=true）：
+//     零事件 ≠ 已追平，客户端核对水位帧的 revision 即权威 head；
+//   - 一帧 = 一条已应用命令（Final 恒为 true）；ctx 取消返回的 channel 被关闭。
 type Subscribe interface {
 	Changes(ctx context.Context, p Principal, canvasID string, cur Cursor) (<-chan Change, error)
+}
+
+// Submission 是只读提交视图门面：把某个可生成节点装配成泛化提交快照
+// （内容 + 有序设定 + ref1..N + fingerprint）。它不是写入口：装配不落库、不调 task；
+// 提交由 HTTP 面（或 POST /tasks）取这份快照交给 task 控制面。画布语义留在域内，
+// 出域形状是 foundation/submission 的 Submission（不含画布字段名）。
+type Submission interface {
+	View(ctx context.Context, p Principal, canvasID, nodeID string) (SubmissionView, error)
+}
+
+// Writeback 是运行态回写门面：program 面把 task 终态写成一条画布命令
+// （outputs 追加、currentOutputId 带 BaseVersion CAS 改指向、status/error/lastTaskId）。
+// 它不 import task / generation：入参 TaskResult 是 canvas 自己的值类型，
+// 由装配层的 task 结果 sink 做一次纯值映射后调用。
+type Writeback interface {
+	ApplyResult(ctx context.Context, p Principal, result TaskResult) (Receipt, error)
 }
 
 // Command 是唯一写形状，也是 op 的线格式：一条 Command 分配一个 OpID 与一个画布级 revision。
@@ -204,6 +241,8 @@ const (
 	ConflictSuperseded ConflictType = "superseded"
 	// ConflictScope 是结构性冲突：scopeId 归属移动违反 frame / submap 互斥与不嵌套约束。
 	ConflictScope ConflictType = "scope_conflict"
+	// ConflictRef 是结构性冲突：参考/关联槽位图不变量违规（自连 / 成环 / 重复来源 / 源缺失或已删）。
+	ConflictRef ConflictType = "ref_conflict"
 	// ConflictPointerCAS 是结构性冲突：运行态指针（currentOutputId）改指向时 CAS 不一致。
 	ConflictPointerCAS ConflictType = "pointer_cas"
 )
@@ -219,6 +258,7 @@ type Conflict struct {
 }
 
 // Change 是一帧订阅事件。订阅是安装变更的唯一权威。
+// Ops 为空的帧是水位帧：只确认"已追平到 Revision 这一 head"，不含任何变更。
 type Change struct {
 	// Cursor 不透明，客户端不得解析、不得当 revision 用；断线用 after=<cursor> 续读。
 	Cursor Cursor `json:"cursor"`

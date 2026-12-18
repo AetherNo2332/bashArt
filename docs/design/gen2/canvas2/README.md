@@ -65,6 +65,8 @@
 | `08-settings-fields-and-defaults.md` | 设定字段切模型保留/回退规则、默认值唯一读取口径（提案，待裁定） |
 | `09-frontend-local-development.md` | 新项目 canvas2 模块本地施工说明：三门面接入、第一刀步骤、fake 边界、写集边界与验收清单 |
 
+节点参考/关联关系字段检测模块（`constraint` 引擎、`Field.Ref`/`offers` 声明、写核挂点、生成物 v3、前端预检与连线打回）见 `../canvas-reference-constraint-module-2026-12-17.md`【已裁决 2026-12-17】。
+
 新项目前端总纲另见 `../frontend-greenfield-construction-standard-2026-12-14.md`，canvas2 模块前端施工见 `09-frontend-local-development.md`。**两份文档都是全新项目施工单**：本目录 `01`–`08` 是老项目设计稿，只作思想参考；老项目代码只读侦察（功能实现 + 错误做法），不修改、不迁移、不兼容、不双写。项目尚未开发，不做 E2E。总纲 §9 两项已裁决（2026-12-14）：语言切换无 reload（禁模块级 `translate()`）、Radix + shadcn 通吃工作台与后台（含后台，不引入 AntD），canvas2 模块同样适用。
 
 ## 5. 决策台账
@@ -92,5 +94,9 @@
 - **op 与操作面（2026-12-14 裁决）**：op 是画布后端唯一操作单位（一条 `Command` = 一次 `Write.Apply`）；`user` / `program` / `agent` 三面同级；批量命令编排建立在 agent 操作面**之上**，产出仍是普通 op，不构成第二条写通道（见 `05` §1 / §5）。
 - **节点字段含结构字段，按面声明（2026-12-14 裁决）**：`x` / `y` / `width` / `height` / `locked` / `scopeId` 与内容、设定字段同入一张字段声明表；每个字段声明 `Readers` / `Writers`，结构字段默认不进 agent 操作面，agent 要编辑就显式加入（见 `02` §5）。
 - **表前缀 `canvas_*`（2026-12-14 裁决）**：跟随域包名，不用 `canvas2_*`；本目录名 `canvas2/` 只是历史目录名。
+- **参考/关联关系字段的检测模块（2026-12-17 裁决）**：规则唯一真源在 `node`（`Field.Ref *RefSpec` + 类型级 `offers`），槽位值模型在 `slot`，纯求值引擎为域内新子包 `constraint`（只按声明求值、零 IO、无类型分支）；`write.plan` 按写后态批量求值、违规整条拒绝（声明合同类 `invalid_command`、图不变量类 `conflict` + `ConflictRef`）；连线 = 写目标节点 `references` 字段（唯一写入口，取消 `slots[]` 第二入口）；前端只读同一份 `node-declarations.json` v3 生成物做本地预检、失败打回不发命令，服务端仍是唯一权威；不建 capability/foundation。详见 `../canvas-reference-constraint-module-2026-12-17.md`。
+- **参考/关联约束二次裁决（2026-12-17）**：`image` 不接受 `media.video`/`media.audio`、`audio` 不接受 `media.audio`，`Max` 参考旧项目已上线口径（`image`/`video` 不限、`audio`=1、`draw`=1、`convert`=1）；槽位通路单一且原生强泛用（旧项目 slot/inputBindings 只读调研见设计文档 §11）；`asset` 源本轮 fail-closed（`Sources` 先 `node`/`literal`，债务 W-07）；`@mention` 独立解析器、`constraint` 不感知；**不存在纯视觉边**（`04` §3，`visualEdges`/本地自由视觉边删除）。
+
+- **参考/关联约束三次 + 四次裁决（2026-12-17，见设计文档 §11.5）**：① `RoleCaps` 本批不加；② 面板拖拽排序 = 前端投影与操作入口，顺序真源在后端（`07` §6）；③ `literal` 仅限文本（只用于 `Kind=text`，媒体只走 `node`/`asset`，`03` §3/§4）；④ 本轮不为行作用域引用预留特殊形状；⑤ `scope` 类槽位禁止实现、明确不开放（「submap 整组作为输入」是禁止功能；`frame`/`submap` 只做结构化整理、禁止作为输入/输出，`Accept` 不含 `scope`、`offers` 不列；`RefScope` 只服务 `scopeId` 归属字段）（2026-12-17 四次裁决，设计文档 §11.5-5 / §4.2）。
 
 暂无待裁定项。

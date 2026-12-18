@@ -8,12 +8,14 @@ const messages = {
   'assets.common.close': 'Close',
   'assets.common.retry': 'Retry',
   'assets.common.loading': 'Loading…',
+  'assets.error.loadFailed': 'Couldn’t load the library',
 
   'assets.page.title': 'Assets',
   'assets.page.subtitle': 'Images, videos, audio, text, models and character assets',
 
   'assets.storage.usage': '{used} of {granted} used',
   'assets.storage.unknown': 'Quota unavailable',
+  'assets.storage.counting': 'Calculating usage…',
   'assets.storage.overLimit': 'Storage over limit',
   'assets.storage.graceExpired': 'Grace period expired, writes are refused',
   'assets.storage.expand': 'Expand',

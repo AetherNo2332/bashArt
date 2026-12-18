@@ -34,7 +34,7 @@ export function ScopeRail(props: ScopeRailProps) {
               'flex h-9 items-center gap-2 rounded-md px-3 text-ui text-muted',
               'transition-colors duration-[var(--motion-dur-fast)]',
               'hover:bg-line-subtle hover:text-fg',
-              selected && 'bg-control-selected-bg text-fg',
+              selected && 'bg-control-selected-bg text-control-selected-fg',
             )}
           >
             <span className="min-w-0 flex-1 truncate text-left">{t(SCOPE_LABEL_KEY[scope] as MessageKey)}</span>

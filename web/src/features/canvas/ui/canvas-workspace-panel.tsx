@@ -82,8 +82,8 @@ export function CanvasWorkspacePanel(props: { onCreate?: (type: KnownNodeType) =
                   entry.disabled
                     ? 'text-muted'
                     : tab === entry.id
-                      ? 'bg-accent-soft text-accent'
-                      : 'text-muted hover:bg-line-subtle hover:text-fg',
+                      ? 'bg-canvas-toolbar-active-bg text-canvas-toolbar-active-fg'
+                      : 'text-muted hover:bg-canvas-toolbar-item-hover hover:text-fg',
                 )}
               >
                 <entry.icon size={16} aria-hidden />
@@ -96,7 +96,7 @@ export function CanvasWorkspacePanel(props: { onCreate?: (type: KnownNodeType) =
                 type="button"
                 aria-label={t('canvas.panel.expand')}
                 onClick={() => setCollapsed(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-line-subtle hover:text-fg"
+                className="flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-canvas-toolbar-item-hover hover:text-fg"
               >
                 <PanelLeftOpen size={16} aria-hidden />
               </button>
@@ -115,7 +115,7 @@ export function CanvasWorkspacePanel(props: { onCreate?: (type: KnownNodeType) =
                   type="button"
                   aria-label={t('canvas.create.menu')}
                   onClick={() => props.onCreate?.('text')}
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-line-subtle hover:text-fg"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-canvas-toolbar-item-hover hover:text-fg"
                 >
                   <Plus size={16} aria-hidden />
                 </button>
@@ -126,7 +126,7 @@ export function CanvasWorkspacePanel(props: { onCreate?: (type: KnownNodeType) =
                 type="button"
                 aria-label={t('canvas.panel.collapse')}
                 onClick={() => setCollapsed(true)}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-line-subtle hover:text-fg"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-canvas-toolbar-item-hover hover:text-fg"
               >
                 <PanelLeftClose size={16} aria-hidden />
               </button>
@@ -190,7 +190,7 @@ function NodeList(props: {
               onClick={() => props.onSelect(node.id)}
               className={cn(
                 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left',
-                active ? 'bg-accent-soft text-fg' : 'text-muted hover:bg-line-subtle hover:text-fg',
+                active ? 'bg-control-selected-bg text-control-selected-fg' : 'text-muted hover:bg-line-subtle hover:text-fg',
               )}
             >
               <span className="min-w-0 flex-1 truncate text-ui">

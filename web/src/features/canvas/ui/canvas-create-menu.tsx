@@ -32,7 +32,7 @@ export function CanvasCreateMenu(props: {
           align="start"
           side="top"
           sideOffset={6}
-          className="z-modal w-[420px] min-w-44 rounded-lg border border-line bg-raised p-1 text-ui shadow-lg"
+          className="z-modal w-[420px] min-w-44 rounded-lg border border-line bg-elevated p-1 text-ui shadow-lg"
         >
           <DropdownLabel>{t('canvas.create.node')}</DropdownLabel>
           {CREATABLE_NODE_TYPES.map((type) => {

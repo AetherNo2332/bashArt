@@ -327,7 +327,7 @@ func (s *S) History(ctx context.Context, ownerScope, canvasID string, cur api.Cu
 	if limit <= 0 {
 		return api.Page{}, fmt.Errorf("canvas/store: limit 必须为正，收到 %d", limit)
 	}
-	page := api.Page{}
+	page := api.Page{Items: []api.HistoryItem{}}
 	err = s.db.Atomic(ctx, func(q tx.Tx) error {
 		rows, err := q.Query(ctx, s.bind(revisionByKeySQL), ownerScope, canvasID)
 		if err != nil {
@@ -371,6 +371,9 @@ func (s *S) History(ctx context.Context, ownerScope, canvasID string, cur api.Cu
 				return fmt.Errorf("canvas/store: 回执 JSON 损坏: %w", err)
 			}
 			item.Ops = receipt.Changes
+			if item.Ops == nil {
+				item.Ops = []api.ChangeOp{}
+			}
 			items = append(items, item)
 		}
 		if err := rows.Err(); err != nil {
@@ -395,10 +398,10 @@ func (s *S) History(ctx context.Context, ownerScope, canvasID string, cur api.Cu
 
 const (
 	canvasRowSQL = `SELECT owner_scope, canvas_id, revision
-	FROM canvas_canvases WHERE owner_scope = ? AND canvas_id = ?`
+	FROM canvas_canvases WHERE owner_scope = ? AND canvas_id = ? AND deleted_at = ''`
 
 	revisionByKeySQL = `SELECT revision
-	FROM canvas_canvases WHERE owner_scope = ? AND canvas_id = ?`
+	FROM canvas_canvases WHERE owner_scope = ? AND canvas_id = ? AND deleted_at = ''`
 
 	nodesByCanvasSQL = `SELECT node_id, node_type, version, deleted
 	FROM canvas_nodes WHERE owner_scope = ? AND canvas_id = ?

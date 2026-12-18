@@ -88,14 +88,22 @@ export function undeclaredTokenRefs(source, declared) {
  * 会话态变量（见 docs/design/gen2/canvas-interaction-frame-and-scene-window-2026-12-16.md §4.3）。
  * 新增运行时变量必须在此登记；引用或 setProperty 写入未登记即红。
  */
-export const RUNTIME_STYLE_VARS = new Set(['--canvas-vp-scale', '--canvas-inv-scale'])
+export const RUNTIME_STYLE_VARS = new Set([
+  '--canvas-vp-scale',
+  '--canvas-inv-scale',
+  // 加载会话时钟（docs §10.1）：loader-clock 在 role=status 宿主上写 --loader-clock / --loader-elapsed；
+  // index.html 内联脚本写 --boot-signal-clock（同一条正则也会校验源码里的 var()/setProperty）。
+  '--loader-clock',
+  '--loader-elapsed',
+  '--boot-signal-clock',
+])
 
 /** G15b：`var(--vp-*)` 与 `setProperty('--vp-*')` 必须已在 RUNTIME_STYLE_VARS 登记。 */
 export function undeclaredRuntimeVars(source) {
   const problems = []
   const patterns = [
-    /var\(\s*(--(?:canvas-vp|canvas-inv|vp)-[a-z0-9-]+)/gi,
-    /setProperty\(\s*['"](--(?:canvas-vp|canvas-inv|vp)-[a-z0-9-]+)['"]/g,
+    /var\(\s*(--(?:canvas-vp|canvas-inv|vp)-[a-z0-9-]+|--(?:loader-clock|loader-elapsed|boot-signal-clock)[a-z0-9-]*)/gi,
+    /setProperty\(\s*['"](--(?:canvas-vp|canvas-inv|vp)-[a-z0-9-]+|--(?:loader-clock|loader-elapsed|boot-signal-clock)[a-z0-9-]*)['"]/g,
   ]
   for (const pattern of patterns) {
     for (const match of source.matchAll(pattern)) {

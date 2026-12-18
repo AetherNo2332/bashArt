@@ -26,6 +26,22 @@ export type FieldKind = 'string' | 'number' | 'bool' | 'enum' | 'json'
  */
 export type FieldControl = 'text' | 'longtext' | 'number' | 'select' | 'switch' | 'none'
 
+/** 参考/关联字段约束（来自生成物 v3 的 `ref` 块）。 */
+export interface FieldRefDeclaration {
+  /** 输入槽位（references）或归属关联（scopeId）。 */
+  kind: 'slot' | 'scope'
+  /** 仅 slot：槽位可接受的 Kind。 */
+  accept?: readonly string[]
+  /** 仅 slot：允许的 Source.Type。 */
+  sources?: readonly string[]
+  /** 仅 slot：允许的 Role（空串表示无角色）。 */
+  roles?: readonly string[]
+  /** 仅 slot：槽位数上限；0 = 不限。 */
+  max?: number
+  /** 仅 scope：归属目标必须是 frame / submap 容器。 */
+  containerTarget?: boolean
+}
+
 export interface FieldDeclaration {
   /** 扁平暴露 key，也是 Command.path 的唯一合法取值。 */
   key: string
@@ -41,9 +57,11 @@ export interface FieldDeclaration {
   required?: boolean
   readers: readonly Surface[]
   writers: readonly Surface[]
+  /** 参考/关联约束；普通值字段为 undefined。 */
+  ref?: FieldRefDeclaration
 }
 
-/** 生成物 v2 的形状（与后端 `node/declgen_test.go` 的 artifactDoc 对应）。 */
+/** 生成物 v3 的形状（与后端 `node/declgen_test.go` 的 artifactDoc 对应）。 */
 interface GeneratedField {
   key: string
   path: string
@@ -55,11 +73,14 @@ interface GeneratedField {
   required?: boolean
   readers: readonly Surface[]
   writers: readonly Surface[]
+  ref?: FieldRefDeclaration
 }
 
 interface GeneratedType {
   type: string
   container: boolean
+  /** 类型作为引用源能提供的槽位 Kind；未列出 = 不能被引用。 */
+  offers?: string
   fields: readonly GeneratedField[]
 }
 
@@ -75,6 +96,11 @@ const EMPTY_FIELDS: readonly FieldDeclaration[] = []
 /** 生成物 → 类型 → 字段表。只装真实声明过的类型。 */
 const DECLARED_TABLES: Record<string, readonly FieldDeclaration[]> = Object.fromEntries(
   GENERATED.types.map((entry) => [entry.type, entry.fields as readonly FieldDeclaration[]]),
+)
+
+/** 类型 → offers 声明（未登记为 undefined，调用方 fail-closed，不猜）。 */
+const OFFERS_BY_TYPE: Record<string, string> = Object.fromEntries(
+  GENERATED.types.map((entry) => [entry.type, entry.offers ?? '']),
 )
 
 /** 容器权威：来自后端 `containerTypes`，不再用"没有 scopeId"反推。 */
@@ -96,6 +122,31 @@ export function findDeclaration(type: NodeType, key: string): FieldDeclaration |
 
 export function isKnownField(type: NodeType, key: string): boolean {
   return findDeclaration(type, key) !== undefined
+}
+
+/**
+ * 取类型的输入槽位声明（references 字段的 ref 块）。
+ * 未声明 slot 字段 / 未知类型 → undefined，调用方按 fail-closed 处理。
+ */
+export function slotDeclarationFor(type: NodeType): FieldRefDeclaration | undefined {
+  return declarationsFor(type).find((field) => field.ref?.kind === 'slot')?.ref
+}
+
+/** 类型作为引用源能提供的槽位 Kind；未登记 → undefined（不猜）。 */
+export function offeredKindOfType(type: NodeType): string | undefined {
+  const kind = OFFERS_BY_TYPE[type]
+  return kind === '' ? undefined : kind
+}
+
+/**
+ * 目标类型是否接受某槽位 Kind。
+ * 未声明 slot 字段 → undefined；有声明且未限定 accept → true；限定后按词表判定。
+ */
+export function acceptsSlotKind(type: NodeType, kind: string): boolean | undefined {
+  const declaration = slotDeclarationFor(type)
+  if (!declaration) return undefined
+  if (!declaration.accept || declaration.accept.length === 0) return true
+  return declaration.accept.includes(kind)
 }
 
 /** 该操作面可写的扁平 key 清单（UI 候选枚举只从这里来）。 */

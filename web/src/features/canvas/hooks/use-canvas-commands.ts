@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react'
 import { mapTransportError } from '../api/http-transport'
 import {
+  addSlotCommand,
   CommandBuildError,
   createNodeCommand,
   createTextNodeCommand,
@@ -13,9 +14,10 @@ import {
   type NodePlacement,
   type TextNodePlacement,
 } from '../model/commands'
+import { offeredKindOfType } from '../model/field-declarations'
 import type { CanvasSessionPorts } from '../model/ports'
 import { useCanvasStore } from '../model/store'
-import type { Command, FieldValue, KnownNodeType } from '../model/types'
+import type { Command, FieldValue, KnownNodeType, Slot, SlotKind } from '../model/types'
 
 /**
  * 命令构造 + 提交。
@@ -164,6 +166,37 @@ export function useCanvasCommands(canvasId: string, ports: CanvasSessionPorts) {
     [context, guard, submit],
   )
 
+  /** 连线 = 写目标节点 references 槽位（预检由连接拖拽 hook 完成）。 */
+  const connectSlot = useCallback(
+    (sourceNodeId: string, targetNodeId: string): void => {
+      const state = useCanvasStore.getState()
+      const source = state.document.nodes[sourceNodeId]
+      const target = state.document.nodes[targetNodeId]
+      if (!source || !target) return
+      const kind = offeredKindOfType(source.type)
+      if (kind === undefined) return
+      const sourceTitle = source.fields['title'] ?? source.fields['content']
+      const slot: Slot = {
+        kind: kind as SlotKind,
+        label: typeof sourceTitle === 'string' ? sourceTitle : '',
+        role: '',
+        source: { type: 'node', nodeId: sourceNodeId },
+      }
+      const slotId = `slot:${context.clock.newOpId()}`
+      const command = guard(() => addSlotCommand(context, targetNodeId, slotId, slot, target.slots))
+      if (!command) return
+      useCanvasStore.getState().setDraft({
+        nodeId: targetNodeId,
+        path: 'references',
+        value: command.fieldWrites[0]?.value ?? null,
+        baseRevision: command.baseRevision,
+        committedOpId: command.opId,
+      })
+      void submit(command)
+    },
+    [context, guard, submit],
+  )
+
   const retryFailed = useCallback(
     (opId: string): void => {
       const command = useCanvasStore.getState().failedOps[opId]
@@ -183,8 +216,9 @@ export function useCanvasCommands(canvasId: string, ports: CanvasSessionPorts) {
       commitFields,
       clearField,
       deleteNodes,
+      connectSlot,
       retryFailed,
     }),
-    [submit, createNode, createTextNode, moveNodes, commitField, commitFields, clearField, deleteNodes, retryFailed],
+    [submit, createNode, createTextNode, moveNodes, commitField, commitFields, clearField, deleteNodes, connectSlot, retryFailed],
   )
 }
