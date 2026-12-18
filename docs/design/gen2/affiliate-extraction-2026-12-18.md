@@ -3,6 +3,16 @@
 分支 `feat/affiliate-extraction` · worktree `F:\Trae projects\bashArt-greenfield-wt-affiliate` · 基线 `ba2a32cd1`
 （主工作区 `F:\Trae projects\bashArt-greenfield` 未触碰；未 push、未合 main）
 
+> **合并后状态注记（2026-12-18）**：本文件是 affiliate 分支独立施工时的历史记录。合并后
+> `billing.TopupPaidEvent` / `billing.Module.CommissionForOrder` 已随 payment 能力包拆出而移除；
+> 返佣触发由 payment 回调成功后的 `CommissionSink` 经 assembly 适配到
+> `affiliate.Module.CommissionForOrder`（`CommissionRequest{ReferredUserID,OrderID,BaseMicrocredits}`），
+> billing 只保留 `CreditCommission` 入账合同。被删除的 `assembly/billing_backfill_test.go` 中
+> billing 自身 3 个 HTTP 测试已抢救到 `assembly/billing_wallet_surface_test.go`；payment 端到端佣金
+> 验证以重写后的 `TestAffiliate_PaymentCommissionEndToEnd` 为准（真实 payment + billing + affiliate）。
+> 合并后 i18n 生成数为 2203 keys × 2 locales（本文 §4 的 2204 为分支当时记录）。
+> 冲突处理、验证与主工作区落位见 `affiliate-payment-integration-2026-12-18.md`。
+
 ## 1. 范围与结论
 
 把 refer / 推广 从 `capability/billing`、`features/account`、`app/auth-scene`、`features/admin` 拆成独立能力包与独立前端域：

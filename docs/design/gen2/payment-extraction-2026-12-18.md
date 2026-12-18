@@ -3,6 +3,18 @@
 > 本文件是 payment 线拆出的施工记录与裁决。真相源仍为 `docs/design/gen2/` 定稿；
 > 本文件只记录本线范围、决策、表与迁移、ownership 变更、测试证据与遗留项。
 > 未改动公共台账与其他设计文件。
+>
+> **合并后状态注记（2026-12-18）**：本文件是 payment 分支独立施工时的历史记录，其中若干
+> 名称/归属已被随后与 `feat/affiliate-extraction` 的合并取代：
+> - 迁移 `00048_payment.sql` 合并后更名为 **`00048_payment.sql`**（`00046` 被主分支
+>   `00046_mail.sql` 占用，`00047` 为 `00047_affiliate.sql`）；
+> - 返佣（referral）规则、表与 HTTP 已归 `capability/affiliate`：`00005_billing.sql` 与
+>   `ownership.txt` 不再含 `referral_*`，billing 只保留账本/usage 订单/定价/退款/redeem；
+>   `billing.CommissionForOrder` 与 `billing.TopupPaid` 钩子已移除，佣金由 affiliate
+>   `CommissionForOrder` 承担，payment `CommissionSink` 在 assembly 适配到 affiliate；
+> - `assembly` 现同时接 mail/affiliate/payment，`payment` 仍不直接 import billing/affiliate；
+> - 本文 §5/§7/§8 的测试输出与 key 数（2204）为当时分支记录；合并后生成数为 2203 keys × 2 locales。
+> 合并冲突处理、最终验证与主工作区落位见 `affiliate-payment-integration-2026-12-18.md`。
 
 ## 1. 范围
 
@@ -18,7 +30,8 @@
 - pricing 报价规则
 - refund 自动补偿
 - redeem 兑换码（`redeem_batches`、`redeem_codes`）
-- referral 返佣资料与佣金行（`referral_profiles`、`referral_bindings`、`referral_commissions`）
+- ~~referral 返佣资料与佣金行（`referral_profiles`、`referral_bindings`、`referral_commissions`）~~
+  （payment 线独立施工时的临时归属；合并后已迁至 `capability/affiliate` / `00047_affiliate.sql`）
 
 **payment 拥有**
 
@@ -77,6 +90,10 @@ payment 内部不再直挂 referral adapter。改为经注入的 `CommissionSink
 - payment 分支**不 import** 尚不存在的 affiliate 包（该线在另一 worktree 并行施工）。
 - 现有 referral 代码不在本线搬迁；本线只切断 payment→referral 的直接依赖并改走端口/事件。
 
+（合并后实际接线：`CommissionSink` 由 assembly 适配到 `affiliate.Module.CommissionForOrder`；
+`CommissionRequest` 精简为 `ReferredUserID` / `OrderID` / `BaseMicrocredits`；billing 旧 referral
+路径与 `TopupPaid` 端口已删除。）
+
 ### 2.3 api.Shop 混轴拆分
 
 原 billing `api.Shop` 同时混了兑换码（wallet 留用）与充值商品（payment 用）。拆包后：
@@ -116,11 +133,11 @@ payment 内部不再直挂 referral adapter。改为经注入的 `CommissionSink
 ### 3.2 调整 / 删除的迁移
 
 - `00005_billing.sql`：移除支付五表与两张死表，仅保留 billing 账本、usage 订单、
-  redeem、referral 表及其索引。
+  redeem 表及其索引（合并 affiliate 后 `referral_*` 三表也已移出至 `00047_affiliate.sql`）。
 - `00011_billing.sql`：已删除。其 `payment_orders` / `payment_notifications` /
-  `topup_products` 的列变更已折叠进 `00046_payment.sql`。
+  `topup_products` 的列变更已折叠进 `00048_payment.sql`。
 - `00014_billing.sql`：已删除。其 `payment_notifications.provider_order_id` 列已折叠进
-  `00046_payment.sql`。
+  `00048_payment.sql`。
 - 无跨域 `REFERENCES` / `FOREIGN KEY`（G6 复核 0 findings）。
 
 ### 3.3 死表核实证据
@@ -148,9 +165,9 @@ payment 内部不再直挂 referral adapter。改为经注入的 `CommissionSink
 | `model_pricings` | billing | （删除） |
 | `payment_provider_configs` | billing | （删除） |
 
-billing 表保持 `credit_accounts` / `credit_ledger_entries` / `billing_orders` /
-`redeem_batches` / `redeem_codes` / `referral_profiles` / `referral_bindings` /
-`referral_commissions`。
+billing 表在合并后保持 `credit_accounts` / `credit_ledger_entries` / `billing_orders` /
+`redeem_batches` / `redeem_codes`（`referral_*` 三表已归 `affiliate`，见顶部注记与
+`affiliate-payment-integration-2026-12-18.md`）。
 
 `migrations_test.go` 的建表清单同步：移除两张死表，保留支付五表。
 
@@ -408,4 +425,4 @@ Create 预留库存幂等、Advance 关单退库存与非法转换、Expired/Act
 | `bun run build` | 成功（✓ built in 2.50s）；`dist/` 已清理，不入库；`node_modules` 不入库 |
 
 - 已知基线问题（未在本线处理，如实登记）：Windows 本机 `bun run i18n:check` 因 worktree 签出 CRLF 与 LF 生成物逐字节漂移而失败（`2d93a2636` 基线即存在；`bun run i18n:gen` 后一致 2204 keys × 2 locales，未纳入提交）；全量 web 单测唯一失败同为该 i18n 逐字节检查；`modules/canvas/node` 声明生成物与 `cmd/export-agent-tool-schema` 的 `TOOL_SCHEMA.json` 过期、pg_live 基线既有 `notifyGateway` 未定义（B 线已随迁移重建夹具，当前 `-tags pg_live` 编译通过）。
-- 仍未完成 / 下一步：真实 PG live 用例执行（需 PG 环境）；admin 导出动作 UI 触发点与 payment 真实列表读端点（需后端先扩合同）；路由 `/payment/...` 迁移（待消费面确定）；i18n 行尾基线问题；payment 分支与 affiliate 分支若未来合并需处理 `00005_billing.sql`/`ownership.txt`/`migrations_test.go` 冲突（当前两线独立，不合并）。
+- 仍未完成 / 下一步：真实 PG live 用例执行（需 PG 环境）；admin 导出动作 UI 触发点与 payment 真实列表读端点（需后端先扩合同）；路由 `/payment/...` 迁移（待消费面确定）；i18n 行尾基线问题；payment 分支与 affiliate 分支已于 2026-12-18 合入 `feat/canvas-greenfield-capability-wiring`（合并后 commit `50f4384ef`，冲突处理与验证见 `affiliate-payment-integration-2026-12-18.md`）。
