@@ -39,19 +39,13 @@ type memory struct {
 	entries  map[string][]api.LedgerEntry
 	orders   map[string]api.Order
 	orderKey map[string]string
-	products map[string]api.Product
 	batches  map[string]api.RedeemBatch
 	codes    map[string]codeRow
-	payments map[string]api.PaymentOrder
-	payKey   map[string]string
-	notify   map[string]notificationRow
 	backoff  map[string]backoffRow
 	profiles map[string]profileRow
 	bindings map[string]string
 	commits  map[string]api.CommissionRequest
-	runs     []api.ReconcileReport
 	facts    map[string]api.Incident
-	settle   []api.PaymentOrder
 	audit    *auditRecorder
 }
 
@@ -128,13 +122,6 @@ type backoffRow struct {
 	attempt int
 }
 
-// notificationRow is one payment_notifications inbox row of the in-memory
-// implementation: the replayable notification plus its inbox status.
-type notificationRow struct {
-	notification api.Notification
-	status       string
-}
-
 // newMemory seeds one fake with a fixed clock and a deterministic id source.
 func newMemory() *memory {
 	return &memory{
@@ -144,12 +131,8 @@ func newMemory() *memory {
 		entries:  map[string][]api.LedgerEntry{},
 		orders:   map[string]api.Order{},
 		orderKey: map[string]string{},
-		products: map[string]api.Product{},
 		batches:  map[string]api.RedeemBatch{},
 		codes:    map[string]codeRow{},
-		payments: map[string]api.PaymentOrder{},
-		payKey:   map[string]string{},
-		notify:   map[string]notificationRow{},
 		backoff:  map[string]backoffRow{},
 		profiles: map[string]profileRow{},
 		bindings: map[string]string{},
@@ -166,14 +149,11 @@ func (m *memory) deps() api.Deps {
 		Patrol:     m,
 		Backoff:    m,
 		Shop:       m,
-		Payments:   m,
-		Gateway:    m,
 		Profiles:   m,
 		Now:        func() time.Time { return m.now },
 		NewID:      m.newID,
 		Thresholds: func(string) api.Thresholds { return api.Thresholds{} },
 		Facts:      func(_ context.Context, ids []string) ([]api.Incident, error) { return m.incidents(ids), nil },
-		Provider:   "contract",
 		Audit:      m.audit,
 	}
 }
@@ -493,32 +473,6 @@ func (m *memory) ScanCreatedBefore(_ context.Context, statuses []string, beforeC
 	}
 	return out, nil
 }
-
-func (m *memory) ActivePayments(_ context.Context, userID string) (int64, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var total int64
-	for _, order := range m.payments {
-		if order.UserID == userID && order.Status == "pending" {
-			total++
-		}
-	}
-	return total, nil
-}
-
-func (m *memory) RecordReconciliation(_ context.Context, report api.ReconcileReport) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for i := range m.runs {
-		if m.runs[i].Day == report.Day {
-			m.runs[i] = report
-			return nil
-		}
-	}
-	m.runs = append(m.runs, report)
-	return nil
-}
-
 // ---- api.Backoff ----
 
 func (m *memory) Load(_ context.Context, key string) (time.Time, int, bool, error) {
@@ -587,245 +541,6 @@ func (m *memory) ClaimCode(_ context.Context, code, userID string, at time.Time)
 	m.codes[code] = row
 	return bigOf(row.amount), nil
 }
-
-func (m *memory) Product(_ context.Context, productID string) (api.Product, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.products[productID], nil
-}
-
-// ---- api.Payments ----
-
-func (m *memory) Create(_ context.Context, order api.PaymentOrder) (api.PaymentOrder, bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	key := order.UserID + "\x00" + order.IdempotencyKey
-	if existingID, ok := m.payKey[key]; ok {
-		return m.payments[existingID], false, nil
-	}
-	product, ok := m.products[order.ProductID]
-	if !ok {
-		return api.PaymentOrder{}, false, api.ErrNotFound
-	}
-	if product.Stock <= 0 {
-		return api.PaymentOrder{}, false, api.ErrLimitExceeded
-	}
-	product.Stock--
-	m.products[order.ProductID] = product
-	order.StockReserved = true
-	m.payKey[key] = order.ID
-	m.payments[order.ID] = order
-	return order, true, nil
-}
-
-func (m *memory) Find(_ context.Context, provider, providerOrderID string) (api.PaymentOrder, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, order := range m.payments {
-		if order.Provider == provider && order.ProviderOrderID == providerOrderID {
-			return order, nil
-		}
-	}
-	return api.PaymentOrder{}, nil
-}
-
-func (m *memory) Advance(_ context.Context, order api.PaymentOrder, expectedStatus string) (api.PaymentOrder, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	current, ok := m.payments[order.ID]
-	if !ok {
-		return api.PaymentOrder{}, api.ErrNotFound
-	}
-	if current.Status != expectedStatus {
-		return api.PaymentOrder{}, api.ErrIllegalTransition
-	}
-	if current.StockReserved && !order.StockReserved {
-		product := m.products[current.ProductID]
-		product.Stock++
-		m.products[current.ProductID] = product
-	}
-	m.payments[order.ID] = order
-	return order, nil
-}
-
-func (m *memory) CommitPaid(_ context.Context, order api.PaymentOrder, expectedStatus string, entry api.LedgerEntry) (api.PaymentOrder, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	current, ok := m.payments[order.ID]
-	if !ok {
-		return api.PaymentOrder{}, api.ErrNotFound
-	}
-	if current.Status != expectedStatus {
-		return api.PaymentOrder{}, api.ErrIllegalTransition
-	}
-	if order.TradeNo != "" {
-		for id, other := range m.payments {
-			if id != order.ID && other.Provider == order.Provider && other.TradeNo == order.TradeNo {
-				return api.PaymentOrder{}, api.ErrInvalidRequest
-			}
-		}
-	}
-	if _, applied, err := m.applyLocked(entry, entry.AvailableDeltaMicrocredits, entry.ReservedDeltaMicrocredits); err != nil {
-		return api.PaymentOrder{}, err
-	} else if !applied {
-		return api.PaymentOrder{}, api.ErrInvalidRequest
-	}
-	m.payments[order.ID] = order
-	return order, nil
-}
-
-func (m *memory) PaidOn(_ context.Context, day string) ([]api.PaymentOrder, error) {
-	start, err := time.Parse("2006-01-02", day)
-	if err != nil {
-		return nil, err
-	}
-	end := start.AddDate(0, 0, 1)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []api.PaymentOrder
-	for _, order := range m.payments {
-		if order.Status != "paid" {
-			continue
-		}
-		if order.UpdatedAt.Before(start) || !order.UpdatedAt.Before(end) {
-			continue
-		}
-		out = append(out, order)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
-}
-
-func (m *memory) Expired(_ context.Context, before time.Time, limit int) ([]api.PaymentOrder, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []api.PaymentOrder
-	for _, order := range m.payments {
-		if order.Status == "pending" && !order.CreatedAt.After(before) {
-			out = append(out, order)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
-			return out[i].ID < out[j].ID
-		}
-		return out[i].CreatedAt.Before(out[j].CreatedAt)
-	})
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
-}
-
-func (m *memory) NotificationAttempts(_ context.Context, provider, eventID string) (int, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	row, ok := m.notify[provider+"\x00"+eventID]
-	if !ok {
-		return 0, nil
-	}
-	return row.notification.Attempts, nil
-}
-
-func (m *memory) RecordNotificationFailure(_ context.Context, _ string, notification api.Notification, attempts int, nextAttemptAt time.Time, lastError string, at time.Time) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if notification.Provider == "" || notification.EventID == "" {
-		return errors.New("contracttest: notification provider and event id are required")
-	}
-	key := notification.Provider + "\x00" + notification.EventID
-	row, ok := m.notify[key]
-	if !ok {
-		row = notificationRow{notification: api.Notification{
-			Provider: notification.Provider, EventID: notification.EventID, ReceivedAt: at,
-		}}
-	}
-	row.status = "failed"
-	if nextAttemptAt.IsZero() {
-		row.status = "exhausted"
-	}
-	row.notification.Provider = notification.Provider
-	row.notification.EventID = notification.EventID
-	row.notification.ProviderOrderID = notification.ProviderOrderID
-	row.notification.Signature = notification.Signature
-	row.notification.Raw = append([]byte(nil), notification.Raw...)
-	row.notification.Attempts = attempts
-	row.notification.NextAttemptAt = nextAttemptAt
-	row.notification.LastError = lastError
-	m.notify[key] = row
-	return nil
-}
-
-func (m *memory) DueNotifications(_ context.Context, now time.Time, limit int) ([]api.Notification, error) {
-	if limit <= 0 {
-		limit = 32
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var due []api.Notification
-	for _, row := range m.notify {
-		if row.status != "failed" || row.notification.NextAttemptAt.IsZero() || row.notification.NextAttemptAt.After(now) {
-			continue
-		}
-		due = append(due, row.notification)
-	}
-	sort.Slice(due, func(i, j int) bool {
-		if due[i].NextAttemptAt.Equal(due[j].NextAttemptAt) {
-			if due[i].Provider != due[j].Provider {
-				return due[i].Provider < due[j].Provider
-			}
-			return due[i].EventID < due[j].EventID
-		}
-		return due[i].NextAttemptAt.Before(due[j].NextAttemptAt)
-	})
-	if len(due) > limit {
-		due = due[:limit]
-	}
-	return due, nil
-}
-
-func (m *memory) MarkNotificationProcessed(_ context.Context, provider, eventID string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	key := provider + "\x00" + eventID
-	row, ok := m.notify[key]
-	if !ok {
-		return nil
-	}
-	row.status = "processed"
-	row.notification.NextAttemptAt = time.Time{}
-	row.notification.LastError = ""
-	m.notify[key] = row
-	return nil
-}
-
-// ---- api.Gateway ----
-
-func (m *memory) Open(_ context.Context, order api.PaymentOrder) (string, string, error) {
-	return "provider-" + order.ID, "https://pay.example/" + order.ID, nil
-}
-
-func (m *memory) Parse(_ context.Context, notification api.Notification) (api.Notification, error) {
-	if strings.HasPrefix(notification.Signature, "bad") {
-		return api.Notification{}, api.ErrSignatureInvalid
-	}
-	notification.Provider = "contract"
-	notification.EventID = "event-" + notification.ProviderOrderID
-	notification.Status = "paid"
-	if strings.Contains(string(notification.Raw), "close") {
-		notification.Status = "closed"
-	}
-	return notification, nil
-}
-
-func (m *memory) Settlements(_ context.Context, _ string) ([]api.PaymentOrder, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]api.PaymentOrder, len(m.settle))
-	copy(out, m.settle)
-	return out, nil
-}
-
 // ---- api.Profiles ----
 
 func (m *memory) Lookup(_ context.Context, code string) (string, int64, error) {
@@ -922,7 +637,6 @@ type bundle struct {
 	quoter api.Quoter
 	orders api.OrderManager
 	wallet api.Wallet
-	pay    api.Pay
 }
 
 // Run exercises every contract with one positive and one decisive negative case.
@@ -949,11 +663,7 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.Wallet", built)
 		}
-		pay, ok := asAny.(api.Pay)
-		if !ok {
-			t.Fatalf("%T does not implement api.Pay", built)
-		}
-		return &bundle{fake: fake, quoter: quoter, orders: orders, wallet: wallet, pay: pay}
+		return &bundle{fake: fake, quoter: quoter, orders: orders, wallet: wallet}
 	}
 	ctx := context.Background()
 
@@ -1533,125 +1243,6 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 			t.Fatal("the same code was redeemed twice")
 		}
 	})
-
-	t.Run("payment_topup_credits_once", func(t *testing.T) {
-		b := setup(t)
-		b.fake.products["p1"] = api.Product{ID: "p1", Name: "starter", PriceCents: 1000, Currency: "CNY", Stock: 2, Active: true, Microcredits: bigOf(500)}
-		order, err := b.pay.CreateOrder(ctx, "u1", "p1", "pay-1")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		if order.ProviderOrderID == "" {
-			t.Fatalf("provider order id missing: %+v", order)
-		}
-		notification := api.Notification{
-			ProviderOrderID: order.ProviderOrderID,
-			TradeNo:         "trade-1",
-			PaidCents:       order.AmountCents,
-			Currency:        order.Currency,
-			Signature:       "good",
-			Raw:             []byte("{}"),
-		}
-		if _, err := b.pay.HandleNotify(ctx, notification); err != nil {
-			t.Fatalf("notify: %v", err)
-		}
-		if _, err := b.pay.HandleNotify(ctx, notification); err != nil {
-			t.Fatalf("notify replay: %v", err)
-		}
-		account, _ := b.wallet.Account(ctx, "u1")
-		if account.AvailableMicrocredits.Int64() != 500 {
-			t.Fatalf("credited = %s, want 500", account.AvailableMicrocredits.String())
-		}
-		entries, _, _ := b.wallet.Ledger(ctx, "u1", "payment_topup", 10, 0)
-		if len(entries) != 1 {
-			t.Fatalf("payment_topup rows = %d", len(entries))
-		}
-	})
-
-	t.Run("payment_credits_referral_commission_once", func(t *testing.T) {
-		b := setup(t)
-		b.fake.products["p1"] = api.Product{ID: "p1", Name: "starter", PriceCents: 1000, Currency: "CNY", Stock: 2, Active: true, Microcredits: bigOf(500)}
-		b.fake.profiles["promo"] = profileRow{userID: "referrer", bps: 1500}
-		if _, err := b.wallet.BindReferral(ctx, " PROMO ", "u1"); err != nil {
-			t.Fatalf("bind: %v", err)
-		}
-		if _, err := b.wallet.BindReferral(ctx, "promo", "u1"); err != nil {
-			t.Fatalf("same-binding replay: %v", err)
-		}
-		if _, err := b.wallet.BindReferral(ctx, "promo", "referrer"); !errors.Is(err, api.ErrInvalidRequest) {
-			t.Fatalf("self-bind: want ErrInvalidRequest, got %v", err)
-		}
-		order, err := b.pay.CreateOrder(ctx, "u1", "p1", "pay-ref")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		notification := api.Notification{
-			ProviderOrderID: order.ProviderOrderID,
-			TradeNo:         "trade-ref",
-			PaidCents:       order.AmountCents,
-			Currency:        order.Currency,
-			Signature:       "good",
-			Raw:             []byte("{}"),
-		}
-		if _, err := b.pay.HandleNotify(ctx, notification); err != nil {
-			t.Fatalf("notify: %v", err)
-		}
-		if _, err := b.pay.HandleNotify(ctx, notification); err != nil {
-			t.Fatalf("notify replay: %v", err)
-		}
-		account, err := b.wallet.Account(ctx, "referrer")
-		if err != nil {
-			t.Fatalf("referrer account: %v", err)
-		}
-		if account.AvailableMicrocredits.Int64() != 75 {
-			t.Fatalf("referrer commission = %s, want 75", account.AvailableMicrocredits.String())
-		}
-		commissions, _, err := b.wallet.Ledger(ctx, "referrer", "referral_commission", 10, 0)
-		if err != nil || len(commissions) != 1 {
-			t.Fatalf("referral_commission rows = %d, err %v", len(commissions), err)
-		}
-	})
-
-	t.Run("closing_an_unpaid_order_returns_its_stock", func(t *testing.T) {
-		b := setup(t)
-		b.fake.products["p1"] = api.Product{ID: "p1", PriceCents: 100, Stock: 3, Active: true, Microcredits: bigOf(50)}
-		order, err := b.pay.CreateOrder(ctx, "u1", "p1", "pay-close")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		if b.fake.products["p1"].Stock != 2 {
-			t.Fatalf("stock after create = %d", b.fake.products["p1"].Stock)
-		}
-		if _, err := b.pay.HandleNotify(ctx, api.Notification{ProviderOrderID: order.ProviderOrderID, Signature: "good", Raw: []byte("close")}); err != nil {
-			t.Fatalf("notify: %v", err)
-		}
-		if b.fake.products["p1"].Stock != 3 {
-			t.Fatalf("stock after close = %d, want 3", b.fake.products["p1"].Stock)
-		}
-	})
-
-	t.Run("reconciliation_export_neutralizes_formulas", func(t *testing.T) {
-		b := setup(t)
-		b.fake.settle = []api.PaymentOrder{{ProviderOrderID: "=HYPERLINK(\"http://evil\")", AmountCents: 100, Status: "paid"}}
-		report, err := b.pay.Reconcile(ctx, "2026-12-13")
-		if err != nil {
-			t.Fatalf("reconcile: %v", err)
-		}
-		if report.Checked != 1 || report.Mismatched != 1 {
-			t.Fatalf("report = %+v", report)
-		}
-		csvBody, err := b.pay.ExportCSV(ctx, "2026-12-13")
-		if err != nil {
-			t.Fatalf("export: %v", err)
-		}
-		if !strings.Contains(string(csvBody), "'=HYPERLINK") {
-			t.Fatalf("csv formula not neutralized: %s", csvBody)
-		}
-		if !strings.HasPrefix(string(csvBody), "day,kind,payment_order_id,detail") {
-			t.Fatalf("csv header missing: %s", csvBody)
-		}
-	})
-
 	t.Run("ledger_page_is_bounded", func(t *testing.T) {
 		b := setup(t)
 		if _, _, err := b.wallet.Ledger(ctx, "u1", "", 101, 0); !errors.Is(err, api.ErrLimitExceeded) {
@@ -1669,10 +1260,8 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		// deliberate change to the frozen interface shape (8 -> 12), not a
 		// drift: adding a top-level type or interface is still forbidden by the
 		// api export budget.
-		want := map[string]int{"Quoter": 1, "OrderManager": 12, "Wallet": 6, "Pay": 4}
+		want := map[string]int{"Quoter": 1, "OrderManager": 12, "Wallet": 6}
 		for name, methods := range want {
-			iface := reflect.TypeOf((*any)(nil)).Elem()
-			_ = iface
 			var got int
 			switch name {
 			case "Quoter":
@@ -1681,8 +1270,6 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 				got = reflect.TypeOf((*api.OrderManager)(nil)).Elem().NumMethod()
 			case "Wallet":
 				got = reflect.TypeOf((*api.Wallet)(nil)).Elem().NumMethod()
-			case "Pay":
-				got = reflect.TypeOf((*api.Pay)(nil)).Elem().NumMethod()
 			}
 			if got != methods {
 				t.Fatalf("%s has %d methods, want %d", name, got, methods)

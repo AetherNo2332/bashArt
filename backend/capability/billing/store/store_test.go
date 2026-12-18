@@ -378,48 +378,6 @@ func TestClaimCode_DistinguishesMissingFromRedeemed(t *testing.T) {
 }
 
 // TestAdvance_LocksThePaymentOrderRowOnlyOnPostgres is the second critical read:
-// the payment order is locked on Postgres before the conditional write and the
-// stock release, and SQLite never sees the clause.
-func TestAdvance_LocksThePaymentOrderRowOnlyOnPostgres(t *testing.T) {
-	for _, tc := range []struct {
-		dialect Dialect
-		want    bool
-	}{
-		{Postgres, true},
-		{SQLite, false},
-	} {
-		t.Run(string(tc.dialect), func(t *testing.T) {
-			db := &fakeDB{}
-			db.queryRes = []func() (Rows, error){
-				func() (Rows, error) {
-					return &fakeRows{data: [][]any{{
-						"p1", "u1", "prod", "testpay", "", int64(1000), "CNY", "pending",
-						int64(0), true, "k1", "2026-12-14T12:00:00Z", "2026-12-14T12:00:00Z",
-						"", int64(0), "",
-					}}}, nil
-				},
-			}
-			inner, err := New(Deps{DB: db, Dialect: tc.dialect, Now: fixedClock})
-			if err != nil {
-				t.Fatalf("new: %v", err)
-			}
-			stored, err := inner.Advance(context.Background(), api.PaymentOrder{
-				ID: "p1", Status: "paid", StockReserved: true, UpdatedAt: fixedAt,
-			}, "pending")
-			if err != nil {
-				t.Fatalf("advance: %v", err)
-			}
-			if stored.Status != "paid" {
-				t.Fatalf("stored = %+v", stored)
-			}
-			locked := strings.Contains(db.queryOut[0], "FOR UPDATE")
-			if locked != tc.want {
-				t.Fatalf("dialect %s rendered FOR UPDATE = %v, want %v (%s)", tc.dialect, locked, tc.want, db.queryOut[0])
-			}
-		})
-	}
-}
-
 // TestRecord_StampsTheInjectedClock keeps the commission row deterministic.
 func TestRecord_StampsTheInjectedClock(t *testing.T) {
 	inner, db := newStore(t)
@@ -441,92 +399,6 @@ func TestRecord_StampsTheInjectedClock(t *testing.T) {
 	}
 }
 
-// TestRecordReconciliation_StampsEveryRowWithTheInjectedClock pins the run
-// header and every item to the same injected instant.
-func TestRecordReconciliation_StampsEveryRowWithTheInjectedClock(t *testing.T) {
-	inner, db := newStore(t)
-	if err := inner.RecordReconciliation(context.Background(), api.ReconcileReport{
-		Day: "2026-12-14", RunID: "run-1", Checked: 3, Mismatched: 2,
-		Items: []string{"missing_order||ref-1", "amount_mismatch|p1|local 100 provider 200"},
-	}); err != nil {
-		t.Fatalf("record: %v", err)
-	}
-	if len(db.execArgs) != 4 {
-		t.Fatalf("execs = %d, want delete + run + 2 items", len(db.execArgs))
-	}
-	if !strings.Contains(db.execs[0], "DELETE FROM payment_reconciliation_items") {
-		t.Fatalf("first statement = %s, want the old-day item delete", db.execs[0])
-	}
-	for i := 1; i < len(db.execArgs); i++ {
-		if got := db.execArgs[i][len(db.execArgs[i])-1]; got != "2026-12-14T12:00:00Z" {
-			t.Fatalf("statement %d created_at = %v, want the injected clock", i, got)
-		}
-	}
-	if db.execArgs[2][0] != "run-1-0" || db.execArgs[3][0] != "run-1-1" {
-		t.Fatalf("item ids = %v/%v", db.execArgs[2][0], db.execArgs[3][0])
-	}
-	if db.execArgs[2][2] != "" || db.execArgs[3][2] != "p1" {
-		t.Fatalf("item payment order ids = %v/%v", db.execArgs[2][2], db.execArgs[3][2])
-	}
-	if db.execArgs[2][3] != "missing_order" || db.execArgs[3][3] != "amount_mismatch" {
-		t.Fatalf("item kinds = %v/%v", db.execArgs[2][3], db.execArgs[3][3])
-	}
-}
-
-// TestCreate_RefusesAProductWithoutStock keeps the stock reserve.
-func TestCreate_RefusesAProductWithoutStock(t *testing.T) {
-	inner, db := newStore(t)
-	db.execOut = []int64{1, 0}
-	err := error(nil)
-	_, _, err = inner.Create(context.Background(), api.PaymentOrder{
-		ID: "p1", UserID: "u1", ProductID: "prod", Provider: "testpay", IdempotencyKey: "k",
-	})
-	if !errors.Is(err, api.ErrLimitExceeded) {
-		t.Fatalf("want ErrLimitExceeded, got %v", err)
-	}
-}
-
-// TestCreate_LocksTheProductRowBeforeCounting pins the I-2 fix at the SQL
-// shape: Create takes the topup_products row lock (SELECT ... FOR UPDATE on
-// Postgres; no FOR UPDATE on SQLite) before it inserts the payment order, so
-// the per-user limit subquery runs only after a competing transaction for the
-// same product has committed.
-func TestCreate_LocksTheProductRowBeforeCounting(t *testing.T) {
-	for _, tc := range []struct {
-		dialect  Dialect
-		wantLock bool
-	}{
-		{Postgres, true},
-		{SQLite, false},
-	} {
-		t.Run(string(tc.dialect), func(t *testing.T) {
-			db := &fakeDB{execOut: []int64{1, 1}}
-			inner, err := New(Deps{DB: db, Dialect: tc.dialect, Now: fixedClock})
-			if err != nil {
-				t.Fatalf("new: %v", err)
-			}
-			_, created, err := inner.Create(context.Background(), api.PaymentOrder{
-				ID: "p1", UserID: "u1", ProductID: "prod", Provider: "testpay",
-				IdempotencyKey: "k1", CreatedAt: fixedAt, UpdatedAt: fixedAt,
-			})
-			if err != nil || !created {
-				t.Fatalf("create: created=%v err=%v", created, err)
-			}
-			if len(db.queryOut) != 1 || !strings.Contains(db.queryOut[0], "FROM topup_products WHERE id =") {
-				t.Fatalf("product lock query missing: %v", db.queryOut)
-			}
-			if got := strings.Contains(db.queryOut[0], "FOR UPDATE"); got != tc.wantLock {
-				t.Fatalf("product lock FOR UPDATE = %v, want %v (%s)", got, tc.wantLock, db.queryOut[0])
-			}
-			if len(db.execs) != 2 ||
-				!strings.Contains(db.execs[0], "INSERT INTO payment_orders") ||
-				!strings.Contains(db.execs[1], "UPDATE topup_products") {
-				t.Fatalf("exec order = %v, want INSERT payment_orders then UPDATE topup_products", db.execs)
-			}
-		})
-	}
-}
-
 // TestScan_UsesStatusesAndCutoff pins the patrol query shape.
 func TestScan_UsesStatusesAndCutoff(t *testing.T) {
 	inner, db := newStore(t)
@@ -544,9 +416,6 @@ func TestScan_UsesStatusesAndCutoff(t *testing.T) {
 func TestStoreErrors_ArePropagated(t *testing.T) {
 	inner, db := newStore(t)
 	db.queryErr = errors.New("connection reset")
-	if _, err := inner.ActivePayments(context.Background(), "u1"); err == nil {
-		t.Fatal("query failure swallowed")
-	}
 	if _, _, err := inner.Apply(context.Background(), api.LedgerEntry{ReferenceKey: "k"}, bigOf(0), bigOf(0)); err == nil {
 		t.Fatal("apply failure swallowed")
 	}

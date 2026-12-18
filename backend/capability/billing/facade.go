@@ -1,7 +1,7 @@
-// Package billing is the credit and payment capability: one quote formula, one
-// credit ledger, one order state machine, one refund rule and one payment
-// accounting path. The domain root is a thin aggregate; the invariants live in
-// the flat subpackages.
+// Package billing is the credit capability: one quote formula, one credit
+// ledger, one order state machine and one refund rule. The top-up checkout,
+// callback accounting and reconciliation belong to capability/payment. The
+// domain root is a thin aggregate; the invariants live in the flat subpackages.
 package billing
 
 import "bashart/backend/capability/billing/api"
@@ -11,7 +11,6 @@ type (
 	Quoter       = api.Quoter
 	OrderManager = api.OrderManager
 	Wallet       = api.Wallet
-	Pay          = api.Pay
 
 	Quote        = api.Quote
 	QuoteLine    = api.QuoteLine

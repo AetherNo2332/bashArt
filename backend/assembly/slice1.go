@@ -38,6 +38,10 @@ import (
 	identitysession "bashart/backend/capability/identity/session"
 	identitystore "bashart/backend/capability/identity/store"
 	identitysurface "bashart/backend/capability/identity/surface/http"
+	"bashart/backend/capability/payment"
+	paymentapi "bashart/backend/capability/payment/api"
+	paymentstore "bashart/backend/capability/payment/store"
+	paymentsurface "bashart/backend/capability/payment/surface/http"
 	"bashart/backend/capability/policysettings"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	policystore "bashart/backend/capability/policysettings/store"
@@ -132,6 +136,7 @@ type Slice1 struct {
 	Assets   *assets.Module
 	Identity *identity.Module
 	Billing  *billing.Module
+	Payment  *payment.Module
 	Canvas   *canvas.Module
 	Routes   *http.ServeMux
 }
@@ -208,6 +213,16 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	}
 	out.Billing = billingModule
 	out.Routes.Handle("/billing/", billingHandler)
+
+	paymentModule, paymentHandler, err := wirePayment(deps, dialect, now, newID, identityModule, billingModule)
+	if err != nil {
+		return nil, err
+	}
+	out.Payment = paymentModule
+	// The provider callback and reconciliation export keep their legacy wire
+	// paths; exact patterns take precedence over the billing prefix mux.
+	out.Routes.Handle("/billing/pay/notify", paymentHandler)
+	out.Routes.Handle("/billing/recon/export", paymentHandler)
 
 	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, dialect, now, newID, policyModule, identityModule, auditModule)
 	if err != nil {
@@ -544,15 +559,12 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 		Patrol:     store,
 		Backoff:    billingBackoff{kv: deps.KV, now: now},
 		Shop:       store,
-		Payments:   store,
-		Gateway:    noGateway{},
 		Profiles:   store,
 		Audit:      audit,
 		Now:        now,
 		NewID:      newID,
 		Thresholds: billingThresholds(policy, deps.Billing.Thresholds),
 		Facts:      facts,
-		Provider:   deps.Billing.Provider,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.billing", "billing module wiring failed", err)
@@ -561,7 +573,6 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 	handler, err := billingsurface.New(billingsurface.Deps{
 		Wallet: module,
 		Orders: module,
-		Pay:    module,
 		UserID: sessionUserID(auth),
 		AdminActor: func(r *http.Request) (string, error) {
 			return authorizeAdmin(r.Context(), r)
@@ -569,6 +580,47 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.billing.surface", "billing http wiring failed", err)
+	}
+	return module, handler, nil
+}
+
+// wirePayment adapts the payment store, the fail-closed provider gateway and the
+// callback/reconciliation HTTP surface. The ledger landing and the referral
+// commission reach billing through injected narrow adapters: payment never
+// imports the billing implementation, and the future affiliate capability only
+// replaces the commission adapter, not the payment port.
+func wirePayment(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), auth *identity.Module, billingModule *billing.Module) (*payment.Module, http.Handler, error) {
+	store, err := paymentstore.New(paymentstore.Deps{
+		DB:       paymentstore.WrapSQL(deps.DB),
+		Dialect:  paymentstore.Dialect(dialect),
+		Now:      now,
+		Location: deps.Billing.Location,
+	})
+	if err != nil {
+		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.payment.store", "payment store wiring failed", err)
+	}
+	module, err := payment.New(paymentapi.Deps{
+		Payments:    store,
+		Shop:        store,
+		Gateway:     paymentGateway{provider: deps.Billing.Provider},
+		Patrol:      store,
+		Creditor:    billingCreditor{module: billingModule},
+		Commissions: billingCommissionSink{module: billingModule},
+		Now:         now,
+		NewID:       newID,
+		Provider:    deps.Billing.Provider,
+	})
+	if err != nil {
+		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.payment", "payment module wiring failed", err)
+	}
+	authorizeAdmin := adminActor(auth)
+	handler, err := paymentsurface.New(paymentsurface.Deps{
+		Pay:        module,
+		UserID:     sessionUserID(auth),
+		AdminActor: func(r *http.Request) (string, error) { return authorizeAdmin(r.Context(), r) },
+	})
+	if err != nil {
+		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.payment.surface", "payment http wiring failed", err)
 	}
 	return module, handler, nil
 }
@@ -655,20 +707,52 @@ func (b billingBackoff) Clear(ctx context.Context, key string) error {
 	return b.kv.Delete(ctx, key)
 }
 
-// noGateway is the Slice 1 payment gateway: no provider is configured, so every
-// call is refused with a classified error instead of pretending to charge.
-type noGateway struct{}
+// paymentGateway is the Slice 1 provider gateway: no provider is configured, so
+// every call is refused with a classified error instead of pretending to charge.
+type paymentGateway struct{ provider string }
 
-func (noGateway) Open(context.Context, billingapi.PaymentOrder) (string, string, error) {
-	return "", "", errclass.NewError(errclass.ClassUnavailable, "assembly.billing.gateway", "no payment provider is configured")
+func (g paymentGateway) Open(context.Context, paymentapi.PaymentOrder) (string, string, error) {
+	return "", "", errclass.NewError(errclass.ClassUnavailable, "assembly.payment.gateway", "no payment provider is configured")
 }
 
-func (noGateway) Parse(context.Context, billingapi.Notification) (billingapi.Notification, error) {
-	return billingapi.Notification{}, errclass.NewError(errclass.ClassUnavailable, "assembly.billing.gateway", "no payment provider is configured")
+func (g paymentGateway) Parse(context.Context, paymentapi.Notification) (paymentapi.Notification, error) {
+	return paymentapi.Notification{}, errclass.NewError(errclass.ClassUnavailable, "assembly.payment.gateway", "no payment provider is configured")
 }
 
-func (noGateway) Settlements(context.Context, string) ([]billingapi.PaymentOrder, error) {
-	return nil, errclass.NewError(errclass.ClassUnavailable, "assembly.billing.gateway", "no payment provider is configured")
+func (g paymentGateway) Settlements(context.Context, string) ([]paymentapi.PaymentOrder, error) {
+	return nil, errclass.NewError(errclass.ClassUnavailable, "assembly.payment.gateway", "no payment provider is configured")
+}
+
+// billingCreditor adapts the payment idempotent ledger port onto the billing
+// ledger. The reference key is "payment:<orderID>"; a repeat call applies
+// nothing a second time. Payment owns the checkout and callback; billing owns
+// the wallet movement.
+type billingCreditor struct{ module *billing.Module }
+
+func (c billingCreditor) CreditTopup(ctx context.Context, credit paymentapi.TopupCredit) (paymentapi.CreditResult, error) {
+	result, err := c.module.CreditTopup(ctx, billingapi.TopupEntry{
+		UserID:             credit.UserID,
+		OrderID:            credit.OrderID,
+		ReferenceKey:       credit.ReferenceKey,
+		AmountMicrocredits: credit.AmountMicrocredits,
+		Memo:               credit.Memo,
+	})
+	if err != nil {
+		return paymentapi.CreditResult{}, err
+	}
+	return paymentapi.CreditResult{
+		AvailableMicrocredits: result.AvailableMicrocredits,
+		AlreadyCredited:       result.AlreadyCredited,
+	}, nil
+}
+
+// billingCommissionSink adapts the payment commission port onto the billing
+// referral flow. The referral binding lookup and commission rule stay in
+// billing; the future affiliate capability replaces this adapter only.
+type billingCommissionSink struct{ module *billing.Module }
+
+func (s billingCommissionSink) RecordCommission(ctx context.Context, req paymentapi.CommissionRequest) error {
+	return s.module.CommissionForOrder(ctx, req.OrderID, req.ReferredUserID, req.BaseMicrocredits)
 }
 
 // noEvidence reports no task/media evidence for any order.

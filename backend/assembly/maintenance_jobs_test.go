@@ -30,8 +30,55 @@ import (
 	"bashart/backend/capability/billing"
 	billingapi "bashart/backend/capability/billing/api"
 	billingstore "bashart/backend/capability/billing/store"
+	"bashart/backend/foundation/audit"
+	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 )
+
+// mapBackoff is an in-memory billingapi.Backoff for the scripted module.
+type mapBackoff struct {
+	mu   sync.Mutex
+	rows map[string]struct {
+		until   time.Time
+		attempt int
+	}
+}
+
+func newMapBackoff() *mapBackoff {
+	return &mapBackoff{rows: map[string]struct {
+		until   time.Time
+		attempt int
+	}{}}
+}
+
+func (b *mapBackoff) Load(_ context.Context, key string) (time.Time, int, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	row, ok := b.rows[key]
+	return row.until, row.attempt, ok, nil
+}
+
+func (b *mapBackoff) Store(_ context.Context, key string, until time.Time, attempt int) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.rows[key] = struct {
+		until   time.Time
+		attempt int
+	}{until: until, attempt: attempt}
+	return nil
+}
+
+func (b *mapBackoff) Clear(_ context.Context, key string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.rows, key)
+	return nil
+}
+
+// noopBillingAuditSink drops the governance audit rows in these focused tests.
+type noopBillingAuditSink struct{}
+
+func (noopBillingAuditSink) AppendTx(context.Context, tx.Tx, audit.Entry) error { return nil }
 
 // maintenanceObjects is the assets object/local seam with a switch for the
 // physical delete failure that creates a real deletion outbox job.
@@ -173,17 +220,15 @@ func (g *maintenanceGraph) count(query string, args ...any) int64 {
 }
 
 // maintenanceBillingOptions are the seams the production graph cannot vary
-// through Slice1Deps yet: task failure evidence (Facts), the auto-refund switch
-// (Thresholds) and the payment gateway (the notification retry test parses the
-// stored raw body). Everything else is the real billing module/store.
+// through Slice1Deps yet: task failure evidence (Facts) and the auto-refund
+// switch (Thresholds). Everything else is the real billing module/store.
 type maintenanceBillingOptions struct {
 	facts      func(context.Context, []string) ([]billingapi.Incident, error)
 	thresholds func(string) billingapi.Thresholds
-	gateway    billingapi.Gateway
 }
 
 // useBillingModule swaps the graph's billing module for a real one over the
-// same SQLite file with scripted gateway, facts and thresholds.
+// same SQLite file with scripted facts and thresholds.
 func (g *maintenanceGraph) useBillingModule(t *testing.T, opts maintenanceBillingOptions) *billing.Module {
 	t.Helper()
 	store, err := billingstore.New(billingstore.Deps{
@@ -202,43 +247,24 @@ func (g *maintenanceGraph) useBillingModule(t *testing.T, opts maintenanceBillin
 	if thresholds == nil {
 		thresholds = func(string) billingapi.Thresholds { return billingapi.Thresholds{} }
 	}
-	gateway := opts.gateway
-	if gateway == nil {
-		gateway = &scriptedGateway{}
-	}
 	module, err := billing.New(billingapi.Deps{
 		Ledger:     store,
 		Orders:     store,
 		Patrol:     store,
 		Backoff:    newMapBackoff(),
 		Shop:       store,
-		Payments:   store,
-		Gateway:    gateway,
 		Profiles:   store,
 		Audit:      noopBillingAuditSink{},
 		Now:        g.nowFn,
 		NewID:      g.newID,
 		Thresholds: thresholds,
 		Facts:      facts,
-		Provider:   "testpay",
 	})
 	if err != nil {
 		t.Fatalf("billing module for maintenance: %v", err)
 	}
 	g.graph.Billing = module
 	return module
-}
-
-func (g *maintenanceGraph) seedTopupProduct(id string, stock int64) {
-	g.t.Helper()
-	now := g.currentNow().UTC().Format(time.RFC3339Nano)
-	_, err := g.db.ExecContext(context.Background(),
-		`INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, created_at, updated_at, kind, storage_bytes, storage_days, per_user_limit)
-		 VALUES (?, ?, 1000, 100, 'CNY', ?, TRUE, ?, ?, 'credits', 0, 0, 0)`,
-		id, id, stock, now, now)
-	if err != nil {
-		g.t.Fatalf("seed topup product %s: %v", id, err)
-	}
 }
 
 func failedTaskFacts(_ context.Context, ids []string) ([]billingapi.Incident, error) {
@@ -569,85 +595,6 @@ func TestMaintenance_BillingAutoRefundScansAndApplies(t *testing.T) {
 			t.Fatalf("refund ledger rows with the switch disabled = %d, want 0", n)
 		}
 	})
-}
-
-// TestMaintenance_CloseExpiredOrdersRuns: a pending top-up older than the 30m
-// payment window is closed by the sweep and its reserved stock returns.
-func TestMaintenance_CloseExpiredOrdersRuns(t *testing.T) {
-	g := newMaintenanceGraph(t)
-	ctx := context.Background()
-	module := g.useBillingModule(t, maintenanceBillingOptions{})
-	g.seedTopupProduct("p-expire", 10)
-	order, err := module.CreateOrder(ctx, "u1", "p-expire", "k-expire")
-	if err != nil {
-		t.Fatalf("create topup order: %v", err)
-	}
-	if order.Status != "pending" {
-		t.Fatalf("created order status = %q, want pending", order.Status)
-	}
-	if got := g.count(`SELECT stock FROM topup_products WHERE id = 'p-expire'`); got != 9 {
-		t.Fatalf("stock after create = %d, want 9", got)
-	}
-
-	g.advance(31 * time.Minute)
-	runtime := g.newRuntime(t, time.UTC)
-	runtime.RunOnce(ctx)
-
-	if got := g.count(`SELECT COUNT(*) FROM payment_orders WHERE id = ? AND status = 'closed'`, order.ID); got != 1 {
-		t.Fatalf("closed expired orders = %d, want 1", got)
-	}
-	if got := g.count(`SELECT stock FROM topup_products WHERE id = 'p-expire'`); got != 10 {
-		t.Fatalf("stock after the expired sweep = %d, want 10", got)
-	}
-}
-
-// TestMaintenance_BillingReconcileUsesConfiguredTimezone: at 16:30 UTC the
-// business date in Asia/Shanghai is already the next day, so the sweep
-// reconciles the local previous day (2026-12-15), not the UTC previous day.
-func TestMaintenance_BillingReconcileUsesConfiguredTimezone(t *testing.T) {
-	shanghai, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
-		t.Fatalf("load Asia/Shanghai: %v", err)
-	}
-	cases := []struct {
-		name    string
-		zone    *time.Location
-		wantDay string
-	}{
-		{"asia_shanghai", shanghai, "2026-12-15"},
-		{"utc", time.UTC, "2026-12-14"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			g := newMaintenanceGraph(t)
-			g.setNow(time.Date(2026, 12, 15, 16, 30, 0, 0, time.UTC))
-			g.useBillingModule(t, maintenanceBillingOptions{})
-			runtime := g.newRuntime(t, tc.zone)
-			runtime.RunOnce(context.Background())
-
-			var days []string
-			rows, err := g.db.QueryContext(context.Background(), `SELECT day FROM payment_reconciliation_runs ORDER BY day`)
-			if err != nil {
-				t.Fatalf("read reconciliation runs: %v", err)
-			}
-			for rows.Next() {
-				var day string
-				if err := rows.Scan(&day); err != nil {
-					rows.Close()
-					t.Fatalf("scan reconciliation day: %v", err)
-				}
-				days = append(days, day)
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				t.Fatalf("reconciliation rows: %v", err)
-			}
-			rows.Close()
-			if !slices.Equal(days, []string{tc.wantDay}) {
-				t.Fatalf("reconciled days in zone %s = %v, want [%s]", tc.zone, days, tc.wantDay)
-			}
-		})
-	}
 }
 
 // TestMaintenance_PatrolIsReadOnly: the patrol sweep counts a stale in-flight

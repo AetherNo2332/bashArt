@@ -1,0 +1,310 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+	"time"
+
+	"bashart/backend/capability/payment/api"
+	"bashart/backend/migrations"
+
+	_ "modernc.org/sqlite"
+)
+
+// This file is the real-database half of the payment store's proof. Every test
+// opens a migrated SQLite database, drives the store port and reads the rows
+// back through SQL. A wrong statement, a missing FOR UPDATE guard or an upsert
+// that ignores the partial unique index fails here instead of being papered
+// over by a mock.
+
+var fixedClock = time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+
+// openSQLite returns a migrated in-memory database and the store on top of it.
+func openSQLite(t *testing.T) (*S, *sql.DB) {
+	t.Helper()
+	sqlDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	// modernc's :memory: database is per connection: one connection keeps the
+	// migrated schema visible to every later statement of the test.
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := migrations.Apply(context.Background(), sqlDB); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	s, err := New(Deps{DB: WrapSQL(sqlDB), Dialect: SQLite, Now: func() time.Time { return fixedClock }})
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	return s, sqlDB
+}
+
+// seedProduct inserts one credits catalogue row with the given stock.
+func seedProduct(t *testing.T, db *sql.DB, id string, stock int64) {
+	t.Helper()
+	now := fixedClock.Format(time.RFC3339Nano)
+	if _, err := db.ExecContext(context.Background(),
+		`INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, kind, storage_bytes, storage_days, per_user_limit, created_at, updated_at)
+		 VALUES (?, ?, 1000000, 100, 'CNY', ?, TRUE, 'credits', 0, 0, 0, ?, ?)`,
+		id, id, stock, now, now); err != nil {
+		t.Fatalf("seed product %s: %v", id, err)
+	}
+}
+
+// TestSQLite_ProductReadsTheCatalogueRow proves the product read maps the
+// microcredit BIGINT and active boolean back onto the DTO.
+func TestSQLite_ProductReadsTheCatalogueRow(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 10)
+
+	product, err := s.Product(ctx, "credits-100")
+	if err != nil {
+		t.Fatalf("product: %v", err)
+	}
+	if product.ID != "credits-100" || product.PriceCents != 100 || product.Stock != 10 ||
+		!product.Active || product.Kind != "credits" {
+		t.Fatalf("product = %+v", product)
+	}
+	if product.Microcredits.Int64() != 1_000_000 {
+		t.Fatalf("microcredits = %d", product.Microcredits.Int64())
+	}
+
+	missing, err := s.Product(ctx, "missing")
+	if err != nil {
+		t.Fatalf("missing product: %v", err)
+	}
+	if missing.ID != "" {
+		t.Fatalf("missing product echoed id: %+v", missing)
+	}
+}
+
+// TestSQLite_CreateReservesStockOnceAndReplaysIdempotently proves one checkout
+// reserves one stock unit, and a replay of the same (user, idempotency key)
+// returns the stored row without touching the stock a second time.
+func TestSQLite_CreateReservesStockOnceAndReplaysIdempotently(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 10)
+
+	order := api.PaymentOrder{
+		ID:             "order-1",
+		UserID:         "u1",
+		ProductID:      "credits-100",
+		Provider:       "testpay",
+		AmountCents:    100,
+		Currency:       "CNY",
+		Status:         "pending",
+		IdempotencyKey: "key-1",
+		CreatedAt:      fixedClock,
+		UpdatedAt:      fixedClock,
+	}
+	stored, created, err := s.Create(ctx, order)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if !created || !stored.StockReserved {
+		t.Fatalf("stored = %+v, created=%v", stored, created)
+	}
+	if stock := stockOf(t, db, "credits-100"); stock != 9 {
+		t.Fatalf("stock after first create = %d, want 9", stock)
+	}
+
+	replayed, createdAgain, err := s.Create(ctx, order)
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if createdAgain {
+		t.Fatalf("replay created a second row")
+	}
+	if replayed.ID != "order-1" || replayed.StockReserved != stored.StockReserved {
+		t.Fatalf("replayed = %+v", replayed)
+	}
+	if stock := stockOf(t, db, "credits-100"); stock != 9 {
+		t.Fatalf("stock after replay = %d, want 9 (no double reserve)", stock)
+	}
+}
+
+// TestSQLite_AdvanceClosesTheOrderAndReleasesStock proves a pending order moved
+// to closed returns its reserved stock unit to the product.
+func TestSQLite_AdvanceClosesTheOrderAndReleasesStock(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 10)
+
+	order := api.PaymentOrder{
+		ID: "order-1", UserID: "u1", ProductID: "credits-100", Provider: "testpay",
+		AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+		CreatedAt: fixedClock, UpdatedAt: fixedClock,
+	}
+	if _, _, err := s.Create(ctx, order); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if stock := stockOf(t, db, "credits-100"); stock != 9 {
+		t.Fatalf("stock = %d, want 9", stock)
+	}
+
+	closed := order
+	closed.Status = "closed"
+	closed.StockReserved = false
+	closed.UpdatedAt = fixedClock.Add(time.Minute)
+	stored, err := s.Advance(ctx, closed, "pending")
+	if err != nil {
+		t.Fatalf("advance close: %v", err)
+	}
+	if stored.Status != "closed" || stored.StockReserved {
+		t.Fatalf("stored = %+v", stored)
+	}
+	if stock := stockOf(t, db, "credits-100"); stock != 10 {
+		t.Fatalf("stock after close = %d, want 10", stock)
+	}
+
+	// A second transition off the pending row is an illegal transition.
+	_, err = s.Advance(ctx, closed, "pending")
+	if err != api.ErrIllegalTransition {
+		t.Fatalf("second transition err = %v, want ErrIllegalTransition", err)
+	}
+}
+
+// TestSQLite_ExpiredAndActivePayments prove the maintenance selectors: expired
+// picks pending rows at or before the cutoff, and active counts pending orders.
+func TestSQLite_ExpiredAndActivePayments(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 10)
+
+	old := api.PaymentOrder{
+		ID: "old-1", UserID: "u1", ProductID: "credits-100", Provider: "testpay",
+		AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+		CreatedAt: fixedClock.Add(-31 * time.Minute), UpdatedAt: fixedClock.Add(-31 * time.Minute),
+	}
+	fresh := api.PaymentOrder{
+		ID: "fresh-1", UserID: "u1", ProductID: "credits-100", Provider: "testpay",
+		AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+		CreatedAt: fixedClock.Add(-5 * time.Minute), UpdatedAt: fixedClock.Add(-5 * time.Minute),
+	}
+	for _, draft := range []api.PaymentOrder{old, fresh} {
+		if _, _, err := s.Create(ctx, draft); err != nil {
+			t.Fatalf("create %s: %v", draft.ID, err)
+		}
+	}
+
+	if active, err := s.ActivePayments(ctx, "u1"); err != nil || active != 2 {
+		t.Fatalf("active = %d, err %v, want 2", active, err)
+	}
+
+	expired, err := s.Expired(ctx, fixedClock.Add(-30*time.Minute), 32)
+	if err != nil {
+		t.Fatalf("expired: %v", err)
+	}
+	if len(expired) != 1 || expired[0].ID != "old-1" {
+		t.Fatalf("expired = %+v, want only old-1", expired)
+	}
+}
+
+// TestSQLite_RecordReconciliationReplacesTheDayRun proves a repeated run of the
+// same day upserts the header and replaces the item rows instead of colliding
+// on the unique day index.
+func TestSQLite_RecordReconciliationReplacesTheDayRun(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+
+	first := api.ReconcileReport{Day: "2026-12-17", RunID: "run-1", Checked: 2, Mismatched: 1,
+		Items: []string{"matched|order-1|100 cents", "missing_order||prov-x has no local order"}}
+	if err := s.RecordReconciliation(ctx, first); err != nil {
+		t.Fatalf("record first: %v", err)
+	}
+	if rows := countItems(t, db, "2026-12-17"); rows != 2 {
+		t.Fatalf("first items = %d, want 2", rows)
+	}
+
+	second := api.ReconcileReport{Day: "2026-12-17", RunID: "run-2", Checked: 1, Mismatched: 0,
+		Items: []string{"matched|order-1|100 cents"}}
+	if err := s.RecordReconciliation(ctx, second); err != nil {
+		t.Fatalf("record second: %v", err)
+	}
+	if rows := countItems(t, db, "2026-12-17"); rows != 1 {
+		t.Fatalf("second items = %d, want 1 (old items replaced)", rows)
+	}
+	if runs := countRuns(t, db, "2026-12-17"); runs != 1 {
+		t.Fatalf("runs = %d, want 1", runs)
+	}
+}
+
+// TestSQLite_NotificationInboxUpsertAndDue proves the durable inbox: the first
+// failure inserts the row, a second failure updates the same row in place, due
+// rows are listed and a processed row drops out of the due list.
+func TestSQLite_NotificationInboxUpsertAndDue(t *testing.T) {
+	s, _ := openSQLite(t)
+	ctx := context.Background()
+
+	notification := api.Notification{Provider: "testpay", EventID: "evt-1", ProviderOrderID: "order-1"}
+	if attempts, err := s.NotificationAttempts(ctx, "testpay", "evt-1"); err != nil || attempts != 0 {
+		t.Fatalf("attempts before = %d, err %v", attempts, err)
+	}
+	due := fixedClock.Add(15 * time.Second)
+	if err := s.RecordNotificationFailure(ctx, "notif-1", notification, 1, due, "first failure", fixedClock); err != nil {
+		t.Fatalf("record failure: %v", err)
+	}
+	if attempts, err := s.NotificationAttempts(ctx, "testpay", "evt-1"); err != nil || attempts != 1 {
+		t.Fatalf("attempts after = %d, err %v", attempts, err)
+	}
+
+	// A second failure updates the existing row; it must not insert a second row.
+	if err := s.RecordNotificationFailure(ctx, "notif-1", notification, 2, due, "second failure", fixedClock); err != nil {
+		t.Fatalf("record second failure: %v", err)
+	}
+	if attempts, err := s.NotificationAttempts(ctx, "testpay", "evt-1"); err != nil || attempts != 2 {
+		t.Fatalf("attempts after second = %d, err %v", attempts, err)
+	}
+
+	// Not due yet: the second-in-the-future row is excluded at now.
+	if dueRows, err := s.DueNotifications(ctx, fixedClock, 32); err != nil || len(dueRows) != 0 {
+		t.Fatalf("due at now = %d, err %v", len(dueRows), err)
+	}
+	// Due at the retry instant.
+	dueRows, err := s.DueNotifications(ctx, due, 32)
+	if err != nil {
+		t.Fatalf("due: %v", err)
+	}
+	if len(dueRows) != 1 || dueRows[0].EventID != "evt-1" || dueRows[0].Attempts != 2 {
+		t.Fatalf("due rows = %+v", dueRows)
+	}
+
+	if err := s.MarkNotificationProcessed(ctx, "testpay", "evt-1"); err != nil {
+		t.Fatalf("mark processed: %v", err)
+	}
+	if dueRows, err := s.DueNotifications(ctx, due, 32); err != nil || len(dueRows) != 0 {
+		t.Fatalf("due after processed = %d, err %v", len(dueRows), err)
+	}
+}
+
+func stockOf(t *testing.T, db *sql.DB, productID string) int64 {
+	t.Helper()
+	var stock int64
+	if err := db.QueryRowContext(context.Background(), `SELECT stock FROM topup_products WHERE id = ?`, productID).Scan(&stock); err != nil {
+		t.Fatalf("read stock: %v", err)
+	}
+	return stock
+}
+
+func countItems(t *testing.T, db *sql.DB, day string) int64 {
+	t.Helper()
+	var total int64
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM payment_reconciliation_items WHERE run_id IN (SELECT id FROM payment_reconciliation_runs WHERE day = ?)`, day).Scan(&total); err != nil {
+		t.Fatalf("count items: %v", err)
+	}
+	return total
+}
+
+func countRuns(t *testing.T, db *sql.DB, day string) int64 {
+	t.Helper()
+	var total int64
+	if err := db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM payment_reconciliation_runs WHERE day = ?`, day).Scan(&total); err != nil {
+		t.Fatalf("count runs: %v", err)
+	}
+	return total
+}

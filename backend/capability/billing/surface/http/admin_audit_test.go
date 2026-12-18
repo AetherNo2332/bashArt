@@ -25,7 +25,6 @@ func TestAdminGrant_NonAdminForbiddenWritesNoAudit(t *testing.T) {
 	handler, err := New(Deps{
 		Wallet: module,
 		Orders: module,
-		Pay:    module,
 		UserID: func(*http.Request) (string, bool) { return "user-1", true },
 		AdminActor: func(*http.Request) (string, error) {
 			return "", errors.New("not an administrator")
@@ -89,7 +88,6 @@ func TestAdminOrderActions_WriteAuditThroughHTTP(t *testing.T) {
 	handler, err := New(Deps{
 		Wallet: module,
 		Orders: module,
-		Pay:    module,
 		UserID: func(*http.Request) (string, bool) { return "user-1", true },
 		AdminActor: func(*http.Request) (string, error) {
 			return "admin-1", nil

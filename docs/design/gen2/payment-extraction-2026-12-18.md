@@ -179,7 +179,9 @@ billing 表保持 `credit_accounts` / `credit_ledger_entries` / `billing_orders`
 
 前端：本线无 web 文件改动，未重跑 web typecheck（无受影响面）。
 
-## 6. 遗留 / 未验证项（如实记录）
+## 6. 遗留 / 未验证项（历史记录，已被 §7 checkpoint 交接取代）
+
+> 本节描述的是上一轮（a512973e8 之前）的未完成状态；当前真实状态以 §7 为准。
 
 ### 6.1 本轮已落地（编译 / vet / 守卫通过，缺测试）
 
@@ -231,3 +233,122 @@ billing 表保持 `credit_accounts` / `credit_ledger_entries` / `billing_orders`
   worktree `F:\Trae projects\bashArt-greenfield-wt-payment` 内。
 - 未 push、未合 main；仅本地提交本线路径。
 - 死表删除基于 greenfield 无存量前提；若后续发现存量数据，需改为迁移给真正 owner。
+
+## 7. WIP checkpoint 交接（2026-12-18，分支 feat/payment-extraction）
+
+> 本节是交接给下一个短上下文子 agent 的真实状态。§6 为历史记录。所有命令在 worktree
+> `F:\Trae projects\bashArt-greenfield-wt-payment` 内、后端根 `backend/` 执行；未 push、
+> 未合 main；未碰主工作区 `F:\Trae projects\bashArt-greenfield` 与 `wt-affiliate`。
+
+### 7.1 基线与提交
+
+- 交接前基线 HEAD：`a512973e8706b8cc2866770ef528b6c4c43929a9`（短 `a512973e8`）。
+- 本 checkpoint 为本地 WIP 提交；提交后实际 hash 见 §7.6 末尾回填。
+- 上一轮已提交：`19472fa76`（迁移/ownership/api 合同）、`a512973e8`（payment internal 规则、store 适配器、门面 Module）。
+
+### 7.2 已完成（本轮真实运行证据）
+
+| 命令 | 真实结果 |
+| --- | --- |
+| `go build ./...` | exit 0（后端编译通过） |
+| `go vet ./...` | exit 0（含测试文件静态检查通过） |
+| `go test -count=1 ./capability/payment/...` | `ok`：module 0.627s、store 0.518s、surface/http 0.101s |
+| `go test -count=1 ./capability/billing/...` | 全部 `ok`（含 store 19.455s） |
+| `go test -count=1 ./assembly/...` | `ok`：assembly 63.516s、assembly/contracttest 0.096s |
+| `go run ./scripts/arch` | **G6 migration-ownership 0 findings；G7 isolated-build 0 findings**；其余 findings 见 §7.5 |
+
+payment 自有测试覆盖：下单回放幂等、回调入账一次且回放不二次入账、证据不匹配拒绝、
+关闭回调关单、收件箱重试后入账一次、关过期单退库存、对账 matched/missing_order + CSV
+表头与公式净化、两段式补偿重试不双记；store 侧 6 个 SQLite 真库用例（商品读取、
+Create 预留库存幂等、Advance 关单退库存与非法转换、Expired/Active、对账同日替换、
+收件箱 upsert/due/processed）。
+
+### 7.3 写域文件清单（本轮改动，均在 `backend/`）
+
+**billing 源码瘦身（modified）**
+
+- `capability/billing/api/contract.go`：删 Pay 接口与 PaymentOrder/Product/Notification/ReconcileReport DTO；保留 CommissionRequest；新增入账落点 `TopupEntry{UserID,OrderID,ReferenceKey,AmountMicrocredits,Memo}` 与 `TopupResult{AvailableMicrocredits,AlreadyCredited}`。
+- `capability/billing/api/deps.go`：删 Payments/Gateway 接口、Shop.Product 方法、Patrol.ActivePayments/RecordReconciliation、Deps.Payments/Gateway/Provider；Shop 仅留 PublishBatch/PublishBatchThen/ClaimCode。
+- `capability/billing/api/errors.go`：删 ErrSignatureInvalid。
+- `capability/billing/module.go`：删 payment 方法/字段；新增 `CreditTopup(ctx, TopupEntry)`（entry_type=`payment_topup`，reference key 幂等，重复返回 AlreadyCredited）与 `CommissionForOrder(ctx, orderID, referredUserID, base big.Int)` 转发 referral 门面。
+- `capability/billing/store/store.go`：删全部 payment/对账 SQL 与扫描助手。
+- `capability/billing/facade.go`：删 Pay 别名，包注释更新。
+- `capability/billing/surface/http/handler.go`：删 Pay 字段/notify/export 路由。
+- `capability/billing/api/contracttest/contracttest.go`：内存 fake 与 payment 用例瘦身。
+- 测试同步清理：`store/store_test.go`、`store/sqlite_test.go`、`store/audit_hooks_sqlite_test.go`、`surface/http/handler_test.go`、`surface/http/admin_audit_test.go`。
+- 四个 internal/logic.go（order/referral/refund/wallet）：各把 ErrSignatureInvalid 移出 StoreError sentinel 列表（1 行）。
+
+**billing 删除（deleted）**
+
+- `capability/billing/payment/` 整目录（internal/logic.go、logic_test.go、payment.go、payment_test.go）。
+- `capability/billing/store/notifications.go`、`store/notify_retry_sqlite_test.go`、`store/billing_backfill_sqlite_test.go`。
+- `capability/billing/notify_retry_test.go`。
+
+**assembly（modified）**
+
+- `assembly/slice1.go`：Slice1 加 `Payment *payment.Module`；`wirePayment` 建 store→module→handler；适配器 `paymentGateway`（fail-closed）、`billingCreditor`（TopupCredit→TopupEntry 薄转发）、`billingCommissionSink`（→CommissionForOrder）；exact 路由挂载优先于 billing prefix mux。
+- `assembly/maintenance.go`：nil guard 加 Payment；`billing_close_expired`/`billing_reconcile`/`billing_notify_retry` 三任务改指 `graph.Payment`（job 名/lease key 保留 billing 前缀）。
+- `assembly/maintenance_jobs_test.go`：剥 payment 用例，补回 mapBackoff/newMapBackoff 与 noopBillingAuditSink 测试替身。
+- `assembly/billing_surface_test.go`：删 notify/export 用例，保留 declare-settle 辅助函数。
+- `assembly/billing_refund_restore_test.go`：两个 restore 测试 fixture 补四个 token 价格（基线既有失败修复，见 §7.5）。
+
+**assembly 删除（deleted）**
+
+- `assembly/billing_backfill_test.go`、`assembly/maintenance_notify_test.go`（纯 payment 行为，迁入 payment 包）。
+
+**payment 本轮新增（untracked，待随 checkpoint 提交）**
+
+- `capability/payment/module_test.go`：8 个模块流程用例（package payment_test，真实 SQLite store + scriptedGateway/memoryCreditor/memoryCommission 替身）。
+- `capability/payment/store/sqlite_test.go`：6 个 SQLite 真库用例。
+- `capability/payment/surface/http/handler.go`（上一轮骨架已在 a512973e8；本轮补 `handler_test.go`）：notify/export 两条路由，admin gate，CSV 流式导出。
+- 已在 a512973e8 落地：`api/{contract,deps,errors}.go`、`internal/logic.go`、`store/{store,notifications}.go`、`store/internal/query/query.go`、`payment.go`、`module.go`。
+
+### 7.4 未完成清单（按三线）
+
+**A. 测试迁移**
+
+1. `assembly/pg_live_billing_test.go`（约 283/317/336 行）与 `assembly/pg_live_notify_retry_test.go`（全文件）仍引用已删 billing 支付类型/方法：`billingapi.PaymentOrder`/`billingapi.Notification`、`graph.Billing.CreateOrder`/`HandleNotify`、`store.DueNotifications`/`RecordNotificationFailure`。两文件带 `//go:build pg_live`，默认 build/vet/test 不编译、未阻塞默认编译；需迁到 payment module 类型与 `graph.Payment` 后在 pg_live runner 跑（需 PG 环境）。
+2. payment 暂无独立 `contracttest/`；billing `api/contracttest` 已去掉 Pay/Shop/TopupProduct 相关用例。
+3. 未跑 `go test -race`；G7 逐包独立 build/test 未手动复核（守卫脚本当前 0 findings 为其默认口径）。
+
+**B. 装配合同**
+
+1. 当前 assembly 用薄转发适配器：`billingCreditor`（TopupCredit→billing TopupEntry）、`billingCommissionSink`（→CommissionForOrder）。billing Module 先建、payment 注入持指针适配器，无循环依赖。
+2. 未做零适配器直注；需复核 Creditor 端口形状与 billing `CreditTopup` 合同是否对齐（identity 判例：业务中立纯值才可下沉 foundation，能力包 DTO 留各自 api）。
+3. 路由仍保留旧 wire 路径 `/billing/pay/notify`、`/billing/recon/export`；是否最终迁 `/payment/...` 取决于后端既有路由与前端消费面（前端目前无消费面，见 C）。
+
+**C. 前端 admin**
+
+1. `web/src` 现状：无 billing/payment 能力包前端代码；`web/src/capabilities/` 仅 assets、identity。
+2. admin 存在占位配置组 `payments`（`features/admin/model/configs/registry.ts:268-278`，route `/admin/payments`），端口 `listPayments()` 由 `features/admin/api/unavailable-ports.ts:38` 的 `emptyPage` 兜底，**不是真实适配器**。
+3. 待做：按 §7.12/§7.13 建 `web/src/capabilities/payment/`（合同 DTO/端口/真实适配器 + 窄测），接 admin `listPayments`；不得造假页。`features/account/ui/referral-page.tsx` 属 referral 线，不属本线。
+
+### 7.5 已知失败 / 风险（守卫真实输出，不隐瞒）
+
+- **G6 0、G7 0**（本次目标）。
+- **基线既有（非本线引入，本线不处置）**：
+  - G8 `capability/agent/surface/http/ops.go:372` `time.After`。
+  - G2 `cmd/export-agent-tool-schema/main.go:16` import `agent/route`。
+- **本线新增守卫发现（下一轮必修）**：
+  - G1/G5：`capability/payment/internal` 没有 `<sub>.go` 门面文件；`logic.go` 直接导出 16 个纯函数（ValidateCreate/ValidateNotification/ValidateParsed/ValidatePaidEvidence/NextNotifyAttempt/Expired/ValidateDay/Classify/Item/Invalid/LimitExceeded/NotFound/StoreError 等），违反"只有 <sub>.go 可导出、其余落 internal/"。
+  - G2：`module_test.go:15` 直接 import `capability/payment/store`（测试装配直连实现边，守卫判 illegal implementation edge）。
+  - G3：`payment.go` 门面引用 `api/deps.go` 的 6 个端口接口（Payments/ShopProduct/Gateway/Patrol/Creditor/CommissionSink）与 `Deps`；G3 允许引用面仅 assembly/module.go/contracttest，门面持端口越界。
+  - observe 级（不判红，既有 advisory）：`modules/project`、`modules/workbench` 的 AuditSink 与 logicalmodel/channeladmin Audit 同形。
+- **两条 billing restore 测试**：`TestRestore_RequiresAdminAndRecomputesWithinChargeLimit`、`TestRestore_ReplayIsIdempotent` 在基线 a512973e8 即失败（`order: input token usage has no frozen input token price`）。本轮在 fixture 补 `InputTokenPrice/CachedTokenPrice/CacheWriteTokenPrice=1`（输出价 1，计费 ≥200 被 charge limit 截断到 200、退款 300，断言不变）；assembly 全量已通过。属基线既有问题的测试夹具修复，不是新行为。
+
+### 7.6 接手后测试 checklist（逐条跑并留真实输出）
+
+1. `go build ./...`、`go vet ./...`
+2. `go test -count=1 ./capability/payment/... ./capability/billing/... ./assembly/...`
+3. `go test -race`（可行范围；payment 回调/收件箱/对账两段式补偿路径优先）
+4. `go test -count=1 ./migrations/...`
+5. `go run ./scripts/arch`：记录 G6/G7 与本线新增 G1/G2/G3 清单；基线 G8/G2 两条如实标注。
+6. pg_live tag 下编译并跑 `pg_live_billing_test.go`、`pg_live_notify_retry_test.go`（需 PG 环境；当前未跑）。
+
+> checkpoint commit：本分支 `feat/payment-extraction` HEAD（即 `git log -1` 所示本次 WIP 提交；
+> 基线前一提交为 `a512973e8`）。提交摘要含 "billing slim, payment module/store/surface, assembly wiring"。
+
+### 7.7 未决问题
+
+- 路由命名：旧 `/billing/pay/notify`、`/billing/recon/export` vs 新 `/payment/...`，待前端消费面确定后统一。
+- billing `TopupEntry`/`TopupResult` 与 payment `TopupCredit`/`CreditResult` 是否可零适配器直注（参照 identity 判例）；当前为 assembly 薄转发适配器。

@@ -204,21 +204,6 @@ type Wallet interface {
 	BindReferral(ctx context.Context, code, referredUserID string) (string, error)
 }
 
-// Pay owns the top-up checkout, the provider callback and the T+1
-// reconciliation report.
-type Pay interface {
-	// CreateOrder starts a top-up checkout. At most five orders may be in
-	// flight per user (payment.MaxActiveOrdersPerUser).
-	CreateOrder(ctx context.Context, userID, productID, idempotencyKey string) (PaymentOrder, error)
-	// HandleNotify credits a paid top-up exactly once per payment order.
-	HandleNotify(ctx context.Context, notification Notification) (PaymentOrder, error)
-	// Reconcile compares one day of provider settlements with the ledger.
-	Reconcile(ctx context.Context, day string) (ReconcileReport, error)
-	// ExportCSV renders the reconciliation rows as CSV: formula-injection safe
-	// and bounded by payment.MaxExportRows.
-	ExportCSV(ctx context.Context, day string) ([]byte, error)
-}
-
 // QuoteRequest is a fully specified pricing input. The caller resolves model,
 // price tier and multiplier BPS before asking; the quoter never reads config.
 //
@@ -562,76 +547,25 @@ type Incident struct {
 	ProviderSucceeded       bool   // the upstream provider reported success
 }
 
-// PaymentOrder is one top-up checkout.
-type PaymentOrder struct {
-	ID              string
-	UserID          string
-	ProductID       string
-	Provider        string
-	ProviderOrderID string
-	// TradeNo is the provider-side transaction number of a paid top-up. It is
-	// required for a paid callback and unique per provider while non-empty.
-	TradeNo     string
-	AmountCents int64
-	// PaidCents is the amount the provider actually collected. A paid callback
-	// must report exactly AmountCents, and the value is persisted on the order.
-	PaidCents            int64
-	Currency             string
-	Status               string
-	CreditedMicrocredits big.Int
-	StockReserved        bool
-	IdempotencyKey       string
-	PayURL               string
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+// TopupEntry is the idempotent ledger landing point a paid top-up calls through.
+// The reference key is "payment:<orderID>": a repeat call with the same key
+// applies nothing a second time and returns the already-credited result. The
+// payment capability owns the checkout, the callback and the reconciliation;
+// billing only owns the wallet ledger movement.
+type TopupEntry struct {
+	UserID       string
+	OrderID      string
+	ReferenceKey string
+	// AmountMicrocredits is the credited microcredit value (product value).
+	AmountMicrocredits big.Int
+	Memo                string
 }
 
-// Product is one top-up product. Kind is "credits" (empty means credits for
-// rows written before the column existed) or "storage"; storage products carry
-// the entitlement bytes, duration in days and the per-user purchase cap.
-// PerUserLimit 0 means no extra per-user cap beyond the stock.
-type Product struct {
-	ID           string
-	Name         string
-	Kind         string
-	Microcredits big.Int
-	PriceCents   int64
-	Currency     string
-	Stock        int64
-	Active       bool
-	StorageBytes int64
-	StorageDays  int64
-	PerUserLimit int64
-}
-
-// Notification is a provider callback. Raw is the untouched body; Signature is
-// whatever the provider signed with. Status is the normalized provider status
-// ("paid", "closed", "failed"), filled by the Gateway parser.
-//
-// Attempts, NextAttemptAt and LastError are the durable inbox retry state read
-// back from payment_notifications. They are zero on a notification as it
-// arrives from the provider; the maintenance retry reads a failed inbox row
-// into a Notification to replay the same callback body.
-type Notification struct {
-	Provider        string
-	EventID         string
-	ProviderOrderID string
-	// TradeNo is the provider-side transaction number. It is required on a
-	// paid callback.
-	TradeNo    string
-	Signature  string
-	PaidCents  int64
-	Currency   string
-	Status     string
-	Raw        []byte
-	ReceivedAt time.Time
-	// Attempts is how many delivery attempts have failed for this inbox row.
-	Attempts int
-	// NextAttemptAt is when a failed row becomes due again. The zero time means
-	// no retry remains (the row is exhausted).
-	NextAttemptAt time.Time
-	// LastError is the truncated text of the most recent failure.
-	LastError string
+// TopupResult is the outcome of a top-up credit. AlreadyCredited is true when
+// the reference key was recorded by an earlier call.
+type TopupResult struct {
+	AvailableMicrocredits big.Int
+	AlreadyCredited       bool
 }
 
 // Thresholds are the two operations clocks and are configurable per capability
@@ -660,16 +594,6 @@ func (t Thresholds) Normalized() Thresholds {
 		t.AutoRefundCutoff = AutoRefundRunningCutoff
 	}
 	return t
-}
-
-// ReconcileReport is the T+1 result. Items are "kind|payment_order_id|detail"
-// rows, already classified for the operator.
-type ReconcileReport struct {
-	Day        string
-	RunID      string
-	Checked    int64
-	Mismatched int64
-	Items      []string
 }
 
 // CommissionRequest is one referral commission to record and credit.

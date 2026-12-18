@@ -3,18 +3,15 @@ package billing
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"math/big"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/order"
-	"bashart/backend/capability/billing/payment"
 	"bashart/backend/capability/billing/pricing"
 	"bashart/backend/capability/billing/referral"
 	"bashart/backend/capability/billing/refund"
@@ -25,8 +22,9 @@ import (
 )
 
 // Module is the billing aggregate. It holds one immutable facade per invariant
-// subpackage and implements api.Quoter, api.OrderManager, api.Wallet and
-// api.Pay by forwarding, so a use case never reaches a subpackage directly.
+// subpackage and implements api.Quoter, api.OrderManager and api.Wallet by
+// forwarding, so a use case never reaches a subpackage directly. The top-up
+// checkout, callback accounting and reconciliation belong to capability/payment.
 type Module struct {
 	pricing *pricing.T
 	wallet  *wallet.T
@@ -36,19 +34,11 @@ type Module struct {
 	// is reserved for the transitions (G1). It is the same store the order
 	// facade writes through.
 	orderStore api.Orders
-	// paymentStore is the payment_orders seam used by the maintenance close
-	// (Expired + Advance); the payment facade keeps its three exported methods.
-	paymentStore api.Payments
-	refunds      *refund.T
-	payments     *payment.T
-	referrals    *referral.T
-	audit        auditmodel.Sink
-	newID        func() (string, error)
-	// now and provider support the durable payment-notification inbox: the
-	// first failed callback is stamped and keyed here, outside the payment
-	// facade, whose exported method budget stays at its three methods.
-	now      func() time.Time
-	provider string
+	refunds    *refund.T
+	referrals  *referral.T
+	ledger     api.Ledger
+	audit      auditmodel.Sink
+	newID      func() (string, error)
 }
 
 // New is the only constructor of the billing capability.
@@ -101,44 +91,17 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	paymentT, err := payment.New(payment.Deps{
-		Payments:  deps.Payments,
-		Shop:      deps.Shop,
-		Gateway:   deps.Gateway,
-		Patrol:    deps.Patrol,
-		Referrals: paymentReferral{referral: referralT},
-		Provider:  deps.Provider,
-		Now:       deps.Now,
-		NewID:     deps.NewID,
-	})
-	if err != nil {
-		return nil, err
-	}
 	return &Module{
-		pricing:      pricingT,
-		wallet:       walletT,
-		orders:       orderT,
-		orderStore:   deps.Orders,
-		paymentStore: deps.Payments,
-		refunds:      refundT,
-		payments:     paymentT,
-		referrals:    referralT,
-		audit:        deps.Audit,
-		newID:        deps.NewID,
-		now:          deps.Now,
-		provider:     deps.Provider,
+		pricing:    pricingT,
+		wallet:     walletT,
+		orders:     orderT,
+		orderStore: deps.Orders,
+		refunds:    refundT,
+		referrals:  referralT,
+		ledger:     deps.Ledger,
+		audit:      deps.Audit,
+		newID:      deps.NewID,
 	}, nil
-}
-
-// paymentReferral adapts the referral facade onto the payment callback's
-// commission port. Payment never imports the referral package; the commission
-// rule (binding lookup, rate, one reference per order) stays in referral.
-type paymentReferral struct {
-	referral *referral.T
-}
-
-func (p paymentReferral) CommissionForOrder(ctx context.Context, orderID, referredUserID string, baseMicrocredits big.Int) error {
-	return p.referral.CommissionForOrder(ctx, orderID, referredUserID, baseMicrocredits)
 }
 
 // validate rejects an incomplete dependency statement before anything is built.
@@ -154,10 +117,6 @@ func validate(deps api.Deps) error {
 		return errclass.NewError(errclass.ClassInternal, "billing.wiring", "api.Deps.Backoff is required")
 	case deps.Shop == nil:
 		return errclass.NewError(errclass.ClassInternal, "billing.wiring", "api.Deps.Shop is required")
-	case deps.Payments == nil:
-		return errclass.NewError(errclass.ClassInternal, "billing.wiring", "api.Deps.Payments is required")
-	case deps.Gateway == nil:
-		return errclass.NewError(errclass.ClassInternal, "billing.wiring", "api.Deps.Gateway is required")
 	case deps.Profiles == nil:
 		return errclass.NewError(errclass.ClassInternal, "billing.wiring", "api.Deps.Profiles is required")
 	case deps.Now == nil || deps.NewID == nil:
@@ -728,218 +687,42 @@ func (m *Module) AdminGrant(ctx context.Context, actorUserID, userID string, amo
 	return result.Account, nil
 }
 
-// CreateOrder starts one top-up checkout.
-func (m *Module) CreateOrder(ctx context.Context, userID, productID, idempotencyKey string) (api.PaymentOrder, error) {
-	return m.payments.CreateOrder(ctx, userID, productID, idempotencyKey)
-}
-
-// HandleNotify credits a paid top-up exactly once. A retryable failure is also
-// recorded in the durable payment-notification inbox (or the existing row for
-// the same event is updated), so the maintenance retry can replay the callback
-// without the provider sending it again. A success writes no inbox row, and a
-// definitive refusal (bad signature, malformed request, unknown order, illegal
-// transition, refund/limit cap) is never retried. The original error is
-// returned; only an inbox write failure replaces it with a classified store
-// error.
-func (m *Module) HandleNotify(ctx context.Context, notification api.Notification) (api.PaymentOrder, error) {
-	order, err := m.payments.HandleNotify(ctx, notification)
-	if err == nil {
-		return order, nil
+// CreditTopup lands one paid top-up on the wallet ledger through the injected
+// Ledger port. The reference key is "payment:<orderID>": the unique index
+// makes a repeat call apply nothing a second time and report AlreadyCredited,
+// so a callback retry or a reconciliation repair cannot double-credit. The
+// payment capability owns the checkout, the callback and the reconciliation;
+// billing only owns the ledger movement.
+func (m *Module) CreditTopup(ctx context.Context, entry api.TopupEntry) (api.TopupResult, error) {
+	if strings.TrimSpace(entry.UserID) == "" || strings.TrimSpace(entry.ReferenceKey) == "" {
+		return api.TopupResult{}, fmt.Errorf("%w: credit topup: user_id and reference_key are required", api.ErrInvalidRequest)
 	}
-	if !notifyRetryableError(err) {
-		return api.PaymentOrder{}, err
+	if entry.AmountMicrocredits.Sign() < 0 {
+		return api.TopupResult{}, fmt.Errorf("%w: credit topup: amount must be non-negative", api.ErrInvalidRequest)
 	}
-	provider, eventID := m.notificationInboxKey(notification)
-	if provider == "" || eventID == "" {
-		// No durable key to store the callback under; the provider can still
-		// redeliver it. Return the original failure rather than inventing one.
-		return api.PaymentOrder{}, err
-	}
-	at := m.now()
-	previous, attemptsErr := m.paymentStore.NotificationAttempts(ctx, provider, eventID)
-	if attemptsErr != nil {
-		return api.PaymentOrder{}, fmt.Errorf("%w: read notification attempts: %v", api.ErrStoreUnavailable, attemptsErr)
-	}
-	attempts := previous + 1
-	nextAttemptAt, ok := payment.NextNotifyAttempt(attempts, at)
-	if !ok {
-		nextAttemptAt = time.Time{}
-	}
-	stored := notification
-	stored.Provider = provider
-	stored.EventID = eventID
-	id, idErr := m.newID()
-	if idErr != nil {
-		return api.PaymentOrder{}, idErr
-	}
-	if recordErr := m.paymentStore.RecordNotificationFailure(ctx, id, stored, attempts, nextAttemptAt, notifyErrorText(err), at); recordErr != nil {
-		return api.PaymentOrder{}, fmt.Errorf("%w: record failed notification: %v", api.ErrStoreUnavailable, recordErr)
-	}
-	return api.PaymentOrder{}, err
-}
-
-// RetryPaymentNotifications replays the failed provider callbacks that are due
-// at now, at most limit rows (a non-positive limit means the default batch).
-// Each row goes directly to the payment facade's HandleNotify, not through
-// Module.HandleNotify, so a failed retry updates the inbox exactly once. A
-// success marks the row processed; a retryable failure advances the attempt
-// count and next attempt time; a definitive refusal or the twentieth failed
-// attempt retires the row as exhausted. A per-notification failure is recorded
-// on its row and does not fail the sweep. The first return value is the number
-// of rows processed to paid/closed; only a store failure aborts the sweep and
-// is returned as an error.
-func (m *Module) RetryPaymentNotifications(ctx context.Context, now time.Time, limit int) (int, error) {
-	if limit <= 0 {
-		limit = notifyRetryBatch
-	}
-	due, err := m.paymentStore.DueNotifications(ctx, now, limit)
+	id, err := m.newID()
 	if err != nil {
-		return 0, fmt.Errorf("%w: due notifications: %v", api.ErrStoreUnavailable, err)
+		return api.TopupResult{}, err
 	}
-	processed := 0
-	for _, notification := range due {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return processed, ctxErr
-		}
-		_, handleErr := m.payments.HandleNotify(ctx, notification)
-		if handleErr == nil {
-			if markErr := m.paymentStore.MarkNotificationProcessed(ctx, notification.Provider, notification.EventID); markErr != nil {
-				return processed, fmt.Errorf("%w: mark notification processed: %v", api.ErrStoreUnavailable, markErr)
-			}
-			processed++
-			continue
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return processed, ctxErr
-		}
-		attempts := notification.Attempts + 1
-		nextAttemptAt, ok := payment.NextNotifyAttempt(attempts, now)
-		if !ok || !notifyRetryableError(handleErr) {
-			nextAttemptAt = time.Time{}
-		}
-		id, idErr := m.newID()
-		if idErr != nil {
-			return processed, idErr
-		}
-		if recordErr := m.paymentStore.RecordNotificationFailure(ctx, id, notification, attempts, nextAttemptAt, notifyErrorText(handleErr), now); recordErr != nil {
-			return processed, fmt.Errorf("%w: record failed notification: %v", api.ErrStoreUnavailable, recordErr)
-		}
+	ledgerEntry := api.LedgerEntry{
+		ID:           id,
+		UserID:       entry.UserID,
+		EntryType:   "payment_topup",
+		ReferenceKey: entry.ReferenceKey,
+		OrderID:      entry.OrderID,
+		Memo:         entry.Memo,
+		CreatedAt:    time.Now().UTC(),
 	}
-	return processed, nil
-}
-
-// notifyRetryBatch is the default number of due notifications one retry sweep
-// handles when the caller does not set a positive limit.
-const notifyRetryBatch = 32
-
-// notifyErrorLimit bounds the text kept in payment_notifications.last_error.
-const notifyErrorLimit = 1024
-
-// notificationInboxKey resolves the durable inbox key of a callback: the
-// provider (configured provider when the callback does not name one) and the
-// event id, or the provider order id when the callback carries no event id.
-func (m *Module) notificationInboxKey(notification api.Notification) (provider, eventID string) {
-	provider = strings.TrimSpace(notification.Provider)
-	if provider == "" {
-		provider = strings.TrimSpace(m.provider)
-	}
-	eventID = strings.TrimSpace(notification.EventID)
-	if eventID == "" {
-		eventID = strings.TrimSpace(notification.ProviderOrderID)
-	}
-	return provider, eventID
-}
-
-// notifyRetryableError classifies a callback failure: only the definitive
-// refusals are final. A store outage and any unclassified upstream error stay
-// retryable, so an ambiguous payment callback is never dropped.
-func notifyRetryableError(err error) bool {
-	for _, final := range []error{
-		api.ErrInvalidRequest, api.ErrSignatureInvalid, api.ErrNotFound,
-		api.ErrIllegalTransition, api.ErrRefundExceeds, api.ErrLimitExceeded,
-	} {
-		if errors.Is(err, final) {
-			return false
-		}
-	}
-	return true
-}
-
-// notifyErrorText renders the last error for the inbox row, capped at 1024
-// runes so one failure cannot bloat the row.
-func notifyErrorText(err error) string {
-	if err == nil {
-		return ""
-	}
-	text := err.Error()
-	if runes := []rune(text); len(runes) > notifyErrorLimit {
-		text = string(runes[:notifyErrorLimit])
-	}
-	return text
-}
-
-// Reconcile runs the T+1 comparison of one day.
-func (m *Module) Reconcile(ctx context.Context, day string) (api.ReconcileReport, error) {
-	return m.payments.Reconcile(ctx, day)
-}
-
-// ExportCSV renders the reconciliation rows of one day. Every field is
-// sanitized so a spreadsheet cannot evaluate it as a formula.
-func (m *Module) ExportCSV(ctx context.Context, day string) ([]byte, error) {
-	report, err := m.payments.Reconcile(ctx, day)
+	ledgerEntry.AmountMicrocredits = entry.AmountMicrocredits
+	zero := big.Int{}
+	account, applied, err := m.ledger.Apply(ctx, ledgerEntry, ledgerEntry.AmountMicrocredits, zero)
 	if err != nil {
-		return nil, err
+		return api.TopupResult{}, fmt.Errorf("%w: apply topup ledger: %v", api.ErrStoreUnavailable, err)
 	}
-	var builder strings.Builder
-	writer := csv.NewWriter(&builder)
-	rows := make([][]string, 0, len(report.Items)+1)
-	rows = append(rows, []string{"day", "kind", "payment_order_id", "detail"})
-	for _, item := range report.Items {
-		parts := strings.SplitN(item, "|", 3)
-		row := []string{report.Day, "", "", ""}
-		for i := 0; i < len(parts) && i < 3; i++ {
-			row[i+1] = parts[i]
-		}
-		rows = append(rows, row)
-	}
-	for _, row := range rows {
-		for i := range row {
-			row[i] = csvField(row[i])
-		}
-		if err := writer.Write(row); err != nil {
-			return nil, fmt.Errorf("%w: csv row: %v", api.ErrStoreUnavailable, err)
-		}
-	}
-	writer.Flush()
-	if err := writer.Error(); err != nil {
-		return nil, fmt.Errorf("%w: csv flush: %v", api.ErrStoreUnavailable, err)
-	}
-	return []byte(builder.String()), nil
-}
-
-// csvField neutralizes leading characters a spreadsheet would treat as a
-// formula (=, +, -, @, tab, carriage return). Leading whitespace, BOM and
-// control characters are stripped before the decision, and a field carrying a
-// tab/CR/LF anywhere is quoted as well, so " =HYPERLINK(...)" or a BOM-prefixed
-// payload cannot bypass the defense.
-func csvField(value string) string {
-	if value == "" {
-		return value
-	}
-	candidate := strings.TrimLeftFunc(value, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r) || r == '\ufeff'
-	})
-	if candidate == "" {
-		return value
-	}
-	switch candidate[0] {
-	case '=', '+', '-', '@':
-		return "'" + value
-	}
-	if strings.ContainsAny(value, "\t\r\n") {
-		return "'" + value
-	}
-	return value
+	return api.TopupResult{
+		AvailableMicrocredits: account.AvailableMicrocredits,
+		AlreadyCredited:       !applied,
+	}, nil
 }
 
 // BindReferral binds one referred user to a referral code.
@@ -971,29 +754,10 @@ func (m *Module) ApplyRefund(ctx context.Context, req refund.Request) error {
 	return m.refunds.Refund(ctx, req)
 }
 
-// CloseExpiredOrders closes unpaid top-up checkouts older than the payment
-// window and returns their reserved stock. It is the maintenance entry point
-// (maintenance schedules it): the store's Expired query selects oldest-first and the
-// conditional Advance moves only a still-pending row, so a concurrent close or
-// a late paid callback can never be overwritten.
-func (m *Module) CloseExpiredOrders(ctx context.Context, now time.Time, limit int) (int, error) {
-	rows, err := m.paymentStore.Expired(ctx, now.Add(-payment.PendingPaymentTTL), limit)
-	if err != nil {
-		return 0, fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
-	}
-	closed := 0
-	for _, row := range rows {
-		updated := row
-		updated.Status = payment.StatusClosed
-		updated.StockReserved = false
-		updated.UpdatedAt = now
-		if _, err := m.paymentStore.Advance(ctx, updated, payment.StatusPending); err != nil {
-			if errors.Is(err, api.ErrIllegalTransition) {
-				continue
-			}
-			return closed, fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
-		}
-		closed++
-	}
-	return closed, nil
+// CommissionForOrder resolves the referral binding of a paid user and credits
+// the referrer's commission once for the order. It is the seam the payment
+// callback reaches through the injected CommissionSink; the commission rule
+// (binding lookup, rate, one reference per order) stays in referral.
+func (m *Module) CommissionForOrder(ctx context.Context, orderID, referredUserID string, baseMicrocredits big.Int) error {
+	return m.referrals.CommissionForOrder(ctx, orderID, referredUserID, baseMicrocredits)
 }

@@ -92,13 +92,6 @@ type Patrol interface {
 	// backoff included, advances the cursor so the scan cannot starve behind
 	// the newest 100 orders.
 	ScanCreatedBefore(ctx context.Context, statuses []string, beforeCreatedAt time.Time, beforeID string, limit int) ([]Order, error)
-	// ActivePayments counts the user's in-flight top-up orders.
-	ActivePayments(ctx context.Context, userID string) (int64, error)
-	// RecordReconciliation stores one reconciliation run and its item rows.
-	// The day is the run key: a second run of the same day replaces the
-	// stored header (same day, new run id) and its items in one transaction
-	// instead of colliding with the unique day index.
-	RecordReconciliation(ctx context.Context, report ReconcileReport) error
 }
 
 // Backoff is the KV seam for the automatic refund retry state. It must behave
@@ -128,71 +121,6 @@ type Shop interface {
 	// its value. An unknown code is ErrNotFound; an already redeemed code is
 	// ErrInvalidRequest.
 	ClaimCode(ctx context.Context, code, userID string, at time.Time) (big.Int, error)
-	// Product returns one top-up product. A missing row is reported as the zero Product.
-	Product(ctx context.Context, productID string) (Product, error)
-}
-
-// Payments is the payment_orders seam.
-type Payments interface {
-	// Create stores a checkout and reserves one stock unit of its product,
-	// returning the stored row with StockReserved set. A replay of the same
-	// (user_id, idempotency_key) returns the stored row with created=false. An
-	// empty product stock is ErrLimitExceeded.
-	Create(ctx context.Context, order PaymentOrder) (PaymentOrder, bool, error)
-	// Find returns the payment order a provider reference points at; an
-	// unknown reference is reported as the zero PaymentOrder.
-	Find(ctx context.Context, provider, providerOrderID string) (PaymentOrder, error)
-	// Advance writes order if its status is still expectedStatus. When the
-	// stored row had StockReserved set and order.StockReserved is false, the
-	// adapter returns that stock unit to the product.
-	Advance(ctx context.Context, order PaymentOrder, expectedStatus string) (PaymentOrder, error)
-	// CommitPaid writes order from expectedStatus to its paid snapshot and
-	// applies its ledger entry in one transaction: the paid order, the
-	// payment_topup row and the balance movement commit or roll back together.
-	// The unique (provider, trade_no) index is enforced in that same
-	// transaction, so a replayed trade number can never credit a second order.
-	// A status mismatch is ErrIllegalTransition.
-	CommitPaid(ctx context.Context, order PaymentOrder, expectedStatus string, entry LedgerEntry) (PaymentOrder, error)
-	// PaidOn returns the paid orders whose paid update falls on the UTC day
-	// (YYYY-MM-DD); the reconciliation compares them against the provider
-	// settlements for the same day.
-	PaidOn(ctx context.Context, day string) ([]PaymentOrder, error)
-	// Expired returns pending orders created at or before the cutoff, oldest
-	// first, at most limit rows. The caller closes them and releases stock.
-	Expired(ctx context.Context, before time.Time, limit int) ([]PaymentOrder, error)
-	// NotificationAttempts returns how many delivery attempts have already
-	// failed for the inbox key (provider, event id). A missing row is 0.
-	NotificationAttempts(ctx context.Context, provider, eventID string) (int, error)
-	// RecordNotificationFailure upserts the durable inbox row keyed by
-	// (notification.Provider, notification.EventID) without creating a second
-	// row. The row keeps the first insert's id and created_at; provider order
-	// id, signature, raw body, attempts and last error are overwritten. A zero
-	// nextAttemptAt marks the row exhausted with an empty next_attempt_at;
-	// otherwise the row is failed and due at nextAttemptAt. at is the attempt
-	// time used for created_at on the first insert.
-	RecordNotificationFailure(ctx context.Context, id string, notification Notification, attempts int, nextAttemptAt time.Time, lastError string, at time.Time) error
-	// DueNotifications returns the failed inbox rows whose next_attempt_at is
-	// at or before now, oldest due first, at most limit rows. Rows with no
-	// next attempt (processed or exhausted) and rows not yet due are excluded.
-	DueNotifications(ctx context.Context, now time.Time, limit int) ([]Notification, error)
-	// MarkNotificationProcessed marks the inbox row processed and clears its
-	// retry state (next_attempt_at and last_error) while keeping the attempt
-	// count as history.
-	MarkNotificationProcessed(ctx context.Context, provider, eventID string) error
-}
-
-// Gateway is the payment provider ABI seam (signature verification, checkout
-// creation, settlement pulls). The concrete adapter owns transport and retry;
-// this capability owns the accounting.
-type Gateway interface {
-	// Open starts a checkout and returns the provider order id and pay URL.
-	Open(ctx context.Context, order PaymentOrder) (providerOrderID, payURL string, err error)
-	// Parse verifies the callback signature and normalizes the wire body. A
-	// bad signature is ErrSignatureInvalid.
-	Parse(ctx context.Context, notification Notification) (Notification, error)
-	// Settlements returns the provider-side paid records of one day, each
-	// projected onto the provider fields of PaymentOrder.
-	Settlements(ctx context.Context, day string) ([]PaymentOrder, error)
 }
 
 // Profiles is the referral seam: profile lookup, binding and commission rows.
@@ -213,17 +141,17 @@ type Profiles interface {
 	Record(ctx context.Context, commission CommissionRequest) (bool, error)
 }
 
-// Deps is the complete dependency statement of the billing capability: eight
-// narrow ports plus four injected pure functions. There is no option bag and no
-// post-construction injection.
+// Deps is the complete dependency statement of the billing capability: the
+// ledger, order, patrol, backoff, redeem-code shop and referral ports plus the
+// injected pure functions. There is no option bag and no post-construction
+// injection. The top-up checkout, callback accounting and reconciliation
+// belong to capability/payment.
 type Deps struct {
-	Ledger   Ledger
-	Orders   Orders
-	Patrol   Patrol
-	Backoff  Backoff
-	Shop     Shop
-	Payments Payments
-	Gateway  Gateway
+	Ledger  Ledger
+	Orders  Orders
+	Patrol  Patrol
+	Backoff Backoff
+	Shop    Shop
 	Profiles Profiles
 
 	// Now is injected so every timestamp is deterministic in tests.
@@ -237,9 +165,6 @@ type Deps struct {
 	// does not own task state, so assembly injects the task capability query
 	// here; unknown orders are simply absent from the answer.
 	Facts func(ctx context.Context, orderIDs []string) ([]Incident, error)
-	// Provider is the active payment provider name. It is configuration, read
-	// once by assembly/ and injected — never a process environment lookup.
-	Provider string
 	// Audit receives one governance entry for each successful admin write,
 	// inside the same transaction as the write. It is required: New fails when
 	// it is nil rather than letting a governance action go unaudited.
