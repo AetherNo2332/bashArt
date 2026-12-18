@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/task/api"
+	fsubmission "bashart/backend/foundation/submission"
 )
 
 // ValidatePrincipal rejects anything that is not a live user-owned subject.
@@ -66,7 +67,38 @@ func ValidateSubmission(s api.Submission) error {
 	if len([]rune(key)) > 160 {
 		return fmt.Errorf("%w: idempotency_key exceeds 160 characters", api.ErrInvalid)
 	}
-	return ValidateIntent(s.Intent)
+	if err := ValidateIntent(s.Intent); err != nil {
+		return err
+	}
+	return ValidateSnapshot(s)
+}
+
+// ValidateSnapshot checks the optional generic frozen submission. A snapshot
+// must already be frozen (non-empty fingerprint) and satisfy the foundation
+// contract; task never recomputes or rewrites it.
+func ValidateSnapshot(s api.Submission) error {
+	if s.Snapshot == nil {
+		return nil
+	}
+	if err := fsubmission.Validate(*s.Snapshot); err != nil {
+		return fmt.Errorf("%w: submission snapshot: %v", api.ErrInvalid, err)
+	}
+	if strings.TrimSpace(s.Snapshot.Fingerprint) == "" {
+		return fmt.Errorf("%w: submission snapshot must be frozen with a fingerprint", api.ErrInvalid)
+	}
+	return nil
+}
+
+// ValidateSnapshotOwner refuses a snapshot minted for another owner scope: a
+// caller may only submit a frozen snapshot that belongs to its own principal.
+func ValidateSnapshotOwner(s api.Submission, userID string) error {
+	if s.Snapshot == nil {
+		return nil
+	}
+	if strings.TrimSpace(s.Snapshot.OwnerScope) == "" || s.Snapshot.OwnerScope != userID {
+		return fmt.Errorf("%w: submission snapshot ownerScope does not match principal", api.ErrInvalid)
+	}
+	return nil
 }
 
 // ValidateIntent validates generation intent and the actor-supplied cost cap.
@@ -127,17 +159,23 @@ func KeyHash(userID, key string) string {
 // transport idempotency fields are excluded; two replays of one logical request
 // must hash identically.
 func Fingerprint(s api.Submission) (string, error) {
+	snapshotFingerprint := ""
+	if s.Snapshot != nil {
+		snapshotFingerprint = s.Snapshot.Fingerprint
+	}
 	value := struct {
-		Target        api.Target        `json:"target"`
-		ConsumerKind  string            `json:"consumer_kind"`
-		WorkbenchKind string            `json:"workbench_kind"`
-		Application   string            `json:"application"`
-		BusinessRef   string            `json:"business_ref"`
-		Metadata      map[string]string `json:"metadata"`
-		Intent        api.Intent        `json:"intent"`
+		Target              api.Target        `json:"target"`
+		ConsumerKind        string            `json:"consumer_kind"`
+		WorkbenchKind       string            `json:"workbench_kind"`
+		Application         string            `json:"application"`
+		BusinessRef         string            `json:"business_ref"`
+		Metadata            map[string]string `json:"metadata"`
+		Intent              api.Intent        `json:"intent"`
+		SnapshotFingerprint string            `json:"snapshot_fingerprint,omitempty"`
 	}{
 		Target: s.Target, ConsumerKind: s.ConsumerKind, WorkbenchKind: s.WorkbenchKind,
 		Application: s.Application, BusinessRef: s.BusinessRef, Metadata: s.Metadata, Intent: s.Intent,
+		SnapshotFingerprint: snapshotFingerprint,
 	}
 	encoded, err := json.Marshal(value)
 	if err != nil {

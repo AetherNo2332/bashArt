@@ -79,6 +79,9 @@ func (t *T) Submit(ctx context.Context, principal api.Principal, submission api.
 	if err := internal.ValidateSubmission(submission); err != nil {
 		return api.Handle{}, err
 	}
+	if err := internal.ValidateSnapshotOwner(submission, principal.UserID); err != nil {
+		return api.Handle{}, err
+	}
 	taskID, err := t.newID()
 	if err != nil || strings.TrimSpace(taskID) == "" {
 		return api.Handle{}, fmt.Errorf("%w: cannot mint task id", api.ErrInvalid)
@@ -192,6 +195,9 @@ func (t *T) SubmitControlLease(ctx context.Context, principal api.Principal, sub
 	if err := internal.ValidateSubmission(submission); err != nil {
 		return api.Handle{}, err
 	}
+	if err := internal.ValidateSnapshotOwner(submission, principal.UserID); err != nil {
+		return api.Handle{}, err
+	}
 	taskID, err := t.newID()
 	if err != nil || strings.TrimSpace(taskID) == "" {
 		return api.Handle{}, fmt.Errorf("%w: cannot mint task id", api.ErrInvalid)
@@ -252,6 +258,7 @@ func prepareRequestOf(taskID, userID string, submission api.Submission) api.Prep
 		Resolution: intent.Resolution, References: intent.References, Options: intent.Options,
 		MaxChargeMicrocredits: intent.MaxChargeMicrocredits,
 		BusinessRef:           submission.BusinessRef, OperationID: submission.OperationID,
+		Snapshot: submission.Snapshot,
 	}
 }
 

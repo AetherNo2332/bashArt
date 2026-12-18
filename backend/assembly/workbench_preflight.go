@@ -20,6 +20,7 @@ import (
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
+	fsubmission "bashart/backend/foundation/submission"
 )
 
 // taskPreparer is the one Preflight adapter: generation profile validation,
@@ -40,6 +41,10 @@ type preparedInput struct {
 	Width      int                 `json:"width,omitempty"`
 	Height     int                 `json:"height,omitempty"`
 	Resolution string              `json:"resolution,omitempty"`
+	// Snapshot is the consumer's frozen generic submission, carried verbatim
+	// when present. It is opaque to task: preflight neither rewrites nor
+	// re-interprets it.
+	Snapshot *fsubmission.Submission `json:"snapshot,omitempty"`
 }
 
 // preparedPlan freezes the provider route and the generation profile snapshot.
@@ -274,6 +279,7 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 	input := preparedInput{
 		Prompt: request.Prompt, References: append([]taskapi.Reference(nil), request.References...),
 		Options: options, Width: frozen.Width, Height: frozen.Height, Resolution: frozen.Resolution,
+		Snapshot: request.Snapshot,
 	}
 	for i := range input.References {
 		input.References[i].Kind = strings.ToLower(strings.TrimSpace(input.References[i].Kind))
