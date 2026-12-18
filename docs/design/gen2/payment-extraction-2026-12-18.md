@@ -352,3 +352,60 @@ Create 预留库存幂等、Advance 关单退库存与非法转换、Expired/Act
 
 - 路由命名：旧 `/billing/pay/notify`、`/billing/recon/export` vs 新 `/payment/...`，待前端消费面确定后统一。
 - billing `TopupEntry`/`TopupResult` 与 payment `TopupCredit`/`CreditResult` 是否可零适配器直注（参照 identity 判例）；当前为 assembly 薄转发适配器。
+
+## 8. 三线收口与最终验证（2026-12-18）
+
+> 旧长上下文 payment 子 agent 已按用户指示停止并结束；剩余工作拆给三个短上下文子 agent，在从 `2d93a2636`
+> 建出的隔离 worktree 内按写域并行完成，随后由 organizer 依次 cherry-pick 回 `feat/payment-extraction`
+> 并做集成后复验。仅本地提交，未 push、未合 main；未触碰主工作区与 `wt-affiliate`。
+
+### 8.1 本分支提交序列
+
+| 提交 | 来源分支（原提交） | 范围 |
+| --- | --- | --- |
+| `2d93a2636` | `feat/payment-extraction`（旧子 agent WIP checkpoint） | billing 瘦身、payment module/store/surface、assembly 接线、payment 窄测、§7 交接 |
+| `ef4fd635a` | A 线 `feat/payment-tests`（`acc972adc`） | **测试与守卫卫生**：仅 `backend/capability/payment/**` |
+| `15c77af39` | B 线 `feat/payment-wiring`（`3bf1228ac`） | **装配 / 合同 / pg_live 测试迁移**：`backend/assembly/**` + `payment/api/contracttest/**` |
+| `f29c956d4` | C 线 `feat/payment-web`（`1d8abcf57`） | **前端 admin**：仅 `web/src/**` |
+| 本节所在提交 | `feat/payment-extraction` | 仅本文档更新（§8 收口落档） |
+
+### 8.2 A 线（测试与守卫卫生）已落地
+
+- 旧 `payment/internal/logic.go` 平移为 `payment/checkout/` 不变量子包：`checkout/checkout.go` 为唯一门面（本地窄端口 + `New(deps Deps)` + 下单/回调入账/对账/重试清扫/关过期单/CSV 渲染），`checkout/internal/logic.go` 为纯规则内脏；根 `payment.go` 改为 `facade.go` 仅别名；`module.go` 仅装配 `api.Deps → checkout.Deps` 并转发，公开合同与 `New(deps api.Deps)` 不变。
+- 删除旧 `internal/`、`payment.go`、根 `module_test.go`（G2/G3 违规 harness）；新增 `checkout/checkout_test.go`（fake 端口覆盖原模块全部流程）与 `checkout/internal/logic_test.go`（重试预算、过期窗口、对账分类、哨兵 wrap）。
+- `store/sqlite_test.go` 补 `PaidOn` 业务日窗口真库用例；`ActivePayments` 从 payments 端口移除（属 patrol）。
+- 覆盖确认：回调幂等入账与回放不二次入账/不重复记佣、收件箱首败入箱→清扫补发→二次清扫零重放、关过期单退库存/保留新单、对账 matched/missing_order 与 CSV 表头/公式净化/金额币种单号状态不匹配、两段式补偿首败挂起→重试落账一次不双记。billing/store 既有 SQLite 用例 40+ 全绿。
+
+### 8.3 B 线（装配 / 合同 / 测试迁移）已落地
+
+- 新建 `backend/capability/payment/api/contracttest/contracttest.go`：`Run[T any](t, newPayment)` 零 IO 内存 fake，7 个用例（下单/幂等重放、回调一次入账与回放不双扣、证据不符拒付、关单、对账 CSV 匹配/缺单+公式消毒、收件箱重试入账一次、关过期单释放库存）；`assembly/slice1_wiring_test.go` 已接入支付合同套件。
+- `assembly/pg_live_billing_test.go`、`assembly/pg_live_notify_retry_test.go` 迁至 `paymentapi`/`paymentstore`/`graph.Payment`，删对已删 billing 支付类型的引用；`maintenance.go` 注释改指 payment（job/lease 名称保留 `billing_*` 前缀）。
+- 复核结论：`wirePayment` 经 `WrapSQL` 注入 store，gateway 适配器 fail-closed（无 provider 时不打开支付/不拉结算）；`payment` 不 import `billing`/`affiliate`；`billingCreditor`/`billingCommissionSink` 仅做 DTO 映射、未重算任何能力规则，因两侧 DTO 为各自 `api/` 命名类型、按 §3.3 不能零适配器直注，薄转发为正确形状；**路由保留旧 wire 路径** `POST /billing/pay/notify`、`GET /billing/recon/export`（payment handler 自身模式、已有装配测试引用、前端暂无新消费面，不造无消费面路由）。
+- `billing/api/contracttest` 复核已不含任何 payment 契约，只剩 billing 自身 Quoter/OrderManager/Wallet/Patrol。
+
+### 8.4 C 线（前端 admin）已落地
+
+- 检索确认真实端点：payment 后端只挂 `POST /billing/pay/notify`（provider 签名回调，浏览器不调用）与 `GET /billing/recon/export?day=YYYY-MM-DD`（admin 鉴权、返回 `text/csv` 字节流）；`api.Pay` 无 List 方法、无订单/账本/兑换码列表路由。因此 admin 的 `listPayments` / `listCreditOperations` / `listRedemptionCodes` 均无真实后端支撑，继续沿用 fallback 空态，**未造假页、未造假成功**。
+- 新建 `web/src/capabilities/payment/`（`contracts.ts`/`ports.ts`/`adapter.ts`/`adapter.test.ts`/`index.ts`）：只做真实存在的对账 CSV 导出轴 `exportCsv({day}) → Blob`，走 `GET /billing/recon/export`，`credentials: include`、`AbortSignal` 透传、按 status/code 分类错误；不镜像未序列化的 `ReconcileReport` JSON DTO。
+- 新建 `web/src/app/adapters/payment-runtime.ts`、`payment-admin-ports.ts`，接 admin 端口 `exportPaymentReconciliationCsv`（非真实端点轴沿用 fallback）；`route-modules.ts`/`features/admin/model/ports.ts`/`unavailable-ports.ts`/`adapters.test.ts` 同步。
+- 遗留：admin 配置动作按钮目前无 action handler，导出 seam 端口已接通但暂无 UI 触发点；`exportPaymentReconciliationCsv` 返回 `Promise<Blob | null>` 带 1 条 advisory G24（与现有 `exportConversation` 先例一致）；待真实列表端点补齐后 `listPayments` 等才能出数。
+
+### 8.5 集成后最终验证（真实输出，worktree `wt-payment`）
+
+| 命令 | 真实结果 |
+| --- | --- |
+| `go build ./...` | exit 0 |
+| `go vet ./...` | exit 0 |
+| `go test -count=1 ./capability/payment/...` | 全部 `ok`：checkout 2.5s、checkout/internal 1.4s、store 3.1s、surface/http 1.3s（根/`api`/`api/contracttest` 无独立测试文件，contracttest 经 assembly 调用） |
+| `go test -count=1 ./capability/billing/...` | 全部 `ok`（14 个含测试的包，store 23.7s） |
+| `go test -race -count=1 ./capability/payment/...` | 全部 `ok`，无 DATA RACE（checkout 13.6s、store 27.8s、surface/http 12.1s、internal 2.5s） |
+| `go test -count=1 ./assembly/... ./migrations/... ./scripts/arch/...` | 全部 `ok`：assembly 67.6s、assembly/contracttest 0.2s、migrations 3.2s、scripts/arch 0.1s |
+| `go test -tags pg_live -count=1 -run '^$' ./assembly/...` | 编译通过 exit 0（`no tests to run`）；**无 `BASHART_TEST_PG_DSN`，未执行真实 PostgreSQL 用例**，SQLite 证据不等价 PG 验收 |
+| `go run ./scripts/arch` | **G1=0、G3=0、G4=0、G5=0、G6=0、G7=0**；仅剩基线 2 条：G2 `cmd/export-agent-tool-schema/main.go:16`、G8 `capability/agent/surface/http/ops.go:372`（均非本线引入）；advisory 仅观测（含 `capability/payment/checkout` 导出 3 符号/6 方法，非闸门） |
+| `bun run typecheck`（`web/`） | exit 0 |
+| `bun run guard`（`web/`） | 通过（774 文件），无硬判 finding；仅既有 advisory G24/G22 等与 payment 导出端 1 条 advisory G24 |
+| `bun test --isolate src/capabilities/payment/adapter.test.ts src/app/adapters/adapters.test.ts` | 14 pass / 0 fail，51 expect |
+| `bun run build` | 成功（✓ built in 2.50s）；`dist/` 已清理，不入库；`node_modules` 不入库 |
+
+- 已知基线问题（未在本线处理，如实登记）：Windows 本机 `bun run i18n:check` 因 worktree 签出 CRLF 与 LF 生成物逐字节漂移而失败（`2d93a2636` 基线即存在；`bun run i18n:gen` 后一致 2204 keys × 2 locales，未纳入提交）；全量 web 单测唯一失败同为该 i18n 逐字节检查；`modules/canvas/node` 声明生成物与 `cmd/export-agent-tool-schema` 的 `TOOL_SCHEMA.json` 过期、pg_live 基线既有 `notifyGateway` 未定义（B 线已随迁移重建夹具，当前 `-tags pg_live` 编译通过）。
+- 仍未完成 / 下一步：真实 PG live 用例执行（需 PG 环境）；admin 导出动作 UI 触发点与 payment 真实列表读端点（需后端先扩合同）；路由 `/payment/...` 迁移（待消费面确定）；i18n 行尾基线问题；payment 分支与 affiliate 分支若未来合并需处理 `00005_billing.sql`/`ownership.txt`/`migrations_test.go` 冲突（当前两线独立，不合并）。
