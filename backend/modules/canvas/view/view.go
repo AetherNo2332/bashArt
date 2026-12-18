@@ -70,7 +70,7 @@ func Assemble(ctx context.Context, store api.Store, ownerScope, canvasID string,
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
 
-	out := api.View{CanvasID: canvasID, Revision: snap.Canvas.Revision}
+	out := api.View{CanvasID: canvasID, Revision: snap.Canvas.Revision, Nodes: make([]api.NodeView, 0, len(nodes))}
 	for _, n := range nodes {
 		nv := api.NodeView{
 			ID:      n.ID,

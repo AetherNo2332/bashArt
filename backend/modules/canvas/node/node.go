@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"bashart/backend/modules/canvas/api"
 )
@@ -142,6 +143,22 @@ const KeyScopeID = "scopeId"
 // KeyReferences 是参考/关联槽位字段的扁平暴露 key；存储路径为 slots（见 RefSlot）。
 const KeyReferences = "references"
 
+// 运行域字段的扁平暴露 key。它们是声明表里的字段名（写核校验与回写组装都从声明派生路径）。
+const (
+	// KeyOutputs 是产出列表字段（runtime.outputs，D-CANVAS-07 已定形，见 Output）。
+	KeyOutputs = "outputs"
+	// KeyCurrentOutputID 是当前产出指针字段（runtime.currentOutputId），改指向走 CAS。
+	KeyCurrentOutputID = "currentOutputId"
+	// KeyPrompt 是生成提示词字段；@ 提及解析只在这类字段上发生（Field.Mentions）。
+	KeyPrompt = "prompt"
+	// KeyModel 是模型设定字段。
+	KeyModel = "model"
+	// KeyContent 是文本节点的正文字段（text 源在 refs 解析时读它）。
+	KeyContent = "content"
+	// KeyCount 是生成数量字段（内容域，但属于冻结提交设定的一部分，进入有序设定表）。
+	KeyCount = "count"
+)
+
 // RefKind 区分一条参考/关联字段是输入槽位还是归属关联字段。
 type RefKind string
 
@@ -170,11 +187,26 @@ var sourceTypes = map[string]struct{}{
 
 // Role 词表（RefSlot.Roles 的合法取值；空串表示无角色）。
 var roleValues = map[string]struct{}{
-	"":               {},
-	"first_frame":    {},
-	"last_frame":     {},
-	"start_frame":    {},
-	"style":          {},
+	"":            {},
+	"first_frame": {},
+	"last_frame":  {},
+	"start_frame": {},
+	"style":       {},
+}
+
+// RoleRank 是 role 的声明排序秩：refs 的全序第一键（小在前）。表是唯一真源，
+// 未登记的角色统一排 0（按 label 等后续键决胜）。
+var roleRank = map[string]int{
+	"":            0,
+	"style":       40,
+	"first_frame": 10,
+	"last_frame":  20,
+	"start_frame": 30,
+}
+
+// RoleRank 返回某角色在 refs 全序里的排序秩。空串与未登记角色都是 0。
+func RoleRank(role string) int {
+	return roleRank[role]
 }
 
 // RefSpec 是字段上的参考/关联约束；nil 表示普通值字段，求值引擎跳过。
@@ -216,6 +248,9 @@ type Field struct {
 	Readers []api.Surface
 	// Writers 是允许经 Write.Apply 写入该字段的操作面：user | program | agent。
 	Writers []api.Surface
+	// Mentions 标记提示词字段：写入与提交装配时按 @ 解析器校验 / 展开别名引用。
+	// 只属于声明，不进前端生成物（前端预检不承担 @ 解析）。
+	Mentions bool
 	// Ref 非 nil 即参考/关联字段，写入期由 constraint 引擎按它求值。
 	Ref *RefSpec
 }
@@ -374,6 +409,122 @@ var offers = map[string]string{
 	"image": "media.image",
 	"video": "media.video",
 	"audio": "media.audio",
+}
+
+// CapabilityOf 返回节点类型对应的生成能力（image / video / audio），从 offers
+// 声明派生（media.image → image）；非媒体生成类型返回 false。
+func CapabilityOf(nodeType string) (string, bool) {
+	offered, ok := offers[nodeType]
+	if !ok {
+		return "", false
+	}
+	switch {
+	case offered == "media.image":
+		return "image", true
+	case offered == "media.video":
+		return "video", true
+	case offered == "media.audio":
+		return "audio", true
+	}
+	return "", false
+}
+
+// Output 是运行域 outputs[] 的一个元素（D-CANVAS-07 定形）：产出事实的最小快照。
+// 只存 assetId + version + 可选参数快照；URL 不猜、不自拼，缺省由 assets 按资产解析。
+type Output struct {
+	// ID 是产出条目标识，currentOutputId 指向它（节点内唯一）。
+	ID string `json:"id"`
+	// AssetID 是账号资产 id（非空）。
+	AssetID string `json:"assetId"`
+	// Version 是钉住的资产版本（正数）。
+	Version int `json:"version"`
+	// URL 是可选的可读地址（缺省空，由 assets 解析）。
+	URL string `json:"url,omitempty"`
+	// Kind 是媒体类别（image / video / audio / text 等）。
+	Kind string `json:"kind,omitempty"`
+	// TaskID 是产生该产出的任务 id（审计 / 幂等）。
+	TaskID string `json:"taskId,omitempty"`
+	// CreatedAt 是产出登记时间（UTC RFC3339，可空）。
+	CreatedAt string `json:"createdAt,omitempty"`
+	// Params 是产出时的参数快照（任意合法 JSON，可空）。
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+// ParseOutputs 严格解析 outputs[] 字段值：必须是数组，元素是只含已声明键的对象，
+// id / assetId 非空、version 为正、id 不重复。返回的切片保持输入顺序。
+func ParseOutputs(raw json.RawMessage) ([]Output, error) {
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("outputs: 缺少值")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var items []map[string]json.RawMessage
+	if err := dec.Decode(&items); err != nil {
+		return nil, fmt.Errorf("outputs: 必须是数组: %w", err)
+	}
+	if items == nil {
+		// "null" 解码成 nil 切片：不接受 null（删除字段走 unset，空列表写 []）。
+		return nil, fmt.Errorf("outputs: 不接受 null")
+	}
+	out := make([]Output, 0, len(items))
+	seenID := make(map[string]struct{}, len(items))
+	for i, item := range items {
+		var o Output
+		for key, value := range item {
+			switch key {
+			case "id":
+				if err := json.Unmarshal(value, &o.ID); err != nil {
+					return nil, fmt.Errorf("outputs[%d].id 必须是字符串", i)
+				}
+			case "assetId":
+				if err := json.Unmarshal(value, &o.AssetID); err != nil {
+					return nil, fmt.Errorf("outputs[%d].assetId 必须是字符串", i)
+				}
+			case "version":
+				if err := json.Unmarshal(value, &o.Version); err != nil {
+					return nil, fmt.Errorf("outputs[%d].version 必须是数字", i)
+				}
+			case "url":
+				if err := json.Unmarshal(value, &o.URL); err != nil {
+					return nil, fmt.Errorf("outputs[%d].url 必须是字符串", i)
+				}
+			case "kind":
+				if err := json.Unmarshal(value, &o.Kind); err != nil {
+					return nil, fmt.Errorf("outputs[%d].kind 必须是字符串", i)
+				}
+			case "taskId":
+				if err := json.Unmarshal(value, &o.TaskID); err != nil {
+					return nil, fmt.Errorf("outputs[%d].taskId 必须是字符串", i)
+				}
+			case "createdAt":
+				if err := json.Unmarshal(value, &o.CreatedAt); err != nil {
+					return nil, fmt.Errorf("outputs[%d].createdAt 必须是字符串", i)
+				}
+			case "params":
+				if !json.Valid(value) || string(bytes.TrimSpace(value)) == "null" {
+					return nil, fmt.Errorf("outputs[%d].params 必须是合法且非 null 的 JSON", i)
+				}
+				o.Params = append(json.RawMessage(nil), value...)
+			default:
+				return nil, fmt.Errorf("outputs[%d] 含未知字段 %q", i, key)
+			}
+		}
+		if strings.TrimSpace(o.ID) == "" {
+			return nil, fmt.Errorf("outputs[%d].id 不能为空", i)
+		}
+		if strings.TrimSpace(o.AssetID) == "" {
+			return nil, fmt.Errorf("outputs[%d].assetId 不能为空", i)
+		}
+		if o.Version <= 0 {
+			return nil, fmt.Errorf("outputs[%d].version 必须为正整数", i)
+		}
+		if _, dup := seenID[o.ID]; dup {
+			return nil, fmt.Errorf("outputs[%d].id %q 重复", i, o.ID)
+		}
+		seenID[o.ID] = struct{}{}
+		out = append(out, o)
+	}
+	return out, nil
 }
 
 // OfferedKind 返回某类型作为引用源能提供的槽位 Kind；第二个返回值表示是否登记。
@@ -557,10 +708,17 @@ func runtimeFields() []Field {
 		runtimeField("progress", "runtime.progress", KindNumber),
 		runtimeField("error", "runtime.error", KindString),
 		runtimeField("lastTaskId", "runtime.lastTaskId", KindString),
-		// D-CANVAS-07 outputs[] 元素 schema 未定，kind=json 只保证合法 JSON 且非 null；见 docs/build/canvas-node-types-batch-2026-12-15.md §10
-		runtimeField("outputs", "runtime.outputs", KindJSON),
-		runtimeField("currentOutputId", "runtime.currentOutputId", KindString),
+		// D-CANVAS-07 已定形：outputs[] 元素 schema = Output（id + assetId + version + 参数快照），写核用 ParseOutputs 严格校验。
+		runtimeField(KeyOutputs, "runtime.outputs", KindJSON),
+		runtimeField(KeyCurrentOutputID, "runtime.currentOutputId", KindString),
 	}
+}
+
+// promptField 是提示词字段：内容域字符串，声明 Mentions（@ 别名引用在写核与提交装配时解析）。
+func promptField() Field {
+	f := contentField(KeyPrompt, "content.prompt", KindString, "")
+	f.Mentions = true
+	return f
 }
 
 // declarations 是字段声明的唯一真源。新增节点类型 = 在这里加一张表，
@@ -592,7 +750,7 @@ var declarations = map[string][]Field{
 	// image：图片节点。生成提交本批未接，只落字段与空态。
 	"image": append(
 		[]Field{
-			contentField("prompt", "content.prompt", KindString, ""),
+			promptField(),
 			contentField("count", "content.count", KindNumber, "1"),
 			settingField("model", "settings.model", KindString, ""),
 			enumSetting("ratio", "settings.ratio", ratioValues, "1:1"),
@@ -605,7 +763,7 @@ var declarations = map[string][]Field{
 	// video：视频节点。
 	"video": append(
 		[]Field{
-			contentField("prompt", "content.prompt", KindString, ""),
+			promptField(),
 			contentField("count", "content.count", KindNumber, "1"),
 			settingField("model", "settings.model", KindString, ""),
 			enumSetting("ratio", "settings.ratio", ratioValues, "1:1"),
@@ -624,7 +782,7 @@ var declarations = map[string][]Field{
 	// audio：音频节点。无 ratio / size（不适用）。
 	"audio": append(
 		[]Field{
-			contentField("prompt", "content.prompt", KindString, ""),
+			promptField(),
 			contentField("count", "content.count", KindNumber, "1"),
 			settingField("model", "settings.model", KindString, ""),
 			settingField("seed", "settings.seed", KindNumber, ""),

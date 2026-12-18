@@ -186,7 +186,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	authorizer, err := authorization.New(authorization.Deps{
-		Targets: slice1.Identity, Resolver: workbenchTargetResolver{}, Now: now,
+		Targets: slice1.Identity, Resolver: canvasTargetResolver{canvas: slice1.Canvas}, Now: now,
 	})
 	if err != nil {
 		return nil, err

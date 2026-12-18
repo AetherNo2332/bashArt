@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"net/http"
 	"sync"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 	"bashart/backend/capability/task/delivery"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/toolapi"
+	canvasapi "bashart/backend/modules/canvas/api"
+	canvashttp "bashart/backend/modules/canvas/surface/http"
 	"bashart/backend/modules/critique"
 	critiqueapi "bashart/backend/modules/critique/api"
 	critiquestore "bashart/backend/modules/critique/store"
@@ -202,6 +205,27 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	wb.Routes.Handle("/api/critique/", critiqueHandler)
 	wb.Routes.Handle("/api/drama/", dramaHandler)
 
+	// Canvas submission reaches the task control plane from the canvas HTTP
+	// surface: handler → task → generation. The more specific method+wildcard
+	// pattern wins over the /api/canvases/ prefix mounted by BuildSlice1.
+	canvasSubmitter, err := canvashttp.NewSubmitHandler(canvashttp.SubmitDeps{
+		Submission: slice1.Canvas,
+		Tasks:      wb.Task,
+		Principal: func(r *http.Request) (canvasapi.Principal, error) {
+			return resolveRequestPrincipal(slice1.Identity, r)
+		},
+		TaskPrincipal: taskPrincipalFromIdentity,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("platform: canvas submission HTTP: %w", err)
+	}
+	wb.Routes.Handle("POST /api/canvases/{id}/submissions", canvasSubmitter)
+	if err := taskSinks.Register("canvas", &platformCanvasDeliverySink{
+		identity: slice1.Identity, canvas: slice1.Canvas,
+	}); err != nil {
+		return nil, fmt.Errorf("platform: register canvas task sink: %w", err)
+	}
+
 	if err := taskSinks.Register("critique", &platformCritiqueDeliverySink{
 		identity: slice1.Identity, critique: critiqueModule,
 	}); err != nil {
@@ -221,6 +245,7 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	}
 	if wb.Worker != nil {
 		p.extraWorkers = []*WorkerRuntime{
+			newConsumerWorker(wb.Worker, "canvas", wb.Worker.workerID+"-canvas"),
 			newConsumerWorker(wb.Worker, "critique", wb.Worker.workerID+"-critique"),
 			newConsumerWorker(wb.Worker, "drama", wb.Worker.workerID+"-drama"),
 		}

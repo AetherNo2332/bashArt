@@ -64,12 +64,12 @@ func TestCheckRejectsInvalidRefDeclarations(t *testing.T) {
 
 	cases := map[string]*RefSpec{
 		"scope 槽位 Kind":              {Kind: RefSlot, Accept: []string{"scope"}},
-		"负上限":                      {Kind: RefSlot, Accept: []string{"media.image"}, Max: -1},
-		"非法来源":                    {Kind: RefSlot, Sources: []string{"http"}},
-		"非法角色":                    {Kind: RefSlot, Roles: []string{"bad_role"}},
-		"ContainerTarget 配 RefSlot":   {Kind: RefSlot, ContainerTarget: true},
+		"负上限":                        {Kind: RefSlot, Accept: []string{"media.image"}, Max: -1},
+		"非法来源":                       {Kind: RefSlot, Sources: []string{"http"}},
+		"非法角色":                       {Kind: RefSlot, Roles: []string{"bad_role"}},
+		"ContainerTarget 配 RefSlot":  {Kind: RefSlot, ContainerTarget: true},
 		"RefScope 缺 ContainerTarget": {Kind: RefScope, ContainerTarget: false},
-		"非法 Accept Kind":            {Kind: RefSlot, Accept: []string{"blob"}},
+		"非法 Accept Kind":             {Kind: RefSlot, Accept: []string{"blob"}},
 	}
 	for name, ref := range cases {
 		mutate(ref)
@@ -101,14 +101,14 @@ func TestTypeFieldPaths(t *testing.T) {
 			"scopeId": "structural.scopeId",
 		},
 		"draw": {
-			"drawing":   "content.drawing",
+			"drawing":    "content.drawing",
 			"references": "slots",
-			"x":       "geometry.x",
-			"y":       "geometry.y",
-			"width":   "geometry.width",
-			"height":  "geometry.height",
-			"locked":  "structural.locked",
-			"scopeId": "structural.scopeId",
+			"x":          "geometry.x",
+			"y":          "geometry.y",
+			"width":      "geometry.width",
+			"height":     "geometry.height",
+			"locked":     "structural.locked",
+			"scopeId":    "structural.scopeId",
 		},
 		"frame": {
 			"title":  "content.title",

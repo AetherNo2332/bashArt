@@ -41,23 +41,23 @@ type artifactRef struct {
 }
 
 type artifactField struct {
-	Key          string      `json:"key"`
-	Path         string      `json:"path"`
-	Domain       string      `json:"domain"`
-	Kind         string      `json:"kind"`
-	Control      string      `json:"control"`
-	Values       []string    `json:"values,omitempty"`
-	DefaultValue string      `json:"defaultValue,omitempty"`
-	Required     bool        `json:"required,omitempty"`
-	Readers      []string    `json:"readers"`
-	Writers      []string    `json:"writers"`
+	Key          string       `json:"key"`
+	Path         string       `json:"path"`
+	Domain       string       `json:"domain"`
+	Kind         string       `json:"kind"`
+	Control      string       `json:"control"`
+	Values       []string     `json:"values,omitempty"`
+	DefaultValue string       `json:"defaultValue,omitempty"`
+	Required     bool         `json:"required,omitempty"`
+	Readers      []string     `json:"readers"`
+	Writers      []string     `json:"writers"`
 	Ref          *artifactRef `json:"ref,omitempty"`
 }
 
 type artifactType struct {
 	Type string `json:"type"`
 	// Container 来自 containerTypes（权威），前端不再用"没有 scopeId"反推。
-	Container bool            `json:"container"`
+	Container bool `json:"container"`
 	// Offers 是该类型作为引用源能提供的槽位 Kind；未列出 = 不能被引用。
 	Offers string          `json:"offers,omitempty"`
 	Fields []artifactField `json:"fields"`

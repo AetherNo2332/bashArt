@@ -8,6 +8,22 @@ import (
 	"strings"
 )
 
+// CanvasSummary 是画布目录条目：画布行元数据与当前未软删节点数。
+type CanvasSummary struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	NodeCount int    `json:"nodeCount"`
+	// CreatedAt / UpdatedAt 是 UTC RFC3339Nano 文本，由生命周期入口写入，存储层原样保留。
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+// CanvasCreated 是创建画布的返回：新画布 id 与初始 revision（恒为 0）。
+type CanvasCreated struct {
+	CanvasID string `json:"canvasId"`
+	Revision int64  `json:"revision"`
+}
+
 // Snapshot 是 Store.Snapshot 的返回值：一块画布的一致读。
 // 它是行级中性形状——字符串路径 + json.RawMessage 值，不含节点语义。
 type Snapshot struct {
@@ -82,6 +98,77 @@ type CommandRecord struct {
 	Revision int64
 	BodyHash string
 	Receipt  Receipt
+}
+
+// ---- 提交视图与运行态回写（canvas 域自有值类型；画布语义不出域） ----
+
+// SubmissionView 是提交视图：某个可生成节点的只读提交快照。
+// Snapshot 是泛化出域合同（foundation/submission，唯一真源）；其余字段是画布本地值，
+// 供 HTTP 面 / 装配映射到 task 的通用 Intent 字段，不进入 task 的冻结快照。
+type SubmissionView struct {
+	CanvasID       string             `json:"canvasId"`
+	NodeID         string             `json:"nodeId"`
+	NodeType       string             `json:"nodeType"`
+	Capability     string             `json:"capability"`
+	Model          string             `json:"model"`
+	Prompt         string             `json:"prompt"`
+	Options        map[string]any     `json:"options,omitempty"`
+	PointerVersion int64              `json:"pointerVersion"`
+	BusinessRef    string             `json:"businessRef"`
+	Snapshot       SubmissionSnapshot `json:"snapshot"`
+}
+
+// TaskResult 是 task 终态的 canvas 本地投影（纯值）：装配层的 task 结果 sink
+// 把外部 Completion 映射成它，再交给 Writeback.ApplyResult。
+type TaskResult struct {
+	TaskID      string         `json:"taskId"`
+	BusinessRef string         `json:"businessRef"`
+	Status      string         `json:"status"`
+	Error       string         `json:"error,omitempty"`
+	At          string         `json:"at,omitempty"`
+	Resources   []TaskResource `json:"resources,omitempty"`
+}
+
+// TaskResult 状态取值（与泛化任务终态对齐，但不依赖 task 包常量）。
+const (
+	TaskStatusSucceeded = "succeeded"
+	TaskStatusFailed    = "failed"
+	TaskStatusCanceled  = "canceled"
+)
+
+// TaskResource 是任务终态产出的一条资源事实（泛化：id + kind + role + name）。
+type TaskResource struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind,omitempty"`
+	Role string `json:"role,omitempty"`
+	Name string `json:"name,omitempty"`
+}
+
+// businessRefPrefix 是 BusinessRef 的版本前缀。BusinessRef 对 task 是不透明路由串：
+// task 只存与回传，不解析；格式只由 canvas 的 Encode/DecodeBusinessRef 维护。
+const businessRefPrefix = "cvs1."
+
+// EncodeBusinessRef 把（画布, 目标节点, 提交时 currentOutputId 字段行版本）编成不透明路由串。
+// pointerVersion 是提交时冻结的 CAS 基线：回写时指针已被别人改过就只追加、不改指向。
+func EncodeBusinessRef(canvasID, nodeID string, pointerVersion int64) string {
+	return businessRefPrefix + canvasID + "." + nodeID + "." + strconv.FormatInt(pointerVersion, 10)
+}
+
+// DecodeBusinessRef 还原 EncodeBusinessRef 的三个分量。
+func DecodeBusinessRef(ref string) (canvasID, nodeID string, pointerVersion int64, err error) {
+	s := strings.TrimSpace(ref)
+	if !strings.HasPrefix(s, businessRefPrefix) {
+		return "", "", 0, fmt.Errorf("%w: business ref prefix", ErrInvalidCommand)
+	}
+	parts := strings.Split(strings.TrimPrefix(s, businessRefPrefix), ".")
+	if len(parts) != 3 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+		return "", "", 0, fmt.Errorf("%w: business ref shape", ErrInvalidCommand)
+	}
+	rev, perr := strconv.ParseInt(parts[2], 10, 64)
+	if perr != nil || rev < 0 {
+		return "", "", 0, fmt.Errorf("%w: business ref version", ErrInvalidCommand)
+	}
+	return parts[0], parts[1], rev, nil
 }
 
 // 游标编解码：线格式不透明，只由服务端产生与解析。

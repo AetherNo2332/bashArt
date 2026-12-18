@@ -15,11 +15,14 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"bashart/backend/foundation/identity"
 	"bashart/backend/modules/canvas/api"
 	"bashart/backend/modules/canvas/constraint"
 	"bashart/backend/modules/canvas/node"
+	"bashart/backend/modules/canvas/refs"
+	"bashart/backend/modules/canvas/slot"
 )
 
 // maxAttempts 是提交 CAS 冲突的重试上限：冲突由"读到快照后、提交前被别人抢先"造成，
@@ -106,7 +109,7 @@ func (a *Applier) Apply(ctx context.Context, p api.Principal, cmd api.Command) (
 		}
 		switch err := a.store.Commit(ctx, p.UserID, tx); {
 		case err == nil:
-			a.notify(ctx, change)
+			a.notify(ctx, cmd.CanvasID, change)
 			return tx.Receipt, nil
 		case errors.Is(err, api.ErrStaleRevision), errors.Is(err, api.ErrOpIDTaken):
 			// 读快照之后画布被推进（或同 opId 被并发占用）：重读再判，不做部分应用。
@@ -258,6 +261,123 @@ func plan(snap api.Snapshot, cmd api.Command, body string) (api.Tx, api.Change, 
 		writes = append(writes, validWrite{fw: fw, nodeType: n.Type})
 	}
 
+	// Non-nil empty slices keep the wire JSON shaped as [] instead of null.
+	conflicts := make([]api.Conflict, 0)
+
+	// 2.5) 运行域规则：outputs[] 形状、currentOutputId 指向与其改指向 CAS。
+	//     CAS 不一致只跳过该指针写入（同命令里的 outputs 追加照常），并回报 pointer_cas。
+	cmdFieldsByNode := make(map[string]map[string]int, len(writes))
+	for i, w := range writes {
+		byKey := cmdFieldsByNode[w.fw.NodeID]
+		if byKey == nil {
+			byKey = map[string]int{}
+			cmdFieldsByNode[w.fw.NodeID] = byKey
+		}
+		byKey[w.fw.Path] = i
+	}
+	casSkip := map[int]bool{}
+	// postField 给出某字段在本命令写后的原值（命令内写入优先，其次已存行）。
+	postField := func(nodeID, nodeType, key string) (json.RawMessage, bool) {
+		if idx, touched := cmdFieldsByNode[nodeID][key]; touched && !casSkip[idx] {
+			if writes[idx].fw.Op.IsUnset() {
+				return nil, false
+			}
+			return writes[idx].fw.Value, true
+		}
+		decl, ok := node.FieldOf(nodeType, key)
+		if !ok {
+			return nil, false
+		}
+		if row, ok := rows[nodeID][decl.Path]; ok {
+			return row.Value, true
+		}
+		return nil, false
+	}
+	for nodeID, byKey := range cmdFieldsByNode {
+		nodeType := nodes[nodeID].Type
+		if idx, touched := byKey[node.KeyOutputs]; touched && !writes[idx].fw.Op.IsUnset() {
+			if err := checkOutputsValue(writes[idx].fw.Value); err != nil {
+				return api.Tx{}, api.Change{}, err
+			}
+		}
+		if idx, touched := byKey[node.KeyCurrentOutputID]; touched {
+			fw := writes[idx].fw
+			decl, _ := node.FieldOf(nodeType, node.KeyCurrentOutputID)
+			existing, hasExisting := rows[nodeID][decl.Path]
+			if pointerNeedsCAS(existing.Value, hasExisting, fw.Op.IsUnset(), fw.Value) &&
+				!casAllows(fw.BaseVersion, existing.Version) {
+				casSkip[idx] = true
+				conflicts = append(conflicts, api.Conflict{
+					Type: api.ConflictPointerCAS, NodeID: nodeID, Path: node.KeyCurrentOutputID,
+					ServerVersion: existing.Version, ClientBaseVersion: fw.BaseVersion,
+				})
+			} else if !fw.Op.IsUnset() {
+				rawOutputs, hasOutputs := postField(nodeID, nodeType, node.KeyOutputs)
+				if err := checkPointerTarget(rawOutputs, hasOutputs, fw.Value); err != nil {
+					return api.Tx{}, api.Change{}, err
+				}
+			}
+		} else if _, outputsTouched := byKey[node.KeyOutputs]; outputsTouched {
+			// outputs 被改写而指针没动：现存指针必须仍能指向写后 outputs[] 里的条目。
+			if rawPtr, hasPtr := postField(nodeID, nodeType, node.KeyCurrentOutputID); hasPtr {
+				if ptr, ok := stringValue(rawPtr); ok && strings.TrimSpace(ptr) != "" {
+					rawOutputs, hasOutputs := postField(nodeID, nodeType, node.KeyOutputs)
+					if err := checkPointerTarget(rawOutputs, hasOutputs, rawPtr); err != nil {
+						return api.Tx{}, api.Change{}, err
+					}
+				}
+			}
+		}
+	}
+
+	// 2.6) 提示词 @ 别名引用校验：写入涉及提示词或槽位时，写后态里每个 @ 都必须能解析。
+	//      @ 解析器唯一实现在 refs（与提交装配共用），违规复用 invalid_command + 子码。
+	validateMentions := func(promptRaw, refsRaw json.RawMessage, hasPrompt, hasRefs bool) error {
+		if !hasPrompt {
+			return nil
+		}
+		text, _ := stringValue(promptRaw)
+		if !strings.Contains(text, "@") {
+			return nil
+		}
+		var slots map[string]slot.Slot
+		if hasRefs {
+			parsed, err := refs.SlotsFromRaw(refsRaw)
+			if err != nil {
+				return nil // 槽位形状问题由 constraint / 声明校验回报，这里不重复报第二份错误
+			}
+			slots = parsed
+		} else {
+			slots = map[string]slot.Slot{}
+		}
+		return refs.ValidateMentions(text, slots)
+	}
+	promptKey, refsKey := node.KeyPrompt, node.KeyReferences
+	for _, c := range creates {
+		hasPrompt := c.fields[promptKey] != nil
+		_, hasRefs := c.fields[refsKey]
+		if !hasPrompt && !hasRefs {
+			continue
+		}
+		// 新建节点给的是初始完整字段：提示词与槽位都以本批字段为准（缺省视为空）。
+		if err := validateMentions(c.fields[promptKey], c.fields[refsKey], true, hasRefs); err != nil {
+			return api.Tx{}, api.Change{}, err
+		}
+	}
+	for nodeID, byKey := range cmdFieldsByNode {
+		_, promptTouched := byKey[promptKey]
+		_, refsTouched := byKey[refsKey]
+		if !promptTouched && !refsTouched {
+			continue
+		}
+		nodeType := nodes[nodeID].Type
+		promptRaw, hasPrompt := postField(nodeID, nodeType, promptKey)
+		refsRaw, hasRefs := postField(nodeID, nodeType, refsKey)
+		if err := validateMentions(promptRaw, refsRaw, hasPrompt || promptTouched, hasRefs); err != nil {
+			return api.Tx{}, api.Change{}, err
+		}
+	}
+
 	// 3) 约束引擎：按「快照 + 本命令写后态」批量求值参考/关联不变量；
 	//    违规整条命令拒绝、不落库。声明合同类返回 invalid_command，图/归属类返回 conflict。
 	pending := make([]constraint.Pending, 0, len(creates)+len(writes))
@@ -268,7 +388,10 @@ func plan(snap api.Snapshot, cmd api.Command, body string) (api.Tx, api.Change, 
 			})
 		}
 	}
-	for _, w := range writes {
+	for i, w := range writes {
+		if casSkip[i] {
+			continue
+		}
 		pending = append(pending, constraint.Pending{
 			NodeID: w.fw.NodeID, Type: w.nodeType, Key: w.fw.Path, Op: w.fw.Op, Value: w.fw.Value,
 		})
@@ -279,8 +402,8 @@ func plan(snap api.Snapshot, cmd api.Command, body string) (api.Tx, api.Change, 
 
 	var txNodes []api.NodeWrite
 	var mutations []api.FieldMutation
-	var changes []api.ChangeOp
-	var conflicts []api.Conflict
+	// Non-nil empty slices keep the wire JSON shaped as [] instead of null.
+	changes := make([]api.ChangeOp, 0, len(creates)+len(cmd.Deletes)+len(writes))
 
 	// 4) 组装新建节点的事务与变更通知。
 	for _, c := range creates {
@@ -302,7 +425,10 @@ func plan(snap api.Snapshot, cmd api.Command, body string) (api.Tx, api.Change, 
 	}
 	var order []string
 	perNode := map[string]*nodeMutation{}
-	for _, w := range writes {
+	for i, w := range writes {
+		if casSkip[i] {
+			continue
+		}
 		fw := w.fw
 		decl, _ := node.FieldOf(w.nodeType, fw.Path)
 		// superseded 只在两边都有基线时通知（BaseVersion=0 表示客户端未跟踪，不制造噪音）。
@@ -430,8 +556,8 @@ func (a *Applier) authorize(ctx context.Context, p api.Principal, canvasID strin
 //
 // 通知失败不影响写入成功：变更权威是命令日志（Store.Command / Store.History），
 // 订阅方按日志与 Head 追平，sink 只负责唤醒在线订阅者。
-func (a *Applier) notify(ctx context.Context, c api.Change) {
-	_ = a.sink.Publish(ctx, c)
+func (a *Applier) notify(ctx context.Context, canvasID string, c api.Change) {
+	_ = a.sink.Publish(ctx, canvasID, c)
 }
 
 func invalid(format string, args ...any) *api.Error {

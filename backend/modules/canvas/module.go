@@ -2,18 +2,27 @@ package canvas
 
 import (
 	"bashart/backend/modules/canvas/api"
+	"bashart/backend/modules/canvas/lifecycle"
 	"bashart/backend/modules/canvas/node"
 	"bashart/backend/modules/canvas/read"
+	"bashart/backend/modules/canvas/submission"
+	"bashart/backend/modules/canvas/subscribe"
 	"bashart/backend/modules/canvas/write"
+	"bashart/backend/modules/canvas/writeback"
 )
 
 // Module 是 canvas 域的唯一装配结果。
 //
-// 它按消费方需要暴露两个窄门面（Read / Write），不提供"大 Service"：
-// 订阅门面（Subscribe）要等 eventbus 批次，本批不实现、也不留空壳。
+// 它按消费方需要分别暴露窄门面（Read / Write / Lifecycle / Subscribe /
+// Submission / Writeback），不提供"大 Service"：读面、写核、订阅、提交视图与
+// 运行态回写各守一条能力轴，消费方只取自己用到的方法集。
 type Module struct {
 	api.Read
 	api.Write
+	api.Lifecycle
+	api.Subscribe
+	api.Submission
+	api.Writeback
 }
 
 // New 是域的唯一构造入口，也是唯一认识全世界的地方（装配层调用它）。
@@ -35,5 +44,21 @@ func New(d api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Module{Read: r, Write: w}, nil
+	lc, err := lifecycle.New(lifecycle.Deps{Directory: d.Directory, Authorizer: d.Authorizer})
+	if err != nil {
+		return nil, err
+	}
+	sub, err := subscribe.New(subscribe.Deps{Store: d.Store, Authorizer: d.Authorizer, Source: d.ChangeSource})
+	if err != nil {
+		return nil, err
+	}
+	sv, err := submission.New(submission.Deps{Store: d.Store, Authorizer: d.Authorizer})
+	if err != nil {
+		return nil, err
+	}
+	wb, err := writeback.New(writeback.Deps{Store: d.Store, Writer: w})
+	if err != nil {
+		return nil, err
+	}
+	return &Module{Read: r, Write: w, Lifecycle: lc, Subscribe: sub, Submission: sv, Writeback: wb}, nil
 }

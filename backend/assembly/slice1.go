@@ -194,11 +194,13 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Identity = identityModule
 	out.Routes.Handle("/identity/", identityHandler)
 
-	canvasModule, err := wireCanvas(deps.DB, dialect, deps.KV, identityModule)
+	canvasModule, canvasHandler, err := wireCanvas(deps.DB, dialect, identityModule)
 	if err != nil {
 		return nil, err
 	}
 	out.Canvas = canvasModule
+	out.Routes.Handle("/api/canvases", canvasHandler)
+	out.Routes.Handle("/api/canvases/", canvasHandler)
 
 	billingModule, billingHandler, err := wireBilling(deps, dialect, now, newID, identityModule, policyModule, auditModule)
 	if err != nil {

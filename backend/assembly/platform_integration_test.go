@@ -66,7 +66,7 @@ func newPlatformTestGraph(t *testing.T) *platformTestGraph {
 					TokenURL: "https://id.example.com/token", UserInfoURL: "https://id.example.com/userinfo",
 					RedirectURL: "https://app.example.com/callback", ClientID: "cid", ClientSecret: "csecret", Scopes: "openid",
 				}},
-				Scopes:    []string{"user", "asset", "audit", "settings", "workbench", "project", "critique", "drama", "agent"},
+				Scopes:    []string{"user", "asset", "audit", "settings", "workbench", "project", "critique", "drama", "agent", "canvas"},
 				GrantKeys: [][]byte{bytes.Repeat([]byte("k"), 32)},
 				Outbound:  outboundClient,
 			},
