@@ -459,7 +459,7 @@ func (workbenchTargetResolver) ResolveTarget(_ context.Context, principal taskap
 		// Owner-bound business targets created by the non-Canvas domains. The
 		// domain authorized its concrete work/job before submitting the task;
 		// this resolver only binds the control grant to the authenticated owner.
-		"critique", "drama":
+		"drama":
 	default:
 		return "", 0, fmt.Errorf("workbench target resolver: unsupported kind %q", target.Kind)
 	}

@@ -79,11 +79,6 @@ project_write_claims project
 project_delete_claims project
 project_reference_releases project
 
-critique_rubrics critique
-critique_reports critique
-critique_review_jobs critique
-critique_review_steps critique
-
 drama_works drama
 drama_chapters drama
 drama_episodes drama
