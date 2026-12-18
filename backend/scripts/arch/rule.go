@@ -54,15 +54,20 @@ type Rule struct {
 	Run  func(*Project) []Finding
 }
 
-// rules returns the eight day-0 guards in execution order.
+// rules returns the day-0 guards plus the property guards added by the
+// capability-safety ruling and no-polling guard, in execution order.
 func rules() []Rule {
 	return []Rule{
 		{"G1", "export-surface: api kind whitelist (no ORM/exported funcs), facade purity, one New; export counts advisory (observe only)", g1ExportSurface},
 		{"G2", "import-graph: cross-domain edges only to .../api, foundation depends on nothing business", g2ImportGraph},
+		{"G2-outbound", "outbound-url: hand-written url.Parse + .Scheme/.User/.Hostname() checks must import foundation/outbound (surface/http excluded)", g2Outbound},
+		{"G2-redact", "redaction: regexp.Compile/MustCompile literals may not carry a second credential word list (use foundation/redact)", g2Redact},
 		{"G3", "deps-refs: interfaces declared in api/deps.go may only be referenced by assembly/, module.go and api/contracttest", g3DepsRefs},
 		{"G4", "no-global-state: no init/vars/sync.Once/option injection; New(Deps) only", g4NoGlobalState},
 		{"G5", "subpackage-discipline: flat invariant subpackages, pure facade, edges, tx/log/config/test red lines", g5SubpackageDiscipline},
 		{"G6", "migration-ownership: one owner prefix per file, no cross-domain REFERENCES/FOREIGN KEY", g6MigrationOwnership},
+		{"G6-sql-owner", "sql-owner: SQL in a domain's production code may only name tables that domain owns in migrations/ownership.txt", g6SQLOwner},
+		{"G8-error-hygiene", "error-hygiene: no string matching on *.Error(), no direct err ==/!= Err*, errclass.Code callers need errclass.* sentinels", g8ErrorHygiene},
 		{"G7", "isolated-build: build + race-test each capability/foundation/modules package separately (--isolated)", g7IsolatedBuildReport},
 		{"G8", "no-polling: capability/ and modules/ must not run time.Ticker/Tick/After/NewTimer/AfterFunc polling loops (publish/consume via eventbus); roster: capability/generation/polling/", g8NoPolling},
 	}

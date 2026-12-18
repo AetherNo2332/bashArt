@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"sync"
@@ -392,6 +393,26 @@ func TestProbe_ReadIsBounded(t *testing.T) {
 	}
 	if got := rows.rows[1]; got.Width != 640 || got.VideoCodec != "avc1" {
 		t.Fatalf("remote video head not probed: %+v", got)
+	}
+}
+
+// isNotFound relies on errors.Is only: the classified sentinel matches through
+// fmt/errors.Join wrapping, while nil and unrelated errors do not match.
+func TestIsNotFound_MatchesTheSentinelThroughWrapping(t *testing.T) {
+	if isNotFound(nil) {
+		t.Fatal("nil reported not found")
+	}
+	if !isNotFound(api.ErrNotFound) {
+		t.Fatal("the bare sentinel was not recognized")
+	}
+	if !isNotFound(fmt.Errorf("probe: read row: %w", api.ErrNotFound)) {
+		t.Fatal("a wrapped sentinel was not recognized")
+	}
+	if !isNotFound(errors.Join(api.ErrNotFound, errors.New("detail"))) {
+		t.Fatal("a joined sentinel was not recognized")
+	}
+	if isNotFound(errors.New("not found")) {
+		t.Fatal("an unrelated error was reported not found")
 	}
 }
 

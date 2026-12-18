@@ -14,16 +14,23 @@
     "test:worker": "npm run build && node --test --test-timeout=30000 dist/test/runtime-config.test.js dist/test/worker-session.test.js dist/test/lease.test.js",
     "test:runner-contracts": "npm run build && node --test --test-timeout=30000 dist/test/runner-contracts.test.js",
     "test:lifecycle": "npm run build && node --test --test-timeout=30000 dist/test/pi-recovery.test.js dist/test/model.test.js dist/test/events.test.js dist/test/checkpoint.test.js dist/test/tools.test.js dist/test/pi-session.test.js dist/test/worker-run.test.js dist/test/server.test.js",
+    "test:store": "npm run build && node --test --test-timeout=120000 dist/test/store-sqlite.test.js dist/test/store-lease-sqlite.test.js dist/test/store-cleanup-sqlite.test.js dist/test/store-migration.test.js",
+    "test:store:pg": "npm run build && node --test --test-timeout=180000 dist/test/store-pg-live.test.js",
+    "migrate": "node dist/src/store/cli.js up",
+    "migrate:status": "node dist/src/store/cli.js status",
+    "drill:migration": "node scripts/migration-drill.mjs",
     "start": "node dist/src/server.js"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "0.87.1",
     "@earendil-works/pi-ai": "0.87.1",
     "@earendil-works/pi-coding-agent": "0.87.1",
+    "pg": "^8.23.1",
     "typebox": "1.3.27"
   },
   "devDependencies": {
     "@types/node": "22.19.19",
+    "@types/pg": "^8.23.1",
     "typescript": "5.9.3"
   }
 }

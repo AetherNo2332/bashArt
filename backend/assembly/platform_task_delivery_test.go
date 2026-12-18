@@ -13,8 +13,8 @@ import (
 // delivery registry: Workbench, Critique and Drama are registered by
 // BuildPlatform on the same *delivery.Router instance the Task module holds,
 // duplicate or blank registrations fail explicitly, and a consumer registered
-// after construction (the Agent path) receives the terminal completion on the
-// very next delivery pass without copying the table.
+// after construction (the explicit post-construction seam) receives the terminal
+// completion on the very next delivery pass without copying the table.
 func TestPlatform_RegisterTaskSinkIsVisibleToTaskDelivery(t *testing.T) {
 	g := newPlatformTestGraph(t)
 

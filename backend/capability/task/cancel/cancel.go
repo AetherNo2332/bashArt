@@ -25,8 +25,13 @@ type store interface {
 }
 
 type authorizer interface {
-	AuthorizeCancel(ctx context.Context, principal api.Principal, target api.Target, consumerKind string) error
+	AuthorizeCancel(ctx context.Context, principal api.Principal, target api.Target, consumerKind, capability string) error
 }
+
+// identityWriteCapability is the identity permission cancellation asks for: a
+// cancel is a write-side decision on the task target. The task's semantic
+// capability is not an identity permission.
+const identityWriteCapability = "write"
 
 // Deps is the cancel facade's complete dependency statement.
 type Deps struct {
@@ -83,8 +88,11 @@ func (t *T) Cancel(ctx context.Context, principal api.Principal, taskID, reason 
 			return api.Handle{}, api.ErrNotFound
 		}
 		if err := t.authorizer.AuthorizeCancel(ctx, principal,
-			api.Target{Kind: task.TargetKind, ID: task.TargetID}, task.ConsumerKind); err != nil {
-			return api.Handle{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
+			api.Target{Kind: task.TargetKind, ID: task.TargetID}, task.ConsumerKind, identityWriteCapability); err != nil {
+			if errors.Is(err, api.ErrDenied) {
+				return api.Handle{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
+			}
+			return api.Handle{}, err
 		}
 		now := t.now().UTC()
 		switch task.Status {

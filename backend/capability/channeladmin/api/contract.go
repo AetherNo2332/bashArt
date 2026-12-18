@@ -102,6 +102,15 @@ type ChannelModel struct {
 	UpdatedAt                        time.Time `json:"updated_at"`
 }
 
+// ChannelModelAccess is the secret-free routing projection of one channel
+// model: the channel it belongs to and whether the live channel and model rows
+// are enabled. It is returned only for live channels in ScopeSystem.
+type ChannelModelAccess struct {
+	ChannelID           string `json:"channel_id"`
+	ChannelModelEnabled bool   `json:"channel_model_enabled"`
+	ChannelEnabled      bool   `json:"channel_enabled"`
+}
+
 // PriceTier is one declarative selector-addressed price override.
 type PriceTier struct {
 	ID                                         string    `json:"id"`
@@ -168,6 +177,13 @@ type Directory interface {
 	PriceTier(ctx context.Context, id string) (PriceTier, error)
 	PriceTiers(ctx context.Context, channelModelID string, includeDisabled bool) ([]PriceTier, error)
 	MatchPriceTier(ctx context.Context, channelModelID string, selector PriceTierSelector) (PriceTier, error)
+}
+
+// AccessReader is the narrow read-only projection routing consumes. It returns
+// ErrNotFound when the channel model or its channel is absent or soft-deleted,
+// or when the channel is outside ScopeSystem; other errors are read failures.
+type AccessReader interface {
+	ChannelModelAccess(ctx context.Context, channelModelID string) (ChannelModelAccess, error)
 }
 
 // Admin owns every channeladmin mutation. Every method records an audit entry.

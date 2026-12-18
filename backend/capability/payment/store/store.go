@@ -315,6 +315,9 @@ func (s *S) advanceTx(ctx context.Context, tx tx.Tx, order api.PaymentOrder, exp
 		order.ID, expectedStatus,
 	)
 	if err != nil {
+		if sqltext.IsUniqueViolation(err) {
+			return api.PaymentOrder{}, fmt.Errorf("%w: payment trade_no %q is already used by another order", api.ErrInvalidRequest, order.TradeNo)
+		}
 		return api.PaymentOrder{}, err
 	}
 	if affected == 0 {
@@ -580,18 +583,6 @@ func scanPaymentOrderRow(rows Rows) (api.PaymentOrder, error) {
 	return order, nil
 }
 
-// isUniqueViolation recognises the two drivers' unique-constraint errors
-// without importing either driver: modernc/sqlite says "UNIQUE constraint
-// failed", pgx reports the SQLSTATE 23505 text.
-func isUniqueViolation(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "UNIQUE constraint failed") ||
-		strings.Contains(msg, "duplicate key value violates unique constraint") ||
-		strings.Contains(msg, "SQLSTATE 23505")
-}
 
 // sqlDB adapts *sql.DB to the neutral tx.DB port. Drivers are registered by
 // cmd/, never here.

@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/billing/api"
+	"bashart/backend/capability/billing/pricing"
 )
 
 // Order statuses. They are stored verbatim in billing_orders.status.
@@ -21,12 +23,14 @@ const (
 	StatusUncertain = "uncertain"
 )
 
-// Billing modes stored verbatim in billing_orders.billing_mode. An empty mode
-// means token, which keeps old callers and migrated rows on the safe default.
+// Billing modes stored verbatim in billing_orders.billing_mode. They alias the
+// pricing facade so the stored vocabulary, the quote vocabulary and the legacy
+// fixed_request alias have one source. An empty mode means token, which keeps
+// old callers and migrated rows on the safe default.
 const (
-	BillingModeToken     = "token"
-	BillingModePerSecond = "per_second"
-	BillingModeFixed     = "fixed"
+	BillingModeToken     = pricing.BillingModeToken
+	BillingModePerSecond = pricing.BillingModePerSecond
+	BillingModeFixed     = pricing.BillingModeFixed
 )
 
 // Command kinds accepted by the one transition entry.
@@ -201,28 +205,32 @@ func movementFor(reserved, actual big.Int) SettleMovement {
 	return out
 }
 
-// NormalizeBillingMode resolves the stored billing mode: empty means token and
-// an unknown mode is refused before an order can be written.
+// NormalizeBillingMode resolves the stored billing mode: empty means token, the
+// legacy fixed_request alias canonicalizes to fixed, and an unknown mode is
+// refused before an order can be written. The spelling rules come from the
+// pricing facade so a quote's canonical mode is always storable unchanged.
 func NormalizeBillingMode(mode string) (string, error) {
-	switch mode {
-	case "", BillingModeToken:
+	if strings.TrimSpace(mode) == "" {
 		return BillingModeToken, nil
-	case BillingModePerSecond:
-		return BillingModePerSecond, nil
-	case BillingModeFixed:
-		return BillingModeFixed, nil
+	}
+	if canonical, ok := pricing.CanonicalBillingMode(mode); ok {
+		return canonical, nil
 	}
 	return "", Invalid("order: unknown billing mode %q", mode)
 }
 
-// NormalizeMultiplier resolves the stored multiplier: zero means 1.0x and a
-// negative multiplier is refused.
+// NormalizeMultiplier resolves the stored multiplier: zero means 1.0x, a
+// negative multiplier is refused and so is any value above the pricing
+// facade's shared MaxMultiplierBPS ceiling.
 func NormalizeMultiplier(bps int64) (int64, error) {
 	if bps < 0 {
 		return 0, Invalid("order: multiplier_bps must be >= 0")
 	}
 	if bps == 0 {
-		return 10_000, nil
+		return pricing.DefaultMultiplierBPS, nil
+	}
+	if bps > pricing.MaxMultiplierBPS {
+		return 0, Invalid("order: multiplier_bps %d is above the %d ceiling", bps, pricing.MaxMultiplierBPS)
 	}
 	return bps, nil
 }
@@ -286,12 +294,10 @@ func PlanSettle(order api.Order, req api.SettleRequest) (SettleMovement, error) 
 		if req.ActualDurationMillis <= 0 {
 			return SettleMovement{}, Invalid("order: per_second settlement requires a positive actual duration")
 		}
-		// Ceil without adding 999: a duration near MaxInt64 would overflow the
-		// addition and wrap to a negative "seconds" value.
-		seconds := req.ActualDurationMillis / 1000
-		if req.ActualDurationMillis%1000 != 0 {
-			seconds++
-		}
+		// The same CeilSeconds rule as Quote's per_second quantity: it divides
+		// and rounds up instead of adding 999, so a duration near MaxInt64
+		// cannot overflow into a negative "seconds" value.
+		seconds := pricing.CeilSeconds(req.ActualDurationMillis)
 		raw := new(big.Int).Mul(&order.UnitPriceMicrocredits, big.NewInt(seconds))
 		actual = applyMultiplier(*raw, order.MultiplierBPS)
 		if order.ChargeLimitSet && actual.Cmp(&order.ChargeLimitMicrocredits) > 0 {
@@ -365,6 +371,9 @@ func ValidateSnapshot(order api.Order) error {
 	if order.MultiplierBPS < 0 {
 		return Invalid("order: multiplier_bps must be >= 0")
 	}
+	if order.MultiplierBPS > pricing.MaxMultiplierBPS {
+		return Invalid("order: multiplier_bps %d is above the %d ceiling", order.MultiplierBPS, pricing.MaxMultiplierBPS)
+	}
 	for _, price := range []*big.Int{
 		&order.InputTokenPriceMicrocredits,
 		&order.OutputTokenPriceMicrocredits,
@@ -404,10 +413,10 @@ func tokenUsageCost(order api.Order, req api.SettleRequest) big.Int {
 // pricing quoter: zero means 1.0x and the product is divided once.
 func applyMultiplier(amount big.Int, bps int64) big.Int {
 	if bps == 0 {
-		bps = 10_000
+		bps = pricing.DefaultMultiplierBPS
 	}
 	out := new(big.Int).Mul(&amount, big.NewInt(bps))
-	return *out.Quo(out, big.NewInt(10_000))
+	return *out.Quo(out, big.NewInt(pricing.BasisPointsDenominator))
 }
 
 // ReserveDeltas is the hold movement: available -R, reserved +R.

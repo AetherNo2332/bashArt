@@ -245,3 +245,4 @@ type Subscribe interface {
 - Slice 1 正在实施 `foundation/toolapi`、`capability/identity/billing`、`scripts/arch`；本稿只冻结契约，不改其实现。
 - Slice 4 开工前需要 Slice 1 的 `foundation/toolapi`/identity/billing 与 Slice 2 的 `task`/`generation` 可用；在此之前只做契约/设计/测试骨架，不写依赖实现。
 - 旧仓 M6c 的两个未提交修复（停用账号清道夫、pause/claim 竞态）作为行为参考，新仓实现时直接按新契约重写，不 cherry-pick 旧目录。
+# R02b 归属变更（2026-12-17，已实施）：本文的 `capability/agent` Go 运行时、`/internal-agent` 帧与 `agentcontext` 唯一 runner 归属已被 [04-r02b-agent-worker-process-migration.md](04-r02b-agent-worker-process-migration.md) 取代。现行：Node/Pi Worker 独占 Agent 管理/调度/12 表存储，Go 只保留 `/agent/*` 网关与 `/internal/platform/agent/v1/*` 平台权力；旧包与帧路由已退役。

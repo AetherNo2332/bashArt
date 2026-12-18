@@ -662,6 +662,63 @@ func TestReleaseUpload_RestoresReservedAndDaily(t *testing.T) {
 	}
 }
 
+// TestReleaseUpload_IsScopedToTheUser: the same upload_key on two accounts is
+// two independent reservations. Releasing u1's reservation removes only u1's
+// row and subtracts only u1's bytes; u2's reservation and daily usage stay
+// intact, and repeating u1's release never rolls u2's day counter back again.
+func TestReleaseUpload_IsScopedToTheUser(t *testing.T) {
+	fx := newSQLiteFixture(t)
+	ctx := fx.ctx()
+	fx.grant("u1", 1<<20)
+	fx.grant("u2", 1<<20)
+
+	if _, err := fx.module.ReserveUpload(ctx, assets.UploadRequest{UserID: "u1", UploadKey: "shared", TotalSize: 300, Mode: assets.IngestDirect}); err != nil {
+		t.Fatalf("reserve u1: %v", err)
+	}
+	if _, err := fx.module.ReserveUpload(ctx, assets.UploadRequest{UserID: "u2", UploadKey: "shared", TotalSize: 500, Mode: assets.IngestDirect}); err != nil {
+		t.Fatalf("reserve u2: %v", err)
+	}
+	if st := fx.status("u1"); st.ReservedBytes != 300 || st.DailyUsedBytes != 300 {
+		t.Fatalf("u1 before release: reserved/daily = %d/%d, want 300/300", st.ReservedBytes, st.DailyUsedBytes)
+	}
+	if st := fx.status("u2"); st.ReservedBytes != 500 || st.DailyUsedBytes != 500 {
+		t.Fatalf("u2 before release: reserved/daily = %d/%d, want 500/500", st.ReservedBytes, st.DailyUsedBytes)
+	}
+
+	if err := fx.module.ReleaseUpload(ctx, "u1", "shared"); err != nil {
+		t.Fatalf("release u1: %v", err)
+	}
+	if st := fx.status("u1"); st.ReservedBytes != 0 || st.DailyUsedBytes != 0 {
+		t.Fatalf("u1 after release: reserved/daily = %d/%d, want 0/0", st.ReservedBytes, st.DailyUsedBytes)
+	}
+	if st := fx.status("u2"); st.ReservedBytes != 500 || st.DailyUsedBytes != 500 {
+		t.Fatalf("u2 after u1's release: reserved/daily = %d/%d, want 500/500", st.ReservedBytes, st.DailyUsedBytes)
+	}
+	if n := fx.count(`SELECT COUNT(*) FROM upload_reservations WHERE user_id = ? AND upload_key = ?`, "u2", "shared"); n != 1 {
+		t.Fatalf("u2 reservation rows = %d, want 1", n)
+	}
+
+	// Repeating u1's release is a no-op: u2's bytes and the day counter must not
+	// be rolled back a second time.
+	if err := fx.module.ReleaseUpload(ctx, "u1", "shared"); err != nil {
+		t.Fatalf("repeat release u1: %v", err)
+	}
+	if st := fx.status("u2"); st.ReservedBytes != 500 || st.DailyUsedBytes != 500 {
+		t.Fatalf("u2 after repeated u1 release: reserved/daily = %d/%d, want 500/500", st.ReservedBytes, st.DailyUsedBytes)
+	}
+
+	// u2's own release then clears only u2.
+	if err := fx.module.ReleaseUpload(ctx, "u2", "shared"); err != nil {
+		t.Fatalf("release u2: %v", err)
+	}
+	if st := fx.status("u2"); st.ReservedBytes != 0 || st.DailyUsedBytes != 0 {
+		t.Fatalf("u2 after release: reserved/daily = %d/%d, want 0/0", st.ReservedBytes, st.DailyUsedBytes)
+	}
+	if n := fx.count(`SELECT COUNT(*) FROM upload_reservations`); n != 0 {
+		t.Fatalf("reservation rows after both releases = %d, want 0", n)
+	}
+}
+
 // TestGrantStorage_RaisesCapacityAndClearsClock: GrantStorage is the write path
 // to user_storage_grants. Raising it above usage clears the over-limit clock;
 // zero resets to the default; invalid input is refused.

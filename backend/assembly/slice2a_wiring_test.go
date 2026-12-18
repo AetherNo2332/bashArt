@@ -227,7 +227,8 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 		t.Fatalf("channeladmin new: %v", err)
 	}
 	logicalMod, err := logicalmodel.New(logicalmodelapi.Deps{
-		Store: logicalStore, Audit: auditSink, Now: func() time.Time { return fixedNow }, NewID: newID,
+		Store: logicalStore, Audit: auditSink, Channels: assembly.NewLogicalModelChannelAccess(channelMod),
+		Now: func() time.Time { return fixedNow }, NewID: newID,
 	})
 	if err != nil {
 		t.Fatalf("logicalmodel new: %v", err)
@@ -247,7 +248,7 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 
 	// channeladmin -> logicalmodel: one system channel with an explicit model.
 	channel, err := channelMod.CreateChannel(ctx, session.UserID, channeladminapi.ChannelWrite{
-		Name: "Mock Ark", BaseURL: server.URL, APIKey: "test-secret", Enabled: true,
+		Name: "Mock Ark", BaseURL: strings.Replace(server.URL, "127.0.0.1", "localhost", 1), APIKey: "test-secret", Enabled: true,
 		ModelsJSON: "[]", RetiredModelsJSON: "[]",
 	})
 	if err != nil {

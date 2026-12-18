@@ -40,7 +40,9 @@ import (
 )
 
 // WorkbenchDeps is the process input to the W1 composition root. The Slice 1
-// dependencies are carried unchanged; worker knobs default in BuildWorkbench.
+// dependencies are carried unchanged; worker identity and lease default in
+// BuildWorkbench while the polling knobs keep their zero-value semantics
+// documented on each field.
 type WorkbenchDeps struct {
 	Slice1 Slice1Deps
 	// ProviderOutbound executes upstream generation calls. It is separate from
@@ -50,8 +52,16 @@ type WorkbenchDeps struct {
 	AllowInsecureChannelBaseURL bool
 	WorkerID                    string
 	WorkerLease                 time.Duration
-	PollInterval                time.Duration
-	PollTimeout                 time.Duration
+	// PollInterval is an explicit override of the capability polling cadence.
+	// Zero (the production default) follows the polling state machine's
+	// Interval/NextPollAt, which the adapter's real declarative execution fact
+	// decides (2.5s for non-video declarative, 30s otherwise). Tests set a
+	// small positive value when they need bounded real waits.
+	PollInterval time.Duration
+	// PollTimeout caps one task's polling lifetime. Zero uses the task
+	// execution timeout alone; a positive value is applied as
+	// min(PollTimeout, task execution timeout), never zero.
+	PollTimeout time.Duration
 	// TaskSinks is the shared terminal-result sink router. When nil,
 	// BuildWorkbench allocates one and exposes it as Workbench.TaskSinks;
 	// consumers register after construction through the same *Router instance,
@@ -153,7 +163,9 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if err != nil {
 		return nil, err
 	}
-	logicalModule, err := logicalmodel.New(logicalmodelapi.Deps{Store: logicalStore, Audit: auditSink, Now: now, NewID: newID})
+	logicalModule, err := logicalmodel.New(logicalmodelapi.Deps{
+		Store: logicalStore, Audit: auditSink, Channels: NewLogicalModelChannelAccess(channelModule), Now: now, NewID: newID,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -280,12 +292,12 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		lease = 2 * time.Hour
 	}
 	pollInterval := deps.PollInterval
-	if pollInterval <= 0 {
-		pollInterval = 30 * time.Second
+	if pollInterval < 0 {
+		pollInterval = 0
 	}
 	pollTimeout := deps.PollTimeout
-	if pollTimeout <= 0 {
-		pollTimeout = time.Hour
+	if pollTimeout < 0 {
+		pollTimeout = 0
 	}
 	out.Worker = &WorkerRuntime{
 		tasks: taskModule, provider: providerModule, protocol: protocolModule,

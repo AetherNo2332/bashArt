@@ -258,3 +258,50 @@ func TestStorageLookup_TwoLevels(t *testing.T) {
 		t.Fatalf("no storage level configured: want ErrNotFound, got %v", err)
 	}
 }
+
+// The storage profile lookup is not a user lookup. StorageSetting takes a
+// storage profile id (assembly prefixes "storage.setting.<id>"); Slice 1 has no
+// per-user history and no profile selection, so resolve must query the empty
+// id rather than the caller's user id, and the system default is what applies.
+func TestSign_StorageProfileLookupIsNotKeyedByUserID(t *testing.T) {
+	windowStart := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/k1"},
+	}}
+	lookups := 0
+	gotID := "unset"
+	storage := func(_ context.Context, id string) (string, string, string, bool, error) {
+		lookups++
+		gotID = id
+		if id == "u1" {
+			// A profile named like the user must never be chosen implicitly.
+			return "user-profile", "https://oss-profile.example.com", "", true, nil
+		}
+		return "", "", "", false, nil
+	}
+	system := func(_ context.Context) (string, string, string, bool, error) {
+		return "system-bucket", "https://oss-system.example.com", "", true, nil
+	}
+	inner, err := New(Deps{
+		Resources:      res,
+		StorageSetting: storage,
+		System:         system,
+		Now:            func() time.Time { return windowStart },
+		SealKey:        sealKey(),
+		TTL:            time.Hour,
+		Divisor:        4,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	got, err := inner.Sign(context.Background(), "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	if lookups != 1 || gotID != "" {
+		t.Fatalf("storage profile lookup id = %q after %d lookups, want one lookup with the empty id (never the user id)", gotID, lookups)
+	}
+	if !strings.HasPrefix(got.URL, "https://oss-system.example.com/system-bucket/objects/u1/k1?d=") {
+		t.Fatalf("url = %s, want the system default", got.URL)
+	}
+}

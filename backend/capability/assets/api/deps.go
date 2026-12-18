@@ -15,13 +15,14 @@ import (
 // Read and ReadHead read final-object bytes from whichever backend owns them:
 // the probe backfill's bounded header read and the avatar/head reads go through
 // this port. Local stays the local staging-disk port (offload fallback), it is
-// not the object store.
+// not the object store. A failed object read is reported as an unavailable
+// store, never as a silent local fallback.
 type Objects interface {
 	Put(ctx context.Context, key string, data []byte) error
-	Delete(ctx context.Context, key string) error
-	Join(ctx context.Context, destKey string, partKeys []string) error
 	// Read returns the whole object bytes.
 	Read(ctx context.Context, key string) ([]byte, error)
+	Delete(ctx context.Context, key string) error
+	Join(ctx context.Context, destKey string, partKeys []string) error
 	// ReadHead returns at most limit leading bytes of the object (limit must be
 	// positive). It is the bounded read of the probe backfill: a large video is
 	// never loaded whole into memory just to inspect its header.

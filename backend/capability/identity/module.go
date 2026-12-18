@@ -172,7 +172,7 @@ func (m *Module) ResolveSession(ctx context.Context, rawToken string) (api.Princ
 func (m *Module) TaskPrincipal(ctx context.Context, userID string) (api.Principal, error) {
 	user, err := m.deps.Directory.UserByID(ctx, strings.TrimSpace(userID))
 	if err != nil {
-		return api.Principal{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+		return api.Principal{}, accountReadFailure(err)
 	}
 	return m.principals.ForUser(user)
 }
@@ -263,12 +263,12 @@ func (m *Module) Register(ctx context.Context, username, email, password, displa
 	}
 	created, err := m.deps.Registrar.CreateFirstAdmin(ctx, user)
 	if err != nil {
-		return api.Session{}, classify(api.ErrConflict, err)
+		return api.Session{}, writeError(err)
 	}
 	if !created {
 		user.Role = roleUser
 		if err := m.deps.Registrar.Create(ctx, user); err != nil {
-			return api.Session{}, classify(api.ErrConflict, err)
+			return api.Session{}, writeError(err)
 		}
 	}
 	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
@@ -352,7 +352,7 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 		}
 		created, err := m.deps.Registrar.CreateFirstAdmin(ctx, user)
 		if err != nil {
-			return api.Session{}, classify(api.ErrConflict, err)
+			return api.Session{}, writeError(err)
 		}
 		if created {
 			m.bindPromoterBestEffort(ctx, user.ID, referralCode)
@@ -381,7 +381,7 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 	user.Role = roleUser
 	user.EmailVerifiedAt = now
 	if err := m.deps.Registrar.Create(ctx, user); err != nil {
-		return api.Session{}, classify(api.ErrConflict, err)
+		return api.Session{}, writeError(err)
 	}
 	m.bindPromoterBestEffort(ctx, user.ID, referralCode)
 	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
@@ -402,13 +402,22 @@ func (m *Module) bindPromoterBestEffort(ctx context.Context, userID, code string
 // unauthenticated error, and a missing account still spends a bcrypt compare.
 func (m *Module) Login(ctx context.Context, login, password string) (api.Session, error) {
 	login = strings.TrimSpace(login)
+	// The login field accepts a username, an email address or a phone number.
+	// Usernames never contain "@", so an address-shaped login is the email the
+	// registration flow normalized to lower case; look it up the same way.
+	if strings.Contains(login, "@") {
+		login = normalizeEmail(login)
+	}
 	if err := m.allowAttempt(ctx, "login", strings.ToLower(login), loginAttemptLimit, loginAttemptWindow); err != nil {
 		return api.Session{}, err
 	}
 	user, err := m.deps.Directory.UserByLogin(ctx, login)
 	if err != nil {
-		_ = m.passwords.Verify(dummyPasswordHash, password)
-		return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
+		if errors.Is(err, api.ErrUnauthenticated) {
+			_ = m.passwords.Verify(dummyPasswordHash, password)
+			return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
+		}
+		return api.Session{}, fmt.Errorf("%w: account lookup failed", api.ErrUnavailable)
 	}
 	if user.PasswordHash == "" {
 		_ = m.passwords.Verify(dummyPasswordHash, password)
@@ -461,6 +470,13 @@ func (m *Module) RequestCode(ctx context.Context, target, channel, purpose strin
 	case purposeVerifyEmail:
 		return m.requestRegistrationCode(ctx, target, channel)
 	default:
+		// The only remaining registered purpose is "login". An email target is
+		// normalized exactly like registration stores it, so the issued code is
+		// bound to the same canonical address LoginWithCode redeems.
+		target = strings.TrimSpace(target)
+		if channel == verification.ChannelEmail {
+			target = normalizeEmail(target)
+		}
 		return m.codes.Issue(ctx, verification.Request{Target: target, Channel: channel, Purpose: purpose})
 	}
 }
@@ -539,6 +555,11 @@ func (m *Module) RequestAccountCode(ctx context.Context, userID, sessionID, targ
 // LoginWithCode redeems a login code and issues a session.
 func (m *Module) LoginWithCode(ctx context.Context, target, channel, code string) (api.Session, error) {
 	target = strings.TrimSpace(target)
+	// Email login targets are canonicalized the same way registration stores and
+	// RequestCode binds them; an SMS phone target keeps its literal value.
+	if channel == verification.ChannelEmail {
+		target = normalizeEmail(target)
+	}
 	if err := m.codes.Redeem(ctx, verification.Request{
 		Target: target, Channel: channel, Purpose: verification.PurposeLogin, Code: code,
 	}); err != nil {
@@ -546,7 +567,10 @@ func (m *Module) LoginWithCode(ctx context.Context, target, channel, code string
 	}
 	user, err := m.deps.Directory.UserByLogin(ctx, target)
 	if err != nil {
-		return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
+		if errors.Is(err, api.ErrUnauthenticated) {
+			return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
+		}
+		return api.Session{}, fmt.Errorf("%w: account lookup failed", api.ErrUnavailable)
 	}
 	if user.Status != statusActive {
 		return api.Session{}, fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)
@@ -559,7 +583,7 @@ func (m *Module) LoginWithCode(ctx context.Context, target, channel, code string
 func (m *Module) ChangePassword(ctx context.Context, userID, currentPassword, newPassword string) (api.Session, error) {
 	user, err := m.deps.Directory.UserByID(ctx, strings.TrimSpace(userID))
 	if err != nil {
-		return api.Session{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+		return api.Session{}, accountReadFailure(err)
 	}
 	if err := m.allowAttempt(ctx, "change_password", user.ID, passwordAttemptLimit, passwordAttemptWindow); err != nil {
 		return api.Session{}, err
@@ -777,7 +801,7 @@ func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (
 	if found {
 		user, err := m.deps.Directory.UserByID(ctx, binding.UserID)
 		if err != nil {
-			return api.Session{}, fmt.Errorf("%w: bound account not found", api.ErrUnauthenticated)
+			return api.Session{}, accountReadFailure(err)
 		}
 		if user.Status != statusActive {
 			return api.Session{}, fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)
@@ -852,7 +876,11 @@ func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result
 	if email == "" {
 		return api.User{}, fmt.Errorf("%w: provider returned no email address", api.ErrDenied)
 	}
-	if existing, err := m.deps.Directory.UserByLogin(ctx, email); err == nil && existing.ID != "" {
+	existing, err := m.deps.Directory.UserByLogin(ctx, email)
+	if err != nil && !errors.Is(err, api.ErrUnauthenticated) {
+		return api.User{}, fmt.Errorf("%w: account lookup failed", api.ErrUnavailable)
+	}
+	if err == nil && existing.ID != "" {
 		return api.User{}, fmt.Errorf("%w: an account already uses this email; link it explicitly", api.ErrConflict)
 	}
 	now := m.deps.Now().UTC()
@@ -876,7 +904,7 @@ func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result
 		user.EmailVerifiedAt = now
 	}
 	if err := m.deps.Registrar.Create(ctx, user); err != nil {
-		return api.User{}, classify(api.ErrConflict, err)
+		return api.User{}, writeError(err)
 	}
 	identityID, err := m.deps.NewID()
 	if err != nil {
@@ -896,14 +924,22 @@ func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result
 		// Another instance bound the same subject first: reuse that account
 		// instead of failing the login (the link is unique, so this is safe).
 		existing, found, findErr := m.deps.Identities.FindByProvider(ctx, result.Provider, result.Subject)
-		if findErr == nil && found && existing.UserID != "" {
+		if findErr != nil {
+			return api.User{}, fmt.Errorf("%w: identity binding lookup failed", api.ErrUnavailable)
+		}
+		if found && existing.UserID != "" {
 			existingUser, readErr := m.deps.Directory.UserByID(ctx, existing.UserID)
 			if readErr != nil {
-				return api.User{}, fmt.Errorf("%w: bound account not found", api.ErrUnauthenticated)
+				return api.User{}, accountReadFailure(readErr)
 			}
 			return existingUser, nil
 		}
-		return api.User{}, classify(api.ErrConflict, err)
+		if errors.Is(err, api.ErrConflict) {
+			return api.User{}, fmt.Errorf("%w: identity binding changed concurrently", api.ErrConflict)
+		}
+		// A raw driver or unknown failure is an unavailable store, never a
+		// conflict: only an explicit uniqueness classification is a conflict.
+		return api.User{}, fmt.Errorf("%w: identity binding could not be stored", api.ErrUnavailable)
 	}
 	return user, nil
 }
@@ -931,7 +967,7 @@ func (m *Module) PublicAuthUser(ctx context.Context, userID string) (api.PublicA
 func (m *Module) Profile(ctx context.Context, userID string) (api.Profile, error) {
 	user, err := m.deps.Directory.UserByID(ctx, strings.TrimSpace(userID))
 	if err != nil {
-		return api.Profile{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+		return api.Profile{}, accountReadFailure(err)
 	}
 	return m.project(user), nil
 }
@@ -941,7 +977,7 @@ func (m *Module) Profile(ctx context.Context, userID string) (api.Profile, error
 func (m *Module) UpdateAvatar(ctx context.Context, userID string, data []byte) (api.Profile, error) {
 	user, err := m.deps.Directory.UserByID(ctx, strings.TrimSpace(userID))
 	if err != nil {
-		return api.Profile{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+		return api.Profile{}, accountReadFailure(err)
 	}
 	if _, err := m.avatar.Validate(data); err != nil {
 		return api.Profile{}, err
@@ -1217,6 +1253,31 @@ func classify(sentinel, cause error) error {
 		return cause
 	}
 	return fmt.Errorf("%w: %v", sentinel, cause)
+}
+
+// accountReadFailure classifies a directory read failure. A missing account
+// keeps the uniform unauthenticated answer callers already branch on; every
+// other failure is a persistence error and must surface as unavailable instead
+// of masquerading as a missing credential or account.
+func accountReadFailure(err error) error {
+	if errors.Is(err, api.ErrUnauthenticated) {
+		return fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
+	}
+	return fmt.Errorf("%w: account lookup failed", api.ErrUnavailable)
+}
+
+// writeError preserves an adapter's classification of a write failure without
+// inventing a conflict: only an explicit sentinel (in practice api.ErrConflict
+// from a structured uniqueness violation) keeps its class; a raw or unknown
+// persistence failure is unavailable.
+func writeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if isSentinel(err) {
+		return err
+	}
+	return fmt.Errorf("%w: %v", api.ErrUnavailable, err)
 }
 
 func isSentinel(err error) bool {

@@ -91,6 +91,16 @@ test("main rejects incomplete configuration without echoing the token", async ()
     assert.equal(code, 2);
     assert.ok(messages.length > 0);
     assert.ok(messages.every((message) => !message.includes("secret-token-value")));
+    // B13: even a complete legacy /internal-agent worker config must fail
+    // closed as retired, never silently poll the deleted Go routes.
+    const retiredCode = await main({
+      BASHART_AGENT_ENDPOINT: "http://127.0.0.1:18080",
+      BASHART_AGENT_TOKEN: "secret-token-value",
+      BASHART_AGENT_WORKER_ID: "worker-1",
+    });
+    assert.equal(retiredCode, 2);
+    assert.ok(messages.some((message) => /legacy \/internal-agent worker configuration is retired/.test(message)));
+    assert.ok(messages.every((message) => !message.includes("secret-token-value")));
     assert.equal(await main({}), 0);
   } finally {
     console.error = originalError;

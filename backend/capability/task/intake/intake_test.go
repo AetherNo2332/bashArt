@@ -3,6 +3,7 @@ package intake
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -63,14 +64,16 @@ func (s *fakeStore) InsertControlTask(_ context.Context, draft api.Draft) error 
 }
 
 type fakeAuthorizer struct {
-	calls int
-	err   error
-	grant *api.Grant
-	now   time.Time
+	calls          int
+	err            error
+	grant          *api.Grant
+	now            time.Time
+	lastCapability string
 }
 
-func (a *fakeAuthorizer) Authorize(_ context.Context, principal api.Principal, _ string, _ api.Target, _, _, _ string) (api.Grant, error) {
+func (a *fakeAuthorizer) Authorize(_ context.Context, principal api.Principal, _ string, _ api.Target, _, _, capability string) (api.Grant, error) {
 	a.calls++
+	a.lastCapability = capability
 	if a.err != nil {
 		return api.Grant{}, a.err
 	}
@@ -105,7 +108,7 @@ func fakePrepared() api.Prepared {
 		TaskType: "canvas_image", Capability: "image", Operation: "text_to_image",
 		LogicalModelID: "model-1", LogicalModelRevisionID: "rev-1", RouteID: "route-1",
 		ChannelModelID: "cm-1", ChannelID: "channel-1", Model: "mock-image", Protocol: "image.openai",
-		InputJSON:          `{"prompt":"hello sk-secret-token-123","api_key":"hidden"}`,
+		InputJSON:          `{"prompt":"hello token=sk-secret-token-123","api_key":"hidden"}`,
 		PlanJSON:           `{"authorization":"Bearer supersecret"}`,
 		ChargeMicrocredits: reserve.Microcredits, MultiplierBPS: reserve.MultiplierBPS, Reserve: reserve,
 	}
@@ -251,6 +254,10 @@ func TestSubmit_CommitsInsideReserveCallbackAndProtectsSecrets(t *testing.T) {
 			f.auth.calls, f.prep.calls, f.store.checkCalls, f.billing.reserveCalls, f.billing.thenCalls,
 			f.store.inserts, f.wake.calls)
 	}
+	if f.auth.lastCapability != identityWriteCapability {
+		t.Fatalf("authorizer received capability %q, want identity permission %q",
+			f.auth.lastCapability, identityWriteCapability)
+	}
 	if handle.TaskID != "id-1" || handle.OrderID != "id-2" || handle.Status != "queued" || handle.Replayed {
 		t.Fatalf("handle = %+v", handle)
 	}
@@ -287,7 +294,7 @@ func TestSubmit_CommitsInsideReserveCallbackAndProtectsSecrets(t *testing.T) {
 
 func TestSubmit_DeniedTargetNeverReachesPreflightOrStore(t *testing.T) {
 	f := intakeFixture(t)
-	f.auth.err = errors.New("not your target")
+	f.auth.err = fmt.Errorf("%w: not your target", api.ErrDenied)
 	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); !errors.Is(err, api.ErrDenied) {
 		t.Fatalf("want ErrDenied, got %v", err)
 	}
@@ -502,7 +509,10 @@ func TestQuote_NoStoreWritesAndUsesSameAuthGate(t *testing.T) {
 		t.Fatalf("calls auth=%d prep=%d check=%d reserve=%d inserts=%d wake=%d",
 			f.auth.calls, f.prep.calls, f.store.checkCalls, f.billing.reserveCalls, f.store.inserts, f.wake.calls)
 	}
-	f.auth.err = errors.New("denied")
+	if f.auth.lastCapability != identityWriteCapability {
+		t.Fatalf("quote authorizer received capability %q, want %q", f.auth.lastCapability, identityWriteCapability)
+	}
+	f.auth.err = fmt.Errorf("%w: denied", api.ErrDenied)
 	if _, err := f.svc.Quote(context.Background(), intakePrincipal(),
 		api.Target{Kind: "workbench", ID: "user-1"},
 		api.Intent{Capability: "image", Model: "image-logical", Prompt: "a cat"}); !errors.Is(err, api.ErrDenied) {
@@ -535,7 +545,7 @@ func controlSubmission() api.Submission {
 
 func controlPrepared() api.Prepared {
 	return api.Prepared{TaskType: "agent_run", Capability: "agent.run", Operation: "run",
-		InputJSON: `{"run_id":"run-1","options":{"note":"sk-secret-token-123"}}`, PlanJSON: `{"kind":"control_lease"}`,
+		InputJSON: `{"run_id":"run-1","options":{"note":"token=sk-secret-token-123"}}`, PlanJSON: `{"kind":"control_lease"}`,
 		Unbilled: true}
 }
 
@@ -552,6 +562,10 @@ func TestSubmitControlLease_CommitsWithoutBillingAndRedactsSecrets(t *testing.T)
 	if f.auth.calls != 1 || f.prep.calls != 1 || f.store.checkCalls != 1 || f.store.inserts != 1 || f.wake.calls != 1 {
 		t.Fatalf("calls auth=%d prep=%d check=%d inserts=%d wake=%d", f.auth.calls, f.prep.calls,
 			f.store.checkCalls, f.store.inserts, f.wake.calls)
+	}
+	if f.auth.lastCapability != identityWriteCapability {
+		t.Fatalf("control lease authorizer received capability %q, want %q",
+			f.auth.lastCapability, identityWriteCapability)
 	}
 	if f.billing.reserveCalls != 0 || f.billing.thenCalls != 0 {
 		t.Fatalf("control lease reached billing: reserve=%d then=%d", f.billing.reserveCalls, f.billing.thenCalls)
@@ -612,5 +626,51 @@ func TestValidateIntent_AgentCapabilities(t *testing.T) {
 	}
 	if err := internalrules.ValidateIntent(api.Intent{Capability: "custom"}); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("unknown capability err=%v", err)
+	}
+}
+
+// Only an explicit taskapi.ErrDenied refusal is wrapped as a denial. Every other
+// authorizer failure (notably an identity persistence outage) is returned
+// unchanged so callers can still recognise it and surface "unavailable".
+func TestIntake_AuthorizerFailureOtherThanDeniedIsPreserved(t *testing.T) {
+	unavailable := errors.New("identity store unavailable")
+	cases := []struct {
+		name string
+		call func(*intakeFakes) error
+	}{
+		{name: "submit", call: func(f *intakeFakes) error {
+			_, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission())
+			return err
+		}},
+		{name: "submit_control_lease", call: func(f *intakeFakes) error {
+			_, err := f.svc.SubmitControlLease(context.Background(), intakePrincipal(), controlSubmission())
+			return err
+		}},
+		{name: "quote", call: func(f *intakeFakes) error {
+			_, err := f.svc.Quote(context.Background(), intakePrincipal(),
+				api.Target{Kind: "workbench", ID: "user-1"},
+				api.Intent{Capability: "image", Model: "image-logical", Prompt: "a cat"})
+			return err
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := intakeFixture(t)
+			f.auth.err = unavailable
+			err := tc.call(f)
+			if !errors.Is(err, unavailable) {
+				t.Fatalf("original authorizer failure was not preserved: %v", err)
+			}
+			if errors.Is(err, api.ErrDenied) {
+				t.Fatalf("authorizer failure was folded into ErrDenied: %v", err)
+			}
+			if f.auth.calls != 1 || f.auth.lastCapability != identityWriteCapability {
+				t.Fatalf("authorizer calls=%d capability=%q", f.auth.calls, f.auth.lastCapability)
+			}
+			if f.prep.calls != 0 || f.store.checkCalls != 0 || f.store.inserts != 0 || f.billing.reserveCalls != 0 {
+				t.Fatalf("failed authorization reached preflight or writes: prep=%d check=%d inserts=%d reserve=%d",
+					f.prep.calls, f.store.checkCalls, f.store.inserts, f.billing.reserveCalls)
+			}
+		})
 	}
 }

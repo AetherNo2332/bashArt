@@ -3,9 +3,9 @@ package assembly
 import (
 	"fmt"
 
-	"bashart/backend/capability/agent/route"
-	agentcontextapi "bashart/backend/capability/agentcontext/api"
 	"bashart/backend/foundation/toolapi"
+	route "bashart/backend/foundation/toolcatalog"
+	turncontext "bashart/backend/foundation/turncontext"
 )
 
 // wirePlatformAgentProviders builds the explicit domain provider lists on the
@@ -50,11 +50,11 @@ func (p *Platform) AgentToolProviders() []toolapi.Provider {
 
 // AgentContextProviders returns Critique's report context provider and Drama's
 // episode context provider for the Agent context runner.
-func (p *Platform) AgentContextProviders() []agentcontextapi.Provider {
+func (p *Platform) AgentContextProviders() []turncontext.Provider {
 	if p == nil {
 		return nil
 	}
-	return append([]agentcontextapi.Provider(nil), p.contextProviders...)
+	return append([]turncontext.Provider(nil), p.contextProviders...)
 }
 
 // AgentToolCatalog is the frozen catalog built from the provider list above.

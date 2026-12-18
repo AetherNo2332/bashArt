@@ -34,7 +34,8 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 | 节点 UI 描述（图标 / 默认尺寸 / `createFields` / `acceptsSlotKinds`） | 前端 `model/registry.ts` | 不生成 | `field-declarations.test.ts`：`createFields` ⊆ `user` 可写、creatable ⊆ 生成物 | 无 | **允许单份（仅纯 UI 策略）**：这是 UI 策略，不是领域合同；但必须被测试绑在生成物上。**2026-12-17 裁决：`acceptsSlotKinds` 中的槽位接受关系属领域合同，收回声明表 / 生成物 v3 的 `ref` 块，registry 只留图标/尺寸/比例锁/`createFields`/`editableContent`，随约束模块同批收敛**（见 `canvas-reference-constraint-module-2026-12-17.md` §6） |
 | i18n key | `features/*/messages/<locale>.ts` | `src/i18n/generated/**` | `i18n:check` | 裸 key / 模块级 `translate()` 守卫 | 已收敛（既有机制） |
 | Agent 工具目录 | `tools` / `skills` 能力包 | catalog 制品 | 契约测试 | 域内第二份工具清单 | 未建（能力包未到） |
-| 订阅事件 / 帧格式 | `eventbus` | 无 | 未建 | 手搓 SSE 帧守卫 | 未建 |
+| 订阅事件 / 帧格式 | `capability/eventbus` + `foundation/sseframe` | 无 | 未建 | 手搓 SSE 帧守卫 | **欠（DEBT-EVENTBUS-01，2026-12-18 PR #24）**：阶段 1 仅落地进程内唤醒总线（`Topic string` + `Payload []byte`，无 `OwnerScope`/`Sequence`/`Cursor`/持久化/`api/contracttest/`、无跨实例 Redis fanout）；多实例前需补齐背板与契约测试 |
+| Agent Worker v1 跨端清单（R02b） | `contracts/agentworker/v1/`（Go/TS 各自已收口单源） | 仅 `cases.json` 向量 | 缺 manifest codegen 陈旧检查 | 无 | **欠（DEBT-R02B-01，见 `2026-12-18-r02b-consolidation-ruling.md` §6）**：升级 v2 或新增第 3 个业务域 scope 前补齐三件套 |
 | 跨域 DTO | 各域 `api/dto.go` | 不生成（Go 单语言） | 编译器 | R3 守卫 | 天然收敛 |
 
 ## 3. 新增一条清单时怎么走

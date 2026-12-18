@@ -1,0 +1,169 @@
+# Node Agent management surface (B07)
+
+Private Node HTTP surface + inbound gateway auth for the R02b Agent worker
+(B02 §2/§4, B01 §2). Framework-free: only `node:http`, `node:crypto` and the
+Node-owned store (`../store/index.js`). No Go `/agent/*` route is added,
+removed or renamed; the gateway keeps the public contract and forwards to this
+handler.
+
+## Mounting (B08/B10)
+
+```ts
+import { createManagementHandler, readManagementConfigFromEnv } from './management/index.js';
+
+const management = createManagementHandler({
+  store, // AgentStore (same instance the scheduler/runtime uses)
+  config: readManagementConfigFromEnv(env, { now: () => new Date() }),
+});
+// B08 runtime: runNodeRuntime(env, { store, managementHandler: management, ... })
+// or standalone: management.createServer(); / createManagementServer({ store, config })
+```
+
+`ManagementHandler` is `{ handle(req, res): Promise<void>; createServer(): Server }`,
+which matches B08's `ManagementHandlerLike` (`{handle}` shape). `handle` never
+rejects. `config` accepts `{ delegationKey, clockSkewMs?, now?, ssePollIntervalMs?,
+sseBatchLimit?, defaultDefinitionId?, defaultDefinitionVersion? }`; the
+delegation key is kept only in the handler closure (never in `ManagementService`,
+the store, responses or logs). `readManagementConfigFromEnv` reads
+`BASHART_AGENT_DELEGATION_KEY` (required) and `BASHART_AGENT_CLOCK_SKEW_MS`
+(non-negative integer, default 5000). `createManagementHandler` throws before
+serving on missing/invalid configuration or an incomplete store.
+
+## Inbound auth (`../auth/tokens.ts`)
+
+Every request must carry the B02 §2 gateway headers:
+
+- `X-Bashart-Agent-Contract-Version: 1` — missing/wrong -> `426`
+  `contract_version_unsupported` (public `/agent/*` body `{"error":"contract_version_unsupported"}`;
+  gateway-only `/internal/agent/approvals/*` uses the B02 platform envelope).
+- `X-Bashart-Agent-User-ID` — required; the only trusted owner/subject. Missing
+  -> `401 {"error":"unauthenticated"}` (platform code `unauthorized` internally).
+- `X-Bashart-Agent-Delegation` — HS256 `AgentDelegation` v1 token
+  (`aud=agent-worker`, `sub==User-ID`, `scope=agent`, `sid` optional, `iat/exp`
+  whole epoch seconds). Constant-time signature compare, strict unpadded
+  base64url, `iat/exp` within `clockSkewMs`. Missing/invalid/expired/mismatch ->
+  `401 {"error":"unauthorized"}`; failures never echo the token.
+- `X-Bashart-Agent-Request-ID` / `X-Bashart-Agent-Session-ID` are audit-only;
+  `sid` in the delegation wins for `sessionId`.
+- `X-Bashart-Agent-Approval-Credential` is read only on `decide` (approve) and
+  stored opaquely; never serialized, logged or returned.
+
+## Routes
+
+| Method/path | Behaviour |
+|---|---|
+| `POST /agent/conversations/messages` | first send / continuation; Go-compatible fingerprint; replay from receipt; persists latest session delegation; returns `{session_id,message_id,revision,replayed}` (no `run_id`) |
+| `GET /agent/sessions/{sid}/queue` | legacy `Queue` (`active_run_id` omitted when empty) |
+| `POST/PATCH /agent/sessions/{sid}/queue` | revision CAS pause/resume/promote; revision-only request bumps revision without changing paused (legacy no-op) |
+| `PATCH /agent/sessions/{sid}/messages/{mid}` | edit queued message text (legacy wire field `text` only) |
+| `DELETE /agent/sessions/{sid}/messages/{mid}`, `POST .../withdraw` | withdraw queued message; returns `{queue}` |
+| `POST /agent/sessions/{sid}/archive` | idempotent archive; returns legacy `Session` |
+| `DELETE /agent/sessions/{sid}` | soft delete + one cleanup attempt; `{session_id,deleted:true,cleanup_pending}` |
+| `GET /agent/sessions/{sid}/runs` | `{runs}` (Run DTOs, no events) |
+| `GET /agent/runs/{rid}` | `{run, approvals}` (credential-free views; no events/lease state) |
+| `POST /agent/runs/{rid}/cancel` | owner-authority cancel (no worker guard); `{run_id,status}`; idempotent on terminal runs |
+| `GET /agent/runs/{rid}/events` | SSE over stored seq order (see below) |
+| `POST /agent/approvals/{aid}/decide` | `decision` + `idempotency_key`/`Idempotency-Key`; returns legacy `ApprovalView` |
+| `GET /internal/agent/approvals/{aid}` | gateway-only direct approval binding; owner-scoped; 404 for missing/cross-owner; platform error envelope |
+
+`Sessions.List`, `Sessions.Get`, `Sessions.History`, `Sessions.Rename` are
+declared-only in B01 §2: implemented as `ManagementService` facades
+(`listSessions`, `getSession`, `sessionHistory`, `renameSession`) and **not
+mounted**. Unknown paths/methods reproduce the retired handler's 404/405 split
+(e.g. `GET /agent/sessions/{sid}` -> 404, wrong method on a queue route -> 405).
+
+Public `/agent/*` errors use the legacy `{"error":"<reason>"}` shape with status
+mapping `invalid 400`, `owner_inactive 403`, `not_found 404`,
+`conflict/idempotency_conflict/queue_paused/approval_expired/lease_* /terminal/approval conflicts 409`,
+`unavailable/internal/unknown 500`. Route reasons match the Go handler
+(`send_failed`, `invalid_json`, `invalid_decision`, `queue_update_failed`,
+`message_edit_failed`, `message_withdraw_failed`, `session_archive_failed`,
+`session_delete_failed`, `session_cleanup_failed`, `session_not_found`,
+`run_list_failed`, `run_not_found`, `approval_read_failed`, `cancel_failed`,
+`approval_decision_failed`, `invalid_after`, ...). The internal introspection
+route uses `{"error":{"code","message","retryable"}}` (`unauthorized`,
+`contract_version_unsupported`, `not_found`, `internal`).
+
+## DTO mapping notes
+
+- Timestamps are UTC RFC3339Nano strings with trailing fractional zeros trimmed
+  (Go `time.Time.MarshalJSON`); store fixed-width stamps are never exposed raw.
+- `Run` omits `model`/`skill_ids`/`budget_microcredits` when empty/zero, omits
+  `error` unless code/message is set, omits `started_at`/`completed_at` when
+  null; it never embeds events or control-lease fields.
+- `ApprovalView` = `{id, run_id, tool_name, call_id, status, summary?, requested_at, decided_at?}`
+  (`call_id` is the store `operationId`). The internal binding =
+  `{id, owner_user_id, run_id, operation_id, target:{type,id}, definition_id,
+  definition_version, tool_name, tool_version, call_digest, status, expires_at, summary}`.
+- `Send` fingerprint is byte-compatible with Go `sendFingerprint`: SHA-256 hex of
+  the Go `encoding/json` encoding of `{scope,session_id,text,selections,model_id,
+  skill_ids,budget_microcredits,queue_mode}` (HTML escaping included), so
+  migrated `agent_send_requests` rows replay idempotently.
+- First send freezes `defaultDefinitionId`/`defaultDefinitionVersion`
+  (`platform.agent`@1 per B02 §3.1) on the session. Model/skills/budget are
+  passed through from the wire (`model_id` as sent, empty when omitted;
+  `skill_ids` `[]`; `budget_microcredits` 0); `queue_mode` defaults to `"queue"`.
+  **Profile default resolution (def.ModelID / max cost / effective skills) is
+  not in the management layer** — B08/B10/B09 profile wiring must supply real
+  defaults on dispatch/profile freeze or override `defaultDefinition*`.
+- Send persists the verified delegation via
+  `store.delegations.saveSessionDelegation` (on new sends and replays; a replay
+  after session deletion still returns its receipt, save skipped on
+  `not_found`). `issuedAt/expiresAt` come from the token `iat/exp`.
+
+## SSE
+
+`GET /agent/runs/{id}/events` (public, gateway forwards bytes/flushes):
+snapshot frame first (`event: snapshot`, no `id`, `seq` = resume cursor,
+`run` = current Run view), then stored events with `seq > after` and
+`id: <seq>`, ascending. Cursor precedence: `after` > `after_seq` >
+`Last-Event-ID`; invalid -> `400 invalid_after` (checked before run lookup).
+Only `PUBLIC_RUN_EVENT_KINDS` (`text_delta`, `tool_call`, `tool_result`,
+`status`, `terminal`) are emitted; `control_*`, `tool_batch`, `checkpoint` and
+unknown kinds only advance the cursor. `terminal` carries the latest Run view
+and is always the last frame; it ends the stream. An already-terminal run closes
+after replay reaches `latest_seq` (or immediately when the cursor is at/after
+it). Store read errors after headers close the stream. Client disconnect aborts
+the poll sleep via an AbortController, clears timers/listeners and ends the
+response. Poll interval/batch limit are config (defaults 200ms/100).
+
+## Approval decisions and the live guard
+
+`ManagementService.decideApproval`:
+1. reads the internal full approval (`getApprovalWithCredential`) to obtain
+   `runId`/expiry — never serialized;
+2. takes `guard = store.leases.currentGuard(owner, runId)`; when null it passes
+   an always-invalid sentinel guard so the store refuses a **new** decision
+   with `lease_lost` (mapped to `409 approval_decision_failed`) and writes
+   nothing until a worker holds a live write generation (claim/re-register);
+3. passes the gateway credential only for `approve` (opaque; stored in the
+   internal credential column; `deny` clears it), and sets
+   `credentialExpiresAt = approval.expiresAt` (B02 guarantee
+   `credential.exp <= approval.expires_at`; Go `tools/invoke` still verifies the
+   credential signature and its own `exp` as the final gate);
+4. pure idempotent replays of an already-recorded decision (same owner+key+
+   approval+decision, or same approval+same decision) are answered by the store
+   without a live guard and without mutation; key/decision/approval conflicts
+   are `409`.
+
+Consequence: an approval on a run whose worker generation has died/expired
+cannot receive a **new** decision until a worker re-claims/re-registers (replay
+of an earlier decision still succeeds). Owner **cancel** deliberately does not
+require a worker guard.
+
+## Tests
+
+`test/auth-tokens.test.ts` (pure token/header contract, includes a Go-gateway
+signed token vector and a Go-generated send-fingerprint vector),
+`test/management-http.test.ts`, `test/management-sse.test.ts` (real B03 SQLite
+store via `test/store-helpers.ts`). `test/auth-helpers.ts` holds token/HTTP/SSE
+helpers (not a `*.test.ts`).
+
+VM3/main:
+
+```
+cd agent
+npm ci
+npm run build
+node --test --test-timeout=120000 dist/test/auth-tokens.test.js dist/test/management-http.test.js dist/test/management-sse.test.js
+```

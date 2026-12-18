@@ -11,7 +11,6 @@ import (
 	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/identity"
 	identityapi "bashart/backend/capability/identity/api"
-	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
 	dramaapi "bashart/backend/modules/drama/api"
 	projectapi "bashart/backend/modules/project/api"
@@ -124,20 +123,85 @@ func (g *platformDramaProjects) AbortWrite(ctx context.Context, caller dramaapi.
 	return mapDramaProjectGateError(g.gate.AbortWrite(ctx, principal, leaseID))
 }
 
+// dramaAssetLinker is the single find-or-create owner for Drama asset versions.
+// The task snapshot adapter and the render executor both register generated or
+// rendered media through one instance, so the process has one mutex and one
+// idempotent rule instead of two copies. Replays of the same resource return its
+// existing version; only a genuinely unlinked resource creates an asset.
+type dramaAssetLinker struct {
+	assets interface {
+		Resource(ctx context.Context, userID, resourceID string) (assetsapi.Resource, error)
+		Create(ctx context.Context, ownerUserID, folderID, name, kind string) (assetsapi.Asset, error)
+		AddVersion(ctx context.Context, ownerUserID, assetID, resourceID string) (assetsapi.AssetVersion, error)
+		AssetVersionByResource(ctx context.Context, ownerUserID, resourceID string) (assetsapi.AssetVersion, error)
+	}
+	mu sync.Mutex
+}
+
+// Link returns the asset version linked to one stored resource and that
+// resource's stored duration. name and kind are only used when no version exists
+// yet. The resource read after the link is also the ownership recheck.
+func (l *dramaAssetLinker) Link(ctx context.Context, ownerUserID, resourceID, name, kind string) (assetsapi.AssetVersion, int64, error) {
+	if l == nil || l.assets == nil {
+		return assetsapi.AssetVersion{}, 0, errors.New("drama asset linker is not wired")
+	}
+	ownerUserID, resourceID = strings.TrimSpace(ownerUserID), strings.TrimSpace(resourceID)
+	if ownerUserID == "" || resourceID == "" {
+		return assetsapi.AssetVersion{}, 0, fmt.Errorf("%w: owner_user_id and resource_id are required", assetsapi.ErrInvalidInput)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	version, err := l.assets.AssetVersionByResource(ctx, ownerUserID, resourceID)
+	if errors.Is(err, assetsapi.ErrNotFound) {
+		asset, createErr := l.assets.Create(ctx, ownerUserID, "", name, kind)
+		if createErr != nil {
+			return assetsapi.AssetVersion{}, 0, createErr
+		}
+		created, addErr := l.assets.AddVersion(ctx, ownerUserID, asset.ID, resourceID)
+		if addErr != nil {
+			return assetsapi.AssetVersion{}, 0, addErr
+		}
+		version = created
+	} else if err != nil {
+		return assetsapi.AssetVersion{}, 0, err
+	}
+	resource, err := l.assets.Resource(ctx, ownerUserID, resourceID)
+	if err != nil {
+		return assetsapi.AssetVersion{}, 0, err
+	}
+	return version, resource.DurationMillis, nil
+}
+
+// mapDramaAssetLinkError keeps the assets classification visible to Drama
+// callers instead of flattening every link failure into one sentinel.
+func mapDramaAssetLinkError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, assetsapi.ErrNotFound):
+		return fmt.Errorf("%w: %w", dramaapi.ErrNotFound, err)
+	case errors.Is(err, assetsapi.ErrInvalidInput):
+		return fmt.Errorf("%w: %w", dramaapi.ErrInvalid, err)
+	default:
+		return fmt.Errorf("%w: %w", dramaapi.ErrUnavailable, err)
+	}
+}
+
+// dramaTaskGateway is the narrow task control plane the Drama adapter needs.
+type dramaTaskGateway interface {
+	SubmitForPrincipal(ctx context.Context, principal taskapi.Principal, submission taskapi.Submission) (taskapi.Handle, error)
+	QuoteTask(ctx context.Context, principal taskapi.Principal, target taskapi.Target, intent taskapi.Intent) (taskapi.Quote, error)
+	Snapshot(ctx context.Context, principal taskapi.Principal, taskID string) (taskapi.TaskSnapshot, error)
+}
+
 // platformDramaTasks adapts Drama's provider-neutral task port to the one
 // capability/task control plane and the ordinary generation worker.
 type platformDramaTasks struct {
-	identity  *identity.Module
-	tasks     *task.Module
+	identity  identitySubjectReader
+	tasks     dramaTaskGateway
 	models    platformLogicalModelCatalog
 	preferred map[string]string
-	catalog   interface {
-		Create(ctx context.Context, ownerUserID, folderID, name, kind string) (assetsapi.Asset, error)
-		AddVersion(ctx context.Context, ownerUserID, assetID, resourceID string) (assetsapi.AssetVersion, error)
-		Resource(ctx context.Context, userID, resourceID string) (assetsapi.Resource, error)
-		AssetVersionByResource(ctx context.Context, ownerUserID, resourceID string) (assetsapi.AssetVersion, error)
-	}
-	outputMu sync.Mutex
+	linker    *dramaAssetLinker
 }
 
 func mapDramaTaskError(err error) error {
@@ -296,12 +360,14 @@ func (t *platformDramaTasks) Snapshot(ctx context.Context, caller dramaapi.Calle
 			// Task rows carry resource ids only. The consumer adapter attaches
 			// the generated media to the assets catalog so Drama can record a
 			// real, readable clip without reading assets tables itself.
-			if version, duration, linkErr := t.attachGeneratedAsset(ctx, caller.UserID, resource.ID, resource.Kind); linkErr == nil {
-				out.AssetID = version.AssetID
-				out.AssetVersion = int(version.Version)
-				out.ResourceID = version.ResourceID
-				out.DurationMillis = duration
+			version, duration, linkErr := t.linker.Link(ctx, caller.UserID, resource.ID, "Task output "+resource.ID, resource.Kind)
+			if linkErr != nil {
+				return dramaapi.TaskView{}, fmt.Errorf("drama task snapshot link resource %s: %w", resource.ID, mapDramaAssetLinkError(linkErr))
 			}
+			out.AssetID = version.AssetID
+			out.AssetVersion = int(version.Version)
+			out.ResourceID = version.ResourceID
+			out.DurationMillis = duration
 		}
 		resources = append(resources, out)
 	}
@@ -319,37 +385,6 @@ func platformDramaMediaKind(kind string) bool {
 	default:
 		return false
 	}
-}
-
-// attachGeneratedAsset is idempotent: an existing resource-to-asset-version
-// link is reused; only a genuinely unlinked generated resource is registered
-// through the assets capability's public write ports. The process mutex avoids
-// two local reconcile calls creating duplicate links for the same resource.
-func (t *platformDramaTasks) attachGeneratedAsset(ctx context.Context, ownerUserID, resourceID, kind string) (assetsapi.AssetVersion, int64, error) {
-	if t == nil || t.catalog == nil || strings.TrimSpace(ownerUserID) == "" || strings.TrimSpace(resourceID) == "" {
-		return assetsapi.AssetVersion{}, 0, errors.New("generated asset linkage is not wired")
-	}
-	t.outputMu.Lock()
-	defer t.outputMu.Unlock()
-	version, err := t.catalog.AssetVersionByResource(ctx, ownerUserID, resourceID)
-	if errors.Is(err, assetsapi.ErrNotFound) {
-		asset, createErr := t.catalog.Create(ctx, ownerUserID, "", "Task output "+resourceID, kind)
-		if createErr != nil {
-			return assetsapi.AssetVersion{}, 0, createErr
-		}
-		created, addErr := t.catalog.AddVersion(ctx, ownerUserID, asset.ID, resourceID)
-		if addErr != nil {
-			return assetsapi.AssetVersion{}, 0, addErr
-		}
-		version = created
-	} else if err != nil {
-		return assetsapi.AssetVersion{}, 0, err
-	}
-	resource, err := t.catalog.Resource(ctx, ownerUserID, resourceID)
-	if err != nil {
-		return assetsapi.AssetVersion{}, 0, err
-	}
-	return version, resource.DurationMillis, nil
 }
 
 // platformDramaBilling projects the single billing ledger read-only for Drama.

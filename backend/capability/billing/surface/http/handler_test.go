@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -896,21 +897,30 @@ func TestBillingHTTP_RefundPassesCallerIdempotencyKey(t *testing.T) {
 	}
 }
 
-// TestServeHTTP_MapsClassifiedErrors pins the status table.
+// TestServeHTTP_MapsClassifiedErrors pins the status table and the wire codes.
+// The codes come from the errclass-constructed sentinels, so a bare errors.New
+// would leave errclass.Code empty and fail these assertions.
 func TestServeHTTP_MapsClassifiedErrors(t *testing.T) {
 	cases := []struct {
 		name   string
 		err    error
 		status int
+		code   string
 	}{
-		{"invalid", api.ErrInvalidRequest, http.StatusBadRequest},
-		{"credits", api.ErrInsufficientCredits, http.StatusPaymentRequired},
-		{"refund", api.ErrRefundExceeds, http.StatusConflict},
-		{"transition", api.ErrIllegalTransition, http.StatusConflict},
-		{"missing", api.ErrNotFound, http.StatusNotFound},
-		{"limit", api.ErrLimitExceeded, http.StatusTooManyRequests},
-		{"store", api.ErrStoreUnavailable, http.StatusServiceUnavailable},
-		{"unknown", errors.New("mystery"), http.StatusInternalServerError},
+{"invalid", api.ErrInvalidRequest, http.StatusBadRequest, "billing.invalid_request"},
+		{"credits", api.ErrInsufficientCredits, http.StatusPaymentRequired, "billing.insufficient_credits"},
+		{"refund", api.ErrRefundExceeds, http.StatusConflict, "billing.refund_exceeds"},
+		{"transition", api.ErrIllegalTransition, http.StatusConflict, "billing.illegal_transition"},
+		{"missing", api.ErrNotFound, http.StatusNotFound, "billing.not_found"},
+		{"limit", api.ErrLimitExceeded, http.StatusTooManyRequests, "billing.limit_exceeded"},
+		{"store", api.ErrStoreUnavailable, http.StatusServiceUnavailable, "billing.unavailable"},
+		{
+			"wrapped invalid keeps the sentinel classification",
+			fmt.Errorf("%w: internal field detail", api.ErrInvalidRequest),
+			http.StatusBadRequest,
+			"billing.invalid_request",
+		},
+		{"unknown", errors.New("mystery"), http.StatusInternalServerError, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -919,8 +929,14 @@ func TestServeHTTP_MapsClassifiedErrors(t *testing.T) {
 			if response.Code != tc.status {
 				t.Fatalf("status = %d, want %d (body %s)", response.Code, tc.status, response.Body.String())
 			}
+			if tc.code != "" && !strings.Contains(response.Body.String(), `"code":"`+tc.code+`"`) {
+				t.Fatalf("body = %s, want code %q", response.Body.String(), tc.code)
+			}
 			if strings.Contains(response.Body.String(), "mystery") {
 				t.Fatalf("internal detail leaked: %s", response.Body.String())
+			}
+			if strings.Contains(response.Body.String(), "internal field detail") {
+				t.Fatalf("wrapped sentinel detail leaked: %s", response.Body.String())
 			}
 		})
 	}

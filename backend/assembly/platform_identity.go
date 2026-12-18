@@ -13,12 +13,18 @@ import (
 	projectapi "bashart/backend/modules/project/api"
 )
 
+// identitySubjectReader is the narrow identity read assembly adapters need:
+// the live task principal of one account.
+type identitySubjectReader interface {
+	TaskPrincipal(ctx context.Context, userID string) (identityapi.Principal, error)
+}
+
 // platformIdentitySubject resolves the current account state for an already
 // authenticated domain caller. HTTP surfaces obtain Caller only from the live
 // session resolver; agent tool calls obtain it from their trusted tool call.
 // The fresh principal is used only for an identity Authorize/Task call; callers
 // still authorize the concrete domain target.
-func platformIdentitySubject(ctx context.Context, auth *identity.Module, userID string) (identityapi.Principal, error) {
+func platformIdentitySubject(ctx context.Context, auth identitySubjectReader, userID string) (identityapi.Principal, error) {
 	userID = strings.TrimSpace(userID)
 	if auth == nil {
 		return identityapi.Principal{}, fmt.Errorf("identity is not wired")

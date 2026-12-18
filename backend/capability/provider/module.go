@@ -70,15 +70,58 @@ func (m *Module) Execute(ctx context.Context, request api.ExecuteRequest) (api.E
 // ExecuteProtocol translates protocol.RequestSpec to the neutral transport
 // request shape and executes it. Assembly and tests use this entry point.
 func (m *Module) ExecuteProtocol(ctx context.Context, baseURL string, spec protocolapi.RequestSpec, extraHeaders map[string]string) (api.ExecuteResult, error) {
-	files := make([]api.RequestFilePart, 0, len(spec.Files))
-	for _, file := range spec.Files {
-		files = append(files, api.RequestFilePart{Name: file.Name, Filename: file.Filename, MIMEType: file.MIMEType,
-			Reference: api.MediaReference{ID: file.Reference.ID, URL: file.Reference.URL, DataURL: file.Reference.DataURL,
-				Kind: file.Reference.Kind, Role: file.Reference.Role, MIMEType: file.Reference.MIMEType}})
+	return m.transport.Execute(ctx, protocolExecuteRequest(baseURL, spec, extraHeaders))
+}
+
+// protocolExecuteRequest translates protocol.RequestSpec into capability/provider's
+// mirrored contract types. The mirror cannot be a type alias: G2 forbids a
+// capability api/ package from importing another capability's api/ package, so
+// every RequestSpec, RequestFilePart and MediaReference field is copied here.
+// TestExecuteProtocolPreservesEveryRequestSpecField locks this translation
+// against field drift in both contracts.
+func protocolExecuteRequest(baseURL string, spec protocolapi.RequestSpec, extraHeaders map[string]string) api.ExecuteRequest {
+	return api.ExecuteRequest{
+		BaseURL: baseURL,
+		Spec: api.RequestSpec{
+			Method:      spec.Method,
+			Path:        spec.Path,
+			OriginPath:  spec.OriginPath,
+			ContentType: spec.ContentType,
+			Headers:     spec.Headers,
+			Query:       spec.Query,
+			Body:        spec.Body,
+			Files:       protocolRequestFiles(spec.Files),
+		},
+		ExtraHeaders: extraHeaders,
 	}
-	mirror := api.RequestSpec{Method: spec.Method, Path: spec.Path, Headers: spec.Headers, Query: spec.Query,
-		ContentType: spec.ContentType, Body: spec.Body, Files: files}
-	return m.transport.Execute(ctx, api.ExecuteRequest{BaseURL: baseURL, Spec: mirror, ExtraHeaders: extraHeaders})
+}
+
+// protocolRequestFiles preserves every RequestFilePart and MediaReference field.
+func protocolRequestFiles(files []protocolapi.RequestFilePart) []api.RequestFilePart {
+	if files == nil {
+		return nil
+	}
+	out := make([]api.RequestFilePart, len(files))
+	for i, file := range files {
+		out[i] = api.RequestFilePart{
+			Name:     file.Name,
+			Filename: file.Filename,
+			MIMEType: file.MIMEType,
+			Reference: api.MediaReference{
+				ID:       file.Reference.ID,
+				URL:      file.Reference.URL,
+				DataURL:  file.Reference.DataURL,
+				Kind:     file.Reference.Kind,
+				Role:     file.Reference.Role,
+				MIMEType: file.Reference.MIMEType,
+				Name:     file.Reference.Name,
+				Order:    file.Reference.Order,
+				Weight:   file.Reference.Weight,
+				Metadata: file.Reference.Metadata,
+			},
+		}
+	}
+	return out
 }
 
 var _ api.Executor = (*Module)(nil)

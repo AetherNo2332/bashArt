@@ -95,7 +95,10 @@ func (c keyCatalog) seedable() []api.KeySpec {
 }
 
 // builtinKeySpecs is the immutable built-in catalogue: five product switches,
-// the system storage bucket and the storage profile prefix family.
+// the system storage bucket and the storage profile prefix family. Keys the
+// composition root supplies through Deps.Keys — including the S2 workbench
+// image/video switches and the task limits — are not built in and become usable
+// only when a Module is constructed with those specs.
 func builtinKeySpecs() []api.KeySpec {
 	return []api.KeySpec{
 		{Key: api.KeyAutoRefundEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},

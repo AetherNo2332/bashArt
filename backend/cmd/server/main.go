@@ -155,18 +155,21 @@ func run() error {
 			ProviderOutbound:            providerOutbound,
 			AllowInsecureChannelBaseURL: allowInsecureChannels,
 		},
-DramaFFmpeg: strings.TrimSpace(valueOr(os.Getenv("BASHART_DRAMA_FFMPEG"), "ffmpeg")),
+		DramaFFmpeg: strings.TrimSpace(valueOr(os.Getenv("BASHART_DRAMA_FFMPEG"), "ffmpeg")),
 	}
 	graph, err := assembly.BuildPlatform(platformDeps)
 	if err != nil {
 		return err
 	}
-	// The internal Agent worker surface is always mounted behind a fail-closed
-	// token verifier. Without BASHART_AGENT_WORKER_TOKEN every call is refused;
-	// a configured token authenticates exactly one configured worker id.
-	agentRuntime, err := assembly.AttachAgent(graph, platformDeps, agentWorkerAuthenticator(os.Getenv))
+	// The Node-owned Agent worker is the only Agent writer. Go mounts the
+	// authenticated public gateway, owner check and the Task/Billing/model/
+	// tool/context platform ports; it has no Agent scheduler or legacy loop.
+	workerCfg, err := assembly.AgentWorkerWiringConfigFromEnv(os.Getenv)
 	if err != nil {
-		return fmt.Errorf("agent wiring: %w", err)
+		return fmt.Errorf("agent worker wiring config: %w", err)
+	}
+	if _, err := assembly.AttachAgentWorker(graph, platformDeps, workerCfg); err != nil {
+		return fmt.Errorf("agent worker wiring: %w", err)
 	}
 
 	// Maintenance starts with the graph and stops before the DB/Redis defers
@@ -184,14 +187,6 @@ DramaFFmpeg: strings.TrimSpace(valueOr(os.Getenv("BASHART_DRAMA_FFMPEG"), "ffmpe
 	}
 	go graph.Worker.Run(runCtx, time.Second)
 	go graph.RunAdditionalWorkers(runCtx, time.Second)
-	go func() {
-		for runCtx.Err() == nil {
-			if err := agentRuntime.RunDispatchLoop(runCtx, time.Second); err != nil && runCtx.Err() == nil {
-				log.Printf("assembly: agent dispatcher: %v", err)
-				time.Sleep(time.Second)
-			}
-		}
-	}()
 
 	server := &http.Server{
 		Addr:         cfg.HTTPAddr,

@@ -6,6 +6,7 @@ package scopeauthz
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -73,7 +74,9 @@ func New(deps Deps) (*T, error) {
 }
 
 // Authorize answers one access question. The pure rules decide first; only then
-// is the account status re-read, and a failure to read it is a denial.
+// is the account status re-read. A missing account stays the uniform
+// unauthenticated refusal, while a persistence failure is reported as
+// ErrUnavailable; neither authorizes.
 func (t *T) Authorize(ctx context.Context, principal api.Principal, request api.AccessRequest) error {
 	now := t.now().UTC()
 	if err := internal.Decide(principal, request, internal.Config{
@@ -86,7 +89,10 @@ func (t *T) Authorize(ctx context.Context, principal api.Principal, request api.
 	}
 	user, err := t.users.UserByID(ctx, principal.UserID)
 	if err != nil {
-		return fmt.Errorf("%w: account could not be verified", api.ErrUnauthenticated)
+		if errors.Is(err, api.ErrUnauthenticated) {
+			return fmt.Errorf("%w: account could not be verified", api.ErrUnauthenticated)
+		}
+		return fmt.Errorf("%w: account could not be verified", api.ErrUnavailable)
 	}
 	if user.Status != internal.StatusActive {
 		return fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)

@@ -18,7 +18,7 @@ import (
 )
 
 // openTestStore opens a fresh in-memory SQLite database, applies the real
-// migration set (including 00045_canvas.sql) and returns the store under test.
+// migration set (including 00046_canvas.sql) and returns the store under test.
 func openTestStore(t *testing.T) (*S, error) {
 	t.Helper()
 	conn, err := sql.Open("sqlite", ":memory:")

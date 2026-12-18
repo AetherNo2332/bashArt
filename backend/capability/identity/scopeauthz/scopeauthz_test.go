@@ -3,6 +3,7 @@ package scopeauthz
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ func (f fixedUsers) UserByID(_ context.Context, userID string) (api.User, error)
 		return api.User{}, f.err
 	}
 	if f.user.ID != userID {
-		return api.User{}, errors.New("no account")
+		return api.User{}, fmt.Errorf("%w: account not found", api.ErrUnauthenticated)
 	}
 	return f.user, nil
 }
@@ -112,6 +113,34 @@ func TestAuthorize_DeniesWhenStatusCannotBeRead(t *testing.T) {
 		api.AccessRequest{Kind: "run", Capability: principal.CapRead, Owners: []string{"u1"}})
 	if err == nil {
 		t.Fatal("unverifiable account was authorized")
+	}
+	if !errors.Is(err, api.ErrUnavailable) {
+		t.Fatalf("store failure = %v, want ErrUnavailable", err)
+	}
+	if errors.Is(err, api.ErrUnauthenticated) || errors.Is(err, api.ErrDenied) {
+		t.Fatalf("store failure was reported as an account/permission refusal: %v", err)
+	}
+}
+
+// The live re-read distinguishes a missing account (unauthenticated) from a
+// persistence failure (unavailable): neither authorizes, but only the former is
+// an authentication answer.
+func TestAuthorize_MissingAccountIsUnauthenticated(t *testing.T) {
+	authz, err := New(Deps{
+		Kinds: []string{"run"},
+		Now:   func() time.Time { return now },
+		Users: fixedUsers{user: api.User{ID: "someone-else", Status: "active"}},
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	err = authz.Authorize(context.Background(), activePrincipal(),
+		api.AccessRequest{Kind: "run", Capability: principal.CapRead, Owners: []string{"u1"}})
+	if !errors.Is(err, api.ErrUnauthenticated) {
+		t.Fatalf("missing account = %v, want ErrUnauthenticated", err)
+	}
+	if errors.Is(err, api.ErrUnavailable) {
+		t.Fatalf("missing account reported as unavailable: %v", err)
 	}
 }
 

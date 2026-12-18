@@ -11,7 +11,9 @@ import (
 // Directory is the read side of the account table. UserByLogin accepts a
 // username, an email address or a phone number so the login surface never has
 // to guess which one the caller meant. UserCount lets registration tell the
-// first-account bootstrap apart from an ordinary self-registration.
+// first-account bootstrap apart from an ordinary self-registration. A missing
+// account is api.ErrUnauthenticated; any other read failure must be reported as
+// a persistence error (api.ErrUnavailable), never as "not found".
 type Directory interface {
 	UserByID(ctx context.Context, userID string) (User, error)
 	UserByLogin(ctx context.Context, login string) (User, error)
@@ -57,7 +59,9 @@ type Sessions interface {
 }
 
 // Identities is the federated identity table: (provider, subject) is unique, so
-// Upsert must never relink an existing binding to another account.
+// Upsert must never relink an existing binding to another account. An existing
+// binding or a structured uniqueness violation is api.ErrConflict; every other
+// failure is api.ErrUnavailable.
 type Identities interface {
 	FindByProvider(ctx context.Context, provider, subject string) (Identity, bool, error)
 	Upsert(ctx context.Context, identity Identity) error

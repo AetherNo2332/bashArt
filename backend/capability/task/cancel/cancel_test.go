@@ -3,6 +3,7 @@ package cancel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -45,12 +46,14 @@ func (s *fakeStore) RequestCancel(_ context.Context, _ string, epoch int64, acto
 }
 
 type fakeAuthorizer struct {
-	calls int
-	err   error
+	calls          int
+	err            error
+	lastCapability string
 }
 
-func (a *fakeAuthorizer) AuthorizeCancel(context.Context, api.Principal, api.Target, string) error {
+func (a *fakeAuthorizer) AuthorizeCancel(_ context.Context, _ api.Principal, _ api.Target, _ string, capability string) error {
 	a.calls++
+	a.lastCapability = capability
 	return a.err
 }
 
@@ -88,6 +91,10 @@ func TestCancel_QueuedBecomesTerminal(t *testing.T) {
 	}
 	if auth.calls != 1 {
 		t.Fatalf("authorizer calls=%d", auth.calls)
+	}
+	if auth.lastCapability != identityWriteCapability {
+		t.Fatalf("authorizer received capability %q, want identity permission %q",
+			auth.lastCapability, identityWriteCapability)
 	}
 }
 
@@ -146,12 +153,33 @@ func TestCancel_CrossAccountAndDeniedAuthorization(t *testing.T) {
 	if auth.calls != 0 || store.finishCalls != 0 || store.requestCalls != 0 {
 		t.Fatalf("cross-account reached auth=%d finish=%d request=%d", auth.calls, store.finishCalls, store.requestCalls)
 	}
-	auth.err = errors.New("owner changed")
+	auth.err = fmt.Errorf("%w: owner changed", api.ErrDenied)
 	if _, err := svc.Cancel(context.Background(), owner(), "task-1", ""); !errors.Is(err, api.ErrDenied) {
 		t.Fatalf("denied err=%v", err)
 	}
 	if store.finishCalls != 0 || store.requestCalls != 0 {
 		t.Fatal("denied cancel reached the store")
+	}
+}
+
+// A non-denial failure from the authorizer (notably an identity persistence
+// outage) is returned unchanged: cancel must not turn it into ErrDenied.
+func TestCancel_AuthorizerFailureOtherThanDeniedIsPreserved(t *testing.T) {
+	svc, store, auth, _ := fixture()
+	unavailable := errors.New("identity store unavailable")
+	auth.err = unavailable
+	_, err := svc.Cancel(context.Background(), owner(), "task-1", "")
+	if !errors.Is(err, unavailable) {
+		t.Fatalf("original authorizer failure was not preserved: %v", err)
+	}
+	if errors.Is(err, api.ErrDenied) {
+		t.Fatalf("authorizer failure was folded into ErrDenied: %v", err)
+	}
+	if auth.calls != 1 || auth.lastCapability != identityWriteCapability {
+		t.Fatalf("authorizer calls=%d capability=%q", auth.calls, auth.lastCapability)
+	}
+	if store.finishCalls != 0 || store.requestCalls != 0 {
+		t.Fatal("failed authorization reached the store")
 	}
 }
 

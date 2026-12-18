@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -21,15 +20,11 @@ import (
 // an explicit error, never as a fabricated final cut.
 type platformDramaRenderer struct {
 	assets interface {
+		assetsapi.ResourceReader
 		Resource(ctx context.Context, userID, resourceID string) (assetsapi.Resource, error)
 		PutBytes(ctx context.Context, request assetsapi.UploadRequest, data []byte) (assetsapi.Resource, error)
-		Create(ctx context.Context, ownerUserID, folderID, name, kind string) (assetsapi.Asset, error)
-		AddVersion(ctx context.Context, ownerUserID, assetID, resourceID string) (assetsapi.AssetVersion, error)
-		AssetVersionByResource(ctx context.Context, ownerUserID, resourceID string) (assetsapi.AssetVersion, error)
 	}
-	local interface {
-		Read(ctx context.Context, path string) ([]byte, error)
-	}
+	linker *dramaAssetLinker
 	ffmpeg string
 }
 
@@ -50,23 +45,8 @@ func dramaRenderDimensions(aspect string) (int, int) {
 	}
 }
 
-func (r *platformDramaRenderer) linkedAsset(ctx context.Context, ownerUserID, resourceID, name string) (assetsapi.AssetVersion, error) {
-	version, err := r.assets.AssetVersionByResource(ctx, ownerUserID, resourceID)
-	if err == nil {
-		return version, nil
-	}
-	if !errors.Is(err, assetsapi.ErrNotFound) {
-		return assetsapi.AssetVersion{}, err
-	}
-	asset, err := r.assets.Create(ctx, ownerUserID, "", name, "video")
-	if err != nil {
-		return assetsapi.AssetVersion{}, err
-	}
-	return r.assets.AddVersion(ctx, ownerUserID, asset.ID, resourceID)
-}
-
 func (r *platformDramaRenderer) Render(ctx context.Context, req dramaapi.RenderRequest) (dramaapi.RenderResult, error) {
-	if r == nil || r.assets == nil || r.local == nil {
+	if r == nil || r.assets == nil || r.linker == nil {
 		return dramaapi.RenderResult{}, fmt.Errorf("%w: render executor is not wired", dramaapi.ErrUnavailable)
 	}
 	if strings.TrimSpace(req.Caller.UserID) == "" || req.Caller.UserID != req.OwnerUserID {
@@ -123,9 +103,12 @@ func (r *platformDramaRenderer) Render(ctx context.Context, req dramaapi.RenderR
 		if resource.UserID != req.OwnerUserID {
 			return dramaapi.RenderResult{}, fmt.Errorf("%w: render clip %d is not owned by the caller", dramaapi.ErrDenied, i+1)
 		}
-		data, rerr := r.local.Read(ctx, resource.ObjectKey)
-		if rerr != nil || len(data) == 0 {
-			return dramaapi.RenderResult{}, fmt.Errorf("%w: read render clip %d: %v", dramaapi.ErrUnavailable, i+1, rerr)
+		data, rerr := r.assets.ReadResource(ctx, req.OwnerUserID, clip.ResourceID)
+		if rerr != nil {
+			return dramaapi.RenderResult{}, fmt.Errorf("%w: read render clip %d: %w", dramaapi.ErrUnavailable, i+1, rerr)
+		}
+		if len(data) == 0 {
+			return dramaapi.RenderResult{}, fmt.Errorf("%w: render clip %d is empty", dramaapi.ErrUnavailable, i+1)
 		}
 		fmt.Fprintf(inputDigest, "%s:v%d:%s:%x\n", clip.ResourceID, clip.AssetVersion, clip.ShotID, sha256.Sum256(data))
 		inputName := fmt.Sprintf("input-%04d%s", i, dramaArchiveExtension(resource.ObjectKey))
@@ -179,9 +162,9 @@ func (r *platformDramaRenderer) Render(ctx context.Context, req dramaapi.RenderR
 	if strings.TrimSpace(name) == "" {
 		name = "Drama final " + req.EpisodeID
 	}
-	version, err := r.linkedAsset(ctx, req.OwnerUserID, resource.ID, name)
+	version, _, err := r.linker.Link(ctx, req.OwnerUserID, resource.ID, name, "video")
 	if err != nil {
-		return dramaapi.RenderResult{}, fmt.Errorf("%w: link rendered final asset: %v", dramaapi.ErrUnavailable, err)
+		return dramaapi.RenderResult{}, fmt.Errorf("%w: link rendered final asset: %w", dramaapi.ErrUnavailable, err)
 	}
 	return dramaapi.RenderResult{
 		AssetID: version.AssetID, AssetVersion: int(version.Version), ResourceID: resource.ID,

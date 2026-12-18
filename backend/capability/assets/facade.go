@@ -12,6 +12,7 @@ import (
 // Public aliases only: no logic, no state, no branches (facade.go discipline).
 type (
 	ResourceManager     = api.ResourceManager
+	ResourceReader      = api.ResourceReader
 	QuotaChecker        = api.QuotaChecker
 	AssetCatalog        = api.AssetCatalog
 	MediaProber         = api.MediaProber

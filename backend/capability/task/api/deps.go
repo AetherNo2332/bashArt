@@ -19,9 +19,10 @@ type authorizer interface {
 // target: the consuming domain supplies the owner fact through its resolver
 // and identity decides the permission. Cancellation never trusts an owner
 // copied into a request: the durable task owner and this fresh check must both
-// agree.
+// agree. capability is the identity permission the cancel asks for (read or
+// write), never the semantic task capability.
 type cancelAuthorizer interface {
-	AuthorizeCancel(ctx context.Context, principal Principal, target Target, consumerKind string) error
+	AuthorizeCancel(ctx context.Context, principal Principal, target Target, consumerKind, capability string) error
 }
 
 // preparer is the one preflight seam: generation specification validation,
