@@ -178,6 +178,7 @@ func (s *S) Create(ctx context.Context, order api.PaymentOrder) (api.PaymentOrde
 			order.Currency, order.Status, credited, query.Bool(true, string(s.dialect)),
 			order.IdempotencyKey, query.Time(order.CreatedAt), query.Time(order.UpdatedAt),
 			order.TradeNo, order.PaidCents, order.PayURL,
+			query.Time(order.PaidAt), query.Time(order.CreditedAt),
 		)
 		if err != nil {
 			return err
@@ -229,6 +230,17 @@ func (s *S) Find(ctx context.Context, provider, providerOrderID string) (api.Pay
 	return scanPaymentOrder(rows)
 }
 
+// FindByID resolves one payment order by its identity. A missing row is the
+// zero value, exactly like Find: the caller decides that an empty id means the
+// order does not exist.
+func (s *S) FindByID(ctx context.Context, orderID string) (api.PaymentOrder, error) {
+	rows, err := s.db.Query(ctx, s.sql(selectPaymentOrderSQL+" WHERE id = ?"), orderID)
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	return scanPaymentOrder(rows)
+}
+
 // paymentByIdempotency loads the checkout a replay points at.
 func (s *S) paymentByIdempotency(ctx context.Context, db tx.Tx, userID, key string) (api.PaymentOrder, error) {
 	rows, err := db.Query(ctx, s.sql(selectPaymentOrderSQL+" WHERE user_id = ? AND idempotency_key = ?"), userID, key)
@@ -240,44 +252,23 @@ func (s *S) paymentByIdempotency(ctx context.Context, db tx.Tx, userID, key stri
 
 // Advance writes one checkout and returns its stock unit when it is released.
 func (s *S) Advance(ctx context.Context, order api.PaymentOrder, expectedStatus string) (api.PaymentOrder, error) {
-	credited, err := query.Money(order.CreditedMicrocredits)
-	if err != nil {
-		return api.PaymentOrder{}, err
-	}
+	return s.AdvanceThen(ctx, order, expectedStatus, nil)
+}
+
+// AdvanceThen is Advance with a callback run last inside the same transaction.
+// The row lock, the conditional status update and the stock release happen
+// first; the callback then appends the governance entry of an administrator
+// write on the same transaction handle. A callback error rolls the status
+// change and the stock release back together; a conditional update that
+// matched no row returns ErrIllegalTransition and runs no callback.
+func (s *S) AdvanceThen(ctx context.Context, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error) {
 	var stored api.PaymentOrder
-	err = s.db.Atomic(ctx, func(tx tx.Tx) error {
-		// Lock the payment order row first: the stock decision below depends on
-		// the row read here, so two concurrent closures of the same checkout
-		// must not both see "reserved" and both return a unit. SQLite gets the
-		// same read without FOR UPDATE.
-		rows, err := tx.Query(ctx, s.lock(selectPaymentOrderSQL+" WHERE id = ?"), order.ID)
+	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
+		advanced, err := s.advanceTx(ctx, tx, order, expectedStatus, then)
 		if err != nil {
 			return err
 		}
-		previous, err := scanPaymentOrder(rows)
-		if err != nil {
-			return err
-		}
-		if previous.ID == "" {
-			return api.ErrNotFound
-		}
-		affected, err := tx.Exec(ctx, s.sql(updatePaymentOrderSQL),
-			order.Status, order.ProviderOrderID, credited, query.Bool(order.StockReserved, string(s.dialect)),
-			query.Time(order.UpdatedAt), order.TradeNo, order.PaidCents, order.PayURL,
-			order.ID, expectedStatus,
-		)
-		if err != nil {
-			return err
-		}
-		if affected == 0 {
-			return api.ErrIllegalTransition
-		}
-		if previous.StockReserved && !order.StockReserved {
-			if _, err := tx.Exec(ctx, s.sql(releaseStockSQL), query.Time(order.UpdatedAt), previous.ProductID); err != nil {
-				return err
-			}
-		}
-		stored = order
+		stored = advanced
 		return nil
 	})
 	if err != nil {
@@ -286,15 +277,73 @@ func (s *S) Advance(ctx context.Context, order api.PaymentOrder, expectedStatus 
 	return stored, nil
 }
 
-// PaidOn returns the paid orders whose paid update falls on the business-day
-// date (parsed in the configured Location, UTC when none was supplied), oldest
+// advanceTx is the one conditional-write body: lock the row, apply the
+// conditional update, release the stock unit when it stops being reserved and
+// then run the caller's callback on the same transaction.
+func (s *S) advanceTx(ctx context.Context, tx tx.Tx, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error) {
+	credited, err := query.Money(order.CreditedMicrocredits)
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	// Lock the payment order row first: the stock decision below depends on
+	// the row read here, so two concurrent closures of the same checkout
+	// must not both see "reserved" and both return a unit. SQLite gets the
+	// same read without FOR UPDATE.
+	rows, err := tx.Query(ctx, s.lock(selectPaymentOrderSQL+" WHERE id = ?"), order.ID)
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	previous, err := scanPaymentOrder(rows)
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	if previous.ID == "" {
+		return api.PaymentOrder{}, api.ErrNotFound
+	}
+	// A paid/credited timestamp, once written, is never overwritten by a
+	// later advance (replay or close path): the earlier timestamp wins.
+	if !previous.PaidAt.IsZero() {
+		order.PaidAt = previous.PaidAt
+	}
+	if !previous.CreditedAt.IsZero() {
+		order.CreditedAt = previous.CreditedAt
+	}
+	affected, err := tx.Exec(ctx, s.sql(updatePaymentOrderSQL),
+		order.Status, order.ProviderOrderID, credited, query.Bool(order.StockReserved, string(s.dialect)),
+		query.Time(order.UpdatedAt), order.TradeNo, order.PaidCents, order.PayURL,
+		query.Time(order.PaidAt), query.Time(order.CreditedAt),
+		order.ID, expectedStatus,
+	)
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	if affected == 0 {
+		return api.PaymentOrder{}, api.ErrIllegalTransition
+	}
+	if previous.StockReserved && !order.StockReserved {
+		if _, err := tx.Exec(ctx, s.sql(releaseStockSQL), query.Time(order.UpdatedAt), previous.ProductID); err != nil {
+			return api.PaymentOrder{}, err
+		}
+	}
+	if then != nil {
+		if err := then(tx); err != nil {
+			return api.PaymentOrder{}, err
+		}
+	}
+	return order, nil
+}
+
+// PaidOn returns the paid orders whose paid_at falls on the business-day date
+// (parsed in the configured Location, UTC when none was supplied), oldest
 // first. The reconciliation uses it for the local-to-provider direction.
 //
-// The stored timestamp is variable-width RFC3339Nano TEXT, so a range
-// comparison on the full value would sort a fractional-second row before a
-// whole-second row and drop the first second of the day. Fixed-width 9-digit
-// UTC bounds for the half-open [local midnight, next local midnight) range keep
-// both SQLite and PostgreSQL exact, including DST transitions.
+// A row written before the paid_at column existed carries an empty paid_at and
+// falls back to updated_at (the paid advance timestamp of that row). The stored
+// timestamp is variable-width RFC3339Nano TEXT, so a range comparison on the
+// full value would sort a fractional-second row before a whole-second row and
+// drop the first second of the day. Fixed-width 9-digit UTC bounds for the
+// half-open [local midnight, next local midnight) range keep both SQLite and
+// PostgreSQL exact, including DST transitions.
 func (s *S) PaidOn(ctx context.Context, day string) ([]api.PaymentOrder, error) {
 	day = strings.TrimSpace(day)
 	location := s.location
@@ -305,9 +354,9 @@ func (s *S) PaidOn(ctx context.Context, day string) ([]api.PaymentOrder, error) 
 	if err != nil {
 		return nil, err
 	}
-	const fixedUTC = "2006-01-02T15:04:05.000000000Z"
-	rows, err := s.db.Query(ctx, s.sql(selectPaymentOrderSQL+" WHERE status = ? AND updated_at >= ? AND updated_at < ? ORDER BY created_at ASC, id ASC"),
-		"paid", parsed.UTC().Format(fixedUTC), parsed.AddDate(0, 0, 1).UTC().Format(fixedUTC))
+	rows, err := s.db.Query(ctx, s.sql(selectPaymentOrderSQL+
+		" WHERE status = ? AND COALESCE(NULLIF(paid_at, ''), updated_at) >= ? AND COALESCE(NULLIF(paid_at, ''), updated_at) < ? ORDER BY created_at ASC, id ASC"),
+		"paid", parsed.UTC().Format(fixedUTCFormat), parsed.AddDate(0, 0, 1).UTC().Format(fixedUTCFormat))
 	if err != nil {
 		return nil, err
 	}
@@ -373,33 +422,51 @@ func (s *S) ActivePayments(ctx context.Context, userID string) (int64, error) {
 // rows and upserts the run header in one transaction, so the unique day index
 // is never a collision and the stored report is always the latest one.
 func (s *S) RecordReconciliation(ctx context.Context, report api.ReconcileReport) error {
+	return s.RecordReconciliationThen(ctx, report, nil)
+}
+
+// RecordReconciliationThen is RecordReconciliation with a callback run last
+// inside the same transaction, after the run header and its item rows. A
+// callback error rolls the header, the items and the callback's own rows back
+// together, so a failed audit append never leaves a stored run behind.
+func (s *S) RecordReconciliationThen(ctx context.Context, report api.ReconcileReport, then func(tx.Tx) error) error {
 	at := s.stamp()
 	return s.db.Atomic(ctx, func(tx tx.Tx) error {
-		if err := s.lockReconciliationDay(ctx, tx, report.Day); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, s.sql(deleteReconciliationItemsSQL), report.Day); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, s.sql(upsertReconciliationRunSQL),
-			report.RunID, report.Day, "done", report.Checked, report.Mismatched, at); err != nil {
-			return err
-		}
-		for i, item := range report.Items {
-			parts := strings.SplitN(item, "|", 3)
-			for len(parts) < 3 {
-				parts = append(parts, "")
-			}
-			// The row id is the run id plus its position: two mismatches of the
-			// same kind and the same (empty) order id must not collide.
-			rowID := fmt.Sprintf("%s-%d", report.RunID, i)
-			if _, err := tx.Exec(ctx, s.sql(insertReconciliationItemSQL),
-				rowID, report.RunID, parts[1], parts[0], parts[2], at); err != nil {
-				return err
-			}
-		}
-		return nil
+		return s.recordReconciliationTx(ctx, tx, report, at, then)
 	})
+}
+
+// recordReconciliationTx is the one run-writing body: the day lock, the old
+// item rows of the day, the upserted header and the new item rows, then the
+// caller's callback on the same transaction.
+func (s *S) recordReconciliationTx(ctx context.Context, tx tx.Tx, report api.ReconcileReport, at string, then func(tx.Tx) error) error {
+	if err := s.lockReconciliationDay(ctx, tx, report.Day); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, s.sql(deleteReconciliationItemsSQL), report.Day); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, s.sql(upsertReconciliationRunSQL),
+		report.RunID, report.Day, "done", report.Checked, report.Mismatched, at); err != nil {
+		return err
+	}
+	for i, item := range report.Items {
+		parts := strings.SplitN(item, "|", 3)
+		for len(parts) < 3 {
+			parts = append(parts, "")
+		}
+		// The row id is the run id plus its position: two mismatches of the
+		// same kind and the same (empty) order id must not collide.
+		rowID := fmt.Sprintf("%s-%d", report.RunID, i)
+		if _, err := tx.Exec(ctx, s.sql(insertReconciliationItemSQL),
+			rowID, report.RunID, parts[1], parts[0], parts[2], at); err != nil {
+			return err
+		}
+	}
+	if then != nil {
+		return then(tx)
+	}
+	return nil
 }
 
 // lockReconciliationDay serializes concurrent same-day RecordReconciliation
@@ -431,17 +498,18 @@ const (
 
 	insertPaymentOrderSQL = `INSERT INTO payment_orders
 	(id, user_id, product_id, provider, amount_cents, currency, status, credited_microcredits,
-	 stock_reserved, idempotency_key, created_at, updated_at, trade_no, paid_cents, pay_url)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	 stock_reserved, idempotency_key, created_at, updated_at, trade_no, paid_cents, pay_url, paid_at, credited_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`
 
 	selectPaymentOrderSQL = `SELECT id, user_id, product_id, provider, provider_order_id, amount_cents,
 	currency, status, credited_microcredits, stock_reserved, idempotency_key, created_at, updated_at,
-	trade_no, paid_cents, pay_url
+	trade_no, paid_cents, pay_url, paid_at, credited_at
 	FROM payment_orders`
 
 	updatePaymentOrderSQL = `UPDATE payment_orders SET status = ?, provider_order_id = ?, credited_microcredits = ?,
-	stock_reserved = ?, updated_at = ?, trade_no = ?, paid_cents = ?, pay_url = ? WHERE id = ? AND status = ?`
+	stock_reserved = ?, updated_at = ?, trade_no = ?, paid_cents = ?, pay_url = ?,
+	paid_at = ?, credited_at = ? WHERE id = ? AND status = ?`
 
 	reserveStockSQL = `UPDATE topup_products SET stock = stock - 1, updated_at = ?
 	WHERE id = ? AND active = TRUE AND stock > 0
@@ -485,11 +553,13 @@ func scanPaymentOrderRow(rows Rows) (api.PaymentOrder, error) {
 		credited      int64
 		stockReserved bool
 		created, up   string
+		paidAt        string
+		creditedAt    string
 	)
 	if err := rows.Scan(&order.ID, &order.UserID, &order.ProductID, &order.Provider,
 		&order.ProviderOrderID, &order.AmountCents, &order.Currency, &order.Status,
 		&credited, &stockReserved, &order.IdempotencyKey, &created, &up,
-		&order.TradeNo, &order.PaidCents, &order.PayURL); err != nil {
+		&order.TradeNo, &order.PaidCents, &order.PayURL, &paidAt, &creditedAt); err != nil {
 		return api.PaymentOrder{}, err
 	}
 	order.CreditedMicrocredits = query.FromInt64(credited)
@@ -499,6 +569,12 @@ func scanPaymentOrderRow(rows Rows) (api.PaymentOrder, error) {
 		return api.PaymentOrder{}, err
 	}
 	if order.UpdatedAt, err = query.ParseTime(up); err != nil {
+		return api.PaymentOrder{}, err
+	}
+	if order.PaidAt, err = query.ParseTime(paidAt); err != nil {
+		return api.PaymentOrder{}, err
+	}
+	if order.CreditedAt, err = query.ParseTime(creditedAt); err != nil {
 		return api.PaymentOrder{}, err
 	}
 	return order, nil

@@ -2,22 +2,26 @@ import {
   ArrowUp,
   Check,
   CornerUpLeft,
+  FolderOpen,
+  ImagePlus,
   ListOrdered,
   ListPlus,
   LoaderCircle,
   Plus,
   Square,
-  Zap,
   type LucideIcon,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
-import { Button } from '@/shared/ui/button'
 import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import { cn } from '@/shared/ui/cn'
 import { useDismissOnOutside } from '@/shared/hooks/use-dismiss-on-outside'
-import { useAgentComposerHeight } from '../hooks/use-agent-composer-height'
+import {
+  COMPOSER_MAX_HEIGHT,
+  COMPOSER_MIN_HEIGHT,
+  useAgentComposerHeight,
+} from '../hooks/use-agent-composer-height'
 import { useComposerCandidates } from '../hooks/use-composer-candidates'
 import type { AgentConversationActions } from '../hooks/use-agent-conversation'
 import { resolveSendAction } from '../model/send-mode'
@@ -29,15 +33,16 @@ import { AgentMessageQueue } from './agent-message-queue'
 
 /**
  * 输入器：自适应高度 textarea、/ 与 @ 候选浮层、附件入口、queue/interject 发送、停止槽位。
- * 发送规则纯判定在 model/send-mode；按钮状态机在 model/send-button；后端未接入时主按钮 disabled。
- * 外观对齐老 agent-composer：单张 raised 表面卡，把手在最上沿，工具栏左组控件 / 右组附属与提交。
+ * 发送规则纯判定在 model/send-mode；按钮状态机在 model/send-button；后端未接入时仅主按钮 disabled。
+ * 外观逐项对齐老 `agent-composer` / `.agent-composer-*`：单张 raised 表面卡、顶部把手、工具栏左控件右提交。
+ * 输入框本身不因后端未接入而禁用——草稿是本地态，未接后端时仍可编辑，只禁用提交类动作。
  */
 
 const SEND_ICON: Record<SendButtonIcon, LucideIcon> = {
   send: ArrowUp,
   sending: LoaderCircle,
   queue: ListPlus,
-  interject: Zap,
+  interject: ArrowUp,
   save: Check,
 }
 
@@ -82,6 +87,7 @@ export function AgentComposer(props: AgentComposerProps) {
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key !== 'Enter') return
+    // 未接入后端时不能发送：Enter 退回换行，草稿仍留在输入框里（对齐老 PromptEditor 的 sendOnEnter=false）。
     const action = resolveSendAction(
       {
         shiftKey: event.shiftKey,
@@ -89,17 +95,19 @@ export function AgentComposer(props: AgentComposerProps) {
         metaKey: event.metaKey,
         defaultMode: conversation.sendMode,
       },
-      conversation.canSubmit,
+      conversation.connected && conversation.canSubmit,
     )
     if (action === 'insert-newline') return
     event.preventDefault()
     conversation.send(action)
   }
 
+  // 对齐老提交状态机：空闲时主按钮是「发送」，运行中才按默认发送方式显示「排队 / 插队」。
   const button = resolveSendButton({
     connected: conversation.connected,
     canSubmit: conversation.canSubmit,
     sendMode: conversation.sendMode,
+    submitMode: conversation.running ? undefined : 'send',
     sending: conversation.sending,
   })
   const ButtonIcon = SEND_ICON[button.icon]
@@ -110,7 +118,7 @@ export function AgentComposer(props: AgentComposerProps) {
       sendMode: conversation.sendMode,
     }) || !canSubmitWithLimit(conversation.draft, charLimit)
 
-  const onResizeKey = (event: React.KeyboardEvent) => {
+  const onResizeKey = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === 'ArrowUp') {
       event.preventDefault()
       nudgeHeight(20)
@@ -121,16 +129,21 @@ export function AgentComposer(props: AgentComposerProps) {
   }
 
   const hasTray = conversation.queue.length > 0
+  const isOverLimit = overLimit(conversation.draft, charLimit)
 
   return (
-    <div data-agent-composer className="min-w-0 shrink-0 px-3 pb-3 pt-2">
+    <div
+      data-agent-composer
+      onWheelCapture={(event) => event.stopPropagation()}
+      className="min-w-0 shrink-0 px-3 pb-3 pt-2 max-sm:pb-[max(var(--space-4),env(safe-area-inset-bottom))]"
+    >
       {/* 有队列条时外壳托住托盘与输入卡片，形成一张整卡；无队列时外壳透明。 */}
       <div
         className={cn('relative rounded-xl', hasTray && 'bg-sunken/60')}
         data-has-footer={hasTray ? '' : undefined}
       >
         {hasTray ? (
-          <div className="px-3 pt-2">
+          <div className="px-3 py-2">
             <AgentMessageQueue
               queue={conversation.queue}
               paused={conversation.queuePaused}
@@ -145,158 +158,185 @@ export function AgentComposer(props: AgentComposerProps) {
         ) : null}
 
         <div className="relative flex flex-col gap-2 rounded-xl bg-raised p-3 pb-2">
-      <div className="relative">
-        {candidates.open ? (
-          <div className="absolute bottom-full left-0 right-0 z-modal mb-2 flex max-h-40 w-full max-w-xs flex-col overflow-y-auto rounded-2xl border border-line bg-raised p-2 shadow-2xl">
-            {candidates.items.length === 0 ? (
-              <span className="px-2 py-1.5 text-caption text-faint">
-                {t('agent.composer.candidates.empty')}
-              </span>
+          <div className="relative">
+            {candidates.open ? (
+              <div className="absolute bottom-full left-0 z-modal mb-2 flex max-h-40 w-full max-w-xs flex-col overflow-y-auto rounded-2xl bg-raised p-2 shadow-2xl">
+                {candidates.items.length === 0 ? (
+                  <span className="px-2 py-1.5 text-caption text-faint">
+                    {t('agent.composer.candidates.empty')}
+                  </span>
+                ) : null}
+                {candidates.items.map((candidate, index) => (
+                  <button
+                    key={candidate.id}
+                    type="button"
+                    aria-selected={candidates.activeIndex === index}
+                    onMouseEnter={() => candidates.onHover(index)}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => candidates.onPick(index)}
+                    className={cn(
+                      'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-caption text-fg',
+                      candidates.activeIndex === index && 'bg-control-surface-hover',
+                    )}
+                  >
+                    <span className="min-w-0 flex-1 truncate font-medium">{candidate.label}</span>
+                    <span className="shrink-0 text-label text-muted">
+                      {candidate.kind === 'skill'
+                        ? t('agent.composer.candidate.skill')
+                        : t('agent.composer.candidate.model')}
+                    </span>
+                  </button>
+                ))}
+              </div>
             ) : null}
-            {candidates.items.map((candidate, index) => (
-              <button
-                key={candidate.id}
-                type="button"
-                aria-selected={candidates.activeIndex === index}
-                onMouseEnter={() => candidates.onHover(index)}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => candidates.onPick(index)}
-                className={cn(
-                  'flex min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-caption text-fg',
-                  candidates.activeIndex === index && 'bg-line-subtle',
-                )}
+
+            <button
+              type="button"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label={t('agent.composer.resize')}
+              aria-valuemin={COMPOSER_MIN_HEIGHT}
+              aria-valuemax={COMPOSER_MAX_HEIGHT}
+              aria-valuenow={height}
+              onPointerDown={onHandlePointerDown}
+              onKeyDown={onResizeKey}
+              className="group grid h-3 w-full cursor-ns-resize touch-none place-items-center rounded-none border-0 bg-transparent p-0 focus-visible:outline-none"
+            >
+              <span className="h-[3px] w-[34px] rounded-full bg-fg/20 transition-[width,background-color] duration-150 group-hover:w-[46px] group-hover:bg-fg/50 group-focus-visible:w-[46px] group-focus-visible:bg-fg/50 group-active:w-[46px] group-active:bg-fg/50" />
+            </button>
+
+            <textarea
+              ref={ref}
+              value={conversation.draft}
+              onChange={(event) => {
+                conversation.setDraft(event.target.value)
+                onInput()
+              }}
+              onKeyDown={onKeyDown}
+              onKeyDownCapture={candidates.onKeyDownCapture}
+              placeholder={
+                props.config
+                  ? t(props.config.placeholderKey as MessageKey)
+                  : t('agent.composer.placeholder')
+              }
+              aria-label={t('agent.composer.input')}
+              style={{ height }}
+              rows={1}
+              className="max-h-[min(240px,34vh)] min-h-[60px] w-full resize-none overflow-x-hidden overflow-y-auto scrollbar-gutter-stable border-0 bg-transparent px-1 py-1 text-body leading-5 text-fg transition-[height] duration-[180ms] ease-out placeholder:text-faint focus:shadow-none focus-visible:outline-none!"
+            />
+          </div>
+
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-hidden">
+              <Dropdown
+                side="top"
+                trigger={
+                  <button
+                    type="button"
+                    className="grid size-7 shrink-0 place-items-center rounded-full border-0 bg-control-surface p-0 text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out hover:bg-control-surface-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bc-focus)] disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:hover:bg-control-surface-disabled disabled:hover:text-muted"
+                    disabled={!conversation.connected}
+                    aria-label={t('agent.composer.add')}
+                    title={t('agent.composer.addTitle')}
+                  >
+                    <Plus className="size-4" aria-hidden="true" />
+                  </button>
+                }
               >
-                <span className="min-w-0 flex-1 truncate font-medium">{candidate.label}</span>
-                <span className="shrink-0 text-label text-muted">
-                  {candidate.kind === 'skill'
-                    ? t('agent.composer.candidate.skill')
-                    : t('agent.composer.candidate.model')}
+                <DropdownItem disabled>
+                  <span className="inline-flex items-center gap-2">
+                    <ImagePlus className="size-3.5" />
+                    {t('agent.composer.menu.upload')}
+                  </span>
+                </DropdownItem>
+                <DropdownItem disabled>
+                  <span className="inline-flex items-center gap-2">
+                    <FolderOpen className="size-3.5" />
+                    {t('agent.composer.menu.assets')}
+                  </span>
+                </DropdownItem>
+              </Dropdown>
+
+              {props.controls}
+            </div>
+
+            <div className="flex min-w-max flex-none items-center justify-end gap-2">
+              {showCount(conversation.draft, charLimit) ? (
+                <span
+                  className={cn(
+                    'flex-none whitespace-nowrap text-label tabular-nums text-muted',
+                    isOverLimit && 'font-semibold text-danger',
+                  )}
+                  title={
+                    isOverLimit
+                      ? t('agent.composer.count.over')
+                      : t('agent.composer.count.title', { limit: charLimit ?? 0 })
+                  }
+                >
+                  {t('agent.composer.count', {
+                    used: conversation.draft.trim().length,
+                    limit: charLimit ?? 0,
+                  })}
+                </span>
+              ) : null}
+
+              {props.config && controlEnabled(props.config, 'sendMode') ? (
+                <button
+                  type="button"
+                  aria-label={`${t('agent.composer.sendMode.label')} · ${
+                    conversation.sendMode === 'queue'
+                      ? t('agent.composer.queue')
+                      : t('agent.composer.interject')
+                  }`}
+                  title={t('agent.composer.sendMode.label')}
+                  onClick={() =>
+                    conversation.setSendMode(conversation.sendMode === 'queue' ? 'interject' : 'queue')
+                  }
+                  className="inline-flex size-7 shrink-0 items-center justify-center gap-1 rounded-md border-0 bg-transparent p-0 text-caption text-fg transition-colors duration-[var(--motion-dur-fast)] ease-out hover:bg-control-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bc-focus)]"
+                >
+                  {conversation.sendMode === 'queue' ? (
+                    <ListOrdered className="size-4" aria-hidden="true" />
+                  ) : (
+                    <CornerUpLeft className="size-4" aria-hidden="true" />
+                  )}
+                </button>
+              ) : null}
+
+              {props.submitAccessory}
+
+              <span className="grid size-7 shrink-0 place-items-center">
+                {conversation.running ? (
+                  <button
+                    type="button"
+                    disabled={conversation.stopping}
+                    onClick={conversation.stopRun}
+                    aria-label={t('agent.composer.stop')}
+                    title={t('agent.composer.stopTitle')}
+                    className="grid size-7 shrink-0 place-items-center rounded-full border border-line-subtle bg-transparent p-0 text-danger transition-colors duration-[var(--motion-dur-fast)] ease-out hover:border-danger hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bc-focus)] disabled:cursor-not-allowed disabled:text-muted disabled:hover:border-line-subtle disabled:hover:bg-transparent"
+                  >
+                    {conversation.stopping ? (
+                      <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Square className="size-3" fill="currentColor" aria-hidden="true" />
+                    )}
+                  </button>
+                ) : null}
+              </span>
+
+              <button
+                type="button"
+                disabled={submitDisabled}
+                aria-busy={button.busy}
+                aria-label={t(button.labelKey as MessageKey)}
+                onClick={() => conversation.send(conversation.sendMode)}
+                className="inline-grid h-7 w-16 shrink-0 place-items-center rounded-full border-0 bg-accent p-0 text-label font-medium text-accent-fg shadow-button-primary outline-none transition-[background-color,color] duration-[var(--motion-dur-fast)] ease-out hover:bg-accent-hover active:bg-accent-active active:shadow-button-primary-active focus-visible:ring-2 focus-visible:ring-current/35 disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:shadow-none disabled:hover:bg-control-surface-disabled disabled:active:bg-control-surface-disabled"
+              >
+                <span className="pointer-events-none inline-flex items-center justify-center gap-1 whitespace-nowrap">
+                  <ButtonIcon className="size-3.5" aria-hidden="true" />
+                  <span>{t(button.labelKey as MessageKey)}</span>
                 </span>
               </button>
-            ))}
+            </div>
           </div>
-        ) : null}
-
-        <div
-          role="separator"
-          aria-orientation="horizontal"
-          tabIndex={0}
-          onPointerDown={onHandlePointerDown}
-          onKeyDown={onResizeKey}
-          className="group flex h-3 cursor-ns-resize touch-none place-items-center"
-        >
-          <span className="h-[3px] w-[34px] rounded-full bg-fg/20 transition-all duration-150 group-hover:w-[46px] group-hover:bg-fg/50" />
-        </div>
-
-        <textarea
-          ref={ref}
-          value={conversation.draft}
-          onChange={(event) => {
-            conversation.setDraft(event.target.value)
-            onInput()
-          }}
-          onKeyDown={onKeyDown}
-          onKeyDownCapture={candidates.onKeyDownCapture}
-          placeholder={props.config ? t(props.config.placeholderKey as MessageKey) : t('agent.composer.placeholder')}
-          disabled={!conversation.connected}
-          style={{ height }}
-          rows={1}
-          className="min-h-[60px] w-full resize-none overflow-y-auto scrollbar-gutter-stable border-0 bg-transparent px-1 py-1 text-body leading-5 text-fg transition-[height] duration-[180ms] ease-out placeholder:text-faint focus:shadow-none focus-visible:outline-none! disabled:bg-control-surface-disabled disabled:text-fg"
-        />
-      </div>
-
-      <div className="mt-0 flex min-w-0 items-center gap-2">
-        <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-hidden">
-          <Dropdown
-            trigger={
-              <Button
-                variant="subtle"
-                size="icon-sm"
-                className="size-7 shrink-0 rounded-full"
-                disabled={!conversation.connected}
-                aria-label={t('agent.composer.attach')}
-              >
-                <Plus className="size-4" />
-              </Button>
-            }
-          >
-            <DropdownItem disabled>{t('agent.composer.menu.upload')}</DropdownItem>
-            <DropdownItem disabled>{t('agent.composer.menu.assets')}</DropdownItem>
-          </Dropdown>
-
-          {props.controls}
-        </div>
-
-        <div className="flex min-w-max flex-0 items-center justify-end gap-2">
-          {showCount(conversation.draft, charLimit) ? (
-            <span
-              className={cn(
-                'text-label tabular-nums text-muted',
-                overLimit(conversation.draft, charLimit) && 'font-semibold text-danger',
-              )}
-              title={overLimit(conversation.draft, charLimit) ? t('agent.composer.count.over') : undefined}
-            >
-              {t('agent.composer.count', { used: conversation.draft.trim().length, limit: charLimit ?? 0 })}
-            </span>
-          ) : null}
-
-          {props.config && controlEnabled(props.config, 'sendMode') ? (
-            <button
-              type="button"
-              aria-pressed={conversation.sendMode === 'interject'}
-              aria-label={`${t('agent.composer.sendMode.label')} · ${
-                conversation.sendMode === 'queue'
-                  ? t('agent.composer.queue')
-                  : t('agent.composer.interject')
-              }`}
-              title={t('agent.composer.sendMode.label')}
-              disabled={!conversation.connected}
-              onClick={() =>
-                conversation.setSendMode(conversation.sendMode === 'queue' ? 'interject' : 'queue')
-              }
-              className="inline-flex size-7 shrink-0 items-center justify-center gap-1 rounded-md px-2 text-caption text-fg transition-colors duration-[var(--motion-dur-fast)] hover:bg-line-subtle disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:hover:bg-control-surface-disabled"
-            >
-              {conversation.sendMode === 'queue' ? (
-                <ListOrdered className="size-4" />
-              ) : (
-                <CornerUpLeft className="size-4" />
-              )}
-            </button>
-          ) : null}
-
-          {props.submitAccessory}
-
-          {conversation.running ? (
-            <button
-              type="button"
-              disabled={conversation.stopping}
-              onClick={conversation.stopRun}
-              aria-label={t('agent.composer.stop')}
-              title={t('agent.composer.stopTitle')}
-              className="grid size-7 shrink-0 place-items-center rounded-full border border-line-subtle bg-transparent text-danger transition-colors duration-[var(--motion-dur-fast)] hover:bg-danger-soft disabled:cursor-not-allowed disabled:text-muted"
-            >
-              {conversation.stopping ? (
-                <LoaderCircle className="size-3.5 animate-spin" />
-              ) : (
-                <Square className="size-3" fill="currentColor" />
-              )}
-            </button>
-          ) : null}
-
-          <Button
-            variant="default"
-            size="sm"
-            className="h-7 w-16 shrink-0 rounded-full px-0 text-label"
-            disabled={submitDisabled}
-            aria-busy={button.busy}
-            aria-label={t(button.labelKey as MessageKey)}
-            onClick={() => conversation.send(conversation.sendMode)}
-          >
-            <ButtonIcon className="size-3.5" />
-            {t(button.labelKey as MessageKey)}
-          </Button>
-        </div>
-      </div>
         </div>
       </div>
     </div>

@@ -17,12 +17,15 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"bashart/backend/capability/payment/api"
+	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/tx"
 )
 
 // Memory is a zero-IO implementation of every payment port. The fact that it
@@ -38,8 +41,11 @@ type Memory struct {
 	credits  map[string]api.TopupCredit
 	commits  []api.CommissionRequest
 	reports  map[string]api.ReconcileReport
+	runs     map[string]api.ReconciliationRun
+	runItems map[string][]api.ReconciliationItem
 
 	gateway *fakeGateway
+	audit   *fakeAudit
 }
 
 // inboxRow is the durable retry state of one notification inbox row. The
@@ -55,15 +61,71 @@ type inboxRow struct {
 }
 
 // fakeGateway scripts the provider ABI seam: every call can be failed, and the
-// parsed callback can be scripted or echoed as-is.
+// parsed callback can be scripted or echoed as-is. queryOrder is the scripted
+// answer of Query: nil means "the provider does not know this order", which is
+// the zero PaymentOrder with no error. A non-nil queryErr is a transport
+// failure the caller must treat as unavailable.
 type fakeGateway struct {
 	openErr     error
 	parseErr    error
 	scripted    *api.Notification
 	settlements []api.PaymentOrder
+	queryOrder  *api.PaymentOrder
+	queryErr    error
 	openCalls   int
 	parseCalls  int
+	queryCalls  int
 }
+
+// fakeAudit is the governance sink of the in-memory bundle. It records the
+// entries appended inside a write's transaction and can fail the append, which
+// is how the contract suite proves a failed audit rolls the write back.
+type fakeAudit struct {
+	mu      sync.Mutex
+	entries []auditmodel.Entry
+	err     error
+}
+
+func (a *fakeAudit) AppendTx(_ context.Context, _ tx.Tx, entry auditmodel.Entry) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.err != nil {
+		return a.err
+	}
+	a.entries = append(a.entries, entry)
+	return nil
+}
+
+func (a *fakeAudit) count() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.entries)
+}
+
+func (a *fakeAudit) last() auditmodel.Entry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.entries) == 0 {
+		return auditmodel.Entry{}
+	}
+	return a.entries[len(a.entries)-1]
+}
+
+// memoryTx is the inert transaction view the in-memory ports hand to a
+// governance callback: nothing is written through it, so it reports no rows
+// instead of pretending to store an audit entry of its own.
+type memoryTx struct{}
+
+func (memoryTx) Exec(context.Context, string, ...any) (int64, error) { return 0, nil }
+
+func (memoryTx) Query(context.Context, string, ...any) (tx.Rows, error) { return emptyRows{}, nil }
+
+type emptyRows struct{}
+
+func (emptyRows) Next() bool        { return false }
+func (emptyRows) Scan(...any) error { return nil }
+func (emptyRows) Err() error        { return nil }
+func (emptyRows) Close() error      { return nil }
 
 // NewDeps returns a fresh zero-IO dependency set plus the memory backing it, so
 // an integration test can inspect the recorded credits and commissions.
@@ -81,21 +143,25 @@ func newMemory() *Memory {
 		inbox:    map[string]inboxRow{},
 		credits:  map[string]api.TopupCredit{},
 		reports:  map[string]api.ReconcileReport{},
+		runs:     map[string]api.ReconciliationRun{},
+		runItems: map[string][]api.ReconciliationItem{},
 		gateway:  &fakeGateway{},
+		audit:    &fakeAudit{},
 	}
 }
 
 func (m *Memory) deps() api.Deps {
 	return api.Deps{
 		Payments:    m,
-		Shop:         m,
-		Gateway:      m.gateway,
-		Patrol:       m,
-		Creditor:     m,
-		Commissions:  m,
-		Now:          func() time.Time { return m.now },
-		NewID:        m.newID,
-		Provider:     "testpay",
+		Shop:        m,
+		Gateway:     m.gateway,
+		Patrol:      m,
+		Creditor:    m,
+		Commissions: m,
+		Audit:       m.audit,
+		Now:         func() time.Time { return m.now },
+		NewID:       m.newID,
+		Provider:    "testpay",
 	}
 }
 
@@ -144,18 +210,18 @@ func (m *Memory) seedOrder(id, userID, productID, status string, createdAt time.
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	order := api.PaymentOrder{
-		ID:               id,
-		UserID:           userID,
-		ProductID:        productID,
-		Provider:         "testpay",
-		ProviderOrderID:  "prov-" + id,
-		AmountCents:      100,
-		Currency:         "CNY",
-		Status:           status,
+		ID:                   id,
+		UserID:               userID,
+		ProductID:            productID,
+		Provider:             "testpay",
+		ProviderOrderID:      "prov-" + id,
+		AmountCents:          100,
+		Currency:             "CNY",
+		Status:               status,
 		CreditedMicrocredits: *big.NewInt(1000000),
-		StockReserved:    status == "pending",
-		CreatedAt:        createdAt,
-		UpdatedAt:        createdAt,
+		StockReserved:        status == "pending",
+		CreatedAt:            createdAt,
+		UpdatedAt:            createdAt,
 	}
 	m.orders[id] = order
 	return order
@@ -207,22 +273,61 @@ func (m *Memory) Find(_ context.Context, provider, providerOrderID string) (api.
 	return api.PaymentOrder{}, nil
 }
 
-func (m *Memory) Advance(_ context.Context, order api.PaymentOrder, expectedStatus string) (api.PaymentOrder, error) {
+func (m *Memory) FindByID(_ context.Context, orderID string) (api.PaymentOrder, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.orders[orderID], nil
+}
+
+func (m *Memory) Advance(ctx context.Context, order api.PaymentOrder, expectedStatus string) (api.PaymentOrder, error) {
+	return m.AdvanceThen(ctx, order, expectedStatus, nil)
+}
+
+// AdvanceThen applies the conditional write and then the governance callback.
+// The write is undone when the callback fails, which is the in-memory analogue
+// of the store's one transaction: a failed audit append leaves neither the new
+// status nor the released stock behind.
+func (m *Memory) AdvanceThen(_ context.Context, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error) {
+	m.mu.Lock()
 	previous, ok := m.orders[order.ID]
 	if !ok {
+		m.mu.Unlock()
 		return api.PaymentOrder{}, api.ErrNotFound
 	}
 	if previous.Status != expectedStatus {
+		m.mu.Unlock()
 		return api.PaymentOrder{}, api.ErrIllegalTransition
 	}
-	if previous.StockReserved && !order.StockReserved {
+	// A paid/credited timestamp, once written, is never overwritten by a later
+	// advance.
+	if !previous.PaidAt.IsZero() {
+		order.PaidAt = previous.PaidAt
+	}
+	if !previous.CreditedAt.IsZero() {
+		order.CreditedAt = previous.CreditedAt
+	}
+	released := previous.StockReserved && !order.StockReserved
+	if released {
 		product := m.products[order.ProductID]
 		product.Stock++
 		m.products[order.ProductID] = product
 	}
 	m.orders[order.ID] = order
+	m.mu.Unlock()
+
+	if then != nil {
+		if err := then(memoryTx{}); err != nil {
+			m.mu.Lock()
+			m.orders[order.ID] = previous
+			if released {
+				product := m.products[order.ProductID]
+				product.Stock--
+				m.products[order.ProductID] = product
+			}
+			m.mu.Unlock()
+			return api.PaymentOrder{}, err
+		}
+	}
 	return order, nil
 }
 
@@ -304,6 +409,185 @@ func (m *Memory) MarkNotificationProcessed(_ context.Context, provider, eventID 
 	return nil
 }
 
+// ---- administrator read queries (api.Payments query half) ----
+
+// ListOrders mirrors the store filters over the in-memory rows: exact status /
+// provider, literal keyword substring, time_field range and offset paging.
+func (m *Memory) ListOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
+	page, pageSize, err := memoryPagination(query.Page, query.PageSize)
+	if err != nil {
+		return api.OrderPage{}, err
+	}
+	field := query.TimeField
+	if field == "" {
+		field = "created"
+	}
+	if field != "created" && field != "paid" && field != "credited" {
+		return api.OrderPage{}, api.ErrInvalidRequest
+	}
+	from, to, err := memoryDateRange(query.From, query.To)
+	if err != nil {
+		return api.OrderPage{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	matched := make([]api.PaymentOrder, 0)
+	for _, order := range m.orders {
+		if query.Status != "" && order.Status != query.Status {
+			continue
+		}
+		if query.Provider != "" && order.Provider != query.Provider {
+			continue
+		}
+		if query.Keyword != "" &&
+			!strings.Contains(order.ID, query.Keyword) &&
+			!strings.Contains(order.TradeNo, query.Keyword) &&
+			!strings.Contains(order.ProviderOrderID, query.Keyword) &&
+			!strings.Contains(order.UserID, query.Keyword) {
+			continue
+		}
+		if from != "" || to != "" {
+			var at time.Time
+			switch field {
+			case "paid":
+				at = order.PaidAt
+			case "credited":
+				at = order.CreditedAt
+			default:
+				at = order.CreatedAt
+			}
+			day := at.UTC().Format("2006-01-02")
+			if (from != "" && day < from) || (to != "" && day > to) {
+				continue
+			}
+			if field != "created" && at.IsZero() {
+				continue
+			}
+		}
+		matched = append(matched, order)
+	}
+	sort.Slice(matched, func(i, j int) bool {
+		if matched[i].CreatedAt.Equal(matched[j].CreatedAt) {
+			return matched[i].ID > matched[j].ID
+		}
+		return matched[i].CreatedAt.After(matched[j].CreatedAt)
+	})
+	total := int64(len(matched))
+	start := (page - 1) * pageSize
+	if start > len(matched) {
+		start = len(matched)
+	}
+	end := start + pageSize
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return api.OrderPage{Orders: append([]api.PaymentOrder(nil), matched[start:end]...), Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// ListReconciliations lists the stored runs newest day first.
+func (m *Memory) ListReconciliations(_ context.Context, query api.ReconciliationQuery) (api.ReconciliationPage, error) {
+	page, pageSize, err := memoryPagination(query.Page, query.PageSize)
+	if err != nil {
+		return api.ReconciliationPage{}, err
+	}
+	from, to, err := memoryDateRange(query.From, query.To)
+	if err != nil {
+		return api.ReconciliationPage{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	runs := make([]api.ReconciliationRun, 0, len(m.runs))
+	for _, run := range m.runs {
+		if query.Status != "" && run.Status != query.Status {
+			continue
+		}
+		if (from != "" && run.Day < from) || (to != "" && run.Day > to) {
+			continue
+		}
+		runs = append(runs, run)
+	}
+	sort.Slice(runs, func(i, j int) bool {
+		if runs[i].Day == runs[j].Day {
+			return runs[i].ID > runs[j].ID
+		}
+		return runs[i].Day > runs[j].Day
+	})
+	total := int64(len(runs))
+	start := (page - 1) * pageSize
+	if start > len(runs) {
+		start = len(runs)
+	}
+	end := start + pageSize
+	if end > len(runs) {
+		end = len(runs)
+	}
+	return api.ReconciliationPage{Runs: append([]api.ReconciliationRun(nil), runs[start:end]...), Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// ListReconciliationItems lists the item rows of one run with an exact kind
+// filter.
+func (m *Memory) ListReconciliationItems(_ context.Context, query api.ReconciliationItemQuery) (api.ReconciliationItemPage, error) {
+	page, pageSize, err := memoryPagination(query.Page, query.PageSize)
+	if err != nil {
+		return api.ReconciliationItemPage{}, err
+	}
+	if strings.TrimSpace(query.RunID) == "" {
+		return api.ReconciliationItemPage{}, api.ErrInvalidRequest
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	matched := make([]api.ReconciliationItem, 0)
+	for _, item := range m.runItems[query.RunID] {
+		if query.Result != "" && item.Kind != query.Result {
+			continue
+		}
+		matched = append(matched, item)
+	}
+	total := int64(len(matched))
+	start := (page - 1) * pageSize
+	if start > len(matched) {
+		start = len(matched)
+	}
+	end := start + pageSize
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return api.ReconciliationItemPage{Items: append([]api.ReconciliationItem(nil), matched[start:end]...), Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+func memoryPagination(page, pageSize int) (int, int, error) {
+	if page < 0 {
+		return 0, 0, api.ErrInvalidRequest
+	}
+	if page == 0 {
+		page = 1
+	}
+	if pageSize < 0 || pageSize > api.MaxPageSize {
+		return 0, 0, api.ErrInvalidRequest
+	}
+	if pageSize == 0 {
+		pageSize = api.DefaultPageSize
+	}
+	return page, pageSize, nil
+}
+
+func memoryDateRange(from, to string) (string, string, error) {
+	from = strings.TrimSpace(from)
+	to = strings.TrimSpace(to)
+	for _, day := range []string{from, to} {
+		if day == "" {
+			continue
+		}
+		if _, err := time.Parse("2006-01-02", day); err != nil {
+			return "", "", api.ErrInvalidRequest
+		}
+	}
+	if from != "" && to != "" && from > to {
+		return "", "", api.ErrInvalidRequest
+	}
+	return from, to, nil
+}
+
 // ---- api.Patrol ----
 
 func (m *Memory) ActivePayments(_ context.Context, userID string) (int64, error) {
@@ -319,10 +603,67 @@ func (m *Memory) ActivePayments(_ context.Context, userID string) (int64, error)
 }
 
 func (m *Memory) RecordReconciliation(_ context.Context, report api.ReconcileReport) error {
+	return m.RecordReconciliationThen(context.Background(), report, nil)
+}
+
+// RecordReconciliationThen stores the run and then runs the governance
+// callback; a callback failure restores the previously stored run, its items
+// and the day report, so a failed audit append leaves no run behind.
+func (m *Memory) RecordReconciliationThen(_ context.Context, report api.ReconcileReport, then func(tx.Tx) error) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.reports[report.Day] = report
+	previousReport, hadReport := m.reports[report.Day]
+	previousRun, hadRun := m.runs[report.Day]
+	previousItems := m.runItems[previousRun.ID]
+	m.storeReconciliation(report)
+	m.mu.Unlock()
+
+	if then == nil {
+		return nil
+	}
+	if err := then(memoryTx{}); err != nil {
+		m.mu.Lock()
+		delete(m.runItems, report.RunID)
+		if hadReport {
+			m.reports[report.Day] = previousReport
+		} else {
+			delete(m.reports, report.Day)
+		}
+		if hadRun {
+			m.runs[report.Day] = previousRun
+			m.runItems[previousRun.ID] = previousItems
+		} else {
+			delete(m.runs, report.Day)
+		}
+		m.mu.Unlock()
+		return err
+	}
 	return nil
+}
+
+// storeReconciliation applies one run to the in-memory maps. The caller holds
+// the lock.
+func (m *Memory) storeReconciliation(report api.ReconcileReport) {
+	m.reports[report.Day] = report
+	if previous, ok := m.runs[report.Day]; ok {
+		delete(m.runItems, previous.ID)
+	}
+	run := api.ReconciliationRun{
+		ID: report.RunID, Day: report.Day, Status: "done",
+		Checked: report.Checked, Mismatched: report.Mismatched, CreatedAt: m.now,
+	}
+	m.runs[report.Day] = run
+	items := make([]api.ReconciliationItem, 0, len(report.Items))
+	for i, raw := range report.Items {
+		parts := strings.SplitN(raw, "|", 3)
+		for len(parts) < 3 {
+			parts = append(parts, "")
+		}
+		items = append(items, api.ReconciliationItem{
+			ID: fmt.Sprintf("%s-%d", report.RunID, i), RunID: report.RunID,
+			PaymentOrderID: parts[1], Kind: parts[0], Detail: parts[2], CreatedAt: m.now,
+		})
+	}
+	m.runItems[report.RunID] = items
 }
 
 // ---- api.Gateway ----
@@ -345,6 +686,25 @@ func (g *fakeGateway) Parse(_ context.Context, notification api.Notification) (a
 
 func (g *fakeGateway) Settlements(_ context.Context, _ string) ([]api.PaymentOrder, error) {
 	return g.settlements, nil
+}
+
+func (g *fakeGateway) Query(_ context.Context, order api.PaymentOrder) (api.PaymentOrder, error) {
+	g.queryCalls++
+	if g.queryErr != nil {
+		return api.PaymentOrder{}, g.queryErr
+	}
+	if g.queryOrder == nil {
+		// The provider does not know this order: the documented "not paid".
+		return api.PaymentOrder{}, nil
+	}
+	settled := *g.queryOrder
+	if settled.ProviderOrderID == "" {
+		settled.ProviderOrderID = order.ProviderOrderID
+	}
+	if settled.Provider == "" {
+		settled.Provider = order.Provider
+	}
+	return settled, nil
 }
 
 // ---- api.Creditor ----
@@ -375,9 +735,11 @@ func (m *Memory) RecordCommission(_ context.Context, request api.CommissionReque
 
 // bundle is one wired implementation over one fake.
 type bundle struct {
-	fake *Memory
-	pay  api.Pay
-	main api.Maintenance
+	fake  *Memory
+	pay   api.Pay
+	main  api.Maintenance
+	admin api.AdminRead
+	write api.AdminWrite
 }
 
 // Run exercises every contract with one positive and one decisive negative case.
@@ -400,7 +762,15 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.Maintenance", built)
 		}
-		return &bundle{fake: fake, pay: pay, main: main}
+		admin, ok := asAny.(api.AdminRead)
+		if !ok {
+			t.Fatalf("%T does not implement api.AdminRead", built)
+		}
+		write, ok := asAny.(api.AdminWrite)
+		if !ok {
+			t.Fatalf("%T does not implement api.AdminWrite", built)
+		}
+		return &bundle{fake: fake, pay: pay, main: main, admin: admin, write: write}
 	}
 	ctx := context.Background()
 
@@ -617,6 +987,254 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		}
 		if processed != 0 {
 			t.Fatalf("second sweep processed = %d, want 0", processed)
+		}
+	})
+
+	t.Run("admin_read_lists_orders_and_reconciliation_rows", func(t *testing.T) {
+		b := setup(t)
+		b.fake.seedProduct("credits-100", 10, true, 1000000)
+		b.fake.seedOrder("order-a", "u1", "credits-100", "pending", b.fake.now.Add(-2*time.Hour))
+		b.fake.seedOrder("order-b", "u2", "credits-100", "closed", b.fake.now.Add(-time.Hour))
+
+		page, err := b.admin.ListOrders(ctx, api.OrderQuery{Keyword: "u", Page: 1, PageSize: 1})
+		if err != nil {
+			t.Fatalf("list orders: %v", err)
+		}
+		if page.Total != 2 || len(page.Orders) != 1 || page.Page != 1 || page.PageSize != 1 {
+			t.Fatalf("page = %+v, want total 2 with one row", page)
+		}
+		filtered, err := b.admin.ListOrders(ctx, api.OrderQuery{Status: "closed"})
+		if err != nil || filtered.Total != 1 || filtered.Orders[0].ID != "order-b" {
+			t.Fatalf("status filter = %+v err=%v", filtered, err)
+		}
+		if _, err := b.admin.ListOrders(ctx, api.OrderQuery{TimeField: "updated"}); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("unknown time_field err = %v, want ErrInvalidRequest", err)
+		}
+
+		order := b.fake.seedOrder("order-1", "u1", "credits-100", "pending", b.fake.now)
+		notify := api.Notification{
+			Provider: "testpay", ProviderOrderID: order.ProviderOrderID,
+			TradeNo: "t-1", PaidCents: 100, Currency: "CNY", Status: "paid",
+		}
+		b.fake.gateway.scripted = &notify
+		if _, err := b.pay.HandleNotify(ctx, notify); err != nil {
+			t.Fatalf("paid notify: %v", err)
+		}
+		b.fake.gateway.settlements = []api.PaymentOrder{
+			{Provider: "testpay", ProviderOrderID: order.ProviderOrderID, AmountCents: 100, Currency: "CNY", TradeNo: "t-1", Status: "paid"},
+			{Provider: "testpay", ProviderOrderID: "prov-unknown", AmountCents: 100, Currency: "CNY", Status: "paid"},
+		}
+		report, err := b.pay.Reconcile(ctx, "2026-12-17")
+		if err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		runs, err := b.admin.ListReconciliations(ctx, api.ReconciliationQuery{})
+		if err != nil || runs.Total != 1 || runs.Runs[0].ID != report.RunID || runs.Runs[0].Day != "2026-12-17" {
+			t.Fatalf("runs = %+v err=%v", runs, err)
+		}
+		items, err := b.admin.ListReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: report.RunID})
+		if err != nil || items.Total != 2 {
+			t.Fatalf("items = %+v err=%v", items, err)
+		}
+		mismatched, err := b.admin.ListReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: report.RunID, Result: "missing_order"})
+		if err != nil || mismatched.Total != 1 || mismatched.Items[0].Kind != "missing_order" {
+			t.Fatalf("filtered items = %+v err=%v", mismatched, err)
+		}
+	})
+
+	t.Run("admin_write_requires_an_actor_and_touches_nothing_without_one", func(t *testing.T) {
+		b := setup(t)
+		b.fake.seedProduct("credits-100", 10, true, 1000000)
+		order := b.fake.seedOrder("order-1", "u1", "credits-100", "pending", b.fake.now)
+
+		if _, err := b.write.RunReconciliation(ctx, "   ", "2026-12-17"); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("reconcile err = %v, want ErrInvalidRequest", err)
+		}
+		if _, err := b.write.QueryOrder(ctx, "", order.ID); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("query err = %v, want ErrInvalidRequest", err)
+		}
+		if _, err := b.write.CloseOrder(ctx, "", order.ID); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("close err = %v, want ErrInvalidRequest", err)
+		}
+		if b.fake.audit.count() != 0 {
+			t.Fatalf("audit entries = %d, want 0 (a refused write is never audited)", b.fake.audit.count())
+		}
+		if b.fake.gateway.queryCalls != 0 {
+			t.Fatalf("provider query calls = %d, want 0", b.fake.gateway.queryCalls)
+		}
+		current, err := b.fake.FindByID(ctx, order.ID)
+		if err != nil || current.Status != "pending" {
+			t.Fatalf("order = %+v, err %v, want pending", current, err)
+		}
+		if len(b.fake.reports) != 0 || len(b.fake.runs) != 0 {
+			t.Fatalf("reports = %d runs = %d, want none", len(b.fake.reports), len(b.fake.runs))
+		}
+	})
+
+	t.Run("admin_query_and_close_reuse_the_credit_and_close_rules", func(t *testing.T) {
+		b := setup(t)
+		b.fake.seedProduct("credits-100", 10, true, 1000000)
+		first := b.fake.seedOrder("order-1", "u1", "credits-100", "pending", b.fake.now)
+		b.fake.gateway.queryOrder = &api.PaymentOrder{Status: "paid", TradeNo: "t-1", PaidCents: 100, Currency: "CNY"}
+
+		paid, err := b.write.QueryOrder(ctx, "admin-1", first.ID)
+		if err != nil {
+			t.Fatalf("query order: %v", err)
+		}
+		if paid.Status != "paid" || paid.TradeNo != "t-1" {
+			t.Fatalf("paid = %+v", paid)
+		}
+		if b.fake.CreditCount() != 1 {
+			t.Fatalf("creditor entries = %d, want 1", b.fake.CreditCount())
+		}
+		entry := b.fake.audit.last()
+		if b.fake.audit.count() != 1 || entry.Action != "payment.admin_order_query" ||
+			entry.TargetType != "payment_order" || entry.TargetID != first.ID ||
+			entry.ActorUserID != "admin-1" ||
+			entry.Metadata["from_status"] != "pending" || entry.Metadata["to_status"] != "paid" ||
+			entry.Metadata["trade_no"] != "t-1" {
+			t.Fatalf("audit = %+v (count %d)", entry, b.fake.audit.count())
+		}
+
+		// A terminal order is returned unchanged: no provider call, no second
+		// audit, no second credit.
+		calls := b.fake.gateway.queryCalls
+		again, err := b.write.QueryOrder(ctx, "admin-1", first.ID)
+		if err != nil || again.Status != "paid" {
+			t.Fatalf("terminal query = %+v, err %v", again, err)
+		}
+		if b.fake.gateway.queryCalls != calls || b.fake.audit.count() != 1 || b.fake.CreditCount() != 1 {
+			t.Fatalf("terminal query was not a no-op: calls %d (was %d), audit %d, credits %d",
+				b.fake.gateway.queryCalls, calls, b.fake.audit.count(), b.fake.CreditCount())
+		}
+
+		// Closing an order that the provider reports as paid credits it instead
+		// of closing it: the close never drops a collected payment.
+		second := b.fake.seedOrder("order-2", "u1", "credits-100", "pending", b.fake.now)
+		credited, err := b.write.CloseOrder(ctx, "admin-1", second.ID)
+		if err != nil {
+			t.Fatalf("close paid order: %v", err)
+		}
+		if credited.Status != "paid" {
+			t.Fatalf("close of a paid order = %+v, want paid", credited)
+		}
+		entry = b.fake.audit.last()
+		if entry.Action != "payment.admin_order_close" || entry.TargetID != second.ID || entry.Metadata["to_status"] != "paid" {
+			t.Fatalf("close audit = %+v", entry)
+		}
+
+		// The provider explicitly does not know the order: it is closed locally
+		// and its stock unit comes back.
+		b.fake.gateway.queryOrder = nil
+		third := b.fake.seedOrder("order-3", "u1", "credits-100", "pending", b.fake.now)
+		stockBefore := b.fake.products["credits-100"].Stock
+		closed, err := b.write.CloseOrder(ctx, "admin-1", third.ID)
+		if err != nil {
+			t.Fatalf("close unpaid order: %v", err)
+		}
+		if closed.Status != "closed" || closed.StockReserved {
+			t.Fatalf("closed = %+v", closed)
+		}
+		if stock := b.fake.products["credits-100"].Stock; stock != stockBefore+1 {
+			t.Fatalf("stock = %d, want %d (the reserved unit returns)", stock, stockBefore+1)
+		}
+		entry = b.fake.audit.last()
+		if entry.Action != "payment.admin_order_close" || entry.Metadata["to_status"] != "closed" {
+			t.Fatalf("local close audit = %+v", entry)
+		}
+
+		// An unknown order is not found, and a repeated close of the now closed
+		// order changes nothing further.
+		if _, err := b.write.QueryOrder(ctx, "admin-1", "missing-order"); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("unknown order err = %v, want ErrNotFound", err)
+		}
+		audits := b.fake.audit.count()
+		if _, err := b.write.CloseOrder(ctx, "admin-1", third.ID); err != nil {
+			t.Fatalf("repeat close: %v", err)
+		}
+		if b.fake.audit.count() != audits {
+			t.Fatalf("repeat close wrote %d audit entries, want 0", b.fake.audit.count()-audits)
+		}
+	})
+
+	t.Run("admin_write_fails_closed_when_the_provider_is_unavailable", func(t *testing.T) {
+		b := setup(t)
+		b.fake.seedProduct("credits-100", 10, true, 1000000)
+		order := b.fake.seedOrder("order-1", "u1", "credits-100", "pending", b.fake.now)
+		stockBefore := b.fake.products["credits-100"].Stock
+		b.fake.gateway.queryErr = errors.New("provider transport failure")
+
+		if _, err := b.write.QueryOrder(ctx, "admin-1", order.ID); !errors.Is(err, api.ErrGatewayUnavailable) {
+			t.Fatalf("query err = %v, want ErrGatewayUnavailable", err)
+		}
+		// A close refuses to run when the channel state is unknown: the order
+		// keeps its stock unit and stays pending.
+		if _, err := b.write.CloseOrder(ctx, "admin-1", order.ID); !errors.Is(err, api.ErrGatewayUnavailable) {
+			t.Fatalf("close err = %v, want ErrGatewayUnavailable", err)
+		}
+		current, err := b.fake.FindByID(ctx, order.ID)
+		if err != nil || current.Status != "pending" || !current.StockReserved {
+			t.Fatalf("order = %+v, err %v, want pending with stock reserved", current, err)
+		}
+		if stock := b.fake.products["credits-100"].Stock; stock != stockBefore {
+			t.Fatalf("stock = %d, want %d (an unavailable provider releases nothing)", stock, stockBefore)
+		}
+		if b.fake.audit.count() != 0 || b.fake.CreditCount() != 0 {
+			t.Fatalf("audit = %d credits = %d, want none", b.fake.audit.count(), b.fake.CreditCount())
+		}
+	})
+
+	t.Run("admin_reconciliation_is_audited_in_the_run_transaction", func(t *testing.T) {
+		b := setup(t)
+		b.fake.seedProduct("credits-100", 10, true, 1000000)
+		b.fake.gateway.settlements = []api.PaymentOrder{
+			{Provider: "testpay", ProviderOrderID: "prov-unknown", AmountCents: 100, Currency: "CNY", Status: "paid"},
+		}
+
+		report, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		if err != nil {
+			t.Fatalf("admin reconcile: %v", err)
+		}
+		if report.Checked != 1 || report.Mismatched != 1 {
+			t.Fatalf("report = %+v, want one mismatched row", report)
+		}
+		entry := b.fake.audit.last()
+		if b.fake.audit.count() != 1 || entry.Action != "payment.admin_reconciliation_run" ||
+			entry.TargetType != "payment_reconciliation_run" || entry.TargetID != report.RunID ||
+			entry.Metadata["day"] != "2026-12-17" || entry.Metadata["checked"] != "1" {
+			t.Fatalf("audit = %+v (count %d)", entry, b.fake.audit.count())
+		}
+		runs, err := b.admin.ListReconciliations(ctx, api.ReconciliationQuery{})
+		if err != nil || runs.Total != 1 || runs.Runs[0].ID != report.RunID {
+			t.Fatalf("runs = %+v, err %v", runs, err)
+		}
+
+		// A failing audit append rolls the whole run back: the day keeps its
+		// previously stored run instead of the new one.
+		b.fake.audit.err = errors.New("audit journal down")
+		if _, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17"); !errors.Is(err, api.ErrStoreUnavailable) {
+			t.Fatalf("reconcile with a failing audit err = %v, want ErrStoreUnavailable", err)
+		}
+		kept, err := b.admin.ListReconciliations(ctx, api.ReconciliationQuery{})
+		if err != nil || kept.Total != 1 || kept.Runs[0].ID != report.RunID {
+			t.Fatalf("runs after rollback = %+v, err %v, want the previous run", kept, err)
+		}
+		b.fake.audit.err = nil
+
+		// The same rollback protects an order write: a failed audit append
+		// leaves the order pending with its stock unit still reserved.
+		order := b.fake.seedOrder("order-1", "u1", "credits-100", "pending", b.fake.now)
+		stockBefore := b.fake.products["credits-100"].Stock
+		b.fake.audit.err = errors.New("audit journal down")
+		if _, err := b.write.CloseOrder(ctx, "admin-1", order.ID); !errors.Is(err, api.ErrStoreUnavailable) {
+			t.Fatalf("close with a failing audit err = %v, want ErrStoreUnavailable", err)
+		}
+		current, err := b.fake.FindByID(ctx, order.ID)
+		if err != nil || current.Status != "pending" || !current.StockReserved {
+			t.Fatalf("order = %+v, err %v, want pending with stock reserved", current, err)
+		}
+		if stock := b.fake.products["credits-100"].Stock; stock != stockBefore {
+			t.Fatalf("stock = %d, want %d", stock, stockBefore)
 		}
 	})
 

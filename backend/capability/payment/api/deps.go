@@ -3,6 +3,9 @@ package api
 import (
 	"context"
 	"time"
+
+	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/tx"
 )
 
 // The interfaces below are the persistence and integration ports of the
@@ -28,10 +31,20 @@ type Payments interface {
 	// Find returns the payment order a provider reference points at; an
 	// unknown reference is reported as the zero PaymentOrder.
 	Find(ctx context.Context, provider, providerOrderID string) (PaymentOrder, error)
+	// FindByID returns one payment order by its identity; an unknown id is
+	// reported as the zero PaymentOrder, exactly like Find.
+	FindByID(ctx context.Context, orderID string) (PaymentOrder, error)
 	// Advance writes order if its status is still expectedStatus. When the
 	// stored row had StockReserved set and order.StockReserved is false, the
 	// adapter returns that stock unit to the product.
 	Advance(ctx context.Context, order PaymentOrder, expectedStatus string) (PaymentOrder, error)
+	// AdvanceThen is Advance plus a callback run inside the same transaction,
+	// after the conditional update and the stock release. A non-nil error from
+	// the callback rolls the update and the stock release back; a conditional
+	// update that matched no row runs no callback. The governance audit append
+	// of an administrator write rides here, so a state change and its audit row
+	// commit or roll back together.
+	AdvanceThen(ctx context.Context, order PaymentOrder, expectedStatus string, then func(tx.Tx) error) (PaymentOrder, error)
 	// PaidOn returns the paid orders whose paid update falls on the UTC day
 	// (YYYY-MM-DD); the reconciliation compares them against the provider
 	// settlements for the same day.
@@ -58,6 +71,14 @@ type Payments interface {
 	// retry state (next_attempt_at and last_error) while keeping the attempt
 	// count as history.
 	MarkNotificationProcessed(ctx context.Context, provider, eventID string) error
+	// ListOrders returns one page of payment orders matching the normalized
+	// administrator query.
+	ListOrders(ctx context.Context, query OrderQuery) (OrderPage, error)
+	// ListReconciliations returns one page of reconciliation runs matching the
+	// normalized administrator query.
+	ListReconciliations(ctx context.Context, query ReconciliationQuery) (ReconciliationPage, error)
+	// ListReconciliationItems returns one page of the item rows of one run.
+	ListReconciliationItems(ctx context.Context, query ReconciliationItemQuery) (ReconciliationItemPage, error)
 }
 
 // ShopProduct reads the top-up product catalogue.
@@ -78,6 +99,15 @@ type Gateway interface {
 	// Settlements returns the provider-side paid records of one day, each
 	// projected onto the provider fields of PaymentOrder.
 	Settlements(ctx context.Context, day string) ([]PaymentOrder, error)
+	// Query asks the provider for one checkout order's current state, normalized
+	// onto the provider fields of PaymentOrder (Status paid/closed/failed/
+	// pending, TradeNo, PaidCents, Currency). "The provider has no such order"
+	// is the zero PaymentOrder with a nil error, which the caller treats as
+	// "not paid". A transport or upstream failure returns an error; the caller
+	// maps it onto ErrGatewayUnavailable. An implementation must never invent
+	// "paid" and must never report a different provider order than the one it
+	// was asked about.
+	Query(ctx context.Context, order PaymentOrder) (PaymentOrder, error)
 }
 
 // Patrol answers the per-user in-flight count and records the reconciliation.
@@ -89,6 +119,11 @@ type Patrol interface {
 	// header and its items in one transaction instead of colliding with the
 	// unique day index.
 	RecordReconciliation(ctx context.Context, report ReconcileReport) error
+	// RecordReconciliationThen is RecordReconciliation plus a callback run
+	// inside the same transaction, after the run header and its item rows. A
+	// non-nil error from the callback rolls the whole run back. The governance
+	// audit append of a manually triggered reconciliation rides here.
+	RecordReconciliationThen(ctx context.Context, report ReconcileReport, then func(tx.Tx) error) error
 }
 
 // Creditor is the idempotent ledger landing point owned by billing. Payment
@@ -119,6 +154,13 @@ type Deps struct {
 	Patrol      Patrol
 	Creditor    Creditor
 	Commissions CommissionSink
+
+	// Audit receives one governance entry for every administrator write that
+	// changes state, inside the same transaction as the write. It is the same
+	// sink shape billing uses, and capability/audit.Module satisfies it
+	// directly, so assembly injects it without an adapter. Required: New fails
+	// when it is nil rather than letting a governance action go unaudited.
+	Audit auditmodel.Sink
 
 	// Now is injected so every timestamp is deterministic in tests.
 	Now func() time.Time

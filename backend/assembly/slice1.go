@@ -15,6 +15,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -51,6 +52,7 @@ import (
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	policystore "bashart/backend/capability/policysettings/store"
 	policysurface "bashart/backend/capability/policysettings/surface/http"
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/outbound"
@@ -246,15 +248,15 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// wired above.
 	binderSlot.set(affiliateModule)
 
-	paymentModule, paymentHandler, err := wirePayment(deps, dialect, now, newID, identityModule, billingModule, affiliateModule)
+	paymentModule, paymentHandler, err := wirePayment(deps, dialect, now, newID, identityModule, billingModule, affiliateModule, auditModule)
 	if err != nil {
 		return nil, err
 	}
 	out.Payment = paymentModule
-	// The provider callback and reconciliation export keep their legacy wire
-	// paths; exact patterns take precedence over the billing prefix mux.
-	out.Routes.Handle("/billing/pay/notify", paymentHandler)
-	out.Routes.Handle("/billing/recon/export", paymentHandler)
+	// Payment owns its own /payment/ prefix: the provider callback
+	// (POST /payment/notify) and the administrator read routes
+	// (/payment/admin/*). No legacy /billing/* alias is kept.
+	out.Routes.Handle("/payment/", paymentHandler)
 
 	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, dialect, now, newID, policyModule, identityModule, auditModule)
 	if err != nil {
@@ -282,6 +284,12 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 }
 
 // wireAudit adapts the audit store to the capability's declared port.
+//
+// The compile-time assertion records that the audit module is the injected
+// governance sink itself: billing and payment name foundation/audit.Sink in
+// their Deps and receive this module with no adapter in between.
+var _ auditmodel.Sink = (*audit.Module)(nil)
+
 func wireAudit(db *sql.DB, dialect string, now func() time.Time, newID func() (string, error),
 	authorize func(context.Context, *http.Request) (string, error)) (*audit.Module, http.Handler, error) {
 	store, err := auditstore.New(auditstore.Deps{
@@ -642,6 +650,7 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 	handler, err := billingsurface.New(billingsurface.Deps{
 		Wallet: module,
 		Orders: module,
+		Admin:  module,
 		UserID: sessionUserID(auth),
 		AdminActor: func(r *http.Request) (string, error) {
 			return authorizeAdmin(r.Context(), r)
@@ -654,12 +663,16 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 }
 
 // wirePayment adapts the payment store, the fail-closed provider gateway and
-// the callback/reconciliation HTTP surface. The ledger landing and the affiliate
-// commission reach billing and affiliate through injected narrow adapters:
-// payment never imports either implementation. The future affiliate capability
-// only replaces the commission adapter, not the payment port.
+// the callback/reconciliation/administrator HTTP surface. The ledger landing and
+// the affiliate commission reach billing and affiliate through injected narrow
+// adapters: payment never imports either implementation. The future affiliate
+// capability only replaces the commission adapter, not the payment port.
+//
+// The governance audit sink is the audit capability's own module: it already
+// satisfies foundation/audit.Sink, so an administrator write appends its entry
+// inside the payment write transaction with no adapter in between.
 func wirePayment(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), auth *identity.Module,
-	billingModule *billing.Module, affiliateModule *affiliate.Module) (*payment.Module, http.Handler, error) {
+	billingModule *billing.Module, affiliateModule *affiliate.Module, auditModule *audit.Module) (*payment.Module, http.Handler, error) {
 	store, err := paymentstore.New(paymentstore.Deps{
 		DB:       paymentstore.WrapSQL(deps.DB),
 		Dialect:  paymentstore.Dialect(dialect),
@@ -676,6 +689,7 @@ func wirePayment(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 		Patrol:      store,
 		Creditor:    billingCreditor{module: billingModule},
 		Commissions: affiliateCommissionSink{module: affiliateModule},
+		Audit:       auditModule,
 		Now:         now,
 		NewID:       newID,
 		Provider:    deps.Billing.Provider,
@@ -686,6 +700,8 @@ func wirePayment(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 	authorizeAdmin := adminActor(auth)
 	handler, err := paymentsurface.New(paymentsurface.Deps{
 		Pay:        module,
+		Admin:      module,
+		AdminWrite: module,
 		UserID:     sessionUserID(auth),
 		AdminActor: func(r *http.Request) (string, error) { return authorizeAdmin(r.Context(), r) },
 	})
@@ -779,6 +795,11 @@ func (b billingBackoff) Clear(ctx context.Context, key string) error {
 
 // paymentGateway is the Slice 1 provider gateway: no provider is configured, so
 // every call is refused with a classified error instead of pretending to charge.
+// Query fails closed with api.ErrGatewayUnavailable (a 502 at the surface) rather
+// than inventing a status: the administrator query and close routes then report
+// "provider unavailable" and leave the order untouched. Debt D-1: these two
+// actions stay unusable in production until a real channel adapter replaces this
+// file's adapter (an implementation-edge adapter, never a capability package).
 type paymentGateway struct{ provider string }
 
 func (g paymentGateway) Open(context.Context, paymentapi.PaymentOrder) (string, string, error) {
@@ -791,6 +812,14 @@ func (g paymentGateway) Parse(context.Context, paymentapi.Notification) (payment
 
 func (g paymentGateway) Settlements(context.Context, string) ([]paymentapi.PaymentOrder, error) {
 	return nil, errclass.NewError(errclass.ClassUnavailable, "assembly.payment.gateway", "no payment provider is configured")
+}
+
+// Query is the fail-closed single-order query of the unconfigured gateway. It
+// returns the capability's own unavailable sentinel so the surface answers 502
+// and the caller keeps the order pending: a channel that cannot be asked is
+// never read as "not paid".
+func (g paymentGateway) Query(context.Context, paymentapi.PaymentOrder) (paymentapi.PaymentOrder, error) {
+	return paymentapi.PaymentOrder{}, fmt.Errorf("%w: no payment provider is configured", paymentapi.ErrGatewayUnavailable)
 }
 
 // billingCreditor adapts the payment idempotent ledger port onto the billing

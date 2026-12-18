@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"bashart/backend/capability/payment/api"
+	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/tx"
 )
 
 // fakePayments is a zero-IO implementation of the checkout persistence seam.
@@ -72,20 +74,64 @@ func (f *fakePayments) Find(_ context.Context, provider, providerOrderID string)
 }
 
 func (f *fakePayments) Advance(_ context.Context, order api.PaymentOrder, expectedStatus string) (api.PaymentOrder, error) {
+	return f.AdvanceThen(context.Background(), order, expectedStatus, nil)
+}
+
+// AdvanceThen applies the conditional write and then the governance callback;
+// a callback failure restores the previous row and the reserved stock unit, the
+// in-memory analogue of the store's single transaction.
+func (f *fakePayments) AdvanceThen(_ context.Context, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	current, ok := f.orders[order.ID]
 	if !ok {
+		f.mu.Unlock()
 		return api.PaymentOrder{}, api.ErrNotFound
 	}
 	if current.Status != expectedStatus {
+		f.mu.Unlock()
 		return api.PaymentOrder{}, api.ErrIllegalTransition
 	}
-	if current.StockReserved && !order.StockReserved {
+	released := current.StockReserved && !order.StockReserved
+	if released {
 		f.active[order.UserID]--
 	}
 	f.orders[order.ID] = order
+	f.mu.Unlock()
+
+	if then != nil {
+		if err := then(inertTx{}); err != nil {
+			f.mu.Lock()
+			f.orders[order.ID] = current
+			if released {
+				f.active[order.UserID]++
+			}
+			f.mu.Unlock()
+			return api.PaymentOrder{}, err
+		}
+	}
 	return order, nil
+}
+
+// inertTx is the transaction view the fake hands to a governance callback: the
+// fake writes nothing through it.
+type inertTx struct{}
+
+func (inertTx) Exec(context.Context, string, ...any) (int64, error) { return 0, nil }
+
+func (inertTx) Query(context.Context, string, ...any) (tx.Rows, error) { return inertRows{}, nil }
+
+type inertRows struct{}
+
+func (inertRows) Next() bool        { return false }
+func (inertRows) Scan(...any) error { return nil }
+func (inertRows) Err() error        { return nil }
+func (inertRows) Close() error      { return nil }
+
+// FindByID resolves one order by identity; a missing id is the zero order.
+func (f *fakePayments) FindByID(_ context.Context, orderID string) (api.PaymentOrder, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.orders[orderID], nil
 }
 
 func (f *fakePayments) PaidOn(_ context.Context, _ string) ([]api.PaymentOrder, error) {
@@ -183,9 +229,12 @@ type fakeGateway struct {
 	mu          sync.Mutex
 	scripted    *api.Notification
 	settlements []api.PaymentOrder
+	queryOrder  *api.PaymentOrder
+	queryErr    error
 	openErr     error
 	parseErr    error
 	openCalls   int
+	queryCalls  int
 }
 
 func (g *fakeGateway) Open(_ context.Context, order api.PaymentOrder) (string, string, error) {
@@ -211,6 +260,59 @@ func (g *fakeGateway) Settlements(_ context.Context, _ string) ([]api.PaymentOrd
 	return g.settlements, nil
 }
 
+func (g *fakeGateway) Query(_ context.Context, order api.PaymentOrder) (api.PaymentOrder, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.queryCalls++
+	if g.queryErr != nil {
+		return api.PaymentOrder{}, g.queryErr
+	}
+	if g.queryOrder == nil {
+		return api.PaymentOrder{}, nil
+	}
+	settled := *g.queryOrder
+	if settled.ProviderOrderID == "" {
+		settled.ProviderOrderID = order.ProviderOrderID
+	}
+	if settled.Provider == "" {
+		settled.Provider = order.Provider
+	}
+	return settled, nil
+}
+
+// fakeAudit records the governance entries appended inside a write and can fail
+// the append, which is how the rollback of a write is exercised.
+type fakeAudit struct {
+	mu      sync.Mutex
+	entries []auditmodel.Entry
+	err     error
+}
+
+func (a *fakeAudit) AppendTx(_ context.Context, _ tx.Tx, entry auditmodel.Entry) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.err != nil {
+		return a.err
+	}
+	a.entries = append(a.entries, entry)
+	return nil
+}
+
+func (a *fakeAudit) count() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.entries)
+}
+
+func (a *fakeAudit) last() auditmodel.Entry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.entries) == 0 {
+		return auditmodel.Entry{}
+	}
+	return a.entries[len(a.entries)-1]
+}
+
 type fakePatrol struct {
 	payments *fakePayments
 	reports  []api.ReconcileReport
@@ -220,7 +322,19 @@ func (p *fakePatrol) ActivePayments(_ context.Context, userID string) (int64, er
 	return p.payments.ActivePayments(context.Background(), userID)
 }
 
-func (p *fakePatrol) RecordReconciliation(_ context.Context, report api.ReconcileReport) error {
+func (p *fakePatrol) RecordReconciliation(ctx context.Context, report api.ReconcileReport) error {
+	return p.RecordReconciliationThen(ctx, report, nil)
+}
+
+// RecordReconciliationThen stores the report and then runs the governance
+// callback; a callback failure stores nothing, mirroring the store's single
+// transaction.
+func (p *fakePatrol) RecordReconciliationThen(_ context.Context, report api.ReconcileReport, then func(tx.Tx) error) error {
+	if then != nil {
+		if err := then(inertTx{}); err != nil {
+			return err
+		}
+	}
 	p.reports = append(p.reports, report)
 	return nil
 }
@@ -275,6 +389,7 @@ type harness struct {
 	patrol     *fakePatrol
 	creditor   *fakeCreditor
 	commission *fakeCommission
+	audit      *fakeAudit
 	now        time.Time
 }
 
@@ -287,6 +402,7 @@ func newHarness(t *testing.T) *harness {
 	patrol := &fakePatrol{payments: payments}
 	creditor := &fakeCreditor{entries: map[string]api.TopupCredit{}}
 	commission := &fakeCommission{seen: map[string]bool{}}
+	audit := &fakeAudit{}
 	seq := 0
 	newID := func() (string, error) {
 		seq++
@@ -299,6 +415,7 @@ func newHarness(t *testing.T) *harness {
 		Patrol:      patrol,
 		Creditor:    creditor,
 		Commissions: commission,
+		Audit:       audit,
 		Now:         func() time.Time { return now },
 		NewID:       newID,
 		Provider:    "testpay",
@@ -314,6 +431,7 @@ func newHarness(t *testing.T) *harness {
 		patrol:     patrol,
 		creditor:   creditor,
 		commission: commission,
+		audit:      audit,
 		now:        now,
 	}
 }
@@ -423,6 +541,9 @@ func TestHandleNotify_CreditsOnceAndReplays(t *testing.T) {
 	if paid.Status != "paid" || paid.TradeNo != "t-1" {
 		t.Fatalf("paid = %+v", paid)
 	}
+	if paid.PaidAt.IsZero() || paid.CreditedAt.IsZero() || !paid.PaidAt.Equal(paid.CreditedAt) {
+		t.Fatalf("paid timestamps = paid_at %v credited_at %v, want both set to now", paid.PaidAt, paid.CreditedAt)
+	}
 	if h.creditor.calls != 1 {
 		t.Fatalf("creditor calls = %d, want 1", h.creditor.calls)
 	}
@@ -437,8 +558,8 @@ func TestHandleNotify_CreditsOnceAndReplays(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replay notify: %v", err)
 	}
-	if replayed.Status != "paid" {
-		t.Fatalf("replayed = %+v", replayed)
+	if replayed.Status != "paid" || !replayed.PaidAt.Equal(paid.PaidAt) || !replayed.CreditedAt.Equal(paid.CreditedAt) {
+		t.Fatalf("replayed = %+v, want the original timestamps preserved", replayed)
 	}
 	if h.creditor.calls != 1 {
 		t.Fatalf("creditor calls = %d, want 1 (paid replay does not re-credit)", h.creditor.calls)
@@ -651,5 +772,334 @@ func TestTwoStageCompensation_RetriesWithoutDoubleCredit(t *testing.T) {
 	}
 	if len(h.commission.requests) != 1 {
 		t.Fatalf("commission requests = %d, want 1", len(h.commission.requests))
+	}
+}
+
+// TestNew_RequiresAuditSink proves an administrator write can never be wired
+// without a governance sink: the facade refuses the missing port instead of
+// skipping the audit append at write time.
+func TestNew_RequiresAuditSink(t *testing.T) {
+	_, err := New(Deps{
+		Payments:    newFakePayments(),
+		Shop:        &fakeShop{products: map[string]api.Product{}},
+		Gateway:     &fakeGateway{},
+		Patrol:      &fakePatrol{},
+		Creditor:    &fakeCreditor{entries: map[string]api.TopupCredit{}},
+		Commissions: &fakeCommission{seen: map[string]bool{}},
+		Now:         time.Now,
+		NewID:       func() (string, error) { return "id", nil },
+		Provider:    "testpay",
+	})
+	if err == nil {
+		t.Fatal("New accepted a nil Audit sink")
+	}
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v, want ErrInvalidRequest", err)
+	}
+}
+
+// TestAdminWrite_RequiresActorAndTouchesNothing proves the actor gate runs
+// before any store or provider call: an empty actor is refused, and nothing is
+// credited, closed, reconciled or audited.
+func TestAdminWrite_RequiresActorAndTouchesNothing(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
+
+	if _, err := h.t.AdminRunReconciliation(ctx, " ", "2026-12-17"); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("reconcile err = %v, want ErrInvalidRequest", err)
+	}
+	if _, err := h.t.AdminQueryOrder(ctx, "", order.ID); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("query err = %v, want ErrInvalidRequest", err)
+	}
+	if _, err := h.t.AdminCloseOrder(ctx, "", order.ID); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("close err = %v, want ErrInvalidRequest", err)
+	}
+	if h.audit.count() != 0 || h.gateway.queryCalls != 0 || len(h.patrol.reports) != 0 {
+		t.Fatalf("audit=%d queryCalls=%d reports=%d, want none", h.audit.count(), h.gateway.queryCalls, len(h.patrol.reports))
+	}
+	if current := h.payments.orders[order.ID]; current.Status != "pending" {
+		t.Fatalf("order = %+v, want pending", current)
+	}
+}
+
+// TestAdminQueryOrder_CreditsPaidEvidenceOnceAndAudits proves the administrator
+// query reuses the callback credit rule (evidence gate, one ledger landing) and
+// writes one governance entry inside the same advance; a terminal order is a
+// no-op that asks nothing and audits nothing.
+func TestAdminQueryOrder_CreditsPaidEvidenceOnceAndAudits(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
+	h.gateway.queryOrder = &api.PaymentOrder{Status: "paid", TradeNo: "t-1", PaidCents: 100, Currency: "CNY"}
+
+	paid, err := h.t.AdminQueryOrder(ctx, " admin-1 ", order.ID)
+	if err != nil {
+		t.Fatalf("admin query: %v", err)
+	}
+	if paid.Status != "paid" || paid.TradeNo != "t-1" || paid.PaidAt.IsZero() {
+		t.Fatalf("paid = %+v", paid)
+	}
+	if h.creditor.calls != 1 || len(h.commission.requests) != 1 {
+		t.Fatalf("creditor calls = %d, commissions = %d, want 1 and 1", h.creditor.calls, len(h.commission.requests))
+	}
+	entry := h.audit.last()
+	if h.audit.count() != 1 || entry.ActorUserID != "admin-1" || entry.Action != "payment.admin_order_query" ||
+		entry.TargetType != "payment_order" || entry.TargetID != order.ID ||
+		entry.Metadata["from_status"] != "pending" || entry.Metadata["to_status"] != "paid" ||
+		entry.Metadata["trade_no"] != "t-1" || entry.RequestID == "" {
+		t.Fatalf("audit = %+v (count %d)", entry, h.audit.count())
+	}
+
+	calls := h.gateway.queryCalls
+	again, err := h.t.AdminQueryOrder(ctx, "admin-1", order.ID)
+	if err != nil || again.Status != "paid" {
+		t.Fatalf("terminal query = %+v, err %v", again, err)
+	}
+	if h.gateway.queryCalls != calls || h.audit.count() != 1 || h.creditor.calls != 1 {
+		t.Fatalf("terminal query was not a no-op: calls %d (was %d), audit %d, credential calls %d",
+			h.gateway.queryCalls, calls, h.audit.count(), h.creditor.calls)
+	}
+
+	// A provider answer naming another order is refused: the accounting never
+	// follows the provider onto a different order.
+	other := h.seedOrder(t, "order-2", "u1", "credits-100", "pending", h.now)
+	h.gateway.queryOrder = &api.PaymentOrder{ProviderOrderID: "prov-someone-else", Status: "paid",
+		TradeNo: "t-2", PaidCents: 100, Currency: "CNY"}
+	if _, err := h.t.AdminQueryOrder(ctx, "admin-1", other.ID); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("mismatched provider answer err = %v, want ErrInvalidRequest", err)
+	}
+	if current := h.payments.orders[other.ID]; current.Status != "pending" {
+		t.Fatalf("other order = %+v, want pending", current)
+	}
+}
+
+// TestAdminQueryOrder_FailsClosedWhenProviderUnavailable proves an unreachable
+// provider leaves the order pending and reports the unavailable sentinel.
+func TestAdminQueryOrder_FailsClosedWhenProviderUnavailable(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
+	h.gateway.queryErr = errors.New("provider timeout")
+
+	if _, err := h.t.AdminQueryOrder(ctx, "admin-1", order.ID); !errors.Is(err, api.ErrGatewayUnavailable) {
+		t.Fatalf("query err = %v, want ErrGatewayUnavailable", err)
+	}
+	if current := h.payments.orders[order.ID]; current.Status != "pending" || !current.StockReserved {
+		t.Fatalf("order = %+v, want pending with stock reserved", current)
+	}
+	if h.audit.count() != 0 || h.creditor.calls != 0 {
+		t.Fatalf("audit = %d credits = %d, want none", h.audit.count(), h.creditor.calls)
+	}
+}
+
+// TestAdminQueryOrder_UnknownOrderIsNotFound proves an unknown identity is
+// reported before the provider is asked.
+func TestAdminQueryOrder_UnknownOrderIsNotFound(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.t.AdminQueryOrder(context.Background(), "admin-1", "missing"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	if h.gateway.queryCalls != 0 {
+		t.Fatalf("provider query calls = %d, want 0", h.gateway.queryCalls)
+	}
+}
+
+// TestAdminCloseOrder_PaidEvidenceCreditsInsteadOfClosing is the safety
+// invariant of the close action: an order the channel reports as paid is
+// credited, never closed.
+func TestAdminCloseOrder_PaidEvidenceCreditsInsteadOfClosing(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
+	h.gateway.queryOrder = &api.PaymentOrder{Status: "paid", TradeNo: "t-1", PaidCents: 100, Currency: "CNY"}
+
+	credited, err := h.t.AdminCloseOrder(ctx, "admin-1", order.ID)
+	if err != nil {
+		t.Fatalf("admin close: %v", err)
+	}
+	if credited.Status != "paid" {
+		t.Fatalf("close of a paid order = %+v, want paid", credited)
+	}
+	entry := h.audit.last()
+	if h.audit.count() != 1 || entry.Action != "payment.admin_order_close" ||
+		entry.Metadata["to_status"] != "paid" || entry.Metadata["trade_no"] != "t-1" {
+		t.Fatalf("audit = %+v", entry)
+	}
+	if h.creditor.calls != 1 {
+		t.Fatalf("creditor calls = %d, want 1", h.creditor.calls)
+	}
+}
+
+// TestAdminCloseOrder_ClosesUnpaidOrderAndReleasesStock proves the explicit
+// "not paid / unknown to the provider" answer closes the order locally and
+// returns its stock unit, audited in the same write.
+func TestAdminCloseOrder_ClosesUnpaidOrderAndReleasesStock(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
+	activeBefore, err := h.payments.ActivePayments(ctx, "u1")
+	if err != nil || activeBefore != 1 {
+		t.Fatalf("active = %d, err %v, want 1", activeBefore, err)
+	}
+
+	closed, err := h.t.AdminCloseOrder(ctx, "admin-1", order.ID)
+	if err != nil {
+		t.Fatalf("admin close: %v", err)
+	}
+	if closed.Status != "closed" || closed.StockReserved {
+		t.Fatalf("closed = %+v", closed)
+	}
+	active, err := h.payments.ActivePayments(ctx, "u1")
+	if err != nil || active != 0 {
+		t.Fatalf("active = %d, err %v, want 0 (the reserved unit returns)", active, err)
+	}
+	entry := h.audit.last()
+	if h.audit.count() != 1 || entry.Action != "payment.admin_order_close" ||
+		entry.Metadata["from_status"] != "pending" || entry.Metadata["to_status"] != "closed" {
+		t.Fatalf("audit = %+v", entry)
+	}
+	if h.creditor.calls != 0 {
+		t.Fatalf("creditor calls = %d, want 0", h.creditor.calls)
+	}
+
+	// A repeated close of the now terminal order changes nothing and audits
+	// nothing.
+	if _, err := h.t.AdminCloseOrder(ctx, "admin-1", order.ID); err != nil {
+		t.Fatalf("repeat close: %v", err)
+	}
+	if h.audit.count() != 1 {
+		t.Fatalf("audit count = %d, want 1", h.audit.count())
+	}
+}
+
+// TestAdminCloseOrder_FailsClosedWhenProviderUnavailable proves a close refuses
+// to run on an unknown channel state: the order stays pending with its stock.
+func TestAdminCloseOrder_FailsClosedWhenProviderUnavailable(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
+	h.gateway.queryErr = errors.New("provider timeout")
+
+	if _, err := h.t.AdminCloseOrder(ctx, "admin-1", order.ID); !errors.Is(err, api.ErrGatewayUnavailable) {
+		t.Fatalf("close err = %v, want ErrGatewayUnavailable", err)
+	}
+	current := h.payments.orders[order.ID]
+	if current.Status != "pending" || !current.StockReserved {
+		t.Fatalf("order = %+v, want pending with stock reserved", current)
+	}
+	if active, _ := h.payments.ActivePayments(ctx, "u1"); active != 1 {
+		t.Fatalf("active = %d, want 1", active)
+	}
+	if h.audit.count() != 0 {
+		t.Fatalf("audit count = %d, want 0", h.audit.count())
+	}
+}
+
+// TestAdminCloseOrder_ClosedEvidenceCloses proves a channel "closed" answer
+// takes the local close path rather than the credit path, and that a channel
+// still reporting "pending" is the documented "explicitly not paid" answer: the
+// order is closed locally and its stock unit returns.
+func TestAdminCloseOrder_ClosedEvidenceCloses(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
+	h.gateway.queryOrder = &api.PaymentOrder{Status: "closed"}
+
+	closed, err := h.t.AdminCloseOrder(ctx, "admin-1", order.ID)
+	if err != nil {
+		t.Fatalf("admin close: %v", err)
+	}
+	if closed.Status != "closed" {
+		t.Fatalf("closed = %+v", closed)
+	}
+	if h.creditor.calls != 0 || h.audit.count() != 1 {
+		t.Fatalf("creditor calls = %d audit = %d, want 0 and 1", h.creditor.calls, h.audit.count())
+	}
+
+	// A channel that still holds the order unpaid is a known "not paid" state.
+	pending := h.seedOrder(t, "order-2", "u1", "credits-100", "pending", h.now)
+	h.gateway.queryOrder = &api.PaymentOrder{Status: "pending"}
+	stopped, err := h.t.AdminCloseOrder(ctx, "admin-1", pending.ID)
+	if err != nil {
+		t.Fatalf("admin close of a pending channel order: %v", err)
+	}
+	if stopped.Status != "closed" || stopped.StockReserved {
+		t.Fatalf("closed pending-channel order = %+v", stopped)
+	}
+	if h.creditor.calls != 0 || h.audit.count() != 2 {
+		t.Fatalf("creditor calls = %d audit = %d, want 0 and 2", h.creditor.calls, h.audit.count())
+	}
+}
+
+// TestAdminRunReconciliation_AuditsInTheRunTransaction proves a manual run
+// records the report and its governance entry together, and that a failed audit
+// append leaves no run behind.
+func TestAdminRunReconciliation_AuditsInTheRunTransaction(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	h.gateway.settlements = []api.PaymentOrder{
+		{Provider: "testpay", ProviderOrderID: "prov-unknown", AmountCents: 100, Currency: "CNY", Status: "paid"},
+	}
+
+	report, err := h.t.AdminRunReconciliation(ctx, "admin-1", " 2026-12-17 ")
+	if err != nil {
+		t.Fatalf("admin reconcile: %v", err)
+	}
+	if report.Day != "2026-12-17" || report.Checked != 1 || report.Mismatched != 1 || report.RunID == "" {
+		t.Fatalf("report = %+v", report)
+	}
+	if len(h.patrol.reports) != 1 {
+		t.Fatalf("stored reports = %d, want 1", len(h.patrol.reports))
+	}
+	entry := h.audit.last()
+	if h.audit.count() != 1 || entry.Action != "payment.admin_reconciliation_run" ||
+		entry.TargetType != "payment_reconciliation_run" || entry.TargetID != report.RunID ||
+		entry.Metadata["day"] != "2026-12-17" || entry.Metadata["mismatched"] != "1" ||
+		entry.Metadata["provider"] != "testpay" {
+		t.Fatalf("audit = %+v", entry)
+	}
+
+	// A failed audit append rolls the run back: nothing is stored and the caller
+	// sees a classified store failure.
+	h.audit.err = errors.New("audit journal down")
+	if _, err := h.t.AdminRunReconciliation(ctx, "admin-1", "2026-12-18"); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("reconcile with a failing audit err = %v, want ErrStoreUnavailable", err)
+	}
+	if len(h.patrol.reports) != 1 {
+		t.Fatalf("stored reports = %d, want 1", len(h.patrol.reports))
+	}
+}
+
+// TestAdminWrite_AuditFailureRollsTheOrderWriteBack proves the order write and
+// its audit row are one unit of work: a failed append leaves the order pending
+// with its reserved stock.
+func TestAdminWrite_AuditFailureRollsTheOrderWriteBack(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
+	h.audit.err = errors.New("audit journal down")
+
+	if _, err := h.t.AdminCloseOrder(ctx, "admin-1", order.ID); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("close err = %v, want ErrStoreUnavailable", err)
+	}
+	current := h.payments.orders[order.ID]
+	if current.Status != "pending" || !current.StockReserved {
+		t.Fatalf("order = %+v, want pending with stock reserved", current)
+	}
+	if active, _ := h.payments.ActivePayments(ctx, "u1"); active != 1 {
+		t.Fatalf("active = %d, want 1", active)
+	}
+	if h.audit.count() != 0 {
+		t.Fatalf("audit count = %d, want 0", h.audit.count())
 	}
 }

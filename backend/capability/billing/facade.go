@@ -11,6 +11,7 @@ type (
 	Quoter       = api.Quoter
 	OrderManager = api.OrderManager
 	Wallet       = api.Wallet
+	AdminRead    = api.AdminRead
 
 	Quote        = api.Quote
 	QuoteLine    = api.QuoteLine
@@ -19,6 +20,15 @@ type (
 	Account      = api.Account
 	LedgerEntry  = api.LedgerEntry
 	Thresholds   = api.Thresholds
+
+	LedgerQuery      = api.LedgerQuery
+	LedgerPage       = api.LedgerPage
+	RedeemBatch      = api.RedeemBatch
+	RedeemBatchQuery = api.RedeemBatchQuery
+	RedeemBatchPage  = api.RedeemBatchPage
+	RedeemCode       = api.RedeemCode
+	RedeemCodeQuery  = api.RedeemCodeQuery
+	RedeemCodePage   = api.RedeemCodePage
 )
 
 const (

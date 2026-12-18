@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import type {
   CanvasFileSink,
   CanvasLibraryPorts,
@@ -7,7 +14,10 @@ import type {
   CanvasViewportPreferenceStore,
 } from '@/features/canvas'
 import { createBrowserLocalKvPort } from '@/foundation/storage/browser-storage'
+import { useT } from '@/i18n/react'
 import { useDevice } from '@/shared/device/device-context'
+import { loaderClock } from '../layout/loader-clock'
+import { LoadingSignal } from '../layout/loading-signal'
 
 const CanvasPortsContext = createContext<CanvasSessionPorts | null>(null)
 
@@ -100,22 +110,45 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
     }
   }, [device])
 
-  if (!ports) {
+  if (!ports) return <CanvasSessionFallback error={error} />
+
+  return <CanvasPortsContext.Provider value={ports}>{children}</CanvasPortsContext.Provider>
+}
+
+/**
+ * 会话端口准备期间的占位：沿用 index.html 启动壳同一条发丝扫光（LoadingSignal + loaderClock
+ * 相位对齐）与同一条启动文案，不再另起第二套加载条；端口就绪后由当前路由内容直接替换。
+ */
+function CanvasSessionFallback({ error }: { error: string | null }) {
+  const t = useT()
+  const [style] = useState<CSSProperties>(() => loaderClock.read() as CSSProperties)
+
+  useEffect(() => {
+    loaderClock.enter()
+    return () => loaderClock.leave()
+  }, [])
+
+  if (error) {
     return (
-      <div className="grid h-full place-items-center" aria-busy="true">
-        <div className="h-px w-40 bg-sunken">
-          <div
-            className={
-              error
-                ? 'h-px w-full bg-danger'
-                : 'h-px w-1/3 animate-pulse bg-accent'
-            }
-          />
-        </div>
-        {error ? <p className="mt-3 font-mono text-label text-danger">{error}</p> : null}
+      <div className="grid h-full place-items-center" role="alert">
+        <p className="font-mono text-label text-danger">{error}</p>
       </div>
     )
   }
 
-  return <CanvasPortsContext.Provider value={ports}>{children}</CanvasPortsContext.Provider>
+  return (
+    <div
+      data-session-loading="true"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      className="grid h-full place-items-center"
+      style={style}
+    >
+      <div className="flex flex-col items-center gap-[var(--space-3)]">
+        <LoadingSignal />
+        <span className="text-ui text-fg">{t('app.loading.boot')}</span>
+      </div>
+    </div>
+  )
 }

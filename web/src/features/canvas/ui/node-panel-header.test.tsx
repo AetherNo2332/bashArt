@@ -74,10 +74,15 @@ describe('节点面板头部（动作链外观占位 / 交互契约）', () => {
     }
   })
 
-  test('text：预设占位，工具链收敛为字号 + 预设 + 润色 + 放大', async () => {
+  test('text：老「文本生成」composer 头部，只留提示词模板 + 字号占位', async () => {
     const { header, cleanup } = await mountHeader('text', () => {})
     try {
-      expect(actionMarkers(header)).toEqual(['font-size', 'preset', 'polish', 'expand'])
+      expect(actionMarkers(header)).toEqual(['preset', 'font-size'])
+      expect(header.textContent).toContain('文本生成')
+      const preset = header.querySelector('[data-header-action="preset"]') as HTMLButtonElement
+      expect(preset.textContent).toContain('提示词模板')
+      expect(preset.disabled).toBe(true)
+      expect(header.querySelector('[data-reference-count]')).toBeNull()
     } finally {
       await cleanup()
     }

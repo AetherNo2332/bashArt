@@ -103,10 +103,12 @@ type accountRow struct {
 }
 
 type codeRow struct {
-	batchID  string
-	amount   int64
-	redeemed string
-	at       time.Time
+	id        string
+	batchID   string
+	amount    int64
+	redeemed  string
+	at        time.Time
+	createdAt time.Time
 }
 
 type backoffRow struct {
@@ -243,6 +245,47 @@ func (m *memory) Entries(_ context.Context, userID string, entryTypes []string, 
 	total := int64(len(filtered))
 	if offset > len(filtered) {
 		return nil, total, nil
+	}
+	filtered = filtered[offset:]
+	if limit > 0 && len(filtered) > limit {
+		filtered = filtered[:limit]
+	}
+	return filtered, total, nil
+}
+
+// EntriesAll mirrors the store's cross-user ledger read: user, entry type and
+// created_at day filters, newest first by created_at then id.
+func (m *memory) EntriesAll(_ context.Context, filter api.LedgerFilter, limit, offset int) ([]api.LedgerEntry, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	filtered := make([]api.LedgerEntry, 0)
+	for userID, rows := range m.entries {
+		if filter.UserID != "" && userID != filter.UserID {
+			continue
+		}
+		for _, entry := range rows {
+			if len(filter.EntryTypes) > 0 && !contains(filter.EntryTypes, entry.EntryType) {
+				continue
+			}
+			day := entry.CreatedAt.UTC().Format("2006-01-02")
+			if filter.FromDay != "" && day < filter.FromDay {
+				continue
+			}
+			if filter.ToDay != "" && day > filter.ToDay {
+				continue
+			}
+			filtered = append(filtered, entry)
+		}
+	}
+	sort.Slice(filtered, func(i, j int) bool {
+		if filtered[i].CreatedAt.Equal(filtered[j].CreatedAt) {
+			return filtered[i].ID > filtered[j].ID
+		}
+		return filtered[i].CreatedAt.After(filtered[j].CreatedAt)
+	})
+	total := int64(len(filtered))
+	if offset >= len(filtered) {
+		return []api.LedgerEntry{}, total, nil
 	}
 	filtered = filtered[offset:]
 	if limit > 0 && len(filtered) > limit {
@@ -498,7 +541,12 @@ func (m *memory) PublishBatchThen(_ context.Context, batch api.RedeemBatch, then
 		if _, exists := m.codes[code]; exists {
 			return api.ErrInvalidRequest
 		}
-		m.codes[code] = codeRow{batchID: batch.ID, amount: batch.Microcredits.Int64()}
+		m.codes[code] = codeRow{
+			id:        batch.ID + "-" + code,
+			batchID:   batch.ID,
+			amount:    batch.Microcredits.Int64(),
+			createdAt: batch.CreatedAt,
+		}
 	}
 	m.batches[batch.ID] = batch
 	if then != nil {
@@ -529,6 +577,96 @@ func (m *memory) ClaimCode(_ context.Context, code, userID string, at time.Time)
 	row.at = at
 	m.codes[code] = row
 	return bigOf(row.amount), nil
+}
+
+// ListRedeemBatches mirrors the store's batch list: derived status from the
+// redeemed code count, newest first by created_at then id.
+func (m *memory) ListRedeemBatches(_ context.Context, status string, limit, offset int) ([]api.RedeemBatch, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	redeemed := make(map[string]int, len(m.batches))
+	for _, row := range m.codes {
+		if row.redeemed != "" {
+			redeemed[row.batchID]++
+		}
+	}
+	out := make([]api.RedeemBatch, 0, len(m.batches))
+	for _, batch := range m.batches {
+		derived := batch
+		derived.Codes = nil
+		derived.RedeemedCount = redeemed[batch.ID]
+		derived.Status = api.RedeemBatchActive
+		if derived.RedeemedCount == derived.Count {
+			derived.Status = api.RedeemBatchRedeemed
+		}
+		if status != "" && derived.Status != status {
+			continue
+		}
+		out = append(out, derived)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID > out[j].ID
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	total := int64(len(out))
+	if offset >= len(out) {
+		return []api.RedeemBatch{}, total, nil
+	}
+	out = out[offset:]
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, total, nil
+}
+
+// ListRedeemCodes mirrors the store's single-code list: batch filter, derived
+// redeemed/unredeemed status, newest first by created_at then id.
+func (m *memory) ListRedeemCodes(_ context.Context, batchID, status string, limit, offset int) ([]api.RedeemCode, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]api.RedeemCode, 0)
+	for code, row := range m.codes {
+		if row.batchID != batchID {
+			continue
+		}
+		derived := api.RedeemCodeUnredeemed
+		if row.redeemed != "" {
+			derived = api.RedeemCodeRedeemed
+		}
+		if status != "" && derived != status {
+			continue
+		}
+		item := api.RedeemCode{
+			ID:                 row.id,
+			BatchID:            row.batchID,
+			Code:               code,
+			AmountMicrocredits: bigOf(row.amount),
+			Status:             derived,
+			RedeemedBy:         row.redeemed,
+			CreatedAt:          row.createdAt,
+		}
+		if row.redeemed != "" {
+			item.RedeemedAt = row.at
+		}
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID > out[j].ID
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	total := int64(len(out))
+	if offset >= len(out) {
+		return []api.RedeemCode{}, total, nil
+	}
+	out = out[offset:]
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, total, nil
 }
 
 // ---- helpers ----
@@ -576,6 +714,7 @@ type bundle struct {
 	quoter api.Quoter
 	orders api.OrderManager
 	wallet api.Wallet
+	admin  api.AdminRead
 }
 
 // Run exercises every contract with one positive and one decisive negative case.
@@ -602,7 +741,11 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.Wallet", built)
 		}
-		return &bundle{fake: fake, quoter: quoter, orders: orders, wallet: wallet}
+		admin, ok := asAny.(api.AdminRead)
+		if !ok {
+			t.Fatalf("%T does not implement api.AdminRead", built)
+		}
+		return &bundle{fake: fake, quoter: quoter, orders: orders, wallet: wallet, admin: admin}
 	}
 	ctx := context.Background()
 
@@ -1189,6 +1332,72 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		}
 	})
 
+	t.Run("admin_read_pages_ledger_and_redeem_codes", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(500), "seed"); err != nil {
+			t.Fatalf("grant u1: %v", err)
+		}
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u2", bigOf(300), "seed"); err != nil {
+			t.Fatalf("grant u2: %v", err)
+		}
+		all, err := b.admin.AdminLedger(ctx, api.LedgerQuery{})
+		if err != nil || all.Total != 2 || len(all.Entries) != 2 || all.Page != 1 || all.PageSize != api.DefaultPageSize {
+			t.Fatalf("cross-user ledger = total %d len %d page %d/%d err %v", all.Total, len(all.Entries), all.Page, all.PageSize, err)
+		}
+		one, err := b.admin.AdminLedger(ctx, api.LedgerQuery{UserID: "u1", EntryType: "income", PageSize: 1})
+		if err != nil || one.Total != 1 || len(one.Entries) != 1 || one.Entries[0].UserID != "u1" {
+			t.Fatalf("filtered ledger = total %d entries %+v err %v", one.Total, one.Entries, err)
+		}
+		if _, err := b.admin.AdminLedger(ctx, api.LedgerQuery{From: "2026-13-01"}); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("bad date: want ErrInvalidRequest, got %v", err)
+		}
+		if _, err := b.admin.AdminLedger(ctx, api.LedgerQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("oversized page: want ErrInvalidRequest, got %v", err)
+		}
+
+		batch, err := b.wallet.CreateRedeemBatch(ctx, "admin", bigOf(250), 2, "launch")
+		if err != nil {
+			t.Fatalf("batch: %v", err)
+		}
+		if _, err := b.wallet.Redeem(ctx, "u1", batch.Codes[0], "127.0.0.1"); err != nil {
+			t.Fatalf("redeem: %v", err)
+		}
+		active, err := b.admin.ListRedeemBatches(ctx, api.RedeemBatchQuery{Status: api.RedeemBatchActive})
+		if err != nil || active.Total != 1 || len(active.Batches) != 1 ||
+			active.Batches[0].RedeemedCount != 1 || active.Batches[0].Status != api.RedeemBatchActive {
+			t.Fatalf("active batches = %+v err %v", active, err)
+		}
+		redeemedPage, err := b.admin.ListRedeemBatches(ctx, api.RedeemBatchQuery{Status: api.RedeemBatchRedeemed})
+		if err != nil || redeemedPage.Total != 0 || len(redeemedPage.Batches) != 0 {
+			t.Fatalf("redeemed batches before full claim = %+v err %v", redeemedPage, err)
+		}
+		codes, err := b.admin.ListRedeemCodes(ctx, batch.ID, api.RedeemCodeQuery{})
+		if err != nil || codes.Total != 2 || len(codes.Codes) != 2 {
+			t.Fatalf("batch codes = %+v err %v", codes, err)
+		}
+		claimed, err := b.admin.ListRedeemCodes(ctx, batch.ID, api.RedeemCodeQuery{Status: api.RedeemCodeRedeemed})
+		if err != nil || claimed.Total != 1 || len(claimed.Codes) != 1 ||
+			claimed.Codes[0].RedeemedBy != "u1" || claimed.Codes[0].Status != api.RedeemCodeRedeemed {
+			t.Fatalf("claimed codes = %+v err %v", claimed, err)
+		}
+		unknown, err := b.admin.ListRedeemCodes(ctx, "missing-batch", api.RedeemCodeQuery{})
+		if err != nil || unknown.Total != 0 || len(unknown.Codes) != 0 {
+			t.Fatalf("unknown batch codes = %+v err %v", unknown, err)
+		}
+		if _, err := b.admin.ListRedeemCodes(ctx, batch.ID, api.RedeemCodeQuery{Status: "pending"}); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("bad code status: want ErrInvalidRequest, got %v", err)
+		}
+
+		if _, err := b.wallet.Redeem(ctx, "u2", batch.Codes[1], "127.0.0.1"); err != nil {
+			t.Fatalf("second redeem: %v", err)
+		}
+		redeemedPage, err = b.admin.ListRedeemBatches(ctx, api.RedeemBatchQuery{Status: api.RedeemBatchRedeemed})
+		if err != nil || redeemedPage.Total != 1 || len(redeemedPage.Batches) != 1 ||
+			redeemedPage.Batches[0].Status != api.RedeemBatchRedeemed || redeemedPage.Batches[0].RedeemedCount != 2 {
+			t.Fatalf("redeemed batches = %+v err %v", redeemedPage, err)
+		}
+	})
+
 	t.Run("contract_shape_is_stable", func(t *testing.T) {
 		// AUDIT-1 explicit contract extension: OrderManager gained four audited
 		// administrator order writes (AdminReserve, AdminMarkRunning,
@@ -1199,7 +1408,7 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		// deliberate change to the frozen interface shape (8 -> 12), not a
 		// drift: adding a top-level type or interface is still forbidden by the
 		// api export budget.
-		want := map[string]int{"Quoter": 1, "OrderManager": 12, "Wallet": 5}
+		want := map[string]int{"Quoter": 1, "OrderManager": 12, "Wallet": 5, "AdminRead": 3}
 		for name, methods := range want {
 			var got int
 			switch name {
@@ -1209,6 +1418,8 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 				got = reflect.TypeOf((*api.OrderManager)(nil)).Elem().NumMethod()
 			case "Wallet":
 				got = reflect.TypeOf((*api.Wallet)(nil)).Elem().NumMethod()
+			case "AdminRead":
+				got = reflect.TypeOf((*api.AdminRead)(nil)).Elem().NumMethod()
 			}
 			if got != methods {
 				t.Fatalf("%s has %d methods, want %d", name, got, methods)

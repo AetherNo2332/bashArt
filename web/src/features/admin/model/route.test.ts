@@ -49,6 +49,12 @@ describe('admin 路由解析', () => {
     expect(route.config).toBeNull()
   })
 
+  test('resolveAdminRoute 命中支付对账 /admin/payment-reconciliations', () => {
+    const route = resolveAdminRoute('/admin/payment-reconciliations')
+    expect(route.matched).toBe(true)
+    expect(route.config?.id).toBe('payment-reconciliations')
+  })
+
   test('resolveAdminRoute 非 /admin 前缀不命中', () => {
     const route = resolveAdminRoute('/canvas/abc')
     expect(route.matched).toBe(false)

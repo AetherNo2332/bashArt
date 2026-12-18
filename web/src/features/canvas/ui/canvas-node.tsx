@@ -45,6 +45,8 @@ export const CanvasNode = memo(function CanvasNode(props: {
   connection: ConnectionChrome
   onSelect(nodeId: string, mode: 'single' | 'toggle' | 'subtract'): void
   onOpenPanel(nodeId: string): void
+  /** 双击可编辑内容节点（`editableContent`）：打开独立居中编辑弹窗（不是 data-node-panel）。 */
+  onOpenTextEditor(nodeId: string): void
   onContextMenu(nodeId: string, clientX: number, clientY: number): void
   onCommitField(nodeId: string, path: string, value: FieldValue): void
   /** 工具条命令（未下传时对应按钮不渲染）：删除 / 创建副本 / 视口居中。 */
@@ -147,6 +149,12 @@ export const CanvasNode = memo(function CanvasNode(props: {
       onPointerCancel={drag.onPointerUp}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
+      onDoubleClick={(event) => {
+        // 双击可编辑文本节点 → 独立居中编辑弹窗（不进入节点内联编辑、不冒泡到容器）。
+        if (descriptorFor(node.type)?.editableContent !== true) return
+        event.stopPropagation()
+        props.onOpenTextEditor(nodeId)
+      }}
       onContextMenu={handleContextMenu}
     >
       {showHeader ? <NodeHeader node={node} selected={selected} /> : null}

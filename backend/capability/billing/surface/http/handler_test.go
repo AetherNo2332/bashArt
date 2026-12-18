@@ -177,11 +177,45 @@ func (f *fakeOrders) AdminResolve(_ context.Context, actorUserID, orderID, actio
 	return f.order, f.err
 }
 
+// fakeAdmin is the administrator read port spy: it records the exact query
+// the handler projected and returns a canned page.
+type fakeAdmin struct {
+	ledgerQuery api.LedgerQuery
+	batchQuery  api.RedeemBatchQuery
+	codeBatchID string
+	codeQuery   api.RedeemCodeQuery
+	ledgerPage  api.LedgerPage
+	batchPage   api.RedeemBatchPage
+	codePage    api.RedeemCodePage
+	err         error
+	calls       int
+}
+
+func (f *fakeAdmin) AdminLedger(_ context.Context, query api.LedgerQuery) (api.LedgerPage, error) {
+	f.calls++
+	f.ledgerQuery = query
+	return f.ledgerPage, f.err
+}
+
+func (f *fakeAdmin) ListRedeemBatches(_ context.Context, query api.RedeemBatchQuery) (api.RedeemBatchPage, error) {
+	f.calls++
+	f.batchQuery = query
+	return f.batchPage, f.err
+}
+
+func (f *fakeAdmin) ListRedeemCodes(_ context.Context, batchID string, query api.RedeemCodeQuery) (api.RedeemCodePage, error) {
+	f.calls++
+	f.codeBatchID = batchID
+	f.codeQuery = query
+	return f.codePage, f.err
+}
+
 func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
 		Wallet: wallet,
 		Orders: orders,
+		Admin:  &fakeAdmin{},
 		UserID: func(r *http.Request) (string, bool) {
 			id, _ := r.Context().Value(callerKey{}).(string)
 			return id, id != ""
@@ -205,7 +239,7 @@ func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager) *Handl
 func newHandlerWithPorts(t *testing.T, wallet api.Wallet, orders api.OrderManager,
 	userID func(*http.Request) (string, bool), adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
-	handler, err := New(Deps{Wallet: wallet, Orders: orders, UserID: userID, AdminActor: adminActor})
+	handler, err := New(Deps{Wallet: wallet, Orders: orders, Admin: &fakeAdmin{}, UserID: userID, AdminActor: adminActor})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -231,7 +265,7 @@ func TestBillingHTTP_NewRequiresAuthPorts(t *testing.T) {
 	allowUser := func(*http.Request) (string, bool) { return userOneID, true }
 	allowAdmin := func(*http.Request) (string, error) { return adminUserID, nil }
 	valid := func() Deps {
-		return Deps{Wallet: &fakeWallet{}, Orders: &fakeOrders{}, UserID: allowUser, AdminActor: allowAdmin}
+		return Deps{Wallet: &fakeWallet{}, Orders: &fakeOrders{}, Admin: &fakeAdmin{}, UserID: allowUser, AdminActor: allowAdmin}
 	}
 	cases := []struct {
 		name    string
@@ -240,6 +274,7 @@ func TestBillingHTTP_NewRequiresAuthPorts(t *testing.T) {
 	}{
 		{"wallet", func(d *Deps) { d.Wallet = nil }, "Deps.Wallet"},
 		{"orders", func(d *Deps) { d.Orders = nil }, "Deps.Orders"},
+		{"admin read", func(d *Deps) { d.Admin = nil }, "Deps.Admin is required"},
 		{"user id resolver", func(d *Deps) { d.UserID = nil }, "Deps.UserID is required"},
 		{"admin actor resolver", func(d *Deps) { d.AdminActor = nil }, "Deps.AdminActor is required"},
 	}

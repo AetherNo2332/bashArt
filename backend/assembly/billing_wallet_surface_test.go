@@ -228,3 +228,166 @@ func TestBilling_WalletHTTPRoutes(t *testing.T) {
 		t.Fatalf("second redeem of the same code status = %d, want 400", rec.Code)
 	}
 }
+
+// TestBilling_AdminReadHTTPRoutes covers the administrator billing reads on
+// the real graph: cross-user ledger, redeem batch list (same path as the POST
+// create, dispatched by method) and the single-batch code list. Anonymous and
+// non-admin callers are refused; bad pagination/dates/status are 400.
+func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
+	g := newAdminSurfaceGraph(t)
+	ctx := context.Background()
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.admin.UserID, *big.NewInt(2_000_000), "seed admin"); err != nil {
+		t.Fatalf("seed admin: %v", err)
+	}
+	if _, err := g.graph.Billing.AdminGrant(ctx, g.admin.UserID, g.user.UserID, *big.NewInt(1_000_000), "seed user"); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+
+	// GET /billing/admin/ledger: cross-user page, then filters + paging.
+	rec := serveSlice1(g.graph, cookieRequest(http.MethodGet, "/billing/admin/ledger", "", &g.admin))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin ledger status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var ledger struct {
+		Entries  []billingapi.LedgerEntry
+		Total    int64
+		Page     int
+		PageSize int
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ledger); err != nil {
+		t.Fatalf("decode admin ledger: %v (body=%s)", err, rec.Body.String())
+	}
+	if ledger.Total != 2 || len(ledger.Entries) != 2 || ledger.Page != 1 || ledger.PageSize != billingapi.DefaultPageSize {
+		t.Fatalf("admin ledger = total %d len %d page %d/%d", ledger.Total, len(ledger.Entries), ledger.Page, ledger.PageSize)
+	}
+	seen := map[string]bool{}
+	for _, entry := range ledger.Entries {
+		seen[entry.UserID] = true
+	}
+	if !seen[g.admin.UserID] || !seen[g.user.UserID] {
+		t.Fatalf("cross-user ledger users = %v, want both seed accounts", seen)
+	}
+
+	rec = serveSlice1(g.graph, cookieRequest(http.MethodGet,
+		"/billing/admin/ledger?user_id="+g.user.UserID+"&entry_type=income&from=2026-12-15&to=2026-12-15&page=1&page_size=1", "", &g.admin))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("filtered admin ledger status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	ledger = struct {
+		Entries  []billingapi.LedgerEntry
+		Total    int64
+		Page     int
+		PageSize int
+	}{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ledger); err != nil {
+		t.Fatalf("decode filtered admin ledger: %v", err)
+	}
+	if ledger.Total != 1 || len(ledger.Entries) != 1 || ledger.Entries[0].UserID != g.user.UserID ||
+		ledger.Page != 1 || ledger.PageSize != 1 {
+		t.Fatalf("filtered admin ledger = total %d entries %+v page %d/%d", ledger.Total, ledger.Entries, ledger.Page, ledger.PageSize)
+	}
+	for _, target := range []string{
+		"/billing/admin/ledger?from=not-a-day",
+		"/billing/admin/ledger?from=2026-12-16&to=2026-12-15",
+		"/billing/admin/ledger?page_size=101",
+		"/billing/admin/ledger?page=abc",
+	} {
+		if rec := serveSlice1(g.graph, cookieRequest(http.MethodGet, target, "", &g.admin)); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s status = %d, want 400 (body=%s)", target, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Create one batch and redeem one code so the derived status/counts are real.
+	batch, err := g.graph.Billing.CreateRedeemBatch(ctx, g.admin.UserID, *big.NewInt(5000), 2, "campaign")
+	if err != nil {
+		t.Fatalf("create batch: %v", err)
+	}
+	if _, err := g.graph.Billing.Redeem(ctx, g.user.UserID, batch.Codes[0], "127.0.0.1"); err != nil {
+		t.Fatalf("redeem: %v", err)
+	}
+
+	// GET /billing/admin/redeem-batches: same path as POST, dispatched by method.
+	rec = serveSlice1(g.graph, cookieRequest(http.MethodGet, "/billing/admin/redeem-batches?status=active&page=1&page_size=1", "", &g.admin))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin batches status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var batches struct {
+		Batches  []billingapi.RedeemBatch
+		Total    int64
+		Page     int
+		PageSize int
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &batches); err != nil {
+		t.Fatalf("decode admin batches: %v (body=%s)", err, rec.Body.String())
+	}
+	if batches.Total != 1 || len(batches.Batches) != 1 || batches.Page != 1 || batches.PageSize != 1 {
+		t.Fatalf("admin batches = total %d len %d page %d/%d", batches.Total, len(batches.Batches), batches.Page, batches.PageSize)
+	}
+	listed := batches.Batches[0]
+	if listed.ID != batch.ID || listed.Status != billingapi.RedeemBatchActive || listed.RedeemedCount != 1 ||
+		listed.Count != 2 || listed.Microcredits.Int64() != 5000 || listed.CreatedBy != g.admin.UserID {
+		t.Fatalf("listed batch = %+v", listed)
+	}
+	rec = serveSlice1(g.graph, cookieRequest(http.MethodGet, "/billing/admin/redeem-batches?status=redeemed", "", &g.admin))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Total":0`) {
+		t.Fatalf("redeemed batches status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	for _, target := range []string{
+		"/billing/admin/redeem-batches?status=disabled",
+		"/billing/admin/redeem-batches?page=abc",
+		"/billing/admin/redeem-batches?page_size=abc",
+	} {
+		if rec := serveSlice1(g.graph, cookieRequest(http.MethodGet, target, "", &g.admin)); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s status = %d, want 400 (body=%s)", target, rec.Code, rec.Body.String())
+		}
+	}
+
+	// GET /billing/admin/redeem-batches/{id}/codes.
+	codesURL := "/billing/admin/redeem-batches/" + batch.ID + "/codes"
+	rec = serveSlice1(g.graph, cookieRequest(http.MethodGet, codesURL+"?page=1&page_size=1", "", &g.admin))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin codes status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var codes struct {
+		Codes    []billingapi.RedeemCode
+		Total    int64
+		Page     int
+		PageSize int
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &codes); err != nil {
+		t.Fatalf("decode admin codes: %v (body=%s)", err, rec.Body.String())
+	}
+	if codes.Total != 2 || len(codes.Codes) != 1 || codes.Page != 1 || codes.PageSize != 1 {
+		t.Fatalf("admin codes = total %d len %d page %d/%d", codes.Total, len(codes.Codes), codes.Page, codes.PageSize)
+	}
+	rec = serveSlice1(g.graph, cookieRequest(http.MethodGet, codesURL+"?status=redeemed", "", &g.admin))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("redeemed codes status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	codes.Codes, codes.Total = nil, 0
+	if err := json.Unmarshal(rec.Body.Bytes(), &codes); err != nil {
+		t.Fatalf("decode redeemed codes: %v", err)
+	}
+	if codes.Total != 1 || len(codes.Codes) != 1 || codes.Codes[0].Status != billingapi.RedeemCodeRedeemed ||
+		codes.Codes[0].RedeemedBy != g.user.UserID || codes.Codes[0].AmountMicrocredits.Int64() != 5000 ||
+		codes.Codes[0].BatchID != batch.ID {
+		t.Fatalf("redeemed codes = total %d codes %+v", codes.Total, codes.Codes)
+	}
+	rec = serveSlice1(g.graph, cookieRequest(http.MethodGet, "/billing/admin/redeem-batches/unknown-batch/codes", "", &g.admin))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Total":0`) || !strings.Contains(rec.Body.String(), `"Codes":[]`) {
+		t.Fatalf("unknown batch codes status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := serveSlice1(g.graph, cookieRequest(http.MethodGet, codesURL+"?status=active", "", &g.admin)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad codes status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// Non-admin and anonymous callers are refused before any read.
+	for _, target := range []string{"/billing/admin/ledger", "/billing/admin/redeem-batches", codesURL} {
+		if rec := serveSlice1(g.graph, cookieRequest(http.MethodGet, target, "", &g.user)); rec.Code != http.StatusForbidden {
+			t.Fatalf("non-admin %s status = %d, want 403", target, rec.Code)
+		}
+		if rec := serveSlice1(g.graph, httptest.NewRequest(http.MethodGet, target, nil)); rec.Code != http.StatusForbidden {
+			t.Fatalf("anonymous %s status = %d, want 403", target, rec.Code)
+		}
+	}
+}

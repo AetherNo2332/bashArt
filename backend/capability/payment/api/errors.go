@@ -20,6 +20,12 @@ var (
 	// ErrSignatureInvalid is a provider callback whose signature does not
 	// match; it is never retried and never credited.
 	ErrSignatureInvalid = errors.New("payment: notification signature invalid")
+	// ErrGatewayUnavailable is a provider call that could not be made or did not
+	// answer: no provider adapter is wired, or the upstream transport failed. It
+	// is the fail-closed answer of an administrator query/close, so an unknown
+	// provider state is never mistaken for "not paid" and never closes an order
+	// that the channel may have collected.
+	ErrGatewayUnavailable = errors.New("payment: provider unavailable")
 	// ErrStoreUnavailable wraps every persistence failure so callers never
 	// parse SQL driver strings to decide what happened.
 	ErrStoreUnavailable = errors.New("payment: store unavailable")

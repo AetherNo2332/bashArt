@@ -310,25 +310,9 @@ func (s *S) Entries(ctx context.Context, userID string, entryTypes []string, lim
 	defer rows.Close()
 	var out []api.LedgerEntry
 	for rows.Next() {
-		var (
-			entry                    api.LedgerEntry
-			amount, available, res   int64
-			availableDelta, resDelta int64
-			created                  string
-		)
-		if err := rows.Scan(&entry.ID, &entry.UserID, &entry.EntryType, &amount, &available, &res,
-			&entry.ReferenceKey, &entry.OrderID, &entry.ActorUserID, &entry.Memo, &created,
-			&availableDelta, &resDelta); err != nil {
-			return nil, 0, err
-		}
-		entry.AmountMicrocredits = query.FromInt64(amount)
-		entry.AvailableAfterMicrocredits = query.FromInt64(available)
-		entry.ReservedAfterMicrocredits = query.FromInt64(res)
-		entry.AvailableDeltaMicrocredits = query.FromInt64(availableDelta)
-		entry.ReservedDeltaMicrocredits = query.FromInt64(resDelta)
-		entry.CreatedAt, err = query.ParseTime(created)
-		if err != nil {
-			return nil, 0, err
+		entry, scanErr := scanLedgerEntryRow(rows)
+		if scanErr != nil {
+			return nil, 0, scanErr
 		}
 		out = append(out, entry)
 	}

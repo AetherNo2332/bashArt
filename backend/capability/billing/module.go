@@ -13,6 +13,7 @@ import (
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/order"
 	"bashart/backend/capability/billing/pricing"
+	"bashart/backend/capability/billing/records"
 	"bashart/backend/capability/billing/refund"
 	"bashart/backend/capability/billing/wallet"
 	auditmodel "bashart/backend/foundation/audit"
@@ -36,10 +37,14 @@ type Module struct {
 	// facade writes through.
 	orderStore api.Orders
 	refunds    *refund.T
+	records    *records.T
 	ledger     api.Ledger
 	audit      auditmodel.Sink
 	newID      func() (string, error)
 }
+
+// The administrator read contract is implemented by forwarding to records.
+var _ api.AdminRead = (*Module)(nil)
 
 // New is the only constructor of the billing capability.
 func New(deps api.Deps) (*Module, error) {
@@ -82,12 +87,21 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	recordsT, err := records.New(records.Deps{
+		Ledger:        deps.Ledger,
+		Shop:          deps.Shop,
+		ResolveFilter: wallet.ResolveEntryFilter,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &Module{
 		pricing:    pricingT,
 		wallet:     walletT,
 		orders:     orderT,
 		orderStore: deps.Orders,
 		refunds:    refundT,
+		records:    recordsT,
 		ledger:     deps.Ledger,
 		audit:      deps.Audit,
 		newID:      deps.NewID,
@@ -738,4 +752,21 @@ func (m *Module) ScanRefunds(ctx context.Context, now time.Time) (refund.ScanRes
 // Backoff port, so a second instance makes the same decision.
 func (m *Module) ApplyRefund(ctx context.Context, req refund.Request) error {
 	return m.refunds.Refund(ctx, req)
+}
+
+// AdminLedger pages the cross-user ledger for the administrator surface.
+func (m *Module) AdminLedger(ctx context.Context, query api.LedgerQuery) (api.LedgerPage, error) {
+	return m.records.AdminLedger(ctx, query)
+}
+
+// ListRedeemBatches pages redeem batches with derived status for the
+// administrator surface.
+func (m *Module) ListRedeemBatches(ctx context.Context, query api.RedeemBatchQuery) (api.RedeemBatchPage, error) {
+	return m.records.ListRedeemBatches(ctx, query)
+}
+
+// ListRedeemCodes pages the codes of one redeem batch for the administrator
+// surface.
+func (m *Module) ListRedeemCodes(ctx context.Context, batchID string, query api.RedeemCodeQuery) (api.RedeemCodePage, error) {
+	return m.records.ListRedeemCodes(ctx, batchID, query)
 }

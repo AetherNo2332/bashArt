@@ -56,9 +56,9 @@ function ConfigBody(props: {
   ports: AdminPorts
 }) {
   if (props.config.kind === 'overview') return <OverviewPane config={props.config} data={props.data} />
-  if (props.config.kind === 'logs') return <LogsPane config={props.config} data={props.data} />
+  if (props.config.kind === 'logs') return <LogsPane config={props.config} data={props.data} ports={props.ports} />
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
-  return <ConfigList config={props.config} data={props.data} />
+  return <ConfigList config={props.config} data={props.data} ports={props.ports} />
 }
 
 export function AdminShell(props: { route: ResolvedRoute; ports?: AdminPorts }) {

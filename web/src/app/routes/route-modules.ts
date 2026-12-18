@@ -3,6 +3,7 @@ import { createAccountCapabilityPorts } from '../adapters/account-capability-por
 import { createAdminCapabilityPorts } from '../adapters/admin-capability-ports'
 import { createAssetsCapabilityPorts } from '../adapters/assets-capability-ports'
 import { createAuthCapabilityPorts } from '../adapters/identity-auth-ports'
+import { createBillingAdminPorts } from '../adapters/billing-admin-ports'
 import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
 import { loadFeature, type FeatureModule } from './route-loaders'
 import { preloadableLazy, type PreloadableComponent } from './route-lazy'
@@ -80,19 +81,26 @@ export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('a
   return () => createElement(module.ReferralPage, { ports })
 })
 
-// admin（需要 policysettings / assets / affiliate / payment 能力适配器提供真实端口）
+// admin（需要 policysettings / assets / affiliate / payment / billing 能力适配器提供真实端口）
 export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', async (module) => {
-  const [policySettings, assets, affiliateRuntime, paymentRuntime] = await Promise.all([
+  const [policySettings, assets, affiliateRuntime, paymentRuntime, billingRuntime] = await Promise.all([
     import('../adapters/policysettings-runtime'),
     import('../adapters/assets-runtime'),
     import('../adapters/affiliate-runtime'),
     import('../adapters/payment-runtime'),
+    import('../adapters/billing-runtime'),
   ])
+  // 组合链：policysettings / assets / affiliate → payment → billing → 未接通回退。
+  const billingPorts = createBillingAdminPorts(
+    billingRuntime.appBillingAdapter,
+    module.createUnavailableAdminPorts(),
+  )
+  const paymentPorts = createPaymentAdminPorts(paymentRuntime.appPaymentAdapter, billingPorts)
   const ports = createAdminCapabilityPorts(
     policySettings.appPolicySettingsAdapter,
     assets.appAssetsAdapter,
     affiliateRuntime.appAffiliateAdapter,
-    createPaymentAdminPorts(paymentRuntime.appPaymentAdapter, module.createUnavailableAdminPorts()),
+    paymentPorts,
   )
   return () => createElement(module.AdminPage, { ports })
 })

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -342,6 +343,352 @@ func TestSQLite_NotificationInboxUpsertAndDue(t *testing.T) {
 	}
 	if dueRows, err := s.DueNotifications(ctx, due, 32); err != nil || len(dueRows) != 0 {
 		t.Fatalf("due after processed = %d, err %v", len(dueRows), err)
+	}
+}
+
+// TestSQLite_AdvancePersistsPaidAndCreditedTimestampsAndPreservesReplay proves
+// the 00049 columns round-trip through Create/Advance/Find and a later advance
+// that leaves the timestamps zero keeps the stored values.
+func TestSQLite_AdvancePersistsPaidAndCreditedTimestampsAndPreservesReplay(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 10)
+
+	order := api.PaymentOrder{
+		ID: "order-1", UserID: "u1", ProductID: "credits-100", Provider: "testpay",
+		AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+		CreatedAt: fixedClock, UpdatedAt: fixedClock,
+	}
+	if _, _, err := s.Create(ctx, order); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	paidAt := fixedClock.Add(5 * time.Minute)
+	paid := order
+	paid.Status = "paid"
+	paid.TradeNo = "t-1"
+	paid.PaidCents = 100
+	paid.ProviderOrderID = "prov-1"
+	paid.UpdatedAt = paidAt
+	paid.PaidAt = paidAt
+	paid.CreditedAt = paidAt
+	stored, err := s.Advance(ctx, paid, "pending")
+	if err != nil {
+		t.Fatalf("advance paid: %v", err)
+	}
+	if !stored.PaidAt.Equal(paidAt) || !stored.CreditedAt.Equal(paidAt) {
+		t.Fatalf("stored timestamps = %+v", stored)
+	}
+	found, err := s.Find(ctx, "testpay", "prov-1")
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if !found.PaidAt.Equal(paidAt) || !found.CreditedAt.Equal(paidAt) {
+		t.Fatalf("round-trip timestamps = %+v", found)
+	}
+
+	// A later advance carrying different timestamps keeps the stored ones.
+	replayed := stored
+	replayed.PaidAt = paidAt.Add(time.Hour)
+	replayed.CreditedAt = paidAt.Add(time.Hour)
+	replayed.UpdatedAt = fixedClock.Add(10 * time.Minute)
+	kept, err := s.Advance(ctx, replayed, "paid")
+	if err != nil {
+		t.Fatalf("advance replay: %v", err)
+	}
+	if !kept.PaidAt.Equal(paidAt) || !kept.CreditedAt.Equal(paidAt) {
+		t.Fatalf("replay cleared timestamps: %+v", kept)
+	}
+	found, err = s.Find(ctx, "testpay", "prov-1")
+	if err != nil || !found.PaidAt.Equal(paidAt) || !found.CreditedAt.Equal(paidAt) {
+		t.Fatalf("stored after replay = %+v err=%v", found, err)
+	}
+}
+
+// TestSQLite_PaidOnUsesPaidAtBusinessDay proves PaidOn keys on paid_at, not
+// updated_at, and falls back to updated_at for rows written before the column.
+func TestSQLite_PaidOnUsesPaidAtBusinessDay(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 10)
+
+	// paid_at on 2026-12-18 but updated_at two days earlier.
+	day := fixedClock.Format("2006-01-02")
+	order := api.PaymentOrder{
+		ID: "order-paid-at", UserID: "u1", ProductID: "credits-100", Provider: "testpay",
+		AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+		CreatedAt: fixedClock.Add(-72 * time.Hour), UpdatedAt: fixedClock.Add(-72 * time.Hour),
+	}
+	if _, _, err := s.Create(ctx, order); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	paid := order
+	paid.Status = "paid"
+	paid.TradeNo = "t-paid-at"
+	paid.PaidCents = 100
+	paid.ProviderOrderID = "prov-paid-at"
+	paid.PaidAt = fixedClock
+	paid.CreditedAt = fixedClock
+	paid.UpdatedAt = fixedClock.Add(-48 * time.Hour)
+	if _, err := s.Advance(ctx, paid, "pending"); err != nil {
+		t.Fatalf("advance paid-at: %v", err)
+	}
+
+	// Legacy row: paid_at empty, updated_at names the business day.
+	legacy := api.PaymentOrder{
+		ID: "order-legacy", UserID: "u2", ProductID: "credits-100", Provider: "testpay",
+		AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+		CreatedAt: fixedClock.Add(-48 * time.Hour), UpdatedAt: fixedClock.Add(-48 * time.Hour),
+	}
+	if _, _, err := s.Create(ctx, legacy); err != nil {
+		t.Fatalf("create legacy: %v", err)
+	}
+	legacyPaid := legacy
+	legacyPaid.Status = "paid"
+	legacyPaid.TradeNo = "t-legacy"
+	legacyPaid.PaidCents = 100
+	legacyPaid.ProviderOrderID = "prov-legacy"
+	legacyPaid.UpdatedAt = fixedClock.AddDate(0, 0, -1)
+	if _, err := s.Advance(ctx, legacyPaid, "pending"); err != nil {
+		t.Fatalf("advance legacy: %v", err)
+	}
+
+	rows, err := s.PaidOn(ctx, day)
+	if err != nil {
+		t.Fatalf("paid on: %v", err)
+	}
+	if len(rows) != 1 || rows[0].ID != "order-paid-at" {
+		t.Fatalf("paid on %s = %+v, want only order-paid-at (paid_at wins over updated_at)", day, rows)
+	}
+
+	// The fallback day only contains the legacy row (paid_at empty -> updated_at).
+	legacyDay := fixedClock.AddDate(0, 0, -1).Format("2006-01-02")
+	rows, err = s.PaidOn(ctx, legacyDay)
+	if err != nil {
+		t.Fatalf("paid on legacy day: %v", err)
+	}
+	if len(rows) != 1 || rows[0].ID != "order-legacy" {
+		t.Fatalf("paid on legacy day = %+v, want only order-legacy", rows)
+	}
+}
+
+// TestSQLite_ListOrdersFiltersPaginatesAndTimeFields proves the admin order
+// query: exact status/provider, literal keyword over the four columns (LIKE
+// wildcards escaped), time_field ranges, offset paging and invalid-parameter
+// rejection.
+func TestSQLite_ListOrdersFiltersPaginatesAndTimeFields(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 20)
+
+	created := func(id, userID, provider string, createdAt time.Time) api.PaymentOrder {
+		t.Helper()
+		order := api.PaymentOrder{
+			ID: id, UserID: userID, ProductID: "credits-100", Provider: provider,
+			AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+			IdempotencyKey: "key-" + id,
+			CreatedAt:      createdAt, UpdatedAt: createdAt,
+		}
+		if _, _, err := s.Create(ctx, order); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+		return order
+	}
+	pay := func(order api.PaymentOrder, tradeNo, providerOrderID string, updatedAt time.Time) {
+		t.Helper()
+		paid := order
+		paid.Status = "paid"
+		paid.TradeNo = tradeNo
+		paid.PaidCents = 100
+		paid.ProviderOrderID = providerOrderID
+		paid.StockReserved = false
+		paid.UpdatedAt = updatedAt
+		if _, err := s.Advance(ctx, paid, "pending"); err != nil {
+			t.Fatalf("advance %s: %v", order.ID, err)
+		}
+	}
+	closeOrder := func(order api.PaymentOrder, updatedAt time.Time) {
+		t.Helper()
+		closed := order
+		closed.Status = "closed"
+		closed.StockReserved = false
+		closed.UpdatedAt = updatedAt
+		if _, err := s.Advance(ctx, closed, "pending"); err != nil {
+			t.Fatalf("close %s: %v", order.ID, err)
+		}
+	}
+
+	day1 := fixedClock.AddDate(0, 0, -2)
+	day2 := fixedClock.AddDate(0, 0, -1)
+	order1 := created("order-1", "u1", "testpay", day1)
+	order2 := created("order-2", "u2", "testpay", day2)
+	payWithTimes := order2
+	payWithTimes.Status = "paid"
+	payWithTimes.TradeNo = "T-abc_100%"
+	payWithTimes.PaidCents = 100
+	payWithTimes.ProviderOrderID = "prov-order-2"
+	payWithTimes.StockReserved = false
+	payWithTimes.UpdatedAt = day2
+	payWithTimes.PaidAt = fixedClock.AddDate(0, 0, -1)
+	payWithTimes.CreditedAt = fixedClock.AddDate(0, 0, -1)
+	if _, err := s.Advance(ctx, payWithTimes, "pending"); err != nil {
+		t.Fatalf("advance order-2: %v", err)
+	}
+	order3 := created("order-3", "u1", "otherpay", fixedClock)
+	closeOrder(order3, fixedClock)
+	// Legacy paid row: paid_at empty, updated_at fixedClock.
+	order4 := created("order-4", "u3", "testpay", fixedClock.Add(-time.Hour))
+	pay(order4, "t-legacy", "prov-order-4", fixedClock)
+
+	// Exact status and provider filters.
+	page, err := s.ListOrders(ctx, api.OrderQuery{Status: "paid"})
+	if err != nil {
+		t.Fatalf("list paid: %v", err)
+	}
+	if page.Total != 2 || page.Page != 1 || page.PageSize != api.DefaultPageSize {
+		t.Fatalf("paid page = %+v", page)
+	}
+	page, err = s.ListOrders(ctx, api.OrderQuery{Provider: "otherpay"})
+	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-3" {
+		t.Fatalf("provider page = %+v err=%v", page, err)
+	}
+
+	// Keyword matches id/provider_order_id/user_id and literal wildcard chars.
+	page, err = s.ListOrders(ctx, api.OrderQuery{Keyword: "order-3"})
+	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-3" {
+		t.Fatalf("keyword id = %+v err=%v", page, err)
+	}
+	page, err = s.ListOrders(ctx, api.OrderQuery{Keyword: "abc_100%"})
+	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-2" {
+		t.Fatalf("keyword wildcard literal = %+v err=%v", page, err)
+	}
+	page, err = s.ListOrders(ctx, api.OrderQuery{Keyword: "abcX100"})
+	if err != nil || page.Total != 0 {
+		t.Fatalf("keyword wildcard should not match = %+v err=%v", page, err)
+	}
+
+	// Pagination: newest created first (order-4/order-3/order-2/order-1).
+	page, err = s.ListOrders(ctx, api.OrderQuery{Page: 1, PageSize: 2})
+	if err != nil || page.Total != 4 || len(page.Orders) != 2 {
+		t.Fatalf("page 1 = %+v err=%v", page, err)
+	}
+	page2, err := s.ListOrders(ctx, api.OrderQuery{Page: 2, PageSize: 2})
+	if err != nil || page2.Total != 4 || len(page2.Orders) != 2 {
+		t.Fatalf("page 2 = %+v err=%v", page2, err)
+	}
+	if page.Orders[0].ID == page2.Orders[0].ID {
+		t.Fatalf("pagination repeated rows: %+v / %+v", page.Orders, page2.Orders)
+	}
+
+	// Time fields: created day, paid day (order-2 only; legacy order-4 excluded
+	// because its paid_at is empty) and credited day (order-2 only).
+	day := fixedClock.Format("2006-01-02")
+	page, err = s.ListOrders(ctx, api.OrderQuery{TimeField: "created", From: day, To: day})
+	if err != nil || page.Total != 2 || page.Orders[0].ID != "order-3" || page.Orders[1].ID != "order-4" {
+		t.Fatalf("created range = %+v err=%v", page, err)
+	}
+	paidDay := fixedClock.AddDate(0, 0, -1).Format("2006-01-02")
+	page, err = s.ListOrders(ctx, api.OrderQuery{TimeField: "paid", From: paidDay, To: paidDay})
+	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-2" {
+		t.Fatalf("paid range = %+v err=%v", page, err)
+	}
+	page, err = s.ListOrders(ctx, api.OrderQuery{TimeField: "credited", From: paidDay, To: paidDay})
+	if err != nil || page.Total != 1 || page.Orders[0].ID != "order-2" {
+		t.Fatalf("credited range = %+v err=%v", page, err)
+	}
+	page, err = s.ListOrders(ctx, api.OrderQuery{TimeField: "paid", From: day, To: day})
+	if err != nil || page.Total != 0 {
+		t.Fatalf("paid range today = %+v err=%v (want empty)", page, err)
+	}
+	_ = order1
+
+	// Invalid parameters are classified ErrInvalidRequest.
+	invalid := []api.OrderQuery{
+		{TimeField: "updated"},
+		{Page: -1},
+		{PageSize: api.MaxPageSize + 1},
+		{From: "2026/12/18"},
+		{From: "2026-12-18", To: "2026-12-01"},
+	}
+	for _, query := range invalid {
+		if _, err := s.ListOrders(ctx, query); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("query %+v err = %v, want ErrInvalidRequest", query, err)
+		}
+	}
+}
+
+// TestSQLite_ListReconciliationsAndItemsFiltersPaginates proves the run and
+// item admin reads: day DESC ordering, status/day filters, exact kind filter,
+// pagination and invalid-parameter rejection.
+func TestSQLite_ListReconciliationsAndItemsFiltersPaginates(t *testing.T) {
+	s, _ := openSQLite(t)
+	ctx := context.Background()
+
+	first := api.ReconcileReport{Day: "2026-12-16", RunID: "run-16", Checked: 2, Mismatched: 1,
+		Items: []string{"matched|order-1|100 cents", "missing_order||prov-x has no local order"}}
+	second := api.ReconcileReport{Day: "2026-12-17", RunID: "run-17", Checked: 3, Mismatched: 2,
+		Items: []string{"matched|order-2|100 cents", "missing_order||prov-y has no local order", "amount_mismatch|order-3|local 100, provider 200"}}
+	for _, report := range []api.ReconcileReport{first, second} {
+		if err := s.RecordReconciliation(ctx, report); err != nil {
+			t.Fatalf("record %s: %v", report.Day, err)
+		}
+	}
+
+	page, err := s.ListReconciliations(ctx, api.ReconciliationQuery{})
+	if err != nil {
+		t.Fatalf("list runs: %v", err)
+	}
+	if page.Total != 2 || len(page.Runs) != 2 || page.Runs[0].Day != "2026-12-17" || page.Runs[1].Day != "2026-12-16" {
+		t.Fatalf("runs = %+v, want day DESC", page)
+	}
+	if page.Runs[0].ID != "run-17" || page.Runs[0].Status != "done" || page.Runs[0].Checked != 3 ||
+		page.Runs[0].Mismatched != 2 || !page.Runs[0].CreatedAt.Equal(fixedClock) {
+		t.Fatalf("run row = %+v", page.Runs[0])
+	}
+
+	// Status and day filters.
+	page, err = s.ListReconciliations(ctx, api.ReconciliationQuery{Status: "running"})
+	if err != nil || page.Total != 0 {
+		t.Fatalf("status running = %+v err=%v", page, err)
+	}
+	page, err = s.ListReconciliations(ctx, api.ReconciliationQuery{From: "2026-12-17", To: "2026-12-17"})
+	if err != nil || page.Total != 1 || page.Runs[0].ID != "run-17" {
+		t.Fatalf("day filter = %+v err=%v", page, err)
+	}
+	// Pagination.
+	page, err = s.ListReconciliations(ctx, api.ReconciliationQuery{Page: 2, PageSize: 1})
+	if err != nil || page.Total != 2 || len(page.Runs) != 1 || page.Runs[0].Day != "2026-12-16" {
+		t.Fatalf("paged runs = %+v err=%v", page, err)
+	}
+
+	// Items of run-17: all three, then exact kind filter and pagination.
+	items, err := s.ListReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: "run-17"})
+	if err != nil {
+		t.Fatalf("list items: %v", err)
+	}
+	if items.Total != 3 || len(items.Items) != 3 || items.Items[0].RunID != "run-17" || items.Items[0].PaymentOrderID != "order-2" {
+		t.Fatalf("items = %+v", items)
+	}
+	filtered, err := s.ListReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: "run-17", Result: "missing_order"})
+	if err != nil || filtered.Total != 1 || filtered.Items[0].Kind != "missing_order" {
+		t.Fatalf("filtered items = %+v err=%v", filtered, err)
+	}
+	paged, err := s.ListReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: "run-17", Page: 2, PageSize: 2})
+	if err != nil || paged.Total != 3 || len(paged.Items) != 1 || paged.Items[0].Kind != "amount_mismatch" {
+		t.Fatalf("paged items = %+v err=%v", paged, err)
+	}
+
+	// Invalid parameters.
+	if _, err := s.ListReconciliations(ctx, api.ReconciliationQuery{From: "bad"}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("bad run date err = %v", err)
+	}
+	if _, err := s.ListReconciliations(ctx, api.ReconciliationQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("oversize run page err = %v", err)
+	}
+	if _, err := s.ListReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: " "}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("missing run id err = %v", err)
+	}
+	if _, err := s.ListReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: "run-17", Page: -1}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("negative item page err = %v", err)
 	}
 }
 

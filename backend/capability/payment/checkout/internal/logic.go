@@ -178,6 +178,28 @@ func sanitizeDetail(detail string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(detail, "|", "/"), "\n", " ")
 }
 
+// ValidateGatewayOrder refuses a provider answer that names a different
+// provider order than the one that was asked about, or that reports a status
+// the capability does not know. It is the query-path counterpart of the
+// callback evidence gate: the provider may only confirm or deny this order,
+// never redirect the accounting onto another one.
+func ValidateGatewayOrder(order api.PaymentOrder, settled api.PaymentOrder) error {
+	switch {
+	case settled.ProviderOrderID != "" && settled.ProviderOrderID != order.ProviderOrderID:
+		return Invalid("payment: provider answered for order %q while order %s is %q",
+			settled.ProviderOrderID, order.ID, order.ProviderOrderID)
+	case settled.Provider != "" && settled.Provider != order.Provider:
+		return Invalid("payment: provider answered as %q while order %s belongs to %q",
+			settled.Provider, order.ID, order.Provider)
+	}
+	switch settled.Status {
+	case "", StatusPending, StatusPaid, StatusClosed, StatusFailed:
+		return nil
+	default:
+		return Invalid("payment: provider reported unknown status %q for order %s", settled.Status, order.ID)
+	}
+}
+
 // Invalid classifies a caller mistake.
 func Invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", api.ErrInvalidRequest, fmt.Sprintf(format, args...))
@@ -193,6 +215,19 @@ func NotFound(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", api.ErrNotFound, fmt.Sprintf(format, args...))
 }
 
+// GatewayUnavailable classifies a provider call that could not be made or did
+// not answer. The order is left untouched: an unknown channel state is never
+// treated as "not paid".
+func GatewayUnavailable(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, api.ErrGatewayUnavailable) {
+		return err
+	}
+	return fmt.Errorf("%w: %v", api.ErrGatewayUnavailable, err)
+}
+
 // StoreError wraps a persistence failure in the capability's own sentinel.
 func StoreError(err error) error {
 	if err == nil {
@@ -201,6 +236,7 @@ func StoreError(err error) error {
 	for _, sentinel := range []error{
 		api.ErrStoreUnavailable, api.ErrInvalidRequest, api.ErrLimitExceeded,
 		api.ErrNotFound, api.ErrIllegalTransition, api.ErrSignatureInvalid,
+		api.ErrGatewayUnavailable,
 	} {
 		if errors.Is(err, sentinel) {
 			return err

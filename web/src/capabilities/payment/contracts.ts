@@ -2,21 +2,21 @@
  * payment 能力包对外合同（与后端 `capability/payment` HTTP 面逐条对齐）。
  *
  * 对齐口径（以后端源码为准，不凭想象改 wire）：
- * - 后端 payment surface（`capability/payment/surface/http/handler.go`）当前只挂两条路由：
- *   - `POST /billing/pay/notify`：provider 签名回调 webhook，会话无关，由网关回调投递，
+ * - 后端 payment surface（`capability/payment/surface/http/handler.go`）当前路由：
+ *   - `POST /payment/notify`：provider 签名回调 webhook，会话无关，由网关回调投递，
  *     浏览器 / admin 前端不调用它；
- *   - `GET /billing/recon/export?day=YYYY-MM-DD`：admin 鉴权的 T+1 对账 CSV 导出，
- *     响应体为 `text/csv; charset=utf-8` 字节流，不是 JSON。
+ *   - `GET /payment/admin/orders`：管理员分页订单列表；
+ *   - `GET /payment/admin/reconciliations`：对账批次列表；
+ *   - `GET /payment/admin/reconciliations/{run_id}/items`：单批次对账明细行；
+ *   - `GET /payment/admin/reconciliations/export?day=YYYY-MM-DD`：admin 鉴权的 T+1 对账
+ *     CSV 导出，响应体为 `text/csv; charset=utf-8` 字节流，不是 JSON。
+ * - 后端 handler 直接 `writeJSON` 编码 Go api struct（无 json tag），JSON key 是
+ *   Go 导出字段名 PascalCase（如 `Orders` / `Total` / `Page` / `PageSize` / `ID` / `UserID`）；
  * - 错误体为 `{"code":"payment.xxx","message":"..."}`（`writeError` / `writeClassified`）；
  * - 会话由 HttpOnly session cookie 维持，前端调用必须带 `credentials: 'include'`；
+ * - big.Int 金额字段按后端 `*big.Int` 序列化先例保留 `number | string` 兼容形状，
+ *   本包不做金额换算、不判权限、不造资源 URL；
  * - 本文件只放纯类型 + 错误分类常量，不含 IO / 浏览器 API。
- *
- * 后端缺口（不在本包自造端点，见包说明与最终报告）：
- * - 充值下单 `CreateOrder` 与订单 / 账本 / 兑换码列表在本切片没有浏览器消费的 HTTP 路由；
- *   admin `listPayments` / `listCreditOperations` / `listRedemptionCodes` 目前无真实后端读端点，
- *   对应端口在装配层沿用未接入回退，不伪造成功；
- * - `ReconcileReport` JSON 只在后端 `Reconcile` 用例内存在，未经任何 web 路由序列化，
- *   本包不镜像该 DTO；导出链路只回 CSV 字节。
  */
 
 // ---------------------------------------------------------------------------
@@ -29,7 +29,7 @@
  * | 后端 sentinel / 来源 | HTTP | wire code（handler 字面量或 errclass.Code） | kind |
  * | --- | --- | --- | --- |
  * | ErrInvalidRequest / ErrSignatureInvalid | 400 | payment.invalid_request / payment.body | invalid |
- * | 缺 day 参数 | 400 | payment.day | invalid |
+ * | 缺 day 参数 / 分页参数非整数 | 400 | payment.day / payment.query | invalid |
  * | 未认证 | 401 | payment.unauthenticated | unauthenticated |
  * | 越权 / 非 admin | 403 | payment.forbidden | forbidden |
  * | 未知路由 | 404 | payment.route | route |
@@ -60,4 +60,106 @@ export interface PaymentError {
   /** 后端原始 wire code（如 `payment.forbidden`）；网络失败时为空串。 */
   code: string
   message: string
+}
+
+// ---------------------------------------------------------------------------
+// 管理员读面 DTO（wire 形状，字段名与后端 api struct 导出字段逐字一致）
+// ---------------------------------------------------------------------------
+
+/**
+ * 一条充值订单（后端 `api.PaymentOrder`）。
+ * 金额保持后端字段语义：`AmountCents` / `PaidCents` 为分；`CreditedMicrocredits`
+ * 为后端 big.Int（微积分），前端不在此换算。
+ */
+export interface PaymentOrder {
+  ID: string
+  UserID: string
+  ProductID: string
+  Provider: string
+  ProviderOrderID: string
+  TradeNo: string
+  AmountCents: number
+  PaidCents: number
+  Currency: string
+  Status: string
+  CreditedMicrocredits: number | string
+  StockReserved: boolean
+  IdempotencyKey: string
+  PayURL: string
+  CreatedAt: string
+  UpdatedAt: string
+  PaidAt: string
+  CreditedAt: string
+}
+
+/** 订单列表查询参数（wire query key 为 snake_case；空值由适配器省略）。 */
+export interface OrderQuery {
+  status?: string
+  keyword?: string
+  provider?: string
+  time_field?: 'created' | 'paid' | 'credited'
+  from?: string
+  to?: string
+  page?: number
+  page_size?: number
+}
+
+/** 一页充值订单（后端 `api.OrderPage`）。 */
+export interface OrderPage {
+  Orders: PaymentOrder[] | null
+  Total: number
+  Page: number
+  PageSize: number
+}
+
+/** 一条对账批次头（后端 `api.ReconciliationRun`）。 */
+export interface ReconciliationRun {
+  ID: string
+  Day: string
+  Status: string
+  Checked: number
+  Mismatched: number
+  CreatedAt: string
+}
+
+/** 对账批次列表查询参数。 */
+export interface ReconciliationQuery {
+  status?: string
+  from?: string
+  to?: string
+  page?: number
+  page_size?: number
+}
+
+/** 一页对账批次（后端 `api.ReconciliationPage`）。 */
+export interface ReconciliationPage {
+  Runs: ReconciliationRun[] | null
+  Total: number
+  Page: number
+  PageSize: number
+}
+
+/** 一条对账明细行（后端 `api.ReconciliationItem`）。 */
+export interface ReconciliationItem {
+  ID: string
+  RunID: string
+  PaymentOrderID: string
+  Kind: string
+  Detail: string
+  CreatedAt: string
+}
+
+/** 单批次对账明细查询参数；`RunID` 由路径段携带。 */
+export interface ReconciliationItemQuery {
+  result?: string
+  page?: number
+  page_size?: number
+}
+
+/** 一页对账明细（后端 `api.ReconciliationItemPage`）。 */
+export interface ReconciliationItemPage {
+  Items: ReconciliationItem[] | null
+  Total: number
+  Page: number
+  PageSize: number
 }

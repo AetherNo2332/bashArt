@@ -2,39 +2,73 @@ import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import type { AdminConfigData } from '../hooks/use-admin-data'
+import { useAdminAction } from '../hooks/use-admin-action'
+import { actionDisabled } from '../model/action'
+import type { AdminPorts } from '../model/ports'
 import type { AdminConfig, AdminRow } from '../model/types'
 import { EmptyState } from './controls/empty-state'
+import { Notice } from './controls/notice'
 import { StatusBadge } from './controls/status-badge'
+import { ExportReconciliationDialog } from './export-reconciliation-dialog'
 
 /**
  * 声明驱动的配置列表：列定义 / 动作从注册表声明派生。
- * 未接入时渲染统一空态；动作按声明禁用，不调用写端口。
+ * 未接入时渲染统一空态；动作按声明禁用，只有声明了 `intent` 且可用的动作才绑定执行，
+ * 执行逻辑全部走 `use-admin-action`（视图不发 IO、不碰下载 API）。
  */
 
 function cellValue(row: AdminRow, columnKey: string): AdminRow[string] {
   return row[columnKey] ?? null
 }
 
-export function ConfigList(props: { config: AdminConfig; data: AdminConfigData }) {
+export function ConfigList(props: {
+  config: AdminConfig
+  data: AdminConfigData
+  ports: AdminPorts
+  now?: () => number
+}) {
   const t = useT()
   const columns = props.config.columns ?? []
   const rows = props.data.rows
   const unavailable = props.data.status === 'unavailable'
+  const actionApi = useAdminAction(props.ports, { now: props.now })
 
-  const actions = (props.config.actions ?? []).map((action) => (
-    <Button
-      key={action.key}
-      variant={action.variant ?? 'outline'}
-      size="sm"
-      disabled={action.disabled ?? unavailable}
-    >
-      {t(action.labelKey as MessageKey)}
-    </Button>
-  ))
+  const actions = (props.config.actions ?? []).map((action) => {
+    const disabled = actionDisabled(action, unavailable)
+    const intent = action.intent
+    return (
+      <Button
+        key={action.key}
+        variant={action.variant ?? 'outline'}
+        size="sm"
+        disabled={disabled}
+        onClick={
+          intent !== undefined && !disabled ? () => actionApi.triggerAction(action) : undefined
+        }
+      >
+        {t(action.labelKey as MessageKey)}
+      </Button>
+    )
+  })
 
   return (
     <div className="flex flex-col gap-3">
       {actions.length > 0 ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+
+      {actionApi.notice ? (
+        <Notice tone={actionApi.notice.tone}>{t(actionApi.notice.messageKey)}</Notice>
+      ) : null}
+
+      {actionApi.dialog ? (
+        <ExportReconciliationDialog
+          day={actionApi.dialog.day}
+          dayError={actionApi.dialog.dayError}
+          submitting={actionApi.dialog.submitting}
+          onDayChange={actionApi.setDialogDay}
+          onConfirm={actionApi.confirmDialog}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
 
       {rows.length === 0 ? (
         <EmptyState

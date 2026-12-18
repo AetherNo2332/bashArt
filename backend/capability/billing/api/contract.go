@@ -73,6 +73,23 @@ const BillingReviewStaleAfter = 15 * time.Minute
 // Thresholds and are overridable per capability.
 const AutoRefundRunningCutoff = 40 * time.Minute
 
+// Administrator read pagination: page is 1-based, a zero value takes the
+// default, and an explicit page_size above MaxPageSize is ErrInvalidRequest.
+const (
+	DefaultPageSize = 30
+	MaxPageSize     = 100
+)
+
+// Derived redeem status vocabulary. A batch is "redeemed" when its redeemed
+// code count equals its total count, "active" otherwise; a code is "redeemed"
+// when a user has claimed it, "unredeemed" otherwise.
+const (
+	RedeemBatchActive    = "active"
+	RedeemBatchRedeemed  = "redeemed"
+	RedeemCodeRedeemed   = "redeemed"
+	RedeemCodeUnredeemed = "unredeemed"
+)
+
 // Quoter is the only pricing implementation in the repository. Business
 // domains ask it for a quote and persist the returned breakdown; they never
 // recompute prices themselves. One entry prices token (text/video), fixed (all
@@ -198,6 +215,95 @@ type Wallet interface {
 	Redeem(ctx context.Context, userID, code, clientIP string) (Account, error)
 	CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits big.Int, count int, note string) (RedeemBatch, error)
 	AdminGrant(ctx context.Context, actorUserID, userID string, amountMicrocredits big.Int, memo string) (Account, error)
+}
+
+// AdminRead is the administrator read contract of billing: cross-user ledger
+// movements, redeem batches and the single codes of one batch. It is read-only
+// and carries no write axis.
+type AdminRead interface {
+	// AdminLedger pages ledger entries across every user, newest first by
+	// created_at then id. EntryType "income" is the same credit-in aggregate as
+	// Wallet.Ledger; From/To are inclusive YYYY-MM-DD created_at day bounds.
+	AdminLedger(ctx context.Context, query LedgerQuery) (LedgerPage, error)
+	// ListRedeemBatches pages redeem batches newest first; Status filters on
+	// the derived batch status ("active" | "redeemed", empty means all).
+	ListRedeemBatches(ctx context.Context, query RedeemBatchQuery) (RedeemBatchPage, error)
+	// ListRedeemCodes pages the codes of one batch newest first; Status filters
+	// on the derived code status ("redeemed" | "unredeemed", empty means all).
+	// An unknown batchID yields an empty page, never fabricated rows.
+	ListRedeemCodes(ctx context.Context, batchID string, query RedeemCodeQuery) (RedeemCodePage, error)
+}
+
+// LedgerQuery is the administrator cross-user ledger query.
+type LedgerQuery struct {
+	UserID    string
+	EntryType string
+	From      string
+	To        string
+	Page      int
+	PageSize  int
+}
+
+// LedgerFilter is the normalized cross-user ledger filter the records
+// subpackage hands to the persistence port: EntryTypes nil means every type;
+// FromDay/ToDay are inclusive YYYY-MM-DD business-day bounds on created_at
+// (empty means unbounded).
+type LedgerFilter struct {
+	UserID     string
+	EntryTypes []string
+	FromDay    string
+	ToDay      string
+}
+
+// LedgerPage is one page of the administrator ledger read.
+type LedgerPage struct {
+	Entries  []LedgerEntry
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// RedeemBatchQuery is the administrator redeem batch list query.
+type RedeemBatchQuery struct {
+	Status   string
+	Page     int
+	PageSize int
+}
+
+// RedeemBatchPage is one page of redeem batches.
+type RedeemBatchPage struct {
+	Batches  []RedeemBatch
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// RedeemCodeQuery is the administrator single-code list query of one batch.
+type RedeemCodeQuery struct {
+	Status   string
+	Page     int
+	PageSize int
+}
+
+// RedeemCode is one redeem code as the administrator read returns it. Status
+// is derived: "redeemed" once a user claimed it, "unredeemed" otherwise.
+type RedeemCode struct {
+	ID                 string
+	BatchID            string
+	Code               string
+	AmountMicrocredits big.Int
+	Status             string
+	RedeemedBy         string
+	RedeemedAt         time.Time
+	CreatedAt          time.Time
+}
+
+// RedeemCodePage is one page of redeem codes.
+type RedeemCodePage struct {
+	Codes    []RedeemCode
+	Total    int64
+	Page     int
+	PageSize int
 }
 
 // CommissionCreditRequest is one affiliate commission credit submitted through
@@ -543,15 +649,21 @@ type WalletCommand struct {
 	Then func(tx.Tx) error
 }
 
-// RedeemBatch is one generated batch of redeem codes.
+// RedeemBatch is one generated batch of redeem codes. On the administrator
+// list read RedeemedCount and Status are filled from the codes table (Status
+// is derived: "redeemed" when RedeemedCount equals Count, "active" otherwise;
+// Codes stays empty there). On creation Codes carries the generated codes and
+// Status is "active".
 type RedeemBatch struct {
-	ID           string
-	CreatedBy    string
-	Count        int
-	Microcredits big.Int
-	Note         string
-	CreatedAt    time.Time
-	Codes        []string
+	ID            string
+	CreatedBy     string
+	Count         int
+	RedeemedCount int
+	Status        string
+	Microcredits  big.Int
+	Note          string
+	CreatedAt     time.Time
+	Codes         []string
 }
 
 // Incident is injected evidence about the work an order paid for. Billing owns

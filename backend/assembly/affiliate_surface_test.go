@@ -218,6 +218,13 @@ func (affiliateTestGateway) Settlements(context.Context, string) ([]paymentapi.P
 	return nil, nil
 }
 
+// Query answers "the provider does not know this order": this scripted gateway
+// only exercises the callback path, and an unknown order is the documented
+// no-op answer rather than an invented status.
+func (affiliateTestGateway) Query(context.Context, paymentapi.PaymentOrder) (paymentapi.PaymentOrder, error) {
+	return paymentapi.PaymentOrder{}, nil
+}
+
 // TestAffiliate_PaymentCommissionEndToEnd proves the cross-capability seam on a
 // real migrated SQLite file: paid callback -> payment checkout -> billing
 // top-up credit -> injected commission adapter -> affiliate commission record
@@ -289,6 +296,7 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 		Patrol:      ps,
 		Creditor:    affiliateCreditorAdapter{billing: billingMod},
 		Commissions: commission,
+		Audit:       noopBillingAuditSink{},
 		Now:         clock,
 		NewID:       newID,
 		Provider:    "testpay",

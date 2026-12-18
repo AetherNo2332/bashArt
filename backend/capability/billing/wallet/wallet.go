@@ -75,6 +75,13 @@ func New(deps Deps) (*T, error) {
 	return &T{ledger: deps.Ledger, shop: deps.Shop, now: deps.Now, newID: deps.NewID}, nil
 }
 
+// ResolveEntryFilter exposes the wallet's single ledger filter vocabulary to
+// the sibling records read through the facade edge: the administrator ledger
+// resolves its entry_type with this exact rule instead of a second list.
+func ResolveEntryFilter(entryType string) []string {
+	return internal.ResolveFilter(entryType)
+}
+
 // Account returns one balance snapshot.
 func (t *T) Account(ctx context.Context, userID string) (api.Account, error) {
 	if err := internal.ValidateUserID(userID); err != nil {
@@ -275,6 +282,7 @@ func (t *T) batch(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 		ID:           batchID,
 		CreatedBy:    cmd.ActorUserID,
 		Count:        cmd.Count,
+		Status:       api.RedeemBatchActive,
 		Microcredits: cmd.Microcredits,
 		Note:         cmd.Note,
 		CreatedAt:    t.now().UTC(),

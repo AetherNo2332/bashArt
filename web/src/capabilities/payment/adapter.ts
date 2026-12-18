@@ -2,7 +2,7 @@
  * payment 能力包真实 HTTP 适配器。
  *
  * 职责边界：
- * - 调后端 `/billing/recon/export` 端点，做 wire 响应 ↔ 端口类型、错误分类翻译；
+ * - 调后端 `/payment/admin/*` 端点，做 wire 响应 ↔ 端口类型、错误分类翻译；
  * - 不在包内重写后端业务规则：不判权限、不算金额、不造资源 URL、不做幂等键、
  *   不复制后端对账 / 回调规则；
  * - 会话 Cookie 由 HttpOnly 头维持，所有请求 `credentials: 'include'`；
@@ -12,9 +12,18 @@
  * 不前端自造不存在的端点或假成功。
  */
 
-import { HttpError, type FetchLike } from '@/foundation/http'
-import type { PaymentError, PaymentErrorCode } from './contracts'
-import type { PaymentReconciliationPort } from './ports'
+import { HttpError, requestJson, type FetchLike } from '@/foundation/http'
+import type {
+  OrderPage,
+  OrderQuery,
+  PaymentError,
+  PaymentErrorCode,
+  ReconciliationItemPage,
+  ReconciliationItemQuery,
+  ReconciliationPage,
+  ReconciliationQuery,
+} from './contracts'
+import type { PaymentAdminReadPort, PaymentReconciliationPort } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
 export interface PaymentAdapterDeps {
@@ -22,8 +31,8 @@ export interface PaymentAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器当前只实现对账导出轴；app 可按需取该轴注入。 */
-export interface PaymentAdapter extends PaymentReconciliationPort {}
+/** 适配器聚合对账导出轴与管理员读轴；app 可按需取其中任一轴注入。 */
+export interface PaymentAdapter extends PaymentReconciliationPort, PaymentAdminReadPort {}
 
 function joinUrl(baseUrl: string, path: string): string {
   const base = baseUrl.replace(/\/$/, '')
@@ -51,6 +60,7 @@ function classify(code: string, status: number, message: string): PaymentError {
     case 'payment.invalid_request':
     case 'payment.body':
     case 'payment.day':
+    case 'payment.query':
       kind = 'invalid'
       break
     case 'payment.unauthenticated':
@@ -137,17 +147,30 @@ function normalize(err: unknown): PaymentError {
   return { kind: 'network', status: 0, code: '', message }
 }
 
+/** 把可选查询对象编码为 URLSearchParams；空值 / 未定义 / 空串省略不下发。 */
+function buildParams(query: object): URLSearchParams {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null || value === '') continue
+    params.set(key, String(value))
+  }
+  return params
+}
+
+function suffix(query: object): string {
+  const params = buildParams(query)
+  return params.size > 0 ? `?${params.toString()}` : ''
+}
+
 export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
   const fetchImpl = deps.fetchImpl
   const baseUrl = deps.baseUrl ?? ''
 
   async function exportCsv(day: string, signal?: AbortSignal): Promise<Blob> {
-    const query = new URLSearchParams({ day }).toString()
-    const response = await fetchImpl(joinUrl(baseUrl, `/billing/recon/export?${query}`), {
-      method: 'GET',
-      credentials: 'include',
-      signal,
-    })
+    const response = await fetchImpl(
+      joinUrl(baseUrl, `/payment/admin/reconciliations/export?day=${encodeURIComponent(day)}`),
+      { method: 'GET', credentials: 'include', signal },
+    )
     if (!response.ok) {
       const text = await response.text()
       const { code, message } = readErrorBody(response.status, text)
@@ -157,12 +180,47 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     return new Blob([bytes], { type: 'text/csv; charset=utf-8' })
   }
 
-  const adapter: PaymentAdapter = {
-    exportCsv: (day, signal) =>
-      exportCsv(day, signal).catch((err) => {
-        throw normalize(err)
-      }),
+  async function listOrders(query: OrderQuery = {}, signal?: AbortSignal): Promise<OrderPage> {
+    return requestJson<OrderPage>(
+      joinUrl(baseUrl, `/payment/admin/orders${suffix(query)}`),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
   }
 
-  return adapter
+  async function listReconciliations(
+    query: ReconciliationQuery = {},
+    signal?: AbortSignal,
+  ): Promise<ReconciliationPage> {
+    return requestJson<ReconciliationPage>(
+      joinUrl(baseUrl, `/payment/admin/reconciliations${suffix(query)}`),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+  }
+
+  async function listReconciliationItems(
+    runId: string,
+    query: ReconciliationItemQuery = {},
+    signal?: AbortSignal,
+  ): Promise<ReconciliationItemPage> {
+    return requestJson<ReconciliationItemPage>(
+      joinUrl(baseUrl, `/payment/admin/reconciliations/${encodeURIComponent(runId)}/items${suffix(query)}`),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+  }
+
+  const run = <T>(fn: () => Promise<T>): Promise<T> =>
+    fn().catch((err) => {
+      throw normalize(err)
+    })
+
+  return {
+    exportCsv: (day, signal) => run(() => exportCsv(day, signal)),
+    listOrders: (query, signal) => run(() => listOrders(query, signal)),
+    listReconciliations: (query, signal) => run(() => listReconciliations(query, signal)),
+    listReconciliationItems: (runId, query, signal) =>
+      run(() => listReconciliationItems(runId, query, signal)),
+  }
 }

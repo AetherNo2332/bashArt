@@ -45,7 +45,7 @@ export function FloatingNodePanel(props: {
 
   return (
     <NodePanelOverlay
-      nodeId={nodeId}
+      node={node}
       anchor={anchor}
       viewportSize={viewportSize}
       onClose={onClose}

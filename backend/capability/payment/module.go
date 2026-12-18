@@ -10,16 +10,29 @@ import (
 
 	"bashart/backend/capability/payment/api"
 	"bashart/backend/capability/payment/checkout"
+	records "bashart/backend/capability/payment/records"
 )
 
-// Module is the payment aggregate. It implements api.Pay and api.Maintenance; the
-// read seam is the Payments port the maintenance close and retry loop use.
+// Module is the payment aggregate. It implements api.Pay, api.Maintenance,
+// api.AdminRead and api.AdminWrite; the write/accounting path (including the
+// audited administrator writes) is the checkout facade, the administrator read
+// path is the records facade.
 type Module struct {
 	checkout *checkout.T
+	records  *records.T
 }
 
+// Compile-time alignment: the module root is the single implementation of the
+// public contracts.
+var (
+	_ api.Pay         = (*Module)(nil)
+	_ api.Maintenance = (*Module)(nil)
+	_ api.AdminRead   = (*Module)(nil)
+	_ api.AdminWrite  = (*Module)(nil)
+)
+
 // New is the only constructor of the payment capability. It wires the api.Deps
-// ports onto the checkout facade's local narrow interfaces.
+// ports onto the checkout and records facades' local narrow interfaces.
 func New(deps api.Deps) (*Module, error) {
 	t, err := checkout.New(checkout.Deps{
 		Payments:    deps.Payments,
@@ -28,6 +41,7 @@ func New(deps api.Deps) (*Module, error) {
 		Patrol:      deps.Patrol,
 		Creditor:    deps.Creditor,
 		Commissions: deps.Commissions,
+		Audit:       deps.Audit,
 		Now:         deps.Now,
 		NewID:       deps.NewID,
 		Provider:    deps.Provider,
@@ -35,7 +49,11 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Module{checkout: t}, nil
+	reads, err := records.New(records.Deps{Queries: deps.Payments})
+	if err != nil {
+		return nil, err
+	}
+	return &Module{checkout: t, records: reads}, nil
 }
 
 // CreateOrder starts one top-up checkout.
@@ -76,4 +94,35 @@ func (m *Module) RetryPaymentNotifications(ctx context.Context, now time.Time, l
 // window and returns their reserved stock. It returns the number closed.
 func (m *Module) CloseExpiredOrders(ctx context.Context, now time.Time, limit int) (int, error) {
 	return m.checkout.CloseExpiredOrders(ctx, now, limit)
+}
+
+// ListOrders returns one page of payment orders for the administrator read.
+func (m *Module) ListOrders(ctx context.Context, query api.OrderQuery) (api.OrderPage, error) {
+	return m.records.ListOrders(ctx, query)
+}
+
+// ListReconciliations returns one page of reconciliation runs.
+func (m *Module) ListReconciliations(ctx context.Context, query api.ReconciliationQuery) (api.ReconciliationPage, error) {
+	return m.records.ListReconciliations(ctx, query)
+}
+
+// ListReconciliationItems returns one page of the item rows of one run.
+func (m *Module) ListReconciliationItems(ctx context.Context, query api.ReconciliationItemQuery) (api.ReconciliationItemPage, error) {
+	return m.records.ListReconciliationItems(ctx, query)
+}
+
+// RunReconciliation is the audited administrator reconciliation of one day.
+func (m *Module) RunReconciliation(ctx context.Context, actorUserID, day string) (api.ReconcileReport, error) {
+	return m.checkout.AdminRunReconciliation(ctx, actorUserID, day)
+}
+
+// QueryOrder asks the provider for one order's current state and applies the
+// callback rules to what it reports.
+func (m *Module) QueryOrder(ctx context.Context, actorUserID, orderID string) (api.PaymentOrder, error) {
+	return m.checkout.AdminQueryOrder(ctx, actorUserID, orderID)
+}
+
+// CloseOrder closes one unpaid order after confirming its channel state.
+func (m *Module) CloseOrder(ctx context.Context, actorUserID, orderID string) (api.PaymentOrder, error) {
+	return m.checkout.AdminCloseOrder(ctx, actorUserID, orderID)
 }

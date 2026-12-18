@@ -33,6 +33,8 @@ export function NodeFieldForm(props: {
   fields: readonly FieldDeclaration[]
   /** 面板实测宽度：仅用于 Markdown 编辑区分栏降级；未测量时按宽栏处理。 */
   panelWidth?: number
+  /** 长文本呈现：`composer` = 老文本 composer 的无标签提示词输入区；默认沿用声明控件。 */
+  longtextVariant?: 'default' | 'composer'
   onCommitField(nodeId: string, path: string, value: FieldValue): void
 }): ReactElement | null {
   if (props.fields.length === 0) return null
@@ -46,6 +48,7 @@ export function NodeFieldForm(props: {
           nodeType={props.nodeType}
           field={field}
           panelWidth={props.panelWidth}
+          longtextVariant={props.longtextVariant}
           onCommitField={props.onCommitField}
         />
       ))}
@@ -58,6 +61,7 @@ interface FieldProps {
   nodeType: NodeType
   field: FieldDeclaration
   panelWidth?: number
+  longtextVariant?: 'default' | 'composer'
   onCommitField(nodeId: string, path: string, value: FieldValue): void
 }
 
@@ -121,6 +125,8 @@ function TextField(props: FieldProps) {
 }
 
 function LongTextField(props: FieldProps) {
+  if (props.longtextVariant === 'composer') return <ComposerLongTextField {...props} />
+
   // 可编辑内容类型（注册表 `editableContent`）的长文本走 Markdown 源码/预览编辑区；
   // 其余长文本仍是普通多行输入。派生自注册表 + control，不看字段名。
   const markdown = descriptorFor(props.nodeType)?.editableContent === true
@@ -135,13 +141,17 @@ function LongTextField(props: FieldProps) {
     )
   }
 
-  const { nodeId, field } = props
+  return <PlainLongTextField {...props} />
+}
+
+function PlainLongTextField(props: FieldProps) {
+  const { nodeId, field, onCommitField } = props
   const value = useCanvasStore((state) => selectFieldValue(state, nodeId, field.key))
   const text = typeof value === 'string' ? value : ''
 
   const commit = () => {
     const draft = readDraft(nodeId, field.key)
-    if (draft !== undefined) props.onCommitField(nodeId, field.key, draft)
+    if (draft !== undefined) onCommitField(nodeId, field.key, draft)
   }
 
   return (
@@ -154,6 +164,33 @@ function LongTextField(props: FieldProps) {
         onBlur={commit}
       />
     </label>
+  )
+}
+
+/**
+ * 老文本 composer 的提示词输入区：无字段标签、透明底、大留白、占位「请输入你想要生成的文本内容」。
+ * 仍是同一条声明字段 + 草稿 → `onCommitField` 通道，不新增字段 / 提交路径。
+ */
+function ComposerLongTextField(props: FieldProps) {
+  const t = useT()
+  const { nodeId, field, onCommitField } = props
+  const value = useCanvasStore((state) => selectFieldValue(state, nodeId, field.key))
+  const text = typeof value === 'string' ? value : ''
+
+  const commit = () => {
+    const draft = readDraft(nodeId, field.key)
+    if (draft !== undefined) onCommitField(nodeId, field.key, draft)
+  }
+
+  return (
+    <textarea
+      className="min-h-[var(--composer-editor-min-h)] max-h-[var(--composer-editor-max-h)] w-full resize-none overflow-y-auto border-none bg-transparent p-1 text-body leading-[var(--lh-body)] text-fg outline-none placeholder:text-faint"
+      placeholder={t('canvas.nodePanel.text.promptPlaceholder')}
+      aria-label={t('canvas.nodePanel.text.promptLabel')}
+      value={text}
+      onChange={(event) => writeDraft(nodeId, field.key, event.target.value)}
+      onBlur={commit}
+    />
   )
 }
 

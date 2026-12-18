@@ -25,6 +25,13 @@ const MaxNotifyBodyBytes = 1 << 20
 // MaxExportRows is the reconciliation export cap.
 const MaxExportRows = 10000
 
+// Admin list pagination bounds. A zero page or page_size takes the default;
+// a negative value or a page_size above MaxPageSize is ErrInvalidRequest.
+const (
+	DefaultPageSize = 30
+	MaxPageSize     = 100
+)
+
 // Pay owns the top-up checkout, the provider callback and the T+1
 // reconciliation report. It is the contract the module root implements; a use
 // case never reaches a payment subpackage directly.
@@ -39,6 +46,128 @@ type Pay interface {
 	// ExportCSV renders the reconciliation rows as CSV: formula-injection safe
 	// and bounded by MaxExportRows.
 	ExportCSV(ctx context.Context, day string) ([]byte, error)
+}
+
+// AdminRead is the administrator read model of the payment capability: the
+// paginated order list, the reconciliation run list and the item rows of one
+// run. It is a separate capability axis from Pay (which owns the write and
+// callback path); the module root implements both.
+type AdminRead interface {
+	ListOrders(ctx context.Context, query OrderQuery) (OrderPage, error)
+	ListReconciliations(ctx context.Context, query ReconciliationQuery) (ReconciliationPage, error)
+	ListReconciliationItems(ctx context.Context, query ReconciliationItemQuery) (ReconciliationItemPage, error)
+}
+
+// AdminWrite is the administrator write axis of the payment capability: run the
+// reconciliation of one day by hand, ask the provider for the current state of
+// one order, and close one unpaid order. It is a separate axis from AdminRead
+// (paged control plane) and from Pay (trusted in-process checkout/callback
+// path): every method takes the live administrator actor resolved by the
+// surface, re-validates it, reuses the one set of checkout rules (evidence
+// gate, once-only credit, the pending -> paid/closed state machine, stock
+// release) and records a governance audit entry for every state change. A
+// method that changes nothing (an already terminal order, a provider still
+// reporting pending, an unknown provider order) writes no audit entry. No
+// client-supplied idempotency key exists: the actions are idempotent by
+// construction (day-keyed upsert, payment:<orderID> ledger key, conditional
+// status update).
+type AdminWrite interface {
+	// RunReconciliation compares one day of provider settlements against the
+	// stored orders and replaces the day's stored run. It applies the same
+	// classification and MaxExportRows bound as Pay.Reconcile; the actor is
+	// audited in the same transaction as the run header and its items.
+	RunReconciliation(ctx context.Context, actorUserID, day string) (ReconcileReport, error)
+	// QueryOrder asks the provider for the current state of one order and
+	// applies the same evidence, credit and close rules as the callback. A
+	// terminal order is returned unchanged without asking the provider. A
+	// provider that is not wired, or a transport failure, fails closed with
+	// ErrGatewayUnavailable and leaves the order pending.
+	QueryOrder(ctx context.Context, actorUserID, orderID string) (PaymentOrder, error)
+	// CloseOrder queries the provider first: paid evidence credits the order,
+	// closed evidence closes it, explicit "not paid / unknown to the provider"
+	// closes it locally and releases its stock, and an unavailable provider
+	// refuses the close (fail-closed) instead of dropping a payment. A terminal
+	// order is returned unchanged.
+	CloseOrder(ctx context.Context, actorUserID, orderID string) (PaymentOrder, error)
+}
+
+// OrderQuery filters the administrator payment orders list. Status and
+// Provider are exact matches; Keyword is a substring match on id, trade_no,
+// provider_order_id or user_id; TimeField selects the timestamp range column
+// ("created" | "paid" | "credited", empty means "created"); From and To are
+// inclusive YYYY-MM-DD business-day bounds.
+type OrderQuery struct {
+	Status    string
+	Keyword   string
+	Provider  string
+	TimeField string
+	From      string
+	To        string
+	Page      int
+	PageSize  int
+}
+
+// OrderPage is one page of payment orders.
+type OrderPage struct {
+	Orders   []PaymentOrder
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// ReconciliationQuery filters the reconciliation runs list. Status is an exact
+// match; From and To are inclusive YYYY-MM-DD bounds on the run day.
+type ReconciliationQuery struct {
+	Status   string
+	From     string
+	To       string
+	Page     int
+	PageSize int
+}
+
+// ReconciliationRun is one stored reconciliation run header.
+type ReconciliationRun struct {
+	ID         string
+	Day        string
+	Status     string
+	Checked    int64
+	Mismatched int64
+	CreatedAt  time.Time
+}
+
+// ReconciliationPage is one page of reconciliation runs.
+type ReconciliationPage struct {
+	Runs     []ReconciliationRun
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// ReconciliationItem is one stored reconciliation item row.
+type ReconciliationItem struct {
+	ID             string
+	RunID          string
+	PaymentOrderID string
+	Kind           string
+	Detail         string
+	CreatedAt      time.Time
+}
+
+// ReconciliationItemQuery filters the item rows of one run. RunID is required;
+// Result is an exact kind filter (empty means every kind).
+type ReconciliationItemQuery struct {
+	RunID    string
+	Result   string
+	Page     int
+	PageSize int
+}
+
+// ReconciliationItemPage is one page of reconciliation items.
+type ReconciliationItemPage struct {
+	Items    []ReconciliationItem
+	Total    int64
+	Page     int
+	PageSize int
 }
 
 // Maintenance is the narrow operational surface the scheduler reaches. The
@@ -77,6 +206,13 @@ type PaymentOrder struct {
 	PayURL               string
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+	// PaidAt is when the order reached the paid state. Zero on rows written
+	// before the column existed; the reconciliation PaidOn selector falls back
+	// to UpdatedAt for those rows.
+	PaidAt time.Time
+	// CreditedAt is when the top-up credit landed in the ledger. It stays zero
+	// for a paid product that carries no credits.
+	CreditedAt time.Time
 }
 
 // Product is one top-up product. Kind is "credits" (empty means credits for

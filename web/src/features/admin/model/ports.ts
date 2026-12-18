@@ -59,9 +59,11 @@ export interface AdminPorts {
   listRedemptionCodes(): Promise<AdminListPage<AdminRow> | null>
 /** 推广佣金列表（capabilities/affiliate 后台佣金读轴）。 */
   listAffiliateCommissions(): Promise<AdminListPage<AdminRow> | null>
+  /** payment 对账批次列表（capabilities/payment 管理员读轴）。 */
+  listPaymentReconciliations(): Promise<AdminListPage<AdminRow> | null>
   /**
-   * 导出指定业务日（`YYYY-MM-DD`）的 payment 对账 CSV。后端在本切片只提供对账
-   * 导出这一条读链路；缺端点 / 未接入时返回 null，不伪造成功回执。
+   * 导出指定业务日（`YYYY-MM-DD`）的 payment 对账 CSV。未接通 / 分类化失败时
+   * 返回 null（不伪造成功回执）；能力包端口失败抛分类错误，由装配层归一为 null。
    */
   exportPaymentReconciliationCsv(day: string, signal?: AbortSignal): Promise<Blob | null>
 

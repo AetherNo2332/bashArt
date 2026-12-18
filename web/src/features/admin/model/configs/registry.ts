@@ -35,6 +35,9 @@ const COL_CODE: ConfigColumn = { key: 'code', labelKey: 'admin.column.code' }
 const COL_SIZE: ConfigColumn = { key: 'size', labelKey: 'admin.column.size' }
 const COL_ID: ConfigColumn = { key: 'id', labelKey: 'admin.column.id' }
 const COL_LOCATION: ConfigColumn = { key: 'storageLocation', labelKey: 'admin.column.location' }
+const COL_DAY: ConfigColumn = { key: 'day', labelKey: 'admin.column.day' }
+const COL_CHECKED: ConfigColumn = { key: 'checked', labelKey: 'admin.column.checked' }
+const COL_MISMATCHED: ConfigColumn = { key: 'mismatched', labelKey: 'admin.column.mismatched' }
 
 // ── 表单字段定义 ────────────────────────────────────────────────────────────
 
@@ -281,6 +284,26 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gapLabelKey: 'admin.gap.B-06',
     port: 'listPayments',
     columns: [COL_ORDER, COL_USER, COL_AMOUNT, COL_STATUS, COL_TIME],
+    actions: [
+      {
+        key: 'exportReconciliation',
+        labelKey: 'admin.action.exportReconciliation',
+        variant: 'outline',
+        intent: 'exportPaymentReconciliation',
+      },
+    ],
+  },
+  {
+    id: 'payment-reconciliations',
+    group: 'C',
+    route: '/admin/payment-reconciliations',
+    titleKey: 'admin.config.payment-reconciliations.title',
+    descriptionKey: 'admin.config.payment-reconciliations.description',
+    kind: 'list',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'listPaymentReconciliations',
+    columns: [COL_DAY, COL_CHECKED, COL_MISMATCHED, COL_STATUS, COL_TIME],
   },
   {
     id: 'credit-operations',

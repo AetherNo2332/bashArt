@@ -9,12 +9,15 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"bashart/backend/capability/payment/api"
 	"bashart/backend/capability/payment/checkout/internal"
+	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/tx"
 )
 
 // payments is the payment_orders and notification-inbox persistence seam the
@@ -22,7 +25,9 @@ import (
 type payments interface {
 	Create(ctx context.Context, order api.PaymentOrder) (api.PaymentOrder, bool, error)
 	Find(ctx context.Context, provider, providerOrderID string) (api.PaymentOrder, error)
+	FindByID(ctx context.Context, orderID string) (api.PaymentOrder, error)
 	Advance(ctx context.Context, order api.PaymentOrder, expectedStatus string) (api.PaymentOrder, error)
+	AdvanceThen(ctx context.Context, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error)
 	PaidOn(ctx context.Context, day string) ([]api.PaymentOrder, error)
 	Expired(ctx context.Context, before time.Time, limit int) ([]api.PaymentOrder, error)
 	NotificationAttempts(ctx context.Context, provider, eventID string) (int, error)
@@ -37,18 +42,20 @@ type shop interface {
 }
 
 // gateway is the payment provider ABI seam (signature verification, checkout
-// creation, settlement pulls). The concrete adapter owns transport and retry;
-// this capability owns the accounting.
+// creation, settlement pulls, single-order query). The concrete adapter owns
+// transport and retry; this capability owns the accounting.
 type gateway interface {
 	Open(ctx context.Context, order api.PaymentOrder) (providerOrderID, payURL string, err error)
 	Parse(ctx context.Context, notification api.Notification) (api.Notification, error)
 	Settlements(ctx context.Context, day string) ([]api.PaymentOrder, error)
+	Query(ctx context.Context, order api.PaymentOrder) (api.PaymentOrder, error)
 }
 
 // patrol answers the per-user in-flight count and records the reconciliation.
 type patrol interface {
 	ActivePayments(ctx context.Context, userID string) (int64, error)
 	RecordReconciliation(ctx context.Context, report api.ReconcileReport) error
+	RecordReconciliationThen(ctx context.Context, report api.ReconcileReport, then func(tx.Tx) error) error
 }
 
 // creditor is the idempotent ledger landing point owned by billing.
@@ -62,8 +69,8 @@ type commissions interface {
 }
 
 // Deps is the checkout facade's dependency statement: six narrow ports plus
-// the injected pure functions and provider name. There is no option bag and no
-// post-construction injection.
+// the governance audit sink and the injected pure functions and provider name.
+// There is no option bag and no post-construction injection.
 type Deps struct {
 	Payments    payments
 	Shop        shop
@@ -71,6 +78,10 @@ type Deps struct {
 	Patrol      patrol
 	Creditor    creditor
 	Commissions commissions
+	// Audit receives the governance entry of an administrator write inside the
+	// write's own transaction. Required: an administrator write must never run
+	// unaudited, so New refuses a nil sink instead of skipping the append.
+	Audit auditmodel.Sink
 
 	// Now is injected so every timestamp is deterministic in tests.
 	Now func() time.Time
@@ -89,6 +100,7 @@ type T struct {
 	patrol      patrol
 	creditor    creditor
 	commissions commissions
+	audit       auditmodel.Sink
 	provider    string
 	now         func() time.Time
 	newID       func() (string, error)
@@ -98,6 +110,9 @@ type T struct {
 func New(deps Deps) (*T, error) {
 	if deps.Payments == nil || deps.Shop == nil || deps.Gateway == nil || deps.Patrol == nil || deps.Creditor == nil || deps.Commissions == nil {
 		return nil, internal.Invalid("payment: Deps.Payments, Shop, Gateway, Patrol, Creditor and Commissions are required")
+	}
+	if deps.Audit == nil {
+		return nil, internal.Invalid("payment: Deps.Audit is required (an administrator write is always audited)")
 	}
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, internal.Invalid("payment: Deps.Now and Deps.NewID are required")
@@ -112,6 +127,7 @@ func New(deps Deps) (*T, error) {
 		patrol:      deps.Patrol,
 		creditor:    deps.Creditor,
 		commissions: deps.Commissions,
+		audit:       deps.Audit,
 		provider:    deps.Provider,
 		now:         deps.Now,
 		newID:       deps.NewID,
@@ -259,9 +275,9 @@ func (t *T) handleNotify(ctx context.Context, notification api.Notification) (ap
 	}
 	switch parsed.Status {
 	case internal.StatusPaid:
-		return t.credit(ctx, order, parsed)
+		return t.credit(ctx, order, parsed, nil)
 	case internal.StatusClosed, internal.StatusFailed:
-		return t.close(ctx, order)
+		return t.close(ctx, order, nil)
 	default:
 		return order, nil
 	}
@@ -269,6 +285,21 @@ func (t *T) handleNotify(ctx context.Context, notification api.Notification) (ap
 
 // Reconcile compares one day of provider settlements with the stored orders.
 func (t *T) Reconcile(ctx context.Context, day string) (api.ReconcileReport, error) {
+	report, err := t.compare(ctx, day)
+	if err != nil {
+		return api.ReconcileReport{}, err
+	}
+	if err := t.patrol.RecordReconciliation(ctx, report); err != nil {
+		return api.ReconcileReport{}, internal.StoreError(err)
+	}
+	return report, nil
+}
+
+// compare is the classification half of a reconciliation: validate the day,
+// pull the provider settlements, classify them against the local orders and
+// mint the run identity. It writes nothing, so the scheduled Reconcile and the
+// audited administrator run share exactly one set of rules.
+func (t *T) compare(ctx context.Context, day string) (api.ReconcileReport, error) {
 	day = strings.TrimSpace(day)
 	if err := internal.ValidateDay(day); err != nil {
 		return api.ReconcileReport{}, err
@@ -320,10 +351,184 @@ func (t *T) Reconcile(ctx context.Context, day string) (api.ReconcileReport, err
 		report.Mismatched++
 	}
 	report.Checked = int64(len(report.Items))
-	if err := t.patrol.RecordReconciliation(ctx, report); err != nil {
+	return report, nil
+}
+
+// AdminRunReconciliation is the audited administrator reconciliation of one
+// day. It reuses the scheduled comparison unchanged and records the run header,
+// its items and the governance entry in one transaction: an audit append
+// failure rolls the whole run back, and a re-run of the same day replaces the
+// day's stored run (there is no second batch and therefore no second audit of
+// the same day beyond the run that replaced the first).
+func (t *T) AdminRunReconciliation(ctx context.Context, actorUserID, day string) (api.ReconcileReport, error) {
+	actor, err := internal.ValidateActor(actorUserID)
+	if err != nil {
+		return api.ReconcileReport{}, err
+	}
+	report, err := t.compare(ctx, day)
+	if err != nil {
+		return api.ReconcileReport{}, err
+	}
+	entry, err := internal.AuditEntry(actor, internal.ActionAdminReconciliationRun,
+		internal.TargetTypeReconciliationRun, report.RunID,
+		fmt.Sprintf("admin reconciliation run of %s (%d checked, %d mismatched)", report.Day, report.Checked, report.Mismatched),
+		map[string]string{
+			"day":        report.Day,
+			"checked":    strconv.FormatInt(report.Checked, 10),
+			"mismatched": strconv.FormatInt(report.Mismatched, 10),
+			"provider":   t.provider,
+		}, t.now(), t.newID)
+	if err != nil {
+		return api.ReconcileReport{}, err
+	}
+	if err := t.patrol.RecordReconciliationThen(ctx, report, t.auditThen(ctx, entry)); err != nil {
 		return api.ReconcileReport{}, internal.StoreError(err)
 	}
 	return report, nil
+}
+
+// AdminQueryOrder asks the provider for one order's current state and applies
+// the callback rules to whatever it reports: paid evidence goes through the
+// once-only credit, closed/failed evidence through the close rule, and an
+// unchanged provider view changes nothing. A terminal order never reaches the
+// provider. A provider that cannot be asked fails closed with
+// ErrGatewayUnavailable and leaves the order exactly as it was.
+func (t *T) AdminQueryOrder(ctx context.Context, actorUserID, orderID string) (api.PaymentOrder, error) {
+	actor, order, err := t.adminOrder(ctx, actorUserID, orderID)
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	if order.Status != internal.StatusPending {
+		return order, nil
+	}
+	settled, err := t.gateway.Query(ctx, order)
+	if err != nil {
+		return api.PaymentOrder{}, internal.GatewayUnavailable(err)
+	}
+	if err := internal.ValidateGatewayOrder(order, settled); err != nil {
+		return api.PaymentOrder{}, err
+	}
+	switch settled.Status {
+	case internal.StatusPaid:
+		return t.credit(ctx, order, notificationFor(order, settled),
+			t.orderAuditThen(ctx, actor, internal.ActionAdminOrderQuery, order, internal.StatusPaid, settled.TradeNo))
+	case internal.StatusClosed, internal.StatusFailed:
+		return t.close(ctx, order,
+			t.orderAuditThen(ctx, actor, internal.ActionAdminOrderQuery, order, internal.StatusClosed, ""))
+	default:
+		// The provider still reports pending, or does not know this order: no
+		// state change, so nothing is credited, closed or audited.
+		return order, nil
+	}
+}
+
+// AdminCloseOrder closes one unpaid order. It never closes an order whose
+// channel state is unknown: the provider is asked first, paid evidence credits
+// the order instead, and only an explicit "not paid / unknown to the provider"
+// closes it locally and releases its stock. A terminal order is returned
+// unchanged.
+func (t *T) AdminCloseOrder(ctx context.Context, actorUserID, orderID string) (api.PaymentOrder, error) {
+	actor, order, err := t.adminOrder(ctx, actorUserID, orderID)
+	if err != nil {
+		return api.PaymentOrder{}, err
+	}
+	if order.Status != internal.StatusPending {
+		return order, nil
+	}
+	settled, err := t.gateway.Query(ctx, order)
+	if err != nil {
+		// Fail closed: an unreachable provider may have collected this order, so
+		// a local close would drop a payment.
+		return api.PaymentOrder{}, internal.GatewayUnavailable(err)
+	}
+	if err := internal.ValidateGatewayOrder(order, settled); err != nil {
+		return api.PaymentOrder{}, err
+	}
+	switch settled.Status {
+	case internal.StatusPaid:
+		return t.credit(ctx, order, notificationFor(order, settled),
+			t.orderAuditThen(ctx, actor, internal.ActionAdminOrderClose, order, internal.StatusPaid, settled.TradeNo))
+	default:
+		// Either the channel closed/failed the order or it explicitly does not
+		// know it: both are "no payment was collected", so the local close and its
+		// stock release are safe, and the audit row rides the same transaction as
+		// the status change. A still-pending channel answer lands here too: the
+		// locally closed order can no longer be credited by a later callback,
+		// which is exactly what the operator asked for.
+		return t.close(ctx, order,
+			t.orderAuditThen(ctx, actor, internal.ActionAdminOrderClose, order, internal.StatusClosed, ""))
+	}
+}
+
+// adminOrder resolves the actor and the target order of an administrator write.
+// It is the shared first half of both order actions: a missing order is
+// ErrNotFound, and neither the actor nor the identity ever comes from a request
+// field.
+func (t *T) adminOrder(ctx context.Context, actorUserID, orderID string) (string, api.PaymentOrder, error) {
+	actor, err := internal.ValidateActor(actorUserID)
+	if err != nil {
+		return "", api.PaymentOrder{}, err
+	}
+	orderID = strings.TrimSpace(orderID)
+	if orderID == "" {
+		return "", api.PaymentOrder{}, internal.Invalid("payment: order id is required")
+	}
+	order, err := t.payments.FindByID(ctx, orderID)
+	if err != nil {
+		return "", api.PaymentOrder{}, internal.StoreError(err)
+	}
+	if order.ID == "" {
+		return "", api.PaymentOrder{}, internal.NotFound("payment: order %s does not exist", orderID)
+	}
+	return actor, order, nil
+}
+
+// auditThen wraps one governance entry into the transaction callback the store
+// runs last inside the write that actually happened.
+func (t *T) auditThen(ctx context.Context, entry auditmodel.Entry) func(tx.Tx) error {
+	return func(txn tx.Tx) error { return t.audit.AppendTx(ctx, txn, entry) }
+}
+
+// orderAuditThen builds the audit callback of one administrator order action.
+// The entry names the state change it rides on, so a rolled-back write leaves
+// no audit row and a no-op write builds no entry at all.
+func (t *T) orderAuditThen(ctx context.Context, actor, action string, order api.PaymentOrder, toStatus, tradeNo string) func(tx.Tx) error {
+	extra := map[string]string{}
+	if tradeNo != "" {
+		extra["trade_no"] = tradeNo
+	}
+	entry, err := internal.AuditEntry(actor, action, internal.TargetTypeOrder, order.ID,
+		fmt.Sprintf("admin %s order %s: %s -> %s", auditVerb(action), order.ID, order.Status, toStatus),
+		internal.StatusMetadata(order.Status, toStatus, order.Provider, extra), t.now(), t.newID)
+	if err != nil {
+		// A nil callback would silently skip the audit append, so an id failure
+		// must abort the write instead: the caller sees the error and nothing
+		// changes.
+		return func(tx.Tx) error { return err }
+	}
+	return t.auditThen(ctx, entry)
+}
+
+// auditVerb renders the operator-facing verb of an order audit action.
+func auditVerb(action string) string {
+	if action == internal.ActionAdminOrderClose {
+		return "close"
+	}
+	return "query"
+}
+
+// notificationFor projects a provider query answer onto the callback shape the
+// credit and close rules already consume, so the administrator path reuses the
+// one evidence gate instead of restating it.
+func notificationFor(order, settled api.PaymentOrder) api.Notification {
+	return api.Notification{
+		Provider:        order.Provider,
+		ProviderOrderID: order.ProviderOrderID,
+		TradeNo:         settled.TradeNo,
+		PaidCents:       settled.PaidCents,
+		Currency:        settled.Currency,
+		Status:          settled.Status,
+	}
 }
 
 // RetryPaymentNotifications replays the failed provider callbacks that are due
@@ -409,7 +614,12 @@ func (t *T) CloseExpiredOrders(ctx context.Context, now time.Time, limit int) (i
 // successful credit the affiliate commission is attempted through the
 // commission seam; the commission is idempotent per order, so a retried
 // callback repairs a transient commission failure as well.
-func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notification) (api.PaymentOrder, error) {
+//
+// then is the optional governance callback of an administrator write: it runs
+// inside the advance transaction after the paid row, so the audit entry of an
+// administrator credit commits or rolls back with the state change. A callback
+// from a trusted in-process path is nil.
+func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notification, then func(tx.Tx) error) (api.PaymentOrder, error) {
 	if err := internal.ValidatePaidEvidence(order, parsed); err != nil {
 		return api.PaymentOrder{}, err
 	}
@@ -445,7 +655,15 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notif
 	updated.TradeNo = tradeNo
 	updated.PaidCents = parsed.PaidCents
 	updated.UpdatedAt = now
-	stored, err := t.payments.Advance(ctx, updated, internal.StatusPending)
+	// The paid timestamp is the reconciliation business-day key. The credit has
+	// already landed in billing above (there is no separate credited status), so
+	// credited_at is stamped in the same advance; a product with no credits
+	// leaves credited_at empty.
+	updated.PaidAt = now
+	if order.CreditedMicrocredits.Sign() > 0 {
+		updated.CreditedAt = now
+	}
+	stored, err := t.payments.AdvanceThen(ctx, updated, internal.StatusPending, then)
 	if err != nil {
 		// A concurrent delivery may have won the transition. If the winner paid
 		// this order with the same trade number, this is the idempotent replay;
@@ -486,8 +704,10 @@ func (t *T) commission(ctx context.Context, order api.PaymentOrder) error {
 	return nil
 }
 
-// close closes an unpaid order and returns its stock unit.
-func (t *T) close(ctx context.Context, order api.PaymentOrder) (api.PaymentOrder, error) {
+// close closes an unpaid order and returns its stock unit. then is the optional
+// governance callback of an administrator close and rides the advance
+// transaction; a trusted in-process close passes nil.
+func (t *T) close(ctx context.Context, order api.PaymentOrder, then func(tx.Tx) error) (api.PaymentOrder, error) {
 	if order.Status != internal.StatusPending {
 		return order, nil
 	}
@@ -495,7 +715,7 @@ func (t *T) close(ctx context.Context, order api.PaymentOrder) (api.PaymentOrder
 	updated.Status = internal.StatusClosed
 	updated.StockReserved = false
 	updated.UpdatedAt = t.now().UTC()
-	stored, err := t.payments.Advance(ctx, updated, internal.StatusPending)
+	stored, err := t.payments.AdvanceThen(ctx, updated, internal.StatusPending, then)
 	if err != nil {
 		return api.PaymentOrder{}, internal.StoreError(err)
 	}

@@ -40,6 +40,11 @@ type Ledger interface {
 	// per-user order (not by wall-clock text or random uuid low bits), filtered
 	// by entry types (nil means every type).
 	Entries(ctx context.Context, userID string, entryTypes []string, limit, offset int) ([]LedgerEntry, int64, error)
+	// EntriesAll pages the ledger across every user newest first by
+	// created_at then id, filtered by the normalized LedgerFilter (user, entry
+	// types, inclusive created_at day bounds). It is the persistence read behind
+	// the administrator ledger.
+	EntriesAll(ctx context.Context, filter LedgerFilter, limit, offset int) ([]LedgerEntry, int64, error)
 }
 
 // Orders is the billing_orders persistence seam. State changes are conditional
@@ -122,6 +127,14 @@ type Shop interface {
 	// its value. An unknown code is ErrNotFound; an already redeemed code is
 	// ErrInvalidRequest.
 	ClaimCode(ctx context.Context, code, userID string, at time.Time) (big.Int, error)
+	// ListRedeemBatches pages redeem batches newest first by created_at then
+	// id, with the redeemed code count and derived status filled. status is
+	// "" (all), "active" or "redeemed".
+	ListRedeemBatches(ctx context.Context, status string, limit, offset int) ([]RedeemBatch, int64, error)
+	// ListRedeemCodes pages the codes of one batch newest first by created_at
+	// then id. status is "" (all), "redeemed" or "unredeemed". An unknown
+	// batch yields an empty page with total 0.
+	ListRedeemCodes(ctx context.Context, batchID, status string, limit, offset int) ([]RedeemCode, int64, error)
 }
 
 // Deps is the complete dependency statement of the billing capability: the

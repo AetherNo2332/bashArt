@@ -64,6 +64,22 @@ func ParseTime(raw string) (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, raw)
 }
 
+// EscapeLike escapes the LIKE wildcard characters (%, _) and the escape
+// character itself so a caller keyword matches literally inside a `LIKE ?`
+// pattern. Callers pair it with `ESCAPE '\'` in the statement.
+func EscapeLike(value string) string {
+	var out strings.Builder
+	out.Grow(len(value))
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '\\', '%', '_':
+			out.WriteByte('\\')
+		}
+		out.WriteByte(value[i])
+	}
+	return out.String()
+}
+
 // Bool encodes a boolean for the active dialect.
 func Bool(value bool, dialect string) any {
 	if dialect == string(sqltext.Postgres) {

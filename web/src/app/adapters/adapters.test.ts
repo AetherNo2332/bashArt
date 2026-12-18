@@ -5,12 +5,14 @@ import { createUnavailableAdminPorts } from '@/features/admin'
 import { createUnavailableAssetsPorts, UnavailablePortError } from '@/features/assets'
 import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
 import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
-import type { PaymentAdapter } from '@/capabilities/payment'
+import type { PaymentAdminReadPort, PaymentReconciliationPort } from '@/capabilities/payment'
+import type { BillingAdminReadPort } from '@/capabilities/billing'
 import type { PolicySettingsError } from '@/capabilities/policysettings'
 import { createAccountCapabilityPorts } from './account-capability-ports'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
 import { createAssetsCapabilityPorts } from './assets-capability-ports'
 import { createAuthCapabilityPorts } from './identity-auth-ports'
+import { createBillingAdminPorts } from './billing-admin-ports'
 import { createPaymentAdminPorts } from './payment-admin-ports'
 
 function identityError(kind: IdentityError['kind'], status = 400): IdentityError {
@@ -651,22 +653,181 @@ describe('policysettings / assets → admin 域端口翻译', () => {
   })
 })
 describe('payment → admin 端口翻译', () => {
-  test('exportPaymentReconciliationCsv 透传对账 CSV；无真实端点的 C 组轴沿用 fallback', async () => {
-    const fallback = createUnavailableAdminPorts()
-    const blob = new Blob(['day,order\n2026-12-18,o1\n'], { type: 'text/csv; charset=utf-8' })
-    const payment = {
+  const orderRow = {
+    ID: 'order-1',
+    UserID: 'u1',
+    ProductID: 'credits-100',
+    Provider: 'testpay',
+    ProviderOrderID: 'po-1',
+    TradeNo: 'trade-1',
+    AmountCents: 1000,
+    PaidCents: 1000,
+    Currency: 'CNY',
+    Status: 'paid',
+    CreditedMicrocredits: 100000000,
+    StockReserved: false,
+    IdempotencyKey: 'idem-1',
+    PayURL: '',
+    CreatedAt: '2026-12-18T00:00:00Z',
+    UpdatedAt: '2026-12-18T00:01:00Z',
+    PaidAt: '2026-12-18T00:01:00Z',
+    CreditedAt: '2026-12-18T00:02:00Z',
+  }
+
+  function makePayment(blob: Blob, listOrdersError?: unknown, listReconciliationsError?: unknown) {
+    return {
       async exportCsv(day: string, signal?: AbortSignal) {
         expect(day).toBe('2026-12-18')
         expect(signal).toBeUndefined()
+        if (listOrdersError) throw listOrdersError
         return blob
       },
-    } satisfies Pick<PaymentAdapter, 'exportCsv'>
-    const ports = createPaymentAdminPorts(payment, fallback)
+      async listOrders() {
+        if (listOrdersError) throw listOrdersError
+        return { Orders: [orderRow], Total: 1, Page: 1, PageSize: 20 }
+      },
+      async listReconciliations() {
+        if (listReconciliationsError) throw listReconciliationsError
+        return {
+          Runs: [
+            { ID: 'run-1', Day: '2026-12-17', Status: 'done', Checked: 3, Mismatched: 0, CreatedAt: '2026-12-18T00:00:00Z' },
+          ],
+          Total: 1,
+          Page: 1,
+          PageSize: 20,
+        }
+      },
+    } satisfies Pick<PaymentReconciliationPort, 'exportCsv'> &
+      Pick<PaymentAdminReadPort, 'listOrders' | 'listReconciliations'>
+  }
+
+  test('订单 / 对账批次映射为域行；CSV 透传；未接通轴沿用 fallback', async () => {
+    const fallback = createUnavailableAdminPorts()
+    const blob = new Blob(['day,order\n2026-12-18,o1\n'], { type: 'text/csv; charset=utf-8' })
+    const ports = createPaymentAdminPorts(makePayment(blob), fallback)
 
     await expect(ports.exportPaymentReconciliationCsv('2026-12-18')).resolves.toBe(blob)
-    await expect(ports.listPayments()).resolves.toEqual(await fallback.listPayments())
+
+    const payments = await ports.listPayments()
+    expect(payments).toEqual({
+      rows: [{ order: 'order-1', user: 'u1', amount: '1000 CNY', status: 'paid', time: '2026-12-18T00:00:00Z' }],
+      total: 1,
+      page: 1,
+    })
+
+    const reconciliations = await ports.listPaymentReconciliations()
+    expect(reconciliations).toEqual({
+      rows: [{ day: '2026-12-17', checked: 3, mismatched: 0, status: 'done', time: '2026-12-18T00:00:00Z' }],
+      total: 1,
+      page: 1,
+    })
+
     await expect(ports.listCreditOperations()).resolves.toEqual(await fallback.listCreditOperations())
     await expect(ports.listRedemptionCodes()).resolves.toEqual(await fallback.listRedemptionCodes())
     await expect(ports.listAffiliateCommissions()).resolves.toEqual(await fallback.listAffiliateCommissions())
+  })
+
+  test('导出分类化失败归一为 null，不吞成假文件；读轴失败不伪造空页', async () => {
+    const fallback = createUnavailableAdminPorts()
+    const classified = { kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' }
+    const ports = createPaymentAdminPorts(makePayment(new Blob(), classified), fallback)
+
+    await expect(ports.exportPaymentReconciliationCsv('2026-12-18')).resolves.toBeNull()
+    await expect(ports.listPayments()).rejects.toMatchObject(classified)
+  })
+})
+
+describe('billing → admin 端口翻译', () => {
+  function makeBilling() {
+    return {
+      async adminLedger() {
+        return {
+          Entries: [
+            {
+              ID: 'e1',
+              UserID: 'u1',
+              EntryType: 'admin_grant',
+              AmountMicrocredits: 500,
+              AvailableAfterMicrocredits: 500,
+              ReservedAfterMicrocredits: 0,
+              AvailableDeltaMicrocredits: 500,
+              ReservedDeltaMicrocredits: 0,
+              ReferenceKey: 'admin_grant:e1',
+              OrderID: '',
+              ActorUserID: 'admin-1',
+              Memo: 'top up',
+              CreatedAt: '2026-12-18T00:00:00Z',
+            },
+          ],
+          Total: 1,
+          Page: 1,
+          PageSize: 20,
+        }
+      },
+      async redeemBatches() {
+        return {
+          Batches: [
+            {
+              ID: 'b1',
+              CreatedBy: 'admin-1',
+              Count: 2,
+              RedeemedCount: 1,
+              Status: 'active',
+              Microcredits: 500,
+              Note: 'campaign',
+              CreatedAt: '2026-12-18T00:00:00Z',
+              Codes: null,
+            },
+          ],
+          Total: 1,
+          Page: 1,
+          PageSize: 20,
+        }
+      },
+    } satisfies Pick<BillingAdminReadPort, 'adminLedger' | 'redeemBatches'>
+  }
+
+  test('账本流水 / 批次映射为域行；payment 轴沿用 fallback', async () => {
+    const fallback = createUnavailableAdminPorts()
+    const ports = createBillingAdminPorts(makeBilling(), fallback)
+
+    const operations = await ports.listCreditOperations()
+    expect(operations).toEqual({
+      rows: [
+        {
+          user: 'u1',
+          kind: 'admin_grant',
+          amount: 500,
+          status: '',
+          time: '2026-12-18T00:00:00Z',
+          reference: 'admin_grant:e1',
+          memo: 'top up',
+          orderId: '',
+          actor: 'admin-1',
+        },
+      ],
+      total: 1,
+      page: 1,
+    })
+
+    const codes = await ports.listRedemptionCodes()
+    expect(codes).toEqual({
+      rows: [
+        {
+          code: 'b1',
+          note: 'campaign',
+          amount: 500,
+          status: 'active',
+          time: '2026-12-18T00:00:00Z',
+          count: 2,
+          redeemedCount: 1,
+        },
+      ],
+      total: 1,
+      page: 1,
+    })
+
+    await expect(ports.listPayments()).resolves.toEqual(await fallback.listPayments())
+    await expect(ports.listPaymentReconciliations()).resolves.toEqual(await fallback.listPaymentReconciliations())
   })
 })
