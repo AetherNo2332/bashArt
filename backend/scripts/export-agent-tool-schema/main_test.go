@@ -27,7 +27,7 @@ func TestCommittedToolSchemaIsCurrent(t *testing.T) {
 		t.Fatalf("read committed schema %s: %v", golden, err)
 	}
 	if string(body) != string(want) {
-		t.Fatalf("agent/harness/TOOL_SCHEMA.json is stale; regenerate with: go run ./cmd/export-agent-tool-schema -out %s", golden)
+		t.Fatalf("agent/harness/TOOL_SCHEMA.json is stale; regenerate with: go run ./scripts/export-agent-tool-schema")
 	}
 	if len(body) == 0 || body[len(body)-1] != '\n' {
 		t.Fatal("rendered schema must end with a trailing newline")

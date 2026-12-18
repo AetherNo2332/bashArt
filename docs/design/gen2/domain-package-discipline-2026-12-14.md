@@ -857,7 +857,7 @@ LLM 上游 token 由 `agent` 记（它持有上游连接与用量）；工具产
 
 #### 6.4.7 校验与制品
 
-- `cmd/export-agent-tool-schema` 从装配清单导出 catalog → `agent/harness/TOOL_SCHEMA.json`；CI 测试逐字节比对（现有形状可沿用：离线 `ToolCatalog()` 不建 Host、不开 repository，只编译 schema）。新增/改名/改 schema 必须同批更新制品。
+- `scripts/export-agent-tool-schema` 从装配清单导出 catalog → `agent/harness/TOOL_SCHEMA.json`；CI 测试逐字节比对（现有形状可沿用：离线 `ToolCatalog()` 不建 Host、不开 repository，只编译 schema）。新增/改名/改 schema 必须同批更新制品。
 - skill 声明的工具名在装配期逐个解析；未知名直接构建失败，不进运行期。
 - `SchemaVersion` 只在破坏性变更（改名、删字段、语义变化）时 bump，纯新增不 bump。
 

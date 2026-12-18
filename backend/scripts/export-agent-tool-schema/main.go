@@ -3,7 +3,7 @@
 // database, reads no environment and needs no network.
 //
 // Run it from the backend module root (the default output path is relative to
-// it):   go run ./cmd/export-agent-tool-schema
+// it):   go run ./scripts/export-agent-tool-schema
 package main
 
 import (
