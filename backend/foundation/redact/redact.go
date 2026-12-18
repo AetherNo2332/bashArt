@@ -36,9 +36,11 @@ func Secret(s string) string {
 }
 
 var (
-	bearerPattern = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`)
-	kvPattern     = regexp.MustCompile(`(?i)\b(token|access_token|refresh_token|session_token|id_token|secret|client_secret|secret_key|api_secret|api_key|apikey|password|passwd|authorization|cookie)\s*([=:])\s*[^\s,;]+`)
-	urlPattern    = regexp.MustCompile(`https?://[^\s"'<>]+`)
+	bearerPattern     = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`)
+	authHeaderPattern = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization)\s*([=:])\s*(?:(?:bearer|basic)\s+)?[A-Za-z0-9._~+/=-]+`)
+	skPattern         = regexp.MustCompile(`(?i)\bsk-[A-Za-z0-9_-]{6,}\b`)
+	kvPattern         = regexp.MustCompile(`(?i)\b(token|access_token|refresh_token|session_token|id_token|secret|client_secret|secret_key|api_secret|api[_-]?key|password|passwd|authorization|cookie)\s*([=:])\s*[^\s,;]+`)
+	urlPattern        = regexp.MustCompile(`https?://[^\s"'<>]+`)
 )
 
 // Text redacts credentials embedded in free-form prose: bearer tokens, the
@@ -49,7 +51,9 @@ func Text(s string) string {
 	if s == "" {
 		return ""
 	}
-	out := bearerPattern.ReplaceAllString(s, "Bearer "+Placeholder)
+	out := authHeaderPattern.ReplaceAllString(s, "$1$2 "+Placeholder)
+	out = bearerPattern.ReplaceAllString(out, "Bearer "+Placeholder)
+	out = skPattern.ReplaceAllString(out, Placeholder)
 	out = kvPattern.ReplaceAllString(out, "$1$2"+Placeholder)
 	out = urlPattern.ReplaceAllStringFunc(out, URL)
 	return out

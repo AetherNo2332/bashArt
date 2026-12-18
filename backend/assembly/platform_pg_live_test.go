@@ -69,13 +69,12 @@ VALUES ('pg-assetv-1', 'pg-asset-1', 1, 'pg-res-1', $1)`, stamp); err != nil {
 		t.Fatalf("assets store: %v", err)
 	}
 	catalog := pgPlatformCatalog{store: catalogStore}
-	linked, duration, err := (&platformDramaTasks{catalog: catalog}).
-		attachGeneratedAsset(ctx, "pg-owner", "pg-res-1", "video")
+	linker := &dramaAssetLinker{assets: catalog}
+	linked, duration, err := linker.Link(ctx, "pg-owner", "pg-res-1", "Task output pg-res-1", "video")
 	if err != nil || linked.AssetID != "pg-asset-1" || linked.Version != 1 || linked.ResourceID != "pg-res-1" || duration != 321 {
 		t.Fatalf("PostgreSQL generated asset lookup = %+v duration=%d err=%v", linked, duration, err)
 	}
-	renderer := &platformDramaRenderer{assets: catalog}
-	renderLinked, err := renderer.linkedAsset(ctx, "pg-owner", "pg-res-1", "PG render")
+	renderLinked, _, err := linker.Link(ctx, "pg-owner", "pg-res-1", "PG render", "video")
 	if err != nil || renderLinked.AssetID != "pg-asset-1" || renderLinked.Version != 1 {
 		t.Fatalf("PostgreSQL renderer asset lookup = %+v err=%v", renderLinked, err)
 	}

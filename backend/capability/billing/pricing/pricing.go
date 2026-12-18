@@ -34,7 +34,20 @@ const (
 	VideoHeadroomBPS int64 = 1000
 	// MaxMultiplierBPS bounds the fused multiplier: 1<<40 (about 1.1e12) is
 	// already absurd, anything above it is a configuration bug, not a price.
-	MaxMultiplierBPS int64 = 1 << 40
+	// The quote and the order state machine share this single ceiling.
+	MaxMultiplierBPS int64 = internal.MaxMultiplierBPS
+	// DefaultMultiplierBPS is the 1.0x multiplier used when a request leaves
+	// the multiplier unset (zero).
+	DefaultMultiplierBPS int64 = internal.DefaultMultiplierBPS
+	// BasisPointsDenominator is the 10000 scale every multiplier is applied on.
+	BasisPointsDenominator int64 = internal.BasisPointsDenominator
+	// Billing modes accepted and reported by Quote, matching the canonical
+	// values order.NormalizeBillingMode stores. The legacy fixed_request alias
+	// is accepted only as input by CanonicalBillingMode; it is never reported
+	// or persisted.
+	BillingModeToken     = internal.BillingModeToken
+	BillingModeFixed     = internal.BillingModeFixed
+	BillingModePerSecond = internal.BillingModePerSecond
 )
 
 // New freezes the (empty) dependency statement.
@@ -50,4 +63,19 @@ func (t *T) Quote(req api.QuoteRequest) (api.Quote, error) {
 // CombineMultiplier fuses the capability-wide multiplier with the request one.
 func (t *T) CombineMultiplier(baseBPS, extraBPS int64) (int64, error) {
 	return internal.CombineMultiplier(baseBPS, extraBPS)
+}
+
+// CanonicalBillingMode maps a non-empty billing-mode spelling onto the
+// canonical value ("token", "fixed" or "per_second"), accepting the legacy
+// fixed_request alias as fixed. ok is false for an empty or unknown spelling.
+// It is the single mode vocabulary shared by Quote and order.NormalizeBillingMode.
+func CanonicalBillingMode(raw string) (string, bool) {
+	return internal.CanonicalBillingMode(raw)
+}
+
+// CeilSeconds rounds a millisecond duration up to whole seconds without
+// overflowing near MaxInt64. It is the single rounding rule shared by Quote's
+// per_second quantity and order.PlanSettle's per_second charge.
+func CeilSeconds(millis int64) int64 {
+	return internal.CeilSeconds(millis)
 }

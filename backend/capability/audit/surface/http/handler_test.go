@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -204,30 +205,78 @@ func TestServeHTTP_RejectsBadInput(t *testing.T) {
 }
 
 func TestServeHTTP_MapsClassifiedErrors(t *testing.T) {
-	invalid := newHandler(t, &fakeRecorder{appendErr: api.ErrInvalidEntry})
-	req := httptest.NewRequest(http.MethodPost, "/admin/audit", strings.NewReader(`{"actor_user_id":"a","action":"x","target_type":"user"}`))
-	resp := httptest.NewRecorder()
-	invalid.ServeHTTP(resp, req)
-	if resp.Code != http.StatusBadRequest {
-		t.Fatalf("invalid status = %d", resp.Code)
+	cases := []struct {
+		name    string
+		err     error
+		status  int
+		code    string
+		message string
+		leak    string
+	}{
+		{
+			name:    "invalid entry",
+			err:     fmt.Errorf("%w: actor_user_id secret-detail", api.ErrInvalidEntry),
+			status:  http.StatusBadRequest,
+			code:    "audit.invalid_entry",
+			message: "audit request rejected",
+			leak:    "secret-detail",
+		},
+		{
+			name:    "limit out of range",
+			err:     fmt.Errorf("%w: limit must be <= 500", api.ErrLimitOutOfRange),
+			status:  http.StatusBadRequest,
+			code:    "audit.limit_out_of_range",
+			message: "audit request rejected",
+			leak:    "limit must be <= 500",
+		},
+		{
+			name:    "store unavailable",
+			err:     api.ErrStoreUnavailable,
+			status:  http.StatusServiceUnavailable,
+			code:    "audit.unavailable",
+			message: "audit store unavailable",
+		},
+		{
+			name:    "append-only ledger is a classified conflict",
+			err:     api.ErrAppendOnlyLedger,
+			status:  http.StatusConflict,
+			code:    "audit.append_only",
+			message: "audit request failed",
+		},
+		{
+			name:    "unknown",
+			err:     errors.New("mystery"),
+			status:  http.StatusInternalServerError,
+			code:    "audit.internal",
+			message: "audit request failed",
+			leak:    "mystery",
+		},
 	}
-
-	down := newHandler(t, &fakeRecorder{queryErr: api.ErrStoreUnavailable})
-	req = httptest.NewRequest(http.MethodGet, "/admin/audit", nil)
-	resp = httptest.NewRecorder()
-	down.ServeHTTP(resp, req)
-	if resp.Code != http.StatusServiceUnavailable {
-		t.Fatalf("unavailable status = %d", resp.Code)
-	}
-
-	unknown := newHandler(t, &fakeRecorder{queryErr: errors.New("mystery")})
-	req = httptest.NewRequest(http.MethodGet, "/admin/audit", nil)
-	resp = httptest.NewRecorder()
-	unknown.ServeHTTP(resp, req)
-	if resp.Code != http.StatusInternalServerError {
-		t.Fatalf("unknown status = %d", resp.Code)
-	}
-	if strings.Contains(resp.Body.String(), "mystery") {
-		t.Fatalf("internal detail leaked: %s", resp.Body.String())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &fakeRecorder{appendErr: tc.err, queryErr: tc.err}
+			handler := newHandler(t, rec)
+			for _, req := range []*http.Request{
+				httptest.NewRequest(http.MethodGet, "/admin/audit", nil),
+				httptest.NewRequest(http.MethodPost, "/admin/audit",
+					strings.NewReader(`{"actor_user_id":"a","action":"x","target_type":"user"}`)),
+			} {
+				resp := httptest.NewRecorder()
+				handler.ServeHTTP(resp, req)
+				if resp.Code != tc.status {
+					t.Fatalf("%s: status = %d, want %d (body=%s)", req.Method, resp.Code, tc.status, resp.Body.String())
+				}
+				body := resp.Body.String()
+				if !strings.Contains(body, `"code":"`+tc.code+`"`) {
+					t.Fatalf("%s: body = %s, want code %q", req.Method, body, tc.code)
+				}
+				if !strings.Contains(body, `"message":"`+tc.message+`"`) {
+					t.Fatalf("%s: body = %s, want fixed message %q", req.Method, body, tc.message)
+				}
+				if tc.leak != "" && strings.Contains(body, tc.leak) {
+					t.Fatalf("%s: internal detail leaked: %s", req.Method, body)
+				}
+			}
+		})
 	}
 }

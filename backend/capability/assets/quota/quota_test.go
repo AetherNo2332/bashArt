@@ -18,11 +18,12 @@ type stateRow struct {
 
 // fakeReservations is a zero-IO api.Reservations.
 type fakeReservations struct {
-	mu        sync.Mutex
-	states    map[string]stateRow
-	rows      []api.Reservation
-	insertErr error
-	usageErr  error
+	mu         sync.Mutex
+	states     map[string]stateRow
+	rows       []api.Reservation
+	insertErr  error
+	usageErr   error
+	releaseErr error
 }
 
 func (f *fakeReservations) Insert(_ context.Context, r api.Reservation) error {
@@ -75,6 +76,9 @@ func (f *fakeReservations) Reservation(_ context.Context, userID, uploadKey stri
 func (f *fakeReservations) Release(_ context.Context, userID, uploadKey string, _ time.Time) (api.Reservation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.releaseErr != nil {
+		return api.Reservation{}, f.releaseErr
+	}
 	for i, r := range f.rows {
 		if r.UserID == userID && r.UploadKey == uploadKey {
 			f.rows = append(f.rows[:i], f.rows[i+1:]...)
@@ -94,9 +98,10 @@ type fakeCounters struct {
 	dels       []string
 	hideGet    bool
 	incrDeltas []int64
+	ttls       []time.Duration
 }
 
-func (f *fakeCounters) Incr(_ context.Context, key string, delta int64, _ time.Duration) (int64, error) {
+func (f *fakeCounters) Incr(_ context.Context, key string, delta int64, ttl time.Duration) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.incrErr != nil {
@@ -106,6 +111,7 @@ func (f *fakeCounters) Incr(_ context.Context, key string, delta int64, _ time.D
 		f.values = map[string]int64{}
 	}
 	f.incrDeltas = append(f.incrDeltas, delta)
+	f.ttls = append(f.ttls, ttl)
 	f.values[key] += delta
 	return f.values[key], nil
 }
@@ -396,5 +402,184 @@ func TestReserve_WrapsStoreFailure(t *testing.T) {
 	_, err := inner.Reserve(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k", TotalSize: 1})
 	if !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("want ErrStoreUnavailable, got %v", err)
+	}
+}
+
+// TestRelease_RollsBackExactlyTheReleasedReservationOnce: cancelling one of two
+// reservations returns only its own bytes to the shared day counter. A repeated
+// release (or releasing a key that never existed) is a no-op and never subtracts
+// again. The day key is adjusted, not deleted, and the rollback keeps its
+// end-of-day TTL.
+func TestRelease_RollsBackExactlyTheReleasedReservationOnce(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	key := "assets:quota:day:u1:2026-12-14"
+	rows := &fakeReservations{states: map[string]stateRow{"u1": {granted: 1 << 20}}}
+	counters := &fakeCounters{values: map[string]int64{}}
+	inner := newQuota(t, rows, counters, now, 1000)
+	ctx := context.Background()
+	for _, req := range []api.UploadRequest{
+		{UserID: "u1", UploadKey: "k1", TotalSize: 300},
+		{UserID: "u1", UploadKey: "k2", TotalSize: 700},
+	} {
+		if _, err := inner.Reserve(ctx, req); err != nil {
+			t.Fatalf("reserve %s: %v", req.UploadKey, err)
+		}
+	}
+	if counters.values[key] != 1000 {
+		t.Fatalf("day counter after reserves = %d, want 1000", counters.values[key])
+	}
+
+	if err := inner.Release(ctx, "u1", "k1"); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if counters.values[key] != 700 {
+		t.Fatalf("day counter after release = %d, want 700", counters.values[key])
+	}
+	if len(counters.incrDeltas) != 3 || counters.incrDeltas[0] != 300 || counters.incrDeltas[1] != 700 || counters.incrDeltas[2] != -300 {
+		t.Fatalf("counter increments = %v, want [+300 +700 -300]", counters.incrDeltas)
+	}
+	if len(counters.dels) != 0 {
+		t.Fatalf("release deleted the whole day counter: %v", counters.dels)
+	}
+	if ttl := counters.ttls[len(counters.ttls)-1]; ttl != 15*time.Hour {
+		t.Fatalf("rollback TTL = %v, want 15h (until the end of the reservation's UTC day)", ttl)
+	}
+	if len(rows.rows) != 1 || rows.rows[0].UploadKey != "k2" {
+		t.Fatalf("open reservations after release = %+v, want only k2", rows.rows)
+	}
+
+	if err := inner.Release(ctx, "u1", "k1"); err != nil {
+		t.Fatalf("repeated release: %v", err)
+	}
+	if err := inner.Release(ctx, "u1", "never-reserved"); err != nil {
+		t.Fatalf("absent release: %v", err)
+	}
+	if counters.values[key] != 700 {
+		t.Fatalf("day counter after repeated release = %d, want 700", counters.values[key])
+	}
+	if len(counters.incrDeltas) != 3 {
+		t.Fatalf("repeated release changed the counter: increments = %v", counters.incrDeltas)
+	}
+	status, err := inner.Status(ctx, "u1")
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if status.ReservedBytes != 700 || status.DailyUsedBytes != 700 {
+		t.Fatalf("after release reserved/daily = %d/%d, want 700/700", status.ReservedBytes, status.DailyUsedBytes)
+	}
+}
+
+// TestRelease_IsScopedToTheCallingUser: the same upload_key on two accounts is
+// two independent reservations; releasing one user's key must not remove the
+// other user's row or adjust the other user's day counter.
+func TestRelease_IsScopedToTheCallingUser(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	const day = "2026-12-14"
+	rows := &fakeReservations{states: map[string]stateRow{
+		"u1": {granted: 1 << 20},
+		"u2": {granted: 1 << 20},
+	}}
+	counters := &fakeCounters{values: map[string]int64{}}
+	inner := newQuota(t, rows, counters, now, 1000)
+	ctx := context.Background()
+	if _, err := inner.Reserve(ctx, api.UploadRequest{UserID: "u1", UploadKey: "shared", TotalSize: 300}); err != nil {
+		t.Fatalf("reserve u1: %v", err)
+	}
+	if _, err := inner.Reserve(ctx, api.UploadRequest{UserID: "u2", UploadKey: "shared", TotalSize: 500}); err != nil {
+		t.Fatalf("reserve u2: %v", err)
+	}
+	u1Key, u2Key := "assets:quota:day:u1:"+day, "assets:quota:day:u2:"+day
+
+	if err := inner.Release(ctx, "u1", "shared"); err != nil {
+		t.Fatalf("release u1: %v", err)
+	}
+	if counters.values[u1Key] != 0 || counters.values[u2Key] != 500 {
+		t.Fatalf("day counters after releasing u1 = u1:%d u2:%d, want u1:0 u2:500 (u2's counter untouched)",
+			counters.values[u1Key], counters.values[u2Key])
+	}
+	if len(rows.rows) != 1 || rows.rows[0].UserID != "u2" || rows.rows[0].UploadKey != "shared" || rows.rows[0].Size != 500 {
+		t.Fatalf("reservations after releasing u1 = %+v, want only u2's", rows.rows)
+	}
+	if status, err := inner.Status(ctx, "u2"); err != nil {
+		t.Fatalf("status u2: %v", err)
+	} else if status.ReservedBytes != 500 || status.DailyUsedBytes != 500 {
+		t.Fatalf("u2 reserved/daily = %d/%d after u1's release, want 500/500", status.ReservedBytes, status.DailyUsedBytes)
+	}
+	if status, err := inner.Status(ctx, "u1"); err != nil {
+		t.Fatalf("status u1: %v", err)
+	} else if status.ReservedBytes != 0 || status.DailyUsedBytes != 0 {
+		t.Fatalf("u1 reserved/daily = %d/%d after release, want 0/0", status.ReservedBytes, status.DailyUsedBytes)
+	}
+
+	// u1 may reserve the same key again without disturbing u2's live booking.
+	if _, err := inner.Reserve(ctx, api.UploadRequest{UserID: "u1", UploadKey: "shared", TotalSize: 120}); err != nil {
+		t.Fatalf("u1 re-reserve: %v", err)
+	}
+	if counters.values[u1Key] != 120 || counters.values[u2Key] != 500 {
+		t.Fatalf("day counters after u1 re-reserve = u1:%d u2:%d, want u1:120 u2:500", counters.values[u1Key], counters.values[u2Key])
+	}
+	if len(rows.rows) != 2 {
+		t.Fatalf("reservation rows after u1 re-reserve = %d, want 2", len(rows.rows))
+	}
+}
+
+// TestRelease_ClampsTheDayCounterAtZero: a counter already below the released
+// reservation (for example because another rollback clamped it) is taken to
+// zero, never negative, and the day key is kept for its remaining day.
+func TestRelease_ClampsTheDayCounterAtZero(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	key := "assets:quota:day:u1:2026-12-14"
+	rows := &fakeReservations{
+		states: map[string]stateRow{"u1": {granted: 1 << 20}},
+		rows: []api.Reservation{{
+			ID: "r1", UserID: "u1", UploadKey: "k1", Size: 300, Day: "2026-12-14",
+			ExpiresAt: now.Add(time.Hour), CreatedAt: now,
+		}},
+	}
+	counters := &fakeCounters{values: map[string]int64{key: 100}}
+	inner := newQuota(t, rows, counters, now, 1000)
+	if err := inner.Release(context.Background(), "u1", "k1"); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if counters.values[key] != 0 {
+		t.Fatalf("day counter after clamped rollback = %d, want 0", counters.values[key])
+	}
+	if len(counters.incrDeltas) != 1 || counters.incrDeltas[0] != -100 {
+		t.Fatalf("counter increments = %v, want one clamped -100", counters.incrDeltas)
+	}
+	if len(counters.dels) != 0 {
+		t.Fatalf("release deleted the day key: %v", counters.dels)
+	}
+}
+
+func TestRelease_RequiresUserAndUploadKey(t *testing.T) {
+	rows := &fakeReservations{}
+	counters := &fakeCounters{}
+	inner := newQuota(t, rows, counters, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC), 0)
+	for _, tc := range []struct{ user, key string }{{"", "k"}, {"u1", ""}, {"", ""}} {
+		if err := inner.Release(context.Background(), tc.user, tc.key); !errors.Is(err, api.ErrInvalidInput) {
+			t.Fatalf("Release(%q, %q): want ErrInvalidInput, got %v", tc.user, tc.key, err)
+		}
+	}
+	if len(counters.incrDeltas) != 0 || len(rows.rows) != 0 {
+		t.Fatalf("invalid release touched state: increments=%v rows=%v", counters.incrDeltas, rows.rows)
+	}
+}
+
+// TestRelease_WrapsStoreFailure: a durable-release failure is reported as
+// ErrStoreUnavailable and never rolls the day counter back (the row may still
+// be live, so subtracting its bytes would free capacity that is still held).
+func TestRelease_WrapsStoreFailure(t *testing.T) {
+	rows := &fakeReservations{
+		states:     map[string]stateRow{"u1": {granted: 1 << 20}},
+		releaseErr: errors.New("disk gone"),
+	}
+	counters := &fakeCounters{values: map[string]int64{"assets:quota:day:u1:2026-12-14": 42}}
+	inner := newQuota(t, rows, counters, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC), 0)
+	if err := inner.Release(context.Background(), "u1", "k1"); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("want ErrStoreUnavailable, got %v", err)
+	}
+	if len(counters.incrDeltas) != 0 || counters.values["assets:quota:day:u1:2026-12-14"] != 42 {
+		t.Fatalf("failed release changed the day counter: increments=%v values=%v", counters.incrDeltas, counters.values)
 	}
 }

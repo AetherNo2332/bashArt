@@ -12,8 +12,13 @@ import (
 // volume, S3, COS, Qiniu, Volcengine); the capability never knows which one is
 // wired. Join is the multipart completion: it turns the stored chunk objects
 // into the final object without the capability holding the bytes in memory.
+// Read is the whole-object read of the object_storage storage location: it
+// serves resources whose bytes are no longer available through the local
+// fallback, and its failure is reported as an unavailable store (never a
+// silent local fallback).
 type Objects interface {
 	Put(ctx context.Context, key string, data []byte) error
+	Read(ctx context.Context, key string) ([]byte, error)
 	Delete(ctx context.Context, key string) error
 	Join(ctx context.Context, destKey string, partKeys []string) error
 }

@@ -327,6 +327,9 @@ func TestRestore_RequiresAdminAndRecomputesWithinChargeLimit(t *testing.T) {
 	order := reserveDeclaredOrder(t, g, "restore-limit", 500, func(req *billingapi.ReserveRequest) {
 		req.ChargeLimitSet = true
 		req.ChargeLimitMicrocredits = *big.NewInt(200)
+		req.InputTokenPriceMicrocredits = *big.NewInt(1)
+		req.CachedTokenPriceMicrocredits = *big.NewInt(1)
+		req.CacheWriteTokenPriceMicrocredits = *big.NewInt(1)
 		req.OutputTokenPriceMicrocredits = *big.NewInt(1)
 	})
 	if _, err := g.graph.Billing.Refund(ctx, order.ID, *big.NewInt(500), g.admin.UserID, "whole refund", "restore-key-1"); err != nil {
@@ -519,6 +522,7 @@ func TestRestore_ReplayIsIdempotent(t *testing.T) {
 	order := reserveDeclaredOrder(t, g, "restore-replay", 500, func(req *billingapi.ReserveRequest) {
 		req.ChargeLimitSet = true
 		req.ChargeLimitMicrocredits = *big.NewInt(200)
+		req.InputTokenPriceMicrocredits = *big.NewInt(1)
 		req.OutputTokenPriceMicrocredits = *big.NewInt(1)
 	})
 	if _, err := g.graph.Billing.Refund(ctx, order.ID, *big.NewInt(500), g.admin.UserID, "whole refund", "restore-replay-key"); err != nil {

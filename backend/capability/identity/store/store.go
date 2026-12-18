@@ -14,7 +14,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"bashart/backend/capability/identity/api"
@@ -340,7 +339,11 @@ func (s *S) Upsert(ctx context.Context, identity api.Identity) error {
 		identity.ProviderUsername, identity.AvatarURL,
 		query.Time(identity.CreatedAt), query.Time(identity.UpdatedAt))
 	if err != nil {
-		return err
+		// ON CONFLICT DO NOTHING normally turns a duplicate binding into
+		// affected == 0 below; any error that reaches here is still classified
+		// from the driver's structured code so a genuine unique violation stays
+		// a conflict and every other failure is unavailable.
+		return conflictOrUnavailable(err)
 	}
 	if affected == 0 {
 		return fmt.Errorf("%w: identity %s/%s is already bound", api.ErrConflict, identity.Provider, identity.Subject)
@@ -731,16 +734,13 @@ var (
 	_ tx.DB = (*sqlDB)(nil)
 )
 
-// conflictOrUnavailable classifies an insert failure. A driver that reports a
-// uniqueness violation is a conflict (the caller answered 409); anything else is
-// an unavailable store (the caller answered 503). The capability never inspects
-// these strings, only this adapter does.
+// conflictOrUnavailable classifies a write failure from the driver's structured
+// error code: a uniqueness violation is a conflict (the caller answered 409);
+// anything else, including NOT NULL / CHECK / FOREIGN KEY failures, is an
+// unavailable store (the caller answered 503). Text is never inspected.
 func conflictOrUnavailable(err error) error {
-	message := strings.ToLower(err.Error())
-	for _, hint := range []string{"unique", "duplicate", "constraint", "conflict"} {
-		if strings.Contains(message, hint) {
-			return fmt.Errorf("%w: %v", api.ErrConflict, err)
-		}
+	if sqltext.IsUniqueViolation(err) {
+		return fmt.Errorf("%w: %v", api.ErrConflict, err)
 	}
 	return fmt.Errorf("%w: %v", api.ErrUnavailable, err)
 }

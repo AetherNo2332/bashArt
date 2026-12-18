@@ -134,7 +134,9 @@ func (s *LocalStore) Join(ctx context.Context, destKey string, partKeys []string
 	return nil
 }
 
-// Read returns the whole object.
+// Read returns the whole object. The returned error wraps both ErrLocalStorage
+// and the underlying OS error, so a caller can distinguish a missing object
+// (errors.Is(err, os.ErrNotExist)) from a real IO failure.
 func (s *LocalStore) Read(_ context.Context, path string) ([]byte, error) {
 	dest, err := s.resolve(path)
 	if err != nil {
@@ -142,7 +144,7 @@ func (s *LocalStore) Read(_ context.Context, path string) ([]byte, error) {
 	}
 	body, err := os.ReadFile(dest)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read: %v", ErrLocalStorage, err)
+		return nil, fmt.Errorf("%w: read: %w", ErrLocalStorage, err)
 	}
 	return body, nil
 }
@@ -160,12 +162,12 @@ func (s *LocalStore) ReadHead(_ context.Context, path string, limit int64) ([]by
 	}
 	file, err := os.Open(dest)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read head: %v", ErrLocalStorage, err)
+		return nil, fmt.Errorf("%w: read head: %w", ErrLocalStorage, err)
 	}
 	defer file.Close()
 	body, err := io.ReadAll(io.LimitReader(file, limit))
 	if err != nil {
-		return nil, fmt.Errorf("%w: read head: %v", ErrLocalStorage, err)
+		return nil, fmt.Errorf("%w: read head: %w", ErrLocalStorage, err)
 	}
 	return body, nil
 }

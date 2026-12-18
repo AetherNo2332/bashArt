@@ -259,7 +259,7 @@ func (a *memoryAuthorizer) Authorize(_ context.Context, principal api.Principal,
 		return api.Grant{}, a.err
 	}
 	if a.deny {
-		return api.Grant{}, errors.New("target is not owned by principal")
+		return api.Grant{}, fmt.Errorf("%w: target is not owned by principal", api.ErrDenied)
 	}
 	if a.grant != nil {
 		return *a.grant, nil
@@ -270,16 +270,16 @@ func (a *memoryAuthorizer) Authorize(_ context.Context, principal api.Principal,
 	}, nil
 }
 
-func (a *memoryAuthorizer) AuthorizeCancel(_ context.Context, principal api.Principal, _ api.Target, consumerKind string) error {
+func (a *memoryAuthorizer) AuthorizeCancel(_ context.Context, principal api.Principal, _ api.Target, consumerKind, capability string) error {
 	a.log.add("authorize_cancel")
 	if a.err != nil {
 		return a.err
 	}
 	if a.deny {
-		return errors.New("target is not owned by principal")
+		return fmt.Errorf("%w: target is not owned by principal", api.ErrDenied)
 	}
-	if principal.UserID == "" || principal.OwnerKind != "user" || consumerKind == "" {
-		return errors.New("cancel authorization is incomplete")
+	if principal.UserID == "" || principal.OwnerKind != "user" || consumerKind == "" || capability == "" {
+		return fmt.Errorf("%w: cancel authorization is incomplete", api.ErrDenied)
 	}
 	return nil
 }
@@ -298,7 +298,7 @@ func defaultPrepared() api.Prepared {
 		TaskType: "canvas_image", Capability: "image", Operation: "text_to_image",
 		LogicalModelID: "model-1", LogicalModelRevisionID: "rev-1", RouteID: "route-1",
 		ChannelModelID: "cm-1", ChannelID: "channel-1", Model: "mock-image", Protocol: "image.openai",
-		InputJSON:          `{"prompt":"safe sk-secret-token-123","api_key":"hidden"}`,
+		InputJSON:          `{"prompt":"safe token=sk-secret-token-123","api_key":"hidden"}`,
 		PlanJSON:           `{"authorization":"Bearer supersecret"}`,
 		ChargeMicrocredits: 1000, MultiplierBPS: 10000,
 		Reserve: api.ReserveSnapshot{

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	agentcontextapi "bashart/backend/capability/agentcontext/api"
+	agentcontextapi "bashart/backend/foundation/turncontext"
 	"bashart/backend/modules/critique/api"
 	"bashart/backend/modules/critique/report"
 )
@@ -14,7 +14,7 @@ import (
 // ContextProviderName is the S4 agentcontext provider name of critique.
 const ContextProviderName = "critique.report.context"
 
-// ContextProvider implements capability/agentcontext/api.Provider over the
+// ContextProvider implements foundation/agentcontextapi.Provider over the
 // critique service. It is read-only, retryable and side-effect free: Fetch only
 // calls ListReports/ListReviews, which authorize the caller's read on the
 // source scope through the module authorizer. It never starts a review,

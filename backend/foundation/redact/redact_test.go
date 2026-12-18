@@ -121,6 +121,11 @@ func TestText_RedactsInlineCredentials(t *testing.T) {
 		{"bearer token", "call failed with Bearer abc.def.ghi", []string{"abc.def.ghi"}, "call failed with Bearer [REDACTED]"},
 		{"query key value", "GET /x?session_token=abc123&user_id=u1 failed", []string{"abc123"}, "session_token=[REDACTED]"},
 		{"api key colon", "api_key: sk-live-123", []string{"sk-live-123"}, "api_key:[REDACTED]"},
+		{"api key hyphen", "api-key=sk-live-456", []string{"sk-live-456"}, "api-key=[REDACTED]"},
+		{"bare sk token", "leaked sk-live-789 here", []string{"sk-live-789"}, "[REDACTED]"},
+		{"authorization bearer header", "Authorization: Bearer abc.def.ghi", []string{"abc.def.ghi"}, "Authorization:[REDACTED]"},
+		{"authorization basic header", "Authorization: Basic dXNlcjpwYXNz", []string{"dXNlcjpwYXNz"}, "Authorization:[REDACTED]"},
+		{"proxy authorization basic", "Proxy-Authorization: Basic cHJveHk6c2VjcmV0", []string{"cHJveHk6c2VjcmV0"}, "Proxy-Authorization:[REDACTED]"},
 		{"password", "password=hunter2", []string{"hunter2"}, "password=[REDACTED]"},
 		{"url userinfo and query", "see https://user:pass@cdn.example.com/a/b.png?X-Amz-Signature=deadbeef#frag now", []string{"user:pass", "deadbeef", "frag"}, "https://cdn.example.com/a/b.png"},
 	}

@@ -22,11 +22,9 @@ import (
 // manifest. It never fabricates a package or bytes.
 type platformDramaPackager struct {
 	assets interface {
+		assetsapi.ResourceReader
 		Resource(ctx context.Context, userID, resourceID string) (assetsapi.Resource, error)
 		PutBytes(ctx context.Context, request assetsapi.UploadRequest, data []byte) (assetsapi.Resource, error)
-	}
-	local interface {
-		Read(ctx context.Context, path string) ([]byte, error)
 	}
 }
 
@@ -48,7 +46,7 @@ func dramaArchiveExtension(objectKey string) string {
 // paths. The returned manifest JSON additionally carries zip_resource_id (the
 // assets resource holding the archive) and the actual outer zip_bytes.
 func (p *platformDramaPackager) Export(ctx context.Context, req dramaapi.ExportRequest) (dramaapi.ExportResult, error) {
-	if p == nil || p.assets == nil || p.local == nil {
+	if p == nil || p.assets == nil {
 		return dramaapi.ExportResult{}, fmt.Errorf("%w: export packager is not wired", dramaapi.ErrUnavailable)
 	}
 	if strings.TrimSpace(req.Caller.UserID) == "" || strings.TrimSpace(req.Work.ID) == "" ||
@@ -72,9 +70,9 @@ func (p *platformDramaPackager) Export(ctx context.Context, req dramaapi.ExportR
 		if resource.UserID != req.Caller.UserID {
 			return dramaapi.ExportResult{}, fmt.Errorf("%w: export asset %s is not owned by the caller", dramaapi.ErrDenied, art.ResourceID)
 		}
-		data, err := p.local.Read(ctx, resource.ObjectKey)
+		data, err := p.assets.ReadResource(ctx, req.Caller.UserID, art.ResourceID)
 		if err != nil {
-			return dramaapi.ExportResult{}, fmt.Errorf("%w: read export asset %s: %v", dramaapi.ErrUnavailable, art.ResourceID, err)
+			return dramaapi.ExportResult{}, fmt.Errorf("%w: read export asset %s: %w", dramaapi.ErrUnavailable, art.ResourceID, err)
 		}
 		if len(data) == 0 {
 			return dramaapi.ExportResult{}, fmt.Errorf("%w: export asset %s is empty", dramaapi.ErrUnavailable, art.ResourceID)
@@ -132,7 +130,7 @@ func (p *platformDramaPackager) Export(ctx context.Context, req dramaapi.ExportR
 // adjudicated yet: after validating the archive it explicitly refuses rather
 // than reporting an empty work as a successful import.
 func (p *platformDramaPackager) Import(ctx context.Context, req dramaapi.ImportRequest) (dramaapi.ImportExecution, error) {
-	if p == nil || p.assets == nil || p.local == nil {
+	if p == nil || p.assets == nil {
 		return dramaapi.ImportExecution{}, fmt.Errorf("%w: import unpackager is not wired", dramaapi.ErrUnavailable)
 	}
 	if strings.TrimSpace(req.Caller.UserID) == "" || strings.TrimSpace(req.ZipResource) == "" {
@@ -145,9 +143,9 @@ func (p *platformDramaPackager) Import(ctx context.Context, req dramaapi.ImportR
 	if resource.UserID != req.Caller.UserID {
 		return dramaapi.ImportExecution{}, fmt.Errorf("%w: import zip resource is not owned by the caller", dramaapi.ErrDenied)
 	}
-	data, err := p.local.Read(ctx, resource.ObjectKey)
+	data, err := p.assets.ReadResource(ctx, req.Caller.UserID, req.ZipResource)
 	if err != nil {
-		return dramaapi.ImportExecution{}, fmt.Errorf("%w: read import zip: %v", dramaapi.ErrUnavailable, err)
+		return dramaapi.ImportExecution{}, fmt.Errorf("%w: read import zip: %w", dramaapi.ErrUnavailable, err)
 	}
 	archiveManifest, _, err := delivery.ReadArchive(data)
 	if err != nil {

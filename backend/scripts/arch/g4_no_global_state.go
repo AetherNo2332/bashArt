@@ -71,7 +71,7 @@ func g4File(p *Project, sf *SourceFile) []Finding {
 			}
 			for _, spec := range d.Specs {
 				vs, ok := spec.(*ast.ValueSpec)
-				if !ok || allowPackageVar(vs) {
+				if !ok || allowPackageVar(sf, vs) {
 					continue
 				}
 				// Business modules may hold immutable declaration tables
@@ -199,7 +199,11 @@ func allowBusinessVar(vs *ast.ValueSpec) bool {
 }
 
 // allowPackageVar keeps error sentinels and compile-time interface assertions.
-func allowPackageVar(vs *ast.ValueSpec) bool {
+// Sentinels may be built by foundation/errclass (NewError, Wrap, ...) so the
+// effectful HTTP classification required by G8-error-hygiene stays declarative;
+// errors.New / fmt.Errorf keep their existing allowance.
+func allowPackageVar(sf *SourceFile, vs *ast.ValueSpec) bool {
+	alias := aliasPath(sf)
 	for i, n := range vs.Names {
 		if n.Name == "_" {
 			continue
@@ -217,6 +221,11 @@ func allowPackageVar(vs *ast.ValueSpec) bool {
 		sel, ok := ce.Fun.(*ast.SelectorExpr)
 		if !ok {
 			return false
+		}
+		if qualifier, ok := sel.X.(*ast.Ident); ok {
+			if strings.HasSuffix(alias[qualifier.Name], "/foundation/errclass") {
+				continue // any constructor from foundation/errclass
+			}
 		}
 		if sel.Sel.Name != "New" && sel.Sel.Name != "Errorf" {
 			return false

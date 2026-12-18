@@ -27,6 +27,7 @@ type Deps = api.Deps
 // Domain is the full contract surface of the capability.
 type Domain interface {
 	api.ResourceManager
+	api.ResourceReader
 	api.QuotaChecker
 	api.AssetCatalog
 	api.MediaProber
@@ -50,9 +51,11 @@ type State struct {
 	OverSince time.Time
 }
 
-// Fake is a zero-IO implementation of every port of api.Deps. Two Module
-// instances built over one Fake share every fact, which is exactly what the
-// multi-instance contract needs to prove.
+// Fake is a zero-IO implementation of the api.Deps ports. NewFake returns it
+// for every port and wraps it as api.Objects so the object-storage read and the
+// local-disk read can stay on separate simulated stores. Two Module instances
+// built over one Fake share every fact, which is exactly what the multi-instance
+// contract needs to prove.
 type Fake struct {
 	mu sync.Mutex
 	// auditMu is separate from mu: DeleteResourceRowThen holds mu while it runs
@@ -151,7 +154,7 @@ func NewFake() (*Fake, api.Deps) {
 		},
 	}
 	deps := api.Deps{
-		Objects:      f,
+		Objects:      fakeObjects{f: f},
 		KV:           f,
 		Reservations: f,
 		Store:        f,
@@ -171,6 +174,35 @@ func NewFake() (*Fake, api.Deps) {
 		Audit:   f,
 	}
 	return f, deps
+}
+
+// fakeObjects adapts Fake to api.Objects. Fake keeps its local-disk read
+// (api.Local.Read) on LocalFiles; the object-storage read is a distinct port
+// over the Objects map, so the adapter separates the two read paths just like a
+// real object store does.
+type fakeObjects struct{ f *Fake }
+
+func (o fakeObjects) Put(ctx context.Context, key string, data []byte) error {
+	return o.f.Put(ctx, key, data)
+}
+
+// Read returns the whole object stored under key in the object-store map.
+func (o fakeObjects) Read(_ context.Context, key string) ([]byte, error) {
+	o.f.mu.Lock()
+	defer o.f.mu.Unlock()
+	data, ok := o.f.Objects[key]
+	if !ok {
+		return nil, api.ErrNotFound
+	}
+	return append([]byte(nil), data...), nil
+}
+
+func (o fakeObjects) Delete(ctx context.Context, key string) error {
+	return o.f.Delete(ctx, key)
+}
+
+func (o fakeObjects) Join(ctx context.Context, destKey string, partKeys []string) error {
+	return o.f.Join(ctx, destKey, partKeys)
 }
 
 // sealKey is a deterministic 32-byte test key.
@@ -1263,6 +1295,56 @@ func Run(t *testing.T, newDomain func(Deps) (Domain, error)) {
 		}
 		if _, err := domain.Resource(ctx, "u1", "missing"); !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("missing resource read = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("read_resource_follows_storage_location", func(t *testing.T) {
+		fake, deps := NewFake()
+		fake.States["u1"] = State{Granted: 1 << 20}
+		domain, err := newDomain(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		data := []byte("stored-resource-bytes")
+		created, err := domain.PutBytes(ctx, api.UploadRequest{UserID: "u1", UploadKey: "k-read-location", Kind: "video"}, data)
+		if err != nil {
+			t.Fatalf("put bytes: %v", err)
+		}
+		// A local resource is served by the local port.
+		fake.LocalFiles[created.ObjectKey] = append([]byte(nil), data...)
+		got, err := domain.ReadResource(ctx, "u1", created.ID)
+		if err != nil || string(got) != string(data) {
+			t.Fatalf("local read = %q, %v; want %q", got, err, data)
+		}
+		// Once offloaded, the same resource is served by the object-storage port
+		// even after the local copy is gone.
+		switched, err := fake.SwitchResourceToObjectStorage(ctx, "u1", created.ID, created.ObjectKey, fake.NowTime)
+		if err != nil || !switched {
+			t.Fatalf("switch to object storage = %v, %v", switched, err)
+		}
+		delete(fake.LocalFiles, created.ObjectKey)
+		got, err = domain.ReadResource(ctx, "u1", created.ID)
+		if err != nil || string(got) != string(data) {
+			t.Fatalf("object-storage read = %q, %v; want %q", got, err, data)
+		}
+		// A missing object fails closed as an unavailable store, not as an empty read.
+		delete(fake.Objects, created.ObjectKey)
+		if _, err := domain.ReadResource(ctx, "u1", created.ID); !errors.Is(err, api.ErrStoreUnavailable) {
+			t.Fatalf("missing object read = %v, want ErrStoreUnavailable", err)
+		}
+		// Ownership is checked before location dispatch.
+		if _, err := domain.ReadResource(ctx, "u2", created.ID); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("foreign resource read = %v, want ErrNotFound", err)
+		}
+		// An unknown storage location never falls back to a guessed store.
+		fake.Resources[key("u1", "k-unknown-location")] = api.Resource{
+			ID: "r-unknown-location", UserID: "u1", ObjectKey: "objects/u1/k-unknown-location",
+			UploadKey: "k-unknown-location", StorageLocation: "archive",
+		}
+		fake.Objects["objects/u1/k-unknown-location"] = data
+		fake.LocalFiles["objects/u1/k-unknown-location"] = data
+		if _, err := domain.ReadResource(ctx, "u1", "r-unknown-location"); !errors.Is(err, api.ErrStoreUnavailable) {
+			t.Fatalf("unknown storage location read = %v, want ErrStoreUnavailable", err)
 		}
 	})
 

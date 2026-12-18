@@ -17,6 +17,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -860,7 +861,12 @@ func (a avatarStore) Load(ctx context.Context, userID string) ([]byte, bool, err
 	body, err := a.local.Read(ctx, avatarKey(userID, profile.AvatarVersion))
 	if err != nil {
 		// A missing object is a normal state (avatar never uploaded or pruned).
-		return nil, false, nil
+		// Any other read failure is a real storage fault and must surface to the
+		// identity surface as unavailable rather than masquerade as no avatar.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, err
 	}
 	return body, true, nil
 }

@@ -28,6 +28,11 @@ func TestNewRejectsMissingPorts(t *testing.T) {
 	if _, err := New(deps); err == nil {
 		t.Fatal("nil audit accepted")
 	}
+	deps = contracttest.NewMemory().Deps()
+	deps.Channels = nil
+	if _, err := New(deps); err == nil {
+		t.Fatal("nil channels port accepted")
+	}
 }
 
 var _ api.Groups = (*Module)(nil)
@@ -77,5 +82,63 @@ func TestLogicalModelWriteActorIsCheckedBeforeStore(t *testing.T) {
 	}
 	if store.Calls() != 0 {
 		t.Fatalf("store was called %d times before rejecting an empty actor", store.Calls())
+	}
+}
+
+func TestLogicalModelSentinelChecksUseErrorsIs(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	wrapped := contracttest.FaultStore{Store: memory, WrapModelNotFound: true, WrapGroupNotFound: true}
+	deps := memory.Deps()
+	deps.Store = wrapped
+	module, err := New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Wrapped ErrNotFound from ModelByCode is absence, not a lookup failure.
+	created, err := module.CreateModel(ctx, "admin", api.LogicalModel{
+		Code: "video-x", Name: "Video X", Capability: "video", Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("create model with wrapped ErrNotFound lookup: %v", err)
+	}
+	created.Name, created.Code = "Video Y", "video-y"
+	if _, err := module.UpdateModel(ctx, "admin", created); err != nil {
+		t.Fatalf("update model with wrapped ErrNotFound lookup: %v", err)
+	}
+
+	// Wrapped ErrGroupNotFound from Group lookup means the code is free.
+	if _, err := module.Create(ctx, "admin", api.UserGroup{
+		Code: "vip", Name: "VIP", RatioBasisPoints: 15000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
+		AllChannels: true, ModelOverridesJSON: "[]",
+	}); err != nil {
+		t.Fatalf("create group with wrapped ErrGroupNotFound lookup: %v", err)
+	}
+
+	// Policy normalizes a wrapped group-not-found to the exact sentinel.
+	empty := contracttest.FaultStore{Store: contracttest.NewMemory(), WrapGroupNotFound: true}
+	emptyDeps := contracttest.NewMemory().Deps()
+	emptyDeps.Store = empty
+	emptyModule, err := New(emptyDeps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := emptyModule.Policy(ctx, "vip"); err != api.ErrGroupNotFound {
+		t.Fatalf("policy group lookup = %v, want normalized api.ErrGroupNotFound", err)
+	}
+
+	// A non-NotFound read failure is still propagated.
+	readErr := errors.New("model lookup failed")
+	failingDeps := memory.Deps()
+	failingDeps.Store = contracttest.FaultStore{Store: memory, ModelByCodeErr: readErr}
+	failing, err := New(failingDeps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := failing.CreateModel(ctx, "admin", api.LogicalModel{
+		Code: "other", Name: "Other", Capability: "video", Enabled: true,
+	}); !errors.Is(err, readErr) {
+		t.Fatalf("create model lookup failure = %v, want propagated error", err)
 	}
 }

@@ -415,6 +415,26 @@ func (m *Module) ChannelModelByID(ctx context.Context, id string) (api.ChannelMo
 	return m.store.ChannelModelByID(ctx, id)
 }
 
+// ChannelModelAccess projects the live access facts routing applies to one
+// channel model. An absent or soft-deleted channel model or channel, or a
+// channel outside ScopeSystem, is ErrNotFound; storage errors propagate as is.
+func (m *Module) ChannelModelAccess(ctx context.Context, channelModelID string) (api.ChannelModelAccess, error) {
+	model, err := m.store.ChannelModelByID(ctx, channelModelID)
+	if err != nil {
+		return api.ChannelModelAccess{}, err
+	}
+	channel, err := m.store.Channel(ctx, model.ChannelID)
+	if err != nil {
+		return api.ChannelModelAccess{}, err
+	}
+	if channel.Scope != api.ScopeSystem {
+		return api.ChannelModelAccess{}, api.ErrNotFound
+	}
+	return api.ChannelModelAccess{
+		ChannelID: channel.ID, ChannelModelEnabled: model.Enabled, ChannelEnabled: channel.Enabled,
+	}, nil
+}
+
 // ChannelModels lists models of a channel.
 func (m *Module) ChannelModels(ctx context.Context, channelID string, includeDisabled bool) ([]api.ChannelModel, error) {
 	return m.store.ChannelModels(ctx, channelID, includeDisabled)
@@ -468,4 +488,5 @@ var (
 	_ api.Admin            = (*Module)(nil)
 	_ api.CallLogger       = (*Module)(nil)
 	_ api.CredentialReader = (*Module)(nil)
+	_ api.AccessReader     = (*Module)(nil)
 )

@@ -481,25 +481,70 @@ func TestSettleUsage_RejectsNegativeAndUnknownInputs(t *testing.T) {
 }
 
 // TestNormalizeBillingModeAndMultiplier pins the reserve defaults: empty mode
-// is token and a zero multiplier is 1.0x.
+// is token, a zero multiplier is 1.0x, and the mode spelling rules and the
+// multiplier ceiling are the pricing facade's shared ones.
 func TestNormalizeBillingModeAndMultiplier(t *testing.T) {
-	for in, want := range map[string]string{"": BillingModeToken, "token": BillingModeToken, "per_second": BillingModePerSecond, "fixed": BillingModeFixed} {
-		got, err := NormalizeBillingMode(in)
-		if err != nil || got != want {
-			t.Errorf("NormalizeBillingMode(%q) = %q, %v; want %q", in, got, err, want)
+	modes := []struct {
+		in   string
+		want string
+	}{
+		{"", BillingModeToken},
+		{"token", BillingModeToken},
+		{" TOKEN ", BillingModeToken},
+		{"per_second", BillingModePerSecond},
+		{" Per_Second ", BillingModePerSecond},
+		{"fixed", BillingModeFixed},
+		{" FIXED ", BillingModeFixed},
+		// The legacy quote alias canonicalizes to fixed before storage, so a
+		// quote's canonical mode and the stored order agree.
+		{"fixed_request", BillingModeFixed},
+		{"  FIXED_REQUEST ", BillingModeFixed},
+	}
+	for _, tc := range modes {
+		got, err := NormalizeBillingMode(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("NormalizeBillingMode(%q) = %q, %v; want %q", tc.in, got, err, tc.want)
 		}
 	}
 	if _, err := NormalizeBillingMode("bogus"); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("bogus billing mode err = %v, want ErrInvalidRequest", err)
 	}
-	if got, err := NormalizeMultiplier(0); err != nil || got != 10000 {
-		t.Fatalf("NormalizeMultiplier(0) = %d, %v; want 10000", got, err)
+
+	multipliers := []struct {
+		in      int64
+		want    int64
+		wantErr bool
+	}{
+		{0, 10_000, false},
+		{1, 1, false},
+		{12_000, 12_000, false},
+		{1 << 40, 1 << 40, false},
+		{1<<40 + 1, 0, true},
+		{math.MaxInt64, 0, true},
+		{-1, 0, true},
 	}
-	if got, err := NormalizeMultiplier(12000); err != nil || got != 12000 {
-		t.Fatalf("NormalizeMultiplier(12000) = %d, %v; want 12000", got, err)
+	for _, tc := range multipliers {
+		got, err := NormalizeMultiplier(tc.in)
+		if tc.wantErr {
+			if !errors.Is(err, api.ErrInvalidRequest) {
+				t.Errorf("NormalizeMultiplier(%d) err = %v, want ErrInvalidRequest", tc.in, err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("NormalizeMultiplier(%d) = %d, %v; want %d", tc.in, got, err, tc.want)
+		}
 	}
-	if _, err := NormalizeMultiplier(-1); !errors.Is(err, api.ErrInvalidRequest) {
-		t.Fatalf("negative multiplier err = %v, want ErrInvalidRequest", err)
+
+	// A stored snapshot above the shared ceiling is refused before a settle
+	// formula can multiply money by it.
+	over := api.Order{BillingMode: BillingModeFixed, MultiplierBPS: 1<<40 + 1}
+	if err := ValidateSnapshot(over); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("ValidateSnapshot(above ceiling) = %v, want ErrInvalidRequest", err)
+	}
+	atCeiling := api.Order{BillingMode: BillingModeFixed, MultiplierBPS: 1 << 40}
+	if err := ValidateSnapshot(atCeiling); err != nil {
+		t.Fatalf("ValidateSnapshot(at ceiling) = %v, want nil", err)
 	}
 }
 

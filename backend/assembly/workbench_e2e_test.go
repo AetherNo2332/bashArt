@@ -283,7 +283,7 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 
 	// System channel + protocols (channeladmin) and logical routes (logicalmodel).
 	channel, err := graph.ChannelAdmin.CreateChannel(ctx, adminID, channeladminapi.ChannelWrite{
-		Name: "Mock W1 Upstream", BaseURL: upstream.URL, APIKey: "test-key", Enabled: true,
+		Name: "Mock W1 Upstream", BaseURL: strings.Replace(upstream.URL, "127.0.0.1", "localhost", 1), APIKey: "test-key", Enabled: true,
 		ModelsJSON: "[]", RetiredModelsJSON: "[]",
 	})
 	if err != nil {

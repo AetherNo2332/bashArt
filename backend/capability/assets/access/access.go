@@ -115,7 +115,7 @@ func (t *T) Sign(ctx context.Context, userID, resourceID, mode string) (api.Reso
 	if objectKey == "" {
 		return api.ResolvedURL{}, fmt.Errorf("%w: resource %s has no %s object", api.ErrNotFound, resourceID, mode)
 	}
-	setting, err := t.resolve(ctx, userID)
+	setting, err := t.resolve(ctx)
 	if err != nil {
 		return api.ResolvedURL{}, err
 	}
@@ -164,9 +164,16 @@ func (t *T) Open(token string) (Descriptor, error) {
 	}, nil
 }
 
-// resolve runs the Slice 1 fallback: the storage setting first, then the system
-// default. The user-history middle level is intentionally absent (D12).
-func (t *T) resolve(ctx context.Context, userID string) (internal.Setting, error) {
+// resolve runs the Slice 1 storage fallback: the named storage profile, then
+// the system default. StorageSetting takes a storage profile id, never a user
+// id: assembly prefixes it as "storage.setting.<id>" and the policysettings
+// catalog only accepts a non-empty id there. Slice 1 has no per-user
+// storage-history source (D12) and nothing selects a named profile for a user,
+// so the profile level is queried with the empty id, which the wired prefix
+// lookup reports as "not configured"; the effective default is the System
+// setting. Do not pass a user id here: it would read the unrelated
+// "storage.setting.<userID>" key. The user-history middle level is absent (D12).
+func (t *T) resolve(ctx context.Context) (internal.Setting, error) {
 	var levels [3]internal.Setting
 	bucket, endpoint, cdn, ok, err := t.storageSetting(ctx, "")
 	if err != nil {

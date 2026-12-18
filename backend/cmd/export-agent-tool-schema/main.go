@@ -13,21 +13,12 @@ import (
 	"path/filepath"
 
 	"bashart/backend/assembly"
-	"bashart/backend/capability/agent/route"
 )
 
 const defaultOut = "../agent/harness/TOOL_SCHEMA.json"
 
 func render() ([]byte, int, error) {
-	catalog, err := route.New(route.Deps{Providers: assembly.AgentToolProviders()})
-	if err != nil {
-		return nil, 0, err
-	}
-	body, err := route.ExportSchema(catalog.Catalog())
-	if err != nil {
-		return nil, 0, err
-	}
-	return body, len(catalog.Catalog()), nil
+	return assembly.ExportAgentToolSchema()
 }
 
 func run(out string) error {

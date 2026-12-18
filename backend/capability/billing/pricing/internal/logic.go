@@ -17,8 +17,13 @@ const (
 	maxOutputTokens             = int64(131072)
 	defaultReferenceVideoMillis = int64(15_000)
 	videoHeadroomBPS            = int64(1000)
-	maxMultiplierBPS            = int64(1) << 40
-	defaultMultiplierBPS        = int64(10_000)
+	// MaxMultiplierBPS bounds the fused multiplier: 1<<40 (about 1.1e12) is
+	// already absurd, anything above it is a configuration bug, not a price.
+	// The pricing facade and the order state machine share this one ceiling.
+	MaxMultiplierBPS = int64(1) << 40
+	// DefaultMultiplierBPS is the 1.0x multiplier used when a request leaves
+	// the multiplier unset (zero).
+	DefaultMultiplierBPS = int64(10_000)
 	// referenceVideoPixels is the 1024x1024 reference frame used when a video
 	// request does not know its resolution.
 	referenceVideoPixels = int64(1024 * 1024)
@@ -26,19 +31,22 @@ const (
 	// one second of the 1024x1024 reference at 24 fps is the token unit.
 	videoFrameRate         = int64(24)
 	videoTokenDivisor      = int64(1_024_000)
-	basisPointsDenominator = int64(10_000)
+	BasisPointsDenominator = int64(10_000)
+	// millisPerSecond is the unit of per_second billing: both the quote and
+	// the settlement round a millisecond duration up to whole seconds with it.
+	millisPerSecond = int64(1000)
 	// defaultImageCount and maxImageCount bound the billable image quantity of
 	// a fixed image quote. Zero means one image; 21 or more is refused, matching
 	// the legacy QuoteImage semantics for image generation requests.
 	defaultImageCount = int64(1)
 	maxImageCount     = 20
 	// Billing modes accepted and reported by Quote, matching the canonical
-	// values order.NormalizeBillingMode stores. fixed_request is only an accepted
-	// input alias; it is never reported or persisted.
-	billingModeToken      = "token"
-	billingModeFixed      = "fixed"
+	// values order.NormalizeBillingMode stores. billingModeFixedAlias is only an
+	// accepted input alias; it is never reported or persisted.
+	BillingModeToken      = "token"
+	BillingModeFixed      = "fixed"
 	billingModeFixedAlias = "fixed_request"
-	billingModePerSecond  = "per_second"
+	BillingModePerSecond  = "per_second"
 )
 
 // TextTokens is the documented prompt estimate: one token per four runes,
@@ -90,8 +98,8 @@ func VideoTokens(millis, pixels int64) (*big.Int, *big.Int, error) {
 	formula := ceilDiv(numerator, big.NewInt(videoTokenDivisor))
 
 	headroom := ceilDiv(
-		new(big.Int).Mul(formula, big.NewInt(basisPointsDenominator+videoHeadroomBPS)),
-		big.NewInt(basisPointsDenominator),
+		new(big.Int).Mul(formula, big.NewInt(BasisPointsDenominator+videoHeadroomBPS)),
+		big.NewInt(BasisPointsDenominator),
 	)
 	return formula, headroom, nil
 }
@@ -104,16 +112,16 @@ func CombineMultiplier(baseBPS, extraBPS int64) (int64, error) {
 	}
 	base := baseBPS
 	if base == 0 {
-		base = defaultMultiplierBPS
+		base = DefaultMultiplierBPS
 	}
 	extra := extraBPS
 	if extra == 0 {
-		extra = defaultMultiplierBPS
+		extra = DefaultMultiplierBPS
 	}
 	fused := new(big.Int).Mul(big.NewInt(base), big.NewInt(extra))
-	fused.Quo(fused, big.NewInt(basisPointsDenominator))
-	if !fused.IsInt64() || fused.Int64() > maxMultiplierBPS {
-		return 0, fmt.Errorf("%w: combined multiplier %s is above the %d ceiling", api.ErrInvalidRequest, fused.String(), maxMultiplierBPS)
+	fused.Quo(fused, big.NewInt(BasisPointsDenominator))
+	if !fused.IsInt64() || fused.Int64() > MaxMultiplierBPS {
+		return 0, fmt.Errorf("%w: combined multiplier %s is above the %d ceiling", api.ErrInvalidRequest, fused.String(), MaxMultiplierBPS)
 	}
 	if fused.Sign() <= 0 {
 		return 0, fmt.Errorf("%w: combined multiplier must be positive", api.ErrInvalidRequest)
@@ -144,7 +152,7 @@ func Quote(req api.QuoteRequest) (api.Quote, error) {
 		return api.Quote{}, err
 	}
 	switch mode {
-	case billingModeToken:
+	case BillingModeToken:
 		switch capability {
 		case "text":
 			return quoteText(req)
@@ -152,9 +160,9 @@ func Quote(req api.QuoteRequest) (api.Quote, error) {
 			return quoteVideo(req)
 		}
 		return api.Quote{}, fmt.Errorf("%w: token billing prices only text and video, not %q", api.ErrInvalidRequest, capability)
-	case billingModeFixed:
+	case BillingModeFixed:
 		return quoteFixed(req, capability)
-	case billingModePerSecond:
+	case BillingModePerSecond:
 		return quotePerSecond(req, capability)
 	default:
 		// resolveBillingMode never returns another mode; keep the switch total
@@ -175,30 +183,41 @@ func normalizeCapability(raw string) (string, error) {
 	return "", fmt.Errorf("%w: capability %q has no pricing formula", api.ErrInvalidRequest, raw)
 }
 
+// CanonicalBillingMode maps a non-empty mode spelling onto the canonical value
+// both the quote and the stored order use. It trims, folds case and resolves the
+// legacy fixed_request alias to fixed; ok is false for an empty or unknown
+// spelling. Defaults stay with the caller because an empty quote mode depends on
+// the capability while an empty stored order mode means token.
+func CanonicalBillingMode(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case BillingModeToken:
+		return BillingModeToken, true
+	case BillingModeFixed, billingModeFixedAlias:
+		return BillingModeFixed, true
+	case BillingModePerSecond:
+		return BillingModePerSecond, true
+	}
+	return "", false
+}
+
 // resolveBillingMode maps the request mode onto its canonical value. Empty
 // means token for text/video and fixed for image; audio has no default because
 // it has no token formula. fixed_request is accepted as the legacy spelling of
 // fixed and is always canonicalized.
 func resolveBillingMode(raw, capability string) (string, error) {
-	mode := strings.ToLower(strings.TrimSpace(raw))
-	switch mode {
-	case "":
+	if strings.TrimSpace(raw) == "" {
 		switch capability {
 		case "text", "video":
-			return billingModeToken, nil
+			return BillingModeToken, nil
 		case "image":
-			return billingModeFixed, nil
+			return BillingModeFixed, nil
 		}
 		return "", fmt.Errorf("%w: capability %q needs an explicit billing_mode (fixed or per_second)", api.ErrInvalidRequest, capability)
-	case billingModeToken:
-		return billingModeToken, nil
-	case billingModeFixed, billingModeFixedAlias:
-		return billingModeFixed, nil
-	case billingModePerSecond:
-		return billingModePerSecond, nil
-	default:
-		return "", fmt.Errorf("%w: unknown billing_mode %q", api.ErrInvalidRequest, raw)
 	}
+	if mode, ok := CanonicalBillingMode(raw); ok {
+		return mode, nil
+	}
+	return "", fmt.Errorf("%w: unknown billing_mode %q", api.ErrInvalidRequest, raw)
 }
 
 // quoteText prices prompt + completion tokens and records both components. The
@@ -225,7 +244,7 @@ func quoteText(req api.QuoteRequest) (api.Quote, error) {
 	}
 	quote := api.Quote{
 		Capability:               "text",
-		BillingMode:              billingModeToken,
+		BillingMode:              BillingModeToken,
 		OutputTokens:             output,
 		Quantity:                 prompt + output,
 		MultiplierBPS:            multiplier,
@@ -266,7 +285,7 @@ func quoteVideo(req api.QuoteRequest) (api.Quote, error) {
 	extra := new(big.Int).Sub(headroom, formula)
 	quote := api.Quote{
 		Capability:               "video",
-		BillingMode:              billingModeToken,
+		BillingMode:              BillingModeToken,
 		OutputTokens:             headroom.Int64(),
 		Quantity:                 headroom.Int64(),
 		MultiplierBPS:            multiplier,
@@ -303,7 +322,7 @@ func quoteFixed(req api.QuoteRequest, capability string) (api.Quote, error) {
 	}
 	quote := api.Quote{
 		Capability:               capability,
-		BillingMode:              billingModeFixed,
+		BillingMode:              BillingModeFixed,
 		Quantity:                 quantity,
 		UnitPriceMicrocredits:    cloneBig(req.UnitPriceMicrocredits),
 		MultiplierBPS:            multiplier,
@@ -335,7 +354,7 @@ func quotePerSecond(req api.QuoteRequest, capability string) (api.Quote, error) 
 	}
 	quote := api.Quote{
 		Capability:               capability,
-		BillingMode:              billingModePerSecond,
+		BillingMode:              BillingModePerSecond,
 		Quantity:                 seconds,
 		UnitPriceMicrocredits:    cloneBig(req.UnitPriceMicrocredits),
 		MultiplierBPS:            multiplier,
@@ -377,17 +396,21 @@ func resolveBillingSeconds(req api.QuoteRequest) (int64, error) {
 		return req.Quantity, nil
 	}
 	if req.DurationMillis > 0 {
-		return ceilSeconds(req.DurationMillis), nil
+		return CeilSeconds(req.DurationMillis), nil
 	}
 	return 0, fmt.Errorf("%w: per_second billing needs quantity or duration_millis > 0", api.ErrInvalidRequest)
 }
 
-// ceilSeconds rounds a positive millisecond duration up to whole seconds. The
-// quotient/remainder form is the same one order.PlanSettle uses: adding 999 to
-// a duration near MaxInt64 would overflow int64.
-func ceilSeconds(millis int64) int64 {
-	seconds := millis / 1000
-	if millis%1000 != 0 {
+// CeilSeconds rounds a millisecond duration up to whole seconds. The
+// quotient/remainder form is the single implementation shared by the quote and
+// order.PlanSettle: adding 999 to a duration near MaxInt64 would overflow
+// int64. Callers pass a positive duration; a non-positive value yields 0.
+func CeilSeconds(millis int64) int64 {
+	if millis <= 0 {
+		return 0
+	}
+	seconds := millis / millisPerSecond
+	if millis%millisPerSecond != 0 {
 		seconds++
 	}
 	return seconds
@@ -440,7 +463,7 @@ func finish(quote *api.Quote, multiplierBPS int64) error {
 		subtotal.Add(subtotal, &quote.Lines[i].Microcredits)
 	}
 	total := new(big.Int).Mul(subtotal, big.NewInt(multiplierBPS))
-	delta := new(big.Int).Quo(total, big.NewInt(basisPointsDenominator))
+	delta := new(big.Int).Quo(total, big.NewInt(BasisPointsDenominator))
 	total.Sub(delta, subtotal)
 	if total.Sign() != 0 {
 		quote.Lines = append(quote.Lines, api.QuoteLine{

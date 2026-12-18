@@ -574,6 +574,10 @@ func (m *Module) Restore(ctx context.Context, actorUserID string, req api.Settle
 // different note or amount is a different key and is refused once refunded.
 // The ledger reference is "order:<id>:refund:admin:...".
 func (m *Module) AdminResolve(ctx context.Context, actorUserID, orderID, action string, amountMicrocredits big.Int, note string) (api.Order, error) {
+	actor, err := adminActor(actorUserID, "admin resolve")
+	if err != nil {
+		return api.Order{}, err
+	}
 	if action != "settle" && action != "refund" {
 		return api.Order{}, fmt.Errorf("%w: admin action %q is not settle or refund", api.ErrInvalidRequest, action)
 	}
@@ -582,7 +586,7 @@ func (m *Module) AdminResolve(ctx context.Context, actorUserID, orderID, action 
 		return api.Order{}, err
 	}
 	entry := auditmodel.Entry{
-		ActorUserID: actorUserID,
+		ActorUserID: actor,
 		Action:      "billing.admin_resolve",
 		TargetType:  "billing_order",
 		TargetID:    orderID,
@@ -604,7 +608,7 @@ func (m *Module) AdminResolve(ctx context.Context, actorUserID, orderID, action 
 			OrderID:           orderID,
 			HasDeclaredActual: true,
 			DeclaredActual:    amountMicrocredits,
-			ActorUserID:       actorUserID,
+			ActorUserID:       actor,
 			Reason:            note,
 			Then:              then,
 		})
@@ -616,9 +620,9 @@ func (m *Module) AdminResolve(ctx context.Context, actorUserID, orderID, action 
 			Kind:           "refund",
 			OrderID:        orderID,
 			Microcredits:   amountMicrocredits,
-			ActorUserID:    actorUserID,
+			ActorUserID:    actor,
 			Reason:         note,
-			IdempotencyKey: adminRefundKey(actorUserID, orderID, amountMicrocredits, note),
+			IdempotencyKey: adminRefundKey(actor, orderID, amountMicrocredits, note),
 			Then:           then,
 		})
 	}
@@ -654,6 +658,10 @@ func (m *Module) Redeem(ctx context.Context, userID, code, clientIP string) (api
 
 // CreateRedeemBatch generates at most 5000 codes.
 func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits big.Int, count int, note string) (api.RedeemBatch, error) {
+	actor, err := adminActor(actorUserID, "create redeem batch")
+	if err != nil {
+		return api.RedeemBatch{}, err
+	}
 	batchID, err := m.newID()
 	if err != nil {
 		return api.RedeemBatch{}, err
@@ -663,7 +671,7 @@ func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amou
 		return api.RedeemBatch{}, err
 	}
 	entry := auditmodel.Entry{
-		ActorUserID: actorUserID,
+		ActorUserID: actor,
 		Action:      "billing.redeem_batch_create",
 		TargetType:  "redeem_batch",
 		TargetID:    batchID,
@@ -680,7 +688,7 @@ func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amou
 	then := func(txn tx.Tx) error { return m.audit.AppendTx(ctx, txn, entry) }
 	result, err := m.wallet.Apply(ctx, api.WalletCommand{
 		Kind:         "batch",
-		ActorUserID:  actorUserID,
+		ActorUserID:  actor,
 		Microcredits: amountMicrocredits,
 		Count:        count,
 		Note:         note,
@@ -695,12 +703,16 @@ func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amou
 
 // AdminGrant credits (or docks) an administrator adjustment.
 func (m *Module) AdminGrant(ctx context.Context, actorUserID, userID string, amountMicrocredits big.Int, memo string) (api.Account, error) {
+	actor, err := adminActor(actorUserID, "admin grant")
+	if err != nil {
+		return api.Account{}, err
+	}
 	requestID, err := m.newID()
 	if err != nil {
 		return api.Account{}, err
 	}
 	entry := auditmodel.Entry{
-		ActorUserID: actorUserID,
+		ActorUserID: actor,
 		Action:      "billing.admin_grant",
 		TargetType:  "billing_user",
 		TargetID:    userID,
@@ -717,7 +729,7 @@ func (m *Module) AdminGrant(ctx context.Context, actorUserID, userID string, amo
 	result, err := m.wallet.Apply(ctx, api.WalletCommand{
 		Kind:         "grant",
 		UserID:       userID,
-		ActorUserID:  actorUserID,
+		ActorUserID:  actor,
 		Microcredits: amountMicrocredits,
 		Note:         memo,
 		Then:         then,

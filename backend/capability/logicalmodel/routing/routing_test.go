@@ -14,6 +14,22 @@ func (s fixedSource) Candidates(context.Context, string) ([]api.RouteCandidate, 
 	return append([]api.RouteCandidate(nil), s.candidates...), nil
 }
 
+type fixedChannels map[string]api.ChannelAccess
+
+func (c fixedChannels) ChannelAccess(_ context.Context, channelModelID string) (api.ChannelAccess, error) {
+	access, ok := c[channelModelID]
+	if !ok {
+		return api.ChannelAccess{}, api.ErrNotFound
+	}
+	return access, nil
+}
+
+type failingChannels struct{ err error }
+
+func (c failingChannels) ChannelAccess(context.Context, string) (api.ChannelAccess, error) {
+	return api.ChannelAccess{}, c.err
+}
+
 func candidate(routeID, channelID string, priority, weight int) api.RouteCandidate {
 	return api.RouteCandidate{
 		Route:          api.Route{ID: routeID, Enabled: true, Priority: priority, Weight: weight},
@@ -24,12 +40,22 @@ func candidate(routeID, channelID string, priority, weight int) api.RouteCandida
 	}
 }
 
+func channelsFor(candidates ...api.RouteCandidate) fixedChannels {
+	out := make(fixedChannels, len(candidates))
+	for _, item := range candidates {
+		out[item.ChannelModelID] = api.ChannelAccess{
+			ChannelID: item.ChannelID, ChannelEnabled: item.ChannelEnabled, ChannelModelEnabled: item.ChannelModelEnabled,
+		}
+	}
+	return out
+}
+
 func TestCandidates_FiltersGroupVisibilityAndDisabledRoutes(t *testing.T) {
-	source := fixedSource{candidates: []api.RouteCandidate{
-		candidate("a", "ch-a", 10, 100), candidate("b", "ch-b", 5, 100),
-	}}
+	items := []api.RouteCandidate{candidate("a", "ch-a", 10, 100), candidate("b", "ch-b", 5, 100)}
+	source := fixedSource{candidates: items}
 	g, err := New(Deps{
-		Source: source,
+		Source:   source,
+		Channels: channelsFor(items...),
 		Policy: func(context.Context, string) (api.GroupPolicy, error) {
 			return api.GroupPolicy{GroupCode: "vip", AllChannels: false, ChannelIDs: []string{"ch-a"}}, nil
 		},
@@ -44,10 +70,11 @@ func TestCandidates_FiltersGroupVisibilityAndDisabledRoutes(t *testing.T) {
 }
 
 func TestSelect_PriorityBeforeWeightAndRejectsEmpty(t *testing.T) {
-	source := fixedSource{candidates: []api.RouteCandidate{
+	items := []api.RouteCandidate{
 		candidate("low", "c", 1, 9999), candidate("high-1", "c", 10, 1), candidate("high-2", "c", 10, 1),
-	}}
-	g, err := New(Deps{Source: source, Policy: func(context.Context, string) (api.GroupPolicy, error) {
+	}
+	source := fixedSource{candidates: items}
+	g, err := New(Deps{Source: source, Channels: channelsFor(items...), Policy: func(context.Context, string) (api.GroupPolicy, error) {
 		return api.GroupPolicy{AllChannels: true}, nil
 	}})
 	if err != nil {
@@ -74,12 +101,57 @@ func TestSelect_PriorityBeforeWeightAndRejectsEmpty(t *testing.T) {
 }
 
 func TestResolve_ReturnsPublishedRevisionSnapshot(t *testing.T) {
-	source := fixedSource{candidates: []api.RouteCandidate{candidate("a", "c", 1, 1)}}
-	g, _ := New(Deps{Source: source, Policy: func(context.Context, string) (api.GroupPolicy, error) {
+	items := []api.RouteCandidate{candidate("a", "c", 1, 1)}
+	source := fixedSource{candidates: items}
+	g, _ := New(Deps{Source: source, Channels: channelsFor(items...), Policy: func(context.Context, string) (api.GroupPolicy, error) {
 		return api.GroupPolicy{AllChannels: true}, nil
 	}})
 	got, err := g.Resolve(context.Background(), "lm", "default", 1)
 	if err != nil || got.LogicalModel.ID != "lm" || got.Revision.ID != "r1" || got.ChannelID != "c" || got.CapabilitySpecJSON == "" {
 		t.Fatalf("resolved = %+v err=%v", got, err)
+	}
+}
+
+func TestCandidates_UsesChannelAccessAndPropagatesReadFailures(t *testing.T) {
+	items := []api.RouteCandidate{
+		candidate("enabled", "ch-1", 30, 100),
+		candidate("model-off", "ch-2", 20, 100),
+		candidate("channel-off", "ch-3", 10, 100),
+		candidate("missing", "ch-4", 40, 100),
+	}
+	channels := channelsFor(items...)
+	channels["cm-model-off"] = api.ChannelAccess{ChannelID: "ch-2", ChannelModelEnabled: false, ChannelEnabled: true}
+	channels["cm-channel-off"] = api.ChannelAccess{ChannelID: "ch-3", ChannelModelEnabled: true, ChannelEnabled: false}
+	delete(channels, "cm-missing")
+	g, err := New(Deps{Source: fixedSource{candidates: items}, Channels: channels,
+		Policy: func(context.Context, string) (api.GroupPolicy, error) {
+			return api.GroupPolicy{AllChannels: true}, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := g.Candidates(context.Background(), "lm", "default")
+	if err != nil || len(got) != 1 || got[0].Route.ID != "enabled" || got[0].ChannelID != "ch-1" {
+		t.Fatalf("candidates = %+v err=%v", got, err)
+	}
+
+	readErr := errors.New("channel read failed")
+	failing, err := New(Deps{Source: fixedSource{candidates: items}, Channels: failingChannels{err: readErr},
+		Policy: func(context.Context, string) (api.GroupPolicy, error) {
+			return api.GroupPolicy{AllChannels: true}, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := failing.Candidates(context.Background(), "lm", "default"); !errors.Is(err, readErr) {
+		t.Fatalf("channel read failure = %v, want propagated error", err)
+	}
+}
+
+func TestNew_RejectsMissingChannelsPort(t *testing.T) {
+	if _, err := New(Deps{Source: fixedSource{}, Policy: func(context.Context, string) (api.GroupPolicy, error) {
+		return api.GroupPolicy{}, nil
+	}}); err == nil {
+		t.Fatal("nil Channels port accepted")
 	}
 }

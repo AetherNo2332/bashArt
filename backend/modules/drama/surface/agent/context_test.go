@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	agentcontextapi "bashart/backend/capability/agentcontext/api"
+	agentcontextapi "bashart/backend/foundation/turncontext"
 	"bashart/backend/modules/drama/api"
 )
 

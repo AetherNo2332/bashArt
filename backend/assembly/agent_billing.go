@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"bashart/backend/capability/agent/surface/workerhttp"
 	"bashart/backend/capability/assets"
 	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/channeladmin"
@@ -20,7 +19,6 @@ import (
 	textadapter "bashart/backend/capability/provider/text"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
-	"bashart/backend/foundation/agentprotocol"
 )
 
 const (
@@ -83,16 +81,23 @@ func newAgentModelStepRunner(w *Workbench) (*agentModelStepRunner, error) {
 
 // NewAgentModelStepRunner builds the real Go model-step port over an assembled
 // Workbench. It is the narrow entry used by tests and other composition roots.
-func NewAgentModelStepRunner(w *Workbench) (workerhttp.ModelStepRunner, error) {
+func NewAgentModelStepRunner(w *Workbench) (agentWorkerModelStepRunner, error) {
 	return newAgentModelStepRunner(w)
 }
 
-var _ workerhttp.ModelStepRunner = (*agentModelStepRunner)(nil)
+var _ agentWorkerModelStepRunner = (*agentModelStepRunner)(nil)
 
+// storedModelStepResult is the durable Task result of one model step. It is
+// intentionally limited to the frozen B02 model-step result contract: the Node
+// worker's ModelStepResult frame and PlatformModelStepResponse carry only text
+// and tool calls (reasoning blocks are dropped when frozen requests are built;
+// see agent/src/worker/model.ts), and agentWorkerModelStepResponse has no
+// reasoning field. Provider reasoning is therefore not persisted or returned
+// here: storing it would be a dead write no consumer can read. Passing reasoning
+// through requires adding it to the frozen contract on both sides first.
 type storedModelStepResult struct {
 	StepID     string           `json:"step_id"`
 	Text       string           `json:"text"`
-	Reasoning  string           `json:"reasoning,omitempty"`
 	StopReason string           `json:"stop_reason"`
 	ToolCalls  []map[string]any `json:"tool_calls,omitempty"`
 	Usage      struct {
@@ -108,9 +113,9 @@ type storedModelStepResult struct {
 // request; a replay returns the same Task/order, a changed request for the same
 // step id is ErrFingerprintMismatch, and insufficient budget fails before any
 // claim or provider call.
-func (r *agentModelStepRunner) ModelStep(ctx context.Context, in workerhttp.ModelStepInput) (workerhttp.ModelStepOutput, error) {
+func (r *agentModelStepRunner) ModelStep(ctx context.Context, in agentWorkerModelStepInput) (agentWorkerModelStepOutput, error) {
 	if r == nil || r.tasks == nil || r.identity == nil {
-		return workerhttp.ModelStepOutput{}, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "model-step runner is not wired"}
+		return agentWorkerModelStepOutput{}, &agentWorkerModelStepError{Code: agentWorkerCodeInternal, Message: "model-step runner is not wired"}
 	}
 	// The upstream call and its settlement must survive a disconnected worker
 	// request: the same step id replays the durable Task result afterwards.
@@ -118,7 +123,7 @@ func (r *agentModelStepRunner) ModelStep(ctx context.Context, in workerhttp.Mode
 	defer cancel()
 	principal, err := r.identity.TaskPrincipal(execCtx, in.OwnerUserID)
 	if err != nil || principal.UserID != in.OwnerUserID || principal.Status != "active" {
-		return workerhttp.ModelStepOutput{}, &workerhttp.FrameError{Code: agentprotocol.CodeForbidden, Message: "model-step owner is not active"}
+		return agentWorkerModelStepOutput{}, &agentWorkerModelStepError{Code: agentWorkerCodeForbidden, Message: "model-step owner is not active"}
 	}
 	taskPrincipal := taskPrincipalFromIdentity(principal)
 	handle, err := r.tasks.SubmitForPrincipal(execCtx, taskPrincipal, taskapi.Submission{
@@ -131,39 +136,39 @@ func (r *agentModelStepRunner) ModelStep(ctx context.Context, in workerhttp.Mode
 		},
 	})
 	if err != nil {
-		return workerhttp.ModelStepOutput{}, modelStepSubmitError(err)
+		return agentWorkerModelStepOutput{}, modelStepSubmitError(err)
 	}
 	if strings.TrimSpace(handle.TaskID) == "" {
-		return workerhttp.ModelStepOutput{}, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "model-step task intake returned no task id"}
+		return agentWorkerModelStepOutput{}, &agentWorkerModelStepError{Code: agentWorkerCodeInternal, Message: "model-step task intake returned no task id"}
 	}
 	workerID := "agent-model:" + in.WorkerID
 	for {
 		if err := execCtx.Err(); err != nil {
-			return workerhttp.ModelStepOutput{}, &workerhttp.FrameError{Code: agentprotocol.CodeTimeout, Message: "model-step timed out waiting for settlement"}
+			return agentWorkerModelStepOutput{}, &agentWorkerModelStepError{Code: agentWorkerCodeTimeout, Message: "model-step timed out waiting for settlement"}
 		}
 		snap, err := r.tasks.Snapshot(execCtx, taskPrincipal, handle.TaskID)
 		if err != nil {
-			return workerhttp.ModelStepOutput{}, &workerhttp.FrameError{Code: agentprotocol.CodeUnavailable, Message: "model-step task state is unavailable"}
+			return agentWorkerModelStepOutput{}, &agentWorkerModelStepError{Code: agentWorkerCodeUnavailable, Message: "model-step task state is unavailable"}
 		}
 		switch snap.Execution.Status {
 		case "succeeded":
 			return modelStepOutputFromTask(snap, in.StepID)
 		case "failed", "canceled":
-			return workerhttp.ModelStepOutput{}, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "model-step task ended without a completed result"}
+			return agentWorkerModelStepOutput{}, &agentWorkerModelStepError{Code: agentWorkerCodeInternal, Message: "model-step task ended without a completed result"}
 		}
 		claim, claimErr := r.tasks.ClaimScoped(execCtx, "agent", "agent.model_step", "agent_model_step", workerID, r.leaseTTL)
 		if claimErr == nil {
 			if err := r.executeClaimedModelStep(execCtx, taskPrincipal, claim); err != nil {
-				return workerhttp.ModelStepOutput{}, modelStepRuntimeError(err)
+				return agentWorkerModelStepOutput{}, modelStepRuntimeError(err)
 			}
 			continue
 		}
 		if !errors.Is(claimErr, taskapi.ErrNoTask) {
-			return workerhttp.ModelStepOutput{}, &workerhttp.FrameError{Code: agentprotocol.CodeUnavailable, Message: "model-step task claim is unavailable"}
+			return agentWorkerModelStepOutput{}, &agentWorkerModelStepError{Code: agentWorkerCodeUnavailable, Message: "model-step task claim is unavailable"}
 		}
 		select {
 		case <-execCtx.Done():
-			return workerhttp.ModelStepOutput{}, &workerhttp.FrameError{Code: agentprotocol.CodeTimeout, Message: "model-step timed out waiting for settlement"}
+			return agentWorkerModelStepOutput{}, &agentWorkerModelStepError{Code: agentWorkerCodeTimeout, Message: "model-step timed out waiting for settlement"}
 		case <-time.After(r.pollEvery):
 		}
 	}
@@ -172,36 +177,36 @@ func (r *agentModelStepRunner) ModelStep(ctx context.Context, in workerhttp.Mode
 func modelStepSubmitError(err error) error {
 	switch {
 	case errors.Is(err, billingapi.ErrInsufficientCredits), errors.Is(err, taskapi.ErrChargeLimitExceeded):
-		return &workerhttp.FrameError{Code: agentprotocol.CodeBudgetExhausted, Message: "model-step budget is insufficient"}
+		return &agentWorkerModelStepError{Code: agentWorkerCodeBudgetExhausted, Message: "model-step budget is insufficient"}
 	case errors.Is(err, taskapi.ErrFingerprintMismatch):
-		return &workerhttp.FrameError{Code: agentprotocol.CodeDuplicateStepMismatch, Message: "step id was already used with a different request"}
+		return &agentWorkerModelStepError{Code: agentWorkerCodeDuplicateStepMismatch, Message: "step id was already used with a different request"}
 	case errors.Is(err, taskapi.ErrDenied):
-		return &workerhttp.FrameError{Code: agentprotocol.CodeForbidden, Message: "model-step target is not authorized"}
+		return &agentWorkerModelStepError{Code: agentWorkerCodeForbidden, Message: "model-step target is not authorized"}
 	case errors.Is(err, taskapi.ErrInvalid), errors.Is(err, billingapi.ErrInvalidRequest):
-		return &workerhttp.FrameError{Code: agentprotocol.CodeInvalidValue, Message: "model-step request cannot be quoted for the frozen model"}
+		return &agentWorkerModelStepError{Code: agentWorkerCodeInvalidValue, Message: "model-step request cannot be quoted for the frozen model"}
 	}
 	return err
 }
 
 func modelStepRuntimeError(err error) error {
-	var frameErr *workerhttp.FrameError
+	var frameErr *agentWorkerModelStepError
 	if errors.As(err, &frameErr) {
 		return frameErr
 	}
 	switch {
 	case errors.Is(err, taskapi.ErrLeaseLost), errors.Is(err, taskapi.ErrLeaseInvalid):
-		return &workerhttp.FrameError{Code: agentprotocol.CodeLeaseLost, Message: "model-step task lease was lost"}
+		return &agentWorkerModelStepError{Code: agentWorkerCodeLeaseLost, Message: "model-step task lease was lost"}
 	case errors.Is(err, context.DeadlineExceeded):
-		return &workerhttp.FrameError{Code: agentprotocol.CodeTimeout, Message: "model-step execution timed out"}
+		return &agentWorkerModelStepError{Code: agentWorkerCodeTimeout, Message: "model-step execution timed out"}
 	default:
-		return &workerhttp.FrameError{Code: agentprotocol.CodeUnavailable, Message: "model-step execution could not be completed or reconciled"}
+		return &agentWorkerModelStepError{Code: agentWorkerCodeUnavailable, Message: "model-step execution could not be completed or reconciled"}
 	}
 }
 
-func modelStepOutputFromTask(snap taskapi.TaskSnapshot, stepID string) (workerhttp.ModelStepOutput, error) {
+func modelStepOutputFromTask(snap taskapi.TaskSnapshot, stepID string) (agentWorkerModelStepOutput, error) {
 	var stored storedModelStepResult
 	if err := json.Unmarshal(snap.Result, &stored); err != nil || stored.StepID != stepID {
-		return workerhttp.ModelStepOutput{}, &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "settled model-step result is missing or malformed"}
+		return agentWorkerModelStepOutput{}, &agentWorkerModelStepError{Code: agentWorkerCodeInternal, Message: "settled model-step result is missing or malformed"}
 	}
 	stop := stored.StopReason
 	if stop == "" {
@@ -211,9 +216,9 @@ func modelStepOutputFromTask(snap taskapi.TaskSnapshot, stepID string) (workerht
 			stop = "stop"
 		}
 	}
-	return workerhttp.ModelStepOutput{
+	return agentWorkerModelStepOutput{
 		StepID: stepID, Text: stored.Text, StopReason: stop, ToolCalls: stored.ToolCalls,
-		Usage: workerhttp.ModelUsage{
+		Usage: agentWorkerModelUsage{
 			InputTokens: stored.Usage.InputTokens, OutputTokens: stored.Usage.OutputTokens,
 			CachedTokens: stored.Usage.CachedTokens, CacheWriteTokens: stored.Usage.CacheWriteTokens,
 		},
@@ -263,7 +268,7 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		if err := r.failModelStep(ctx, lease, "canceled", "canceled by owner"); err != nil {
 			return err
 		}
-		return &workerhttp.FrameError{Code: agentprotocol.CodeCanceled, Message: "model-step was canceled by the owner"}
+		return &agentWorkerModelStepError{Code: agentWorkerCodeCanceled, Message: "model-step was canceled by the owner"}
 	}
 	if claim.Task.Capability != "agent.model_step" || claim.Task.TaskType != "agent_model_step" {
 		return r.failMalformedModelStep(ctx, lease, "claim is not an agent.model_step task")
@@ -313,7 +318,7 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		}); err != nil {
 			return err
 		}
-		return &workerhttp.FrameError{Code: agentprotocol.CodeInternal,
+		return &agentWorkerModelStepError{Code: agentWorkerCodeInternal,
 			Message: "model-step result was lost after billing settlement; the step was not re-executed"}
 	}
 	// A reclaimed task (Attempts > 1) or one carrying a provider request id
@@ -327,13 +332,16 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 			"model-step task was reclaimed after an earlier dispatch attempt; the provider outcome is unknown and the step was not re-executed"); err != nil {
 			return err
 		}
-		return &workerhttp.FrameError{Code: agentprotocol.CodeInternal,
+		return &agentWorkerModelStepError{Code: agentWorkerCodeInternal,
 			Message: "model-step task was reclaimed; unknown provider outcome was not retried"}
 	}
+	// Provider reasoning is deliberately not read or stored: the frozen
+	// model-step contract carries only text and tool calls (see
+	// storedModelStepResult).
 	var (
-		text, reasoning string
-		toolCalls       []map[string]any
-		rawUsage        map[string]any
+		text      string
+		toolCalls []map[string]any
+		rawUsage  map[string]any
 	)
 	if agentAdapter, ok := adapter.(protocolapi.AgentAdapter); ok {
 		var requestMap map[string]any
@@ -378,14 +386,14 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 				"provider model request failed or its outcome is unknown; the step was not retried"); failErr != nil {
 				return failErr
 			}
-			return &workerhttp.FrameError{Code: agentprotocol.CodeInternal,
+			return &agentWorkerModelStepError{Code: agentWorkerCodeInternal,
 				Message: "model-step provider outcome is unknown; the step was failed without retry"}
 		}
 		parsed, err := agentAdapter.ParseAgent(ctx, wire.Body)
 		if err != nil {
 			return r.failMalformedModelStep(ctx, lease, "provider model response was invalid")
 		}
-		text, reasoning, toolCalls, rawUsage = parsed.Text, parsed.Reasoning, parsed.ToolCalls, parsed.Usage
+		text, toolCalls, rawUsage = parsed.Text, parsed.ToolCalls, parsed.Usage
 	} else {
 		for _, message := range request.Messages {
 			if strings.HasPrefix(message.Content, canonicalModelContentMarker) {
@@ -409,7 +417,7 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 				"provider model request failed or its outcome is unknown; the step was not retried"); failErr != nil {
 				return failErr
 			}
-			return &workerhttp.FrameError{Code: agentprotocol.CodeInternal,
+			return &agentWorkerModelStepError{Code: agentWorkerCodeInternal,
 				Message: "model-step provider outcome is unknown; the step was failed without retry"}
 		}
 		created, err := parseCreate(ctx, adapter, genRequest, wire.Body)
@@ -422,13 +430,13 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 			if err := r.failModelStep(ctx, lease, "failed", "provider reported the model step as failed"); err != nil {
 				return err
 			}
-			return &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "provider reported the model step as failed"}
+			return &agentWorkerModelStepError{Code: agentWorkerCodeInternal, Message: "provider reported the model step as failed"}
 		case "succeeded":
 		default:
 			if err := r.failModelStep(ctx, lease, "failed", "text provider returned an unsupported asynchronous status"); err != nil {
 				return err
 			}
-			return &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "text provider returned an unsupported asynchronous status"}
+			return &agentWorkerModelStepError{Code: agentWorkerCodeInternal, Message: "text provider returned an unsupported asynchronous status"}
 		}
 		if created.Result == nil {
 			if err := r.failModelStepWithEvidence(ctx, lease, taskapi.Completion{
@@ -436,15 +444,14 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 			}); err != nil {
 				return err
 			}
-			return &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "provider returned success without a text result"}
+			return &agentWorkerModelStepError{Code: agentWorkerCodeInternal, Message: "provider returned success without a text result"}
 		}
-		text, reasoning, rawUsage = created.Result.Text, created.Result.Reasoning, created.Result.Usage
+		text, rawUsage = created.Result.Text, created.Result.Usage
 	}
 	usage := providerUsage(rawUsage, request, plan.Model)
 	var stored storedModelStepResult
 	stored.StepID = input.StepID
 	stored.Text = text
-	stored.Reasoning = reasoning
 	stored.StopReason = "stop"
 	if len(toolCalls) > 0 {
 		stored.ToolCalls = toolCalls
@@ -461,7 +468,7 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		}); failErr != nil {
 			return failErr
 		}
-		return &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "model-step result could not be persisted"}
+		return &agentWorkerModelStepError{Code: agentWorkerCodeInternal, Message: "model-step result could not be persisted"}
 	}
 	var lastErr error
 	for attempt := 0; attempt < agentModelStepCompletionAttempts; attempt++ {
@@ -604,7 +611,7 @@ func (r *agentModelStepRunner) failMalformedModelStep(ctx context.Context, lease
 	if err := r.failModelStep(ctx, lease, "failed", reason); err != nil {
 		return err
 	}
-	return &workerhttp.FrameError{Code: agentprotocol.CodeInvalidValue,
+	return &agentWorkerModelStepError{Code: agentWorkerCodeInvalidValue,
 		Message: "model-step request or provider protocol is invalid"}
 }
 
@@ -647,7 +654,7 @@ func (r *agentModelStepRunner) failUnpersistedModelStep(ctx context.Context, pri
 		case "succeeded":
 			return nil
 		case "failed", "canceled":
-			return &workerhttp.FrameError{Code: agentprotocol.CodeInternal, Message: "model-step task ended without a persisted result"}
+			return &agentWorkerModelStepError{Code: agentWorkerCodeInternal, Message: "model-step task ended without a persisted result"}
 		}
 	}
 	completion := taskapi.Completion{
@@ -661,7 +668,7 @@ func (r *agentModelStepRunner) failUnpersistedModelStep(ctx context.Context, pri
 		}
 		return errors.Join(lastErr, err)
 	}
-	return &workerhttp.FrameError{Code: agentprotocol.CodeInternal,
+	return &agentWorkerModelStepError{Code: agentWorkerCodeInternal,
 		Message: "model-step result could not be persisted after the provider succeeded; the step failed without re-execution"}
 }
 

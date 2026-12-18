@@ -71,19 +71,6 @@ workbench_tools workbench
 workbench_presets workbench
 workbench_submissions workbench
 
-agent_sessions agent
-agent_session_queues agent
-agent_messages agent
-agent_send_requests agent
-agent_runs agent
-agent_run_snapshots agent
-agent_run_events agent
-agent_run_checkpoints agent
-agent_approvals agent
-agent_approval_decisions agent
-agent_receipts agent
-agent_memories agent
-
 project_projects project
 project_folders project
 project_asset_links project
@@ -113,3 +100,5 @@ drama_billing_items drama
 drama_cost_receipts drama
 drama_packages drama
 drama_export_artifacts drama
+
+agent_platform_operations agentgateway

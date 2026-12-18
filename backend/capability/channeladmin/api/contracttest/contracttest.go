@@ -222,6 +222,24 @@ func (m *Memory) ChannelModelByID(_ context.Context, id string) (api.ChannelMode
 	return api.ChannelModel{}, api.ErrNotFound
 }
 
+// ChannelModelAccess implements api.AccessReader on the same in-memory state:
+// only live system-scoped channel models have a routing projection.
+func (m *Memory) ChannelModelAccess(_ context.Context, channelModelID string) (api.ChannelModelAccess, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	model, ok := m.models[channelModelID]
+	if !ok {
+		return api.ChannelModelAccess{}, api.ErrNotFound
+	}
+	channel, ok := m.channels[model.ChannelID]
+	if !ok || channel.Scope != api.ScopeSystem {
+		return api.ChannelModelAccess{}, api.ErrNotFound
+	}
+	return api.ChannelModelAccess{
+		ChannelID: channel.ID, ChannelModelEnabled: model.Enabled, ChannelEnabled: channel.Enabled,
+	}, nil
+}
+
 // ChannelModels implements api.Store.
 func (m *Memory) ChannelModels(_ context.Context, channelID string, includeDisabled bool) ([]api.ChannelModel, error) {
 	m.mu.Lock()

@@ -203,6 +203,30 @@ func (t *T) Reserve(ctx context.Context, req api.UploadRequest) (api.Reservation
 	return reservation, nil
 }
 
+// Release cancels one uncommitted reservation and returns exactly its share of
+// the shared day counter. Idempotent on (user_id, upload_key): an absent or
+// already-released reservation is a no-op, so a retry can never subtract the
+// same reservation twice. Only the caller whose durable Release removed the row
+// receives the released reservation and therefore rolls the counter back; the
+// rest of the day's counter (including bytes of uploads already consumed today,
+// which only the counter remembers) survives. The subtraction is clamped at
+// zero and expires at the end of the reservation's UTC day.
+func (t *T) Release(ctx context.Context, userID, uploadKey string) error {
+	if userID == "" || uploadKey == "" {
+		return fmt.Errorf("%w: user_id and upload_key are required", api.ErrInvalidInput)
+	}
+	now := t.now()
+	released, err := t.reservations.Release(ctx, userID, uploadKey, now)
+	if errors.Is(err, api.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return internal.StoreError(err)
+	}
+	t.rollbackCounter(ctx, released, now)
+	return nil
+}
+
 // undoCounter subtracts delta from one day counter, clamping a negative result
 // back to zero (a concurrent rollback may already have taken the count below
 // it). It never deletes the key: the counter also carries the bytes of today's
