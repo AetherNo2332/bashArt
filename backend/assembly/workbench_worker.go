@@ -67,6 +67,36 @@ type workerPolicy interface {
 	Limit(ctx context.Context, key string) (int64, error)
 }
 
+// defaultTaskExecutionTimeout is the worker-owned fallback for one task
+// execution when task.execution_timeout_seconds has no row. W5 deliberately
+// left that key unseeded in s2SettingSpecs because the consuming capability
+// owns its timeout policy. A missing row on a fresh install must still bound
+// execution: 30s is positive and small enough to fail a stuck task instead of
+// waiting forever, and it matches the 30s value the S2 flow tests write through
+// the real policy module. It is intentionally not a policysettings default.
+const defaultTaskExecutionTimeout = 30 * time.Second
+
+// taskExecutionTimeout reads the worker's execution timeout policy. A missing
+// row is an expected fresh-install state, so it resolves to the consumer-owned
+// bound; every other result keeps fail-closed behaviour and is returned to the
+// caller for reporting instead of being silently replaced.
+func (r *WorkerRuntime) taskExecutionTimeout(ctx context.Context) (time.Duration, error) {
+	if r.policy == nil {
+		return 0, errors.New("worker: task policy is not wired")
+	}
+	seconds, err := r.policy.Limit(ctx, policysettingsapi.KeyTaskExecutionTimeoutSeconds)
+	if errors.Is(err, policysettingsapi.ErrMissingKey) {
+		return defaultTaskExecutionTimeout, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("worker: task execution timeout setting: %w", err)
+	}
+	if seconds <= 0 {
+		return 0, errors.New("worker: task execution timeout setting must be positive")
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
 // Run does two jobs concurrently until ctx is cancelled: it runs up to
 // KeyTaskMaxConcurrency independent claim/execute loops, and it runs one
 // maintenance loop that applies due refunds and pending terminal deliveries.
@@ -199,20 +229,13 @@ func (r *WorkerRuntime) report(err error) {
 // RunOnce claims at most one task, fences it before any provider call, executes
 // it, and returns processed=true when a task was claimed.
 func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
-	if r.policy == nil {
-		return false, errors.New("worker: task policy is not wired")
-	}
-	timeoutSeconds, err := r.policy.Limit(ctx, policysettingsapi.KeyTaskExecutionTimeoutSeconds)
+	executionTimeout, err := r.taskExecutionTimeout(ctx)
 	if err != nil {
-		return false, fmt.Errorf("worker: task execution timeout setting: %w", err)
-	}
-	if timeoutSeconds <= 0 {
-		return false, errors.New("worker: task execution timeout setting must be positive")
+		return false, err
 	}
 	if _, err := r.concurrencyLimit(ctx); err != nil {
 		return false, err
 	}
-	executionTimeout := time.Duration(timeoutSeconds) * time.Second
 	claim, err := r.tasks.ClaimScoped(ctx, r.consumerKind, "", "", r.workerID, r.lease)
 	if errors.Is(err, taskapi.ErrNoTask) {
 		return false, nil
