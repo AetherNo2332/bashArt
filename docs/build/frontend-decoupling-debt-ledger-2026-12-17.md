@@ -124,3 +124,27 @@
 | FE713-06 | foundation/storage | `foundation/storage/browser-storage.ts` localforage 使用新实例 storeName `foundation_kv`；旧 `services/storage/projection-localforage.ts` 用 `canvas_projection`，本批删除旧适配未做数据迁移 | §7.13 要求 foundation 通用存储不携带 canvas 语义，key 组合上移 app 后实例名统一 | 既有本地视觉边投影（非权威本地数据）不会从旧 store 读出；视口偏好 key 不变（localStorage）不受影响 | 本地视觉边是本地投影、不入库、不跨设备；接受重新开始，不写迁移兼容层 | 若后续需要保留旧本地投影，由 canvas owner 在装配层一次性读旧 store 或确认可丢弃后清理旧 store | canvas owner / 集成者 |
 | FE713-07 | 守卫 / canvas | G26/G27 仍为 advisory，仅剩 canvas 名册 3 文件命中（clipboard、dpr/getComputedStyle、MutationObserver、主题 classList） | canvas 并发约束未清除，G32 以显式名册放行 | 若忘登记新私有观测，G32 会红；若 canvas 清理后未删名册，白名单会过宽 | 名册最小化 3 文件，删除条目即更严；G26/G27 保持观测 | canvas owner 清理私有观测并改用 theme provider 订阅 / 设备端口后，从 G32 名册移除条目并同步 G26/G27 升硬判与夹具 | canvas owner + 集成者 |
 | FE713-08 | capabilities 后续 | billing / logicalmodel 有后端 HTTP 面但本轮未建前端包；policysettings / audit / channeladmin 暂缓；generation / provider / protocol 后端无 HTTP 面不建前端包 | 首批只落地 identity + assets，按后端合同成熟度排序 | 对应域仍走各自 unavailable 占位 | 报告列出第二批候选；不先建空壳 | 后端合同稳定且域端口按轴整形后，按同一四件套模板建包并接装配 | 集成者 |
+
+## 7. FE713 后续闭环：登录门禁 + 弹框（2026-12-18，批次 A/B/C 追加，不改写上文）
+
+**结论**：登录门禁与弹框闭环已补齐；`FE713-03` / `FE713-04` 的后端合同缺口按原条目保留，本批未消解也未扩大。
+
+**三批语义（单一真源 = `GET /identity/profile` 解析出的 `profile`）**
+
+| 批次 | 语义 |
+| --- | --- |
+| A | `identity-session.tsx` 暴露 `isAuthenticated = profile !== null`（fail-closed）；`RequireAuth` 弹框模式：loading → `null`、未登录 → effect 内 `openDialog('login', pathname+search)` + 轻量占位、已登录 → children；`RequireRole` 保持 loading → `null`、role 不符 → `Navigate('/')`。 |
+| B | 弹窗宿主登录成功 → `closeDialog()` + `useRefreshIdentitySession()` 原地 invalidate profile，Router 外不 navigate；页面级登录成功 → refresh + `navigate(resolveSafeNext(?next), {replace:true})`；新增 `model/safe-next.ts` 防开放重定向及单测。 |
+| C | `RequireAuth` 挂到 `AppShell` 父路由，工作区全量受保护；独立场景路由保持兄弟节点不套守卫；分享页补登录后分享数据 reload。 |
+
+**本批（C）改动文件清单（严格写域）**
+
+- `web/src/app/router.tsx:27,42-43,48-52`：import `RequireAuth`，`path:'/'` 父路由 element 改为 `<RequireAuth><AppShell /></RequireAuth>`；`/login` `/register` `/forgot-password` `/welcome` `/share/canvas/:token` 仍在最外层（`:89-93`），位置未动。
+- `web/src/app/routes/route-guards.test.tsx:255-322`：新增 4 条断言：真实 router 结构（父路由 = RequireAuth、children = AppShell、公开路由不被包、admin/* 仍是 RequireRole）+ 未登录 admin 只被外层拦截（弹框打开、URL 仍 `/admin`、既不渲染 ADMIN_VIEW 也不跳 HOME_VIEW）+ 已登录 viewer 仍被内层 RequireRole 重定向 + 已登录 admin 双门放行。
+- `web/src/app/auth-scene/ui/share-canvas-scene.tsx:26,28-35`：订阅 `useIdentitySession().isAuthenticated`，`useRef` 记录上一次值，仅 false→true 跳变时调 `reload()`；初始已登录由 `useSharedCanvas` 挂载加载覆盖，不重复请求；未改 store / app / router 结构。
+
+**admin/auth 交互结论（已由窄测覆盖）**：未登录访问 `admin/*` → 外层 `RequireAuth` 返回占位并开弹框，children（含 `RequireRole`）不 mount，无 `Navigate('/')` 冲突；已登录非 admin → 外层放行、内层 `RequireRole` 重定向 `/`；已登录 admin → 双门放行。
+
+**全量验证（web 目录）**：`bun run typecheck` 通过；`bun test src/app/routes/route-guards.test.tsx --isolate` 12 pass / 0 fail；`bun test --isolate` **1001 pass / 0 fail**（基线 997 + 本批 4 条）；`bun run lint`（guard.mjs）通过（822 文件，仅既有 advisory，无新增命中）；`bun run i18n:check` 注册表一致（2244 keys × 2 locales）。未执行 `git commit` / `git push`。
+
+**残留**：`FE713-03` 共享画布摘要端点仍缺（分享数据仍走 unavailable fallback，登录后 reload 只重发请求）；`FE713-04` 注册仍复用 `login`（未在本批授权范围）。本批无新增残留。未改 `AGENTS.md`，未改 `route-guards.tsx` / `identity-session.tsx` / `auth-dialog-host.tsx` / `auth-scene.tsx` / `safe-next.ts` / `route-modules.ts` / `app.tsx` / `app-providers.tsx` / `query-client.ts` / i18n / 后端。

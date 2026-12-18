@@ -24,7 +24,7 @@ import {
   DramaWorkspaceRoute,
 } from './routes/drama-route'
 import { EcommerceRoute } from './routes/ecommerce-route'
-import { RequireRole } from './routes/route-guards'
+import { RequireAuth, RequireRole } from './routes/route-guards'
 import { ADMIN_ROLE } from './providers/identity-session'
 import {
   ShortplayDetailRoute,
@@ -39,13 +39,17 @@ import { ImageWorkbenchRoute, VideoWorkbenchRoute } from './routes/workbench-rou
  * 路由集中在 app/：页面不自建路由守卫。
  *
  * 每域路由文件只经 `@/features/<域>`（auth-scene 经 `@/app/auth-scene`）门面懒加载，
- * 页面数据/端口由 `app/` 装配层注入；独立场景路由（auth-scene / welcome / share）
- * 不套工作区外壳。
+ * 页面数据/端口由 `app/` 装配层注入；工作区外壳由 `RequireAuth` 统一门禁，
+ * 独立场景路由（auth-scene / welcome / share）不套工作区外壳与守卫。
  */
 export const router = createBrowserRouter([
   {
     path: '/',
-    element: <AppShell />,
+    element: (
+      <RequireAuth>
+        <AppShell />
+      </RequireAuth>
+    ),
     errorElement: <RouteError />,
     children: [
       { index: true, element: <CreationHomeRoute />, handle: { feature: 'creation' } },

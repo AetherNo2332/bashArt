@@ -87,6 +87,7 @@ describe('IdentitySessionProvider role source', () => {
     try {
       await h.settle()
       expect(h.read()?.role).toBe('admin')
+      expect(h.read()?.isAuthenticated).toBe(true)
       expect(h.read()?.isAdmin).toBe(true)
       expect(h.read()?.isLoading).toBe(false)
     } finally {
@@ -99,6 +100,7 @@ describe('IdentitySessionProvider role source', () => {
     try {
       await h.settle()
       expect(h.read()?.role).toBe('viewer')
+      expect(h.read()?.isAuthenticated).toBe(true)
       expect(h.read()?.isAdmin).toBe(false)
     } finally {
       await h.cleanup()
@@ -111,6 +113,7 @@ describe('IdentitySessionProvider role source', () => {
       await h.settle()
       expect(h.read()?.profile).toBeNull()
       expect(h.read()?.role).toBeNull()
+      expect(h.read()?.isAuthenticated).toBe(false)
       expect(h.read()?.isAdmin).toBe(false)
     } finally {
       await h.cleanup()
@@ -126,12 +129,14 @@ describe('IdentitySessionProvider role source', () => {
     const h = await mountSession(() => pending)
     try {
       expect(h.read()?.isLoading).toBe(true)
+      expect(h.read()?.isAuthenticated).toBe(false)
       expect(h.read()?.isAdmin).toBe(false)
       await act(async () => {
         resolveProfile?.(profile('admin'))
       })
       await h.settle()
       expect(h.read()?.isLoading).toBe(false)
+      expect(h.read()?.isAuthenticated).toBe(true)
       expect(h.read()?.isAdmin).toBe(true)
     } finally {
       await h.cleanup()
