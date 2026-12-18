@@ -45,7 +45,7 @@ export function Switch({ size = 'md', className, ...rest }: SwitchProps) {
         'data-[state=unchecked]:bg-switch-off data-[state=unchecked]:hover:bg-switch-off-hover',
         'data-[state=checked]:bg-switch-on data-[state=checked]:hover:bg-switch-on-hover',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-        'disabled:cursor-not-allowed disabled:opacity-60',
+        'disabled:cursor-not-allowed disabled:opacity-100 disabled:bg-control-surface-disabled',
         spec.root,
         className,
       )}

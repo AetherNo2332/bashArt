@@ -71,14 +71,14 @@ describe('Button 外观档', () => {
     expect(buttons[2]?.className).toContain('active:bg-button-ghost-active-bg')
     expect(buttons[3]?.className).toContain('bg-danger-solid-hover')
     expect(buttons[3]?.className).toContain('h-[42px]')
-    // 老项目禁用：保留原按钮层级（主按钮墨底、次要实体键、幽灵字色）整体降透明度 0.42，不切灰底灰字。
+    // 禁用态使用可读的 control surface 与 muted foreground。
     for (const button of buttons) {
-      expect(button.className).toContain('disabled:opacity-[var(--bc-button-disabled-opacity)]')
+      expect(button.className).toContain('disabled:opacity-100')
       expect(button.className).toContain('ease-out-soft')
     }
-    expect(buttons[0]?.className).toContain('disabled:bg-accent')
-    expect(buttons[0]?.className).toContain('disabled:text-accent-fg')
-    expect(buttons[2]?.className).toContain('disabled:text-button-ghost-fg')
+    expect(buttons[0]?.className).toContain('disabled:bg-control-surface-disabled')
+    expect(buttons[0]?.className).toContain('disabled:text-muted')
+    expect(buttons[2]?.className).toContain('disabled:text-muted')
     await view.cleanup()
   })
 })
@@ -113,6 +113,8 @@ describe('Input / Textarea / InputNumber 输入族', () => {
         defaultValue: 1,
         step: 2,
         max: 3,
+        increaseLabel: 'increase',
+        decreaseLabel: 'decrease',
         onChange: (next: number | null) => seen.push(next),
       }),
     )

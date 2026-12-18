@@ -1,4 +1,4 @@
-import { Image as ImageIcon, Mic } from 'lucide-react'
+import { Image as ImageIcon } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Tag } from '@/shared/ui/tag'
@@ -10,14 +10,13 @@ const CAST_KEYS: Record<CastKind, MessageKey> = {
   prop: 'drama.studio.settings.prop',
   scene: 'drama.studio.settings.scene',
   look: 'drama.studio.settings.look',
-  voice: 'drama.studio.settings.voice',
 }
 
 interface SettingsPanelProps {
   cast: CastItem[]
 }
 
-/** 设定面板：角色 / 道具 / 场景 / 造型 / 音色分组，参考图与锁定态占位。 */
+/** 设定面板：角色 / 道具 / 场景 / 造型分组，参考图与锁定态占位。 */
 export function SettingsPanel({ cast }: SettingsPanelProps) {
   const t = useT()
   const groups = groupCast(cast)
@@ -26,7 +25,6 @@ export function SettingsPanel({ cast }: SettingsPanelProps) {
     <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 sm:grid-cols-2">
       {castKinds().map((kind: CastKind) => {
         const items = groups[kind]
-        const isVoice = kind === 'voice'
         return (
           <section
             key={kind}
@@ -49,7 +47,7 @@ export function SettingsPanel({ cast }: SettingsPanelProps) {
                     className="flex items-center justify-between gap-2 rounded-md border border-line-subtle bg-control-surface px-3 py-2"
                   >
                     <span className="flex min-w-0 items-center gap-2">
-                      {isVoice ? <Mic className="shrink-0 text-faint" /> : <ImageIcon className="shrink-0 text-faint" />}
+                      <ImageIcon className="shrink-0 text-faint" />
                       <span className="truncate text-label font-semibold text-fg">{item.label}</span>
                     </span>
                     {item.locked ? <Tag tone="warning">{t('drama.studio.settings.locked')}</Tag> : null}

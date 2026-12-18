@@ -20,6 +20,12 @@ function componentFrom<K extends FeatureKey, P extends object>(
   return preloadableLazy(async () => ({ default: await loadFeature(key).then(resolve) }))
 }
 
+async function loadDramaPorts() {
+  const runtime = await import('../adapters/drama-runtime')
+  const { createDramaCapabilityPorts } = await import('../adapters/drama-capability-ports')
+  return createDramaCapabilityPorts(runtime.appDramaAdapter)
+}
+
 // creation
 export const CreationHomePage = componentFrom('creation', (module) => module.HomePage)
 export const CreationSessionPage = componentFrom('creation', (module) => module.CreatePage)
@@ -30,10 +36,22 @@ export const CanvasPage = componentFrom('canvas', (module) => module.CanvasPage)
 export const CanvasLibraryPage = componentFrom('canvas', (module) => module.CanvasLibraryPage)
 
 // drama
-export const DramaProjectsPage = componentFrom('drama', (module) => module.ProjectsPage)
-export const DramaNewProjectPage = componentFrom('drama', (module) => module.NewProjectPage)
-export const DramaProjectWorkspacePage = componentFrom('drama', (module) => module.ProjectWorkspacePage)
-export const DramaEpisodeWorkspacePage = componentFrom('drama', (module) => module.EpisodeWorkspacePage)
+export const DramaProjectsPage = componentFrom<'drama', { onNavigate?: (to: string) => void }>('drama', async (module) => {
+  const ports = await loadDramaPorts()
+  return (props) => createElement(module.ProjectsPage, { ...props, projectRead: ports.projectRead })
+})
+export const DramaNewProjectPage = componentFrom<'drama', { onNavigate?: (to: string) => void }>('drama', async (module) => {
+  const ports = await loadDramaPorts()
+  return (props) => createElement(module.NewProjectPage, { ...props, projectCommand: ports.projectCommand })
+})
+export const DramaProjectWorkspacePage = componentFrom<'drama', { projectId: string; onNavigate?: (to: string) => void; onHandoff?: (focus: { projectId: string; episodeId: string | null; segmentId: string | null }) => void }>('drama', async (module) => {
+  const ports = await loadDramaPorts()
+  return (props) => createElement(module.ProjectWorkspacePage, { ...props, ...ports.workspace })
+})
+export const DramaEpisodeWorkspacePage = componentFrom<'drama', { projectId: string; episodeId: string; onNavigate?: (to: string) => void; onHandoff?: (focus: { projectId: string; episodeId: string | null; segmentId: string | null }) => void }>('drama', async (module) => {
+  const ports = await loadDramaPorts()
+  return (props) => createElement(module.EpisodeWorkspacePage, { ...props, ...ports.workspace })
+})
 
 // assets
 export const AssetsPage = componentFrom<'assets', Record<string, never>>('assets', async (module) => {

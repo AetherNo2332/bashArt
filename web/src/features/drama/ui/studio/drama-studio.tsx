@@ -33,10 +33,10 @@ export function DramaStudio({
     studio.episodes.find((episode) => episode.id === studio.activeEpisodeId) ?? null
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
       <StudioTopbar
         title={studio.project?.title ?? projectId}
-        status={studio.project?.status ?? 'notStarted'}
+        status={studio.project?.status ?? 'draft'}
         view={studio.view}
         onView={studio.setView}
         inboxCount={studio.inbox.length}
@@ -50,16 +50,17 @@ export function DramaStudio({
       />
 
       <div className="flex min-h-0 flex-1">
+        {studio.error ? (
+          <div role="alert" className="absolute inset-x-4 top-16 z-panel rounded-md border border-danger-soft bg-danger-soft px-3 py-2 text-ui text-danger">
+            {studio.error}
+          </div>
+        ) : null}
         <EpisodeRail
           episodes={studio.episodes}
           activeId={studio.activeEpisodeId}
           search={studio.episodeSearch}
           onSearch={studio.setEpisodeSearch}
           onSelect={studio.selectEpisode}
-          onAdd={() => studio.addEpisode(null)}
-          onInsert={() => studio.addEpisode(studio.activeEpisodeId)}
-          onDelete={studio.deleteEpisode}
-          unavailable={studio.unavailable}
         />
 
         <main className="flex min-w-0 flex-1 flex-col">

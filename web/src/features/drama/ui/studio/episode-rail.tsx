@@ -1,6 +1,4 @@
-import { Plus, ListPlus, Trash2 } from 'lucide-react'
 import { useT } from '@/i18n/react'
-import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
 import { Input } from '@/shared/ui/input'
 import type { DramaEpisode } from '../../model/types'
@@ -12,10 +10,6 @@ interface EpisodeRailProps {
   search: string
   onSearch: (query: string) => void
   onSelect: (id: string) => void
-  onAdd: () => void
-  onInsert: () => void
-  onDelete: (id: string) => void
-  unavailable: boolean
 }
 
 /** 剧集侧栏：搜索 + 剧集列表（集号 / 标题 / 四段进度点）+ 增删插操作。 */
@@ -25,10 +19,6 @@ export function EpisodeRail({
   search,
   onSearch,
   onSelect,
-  onAdd,
-  onInsert,
-  onDelete,
-  unavailable,
 }: EpisodeRailProps) {
   const t = useT()
 
@@ -69,25 +59,6 @@ export function EpisodeRail({
         )}
       </div>
 
-      <div className="flex items-center gap-2">
-        <Button variant="outline" size="sm" disabled={unavailable} onClick={onAdd}>
-          <Plus />
-          {t('drama.studio.episode.add')}
-        </Button>
-        <Button variant="ghost" size="sm" disabled={unavailable} onClick={onInsert}>
-          <ListPlus />
-          {t('drama.studio.episode.insert')}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={unavailable || activeId === null}
-          onClick={() => activeId && onDelete(activeId)}
-        >
-          <Trash2 />
-          {t('drama.studio.episode.delete')}
-        </Button>
-      </div>
     </aside>
   )
 }

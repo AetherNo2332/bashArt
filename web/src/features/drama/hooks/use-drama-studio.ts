@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type {
-  AddEpisodeResult,
-  DeleteEpisodeResult,
-  DramaWorkspacePorts,
-  RenameEpisodeResult,
-} from '../model/ports'
+import type { DramaWorkspacePorts } from '../model/ports'
 import type {
   CastItem,
   DramaEpisode,
@@ -39,11 +34,8 @@ export interface DramaStudioApi {
   closeSegment: () => void
   episodeSearch: string
   setEpisodeSearch: (query: string) => void
-  renameEpisode: (episodeId: string, title: string) => Promise<RenameEpisodeResult>
-  addEpisode: (afterId: string | null) => Promise<AddEpisodeResult>
-  deleteEpisode: (episodeId: string) => Promise<DeleteEpisodeResult>
-  /** 剧集命令轴是否接入；未接入时各写动作返回 unavailable，UI 保持 disabled 占位。 */
   unavailable: boolean
+  error: string | null
 }
 
 /**
@@ -65,7 +57,6 @@ export function useDramaStudio(
     inboxRead,
     queueRead,
     modelCatalog,
-    episodeCommand,
   } = ports
 
   const [project, setProject] = useState<DramaProject | null>(null)
@@ -74,6 +65,7 @@ export function useDramaStudio(
   const [inbox, setInbox] = useState<InboxItem[]>([])
   const [queue, setQueue] = useState<QueueItem[]>([])
   const [models, setModels] = useState<ModelOption[]>([])
+  const [error, setError] = useState<string | null>(null)
 
   const [view, setView] = useState<StudioView>('production')
   const [activeEpisodeId, setActiveEpisodeId] = useState<string | null>(episodeId ?? null)
@@ -83,40 +75,45 @@ export function useDramaStudio(
 
   const reload = useCallback(() => {
     const controller = new AbortController()
+    setError(null)
+    const report = (reason: unknown) => {
+      if (controller.signal.aborted) return
+      setError(reason instanceof Error ? reason.message : String(reason))
+    }
     if (projectRead) {
       projectRead
         .getProject(projectId)
         .then(setProject)
-        .catch(() => undefined)
+        .catch(report)
     }
     if (episodeRead) {
       episodeRead
         .listEpisodes(projectId)
         .then(setEpisodes)
-        .catch(() => undefined)
+        .catch(report)
     }
     if (castRead) {
       Promise.all(CAST_KINDS.map((kind) => castRead.listCast(projectId, kind)))
         .then((groups) => setCast(groups.flat()))
-        .catch(() => undefined)
+        .catch(report)
     }
     if (inboxRead) {
       inboxRead
         .listInbox(projectId)
         .then(setInbox)
-        .catch(() => undefined)
+        .catch(report)
     }
     if (queueRead) {
       queueRead
         .listQueue(projectId)
         .then(setQueue)
-        .catch(() => undefined)
+        .catch(report)
     }
     if (modelCatalog) {
       modelCatalog
         .listModels()
         .then(setModels)
-        .catch(() => undefined)
+        .catch(report)
     }
     return () => controller.abort()
   }, [projectRead, episodeRead, castRead, inboxRead, queueRead, modelCatalog, projectId])
@@ -150,48 +147,6 @@ export function useDramaStudio(
     setSegmentOpen(false)
   }, [])
 
-  const renameEpisode = useCallback(
-    async (episodeId: string, title: string): Promise<RenameEpisodeResult> => {
-      if (!episodeCommand) return { ok: false, reason: 'unavailable' }
-      try {
-        const result = await episodeCommand.renameEpisode(projectId, episodeId, title)
-        if (result.ok) reload()
-        return result
-      } catch {
-        return { ok: false, reason: 'unknown' }
-      }
-    },
-    [episodeCommand, projectId, reload],
-  )
-
-  const addEpisode = useCallback(
-    async (afterId: string | null): Promise<AddEpisodeResult> => {
-      if (!episodeCommand) return { ok: false, reason: 'unavailable' }
-      try {
-        const result = await episodeCommand.addEpisode(projectId, afterId)
-        if (result.ok) reload()
-        return result
-      } catch {
-        return { ok: false, reason: 'unknown' }
-      }
-    },
-    [episodeCommand, projectId, reload],
-  )
-
-  const deleteEpisode = useCallback(
-    async (episodeId: string): Promise<DeleteEpisodeResult> => {
-      if (!episodeCommand) return { ok: false, reason: 'unavailable' }
-      try {
-        const result = await episodeCommand.deleteEpisode(projectId, episodeId)
-        if (result.ok) reload()
-        return result
-      } catch {
-        return { ok: false, reason: 'unknown' }
-      }
-    },
-    [episodeCommand, projectId, reload],
-  )
-
   const filteredEpisodes = useMemo(
     () => filterEpisodes(episodes, episodeSearch),
     [episodes, episodeSearch],
@@ -215,9 +170,7 @@ export function useDramaStudio(
     closeSegment,
     episodeSearch,
     setEpisodeSearch,
-    renameEpisode,
-    addEpisode,
-    deleteEpisode,
-    unavailable: episodeCommand == null,
+    unavailable: false,
+    error,
   }
 }
