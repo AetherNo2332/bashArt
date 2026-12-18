@@ -102,7 +102,7 @@ export function createNodeCommand(
     height: Math.round(placement.height ?? descriptor.defaultHeight),
   }
   if (placement.content !== undefined) fields['content'] = placement.content
-  const node: NodeCreate = { type, scopeId: null, fields }
+  const node: NodeCreate = { type, fields }
   return nextCommand(context, { creates: [node], deletes: [], fieldWrites: [] })
 }
 

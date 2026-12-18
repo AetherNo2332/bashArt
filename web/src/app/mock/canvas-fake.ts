@@ -111,7 +111,7 @@ export function createFakeCanvasTransport(): CanvasTransport {
       const conflicts: ReceiptConflict[] = []
       const fieldsByNode = new Map<string, FieldRecord>()
       const deletes: string[] = []
-      const creates: Array<{ nodeId: string; type: string; fields: FieldRecord; scopeId: string | null }> = []
+      const creates: Array<{ nodeId: string; type: string; fields: FieldRecord }> = []
 
       for (const create of command.creates) {
         const type = parseNodeType(create.type)
@@ -130,18 +130,19 @@ export function createFakeCanvasTransport(): CanvasTransport {
           ...create.fields,
         }
         for (const key of Object.keys(fields)) fieldVersions.set(`${nodeId}:${key}`, 1)
+        const scope = fields['scopeId']
         nodes.set(nodeId, {
           id: nodeId,
           type,
           rawType: create.type,
-          scopeId: create.scopeId ?? null,
+          scopeId: typeof scope === 'string' ? scope : null,
           version: 1,
           fields,
           settings: {},
           runtime: {},
           slots: {},
         })
-        creates.push({ nodeId, type, fields, scopeId: create.scopeId ?? null })
+        creates.push({ nodeId, type, fields })
       }
 
       for (const write of command.fieldWrites) {
@@ -203,7 +204,7 @@ export function createFakeCanvasTransport(): CanvasTransport {
           nodeId: create.nodeId,
           nodeType: parseNodeType(create.type),
           version: 1,
-          scopeId: create.scopeId,
+          scopeId: typeof create.fields['scopeId'] === 'string' ? create.fields['scopeId'] : null,
           fields: create.fields,
         })),
         ...[...fieldsByNode.entries()].map<ChangeOp>(([nodeId, fields]) => ({

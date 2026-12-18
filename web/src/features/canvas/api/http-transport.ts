@@ -29,6 +29,7 @@ import {
   type Receipt,
   type ReceiptConflict,
   type RuntimeRecord,
+  type SettingRecord,
   type Surface,
 } from '../model/types'
 
@@ -79,11 +80,13 @@ function mergeFlat(node: WireNode): FieldRecord {
 export function mapWireNode(node: WireNode): CanvasNode {
   const type: NodeType = parseNodeType(node.type)
   const grouped = groupFieldsByDomain(type, mergeFlat(node))
+  const scope = grouped.fields['scopeId']
   return {
     id: node.id,
     type,
     rawType: node.type,
-    scopeId: node.scopeId ?? null,
+    // 后端 NodeView 无顶层 scopeId：归属字段在 fields.scopeId，视图侧从字段派生。
+    scopeId: typeof scope === 'string' ? scope : null,
     version: node.version ?? 1,
     fields: grouped.fields,
     settings: grouped.settings,
@@ -104,23 +107,35 @@ function mapOp(op: WireChangeOp): ChangeOp | null {
   switch (op.type) {
     case 'node.upsert': {
       if (op.nodeId === undefined) throw new WireProtocolError('node.upsert missing nodeId')
+      // 后端 ChangeOp 是扁平 fields + unset；unset 映射为 null，由模型 mergeRecord 删除。
+      const flat: FieldRecord = { ...(op.fields ?? {}) }
+      for (const key of op.unset ?? []) flat[key] = null
+      let fields: FieldRecord | undefined
+      let settings: SettingRecord | undefined
+      let runtime: RuntimeRecord | undefined
+      if (Object.keys(flat).length > 0) {
+        if (op.nodeType === undefined) {
+          fields = flat
+        } else {
+          const grouped = groupFieldsByDomain(parseNodeType(op.nodeType), flat)
+          if (Object.keys(grouped.fields).length > 0) fields = grouped.fields
+          if (Object.keys(grouped.settings).length > 0) settings = grouped.settings
+          if (Object.keys(grouped.runtime).length > 0) runtime = grouped.runtime as RuntimeRecord
+        }
+      }
       return {
         type: 'node.upsert',
         nodeId: op.nodeId,
         ...(op.nodeType === undefined ? {} : { nodeType: parseNodeType(op.nodeType) }),
-        ...(op.version === undefined ? {} : { version: op.version }),
-        ...(op.scopeId === undefined ? {} : { scopeId: op.scopeId }),
-        ...(op.fields === undefined ? {} : { fields: op.fields as FieldRecord }),
-        ...(op.settings === undefined ? {} : { settings: op.settings as FieldRecord }),
-        ...(op.runtime === undefined ? {} : { runtime: op.runtime as RuntimeRecord }),
+        ...(fields === undefined ? {} : { fields }),
+        ...(settings === undefined ? {} : { settings }),
+        ...(runtime === undefined ? {} : { runtime }),
       }
     }
     case 'node.delete': {
       if (op.nodeId === undefined) throw new WireProtocolError('node.delete missing nodeId')
       return { type: 'node.delete', nodeId: op.nodeId }
     }
-    case 'node.notice':
-      return { type: 'node.notice', notice: op.notice ?? 'notice', ...(op.nodeId === undefined ? {} : { nodeId: op.nodeId }) }
     default:
       // 未知变更类型不得静默忽略：宁可让水位停住并可见，也不假装已同步。
       throw new WireProtocolError(`unknown change op: ${op.type}`)
@@ -144,7 +159,7 @@ export function mapWireReceipt(receipt: WireReceipt): Receipt {
     if (conflict.type === 'superseded' && conflict.path !== undefined) {
       conflicts.push({
         type: 'superseded',
-        nodeId: conflict.nodeId,
+        nodeId: conflict.nodeId ?? '',
         path: conflict.path,
         serverVersion: conflict.serverVersion ?? 0,
         clientBaseVersion: conflict.clientBaseVersion ?? 0,
@@ -152,7 +167,7 @@ export function mapWireReceipt(receipt: WireReceipt): Receipt {
     } else if (conflict.type !== 'superseded') {
       conflicts.push({
         type: 'structure',
-        nodeId: conflict.nodeId,
+        nodeId: conflict.nodeId ?? '',
         ...(conflict.path === undefined ? {} : { path: conflict.path }),
         reason: 'conflict',
       })
@@ -174,7 +189,6 @@ export function toWireCommand(command: Command): WireCommand {
     baseRevision: command.baseRevision,
     creates: command.creates.map((create) => ({
       type: create.type,
-      scopeId: create.scopeId,
       fields: { ...create.fields },
     })),
     deletes: [...command.deletes],

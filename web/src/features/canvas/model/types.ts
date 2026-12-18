@@ -104,7 +104,7 @@ export interface FieldWrite {
 
 export interface NodeCreate {
   type: KnownNodeType
-  scopeId: string | null
+  /** 归属 scopeId 等结构字段一律走 fields（占位字段）；NodeCreate 与后端合同一致，无独立 scopeId。 */
   fields: FieldRecord
 }
 

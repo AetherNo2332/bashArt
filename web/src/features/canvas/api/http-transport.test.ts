@@ -19,11 +19,11 @@ const wireView: WireView = {
       id: 'n1',
       type: 'text',
       version: 2,
-      scopeId: null,
       fields: {
         content: 'hi',
         x: 10,
         y: 20,
+        scopeId: 'frame-1',
         references: {
           'slot-0': {
             kind: 'text',
@@ -62,6 +62,8 @@ describe('wire → model 映射', () => {
     const image = view.nodes[1]
     expect(text?.fields['content']).toBe('hi')
     expect(text?.fields['x']).toBe(10)
+    // 后端 NodeView 无顶层 scopeId：从 fields.scopeId 派生。
+    expect(text?.scopeId).toBe('frame-1')
     expect(text?.runtime['status']).toBe('idle')
     expect(image?.fields['prompt']).toBe('a cat')
     expect(image?.settings['ratio']).toBe('16:9')
@@ -110,12 +112,42 @@ describe('wire → model 映射', () => {
     expect(receipt.conflicts[1]?.type).toBe('structure')
   })
 
-  test('命令上送保持扁平 path，带 surface / opId / baseRevision', () => {
-    const wire = toWireCommand(command)
+  test('命令上送保持扁平 path，带 surface / opId / baseRevision，且不含 edges / creates.scopeId', () => {
+    const wire = toWireCommand({
+      ...command,
+      creates: [{ type: 'text', fields: { content: '新', x: 0, y: 0 } }],
+    })
     expect(wire.surface).toBe('user')
     expect(wire.opId).toBe('op-1')
     expect(wire.baseRevision).toBe(4)
     expect(wire.fieldWrites?.[0]?.path).toBe('content')
+    expect('edges' in wire).toBe(false)
+    expect('scopeId' in (wire.creates?.[0] ?? {})).toBe(false)
+  })
+
+  test('ChangeOp 对齐后端：扁平 fields + unset，按 nodeType 分 domain', () => {
+    const receipt = mapWireReceipt({
+      revision: 3,
+      changes: [
+        {
+          seq: 3,
+          type: 'node.upsert',
+          nodeId: 'n2',
+          nodeType: 'image',
+          fields: { prompt: '新提示词', ratio: '16:9' },
+          unset: ['seed'],
+        },
+      ],
+      conflicts: [],
+    })
+    const change = receipt.changes[0]
+    expect(change?.type).toBe('node.upsert')
+    if (change?.type !== 'node.upsert') throw new Error('expected upsert')
+    expect(change.fields?.['prompt']).toBe('新提示词')
+    expect(change.settings?.['ratio']).toBe('16:9')
+    // unset 映射为 null，交给模型 mergeRecord 删除。
+    expect(change.settings?.['seed']).toBeNull()
+    expect('ratio' in (change.fields ?? {})).toBe(false)
   })
 
   test('reason 机器可读，UI 不解析 message', () => {
@@ -139,6 +171,18 @@ describe('wire → model 映射', () => {
         },
         // eslint-disable-next-line require-yield
         async *changes() {
+          return
+        },
+        async list() {
+          return { items: [] }
+        },
+        async create() {
+          return { canvasId: 'c-new', revision: 0 }
+        },
+        async rename() {
+          return { id: 'c1', title: '改名', nodeCount: 0, createdAt: '', updatedAt: '' }
+        },
+        async remove() {
           return
         },
       },
