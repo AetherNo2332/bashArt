@@ -74,21 +74,22 @@ export const SettingsPage = componentFrom<'account', Record<string, never>>('acc
   const ports = createAccountCapabilityPorts(runtime.appIdentityAdapter, module.createUnavailableAccountPorts())
   return () => createElement(module.SettingsPage, { ports })
 })
-export const ReferralPage = componentFrom<'account', Record<string, never>>('account', async (module) => {
-  const runtime = await import('../adapters/identity-runtime')
-  const ports = createAccountCapabilityPorts(runtime.appIdentityAdapter, module.createUnavailableAccountPorts())
+export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('affiliate', async (module) => {
+  const ports = module.createUnavailableAffiliatePorts()
   return () => createElement(module.ReferralPage, { ports })
 })
 
-// admin（需要 policysettings / assets 能力适配器提供真实端口）
+// admin（需要 policysettings / assets / affiliate 能力适配器提供真实端口）
 export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', async (module) => {
-  const [policySettings, assets] = await Promise.all([
+  const [policySettings, assets, affiliateRuntime] = await Promise.all([
     import('../adapters/policysettings-runtime'),
     import('../adapters/assets-runtime'),
+    import('../adapters/affiliate-runtime'),
   ])
   const ports = createAdminCapabilityPorts(
     policySettings.appPolicySettingsAdapter,
     assets.appAssetsAdapter,
+    affiliateRuntime.appAffiliateAdapter,
     module.createUnavailableAdminPorts(),
   )
   return () => createElement(module.AdminPage, { ports })
@@ -144,7 +145,8 @@ const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   skills: [SkillsPage, SkillIdePage, PluginsPage],
   ecommerce: [EcommercePage],
   shortplay: [ShortplaysPage, NewShortplayPage, ShortplayDetailPage],
-  account: [SettingsPage, ReferralPage],
+  account: [SettingsPage],
+  affiliate: [ReferralPage],
   admin: [AdminPage],
   agent: [AgentPanelHost],
   auth: [LoginPage, RegisterPage, ForgotPasswordPage, ShareCanvasScene, AuthDialogHost],

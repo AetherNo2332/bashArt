@@ -21,6 +21,18 @@ export interface LoginInput {
   agreementAccepted: boolean
 }
 
+export interface RegisterInput {
+  /** 账号名（登录名）。 */
+  account: string
+  email: string
+  password: string
+  /** 邮箱验证码；注册门禁不要求时为空串。 */
+  emailCode?: string
+  /** 推广码（已按 capabilities/affiliate 归一小写）；空串等价未填。 */
+  referralCode?: string
+  agreementAccepted: boolean
+}
+
 export type LoginOutcome = { ok: true; session: AuthSession } | { ok: false; failure: AuthFailure }
 
 export interface VerificationTarget {
@@ -49,8 +61,10 @@ export type SharedCanvasOutcome = { ok: true; share: SharedCanvasSummary } | { o
 export interface AuthPorts {
   /** 读取公开登录配置快照（策略 / 协议 / 第三方登录）。 */
   loadSettings(): Promise<AuthSettings>
-  /** 提交登录或原地补注册。 */
+  /** 提交登录。 */
   login(input: LoginInput): Promise<LoginOutcome>
+  /** 注册（经 `/identity/register`；携带的推广码由后端 best-effort 绑定）。 */
+  register(input: RegisterInput): Promise<LoginOutcome>
   /** 下发验证码（短信 / 邮箱 / 双通道目标）。 */
   startVerification(target: VerificationTarget): Promise<VerificationOutcome>
   /** 找回密码：向邮箱发送验证码。 */

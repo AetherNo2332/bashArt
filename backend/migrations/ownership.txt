@@ -40,9 +40,9 @@ payment_orders billing
 payment_notifications billing
 payment_reconciliation_runs billing
 payment_reconciliation_items billing
-referral_profiles billing
-referral_bindings billing
-referral_commissions billing
+affiliate_profiles affiliate
+affiliate_bindings affiliate
+affiliate_commissions affiliate
 
 canvas_canvases canvas
 canvas_nodes canvas

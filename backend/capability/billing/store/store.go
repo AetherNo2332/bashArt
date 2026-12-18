@@ -2,10 +2,10 @@
 // every write path of the capability and speaks the neutral foundation/tx DB
 // port, so the SQL logic is testable without a live database. Concurrency
 // safety comes from the schema's unique indexes (reference_key,
-// (user_id, idempotency_key), redeem_codes.code,
-// referral_bindings.referred_user_id), from the Postgres row locks the two
-// read-then-conditional-write paths take, and from row arithmetic inside one
-// transaction — never from a process mutex.
+// (user_id, idempotency_key), redeem_codes.code), from the Postgres row locks
+// the two read-then-conditional-write paths take, and from row arithmetic
+// inside one transaction — never from a process mutex. Affiliate tables live in
+// capability/affiliate/store.
 //
 // Dialect text rules live in foundation/sqltext; store-specific dialect rules
 // live in store/internal/query and are asserted for both dialects, and
@@ -56,9 +56,9 @@ type Deps struct {
 	Location *time.Location
 }
 
-// S is the billing store. It implements the ledger, order, patrol, shop, payment
-// and referral ports; the backoff KV and the payment gateway are external
-// adapters injected by assembly/.
+// S is the billing store. It implements the ledger, order, patrol, shop and
+// payment ports; the backoff KV and the payment gateway are external adapters
+// injected by assembly/.
 type S struct {
 	db       tx.DB
 	dialect  Dialect
@@ -1108,80 +1108,6 @@ func (s *S) Expired(ctx context.Context, before time.Time, limit int) ([]api.Pay
 	return candidates, nil
 }
 
-// Lookup resolves a referral code.
-func (s *S) Lookup(ctx context.Context, code string) (string, int64, error) {
-	rows, err := s.db.Query(ctx, s.sql("SELECT user_id, commission_bps FROM referral_profiles WHERE code = ?"), code)
-	if err != nil {
-		return "", 0, err
-	}
-	defer rows.Close()
-	if !rows.Next() {
-		return "", 0, rows.Err()
-	}
-	var (
-		userID string
-		bps    int64
-	)
-	if err := rows.Scan(&userID, &bps); err != nil {
-		return "", 0, err
-	}
-	return userID, bps, rows.Err()
-}
-
-// Bind records one referral binding, idempotent on the referred user.
-func (s *S) Bind(ctx context.Context, code, referredUserID string, at time.Time) (string, bool, error) {
-	referrer, _, err := s.Lookup(ctx, code)
-	if err != nil {
-		return "", false, err
-	}
-	if referrer == "" {
-		return "", false, nil
-	}
-	affected, err := s.db.Exec(ctx, s.sql(insertBindingSQL),
-		referrer+"-"+referredUserID, referrer, referredUserID, query.Time(at))
-	if err != nil {
-		return "", false, err
-	}
-	return referrer, affected > 0, nil
-}
-
-// Binding returns the referrer bound to referredUserID and the referrer's
-// commission basis points. An unbound user is the zero result.
-func (s *S) Binding(ctx context.Context, referredUserID string) (string, int64, error) {
-	rows, err := s.db.Query(ctx, s.sql(selectBindingSQL), referredUserID)
-	if err != nil {
-		return "", 0, err
-	}
-	defer rows.Close()
-	if !rows.Next() {
-		return "", 0, rows.Err()
-	}
-	var (
-		referrer string
-		bps      int64
-	)
-	if err := rows.Scan(&referrer, &bps); err != nil {
-		return "", 0, err
-	}
-	return referrer, bps, rows.Err()
-}
-
-// Record stores one commission row, idempotent on reference_key.
-func (s *S) Record(ctx context.Context, commission api.CommissionRequest) (bool, error) {
-	base, err := query.Money(commission.BaseMicrocredits)
-	if err != nil {
-		return false, err
-	}
-	affected, err := s.db.Exec(ctx, s.sql(insertCommissionSQL),
-		commission.ReferenceKey+"-"+commission.OrderID, commission.ReferrerUserID,
-		commission.ReferredUserID, commission.OrderID, base, commission.ReferenceKey,
-		s.stamp())
-	if err != nil {
-		return false, err
-	}
-	return affected > 0, nil
-}
-
 // scanOrder reads one order from a rows handle.
 func scanOrder(rows Rows) (api.Order, error) {
 	defer rows.Close()
@@ -1472,15 +1398,4 @@ const (
 	  ) < per_user_limit)`
 
 	releaseStockSQL = `UPDATE topup_products SET stock = stock + 1, updated_at = ? WHERE id = ?`
-
-	insertBindingSQL = `INSERT INTO referral_bindings (id, referrer_user_id, referred_user_id, created_at)
-	VALUES (?, ?, ?, ?) ON CONFLICT (referred_user_id) DO NOTHING`
-
-	selectBindingSQL = `SELECT b.referrer_user_id, COALESCE(p.commission_bps, 0)
-	FROM referral_bindings b LEFT JOIN referral_profiles p ON p.user_id = b.referrer_user_id
-	WHERE b.referred_user_id = ?`
-
-	insertCommissionSQL = `INSERT INTO referral_commissions
-	(id, referrer_user_id, referred_user_id, order_id, amount_microcredits, reference_key, created_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (reference_key) WHERE reference_key <> '' DO NOTHING`
 )

@@ -275,10 +275,10 @@ func (f *fake) applyLocked(entry api.LedgerEntry, availableDelta big.Int) (api.A
 	return api.Account{AvailableMicrocredits: bigOf(f.available)}, true
 }
 
-func (f *fake) CommissionForOrder(_ context.Context, orderID, referredUserID string, baseMicrocredits big.Int) error {
+func (f *fake) TopupPaid(_ context.Context, orderID, userID string, creditedMicrocredits big.Int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.commissioned = append(f.commissioned, commissionCall{orderID: orderID, referredUserID: referredUserID, baseMicrocredits: baseMicrocredits.Int64()})
+	f.commissioned = append(f.commissioned, commissionCall{orderID: orderID, referredUserID: userID, baseMicrocredits: creditedMicrocredits.Int64()})
 	return nil
 }
 
@@ -316,7 +316,7 @@ func newPayment(t *testing.T) (*T, *fake) {
 		Shop:      f,
 		Gateway:   f,
 		Patrol:    f,
-		Referrals: f,
+		TopupPaid: f,
 		Provider:  "testpay",
 		Now:       func() time.Time { return f.now },
 		NewID:     f.nextID,
@@ -506,9 +506,9 @@ func TestNew_RequiresPorts(t *testing.T) {
 	}
 	partial := Deps{Payments: newFake(), Shop: newFake(), Gateway: newFake(), Patrol: newFake()}
 	if _, err := New(partial); err == nil {
-		t.Fatal("missing referrals accepted")
+		t.Fatal("missing topup paid hook accepted")
 	}
-	noProvider := Deps{Payments: newFake(), Shop: newFake(), Gateway: newFake(), Patrol: newFake(), Referrals: newFake()}
+	noProvider := Deps{Payments: newFake(), Shop: newFake(), Gateway: newFake(), Patrol: newFake(), TopupPaid: newFake()}
 	if _, err := New(noProvider); err == nil {
 		t.Fatal("missing provider accepted")
 	}
@@ -625,6 +625,6 @@ func TestHandleNotify_TradeNoReplayCreditsOnce(t *testing.T) {
 		t.Fatalf("a different trade_no moved money: entries=%d available=%d", len(f.entries), f.available)
 	}
 	if len(f.commissioned) == 0 || f.commissioned[0].orderID != order.ID || f.commissioned[0].baseMicrocredits != 500 {
-		t.Fatalf("referral commission was not handed the paid order: %+v", f.commissioned)
+		t.Fatalf("paid top-up hook was not handed the credited order: %+v", f.commissioned)
 	}
 }

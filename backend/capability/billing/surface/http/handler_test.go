@@ -51,7 +51,6 @@ type fakeWallet struct {
 	lastUserID  string
 	account     api.Account
 	batch       api.RedeemBatch
-	referrer    string
 	calls       []walletCall
 }
 
@@ -96,10 +95,6 @@ func (f *fakeWallet) AdminGrant(_ context.Context, actorUserID, userID string, a
 	return f.account, f.err
 }
 
-func (f *fakeWallet) BindReferral(_ context.Context, code, referredUserID string) (string, error) {
-	f.calls = append(f.calls, walletCall{kind: "bind", code: code, userID: referredUserID})
-	return f.referrer, f.err
-}
 
 // orderCall records one request that reached the OrderManager port. A refused
 // request must leave this slice empty.
@@ -1323,25 +1318,6 @@ func TestBillingHTTP_AdminRedeemBatchesRequiresAdmin(t *testing.T) {
 	}
 }
 
-// TestBillingHTTP_ReferralBindUsesCaller checks the self-service referral bind.
-func TestBillingHTTP_ReferralBindUsesCaller(t *testing.T) {
-	wallet := &fakeWallet{referrer: "referrer-1"}
-	handler := newHandler(t, wallet, &fakeOrders{}, &fakePay{})
-
-	if rec := serve(handler, httptest.NewRequest(http.MethodPost, "/billing/referral/bind", strings.NewReader(`{"code":"promo"}`))); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("anonymous bind status = %d, want 401", rec.Code)
-	}
-	rec := serve(handler, asUser(httptest.NewRequest(http.MethodPost, "/billing/referral/bind", strings.NewReader(`{"code":" promo "}`)), userOneID))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("bind status = %d body=%s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), `"referrer_user_id":"referrer-1"`) {
-		t.Fatalf("body = %s", rec.Body.String())
-	}
-	if len(wallet.calls) != 1 || wallet.calls[0].kind != "bind" || wallet.calls[0].userID != userOneID || wallet.calls[0].code != " promo " {
-		t.Fatalf("bind call = %+v", wallet.calls)
-	}
-}
 
 // TestBillingHTTP_OrderByIDOwnerOrAdmin distinguishes owner, other user and
 // administrator on GET /billing/orders/{id}.

@@ -80,8 +80,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.adminGrant(w, r)
 	case "/billing/admin/redeem-batches":
 		h.adminRedeemBatches(w, r)
-	case "/billing/referral/bind":
-		h.bindReferral(w, r)
 	case "/billing/orders":
 		h.order(w, r)
 	case "/billing/pay/notify":
@@ -213,36 +211,6 @@ func (h *Handler) adminRedeemBatches(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"batch": &batch})
-}
-
-// referralBindRequest is the wire shape of a referral binding.
-type referralBindRequest struct {
-	Code string `json:"code"`
-}
-
-// bindReferral binds the authenticated caller to a referral code. The referred
-// user is always the caller, never a body field; self-bind and a conflicting
-// rebind are classified refusals from the capability.
-func (h *Handler) bindReferral(w http.ResponseWriter, r *http.Request) {
-	caller, ok := h.caller(r)
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
-		return
-	}
-	if r.Method != http.MethodPost {
-		methodNotAllowed(w, "POST")
-		return
-	}
-	var body referralBindRequest
-	if !decode(w, r, &body) {
-		return
-	}
-	referrer, err := h.wallet.BindReferral(r.Context(), body.Code, caller)
-	if err != nil {
-		writeClassified(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"referrer_user_id": referrer})
 }
 
 // ledger pages one user's ledger. The caller is always the authenticated

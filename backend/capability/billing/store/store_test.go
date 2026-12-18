@@ -420,27 +420,6 @@ func TestAdvance_LocksThePaymentOrderRowOnlyOnPostgres(t *testing.T) {
 	}
 }
 
-// TestRecord_StampsTheInjectedClock keeps the commission row deterministic.
-func TestRecord_StampsTheInjectedClock(t *testing.T) {
-	inner, db := newStore(t)
-	recorded, err := inner.Record(context.Background(), api.CommissionRequest{
-		ReferrerUserID: "u-ref", ReferredUserID: "u-new", OrderID: "o1",
-		BaseMicrocredits: bigOf(1000), ReferenceKey: "order:o1:commission",
-	})
-	if err != nil {
-		t.Fatalf("record: %v", err)
-	}
-	if !recorded {
-		t.Fatal("a fresh commission was reported as a replay")
-	}
-	if len(db.execArgs) != 1 {
-		t.Fatalf("execs = %d", len(db.execArgs))
-	}
-	if got := db.execArgs[0][6]; got != "2026-12-14T12:00:00Z" {
-		t.Fatalf("created_at = %v, want the injected clock", got)
-	}
-}
-
 // TestRecordReconciliation_StampsEveryRowWithTheInjectedClock pins the run
 // header and every item to the same injected instant.
 func TestRecordReconciliation_StampsEveryRowWithTheInjectedClock(t *testing.T) {

@@ -196,12 +196,41 @@ type Wallet interface {
 	Redeem(ctx context.Context, userID, code, clientIP string) (Account, error)
 	CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits big.Int, count int, note string) (RedeemBatch, error)
 	AdminGrant(ctx context.Context, actorUserID, userID string, amountMicrocredits big.Int, memo string) (Account, error)
-	// BindReferral binds referredUserID to the owner of code and returns the
-	// referrer's user id. The code is normalized (trimmed, lowercased) before
-	// the lookup. Self-referral and a rebind to a different referrer are
-	// refused with ErrInvalidRequest; repeating the same binding is
-	// idempotent and returns the same referrer.
-	BindReferral(ctx context.Context, code, referredUserID string) (string, error)
+}
+
+// CommissionCreditRequest is one affiliate commission credit submitted through
+// the billing public contract. Billing remains the only writer of
+// credit_accounts / credit_ledger_entries: it stamps the ledger entry type
+// ("referral_commission") itself and idempotently applies the credit by
+// ReferenceKey (a replay returns Applied=false).
+type CommissionCreditRequest struct {
+	EntryID            string
+	UserID             string
+	OrderID            string
+	ReferenceKey       string
+	ActorUserID        string
+	Memo               string
+	AmountMicrocredits big.Int
+	CreatedAt          time.Time
+}
+
+// CommissionCreditResult reports whether this call applied a new ledger entry.
+type CommissionCreditResult struct {
+	Applied bool
+}
+
+// CommissionCreditor is the billing public contract used by capability/affiliate
+// to credit a commission without touching the ledger tables.
+type CommissionCreditor interface {
+	CreditCommission(ctx context.Context, req CommissionCreditRequest) (CommissionCreditResult, error)
+}
+
+// TopupPaidEvent is one paid top-up order after its credit committed. It is the
+// narrow payload billing hands to the injected TopupPaid consumer.
+type TopupPaidEvent struct {
+	OrderID              string
+	UserID               string
+	CreditedMicrocredits big.Int
 }
 
 // Pay owns the top-up checkout, the provider callback and the T+1
@@ -672,11 +701,3 @@ type ReconcileReport struct {
 	Items      []string
 }
 
-// CommissionRequest is one referral commission to record and credit.
-type CommissionRequest struct {
-	ReferrerUserID   string
-	ReferredUserID   string
-	OrderID          string
-	BaseMicrocredits big.Int
-	ReferenceKey     string
-}

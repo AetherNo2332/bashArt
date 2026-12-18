@@ -16,7 +16,6 @@ import (
 	"bashart/backend/capability/billing/order"
 	"bashart/backend/capability/billing/payment"
 	"bashart/backend/capability/billing/pricing"
-	"bashart/backend/capability/billing/referral"
 	"bashart/backend/capability/billing/refund"
 	"bashart/backend/capability/billing/wallet"
 	auditmodel "bashart/backend/foundation/audit"
@@ -25,8 +24,9 @@ import (
 )
 
 // Module is the billing aggregate. It holds one immutable facade per invariant
-// subpackage and implements api.Quoter, api.OrderManager, api.Wallet and
-// api.Pay by forwarding, so a use case never reaches a subpackage directly.
+// subpackage and implements api.Quoter, api.OrderManager, api.Wallet, api.Pay
+// and api.CommissionCreditor by forwarding, so a use case never reaches a
+// subpackage directly.
 type Module struct {
 	pricing *pricing.T
 	wallet  *wallet.T
@@ -41,7 +41,6 @@ type Module struct {
 	paymentStore api.Payments
 	refunds      *refund.T
 	payments     *payment.T
-	referrals    *referral.T
 	audit        auditmodel.Sink
 	newID        func() (string, error)
 	// now and provider support the durable payment-notification inbox: the
@@ -92,21 +91,12 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	referralT, err := referral.New(referral.Deps{
-		Profiles: deps.Profiles,
-		Ledger:   deps.Ledger,
-		Now:      deps.Now,
-		NewID:    deps.NewID,
-	})
-	if err != nil {
-		return nil, err
-	}
 	paymentT, err := payment.New(payment.Deps{
 		Payments:  deps.Payments,
 		Shop:      deps.Shop,
 		Gateway:   deps.Gateway,
 		Patrol:    deps.Patrol,
-		Referrals: paymentReferral{referral: referralT},
+		TopupPaid: topupPaidAdapter{hook: deps.TopupPaid},
 		Provider:  deps.Provider,
 		Now:       deps.Now,
 		NewID:     deps.NewID,
@@ -122,7 +112,6 @@ func New(deps api.Deps) (*Module, error) {
 		paymentStore: deps.Payments,
 		refunds:      refundT,
 		payments:     paymentT,
-		referrals:    referralT,
 		audit:        deps.Audit,
 		newID:        deps.NewID,
 		now:          deps.Now,
@@ -130,15 +119,16 @@ func New(deps api.Deps) (*Module, error) {
 	}, nil
 }
 
-// paymentReferral adapts the referral facade onto the payment callback's
-// commission port. Payment never imports the referral package; the commission
-// rule (binding lookup, rate, one reference per order) stays in referral.
-type paymentReferral struct {
-	referral *referral.T
+// topupPaidAdapter adapts the injected api.TopupPaid port onto the payment
+// callback's local port. Billing no longer knows capability/affiliate: the
+// consumer (affiliate) is injected by assembly and the commission rule stays
+// outside this capability.
+type topupPaidAdapter struct {
+	hook api.TopupPaid
 }
 
-func (p paymentReferral) CommissionForOrder(ctx context.Context, orderID, referredUserID string, baseMicrocredits big.Int) error {
-	return p.referral.CommissionForOrder(ctx, orderID, referredUserID, baseMicrocredits)
+func (a topupPaidAdapter) TopupPaid(ctx context.Context, orderID, userID string, credited big.Int) error {
+	return a.hook.TopupPaid(ctx, api.TopupPaidEvent{OrderID: orderID, UserID: userID, CreditedMicrocredits: credited})
 }
 
 // validate rejects an incomplete dependency statement before anything is built.
@@ -158,8 +148,8 @@ func validate(deps api.Deps) error {
 		return errclass.NewError(errclass.ClassInternal, "billing.wiring", "api.Deps.Payments is required")
 	case deps.Gateway == nil:
 		return errclass.NewError(errclass.ClassInternal, "billing.wiring", "api.Deps.Gateway is required")
-	case deps.Profiles == nil:
-		return errclass.NewError(errclass.ClassInternal, "billing.wiring", "api.Deps.Profiles is required")
+	case deps.TopupPaid == nil:
+		return errclass.NewError(errclass.ClassInternal, "billing.wiring", "api.Deps.TopupPaid is required")
 	case deps.Now == nil || deps.NewID == nil:
 		return errclass.NewError(errclass.ClassInternal, "billing.wiring", "api.Deps.Now and api.Deps.NewID are required")
 	case deps.Facts == nil:
@@ -942,14 +932,12 @@ func csvField(value string) string {
 	return value
 }
 
-// BindReferral binds one referred user to a referral code.
-func (m *Module) BindReferral(ctx context.Context, code, referredUserID string) (string, error) {
-	return m.referrals.Bind(ctx, referral.BindRequest{Code: code, ReferredUserID: referredUserID})
-}
-
-// ReferralCommission computes and credits the commission of one order.
-func (m *Module) ReferralCommission(ctx context.Context, req referral.CommissionRequest) (referral.Amount, error) {
-	return m.referrals.Commission(ctx, req)
+// CreditCommission applies one affiliate commission credit through the wallet's
+// single ledger landing point. Billing remains the only writer of
+// credit_accounts / credit_ledger_entries; the entry type stays billing's
+// referral_commission vocabulary.
+func (m *Module) CreditCommission(ctx context.Context, req api.CommissionCreditRequest) (api.CommissionCreditResult, error) {
+	return m.wallet.CreditCommission(ctx, req)
 }
 
 // Patrol is the operations entry point: it counts every in-flight order past

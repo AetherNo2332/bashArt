@@ -21,7 +21,7 @@ func TestWireMail_RefusesMissingPolicySource(t *testing.T) {
 func TestWireIdentity_RefusesMissingMailModule(t *testing.T) {
 	// wireIdentity validates Outbound and Providers before using the mail
 	// module, so an incomplete identity dep set is refused at construction.
-	if _, _, err := wireIdentity(Slice1Deps{}, "sqlite", time.Now, func() (string, error) { return "id", nil }, nil, nil); err == nil {
+	if _, _, err := wireIdentity(Slice1Deps{}, "sqlite", time.Now, func() (string, error) { return "id", nil }, nil, nil, nil); err == nil {
 		t.Fatal("wireIdentity accepted a nil dependency set")
 	}
 }

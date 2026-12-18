@@ -214,7 +214,7 @@ func (g *maintenanceGraph) useBillingModule(t *testing.T, opts maintenanceBillin
 		Shop:       store,
 		Payments:   store,
 		Gateway:    gateway,
-		Profiles:   store,
+		TopupPaid:  &topupPaidSpy{},
 		Audit:      noopBillingAuditSink{},
 		Now:        g.nowFn,
 		NewID:      g.newID,

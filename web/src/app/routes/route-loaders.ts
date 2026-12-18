@@ -11,6 +11,7 @@ import type { FeatureKey } from './route-paths'
  */
 const featureLoaders = {
   account: () => import('@/features/account'),
+  affiliate: () => import('@/features/affiliate'),
   admin: () => import('@/features/admin'),
   agent: () => import('@/features/agent'),
   assets: () => import('@/features/assets'),
@@ -29,6 +30,7 @@ export type FeatureModule<K extends FeatureKey> = Awaited<ReturnType<(typeof fea
 
 const FEATURE_MESSAGE_AREA: Readonly<Record<FeatureKey, LocaleArea>> = {
   account: 'account',
+  affiliate: 'affiliate',
   admin: 'admin',
   agent: 'agent',
   assets: 'assets',

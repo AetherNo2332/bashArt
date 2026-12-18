@@ -320,7 +320,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     kind: 'list',
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
-    port: 'getReferralOverview',
+    port: 'listAffiliateCommissions',
     columns: [COL_USER, COL_KIND, COL_AMOUNT, COL_TIME],
   },
 

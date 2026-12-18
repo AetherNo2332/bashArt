@@ -110,6 +110,14 @@ type Mail interface {
 	EmailAllowed(ctx context.Context, email string) (bool, error)
 }
 
+// PromoterBinder forwards the affiliate code a registration carried to the
+// affiliate capability. Identity never imports affiliate: assembly injects a
+// narrow adapter. The port is optional (nil = no registration-time binding) and
+// best-effort: a binding failure must never fail the registration.
+type PromoterBinder interface {
+	BindReferral(ctx context.Context, userID, code string) error
+}
+
 // Deps is the complete dependency statement of the identity capability: eight
 // ports, three injected funcs (clock, id and the hardened outbound client),
 // the provider table, the registered authorization scopes and the optional
@@ -123,6 +131,10 @@ type Deps struct {
 	States     States
 	KV         KV
 	Mail       Mail
+
+	// PromoterBinder binds a newly registered account to the affiliate code the
+	// registration carried. Optional; failure never fails registration.
+	PromoterBinder PromoterBinder
 
 	// Now is injected so every timestamp decision is deterministic in tests.
 	Now func() time.Time

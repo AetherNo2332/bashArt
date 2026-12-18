@@ -107,7 +107,6 @@ func newNotifyRetryHarness(t *testing.T) *notifyRetryHarness {
 	deps.Patrol = s
 	deps.Shop = s
 	deps.Payments = s
-	deps.Profiles = s
 	deps.Gateway = h.gateway
 	deps.Provider = "testpay"
 	deps.Now = h.nowFn

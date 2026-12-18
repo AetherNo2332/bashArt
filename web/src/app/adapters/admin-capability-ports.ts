@@ -1,3 +1,4 @@
+import type { AffiliateAdminPort } from '@/capabilities/affiliate'
 import type { AdminResource, AdminResourceFilter, AssetAdminPort } from '@/capabilities/assets'
 import type {
   PolicySettingsAdminPort,
@@ -5,6 +6,7 @@ import type {
 } from '@/capabilities/policysettings'
 import type {
   AdminDeleteSummary,
+  AdminListPage,
   AdminPorts,
   AdminRow,
   AdminStorageResourceQuery,
@@ -12,12 +14,13 @@ import type {
 } from '@/features/admin'
 
 /**
- * policysettings / assets 能力包 → admin 域端口翻译（装配层薄转发）。
+ * 能力包 → admin 域端口翻译（装配层薄转发）。
  *
  * 只做 DTO ↔ 域形状映射，不重写后端规则：不判权限、不校验取值形状、不造默认值。
  * 本轮接通：
  * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（storage.system）；
- * - `listStorageResources` / `deleteStorageResources` ← `/assets/admin/resources`。
+ * - `listStorageResources` / `deleteStorageResources` ← `/assets/admin/resources`；
+ * - `listAffiliateCommissions` ← `/affiliate/admin/commissions`。
  * 其余能力轴沿用 fallback（未接通回退，不伪造成功）。
  */
 
@@ -74,9 +77,15 @@ function toFilter(query?: AdminStorageResourceQuery): AdminResourceFilter | unde
   }
 }
 
+function toFiniteNumber(value: number | string): number {
+  const parsed = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
 export function createAdminCapabilityPorts(
   policySettings: PolicySettingsAdminPort,
   assetsAdmin: AssetAdminPort,
+  affiliate: Pick<AffiliateAdminPort, 'commissions'>,
   fallback: AdminPorts,
 ): AdminPorts {
   return {
@@ -117,6 +126,18 @@ export function createAdminCapabilityPorts(
         failed: result.Failed,
         referenced: result.Referenced,
       }
+    },
+
+    async listAffiliateCommissions(): Promise<AdminListPage<AdminRow> | null> {
+      const result = await affiliate.commissions({ page: 1, page_size: 20 })
+      const commissions = result.commissions ?? []
+      const rows: AdminRow[] = commissions.map((record) => ({
+        user: `${record.referrer_user_id} → ${record.referred_user_id}`,
+        kind: record.reference_key,
+        amount: toFiniteNumber(record.amount_microcredits),
+        time: record.created_at,
+      }))
+      return { rows, total: result.total, page: result.page }
     },
   }
 }

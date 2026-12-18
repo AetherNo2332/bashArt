@@ -29,6 +29,7 @@ import (
 	auditapi "bashart/backend/capability/audit/api"
 	auditstore "bashart/backend/capability/audit/store"
 	auditsurface "bashart/backend/capability/audit/surface/http"
+	"bashart/backend/capability/affiliate"
 	"bashart/backend/capability/billing"
 	billingapi "bashart/backend/capability/billing/api"
 	billingstore "bashart/backend/capability/billing/store"
@@ -141,9 +142,10 @@ type Slice1 struct {
 	Policy   *policysettings.Module
 	Mail     *mail.Module
 	Assets   *assets.Module
-	Identity *identity.Module
-	Billing  *billing.Module
-	Canvas   *canvas.Module
+	Identity  *identity.Module
+	Billing   *billing.Module
+	Affiliate *affiliate.Module
+	Canvas    *canvas.Module
 	Routes   *http.ServeMux
 }
 
@@ -198,13 +200,14 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/admin/settings", policyHandler)
 	out.Routes.Handle("/admin/settings/", policyHandler)
 
-	mailModule, err := wireMail(deps, dialect, now, newID, policyModule)
+mailModule, err := wireMail(deps, dialect, now, newID, policyModule)
 	if err != nil {
 		return nil, err
 	}
 	out.Mail = mailModule
 
-	identityModule, identityHandler, err := wireIdentity(deps, dialect, now, newID, policyModule, mailModule)
+	binderSlot := &affiliateRegistrationBinder{}
+	identityModule, identityHandler, err := wireIdentity(deps, dialect, now, newID, policyModule, mailModule, binderSlot)
 	if err != nil {
 		return nil, err
 	}
@@ -219,12 +222,24 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/api/canvases", canvasHandler)
 	out.Routes.Handle("/api/canvases/", canvasHandler)
 
-	billingModule, billingHandler, err := wireBilling(deps, dialect, now, newID, identityModule, policyModule, auditModule)
+	topupHook := &affiliateTopupHook{}
+	billingModule, billingHandler, err := wireBilling(deps, dialect, now, newID, identityModule, policyModule, auditModule, topupHook)
 	if err != nil {
 		return nil, err
 	}
 	out.Billing = billingModule
 	out.Routes.Handle("/billing/", billingHandler)
+
+	affiliateModule, affiliateHandler, err := wireAffiliate(deps.DB, dialect, now, newID, identityModule, policyModule, billingModule)
+	if err != nil {
+		return nil, err
+	}
+	out.Affiliate = affiliateModule
+	out.Routes.Handle("/affiliate/", affiliateHandler)
+	// Both narrow ports are bound before BuildSlice1 returns: identity receives
+	// the registration binder and billing receives the paid top-up hook.
+	binderSlot.set(affiliateModule)
+	topupHook.set(affiliateModule)
 
 	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, dialect, now, newID, policyModule, identityModule, auditModule)
 	if err != nil {
@@ -283,7 +298,7 @@ func wirePolicysettings(db *sql.DB, dialect string, now func() time.Time, newID 
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings.store", "settings store wiring failed", err)
 	}
 	module, err := policysettings.New(policysettingsapi.Deps{
-		Values: store, Now: now, NewID: newID, Audit: audit, Keys: s2SettingSpecs(),
+		Values: store, Now: now, NewID: newID, Audit: audit, Keys: append(s2SettingSpecs(), affiliateSettingSpecs()...),
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings", "settings module wiring failed", err)
@@ -346,8 +361,9 @@ func wireMail(deps Slice1Deps, dialect string, now func() time.Time, newID func(
 	return module, nil
 }
 
-// wireIdentity adapts the identity store, the shared KV and the mail capability.
-func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, mailModule *mail.Module) (*identity.Module, http.Handler, error) {
+// wireIdentity adapts the identity store, the shared KV, the mail capability
+// and the optional affiliate registration binder.
+func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, mailModule *mail.Module, promoterBinder identityapi.PromoterBinder) (*identity.Module, http.Handler, error) {
 	if deps.Identity.Outbound == nil {
 		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.identity", "IdentityDeps.Outbound is required (foundation/outbound client)")
 	}
@@ -373,7 +389,8 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 		Codes:             store,
 		States:            store,
 		KV:                identityKV{kv: deps.KV},
-		Mail:              mailModule,
+Mail:              mailModule,
+		PromoterBinder:    promoterBinder,
 		Now:               now,
 		NewID:             newID,
 		Fetch:             identityFetch(deps.Identity.Outbound),
@@ -578,7 +595,7 @@ func OAuthProviders(rawJSON string) ([]identityapi.Provider, string, error) {
 // The billing surface never parses a credential itself: it receives the same
 // sessionUserID and adminActor adapters the assets and admin surfaces use, so
 // the live identity session is the only source of a caller or an administrator.
-func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), auth *identity.Module, policy *policysettings.Module, audit *audit.Module) (*billing.Module, http.Handler, error) {
+func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), auth *identity.Module, policy *policysettings.Module, audit *audit.Module, topupPaid billingapi.TopupPaid) (*billing.Module, http.Handler, error) {
 	facts := deps.Billing.Facts
 	if facts == nil {
 		facts = noEvidence
@@ -600,7 +617,7 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 		Shop:       store,
 		Payments:   store,
 		Gateway:    noGateway{},
-		Profiles:   store,
+		TopupPaid:  topupPaid,
 		Audit:      audit,
 		Now:        now,
 		NewID:      newID,

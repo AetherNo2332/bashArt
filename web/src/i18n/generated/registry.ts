@@ -5,6 +5,8 @@ import type account_zhCN from '@/features/account/messages/zh-CN'
 import type account_enUS from '@/features/account/messages/en-US'
 import type admin_zhCN from '@/features/admin/messages/zh-CN'
 import type admin_enUS from '@/features/admin/messages/en-US'
+import type affiliate_zhCN from '@/features/affiliate/messages/zh-CN'
+import type affiliate_enUS from '@/features/affiliate/messages/en-US'
 import type agent_zhCN from '@/features/agent/messages/zh-CN'
 import type agent_enUS from '@/features/agent/messages/en-US'
 import type assets_zhCN from '@/features/assets/messages/zh-CN'
@@ -31,15 +33,15 @@ import type auth_zhCN from '@/app/auth-scene/messages/zh-CN'
 import type auth_enUS from '@/app/auth-scene/messages/en-US'
 
 /** 全应用唯一的 key 联合类型（源语言推导）。 */
-export type MessageKey = keyof (typeof account_zhCN & typeof admin_zhCN & typeof agent_zhCN & typeof assets_zhCN & typeof canvas_zhCN & typeof creation_zhCN & typeof drama_zhCN & typeof ecommerce_zhCN & typeof shortplay_zhCN & typeof skills_zhCN & typeof tasks_zhCN & typeof workbench_zhCN & typeof app_zhCN & typeof auth_zhCN)
+export type MessageKey = keyof (typeof account_zhCN & typeof admin_zhCN & typeof affiliate_zhCN & typeof agent_zhCN & typeof assets_zhCN & typeof canvas_zhCN & typeof creation_zhCN & typeof drama_zhCN & typeof ecommerce_zhCN & typeof shortplay_zhCN & typeof skills_zhCN & typeof tasks_zhCN & typeof workbench_zhCN & typeof app_zhCN & typeof auth_zhCN)
 
 /** 一份完整语言表的形状。 */
 export type Messages = Record<MessageKey, string>
 
 /** 文案域（源名 = key 前缀）：首屏只加载当前路由域，其余域随路由按需加载。 */
-export type LocaleArea = 'account' | 'admin' | 'agent' | 'assets' | 'canvas' | 'creation' | 'drama' | 'ecommerce' | 'shortplay' | 'skills' | 'tasks' | 'workbench' | 'app' | 'auth'
+export type LocaleArea = 'account' | 'admin' | 'affiliate' | 'agent' | 'assets' | 'canvas' | 'creation' | 'drama' | 'ecommerce' | 'shortplay' | 'skills' | 'tasks' | 'workbench' | 'app' | 'auth'
 
-export const LOCALE_AREAS: readonly LocaleArea[] = ['account', 'admin', 'agent', 'assets', 'canvas', 'creation', 'drama', 'ecommerce', 'shortplay', 'skills', 'tasks', 'workbench', 'app', 'auth']
+export const LOCALE_AREAS: readonly LocaleArea[] = ['account', 'admin', 'affiliate', 'agent', 'assets', 'canvas', 'creation', 'drama', 'ecommerce', 'shortplay', 'skills', 'tasks', 'workbench', 'app', 'auth']
 
 /**
  * 语言 → 文案域 → 该域的 chunk 加载器（构建期生成，运行期只加载当前语言）。
@@ -49,6 +51,7 @@ export const localeChunks: Record<Locale, Record<LocaleArea, () => Promise<{ def
   'zh-CN': {
     'account': () => import('@/features/account/messages/zh-CN'),
     'admin': () => import('@/features/admin/messages/zh-CN'),
+    'affiliate': () => import('@/features/affiliate/messages/zh-CN'),
     'agent': () => import('@/features/agent/messages/zh-CN'),
     'assets': () => import('@/features/assets/messages/zh-CN'),
     'canvas': () => import('@/features/canvas/messages/zh-CN'),
@@ -65,6 +68,7 @@ export const localeChunks: Record<Locale, Record<LocaleArea, () => Promise<{ def
   'en-US': {
     'account': () => import('@/features/account/messages/en-US'),
     'admin': () => import('@/features/admin/messages/en-US'),
+    'affiliate': () => import('@/features/affiliate/messages/en-US'),
     'agent': () => import('@/features/agent/messages/en-US'),
     'assets': () => import('@/features/assets/messages/en-US'),
     'canvas': () => import('@/features/canvas/messages/en-US'),
@@ -217,27 +221,6 @@ export const MESSAGE_KEYS = [
   'account.prompts.template',
   'account.prompts.title',
   'account.prompts.unavailable',
-  'account.referral.code',
-  'account.referral.commissionRate',
-  'account.referral.copied',
-  'account.referral.copy',
-  'account.referral.description',
-  'account.referral.link',
-  'account.referral.page.next',
-  'account.referral.page.prev',
-  'account.referral.pageIndicator',
-  'account.referral.recordsEmpty',
-  'account.referral.stat.commission',
-  'account.referral.stat.paidUsers',
-  'account.referral.stat.recharge',
-  'account.referral.stat.registered',
-  'account.referral.tab.commission',
-  'account.referral.tab.invite',
-  'account.referral.tab.label',
-  'account.referral.title',
-  'account.referral.total',
-  'account.referral.unavailable',
-  'account.referral.unavailableHint',
   'account.runninghub.apiKey',
   'account.runninghub.appId',
   'account.runninghub.description',
@@ -511,6 +494,27 @@ export const MESSAGE_KEYS = [
   'admin.overview.stat.queueHint',
   'admin.shell.label',
   'admin.shell.searchPlaceholder',
+  'affiliate.referral.code',
+  'affiliate.referral.commissionRate',
+  'affiliate.referral.copied',
+  'affiliate.referral.copy',
+  'affiliate.referral.description',
+  'affiliate.referral.link',
+  'affiliate.referral.page.next',
+  'affiliate.referral.page.prev',
+  'affiliate.referral.pageIndicator',
+  'affiliate.referral.recordsEmpty',
+  'affiliate.referral.stat.commission',
+  'affiliate.referral.stat.paidUsers',
+  'affiliate.referral.stat.recharge',
+  'affiliate.referral.stat.registered',
+  'affiliate.referral.tab.commission',
+  'affiliate.referral.tab.invite',
+  'affiliate.referral.tab.label',
+  'affiliate.referral.title',
+  'affiliate.referral.total',
+  'affiliate.referral.unavailable',
+  'affiliate.referral.unavailableHint',
   'agent.approval.allow',
   'agent.approval.allowAll',
   'agent.approval.allowItem',

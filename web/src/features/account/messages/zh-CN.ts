@@ -183,28 +183,6 @@ const messages = {
   'account.diagnostics.export': '导出诊断包',
   'account.diagnostics.exported': '已导出诊断包：{id}',
   'account.diagnostics.unavailable': '任务 / 审计明细合同尚未接入，诊断包导出暂不可用。',
-
-  'account.referral.title': '推广中心',
-  'account.referral.description': '邀请好友，获取返佣积分',
-  'account.referral.link': '推广链接',
-  'account.referral.code': '推广码',
-  'account.referral.copy': '复制',
-  'account.referral.copied': '已复制',
-  'account.referral.commissionRate': '返佣比例：{rate}',
-  'account.referral.stat.registered': '邀请注册',
-  'account.referral.stat.paidUsers': '已充值用户',
-  'account.referral.stat.recharge': '邀请充值金额',
-  'account.referral.stat.commission': '累计返佣积分',
-  'account.referral.tab.invite': '邀请记录',
-  'account.referral.tab.commission': '返佣记录',
-  'account.referral.tab.label': '记录类型',
-  'account.referral.recordsEmpty': '暂无记录',
-  'account.referral.total': '共 {total} 条',
-  'account.referral.page.prev': '上一页',
-  'account.referral.page.next': '下一页',
-  'account.referral.pageIndicator': '第 {page} / {count} 页',
-  'account.referral.unavailable': '推广中心暂不可用',
-  'account.referral.unavailableHint': '当前账号没有推广入口，或暂无访问权限。',
 }
 
 export default messages

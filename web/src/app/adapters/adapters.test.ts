@@ -32,6 +32,7 @@ describe('identity → auth-scene 端口翻译', () => {
         calls.push(req)
         return { user_id: 'u1', session_id: 's1', expires_at: '2026-12-18T00:00:00Z' }
       },
+      async register() { throw new Error('unused') },
       async loginWithCode() {
         throw new Error('unused')
       },
@@ -56,7 +57,7 @@ describe('identity → auth-scene 端口翻译', () => {
       async resetPassword() {},
     } satisfies Pick<
       IdentityAdapter,
-      'login' | 'loginWithCode' | 'getProfile' | 'requestCode' | 'resetPassword'
+      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword'
     >
 
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
@@ -80,6 +81,7 @@ describe('identity → auth-scene 端口翻译', () => {
       async login() {
         throw new Error('unused')
       },
+      async register() { throw new Error('unused') },
       async loginWithCode(req: { target: string; channel: string; code: string }) {
         calls.push(req)
         return { user_id: 'u2', session_id: 's2', expires_at: '2026-12-18T00:00:00Z' }
@@ -93,7 +95,7 @@ describe('identity → auth-scene 端口翻译', () => {
       async resetPassword() {},
     } satisfies Pick<
       IdentityAdapter,
-      'login' | 'loginWithCode' | 'getProfile' | 'requestCode' | 'resetPassword'
+      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword'
     >
 
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
@@ -118,6 +120,7 @@ describe('identity → auth-scene 端口翻译', () => {
       async login() {
         throw identityError('unauthenticated', 401)
       },
+      async register() { throw new Error('unused') },
       async loginWithCode() {
         throw identityError('rate_limited', 429)
       },
@@ -132,7 +135,7 @@ describe('identity → auth-scene 端口翻译', () => {
       },
     } satisfies Pick<
       IdentityAdapter,
-      'login' | 'loginWithCode' | 'getProfile' | 'requestCode' | 'resetPassword'
+      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword'
     >
     const fallback = createUnavailableAuthPorts()
     const ports = createAuthCapabilityPorts(identity, fallback)
@@ -163,6 +166,7 @@ describe('identity → auth-scene 端口翻译', () => {
       async login() {
         throw new Error('unused')
       },
+      async register() { throw new Error('unused') },
       async loginWithCode() {
         throw new Error('unused')
       },
@@ -184,7 +188,7 @@ describe('identity → auth-scene 端口翻译', () => {
       },
     } satisfies Pick<
       IdentityAdapter,
-      'login' | 'loginWithCode' | 'getProfile' | 'requestCode' | 'resetPassword'
+      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword'
     >
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts(), {
       now: () => Date.parse('2026-12-17T00:00:00Z'),
@@ -204,6 +208,58 @@ describe('identity → auth-scene 端口翻译', () => {
       { target: 'a@example.com', channel: 'email', purpose: 'reset_password', current_password: '' },
       { target: 'a@example.com', code: '123456', new_password: 'newpass123' },
     ])
+  })
+
+  test('注册走 /identity/register 并携带小写归一的 referral_code', async () => {
+    const calls: unknown[] = []
+    const identity = {
+      async login() {
+        throw new Error('unused')
+      },
+      async register(req: Parameters<IdentityAdapter['register']>[0]) {
+        calls.push(req)
+        return { user_id: 'u3', session_id: 's3', expires_at: '2026-12-18T00:00:00Z' }
+      },
+      async loginWithCode() {
+        throw new Error('unused')
+      },
+      async getProfile() {
+        throw new Error('profile unavailable')
+      },
+      async requestCode() {
+        throw new Error('unused')
+      },
+      async resetPassword() {},
+    } satisfies Pick<
+      IdentityAdapter,
+      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword'
+    >
+
+    const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
+    const outcome = await ports.register({
+      account: 'newbie',
+      email: 'newbie@example.com',
+      password: 'secret123',
+      emailCode: '123456',
+      referralCode: '  PROMO-1  ',
+      agreementAccepted: true,
+    })
+
+    expect(calls).toEqual([
+      {
+        username: 'newbie',
+        email: 'newbie@example.com',
+        password: 'secret123',
+        display_name: 'newbie',
+        email_code: '123456',
+        accepted_terms: true,
+        referral_code: 'promo-1',
+      },
+    ])
+    expect(outcome).toEqual({
+      ok: true,
+      session: { principalId: 'u3', displayName: 'newbie' },
+    })
   })
 })
 

@@ -1,5 +1,6 @@
 -- Capability: billing. Owns the credit ledger, orders, pricing snapshots,
--- redeem codes, payments, reconciliation and the referral commission flow.
+-- redeem codes, payments and reconciliation. Affiliate profile, binding and
+-- commission tables live in 00047_affiliate.sql (capability/affiliate).
 -- Ledger rule: one row per balance movement, reference_key unique per movement.
 
 CREATE TABLE IF NOT EXISTS credit_accounts (
@@ -183,38 +184,4 @@ CREATE TABLE IF NOT EXISTS payment_reconciliation_items (
 CREATE INDEX IF NOT EXISTS idx_payment_reconciliation_items_run
   ON payment_reconciliation_items (run_id, kind);
 
-CREATE TABLE IF NOT EXISTS referral_profiles (
-  user_id        TEXT PRIMARY KEY,
-  code           TEXT NOT NULL,
-  commission_bps BIGINT NOT NULL DEFAULT 0,
-  created_at     TEXT NOT NULL,
-  updated_at     TEXT NOT NULL
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_referral_profiles_code ON referral_profiles (code) WHERE code <> '';
-
-CREATE TABLE IF NOT EXISTS referral_bindings (
-  id                TEXT PRIMARY KEY,
-  referrer_user_id  TEXT NOT NULL,
-  referred_user_id  TEXT NOT NULL,
-  created_at        TEXT NOT NULL
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_referral_bindings_referred
-  ON referral_bindings (referred_user_id);
-CREATE INDEX IF NOT EXISTS idx_referral_bindings_referrer
-  ON referral_bindings (referrer_user_id, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS referral_commissions (
-  id                  TEXT PRIMARY KEY,
-  referrer_user_id    TEXT NOT NULL,
-  referred_user_id    TEXT NOT NULL,
-  order_id            TEXT NOT NULL DEFAULT '',
-  amount_microcredits BIGINT NOT NULL,
-  reference_key       TEXT NOT NULL,
-  created_at          TEXT NOT NULL
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_referral_commissions_reference
-  ON referral_commissions (reference_key) WHERE reference_key <> '';
 

@@ -195,22 +195,13 @@ type Gateway interface {
 	Settlements(ctx context.Context, day string) ([]PaymentOrder, error)
 }
 
-// Profiles is the referral seam: profile lookup, binding and commission rows.
-// Codes are lowercased by the caller before they reach an adapter, so stored
-// referral codes are always lowercase.
-type Profiles interface {
-	// Lookup resolves a referral code to its owner and commission basis points.
-	Lookup(ctx context.Context, code string) (referrerUserID string, commissionBPS int64, err error)
-	// Bind records referredUserID under the code's owner. The unique
-	// referred_user_id index makes a second bind a no-op (bound=false).
-	Bind(ctx context.Context, code, referredUserID string, at time.Time) (referrerUserID string, bound bool, err error)
-	// Binding returns the referrer currently bound to referredUserID and the
-	// referrer's commission basis points. An unbound user is the zero result
-	// and no error.
-	Binding(ctx context.Context, referredUserID string) (referrerUserID string, commissionBPS int64, err error)
-	// Record stores one commission row; the unique reference_key makes the
-	// write idempotent (recorded=false on replay).
-	Record(ctx context.Context, commission CommissionRequest) (bool, error)
+// TopupPaid is the narrow port through which a paid, credited top-up order is
+// handed to the injected consumer (capability/affiliate in assembly). Billing
+// knows nothing about affiliate tables or commission rules; a non-nil error
+// fails the callback so the provider retries, and the consumer must be
+// idempotent per OrderID.
+type TopupPaid interface {
+	TopupPaid(ctx context.Context, event TopupPaidEvent) error
 }
 
 // Deps is the complete dependency statement of the billing capability: eight
@@ -224,7 +215,7 @@ type Deps struct {
 	Shop     Shop
 	Payments Payments
 	Gateway  Gateway
-	Profiles Profiles
+	TopupPaid TopupPaid
 
 	// Now is injected so every timestamp is deterministic in tests.
 	Now func() time.Time

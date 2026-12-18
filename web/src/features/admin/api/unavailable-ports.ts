@@ -43,7 +43,7 @@ export function createUnavailableAdminPorts(): AdminPorts {
     listPayments: emptyPage,
     listCreditOperations: emptyPage,
     listRedemptionCodes: emptyPage,
-    getReferralOverview: nullRow,
+    listAffiliateCommissions: emptyPage,
 
     listPlugins: emptyPage,
     listWorkbenchTools: emptyPage,

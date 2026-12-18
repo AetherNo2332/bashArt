@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { REFERRAL_CODE_MAX_LENGTH, isReferralCodeValid, normalizeReferralCode } from './referral'
 
 describe('normalizeReferralCode', () => {
-  test('trims whitespace and uppercases', () => {
-    expect(normalizeReferralCode('  ab-12_x  ')).toBe('AB-12_X')
+  test('trims whitespace and lowercases (matches backend NormalizeCode)', () => {
+    expect(normalizeReferralCode('  AB-12_X  ')).toBe('ab-12_x')
   })
 
   test('blank input normalizes to empty string', () => {
