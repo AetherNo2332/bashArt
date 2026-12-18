@@ -62,8 +62,7 @@ type Payments interface {
 
 // ShopProduct reads the top-up product catalogue.
 type ShopProduct interface {
-	// Product returns one top-up product. A missing row is reported as the
-	// zero Product.
+	// Product returns one top-up product. A missing row is reported as the zero Product.
 	Product(ctx context.Context, productID string) (Product, error)
 }
 
@@ -114,11 +113,11 @@ type CommissionSink interface {
 // narrow ports plus the injected pure functions and provider name. There is
 // no option bag and no post-construction injection.
 type Deps struct {
-	Payments Payments
-	Shop     ShopProduct
-	Gateway  Gateway
-	Patrol   Patrol
-	Creditor Creditor
+	Payments    Payments
+	Shop        ShopProduct
+	Gateway     Gateway
+	Patrol      Patrol
+	Creditor    Creditor
 	Commissions CommissionSink
 
 	// Now is injected so every timestamp is deterministic in tests.

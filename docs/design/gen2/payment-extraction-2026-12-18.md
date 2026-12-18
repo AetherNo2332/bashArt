@@ -161,46 +161,69 @@ billing 表保持 `credit_accounts` / `credit_ledger_entries` / `billing_orders`
 | 命令 | 结果 |
 | --- | --- |
 | `go build ./...` | exit 0（后端编译通过） |
+| `go vet ./capability/payment/...` | exit 0（payment 包静态检查通过） |
 | `go test -count=1 ./migrations/...` | `ok`（约 2.5s），建表 / 幂等 / 版本台账通过 |
-| `go test -count=1 ./capability/billing/...` | 全部 `ok`（含 store、payment、order、refund、referral、wallet、surface） |
-| `go run ./scripts/arch`（守卫） | G6 迁移所有权 **0 findings**；G1/G2/G3/G4/G5/G7 计数见下 |
+| `go test -count=1 ./capability/billing/...` | 全部 `ok`（baseline，含其现存 payment 子包、store、order、refund、referral、wallet、surface） |
+| `go test -count=1 ./scripts/arch/...` | exit 0（G1–G8 守卫通过，G6 迁移所有权 0 findings） |
 
-守卫输出中两条 FAIL 为**基线既有**、与本线 diff 无关：
+> 说明：本轮 payment 侧新增的 `internal` / `store` / 门面 `T` / `Module` **尚无对应 Go 测试**；
+> 它们随 `go build` 与 `go vet` 编译通过，但未被单测/契约测试/隔离构建（G7）验证，见 §6。
+> billing 基线两条历史问题（`G8 ops.go` `time.After`、`G2 export-agent-tool-schema` 引入
+> `agent/route`）本轮未复现 FAIL；若后续守卫报出，按基线既有问题处理，不计本线引入。
 
-- `G8 capability/agent/surface/http/ops.go:372`：`time.After` 轮询（既有 roster 外）；
-- `G2 cmd/export-agent-tool-schema/main.go:16`：cmd 引入 `capability/agent/route`。
-
-本线改动文件仅：`migrations/00005_billing.sql`、`migrations/00046_payment.sql`、
+本轮改动文件：`migrations/00005_billing.sql`、`migrations/00046_payment.sql`、
 删除 `00011_billing.sql`/`00014_billing.sql`、`migrations/ownership.txt`、
-`migrations/migrations_test.go`、新增 `capability/payment/api/*`；未触碰上述两个既有问题文件。
+`migrations/migrations_test.go`，以及 `capability/payment/` 下新增
+`api/{contract,deps,errors}.go`、`internal/logic.go`、`store/{store,notifications}.go`、
+`store/internal/query/query.go`、`payment.go`、`module.go`。
 
 前端：本线无 web 文件改动，未重跑 web typecheck（无受影响面）。
 
 ## 6. 遗留 / 未验证项（如实记录）
 
-以下 **backend Go 物理搬迁尚未完成**，当前 billing 仍是支付实现的过渡承载方；
-`payment/api` 合同已就位，但其规则实现、store、surface、装配接线仍待迁入：
+### 6.1 本轮已落地（编译 / vet / 守卫通过，缺测试）
 
-1. **规则 / 门面搬迁**：`capability/billing/payment` 的纯规则与门面尚未迁入
-   `capability/payment`（`internal` 校验、对账分类器、下单/回调/关单规则）。
-2. **支付 store SQL 搬迁**：`payment_orders` / `payment_notifications` /
-   `topup_products` / 对账 runs·items 的 SQL 方法仍在 `billing/store.go`，尚未抽出到
-   `payment/store`；共享的查询方言助手归属待一并收口（不得跨 capability 引非 api）。
-3. **billing api 瘦身落地**：billing `api.Deps` 仍含支付/商品/网关/对账端口；`Shop`
-   拆成兑换码（billing）与商品（payment）的 Go 改动待完成。
-4. **入账合同账单侧落点**：billing api 需暴露 `Creditor` 对应的幂等入账方法
-   （引用键 `payment:<orderID>`，重复返回已入账结果），尚未实现；payment 侧经注入端口调用。
-5. **装配接线**：`assembly/slice1.go` 尚未构建 payment Module；`Creditor` 注入
+- `capability/payment/internal/logic.go`：状态词表、品类、对账分类器、纯校验与重试时间表。
+- `capability/payment/store/`：五表（`topup_products` / `payment_orders` /
+  `payment_notifications` / `payment_reconciliation_runs` / `payment_reconciliation_items`）
+  的独立 `WrapSQL` 适配器与收件箱方法；不共享 `sqlkit` / 通用 Repository。
+- `capability/payment/payment.go`：根门面 `T`，下单 / 回调入账 / 对账 / 关单；
+  入账经注入 `Creditor`、返佣经注入 `CommissionSink`，不 import affiliate。
+- `capability/payment/module.go`：`Module` 实现 `api.Pay` + `api.Maintenance`，
+  唯一构造 `New(deps api.Deps)`；收件箱重放、关过期单、CSV 转义落在 Module 层。
+
+> 上述四组尚未写单测 / 契约测试；store 适配器未对真实（或 SQLite 迁移后）库跑过；
+> 未做 race；G7 隔离独立 build 未验证。
+
+### 6.2 尚未完成（下一轮）
+
+1. **billing 物理瘦身未落地**：billing 仍保留其 `payment` 子包、支付 store 方法、
+   `api.Deps` 支付/商品/网关/对账端口与 notify/export surface；`api.Shop` 兑换码/商品
+   混轴的 Go 拆分未做。本轮对 billing 源码的试改已回退到 baseline，未在分支留下半截
+   实现。
+2. **入账合同账单侧落点**：billing api 需暴露 `Creditor` 对应的幂等入账方法
+   （引用键 `payment:<orderID>`，重复返回已入账结果）；payment 侧经注入端口调用，
+   账单侧落点尚未实现。
+3. **装配接线**：`assembly/slice1.go` 尚未构建 payment Module；`Creditor` 注入
    billing 账本、`CommissionSink` 注入 referral 适配层待接；`maintenance.go` 的
    关过期单 / 对账 / 回调重试任务尚未从 `graph.Billing` 改指 payment。
-6. **契约测试拆分**：billing `api/contracttest` 仍捆绑 `Pay`；需拆出 payment 契约测试，
-   billing 侧只跑 Quoter/OrderManager/Wallet。
-7. **assembly 测试**：`billing_surface_test`、`maintenance_jobs_test`、
-   `maintenance_notify_test`、`billing_backfill_test`、`pg_live_*` 等仍按 billing 承载
-   支付编写，待搬迁后同步；本次未改这些测试。
-8. **隔离构建（G7）**：`payment/api` 已可独立编译；payment 完整包的独立 build/race 测试
-   待其规则与 store 迁入后补齐。
-9. **前端**：无现存支付/充值前端；后续按 §2.5 建能力包适配器，本线未造假页。
+4. **payment surface**：`/payment`（原 `/billing/pay/notify`、`/billing/recon/export`）
+  与 admin 支付充值面尚未在 `capability/payment/surface/http` 落地；路由命名待按
+   既有消费面确定。
+5. **契约测试拆分**：billing `api/contracttest` 仍捆绑 `Pay`；需拆出 payment 契约测试，
+   billing 侧只跑 Quoter/OrderManager/Wallet；原始 `billing/payment/*_test.go`、
+   收件箱重试 / 对账补记 / 幂等不双记的用例尚未迁到 payment。
+6. **assembly / store 测试迁移**：`billing_surface_test`、`maintenance_jobs_test`、
+   `maintenance_notify_test`、`billing_backfill_test`、`notify_retry_sqlite_test.go`、
+   `pg_live_*` 等仍按 billing 承载支付编写，待搬迁后同步；本轮未改这些测试。
+7. **隔离构建（G7）/ race**：payment 完整包独立 build、race、逐域 job 待补齐。
+8. **前端**：无现存支付/充值前端；后续按 §2.5 建能力包适配器，本线未造假页。
+
+### 6.3 已知未验证
+
+- payment store 适配器与门面的正确性：仅编译/静态检查通过，**无运行证据**。
+- 回调重试 / 对账补记 / 幂等不双记不丢账：链路设计定型，但未被测试覆盖。
+- billing 基线历史问题（G8 `ops.go`、G2 `export-agent-tool-schema`）不在本线处置范围。
 
 ### 阻塞与边界
 
