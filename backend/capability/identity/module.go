@@ -963,6 +963,55 @@ func (m *Module) PublicAuthUser(ctx context.Context, userID string) (api.PublicA
 	return projection, nil
 }
 
+// PublicSettings projects the public login configuration for callers that have
+// no session yet. Available is the only constant: the endpoint exists. Every
+// other fact comes from the injected deps — the account count for the bootstrap
+// state, the registration gate for the switch, and the provider table for the
+// federated login choices. A directory read failure is a persistence error so
+// the surface answers unavailable instead of publishing a guessed policy.
+func (m *Module) PublicSettings(ctx context.Context) (api.PublicAuthSettings, error) {
+	count, err := m.deps.Directory.UserCount(ctx)
+	if err != nil {
+		return api.PublicAuthSettings{}, fmt.Errorf("%w: account count: %v", api.ErrUnavailable, err)
+	}
+	firstUser := count == 0
+
+	// A gate error is fail-closed: report registration closed rather than
+	// guessing or leaking the policy failure. With no gate wired only the
+	// first-account bootstrap may register.
+	allowRegister := false
+	if m.deps.RegistrationGate == nil {
+		allowRegister = firstUser
+	} else if enabled, gateErr := m.deps.RegistrationGate(ctx); gateErr == nil {
+		allowRegister = enabled
+	}
+
+	settings := api.PublicAuthSettings{
+		Available:                     true,
+		FirstUser:                     firstUser,
+		AllowRegister:                 allowRegister,
+		RequireEmailOnRegister:        true,
+		RequireVerificationOnRegister: true,
+		EmailRecoveryEnabled:          true,
+		LoginMethods:                  []string{"password"},
+		AgreementTitle:                "",
+		AgreementContent:              "",
+		OIDCProviders:                 make([]api.OidcProviderView, 0, len(m.deps.Providers)),
+	}
+	for _, provider := range m.deps.Providers {
+		if provider.Issuer != "" || provider.JWKSURL != "" {
+			settings.OIDCProviders = append(settings.OIDCProviders, api.OidcProviderView{
+				ID: provider.Name, Label: provider.Name,
+			})
+			continue
+		}
+		// A row with neither issuer nor jwks is a plain OAuth2 provider
+		// (Linux.do). Its presence makes that login choice available.
+		settings.LinuxDOEnabled = true
+	}
+	return settings, nil
+}
+
 // Profile reads the self-service account projection.
 func (m *Module) Profile(ctx context.Context, userID string) (api.Profile, error) {
 	user, err := m.deps.Directory.UserByID(ctx, strings.TrimSpace(userID))

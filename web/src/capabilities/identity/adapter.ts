@@ -8,7 +8,8 @@
  * - AbortSignal 原样透传给注入的 fetch 实现，取消语义保留。
  *
  * 适配器只做翻译：后端缺合同 / 端点时在 `contracts.ts` 缺口注释与最终报告列明，
- * 不前端自造不存在的端点或假成功。
+ * 不前端自造不存在的端点或假成功。公开登录配置 `GET /identity/settings` 已接通
+ * （FE713-03）：wire 在此翻译为 `PublicAuthSettings` DTO，非法登录方式按白名单过滤。
  */
 
 import { HttpError, requestJson, type FetchLike } from '@/foundation/http'
@@ -21,10 +22,14 @@ import type {
   IdentityErrorCode,
   IdentityProfile,
   IdentitySession,
+  LoginMethod,
   LoginRequest,
   LoginWithCodeRequest,
   OAuthBeginRequest,
   OAuthCompleteRequest,
+  OidcProvider,
+  PublicAuthSettings,
+  PublicAuthSettingsWire,
   RegisterRequest,
   RequestCodeRequest,
   ResetPasswordRequest,
@@ -35,6 +40,7 @@ import type {
   CredentialPort,
   OAuthPort,
   ProfilePort,
+  PublicSettingsPort,
 } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
@@ -43,12 +49,46 @@ export interface IdentityAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合四条轴端口；app 可按需取其中任一轴注入。 */
-export interface IdentityAdapter extends AccountSessionPort, CredentialPort, ProfilePort, OAuthPort {}
+/** 适配器聚合五条轴端口；app 可按需取其中任一轴注入。 */
+export interface IdentityAdapter
+  extends AccountSessionPort,
+    CredentialPort,
+    ProfilePort,
+    OAuthPort,
+    PublicSettingsPort {}
 
 function joinUrl(baseUrl: string, path: string): string {
   const base = baseUrl.replace(/\/$/, '')
   return `${base}${path}`
+}
+
+/** 登录方式白名单：后端下发非法值一律过滤，空集兜底 password。 */
+const LOGIN_METHOD_WHITELIST: readonly string[] = ['password', 'sms', 'email', 'dual']
+
+function isLoginMethod(value: unknown): value is LoginMethod {
+  return typeof value === 'string' && LOGIN_METHOD_WHITELIST.includes(value)
+}
+
+/** wire → 能力包 DTO：snake_case 逐字段翻译；列表做白名单过滤与缺省兜底。 */
+function translatePublicSettings(wire: PublicAuthSettingsWire): PublicAuthSettings {
+  const methods = (Array.isArray(wire.login_methods) ? wire.login_methods : []).filter(isLoginMethod)
+  const loginMethods: LoginMethod[] = methods.length > 0 ? methods : ['password']
+  const oidcProviders: OidcProvider[] = (Array.isArray(wire.oidc_providers) ? wire.oidc_providers : []).map(
+    (provider) => ({ id: provider.id, label: provider.label }),
+  )
+  return {
+    available: wire.available,
+    firstUser: wire.first_user,
+    allowRegister: wire.allow_register,
+    requireEmailOnRegister: wire.require_email_on_register,
+    requireVerificationOnRegister: wire.require_verification_on_register,
+    emailRecoveryEnabled: wire.email_recovery_enabled,
+    loginMethods,
+    agreementTitle: wire.agreement_title,
+    agreementContent: wire.agreement_content,
+    oidcProviders,
+    linuxDoEnabled: wire.linux_do_enabled,
+  }
 }
 
 /** 读取失败响应体的 `{code,message}`；非 JSON 时退化为空 code。 */
@@ -246,6 +286,10 @@ export function createIdentityAdapter(deps: IdentityAdapterDeps): IdentityAdapte
     },
     begin: (req, signal) => postJson<IdentityAuthURL>('/identity/oauth/begin', req, signal),
     complete: (req, signal) => postJson<IdentitySession>('/identity/oauth/complete', req, signal),
+    async getPublicSettings(signal) {
+      const wire = await getJson<PublicAuthSettingsWire>('/identity/settings', signal)
+      return translatePublicSettings(wire)
+    },
   }
 
   async function readBinary(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
@@ -286,5 +330,6 @@ function wrap(adapter: IdentityAdapter): IdentityAdapter {
     updateAvatar: (body, signal) => run(() => adapter.updateAvatar(body, signal)),
     begin: (req, signal) => run(() => adapter.begin(req, signal)),
     complete: (req, signal) => run(() => adapter.complete(req, signal)),
+    getPublicSettings: (signal) => run(() => adapter.getPublicSettings(signal)),
   }
 }

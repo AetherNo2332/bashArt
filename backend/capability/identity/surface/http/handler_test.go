@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -168,9 +169,42 @@ func (f *fakeAvatars) Load(_ context.Context, userID string) ([]byte, bool, erro
 	return data, ok, nil
 }
 
+// fakeSettings is the surface's fake port: it returns a snapshot the test
+// controls, proving the handler projects the DTO without adding policy of its
+// own. The real policy derivation is exercised at the module level.
+type fakeSettings struct {
+	settings api.PublicAuthSettings
+	err      error
+}
+
+func (f *fakeSettings) PublicSettings(_ context.Context) (api.PublicAuthSettings, error) {
+	return f.settings, f.err
+}
+
+func defaultPublicSettings() api.PublicAuthSettings {
+	return api.PublicAuthSettings{
+		Available:                     true,
+		FirstUser:                     false,
+		AllowRegister:                 true,
+		RequireEmailOnRegister:        true,
+		RequireVerificationOnRegister: true,
+		EmailRecoveryEnabled:          true,
+		LoginMethods:                  []string{"password"},
+		AgreementTitle:                "",
+		AgreementContent:              "",
+		OIDCProviders:                 []api.OidcProviderView{},
+		LinuxDOEnabled:                false,
+	}
+}
+
 func newHandler(t *testing.T, auth api.Authenticator, issuer api.PrincipalIssuer, avatars AvatarStore) *Handler {
 	t.Helper()
-	handler, err := New(Deps{Auth: auth, Issuer: issuer, Avatars: avatars})
+	return newHandlerWithSettings(t, auth, issuer, avatars, &fakeSettings{settings: defaultPublicSettings()})
+}
+
+func newHandlerWithSettings(t *testing.T, auth api.Authenticator, issuer api.PrincipalIssuer, avatars AvatarStore, settings PublicSettingsSource) *Handler {
+	t.Helper()
+	handler, err := New(Deps{Auth: auth, Issuer: issuer, Avatars: avatars, PublicSettings: settings})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -197,6 +231,12 @@ func request(t *testing.T, handler *Handler, method, path string, body string, c
 func TestNew_RequiresAuthAndIssuer(t *testing.T) {
 	if _, err := New(Deps{}); err == nil {
 		t.Fatal("missing ports accepted")
+	}
+}
+
+func TestNew_RequiresPublicSettings(t *testing.T) {
+	if _, err := New(Deps{Auth: &fakeAuth{}, Issuer: fakeIssuer{}}); err == nil {
+		t.Fatal("missing PublicSettings port accepted")
 	}
 }
 
@@ -360,5 +400,140 @@ func TestFailures_NeverLeakTheInternalDetail(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSettings_ReturnsThePublicSnapshot pins the locked wire contract: the
+// route is public and every member arrives with its exact snake_case key.
+func TestSettings_ReturnsThePublicSnapshot(t *testing.T) {
+	want := defaultPublicSettings()
+	handler := newHandlerWithSettings(t, &fakeAuth{}, fakeIssuer{}, nil, &fakeSettings{settings: want})
+
+	recorder := request(t, handler, http.MethodGet, "/identity/settings", "", "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+		t.Fatalf("content type = %q", got)
+	}
+
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(recorder.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("body: %v (%s)", err, recorder.Body.String())
+	}
+	wantKeys := []string{
+		"available", "first_user", "allow_register",
+		"require_email_on_register", "require_verification_on_register",
+		"email_recovery_enabled", "login_methods", "agreement_title",
+		"agreement_content", "oidc_providers", "linux_do_enabled",
+	}
+	if len(raw) != len(wantKeys) {
+		t.Fatalf("wire keys = %d, want exactly %d: %s", len(raw), len(wantKeys), recorder.Body.String())
+	}
+	for _, key := range wantKeys {
+		if _, ok := raw[key]; !ok {
+			t.Fatalf("missing wire key %q: %s", key, recorder.Body.String())
+		}
+	}
+	if string(raw["available"]) != "true" {
+		t.Fatalf("available = %s, want true", raw["available"])
+	}
+
+	var got api.PublicAuthSettings
+	if err := json.Unmarshal(recorder.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("snapshot = %+v, want %+v", got, want)
+	}
+}
+
+func TestSettings_FirstUserIsProjected(t *testing.T) {
+	settings := defaultPublicSettings()
+	settings.FirstUser = true
+	settings.AllowRegister = true
+	handler := newHandlerWithSettings(t, &fakeAuth{}, fakeIssuer{}, nil, &fakeSettings{settings: settings})
+
+	recorder := request(t, handler, http.MethodGet, "/identity/settings", "", "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d", recorder.Code)
+	}
+	var got api.PublicAuthSettings
+	if err := json.Unmarshal(recorder.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !got.FirstUser || !got.AllowRegister {
+		t.Fatalf("bootstrap snapshot = %+v, want first_user and allow_register both true", got)
+	}
+}
+
+func TestSettings_ProvidersAreProjected(t *testing.T) {
+	settings := defaultPublicSettings()
+	settings.OIDCProviders = []api.OidcProviderView{
+		{ID: "corp-oidc", Label: "corp-oidc"},
+		{ID: "partner-idp", Label: "partner-idp"},
+	}
+	settings.LinuxDOEnabled = true
+	handler := newHandlerWithSettings(t, &fakeAuth{}, fakeIssuer{}, nil, &fakeSettings{settings: settings})
+
+	recorder := request(t, handler, http.MethodGet, "/identity/settings", "", "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d", recorder.Code)
+	}
+	var raw struct {
+		OIDCProviders  []map[string]json.RawMessage `json:"oidc_providers"`
+		LinuxDOEnabled bool                         `json:"linux_do_enabled"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode raw: %v", err)
+	}
+	if len(raw.OIDCProviders) != 2 {
+		t.Fatalf("oidc_providers = %d, want 2: %s", len(raw.OIDCProviders), recorder.Body.String())
+	}
+	for _, provider := range raw.OIDCProviders {
+		if len(provider) != 2 {
+			t.Fatalf("provider wire keys = %v, want only id and label", provider)
+		}
+		if _, ok := provider["id"]; !ok {
+			t.Fatalf("provider missing id: %v", provider)
+		}
+		if _, ok := provider["label"]; !ok {
+			t.Fatalf("provider missing label: %v", provider)
+		}
+	}
+	if !raw.LinuxDOEnabled {
+		t.Fatalf("linux_do_enabled = false, want true: %s", recorder.Body.String())
+	}
+}
+
+func TestSettings_PortFailureIsUnavailable(t *testing.T) {
+	handler := newHandlerWithSettings(t, &fakeAuth{}, fakeIssuer{}, nil,
+		&fakeSettings{err: fmt.Errorf("%w: directory read failed", api.ErrUnavailable)})
+
+	recorder := request(t, handler, http.MethodGet, "/identity/settings", "", "")
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body: %v", err)
+	}
+	if body["code"] != "identity.unavailable" {
+		t.Fatalf("code = %q", body["code"])
+	}
+	if body["message"] != "service unavailable" {
+		t.Fatalf("message = %q", body["message"])
+	}
+}
+
+func TestSettings_NonGetIsMethodNotAllowed(t *testing.T) {
+	handler := newHandlerWithSettings(t, &fakeAuth{}, fakeIssuer{}, nil, &fakeSettings{settings: defaultPublicSettings()})
+
+	recorder := request(t, handler, http.MethodPost, "/identity/settings", "", "")
+	if recorder.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d", recorder.Code)
+	}
+	if allow := recorder.Header().Get("Allow"); allow != http.MethodGet {
+		t.Fatalf("Allow = %q, want GET", allow)
 	}
 }

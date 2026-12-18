@@ -8,9 +8,12 @@
  * - 本文件只放纯类型 + 错误分类常量，不含 IO / 浏览器 API。
  *
  * 后端缺口（不在本包自造端点，见包说明与最终报告）：
- * - 公开登录配置快照（`AuthSettings`）在 identity HTTP 面无对应端点；
  * - 共享画布摘要（按 token 只读快照）无对应端点；
  * - 偏好 / 模型默认 / 提示词模板 / Agent 记忆 / 反馈无对应合同。
+ *
+ * 已接通：公开登录配置快照 `GET /identity/settings`（wire `PublicAuthSettingsWire`
+ * → 本包 DTO `PublicAuthSettings`），对应债务 FE713-03 已消除；协议文案当前由后端
+ * 下发空串，展示侧 i18n 兜底（本包只做逐字段翻译，不改文案）。
  */
 
 // ---------------------------------------------------------------------------
@@ -58,6 +61,58 @@ export interface IdentityAuthURL {
   url: string
   state: string
   expires_at: string
+}
+
+/**
+ * 公开登录配置快照 wire（GET `/identity/settings` 200，无需会话）。
+ * 后端 `PublicAuthSettings` / `OidcProviderView`，字段名与 JSON tag 逐字段对齐。
+ */
+export interface OidcProviderView {
+  id: string
+  label: string
+}
+
+/** GET `/identity/settings` 响应体（后端 `PublicAuthSettings`，snake_case wire）。 */
+export interface PublicAuthSettingsWire {
+  available: boolean
+  first_user: boolean
+  allow_register: boolean
+  require_email_on_register: boolean
+  require_verification_on_register: boolean
+  email_recovery_enabled: boolean
+  /** 后端下发字符串数组；非法值由适配器按白名单过滤。 */
+  login_methods: string[]
+  agreement_title: string
+  agreement_content: string
+  oidc_providers: OidcProviderView[]
+  linux_do_enabled: boolean
+}
+
+/** 登录方式词汇（能力包自有，与 auth-scene 的 `LoginMethod` 同形）。 */
+export type LoginMethod = 'password' | 'sms' | 'email' | 'dual'
+
+/** OIDC 提供商展示项（能力包自有，与 auth-scene 的 `OidcProvider` 同形）。 */
+export interface OidcProvider {
+  id: string
+  label: string
+}
+
+/**
+ * 公开登录配置快照：能力包前端 DTO（camelCase）。
+ * loginMethods / oidcProviders 用可变数组便于构造与翻译；消费侧按 readonly 使用。
+ */
+export interface PublicAuthSettings {
+  available: boolean
+  firstUser: boolean
+  allowRegister: boolean
+  requireEmailOnRegister: boolean
+  requireVerificationOnRegister: boolean
+  emailRecoveryEnabled: boolean
+  loginMethods: LoginMethod[]
+  agreementTitle: string
+  agreementContent: string
+  oidcProviders: OidcProvider[]
+  linuxDoEnabled: boolean
 }
 
 // ---------------------------------------------------------------------------

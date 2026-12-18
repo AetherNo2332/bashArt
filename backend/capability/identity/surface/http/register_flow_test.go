@@ -119,7 +119,9 @@ func newFlowHarnessWith(t *testing.T, provider api.Provider) *flowHarness {
 		t.Fatalf("new module: %v", err)
 	}
 	h.module = module
-	handler, err := identityhttp.New(identityhttp.Deps{Auth: module, Issuer: module, Now: h.clock})
+	handler, err := identityhttp.New(identityhttp.Deps{
+		Auth: module, Issuer: module, PublicSettings: module, Now: h.clock,
+	})
 	if err != nil {
 		t.Fatalf("new surface: %v", err)
 	}

@@ -393,6 +393,32 @@ type PublicAuthUser struct {
 	Subject  string `json:"subject"`
 }
 
+// PublicAuthSettings is the unauthenticated snapshot of the login configuration
+// the auth UI needs before a session exists. Every field is a policy fact: the
+// only constant is Available, which reports that the public endpoint exists.
+// The capability owns every decision; consumers only project this value.
+type PublicAuthSettings struct {
+	Available                     bool               `json:"available"`
+	FirstUser                     bool               `json:"first_user"`
+	AllowRegister                 bool               `json:"allow_register"`
+	RequireEmailOnRegister        bool               `json:"require_email_on_register"`
+	RequireVerificationOnRegister bool               `json:"require_verification_on_register"`
+	EmailRecoveryEnabled          bool               `json:"email_recovery_enabled"`
+	LoginMethods                  []string           `json:"login_methods"`
+	AgreementTitle                string             `json:"agreement_title"`
+	AgreementContent              string             `json:"agreement_content"`
+	OIDCProviders                 []OidcProviderView `json:"oidc_providers"`
+	LinuxDOEnabled                bool               `json:"linux_do_enabled"`
+}
+
+// OidcProviderView is one configured OIDC provider in the public snapshot. The
+// id and label are both the provider name: the name is the only identity the
+// auth UI may send back on the begin endpoint.
+type OidcProviderView struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
 // OutboundRequest is the transport-neutral egress request the capability hands to
 // the injected client: method, absolute URL, a flat header set and a bounded body.
 // The wire type belongs to the SSRF-hardened client; identity only names this

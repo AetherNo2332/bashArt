@@ -22,6 +22,7 @@ import type {
   LoginWithCodeRequest,
   OAuthBeginRequest,
   OAuthCompleteRequest,
+  PublicAuthSettings,
   RegisterRequest,
   RequestCodeRequest,
   ResetPasswordRequest,
@@ -70,4 +71,10 @@ export interface OAuthPort {
   begin(req: OAuthBeginRequest, signal?: AbortSignal): Promise<IdentityAuthURL>
   /** 完成联邦登录：消费一次性 state，交换 code 并解析为会话。 */
   complete(req: OAuthCompleteRequest, signal?: AbortSignal): Promise<IdentitySession>
+}
+
+/** 公开登录配置轴：读取无需会话的策略 / 协议 / 第三方登录快照（GET /identity/settings）。 */
+export interface PublicSettingsPort {
+  /** 读取公开登录配置快照；wire→DTO 翻译由适配器完成，失败为分类化 IdentityError。 */
+  getPublicSettings(signal?: AbortSignal): Promise<PublicAuthSettings>
 }

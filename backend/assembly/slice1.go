@@ -435,7 +435,9 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.identity", "identity module wiring failed", err)
 	}
 	avatars := avatarStore{objects: deps.Assets.Objects, profile: module.Profile}
-	handler, err := identitysurface.New(identitysurface.Deps{Auth: module, Issuer: module, Avatars: avatars})
+	handler, err := identitysurface.New(identitysurface.Deps{
+		Auth: module, Issuer: module, Avatars: avatars, PublicSettings: module,
+	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.identity.surface", "identity http wiring failed", err)
 	}

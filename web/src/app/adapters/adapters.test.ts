@@ -3,7 +3,7 @@ import { createUnavailableAuthPorts } from '@/app/auth-scene'
 import { createUnavailableAccountPorts } from '@/features/account'
 import { createUnavailableAdminPorts } from '@/features/admin'
 import { createUnavailableAssetsPorts, UnavailablePortError } from '@/features/assets'
-import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
+import type { IdentityAdapter, IdentityError, PublicAuthSettings } from '@/capabilities/identity'
 import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
 import type { PaymentAdminReadPort, PaymentReconciliationPort } from '@/capabilities/payment'
 import type { BillingAdminReadPort } from '@/capabilities/billing'
@@ -17,6 +17,20 @@ import { createPaymentAdminPorts } from './payment-admin-ports'
 
 function identityError(kind: IdentityError['kind'], status = 400): IdentityError {
   return { kind, status, code: `identity.${kind}`, message: kind }
+}
+
+const publicSettings: PublicAuthSettings = {
+  available: true,
+  firstUser: false,
+  allowRegister: true,
+  requireEmailOnRegister: true,
+  requireVerificationOnRegister: false,
+  emailRecoveryEnabled: true,
+  loginMethods: ['password', 'email'],
+  agreementTitle: '协议标题',
+  agreementContent: '协议正文',
+  oidcProviders: [{ id: 'linuxdo', label: 'LinuxDO' }],
+  linuxDoEnabled: true,
 }
 
 function assetsError(kind: 'referenced' | 'not_found' | 'unavailable'): {
@@ -59,9 +73,18 @@ describe('identity → auth-scene 端口翻译', () => {
         throw new Error('unused')
       },
       async resetPassword() {},
+      async getPublicSettings() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
-      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword'
+      | 'login'
+      | 'loginWithCode'
+      | 'register'
+      | 'getProfile'
+      | 'requestCode'
+      | 'resetPassword'
+      | 'getPublicSettings'
     >
 
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
@@ -97,9 +120,18 @@ describe('identity → auth-scene 端口翻译', () => {
         throw new Error('unused')
       },
       async resetPassword() {},
+      async getPublicSettings() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
-      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword'
+      | 'login'
+      | 'loginWithCode'
+      | 'register'
+      | 'getProfile'
+      | 'requestCode'
+      | 'resetPassword'
+      | 'getPublicSettings'
     >
 
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
@@ -119,7 +151,7 @@ describe('identity → auth-scene 端口翻译', () => {
     })
   })
 
-  test('身份错误分类映射为 AuthFailure，且对外保留 fallback 设置与分享画布', async () => {
+  test('身份错误分类映射为 AuthFailure；loadSettings 走真实读取，分享画布沿用 fallback', async () => {
     const identity = {
       async login() {
         throw identityError('unauthenticated', 401)
@@ -137,9 +169,18 @@ describe('identity → auth-scene 端口翻译', () => {
       async resetPassword() {
         throw identityError('invalid', 400)
       },
+      async getPublicSettings() {
+        return publicSettings
+      },
     } satisfies Pick<
       IdentityAdapter,
-      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword'
+      | 'login'
+      | 'loginWithCode'
+      | 'register'
+      | 'getProfile'
+      | 'requestCode'
+      | 'resetPassword'
+      | 'getPublicSettings'
     >
     const fallback = createUnavailableAuthPorts()
     const ports = createAuthCapabilityPorts(identity, fallback)
@@ -160,8 +201,54 @@ describe('identity → auth-scene 端口翻译', () => {
       ok: false,
       failure: { kind: 'verificationInvalid' },
     })
-    expect(await ports.loadSettings()).toEqual(await fallback.loadSettings())
+    expect(await ports.loadSettings()).toEqual({
+      available: true,
+      firstUser: false,
+      allowRegister: true,
+      requireEmailOnRegister: true,
+      requireVerificationOnRegister: false,
+      emailRecoveryEnabled: true,
+      loginMethods: ['password', 'email'],
+      agreementTitle: '协议标题',
+      agreementContent: '协议正文',
+      oidcProviders: [{ id: 'linuxdo', label: 'LinuxDO' }],
+      linuxDoEnabled: true,
+    })
     expect(await ports.loadSharedCanvas('token')).toEqual(await fallback.loadSharedCanvas('token'))
+  })
+
+  test('loadSettings 读取失败抛分类化 AuthFailure，不冒充成功快照', async () => {
+    const identity = {
+      async login() {
+        throw new Error('unused')
+      },
+      async register() { throw new Error('unused') },
+      async loginWithCode() {
+        throw new Error('unused')
+      },
+      async getProfile() {
+        throw new Error('unused')
+      },
+      async requestCode() {
+        throw new Error('unused')
+      },
+      async resetPassword() {},
+      async getPublicSettings() {
+        throw identityError('unavailable', 503)
+      },
+    } satisfies Pick<
+      IdentityAdapter,
+      | 'login'
+      | 'loginWithCode'
+      | 'register'
+      | 'getProfile'
+      | 'requestCode'
+      | 'resetPassword'
+      | 'getPublicSettings'
+    >
+    const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
+
+    await expect(ports.loadSettings()).rejects.toEqual({ kind: 'unavailable' })
   })
 
   test('验证码下发 / 找回密码按用途请求并从 expires_at 换算倒计时', async () => {
@@ -190,9 +277,18 @@ describe('identity → auth-scene 端口翻译', () => {
       async resetPassword(req: { target: string; code: string; new_password: string }) {
         calls.push(req)
       },
+      async getPublicSettings() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
-      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword'
+      | 'login'
+      | 'loginWithCode'
+      | 'register'
+      | 'getProfile'
+      | 'requestCode'
+      | 'resetPassword'
+      | 'getPublicSettings'
     >
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts(), {
       now: () => Date.parse('2026-12-17T00:00:00Z'),
@@ -234,9 +330,18 @@ describe('identity → auth-scene 端口翻译', () => {
         throw new Error('unused')
       },
       async resetPassword() {},
+      async getPublicSettings() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
-      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword'
+      | 'login'
+      | 'loginWithCode'
+      | 'register'
+      | 'getProfile'
+      | 'requestCode'
+      | 'resetPassword'
+      | 'getPublicSettings'
     >
 
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())

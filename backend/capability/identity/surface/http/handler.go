@@ -46,12 +46,22 @@ type AvatarStore interface {
 	Load(ctx context.Context, userID string) ([]byte, bool, error)
 }
 
+// PublicSettingsSource is the surface's own port for the public login
+// configuration. The capability owns every policy fact; this surface only
+// projects the snapshot onto the wire and maps classified failures.
+type PublicSettingsSource interface {
+	PublicSettings(ctx context.Context) (api.PublicAuthSettings, error)
+}
+
 // Deps is the surface's complete dependency statement.
 type Deps struct {
 	Auth   api.Authenticator
 	Issuer api.PrincipalIssuer
 	// Avatars is required for the avatar endpoints only.
 	Avatars AvatarStore
+	// PublicSettings projects GET /identity/settings and is required: a missing
+	// port must fail wiring instead of serving an invented configuration.
+	PublicSettings PublicSettingsSource
 	// Now is the clock used for the OAuth state-cookie expiry check; nil means
 	// time.Now. It exists so the cookie lifetime is judged by the same clock as
 	// the state row (the module's injected Now).
@@ -60,27 +70,31 @@ type Deps struct {
 
 // Handler serves the /identity routes.
 type Handler struct {
-	auth    api.Authenticator
-	issuer  api.PrincipalIssuer
-	avatars AvatarStore
-	now     func() time.Time
+	auth           api.Authenticator
+	issuer         api.PrincipalIssuer
+	avatars        AvatarStore
+	settingsSource PublicSettingsSource
+	now            func() time.Time
 }
 
 // New validates the ports.
 func New(deps Deps) (*Handler, error) {
-	if deps.Auth == nil || deps.Issuer == nil {
-		return nil, errors.New("identity/http: Deps.Auth and Deps.Issuer are required")
+	if deps.Auth == nil || deps.Issuer == nil || deps.PublicSettings == nil {
+		return nil, errors.New("identity/http: Deps.Auth, Deps.Issuer and Deps.PublicSettings are required")
 	}
 	now := deps.Now
 	if now == nil {
 		now = time.Now
 	}
-	return &Handler{auth: deps.Auth, issuer: deps.Issuer, avatars: deps.Avatars, now: now}, nil
+	return &Handler{auth: deps.Auth, issuer: deps.Issuer, avatars: deps.Avatars,
+		settingsSource: deps.PublicSettings, now: now}, nil
 }
 
 // ServeHTTP routes one identity request.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
+	case "/identity/settings":
+		h.serve(w, r, http.MethodGet, h.publicSettings)
 	case "/identity/register":
 		h.post(w, r, h.register)
 	case "/identity/login":
@@ -131,6 +145,19 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, method string, h
 	if err := handler(w, r); err != nil {
 		writeClassified(w, err)
 	}
+}
+
+// publicSettings serves the unauthenticated login configuration. No session is
+// resolved: the snapshot is deliberately public, and every fact comes from the
+// injected port. A classified port failure maps through writeClassified, so a
+// resource error becomes 503 identity.unavailable.
+func (h *Handler) publicSettings(w http.ResponseWriter, r *http.Request) error {
+	settings, err := h.settingsSource.PublicSettings(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, settings)
+	return nil
 }
 
 func (h *Handler) register(w http.ResponseWriter, r *http.Request) error {
