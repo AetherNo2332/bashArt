@@ -24,6 +24,8 @@ import {
   DramaWorkspaceRoute,
 } from './routes/drama-route'
 import { EcommerceRoute } from './routes/ecommerce-route'
+import { RequireRole } from './routes/route-guards'
+import { ADMIN_ROLE } from './providers/identity-session'
 import {
   ShortplayDetailRoute,
   ShortplayListRoute,
@@ -68,7 +70,15 @@ export const router = createBrowserRouter([
       { path: 'shortplays/new', element: <ShortplayNewRoute />, handle: { feature: 'shortplay' } },
       { path: 'shortplays/:projectId', element: <ShortplayDetailRoute />, handle: { feature: 'shortplay' } },
       { path: 'ecommerce', element: <EcommerceRoute />, handle: { feature: 'ecommerce' } },
-      { path: 'admin/*', element: <AdminRoute />, handle: { feature: 'admin' } },
+      {
+        path: 'admin/*',
+        element: (
+          <RequireRole role={ADMIN_ROLE}>
+            <AdminRoute />
+          </RequireRole>
+        ),
+        handle: { feature: 'admin' },
+      },
       { path: '*', element: <NotFound /> },
     ],
   },
