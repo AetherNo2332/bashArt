@@ -77,16 +77,31 @@ func run() error {
 		return err
 	}
 
-	redisClient, err := infra.NewRESPClientFromConfig(cfg.Redis)
-	if err != nil {
-		return fmt.Errorf("redis wiring: %w", err)
+	// The Redis driver is selected by configuration: "redis" (default) wires the
+	// RESP client, "memory" wires the in-process commander. Both expose Close,
+	// so one defer covers shutdown in either mode.
+	log.Printf("server: redis driver=%s", cfg.Redis.Driver)
+	var cmd infra.Commander
+	var closeRedis func() error
+	switch cfg.Redis.Driver {
+	case "memory":
+		memoryCmd := infra.NewMemoryCommander()
+		cmd = memoryCmd
+		closeRedis = memoryCmd.Close
+	default: // "redis" — LoadConfig already whitelisted the driver.
+		redisClient, err := infra.NewRESPClientFromConfig(cfg.Redis)
+		if err != nil {
+			return fmt.Errorf("redis wiring: %w", err)
+		}
+		cmd = redisClient
+		closeRedis = redisClient.Close
 	}
 	defer func() {
-		if err := redisClient.Close(); err != nil {
+		if err := closeRedis(); err != nil {
 			log.Printf("server: close redis: %v", err)
 		}
 	}()
-	redis, err := infra.NewRedis(cfg.Redis, redisClient)
+	redis, err := infra.NewRedis(cfg.Redis, cmd)
 	if err != nil {
 		return err
 	}

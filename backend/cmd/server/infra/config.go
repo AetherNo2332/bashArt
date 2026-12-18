@@ -72,8 +72,11 @@ type DatabaseConfig struct {
 	PingTimeout     time.Duration
 }
 
-// RedisConfig describes the shared cache/lease backend.
+// RedisConfig describes the shared cache/lease backend. Driver is "redis"
+// (default, RESP client) or "memory" (in-process, no dial); the empty value is
+// normalised to "redis" by LoadConfig and by Validate.
 type RedisConfig struct {
+	Driver      string
 	Addr        string
 	Username    string
 	Password    string
@@ -149,6 +152,7 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 			PingTimeout:     5 * time.Second,
 		},
 		Redis: RedisConfig{
+			Driver:      valueOr(strings.TrimSpace(lookup("BASHART_REDIS_DRIVER")), "redis"),
 			Addr:        lookup("BASHART_REDIS_ADDR"),
 			Password:    lookup("BASHART_REDIS_PASSWORD"),
 			DialTimeout: 3 * time.Second,
@@ -254,6 +258,12 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: Database.MaxOpenConns must be positive", ErrInvalidConfig)
 	case c.Redis.DialTimeout <= 0:
 		return fmt.Errorf("%w: Redis.DialTimeout must be positive", ErrInvalidConfig)
+	case c.Redis.Driver != "" && c.Redis.Driver != "redis" && c.Redis.Driver != "memory":
+		// Fail closed on an unknown driver. The empty value is the default
+		// (redis), matching LoadConfig and validateStorageConfig's convention.
+		// Addr is deliberately not checked here: the RESP factory owns that
+		// requirement, and memory mode has no address at all.
+		return fmt.Errorf("%w: Redis.Driver %q must be redis or memory", ErrInvalidConfig, c.Redis.Driver)
 	}
 	if _, err := time.LoadLocation(c.Timezone); err != nil {
 		return fmt.Errorf("%w: unknown timezone %q", ErrInvalidConfig, c.Timezone)

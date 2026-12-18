@@ -25,6 +25,7 @@ func baseServerEnv(dir, dsn string) map[string]string {
 		"BASHART_DB_DRIVER":                  "sqlite",
 		"BASHART_DB_DSN":                     dsn,
 		"BASHART_DB_MAX_OPEN":                "",
+		"BASHART_REDIS_DRIVER":               "redis", // pin the driver so a host env cannot switch modes
 		"BASHART_REDIS_ADDR":                 "127.0.0.1:1", // never dialed during wiring
 		"BASHART_REDIS_PASSWORD":             "",
 		"BASHART_REDIS_DB":                   "",
@@ -208,6 +209,25 @@ func TestRun_RealSQLiteAppliesMigrationsBeforeServing(t *testing.T) {
 		t.Fatalf("run() failed before reaching the listener (migrations or graph wiring broke): %v", err)
 	}
 
+	ctx := context.Background()
+	db := openSQLiteForTest(t, dsn)
+	verifyMigratedSchema(t, ctx, db)
+}
+
+// BASHART_REDIS_DRIVER=memory must skip the RESP client entirely: an empty
+// BASHART_REDIS_ADDR (which the redis driver rejects) still reaches the listener.
+func TestRun_MemoryRedisDriverReachesListenerWithoutAddr(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "memory-redis-startup.db")
+	env := baseServerEnv(dir, dsn)
+	env["BASHART_REDIS_DRIVER"] = "memory"
+	env["BASHART_REDIS_ADDR"] = ""
+	applyServerEnv(t, env)
+
+	err := run()
+	if err == nil || !strings.Contains(err.Error(), "listen:") {
+		t.Fatalf("run() = %v, want the invalid listen address to fail after wiring", err)
+	}
 	ctx := context.Background()
 	db := openSQLiteForTest(t, dsn)
 	verifyMigratedSchema(t, ctx, db)
