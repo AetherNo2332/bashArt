@@ -61,6 +61,26 @@ go test -tags pg_live -p 1 ./capability/assets/store -run '^TestPG_Live' -count=
 
 启动顺序：`LoadConfig` → stable-key 检查 → `OpenDatabase` → `migrations.ApplyDialect` → Redis/local objects → `assembly.BuildSlice1`（含 policysettings seed）→ maintenance runtime → `http.Server`。任一配置/ports 不完整 fail-closed；完整接口见 [docs/API.md](docs/API.md)。
 
+## Docker Compose
+
+仓库根目录提供面向当前 greenfield 架构的源码构建 Compose 配置，入口文件是 `docker-compose.yml`，配套说明见 [`docs/deployment/docker-compose.md`](docs/deployment/docker-compose.md)。它包含 PostgreSQL、Redis、Backend、Node Agent、Agent schema migration 和 Web 网关。
+
+首次启动时复制 `.env.example` 为 `.env`，替换所有 `replace-with-*` 值，再执行：
+
+```powershell
+Copy-Item .env.example .env
+docker compose config
+docker compose build
+docker compose up -d
+docker compose ps
+```
+
+Backend 会在启动时执行内置数据库迁移。Agent 使用独立数据卷，并由一次性 `agent-migrate` 服务执行 Agent schema migration。Backend 的对象文件默认写入 `/data/objects`，PostgreSQL、Redis、Backend 对象和 Agent 数据分别使用独立 Compose volume。
+
+Web 网关把前端使用的 `/api/identity/`、`/api/assets/`、`/api/billing/` 和受支持的 `/api/admin/` 路径转发到当前 Backend 路由，同时保留 Vite `/assets/` 静态资源路径。SSE 反向代理关闭缓冲并保留长读取超时。
+
+生产环境还需要固定镜像来源、备份 PostgreSQL、为 Agent 使用独立 PostgreSQL migration 角色，并配置真实的 SMTP、OAuth、对象存储和支付 provider。当前 `BASHART_BILLING_PROVIDER=disabled` 只适合无支付 provider 的验证环境。
+
 ## W1 账务回补（本分支主体）
 
 - **W1-A**：`api.SettleRequest`（usage token/duration；caller 不报金额）；token 四档价格、video output-only、`per_second` duration、`fixed` 按订单；`ChargeLimit` 截断/超限；差额 `max(R−A,0)` ledger 退款、supplement 从 available 补扣；`UsageAvailable` 区分正常 usage 与管理 declared override。

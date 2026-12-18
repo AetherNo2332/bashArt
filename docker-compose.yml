@@ -1,0 +1,168 @@
+name: bashart
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-bashart}
+      POSTGRES_USER: ${POSTGRES_USER:-bashart}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    networks: [bashart]
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    networks: [bashart]
+
+  agent-migrate:
+    image: bashart-agent:local
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: agent/Dockerfile
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+    command: ["node", "dist/src/store/cli.js", "up"]
+    environment:
+      BASHART_AGENT_MIGRATION_SQLITE_PATH: /data/agent.sqlite
+    volumes:
+      - agent-data:/data
+    healthcheck: {disable: true}
+    restart: "no"
+    networks: [bashart]
+
+  backend:
+    image: bashart-backend:local
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        GO_IMAGE: ${GO_IMAGE:-golang:1.26-alpine}
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    environment:
+      BASHART_HTTP_ADDR: ":8080"
+      BASHART_DB_DRIVER: postgres
+      BASHART_DB_DSN: postgresql://${POSTGRES_USER:-bashart}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-bashart}?sslmode=disable
+      BASHART_REDIS_ADDR: redis:6379
+      BASHART_REDIS_PREFIX: ${BASHART_REDIS_PREFIX:-bashart:}
+      BASHART_GRANT_KEYS: ${BASHART_GRANT_KEYS:?Set BASHART_GRANT_KEYS in .env}
+      BASHART_ACCEPTED_GRANT_KEYS: ${BASHART_ACCEPTED_GRANT_KEYS:-}
+      BASHART_DESCRIPTOR_KEY: ${BASHART_DESCRIPTOR_KEY:?Set BASHART_DESCRIPTOR_KEY in .env}
+      BASHART_AGENT_WORKER_URL: http://agent:18081
+      BASHART_AGENT_PLATFORM_TOKEN: ${BASHART_AGENT_PLATFORM_TOKEN:?Set BASHART_AGENT_PLATFORM_TOKEN in .env}
+      BASHART_AGENT_DELEGATION_KEY: ${BASHART_AGENT_DELEGATION_KEY:?Set BASHART_AGENT_DELEGATION_KEY in .env}
+      BASHART_AGENT_APPROVAL_KEY: ${BASHART_AGENT_APPROVAL_KEY:?Set BASHART_AGENT_APPROVAL_KEY in .env}
+      BASHART_TIMEZONE: ${BASHART_TIMEZONE:-Asia/Shanghai}
+      BASHART_SHUTDOWN_TIMEOUT: ${BASHART_SHUTDOWN_TIMEOUT:-30s}
+      BASHART_STORAGE_LOCAL_ROOT: /data/objects
+      BASHART_STORAGE_FREE_BUDGET_BYTES: ${BASHART_STORAGE_FREE_BUDGET_BYTES:-0}
+      BASHART_BILLING_PROVIDER: ${BASHART_BILLING_PROVIDER:-disabled}
+      BASHART_DRAMA_FFMPEG: ${BASHART_DRAMA_FFMPEG:-ffmpeg}
+      BASHART_ALLOW_INSECURE_CHANNEL_BASE_URL: ${BASHART_ALLOW_INSECURE_CHANNEL_BASE_URL:-false}
+      BASHART_OAUTH_PROVIDERS_JSON: ${BASHART_OAUTH_PROVIDERS_JSON:-}
+      BASHART_SMTP_HOST: ${BASHART_SMTP_HOST:-}
+      BASHART_SMTP_PORT: ${BASHART_SMTP_PORT:-}
+      BASHART_SMTP_USERNAME: ${BASHART_SMTP_USERNAME:-}
+      BASHART_SMTP_PASSWORD: ${BASHART_SMTP_PASSWORD:-}
+      BASHART_SMTP_FROM: ${BASHART_SMTP_FROM:-}
+    volumes:
+      - backend-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose: ["8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      start_period: 20s
+      retries: 12
+    restart: unless-stopped
+    stop_grace_period: 45s
+    networks: [bashart]
+
+  agent:
+    image: bashart-agent:local
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: agent/Dockerfile
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+    environment:
+      BASHART_AGENT_PLATFORM_URL: http://backend:8080
+      BASHART_AGENT_PLATFORM_TOKEN: ${BASHART_AGENT_PLATFORM_TOKEN:?Set BASHART_AGENT_PLATFORM_TOKEN in .env}
+      BASHART_AGENT_WORKER_ID: ${BASHART_AGENT_WORKER_ID:-compose-worker}
+      BASHART_AGENT_DELEGATION_KEY: ${BASHART_AGENT_DELEGATION_KEY:?Set BASHART_AGENT_DELEGATION_KEY in .env}
+      BASHART_AGENT_PRIVATE_PORT: "18081"
+      BASHART_AGENT_SQLITE_PATH: /data/agent.sqlite
+      BASHART_AGENT_WORK_ROOT: /data/work
+      BASHART_AGENT_CONCURRENCY: ${BASHART_AGENT_CONCURRENCY:-4}
+      BASHART_AGENT_POLL_MS: ${BASHART_AGENT_POLL_MS:-2000}
+      BASHART_AGENT_MAINTENANCE_INTERVAL_MS: ${BASHART_AGENT_MAINTENANCE_INTERVAL_MS:-30000}
+      BASHART_AGENT_PLATFORM_TIMEOUT_MS: ${BASHART_AGENT_PLATFORM_TIMEOUT_MS:-15000}
+      BASHART_AGENT_MODEL_TIMEOUT_MS: ${BASHART_AGENT_MODEL_TIMEOUT_MS:-600000}
+      NO_PROXY: "localhost,127.0.0.1,::1,backend,agent,web"
+      no_proxy: "localhost,127.0.0.1,::1,backend,agent,web"
+    volumes:
+      - agent-data:/data
+    depends_on:
+      backend:
+        condition: service_healthy
+      agent-migrate:
+        condition: service_completed_successfully
+    command: ["sh", "-ec", 'export BASHART_AGENT_PRIVATE_HOST="$$(hostname -i | cut -d " " -f1)"; exec node dist/src/server.js']
+    expose: ["18081"]
+    healthcheck:
+      test: ["CMD", "node", "/usr/local/bin/agent-healthcheck.mjs"]
+      interval: 10s
+      timeout: 3s
+      start_period: 15s
+      retries: 10
+    restart: unless-stopped
+    stop_grace_period: 45s
+    networks: [bashart]
+
+  web:
+    image: bashart-web:local
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE: ${VITE_API_BASE:-/api}
+    ports:
+      - "127.0.0.1:${BASHART_WEB_PORT:-3000}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [bashart]
+
+volumes:
+  postgres-data:
+  redis-data:
+  backend-data:
+  agent-data:
+
+networks:
+  bashart: {}

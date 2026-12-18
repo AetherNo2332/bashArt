@@ -408,7 +408,9 @@ func TestGateway_StreamsSSEChunkByChunk(t *testing.T) {
 		nodeURL:   node.URL,
 		requestID: func() (string, error) { return "req-sse", nil },
 	})
-	server := httptest.NewServer(gw)
+	server := httptest.NewUnstartedServer(gw)
+	server.Config.WriteTimeout = 200 * time.Millisecond
+	server.Start()
 	defer server.Close()
 
 	req, err := http.NewRequest(http.MethodGet, server.URL+"/agent/runs/run_1/events?after=7", nil)
@@ -456,6 +458,7 @@ func TestGateway_StreamsSSEChunkByChunk(t *testing.T) {
 	if string(first) != firstChunk {
 		t.Fatalf("first SSE chunk = %q, want %q", first, firstChunk)
 	}
+	time.Sleep(2 * server.Config.WriteTimeout)
 
 	select {
 	case upstream := <-upstreamSeen:

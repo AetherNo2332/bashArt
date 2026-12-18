@@ -343,6 +343,13 @@ func (g *AgentWorkerGateway) forward(w http.ResponseWriter, r *http.Request, pri
 	defer resp.Body.Close()
 
 	copyResponseHeaders(w.Header(), resp.Header)
+	stream := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
+	controller := http.NewResponseController(w)
+	if stream {
+		if err := controller.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return
+		}
+	}
 	w.WriteHeader(resp.StatusCode)
 	flush(w)
 
@@ -350,6 +357,11 @@ func (g *AgentWorkerGateway) forward(w http.ResponseWriter, r *http.Request, pri
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
+			if stream {
+				if err := controller.SetWriteDeadline(time.Now().Add(30 * time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+					return
+				}
+			}
 			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
 				return
 			}
