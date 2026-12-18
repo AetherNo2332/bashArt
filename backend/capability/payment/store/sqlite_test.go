@@ -204,6 +204,70 @@ func TestSQLite_ExpiredAndActivePayments(t *testing.T) {
 	}
 }
 
+// TestSQLite_PaidOnReturnsOnlyThePaidOrdersOfTheDay proves the reconciliation
+// local-to-provider selector: only paid orders of the requested business-day
+// window come back; an order paid another day and a still-pending order are
+// excluded.
+func TestSQLite_PaidOnReturnsOnlyThePaidOrdersOfTheDay(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 10)
+
+	paidToday := api.PaymentOrder{
+		ID: "today-1", UserID: "u1", ProductID: "credits-100", Provider: "testpay",
+		AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+		CreatedAt: fixedClock.Add(-time.Hour), UpdatedAt: fixedClock.Add(-time.Hour),
+	}
+	if _, _, err := s.Create(ctx, paidToday); err != nil {
+		t.Fatalf("create today: %v", err)
+	}
+	paid := paidToday
+	paid.Status = "paid"
+	paid.TradeNo = "t-1"
+	paid.PaidCents = 100
+	paid.ProviderOrderID = "prov-today"
+	paid.UpdatedAt = fixedClock
+	if _, err := s.Advance(ctx, paid, "pending"); err != nil {
+		t.Fatalf("advance today: %v", err)
+	}
+
+	otherDay := api.PaymentOrder{
+		ID: "other-1", UserID: "u2", ProductID: "credits-100", Provider: "testpay",
+		AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+		CreatedAt: fixedClock.Add(-48 * time.Hour), UpdatedAt: fixedClock.Add(-48 * time.Hour),
+	}
+	if _, _, err := s.Create(ctx, otherDay); err != nil {
+		t.Fatalf("create other: %v", err)
+	}
+	paidOther := otherDay
+	paidOther.Status = "paid"
+	paidOther.TradeNo = "t-2"
+	paidOther.PaidCents = 100
+	paidOther.ProviderOrderID = "prov-other"
+	paidOther.UpdatedAt = fixedClock.Add(-24 * time.Hour)
+	if _, err := s.Advance(ctx, paidOther, "pending"); err != nil {
+		t.Fatalf("advance other: %v", err)
+	}
+
+	pending := api.PaymentOrder{
+		ID: "pending-1", UserID: "u3", ProductID: "credits-100", Provider: "testpay",
+		AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+		CreatedAt: fixedClock, UpdatedAt: fixedClock,
+	}
+	if _, _, err := s.Create(ctx, pending); err != nil {
+		t.Fatalf("create pending: %v", err)
+	}
+
+	day := fixedClock.Format("2006-01-02")
+	rows, err := s.PaidOn(ctx, day)
+	if err != nil {
+		t.Fatalf("paid on: %v", err)
+	}
+	if len(rows) != 1 || rows[0].ID != "today-1" {
+		t.Fatalf("rows = %+v, want only today-1", rows)
+	}
+}
+
 // TestSQLite_RecordReconciliationReplacesTheDayRun proves a repeated run of the
 // same day upserts the header and replaces the item rows instead of colliding
 // on the unique day index.
