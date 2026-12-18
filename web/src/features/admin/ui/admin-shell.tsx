@@ -50,11 +50,15 @@ function NavList(props: { configs: readonly AdminConfig[]; activeId: string | nu
   )
 }
 
-function ConfigBody(props: { config: AdminConfig; data: AdminConfigData }) {
-  if (props.config.kind === 'overview') return <OverviewPane {...props} />
-  if (props.config.kind === 'logs') return <LogsPane {...props} />
-  if (props.config.kind === 'form') return <ConfigForm {...props} />
-  return <ConfigList {...props} />
+function ConfigBody(props: {
+  config: AdminConfig
+  data: AdminConfigData
+  ports: AdminPorts
+}) {
+  if (props.config.kind === 'overview') return <OverviewPane config={props.config} data={props.data} />
+  if (props.config.kind === 'logs') return <LogsPane config={props.config} data={props.data} ports={props.ports} />
+  if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
+  return <ConfigList config={props.config} data={props.data} ports={props.ports} />
 }
 
 export function AdminShell(props: { route: ResolvedRoute; ports?: AdminPorts }) {
@@ -72,7 +76,7 @@ export function AdminShell(props: { route: ResolvedRoute; ports?: AdminPorts }) 
 
   const content: ReactNode = props.route.config ? (
     <PageFrame config={props.route.config}>
-      <ConfigBody config={props.route.config} data={data} />
+      <ConfigBody config={props.route.config} data={data} ports={resolvedPorts} />
     </PageFrame>
   ) : (
     <EmptyState title={t('admin.notFound.title')} description={t('admin.notFound.body')} />

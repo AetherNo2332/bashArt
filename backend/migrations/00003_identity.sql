@@ -1,5 +1,6 @@
--- Capability: identity. Owns principals, sessions, federated identities,
--- verification codes and the email delivery log.
+-- Capability: identity. Owns principals, sessions, federated identities and
+-- verification codes. The email delivery log belongs to capability/mail
+-- (migrations/00046_mail.sql).
 -- The old implementation kept email_verification_codes and auth_verifications as
 -- two tables for one code: verification_codes is the single merged table.
 
@@ -93,17 +94,4 @@ CREATE TABLE IF NOT EXISTS verification_codes (
 CREATE INDEX IF NOT EXISTS idx_verification_codes_target
   ON verification_codes (target, purpose, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_verification_codes_expires_at ON verification_codes (expires_at);
-
-CREATE TABLE IF NOT EXISTS email_logs (
-  id         TEXT PRIMARY KEY,
-  user_id    TEXT NOT NULL DEFAULT '',
-  to_address TEXT NOT NULL DEFAULT '',
-  template   TEXT NOT NULL DEFAULT '',
-  subject    TEXT NOT NULL DEFAULT '',
-  status     TEXT NOT NULL DEFAULT 'queued',
-  error      TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_email_logs_created_at ON email_logs (created_at);
 

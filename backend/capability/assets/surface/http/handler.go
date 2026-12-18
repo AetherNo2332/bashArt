@@ -54,6 +54,15 @@ type ReadTokens interface {
 	DecodeReadToken(ctx context.Context, userID, token string) (access.Descriptor, error)
 }
 
+// AdminResources is the admin storage-management port (satisfied by assets.Module).
+// The surface only exposes the listing, statistics and administrator delete;
+// reference arbitration and the deletion rules stay in the capability.
+type AdminResources interface {
+	ListResources(ctx context.Context, filter api.AdminResourceFilter) (api.AdminResourcePage, error)
+	StorageStats(ctx context.Context) (api.AdminStorageStats, error)
+	DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []string) (api.DeleteResult, error)
+}
+
 // Deps is the surface's complete dependency statement.
 type Deps struct {
 	Resources   api.ResourceManager
@@ -62,6 +71,7 @@ type Deps struct {
 	Media       api.MediaProber
 	Maintenance Maintenance
 	ReadTokens  ReadTokens
+	Admin       AdminResources
 	// UserID resolves the authenticated caller from the request (session cookie
 	// or bearer token). It is required: a nil port fails closed in New.
 	UserID func(*http.Request) (string, bool)
@@ -78,6 +88,7 @@ type Handler struct {
 	media       api.MediaProber
 	maintenance Maintenance
 	readTokens  ReadTokens
+	admin       AdminResources
 	userID      func(*http.Request) (string, bool)
 	adminActor  func(*http.Request) (string, error)
 }
@@ -87,8 +98,8 @@ func New(deps Deps) (*Handler, error) {
 	if deps.Resources == nil || deps.Quota == nil || deps.Catalog == nil || deps.Media == nil {
 		return nil, errors.New("assets/http: Deps.Resources, Deps.Quota, Deps.Catalog and Deps.Media are required")
 	}
-	if deps.Maintenance == nil || deps.ReadTokens == nil {
-		return nil, errors.New("assets/http: Deps.Maintenance and Deps.ReadTokens are required")
+	if deps.Maintenance == nil || deps.ReadTokens == nil || deps.Admin == nil {
+		return nil, errors.New("assets/http: Deps.Maintenance, Deps.ReadTokens and Deps.Admin are required")
 	}
 	if deps.UserID == nil {
 		return nil, errors.New("assets/http: Deps.UserID is required")
@@ -103,6 +114,7 @@ func New(deps Deps) (*Handler, error) {
 		media:       deps.Media,
 		maintenance: deps.Maintenance,
 		readTokens:  deps.ReadTokens,
+		admin:       deps.Admin,
 		userID:      deps.UserID,
 		adminActor:  deps.AdminActor,
 	}, nil
@@ -195,6 +207,12 @@ func (h *Handler) ServeAdminHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"processed": processed})
 		})
+	case "/assets/admin/resources":
+		h.serveAdmin(w, r, http.MethodGet, h.adminListResources)
+	case "/assets/admin/resources/stats":
+		h.serveAdmin(w, r, http.MethodGet, h.adminStorageStats)
+	case "/assets/admin/resources/delete":
+		h.serveAdmin(w, r, http.MethodPost, h.adminDeleteResources)
 	default:
 		h.routeNotFound(w)
 	}
@@ -683,6 +701,103 @@ func (h *Handler) adminGrant(w http.ResponseWriter, r *http.Request) {
 
 type adminLimitRequest struct {
 	Limit int `json:"limit"`
+}
+
+// adminListResources returns one page of resources across users, filtered by
+// the optional query fields. page defaults to 1 and page_size to 20 (clamped
+// 1..100); a non-integer value is a 400 invalid input.
+func (h *Handler) adminListResources(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	page, pageSize, ok := parseAdminPagination(query.Get("page"), query.Get("page_size"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "assets.invalid_input", "page and page_size must be integers")
+		return
+	}
+	filter := api.AdminResourceFilter{
+		UserID:   strings.TrimSpace(query.Get("user_id")),
+		Keyword:  strings.TrimSpace(query.Get("keyword")),
+		Kind:     strings.TrimSpace(query.Get("kind")),
+		Location: strings.TrimSpace(query.Get("location")),
+		Page:     page,
+		PageSize: pageSize,
+	}
+	pageResult, err := h.admin.ListResources(r.Context(), filter)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":     pageResult.Items,
+		"total":     pageResult.Total,
+		"page":      pageResult.Page,
+		"page_size": pageResult.PageSize,
+	})
+}
+
+// adminStorageStats returns the aggregate resource and outbox counters.
+func (h *Handler) adminStorageStats(w http.ResponseWriter, r *http.Request) {
+	stats, err := h.admin.StorageStats(r.Context())
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"stats": stats})
+}
+
+type adminDeleteRequest struct {
+	ResourceIDs []string `json:"resource_ids"`
+}
+
+// adminDeleteResources resolves each resource ID across users and runs the
+// existing deletion arbitration. An empty list is a 400 invalid input; the
+// merged result reports deleted, referenced and failed resources.
+func (h *Handler) adminDeleteResources(w http.ResponseWriter, r *http.Request) {
+	var body adminDeleteRequest
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if len(body.ResourceIDs) == 0 {
+		writeError(w, http.StatusBadRequest, "assets.invalid_input", "resource_ids must not be empty")
+		return
+	}
+	result, err := h.admin.DeleteResourcesAsAdmin(r.Context(), body.ResourceIDs)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"result": result})
+}
+
+// parseAdminPagination parses the optional page and page_size query integers.
+// An empty value selects the default; page is clamped to >= 1 and page_size to
+// 1..100. A non-integer value reports ok=false.
+func parseAdminPagination(rawPage, rawSize string) (int, int, bool) {
+	page := 1
+	if raw := strings.TrimSpace(rawPage); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			return 0, 0, false
+		}
+		page = parsed
+	}
+	pageSize := 20
+	if raw := strings.TrimSpace(rawSize); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			return 0, 0, false
+		}
+		pageSize = parsed
+	}
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	return page, pageSize, true
 }
 
 // adminSweep triggers one existing outbox sweep as the live administrator. The

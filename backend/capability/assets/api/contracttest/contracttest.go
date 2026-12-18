@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,7 @@ type Domain interface {
 	api.QuotaChecker
 	api.AssetCatalog
 	api.MediaProber
+	api.AdminResources
 }
 
 // SettingLevel is one of the two object-storage setting levels: the
@@ -154,14 +156,14 @@ func NewFake() (*Fake, api.Deps) {
 		},
 	}
 	deps := api.Deps{
-		Objects:      fakeObjects{f: f},
+Objects:      fakeObjects{f: f},
 		KV:           f,
 		Reservations: f,
 		Store:        f,
 		Refs:         f,
 		Clock:        f,
 		IDGen:        f,
-		Local:        f,
+		Local:        localPort{f: f},
 		StorageSetting: func(_ context.Context, _ string) (string, string, string, bool, error) {
 			level := f.StorageSet[0]
 			return level.Bucket, level.Endpoint, level.CDN, level.OK, level.Err
@@ -182,8 +184,14 @@ func NewFake() (*Fake, api.Deps) {
 // real object store does.
 type fakeObjects struct{ f *Fake }
 
-func (o fakeObjects) Put(ctx context.Context, key string, data []byte) error {
-	return o.f.Put(ctx, key, data)
+func (o fakeObjects) Put(_ context.Context, key string, data []byte) error {
+	o.f.mu.Lock()
+	defer o.f.mu.Unlock()
+	if o.f.PutErr != nil {
+		return o.f.PutErr
+	}
+	o.f.Objects[key] = append([]byte(nil), data...)
+	return nil
 }
 
 // Read returns the whole object stored under key in the object-store map.
@@ -197,12 +205,44 @@ func (o fakeObjects) Read(_ context.Context, key string) ([]byte, error) {
 	return append([]byte(nil), data...), nil
 }
 
-func (o fakeObjects) Delete(ctx context.Context, key string) error {
-	return o.f.Delete(ctx, key)
+func (o fakeObjects) Delete(_ context.Context, key string) error {
+	o.f.mu.Lock()
+	defer o.f.mu.Unlock()
+	if o.f.DeleteErr != nil {
+		return o.f.DeleteErr
+	}
+	delete(o.f.Objects, key)
+	return nil
 }
 
-func (o fakeObjects) Join(ctx context.Context, destKey string, partKeys []string) error {
-	return o.f.Join(ctx, destKey, partKeys)
+func (o fakeObjects) Join(_ context.Context, destKey string, partKeys []string) error {
+	o.f.mu.Lock()
+	defer o.f.mu.Unlock()
+	var joined []byte
+	for _, part := range partKeys {
+		joined = append(joined, o.f.Objects[part]...)
+	}
+	o.f.Objects[destKey] = joined
+	return nil
+}
+
+// ReadHead returns at most limit leading bytes of the object in the object-store
+// map: the bounded read the probe backfill performs instead of loading a whole
+// video into memory.
+func (o fakeObjects) ReadHead(_ context.Context, key string, limit int64) ([]byte, error) {
+	o.f.mu.Lock()
+	defer o.f.mu.Unlock()
+	if limit <= 0 {
+		return nil, api.ErrInvalidInput
+	}
+	data, ok := o.f.Objects[key]
+	if !ok {
+		return nil, api.ErrNotFound
+	}
+	if int64(len(data)) > limit {
+		data = data[:limit]
+	}
+	return append([]byte(nil), data...), nil
 }
 
 // sealKey is a deterministic 32-byte test key.
@@ -217,42 +257,6 @@ func sealKey() []byte {
 func key(userID, uploadKey string) string { return userID + "|" + uploadKey }
 
 func duplicate() error { return errors.New("duplicate key") }
-
-// ---------------------------------------------------------------- api.Objects
-
-// Put stores one object.
-func (f *Fake) Put(_ context.Context, key string, data []byte) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.PutErr != nil {
-		return f.PutErr
-	}
-	f.Objects[key] = append([]byte{}, data...)
-	return nil
-}
-
-// Delete removes one object, or fails with the injected error.
-func (f *Fake) Delete(_ context.Context, key string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.DeleteErr != nil {
-		return f.DeleteErr
-	}
-	delete(f.Objects, key)
-	return nil
-}
-
-// Join concatenates the stored parts into the final object.
-func (f *Fake) Join(_ context.Context, destKey string, partKeys []string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var joined []byte
-	for _, key := range partKeys {
-		joined = append(joined, f.Objects[key]...)
-	}
-	f.Objects[destKey] = joined
-	return nil
-}
 
 // --------------------------------------------------------------------- api.KV
 
@@ -387,6 +391,18 @@ func (f *Fake) ResourceByUploadKey(_ context.Context, userID, uploadKey string) 
 		return api.Resource{}, api.ErrNotFound
 	}
 	return r, nil
+}
+
+// ResourceByID reads one resource by its own identity, with no owner filter.
+func (f *Fake) ResourceByID(_ context.Context, resourceID string) (api.Resource, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.Resources {
+		if r.ID == resourceID {
+			return r, nil
+		}
+	}
+	return api.Resource{}, api.ErrNotFound
 }
 
 // DeleteResourceRow removes one resource row and reclaims its bytes, clearing
@@ -875,6 +891,101 @@ func (f *Fake) LocalOffloadBytes(_ context.Context) (int64, error) {
 	return total, nil
 }
 
+// ListResourcesAdmin mirrors the store filter and page in memory.
+func (f *Fake) ListResourcesAdmin(_ context.Context, filter api.AdminResourceFilter) (api.AdminResourcePage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	page, pageSize := filter.Page, filter.PageSize
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	matched := make([]api.Resource, 0, len(f.Resources))
+	for _, r := range f.Resources {
+		if filter.UserID != "" && r.UserID != filter.UserID {
+			continue
+		}
+		if filter.Kind != "" && r.Kind != filter.Kind {
+			continue
+		}
+		if filter.Location != "" && r.StorageLocation != filter.Location {
+			continue
+		}
+		if filter.Keyword != "" && !strings.Contains(r.ID, filter.Keyword) && !strings.Contains(r.ObjectKey, filter.Keyword) {
+			continue
+		}
+		matched = append(matched, r)
+	}
+	sort.Slice(matched, func(i, j int) bool {
+		if !matched[i].CreatedAt.Equal(matched[j].CreatedAt) {
+			return matched[i].CreatedAt.After(matched[j].CreatedAt)
+		}
+		return matched[i].ID > matched[j].ID
+	})
+	total := int64(len(matched))
+	start := (page - 1) * pageSize
+	end := start + pageSize
+	if start > len(matched) {
+		start = len(matched)
+	}
+	if end > len(matched) {
+		end = len(matched)
+	}
+	items := make([]api.Resource, 0, end-start)
+	items = append(items, matched[start:end]...)
+	return api.AdminResourcePage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// AdminStorageStats mirrors the store aggregation in memory.
+func (f *Fake) AdminStorageStats(_ context.Context) (api.AdminStorageStats, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	stats := api.AdminStorageStats{
+		ByKind:     []api.AdminResourceStat{},
+		ByLocation: []api.AdminResourceStat{},
+	}
+	kindIdx := map[string]int{}
+	locationIdx := map[string]int{}
+	for _, r := range f.Resources {
+		stats.TotalResources++
+		stats.TotalStoredBytes += r.StoredBytes
+		k := r.Kind
+		i, ok := kindIdx[k]
+		if !ok {
+			stats.ByKind = append(stats.ByKind, api.AdminResourceStat{Key: k})
+			i = len(stats.ByKind) - 1
+			kindIdx[k] = i
+		}
+		stats.ByKind[i].Resources++
+		stats.ByKind[i].StoredBytes += r.StoredBytes
+		loc := r.StorageLocation
+		j, ok := locationIdx[loc]
+		if !ok {
+			stats.ByLocation = append(stats.ByLocation, api.AdminResourceStat{Key: loc})
+			j = len(stats.ByLocation) - 1
+			locationIdx[loc] = j
+		}
+		stats.ByLocation[j].Resources++
+		stats.ByLocation[j].StoredBytes += r.StoredBytes
+	}
+	for _, job := range f.OffloadJobs {
+		if job.Status == "pending" || job.Status == "failed" {
+			stats.PendingOffload++
+		}
+	}
+	for _, job := range f.DeletionJobs {
+		if job.Status == "failed" {
+			stats.FailedDeletion++
+		}
+	}
+	return stats, nil
+}
+
 // CatalogReferenced reports whether an asset version or representation still
 // points at the resource.
 func (f *Fake) CatalogReferenced(_ context.Context, resourceID string) (bool, error) {
@@ -1013,48 +1124,50 @@ func (f *Fake) NewID() (string, error) {
 	return "id-" + itoa(f.seq), nil
 }
 
-// ------------------------------------------------------------------- api.Local
+// localPort is the in-memory api.Local adapter: it keeps the staging-disk
+// copies in Fake.LocalFiles, separate from the final-object store.
+type localPort struct{ f *Fake }
 
 // FreeBytes reports the simulated free space.
-func (f *Fake) FreeBytes(_ context.Context, _ string) (int64, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.DiskFree, nil
+func (l localPort) FreeBytes(_ context.Context, _ string) (int64, error) {
+	l.f.mu.Lock()
+	defer l.f.mu.Unlock()
+	return l.f.DiskFree, nil
 }
 
 // Read reads one simulated local file.
-func (f *Fake) Read(_ context.Context, path string) ([]byte, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	data, ok := f.LocalFiles[path]
+func (l localPort) Read(_ context.Context, path string) ([]byte, error) {
+	l.f.mu.Lock()
+	defer l.f.mu.Unlock()
+	data, ok := l.f.LocalFiles[path]
 	if !ok {
 		return nil, api.ErrNotFound
 	}
-	return data, nil
+	return append([]byte{}, data...), nil
 }
 
 // ReadHead returns at most limit leading bytes of one simulated local file.
-func (f *Fake) ReadHead(_ context.Context, path string, limit int64) ([]byte, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+func (l localPort) ReadHead(_ context.Context, path string, limit int64) ([]byte, error) {
+	l.f.mu.Lock()
+	defer l.f.mu.Unlock()
 	if limit <= 0 {
 		return nil, api.ErrInvalidInput
 	}
-	data, ok := f.LocalFiles[path]
+	data, ok := l.f.LocalFiles[path]
 	if !ok {
 		return nil, api.ErrNotFound
 	}
 	if int64(len(data)) > limit {
 		data = data[:limit]
 	}
-	return data, nil
+	return append([]byte{}, data...), nil
 }
 
 // Remove drops one simulated local file.
-func (f *Fake) Remove(_ context.Context, path string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	delete(f.LocalFiles, path)
+func (l localPort) Remove(_ context.Context, path string) error {
+	l.f.mu.Lock()
+	defer l.f.mu.Unlock()
+	delete(l.f.LocalFiles, path)
 	return nil
 }
 

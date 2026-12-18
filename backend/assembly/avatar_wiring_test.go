@@ -10,9 +10,12 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 )
 
-// memoryObjects is the assets Objects port in memory (Put only is needed here).
+// memoryObjects is the assets Objects port in memory. Reads are counted and can
+// be made to fail so the avatar read path's classification is testable.
 type memoryObjects struct {
-	blobs map[string][]byte
+	blobs   map[string][]byte
+	reads   int
+	readErr error
 }
 
 func (m *memoryObjects) Put(_ context.Context, key string, data []byte) error {
@@ -21,11 +24,15 @@ func (m *memoryObjects) Put(_ context.Context, key string, data []byte) error {
 }
 
 func (m *memoryObjects) Read(_ context.Context, key string) ([]byte, error) {
-	data, ok := m.blobs[key]
-	if !ok {
-		return nil, errors.New("missing object")
+	m.reads++
+	if m.readErr != nil {
+		return nil, m.readErr
 	}
-	return append([]byte(nil), data...), nil
+	body, ok := m.blobs[key]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", os.ErrNotExist, key)
+	}
+	return body, nil
 }
 
 func (m *memoryObjects) Delete(_ context.Context, key string) error {
@@ -42,45 +49,18 @@ func (m *memoryObjects) Join(_ context.Context, destKey string, partKeys []strin
 	return nil
 }
 
-// memoryLocal is the assets Local port in memory (Read only is needed here).
-// Missing objects wrap os.ErrNotExist like infra.LocalStore.Read does.
-type memoryLocal struct {
-	blobs   map[string][]byte
-	reads   int
-	readErr error
-}
-
-func (m *memoryLocal) FreeBytes(context.Context, string) (int64, error) { return 1 << 40, nil }
-
-func (m *memoryLocal) Read(_ context.Context, path string) ([]byte, error) {
-	m.reads++
-	if m.readErr != nil {
-		return nil, m.readErr
-	}
-	body, ok := m.blobs[path]
-	if !ok {
-		return nil, fmt.Errorf("%w: %s", os.ErrNotExist, path)
-	}
-	return body, nil
-}
-
-func (m *memoryLocal) ReadHead(_ context.Context, path string, limit int64) ([]byte, error) {
+func (m *memoryObjects) ReadHead(_ context.Context, key string, limit int64) ([]byte, error) {
 	if limit <= 0 {
 		return nil, errors.New("memory local: read limit must be positive")
 	}
-	body, ok := m.blobs[path]
+	body, ok := m.blobs[key]
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", os.ErrNotExist, path)
+		return nil, fmt.Errorf("%w: %s", os.ErrNotExist, key)
 	}
 	if int64(len(body)) > limit {
 		body = body[:limit]
 	}
 	return body, nil
-}
-
-func (m *memoryLocal) Remove(_ context.Context, path string) error {
-	delete(m.blobs, path)
-	return nil
 }
 
 // TestAvatarStore_WiresTheIdentitySurfaceToTheObjectStore is the wiring the
@@ -89,11 +69,9 @@ func (m *memoryLocal) Remove(_ context.Context, path string) error {
 // versioned key is what keeps stale avatars unreachable.
 func TestAvatarStore_WiresTheIdentitySurfaceToTheObjectStore(t *testing.T) {
 	objects := &memoryObjects{blobs: map[string][]byte{}}
-	local := &memoryLocal{blobs: objects.blobs}
 	version := int64(7)
 	store := avatarStore{
 		objects: objects,
-		local:   local,
 		profile: func(context.Context, string) (identityapi.Profile, error) {
 			return identityapi.Profile{UserID: "u1", AvatarVersion: version}, nil
 		},
@@ -131,13 +109,13 @@ func TestAvatarStore_NoObjectStoreIsUnavailable(t *testing.T) {
 	}
 }
 
-// A missing avatar object is a normal state. memoryLocal wraps os.ErrNotExist,
-// matching infra.LocalStore.Read, so Load must classify it as not-found with no
+// A missing avatar object is a normal state. memoryObjects wraps os.ErrNotExist,
+// so Load must classify it as not-found with no
 // error instead of reporting a storage failure.
 func TestAvatarStore_LoadMissingObjectIsNotFound(t *testing.T) {
-	local := &memoryLocal{blobs: map[string][]byte{}}
+	objects := &memoryObjects{blobs: map[string][]byte{}}
 	store := avatarStore{
-		local: local,
+		objects: objects,
 		profile: func(context.Context, string) (identityapi.Profile, error) {
 			return identityapi.Profile{UserID: "u1", AvatarVersion: 7}, nil
 		},
@@ -146,8 +124,8 @@ func TestAvatarStore_LoadMissingObjectIsNotFound(t *testing.T) {
 	if err != nil || ok || body != nil {
 		t.Fatalf("missing avatar = body:%q ok:%v err:%v, want nil/false/nil", body, ok, err)
 	}
-	if local.reads != 1 {
-		t.Fatalf("local reads = %d, want 1", local.reads)
+	if objects.reads != 1 {
+		t.Fatalf("object reads = %d, want 1", objects.reads)
 	}
 }
 
@@ -155,12 +133,12 @@ func TestAvatarStore_LoadMissingObjectIsNotFound(t *testing.T) {
 // identity surface can report avatar storage as unavailable, not 404 missing.
 func TestAvatarStore_LoadPropagatesIOFailure(t *testing.T) {
 	diskErr := errors.New("disk read failed")
-	local := &memoryLocal{
+	objects := &memoryObjects{
 		blobs:   map[string][]byte{},
 		readErr: fmt.Errorf("read avatar object: %w", diskErr),
 	}
 	store := avatarStore{
-		local: local,
+		objects: objects,
 		profile: func(context.Context, string) (identityapi.Profile, error) {
 			return identityapi.Profile{UserID: "u1", AvatarVersion: 7}, nil
 		},
@@ -172,20 +150,20 @@ func TestAvatarStore_LoadPropagatesIOFailure(t *testing.T) {
 	if ok || body != nil {
 		t.Fatalf("IO failure returned body:%q ok:%v", body, ok)
 	}
-	if local.reads != 1 {
-		t.Fatalf("local reads = %d, want 1", local.reads)
+	if objects.reads != 1 {
+		t.Fatalf("object reads = %d, want 1", objects.reads)
 	}
 }
 
 // The profile lookup and the version gate are evaluated before any object read
 // and keep their existing behavior: a profile error propagates, and a zero
-// avatar version means "no avatar" without touching the local store.
+// avatar version means "no avatar" without touching the object store.
 func TestAvatarStore_LoadProfileFailureAndZeroVersion(t *testing.T) {
 	ctx := context.Background()
-	local := &memoryLocal{blobs: map[string][]byte{}}
+	objects := &memoryObjects{blobs: map[string][]byte{}}
 	profileErr := errors.New("identity store unavailable")
 	store := avatarStore{
-		local: local,
+		objects: objects,
 		profile: func(context.Context, string) (identityapi.Profile, error) {
 			return identityapi.Profile{}, profileErr
 		},
@@ -194,12 +172,12 @@ func TestAvatarStore_LoadProfileFailureAndZeroVersion(t *testing.T) {
 	if !errors.Is(err, profileErr) || ok || body != nil {
 		t.Fatalf("profile failure = body:%q ok:%v err:%v, want propagated error", body, ok, err)
 	}
-	if local.reads != 0 {
-		t.Fatalf("local reads after profile failure = %d, want 0", local.reads)
+	if objects.reads != 0 {
+		t.Fatalf("object reads after profile failure = %d, want 0", objects.reads)
 	}
 
 	store = avatarStore{
-		local: local,
+		objects: objects,
 		profile: func(context.Context, string) (identityapi.Profile, error) {
 			return identityapi.Profile{UserID: "u1", AvatarVersion: 0}, nil
 		},
@@ -208,7 +186,7 @@ func TestAvatarStore_LoadProfileFailureAndZeroVersion(t *testing.T) {
 	if err != nil || ok || body != nil {
 		t.Fatalf("zero avatar version = body:%q ok:%v err:%v, want nil/false/nil", body, ok, err)
 	}
-	if local.reads != 0 {
-		t.Fatalf("local reads with zero avatar version = %d, want 0", local.reads)
+	if objects.reads != 0 {
+		t.Fatalf("object reads with zero avatar version = %d, want 0", objects.reads)
 	}
 }

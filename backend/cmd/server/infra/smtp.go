@@ -112,9 +112,10 @@ type SMTPMailer struct {
 // NewSMTPMailer builds the outbound mail adapter.
 //
 // An entirely empty config means mail is intentionally disabled and returns
-// (nil, nil): the composition root then leaves IdentityDeps.MailSender nil and
-// identity's mail port keeps answering 503. Any partial block is an error, so a
-// deployment cannot start half-configured and fail only at the first code send.
+// (nil, nil): the composition root then leaves capability/mail's Sender nil and
+// the capability keeps failing closed (503) without writing a delivery-log row.
+// Any partial block is an error, so a deployment cannot start half-configured
+// and fail only at the first code send.
 func NewSMTPMailer(cfg SMTPConfig) (*SMTPMailer, error) {
 	if cfg.empty() {
 		return nil, nil

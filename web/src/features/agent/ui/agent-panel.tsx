@@ -193,26 +193,35 @@ export function AgentPanel(props: AgentPanelProps) {
                   <span className="text-ui font-medium text-fg">{t('agent.host.notConfigured')}</span>
                   <span className="text-caption text-muted">{t('agent.gap.capabilities')}</span>
                 </div>
-              ) : conversation.messages.length === 0 ? (
-                <AgentWelcome descriptionKey={props.config?.welcomeKey ?? 'agent.welcome.empty'} onPick={appendDraft} />
               ) : (
-                <AgentMessageList
-                  messages={conversation.messages}
-                  expandedReasoning={conversation.expandedReasoning}
-                  onToggleReasoning={conversation.toggleReasoning}
-                  onRetryMessage={(message) => conversation.setDraft(message.text)}
-                  connected={conversation.connected}
-                  onPickOption={appendDraft}
-                  footer={
-                    conversation.approval ? (
-                      <AgentApprovalCard
-                        approval={conversation.approval}
-                        connected={conversation.connected}
-                        onDecide={conversation.decideApproval}
-                      />
-                    ) : undefined
-                  }
-                />
+                // 会话区是内容列里唯一可伸缩的滚动容器：欢迎区（min-h-full）与消息列都必须在它内部，
+                // 否则欢迎区会撑满内容列高度，把 shrink-0 的输入器挤出 overflow-hidden 的面板底边。
+                <div
+                  data-agent-conversation
+                  className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
+                >
+                  {conversation.messages.length === 0 ? (
+                    <AgentWelcome descriptionKey={props.config?.welcomeKey ?? 'agent.welcome.empty'} onPick={appendDraft} />
+                  ) : (
+                    <AgentMessageList
+                      messages={conversation.messages}
+                      expandedReasoning={conversation.expandedReasoning}
+                      onToggleReasoning={conversation.toggleReasoning}
+                      onRetryMessage={(message) => conversation.setDraft(message.text)}
+                      connected={conversation.connected}
+                      onPickOption={appendDraft}
+                      footer={
+                        conversation.approval ? (
+                          <AgentApprovalCard
+                            approval={conversation.approval}
+                            connected={conversation.connected}
+                            onDecide={conversation.decideApproval}
+                          />
+                        ) : undefined
+                      }
+                    />
+                  )}
+                </div>
               )}
 
               <AgentComposer

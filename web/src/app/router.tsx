@@ -1,7 +1,8 @@
 import { createBrowserRouter } from 'react-router-dom'
 import { AppShell } from './layout/app-shell'
 import { NotFound, RouteError } from './pages/errors'
-import { ReferralRoute, SettingsRoute } from './routes/account-route'
+import { ReferralRoute } from './routes/affiliate-route'
+import { SettingsRoute } from './routes/account-route'
 import { AdminRoute } from './routes/admin-route'
 import { AssetsRoute, EagleSourceRoute } from './routes/assets-route'
 import {
@@ -58,7 +59,7 @@ export const router = createBrowserRouter([
       { path: 'skills/:skillId/edit', element: <SkillIdeRoute />, handle: { feature: 'skills' } },
       { path: 'plugins', element: <PluginsRoute />, handle: { feature: 'skills' } },
       { path: 'settings', element: <SettingsRoute />, handle: { feature: 'account' } },
-      { path: 'referral', element: <ReferralRoute />, handle: { feature: 'account' } },
+      { path: 'referral', element: <ReferralRoute />, handle: { feature: 'affiliate' } },
       { path: 'projects', element: <DramaListRoute />, handle: { feature: 'drama' } },
       { path: 'projects/new', element: <DramaNewRoute />, handle: { feature: 'drama' } },
       { path: 'projects/:projectId', element: <DramaWorkspaceRoute />, handle: { feature: 'drama' } },

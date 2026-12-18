@@ -16,6 +16,7 @@ import (
 type readObjectsPort interface {
 	Put(ctx context.Context, key string, data []byte) error
 	Read(ctx context.Context, key string) ([]byte, error)
+	ReadHead(ctx context.Context, key string, limit int64) ([]byte, error)
 	Delete(ctx context.Context, key string) error
 	Join(ctx context.Context, destKey string, partKeys []string) error
 }
@@ -53,6 +54,11 @@ func (s *readSpyObjects) Delete(ctx context.Context, key string) error {
 
 func (s *readSpyObjects) Join(ctx context.Context, destKey string, partKeys []string) error {
 	return s.inner.Join(ctx, destKey, partKeys)
+}
+
+// ReadHead delegates the bounded head read so the spy stays a full api.Objects.
+func (s *readSpyObjects) ReadHead(ctx context.Context, key string, limit int64) ([]byte, error) {
+	return s.inner.ReadHead(ctx, key, limit)
 }
 
 // readSpyLocal counts local-port reads for the same reason.

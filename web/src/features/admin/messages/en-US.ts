@@ -50,6 +50,8 @@ const messages = {
   'admin.error.invalid': 'Enter a valid number',
   'admin.error.range': 'Number is out of allowed range',
   'admin.error.json': 'Invalid JSON format',
+  'admin.form.saveSuccess': 'Saved',
+  'admin.form.saveFailed': 'Save failed, please try again later',
 
   // ── Overview ────────────────────────────────────────────────────────────
   'admin.overview.emptyTitle': 'Overview unavailable',
@@ -66,6 +68,7 @@ const messages = {
   'admin.notFound.body': 'This address is not in the admin registry. Enter from the sidebar navigation.',
 
   // ── Actions ─────────────────────────────────────────────────────────────
+  'admin.action.exportReconciliation': 'Export reconciliation CSV',
   'admin.action.adjustCredit': 'Adjust credits',
   'admin.action.import': 'Import',
   'admin.action.export': 'Export',
@@ -97,6 +100,24 @@ const messages = {
   'admin.column.amount': 'Amount',
   'admin.column.code': 'Code',
   'admin.column.size': 'Size',
+  'admin.column.id': 'Resource ID',
+  'admin.column.location': 'Storage location',
+  'admin.column.day': 'Reconciliation day',
+  'admin.column.checked': 'Checked',
+  'admin.column.mismatched': 'Mismatched',
+
+  // ── Reconciliation export dialog ────────────────────────────────────────
+  'admin.exportReconciliation.title': 'Export reconciliation CSV',
+  'admin.exportReconciliation.description': 'Choose the business day (YYYY-MM-DD). Defaults to yesterday (T+1).',
+  'admin.exportReconciliation.dayLabel': 'Business day',
+  'admin.exportReconciliation.dayPlaceholder': 'YYYY-MM-DD',
+  'admin.exportReconciliation.confirm': 'Export',
+  'admin.exportReconciliation.submitting': 'Exporting…',
+  'admin.exportReconciliation.error.empty': 'Choose a business day',
+  'admin.exportReconciliation.error.invalid': 'Date must be a valid YYYY-MM-DD',
+  'admin.exportReconciliation.notice.done': 'Reconciliation CSV download started.',
+  'admin.exportReconciliation.notice.unavailable': 'Reconciliation export is unavailable; check the backend integration status.',
+  'admin.exportReconciliation.notice.failed': 'Reconciliation export failed, please try again later.',
 
   // ── Config: H Analytics ─────────────────────────────────────────────────
   'admin.config.overview.title': 'Overview',
@@ -125,6 +146,8 @@ const messages = {
   // ── Config: C Billing & quota ───────────────────────────────────────────
   'admin.config.payments.title': 'Payments',
   'admin.config.payments.description': 'Products, orders and payment channels',
+  'admin.config.payment-reconciliations.title': 'Payment reconciliations',
+  'admin.config.payment-reconciliations.description': 'Daily reconciliation runs, checked counts and mismatches',
   'admin.config.credit-operations.title': 'Credit operations',
   'admin.config.credit-operations.description': 'Billing review, grants, manual adjustment and auto refund',
   'admin.config.redemption-codes.title': 'Redemption codes',
@@ -234,12 +257,9 @@ const messages = {
   'admin.field.sender': 'Sender',
   'admin.field.smtpUser': 'SMTP username',
   'admin.field.smtpPassword': 'SMTP password',
-  'admin.field.provider': 'Provider',
   'admin.field.endpoint': 'Endpoint',
   'admin.field.bucket': 'Bucket',
-  'admin.field.region': 'Region',
-  'admin.field.accessKey': 'Access Key',
-  'admin.field.secretKey': 'Secret Key',
+  'admin.field.cdnBaseUrl': 'CDN base URL',
   'admin.field.group': 'Group',
   'admin.field.session': 'Session',
   'admin.field.reviewEnabled': 'Review',
@@ -274,9 +294,7 @@ const messages = {
   'admin.field.smtpPassword.placeholder': 'SMTP password',
   'admin.field.endpoint.placeholder': 'Object storage endpoint',
   'admin.field.bucket.placeholder': 'Bucket name',
-  'admin.field.region.placeholder': 'Storage region',
-  'admin.field.accessKey.placeholder': 'Access Key',
-  'admin.field.secretKey.placeholder': 'Secret Key',
+  'admin.field.cdnBaseUrl.placeholder': 'https://cdn.example.com',
   'admin.field.group.placeholder': 'Private group name',
   'admin.field.session.placeholder': 'Session identifier',
   'admin.field.rules.placeholder': 'Describe interception conditions',

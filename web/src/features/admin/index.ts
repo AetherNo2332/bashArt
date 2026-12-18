@@ -19,6 +19,11 @@ export {
 } from './model/route'
 
 export type { AdminPorts } from './model/ports'
+export type {
+  AdminWriteResult,
+  AdminStorageResourceQuery,
+  AdminDeleteSummary,
+} from './model/ports'
 export type { AdminConfigData } from './hooks/use-admin-data'
 export type {
   AdminConfig,
@@ -32,5 +37,6 @@ export type {
   ConfigField,
   ConfigColumn,
   ConfigAction,
+  AdminActionIntent,
   GapId,
 } from './model/types'

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
@@ -8,13 +8,16 @@ import { Select } from '@/shared/ui/select'
 import { Switch } from '@/shared/ui/switch'
 import { Textarea } from '@/shared/ui/textarea'
 import type { AdminConfigData } from '../hooks/use-admin-data'
+import type { AdminPorts } from '../model/ports'
 import type { AdminConfig, AdminRow, ConfigField } from '../model/types'
 import { validateDraft, type FieldErrorCode } from '../model/validation'
 import { FieldRow } from './controls/field-row'
+import { Notice, type NoticeTone } from './controls/notice'
 
 /**
  * 声明驱动的配置表单：字段 / 控件 / 动作全部从注册表声明派生。
- * 后端合同未到位时动作按声明禁用，表单只做本地草稿投影，不调用写端口、不造假回执。
+ * 已接通的写动作经端口提交，成功 / 失败展示分类结果；未接通动作按声明禁用，
+ * 表单只做本地草稿投影，不造假回执。
  */
 
 function fieldDefault(field: ConfigField): AdminRow[string] {
@@ -95,12 +98,30 @@ function FieldControl(props: {
   )
 }
 
-export function ConfigForm(props: { config: AdminConfig; data: AdminConfigData }) {
+type FormNotice = { tone: NoticeTone; text: string } | null
+
+export function ConfigForm(props: {
+  config: AdminConfig
+  data: AdminConfigData
+  ports: AdminPorts
+}) {
   const t = useT()
   const fields = props.config.fields ?? []
   const [draft, setDraft] = useState<AdminRow>(() => initDraft(fields, props.data.record))
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState<FormNotice>(null)
   const errors = validateDraft(fields, draft)
   const unavailable = props.data.status === 'unavailable'
+  const locked = unavailable || saving
+
+  const scope = props.config.policyKey ?? props.config.id
+  const expectedRevision =
+    typeof props.data.record?.revision === 'number' ? props.data.record.revision : undefined
+
+  // 记录异步到达后，用后端真实值重置草稿；本地未提交修改不入库、不进导出。
+  useEffect(() => {
+    setDraft(initDraft(fields, props.data.record))
+  }, [fields, props.data.record])
 
   const patch = (key: string, value: AdminRow[string]) =>
     setDraft((current) => ({ ...current, [key]: value }))
@@ -112,16 +133,34 @@ export function ConfigForm(props: { config: AdminConfig; data: AdminConfigData }
     return t('admin.error.json')
   }
 
-  const actions: ReactNode = (props.config.actions ?? []).map((action) => (
-    <Button
-      key={action.key}
-      variant={action.variant ?? 'outline'}
-      size="sm"
-      disabled={action.disabled ?? unavailable}
-    >
-      {t(action.labelKey as MessageKey)}
-    </Button>
-  ))
+  const handleSave = async () => {
+    if (locked || Object.keys(errors).length > 0) return
+    setSaving(true)
+    setNotice(null)
+    const result = await props.ports.savePolicySetting(scope, draft, expectedRevision)
+    setSaving(false)
+    if (result.ok) {
+      setNotice({ tone: 'info', text: t('admin.form.saveSuccess') })
+    } else {
+      setNotice({ tone: 'danger', text: result.message || t('admin.form.saveFailed') })
+    }
+  }
+
+  const actions: ReactNode = (props.config.actions ?? []).map((action) => {
+    const isSave = action.key === 'save'
+    const disabled = (action.disabled ?? unavailable) || saving
+    return (
+      <Button
+        key={action.key}
+        variant={action.variant ?? 'outline'}
+        size="sm"
+        disabled={disabled}
+        onClick={isSave ? () => void handleSave() : undefined}
+      >
+        {t(action.labelKey as MessageKey)}
+      </Button>
+    )
+  })
 
   return (
     <div className="flex flex-col gap-4">
@@ -139,7 +178,7 @@ export function ConfigForm(props: { config: AdminConfig; data: AdminConfigData }
               <FieldControl
                 field={field}
                 value={draft[field.key] ?? null}
-                disabled={unavailable}
+                disabled={locked}
                 onChange={(next) => patch(field.key, next)}
               />
               {error ? <p className="text-caption text-danger">{errorText(error)}</p> : null}
@@ -147,6 +186,7 @@ export function ConfigForm(props: { config: AdminConfig; data: AdminConfigData }
           )
         })}
       </div>
+      {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
   )

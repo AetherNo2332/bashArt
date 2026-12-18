@@ -157,8 +157,8 @@ func (h *flowHarness) TryAcquire(_ context.Context, _ string, _ time.Duration) (
 }
 
 // captureMail is the mail port: it remembers every delivery for the test to
-// read the plaintext code from, and writes the delivery log row like the
-// production adapter does.
+// read the plaintext code from. Delivery-log storage and retention are the
+// mail capability's invariants, tested there.
 type captureMail struct {
 	harness    *flowHarness
 	mu         sync.Mutex
@@ -168,28 +168,15 @@ type captureMail struct {
 
 func (m *captureMail) Deliver(_ context.Context, delivery api.Delivery) error {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.deliverErr != nil {
-		err := m.deliverErr
-		m.mu.Unlock()
-		return err
+		return m.deliverErr
 	}
 	m.deliveries = append(m.deliveries, delivery)
-	m.mu.Unlock()
-	id, err := m.harness.newID()
-	if err != nil {
-		return err
-	}
-	return m.harness.store.LogDelivery(context.Background(), identitystore.EmailLog{
-		ID: id, UserID: delivery.UserID, ToAddress: delivery.To, Template: delivery.Template,
-		Subject: delivery.Subject, Status: "sent", CreatedAt: m.harness.now,
-	})
+	return nil
 }
 
 func (m *captureMail) EmailAllowed(context.Context, string) (bool, error) { return true, nil }
-
-func (m *captureMail) PurgeLogs(ctx context.Context, before time.Time) (int64, error) {
-	return m.harness.store.PurgeLogs(ctx, before)
-}
 
 func (m *captureMail) count() int {
 	m.mu.Lock()
@@ -726,8 +713,8 @@ func TestLoginWithCode_ThroughTheMailTransport(t *testing.T) {
 }
 
 // TestRequestCode_UnwiredMailTransportIs503 proves the single outbound axis
-// fails loudly: when the mail transport cannot deliver (the assembly's
-// identityMail answers ClassUnavailable when no MailSender is wired), the
+// fails loudly: when capability/mail has no transport wired (Deliver answers
+// api.ErrUnavailable, which identity maps to ErrUnavailable), the
 // verification flow answers 503 identity.unavailable instead of pretending a
 // code was sent. The registration switch and code requirements behind that
 // decision are otherwise satisfied.

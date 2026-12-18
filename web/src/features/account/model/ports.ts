@@ -7,9 +7,6 @@ import type {
   MemoryItem,
   ModelDefaultOption,
   PromptTemplate,
-  ReferralOverview,
-  ReferralRecordKind,
-  ReferralRecordPage,
 } from './types'
 
 /**
@@ -34,10 +31,6 @@ export interface AccountPorts {
   getAgentMemory(): Promise<MemoryItem[]>
   /** 我的反馈；未接入返回空数组。 */
   getFeedbacks(): Promise<FeedbackItem[]>
-  /** 推广概览；不可用 / 403 时 available=false。 */
-  getReferralOverview(): Promise<ReferralOverview | null>
-  /** 推广记录分页。 */
-  getReferralRecords(kind: ReferralRecordKind, page: number): Promise<ReferralRecordPage>
   /** 导出诊断包；未接入返回 null，页面禁用导出并提示缺口。 */
   exportDiagnostics(
     description: string,

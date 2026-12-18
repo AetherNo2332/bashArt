@@ -16,6 +16,10 @@ import { HttpError, requestJson, type FetchLike } from '@/foundation/http'
 import type {
   AddRepresentationRequest,
   AddVersionRequest,
+  AdminDeleteResult,
+  AdminResourceFilter,
+  AdminResourcePage,
+  AdminStorageStats,
   AssetsAsset,
   AssetsAssetFolder,
   AssetsAssetRepresentation,
@@ -37,6 +41,7 @@ import type {
   ReserveUploadRequest,
 } from './contracts'
 import type {
+  AssetAdminPort,
   AssetCatalogPort,
   AssetIngestPort,
   AssetProbePort,
@@ -50,13 +55,14 @@ export interface AssetsAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合五条轴端口；app 可按需取其中任一轴注入。 */
+/** 适配器聚合六条轴端口；app 可按需取其中任一轴注入。 */
 export interface AssetsAdapter
   extends AssetQuotaPort,
     AssetResourcePort,
     AssetIngestPort,
     AssetCatalogPort,
-    AssetProbePort {}
+    AssetProbePort,
+    AssetAdminPort {}
 
 function joinUrl(baseUrl: string, path: string): string {
   const base = baseUrl.replace(/\/$/, '')
@@ -176,9 +182,23 @@ function normalize(err: unknown): AssetsError {
 }
 
 function query(params: Record<string, string>): string {
-  const search = new URLSearchParams(params)
+  const search = new URLSearchParams(
+    Object.entries(params).filter(([, value]) => value !== ''),
+  )
   const encoded = search.toString()
   return encoded === '' ? '' : `?${encoded}`
+}
+
+/** 管理面筛选条件 → query 参数；缺省 / 空值不带入。 */
+function filterParams(filter?: AdminResourceFilter): Record<string, string> {
+  const params: Record<string, string> = {}
+  if (filter?.user_id) params.user_id = filter.user_id
+  if (filter?.keyword) params.keyword = filter.keyword
+  if (filter?.kind) params.kind = filter.kind
+  if (filter?.location) params.location = filter.location
+  if (filter?.page !== undefined) params.page = String(filter.page)
+  if (filter?.page_size !== undefined) params.page_size = String(filter.page_size)
+  return params
 }
 
 export function createAssetsAdapter(deps: AssetsAdapterDeps): AssetsAdapter {
@@ -343,6 +363,28 @@ export function createAssetsAdapter(deps: AssetsAdapterDeps): AssetsAdapter {
     probe(body, signal) {
       return postRaw<AssetsProbeInfo>('/assets/probe', body, 'probe', signal)
     },
+
+    async listResources(filter, signal) {
+      const q = query(filterParams(filter))
+      return getJson<AdminResourcePage>(`/assets/admin/resources${q}`, signal)
+    },
+
+    async storageStats(signal) {
+      const body = await getJson<{ stats: AdminStorageStats }>(
+        '/assets/admin/resources/stats',
+        signal,
+      )
+      return body.stats
+    },
+
+    async deleteResources(ids, signal) {
+      const body = await postJson<{ result: AdminDeleteResult }>(
+        '/assets/admin/resources/delete',
+        { resource_ids: ids },
+        signal,
+      )
+      return body.result
+    },
   }
 
   return wrap(adapter)
@@ -377,5 +419,8 @@ function wrap(adapter: AssetsAdapter): AssetsAdapter {
     addRepresentation: (versionId, req, signal) =>
       run(() => adapter.addRepresentation(versionId, req, signal)),
     probe: (body, signal) => run(() => adapter.probe(body, signal)),
+    listResources: (filter, signal) => run(() => adapter.listResources(filter, signal)),
+    storageStats: (signal) => run(() => adapter.storageStats(signal)),
+    deleteResources: (ids, signal) => run(() => adapter.deleteResources(ids, signal)),
   }
 }

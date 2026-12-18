@@ -1,6 +1,8 @@
 // Package api is the only public surface of capability/billing: the credit
 // ledger, the order state machine, the single quote implementation of the
-// repository, payments, refunds and referral commissions.
+// repository, redeem codes and refunds. Payment checkout and reconciliation
+// belong to capability/payment; affiliate binding and commission rules belong
+// to capability/affiliate. Billing is the only writer of its ledger.
 //
 // Money never appears as float64 anywhere in this capability. Every amount is
 // an integer number of microcredits carried in math/big.Int, where
@@ -70,6 +72,23 @@ const BillingReviewStaleAfter = 15 * time.Minute
 // becomes eligible for the automatic refund scan. Both clocks are defaults for
 // Thresholds and are overridable per capability.
 const AutoRefundRunningCutoff = 40 * time.Minute
+
+// Administrator read pagination: page is 1-based, a zero value takes the
+// default, and an explicit page_size above MaxPageSize is ErrInvalidRequest.
+const (
+	DefaultPageSize = 30
+	MaxPageSize     = 100
+)
+
+// Derived redeem status vocabulary. A batch is "redeemed" when its redeemed
+// code count equals its total count, "active" otherwise; a code is "redeemed"
+// when a user has claimed it, "unredeemed" otherwise.
+const (
+	RedeemBatchActive    = "active"
+	RedeemBatchRedeemed  = "redeemed"
+	RedeemCodeRedeemed   = "redeemed"
+	RedeemCodeUnredeemed = "unredeemed"
+)
 
 // Quoter is the only pricing implementation in the repository. Business
 // domains ask it for a quote and persist the returned breakdown; they never
@@ -196,27 +215,122 @@ type Wallet interface {
 	Redeem(ctx context.Context, userID, code, clientIP string) (Account, error)
 	CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits big.Int, count int, note string) (RedeemBatch, error)
 	AdminGrant(ctx context.Context, actorUserID, userID string, amountMicrocredits big.Int, memo string) (Account, error)
-	// BindReferral binds referredUserID to the owner of code and returns the
-	// referrer's user id. The code is normalized (trimmed, lowercased) before
-	// the lookup. Self-referral and a rebind to a different referrer are
-	// refused with ErrInvalidRequest; repeating the same binding is
-	// idempotent and returns the same referrer.
-	BindReferral(ctx context.Context, code, referredUserID string) (string, error)
 }
 
-// Pay owns the top-up checkout, the provider callback and the T+1
-// reconciliation report.
-type Pay interface {
-	// CreateOrder starts a top-up checkout. At most five orders may be in
-	// flight per user (payment.MaxActiveOrdersPerUser).
-	CreateOrder(ctx context.Context, userID, productID, idempotencyKey string) (PaymentOrder, error)
-	// HandleNotify credits a paid top-up exactly once per payment order.
-	HandleNotify(ctx context.Context, notification Notification) (PaymentOrder, error)
-	// Reconcile compares one day of provider settlements with the ledger.
-	Reconcile(ctx context.Context, day string) (ReconcileReport, error)
-	// ExportCSV renders the reconciliation rows as CSV: formula-injection safe
-	// and bounded by payment.MaxExportRows.
-	ExportCSV(ctx context.Context, day string) ([]byte, error)
+// AdminRead is the administrator read contract of billing: cross-user ledger
+// movements, redeem batches and the single codes of one batch. It is read-only
+// and carries no write axis.
+type AdminRead interface {
+	// AdminLedger pages ledger entries across every user, newest first by
+	// created_at then id. EntryType "income" is the same credit-in aggregate as
+	// Wallet.Ledger; From/To are inclusive YYYY-MM-DD created_at day bounds.
+	AdminLedger(ctx context.Context, query LedgerQuery) (LedgerPage, error)
+	// ListRedeemBatches pages redeem batches newest first; Status filters on
+	// the derived batch status ("active" | "redeemed", empty means all).
+	ListRedeemBatches(ctx context.Context, query RedeemBatchQuery) (RedeemBatchPage, error)
+	// ListRedeemCodes pages the codes of one batch newest first; Status filters
+	// on the derived code status ("redeemed" | "unredeemed", empty means all).
+	// An unknown batchID yields an empty page, never fabricated rows.
+	ListRedeemCodes(ctx context.Context, batchID string, query RedeemCodeQuery) (RedeemCodePage, error)
+}
+
+// LedgerQuery is the administrator cross-user ledger query.
+type LedgerQuery struct {
+	UserID    string
+	EntryType string
+	From      string
+	To        string
+	Page      int
+	PageSize  int
+}
+
+// LedgerFilter is the normalized cross-user ledger filter the records
+// subpackage hands to the persistence port: EntryTypes nil means every type;
+// FromDay/ToDay are inclusive YYYY-MM-DD business-day bounds on created_at
+// (empty means unbounded).
+type LedgerFilter struct {
+	UserID     string
+	EntryTypes []string
+	FromDay    string
+	ToDay      string
+}
+
+// LedgerPage is one page of the administrator ledger read.
+type LedgerPage struct {
+	Entries  []LedgerEntry
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// RedeemBatchQuery is the administrator redeem batch list query.
+type RedeemBatchQuery struct {
+	Status   string
+	Page     int
+	PageSize int
+}
+
+// RedeemBatchPage is one page of redeem batches.
+type RedeemBatchPage struct {
+	Batches  []RedeemBatch
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// RedeemCodeQuery is the administrator single-code list query of one batch.
+type RedeemCodeQuery struct {
+	Status   string
+	Page     int
+	PageSize int
+}
+
+// RedeemCode is one redeem code as the administrator read returns it. Status
+// is derived: "redeemed" once a user claimed it, "unredeemed" otherwise.
+type RedeemCode struct {
+	ID                 string
+	BatchID            string
+	Code               string
+	AmountMicrocredits big.Int
+	Status             string
+	RedeemedBy         string
+	RedeemedAt         time.Time
+	CreatedAt          time.Time
+}
+
+// RedeemCodePage is one page of redeem codes.
+type RedeemCodePage struct {
+	Codes    []RedeemCode
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// CommissionCreditRequest is one affiliate commission credit submitted through
+// the billing public contract. Billing remains the only writer of
+// credit_accounts / credit_ledger_entries: it stamps the ledger entry type
+// ("referral_commission") itself and idempotently applies the credit by
+// ReferenceKey (a replay returns Applied=false).
+type CommissionCreditRequest struct {
+	EntryID            string
+	UserID             string
+	OrderID            string
+	ReferenceKey       string
+	ActorUserID        string
+	Memo               string
+	AmountMicrocredits big.Int
+	CreatedAt          time.Time
+}
+
+// CommissionCreditResult reports whether this call applied a new ledger entry.
+type CommissionCreditResult struct {
+	Applied bool
+}
+
+// CommissionCreditor is the billing public contract used by capability/affiliate
+// to credit a commission without touching the ledger tables.
+type CommissionCreditor interface {
+	CreditCommission(ctx context.Context, req CommissionCreditRequest) (CommissionCreditResult, error)
 }
 
 // QuoteRequest is a fully specified pricing input. The caller resolves model,
@@ -535,15 +649,21 @@ type WalletCommand struct {
 	Then func(tx.Tx) error
 }
 
-// RedeemBatch is one generated batch of redeem codes.
+// RedeemBatch is one generated batch of redeem codes. On the administrator
+// list read RedeemedCount and Status are filled from the codes table (Status
+// is derived: "redeemed" when RedeemedCount equals Count, "active" otherwise;
+// Codes stays empty there). On creation Codes carries the generated codes and
+// Status is "active".
 type RedeemBatch struct {
-	ID           string
-	CreatedBy    string
-	Count        int
-	Microcredits big.Int
-	Note         string
-	CreatedAt    time.Time
-	Codes        []string
+	ID            string
+	CreatedBy     string
+	Count         int
+	RedeemedCount int
+	Status        string
+	Microcredits  big.Int
+	Note          string
+	CreatedAt     time.Time
+	Codes         []string
 }
 
 // Incident is injected evidence about the work an order paid for. Billing owns
@@ -562,76 +682,25 @@ type Incident struct {
 	ProviderSucceeded       bool   // the upstream provider reported success
 }
 
-// PaymentOrder is one top-up checkout.
-type PaymentOrder struct {
-	ID              string
-	UserID          string
-	ProductID       string
-	Provider        string
-	ProviderOrderID string
-	// TradeNo is the provider-side transaction number of a paid top-up. It is
-	// required for a paid callback and unique per provider while non-empty.
-	TradeNo     string
-	AmountCents int64
-	// PaidCents is the amount the provider actually collected. A paid callback
-	// must report exactly AmountCents, and the value is persisted on the order.
-	PaidCents            int64
-	Currency             string
-	Status               string
-	CreditedMicrocredits big.Int
-	StockReserved        bool
-	IdempotencyKey       string
-	PayURL               string
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+// TopupEntry is the idempotent ledger landing point a paid top-up calls through.
+// The reference key is "payment:<orderID>": a repeat call with the same key
+// applies nothing a second time and returns the already-credited result. The
+// payment capability owns the checkout, the callback and the reconciliation;
+// billing only owns the wallet ledger movement.
+type TopupEntry struct {
+	UserID       string
+	OrderID      string
+	ReferenceKey string
+	// AmountMicrocredits is the credited microcredit value (product value).
+	AmountMicrocredits big.Int
+	Memo               string
 }
 
-// Product is one top-up product. Kind is "credits" (empty means credits for
-// rows written before the column existed) or "storage"; storage products carry
-// the entitlement bytes, duration in days and the per-user purchase cap.
-// PerUserLimit 0 means no extra per-user cap beyond the stock.
-type Product struct {
-	ID           string
-	Name         string
-	Kind         string
-	Microcredits big.Int
-	PriceCents   int64
-	Currency     string
-	Stock        int64
-	Active       bool
-	StorageBytes int64
-	StorageDays  int64
-	PerUserLimit int64
-}
-
-// Notification is a provider callback. Raw is the untouched body; Signature is
-// whatever the provider signed with. Status is the normalized provider status
-// ("paid", "closed", "failed"), filled by the Gateway parser.
-//
-// Attempts, NextAttemptAt and LastError are the durable inbox retry state read
-// back from payment_notifications. They are zero on a notification as it
-// arrives from the provider; the maintenance retry reads a failed inbox row
-// into a Notification to replay the same callback body.
-type Notification struct {
-	Provider        string
-	EventID         string
-	ProviderOrderID string
-	// TradeNo is the provider-side transaction number. It is required on a
-	// paid callback.
-	TradeNo    string
-	Signature  string
-	PaidCents  int64
-	Currency   string
-	Status     string
-	Raw        []byte
-	ReceivedAt time.Time
-	// Attempts is how many delivery attempts have failed for this inbox row.
-	Attempts int
-	// NextAttemptAt is when a failed row becomes due again. The zero time means
-	// no retry remains (the row is exhausted).
-	NextAttemptAt time.Time
-	// LastError is the truncated text of the most recent failure.
-	LastError string
+// TopupResult is the outcome of a top-up credit. AlreadyCredited is true when
+// the reference key was recorded by an earlier call.
+type TopupResult struct {
+	AvailableMicrocredits big.Int
+	AlreadyCredited       bool
 }
 
 // Thresholds are the two operations clocks and are configurable per capability
@@ -660,23 +729,4 @@ func (t Thresholds) Normalized() Thresholds {
 		t.AutoRefundCutoff = AutoRefundRunningCutoff
 	}
 	return t
-}
-
-// ReconcileReport is the T+1 result. Items are "kind|payment_order_id|detail"
-// rows, already classified for the operator.
-type ReconcileReport struct {
-	Day        string
-	RunID      string
-	Checked    int64
-	Mismatched int64
-	Items      []string
-}
-
-// CommissionRequest is one referral commission to record and credit.
-type CommissionRequest struct {
-	ReferrerUserID   string
-	ReferredUserID   string
-	OrderID          string
-	BaseMicrocredits big.Int
-	ReferenceKey     string
 }

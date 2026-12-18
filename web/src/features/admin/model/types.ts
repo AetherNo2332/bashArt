@@ -47,12 +47,20 @@ export interface ConfigColumn {
   toneKey?: string
 }
 
+/**
+ * 声明期动作意图：消费方按它查唯一策略表执行（不按 `key` 分发文案或控件）。
+ * 联合类型随需扩展；未声明 intent 的存量动作在 UI 保持禁用。
+ */
+export type AdminActionIntent = 'exportPaymentReconciliation'
+
 export interface ConfigAction {
   key: string
   labelKey: string
   variant?: 'default' | 'outline' | 'ghost' | 'subtle' | 'danger'
   /** 声明期即禁用（后端合同未到位的动作）。 */
   disabled?: boolean
+  /** 动作意图：有值才允许绑定执行；缺省即不可执行的声明占位。 */
+  intent?: AdminActionIntent
 }
 
 /** 一个后台配置对象的声明（路由 / 组 / 文案 key / 字段 / 动作 / 缺口）。 */
@@ -69,6 +77,8 @@ export interface AdminConfig {
   gapLabelKey: string
   /** 端口方法名（对应 AdminPorts 上的一条能力轴）。 */
   port: string
+  /** 声明的后端设置 key（policysettings 写入 / 读取用）；缺省回退到 `id`。 */
+  policyKey?: string
   fields?: readonly ConfigField[]
   columns?: readonly ConfigColumn[]
   actions?: readonly ConfigAction[]

@@ -1,7 +1,10 @@
 import { createElement, type ComponentType } from 'react'
 import { createAccountCapabilityPorts } from '../adapters/account-capability-ports'
+import { createAdminCapabilityPorts } from '../adapters/admin-capability-ports'
 import { createAssetsCapabilityPorts } from '../adapters/assets-capability-ports'
 import { createAuthCapabilityPorts } from '../adapters/identity-auth-ports'
+import { createBillingAdminPorts } from '../adapters/billing-admin-ports'
+import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
 import { loadFeature, type FeatureModule } from './route-loaders'
 import { preloadableLazy, type PreloadableComponent } from './route-lazy'
 import type { FeatureKey } from './route-paths'
@@ -73,14 +76,34 @@ export const SettingsPage = componentFrom<'account', Record<string, never>>('acc
   const ports = createAccountCapabilityPorts(runtime.appIdentityAdapter, module.createUnavailableAccountPorts())
   return () => createElement(module.SettingsPage, { ports })
 })
-export const ReferralPage = componentFrom<'account', Record<string, never>>('account', async (module) => {
-  const runtime = await import('../adapters/identity-runtime')
-  const ports = createAccountCapabilityPorts(runtime.appIdentityAdapter, module.createUnavailableAccountPorts())
+export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('affiliate', async (module) => {
+  const ports = module.createUnavailableAffiliatePorts()
   return () => createElement(module.ReferralPage, { ports })
 })
 
-// admin
-export const AdminPage = componentFrom('admin', (module) => module.AdminPage)
+// admin（需要 policysettings / assets / affiliate / payment / billing 能力适配器提供真实端口）
+export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', async (module) => {
+  const [policySettings, assets, affiliateRuntime, paymentRuntime, billingRuntime] = await Promise.all([
+    import('../adapters/policysettings-runtime'),
+    import('../adapters/assets-runtime'),
+    import('../adapters/affiliate-runtime'),
+    import('../adapters/payment-runtime'),
+    import('../adapters/billing-runtime'),
+  ])
+  // 组合链：policysettings / assets / affiliate → payment → billing → 未接通回退。
+  const billingPorts = createBillingAdminPorts(
+    billingRuntime.appBillingAdapter,
+    module.createUnavailableAdminPorts(),
+  )
+  const paymentPorts = createPaymentAdminPorts(paymentRuntime.appPaymentAdapter, billingPorts)
+  const ports = createAdminCapabilityPorts(
+    policySettings.appPolicySettingsAdapter,
+    assets.appAssetsAdapter,
+    affiliateRuntime.appAffiliateAdapter,
+    paymentPorts,
+  )
+  return () => createElement(module.AdminPage, { ports })
+})
 
 // agent（全局面板宿主，首屏后挂载）
 export const AgentPanelHost = componentFrom('agent', (module) => module.AgentPanelHost)
@@ -132,7 +155,8 @@ const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   skills: [SkillsPage, SkillIdePage, PluginsPage],
   ecommerce: [EcommercePage],
   shortplay: [ShortplaysPage, NewShortplayPage, ShortplayDetailPage],
-  account: [SettingsPage, ReferralPage],
+  account: [SettingsPage],
+  affiliate: [ReferralPage],
   admin: [AdminPage],
   agent: [AgentPanelHost],
   auth: [LoginPage, RegisterPage, ForgotPasswordPage, ShareCanvasScene, AuthDialogHost],

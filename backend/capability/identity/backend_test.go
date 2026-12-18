@@ -434,8 +434,6 @@ func (m *memoryBackend) Deliver(_ context.Context, delivery api.Delivery) error 
 
 func (m *memoryBackend) EmailAllowed(_ context.Context, _ string) (bool, error) { return true, nil }
 
-func (m *memoryBackend) PurgeLogs(_ context.Context, _ time.Time) (int64, error) { return 0, nil }
-
 // sequenceReader yields different bytes on every read so consecutive tokens and
 // codes never collide.
 type sequenceReader struct{ next byte }

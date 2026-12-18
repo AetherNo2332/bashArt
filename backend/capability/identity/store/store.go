@@ -1,7 +1,7 @@
 // Package store is the SQL persistence adapter of capability/identity. It owns
-// the only write path to users, auth_sessions, user_identities, oauth_states,
-// verification_codes and email_logs. It speaks a narrow DB port so every SQL
-// branch is testable without a database.
+// the only write path to users, auth_sessions, user_identities, oauth_states
+// and verification_codes (the email delivery log belongs to capability/mail).
+// It speaks a narrow DB port so every SQL branch is testable without a database.
 //
 // Two invariants need more than one statement and therefore a transaction:
 // session issuance takes the account row lock before inserting, and a credential
@@ -54,19 +54,6 @@ type S struct {
 
 // ErrMissingDB is returned when the store is built without a database port.
 var ErrMissingDB = errors.New("identity/store: Deps.DB is required")
-
-// EmailLog is one delivery-log row. The mail adapter writes it through the store
-// so the 90-day retention sweep has exactly one owner.
-type EmailLog struct {
-	ID        string
-	UserID    string
-	ToAddress string
-	Template  string
-	Subject   string
-	Status    string
-	Error     string
-	CreatedAt time.Time
-}
 
 // New validates the port and freezes the dialect.
 func New(deps Deps) (*S, error) {
@@ -461,21 +448,6 @@ func (s *S) ConsumeState(ctx context.Context, stateHash string, usedAt time.Time
 		return api.OAuthState{}, false, err
 	}
 	return state, true, nil
-}
-
-// LogDelivery appends one delivery-log row.
-func (s *S) LogDelivery(ctx context.Context, entry EmailLog) error {
-	_, err := s.exec(ctx, s.rebind(`INSERT INTO email_logs
-		(id, user_id, to_address, template, subject, status, error, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
-		entry.ID, entry.UserID, entry.ToAddress, entry.Template, entry.Subject,
-		entry.Status, entry.Error, query.Time(entry.CreatedAt))
-	return err
-}
-
-// PurgeLogs deletes delivery-log rows older than before and returns the count.
-func (s *S) PurgeLogs(ctx context.Context, before time.Time) (int64, error) {
-	return s.exec(ctx, s.rebind("DELETE FROM email_logs WHERE created_at < ?"), query.Time(before))
 }
 
 func (s *S) userBy(ctx context.Context, statement string, args ...any) (api.User, error) {

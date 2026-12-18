@@ -86,7 +86,7 @@ export function AgentControls(props: AgentControlsProps) {
           }
           onValueChange={props.onModelChange}
           aria-label={t('agent.control.model')}
-          className="h-8 min-w-0 flex-1 bg-transparent px-1.5"
+          className="h-8! min-w-0! max-w-52! flex-1! border-0! bg-transparent! px-1.5!"
         />
       ) : null}
 
@@ -99,7 +99,8 @@ export function AgentControls(props: AgentControlsProps) {
           }))}
           onValueChange={props.onReasoningChange}
           aria-label={t('agent.control.reasoning')}
-          className="h-8 w-auto min-w-16 shrink-0 gap-1 bg-transparent px-1.5 text-caption text-muted hover:bg-control-surface-hover hover:text-fg [&>svg]:size-3"
+          // 新项目裁决：推理强度固定为下拉选项（对齐老 `.agent-thinking-trigger` 的 28px 胶囊外观，不搬滑杆）。
+          className="h-7! w-auto! min-w-0! shrink-0! gap-1! whitespace-nowrap rounded-full! border-0! bg-control-surface! px-2! text-label! text-muted! hover:bg-control-surface-hover! hover:text-fg! [&>svg]:size-3!"
         />
       ) : null}
 
@@ -111,7 +112,7 @@ export function AgentControls(props: AgentControlsProps) {
               type="button"
               aria-label={`${t('agent.control.permission')}：${t(permissionActive.labelKey as MessageKey)}`}
               title={`${t('agent.control.permission')}：${t(permissionActive.labelKey as MessageKey)}`}
-              className="grid size-8 shrink-0 place-items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/25"
+              className="grid size-8 shrink-0 place-items-center rounded-md border-0 bg-transparent p-0 text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/25"
             >
               <PermissionIcon className={`size-3.5 ${PERMISSION_TONE_CLASS[permissionActive.value]}`} />
             </button>

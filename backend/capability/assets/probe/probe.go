@@ -36,26 +36,27 @@ type rows interface {
 	UpdateResourceProbe(ctx context.Context, r api.Resource) error
 }
 
-// local is the narrow bounded blob-read port of the backfill (satisfied by
-// api.Local). The backfill only ever reads a bounded head, never a whole object.
-type local interface {
-	ReadHead(ctx context.Context, path string, limit int64) ([]byte, error)
+// objects is the narrow bounded blob-read port of the backfill (satisfied by
+// api.Objects). The backfill only ever reads a bounded head, never a whole
+// object; the read goes to the final-object backend, not the local staging disk.
+type objects interface {
+	ReadHead(ctx context.Context, key string, limit int64) ([]byte, error)
 }
 
 // Deps is the subpackage's complete dependency statement.
 type Deps struct {
-	Lease  leases
-	Rows   rows
-	Local  local
-	Now    func() time.Time
-	Limits Limits
+	Lease   leases
+	Rows    rows
+	Objects objects
+	Now     func() time.Time
+	Limits  Limits
 }
 
 // T is the probe facade. Its fields are frozen at construction.
 type T struct {
 	lease           leases
 	rows            rows
-	local           local
+	objects         objects
 	now             func() time.Time
 	limits          internal.Limits
 	remoteHeadBytes int64
@@ -88,8 +89,8 @@ func New(deps Deps) (*T, error) {
 	if deps.Rows == nil {
 		return nil, fmt.Errorf("%w: probe needs a Rows port", api.ErrInvalidInput)
 	}
-	if deps.Local == nil {
-		return nil, fmt.Errorf("%w: probe needs a Local port", api.ErrInvalidInput)
+	if deps.Objects == nil {
+		return nil, fmt.Errorf("%w: probe needs an Objects port", api.ErrInvalidInput)
 	}
 	if deps.Now == nil {
 		return nil, fmt.Errorf("%w: probe needs Now", api.ErrInvalidInput)
@@ -120,7 +121,7 @@ func New(deps Deps) (*T, error) {
 	if videoRead <= 0 {
 		videoRead = 128 << 20
 	}
-	return &T{lease: deps.Lease, rows: deps.Rows, local: deps.Local, now: deps.Now, limits: limits,
+	return &T{lease: deps.Lease, rows: deps.Rows, objects: deps.Objects, now: deps.Now, limits: limits,
 		remoteHeadBytes: remoteHead, videoReadBytes: videoRead}, nil
 }
 
@@ -195,7 +196,7 @@ func (t *T) probeRow(ctx context.Context, resource api.Resource) (bool, error) {
 	case resource.StorageLocation == storageLocationObjectStorage:
 		limit = t.remoteHeadBytes
 	}
-	data, err := t.local.ReadHead(ctx, resource.ObjectKey, limit)
+	data, err := t.objects.ReadHead(ctx, resource.ObjectKey, limit)
 	if err != nil {
 		return false, nil
 	}

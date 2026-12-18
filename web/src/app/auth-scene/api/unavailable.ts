@@ -25,6 +25,7 @@ export function createUnavailableAuthPorts(): AuthPorts {
   return {
     loadSettings: async () => defaultUnavailableSettings(),
     login: async () => ({ ok: false, failure: { kind: 'unavailable' } }),
+    register: async () => ({ ok: false, failure: { kind: 'unavailable' } }),
     startVerification: async () => ({ ok: false, failure: { kind: 'unavailable' } }),
     requestRecovery: async () => ({ ok: false, failure: { kind: 'unavailable' } }),
     resetPassword: async () => ({ ok: false, failure: { kind: 'unavailable' } }),

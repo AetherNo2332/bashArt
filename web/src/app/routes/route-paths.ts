@@ -16,6 +16,7 @@ export type FeatureKey =
   | 'ecommerce'
   | 'shortplay'
   | 'account'
+  | 'affiliate'
   | 'admin'
   | 'agent'
   | 'auth'
@@ -33,7 +34,7 @@ const EXACT: Readonly<Record<string, FeatureKey>> = {
   '/skills': 'skills',
   '/plugins': 'skills',
   '/settings': 'account',
-  '/referral': 'account',
+  '/referral': 'affiliate',
   '/projects': 'drama',
   '/shortplays': 'shortplay',
   '/ecommerce': 'ecommerce',

@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -90,7 +91,10 @@ func run() error {
 		return err
 	}
 
-	objects, err := infra.NewLocalStore(valueOr(os.Getenv("BASHART_STORAGE_LOCAL_ROOT"), "./data/objects"), intEnv("BASHART_STORAGE_FREE_BUDGET_BYTES"))
+	// Storage pairs the final-object backend (local volume by default, or an
+	// S3-compatible endpoint when BASHART_STORAGE_DRIVER=s3) with the local
+	// staging volume used by the offload fallback and probing.
+	storage, err := infra.NewStorage(cfg.Storage, valueOr(os.Getenv("BASHART_STORAGE_LOCAL_ROOT"), "./data/objects"), intEnv("BASHART_STORAGE_FREE_BUDGET_BYTES"))
 	if err != nil {
 		return err
 	}
@@ -113,6 +117,12 @@ func run() error {
 		log.Printf("server: WARNING %s", providerWarning)
 	}
 
+	// Capability/mail's Sender port is the *infra.SMTPMailer; a disabled SMTP
+	// block leaves the interface nil so mail fails closed without a log row.
+	mailDeps := assembly.MailDeps{}
+	if mailSender != nil {
+		mailDeps.Sender = mailSender
+	}
 	platformDeps := assembly.PlatformDeps{
 		Workbench: assembly.WorkbenchDeps{
 			Slice1: assembly.Slice1Deps{
@@ -122,8 +132,8 @@ func run() error {
 				Now:        time.Now,
 				NewID:      randomID,
 				Assets: assembly.AssetsDeps{
-					Objects: objects,
-					Local:   objects,
+					Objects: storage.Objects,
+					Local:   storage.Local,
 					SealKey: descriptorKey(),
 				},
 				Identity: assembly.IdentityDeps{
@@ -132,8 +142,8 @@ func run() error {
 					GrantKeys:         grantKeys("BASHART_GRANT_KEYS"),
 					AcceptedGrantKeys: grantKeys("BASHART_ACCEPTED_GRANT_KEYS"),
 					Outbound:          outboundClient,
-					MailSender:        mailSender,
 				},
+				Mail: mailDeps,
 				Billing: assembly.BillingDeps{
 					Provider: cfg.BillingProvider,
 					// Billing clocks come from BASHART_BILLING_*; the resolver still
@@ -306,18 +316,31 @@ func randomID() (string, error) {
 	return generator.UUIDv7()
 }
 
-// newMailSender turns the SMTP configuration into the IdentityDeps.MailSender
-// port. An unconfigured block yields (nil, nil): identity then keeps its
-// fail-closed 503 path. A configured block yields the adapter's Send method.
-func newMailSender(cfg infra.SMTPConfig) (func(ctx context.Context, to, subject, body string) error, error) {
-	mailer, err := infra.NewSMTPMailer(cfg)
-	if err != nil {
-		return nil, err
+// agentWorkerAuthenticator verifies the internal worker bearer token without
+// logging it. The token is deployment configuration and never has a default;
+// when absent every authentication attempt fails closed.
+func agentWorkerAuthenticator(lookup func(string) string) func(context.Context, string) (string, error) {
+	token := strings.TrimSpace(lookup("BASHART_AGENT_WORKER_TOKEN"))
+	workerID := strings.TrimSpace(lookup("BASHART_AGENT_WORKER_ID"))
+	if workerID == "" {
+		workerID = "pi-worker-1"
 	}
-	if mailer == nil {
-		return nil, nil
+	return func(_ context.Context, presented string) (string, error) {
+		if token == "" || presented == "" ||
+			subtle.ConstantTimeCompare([]byte(strings.TrimSpace(presented)), []byte(token)) != 1 {
+			return "", fmt.Errorf("%w: worker authentication failed", errors.New("unauthorized"))
+		}
+		return workerID, nil
 	}
-	return mailer.Send, nil
+}
+
+// newMailSender turns the SMTP configuration into the process mail transport
+// (capability/mail's Sender port). An unconfigured block yields (nil, nil):
+// mail then keeps its fail-closed 503 path and writes no delivery-log row. A
+// configured block yields the concrete mailer; package main never names the
+// capability interface.
+func newMailSender(cfg infra.SMTPConfig) (*infra.SMTPMailer, error) {
+	return infra.NewSMTPMailer(cfg)
 }
 
 // applyMigrations is the boot-time schema step: every pending embedded

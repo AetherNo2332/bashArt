@@ -26,7 +26,7 @@ func TestPlatform_CanvasSubmitAndWritebackSQLite(t *testing.T) {
 	// A minimal image capability profile: text_to_image with the options the
 	// canvas image node always emits (count + ratio), fixed price.
 	channel, err := g.graph.ChannelAdmin.CreateChannel(g.ctx, adminID, channeladminapi.ChannelWrite{
-		Name: "Canvas Image Upstream", BaseURL: "http://127.0.0.1:1", APIKey: "test-key", Enabled: true,
+		Name: "Canvas Image Upstream", BaseURL: "https://upstream.example.com", APIKey: "test-key", Enabled: true,
 		ModelsJSON: "[]", RetiredModelsJSON: "[]",
 	})
 	if err != nil {

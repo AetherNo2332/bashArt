@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { buildVisibilityPalette, checkVisibility, contrastRatio, MIN_CONTRAST } from './visibility-guard.mjs'
+import {
+  buildVisibilityPalette,
+  checkBaseCascade,
+  checkVisibility,
+  contrastRatio,
+  MIN_CONTRAST,
+} from './visibility-guard.mjs'
 
 const styles = `
 :root { --bc-bg: #ffffff; --bc-fg: #111827; --bc-muted: #4b5563; --bc-faint: #9ca3af; --bc-panel: #f0f1f3; }
@@ -105,5 +111,29 @@ describe('visibility-guard', () => {
       palette,
     )
     expect(dynamic).toEqual([])
+  })
+
+  test('G38：未分层的 button 重置 color: inherit 即红（会压过 text-* 工具类）；移入 @layer base 即绿', () => {
+    const red = checkBaseCascade(`button, input, textarea, select { font: inherit; color: inherit; }`)
+    expect(red.some((p) => p.rule === 'G38')).toBe(true)
+    expect(red[0]?.message).toContain('@layer base')
+
+    const wildcard = checkBaseCascade(`*:focus-visible { outline: 2px solid var(--bc-focus); }`)
+    expect(wildcard.some((p) => p.rule === 'G38')).toBe(true)
+
+    const green = checkBaseCascade(
+      `@layer base {\n  button, input, textarea, select { font: inherit; color: inherit; }\n  *:focus-visible { outline: 2px solid var(--bc-focus); }\n}`,
+    )
+    expect(green).toEqual([])
+
+    // 非元素自定义类与 @utility 不误伤。
+    const scoped = checkBaseCascade(
+      `.canvas-node { color: var(--bc-fg); }\n@utility surface-glass { background: var(--bc-glass); }`,
+    )
+    expect(scoped).toEqual([])
+
+    // @media 内未分层的元素规则仍要拦。
+    const nested = checkBaseCascade(`@media (prefers-reduced-motion: reduce) {\n  button { color: red; }\n}`)
+    expect(nested.some((p) => p.rule === 'G38')).toBe(true)
   })
 })

@@ -1,5 +1,5 @@
 // Package http is the HTTP surface of the billing capability. It projects
-// api.Wallet, api.OrderManager and api.Pay onto wire JSON and maps classified
+// api.Wallet and api.OrderManager onto wire JSON and maps classified
 // errors onto statuses; it owns no business rule of its own.
 package http
 
@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -21,14 +22,15 @@ import (
 
 const (
 	maxRequestBody = 1 << 20
-	maxNotifyBody  = 1 << 20
 )
 
 // Deps is the surface's complete dependency statement.
 type Deps struct {
 	Wallet api.Wallet
 	Orders api.OrderManager
-	Pay    api.Pay
+	// Admin is the administrator read contract (cross-user ledger, redeem
+	// batches, single codes). It is required: a nil port fails closed in New.
+	Admin api.AdminRead
 	// UserID resolves the authenticated caller from the request (session
 	// cookie or bearer token). It is required: a nil port fails closed in New.
 	UserID func(*http.Request) (string, bool)
@@ -42,15 +44,18 @@ type Deps struct {
 type Handler struct {
 	wallet     api.Wallet
 	orders     api.OrderManager
-	pay        api.Pay
+	admin      api.AdminRead
 	userID     func(*http.Request) (string, bool)
 	adminActor func(*http.Request) (string, error)
 }
 
 // New validates the ports.
 func New(deps Deps) (*Handler, error) {
-	if deps.Wallet == nil || deps.Orders == nil || deps.Pay == nil {
-		return nil, errors.New("billing/http: Deps.Wallet, Deps.Orders and Deps.Pay are required")
+	if deps.Wallet == nil || deps.Orders == nil {
+		return nil, errors.New("billing/http: Deps.Wallet and Deps.Orders are required")
+	}
+	if deps.Admin == nil {
+		return nil, errors.New("billing/http: Deps.Admin is required")
 	}
 	if deps.UserID == nil {
 		return nil, errors.New("billing/http: Deps.UserID is required")
@@ -61,7 +66,7 @@ func New(deps Deps) (*Handler, error) {
 	return &Handler{
 		wallet:     deps.Wallet,
 		orders:     deps.Orders,
-		pay:        deps.Pay,
+		admin:      deps.Admin,
 		userID:     deps.UserID,
 		adminActor: deps.AdminActor,
 	}, nil
@@ -78,19 +83,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.redeem(w, r)
 	case "/billing/admin/grant":
 		h.adminGrant(w, r)
+	case "/billing/admin/ledger":
+		h.adminLedger(w, r)
 	case "/billing/admin/redeem-batches":
 		h.adminRedeemBatches(w, r)
-	case "/billing/referral/bind":
-		h.bindReferral(w, r)
 	case "/billing/orders":
 		h.order(w, r)
-	case "/billing/pay/notify":
-		h.notify(w, r)
-	case "/billing/recon/export":
-		h.export(w, r)
 	default:
 		if strings.HasPrefix(r.URL.Path, "/billing/orders/") {
 			h.orderByID(w, r)
+			return
+		}
+		if batchID, ok := redeemBatchCodesPath(r.URL.Path); ok {
+			h.adminRedeemBatchCodes(w, r, batchID)
 			return
 		}
 		writeError(w, http.StatusNotFound, "billing.route", "unknown billing route")
@@ -193,56 +198,122 @@ type redeemBatchRequest struct {
 	Note         string `json:"note"`
 }
 
-// adminRedeemBatches generates one batch of redeem codes for an administrator.
+// adminRedeemBatches serves the administrator redeem batch collection:
+// GET lists the batches (status derived from redeemed counts), POST generates
+// one new batch. The actor is always the live administrator session.
 func (h *Handler) adminRedeemBatches(w http.ResponseWriter, r *http.Request) {
 	actor, ok := h.requireAdmin(w, r)
 	if !ok {
 		return
 	}
-	if r.Method != http.MethodPost {
-		methodNotAllowed(w, "POST")
+	switch r.Method {
+	case http.MethodGet:
+		params := r.URL.Query()
+		page, pageSize, err := pageParams(params)
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		result, err := h.admin.ListRedeemBatches(r.Context(), api.RedeemBatchQuery{
+			Status:   params.Get("status"),
+			Page:     page,
+			PageSize: pageSize,
+		})
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		// Encode through a pointer so the value-receiver big.Int fields use
+		// their pointer MarshalText implementation.
+		writeJSON(w, http.StatusOK, &result)
+	case http.MethodPost:
+		var body redeemBatchRequest
+		if !decode(w, r, &body) {
+			return
+		}
+		batch, err := h.wallet.CreateRedeemBatch(r.Context(), actor, amountOf(body.Microcredits), body.Count, body.Note)
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"batch": &batch})
+	default:
+		methodNotAllowed(w, "GET, POST")
+	}
+}
+
+// adminLedger pages the cross-user ledger for a live administrator.
+func (h *Handler) adminLedger(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
 		return
 	}
-	var body redeemBatchRequest
-	if !decode(w, r, &body) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
 		return
 	}
-	batch, err := h.wallet.CreateRedeemBatch(r.Context(), actor, amountOf(body.Microcredits), body.Count, body.Note)
+	params := r.URL.Query()
+	page, pageSize, err := pageParams(params)
 	if err != nil {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"batch": &batch})
-}
-
-// referralBindRequest is the wire shape of a referral binding.
-type referralBindRequest struct {
-	Code string `json:"code"`
-}
-
-// bindReferral binds the authenticated caller to a referral code. The referred
-// user is always the caller, never a body field; self-bind and a conflicting
-// rebind are classified refusals from the capability.
-func (h *Handler) bindReferral(w http.ResponseWriter, r *http.Request) {
-	caller, ok := h.caller(r)
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "billing.unauthenticated", "authentication is required")
-		return
-	}
-	if r.Method != http.MethodPost {
-		methodNotAllowed(w, "POST")
-		return
-	}
-	var body referralBindRequest
-	if !decode(w, r, &body) {
-		return
-	}
-	referrer, err := h.wallet.BindReferral(r.Context(), body.Code, caller)
+	result, err := h.admin.AdminLedger(r.Context(), api.LedgerQuery{
+		UserID:    params.Get("user_id"),
+		EntryType: params.Get("entry_type"),
+		From:      params.Get("from"),
+		To:        params.Get("to"),
+		Page:      page,
+		PageSize:  pageSize,
+	})
 	if err != nil {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"referrer_user_id": referrer})
+	writeJSON(w, http.StatusOK, &result)
+}
+
+// adminRedeemBatchCodes pages the codes of one redeem batch for a live
+// administrator.
+func (h *Handler) adminRedeemBatchCodes(w http.ResponseWriter, r *http.Request, batchID string) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	params := r.URL.Query()
+	page, pageSize, err := pageParams(params)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	result, err := h.admin.ListRedeemCodes(r.Context(), batchID, api.RedeemCodeQuery{
+		Status:   params.Get("status"),
+		Page:     page,
+		PageSize: pageSize,
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, &result)
+}
+
+// redeemBatchCodesPath extracts {id} from
+// /billing/admin/redeem-batches/{id}/codes. A blank or nested id is not a
+// route.
+func redeemBatchCodesPath(path string) (string, bool) {
+	const prefix = "/billing/admin/redeem-batches/"
+	const suffix = "/codes"
+	if !strings.HasPrefix(path, prefix) || !strings.HasSuffix(path, suffix) {
+		return "", false
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(path, prefix), suffix)
+	if id == "" || strings.Contains(id, "/") {
+		return "", false
+	}
+	return id, true
 }
 
 // ledger pages one user's ledger. The caller is always the authenticated
@@ -516,62 +587,6 @@ func (h *Handler) orderByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, &order)
 }
 
-// notify accepts one provider callback. The raw body is forwarded untouched so
-// the gateway adapter can verify the signature over the exact bytes.
-func (h *Handler) notify(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		methodNotAllowed(w, "POST")
-		return
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxNotifyBody+1))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "billing.body", "unreadable request body")
-		return
-	}
-	if len(raw) > maxNotifyBody {
-		writeError(w, http.StatusRequestEntityTooLarge, "billing.body", "notification body is too large")
-		return
-	}
-	order, err := h.pay.HandleNotify(r.Context(), api.Notification{
-		Provider:        r.Header.Get("X-Pay-Provider"),
-		EventID:         r.Header.Get("X-Pay-Event"),
-		Signature:       r.Header.Get("X-Pay-Signature"),
-		ProviderOrderID: r.URL.Query().Get("provider_order_id"),
-		Raw:             raw,
-	})
-	if err != nil {
-		writeClassified(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, &order)
-}
-
-// export streams the reconciliation CSV of one day. It is an administrator
-// read: both an anonymous request and a signed-in non-admin are refused.
-func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.requireAdmin(w, r); !ok {
-		return
-	}
-	if r.Method != http.MethodGet {
-		methodNotAllowed(w, "GET")
-		return
-	}
-	day := r.URL.Query().Get("day")
-	if day == "" {
-		writeError(w, http.StatusBadRequest, "billing.day", "day is required")
-		return
-	}
-	body, err := h.pay.ExportCSV(r.Context(), day)
-	if err != nil {
-		writeClassified(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="reconciliation-`+day+`.csv"`)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
-}
-
 // decode reads one bounded JSON body and rejects trailing content.
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
@@ -608,6 +623,33 @@ func pagination(rawLimit, rawOffset string) (int, int, error) {
 	return limit, offset, nil
 }
 
+// pageParams parses the administrator read page/page_size query parameters. A
+// non-integer value is api.ErrInvalidRequest; range checks belong to the
+// capability's records subpackage.
+func pageParams(params url.Values) (int, int, error) {
+	page, err := queryIntParam(params.Get("page"))
+	if err != nil {
+		return 0, 0, err
+	}
+	pageSize, err := queryIntParam(params.Get("page_size"))
+	if err != nil {
+		return 0, 0, err
+	}
+	return page, pageSize, nil
+}
+
+func queryIntParam(raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, api.ErrInvalidRequest
+	}
+	return parsed, nil
+}
+
 // caller returns the authenticated account for the request. A blank id is
 // never an identity, even when the resolver reports success.
 func (h *Handler) caller(r *http.Request) (string, bool) {
@@ -635,7 +677,7 @@ func (h *Handler) requireAdmin(w http.ResponseWriter, r *http.Request) (string, 
 // writeClassified maps a classified error onto its status code.
 func writeClassified(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, api.ErrInvalidRequest), errors.Is(err, api.ErrSignatureInvalid):
+	case errors.Is(err, api.ErrInvalidRequest):
 		writeError(w, http.StatusBadRequest, errclass.Code(err), "billing request rejected")
 	case errors.Is(err, api.ErrInsufficientCredits):
 		writeError(w, http.StatusPaymentRequired, errclass.Code(err), "insufficient credits")

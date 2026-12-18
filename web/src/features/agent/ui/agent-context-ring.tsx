@@ -78,25 +78,21 @@ export function AgentContextRing({ usage, onOpenTrace }: AgentContextRingProps) 
           aria-label={ariaLabel}
           data-phase={phase}
           data-agent-context-ring
-          className="inline-flex h-8 min-w-16 items-center gap-1.5 rounded-full bg-control-surface py-0.5 pl-[3px] pr-[7px] text-caption text-muted transition-colors duration-[160ms] ease-out hover:bg-control-surface-hover hover:text-fg"
+          className="inline-flex h-[30px] min-w-16 flex-none items-center gap-1.5 rounded-full border-0 bg-control-surface py-0.5 pl-[3px] pr-[7px] text-caption text-muted transition-colors duration-[160ms] ease-out hover:bg-control-surface-hover hover:text-fg data-[state=open]:bg-control-surface-hover data-[state=open]:text-fg @max-[400px]:min-w-8! @max-[400px]:gap-0! @max-[400px]:pr-1!"
         >
           <span
             className={cn(
               'relative block size-[26px] shrink-0 overflow-hidden rounded-full',
               compacting ? 'animate-agent-ring-spin' : '',
+              dimmed ? 'opacity-[0.72]' : '',
             )}
             style={{
               background: `conic-gradient(from -90deg, ${ringVar} ${deg}deg, color-mix(in srgb, var(--bc-fg) 11%, transparent) ${deg}deg)`,
             }}
           >
-            <span
-              className={cn(
-                'absolute inset-[5px] rounded-full bg-raised',
-                dimmed ? 'opacity-70' : '',
-              )}
-            />
+            <span className="absolute inset-[5px] rounded-full bg-raised" />
           </span>
-          <span className="grid min-w-0 text-left leading-none">
+          <span className="@max-[400px]:hidden grid min-w-0 text-left leading-none">
             <span className="text-label font-bold tabular-nums text-fg">
               {percent === null ? '–' : `${percent}%`}
             </span>
@@ -106,9 +102,9 @@ export function AgentContextRing({ usage, onOpenTrace }: AgentContextRingProps) 
           </span>
         </button>
       }
-      className="p-[14px_15px_12px]"
+      className="max-w-[calc(100vw-32px)] p-[14px_15px_12px]"
     >
-      <div className="flex flex-col gap-2 text-ui">
+      <div className="flex flex-col gap-2 text-caption leading-4">
         <span className="block text-label tracking-[0.02em] text-muted">
           {usage.source === 'provider'
             ? t('agent.ring.eyebrow.provider')

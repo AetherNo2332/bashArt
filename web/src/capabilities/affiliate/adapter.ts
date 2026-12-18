@@ -1,0 +1,174 @@
+/**
+ * affiliate 能力包真实 HTTP 适配器。
+ *
+ * 职责边界：
+ * - 调后端 `/affiliate/*` 端点，做 wire DTO ↔ 端口类型、错误分类翻译；
+ * - 不在包内重写后端业务规则：不算佣金、不判归属、不写 policysettings；
+ * - 会话 Cookie 由 HttpOnly 头维持，所有请求 `credentials: 'include'`；
+ * - AbortSignal 原样透传给注入的 fetch 实现，取消语义保留。
+ */
+
+import { HttpError, requestJson, type FetchLike } from '@/foundation/http'
+import type {
+  AffiliateBindRequest,
+  AffiliateBindResult,
+  AffiliateCommissionPage,
+  AffiliateCommissionQuery,
+  AffiliateError,
+  AffiliateErrorCode,
+  AffiliateSettings,
+} from './contracts'
+import type { AffiliateAdminPort, AffiliateBindPort, AffiliateSettingsPort } from './ports'
+
+/** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
+export interface AffiliateAdapterDeps {
+  baseUrl?: string
+  fetchImpl: FetchLike
+}
+
+/** 适配器聚合三条轴端口；app 可按需取其中任一轴注入。 */
+export interface AffiliateAdapter extends AffiliateBindPort, AffiliateSettingsPort, AffiliateAdminPort {}
+
+function joinUrl(baseUrl: string, path: string): string {
+  const base = baseUrl.replace(/\/$/, '')
+  return `${base}${path}`
+}
+
+/** 读取失败响应体的 `{code,message}`；非 JSON 时退化为空 code。 */
+function readErrorBody(status: number, text: string): { code: string; message: string } {
+  if (text.length === 0) return { code: '', message: `HTTP ${status}` }
+  try {
+    const body = JSON.parse(text) as { code?: unknown; message?: unknown }
+    return {
+      code: typeof body.code === 'string' ? body.code : '',
+      message: typeof body.message === 'string' ? body.message : `HTTP ${status}`,
+    }
+  } catch {
+    return { code: '', message: `HTTP ${status}` }
+  }
+}
+
+/** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
+function classify(code: string, status: number, message: string): AffiliateError {
+  let kind: AffiliateErrorCode
+  switch (code) {
+    case 'affiliate.invalid':
+      kind = 'invalid'
+      break
+    case 'affiliate.unauthenticated':
+      kind = 'unauthenticated'
+      break
+    case 'affiliate.forbidden':
+      kind = 'forbidden'
+      break
+    case 'affiliate.not_found':
+      kind = 'not_found'
+      break
+    case 'affiliate.unavailable':
+      kind = 'unavailable'
+      break
+    case 'affiliate.route':
+      kind = 'route'
+      break
+    case 'affiliate.method':
+      kind = 'method'
+      break
+    default:
+      switch (status) {
+        case 400:
+          kind = 'invalid'
+          break
+        case 401:
+          kind = 'unauthenticated'
+          break
+        case 403:
+          kind = 'forbidden'
+          break
+        case 404:
+          kind = 'route'
+          break
+        case 405:
+          kind = 'method'
+          break
+        case 503:
+          kind = 'unavailable'
+          break
+        default:
+          kind = 'unknown'
+      }
+  }
+  return { kind, status, code, message }
+}
+
+function isAffiliateError(err: unknown): err is AffiliateError {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    typeof (err as AffiliateError).kind === 'string' &&
+    typeof (err as AffiliateError).status === 'number' &&
+    typeof (err as AffiliateError).code === 'string'
+  )
+}
+
+function normalize(err: unknown): AffiliateError {
+  if (isAffiliateError(err)) return err
+  if (err instanceof HttpError) {
+    return classify(err.code ?? '', err.status, err.message)
+  }
+  if (err instanceof Error && err.name === 'AbortError') {
+    return { kind: 'aborted', status: 0, code: '', message: err.message }
+  }
+  const message = err instanceof Error ? err.message : String(err)
+  return { kind: 'network', status: 0, code: '', message }
+}
+
+export function createAffiliateAdapter(deps: AffiliateAdapterDeps): AffiliateAdapter {
+  const fetchImpl = deps.fetchImpl
+  const baseUrl = deps.baseUrl ?? ''
+
+  async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return requestJson<T>(
+      joinUrl(baseUrl, path),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+  }
+
+  async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+    return requestJson<T>(
+      joinUrl(baseUrl, path),
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(body),
+        signal,
+      },
+      fetchImpl,
+    )
+  }
+
+  const adapter: AffiliateAdapter = {
+    bind: (req: AffiliateBindRequest, signal) =>
+      postJson<AffiliateBindResult>('/affiliate/bind', req, signal),
+    settings: (signal) => getJson<AffiliateSettings>('/affiliate/settings', signal),
+    commissions: (query: AffiliateCommissionQuery = {}, signal) => {
+      const params = new URLSearchParams()
+      if (query.page !== undefined) params.set('page', String(query.page))
+      if (query.page_size !== undefined) params.set('page_size', String(query.page_size))
+      const suffix = params.size > 0 ? `?${params.toString()}` : ''
+      return getJson<AffiliateCommissionPage>(`/affiliate/admin/commissions${suffix}`, signal)
+    },
+  }
+
+  const run = <T>(fn: () => Promise<T>): Promise<T> =>
+    fn().catch((err) => {
+      throw normalize(err)
+    })
+
+  return {
+    bind: (req, signal) => run(() => adapter.bind(req, signal)),
+    settings: (signal) => run(() => adapter.settings(signal)),
+    commissions: (query, signal) => run(() => adapter.commissions(query, signal)),
+  }
+}

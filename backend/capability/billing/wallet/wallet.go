@@ -75,6 +75,13 @@ func New(deps Deps) (*T, error) {
 	return &T{ledger: deps.Ledger, shop: deps.Shop, now: deps.Now, newID: deps.NewID}, nil
 }
 
+// ResolveEntryFilter exposes the wallet's single ledger filter vocabulary to
+// the sibling records read through the facade edge: the administrator ledger
+// resolves its entry_type with this exact rule instead of a second list.
+func ResolveEntryFilter(entryType string) []string {
+	return internal.ResolveFilter(entryType)
+}
+
 // Account returns one balance snapshot.
 func (t *T) Account(ctx context.Context, userID string) (api.Account, error) {
 	if err := internal.ValidateUserID(userID); err != nil {
@@ -113,6 +120,37 @@ func (t *T) Ledger(ctx context.Context, userID, entryType string, limit, offset 
 		}
 	}
 	return entries, total, nil
+}
+
+// CreditCommission credits one affiliate commission into the ledger under the
+// referral_commission entry type. It is the billing public contract used by
+// capability/affiliate: the ledger landing point stays here, the reference key
+// makes a replay a no-op (Applied=false).
+func (t *T) CreditCommission(ctx context.Context, req api.CommissionCreditRequest) (api.CommissionCreditResult, error) {
+	if err := internal.ValidateCommissionCredit(req); err != nil {
+		return api.CommissionCreditResult{}, err
+	}
+	now := req.CreatedAt
+	if now.IsZero() {
+		now = t.now().UTC()
+	}
+	entry := api.LedgerEntry{
+		ID:           req.EntryID,
+		UserID:       req.UserID,
+		EntryType:    internal.EntryTypeReferralCommission,
+		ReferenceKey: req.ReferenceKey,
+		OrderID:      req.OrderID,
+		ActorUserID:  req.ActorUserID,
+		Memo:         req.Memo,
+		CreatedAt:    now.UTC(),
+	}
+	entry.AmountMicrocredits = req.AmountMicrocredits
+	zero := big.Int{}
+	_, applied, err := t.ledger.Apply(ctx, entry, req.AmountMicrocredits, zero)
+	if err != nil {
+		return api.CommissionCreditResult{}, internal.StoreError(err)
+	}
+	return api.CommissionCreditResult{Applied: applied}, nil
 }
 
 // Apply runs the wallet's single write path: redeem a code, grant credits or
@@ -244,6 +282,7 @@ func (t *T) batch(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 		ID:           batchID,
 		CreatedBy:    cmd.ActorUserID,
 		Count:        cmd.Count,
+		Status:       api.RedeemBatchActive,
 		Microcredits: cmd.Microcredits,
 		Note:         cmd.Note,
 		CreatedAt:    t.now().UTC(),

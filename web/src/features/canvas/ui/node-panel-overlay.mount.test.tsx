@@ -39,11 +39,11 @@ const NODE_TOP = 80
 
 const node = {
   id: 'n1',
-  type: 'text' as const,
-  rawType: 'text',
+  type: 'image' as const,
+  rawType: 'image',
   scopeId: null,
   version: 1,
-  fields: { content: 'hello', x: 40, y: 60, width: NODE_WIDTH, height: NODE_HEIGHT },
+  fields: { prompt: 'hello', x: 40, y: 60, width: NODE_WIDTH, height: NODE_HEIGHT },
   settings: {},
   runtime: {},
   slots: {},
@@ -81,7 +81,7 @@ async function mountPanel(props: { scale: number; viewportWidth: number }) {
     await act(async () => {
       root.render(
         createElement(NodePanelOverlay, {
-          nodeId: 'n1',
+          node,
           anchor: anchorFor(next.scale),
           viewportSize: { width: next.viewportWidth, height: 900 },
           onClose: () => {},

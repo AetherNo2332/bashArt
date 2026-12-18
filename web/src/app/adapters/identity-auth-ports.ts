@@ -1,10 +1,12 @@
 import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
+import { normalizeReferralCode } from '@/capabilities/affiliate'
 import type {
   AuthFailure,
   AuthPorts,
   AuthSession,
   LoginInput,
   LoginOutcome,
+  RegisterInput,
   ResetPasswordOutcome,
   VerificationOutcome,
 } from '@/app/auth-scene'
@@ -17,13 +19,13 @@ import type {
  * 后端缺口（不伪造，登记于 FE713 台账）：
  * - 公开登录配置快照 `AuthSettings` 无对应端点，`loadSettings` 暂由 fallback 提供；
  * - 共享画布只读摘要无对应端点，`loadSharedCanvas` 暂由 fallback 提供；
- * - auth-scene 登录表单当前把「注册」也经 `login` 提交，未单独声明 `register` 端口；
- *   身份能力的 `/identity/register` 已就绪，待 auth-scene 端口整形后接上（FE713-04）。
+ * - `register` 已接身份能力 `/identity/register`，并携带小写归一后的 `referral_code`
+ *   （推广码归一化单一真源在 `capabilities/affiliate`）。
  */
 
 export type IdentityAuthCapability = Pick<
   IdentityAdapter,
-  'login' | 'loginWithCode' | 'getProfile' | 'requestCode' | 'resetPassword'
+  'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword'
 >
 
 type AuthAction = 'login' | 'verification' | 'recovery' | 'reset'
@@ -112,6 +114,23 @@ export function createAuthCapabilityPorts(
     }
   }
 
+  async function register(input: RegisterInput): Promise<LoginOutcome> {
+    try {
+      const session = await identity.register({
+        username: input.account,
+        email: input.email,
+        password: input.password,
+        display_name: input.account,
+        email_code: input.emailCode ?? '',
+        accepted_terms: input.agreementAccepted,
+        referral_code: normalizeReferralCode(input.referralCode ?? ''),
+      })
+      return { ok: true, session: await resolveSession(session.user_id, input.account) }
+    } catch (error) {
+      return { ok: false, failure: mapFailure(error, 'login') }
+    }
+  }
+
   async function startVerification(
     target: { channel: 'sms' | 'email'; account: string },
   ): Promise<VerificationOutcome> {
@@ -163,6 +182,7 @@ export function createAuthCapabilityPorts(
   return {
     loadSettings: () => fallback.loadSettings(),
     login,
+    register,
     startVerification,
     requestRecovery,
     resetPassword,

@@ -2,10 +2,10 @@
 // every write path of the capability and speaks the neutral foundation/tx DB
 // port, so the SQL logic is testable without a live database. Concurrency
 // safety comes from the schema's unique indexes (reference_key,
-// (user_id, idempotency_key), redeem_codes.code,
-// referral_bindings.referred_user_id), from the Postgres row locks the two
-// read-then-conditional-write paths take, and from row arithmetic inside one
-// transaction — never from a process mutex.
+// (user_id, idempotency_key), redeem_codes.code), from the Postgres row locks
+// the two read-then-conditional-write paths take, and from row arithmetic
+// inside one transaction — never from a process mutex. Affiliate tables live in
+// capability/affiliate/store.
 //
 // Dialect text rules live in foundation/sqltext; store-specific dialect rules
 // live in store/internal/query and are asserted for both dialects, and
@@ -19,8 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"sort"
-	"strings"
 	"time"
 
 	"bashart/backend/capability/billing/api"
@@ -56,9 +54,9 @@ type Deps struct {
 	Location *time.Location
 }
 
-// S is the billing store. It implements the ledger, order, patrol, shop, payment
-// and referral ports; the backoff KV and the payment gateway are external
-// adapters injected by assembly/.
+// S is the billing store. It implements the ledger, order, patrol, shop and
+// payment ports; the backoff KV and the payment gateway are external adapters
+// injected by assembly/.
 type S struct {
 	db       tx.DB
 	dialect  Dialect
@@ -312,25 +310,9 @@ func (s *S) Entries(ctx context.Context, userID string, entryTypes []string, lim
 	defer rows.Close()
 	var out []api.LedgerEntry
 	for rows.Next() {
-		var (
-			entry                    api.LedgerEntry
-			amount, available, res   int64
-			availableDelta, resDelta int64
-			created                  string
-		)
-		if err := rows.Scan(&entry.ID, &entry.UserID, &entry.EntryType, &amount, &available, &res,
-			&entry.ReferenceKey, &entry.OrderID, &entry.ActorUserID, &entry.Memo, &created,
-			&availableDelta, &resDelta); err != nil {
-			return nil, 0, err
-		}
-		entry.AmountMicrocredits = query.FromInt64(amount)
-		entry.AvailableAfterMicrocredits = query.FromInt64(available)
-		entry.ReservedAfterMicrocredits = query.FromInt64(res)
-		entry.AvailableDeltaMicrocredits = query.FromInt64(availableDelta)
-		entry.ReservedDeltaMicrocredits = query.FromInt64(resDelta)
-		entry.CreatedAt, err = query.ParseTime(created)
-		if err != nil {
-			return nil, 0, err
+		entry, scanErr := scanLedgerEntryRow(rows)
+		if scanErr != nil {
+			return nil, 0, scanErr
 		}
 		out = append(out, entry)
 	}
@@ -679,68 +661,6 @@ func (s *S) ScanCreatedBefore(ctx context.Context, statuses []string, beforeCrea
 	return out, rows.Err()
 }
 
-// ActivePayments counts the in-flight top-ups of one user.
-func (s *S) ActivePayments(ctx context.Context, userID string) (int64, error) {
-	return s.count(ctx, s.sql("SELECT COUNT(*) FROM payment_orders WHERE user_id = ? AND status = ?"), []any{userID, "pending"})
-}
-
-// RecordReconciliation stores one run and its item rows. The day is the run
-// key: a repeated reconciliation of the same day deletes that day's old item
-// rows and upserts the run header in one transaction, so the unique day index
-// is never a collision and the stored report is always the latest one.
-func (s *S) RecordReconciliation(ctx context.Context, report api.ReconcileReport) error {
-	// One clock read for the whole run: the header and every item share the
-	// instant the run was recorded, and a test can pin it.
-	at := s.stamp()
-	return s.db.Atomic(ctx, func(tx tx.Tx) error {
-		if err := s.lockReconciliationDay(ctx, tx, report.Day); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, s.sql(deleteReconciliationItemsSQL), report.Day); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, s.sql(upsertReconciliationRunSQL),
-			report.RunID, report.Day, "done", report.Checked, report.Mismatched, at); err != nil {
-			return err
-		}
-		for i, item := range report.Items {
-			parts := strings.SplitN(item, "|", 3)
-			for len(parts) < 3 {
-				parts = append(parts, "")
-			}
-			// The row id is the run id plus its position: two mismatches of the
-			// same kind and the same (empty) order id must not collide.
-			rowID := fmt.Sprintf("%s-%d", report.RunID, i)
-			if _, err := tx.Exec(ctx, s.sql(insertReconciliationItemSQL),
-				rowID, report.RunID, parts[1], parts[0], parts[2], at); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-// lockReconciliationDay serializes concurrent same-day RecordReconciliation
-// transactions on PostgreSQL with a transaction-scoped advisory lock. Without
-// it the DELETE -> upsert -> INSERT sequence of two concurrent runs could
-// interleave: the loser's DELETE would not see the winner's items yet, then
-// the upsert would replace the run id and leave the winner's items orphaned
-// under the old run id. SQLite has a single writer per database, which already
-// serializes these transactions (the transaction is opened by its first write).
-func (s *S) lockReconciliationDay(ctx context.Context, tx tx.Tx, day string) error {
-	if s.dialect != Postgres {
-		return nil
-	}
-	rows, err := tx.Query(ctx, s.sql(`SELECT pg_advisory_xact_lock(hashtext('bashart:billing:reconciliation:' || ?))`), day)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-	}
-	return rows.Err()
-}
-
 // PublishBatch stores one redeem batch and its codes atomically.
 func (s *S) PublishBatch(ctx context.Context, batch api.RedeemBatch) error {
 	return s.PublishBatchThen(ctx, batch, nil)
@@ -802,384 +722,6 @@ func (s *S) ClaimCode(ctx context.Context, code, userID string, at time.Time) (b
 		return big.Int{}, err
 	}
 	return query.FromInt64(amount), rows.Err()
-}
-
-// Product reads one top-up product. A missing row is the zero value: the caller
-// decides on Product.ID == "" that the purchase cannot exist, so echoing the
-// requested id back would make that guard unreachable.
-func (s *S) Product(ctx context.Context, productID string) (api.Product, error) {
-	rows, err := s.db.Query(ctx, s.sql(selectProductSQL), productID)
-	if err != nil {
-		return api.Product{}, err
-	}
-	defer rows.Close()
-	if !rows.Next() {
-		return api.Product{}, rows.Err()
-	}
-	var (
-		product  api.Product
-		credited int64
-		active   bool
-	)
-	if err := rows.Scan(&product.ID, &product.Name, &credited, &product.PriceCents,
-		&product.Currency, &product.Stock, &active,
-		&product.Kind, &product.StorageBytes, &product.StorageDays, &product.PerUserLimit); err != nil {
-		return api.Product{}, err
-	}
-	product.Microcredits = query.FromInt64(credited)
-	product.Active = active
-	return product, rows.Err()
-}
-
-// Create stores one checkout, reserving a stock unit in the same transaction.
-func (s *S) Create(ctx context.Context, order api.PaymentOrder) (api.PaymentOrder, bool, error) {
-	credited, err := query.Money(order.CreditedMicrocredits)
-	if err != nil {
-		return api.PaymentOrder{}, false, err
-	}
-	var (
-		stored  api.PaymentOrder
-		created bool
-	)
-	err = s.db.Atomic(ctx, func(tx tx.Tx) error {
-		// Take the product row lock before the order INSERT. On PostgreSQL
-		// SELECT ... FOR UPDATE serializes two concurrent Create transactions for
-		// the same product; each later statement then sees the other's committed
-		// payment_orders row in its per-user-limit subquery. Without this lock a
-		// READ COMMITTED UPDATE cannot see a concurrent transaction's inserted
-		// order row, so two checkouts could both pass a PerUserLimit of 1.
-		// SQLite has a single writer and s.lock renders no FOR UPDATE there.
-		if err := s.lockProductRow(ctx, tx, order.ProductID); err != nil {
-			return err
-		}
-		affected, err := tx.Exec(ctx, s.sql(insertPaymentOrderSQL),
-			order.ID, order.UserID, order.ProductID, order.Provider, order.AmountCents,
-			order.Currency, order.Status, credited, query.Bool(true, string(s.dialect)),
-			order.IdempotencyKey, query.Time(order.CreatedAt), query.Time(order.UpdatedAt),
-			order.TradeNo, order.PaidCents, order.PayURL,
-		)
-		if err != nil {
-			return err
-		}
-		if affected == 0 {
-			stored, err = s.paymentByIdempotency(ctx, tx, order.UserID, order.IdempotencyKey)
-			created = false
-			return err
-		}
-		left, err := tx.Exec(ctx, s.sql(reserveStockSQL), query.Time(order.UpdatedAt), order.ProductID,
-			order.UserID, order.ProductID, order.ID)
-		if err != nil {
-			return err
-		}
-		if left == 0 {
-			return api.ErrLimitExceeded
-		}
-		order.StockReserved = true
-		stored, created = order, true
-		return nil
-	})
-	if err != nil {
-		return api.PaymentOrder{}, false, err
-	}
-	return stored, created, nil
-}
-
-// lockProductRow is the critical read of Create's per-user limit: on Postgres
-// it locks the target topup_products row for the rest of the transaction, so
-// a competing checkout waits until this transaction commits before its
-// reserveStockSQL COUNT runs.
-func (s *S) lockProductRow(ctx context.Context, tx tx.Tx, productID string) error {
-	rows, err := tx.Query(ctx, s.lock("SELECT id FROM topup_products WHERE id = ?"), productID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-	}
-	return rows.Err()
-}
-
-// Find resolves a provider reference to its payment order.
-func (s *S) Find(ctx context.Context, provider, providerOrderID string) (api.PaymentOrder, error) {
-	rows, err := s.db.Query(ctx, s.sql(selectPaymentOrderSQL+" WHERE provider = ? AND provider_order_id = ?"), provider, providerOrderID)
-	if err != nil {
-		return api.PaymentOrder{}, err
-	}
-	return scanPaymentOrder(rows)
-}
-
-// paymentByIdempotency loads the checkout a replay points at.
-func (s *S) paymentByIdempotency(ctx context.Context, db tx.Tx, userID, key string) (api.PaymentOrder, error) {
-	rows, err := db.Query(ctx, s.sql(selectPaymentOrderSQL+" WHERE user_id = ? AND idempotency_key = ?"), userID, key)
-	if err != nil {
-		return api.PaymentOrder{}, err
-	}
-	return scanPaymentOrder(rows)
-}
-
-// Advance writes one checkout and returns its stock unit when it is released.
-func (s *S) Advance(ctx context.Context, order api.PaymentOrder, expectedStatus string) (api.PaymentOrder, error) {
-	credited, err := query.Money(order.CreditedMicrocredits)
-	if err != nil {
-		return api.PaymentOrder{}, err
-	}
-	var stored api.PaymentOrder
-	err = s.db.Atomic(ctx, func(tx tx.Tx) error {
-		// Lock the payment order row first (payment.go semantics in the old
-		// repository): the stock decision below depends on the row read here,
-		// so two concurrent closures of the same checkout must not both see
-		// "reserved" and both return a unit. SQLite gets the same read without
-		// FOR UPDATE.
-		rows, err := tx.Query(ctx, s.lock(selectPaymentOrderSQL+" WHERE id = ?"), order.ID)
-		if err != nil {
-			return err
-		}
-		previous, err := scanPaymentOrder(rows)
-		if err != nil {
-			return err
-		}
-		if previous.ID == "" {
-			return api.ErrNotFound
-		}
-		affected, err := tx.Exec(ctx, s.sql(updatePaymentOrderSQL),
-			order.Status, order.ProviderOrderID, credited, query.Bool(order.StockReserved, string(s.dialect)),
-			query.Time(order.UpdatedAt), order.TradeNo, order.PaidCents, order.PayURL,
-			order.ID, expectedStatus,
-		)
-		if err != nil {
-			return err
-		}
-		if affected == 0 {
-			return api.ErrIllegalTransition
-		}
-		if previous.StockReserved && !order.StockReserved {
-			if _, err := tx.Exec(ctx, s.sql(releaseStockSQL), query.Time(order.UpdatedAt), previous.ProductID); err != nil {
-				return err
-			}
-		}
-		stored = order
-		return nil
-	})
-	if err != nil {
-		return api.PaymentOrder{}, err
-	}
-	return stored, nil
-}
-
-// CommitPaid writes one checkout from expectedStatus to paid and applies its
-// payment_topup ledger entry in the same transaction. The conditional payment
-// UPDATE runs first: zero rows means another writer already moved the order,
-// and the transaction is rolled back with ErrIllegalTransition before any
-// ledger row is written. A provider trade number that already belongs to
-// another order violates the partial unique index inside this transaction and
-// is classified as ErrInvalidRequest; neither the paid row nor the credit
-// survives that rollback.
-func (s *S) CommitPaid(ctx context.Context, order api.PaymentOrder, expectedStatus string, entry api.LedgerEntry) (api.PaymentOrder, error) {
-	if entry.UserID != order.UserID || entry.OrderID != order.ID {
-		return api.PaymentOrder{}, fmt.Errorf("billing/store: ledger entry %s (%s/%s) does not belong to payment %s of user %s",
-			entry.ID, entry.UserID, entry.OrderID, order.ID, order.UserID)
-	}
-	credited, err := query.Money(order.CreditedMicrocredits)
-	if err != nil {
-		return api.PaymentOrder{}, err
-	}
-	amount, err := query.Money(entry.AmountMicrocredits)
-	if err != nil {
-		return api.PaymentOrder{}, err
-	}
-	available, err := query.Money(entry.AvailableDeltaMicrocredits)
-	if err != nil {
-		return api.PaymentOrder{}, err
-	}
-	reserved, err := query.Money(entry.ReservedDeltaMicrocredits)
-	if err != nil {
-		return api.PaymentOrder{}, err
-	}
-	err = s.db.Atomic(ctx, func(tx tx.Tx) error {
-		affected, execErr := tx.Exec(ctx, s.sql(updatePaymentOrderSQL),
-			order.Status, order.ProviderOrderID, credited, query.Bool(order.StockReserved, string(s.dialect)),
-			query.Time(order.UpdatedAt), order.TradeNo, order.PaidCents, order.PayURL,
-			order.ID, expectedStatus,
-		)
-		if execErr != nil {
-			if sqltext.IsUniqueViolation(execErr) {
-				return fmt.Errorf("%w: payment trade_no %q is already used by another order", api.ErrInvalidRequest, order.TradeNo)
-			}
-			return execErr
-		}
-		if affected == 0 {
-			return api.ErrIllegalTransition
-		}
-		_, applied, applyErr := s.applyEntryTx(ctx, tx, entry, amount, available, reserved)
-		if applyErr != nil {
-			return applyErr
-		}
-		if !applied {
-			return fmt.Errorf("billing/store: ledger reference %q already exists; refusing to commit payment %s", entry.ReferenceKey, order.ID)
-		}
-		return nil
-	})
-	if err != nil {
-		return api.PaymentOrder{}, err
-	}
-	return order, nil
-}
-
-// PaidOn returns the paid orders whose paid update falls on the business-day
-// date (parsed in the configured Location, UTC when none was supplied), oldest
-// first. The reconciliation uses it for the local-to-provider direction: a
-// local paid order the provider settlements do not mention is a mismatch row.
-//
-// The stored timestamp is variable-width RFC3339Nano TEXT (a fractional second
-// is present only when non-zero), so a range comparison on the full value would
-// sort "2026-12-15T00:00:00.5Z" before "2026-12-15T00:00:00Z" and drop the
-// first second of the day. Fixed-width 9-digit UTC bounds for the half-open
-// [local midnight, next local midnight) range keep both SQLite and PostgreSQL
-// exact, including DST transitions.
-func (s *S) PaidOn(ctx context.Context, day string) ([]api.PaymentOrder, error) {
-	day = strings.TrimSpace(day)
-	location := s.location
-	if location == nil {
-		location = time.UTC
-	}
-	parsed, err := time.ParseInLocation("2006-01-02", day, location)
-	if err != nil {
-		return nil, err
-	}
-	const fixedUTC = "2006-01-02T15:04:05.000000000Z"
-	rows, err := s.db.Query(ctx, s.sql(selectPaymentOrderSQL+" WHERE status = ? AND updated_at >= ? AND updated_at < ? ORDER BY created_at ASC, id ASC"),
-		"paid", parsed.UTC().Format(fixedUTC), parsed.AddDate(0, 0, 1).UTC().Format(fixedUTC))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []api.PaymentOrder
-	for rows.Next() {
-		order, err := scanPaymentOrderRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, order)
-	}
-	return out, rows.Err()
-}
-
-// Expired returns pending checkouts created at or before the cutoff, oldest
-// first. The caller closes each one and releases its reserved stock.
-//
-// created_at is variable-width RFC3339Nano TEXT, so the exact "at or before"
-// comparison is evaluated on the parsed time in Go (a same-second fractional
-// value would compare incorrectly against a whole-second cutoff in TEXT). The
-// SQL only applies the fixed-width UTC day prefix as a coarse, index-friendly
-// upper bound; the exact filter and the ordered LIMIT happen afterwards.
-func (s *S) Expired(ctx context.Context, before time.Time, limit int) ([]api.PaymentOrder, error) {
-	if limit <= 0 {
-		limit = 32
-	}
-	rows, err := s.db.Query(ctx, s.sql(selectPaymentOrderSQL+" WHERE status = ? AND substr(created_at, 1, 10) <= ? ORDER BY created_at ASC, id ASC"),
-		"pending", before.UTC().Format("2006-01-02"))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var candidates []api.PaymentOrder
-	for rows.Next() {
-		order, err := scanPaymentOrderRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		if order.CreatedAt.IsZero() || order.CreatedAt.After(before) {
-			continue
-		}
-		candidates = append(candidates, order)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].CreatedAt.Equal(candidates[j].CreatedAt) {
-			return candidates[i].ID < candidates[j].ID
-		}
-		return candidates[i].CreatedAt.Before(candidates[j].CreatedAt)
-	})
-	if len(candidates) > limit {
-		candidates = candidates[:limit]
-	}
-	return candidates, nil
-}
-
-// Lookup resolves a referral code.
-func (s *S) Lookup(ctx context.Context, code string) (string, int64, error) {
-	rows, err := s.db.Query(ctx, s.sql("SELECT user_id, commission_bps FROM referral_profiles WHERE code = ?"), code)
-	if err != nil {
-		return "", 0, err
-	}
-	defer rows.Close()
-	if !rows.Next() {
-		return "", 0, rows.Err()
-	}
-	var (
-		userID string
-		bps    int64
-	)
-	if err := rows.Scan(&userID, &bps); err != nil {
-		return "", 0, err
-	}
-	return userID, bps, rows.Err()
-}
-
-// Bind records one referral binding, idempotent on the referred user.
-func (s *S) Bind(ctx context.Context, code, referredUserID string, at time.Time) (string, bool, error) {
-	referrer, _, err := s.Lookup(ctx, code)
-	if err != nil {
-		return "", false, err
-	}
-	if referrer == "" {
-		return "", false, nil
-	}
-	affected, err := s.db.Exec(ctx, s.sql(insertBindingSQL),
-		referrer+"-"+referredUserID, referrer, referredUserID, query.Time(at))
-	if err != nil {
-		return "", false, err
-	}
-	return referrer, affected > 0, nil
-}
-
-// Binding returns the referrer bound to referredUserID and the referrer's
-// commission basis points. An unbound user is the zero result.
-func (s *S) Binding(ctx context.Context, referredUserID string) (string, int64, error) {
-	rows, err := s.db.Query(ctx, s.sql(selectBindingSQL), referredUserID)
-	if err != nil {
-		return "", 0, err
-	}
-	defer rows.Close()
-	if !rows.Next() {
-		return "", 0, rows.Err()
-	}
-	var (
-		referrer string
-		bps      int64
-	)
-	if err := rows.Scan(&referrer, &bps); err != nil {
-		return "", 0, err
-	}
-	return referrer, bps, rows.Err()
-}
-
-// Record stores one commission row, idempotent on reference_key.
-func (s *S) Record(ctx context.Context, commission api.CommissionRequest) (bool, error) {
-	base, err := query.Money(commission.BaseMicrocredits)
-	if err != nil {
-		return false, err
-	}
-	affected, err := s.db.Exec(ctx, s.sql(insertCommissionSQL),
-		commission.ReferenceKey+"-"+commission.OrderID, commission.ReferrerUserID,
-		commission.ReferredUserID, commission.OrderID, base, commission.ReferenceKey,
-		s.stamp())
-	if err != nil {
-		return false, err
-	}
-	return affected > 0, nil
 }
 
 // scanOrder reads one order from a rows handle.
@@ -1245,46 +787,6 @@ func scanOrderRow(rows Rows) (api.Order, error) {
 	}
 	if order.UpdatedAt, err = query.ParseTime(up); err != nil {
 		return api.Order{}, err
-	}
-	return order, nil
-}
-
-// scanPaymentOrder decodes one payment order row.
-func scanPaymentOrder(rows Rows) (api.PaymentOrder, error) {
-	defer rows.Close()
-	if !rows.Next() {
-		return api.PaymentOrder{}, rows.Err()
-	}
-	order, err := scanPaymentOrderRow(rows)
-	if err != nil {
-		return api.PaymentOrder{}, err
-	}
-	return order, rows.Err()
-}
-
-// scanPaymentOrderRow decodes the payment order column list on an open rows
-// handle, so list queries (PaidOn, Expired) can reuse the same scan.
-func scanPaymentOrderRow(rows Rows) (api.PaymentOrder, error) {
-	var (
-		order         api.PaymentOrder
-		credited      int64
-		stockReserved bool
-		created, up   string
-	)
-	if err := rows.Scan(&order.ID, &order.UserID, &order.ProductID, &order.Provider,
-		&order.ProviderOrderID, &order.AmountCents, &order.Currency, &order.Status,
-		&credited, &stockReserved, &order.IdempotencyKey, &created, &up,
-		&order.TradeNo, &order.PaidCents, &order.PayURL); err != nil {
-		return api.PaymentOrder{}, err
-	}
-	order.CreditedMicrocredits = query.FromInt64(credited)
-	order.StockReserved = stockReserved
-	var err error
-	if order.CreatedAt, err = query.ParseTime(created); err != nil {
-		return api.PaymentOrder{}, err
-	}
-	if order.UpdatedAt, err = query.ParseTime(up); err != nil {
-		return api.PaymentOrder{}, err
 	}
 	return order, nil
 }
@@ -1412,17 +914,6 @@ const (
 	started_at = ?, settled_at = ?, refunded_at = ?, updated_at = ?
 	WHERE id = ? AND status = ?`
 
-	deleteReconciliationItemsSQL = `DELETE FROM payment_reconciliation_items
-	WHERE run_id IN (SELECT id FROM payment_reconciliation_runs WHERE day = ?)`
-
-	upsertReconciliationRunSQL = `INSERT INTO payment_reconciliation_runs (id, day, status, checked, mismatched, created_at)
-	VALUES (?, ?, ?, ?, ?, ?)
-	ON CONFLICT (day) DO UPDATE SET id = excluded.id, status = excluded.status,
-	checked = excluded.checked, mismatched = excluded.mismatched, created_at = excluded.created_at`
-
-	insertReconciliationItemSQL = `INSERT INTO payment_reconciliation_items (id, run_id, payment_order_id, kind, detail, created_at)
-	VALUES (?, ?, ?, ?, ?, ?)`
-
 	insertBatchSQL = `INSERT INTO redeem_batches (id, created_by, code_count, amount_microcredits, note, created_at)
 	VALUES (?, ?, ?, ?, ?, ?)`
 
@@ -1431,42 +922,4 @@ const (
 
 	claimCodeSQL = `UPDATE redeem_codes SET redeemed_by = ?, redeemed_at = ?
 	WHERE code = ? AND redeemed_by = ''`
-
-	selectProductSQL = `SELECT id, name, amount_microcredits, price_cents, currency, stock, active,
-	kind, storage_bytes, storage_days, per_user_limit
-	FROM topup_products WHERE id = ?`
-
-	insertPaymentOrderSQL = `INSERT INTO payment_orders
-	(id, user_id, product_id, provider, amount_cents, currency, status, credited_microcredits,
-	 stock_reserved, idempotency_key, created_at, updated_at, trade_no, paid_cents, pay_url)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`
-
-	selectPaymentOrderSQL = `SELECT id, user_id, product_id, provider, provider_order_id, amount_cents,
-	currency, status, credited_microcredits, stock_reserved, idempotency_key, created_at, updated_at,
-	trade_no, paid_cents, pay_url
-	FROM payment_orders`
-
-	updatePaymentOrderSQL = `UPDATE payment_orders SET status = ?, provider_order_id = ?, credited_microcredits = ?,
-	stock_reserved = ?, updated_at = ?, trade_no = ?, paid_cents = ?, pay_url = ? WHERE id = ? AND status = ?`
-
-	reserveStockSQL = `UPDATE topup_products SET stock = stock - 1, updated_at = ?
-	WHERE id = ? AND active = TRUE AND stock > 0
-	  AND (per_user_limit <= 0 OR (
-	    SELECT COUNT(*) FROM payment_orders
-	    WHERE user_id = ? AND product_id = ? AND status NOT IN ('closed', 'failed') AND id <> ?
-	  ) < per_user_limit)`
-
-	releaseStockSQL = `UPDATE topup_products SET stock = stock + 1, updated_at = ? WHERE id = ?`
-
-	insertBindingSQL = `INSERT INTO referral_bindings (id, referrer_user_id, referred_user_id, created_at)
-	VALUES (?, ?, ?, ?) ON CONFLICT (referred_user_id) DO NOTHING`
-
-	selectBindingSQL = `SELECT b.referrer_user_id, COALESCE(p.commission_bps, 0)
-	FROM referral_bindings b LEFT JOIN referral_profiles p ON p.user_id = b.referrer_user_id
-	WHERE b.referred_user_id = ?`
-
-	insertCommissionSQL = `INSERT INTO referral_commissions
-	(id, referrer_user_id, referred_user_id, order_id, amount_microcredits, reference_key, created_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (reference_key) WHERE reference_key <> '' DO NOTHING`
 )

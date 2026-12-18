@@ -15,7 +15,6 @@ import (
 	"bashart/backend/capability/identity/credentials"
 	"bashart/backend/capability/identity/oauth"
 	"bashart/backend/capability/identity/principal"
-	"bashart/backend/capability/identity/retention"
 	"bashart/backend/capability/identity/scopeauthz"
 	"bashart/backend/capability/identity/session"
 	"bashart/backend/capability/identity/verification"
@@ -77,7 +76,6 @@ type Module struct {
 	scopes     *scopeauthz.T
 	codes      *verification.T
 	federation *oauth.T
-	sweeper    *retention.T
 }
 
 var (
@@ -153,11 +151,6 @@ func New(deps api.Deps) (*Module, error) {
 	}); err != nil {
 		return nil, wiringError(err)
 	}
-	if module.sweeper, err = retention.New(retention.Deps{
-		Ports: retentionPorts{KV: deps.KV, Mail: deps.Mail},
-	}); err != nil {
-		return nil, wiringError(err)
-	}
 	return module, nil
 }
 
@@ -225,15 +218,6 @@ func (m *Module) VerifyTaskGrant(ctx context.Context, raw string, body []byte) (
 	return claims, nil
 }
 
-// Sweep runs the email-log retention job and reports what happened.
-func (m *Module) Sweep(ctx context.Context, now time.Time) (deleted int64, skipped bool, err error) {
-	swept, err := m.sweeper.Sweep(ctx, now)
-	if err != nil {
-		return 0, false, err
-	}
-	return swept.Deleted, swept.Skipped, nil
-}
-
 // Register is the trusted in-process registration entry kept for the
 // composition/bootstrap callers: it creates an account directly without the
 // self-service admission checks. The very first registration wins the
@@ -298,6 +282,17 @@ func (m *Module) Register(ctx context.Context, username, email, password, displa
 // code supplied then is still redeemed so that a bootstrap admin can start with
 // a verified address.
 func (m *Module) RegisterVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool) (api.Session, error) {
+	return m.registerVerified(ctx, username, email, password, displayName, code, acceptedTerms, "")
+}
+
+// RegisterVerifiedWithReferral is RegisterVerified plus the affiliate code the
+// registration carried. The binding is attempted after the account exists and
+// is best-effort: a binding failure never fails or rolls back the registration.
+func (m *Module) RegisterVerifiedWithReferral(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string) (api.Session, error) {
+	return m.registerVerified(ctx, username, email, password, displayName, code, acceptedTerms, referralCode)
+}
+
+func (m *Module) registerVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string) (api.Session, error) {
 	username = strings.TrimSpace(username)
 	email = normalizeEmail(email)
 	if !acceptedTerms {
@@ -360,6 +355,7 @@ func (m *Module) RegisterVerified(ctx context.Context, username, email, password
 			return api.Session{}, writeError(err)
 		}
 		if created {
+			m.bindPromoterBestEffort(ctx, user.ID, referralCode)
 			return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
 		}
 		// Another instance created the first account between the count and the
@@ -387,7 +383,19 @@ func (m *Module) RegisterVerified(ctx context.Context, username, email, password
 	if err := m.deps.Registrar.Create(ctx, user); err != nil {
 		return api.Session{}, writeError(err)
 	}
+	m.bindPromoterBestEffort(ctx, user.ID, referralCode)
 	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+}
+
+// bindPromoterBestEffort forwards the registration affiliate code to the
+// injected narrow port. It never fails the registration: the account already
+// exists, and a failed binding can still be repaired later through the
+// authenticated bind endpoint.
+func (m *Module) bindPromoterBestEffort(ctx context.Context, userID, code string) {
+	if m.deps.PromoterBinder == nil || strings.TrimSpace(code) == "" {
+		return
+	}
+	_ = m.deps.PromoterBinder.BindReferral(ctx, userID, code)
 }
 
 // Login checks a password and issues a session. Every failure is the same
@@ -1007,6 +1015,7 @@ func (m *Module) project(user api.User) api.Profile {
 		AvatarMode:    user.AvatarMode,
 		AvatarPreset:  user.AvatarPreset,
 		AvatarVersion: user.AvatarVersion,
+		IsPromoter:    user.IsPromoter,
 		CreatedAt:     user.CreatedAt,
 		LastLoginAt:   user.LastLoginAt,
 	}
@@ -1357,11 +1366,6 @@ type sessionPorts struct {
 
 type verificationPorts struct {
 	api.Codes
-	api.KV
-	api.Mail
-}
-
-type retentionPorts struct {
 	api.KV
 	api.Mail
 }

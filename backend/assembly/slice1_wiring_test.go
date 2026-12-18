@@ -27,6 +27,9 @@ import (
 	"bashart/backend/capability/identity"
 	identityapi "bashart/backend/capability/identity/api"
 	identitycontract "bashart/backend/capability/identity/api/contracttest"
+	"bashart/backend/capability/payment"
+	paymentapi "bashart/backend/capability/payment/api"
+	paymentcontract "bashart/backend/capability/payment/api/contracttest"
 	"bashart/backend/capability/policysettings"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	policysettingscontract "bashart/backend/capability/policysettings/api/contracttest"
@@ -337,10 +340,20 @@ func TestSlice1_BillingRoutesAreMountedBehindAuth(t *testing.T) {
 			`{"action":"reserve","user_id":"victim","capability":"text","idempotency_key":"k1","microcredits":1}`, http.StatusUnauthorized},
 		{"order admin action anonymous", http.MethodPost, "/billing/orders",
 			`{"action":"refund","order_id":"o1","microcredits":1}`, http.StatusUnauthorized},
-		{"export anonymous", http.MethodGet, "/billing/recon/export?day=2026-12-15", "", http.StatusForbidden},
+		{"admin ledger anonymous", http.MethodGet, "/billing/admin/ledger", "", http.StatusForbidden},
+		{"admin redeem batches anonymous", http.MethodGet, "/billing/admin/redeem-batches", "", http.StatusForbidden},
+		{"admin redeem codes anonymous", http.MethodGet, "/billing/admin/redeem-batches/b1/codes", "", http.StatusForbidden},
+		{"export anonymous", http.MethodGet, "/payment/admin/reconciliations/export?day=2026-12-15", "", http.StatusForbidden},
+		{"orders anonymous", http.MethodGet, "/payment/admin/orders", "", http.StatusForbidden},
+		{"reconciliation run anonymous", http.MethodPost, "/payment/admin/reconciliations",
+			`{"day":"2026-12-15"}`, http.StatusForbidden},
+		{"order query anonymous", http.MethodPost, "/payment/admin/orders/order-1/query", "", http.StatusForbidden},
+		{"order close anonymous", http.MethodPost, "/payment/admin/orders/order-1/close", "", http.StatusForbidden},
 		// No credential and no signature headers: the request is not refused by
 		// auth, it reaches the unconfigured gateway and reports its 503.
-		{"notify is public", http.MethodPost, "/billing/pay/notify?provider_order_id=provider-1", `{"paid":true}`, http.StatusServiceUnavailable},
+		{"notify is public", http.MethodPost, "/payment/notify?provider_order_id=provider-1", `{"paid":true}`, http.StatusServiceUnavailable},
+		{"legacy notify route is gone", http.MethodPost, "/billing/pay/notify?provider_order_id=provider-1", `{"paid":true}`, http.StatusNotFound},
+		{"legacy export route is gone", http.MethodGet, "/billing/recon/export?day=2026-12-15", "", http.StatusNotFound},
 		{"unknown billing route", http.MethodGet, "/billing/nope", "", http.StatusNotFound},
 	}
 	for _, tc := range cases {
@@ -370,6 +383,9 @@ func TestSlice1_AdminSurfacesRejectSpoofedActorHeader(t *testing.T) {
 		{"audit append", http.MethodPost, "/admin/audit", `{"action":"user.suspend","target_type":"user"}`},
 		{"settings read", http.MethodGet, "/admin/settings?key=auto_refund_enabled", ""},
 		{"settings write", http.MethodPut, "/admin/settings/auto_refund_enabled", `true`},
+		{"billing admin ledger", http.MethodGet, "/billing/admin/ledger", ""},
+		{"billing admin redeem batches", http.MethodGet, "/billing/admin/redeem-batches", ""},
+		{"billing admin redeem codes", http.MethodGet, "/billing/admin/redeem-batches/b1/codes", ""},
 	}
 	for _, tc := range cases {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
@@ -413,6 +429,11 @@ func TestSlice1_ContractSuitesRunThroughTheCompositionRoot(t *testing.T) {
 	t.Run("billing", func(t *testing.T) {
 		billingcontract.Run(t, func(deps billingapi.Deps) (*billing.Module, error) {
 			return billing.New(deps)
+		})
+	})
+	t.Run("payment", func(t *testing.T) {
+		paymentcontract.Run(t, func(deps paymentapi.Deps) (*payment.Module, error) {
+			return payment.New(deps)
 		})
 	})
 	t.Run("assets", func(t *testing.T) {

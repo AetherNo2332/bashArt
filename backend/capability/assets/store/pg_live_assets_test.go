@@ -186,7 +186,7 @@ func TestPG_Live_Assets(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed r-video: %v", err)
 	}
-	local.write(t, "objects/u1/r-video", mp4)
+	fake.Objects["objects/u1/r-video"] = mp4
 	updated, err := module.BackfillProbe(ctx, "pg-owner")
 	if err != nil || updated != 1 {
 		t.Fatalf("backfill probe = %d, %v; want 1", updated, err)

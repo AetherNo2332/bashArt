@@ -170,7 +170,7 @@ export function CanvasTopBar(props: {
               type="button"
               disabled
               aria-label={t('canvas.topbar.tabs.assets')}
-              className="grid size-8 place-items-center rounded-full border-0 bg-transparent p-0 text-node-muted outline-none transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-canvas-toolbar-item-hover hover:text-node-text disabled:cursor-not-allowed disabled:bg-transparent disabled:text-faint disabled:hover:text-faint focus-visible:ring-2 focus-visible:ring-focus [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]"
+              className="grid size-8 place-items-center rounded-full border-0 bg-transparent p-0 text-node-muted outline-none transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-canvas-toolbar-item-hover hover:text-node-text disabled:cursor-not-allowed disabled:bg-transparent disabled:text-faint disabled:hover:bg-transparent disabled:hover:text-faint focus-visible:ring-2 focus-visible:ring-focus [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]"
             >
               <PanelsLeftBottom aria-hidden />
             </button>

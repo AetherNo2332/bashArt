@@ -183,28 +183,6 @@ const messages = {
   'account.diagnostics.export': 'Export bundle',
   'account.diagnostics.exported': 'Bundle exported: {id}',
   'account.diagnostics.unavailable': 'Task / audit detail contracts are not wired yet. Bundle export is unavailable.',
-
-  'account.referral.title': 'Referral',
-  'account.referral.description': 'Invite friends and earn commission credits',
-  'account.referral.link': 'Referral link',
-  'account.referral.code': 'Referral code',
-  'account.referral.copy': 'Copy',
-  'account.referral.copied': 'Copied',
-  'account.referral.commissionRate': 'Commission rate: {rate}',
-  'account.referral.stat.registered': 'Sign-ups',
-  'account.referral.stat.paidUsers': 'Paid users',
-  'account.referral.stat.recharge': 'Recharge from invites',
-  'account.referral.stat.commission': 'Total commission credits',
-  'account.referral.tab.invite': 'Invites',
-  'account.referral.tab.commission': 'Commission',
-  'account.referral.tab.label': 'Record type',
-  'account.referral.recordsEmpty': 'No records',
-  'account.referral.total': '{total} records',
-  'account.referral.page.prev': 'Previous',
-  'account.referral.page.next': 'Next',
-  'account.referral.pageIndicator': 'Page {page} of {count}',
-  'account.referral.unavailable': 'Referral is not available',
-  'account.referral.unavailableHint': 'This account has no referral entry or lacks access permission.',
 }
 
 export default messages

@@ -140,6 +140,14 @@ func adminEndpoints() []adminEndpoint {
 			"/admin/settings?key=" + policysettingsapi.KeyAutoRefundEnabled, "", "policysettings.forbidden"},
 		{"settings write", http.MethodPut,
 			"/admin/settings/" + policysettingsapi.KeyAutoRefundEnabled, `true`, "policysettings.forbidden"},
+		{"billing admin ledger", http.MethodGet, "/billing/admin/ledger", "", "billing.forbidden"},
+		{"billing admin redeem batches", http.MethodGet, "/billing/admin/redeem-batches", "", "billing.forbidden"},
+		{"billing admin redeem codes", http.MethodGet, "/billing/admin/redeem-batches/b1/codes", "", "billing.forbidden"},
+		{"payment admin orders", http.MethodGet, "/payment/admin/orders", "", "payment.forbidden"},
+		{"payment admin reconciliation run", http.MethodPost, "/payment/admin/reconciliations",
+			`{"day":"2026-12-15"}`, "payment.forbidden"},
+		{"payment admin order query", http.MethodPost, "/payment/admin/orders/order-1/query", "", "payment.forbidden"},
+		{"payment admin order close", http.MethodPost, "/payment/admin/orders/order-1/close", "", "payment.forbidden"},
 	}
 }
 
@@ -297,5 +305,44 @@ func TestAdminSurfaces_NonAdminSessionIsForbidden(t *testing.T) {
 	}
 	if entries, total, err := g.graph.Audit.Query(ctx, auditapi.Filter{}); err != nil || total != 0 || len(entries) != 0 {
 		t.Fatalf("non-admin append reached the audit store: entries=%d total=%d err=%v", len(entries), total, err)
+	}
+}
+
+// TestAdminSurfaces_PaymentWriteRoutesUseTheSessionActorAndFailClosed proves the
+// three payment administrator write routes are mounted behind the admin gate,
+// that an unknown order is answered by the wired module (not by a stub), and
+// that the unconfigured provider gateway fails closed instead of inventing a
+// payment state on the write path.
+func TestAdminSurfaces_PaymentWriteRoutesUseTheSessionActorAndFailClosed(t *testing.T) {
+	g := newAdminSurfaceGraph(t)
+
+	// Unknown order: the wired store says "no such order" before anybody asks a
+	// provider, and the forged header never becomes the actor.
+	for _, path := range []string{
+		"/payment/admin/orders/missing-order/query",
+		"/payment/admin/orders/missing-order/close",
+	} {
+		req := cookieRequest(http.MethodPost, path, "", &g.admin)
+		req.Header.Set("X-Actor-Id", "forged-admin")
+		rec := serveSlice1(g.graph, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s: status = %d, want 404 (body=%s)", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// An impossible day is refused by the capability before any provider call.
+	rec := serveSlice1(g.graph, cookieRequest(http.MethodPost,
+		"/payment/admin/reconciliations", `{"day":"2026-02-30"}`, &g.admin))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad day: status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// A valid day reaches the fail-closed gateway: the run cannot be produced, so
+	// the surface reports the classified unavailable upstream error instead of a
+	// fabricated report.
+	rec = serveSlice1(g.graph, cookieRequest(http.MethodPost,
+		"/payment/admin/reconciliations", `{"day":"2026-12-15"}`, &g.admin))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("dead gateway run: status = %d, want 503 (body=%s)", rec.Code, rec.Body.String())
 	}
 }

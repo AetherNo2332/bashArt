@@ -37,6 +37,29 @@ type Config struct {
 	// mirror the billing contract clocks (15m and 40m).
 	BillingReviewStaleAfter time.Duration
 	BillingAutoRefundCutoff time.Duration
+	// Storage selects the object-store backend (local volume or S3-compatible
+	// endpoint). The zero value is the local backend; a partial S3 block is a
+	// configuration error, never a silently degraded object store.
+	Storage StorageConfig
+}
+
+// StorageConfig selects the object-store backend and carries the S3-compatible
+// endpoint settings. Driver is "local" (default) or "s3".
+type StorageConfig struct {
+	Driver string
+	S3     S3Config
+}
+
+// S3Config describes the S3-compatible object-store driver. Region defaults
+// to us-east-1 when empty; Secure defaults to true, PathStyle defaults to true.
+type S3Config struct {
+	Endpoint        string
+	Region          string
+	Bucket          string
+	AccessKeyID     string
+	SecretAccessKey string
+	Secure          bool
+	PathStyle       bool
 }
 
 // DatabaseConfig describes the SQL pool.
@@ -74,6 +97,36 @@ const (
 
 // ErrInvalidConfig is the configuration error family.
 var ErrInvalidConfig = errors.New("infra: invalid configuration")
+
+// Object-storage environment variable names. They are read only by LoadConfig;
+// everything below the composition root receives values.
+const (
+	envStorageDriver            = "BASHART_STORAGE_DRIVER"
+	envStorageS3Endpoint        = "BASHART_STORAGE_S3_ENDPOINT"
+	envStorageS3Bucket          = "BASHART_STORAGE_S3_BUCKET"
+	envStorageS3AccessKeyID     = "BASHART_STORAGE_S3_ACCESS_KEY_ID"
+	envStorageS3SecretAccessKey = "BASHART_STORAGE_S3_SECRET_ACCESS_KEY"
+	envStorageS3Region          = "BASHART_STORAGE_S3_REGION"
+	envStorageS3Secure          = "BASHART_STORAGE_S3_SECURE"
+	envStorageS3PathStyle       = "BASHART_STORAGE_S3_PATH_STYLE"
+)
+
+// s3EnvNames is the full BASHART_STORAGE_S3_* roster. A local driver must not
+// have any of them set: a stray S3 variable on a local deployment would be
+// silently ignored otherwise.
+var s3EnvNames = []string{
+	envStorageS3Endpoint,
+	envStorageS3Bucket,
+	envStorageS3AccessKeyID,
+	envStorageS3SecretAccessKey,
+	envStorageS3Region,
+	envStorageS3Secure,
+	envStorageS3PathStyle,
+}
+
+// DefaultS3Region is the fallback region when BASHART_STORAGE_S3_REGION is
+// unset.
+const DefaultS3Region = "us-east-1"
 
 // LoadConfig reads the process environment through the injected lookup.
 func LoadConfig(lookup func(string) string) (Config, error) {
@@ -120,6 +173,11 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	cfg.SMTP = smtp
+	storage, err := loadStorageConfig(lookup)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Storage = storage
 	if raw := lookup("BASHART_REDIS_DB"); raw != "" {
 		db, err := strconv.Atoi(raw)
 		if err != nil {
@@ -203,6 +261,9 @@ func (c Config) Validate() error {
 	if err := validateSMTPConfig(c.SMTP); err != nil {
 		return err
 	}
+	if err := validateStorageConfig(c.Storage); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -228,4 +289,119 @@ func positiveDurationEnv(lookup func(string) string, name string, fallback time.
 		return 0, fmt.Errorf("%w: %s must be positive", ErrInvalidConfig, name)
 	}
 	return d, nil
+}
+
+// loadStorageConfig reads the BASHART_STORAGE_DRIVER and BASHART_STORAGE_S3_*
+// block. The empty driver defaults to local; any BASHART_STORAGE_S3_* variable
+// on a local driver is a configuration error, and an S3 driver with a missing
+// required field fails closed instead of falling back to the local volume.
+func loadStorageConfig(lookup func(string) string) (StorageConfig, error) {
+	driver := strings.TrimSpace(lookup(envStorageDriver))
+	if driver == "" {
+		driver = "local"
+	}
+	switch driver {
+	case "local", "s3":
+	default:
+		return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_DRIVER %q must be local or s3", ErrInvalidConfig, driver)
+	}
+
+	if driver == "local" {
+		for _, name := range s3EnvNames {
+			if lookup(name) != "" {
+				return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_DRIVER=local must not set %s", ErrInvalidConfig, name)
+			}
+		}
+		return StorageConfig{Driver: "local"}, nil
+	}
+
+	s3 := S3Config{
+		Endpoint:        strings.TrimSpace(lookup(envStorageS3Endpoint)),
+		Bucket:          strings.TrimSpace(lookup(envStorageS3Bucket)),
+		AccessKeyID:     strings.TrimSpace(lookup(envStorageS3AccessKeyID)),
+		SecretAccessKey: lookup(envStorageS3SecretAccessKey),
+		Region:          strings.TrimSpace(lookup(envStorageS3Region)),
+	}
+	if s3.Region == "" {
+		s3.Region = DefaultS3Region
+	}
+
+	// The endpoint scheme derives Secure: http:// means plain HTTP, https://
+	// means TLS. A scheme-less endpoint reads the BASHART_STORAGE_S3_SECURE
+	// override, defaulting to TLS.
+	switch {
+	case strings.HasPrefix(s3.Endpoint, "http://"):
+		s3.Secure = false
+	case strings.HasPrefix(s3.Endpoint, "https://"):
+		s3.Secure = true
+	default:
+		secure, err := boolEnv(lookup, envStorageS3Secure, true)
+		if err != nil {
+			return StorageConfig{}, err
+		}
+		s3.Secure = secure
+	}
+
+	pathStyle, err := boolEnv(lookup, envStorageS3PathStyle, true)
+	if err != nil {
+		return StorageConfig{}, err
+	}
+	s3.PathStyle = pathStyle
+
+	switch {
+	case s3.Endpoint == "":
+		return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_S3_ENDPOINT is required for driver=s3", ErrInvalidConfig)
+	case s3.Bucket == "":
+		return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_S3_BUCKET is required for driver=s3", ErrInvalidConfig)
+	case s3.AccessKeyID == "":
+		return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_S3_ACCESS_KEY_ID is required for driver=s3", ErrInvalidConfig)
+	case s3.SecretAccessKey == "":
+		return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_S3_SECRET_ACCESS_KEY is required for driver=s3", ErrInvalidConfig)
+	}
+	return StorageConfig{Driver: "s3", S3: s3}, nil
+}
+
+// validateStorageConfig accepts the zero value (local backend) and rejects
+// every half-configured shape. It mirrors what loadStorageConfig enforces from
+// the environment so a hand-built Config cannot skip the check.
+func validateStorageConfig(cfg StorageConfig) error {
+	driver := cfg.Driver
+	if driver == "" {
+		driver = "local"
+	}
+	switch driver {
+	case "local":
+		if cfg.S3.Endpoint != "" || cfg.S3.Bucket != "" || cfg.S3.AccessKeyID != "" || cfg.S3.SecretAccessKey != "" {
+			return fmt.Errorf("%w: local driver must not configure S3 endpoint/bucket/credentials", ErrInvalidConfig)
+		}
+		return nil
+	case "s3":
+		switch {
+		case cfg.S3.Endpoint == "":
+			return fmt.Errorf("%w: S3.Endpoint is required for driver=s3", ErrInvalidConfig)
+		case cfg.S3.Bucket == "":
+			return fmt.Errorf("%w: S3.Bucket is required for driver=s3", ErrInvalidConfig)
+		case cfg.S3.AccessKeyID == "":
+			return fmt.Errorf("%w: S3.AccessKeyID is required for driver=s3", ErrInvalidConfig)
+		case cfg.S3.SecretAccessKey == "":
+			return fmt.Errorf("%w: S3.SecretAccessKey is required for driver=s3", ErrInvalidConfig)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: Storage.Driver %q must be local or s3", ErrInvalidConfig, cfg.Driver)
+	}
+}
+
+// boolEnv reads an optional bool variable: unset means the fallback, a
+// malformed value is a startup error naming the variable.
+func boolEnv(lookup func(string) string, name string, fallback bool) (bool, error) {
+	raw := strings.TrimSpace(lookup(name))
+	if raw == "" {
+		return fallback, nil
+	}
+	b, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("%w: %s must be a boolean", ErrInvalidConfig, name)
+	}
+	return b, nil
 }

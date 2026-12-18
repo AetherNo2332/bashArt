@@ -42,12 +42,10 @@ async function invokePort(
   switch (config.port) {
     case 'getAnalyticsOverview':
       return { kind: 'overview', overview: await ports.getAnalyticsOverview() }
-    case 'getReferralOverview':
-      return { kind: 'record', row: await ports.getReferralOverview() }
     case 'getEcommerceAgentConfig':
       return { kind: 'record', row: await ports.getEcommerceAgentConfig() }
     case 'getPolicySetting':
-      return { kind: 'record', row: await ports.getPolicySetting(config.id) }
+      return { kind: 'record', row: await ports.getPolicySetting(config.policyKey ?? config.id) }
     case 'listAnalyticsLogs':
       return { kind: 'list', page: await ports.listAnalyticsLogs(query) }
     default: {

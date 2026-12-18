@@ -50,6 +50,8 @@ const messages = {
   'admin.error.invalid': '请输入有效数值',
   'admin.error.range': '数值超出允许范围',
   'admin.error.json': 'JSON 格式不正确',
+  'admin.form.saveSuccess': '保存成功',
+  'admin.form.saveFailed': '保存失败，请稍后重试',
 
   // ── 总览 ────────────────────────────────────────────────────────────────
   'admin.overview.emptyTitle': '运行总览暂不可用',
@@ -66,6 +68,7 @@ const messages = {
   'admin.notFound.body': '当前地址不在后台注册表中，请从左侧导航进入。',
 
   // ── 动作 ────────────────────────────────────────────────────────────────
+  'admin.action.exportReconciliation': '导出对账 CSV',
   'admin.action.adjustCredit': '人工调账',
   'admin.action.import': '导入',
   'admin.action.export': '导出',
@@ -97,6 +100,24 @@ const messages = {
   'admin.column.amount': '金额',
   'admin.column.code': '兑换码',
   'admin.column.size': '大小',
+  'admin.column.id': '资源 ID',
+  'admin.column.location': '存储位置',
+  'admin.column.day': '对账日',
+  'admin.column.checked': '已核对',
+  'admin.column.mismatched': '差异数',
+
+  // ── 导出对账对话框 ──────────────────────────────────────────────────────
+  'admin.exportReconciliation.title': '导出对账 CSV',
+  'admin.exportReconciliation.description': '选择业务日（YYYY-MM-DD），默认导出昨天（T+1）的对账明细。',
+  'admin.exportReconciliation.dayLabel': '业务日',
+  'admin.exportReconciliation.dayPlaceholder': 'YYYY-MM-DD',
+  'admin.exportReconciliation.confirm': '导出',
+  'admin.exportReconciliation.submitting': '正在导出…',
+  'admin.exportReconciliation.error.empty': '请选择业务日',
+  'admin.exportReconciliation.error.invalid': '日期格式须为 YYYY-MM-DD 且为有效日期',
+  'admin.exportReconciliation.notice.done': '对账 CSV 已开始下载。',
+  'admin.exportReconciliation.notice.unavailable': '对账导出暂不可用，请核对后端接入状态。',
+  'admin.exportReconciliation.notice.failed': '对账导出失败，请稍后重试。',
 
   // ── 配置对象：H 分析看板 ─────────────────────────────────────────────────
   'admin.config.overview.title': '运行总览',
@@ -125,6 +146,8 @@ const messages = {
   // ── 配置对象：C 支付 / 额度 ──────────────────────────────────────────────
   'admin.config.payments.title': '支付充值',
   'admin.config.payments.description': '商品、订单与支付渠道配置',
+  'admin.config.payment-reconciliations.title': '支付对账',
+  'admin.config.payment-reconciliations.description': '按日对账批次、核对数量与差异统计',
   'admin.config.credit-operations.title': '积分运营',
   'admin.config.credit-operations.description': '计费核对、赠送策略、人工调账与自动退款',
   'admin.config.redemption-codes.title': '兑换码',
@@ -234,12 +257,9 @@ const messages = {
   'admin.field.sender': '发件人',
   'admin.field.smtpUser': 'SMTP 用户名',
   'admin.field.smtpPassword': 'SMTP 密码',
-  'admin.field.provider': '存储厂商',
   'admin.field.endpoint': 'Endpoint',
   'admin.field.bucket': 'Bucket',
-  'admin.field.region': '地域',
-  'admin.field.accessKey': 'Access Key',
-  'admin.field.secretKey': 'Secret Key',
+  'admin.field.cdnBaseUrl': 'CDN 地址',
   'admin.field.group': '分组',
   'admin.field.session': '会话',
   'admin.field.reviewEnabled': '审核启用',
@@ -274,9 +294,7 @@ const messages = {
   'admin.field.smtpPassword.placeholder': 'SMTP 登录密码',
   'admin.field.endpoint.placeholder': '对象存储接口地址',
   'admin.field.bucket.placeholder': '存储桶名称',
-  'admin.field.region.placeholder': '存储地域',
-  'admin.field.accessKey.placeholder': 'Access Key',
-  'admin.field.secretKey.placeholder': 'Secret Key',
+  'admin.field.cdnBaseUrl.placeholder': 'https://cdn.example.com',
   'admin.field.group.placeholder': '私域分组名称',
   'admin.field.session.placeholder': '会话标识',
   'admin.field.rules.placeholder': '按规则描述响应拦截条件',

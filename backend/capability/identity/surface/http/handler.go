@@ -141,12 +141,13 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) error {
 		DisplayName   string `json:"display_name"`
 		EmailCode     string `json:"email_code"`
 		AcceptedTerms bool   `json:"accepted_terms"`
+		ReferralCode  string `json:"referral_code"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		return err
 	}
-	account, err := h.auth.RegisterVerified(r.Context(), body.Username, body.Email, body.Password,
-		body.DisplayName, body.EmailCode, body.AcceptedTerms)
+	account, err := h.auth.RegisterVerifiedWithReferral(r.Context(), body.Username, body.Email, body.Password,
+		body.DisplayName, body.EmailCode, body.AcceptedTerms, body.ReferralCode)
 	if err != nil {
 		return err
 	}

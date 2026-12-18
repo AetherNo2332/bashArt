@@ -15,6 +15,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -22,6 +23,8 @@ import (
 	"strings"
 	"time"
 
+	"bashart/backend/capability/affiliate"
+	affiliateapi "bashart/backend/capability/affiliate/api"
 	"bashart/backend/capability/assets"
 	assetsapi "bashart/backend/capability/assets/api"
 	assetstore "bashart/backend/capability/assets/store"
@@ -39,10 +42,18 @@ import (
 	identitysession "bashart/backend/capability/identity/session"
 	identitystore "bashart/backend/capability/identity/store"
 	identitysurface "bashart/backend/capability/identity/surface/http"
+	"bashart/backend/capability/mail"
+	mailapi "bashart/backend/capability/mail/api"
+	mailstore "bashart/backend/capability/mail/store"
+	"bashart/backend/capability/payment"
+	paymentapi "bashart/backend/capability/payment/api"
+	paymentstore "bashart/backend/capability/payment/store"
+	paymentsurface "bashart/backend/capability/payment/surface/http"
 	"bashart/backend/capability/policysettings"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	policystore "bashart/backend/capability/policysettings/store"
 	policysurface "bashart/backend/capability/policysettings/surface/http"
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/outbound"
@@ -88,8 +99,14 @@ type IdentityDeps struct {
 	Rand              io.Reader
 	// Outbound is the hardened HTTP client; assembly adapts it onto the neutral
 	// request type identity declares, so cmd/ never names an identity type.
-	Outbound   *outbound.Client
-	MailSender func(ctx context.Context, to, subject, body string) error
+	Outbound *outbound.Client
+}
+
+// MailDeps is the process mail transport handed to capability/mail. Sender is
+// optional: nil means SMTP is not configured and the mail capability keeps its
+// fail-closed 503 path without writing a delivery-log row.
+type MailDeps struct {
+	Sender mailapi.Sender
 }
 
 // Slice1Deps is what the process shell hands to the composition root: already
@@ -107,6 +124,7 @@ type Slice1Deps struct {
 	Assets         AssetsDeps
 	Identity       IdentityDeps
 	Billing        BillingDeps
+	Mail           MailDeps
 }
 
 // BillingDeps is the operational configuration of billing: the active payment
@@ -128,13 +146,16 @@ type BillingDeps struct {
 // Slice1 is the wired Day-0 graph. Every field is an aggregate whose own
 // dependencies are already fixed by this file.
 type Slice1 struct {
-	Audit    *audit.Module
-	Policy   *policysettings.Module
-	Assets   *assets.Module
-	Identity *identity.Module
-	Billing  *billing.Module
-	Canvas   *canvas.Module
-	Routes   *http.ServeMux
+	Audit     *audit.Module
+	Policy    *policysettings.Module
+	Mail      *mail.Module
+	Assets    *assets.Module
+	Identity  *identity.Module
+	Billing   *billing.Module
+	Affiliate *affiliate.Module
+	Payment   *payment.Module
+	Canvas    *canvas.Module
+	Routes    *http.ServeMux
 }
 
 // BuildSlice1 constructs the Slice 1 capabilities and mounts their HTTP surfaces.
@@ -188,7 +209,14 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/admin/settings", policyHandler)
 	out.Routes.Handle("/admin/settings/", policyHandler)
 
-	identityModule, identityHandler, err := wireIdentity(deps, dialect, now, newID, policyModule)
+	mailModule, err := wireMail(deps, dialect, now, newID, policyModule)
+	if err != nil {
+		return nil, err
+	}
+	out.Mail = mailModule
+
+	binderSlot := &affiliateRegistrationBinder{}
+	identityModule, identityHandler, err := wireIdentity(deps, dialect, now, newID, policyModule, mailModule, binderSlot)
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +237,27 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	}
 	out.Billing = billingModule
 	out.Routes.Handle("/billing/", billingHandler)
+
+	affiliateModule, affiliateHandler, err := wireAffiliate(deps.DB, dialect, now, newID, identityModule, policyModule, billingModule)
+	if err != nil {
+		return nil, err
+	}
+	out.Affiliate = affiliateModule
+	out.Routes.Handle("/affiliate/", affiliateHandler)
+	// The registration binder is bound before BuildSlice1 returns: identity is
+	// built before affiliate, and affiliate only needs billing, which is already
+	// wired above.
+	binderSlot.set(affiliateModule)
+
+	paymentModule, paymentHandler, err := wirePayment(deps, dialect, now, newID, identityModule, billingModule, affiliateModule, auditModule)
+	if err != nil {
+		return nil, err
+	}
+	out.Payment = paymentModule
+	// Payment owns its own /payment/ prefix: the provider callback
+	// (POST /payment/notify) and the administrator read routes
+	// (/payment/admin/*). No legacy /billing/* alias is kept.
+	out.Routes.Handle("/payment/", paymentHandler)
 
 	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, dialect, now, newID, policyModule, identityModule, auditModule)
 	if err != nil {
@@ -236,6 +285,12 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 }
 
 // wireAudit adapts the audit store to the capability's declared port.
+//
+// The compile-time assertion records that the audit module is the injected
+// governance sink itself: billing and payment name foundation/audit.Sink in
+// their Deps and receive this module with no adapter in between.
+var _ auditmodel.Sink = (*audit.Module)(nil)
+
 func wireAudit(db *sql.DB, dialect string, now func() time.Time, newID func() (string, error),
 	authorize func(context.Context, *http.Request) (string, error)) (*audit.Module, http.Handler, error) {
 	store, err := auditstore.New(auditstore.Deps{
@@ -267,7 +322,7 @@ func wirePolicysettings(db *sql.DB, dialect string, now func() time.Time, newID 
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings.store", "settings store wiring failed", err)
 	}
 	module, err := policysettings.New(policysettingsapi.Deps{
-		Values: store, Now: now, NewID: newID, Audit: audit, Keys: s2SettingSpecs(),
+		Values: store, Now: now, NewID: newID, Audit: audit, Keys: append(s2SettingSpecs(), affiliateSettingSpecs()...),
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings", "settings module wiring failed", err)
@@ -291,10 +346,48 @@ func seedPolicysettings(policy *policysettings.Module) error {
 	return err
 }
 
-// wireIdentity adapts the identity store, the shared KV and the policy-backed
-// mail admission rule. The mail port is where identity and policysettings meet:
-// identity asks, the policy module answers, and neither imports the other.
-func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module) (*identity.Module, http.Handler, error) {
+// Compile-time alignment pins: *mail.Module satisfies both its own public
+// contract and identity's narrow Mail port verbatim over foundation/mail.Delivery,
+// so there is no adapter between the two capabilities (§3.3 tier ②).
+var (
+	_ mailapi.Mail     = (*mail.Module)(nil)
+	_ identityapi.Mail = (*mail.Module)(nil)
+)
+
+// wireMail adapts the delivery-log store, the shared KV lease, the process
+// transport and the policy-backed domain whitelist. The whitelist closure is
+// the only seam between mail and policysettings: mail asks, policy answers,
+// and neither imports the other.
+func wireMail(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module) (*mail.Module, error) {
+	if policy == nil {
+		return nil, errclass.NewError(errclass.ClassInternal, "assembly.mail", "policy module is required for the email domain whitelist")
+	}
+	store, err := mailstore.New(mailstore.Deps{
+		DB:      mailstore.WrapSQL(deps.DB),
+		Dialect: mailstore.Dialect(dialect),
+	})
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.store", "mail store wiring failed", err)
+	}
+	module, err := mail.New(mailapi.Deps{
+		Store:  store,
+		Lease:  mailLease{kv: deps.KV},
+		Sender: deps.Mail.Sender,
+		Whitelist: func(ctx context.Context) ([]string, error) {
+			return policy.List(ctx, policysettingsapi.KeyEmailDomainWhitelist)
+		},
+		Now:   now,
+		NewID: newID,
+	})
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail", "mail module wiring failed", err)
+	}
+	return module, nil
+}
+
+// wireIdentity adapts the identity store, the shared KV, the mail capability
+// and the optional affiliate registration binder.
+func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, mailModule *mail.Module, promoterBinder identityapi.PromoterBinder) (*identity.Module, http.Handler, error) {
 	if deps.Identity.Outbound == nil {
 		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.identity", "IdentityDeps.Outbound is required (foundation/outbound client)")
 	}
@@ -312,7 +405,6 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 	if rnd == nil {
 		rnd = rand.Reader
 	}
-	mail := &identityMail{store: store, policy: policy, send: deps.Identity.MailSender, now: now, newID: newID}
 	module, err := identity.New(identityapi.Deps{
 		Directory:         store,
 		Registrar:         store,
@@ -321,7 +413,8 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 		Codes:             store,
 		States:            store,
 		KV:                identityKV{kv: deps.KV},
-		Mail:              mail,
+		Mail:              mailModule,
+		PromoterBinder:    promoterBinder,
 		Now:               now,
 		NewID:             newID,
 		Fetch:             identityFetch(deps.Identity.Outbound),
@@ -341,7 +434,7 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.identity", "identity module wiring failed", err)
 	}
-	avatars := avatarStore{objects: deps.Assets.Objects, local: deps.Assets.Local, profile: module.Profile}
+	avatars := avatarStore{objects: deps.Assets.Objects, profile: module.Profile}
 	handler, err := identitysurface.New(identitysurface.Deps{Auth: module, Issuer: module, Avatars: avatars})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.identity.surface", "identity http wiring failed", err)
@@ -387,6 +480,7 @@ func wireAssets(deps Slice1Deps, dialect string, now func() time.Time, newID fun
 	userID := sessionUserID(auth)
 	handler, err := assetssurface.New(assetssurface.Deps{
 		Resources:   module,
+		Admin:       module,
 		Quota:       module,
 		Catalog:     module,
 		Media:       module,
@@ -516,11 +610,10 @@ func OAuthProviders(rawJSON string) ([]identityapi.Provider, string, error) {
 	return providers, "", nil
 }
 
-// wireBilling adapts the billing store, the KV refund backoff and the fail-closed
-// payment gateway, then mounts the billing HTTP surface. Order evidence (Facts)
-// is empty in Slice 1 because no task or media capability exists yet: absence of
-// evidence never blocks a refund, and the gateway refuses every payment call
-// until Slice 5 wires a provider.
+// wireBilling adapts the billing store and the KV refund backoff, then mounts
+// the billing HTTP surface. Order evidence (Facts) is empty in Slice 1 because
+// no task or media capability exists yet: absence of evidence never blocks a
+// refund.
 //
 // The billing surface never parses a credential itself: it receives the same
 // sessionUserID and adminActor adapters the assets and admin surfaces use, so
@@ -545,15 +638,11 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 		Patrol:     store,
 		Backoff:    billingBackoff{kv: deps.KV, now: now},
 		Shop:       store,
-		Payments:   store,
-		Gateway:    noGateway{},
-		Profiles:   store,
 		Audit:      audit,
 		Now:        now,
 		NewID:      newID,
 		Thresholds: billingThresholds(policy, deps.Billing.Thresholds),
 		Facts:      facts,
-		Provider:   deps.Billing.Provider,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.billing", "billing module wiring failed", err)
@@ -562,7 +651,7 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 	handler, err := billingsurface.New(billingsurface.Deps{
 		Wallet: module,
 		Orders: module,
-		Pay:    module,
+		Admin:  module,
 		UserID: sessionUserID(auth),
 		AdminActor: func(r *http.Request) (string, error) {
 			return authorizeAdmin(r.Context(), r)
@@ -570,6 +659,55 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.billing.surface", "billing http wiring failed", err)
+	}
+	return module, handler, nil
+}
+
+// wirePayment adapts the payment store, the fail-closed provider gateway and
+// the callback/reconciliation/administrator HTTP surface. The ledger landing and
+// the affiliate commission reach billing and affiliate through injected narrow
+// adapters: payment never imports either implementation. The future affiliate
+// capability only replaces the commission adapter, not the payment port.
+//
+// The governance audit sink is the audit capability's own module: it already
+// satisfies foundation/audit.Sink, so an administrator write appends its entry
+// inside the payment write transaction with no adapter in between.
+func wirePayment(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), auth *identity.Module,
+	billingModule *billing.Module, affiliateModule *affiliate.Module, auditModule *audit.Module) (*payment.Module, http.Handler, error) {
+	store, err := paymentstore.New(paymentstore.Deps{
+		DB:       paymentstore.WrapSQL(deps.DB),
+		Dialect:  paymentstore.Dialect(dialect),
+		Now:      now,
+		Location: deps.Billing.Location,
+	})
+	if err != nil {
+		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.payment.store", "payment store wiring failed", err)
+	}
+	module, err := payment.New(paymentapi.Deps{
+		Payments:    store,
+		Shop:        store,
+		Gateway:     paymentGateway{provider: deps.Billing.Provider},
+		Patrol:      store,
+		Creditor:    billingCreditor{module: billingModule},
+		Commissions: affiliateCommissionSink{module: affiliateModule},
+		Audit:       auditModule,
+		Now:         now,
+		NewID:       newID,
+		Provider:    deps.Billing.Provider,
+	})
+	if err != nil {
+		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.payment", "payment module wiring failed", err)
+	}
+	authorizeAdmin := adminActor(auth)
+	handler, err := paymentsurface.New(paymentsurface.Deps{
+		Pay:        module,
+		Admin:      module,
+		AdminWrite: module,
+		UserID:     sessionUserID(auth),
+		AdminActor: func(r *http.Request) (string, error) { return authorizeAdmin(r.Context(), r) },
+	})
+	if err != nil {
+		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.payment.surface", "payment http wiring failed", err)
 	}
 	return module, handler, nil
 }
@@ -656,20 +794,70 @@ func (b billingBackoff) Clear(ctx context.Context, key string) error {
 	return b.kv.Delete(ctx, key)
 }
 
-// noGateway is the Slice 1 payment gateway: no provider is configured, so every
-// call is refused with a classified error instead of pretending to charge.
-type noGateway struct{}
+// paymentGateway is the Slice 1 provider gateway: no provider is configured, so
+// every call is refused with a classified error instead of pretending to charge.
+// Query fails closed with api.ErrGatewayUnavailable (a 502 at the surface) rather
+// than inventing a status: the administrator query and close routes then report
+// "provider unavailable" and leave the order untouched. Debt D-1: these two
+// actions stay unusable in production until a real channel adapter replaces this
+// file's adapter (an implementation-edge adapter, never a capability package).
+type paymentGateway struct{ provider string }
 
-func (noGateway) Open(context.Context, billingapi.PaymentOrder) (string, string, error) {
-	return "", "", errclass.NewError(errclass.ClassUnavailable, "assembly.billing.gateway", "no payment provider is configured")
+func (g paymentGateway) Open(context.Context, paymentapi.PaymentOrder) (string, string, error) {
+	return "", "", errclass.NewError(errclass.ClassUnavailable, "assembly.payment.gateway", "no payment provider is configured")
 }
 
-func (noGateway) Parse(context.Context, billingapi.Notification) (billingapi.Notification, error) {
-	return billingapi.Notification{}, errclass.NewError(errclass.ClassUnavailable, "assembly.billing.gateway", "no payment provider is configured")
+func (g paymentGateway) Parse(context.Context, paymentapi.Notification) (paymentapi.Notification, error) {
+	return paymentapi.Notification{}, errclass.NewError(errclass.ClassUnavailable, "assembly.payment.gateway", "no payment provider is configured")
 }
 
-func (noGateway) Settlements(context.Context, string) ([]billingapi.PaymentOrder, error) {
-	return nil, errclass.NewError(errclass.ClassUnavailable, "assembly.billing.gateway", "no payment provider is configured")
+func (g paymentGateway) Settlements(context.Context, string) ([]paymentapi.PaymentOrder, error) {
+	return nil, errclass.NewError(errclass.ClassUnavailable, "assembly.payment.gateway", "no payment provider is configured")
+}
+
+// Query is the fail-closed single-order query of the unconfigured gateway. It
+// returns the capability's own unavailable sentinel so the surface answers 502
+// and the caller keeps the order pending: a channel that cannot be asked is
+// never read as "not paid".
+func (g paymentGateway) Query(context.Context, paymentapi.PaymentOrder) (paymentapi.PaymentOrder, error) {
+	return paymentapi.PaymentOrder{}, fmt.Errorf("%w: no payment provider is configured", paymentapi.ErrGatewayUnavailable)
+}
+
+// billingCreditor adapts the payment idempotent ledger port onto the billing
+// ledger. The reference key is "payment:<orderID>"; a repeat call applies
+// nothing a second time. Payment owns the checkout and callback; billing owns
+// the wallet movement.
+type billingCreditor struct{ module *billing.Module }
+
+func (c billingCreditor) CreditTopup(ctx context.Context, credit paymentapi.TopupCredit) (paymentapi.CreditResult, error) {
+	result, err := c.module.CreditTopup(ctx, billingapi.TopupEntry{
+		UserID:             credit.UserID,
+		OrderID:            credit.OrderID,
+		ReferenceKey:       credit.ReferenceKey,
+		AmountMicrocredits: credit.AmountMicrocredits,
+		Memo:               credit.Memo,
+	})
+	if err != nil {
+		return paymentapi.CreditResult{}, err
+	}
+	return paymentapi.CreditResult{
+		AvailableMicrocredits: result.AvailableMicrocredits,
+		AlreadyCredited:       result.AlreadyCredited,
+	}, nil
+}
+
+// affiliateCommissionSink adapts the payment commission port onto affiliate.
+// The referral binding lookup and commission rule stay in affiliate; payment
+// never imports it, so assembly is the only place the two meet.
+type affiliateCommissionSink struct{ module *affiliate.Module }
+
+func (s affiliateCommissionSink) RecordCommission(ctx context.Context, req paymentapi.CommissionRequest) error {
+	_, err := s.module.CommissionForOrder(ctx, affiliateapi.CommissionForOrderRequest{
+		OrderID:          req.OrderID,
+		ReferredUserID:   req.ReferredUserID,
+		BaseMicrocredits: req.BaseMicrocredits,
+	})
+	return err
 }
 
 // noEvidence reports no task/media evidence for any order.
@@ -718,16 +906,20 @@ func (i identityKV) Remember(ctx context.Context, key string, ttl time.Duration)
 	return i.kv.Remember(ctx, key, ttl)
 }
 
-func (i identityKV) TryAcquire(ctx context.Context, key string, ttl time.Duration) (func() error, bool, error) {
-	return i.kv.Lease(ctx, key, ttl)
-}
-
 // Exists reports whether a key is still recorded. The control-grant revocation
 // marker is a short-lived KV presence flag, so a read failure must surface as
 // an error (fail closed) rather than as "not revoked".
 func (i identityKV) Exists(ctx context.Context, key string) (bool, error) {
 	_, ok, err := i.kv.Get(ctx, key)
 	return ok, err
+}
+
+// mailLease adapts the shared KV lease to capability/mail's retention port:
+// several instances may run the sweep, exactly one holds the key and deletes.
+type mailLease struct{ kv KV }
+
+func (l mailLease) TryAcquire(ctx context.Context, key string, ttl time.Duration) (func() error, bool, error) {
+	return l.kv.Lease(ctx, key, ttl)
 }
 
 // identityFetch adapts the neutral identity request onto the hardened outbound
@@ -749,90 +941,12 @@ func identityFetch(client *outbound.Client) func(ctx context.Context, request id
 	}
 }
 
-// identityMail is the mail port: it sends through the injected transport, records
-// the delivery in identity's own table, and asks policysettings whether a domain
-// may receive codes.
-type identityMail struct {
-	store  *identitystore.S
-	policy *policysettings.Module
-	send   func(ctx context.Context, to, subject, body string) error
-	now    func() time.Time
-	newID  func() (string, error)
-}
-
-func (m *identityMail) Deliver(ctx context.Context, delivery identityapi.Delivery) error {
-	if m.send == nil {
-		return errclass.NewError(errclass.ClassUnavailable, "assembly.identity.mail", "no mail transport wired")
-	}
-	status := "sent"
-	sendErr := m.send(ctx, delivery.To, delivery.Subject, delivery.Body)
-	if sendErr != nil {
-		status = "failed"
-	}
-	id, idErr := m.newID()
-	if idErr != nil {
-		return idErr
-	}
-	logErr := m.store.LogDelivery(ctx, identitystore.EmailLog{
-		ID:        id,
-		UserID:    delivery.UserID,
-		ToAddress: delivery.To,
-		Template:  delivery.Template,
-		Subject:   delivery.Subject,
-		Status:    status,
-		Error:     errorText(sendErr),
-		CreatedAt: m.now(),
-	})
-	if sendErr != nil {
-		return errclass.Wrap(errclass.ClassUnavailable, "assembly.identity.mail", "mail delivery failed", sendErr)
-	}
-	return logErr
-}
-
-// EmailAllowed reads the domain whitelist from policysettings. A configured
-// list is matched by exact domain or parent-domain suffix; an explicit empty
-// list means no restriction. A missing or malformed key is an error (fail
-// closed): seeding supplies the empty list, so absence is a wiring fault.
-func (m *identityMail) EmailAllowed(ctx context.Context, email string) (bool, error) {
-	if m.policy == nil {
-		// Fail closed: an unwired policy is a wiring fault, never an allow-all.
-		return false, errclass.NewError(errclass.ClassUnavailable, "assembly.identity.mail", "email policy is not wired")
-	}
-	domains, err := m.policy.List(ctx, policysettingsapi.KeyEmailDomainWhitelist)
-	if err != nil {
-		return false, err
-	}
-	if len(domains) == 0 {
-		return true, nil
-	}
-	at := strings.LastIndexByte(email, '@')
-	if at < 0 || at == len(email)-1 {
-		return false, nil
-	}
-	domain := strings.ToLower(email[at+1:])
-	for _, allowed := range domains {
-		allowed = strings.ToLower(strings.TrimSpace(allowed))
-		if allowed == "" {
-			continue
-		}
-		if domain == allowed || strings.HasSuffix(domain, "."+allowed) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func (m *identityMail) PurgeLogs(ctx context.Context, before time.Time) (int64, error) {
-	return m.store.PurgeLogs(ctx, before)
-}
-
 // avatarStore keeps profile avatar bytes in the object store under a versioned
 // key. The current version comes from identity's own profile projection, so the
 // surface needs no second table and the two capabilities stay decoupled: this
 // adapter is the only place that knows both.
 type avatarStore struct {
 	objects assetsapi.Objects
-	local   assetsapi.Local
 	profile func(ctx context.Context, userID string) (identityapi.Profile, error)
 }
 
@@ -848,7 +962,7 @@ func (a avatarStore) Put(ctx context.Context, userID string, version int64, png 
 }
 
 func (a avatarStore) Load(ctx context.Context, userID string) ([]byte, bool, error) {
-	if a.local == nil || a.profile == nil {
+	if a.objects == nil || a.profile == nil {
 		return nil, false, nil
 	}
 	profile, err := a.profile(ctx, userID)
@@ -858,7 +972,7 @@ func (a avatarStore) Load(ctx context.Context, userID string) ([]byte, bool, err
 	if profile.AvatarVersion <= 0 {
 		return nil, false, nil
 	}
-	body, err := a.local.Read(ctx, avatarKey(userID, profile.AvatarVersion))
+	body, err := a.objects.Read(ctx, avatarKey(userID, profile.AvatarVersion))
 	if err != nil {
 		// A missing object is a normal state (avatar never uploaded or pruned).
 		// Any other read failure is a real storage fault and must surface to the
@@ -948,11 +1062,4 @@ func systemLookup(policy *policysettings.Module) func(ctx context.Context) (stri
 		}
 		return storageSettingByKey(ctx, policy, "storage.system")
 	}
-}
-
-func errorText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }

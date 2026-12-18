@@ -3,6 +3,7 @@ import {
   Aperture,
   Camera,
   Grid3x3,
+  LayoutTemplate,
   Maximize2,
   Palette,
   PenLine,
@@ -12,7 +13,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useT } from '@/i18n/react'
-import { iconFor, labelKeyFor } from '../model/registry'
+import { descriptorFor, iconFor, labelKeyFor } from '../model/registry'
 import type { NodeType } from '../model/types'
 import { nodeIcon } from './node-icon'
 
@@ -76,6 +77,28 @@ function HeaderAction({ icon: Icon, marker }: { icon: LucideIcon; marker: string
   )
 }
 
+/** 老 `.canvas-node-composer-header-action.is-labeled`：带文字的占位命令（如「提示词模板」）。 */
+function HeaderLabeledAction(props: {
+  icon: LucideIcon
+  marker: string
+  label: string
+  title: string
+}): JSX.Element {
+  const Icon = props.icon
+  return (
+    <button
+      type="button"
+      disabled
+      data-header-action={props.marker}
+      title={props.title}
+      className="flex h-7 shrink-0 items-center justify-center gap-1 rounded-[var(--r-md)] px-2 text-label font-medium text-fg"
+    >
+      <Icon size={15} aria-hidden />
+      <span>{props.label}</span>
+    </button>
+  )
+}
+
 export function NodePanelHeader(props: {
   type: NodeType
   onClose(): void
@@ -85,6 +108,9 @@ export function NodePanelHeader(props: {
   const t = useT()
   const Icon = nodeIcon(iconFor(props.type))
   const tools = toolsForType(props.type)
+  // 可编辑内容节点（文本节点）单击走老「文本生成」composer 头部：标题带「生成」、
+  // 只留「提示词模板」+ 字号，不显示 0 参考计数 / 润色 / 放大。
+  const isComposerText = descriptorFor(props.type)?.editableContent === true
 
   return (
     <header
@@ -100,25 +126,44 @@ export function NodePanelHeader(props: {
           <Icon size={12} aria-hidden />
         </span>
         <span className="truncate text-caption font-semibold leading-none text-fg">
-          {t(labelKeyFor(props.type))}
+          {isComposerText
+            ? t('canvas.nodePanel.text.composerTitle', { label: t(labelKeyFor(props.type)) })
+            : t(labelKeyFor(props.type))}
         </span>
         {/* 老 `.canvas-node-composer-reference-heading`：低对比胶囊；空态恒 0，不接素材。 */}
-        <span
-          aria-hidden
-          data-reference-count
-          className="inline-flex h-5 shrink-0 items-center rounded-full bg-line-subtle px-2 text-label font-medium tabular-nums text-muted"
-        >
-          0
-        </span>
+        {isComposerText ? null : (
+          <span
+            aria-hidden
+            data-reference-count
+            className="inline-flex h-5 shrink-0 items-center rounded-full bg-line-subtle px-2 text-label font-medium tabular-nums text-muted"
+          >
+            0
+          </span>
+        )}
       </div>
       <div className="ml-auto flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1">
-        <HeaderAction icon={Type} marker="font-size" />
-        {tools.map((tool) => (
-          <HeaderAction key={tool} icon={TOOL_ICON[tool]} marker={TOOL_MARKER[tool]} />
-        ))}
-        <HeaderAction icon={PenLine} marker="polish" />
-        <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-line-subtle" />
-        <HeaderAction icon={Maximize2} marker="expand" />
+        {isComposerText ? (
+          <>
+            <HeaderLabeledAction
+              icon={LayoutTemplate}
+              marker="preset"
+              label={t('canvas.nodePanel.text.preset')}
+              title={t('canvas.nodePanel.gap.preset')}
+            />
+            <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-line-subtle" />
+            <HeaderAction icon={Type} marker="font-size" />
+          </>
+        ) : (
+          <>
+            <HeaderAction icon={Type} marker="font-size" />
+            {tools.map((tool) => (
+              <HeaderAction key={tool} icon={TOOL_ICON[tool]} marker={TOOL_MARKER[tool]} />
+            ))}
+            <HeaderAction icon={PenLine} marker="polish" />
+            <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-line-subtle" />
+            <HeaderAction icon={Maximize2} marker="expand" />
+          </>
+        )}
         <button
           type="button"
           aria-label={t('canvas.nodePanel.close')}

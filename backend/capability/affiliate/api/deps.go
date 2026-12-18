@@ -1,0 +1,66 @@
+package api
+
+import (
+	"context"
+	"time"
+)
+
+// Profiles is the affiliate profile table read seam: promoter code lookup and
+// the per-promoter commission override. Codes are normalized to lowercase by
+// the capability before they reach an adapter.
+type Profiles interface {
+	// Lookup resolves a normalized affiliate code to its owner and commission
+	// basis points. A missing code is the zero result and no error.
+	Lookup(ctx context.Context, code string) (promoterUserID string, commissionBPS int64, err error)
+	// Bind records referredUserID under the code's owner at the given time. The
+	// unique referred_user_id index makes a second bind a no-op (bound=false).
+	Bind(ctx context.Context, code, referredUserID string, at time.Time) (promoterUserID string, bound bool, err error)
+	// Binding returns the promoter currently bound to referredUserID and that
+	// promoter's commission basis points. An unbound user is the zero result
+	// and no error.
+	Binding(ctx context.Context, referredUserID string) (promoterUserID string, commissionBPS int64, err error)
+}
+
+// Commissions is the affiliate commission table seam: idempotent row write by
+// reference key and the admin page read.
+type Commissions interface {
+	// Record stores one commission row; the unique reference_key makes the
+	// write idempotent (recorded=false on replay).
+	Record(ctx context.Context, record CommissionRecord) (bool, error)
+	// Page lists commission rows newest first with the total count.
+	Page(ctx context.Context, query CommissionQuery) ([]CommissionRecord, int64, error)
+}
+
+// CreditLedger is the narrow port through which affiliate credits a commission
+// into billing's ledger. Billing is the only writer of credit_accounts and
+// credit_ledger_entries; affiliate never touches those tables. The port is
+// idempotent on ReferenceKey: repeating the same credit returns Applied=false.
+type CreditLedger interface {
+	CreditCommission(ctx context.Context, req CreditRequest) (CreditResult, error)
+}
+
+// Policy supplies the affiliate policy snapshot from policysettings. A missing
+// key is the capability's fail-closed default (disabled), never a process
+// environment probe.
+type Policy interface {
+	AffiliateSettings(ctx context.Context) (Settings, error)
+}
+
+// Promoters answers whether a user is an approved promoter (identity's
+// is_promoter flag, which stays owned by identity). It is consulted only in
+// ModeAssigned; in ModeAll every referrer is eligible.
+type Promoters interface {
+	IsPromoter(ctx context.Context, userID string) (bool, error)
+}
+
+// Deps is the complete dependency statement of capability/affiliate. There is
+// no option bag and no post-construction injection.
+type Deps struct {
+	Profiles    Profiles
+	Commissions Commissions
+	Ledger      CreditLedger
+	Policy      Policy
+	Promoters   Promoters
+	Now         func() time.Time
+	NewID       func() (string, error)
+}

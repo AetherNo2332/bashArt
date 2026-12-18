@@ -1,0 +1,306 @@
+// Package api is the only public surface of capability/payment: the top-up
+// checkout, the provider callback accounting and the T+1 reconciliation. The
+// wallet ledger, usage orders, pricing snapshots and redeem codes stay in
+// billing; affiliate binding and commission rules live in capability/affiliate,
+// reached through the assembly-injected Creditor and CommissionSink ports.
+//
+// Money never appears as float64 in this capability. Every amount is an
+// integer number of microcredits carried in math/big.Int; CreditScale =
+// 1_000_000 microcredits is one credit.
+package api
+
+import (
+	"context"
+	"math/big"
+	"time"
+)
+
+// MaxActiveOrdersPerUser is the per-user in-flight checkout cap.
+const MaxActiveOrdersPerUser = 5
+
+// MaxNotifyBodyBytes is the callback body cap: anything above it is refused
+// before a signature is even checked.
+const MaxNotifyBodyBytes = 1 << 20
+
+// MaxExportRows is the reconciliation export cap.
+const MaxExportRows = 10000
+
+// Admin list pagination bounds. A zero page or page_size takes the default;
+// a negative value or a page_size above MaxPageSize is ErrInvalidRequest.
+const (
+	DefaultPageSize = 30
+	MaxPageSize     = 100
+)
+
+// Pay owns the top-up checkout, the provider callback and the T+1
+// reconciliation report. It is the contract the module root implements; a use
+// case never reaches a payment subpackage directly.
+type Pay interface {
+	// CreateOrder starts a top-up checkout. At most MaxActiveOrdersPerUser
+	// orders may be in flight per user.
+	CreateOrder(ctx context.Context, userID, productID, idempotencyKey string) (PaymentOrder, error)
+	// HandleNotify credits a paid top-up exactly once per payment order.
+	HandleNotify(ctx context.Context, notification Notification) (PaymentOrder, error)
+	// Reconcile compares one day of provider settlements with the ledger.
+	Reconcile(ctx context.Context, day string) (ReconcileReport, error)
+	// ExportCSV renders the reconciliation rows as CSV: formula-injection safe
+	// and bounded by MaxExportRows.
+	ExportCSV(ctx context.Context, day string) ([]byte, error)
+}
+
+// AdminRead is the administrator read model of the payment capability: the
+// paginated order list, the reconciliation run list and the item rows of one
+// run. It is a separate capability axis from Pay (which owns the write and
+// callback path); the module root implements both.
+type AdminRead interface {
+	ListOrders(ctx context.Context, query OrderQuery) (OrderPage, error)
+	ListReconciliations(ctx context.Context, query ReconciliationQuery) (ReconciliationPage, error)
+	ListReconciliationItems(ctx context.Context, query ReconciliationItemQuery) (ReconciliationItemPage, error)
+}
+
+// AdminWrite is the administrator write axis of the payment capability: run the
+// reconciliation of one day by hand, ask the provider for the current state of
+// one order, and close one unpaid order. It is a separate axis from AdminRead
+// (paged control plane) and from Pay (trusted in-process checkout/callback
+// path): every method takes the live administrator actor resolved by the
+// surface, re-validates it, reuses the one set of checkout rules (evidence
+// gate, once-only credit, the pending -> paid/closed state machine, stock
+// release) and records a governance audit entry for every state change. A
+// method that changes nothing (an already terminal order, a provider still
+// reporting pending, an unknown provider order) writes no audit entry. No
+// client-supplied idempotency key exists: the actions are idempotent by
+// construction (day-keyed upsert, payment:<orderID> ledger key, conditional
+// status update).
+type AdminWrite interface {
+	// RunReconciliation compares one day of provider settlements against the
+	// stored orders and replaces the day's stored run. It applies the same
+	// classification and MaxExportRows bound as Pay.Reconcile; the actor is
+	// audited in the same transaction as the run header and its items.
+	RunReconciliation(ctx context.Context, actorUserID, day string) (ReconcileReport, error)
+	// QueryOrder asks the provider for the current state of one order and
+	// applies the same evidence, credit and close rules as the callback. A
+	// terminal order is returned unchanged without asking the provider. A
+	// provider that is not wired, or a transport failure, fails closed with
+	// ErrGatewayUnavailable and leaves the order pending.
+	QueryOrder(ctx context.Context, actorUserID, orderID string) (PaymentOrder, error)
+	// CloseOrder queries the provider first: paid evidence credits the order,
+	// closed evidence closes it, explicit "not paid / unknown to the provider"
+	// closes it locally and releases its stock, and an unavailable provider
+	// refuses the close (fail-closed) instead of dropping a payment. A terminal
+	// order is returned unchanged.
+	CloseOrder(ctx context.Context, actorUserID, orderID string) (PaymentOrder, error)
+}
+
+// OrderQuery filters the administrator payment orders list. Status and
+// Provider are exact matches; Keyword is a substring match on id, trade_no,
+// provider_order_id or user_id; TimeField selects the timestamp range column
+// ("created" | "paid" | "credited", empty means "created"); From and To are
+// inclusive YYYY-MM-DD business-day bounds.
+type OrderQuery struct {
+	Status    string
+	Keyword   string
+	Provider  string
+	TimeField string
+	From      string
+	To        string
+	Page      int
+	PageSize  int
+}
+
+// OrderPage is one page of payment orders.
+type OrderPage struct {
+	Orders   []PaymentOrder
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// ReconciliationQuery filters the reconciliation runs list. Status is an exact
+// match; From and To are inclusive YYYY-MM-DD bounds on the run day.
+type ReconciliationQuery struct {
+	Status   string
+	From     string
+	To       string
+	Page     int
+	PageSize int
+}
+
+// ReconciliationRun is one stored reconciliation run header.
+type ReconciliationRun struct {
+	ID         string
+	Day        string
+	Status     string
+	Checked    int64
+	Mismatched int64
+	CreatedAt  time.Time
+}
+
+// ReconciliationPage is one page of reconciliation runs.
+type ReconciliationPage struct {
+	Runs     []ReconciliationRun
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// ReconciliationItem is one stored reconciliation item row.
+type ReconciliationItem struct {
+	ID             string
+	RunID          string
+	PaymentOrderID string
+	Kind           string
+	Detail         string
+	CreatedAt      time.Time
+}
+
+// ReconciliationItemQuery filters the item rows of one run. RunID is required;
+// Result is an exact kind filter (empty means every kind).
+type ReconciliationItemQuery struct {
+	RunID    string
+	Result   string
+	Page     int
+	PageSize int
+}
+
+// ReconciliationItemPage is one page of reconciliation items.
+type ReconciliationItemPage struct {
+	Items    []ReconciliationItem
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// Maintenance is the narrow operational surface the scheduler reaches. The
+// module root keeps the public maintenance methods; internal subpackages do
+// not leak their own result types through these signatures.
+type Maintenance interface {
+	// RetryPaymentNotifications replays due failed callbacks at now, at most
+	// limit rows. The first return value is the number of rows processed to a
+	// terminal state.
+	RetryPaymentNotifications(ctx context.Context, now time.Time, limit int) (int, error)
+	// CloseExpiredOrders closes unpaid checkouts older than the payment window
+	// and returns their reserved stock. It returns the number closed.
+	CloseExpiredOrders(ctx context.Context, now time.Time, limit int) (int, error)
+}
+
+// PaymentOrder is one top-up checkout.
+type PaymentOrder struct {
+	ID              string
+	UserID          string
+	ProductID       string
+	Provider        string
+	ProviderOrderID string
+	// TradeNo is the provider-side transaction number of a paid top-up. It is
+	// required for a paid callback and unique per provider while non-empty.
+	TradeNo string
+	// AmountCents is the order price in cents. PaidCents is what the provider
+	// actually collected; a paid callback must report exactly AmountCents.
+	AmountCents int64
+	PaidCents   int64
+	Currency    string
+	Status      string
+	// CreditedMicrocredits is the microcredit value granted on this product.
+	CreditedMicrocredits big.Int
+	StockReserved        bool
+	IdempotencyKey       string
+	PayURL               string
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	// PaidAt is when the order reached the paid state. Zero on rows written
+	// before the column existed; the reconciliation PaidOn selector falls back
+	// to UpdatedAt for those rows.
+	PaidAt time.Time
+	// CreditedAt is when the top-up credit landed in the ledger. It stays zero
+	// for a paid product that carries no credits.
+	CreditedAt time.Time
+}
+
+// Product is one top-up product. Kind is "credits" (empty means credits for
+// rows written before the column existed) or "storage"; storage products carry
+// the entitlement bytes, duration in days and the per-user purchase cap.
+// PerUserLimit 0 means no extra per-user cap beyond the stock.
+type Product struct {
+	ID           string
+	Name         string
+	Kind         string
+	Microcredits big.Int
+	PriceCents   int64
+	Currency     string
+	Stock        int64
+	Active       bool
+	StorageBytes int64
+	StorageDays  int64
+	PerUserLimit int64
+}
+
+// Notification is a provider callback. Raw is the untouched body; Signature is
+// whatever the provider signed with. Status is the normalized provider status
+// ("paid", "closed", "failed"), filled by the Gateway parser.
+//
+// Attempts, NextAttemptAt and LastError are the durable inbox retry state read
+// back from payment_notifications. They are zero on a notification as it
+// arrives from the provider; the maintenance retry reads a failed inbox row
+// into a Notification to replay the same callback body.
+type Notification struct {
+	Provider        string
+	EventID         string
+	ProviderOrderID string
+	// TradeNo is the provider-side transaction number. It is required on a
+	// paid callback.
+	TradeNo    string
+	Signature  string
+	PaidCents  int64
+	Currency   string
+	Status     string
+	Raw        []byte
+	ReceivedAt time.Time
+	// Attempts is how many delivery attempts have failed for this inbox row.
+	Attempts int
+	// NextAttemptAt is when a failed row becomes due again. The zero time means
+	// no retry remains (the row is exhausted).
+	NextAttemptAt time.Time
+	// LastError is the truncated text of the most recent failure.
+	LastError string
+}
+
+// ReconcileReport is the T+1 result. Items are "kind|payment_order_id|detail"
+// rows, already classified for the operator.
+type ReconcileReport struct {
+	Day        string
+	RunID      string
+	Checked    int64
+	Mismatched int64
+	Items      []string
+}
+
+// TopupCredit is the idempotent ledger landing point a paid top-up calls
+// through. The reference key is "payment:<orderID>": a repeat call with the
+// same key returns the already-credited result and never writes a second row.
+//
+// This DTO is payment-owned: the billing adapter translates it onto the
+// billing ledger entry. Payment does not reference billing api types.
+type TopupCredit struct {
+	UserID       string
+	OrderID      string
+	ReferenceKey string
+	// AmountMicrocredits is the credited microcredit value (product value).
+	AmountMicrocredits big.Int
+	Memo               string
+}
+
+// CreditResult is the outcome of a top-up credit. AlreadyCredited is true when
+// the reference key was recorded by an earlier call.
+type CreditResult struct {
+	AvailableMicrocredits big.Int
+	AlreadyCredited       bool
+}
+
+// CommissionRequest is one affiliate commission to record after a paid credits
+// order. The seam is injected by assembly, which adapts this port onto the
+// affiliate capability; payment never imports affiliate, and the affiliate
+// rule (binding lookup, rate, idempotency) stays there.
+type CommissionRequest struct {
+	ReferredUserID   string
+	OrderID          string
+	BaseMicrocredits big.Int
+}
