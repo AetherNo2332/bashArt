@@ -1,6 +1,11 @@
--- Capability: billing. Owns the credit ledger, orders, pricing snapshots,
--- redeem codes, payments, reconciliation and the referral commission flow.
--- Ledger rule: one row per balance movement, reference_key unique per movement.
+-- Capability: billing. Owns the credit ledger, usage orders, pricing snapshots,
+-- redeem codes and the referral commission flow. Ledger rule: one row per
+-- balance movement, reference_key unique per movement.
+--
+-- The top-up product catalogue, checkout orders, gateway callback inbox and
+-- T+1 reconciliation moved to the payment capability (00046_payment.sql) on
+-- 2026-12-18. The dead model_pricings and payment_provider_configs tables had
+-- no Go reference and were dropped for this greenfield schema.
 
 CREATE TABLE IF NOT EXISTS credit_accounts (
   user_id                TEXT PRIMARY KEY,
@@ -47,7 +52,7 @@ CREATE TABLE IF NOT EXISTS billing_orders (
   token_price_rules_json     TEXT NOT NULL DEFAULT '{}',
   video_formula_tokens       BIGINT NOT NULL DEFAULT 0,
   reference_video_duration_ms BIGINT NOT NULL DEFAULT 0,
-  reference_video_pixels     BIGINT NOT NULL DEFAULT 0,
+  reference_video_pixels      BIGINT NOT NULL DEFAULT 0,
   reserved_microcredits      BIGINT NOT NULL DEFAULT 0,
   actual_microcredits        BIGINT NOT NULL DEFAULT 0,
   refunded_microcredits      BIGINT NOT NULL DEFAULT 0,
@@ -88,101 +93,6 @@ CREATE TABLE IF NOT EXISTS redeem_codes (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_redeem_codes_code ON redeem_codes (code) WHERE code <> '';
 CREATE INDEX IF NOT EXISTS idx_redeem_codes_batch ON redeem_codes (batch_id);
 
-CREATE TABLE IF NOT EXISTS model_pricings (
-  id          TEXT PRIMARY KEY,
-  model_id    TEXT NOT NULL,
-  version     INTEGER NOT NULL,
-  currency    TEXT NOT NULL DEFAULT 'CNY',
-  rules_json  TEXT NOT NULL DEFAULT '{}',
-  created_at  TEXT NOT NULL,
-  updated_at  TEXT NOT NULL
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_model_pricings_model_version ON model_pricings (model_id, version);
-
-CREATE TABLE IF NOT EXISTS topup_products (
-  id                  TEXT PRIMARY KEY,
-  name                TEXT NOT NULL,
-  amount_microcredits BIGINT NOT NULL,
-  price_cents         BIGINT NOT NULL,
-  currency            TEXT NOT NULL DEFAULT 'CNY',
-  stock               BIGINT NOT NULL DEFAULT 0,
-  active              BOOLEAN NOT NULL DEFAULT TRUE,
-  created_at          TEXT NOT NULL,
-  updated_at          TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS payment_provider_configs (
-  id          TEXT PRIMARY KEY,
-  provider    TEXT NOT NULL,
-  config_json TEXT NOT NULL DEFAULT '{}',
-  active      BOOLEAN NOT NULL DEFAULT TRUE,
-  created_at  TEXT NOT NULL,
-  updated_at  TEXT NOT NULL
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_provider_configs_provider
-  ON payment_provider_configs (provider);
-
-CREATE TABLE IF NOT EXISTS payment_orders (
-  id                    TEXT PRIMARY KEY,
-  user_id               TEXT NOT NULL,
-  product_id            TEXT NOT NULL,
-  provider              TEXT NOT NULL,
-  provider_order_id     TEXT NOT NULL DEFAULT '',
-  amount_cents          BIGINT NOT NULL,
-  currency              TEXT NOT NULL DEFAULT 'CNY',
-  status                TEXT NOT NULL,
-  credited_microcredits BIGINT NOT NULL DEFAULT 0,
-  stock_reserved        BOOLEAN NOT NULL DEFAULT FALSE,
-  idempotency_key       TEXT NOT NULL DEFAULT '',
-  created_at            TEXT NOT NULL,
-  updated_at            TEXT NOT NULL
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_orders_idempotency
-  ON payment_orders (user_id, idempotency_key) WHERE idempotency_key <> '';
-CREATE INDEX IF NOT EXISTS idx_payment_orders_provider_order
-  ON payment_orders (provider, provider_order_id);
-CREATE INDEX IF NOT EXISTS idx_payment_orders_status ON payment_orders (status, updated_at);
-
-CREATE TABLE IF NOT EXISTS payment_notifications (
-  id                TEXT PRIMARY KEY,
-  provider          TEXT NOT NULL,
-  provider_event_id TEXT NOT NULL,
-  signature         TEXT NOT NULL DEFAULT '',
-  raw_body          TEXT NOT NULL DEFAULT '',
-  status            TEXT NOT NULL DEFAULT 'received',
-  created_at        TEXT NOT NULL
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_notifications_event
-  ON payment_notifications (provider, provider_event_id) WHERE provider_event_id <> '';
-
-CREATE TABLE IF NOT EXISTS payment_reconciliation_runs (
-  id         TEXT PRIMARY KEY,
-  day        TEXT NOT NULL,
-  status     TEXT NOT NULL DEFAULT 'running',
-  checked    BIGINT NOT NULL DEFAULT 0,
-  mismatched BIGINT NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_reconciliation_runs_day
-  ON payment_reconciliation_runs (day);
-
-CREATE TABLE IF NOT EXISTS payment_reconciliation_items (
-  id                TEXT PRIMARY KEY,
-  run_id            TEXT NOT NULL,
-  payment_order_id  TEXT NOT NULL DEFAULT '',
-  kind              TEXT NOT NULL,
-  detail            TEXT NOT NULL DEFAULT '',
-  created_at        TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_payment_reconciliation_items_run
-  ON payment_reconciliation_items (run_id, kind);
-
 CREATE TABLE IF NOT EXISTS referral_profiles (
   user_id        TEXT PRIMARY KEY,
   code           TEXT NOT NULL,
@@ -217,4 +127,3 @@ CREATE TABLE IF NOT EXISTS referral_commissions (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_referral_commissions_reference
   ON referral_commissions (reference_key) WHERE reference_key <> '';
-
