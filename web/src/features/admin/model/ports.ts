@@ -33,6 +33,11 @@ export interface AdminPorts {
   listCreditOperations(): Promise<AdminListPage<AdminRow> | null>
   listRedemptionCodes(): Promise<AdminListPage<AdminRow> | null>
   getReferralOverview(): Promise<AdminRow | null>
+  /**
+   * 导出指定业务日（`YYYY-MM-DD`）的 payment 对账 CSV。后端在本切片只提供对账
+   * 导出这一条读链路；缺端点 / 未接入时返回 null，不伪造成功回执。
+   */
+  exportPaymentReconciliationCsv(day: string, signal?: AbortSignal): Promise<Blob | null>
 
   // ── D 技能 / 扩展（B-05/B-06）───────────────────────────────────────────
   listPlugins(): Promise<AdminListPage<AdminRow> | null>

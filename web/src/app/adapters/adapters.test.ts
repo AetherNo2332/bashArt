@@ -2,11 +2,14 @@ import { describe, expect, test } from 'bun:test'
 import { createUnavailableAuthPorts } from '@/app/auth-scene'
 import { createUnavailableAccountPorts } from '@/features/account'
 import { createUnavailableAssetsPorts, UnavailablePortError } from '@/features/assets'
+import { createUnavailableAdminPorts } from '@/features/admin'
 import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
 import type { AssetsAdapter } from '@/capabilities/assets'
+import type { PaymentAdapter } from '@/capabilities/payment'
 import { createAccountCapabilityPorts } from './account-capability-ports'
 import { createAssetsCapabilityPorts } from './assets-capability-ports'
 import { createAuthCapabilityPorts } from './identity-auth-ports'
+import { createPaymentAdminPorts } from './payment-admin-ports'
 
 function identityError(kind: IdentityError['kind'], status = 400): IdentityError {
   return { kind, status, code: `identity.${kind}`, message: kind }
@@ -388,5 +391,26 @@ describe('assets → assets 域端口翻译', () => {
       ),
     ).rejects.toBeInstanceOf(UnavailablePortError)
     await expect(ports.deletion.purge(['a1'])).rejects.toBeInstanceOf(UnavailablePortError)
+  })
+})
+
+describe('payment → admin 端口翻译', () => {
+  test('exportPaymentReconciliationCsv 透传对账 CSV；无真实端点的 C 组轴沿用 fallback', async () => {
+    const fallback = createUnavailableAdminPorts()
+    const blob = new Blob(['day,order\n2026-12-18,o1\n'], { type: 'text/csv; charset=utf-8' })
+    const payment = {
+      async exportCsv(day: string, signal?: AbortSignal) {
+        expect(day).toBe('2026-12-18')
+        expect(signal).toBeUndefined()
+        return blob
+      },
+    } satisfies Pick<PaymentAdapter, 'exportCsv'>
+    const ports = createPaymentAdminPorts(payment, fallback)
+
+    await expect(ports.exportPaymentReconciliationCsv('2026-12-18')).resolves.toBe(blob)
+    await expect(ports.listPayments()).resolves.toEqual(await fallback.listPayments())
+    await expect(ports.listCreditOperations()).resolves.toEqual(await fallback.listCreditOperations())
+    await expect(ports.listRedemptionCodes()).resolves.toEqual(await fallback.listRedemptionCodes())
+    await expect(ports.getReferralOverview()).resolves.toBeNull()
   })
 })

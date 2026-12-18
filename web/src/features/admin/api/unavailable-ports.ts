@@ -24,6 +24,7 @@ export function createUnavailableAdminPorts(): AdminPorts {
 
   const emptyPage = async () => EMPTY_PAGE
   const nullRow = async () => null
+  const nullBlob = async () => null
 
   instance = {
     listUsers: emptyPage,
@@ -39,6 +40,7 @@ export function createUnavailableAdminPorts(): AdminPorts {
     listCreditOperations: emptyPage,
     listRedemptionCodes: emptyPage,
     getReferralOverview: nullRow,
+    exportPaymentReconciliationCsv: nullBlob,
 
     listPlugins: emptyPage,
     listWorkbenchTools: emptyPage,

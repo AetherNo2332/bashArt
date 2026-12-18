@@ -2,6 +2,7 @@ import { createElement, type ComponentType } from 'react'
 import { createAccountCapabilityPorts } from '../adapters/account-capability-ports'
 import { createAssetsCapabilityPorts } from '../adapters/assets-capability-ports'
 import { createAuthCapabilityPorts } from '../adapters/identity-auth-ports'
+import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
 import { loadFeature, type FeatureModule } from './route-loaders'
 import { preloadableLazy, type PreloadableComponent } from './route-lazy'
 import type { FeatureKey } from './route-paths'
@@ -79,8 +80,12 @@ export const ReferralPage = componentFrom<'account', Record<string, never>>('acc
   return () => createElement(module.ReferralPage, { ports })
 })
 
-// admin
-export const AdminPage = componentFrom('admin', (module) => module.AdminPage)
+// admin（需要 payment 能力适配器提供对账导出端口；其余 C 组轴沿用 fallback）
+export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', async (module) => {
+  const runtime = await import('../adapters/payment-runtime')
+  const ports = createPaymentAdminPorts(runtime.appPaymentAdapter, module.createUnavailableAdminPorts())
+  return () => createElement(module.AdminPage, { ports })
+})
 
 // agent（全局面板宿主，首屏后挂载）
 export const AgentPanelHost = componentFrom('agent', (module) => module.AgentPanelHost)
