@@ -206,9 +206,9 @@ func TestRun_RealSQLiteAppliesMigrationsBeforeServing(t *testing.T) {
 	verifyMigratedSchema(t, ctx, db)
 }
 
-// newMailSender is the adapter between process configuration and the
-// IdentityDeps.MailSender port: unset means nil (identity keeps its 503 path),
-// complete means a real sender, partial is an error.
+// newMailSender is the adapter between process configuration and
+// capability/mail's Sender port: unset means nil (mail keeps its 503 path),
+// complete means a real transport, partial is an error.
 func TestNewMailSender_WiresOnlyACompleteSMTPConfig(t *testing.T) {
 	sender, err := newMailSender(infra.SMTPConfig{})
 	if err != nil || sender != nil {

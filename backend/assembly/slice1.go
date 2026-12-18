@@ -38,6 +38,9 @@ import (
 	identitysession "bashart/backend/capability/identity/session"
 	identitystore "bashart/backend/capability/identity/store"
 	identitysurface "bashart/backend/capability/identity/surface/http"
+	"bashart/backend/capability/mail"
+	mailapi "bashart/backend/capability/mail/api"
+	mailstore "bashart/backend/capability/mail/store"
 	"bashart/backend/capability/policysettings"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	policystore "bashart/backend/capability/policysettings/store"
@@ -87,8 +90,14 @@ type IdentityDeps struct {
 	Rand              io.Reader
 	// Outbound is the hardened HTTP client; assembly adapts it onto the neutral
 	// request type identity declares, so cmd/ never names an identity type.
-	Outbound   *outbound.Client
-	MailSender func(ctx context.Context, to, subject, body string) error
+	Outbound *outbound.Client
+}
+
+// MailDeps is the process mail transport handed to capability/mail. Sender is
+// optional: nil means SMTP is not configured and the mail capability keeps its
+// fail-closed 503 path without writing a delivery-log row.
+type MailDeps struct {
+	Sender mailapi.Sender
 }
 
 // Slice1Deps is what the process shell hands to the composition root: already
@@ -106,6 +115,7 @@ type Slice1Deps struct {
 	Assets         AssetsDeps
 	Identity       IdentityDeps
 	Billing        BillingDeps
+	Mail           MailDeps
 }
 
 // BillingDeps is the operational configuration of billing: the active payment
@@ -129,6 +139,7 @@ type BillingDeps struct {
 type Slice1 struct {
 	Audit    *audit.Module
 	Policy   *policysettings.Module
+	Mail     *mail.Module
 	Assets   *assets.Module
 	Identity *identity.Module
 	Billing  *billing.Module
@@ -187,7 +198,13 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/admin/settings", policyHandler)
 	out.Routes.Handle("/admin/settings/", policyHandler)
 
-	identityModule, identityHandler, err := wireIdentity(deps, dialect, now, newID, policyModule)
+	mailModule, err := wireMail(deps, dialect, now, newID, policyModule)
+	if err != nil {
+		return nil, err
+	}
+	out.Mail = mailModule
+
+	identityModule, identityHandler, err := wireIdentity(deps, dialect, now, newID, policyModule, mailModule)
 	if err != nil {
 		return nil, err
 	}
@@ -290,10 +307,47 @@ func seedPolicysettings(policy *policysettings.Module) error {
 	return err
 }
 
-// wireIdentity adapts the identity store, the shared KV and the policy-backed
-// mail admission rule. The mail port is where identity and policysettings meet:
-// identity asks, the policy module answers, and neither imports the other.
-func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module) (*identity.Module, http.Handler, error) {
+// Compile-time alignment pins: *mail.Module satisfies both its own public
+// contract and identity's narrow Mail port verbatim over foundation/mail.Delivery,
+// so there is no adapter between the two capabilities (§3.3 tier ②).
+var (
+	_ mailapi.Mail     = (*mail.Module)(nil)
+	_ identityapi.Mail = (*mail.Module)(nil)
+)
+
+// wireMail adapts the delivery-log store, the shared KV lease, the process
+// transport and the policy-backed domain whitelist. The whitelist closure is
+// the only seam between mail and policysettings: mail asks, policy answers,
+// and neither imports the other.
+func wireMail(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module) (*mail.Module, error) {
+	if policy == nil {
+		return nil, errclass.NewError(errclass.ClassInternal, "assembly.mail", "policy module is required for the email domain whitelist")
+	}
+	store, err := mailstore.New(mailstore.Deps{
+		DB:      mailstore.WrapSQL(deps.DB),
+		Dialect: mailstore.Dialect(dialect),
+	})
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.store", "mail store wiring failed", err)
+	}
+	module, err := mail.New(mailapi.Deps{
+		Store: store,
+		Lease: mailLease{kv: deps.KV},
+		Sender: deps.Mail.Sender,
+		Whitelist: func(ctx context.Context) ([]string, error) {
+			return policy.List(ctx, policysettingsapi.KeyEmailDomainWhitelist)
+		},
+		Now:   now,
+		NewID: newID,
+	})
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail", "mail module wiring failed", err)
+	}
+	return module, nil
+}
+
+// wireIdentity adapts the identity store, the shared KV and the mail capability.
+func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, mailModule *mail.Module) (*identity.Module, http.Handler, error) {
 	if deps.Identity.Outbound == nil {
 		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.identity", "IdentityDeps.Outbound is required (foundation/outbound client)")
 	}
@@ -311,7 +365,6 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 	if rnd == nil {
 		rnd = rand.Reader
 	}
-	mail := &identityMail{store: store, policy: policy, send: deps.Identity.MailSender, now: now, newID: newID}
 	module, err := identity.New(identityapi.Deps{
 		Directory:         store,
 		Registrar:         store,
@@ -320,7 +373,7 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 		Codes:             store,
 		States:            store,
 		KV:                identityKV{kv: deps.KV},
-		Mail:              mail,
+		Mail:              mailModule,
 		Now:               now,
 		NewID:             newID,
 		Fetch:             identityFetch(deps.Identity.Outbound),
@@ -717,16 +770,20 @@ func (i identityKV) Remember(ctx context.Context, key string, ttl time.Duration)
 	return i.kv.Remember(ctx, key, ttl)
 }
 
-func (i identityKV) TryAcquire(ctx context.Context, key string, ttl time.Duration) (func() error, bool, error) {
-	return i.kv.Lease(ctx, key, ttl)
-}
-
 // Exists reports whether a key is still recorded. The control-grant revocation
 // marker is a short-lived KV presence flag, so a read failure must surface as
 // an error (fail closed) rather than as "not revoked".
 func (i identityKV) Exists(ctx context.Context, key string) (bool, error) {
 	_, ok, err := i.kv.Get(ctx, key)
 	return ok, err
+}
+
+// mailLease adapts the shared KV lease to capability/mail's retention port:
+// several instances may run the sweep, exactly one holds the key and deletes.
+type mailLease struct{ kv KV }
+
+func (l mailLease) TryAcquire(ctx context.Context, key string, ttl time.Duration) (func() error, bool, error) {
+	return l.kv.Lease(ctx, key, ttl)
 }
 
 // identityFetch adapts the neutral identity request onto the hardened outbound
@@ -746,83 +803,6 @@ func identityFetch(client *outbound.Client) func(ctx context.Context, request id
 		}
 		return client.Do(ctx, httpRequest)
 	}
-}
-
-// identityMail is the mail port: it sends through the injected transport, records
-// the delivery in identity's own table, and asks policysettings whether a domain
-// may receive codes.
-type identityMail struct {
-	store  *identitystore.S
-	policy *policysettings.Module
-	send   func(ctx context.Context, to, subject, body string) error
-	now    func() time.Time
-	newID  func() (string, error)
-}
-
-func (m *identityMail) Deliver(ctx context.Context, delivery identityapi.Delivery) error {
-	if m.send == nil {
-		return errclass.NewError(errclass.ClassUnavailable, "assembly.identity.mail", "no mail transport wired")
-	}
-	status := "sent"
-	sendErr := m.send(ctx, delivery.To, delivery.Subject, delivery.Body)
-	if sendErr != nil {
-		status = "failed"
-	}
-	id, idErr := m.newID()
-	if idErr != nil {
-		return idErr
-	}
-	logErr := m.store.LogDelivery(ctx, identitystore.EmailLog{
-		ID:        id,
-		UserID:    delivery.UserID,
-		ToAddress: delivery.To,
-		Template:  delivery.Template,
-		Subject:   delivery.Subject,
-		Status:    status,
-		Error:     errorText(sendErr),
-		CreatedAt: m.now(),
-	})
-	if sendErr != nil {
-		return errclass.Wrap(errclass.ClassUnavailable, "assembly.identity.mail", "mail delivery failed", sendErr)
-	}
-	return logErr
-}
-
-// EmailAllowed reads the domain whitelist from policysettings. A configured
-// list is matched by exact domain or parent-domain suffix; an explicit empty
-// list means no restriction. A missing or malformed key is an error (fail
-// closed): seeding supplies the empty list, so absence is a wiring fault.
-func (m *identityMail) EmailAllowed(ctx context.Context, email string) (bool, error) {
-	if m.policy == nil {
-		// Fail closed: an unwired policy is a wiring fault, never an allow-all.
-		return false, errclass.NewError(errclass.ClassUnavailable, "assembly.identity.mail", "email policy is not wired")
-	}
-	domains, err := m.policy.List(ctx, policysettingsapi.KeyEmailDomainWhitelist)
-	if err != nil {
-		return false, err
-	}
-	if len(domains) == 0 {
-		return true, nil
-	}
-	at := strings.LastIndexByte(email, '@')
-	if at < 0 || at == len(email)-1 {
-		return false, nil
-	}
-	domain := strings.ToLower(email[at+1:])
-	for _, allowed := range domains {
-		allowed = strings.ToLower(strings.TrimSpace(allowed))
-		if allowed == "" {
-			continue
-		}
-		if domain == allowed || strings.HasSuffix(domain, "."+allowed) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func (m *identityMail) PurgeLogs(ctx context.Context, before time.Time) (int64, error) {
-	return m.store.PurgeLogs(ctx, before)
 }
 
 // avatarStore keeps profile avatar bytes in the object store under a versioned
@@ -942,11 +922,4 @@ func systemLookup(policy *policysettings.Module) func(ctx context.Context) (stri
 		}
 		return storageSettingByKey(ctx, policy, "storage.system")
 	}
-}
-
-func errorText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }

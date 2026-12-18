@@ -10,7 +10,7 @@ const Window = 90 * 24 * time.Hour
 const LeaseTTL = 5 * time.Minute
 
 // LeaseKey is the shared distributed lock key.
-const LeaseKey = "bashart:identity:retention:sweep"
+const LeaseKey = "bashart:mail:retention:sweep"
 
 // Cutoff is the exclusive timestamp the purge uses.
 func Cutoff(now time.Time) time.Time { return now.UTC().Add(-Window) }

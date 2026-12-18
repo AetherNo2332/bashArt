@@ -272,7 +272,7 @@ func TestMaintenance_JobTableIsTheNineScheduledSweeps(t *testing.T) {
 		"billing_notify_retry",
 		"billing_patrol",
 		"billing_reconcile",
-		"identity_sweep",
+		"mail_sweep",
 	}
 	if got := runtime.Jobs(); !slices.Equal(got, want) {
 		t.Fatalf("Jobs() = %v, want %v", got, want)
@@ -312,10 +312,10 @@ func TestMaintenanceRuntime_ValidatesWiringAgainstRealGraph(t *testing.T) {
 	}
 }
 
-// TestMaintenance_IdentitySweepDeletesOldEmailLogs: the identity sweep deletes
+// TestMaintenance_MailSweepDeletesOldEmailLogs: the mail sweep deletes
 // rows older than 90 days, and a held shared retention lease skips the delete
 // without being treated as a failure (the next round after release runs at once).
-func TestMaintenance_IdentitySweepDeletesOldEmailLogs(t *testing.T) {
+func TestMaintenance_MailSweepDeletesOldEmailLogs(t *testing.T) {
 	g := newMaintenanceGraph(t)
 	ctx := context.Background()
 	now := g.currentNow()
@@ -333,7 +333,7 @@ func TestMaintenance_IdentitySweepDeletesOldEmailLogs(t *testing.T) {
 	insert("fresh-log", now.Add(-time.Hour))
 
 	runtime := g.newRuntime(t, time.UTC)
-	release, ok, err := g.kv.Lease(ctx, "bashart:identity:retention:sweep", time.Minute)
+	release, ok, err := g.kv.Lease(ctx, "bashart:mail:retention:sweep", time.Minute)
 	if err != nil || !ok {
 		t.Fatalf("hold retention lease = ok %t, err %v", ok, err)
 	}

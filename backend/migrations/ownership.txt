@@ -12,7 +12,8 @@ auth_sessions identity
 user_identities identity
 oauth_states identity
 verification_codes identity
-email_logs identity
+
+email_logs mail
 
 resources assets
 resource_deletion_jobs assets

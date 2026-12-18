@@ -2,9 +2,11 @@
 // session resolution, target authorization, worker grants and the account
 // workflows (local credentials, verification codes, federated login, profile and
 // avatar). It declares value types and four consumer-facing contracts plus the
-// ports the capability needs. It imports the standard library and exactly one
-// foundation type: the SSRF-hardened outbound client is the contract of HTTP
-// egress, so a substitution cannot silently bypass it.
+// ports the capability needs. It imports the standard library and foundation/
+// vocabulary only: shared pure values live there so this contract surface can
+// name them without an api→api import edge (G2), while the SSRF-hardened
+// outbound client is the contract of HTTP egress, so a substitution cannot
+// silently bypass it.
 package api
 
 import (
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"bashart/backend/foundation/identity"
+	mailmodel "bashart/backend/foundation/mail"
 )
 
 // Capability is the single permission axis of a principal. The four values are
@@ -326,15 +329,11 @@ type OAuthState struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
-// Delivery is one outbound verification message (email or SMS).
-type Delivery struct {
-	UserID   string `json:"user_id,omitempty"`
-	Channel  string `json:"channel"`
-	To       string `json:"to"`
-	Template string `json:"template"`
-	Subject  string `json:"subject"`
-	Body     string `json:"body"`
-}
+// Delivery is one outbound verification message (email or SMS). It is the
+// business-neutral envelope aliased from foundation/mail, so capability/mail's
+// contract and this consumer port name the same type while identity stays
+// free of a mail/api import (G2).
+type Delivery = mailmodel.Delivery
 
 // Provider is the injected OAuth/OIDC provider table. Linux.do is one row in
 // this table, not a branch in the code.

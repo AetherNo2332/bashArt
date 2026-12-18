@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"bashart/backend/capability/identity/api"
-	"bashart/backend/capability/identity/retention/internal"
+	"bashart/backend/capability/mail/api"
+	"bashart/backend/capability/mail/retention/internal"
 )
 
 type fakeLocker struct {
@@ -47,7 +47,8 @@ func (f *fakeLogs) PurgeLogs(_ context.Context, before time.Time) (int64, error)
 }
 
 // fakePorts is the one value that satisfies the single Ports interface: the lease
-// and the log store, exactly as assembly joins the KV and Mail implementations.
+// and the log store, exactly as assembly joins the api.Lease and api.Store
+// implementations.
 type fakePorts struct {
 	locker *fakeLocker
 	logs   *fakeLogs

@@ -368,18 +368,18 @@ func BillingThresholdsFromDurations(reviewStaleAfter, autoRefundCutoff time.Dura
 func buildMaintenanceJobs(graph *Slice1, deps MaintenanceDeps, owner string) []Job {
 	return []Job{
 		{
-			Name:        "identity_sweep",
+			Name:        "mail_sweep",
 			Interval:    time.Hour,
 			Timeout:     5 * time.Minute,
-			LeaseKey:    maintenanceLeasePrefix + "identity_sweep",
+			LeaseKey:    maintenanceLeasePrefix + "mail_sweep",
 			LeaseTTL:    6 * time.Minute,
 			BackoffBase: 10 * time.Second,
 			Run: func(ctx context.Context) error {
-				deleted, skipped, err := graph.Identity.Sweep(ctx, deps.Now())
+				deleted, skipped, err := graph.Mail.Sweep(ctx, deps.Now())
 				if err != nil {
-					return fmt.Errorf("identity sweep: %w", err)
+					return fmt.Errorf("mail sweep: %w", err)
 				}
-				log.Printf("maintenance: job=identity_sweep deleted=%d skipped=%t", deleted, skipped)
+				log.Printf("maintenance: job=mail_sweep deleted=%d skipped=%t", deleted, skipped)
 				return nil
 			},
 		},

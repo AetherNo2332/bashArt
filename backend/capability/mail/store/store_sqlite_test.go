@@ -1,0 +1,108 @@
+package store
+
+// Real-database test: the case below runs the production migrations and the
+// production SQL against an in-memory SQLite database. There is no fake port in
+// this file on purpose — store_test.go proves the statement shapes, while this
+// case proves the statements are valid and produce the documented rows.
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"bashart/backend/capability/mail/api"
+	"bashart/backend/migrations"
+)
+
+var sqliteNow = time.Date(2026, 12, 14, 9, 30, 0, 0, time.UTC)
+
+func openMailStore(t *testing.T) (*S, *sql.DB) {
+	t.Helper()
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := migrations.Apply(ctx, db); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	return s, db
+}
+
+func countRows(t *testing.T, db *sql.DB, statement string, args ...any) int {
+	t.Helper()
+	rows, err := db.QueryContext(context.Background(), statement, args...)
+	if err != nil {
+		t.Fatalf("query %q: %v", statement, err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatalf("query %q returned no row", statement)
+	}
+	var count int
+	if err := rows.Scan(&count); err != nil {
+		t.Fatalf("scan %q: %v", statement, err)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows %q: %v", statement, err)
+	}
+	return count
+}
+
+func TestSQLite_MigrationsCreateEmailLogs(t *testing.T) {
+	_, db := openMailStore(t)
+	if got := countRows(t, db, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'email_logs'"); got != 1 {
+		t.Fatalf("email_logs table missing after migrations.Apply (count=%d)", got)
+	}
+	if got := countRows(t, db, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_email_logs_created_at'"); got != 1 {
+		t.Fatalf("idx_email_logs_created_at missing after migrations.Apply (count=%d)", got)
+	}
+}
+
+func TestSQLite_EmailLogsAreWrittenAndPurgedByTheRetentionCutoff(t *testing.T) {
+	s, db := openMailStore(t)
+	ctx := context.Background()
+	entries := []api.EmailLog{
+		{ID: "log-old", UserID: "u1", ToAddress: "alice@example.com", Template: "login_code",
+			Subject: "your code", Status: "sent", CreatedAt: sqliteNow.Add(-100 * 24 * time.Hour)},
+		{ID: "log-edge", UserID: "u1", ToAddress: "alice@example.com", Template: "login_code",
+			Subject: "your code", Status: "failed", Error: "smtp: 451", CreatedAt: sqliteNow.Add(-90 * 24 * time.Hour)},
+		{ID: "log-new", ToAddress: "bob@example.com", Template: "reset_code",
+			Subject: "reset", Status: "sent", CreatedAt: sqliteNow.Add(-24 * time.Hour)},
+	}
+	for _, entry := range entries {
+		if err := s.LogDelivery(ctx, entry); err != nil {
+			t.Fatalf("log delivery %s: %v", entry.ID, err)
+		}
+	}
+	if count := countRows(t, db, "SELECT COUNT(*) FROM email_logs"); count != 3 {
+		t.Fatalf("delivery log rows = %d, want 3", count)
+	}
+	if count := countRows(t, db,
+		"SELECT COUNT(*) FROM email_logs WHERE id = ? AND status = ? AND error = ? AND created_at = ?",
+		"log-edge", "failed", "smtp: 451", "2026-09-15T09:30:00.000Z"); count != 1 {
+		t.Fatalf("delivery log fields did not round-trip (%d rows)", count)
+	}
+
+	cutoff := sqliteNow.Add(-90 * 24 * time.Hour)
+	deleted, err := s.PurgeLogs(ctx, cutoff)
+	if err != nil || deleted != 1 {
+		t.Fatalf("purge = %d, %v (only the row older than the cutoff is deleted)", deleted, err)
+	}
+	// The row exactly on the cutoff is kept: the comparison is strict.
+	if count := countRows(t, db, "SELECT COUNT(*) FROM email_logs"); count != 2 {
+		t.Fatalf("rows after purge = %d, want 2", count)
+	}
+	if again, err := s.PurgeLogs(ctx, cutoff); err != nil || again != 0 {
+		t.Fatalf("second purge = %d, %v", again, err)
+	}
+}

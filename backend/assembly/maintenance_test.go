@@ -591,7 +591,7 @@ func TestMaintenanceRuntime_JobSchedule(t *testing.T) {
 		interval, timeout, ttl, base time.Duration
 		key                          string
 	}{
-		"identity_sweep":         {time.Hour, 5 * time.Minute, 6 * time.Minute, 10 * time.Second, "bashart:maintenance:identity_sweep"},
+		"mail_sweep":             {time.Hour, 5 * time.Minute, 6 * time.Minute, 10 * time.Second, "bashart:maintenance:mail_sweep"},
 		"assets_retry_deletions": {15 * time.Second, 30 * time.Second, time.Minute, 5 * time.Second, "bashart:maintenance:assets_retry_deletions"},
 		"assets_drain_offloads":  {30 * time.Second, time.Minute, 2 * time.Minute, 10 * time.Second, "bashart:maintenance:assets_drain_offloads"},
 		"assets_backfill_probe":  {6 * time.Hour, 10 * time.Minute, 15 * time.Minute, 30 * time.Second, "bashart:maintenance:assets_backfill_probe"},
@@ -628,7 +628,7 @@ func TestMaintenanceRuntime_JobSchedule(t *testing.T) {
 			t.Fatalf("job %q missing from the schedule", name)
 		}
 	}
-	for _, name := range []string{"identity_sweep", "assets_retry_deletions", "assets_drain_offloads", "assets_backfill_probe", "billing_patrol", "billing_auto_refund", "billing_close_expired", "billing_reconcile", "billing_notify_retry"} {
+	for _, name := range []string{"mail_sweep", "assets_retry_deletions", "assets_drain_offloads", "assets_backfill_probe", "billing_patrol", "billing_auto_refund", "billing_close_expired", "billing_reconcile", "billing_notify_retry"} {
 		if !seen[name] {
 			t.Fatalf("real job %q missing", name)
 		}

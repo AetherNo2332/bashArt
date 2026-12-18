@@ -106,7 +106,7 @@ func sqliteCount(t *testing.T, s *S, statement string, args ...any) int64 {
 func TestSQLite_MigrationsCreateEveryIdentityTable(t *testing.T) {
 	s := sqliteStore(t)
 	for _, table := range []string{
-		"users", "auth_sessions", "user_identities", "oauth_states", "verification_codes", "email_logs",
+		"users", "auth_sessions", "user_identities", "oauth_states", "verification_codes",
 	} {
 		if got := sqliteCount(t, s, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table); got != 1 {
 			t.Fatalf("table %q missing after migrations.Apply", table)
@@ -591,45 +591,6 @@ func TestSQLite_VerificationCodeAttemptsAreAtomicAndBounded(t *testing.T) {
 	}
 	if again, err := s.Consume(ctx, "c2", true, consumedAt.Add(time.Second)); err != nil || again {
 		t.Fatalf("second matched consume = %v, %v", again, err)
-	}
-}
-
-func TestSQLite_EmailLogsAreWrittenAndPurgedByTheRetentionCutoff(t *testing.T) {
-	s := sqliteStore(t)
-	ctx := context.Background()
-	entries := []EmailLog{
-		{ID: "log-old", UserID: "u1", ToAddress: "alice@example.com", Template: "login_code",
-			Subject: "your code", Status: "sent", CreatedAt: sqliteNow.Add(-100 * 24 * time.Hour)},
-		{ID: "log-edge", UserID: "u1", ToAddress: "alice@example.com", Template: "login_code",
-			Subject: "your code", Status: "failed", Error: "smtp: 451", CreatedAt: sqliteNow.Add(-90 * 24 * time.Hour)},
-		{ID: "log-new", ToAddress: "bob@example.com", Template: "reset_code",
-			Subject: "reset", Status: "queued", CreatedAt: sqliteNow.Add(-24 * time.Hour)},
-	}
-	for _, entry := range entries {
-		if err := s.LogDelivery(ctx, entry); err != nil {
-			t.Fatalf("log delivery %s: %v", entry.ID, err)
-		}
-	}
-	if count := sqliteCount(t, s, "SELECT COUNT(*) FROM email_logs"); count != 3 {
-		t.Fatalf("delivery log rows = %d, want 3", count)
-	}
-	if count := sqliteCount(t, s,
-		"SELECT COUNT(*) FROM email_logs WHERE id = ? AND status = ? AND error = ? AND created_at = ?",
-		"log-edge", "failed", "smtp: 451", "2026-09-15T09:30:00.000Z"); count != 1 {
-		t.Fatalf("delivery log fields did not round-trip (%d rows)", count)
-	}
-
-	cutoff := sqliteNow.Add(-90 * 24 * time.Hour)
-	deleted, err := s.PurgeLogs(ctx, cutoff)
-	if err != nil || deleted != 1 {
-		t.Fatalf("purge = %d, %v (only the row older than the cutoff is deleted)", deleted, err)
-	}
-	// The row exactly on the cutoff is kept: the comparison is strict.
-	if count := sqliteCount(t, s, "SELECT COUNT(*) FROM email_logs"); count != 2 {
-		t.Fatalf("rows after purge = %d, want 2", count)
-	}
-	if again, err := s.PurgeLogs(ctx, cutoff); err != nil || again != 0 {
-		t.Fatalf("second purge = %d, %v", again, err)
 	}
 }
 

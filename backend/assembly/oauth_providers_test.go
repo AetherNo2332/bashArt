@@ -232,15 +232,11 @@ type oauthTestKV struct{}
 func (oauthTestKV) Exists(context.Context, string) (bool, error)                    { return false, nil }
 func (oauthTestKV) Increment(context.Context, string, time.Duration) (int64, error) { return 1, nil }
 func (oauthTestKV) Remember(context.Context, string, time.Duration) (bool, error)   { return true, nil }
-func (oauthTestKV) TryAcquire(context.Context, string, time.Duration) (func() error, bool, error) {
-	return func() error { return nil }, true, nil
-}
 
 type oauthTestMail struct{}
 
 func (oauthTestMail) Deliver(context.Context, identityapi.Delivery) error { return nil }
 func (oauthTestMail) EmailAllowed(context.Context, string) (bool, error)  { return true, nil }
-func (oauthTestMail) PurgeLogs(context.Context, time.Time) (int64, error) { return 0, nil }
 
 // TestOAuthProviders_OIDCFlowSendsConfiguredClientSecret is the composition-level
 // round trip for I-1: env JSON -> assembly.OAuthProviders -> real identity.New

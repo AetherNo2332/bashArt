@@ -217,7 +217,7 @@ func buildMaintenanceWiringGraph(t *testing.T) (*assembly.Slice1, *sql.DB, *main
 }
 
 // TestStartMaintenance_TriggersJobAfterGraphBuild: after BuildSlice1 the process
-// shell's startMaintenance helper launches the nine jobs; the identity sweep
+// shell's startMaintenance helper launches the nine jobs; the mail sweep
 // runs immediately and deletes an old email-log row from the real SQLite file.
 // stop then cancels every job goroutine and waits for Run to return.
 func TestStartMaintenance_TriggersJobAfterGraphBuild(t *testing.T) {
@@ -284,7 +284,7 @@ func TestStartMaintenance_TriggersJobAfterGraphBuild(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			stopWithin()
-			t.Fatal("startMaintenance did not trigger the identity sweep after graph build")
+			t.Fatal("startMaintenance did not trigger the mail sweep after graph build")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

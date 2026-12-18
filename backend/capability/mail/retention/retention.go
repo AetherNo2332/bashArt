@@ -1,5 +1,6 @@
-// Package retention owns the email-log retention job: rows older than 90 days are
-// deleted, and only the instance that holds the shared lease may run the delete.
+// Package retention owns the delivery-log retention job: rows older than 90
+// days are deleted, and only the instance that holds the shared lease may run
+// the delete.
 package retention
 
 import (
@@ -7,20 +8,20 @@ import (
 	"fmt"
 	"time"
 
-	"bashart/backend/capability/identity/api"
-	"bashart/backend/capability/identity/retention/internal"
+	"bashart/backend/capability/mail/api"
+	"bashart/backend/capability/mail/retention/internal"
 )
 
-// Ports is the ONE port surface of retention, and the only exported interface of
-// this subpackage. It joins the two ports the job needs:
+// Ports is the ONE port surface of retention, and the only exported interface
+// of this subpackage. It joins the two ports the job needs:
 //
 //   - the distributed lease (TryAcquire returns ok=false when another instance
 //     holds the key; release is never nil when ok is true), so exactly one
 //     instance deletes;
 //   - the delivery-log store this job prunes (PurgeLogs).
 //
-// Assembly joins the api.KV and api.Mail implementations into one value, so the
-// lease and the delete always come from the same infrastructure wiring.
+// Assembly joins the api.Lease and api.Store implementations into one value,
+// so the lease and the delete always come from the same infrastructure wiring.
 type Ports interface {
 	TryAcquire(ctx context.Context, key string, ttl time.Duration) (release func() error, ok bool, err error)
 	PurgeLogs(ctx context.Context, before time.Time) (int64, error)

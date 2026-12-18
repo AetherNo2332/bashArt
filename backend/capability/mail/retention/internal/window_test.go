@@ -23,7 +23,7 @@ func TestWindow_Table(t *testing.T) {
 			t.Fatalf("%s: Cutoff = %s, want %s", tc.name, got, tc.want)
 		}
 	}
-	if LeaseKey == "" || LeaseTTL != 5*time.Minute {
+	if LeaseKey != "bashart:mail:retention:sweep" || LeaseTTL != 5*time.Minute {
 		t.Fatalf("lease = %q / %s", LeaseKey, LeaseTTL)
 	}
 }

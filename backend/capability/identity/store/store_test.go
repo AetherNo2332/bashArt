@@ -476,21 +476,6 @@ func TestListByUser_EmptyIsNotAnError(t *testing.T) {
 	}
 }
 
-func TestPurgeLogs_UsesTheFixedWidthCutoff(t *testing.T) {
-	db := &fakeDB{affected: []int64{7}}
-	s := newStore(t, db, Postgres)
-	deleted, err := s.PurgeLogs(context.Background(), now)
-	if err != nil || deleted != 7 {
-		t.Fatalf("purge = %d %v", deleted, err)
-	}
-	if db.execArgs[0][0] != "2026-12-14T12:00:00.000Z" {
-		t.Fatalf("cutoff arg = %v", db.execArgs[0][0])
-	}
-	if !strings.Contains(db.execs[0], "DELETE FROM email_logs WHERE created_at < $1") {
-		t.Fatalf("purge statement = %s", db.execs[0])
-	}
-}
-
 func TestCreate_UsesPlainColumnNamesNotTheProjection(t *testing.T) {
 	db := &fakeDB{affected: []int64{1}}
 	s := newStore(t, db, SQLite)

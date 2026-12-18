@@ -586,8 +586,6 @@ func (f *fixture) Deliver(_ context.Context, delivery api.Delivery) error {
 
 func (f *fixture) EmailAllowed(_ context.Context, _ string) (bool, error) { return true, nil }
 
-func (f *fixture) PurgeLogs(_ context.Context, _ time.Time) (int64, error) { return 0, nil }
-
 // sequenceReader yields a different byte on every read so consecutive tokens and
 // codes never collide.
 type sequenceReader struct{ next byte }

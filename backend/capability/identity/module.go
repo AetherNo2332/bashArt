@@ -15,7 +15,6 @@ import (
 	"bashart/backend/capability/identity/credentials"
 	"bashart/backend/capability/identity/oauth"
 	"bashart/backend/capability/identity/principal"
-	"bashart/backend/capability/identity/retention"
 	"bashart/backend/capability/identity/scopeauthz"
 	"bashart/backend/capability/identity/session"
 	"bashart/backend/capability/identity/verification"
@@ -77,7 +76,6 @@ type Module struct {
 	scopes     *scopeauthz.T
 	codes      *verification.T
 	federation *oauth.T
-	sweeper    *retention.T
 }
 
 var (
@@ -153,11 +151,6 @@ func New(deps api.Deps) (*Module, error) {
 	}); err != nil {
 		return nil, wiringError(err)
 	}
-	if module.sweeper, err = retention.New(retention.Deps{
-		Ports: retentionPorts{KV: deps.KV, Mail: deps.Mail},
-	}); err != nil {
-		return nil, wiringError(err)
-	}
 	return module, nil
 }
 
@@ -223,15 +216,6 @@ func (m *Module) VerifyTaskGrant(ctx context.Context, raw string, body []byte) (
 		return api.Claims{}, fmt.Errorf("%w: not a task grant", api.ErrDenied)
 	}
 	return claims, nil
-}
-
-// Sweep runs the email-log retention job and reports what happened.
-func (m *Module) Sweep(ctx context.Context, now time.Time) (deleted int64, skipped bool, err error) {
-	swept, err := m.sweeper.Sweep(ctx, now)
-	if err != nil {
-		return 0, false, err
-	}
-	return swept.Deleted, swept.Skipped, nil
 }
 
 // Register is the trusted in-process registration entry kept for the
@@ -1296,11 +1280,6 @@ type sessionPorts struct {
 
 type verificationPorts struct {
 	api.Codes
-	api.KV
-	api.Mail
-}
-
-type retentionPorts struct {
 	api.KV
 	api.Mail
 }

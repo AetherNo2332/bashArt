@@ -9,8 +9,9 @@ package assembly_test
 //     store: unset (or unreadable) is closed after the bootstrap account, true
 //     opens registration, and flipping the switch takes effect on the next
 //     request;
-//   - IdentityDeps.MailSender is the single outbound path that carries the
-//     verification code, and a nil sender keeps the documented 503 contract.
+//   - MailDeps.Sender is the single outbound path that carries the
+//     verification code through capability/mail; a nil sender keeps the
+//     documented 503 contract.
 
 import (
 	"bytes"
@@ -43,15 +44,15 @@ type registrationMailMessage struct {
 	Body    string
 }
 
-// registrationMailCapture is the process mail adapter for the composition-root test: it
-// receives what identityMail.Deliver hands to IdentityDeps.MailSender and keeps
-// it so the test can read the plaintext code out of the delivered message.
+// registrationMailCapture is the process mail transport for the composition-root
+// test: it satisfies capability/mail's Sender port and keeps every message so
+// the test can read the plaintext code out of the delivered message.
 type registrationMailCapture struct {
 	mu   sync.Mutex
 	sent []registrationMailMessage
 }
 
-func (c *registrationMailCapture) send(_ context.Context, to, subject, body string) error {
+func (c *registrationMailCapture) Send(_ context.Context, to, subject, body string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sent = append(c.sent, registrationMailMessage{To: to, Subject: subject, Body: body})
@@ -94,8 +95,7 @@ type registrationWiringGraph struct {
 
 // newRegistrationWiringGraph builds the real composition root over a temporary
 // SQLite file migrated by the production migrations. A nil mail argument leaves
-// IdentityDeps.MailSender unwired so the fail-closed transport path can be
-// exercised too.
+// MailDeps.Sender unwired so the fail-closed transport path can be exercised too.
 func newRegistrationWiringGraph(t *testing.T, mail *registrationMailCapture) *registrationWiringGraph {
 	t.Helper()
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
@@ -120,7 +120,7 @@ func newRegistrationWiringGraph(t *testing.T, mail *registrationMailCapture) *re
 		return fmt.Sprintf("00000000-0000-7000-8000-%012d", nextID), nil
 	}
 	if mail != nil {
-		deps.Identity.MailSender = mail.send
+		deps.Mail.Sender = mail
 	}
 	graph, err := assembly.BuildSlice1(deps)
 	if err != nil {
@@ -222,7 +222,7 @@ func (g *registrationWiringGraph) registrationBootstrapAdmin() (*http.Cookie, re
 // for C1: with no sms_email_registration row the second account is refused (403
 // identity.denied) for both the verify_email code request and registration; the
 // admin surface opening the switch makes the code request deliver through the
-// injected MailSender and registration succeed; closing it again shuts both
+// injected MailDeps.Sender and registration succeed; closing it again shuts both
 // routes on the next request.
 func TestSlice1_RegistrationGateIsWiredThroughPolicy(t *testing.T) {
 	mail := &registrationMailCapture{}
@@ -268,7 +268,7 @@ func TestSlice1_RegistrationGateIsWiredThroughPolicy(t *testing.T) {
 	}
 
 	// 4) Switch open: the verify_email code request goes through the injected
-	// MailSender. The delivered message is the only place the plaintext code is.
+	// MailDeps.Sender. The delivered message is the only place the plaintext code is.
 	rec = g.postJSON("/identity/codes", map[string]any{
 		"target": "alice@example.com", "channel": "email", "purpose": "verify_email",
 	}, nil)
@@ -362,12 +362,12 @@ func TestSlice1_RegistrationGateFailsClosedWhenPolicyIsUnreadable(t *testing.T) 
 	}
 }
 
-// TestSlice1_UnwiredMailSenderKeepsThe503Contract is the other half of C1 through
-// the composition root: with no MailSender wired, an open registration switch is
+// TestSlice1_UnwiredMailTransportKeepsThe503Contract is the other half of C1 through
+// the composition root: with no MailDeps.Sender wired, an open registration switch is
 // not enough — the code request answers 503 identity.unavailable instead of
 // pretending a message went out.
-func TestSlice1_UnwiredMailSenderKeepsThe503Contract(t *testing.T) {
-	g := newRegistrationWiringGraph(t, nil) // IdentityDeps.MailSender left nil
+func TestSlice1_UnwiredMailTransportKeepsThe503Contract(t *testing.T) {
+	g := newRegistrationWiringGraph(t, nil) // MailDeps.Sender left nil
 	ctx := context.Background()
 	const switchKey = policysettingsapi.KeySMSEmailRegistration
 	admin, adminProfile := g.registrationBootstrapAdmin()

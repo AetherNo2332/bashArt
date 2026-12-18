@@ -106,6 +106,7 @@ docs/design/gen2/           设计定稿
 | `eventbus` | 发布/订阅、`Event{OwnerScope,Stream,Sequence,Payload}`、游标 | 手搓 SSE 帧；自维护 `Last-Event-ID`；开通知表当总线 |
 | `logicalmodel` + `provider` | 模型目录、模型能力规格与默认值、渠道清单、协议 adapter 注册表（**模型内容唯一来源**） | 自维护"模型 ID → 渠道/价格/能力"映射；第二份渠道清单 |
 | `policysettings` | 策略与限额快照 | 读 `os.Getenv` 判限额；自开 `feature_flags` 表 |
+| `mail` | 出站投递（transport `Sender`）、收件域名白名单准入（`EmailAllowed`，fail-closed）、投递日志 `email_logs` 唯一写与 90 天保留（lease 下清理） | 域内自调 SMTP；自写 `email_logs`；自判域名白名单；自做 90 天清理 |
 | `skills` + `tools` | skill 目录、工具契约与调用、catalog 制品 | 域内第二份工具清单；按字符串路由工具 |
 
 **通用层准入判据**（新增抽象 / 门面 / 导出 interface 必须先过这一关，按性质判，不数调用方）：命中任一即可进通用层——① 该能力自有的、必须单点守护的不变量（幂等键唯一、账本单写、游标单调）；② 同一协议被多个域以相同形状消费（同构协议本身就是判据）；③ 真实复用且不携带任一消费方私有语义。

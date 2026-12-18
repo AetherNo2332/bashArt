@@ -81,9 +81,9 @@ type States interface {
 }
 
 // KV is the shared atomic primitives this capability needs from Redis: the
-// verification throttle counter, the worker-grant nonce ledger, the control
-// grant revocation markers and the retention job's distributed lease. Every one
-// of them lives outside the process so a second instance sees the same state.
+// verification throttle counter, the worker-grant nonce ledger and the control
+// grant revocation markers. Every one of them lives outside the process so a
+// second instance sees the same state.
 type KV interface {
 	// Increment bumps key and returns the new value, creating it with ttl when
 	// absent.
@@ -95,19 +95,19 @@ type KV interface {
 	// or extending its ttl. A read failure is an error, never "absent": the
 	// control-grant revocation check fails closed on it.
 	Exists(ctx context.Context, key string) (bool, error)
-	// TryAcquire takes a lease; ok is false when another instance holds it.
-	TryAcquire(ctx context.Context, key string, ttl time.Duration) (release func() error, ok bool, err error)
 }
 
-// Mail is the outbound verification channel plus its admission policy and the
-// delivery log retention. Deliver is the only way a code leaves the process.
+// Mail is the outbound delivery port of identity: verification codes leave the
+// process only through Deliver, and EmailAllowed answers the recipient-domain
+// admission policy. The method shapes match capability/mail's contract verbatim
+// over the shared foundation/mail Delivery, so capability/mail.Module satisfies
+// this port with zero adapter (assembly pins it with a compile-time assertion).
+// Delivery-log storage and retention are owned by capability/mail, not identity.
 type Mail interface {
 	Deliver(ctx context.Context, delivery Delivery) error
 	// EmailAllowed answers from the injected policy source (policysettings);
 	// identity never reads configuration itself.
 	EmailAllowed(ctx context.Context, email string) (bool, error)
-	// PurgeLogs deletes delivery log rows older than before and returns how many.
-	PurgeLogs(ctx context.Context, before time.Time) (int64, error)
 }
 
 // Deps is the complete dependency statement of the identity capability: eight
