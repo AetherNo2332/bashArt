@@ -64,7 +64,7 @@ func newPlatformTestGraph(t *testing.T) *platformTestGraph {
 					TokenURL: "https://id.example.com/token", UserInfoURL: "https://id.example.com/userinfo",
 					RedirectURL: "https://app.example.com/callback", ClientID: "cid", ClientSecret: "csecret", Scopes: "openid",
 				}},
-				Scopes:    []string{"user", "asset", "audit", "settings", "workbench", "project", "critique", "drama", "agent", "canvas"},
+				Scopes:    []string{"user", "asset", "audit", "settings", "workbench", "project", "drama", "agent", "canvas"},
 				GrantKeys: [][]byte{bytes.Repeat([]byte("k"), 32)},
 				Outbound:  outboundClient,
 			},
@@ -117,8 +117,8 @@ func (g *platformTestGraph) request(method, path, token, body string) *httptest.
 
 func TestPlatform_M1NonCanvasHTTPEntry(t *testing.T) {
 	g := newPlatformTestGraph(t)
-	if g.graph.Project == nil || g.graph.Critique == nil || g.graph.Drama == nil {
-		t.Fatal("BuildPlatform did not construct Project, Critique and Drama")
+	if g.graph.Project == nil || g.graph.Drama == nil {
+		t.Fatal("BuildPlatform did not construct Project and Drama")
 	}
 	if rec := g.request(http.MethodGet, "/api/projects", "", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous projects = %d %s, want 401", rec.Code, rec.Body.String())
@@ -183,29 +183,23 @@ func TestPlatform_M1NonCanvasHTTPEntry(t *testing.T) {
 		t.Fatalf("drama after enable = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 
-	// The critique surface is mounted behind the same live identity session and
-	// its empty history is a real store read, not a placeholder.
-	critiquePath := "/api/critique/reports?scope_type=asset&scope_id=asset-none&object_id=asset-none"
-	if rec := g.request(http.MethodGet, critiquePath, g.user.Token, ""); rec.Code != http.StatusOK {
-		t.Fatalf("critique reports = %d %s, want 200", rec.Code, rec.Body.String())
-	}
-	if providers := g.graph.AgentToolProviders(); len(providers) != 2 {
-		t.Fatalf("agent tool providers = %d, want Critique and Drama", len(providers))
+	if providers := g.graph.AgentToolProviders(); len(providers) != 1 {
+		t.Fatalf("agent tool providers = %d, want Drama", len(providers))
 	}
 	catalog := g.graph.AgentToolCatalog()
-	if catalog == nil || len(catalog.Catalog()) != 12 {
-		t.Fatalf("agent tool catalog = %+v, want the eight Critique and four Drama tools", catalog)
+	if catalog == nil || len(catalog.Catalog()) != 4 {
+		t.Fatalf("agent tool catalog = %+v, want the four Drama tools", catalog)
 	}
 	names := map[string]bool{}
 	for _, spec := range catalog.Catalog() {
 		names[string(spec.Name)] = true
 	}
-	for _, want := range []string{"critique.report.read", "critique.review.start", "drama.work.list", "drama.shot.list"} {
+	for _, want := range []string{"drama.work.list", "drama.shot.list"} {
 		if !names[want] {
 			t.Fatalf("agent tool catalog lacks %q", want)
 		}
 	}
-	if providers := g.graph.AgentContextProviders(); len(providers) != 2 {
-		t.Fatalf("agent context providers = %d, want Critique and Drama", len(providers))
+	if providers := g.graph.AgentContextProviders(); len(providers) != 1 {
+		t.Fatalf("agent context providers = %d, want Drama", len(providers))
 	}
 }
