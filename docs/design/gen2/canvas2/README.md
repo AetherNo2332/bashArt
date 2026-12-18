@@ -1,8 +1,6 @@
-﻿# Canvas 2.0 设计定稿
+# Canvas 2.0 设计定稿
 
 本目录只放 **canvas2 的目标设计**，不是现状描述。现状以 `docs/design/architecture-current-state-2026-12-11.md` 为准；两者冲突时，现状看那份，方向看本目录。
-
-> **来源与引用**：本组文档自 `yyvan/bashcanvas-tmp` 的 `docs/gen2/` 迁入（2026-12-14），内容按 gen2 现行纪律（按性质判、op 与三个操作面同级、字段声明含结构字段与 `Readers`/`Writers`）落地。文中引用的 `docs/design/architecture-current-state-2026-12-11.md`、`canvas-node-data-model-2026-12-12.md`、`task-control-plane-*.md`、`frontend-*` 等属老仓库 `open-ai-canvas` 的只读侦察材料，本仓库未收录，路径按原文保留。
 
 ## 1. 为什么另起一套
 
@@ -78,6 +76,7 @@
 - `image` 保留，与 `video` / `audio` 同构。
 - `frame` 可携带 `scopeId` 承担归属；核心仍是一层扁平 `scopeId`，不建模目录树。
 - 边不落库，只投影。
+- **存储作用域（2026-12-16 补）**：所有存储——服务端字段行与前端本地投影——一律按 **(账号 scope, canvasId) 复合键**隔离；node 记录与边都不得跨 canvasId 命中。投影态（派生边 + 视觉边）生命周期绑定画布会话：关闭即清，重载由字段/槽位重新解析，不跨会话残留。详见 `04-connection-projection.md` §5。
 - 槽位统一：参考节点 = 槽位来源之一，不是另一套机制。
 - 对外只经门面，不穿层 import 子包。
 - 外部能力包只经端口，端口由 canvas2 定义、外部实现。

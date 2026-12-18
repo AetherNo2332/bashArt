@@ -1,0 +1,1216 @@
+{
+  "version": 2,
+  "types": [
+    {
+      "type": "audio",
+      "container": false,
+      "fields": [
+        {
+          "key": "prompt",
+          "path": "content.prompt",
+          "domain": "content",
+          "kind": "string",
+          "control": "longtext",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "count",
+          "path": "content.count",
+          "domain": "content",
+          "kind": "number",
+          "control": "number",
+          "defaultValue": "1",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "model",
+          "path": "settings.model",
+          "domain": "setting",
+          "kind": "string",
+          "control": "text",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "seed",
+          "path": "settings.seed",
+          "domain": "setting",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "duration",
+          "path": "settings.duration",
+          "domain": "setting",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "x",
+          "path": "geometry.x",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "y",
+          "path": "geometry.y",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "width",
+          "path": "geometry.width",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "height",
+          "path": "geometry.height",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "locked",
+          "path": "structural.locked",
+          "domain": "structural",
+          "kind": "bool",
+          "control": "switch",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "scopeId",
+          "path": "structural.scopeId",
+          "domain": "structural",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "status",
+          "path": "runtime.status",
+          "domain": "runtime",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "progress",
+          "path": "runtime.progress",
+          "domain": "runtime",
+          "kind": "number",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "error",
+          "path": "runtime.error",
+          "domain": "runtime",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "lastTaskId",
+          "path": "runtime.lastTaskId",
+          "domain": "runtime",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "outputs",
+          "path": "runtime.outputs",
+          "domain": "runtime",
+          "kind": "json",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "currentOutputId",
+          "path": "runtime.currentOutputId",
+          "domain": "runtime",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "draw",
+      "container": false,
+      "fields": [
+        {
+          "key": "drawing",
+          "path": "content.drawing",
+          "domain": "content",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "x",
+          "path": "geometry.x",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "y",
+          "path": "geometry.y",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "width",
+          "path": "geometry.width",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "height",
+          "path": "geometry.height",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "locked",
+          "path": "structural.locked",
+          "domain": "structural",
+          "kind": "bool",
+          "control": "switch",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "scopeId",
+          "path": "structural.scopeId",
+          "domain": "structural",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "container": true,
+      "fields": [
+        {
+          "key": "title",
+          "path": "content.title",
+          "domain": "content",
+          "kind": "string",
+          "control": "text",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "x",
+          "path": "geometry.x",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "y",
+          "path": "geometry.y",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "width",
+          "path": "geometry.width",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "height",
+          "path": "geometry.height",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "locked",
+          "path": "structural.locked",
+          "domain": "structural",
+          "kind": "bool",
+          "control": "switch",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "image",
+      "container": false,
+      "fields": [
+        {
+          "key": "prompt",
+          "path": "content.prompt",
+          "domain": "content",
+          "kind": "string",
+          "control": "longtext",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "count",
+          "path": "content.count",
+          "domain": "content",
+          "kind": "number",
+          "control": "number",
+          "defaultValue": "1",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "model",
+          "path": "settings.model",
+          "domain": "setting",
+          "kind": "string",
+          "control": "text",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "ratio",
+          "path": "settings.ratio",
+          "domain": "setting",
+          "kind": "enum",
+          "control": "select",
+          "values": [
+            "1:1",
+            "16:9",
+            "9:16",
+            "4:3",
+            "3:4"
+          ],
+          "defaultValue": "1:1",
+          "required": true,
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "size",
+          "path": "settings.size",
+          "domain": "setting",
+          "kind": "string",
+          "control": "text",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "seed",
+          "path": "settings.seed",
+          "domain": "setting",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "x",
+          "path": "geometry.x",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "y",
+          "path": "geometry.y",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "width",
+          "path": "geometry.width",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "height",
+          "path": "geometry.height",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "locked",
+          "path": "structural.locked",
+          "domain": "structural",
+          "kind": "bool",
+          "control": "switch",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "scopeId",
+          "path": "structural.scopeId",
+          "domain": "structural",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "status",
+          "path": "runtime.status",
+          "domain": "runtime",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "progress",
+          "path": "runtime.progress",
+          "domain": "runtime",
+          "kind": "number",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "error",
+          "path": "runtime.error",
+          "domain": "runtime",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "lastTaskId",
+          "path": "runtime.lastTaskId",
+          "domain": "runtime",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "outputs",
+          "path": "runtime.outputs",
+          "domain": "runtime",
+          "kind": "json",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "currentOutputId",
+          "path": "runtime.currentOutputId",
+          "domain": "runtime",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "submap",
+      "container": true,
+      "fields": [
+        {
+          "key": "x",
+          "path": "geometry.x",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "y",
+          "path": "geometry.y",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "width",
+          "path": "geometry.width",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "height",
+          "path": "geometry.height",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "locked",
+          "path": "structural.locked",
+          "domain": "structural",
+          "kind": "bool",
+          "control": "switch",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "text",
+      "container": false,
+      "fields": [
+        {
+          "key": "content",
+          "path": "content.text",
+          "domain": "content",
+          "kind": "string",
+          "control": "longtext",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "x",
+          "path": "geometry.x",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "y",
+          "path": "geometry.y",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "width",
+          "path": "geometry.width",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "height",
+          "path": "geometry.height",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "locked",
+          "path": "structural.locked",
+          "domain": "structural",
+          "kind": "bool",
+          "control": "switch",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "scopeId",
+          "path": "structural.scopeId",
+          "domain": "structural",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "video",
+      "container": false,
+      "fields": [
+        {
+          "key": "prompt",
+          "path": "content.prompt",
+          "domain": "content",
+          "kind": "string",
+          "control": "longtext",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "count",
+          "path": "content.count",
+          "domain": "content",
+          "kind": "number",
+          "control": "number",
+          "defaultValue": "1",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "model",
+          "path": "settings.model",
+          "domain": "setting",
+          "kind": "string",
+          "control": "text",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "ratio",
+          "path": "settings.ratio",
+          "domain": "setting",
+          "kind": "enum",
+          "control": "select",
+          "values": [
+            "1:1",
+            "16:9",
+            "9:16",
+            "4:3",
+            "3:4"
+          ],
+          "defaultValue": "1:1",
+          "required": true,
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "seed",
+          "path": "settings.seed",
+          "domain": "setting",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "duration",
+          "path": "settings.duration",
+          "domain": "setting",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "size",
+          "path": "settings.size",
+          "domain": "setting",
+          "kind": "string",
+          "control": "text",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "x",
+          "path": "geometry.x",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "y",
+          "path": "geometry.y",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "width",
+          "path": "geometry.width",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "height",
+          "path": "geometry.height",
+          "domain": "structural",
+          "kind": "number",
+          "control": "number",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "locked",
+          "path": "structural.locked",
+          "domain": "structural",
+          "kind": "bool",
+          "control": "switch",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "scopeId",
+          "path": "structural.scopeId",
+          "domain": "structural",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user"
+          ],
+          "writers": [
+            "user",
+            "program"
+          ]
+        },
+        {
+          "key": "status",
+          "path": "runtime.status",
+          "domain": "runtime",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "progress",
+          "path": "runtime.progress",
+          "domain": "runtime",
+          "kind": "number",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "error",
+          "path": "runtime.error",
+          "domain": "runtime",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "lastTaskId",
+          "path": "runtime.lastTaskId",
+          "domain": "runtime",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "outputs",
+          "path": "runtime.outputs",
+          "domain": "runtime",
+          "kind": "json",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        },
+        {
+          "key": "currentOutputId",
+          "path": "runtime.currentOutputId",
+          "domain": "runtime",
+          "kind": "string",
+          "control": "none",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "program"
+          ]
+        }
+      ]
+    }
+  ]
+}

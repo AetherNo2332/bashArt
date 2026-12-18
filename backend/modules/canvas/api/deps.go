@@ -1,0 +1,99 @@
+package api
+
+import (
+	"context"
+	"errors"
+
+	"bashart/backend/foundation/identity"
+)
+
+// 端口实现方的契约级错误。它们描述的是"持久层发生了什么"，
+// 由实现方返回、由 canvas 的写核翻译成 wire reason，不直接出网。
+var (
+	// ErrNotFound 表示画布不存在。读面把它翻译成 reason=entity_deleted。
+	ErrNotFound = errors.New("canvas: canvas not found")
+	// ErrStaleRevision 表示提交时画布 revision 已不是 Tx.BaseRevision。
+	// 实现必须在单事务内以 CAS 方式校验，冲突时整个事务不生效。
+	ErrStaleRevision = errors.New("canvas: canvas revision moved")
+	// ErrOpIDTaken 表示该 op_id 已被记录过。实现必须保证 op_id 在画布内唯一，
+	// 由写核回读原回执并做幂等判定。
+	ErrOpIDTaken = errors.New("canvas: operation id already recorded")
+)
+
+// Store 是 canvas 唯一的持久能力端口（字段行 + 命令日志）。
+//
+// 一条能力轴：画布状态的原子持久化。实现方（modules/canvas/store 或共享基础设施）
+// 只认字符串路径与 json.RawMessage 行，不认识节点语义、不 import 任何业务子包。
+//
+// ownerScope 是每个方法的**第一定位维度**：归属范围 = 拥有该画布的账号 ID（与
+// identity.Principal.UserID 同值）。所有读写都必须在 ownerScope 边界内定位，物理
+// 主键为复合键 (owner_scope, canvas_id)。这样归属判定下沉为一次索引命中——取数与
+// 隔离合并，不再依赖"先取行再比对 owner"。canvas 域不自己产生或解释 ownerScope，
+// 它来自调用方 Principal.UserID（由认证边界铸造的 identity.Principal，canvas 直接消费，
+// 不投影、不翻译）。传入空 ownerScope 时实现方必须拒绝（fail-closed），不得退化成跨账号查询。
+//
+// 硬约束：
+//   - Snapshot 必须是**一致读**：画布行、节点行、字段行来自同一个读快照；
+//   - Commit 必须是**单事务**：revision CAS、op_id 唯一、节点 / 字段写入、命令日志要么全生效要么全不生效；
+//   - Commit 的写定位同样带 ownerScope：CAS 与 op_id 唯一都只在 (owner_scope, canvas_id) 内成立；
+//   - History 只回放已应用命令，按 revision 升序，Head 取画布当前 revision；
+//   - 实现方不得把 ORM 类型、DB 句柄或 DDL 暴露给 canvas。
+type Store interface {
+	// Snapshot 一次读出 (ownerScope, canvasID) 的一致快照（含已软删的节点行，由调用方决定如何用）。
+	Snapshot(ctx context.Context, ownerScope, canvasID string) (Snapshot, error)
+	// Commit 在一个事务内应用 tx：校验画布 revision 与 tx.BaseRevision 一致（否则 ErrStaleRevision）、
+	// 校验 op_id 未被占用（否则 ErrOpIDTaken）、写节点与字段行、推进画布 revision、记录命令日志与回执。
+	// 全部写只在 ownerScope 边界内定位；越界或空 scope 必须拒绝。
+	Commit(ctx context.Context, ownerScope string, tx Tx) error
+	// Command 按 (ownerScope, canvasID, op_id) 读已记录的命令（幂等判定用）；第二个返回值为是否存在。
+	Command(ctx context.Context, ownerScope, canvasID, opID string) (CommandRecord, bool, error)
+	// History 从 cur 之后按 revision 升序返回至多 limit 条已应用命令，并带上权威 Head。
+	History(ctx context.Context, ownerScope, canvasID string, cur Cursor, limit int) (Page, error)
+}
+
+// TargetCanvas 是 canvas 传给身份授权器的目标种类。identity 的授权是 kind 白名单制，
+// 装配层须把 "canvas" 注册进 identity scopes；canvas 只声明这个常量，不维护第二份清单。
+const TargetCanvas = "canvas"
+
+// Authorizer 是唯一的授权端口（单方法窄端口，fail-closed）。
+//
+// 签名与 identity.TargetAuthorizer.Authorize 逐字一致：Principal / AccessRequest /
+// Capability 都是 foundation/identity 的别名。因此 identity.Module 天然满足本端口，
+// 由 assembly 直接注入，无需任何 Principal 投影或 Grant 翻译适配器。canvas 只负责
+// 按读/写语义构造 AccessRequest（Kind=TargetCanvas, Capability=read|write,
+// Owners=[principal.UserID], TargetID=canvasID）；主体铸造、kind 注册、owner 判定与
+// 账号状态回读全部归 identity。任何 error（含账号状态不可读）都算拒绝。
+type Authorizer interface {
+	Authorize(ctx context.Context, principal identity.Principal, request identity.AccessRequest) error
+}
+
+// ChangeSink 是变更通知端口：把"某块画布有新的已提交变更"通知订阅方。
+//
+// 它只负责唤醒，不承担变更权威——权威是命令日志（Store.Command / Store.History），
+// 订阅方按日志追平。因此 Publish 失败不会让一次已提交的写入变成失败；
+// 实现方（eventbus 适配器）不得在 canvas 里新增事件表。
+type ChangeSink interface {
+	Publish(ctx context.Context, c Change) error
+}
+
+// Deps 是 canvas 域的外部能力清单。字段数 = 真实外部能力条数，一条能力轴一个端口。
+type Deps struct {
+	Store      Store
+	Authorizer Authorizer
+	ChangeSink ChangeSink
+}
+
+// Validate 是 fail-closed 的装配校验：任一端口缺失即拒绝构造，
+// 不存在"放行所有人"或"先跑起来再说"的降级路径。
+func (d Deps) Validate() error {
+	if d.Store == nil {
+		return errors.New("canvas: Deps.Store 未注入")
+	}
+	if d.Authorizer == nil {
+		return errors.New("canvas: Deps.Authorizer 未注入（授权必须 fail-closed）")
+	}
+	if d.ChangeSink == nil {
+		return errors.New("canvas: Deps.ChangeSink 未注入")
+	}
+	return nil
+}

@@ -1,0 +1,39 @@
+package canvas
+
+import (
+	"bashart/backend/modules/canvas/api"
+	"bashart/backend/modules/canvas/node"
+	"bashart/backend/modules/canvas/read"
+	"bashart/backend/modules/canvas/write"
+)
+
+// Module 是 canvas 域的唯一装配结果。
+//
+// 它按消费方需要暴露两个窄门面（Read / Write），不提供"大 Service"：
+// 订阅门面（Subscribe）要等 eventbus 批次，本批不实现、也不留空壳。
+type Module struct {
+	api.Read
+	api.Write
+}
+
+// New 是域的唯一构造入口，也是唯一认识全世界的地方（装配层调用它）。
+//
+// 顺序即契约：先校验端口齐全（fail-closed，缺 Authorizer 就没有"放行所有人"的降级），
+// 再校验字段声明表自身合法（声明是所有校验的前提，声明坏了就别启动）。
+func New(d api.Deps) (*Module, error) {
+	if err := d.Validate(); err != nil {
+		return nil, err
+	}
+	if err := node.Check(); err != nil {
+		return nil, err
+	}
+	r, err := read.New(read.Deps{Store: d.Store, Authorizer: d.Authorizer})
+	if err != nil {
+		return nil, err
+	}
+	w, err := write.New(write.Deps{Store: d.Store, Authorizer: d.Authorizer, ChangeSink: d.ChangeSink})
+	if err != nil {
+		return nil, err
+	}
+	return &Module{Read: r, Write: w}, nil
+}

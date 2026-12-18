@@ -226,7 +226,7 @@ func testDeps(t *testing.T) assembly.Slice1Deps {
 				ClientSecret: "client-secret",
 				Scopes:       "openid profile email",
 			}},
-			Scopes:    []string{"user", "asset", "audit"},
+			Scopes:    []string{"user", "asset", "audit", "settings", "canvas"},
 			GrantKeys: [][]byte{bytes.Repeat([]byte("k"), 32)},
 			Outbound:  testOutbound(t),
 		},
@@ -241,7 +241,7 @@ func TestSlice1_AssemblesWithoutAnyGlobalHost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	if graph.Audit == nil || graph.Policy == nil || graph.Identity == nil || graph.Billing == nil || graph.Assets == nil || graph.Routes == nil {
+	if graph.Audit == nil || graph.Policy == nil || graph.Identity == nil || graph.Billing == nil || graph.Assets == nil || graph.Canvas == nil || graph.Routes == nil {
 		t.Fatalf("incomplete graph: %+v", graph)
 	}
 	rec := httptest.NewRecorder()

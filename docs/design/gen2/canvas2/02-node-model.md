@@ -1,4 +1,4 @@
-﻿# 02 节点与字段模型
+# 02 节点与字段模型
 
 本文件沿用 `docs/design/canvas-node-data-model-2026-12-12.md`（四域分层 + 扁平暴露面）的裁决，只补 canvas2 的落法。
 
@@ -76,14 +76,21 @@ canvas1 的教训：扁平键的翻译表（`LegacyNodeOptionKeys`）曾被当�
 
 | 类型 | 内容字段 | 生成设定 | 槽位 | 作用域 |
 | --- | --- | --- | --- | --- |
-| `text` | `content` | 无 | 无 | 可属 `frame` / `submap` |
+| `text` | `content`（纯文本或 Markdown 源码，前端给预览） | 无 | 无 | 可属 `frame` / `submap` |
 | `draw` | `drawing`（笔画） | 无 | 0..1 图片（底图） | 同上 |
 | `image` | `prompt`、`count` | model / ratio / size / count / seed | 0..N 媒体 | 同上 |
 | `video` | `prompt`、`count` | model / ratio / duration / count / seed | 0..N 媒体，可带 `Role` | 同上 |
 | `audio` | `prompt`、`count` | model / duration / count / seed | 0..1（文本或音频） | 同上 |
 | `convert` | `conversion`（操作 + 参数） | 无 | 固定 1（图片 / 视频） | 同上 |
-| `frame` | 无（`title` 可有） | 无 | 无 | **可自持 `scopeId`**，成为子节点的归属 |
-| `submap` | 无 | 无 | 无 | **必须持 `scopeId`** |
+| `frame` | `title` | 无 | 无 | 容器**自身不带 `scopeId`**；子节点的 `scopeId` 指向它 |
+| `submap` | 无 | 无 | 无 | 容器**自身不带 `scopeId`**；子节点的 `scopeId` 指向它 |
+
+> 2026-12-15 修正：本表原「`frame` 可自持 `scopeId`」「`submap` 必须持 `scopeId`」两处与下面第 2 条硬约束冲突，按硬约束改为容器自身不带 `scopeId`；归属只存在子节点上。
+>
+> 2026-12-15 追加裁决：**`markdown` 不做独立节点类型**（撤销同日先行加入的那一行）。`text` 的 `content`
+> 允许 Markdown 源码，Markdown 的呈现放在文本节点自己的编辑/预览里，不靠"换一个节点类型"解决；
+> `html` / `svg` / `panorama` / previs / 行表仍不做。渲染器选型与实现见
+> `docs/build/canvas-node-chrome-parity-2026-12-15.md`。
 
 `image`、`video`、`audio` 三者同构：同一个生成节点形状，只是 `ratio` 与 `duration` 的适用性不同，由 capability 声明谁必填。
 
@@ -108,7 +115,8 @@ type Field struct {
     Key      string    // 扁平暴露 key："x" / "prompt" / "ratio"
     Path     string    // 存储路径："geometry.x" / "content.prompt" / "settings.ratio"
     Domain   Domain    // structural / content / setting / runtime
-    Kind     Kind      // enum | number | string | bool
+    Kind     Kind      // enum | number | string | bool | json（json 只用于运行域容器字段，如 outputs[]）
+    Control  Control   // 编辑控件：text | longtext | number | select | switch | none
     Values   []string  // 静态枚举：1:1、16:9、9:16
     Default  string    // "" 表示无默认；解析顺序见 08 §3.3
     Required bool      // image/video 的 ratio 必填；audio 不适用
@@ -123,6 +131,7 @@ type Field struct {
 2. **读面与写面分开写。** 运行域字段被 `user` / `agent` 只读展示、只由 `program` 写；结构字段给 `user` 与 `program` 读写。
 3. **结构字段默认不进 agent 面。** `x` / `y` / `width` / `height` / `locked` / `scopeId` 默认 `Readers=[user]`、`Writers=[user, program]`；agent 要编辑它们，就在该字段声明里加上 `agent`——工具 schema 与写校验同批生效，不需要改分派代码，也不需要额外开关。
 4. **运行域用声明表达归属。** `Domain=runtime` 的字段 `Writers` 只能含 `program`，声明加载期校验，出现 `user` / `agent` 即失败。这取代"另写一张运行域 key 黑名单"。
+5. **编辑控件形状也进声明（2026-12-15 追加）。** `Kind` 只回答"值是什么形状"，回答不了"面板该画什么控件"——`content` 与 `title` 都是 `string`，但一个要多行编辑、一个要单行。缺这一层时前端只能靠 `key === 'content'` 这类字面量判断，那就是第二份字段清单。因此 `Control` 与 `Kind` 并列、同属声明：`select↔enum`、`switch↔bool`、`text/longtext ⊆ string`、`number↔number`，`none` 不挑 `Kind`（表示"不由面板编辑"：运行域回写、`scopeId` 归属、`drawing` 笔迹都归画布专用编辑器）。相容性在声明加载期校验，不相容即拒绝启动；前端只按 `control` 分派，不按字段名分派。
 
 字段声明驱动下游，各层不写第二份清单：
 
@@ -131,7 +140,8 @@ type Field struct {
 | `write` 校验 | 字段存在性；命令 `Surface` 是否在该字段 `Writers`；静态枚举与类型 |
 | `view` 装配 | `user` 面给全集；`agent` 面按 `Readers` 裁剪（结构字段不下放） |
 | agent 工具 schema | `Readers` 含 `agent` 的字段成为工具入参，`Kind` / 枚举 / 必填取自声明 |
-| 前端类型与候选 | 只读生成物（类型 / 枚举 / 必填 / 默认值），不手写镜像 |
+| 前端类型与候选 | 只读生成物（`model/generated/node-declarations.json`：类型 / 枚举 / 必填 / 默认值 / 读写面 / 控件） |
+| 前端设置面板 | 分区取 `Domain`、控件取 `Control`、可编辑取 `Writers` 含 `user`、字段标签走约定 `canvas.field.<key>`；面板不维护 key→文案或 key→控件映射表 |
 | 默认值解析 | 同一份声明的 `Default`，顺序见 08 §3.3 |
 
 两级校验，时机不同：
@@ -155,7 +165,44 @@ canvas1 是「入队后由 worker 失败」，canvas2 把这个失败提前到�
 >
 > 与上述两级机制共存：编辑期只做提示/标注，不设门禁——既不把「能力不支持」升级为写入拒绝，也不替代提交期硬校验；两级校验的时机与分工不变。
 
-### 5.1 结论：不支持槽位级覆盖
+### 5.1 生成链：一份声明，两个消费端
+
+**声明表是唯一真源，前端字段表是生成物。** 跨语言的"清单"不允许两边各写一份——两份清单之间没有编译器，
+漂移只会表现为"前端能存、后端拒写"或反向，且每加一个类型要改两处。落地形状：
+
+```text
+modules/canvas/node（declarations + containerTypes）
+        │  生成：UPDATE_NODE_DECLARATIONS=1 go test ./node -run TestDeclarationArtifactCurrent
+        ▼
+web/src/features/canvas/model/generated/node-declarations.json   （v2：type / container / fields[]，每条带 control）
+        │  只读 import
+        ▼
+model/field-declarations.ts   （适配器：不再含任何 `path:` 字面量）
+```
+
+| 环节 | 规则 |
+| --- | --- |
+| 真源 | 只在 `node` 包；`container` 取自 `containerTypes`，前端不靠"没有 `scopeId`"反推 |
+| 生成物 | 只由生成命令写；v2 每条字段带 `control`；类型字典序、字段声明序、可选字段省略，同一份声明两次生成字节相同 |
+| 陈旧检查 | `TestDeclarationArtifactCurrent` 逐字节比对，不一致即红——**改声明不重生成，CI 就红** |
+| 禁手写 | `guard.mjs` 的 `declaration-mirror`：`field-declarations.ts` 必须 import 生成物，且文件内不得出现 `path: '`；`ui/` 与 `model/` 不得出现 `canvas.nodePanel.field.*` 这类 key→文案映射表，也不得出现 `key === '<声明字段名>'` 这类按字段名分派 |
+| 语义校验 | `model/field-declarations.test.ts`：可创建类型都有非空表、容器无 `scopeId`、运行域只归 `program`、结构域不进 agent、enum 有值、`ratio` 必填、每字段 `control` 与 `Kind` 相容 |
+| 控件相容 | 后端声明加载期校验（`TestControlCompatibility`）：`select↔enum`、`switch↔bool`、`text/longtext ⊆ string`、`number↔number`、`none` 不挑 `Kind`；错配即拒启动 |
+| 标签文案 | 约定 `canvas.field.<key>`，由 `bun run i18n:gen` 对照声明生成并硬校验：声明字段缺标签 key 即红，运行时缺 key 显示裸 key |
+| 未声明类型 | `convert` / `unknown` 显式空表：不猜字段，扁平 key 全进 `undeclared` 供观测 |
+
+**新增一个节点类型，只有这一条顺序**（漏一步就红，不靠记忆）：
+
+1. `node` 声明表加一张表（容器同时进 `containerTypes`，且表里不带 `scopeId`）；
+2. 跑生成命令，提交 `node-declarations.json`；
+3. 前端 `registry.ts` 加描述项（图标、默认尺寸、`createFields`、`acceptsSlotKinds`——**UI 策略不进声明**）；
+4. `ui/nodes/<type>-node.tsx` 加内容体，`node-body.tsx` 加一行分派；
+5. 文案 + 验收（`go test ./node ./write ./view ./read ./internal/archguard .`、`bun run typecheck/test/guard/build`）。
+
+判据只有一句：**前端出现 `path:` 字面量、或出现第二份 key 列表，就是第二份清单**。
+跨端清单的全量台账见 `docs/gen2/declaration-ledger.md`。
+
+### 5.2 结论：不支持槽位级覆盖
 
 - 槽位只有 `Kind` / `Label` / `Role` / `Source` 四个字段，**不带任何生成参数**。
 - 生成参数（`ratio` / `size` / `duration` / `seed` / `model`…）只在节点上，一个节点一套值。

@@ -1,0 +1,102 @@
+/**
+ * admin 域纯类型声明。不 import React / services / 兄弟层（G3）。
+ *
+ * 配置对象注册表是唯一声明真源：导航、路由解析、表单 / 列表渲染器都从这里派生，
+ * 不在 UI 里另写一份 section → 文案 / 控件映射。
+ */
+
+/** 八个配置对象组（侦察报告 §1 分组 A–H）。 */
+export type GroupId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H'
+
+/** 配置对象页面形态：总览 / 日志 / 列表 / 表单。 */
+export type ConfigKind = 'overview' | 'logs' | 'list' | 'form'
+
+/** 表单字段控件种类。 */
+export type FieldKind =
+  | 'text'
+  | 'number'
+  | 'switch'
+  | 'select'
+  | 'textarea'
+  | 'json'
+
+/** 后端合同缺口标注（对齐 backlog B-03/B-04/B-05/B-06；capability = 现有能力包可接）。 */
+export type GapId = 'B-03' | 'B-04' | 'B-05' | 'B-06' | 'capability'
+
+export interface FieldOption {
+  value: string
+  labelKey: string
+}
+
+export interface ConfigField {
+  key: string
+  labelKey: string
+  kind: FieldKind
+  required?: boolean
+  hintKey?: string
+  placeholderKey?: string
+  min?: number
+  max?: number
+  options?: readonly FieldOption[]
+}
+
+export interface ConfigColumn {
+  key: string
+  labelKey: string
+  /** 列值渲染描述符：'badge' 表示按状态徽章渲染。 */
+  toneKey?: string
+}
+
+export interface ConfigAction {
+  key: string
+  labelKey: string
+  variant?: 'default' | 'outline' | 'ghost' | 'subtle' | 'danger'
+  /** 声明期即禁用（后端合同未到位的动作）。 */
+  disabled?: boolean
+}
+
+/** 一个后台配置对象的声明（路由 / 组 / 文案 key / 字段 / 动作 / 缺口）。 */
+export interface AdminConfig {
+  id: string
+  group: GroupId
+  /** 路由模板，参数段以 `:param` 书写。 */
+  route: string
+  titleKey: string
+  descriptionKey: string
+  kind: ConfigKind
+  gap: GapId
+  /** 缺口说明文案 key（渲染期 t()）。 */
+  gapLabelKey: string
+  /** 端口方法名（对应 AdminPorts 上的一条能力轴）。 */
+  port: string
+  fields?: readonly ConfigField[]
+  columns?: readonly ConfigColumn[]
+  actions?: readonly ConfigAction[]
+}
+
+/** 列表行的宽松值类型：真实 wire 适配后再收窄为具名 DTO。 */
+export type AdminRowValue = string | number | boolean | null
+export type AdminRow = Record<string, AdminRowValue>
+
+export interface AdminListPage<T> {
+  rows: T[]
+  total: number
+  page: number
+}
+
+/** 分析总览占位指标（未接入时各值为 null）。 */
+export interface AnalyticsOverview {
+  quality: number | null
+  queueSize: number | null
+  cost: number | null
+}
+
+/** 分析明细行筛选。 */
+export interface AnalyticsLogQuery {
+  page: number
+  status: string | null
+  model: string | null
+  user: string | null
+}
+
+export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'

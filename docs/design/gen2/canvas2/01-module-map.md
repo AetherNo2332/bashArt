@@ -1,4 +1,4 @@
-﻿# 01 模块图与依赖方向
+# 01 模块图与依赖方向
 
 ## 1. 包结构
 
@@ -76,6 +76,9 @@ backend/internal/canvas2/
 表前缀跟随域包名：模块是 `canvas`，前缀就是 `canvas_*`。"2.0"是代际称呼，不是持久化身份（施工计划 §2 已按此裁决）。本目录仍叫 `canvas2/` 只是历史目录名。
 
 **没有 edges 表**，也没有 document JSON 列。视图每次由 `view` 装配；需要性能时装配结果进缓存，不回写数据库。
+
+前端不持有画布数据，也不持有字段清单：`web/src/features/canvas/model/generated/node-declarations.json`
+由 `node` 声明表生成（构建产物，不是数据表；生成链与陈旧检查见 02 §5.1）。
 
 ## 5. 与外部的关系
 

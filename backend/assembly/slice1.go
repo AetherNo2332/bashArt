@@ -47,6 +47,7 @@ import (
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/foundation/redact"
+	"bashart/backend/modules/canvas"
 )
 
 // KV is the shared cache/lease seam in the shape the composition root needs.
@@ -132,6 +133,7 @@ type Slice1 struct {
 	Assets   *assets.Module
 	Identity *identity.Module
 	Billing  *billing.Module
+	Canvas   *canvas.Module
 	Routes   *http.ServeMux
 }
 
@@ -192,6 +194,12 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	}
 	out.Identity = identityModule
 	out.Routes.Handle("/identity/", identityHandler)
+
+	canvasModule, err := wireCanvas(deps.DB, dialect, deps.KV, identityModule)
+	if err != nil {
+		return nil, err
+	}
+	out.Canvas = canvasModule
 
 	billingModule, billingHandler, err := wireBilling(deps, dialect, now, newID, identityModule, policyModule, auditModule)
 	if err != nil {

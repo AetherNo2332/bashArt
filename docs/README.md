@@ -1,0 +1,27 @@
+# docs
+
+本目录只放**设计定稿与施工单**，不放代码级实现说明。
+
+## design/gen2/ —— 设计定稿组
+
+| 文档 | 内容 |
+| --- | --- |
+| `domain-package-discipline-2026-12-14.md` | 域包与子包纪律：R1–R6、S1–S6、§4A 可执行细则、三种边、扩展点、退化检测、判定手册 |
+| `frontend-greenfield-construction-standard-2026-12-14.md` | 前端施工单：技术栈裁决、资源与加载时序、i18n、严格架构与守卫、13 域切分、P0–P5 |
+| `canvas2/` | 画布模块设计定稿（README + 01–09）：模块图、节点模型、槽位、投影边、门面、切换、refs、设定字段、前端本地施工 |
+| `agent-sdk-v2.md` / `agent-sdk-v2-interfaces.md` | Agent SDK 2.0：门面边界、工具与上下文合同、面板管理 API、生产桥、守卫 |
+| `2026-12-14-agent-session-management.md` | 面板协议冻结、会话持久化、M0–M6 施工排程 |
+| `creationplatform-decommission-decision-2026-12-12.md` | creationplatform 拆除裁决、消费方清单、能力包补口、不投入清单 |
+| `creationplatform-external-facade-decision-2026-12-12.md` | 外部门面薄层边界、迁移顺序、防回涨守卫 |
+
+## build/ —— 施工文档
+
+| 文档 | 内容 |
+| --- | --- |
+| `canvas-construction-plan-2026-12-14.md` | canvas 前后端模块划分：包清单与 DAG、端口、表、HTTP 端点、前端六层与组件子树、跨端合同 v1、S0–S6 批次与写集、并行分工、待裁定项 |
+
+## 使用方式
+
+- 施工前先读根 `AGENTS.md`（纪律摘要），再按上表查原文章节。
+- 文档内 `【旧·病灶】` / `【新·目标】` / 【已裁决】 / 【待裁定】 是时态标记：旧证据只读，目标才是要施工的形态，倾向意见不得当裁决引用。
+- 本目录是目标态，不是现状描述；现状以代码与守卫输出为准。

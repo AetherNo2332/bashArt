@@ -1,0 +1,63 @@
+import type {
+  AdminListPage,
+  AdminRow,
+  AnalyticsLogQuery,
+  AnalyticsOverview,
+} from './types'
+
+/**
+ * admin 域端口（纯类型声明）。IO 一律经此注入，业务组件不直接访问 services / 持久化。
+ *
+ * 后端合同未对齐的能力，端口返回 null / 空页；页面据此渲染外壳、表单骨架与空态，
+ * 不造本地假成功提交链路。真实 wire 适配由 app 装配层注入实现了 `AdminPorts` 的适配器。
+ *
+ * 能力轴分组对齐侦察报告 §6：
+ *  A identity/audit/billing；B provider/logicalmodel（B-03）；C billing/policysettings；
+ *  D skills/tools（B-05/B-06）；E ecommerce module（B-06）；
+ *  F policysettings/assets，其余 B-06；G assets/audit，其余 B-06；H 聚合看板（B-06，明细恢复 B-04）。
+ */
+export interface AdminPorts {
+  // ── A 用户 / 权限 ────────────────────────────────────────────────────────
+  listUsers(): Promise<AdminListPage<AdminRow> | null>
+  listUserGroups(): Promise<AdminListPage<AdminRow> | null>
+  listLoginLogs(): Promise<AdminListPage<AdminRow> | null>
+  listEmailLogs(): Promise<AdminListPage<AdminRow> | null>
+  listFeedbacks(): Promise<AdminListPage<AdminRow> | null>
+
+  // ── B 渠道 / 模型（B-03）────────────────────────────────────────────────
+  listChannels(): Promise<AdminListPage<AdminRow> | null>
+  listModels(): Promise<AdminListPage<AdminRow> | null>
+
+  // ── C 支付 / 额度 ───────────────────────────────────────────────────────
+  listPayments(): Promise<AdminListPage<AdminRow> | null>
+  listCreditOperations(): Promise<AdminListPage<AdminRow> | null>
+  listRedemptionCodes(): Promise<AdminListPage<AdminRow> | null>
+  getReferralOverview(): Promise<AdminRow | null>
+
+  // ── D 技能 / 扩展（B-05/B-06）───────────────────────────────────────────
+  listPlugins(): Promise<AdminListPage<AdminRow> | null>
+  listWorkbenchTools(): Promise<AdminListPage<AdminRow> | null>
+  listPoseLibrary(): Promise<AdminListPage<AdminRow> | null>
+  listSkills(): Promise<AdminListPage<AdminRow> | null>
+  listSkillCategories(): Promise<AdminListPage<AdminRow> | null>
+  listPromptTemplates(): Promise<AdminListPage<AdminRow> | null>
+
+  // ── E 电商配置（B-06）───────────────────────────────────────────────────
+  getEcommerceAgentConfig(): Promise<AdminRow | null>
+  listEcommerceKnowledge(): Promise<AdminListPage<AdminRow> | null>
+  listEcommerceSkills(): Promise<AdminListPage<AdminRow> | null>
+  listEcommerceCategories(): Promise<AdminListPage<AdminRow> | null>
+
+  // ── F 系统设置 ──────────────────────────────────────────────────────────
+  getPolicySetting(scope: string): Promise<AdminRow | null>
+  listStorageResources(): Promise<AdminListPage<AdminRow> | null>
+
+  // ── G 公告 / 资源 / 记忆 ────────────────────────────────────────────────
+  listAnnouncements(): Promise<AdminListPage<AdminRow> | null>
+  listBannerAnnouncements(): Promise<AdminListPage<AdminRow> | null>
+  listAgentLessons(): Promise<AdminListPage<AdminRow> | null>
+
+  // ── H 分析看板（B-06；明细恢复 B-04）─────────────────────────────────────
+  getAnalyticsOverview(): Promise<AnalyticsOverview | null>
+  listAnalyticsLogs(query: AnalyticsLogQuery): Promise<AdminListPage<AdminRow> | null>
+}

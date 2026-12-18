@@ -1,4 +1,4 @@
-﻿# creationplatform 拆除裁决与能力包补口清单（2026-12-12）
+# creationplatform 拆除裁决与能力包补口清单（2026-12-12）
 
 > 性质：**裁决 + 施工单**。本轮只写本文件并给旧文件加 SUPERSEDED 标注，未改任何生产代码、未改 `architecture-current-state`、未跑测试。
 > 基线：HEAD `8ca8970c1`，工作区约 142 项未提交改动；file:line 均按当前工作区，不复用 12-11 文档坐标。

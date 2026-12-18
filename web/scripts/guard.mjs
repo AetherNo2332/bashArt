@@ -1,0 +1,1268 @@
+#!/usr/bin/env node
+/**
+ * 前端架构守卫（零 baseline、零豁免）。
+ *
+ * 规则：
+ *  G1 深层 import：只允许 `@/features/<x>`（门面），禁止 `@/features/<x>/<内部目录>`。
+ *  G2 features 不得 import `@/app`（业务模块永不认识装配层）。
+ *  G3 子模块依赖方向：`model/` 不碰 React / services / 兄弟层；`ui/` 不碰 services。
+ *  G4 IO 名册：`features/**` 内出现 fetch / EventSource / localStorage / localforage / crypto.randomUUID 等即失败。
+ *  G5 模块级 `t()` / `translate()`：模块顶层求值译文即失败（语言切换依赖渲染期求值）。
+ *  G6 硬编码中文：`features/**`（messages 除外）出现中文字面量 / JSX 文本即失败。
+ *  G7 门面只再导出：`features/<x>/index.ts` 只允许 export ... from。
+ *  G8 域根禁技术分层目录（domain/application/adapters/ports/shared/common/pkg/utils）。
+ *  G9 i18n key：`t('literal')` 必须是注册表 key；禁止模板字符串 key。
+ *  G10 方向：`services/**`、`shared/**` 不得 import features；`lib/**` 不得 import features。
+ *  G11 双主题 token 齐备：`styles.css` 的 `--bc-*` / `--canvas-*` 颜色型变量必须 light / dark 两套同名齐备。
+ *  G12 硬编码色值：源码里出现 `#hex` / `rgb()` / `hsl()` / `oklch()` 等字面量即失败（一律走 token）。
+ *  G13 Tailwind 调色板：`zinc-500`、`bg-white` 这类旁路色板即失败（否则等于第二套配色）。
+ *  G14 主题单一实现：`bashcanvas:theme` / `data-theme` / `prefers-color-scheme` / `matchMedia`
+ *      只允许出现在 `app/providers/theme-provider.tsx`（外加 index.html 的 paint 前脚本）。
+ *  G15 token 引用必须已声明：`var(--bc-*)` / `var(--canvas-*)` 拼错即失败。
+ *  G15b 运行时样式变量：`var(--vp-*)` / `setProperty('--vp-*')` 必须在 RUNTIME_STYLE_VARS 登记。
+ *  G16 单一职责（AGENTS.md §2.1 按性质判、§7.10）：一个文件只属于一层；JSX 不得与 IO /
+ *      全局事件监听 / 状态仓创建 / 契约校验 / 文案表共现；`ui/` 不得直接 import 兄弟 model 写函数；
+ *      “写函数”按导出函数体是否写状态判（成员赋值 / 集合变异 / set），解析不到再退回写动词前缀。
+ *      `api/` 只做线格式适配，值 import 业务 model/规则即红（type-only 放行）；页面装配文件不得
+ *      import features 内部路径（非门面）或夹带校验 / 取数；多个取数 hook 来源降级为观测警告。
+ *      行数/字节只做体检报告（top-10 + >400 行点名），**不作闸门**。
+ *  declaration-mirror：字段清单的唯一真源是后端声明生成物（`node-declarations.json`）。
+ *      ① 手写字段清单（无 generated import / `path: '<字面量>'`）即失败；
+ *      ② 面板标签走 `canvas.nodePanel.field.*` 这类 key→文案映射表即失败（约定是 `canvas.field.<key>`）；
+ *      ③ `field.key === '<声明字段名>'` 这类按字段名分派即失败（控件/分区必须从 `control` / `domain` 派生）。
+ *  G17 帧调度单点（canvas）：`requestAnimationFrame/cancelAnimationFrame` 只允许出现在
+ *      `features/canvas/hooks/use-frame-scheduler.ts`（每画布唯一 rAF 循环）。
+ *  G18 双通道依赖方向（canvas）：`features/canvas/model/viewport-controller.ts` 只允许依赖
+ *      `./viewport` 与 `./geometry`（视口/交互通道不碰 store/selectors/commands/节点类型）。
+ *
+ * 以下为 §7.12「前端域包与能力包同等解耦」补口（2026-12-17）。级别分硬判 / advisory：
+ * 硬判失败即非零退出；advisory 只进观测清单（`[guard:observe]`），不判红、不阻塞退出。
+ * 所有新规则只按性质 / 依赖方向 / 签名语义判，不设端口数、接口数、文件数、行数、方法数硬门。
+ *
+ * 硬判：
+ *  G19 跨域门面纯度：feature 生产文件值导入其它 feature 门面（`@/features/<other>` 或跨域相对路径）。
+ *      `import type` 一律放行；值导入只有落在对方 `model/` 的纯值引用（函数/常量）可放行；
+ *      落在 `ui/ hooks/ api/ messages/`、解析不到、默认导入或命名空间导入即红。
+ *  G21 端口类型纯洁：各域 `model/ports.ts`、`api/ports.ts` 的 import 必须是
+ *      本域相对路径（`./` / `../` 且不出本域）；出现 `@/` 别域/服务/后端或第三方包即红。
+ *  G25 适配器落点：`hooks/ ui/ model/ messages/` 不得 import services 包；`api/` 只允许
+ *      `@/services/api/` 线合同，其它 services 包（如 storage）即红。
+ *
+ * 以下为 §7.13「前端基础包 / 能力包与后端对齐」补口（2026-12-17 收紧）。同口径：只按性质 /
+ * 依赖方向 / 路径白名单 / 职责边界判，不设端口数、接口数、文件数、行数、方法数硬门。
+ * 硬判：
+ *  G28 foundation 不反向依赖：`foundation/**` 不得值/类型导入 `@/features/*`、`@/capabilities/*`、
+ *      `@/app/*`、`@/shared/*`、`@/services/*`；foundation 内部相对 / `@/foundation/*` 与第三方纯包放行。
+ *  G29 capabilities 方向 + 包间禁互引实现：`capabilities/**` 不得 import `@/features/*`、`@/app/*`、
+ *      `@/services/*`、`@/shared/*`；跨能力包实现引用（`@/capabilities/<other>/**` 值导入）即红；
+ *      本包内相对路径 / 同包 alias / `@/foundation/*` 放行；跨包 `import type` 放行（合同形状复用，
+ *      实现协作经 `app/` 装配注入），若后续出现第二套合同规则再评审收紧。
+ *  G30 capabilities 禁 JSX：`capabilities/**` 不得含 `.tsx`、不得 import `react` / `react-*`、
+ *      不得出现 JSX 语法或状态仓创建；能力包只做合同 / 端口 / HTTP 翻译，无视图职责。
+ *  G31 feature 不直连能力包实现：`features/**` 生产文件不得值导入 `@/capabilities/*`；仅允许
+ *      `import type ... from '@/capabilities/...'`（协议 / 合同类型边界）；深层相对路径解析到
+ *      capabilities 同样判。实现经 `app/` 装配注入。
+ *  G32 浏览器 / 设备 API 落点：`features/ shared/ capabilities/ foundation/` 生产代码中，
+ *      clipboard / 对象 URL / createElement / 可见性 / 视口尺寸 / dpr / getComputedStyle /
+ *      MutationObserver / 主题 class 直读只允许落在显式 roster（唯一通用设备适配器 + 已登记的
+ *      单域私有观测债务文件）；其余未登记落点命中即红。roster 条目删除后守卫自动更严。
+ *  G33 适配器落点复核：真实 HTTP / IO 适配器只允许落在 `app/`、`capabilities/<name>/adapter.ts`、
+ *      `services/api/*` 线合同；沿用 G25 / G29 白名单，不另设数量闸门（能力包 adapter 对
+ *      `@/foundation/http` 的导入是合法底座依赖，不误伤）。
+ *  G34 禁用态整钮压暗：`disabled:opacity-*` / `data-[disabled]:opacity-*` 且值 ≤ 0.55 即红
+ *      （整元素透明度同时压灰底色与文字，灰底灰字看不清；禁用配色落显式 disabled:bg-* 与 disabled:text-*）。
+ *  G35 低对比配色：同一 className 显式出现的「底 + 字」（含 hover/active/disabled/selected 态继承）
+ *      按 styles.css token 实值算 WCAG 对比度，任一主题 < 4.5:1 即红（只查同框显式组合，不猜继承背景）。
+ *  G36 文字叠透明度：同框出现字号类 + 文字色 + 基础 opacity（0.25–0.75）即红（整层压淡可读文字）。
+ *
+ * advisory（观测，不判红；存量清零后逐项升硬判）：
+ *  G20  端口文件落点：端口声明出现在 `model/ports.ts` 之外（如 `api/ports.ts`）→ 列出文件/行。
+ *  G22a 整域 `available` 布尔：端口接口顶层字段 `available: boolean` → 列出文件/接口/行。
+ *  G22b 端口轴混合：跨轴动作词（open 前缀 / navigate 前缀 / handoff 前缀 / ensureEpisodeCanvas /
+ *      useAsReference / makeVideo / download 前缀 / pickRefs 等）出现在端口接口方法上 → 提示评审轴归属。
+ *  G23  feature 路由耦合：`react-router(-dom)` import、`window.location/history`、
+ *      `useNavigate/useLocation/useSearchParams/useParams`、`history.push/replace` → 清单。
+ *  G24  写操作含蓄返回：写动词方法返回 `Promise<boolean>` 或 `Promise<X | null>` → 清单；
+ *  G24b 非写动词读方法返回 `Promise<X | null>` → 单独清单（区分实体缺失与失败）。
+ *  G26  IO 名册补全观测：clipboard / 对象 URL / createElement / 视口尺寸 / dpr /
+ *      getComputedStyle / MutationObserver / visibilityState → 清单（只观测不判红；待非 canvas
+ *      同源原语改走 foundation/device、canvas owner 清理（FE712-11）后随 G32 升硬判）。
+ *  G27  主题态直读观测：`classList.contains('dark'|'light')` 等直读主题态信号 → 清单
+ *      （待 canvas owner 清理（FE712-11）后升硬判）。
+ *
+ * 用法：
+ *   node scripts/guard.mjs                 # 扫 src
+ *   node scripts/guard.mjs --root <dir>    # 扫指定根（守卫自测用）
+ */
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { auditStyles, undeclaredTokenRefs, undeclaredRuntimeVars, RUNTIME_STYLE_VARS } from './design-tokens.mjs'
+import { buildVisibilityPalette, checkVisibility } from './visibility-guard.mjs'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const webRoot = resolve(here, '..')
+const argRootIndex = process.argv.indexOf('--root')
+const scanRoot = argRootIndex === -1 ? join(webRoot, 'src') : resolve(webRoot, process.argv[argRootIndex + 1])
+const registryFile = join(webRoot, 'src', 'i18n', 'generated', 'registry.ts')
+const stylesFile = join(webRoot, 'src', 'styles.css')
+
+const violations = []
+const warnings = []
+/** advisory 观测项：不进 violations、不导致非零退出，只打印 `[guard:observe]` 清单。 */
+const observations = []
+/** G16 规模统计（纯报告项：始终打印 top-10，>400 行点名解释）。 */
+const fileSizes = []
+const report = (file, line, rule, message) => {
+  violations.push({ file: relative(webRoot, file).split(sep).join('/'), line, rule, message })
+}
+const observe = (file, line, rule, message) => {
+  observations.push({ file: relative(webRoot, file).split(sep).join('/'), line, rule, message })
+}
+
+/**
+ * G16 单一职责的机械判据（AGENTS.md §7.10）。
+ *
+ * 老项目的病根不是"写得长"：`pages/canvas/project.tsx`（3971 行 / 228KB）同时住着
+ * 页面装配、Provider 编排、左面板/短剧侧栏条件、编辑器外壳、视口、节点渲染、手势快捷键、取数同步。
+ * 所以这里拦"职能混用"这种看得见的对，行数只当体温计（只报告，不判红）。
+ */
+
+/**
+ * 声明里的全部扁平字段 key（唯一真源：后端生成物，与 i18n 校验、面板派生共用）。
+ * 从 `webRoot` 读而非 `scanRoot`——夹具扫描也要用同一份真源。
+ */
+const DECLARED_FIELD_KEYS = (() => {
+  const artifact = join(webRoot, 'src', 'features', 'canvas', 'model', 'generated', 'node-declarations.json')
+  if (!existsSync(artifact)) return new Set()
+  const doc = JSON.parse(readFileSync(artifact, 'utf8'))
+  const keys = new Set()
+  for (const type of doc.types ?? []) {
+    for (const field of type.fields ?? []) keys.add(field.key)
+  }
+  return keys
+})()
+
+/**
+ * 找"按声明字段名分派"的行：`key === 'prompt'` / `field.key !== 'x'` / 反向写法。
+ *
+ * 只认左侧以 `key` 结尾的标识符：`domain === 'content'` 这类**域**判断不算
+ * （域是声明的组，不是字段名）；且字面量必须真的是声明里的字段 key，避免误报普通字符串比较。
+ * 命中的是行号（0 基），返回 -1 表示干净。
+ */
+function findDeclaredKeyComparison(code, keys) {
+  if (keys.size === 0) return -1
+  const lines = code.split(/\r?\n/)
+  const forward = /(?:^|[^\w.])(?:[A-Za-z_$][\w$]*\.)*key\s*(?:===|!==|==|!=)\s*(['"])([A-Za-z_$][\w$]*)\1/
+  const backward = /(['"])([A-Za-z_$][\w$]*)\1\s*(?:===|!==|==|!=)\s*(?:[A-Za-z_$][\w$]*\.)*key\b/
+  for (let index = 0; index < lines.length; index += 1) {
+    const hit = forward.exec(lines[index]) ?? backward.exec(lines[index])
+    if (!hit) continue
+    if (keys.has(hit[2])) return index
+  }
+  return -1
+}
+
+/**
+ * 该文件是否渲染 JSX。
+ * 只有 `.tsx` + 真实元素语法才算——泛型 `<T>(` 与比较 `a < b` 不是 JSX，
+ * 否则 `services/**` 会被类型参数误判成视图。
+ */
+const JSX_RE = /<\/[A-Za-z][\w.:-]*>|<[A-Za-z][\w.:-]*\s[^<>]*\/?>|<>|<\/>|\bcreateElement\s*\(/
+const rendersJsx = (rel, code) => rel.endsWith('.tsx') && JSX_RE.test(code)
+/** JSX 不该自己干的四类职能：IO / 全局监听 / 状态仓创建 / 契约校验 / 文案表。 */
+const JSX_FORBIDDEN = [
+  {
+    label: 'JSX + IO',
+    patterns: [
+      [/\bfetch\s*\(/, 'fetch('],
+      [/\blocalforage\s*[.(]/, 'localforage'],
+      [/\b(?:window\.)?localStorage\b/, 'localStorage'],
+      [/\b(?:window\.)?sessionStorage\b/, 'sessionStorage'],
+      [/\bnew\s+(?:Image|Audio|MediaRecorder|WebSocket|EventSource)\b/, '媒体/网络对象'],
+      [/\bURL\.createObjectURL\b/, 'URL.createObjectURL'],
+    ],
+    hint: '取数/持久化搬到 hooks 或 services，视图只收结果',
+  },
+  {
+    label: 'JSX + 全局事件监听',
+    patterns: [
+      [
+        /\baddEventListener\s*\(\s*(['"`])(?:keydown|keyup|keypress|pointerdown|pointermove|pointerup|pointercancel|mousedown|mousemove|mouseup|wheel|scroll|resize|touchstart|touchmove|touchend)\1/,
+        'window/document 级监听',
+      ],
+      [/\bResizeObserver\b/, 'ResizeObserver'],
+      [/\bIntersectionObserver\b/, 'IntersectionObserver'],
+    ],
+    hint: '交互规则搬到 hooks/，视图不自己装卸载监听',
+  },
+  {
+    label: 'JSX + 状态仓创建',
+    patterns: [
+      [/\bcreate(?:Store)?\s*(?:<[^>]*>)?\s*\(/, 'zustand create('],
+      [/\bcreateStore\s*\(/, 'createStore('],
+    ],
+    hint: '真源搬到 model/，视图只 subscribe',
+  },
+  {
+    label: 'JSX + 契约校验',
+    patterns: [
+      [/\bz\.(?:object|string|number|boolean|array|enum|union|record|tuple|literal)\s*\(/, 'zod schema'],
+    ],
+    hint: '校验归 services/api 或 model，视图不解释线格式',
+  },
+  {
+    label: 'JSX + 文案表',
+    patterns: [[/(['"])zh-CN\1\s*:/, '成组 locale 字面量']],
+    require: [/(['"])en-US\1\s*:/],
+    hint: '文案搬进 messages/<locale>.ts，视图只调 t()',
+  },
+]
+/** `ui/` 不得 import 兄弟 model 的写函数（读投影 selector 可以）。 */
+const MODEL_WRITE_FN = /^(?:set|add|remove|delete|clear|reset|push|update|apply|commit|discard|hydrate|save|toggle|dismiss|move|create|insert|undo|redo|patch)[A-Z]\w*$/
+/** G16 层归属：一个文件只属于一层。 */
+const LAYER_OF = [
+  [/^features\/[^/]+\/(ui|hooks|model|api|messages)\//, 1],
+  [/^features\/[^/]+\/index\.ts$/, () => 'index'],
+  [/^app\/messages\//, () => 'messages'],
+  [/^app\/auth-scene\/messages\//, () => 'messages'],
+]
+const layerOf = (rel) => {
+  for (const [pattern, layer] of LAYER_OF) {
+    const match = rel.match(pattern)
+    if (match) return typeof layer === 'function' ? layer() : match[layer]
+  }
+  return null
+}
+/** 页面装配文件：只做路由 / Provider / 布局槽位，不夹带业务规则。 */
+const isPageAssembly = (rel) =>
+  /^app\/pages\//.test(rel) || /\/ui\/[^/]*page[^/]*\.tsx$/.test(rel)
+const countOf = (text, pattern) => (text.match(pattern) ?? []).length
+
+function walk(dir) {
+  const out = []
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name)
+    const stat = statSync(full)
+    if (stat.isDirectory()) {
+      if (name === 'node_modules' || name === 'dist') continue
+      out.push(...walk(full))
+    } else if (/\.(ts|tsx)$/.test(name)) {
+      out.push(full)
+    }
+  }
+  return out
+}
+
+/** 去掉注释但保留行号。 */
+function stripComments(source) {
+  let result = ''
+  let i = 0
+  let state = 'code'
+  while (i < source.length) {
+    const ch = source[i]
+    const next = source[i + 1]
+    if (state === 'code') {
+      if (ch === '/' && next === '/') {
+        state = 'line'
+        result += '  '
+        i += 2
+        continue
+      }
+      if (ch === '/' && next === '*') {
+        state = 'block'
+        result += '  '
+        i += 2
+        continue
+      }
+      result += ch
+      i += 1
+      continue
+    }
+    if (state === 'line') {
+      if (ch === '\n') {
+        state = 'code'
+        result += ch
+      } else result += ' '
+      i += 1
+      continue
+    }
+    // block
+    if (ch === '*' && next === '/') {
+      state = 'code'
+      result += '  '
+      i += 2
+      continue
+    }
+    result += ch === '\n' ? '\n' : ' '
+    i += 1
+  }
+  return result
+}
+
+/** 去掉字符串/模板字面量内容（保留占位引号），避免把字面量里的 `.x =` 当写操作。 */
+function stripLiterals(source) {
+  return source
+    .replace(/'(?:\\.|[^'\\])*'/g, "''")
+    .replace(/"(?:\\.|[^"\\])*"/g, '""')
+    .replace(/`(?:\\.|[^`\\])*`/g, '``')
+}
+
+/** 从 `openIndex` 处的开括号起按配对找闭合位置；找不到返回 -1。 */
+function matchPair(code, openIndex, open = '{', close = '}') {
+  let depth = 0
+  for (let i = openIndex; i < code.length; i += 1) {
+    if (code[i] === open) depth += 1
+    else if (code[i] === close) {
+      depth -= 1
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+/** 取 model 文件里导出符号 `name` 的函数体文本（function 声明 / const 箭头）；找不到返回 null。 */
+function extractExportBody(code, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const fn = new RegExp(`export\\s+(?:async\\s+)?function\\s+${escaped}\\b`)
+  const fnMatch = fn.exec(code)
+  if (fnMatch) {
+    // 跳过参数列表（其中可能有 `{ x: number }` 这样的类型字面量），再取函数体大括号。
+    const openParen = code.indexOf('(', fnMatch.index)
+    if (openParen === -1) return null
+    const closeParen = matchPair(code, openParen, '(', ')')
+    if (closeParen === -1) return null
+    const open = code.indexOf('{', closeParen)
+    if (open === -1) return null
+    const end = matchPair(code, open)
+    return end === -1 ? null : code.slice(open, end + 1)
+  }
+  const arrow = new RegExp(`export\\s+const\\s+${escaped}\\s*(?::[^=]+)?=`).exec(code)
+  if (arrow) {
+    const rest = code.slice(arrow.index + arrow[0].length)
+    const nextExport = rest.search(/\nexport\s/)
+    return nextExport === -1 ? rest : rest.slice(0, nextExport)
+  }
+  return null
+}
+
+/**
+ * G16 模型写函数判定（按行为，不按函数名前缀）：
+ * 在兄弟 model 文件里找到导出符号的函数体，看它是否写状态——成员赋值（`tracker.consecutive = 0`）
+ * 或调用 `set(` / `setState(`。纯 `create*` 工厂、`select*` 读投影与构造新数组的 `.push(` 不判写。
+ * 返回 true（写）/ false（纯函数/读投影）/ null（文件或符号解析不到，退回写动词前缀兜底）。
+ */
+function modelExportMutates(scanRoot, fromFile, spec, name) {
+  let target
+  if (spec.startsWith('@/')) target = join(scanRoot, spec.slice(2))
+  else if (spec.startsWith('.')) target = resolve(dirname(fromFile), spec)
+  else return null
+  let source = null
+  for (const candidate of [target + '.ts', target + '.tsx', join(target, 'index.ts'), join(target, 'index.tsx')]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) {
+      source = readFileSync(candidate, 'utf8')
+      break
+    }
+  }
+  if (source === null) return null
+  const body = extractExportBody(stripLiterals(stripComments(source)), name)
+  if (body === null) return null
+  return (
+    /\.\w+\s*=[^=]/.test(body) ||
+    /(?:^|[^\w.])(?:set|setState)\s*\(/.test(body)
+  )
+}
+
+function loadMessageKeys() {
+  if (!existsSync(registryFile)) return null
+  const source = readFileSync(registryFile, 'utf8')
+  const block = source.split('export const MESSAGE_KEYS = [')[1]
+  if (!block) return null
+  const end = block.indexOf('] as const')
+  const body = end === -1 ? block : block.slice(0, end)
+  return new Set([...body.matchAll(/'([^']+)'/g)].map((match) => match[1]))
+}
+
+const messageKeys = loadMessageKeys()
+const files = existsSync(scanRoot) ? walk(scanRoot) : []
+
+/** 设计系统：token 声明表（G11 审计后的并集）+ G15 引用校验 + G34–G36 可见性调色板。 */
+let declaredTokens = new Set()
+let visibilityPalette = null
+if (existsSync(stylesFile)) {
+  const stylesSource = readFileSync(stylesFile, 'utf8')
+  const audit = auditStyles(stylesSource)
+  for (const problem of audit.problems) report(stylesFile, 0, 'G11', problem.replace(/^G11\s+/, ''))
+  declaredTokens = audit.declared
+  for (const name of RUNTIME_STYLE_VARS) declaredTokens.add(name)
+  visibilityPalette = buildVisibilityPalette(stylesSource)
+} else {
+  report(stylesFile, 0, 'G11', 'styles.css 不存在：设计系统 token 唯一真源缺失')
+}
+
+const IMPORT_RE = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g
+const IO_PATTERNS = [
+  [/\bfetch\s*\(/, 'fetch('],
+  [/\bnew\s+EventSource\b/, 'EventSource'],
+  [/\blocalStorage\b/, 'localStorage'],
+  [/\bsessionStorage\b/, 'sessionStorage'],
+  [/\blocalforage\b/, 'localforage'],
+  [/\bcrypto\.randomUUID\b/, 'crypto.randomUUID'],
+  [/\bindexedDB\b/, 'indexedDB'],
+]
+
+/** G12：色值字面量（`var(--token)` 不算，因为不含字面量）。 */
+const COLOR_LITERAL = [
+  [/#[0-9a-fA-F]{3,8}\b/, 'hex color'],
+  [/\b(?:rgba?|hsla?|oklch|oklab|lch|lab)\s*\(/, 'color function'],
+]
+/** G13：Tailwind 调色板族（旁路配色）。 */
+const PALETTE_CLASS =
+  /\b(?:bg|text|border|ring|from|to|via|divide|outline|fill|stroke|shadow|decoration|accent|caret|placeholder)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(?:50|[1-9]00|950)\b/
+const PALETTE_MONO = /\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\b/
+/**
+ * W4 `no-hardcoded-type`：字号 / 行高只走 token。
+ * - `text-[13px]` / `leading-[18px]`：任意值绕开 `--fs-*` / `--lh-*`；
+ * - `style={{ fontSize: 14 }}`：绕开工具类直接写内联字号；
+ * - `text-sm` / `text-lg` 等 Tailwind 默认字号：不是本项目 token 体系，会与 `--fs-*` 分叉。
+ * 允许：`text-[length:var(--fs-label)]`、`text-body`、`text-label`、`text-caption` 等语义类。
+ */
+const HARDCODED_TYPE = [
+  [/text-\[[^\]]*\d+(?:\.\d+)?px/, '任意值字号 text-[…px]'],
+  [/leading-\[[^\]]*\d+(?:\.\d+)?px/, '任意值行高 leading-[…px]'],
+  [/\bfontSize\s*:/, '内联 fontSize'],
+  [/\btext-(?:xs|sm|base|lg|xl|2xl|3xl|4xl|5xl|6xl)\b/, 'Tailwind 默认字号类'],
+]
+/** G14：主题状态唯一实现（键归 storage，matchMedia 归 runtime，`data-theme` 谁都不许）。 */
+const THEME_OWNERSHIP = [
+  [/bashcanvas:theme/, 'theme storage key', 'app/providers/theme-storage.ts'],
+  [/data-theme/, 'data-theme attribute', ''],
+  [/prefers-color-scheme/, 'prefers-color-scheme', 'app/providers/theme-runtime.ts'],
+  [/\bmatchMedia\b/, 'matchMedia', 'app/providers/theme-runtime.ts'],
+]
+/** G16：`ui/` 里出现兄弟 model 写函数的直接 import 即红。 */
+const NAMED_IMPORT_RE = /import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+['"]([^'"]+)['"]/g
+const MODEL_LAYER_SPEC = /^(?:\.\.?\/model\/|@\/features\/[^/]+\/model\/)/
+/**
+ * G16 职能混用判据（AGENTS.md §2.1：按性质判，不按数字判）。
+ * - `api/` 与页面装配层只经 alias 深路径认识业务 model；门面 `@/features/<x>` 与本 feature
+ *   内部相对 `../model/` 适配（http-transport 的 wire↔model 翻译）是线格式适配，不算业务规则。
+ * - 整体 `import type` / 全 type 具名列表放行；只有"值"绑定才算依赖了业务规则。
+ */
+const FEATURE_DEEP_SPEC = /^@\/features\/[^/]+\//
+const MODEL_ALIAS_SPEC = /^@\/features\/[^/]+\/model\//
+/** 值 import 语句：整体 `import type` 不匹配；组 1 = 子句，组 2 = 来源 spec。 */
+const VALUE_IMPORT_RE = /import\s+(?!type\b)([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/g
+/** 子句剥掉 `type X` 后是否仍有值绑定（全 type 具名列表视为 type-only）。 */
+const hasValueBinding = (clause) => /[A-Za-z_$][\w$]*/.test(clause.replace(/\btype\s+[A-Za-z_$][\w$]*/g, ''))
+/** 取数 hook 名：只用于"多来源模块"观测警告，不作硬门。 */
+const DATA_HOOK_RE = /\buse(?:Query|Mutation|InfiniteQuery|SuspenseQuery)\b/
+
+/* ---------- §7.12 补口：G19–G27 ---------- */
+
+/** 端口声明文件：model/ports.ts 为约定落点；api/ports.ts 由 G20 观测、G21 同样纯洁。 */
+const PORT_FILE_RE = /^features\/[^/]+\/(model|api)\/ports\.ts$/
+/** 端口文件所在子层（G20：非 model 落点观测）。 */
+const PORT_LAYER_RE = /^features\/[^/]+\/([^/]+)\/ports\.ts$/
+/** G19：已知子层（落在 model 才放行）。 */
+const KNOWN_LAYERS = ['model', 'hooks', 'ui', 'api', 'messages']
+
+/** 解析门面 index.ts 的再导出表：symbol → 源文件相对 spec（G19 跨域值导入落点判定）。 */
+function facadeExportMap(scanRoot, featureName) {
+  const index = join(scanRoot, 'features', featureName, 'index.ts')
+  const map = new Map()
+  if (!existsSync(index)) return map
+  const code = stripComments(readFileSync(index, 'utf8'))
+  const re = /export\s+(?:type\s+)?\{([^}]*)\}\s+from\s+['"]([^'"]+)['"]/g
+  for (const match of code.matchAll(re)) {
+    for (const raw of match[1].split(',')) {
+      const sym = raw.replace(/^\s*type\s+/, '').split(/\s+as\s+/)[0].trim()
+      if (sym) map.set(sym, match[2])
+    }
+  }
+  return map
+}
+
+/** 源 spec 落在哪个子层；不在已知层返回 null。 */
+function layerOfSpec(spec) {
+  const seg = spec.replace(/^\.\//, '').split('/')[0]
+  return KNOWN_LAYERS.includes(seg) ? seg : null
+}
+
+/** G24 写动词前缀（按方法名语义，不按方法总数判；动词后接大写或结束才命中）。 */
+const WRITE_VERB_RE =
+  /^(submit|create|save|delete|update|rename|add|remove|toggle|install|set|retry|cancel|handoff|download|import|export|upload|patch|move|copy|apply|enable|disable|start|stop|open|select|pick)(?=[A-Z]|$)/i
+/** G22b 跨轴动作词：导航 / 交接 / 他域生成 / 素材选择 / 下载，出现在端口方法上即提示评审轴归属。 */
+const CROSS_AXIS_RE = /^(open[A-Z]|navigate|handoff|ensureEpisodeCanvas|useAsReference|makeVideo|download|pickRefs)/
+
+/** G23 feature 路由耦合符号（import 规范另判 react-router(-dom)）。 */
+const ROUTE_SYMBOL_PATTERNS = [
+  [/\buseNavigate\b/, 'useNavigate'],
+  [/\buseLocation\b/, 'useLocation'],
+  [/\buseSearchParams\b/, 'useSearchParams'],
+  [/\buseParams\b/, 'useParams'],
+  [/\bwindow\.location\b/, 'window.location'],
+  [/\bwindow\.history\b/, 'window.history'],
+  [/\bhistory\.(?:push|replace)\b/, 'history.push/replace'],
+]
+/** G26 IO 名册补全观测（只观测，不判红；是否端口化待裁定）。 */
+const IO_OBSERVE_PATTERNS = [
+  [/\bnavigator\.clipboard\b/, 'navigator.clipboard'],
+  [/\bURL\.createObjectURL\b/, 'URL.createObjectURL'],
+  [/\bURL\.revokeObjectURL\b/, 'URL.revokeObjectURL'],
+  [/\bdocument\.createElement\b/, 'document.createElement'],
+  [/\bwindow\.innerWidth\b/, 'window.innerWidth'],
+  [/\bwindow\.innerHeight\b/, 'window.innerHeight'],
+  [/\bdevicePixelRatio\b/, 'devicePixelRatio'],
+  [/\bgetComputedStyle\b/, 'getComputedStyle'],
+  [/\bMutationObserver\b/, 'MutationObserver'],
+  [/\bdocument\.visibilityState\b/, 'document.visibilityState'],
+]
+/** G27 主题态直读信号。 */
+const THEME_READ_PATTERN = /\bclassList\.contains\(\s*['"](?:dark|light)['"]\s*\)/
+
+/* ---------- §7.13 补口：G28–G33 ---------- */
+
+/** G28：foundation 禁反向依赖的业务 / 装配 / 服务 / 共享前缀。 */
+const FOUNDATION_FORBIDDEN_PREFIX = [
+  /^@\/features\//,
+  /^@\/capabilities\//,
+  /^@\/app\//,
+  /^@\/shared\//,
+  /^@\/services\//,
+]
+/** G29：capabilities 禁引入的业务 / 装配 / 服务 / 共享前缀。 */
+const CAPABILITY_FORBIDDEN_PREFIX = [
+  /^@\/features\//,
+  /^@\/app\//,
+  /^@\/services\//,
+  /^@\/shared\//,
+]
+/**
+ * G32 浏览器 / 设备 API 落点显式 roster（相对 scanRoot）。
+ * 前两条是通用底座适配器；后三条是 canvas 单域私有观测 / 既有直连债务例外（FE712-11 / FE713-05），
+ * 由 canvas owner 批次清理后从名册删除，守卫即自动更严。条目之外的生产文件命中设备 API 即红。
+ */
+const DEVICE_API_ROSTER = new Set([
+  'foundation/device/browser-device.ts',
+  'foundation/storage/browser-storage.ts',
+  'features/canvas/hooks/use-theme-signature.ts',
+  'features/canvas/ui/canvas-mini-map.tsx',
+  'features/canvas/hooks/use-canvas-clipboard.ts',
+])
+/** G32：浏览器 / 设备原语符号（端口声明 / 纯类型 / 合同文件不得出现；未登记落点即红）。 */
+const DEVICE_API_PATTERNS = [
+  [/\bnavigator\.clipboard\b/, 'navigator.clipboard'],
+  [/\bURL\.createObjectURL\b/, 'URL.createObjectURL'],
+  [/\bURL\.revokeObjectURL\b/, 'URL.revokeObjectURL'],
+  [/\bdocument\.createElement\b/, 'document.createElement'],
+  [/\bdocument\.visibilityState\b/, 'document.visibilityState'],
+  [/\bvisibilitychange\b/, 'visibilitychange 监听'],
+  [/\bwindow\.innerWidth\b/, 'window.innerWidth'],
+  [/\bwindow\.innerHeight\b/, 'window.innerHeight'],
+  [/\bwindow\.devicePixelRatio\b/, 'window.devicePixelRatio'],
+  [/\bgetComputedStyle\b/, 'getComputedStyle'],
+  [/\bMutationObserver\b/, 'MutationObserver'],
+  [/\bclassList\.contains\(\s*['"](?:dark|light)['"]\s*\)/, "classList.contains('dark'|'light')"],
+]
+
+/** 解析代码里的 interface 声明：返回 [{ name, body, startLine }]。 */
+function parseInterfaces(code) {
+  const out = []
+  const re = /(?:export\s+)?interface\s+([A-Za-z_$][\w$]*)\s*\{/g
+  let match
+  while ((match = re.exec(code))) {
+    const open = code.indexOf('{', match.index)
+    const close = matchPair(code, open)
+    if (close === -1) continue
+    out.push({ name: match[1], body: code.slice(open + 1, close), startLine: lineOf(code, match.index) })
+  }
+  return out
+}
+
+/**
+ * 从 interface 体内抽取方法声明（支持多行参数签名与泛型返回）。
+ * 返回 [{ name, returnType, line }]；返回类型取签名最后一个冒号之后的文本。
+ */
+function extractMethods(body) {
+  const lines = body.split(/\r?\n/)
+  const methods = []
+  let acc = []
+  let accLine = 0
+  const flush = () => {
+    if (acc.length === 0) return
+    const sig = acc.join(' ')
+    const nameMatch = sig.match(/^\s*([A-Za-z_$][\w$]*)\s*\(/)
+    if (nameMatch) {
+      methods.push({ name: nameMatch[1], returnType: returnTypeOf(sig), line: accLine })
+    }
+    acc = []
+  }
+  lines.forEach((line, index) => {
+    const trimmed = line.trim()
+    if (acc.length === 0 && /^[A-Za-z_$][\w$]*\s*\(/.test(trimmed)) {
+      acc = [line]
+      accLine = index + 1
+    } else if (acc.length > 0) {
+      acc.push(line)
+    }
+    if (acc.length > 0) {
+      const joined = acc.join(' ')
+      const open = (joined.match(/\(/g) ?? []).length
+      const closeP = (joined.match(/\)/g) ?? []).length
+      if (open === closeP && /\)\s*:/.test(joined)) flush()
+    }
+  })
+  flush()
+  return methods
+}
+
+/** 从方法签名取返回类型：定位参数列表闭合 `):`，避免把泛型 / 对象字面量里的冒号当成返回类型。 */
+function returnTypeOf(sig) {
+  const match = sig.match(/\)\s*:\s*([^;]+)/)
+  return match ? match[1].trim() : ''
+}
+
+/** 返回类型是否为 `Promise<boolean>` / `Promise<X | null>`。 */
+const isPromiseBoolean = (ret) => /^Promise<\s*boolean\s*>$/.test(ret)
+const isPromiseNullUnion = (ret) => /^Promise<[\s\S]*\|\s*null\s*>$/.test(ret) || /^Promise<null>$/.test(ret)
+
+for (const file of files) {
+  const rel = relative(scanRoot, file).split(sep).join('/')
+  const source = readFileSync(file, 'utf8')
+  const code = stripComments(source)
+  const lines = code.split(/\r?\n/)
+  const rawLines = source.split(/\r?\n/)
+
+  const featureMatch = rel.match(/^features\/([^/]+)\//)
+  const inFeature = featureMatch !== null
+  const featureName = featureMatch?.[1]
+  const isMessages = /^(?:features\/[^/]+\/messages|app\/messages|app\/auth-scene\/messages)\//.test(rel)
+  const isFacade = /^features\/[^/]+\/index\.ts$/.test(rel)
+  const submodule = rel.match(/^features\/[^/]+\/([^/]+)\//)?.[1]
+
+  // G1 深层 import
+  const isGeneratedRegistry = rel.startsWith('i18n/generated/')
+  for (const match of code.matchAll(IMPORT_RE)) {
+    const spec = match[1]
+    const deep = spec.match(/^@\/features\/([^/]+)\/(.+)$/)
+    if (deep && !isGeneratedRegistry) {
+      report(file, lineOf(code, match.index), 'G1', `deep feature import: ${spec}`)
+    }
+    if (spec.startsWith('@/app') && inFeature) {
+      report(file, lineOf(code, match.index), 'G2', `feature imports app: ${spec}`)
+    }
+    if (spec.startsWith('@/features') && /^(services|shared|lib)\//.test(rel)) {
+      report(file, lineOf(code, match.index), 'G10', `foundation imports feature: ${spec}`)
+    }
+    if (submodule === 'model' && spec.startsWith('@/services')) {
+      report(file, lineOf(code, match.index), 'G3', `model imports services: ${spec}`)
+    }
+    if (submodule === 'model' && /^@\/features\/[^/]+\/(ui|hooks|api)(\/|$)/.test(spec)) {
+      report(file, lineOf(code, match.index), 'G3', `model imports sibling layer: ${spec}`)
+    }
+    if (submodule === 'ui' && spec.startsWith('@/services')) {
+      report(file, lineOf(code, match.index), 'G3', `ui imports services directly: ${spec}`)
+    }
+    if (submodule === 'model' && (spec === 'react' || spec.startsWith('react-'))) {
+      report(file, lineOf(code, match.index), 'G3', 'model imports React')
+    }
+  }
+
+  // G4 IO 名册（features 全域）
+  if (inFeature) {
+    for (const [pattern, label] of IO_PATTERNS) {
+      const line = findLine(code, pattern)
+      if (line !== -1) report(file, line, 'G4', `IO in features: ${label}`)
+    }
+  }
+
+  // G5 模块级 t() / translate()
+  const translateLine = findLine(code, /\btranslate\s*\(\s*['"`]/)
+  if (translateLine !== -1) report(file, translateLine, 'G5', 'use t() from @/i18n, not translate()')
+  lines.forEach((line, index) => {
+    if (/^(?:export\s+)?(?:const|let|var)\s+[\w{[\]}:,\s]+\s*=\s*(?:t|translate)\s*\(/.test(line.trim())) {
+      report(file, index + 1, 'G5', 'module-level translation call')
+    }
+    if (/^(?:t|translate)\s*\(/.test(line.trim())) {
+      report(file, index + 1, 'G5', 'top-level translation call')
+    }
+  })
+
+  // G6 硬编码中文（测试文件不渲染 UI，中文用例名放行；装配层 app/ 与业务域同规则）
+  const isTest = /\.test\.(ts|tsx)$/.test(rel)
+  if ((inFeature || rel.startsWith('app/')) && !isMessages && !isTest) {
+    const cjk = /[\u4e00-\u9fff]/
+    lines.forEach((line, index) => {
+      if (cjk.test(line)) report(file, index + 1, 'G6', 'hardcoded CJK outside messages/')
+    })
+  }
+
+  // G7 门面只再导出
+  if (isFacade) {
+    const remainder = code
+      .replace(/export\s+(?:type\s+)?(?:\*|\{[\s\S]*?\})\s+from\s+['"][^'"]+['"]\s*;?/g, '')
+      .trim()
+    if (remainder.length > 0) {
+      report(file, 1, 'G7', `facade has non-export code: ${remainder.slice(0, 80)}`)
+    }
+  }
+
+  // G9 i18n key 字面量
+  if (messageKeys) {
+    for (const match of code.matchAll(/\bt\(\s*(['"`])([^'"`]*)\1/g)) {
+      const key = match[2]
+      const quote = match[1]
+      const line = lineOf(code, match.index)
+      if (quote === '`') report(file, line, 'G9', `template literal i18n key: ${key}`)
+      else if (!messageKeys.has(key)) report(file, line, 'G9', `unknown i18n key: ${key}`)
+    }
+  }
+
+  // G12–G15 设计系统纪律（测试文件不渲染 UI，允许断言里出现色值）
+  if (!isTest) {
+    for (const [pattern, label] of COLOR_LITERAL) {
+      const line = findLine(code, pattern)
+      if (line !== -1) report(file, line, 'G12', `hardcoded color (${label}); use --bc-* / --canvas-* token`)
+    }
+    const paletteLine = findLine(code, PALETTE_CLASS)
+    if (paletteLine !== -1) report(file, paletteLine, 'G13', 'Tailwind palette class; use semantic token utilities')
+    const monoLine = findLine(code, PALETTE_MONO)
+    if (monoLine !== -1) report(file, monoLine, 'G13', 'Tailwind palette class; use semantic token utilities')
+    for (const [pattern, label, owner] of THEME_OWNERSHIP) {
+        if (rel === owner) continue
+        const line = findLine(code, pattern)
+        if (line !== -1) {
+          report(file, line, 'G14', `${label} outside ${owner || '任何文件（禁止）'}`)
+        }
+      }
+    for (const problem of undeclaredTokenRefs(code, declaredTokens)) {
+      report(file, 0, 'G15', problem)
+    }
+    for (const problem of undeclaredRuntimeVars(code)) {
+      report(file, 0, 'G15b', problem)
+    }
+    // W4 no-hardcoded-type：字号/行高必须走 token（--fs-* / --lh-*）或语义类。
+    for (const [pattern, label] of HARDCODED_TYPE) {
+      const line = findLine(code, pattern)
+      if (line !== -1) {
+        report(file, line, 'no-hardcoded-type', `硬编码排版（${label}）：改用 --fs-* / --lh-* token 或语义类 text-body/text-label`)
+      }
+    }
+    // G34–G36 可见性：禁用整钮压暗 / 显式底+字对比度 / 整层 opacity 压字（只看 .tsx className 字符串）。
+    if (visibilityPalette !== null && rel.endsWith('.tsx')) {
+      for (const problem of checkVisibility(code, visibilityPalette)) {
+        report(file, problem.line, problem.rule, problem.message)
+      }
+    }
+  }
+
+  // G17 帧调度单点（canvas）：rAF 只允许出现在 hooks/use-frame-scheduler.ts（设计 D2）。
+  if (!isTest && rel.startsWith('features/canvas/') && rel !== 'features/canvas/hooks/use-frame-scheduler.ts') {
+    const rafLine = findLine(code, /\b(?:requestAnimationFrame|cancelAnimationFrame)\b/)
+    if (rafLine !== -1) {
+      report(
+        file,
+        rafLine,
+        'G17',
+        'rAF outside features/canvas/hooks/use-frame-scheduler.ts：帧任务统一走 use-frame-scheduler',
+      )
+    }
+  }
+
+  // G18 双通道依赖方向（canvas）：viewport-controller 只依赖 ./viewport 与 ./geometry（设计 §3.1 / D8）。
+  if (rel === 'features/canvas/model/viewport-controller.ts') {
+    for (const match of code.matchAll(IMPORT_RE)) {
+      const spec = match[1]
+      if (!/^\.\/(?:viewport|geometry)$/.test(spec)) {
+        report(
+          file,
+          lineOf(code, match.index),
+          'G18',
+          `viewport-controller 越界依赖 ${spec}：只允许 ./viewport、./geometry（视口/交互通道不得碰数据通道）`,
+        )
+      }
+    }
+  }
+
+  // G19 跨域门面纯度（§7.12 ①）：生产文件值导入其它 feature 门面（`@/features/<other>` 或跨域相对路径）。
+  // 深路径 `@/features/<other>/<sub>` 归 G1 管，这里只判门面级导入与跨域相对路径。
+  if (inFeature && !isTest) {
+    for (const match of code.matchAll(VALUE_IMPORT_RE)) {
+      const clause = match[1]
+      const spec = match[2]
+      let targetFeature = null
+      if (spec.startsWith('@/features/')) {
+        const facade = spec.match(/^@\/features\/([^/]+)$/)
+        if (!facade) continue // 深路径由 G1 报告
+        const other = facade[1]
+        if (other === featureName) continue
+        targetFeature = other
+      } else if (spec.startsWith('.')) {
+        const resolved = resolve(dirname(file), spec)
+        const targetRel = relative(scanRoot, resolved).split(sep).join('/')
+        const cross = targetRel.match(/^features\/([^/]+)\//)
+        if (!cross || cross[1] === featureName) continue
+        targetFeature = cross[1]
+      } else {
+        continue
+      }
+
+      // 默认导入 / 命名空间导入不解析落点 → 硬判。
+      const defaultBinding = /^\s*[A-Za-z_$][\w$]*\s*(,|$)/.test(clause)
+      const namespaceBinding = /^\s*\*\s+as\s+/.test(clause)
+      if (defaultBinding || namespaceBinding) {
+        report(file, lineOf(code, match.index), 'G19', `跨域默认/命名空间导入 ${spec}：门面边只放行对方 model 的纯值/纯类型引用`)
+        continue
+      }
+      const names = clause
+        .replace(/[{}]/g, '')
+        .split(',')
+        .map((raw) => raw.replace(/^\s*type\s+/, '').split(/\s+as\s+/)[0].trim())
+        .filter(Boolean)
+      const map = facadeExportMap(scanRoot, targetFeature)
+      for (const name of names) {
+        const sourceSpec = map.get(name)
+        if (!sourceSpec) {
+          report(file, lineOf(code, match.index), 'G19', `跨域值导入 ${name}：解析不到对方门面再导出（${spec}）`)
+          continue
+        }
+        const layer = layerOfSpec(sourceSpec)
+        if (layer !== 'model') {
+          report(file, lineOf(code, match.index), 'G19', `跨域值导入 ${name} 落在对方 ${layer ?? '门面'} 层（${sourceSpec}）；门面边只放行 model 纯值/纯类型`)
+        }
+      }
+    }
+  }
+
+  // G21 端口类型纯洁：ports.ts 的 import 必须是本域相对路径（`./` / `../` 且不出本域）。
+  if (PORT_FILE_RE.test(rel)) {
+    for (const match of code.matchAll(IMPORT_RE)) {
+      const spec = match[1]
+      if (spec.startsWith('@/')) {
+        report(file, lineOf(code, match.index), 'G21', `端口文件引入别域/服务/后端类型：${spec}（端口只收本域自有类型）`)
+        continue
+      }
+      if (!spec.startsWith('.')) {
+        report(file, lineOf(code, match.index), 'G21', `端口文件引入第三方包：${spec}（端口只收本域自有类型）`)
+        continue
+      }
+      const resolved = resolve(dirname(file), spec)
+      const relRes = relative(scanRoot, resolved).split(sep).join('/')
+      if (!relRes.startsWith(`features/${featureName}/`)) {
+        report(file, lineOf(code, match.index), 'G21', `端口类型逃逸本域：${spec}`)
+      }
+    }
+  }
+
+  // G25 适配器落点：hooks/ui/model/messages 禁直连 services；api 仅 services/api 线合同。
+  if (inFeature && !isTest && submodule) {
+    for (const match of code.matchAll(IMPORT_RE)) {
+      const spec = match[1]
+      if (!spec.startsWith('@/services')) continue
+      if (submodule === 'api') {
+        if (!spec.startsWith('@/services/api/')) {
+          report(file, lineOf(code, match.index), 'G25', `api 层引入非线合同 services：${spec}（api 只允许 @/services/api/* 适配器）`)
+        }
+      } else {
+        report(file, lineOf(code, match.index), 'G25', `${submodule} 层直连 services：${spec}（适配器只落 app/ 与 services/api 线合同）`)
+      }
+    }
+  }
+
+  // G28 foundation 不反向依赖（§7.13）：基础包不得引用 features/capabilities/app/shared/services。
+  if (rel.startsWith('foundation/') && !isTest) {
+    for (const match of code.matchAll(IMPORT_RE)) {
+      const spec = match[1]
+      if (FOUNDATION_FORBIDDEN_PREFIX.some((re) => re.test(spec))) {
+        report(file, lineOf(code, match.index), 'G28', `foundation 反向依赖 ${spec}：基础包只允许内部相对 / @/foundation/* 与第三方纯包`)
+      }
+    }
+  }
+
+  // G29 capabilities 方向 + 包间禁互引实现（§7.13）。
+  if (rel.startsWith('capabilities/') && !isTest) {
+    const ownCap = rel.match(/^capabilities\/([^/]+)/)?.[1]
+    for (const match of code.matchAll(IMPORT_RE)) {
+      const spec = match[1]
+      if (CAPABILITY_FORBIDDEN_PREFIX.some((re) => re.test(spec))) {
+        report(file, lineOf(code, match.index), 'G29', `capability 包引入业务/装配/服务/共享包：${spec}（能力包不夹带业务域语义）`)
+        continue
+      }
+      const cross = spec.match(/^@\/capabilities\/([^/]+)/)
+      if (cross && ownCap && cross[1] !== ownCap) {
+        // 跨包 import type 放行（合同形状复用）；值导入实现即红，协作经 app/ 装配注入。
+        if (!/^import\s+type\b/.test(match[0])) {
+          report(file, lineOf(code, match.index), 'G29', `跨能力包实现引用 ${spec}：能力包间不互引实现，协作经 app/ 装配注入`)
+        }
+      }
+    }
+  }
+
+  // G30 capabilities 禁 JSX / 组件 / 状态仓（§7.13）。
+  if (rel.startsWith('capabilities/') && !isTest) {
+    if (rel.endsWith('.tsx')) {
+      report(file, 0, 'G30', 'capability 包不得含 .tsx 文件：能力包无视图职责，组件归 features/ui 与 app/')
+    }
+    for (const match of code.matchAll(IMPORT_RE)) {
+      const spec = match[1]
+      if (spec === 'react' || spec.startsWith('react-')) {
+        report(file, lineOf(code, match.index), 'G30', `capability 包引入 React：${spec}（能力包无组件 / 状态仓职责）`)
+      }
+    }
+    if (rendersJsx(rel, code)) {
+      report(file, 0, 'G30', 'capability 包出现 JSX 语法；视图归 features/ui 与 app/')
+    }
+    const storeLine = findLine(code, /\b(?:createStore|create)\s*(?:<[^>]*>)?\s*\(/)
+    if (storeLine !== -1) {
+      report(file, storeLine, 'G30', 'capability 包出现状态仓创建；真源归 features/model，能力包只做合同与翻译')
+    }
+  }
+
+  // G31 feature 不直连能力包实现（§7.13）：仅 import type 引用合同/端口类型放行。
+  if (inFeature && !isTest) {
+    for (const match of code.matchAll(VALUE_IMPORT_RE)) {
+      const spec = match[2]
+      let capSpec = null
+      if (spec.startsWith('@/capabilities/')) {
+        capSpec = spec
+      } else if (spec.startsWith('.')) {
+        const resolved = resolve(dirname(file), spec)
+        const relRes = relative(scanRoot, resolved).split(sep).join('/')
+        if (relRes.startsWith('capabilities/')) capSpec = relRes
+      }
+      if (capSpec) {
+        report(file, lineOf(code, match.index), 'G31', `feature 直连能力包实现 ${capSpec}：只允许 import type 引用合同/端口类型，实现经 app/ 装配注入`)
+      }
+    }
+  }
+
+  // G32 浏览器 / 设备 API 落点：未登记 roster 的生产文件命中即红（测试文件跳过）。
+  if (!isTest && /^(features|shared|capabilities|foundation)\//.test(rel) && !DEVICE_API_ROSTER.has(rel)) {
+    for (const [pattern, label] of DEVICE_API_PATTERNS) {
+      const line = findLine(code, pattern)
+      if (line !== -1) {
+        report(file, line, 'G32', `浏览器/设备 API 落点越界：${label}；只允许落 foundation/device 唯一适配器或已登记的单域私有观测名册`)
+      }
+    }
+  }
+
+  // G20 端口文件落点（advisory）：端口声明出现在 model/ports.ts 之外。
+  if (inFeature && !isTest) {
+    const portLayer = rel.match(PORT_LAYER_RE)?.[1]
+    if (portLayer && portLayer !== 'model') {
+      observe(file, 1, 'G20', `端口声明落在 ${portLayer}/ports.ts，约定落点是 model/ports.ts（评审归位）`)
+    }
+  }
+
+  // G22a / G22b / G24 / G24b 端口签名观测（advisory，不判红）。
+  if (PORT_FILE_RE.test(rel)) {
+    for (const iface of parseInterfaces(code)) {
+      const ifaceMethods = extractMethods(iface.body)
+      const hasRegularMethods = ifaceMethods.some((m) => !CROSS_AXIS_RE.test(m.name))
+      for (const method of ifaceMethods) {
+        const line = iface.startLine + method.line
+        if (CROSS_AXIS_RE.test(method.name) && hasRegularMethods) {
+          observe(
+            file,
+            line,
+            'G22b',
+            `端口 ${iface.name}.${method.name} 与其它轴方法同接口（命中跨轴动作词），评审是否应拆到独立导航/引用端口或 app 注入回调`,
+          )
+        }
+        const writeVerb = WRITE_VERB_RE.test(method.name)
+        if (isPromiseBoolean(method.returnType) || (isPromiseNullUnion(method.returnType) && writeVerb)) {
+          observe(
+            file,
+            line,
+            'G24',
+            `写操作 ${iface.name}.${method.name} 返回含糊类型 ${method.returnType}；应返回判别联合 / 分类错误类型`,
+          )
+        } else if (isPromiseNullUnion(method.returnType) && !writeVerb) {
+          observe(
+            file,
+            line,
+            'G24b',
+            `读方法 ${iface.name}.${method.name} 返回 ${method.returnType}；评审区分实体缺失与请求失败`,
+          )
+        }
+      }
+      const availIndex = iface.body.split(/\r?\n/).findIndex((l) => /^\s*available\s*:\s*boolean\b/.test(l))
+      if (availIndex !== -1) {
+        observe(file, iface.startLine + 1 + availIndex, 'G22a', `端口 ${iface.name} 整域 available: boolean；可用性应按能力轴表达`)
+      }
+    }
+  }
+
+  // G23 / G26 / G27 feature 内路由耦合与名册外 IO 观测（跳过测试文件）。
+  if (inFeature && !isTest) {
+    for (const match of code.matchAll(IMPORT_RE)) {
+      if (match[1] === 'react-router-dom' || match[1] === 'react-router') {
+        observe(file, lineOf(code, match.index), 'G23', `feature 引入路由库 ${match[1]}；导航归 app/ 装配层，经注入回调消费`)
+      }
+    }
+    for (const [pattern, label] of ROUTE_SYMBOL_PATTERNS) {
+      const line = findLine(code, pattern)
+      if (line !== -1) observe(file, line, 'G23', `feature 直读路由耦合 ${label}`)
+    }
+    for (const [pattern, label] of IO_OBSERVE_PATTERNS) {
+      const line = findLine(code, pattern)
+      if (line !== -1) {
+        observe(file, line, 'G26', `名册外 IO：${label}（待非 canvas 同源原语改走 foundation/device、canvas owner 清理（FE712-11）后随 G32 升硬判）`)
+      }
+    }
+    const themeLine = findLine(code, THEME_READ_PATTERN)
+    if (themeLine !== -1) observe(file, themeLine, 'G27', '直读主题态 class；应经 theme-provider 订阅（待 canvas owner 清理（FE712-11）后升硬判）')
+  }
+
+  // G16 单一职责：按"对"判职能混用，不按行数判（AGENTS.md §7.10）
+  if (!isTest && !isMessages) {
+    const layer = layerOf(rel)
+    const hasJsx = rendersJsx(rel, code)
+
+    if (hasJsx) {
+      for (const group of JSX_FORBIDDEN) {
+        if (group.require && !group.require.every((pattern) => pattern.test(code))) continue
+        for (const [pattern, label] of group.patterns) {
+          const line = findLine(code, pattern)
+          if (line !== -1) {
+            report(file, line, 'G16', `${group.label}（${label}）：${group.hint}`)
+            break
+          }
+        }
+      }
+    }
+
+    // 一层一文件：messages 只放文案；hooks 不得反向 import ui；ui 不得直取 model 写函数。
+    if (layer === 'messages') {
+      for (const match of code.matchAll(IMPORT_RE)) {
+        const spec = match[1]
+        if (!/(?:^|\/)messages(?:\/|$)/.test(spec)) {
+          report(file, lineOf(code, match.index), 'G16', `messages 层引入非文案模块：${spec}`)
+        }
+      }
+    }
+    if (layer === 'hooks') {
+      for (const match of code.matchAll(IMPORT_RE)) {
+        const spec = match[1]
+        if (/(?:^|\/)ui(?:\/|$)/.test(spec)) {
+          report(file, lineOf(code, match.index), 'G16', `hooks 反向 import ui：${spec}`)
+        }
+      }
+    }
+    if (layer === 'ui') {
+      for (const match of code.matchAll(NAMED_IMPORT_RE)) {
+        if (!MODEL_LAYER_SPEC.test(match[2])) continue
+        for (const raw of match[1].split(',')) {
+          const name = raw.replace(/^\s*type\s+/, '').split(/\s+as\s+/)[0].trim()
+          if (!name) continue
+          // 读投影 selector 是约定放行项；其余按“导出函数体是否写状态”判，解析不到再退回写动词前缀兜底。
+          if (/^select[A-Z]/.test(name)) continue
+          const mutates = modelExportMutates(scanRoot, file, match[2], name)
+          const isWrite = mutates === null ? MODEL_WRITE_FN.test(name) : mutates
+          if (isWrite) {
+            report(
+              file,
+              lineOf(code, match.index),
+              'G16',
+              `ui 直接取 model 写函数 ${name}（读投影 selector 可以，写要走 hook）`,
+            )
+          }
+        }
+      }
+    }
+
+    // api/ 只做线格式适配：值 import 业务 model/规则即红（type-only 放行，§2.1 按依赖方向判）。
+    // 相对 `../model/` 是本 feature 的 wire↔model 适配契约（http-transport.ts），不算业务规则。
+    if (layer === 'api') {
+      for (const match of code.matchAll(VALUE_IMPORT_RE)) {
+        if (!MODEL_ALIAS_SPEC.test(match[2]) || !hasValueBinding(match[1])) continue
+        report(
+          file,
+          lineOf(code, match.index),
+          'G16',
+          `api 层夹带业务规则：值 import ${match[2]}（api 只做线格式适配，业务规则归 model/规则层）`,
+        )
+        break
+      }
+    }
+
+    // 页面装配只做装配：路由 / Provider / 布局槽位。删掉 reason 计数（§2.1 不按数字判），
+    // 保留"校验/取数"结构项，补"import features 内部路径"职能混用判据（门面放行）。
+    if (isPageAssembly(rel)) {
+      const schemaLine = findLine(code, /\bz\.(?:object|array|union)\s*\(/)
+      const persistLine = findLine(code, /\b(?:fetch|localforage|localStorage)\b/)
+      let line = schemaLine !== -1 ? schemaLine : persistLine
+      let cause = schemaLine !== -1 ? 'zod 校验' : persistLine !== -1 ? '取数/持久化' : ''
+      if (line === -1) {
+        for (const match of code.matchAll(IMPORT_RE)) {
+          if (!FEATURE_DEEP_SPEC.test(match[1])) continue
+          line = lineOf(code, match.index)
+          cause = `import features 内部路径 ${match[1]}`
+          break
+        }
+      }
+      if (line !== -1) {
+        report(file, line, 'G16', `页面装配文件夹带业务规则（${cause}）：只经门面 @/features/<x> 装配，校验/取数归 services 与 hooks`)
+      }
+    }
+
+    // 多个取数入口：§2.1 的"第二个同类项"只作信号，不作硬门 —— 降级为观测警告。
+    // 结构判据：同文件出现两个不同来源模块的取数 hook import（= 两条取数职责混写）。
+    const hookSources = new Set()
+    for (const match of code.matchAll(VALUE_IMPORT_RE)) {
+      if (DATA_HOOK_RE.test(match[1])) hookSources.add(match[2])
+    }
+    if (hookSources.size >= 2) {
+      warnings.push(
+        `${rel}:0 ${hookSources.size} 个来源模块导入取数 hook，通常意味着两条取数职责混写（${[...hookSources].join('、')}），评审确认是否拆成独立文件/hook；仅观测不判红`,
+      )
+    }
+
+    // declaration-mirror：字段声明清单唯一来源是后端生成物，本文件只许适配。
+    // 判据两条：必须 import ./generated/node-declarations.json；文件内不得出现 `path: '<字面量>'`
+    // （出现即说明又手写了一份 key↔path 清单）。夹具见 scripts/fixtures/violations/src/features/alpha/model/field-declarations.ts。
+    if (/(?:^|\/)features\/[^/]+\/model\/field-declarations\.ts$/.test(rel)) {
+      if (!/from\s+['"]\.\/generated\/node-declarations\.json['"]/.test(code)) {
+        report(
+          file,
+          0,
+          'declaration-mirror',
+          '字段声明必须 import ./generated/node-declarations.json（清单来自 modules/canvas/node，禁止手写第二份）',
+        )
+      }
+      const literalPath = findLine(code, /path:\s*['"]/)
+      if (literalPath !== -1) {
+        report(
+          file,
+          literalPath,
+          'declaration-mirror',
+          "出现 path: '<字面量>' 说明又手写了字段清单；改成后端声明 + 重生成生成物",
+        )
+      }
+    }
+
+    // declaration-mirror（控件/标签侧）：面板"用什么控件、显示什么"也必须来自声明。
+    // 判据一：出现 `canvas.nodePanel.field.*` 这类 key→文案映射表（= 第二份字段清单）；
+    // 判据二：出现 `field.key === '<声明字段名>'` 这类按字段名分派（控件/分区应由 control / domain 决定）。
+    // 夹具见 scripts/fixtures/violations/src/features/beta/{model,ui}/。
+    if (/(?:^|\/)features\/[^/]+\/(?:model|ui)\//.test(rel)) {
+      const mirroredLabel = findLine(code, /canvas\.nodePanel\.field\./)
+      if (mirroredLabel !== -1) {
+        report(
+          file,
+          mirroredLabel,
+          'declaration-mirror',
+          '字段标签必须走约定 canvas.field.<key>（i18n:gen 对照声明校验）；禁 key→文案映射表',
+        )
+      }
+      const dispatched = findDeclaredKeyComparison(code, DECLARED_FIELD_KEYS)
+      if (dispatched !== -1) {
+        report(
+          file,
+          dispatched,
+          'declaration-mirror',
+          '按声明字段名字面量分派（控件/分区必须从声明的 control / domain 派生，不许前端二次判断字段名）',
+        )
+      }
+    }
+
+    // 疑似第二套规则表：只警告不判红（§2.1 显式举例 + 性质解释）。
+    // `>= 3` 是触发评审的观测阈值，不是判红线：出现第二张常量表通常意味着第二套规则，
+    // 评审确认是否为同一张表的分区（有可能只是几条几何常数）。
+    const tableExports = countOf(code, /export\s+const\s+[A-Z][A-Z0-9_]*\s*(?::[^=]+)?=\s*[[{]/g)
+    if (tableExports >= 3) {
+      warnings.push(
+        `${rel}:0 观测到 ${tableExports} 张常量表（评审阈值 3，非判红线）：出现第二张常量表通常意味着第二套规则（工具/快捷键/默认值），评审确认是否为同一张表的分区`,
+      )
+    }
+  }
+
+  // G16 规模：只记账，循环结束后统一出报告（不判红）
+  fileSizes.push({ file, rel, lines: rawLines.length, bytes: Buffer.byteLength(source, 'utf8') })
+}
+
+// G8 域根禁目录
+const featuresRoot = join(scanRoot, 'features')
+if (existsSync(featuresRoot)) {
+  const forbidden = new Set(['domain', 'application', 'adapters', 'ports', 'shared', 'common', 'pkg', 'utils'])
+  for (const feature of readdirSync(featuresRoot)) {
+    const dir = join(featuresRoot, feature)
+    if (!statSync(dir).isDirectory()) continue
+    for (const entry of readdirSync(dir)) {
+      if (forbidden.has(entry) && statSync(join(dir, entry)).isDirectory()) {
+        report(join(dir, entry), 0, 'G8', `forbidden domain-root directory: ${entry}`)
+      }
+    }
+  }
+}
+
+function lineOf(text, index) {
+  if (index === undefined) return 0
+  return text.slice(0, index).split('\n').length
+}
+
+function findLine(text, pattern) {
+  const lines = text.split(/\r?\n/)
+  for (let index = 0; index < lines.length; index += 1) {
+    if (pattern.test(lines[index])) return index + 1
+  }
+  return -1
+}
+
+/* ---------- G16 规模体检（纯报告：不设闸门，>400 行点名解释） ---------- */
+
+// styles.css 不在 .ts/.tsx 遍历里，单独记账，保证报告能看见设计系统的体积走势。
+if (existsSync(stylesFile)) {
+  const source = readFileSync(stylesFile, 'utf8')
+  fileSizes.push({
+    file: stylesFile,
+    rel: relative(webRoot, stylesFile).split(sep).join('/'),
+    lines: source.split(/\r?\n/).length,
+    bytes: Buffer.byteLength(source, 'utf8'),
+  })
+}
+
+/** 行数只是体温计：超过 400 行的地方在评审里被点名"它承担了几条不变量"。 */
+const SIZE_REVIEW_LINES = 400
+const oversized = fileSizes.filter((entry) => entry.lines > SIZE_REVIEW_LINES)
+
+function printSizeLeaderboard() {
+  const top = [...fileSizes].sort((a, b) => b.bytes - a.bytes).slice(0, 10)
+  console.log('[guard] top-10 最大文件（体检报告，不设闸）：')
+  for (const entry of top) {
+    const kb = (entry.bytes / 1024).toFixed(1)
+    console.log(`  ${String(entry.lines).padStart(5)} 行  ${String(kb).padStart(6)}KB  ${entry.rel}`)
+  }
+  if (oversized.length > 0) {
+    console.log(`[guard] ${oversized.length} 个文件超过 ${SIZE_REVIEW_LINES} 行，评审需解释它承担了几条不变量：`)
+    for (const entry of oversized) {
+      console.log(`  - ${entry.rel}（${entry.lines} 行）`)
+    }
+  }
+}
+
+printSizeLeaderboard()
+
+if (warnings.length > 0) {
+  console.log(`[guard] ${warnings.length} 条警告（不失败，但 PR 需解释）：`)
+  for (const item of warnings) console.log(`  - ${item}`)
+}
+
+if (observations.length > 0) {
+  console.log(`[guard:observe] ${observations.length} 条观测（advisory，不判红、不阻塞退出）：`)
+  for (const item of observations) {
+    console.log(`  - [${item.rule}] ${item.file}:${item.line} ${item.message}`)
+  }
+}
+
+if (violations.length === 0) {
+  console.log(`[guard] 通过（${files.length} 文件）。`)
+  process.exit(0)
+}
+
+console.error(`[guard] ${violations.length} 处违规：`)
+for (const item of violations) {
+  console.error(` - ${item.rule} ${item.file}:${item.line} ${item.message}`)
+}
+process.exit(1)

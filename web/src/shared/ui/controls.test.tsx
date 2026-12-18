@@ -1,0 +1,180 @@
+import { describe, expect, test } from 'bun:test'
+import { Window } from 'happy-dom'
+import type { ReactNode } from 'react'
+
+/**
+ * W1 通用控件域的外观契约：断言渲染出的语义 token 类名与关键交互。
+ * 不测具体色值（色值由 W3 的 styles.css token 真源负责），只测组件接线没用裸色/调色板旁路。
+ */
+
+const win = new Window({ url: 'http://localhost/' })
+const scope = globalThis as unknown as Record<string, unknown>
+scope.window = win
+scope.document = win.document
+scope.navigator = win.navigator
+scope.HTMLElement = win.HTMLElement
+scope.Element = win.Element
+scope.Node = win.Node
+scope.MouseEvent = win.MouseEvent
+scope.HTMLFormElement = win.HTMLFormElement
+scope.IS_REACT_ACT_ENVIRONMENT = true
+
+async function render(node: ReactNode) {
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const host = win.document.createElement('div')
+  win.document.body.appendChild(host)
+  const container = host as unknown as HTMLDivElement
+  const root = createRoot(container)
+  await act(async () => {
+    root.render(node)
+  })
+  return {
+    container,
+    query: (selector: string) => container.querySelector(selector),
+    click: async (selector: string) => {
+      const el = container.querySelector(selector)
+      await act(async () => {
+        ;(el as HTMLElement).dispatchEvent(
+          new win.MouseEvent('click', { bubbles: true }) as unknown as Event,
+        )
+      })
+    },
+    cleanup: async () => {
+      await act(async () => root.unmount())
+      host.remove()
+    },
+  }
+}
+
+describe('Button 外观档', () => {
+  test('default/outline/ghost/danger 各自命中老项目语义色类，尺寸用 root 高度档', async () => {
+    const { Button } = await import('./button')
+    const { createElement } = await import('react')
+    const view = await render(
+      createElement('div', null, [
+        createElement(Button, { key: 'd', variant: 'default' }, 'd'),
+        createElement(Button, { key: 'o', variant: 'outline' }, 'o'),
+        createElement(Button, { key: 'g', variant: 'ghost' }, 'g'),
+        createElement(Button, { key: 'x', variant: 'danger', size: 'lg' }, 'x'),
+      ]),
+    )
+    const buttons = view.container.querySelectorAll('button')
+    expect(buttons.length).toBe(4)
+    expect(buttons[0]?.className).toContain('bg-accent')
+    expect(buttons[0]?.className).toContain('active:bg-accent-active')
+    expect(buttons[1]?.className).toContain('hover:bg-line-subtle')
+    expect(buttons[2]?.className).toContain('text-muted')
+    expect(buttons[3]?.className).toContain('bg-danger-hover')
+    expect(buttons[3]?.className).toContain('h-[42px]')
+    for (const button of buttons) {
+      expect(button.className).not.toContain('disabled:opacity-[0.42]')
+      expect(button.className).toContain('disabled:text-muted')
+      expect(button.className).toContain('ease-out-soft')
+    }
+    await view.cleanup()
+  })
+})
+
+describe('Input / Textarea / InputNumber 输入族', () => {
+  test('透明前景叠加 + border transparent + focus 无光圈', async () => {
+    const { Input } = await import('./input')
+    const { Textarea } = await import('./textarea')
+    const { createElement } = await import('react')
+    const view = await render(
+      createElement('div', null, [
+        createElement(Input, { key: 'i', placeholder: 'p' }),
+        createElement(Textarea, { key: 't', placeholder: 'p' }),
+      ]),
+    )
+    for (const el of view.container.querySelectorAll('input, textarea')) {
+      expect(el.className).toContain('bg-control-surface')
+      expect(el.className).toContain('border-transparent')
+      expect(el.className).toContain('focus:shadow-none')
+      expect(el.className).toContain('focus-visible:outline-none!')
+      expect(el.className).toContain('placeholder:text-faint')
+    }
+    await view.cleanup()
+  })
+
+  test('InputNumber 步进受 step/min/max 约束并回调数字', async () => {
+    const { InputNumber } = await import('./input-number')
+    const { createElement } = await import('react')
+    const seen: Array<number | null> = []
+    const view = await render(
+      createElement(InputNumber, {
+        defaultValue: 1,
+        step: 2,
+        max: 3,
+        onChange: (next: number | null) => seen.push(next),
+      }),
+    )
+    const input = view.container.querySelector('input')
+    expect(input?.value).toBe('1')
+    const up = view.container.querySelectorAll('button')[0]
+    expect(up?.className).toContain('hover:bg-line-subtle')
+    await view.click('button[aria-label="increase"]')
+    expect(seen).toEqual([3])
+    expect(input?.value).toBe('3')
+    await view.cleanup()
+  })
+})
+
+describe('Switch / Segmented / Tag', () => {
+  test('Switch 开关态各自命中轨色 token，受控回调沿用 Radix 语义', async () => {
+    const { Switch } = await import('./switch')
+    const { createElement } = await import('react')
+    const seen: boolean[] = []
+    const view = await render(
+      createElement(Switch, { checked: false, onCheckedChange: (next: boolean) => seen.push(next) }),
+    )
+    const root = view.container.querySelector('[role="switch"]')
+    expect(root?.getAttribute('data-state')).toBe('unchecked')
+    expect(root?.className).toContain('data-[state=unchecked]:bg-switch-off')
+    expect(root?.className).toContain('data-[state=checked]:bg-switch-on')
+    await view.click('[role="switch"]')
+    expect(seen).toEqual([true])
+    await view.cleanup()
+  })
+
+  test('Segmented 用 aria-pressed 表达选中，点击只回调一次', async () => {
+    const { Segmented } = await import('./segmented')
+    const { createElement } = await import('react')
+    const seen: string[] = []
+    const view = await render(
+      createElement(Segmented, {
+        options: [
+          { value: 'a', label: 'A' },
+          { value: 'b', label: 'B' },
+        ],
+        defaultValue: 'a',
+        onValueChange: (next: string) => seen.push(next),
+      }),
+    )
+    const items = view.container.querySelectorAll('[role="group"] button')
+    expect(items.length).toBe(2)
+    expect(items[0]?.getAttribute('aria-pressed')).toBe('true')
+    expect(items[0]?.className).toContain('data-[selected=true]:bg-control-selected-bg')
+    await view.click('[role="group"] button:nth-child(2)')
+    expect(seen).toEqual(['b'])
+    await view.cleanup()
+  })
+
+  test('Tag 预设/筛选两套外观，tone 走现有 soft token', async () => {
+    const { Tag } = await import('./tag')
+    const { createElement } = await import('react')
+    const view = await render(
+      createElement('div', null, [
+        createElement(Tag, { key: 'd' }, 'default'),
+        createElement(Tag, { key: 'f', variant: 'filter', tone: 'success' }, 'filter'),
+      ]),
+    )
+    const tags = view.container.querySelectorAll('span.rounded-md')
+    expect(tags.length).toBeGreaterThanOrEqual(2)
+    expect(tags[0]?.className).toContain('border-tag')
+    expect(tags[0]?.className).toContain('bg-tag')
+    expect(tags[1]?.className).toContain('bg-success-soft')
+    expect(tags[1]?.className).toContain('text-body')
+    await view.cleanup()
+  })
+})

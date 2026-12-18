@@ -1,0 +1,214 @@
+import { describe, expect, test } from 'bun:test'
+import type { FetchLike } from '@/foundation/http'
+import { createIdentityAdapter, type IdentityAdapter } from './adapter'
+import type { IdentityError, IdentityErrorCode } from './contracts'
+
+interface Call {
+  input: string
+  init: RequestInit
+}
+
+function fakeFetch(handler: (input: string, init: RequestInit) => Response) {
+  const calls: Call[] = []
+  const fetchImpl = (async (input: string, init: RequestInit) => {
+    calls.push({ input, init })
+    return handler(input, init)
+  }) as unknown as FetchLike
+  return { fetchImpl, calls }
+}
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function makeAdapter(fetchImpl: FetchLike, baseUrl = ''): IdentityAdapter {
+  return createIdentityAdapter({ baseUrl, fetchImpl })
+}
+
+const SESSION = { user_id: 'u1', session_id: 's1', expires_at: '2026-12-17T00:00:00Z' }
+
+describe('capabilities/identity adapter', () => {
+  test('login 以 POST /identity/login 提交凭证，credentials include，解析会话回执', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, SESSION))
+    const adapter = makeAdapter(fetchImpl)
+
+    const session = await adapter.login({ login: 'alice', password: 'pw' })
+    expect(session).toEqual(SESSION)
+
+    const call = calls[0]
+    expect(call?.input).toBe('/identity/login')
+    expect(call?.init.method).toBe('POST')
+    expect(call?.init.credentials).toBe('include')
+    expect(call?.init.headers).toEqual({ 'Content-Type': 'application/json' })
+    expect(call?.init.body).toBe(JSON.stringify({ login: 'alice', password: 'pw' }))
+  })
+
+  test('register 映射 201 会话回执', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(201, SESSION))
+    const adapter = makeAdapter(fetchImpl)
+
+    const session = await adapter.register({
+      username: 'bob',
+      email: 'bob@example.com',
+      password: 'pw',
+      display_name: 'Bob',
+      email_code: '123456',
+      accepted_terms: true,
+    })
+    expect(session).toEqual(SESSION)
+    expect(calls[0]?.input).toBe('/identity/register')
+  })
+
+  test('logout 收到 204 即完成，不解析响应体', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => new Response(null, { status: 204 }))
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.logout()).resolves.toBeUndefined()
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.input).toBe('/identity/logout')
+  })
+
+  test('getProfile 解析 snake_case 资料投影', async () => {
+    const profile = {
+      user_id: 'u1',
+      username: 'alice',
+      email: 'alice@example.com',
+      email_verified: true,
+      display_name: 'Alice',
+      role: 'user',
+      status: 'active',
+      avatar_mode: 'preset',
+      avatar_preset: 'a1',
+      avatar_version: 3,
+      created_at: '2026-12-01T00:00:00Z',
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, profile))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.getProfile()
+    expect(got).toEqual(profile)
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.input).toBe('/identity/profile')
+  })
+
+  test('requestCode 返回 202 验证码挑战', async () => {
+    const challenge = {
+      id: 'c1',
+      target: 'alice@example.com',
+      channel: 'email',
+      purpose: 'verify_email',
+      expires_at: '2026-12-17T00:10:00Z',
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(202, challenge))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.requestCode({
+      target: 'alice@example.com',
+      channel: 'email',
+      purpose: 'verify_email',
+      current_password: '',
+    })
+    expect(got).toEqual(challenge)
+    expect(calls[0]?.input).toBe('/identity/codes')
+  })
+
+  test('OAuth begin / complete 对齐 wire 形状', async () => {
+    const authUrl = { url: 'https://provider/authorize', state: 'st', expires_at: '2026-12-17T00:10:00Z' }
+    const { fetchImpl, calls } = fakeFetch((input) =>
+      input.endsWith('/complete') ? jsonResponse(200, SESSION) : jsonResponse(200, authUrl),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const begin = await adapter.begin({ provider: 'linuxdo', next_path: '/', accepted_terms: true })
+    expect(begin).toEqual(authUrl)
+
+    const complete = await adapter.complete({ provider: 'linuxdo', code: 'code', state: 'st' })
+    expect(complete).toEqual(SESSION)
+    expect(calls[1]?.input).toBe('/identity/oauth/complete')
+  })
+
+  test('getAvatar 返回 PNG 字节；404 avatar_missing 分类为 avatar_missing', async () => {
+    const png = new Uint8Array([137, 80, 78, 71])
+    const ok = fakeFetch(() => new Response(png, { headers: { 'Content-Type': 'image/png' } }))
+    const okAdapter = makeAdapter(ok.fetchImpl)
+    const bytes = await okAdapter.getAvatar()
+    expect(new Uint8Array(bytes)).toEqual(png)
+
+    const missing = fakeFetch(() =>
+      jsonResponse(404, { code: 'identity.avatar_missing', message: 'no avatar stored' }),
+    )
+    const missingAdapter = makeAdapter(missing.fetchImpl)
+    await expect(missingAdapter.getAvatar()).rejects.toMatchObject({
+      kind: 'avatar_missing',
+      status: 404,
+      code: 'identity.avatar_missing',
+    } satisfies Partial<IdentityError>)
+  })
+
+  test('错误 code → 分类 kind 映射，保留 status 与原始 code', async () => {
+    const cases: Array<[number, string, IdentityErrorCode]> = [
+      [400, 'identity.invalid', 'invalid'],
+      [401, 'identity.unauthenticated', 'unauthenticated'],
+      [403, 'identity.denied', 'denied'],
+      [409, 'identity.conflict', 'conflict'],
+      [429, 'identity.rate_limited', 'rate_limited'],
+      [503, 'identity.unavailable', 'unavailable'],
+    ]
+    for (const [status, code, kind] of cases) {
+      const { fetchImpl } = fakeFetch(() => jsonResponse(status, { code, message: 'm' }))
+      const adapter = makeAdapter(fetchImpl)
+      await expect(adapter.login({ login: 'x', password: 'y' })).rejects.toMatchObject({
+        kind,
+        status,
+        code,
+      })
+    }
+  })
+
+  test('未知错误码归 unknown，原始 code 保留', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(500, { code: 'identity.error', message: 'boom' }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+    await expect(adapter.login({ login: 'x', password: 'y' })).rejects.toMatchObject({
+      kind: 'unknown',
+      status: 500,
+      code: 'identity.error',
+    })
+  })
+
+  test('AbortSignal 透传；baseUrl 拼接端点', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, SESSION))
+    const adapter = makeAdapter(fetchImpl, '/api')
+    const controller = new AbortController()
+
+    await adapter.login({ login: 'alice', password: 'pw' }, controller.signal)
+    expect(calls[0]?.input).toBe('/api/identity/login')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+  })
+
+  test('改密 / 改邮箱 / 验证邮箱 / 重置密码走对应端点并返回分类结果', async () => {
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input === '/identity/password') return jsonResponse(200, SESSION)
+      return new Response(null, { status: 204 })
+    })
+    const adapter = makeAdapter(fetchImpl)
+
+    const session = await adapter.changePassword({ current_password: 'old', new_password: 'new' })
+    expect(session).toEqual(SESSION)
+
+    await adapter.changeEmail({ email: 'new@example.com', code: '123', current_password: 'old' })
+    await adapter.verifyEmail({ code: '123' })
+    await adapter.resetPassword({ target: 'alice@example.com', code: '123', new_password: 'new' })
+
+    expect(calls.map((c) => c.input)).toEqual([
+      '/identity/password',
+      '/identity/email',
+      '/identity/email/verify',
+      '/identity/reset',
+    ])
+  })
+})

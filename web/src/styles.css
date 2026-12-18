@@ -1,0 +1,712 @@
+/* 只扫应用源码：避免 dist/、临时目录、浏览器 profile 被当成模板来源，
+   否则构建产物里凭空多出几 kB 无关类名（体积基线会漂）。 */
+@import 'tailwindcss' source('../src');
+
+/* 深色主题由 `html.dark` 决定（唯一开关），不跟随系统 `prefers-color-scheme`：
+   `system` 档在 theme-provider 里被解析成具体档位后落到同一个 class 上。 */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* =============================================================================
+   唯一设计系统 —— 全应用（canvas 与其他前端）共用这一份 token。
+   三层：① 常数（尺寸/字号/圆角/z 序/动效，与主题无关）
+        ② 语义色（`--bc-*`，light 在 `:root`，dark 在 `.dark`，两套同名同义）
+        ③ 画布语义（`--canvas-*`，同样两套；只描述画布本域，不是第二套主题）
+   纪律：组件里禁止出现色值字面量与 Tailwind 调色板类（zinc-500 这类），
+        一律走 `--bc-*` / `--canvas-*` 派生的工具类；守卫 G11–G13 拦截。
+   ============================================================================= */
+
+:root {
+  /* --- 字体（不引 webfont，全部走系统栈，避免首屏额外请求）--- */
+  --font-ui-stack:
+    'Inter Variable', 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    ui-sans-serif, system-ui, sans-serif;
+  --font-mono-stack:
+    'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
+
+  /* --- 间距：4px 栅格（与 Tailwind 默认 spacing 同源，组件直接用 p-4 / gap-2 等数值）--- */
+  --space-0: 0px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+
+  /* --- 字号：层级靠字号与颜色拉开，不靠加粗；字重只用 400/500/600 --- */
+  --fs-nano: 7px;
+  --fs-label: 11px;
+  --fs-caption: 12px;
+  --fs-ui: 13px;
+  --fs-body: 14px;
+  --fs-heading: 16px;
+  --fs-title: 22px;
+  --fs-display: 32px;
+  --lh-body: 1.65;
+  --lh-heading: 1.3;
+  --ls-title: -0.015em;
+  --ls-caps: 0.04em;
+
+  /* --- 圆角：4 徽章 / 8 按钮输入 / 12 卡片浮层 / 16 大容器弹窗 --- */
+  --r-xs: 4px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-2xl: 16px;
+  --r-full: 9999px;
+
+  /* --- z 序（画布与浮层唯一分层表）--- */
+  --z-node: 10;
+  --z-node-active: 20;
+  --z-toolbar: 30;
+  --z-node-toolbar: 50;
+  --z-panel: 60;
+  --z-panel-floating: 80;
+  --z-overlay: 100;
+  --z-modal: 110;
+  --z-toast: 500;
+
+  /* --- 动效：时长与缓动（motion 与 CSS 共用同一组数值）--- */
+  --motion-dur-instant: 100ms;
+  --motion-dur-fast: 150ms;
+  --motion-dur-base: 200ms;
+  --motion-dur-slow: 250ms;
+  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* --- 画布与外壳尺寸（与主题无关，不进 `.dark`）--- */
+  --canvas-topbar-h: 64px;
+  --canvas-topbar-offset: calc(var(--canvas-topbar-h) + var(--space-2));
+  --canvas-inset-x: 16px;
+  --canvas-inset-y: 16px;
+  --canvas-dock-popover-offset: 50px;
+  --canvas-rail-width: 56px;
+  --canvas-rail-inset: 8px;
+  --canvas-workspace-panel-width: 320px;
+  --canvas-workspace-panel-gap: 8px;
+  --canvas-dock-blur: 24px;
+  --canvas-dock-item: 32px;
+  --canvas-dock-item-labeled: 36px;
+  /* 网格间距：默认值在此，P2 的视口层按缩放档写覆盖（唯一写入点）。 */
+  --canvas-grid-size: 24px;
+
+  /* --- 节点尺寸（外观常量，不是主题）--- */
+  --node-radius: 12px;
+  --node-header-height: 24px;
+  --node-title-fs: 12px;
+  --node-badge-fs: 10px;
+  --node-type-strip-width: 3px;
+  --node-handle-hit: 28px;
+  --node-handle-offset: 14px;
+  /* D-DS-01：节点标题非选中态的降透明度（老项目 0.78），不再用 `opacity-75` 近似。 */
+  --node-title-opacity-dim: 0.78;
+
+  /* --- 面板 / 弹窗尺寸 --- */
+  --panel-radius: 16px;
+  --modal-radius: 12px;
+  --modal-width-compact: 480px;
+  --modal-width-standard: 640px;
+  --modal-width-wide: 920px;
+  --modal-overlay-opacity: 0.5;
+  /* D-DS-02：节点工具条高度（老项目 44px），供 `h-toolbar` / `--spacing-toolbar` 使用。 */
+  --toolbar-h: 44px;
+  /* 面板编辑区（老 composer prompt editor）：最小 160px，10 行 × 26px + 16 上下内边距 = 276px 封顶后滚动。 */
+  --composer-editor-min-h: 160px;
+  --composer-editor-max-h: 276px;
+
+  /* --- 通用控件尺寸 / 按钮常量（老 app-theme.ts:199-201 + button-tokens.css:8-10）---
+     控件高度随主题变化，故 light 写在 :root、dark 写在 .dark（同名，非 --bc-* 颜色 token，G11 不参与）。 */
+  --control-h: 36px;
+  --control-h-sm: 30px;
+  --control-h-lg: 42px;
+  --bc-menu-item-h: 36px;
+  --btn-icon-gap: 6px;
+  --btn-icon-stroke: 1.75;
+  /* 禁用按钮改用 control-surface-disabled 底 + fg-muted 字（对齐老项目 control-disabled-bg/fg，opacity:1），
+     不再保留整钮 0.42 压暗（会同时压灰底与字，导致灰底灰字看不清）。 */
+
+  /* --- 节点类型色带（主题无关，只在有底色的徽章上用）--- */
+  --node-tone-image: oklch(0.75 0.15 75);
+  --node-tone-video: oklch(0.65 0.22 350);
+  --node-tone-text: oklch(0.45 0.02 250);
+  --node-tone-audio: oklch(0.7 0.13 220);
+  --node-tone-script: oklch(0.6 0.18 300);
+  --node-tone-drawing: oklch(0.65 0.12 55);
+  --node-tone-frame: oklch(0.7 0.15 155);
+
+  /* ===== ② 语义色 · light ===== */
+  --bc-bg: #f7f7f8;
+  --bc-surface: #ffffff;
+  --bc-raised: #ffffff;
+  --bc-sunken: #f0f1f3;
+  --bc-glass: rgb(255 255 255 / 0.72);
+  --bc-glass-strong: rgb(255 255 255 / 0.94);
+  --bc-overlay: rgb(15 23 42 / 0.45);
+  --bc-fg: #111827;
+  --bc-fg-muted: #4b5563;
+  --bc-fg-faint: #767a82;
+  --bc-fg-inverse: #ffffff;
+  --bc-line: #e2e4e8;
+  --bc-line-subtle: rgb(15 23 42 / 0.06);
+  --bc-line-strong: #cbd5e1;
+  --bc-accent: #171717;
+  --bc-accent-hover: #2a2a2e;
+  --bc-accent-active: #404040;
+  --bc-accent-fg: #ffffff;
+  --bc-accent-soft: rgb(17 17 17 / 0.1);
+  --bc-success: #166534;
+  --bc-success-soft: rgb(21 128 61 / 0.12);
+  --bc-warning: #92400e;
+  --bc-warning-soft: rgb(180 83 9 / 0.14);
+  --bc-danger: #b91c1c;
+  --bc-danger-hover: #991b1b;
+  --bc-danger-active: #7f1d1d;
+  --bc-danger-soft: rgb(220 38 38 / 0.12);
+  --bc-info: #1d4ed8;
+  --bc-info-soft: rgb(37 99 235 / 0.12);
+  --bc-focus: rgb(17 17 17 / 0.55);
+  --bc-shadow-xs: 0 1px 2px rgb(20 20 32 / 0.06);
+  --bc-shadow-sm: 0 1px 2px rgb(20 20 32 / 0.06), 0 2px 8px rgb(20 20 32 / 0.04);
+  --bc-shadow-md: 0 1px 2px rgb(20 20 32 / 0.06), 0 4px 16px rgb(20 20 32 / 0.06);
+  --bc-shadow-lg: 0 1px 3px rgb(20 20 32 / 0.07), 0 8px 24px rgb(20 20 32 / 0.08);
+  --bc-shadow-xl: 0 2px 4px rgb(20 20 32 / 0.07), 0 16px 40px rgb(20 20 32 / 0.1);
+
+  /* ===== ②-b 通用控件语义色 · light（W1 复刻老 antd 控件外观）===== */
+  /* Switch（老 app-theme.ts:17-31 / globals.css:2914-2942） */
+  --bc-switch-on: #16a34a;
+  --bc-switch-on-hover: #15803d;
+  --bc-switch-off: #b8b8b8;
+  --bc-switch-off-hover: #9f9f9f;
+  --bc-switch-thumb-on: #ffffff;
+  --bc-switch-thumb-off: #ffffff;
+  /* Segmented / 选中态（老 app-theme.ts:133,359-369） */
+  --bc-control-selected-bg: rgb(17 17 17 / 0.09);
+  --bc-control-selected-hover: rgb(17 17 17 / 0.13);
+  --bc-control-selected-fg: #171717;
+  --bc-control-track: rgb(17 17 17 / 0.035);
+  /* Input / Select 透明叠加底色（老 unified-inputs.css:14-56；active 同时供 focus 态） */
+  --bc-control-surface: rgb(17 17 17 / 0.06);
+  --bc-control-surface-hover: rgb(17 17 17 / 0.1);
+  --bc-control-surface-active: rgb(17 17 17 / 0.12);
+  --bc-control-surface-disabled: rgb(17 17 17 / 0.04);
+  /* 浮层 / 面板（老 globals.css:9751-9802） */
+  --bc-elevated-bg: #ffffff;
+  /* Tag（老 globals.css:18397-18401：border fg 18% / bg fg 7% / fg fg 76%） */
+  --bc-tag-border: rgb(17 17 17 / 0.18);
+  --bc-tag-bg: rgb(17 17 17 / 0.07);
+  --bc-tag-fg: rgb(17 17 17 / 0.76);
+
+  /* ===== ③ 画布语义 · light ===== */
+  --canvas-bg: #f0f0f0;
+  --canvas-dot: rgb(0 0 0 / 0.8);
+  --canvas-grid-line: rgb(0 0 0 / 0.8);
+  --canvas-edge: #a3a3a3;
+  --canvas-edge-beam: #404040;
+  --canvas-selection-fill: rgb(17 17 17 / 0.1);
+  --canvas-selection-stroke: #111827;
+  --canvas-node-fill: #ffffff;
+  --canvas-node-stroke: #e2e4e8;
+  --canvas-node-active-stroke: #111827;
+  --canvas-node-label: #4b5563;
+  --canvas-node-text: #111827;
+  --canvas-node-muted: #6b7280;
+  --canvas-node-placeholder: #9ca3af;
+  --canvas-node-shadow: 0 6px 18px rgb(15 23 42 / 0.08);
+  --canvas-node-hover-shadow: 0 10px 24px rgb(15 23 42 / 0.12);
+  --canvas-panel-fill: rgb(255 255 255 / 0.94);
+  --canvas-panel-stroke: rgb(17 24 39 / 0.1);
+  --canvas-panel-shadow: 0 12px 30px rgb(15 23 42 / 0.16);
+  --canvas-toolbar-fill: rgb(255 255 255 / 0.94);
+  --canvas-toolbar-stroke: rgb(17 24 39 / 0.1);
+  --canvas-toolbar-item: #4b5563;
+  --canvas-toolbar-item-hover: rgb(17 24 39 / 0.06);
+  --canvas-toolbar-active-bg: rgb(17 24 39 / 0.1);
+  --canvas-toolbar-active-fg: #111827;
+  --canvas-frame-fill: rgb(17 24 39 / 0.025);
+  --canvas-frame-stroke: rgb(17 24 39 / 0.18);
+  --canvas-frame-active-stroke: #171717;
+}
+
+.dark {
+  /* ===== ② 语义色 · dark ===== */
+  --bc-bg: #0a0a0a;
+  --bc-surface: #141414;
+  --bc-raised: #1b1b1b;
+  --bc-sunken: #0f0f0f;
+  --bc-glass: rgb(20 20 20 / 0.72);
+  --bc-glass-strong: rgb(20 20 20 / 0.94);
+  --bc-overlay: rgb(0 0 0 / 0.6);
+  --bc-fg: #ededed;
+  --bc-fg-muted: #a3a3a3;
+  --bc-fg-faint: #8a8a8a;
+  --bc-fg-inverse: #131313;
+  --bc-line: rgb(255 255 255 / 0.12);
+  --bc-line-subtle: rgb(255 255 255 / 0.06);
+  --bc-line-strong: rgb(255 255 255 / 0.2);
+  --bc-accent: #f5f5f5;
+  --bc-accent-hover: #ffffff;
+  --bc-accent-active: #e5e5e5;
+  --bc-accent-fg: #131313;
+  --bc-accent-soft: rgb(255 255 255 / 0.11);
+  --bc-success: #34d399;
+  --bc-success-soft: rgb(52 211 153 / 0.16);
+  --bc-warning: #fbbf24;
+  --bc-warning-soft: rgb(251 191 36 / 0.16);
+  --bc-danger: #fb7185;
+  --bc-danger-hover: #fca5a5;
+  --bc-danger-active: #ef4444;
+  --bc-danger-soft: rgb(251 113 133 / 0.16);
+  --bc-info: #60a5fa;
+  --bc-info-soft: rgb(96 165 250 / 0.16);
+  --bc-focus: rgb(245 245 245 / 0.6);
+  --bc-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.32);
+  --bc-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.32), 0 2px 8px rgb(0 0 0 / 0.2);
+  --bc-shadow-md: 0 1px 2px rgb(0 0 0 / 0.34), 0 4px 16px rgb(0 0 0 / 0.26);
+  --bc-shadow-lg: 0 1px 3px rgb(0 0 0 / 0.36), 0 8px 24px rgb(0 0 0 / 0.32);
+  --bc-shadow-xl: 0 2px 4px rgb(0 0 0 / 0.38), 0 16px 40px rgb(0 0 0 / 0.4);
+
+  /* ===== ②-b 通用控件语义色 · dark（同名齐备，值对齐老皮肤 dark）===== */
+  /* Switch（老 app-theme.ts:56-70） */
+  --bc-switch-on: #22c55e;
+  --bc-switch-on-hover: #4ade80;
+  --bc-switch-off: #525252;
+  --bc-switch-off-hover: #686868;
+  --bc-switch-thumb-on: #071a0f;
+  --bc-switch-thumb-off: #f5f5f5;
+  /* Segmented / 选中态（老 app-theme.ts:359-369） */
+  --bc-control-selected-bg: rgb(255 255 255 / 0.12);
+  --bc-control-selected-hover: rgb(255 255 255 / 0.16);
+  --bc-control-selected-fg: #f5f5f5;
+  --bc-control-track: rgb(255 255 255 / 0.055);
+  /* Input / Select 透明叠加底色（老 unified-inputs.css:14-56） */
+  --bc-control-surface: rgb(255 255 255 / 0.055);
+  --bc-control-surface-hover: rgb(255 255 255 / 0.1);
+  --bc-control-surface-active: rgb(255 255 255 / 0.12);
+  --bc-control-surface-disabled: rgb(255 255 255 / 0.06);
+  /* 浮层 / 面板（老 globals.css:9751-9802） */
+  --bc-elevated-bg: rgb(31 31 32 / 1);
+  /* Tag（fg 18% / 7% / 76%） */
+  --bc-tag-border: rgb(255 255 255 / 0.18);
+  --bc-tag-bg: rgb(255 255 255 / 0.07);
+  --bc-tag-fg: rgb(255 255 255 / 0.76);
+
+  /* ===== ③ 画布语义 · dark ===== */
+  --canvas-bg: #000000;
+  --canvas-dot: rgb(255 255 255 / 0.32);
+  --canvas-grid-line: rgb(255 255 255 / 0.32);
+  --canvas-edge: #737373;
+  --canvas-edge-beam: #e5e5e5;
+  --canvas-selection-fill: rgb(255 255 255 / 0.12);
+  --canvas-selection-stroke: #f1f1f1;
+  --canvas-node-fill: #181818;
+  --canvas-node-stroke: rgb(255 255 255 / 0.12);
+  --canvas-node-active-stroke: #f1f1f1;
+  --canvas-node-label: #a3a3a3;
+  --canvas-node-text: #ededed;
+  --canvas-node-muted: #a3a3a3;
+  --canvas-node-placeholder: #737373;
+  --canvas-node-shadow: 0 8px 24px rgb(0 0 0 / 0.34);
+  --canvas-node-hover-shadow: 0 12px 30px rgb(0 0 0 / 0.46);
+  --canvas-panel-fill: rgb(20 20 20 / 0.94);
+  --canvas-panel-stroke: rgb(255 255 255 / 0.1);
+  --canvas-panel-shadow: 0 12px 30px rgb(0 0 0 / 0.6);
+  --canvas-toolbar-fill: rgb(20 20 20 / 0.94);
+  --canvas-toolbar-stroke: rgb(255 255 255 / 0.1);
+  --canvas-toolbar-item: #d4d4d4;
+  --canvas-toolbar-item-hover: rgb(255 255 255 / 0.07);
+  --canvas-toolbar-active-bg: rgb(255 255 255 / 0.1);
+  --canvas-toolbar-active-fg: #f5f6f8;
+  --canvas-frame-fill: rgb(255 255 255 / 0.025);
+  --canvas-frame-stroke: rgb(190 198 210 / 0.15);
+  --canvas-frame-active-stroke: #f5f5f5;
+
+  /* 外观常量与主题无关，这里显式重复一份：dark 下改样式时不必回翻 :root（D-DS-01 / D-DS-02）。 */
+  --node-title-opacity-dim: 0.78;
+  --toolbar-h: 44px;
+  /* 控件高度随主题变化（老 button-tokens.css:8-10），dark 档比 light 各矮 2px。 */
+  --control-h: 34px;
+  --control-h-sm: 28px;
+  --control-h-lg: 40px;
+}
+
+/* @theme inline：工具类直接引用运行时变量，主题切换只改变量值，不重算类名。
+   这里是 ②③ 的**派生投影**，不是第二份清单：值一律 `var(--bc-*)` / `var(--canvas-*)`。 */
+@theme inline {
+  --font-sans: var(--font-ui-stack);
+  --font-mono: var(--font-mono-stack);
+
+  --color-app: var(--bc-bg);
+  --color-surface: var(--bc-surface);
+  --color-raised: var(--bc-raised);
+  --color-sunken: var(--bc-sunken);
+  --color-glass: var(--bc-glass);
+  --color-glass-strong: var(--bc-glass-strong);
+  --color-overlay: var(--bc-overlay);
+
+  --color-fg: var(--bc-fg);
+  --color-muted: var(--bc-fg-muted);
+  --color-faint: var(--bc-fg-faint);
+  --color-inverse: var(--bc-fg-inverse);
+
+  --color-line: var(--bc-line);
+  --color-line-subtle: var(--bc-line-subtle);
+  --color-line-strong: var(--bc-line-strong);
+
+  --color-accent: var(--bc-accent);
+  --color-accent-hover: var(--bc-accent-hover);
+  --color-accent-active: var(--bc-accent-active);
+  --color-accent-fg: var(--bc-accent-fg);
+  --color-accent-soft: var(--bc-accent-soft);
+
+  --color-success: var(--bc-success);
+  --color-success-soft: var(--bc-success-soft);
+  --color-warning: var(--bc-warning);
+  --color-warning-soft: var(--bc-warning-soft);
+  --color-danger: var(--bc-danger);
+  --color-danger-hover: var(--bc-danger-hover);
+  --color-danger-active: var(--bc-danger-active);
+  --color-danger-soft: var(--bc-danger-soft);
+  --color-info: var(--bc-info);
+  --color-info-soft: var(--bc-info-soft);
+  --color-focus: var(--bc-focus);
+
+  /* 通用控件语义投影（W1 写 bg-switch-off / bg-control-selected 等语义类） */
+  --color-switch-on: var(--bc-switch-on);
+  --color-switch-on-hover: var(--bc-switch-on-hover);
+  --color-switch-off: var(--bc-switch-off);
+  --color-switch-off-hover: var(--bc-switch-off-hover);
+  --color-switch-thumb-on: var(--bc-switch-thumb-on);
+  --color-switch-thumb-off: var(--bc-switch-thumb-off);
+  --color-control-selected-bg: var(--bc-control-selected-bg);
+  --color-control-selected-hover: var(--bc-control-selected-hover);
+  --color-control-selected-fg: var(--bc-control-selected-fg);
+  --color-control-track: var(--bc-control-track);
+  --color-control-surface: var(--bc-control-surface);
+  --color-control-surface-hover: var(--bc-control-surface-hover);
+  --color-control-surface-active: var(--bc-control-surface-active);
+  --color-control-surface-disabled: var(--bc-control-surface-disabled);
+  --color-elevated: var(--bc-elevated-bg);
+  --color-tag-border: var(--bc-tag-border);
+  --color-tag-bg: var(--bc-tag-bg);
+  --color-tag-fg: var(--bc-tag-fg);
+
+  /* 画布语义投影：组件只在画布内用这几个 */
+  --color-canvas: var(--canvas-bg);
+  --color-canvas-dot: var(--canvas-dot);
+  --color-canvas-grid: var(--canvas-grid-line);
+  --color-canvas-edge: var(--canvas-edge);
+  --color-canvas-edge-beam: var(--canvas-edge-beam);
+  --color-node: var(--canvas-node-fill);
+  --color-node-stroke: var(--canvas-node-stroke);
+  --color-node-active: var(--canvas-node-active-stroke);
+  --color-node-text: var(--canvas-node-text);
+  --color-node-muted: var(--canvas-node-muted);
+  --color-node-placeholder: var(--canvas-node-placeholder);
+  --color-canvas-panel: var(--canvas-panel-fill);
+  --color-canvas-panel-stroke: var(--canvas-panel-stroke);
+  --color-canvas-toolbar: var(--canvas-toolbar-fill);
+
+  --radius-xs: var(--r-xs);
+  --radius-md: var(--r-md);
+  --radius-lg: var(--r-lg);
+  --radius-2xl: var(--r-2xl);
+  --radius-full: var(--r-full);
+
+  --text-label: var(--fs-label);
+  --text-label--line-height: 1.4;
+  --text-caption: var(--fs-caption);
+  --text-caption--line-height: 1.5;
+  --text-ui: var(--fs-ui);
+  --text-ui--line-height: 1.5;
+  --text-body: var(--fs-body);
+  --text-body--line-height: var(--lh-body);
+  --text-heading: var(--fs-heading);
+  --text-heading--line-height: var(--lh-heading);
+  --text-title: var(--fs-title);
+  --text-title--line-height: var(--lh-heading);
+  --text-display: var(--fs-display);
+  --text-display--line-height: 1.15;
+
+  --shadow-xs: var(--bc-shadow-xs);
+  --shadow-sm: var(--bc-shadow-sm);
+  --shadow-md: var(--bc-shadow-md);
+  --shadow-lg: var(--bc-shadow-lg);
+  --shadow-xl: var(--bc-shadow-xl);
+
+  --ease-out-soft: var(--motion-ease-out);
+  --ease-in-out-soft: var(--motion-ease-in-out);
+}
+
+/* 画布/外壳尺寸也进工具类：`h-topbar` / `w-rail` / `w-panel` 之类不写裸像素。 */
+@theme inline {
+  --spacing-topbar: var(--canvas-topbar-h);
+  --spacing-topbar-offset: var(--canvas-topbar-offset);
+  --spacing-rail: var(--canvas-rail-width);
+  --spacing-rail-inset: var(--canvas-rail-inset);
+  --spacing-workspace-panel: var(--canvas-workspace-panel-width);
+  --spacing-inset-x: var(--canvas-inset-x);
+  --spacing-inset-y: var(--canvas-inset-y);
+  --spacing-dock-item: var(--canvas-dock-item);
+  --spacing-dock-item-labeled: var(--canvas-dock-item-labeled);
+  --spacing-node-header: var(--node-header-height);
+  --spacing-toolbar: var(--toolbar-h);
+  /* 通用控件：h-control / h-control-sm / h-control-lg / h-menu-item / gap-icon */
+  --spacing-control: var(--control-h);
+  --spacing-control-sm: var(--control-h-sm);
+  --spacing-control-lg: var(--control-h-lg);
+  --spacing-menu-item: var(--bc-menu-item-h);
+  --spacing-icon-gap: var(--btn-icon-gap);
+}
+
+/* z 序与层级只从这里取；组件不写 z-[N] 这类裸值。 */
+@utility z-node {
+  z-index: var(--z-node);
+}
+@utility z-node-active {
+  z-index: var(--z-node-active);
+}
+@utility z-toolbar {
+  z-index: var(--z-toolbar);
+}
+@utility z-node-toolbar {
+  z-index: var(--z-node-toolbar);
+}
+@utility z-panel {
+  z-index: var(--z-panel);
+}
+@utility z-panel-floating {
+  z-index: var(--z-panel-floating);
+}
+@utility z-overlay {
+  z-index: var(--z-overlay);
+}
+@utility z-modal {
+  z-index: var(--z-modal);
+}
+
+/* 浮层材质：画布上的浮动面板 / dock 共用一套（模糊 + 半透明 + 1px 描边）。 */
+@utility surface-float {
+  background: var(--canvas-panel-fill);
+  border: 1px solid var(--canvas-panel-stroke);
+  box-shadow: var(--canvas-panel-shadow);
+  backdrop-filter: blur(var(--canvas-dock-blur)) saturate(140%);
+}
+
+@utility surface-glass {
+  background: var(--bc-glass);
+  border: 1px solid var(--bc-line);
+  backdrop-filter: blur(var(--canvas-dock-blur)) saturate(140%);
+}
+
+/* 画布网格：dots / lines / blank 三种模式共用一套绘制规则（间距由 P2 的视口层注入）。 */
+@utility canvas-grid-dots {
+  background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
+  background-size: var(--canvas-grid-size, 24px) var(--canvas-grid-size, 24px);
+}
+
+@utility canvas-grid-lines {
+  background-image:
+    linear-gradient(to right, var(--canvas-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--canvas-grid-line) 1px, transparent 1px);
+  background-size: var(--canvas-grid-size, 32px) var(--canvas-grid-size, 32px);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bc-bg);
+  color: var(--bc-fg);
+  font-family: var(--font-ui-stack);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--bc-focus);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--bc-accent-soft);
+  color: var(--bc-fg);
+}
+
+/* 滚动条跟随主题；不给单独的颜色表，直接复用语义变量。 */
+* {
+  scrollbar-color: var(--bc-line-strong) transparent;
+  scrollbar-width: thin;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---------- agent 对话面板动效（对齐老 agent-panel.css 的节奏与名字语义） ---------- */
+@keyframes agent-chat-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes agent-chat-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes agent-caret-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes agent-activity-breathe {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes agent-operation-sheen {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -30% 0;
+  }
+}
+
+@keyframes agent-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes agent-progress-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes agent-ring-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@utility animate-agent-rise {
+  animation: agent-chat-rise var(--motion-dur-base) var(--motion-ease-out) both;
+}
+
+@utility animate-agent-slide-in {
+  animation: agent-chat-slide-in var(--motion-dur-base) var(--motion-ease-out) both;
+}
+
+@utility animate-agent-panel-in {
+  animation: agent-panel-in var(--motion-dur-slow) var(--motion-ease-out) both;
+}
+
+@utility animate-agent-caret {
+  animation: agent-caret-blink calc(var(--motion-dur-base) * 5) steps(1, end) infinite;
+}
+
+@utility animate-agent-breathe {
+  animation: agent-activity-breathe 1.8s var(--motion-ease-in-out) infinite alternate;
+}
+
+@utility animate-agent-sheen {
+  background-image: linear-gradient(
+    90deg,
+    var(--bc-fg-muted) 0%,
+    var(--bc-fg) 50%,
+    var(--bc-fg-muted) 100%
+  );
+  background-size: 220% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: agent-operation-sheen 3.6s linear infinite;
+}
+
+@utility animate-agent-progress {
+  animation: agent-progress-breathe 1.4s var(--motion-ease-in-out) infinite;
+}
+
+@utility animate-agent-ring-spin {
+  animation: agent-ring-spin 1.4s linear infinite;
+}
+
+/* 消息操作条：hover / focus-within 显现，触屏常显（对齐老 agent-message-actions）。 */
+@utility agent-message-actions {
+  opacity: 0;
+  transition: opacity var(--motion-dur-fast) var(--motion-ease-out);
+}
+
+.group\/message:hover .agent-message-actions,
+.group\/message:focus-within .agent-message-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .agent-message-actions {
+    opacity: 1;
+  }
+}

@@ -1,0 +1,695 @@
+import type { AdminConfig, ConfigColumn, ConfigField } from '../types'
+
+/**
+ * 后台配置对象注册表（声明单一真源）。
+ *
+ * 每条声明：路由模板 / 所属组 / 文案 key / 页面形态 / 后端缺口 / 端口方法 / 字段 / 列 / 动作。
+ * 路由解析、侧栏导航、表单与列表渲染器全部从本表派生；老地址重定向不迁（侦察报告 §7）。
+ *
+ * 缺口标注对齐侦察报告 §6：
+ *  - capability：现有能力包（identity/audit/billing/policysettings/assets）可接；
+ *  - B-03：渠道 / 模型目录（provider/logicalmodel）缺；
+ *  - B-04：任务（task）缺，明细恢复不可用；
+ *  - B-05：技能 / 工具（skills/tools）缺；
+ *  - B-06：对应业务 module / 专属 capability 缺，先占位。
+ */
+
+// ── 列定义（跨配置复用）─────────────────────────────────────────────────────
+const COL_NAME: ConfigColumn = { key: 'name', labelKey: 'admin.column.name' }
+const COL_TITLE: ConfigColumn = { key: 'title', labelKey: 'admin.column.title' }
+const COL_STATUS: ConfigColumn = { key: 'status', labelKey: 'admin.column.status', toneKey: 'badge' }
+const COL_TIME: ConfigColumn = { key: 'time', labelKey: 'admin.column.time' }
+const COL_DESC: ConfigColumn = { key: 'description', labelKey: 'admin.column.description' }
+const COL_MODEL: ConfigColumn = { key: 'model', labelKey: 'admin.column.model' }
+const COL_USER: ConfigColumn = { key: 'user', labelKey: 'admin.column.user' }
+const COL_KIND: ConfigColumn = { key: 'kind', labelKey: 'admin.column.kind' }
+const COL_GROUP: ConfigColumn = { key: 'group', labelKey: 'admin.column.group' }
+const COL_RATE: ConfigColumn = { key: 'rate', labelKey: 'admin.column.rate' }
+const COL_CURRENCY: ConfigColumn = { key: 'currency', labelKey: 'admin.column.currency' }
+const COL_DEVICE: ConfigColumn = { key: 'device', labelKey: 'admin.column.device' }
+const COL_PROTOCOL: ConfigColumn = { key: 'protocol', labelKey: 'admin.column.protocol' }
+const COL_MODEL_SCOPE: ConfigColumn = { key: 'scope', labelKey: 'admin.column.scope' }
+const COL_ORDER: ConfigColumn = { key: 'order', labelKey: 'admin.column.order' }
+const COL_AMOUNT: ConfigColumn = { key: 'amount', labelKey: 'admin.column.amount' }
+const COL_CODE: ConfigColumn = { key: 'code', labelKey: 'admin.column.code' }
+const COL_SIZE: ConfigColumn = { key: 'size', labelKey: 'admin.column.size' }
+
+// ── 表单字段定义 ────────────────────────────────────────────────────────────
+
+const SKILL_EDIT_FIELDS: readonly ConfigField[] = [
+  { key: 'name', labelKey: 'admin.field.name', kind: 'text', required: true, placeholderKey: 'admin.field.name.placeholder' },
+  { key: 'summary', labelKey: 'admin.field.summary', kind: 'textarea', placeholderKey: 'admin.field.summary.placeholder' },
+  { key: 'category', labelKey: 'admin.field.category', kind: 'select', options: [] },
+  { key: 'instructions', labelKey: 'admin.field.instructions', kind: 'textarea', placeholderKey: 'admin.field.instructions.placeholder' },
+]
+
+const ECOMMERCE_AGENT_FIELDS: readonly ConfigField[] = [
+  { key: 'stageModel', labelKey: 'admin.field.stageModel', kind: 'select', options: [] },
+  { key: 'checklist', labelKey: 'admin.field.checklist', kind: 'textarea', placeholderKey: 'admin.field.checklist.placeholder' },
+]
+
+const APPEARANCE_FIELDS: readonly ConfigField[] = [
+  { key: 'brandName', labelKey: 'admin.field.brandName', kind: 'text', placeholderKey: 'admin.field.brandName.placeholder' },
+  { key: 'loginTitle', labelKey: 'admin.field.loginTitle', kind: 'text', placeholderKey: 'admin.field.loginTitle.placeholder' },
+  { key: 'loginVideo', labelKey: 'admin.field.loginVideo', kind: 'text', placeholderKey: 'admin.field.loginVideo.placeholder' },
+  { key: 'seo', labelKey: 'admin.field.seo', kind: 'textarea', placeholderKey: 'admin.field.seo.placeholder' },
+  { key: 'skinTheme', labelKey: 'admin.field.skinTheme', kind: 'select', options: [] },
+]
+
+const DRAWING_ENGINE_FIELDS: readonly ConfigField[] = [
+  { key: 'defaultModel', labelKey: 'admin.field.defaultModel', kind: 'select', options: [] },
+  { key: 'concurrency', labelKey: 'admin.field.concurrency', kind: 'number', min: 1, max: 64 },
+  { key: 'engineFlags', labelKey: 'admin.field.engineFlags', kind: 'json', placeholderKey: 'admin.field.engineFlags.placeholder' },
+]
+
+const RUNTIME_POLICY_FIELDS: readonly ConfigField[] = [
+  { key: 'maxConcurrent', labelKey: 'admin.field.maxConcurrent', kind: 'number', min: 1, max: 512 },
+  { key: 'rateLimit', labelKey: 'admin.field.rateLimit', kind: 'number', min: 0, max: 100000 },
+  { key: 'workerCount', labelKey: 'admin.field.workerCount', kind: 'number', min: 0, max: 128 },
+  { key: 'selfPolicy', labelKey: 'admin.field.selfPolicy', kind: 'switch' },
+]
+
+const FEATURES_FIELDS: readonly ConfigField[] = [
+  { key: 'shortDramaEnabled', labelKey: 'admin.field.shortDramaEnabled', kind: 'switch' },
+  { key: 'frontendModelsEnabled', labelKey: 'admin.field.frontendModelsEnabled', kind: 'switch' },
+  { key: 'ecommerceEnabled', labelKey: 'admin.field.ecommerceEnabled', kind: 'switch' },
+  { key: 'pluginCenterEnabled', labelKey: 'admin.field.pluginCenterEnabled', kind: 'switch' },
+]
+
+const AGENT_FIELDS: readonly ConfigField[] = [
+  { key: 'slotCount', labelKey: 'admin.field.slotCount', kind: 'number', min: 0, max: 64 },
+  { key: 'residentEnabled', labelKey: 'admin.field.residentEnabled', kind: 'switch' },
+  { key: 'canvasLimit', labelKey: 'admin.field.canvasLimit', kind: 'number', min: 1, max: 1000 },
+  { key: 'dynamicSubagents', labelKey: 'admin.field.dynamicSubagents', kind: 'switch' },
+  { key: 'webSearch', labelKey: 'admin.field.webSearch', kind: 'switch' },
+  { key: 'defaultSkills', labelKey: 'admin.field.defaultSkills', kind: 'text', placeholderKey: 'admin.field.defaultSkills.placeholder' },
+]
+
+const ACCESS_FIELDS: readonly ConfigField[] = [
+  { key: 'registrationEnabled', labelKey: 'admin.field.registrationEnabled', kind: 'switch' },
+  { key: 'linuxdoEnabled', labelKey: 'admin.field.linuxdoEnabled', kind: 'switch' },
+  { key: 'agreementText', labelKey: 'admin.field.agreementText', kind: 'textarea', placeholderKey: 'admin.field.agreementText.placeholder' },
+  { key: 'allowedDomains', labelKey: 'admin.field.allowedDomains', kind: 'text', placeholderKey: 'admin.field.allowedDomains.placeholder' },
+]
+
+const EMAIL_FIELDS: readonly ConfigField[] = [
+  { key: 'smtpHost', labelKey: 'admin.field.smtpHost', kind: 'text', placeholderKey: 'admin.field.smtpHost.placeholder' },
+  { key: 'smtpPort', labelKey: 'admin.field.smtpPort', kind: 'number', min: 1, max: 65535 },
+  { key: 'sender', labelKey: 'admin.field.sender', kind: 'text', placeholderKey: 'admin.field.sender.placeholder' },
+  { key: 'smtpUser', labelKey: 'admin.field.smtpUser', kind: 'text', placeholderKey: 'admin.field.smtpUser.placeholder' },
+  { key: 'smtpPassword', labelKey: 'admin.field.smtpPassword', kind: 'text', placeholderKey: 'admin.field.smtpPassword.placeholder' },
+]
+
+const STORAGE_FIELDS: readonly ConfigField[] = [
+  { key: 'provider', labelKey: 'admin.field.provider', kind: 'select', options: [] },
+  { key: 'endpoint', labelKey: 'admin.field.endpoint', kind: 'text', placeholderKey: 'admin.field.endpoint.placeholder' },
+  { key: 'bucket', labelKey: 'admin.field.bucket', kind: 'text', placeholderKey: 'admin.field.bucket.placeholder' },
+  { key: 'region', labelKey: 'admin.field.region', kind: 'text', placeholderKey: 'admin.field.region.placeholder' },
+  { key: 'accessKey', labelKey: 'admin.field.accessKey', kind: 'text', placeholderKey: 'admin.field.accessKey.placeholder' },
+  { key: 'secretKey', labelKey: 'admin.field.secretKey', kind: 'text', placeholderKey: 'admin.field.secretKey.placeholder' },
+]
+
+const ARK_FIELDS: readonly ConfigField[] = [
+  { key: 'group', labelKey: 'admin.field.group', kind: 'text', placeholderKey: 'admin.field.group.placeholder' },
+  { key: 'session', labelKey: 'admin.field.session', kind: 'text', placeholderKey: 'admin.field.session.placeholder' },
+  { key: 'reviewEnabled', labelKey: 'admin.field.reviewEnabled', kind: 'switch' },
+  { key: 'grantEnabled', labelKey: 'admin.field.grantEnabled', kind: 'switch' },
+]
+
+const INTERCEPTION_FIELDS: readonly ConfigField[] = [
+  { key: 'interceptEnabled', labelKey: 'admin.field.interceptEnabled', kind: 'switch' },
+  { key: 'rules', labelKey: 'admin.field.rules', kind: 'textarea', placeholderKey: 'admin.field.rules.placeholder' },
+]
+
+const THIRD_PARTY_FIELDS: readonly ConfigField[] = [
+  { key: 'libtvEndpoint', labelKey: 'admin.field.libtvEndpoint', kind: 'text', placeholderKey: 'admin.field.libtvEndpoint.placeholder' },
+  { key: 'libtvKey', labelKey: 'admin.field.libtvKey', kind: 'text', placeholderKey: 'admin.field.libtvKey.placeholder' },
+]
+
+const SYSTEM_UPDATE_FIELDS: readonly ConfigField[] = [
+  { key: 'updateChannel', labelKey: 'admin.field.updateChannel', kind: 'select', options: [] },
+  { key: 'autoUpdate', labelKey: 'admin.field.autoUpdate', kind: 'switch' },
+]
+
+const SYSTEM_PERFORMANCE_FIELDS: readonly ConfigField[] = [
+  { key: 'cpuLimit', labelKey: 'admin.field.cpuLimit', kind: 'number', min: 0, max: 100 },
+  { key: 'memoryLimit', labelKey: 'admin.field.memoryLimit', kind: 'number', min: 0, max: 100 },
+  { key: 'cacheEnabled', labelKey: 'admin.field.cacheEnabled', kind: 'switch' },
+  { key: 'queueLimit', labelKey: 'admin.field.queueLimit', kind: 'number', min: 0, max: 10000 },
+]
+
+// ── 配置对象注册表 ──────────────────────────────────────────────────────────
+
+export const ADMIN_CONFIGS: readonly AdminConfig[] = [
+  // ── H 分析看板 ────────────────────────────────────────────────────────────
+  {
+    id: 'overview',
+    group: 'H',
+    route: '/admin',
+    titleKey: 'admin.config.overview.title',
+    descriptionKey: 'admin.config.overview.description',
+    kind: 'overview',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'getAnalyticsOverview',
+  },
+  {
+    id: 'logs',
+    group: 'H',
+    route: '/admin/logs',
+    titleKey: 'admin.config.logs.title',
+    descriptionKey: 'admin.config.logs.description',
+    kind: 'logs',
+    gap: 'B-04',
+    gapLabelKey: 'admin.gap.B-04',
+    port: 'listAnalyticsLogs',
+    columns: [COL_TIME, COL_MODEL, COL_USER, COL_STATUS, COL_KIND],
+  },
+
+  // ── A 用户 / 权限 ─────────────────────────────────────────────────────────
+  {
+    id: 'users',
+    group: 'A',
+    route: '/admin/users',
+    titleKey: 'admin.config.users.title',
+    descriptionKey: 'admin.config.users.description',
+    kind: 'list',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'listUsers',
+    columns: [COL_NAME, COL_STATUS, COL_GROUP, COL_TIME],
+    actions: [
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true },
+      { key: 'adjust', labelKey: 'admin.action.adjustCredit', variant: 'outline', disabled: true },
+    ],
+  },
+  {
+    id: 'user-groups',
+    group: 'A',
+    route: '/admin/user-groups',
+    titleKey: 'admin.config.user-groups.title',
+    descriptionKey: 'admin.config.user-groups.description',
+    kind: 'list',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'listUserGroups',
+    columns: [COL_NAME, COL_RATE, COL_CURRENCY],
+    actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true }],
+  },
+  {
+    id: 'login-logs',
+    group: 'A',
+    route: '/admin/login-logs',
+    titleKey: 'admin.config.login-logs.title',
+    descriptionKey: 'admin.config.login-logs.description',
+    kind: 'list',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'listLoginLogs',
+    columns: [COL_USER, COL_STATUS, COL_DEVICE, COL_TIME],
+  },
+  {
+    id: 'email-logs',
+    group: 'A',
+    route: '/admin/email-logs',
+    titleKey: 'admin.config.email-logs.title',
+    descriptionKey: 'admin.config.email-logs.description',
+    kind: 'list',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'listEmailLogs',
+    columns: [COL_USER, COL_KIND, COL_STATUS, COL_TIME],
+  },
+  {
+    id: 'feedbacks',
+    group: 'A',
+    route: '/admin/feedbacks',
+    titleKey: 'admin.config.feedbacks.title',
+    descriptionKey: 'admin.config.feedbacks.description',
+    kind: 'list',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'listFeedbacks',
+    columns: [COL_TITLE, COL_KIND, COL_STATUS, COL_TIME],
+  },
+
+  // ── B 渠道 / 模型 ──────────────────────────────────────────────────────────
+  {
+    id: 'channels',
+    group: 'B',
+    route: '/admin/channels',
+    titleKey: 'admin.config.channels.title',
+    descriptionKey: 'admin.config.channels.description',
+    kind: 'list',
+    gap: 'B-03',
+    gapLabelKey: 'admin.gap.B-03',
+    port: 'listChannels',
+    columns: [COL_NAME, COL_PROTOCOL, COL_STATUS, COL_TIME],
+    actions: [
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true },
+      { key: 'import', labelKey: 'admin.action.import', variant: 'outline', disabled: true },
+      { key: 'export', labelKey: 'admin.action.export', variant: 'ghost', disabled: true },
+    ],
+  },
+  {
+    id: 'models',
+    group: 'B',
+    route: '/admin/models',
+    titleKey: 'admin.config.models.title',
+    descriptionKey: 'admin.config.models.description',
+    kind: 'list',
+    gap: 'B-03',
+    gapLabelKey: 'admin.gap.B-03',
+    port: 'listModels',
+    columns: [COL_NAME, COL_MODEL_SCOPE, COL_STATUS, COL_TIME],
+    actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true }],
+  },
+
+  // ── C 支付 / 额度 ─────────────────────────────────────────────────────────
+  {
+    id: 'payments',
+    group: 'C',
+    route: '/admin/payments',
+    titleKey: 'admin.config.payments.title',
+    descriptionKey: 'admin.config.payments.description',
+    kind: 'list',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'listPayments',
+    columns: [COL_ORDER, COL_USER, COL_AMOUNT, COL_STATUS, COL_TIME],
+  },
+  {
+    id: 'credit-operations',
+    group: 'C',
+    route: '/admin/credit-operations',
+    titleKey: 'admin.config.credit-operations.title',
+    descriptionKey: 'admin.config.credit-operations.description',
+    kind: 'list',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'listCreditOperations',
+    columns: [COL_USER, COL_KIND, COL_AMOUNT, COL_STATUS, COL_TIME],
+    actions: [{ key: 'refund', labelKey: 'admin.action.refund', variant: 'outline', disabled: true }],
+  },
+  {
+    id: 'redemption-codes',
+    group: 'C',
+    route: '/admin/redemption-codes',
+    titleKey: 'admin.config.redemption-codes.title',
+    descriptionKey: 'admin.config.redemption-codes.description',
+    kind: 'list',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'listRedemptionCodes',
+    columns: [COL_CODE, COL_AMOUNT, COL_STATUS, COL_TIME],
+    actions: [
+      { key: 'batch', labelKey: 'admin.action.newBatch', variant: 'default', disabled: true },
+      { key: 'disable', labelKey: 'admin.action.disable', variant: 'ghost', disabled: true },
+    ],
+  },
+  {
+    id: 'referral',
+    group: 'C',
+    route: '/admin/referral',
+    titleKey: 'admin.config.referral.title',
+    descriptionKey: 'admin.config.referral.description',
+    kind: 'list',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'getReferralOverview',
+    columns: [COL_USER, COL_KIND, COL_AMOUNT, COL_TIME],
+  },
+
+  // ── D 技能 / 扩展 ─────────────────────────────────────────────────────────
+  {
+    id: 'plugins',
+    group: 'D',
+    route: '/admin/plugins',
+    titleKey: 'admin.config.plugins.title',
+    descriptionKey: 'admin.config.plugins.description',
+    kind: 'list',
+    gap: 'B-05',
+    gapLabelKey: 'admin.gap.B-05',
+    port: 'listPlugins',
+    columns: [COL_NAME, COL_KIND, COL_STATUS, COL_TIME],
+  },
+  {
+    id: 'workbench-tools',
+    group: 'D',
+    route: '/admin/workbench-tools',
+    titleKey: 'admin.config.workbench-tools.title',
+    descriptionKey: 'admin.config.workbench-tools.description',
+    kind: 'list',
+    gap: 'B-05',
+    gapLabelKey: 'admin.gap.B-05',
+    port: 'listWorkbenchTools',
+    columns: [COL_NAME, COL_KIND, COL_STATUS],
+  },
+  {
+    id: 'pose-library',
+    group: 'D',
+    route: '/admin/pose-library',
+    titleKey: 'admin.config.pose-library.title',
+    descriptionKey: 'admin.config.pose-library.description',
+    kind: 'list',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'listPoseLibrary',
+    columns: [COL_NAME, COL_STATUS, COL_TIME],
+  },
+  {
+    id: 'skills',
+    group: 'D',
+    route: '/admin/skills',
+    titleKey: 'admin.config.skills.title',
+    descriptionKey: 'admin.config.skills.description',
+    kind: 'list',
+    gap: 'B-05',
+    gapLabelKey: 'admin.gap.B-05',
+    port: 'listSkills',
+    columns: [COL_NAME, COL_KIND, COL_STATUS, COL_TIME],
+  },
+  {
+    id: 'skill-edit',
+    group: 'D',
+    route: '/admin/skills/:skillId/edit',
+    titleKey: 'admin.config.skill-edit.title',
+    descriptionKey: 'admin.config.skill-edit.description',
+    kind: 'form',
+    gap: 'B-05',
+    gapLabelKey: 'admin.gap.B-05',
+    port: 'listSkills',
+    fields: SKILL_EDIT_FIELDS,
+    actions: [
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true },
+      { key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', disabled: true },
+    ],
+  },
+  {
+    id: 'skill-curation',
+    group: 'D',
+    route: '/admin/skill-curation',
+    titleKey: 'admin.config.skill-curation.title',
+    descriptionKey: 'admin.config.skill-curation.description',
+    kind: 'list',
+    gap: 'B-05',
+    gapLabelKey: 'admin.gap.B-05',
+    port: 'listSkillCategories',
+    columns: [COL_NAME, COL_KIND, COL_DESC],
+  },
+  {
+    id: 'prompt-templates',
+    group: 'D',
+    route: '/admin/prompt-templates',
+    titleKey: 'admin.config.prompt-templates.title',
+    descriptionKey: 'admin.config.prompt-templates.description',
+    kind: 'list',
+    gap: 'B-05',
+    gapLabelKey: 'admin.gap.B-05',
+    port: 'listPromptTemplates',
+    columns: [COL_TITLE, COL_KIND, COL_TIME],
+  },
+
+  // ── E 电商配置 ─────────────────────────────────────────────────────────────
+  {
+    id: 'ecommerce-agent',
+    group: 'E',
+    route: '/admin/ecommerce/agent',
+    titleKey: 'admin.config.ecommerce-agent.title',
+    descriptionKey: 'admin.config.ecommerce-agent.description',
+    kind: 'form',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'getEcommerceAgentConfig',
+    fields: ECOMMERCE_AGENT_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+  },
+  {
+    id: 'ecommerce-library',
+    group: 'E',
+    route: '/admin/ecommerce/library',
+    titleKey: 'admin.config.ecommerce-library.title',
+    descriptionKey: 'admin.config.ecommerce-library.description',
+    kind: 'list',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'listEcommerceKnowledge',
+    columns: [COL_TITLE, COL_KIND, COL_STATUS, COL_TIME],
+  },
+  {
+    id: 'library-skills',
+    group: 'E',
+    route: '/admin/library/skills',
+    titleKey: 'admin.config.library-skills.title',
+    descriptionKey: 'admin.config.library-skills.description',
+    kind: 'list',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'listEcommerceSkills',
+    columns: [COL_NAME, COL_KIND, COL_STATUS],
+  },
+  {
+    id: 'library-categories',
+    group: 'E',
+    route: '/admin/library/categories',
+    titleKey: 'admin.config.library-categories.title',
+    descriptionKey: 'admin.config.library-categories.description',
+    kind: 'list',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'listEcommerceCategories',
+    columns: [COL_NAME, COL_KIND, COL_DESC],
+  },
+
+  // ── F 系统设置 ────────────────────────────────────────────────────────────
+  {
+    id: 'appearance',
+    group: 'F',
+    route: '/admin/settings/appearance',
+    titleKey: 'admin.config.appearance.title',
+    descriptionKey: 'admin.config.appearance.description',
+    kind: 'form',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'getPolicySetting',
+    fields: APPEARANCE_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+  },
+  {
+    id: 'drawing-engine',
+    group: 'F',
+    route: '/admin/settings/drawing-engine',
+    titleKey: 'admin.config.drawing-engine.title',
+    descriptionKey: 'admin.config.drawing-engine.description',
+    kind: 'form',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'getPolicySetting',
+    fields: DRAWING_ENGINE_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+  },
+  {
+    id: 'runtime-policy',
+    group: 'F',
+    route: '/admin/settings/runtime-policy',
+    titleKey: 'admin.config.runtime-policy.title',
+    descriptionKey: 'admin.config.runtime-policy.description',
+    kind: 'form',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'getPolicySetting',
+    fields: RUNTIME_POLICY_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+  },
+  {
+    id: 'features',
+    group: 'F',
+    route: '/admin/settings/features',
+    titleKey: 'admin.config.features.title',
+    descriptionKey: 'admin.config.features.description',
+    kind: 'form',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'getPolicySetting',
+    fields: FEATURES_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+  },
+  {
+    id: 'agent',
+    group: 'F',
+    route: '/admin/settings/agent',
+    titleKey: 'admin.config.agent.title',
+    descriptionKey: 'admin.config.agent.description',
+    kind: 'form',
+    gap: 'B-05',
+    gapLabelKey: 'admin.gap.B-05',
+    port: 'getPolicySetting',
+    fields: AGENT_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+  },
+  {
+    id: 'access',
+    group: 'F',
+    route: '/admin/settings/access',
+    titleKey: 'admin.config.access.title',
+    descriptionKey: 'admin.config.access.description',
+    kind: 'form',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'getPolicySetting',
+    fields: ACCESS_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+  },
+  {
+    id: 'email',
+    group: 'F',
+    route: '/admin/settings/email',
+    titleKey: 'admin.config.email.title',
+    descriptionKey: 'admin.config.email.description',
+    kind: 'form',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'getPolicySetting',
+    fields: EMAIL_FIELDS,
+    actions: [
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true },
+      { key: 'test', labelKey: 'admin.action.testMail', variant: 'outline', disabled: true },
+    ],
+  },
+  {
+    id: 'storage',
+    group: 'F',
+    route: '/admin/settings/storage',
+    titleKey: 'admin.config.storage.title',
+    descriptionKey: 'admin.config.storage.description',
+    kind: 'form',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'getPolicySetting',
+    fields: STORAGE_FIELDS,
+    actions: [
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true },
+      { key: 'probe', labelKey: 'admin.action.probe', variant: 'outline', disabled: true },
+    ],
+  },
+  {
+    id: 'ark-private-assets',
+    group: 'F',
+    route: '/admin/settings/ark-private-assets',
+    titleKey: 'admin.config.ark-private-assets.title',
+    descriptionKey: 'admin.config.ark-private-assets.description',
+    kind: 'form',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'getPolicySetting',
+    fields: ARK_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+  },
+  {
+    id: 'response-interception',
+    group: 'F',
+    route: '/admin/settings/response-interception',
+    titleKey: 'admin.config.response-interception.title',
+    descriptionKey: 'admin.config.response-interception.description',
+    kind: 'form',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'getPolicySetting',
+    fields: INTERCEPTION_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+  },
+  {
+    id: 'third-party',
+    group: 'F',
+    route: '/admin/settings/third-party',
+    titleKey: 'admin.config.third-party.title',
+    descriptionKey: 'admin.config.third-party.description',
+    kind: 'form',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'getPolicySetting',
+    fields: THIRD_PARTY_FIELDS,
+    actions: [{ key: 'probe', labelKey: 'admin.action.probe', variant: 'outline', disabled: true }],
+  },
+  {
+    id: 'system-update',
+    group: 'F',
+    route: '/admin/settings/system-update',
+    titleKey: 'admin.config.system-update.title',
+    descriptionKey: 'admin.config.system-update.description',
+    kind: 'form',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'getPolicySetting',
+    fields: SYSTEM_UPDATE_FIELDS,
+    actions: [
+      { key: 'check', labelKey: 'admin.action.checkUpdate', variant: 'outline', disabled: true },
+      { key: 'rollback', labelKey: 'admin.action.rollback', variant: 'ghost', disabled: true },
+    ],
+  },
+  {
+    id: 'system-performance',
+    group: 'F',
+    route: '/admin/settings/system-performance',
+    titleKey: 'admin.config.system-performance.title',
+    descriptionKey: 'admin.config.system-performance.description',
+    kind: 'form',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'getPolicySetting',
+    fields: SYSTEM_PERFORMANCE_FIELDS,
+    actions: [{ key: 'clearCache', labelKey: 'admin.action.clearCache', variant: 'outline', disabled: true }],
+  },
+
+  // ── G 公告 / 资源 / 记忆 ──────────────────────────────────────────────────
+  {
+    id: 'announcements',
+    group: 'G',
+    route: '/admin/announcements',
+    titleKey: 'admin.config.announcements.title',
+    descriptionKey: 'admin.config.announcements.description',
+    kind: 'list',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'listAnnouncements',
+    columns: [COL_TITLE, COL_STATUS, COL_TIME],
+    actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true }],
+  },
+  {
+    id: 'banner-announcements',
+    group: 'G',
+    route: '/admin/banner-announcements',
+    titleKey: 'admin.config.banner-announcements.title',
+    descriptionKey: 'admin.config.banner-announcements.description',
+    kind: 'list',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'listBannerAnnouncements',
+    columns: [COL_TITLE, COL_STATUS, COL_TIME],
+  },
+  {
+    id: 'agent-lessons',
+    group: 'G',
+    route: '/admin/agent-lessons',
+    titleKey: 'admin.config.agent-lessons.title',
+    descriptionKey: 'admin.config.agent-lessons.description',
+    kind: 'list',
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.B-06',
+    port: 'listAgentLessons',
+    columns: [COL_USER, COL_TITLE, COL_TIME],
+  },
+  {
+    id: 'resources',
+    group: 'G',
+    route: '/admin/resources',
+    titleKey: 'admin.config.resources.title',
+    descriptionKey: 'admin.config.resources.description',
+    kind: 'list',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'listStorageResources',
+    columns: [COL_NAME, COL_KIND, COL_SIZE, COL_TIME],
+    actions: [{ key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', disabled: true }],
+  },
+]

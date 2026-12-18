@@ -43,6 +43,11 @@ referral_profiles billing
 referral_bindings billing
 referral_commissions billing
 
+canvas_canvases canvas
+canvas_nodes canvas
+canvas_fields canvas
+canvas_commands canvas
+
 model_channels channeladmin
 channel_models channeladmin
 channel_model_price_tiers channeladmin

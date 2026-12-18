@@ -1,0 +1,171 @@
+import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
+import type {
+  AuthFailure,
+  AuthPorts,
+  AuthSession,
+  LoginInput,
+  LoginOutcome,
+  ResetPasswordOutcome,
+  VerificationOutcome,
+} from '@/app/auth-scene'
+
+/**
+ * identity 能力包 → auth-scene 端口翻译（装配层）。
+ *
+ * 能力包只提供后端真实合同；本文件只做失败分类映射与界面端口形状翻译，不补造后端端点。
+ *
+ * 后端缺口（不伪造，登记于 FE713 台账）：
+ * - 公开登录配置快照 `AuthSettings` 无对应端点，`loadSettings` 暂由 fallback 提供；
+ * - 共享画布只读摘要无对应端点，`loadSharedCanvas` 暂由 fallback 提供；
+ * - auth-scene 登录表单当前把「注册」也经 `login` 提交，未单独声明 `register` 端口；
+ *   身份能力的 `/identity/register` 已就绪，待 auth-scene 端口整形后接上（FE713-04）。
+ */
+
+export type IdentityAuthCapability = Pick<
+  IdentityAdapter,
+  'login' | 'loginWithCode' | 'getProfile' | 'requestCode' | 'resetPassword'
+>
+
+type AuthAction = 'login' | 'verification' | 'recovery' | 'reset'
+
+function isIdentityError(value: unknown): value is IdentityError {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as IdentityError).kind === 'string' &&
+    typeof (value as IdentityError).status === 'number'
+  )
+}
+
+function mapFailure(error: unknown, action: AuthAction): AuthFailure {
+  if (isIdentityError(error)) {
+    switch (error.kind) {
+      case 'rate_limited':
+        return { kind: 'rateLimited' }
+      case 'unavailable':
+        return { kind: 'unavailable' }
+      case 'network':
+        return { kind: 'network' }
+      case 'unauthenticated':
+        return action === 'login'
+          ? { kind: 'invalidCredentials' }
+          : { kind: 'unknown' }
+      case 'invalid':
+        if (action === 'recovery') return { kind: 'emailInvalid' }
+        if (action === 'verification' || action === 'reset') return { kind: 'verificationInvalid' }
+        return { kind: 'unknown' }
+      default:
+        return { kind: 'unknown' }
+    }
+  }
+  return { kind: 'unknown' }
+}
+
+function retryAfterSeconds(expiresAt: string, now: () => number): number {
+  const expires = Date.parse(expiresAt)
+  if (!Number.isFinite(expires)) return 0
+  return Math.max(0, Math.ceil((expires - now()) / 1000))
+}
+
+function toSession(principalId: string, displayName: string): AuthSession {
+  return { principalId, displayName }
+}
+
+export interface AuthAdapterRuntimeOptions {
+  /** 时间源：仅用于从验证码 challenge 过期时间换算倒计时秒数，测试可伪造。 */
+  now?: () => number
+}
+
+export function createAuthCapabilityPorts(
+  identity: IdentityAuthCapability,
+  fallback: AuthPorts,
+  options: AuthAdapterRuntimeOptions = {},
+): AuthPorts {
+  const now = options.now ?? (() => Date.now())
+
+  async function resolveSession(principalId: string, fallbackName: string): Promise<AuthSession> {
+    try {
+      const profile = await identity.getProfile()
+      const displayName = profile.display_name.trim() || profile.username || fallbackName
+      return toSession(principalId, displayName)
+    } catch {
+      return toSession(principalId, fallbackName)
+    }
+  }
+
+  async function login(input: LoginInput): Promise<LoginOutcome> {
+    try {
+      if (input.method === 'password') {
+        const session = await identity.login({ login: input.account, password: input.password })
+        return { ok: true, session: await resolveSession(session.user_id, input.account) }
+      }
+      const channel = input.method === 'sms' ? 'sms' : 'email'
+      const target = input.method === 'sms' ? input.account : (input.email ?? input.account)
+      const session = await identity.loginWithCode({
+        target,
+        channel,
+        code: input.verificationCode ?? '',
+      })
+      return { ok: true, session: await resolveSession(session.user_id, target) }
+    } catch (error) {
+      return { ok: false, failure: mapFailure(error, 'login') }
+    }
+  }
+
+  async function startVerification(
+    target: { channel: 'sms' | 'email'; account: string },
+  ): Promise<VerificationOutcome> {
+    try {
+      const challenge = await identity.requestCode({
+        target: target.account,
+        channel: target.channel,
+        purpose: 'login',
+        current_password: '',
+      })
+      return { ok: true, retryAfter: retryAfterSeconds(challenge.expires_at, now) }
+    } catch (error) {
+      return { ok: false, failure: mapFailure(error, 'verification') }
+    }
+  }
+
+  async function requestRecovery(email: string): Promise<VerificationOutcome> {
+    try {
+      const challenge = await identity.requestCode({
+        target: email,
+        channel: 'email',
+        purpose: 'reset_password',
+        current_password: '',
+      })
+      return { ok: true, retryAfter: retryAfterSeconds(challenge.expires_at, now) }
+    } catch (error) {
+      return { ok: false, failure: mapFailure(error, 'recovery') }
+    }
+  }
+
+  async function resetPassword(input: {
+    email: string
+    code: string
+    newPassword: string
+    confirmPassword: string
+  }): Promise<ResetPasswordOutcome> {
+    try {
+      await identity.resetPassword({
+        target: input.email,
+        code: input.code,
+        new_password: input.newPassword,
+      })
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, failure: mapFailure(error, 'reset') }
+    }
+  }
+
+  return {
+    loadSettings: () => fallback.loadSettings(),
+    login,
+    startVerification,
+    requestRecovery,
+    resetPassword,
+    loadSharedCanvas: (token) => fallback.loadSharedCanvas(token),
+  }
+}

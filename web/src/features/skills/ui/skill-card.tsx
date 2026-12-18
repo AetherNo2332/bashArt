@@ -1,0 +1,113 @@
+import { Check, Heart, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
+import { useT } from '@/i18n/react'
+import { Button } from '@/shared/ui/button'
+import { Dropdown, DropdownItem, DropdownSeparator } from '@/shared/ui/dropdown'
+import { Tag } from '@/shared/ui/tag'
+import { cn } from '@/shared/ui/cn'
+import { formatCompactCount } from '../model/catalog'
+import type { SkillItem } from '../model/types'
+
+export interface SkillCardProps {
+  skill: SkillItem
+  available: boolean
+  onDetail: (skill: SkillItem) => void
+  onToggleAdded: (skill: SkillItem) => void
+  onToggleFavorite: (skill: SkillItem) => void
+  onEdit: (skill: SkillItem) => void
+  onOpenWorkbench: (skill: SkillItem) => void
+}
+
+/** 技能卡：字形 tile + 名称 / 作者 / 分类 / 简介，底部收藏与加入计数，右上加入开关与更多菜单。 */
+export function SkillCard(props: SkillCardProps) {
+  const t = useT()
+  const { skill, available } = props
+
+  return (
+    <article
+      data-accent={skill.kind || 'default'}
+      className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-3 shadow-xs transition-colors duration-[var(--motion-dur-fast)] hover:border-line-strong"
+    >
+      <div className="flex items-start gap-2">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
+          <Sparkles className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              className="min-w-0 truncate text-ui font-medium text-fg"
+              onClick={() => props.onDetail(skill)}
+            >
+              {skill.name}
+            </button>
+            {skill.isPrivate ? <Tag tone="warning">{t('skills.card.private')}</Tag> : null}
+            {skill.isOwner ? <Tag tone="info">{t('skills.card.owner')}</Tag> : null}
+          </div>
+          <p className="truncate text-caption text-muted">{t('skills.card.author', { author: skill.author })}</p>
+        </div>
+        <Dropdown
+          trigger={
+            <Button variant="ghost" size="icon-sm" aria-label={t('skills.card.menu.detail')} disabled={!available}>
+              <MoreHorizontal />
+            </Button>
+          }
+        >
+          <DropdownItem onSelect={() => props.onDetail(skill)}>{t('skills.card.menu.detail')}</DropdownItem>
+          <DropdownItem onSelect={() => props.onOpenWorkbench(skill)}>
+            {t('skills.card.menu.workbench')}
+          </DropdownItem>
+          {skill.isOwner ? (
+            <DropdownItem onSelect={() => props.onEdit(skill)}>{t('skills.card.menu.edit')}</DropdownItem>
+          ) : null}
+          {!skill.isOwner ? (
+            <DropdownItem onSelect={() => props.onToggleAdded(skill)}>
+              {skill.isAdded ? t('skills.card.menu.remove') : t('skills.card.add')}
+            </DropdownItem>
+          ) : null}
+          <DropdownSeparator />
+          {skill.isOwner ? (
+            <DropdownItem destructive disabled={!available}>
+              {t('skills.card.menu.delete')}
+            </DropdownItem>
+          ) : null}
+        </Dropdown>
+      </div>
+
+      <p className="line-clamp-2 text-caption leading-[var(--lh-body)] text-muted">
+        {skill.summary || t('skills.card.summaryEmpty')}
+      </p>
+
+      <div className="mt-auto flex items-center gap-3 pt-1">
+        <button
+          type="button"
+          aria-pressed={skill.isFavorite}
+          className={cn(
+            'inline-flex items-center gap-1 text-caption text-muted',
+            !available && 'cursor-not-allowed bg-control-surface-disabled text-muted disabled:hover:bg-control-surface-disabled disabled:hover:text-muted',
+          )}
+          disabled={!available}
+          onClick={() => props.onToggleFavorite(skill)}
+        >
+          <Heart className={cn('size-3.5', skill.isFavorite && 'fill-danger text-danger')} />
+          {formatCompactCount(skill.likeCount)}
+        </button>
+        <span className="inline-flex items-center gap-1 text-caption text-muted">
+          <Plus className="size-3.5" />
+          {formatCompactCount(skill.addedCount)}
+        </span>
+        <div className="ml-auto">
+          <Button
+            variant={skill.isAdded ? 'subtle' : 'outline'}
+            size="sm"
+            aria-pressed={skill.isAdded}
+            disabled={!available || skill.isOwner}
+            onClick={() => props.onToggleAdded(skill)}
+          >
+            {skill.isAdded ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}
+            {skill.isAdded ? t('skills.card.added') : t('skills.card.add')}
+          </Button>
+        </div>
+      </div>
+    </article>
+  )
+}

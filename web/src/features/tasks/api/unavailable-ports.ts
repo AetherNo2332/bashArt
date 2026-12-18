@@ -1,0 +1,46 @@
+import type { TasksPorts } from '../model/ports'
+import { emptySyncState } from '../model/types'
+
+/** 端口未接入错误：页面据此渲染 disabled 占位与缺口文案，不造本地假成功链路。 */
+export class UnavailablePortError extends Error {
+  constructor(public readonly port: string) {
+    super(`tasks port unavailable: ${port}`)
+    this.name = 'UnavailablePortError'
+  }
+}
+
+function rejectUnavailable(port: string): Promise<never> {
+  return Promise.reject(new UnavailablePortError(port))
+}
+
+/**
+ * 缺省端口：后端合同未接入时的回退实现。
+ * 读类方法返回空 / 未接入状态；写类 / 动作类方法拒绝，由 UI 标注缺口。
+ * 真实端口由 `app/` 装配层注入（对齐 capability/task 的 list/query/retry/cancel/sync）。
+ */
+export function createUnavailableTasksPorts(): TasksPorts {
+  return {
+    available: false,
+    accountScope: 'unauthenticated',
+    catalog: {
+      list: () => Promise.resolve([]),
+      get: (taskId: string) => rejectUnavailable(`catalog.get:${taskId}`),
+      logs: () => Promise.resolve([]),
+    },
+    actions: {
+      retry: (taskId: string) => rejectUnavailable(`actions.retry:${taskId}`),
+      cancel: (taskId: string) => rejectUnavailable(`actions.cancel:${taskId}`),
+      recoverMedia: (taskId: string) => rejectUnavailable(`actions.recoverMedia:${taskId}`),
+      queryProvider: (taskId: string) => rejectUnavailable(`actions.queryProvider:${taskId}`),
+      exportDiagnostics: () => Promise.resolve(null),
+    },
+    sync: {
+      getSync: () => Promise.resolve(emptySyncState()),
+      setSync: (taskId: string) => rejectUnavailable(`sync.setSync:${taskId}`),
+    },
+    meta: {
+      listModels: () => Promise.resolve([]),
+      listCanvases: () => Promise.resolve([]),
+    },
+  }
+}

@@ -11,12 +11,17 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"bashart/backend/foundation/identity"
 )
 
 // Capability is the single permission axis of a principal. The four values are
 // ranked read < write < manage < admin; a principal may only show the ladder up
 // to the ceiling its role earned, and a request may never ask above it.
-type Capability string
+//
+// The value type and its vocabulary are declared once in foundation/identity so
+// consumer domains can name the same shapes without an api→api import edge.
+type Capability = identity.Capability
 
 // PrincipalIssuer mints and resolves the subject every capability authorizes.
 type PrincipalIssuer interface {
@@ -141,18 +146,9 @@ type Authenticator interface {
 	Logout(ctx context.Context, userID string) error
 }
 
-// Principal is the resolved authorization subject.
-type Principal struct {
-	UserID       string       `json:"user_id"`
-	SessionID    string       `json:"session_id,omitempty"`
-	OwnerKind    string       `json:"owner_kind"`
-	Actor        string       `json:"actor"`
-	Role         string       `json:"role"`
-	Status       string       `json:"status"`
-	Capabilities []Capability `json:"capabilities"`
-	IssuedAt     time.Time    `json:"issued_at"`
-	ExpiresAt    time.Time    `json:"expires_at"`
-}
+// Principal is the resolved authorization subject. Declared in
+// foundation/identity so consumer domains can name it without an api→api edge.
+type Principal = identity.Principal
 
 // AccessRequest names the target scope a principal wants to reach. Kind,
 // Capability and Owners are the single-decision shape read by Authorize.
@@ -163,27 +159,7 @@ type Principal struct {
 // ownership epoch and the read/write capability set the grant carries.
 // Authorize ignores them, so adding a binding never widens the existing
 // decision.
-type AccessRequest struct {
-	Kind       string     `json:"kind"`
-	Capability Capability `json:"capability"`
-	Owners     []string   `json:"owners"`
-
-	// TargetID identifies one target inside Kind. A control grant needs a
-	// non-empty value.
-	TargetID string `json:"target_id,omitempty"`
-	// OwnerUserID is the account that owns the target. Issuing requires it to
-	// equal the principal's UserID; verification requires the grant's bearer
-	// and owner claims to both equal it.
-	OwnerUserID string `json:"owner_user_id,omitempty"`
-	// Epoch is the target's ownership epoch. Zero and negative values are
-	// always refused: the consuming-domain resolver owns epoch discovery, not
-	// identity.
-	Epoch int64 `json:"epoch,omitempty"`
-	// Capabilities is the set a control grant carries (issue) or requires
-	// (verify). Only read and write are grantable; manage and admin are never
-	// delegated.
-	Capabilities []Capability `json:"capabilities,omitempty"`
-}
+type AccessRequest = identity.AccessRequest
 
 // GrantRequest asks for one grant. For a worker grant (run lease or task grant)
 // Body is the payload the grant is bound to: verifying a different body fails.

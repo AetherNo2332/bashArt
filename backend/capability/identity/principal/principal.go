@@ -16,16 +16,17 @@ import (
 
 	"bashart/backend/capability/identity/api"
 	"bashart/backend/capability/identity/principal/internal"
+	"bashart/backend/foundation/identity"
 )
 
 // The capability ladder, ranked read < write < manage < admin. It is the shared
-// value vocabulary of the domain: scopeauthz ranks these exact values, so they
-// live next to the minter that caps them.
+// value vocabulary of the domain: the literals live once in foundation/identity
+// so consuming domains can name the same capabilities without an api→api edge.
 const (
-	CapRead   api.Capability = "read"
-	CapWrite  api.Capability = "write"
-	CapManage api.Capability = "manage"
-	CapAdmin  api.Capability = "admin"
+	CapRead   = identity.CapRead
+	CapWrite  = identity.CapWrite
+	CapManage = identity.CapManage
+	CapAdmin  = identity.CapAdmin
 )
 
 // OwnerKind is the only owning entity kind identity mints for accounts.

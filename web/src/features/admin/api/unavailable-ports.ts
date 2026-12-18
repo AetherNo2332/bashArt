@@ -1,0 +1,66 @@
+import type { AdminPorts } from '../model/ports'
+import type { AdminListPage, AdminRow, AnalyticsOverview } from '../model/types'
+
+/**
+ * 未接入回退端口：后端合同未对齐的能力一律返回明确的空 / 不可用结果。
+ *
+ * 页面据此渲染外壳、表单骨架与空态；这里不造本地假数据、不写假成功回执。
+ * 真实 wire 适配由 app 装配层注入实现了 `AdminPorts` 的适配器替换本回退。
+ * 回退是无状态单例：引用稳定，避免消费方 effect 因依赖引用变化反复重跑。
+ */
+
+const EMPTY_PAGE: AdminListPage<AdminRow> = { rows: [], total: 0, page: 1 }
+
+const UNAVAILABLE_OVERVIEW: AnalyticsOverview = {
+  quality: null,
+  queueSize: null,
+  cost: null,
+}
+
+let instance: AdminPorts | null = null
+
+export function createUnavailableAdminPorts(): AdminPorts {
+  if (instance !== null) return instance
+
+  const emptyPage = async () => EMPTY_PAGE
+  const nullRow = async () => null
+
+  instance = {
+    listUsers: emptyPage,
+    listUserGroups: emptyPage,
+    listLoginLogs: emptyPage,
+    listEmailLogs: emptyPage,
+    listFeedbacks: emptyPage,
+
+    listChannels: emptyPage,
+    listModels: emptyPage,
+
+    listPayments: emptyPage,
+    listCreditOperations: emptyPage,
+    listRedemptionCodes: emptyPage,
+    getReferralOverview: nullRow,
+
+    listPlugins: emptyPage,
+    listWorkbenchTools: emptyPage,
+    listPoseLibrary: emptyPage,
+    listSkills: emptyPage,
+    listSkillCategories: emptyPage,
+    listPromptTemplates: emptyPage,
+
+    getEcommerceAgentConfig: nullRow,
+    listEcommerceKnowledge: emptyPage,
+    listEcommerceSkills: emptyPage,
+    listEcommerceCategories: emptyPage,
+
+    getPolicySetting: nullRow,
+    listStorageResources: emptyPage,
+
+    listAnnouncements: emptyPage,
+    listBannerAnnouncements: emptyPage,
+    listAgentLessons: emptyPage,
+
+    getAnalyticsOverview: async () => UNAVAILABLE_OVERVIEW,
+    listAnalyticsLogs: emptyPage,
+  }
+  return instance
+}
