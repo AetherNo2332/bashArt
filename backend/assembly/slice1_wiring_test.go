@@ -27,6 +27,9 @@ import (
 	"bashart/backend/capability/identity"
 	identityapi "bashart/backend/capability/identity/api"
 	identitycontract "bashart/backend/capability/identity/api/contracttest"
+	"bashart/backend/capability/payment"
+	paymentapi "bashart/backend/capability/payment/api"
+	paymentcontract "bashart/backend/capability/payment/api/contracttest"
 	"bashart/backend/capability/policysettings"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	policysettingscontract "bashart/backend/capability/policysettings/api/contracttest"
@@ -413,6 +416,11 @@ func TestSlice1_ContractSuitesRunThroughTheCompositionRoot(t *testing.T) {
 	t.Run("billing", func(t *testing.T) {
 		billingcontract.Run(t, func(deps billingapi.Deps) (*billing.Module, error) {
 			return billing.New(deps)
+		})
+	})
+	t.Run("payment", func(t *testing.T) {
+		paymentcontract.Run(t, func(deps paymentapi.Deps) (*payment.Module, error) {
+			return payment.New(deps)
 		})
 	})
 	t.Run("assets", func(t *testing.T) {

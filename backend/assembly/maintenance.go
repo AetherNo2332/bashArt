@@ -362,9 +362,11 @@ func BillingThresholdsFromDurations(reviewStaleAfter, autoRefundCutoff time.Dura
 // the capability's existing public maintenance method and logs counts only; no
 // business sweep logic is duplicated here.
 //
-// billing_notify_retry replays the durable payment-notification inbox: billing
-// records a retryable callback failure and this sweep retries the rows whose
-// next_attempt_at is due, until the 20-attempt budget is exhausted.
+// billing_notify_retry replays the durable payment-notification inbox: the
+// payment capability records a retryable callback failure and this sweep
+// retries the rows whose next_attempt_at is due, until the 20-attempt budget
+// is exhausted. The legacy job name keeps the billing prefix for compatibility
+// with the existing scheduler registration.
 func buildMaintenanceJobs(graph *Slice1, deps MaintenanceDeps, owner string) []Job {
 	return []Job{
 		{
