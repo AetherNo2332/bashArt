@@ -7,6 +7,13 @@ import { defineConfig, type Plugin } from 'vite'
 
 const webRoot = fileURLToPath(new URL('.', import.meta.url))
 
+/**
+ * dev 代理目标默认 8080，对应后端 `BASHART_HTTP_ADDR` 的默认值（`:8080`）。
+ * 本机 8080 若被其他进程占用，用 `VITE_API_PROXY_TARGET` 指到本项目后端实际端口。
+ * 生产环境由部署层反代 `/api`，不走此 dev proxy；仅 `server.proxy` 生效，不改 fetch 的 `/api` 基址。
+ */
+const apiTarget = process.env.VITE_API_PROXY_TARGET ?? 'http://127.0.0.1:8080'
+
 /** 把 Rollup 的 module id 归一化成守卫可读路径；虚拟模块（\0 前缀）原样保留。 */
 function normalizeModuleId(id: string): string {
   if (id.startsWith('\0')) return id
@@ -91,5 +98,8 @@ export default defineConfig({
   },
   server: {
     port: 5273,
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true },
+    },
   },
 })

@@ -3,6 +3,8 @@
  *
  * - 响应信封 `{ data }` 或裸体统一由这里解包，调用方不得访问 `.data.data`；
  * - 失败保留 HTTP 状态与机器可读 code / reason（不解析 message）；
+ * - 成功响应体必须是 JSON，解析失败抛 `invalid_response` 的 HttpError（防 HTML 误当成功值）；
+ * - 空 body（204 等）解包为 null，语义不变；
  * - AbortSignal 原样透传给注入的 fetch 实现（取消语义由调用方保留）。
  */
 
@@ -48,6 +50,17 @@ export async function requestJson<T>(
     try {
       body = JSON.parse(text)
     } catch {
+      // 成功响应必须是 JSON：SPA fallback / 反代错配会回 HTML，
+      // 若当成功值解包会让身份守卫误判登录态（fail-open），故此处 fail-closed。
+      if (response.ok) {
+        throw new HttpError(
+          response.status,
+          'Non-JSON response body (expected JSON)',
+          undefined,
+          'invalid_response',
+        )
+      }
+      // 非 2xx 仍按原行为：错误体解析失败回退为裸文本，下面取不到字段就用空对象与 HTTP status。
       body = text
     }
   }
