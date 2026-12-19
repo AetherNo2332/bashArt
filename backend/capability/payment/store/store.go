@@ -454,6 +454,8 @@ func (s *S) recordReconciliationTx(ctx context.Context, tx tx.Tx, report api.Rec
 // 特例（D4）：pg_advisory_xact_lock 是 Postgres 专有函数，SQLite 路径必须不
 // 执行它。调用点在事务内（tx 为 Atomic 回调句柄），门控按句柄方言判定：
 // 仅当 sqldb.DialectOf(tx) == sqldb.Postgres 时才发出该语句。
+//
+//arch:allow-dialect-branch: D4: Postgres-only pg_advisory_xact_lock; SQLite has a single writer per database and serializes these transactions itself.
 func (s *S) lockReconciliationDay(ctx context.Context, tx tx.Tx, day string) error {
 	if sqldb.DialectOf(tx) != sqldb.Postgres {
 		return nil

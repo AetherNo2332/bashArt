@@ -199,6 +199,8 @@ func (s *S) Project(ctx context.Context, ownerUserID, projectID string) (api.Pro
 // PostgreSQL takes a row lock; SQLite serialises writers globally, so a no-op
 // UPDATE takes its write lock before the following reads (avoiding a deferred
 // read-to-write upgrade conflict).
+//
+//arch:allow-dialect-branch: PG row lock via sqldb.LockRow; SQLite has no row-level locking and takes a no-op UPDATE write lock, then reads on the same transaction.
 func (s *S) lockProject(ctx context.Context, txn tx.Tx, ownerUserID, projectID string) (api.Project, error) {
 	d := sqldb.DialectOf(txn)
 	stmt := `SELECT ` + projectColumns + `, create_fingerprint FROM project_projects WHERE id = ? AND owner_user_id = ?`

@@ -119,6 +119,7 @@ func (s *S) CreateFirstAdmin(ctx context.Context, user api.User) (bool, error) {
 	inserted := false
 	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
 		dialect := sqldb.DialectOf(tx)
+		//arch:allow-dialect-branch: D4: Postgres-only pg_advisory_xact_lock; SQLite has no advisory lock primitive, so the lock statement runs on Postgres only.
 		if dialect == sqldb.Postgres {
 			// 特例：PG 专属咨询锁原语不下沉（D4）。
 			// A transaction-scoped advisory lock makes the check-then-insert
