@@ -25,6 +25,7 @@ import (
 	"bashart/backend/capability/payment"
 	paymentapi "bashart/backend/capability/payment/api"
 	paymentstore "bashart/backend/capability/payment/store"
+	"bashart/backend/foundation/sqldb"
 )
 
 // pgNotifyFixture wires the payment module over the real PostgreSQL store
@@ -49,8 +50,12 @@ func newPGNotifyFixture(t *testing.T) *pgNotifyFixture {
 	t.Helper()
 	g := newPGGraph(t)
 	f := &pgNotifyFixture{t: t, ctx: context.Background(), graph: g, now: g.now, gateway: &notifyGateway{}}
+	handle, err := sqldb.Open(g.db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
 	store, err := paymentstore.New(paymentstore.Deps{
-		DB: paymentstore.WrapSQL(g.db), Dialect: paymentstore.Postgres, Now: f.nowFn,
+		DB: handle, Now: f.nowFn,
 	})
 	if err != nil {
 		t.Fatalf("payment store for notification retry: %v", err)
@@ -183,6 +188,10 @@ func (g *notifyGateway) Parse(_ context.Context, notification paymentapi.Notific
 
 func (g *notifyGateway) Settlements(_ context.Context, _ string) ([]paymentapi.PaymentOrder, error) {
 	return nil, nil
+}
+
+func (g *notifyGateway) Query(_ context.Context, _ paymentapi.PaymentOrder) (paymentapi.PaymentOrder, error) {
+	return paymentapi.PaymentOrder{}, nil
 }
 
 func (g *notifyGateway) nextSeq() int {

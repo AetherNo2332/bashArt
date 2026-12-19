@@ -2,7 +2,6 @@ package assembly
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +19,7 @@ import (
 	"bashart/backend/capability/policysettings"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/sqldb"
 )
 
 // Compile-time contract bindings between capability/affiliate and the
@@ -175,12 +175,11 @@ func (b *affiliateRegistrationBinder) BindReferral(ctx context.Context, userID, 
 
 // wireAffiliate builds the affiliate store, module and HTTP surface and mounts
 // them at /affiliate/.
-func wireAffiliate(db *sql.DB, dialect string, now func() time.Time, newID func() (string, error), auth *identity.Module,
+func wireAffiliate(handle *sqldb.DB, now func() time.Time, newID func() (string, error), auth *identity.Module,
 	policy *policysettings.Module, billingModule *billing.Module) (*affiliate.Module, http.Handler, error) {
 	store, err := affiliatestore.New(affiliatestore.Deps{
-		DB:      affiliatestore.WrapSQL(db),
-		Dialect: affiliatestore.Dialect(dialect),
-		Now:     now,
+		DB:  handle,
+		Now: now,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.affiliate.store", "affiliate store wiring failed", err)

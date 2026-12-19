@@ -26,6 +26,7 @@ import (
 	identitystore "bashart/backend/capability/identity/store"
 	"bashart/backend/foundation/outbound"
 	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -280,9 +281,12 @@ func TestOAuthProviders_OIDCFlowSendsConfiguredClientSecret(t *testing.T) {
 	if err := migrations.ApplyDialect(ctx, db, "sqlite"); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
 	st, err := identitystore.New(identitystore.Deps{
-		DB:      identitystore.WrapSQL(db),
-		Dialect: identitystore.SQLite,
+		DB: handle,
 	})
 	if err != nil {
 		t.Fatalf("identity store: %v", err)

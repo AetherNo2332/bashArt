@@ -61,6 +61,7 @@ import (
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/foundation/redact"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/modules/canvas"
 )
 
@@ -171,9 +172,13 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	if deps.KV == nil {
 		return nil, errclass.NewError(errclass.ClassInternal, "assembly.kv", "Slice1Deps.KV is required: quotas, rate limits and leases are multi-instance state")
 	}
-	dialect := deps.SQLDialect
-	if dialect == "" {
-		dialect = string(auditstore.Postgres)
+	// The shared dialect-aware handle is opened once at the Slice 1 root and
+	// frozen over the injected pool: empty SQLDialect defaults to postgres,
+	// matching the previous store templates. Stores receive this neutral handle
+	// and carry no dialect themselves.
+	handle, err := sqldb.Open(deps.DB, deps.SQLDialect)
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.database", "slice1 database handle wiring failed", err)
 	}
 	now := deps.Now
 	if now == nil {
@@ -198,14 +203,14 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 		return adminActor(identityModule)(ctx, r)
 	}
 
-	auditModule, auditHandler, err := wireAudit(deps.DB, dialect, now, newID, authorizeAdmin)
+	auditModule, auditHandler, err := wireAudit(handle, now, newID, authorizeAdmin)
 	if err != nil {
 		return nil, err
 	}
 	out.Audit = auditModule
 	out.Routes.Handle("/admin/audit", auditHandler)
 
-	policyModule, policyHandler, err := wirePolicysettings(deps.DB, dialect, now, newID, auditModule, authorizeAdmin)
+	policyModule, policyHandler, err := wirePolicysettings(handle, now, newID, auditModule, authorizeAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +238,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/public/appearance", policyPublicHandler)
 	out.Routes.Handle("/public/welcome", policyPublicHandler)
 
-	mailModule, mailHandler, err := wireMail(deps, dialect, now, newID, policyModule, authorizeAdmin)
+	mailModule, mailHandler, err := wireMail(deps, handle, now, newID, policyModule, authorizeAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +247,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/admin/settings/email/test", mailHandler)
 	out.Routes.Handle("/admin/email-logs", mailHandler)
 
-	announcementsModule, announcementsHandler, err := wireAnnouncements(deps.DB, dialect, now, newID, identityModule, auditModule)
+	announcementsModule, announcementsHandler, err := wireAnnouncements(handle, now, newID, identityModule, auditModule)
 	if err != nil {
 		return nil, err
 	}
@@ -256,14 +261,14 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/admin/banner-announcements/", announcementsHandler)
 
 	binderSlot := &affiliateRegistrationBinder{}
-	identityModule, identityHandler, err := wireIdentity(deps, dialect, now, newID, policyModule, auditModule, mailModule, binderSlot)
+	identityModule, identityHandler, err := wireIdentity(deps, handle, now, newID, policyModule, auditModule, mailModule, binderSlot)
 	if err != nil {
 		return nil, err
 	}
 	out.Identity = identityModule
 	out.Routes.Handle("/identity/", identityHandler)
 
-	canvasModule, canvasHandler, err := wireCanvas(deps.DB, dialect, identityModule)
+	canvasModule, canvasHandler, err := wireCanvas(handle, identityModule)
 	if err != nil {
 		return nil, err
 	}
@@ -271,14 +276,14 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/api/canvases", canvasHandler)
 	out.Routes.Handle("/api/canvases/", canvasHandler)
 
-	billingModule, billingHandler, err := wireBilling(deps, dialect, now, newID, identityModule, policyModule, auditModule)
+	billingModule, billingHandler, err := wireBilling(deps, handle, now, newID, identityModule, policyModule, auditModule)
 	if err != nil {
 		return nil, err
 	}
 	out.Billing = billingModule
 	out.Routes.Handle("/billing/", billingHandler)
 
-	affiliateModule, affiliateHandler, err := wireAffiliate(deps.DB, dialect, now, newID, identityModule, policyModule, billingModule)
+	affiliateModule, affiliateHandler, err := wireAffiliate(handle, now, newID, identityModule, policyModule, billingModule)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +294,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// wired above.
 	binderSlot.set(affiliateModule)
 
-	paymentModule, paymentHandler, err := wirePayment(deps, dialect, now, newID, identityModule, billingModule, affiliateModule, auditModule)
+	paymentModule, paymentHandler, err := wirePayment(deps, handle, now, newID, identityModule, billingModule, affiliateModule, auditModule)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +304,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// (/payment/admin/*). No legacy /billing/* alias is kept.
 	out.Routes.Handle("/payment/", paymentHandler)
 
-	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, dialect, now, newID, policyModule, identityModule, auditModule)
+	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, handle, now, newID, policyModule, identityModule, auditModule)
 	if err != nil {
 		return nil, err
 	}
@@ -331,11 +336,10 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 // their Deps and receive this module with no adapter in between.
 var _ auditmodel.Sink = (*audit.Module)(nil)
 
-func wireAudit(db *sql.DB, dialect string, now func() time.Time, newID func() (string, error),
+func wireAudit(handle *sqldb.DB, now func() time.Time, newID func() (string, error),
 	authorize func(context.Context, *http.Request) (string, error)) (*audit.Module, http.Handler, error) {
 	store, err := auditstore.New(auditstore.Deps{
-		DB:      auditstore.WrapSQL(db),
-		Dialect: auditstore.Dialect(dialect),
+		DB: handle,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.audit.store", "audit store wiring failed", err)
@@ -352,11 +356,10 @@ func wireAudit(db *sql.DB, dialect string, now func() time.Time, newID func() (s
 }
 
 // wirePolicysettings adapts the settings store.
-func wirePolicysettings(db *sql.DB, dialect string, now func() time.Time, newID func() (string, error), audit *audit.Module,
+func wirePolicysettings(handle *sqldb.DB, now func() time.Time, newID func() (string, error), audit *audit.Module,
 	authorize func(context.Context, *http.Request) (string, error)) (*policysettings.Module, http.Handler, error) {
 	store, err := policystore.New(policystore.Deps{
-		DB:      policystore.WrapSQL(db),
-		Dialect: policystore.Dialect(dialect),
+		DB: handle,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings.store", "settings store wiring failed", err)
@@ -398,13 +401,12 @@ var (
 // transport and the policy-backed domain whitelist. The whitelist closure is
 // the only seam between mail and policysettings: mail asks, policy answers,
 // and neither imports the other.
-func wireMail(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, authorize func(context.Context, *http.Request) (string, error)) (*mail.Module, *mailsurface.Handler, error) {
+func wireMail(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, authorize func(context.Context, *http.Request) (string, error)) (*mail.Module, *mailsurface.Handler, error) {
 	if policy == nil {
 		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.mail", "policy module is required for the email domain whitelist")
 	}
 	store, err := mailstore.New(mailstore.Deps{
-		DB:      mailstore.WrapSQL(deps.DB),
-		Dialect: mailstore.Dialect(dialect),
+		DB: handle,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.store", "mail store wiring failed", err)
@@ -431,7 +433,7 @@ func wireMail(deps Slice1Deps, dialect string, now func() time.Time, newID func(
 
 // wireIdentity adapts the identity store, the shared KV, the mail capability
 // and the optional affiliate registration binder.
-func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auditModule *audit.Module, mailModule *mail.Module, promoterBinder identityapi.PromoterBinder) (*identity.Module, http.Handler, error) {
+func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auditModule *audit.Module, mailModule *mail.Module, promoterBinder identityapi.PromoterBinder) (*identity.Module, http.Handler, error) {
 	if deps.Identity.Outbound == nil {
 		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.identity", "IdentityDeps.Outbound is required (foundation/outbound client)")
 	}
@@ -439,8 +441,7 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.identity", "IdentityDeps.Providers must contain at least one provider")
 	}
 	store, err := identitystore.New(identitystore.Deps{
-		DB:      identitystore.WrapSQL(deps.DB),
-		Dialect: identitystore.Dialect(dialect),
+		DB: handle,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.identity.store", "identity store wiring failed", err)
@@ -495,7 +496,7 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 // wireAssets adapts the assets store, the injected storage adapters and the
 // bucket lookups, whose top level is the policysettings module, then builds the
 // assets HTTP surface and its write guard over the same module.
-func wireAssets(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module, audit *audit.Module) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
+func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module, audit *audit.Module) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
 	if deps.Assets.Objects == nil || deps.Assets.Local == nil {
 		return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "AssetsDeps.Objects and AssetsDeps.Local are required")
 	}
@@ -504,8 +505,7 @@ func wireAssets(deps Slice1Deps, dialect string, now func() time.Time, newID fun
 		refs = noReferences{}
 	}
 	store, err := assetstore.New(assetstore.Deps{
-		DB:      assetstore.WrapSQL(deps.DB),
-		Dialect: assetstore.Dialect(dialect),
+		DB: handle,
 	})
 	if err != nil {
 		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.store", "assets store wiring failed", err)
@@ -668,14 +668,13 @@ func OAuthProviders(rawJSON string) ([]identityapi.Provider, string, error) {
 // The billing surface never parses a credential itself: it receives the same
 // sessionUserID and adminActor adapters the assets and admin surfaces use, so
 // the live identity session is the only source of a caller or an administrator.
-func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), auth *identity.Module, policy *policysettings.Module, audit *audit.Module) (*billing.Module, http.Handler, error) {
+func wireBilling(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), auth *identity.Module, policy *policysettings.Module, audit *audit.Module) (*billing.Module, http.Handler, error) {
 	facts := deps.Billing.Facts
 	if facts == nil {
 		facts = noEvidence
 	}
 	store, err := billingstore.New(billingstore.Deps{
-		DB:       billingstore.WrapSQL(deps.DB),
-		Dialect:  billingstore.Dialect(dialect),
+		DB:       handle,
 		Now:      now,
 		Location: deps.Billing.Location,
 	})
@@ -722,11 +721,10 @@ func wireBilling(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 // The governance audit sink is the audit capability's own module: it already
 // satisfies foundation/audit.Sink, so an administrator write appends its entry
 // inside the payment write transaction with no adapter in between.
-func wirePayment(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), auth *identity.Module,
+func wirePayment(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), auth *identity.Module,
 	billingModule *billing.Module, affiliateModule *affiliate.Module, auditModule *audit.Module) (*payment.Module, http.Handler, error) {
 	store, err := paymentstore.New(paymentstore.Deps{
-		DB:       paymentstore.WrapSQL(deps.DB),
-		Dialect:  paymentstore.Dialect(dialect),
+		DB:       handle,
 		Now:      now,
 		Location: deps.Billing.Location,
 	})

@@ -37,6 +37,7 @@ import (
 	"bashart/backend/capability/payment"
 	paymentapi "bashart/backend/capability/payment/api"
 	paymentstore "bashart/backend/capability/payment/store"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -247,15 +248,19 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 		seq++
 		return formatTestID(seq), nil
 	}
-	bs, err := billingstore.New(billingstore.Deps{DB: billingstore.WrapSQL(db), Dialect: billingstore.SQLite, Now: clock})
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
+	bs, err := billingstore.New(billingstore.Deps{DB: handle, Now: clock})
 	if err != nil {
 		t.Fatalf("billing store: %v", err)
 	}
-	as, err := affiliatestore.New(affiliatestore.Deps{DB: affiliatestore.WrapSQL(db), Dialect: affiliatestore.Dialect("sqlite"), Now: clock})
+	as, err := affiliatestore.New(affiliatestore.Deps{DB: handle, Now: clock})
 	if err != nil {
 		t.Fatalf("affiliate store: %v", err)
 	}
-	ps, err := paymentstore.New(paymentstore.Deps{DB: paymentstore.WrapSQL(db), Dialect: paymentstore.SQLite, Now: clock})
+	ps, err := paymentstore.New(paymentstore.Deps{DB: handle, Now: clock})
 	if err != nil {
 		t.Fatalf("payment store: %v", err)
 	}

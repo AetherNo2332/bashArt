@@ -20,6 +20,7 @@ import (
 	paymentapi "bashart/backend/capability/payment/api"
 	paymentstore "bashart/backend/capability/payment/store"
 	"bashart/backend/foundation/id"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -261,9 +262,12 @@ func TestPG_Live_SettleRollbackOnLedgerFailure(t *testing.T) {
 func TestPG_Live_PaidOnSubsecondBoundary(t *testing.T) {
 	ctx := context.Background()
 	g := newPGGraph(t)
+	handle, err := sqldb.Open(g.db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
 	store, err := paymentstore.New(paymentstore.Deps{
-		DB:       paymentstore.WrapSQL(g.db),
-		Dialect:  paymentstore.Postgres,
+		DB:       handle,
 		Now:      func() time.Time { return g.now },
 		Location: time.FixedZone("UTC+8", 8*60*60),
 	})

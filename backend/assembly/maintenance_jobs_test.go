@@ -31,6 +31,7 @@ import (
 	billingapi "bashart/backend/capability/billing/api"
 	billingstore "bashart/backend/capability/billing/store"
 	"bashart/backend/foundation/audit"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 )
@@ -155,10 +156,13 @@ func newMaintenanceGraph(t *testing.T) *maintenanceGraph {
 	}
 	g.graph = graph
 
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
 	store, err := assetsstore.New(assetsstore.Deps{
-		DB:      assetsstore.WrapSQL(db),
-		Dialect: assetsstore.SQLite,
-		Now:     g.nowFn,
+		DB:  handle,
+		Now: g.nowFn,
 	})
 	if err != nil {
 		t.Fatalf("assets store for seeding: %v", err)
@@ -231,10 +235,13 @@ type maintenanceBillingOptions struct {
 // same SQLite file with scripted facts and thresholds.
 func (g *maintenanceGraph) useBillingModule(t *testing.T, opts maintenanceBillingOptions) *billing.Module {
 	t.Helper()
+	handle, err := sqldb.Open(g.db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
 	store, err := billingstore.New(billingstore.Deps{
-		DB:      billingstore.WrapSQL(g.db),
-		Dialect: billingstore.SQLite,
-		Now:     g.nowFn,
+		DB:  handle,
+		Now: g.nowFn,
 	})
 	if err != nil {
 		t.Fatalf("billing store for maintenance: %v", err)

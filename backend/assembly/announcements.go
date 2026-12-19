@@ -1,7 +1,6 @@
 package assembly
 
 import (
-	"database/sql"
 	"net/http"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"bashart/backend/capability/audit"
 	"bashart/backend/capability/identity"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/sqldb"
 )
 
 // Compile-time contract bindings between capability/announcements and the
@@ -28,16 +28,14 @@ var (
 // banner_announcements; image references reuse the assets capability, this
 // capability opens no upload storage.
 func wireAnnouncements(
-	db *sql.DB,
-	dialect string,
+	handle *sqldb.DB,
 	now func() time.Time,
 	newID func() (string, error),
 	auth *identity.Module,
 	auditModule *audit.Module,
 ) (*announcements.Module, http.Handler, error) {
 	store, err := announcementsstore.New(announcementsstore.Deps{
-		DB:      announcementsstore.WrapSQL(db),
-		Dialect: announcementsstore.Dialect(dialect),
+		DB: handle,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.announcements.store", "announcements store wiring failed", err)

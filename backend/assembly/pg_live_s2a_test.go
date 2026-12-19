@@ -26,6 +26,7 @@ import (
 	generationstore "bashart/backend/capability/generation/store"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	logicalmodelstore "bashart/backend/capability/logicalmodel/store"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -96,21 +97,19 @@ func TestPG_Live_S2AStores(t *testing.T) {
 		t.Fatalf("S2A tables = %d, want 12", got)
 	}
 
-	chStore, err := channeladminstore.New(channeladminstore.Deps{
-		DB: channeladminstore.WrapSQL(db), Dialect: channeladminstore.Postgres,
-	})
+	handle, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
+	chStore, err := channeladminstore.New(channeladminstore.Deps{DB: handle})
 	if err != nil {
 		t.Fatalf("new channeladmin store: %v", err)
 	}
-	lgStore, err := logicalmodelstore.New(logicalmodelstore.Deps{
-		DB: logicalmodelstore.WrapSQL(db), Dialect: logicalmodelstore.Postgres,
-	})
+	lgStore, err := logicalmodelstore.New(logicalmodelstore.Deps{DB: handle})
 	if err != nil {
 		t.Fatalf("new logicalmodel store: %v", err)
 	}
-	genStore, err := generationstore.New(generationstore.Deps{
-		DB: generationstore.WrapSQL(db), Dialect: generationstore.Postgres,
-	})
+	genStore, err := generationstore.New(generationstore.Deps{DB: handle})
 	if err != nil {
 		t.Fatalf("new generation store: %v", err)
 	}

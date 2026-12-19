@@ -30,8 +30,10 @@ import (
 	"bashart/backend/capability/task/authorization"
 	"bashart/backend/capability/task/delivery"
 	taskstore "bashart/backend/capability/task/store"
+	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/outbound"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/workbench"
 	workbenchapi "bashart/backend/modules/workbench/api"
@@ -133,6 +135,10 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if dialect == "" {
 		dialect = "postgres"
 	}
+	handle, err := sqldb.Open(deps.Slice1.DB, dialect)
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.workbench", "workbench database handle wiring failed", err)
+	}
 
 	// Billing's refund scan asks for task facts at call time. The closure holder
 	// is a local pointer assigned after the task capability exists; there is no
@@ -152,7 +158,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, errclassInternal("assembly.workbench", "ProviderOutbound or IdentityDeps.Outbound is required for provider execution")
 	}
 
-	channelStore, err := channeladminstore.New(channeladminstore.Deps{DB: channeladminstore.WrapSQL(deps.Slice1.DB), Dialect: channeladminstore.Dialect(dialect)})
+	channelStore, err := channeladminstore.New(channeladminstore.Deps{DB: handle})
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +175,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	out.ChannelAdmin = channelModule
 
-	logicalStore, err := logicalmodelstore.New(logicalmodelstore.Deps{DB: logicalmodelstore.WrapSQL(deps.Slice1.DB), Dialect: logicalmodelstore.Dialect(dialect)})
+	logicalStore, err := logicalmodelstore.New(logicalmodelstore.Deps{DB: handle})
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +204,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Generation = generationModule
 
 	taskSQL, err := taskstore.New(taskstore.Deps{
-		DB: taskstore.WrapSQL(deps.Slice1.DB), Dialect: taskstore.Dialect(dialect), Now: now, NewID: newID,
+		DB: handle, Now: now, NewID: newID,
 	})
 	if err != nil {
 		return nil, err
@@ -232,7 +238,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	facts.task = taskModule
 
 	workbenchSQL, err := workbenchstore.New(workbenchstore.Deps{
-		DB: workbenchstore.WrapSQL(deps.Slice1.DB), Dialect: workbenchstore.Dialect(dialect), Now: now, NewID: newID,
+		DB: handle, Now: now, NewID: newID,
 	})
 	if err != nil {
 		return nil, err

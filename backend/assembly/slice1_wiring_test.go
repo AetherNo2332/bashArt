@@ -36,6 +36,7 @@ import (
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	policysettingscontract "bashart/backend/capability/policysettings/api/contracttest"
 	"bashart/backend/foundation/outbound"
+	"bashart/backend/foundation/sqldb"
 )
 
 // brokenConnector stands in for a deployment with no SQL driver linked: the pool
@@ -464,7 +465,11 @@ func TestSlice1_ContractSuitesRunThroughTheCompositionRoot(t *testing.T) {
 // adapter and the capability port: a signature drift here breaks assembly, so the
 // test asserts it explicitly.
 func TestSlice1_AuditStoreAdapterKeepsPortShape(t *testing.T) {
-	store, err := auditstore.New(auditstore.Deps{DB: auditstore.WrapSQL(zeroDB())})
+	handle, err := sqldb.Open(zeroDB(), "postgres")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
+	store, err := auditstore.New(auditstore.Deps{DB: handle})
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}

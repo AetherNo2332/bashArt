@@ -21,6 +21,7 @@ import (
 
 	taskapi "bashart/backend/capability/task/api"
 	taskstore "bashart/backend/capability/task/store"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 )
@@ -94,8 +95,11 @@ func TestPG_Live_TaskControl(t *testing.T) {
 	base := time.Date(2025, 12, 17, 9, 0, 0, 0, time.UTC)
 	now := base
 	seq := slice2ASeqIDs()
-	taskDB := taskstore.WrapSQL(db)
-	store, err := taskstore.New(taskstore.Deps{DB: taskDB, Dialect: taskstore.Postgres,
+	taskDB, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
+	store, err := taskstore.New(taskstore.Deps{DB: taskDB,
 		Now: func() time.Time { return now }, NewID: seq})
 	if err != nil {
 		t.Fatalf("new task store: %v", err)

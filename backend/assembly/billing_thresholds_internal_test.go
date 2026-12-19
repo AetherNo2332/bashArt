@@ -19,6 +19,7 @@ import (
 	"bashart/backend/capability/policysettings"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	policystore "bashart/backend/capability/policysettings/store"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -34,10 +35,12 @@ func newPolicyModuleForThresholds(t *testing.T) (*policysettings.Module, *sql.DB
 	if err := migrations.ApplyDialect(ctx, db, "sqlite"); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	dialect := policystore.Dialect("sqlite")
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
 	store, err := policystore.New(policystore.Deps{
-		DB:      policystore.WrapSQL(db),
-		Dialect: dialect,
+		DB: handle,
 	})
 	if err != nil {
 		t.Fatalf("policy store: %v", err)
