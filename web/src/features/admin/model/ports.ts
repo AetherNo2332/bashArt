@@ -63,6 +63,8 @@ export interface AdminPorts {
   listPaymentReconciliations(): Promise<AdminListPage<AdminRow> | null>
   /** payment 对账明细列表（按批次 runId；capabilities/payment 管理员读轴）。 */
   listPaymentReconciliationItems(runId: string): Promise<AdminListPage<AdminRow> | null>
+  /** billing 单批次兑换码列表（按批次 id；capabilities/billing 管理员读轴）。 */
+  listRedeemCodes(batchId: string): Promise<AdminListPage<AdminRow> | null>
   /** billing 账单订单列表（capabilities/billing 管理员读轴）。 */
   listBillingOrders(): Promise<AdminListPage<AdminRow> | null>
   /**

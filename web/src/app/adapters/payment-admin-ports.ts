@@ -49,6 +49,7 @@ export function createPaymentAdminPorts(
       const page = await payment.listReconciliations()
       const runs = page.Runs ?? []
       const rows: AdminRow[] = runs.map((run) => ({
+        id: run.ID,
         day: run.Day,
         checked: run.Checked,
         mismatched: run.Mismatched,

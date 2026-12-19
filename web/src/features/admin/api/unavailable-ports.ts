@@ -47,6 +47,7 @@ export function createUnavailableAdminPorts(): AdminPorts {
 listAffiliateCommissions: emptyPage,
     listPaymentReconciliations: emptyPage,
     listPaymentReconciliationItems: emptyPage,
+    listRedeemCodes: emptyPage,
     listBillingOrders: emptyPage,
     exportPaymentReconciliationCsv: nullBlob,
     exportPaymentOrdersCsv: nullBlob,

@@ -19,7 +19,7 @@ import type { AdminListPage, AdminPorts, AdminRow, AdminWriteResult } from '@/fe
  */
 export type BillingAdminCapability = Pick<
   BillingAdminReadPort,
-  'adminLedger' | 'redeemBatches'
+  'adminLedger' | 'redeemBatches' | 'redeemCodes'
 > &
   Pick<BillingAdminOrderReadPort, 'listOrders'> &
   BillingAdminWritePort
@@ -71,6 +71,23 @@ export function createBillingAdminPorts(
         count: batch.Count,
         redeemedCount: batch.RedeemedCount,
         disabled: batch.Disabled,
+      }))
+      return { rows, total: page.Total, page: page.Page }
+    },
+
+    async listRedeemCodes(batchId: string): Promise<AdminListPage<AdminRow> | null> {
+      const page = await billing.redeemCodes(batchId)
+      const codes = page.Codes ?? []
+      const rows: AdminRow[] = codes.map((code) => ({
+        id: code.ID,
+        batchId: code.BatchID,
+        code: code.Code,
+        amount: toFiniteNumber(code.AmountMicrocredits),
+        status: code.Status,
+        disabled: code.Disabled,
+        redeemedBy: code.RedeemedBy,
+        redeemedAt: code.RedeemedAt,
+        createdAt: code.CreatedAt,
       }))
       return { rows, total: page.Total, page: page.Page }
     },

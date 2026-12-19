@@ -7,7 +7,7 @@ import {
   validateExportDay,
   type ExportDayError,
 } from '../model/action'
-import type { AdminPorts } from '../model/ports'
+import type { AdminPorts, AdminWriteResult } from '../model/ports'
 import type { AdminActionIntent, ConfigAction } from '../model/types'
 
 /**
@@ -41,6 +41,12 @@ export interface AdminActionController {
   confirmDialog: () => void
   cancelDialog: () => void
   dismissNotice: () => void
+  /** 导出指定批次的对账明细 CSV（抽屉上下文携带 runId）。 */
+  exportItems: (runId: string) => void
+  /** 禁用兑换码批次；返回是否成功（成功后由调用方重读父列表）。 */
+  disableBatch: (id: string, note?: string) => Promise<boolean>
+  /** 禁用单条兑换码；返回是否成功。 */
+  disableCode: (id: string, note?: string) => Promise<boolean>
 }
 
 export interface AdminActionOptions {
@@ -100,6 +106,27 @@ export function useAdminAction(
       setNotice({ tone: 'info', messageKey: 'admin.exportReconciliation.notice.done' })
     },
     [device],
+  )
+
+  // 写轴：分类化回执归一为成功 / 失败 Notice；异常同样落失败回执，不抛给视图。
+  const runWrite = useCallback(
+    async (fn: () => Promise<AdminWriteResult>): Promise<boolean> => {
+      setNotice(null)
+      let result: AdminWriteResult
+      try {
+        result = await fn()
+      } catch {
+        setNotice({ tone: 'danger', messageKey: 'admin.redeem.notice.failed' })
+        return false
+      }
+      if (result.ok) {
+        setNotice({ tone: 'info', messageKey: 'admin.redeem.notice.disabled' })
+        return true
+      }
+      setNotice({ tone: 'danger', messageKey: 'admin.redeem.notice.failed' })
+      return false
+    },
+    [],
   )
 
   const openIntent = useCallback(
@@ -239,6 +266,30 @@ export function useAdminAction(
     }
   }, [confirmExportReconciliation, dialog])
 
+  const exportItems = useCallback(
+    (runId: string) => {
+      if (!runId) {
+        setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
+        return
+      }
+      void runDirectExport(
+        (signal) => ports.exportPaymentItemsCsv(runId, signal),
+        `reconciliation-items-${runId}.csv`,
+      )
+    },
+    [ports, runDirectExport],
+  )
+
+  const disableBatch = useCallback(
+    (id: string, note?: string) => runWrite(() => ports.disableRedemptionBatch(id, note)),
+    [ports, runWrite],
+  )
+
+  const disableCode = useCallback(
+    (id: string, note?: string) => runWrite(() => ports.disableRedemptionCode(id, note)),
+    [ports, runWrite],
+  )
+
   return {
     dialog,
     notice,
@@ -247,5 +298,8 @@ export function useAdminAction(
     confirmDialog,
     cancelDialog,
     dismissNotice,
+    exportItems,
+    disableBatch,
+    disableCode,
   }
 }

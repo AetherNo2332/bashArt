@@ -82,6 +82,8 @@ describe('admin 配置对象注册表', () => {
       'status',
       'time',
     ])
-    expect(config?.actions).toBeUndefined()
+    expect(config?.actions?.map((action) => action.key)).toEqual(['exportRuns'])
+    expect(config?.detail?.port).toBe('listPaymentReconciliationItems')
+    expect(config?.detail?.rowIdKey).toBe('id')
   })
 })

@@ -78,6 +78,8 @@ const messages = {
   'admin.action.refund': '退款',
   'admin.action.newBatch': '新建批次',
   'admin.action.disable': '禁用',
+  'admin.action.disableBatch': '禁用批次',
+  'admin.action.disableCode': '禁用单码',
   'admin.action.testMail': '发送测试邮件',
   'admin.action.probe': '连接测试',
   'admin.action.checkUpdate': '检查更新',
@@ -108,6 +110,23 @@ const messages = {
   'admin.column.day': '对账日',
   'admin.column.checked': '已核对',
   'admin.column.mismatched': '差异数',
+  'admin.column.memo': '明细',
+  'admin.column.redeemedBy': '兑换人',
+
+  // ── 明细抽屉 ──────────────────────────────────────────────────────────────
+  'admin.detail.view': '查看明细',
+  'admin.detail.empty.title': '暂无记录',
+  'admin.detail.empty.hint': '该分组下还没有记录。',
+  'admin.detail.unavailable.title': '明细不可用',
+  'admin.detail.unavailable.hint': '后端明细合同尚未接通。',
+  'admin.common.loading': '加载中…',
+
+  // ── 兑换码禁用确认 ───────────────────────────────────────────────────────
+  'admin.redeem.confirm.title': '确定禁用该兑换码？',
+  'admin.redeem.confirm.body': '批次内未兑换的码将被拦截、无法领取；该操作会写入审计，且不可撤销。',
+  'admin.redeem.confirm.notePlaceholder': '原因（可选）',
+  'admin.redeem.notice.disabled': '已禁用兑换。',
+  'admin.redeem.notice.failed': '禁用失败，请稍后重试。',
 
   // ── 导出对账对话框 ──────────────────────────────────────────────────────
   'admin.exportReconciliation.title': '导出对账 CSV',

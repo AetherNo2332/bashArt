@@ -78,6 +78,8 @@ const messages = {
   'admin.action.refund': 'Refund',
   'admin.action.newBatch': 'New batch',
   'admin.action.disable': 'Disable',
+  'admin.action.disableBatch': 'Disable batch',
+  'admin.action.disableCode': 'Disable code',
   'admin.action.testMail': 'Send test email',
   'admin.action.probe': 'Test connection',
   'admin.action.checkUpdate': 'Check for updates',
@@ -108,6 +110,23 @@ const messages = {
   'admin.column.day': 'Reconciliation day',
   'admin.column.checked': 'Checked',
   'admin.column.mismatched': 'Mismatched',
+  'admin.column.memo': 'Detail',
+  'admin.column.redeemedBy': 'Redeemed by',
+
+  // ── Detail drawer ────────────────────────────────────────────────────────
+  'admin.detail.view': 'View details',
+  'admin.detail.empty.title': 'No records',
+  'admin.detail.empty.hint': 'This group has no records yet.',
+  'admin.detail.unavailable.title': 'Details unavailable',
+  'admin.detail.unavailable.hint': 'The backend details contract is not connected yet.',
+  'admin.common.loading': 'Loading…',
+
+  // ── Redeem disable confirm ───────────────────────────────────────────────
+  'admin.redeem.confirm.title': 'Disable this redemption?',
+  'admin.redeem.confirm.body': 'Unredeemed codes in this batch will be blocked from being claimed. This action is audited and cannot be undone.',
+  'admin.redeem.confirm.notePlaceholder': 'Reason (optional)',
+  'admin.redeem.notice.disabled': 'Redemption disabled.',
+  'admin.redeem.notice.failed': 'Disable failed, please try again later.',
 
   // ── Reconciliation export dialog ────────────────────────────────────────
   'admin.exportReconciliation.title': 'Export reconciliation CSV',

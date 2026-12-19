@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
@@ -6,6 +7,7 @@ import { useAdminAction } from '../hooks/use-admin-action'
 import { actionDisabled } from '../model/action'
 import type { AdminPorts } from '../model/ports'
 import type { AdminConfig, AdminRow } from '../model/types'
+import { DetailDrawer } from './detail-drawer'
 import { EmptyState } from './controls/empty-state'
 import { Notice } from './controls/notice'
 import { StatusBadge } from './controls/status-badge'
@@ -32,6 +34,8 @@ export function ConfigList(props: {
   const rows = props.data.rows
   const unavailable = props.data.status === 'unavailable'
   const actionApi = useAdminAction(props.ports, { now: props.now })
+  const [selected, setSelected] = useState<AdminRow | null>(null)
+  const hasDetail = props.config.detail !== undefined
 
   const actions = (props.config.actions ?? []).map((action) => {
     const disabled = actionDisabled(action, unavailable)
@@ -88,6 +92,9 @@ export function ConfigList(props: {
                     {t(column.labelKey as MessageKey)}
                   </th>
                 ))}
+                {hasDetail ? (
+                  <th className="px-3 py-2 text-right text-caption font-semibold text-muted"> </th>
+                ) : null}
               </tr>
             </thead>
             <tbody>
@@ -102,12 +109,30 @@ export function ConfigList(props: {
                       </td>
                     )
                   })}
+                  {hasDetail ? (
+                    <td className="px-3 py-2 text-right">
+                      <Button variant="ghost" size="sm" onClick={() => setSelected(row)}>
+                        {t('admin.detail.view')}
+                      </Button>
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+
+      {hasDetail && selected !== null ? (
+        <DetailDrawer
+          config={props.config}
+          parentRow={selected}
+          ports={props.ports}
+          action={actionApi}
+          onClose={() => setSelected(null)}
+          onChanged={() => props.data.reload?.()}
+        />
+      ) : null}
     </div>
   )
 }

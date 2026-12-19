@@ -86,6 +86,19 @@ export interface AdminConfig {
   fields?: readonly ConfigField[]
   columns?: readonly ConfigColumn[]
   actions?: readonly ConfigAction[]
+  /** 行次级抽屉（明细 / 单码列表）；缺省即纯列表。 */
+  detail?: ConfigDetail
+}
+
+/** 行次级抽屉声明：主表一行打开抽屉，经 `port` 按 `rowIdKey` 拉取次级列表。 */
+export interface ConfigDetail {
+  /** 次级列表端口方法名（对应 AdminPorts 上一条读轴）。 */
+  port: string
+  /** 抽屉标题文案 key。 */
+  titleKey: string
+  /** 主表行上取次级列表入参的字段名（如批次 / 运行 id）。 */
+  rowIdKey: string
+  columns: readonly ConfigColumn[]
 }
 
 /** 列表行的宽松值类型：真实 wire 适配后再收窄为具名 DTO。 */

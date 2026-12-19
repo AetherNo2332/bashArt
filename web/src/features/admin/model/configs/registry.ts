@@ -310,8 +310,26 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gapLabelKey: 'admin.gap.capability',
     port: 'listPaymentReconciliations',
     columns: [COL_DAY, COL_CHECKED, COL_MISMATCHED, COL_STATUS, COL_TIME],
-    // 债务：批次 / 明细 CSV 导出端口与适配器已就绪，但列表缺行选择 / 明细抽屉上下文，
-    // 按钮待抽屉与选择 UI 落地后启用；不在此造假导出链路。
+    actions: [
+      {
+        key: 'exportRuns',
+        labelKey: 'admin.action.exportRuns',
+        variant: 'outline',
+        intent: 'exportPaymentRuns',
+      },
+    ],
+    detail: {
+      port: 'listPaymentReconciliationItems',
+      titleKey: 'admin.reconciliation.detail.title',
+      rowIdKey: 'id',
+      columns: [
+        COL_ORDER,
+        COL_KIND,
+        COL_ID,
+        COL_TIME,
+        { key: 'memo', labelKey: 'admin.column.memo' },
+      ],
+    },
   },
   {
     id: 'credit-operations',
@@ -339,8 +357,19 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     columns: [COL_CODE, COL_AMOUNT, COL_STATUS, COL_TIME],
     actions: [
       { key: 'batch', labelKey: 'admin.action.newBatch', variant: 'default', disabled: true },
-      { key: 'disable', labelKey: 'admin.action.disable', variant: 'ghost', disabled: true },
     ],
+    detail: {
+      port: 'listRedeemCodes',
+      titleKey: 'admin.redeem.detail.title',
+      rowIdKey: 'code',
+      columns: [
+        COL_CODE,
+        COL_AMOUNT,
+        COL_STATUS,
+        { key: 'redeemedBy', labelKey: 'admin.column.redeemedBy' },
+        COL_TIME,
+      ],
+    },
   },
   {
     id: 'referral',
