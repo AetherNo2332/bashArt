@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -99,6 +100,28 @@ func TestSQLite_AnnouncementRoundTrip(t *testing.T) {
 		t.Fatalf("closed = %+v ok=%v err=%v", closed, ok, err)
 	}
 	_ = second
+}
+
+func TestSQLite_MissingRowReturnsNotFound(t *testing.T) {
+	s, _ := openSQLite(t)
+	ctx := context.Background()
+	now := fixedClock()
+
+	missing := api.Announcement{ID: "ghost", Title: "x", PublishedAt: now, CreatedAt: now, UpdatedAt: now}
+	if _, err := s.Update(ctx, missing, nil); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("missing update err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.Close(ctx, "ghost", now, nil); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("missing close err = %v, want ErrNotFound", err)
+	}
+
+	missingBanner := api.BannerAnnouncement{ID: "ghost", Title: "x", CreatedAt: now, UpdatedAt: now}
+	if _, err := s.UpdateBanner(ctx, missingBanner, nil); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("missing banner update err = %v, want ErrNotFound", err)
+	}
+	if err := s.DeleteBanner(ctx, "ghost", nil); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("missing banner delete err = %v, want ErrNotFound", err)
+	}
 }
 
 func TestSQLite_BannerRoundTrip(t *testing.T) {

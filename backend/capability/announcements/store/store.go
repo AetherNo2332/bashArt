@@ -101,7 +101,7 @@ func (s *S) Update(ctx context.Context, ann api.Announcement, then func(tx.Tx) e
 			return err
 		}
 		if affected == 0 {
-			return sql.ErrNoRows
+			return api.ErrNotFound
 		}
 		if then != nil {
 			return then(txn)
@@ -123,7 +123,7 @@ func (s *S) Close(ctx context.Context, id string, closedAt time.Time, then func(
 			return err
 		}
 		if affected == 0 {
-			return sql.ErrNoRows
+			return api.ErrNotFound
 		}
 		rows, err := txn.Query(ctx, s.sql(getAnnouncementSQL), id)
 		if err != nil {
@@ -131,7 +131,7 @@ func (s *S) Close(ctx context.Context, id string, closedAt time.Time, then func(
 		}
 		defer rows.Close()
 		if !rows.Next() {
-			return sql.ErrNoRows
+			return api.ErrNotFound
 		}
 		if closed, err = scanAnnouncement(rows); err != nil {
 			return err
@@ -250,7 +250,7 @@ func (s *S) MarkRead(ctx context.Context, userID string, ids []string, at time.T
 			if affected == 0 {
 				// ON CONFLICT DO UPDATE still reports the conflicted row as affected;
 				// a zero affected count means the announcement does not exist.
-				return sql.ErrNoRows
+				return api.ErrNotFound
 			}
 		}
 		return nil
@@ -303,7 +303,7 @@ func (s *S) UpdateBanner(ctx context.Context, banner api.BannerAnnouncement, the
 			return err
 		}
 		if affected == 0 {
-			return sql.ErrNoRows
+			return api.ErrNotFound
 		}
 		if then != nil {
 			return then(txn)
@@ -324,7 +324,7 @@ func (s *S) DeleteBanner(ctx context.Context, id string, then func(tx.Tx) error)
 			return err
 		}
 		if affected == 0 {
-			return sql.ErrNoRows
+			return api.ErrNotFound
 		}
 		if then != nil {
 			return then(txn)

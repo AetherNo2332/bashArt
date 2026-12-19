@@ -6,7 +6,6 @@ package banner
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -207,11 +206,15 @@ func (t *T) Active(ctx context.Context) ([]api.BannerAnnouncement, error) {
 	return rows, nil
 }
 
+// storeErr classifies a port error for the invariant layer: the store
+// translates a missing row into api.ErrNotFound, which passes through
+// unchanged; every other persistence failure wraps as ErrStoreUnavailable.
+// The facade never inspects driver-level errors such as sql.ErrNoRows.
 func storeErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, api.ErrNotFound) {
 		return api.ErrNotFound
 	}
 	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)

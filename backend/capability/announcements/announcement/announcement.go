@@ -6,7 +6,6 @@ package announcement
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -40,10 +39,10 @@ type Deps struct {
 // T is the announcement facade. All fields are immutable references, so every
 // method is safe for concurrent use.
 type T struct {
-	store  store
-	audit  audit.Sink
-	now    func() time.Time
-	newID  func() (string, error)
+	store store
+	audit audit.Sink
+	now   func() time.Time
+	newID func() (string, error)
 }
 
 // New validates the ports and freezes them.
@@ -222,11 +221,15 @@ func (t *T) MarkRead(ctx context.Context, userID string, ids []string) error {
 	return nil
 }
 
+// storeErr classifies a port error for the invariant layer: the store
+// translates a missing row into api.ErrNotFound, which passes through
+// unchanged; every other persistence failure wraps as ErrStoreUnavailable.
+// The facade never inspects driver-level errors such as sql.ErrNoRows.
 func storeErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, api.ErrNotFound) {
 		return api.ErrNotFound
 	}
 	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
