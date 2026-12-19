@@ -4,13 +4,12 @@ package http
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 
 	"bashart/backend/capability/channeladmin/api"
+	"bashart/backend/foundation/httpx"
 )
 
 const maxBody = 1 << 20
@@ -179,15 +178,11 @@ func segment(path, prefix, suffix string) string {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
-	reader := io.LimitReader(r.Body, maxBody+1)
-	body, err := io.ReadAll(reader)
-	if err != nil || len(body) > maxBody {
-		writeError(w, http.StatusRequestEntityTooLarge, "channeladmin.body", "request body is too large")
-		return false
-	}
-	decoder := json.NewDecoder(strings.NewReader(string(body)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
+	if err := httpx.DecodeJSON(w, r, target, maxBody); err != nil {
+		if httpx.IsTooLarge(err) {
+			writeError(w, http.StatusRequestEntityTooLarge, "channeladmin.body", "request body is too large")
+			return false
+		}
 		writeError(w, http.StatusBadRequest, "channeladmin.json", "invalid JSON body")
 		return false
 	}
@@ -219,13 +214,9 @@ func writeResultStatus(w http.ResponseWriter, status int, value any, err error) 
 		writeError(w, code, "channeladmin.error", err.Error())
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	httpx.WriteJSON(w, status, value)
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "message": message})
+	httpx.WriteError(w, status, code, message)
 }

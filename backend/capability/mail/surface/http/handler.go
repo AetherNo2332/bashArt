@@ -5,16 +5,14 @@ package http
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"bashart/backend/capability/mail/api"
+	"bashart/backend/foundation/httpx"
 )
 
 const (
@@ -164,8 +162,8 @@ func logQuery(r *http.Request) (api.EmailLogQuery, error) {
 		Keyword:  strings.TrimSpace(q.Get("keyword")),
 		Purpose:  strings.TrimSpace(q.Get("purpose")),
 		Status:   strings.TrimSpace(q.Get("status")),
-		Page:     parseIntDefault(q.Get("page"), 1),
-		PageSize: parseIntDefault(q.Get("page_size"), 20),
+		Page:     httpx.ParseIntDefault(q.Get("page"), 1),
+		PageSize: httpx.ParseIntDefault(q.Get("page_size"), 20),
 	}
 	if raw := strings.TrimSpace(q.Get("from")); raw != "" {
 		parsed, err := time.Parse(time.RFC3339, raw)
@@ -240,30 +238,15 @@ func writeClassified(w http.ResponseWriter, err error) {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
-	reader := io.LimitReader(r.Body, maxRequestBody+1)
-	body, err := io.ReadAll(reader)
-	if err != nil || len(body) > maxRequestBody {
-		writeError(w, http.StatusRequestEntityTooLarge, "mail.body", "request body is too large")
-		return false
-	}
-	decoder := json.NewDecoder(strings.NewReader(string(body)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
+	if err := httpx.DecodeJSON(w, r, target, maxRequestBody); err != nil {
+		if httpx.IsTooLarge(err) {
+			writeError(w, http.StatusRequestEntityTooLarge, "mail.body", "request body is too large")
+			return false
+		}
 		writeError(w, http.StatusBadRequest, "mail.json", "invalid JSON body")
 		return false
 	}
 	return true
-}
-
-func parseIntDefault(raw string, fallback int) int {
-	if raw == "" {
-		return fallback
-	}
-	parsed, err := strconv.Atoi(raw)
-	if err != nil {
-		return fallback
-	}
-	return parsed
 }
 
 func derefBool(value *bool) bool {
@@ -288,13 +271,11 @@ func derefInt(value *int) int {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{"code": code, "message": message})
+	httpx.WriteError(w, status, code, message)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	httpx.WriteJSON(w, status, body)
 }
 
 // limiter is the in-process per-actor test-mail rate guard. It is deliberately

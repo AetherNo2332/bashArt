@@ -2,7 +2,6 @@ package http
 
 import (
 	"context"
-	"encoding/csv"
 	"errors"
 	"net/http"
 	"strconv"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/channeladmin/api"
+	"bashart/backend/foundation/httpx"
 )
 
 // CallLogDeps is the surface dependency for the upstream call-log read axis.
@@ -89,8 +89,7 @@ func (h *CallLogHandler) stats(w http.ResponseWriter, r *http.Request) {
 	writeResult(w, stats, err)
 }
 
-func (h *CallLogHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
-	filter, ok := readCallLogFilter(w, r)
+func (h *CallLogHandler) exportCSV(w http.ResponseWriter, r *http.Request) {	filter, ok := readCallLogFilter(w, r)
 	if !ok {
 		return
 	}
@@ -99,21 +98,25 @@ func (h *CallLogHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, nil, err)
 		return
 	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="api-call-logs.csv"`)
-	writer := csv.NewWriter(w)
-	_ = writer.Write([]string{"id", "created_at", "user_id", "channel_id", "model", "capability",
+	rows := [][]string{{
+		"id", "created_at", "user_id", "channel_id", "model", "capability",
 		"operation", "method", "endpoint_path", "status", "http_status", "latency_ms", "task_id",
-		"provider_request_id", "error_summary"})
+		"provider_request_id", "error_summary",
+	}}
 	for _, entry := range page.Items {
-		_ = writer.Write([]string{
+		rows = append(rows, []string{
 			entry.ID, entry.CreatedAt.Format(time.RFC3339Nano), entry.UserID, entry.ChannelID, entry.Model,
 			entry.Capability, entry.Operation, entry.Method, entry.EndpointPath, entry.Status,
 			strconv.Itoa(entry.HTTPStatus), strconv.FormatInt(entry.LatencyMS, 10), entry.TaskID,
 			entry.ProviderRequestID, entry.ErrorSummary,
 		})
 	}
-	writer.Flush()
+	body, err := httpx.RenderCSV(rows, 0)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "channeladmin.error", "csv render failed")
+		return
+	}
+	httpx.WriteCSV(w, "api-call-logs.csv", body)
 }
 
 // readCallLogFilter parses the admin query string into a filter. A malformed
@@ -150,11 +153,8 @@ func readCallLogFilter(w http.ResponseWriter, r *http.Request) (api.CallLogFilte
 }
 
 func parseIntParam(raw string, fallback int) int {
-	if strings.TrimSpace(raw) == "" {
-		return fallback
-	}
-	value, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || value < 0 {
+	value := httpx.ParseIntDefault(raw, fallback)
+	if value < 0 {
 		return fallback
 	}
 	return value

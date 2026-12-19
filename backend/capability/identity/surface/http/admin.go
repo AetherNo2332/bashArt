@@ -2,10 +2,10 @@ package http
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
 
 	"bashart/backend/capability/identity/api"
+	"bashart/backend/foundation/httpx"
 )
 
 // adminUsersPrefix is the path root of the administrator directory surface.
@@ -191,8 +191,8 @@ func queryInt(r *http.Request, name string, def int) int {
 	if raw == "" {
 		return def
 	}
-	value, err := strconv.Atoi(raw)
-	if err != nil || value < 1 {
+	value := httpx.ParseIntDefault(raw, def)
+	if value < 1 {
 		return def
 	}
 	return value

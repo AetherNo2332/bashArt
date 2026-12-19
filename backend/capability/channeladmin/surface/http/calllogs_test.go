@@ -1,7 +1,9 @@
 package http
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -143,5 +145,52 @@ func TestCallLogRejectsMalformedTimeFilter(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api-logs?from=not-a-time", nil))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestCallLogCSVExportSanitizesFormulaFields pins the CSV injection fix: fields
+// whose first surviving character is = + - @, or that carry a tab / carriage
+// return / line feed, are prefixed with an apostrophe so spreadsheets cannot
+// evaluate them; ordinary fields pass through unchanged.
+func TestCallLogCSVExportSanitizesFormulaFields(t *testing.T) {
+	entries := []api.ApiCallLog{
+		{ID: "cl1", Model: "model-a", Status: "succeeded", HTTPStatus: 200, LatencyMS: 120,
+			CreatedAt: time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)},
+		{ID: "=cmd", UserID: "+1", ChannelID: "-1", Model: "@x",
+			EndpointPath: "a\tb", ErrorSummary: "x\ry", HTTPStatus: 500, LatencyMS: 3,
+			CreatedAt: time.Date(2026, 12, 19, 10, 0, 1, 0, time.UTC)},
+	}
+	h, err := newCallLogTestHandler(&fakeCallLogReader{items: entries}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api-logs/export.csv", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rows, err := csv.NewReader(bytes.NewReader(rec.Body.Bytes())).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("rows=%d body=%s", len(rows), rec.Body.String())
+	}
+	// Normal field unchanged.
+	if rows[1][4] != "model-a" {
+		t.Fatalf("normal model = %q", rows[1][4])
+	}
+	// Formula-leading and control-char fields are neutralized with a leading apostrophe.
+	want := map[int]string{0: "'=cmd", 2: "'+1", 3: "'-1", 4: "'@x", 8: "'a\tb", 14: "'x\ry"}
+	for col, want := range want {
+		if rows[2][col] != want {
+			t.Fatalf("col %d = %q, want %q", col, rows[2][col], want)
+		}
+	}
+	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/csv") {
+		t.Fatalf("content type = %q", got)
+	}
+	if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="api-call-logs.csv"` {
+		t.Fatalf("disposition = %q", got)
 	}
 }

@@ -8,7 +8,6 @@ package http
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +19,7 @@ import (
 	"bashart/backend/capability/identity/api"
 	"bashart/backend/capability/identity/session"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/httpx"
 )
 
 const (
@@ -585,13 +585,11 @@ func clearSessionCookie(w http.ResponseWriter) {
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, into any) error {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(into); err != nil {
+	if err := httpx.DecodeJSON(w, r, into, maxJSONBody); err != nil {
+		if errors.Is(err, httpx.ErrTrailingData) {
+			return fmt.Errorf("%w: trailing content after JSON body", api.ErrInvalid)
+		}
 		return fmt.Errorf("%w: invalid JSON body", api.ErrInvalid)
-	}
-	if err := decoder.Decode(new(struct{})); err != io.EOF {
-		return fmt.Errorf("%w: trailing content after JSON body", api.ErrInvalid)
 	}
 	return nil
 }
@@ -660,11 +658,9 @@ func classifiedMessage(status int) string {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{"code": code, "message": message})
+	httpx.WriteError(w, status, code, message)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	httpx.WriteJSON(w, status, body)
 }
