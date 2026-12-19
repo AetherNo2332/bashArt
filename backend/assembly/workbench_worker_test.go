@@ -13,6 +13,7 @@ import (
 	"bashart/backend/capability/generation"
 	generationapi "bashart/backend/capability/generation/api"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
+	policypolicy "bashart/backend/capability/policysettings/policy"
 	"bashart/backend/capability/protocol"
 	protocolapi "bashart/backend/capability/protocol/api"
 	"bashart/backend/capability/provider"
@@ -879,5 +880,171 @@ func TestWorkerRunMaintenanceLoop_RunsWithoutTasks(t *testing.T) {
 	}
 	if got := runs.Load(); got < 2 {
 		t.Fatalf("maintenance runs = %d, want repeated passes on the idle cadence", got)
+	}
+}
+
+// recordingTaskWriter is a taskRuntime double that captures the terminal
+// completion the worker persists. It lets the tests prove the user-visible
+// error reason is the intercepted projection while no upstream body or call log
+// entry passes through the interceptor.
+type recordingTaskWriter struct {
+	lastCompletion taskapi.Completion
+	lastStatus     string
+	lastReason     string
+}
+
+func (f *recordingTaskWriter) DeliverPending(context.Context, string, int) (int, error) {
+	return 0, nil
+}
+
+func (f *recordingTaskWriter) ClaimScoped(context.Context, string, string, string, string, time.Duration) (taskapi.Claim, error) {
+	return taskapi.Claim{}, nil
+}
+
+func (f *recordingTaskWriter) FenceClaimed(context.Context, string, string) (taskapi.Lease, error) {
+	return taskapi.Lease{}, nil
+}
+
+func (f *recordingTaskWriter) RenewClaimed(context.Context, taskapi.Lease, time.Duration) (taskapi.Lease, error) {
+	return taskapi.Lease{}, nil
+}
+
+func (f *recordingTaskWriter) MarkAccepted(context.Context, taskapi.Lease, string) error {
+	return nil
+}
+
+func (f *recordingTaskWriter) CompleteClaimed(context.Context, taskapi.Lease, taskapi.Completion) error {
+	return nil
+}
+
+func (f *recordingTaskWriter) FailClaimed(_ context.Context, _ taskapi.Lease, status, reason string) error {
+	f.lastStatus = status
+	f.lastReason = reason
+	return nil
+}
+
+func (f *recordingTaskWriter) FailClaimedWithEvidence(_ context.Context, _ taskapi.Lease, completion taskapi.Completion) error {
+	f.lastCompletion = completion
+	return nil
+}
+
+// scriptedInterceptor applies a fixed interception setting, or passes the text
+// through when the reader reports an error.
+type scriptedInterceptor struct {
+	setting policypolicy.InterceptionSetting
+	err     error
+	seen    []string
+}
+
+func (s *scriptedInterceptor) Intercept(_ context.Context, text string) string {
+	s.seen = append(s.seen, text)
+	if s.err != nil {
+		return text
+	}
+	return policypolicy.ApplyInterception(s.setting, text)
+}
+
+func TestWorkerFail_InterceptsVisibleReason(t *testing.T) {
+	ctx := context.Background()
+	writer := &recordingTaskWriter{}
+	interceptor := &scriptedInterceptor{setting: policypolicy.InterceptionSetting{
+		Enabled: true,
+		Rules:   []policypolicy.InterceptionRule{{Contains: "provider create request failed", Replace: "service temporarily busy"}},
+	}}
+	worker := &WorkerRuntime{tasks: writer, interceptor: interceptor}
+
+	if err := worker.fail(ctx, taskapi.Lease{}, "provider create request failed"); err != nil {
+		t.Fatal(err)
+	}
+	if writer.lastStatus != "failed" {
+		t.Fatalf("status = %q, want failed", writer.lastStatus)
+	}
+	if writer.lastReason != "service temporarily busy" {
+		t.Fatalf("persisted reason = %q, want intercepted projection %q", writer.lastReason, "service temporarily busy")
+	}
+	// The interceptor saw only the visible failure reason, never an upstream body
+	// or a call-log summary.
+	if len(interceptor.seen) != 1 || interceptor.seen[0] != "provider create request failed" {
+		t.Fatalf("interceptor inputs = %v, want only the visible reason", interceptor.seen)
+	}
+}
+
+func TestWorkerFailAfterProviderSuccess_InterceptsVisibleReason(t *testing.T) {
+	ctx := context.Background()
+	writer := &recordingTaskWriter{}
+	interceptor := &scriptedInterceptor{setting: policypolicy.InterceptionSetting{
+		Enabled: true,
+		Rules:   []policypolicy.InterceptionRule{{Contains: "without a result", Replace: "provider result is unavailable"}},
+	}}
+	worker := &WorkerRuntime{tasks: writer, interceptor: interceptor}
+
+	if err := worker.failAfterProviderSuccess(ctx, taskapi.Lease{}, "provider returned success without a result", false); err != nil {
+		t.Fatal(err)
+	}
+	if writer.lastCompletion.Status != "failed" {
+		t.Fatalf("completion = %+v", writer.lastCompletion)
+	}
+	if writer.lastCompletion.Error != "provider result is unavailable" {
+		t.Fatalf("persisted error = %q, want intercepted projection", writer.lastCompletion.Error)
+	}
+}
+
+func TestWorkerInterceptor_NilAndReaderErrorPassRaw(t *testing.T) {
+	ctx := context.Background()
+	writer := &recordingTaskWriter{}
+
+	// A nil interceptor (unwired seam) passes the reason through unchanged.
+	worker := &WorkerRuntime{tasks: writer}
+	if err := worker.fail(ctx, taskapi.Lease{}, "upstream error 500"); err != nil {
+		t.Fatal(err)
+	}
+	if writer.lastReason != "upstream error 500" {
+		t.Fatalf("nil interceptor reason = %q", writer.lastReason)
+	}
+
+	// A reader failure fails closed: the visible text is not rewritten.
+	worker2 := &WorkerRuntime{tasks: writer, interceptor: &scriptedInterceptor{err: errors.New("policy store unavailable")}}
+	if err := worker2.fail(ctx, taskapi.Lease{}, "upstream error 500"); err != nil {
+		t.Fatal(err)
+	}
+	if writer.lastReason != "upstream error 500" {
+		t.Fatalf("reader-error reason = %q", writer.lastReason)
+	}
+}
+
+// failingInterceptionReader is a policyInterceptionReader double that always fails.
+type failingInterceptionReader struct{}
+
+func (f *failingInterceptionReader) Interception(context.Context) (policypolicy.InterceptionSetting, error) {
+	return policypolicy.InterceptionSetting{}, errors.New("policy store unavailable")
+}
+
+func TestPolicyTextInterceptor_FailClosedOnReaderError(t *testing.T) {
+	ctx := context.Background()
+	adapter := policyTextInterceptor{reader: &failingInterceptionReader{}}
+	if got := adapter.Intercept(ctx, "upstream error 500"); got != "upstream error 500" {
+		t.Fatalf("reader failure must pass raw: %q", got)
+	}
+}
+
+// scriptedPolicyReader is a policyInterceptionReader double returning a fixed
+// setting.
+type scriptedPolicyReader struct {
+	setting policypolicy.InterceptionSetting
+}
+
+func (s *scriptedPolicyReader) Interception(context.Context) (policypolicy.InterceptionSetting, error) {
+	return s.setting, nil
+}
+
+func TestPolicyTextInterceptor_AppliesEnabledRules(t *testing.T) {
+	ctx := context.Background()
+	reader := &scriptedPolicyReader{setting: policypolicy.InterceptionSetting{
+		Enabled: true,
+		Rules:   []policypolicy.InterceptionRule{{Contains: "timeout", Replace: "service busy"}},
+	}}
+	adapter := policyTextInterceptor{reader: reader}
+	if got := adapter.Intercept(ctx, "request TIMEOUT"); got != "service busy" {
+		t.Fatalf("intercepted = %q", got)
 	}
 }

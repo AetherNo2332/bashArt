@@ -9,14 +9,16 @@
  */
 
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
-import type {
-  FeaturesProjection,
-  PolicySetting,
-  PolicySettingsError,
-  PolicySettingsErrorCode,
-  PolicySettingStored,
-  PublicAppearance,
-  PublicFeatures,
+import {
+  normalizeDrawingEngine,
+  type DrawingEngine,
+  type FeaturesProjection,
+  type PolicySetting,
+  type PolicySettingsError,
+  type PolicySettingsErrorCode,
+  type PolicySettingStored,
+  type PublicAppearance,
+  type PublicFeatures,
 } from './contracts'
 import type { PolicySettingsAdminPort, PolicySettingsPublicPort } from './ports'
 
@@ -289,7 +291,7 @@ export function createPolicySettingsAdapter(deps: PolicySettingsAdapterDeps): Po
       }
     },
 
-    async getPublicAppearance(signal) {
+async getPublicAppearance(signal) {
       try {
         const body = await requestJson<AppearanceWire>(
           joinUrl(baseUrl, '/public/appearance'),
@@ -314,6 +316,20 @@ export function createPolicySettingsAdapter(deps: PolicySettingsAdapterDeps): Po
       } catch {
         // fail-closed：configured=false + 全部关闭，隐藏入口。
         return { configured: false, features: { ...DISABLED_FEATURES } }
+      }
+    },
+
+    async drawingEngine(signal) {
+      try {
+        const body = await requestJson<{ default_engine: string }>(
+          joinUrl(baseUrl, '/public/drawing-engine'),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+        return normalizeDrawingEngine(body.default_engine)
+      } catch {
+        // fail-closed：缺行 / 不可用 / 坏值回退 excalidraw，不猜测其它引擎。
+        return normalizeDrawingEngine(null)
       }
     },
   }

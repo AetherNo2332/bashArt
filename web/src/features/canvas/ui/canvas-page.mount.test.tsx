@@ -74,6 +74,7 @@ function stubPorts() {
       save() {},
     },
     accountScope: 'test-account',
+    drawingEngine: 'excalidraw',
   }
 }
 

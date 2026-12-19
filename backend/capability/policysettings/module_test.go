@@ -11,6 +11,7 @@ import (
 
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/policysettings/api/contracttest"
+	policypolicy "bashart/backend/capability/policysettings/policy"
 )
 
 // newModule builds a Module over a fresh in-memory double. Only the double's
@@ -966,5 +967,92 @@ func TestSeedDefaults_IsIdempotentAndDoesNotOverwrite(t *testing.T) {
 	got, _ := memory.Row(api.KeyAutoRefundEnabled)
 	if string(got.Value) != `true` || got.Revision != 2 || got.UpdatedBy != "admin-1" {
 		t.Fatalf("seed overwrote the admin value: %+v", got)
+	}
+}
+
+func TestDrawingEngine_FailsClosedOnMissingAndCorruptRows(t *testing.T) {
+	module, memory := newModule(t)
+	ctx := context.Background()
+
+	got, err := module.DrawingEngine(ctx)
+	if err != nil || got != policypolicy.EngineExcalidraw {
+		t.Fatalf("missing row = %q, %v", got, err)
+	}
+
+	memory.Plant(api.KeyDrawingEngine, json.RawMessage(`"yes"`))
+	got, err = module.DrawingEngine(ctx)
+	if err != nil || got != policypolicy.EngineExcalidraw {
+		t.Fatalf("corrupt row = %q, %v", got, err)
+	}
+
+	memory.Plant(api.KeyDrawingEngine, json.RawMessage(`{"defaultEngine":"tldraw"}`))
+	got, err = module.DrawingEngine(ctx)
+	if err != nil || got != policypolicy.EngineTldraw {
+		t.Fatalf("configured row = %q, %v", got, err)
+	}
+
+	memory.FailGet = errors.New("store unavailable")
+	if _, err := module.DrawingEngine(ctx); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("store failure = %v, want ErrStoreUnavailable", err)
+	}
+}
+
+func TestInterception_FailsClosedOnMissingAndCorruptRows(t *testing.T) {
+	module, memory := newModule(t)
+	ctx := context.Background()
+
+	setting, err := module.Interception(ctx)
+	if err != nil || setting.Enabled || len(setting.Rules) != 0 {
+		t.Fatalf("missing row = %+v, %v", setting, err)
+	}
+
+	memory.Plant(api.KeyResponseInterception, json.RawMessage(`"yes"`))
+	setting, err = module.Interception(ctx)
+	if err != nil || setting.Enabled || len(setting.Rules) != 0 {
+		t.Fatalf("corrupt row = %+v, %v", setting, err)
+	}
+
+	memory.Plant(api.KeyResponseInterception, json.RawMessage(`{"enabled":true,"rules":[{"contains":"timeout","replace":"busy"}]}`))
+	setting, err = module.Interception(ctx)
+	if err != nil || !setting.Enabled || len(setting.Rules) != 1 || setting.Rules[0].Contains != "timeout" {
+		t.Fatalf("configured row = %+v, %v", setting, err)
+	}
+
+	memory.FailGet = errors.New("store unavailable")
+	if _, err := module.Interception(ctx); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("store failure = %v, want ErrStoreUnavailable", err)
+	}
+}
+
+func TestRuntimePolicy_FailsClosedOnMissingAndCorruptRows(t *testing.T) {
+	module, memory := newModule(t)
+	ctx := context.Background()
+
+	view, err := module.RuntimePolicy(ctx)
+	if err != nil {
+		t.Fatalf("missing row: %v", err)
+	}
+	if view.UpstreamRequestTimeoutSeconds != policypolicy.DefaultUpstreamRequestTimeoutSeconds {
+		t.Fatalf("default timeout = %d, want %d", view.UpstreamRequestTimeoutSeconds, policypolicy.DefaultUpstreamRequestTimeoutSeconds)
+	}
+
+	memory.Plant(api.KeyRuntimePolicy, json.RawMessage(`"yes"`))
+	view, err = module.RuntimePolicy(ctx)
+	if err != nil {
+		t.Fatalf("corrupt row: %v", err)
+	}
+	if view.UpstreamRequestTimeoutSeconds != policypolicy.DefaultUpstreamRequestTimeoutSeconds {
+		t.Fatalf("corrupt fallback = %d, want default %d", view.UpstreamRequestTimeoutSeconds, policypolicy.DefaultUpstreamRequestTimeoutSeconds)
+	}
+
+	memory.Plant(api.KeyRuntimePolicy, json.RawMessage(`{"request":{"upstream_request_timeout_seconds":90}}`))
+	view, err = module.RuntimePolicy(ctx)
+	if err != nil || view.UpstreamRequestTimeoutSeconds != 90 {
+		t.Fatalf("configured row = %+v, %v", view, err)
+	}
+
+	memory.FailGet = errors.New("store unavailable")
+	if _, err := module.RuntimePolicy(ctx); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("store failure = %v, want ErrStoreUnavailable", err)
 	}
 }

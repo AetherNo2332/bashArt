@@ -1853,6 +1853,7 @@ export const MESSAGE_KEYS = [
   'canvas.minimap.label',
   'canvas.node.audio',
   'canvas.node.draw',
+  'canvas.node.draw.engine.tldrawPending',
   'canvas.node.draw.strokes',
   'canvas.node.empty.audio',
   'canvas.node.empty.draw',

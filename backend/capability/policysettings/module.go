@@ -434,6 +434,62 @@ func (m *Module) FeatureAvailability(ctx context.Context) (policy.FeatureAvailab
 	return m.policy.DecodeFeatureAvailability(setting.Value)
 }
 
+// DrawingEngine reads the default canvas editor engine. A missing or malformed
+// row fails closed to the open-source excalidraw default; a store failure still
+// surfaces so the caller never reads a silently guessed engine.
+func (m *Module) DrawingEngine(ctx context.Context) (string, error) {
+	setting, ok, err := m.deps.Values.Get(ctx, api.KeyDrawingEngine)
+	if err != nil {
+		return "", storeError(err)
+	}
+	if !ok {
+		return policy.EngineExcalidraw, nil
+	}
+	value, err := m.policy.DecodeDrawingEngine(setting.Value)
+	if err != nil {
+		return policy.EngineExcalidraw, nil
+	}
+	return value.DefaultEngine, nil
+}
+
+// Interception reads the response-text replacement rules. A missing or
+// malformed row fails closed to a disabled switch with an empty rule list, so
+// no upstream text is ever rewritten by a half-decoded configuration; a store
+// failure still surfaces.
+func (m *Module) Interception(ctx context.Context) (policy.InterceptionSetting, error) {
+	disabled := policy.InterceptionSetting{Enabled: false, Rules: []policy.InterceptionRule{}}
+	setting, ok, err := m.deps.Values.Get(ctx, api.KeyResponseInterception)
+	if err != nil {
+		return disabled, storeError(err)
+	}
+	if !ok {
+		return disabled, nil
+	}
+	value, err := m.policy.DecodeInterception(setting.Value)
+	if err != nil {
+		return disabled, nil
+	}
+	return value, nil
+}
+
+// RuntimePolicy reads the typed runtime budget. A missing or malformed row
+// resolves to the fail-closed default view; a store failure still surfaces so
+// a consumer cannot silently run on guessed limits.
+func (m *Module) RuntimePolicy(ctx context.Context) (policy.RuntimePolicyView, error) {
+	setting, ok, err := m.deps.Values.Get(ctx, api.KeyRuntimePolicy)
+	if err != nil {
+		return policy.RuntimePolicyView{}, storeError(err)
+	}
+	if !ok {
+		return policy.DefaultRuntimePolicyView(), nil
+	}
+	view, err := m.policy.DecodeRuntimePolicy(setting.Value)
+	if err != nil {
+		return policy.DefaultRuntimePolicyView(), nil
+	}
+	return view, nil
+}
+
 // PublicAppearance projects the site_appearance package onto the public-safe
 // DTO. A missing row is an empty appearance, not a failure; a malformed row is
 // ErrInvalidValue so a second instance never serves a half-decoded brand.

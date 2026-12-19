@@ -26,7 +26,6 @@ import (
 	protocolapi "bashart/backend/capability/protocol/api"
 	"bashart/backend/capability/provider"
 	providerapi "bashart/backend/capability/provider/api"
-	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/outbound"
@@ -36,7 +35,7 @@ import (
 // materialize results into assets, settle exactly, or leave a failed task for
 // billing's 40 minute auto-refund scan.
 type WorkerRuntime struct {
-	tasks        *task.Module
+	tasks        taskRuntime
 	provider     *provider.Module
 	protocol     *protocol.Module
 	channels     *channeladmin.Module
@@ -57,6 +56,11 @@ type WorkerRuntime struct {
 	// of the two.
 	pollTimeout time.Duration
 	policy      workerPolicy
+	// interceptor rewrites only the user-visible failure reason before it is
+	// persisted as the task completion error. It never sees the upstream body,
+	// the recorded call log entry or the audit record. A nil interceptor passes
+	// the text through unchanged.
+	interceptor textInterceptor
 	// Report receives loop-level failures. Reconciliation/refund failures are
 	// reported here instead of being dropped; the next tick retries them.
 	Report func(error)
@@ -66,6 +70,37 @@ type WorkerRuntime struct {
 // execution limits through.
 type workerPolicy interface {
 	Limit(ctx context.Context, key string) (int64, error)
+}
+
+// taskRuntime is the narrow task-aggregate surface the worker drives. The
+// concrete *task.Module satisfies it; tests inject a recording double so the
+// failure-reason projection can be asserted without a real store.
+type taskRuntime interface {
+	DeliverPending(ctx context.Context, workerID string, limit int) (int, error)
+	ClaimScoped(ctx context.Context, consumerKind, capability, taskType, workerID string, lease time.Duration) (taskapi.Claim, error)
+	FenceClaimed(ctx context.Context, taskID, workerID string) (taskapi.Lease, error)
+	RenewClaimed(ctx context.Context, lease taskapi.Lease, extend time.Duration) (taskapi.Lease, error)
+	MarkAccepted(ctx context.Context, lease taskapi.Lease, providerRequestID string) error
+	CompleteClaimed(ctx context.Context, lease taskapi.Lease, completion taskapi.Completion) error
+	FailClaimed(ctx context.Context, lease taskapi.Lease, status, reason string) error
+	FailClaimedWithEvidence(ctx context.Context, lease taskapi.Lease, completion taskapi.Completion) error
+}
+
+// textInterceptor rewrites one user-visible error/response text. The policy
+// reader decides whether the replacement rules apply; the caller applies the
+// result only to the visible projection, never to an upstream body or a log.
+type textInterceptor interface {
+	Intercept(ctx context.Context, text string) string
+}
+
+// interceptReason applies the configured interception rules to a user-visible
+// failure reason. A missing interceptor, a reader error or a non-matching
+// rule leaves the original text in place (fail closed: no rewrite).
+func (r *WorkerRuntime) interceptReason(ctx context.Context, reason string) string {
+	if r.interceptor == nil {
+		return reason
+	}
+	return r.interceptor.Intercept(ctx, reason)
 }
 
 // defaultTaskExecutionTimeout is the worker-owned fallback for one task
@@ -814,7 +849,7 @@ func (r *WorkerRuntime) fail(ctx context.Context, lease taskapi.Lease, reason st
 	if strings.TrimSpace(reason) == "" {
 		reason = "task execution failed"
 	}
-	return r.tasks.FailClaimed(ctx, lease, "failed", reason)
+	return r.tasks.FailClaimed(ctx, lease, "failed", r.interceptReason(ctx, reason))
 }
 
 // failAfterProviderSuccess records a failure that happened after the upstream
@@ -825,7 +860,7 @@ func (r *WorkerRuntime) failAfterProviderSuccess(ctx context.Context, lease task
 		reason = "task execution failed after provider success"
 	}
 	return r.tasks.FailClaimedWithEvidence(ctx, lease, taskapi.Completion{
-		Status: "failed", Error: reason, ProviderSucceeded: true, ResultPersistenceFailed: persistenceFailed,
+		Status: "failed", Error: r.interceptReason(ctx, reason), ProviderSucceeded: true, ResultPersistenceFailed: persistenceFailed,
 	})
 }
 

@@ -251,4 +251,22 @@ describe('capabilities/policysettings adapter', () => {
     expect(calls[0]?.init.signal).toBe(controller.signal)
     expect(calls[0]?.init.credentials).toBe('include')
   })
+
+  test('drawingEngine 读取公开引擎轴；未知值 / 坏值 / 请求失败均 fail-closed 回退 excalidraw', async () => {
+    const tldrawFetch = fakeFetch(() => jsonResponse(200, { default_engine: 'tldraw' }))
+    const tldrawAdapter = makeAdapter(tldrawFetch.fetchImpl)
+    await expect(tldrawAdapter.drawingEngine()).resolves.toBe('tldraw')
+    expect(tldrawFetch.calls[0]?.input).toBe('/public/drawing-engine')
+
+    const unknownFetch = fakeFetch(() => jsonResponse(200, { default_engine: 'figma' }))
+    await expect(makeAdapter(unknownFetch.fetchImpl).drawingEngine()).resolves.toBe('excalidraw')
+
+    const brokenFetch = fakeFetch(() => {
+      throw new Error('network down')
+    })
+    await expect(makeAdapter(brokenFetch.fetchImpl).drawingEngine()).resolves.toBe('excalidraw')
+
+    const failedFetch = fakeFetch(() => jsonResponse(503, { code: 'policysettings.unavailable', message: 'm' }))
+    await expect(makeAdapter(failedFetch.fetchImpl).drawingEngine()).resolves.toBe('excalidraw')
+  })
 })

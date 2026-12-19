@@ -177,6 +177,7 @@ const messages = {
   'canvas.node.empty.submap': '子画布容器',
   'canvas.node.media.ready': '已有结果，媒体预览待接入',
   'canvas.node.draw.strokes': '已画 {count} 笔',
+  'canvas.node.draw.engine.tldrawPending': 'tldraw 编辑器待接入',
   'canvas.node.frame.children': '{count} 个节点',
   'canvas.node.submap.children': '{count} 个节点',
   'canvas.node.submap.pending': '子画布内容待接入',

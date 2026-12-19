@@ -8,6 +8,7 @@
  */
 
 import type {
+  DrawingEngine,
   FeaturesProjection,
   PolicySetting,
   PolicySettingStored,
@@ -43,6 +44,7 @@ export interface PolicySettingsPublicPort {
   welcomeEnabled(signal?: AbortSignal): Promise<boolean>
 
   /**
+/**
    * 站点外观投影（`/public/appearance`）。
    * 失败 / 缺行返回安全空外观（全空串 / 布尔 false），不抛错、不伪造品牌。
    */
@@ -53,4 +55,10 @@ export interface PolicySettingsPublicPort {
    * 失败 / 缺行返回 `configured:false` 且全部开关 false（fail-closed 隐藏入口）。
    */
   getFeatures(signal?: AbortSignal): Promise<FeaturesProjection>
+
+  /**
+   * 默认画布引擎；不可用 / 缺行 / 坏值按 `excalidraw`（fail-closed）处理。
+   * 消费方据此选择画布编辑器实现，不在本地猜测其它默认值。
+   */
+  drawingEngine(signal?: AbortSignal): Promise<DrawingEngine>
 }

@@ -1,8 +1,8 @@
 import { Suspense } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { useCanvasPorts } from '@/features/canvas'
 import { RouteLoadingFallback } from '../layout/route-loading-fallback'
 import { ProductControls } from '../layout/product-controls'
-import { useCanvasPorts } from '../providers/canvas-session'
 import { CanvasLibraryPage, CanvasPage } from './route-modules'
 
 /** 路由级懒加载：画布 chunk 与入口壳分离，深链只拉当前路由。 */
