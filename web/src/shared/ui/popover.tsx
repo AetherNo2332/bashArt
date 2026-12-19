@@ -44,7 +44,7 @@ export function Popover(props: {
           sideOffset={props.sideOffset ?? 6}
           aria-label={props.ariaLabel}
           className={cn(
-            'z-modal rounded-[var(--r-md)] border border-line bg-elevated p-3 text-ui text-fg shadow-lg',
+            'z-modal bc-popup rounded-lg border border-line-subtle bg-elevated p-3 text-ui text-fg',
             props.className,
           )}
           style={{

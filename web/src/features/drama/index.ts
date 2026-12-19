@@ -69,4 +69,5 @@ export {
 } from './model/rules'
 export { CAST_KINDS, RATIO_OPTIONS, STAGE_KEYS } from './model/types'
 
-export type { EpisodeTab, StudioView } from './hooks/use-drama-studio'
+
+export {failureReason,splitSource} from './model/rules'

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { DramaProjectReadPort } from '../model/ports'
@@ -100,7 +101,11 @@ async function renderPage(read: DramaProjectReadPort): Promise<Page> {
   const root = createRoot(host as unknown as HTMLDivElement)
   await act(async () => {
     root.render(
-      createElement(TooltipProvider, null, createElement(ProjectsPage, { projectRead: read })),
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(TooltipProvider, null, createElement(ProjectsPage, { projectRead: read })),
+      ),
     )
   })
   return { host: host as unknown as HTMLDivElement, root, act }
@@ -119,6 +124,7 @@ describe('ProjectsPage 加载 / 错误态', () => {
 
       await page.act(async () => {
         fx.pending[0]!.resolve([project('p1', 'Demo Project')])
+        await Bun.sleep(10)
       })
       expect(page.host.querySelector('[role="status"]')).toBeNull()
       expect(page.host.textContent).toContain('Demo Project')
@@ -135,6 +141,7 @@ describe('ProjectsPage 加载 / 错误态', () => {
     try {
       await page.act(async () => {
         fx.pending[0]!.reject(new Error('boom'))
+        await Bun.sleep(10)
       })
       expect(page.host.querySelector('[role="alert"]')).not.toBeNull()
       expect(page.host.textContent).toContain(zh['drama.list.loadFailed'])
@@ -149,6 +156,7 @@ describe('ProjectsPage 加载 / 错误态', () => {
       })
       await page.act(async () => {
         fx.pending[1]!.resolve([project('p9', 'Recovered Project')])
+        await Bun.sleep(10)
       })
       expect(page.host.querySelector('[role="alert"]')).toBeNull()
       expect(page.host.textContent).toContain('Recovered Project')

@@ -36,22 +36,48 @@ export const CanvasPage = componentFrom('canvas', (module) => module.CanvasPage)
 export const CanvasLibraryPage = componentFrom('canvas', (module) => module.CanvasLibraryPage)
 
 // drama
-export const DramaProjectsPage = componentFrom<'drama', { onNavigate?: (to: string) => void }>('drama', async (module) => {
-  const ports = await loadDramaPorts()
-  return (props) => createElement(module.ProjectsPage, { ...props, projectRead: ports.projectRead })
-})
-export const DramaNewProjectPage = componentFrom<'drama', { onNavigate?: (to: string) => void }>('drama', async (module) => {
-  const ports = await loadDramaPorts()
-  return (props) => createElement(module.NewProjectPage, { ...props, projectCommand: ports.projectCommand })
-})
-export const DramaProjectWorkspacePage = componentFrom<'drama', { projectId: string; onNavigate?: (to: string) => void; onHandoff?: (focus: { projectId: string; episodeId: string | null; segmentId: string | null }) => void }>('drama', async (module) => {
-  const ports = await loadDramaPorts()
-  return (props) => createElement(module.ProjectWorkspacePage, { ...props, ...ports.workspace })
-})
-export const DramaEpisodeWorkspacePage = componentFrom<'drama', { projectId: string; episodeId: string; onNavigate?: (to: string) => void; onHandoff?: (focus: { projectId: string; episodeId: string | null; segmentId: string | null }) => void }>('drama', async (module) => {
-  const ports = await loadDramaPorts()
-  return (props) => createElement(module.EpisodeWorkspacePage, { ...props, ...ports.workspace })
-})
+function dramaPage<P extends object>(
+  page: (
+    module: FeatureModule<'drama'>,
+    ports: Awaited<ReturnType<typeof loadDramaPorts>>,
+    props: P,
+    userScope: string,
+  ) => ReturnType<typeof createElement>,
+) {
+  return componentFrom<'drama', P>('drama', async (module) => {
+    const [ports, { DramaScope }] = await Promise.all([
+      loadDramaPorts(),
+      import('../adapters/drama-scope'),
+    ])
+    return (props) =>
+      createElement(DramaScope, { render: (userScope) => page(module, ports, props, userScope) })
+  })
+}
+type Navigation = { onNavigate?: (to: string) => void }
+type Workspace = Navigation & { projectId: string }
+export const DramaProjectsPage = dramaPage<Navigation>((m, p, props, userScope) =>
+  createElement(m.ProjectsPage, { ...props, userScope, projectRead: p.projectRead }),
+)
+export const DramaNewProjectPage = dramaPage<Navigation>((m, p, props, userScope) =>
+  createElement(m.NewProjectPage, { ...props, userScope, projectCommand: p.projectCommand }),
+)
+export const DramaProjectWorkspacePage = dramaPage<Workspace>((m, p, props, userScope) =>
+  createElement(m.ProjectWorkspacePage, {
+    ...props,
+    ...p.workspace,
+    userScope,
+    key: props.projectId,
+  }),
+)
+export const DramaEpisodeWorkspacePage = dramaPage<Workspace & { episodeId: string }>(
+  (m, p, props, userScope) =>
+    createElement(m.EpisodeWorkspacePage, {
+      ...props,
+      ...p.workspace,
+      userScope,
+      key: JSON.stringify([props.projectId, props.episodeId]),
+    }),
+)
 
 // assets
 export const AssetsPage = componentFrom<'assets', Record<string, never>>('assets', async (module) => {

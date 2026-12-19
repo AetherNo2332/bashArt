@@ -26,7 +26,7 @@ export function Dropdown(props: {
           side={props.side ?? 'bottom'}
           sideOffset={6}
           className={cn(
-            'z-modal min-w-44 rounded-md border border-line bg-elevated p-1 text-ui shadow-lg',
+            'z-modal min-w-44 bc-popup rounded-lg border border-line-subtle bg-elevated p-1.5 text-ui text-fg',
             props.className,
           )}
         >
@@ -56,7 +56,7 @@ export function DropdownItem(props: {
       onSelect={() => props.onSelect?.()}
       className={cn(
         'flex min-h-9 cursor-default select-none items-center gap-2 rounded-md px-3 py-2 text-ui outline-none',
-        'data-[highlighted]:bg-menu-item-hover data-[selected=true]:bg-menu-item-selected',
+        'data-[highlighted]:bg-menu-item-hover data-[selected=true]:data-[highlighted]:bg-menu-item-selected data-[selected=true]:bg-menu-item-selected',
         'data-[disabled]:cursor-not-allowed data-[disabled]:text-muted!',
         props.destructive ? 'text-danger' : 'text-fg',
       )}

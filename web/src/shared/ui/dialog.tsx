@@ -26,7 +26,7 @@ export function ConfirmDialog(props: {
     <Dialog.Root open={open} onOpenChange={(next) => (next ? undefined : onCancel())}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-overlay bg-overlay" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-modal w-[min(var(--modal-width-compact),calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-elevated shadow-xl">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-modal w-[min(var(--modal-width-compact),calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 bc-dialog rounded-2xl border border-line bg-elevated">
           <Dialog.Title className="px-4 pt-3 text-heading font-semibold text-fg">{title}</Dialog.Title>
           {description ? (
             <Dialog.Description className="px-4 pb-4 pt-2 text-caption leading-[var(--lh-body)] text-muted">

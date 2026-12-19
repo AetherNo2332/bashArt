@@ -55,10 +55,10 @@ export function Select({
           type="button"
           disabled={disabled}
           className={cn(
-            'inline-flex h-9 w-full items-center justify-between gap-2 rounded-md border border-transparent bg-control-surface px-3 text-ui text-fg',
+            'inline-flex h-control w-full items-center justify-between gap-2 rounded-md bc-field border border-transparent bg-control-surface px-3 text-ui text-fg',
             'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
             'hover:bg-control-surface-hover data-[state=open]:bg-control-surface-active',
-            'focus:shadow-none focus-visible:outline-none!',
+            'focus:shadow-none focus-visible:border-transparent',
             'disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted',
             '[&>svg]:size-4 [&>svg]:shrink-0',
             className,
@@ -76,7 +76,7 @@ export function Select({
           align="start"
           sideOffset={6}
           className={cn(
-            'z-modal min-w-[var(--radix-dropdown-menu-trigger-width)] rounded-md border border-line bg-elevated p-1 text-ui shadow-lg',
+            'z-modal min-w-[var(--radix-dropdown-menu-trigger-width)] bc-popup rounded-lg border border-line-subtle bg-elevated p-1.5 text-ui text-fg',
           )}
         >
           {options.map((option) => {
@@ -92,7 +92,7 @@ export function Select({
                 }}
                 className={cn(
                   'flex min-h-9 cursor-default select-none items-center gap-2 rounded-md px-3 py-2 text-ui text-fg outline-none',
-                  'data-[highlighted]:bg-menu-item-hover data-[selected=true]:bg-menu-item-selected',
+                  'data-[highlighted]:bg-menu-item-hover data-[selected=true]:data-[highlighted]:bg-menu-item-selected data-[selected=true]:bg-menu-item-selected',
                   'data-[disabled]:cursor-not-allowed data-[disabled]:text-muted!',
                   '[&>svg]:size-4 [&>svg]:shrink-0',
                 )}
