@@ -11,6 +11,7 @@ const messages = {
   'account.group.support': '支持',
 
   'account.section.profile': '个人资料',
+  'account.section.wallet': '钱包',
   'account.section.preferences': '偏好',
   'account.section.models': '模型默认',
   'account.section.prompts': '提示词',
@@ -21,6 +22,15 @@ const messages = {
   'account.section.ark-assets': '方舟资产',
   'account.section.feedbacks': '反馈',
   'account.section.diagnostics': '诊断',
+
+  'account.wallet.title': '钱包余额',
+  'account.wallet.description': '可用 / 预留积分与近期流水。',
+  'account.wallet.available': '可用积分',
+  'account.wallet.reserved': '预留积分',
+  'account.wallet.ledgerTitle': '近期流水',
+  'account.wallet.empty': '暂无流水',
+  'account.wallet.emptyHint': '积分变动会在这里展示。',
+  'account.wallet.entryUnknown': '交易',
 
   'account.profile.title': '个人资料',
   'account.profile.description': '账号资料、凭据与通知偏好',

@@ -43,6 +43,12 @@ export function createUnavailableAccountPorts(): AccountPorts {
       async getFeedbacks() {
         return []
       },
+      async getWalletBalance() {
+        return null
+      },
+      async getWalletLedger() {
+        return []
+      },
       async exportDiagnostics() {
         return null
       },

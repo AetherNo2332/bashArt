@@ -12,6 +12,7 @@ import { ModelsPane } from './panes/models-pane'
 import { PreferencesPane } from './panes/preferences-pane'
 import { ProfilePane } from './panes/profile-pane'
 import { PromptsPane } from './panes/prompts-pane'
+import { WalletPane } from './panes/wallet-pane'
 import { RunningHubPane } from './panes/runninghub-pane'
 import { StoragePane } from './panes/storage-pane'
 import type { PaneProps } from './panes/shared'
@@ -40,6 +41,8 @@ function ActivePane(props: PaneProps & { section: SettingSectionId }) {
       return <FeedbacksPane {...paneProps} />
     case 'diagnostics':
       return <DiagnosticsPane {...paneProps} />
+    case 'wallet':
+      return <WalletPane {...paneProps} />
     case 'profile':
     default:
       return <ProfilePane {...paneProps} />

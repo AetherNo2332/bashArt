@@ -70,10 +70,17 @@ export const ShortplaysPage = componentFrom('shortplay', (module) => module.Shor
 export const NewShortplayPage = componentFrom('shortplay', (module) => module.NewShortplayPage)
 export const ShortplayDetailPage = componentFrom('shortplay', (module) => module.ShortplayDetailPage)
 
-// account（需要 identity 能力适配器提供真实端口）
+// account（需要 identity / billing 能力适配器提供真实端口）
 export const SettingsPage = componentFrom<'account', Record<string, never>>('account', async (module) => {
-  const runtime = await import('../adapters/identity-runtime')
-  const ports = createAccountCapabilityPorts(runtime.appIdentityAdapter, module.createUnavailableAccountPorts())
+  const [identityRuntime, billingRuntime] = await Promise.all([
+    import('../adapters/identity-runtime'),
+    import('../adapters/billing-runtime'),
+  ])
+  const ports = createAccountCapabilityPorts(
+    identityRuntime.appIdentityAdapter,
+    billingRuntime.appBillingAdapter,
+    module.createUnavailableAccountPorts(),
+  )
   return () => createElement(module.SettingsPage, { ports })
 })
 export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('affiliate', async (module) => {

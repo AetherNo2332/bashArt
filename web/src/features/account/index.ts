@@ -7,6 +7,7 @@ export { SettingsPage } from './ui/settings-page'
 export { createUnavailableAccountPorts } from './api/unavailable'
 
 export type { AccountPorts } from './model/ports'
+export { microcreditsToCredits } from './model/format'
 export type {
   AccountFeatureFlags,
   AccountPreferences,
@@ -18,4 +19,6 @@ export type {
   ModelScope,
   ModelUnit,
   PromptTemplate,
+  WalletBalance,
+  WalletLedgerEntry,
 } from './model/types'

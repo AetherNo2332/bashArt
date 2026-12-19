@@ -393,6 +393,33 @@ describe('identity → account 端口翻译', () => {
           }
         },
       },
+      {
+        async account() {
+          return { UserID: 'u1', AvailableMicrocredits: 2_000_000, ReservedMicrocredits: 500_000, Version: 1 }
+        },
+        async ledger() {
+          return {
+            entries: [
+              {
+                ID: 'e1',
+                UserID: 'u1',
+                EntryType: 'income',
+                AmountMicrocredits: 1_000_000,
+                AvailableAfterMicrocredits: 2_000_000,
+                ReservedAfterMicrocredits: 0,
+                AvailableDeltaMicrocredits: 1_000_000,
+                ReservedDeltaMicrocredits: 0,
+                ReferenceKey: 'redeem:e1',
+                OrderID: '',
+                ActorUserID: 'u1',
+                Memo: 'top up',
+                CreatedAt: '2026-12-18T00:00:00Z',
+              },
+            ],
+            total: 1,
+          }
+        },
+      },
       fallback,
     )
 
@@ -402,6 +429,19 @@ describe('identity → account 端口翻译', () => {
       avatarUrl: null,
       oauthProvider: null,
     })
+    expect(await ports.getWalletBalance()).toEqual({ availableCredits: 2, reservedCredits: 0.5 })
+    expect(await ports.getWalletLedger({ limit: 20, offset: 0 })).toEqual([
+      {
+        id: 'e1',
+        type: 'income',
+        amountCredits: 1,
+        balanceAfterCredits: 2,
+        memo: 'top up',
+        referenceKey: 'redeem:e1',
+        orderId: '',
+        createdAt: Date.parse('2026-12-18T00:00:00Z'),
+      },
+    ])
     expect(await ports.getFeatureFlags()).toEqual(await fallback.getFeatureFlags())
     expect(await ports.getPreferences()).toBeNull()
   })
@@ -833,7 +873,7 @@ describe('payment → admin 端口翻译', () => {
 
     const reconciliations = await ports.listPaymentReconciliations()
     expect(reconciliations).toEqual({
-      rows: [{ day: '2026-12-17', checked: 3, mismatched: 0, status: 'done', time: '2026-12-18T00:00:00Z' }],
+      rows: [{ id: 'run-1', day: '2026-12-17', checked: 3, mismatched: 0, status: 'done', time: '2026-12-18T00:00:00Z' }],
       total: 1,
       page: 1,
     })
@@ -905,6 +945,9 @@ describe('billing → admin 端口翻译', () => {
       },
       async listOrders() {
         return { Orders: [], Total: 0, Page: 1, PageSize: 20 }
+      },
+      async redeemCodes() {
+        return { Codes: [], Total: 0, Page: 1, PageSize: 20 }
       },
       async disableBatch(id: string) {
         return {

@@ -78,3 +78,21 @@ export interface FeedbackItem {
   createdAt: number
 }
 
+/** 钱包余额（积分单位；由后端微积分换算，前端不做金额换算）。 */
+export interface WalletBalance {
+  availableCredits: number
+  reservedCredits: number
+}
+
+/** 一条钱包流水（积分单位；时间为 epoch 毫秒）。 */
+export interface WalletLedgerEntry {
+  id: string
+  type: string
+  amountCredits: number
+  balanceAfterCredits: number
+  memo: string
+  referenceKey: string
+  orderId: string
+  createdAt: number
+}
+

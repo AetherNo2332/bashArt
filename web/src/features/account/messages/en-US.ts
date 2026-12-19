@@ -11,6 +11,7 @@ const messages = {
   'account.group.support': 'Support',
 
   'account.section.profile': 'Profile',
+  'account.section.wallet': 'Wallet',
   'account.section.preferences': 'Preferences',
   'account.section.models': 'Model defaults',
   'account.section.prompts': 'Prompts',
@@ -21,6 +22,15 @@ const messages = {
   'account.section.ark-assets': 'Ark assets',
   'account.section.feedbacks': 'Feedback',
   'account.section.diagnostics': 'Diagnostics',
+
+  'account.wallet.title': 'Wallet balance',
+  'account.wallet.description': 'Available and reserved credits, and your recent transactions.',
+  'account.wallet.available': 'Available credits',
+  'account.wallet.reserved': 'Reserved credits',
+  'account.wallet.ledgerTitle': 'Recent transactions',
+  'account.wallet.empty': 'No transactions yet',
+  'account.wallet.emptyHint': 'Your credit movements will appear here.',
+  'account.wallet.entryUnknown': 'Transaction',
 
   'account.profile.title': 'Profile',
   'account.profile.description': 'Account details, credentials and notification preferences',
