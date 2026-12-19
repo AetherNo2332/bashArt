@@ -133,6 +133,21 @@ func (t *Tx) Query(ctx context.Context, statement string, args ...any) (tx.Rows,
 // Dialect returns the frozen dialect carried by the transaction.
 func (t *Tx) Dialect() Dialect { return t.dialect }
 
+// dialectCarrier is the structural shape a handle exposes to announce its
+// frozen dialect. *DB and *Tx both satisfy it; a test double that does not is
+// treated as dialect-agnostic.
+type dialectCarrier interface{ Dialect() Dialect }
+
+// DialectOf returns the dialect carried by a handle produced by Open/Atomic.
+// Handles that do not carry a dialect (e.g. test doubles) fall back to
+// Postgres, matching the previous store templates' empty-dialect default.
+func DialectOf(handle any) Dialect {
+	if carrier, ok := handle.(dialectCarrier); ok {
+		return carrier.Dialect()
+	}
+	return sqltext.Postgres
+}
+
 var (
 	_ tx.DB = (*DB)(nil)
 	_ tx.Tx = (*Tx)(nil)

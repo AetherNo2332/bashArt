@@ -43,6 +43,41 @@ func TestOpenDefaultsAndValidates(t *testing.T) {
 	}
 }
 
+func TestDialectOf(t *testing.T) {
+	ctx := context.Background()
+	raw, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	db, err := Open(raw, "sqlite")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+
+	if got := DialectOf(db); got != SQLite {
+		t.Fatalf("DialectOf(*DB) = %q, want sqlite", got)
+	}
+
+	var txDialect Dialect
+	if err := db.Atomic(ctx, func(txn tx.Tx) error {
+		txDialect = DialectOf(txn)
+		return nil
+	}); err != nil {
+		t.Fatalf("atomic: %v", err)
+	}
+	if txDialect != SQLite {
+		t.Fatalf("DialectOf(*Tx) = %q, want sqlite", txDialect)
+	}
+
+	if got := DialectOf(struct{}{}); got != Postgres {
+		t.Fatalf("DialectOf(unknown) = %q, want postgres", got)
+	}
+	if got := DialectOf(nil); got != Postgres {
+		t.Fatalf("DialectOf(nil) = %q, want postgres", got)
+	}
+}
+
 func TestSQLiteExecQueryAtomic(t *testing.T) {
 	ctx := context.Background()
 	raw, err := sql.Open("sqlite", ":memory:")

@@ -121,15 +121,16 @@ func EscapeLike(value string) string {
 const lockRowSuffix = " FOR UPDATE"
 
 // LockRow returns the row-lock suffix to append to a critical-read statement.
-// PostgreSQL appends " FOR UPDATE"; SQLite has no row-level locking (a
+// PostgreSQL returns " FOR UPDATE"; SQLite has no row-level locking (a
 // single-writer write transaction already serializes), so it returns "" and
 // the caller decides whether the locked read applies. The statement argument
 // lets the helper avoid appending the clause twice when it already ends in
 // FOR UPDATE; the returned suffix is trimmed and idempotent.
 //
-// Existing store habits to preserve: billing/payment append the clause to a
-// rebound full statement; assets gate a suffix fragment. This helper returns
-// the suffix only; the Exec/Query face performs the Rebind.
+// Caller pattern: build `statement + sqldb.LockRow(statement, d)` and pass
+// the whole statement to the handle (Exec/Query applies Rebind once); do not
+// Rebind a second time. This helper returns the suffix only and performs no
+// Rebind itself.
 func LockRow(statement string, d Dialect) string {
 	if d != sqltext.Postgres {
 		return ""
