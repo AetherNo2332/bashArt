@@ -34,6 +34,9 @@
     "JetBrains Mono Variable", "JetBrains Mono", "Inter Variable", ui-monospace,
     SFMono-Regular, Menlo, Consolas, monospace;
 
+  /* --- 可配置品牌图标资源（唯一品牌源；不在代码中引第三方厂商图标库）--- */
+  --bc-brand-logo: url("/logo.svg");
+
   /* --- 间距：4px 栅格（与 Tailwind 默认 spacing 同源，组件直接用 p-4 / gap-2 等数值）--- */
   --space-0: 0px;
   --space-1: 4px;

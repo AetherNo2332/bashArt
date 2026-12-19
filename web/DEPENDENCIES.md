@@ -14,7 +14,7 @@
 
 | 包       | 版本   | 消费方                                                              | 为什么不能手写                                                                                                                                                  | 维护                                       | 静态成本                                                                                                                                                                                                                                                                           |
 | -------- | ------ | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `motion` | 15.0.2 | `features/canvas/ui/**`（工作区面板、任务面板、dock、冲突条进出场） | `AnimatePresence` 的退出动画、`reducedMotion="user"` 的降级分支需要正确的挂载/卸载时序；手写 CSS 无法表达"删除前先播完"，手写 JS 会自己造一套易泄漏的动画状态机 | 活跃（framer-motion 的官方后继包），非 CLI | 只被 canvas 路由 chunk 引用，不进首屏图。**实测 +27.9KB gzip**（`canvas.[hash].js` 52,121 → 80,105）；已用 `LazyMotion features={domAnimation} strict` 替代全量 `motion.*`，比全量用法少 20.7KB（全量时另生成 `drag-measure` / `layout-fetched` / `measure` 三个 chunk 共 18.0KB） |
+| `motion` | 15.0.2 | `app/providers/app-providers.tsx`、`shared/ui/{spotlight-surface,hover-border-gradient,comet-card,floating-dock}.tsx`、`features/creation/**`、`features/canvas/ui/**`（2026-12-19 裁定扩面） | `AnimatePresence` 的退出动画、`reducedMotion="user"` 的降级分支需要正确的挂载/卸载时序；手写 CSS 无法表达"删除前先播完"，手写 JS 会自己造一套易泄漏的动画状态机 | 活跃（framer-motion 的官方后继包），非 CLI | 统一 `LazyMotion(domAnimation, strict)` + `MotionConfig reducedMotion="user"`；不并存 framer-motion / react-spring / dnd-kit。 |
 
 **motion 纪律**：动画只用 `motion` + CSS transition，不并存 `framer-motion` / `react-spring` / `dnd-kit`；整页外层 `LazyMotion(domAnimation, strict)` + `MotionConfig reducedMotion="user"`，子组件一律用 `m.*`（`strict` 会在直接 `import { motion }` 时抛错），系统偏好减弱动效时全部降级。
 
@@ -23,15 +23,19 @@
 | `@radix-ui/react-tooltip`       | 1.4.4 | `shared/ui/tooltip.tsx`，全应用提示                 | 无障碍（`aria-describedby`、Esc 关闭、延时聚合）与浮层定位碰撞检测 | 活跃，与既有 `@radix-ui/react-dialog` 同体系 | 随使用方 chunk 加载，不进首屏图                                                                                    |
 | `@radix-ui/react-dropdown-menu` | 2.2.4 | `shared/ui/dropdown.tsx`（顶栏菜单、主题/语言切换） | 焦点陷阱、方向键漫游、typeahead、`asChild` 触发器语义              | 同上                                         | 与 tooltip 合计把 `mount.[hash].js` 从 17,736 推到 49,342 B gzip（**+31.6KB**，含 popper/floating 定位与产品控件） |
 
-**为什么走 Radix 而不是 AntD**：本轮控件仍由 `shared/ui` 的 Radix 原语直接复刻 legacy 的视觉值，不引入双 reset / 双主题体系。用户 2026-12-19 的新指令已允许按需引入 AntD 以对齐 legacy；但当前四个 Drama 路由和顶栏没有必须依赖 AntD 的控件，故没有新增 `antd` / `@ant-design/icons`。若后续端口接入 AntD 组件，须在 `app/` 的 ConfigProvider 作用域回填 `app-theme.ts` 值，并同步本节与 volume ledger。
+**为什么走 Radix 而不是 AntD（2026-12-19 最终裁定）**：明确**不引入 `antd` / `@ant-design/*`**，全站统一使用 `shared/ui` 的 Radix 原语（含真 `Select`、`Slider`、`Tabs`、`Table` 等）+ `cva` 复刻 legacy 视觉值，不引入双 reset / 双主题体系。
 
-## 已裁决不引入 / 2026-12-19 用户指令覆盖
+## 已裁决不引入 / 2026-12-19 最终裁定
 
 | 包                                         | 原因                                                                                                                                                     |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `antd` / `@ant-design/x`                   | 仍不选：当前壳与 Drama 控件用 Radix 重写即可对齐视觉；用户已放开许可，未来端口接入时再引入                                                               |
-| webfont                                    | **旧禁令被 2026-12-19 用户指令覆盖**：Geist / Inter / JetBrains Mono / Noto Sans SC / Noto Serif SC 全部本地自托管，走 Vite 静态资产，不请求外部字体服务 |
+| `antd` / `@ant-design/icons` / `@ant-design/x` | **最终裁定不引入**：统一用 Radix 原语 + `cva` 补齐缺失控件，杜绝双 reset / 双主题体系                                                                   |
+| `@lobehub/icons` / `@dicebear/*`           | **最终裁定不开放例外**：图标统一只用 `lucide-react` + 可配置的品牌 logo 资源（`--bc-brand-logo`）                                                       |
+| TipTap / CodeMirror / Streamdown+Shiki / Recharts / Vidstack / Three+R3F / Pixi-Live2D / Excalidraw / tldraw | **暂不预装**：待对应真实业务端口落地时按需动态 `import()`，不进首屏入口 |
+| webfont                                    | **已放开本地自托管**：Geist / Inter / JetBrains Mono / Noto Sans SC / Noto Serif SC 全部本地自托管，走 Vite 静态资产，不请求外部字体服务 |
 | `framer-motion`、`react-spring`、`dnd-kit` | 与 `motion` 功能重叠，禁止并存                                                                                                                           |
+
+**1:1 视觉验收基准**：定为 `legacy dark` vs `target dark`（同时保留 target 的 `light` / `dark` / `system` 三档切换）。**悬浮 Agent 球**：已裁定移除，面板通过 `Ctrl/⌘+J` 快捷键打开。
 
 ## 2026-12-19 · legacy 前端视觉框架 1:1 移植（用户指令覆盖旧技术栈裁决）
 
