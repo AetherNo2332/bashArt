@@ -8,6 +8,7 @@ import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
 import type { PaymentAdminReadPort, PaymentReconciliationPort } from '@/capabilities/payment'
 import type { BillingAdminReadPort } from '@/capabilities/billing'
 import type { PolicySettingsError } from '@/capabilities/policysettings'
+import type { ChannelAdminPort, AdminChannelModelDTO } from '@/capabilities/channeladmin'
 import { createAccountCapabilityPorts } from './account-capability-ports'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
 import { createAssetsCapabilityPorts } from './assets-capability-ports'
@@ -577,6 +578,30 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       throw new Error('unused')
     },
   }
+  const channelModel: AdminChannelModelDTO = {
+    channel_id: 'c1',
+    channel_name: 'Channel 1',
+    channel_enabled: true,
+    channel_model_id: 'm1',
+    model_key: 'model-key',
+    display_name: 'Model 1',
+    capability: 'chat',
+    protocol: 'openai',
+    enabled: true,
+    sort_order: 0,
+    updated_at: '2026-12-19T00:00:00Z',
+  }
+  const channelAdmin: ChannelAdminPort = {
+    listChannels: async () => [],
+    listChannelModels: async () => [],
+    listChannelHealth: async () => [],
+    toggleChannelModel: async () => channelModel,
+    reorderChannels: async () => undefined,
+    reorderChannelModels: async () => undefined,
+    fetchUpstreamModels: async () => [],
+    importUpstreamModels: async () => [],
+    probeChannelModel: async () => ({ ok: true, detail: '', probed_at: '2026-12-19T00:00:00Z' }),
+  }
 
   function resource(overrides: Partial<AdminResource>): AdminResource {
     return {
@@ -643,6 +668,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       },
       affiliateAdmin,
       mailAdmin,
+      channelAdmin,
       createUnavailableAdminPorts(),
     )
 
@@ -686,6 +712,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       },
       affiliateAdmin,
       mailAdmin,
+      channelAdmin,
       createUnavailableAdminPorts(),
     )
 
@@ -736,6 +763,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       },
       affiliateAdmin,
       mailAdmin,
+      channelAdmin,
       createUnavailableAdminPorts(),
     )
     await expect(failingPorts.savePolicySetting('storage.system', { bucket: 'x' })).resolves.toEqual({
@@ -802,6 +830,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       },
       affiliateAdmin,
       mailAdmin,
+      channelAdmin,
       createUnavailableAdminPorts(),
     )
 
@@ -859,6 +888,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       },
       affiliateAdmin,
       mailAdmin,
+      channelAdmin,
       createUnavailableAdminPorts(),
     )
 
@@ -921,6 +951,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       },
       affiliateAdmin,
       mailAdmin,
+      channelAdmin,
       createUnavailableAdminPorts(),
     )
 
@@ -971,6 +1002,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       },
       affiliateAdmin,
       mailAdmin,
+      channelAdmin,
       createUnavailableAdminPorts(),
     )
 

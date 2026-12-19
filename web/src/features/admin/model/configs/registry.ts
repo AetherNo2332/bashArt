@@ -287,13 +287,18 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.channels.title',
     descriptionKey: 'admin.config.channels.description',
     kind: 'list',
-    gap: 'B-03',
-    gapLabelKey: 'admin.gap.B-03',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listChannels',
     columns: [COL_NAME, COL_PROTOCOL, COL_STATUS, COL_TIME],
+    rowActions: [
+      { key: 'moveUp', labelKey: 'admin.action.moveUp', variant: 'ghost', intent: 'reorderChannelUp' },
+      { key: 'moveDown', labelKey: 'admin.action.moveDown', variant: 'ghost', intent: 'reorderChannelDown' },
+      { key: 'fetchUpstream', labelKey: 'admin.action.fetchUpstream', variant: 'outline', intent: 'fetchUpstream' },
+    ],
+    // 新建 / 导出未接通，保持禁用占位；导入经上游拉取弹窗完成。
     actions: [
       { key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true },
-      { key: 'import', labelKey: 'admin.action.import', variant: 'outline', disabled: true },
       { key: 'export', labelKey: 'admin.action.export', variant: 'ghost', disabled: true },
     ],
   },
@@ -304,10 +309,14 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.models.title',
     descriptionKey: 'admin.config.models.description',
     kind: 'list',
-    gap: 'B-03',
-    gapLabelKey: 'admin.gap.B-03',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listModels',
     columns: [COL_NAME, COL_MODEL_SCOPE, COL_STATUS, COL_TIME],
+    rowActions: [
+      { key: 'toggle', labelKey: 'admin.action.enable', variant: 'outline', intent: 'toggleChannelModel' },
+      { key: 'probe', labelKey: 'admin.action.probe', variant: 'ghost', intent: 'probeChannelModel' },
+    ],
     actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true }],
   },
 

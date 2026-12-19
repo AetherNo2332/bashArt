@@ -43,6 +43,20 @@ export interface AdminDeleteSummary {
   referenced: string[]
 }
 
+/** 上游模型候选行（admin 域纯类型，不含凭证）。 */
+export interface UpstreamCandidateRow {
+  modelKey: string
+  displayName: string
+  capability: string
+  protocol: string
+}
+
+/** 上游连接 / 模型探测结果行。 */
+export interface ProbeRow {
+  ok: boolean
+  detail: string
+}
+
 export interface AdminPorts {
   // ── A 用户 / 权限 ────────────────────────────────────────────────────────
   listUsers(): Promise<AdminListPage<AdminRow> | null>
@@ -54,6 +68,21 @@ export interface AdminPorts {
   // ── B 渠道 / 模型（B-03）────────────────────────────────────────────────
   listChannels(): Promise<AdminListPage<AdminRow> | null>
   listModels(): Promise<AdminListPage<AdminRow> | null>
+  /** 启停一个渠道模型。 */
+  toggleChannelModel(id: string, enabled: boolean): Promise<AdminWriteResult>
+  /** 按给定 id 顺序重排全部系统渠道。 */
+  reorderChannels(ids: string[]): Promise<AdminWriteResult>
+  /** 按给定 id 顺序重排某渠道的全部模型。 */
+  reorderChannelModels(channelId: string, ids: string[]): Promise<AdminWriteResult>
+  /** 拉取上游模型候选；未接通 / 失败返回 null。 */
+  fetchUpstreamModels(channelId: string): Promise<UpstreamCandidateRow[] | null>
+  /** 导入所选上游候选为渠道模型。 */
+  importUpstreamModels(
+    channelId: string,
+    candidates: UpstreamCandidateRow[],
+  ): Promise<AdminWriteResult>
+  /** 探测一个渠道模型的上游连通性；未接通返回 null，探测失败保留原因。 */
+  probeChannelModel(id: string): Promise<ProbeRow | null>
 
   // ── C 支付 / 额度 ───────────────────────────────────────────────────────
   listPayments(): Promise<AdminListPage<AdminRow> | null>

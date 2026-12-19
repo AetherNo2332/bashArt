@@ -23,6 +23,8 @@ export type {
   AdminWriteResult,
   AdminStorageResourceQuery,
   AdminDeleteSummary,
+  ProbeRow,
+  UpstreamCandidateRow,
 } from './model/ports'
 export type { AdminConfigData } from './hooks/use-admin-data'
 export type {

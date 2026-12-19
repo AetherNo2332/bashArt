@@ -85,6 +85,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, actor string) {
 	switch {
+	case path == "/admin/logical-models" && r.Method == http.MethodGet:
+		items, err := h.directory.AdminModels(r.Context())
+		writeResultStatus(w, http.StatusOK, items, err)
 	case path == "/admin/logical-models" && r.Method == http.MethodPost:
 		var body api.LogicalModel
 		if !decode(w, r, &body) {

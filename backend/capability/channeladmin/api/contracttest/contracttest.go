@@ -253,6 +253,127 @@ func (m *Memory) ChannelModels(_ context.Context, channelID string, includeDisab
 	return out, nil
 }
 
+// ChannelModelSnapshot implements api.Store.
+func (m *Memory) ChannelModelSnapshot(_ context.Context, includeDisabled bool) ([]api.ChannelModelRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.ChannelModelRow
+	for _, model := range m.models {
+		channel, ok := m.channels[model.ChannelID]
+		if !ok {
+			continue
+		}
+		if !includeDisabled && (!channel.Enabled || !model.Enabled) {
+			continue
+		}
+		out = append(out, api.ChannelModelRow{
+			ChannelID: channel.ID, ChannelName: channel.Name, ChannelEnabled: channel.Enabled,
+			ChannelModelID: model.ID, ModelKey: model.ModelKey, DisplayName: model.DisplayName,
+			Capability: model.Capability, Protocol: model.Protocol, Enabled: model.Enabled,
+			SortOrder: model.SortOrder, UpdatedAt: model.UpdatedAt,
+		})
+	}
+	return out, nil
+}
+
+// ChannelHealth implements api.Store.
+func (m *Memory) ChannelHealth(_ context.Context, since24h, since7d time.Time) ([]api.ChannelHealthSnapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]api.ChannelHealthSnapshot, 0, len(m.channels))
+	for _, channel := range m.channels {
+		snapshot := api.ChannelHealthSnapshot{ChannelID: channel.ID, ChannelName: channel.Name, Enabled: channel.Enabled}
+		for _, log := range m.logs {
+			if log.ChannelID != channel.ID {
+				continue
+			}
+			success := log.Status == "ok" || log.Status == "success"
+			if !log.CreatedAt.IsZero() && log.CreatedAt.After(since24h) {
+				snapshot.Calls24h++
+				if success {
+					snapshot.Success24h++
+				} else {
+					snapshot.Failure24h++
+				}
+			}
+			snapshot.Calls7d++
+			if success {
+				snapshot.Success7d++
+			} else {
+				snapshot.Failure7d++
+				if snapshot.LastFailureAt.IsZero() || log.CreatedAt.After(snapshot.LastFailureAt) {
+					snapshot.LastFailureAt = log.CreatedAt
+				}
+			}
+		}
+		out = append(out, snapshot)
+	}
+	return out, nil
+}
+
+// ToggleChannelModelEnabled implements api.Store.
+func (m *Memory) ToggleChannelModelEnabled(_ context.Context, id string, enabled bool, now time.Time) (api.ChannelModel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	model, ok := m.models[id]
+	if !ok {
+		return api.ChannelModel{}, api.ErrNotFound
+	}
+	model.Enabled, model.UpdatedAt = enabled, now
+	m.models[id] = model
+	return model, nil
+}
+
+// ReorderChannels implements api.Store.
+func (m *Memory) ReorderChannels(_ context.Context, ids []string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	active := map[string]bool{}
+	for id := range m.channels {
+		active[id] = true
+	}
+	if len(active) != len(ids) {
+		return api.ErrConflict
+	}
+	for _, id := range ids {
+		if !active[id] {
+			return api.ErrConflict
+		}
+	}
+	for index, id := range ids {
+		ch := m.channels[id]
+		ch.SortOrder, ch.UpdatedAt = index, now
+		m.channels[id] = ch
+	}
+	return nil
+}
+
+// ReorderChannelModels implements api.Store.
+func (m *Memory) ReorderChannelModels(_ context.Context, channelID string, ids []string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	active := map[string]bool{}
+	for _, model := range m.models {
+		if model.ChannelID == channelID {
+			active[model.ID] = true
+		}
+	}
+	if len(active) != len(ids) {
+		return api.ErrConflict
+	}
+	for _, id := range ids {
+		if !active[id] {
+			return api.ErrConflict
+		}
+	}
+	for index, id := range ids {
+		model := m.models[id]
+		model.SortOrder, model.UpdatedAt = index, now
+		m.models[id] = model
+	}
+	return nil
+}
+
 // DeleteChannelModel implements api.Store.
 func (m *Memory) DeleteChannelModel(_ context.Context, id string, _ time.Time) error {
 	m.mu.Lock()

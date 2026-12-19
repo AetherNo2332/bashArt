@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/channeladmin/api"
@@ -573,6 +574,218 @@ func (s *S) InsertCallLog(ctx context.Context, log api.ApiCallLog) error {
 		log.ID, log.UserID, log.TraceID, log.RequestID, log.ChannelID, log.TaskID, log.Capability, log.Protocol,
 		log.Model, log.Status, log.HTTPStatus, log.LatencyMS, log.ErrorSummary, ts(log.CreatedAt))
 	return err
+}
+
+// ChannelModelSnapshot returns the cross-channel aggregate projection. It
+// joins live channels with their live models and never selects secret columns.
+func (s *S) ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]api.ChannelModelRow, error) {
+	statement := `SELECT c.id, c.name, c.enabled, m.id, m.model_key, m.display_name, m.capability, m.protocol,
+		m.enabled, m.sort_order, m.updated_at
+		FROM model_channels c
+		JOIN channel_models m ON m.channel_id = c.id AND m.deleted_at IS NULL
+		WHERE c.deleted_at IS NULL`
+	args := []any{}
+	if !includeDisabled {
+		statement += ` AND c.enabled = ? AND m.enabled = ?`
+		args = append(args, true, true)
+	}
+	statement += ` ORDER BY c.sort_order, c.id, m.sort_order, m.id`
+	rows, err := s.query(ctx, statement, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.ChannelModelRow
+	for rows.Next() {
+		var row api.ChannelModelRow
+		var updated string
+		if err := rows.Scan(&row.ChannelID, &row.ChannelName, &row.ChannelEnabled, &row.ChannelModelID,
+			&row.ModelKey, &row.DisplayName, &row.Capability, &row.Protocol, &row.Enabled, &row.SortOrder, &updated); err != nil {
+			return nil, err
+		}
+		row.UpdatedAt = parseTS(updated)
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// channelHealthLog is the narrow read shape aggregated for one channel.
+type channelHealthLog struct {
+	ModelKey    string
+	Status      string
+	HTTPStatus  int
+	ErrorSummary string
+	CreatedAt   time.Time
+}
+
+// ChannelHealth computes the on-read health aggregate for every live channel
+// from stored call logs. No polling: figures are projected when the admin
+// directory is read.
+func (s *S) ChannelHealth(ctx context.Context, since24h, since7d time.Time) ([]api.ChannelHealthSnapshot, error) {
+	channels, err := s.Channels(ctx, api.ScopeSystem, true)
+	if err != nil {
+		return nil, err
+	}
+	byChannel := map[string][]channelHealthLog{}
+	rows, err := s.query(ctx, `SELECT channel_id, model, status, http_status, error_summary, created_at
+		FROM api_call_logs WHERE created_at >= ? ORDER BY created_at DESC`, ts(since7d))
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var log channelHealthLog
+		var channelID, status, summary, created string
+		if err := rows.Scan(&channelID, &log.ModelKey, &status, &log.HTTPStatus, &summary, &created); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		log.Status = status
+		log.ErrorSummary = summary
+		log.CreatedAt = parseTS(created)
+		byChannel[channelID] = append(byChannel[channelID], log)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+
+	out := make([]api.ChannelHealthSnapshot, 0, len(channels))
+	for _, channel := range channels {
+		snapshot := api.ChannelHealthSnapshot{
+			ChannelID: channel.ID, ChannelName: channel.Name, Enabled: channel.Enabled,
+		}
+		var recent []api.RecentCallFailure
+		for _, log := range byChannel[channel.ID] {
+			success := callSuccess(log.Status, log.HTTPStatus)
+			if !log.CreatedAt.IsZero() && log.CreatedAt.After(since24h) {
+				snapshot.Calls24h++
+				if success {
+					snapshot.Success24h++
+				} else {
+					snapshot.Failure24h++
+				}
+			}
+			snapshot.Calls7d++
+			if success {
+				snapshot.Success7d++
+			} else {
+				snapshot.Failure7d++
+				if snapshot.LastFailureAt.IsZero() || log.CreatedAt.After(snapshot.LastFailureAt) {
+					snapshot.LastFailureAt = log.CreatedAt
+				}
+				if len(recent) < 5 {
+					recent = append(recent, api.RecentCallFailure{
+						ModelKey: log.ModelKey, FailureCode: log.Status, Summary: log.ErrorSummary, CreatedAt: log.CreatedAt,
+					})
+				}
+			}
+		}
+		snapshot.RecentFailures = recent
+		out = append(out, snapshot)
+	}
+	return out, nil
+}
+
+// callSuccess classifies a call-log row as success from its stored status and
+// HTTP status. Unknown statuses are treated as failure unless the HTTP code is
+// a 2xx/3xx range.
+func callSuccess(status string, httpStatus int) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "ok", "success", "succeeded", "completed", "200":
+		return true
+	}
+	return httpStatus >= 200 && httpStatus < 400
+}
+
+// ToggleChannelModelEnabled flips the enabled flag of one live model row.
+func (s *S) ToggleChannelModelEnabled(ctx context.Context, id string, enabled bool, now time.Time) (api.ChannelModel, error) {
+	affected, err := s.exec(ctx, `UPDATE channel_models SET enabled=?, updated_at=? WHERE id=? AND deleted_at IS NULL`,
+		enabled, ts(now), id)
+	if err != nil {
+		return api.ChannelModel{}, err
+	}
+	if affected == 0 {
+		return api.ChannelModel{}, api.ErrNotFound
+	}
+	return s.ChannelModelByID(ctx, id)
+}
+
+// ReorderChannels replaces the display order of every active system channel.
+// The requested id set must match the active channel set exactly; a mismatch is
+// a conflict rather than a partial reorder.
+func (s *S) ReorderChannels(ctx context.Context, ids []string, now time.Time) error {
+	stamp := ts(now)
+	return s.db.Atomic(ctx, func(txn tx.Tx) error {
+		rows, err := txn.Query(ctx, s.rebind(`SELECT id FROM model_channels WHERE deleted_at IS NULL`))
+		if err != nil {
+			return err
+		}
+		active := map[string]bool{}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			active[id] = true
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if len(active) != len(ids) {
+			return api.ErrConflict
+		}
+		for _, id := range ids {
+			if !active[id] {
+				return api.ErrConflict
+			}
+		}
+		for index, id := range ids {
+			if _, err := txn.Exec(ctx, s.rebind(`UPDATE model_channels SET sort_order=?, updated_at=? WHERE id=?`),
+				index, stamp, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ReorderChannelModels replaces the display order of every active model of one
+// channel. The requested id set must match the active model set exactly.
+func (s *S) ReorderChannelModels(ctx context.Context, channelID string, ids []string, now time.Time) error {
+	stamp := ts(now)
+	return s.db.Atomic(ctx, func(txn tx.Tx) error {
+		rows, err := txn.Query(ctx, s.rebind(`SELECT id FROM channel_models WHERE channel_id=? AND deleted_at IS NULL`), channelID)
+		if err != nil {
+			return err
+		}
+		active := map[string]bool{}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			active[id] = true
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if len(active) != len(ids) {
+			return api.ErrConflict
+		}
+		for _, id := range ids {
+			if !active[id] {
+				return api.ErrConflict
+			}
+		}
+		for index, id := range ids {
+			if _, err := txn.Exec(ctx, s.rebind(`UPDATE channel_models SET sort_order=?, updated_at=? WHERE id=?`),
+				index, stamp, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 var (

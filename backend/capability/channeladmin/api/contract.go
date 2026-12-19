@@ -167,6 +167,64 @@ type ApiCallLog struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
+// ChannelModelRow is the cross-channel aggregate projection for the admin
+// channel directory. It never exposes channel credentials or secrets.
+type ChannelModelRow struct {
+	ChannelID      string    `json:"channel_id"`
+	ChannelName    string    `json:"channel_name"`
+	ChannelEnabled bool      `json:"channel_enabled"`
+	ChannelModelID string    `json:"channel_model_id"`
+	ModelKey       string    `json:"model_key"`
+	DisplayName    string    `json:"display_name"`
+	Capability     string    `json:"capability"`
+	Protocol       string    `json:"protocol"`
+	Enabled        bool      `json:"enabled"`
+	SortOrder      int       `json:"sort_order"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+// RecentCallFailure is one recent failure entry attached to a channel health
+// snapshot. The summary is the sanitized redacted call-log text.
+type RecentCallFailure struct {
+	ModelKey    string    `json:"model_key"`
+	FailureCode string    `json:"failure_code"`
+	Summary     string    `json:"summary"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// ChannelHealthSnapshot is the on-read health aggregate for one channel. No
+// background polling: figures are computed from stored call logs whenever the
+// admin directory is read.
+type ChannelHealthSnapshot struct {
+	ChannelID      string              `json:"channel_id"`
+	ChannelName    string              `json:"channel_name"`
+	Enabled        bool                `json:"enabled"`
+	Calls24h       int                 `json:"calls_24h"`
+	Success24h     int                 `json:"success_24h"`
+	Failure24h     int                 `json:"failure_24h"`
+	Calls7d        int                 `json:"calls_7d"`
+	Success7d      int                 `json:"success_7d"`
+	Failure7d      int                 `json:"failure_7d"`
+	LastFailureAt  time.Time           `json:"last_failure_at"`
+	RecentFailures []RecentCallFailure `json:"recent_failures"`
+}
+
+// UpstreamModelCandidate is a neutral upstream model listing entry returned
+// before import. The capability does not depend on a vendor wire shape here.
+type UpstreamModelCandidate struct {
+	ModelKey    string `json:"model_key"`
+	DisplayName string `json:"display_name"`
+	Capability  string `json:"capability"`
+	Protocol    string `json:"protocol"`
+}
+
+// ProbeResult is a neutral upstream connection/model probe outcome.
+type ProbeResult struct {
+	OK       bool      `json:"ok"`
+	Detail   string    `json:"detail"`
+	ProbedAt time.Time `json:"probed_at"`
+}
+
 // Directory is the read-only system-channel directory.
 type Directory interface {
 	Channel(ctx context.Context, id string) (Channel, error)
@@ -174,6 +232,8 @@ type Directory interface {
 	ChannelModel(ctx context.Context, channelID, modelKey string) (ChannelModel, error)
 	ChannelModelByID(ctx context.Context, id string) (ChannelModel, error)
 	ChannelModels(ctx context.Context, channelID string, includeDisabled bool) ([]ChannelModel, error)
+	ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]ChannelModelRow, error)
+	ChannelHealth(ctx context.Context) ([]ChannelHealthSnapshot, error)
 	PriceTier(ctx context.Context, id string) (PriceTier, error)
 	PriceTiers(ctx context.Context, channelModelID string, includeDisabled bool) ([]PriceTier, error)
 	MatchPriceTier(ctx context.Context, channelModelID string, selector PriceTierSelector) (PriceTier, error)
@@ -197,6 +257,19 @@ type Admin interface {
 	DeleteChannelModel(ctx context.Context, actor, id string) error
 	SavePriceTier(ctx context.Context, actor string, tier PriceTier) (PriceTier, error)
 	DeletePriceTier(ctx context.Context, actor, id string) error
+	// ToggleChannelModel enables or disables one live channel model.
+	ToggleChannelModel(ctx context.Context, actor, channelModelID string, enabled bool) (ChannelModel, error)
+	// ReorderChannels replaces the display order of every active system channel.
+	ReorderChannels(ctx context.Context, actor string, ids []string) error
+	// ReorderChannelModels replaces the display order of every active model of a channel.
+	ReorderChannelModels(ctx context.Context, actor, channelID string, ids []string) error
+	// FetchUpstreamModels lists upstream model candidates through the injected
+	// neutral outbound fetcher. It never opens a direct connection.
+	FetchUpstreamModels(ctx context.Context, actor, channelID string) ([]UpstreamModelCandidate, error)
+	// ImportUpstreamModels upserts the selected upstream candidates as channel models.
+	ImportUpstreamModels(ctx context.Context, actor, channelID string, candidates []UpstreamModelCandidate) ([]ChannelModel, error)
+	// TestChannelModel runs a neutral upstream probe for one channel model.
+	TestChannelModel(ctx context.Context, actor, channelModelID string) (ProbeResult, error)
 }
 
 // CallLogger writes the redacted upstream call log.
@@ -224,6 +297,11 @@ type Store interface {
 	ChannelModel(ctx context.Context, channelID, modelKey string) (ChannelModel, error)
 	ChannelModelByID(ctx context.Context, id string) (ChannelModel, error)
 	ChannelModels(ctx context.Context, channelID string, includeDisabled bool) ([]ChannelModel, error)
+	ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]ChannelModelRow, error)
+	ChannelHealth(ctx context.Context, since24h, since7d time.Time) ([]ChannelHealthSnapshot, error)
+	ToggleChannelModelEnabled(ctx context.Context, id string, enabled bool, now time.Time) (ChannelModel, error)
+	ReorderChannels(ctx context.Context, ids []string, now time.Time) error
+	ReorderChannelModels(ctx context.Context, channelID string, ids []string, now time.Time) error
 	DeleteChannelModel(ctx context.Context, id string, now time.Time) error
 	SavePriceTier(ctx context.Context, tier PriceTier) (PriceTier, error)
 	PriceTier(ctx context.Context, id string) (PriceTier, error)

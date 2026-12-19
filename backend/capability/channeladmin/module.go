@@ -20,6 +20,8 @@ type Module struct {
 	audit    api.Audit
 	now      func() time.Time
 	newID    func() (string, error)
+	fetch    api.UpstreamFetcher
+	probe    api.UpstreamProbe
 	channels *channels.T
 	pricing  *pricingtier.T
 	logs     *calllog.T
@@ -42,7 +44,8 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Module{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID, channels: ch, pricing: pr, logs: cl}, nil
+	return &Module{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID,
+		fetch: deps.Fetch, probe: deps.Probe, channels: ch, pricing: pr, logs: cl}, nil
 }
 
 func (m *Module) stamp() time.Time {
@@ -244,6 +247,177 @@ func (m *Module) DeleteChannelModel(ctx context.Context, actor, id string) error
 	return m.record(ctx, actor, "channel_model.delete", id, "deleted channel model", nil)
 }
 
+// ToggleChannelModel enables or disables one live channel model.
+func (m *Module) ToggleChannelModel(ctx context.Context, actor, channelModelID string, enabled bool) (api.ChannelModel, error) {
+	if err := requireActor(actor); err != nil {
+		return api.ChannelModel{}, err
+	}
+	if strings.TrimSpace(channelModelID) == "" {
+		return api.ChannelModel{}, fmt.Errorf("%w: id is required", api.ErrInvalidModel)
+	}
+	updated, err := m.store.ToggleChannelModelEnabled(ctx, channelModelID, enabled, m.stamp())
+	if err != nil {
+		return api.ChannelModel{}, err
+	}
+	if err := m.record(ctx, actor, "channel_model.toggle", updated.ID, "changed channel model enabled state",
+		map[string]string{"enabled": fmt.Sprint(enabled)}); err != nil {
+		return api.ChannelModel{}, err
+	}
+	return updated, nil
+}
+
+// ReorderChannels replaces the display order of every active system channel.
+func (m *Module) ReorderChannels(ctx context.Context, actor string, ids []string) error {
+	if err := requireActor(actor); err != nil {
+		return err
+	}
+	cleaned := normalizeIDOrder(ids)
+	if len(cleaned) == 0 {
+		return fmt.Errorf("%w: ids are required", api.ErrInvalidChannel)
+	}
+	if err := m.store.ReorderChannels(ctx, cleaned, m.stamp()); err != nil {
+		return err
+	}
+	return m.record(ctx, actor, "channel.reorder", "", "reordered channels",
+		map[string]string{"count": fmt.Sprint(len(cleaned))})
+}
+
+// ReorderChannelModels replaces the display order of every active model of a channel.
+func (m *Module) ReorderChannelModels(ctx context.Context, actor, channelID string, ids []string) error {
+	if err := requireActor(actor); err != nil {
+		return err
+	}
+	if strings.TrimSpace(channelID) == "" {
+		return fmt.Errorf("%w: channel_id is required", api.ErrInvalidModel)
+	}
+	cleaned := normalizeIDOrder(ids)
+	if len(cleaned) == 0 {
+		return fmt.Errorf("%w: ids are required", api.ErrInvalidModel)
+	}
+	if err := m.store.ReorderChannelModels(ctx, channelID, cleaned, m.stamp()); err != nil {
+		return err
+	}
+	return m.record(ctx, actor, "channel_model.reorder", channelID, "reordered channel models",
+		map[string]string{"count": fmt.Sprint(len(cleaned))})
+}
+
+// FetchUpstreamModels lists upstream model candidates through the injected
+// neutral outbound fetcher. It never opens a direct connection.
+func (m *Module) FetchUpstreamModels(ctx context.Context, actor, channelID string) ([]api.UpstreamModelCandidate, error) {
+	if err := requireActor(actor); err != nil {
+		return nil, err
+	}
+	if m.fetch == nil {
+		return nil, api.ErrOutboundUnavailable
+	}
+	if strings.TrimSpace(channelID) == "" {
+		return nil, fmt.Errorf("%w: channel_id is required", api.ErrInvalidChannel)
+	}
+	creds, err := m.store.Credentials(ctx, channelID)
+	if err != nil {
+		return nil, err
+	}
+	candidates, err := m.fetch.FetchModelList(ctx, creds)
+	if err != nil {
+		return nil, err
+	}
+	_ = m.record(ctx, actor, "channel.upstream.fetch", channelID, "listed upstream models",
+		map[string]string{"count": fmt.Sprint(len(candidates))})
+	return candidates, nil
+}
+
+// ImportUpstreamModels upserts the selected upstream candidates as channel models.
+func (m *Module) ImportUpstreamModels(ctx context.Context, actor, channelID string, candidates []api.UpstreamModelCandidate) ([]api.ChannelModel, error) {
+	if err := requireActor(actor); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(channelID) == "" {
+		return nil, fmt.Errorf("%w: channel_id is required", api.ErrInvalidChannel)
+	}
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("%w: candidates are required", api.ErrInvalidModel)
+	}
+	channel, err := m.store.Channel(ctx, channelID)
+	if err != nil {
+		return nil, err
+	}
+	if channel.Scope != api.ScopeSystem {
+		return nil, api.ErrScopeForbidden
+	}
+	saved := make([]api.ChannelModel, 0, len(candidates))
+	for _, candidate := range candidates {
+		candidate.ModelKey = strings.TrimSpace(candidate.ModelKey)
+		capability := strings.TrimSpace(candidate.Capability)
+		protocol := strings.TrimSpace(candidate.Protocol)
+		if candidate.ModelKey == "" {
+			return nil, fmt.Errorf("%w: model_key is required", api.ErrInvalidModel)
+		}
+		if capability == "" || protocol == "" {
+			return nil, fmt.Errorf("%w: capability and protocol are required", api.ErrInvalidModel)
+		}
+		now := m.stamp()
+		id, err := m.newID()
+		if err != nil {
+			return nil, err
+		}
+		model := api.ChannelModel{
+			ID: id, ChannelID: channelID, ModelKey: candidate.ModelKey,
+			DisplayName: candidate.DisplayName, Capability: capability, Protocol: protocol,
+			Enabled: true, PriceCurrency: "credits", CapabilityConfigJSON: "{}", TagsJSON: "[]",
+			CreatedAt: now, UpdatedAt: now,
+		}
+		stored, err := m.store.SaveChannelModel(ctx, model)
+		if err != nil {
+			return nil, err
+		}
+		saved = append(saved, stored)
+	}
+	if err := m.record(ctx, actor, "channel.upstream.import", channelID, "imported upstream models",
+		map[string]string{"count": fmt.Sprint(len(saved))}); err != nil {
+		return nil, err
+	}
+	return saved, nil
+}
+
+// TestChannelModel runs a neutral upstream probe for one channel model.
+func (m *Module) TestChannelModel(ctx context.Context, actor, channelModelID string) (api.ProbeResult, error) {
+	if err := requireActor(actor); err != nil {
+		return api.ProbeResult{}, err
+	}
+	if m.probe == nil {
+		return api.ProbeResult{}, api.ErrOutboundUnavailable
+	}
+	if strings.TrimSpace(channelModelID) == "" {
+		return api.ProbeResult{}, fmt.Errorf("%w: id is required", api.ErrInvalidModel)
+	}
+	if _, err := m.store.ChannelModelByID(ctx, channelModelID); err != nil {
+		return api.ProbeResult{}, err
+	}
+	result, err := m.probe.Probe(ctx, channelModelID)
+	if err != nil {
+		return api.ProbeResult{}, err
+	}
+	_ = m.record(ctx, actor, "channel_model.probe", channelModelID, "probed channel model",
+		map[string]string{"ok": fmt.Sprint(result.OK)})
+	return result, nil
+}
+
+// normalizeIDOrder trims, drops empty entries and removes duplicates while
+// preserving first-seen order.
+func normalizeIDOrder(ids []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
 // SavePriceTier normalizes the selector, validates and persists one tier.
 func (m *Module) SavePriceTier(ctx context.Context, actor string, tier api.PriceTier) (api.PriceTier, error) {
 	if strings.TrimSpace(actor) == "" {
@@ -438,6 +612,19 @@ func (m *Module) ChannelModelAccess(ctx context.Context, channelModelID string) 
 // ChannelModels lists models of a channel.
 func (m *Module) ChannelModels(ctx context.Context, channelID string, includeDisabled bool) ([]api.ChannelModel, error) {
 	return m.store.ChannelModels(ctx, channelID, includeDisabled)
+}
+
+// ChannelModelSnapshot returns the cross-channel aggregate projection used by
+// the admin channel directory. It never carries credentials.
+func (m *Module) ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]api.ChannelModelRow, error) {
+	return m.store.ChannelModelSnapshot(ctx, includeDisabled)
+}
+
+// ChannelHealth returns the on-read health aggregate across channels. Figures
+// are computed from stored call logs; no background polling is introduced.
+func (m *Module) ChannelHealth(ctx context.Context) ([]api.ChannelHealthSnapshot, error) {
+	now := m.stamp()
+	return m.store.ChannelHealth(ctx, now.Add(-24*time.Hour), now.Add(-7*24*time.Hour))
 }
 
 // PriceTier returns one tier by id.
