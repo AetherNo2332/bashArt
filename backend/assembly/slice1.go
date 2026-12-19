@@ -51,6 +51,7 @@ import (
 	paymentsurface "bashart/backend/capability/payment/surface/http"
 	"bashart/backend/capability/policysettings"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
+	policypolicy "bashart/backend/capability/policysettings/policy"
 	policystore "bashart/backend/capability/policysettings/store"
 	policysurface "bashart/backend/capability/policysettings/surface/http"
 	auditmodel "bashart/backend/foundation/audit"
@@ -208,6 +209,16 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Policy = policyModule
 	out.Routes.Handle("/admin/settings", policyHandler)
 	out.Routes.Handle("/admin/settings/", policyHandler)
+
+	policyFacade, err := policypolicy.New(policypolicy.Deps{})
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings.policy", "policy composites wiring failed", err)
+	}
+	featuresHandler, err := policysurface.NewFeaturesHandler(policysurface.FeaturesDeps{Store: policyModule, Policy: policyFacade})
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings.features", "public features surface wiring failed", err)
+	}
+	out.Routes.Handle(policysurface.FeaturesRoute(), featuresHandler)
 
 	mailModule, err := wireMail(deps, dialect, now, newID, policyModule)
 	if err != nil {
