@@ -717,7 +717,7 @@ func IsUniqueViolation(err error) bool { return sqltext.IsUniqueViolation(err) }
 
 ### 10.4 验证与未验证债务（如实登记）
 
-- 已通过（本机，无 PG DSN）：`go build ./...`、`go vet ./...`、`go vet -tags pg_live ./...`、`go run ./scripts/arch --quiet`（0 findings，无 baseline/无豁免）、各包分组 `go test -race -count=1`（foundation/...、scripts/arch/...、19 store 所属全部 capability/modules、assembly/... 399s、httpx、16 surface 后复跑）；前端 `bun run typecheck`、`i18n:gen`、`i18n:check`、`lint`、全量 `bun test --isolate` 1074 pass、`bun run build`。
+- 已通过（本机，无 PG DSN）：`go build ./...`、`go vet ./...`、`go vet -tags pg_live ./...`、`go run ./scripts/arch --quiet`（0 findings，无 baseline/无豁免）、`go test -race -count=1 ./scripts/arch/... ./foundation/...`、`go test -race -count=1 ./assembly/...`（httpx 迁移后复跑 396.3s ok）、`go test -count=1 ./capability/... ./modules/...`（最终全量复查全部 ok）、各包分组 `go test -race -count=1`（19 store 所属全部 capability/modules、httpx、16 surface）；前端 `bun run typecheck`、`i18n:gen`、`i18n:check`、`lint`、全量 `bun test --isolate` 1074 pass、`bun run build`。
 - **PG 实库未验证**：`BASHART_TEST_PG_DSN` 未设置；所有 `pg_live` 仅经 `go vet -tags pg_live` 编译确认，PG 路径（原生 bool、`$n` Rebind、`FOR UPDATE`、advisory lock、唯一冲突 SQLSTATE 23505、定宽时间文本字典序）未对真实 PostgreSQL 执行——属必须补验的未验证债务，不得宣称 PG 通过。
 - 观察到的既有偶发：`modules/critique/store` 的 `TestSQLite_ReportReplayIgnoresClockAndConcurrentSameID` 在一次全量并行跑中出现过偶发失败、单跑通过（与本轮改动无直接关系，登记为 flake 债，见 impl README 债务表）。
 - 其他留债：G-6 迁移列规范提示未实现；`agentgateway/operations/store` 空壳未清理；billing/payment 恒等 `sql()` helper 未内联；前端 `asString/asBoolean/epoch` 与异构 `EmptyState` 未上收；HTTP 行为收紧（尾随/超限）无专门边界测试（除 channeladmin CSV 净化新增测试）。

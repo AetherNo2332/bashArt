@@ -61,20 +61,19 @@
 | DEBT-FLAKE-01 | `modules/critique/store.TestSQLite_ReportReplayIgnoresClockAndConcurrentSameID` 曾在全量并行跑中偶发失败，单跑通过 | 测试稳定性 | `modules/critique/store/store_sqlite_test.go` | 复现并消除时序/并发不确定性（固定时钟/连接池调度） |
 | DEBT-HTTP-CSV-01 | `httpx.SanitizeCSVField` 公式前缀集合沿用旧实现 `= + - @`（未含 `%` 等），首字节索引对多字节首字符与 rune 语义有偏差 | 规则忠实移植 | `foundation/httpx/csv.go` | 安全评审确认是否扩充前缀集并按 rune 语义修正 |
 
-## 4. 验收命令（最终复跑记录见提交后核对）
+## 4. 验收命令与最终复跑结果（文档提交前于 HEAD `6aa6b9f8b` 复跑）
 
-```powershell
-cd 'F:\Trae projects\bashArt-greenfield\backend'
-go build ./...
-go vet ./...
-go vet -tags pg_live ./...
-go run ./scripts/arch --quiet
-go test -race -count=1 ./foundation/... ./scripts/arch/... ./assembly/...
-# 分组能力/模块（已在阶段 1/2a 逐组跑过；最终按需复跑）
-go test -race -count=1 ./capability/... ./modules/...
-# 前端
-cd ..\web
-bun run typecheck && bun run i18n:gen && bun run i18n:check && bun run lint && bun test --isolate && bun run build
-```
+| 命令（`backend/`） | 最终结果 |
+| --- | --- |
+| `go build ./...` | exit 0 |
+| `go vet ./...` | exit 0 |
+| `go vet -tags pg_live ./...` | exit 0（仅编译确认，不执行 PG 用例） |
+| `go run ./scripts/arch --quiet` | `arch: OK (0 findings, no baseline, no exemptions)`，exit 0（仅存量 advisory 观测） |
+| `go test -race -count=1 ./scripts/arch/... ./foundation/...` | 全部 ok（arch 1.2s、httpx 1.2s、sqldb 1.2s、tx/sqltext 等 15 包） |
+| `go test -race -count=1 ./assembly/...`（httpx 迁移后复跑） | `ok bashart/backend/assembly 396.347s`；`ok bashart/backend/assembly/contracttest 1.115s`，无 race/FAIL |
+| `go test -count=1 ./capability/... ./modules/...`（最终全量复查） | 全部 ok（无 FAIL；各 store/surface/子包全绿） |
+| `git diff --check` | 干净（仅剩 3 个 web 测试文件既有 LF/CRLF 工作区提示，非本轮内容改动、未提交） |
 
-> 说明：`go test ./...` 不作为唯一证据；PG 未验证项不得以 SQLite 结果替代。`web/dist/`、`.codegraph/` 为未跟踪产物，未纳入提交。
+前端（`web/`，由阶段 2b 交付记录，本轮未再改动）：`bun run typecheck` 0 错误；`bun run i18n:gen`/`i18n:check` 2500 keys 一致；`bun run lint` 872 文件通过；`bun test --isolate` 全量 1074 pass / 0 fail（182 文件）；`bun run build` 1.35s 成功。
+
+> 说明：`go test ./...` 不作为唯一证据；PG 未验证项不得以 SQLite 结果替代。`web/dist/`、`.codegraph/` 为未跟踪产物，未纳入提交。本轮新增提交链共 19 个（含文档提交 `6aa6b9f8b`），基线 `78a181d4b`。
