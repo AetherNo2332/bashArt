@@ -63,7 +63,8 @@
   - `3f517620d` feat(web/billing): add self account and ledger read axis
   - `3c46a624c` feat(web/account): wire wallet balance and ledger to billing self read axis
   - `d94ca5b52` feat(web/admin): reconciliation detail drawer and redeem disable write actions
-- 未合并、未推送；`web/dist/` 为构建产物，未纳入提交。
+  - `abd8fc9d4` docs(admin-settings-gap): update payment-billing lane for wallet, drawer and disable closures
+- i18n 生成产物 `registry.ts` / `boot-messages.json` 已随本轮生成并与 `i18n:check` 一致；未合并、未推送；`web/dist/` 为构建产物，未纳入提交。
 
 ## 3. 测试证据（本机实跑）
 
@@ -74,7 +75,7 @@
 | `go test -count=1 ./assembly/...` | 通过（含 `affiliate_surface_test.go` 真实图 HTTP 路由与佣金端到端用例） |
 | `go run ./scripts/arch --quiet` | `arch: OK (0 findings, no baseline, no exemptions)`；其余 observe 为子包导出计数 / 能力对齐建议，非准入失败 |
 | `bun run typecheck`（web） | 通过（`tsc --noEmit --pretty false` 无报错） |
-| 窄测 `bun test --isolate`（payment / billing / affiliate 能力包 + `app/adapters` + admin + account） | 117 pass / 0 fail，711 expect() |
+| 窄测 `bun test --isolate`（payment / billing / affiliate 能力包 + `app/adapters` + admin + account） | 119 pass / 0 fail，723 expect() |
 | 全量 `bun test --isolate` | 1031 pass / 0 fail，9836 expect()（174 文件） |
 | `bun run lint`（`node scripts/guard.mjs`） | 通过（826 文件）；剩余 G22a / G24 提示为基线既有债务，非本 lane 引入 |
 | `bun run i18n:gen && bun run i18n:check` | 注册表一致（2271 keys × 2 locales） |
