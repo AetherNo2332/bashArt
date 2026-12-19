@@ -8,10 +8,10 @@ import { cn } from './cn'
  * 选择器：复用现有 `@radix-ui/react-dropdown-menu` 原语，不引入新依赖、不引 antd。
  *
  * 外观对齐老项目覆盖层：
- * 触发器与 Input 同族（透明前景叠加 6%/10%/12%、border transparent、focus 无阴影无光圈、
- * 字号 13），radius 8（老 app-theme.ts Input/Select borderRadius 8）；面板实底 popover 色、radius 8、1px line、
- * 浮层阴影、无 backdrop-filter；菜单项 min-height 36 / padding 8px 12px / radius 8，
- * hover 前景 6%、selected 前景 12%。
+ * 触发器与 Input 同族（单层 1px 细线 + 内高光、6%/10%/12% 状态底、字号 13），
+ * 圆角 8；quiet 菜单对齐老 workspace 浮层，用 raised 实底、16px 圆角、
+ * 4px 内边距、无边框无投影与短淡入；选项 radius 12、min-height 36，
+ * hover/selected 分别取 menu-item token。
  */
 export interface SelectOption {
   value: string
@@ -55,11 +55,9 @@ export function Select({
           type="button"
           disabled={disabled}
           className={cn(
-            'inline-flex h-9 w-full items-center justify-between gap-2 rounded-md border border-transparent bg-control-surface px-3 text-ui text-fg',
-            'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
+            'inline-flex h-control w-full items-center justify-between gap-2 rounded-md bc-field border bg-control-surface px-3 text-ui text-fg',
             'hover:bg-control-surface-hover data-[state=open]:bg-control-surface-active',
-            'focus:shadow-none focus-visible:outline-none!',
-            'disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted',
+            'disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:hover:bg-control-surface-disabled',
             '[&>svg]:size-4 [&>svg]:shrink-0',
             className,
           )}
@@ -76,7 +74,8 @@ export function Select({
           align="start"
           sideOffset={6}
           className={cn(
-            'z-modal min-w-[var(--radix-dropdown-menu-trigger-width)] rounded-md border border-line bg-elevated p-1 text-ui shadow-lg',
+            'z-modal min-w-[var(--radix-dropdown-menu-trigger-width)] bc-quiet rounded-2xl bg-raised p-1 text-ui text-fg',
+            'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 duration-100',
           )}
         >
           {options.map((option) => {
@@ -91,8 +90,8 @@ export function Select({
                   onValueChange?.(option.value)
                 }}
                 className={cn(
-                  'flex min-h-9 cursor-default select-none items-center gap-2 rounded-md px-3 py-2 text-ui text-fg outline-none',
-                  'data-[highlighted]:bg-menu-item-hover data-[selected=true]:bg-menu-item-selected',
+                  'flex min-h-9 cursor-default select-none items-center gap-2 rounded-xl px-3 py-2 text-ui text-fg outline-none',
+                  'data-[highlighted]:bg-menu-item-hover data-[selected=true]:data-[highlighted]:bg-menu-item-selected data-[selected=true]:bg-menu-item-selected',
                   'data-[disabled]:cursor-not-allowed data-[disabled]:text-muted!',
                   '[&>svg]:size-4 [&>svg]:shrink-0',
                 )}

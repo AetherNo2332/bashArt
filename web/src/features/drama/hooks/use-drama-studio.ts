@@ -1,176 +1,92 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keys } from './queries'
 import type { DramaWorkspacePorts } from '../model/ports'
-import type {
-  CastItem,
-  DramaEpisode,
-  DramaProject,
-  InboxItem,
-  ModelOption,
-  QueueItem,
-} from '../model/types'
-import { filterEpisodes } from '../model/rules'
-import { CAST_KINDS } from '../model/types'
+import type { Summary } from '../model/types'
+import { filterEpisodes, failureReason, episodeActions, lifecycle } from '../model/rules'
 
-/** 制作台顶栏四视图：制作 / 设定 / 待处理 / 设置。 */
-export type StudioView = 'production' | 'settings' | 'inbox' | 'setup'
-/** 单集三标签：剧本 / 分镜 / 成片。 */
-export type EpisodeTab = 'script' | 'storyboard' | 'final'
-
-export interface DramaStudioApi {
-  project: DramaProject | null
-  episodes: DramaEpisode[]
-  cast: CastItem[]
-  inbox: InboxItem[]
-  queue: QueueItem[]
-  models: ModelOption[]
-  view: StudioView
-  setView: (view: StudioView) => void
-  activeEpisodeId: string | null
-  selectEpisode: (id: string) => void
-  episodeTab: EpisodeTab
-  setEpisodeTab: (tab: EpisodeTab) => void
-  segmentOpen: boolean
-  openSegment: (segmentId: string) => void
-  closeSegment: () => void
-  episodeSearch: string
-  setEpisodeSearch: (query: string) => void
-  unavailable: boolean
-  error: string | null
-}
-
-/**
- * 制作台读模型：项目摘要 / 剧集 / 设定 / 收件箱 / 队列 / 模型目录经对应读轴读取；
- * 视图 / 选中集 / 标签 / 段弹窗 / 搜索为本地 UI 态。
- *
- * 后端未接入（B-06 读模型 / B-04 任务 / B-02 订阅）时各列表为空，所有生成与画布联动
- * 操作 disabled；真实进度订阅与结果回写由装配层接入适配器后替换本投影。
- */
-export function useDramaStudio(
-  ports: DramaWorkspacePorts,
-  projectId: string,
-  episodeId?: string,
-): DramaStudioApi {
-  const {
-    projectRead,
-    episodeRead,
-    castRead,
-    inboxRead,
-    queueRead,
-    modelCatalog,
-  } = ports
-
-  const [project, setProject] = useState<DramaProject | null>(null)
-  const [episodes, setEpisodes] = useState<DramaEpisode[]>([])
-  const [cast, setCast] = useState<CastItem[]>([])
-  const [inbox, setInbox] = useState<InboxItem[]>([])
-  const [queue, setQueue] = useState<QueueItem[]>([])
-  const [models, setModels] = useState<ModelOption[]>([])
-  const [error, setError] = useState<string | null>(null)
-
-  const [view, setView] = useState<StudioView>('production')
-  const [activeEpisodeId, setActiveEpisodeId] = useState<string | null>(episodeId ?? null)
-  const [episodeTab, setEpisodeTab] = useState<EpisodeTab>('storyboard')
-  const [segmentOpen, setSegmentOpen] = useState(false)
+export function useDramaStudio(ports: DramaWorkspacePorts, id: string, episodeId?: string) {
+  const { userScope: user = 'isolated', projectRead, episodeFlow, workCommand, dispatch } = ports
+  const client = useQueryClient()
   const [episodeSearch, setEpisodeSearch] = useState('')
-
-  const reload = useCallback(() => {
-    const controller = new AbortController()
-    setError(null)
-    const report = (reason: unknown) => {
-      if (controller.signal.aborted) return
-      setError(reason instanceof Error ? reason.message : String(reason))
-    }
-    if (projectRead) {
-      projectRead
-        .getProject(projectId)
-        .then(setProject)
-        .catch(report)
-    }
-    if (episodeRead) {
-      episodeRead
-        .listEpisodes(projectId)
-        .then(setEpisodes)
-        .catch(report)
-    }
-    if (castRead) {
-      Promise.all(CAST_KINDS.map((kind) => castRead.listCast(projectId, kind)))
-        .then((groups) => setCast(groups.flat()))
-        .catch(report)
-    }
-    if (inboxRead) {
-      inboxRead
-        .listInbox(projectId)
-        .then(setInbox)
-        .catch(report)
-    }
-    if (queueRead) {
-      queueRead
-        .listQueue(projectId)
-        .then(setQueue)
-        .catch(report)
-    }
-    if (modelCatalog) {
-      modelCatalog
-        .listModels()
-        .then(setModels)
-        .catch(report)
-    }
-    return () => controller.abort()
-  }, [projectRead, episodeRead, castRead, inboxRead, queueRead, modelCatalog, projectId])
-
-  useEffect(() => {
-    const dispose = reload()
-    return dispose ?? undefined
-  }, [reload])
-
-  // 剧集载入后：URL 定位集优先，否则落到第一集。
-  useEffect(() => {
-    if (episodes.length === 0) return
-    const designated = episodes.find((episode) => episode.id === episodeId)
-    if (designated) {
-      setActiveEpisodeId(designated.id)
-      return
-    }
-    setActiveEpisodeId((prev) => prev ?? episodes[0]?.id ?? null)
-  }, [episodes, episodeId])
-
-  const selectEpisode = useCallback((id: string) => {
-    setActiveEpisodeId(id)
-  }, [])
-
-  const openSegment = useCallback((segmentId: string) => {
-    void segmentId
-    setSegmentOpen(true)
-  }, [])
-
-  const closeSegment = useCallback(() => {
-    setSegmentOpen(false)
-  }, [])
-
-  const filteredEpisodes = useMemo(
-    () => filterEpisodes(episodes, episodeSearch),
-    [episodes, episodeSearch],
-  )
-
+  // 选中态只保存用户覆盖值：URL 的 episodeId 变化时仍能立即跟随，不会被旧 state 锁住。
+  const [selected, selectEpisode] = useState<string | undefined>(undefined)
+  const [summary, setSummary] = useState<Summary>()
+  const detail = useQuery({
+    queryKey: keys.detail(user, id),
+    enabled: !!projectRead,
+    retry: false,
+    queryFn: ({ signal }) => projectRead!.getProject(id, signal),
+  })
+  const project = detail.error ? undefined : detail.data
+  const rows = project?.episodes ?? []
+  const activeEpisodeId = selected ?? episodeId ?? rows[0]?.id
+  const context = useQuery({
+    queryKey: keys.context(user, id, activeEpisodeId),
+    enabled: !!episodeFlow && !!activeEpisodeId && !!project && !detail.error,
+    retry: false,
+    queryFn: ({ signal }) => episodeFlow!.context(id, activeEpisodeId!, signal),
+  })
+  const mutation = useMutation({
+    mutationFn: async ({ run }: { run: () => Promise<Summary | void>; episode?: string }) => {
+      const result = await run()
+      if (result) setSummary(result)
+    },
+    onSettled: async (_, error, { episode }) => {
+      if (error && failureReason(error) !== 'conflict') return
+      await Promise.all([
+        client.invalidateQueries({ queryKey: keys.list(user), exact: true }),
+        client.invalidateQueries({ queryKey: keys.detail(user, id), exact: true }),
+        client.invalidateQueries({ queryKey: keys.context(user, id, episode), exact: !!episode }),
+      ])
+    },
+  })
+  const error = detail.error ?? context.error ?? mutation.error
+  const data = context.error ? undefined : context.data
+  const actions =
+    project?.settings && data ? episodeActions(project.settings.mode, data.episode) : undefined
+  const action = project && lifecycle(project.status)
+  const busy = mutation.isPending || detail.isFetching || context.isFetching
+  function write(run: () => Promise<Summary | void>, episode?: string, onSuccess?: () => void) {
+    if (!busy) mutation.mutate({ run, episode }, { onSuccess })
+  }
+  const next = actions?.next,
+    scope = actions?.scope
   return {
     project,
-    episodes: filteredEpisodes,
-    cast,
-    inbox,
-    queue,
-    models,
-    view,
-    setView,
-    activeEpisodeId,
-    selectEpisode,
-    episodeTab,
-    setEpisodeTab,
-    segmentOpen,
-    openSegment,
-    closeSegment,
     episodeSearch,
     setEpisodeSearch,
-    unavailable: false,
-    error,
+    episodes: filterEpisodes(rows, episodeSearch),
+    activeEpisodeId,
+    selectEpisode,
+    context: data,
+    summary,
+    busy,
+    loading: detail.isLoading,
+    contextLoading: context.isLoading,
+    error: error ? failureReason(error) : null,
+    unavailable: !projectRead || !!detail.error || !project,
+    retry: () => {
+      mutation.reset()
+      if (detail.error) void detail.refetch()
+      else if (context.error) void context.refetch()
+    },
+    action,
+    change: action && workCommand ? () => write(() => workCommand[action](id)) : undefined,
+    queue: dispatch ? (op: keyof typeof dispatch) => write(() => dispatch[op](id)) : undefined,
+    next,
+    scope,
+    advance:
+      episodeFlow && next && activeEpisodeId
+        ? () => write(() => episodeFlow.advance(id, activeEpisodeId, next), activeEpisodeId)
+        : undefined,
+    confirm:
+      episodeFlow && scope && activeEpisodeId
+        ? () => write(() => episodeFlow.confirm(id, activeEpisodeId, scope), activeEpisodeId)
+        : undefined,
+    write,
+    workCommand,
+    episodeFlow,
   }
 }
+export type Studio = ReturnType<typeof useDramaStudio>

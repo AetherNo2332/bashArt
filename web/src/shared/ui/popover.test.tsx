@@ -101,8 +101,11 @@ describe('Popover 薄封装', () => {
       expect(content.style.maxHeight).toBe('560px')
       expect(content.style.overflowY).toBe('auto')
       expect(content.className).toContain('space-y-3')
-      expect(content.className).toContain('bg-elevated')
+      expect(content.className).toContain('bg-raised')
       expect(content.className).toContain('p-3')
+      expect(content.className).toContain('bc-quiet')
+      expect(content.className).toContain('rounded-2xl')
+      expect(content.className).not.toContain('border-line')
     } finally {
       await view.cleanup()
     }

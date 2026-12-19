@@ -1,26 +1,35 @@
-import { Heart } from 'lucide-react'
+import { Clapperboard, FileText, Heart, Image as ImageIcon, Search, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { useT } from '@/i18n/react'
 import { ConfirmDialog } from '@/shared/ui/dialog'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
-import { Segmented } from '@/shared/ui/segmented'
 import { Tag } from '@/shared/ui/tag'
+import { TextureButton } from '@/shared/ui/texture-button'
 import type { CreationPorts } from '../../model/ports'
 import { filterTemplates, type GalleryCategoryFilter } from '../../model/catalog'
 import type { TemplateItem } from '../../model/types'
 import { useTemplateGallery } from '../../hooks/use-template-gallery'
 
-const CATEGORY_FILTERS: { value: GalleryCategoryFilter; labelKey: 'creation.gallery.category.all' | 'creation.gallery.category.video' | 'creation.gallery.category.image' | 'creation.gallery.category.film' | 'creation.gallery.category.text' }[] = [
+const CATEGORY_FILTERS: {
+  value: GalleryCategoryFilter
+  labelKey:
+    | 'creation.gallery.category.all'
+    | 'creation.gallery.category.video'
+    | 'creation.gallery.category.image'
+    | 'creation.gallery.category.film'
+    | 'creation.gallery.category.text'
+  icon?: typeof Clapperboard
+}[] = [
   { value: 'all', labelKey: 'creation.gallery.category.all' },
-  { value: 'video', labelKey: 'creation.gallery.category.video' },
-  { value: 'image', labelKey: 'creation.gallery.category.image' },
-  { value: 'film', labelKey: 'creation.gallery.category.film' },
-  { value: 'text', labelKey: 'creation.gallery.category.text' },
+  { value: 'video', labelKey: 'creation.gallery.category.video', icon: Clapperboard },
+  { value: 'image', labelKey: 'creation.gallery.category.image', icon: ImageIcon },
+  { value: 'film', labelKey: 'creation.gallery.category.film', icon: Sparkles },
+  { value: 'text', labelKey: 'creation.gallery.category.text', icon: FileText },
 ]
 
 /**
- * 模板画廊（原灵感大厅并入）：分类筛选 + 搜索 + 卡片 + 详情 + 收藏 + 使用。
+ * 模板画廊（原灵感大厅并入）：对齐 legacy V0 模板区布局（左标题 + 右侧 TextureButton 筛选胶囊）。
  * 目录数据经端口读取；本地只叠加收藏态，不落本地持久化（G4）。
  */
 export function TemplateGallery({
@@ -49,33 +58,51 @@ export function TemplateGallery({
   }
 
   return (
-    <section className="mx-auto flex w-full max-w-[1264px] flex-col gap-4 px-6 pb-20">
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-heading font-semibold tracking-[var(--ls-title)] text-fg">{t('creation.gallery.title')}</h2>
-        <div className="flex-1" />
-        <Input
-          className="w-auto min-w-48"
-          value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
-          placeholder={t('creation.gallery.searchPlaceholder')}
-          aria-label={t('creation.gallery.searchPlaceholder')}
-        />
+    <section className="mx-auto mt-14 flex w-full max-w-[1264px] flex-col gap-5 px-6 pb-16 sm:mt-20">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h2 className="text-heading font-semibold tracking-tight text-fg sm:text-title">
+          {t('creation.gallery.title')}
+        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          {CATEGORY_FILTERS.map((filter) => {
+            const Icon = filter.icon
+            const active = category === filter.value
+            return (
+              <TextureButton
+                key={filter.value}
+                variant="secondary"
+                size="sm"
+                aria-pressed={active}
+                className={active ? 'h-8 w-auto text-fg' : 'h-8 w-auto text-muted hover:text-fg'}
+                innerClassName="gap-1.5 px-3 text-caption font-normal"
+                onClick={() => setCategory(active && filter.value !== 'all' ? 'all' : filter.value)}
+              >
+                {Icon ? <Icon aria-hidden className="size-3.5 text-faint" /> : null}
+                <span>{t(filter.labelKey)}</span>
+              </TextureButton>
+            )
+          })}
+          <div className="relative w-full sm:w-48">
+            <Search
+              aria-hidden
+              className="pointer-events-none absolute left-2.5 top-1/2 z-10 size-3.5 -translate-y-1/2 text-faint"
+            />
+            <Input
+              className="h-8 pl-8! text-caption"
+              surface="bare"
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              placeholder={t('creation.gallery.searchPlaceholder')}
+              aria-label={t('creation.gallery.searchPlaceholder')}
+            />
+          </div>
+        </div>
       </div>
 
-      <Segmented
-        value={category}
-        onValueChange={setCategory}
-        options={CATEGORY_FILTERS.map((option) => ({
-          value: option.value,
-          label: t(option.labelKey),
-        }))}
-        aria-label={t('creation.gallery.title')}
-      />
-
       {filtered.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-line-subtle bg-sunken px-4 py-8 text-center">
+        <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-line-subtle bg-sunken/60 px-6 py-12 text-center">
           <p className="text-ui text-muted">{t('creation.gallery.empty')}</p>
-          <p className="max-w-md text-caption leading-[var(--lh-body)] text-muted">
+          <p className="max-w-md text-caption leading-[var(--lh-body)] text-faint">
             {t('creation.gallery.emptyHint')}
           </p>
         </div>
@@ -86,7 +113,7 @@ export function TemplateGallery({
               key={template.id}
               role="button"
               tabIndex={0}
-              className="flex cursor-pointer flex-col gap-2 rounded-lg border border-line bg-surface p-3"
+              className="flex cursor-pointer flex-col gap-2 rounded-2xl border border-line bg-surface p-3.5 transition-colors duration-[180ms] ease-out-soft hover:border-line-strong hover:bg-surface-hover"
               onClick={() => setDetail(template)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') setDetail(template)

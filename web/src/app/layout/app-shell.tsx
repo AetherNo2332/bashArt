@@ -1,13 +1,8 @@
-import { NavLink, Outlet, useMatch } from 'react-router-dom'
+import { useState, type UIEvent } from 'react'
+import { Outlet, useMatch } from 'react-router-dom'
 import type { AgentPanelDeclaration } from '@/features/agent'
-import { useT } from '@/i18n/react'
-import { cn } from '@/shared/ui/cn'
-import { useIdentitySession } from '../providers/identity-session'
-import { preloadFeature } from '../routes/route-modules'
-import { resolveRouteFeature } from '../routes/route-paths'
 import { AgentPanelMount } from './agent-panel-mount'
-import { ProductControls } from './product-controls'
-import { PRIMARY_NAV, selectSecondaryNav, type NavItem } from './workspace-nav'
+import { AppTopNav } from './app-top-nav'
 
 /** 页面级 agent 声明：非画布页面用平台助手；画布路由绑定当前画布作用域。 */
 const PLATFORM_DECLARATION: AgentPanelDeclaration = {
@@ -28,48 +23,19 @@ function canvasDeclaration(canvasId: string): AgentPanelDeclaration {
   }
 }
 
-function NavItemLink({ item }: { item: NavItem }) {
-  const t = useT()
-  const Icon = item.icon
-  const feature = resolveRouteFeature(item.to)
-  const warmRoute = (): void => {
-    if (feature) void preloadFeature(feature)
-  }
-  return (
-    <NavLink
-      to={item.to}
-      end={item.end}
-      onMouseEnter={warmRoute}
-      onFocus={warmRoute}
-      className={({ isActive }) =>
-        cn(
-          // 老项目侧栏导航链接：min-height 40px、圆角 12px、padding-inline 12px（globals.css L2079）。
-          'inline-flex min-h-10 items-center gap-2 rounded-lg px-3 text-ui text-muted',
-          'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
-          'hover:bg-line-subtle hover:text-fg',
-          isActive && 'bg-control-selected-bg text-control-selected-fg',
-        )
-      }
-    >
-      <Icon className="h-4 w-4 shrink-0" />
-      <span className="truncate">{t(item.labelKey)}</span>
-    </NavLink>
-  )
-}
-
 /**
- * Workspace shell for non-canvas pages.
+ * Workspace shell.
  *
- * The canvas page owns its own 64px top bar (with `ProductControls` injected through
- * `headerActions`); the shell must not add a second navigation strip there. Every other
- * workspace route gets the left navigation rail + theme/language controls.
+ * Non-canvas pages use the 64px sticky StudioNavigation port with the common
+ * product controls and real account menu. Canvas keeps its own independent
+ * 64px CanvasTopBar (ProductControls is injected there through headerActions)
+ * and never renders a second chrome strip.
  */
 export function AppShell() {
-  const t = useT()
-  const { isAdmin } = useIdentitySession()
   const canvasMatch = useMatch('/canvas/:canvasId')
   const isCanvas = canvasMatch !== null
   const declaration = canvasMatch ? canvasDeclaration(canvasMatch.params.canvasId ?? '') : PLATFORM_DECLARATION
+  const [scrolled, setScrolled] = useState(false)
 
   if (isCanvas) {
     return (
@@ -80,31 +46,18 @@ export function AppShell() {
     )
   }
 
+  const handleScroll = (event: UIEvent<HTMLDivElement>) => {
+    const next = event.currentTarget.scrollTop > 0
+    setScrolled((current) => (current === next ? current : next))
+  }
+
   return (
-    <div className="flex h-full min-h-0 bg-app text-fg">
-      <aside className="flex w-52 shrink-0 flex-col border-r border-line bg-surface">
-        <div className="flex h-14 items-center px-4">
-          <span className="text-heading font-semibold tracking-[var(--ls-title)]">
-            {t('app.brand.name')}
-          </span>
-        </div>
-        <nav
-          aria-label={t('app.nav.label')}
-          className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 py-2"
-        >
-          {PRIMARY_NAV.map((item) => (
-            <NavItemLink key={item.to} item={item} />
-          ))}
-          <div className="my-2 h-px bg-line-subtle" role="presentation" />
-          {selectSecondaryNav(isAdmin).map((item) => (
-            <NavItemLink key={item.to} item={item} />
-          ))}
-        </nav>
-        <div className="flex items-center border-t border-line px-3 py-2">
-          <ProductControls />
-        </div>
-      </aside>
-      <main className="relative min-w-0 flex-1 overflow-y-auto">
+    <div
+      className="app-workspace-scroll relative flex h-full min-h-0 flex-col overflow-y-auto bg-app text-fg"
+      onScroll={handleScroll}
+    >
+      <AppTopNav scrolled={scrolled} />
+      <main className="relative min-w-0 flex-1 shrink-0">
         <Outlet />
       </main>
       <AgentPanelMount declaration={declaration} />
