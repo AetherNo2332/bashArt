@@ -25,6 +25,7 @@ import (
 
 	"bashart/backend/capability/affiliate"
 	affiliateapi "bashart/backend/capability/affiliate/api"
+	"bashart/backend/capability/announcements"
 	"bashart/backend/capability/assets"
 	assetsapi "bashart/backend/capability/assets/api"
 	assetstore "bashart/backend/capability/assets/store"
@@ -152,10 +153,11 @@ type Slice1 struct {
 	Assets    *assets.Module
 	Identity  *identity.Module
 	Billing   *billing.Module
-	Affiliate *affiliate.Module
-	Payment   *payment.Module
-	Canvas    *canvas.Module
-	Routes    *http.ServeMux
+	Affiliate    *affiliate.Module
+	Payment      *payment.Module
+	Canvas       *canvas.Module
+	Announcements *announcements.Module
+	Routes       *http.ServeMux
 }
 
 // BuildSlice1 constructs the Slice 1 capabilities and mounts their HTTP surfaces.
@@ -209,6 +211,16 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/admin/settings", policyHandler)
 	out.Routes.Handle("/admin/settings/", policyHandler)
 
+	policyPublicHandler, err := policysurface.NewPublic(policysurface.PublicDeps{
+		Appearance: policyModule,
+		Welcome:    policyModule,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out.Routes.Handle("/public/appearance", policyPublicHandler)
+	out.Routes.Handle("/public/welcome", policyPublicHandler)
+
 	mailModule, err := wireMail(deps, dialect, now, newID, policyModule)
 	if err != nil {
 		return nil, err
@@ -222,6 +234,19 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	}
 	out.Identity = identityModule
 	out.Routes.Handle("/identity/", identityHandler)
+
+	announcementsModule, announcementsHandler, err := wireAnnouncements(deps.DB, dialect, now, newID, identityModule, auditModule)
+	if err != nil {
+		return nil, err
+	}
+	out.Announcements = announcementsModule
+	out.Routes.Handle("/announcements", announcementsHandler)
+	out.Routes.Handle("/announcements/", announcementsHandler)
+	out.Routes.Handle("/banner-announcements", announcementsHandler)
+	out.Routes.Handle("/admin/announcements", announcementsHandler)
+	out.Routes.Handle("/admin/announcements/", announcementsHandler)
+	out.Routes.Handle("/admin/banner-announcements", announcementsHandler)
+	out.Routes.Handle("/admin/banner-announcements/", announcementsHandler)
 
 	canvasModule, canvasHandler, err := wireCanvas(deps.DB, dialect, identityModule)
 	if err != nil {
