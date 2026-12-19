@@ -109,4 +109,59 @@ const (
 	// through Deps.Keys by the composition root, not built into the capability;
 	// the consumer fails closed when the row is absent or malformed.
 	KeyTaskMaxConcurrency = "task.max_concurrency"
+	// KeyRequireEmailOnRegister gates whether self-registration requires an email
+	// address on the account.
+	KeyRequireEmailOnRegister = "require_email_on_register"
+	// KeyRequireVerificationOnRegister gates whether a registration must redeem
+	// a verification code for the address.
+	KeyRequireVerificationOnRegister = "require_verification_on_register"
+	// KeyLoginMode selects how the login entry opens: "modal" or "page".
+	KeyLoginMode = "login_mode"
+	// KeyAgreementTitle is the registration agreement title.
+	KeyAgreementTitle = "agreement_title"
+	// KeyAgreementContent is the registration agreement body.
+	KeyAgreementContent = "agreement_content"
+	// KeyLinuxDOEnabled gates the Linux.do federated login choice.
+	KeyLinuxDOEnabled = "linuxdo_enabled"
+	// KeyLinuxDOConfig holds the Linux.do connection and field-mapping config as one
+	// JSON row. The client secret is stored here but never returned by the public
+	// snapshot; the admin read projects it only as "configured" (HasClientSecret).
+	KeyLinuxDOConfig = "linuxdo_oauth"
 )
+
+// LoginMode constants accepted by the KeyLoginMode key.
+const (
+	LoginModeModal = "modal"
+	LoginModePage  = "page"
+)
+
+// RegistrationPolicy is the fail-closed projection of the access registration
+// facts owned by this capability. Every field is a policy fact read from the
+// KV; an unset or malformed row fails closed instead of projecting a zero value.
+type RegistrationPolicy struct {
+	RequireEmail        bool
+	RequireVerification bool
+	LoginMode           string
+	AgreementTitle      string
+	AgreementContent    string
+	LinuxDOEnabled      bool
+}
+
+// LinuxDOConfig is the administrator-safe projection of the Linux.do connection.
+// ClientSecret never leaves this capability: the snapshot reports only whether a
+// secret is configured.
+type LinuxDOConfig struct {
+	ClientAuthMethod string
+	ClientID         string
+	HasClientSecret  bool
+	AuthorizationURL string
+	TokenURL         string
+	UserInfoURL      string
+	RedirectURL      string
+	Scopes           string
+	SubjectField     string
+	UsernameField    string
+	DisplayNameField string
+	EmailField       string
+	AvatarField      string
+}

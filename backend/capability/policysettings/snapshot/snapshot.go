@@ -44,3 +44,7 @@ func (s *Snapshot) Int64(key string) (int64, error) { return internal.Int64(s.ra
 // Strings parses one list as a JSON array of strings. A missing key or a
 // non-array value is an error, never nil.
 func (s *Snapshot) Strings(key string) ([]string, error) { return internal.Strings(s.raw, key) }
+
+// String parses one row as a JSON string. A missing key or a non-string value
+// is an error, never an empty string.
+func (s *Snapshot) String(key string) (string, error) { return internal.String(s.raw, key) }

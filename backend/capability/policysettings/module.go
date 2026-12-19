@@ -44,6 +44,7 @@ const (
 	kindInt     = "int"
 	kindJSON    = "json"
 	kindStorage = "storage"
+	kindString  = "string"
 )
 
 // seedActor is recorded as updated_by on a default row: a seed is a system
@@ -106,6 +107,13 @@ func builtinKeySpecs() []api.KeySpec {
 		{Key: api.KeyAllowUserS3, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeySMSEmailRegistration, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyWorkbenchEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeyRequireEmailOnRegister, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeyRequireVerificationOnRegister, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeyLoginMode, Kind: kindJSON, Default: json.RawMessage(`"modal"`), Validate: validateLoginMode},
+		{Key: api.KeyAgreementTitle, Kind: kindString, Default: json.RawMessage(`""`)},
+		{Key: api.KeyAgreementContent, Kind: kindString, Default: json.RawMessage(`""`)},
+		{Key: api.KeyLinuxDOEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeyLinuxDOConfig, Kind: kindJSON, Validate: validateLinuxDOConfig},
 		{Key: storageSystemKey, Kind: kindStorage},
 		{Key: storageSettingPrefix, Prefix: true, Kind: kindStorage},
 	}
@@ -189,7 +197,7 @@ func validateDefault(spec api.KeySpec) error {
 
 func isKnownKind(kind string) bool {
 	switch kind {
-	case kindBool, kindStrings, kindInt, kindJSON, kindStorage:
+	case kindBool, kindStrings, kindInt, kindJSON, kindStorage, kindString:
 		return true
 	}
 	return false
@@ -521,6 +529,12 @@ func validateKind(kind string, raw json.RawMessage) error {
 		return nil
 	case kindStorage:
 		return validateStorage(raw)
+	case kindString:
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return errors.New("must be a JSON string")
+		}
+		return nil
 	default:
 		return fmt.Errorf("has unknown kind %q", kind)
 	}
@@ -547,6 +561,149 @@ func validateStorage(raw json.RawMessage) error {
 		return errors.New("bucket is required")
 	}
 	return nil
+}
+
+// validateLoginMode accepts the two supported login entry modes.
+func validateLoginMode(raw json.RawMessage) error {
+	var mode string
+	if err := json.Unmarshal(raw, &mode); err != nil {
+		return errors.New("must be a JSON string")
+	}
+	switch mode {
+	case api.LoginModeModal, api.LoginModePage:
+		return nil
+	default:
+		return fmt.Errorf("login mode must be %q or %q", api.LoginModeModal, api.LoginModePage)
+	}
+}
+
+// linuxDOConfigValue is the decoded Linux.do connection row. The client secret
+// is read to decide "configured" but never projected back onto the public snapshot.
+type linuxDOConfigValue struct {
+	ClientAuthMethod string `json:"client_auth_method"`
+	ClientID         string `json:"client_id"`
+	ClientSecret     string `json:"client_secret"`
+	AuthorizationURL string `json:"authorization_url"`
+	TokenURL         string `json:"token_url"`
+	UserInfoURL      string `json:"user_info_url"`
+	RedirectURL      string `json:"redirect_url"`
+	Scopes           string `json:"scopes"`
+	SubjectField     string `json:"subject_field"`
+	UsernameField    string `json:"username_field"`
+	DisplayNameField string `json:"display_name_field"`
+	EmailField       string `json:"email_field"`
+	AvatarField      string `json:"avatar_field"`
+}
+
+// validateLinuxDOConfig accepts exactly the Linux.do connection fields assembly
+// can read: the upstream URLs are required, an unknown field is refused, and the
+// secret may be empty until an operator configures it.
+func validateLinuxDOConfig(raw json.RawMessage) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var value linuxDOConfigValue
+	if err := dec.Decode(&value); err != nil {
+		return fmt.Errorf("must be a Linux.do connection object: %v", err)
+	}
+	for field, name := range map[string]string{
+		"authorization_url": value.AuthorizationURL,
+		"token_url":         value.TokenURL,
+		"user_info_url":     value.UserInfoURL,
+		"redirect_url":      value.RedirectURL,
+	} {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("%s is required", field)
+		}
+	}
+	return nil
+}
+
+// RegistrationPolicy reads the registration access policy fail-closed. An unset
+// or malformed row fails closed instead of projecting a zero value.
+func (m *Module) RegistrationPolicy(ctx context.Context) (api.RegistrationPolicy, error) {
+	keys := []string{
+		api.KeyRequireEmailOnRegister,
+		api.KeyRequireVerificationOnRegister,
+		api.KeyLoginMode,
+		api.KeyAgreementTitle,
+		api.KeyAgreementContent,
+		api.KeyLinuxDOEnabled,
+	}
+	rows, err := m.deps.Values.Snapshot(ctx, keys)
+	if err != nil {
+		return api.RegistrationPolicy{}, storeError(err)
+	}
+	raw := make(map[string]json.RawMessage, len(rows))
+	for key, row := range rows {
+		raw[key] = row.Value
+	}
+	snap, err := snapshot.New(snapshot.Deps{Raw: raw})
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	requireEmail, err := snap.Bool(api.KeyRequireEmailOnRegister)
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	requireVerification, err := snap.Bool(api.KeyRequireVerificationOnRegister)
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	loginMode, err := snap.String(api.KeyLoginMode)
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	agreementTitle, err := snap.String(api.KeyAgreementTitle)
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	agreementContent, err := snap.String(api.KeyAgreementContent)
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	linuxDOEnabled, err := snap.Bool(api.KeyLinuxDOEnabled)
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	return api.RegistrationPolicy{
+		RequireEmail:        requireEmail,
+		RequireVerification: requireVerification,
+		LoginMode:           loginMode,
+		AgreementTitle:      agreementTitle,
+		AgreementContent:    agreementContent,
+		LinuxDOEnabled:      linuxDOEnabled,
+	}, nil
+}
+
+// LinuxDOConfig reads the administrator-safe Linux.do projection. The client
+// secret is never projected: only HasClientSecret reports whether one is set.
+func (m *Module) LinuxDOConfig(ctx context.Context) (api.LinuxDOConfig, error) {
+	setting, ok, err := m.deps.Values.Get(ctx, api.KeyLinuxDOConfig)
+	if err != nil {
+		return api.LinuxDOConfig{}, storeError(err)
+	}
+	if !ok {
+		return api.LinuxDOConfig{}, fmt.Errorf("%w: %s has no row", api.ErrMissingKey, api.KeyLinuxDOConfig)
+	}
+	var value linuxDOConfigValue
+	if err := json.Unmarshal(setting.Value, &value); err != nil {
+		return api.LinuxDOConfig{}, fmt.Errorf("%w: %s is not a Linux.do connection object", api.ErrInvalidValue, api.KeyLinuxDOConfig)
+	}
+	return api.LinuxDOConfig{
+		ClientAuthMethod: value.ClientAuthMethod,
+		ClientID:         value.ClientID,
+		HasClientSecret:  strings.TrimSpace(value.ClientSecret) != "",
+		AuthorizationURL: value.AuthorizationURL,
+		TokenURL:         value.TokenURL,
+		UserInfoURL:      value.UserInfoURL,
+		RedirectURL:      value.RedirectURL,
+		Scopes:           value.Scopes,
+		SubjectField:     value.SubjectField,
+		UsernameField:    value.UsernameField,
+		DisplayNameField: value.DisplayNameField,
+		EmailField:       value.EmailField,
+		AvatarField:      value.AvatarField,
+	}, nil
 }
 
 // normaliseSnapshotKeys trims, de-duplicates and caps the key list.

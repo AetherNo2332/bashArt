@@ -77,6 +77,19 @@ func Strings(raw map[string]json.RawMessage, key string) ([]string, error) {
 	return out, nil
 }
 
+// String decodes one row as a JSON string.
+func String(raw map[string]json.RawMessage, key string) (string, error) {
+	value, err := lookup(raw, key)
+	if err != nil {
+		return "", err
+	}
+	var parsed string
+	if err := json.Unmarshal(value, &parsed); err != nil {
+		return "", fmt.Errorf("%w: %s is not a JSON string", api.ErrInvalidValue, key)
+	}
+	return parsed, nil
+}
+
 // lookup applies the single read rule shared by every typed reader: the key must
 // be present, non-empty and not JSON null.
 func lookup(raw map[string]json.RawMessage, key string) (json.RawMessage, error) {
