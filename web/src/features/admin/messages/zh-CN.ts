@@ -368,12 +368,14 @@ const messages = {
   'admin.resources.action.deleteSelected': '删除所选（{count}）',
   'admin.resources.action.selectPage': '选择本页',
   'admin.resources.action.selectRow': '选择资源 {id}',
+  'admin.resources.action.clearSelection': '清空选择',
   'admin.resources.pagination.page': '第 {page} / {total} 页，共 {totalItems} 条',
   'admin.resources.pagination.prev': '上一页',
   'admin.resources.pagination.next': '下一页',
   'admin.resources.delete.confirmTitle': '删除所选资源',
   'admin.resources.delete.confirmDescription': '即将删除 {count} 个资源；被引用或占用的资源将保留。',
   'admin.resources.delete.done': '已删除 {deleted} 个，失败 {failed} 个，被引用 {referenced} 个',
+  'admin.resources.delete.requestFailed': '删除请求失败，所选资源未被移除',
   'admin.resources.preview.unavailable': '文件预览暂不可用，请核对后端接入状态',
 
   // ── 表单字段：标签 ──────────────────────────────────────────────────────
