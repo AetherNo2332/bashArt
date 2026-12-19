@@ -5,19 +5,25 @@
  * 后端协议 / 会话快照为唯一真源，前端不另存本地配置副本（见 AGENTS §7.4）。
  */
 
-/** 功能开关门控，来自后台策略快照（policysettings），未接入时由端口回退表达。 */
+/** 功能开关门控，来自后台策略快照（policysettings `/features`），未接入时由端口回退表达。 */
 export interface AccountFeatureFlags {
+  /** 积分 / 钱包入口（wallet 分组）。 */
+  creditsEnabled: boolean
   /** 自定义渠道入口（channels 分组）。 */
   customChannelsEnabled: boolean
+  /** 前端模型默认候选入口（models 分组）。 */
+  frontendModelsEnabled: boolean
   /** RunningHub 插件运行时入口（runninghub 分组）。 */
   runningHubEnabled: boolean
   /** 方舟资产概览入口（ark-assets 分组）。 */
   arkAssetsEnabled: boolean
 }
 
-/** 未接入 / 快照缺失时的回退开关：三个门控分组一律隐藏入口。 */
+/** 未接入 / 快照缺失时的回退开关：门控分组一律隐藏入口。 */
 export const UNAVAILABLE_FEATURE_FLAGS: AccountFeatureFlags = {
+  creditsEnabled: false,
   customChannelsEnabled: false,
+  frontendModelsEnabled: false,
   runningHubEnabled: false,
   arkAssetsEnabled: false,
 }

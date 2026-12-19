@@ -65,11 +65,17 @@ const APPEARANCE_FIELDS: readonly ConfigField[] = [
   { key: 'brandSlug', labelKey: 'admin.field.brandSlug', kind: 'text', placeholderKey: 'admin.field.brandSlug.placeholder' },
   { key: 'loginTitle', labelKey: 'admin.field.loginTitle', kind: 'text', placeholderKey: 'admin.field.loginTitle.placeholder' },
   { key: 'loginDescription', labelKey: 'admin.field.loginDescription', kind: 'textarea', placeholderKey: 'admin.field.loginDescription.placeholder' },
+  { key: 'logoLight', labelKey: 'admin.field.logoLight', kind: 'text', placeholderKey: 'admin.field.logoLight.placeholder' },
+  { key: 'logoDark', labelKey: 'admin.field.logoDark', kind: 'text', placeholderKey: 'admin.field.logoDark.placeholder' },
   { key: 'loginVideo', labelKey: 'admin.field.loginVideo', kind: 'text', placeholderKey: 'admin.field.loginVideo.placeholder' },
   { key: 'loginPoster', labelKey: 'admin.field.loginPoster', kind: 'text', placeholderKey: 'admin.field.loginPoster.placeholder' },
+  { key: 'loginAutoplay', labelKey: 'admin.field.loginAutoplay', kind: 'switch' },
   { key: 'seoTitle', labelKey: 'admin.field.seoTitle', kind: 'text', placeholderKey: 'admin.field.seoTitle.placeholder' },
   { key: 'seoDescription', labelKey: 'admin.field.seoDescription', kind: 'textarea', placeholderKey: 'admin.field.seoDescription.placeholder' },
+  { key: 'seoKeywords', labelKey: 'admin.field.seoKeywords', kind: 'text', placeholderKey: 'admin.field.seoKeywords.placeholder' },
   { key: 'footerCopyright', labelKey: 'admin.field.footerCopyright', kind: 'text', placeholderKey: 'admin.field.footerCopyright.placeholder' },
+  { key: 'icpEnabled', labelKey: 'admin.field.icpEnabled', kind: 'switch' },
+  { key: 'icpNumber', labelKey: 'admin.field.icpNumber', kind: 'text', placeholderKey: 'admin.field.icpNumber.placeholder' },
   { key: 'purchaseLink', labelKey: 'admin.field.purchaseLink', kind: 'text', placeholderKey: 'admin.field.purchaseLink.placeholder' },
 ]
 

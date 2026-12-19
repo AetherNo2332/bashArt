@@ -440,6 +440,30 @@ describe('identity → account 端口翻译', () => {
           }
         },
       },
+      {
+        async getFeatures() {
+          return {
+            configured: false,
+            features: {
+              welcomeEnabled: false,
+              creditsEnabled: false,
+              customChannelsEnabled: false,
+              frontendModelsEnabled: false,
+              taskCenterEnabled: false,
+              pluginCenterEnabled: false,
+              systemPluginsVisibleToUsers: false,
+              inspirationSourcesVisible: false,
+              timelineTranscriptionEnabled: false,
+              shortDramaEnabled: false,
+              shortplayEnabled: false,
+              imageWorkbenchEnabled: false,
+              videoWorkbenchEnabled: false,
+              ecommerceEnabled: false,
+              ecommerceVideoEnabled: false,
+            },
+          }
+        },
+      },
       fallback,
     )
 

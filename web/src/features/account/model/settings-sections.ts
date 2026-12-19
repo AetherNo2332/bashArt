@@ -40,7 +40,9 @@ export const SECTION_GROUPS: readonly SectionGroup[] = [
 
 /** 受功能开关门控的分组：开关关闭时整组入口隐藏。 */
 const GATED_SECTIONS: Partial<Record<SettingSectionId, keyof AccountFeatureFlags>> = {
+  wallet: 'creditsEnabled',
   channels: 'customChannelsEnabled',
+  models: 'frontendModelsEnabled',
   runninghub: 'runningHubEnabled',
   'ark-assets': 'arkAssetsEnabled',
 }

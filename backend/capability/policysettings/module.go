@@ -123,7 +123,6 @@ func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 		{Key: api.KeyLinuxDOEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyLinuxDOConfig, Kind: kindJSON, Validate: validateLinuxDOConfig},
 		{Key: api.KeySiteAppearance, Kind: kindJSON, Validate: validateAppearance},
-		{Key: api.KeyWelcomeEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: storageSystemKey, Kind: kindStorage},
 		{Key: storageSettingPrefix, Prefix: true, Kind: kindStorage},
 	}
@@ -453,17 +452,20 @@ func (m *Module) PublicAppearance(ctx context.Context) (api.PublicAppearance, er
 	return value, nil
 }
 
-// WelcomeEnabled reads the welcome-page gate. An unset or malformed row fails
-// closed (disabled) instead of reading as true; a store failure still surfaces.
+// WelcomeEnabled reads the welcome-page gate. The single source of truth is
+// `feature_availability.welcomeEnabled`; there is no separate welcome.enabled
+// key (pre-launch, no legacy compatibility layer). A missing or malformed
+// feature row fails closed (disabled) instead of reading as true; a store
+// failure still surfaces.
 func (m *Module) WelcomeEnabled(ctx context.Context) (bool, error) {
-	enabled, err := m.Feature(ctx, api.KeyWelcomeEnabled)
+	availability, err := m.FeatureAvailability(ctx)
 	if errors.Is(err, api.ErrMissingKey) || errors.Is(err, api.ErrInvalidValue) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return enabled, nil
+	return availability.WelcomeEnabled, nil
 }
 
 // rawValues reads one key and shapes it as the snapshot input. A missing row

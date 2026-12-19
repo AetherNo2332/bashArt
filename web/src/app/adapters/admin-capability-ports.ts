@@ -237,35 +237,54 @@ const STORAGE_MAPPER: PolicyMapper = {
   },
 }
 
-/** 表单草稿行键 ↔ 后端 site_appearance JSON 键（camelCase ↔ snake_case）。 */
-const APPEARANCE_ROW_FIELDS = [
-  ['brandName', 'brand_name'],
-  ['brandSlug', 'brand_slug'],
-  ['loginTitle', 'login_title'],
-  ['loginDescription', 'login_description'],
-  ['loginVideo', 'login_video'],
-  ['loginPoster', 'login_poster'],
-  ['seoTitle', 'seo_title'],
-  ['seoDescription', 'seo_description'],
-  ['footerCopyright', 'footer_copyright'],
-  ['purchaseLink', 'purchase_link'],
-] as const
+/** 表单草稿行键 ↔ 后端 site_appearance JSON 键（camelCase ↔ snake_case；字段形状分字符串 / 布尔）。 */
+const APPEARANCE_FIELDS: ReadonlyArray<{
+  rowKey: string
+  wireKey: string
+  kind: 'string' | 'bool'
+}> = [
+  { rowKey: 'brandName', wireKey: 'brand_name', kind: 'string' },
+  { rowKey: 'brandSlug', wireKey: 'brand_slug', kind: 'string' },
+  { rowKey: 'loginTitle', wireKey: 'login_title', kind: 'string' },
+  { rowKey: 'loginDescription', wireKey: 'login_description', kind: 'string' },
+  { rowKey: 'logoLight', wireKey: 'logo_light', kind: 'string' },
+  { rowKey: 'logoDark', wireKey: 'logo_dark', kind: 'string' },
+  { rowKey: 'loginVideo', wireKey: 'login_video', kind: 'string' },
+  { rowKey: 'loginPoster', wireKey: 'login_poster', kind: 'string' },
+  { rowKey: 'loginAutoplay', wireKey: 'login_autoplay', kind: 'bool' },
+  { rowKey: 'seoTitle', wireKey: 'seo_title', kind: 'string' },
+  { rowKey: 'seoDescription', wireKey: 'seo_description', kind: 'string' },
+  { rowKey: 'seoKeywords', wireKey: 'seo_keywords', kind: 'string' },
+  { rowKey: 'footerCopyright', wireKey: 'footer_copyright', kind: 'string' },
+  { rowKey: 'icpEnabled', wireKey: 'icp_enabled', kind: 'bool' },
+  { rowKey: 'icpNumber', wireKey: 'icp_number', kind: 'string' },
+  { rowKey: 'purchaseLink', wireKey: 'purchase_link', kind: 'string' },
+]
 
-/** `site_appearance` 整包：品牌文案 / 引用 / SEO 投影，空可选字段不下发。 */
+/** `site_appearance` 整包：品牌文案 / 引用 / SEO 投影；空字符串不下发，布尔原样投影。 */
 const APPEARANCE_MAPPER: PolicyMapper = {
   toRow: (setting) => {
     const raw = recordOf(setting.value)
     const row: AdminRow = { revision: setting.revision }
-    for (const [rowKey, wireKey] of APPEARANCE_ROW_FIELDS) {
-      row[rowKey] = typeof raw[wireKey] === 'string' ? raw[wireKey] : ''
+    for (const field of APPEARANCE_FIELDS) {
+      if (field.kind === 'bool') {
+        row[field.rowKey] = raw[field.wireKey] === true
+      } else {
+        row[field.rowKey] =
+          typeof raw[field.wireKey] === 'string' ? (raw[field.wireKey] as string) : ''
+      }
     }
     return row
   },
   toValue: (draft) => {
-    const value: Record<string, string> = {}
-    for (const [rowKey, wireKey] of APPEARANCE_ROW_FIELDS) {
-      const v = typeof draft[rowKey] === 'string' ? (draft[rowKey] as string).trim() : ''
-      if (v) value[wireKey] = v
+    const value: Record<string, unknown> = {}
+    for (const field of APPEARANCE_FIELDS) {
+      if (field.kind === 'bool') {
+        value[field.wireKey] = draft[field.rowKey] === true
+      } else {
+        const v = typeof draft[field.rowKey] === 'string' ? (draft[field.rowKey] as string).trim() : ''
+        if (v) value[field.wireKey] = v
+      }
     }
     return value
   },

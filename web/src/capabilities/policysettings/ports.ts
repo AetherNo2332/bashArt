@@ -7,7 +7,12 @@
  * - 端口只声明形状，不含 IO 实现；真实 HTTP 适配在 `adapter.ts`。
  */
 
-import type { PolicySetting, PolicySettingStored } from './contracts'
+import type {
+  FeaturesProjection,
+  PolicySetting,
+  PolicySettingStored,
+  PublicAppearance,
+} from './contracts'
 
 /**
  * 管理面轴：后台读写系统设置（`/admin/settings`）。
@@ -32,8 +37,20 @@ export interface PolicySettingsAdminPort {
   ): Promise<PolicySettingStored>
 }
 
-/** 公开匿名读轴：欢迎页门禁（`/public/welcome`）。 */
+/** 公开匿名读轴：外观投影、特性开关投影、欢迎页门禁（`/public/*`）。 */
 export interface PolicySettingsPublicPort {
   /** 欢迎页是否启用；不可用 / 缺行按未启用（fail-closed）处理。 */
   welcomeEnabled(signal?: AbortSignal): Promise<boolean>
+
+  /**
+   * 站点外观投影（`/public/appearance`）。
+   * 失败 / 缺行返回安全空外观（全空串 / 布尔 false），不抛错、不伪造品牌。
+   */
+  getPublicAppearance(signal?: AbortSignal): Promise<PublicAppearance>
+
+  /**
+   * 特性开关投影（`/features`）。
+   * 失败 / 缺行返回 `configured:false` 且全部开关 false（fail-closed 隐藏入口）。
+   */
+  getFeatures(signal?: AbortSignal): Promise<FeaturesProjection>
 }
