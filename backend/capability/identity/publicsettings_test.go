@@ -50,8 +50,19 @@ func TestPublicSettings_ReflectsFirstUserAndGate(t *testing.T) {
 	ctx := context.Background()
 
 	// No accounts and no gate wired: bootstrap registration is the only open
-	// path, and the snapshot says so.
-	module, _ := newSettingsModule(t, nil)
+	// path, and the snapshot says so. The policy source carries the registration
+	// facts; identity projects them rather than hardcoding any.
+	policy := api.RegistrationPolicy{
+		RequireEmail:        true,
+		RequireVerification: true,
+		LoginMode:           "modal",
+		AgreementTitle:      "Terms",
+		AgreementContent:    "Terms body",
+		LinuxDOEnabled:      true,
+	}
+	module, _ := newSettingsModule(t, func(deps *contracttest.Deps) {
+		deps.Policy = staticPolicy{policy: policy}
+	})
 	settings, err := module.PublicSettings(ctx)
 	if err != nil {
 		t.Fatalf("public settings: %v", err)
@@ -66,14 +77,9 @@ func TestPublicSettings_ReflectsFirstUserAndGate(t *testing.T) {
 	if len(settings.LoginMethods) != 1 || settings.LoginMethods[0] != "password" {
 		t.Fatalf("login methods = %v, want [password]", settings.LoginMethods)
 	}
-	if settings.AgreementTitle != "" || settings.AgreementContent != "" {
-		t.Fatalf("agreement is not empty: %+v", settings)
-	}
-	// The default fixture provider is a plain OAuth2 row: no oidc choices and
-	// linux.do available, derived from the table rather than hardcoded.
-	if settings.OIDCProviders == nil || len(settings.OIDCProviders) != 0 || !settings.LinuxDOEnabled {
-		t.Fatalf("federated choices = %+v / %v, want empty oidc and linux.do from the default row",
-			settings.OIDCProviders, settings.LinuxDOEnabled)
+	if settings.LoginMode != "modal" || settings.AgreementTitle != "Terms" ||
+		settings.AgreementContent != "Terms body" || !settings.LinuxDOEnabled {
+		t.Fatalf("policy facts not projected: %+v", settings)
 	}
 
 	// Once an account exists the nil gate fails closed.
@@ -129,6 +135,7 @@ func TestPublicSettings_DerivesFederatedChoicesFromProviders(t *testing.T) {
 
 	module, _ := newSettingsModule(t, func(deps *contracttest.Deps) {
 		deps.Providers = []api.Provider{oidc, linuxdo}
+		deps.Policy = staticPolicy{policy: api.RegistrationPolicy{LinuxDOEnabled: true}}
 	})
 	settings, err := module.PublicSettings(context.Background())
 	if err != nil {
@@ -141,10 +148,10 @@ func TestPublicSettings_DerivesFederatedChoicesFromProviders(t *testing.T) {
 		t.Fatalf("oidc provider = %+v", settings.OIDCProviders[0])
 	}
 	if !settings.LinuxDOEnabled {
-		t.Fatal("linux_do_enabled = false with a plain OAuth2 provider configured")
+		t.Fatal("linux_do_enabled = false when the policy source enables it")
 	}
 
-	// An OIDC-only table must not advertise Linux.do.
+	// An OIDC-only table with a zero policy must not advertise Linux.do.
 	oidcOnly, _ := newSettingsModule(t, func(deps *contracttest.Deps) {
 		deps.Providers = []api.Provider{oidc}
 	})
@@ -155,6 +162,15 @@ func TestPublicSettings_DerivesFederatedChoicesFromProviders(t *testing.T) {
 	if oidcSettings.LinuxDOEnabled || len(oidcSettings.OIDCProviders) != 1 {
 		t.Fatalf("oidc-only snapshot = %+v", oidcSettings)
 	}
+}
+
+// staticPolicy is the test policy source returning a fixed registration policy.
+type staticPolicy struct {
+	policy api.RegistrationPolicy
+}
+
+func (s staticPolicy) RegistrationPolicy(context.Context) (api.RegistrationPolicy, error) {
+	return s.policy, nil
 }
 
 func TestPublicSettings_DirectoryFailureIsUnavailable(t *testing.T) {

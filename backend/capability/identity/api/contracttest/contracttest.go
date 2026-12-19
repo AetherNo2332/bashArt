@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/identity/api"
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/outbound"
 )
 
@@ -272,6 +273,7 @@ type fixture struct {
 	nonces     map[string]bool
 	counters   map[string]int64
 	deliveries []api.Delivery
+	auditEntries []auditmodel.Entry
 	now        time.Time
 	nextID     int
 }
@@ -299,6 +301,9 @@ func (f *fixture) deps() api.Deps {
 		States:     f,
 		KV:         f,
 		Mail:       f,
+		Policy:     f,
+		Audit:      f,
+		Admin:      f,
 		Now:        func() time.Time { return f.now },
 		NewID:      f.id,
 		Fetch: func(context.Context, api.OutboundRequest) (*outbound.Response, error) {
@@ -366,6 +371,56 @@ func (f *fixture) UserCount(_ context.Context) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.users), nil
+}
+
+// RegistrationPolicy is the test policy source: contract tests project the zero
+// policy facts unless a test asserts otherwise through this double.
+func (f *fixture) RegistrationPolicy(_ context.Context) (api.RegistrationPolicy, error) {
+	return api.RegistrationPolicy{}, nil
+}
+
+// Append records one audit/identity event in memory.
+func (f *fixture) Append(_ context.Context, entry auditmodel.Entry) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.auditEntries = append(f.auditEntries, entry)
+	return nil
+}
+
+// List projects the in-memory users onto an admin directory page.
+func (f *fixture) List(_ context.Context, query api.AdminUserQuery) (api.AdminUserPage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	page := api.AdminUserPage{Items: []api.AdminUserSummary{}, Total: len(f.users)}
+	for _, user := range f.users {
+		page.Items = append(page.Items, api.AdminUserSummary{
+			UserID: user.ID, Username: user.Username, Email: user.Email,
+			DisplayName: user.DisplayName, Role: user.Role, Status: user.Status,
+			UserGroup: user.UserGroup, IsPromoter: user.IsPromoter,
+			EmailVerified: !user.EmailVerifiedAt.IsZero(),
+			CreatedAt: user.CreatedAt, LastLoginAt: user.LastLoginAt,
+		})
+	}
+	return page, nil
+}
+
+// ApplyStatus writes the account status and purges its sessions in memory.
+func (f *fixture) ApplyStatus(_ context.Context, userID, status string, updatedAt time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	user, ok := f.users[userID]
+	if !ok {
+		return false, nil
+	}
+	user.Status = status
+	user.UpdatedAt = updatedAt
+	f.users[userID] = user
+	for hash, session := range f.sessions {
+		if session.UserID == userID {
+			delete(f.sessions, hash)
+		}
+	}
+	return true, nil
 }
 
 func (f *fixture) Create(_ context.Context, user api.User) error {

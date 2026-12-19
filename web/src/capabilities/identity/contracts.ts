@@ -42,6 +42,8 @@ export interface IdentityProfile {
   avatar_mode: string
   avatar_preset: string
   avatar_version: number
+  /** 绑定的联邦提供方；未绑定为 undefined。 */
+  identity_provider?: string
   created_at: string
   /** 后端 omitempty，缺失时为 undefined。 */
   last_login_at?: string
@@ -153,6 +155,86 @@ export interface ChangeEmailRequest {
 /** POST `/identity/email/verify` 请求体（204）。 */
 export interface VerifyEmailRequest {
   code: string
+}
+
+// ── 管理面目录（/admin/users）──────────────────────────────────────────────
+
+/** GET `/admin/users` 列表行 wire（后端 `AdminUserSummary`）。 */
+export interface AdminUserSummaryWire {
+  user_id: string
+  username: string
+  email: string
+  display_name: string
+  role: string
+  status: string
+  user_group: string
+  is_promoter: boolean
+  email_verified: boolean
+  created_at: string
+  last_login_at?: string
+}
+
+/** 一条联邦绑定 wire（后端 `Identity`）。 */
+export interface IdentityBindingWire {
+  id: string
+  user_id: string
+  provider: string
+  subject: string
+  provider_username?: string
+  avatar_url?: string
+  created_at: string
+  updated_at: string
+}
+
+/** GET `/admin/users/:id` 详情 wire（后端 `AdminUserDetail`）。 */
+export interface AdminUserDetailWire extends AdminUserSummaryWire {
+  phone: string
+  identities: IdentityBindingWire[]
+}
+
+/** 列表筛选条件（query 参数，空字段不下发）。 */
+export interface AdminUserQuery {
+  search?: string
+  role?: string
+  status?: string
+  group?: string
+  page?: number
+  pageSize?: number
+}
+
+/** GET `/admin/users` 分页 wire（后端 `AdminUserPage`）。 */
+export interface AdminUserPageWire {
+  items: AdminUserSummaryWire[]
+  total: number
+  page: number
+  page_size: number
+}
+
+/** POST `/admin/users` 请求体。 */
+export interface AdminUserCreateRequest {
+  username: string
+  email: string
+  phone: string
+  password: string
+  display_name: string
+  role: string
+  user_group: string
+  is_promoter: boolean
+}
+
+/** PATCH `/admin/users/:id` 请求体。 */
+export interface AdminUserUpdateRequest {
+  display_name: string
+  role: string
+  status: string
+  user_group: string
+  is_promoter: boolean
+}
+
+/** POST `/admin/users/bulk-disable` 回执 wire（后端 `BulkDisableResult`）。 */
+export interface BulkDisableResultWire {
+  disabled: string[]
+  skipped: string[]
 }
 
 /** POST `/identity/reset` 请求体（找回密码，204）。 */

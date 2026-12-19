@@ -14,6 +14,12 @@
 
 import { HttpError, requestJson, type FetchLike } from '@/foundation/http'
 import type {
+  AdminUserCreateRequest,
+  AdminUserDetailWire,
+  AdminUserPageWire,
+  AdminUserQuery,
+  AdminUserUpdateRequest,
+  BulkDisableResultWire,
   ChangeEmailRequest,
   ChangePasswordRequest,
   IdentityAuthURL,
@@ -37,6 +43,7 @@ import type {
 } from './contracts'
 import type {
   AccountSessionPort,
+  AdminDirectoryPort,
   CredentialPort,
   OAuthPort,
   ProfilePort,
@@ -49,13 +56,14 @@ export interface IdentityAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合五条轴端口；app 可按需取其中任一轴注入。 */
+/** 适配器聚合六条轴端口；app 可按需取其中任一轴注入。 */
 export interface IdentityAdapter
   extends AccountSessionPort,
     CredentialPort,
     ProfilePort,
     OAuthPort,
-    PublicSettingsPort {}
+    PublicSettingsPort,
+    AdminDirectoryPort {}
 
 function joinUrl(baseUrl: string, path: string): string {
   const base = baseUrl.replace(/\/$/, '')
@@ -235,6 +243,41 @@ export function createIdentityAdapter(deps: IdentityAdapterDeps): IdentityAdapte
     }
   }
 
+  /** 204 / 无正文写请求（PATCH / POST）：统一检查状态，不解析响应体。 */
+  async function writeNoContent(
+    method: 'PATCH' | 'POST',
+    path: string,
+    body: unknown,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const response = await fetchImpl(joinUrl(baseUrl, path), {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(body),
+      signal,
+    })
+    if (!response.ok) {
+      const text = await response.text()
+      const { code, message } = readErrorBody(response.status, text)
+      throw classify(code, response.status, message)
+    }
+  }
+
+  /** 管理目录筛选 → query 字符串；空字段不下发。 */
+  function adminUsersQuery(query?: AdminUserQuery): string {
+    if (!query) return ''
+    const params = new URLSearchParams()
+    if (query.search) params.set('search', query.search)
+    if (query.role) params.set('role', query.role)
+    if (query.status) params.set('status', query.status)
+    if (query.group) params.set('group', query.group)
+    if (typeof query.page === 'number') params.set('page', String(query.page))
+    if (typeof query.pageSize === 'number') params.set('page_size', String(query.pageSize))
+    const raw = params.toString()
+    return raw === '' ? '' : `?${raw}`
+  }
+
   const adapter: IdentityAdapter = {
     register: (req, signal) => postJson<IdentitySession>('/identity/register', req, signal),
     login: (req, signal) => postJson<IdentitySession>('/identity/login', req, signal),
@@ -290,6 +333,17 @@ export function createIdentityAdapter(deps: IdentityAdapterDeps): IdentityAdapte
       const wire = await getJson<PublicAuthSettingsWire>('/identity/settings', signal)
       return translatePublicSettings(wire)
     },
+
+    listUsers: (query, signal) =>
+      getJson<AdminUserPageWire>(`/admin/users${adminUsersQuery(query)}`, signal),
+    getUserDetail: (userId, signal) => getJson<AdminUserDetailWire>(`/admin/users/${encodeURIComponent(userId)}`, signal),
+    createUser: (req, signal) => postJson<AdminUserDetailWire>('/admin/users', req, signal),
+    updateUser: (userId, req, signal) =>
+      writeNoContent('PATCH', `/admin/users/${encodeURIComponent(userId)}`, req, signal),
+    disableUser: (userId, signal) =>
+      writeNoContent('POST', `/admin/users/${encodeURIComponent(userId)}/disable`, {}, signal),
+    bulkDisableUsers: (userIds, signal) =>
+      postJson<BulkDisableResultWire>('/admin/users/bulk-disable', { user_ids: userIds }, signal),
   }
 
   async function readBinary(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
@@ -331,5 +385,11 @@ function wrap(adapter: IdentityAdapter): IdentityAdapter {
     begin: (req, signal) => run(() => adapter.begin(req, signal)),
     complete: (req, signal) => run(() => adapter.complete(req, signal)),
     getPublicSettings: (signal) => run(() => adapter.getPublicSettings(signal)),
+    listUsers: (query, signal) => run(() => adapter.listUsers(query, signal)),
+    getUserDetail: (userId, signal) => run(() => adapter.getUserDetail(userId, signal)),
+    createUser: (req, signal) => run(() => adapter.createUser(req, signal)),
+    updateUser: (userId, req, signal) => run(() => adapter.updateUser(userId, req, signal)),
+    disableUser: (userId, signal) => run(() => adapter.disableUser(userId, signal)),
+    bulkDisableUsers: (userIds, signal) => run(() => adapter.bulkDisableUsers(userIds, signal)),
   }
 }

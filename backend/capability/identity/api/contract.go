@@ -405,10 +405,23 @@ type PublicAuthSettings struct {
 	RequireVerificationOnRegister bool               `json:"require_verification_on_register"`
 	EmailRecoveryEnabled          bool               `json:"email_recovery_enabled"`
 	LoginMethods                  []string           `json:"login_methods"`
+	LoginMode                     string             `json:"login_mode"`
 	AgreementTitle                string             `json:"agreement_title"`
 	AgreementContent              string             `json:"agreement_content"`
 	OIDCProviders                 []OidcProviderView `json:"oidc_providers"`
 	LinuxDOEnabled                bool               `json:"linux_do_enabled"`
+}
+
+// RegistrationPolicy is the access registration facts this capability projects
+// onto the public login settings. It is supplied by the policy source injected by
+// assembly; identity never hardcodes a registration or login policy fact.
+type RegistrationPolicy struct {
+	RequireEmail        bool
+	RequireVerification bool
+	LoginMode           string
+	AgreementTitle      string
+	AgreementContent    string
+	LinuxDOEnabled      bool
 }
 
 // OidcProviderView is one configured OIDC provider in the public snapshot. The
@@ -417,6 +430,86 @@ type PublicAuthSettings struct {
 type OidcProviderView struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+}
+
+// AdminUserSummary is one row in the administrator user directory list.
+type AdminUserSummary struct {
+	UserID        string    `json:"user_id"`
+	Username      string    `json:"username"`
+	Email         string    `json:"email"`
+	DisplayName   string    `json:"display_name"`
+	Role          string    `json:"role"`
+	Status        string    `json:"status"`
+	UserGroup     string    `json:"user_group"`
+	IsPromoter    bool      `json:"is_promoter"`
+	EmailVerified bool      `json:"email_verified"`
+	CreatedAt     time.Time `json:"created_at"`
+	LastLoginAt   time.Time `json:"last_login_at"`
+}
+
+// AdminUserQuery filters the directory. An empty Search matches every account;
+// Page is 1-based and PageSize is bounded by the caller's validation.
+type AdminUserQuery struct {
+	Search   string
+	Role     string
+	Status   string
+	Group    string
+	Page     int
+	PageSize int
+}
+
+// AdminUserPage is the paginated directory result.
+type AdminUserPage struct {
+	Items     []AdminUserSummary
+	Total     int
+	Page      int
+	PageSize  int
+}
+
+// AdminUserDetail extends the list row with the provider bindings and phone.
+type AdminUserDetail struct {
+	AdminUserSummary
+	Phone      string
+	Identities []Identity
+}
+
+// AdminUserCreateRequest creates a managed account.
+type AdminUserCreateRequest struct {
+	Username   string
+	Email      string
+	Phone      string
+	Password   string
+	DisplayName string
+	Role       string
+	UserGroup  string
+	IsPromoter bool
+}
+
+// AdminUserUpdateRequest mutates a managed account.
+type AdminUserUpdateRequest struct {
+	DisplayName string
+	Role        string
+	Status      string
+	UserGroup   string
+	IsPromoter  bool
+}
+
+// BulkDisableResult reports which targets were disabled and which were skipped.
+type BulkDisableResult struct {
+	Disabled []string
+	Skipped  []string
+}
+
+// AdminDirectory is the administrator user directory write surface. Every method
+// takes the acting account id resolved by the admin gate; a request field can
+// never name the actor.
+type AdminDirectory interface {
+	List(ctx context.Context, query AdminUserQuery) (AdminUserPage, error)
+	Detail(ctx context.Context, userID string) (AdminUserDetail, error)
+	Create(ctx context.Context, actorID string, req AdminUserCreateRequest) (AdminUserDetail, error)
+	Update(ctx context.Context, actorID string, userID string, req AdminUserUpdateRequest) error
+	Disable(ctx context.Context, actorID string, userID string) error
+	BulkDisable(ctx context.Context, actorID string, userIDs []string) (BulkDisableResult, error)
 }
 
 // OutboundRequest is the transport-neutral egress request the capability hands to
@@ -446,7 +539,10 @@ type Profile struct {
 	AvatarPreset  string    `json:"avatar_preset"`
 	AvatarVersion int64     `json:"avatar_version"`
 	IsPromoter    bool      `json:"is_promoter"`
-	Avatar        []byte    `json:"-"`
-	CreatedAt     time.Time `json:"created_at"`
-	LastLoginAt   time.Time `json:"last_login_at,omitempty"`
+	// IdentityProvider names the bound federated provider when one exists; empty
+	// means the account has no third-party binding.
+	IdentityProvider string `json:"identity_provider,omitempty"`
+	Avatar           []byte `json:"-"`
+	CreatedAt        time.Time `json:"created_at"`
+	LastLoginAt      time.Time `json:"last_login_at,omitempty"`
 }

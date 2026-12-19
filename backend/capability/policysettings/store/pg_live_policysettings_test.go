@@ -211,11 +211,11 @@ func TestPG_Live_PolicysettingsSeedDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 5 {
-		t.Fatalf("inserted = %d, want 5", inserted)
+	if inserted != 11 {
+		t.Fatalf("inserted = %d, want 11", inserted)
 	}
-	if n := pgPolicyCount(t, db, `SELECT COUNT(*) FROM system_settings`); n != 5 {
-		t.Fatalf("system_settings rows = %d, want 5", n)
+	if n := pgPolicyCount(t, db, `SELECT COUNT(*) FROM system_settings`); n != 11 {
+		t.Fatalf("system_settings rows = %d, want 11", n)
 	}
 	if n := pgPolicyCount(t, db, `SELECT COUNT(*) FROM system_settings WHERE key = 'storage.system' OR key LIKE 'storage.setting.%'`); n != 0 {
 		t.Fatalf("storage keys seeded = %d, want 0", n)

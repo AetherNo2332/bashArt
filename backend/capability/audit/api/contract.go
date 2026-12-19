@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"time"
 
 	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/tx"
@@ -32,8 +33,20 @@ type Filter struct {
 	Action      string
 	TargetType  string
 	TargetID    string
-	Limit       int
-	Offset      int
+	Reason      string
+	// Result is the authentication outcome recorded in metadata ("success" /
+	// "failure"). Zero means any outcome.
+	Result string
+	// IP, UserAgent and SessionRef are request fingerprint fields carried in
+	// metadata; zero values mean any.
+	IP         string
+	UserAgent  string
+	SessionRef string
+	// From and To bound the created_at instant range. A zero endpoint is open.
+	From  time.Time
+	To    time.Time
+	Limit int
+	Offset int
 }
 
 // MaxPageLimit is the hard read cap: an audit query never streams the whole table.

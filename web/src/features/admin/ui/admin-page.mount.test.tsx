@@ -92,6 +92,8 @@ describe('admin 页面外壳（未接入回退）', () => {
 
     const zh = (await import('../messages/zh-CN')).default
     expect(win.document.body.textContent).toContain(zh['admin.config.users.title'])
+    // 用户目录写面工具栏：批量禁用按钮在未接通回退下也随面板渲染。
+    expect(win.document.body.textContent).toContain(zh['admin.action.bulkDisable'])
     root.unmount()
   })
 })

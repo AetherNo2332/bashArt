@@ -3,7 +3,7 @@ import { createUnavailableAuthPorts } from '@/app/auth-scene'
 import { createUnavailableAccountPorts } from '@/features/account'
 import { createUnavailableAdminPorts } from '@/features/admin'
 import { createUnavailableAssetsPorts, UnavailablePortError } from '@/features/assets'
-import type { IdentityAdapter, IdentityError, PublicAuthSettings } from '@/capabilities/identity'
+import type { AdminDirectoryPort, AdminUserDetailWire, IdentityAdapter, IdentityError, PublicAuthSettings } from '@/capabilities/identity'
 import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
 import type { PaymentAdminReadPort, PaymentReconciliationPort } from '@/capabilities/payment'
 import type { BillingAdminReadPort } from '@/capabilities/billing'
@@ -374,7 +374,7 @@ describe('identity → auth-scene 端口翻译', () => {
 })
 
 describe('identity → account 端口翻译', () => {
-  test('getProfile 映射 displayName/email，未提供字段保持 null，其余沿用 fallback', async () => {
+  test('getProfile 映射 displayName/email/emailVerified，未提供字段保持 null，其余沿用 fallback', async () => {
     const fallback = createUnavailableAccountPorts()
     const ports = createAccountCapabilityPorts(
       {
@@ -390,8 +390,27 @@ describe('identity → account 端口翻译', () => {
             avatar_mode: 'none',
             avatar_preset: '',
             avatar_version: 0,
+            identity_provider: 'linuxdo',
             created_at: '2026-12-17T00:00:00Z',
           }
+        },
+        async getAvatar() {
+          throw new Error('unused')
+        },
+        async updateAvatar() {
+          throw new Error('unused')
+        },
+        async requestCode() {
+          throw new Error('unused')
+        },
+        async changePassword() {
+          throw new Error('unused')
+        },
+        async changeEmail() {
+          throw new Error('unused')
+        },
+        async begin() {
+          throw new Error('unused')
         },
       },
       fallback,
@@ -400,8 +419,9 @@ describe('identity → account 端口翻译', () => {
     expect(await ports.getProfile()).toEqual({
       displayName: 'Alice',
       email: 'alice@example.com',
+      emailVerified: true,
       avatarUrl: null,
-      oauthProvider: null,
+      oauthProvider: 'linuxdo',
     })
     expect(await ports.getFeatureFlags()).toEqual(await fallback.getFeatureFlags())
     expect(await ports.getPreferences()).toBeNull()
@@ -614,6 +634,28 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       throw new Error('unused')
     },
   }
+  const unusedIdentity = {
+    async listUsers() {
+      throw new Error('unused')
+    },
+    async getUserDetail() {
+      throw new Error('unused')
+    },
+    async createUser() {
+      throw new Error('unused')
+    },
+    async updateUser() {
+      throw new Error('unused')
+    },
+    async disableUser() {
+      throw new Error('unused')
+    },
+    async bulkDisableUsers() {
+      throw new Error('unused')
+    },
+  }
+  const unusedAudit = { async list() { throw new Error('unused') } }
+  const unusedGroups = { async listGroups() { throw new Error('unused') } }
 
   function resource(overrides: Partial<AdminResource>): AdminResource {
     return {
@@ -661,6 +703,9 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     }
     const ports = createAdminCapabilityPorts(
       policySettings,
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
       {
         async listResources() {
           throw new Error('unused')
@@ -705,6 +750,9 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     }
     const ports = createAdminCapabilityPorts(
       policySettings,
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
       {
         async listResources() {
           throw new Error('unused')
@@ -756,6 +804,9 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     }
     const failingPorts = createAdminCapabilityPorts(
       failing,
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
       {
         async listResources() {
           throw new Error('unused')
@@ -823,6 +874,9 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     }
     const ports = createAdminCapabilityPorts(
       policySettings,
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
       {
         async listResources() {
           throw new Error('unused')
@@ -881,6 +935,9 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     }
     const ports = createAdminCapabilityPorts(
       policySettings,
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
       {
         async listResources() {
           throw new Error('unused')
@@ -944,6 +1001,9 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     }
     const ports = createAdminCapabilityPorts(
       policySettings,
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
       {
         async listResources() {
           throw new Error('unused')
@@ -988,6 +1048,9 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           throw new Error('unused')
         },
       },
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
       {
         async listResources(query) {
           expect(query).toEqual({ user_id: 'u1', keyword: 'cat', kind: 'image', location: 'local', page: 1, page_size: 20 })
@@ -1210,5 +1273,208 @@ describe('billing → admin 端口翻译', () => {
 
     await expect(ports.listPayments()).resolves.toEqual(await fallback.listPayments())
     await expect(ports.listPaymentReconciliations()).resolves.toEqual(await fallback.listPaymentReconciliations())
+  })
+})
+
+describe('identity admin → admin 目录写端口翻译', () => {
+  type IdentityAdminFake = Pick<
+    AdminDirectoryPort,
+    | 'listUsers'
+    | 'getUserDetail'
+    | 'createUser'
+    | 'updateUser'
+    | 'disableUser'
+    | 'bulkDisableUsers'
+  >
+
+  function makeIdentity(overrides: Partial<IdentityAdminFake> = {}) {
+    const calls: Array<Record<string, unknown>> = []
+    const detailWire: AdminUserDetailWire = {
+      user_id: 'u1',
+      username: 'alice',
+      email: 'alice@example.com',
+      display_name: 'Alice',
+      role: 'member',
+      status: 'active',
+      user_group: 'vip',
+      is_promoter: false,
+      email_verified: true,
+      phone: '',
+      created_at: '2026-12-17T00:00:00Z',
+      last_login_at: '',
+      identities: [
+        {
+          id: 'b1',
+          user_id: 'u1',
+          provider: 'linuxdo',
+          subject: 'sub-1',
+          provider_username: 'alice_ld',
+          avatar_url: '',
+          created_at: '2026-12-17T00:00:00Z',
+          updated_at: '2026-12-17T00:00:00Z',
+        },
+      ],
+    }
+    const identity: IdentityAdminFake = {
+      listUsers: async () => {
+        throw new Error('unused')
+      },
+      getUserDetail: async (userId) => {
+        calls.push({ method: 'getUserDetail', userId })
+        return detailWire
+      },
+      createUser: async (req) => {
+        calls.push({ method: 'createUser', req })
+        return detailWire
+      },
+      updateUser: async (userId, req) => {
+        calls.push({ method: 'updateUser', userId, req })
+      },
+      disableUser: async (userId) => {
+        calls.push({ method: 'disableUser', userId })
+      },
+      bulkDisableUsers: async (ids) => {
+        calls.push({ method: 'bulkDisableUsers', ids })
+        return { disabled: ['u1'], skipped: ['u2'] }
+      },
+      ...overrides,
+    }
+    return { calls, identity }
+  }
+
+  function portsFor(identity: IdentityAdminFake) {
+    return createAdminCapabilityPorts(
+      { async get() { throw new Error('unused') }, async set() { throw new Error('unused') } },
+      identity,
+      { async list() { throw new Error('unused') } },
+      { async listGroups() { throw new Error('unused') } },
+      {
+        async listResources() { throw new Error('unused') },
+        async storageStats() { throw new Error('unused') },
+        async deleteResources() { throw new Error('unused') },
+        async testPlatformStorage() { throw new Error('unused') },
+        async readResourceFile() { throw new Error('unused') },
+      },
+      { async commissions() { throw new Error('unused') } },
+      {
+        async getConfig() { throw new Error('unused') },
+        async saveConfig() { throw new Error('unused') },
+        async sendTestEmail() { throw new Error('unused') },
+        async listLogs() { throw new Error('unused') },
+      },
+      {
+        async listChannels() { return [] },
+        async listChannelModels() { return [] },
+        async listChannelHealth() { return [] },
+        async toggleChannelModel() { throw new Error('unused') },
+        async reorderChannels() { throw new Error('unused') },
+        async reorderChannelModels() { throw new Error('unused') },
+        async fetchUpstreamModels() { return [] },
+        async importUpstreamModels() { return [] },
+        async probeChannelModel() { throw new Error('unused') },
+        async listLogs() { throw new Error('unused') },
+        async logDetail() { throw new Error('unused') },
+        async logStats() { throw new Error('unused') },
+        async exportLogsCsv() { throw new Error('unused') },
+      },
+      createUnavailableAdminPorts(),
+    )
+  }
+
+  test('createUser 映射草稿为 wire 请求；成功回执 ok=true，分类化失败不造假', async () => {
+    const identity = makeIdentity()
+    const ports = portsFor(identity.identity)
+
+    const created = await ports.createUser({
+      username: '  bob ',
+      email: ' bob@example.com ',
+      phone: '13800000000',
+      password: 'secret123',
+      displayName: ' Bob ',
+      role: 'member',
+      userGroup: 'vip',
+      isPromoter: true,
+    })
+    expect(created).toEqual({ ok: true })
+    expect(identity.calls[0]).toEqual({
+      method: 'createUser',
+      req: {
+        username: 'bob',
+        email: 'bob@example.com',
+        phone: '13800000000',
+        password: 'secret123',
+        display_name: 'Bob',
+        role: 'member',
+        user_group: 'vip',
+        is_promoter: true,
+      },
+    })
+
+    const failingIdentity = makeIdentity({
+      async createUser() {
+        throw { kind: 'conflict', status: 409, code: 'identity.conflict', message: 'username taken' }
+      },
+    })
+    const failingPorts = portsFor(failingIdentity.identity)
+    await expect(
+      failingPorts.createUser({
+        username: 'bob', email: 'bob@example.com', phone: '', password: 'x',
+        displayName: '', role: 'member', userGroup: '', isPromoter: false,
+      }),
+    ).resolves.toEqual({ ok: false, kind: 'conflict', message: 'username taken' })
+  })
+
+  test('updateUser / disableUser 透传目标 id 与目录字段；批量停用聚合回执', async () => {
+    const identity = makeIdentity()
+    const ports = portsFor(identity.identity)
+
+    await ports.updateUser('u1', {
+      displayName: 'Alice Updated',
+      role: 'admin',
+      status: 'disabled',
+      userGroup: 'ops',
+      isPromoter: false,
+    })
+    await ports.disableUser('u2')
+    const bulk = await ports.bulkDisableUsers(['u1', 'u2'])
+
+    expect(identity.calls[0]).toEqual({
+      method: 'updateUser',
+      userId: 'u1',
+      req: {
+        display_name: 'Alice Updated',
+        role: 'admin',
+        status: 'disabled',
+        user_group: 'ops',
+        is_promoter: false,
+      },
+    })
+    expect(identity.calls[1]).toEqual({ method: 'disableUser', userId: 'u2' })
+    expect(identity.calls[2]).toEqual({ method: 'bulkDisableUsers', ids: ['u1', 'u2'] })
+    expect(bulk).toEqual({ disabled: ['u1'], skipped: ['u2'] })
+  })
+
+  test('getUserDetail 映射概览与联邦绑定为域投影', async () => {
+    const identity = makeIdentity()
+    const ports = portsFor(identity.identity)
+
+    const detail = await ports.getUserDetail('u1')
+    expect(detail).toEqual({
+      userId: 'u1',
+      username: 'alice',
+      email: 'alice@example.com',
+      displayName: 'Alice',
+      role: 'member',
+      status: 'active',
+      userGroup: 'vip',
+      isPromoter: false,
+      emailVerified: true,
+      phone: '',
+      createdAt: '2026-12-17T00:00:00Z',
+      lastLoginAt: '',
+      identities: [
+        { provider: 'linuxdo', subject: 'sub-1', providerUsername: 'alice_ld', avatarUrl: '' },
+      ],
+    })
   })
 })

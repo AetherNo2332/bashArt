@@ -25,6 +25,7 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	identitystore "bashart/backend/capability/identity/store"
 	"bashart/backend/foundation/outbound"
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/migrations"
 )
 
@@ -238,6 +239,18 @@ type oauthTestMail struct{}
 func (oauthTestMail) Deliver(context.Context, identityapi.Delivery) error { return nil }
 func (oauthTestMail) EmailAllowed(context.Context, string) (bool, error)  { return true, nil }
 
+// oauthTestPolicy 是测试用注册策略源：投影一组保守默认事实，不读配置。
+type oauthTestPolicy struct{}
+
+func (oauthTestPolicy) RegistrationPolicy(context.Context) (identityapi.RegistrationPolicy, error) {
+	return identityapi.RegistrationPolicy{LoginMode: "modal"}, nil
+}
+
+// oauthTestAudit 是测试用审计台账写入器：不持久化，仅满足必填依赖。
+type oauthTestAudit struct{}
+
+func (oauthTestAudit) Append(context.Context, auditmodel.Entry) error { return nil }
+
 // TestOAuthProviders_OIDCFlowSendsConfiguredClientSecret is the composition-level
 // round trip for I-1: env JSON -> assembly.OAuthProviders -> real identity.New
 // over a real SQLite store -> BeginOAuth -> token exchange. The injected fake
@@ -305,6 +318,7 @@ func TestOAuthProviders_OIDCFlowSendsConfiguredClientSecret(t *testing.T) {
 	module, err := identity.New(identityapi.Deps{
 		Directory: st, Registrar: st, Sessions: st, Identities: st, Codes: st, States: st,
 		KV: oauthTestKV{}, Mail: oauthTestMail{},
+		Policy: oauthTestPolicy{}, Audit: oauthTestAudit{}, Admin: st,
 		Now:              func() time.Time { return now },
 		NewID:            func() (string, error) { nextID++; return fmt.Sprintf("00000000-0000-7000-8000-%012d", nextID), nil },
 		Fetch:            fetch,

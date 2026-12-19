@@ -1,8 +1,14 @@
 import type {
+  AdminBulkDisableResult,
   AdminListPage,
+  AdminLoginLogQuery,
   AdminRow,
   AdminStorageProbe,
   AdminStorageResourceStats,
+  AdminUserDetailView,
+  AdminUserDraft,
+  AdminUserQuery,
+  AdminUserUpdateDraft,
   AnalyticsLogQuery,
   AnalyticsLogStats,
   AnalyticsOverview,
@@ -58,11 +64,19 @@ export interface ProbeRow {
   detail: string
 }
 
+/** 管理面写动作结果（无 revision 的动作不携带存储键；失败给机器可读 kind 与 message）。 */
+export type AdminActionResult = { ok: true } | { ok: false; kind: string; message: string }
+
 export interface AdminPorts {
   // ── A 用户 / 权限 ────────────────────────────────────────────────────────
-  listUsers(): Promise<AdminListPage<AdminRow> | null>
+  listUsers(query?: AdminUserQuery): Promise<AdminListPage<AdminRow> | null>
+  getUserDetail(userId: string): Promise<AdminUserDetailView | null>
+  createUser(req: AdminUserDraft): Promise<AdminActionResult>
+  updateUser(userId: string, req: AdminUserUpdateDraft): Promise<AdminActionResult>
+  disableUser(userId: string): Promise<AdminActionResult>
+  bulkDisableUsers(userIds: string[]): Promise<AdminBulkDisableResult>
   listUserGroups(): Promise<AdminListPage<AdminRow> | null>
-  listLoginLogs(): Promise<AdminListPage<AdminRow> | null>
+  listLoginLogs(query?: AdminLoginLogQuery): Promise<AdminListPage<AdminRow> | null>
   listEmailLogs(): Promise<AdminListPage<AdminRow> | null>
   listFeedbacks(): Promise<AdminListPage<AdminRow> | null>
 

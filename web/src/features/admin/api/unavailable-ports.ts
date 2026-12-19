@@ -1,4 +1,9 @@
-import type { AdminDeleteSummary, AdminPorts, AdminWriteResult } from '../model/ports'
+import type {
+  AdminActionResult,
+  AdminDeleteSummary,
+  AdminPorts,
+  AdminWriteResult,
+} from '../model/ports'
 import type {
   AdminListPage,
   AdminRow,
@@ -23,6 +28,11 @@ const EMPTY_DELETE_SUMMARY: AdminDeleteSummary = { deleted: [], failed: [], refe
 /** 未接入写路径：明确分类为 unavailable，不造假成功回执。 */
 const UNAVAILABLE_WRITE: AdminWriteResult = { ok: false, kind: 'unavailable', message: '' }
 
+/** 未接入动作结果：明确分类为 unavailable，不造假成功回执。 */
+const UNAVAILABLE_ACTION: AdminActionResult = { ok: false, kind: 'unavailable', message: '' }
+
+const EMPTY_BULK_DISABLE = { disabled: [], skipped: [] }
+
 const UNAVAILABLE_OVERVIEW: AnalyticsOverview = {
   quality: null,
   queueSize: null,
@@ -43,6 +53,11 @@ export function createUnavailableAdminPorts(): AdminPorts {
 
   instance = {
     listUsers: emptyPage,
+    getUserDetail: async () => null,
+    createUser: async () => UNAVAILABLE_ACTION,
+    updateUser: async () => UNAVAILABLE_ACTION,
+    disableUser: async () => UNAVAILABLE_ACTION,
+    bulkDisableUsers: async () => EMPTY_BULK_DISABLE,
     listUserGroups: emptyPage,
     listLoginLogs: emptyPage,
     listEmailLogs: emptyPage,
