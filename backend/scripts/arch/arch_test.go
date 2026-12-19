@@ -385,6 +385,26 @@ func TestG2_FoundationCannotImportDB(t *testing.T) {
 	wantFinding(t, got, "foundation/ is pure")
 }
 
+func TestG2_FoundationSQLOnlyAllowedInSQLDB(t *testing.T) {
+	// foundation/sqldb is the whitelisted standard-library execution face:
+	// importing database/sql there must not be flagged.
+	clean := runRule(t, "G2", map[string]string{
+		"foundation/sqldb/sqldb.go": `package sqldb
+
+import "database/sql"
+
+type DB struct{ conn *sql.DB }
+`,
+	})
+	wantClean(t, clean)
+
+	// Every other foundation package stays driver-free.
+	got := runRule(t, "G2", map[string]string{
+		"foundation/clock/clock.go": "package clock\n\nimport \"database/sql\"\n\nvar _ *sql.DB\n",
+	})
+	wantFinding(t, got, "foundation/ is pure")
+}
+
 func TestG2_CapabilityCannotImportModules(t *testing.T) {
 	got := runRule(t, "G2", map[string]string{
 		"capability/audit/api/contract.go": "package api\n\ntype Recorder interface{ Append() error }\n",
@@ -710,6 +730,44 @@ func run(s string) string { return keys.Normalize(s) }
 		"scripts/arch/dag.txt": "audit other keys\n",
 	})
 	wantFinding(t, got, "sibling capability reached from internal")
+}
+
+func TestG5_RejectsSQLOutsideAdapter(t *testing.T) {
+	// A subpackage root facade (or module/api/internal production file) must
+	// not reach the driver directly: it receives the injected tx.DB port.
+	got := runRule(t, "G5", map[string]string{
+		"capability/audit/journal/journal.go": `package journal
+
+import "database/sql"
+
+type Deps struct{}
+type T struct{ db *sql.DB }
+
+func New(deps Deps) (*T, error) { return &T{db: deps.db}, nil }
+`,
+		"capability/audit/journal/journal_test.go": "package journal\n\nimport \"testing\"\n\nfunc TestNew(t *testing.T) {}\n",
+	})
+	wantFinding(t, got, "non-adapter package imports database/sql")
+}
+
+func TestG5_AllowsSQLInStoreAndSurface(t *testing.T) {
+	// store/ keeps database/sql during the store transition; surface/ owns the
+	// HTTP/driver wiring. Both are adapter exemptions for this rule.
+	got := runRule(t, "G5", map[string]string{
+		"capability/audit/store/store.go": `package store
+
+import "database/sql"
+
+type S struct{ conn *sql.DB }
+`,
+		"capability/audit/surface/http/handler.go": `package http
+
+import "database/sql"
+
+var _ *sql.DB
+`,
+	})
+	wantClean(t, got)
 }
 
 func TestG5_RejectsTransactionOutsideStore(t *testing.T) {
