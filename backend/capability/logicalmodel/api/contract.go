@@ -191,11 +191,28 @@ type GroupPolicy struct {
 	Overrides        []GroupOverride `json:"overrides,omitempty"`
 }
 
+// AdminModelView is the narrow read projection the admin model directory
+// lists. It omits archived rows and raw internal revision payloads.
+type AdminModelView struct {
+	ID                   string    `json:"id"`
+	Code                 string    `json:"code"`
+	Name                 string    `json:"name"`
+	Capability           string    `json:"capability"`
+	Enabled              bool      `json:"enabled"`
+	RevisionSequence     int64     `json:"revision_sequence"`
+	ActiveRevisionID     string    `json:"active_revision_id,omitempty"`
+	SourceChannelModelID string    `json:"source_channel_model_id,omitempty"`
+	PricePolicy          string    `json:"price_policy,omitempty"`
+	BillingMode          string    `json:"billing_mode,omitempty"`
+	UpdatedAt            time.Time `json:"updated_at"`
+}
+
 // Directory is the read-side catalog.
 type Directory interface {
 	Model(ctx context.Context, id string) (LogicalModel, error)
 	ModelByCode(ctx context.Context, code string) (LogicalModel, error)
 	Models(ctx context.Context, includeArchived bool) ([]LogicalModel, error)
+	AdminModels(ctx context.Context) ([]AdminModelView, error)
 	Revision(ctx context.Context, id string) (Revision, error)
 	Routes(ctx context.Context, revisionID string) ([]Route, error)
 	PriceSKUs(ctx context.Context, revisionID string) ([]PriceSKU, error)
