@@ -11,11 +11,15 @@
 
 import { HttpError, requestJson, type FetchLike } from '@/foundation/http'
 import type {
+  AnnouncementDTO,
   AnnouncementPageDTO,
   AnnouncementQuery,
+  AnnouncementWriteInput,
   AnnouncementsError,
   AnnouncementsErrorCode,
+  BannerDTO,
   BannerPageDTO,
+  BannerWriteInput,
 } from './contracts'
 import type { AnnouncementsAdminPort } from './ports'
 
@@ -116,6 +120,25 @@ export function createAnnouncementsAdapter(deps: AnnouncementsAdapterDeps): Anno
   const fetchImpl = deps.fetchImpl
   const baseUrl = deps.baseUrl ?? ''
 
+  async function sendJson<T>(
+    method: string,
+    path: string,
+    body: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    return requestJson<T>(
+      joinUrl(baseUrl, path),
+      {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(body),
+        signal,
+      },
+      fetchImpl,
+    )
+  }
+
   return {
     async listAnnouncements(query, signal) {
       try {
@@ -134,6 +157,73 @@ export function createAnnouncementsAdapter(deps: AnnouncementsAdapterDeps): Anno
         return await requestJson<BannerPageDTO>(
           joinUrl(baseUrl, `/admin/banner-announcements${queryParams(query)}`),
           { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async createAnnouncement(input, signal) {
+      try {
+        return await sendJson<AnnouncementDTO>('POST', '/admin/announcements', input, signal)
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async updateAnnouncement(id, input, signal) {
+      try {
+        return await sendJson<AnnouncementDTO>(
+          'PATCH',
+          `/admin/announcements/${encodeURIComponent(id)}`,
+          input,
+          signal,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async closeAnnouncement(id, signal) {
+      try {
+        return await sendJson<AnnouncementDTO>(
+          'POST',
+          `/admin/announcements/${encodeURIComponent(id)}/close`,
+          {},
+          signal,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async createBanner(input, signal) {
+      try {
+        return await sendJson<BannerDTO>('POST', '/admin/banner-announcements', input, signal)
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async updateBanner(id, input, signal) {
+      try {
+        return await sendJson<BannerDTO>(
+          'PUT',
+          `/admin/banner-announcements/${encodeURIComponent(id)}`,
+          input,
+          signal,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async deleteBanner(id, signal) {
+      try {
+        await requestJson<unknown>(
+          joinUrl(baseUrl, `/admin/banner-announcements/${encodeURIComponent(id)}`),
+          { method: 'DELETE', credentials: 'include', signal },
           fetchImpl,
         )
       } catch (err) {

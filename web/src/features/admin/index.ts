@@ -37,6 +37,9 @@ export type {
   ConfigField,
   ConfigColumn,
   ConfigAction,
+  ConfigRowAction,
   AdminActionIntent,
+  AnnouncementWriteInput,
+  BannerWriteInput,
   GapId,
 } from './model/types'

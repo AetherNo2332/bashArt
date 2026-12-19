@@ -9,14 +9,48 @@
 import type {
   AnnouncementPageDTO,
   AnnouncementQuery,
+  AnnouncementWriteInput,
   BannerPageDTO,
+  BannerWriteInput,
 } from './contracts'
 
-/** 管理面轴：后台公告与常驻横幅分页读取（写链路不在本轮前端闭环内）。 */
+/** 管理面轴：后台公告与常驻横幅读 + 写链路（CRUD / 关闭）。 */
 export interface AnnouncementsAdminPort {
   /** 分页读取系统公告。 */
   listAnnouncements(query?: AnnouncementQuery, signal?: AbortSignal): Promise<AnnouncementPageDTO>
 
   /** 分页读取常驻通知横幅。 */
   listBanners(query?: AnnouncementQuery, signal?: AbortSignal): Promise<BannerPageDTO>
+
+  /** 发布一条公告。 */
+  createAnnouncement(
+    input: AnnouncementWriteInput,
+    signal?: AbortSignal,
+  ): Promise<AnnouncementPageDTO['items'][number]>
+
+  /** 局部更新一条公告。 */
+  updateAnnouncement(
+    id: string,
+    input: AnnouncementWriteInput,
+    signal?: AbortSignal,
+  ): Promise<AnnouncementPageDTO['items'][number]>
+
+  /** 关闭一条公告（不再出现在登录用户 feed，后台列表保留）。 */
+  closeAnnouncement(id: string, signal?: AbortSignal): Promise<AnnouncementPageDTO['items'][number]>
+
+  /** 新建一条常驻横幅。 */
+  createBanner(
+    input: BannerWriteInput,
+    signal?: AbortSignal,
+  ): Promise<BannerPageDTO['items'][number]>
+
+  /** 更新一条常驻横幅。 */
+  updateBanner(
+    id: string,
+    input: BannerWriteInput,
+    signal?: AbortSignal,
+  ): Promise<BannerPageDTO['items'][number]>
+
+  /** 删除一条常驻横幅。 */
+  deleteBanner(id: string, signal?: AbortSignal): Promise<void>
 }

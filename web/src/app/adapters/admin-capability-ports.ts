@@ -4,7 +4,12 @@ import type {
   AdminResourceFilter,
   AssetAdminPort,
 } from '@/capabilities/assets'
-import type { AnnouncementsAdminPort } from '@/capabilities/announcements'
+import type {
+  AnnouncementDTO,
+  AnnouncementsAdminPort,
+  AnnouncementsError,
+  BannerDTO,
+} from '@/capabilities/announcements'
 import type {
   PolicySettingsAdminPort,
   PolicySettingsError,
@@ -16,6 +21,8 @@ import type {
   AdminRow,
   AdminStorageResourceQuery,
   AdminWriteResult,
+  AnnouncementWriteInput,
+  BannerWriteInput,
 } from '@/features/admin'
 
 /**
@@ -122,31 +129,81 @@ function toFiniteNumber(value: number | string): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-/** 公告 wire 行 → AdminRow；列键与注册表声明一一对应。 */
-function announcementToRow(item: {
-  id: string
-  title: string
-  status: string
-  published_at: string
-}): AdminRow {
-  return { id: item.id, title: item.title, status: item.status, time: item.published_at }
+/** 公告 wire 行 → AdminRow；列键与编辑器预填字段一一对应。 */
+function announcementToRow(item: AnnouncementDTO): AdminRow {
+  return {
+    id: item.id,
+    title: item.title,
+    status: item.status,
+    time: item.published_at,
+    level: item.level,
+    pinned: item.pinned,
+    content: item.content,
+    imageResourceId: item.image_resource_id,
+  }
 }
 
-/** 横幅 wire 行 → AdminRow；列键与注册表声明一一对应。 */
-function bannerToRow(item: {
-  id: string
-  title: string
-  status: string
-  created_at: string
-}): AdminRow {
-  return { id: item.id, title: item.title, status: item.status, time: item.created_at }
+/** 横幅 wire 行 → AdminRow；列键与编辑器预填字段一一对应。 */
+function bannerToRow(item: BannerDTO): AdminRow {
+  return {
+    id: item.id,
+    title: item.title,
+    status: item.status,
+    time: item.created_at,
+    noticeType: item.notice_type,
+    link: item.link,
+    sortOrder: item.sort_order,
+    startsAt: item.starts_at,
+    endsAt: item.ends_at,
+  }
+}
+
+/** admin 域公告写表单 → wire snake_case 载荷。 */
+function announcementToWire(input: AnnouncementWriteInput) {
+  return {
+    title: input.title.trim(),
+    content: input.content.trim(),
+    image_resource_id: input.imageResourceId.trim(),
+    level: input.level,
+    pinned: input.pinned,
+  }
+}
+
+/** admin 域横幅写表单 → wire snake_case 载荷。 */
+function bannerToWire(input: BannerWriteInput) {
+  return {
+    title: input.title.trim(),
+    title_runs: input.titleRuns.map((run) => ({
+      text: run.text,
+      font_size: 0,
+      font_weight: '',
+      font_family: '',
+      color: '',
+    })),
+    notice_type: input.noticeType,
+    link: input.link.trim(),
+    status: input.status,
+    sort_order: input.sortOrder,
+    starts_at: input.startsAt,
+    ends_at: input.endsAt,
+  }
+}
+
+/** 能力包分类错误 → admin 域写结果；不解析字符串、不吞失败。 */
+function announcementsErrorToResult(err: unknown): AdminWriteResult {
+  const classified = err as Partial<AnnouncementsError>
+  return {
+    ok: false,
+    kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+    message: typeof classified.message === 'string' ? classified.message : '',
+  }
 }
 
 export function createAdminCapabilityPorts(
   policySettings: PolicySettingsAdminPort,
   assetsAdmin: AssetAdminPort,
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
-  announcements: Pick<AnnouncementsAdminPort, 'listAnnouncements' | 'listBanners'>,
+  announcements: AnnouncementsAdminPort,
   fallback: AdminPorts,
 ): AdminPorts {
   return {
@@ -213,6 +270,60 @@ export function createAdminCapabilityPorts(
     async listBannerAnnouncements(): Promise<AdminListPage<AdminRow> | null> {
       const page = await announcements.listBanners({ page: 1, page_size: 20 })
       return { rows: page.items.map(bannerToRow), total: page.total, page: page.page }
+    },
+
+    async createAnnouncement(input: AnnouncementWriteInput): Promise<AdminWriteResult> {
+      try {
+        const created = await announcements.createAnnouncement(announcementToWire(input))
+        return { ok: true, key: created.id, revision: 0 }
+      } catch (err) {
+        return announcementsErrorToResult(err)
+      }
+    },
+
+    async updateAnnouncement(id: string, input: AnnouncementWriteInput): Promise<AdminWriteResult> {
+      try {
+        const updated = await announcements.updateAnnouncement(id, announcementToWire(input))
+        return { ok: true, key: updated.id, revision: 0 }
+      } catch (err) {
+        return announcementsErrorToResult(err)
+      }
+    },
+
+    async closeAnnouncement(id: string): Promise<AdminWriteResult> {
+      try {
+        const closed = await announcements.closeAnnouncement(id)
+        return { ok: true, key: closed.id, revision: 0 }
+      } catch (err) {
+        return announcementsErrorToResult(err)
+      }
+    },
+
+    async createBanner(input: BannerWriteInput): Promise<AdminWriteResult> {
+      try {
+        const created = await announcements.createBanner(bannerToWire(input))
+        return { ok: true, key: created.id, revision: 0 }
+      } catch (err) {
+        return announcementsErrorToResult(err)
+      }
+    },
+
+    async updateBanner(id: string, input: BannerWriteInput): Promise<AdminWriteResult> {
+      try {
+        const updated = await announcements.updateBanner(id, bannerToWire(input))
+        return { ok: true, key: updated.id, revision: 0 }
+      } catch (err) {
+        return announcementsErrorToResult(err)
+      }
+    },
+
+    async deleteBanner(id: string): Promise<AdminWriteResult> {
+      try {
+        await announcements.deleteBanner(id)
+        return { ok: true, key: id, revision: 0 }
+      } catch (err) {
+        return announcementsErrorToResult(err)
+      }
     },
   }
 }

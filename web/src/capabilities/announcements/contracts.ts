@@ -87,3 +87,33 @@ export interface AnnouncementQuery {
   keyword?: string
   status?: string
 }
+
+/** 公告创建/编辑提交载荷（wire snake_case，与后端 Create/UpdateAnnouncementInput 对齐）。 */
+export interface AnnouncementWriteInput {
+  title: string
+  content: string
+  image_resource_id: string
+  level: string
+  pinned: boolean
+}
+
+/** 横幅标题分段提交载荷（wire snake_case）。 */
+export interface BannerTitleRunWrite {
+  text: string
+  font_size?: number
+  font_weight?: string
+  font_family?: string
+  color?: string
+}
+
+/** 横幅创建/编辑提交载荷（wire snake_case，与后端 Create/UpdateBannerInput 对齐）。 */
+export interface BannerWriteInput {
+  title: string
+  title_runs: BannerTitleRunWrite[]
+  notice_type: string
+  link: string
+  status: string
+  sort_order: number
+  starts_at: string | null
+  ends_at: string | null
+}

@@ -566,6 +566,32 @@ describe('policysettings / assets → admin 域端口翻译', () => {
   const announcementsAdmin = {
     listAnnouncements: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
     listBanners: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
+    createAnnouncement: async () => ({
+      id: 'a1', title: '公告', content: '', image_resource_id: '', level: 'info',
+      pinned: false, status: 'active', created_by: 'admin', published_at: '2026-12-19T00:00:00Z',
+      closed_at: null, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
+    }),
+    updateAnnouncement: async () => ({
+      id: 'a1', title: '公告', content: '', image_resource_id: '', level: 'info',
+      pinned: false, status: 'active', created_by: 'admin', published_at: '2026-12-19T00:00:00Z',
+      closed_at: null, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
+    }),
+    closeAnnouncement: async () => ({
+      id: 'a1', title: '公告', content: '', image_resource_id: '', level: 'info',
+      pinned: false, status: 'closed', created_by: 'admin', published_at: '2026-12-19T00:00:00Z',
+      closed_at: '2026-12-19T00:00:00Z', created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
+    }),
+    createBanner: async () => ({
+      id: 'b1', title: '横幅', title_runs: [], notice_type: 'notice', link: '', status: 'active',
+      sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin',
+      created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
+    }),
+    updateBanner: async () => ({
+      id: 'b1', title: '横幅', title_runs: [], notice_type: 'notice', link: '', status: 'active',
+      sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin',
+      created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
+    }),
+    deleteBanner: async () => undefined,
   }
 
   function resource(overrides: Partial<AdminResource>): AdminResource {

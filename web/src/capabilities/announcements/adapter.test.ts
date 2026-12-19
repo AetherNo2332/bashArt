@@ -110,6 +110,97 @@ describe('capabilities/announcements adapter', () => {
     }
   })
 
+  test('公告写链路：创建 POST、更新 PATCH、关闭 POST，body 原样下发并返回 wire DTO', async () => {
+    const announcement = {
+      id: 'a1',
+      title: '公告',
+      content: '正文',
+      image_resource_id: '',
+      level: 'warning',
+      pinned: true,
+      status: 'active',
+      created_by: 'admin',
+      published_at: '2026-12-19T00:00:00Z',
+      closed_at: null,
+      created_at: '2026-12-19T00:00:00Z',
+      updated_at: '2026-12-19T00:00:00Z',
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, announcement))
+    const adapter = makeAdapter(fetchImpl)
+
+    const input = {
+      title: '公告',
+      content: '正文',
+      image_resource_id: '',
+      level: 'warning',
+      pinned: true,
+    }
+    const created = await adapter.createAnnouncement(input)
+    expect(created).toEqual(announcement)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.input).toBe('/admin/announcements')
+    expect(calls[0]?.init.body).toBe(JSON.stringify(input))
+    expect(calls[0]?.init.credentials).toBe('include')
+
+    await adapter.updateAnnouncement('a1', input)
+    expect(calls[1]?.init.method).toBe('PATCH')
+    expect(calls[1]?.input).toBe('/admin/announcements/a1')
+
+    await adapter.closeAnnouncement('a1')
+    expect(calls[2]?.init.method).toBe('POST')
+    expect(calls[2]?.input).toBe('/admin/announcements/a1/close')
+  })
+
+  test('横幅写链路：新建 POST、更新 PUT、删除 DELETE', async () => {
+    const banner = {
+      id: 'b1',
+      title: '横幅',
+      title_runs: [{ text: '横幅', font_size: 0, font_weight: '', font_family: '', color: '' }],
+      notice_type: 'activity',
+      link: 'https://example.com',
+      status: 'active',
+      sort_order: 2,
+      starts_at: null,
+      ends_at: null,
+      created_by: 'admin',
+      created_at: '2026-12-19T00:00:00Z',
+      updated_at: '2026-12-19T00:00:00Z',
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, banner))
+    const adapter = makeAdapter(fetchImpl)
+
+    const input = {
+      title: '横幅',
+      title_runs: [{ text: '横幅', font_size: 0, font_weight: '', font_family: '', color: '' }],
+      notice_type: 'activity',
+      link: 'https://example.com',
+      status: 'active',
+      sort_order: 2,
+      starts_at: null,
+      ends_at: null,
+    }
+    const created = await adapter.createBanner(input)
+    expect(created).toEqual(banner)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.input).toBe('/admin/banner-announcements')
+
+    await adapter.updateBanner('b1', input)
+    expect(calls[1]?.init.method).toBe('PUT')
+    expect(calls[1]?.input).toBe('/admin/banner-announcements/b1')
+
+    await adapter.deleteBanner('b1')
+    expect(calls[2]?.init.method).toBe('DELETE')
+    expect(calls[2]?.input).toBe('/admin/banner-announcements/b1')
+  })
+
+  test('写链路 403 分类为 forbidden，保留 status 与原始 code', async () => {
+    const { fetchImpl } = fakeFetch(() => jsonResponse(403, { code: 'announcements.forbidden', message: 'm' }))
+    const adapter = makeAdapter(fetchImpl)
+    await expect(
+      adapter.createAnnouncement({ title: 't', content: 'c', image_resource_id: '', level: 'info', pinned: false }),
+    ).rejects.toMatchObject({ kind: 'forbidden', status: 403, code: 'announcements.forbidden' })
+  })
+
   test('AbortSignal 透传', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, { items: [], total: 0, page: 1, page_size: 20 }),
