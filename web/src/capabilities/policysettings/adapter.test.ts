@@ -107,6 +107,24 @@ describe('capabilities/policysettings adapter', () => {
     }
   })
 
+  test('welcomeEnabled 读取公开门禁；body 非 true 或请求失败均 fail-closed 返回 false', async () => {
+    const enabledFetch = fakeFetch(() => jsonResponse(200, { welcome_enabled: true }))
+    const enabledAdapter = makeAdapter(enabledFetch.fetchImpl)
+    await expect(enabledAdapter.welcomeEnabled()).resolves.toBe(true)
+    expect(enabledFetch.calls[0]?.input).toBe('/public/welcome')
+
+    const disabledFetch = fakeFetch(() => jsonResponse(200, { welcome_enabled: false }))
+    await expect(makeAdapter(disabledFetch.fetchImpl).welcomeEnabled()).resolves.toBe(false)
+
+    const brokenFetch = fakeFetch(() => {
+      throw new Error('network down')
+    })
+    await expect(makeAdapter(brokenFetch.fetchImpl).welcomeEnabled()).resolves.toBe(false)
+
+    const failedFetch = fakeFetch(() => jsonResponse(503, { code: 'policysettings.unavailable', message: 'm' }))
+    await expect(makeAdapter(failedFetch.fetchImpl).welcomeEnabled()).resolves.toBe(false)
+  })
+
   test('AbortSignal 透传；credentials include；baseUrl 拼接端点', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {

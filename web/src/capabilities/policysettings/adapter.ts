@@ -15,7 +15,7 @@ import type {
   PolicySettingsErrorCode,
   PolicySettingStored,
 } from './contracts'
-import type { PolicySettingsAdminPort } from './ports'
+import type { PolicySettingsAdminPort, PolicySettingsPublicPort } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
 export interface PolicySettingsAdapterDeps {
@@ -23,8 +23,8 @@ export interface PolicySettingsAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器即管理面轴端口；app 可直接注入。 */
-export type PolicySettingsAdapter = PolicySettingsAdminPort
+/** 适配器即管理面轴 + 公开读轴端口；app 可直接注入。 */
+export type PolicySettingsAdapter = PolicySettingsAdminPort & PolicySettingsPublicPort
 
 /** GET 响应 wire（snake_case 键，与后端 `settingBody` 写出的一致）。 */
 interface PolicySettingWire {
@@ -176,6 +176,20 @@ export function createPolicySettingsAdapter(deps: PolicySettingsAdapterDeps): Po
         fetchImpl,
       )
       return { key: body.key, revision: body.revision }
+    },
+
+    async welcomeEnabled(signal) {
+      try {
+        const body = await requestJson<{ welcome_enabled: boolean }>(
+          joinUrl(baseUrl, '/public/welcome'),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+        return body.welcome_enabled === true
+      } catch {
+        // fail-closed：缺行 / 不可用按未启用处理，不默认放行。
+        return false
+      }
     },
   }
 }

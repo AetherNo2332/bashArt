@@ -31,3 +31,9 @@ export interface PolicySettingsAdminPort {
     signal?: AbortSignal,
   ): Promise<PolicySettingStored>
 }
+
+/** 公开匿名读轴：欢迎页门禁（`/public/welcome`）。 */
+export interface PolicySettingsPublicPort {
+  /** 欢迎页是否启用；不可用 / 缺行按未启用（fail-closed）处理。 */
+  welcomeEnabled(signal?: AbortSignal): Promise<boolean>
+}
