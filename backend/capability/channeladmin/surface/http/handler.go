@@ -84,6 +84,47 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body.ID = id
 		item, err := h.admin.UpdateChannel(r.Context(), actor, body)
 		writeResult(w, item, err)
+	case path == "/admin/channel-models/snapshot" && r.Method == http.MethodGet:
+		items, err := h.directory.ChannelModelSnapshot(r.Context(), r.URL.Query().Get("include_disabled") == "true")
+		writeResult(w, items, err)
+	case path == "/admin/channel-health" && r.Method == http.MethodGet:
+		items, err := h.directory.ChannelHealth(r.Context())
+		writeResult(w, items, err)
+	case path == "/admin/channels/reorder" && r.Method == http.MethodPut:
+		var body struct {
+			IDs []string `json:"ids"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		writeResult(w, map[string]string{"status": "reordered"}, h.admin.ReorderChannels(r.Context(), actor, body.IDs))
+	case strings.HasPrefix(path, "/admin/channels/") && strings.HasSuffix(path, "/upstream-fetch") && r.Method == http.MethodPost:
+		id := segment(path, "/admin/channels/", "/upstream-fetch")
+		items, err := h.admin.FetchUpstreamModels(r.Context(), actor, id)
+		writeResult(w, items, err)
+	case strings.HasPrefix(path, "/admin/channels/") && strings.HasSuffix(path, "/upstream-import") && r.Method == http.MethodPost:
+		id := segment(path, "/admin/channels/", "/upstream-import")
+		var body struct {
+			Candidates []api.UpstreamModelCandidate `json:"candidates"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		items, err := h.admin.ImportUpstreamModels(r.Context(), actor, id, body.Candidates)
+		writeResult(w, items, err)
+	case path == "/admin/channel-models/reorder" && r.Method == http.MethodPut:
+		var body struct {
+			ChannelID string   `json:"channel_id"`
+			IDs       []string `json:"ids"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		writeResult(w, map[string]string{"status": "reordered"}, h.admin.ReorderChannelModels(r.Context(), actor, body.ChannelID, body.IDs))
+	case strings.HasPrefix(path, "/admin/channel-models/") && strings.HasSuffix(path, "/probe") && r.Method == http.MethodPost:
+		id := segment(path, "/admin/channel-models/", "/probe")
+		result, err := h.admin.TestChannelModel(r.Context(), actor, id)
+		writeResult(w, result, err)
 	case path == "/admin/channel-models" && r.Method == http.MethodPost:
 		var body api.ChannelModel
 		if !decode(w, r, &body) {
@@ -162,6 +203,8 @@ func writeResultStatus(w http.ResponseWriter, status int, value any, err error) 
 			code = http.StatusConflict
 		case errors.Is(err, api.ErrPriceTierNotFound):
 			code = http.StatusNotFound
+		case errors.Is(err, api.ErrOutboundUnavailable):
+			code = http.StatusServiceUnavailable
 		}
 		writeError(w, code, "channeladmin.error", err.Error())
 		return

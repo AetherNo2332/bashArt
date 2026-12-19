@@ -38,6 +38,12 @@ func (f *fakeDirectory) PriceTiers(context.Context, string, bool) ([]api.PriceTi
 func (f *fakeDirectory) MatchPriceTier(context.Context, string, api.PriceTierSelector) (api.PriceTier, error) {
 	return api.PriceTier{}, nil
 }
+func (f *fakeDirectory) ChannelModelSnapshot(context.Context, bool) ([]api.ChannelModelRow, error) {
+	return nil, nil
+}
+func (f *fakeDirectory) ChannelHealth(context.Context) ([]api.ChannelHealthSnapshot, error) {
+	return nil, nil
+}
 
 type fakeAdmin struct{ createCalls int }
 
@@ -63,6 +69,20 @@ func (f *fakeAdmin) SavePriceTier(context.Context, string, api.PriceTier) (api.P
 	return api.PriceTier{}, nil
 }
 func (f *fakeAdmin) DeletePriceTier(context.Context, string, string) error { return nil }
+func (f *fakeAdmin) ToggleChannelModel(context.Context, string, string, bool) (api.ChannelModel, error) {
+	return api.ChannelModel{}, nil
+}
+func (f *fakeAdmin) ReorderChannels(context.Context, string, []string) error { return nil }
+func (f *fakeAdmin) ReorderChannelModels(context.Context, string, string, []string) error { return nil }
+func (f *fakeAdmin) FetchUpstreamModels(context.Context, string, string) ([]api.UpstreamModelCandidate, error) {
+	return nil, nil
+}
+func (f *fakeAdmin) ImportUpstreamModels(context.Context, string, string, []api.UpstreamModelCandidate) ([]api.ChannelModel, error) {
+	return nil, nil
+}
+func (f *fakeAdmin) TestChannelModel(context.Context, string, string) (api.ProbeResult, error) {
+	return api.ProbeResult{}, nil
+}
 
 func TestServeHTTPRejectsUnauthorizedBeforeAdmin(t *testing.T) {
 	admin := &fakeAdmin{}
@@ -125,6 +145,20 @@ func (a *actorCheckingAdmin) SavePriceTier(context.Context, string, api.PriceTie
 	return api.PriceTier{}, nil
 }
 func (a *actorCheckingAdmin) DeletePriceTier(context.Context, string, string) error { return nil }
+func (a *actorCheckingAdmin) ToggleChannelModel(context.Context, string, string, bool) (api.ChannelModel, error) {
+	return api.ChannelModel{}, nil
+}
+func (a *actorCheckingAdmin) ReorderChannels(context.Context, string, []string) error { return nil }
+func (a *actorCheckingAdmin) ReorderChannelModels(context.Context, string, string, []string) error { return nil }
+func (a *actorCheckingAdmin) FetchUpstreamModels(context.Context, string, string) ([]api.UpstreamModelCandidate, error) {
+	return nil, nil
+}
+func (a *actorCheckingAdmin) ImportUpstreamModels(context.Context, string, string, []api.UpstreamModelCandidate) ([]api.ChannelModel, error) {
+	return nil, nil
+}
+func (a *actorCheckingAdmin) TestChannelModel(context.Context, string, string) (api.ProbeResult, error) {
+	return api.ProbeResult{}, nil
+}
 
 func TestServeHTTPReadDoesNotExposeSecrets(t *testing.T) {
 	dir := &fakeDirectory{channels: []api.Channel{{ID: "c1", Scope: api.ScopeSystem, Name: "Primary", BaseURL: "https://api.example.com"}}}

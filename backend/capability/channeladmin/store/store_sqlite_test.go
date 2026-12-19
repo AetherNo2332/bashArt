@@ -140,6 +140,96 @@ func TestStore_ActivePartialUniqueIndexesAllowRecreateAfterSoftDelete(t *testing
 	}
 }
 
+func TestStore_SnapshotHealthToggleAndReorder(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: false, Name: "Backup", BaseURL: "https://backup.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	m1, err := s.SaveChannelModel(ctx, api.ChannelModel{ID: "m1", ChannelID: "c1", ModelKey: "video-1", Capability: "video", Protocol: "acme.video.v1", Enabled: true, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, err := s.SaveChannelModel(ctx, api.ChannelModel{ID: "m2", ChannelID: "c1", ModelKey: "image-1", Capability: "image", Protocol: "acme.image.v1", Enabled: true, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertCallLog(ctx, api.ApiCallLog{ID: "l1", ChannelID: "c1", Model: "video-1", Status: "ok", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertCallLog(ctx, api.ApiCallLog{ID: "l2", ChannelID: "c1", Model: "image-1", Status: "failed", ErrorSummary: "boom", CreatedAt: now.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot, err := s.ChannelModelSnapshot(ctx, true)
+	if err != nil || len(snapshot) != 2 {
+		t.Fatalf("snapshot = %+v err=%v", snapshot, err)
+	}
+
+	health, err := s.ChannelHealth(ctx, now.Add(-24*time.Hour), now.Add(-7*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var primary, backup *api.ChannelHealthSnapshot
+	for i := range health {
+		switch health[i].ChannelID {
+		case "c1":
+			primary = &health[i]
+		case "c2":
+			backup = &health[i]
+		}
+	}
+	if primary == nil || backup == nil {
+		t.Fatalf("health = %+v", health)
+	}
+	if primary.Calls7d != 2 || primary.Success7d != 1 || primary.Failure7d != 1 || primary.LastFailureAt.IsZero() {
+		t.Fatalf("primary health = %+v", primary)
+	}
+	if backup.Calls7d != 0 || backup.Failure7d != 0 {
+		t.Fatalf("backup health = %+v", backup)
+	}
+	if len(primary.RecentFailures) != 1 || primary.RecentFailures[0].Summary != "boom" {
+		t.Fatalf("recent failures = %+v", primary.RecentFailures)
+	}
+
+	// Disabled models are hidden from the enabled-only snapshot.
+	disabled, err := s.ToggleChannelModelEnabled(ctx, m1.ID, false, now.Add(time.Hour))
+	if err != nil || disabled.Enabled {
+		t.Fatalf("toggle = %+v err=%v", disabled, err)
+	}
+	enabledOnly, err := s.ChannelModelSnapshot(ctx, false)
+	if err != nil || len(enabledOnly) != 1 || enabledOnly[0].ChannelModelID != m2.ID {
+		t.Fatalf("enabled-only snapshot = %+v err=%v", enabledOnly, err)
+	}
+
+	// A reordered id set must match the active model set exactly.
+	if err := s.ReorderChannelModels(ctx, "c1", []string{m2.ID}, now.Add(2*time.Hour)); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("partial model reorder = %v", err)
+	}
+	if err := s.ReorderChannelModels(ctx, "c1", []string{m2.ID, m1.ID}, now.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	models, _ := s.ChannelModels(ctx, "c1", true)
+	if models[0].ID != m2.ID || models[1].ID != m1.ID {
+		t.Fatalf("reordered models = %+v", models)
+	}
+	if err := s.ReorderChannels(ctx, []string{"c2", "c1"}, now.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	channels, _ := s.Channels(ctx, api.ScopeSystem, true)
+	if channels[0].ID != "c2" || channels[1].ID != "c1" {
+		t.Fatalf("reordered channels = %+v", channels)
+	}
+}
+
 func TestStore_PlaceholderRebindAndCallLog(t *testing.T) {
 	s, _ := New(Deps{DB: WrapSQL(openSQLite(t)), Dialect: Postgres})
 	if got := s.rebind("SELECT * FROM x WHERE a=? AND b=?"); got != "SELECT * FROM x WHERE a=$1 AND b=$2" {

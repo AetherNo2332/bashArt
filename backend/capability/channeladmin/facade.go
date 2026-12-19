@@ -14,6 +14,10 @@ type (
 	ChannelWrite       = api.ChannelWrite
 	ChannelCredentials = api.ChannelCredentials
 	ChannelModel       = api.ChannelModel
+	ChannelModelRow    = api.ChannelModelRow
+	ChannelHealthSnapshot = api.ChannelHealthSnapshot
+	UpstreamModelCandidate = api.UpstreamModelCandidate
+	ProbeResult        = api.ProbeResult
 	PriceTier          = api.PriceTier
 	PriceTierSelector  = api.PriceTierSelector
 	ApiCallLog         = api.ApiCallLog
