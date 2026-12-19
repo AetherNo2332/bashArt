@@ -18,6 +18,7 @@ import (
 	"bashart/backend/capability/billing"
 	billingrefund "bashart/backend/capability/billing/refund"
 	"bashart/backend/capability/channeladmin"
+	channeladminapi "bashart/backend/capability/channeladmin/api"
 	"bashart/backend/capability/generation"
 	generationapi "bashart/backend/capability/generation/api"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
@@ -298,14 +299,37 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 		if err != nil {
 			return true, r.fail(ctx, lease, "provider create request is unsupported")
 		}
+		started := time.Now()
 		wire, err := r.provider.ExecuteProtocol(ctx, credentials.BaseURL, createSpec, extraHeaders)
+		elapsed := time.Since(started).Milliseconds()
 		if err != nil {
+			recordCallLog(ctx, r.channels, channeladminapi.ApiCallLog{
+				UserID: lease.UserID, TaskID: lease.TaskID, ChannelID: rule.ChannelID,
+				Capability: plan.Capability, Protocol: plan.Protocol, Model: plan.Model,
+				Operation: "create", Method: createSpec.Method, EndpointPath: createSpec.Path,
+				Status: "failed", HTTPStatus: wire.Status, LatencyMS: elapsed,
+				ErrorSummary: callLogErrorSummary(err),
+			})
 			return true, r.fail(ctx, lease, "provider create request failed")
 		}
 		created, err := parseCreate(ctx, adapter, genRequest, wire.Body)
 		if err != nil {
+			recordCallLog(ctx, r.channels, channeladminapi.ApiCallLog{
+				UserID: lease.UserID, TaskID: lease.TaskID, ChannelID: rule.ChannelID,
+				Capability: plan.Capability, Protocol: plan.Protocol, Model: plan.Model,
+				Operation: "create", Method: createSpec.Method, EndpointPath: createSpec.Path,
+				Status: "failed", HTTPStatus: wire.Status, LatencyMS: elapsed,
+				ErrorSummary: callLogErrorSummary(err),
+			})
 			return true, r.fail(ctx, lease, "provider create response was invalid")
 		}
+		recordCallLog(ctx, r.channels, channeladminapi.ApiCallLog{
+			UserID: lease.UserID, TaskID: lease.TaskID, ChannelID: rule.ChannelID,
+			Capability: plan.Capability, Protocol: plan.Protocol, Model: plan.Model,
+			Operation: "create", Method: createSpec.Method, EndpointPath: createSpec.Path,
+			ProviderRequestID: strings.TrimSpace(created.TaskID),
+			Status: "succeeded", HTTPStatus: wire.Status, LatencyMS: elapsed,
+		})
 		status := strings.ToLower(string(created.Status))
 		switch status {
 		case "failed", "cancelled", "canceled":
@@ -325,7 +349,7 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 			}
 		}
 	}
-	return true, r.poll(ctx, lease, adapter, credentials.BaseURL, plan, genRequest, providerTaskID, extraHeaders, executionTimeout)
+	return true, r.poll(ctx, lease, adapter, credentials.BaseURL, rule.ChannelID, plan, genRequest, providerTaskID, extraHeaders, executionTimeout)
 }
 
 func parseCreate(ctx context.Context, adapter protocolapi.Adapter, request protocolapi.GenerationRequest, body []byte) (protocolapi.CreateResult, error) {
@@ -536,7 +560,7 @@ type pollLoopOutcome struct {
 const maxPollAttempts = 10000
 
 func (r *WorkerRuntime) poll(ctx context.Context, lease taskapi.Lease, adapter protocolapi.Adapter,
-	baseURL string, plan preparedPlan, request protocolapi.GenerationRequest, providerTaskID string,
+	baseURL, channelID string, plan preparedPlan, request protocolapi.GenerationRequest, providerTaskID string,
 	headers map[string]string, timeout time.Duration) error {
 	state := r.startPollState(adapter, plan, providerTaskID, timeout)
 	attempt := func(ctx context.Context) pollAttempt {
@@ -549,7 +573,8 @@ func (r *WorkerRuntime) poll(ctx context.Context, lease taskapi.Lease, adapter p
 			return pollAttempt{err: err}
 		}
 		lease = renewed
-		return r.executePollAttempt(ctx, adapter, baseURL, plan, request, providerTaskID, headers)
+		return r.executePollAttempt(ctx, adapter, baseURL, channelID, lease.UserID, lease.TaskID,
+			plan, request, providerTaskID, headers)
 	}
 	outcome, err := r.runPollLoop(ctx, state, attempt)
 	if err != nil {
@@ -638,15 +663,26 @@ func (r *WorkerRuntime) runPollLoop(ctx context.Context, state generationapi.Pol
 // the adapter request, execute it through the neutral transport, parse the
 // response and classify any failure. It is the testable half of one poll
 // attempt; poll wraps it with lease renewal.
-func (r *WorkerRuntime) executePollAttempt(ctx context.Context, adapter protocolapi.Adapter, baseURL string,
-	plan preparedPlan, request protocolapi.GenerationRequest, providerTaskID string, headers map[string]string) pollAttempt {
+func (r *WorkerRuntime) executePollAttempt(ctx context.Context, adapter protocolapi.Adapter, baseURL, channelID,
+	userID, taskID string, plan preparedPlan, request protocolapi.GenerationRequest, providerTaskID string,
+	headers map[string]string) pollAttempt {
 	pollSpec, err := adapter.BuildPoll(ctx, protocolapi.PollContext{
 		BaseURL: baseURL, Model: plan.Model, Request: request, TaskID: providerTaskID,
 	})
 	if err != nil {
 		return pollAttempt{kind: pollAttemptTerminal, failureReason: "provider poll request is unsupported"}
 	}
+	started := time.Now()
 	wire, execErr := r.provider.ExecuteProtocol(ctx, baseURL, pollSpec, headers)
+	elapsed := time.Since(started).Milliseconds()
+	recordCallLog(ctx, r.channels, channeladminapi.ApiCallLog{
+		UserID: userID, TaskID: taskID, ChannelID: channelID,
+		Capability: plan.Capability, Protocol: plan.Protocol, Model: plan.Model,
+		Operation: "poll", Method: pollSpec.Method, EndpointPath: pollSpec.Path,
+		ProviderRequestID: providerTaskID,
+		Status: callLogStatus(execErr), HTTPStatus: wire.Status, LatencyMS: elapsed,
+		ErrorSummary: callLogErrorSummary(execErr),
+	})
 	if execErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return pollAttempt{err: ctxErr}

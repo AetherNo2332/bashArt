@@ -396,7 +396,7 @@ func TestWorkerPoll_NonVideoDeclarativeUsesStateInterval(t *testing.T) {
 	}
 	started := time.Now()
 	outcome, err := worker.runPollLoop(ctx, state, func(ctx context.Context) pollAttempt {
-		return worker.executePollAttempt(ctx, adapter, "https://api.example.com", plan,
+		return worker.executePollAttempt(ctx, adapter, "https://api.example.com", "c1", "u1", "task-1", plan,
 			protocolapi.GenerationRequest{Model: plan.Model}, "task-42", nil)
 	})
 	if err != nil {
@@ -500,7 +500,7 @@ func TestWorkerPoll_ErrorClassification(t *testing.T) {
 				if tc.advance > 0 {
 					clock.Advance(tc.advance)
 				}
-				return worker.executePollAttempt(ctx, adapter, "https://api.example.com", plan,
+				return worker.executePollAttempt(ctx, adapter, "https://api.example.com", "c1", "u1", "task-1", plan,
 					protocolapi.GenerationRequest{Model: plan.Model}, "task-1", nil)
 			})
 			if err != nil {
@@ -541,7 +541,7 @@ func TestWorkerPoll_RetryableUnavailableThenSuccess(t *testing.T) {
 	plan := preparedPlan{Capability: "image", Model: "mock-image", Protocol: "test.poll"}
 	state := worker.startPollState(adapter, plan, "task-1", 30*time.Second)
 	outcome, err := worker.runPollLoop(ctx, state, func(ctx context.Context) pollAttempt {
-		return worker.executePollAttempt(ctx, adapter, "https://api.example.com", plan,
+		return worker.executePollAttempt(ctx, adapter, "https://api.example.com", "c1", "u1", "task-1", plan,
 			protocolapi.GenerationRequest{Model: plan.Model}, "task-1", nil)
 	})
 	if err != nil {
@@ -573,7 +573,7 @@ func TestWorkerPoll_UnsupportedPollRequestIsTerminal(t *testing.T) {
 	plan := preparedPlan{Capability: "image", Model: "mock-image"}
 	state := worker.startPollState(adapter, plan, "task-1", 30*time.Second)
 	outcome, err := worker.runPollLoop(ctx, state, func(ctx context.Context) pollAttempt {
-		return worker.executePollAttempt(ctx, adapter, "https://api.example.com", plan,
+		return worker.executePollAttempt(ctx, adapter, "https://api.example.com", "c1", "u1", "task-1", plan,
 			protocolapi.GenerationRequest{Model: plan.Model}, "task-1", nil)
 	})
 	if err != nil {
