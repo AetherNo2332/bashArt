@@ -27,6 +27,7 @@ export function Dropdown(props: {
           sideOffset={6}
           className={cn(
             'z-modal min-w-44 bc-quiet rounded-2xl bg-raised p-1 text-ui text-fg',
+            'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 duration-100',
             props.className,
           )}
         >
@@ -62,9 +63,7 @@ export function DropdownItem(props: {
       )}
     >
       <span className="min-w-0 flex-1 truncate">{props.children}</span>
-      {props.shortcut ? (
-        <span className="shrink-0 font-mono text-caption text-faint">{props.shortcut}</span>
-      ) : null}
+      {props.shortcut ? <span className="shrink-0 font-mono text-caption text-faint">{props.shortcut}</span> : null}
     </DropdownPrimitive.Item>
   )
 }

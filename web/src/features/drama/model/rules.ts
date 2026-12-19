@@ -64,6 +64,30 @@ export function episodeStageTones(episode: DramaEpisode): StageTone[] {
   return STAGE_KEYS.map((key) => episode.stages[key])
 }
 
+/** 派生剧集当前活跃阶段键，供侧栏展示真实阶段标签。 */
+export function episodeActiveStage(episode: DramaEpisode): StageKey {
+  for (const tone of ['error', 'review', 'active', 'ready'] as const) {
+    const matched = STAGE_KEYS.find((key) => episode.stages[key] === tone)
+    if (matched) return matched
+  }
+  for (let i = STAGE_KEYS.length - 1; i >= 0; i -= 1) {
+    const key = STAGE_KEYS[i]!
+    if (episode.stages[key] === 'done') return key
+  }
+  return 'script'
+}
+
+/** 从当前单一阶段键派生六段色调（供详情顶栏四段 pips 使用）。 */
+export function tonesForStage(stage: StageKey): StageTone[] {
+  const activeIndex = STAGE_KEYS.indexOf(stage)
+  if (activeIndex < 0) return STAGE_KEYS.map(() => 'idle')
+  return STAGE_KEYS.map((_, index) => {
+    if (index < activeIndex) return 'done'
+    if (index === activeIndex) return stage === 'done' ? 'done' : 'active'
+    return 'idle'
+  })
+}
+
 /** 剧集成片 / 镜头进度。 */
 export function episodeProgress(episode: DramaEpisode): { done: number; total: number } {
   return { done: episode.finalCount, total: episode.totalShots }

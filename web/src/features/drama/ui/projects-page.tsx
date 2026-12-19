@@ -1,4 +1,4 @@
-import { AlertTriangle, LockKeyhole, LoaderCircle, Plus, RefreshCw, Search } from 'lucide-react'
+import { AlertTriangle, ClipboardPaste, LockKeyhole, LoaderCircle, Plus, RefreshCw, Search } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
@@ -28,11 +28,7 @@ export function ProjectsPage({ userScope, projectRead, onNavigate }: ProjectsPag
   const showError = list.error !== null && !showFeatureDisabled && list.projects.length === 0
   const showStale = list.error !== null && list.stale
   const noResults =
-    !showLoading &&
-    !showFeatureDisabled &&
-    !showError &&
-    list.counts.all > 0 &&
-    list.projects.length === 0
+    !showLoading && !showFeatureDisabled && !showError && list.counts.all > 0 && list.projects.length === 0
 
   const statusOptions: SegmentedOption<ProjectFilter['status']>[] = [
     {
@@ -64,32 +60,40 @@ export function ProjectsPage({ userScope, projectRead, onNavigate }: ProjectsPag
   ]
 
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-[1400px] flex-col gap-5 p-6">
+    <div className="mx-auto flex min-h-full w-full max-w-[1280px] flex-col gap-5 px-6 pb-16 pt-12">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2.5">
-            <h1 className="text-page-title font-semibold tracking-[var(--ls-title)] text-fg">
+            <h1 className="text-page-title font-semibold leading-[1.25] tracking-[-0.025em] text-fg">
               {t('drama.list.title')}
             </h1>
             {!list.loading && list.readAvailable ? (
-              <span className="inline-flex h-6 min-w-7 items-center justify-center rounded-md border border-line-subtle bg-surface px-2 text-caption font-medium tabular-nums text-muted">
+              <span className="inline-flex h-[22px] min-w-7 items-center justify-center rounded-full bg-accent-soft px-2.5 text-label font-medium tabular-nums text-muted">
                 {list.counts.all}
               </span>
             ) : null}
           </div>
-          <p className="mt-1.5 text-ui text-muted">{t('drama.list.subtitle')}</p>
-          {!list.readAvailable ? (
-            <p className="mt-1 text-caption text-muted">{t('drama.list.unavailable')}</p>
-          ) : null}
+          <p className="mt-1 text-caption leading-5 text-muted">{t('drama.list.subtitle')}</p>
+          {!list.readAvailable ? <p className="mt-1 text-caption text-muted">{t('drama.list.unavailable')}</p> : null}
         </div>
-        <Button
-          variant="default"
-          disabled={!list.readAvailable || list.featureDisabled}
-          onClick={() => onNavigate?.('/projects/new')}
-        >
-          <Plus />
-          {t('drama.list.action.new')}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            disabled={!list.readAvailable || list.featureDisabled}
+            onClick={() => onNavigate?.('/projects/new')}
+          >
+            <ClipboardPaste />
+            {t('drama.list.action.paste')}
+          </Button>
+          <Button
+            variant="default"
+            disabled={!list.readAvailable || list.featureDisabled}
+            onClick={() => onNavigate?.('/projects/new')}
+          >
+            <Plus />
+            {t('drama.list.action.new')}
+          </Button>
+        </div>
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -100,6 +104,7 @@ export function ProjectsPage({ userScope, projectRead, onNavigate }: ProjectsPag
           />
           <Input
             className="pl-9!"
+            surface="bare"
             placeholder={t('drama.list.searchPlaceholder')}
             aria-label={t('drama.list.searchPlaceholder')}
             value={list.filter.keyword}
@@ -108,6 +113,7 @@ export function ProjectsPage({ userScope, projectRead, onNavigate }: ProjectsPag
         </div>
         <div className="max-w-full overflow-x-auto pb-0.5">
           <Segmented
+            appearance="pill"
             options={statusOptions}
             value={list.filter.status}
             onValueChange={(value) => list.setFilter({ status: value })}
@@ -155,10 +161,7 @@ export function ProjectsPage({ userScope, projectRead, onNavigate }: ProjectsPag
           </span>
           <p className="text-heading font-medium text-fg">{t('drama.list.noResults.title')}</p>
           <p className="text-ui text-muted">{t('drama.list.noResults.hint')}</p>
-          <Button
-            variant="outline"
-            onClick={() => list.setFilter({ status: 'all', keyword: '' })}
-          >
+          <Button variant="outline" onClick={() => list.setFilter({ status: 'all', keyword: '' })}>
             {t('drama.list.noResults.clear')}
           </Button>
         </div>

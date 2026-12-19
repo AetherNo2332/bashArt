@@ -15,6 +15,13 @@ const messages = {
   'app.nav.skills': '技能',
   'app.nav.settings': '设置',
   'app.nav.admin': '后台',
+  'app.nav.group.create': '创作',
+  'app.nav.group.tools': '工具',
+  'app.nav.group.resources': '资源',
+  'app.nav.group.history': '历史',
+  'app.nav.openMenu': '打开导航菜单',
+  'app.nav.imageWorkbench': '图片工作台',
+  'app.nav.videoWorkbench': '视频工作台',
   'app.route.auth': '登录与注册',
   'app.route.welcome': '欢迎页',
   'app.route.shareCanvas': '画布分享',
@@ -24,7 +31,14 @@ const messages = {
   'app.theme.light': '浅色',
   'app.theme.dark': '深色',
   'app.theme.system': '跟随系统',
+  'app.theme.toggle': '切换深浅色外观',
+  'app.theme.modes': '主题模式',
   'app.language.label': '语言',
+  'app.account.label': '账号菜单',
+  'app.account.login': '登录',
+  'app.account.logout': '退出登录',
+  'app.account.loading': '正在读取账号',
+  'app.account.guest': '访客',
   'app.loading.boot': '正在打开创作空间',
   'app.loading.slow': '加载较慢，仍在继续…',
   'app.loading.offline': '网络连接中断，请检查连接。',
@@ -53,6 +67,6 @@ const messages = {
   'app.notFound.title': '页面不存在',
   'app.notFound.body': '该地址没有对应页面。',
   'app.notFound.back': '返回首页',
-} as const
+} as const;
 
-export default messages
+export default messages;

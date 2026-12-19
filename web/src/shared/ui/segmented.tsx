@@ -24,6 +24,8 @@ export interface SegmentedProps<T extends string = string> {
   defaultValue?: T
   onValueChange?: (value: T) => void
   className?: string
+  /** `pill` matches legacy drama status filters (round track, surface selected pill). */
+  appearance?: 'default' | 'pill'
   'aria-label'?: string
   /** React 19 ref 作为普通 prop。 */
   ref?: Ref<HTMLDivElement>
@@ -35,6 +37,7 @@ export function Segmented<T extends string = string>({
   defaultValue,
   onValueChange,
   className,
+  appearance = 'default',
   ref,
   ...rest
 }: SegmentedProps<T>) {
@@ -45,7 +48,13 @@ export function Segmented<T extends string = string>({
     <div
       ref={ref}
       role="group"
-      className={cn('inline-flex h-9 items-center gap-0 rounded-md bg-control-track p-0.5', className)}
+      className={cn(
+        'inline-flex items-center',
+        appearance === 'pill'
+          ? 'h-auto gap-0.5 rounded-full bg-sunken p-1'
+          : 'h-9 gap-0 rounded-md bg-control-track p-0.5',
+        className,
+      )}
       {...rest}
     >
       {options.map((option) => {
@@ -63,9 +72,11 @@ export function Segmented<T extends string = string>({
               onValueChange?.(option.value)
             }}
             className={cn(
-              'inline-flex h-full select-none items-center justify-center whitespace-nowrap rounded-[6px] px-3 text-ui text-muted',
-              'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-control-selected-bg hover:text-control-selected-fg active:bg-control-selected-active',
-              'data-[selected=true]:bg-control-selected-bg data-[selected=true]:text-control-selected-fg data-[selected=true]:hover:bg-control-selected-hover',
+              'inline-flex select-none items-center justify-center whitespace-nowrap text-ui text-muted',
+              'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
+              appearance === 'pill'
+                ? 'h-8 rounded-full px-3 font-medium hover:text-fg data-[selected=true]:bg-surface data-[selected=true]:text-fg data-[selected=true]:shadow-xs data-[selected=true]:ring-1 data-[selected=true]:ring-line'
+                : 'h-full rounded-[6px] px-3 hover:bg-control-selected-bg hover:text-control-selected-fg active:bg-control-selected-active data-[selected=true]:bg-control-selected-bg data-[selected=true]:text-control-selected-fg data-[selected=true]:hover:bg-control-selected-hover',
               'disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted',
             )}
           >

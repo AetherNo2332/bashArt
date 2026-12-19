@@ -11,6 +11,13 @@ const messages = {
   'app.nav.skills': 'Skills',
   'app.nav.settings': 'Settings',
   'app.nav.admin': 'Admin',
+  'app.nav.group.create': 'Create',
+  'app.nav.group.tools': 'Tools',
+  'app.nav.group.resources': 'Resources',
+  'app.nav.group.history': 'History',
+  'app.nav.openMenu': 'Open navigation menu',
+  'app.nav.imageWorkbench': 'Image workbench',
+  'app.nav.videoWorkbench': 'Video workbench',
   'app.route.auth': 'Sign in & sign up',
   'app.route.welcome': 'Welcome',
   'app.route.shareCanvas': 'Shared canvas',
@@ -20,7 +27,14 @@ const messages = {
   'app.theme.light': 'Light',
   'app.theme.dark': 'Dark',
   'app.theme.system': 'System',
+  'app.theme.toggle': 'Toggle light and dark theme',
+  'app.theme.modes': 'Theme mode',
   'app.language.label': 'Language',
+  'app.account.label': 'Account menu',
+  'app.account.login': 'Sign in',
+  'app.account.logout': 'Sign out',
+  'app.account.loading': 'Loading account',
+  'app.account.guest': 'Guest',
   'app.loading.boot': 'Opening your workspace',
   'app.loading.slow': 'Taking longer than usual — still loading…',
   'app.loading.offline': "You're offline. Check your connection.",
@@ -49,6 +63,6 @@ const messages = {
   'app.notFound.title': 'Page not found',
   'app.notFound.body': 'This address has no matching page.',
   'app.notFound.back': 'Back to home',
-} as const
+} as const;
 
-export default messages
+export default messages;

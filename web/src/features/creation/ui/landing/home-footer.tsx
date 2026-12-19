@@ -8,7 +8,7 @@ import { Button } from '@/shared/ui/button'
 export function HomeFooter() {
   const t = useT()
   return (
-    <footer className="flex flex-col items-center gap-3 border-t border-line-subtle px-6 py-6">
+    <footer className="mx-auto flex w-full max-w-[1264px] flex-col items-center gap-3 border-t border-line-subtle px-6 py-8">
       <p className="text-caption text-muted">{t('creation.footer.tagline')}</p>
       <div className="flex items-center gap-2">
         <Button variant="ghost" size="sm" disabled>

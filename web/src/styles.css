@@ -1,6 +1,13 @@
 /* 只扫应用源码：避免 dist/、临时目录、浏览器 profile 被当成模板来源，
    否则构建产物里凭空多出几 kB 无关类名（体积基线会漂）。 */
-@import 'tailwindcss' source('../src');
+@import "tw-animate-css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/noto-sans-sc";
+@import "@fontsource-variable/noto-serif-sc";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+@import "./styles/legacy-visual.css";
+@import "tailwindcss" source("../src");
 
 /* 深色主题由 `html.dark` 决定（唯一开关），不跟随系统 `prefers-color-scheme`：
    `system` 档在 theme-provider 里被解析成具体档位后落到同一个 class 上。 */
@@ -16,13 +23,19 @@
    ============================================================================= */
 
 :root {
-  /* --- 字体（不引 webfont，全部走系统栈，避免首屏额外请求）--- */
+  /* --- 字体（legacy studio 视觉框架自托管字体；本地打包，不请求外部字体服务）--- */
   --font-ui-stack:
-    'Inter Variable', 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
-    ui-sans-serif, system-ui, sans-serif;
+    "Geist Variable", "Noto Sans SC Variable", "Inter Variable", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+  --font-serif-stack:
+    "Noto Serif SC Variable", "Songti SC", SimSun, "Yu Mincho",
+    "Hiragino Mincho ProN", Batang, ui-serif, Georgia, serif;
   --font-mono-stack:
-    'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas,
-    monospace;
+    "JetBrains Mono Variable", "JetBrains Mono", "Inter Variable", ui-monospace,
+    SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* --- 可配置品牌图标资源（唯一品牌源；不在代码中引第三方厂商图标库）--- */
+  --bc-brand-logo: url("/logo.svg");
 
   /* --- 间距：4px 栅格（与 Tailwind 默认 spacing 同源，组件直接用 p-4 / gap-2 等数值）--- */
   --space-0: 0px;
@@ -170,6 +183,7 @@
   --bc-accent-active: #0d0d0f;
   --bc-accent-fg: #ffffff;
   --bc-accent-soft: rgb(17 17 17 / 0.07);
+  --bc-drama-cover-glow: rgb(17 17 17 / 0.09);
   --bc-success: #166534;
   --bc-success-soft: rgb(21 128 61 / 0.12);
   --bc-warning: #92400e;
@@ -187,10 +201,14 @@
   --bc-info-soft: rgb(37 99 235 / 0.12);
   --bc-focus: rgb(17 17 17 / 0.55);
   --bc-shadow-xs: 0 1px 2px rgb(20 20 32 / 0.06);
-  --bc-shadow-sm: 0 1px 2px rgb(20 20 32 / 0.06), 0 2px 8px rgb(20 20 32 / 0.04);
-  --bc-shadow-md: 0 1px 2px rgb(20 20 32 / 0.06), 0 4px 16px rgb(20 20 32 / 0.06);
-  --bc-shadow-lg: 0 1px 3px rgb(20 20 32 / 0.07), 0 8px 24px rgb(20 20 32 / 0.08);
-  --bc-shadow-xl: 0 2px 4px rgb(20 20 32 / 0.07), 0 16px 40px rgb(20 20 32 / 0.1);
+  --bc-shadow-sm:
+    0 1px 2px rgb(20 20 32 / 0.06), 0 2px 8px rgb(20 20 32 / 0.04);
+  --bc-shadow-md:
+    0 1px 2px rgb(20 20 32 / 0.06), 0 4px 16px rgb(20 20 32 / 0.06);
+  --bc-shadow-lg:
+    0 1px 3px rgb(20 20 32 / 0.07), 0 8px 24px rgb(20 20 32 / 0.08);
+  --bc-shadow-xl:
+    0 2px 4px rgb(20 20 32 / 0.07), 0 16px 40px rgb(20 20 32 / 0.1);
 
   /* ===== ②-b 通用控件语义色 · light（W1 复刻老 antd 控件外观）===== */
   /* Switch（老 app-theme.ts:17-31 / globals.css:2914-2942） */
@@ -246,10 +264,12 @@
   --bc-button-tonal-bg: rgb(24 24 27 / 0.05);
   --bc-button-tonal-hover-bg: rgb(24 24 27 / 0.085);
   /* 按钮质感阴影与禁用透明度（老 button-tokens.css:28-29,37,52,57 + primary-buttons.css） */
-  --bc-button-primary-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 1px 2px rgb(16 16 20 / 0.2);
+  --bc-button-primary-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.12), 0 1px 2px rgb(16 16 20 / 0.2);
   --bc-button-primary-active-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
   --bc-button-secondary-shadow: 0 1px 2px rgb(24 24 27 / 0.05);
-  --bc-button-danger-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(127 29 29 / 0.22);
+  --bc-button-danger-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(127 29 29 / 0.22);
   --bc-button-disabled-opacity: 0.42;
 
   /* ===== ③ 画布语义 · light ===== */
@@ -281,11 +301,13 @@
   /* 抓手 / 框选分段开关（老 canvas-aceternity-style.ts:20-22 + canvas-theme.ts:22,40-47,75） */
   --canvas-toolbar-thumb: #ffffff;
   --canvas-toolbar-thumb-fg: #111827;
-  --canvas-toolbar-thumb-shadow: 0 1px 2px rgb(15 23 42 / 0.12), 0 1px 1px rgb(15 23 42 / 0.06);
+  --canvas-toolbar-thumb-shadow:
+    0 1px 2px rgb(15 23 42 / 0.12), 0 1px 1px rgb(15 23 42 / 0.06);
   /* 顶栏视图切换（老 canvas-theme.ts:22,40-47 + globals.css:2249-2322） */
   --canvas-topbar-cluster-fill: rgb(255 255 255 / 0.53);
   --canvas-topbar-cluster-border: rgb(17 24 39 / 0.08);
-  --canvas-topbar-cluster-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 10px 28px rgb(0 0 0 / 0.16);
+  --canvas-topbar-cluster-shadow:
+    0 1px 2px rgb(0 0 0 / 0.08), 0 10px 28px rgb(0 0 0 / 0.16);
   --canvas-view-switch-active-bg: #111827;
   --canvas-view-switch-active-fg: #f0f0f0;
   --canvas-view-switch-active-shadow: 0 1px 2px rgb(0 0 0 / 0.24);
@@ -316,6 +338,7 @@
   --bc-accent-active: #e5e5e5;
   --bc-accent-fg: #131313;
   --bc-accent-soft: rgb(255 255 255 / 0.09);
+  --bc-drama-cover-glow: rgb(255 255 255 / 0.22);
   --bc-success: #34d399;
   --bc-success-soft: rgb(52 211 153 / 0.16);
   --bc-warning: #fbbf24;
@@ -391,10 +414,12 @@
   --bc-button-tonal-bg: rgb(255 255 255 / 0.06);
   --bc-button-tonal-hover-bg: rgb(255 255 255 / 0.1);
   /* 暗色不靠投影，主按钮用底部 1px 内阴影，次要按钮用顶部 1px 内高光（老 button-tokens.css:63-64,73） */
-  --bc-button-primary-shadow: inset 0 -1px 0 rgb(16 16 20 / 0.14), 0 1px 2px rgb(0 0 0 / 0.32);
+  --bc-button-primary-shadow:
+    inset 0 -1px 0 rgb(16 16 20 / 0.14), 0 1px 2px rgb(0 0 0 / 0.32);
   --bc-button-primary-active-shadow: inset 0 1px 1px rgb(16 16 20 / 0.1);
   --bc-button-secondary-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
-  --bc-button-danger-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.32);
+  --bc-button-danger-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.12), 0 1px 2px rgb(0 0 0 / 0.32);
 
   /* ===== ③ 画布语义 · dark ===== */
   --canvas-bg: #000000;
@@ -424,10 +449,12 @@
   --canvas-toolbar-active-fg: #f5f6f8;
   --canvas-toolbar-thumb: #141414;
   --canvas-toolbar-thumb-fg: #f5f6f8;
-  --canvas-toolbar-thumb-shadow: 0 1px 2px rgb(15 23 42 / 0.12), 0 1px 1px rgb(15 23 42 / 0.06);
+  --canvas-toolbar-thumb-shadow:
+    0 1px 2px rgb(15 23 42 / 0.12), 0 1px 1px rgb(15 23 42 / 0.06);
   --canvas-topbar-cluster-fill: rgb(18 18 18 / 0.55);
   --canvas-topbar-cluster-border: rgb(237 237 237 / 0.08);
-  --canvas-topbar-cluster-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 10px 28px rgb(0 0 0 / 0.16);
+  --canvas-topbar-cluster-shadow:
+    0 1px 2px rgb(0 0 0 / 0.08), 0 10px 28px rgb(0 0 0 / 0.16);
   --canvas-view-switch-active-bg: #ededed;
   --canvas-view-switch-active-fg: #000000;
   --canvas-view-switch-active-shadow: 0 1px 2px rgb(0 0 0 / 0.24);
@@ -448,6 +475,7 @@
    这里是 ②③ 的**派生投影**，不是第二份清单：值一律 `var(--bc-*)` / `var(--canvas-*)`。 */
 @theme inline {
   --font-sans: var(--font-ui-stack);
+  --font-serif: var(--font-serif-stack);
   --font-mono: var(--font-mono-stack);
 
   --color-app: var(--bc-bg);
@@ -521,7 +549,9 @@
   --color-button-secondary-active: var(--bc-button-secondary-active);
   --color-button-secondary-fg: var(--bc-button-secondary-fg);
   --color-button-secondary-border: var(--bc-button-secondary-border);
-  --color-button-secondary-border-hover: var(--bc-button-secondary-border-hover);
+  --color-button-secondary-border-hover: var(
+    --bc-button-secondary-border-hover
+  );
   --color-button-ghost-fg: var(--bc-button-ghost-fg);
   --color-button-ghost-hover-fg: var(--bc-button-ghost-hover-fg);
   --color-button-ghost-hover-bg: var(--bc-button-ghost-hover-bg);
@@ -707,7 +737,7 @@ body {
   }
 
   button:not(:disabled),
-  [role='button']:not([aria-disabled='true']) {
+  [role="button"]:not([aria-disabled="true"]) {
     cursor: pointer;
   }
 
@@ -828,7 +858,8 @@ body {
 }
 
 @utility animate-agent-slide-in {
-  animation: agent-chat-slide-in var(--motion-dur-base) var(--motion-ease-out) both;
+  animation: agent-chat-slide-in var(--motion-dur-base) var(--motion-ease-out)
+    both;
 }
 
 @utility animate-agent-panel-in {
@@ -836,11 +867,13 @@ body {
 }
 
 @utility animate-agent-caret {
-  animation: agent-caret-blink calc(var(--motion-dur-base) * 5) steps(1, end) infinite;
+  animation: agent-caret-blink calc(var(--motion-dur-base) * 5) steps(1, end)
+    infinite;
 }
 
 @utility animate-agent-breathe {
-  animation: agent-activity-breathe 1.8s var(--motion-ease-in-out) infinite alternate;
+  animation: agent-activity-breathe 1.8s var(--motion-ease-in-out) infinite
+    alternate;
 }
 
 @utility animate-agent-sheen {
@@ -1059,20 +1092,20 @@ body {
       color var(--motion-dur-fast) var(--motion-ease-out);
   }
 
-  .bc-field:hover:not(:disabled):not([data-disabled='true']) {
+  .bc-field:hover:not(:disabled):not([data-disabled="true"]) {
     border-color: var(--bc-control-border-hover);
   }
 
   .bc-field:focus-visible,
   .bc-field:focus-within,
-  .bc-field[data-state='open'] {
+  .bc-field[data-state="open"] {
     border-color: var(--bc-control-border-focus);
     outline: 1px solid var(--bc-control-border-focus);
     outline-offset: -1px;
   }
 
   .bc-field:disabled,
-  .bc-field[data-disabled='true'] {
+  .bc-field[data-disabled="true"] {
     border-color: var(--bc-line-subtle);
     background-color: var(--bc-control-surface-disabled);
     box-shadow: none;
@@ -1122,7 +1155,7 @@ body {
     background:
       radial-gradient(
         120% 80% at 20% 0%,
-        var(--bc-accent-soft),
+        var(--bc-drama-cover-glow),
         transparent 60%
       ),
       linear-gradient(
@@ -1140,7 +1173,7 @@ body {
       color-mix(in srgb, var(--bc-bg) 46%, transparent),
       transparent
     );
-    content: '';
+    content: "";
     pointer-events: none;
   }
 
@@ -1155,8 +1188,8 @@ body {
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    .bc-popup[data-state='open'],
-    .bc-quiet[data-state='open'] {
+    .bc-popup[data-state="open"],
+    .bc-quiet[data-state="open"] {
       animation: bc-popup-in var(--motion-dur-instant) var(--motion-ease-out);
     }
   }
