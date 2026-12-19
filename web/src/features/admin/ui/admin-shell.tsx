@@ -16,6 +16,7 @@ import { ConfigList } from './config-list'
 import { EmptyState } from './controls/empty-state'
 import { LogsPane } from './panes/logs-pane'
 import { OverviewPane } from './panes/overview-pane'
+import { UsersPane } from './panes/users-pane'
 import { PageFrame } from './page-frame'
 
 /**
@@ -58,6 +59,7 @@ function ConfigBody(props: {
   if (props.config.kind === 'overview') return <OverviewPane config={props.config} data={props.data} />
   if (props.config.kind === 'logs') return <LogsPane config={props.config} data={props.data} ports={props.ports} />
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
+  if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} />
   return <ConfigList config={props.config} data={props.data} ports={props.ports} />
 }
 

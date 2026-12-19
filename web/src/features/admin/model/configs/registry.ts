@@ -219,9 +219,9 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'listUsers',
     columns: [COL_NAME, COL_ROLE, COL_STATUS, COL_GROUP, COL_TIME],
     actions: [
-      { key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true },
-      { key: 'disable', labelKey: 'admin.action.disable', variant: 'danger', disabled: true },
-      { key: 'bulkDisable', labelKey: 'admin.action.bulkDisable', variant: 'ghost', disabled: true },
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: false },
+      { key: 'disable', labelKey: 'admin.action.disable', variant: 'danger', disabled: false },
+      { key: 'bulkDisable', labelKey: 'admin.action.bulkDisable', variant: 'ghost', disabled: false },
     ],
   },
   {
