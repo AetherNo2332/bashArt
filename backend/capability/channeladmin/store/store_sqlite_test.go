@@ -150,3 +150,74 @@ func TestStore_PlaceholderRebindAndCallLog(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStore_CallLogReadAxis(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	seed := []api.ApiCallLog{
+		{ID: "cl1", UserID: "u1", ChannelID: "c1", Model: "model-a", Capability: "image", Operation: "create",
+			Status: "succeeded", HTTPStatus: 200, LatencyMS: 120, CreatedAt: base},
+		{ID: "cl2", UserID: "u1", ChannelID: "c1", Model: "model-b", Capability: "video", Operation: "poll",
+			Status: "failed", HTTPStatus: 500, LatencyMS: 300, ErrorSummary: "upstream 500", CreatedAt: base.Add(time.Hour)},
+		{ID: "cl3", UserID: "u2", ChannelID: "c2", Model: "model-a", Capability: "image", Operation: "agent",
+			Status: "succeeded", HTTPStatus: 200, LatencyMS: 80, CreatedAt: base.Add(2 * time.Hour)},
+	}
+	for _, entry := range seed {
+		if err := s.InsertCallLog(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Default list: newest-first, total counts all rows.
+	items, total, err := s.CallLogs(ctx, api.CallLogFilter{Page: 1, PageSize: 20})
+	if err != nil || total != 3 || len(items) != 3 {
+		t.Fatalf("list = %d items total=%d err=%v", len(items), total, err)
+	}
+	if items[0].ID != "cl3" {
+		t.Fatalf("newest-first order = %q", items[0].ID)
+	}
+
+	// Equality filters narrow the set.
+	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Status: "succeeded", Page: 1, PageSize: 20})
+	if err != nil || total != 2 || len(items) != 2 {
+		t.Fatalf("status filter = %d total=%d err=%v", len(items), total, err)
+	}
+	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Model: "model-a", Page: 1, PageSize: 20})
+	if err != nil || total != 2 {
+		t.Fatalf("model filter total=%d err=%v", total, err)
+	}
+	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Keyword: "500", Page: 1, PageSize: 20})
+	if err != nil || total != 1 || items[0].ID != "cl2" {
+		t.Fatalf("keyword filter = %+v total=%d err=%v", items, total, err)
+	}
+
+	// Detail by id; missing id surfaces ErrNotFound.
+	detail, err := s.CallLogByID(ctx, "cl2")
+	if err != nil || detail.Operation != "poll" || detail.ErrorSummary != "upstream 500" {
+		t.Fatalf("detail = %+v err=%v", detail, err)
+	}
+	if _, err := s.CallLogByID(ctx, "missing"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("missing detail = %v", err)
+	}
+
+	// Stats aggregate the filtered set.
+	stats, err := s.CallLogStats(ctx, api.CallLogFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Total != 3 || stats.Succeeded != 2 || stats.Failed != 1 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	if stats.AvgLatencyMS == 0 {
+		t.Fatalf("avg latency not aggregated: %+v", stats)
+	}
+	statsSucceeded, err := s.CallLogStats(ctx, api.CallLogFilter{Status: "succeeded"})
+	if err != nil || statsSucceeded.Total != 2 || statsSucceeded.Failed != 0 {
+		t.Fatalf("filtered stats = %+v err=%v", statsSucceeded, err)
+	}
+}
