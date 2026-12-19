@@ -14,6 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"bashart/backend/capability/mail/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -31,7 +32,11 @@ func openMailStore(t *testing.T) (*S, *sql.DB) {
 	if err := migrations.Apply(ctx, db); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb open: %v", err)
+	}
+	s, err := New(Deps{DB: handle})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
@@ -199,5 +204,16 @@ func TestSQLite_LogsListFiltersPaginatesAndStatsCounts(t *testing.T) {
 	}
 	if stats["sent"] != 2 || stats["failed"] != 1 {
 		t.Fatalf("stats = %v", stats)
+	}
+
+	// The trailing `%` in the keyword is escaped and matches literally; an
+	// unescaped wildcard would match every "code" subject.
+	if err := s.LogDelivery(ctx, api.EmailLog{ID: "log-4", ToAddress: "dave@example.com",
+		Subject: "code% special", Status: "sent", CreatedAt: sqliteNow.Add(-4 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	escaped, total, err := s.ListLogs(ctx, api.EmailLogQuery{Keyword: "code%", Page: 1, PageSize: 10})
+	if err != nil || total != 1 || escaped[0].ID != "log-4" {
+		t.Fatalf("escaped wildcard keyword = %+v total=%d err=%v", escaped, total, err)
 	}
 }

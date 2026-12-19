@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/channeladmin/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
@@ -28,13 +29,23 @@ func openSQLite(t *testing.T) *sql.DB {
 	return db
 }
 
+func newStore(t *testing.T, db *sql.DB) *S {
+	t.Helper()
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb open: %v", err)
+	}
+	s, err := New(Deps{DB: handle})
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	return s
+}
+
 func TestStore_ChannelCRUDAndSecretIsolation(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newStore(t, db)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	created, err := s.CreateChannel(ctx, api.ChannelWrite{
 		ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com",
@@ -87,7 +98,7 @@ func TestStore_ChannelCRUDAndSecretIsolation(t *testing.T) {
 func TestStore_ActivePartialUniqueIndexesAllowRecreateAfterSoftDelete(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)
-	s, _ := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
+	s := newStore(t, db)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "P", BaseURL: "https://api.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
@@ -143,10 +154,7 @@ func TestStore_ActivePartialUniqueIndexesAllowRecreateAfterSoftDelete(t *testing
 func TestStore_SnapshotHealthToggleAndReorder(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newStore(t, db)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
@@ -230,11 +238,8 @@ func TestStore_SnapshotHealthToggleAndReorder(t *testing.T) {
 	}
 }
 
-func TestStore_PlaceholderRebindAndCallLog(t *testing.T) {
-	s, _ := New(Deps{DB: WrapSQL(openSQLite(t)), Dialect: Postgres})
-	if got := s.rebind("SELECT * FROM x WHERE a=? AND b=?"); got != "SELECT * FROM x WHERE a=$1 AND b=$2" {
-		t.Fatalf("rebind = %q", got)
-	}
+func TestStore_CallLogInsert(t *testing.T) {
+	s := newStore(t, openSQLite(t))
 	ctx := context.Background()
 	if err := s.InsertCallLog(ctx, api.ApiCallLog{ID: "l1", Status: "ok", CreatedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
@@ -244,10 +249,7 @@ func TestStore_PlaceholderRebindAndCallLog(t *testing.T) {
 func TestStore_CallLogReadAxis(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newStore(t, db)
 	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	seed := []api.ApiCallLog{
 		{ID: "cl1", UserID: "u1", ChannelID: "c1", Model: "model-a", Capability: "image", Operation: "create",
@@ -309,5 +311,17 @@ func TestStore_CallLogReadAxis(t *testing.T) {
 	statsSucceeded, err := s.CallLogStats(ctx, api.CallLogFilter{Status: "succeeded"})
 	if err != nil || statsSucceeded.Total != 2 || statsSucceeded.Failed != 0 {
 		t.Fatalf("filtered stats = %+v err=%v", statsSucceeded, err)
+	}
+
+	// LIKE wildcards in the keyword are escaped and match literally rather than
+	// acting as wildcards; an unescaped `%` here would match every row.
+	if err := s.InsertCallLog(ctx, api.ApiCallLog{ID: "cl4", UserID: "u1", ChannelID: "c1",
+		Model: "model_x%", Status: "succeeded", HTTPStatus: 200, LatencyMS: 90,
+		CreatedAt: base.Add(3 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Keyword: "model_x%", Page: 1, PageSize: 20})
+	if err != nil || total != 1 || items[0].ID != "cl4" {
+		t.Fatalf("escaped wildcard keyword = %+v total=%d err=%v", items, total, err)
 	}
 }

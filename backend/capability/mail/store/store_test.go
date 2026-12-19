@@ -68,25 +68,18 @@ func (f *fakeDB) Atomic(_ context.Context, fn func(tx.Tx) error) error { return 
 
 var now = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 
-func TestNew_ValidatesPortAndDialect(t *testing.T) {
+func TestNew_ValidatesPort(t *testing.T) {
 	if _, err := New(Deps{}); !errors.Is(err, ErrMissingDB) {
 		t.Fatalf("nil DB accepted: %v", err)
 	}
-	if _, err := New(Deps{DB: &fakeDB{}, Dialect: "oracle"}); err == nil {
-		t.Fatal("unknown dialect accepted")
-	}
-	s, err := New(Deps{DB: &fakeDB{}})
-	if err != nil || s.dialect != Postgres {
-		t.Fatalf("default dialect = %v, %v", s.dialect, err)
-	}
-	if WrapSQL(nil) == nil {
-		t.Fatal("WrapSQL returned nil")
+	if _, err := New(Deps{DB: &fakeDB{}}); err != nil {
+		t.Fatalf("valid DB rejected: %v", err)
 	}
 }
 
-func TestLogDelivery_WritesAllColumnsWithReboundPlaceholders(t *testing.T) {
+func TestLogDelivery_WritesAllColumns(t *testing.T) {
 	db := &fakeDB{}
-	s, err := New(Deps{DB: db, Dialect: Postgres})
+	s, err := New(Deps{DB: db})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,11 +95,8 @@ func TestLogDelivery_WritesAllColumnsWithReboundPlaceholders(t *testing.T) {
 		t.Fatalf("execs = %d, want 1", len(db.execs))
 	}
 	if !strings.Contains(db.execs[0], "INSERT INTO email_logs") ||
-		!strings.Contains(db.execs[0], "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)") {
+		!strings.Contains(db.execs[0], "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)") {
 		t.Fatalf("statement = %s", db.execs[0])
-	}
-	if strings.Contains(db.execs[0], "?") {
-		t.Fatalf("postgres statement kept ? placeholders: %s", db.execs[0])
 	}
 	args := db.execArgs[0]
 	if len(args) != 13 {
@@ -118,23 +108,9 @@ func TestLogDelivery_WritesAllColumnsWithReboundPlaceholders(t *testing.T) {
 	}
 }
 
-func TestLogDelivery_SQLiteKeepsQuestionMarks(t *testing.T) {
-	db := &fakeDB{}
-	s, err := New(Deps{DB: db, Dialect: SQLite})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.LogDelivery(context.Background(), api.EmailLog{ID: "log-1", Status: "sent", CreatedAt: now}); err != nil {
-		t.Fatalf("log delivery: %v", err)
-	}
-	if !strings.Contains(db.execs[0], "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)") {
-		t.Fatalf("sqlite statement = %s", db.execs[0])
-	}
-}
-
 func TestPurgeLogs_UsesTheFixedWidthCutoffAndReturnsTheCount(t *testing.T) {
 	db := &fakeDB{affected: 7}
-	s, err := New(Deps{DB: db, Dialect: Postgres})
+	s, err := New(Deps{DB: db})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,22 +121,19 @@ func TestPurgeLogs_UsesTheFixedWidthCutoffAndReturnsTheCount(t *testing.T) {
 	if db.execArgs[0][0] != "2026-12-14T12:00:00.000Z" {
 		t.Fatalf("cutoff arg = %v", db.execArgs[0][0])
 	}
-	if !strings.Contains(db.execs[0], "DELETE FROM email_logs WHERE created_at < $1") {
+	if !strings.Contains(db.execs[0], "DELETE FROM email_logs WHERE created_at < ?") {
 		t.Fatalf("purge statement = %s", db.execs[0])
 	}
 }
 
-func TestPurgeLogs_SQLiteKeepsQuestionMark(t *testing.T) {
+func TestPurgeLogs_NormalisesCutoffToUTC(t *testing.T) {
 	db := &fakeDB{}
-	s, err := New(Deps{DB: db, Dialect: SQLite})
+	s, err := New(Deps{DB: db})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.PurgeLogs(context.Background(), now.In(time.FixedZone("UTC+8", 8*3600))); err != nil {
 		t.Fatalf("purge: %v", err)
-	}
-	if db.execs[0] != "DELETE FROM email_logs WHERE created_at < ?" {
-		t.Fatalf("sqlite purge statement = %s", db.execs[0])
 	}
 	if db.execArgs[0][0] != "2026-12-14T12:00:00.000Z" {
 		t.Fatalf("cutoff arg = %v (must be normalised to UTC)", db.execArgs[0][0])
@@ -169,7 +142,7 @@ func TestPurgeLogs_SQLiteKeepsQuestionMark(t *testing.T) {
 
 func TestPurgeLogs_PropagatesStoreFailure(t *testing.T) {
 	db := &fakeDB{execErr: errors.New("db down")}
-	s, err := New(Deps{DB: db, Dialect: Postgres})
+	s, err := New(Deps{DB: db})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,24 +6,13 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"time"
 
 	"bashart/backend/capability/mail/api"
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
-)
-
-// Dialect selects SQL placeholder and literal rules. It is the shared pure
-// foundation/sqltext vocabulary, aliased here so this store's Deps surface keeps
-// its package-local name.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
 )
 
 // Rows is the neutral row cursor (satisfied by *sql.Rows).
@@ -31,33 +20,24 @@ type Rows = tx.Rows
 
 // Deps is the store's complete dependency statement.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
+	DB tx.DB
 }
 
 // S is the mail store.
 type S struct {
-	db      tx.DB
-	dialect Dialect
+	db tx.DB
 }
 
-// ErrMissingDB is returned when the store is built without a database port or
-// with an unknown dialect.
+// ErrMissingDB is returned when the store is built without a database port.
 var ErrMissingDB = errors.New("mail/store: Deps.DB is required")
 
-// New validates the port and freezes the dialect.
+// New validates the port. The dialect is frozen by sqldb.Open on the injected
+// handle; the store no longer carries or validates a dialect itself.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, ErrMissingDB
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, ErrMissingDB
-	}
-	return &S{db: deps.DB, dialect: dialect}, nil
+	return &S{db: deps.DB}, nil
 }
 
 // configRowID is the fixed primary key of the single mail_config row.
@@ -65,7 +45,7 @@ const configRowID = "single"
 
 // LogDelivery appends one delivery-log row.
 func (s *S) LogDelivery(ctx context.Context, entry api.EmailLog) error {
-	_, err := s.db.Exec(ctx, sqltext.Rebind(insertSQL, string(s.dialect)),
+	_, err := s.db.Exec(ctx, insertSQL,
 		entry.ID, entry.UserID, entry.ToAddress, entry.Template, entry.Subject,
 		entry.Status, entry.Error, entry.Purpose, entry.Stage, entry.Reason,
 		entry.DurationMS, entry.SMTPHost, timestamp(entry.CreatedAt))
@@ -74,13 +54,13 @@ func (s *S) LogDelivery(ctx context.Context, entry api.EmailLog) error {
 
 // PurgeLogs deletes delivery-log rows older than before and returns the count.
 func (s *S) PurgeLogs(ctx context.Context, before time.Time) (int64, error) {
-	return s.db.Exec(ctx, sqltext.Rebind(purgeSQL, string(s.dialect)), timestamp(before))
+	return s.db.Exec(ctx, purgeSQL, timestamp(before))
 }
 
 // GetConfig reads the persisted admin mail transport config. ok=false means no
 // row has been saved yet: an absence is data, not a failure.
 func (s *S) GetConfig(ctx context.Context) (api.ConfigRow, bool, error) {
-	rows, err := s.db.Query(ctx, sqltext.Rebind(getConfigSQL, string(s.dialect)), configRowID)
+	rows, err := s.db.Query(ctx, getConfigSQL, configRowID)
 	if err != nil {
 		return api.ConfigRow{}, false, err
 	}
@@ -121,7 +101,7 @@ func (s *S) GetConfig(ctx context.Context) (api.ConfigRow, bool, error) {
 
 // SaveConfig upserts the single admin config row.
 func (s *S) SaveConfig(ctx context.Context, row api.ConfigRow) error {
-	_, err := s.db.Exec(ctx, sqltext.Rebind(upsertConfigSQL, string(s.dialect)),
+	_, err := s.db.Exec(ctx, upsertConfigSQL,
 		configRowID, boolInt(row.Enabled), row.Host, row.Port, row.Username, row.Password,
 		row.Encryption, row.FromEmail, row.FromName, row.UpdatedBy,
 		timestamp(row.CreatedAt), timestamp(row.UpdatedAt))
@@ -138,7 +118,7 @@ func (s *S) ListLogs(ctx context.Context, query api.EmailLogQuery) ([]api.EmailL
 		whereClause = "WHERE " + strings.Join(where, " AND ")
 	}
 
-	countRows, err := s.db.Query(ctx, sqltext.Rebind(countLogsSQL, string(s.dialect))+whereClause, args...)
+	countRows, err := s.db.Query(ctx, countLogsSQL+whereClause, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -157,7 +137,7 @@ func (s *S) ListLogs(ctx context.Context, query api.EmailLogQuery) ([]api.EmailL
 
 	offset := (page - 1) * pageSize
 	listArgs := append(append([]any{}, args...), pageSize, offset)
-	listRows, err := s.db.Query(ctx, sqltext.Rebind(listLogsSQL, string(s.dialect))+whereClause+listOrder, listArgs...)
+	listRows, err := s.db.Query(ctx, listLogsSQL+whereClause+listOrder, listArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -179,7 +159,7 @@ func (s *S) ListLogs(ctx context.Context, query api.EmailLogQuery) ([]api.EmailL
 
 // LogStats counts rows grouped by status within the since window.
 func (s *S) LogStats(ctx context.Context, since time.Time) (map[string]int64, error) {
-	rows, err := s.db.Query(ctx, sqltext.Rebind(statsSQL, string(s.dialect)), timestamp(since))
+	rows, err := s.db.Query(ctx, statsSQL, timestamp(since))
 	if err != nil {
 		return nil, err
 	}
@@ -198,8 +178,8 @@ func (s *S) LogStats(ctx context.Context, since time.Time) (map[string]int64, er
 
 func logWhere(query api.EmailLogQuery) (where []string, args []any) {
 	if keyword := strings.TrimSpace(query.Keyword); keyword != "" {
-		like := "%" + keyword + "%"
-		where = append(where, "(to_address LIKE ? OR subject LIKE ? OR user_id LIKE ?)")
+		like := "%" + sqldb.EscapeLike(keyword) + "%"
+		where = append(where, `(to_address LIKE ? ESCAPE '\' OR subject LIKE ? ESCAPE '\' OR user_id LIKE ? ESCAPE '\')`)
 		args = append(args, like, like, like)
 	}
 	if query.Purpose != "" {
@@ -234,6 +214,10 @@ func clampPage(page, pageSize int) (int, int) {
 	return page, pageSize
 }
 
+// boolInt encodes a boolean for the INTEGER-affinity enabled column. The DDL
+// declares INTEGER rather than BOOLEAN, so the bound value stays a 1/0 integer
+// on both dialects (a native bool would not bind into a PostgreSQL INTEGER
+// column); this local encoder preserves that on-disk invariant.
 func boolInt(value bool) int64 {
 	if value {
 		return 1
@@ -295,7 +279,10 @@ const (
 
 // timestampLayout is fixed width (UTC, millisecond precision) so lexicographic
 // order equals chronological order and the created_at cutoff comparison in SQL
-// is exact.
+// is exact. The write formatter is retained locally because this fixed-width
+// millisecond layout is the on-disk invariant the cutoff comparison and
+// ordering depend on; reads go through the shared sqldb.ParseTimeText codec,
+// which already accepts this fixed-width three-digit variant.
 const timestampLayout = "2006-01-02T15:04:05.000Z"
 
 func timestamp(t time.Time) string {
@@ -306,68 +293,5 @@ func timestamp(t time.Time) string {
 }
 
 func parseTimestamp(value string) (time.Time, error) {
-	if value == "" {
-		return time.Time{}, nil
-	}
-	parsed, err := time.Parse("2006-01-02T15:04:05.000Z", value)
-	if err != nil {
-		parsed, err = time.Parse(time.RFC3339Nano, value)
-	}
-	return parsed, err
+	return sqldb.ParseTimeText(value)
 }
-
-// sqlDB adapts *sql.DB to the neutral store port. It is local by design:
-// foundation may not import database/sql, so each store owns this small
-// adapter (see backend/ARCHITECTURE.md). Drivers are registered by cmd/, never here.
-type sqlDB struct{ conn *sql.DB }
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-// Atomic runs fn inside one transaction: commit only when fn returns nil,
-// rollback otherwise. Mail's own writes are single statements, but the port
-// shape is the shared tx.DB so every capability store speaks one transaction
-// vocabulary.
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-// sqlTx is the transactional handle satisfied by *sql.Tx.
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
-}
-
-var (
-	_ tx.Tx = (*sqlTx)(nil)
-	_ tx.DB = (*sqlDB)(nil)
-)

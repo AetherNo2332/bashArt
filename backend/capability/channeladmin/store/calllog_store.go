@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"bashart/backend/capability/channeladmin/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 )
 
@@ -59,18 +60,11 @@ func buildCallLogFilter(in api.CallLogFilter) callLogFilter {
 		f.add("created_at <= ?", ts(in.To))
 	}
 	if keyword := strings.TrimSpace(in.Keyword); keyword != "" {
-		like := "%" + escapeLike(keyword) + "%"
-		f.where = append(f.where, `(user_id LIKE ? OR channel_id LIKE ? OR model LIKE ? OR request_id LIKE ? OR task_id LIKE ? OR provider_request_id LIKE ? OR endpoint_path LIKE ? OR error_summary LIKE ?)`)
+		like := "%" + sqldb.EscapeLike(keyword) + "%"
+		f.where = append(f.where, `(user_id LIKE ? ESCAPE '\' OR channel_id LIKE ? ESCAPE '\' OR model LIKE ? ESCAPE '\' OR request_id LIKE ? ESCAPE '\' OR task_id LIKE ? ESCAPE '\' OR provider_request_id LIKE ? ESCAPE '\' OR endpoint_path LIKE ? ESCAPE '\' OR error_summary LIKE ? ESCAPE '\')`)
 		f.args = append(f.args, like, like, like, like, like, like, like, like)
 	}
 	return f
-}
-
-// escapeLike escapes the LIKE wildcards and the escape backslash so a keyword
-// with `%` or `_` matches literally rather than acting as a wildcard.
-func escapeLike(keyword string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return replacer.Replace(keyword)
 }
 
 func (f callLogFilter) clause() string {
@@ -96,9 +90,8 @@ func (s *S) CallLogs(ctx context.Context, filter api.CallLogFilter) ([]api.ApiCa
 	}
 
 	statement := callLogSelect + f.clause() + ` ORDER BY created_at DESC, id DESC`
-	statement = s.rebind(statement)
 	offset := (page - 1) * pageSize
-	rows, err := s.db.Query(ctx, statement, append(f.args, pageSize, offset)...)
+	rows, err := s.query(ctx, statement, append(f.args, pageSize, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}

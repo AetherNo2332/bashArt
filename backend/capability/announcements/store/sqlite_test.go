@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/announcements/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	_ "modernc.org/sqlite"
 )
@@ -25,7 +26,11 @@ func openSQLite(t *testing.T) (*S, *sql.DB) {
 	if err := migrations.Apply(context.Background(), sqlDB); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(sqlDB), Dialect: SQLite})
+	handle, err := sqldb.Open(sqlDB, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb open: %v", err)
+	}
+	s, err := New(Deps{DB: handle})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
@@ -70,6 +75,23 @@ func TestSQLite_AnnouncementRoundTrip(t *testing.T) {
 	page, total, err := s.Page(ctx, api.AdminAnnouncementQuery{Page: 1, PageSize: 10})
 	if err != nil || total != 2 || len(page) != 2 {
 		t.Fatalf("page = %d rows, total %d, err %v", len(page), total, err)
+	}
+
+	// LIKE wildcards in the keyword are escaped and match literally rather than
+	// acting as wildcards; an unescaped `%` here would match every row.
+	if _, err := s.Create(ctx, api.Announcement{
+		ID: "ann-3", Title: "100% off _special_", Content: "x", Level: api.LevelInfo,
+		Status: api.StatusActive, CreatedBy: "admin-1",
+		PublishedAt: now, CreatedAt: now, UpdatedAt: now,
+	}, nil); err != nil {
+		t.Fatalf("create special: %v", err)
+	}
+	escaped, total, err := s.Page(ctx, api.AdminAnnouncementQuery{Keyword: "100% off", Page: 1, PageSize: 10})
+	if err != nil || total != 1 || escaped[0].ID != "ann-3" {
+		t.Fatalf("escaped keyword = %+v total=%d err=%v", escaped, total, err)
+	}
+	if _, err := s.Close(ctx, "ann-3", now, nil); err != nil {
+		t.Fatalf("close special: %v", err)
 	}
 
 	if err := s.MarkRead(ctx, "user-1", []string{"ann-1"}, now); err != nil {
@@ -168,6 +190,23 @@ func TestSQLite_BannerRoundTrip(t *testing.T) {
 	page, total, err := s.PageBanners(ctx, api.AdminBannerQuery{Page: 1, PageSize: 10})
 	if err != nil || total != 2 || len(page) != 2 {
 		t.Fatalf("banner page = %d rows, total %d, err %v", len(page), total, err)
+	}
+
+	// LIKE wildcards in the keyword are escaped and match literally rather than
+	// acting as wildcards.
+	if _, err := s.CreateBanner(ctx, api.BannerAnnouncement{
+		ID: "ban-3", Title: "100% off _banner_", NoticeType: api.NoticeNotice,
+		Status: api.BannerActive, SortOrder: 3, CreatedBy: "admin-1",
+		CreatedAt: now, UpdatedAt: now,
+	}, nil); err != nil {
+		t.Fatalf("create special banner: %v", err)
+	}
+	escaped, total, err := s.PageBanners(ctx, api.AdminBannerQuery{Keyword: "100% off", Page: 1, PageSize: 10})
+	if err != nil || total != 1 || escaped[0].ID != "ban-3" {
+		t.Fatalf("escaped banner keyword = %+v total=%d err=%v", escaped, total, err)
+	}
+	if err := s.DeleteBanner(ctx, "ban-3", nil); err != nil {
+		t.Fatalf("delete special banner: %v", err)
 	}
 
 	if err := s.DeleteBanner(ctx, inactive.ID, nil); err != nil {

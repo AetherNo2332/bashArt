@@ -6,80 +6,57 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"bashart/backend/capability/channeladmin/api"
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
-)
-
-// Dialect selects placeholder numbering. It is the shared pure
-// foundation/sqltext vocabulary, aliased here so this store's Deps surface keeps
-// its package-local name.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
 )
 
 // Deps is the store dependency statement.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
+	DB tx.DB
 }
 
 // S is the SQL adapter.
 type S struct {
-	db      tx.DB
-	dialect Dialect
+	db tx.DB
 }
 
-// New validates and freezes the adapter.
+// New validates the port. The dialect is frozen by sqldb.Open on the injected
+// handle; the store no longer carries or validates a dialect itself.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, errors.New("channeladmin/store: Deps.DB is required")
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, fmt.Errorf("channeladmin/store: unsupported dialect %q", dialect)
-	}
-	return &S{db: deps.DB, dialect: dialect}, nil
-}
-
-func (s *S) rebind(statement string) string {
-	return sqltext.Rebind(statement, string(s.dialect))
+	return &S{db: deps.DB}, nil
 }
 
 func (s *S) exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	return s.db.Exec(ctx, s.rebind(statement), args...)
+	return s.db.Exec(ctx, statement, args...)
 }
 
 func (s *S) query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.db.Query(ctx, s.rebind(statement), args...)
+	return s.db.Query(ctx, statement, args...)
+}
+
+// boolArg binds a boolean for the BOOLEAN columns: PG receives a native bool,
+// SQLite keeps its 0/1 affinity.
+func (s *S) boolArg(v bool) any {
+	return sqldb.BoolArg(v, sqldb.DialectOf(s.db))
 }
 
 func ts(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339Nano)
+	return sqldb.TimeText(t)
 }
 
 func parseTS(raw string) time.Time {
-	if raw == "" {
-		return time.Time{}
-	}
-	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	parsed, err := sqldb.ParseTimeText(raw)
 	if err != nil {
 		return time.Time{}
 	}
-	return parsed.UTC()
+	return parsed
 }
 
 func parseNullTS(raw sql.NullString) time.Time {
@@ -155,7 +132,7 @@ func (s *S) UpdateChannel(ctx context.Context, ch api.ChannelWrite) (api.Channel
 func (s *S) DeleteChannel(ctx context.Context, id string, now time.Time) error {
 	stamp := ts(now)
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		modelIDs, err := txn.Query(ctx, s.rebind(`SELECT id FROM channel_models WHERE channel_id=? AND deleted_at IS NULL`), id)
+		modelIDs, err := txn.Query(ctx, `SELECT id FROM channel_models WHERE channel_id=? AND deleted_at IS NULL`, id)
 		if err != nil {
 			return err
 		}
@@ -172,14 +149,14 @@ func (s *S) DeleteChannel(ctx context.Context, id string, now time.Time) error {
 			return err
 		}
 		for _, modelID := range ids {
-			if _, err := txn.Exec(ctx, s.rebind(`UPDATE channel_model_price_tiers SET deleted_at=?, updated_at=? WHERE channel_model_id=? AND deleted_at IS NULL`), stamp, stamp, modelID); err != nil {
+			if _, err := txn.Exec(ctx, `UPDATE channel_model_price_tiers SET deleted_at=?, updated_at=? WHERE channel_model_id=? AND deleted_at IS NULL`, stamp, stamp, modelID); err != nil {
 				return err
 			}
 		}
-		if _, err := txn.Exec(ctx, s.rebind(`UPDATE channel_models SET deleted_at=?, updated_at=? WHERE channel_id=? AND deleted_at IS NULL`), stamp, stamp, id); err != nil {
+		if _, err := txn.Exec(ctx, `UPDATE channel_models SET deleted_at=?, updated_at=? WHERE channel_id=? AND deleted_at IS NULL`, stamp, stamp, id); err != nil {
 			return err
 		}
-		affected, err := txn.Exec(ctx, s.rebind(`UPDATE model_channels SET deleted_at=?, updated_at=? WHERE id=? AND deleted_at IS NULL`), stamp, stamp, id)
+		affected, err := txn.Exec(ctx, `UPDATE model_channels SET deleted_at=?, updated_at=? WHERE id=? AND deleted_at IS NULL`, stamp, stamp, id)
 		if err != nil {
 			return err
 		}
@@ -219,7 +196,7 @@ func (s *S) Channels(ctx context.Context, scope string, includeDisabled bool) ([
 	statement += ` ORDER BY sort_order, id`
 	args := []any{scope}
 	if !includeDisabled {
-		args = append(args, true)
+		args = append(args, s.boolArg(true))
 	}
 	rows, err := s.query(ctx, statement, args...)
 	if err != nil {
@@ -233,11 +210,17 @@ func scanChannels(rows tx.Rows) ([]api.Channel, error) {
 	var out []api.Channel
 	for rows.Next() {
 		var (
-			c            api.Channel
-			created, upd string
+			c          api.Channel
+			created    string
+			upd        string
+			enabledRaw any
+			err        error
 		)
-		if err := rows.Scan(&c.ID, &c.UserID, &c.Scope, &c.Enabled, &c.Name, &c.SortOrder, &c.BaseURL, &c.APIFormat,
+		if err := rows.Scan(&c.ID, &c.UserID, &c.Scope, &enabledRaw, &c.Name, &c.SortOrder, &c.BaseURL, &c.APIFormat,
 			&c.ConcurrencyLimit, &c.ProxyURL, &c.ModelsJSON, &c.RetiredModelsJSON, &c.CatalogProviderID, &created, &upd); err != nil {
+			return nil, err
+		}
+		if c.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
 			return nil, err
 		}
 		c.CreatedAt, c.UpdatedAt = parseTS(created), parseTS(upd)
@@ -248,7 +231,7 @@ func scanChannels(rows tx.Rows) ([]api.Channel, error) {
 
 // UpdateChannelEnabled toggles one channel.
 func (s *S) UpdateChannelEnabled(ctx context.Context, id string, enabled bool, now time.Time) (api.Channel, error) {
-	affected, err := s.exec(ctx, `UPDATE model_channels SET enabled=?, updated_at=? WHERE id=? AND deleted_at IS NULL`, enabled, ts(now), id)
+	affected, err := s.exec(ctx, `UPDATE model_channels SET enabled=?, updated_at=? WHERE id=? AND deleted_at IS NULL`, s.boolArg(enabled), ts(now), id)
 	if err != nil {
 		return api.Channel{}, err
 	}
@@ -322,7 +305,7 @@ func (s *S) SaveChannelModel(ctx context.Context, model api.ChannelModel) (api.C
 			model.ProviderModelKey, model.DisplayName, model.ChannelLabel, model.TagsJSON, model.Description, model.SortOrder,
 			model.Icon, model.Capability, model.Protocol, model.BillingMode, model.UnitPriceMicrocredits,
 			model.InputTokenPriceMicrocredits, model.OutputTokenPriceMicrocredits, model.CachedTokenPriceMicrocredits,
-			model.CacheWriteTokenPriceMicrocredits, model.PriceConfigured, model.Enabled, model.PriceVersion,
+			model.CacheWriteTokenPriceMicrocredits, s.boolArg(model.PriceConfigured), s.boolArg(model.Enabled), model.PriceVersion,
 			model.PriceCurrency, model.CapabilityConfigJSON, model.CapabilityVersion, model.CatalogModelKey,
 			model.ReferenceVideoBilling, ts(model.UpdatedAt), model.ID)
 	} else {
@@ -337,7 +320,7 @@ func (s *S) SaveChannelModel(ctx context.Context, model api.ChannelModel) (api.C
 			model.TagsJSON, model.Description, model.SortOrder, model.Icon, model.Capability, model.Protocol,
 			model.BillingMode, model.UnitPriceMicrocredits, model.InputTokenPriceMicrocredits,
 			model.OutputTokenPriceMicrocredits, model.CachedTokenPriceMicrocredits, model.CacheWriteTokenPriceMicrocredits,
-			model.PriceConfigured, model.Enabled, model.PriceVersion, model.PriceCurrency, model.CapabilityConfigJSON,
+			s.boolArg(model.PriceConfigured), s.boolArg(model.Enabled), model.PriceVersion, model.PriceCurrency, model.CapabilityConfigJSON,
 			model.CapabilityVersion, model.CatalogModelKey, model.ReferenceVideoBilling, ts(model.CreatedAt), ts(model.UpdatedAt))
 	}
 	if err != nil {
@@ -384,7 +367,7 @@ func (s *S) ChannelModels(ctx context.Context, channelID string, includeDisabled
 	args := []any{channelID}
 	if !includeDisabled {
 		statement += ` AND enabled=?`
-		args = append(args, true)
+		args = append(args, s.boolArg(true))
 	}
 	statement += ` ORDER BY sort_order, model_key, id`
 	rows, err := s.query(ctx, statement, args...)
@@ -400,12 +383,20 @@ func scanChannelModels(rows tx.Rows) ([]api.ChannelModel, error) {
 	for rows.Next() {
 		var m api.ChannelModel
 		var created, updated string
+		var priceConfiguredRaw, enabledRaw any
+		var err error
 		if err := rows.Scan(&m.ID, &m.ChannelID, &m.ModelKey, &m.ProviderModelKey, &m.DisplayName, &m.ChannelLabel,
 			&m.TagsJSON, &m.Description, &m.SortOrder, &m.Icon, &m.Capability, &m.Protocol, &m.BillingMode,
 			&m.UnitPriceMicrocredits, &m.InputTokenPriceMicrocredits, &m.OutputTokenPriceMicrocredits,
-			&m.CachedTokenPriceMicrocredits, &m.CacheWriteTokenPriceMicrocredits, &m.PriceConfigured, &m.Enabled,
+			&m.CachedTokenPriceMicrocredits, &m.CacheWriteTokenPriceMicrocredits, &priceConfiguredRaw, &enabledRaw,
 			&m.PriceVersion, &m.PriceCurrency, &m.CapabilityConfigJSON, &m.CapabilityVersion,
 			&m.CatalogModelKey, &m.ReferenceVideoBilling, &created, &updated); err != nil {
+			return nil, err
+		}
+		if m.PriceConfigured, err = sqldb.BoolDecode(priceConfiguredRaw); err != nil {
+			return nil, err
+		}
+		if m.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
 			return nil, err
 		}
 		m.CreatedAt, m.UpdatedAt = parseTS(created), parseTS(updated)
@@ -418,10 +409,10 @@ func scanChannelModels(rows tx.Rows) ([]api.ChannelModel, error) {
 func (s *S) DeleteChannelModel(ctx context.Context, id string, now time.Time) error {
 	stamp := ts(now)
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		if _, err := txn.Exec(ctx, s.rebind(`UPDATE channel_model_price_tiers SET deleted_at=?, updated_at=? WHERE channel_model_id=? AND deleted_at IS NULL`), stamp, stamp, id); err != nil {
+		if _, err := txn.Exec(ctx, `UPDATE channel_model_price_tiers SET deleted_at=?, updated_at=? WHERE channel_model_id=? AND deleted_at IS NULL`, stamp, stamp, id); err != nil {
 			return err
 		}
-		affected, err := txn.Exec(ctx, s.rebind(`UPDATE channel_models SET deleted_at=?, updated_at=? WHERE id=? AND deleted_at IS NULL`), stamp, stamp, id)
+		affected, err := txn.Exec(ctx, `UPDATE channel_models SET deleted_at=?, updated_at=? WHERE id=? AND deleted_at IS NULL`, stamp, stamp, id)
 		if err != nil {
 			return err
 		}
@@ -475,9 +466,9 @@ func (s *S) SavePriceTier(ctx context.Context, tier api.PriceTier) (api.PriceTie
 			WHERE id=? AND deleted_at IS NULL`,
 			tier.SelectorJSON, tier.Resolution, tier.VideoSeconds, tier.ProviderModelKey, tier.BillingMode,
 			tier.UnitPriceMicrocredits, tier.InputTokenPriceMicrocredits, tier.OutputTokenPriceMicrocredits,
-			tier.CachedTokenPriceMicrocredits, tier.CacheWriteTokenPriceMicrocredits, tier.TokenPriceRulesEnabled,
+			tier.CachedTokenPriceMicrocredits, tier.CacheWriteTokenPriceMicrocredits, s.boolArg(tier.TokenPriceRulesEnabled),
 			tier.TokenPriceRulesJSON, tier.ReferenceVideoUnitPriceMicrocredits,
-			tier.ReferenceVideoOutputTokenPriceMicrocredits, tier.PriceConfigured, tier.Enabled, tier.PriceVersion,
+			tier.ReferenceVideoOutputTokenPriceMicrocredits, s.boolArg(tier.PriceConfigured), s.boolArg(tier.Enabled), tier.PriceVersion,
 			ts(tier.UpdatedAt), tier.ID)
 	} else {
 		_, err = s.exec(ctx, `INSERT INTO channel_model_price_tiers
@@ -491,8 +482,8 @@ func (s *S) SavePriceTier(ctx context.Context, tier api.PriceTier) (api.PriceTie
 			tier.ID, tier.ChannelModelID, tier.SelectorKey, tier.SelectorJSON, tier.Resolution, tier.VideoSeconds,
 			tier.ProviderModelKey, tier.BillingMode, tier.UnitPriceMicrocredits, tier.InputTokenPriceMicrocredits,
 			tier.OutputTokenPriceMicrocredits, tier.CachedTokenPriceMicrocredits, tier.CacheWriteTokenPriceMicrocredits,
-			tier.TokenPriceRulesEnabled, tier.TokenPriceRulesJSON, tier.ReferenceVideoUnitPriceMicrocredits,
-			tier.ReferenceVideoOutputTokenPriceMicrocredits, tier.PriceConfigured, tier.Enabled, tier.PriceVersion,
+			s.boolArg(tier.TokenPriceRulesEnabled), tier.TokenPriceRulesJSON, tier.ReferenceVideoUnitPriceMicrocredits,
+			tier.ReferenceVideoOutputTokenPriceMicrocredits, s.boolArg(tier.PriceConfigured), s.boolArg(tier.Enabled), tier.PriceVersion,
 			ts(tier.CreatedAt), ts(tier.UpdatedAt))
 	}
 	if err != nil {
@@ -523,7 +514,7 @@ func (s *S) PriceTiers(ctx context.Context, channelModelID string, includeDisabl
 	args := []any{channelModelID}
 	if !includeDisabled {
 		statement += ` AND enabled=?`
-		args = append(args, true)
+		args = append(args, s.boolArg(true))
 	}
 	statement += ` ORDER BY price_version DESC, id`
 	rows, err := s.query(ctx, statement, args...)
@@ -539,12 +530,23 @@ func scanPriceTiers(rows tx.Rows) ([]api.PriceTier, error) {
 	for rows.Next() {
 		var t api.PriceTier
 		var created, updated string
+		var tokenRulesEnabledRaw, priceConfiguredRaw, enabledRaw any
+		var err error
 		if err := rows.Scan(&t.ID, &t.ChannelModelID, &t.SelectorKey, &t.SelectorJSON, &t.Resolution, &t.VideoSeconds,
 			&t.ProviderModelKey, &t.BillingMode, &t.UnitPriceMicrocredits, &t.InputTokenPriceMicrocredits,
 			&t.OutputTokenPriceMicrocredits, &t.CachedTokenPriceMicrocredits, &t.CacheWriteTokenPriceMicrocredits,
-			&t.TokenPriceRulesEnabled, &t.TokenPriceRulesJSON, &t.ReferenceVideoUnitPriceMicrocredits,
-			&t.ReferenceVideoOutputTokenPriceMicrocredits, &t.PriceConfigured, &t.Enabled, &t.PriceVersion,
+			&tokenRulesEnabledRaw, &t.TokenPriceRulesJSON, &t.ReferenceVideoUnitPriceMicrocredits,
+			&t.ReferenceVideoOutputTokenPriceMicrocredits, &priceConfiguredRaw, &enabledRaw, &t.PriceVersion,
 			&created, &updated); err != nil {
+			return nil, err
+		}
+		if t.TokenPriceRulesEnabled, err = sqldb.BoolDecode(tokenRulesEnabledRaw); err != nil {
+			return nil, err
+		}
+		if t.PriceConfigured, err = sqldb.BoolDecode(priceConfiguredRaw); err != nil {
+			return nil, err
+		}
+		if t.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
 			return nil, err
 		}
 		t.CreatedAt, t.UpdatedAt = parseTS(created), parseTS(updated)
@@ -588,7 +590,7 @@ func (s *S) ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]a
 	args := []any{}
 	if !includeDisabled {
 		statement += ` AND c.enabled = ? AND m.enabled = ?`
-		args = append(args, true, true)
+		args = append(args, s.boolArg(true), s.boolArg(true))
 	}
 	statement += ` ORDER BY c.sort_order, c.id, m.sort_order, m.id`
 	rows, err := s.query(ctx, statement, args...)
@@ -600,8 +602,16 @@ func (s *S) ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]a
 	for rows.Next() {
 		var row api.ChannelModelRow
 		var updated string
-		if err := rows.Scan(&row.ChannelID, &row.ChannelName, &row.ChannelEnabled, &row.ChannelModelID,
-			&row.ModelKey, &row.DisplayName, &row.Capability, &row.Protocol, &row.Enabled, &row.SortOrder, &updated); err != nil {
+		var channelEnabledRaw, enabledRaw any
+		var err error
+		if err := rows.Scan(&row.ChannelID, &row.ChannelName, &channelEnabledRaw, &row.ChannelModelID,
+			&row.ModelKey, &row.DisplayName, &row.Capability, &row.Protocol, &enabledRaw, &row.SortOrder, &updated); err != nil {
+			return nil, err
+		}
+		if row.ChannelEnabled, err = sqldb.BoolDecode(channelEnabledRaw); err != nil {
+			return nil, err
+		}
+		if row.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
 			return nil, err
 		}
 		row.UpdatedAt = parseTS(updated)
@@ -700,7 +710,7 @@ func callSuccess(status string, httpStatus int) bool {
 // ToggleChannelModelEnabled flips the enabled flag of one live model row.
 func (s *S) ToggleChannelModelEnabled(ctx context.Context, id string, enabled bool, now time.Time) (api.ChannelModel, error) {
 	affected, err := s.exec(ctx, `UPDATE channel_models SET enabled=?, updated_at=? WHERE id=? AND deleted_at IS NULL`,
-		enabled, ts(now), id)
+		s.boolArg(enabled), ts(now), id)
 	if err != nil {
 		return api.ChannelModel{}, err
 	}
@@ -716,7 +726,7 @@ func (s *S) ToggleChannelModelEnabled(ctx context.Context, id string, enabled bo
 func (s *S) ReorderChannels(ctx context.Context, ids []string, now time.Time) error {
 	stamp := ts(now)
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		rows, err := txn.Query(ctx, s.rebind(`SELECT id FROM model_channels WHERE deleted_at IS NULL`))
+		rows, err := txn.Query(ctx, `SELECT id FROM model_channels WHERE deleted_at IS NULL`)
 		if err != nil {
 			return err
 		}
@@ -741,7 +751,7 @@ func (s *S) ReorderChannels(ctx context.Context, ids []string, now time.Time) er
 			}
 		}
 		for index, id := range ids {
-			if _, err := txn.Exec(ctx, s.rebind(`UPDATE model_channels SET sort_order=?, updated_at=? WHERE id=?`),
+			if _, err := txn.Exec(ctx, `UPDATE model_channels SET sort_order=?, updated_at=? WHERE id=?`,
 				index, stamp, id); err != nil {
 				return err
 			}
@@ -755,7 +765,7 @@ func (s *S) ReorderChannels(ctx context.Context, ids []string, now time.Time) er
 func (s *S) ReorderChannelModels(ctx context.Context, channelID string, ids []string, now time.Time) error {
 	stamp := ts(now)
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		rows, err := txn.Query(ctx, s.rebind(`SELECT id FROM channel_models WHERE channel_id=? AND deleted_at IS NULL`), channelID)
+		rows, err := txn.Query(ctx, `SELECT id FROM channel_models WHERE channel_id=? AND deleted_at IS NULL`, channelID)
 		if err != nil {
 			return err
 		}
@@ -780,7 +790,7 @@ func (s *S) ReorderChannelModels(ctx context.Context, channelID string, ids []st
 			}
 		}
 		for index, id := range ids {
-			if _, err := txn.Exec(ctx, s.rebind(`UPDATE channel_models SET sort_order=?, updated_at=? WHERE id=?`),
+			if _, err := txn.Exec(ctx, `UPDATE channel_models SET sort_order=?, updated_at=? WHERE id=?`,
 				index, stamp, id); err != nil {
 				return err
 			}
@@ -791,58 +801,4 @@ func (s *S) ReorderChannelModels(ctx context.Context, channelID string, ids []st
 
 var (
 	_ api.CredentialReader = (*S)(nil)
-)
-
-// sqlDB adapts *sql.DB to the neutral store port. It is local by design:
-// foundation may not import database/sql, so each store owns this small
-// adapter (see backend/ARCHITECTURE.md).
-type sqlDB struct{ conn *sql.DB }
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-// Atomic runs fn inside one transaction: commit only when fn returns nil,
-// rollback otherwise. The closure receives the neutral transaction view.
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-// sqlTx is the transactional handle satisfied by *sql.Tx.
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
-}
-
-var (
-	_ tx.Tx = (*sqlTx)(nil)
-	_ tx.DB = (*sqlDB)(nil)
 )

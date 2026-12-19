@@ -10,58 +10,35 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"bashart/backend/capability/announcements/api"
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
-)
-
-// Dialect selects the placeholder and boolean rules.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
 )
 
 // Deps is the store's complete dependency statement.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
+	DB tx.DB
 }
 
 // S is the announcements store.
 type S struct {
-	db      tx.DB
-	dialect Dialect
+	db tx.DB
 }
 
-var (
-	// ErrMissingDB is returned when the store is built without a database port.
-	ErrMissingDB = errors.New("announcements/store: Deps.DB is required")
-	// ErrUnknownDialect is returned for a dialect the store cannot speak.
-	ErrUnknownDialect = errors.New("announcements/store: Deps.Dialect must be postgres or sqlite")
-)
+// ErrMissingDB is returned when the store is built without a database port.
+var ErrMissingDB = errors.New("announcements/store: Deps.DB is required")
 
-// New validates the port and freezes the dialect.
+// New validates the port. The dialect is frozen by sqldb.Open on the injected
+// handle; the store no longer carries or validates a dialect itself.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, ErrMissingDB
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, ErrUnknownDialect
-	}
-	return &S{db: deps.DB, dialect: dialect}, nil
+	return &S{db: deps.DB}, nil
 }
-
-func (s *S) sql(statement string) string { return sqltext.Rebind(statement, string(s.dialect)) }
 
 // ---------------------------------------------------------------------------
 // Announcement writes
@@ -71,10 +48,10 @@ func (s *S) sql(statement string) string { return sqltext.Rebind(statement, stri
 // transaction.
 func (s *S) Create(ctx context.Context, ann api.Announcement, then func(tx.Tx) error) (api.Announcement, error) {
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
-		_, err := txn.Exec(ctx, s.sql(insertAnnouncementSQL),
+		_, err := txn.Exec(ctx, insertAnnouncementSQL,
 			ann.ID, ann.Title, ann.Content, ann.ImageResourceID, ann.Level,
-			boolArg(ann.Pinned), ann.Status, ann.CreatedBy,
-			timeText(ann.PublishedAt), nilTime(ann.ClosedAt), timeText(ann.CreatedAt), timeText(ann.UpdatedAt),
+			boolInt(ann.Pinned), ann.Status, ann.CreatedBy,
+			sqldb.TimeText(ann.PublishedAt), nilTime(ann.ClosedAt), sqldb.TimeText(ann.CreatedAt), sqldb.TimeText(ann.UpdatedAt),
 		)
 		if err != nil {
 			return err
@@ -93,9 +70,9 @@ func (s *S) Create(ctx context.Context, ann api.Announcement, then func(tx.Tx) e
 // Update overwrites the mutable announcement fields and runs the audit callback.
 func (s *S) Update(ctx context.Context, ann api.Announcement, then func(tx.Tx) error) (api.Announcement, error) {
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, s.sql(updateAnnouncementSQL),
-			ann.Title, ann.Content, ann.ImageResourceID, ann.Level, boolArg(ann.Pinned),
-			timeText(ann.UpdatedAt), ann.ID,
+		affected, err := txn.Exec(ctx, updateAnnouncementSQL,
+			ann.Title, ann.Content, ann.ImageResourceID, ann.Level, boolInt(ann.Pinned),
+			sqldb.TimeText(ann.UpdatedAt), ann.ID,
 		)
 		if err != nil {
 			return err
@@ -118,14 +95,14 @@ func (s *S) Update(ctx context.Context, ann api.Announcement, then func(tx.Tx) e
 func (s *S) Close(ctx context.Context, id string, closedAt time.Time, then func(tx.Tx) error) (api.Announcement, error) {
 	var closed api.Announcement
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, s.sql(closeAnnouncementSQL), timeText(closedAt), id)
+		affected, err := txn.Exec(ctx, closeAnnouncementSQL, sqldb.TimeText(closedAt), id)
 		if err != nil {
 			return err
 		}
 		if affected == 0 {
 			return api.ErrNotFound
 		}
-		rows, err := txn.Query(ctx, s.sql(getAnnouncementSQL), id)
+		rows, err := txn.Query(ctx, getAnnouncementSQL, id)
 		if err != nil {
 			return err
 		}
@@ -149,7 +126,7 @@ func (s *S) Close(ctx context.Context, id string, closedAt time.Time, then func(
 
 // GetAnnouncement reads one announcement. ok=false means no row exists.
 func (s *S) GetAnnouncement(ctx context.Context, id string) (api.Announcement, bool, error) {
-	rows, err := s.db.Query(ctx, s.sql(getAnnouncementSQL), id)
+	rows, err := s.db.Query(ctx, getAnnouncementSQL, id)
 	if err != nil {
 		return api.Announcement{}, false, err
 	}
@@ -165,7 +142,7 @@ func (s *S) GetAnnouncement(ctx context.Context, id string) (api.Announcement, b
 func (s *S) Page(ctx context.Context, query api.AdminAnnouncementQuery) ([]api.Announcement, int64, error) {
 	where, args := announcementWhere(query.Keyword, query.Status)
 	countSQL := countAnnouncementsSQL + where
-	countRows, err := s.db.Query(ctx, s.sql(countSQL), args...)
+	countRows, err := s.db.Query(ctx, countSQL, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -186,7 +163,7 @@ func (s *S) Page(ctx context.Context, query api.AdminAnnouncementQuery) ([]api.A
 	offset := (query.Page - 1) * query.PageSize
 	listSQL := selectAnnouncementsSQL + where + ` ORDER BY pinned DESC, published_at DESC, id DESC LIMIT ? OFFSET ?`
 	listArgs := append(append([]any{}, args...), limit, offset)
-	rows, err := s.db.Query(ctx, s.sql(listSQL), listArgs...)
+	rows, err := s.db.Query(ctx, listSQL, listArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -205,7 +182,7 @@ func (s *S) Page(ctx context.Context, query api.AdminAnnouncementQuery) ([]api.A
 // Feed returns the active announcements with the caller's read state and the
 // unread count.
 func (s *S) Feed(ctx context.Context, userID string) ([]api.AnnouncementFeedItem, int64, error) {
-	rows, err := s.db.Query(ctx, s.sql(feedAnnouncementsSQL), userID)
+	rows, err := s.db.Query(ctx, feedAnnouncementsSQL, userID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -225,7 +202,7 @@ func (s *S) Feed(ctx context.Context, userID string) ([]api.AnnouncementFeedItem
 	}
 	rows.Close()
 
-	unreadRows, err := s.db.Query(ctx, s.sql(countUnreadSQL), userID)
+	unreadRows, err := s.db.Query(ctx, countUnreadSQL, userID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -243,7 +220,7 @@ func (s *S) Feed(ctx context.Context, userID string) ([]api.AnnouncementFeedItem
 func (s *S) MarkRead(ctx context.Context, userID string, ids []string, at time.Time) error {
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
 		for _, id := range ids {
-			affected, err := txn.Exec(ctx, s.sql(upsertReadSQL), id, userID, timeText(at))
+			affected, err := txn.Exec(ctx, upsertReadSQL, id, userID, sqldb.TimeText(at))
 			if err != nil {
 				return err
 			}
@@ -268,10 +245,10 @@ func (s *S) CreateBanner(ctx context.Context, banner api.BannerAnnouncement, the
 		return api.BannerAnnouncement{}, err
 	}
 	err = s.db.Atomic(ctx, func(txn tx.Tx) error {
-		_, err := txn.Exec(ctx, s.sql(insertBannerSQL),
+		_, err := txn.Exec(ctx, insertBannerSQL,
 			banner.ID, banner.Title, string(runs), banner.NoticeType, banner.Link,
 			banner.Status, banner.SortOrder, nilTime(banner.StartsAt), nilTime(banner.EndsAt),
-			banner.CreatedBy, timeText(banner.CreatedAt), timeText(banner.UpdatedAt),
+			banner.CreatedBy, sqldb.TimeText(banner.CreatedAt), sqldb.TimeText(banner.UpdatedAt),
 		)
 		if err != nil {
 			return err
@@ -294,10 +271,10 @@ func (s *S) UpdateBanner(ctx context.Context, banner api.BannerAnnouncement, the
 		return api.BannerAnnouncement{}, err
 	}
 	err = s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, s.sql(updateBannerSQL),
+		affected, err := txn.Exec(ctx, updateBannerSQL,
 			banner.Title, string(runs), banner.NoticeType, banner.Link, banner.Status,
 			banner.SortOrder, nilTime(banner.StartsAt), nilTime(banner.EndsAt),
-			timeText(banner.UpdatedAt), banner.ID,
+			sqldb.TimeText(banner.UpdatedAt), banner.ID,
 		)
 		if err != nil {
 			return err
@@ -319,7 +296,7 @@ func (s *S) UpdateBanner(ctx context.Context, banner api.BannerAnnouncement, the
 // DeleteBanner removes one banner and runs the audit callback.
 func (s *S) DeleteBanner(ctx context.Context, id string, then func(tx.Tx) error) error {
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, s.sql(deleteBannerSQL), id)
+		affected, err := txn.Exec(ctx, deleteBannerSQL, id)
 		if err != nil {
 			return err
 		}
@@ -335,7 +312,7 @@ func (s *S) DeleteBanner(ctx context.Context, id string, then func(tx.Tx) error)
 
 // GetBanner reads one banner.
 func (s *S) GetBanner(ctx context.Context, id string) (api.BannerAnnouncement, bool, error) {
-	rows, err := s.db.Query(ctx, s.sql(getBannerSQL), id)
+	rows, err := s.db.Query(ctx, getBannerSQL, id)
 	if err != nil {
 		return api.BannerAnnouncement{}, false, err
 	}
@@ -350,7 +327,7 @@ func (s *S) GetBanner(ctx context.Context, id string) (api.BannerAnnouncement, b
 // PageBanners returns one admin banner page plus the total matching rows.
 func (s *S) PageBanners(ctx context.Context, query api.AdminBannerQuery) ([]api.BannerAnnouncement, int64, error) {
 	where, args := bannerWhere(query.Keyword, query.Status)
-	countRows, err := s.db.Query(ctx, s.sql(countBannersSQL+where), args...)
+	countRows, err := s.db.Query(ctx, countBannersSQL+where, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -371,7 +348,7 @@ func (s *S) PageBanners(ctx context.Context, query api.AdminBannerQuery) ([]api.
 	offset := (query.Page - 1) * query.PageSize
 	listSQL := selectBannersSQL + where + ` ORDER BY sort_order ASC, created_at DESC, id DESC LIMIT ? OFFSET ?`
 	listArgs := append(append([]any{}, args...), limit, offset)
-	rows, err := s.db.Query(ctx, s.sql(listSQL), listArgs...)
+	rows, err := s.db.Query(ctx, listSQL, listArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -389,8 +366,8 @@ func (s *S) PageBanners(ctx context.Context, query api.AdminBannerQuery) ([]api.
 
 // ActiveBanners returns the banners on the public active axis at the given moment.
 func (s *S) ActiveBanners(ctx context.Context, now time.Time) ([]api.BannerAnnouncement, error) {
-	stamp := now.UTC().Format(time.RFC3339Nano)
-	rows, err := s.db.Query(ctx, s.sql(activeBannersSQL), stamp, stamp)
+	stamp := sqldb.TimeText(now)
+	rows, err := s.db.Query(ctx, activeBannersSQL, stamp, stamp)
 	if err != nil {
 		return nil, err
 	}
@@ -537,8 +514,8 @@ func announcementWhere(keyword, status string) (string, []any) {
 	var clauses []string
 	var args []any
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
-		clauses = append(clauses, "title LIKE ?")
-		args = append(args, "%"+keyword+"%")
+		clauses = append(clauses, "title LIKE ? ESCAPE '\\'")
+		args = append(args, "%"+sqldb.EscapeLike(keyword)+"%")
 	}
 	if status = strings.TrimSpace(status); status != "" {
 		clauses = append(clauses, "status = ?")
@@ -554,8 +531,8 @@ func bannerWhere(keyword, status string) (string, []any) {
 	var clauses []string
 	var args []any
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
-		clauses = append(clauses, "title LIKE ?")
-		args = append(args, "%"+keyword+"%")
+		clauses = append(clauses, "title LIKE ? ESCAPE '\\'")
+		args = append(args, "%"+sqldb.EscapeLike(keyword)+"%")
 	}
 	if status = strings.TrimSpace(status); status != "" {
 		clauses = append(clauses, "status = ?")
@@ -602,12 +579,12 @@ const (
 		ON CONFLICT (announcement_id, user_id) DO UPDATE SET read_at = excluded.read_at`
 
 	insertBannerSQL = `INSERT INTO banner_announcements
-	(id, title, title_runs, notice_type, link, status, sort_order, starts_at, ends_at, created_by, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		(id, title, title_runs, notice_type, link, status, sort_order, starts_at, ends_at, created_by, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	updateBannerSQL = `UPDATE banner_announcements
-	SET title = ?, title_runs = ?, notice_type = ?, link = ?, status = ?, sort_order = ?, starts_at = ?, ends_at = ?, updated_at = ?
-	WHERE id = ?`
+		SET title = ?, title_runs = ?, notice_type = ?, link = ?, status = ?, sort_order = ?, starts_at = ?, ends_at = ?, updated_at = ?
+		WHERE id = ?`
 
 	deleteBannerSQL = `DELETE FROM banner_announcements WHERE id = ?`
 
@@ -631,72 +608,27 @@ const (
 // Value helpers
 // ---------------------------------------------------------------------------
 
-func boolArg(v bool) int64 {
+// boolInt encodes a boolean for the INTEGER-affinity pinned column. The DDL
+// declares INTEGER rather than BOOLEAN, so the bound value stays a 1/0 integer
+// on both dialects (a native bool would not bind into a PostgreSQL INTEGER
+// column); this local encoder preserves that on-disk invariant.
+func boolInt(v bool) int64 {
 	if v {
 		return 1
 	}
 	return 0
 }
 
-func timeText(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
-
+// nilTime binds a nullable timestamp: nil stays SQL NULL; otherwise the text
+// layout owned by sqldb.TimeText.
 func nilTime(t *time.Time) any {
 	if t == nil {
 		return nil
 	}
-	return timeText(*t)
+	return sqldb.TimeText(*t)
 }
 
+// parseTime reads a TEXT timestamp back through the shared codec.
 func parseTime(raw string) (time.Time, error) {
-	if raw == "" {
-		return time.Time{}, nil
-	}
-	parsed, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("parse timestamp %q: %w", raw, err)
-	}
-	return parsed.UTC(), nil
-}
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-type sqlDB struct{ conn *sql.DB }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	res, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	res, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
+	return sqldb.ParseTimeText(raw)
 }

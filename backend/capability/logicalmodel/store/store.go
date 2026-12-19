@@ -14,87 +14,60 @@ import (
 	"time"
 
 	"bashart/backend/capability/logicalmodel/api"
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
-)
-
-// Dialect selects placeholder numbering. It is the shared pure
-// foundation/sqltext vocabulary, aliased here so this store's Deps surface
-// keeps its package-local name.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
 )
 
 // Deps is the store dependency statement.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
+	DB tx.DB
 }
 
 // S is the SQL adapter.
 type S struct {
-	db      tx.DB
-	dialect Dialect
+	db tx.DB
 }
 
-// New validates and freezes the adapter.
+// New validates the port. The dialect is frozen by sqldb.Open on the injected
+// handle; the store no longer carries or validates a dialect itself.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, errors.New("logicalmodel/store: Deps.DB is required")
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, fmt.Errorf("logicalmodel/store: unsupported dialect %q", dialect)
-	}
-	return &S{db: deps.DB, dialect: dialect}, nil
-}
-
-// rebind adapts portable `?` placeholders to this store's dialect. The rewrite
-// itself lives in foundation/sqltext; this store only binds its dialect.
-func (s *S) rebind(statement string) string {
-	return sqltext.Rebind(statement, string(s.dialect))
+	return &S{db: deps.DB}, nil
 }
 
 // exec runs one statement through the store port and reports rows affected.
 func (s *S) exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	return s.db.Exec(ctx, s.rebind(statement), args...)
+	return s.db.Exec(ctx, statement, args...)
 }
 
 // query runs one read through the store port. Callers own the returned cursor
 // and must close it.
 func (s *S) query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.db.Query(ctx, s.rebind(statement), args...)
+	return s.db.Query(ctx, statement, args...)
+}
+
+// boolArg binds a boolean for the BOOLEAN columns: PG receives a native bool,
+// SQLite keeps its 0/1 affinity.
+func (s *S) boolArg(v bool) any {
+	return sqldb.BoolArg(v, sqldb.DialectOf(s.db))
 }
 
 func ts(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339Nano)
+	return sqldb.TimeText(t)
 }
 
 func nullableTS(t time.Time) any {
-	if t.IsZero() {
-		return nil
-	}
-	return ts(t)
+	return sqldb.NullableTime(t)
 }
 
 func parseTS(raw string) time.Time {
-	if raw == "" {
-		return time.Time{}
-	}
-	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	parsed, err := sqldb.ParseTimeText(raw)
 	if err != nil {
 		return time.Time{}
 	}
-	return parsed.UTC()
+	return parsed
 }
 
 func parseNullTS(raw sql.NullString) time.Time {
@@ -117,10 +90,15 @@ func scanModel(row rowScanner) (api.LogicalModel, error) {
 	var m api.LogicalModel
 	var archived sql.NullString
 	var created, updated string
-	if err := row.Scan(&m.ID, &m.Code, &m.Name, &m.Icon, &m.Description, &m.Capability, &m.Enabled, &m.SortOrder,
+	var enabledRaw any
+	var err error
+	if err := row.Scan(&m.ID, &m.Code, &m.Name, &m.Icon, &m.Description, &m.Capability, &enabledRaw, &m.SortOrder,
 		&m.RevisionSequence, &m.ActiveRevisionID, &m.SourceChannelModelID, &m.PricePolicy, &m.BillingMode,
 		&m.UnitPriceMicrocredits, &m.InputPriceMicrocredits, &m.OutputPriceMicrocredits, &m.CachedPriceMicrocredits,
 		&m.CacheWritePriceMicrocredits, &m.LegacyModelIDsJSON, &archived, &created, &updated); err != nil {
+		return api.LogicalModel{}, err
+	}
+	if m.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
 		return api.LogicalModel{}, err
 	}
 	m.ArchivedAt, m.CreatedAt, m.UpdatedAt = parseNullTS(archived), parseTS(created), parseTS(updated)
@@ -221,7 +199,7 @@ func (s *S) SaveModel(ctx context.Context, model api.LogicalModel) (api.LogicalM
 			input_price_microcredits=?, output_price_microcredits=?, cached_price_microcredits=?,
 			cache_write_price_microcredits=?, legacy_model_ids_json=?, updated_at=?
 			WHERE id=?`,
-			model.Code, model.Name, model.Icon, model.Description, model.Capability, model.Enabled, model.SortOrder,
+			model.Code, model.Name, model.Icon, model.Description, model.Capability, s.boolArg(model.Enabled), model.SortOrder,
 			model.SourceChannelModelID, model.PricePolicy, model.BillingMode, model.UnitPriceMicrocredits,
 			model.InputPriceMicrocredits, model.OutputPriceMicrocredits, model.CachedPriceMicrocredits,
 			model.CacheWritePriceMicrocredits, model.LegacyModelIDsJSON, ts(model.UpdatedAt), model.ID)
@@ -238,7 +216,7 @@ func (s *S) SaveModel(ctx context.Context, model api.LogicalModel) (api.LogicalM
 			 input_price_microcredits, output_price_microcredits, cached_price_microcredits,
 			 cache_write_price_microcredits, legacy_model_ids_json, archived_at, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-			model.ID, model.Code, model.Name, model.Icon, model.Description, model.Capability, model.Enabled,
+			model.ID, model.Code, model.Name, model.Icon, model.Description, model.Capability, s.boolArg(model.Enabled),
 			model.SortOrder, model.RevisionSequence, model.ActiveRevisionID, model.SourceChannelModelID,
 			model.PricePolicy, model.BillingMode, model.UnitPriceMicrocredits, model.InputPriceMicrocredits,
 			model.OutputPriceMicrocredits, model.CachedPriceMicrocredits, model.CacheWritePriceMicrocredits,
@@ -254,7 +232,7 @@ func (s *S) SaveModel(ctx context.Context, model api.LogicalModel) (api.LogicalM
 
 // ArchiveModel hides a model while keeping its pinned revisions readable.
 func (s *S) ArchiveModel(ctx context.Context, id string, now time.Time) error {
-	affected, err := s.exec(ctx, `UPDATE logical_models SET archived_at=?, enabled=?, updated_at=? WHERE id=? AND archived_at IS NULL`, ts(now), false, ts(now), id)
+	affected, err := s.exec(ctx, `UPDATE logical_models SET archived_at=?, enabled=?, updated_at=? WHERE id=? AND archived_at IS NULL`, ts(now), s.boolArg(false), ts(now), id)
 	if err != nil {
 		return err
 	}
@@ -295,7 +273,7 @@ func (s *S) PublishRevision(ctx context.Context, modelID, specJSON, defaultsJSON
 	var revision api.Revision
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		var sequence int64
-		err := rowOf(txn.Query(ctx, s.rebind(`SELECT revision_sequence FROM logical_models WHERE id=? AND archived_at IS NULL`), modelID)).Scan(&sequence)
+		err := rowOf(txn.Query(ctx, `SELECT revision_sequence FROM logical_models WHERE id=? AND archived_at IS NULL`, modelID)).Scan(&sequence)
 		if errors.Is(err, sql.ErrNoRows) {
 			return api.ErrNotFound
 		}
@@ -307,14 +285,14 @@ func (s *S) PublishRevision(ctx context.Context, modelID, specJSON, defaultsJSON
 			ID: modelID + ":r" + fmt.Sprintf("%d", version), LogicalModelID: modelID, Version: version,
 			CapabilitySpecJSON: specJSON, DefaultOptionsJSON: defaultsJSON, CreatedBy: actor, CreatedAt: now,
 		}
-		if _, err := txn.Exec(ctx, s.rebind(`INSERT INTO logical_model_revisions
+		if _, err := txn.Exec(ctx, `INSERT INTO logical_model_revisions
 			(id, logical_model_id, version, capability_spec_json, default_options_json, created_by, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`),
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			revision.ID, revision.LogicalModelID, revision.Version, revision.CapabilitySpecJSON,
 			revision.DefaultOptionsJSON, revision.CreatedBy, ts(revision.CreatedAt)); err != nil {
 			return err
 		}
-		if _, err := txn.Exec(ctx, s.rebind(`UPDATE logical_models SET revision_sequence=?, active_revision_id=?, updated_at=? WHERE id=?`),
+		if _, err := txn.Exec(ctx, `UPDATE logical_models SET revision_sequence=?, active_revision_id=?, updated_at=? WHERE id=?`,
 			version, revision.ID, ts(now), modelID); err != nil {
 			return err
 		}
@@ -331,7 +309,12 @@ const routeColumns = `id, logical_model_revision_id, channel_model_id, enabled, 
 func scanRoute(row rowScanner) (api.Route, error) {
 	var r api.Route
 	var created, updated string
-	if err := row.Scan(&r.ID, &r.LogicalModelRevisionID, &r.ChannelModelID, &r.Enabled, &r.Priority, &r.Weight, &created, &updated); err != nil {
+	var enabledRaw any
+	var err error
+	if err := row.Scan(&r.ID, &r.LogicalModelRevisionID, &r.ChannelModelID, &enabledRaw, &r.Priority, &r.Weight, &created, &updated); err != nil {
+		return api.Route{}, err
+	}
+	if r.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
 		return api.Route{}, err
 	}
 	r.CreatedAt, r.UpdatedAt = parseTS(created), parseTS(updated)
@@ -380,7 +363,7 @@ func (s *S) SaveRoute(ctx context.Context, route api.Route) (api.Route, error) {
 			route.UpdatedAt = time.Now().UTC()
 		}
 		_, err = s.exec(ctx, `UPDATE logical_model_routes SET enabled=?, priority=?, weight=?, updated_at=? WHERE id=?`,
-			route.Enabled, route.Priority, route.Weight, ts(route.UpdatedAt), route.ID)
+			s.boolArg(route.Enabled), route.Priority, route.Weight, ts(route.UpdatedAt), route.ID)
 	} else {
 		if route.CreatedAt.IsZero() {
 			route.CreatedAt = time.Now().UTC()
@@ -391,7 +374,7 @@ func (s *S) SaveRoute(ctx context.Context, route api.Route) (api.Route, error) {
 		_, err = s.exec(ctx, `INSERT INTO logical_model_routes
 			(id, logical_model_revision_id, channel_model_id, enabled, priority, weight, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			route.ID, route.LogicalModelRevisionID, route.ChannelModelID, route.Enabled, route.Priority, route.Weight,
+			route.ID, route.LogicalModelRevisionID, route.ChannelModelID, s.boolArg(route.Enabled), route.Priority, route.Weight,
 			ts(route.CreatedAt), ts(route.UpdatedAt))
 	}
 	if err != nil {
@@ -419,9 +402,14 @@ const skuColumns = `id, logical_model_revision_id, code, name, selector_key, sel
 func scanSKU(row rowScanner) (api.PriceSKU, error) {
 	var k api.PriceSKU
 	var created, updated string
+	var enabledRaw any
+	var err error
 	if err := row.Scan(&k.ID, &k.LogicalModelRevisionID, &k.Code, &k.Name, &k.SelectorKey, &k.SelectorJSON,
 		&k.BillingMode, &k.UnitPriceMicrocredits, &k.InputTokenPriceMicrocredits, &k.OutputTokenPriceMicrocredits,
-		&k.CachedTokenPriceMicrocredits, &k.Priority, &k.Enabled, &k.Version, &created, &updated); err != nil {
+		&k.CachedTokenPriceMicrocredits, &k.Priority, &enabledRaw, &k.Version, &created, &updated); err != nil {
+		return api.PriceSKU{}, err
+	}
+	if k.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
 		return api.PriceSKU{}, err
 	}
 	k.CreatedAt, k.UpdatedAt = parseTS(created), parseTS(updated)
@@ -473,7 +461,7 @@ func (s *S) SavePriceSKU(ctx context.Context, sku api.PriceSKU) (api.PriceSKU, e
 			cached_token_price_microcredits=?, priority=?, enabled=?, version=?, updated_at=? WHERE id=? AND deleted_at IS NULL`,
 			sku.Name, sku.SelectorKey, sku.SelectorJSON, sku.BillingMode, sku.UnitPriceMicrocredits,
 			sku.InputTokenPriceMicrocredits, sku.OutputTokenPriceMicrocredits, sku.CachedTokenPriceMicrocredits,
-			sku.Priority, sku.Enabled, sku.Version, ts(sku.UpdatedAt), sku.ID)
+			sku.Priority, s.boolArg(sku.Enabled), sku.Version, ts(sku.UpdatedAt), sku.ID)
 	} else {
 		if sku.CreatedAt.IsZero() {
 			sku.CreatedAt = time.Now().UTC()
@@ -491,7 +479,7 @@ func (s *S) SavePriceSKU(ctx context.Context, sku api.PriceSKU) (api.PriceSKU, e
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
 			sku.ID, sku.LogicalModelRevisionID, sku.Code, sku.Name, sku.SelectorKey, sku.SelectorJSON,
 			sku.BillingMode, sku.UnitPriceMicrocredits, sku.InputTokenPriceMicrocredits, sku.OutputTokenPriceMicrocredits,
-			sku.CachedTokenPriceMicrocredits, sku.Priority, sku.Enabled, sku.Version, ts(sku.CreatedAt), ts(sku.UpdatedAt))
+			sku.CachedTokenPriceMicrocredits, sku.Priority, s.boolArg(sku.Enabled), sku.Version, ts(sku.CreatedAt), ts(sku.UpdatedAt))
 	}
 	if err != nil {
 		return api.PriceSKU{}, err
@@ -517,8 +505,13 @@ const groupColumns = `id, code, name, description, badge_label, badge_style, sor
 func scanGroup(row rowScanner) (api.UserGroup, error) {
 	var g api.UserGroup
 	var created, updated string
+	var allChannelsRaw any
+	var err error
 	if err := row.Scan(&g.ID, &g.Code, &g.Name, &g.Description, &g.BadgeLabel, &g.BadgeStyle, &g.SortOrder,
-		&g.RatioBasisPoints, &g.PointsPerUSD, &g.PointsPerCNY, &g.AllChannels, &g.ModelOverridesJSON, &created, &updated); err != nil {
+		&g.RatioBasisPoints, &g.PointsPerUSD, &g.PointsPerCNY, &allChannelsRaw, &g.ModelOverridesJSON, &created, &updated); err != nil {
+		return api.UserGroup{}, err
+	}
+	if g.AllChannels, err = sqldb.BoolDecode(allChannelsRaw); err != nil {
 		return api.UserGroup{}, err
 	}
 	g.CreatedAt, g.UpdatedAt = parseTS(created), parseTS(updated)
@@ -587,7 +580,7 @@ func (s *S) SaveGroup(ctx context.Context, g api.UserGroup) (api.UserGroup, erro
 			sort_order=?, ratio_basis_points=?, points_per_usd=?, points_per_cny=?, all_channels=?,
 			model_overrides_json=?, updated_at=? WHERE id=?`,
 			g.Code, g.Name, g.Description, g.BadgeLabel, g.BadgeStyle, g.SortOrder, g.RatioBasisPoints,
-			g.PointsPerUSD, g.PointsPerCNY, g.AllChannels, g.ModelOverridesJSON, ts(g.UpdatedAt), g.ID)
+			g.PointsPerUSD, g.PointsPerCNY, s.boolArg(g.AllChannels), g.ModelOverridesJSON, ts(g.UpdatedAt), g.ID)
 	} else if errors.Is(err, api.ErrGroupNotFound) {
 		if g.CreatedAt.IsZero() {
 			g.CreatedAt = time.Now().UTC()
@@ -600,7 +593,7 @@ func (s *S) SaveGroup(ctx context.Context, g api.UserGroup) (api.UserGroup, erro
 			 points_per_usd, points_per_cny, all_channels, model_overrides_json, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			g.ID, g.Code, g.Name, g.Description, g.BadgeLabel, g.BadgeStyle, g.SortOrder, g.RatioBasisPoints,
-			g.PointsPerUSD, g.PointsPerCNY, g.AllChannels, g.ModelOverridesJSON, ts(g.CreatedAt), ts(g.UpdatedAt))
+			g.PointsPerUSD, g.PointsPerCNY, s.boolArg(g.AllChannels), g.ModelOverridesJSON, ts(g.CreatedAt), ts(g.UpdatedAt))
 	} else {
 		return api.UserGroup{}, err
 	}
@@ -613,10 +606,10 @@ func (s *S) SaveGroup(ctx context.Context, g api.UserGroup) (api.UserGroup, erro
 // DeleteGroup removes a group and its channel grants.
 func (s *S) DeleteGroup(ctx context.Context, id string) error {
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		if _, err := txn.Exec(ctx, s.rebind(`DELETE FROM user_group_channels WHERE group_id=?`), id); err != nil {
+		if _, err := txn.Exec(ctx, `DELETE FROM user_group_channels WHERE group_id=?`, id); err != nil {
 			return err
 		}
-		affected, err := txn.Exec(ctx, s.rebind(`DELETE FROM user_groups WHERE id=?`), id)
+		affected, err := txn.Exec(ctx, `DELETE FROM user_groups WHERE id=?`, id)
 		if err != nil {
 			return err
 		}
@@ -651,7 +644,7 @@ func (s *S) ReplaceGroupChannels(ctx context.Context, groupID string, channelIDs
 	sort.Strings(ids)
 	seen := map[string]bool{}
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		if _, err := txn.Exec(ctx, s.rebind(`DELETE FROM user_group_channels WHERE group_id=?`), groupID); err != nil {
+		if _, err := txn.Exec(ctx, `DELETE FROM user_group_channels WHERE group_id=?`, groupID); err != nil {
 			return err
 		}
 		for _, id := range ids {
@@ -660,7 +653,7 @@ func (s *S) ReplaceGroupChannels(ctx context.Context, groupID string, channelIDs
 				continue
 			}
 			seen[id] = true
-			if _, err := txn.Exec(ctx, s.rebind(`INSERT INTO user_group_channels (group_id, channel_id, created_at) VALUES (?, ?, ?)`), groupID, id, ts(now)); err != nil {
+			if _, err := txn.Exec(ctx, `INSERT INTO user_group_channels (group_id, channel_id, created_at) VALUES (?, ?, ?)`, groupID, id, ts(now)); err != nil {
 				return err
 			}
 		}
@@ -838,57 +831,3 @@ func (r *singleRow) Scan(dest ...any) error {
 func rowOf(rows tx.Rows, err error) rowScanner {
 	return &singleRow{rows: rows, err: err}
 }
-
-// sqlDB adapts *sql.DB to the neutral store port. It is local by design:
-// foundation may not import database/sql, so each store owns this small
-// adapter (see backend/ARCHITECTURE.md).
-type sqlDB struct{ conn *sql.DB }
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-// Atomic runs fn inside one transaction: commit only when fn returns nil,
-// rollback otherwise. The closure receives the neutral transaction view.
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-// sqlTx is the transactional handle satisfied by *sql.Tx.
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
-}
-
-var (
-	_ tx.Tx = (*sqlTx)(nil)
-	_ tx.DB = (*sqlDB)(nil)
-)
