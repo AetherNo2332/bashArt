@@ -6,16 +6,15 @@ package checkout
 
 import (
 	"context"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"bashart/backend/capability/payment/api"
 	"bashart/backend/capability/payment/checkout/internal"
+	"bashart/backend/foundation/httpx"
 	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/tx"
 )
@@ -725,8 +724,6 @@ func (t *T) close(ctx context.Context, order api.PaymentOrder, then func(tx.Tx) 
 // RenderCSV renders the reconciliation rows of one report as CSV: every field
 // is sanitized so a spreadsheet cannot evaluate it as a formula.
 func (t *T) RenderCSV(report api.ReconcileReport) []byte {
-	var builder strings.Builder
-	writer := csv.NewWriter(&builder)
 	rows := make([][]string, 0, len(report.Items)+1)
 	rows = append(rows, []string{"day", "kind", "payment_order_id", "detail"})
 	for _, item := range report.Items {
@@ -737,39 +734,11 @@ func (t *T) RenderCSV(report api.ReconcileReport) []byte {
 		}
 		rows = append(rows, row)
 	}
-	for _, row := range rows {
-		for i := range row {
-			row[i] = csvField(row[i])
-		}
-		_ = writer.Write(row)
+	body, err := httpx.RenderCSV(rows, 0)
+	if err != nil {
+		return nil
 	}
-	writer.Flush()
-	return []byte(builder.String())
-}
-
-// csvField neutralizes leading characters a spreadsheet would treat as a
-// formula (=, +, -, @, tab, carriage return). Leading whitespace, BOM and
-// control characters are stripped before the decision, and a field carrying a
-// tab/CR/LF anywhere is quoted as well, so " =HYPERLINK(...)" or a
-// BOM-prefixed payload cannot bypass the defense.
-func csvField(value string) string {
-	if value == "" {
-		return value
-	}
-	candidate := strings.TrimLeftFunc(value, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r) || r == '\ufeff'
-	})
-	if candidate == "" {
-		return value
-	}
-	switch candidate[0] {
-	case '=', '+', '-', '@':
-		return "'" + value
-	}
-	if strings.ContainsAny(value, "\t\r\n") {
-		return "'" + value
-	}
-	return value
+	return body
 }
 
 // notifyRetryBatch is the default number of due notifications one retry sweep

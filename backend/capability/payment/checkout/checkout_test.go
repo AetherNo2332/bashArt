@@ -738,6 +738,32 @@ func TestReconcile_MatchedMissingAndCSV(t *testing.T) {
 	}
 }
 
+// TestRenderCSV_SanitizesFormulaAndPaddingFields pins the formula-injection
+// defense after the CSV writer moved to foundation/httpx: = + - @ leading
+// characters, tab/CR/LF carrying fields, and whitespace/BOM-padded payloads
+// are all apostrophe-prefixed; plain text passes through unchanged.
+func TestRenderCSV_SanitizesFormulaAndPaddingFields(t *testing.T) {
+	h := newHarness(t)
+	report := api.ReconcileReport{
+		Day: "2026-12-17",
+		Items: []string{
+			"matched|=HYPERLINK(\"http://x\")|plain",
+			"matched|+1|@mail",
+			"matched|-1|a\tb",
+			"matched| \ufeff=hidden|plain\rfield",
+		},
+	}
+	text := string(h.t.RenderCSV(report))
+	for _, want := range []string{
+		"'=HYPERLINK", "'+1", "'@mail", "'-1",
+		"'a\tb", "' \ufeff=hidden", "'plain\rfield",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("sanitized field %q missing in csv: %q", want, text)
+		}
+	}
+}
+
 func TestTwoStageCompensation_RetriesWithoutDoubleCredit(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()

@@ -3,6 +3,7 @@ package records
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"bashart/backend/capability/payment/api"
@@ -157,5 +158,34 @@ func TestQueryStoreErrors_AreClassified(t *testing.T) {
 	}
 	if _, err := records.ListReconciliations(context.Background(), api.ReconciliationQuery{}); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("classified store error = %v, want ErrNotFound preserved", err)
+	}
+}
+
+// TestExportOrdersCSV_SanitizesFormulaFields pins the formula-injection
+// defense after the CSV writer moved to foundation/httpx: = + - @ leading
+// characters, a tab-carrying field and a whitespace/BOM-padded payload are all
+// apostrophe-prefixed in the exported orders CSV.
+func TestExportOrdersCSV_SanitizesFormulaFields(t *testing.T) {
+	fake := &fakeQueries{orderPage: api.OrderPage{Orders: []api.PaymentOrder{{
+		ID:               "=cmd",
+		UserID:           "+1",
+		ProductID:        "@mail",
+		Provider:         "a\tb",
+		ProviderOrderID:  " \ufeff=hidden",
+		Status:           "plain",
+	}}}}
+	records, err := New(Deps{Queries: fake})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	out, err := records.ExportOrdersCSV(context.Background(), api.OrderQuery{})
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	text := string(out)
+	for _, want := range []string{"'=cmd", "'+1", "'@mail", "'a\tb", "' \ufeff=hidden"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("sanitized field %q missing in csv: %q", want, text)
+		}
 	}
 }

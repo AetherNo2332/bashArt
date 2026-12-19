@@ -19,7 +19,6 @@
 package http
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -28,6 +27,7 @@ import (
 
 	"bashart/backend/capability/payment/api"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/httpx"
 )
 
 // maxAdminWriteBodyBytes bounds the JSON body of an administrator write. The
@@ -381,15 +381,13 @@ type dayBody struct {
 // refused here; the day's calendar shape is the capability's own check, so a
 // syntactically fine but impossible day still reaches ValidateDay.
 func decodeDayBody(w http.ResponseWriter, r *http.Request) (string, bool) {
-	decoder := json.NewDecoder(io.LimitReader(r.Body, maxAdminWriteBodyBytes+1))
-	decoder.DisallowUnknownFields()
 	var body dayBody
-	if err := decoder.Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "payment.body", `body must be JSON {"day":"YYYY-MM-DD"}`)
-		return "", false
-	}
-	if err := decoder.Decode(&json.RawMessage{}); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "payment.body", "body must carry exactly one JSON value")
+	if err := httpx.DecodeJSON(w, r, &body, maxAdminWriteBodyBytes); err != nil {
+		if errors.Is(err, httpx.ErrTrailingData) {
+			writeError(w, http.StatusBadRequest, "payment.body", "body must carry exactly one JSON value")
+		} else {
+			writeError(w, http.StatusBadRequest, "payment.body", `body must be JSON {"day":"YYYY-MM-DD"}`)
+		}
 		return "", false
 	}
 	day := strings.TrimSpace(body.Day)
@@ -435,10 +433,7 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="reconciliation-`+day+`.csv"`)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	httpx.WriteCSV(w, "reconciliation-"+day+".csv", body)
 }
 
 // exportOrders streams the matching payment orders as CSV. Filters mirror the
@@ -523,10 +518,7 @@ func (h *Handler) exportItems(w http.ResponseWriter, r *http.Request) {
 
 // writeCSV sets the CSV content type and disposition and streams the body.
 func writeCSV(w http.ResponseWriter, filename string, body []byte) {
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	httpx.WriteCSV(w, filename, body)
 }
 
 // requireAdmin resolves the live administrator actor. Any failure, including
@@ -571,11 +563,9 @@ func methodNotAllowed(w http.ResponseWriter, allow string) {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{"code": code, "message": message})
+	httpx.WriteError(w, status, code, message)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	httpx.WriteJSON(w, status, body)
 }

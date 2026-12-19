@@ -6,9 +6,7 @@ package http
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -18,6 +16,7 @@ import (
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/httpx"
 )
 
 const (
@@ -786,14 +785,12 @@ func (h *Handler) orderByID(w http.ResponseWriter, r *http.Request) {
 
 // decode reads one bounded JSON body and rejects trailing content.
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		writeError(w, http.StatusBadRequest, "billing.body", "invalid JSON body")
-		return false
-	}
-	if err := decoder.Decode(new(struct{})); err != io.EOF {
-		writeError(w, http.StatusBadRequest, "billing.body", "trailing content after JSON body")
+	if err := httpx.DecodeJSON(w, r, target, maxRequestBody); err != nil {
+		if errors.Is(err, httpx.ErrTrailingData) {
+			writeError(w, http.StatusBadRequest, "billing.body", "trailing content after JSON body")
+		} else {
+			writeError(w, http.StatusBadRequest, "billing.body", "invalid JSON body")
+		}
 		return false
 	}
 	return true
@@ -923,11 +920,9 @@ func methodNotAllowed(w http.ResponseWriter, allow string) {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{"code": code, "message": message})
+	httpx.WriteError(w, status, code, message)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	httpx.WriteJSON(w, status, body)
 }

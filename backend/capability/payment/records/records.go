@@ -6,15 +6,13 @@ package records
 
 import (
 	"context"
-	"encoding/csv"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
-	"unicode"
 
 	"bashart/backend/capability/payment/api"
 	"bashart/backend/capability/payment/records/internal"
+	"bashart/backend/foundation/httpx"
 )
 
 // queries is the narrow read seam the records facade owns: the paged list
@@ -108,7 +106,11 @@ func (t *T) ExportOrdersCSV(ctx context.Context, query api.OrderQuery) ([]byte, 
 			formatTime(order.CreatedAt), formatTime(order.PaidAt), formatTime(order.CreditedAt),
 		})
 	}
-	return renderCSV(rows), nil
+	body, err := httpx.RenderCSV(rows, 0)
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
 }
 
 // ExportReconciliationsCSV renders the matching reconciliation runs as CSV.
@@ -129,7 +131,11 @@ func (t *T) ExportReconciliationsCSV(ctx context.Context, query api.Reconciliati
 			strconv.FormatInt(run.Checked, 10), strconv.FormatInt(run.Mismatched, 10), formatTime(run.CreatedAt),
 		})
 	}
-	return renderCSV(rows), nil
+	body, err := httpx.RenderCSV(rows, 0)
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
 }
 
 // ExportItemsCSV renders the matching reconciliation item rows as CSV.
@@ -149,22 +155,11 @@ func (t *T) ExportItemsCSV(ctx context.Context, query api.ReconciliationItemQuer
 			item.ID, item.RunID, item.PaymentOrderID, item.Kind, item.Detail, formatTime(item.CreatedAt),
 		})
 	}
-	return renderCSV(rows), nil
-}
-
-// renderCSV writes sanitized rows: every field is neutralized so a spreadsheet
-// cannot evaluate it as a formula.
-func renderCSV(rows [][]string) []byte {
-	var builder strings.Builder
-	writer := csv.NewWriter(&builder)
-	for _, row := range rows {
-		for i := range row {
-			row[i] = csvField(row[i])
-		}
-		_ = writer.Write(row)
+	body, err := httpx.RenderCSV(rows, 0)
+	if err != nil {
+		return nil, err
 	}
-	writer.Flush()
-	return []byte(builder.String())
+	return body, nil
 }
 
 // formatTime renders a stored timestamp as RFC3339; a zero time renders empty.
@@ -173,28 +168,4 @@ func formatTime(at time.Time) string {
 		return ""
 	}
 	return at.UTC().Format(time.RFC3339Nano)
-}
-
-// csvField neutralizes leading characters a spreadsheet would treat as a
-// formula (=, +, -, @, tab, carriage return). Leading whitespace, BOM and
-// control characters are stripped before the decision; a field carrying a
-// tab/CR/LF anywhere is quoted as well.
-func csvField(value string) string {
-	if value == "" {
-		return value
-	}
-	candidate := strings.TrimLeftFunc(value, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r) || r == '\ufeff'
-	})
-	if candidate == "" {
-		return value
-	}
-	switch candidate[0] {
-	case '=', '+', '-', '@':
-		return "'" + value
-	}
-	if strings.ContainsAny(value, "\t\r\n") {
-		return "'" + value
-	}
-	return value
 }
