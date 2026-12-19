@@ -61,3 +61,18 @@ export interface AdminChannelHealthDTO {
   last_failure_at: string
   recent_failures: AdminRecentFailureDTO[]
 }
+
+/** 上游模型候选（`POST /admin/channels/{id}/upstream-fetch`）。 */
+export interface UpstreamCandidateDTO {
+  model_key: string
+  display_name: string
+  capability: string
+  protocol: string
+}
+
+/** 上游连接 / 模型探测结果（`POST /admin/channel-models/{id}/probe`）。 */
+export interface ProbeResultDTO {
+  ok: boolean
+  detail: string
+  probed_at: string
+}
