@@ -11,6 +11,7 @@ import (
 
 	auditapi "bashart/backend/capability/audit/api"
 	"bashart/backend/capability/policysettings/api"
+	"bashart/backend/capability/policysettings/policy"
 	"bashart/backend/capability/policysettings/snapshot"
 	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/tx"
@@ -94,18 +95,25 @@ func (c keyCatalog) seedable() []api.KeySpec {
 	return specs
 }
 
-// builtinKeySpecs is the immutable built-in catalogue: five product switches,
-// the system storage bucket and the storage profile prefix family. Keys the
-// composition root supplies through Deps.Keys — including the S2 workbench
-// image/video switches and the task limits — are not built in and become usable
-// only when a Module is constructed with those specs.
-func builtinKeySpecs() []api.KeySpec {
+// builtinKeySpecs is the immutable built-in catalogue: the five product
+// switches, the runtime-policy composites (feature availability, drawing
+// engine, response interception, LibTV, runtime policy), the system storage
+// bucket and the storage profile prefix family. Keys the composition root
+// supplies through Deps.Keys — including the S2 workbench image/video switches
+// and the task limits — are not built in and become usable only when a Module
+// is constructed with those specs.
+func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 	return []api.KeySpec{
 		{Key: api.KeyAutoRefundEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyEmailDomainWhitelist, Kind: kindStrings, Default: json.RawMessage(`[]`)},
 		{Key: api.KeyAllowUserS3, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeySMSEmailRegistration, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyWorkbenchEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeyFeatureAvailability, Kind: kindJSON, Default: p.DefaultFeatureAvailability(), Validate: p.ValidateFeatureAvailability},
+		{Key: api.KeyDrawingEngine, Kind: kindJSON, Default: p.DefaultDrawingEngine(), Validate: p.ValidateDrawingEngine},
+		{Key: api.KeyResponseInterception, Kind: kindJSON, Default: p.DefaultInterception(), Validate: p.ValidateInterception},
+		{Key: api.KeyLibTV, Kind: kindJSON, Default: p.DefaultLibTV(), Validate: p.ValidateLibTV},
+		{Key: api.KeyRuntimePolicy, Kind: kindJSON, Validate: p.ValidateRuntimePolicy},
 		{Key: storageSystemKey, Kind: kindStorage},
 		{Key: storageSettingPrefix, Prefix: true, Kind: kindStorage},
 	}
@@ -113,9 +121,9 @@ func builtinKeySpecs() []api.KeySpec {
 
 // buildCatalog merges the built-in definitions with the caller's extra keys and
 // validates every entry once, at construction.
-func buildCatalog(custom []api.KeySpec) (keyCatalog, error) {
+func buildCatalog(custom []api.KeySpec, p *policy.Policy) (keyCatalog, error) {
 	catalog := keyCatalog{exact: map[string]api.KeySpec{}}
-	for _, spec := range builtinKeySpecs() {
+	for _, spec := range builtinKeySpecs(p) {
 		if err := validateSpecShape(spec, true); err != nil {
 			return keyCatalog{}, fmt.Errorf("policysettings: built-in key %q: %w", spec.Key, err)
 		}
@@ -202,6 +210,7 @@ func isKnownKind(kind string) bool {
 type Module struct {
 	deps    api.Deps
 	catalog keyCatalog
+	policy  *policy.Policy
 }
 
 // New is the only constructor of the capability.
@@ -220,11 +229,15 @@ func New(deps api.Deps) (*Module, error) {
 	if deps.Audit == nil {
 		return nil, errclass.NewError(errclass.ClassInternal, "policysettings.wiring", "api.Deps.Audit is required")
 	}
-	catalog, err := buildCatalog(deps.Keys)
+	policyFacade, err := policy.New(policy.Deps{})
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "policysettings.wiring", "policy composites wiring failed", err)
+	}
+	catalog, err := buildCatalog(deps.Keys, policyFacade)
 	if err != nil {
 		return nil, errclass.Wrap(errclass.ClassInternal, "policysettings.wiring", "invalid key catalogue", err)
 	}
-	return &Module{deps: deps, catalog: catalog}, nil
+	return &Module{deps: deps, catalog: catalog, policy: policyFacade}, nil
 }
 
 // Get reads one setting exactly as stored.
@@ -396,6 +409,20 @@ func (m *Module) Limit(ctx context.Context, key string) (int64, error) {
 		return 0, err
 	}
 	return snap.Int64(key)
+}
+
+// FeatureAvailability reads the composite surface switches. A missing row
+// fails closed (ErrMissingKey), and a corrupt row fails closed as
+// ErrInvalidValue — never a zero "all disabled" struct.
+func (m *Module) FeatureAvailability(ctx context.Context) (policy.FeatureAvailability, error) {
+	setting, ok, err := m.deps.Values.Get(ctx, api.KeyFeatureAvailability)
+	if err != nil {
+		return policy.FeatureAvailability{}, storeError(err)
+	}
+	if !ok {
+		return policy.FeatureAvailability{}, fmt.Errorf("%w: %s has no row", api.ErrMissingKey, api.KeyFeatureAvailability)
+	}
+	return m.policy.DecodeFeatureAvailability(setting.Value)
 }
 
 // rawValues reads one key and shapes it as the snapshot input. A missing row

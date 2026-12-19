@@ -109,4 +109,20 @@ const (
 	// through Deps.Keys by the composition root, not built into the capability;
 	// the consumer fails closed when the row is absent or malformed.
 	KeyTaskMaxConcurrency = "task.max_concurrency"
+	// KeyRuntimePolicy is the composite runtime budget policy (resource /
+	// storage / task / request groups). It is a built-in catalogue key: no
+	// typed consumer exists yet, so the row is registered with a structural
+	// validator and no seed default.
+	KeyRuntimePolicy = "runtime_policy"
+	// KeyFeatureAvailability is the composite set of user-facing surface
+	// switches. The public read axis projects only its availability booleans.
+	KeyFeatureAvailability = "feature_availability"
+	// KeyDrawingEngine selects the default canvas editor engine.
+	KeyDrawingEngine = "drawing_engine"
+	// KeyResponseInterception holds the response-text replacement rules.
+	KeyResponseInterception = "response_interception"
+	// KeyLibTV holds the LibTV import switch. The credential itself is not
+	// persisted here in this lane: it needs an encryption port that does not
+	// exist in the base yet.
+	KeyLibTV = "libtv"
 )

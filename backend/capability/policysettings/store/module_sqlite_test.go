@@ -415,9 +415,10 @@ func TestPolicysettingsSet_AuditFailureRollsBack(t *testing.T) {
 	}
 }
 
-// TestSeedDefaults_SeedsOnlyCatalogDefaults checks that exactly the five switch
-// rows with defaults are inserted, storage.* stays absent and the seeded values
-// match the lead's rulings (auto_refund false; whitelist [] = unrestricted).
+// TestSeedDefaults_SeedsOnlyCatalogDefaults checks that exactly the nine
+// catalogue rows with defaults are inserted, storage.* stays absent and the
+// seeded values match the lead's rulings (auto_refund false; whitelist [] =
+// unrestricted).
 func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	ctx := context.Background()
 	f := newSQLFixture(t)
@@ -429,8 +430,8 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 5 {
-		t.Fatalf("inserted = %d, want 5", inserted)
+	if inserted != 9 {
+		t.Fatalf("inserted = %d, want 9", inserted)
 	}
 	want := map[string]string{
 		api.KeyAutoRefundEnabled:    `false`,
@@ -439,8 +440,8 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		api.KeySMSEmailRegistration: `false`,
 		api.KeyWorkbenchEnabled:     `false`,
 	}
-	if got := f.countRows(t); got != len(want) {
-		t.Fatalf("rows = %d, want %d", got, len(want))
+	if got := f.countRows(t); got != 9 {
+		t.Fatalf("rows = %d, want 9", got)
 	}
 	for key, value := range want {
 		got, ok, err := f.s.Get(ctx, key)
@@ -450,6 +451,21 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		if string(got.Value) != value || got.Revision != 1 || got.UpdatedBy != "system:seed" {
 			t.Fatalf("seeded row %q = %+v, want value %s at revision 1 by system:seed", key, got, value)
 		}
+	}
+	for _, key := range []string{
+		api.KeyFeatureAvailability, api.KeyDrawingEngine,
+		api.KeyResponseInterception, api.KeyLibTV,
+	} {
+		got, ok, err := f.s.Get(ctx, key)
+		if err != nil || !ok {
+			t.Fatalf("seeded new key %q: ok=%v err=%v", key, ok, err)
+		}
+		if got.Revision != 1 || got.UpdatedBy != "system:seed" {
+			t.Fatalf("seeded row %q = %+v", key, got)
+		}
+	}
+	if _, ok, err := f.s.Get(ctx, api.KeyRuntimePolicy); err != nil || ok {
+		t.Fatalf("runtime_policy must not be seeded: ok=%v err=%v", ok, err)
 	}
 	for _, storageKey := range []string{"storage.system", "storage.setting.avatar"} {
 		if _, ok, _ := f.s.Get(ctx, storageKey); ok {
