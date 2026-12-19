@@ -14,12 +14,22 @@ import type {
   BillingErrorCode,
   LedgerPage,
   LedgerQuery,
+  OrderPage,
+  OrderQuery,
+  RedeemBatch,
   RedeemBatchPage,
   RedeemBatchQuery,
+  RedeemCode,
   RedeemCodePage,
   RedeemCodeQuery,
+  ResolveBatchResult,
+  ResolveItem,
 } from './contracts'
-import type { BillingAdminReadPort } from './ports'
+import type {
+  BillingAdminOrderReadPort,
+  BillingAdminReadPort,
+  BillingAdminWritePort,
+} from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
 export interface BillingAdapterDeps {
@@ -27,8 +37,11 @@ export interface BillingAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器即管理员读轴端口；app 可直接注入。 */
-export type BillingAdapter = BillingAdminReadPort
+/** 适配器聚合管理员读轴、订单读轴与写轴；app 可按需取任一轴注入。 */
+export interface BillingAdapter
+  extends BillingAdminReadPort,
+    BillingAdminOrderReadPort,
+    BillingAdminWritePort {}
 
 function joinUrl(baseUrl: string, path: string): string {
   const base = baseUrl.replace(/\/$/, '')
@@ -182,6 +195,81 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     )
   }
 
+  async function listOrders(query: OrderQuery = {}, signal?: AbortSignal): Promise<OrderPage> {
+    return requestJson<OrderPage>(
+      joinUrl(baseUrl, `/billing/admin/orders${suffix(query)}`),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+  }
+
+  async function getRedeemCode(codeId: string, signal?: AbortSignal): Promise<RedeemCode> {
+    const envelope = await requestJson<{ code?: RedeemCode }>(
+      joinUrl(baseUrl, `/billing/admin/redeem-codes/${encodeURIComponent(codeId)}`),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+    if (!envelope.code) throw normalize(new Error('billing redeem code envelope missing'))
+    return envelope.code
+  }
+
+  async function disableBatch(
+    batchId: string,
+    note?: string,
+    signal?: AbortSignal,
+  ): Promise<RedeemBatch> {
+    const envelope = await requestJson<{ batch?: RedeemBatch }>(
+      joinUrl(baseUrl, `/billing/admin/redeem-batches/${encodeURIComponent(batchId)}/disable`),
+      {
+        method: 'POST',
+        credentials: 'include',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: note ?? '' }),
+      },
+      fetchImpl,
+    )
+    if (!envelope.batch) throw normalize(new Error('billing batch envelope missing'))
+    return envelope.batch
+  }
+
+  async function disableCode(
+    codeId: string,
+    note?: string,
+    signal?: AbortSignal,
+  ): Promise<RedeemCode> {
+    const envelope = await requestJson<{ code?: RedeemCode }>(
+      joinUrl(baseUrl, `/billing/admin/redeem-codes/${encodeURIComponent(codeId)}/disable`),
+      {
+        method: 'POST',
+        credentials: 'include',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: note ?? '' }),
+      },
+      fetchImpl,
+    )
+    if (!envelope.code) throw normalize(new Error('billing code envelope missing'))
+    return envelope.code
+  }
+
+  async function resolveBatch(
+    items: ResolveItem[],
+    signal?: AbortSignal,
+  ): Promise<ResolveBatchResult> {
+    return requestJson<ResolveBatchResult>(
+      joinUrl(baseUrl, '/billing/admin/orders/resolve-batch'),
+      {
+        method: 'POST',
+        credentials: 'include',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items }),
+      },
+      fetchImpl,
+    )
+  }
+
   const run = <T>(fn: () => Promise<T>): Promise<T> =>
     fn().catch((err) => {
       throw normalize(err)
@@ -191,5 +279,10 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     adminLedger: (query, signal) => run(() => adminLedger(query, signal)),
     redeemBatches: (query, signal) => run(() => redeemBatches(query, signal)),
     redeemCodes: (batchId, query, signal) => run(() => redeemCodes(batchId, query, signal)),
+    listOrders: (query, signal) => run(() => listOrders(query, signal)),
+    getRedeemCode: (codeId, signal) => run(() => getRedeemCode(codeId, signal)),
+    disableBatch: (batchId, note, signal) => run(() => disableBatch(batchId, note, signal)),
+    disableCode: (codeId, note, signal) => run(() => disableCode(codeId, note, signal)),
+    resolveBatch: (items, signal) => run(() => resolveBatch(items, signal)),
   }
 }

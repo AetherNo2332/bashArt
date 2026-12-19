@@ -115,6 +115,100 @@ describe('capabilities/billing adapter', () => {
     expect(calls[0]?.input).toBe('/billing/admin/redeem-batches/b1/codes?status=unredeemed&page=1&page_size=5')
   })
 
+  test('listOrders 编码订单筛选并解码订单页', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        Orders: [
+          { ID: 'o1', UserID: 'u1', Capability: 'text', Status: 'settled', BillingMode: 'token',
+            ReservedMicrocredits: 1000, ActualMicrocredits: 800, RefundedMicrocredits: 0,
+            ProviderReqID: '', IdempotencyKey: 'idem-1', UncertainReason: '',
+            CreatedAt: '2026-12-18T00:00:00Z', UpdatedAt: '2026-12-18T00:01:00Z' },
+        ],
+        Total: 1, Page: 1, PageSize: 10,
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const page = await adapter.listOrders({ status: 'settled', keyword: 'o1' })
+    expect(page.Orders?.[0]?.ID).toBe('o1')
+    expect(calls[0]?.input).toBe('/billing/admin/orders?status=settled&keyword=o1')
+  })
+
+  test('getRedeemCode 解包 {code} 信封', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        code: { ID: 'c1', BatchID: 'b1', Code: 'abc', AmountMicrocredits: 500, Status: 'unredeemed',
+          Disabled: false, RedeemedBy: '', RedeemedAt: '', DisabledAt: '', DisabledBy: '',
+          CreatedAt: '2026-12-18T00:00:00Z' },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const code = await adapter.getRedeemCode('c1')
+    expect(code.ID).toBe('c1')
+    expect(calls[0]?.input).toBe('/billing/admin/redeem-codes/c1')
+  })
+
+  test('disableBatch POST 备注并解包 {batch} 信封', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        batch: { ID: 'b1', CreatedBy: 'admin-1', Count: 2, RedeemedCount: 0, Status: 'active',
+          Microcredits: 500, Note: 'campaign', CreatedAt: '2026-12-18T00:00:00Z',
+          Disabled: true, DisabledAt: '2026-12-18T01:00:00Z', DisabledBy: 'admin-1', Codes: null },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const batch = await adapter.disableBatch('b1', 'revoke')
+    expect(batch.Disabled).toBe(true)
+    expect(calls[0]?.input).toBe('/billing/admin/redeem-batches/b1/disable')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ note: 'revoke' }))
+  })
+
+  test('disableCode POST 备注并解包 {code} 信封', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        code: { ID: 'c1', BatchID: 'b1', Code: 'abc', AmountMicrocredits: 500, Status: 'unredeemed',
+          Disabled: true, RedeemedBy: '', RedeemedAt: '', DisabledAt: '2026-12-18T01:00:00Z',
+          DisabledBy: 'admin-1', CreatedAt: '2026-12-18T00:00:00Z' },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const code = await adapter.disableCode('c1', 'revoke')
+    expect(code.Disabled).toBe(true)
+    expect(calls[0]?.input).toBe('/billing/admin/redeem-codes/c1/disable')
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ note: 'revoke' }))
+  })
+
+  test('resolveBatch POST 条目并回传逐条结果汇总', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        Outcomes: [
+          { OrderID: 'o1', Action: 'settle', Status: 'settled', AmountMicrocredits: 800, Message: '' },
+          { OrderID: 'o2', Action: 'refund', Status: 'failed', AmountMicrocredits: 0, Message: 'illegal transition' },
+        ],
+        Settled: 1, Refunded: 0, Failed: 1, Skipped: 0,
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const result = await adapter.resolveBatch([
+      { order_id: 'o1', action: 'settle', amount_microcredits: 800 },
+      { order_id: 'o2', action: 'refund', amount_microcredits: 0 },
+    ])
+    expect(result.Settled).toBe(1)
+    expect(result.Failed).toBe(1)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.body).toBe(
+      JSON.stringify({ items: [
+        { order_id: 'o1', action: 'settle', amount_microcredits: 800 },
+        { order_id: 'o2', action: 'refund', amount_microcredits: 0 },
+      ] }),
+    )
+  })
+
   test('AbortSignal 透传；baseUrl 拼接端点', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, { Entries: [], Total: 0, Page: 0, PageSize: 0 }),

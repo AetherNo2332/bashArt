@@ -16,9 +16,17 @@ import type {
   AffiliateCommissionQuery,
   AffiliateError,
   AffiliateErrorCode,
+  AffiliateReferralInviteePage,
+  AffiliateReferralInviteeQuery,
+  AffiliateReferralOverview,
   AffiliateSettings,
 } from './contracts'
-import type { AffiliateAdminPort, AffiliateBindPort, AffiliateSettingsPort } from './ports'
+import type {
+  AffiliateAdminPort,
+  AffiliateBindPort,
+  AffiliateOverviewReaderPort,
+  AffiliateSettingsPort,
+} from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
 export interface AffiliateAdapterDeps {
@@ -26,8 +34,12 @@ export interface AffiliateAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合三条轴端口；app 可按需取其中任一轴注入。 */
-export interface AffiliateAdapter extends AffiliateBindPort, AffiliateSettingsPort, AffiliateAdminPort {}
+/** 适配器聚合绑定 / 策略 / 后台佣金 / 用户推广读轴；app 可按需取任一轴注入。 */
+export interface AffiliateAdapter
+  extends AffiliateBindPort,
+    AffiliateSettingsPort,
+    AffiliateAdminPort,
+    AffiliateOverviewReaderPort {}
 
 function joinUrl(baseUrl: string, path: string): string {
   const base = baseUrl.replace(/\/$/, '')
@@ -148,17 +160,24 @@ export function createAffiliateAdapter(deps: AffiliateAdapterDeps): AffiliateAda
     )
   }
 
+  function paged(query: { page?: number; page_size?: number }): string {
+    const params = new URLSearchParams()
+    if (query.page !== undefined) params.set('page', String(query.page))
+    if (query.page_size !== undefined) params.set('page_size', String(query.page_size))
+    return params.size > 0 ? `?${params.toString()}` : ''
+  }
+
   const adapter: AffiliateAdapter = {
     bind: (req: AffiliateBindRequest, signal) =>
       postJson<AffiliateBindResult>('/affiliate/bind', req, signal),
     settings: (signal) => getJson<AffiliateSettings>('/affiliate/settings', signal),
-    commissions: (query: AffiliateCommissionQuery = {}, signal) => {
-      const params = new URLSearchParams()
-      if (query.page !== undefined) params.set('page', String(query.page))
-      if (query.page_size !== undefined) params.set('page_size', String(query.page_size))
-      const suffix = params.size > 0 ? `?${params.toString()}` : ''
-      return getJson<AffiliateCommissionPage>(`/affiliate/admin/commissions${suffix}`, signal)
-    },
+    commissions: (query: AffiliateCommissionQuery = {}, signal) =>
+      getJson<AffiliateCommissionPage>(`/affiliate/admin/commissions${paged(query)}`, signal),
+    overview: (signal) => getJson<AffiliateReferralOverview>('/affiliate/overview', signal),
+    invitees: (query: AffiliateReferralInviteeQuery = {}, signal) =>
+      getJson<AffiliateReferralInviteePage>(`/affiliate/invitees${paged(query)}`, signal),
+    ownCommissions: (query: AffiliateCommissionQuery = {}, signal) =>
+      getJson<AffiliateCommissionPage>(`/affiliate/commissions${paged(query)}`, signal),
   }
 
   const run = <T>(fn: () => Promise<T>): Promise<T> =>
@@ -170,5 +189,8 @@ export function createAffiliateAdapter(deps: AffiliateAdapterDeps): AffiliateAda
     bind: (req, signal) => run(() => adapter.bind(req, signal)),
     settings: (signal) => run(() => adapter.settings(signal)),
     commissions: (query, signal) => run(() => adapter.commissions(query, signal)),
+    overview: (signal) => run(() => adapter.overview(signal)),
+    invitees: (query, signal) => run(() => adapter.invitees(query, signal)),
+    ownCommissions: (query, signal) => run(() => adapter.ownCommissions(query, signal)),
   }
 }

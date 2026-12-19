@@ -23,7 +23,7 @@ import type {
   ReconciliationPage,
   ReconciliationQuery,
 } from './contracts'
-import type { PaymentAdminReadPort, PaymentReconciliationPort } from './ports'
+import type { PaymentAdminExportPort, PaymentAdminReadPort, PaymentReconciliationPort } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
 export interface PaymentAdapterDeps {
@@ -31,8 +31,11 @@ export interface PaymentAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合对账导出轴与管理员读轴；app 可按需取其中任一轴注入。 */
-export interface PaymentAdapter extends PaymentReconciliationPort, PaymentAdminReadPort {}
+/** 适配器聚合对账导出轴、管理员 CSV 导出轴与管理员读轴；app 可按需取任一轴注入。 */
+export interface PaymentAdapter
+  extends PaymentReconciliationPort,
+    PaymentAdminExportPort,
+    PaymentAdminReadPort {}
 
 function joinUrl(baseUrl: string, path: string): string {
   const base = baseUrl.replace(/\/$/, '')
@@ -166,11 +169,12 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
   const fetchImpl = deps.fetchImpl
   const baseUrl = deps.baseUrl ?? ''
 
-  async function exportCsv(day: string, signal?: AbortSignal): Promise<Blob> {
-    const response = await fetchImpl(
-      joinUrl(baseUrl, `/payment/admin/reconciliations/export?day=${encodeURIComponent(day)}`),
-      { method: 'GET', credentials: 'include', signal },
-    )
+  async function readCsv(path: string, signal?: AbortSignal): Promise<Blob> {
+    const response = await fetchImpl(joinUrl(baseUrl, path), {
+      method: 'GET',
+      credentials: 'include',
+      signal,
+    })
     if (!response.ok) {
       const text = await response.text()
       const { code, message } = readErrorBody(response.status, text)
@@ -178,6 +182,10 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     }
     const bytes = await response.arrayBuffer()
     return new Blob([bytes], { type: 'text/csv; charset=utf-8' })
+  }
+
+  async function exportCsv(day: string, signal?: AbortSignal): Promise<Blob> {
+    return readCsv(`/payment/admin/reconciliations/export?day=${encodeURIComponent(day)}`, signal)
   }
 
   async function listOrders(query: OrderQuery = {}, signal?: AbortSignal): Promise<OrderPage> {
@@ -211,6 +219,26 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     )
   }
 
+  async function exportOrdersCsv(query: OrderQuery = {}, signal?: AbortSignal): Promise<Blob> {
+    return readCsv(`/payment/admin/orders/export${suffix(query)}`, signal)
+  }
+
+  async function exportReconciliationsCsv(
+    query: ReconciliationQuery = {},
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    return readCsv(`/payment/admin/runs/export${suffix(query)}`, signal)
+  }
+
+  async function exportItemsCsv(
+    runId: string,
+    query: ReconciliationItemQuery = {},
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const scoped = { ...query, run_id: runId }
+    return readCsv(`/payment/admin/items/export${suffix(scoped)}`, signal)
+  }
+
   const run = <T>(fn: () => Promise<T>): Promise<T> =>
     fn().catch((err) => {
       throw normalize(err)
@@ -218,6 +246,9 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
 
   return {
     exportCsv: (day, signal) => run(() => exportCsv(day, signal)),
+    exportOrdersCsv: (query, signal) => run(() => exportOrdersCsv(query, signal)),
+    exportReconciliationsCsv: (query, signal) => run(() => exportReconciliationsCsv(query, signal)),
+    exportItemsCsv: (runId, query, signal) => run(() => exportItemsCsv(runId, query, signal)),
     listOrders: (query, signal) => run(() => listOrders(query, signal)),
     listReconciliations: (query, signal) => run(() => listReconciliations(query, signal)),
     listReconciliationItems: (runId, query, signal) =>
