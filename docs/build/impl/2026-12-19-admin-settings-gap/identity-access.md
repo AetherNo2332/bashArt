@@ -5,9 +5,9 @@
 
 ## 1. 状态与结论
 
-**状态：部分完成（本轮范围内后端闭环、前端读轴与 account 写面接通；admin 用户写面 UI 占位，登记为下一轮增量）。**
+**状态：本轮范围内完成（后端闭环；前端读轴、account 写面与 admin 用户目录写面 UI 接通；残留筛选/分页与跨域详情子页签登记为债务 D-IA-10）。**
 
-一句话结论：访问策略键目录/校验/公开读轴、identity 管理目录合同与 HTTP 面、分组读端点、audit 台账筛选扩展与登录事件写线、前端 admin/account 接线均已落地并通过后端窄测/build/arch 与前端 typecheck/窄测/lint/i18n/build；PG 实库未验证，登记债务。
+一句话结论：访问策略键目录/校验/公开读轴、identity 管理目录合同与 HTTP 面、分组读端点、audit 台账筛选扩展与登录事件写线、前端 admin 用户目录管理面（新建/编辑/停用/批量停用/详情抽屉）与 account 写面均已落地并通过后端窄测/build/arch 与前端 typecheck/窄测/lint/i18n/build；PG 实库未验证，登记债务。
 
 ## 2. 改动文件清单
 
@@ -57,8 +57,13 @@
 
 **`features/admin/`**
 - `model/types.ts` — `AdminUserQuery`/`AdminLoginLogQuery`。
-- `model/ports.ts` — `listUsers`/`listUserGroups`/`listLoginLogs` 端口。
-- `model/configs/registry.ts` — users 列（name/role/status/group/time）与禁用占位动作（new/disable/bulkDisable）；user-groups 列（name/rate/currency）；login-logs 列（user/status/device/time）；`ACCESS_FIELDS` 扩为 19 个访问设置字段（标量键 + `linuxdo_oauth.<field>` 嵌套键，`policyKey` 标注）；access 配置 gap 改 capability、save 动作启用。
+- `model/types.ts` — `AdminUserQuery`/`AdminLoginLogQuery`；写面草稿 `AdminUserDraft`/`AdminUserUpdateDraft`、详情投影 `AdminUserDetailView`/`AdminUserIdentityBinding`、批量停用回执 `AdminBulkDisableResult`。
+- `model/ports.ts` — 读轴 `listUsers`/`listUserGroups`/`listLoginLogs`；写轴 `createUser`/`updateUser`/`disableUser`/`bulkDisableUsers`/`getUserDetail`（写动作结果为判别联合 `AdminActionResult`，失败带 kind + message）。
+- `model/configs/registry.ts` — users 列（name/role/status/group/time）与新建/停用/批量停用动作启用；user-groups 列（name/rate/currency）；login-logs 列（user/status/device/time）；`ACCESS_FIELDS` 扩为 19 个访问设置字段（标量键 + `linuxdo_oauth.<field>` 嵌套键，`policyKey` 标注）；access 配置 gap 改 capability、save 动作启用。
+- `ui/panes/users-pane.tsx`（新）— 用户目录管理面：搜索框、行选择（单选/全选）、新建/编辑弹窗、停用与批量停用二次确认、详情抽屉入口；写后重读列表，失败按分类 reason + 后端 message 提示。
+- `ui/panes/users-form-dialog.tsx`（新）— 新建/编辑表单弹窗（用户名/邮箱/手机号/密码/显示名/角色/状态/分组/推广员；编辑不改密码与邮箱）。
+- `ui/panes/user-detail-drawer.tsx`（新）— 右侧详情抽屉：概览 + 联邦绑定；账本/存储/任务/审计子页签保留明确占位。
+- `ui/admin-shell.tsx` — `users` 路由分发到 `UsersPane`；`ui/admin-page.mount.test.tsx` — 回退夹具下工具栏挂载回归。
 - `index.ts`、`messages/en-US.ts`、`messages/zh-CN.ts` — 门面导出与新 i18n 键（两 locale 键集一致）。
 
 **`features/account/`**
@@ -69,14 +74,14 @@
 - `index.ts`、`messages/en-US.ts`、`messages/zh-CN.ts` — 门面与新 i18n 键。
 
 **`app/adapters/` 与装配**
-- `admin-capability-ports.ts` — 重写：签名 `(policySettings, identityAdmin, audit, groups, assetsAdmin, affiliate, fallback)`；`readAccess` 跨 9 个 policysettings 键投影草稿行；`saveAccess` 拆回标量键与 Linux.do 连接对象；users/groups/login-logs 行投影；分类化错误归一。
+- `admin-capability-ports.ts` — 重写：签名 `(policySettings, identityAdmin, audit, groups, assetsAdmin, affiliate, fallback)`；`readAccess` 跨 9 个 policysettings 键投影草稿行；`saveAccess` 拆回标量键与 Linux.do 连接对象；users/groups/login-logs 行投影；identity 写端口（create/update/disable/bulkDisable/detail）wire ↔ 域形状映射与分类化错误归一。
 - `account-capability-ports.ts` — 扩 capability Pick（`getProfile`/`getAvatar`/`updateAvatar`/`requestCode`/`changePassword`/`changeEmail`/`begin`）；分类化映射；`beginOAuthRebind` 经注入 `redirect?(url)` 回调跳转。
 - `audit-runtime.ts`（新）、`logicalmodel-runtime.ts`（新）— 仿 identity-runtime 单例，`createCapabilityRuntime` 注入 baseUrl/fetchImpl。
 - `routes/route-modules.ts` — AdminPage lazy 加载 audit/logicalmodel runtime 并传入新签名；SettingsPage 接 account 新端口。
 - `adapters.test.ts` — 旧签名夹具更新（补 unused 端口；account fixture 补全 7 方法）。
 
 **i18n 生成物**
-- `i18n/generated/registry.ts`、`i18n/generated/boot-messages.json` — `bun run i18n:gen` 生成（2270 keys × 2 locales）。
+- `i18n/generated/registry.ts`、`i18n/generated/boot-messages.json` — `bun run i18n:gen` 生成（2316 keys × 2 locales）。
 
 ## 3. 后端契约 / HTTP 端点 / 迁移与归属登记
 
@@ -129,12 +134,12 @@
 
 ### 5.2 前端（`web/`）
 
-- `bun run i18n:gen` → 生成 `registry.ts`（2270 keys × 2 locales）。
+- `bun run i18n:gen` → 生成 `registry.ts`（2316 keys × 2 locales）。
 - `bun run typecheck` → exit 0（`tsc --noEmit` 零错）。
-- 窄测 `bun test --isolate src/capabilities/audit src/capabilities/logicalmodel src/capabilities/identity src/features/admin src/features/account src/app/adapters` → **112 pass / 0 fail / 705 expect**，17 files。
-- `bun run lint`（`node scripts/guard.mjs`）→ 通过（834 文件；仅既有 skills/tasks advisory，非本轮引入）。
-- `bun run i18n:check` → 注册表一致（2270 keys × 2 locales）。
-- `bun run build` → ✓ built（admin/account chunk 产物正常）。
+- 窄测 `bun test --isolate src/capabilities/audit src/capabilities/logicalmodel src/capabilities/identity src/features/admin src/features/account src/app/adapters` → **115 pass / 0 fail / 714 expect**，17 files（含 identity admin 写端口映射 3 条：create/update/disable/bulk/detail 映射与分类化失败回归）。
+- `bun run lint`（`node scripts/guard.mjs`）→ 通过（837 文件；仅既有 skills/tasks advisory，非本轮引入）。
+- `bun run i18n:check` → 注册表一致（2316 keys × 2 locales）。
+- `bun run build` → ✓ built（admin chunk 53.70 kB、account chunk 31.58 kB 产物正常）。
 
 ### 5.3 PG 状态（如实登记）
 
@@ -145,7 +150,8 @@
 | ID | 证据 | 根因 | 归属 | 影响 | 临时方案 | 退出条件 |
 | --- | --- | --- | --- | --- | --- | --- |
 | D-IA-01 | 本机无 `BASHART_TEST_PG_DSN`；`pg_live` 测试未运行 | 环境未提供 PG 实例 | identity/audit/policysettings store | PG 部署前 SQL 正确性、冲突分类未证实 | 仅编译 vet；SQLite 实库测试覆盖语义 | 在有 DSN 环境跑通 `pg_live` 测试并核对方言差异 |
-| D-IA-02 | admin `AdminPorts` 未暴露 createUser/updateUser/disableUser/bulkDisableUsers/getUserDetail；registry 动作 disabled 占位；通用 ConfigList 框架无行选择/弹窗/抽屉机制 | 前端写面框架（选择件/表单/抽屉）未建；本轮只接读轴与访问设置保存 | 前端 admin（下一轮增量） | 后台无法在界面新建/编辑/停用/批量停用用户、查看详情抽屉 | 后端 HTTP 与 identity 能力包写端口已具备，UI 保持明确未接占位 | 通用表格选择件 + 表单/抽屉落地，admin 端口接通写面并分类化返回结果 |
+| D-IA-02 | **已闭环（本轮写面增量）**：admin `AdminPorts` 已暴露 createUser/updateUser/disableUser/bulkDisableUsers/getUserDetail；UsersPane 接通新建/编辑/停用/批量停用/详情抽屉，写后重读、分类化失败提示 | 前端写面框架（选择件/表单/抽屉）已落地 | 前端 admin | 见 D-IA-10 残留筛选/分页缺口 | — | — |
+| D-IA-10 | 用户目录列表仅搜索框 + 单页 20 条；无角色/状态/分组下拉筛选与分页控件；详情抽屉账本/存储/任务/审计子页签未接 | 通用列表框架未提供筛选下拉与分页器；跨域子页签合同未对齐 | 前端 admin | 大目录下翻页与按角色/状态筛选不可用；详情子页签保持占位 | 搜索 + 单页；抽屉概览与联邦绑定可用 | 列表筛选下拉/分页控件落地；跨域快照随各能力包接通 |
 | D-IA-03 | `saveAccess` 不传 `expectedRevision`；访问设置多键保存无 per-key 乐观锁 | 草稿行未回带 revision；适配器保存分支未接 CAS | admin 装配 / policysettings | 后台低频并发写可能相互覆盖 | 顺序写；失败按分类错误返回 | 表单草稿回带 revision，保存时传 `expectedRevision`，冲突按 `ErrConflict` 分支 |
 | D-IA-04 | audit 指纹字段（result/ip/user_agent/session_ref）走 `metadata_json LIKE` 子串匹配 | 未扩结构化列/索引；metadata 为 JSON 文本 | audit store | 高频日志查询性能、特殊字符转义边界未保证 | 保守子串匹配 + 时间区间过滤 | 如需结构化过滤，扩列 + 索引（路线 B 裁决时一并落地） |
 | D-IA-05 | identity 事件写线未记录 IP/UA/SessionRef；metadata 仅 method/result/reason | surface 请求上下文未传入 module 事件写线 | identity / assembly | 审计取证字段不全 | 记录事件类型与结果成败 | 事件写线经窄端口接入请求指纹（IP/UA/会话引用） |
@@ -169,7 +175,7 @@
 - `backend/capability/logicalmodel/surface/http/handler.go`。
 - `backend/capability/policysettings/api/contract.go`、`module.go`、`snapshot/snapshot.go`、`snapshot/internal/logic.go`。
 - `web/src/app/adapters/admin-capability-ports.ts`、`account-capability-ports.ts`、`adapters.test.ts`、`routes/route-modules.ts`。
-- `web/src/features/admin/model/configs/registry.ts`、`model/ports.ts`、`model/types.ts`、`index.ts`、`messages/*`。
+- `web/src/features/admin/model/configs/registry.ts`、`model/ports.ts`、`model/types.ts`、`index.ts`、`messages/*`、`ui/admin-shell.tsx`、`ui/admin-page.mount.test.tsx`、`ui/panes/users-pane.tsx`、`ui/panes/users-form-dialog.tsx`、`ui/panes/user-detail-drawer.tsx`。
 - `web/src/features/account/model/ports.ts`、`model/types.ts`、`index.ts`、`api/unavailable.ts`、`messages/*`、`ui/panes/profile-pane.tsx`。
 - `web/src/i18n/generated/registry.ts`、`boot-messages.json`（生成物，集成阶段重新生成）。
 
@@ -182,13 +188,15 @@
 
 ## 8. 提交哈希
 
-分支 `feat/admin-identity-access`，基线 `742cee216`，4 个逻辑小提交：
+分支 `feat/admin-identity-access`，基线 `742cee216`，6 个逻辑小提交：
 
 | 提交 | 类型/范围 | 内容 |
 | --- | --- | --- |
 | `3e657d543` | feat(policysettings) | 访问策略键目录与校验：协议/Linux.do/登录模式/邮箱与验证码要求键及快照读取器（7 文件） |
 | `1e35bcb76` | feat(identity-access) | 管理目录与分组读端点：identity admin HTTP 面、audit 台账筛选扩展、登录事件写线、assembly 接线（20 文件） |
 | `5268aa4e1` | feat(front identity-access) | admin/account 接线：audit/logicalmodel 能力包、用户/分组/登录日志读轴、访问设置多键、账号写面与 i18n（33 文件） |
-| 本提交 | docs(identity-access) | 本 lane 报告（改动清单、端点与迁移归属、测试证据、债务与共享文件冲突点）；哈希见 `git log -1` |
+| `6b4de6bf5` | docs(identity-access) | 首版 lane 报告（改动清单、端点与迁移归属、测试证据、债务与共享文件冲突点） |
+| `f033dfe39` | feat(front admin) | 用户目录写端口与适配器映射：新建/编辑/停用/批量停用/详情，分类化失败归一（6 文件） |
+| `5f1b2d64d` | feat(front admin) | 用户目录管理面：行选择/新建编辑弹窗/停用二次确认/详情抽屉与 i18n（9 文件） |
 
-> 注：docs 提交可能经 amend 更新哈希；代码提交 `3e657d543`/`1e35bcb76`/`5268aa4e1` 稳定可溯。`web/dist/` 未纳入提交。
+> 注：docs 提交可能经 amend 更新哈希；代码提交 `3e657d543`/`1e35bcb76`/`5268aa4e1`/`f033dfe39`/`5f1b2d64d` 稳定可溯。`web/dist/` 未纳入提交。
