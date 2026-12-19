@@ -216,7 +216,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Mail = mailModule
 
 	binderSlot := &affiliateRegistrationBinder{}
-	identityModule, identityHandler, err := wireIdentity(deps, dialect, now, newID, policyModule, mailModule, binderSlot)
+	identityModule, identityHandler, err := wireIdentity(deps, dialect, now, newID, policyModule, auditModule, mailModule, binderSlot)
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +387,7 @@ func wireMail(deps Slice1Deps, dialect string, now func() time.Time, newID func(
 
 // wireIdentity adapts the identity store, the shared KV, the mail capability
 // and the optional affiliate registration binder.
-func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, mailModule *mail.Module, promoterBinder identityapi.PromoterBinder) (*identity.Module, http.Handler, error) {
+func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auditModule *audit.Module, mailModule *mail.Module, promoterBinder identityapi.PromoterBinder) (*identity.Module, http.Handler, error) {
 	if deps.Identity.Outbound == nil {
 		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.identity", "IdentityDeps.Outbound is required (foundation/outbound client)")
 	}
@@ -415,6 +415,9 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 		KV:                identityKV{kv: deps.KV},
 		Mail:              mailModule,
 		PromoterBinder:    promoterBinder,
+		Policy:            policySource{policy: policy},
+		Audit:             auditModule,
+		Admin:             store,
 		Now:               now,
 		NewID:             newID,
 		Fetch:             identityFetch(deps.Identity.Outbound),
@@ -437,6 +440,7 @@ func wireIdentity(deps Slice1Deps, dialect string, now func() time.Time, newID f
 	avatars := avatarStore{objects: deps.Assets.Objects, profile: module.Profile}
 	handler, err := identitysurface.New(identitysurface.Deps{
 		Auth: module, Issuer: module, Avatars: avatars, PublicSettings: module,
+		Admin: module, Authorize: adminActor(module),
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.identity.surface", "identity http wiring failed", err)

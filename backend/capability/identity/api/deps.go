@@ -5,6 +5,7 @@ import (
 	"io"
 	"time"
 
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/outbound"
 )
 
@@ -114,12 +115,32 @@ type Mail interface {
 	EmailAllowed(ctx context.Context, email string) (bool, error)
 }
 
+// AuditRecorder appends one governance action or identity event to the audit
+// ledger. The actor id comes from the admin gate or the resolved session, never a
+// request field.
+type AuditRecorder interface {
+	Append(ctx context.Context, entry auditmodel.Entry) error
+}
+
+// AdminStore is the persistence port behind the administrator directory.
+type AdminStore interface {
+	List(ctx context.Context, query AdminUserQuery) (AdminUserPage, error)
+	ApplyStatus(ctx context.Context, userID, status string, updatedAt time.Time) (bool, error)
+}
+
 // PromoterBinder forwards the affiliate code a registration carried to the
 // affiliate capability. Identity never imports affiliate: assembly injects a
 // narrow adapter. The port is optional (nil = no registration-time binding) and
 // best-effort: a binding failure must never fail the registration.
 type PromoterBinder interface {
 	BindReferral(ctx context.Context, userID, code string) error
+}
+
+// PolicySource reads the access registration facts owned by policysettings. The
+// capability owns the public projection; this port only carries the policy facts
+// so identity does not hardcode an agreement, login mode or email gate.
+type PolicySource interface {
+	RegistrationPolicy(ctx context.Context) (RegistrationPolicy, error)
 }
 
 // Deps is the complete dependency statement of the identity capability: eight
@@ -139,6 +160,17 @@ type Deps struct {
 	// PromoterBinder binds a newly registered account to the affiliate code the
 	// registration carried. Optional; failure never fails registration.
 	PromoterBinder PromoterBinder
+
+	// Policy is the registration/login policy source. Required: a missing policy
+	// source fails closed at construction instead of projecting a hardcoded one.
+	Policy PolicySource
+
+	// Audit records administrator actions and identity events. Required: an admin
+	// write that cannot record who acted must fail closed at construction.
+	Audit AuditRecorder
+
+	// Admin is the administrator directory persistence port.
+	Admin AdminStore
 
 	// Now is injected so every timestamp decision is deterministic in tests.
 	Now func() time.Time

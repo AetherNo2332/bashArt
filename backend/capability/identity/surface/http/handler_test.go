@@ -204,7 +204,10 @@ func newHandler(t *testing.T, auth api.Authenticator, issuer api.PrincipalIssuer
 
 func newHandlerWithSettings(t *testing.T, auth api.Authenticator, issuer api.PrincipalIssuer, avatars AvatarStore, settings PublicSettingsSource) *Handler {
 	t.Helper()
-	handler, err := New(Deps{Auth: auth, Issuer: issuer, Avatars: avatars, PublicSettings: settings})
+	handler, err := New(Deps{
+		Auth: auth, Issuer: issuer, Avatars: avatars, PublicSettings: settings,
+		Admin: fakeAdmin{}, Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil },
+	})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -238,6 +241,25 @@ func TestNew_RequiresPublicSettings(t *testing.T) {
 	if _, err := New(Deps{Auth: &fakeAuth{}, Issuer: fakeIssuer{}}); err == nil {
 		t.Fatal("missing PublicSettings port accepted")
 	}
+}
+
+// fakeAdmin is the no-op administrator directory used by the surface tests that
+// do not exercise the /admin/users routes.
+type fakeAdmin struct{}
+
+func (fakeAdmin) List(context.Context, api.AdminUserQuery) (api.AdminUserPage, error) {
+	return api.AdminUserPage{}, nil
+}
+func (fakeAdmin) Detail(context.Context, string) (api.AdminUserDetail, error) {
+	return api.AdminUserDetail{}, nil
+}
+func (fakeAdmin) Create(context.Context, string, api.AdminUserCreateRequest) (api.AdminUserDetail, error) {
+	return api.AdminUserDetail{}, nil
+}
+func (fakeAdmin) Update(context.Context, string, string, api.AdminUserUpdateRequest) error { return nil }
+func (fakeAdmin) Disable(context.Context, string, string) error                          { return nil }
+func (fakeAdmin) BulkDisable(context.Context, string, []string) (api.BulkDisableResult, error) {
+	return api.BulkDisableResult{}, nil
 }
 
 func TestRegister_SetsTheExportedCookiePolicy(t *testing.T) {
@@ -424,7 +446,7 @@ func TestSettings_ReturnsThePublicSnapshot(t *testing.T) {
 	wantKeys := []string{
 		"available", "first_user", "allow_register",
 		"require_email_on_register", "require_verification_on_register",
-		"email_recovery_enabled", "login_methods", "agreement_title",
+		"email_recovery_enabled", "login_methods", "login_mode", "agreement_title",
 		"agreement_content", "oidc_providers", "linux_do_enabled",
 	}
 	if len(raw) != len(wantKeys) {

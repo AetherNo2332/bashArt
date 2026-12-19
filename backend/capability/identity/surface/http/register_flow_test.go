@@ -28,11 +28,29 @@ import (
 	"bashart/backend/capability/identity/api/contracttest"
 	identitystore "bashart/backend/capability/identity/store"
 	identityhttp "bashart/backend/capability/identity/surface/http"
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/migrations"
 )
 
 var emailCodePattern = regexp.MustCompile(`[0-9]{6}`)
+
+// flowPolicy is the zero policy source used by the flow harness.
+type flowPolicy struct{}
+
+func (flowPolicy) RegistrationPolicy(context.Context) (api.RegistrationPolicy, error) {
+	return api.RegistrationPolicy{}, nil
+}
+
+// flowAudit records identity events in memory for assertions.
+type flowAudit struct {
+	entries []auditmodel.Entry
+}
+
+func (a *flowAudit) Append(_ context.Context, entry auditmodel.Entry) error {
+	a.entries = append(a.entries, entry)
+	return nil
+}
 
 // flowHarness is one process wired like assembly.wireIdentity: the real module
 // over a real SQLite store, a captured mail transport and in-memory KV counters.
@@ -110,6 +128,9 @@ func newFlowHarnessWith(t *testing.T, provider api.Provider) *flowHarness {
 		Providers: []api.Provider{provider},
 		Scopes:    []string{"run"},
 		GrantKeys: [][]byte{flowGrantKey()},
+		Policy:    flowPolicy{},
+		Audit:     &flowAudit{},
+		Admin:     st,
 		RegistrationGate: func(context.Context) (bool, error) {
 			return h.gateEnabled, nil
 		},
@@ -121,6 +142,7 @@ func newFlowHarnessWith(t *testing.T, provider api.Provider) *flowHarness {
 	h.module = module
 	handler, err := identityhttp.New(identityhttp.Deps{
 		Auth: module, Issuer: module, PublicSettings: module, Now: h.clock,
+		Admin: module, Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil },
 	})
 	if err != nil {
 		t.Fatalf("new surface: %v", err)

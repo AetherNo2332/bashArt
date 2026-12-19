@@ -62,6 +62,13 @@ type Deps struct {
 	// PublicSettings projects GET /identity/settings and is required: a missing
 	// port must fail wiring instead of serving an invented configuration.
 	PublicSettings PublicSettingsSource
+	// Admin is the administrator directory port. Required for the /admin/users
+	// routes; a missing port fails wiring.
+	Admin api.AdminDirectory
+	// Authorize resolves the live session behind the admin gate and releases the
+	// acting account id. It is injected by assembly; a request field can never name
+	// the actor.
+	Authorize func(ctx context.Context, r *http.Request) (string, error)
 	// Now is the clock used for the OAuth state-cookie expiry check; nil means
 	// time.Now. It exists so the cookie lifetime is judged by the same clock as
 	// the state row (the module's injected Now).
@@ -74,6 +81,8 @@ type Handler struct {
 	issuer         api.PrincipalIssuer
 	avatars        AvatarStore
 	settingsSource PublicSettingsSource
+	admin          api.AdminDirectory
+	authorize      func(ctx context.Context, r *http.Request) (string, error)
 	now            func() time.Time
 }
 
@@ -82,12 +91,15 @@ func New(deps Deps) (*Handler, error) {
 	if deps.Auth == nil || deps.Issuer == nil || deps.PublicSettings == nil {
 		return nil, errors.New("identity/http: Deps.Auth, Deps.Issuer and Deps.PublicSettings are required")
 	}
+	if deps.Admin == nil || deps.Authorize == nil {
+		return nil, errors.New("identity/http: Deps.Admin and Deps.Authorize are required for the admin directory")
+	}
 	now := deps.Now
 	if now == nil {
 		now = time.Now
 	}
 	return &Handler{auth: deps.Auth, issuer: deps.Issuer, avatars: deps.Avatars,
-		settingsSource: deps.PublicSettings, now: now}, nil
+		settingsSource: deps.PublicSettings, admin: deps.Admin, authorize: deps.Authorize, now: now}, nil
 }
 
 // ServeHTTP routes one identity request.
@@ -129,6 +141,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/identity/oauth/complete":
 		h.post(w, r, h.completeOAuth)
 	default:
+		if strings.HasPrefix(r.URL.Path, adminUsersPrefix) {
+			h.adminRoutes(w, r)
+			return
+		}
 		writeError(w, http.StatusNotFound, "identity.route", "unknown identity route")
 	}
 }

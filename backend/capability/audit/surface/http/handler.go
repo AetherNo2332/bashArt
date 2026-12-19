@@ -70,6 +70,27 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		Action:      query.Get("action"),
 		TargetType:  query.Get("target_type"),
 		TargetID:    query.Get("target_id"),
+		Reason:      query.Get("reason"),
+		Result:      query.Get("result"),
+		IP:          query.Get("ip"),
+		UserAgent:   query.Get("user_agent"),
+		SessionRef:  query.Get("session_ref"),
+	}
+	if raw := query.Get("from"); raw != "" {
+		from, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "audit.from", "from must be RFC3339")
+			return
+		}
+		filter.From = from
+	}
+	if raw := query.Get("to"); raw != "" {
+		to, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "audit.to", "to must be RFC3339")
+			return
+		}
+		filter.To = to
 	}
 	if raw := query.Get("limit"); raw != "" {
 		limit, err := strconv.Atoi(raw)

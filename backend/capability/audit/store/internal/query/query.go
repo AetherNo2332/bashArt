@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"bashart/backend/capability/audit/api"
 )
@@ -33,6 +34,31 @@ func Where(filter api.Filter) (string, []any) {
 	add("action", filter.Action)
 	add("target_type", filter.TargetType)
 	add("target_id", filter.TargetID)
+	add("reason", filter.Reason)
+
+	// Metadata fingerprint filters match the stored JSON object with a bounded
+	// substring match; the metadata writer escapes keys and values the same way.
+	addMetadata := func(key, value string) {
+		if value == "" {
+			return
+		}
+		clauses = append(clauses, "metadata_json LIKE ?")
+		args = append(args, `%"`+key+`":"`+value+`"%`)
+	}
+	addMetadata("result", filter.Result)
+	addMetadata("ip", filter.IP)
+	addMetadata("user_agent", filter.UserAgent)
+	addMetadata("session_ref", filter.SessionRef)
+
+	if !filter.From.IsZero() {
+		clauses = append(clauses, "created_at >= ?")
+		args = append(args, filter.From.UTC().Format(time.RFC3339Nano))
+	}
+	if !filter.To.IsZero() {
+		clauses = append(clauses, "created_at <= ?")
+		args = append(args, filter.To.UTC().Format(time.RFC3339Nano))
+	}
+
 	if len(clauses) == 0 {
 		return "", nil
 	}

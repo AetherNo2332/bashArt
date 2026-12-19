@@ -356,7 +356,13 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 		}
 		if created {
 			m.bindPromoterBestEffort(ctx, user.ID, referralCode)
-			return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+			account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+			if err != nil {
+				return api.Session{}, err
+			}
+			m.recordEvent(ctx, user.ID, "identity.register", "identity_user", user.ID, "account registered",
+				map[string]string{"method": "password", "result": "success"})
+			return account, nil
 		}
 		// Another instance created the first account between the count and the
 		// conditional insert. The bootstrap code (if any) was already consumed, so
@@ -384,7 +390,13 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 		return api.Session{}, writeError(err)
 	}
 	m.bindPromoterBestEffort(ctx, user.ID, referralCode)
-	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+	account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+	if err != nil {
+		return api.Session{}, err
+	}
+	m.recordEvent(ctx, user.ID, "identity.register", "identity_user", user.ID, "account registered",
+		map[string]string{"method": "password", "result": "success"})
+	return account, nil
 }
 
 // bindPromoterBestEffort forwards the registration affiliate code to the
@@ -415,18 +427,26 @@ func (m *Module) Login(ctx context.Context, login, password string) (api.Session
 	if err != nil {
 		if errors.Is(err, api.ErrUnauthenticated) {
 			_ = m.passwords.Verify(dummyPasswordHash, password)
+			m.recordEvent(ctx, "", "identity.login_failure", "identity_session", "", "login failed: unknown account",
+				map[string]string{"method": "password", "result": "failure", "reason": "unknown_account"})
 			return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 		}
 		return api.Session{}, fmt.Errorf("%w: account lookup failed", api.ErrUnavailable)
 	}
 	if user.PasswordHash == "" {
 		_ = m.passwords.Verify(dummyPasswordHash, password)
+		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: passwordless account",
+			map[string]string{"method": "password", "result": "failure", "reason": "passwordless"})
 		return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 	}
 	if err := m.passwords.Verify(user.PasswordHash, password); err != nil {
+		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: bad credentials",
+			map[string]string{"method": "password", "result": "failure", "reason": "bad_credentials"})
 		return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 	}
 	if user.Status != statusActive {
+		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: account suspended",
+			map[string]string{"method": "password", "result": "failure", "reason": "suspended"})
 		return api.Session{}, fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)
 	}
 	// The account row read above is the credential snapshot this login proved.
@@ -449,6 +469,8 @@ func (m *Module) Login(ctx context.Context, login, password string) (api.Session
 		}
 		return api.Session{}, err
 	}
+	m.recordEvent(ctx, user.ID, "identity.login_success", "identity_session", account.ID, "login success",
+		map[string]string{"method": "password", "result": "success"})
 	return account, nil
 }
 
@@ -810,15 +832,27 @@ func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (
 		if err != nil {
 			return api.Session{}, err
 		}
-		return m.sessions.Issue(ctx, session.IssueRequest{
+		account, err := m.sessions.Issue(ctx, session.IssueRequest{
 			UserID: user.ID, Snapshot: user, ReauthenticatedAt: reauthenticatedAt,
 		})
+		if err != nil {
+			return api.Session{}, err
+		}
+		m.recordEvent(ctx, user.ID, "identity.oauth_login", "identity_session", account.ID, "OAuth login success",
+			map[string]string{"method": result.Provider, "result": "success"})
+		return account, nil
 	}
 	created, err := m.createFederatedAccount(ctx, result)
 	if err != nil {
 		return api.Session{}, err
 	}
-	return m.sessions.Issue(ctx, session.IssueRequest{UserID: created.ID, Snapshot: created})
+	account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: created.ID, Snapshot: created})
+	if err != nil {
+		return api.Session{}, err
+	}
+	m.recordEvent(ctx, created.ID, "identity.oauth_login", "identity_user", created.ID, "OAuth account registered",
+		map[string]string{"method": result.Provider, "result": "success"})
+	return account, nil
 }
 
 // reauthenticationOf returns the timestamp that opens the five-minute
@@ -987,27 +1021,31 @@ func (m *Module) PublicSettings(ctx context.Context) (api.PublicAuthSettings, er
 	}
 
 	settings := api.PublicAuthSettings{
-		Available:                     true,
-		FirstUser:                     firstUser,
-		AllowRegister:                 allowRegister,
-		RequireEmailOnRegister:        true,
-		RequireVerificationOnRegister: true,
-		EmailRecoveryEnabled:          true,
-		LoginMethods:                  []string{"password"},
-		AgreementTitle:                "",
-		AgreementContent:              "",
-		OIDCProviders:                 make([]api.OidcProviderView, 0, len(m.deps.Providers)),
+		Available:            true,
+		FirstUser:            firstUser,
+		AllowRegister:        allowRegister,
+		EmailRecoveryEnabled: true,
+		LoginMethods:         []string{"password"},
+		OIDCProviders:        make([]api.OidcProviderView, 0, len(m.deps.Providers)),
+	}
+	if m.deps.Policy != nil {
+		policy, err := m.deps.Policy.RegistrationPolicy(ctx)
+		if err != nil {
+			return api.PublicAuthSettings{}, err
+		}
+		settings.RequireEmailOnRegister = policy.RequireEmail
+		settings.RequireVerificationOnRegister = policy.RequireVerification
+		settings.LoginMode = policy.LoginMode
+		settings.AgreementTitle = policy.AgreementTitle
+		settings.AgreementContent = policy.AgreementContent
+		settings.LinuxDOEnabled = policy.LinuxDOEnabled
 	}
 	for _, provider := range m.deps.Providers {
 		if provider.Issuer != "" || provider.JWKSURL != "" {
 			settings.OIDCProviders = append(settings.OIDCProviders, api.OidcProviderView{
 				ID: provider.Name, Label: provider.Name,
 			})
-			continue
 		}
-		// A row with neither issuer nor jwks is a plain OAuth2 provider
-		// (Linux.do). Its presence makes that login choice available.
-		settings.LinuxDOEnabled = true
 	}
 	return settings, nil
 }
@@ -1018,7 +1056,15 @@ func (m *Module) Profile(ctx context.Context, userID string) (api.Profile, error
 	if err != nil {
 		return api.Profile{}, accountReadFailure(err)
 	}
-	return m.project(user), nil
+	projection := m.project(user)
+	bindings, err := m.deps.Identities.ListByUser(ctx, user.ID)
+	if err != nil {
+		return api.Profile{}, classify(api.ErrUnavailable, err)
+	}
+	if len(bindings) > 0 {
+		projection.IdentityProvider = bindings[0].Provider
+	}
+	return projection, nil
 }
 
 // UpdateAvatar validates and normalizes the image, bumps the avatar metadata and
@@ -1049,6 +1095,8 @@ func (m *Module) UpdateAvatar(ctx context.Context, userID string, data []byte) (
 
 // Logout revokes every session of the account.
 func (m *Module) Logout(ctx context.Context, userID string) error {
+	m.recordEvent(ctx, userID, "identity.logout", "identity_session", "", "logout",
+		map[string]string{"method": "session", "result": "success"})
 	return m.sessions.RevokeAll(ctx, userID, "logout")
 }
 
@@ -1271,6 +1319,12 @@ func requireDeps(deps api.Deps) error {
 		missing = "KV"
 	case deps.Mail == nil:
 		missing = "Mail"
+	case deps.Policy == nil:
+		missing = "Policy"
+	case deps.Audit == nil:
+		missing = "Audit"
+	case deps.Admin == nil:
+		missing = "Admin"
 	case deps.Now == nil:
 		missing = "Now"
 	case deps.NewID == nil:

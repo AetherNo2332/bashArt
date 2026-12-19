@@ -156,6 +156,9 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			return
 		}
 		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeletePriceSKU(r.Context(), actor, id))
+	case path == "/admin/user-groups" && r.Method == http.MethodGet:
+		groups, err := h.groups.List(r.Context())
+		writeResultStatus(w, http.StatusOK, groups, err)
 	case path == "/admin/user-groups" && r.Method == http.MethodPost:
 		var body api.UserGroup
 		if !decode(w, r, &body) {
