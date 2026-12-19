@@ -21,6 +21,16 @@ type fakeSurface struct {
 	page         api.CommissionPage
 	pageErr      error
 	lastQuery    api.CommissionQuery
+
+	overview     api.ReferralOverview
+	overviewErr  error
+	invitees     api.ReferralInviteePage
+	inviteesErr  error
+	own          api.CommissionPage
+	ownErr       error
+	lastInvitee  api.ReferralInviteeQuery
+	lastOwn      api.CommissionQuery
+	lastUser     string
 }
 
 func (f *fakeSurface) Bind(_ context.Context, req api.BindRequest) (string, error) {
@@ -38,12 +48,30 @@ func (f *fakeSurface) ListCommissions(_ context.Context, query api.CommissionQue
 	return f.page, f.pageErr
 }
 
+func (f *fakeSurface) Overview(_ context.Context, userID string) (api.ReferralOverview, error) {
+	f.lastUser = userID
+	return f.overview, f.overviewErr
+}
+
+func (f *fakeSurface) Invitees(_ context.Context, userID string, query api.ReferralInviteeQuery) (api.ReferralInviteePage, error) {
+	f.lastUser = userID
+	f.lastInvitee = query
+	return f.invitees, f.inviteesErr
+}
+
+func (f *fakeSurface) OwnCommissions(_ context.Context, userID string, query api.CommissionQuery) (api.CommissionPage, error) {
+	f.lastUser = userID
+	f.lastOwn = query
+	return f.own, f.ownErr
+}
+
 func newHandler(t *testing.T, fake *fakeSurface, caller string, admin bool) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
 		Binder:      fake,
 		Settings:    fake,
 		Commissions: fake,
+		Overview:    fake,
 		UserID: func(*http.Request) (string, bool) {
 			if caller == "" {
 				return "", false
@@ -144,5 +172,86 @@ func TestAdminCommissionsRequiresAdminAndPages(t *testing.T) {
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/admin/commissions?page_size=999", nil))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad page_size status = %d, want 400", rec.Code)
+	}
+}
+
+func TestOverviewUsesSessionCaller(t *testing.T) {
+	fake := &fakeSurface{overview: api.ReferralOverview{
+		Code: "promo", RateBPS: 1000,
+		Stats: api.ReferralStats{ReferredCount: 2, PaidInviteeCount: 1, CommissionCount: 1},
+	}}
+	handler := newHandler(t, fake, "u1", false)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/overview", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if fake.lastUser != "u1" {
+		t.Fatalf("overview user = %q, want u1", fake.lastUser)
+	}
+	if !strings.Contains(rec.Body.String(), `"code":"promo"`) || !strings.Contains(rec.Body.String(), `"referred_count":2`) {
+		t.Fatalf("overview body = %s", rec.Body.String())
+	}
+}
+
+func TestOverviewRequiresAuth(t *testing.T) {
+	handler := newHandler(t, &fakeSurface{}, "", false)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/overview", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status = %d, want 401", rec.Code)
+	}
+}
+
+func TestInviteesPagesAndForwardsCaller(t *testing.T) {
+	fake := &fakeSurface{invitees: api.ReferralInviteePage{Total: 3, Page: 2, PageSize: 1}}
+	handler := newHandler(t, fake, "u1", false)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/invitees?page=2&page_size=1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if fake.lastUser != "u1" || fake.lastInvitee.Page != 2 || fake.lastInvitee.PageSize != 1 {
+		t.Fatalf("invitees = user=%q query=%+v, want u1 page=2 size=1", fake.lastUser, fake.lastInvitee)
+	}
+
+	handler = newHandler(t, fake, "u1", false)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/invitees?page_size=999", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad page_size status = %d, want 400", rec.Code)
+	}
+}
+
+func TestOwnCommissionsRequiresAuthAndPages(t *testing.T) {
+	fake := &fakeSurface{own: api.CommissionPage{Total: 3, Page: 2, PageSize: 1}}
+	handler := newHandler(t, fake, "", false)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/commissions", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status = %d, want 401", rec.Code)
+	}
+
+	handler = newHandler(t, fake, "u1", false)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/commissions?page=2&page_size=1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if fake.lastUser != "u1" || fake.lastOwn.Page != 2 || fake.lastOwn.PageSize != 1 {
+		t.Fatalf("own commissions = user=%q query=%+v", fake.lastUser, fake.lastOwn)
+	}
+}
+
+func TestUserReadsMapStoreUnavailable(t *testing.T) {
+	routes := []string{"/affiliate/overview", "/affiliate/invitees", "/affiliate/commissions"}
+	for _, route := range routes {
+		fake := &fakeSurface{overviewErr: api.ErrStoreUnavailable, inviteesErr: api.ErrStoreUnavailable, ownErr: api.ErrStoreUnavailable}
+		handler := newHandler(t, fake, "u1", false)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, route, nil))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s status = %d, want 503", route, rec.Code)
+		}
 	}
 }

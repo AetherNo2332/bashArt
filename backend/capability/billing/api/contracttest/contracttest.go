@@ -108,6 +108,7 @@ type codeRow struct {
 	amount    int64
 	redeemed  string
 	at        time.Time
+	disabled  bool
 	createdAt time.Time
 }
 
@@ -661,6 +662,135 @@ func (m *memory) ListRedeemCodes(_ context.Context, batchID, status string, limi
 	total := int64(len(out))
 	if offset >= len(out) {
 		return []api.RedeemCode{}, total, nil
+	}
+	out = out[offset:]
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, total, nil
+}
+
+// GetRedeemCode reads one code by identity; an unknown id is ErrNotFound.
+func (m *memory) GetRedeemCode(_ context.Context, codeID string) (api.RedeemCode, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for code, row := range m.codes {
+		if row.id == codeID {
+			derived := api.RedeemCodeUnredeemed
+			if row.redeemed != "" {
+				derived = api.RedeemCodeRedeemed
+			}
+			item := api.RedeemCode{
+				ID: row.id, BatchID: row.batchID, Code: code,
+				AmountMicrocredits: bigOf(row.amount), Status: derived,
+				Disabled: row.disabled, RedeemedBy: row.redeemed, CreatedAt: row.createdAt,
+			}
+			if row.redeemed != "" {
+				item.RedeemedAt = row.at
+			}
+			return item, nil
+		}
+	}
+	return api.RedeemCode{}, api.ErrNotFound
+}
+
+// DisableBatchThen flags one unredeemed batch and its unredeemed codes disabled.
+func (m *memory) DisableBatchThen(_ context.Context, batchID, actor, _ string, at time.Time, then func(tx.Tx) error) (api.RedeemBatch, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	batch, ok := m.batches[batchID]
+	if !ok {
+		return api.RedeemBatch{}, api.ErrNotFound
+	}
+	if batch.Disabled {
+		return api.RedeemBatch{}, api.ErrIllegalTransition
+	}
+	batch.Disabled = true
+	batch.DisabledBy = actor
+	batch.DisabledAt = at
+	m.batches[batchID] = batch
+	for code, row := range m.codes {
+		if row.batchID == batchID && row.redeemed == "" && !row.disabled {
+			row.disabled = true
+			m.codes[code] = row
+		}
+	}
+	if then != nil {
+		if err := then(memTx{}); err != nil {
+			batch.Disabled = false
+			m.batches[batchID] = batch
+			for code, row := range m.codes {
+				if row.batchID == batchID {
+					row.disabled = false
+					m.codes[code] = row
+				}
+			}
+			return api.RedeemBatch{}, err
+		}
+	}
+	return batch, nil
+}
+
+// DisableCodeThen flags one unredeemed code disabled.
+func (m *memory) DisableCodeThen(_ context.Context, codeID, actor, _ string, at time.Time, then func(tx.Tx) error) (api.RedeemCode, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for code, row := range m.codes {
+		if row.id != codeID {
+			continue
+		}
+		if row.redeemed != "" || row.disabled {
+			return api.RedeemCode{}, api.ErrIllegalTransition
+		}
+		row.disabled = true
+		m.codes[code] = row
+		if then != nil {
+			if err := then(memTx{}); err != nil {
+				row.disabled = false
+				m.codes[code] = row
+				return api.RedeemCode{}, err
+			}
+		}
+		derived := api.RedeemCodeUnredeemed
+		return api.RedeemCode{
+			ID: row.id, BatchID: row.batchID, Code: code,
+			AmountMicrocredits: bigOf(row.amount), Status: derived,
+			Disabled: true, DisabledBy: actor, DisabledAt: at, CreatedAt: row.createdAt,
+		}, nil
+	}
+	return api.RedeemCode{}, api.ErrNotFound
+}
+
+// ListOrders mirrors the store's administrator order list: exact filters plus
+// substring keyword on id or idempotency key, newest first by created_at then id.
+func (m *memory) ListOrders(_ context.Context, filter api.OrderFilter, limit, offset int) ([]api.Order, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]api.Order, 0, len(m.orders))
+	for _, order := range m.orders {
+		if filter.UserID != "" && order.UserID != filter.UserID {
+			continue
+		}
+		if filter.Capability != "" && order.Capability != filter.Capability {
+			continue
+		}
+		if filter.Status != "" && order.Status != filter.Status {
+			continue
+		}
+		if filter.Keyword != "" && !strings.Contains(order.ID, filter.Keyword) && !strings.Contains(order.IdempotencyKey, filter.Keyword) {
+			continue
+		}
+		out = append(out, order)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID > out[j].ID
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	total := int64(len(out))
+	if offset >= len(out) {
+		return []api.Order{}, total, nil
 	}
 	out = out[offset:]
 	if limit > 0 && len(out) > limit {
@@ -1408,7 +1538,7 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		// deliberate change to the frozen interface shape (8 -> 12), not a
 		// drift: adding a top-level type or interface is still forbidden by the
 		// api export budget.
-		want := map[string]int{"Quoter": 1, "OrderManager": 12, "Wallet": 5, "AdminRead": 3}
+		want := map[string]int{"Quoter": 1, "OrderManager": 15, "Wallet": 5, "AdminRead": 5}
 		for name, methods := range want {
 			var got int
 			switch name {

@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
@@ -74,9 +74,8 @@ export function AdminShell(props: { route: ResolvedRoute; ports?: AdminPorts }) 
   const resolvedPorts = props.ports ?? createUnavailableAdminPorts()
   const fallback = configById('overview')
   const activeConfig = props.route.config ?? fallback
-  const [reloadKey, setReloadKey] = useState(0)
-  const data = useAdminConfigData(activeConfig, resolvedPorts, undefined, reloadKey)
-  const reload = useCallback(() => setReloadKey((key) => key + 1), [])
+  const data = useAdminConfigData(activeConfig, resolvedPorts, undefined)
+  const reload = () => data.reload?.()
 
   const grouped = GROUPS.map((group) => ({ group, configs: configsByGroup(group.id) }))
   const searching = query.trim().length > 0

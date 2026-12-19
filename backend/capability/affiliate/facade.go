@@ -10,6 +10,7 @@ type (
 	Commissioner     = api.Commissioner
 	SettingsReader   = api.SettingsReader
 	CommissionReader = api.CommissionReader
+	OverviewReader   = api.OverviewReader
 
 	Settings                  = api.Settings
 	BindRequest               = api.BindRequest
@@ -19,6 +20,11 @@ type (
 	CommissionRecord          = api.CommissionRecord
 	CommissionQuery           = api.CommissionQuery
 	CommissionPage            = api.CommissionPage
+	ReferralStats             = api.ReferralStats
+	ReferralOverview          = api.ReferralOverview
+	ReferralInvitee           = api.ReferralInvitee
+	ReferralInviteeQuery      = api.ReferralInviteeQuery
+	ReferralInviteePage       = api.ReferralInviteePage
 )
 
 const (

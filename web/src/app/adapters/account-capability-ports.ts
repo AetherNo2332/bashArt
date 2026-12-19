@@ -1,16 +1,25 @@
+import type { BillingSelfReadPort } from '@/capabilities/billing'
 import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
-import type { AccountPorts, AccountProfile, AccountWriteResult } from '@/features/account'
+import {
+  microcreditsToCredits,
+  type AccountPorts,
+  type AccountProfile,
+  type AccountWriteResult,
+  type WalletBalance,
+  type WalletLedgerEntry,
+} from '@/features/account'
 
 /**
- * identity 能力包 → account 域端口翻译（装配层）。
+ * identity / billing 能力包 → account 域端口翻译（装配层）。
  *
  * 接通后端真实存在的链路：
- * - `GET /identity/profile`：资料投影（含邮箱验证状态与联邦绑定提供方）；
+ * - identity `GET /identity/profile`：资料投影（含邮箱验证状态与联邦绑定提供方）；
  * - `POST /identity/password`：改密；
  * - `POST /identity/codes`：改邮箱验证码（带当前密码重认证）；
  * - `POST /identity/email`：改邮箱；
  * - `POST /identity/avatar`：头像上传；
- * - `POST /identity/oauth/begin`：第三方重绑定跳转。
+ * - `POST /identity/oauth/begin`：第三方重绑定跳转；
+ * - billing `GET /billing/account`（本人余额）与 `GET /billing/ledger`（本人流水）。
  *
  * 其余账号能力（偏好 / 模型默认 / 提示词模板 / Agent 记忆 / 反馈 / 推广 / 诊断）在
  * identity 合同无对应端点，保持 fallback（不伪造成功）。
@@ -27,6 +36,7 @@ export type AccountIdentityCapability = Pick<
   | 'changeEmail'
   | 'begin'
 >
+export type AccountBillingCapability = Pick<BillingSelfReadPort, 'account' | 'ledger'>
 
 function failure(err: unknown): { ok: false; kind: string; message: string } {
   const classified = err as Partial<IdentityError>
@@ -55,6 +65,7 @@ function projectProfile(profile: Awaited<ReturnType<IdentityAdapter['getProfile'
 
 export function createAccountCapabilityPorts(
   identity: AccountIdentityCapability,
+  billing: AccountBillingCapability,
   fallback: AccountPorts,
   options: { now?: () => number; redirect?: (url: string) => void } = {},
 ): AccountPorts {
@@ -132,6 +143,27 @@ export function createAccountCapabilityPorts(
       } catch (err) {
         return failure(err)
       }
+    },
+    async getWalletBalance(): Promise<WalletBalance | null> {
+      const account = await billing.account()
+      return {
+        availableCredits: microcreditsToCredits(account.AvailableMicrocredits),
+        reservedCredits: microcreditsToCredits(account.ReservedMicrocredits),
+      }
+    },
+    async getWalletLedger(query: { limit: number; offset: number }): Promise<WalletLedgerEntry[]> {
+      const page = await billing.ledger({ limit: query.limit, offset: query.offset })
+      const entries = page.entries ?? []
+      return entries.map((entry) => ({
+        id: entry.ID,
+        type: entry.EntryType,
+        amountCredits: microcreditsToCredits(entry.AmountMicrocredits),
+        balanceAfterCredits: microcreditsToCredits(entry.AvailableAfterMicrocredits),
+        memo: entry.Memo,
+        referenceKey: entry.ReferenceKey,
+        orderId: entry.OrderID,
+        createdAt: entry.CreatedAt ? Date.parse(entry.CreatedAt) : 0,
+      }))
     },
   }
 }

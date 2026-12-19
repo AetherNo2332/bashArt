@@ -369,6 +369,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     columns: [COL_ORDER, COL_USER, COL_AMOUNT, COL_STATUS, COL_TIME],
     actions: [
       {
+        key: 'exportOrders',
+        labelKey: 'admin.action.exportOrders',
+        variant: 'outline',
+        intent: 'exportPaymentOrders',
+      },
+      {
         key: 'exportReconciliation',
         labelKey: 'admin.action.exportReconciliation',
         variant: 'outline',
@@ -387,6 +393,26 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gapLabelKey: 'admin.gap.capability',
     port: 'listPaymentReconciliations',
     columns: [COL_DAY, COL_CHECKED, COL_MISMATCHED, COL_STATUS, COL_TIME],
+    actions: [
+      {
+        key: 'exportRuns',
+        labelKey: 'admin.action.exportRuns',
+        variant: 'outline',
+        intent: 'exportPaymentRuns',
+      },
+    ],
+    detail: {
+      port: 'listPaymentReconciliationItems',
+      titleKey: 'admin.reconciliation.detail.title',
+      rowIdKey: 'id',
+      columns: [
+        COL_ORDER,
+        COL_KIND,
+        COL_ID,
+        COL_TIME,
+        { key: 'memo', labelKey: 'admin.column.memo' },
+      ],
+    },
   },
   {
     id: 'credit-operations',
@@ -414,8 +440,19 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     columns: [COL_CODE, COL_AMOUNT, COL_STATUS, COL_TIME],
     actions: [
       { key: 'batch', labelKey: 'admin.action.newBatch', variant: 'default', disabled: true },
-      { key: 'disable', labelKey: 'admin.action.disable', variant: 'ghost', disabled: true },
     ],
+    detail: {
+      port: 'listRedeemCodes',
+      titleKey: 'admin.redeem.detail.title',
+      rowIdKey: 'code',
+      columns: [
+        COL_CODE,
+        COL_AMOUNT,
+        COL_STATUS,
+        { key: 'redeemedBy', labelKey: 'admin.column.redeemedBy' },
+        COL_TIME,
+      ],
+    },
   },
   {
     id: 'referral',

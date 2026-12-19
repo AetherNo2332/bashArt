@@ -102,12 +102,18 @@ const messages = {
   // ── Actions ─────────────────────────────────────────────────────────────
   'admin.action.exportReconciliation': 'Export reconciliation CSV',
   'admin.action.exportLogsCsv': 'Export logs CSV',
+  'admin.action.exportOrders': 'Export orders CSV',
+  'admin.action.exportRuns': 'Export reconciliation runs CSV',
+  'admin.action.exportItems': 'Export reconciliation items CSV',
   'admin.action.adjustCredit': 'Adjust credits',
   'admin.action.import': 'Import',
   'admin.action.export': 'Export',
   'admin.action.refund': 'Refund',
   'admin.action.newBatch': 'New batch',
   'admin.action.bulkDisable': 'Disable selected',
+  'admin.action.disable': 'Disable',
+  'admin.action.disableBatch': 'Disable batch',
+  'admin.action.disableCode': 'Disable code',
   'admin.action.testMail': 'Send test email',
   'admin.action.probe': 'Test connection',
   'admin.action.checkUpdate': 'Check for updates',
@@ -117,7 +123,6 @@ const messages = {
   'admin.action.moveDown': 'Move down',
   'admin.action.fetchUpstream': 'Fetch upstream',
   'admin.action.enable': 'Enable',
-  'admin.action.disable': 'Disable',
 
   // ── Columns ────────────────────────────────────────────────────────────
   'admin.column.name': 'Name',
@@ -148,6 +153,8 @@ const messages = {
   'admin.column.mismatched': 'Mismatched',
   'admin.column.actions': 'Actions',
   'admin.column.email': 'Email',
+  'admin.column.memo': 'Detail',
+  'admin.column.redeemedBy': 'Redeemed by',
 
   // ── Channel / model write axis ───────────────────────────────────────────
   'admin.channel.toggle.done': 'Channel model updated.',
@@ -210,6 +217,20 @@ const messages = {
   'admin.users.saveSuccess': 'User saved',
   'admin.users.disableSuccess': 'User disabled',
   'admin.users.bulkDisableSummary': 'Disabled {disabled}; skipped {skipped}',
+
+  // ── Detail drawer ────────────────────────────────────────────────────────
+  'admin.detail.view': 'View details',
+  'admin.detail.empty.title': 'No records',
+  'admin.detail.empty.hint': 'This group has no records yet.',
+  'admin.detail.unavailable.title': 'Details unavailable',
+  'admin.detail.unavailable.hint': 'The backend details contract is not connected yet.',
+
+  // ── Redeem disable confirm ───────────────────────────────────────────────
+  'admin.redeem.confirm.title': 'Disable this redemption?',
+  'admin.redeem.confirm.body': 'Unredeemed codes in this batch will be blocked from being claimed. This action is audited and cannot be undone.',
+  'admin.redeem.confirm.notePlaceholder': 'Reason (optional)',
+  'admin.redeem.notice.disabled': 'Redemption disabled.',
+  'admin.redeem.notice.failed': 'Disable failed, please try again later.',
 
   // ── Reconciliation export dialog ────────────────────────────────────────
   'admin.exportReconciliation.title': 'Export reconciliation CSV',

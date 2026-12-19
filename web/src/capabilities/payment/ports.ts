@@ -31,6 +31,19 @@ export interface PaymentReconciliationPort {
   exportCsv(day: string, signal?: AbortSignal): Promise<Blob>
 }
 
+/**
+ * 管理员 CSV 导出轴：订单 / 批次 / 明细三条导出复用既有读筛选，回包是
+ * `text/csv` Blob。后端按 `MaxExportRows` 限定导出行数；前端不另造本地上限。
+ */
+export interface PaymentAdminExportPort {
+  /** 导出订单 CSV（复用 OrderQuery 筛选）。 */
+  exportOrdersCsv(query?: OrderQuery, signal?: AbortSignal): Promise<Blob>
+  /** 导出对账批次 CSV（复用 ReconciliationQuery 筛选）。 */
+  exportReconciliationsCsv(query?: ReconciliationQuery, signal?: AbortSignal): Promise<Blob>
+  /** 导出对账明细 CSV（runId 必填，复用 ReconciliationItemQuery 筛选）。 */
+  exportItemsCsv(runId: string, query?: ReconciliationItemQuery, signal?: AbortSignal): Promise<Blob>
+}
+
 /** 管理员读轴：分页查看充值订单、对账批次与批次明细（非管理员 403）。 */
 export interface PaymentAdminReadPort {
   listOrders(query?: OrderQuery, signal?: AbortSignal): Promise<OrderPage>

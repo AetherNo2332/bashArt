@@ -232,7 +232,7 @@ describe('ConfigList 声明驱动动作', () => {
     }
   })
 
-  test('payment-reconciliations 按声明渲染列与行，无写动作按钮', async () => {
+  test('payment-reconciliations 按声明渲染列与行，含导出动作与明细入口', async () => {
     const zh = await loadMessages()
     const view = await mount(
       configById('payment-reconciliations')!,
@@ -259,6 +259,7 @@ describe('ConfigList 声明驱动动作', () => {
         zh['admin.column.mismatched'],
         zh['admin.column.status'],
         zh['admin.column.time'],
+        '',
       ])
       const cells = Array.from(win.document.querySelectorAll('tbody td')).map((td) =>
         td.textContent?.trim(),
@@ -266,7 +267,9 @@ describe('ConfigList 声明驱动动作', () => {
       expect(cells[0]).toBe('2026-12-17')
       expect(cells[1]).toBe('12')
       expect(cells[2]).toBe('1')
-      expect(win.document.querySelectorAll('button')).toHaveLength(0)
+      expect(cells[5]).toBe(zh['admin.detail.view'])
+      // 顶部导出批次 CSV + 行内明细入口两个按钮。
+      expect(win.document.querySelectorAll('button')).toHaveLength(2)
     } finally {
       await view.cleanup()
     }

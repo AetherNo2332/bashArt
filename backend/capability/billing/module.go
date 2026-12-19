@@ -31,16 +31,19 @@ type Module struct {
 	pricing *pricing.T
 	wallet  *wallet.T
 	orders  *order.T
-	// orderStore is the order read seam (api.Orders.Get): the read model
-	// Order must not go through the order facade, whose exported method budget
-	// is reserved for the transitions (G1). It is the same store the order
-	// facade writes through.
+	// orderStore is the order read seam (api.Orders.Get / ListOrders): the read
+	// model Order must not go through the order facade, whose exported method
+	// budget is reserved for the transitions (G1). It is the same store the
+	// order facade writes through.
 	orderStore api.Orders
-	refunds    *refund.T
-	records    *records.T
-	ledger     api.Ledger
-	audit      auditmodel.Sink
-	newID      func() (string, error)
+	// shop is the redeem-code seam retained for the administrator disable axis.
+	shop    api.Shop
+	refunds *refund.T
+	records *records.T
+	ledger  api.Ledger
+	audit   auditmodel.Sink
+	now     func() time.Time
+	newID   func() (string, error)
 }
 
 // The administrator read contract is implemented by forwarding to records.
@@ -90,6 +93,7 @@ func New(deps api.Deps) (*Module, error) {
 	recordsT, err := records.New(records.Deps{
 		Ledger:        deps.Ledger,
 		Shop:          deps.Shop,
+		Orders:        deps.Orders,
 		ResolveFilter: wallet.ResolveEntryFilter,
 	})
 	if err != nil {
@@ -100,10 +104,12 @@ func New(deps api.Deps) (*Module, error) {
 		wallet:     walletT,
 		orders:     orderT,
 		orderStore: deps.Orders,
+		shop:       deps.Shop,
 		refunds:    refundT,
 		records:    recordsT,
 		ledger:     deps.Ledger,
 		audit:      deps.Audit,
+		now:        deps.Now,
 		newID:      deps.NewID,
 	}, nil
 }
@@ -781,4 +787,113 @@ func (m *Module) ListRedeemBatches(ctx context.Context, query api.RedeemBatchQue
 // surface.
 func (m *Module) ListRedeemCodes(ctx context.Context, batchID string, query api.RedeemCodeQuery) (api.RedeemCodePage, error) {
 	return m.records.ListRedeemCodes(ctx, batchID, query)
+}
+
+// GetRedeemCode reads one code detail for the administrator surface.
+func (m *Module) GetRedeemCode(ctx context.Context, codeID string) (api.RedeemCode, error) {
+	return m.records.GetRedeemCode(ctx, codeID)
+}
+
+// ListBillingOrders pages the administrator billing order list.
+func (m *Module) ListBillingOrders(ctx context.Context, query api.OrderQuery) (api.OrderPage, error) {
+	return m.records.ListBillingOrders(ctx, query)
+}
+
+// DisableRedeemBatch disables one unredeemed batch and its unredeemed codes,
+// audited in the same transaction.
+func (m *Module) DisableRedeemBatch(ctx context.Context, actorUserID, batchID, note string) (api.RedeemBatch, error) {
+	actor, err := adminActor(actorUserID, "disable redeem batch")
+	if err != nil {
+		return api.RedeemBatch{}, err
+	}
+	batchID = strings.TrimSpace(batchID)
+	if batchID == "" {
+		return api.RedeemBatch{}, fmt.Errorf("%w: batch_id is required", api.ErrInvalidRequest)
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.RedeemBatch{}, err
+	}
+	entry := auditmodel.Entry{
+		ActorUserID: actor,
+		Action:      "billing.redeem_batch_disable",
+		TargetType:  "redeem_batch",
+		TargetID:    batchID,
+		Summary:     fmt.Sprintf("disable redeem batch %s", batchID),
+		Reason:      note,
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata:    map[string]string{"batch_id": batchID},
+	}
+	then := func(txn tx.Tx) error { return m.audit.AppendTx(ctx, txn, entry) }
+	return m.shop.DisableBatchThen(ctx, batchID, actor, note, m.now().UTC(), then)
+}
+
+// DisableRedeemCode disables one unredeemed code, audited in the same transaction.
+func (m *Module) DisableRedeemCode(ctx context.Context, actorUserID, codeID, note string) (api.RedeemCode, error) {
+	actor, err := adminActor(actorUserID, "disable redeem code")
+	if err != nil {
+		return api.RedeemCode{}, err
+	}
+	codeID = strings.TrimSpace(codeID)
+	if codeID == "" {
+		return api.RedeemCode{}, fmt.Errorf("%w: code id is required", api.ErrInvalidRequest)
+	}
+	requestID, err := m.newID()
+	if err != nil {
+		return api.RedeemCode{}, err
+	}
+	entry := auditmodel.Entry{
+		ActorUserID: actor,
+		Action:      "billing.redeem_code_disable",
+		TargetType:  "redeem_code",
+		TargetID:    codeID,
+		Summary:     fmt.Sprintf("disable redeem code %s", codeID),
+		Reason:      note,
+		RequestID:   requestID,
+		TraceID:     requestID,
+		Metadata:    map[string]string{"code_id": codeID},
+	}
+	then := func(txn tx.Tx) error { return m.audit.AppendTx(ctx, txn, entry) }
+	return m.shop.DisableCodeThen(ctx, codeID, actor, note, m.now().UTC(), then)
+}
+
+// AdminResolveBatch applies AdminResolve to a batch of orders, one outcome per
+// item. Each success audits its own order write; a failed item is recorded and
+// does not roll back the others.
+func (m *Module) AdminResolveBatch(ctx context.Context, actorUserID string, items []api.ResolveItem) (api.ResolveBatchResult, error) {
+	actor, err := adminActor(actorUserID, "admin resolve batch")
+	if err != nil {
+		return api.ResolveBatchResult{}, err
+	}
+	result := api.ResolveBatchResult{Outcomes: make([]api.ResolveOutcome, 0, len(items))}
+	for _, item := range items {
+		outcome := api.ResolveOutcome{
+			OrderID:            strings.TrimSpace(item.OrderID),
+			Action:             strings.TrimSpace(item.Action),
+			AmountMicrocredits: item.AmountMicrocredits,
+		}
+		_, resolveErr := m.AdminResolve(ctx, actor, outcome.OrderID, outcome.Action, item.AmountMicrocredits, item.Note)
+		switch {
+		case resolveErr == nil:
+			switch outcome.Action {
+			case "refund":
+				outcome.Status = "refunded"
+				result.Refunded++
+			default:
+				outcome.Status = "settled"
+				result.Settled++
+			}
+		case errors.Is(resolveErr, api.ErrNotFound), errors.Is(resolveErr, api.ErrIllegalTransition):
+			outcome.Status = "skipped"
+			outcome.Message = resolveErr.Error()
+			result.Skipped++
+		default:
+			outcome.Status = "failed"
+			outcome.Message = resolveErr.Error()
+			result.Failed++
+		}
+		result.Outcomes = append(result.Outcomes, outcome)
+	}
+	return result, nil
 }

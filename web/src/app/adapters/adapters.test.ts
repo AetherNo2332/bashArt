@@ -5,8 +5,8 @@ import { createUnavailableAdminPorts } from '@/features/admin'
 import { createUnavailableAssetsPorts, UnavailablePortError } from '@/features/assets'
 import type { AdminDirectoryPort, AdminUserDetailWire, IdentityAdapter, IdentityError, PublicAuthSettings } from '@/capabilities/identity'
 import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
-import type { PaymentAdminReadPort, PaymentReconciliationPort } from '@/capabilities/payment'
-import type { BillingAdminReadPort } from '@/capabilities/billing'
+import type { PaymentAdminCapability } from './payment-admin-ports'
+import type { BillingAdminCapability } from './billing-admin-ports'
 import type { PolicySettingsError } from '@/capabilities/policysettings'
 import type { ChannelAdminAdapter, AdminChannelModelDTO } from '@/capabilities/channeladmin'
 import { createAccountCapabilityPorts } from './account-capability-ports'
@@ -413,6 +413,33 @@ describe('identity → account 端口翻译', () => {
           throw new Error('unused')
         },
       },
+      {
+        async account() {
+          return { UserID: 'u1', AvailableMicrocredits: 2_000_000, ReservedMicrocredits: 500_000, Version: 1 }
+        },
+        async ledger() {
+          return {
+            entries: [
+              {
+                ID: 'e1',
+                UserID: 'u1',
+                EntryType: 'income',
+                AmountMicrocredits: 1_000_000,
+                AvailableAfterMicrocredits: 2_000_000,
+                ReservedAfterMicrocredits: 0,
+                AvailableDeltaMicrocredits: 1_000_000,
+                ReservedDeltaMicrocredits: 0,
+                ReferenceKey: 'redeem:e1',
+                OrderID: '',
+                ActorUserID: 'u1',
+                Memo: 'top up',
+                CreatedAt: '2026-12-18T00:00:00Z',
+              },
+            ],
+            total: 1,
+          }
+        },
+      },
       fallback,
     )
 
@@ -423,6 +450,19 @@ describe('identity → account 端口翻译', () => {
       avatarUrl: null,
       oauthProvider: 'linuxdo',
     })
+    expect(await ports.getWalletBalance()).toEqual({ availableCredits: 2, reservedCredits: 0.5 })
+    expect(await ports.getWalletLedger({ limit: 20, offset: 0 })).toEqual([
+      {
+        id: 'e1',
+        type: 'income',
+        amountCredits: 1,
+        balanceAfterCredits: 2,
+        memo: 'top up',
+        referenceKey: 'redeem:e1',
+        orderId: '',
+        createdAt: Date.parse('2026-12-18T00:00:00Z'),
+      },
+    ])
     expect(await ports.getFeatureFlags()).toEqual(await fallback.getFeatureFlags())
     expect(await ports.getPreferences()).toBeNull()
   })
@@ -1118,12 +1158,21 @@ describe('payment → admin 端口翻译', () => {
     CreditedAt: '2026-12-18T00:02:00Z',
   }
 
-  function makePayment(blob: Blob, listOrdersError?: unknown, listReconciliationsError?: unknown) {
+  function makePayment(blob: Blob, listOrdersError?: unknown, listReconciliationsError?: unknown): PaymentAdminCapability {
     return {
       async exportCsv(day: string, signal?: AbortSignal) {
         expect(day).toBe('2026-12-18')
         expect(signal).toBeUndefined()
         if (listOrdersError) throw listOrdersError
+        return blob
+      },
+      async exportOrdersCsv() {
+        return blob
+      },
+      async exportReconciliationsCsv() {
+        return blob
+      },
+      async exportItemsCsv() {
         return blob
       },
       async listOrders() {
@@ -1141,8 +1190,10 @@ describe('payment → admin 端口翻译', () => {
           PageSize: 20,
         }
       },
-    } satisfies Pick<PaymentReconciliationPort, 'exportCsv'> &
-      Pick<PaymentAdminReadPort, 'listOrders' | 'listReconciliations'>
+      async listReconciliationItems() {
+        return { Items: [], Total: 0, Page: 1, PageSize: 20 }
+      },
+    }
   }
 
   test('订单 / 对账批次映射为域行；CSV 透传；未接通轴沿用 fallback', async () => {
@@ -1161,7 +1212,7 @@ describe('payment → admin 端口翻译', () => {
 
     const reconciliations = await ports.listPaymentReconciliations()
     expect(reconciliations).toEqual({
-      rows: [{ day: '2026-12-17', checked: 3, mismatched: 0, status: 'done', time: '2026-12-18T00:00:00Z' }],
+      rows: [{ id: 'run-1', day: '2026-12-17', checked: 3, mismatched: 0, status: 'done', time: '2026-12-18T00:00:00Z' }],
       total: 1,
       page: 1,
     })
@@ -1182,7 +1233,7 @@ describe('payment → admin 端口翻译', () => {
 })
 
 describe('billing → admin 端口翻译', () => {
-  function makeBilling() {
+  function makeBilling(): BillingAdminCapability {
     return {
       async adminLedger() {
         return {
@@ -1220,6 +1271,9 @@ describe('billing → admin 端口翻译', () => {
               Microcredits: 500,
               Note: 'campaign',
               CreatedAt: '2026-12-18T00:00:00Z',
+              Disabled: false,
+              DisabledAt: '',
+              DisabledBy: '',
               Codes: null,
             },
           ],
@@ -1228,7 +1282,30 @@ describe('billing → admin 端口翻译', () => {
           PageSize: 20,
         }
       },
-    } satisfies Pick<BillingAdminReadPort, 'adminLedger' | 'redeemBatches'>
+      async listOrders() {
+        return { Orders: [], Total: 0, Page: 1, PageSize: 20 }
+      },
+      async redeemCodes() {
+        return { Codes: [], Total: 0, Page: 1, PageSize: 20 }
+      },
+      async disableBatch(id: string) {
+        return {
+          ID: id, CreatedBy: 'admin-1', Count: 0, RedeemedCount: 0, Status: 'active',
+          Microcredits: 0, Note: '', CreatedAt: '2026-12-18T00:00:00Z',
+          Disabled: true, DisabledAt: '2026-12-18T01:00:00Z', DisabledBy: 'admin-1', Codes: null,
+        }
+      },
+      async disableCode(id: string) {
+        return {
+          ID: id, BatchID: 'b1', Code: 'abc', AmountMicrocredits: 0, Status: 'unredeemed',
+          Disabled: true, RedeemedBy: '', RedeemedAt: '', DisabledAt: '2026-12-18T01:00:00Z',
+          DisabledBy: 'admin-1', CreatedAt: '2026-12-18T00:00:00Z',
+        }
+      },
+      async resolveBatch() {
+        return { Outcomes: [], Settled: 0, Refunded: 0, Failed: 0, Skipped: 0 }
+      },
+    }
   }
 
   test('账本流水 / 批次映射为域行；payment 轴沿用 fallback', async () => {
@@ -1265,6 +1342,7 @@ describe('billing → admin 端口翻译', () => {
           time: '2026-12-18T00:00:00Z',
           count: 2,
           redeemedCount: 1,
+          disabled: false,
         },
       ],
       total: 1,

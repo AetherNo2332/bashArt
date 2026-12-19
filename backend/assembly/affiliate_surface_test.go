@@ -279,6 +279,7 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 	affiliateMod, err := affiliate.New(affiliateapi.Deps{
 		Profiles:    as,
 		Commissions: as,
+		Reader:      as,
 		Ledger:      affiliateLedgerAdapter{billing: billingMod},
 		Policy:      affiliatePolicyStub{},
 		Promoters:   affiliatePromotersStub{},

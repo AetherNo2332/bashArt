@@ -7,6 +7,8 @@ import type {
   MemoryItem,
   ModelDefaultOption,
   PromptTemplate,
+  WalletBalance,
+  WalletLedgerEntry,
 } from './types'
 
 /**
@@ -39,6 +41,10 @@ export interface AccountPorts {
   getAgentMemory(): Promise<MemoryItem[]>
   /** 我的反馈；未接入返回空数组。 */
   getFeedbacks(): Promise<FeedbackItem[]>
+  /** 钱包余额；未接入返回 null。 */
+  getWalletBalance(): Promise<WalletBalance | null>
+  /** 钱包流水（按 limit/offset 分页）；未接入返回空数组。 */
+  getWalletLedger(query: { limit: number; offset: number }): Promise<WalletLedgerEntry[]>
   /** 导出诊断包；未接入返回 null，页面禁用导出并提示缺口。 */
   exportDiagnostics(
     description: string,

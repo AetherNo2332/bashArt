@@ -150,6 +150,33 @@ describe('capabilities/payment adapter', () => {
     expect(calls[0]?.init.signal).toBe(controller.signal)
   })
 
+  test('exportOrdersCsv 复用订单筛选并封成 CSV Blob', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => csvResponse('id,user,status\norder-1,u1,paid\n'))
+    const adapter = makeAdapter(fetchImpl)
+
+    const blob = await adapter.exportOrdersCsv({ status: 'paid', page: 1 })
+    expect(blob.type).toBe('text/csv; charset=utf-8')
+    expect(calls[0]?.input).toBe('/payment/admin/orders/export?status=paid&page=1')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+  })
+
+  test('exportReconciliationsCsv 复用批次筛选打 /payment/admin/runs/export', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => csvResponse('day,checked\n2026-12-18,3\n'))
+    const adapter = makeAdapter(fetchImpl)
+
+    await adapter.exportReconciliationsCsv({ status: 'done', from: '2026-12-01' })
+    expect(calls[0]?.input).toBe('/payment/admin/runs/export?status=done&from=2026-12-01')
+  })
+
+  test('exportItemsCsv 携带 run_id 与 result 筛选打 /payment/admin/items/export', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => csvResponse('kind,detail\nmatched,\n'))
+    const adapter = makeAdapter(fetchImpl)
+
+    await adapter.exportItemsCsv('run-1', { result: 'matched' })
+    expect(calls[0]?.input).toBe('/payment/admin/items/export?result=matched&run_id=run-1')
+  })
+
   test('错误 code → 分类 kind 映射，保留 status 与原始 code', async () => {
     const cases: Array<[number, string, PaymentErrorCode]> = [
       [400, 'payment.query', 'invalid'],

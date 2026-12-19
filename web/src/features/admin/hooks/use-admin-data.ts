@@ -21,6 +21,8 @@ export interface AdminConfigData {
   record: AdminRow | null
   overview: AnalyticsOverview | null
   page: number
+  /** 手动重拉父列表；写操作成功后调用。回退数据可缺省。 */
+  reload?: () => void
 }
 
 const INITIAL: AdminConfigData = {
@@ -66,9 +68,9 @@ export function useAdminConfigData(
   config: AdminConfig | undefined,
   ports: AdminPorts,
   query: AnalyticsLogQuery = { page: 1, status: null, model: null, user: null },
-  reloadKey = 0,
 ): AdminConfigData {
   const [data, setData] = useState<AdminConfigData>(INITIAL)
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     let alive = true
@@ -127,5 +129,5 @@ export function useAdminConfigData(
     }
   }, [config, ports, query.page, query.status, query.model, query.user, reloadKey])
 
-  return data
+  return { ...data, reload: () => setReloadKey((k) => k + 1) }
 }

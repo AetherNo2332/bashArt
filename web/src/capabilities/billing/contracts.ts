@@ -108,6 +108,9 @@ export interface RedeemBatch {
   Microcredits: number | string
   Note: string
   CreatedAt: string
+  Disabled: boolean
+  DisabledAt: string
+  DisabledBy: string
   Codes: string[] | null
 }
 
@@ -133,8 +136,11 @@ export interface RedeemCode {
   Code: string
   AmountMicrocredits: number | string
   Status: string
+  Disabled: boolean
   RedeemedBy: string
   RedeemedAt: string
+  DisabledAt: string
+  DisabledBy: string
   CreatedAt: string
 }
 
@@ -151,4 +157,96 @@ export interface RedeemCodePage {
   Total: number
   Page: number
   PageSize: number
+}
+
+// ---------------------------------------------------------------------------
+// 管理员账单订单读面 + 批量核对写面 DTO
+// ---------------------------------------------------------------------------
+
+/** 账单订单列表查询参数（wire query key 为 snake_case；空值由适配器省略）。 */
+export interface OrderQuery {
+  user_id?: string
+  capability?: string
+  status?: string
+  keyword?: string
+  from?: string
+  to?: string
+  page?: number
+  page_size?: number
+}
+
+/** 一条账单订单快照（后端 `api.Order`；只投影管理面常用字段，不做金额换算）。 */
+export interface Order {
+  ID: string
+  UserID: string
+  Capability: string
+  Status: string
+  BillingMode: string
+  ReservedMicrocredits: number | string
+  ActualMicrocredits: number | string
+  RefundedMicrocredits: number | string
+  ProviderReqID: string
+  IdempotencyKey: string
+  UncertainReason: string
+  CreatedAt: string
+  UpdatedAt: string
+}
+
+/** 一页账单订单（后端 `api.OrderPage`）。 */
+export interface OrderPage {
+  Orders: Order[] | null
+  Total: number
+  Page: number
+  PageSize: number
+}
+
+/** 批量核对中的一条订单（后端 `api.ResolveItem`；金额单位微积分）。 */
+export interface ResolveItem {
+  order_id: string
+  action: string
+  amount_microcredits: number
+  note?: string
+}
+
+/** 批量核对中一条订单的结果（后端 `api.ResolveOutcome`）。 */
+export interface ResolveOutcome {
+  OrderID: string
+  Action: string
+  Status: 'settled' | 'refunded' | 'skipped' | 'failed'
+  AmountMicrocredits: number | string
+  Message: string
+}
+
+/** 批量核对汇总：逐条结果 + 分类计数（后端 `api.ResolveBatchResult`）。 */
+export interface ResolveBatchResult {
+  Outcomes: ResolveOutcome[]
+  Settled: number
+  Refunded: number
+  Failed: number
+  Skipped: number
+}
+
+// ---------------------------------------------------------------------------
+// 本人读面 DTO（`/billing/account`、`/billing/ledger`；调用者来自会话，不传 user_id）
+// ---------------------------------------------------------------------------
+
+/** 本人账户余额快照（后端 `api.Account`；金额单位微积分，前端不换算）。 */
+export interface WalletAccount {
+  UserID: string
+  AvailableMicrocredits: number | string
+  ReservedMicrocredits: number | string
+  Version: number
+}
+
+/** 本人账本流水查询（`limit` / `offset`；wire query key 为 snake_case）。 */
+export interface SelfLedgerQuery {
+  entry_type?: string
+  limit?: number
+  offset?: number
+}
+
+/** 一页本人账本流水（后端 `/billing/ledger` 信封 `{ entries, total }`，key 为小写）。 */
+export interface SelfLedgerPage {
+  entries: LedgerEntry[] | null
+  total: number
 }

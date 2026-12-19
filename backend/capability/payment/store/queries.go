@@ -31,6 +31,38 @@ func (s *S) ListOrders(ctx context.Context, q api.OrderQuery) (api.OrderPage, er
 	if err != nil {
 		return api.OrderPage{}, err
 	}
+	where, args, err := s.ordersWhere(q)
+	if err != nil {
+		return api.OrderPage{}, err
+	}
+	total, err := s.count(ctx, s.sql("SELECT COUNT(*) FROM payment_orders"+whereClause(where)), args)
+	if err != nil {
+		return api.OrderPage{}, err
+	}
+	offset := (page - 1) * pageSize
+	dataArgs := append(append([]any{}, args...), pageSize, offset)
+	rows, err := s.db.Query(ctx, s.sql(selectPaymentOrderSQL+whereClause(where)+" ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"), dataArgs...)
+	if err != nil {
+		return api.OrderPage{}, err
+	}
+	defer rows.Close()
+	orders := make([]api.PaymentOrder, 0, pageSize)
+	for rows.Next() {
+		order, scanErr := scanPaymentOrderRow(rows)
+		if scanErr != nil {
+			return api.OrderPage{}, scanErr
+		}
+		orders = append(orders, order)
+	}
+	if err := rows.Err(); err != nil {
+		return api.OrderPage{}, err
+	}
+	return api.OrderPage{Orders: orders, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// ordersWhere builds the shared payment-order WHERE clause and bound args used
+// by both the paged list and the unbounded export.
+func (s *S) ordersWhere(q api.OrderQuery) ([]string, []any, error) {
 	where := make([]string, 0, 8)
 	args := make([]any, 0, 10)
 	if status := strings.TrimSpace(q.Status); status != "" {
@@ -59,31 +91,28 @@ func (s *S) ListOrders(ctx context.Context, q api.OrderQuery) (api.OrderPage, er
 	case "credited":
 		column = "credited_at"
 	default:
-		return api.OrderPage{}, fmt.Errorf("%w: time_field must be created, paid or credited", api.ErrInvalidRequest)
+		return nil, nil, fmt.Errorf("%w: time_field must be created, paid or credited", api.ErrInvalidRequest)
 	}
 	from := strings.TrimSpace(q.From)
 	to := strings.TrimSpace(q.To)
 	if from != "" || to != "" {
 		if from != "" && to != "" && from > to {
-			return api.OrderPage{}, fmt.Errorf("%w: from must not be after to", api.ErrInvalidRequest)
+			return nil, nil, fmt.Errorf("%w: from must not be after to", api.ErrInvalidRequest)
 		}
 		lower, lowerSet, err := s.dayBound(from)
 		if err != nil {
-			return api.OrderPage{}, err
-		}
-		if from != "" && to != "" && from > to {
-			return api.OrderPage{}, fmt.Errorf("%w: from must not be after to", api.ErrInvalidRequest)
+			return nil, nil, err
 		}
 		var upper string
 		upperSet := false
 		if to != "" {
 			parsedTo, parseErr := parseDay(to)
 			if parseErr != nil {
-				return api.OrderPage{}, parseErr
+				return nil, nil, parseErr
 			}
 			upper, upperSet, err = s.dayBound(parsedTo.AddDate(0, 0, 1).Format("2006-01-02"))
 			if err != nil {
-				return api.OrderPage{}, err
+				return nil, nil, err
 			}
 		}
 		if column != "created_at" {
@@ -100,29 +129,30 @@ func (s *S) ListOrders(ctx context.Context, q api.OrderQuery) (api.OrderPage, er
 			args = append(args, upper)
 		}
 	}
-	total, err := s.count(ctx, s.sql("SELECT COUNT(*) FROM payment_orders"+whereClause(where)), args)
+	return where, args, nil
+}
+
+// ExportOrders returns the matching orders for CSV export, capped at
+// MaxExportRows, newest first by created_at then id.
+func (s *S) ExportOrders(ctx context.Context, q api.OrderQuery) ([]api.PaymentOrder, error) {
+	where, args, err := s.ordersWhere(q)
 	if err != nil {
-		return api.OrderPage{}, err
+		return nil, err
 	}
-	offset := (page - 1) * pageSize
-	dataArgs := append(append([]any{}, args...), pageSize, offset)
-	rows, err := s.db.Query(ctx, s.sql(selectPaymentOrderSQL+whereClause(where)+" ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"), dataArgs...)
+	rows, err := s.db.Query(ctx, s.sql(selectPaymentOrderSQL+whereClause(where)+" ORDER BY created_at DESC, id DESC LIMIT ?"), append(args, api.MaxExportRows)...)
 	if err != nil {
-		return api.OrderPage{}, err
+		return nil, err
 	}
 	defer rows.Close()
-	orders := make([]api.PaymentOrder, 0, pageSize)
+	orders := make([]api.PaymentOrder, 0, api.MaxExportRows)
 	for rows.Next() {
 		order, scanErr := scanPaymentOrderRow(rows)
 		if scanErr != nil {
-			return api.OrderPage{}, scanErr
+			return nil, scanErr
 		}
 		orders = append(orders, order)
 	}
-	if err := rows.Err(); err != nil {
-		return api.OrderPage{}, err
-	}
-	return api.OrderPage{Orders: orders, Total: total, Page: page, PageSize: pageSize}, nil
+	return orders, rows.Err()
 }
 
 // ListReconciliations returns one page of reconciliation runs, newest day
@@ -222,6 +252,74 @@ func (s *S) ListReconciliationItems(ctx context.Context, q api.ReconciliationIte
 		return api.ReconciliationItemPage{}, err
 	}
 	return api.ReconciliationItemPage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// ExportReconciliations returns the matching runs for CSV export, capped at
+// MaxExportRows, newest day first.
+func (s *S) ExportReconciliations(ctx context.Context, q api.ReconciliationQuery) ([]api.ReconciliationRun, error) {
+	where := make([]string, 0, 2)
+	args := make([]any, 0, 2)
+	if status := strings.TrimSpace(q.Status); status != "" {
+		where = append(where, "status = ?")
+		args = append(args, status)
+	}
+	if from := strings.TrimSpace(q.From); from != "" {
+		if _, err := parseDay(from); err != nil {
+			return nil, err
+		}
+		where = append(where, "day >= ?")
+		args = append(args, from)
+	}
+	if to := strings.TrimSpace(q.To); to != "" {
+		if _, err := parseDay(to); err != nil {
+			return nil, err
+		}
+		where = append(where, "day <= ?")
+		args = append(args, to)
+	}
+	rows, err := s.db.Query(ctx, s.sql(selectReconciliationRunSQL+whereClause(where)+" ORDER BY day DESC, id DESC LIMIT ?"), append(args, api.MaxExportRows)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	runs := make([]api.ReconciliationRun, 0, api.MaxExportRows)
+	for rows.Next() {
+		run, scanErr := scanReconciliationRunRow(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		runs = append(runs, run)
+	}
+	return runs, rows.Err()
+}
+
+// ExportItems returns the matching item rows for CSV export, capped at
+// MaxExportRows, in the stored run order.
+func (s *S) ExportItems(ctx context.Context, q api.ReconciliationItemQuery) ([]api.ReconciliationItem, error) {
+	runID := strings.TrimSpace(q.RunID)
+	if runID == "" {
+		return nil, fmt.Errorf("%w: run_id is required", api.ErrInvalidRequest)
+	}
+	where := []string{"run_id = ?"}
+	args := []any{runID}
+	if result := strings.TrimSpace(q.Result); result != "" {
+		where = append(where, "kind = ?")
+		args = append(args, result)
+	}
+	rows, err := s.db.Query(ctx, s.sql(selectReconciliationItemSQL+whereClause(where)+" ORDER BY created_at ASC, id ASC LIMIT ?"), append(args, api.MaxExportRows)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]api.ReconciliationItem, 0, api.MaxExportRows)
+	for rows.Next() {
+		item, scanErr := scanReconciliationItemRow(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }
 
 const (

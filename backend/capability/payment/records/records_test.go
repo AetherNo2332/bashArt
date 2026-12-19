@@ -39,6 +39,21 @@ func (f *fakeQueries) ListReconciliationItems(_ context.Context, query api.Recon
 	return f.itemPage, f.err
 }
 
+func (f *fakeQueries) ExportOrders(_ context.Context, query api.OrderQuery) ([]api.PaymentOrder, error) {
+	f.orderQuery = query
+	return f.orderPage.Orders, f.err
+}
+
+func (f *fakeQueries) ExportReconciliations(_ context.Context, query api.ReconciliationQuery) ([]api.ReconciliationRun, error) {
+	f.reconQuery = query
+	return f.reconPage.Runs, f.err
+}
+
+func (f *fakeQueries) ExportItems(_ context.Context, query api.ReconciliationItemQuery) ([]api.ReconciliationItem, error) {
+	f.itemQuery = query
+	return f.itemPage.Items, f.err
+}
+
 func TestNew_RequiresQueries(t *testing.T) {
 	if _, err := New(Deps{}); err == nil {
 		t.Fatal("New accepted a nil query seam")

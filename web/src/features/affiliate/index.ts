@@ -5,6 +5,7 @@
 
 export { ReferralPage } from './ui/referral-page'
 export { createUnavailableAffiliatePorts } from './api/unavailable'
+export { REFERRAL_PAGE_SIZE } from './hooks/use-referral'
 
 export type { AffiliatePorts } from './model/ports'
 export type {

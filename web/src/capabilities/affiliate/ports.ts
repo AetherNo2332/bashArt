@@ -12,6 +12,9 @@ import type {
   AffiliateBindResult,
   AffiliateCommissionPage,
   AffiliateCommissionQuery,
+  AffiliateReferralInviteePage,
+  AffiliateReferralInviteeQuery,
+  AffiliateReferralOverview,
   AffiliateSettings,
 } from './contracts'
 
@@ -28,4 +31,20 @@ export interface AffiliateSettingsPort {
 /** 后台佣金读轴：管理员分页查看佣金记录（非管理员 403）。 */
 export interface AffiliateAdminPort {
   commissions(query?: AffiliateCommissionQuery, signal?: AbortSignal): Promise<AffiliateCommissionPage>
+}
+
+/**
+ * 用户侧推广读轴：本人推广概览、被邀请人列表、本人返佣记录。调用者身份由后端
+ * 会话解析，前端不传 user_id 字段。
+ */
+export interface AffiliateOverviewReaderPort {
+  overview(signal?: AbortSignal): Promise<AffiliateReferralOverview>
+  invitees(
+    query?: AffiliateReferralInviteeQuery,
+    signal?: AbortSignal,
+  ): Promise<AffiliateReferralInviteePage>
+  ownCommissions(
+    query?: AffiliateCommissionQuery,
+    signal?: AbortSignal,
+  ): Promise<AffiliateCommissionPage>
 }

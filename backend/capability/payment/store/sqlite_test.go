@@ -692,6 +692,104 @@ func TestSQLite_ListReconciliationsAndItemsFiltersPaginates(t *testing.T) {
 	}
 }
 
+// TestSQLite_ExportMethodsReuseFiltersAndStayBounded proves the CSV export
+// seams reuse the same filters as the paged reads and never return more than
+// MaxExportRows: a status-filtered order export matches only paid orders, a
+// day-filtered run export matches the matching run, and an item export honors
+// the run and kind filters.
+func TestSQLite_ExportMethodsReuseFiltersAndStayBounded(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 10)
+
+	mkPending := func(id, userID string, createdAt time.Time) api.PaymentOrder {
+		t.Helper()
+		order := api.PaymentOrder{
+			ID: id, UserID: userID, ProductID: "credits-100", Provider: "testpay",
+			AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+			IdempotencyKey: "key-" + id, CreatedAt: createdAt, UpdatedAt: createdAt,
+		}
+		if _, _, err := s.Create(ctx, order); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+		return order
+	}
+	pay := func(order api.PaymentOrder, tradeNo, providerOrderID string, paidAt time.Time) {
+		t.Helper()
+		paid := order
+		paid.Status = "paid"
+		paid.TradeNo = tradeNo
+		paid.PaidCents = 100
+		paid.ProviderOrderID = providerOrderID
+		paid.StockReserved = false
+		paid.UpdatedAt = paidAt
+		paid.PaidAt = paidAt
+		if _, err := s.Advance(ctx, paid, "pending"); err != nil {
+			t.Fatalf("advance %s: %v", order.ID, err)
+		}
+	}
+
+	old := mkPending("order-1", "u1", fixedClock.Add(-48*time.Hour))
+	fresh := mkPending("order-2", "u2", fixedClock.Add(-time.Hour))
+	pay(old, "t-1", "prov-1", fixedClock.Add(-48*time.Hour))
+	pay(fresh, "t-2", "prov-2", fixedClock)
+
+	if err := s.RecordReconciliation(ctx, api.ReconcileReport{
+		Day: fixedClock.AddDate(0, 0, -1).Format("2006-01-02"), RunID: "run-old",
+		Checked: 1, Mismatched: 0, Items: []string{"matched|order-1|100 cents"},
+	}); err != nil {
+		t.Fatalf("record old run: %v", err)
+	}
+	if err := s.RecordReconciliation(ctx, api.ReconcileReport{
+		Day: fixedClock.Format("2006-01-02"), RunID: "run-today",
+		Checked: 1, Mismatched: 1,
+		Items: []string{"missing_order||prov-x has no local order"},
+	}); err != nil {
+		t.Fatalf("record today run: %v", err)
+	}
+
+	// Orders export: paid only, bounded, newest first.
+	orders, err := s.ExportOrders(ctx, api.OrderQuery{Status: "paid"})
+	if err != nil {
+		t.Fatalf("export orders: %v", err)
+	}
+	if len(orders) != 2 || len(orders) > api.MaxExportRows {
+		t.Fatalf("exported orders = %+v, want 2 paid and bounded", orders)
+	}
+	if orders[0].ID != "order-2" || orders[1].ID != "order-1" {
+		t.Fatalf("export order order = %+v, want newest first", orders)
+	}
+
+	// Runs export: day filter, bounded.
+	day := fixedClock.Format("2006-01-02")
+	runs, err := s.ExportReconciliations(ctx, api.ReconciliationQuery{From: day, To: day})
+	if err != nil {
+		t.Fatalf("export runs: %v", err)
+	}
+	if len(runs) != 1 || runs[0].ID != "run-today" || len(runs) > api.MaxExportRows {
+		t.Fatalf("exported runs = %+v", runs)
+	}
+
+	// Items export: required run id, kind filter, bounded.
+	items, err := s.ExportItems(ctx, api.ReconciliationItemQuery{RunID: "run-today"})
+	if err != nil {
+		t.Fatalf("export items: %v", err)
+	}
+	if len(items) != 1 || items[0].Kind != "missing_order" || len(items) > api.MaxExportRows {
+		t.Fatalf("exported items = %+v", items)
+	}
+	filtered, err := s.ExportItems(ctx, api.ReconciliationItemQuery{RunID: "run-today", Result: "matched"})
+	if err != nil {
+		t.Fatalf("export filtered items: %v", err)
+	}
+	if len(filtered) != 0 {
+		t.Fatalf("filtered items = %+v, want empty", filtered)
+	}
+	if _, err := s.ExportItems(ctx, api.ReconciliationItemQuery{RunID: " "}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("missing run id err = %v, want ErrInvalidRequest", err)
+	}
+}
+
 func stockOf(t *testing.T, db *sql.DB, productID string) int64 {
 	t.Helper()
 	var stock int64

@@ -102,12 +102,18 @@ const messages = {
   // ── 动作 ────────────────────────────────────────────────────────────────
   'admin.action.exportReconciliation': '导出对账 CSV',
   'admin.action.exportLogsCsv': '导出日志 CSV',
+  'admin.action.exportOrders': '导出订单 CSV',
+  'admin.action.exportRuns': '导出对账批次 CSV',
+  'admin.action.exportItems': '导出对账明细 CSV',
   'admin.action.adjustCredit': '人工调账',
   'admin.action.import': '导入',
   'admin.action.export': '导出',
   'admin.action.refund': '退款',
   'admin.action.newBatch': '新建批次',
   'admin.action.bulkDisable': '批量禁用',
+  'admin.action.disable': '禁用',
+  'admin.action.disableBatch': '禁用批次',
+  'admin.action.disableCode': '禁用单码',
   'admin.action.testMail': '发送测试邮件',
   'admin.action.probe': '连接测试',
   'admin.action.checkUpdate': '检查更新',
@@ -117,7 +123,6 @@ const messages = {
   'admin.action.moveDown': '下移',
   'admin.action.fetchUpstream': '拉取上游',
   'admin.action.enable': '启用',
-  'admin.action.disable': '禁用',
 
   // ── 列 ──────────────────────────────────────────────────────────────────
   'admin.column.name': '名称',
@@ -148,6 +153,8 @@ const messages = {
   'admin.column.mismatched': '差异数',
   'admin.column.actions': '操作',
   'admin.column.email': '邮箱',
+  'admin.column.memo': '明细',
+  'admin.column.redeemedBy': '兑换人',
 
   // ── 渠道 / 模型写轴 ─────────────────────────────────────────────────────
   'admin.channel.toggle.done': '渠道模型已更新。',
@@ -210,6 +217,20 @@ const messages = {
   'admin.users.saveSuccess': '用户已保存',
   'admin.users.disableSuccess': '用户已停用',
   'admin.users.bulkDisableSummary': '已停用 {disabled} 个，跳过 {skipped} 个',
+
+  // ── 明细抽屉 ──────────────────────────────────────────────────────────────
+  'admin.detail.view': '查看明细',
+  'admin.detail.empty.title': '暂无记录',
+  'admin.detail.empty.hint': '该分组下还没有记录。',
+  'admin.detail.unavailable.title': '明细不可用',
+  'admin.detail.unavailable.hint': '后端明细合同尚未接通。',
+
+  // ── 兑换码禁用确认 ───────────────────────────────────────────────────────
+  'admin.redeem.confirm.title': '确定禁用该兑换码？',
+  'admin.redeem.confirm.body': '批次内未兑换的码将被拦截、无法领取；该操作会写入审计，且不可撤销。',
+  'admin.redeem.confirm.notePlaceholder': '原因（可选）',
+  'admin.redeem.notice.disabled': '已禁用兑换。',
+  'admin.redeem.notice.failed': '禁用失败，请稍后重试。',
 
   // ── 导出对账对话框 ──────────────────────────────────────────────────────
   'admin.exportReconciliation.title': '导出对账 CSV',

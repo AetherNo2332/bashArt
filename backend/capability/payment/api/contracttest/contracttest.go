@@ -555,6 +555,24 @@ func (m *Memory) ListReconciliationItems(_ context.Context, query api.Reconcilia
 	return api.ReconciliationItemPage{Items: append([]api.ReconciliationItem(nil), matched[start:end]...), Total: total, Page: page, PageSize: pageSize}, nil
 }
 
+// ExportOrders mirrors ListOrders for the unbounded export axis.
+func (m *Memory) ExportOrders(ctx context.Context, query api.OrderQuery) ([]api.PaymentOrder, error) {
+	page, err := m.ListOrders(ctx, api.OrderQuery{Status: query.Status, Provider: query.Provider, Keyword: query.Keyword, TimeField: query.TimeField, From: query.From, To: query.To, Page: 1, PageSize: api.MaxPageSize})
+	return page.Orders, err
+}
+
+// ExportReconciliations mirrors ListReconciliations for the unbounded export axis.
+func (m *Memory) ExportReconciliations(ctx context.Context, query api.ReconciliationQuery) ([]api.ReconciliationRun, error) {
+	page, err := m.ListReconciliations(ctx, api.ReconciliationQuery{Status: query.Status, From: query.From, To: query.To, Page: 1, PageSize: api.MaxPageSize})
+	return page.Runs, err
+}
+
+// ExportItems mirrors ListReconciliationItems for the unbounded export axis.
+func (m *Memory) ExportItems(ctx context.Context, query api.ReconciliationItemQuery) ([]api.ReconciliationItem, error) {
+	page, err := m.ListReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: query.RunID, Result: query.Result, Page: 1, PageSize: api.MaxPageSize})
+	return page.Items, err
+}
+
 func memoryPagination(page, pageSize int) (int, int, error) {
 	if page < 0 {
 		return 0, 0, api.ErrInvalidRequest

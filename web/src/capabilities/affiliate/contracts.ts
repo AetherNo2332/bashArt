@@ -76,6 +76,50 @@ export interface AffiliateCommissionQuery {
 }
 
 // ---------------------------------------------------------------------------
+// 用户侧推广读面 DTO（后端 ReferralOverview / Invitee / OwnCommissions）
+// ---------------------------------------------------------------------------
+
+/** 推广聚合统计（后端 `ReferralStats`；金额单位微积分，前端不换算）。 */
+export interface AffiliateReferralStats {
+  referred_count: number
+  paid_invitee_count: number
+  commission_count: number
+  total_commission_microcredits: number | string
+}
+
+/** 推广概览：本人推广码、策略快照、聚合统计与邀请人（后端 `ReferralOverview`）。 */
+export interface AffiliateReferralOverview {
+  code: string
+  enabled: boolean
+  mode: 'all' | 'assigned'
+  rate_bps: number
+  bound_promoter: string
+  stats: AffiliateReferralStats
+}
+
+/** 一条被邀请人及其佣金汇总（后端 `ReferralInvitee`）。 */
+export interface AffiliateReferralInvitee {
+  referred_user_id: string
+  created_at: string
+  commission_count: number
+  commission_microcredits: number | string
+}
+
+/** 被邀请人列表查询参数。 */
+export interface AffiliateReferralInviteeQuery {
+  page?: number
+  page_size?: number
+}
+
+/** 一页被邀请人（后端 `ReferralInviteePage`）。 */
+export interface AffiliateReferralInviteePage {
+  invitees: AffiliateReferralInvitee[] | null
+  total: number
+  page: number
+  page_size: number
+}
+
+// ---------------------------------------------------------------------------
 // 错误分类
 // ---------------------------------------------------------------------------
 

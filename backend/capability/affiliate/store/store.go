@@ -160,6 +160,173 @@ func (s *S) Binding(ctx context.Context, referredUserID string) (string, int64, 
 	return promoter, bps, rows.Err()
 }
 
+// ProfileByUserID resolves the user's promoter code and per-promoter override.
+// A user with no profile is the zero result and no error.
+func (s *S) ProfileByUserID(ctx context.Context, userID string) (string, int64, error) {
+	rows, err := s.db.Query(ctx, s.sql(selectProfileByUserSQL), userID)
+	if err != nil {
+		return "", 0, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return "", 0, err
+		}
+		return "", 0, nil
+	}
+	var code string
+	var bps int64
+	if err := rows.Scan(&code, &bps); err != nil {
+		return "", 0, err
+	}
+	return code, bps, rows.Err()
+}
+
+// Stats aggregates the referral activity under referrerID: the number of bound
+// invitees, the number of invitees with at least one commission row, the
+// commission row count and the summed commission amount.
+func (s *S) Stats(ctx context.Context, referrerID string) (api.ReferralStats, error) {
+	stats := api.ReferralStats{}
+	referred, err := s.countOne(ctx, countBindingsByReferrerSQL, referrerID)
+	if err != nil {
+		return stats, err
+	}
+	paid, err := s.countOne(ctx, countPaidInviteesSQL, referrerID)
+	if err != nil {
+		return stats, err
+	}
+	commissionCount, err := s.countOne(ctx, countCommissionsByReferrerSQL, referrerID)
+	if err != nil {
+		return stats, err
+	}
+	total, err := s.sumOne(ctx, sumCommissionAmountSQL, referrerID)
+	if err != nil {
+		return stats, err
+	}
+	stats.ReferredCount = referred
+	stats.PaidInviteeCount = paid
+	stats.CommissionCount = commissionCount
+	stats.TotalCommissionMicrocredits = fromInt64(total)
+	return stats, nil
+}
+
+// Invitees pages the users bound under referrerID, newest binding first, with
+// each invitee's commission count and summed amount.
+func (s *S) Invitees(ctx context.Context, referrerID string, limit, offset int) ([]api.ReferralInvitee, int64, error) {
+	total, err := s.countOne(ctx, countBindingsByReferrerSQL, referrerID)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.Query(ctx, s.sql(selectInviteesSQL), referrerID, referrerID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := make([]api.ReferralInvitee, 0, limit)
+	for rows.Next() {
+		var (
+			invitee   api.ReferralInvitee
+			createdAt string
+			amount    int64
+		)
+		if err := rows.Scan(&invitee.ReferredUserID, &createdAt, &invitee.CommissionCount, &amount); err != nil {
+			return nil, 0, err
+		}
+		parsed, err := parseTime(createdAt)
+		if err != nil {
+			return nil, 0, err
+		}
+		invitee.CreatedAt = parsed
+		invitee.CommissionMicrocredits = fromInt64(amount)
+		out = append(out, invitee)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
+}
+
+// OwnCommissions pages the commission rows where referrerID is the referrer,
+// newest first.
+func (s *S) OwnCommissions(ctx context.Context, referrerID string, query api.CommissionQuery) ([]api.CommissionRecord, int64, error) {
+	page, pageSize := query.Page, query.PageSize
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = api.DefaultPageSize
+	}
+	if pageSize > api.MaxPageSize {
+		pageSize = api.MaxPageSize
+	}
+	total, err := s.countOne(ctx, countCommissionsByReferrerSQL, referrerID)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.Query(ctx, s.sql(selectCommissionsByReferrerSQL), referrerID, pageSize, (page-1)*pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := make([]api.CommissionRecord, 0, pageSize)
+	for rows.Next() {
+		var (
+			record    api.CommissionRecord
+			amount    int64
+			createdAt string
+		)
+		if err := rows.Scan(&record.ID, &record.ReferrerUserID, &record.ReferredUserID, &record.OrderID,
+			&amount, &record.ReferenceKey, &createdAt); err != nil {
+			return nil, 0, err
+		}
+		record.AmountMicrocredits = fromInt64(amount)
+		parsed, err := parseTime(createdAt)
+		if err != nil {
+			return nil, 0, err
+		}
+		record.CreatedAt = parsed
+		out = append(out, record)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
+}
+
+// countOne returns the single-row COUNT(*) of one statement bound to referrerID.
+func (s *S) countOne(ctx context.Context, statement, referrerID string) (int64, error) {
+	rows, err := s.db.Query(ctx, s.sql(statement), referrerID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return 0, rows.Err()
+	}
+	var total int64
+	if err := rows.Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, rows.Err()
+}
+
+// sumOne returns the single-row SUM of one amount statement bound to referrerID.
+func (s *S) sumOne(ctx context.Context, statement, referrerID string) (int64, error) {
+	rows, err := s.db.Query(ctx, s.sql(statement), referrerID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return 0, rows.Err()
+	}
+	var total int64
+	if err := rows.Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, rows.Err()
+}
+
 // Record stores one commission row. The unique reference_key makes the write
 // idempotent: a replay returns recorded=false.
 func (s *S) Record(ctx context.Context, record api.CommissionRecord) (bool, error) {
@@ -319,6 +486,30 @@ func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (tx.Ro
 // repeat the partial unique index predicate (WHERE reference_key <> '').
 const (
 	selectProfileSQL = `SELECT user_id, commission_bps FROM affiliate_profiles WHERE code = ?`
+
+	selectProfileByUserSQL = `SELECT code, commission_bps FROM affiliate_profiles WHERE user_id = ?`
+
+	countBindingsByReferrerSQL = `SELECT COUNT(*) FROM affiliate_bindings WHERE referrer_user_id = ?`
+
+	countPaidInviteesSQL = `SELECT COUNT(DISTINCT referred_user_id) FROM affiliate_commissions WHERE referrer_user_id = ?`
+
+	countCommissionsByReferrerSQL = `SELECT COUNT(*) FROM affiliate_commissions WHERE referrer_user_id = ?`
+
+	sumCommissionAmountSQL = `SELECT COALESCE(SUM(amount_microcredits), 0) FROM affiliate_commissions WHERE referrer_user_id = ?`
+
+	selectInviteesSQL = `SELECT b.referred_user_id, b.created_at, COUNT(c.id), COALESCE(SUM(c.amount_microcredits), 0)
+	FROM affiliate_bindings b
+	LEFT JOIN affiliate_commissions c ON c.referred_user_id = b.referred_user_id AND c.referrer_user_id = ?
+	WHERE b.referrer_user_id = ?
+	GROUP BY b.id, b.referred_user_id, b.created_at
+	ORDER BY b.created_at DESC, b.id DESC
+	LIMIT ? OFFSET ?`
+
+	selectCommissionsByReferrerSQL = `SELECT id, referrer_user_id, referred_user_id, order_id, amount_microcredits, reference_key, created_at
+	FROM affiliate_commissions
+	WHERE referrer_user_id = ?
+	ORDER BY created_at DESC, id DESC
+	LIMIT ? OFFSET ?`
 
 	insertBindingSQL = `INSERT INTO affiliate_bindings (id, referrer_user_id, referred_user_id, created_at)
 	VALUES (?, ?, ?, ?)

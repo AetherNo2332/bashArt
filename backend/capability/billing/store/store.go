@@ -921,5 +921,5 @@ const (
 	VALUES (?, ?, ?, ?, ?)`
 
 	claimCodeSQL = `UPDATE redeem_codes SET redeemed_by = ?, redeemed_at = ?
-	WHERE code = ? AND redeemed_by = ''`
+	WHERE code = ? AND redeemed_by = '' AND disabled = FALSE`
 )

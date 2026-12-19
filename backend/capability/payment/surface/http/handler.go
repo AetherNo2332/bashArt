@@ -45,6 +45,9 @@ type Deps struct {
 	// port, so a write route can never be mounted without its audited
 	// implementation.
 	AdminWrite api.AdminWrite
+	// AdminExport is the unbounded CSV export axis (orders, runs, items). New
+	// refuses a nil port so an export route cannot be mounted without it.
+	AdminExport api.AdminExport
 	// UserID resolves the authenticated caller from the request. It is retained
 	// for parity with the other capability surfaces; the callback itself is
 	// signed by the provider, not by a session.
@@ -57,11 +60,12 @@ type Deps struct {
 
 // Handler serves the payment endpoints.
 type Handler struct {
-	pay        api.Pay
-	admin      api.AdminRead
-	adminWrite api.AdminWrite
-	userID     func(*http.Request) (string, bool)
-	adminActor func(*http.Request) (string, error)
+	pay         api.Pay
+	admin       api.AdminRead
+	adminWrite  api.AdminWrite
+	adminExport api.AdminExport
+	userID      func(*http.Request) (string, bool)
+	adminActor  func(*http.Request) (string, error)
 }
 
 // New validates the ports.
@@ -75,15 +79,19 @@ func New(deps Deps) (*Handler, error) {
 	if deps.AdminWrite == nil {
 		return nil, errors.New("payment/http: Deps.AdminWrite is required")
 	}
+	if deps.AdminExport == nil {
+		return nil, errors.New("payment/http: Deps.AdminExport is required")
+	}
 	if deps.AdminActor == nil {
 		return nil, errors.New("payment/http: Deps.AdminActor is required")
 	}
 	return &Handler{
-		pay:        deps.Pay,
-		admin:      deps.Admin,
-		adminWrite: deps.AdminWrite,
-		userID:     deps.UserID,
-		adminActor: deps.AdminActor,
+		pay:         deps.Pay,
+		admin:       deps.Admin,
+		adminWrite:  deps.AdminWrite,
+		adminExport: deps.AdminExport,
+		userID:      deps.UserID,
+		adminActor:  deps.AdminActor,
 	}, nil
 }
 
@@ -96,11 +104,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/payment/admin/orders":
 		h.listOrders(w, r)
 		return
+	case "/payment/admin/orders/export":
+		h.exportOrders(w, r)
+		return
 	case "/payment/admin/reconciliations":
 		h.reconciliations(w, r)
 		return
 	case "/payment/admin/reconciliations/export":
 		h.export(w, r)
+		return
+	case "/payment/admin/items/export":
+		h.exportItems(w, r)
+		return
+	case "/payment/admin/runs/export":
+		h.exportReconciliations(w, r)
 		return
 	}
 	if orderID, action, ok := orderActionPath(r.URL.Path); ok {
@@ -420,6 +437,94 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="reconciliation-`+day+`.csv"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+// exportOrders streams the matching payment orders as CSV. Filters mirror the
+// paged order list; the row bound is the capability's MaxExportRows.
+func (h *Handler) exportOrders(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	query := r.URL.Query()
+	page, ok := queryInt(w, query.Get("page"), "page")
+	if !ok {
+		return
+	}
+	pageSize, ok := queryInt(w, query.Get("page_size"), "page_size")
+	if !ok {
+		return
+	}
+	body, err := h.adminExport.ExportOrdersCSV(r.Context(), api.OrderQuery{
+		Status:    query.Get("status"),
+		Keyword:   query.Get("keyword"),
+		Provider:  query.Get("provider"),
+		TimeField: query.Get("time_field"),
+		From:      query.Get("from"),
+		To:        query.Get("to"),
+		Page:      page,
+		PageSize:  pageSize,
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeCSV(w, "payment-orders.csv", body)
+}
+
+// exportReconciliations streams the matching reconciliation runs as CSV.
+func (h *Handler) exportReconciliations(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	query := r.URL.Query()
+	body, err := h.adminExport.ExportReconciliationsCSV(r.Context(), api.ReconciliationQuery{
+		Status: query.Get("status"),
+		From:   query.Get("from"),
+		To:     query.Get("to"),
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeCSV(w, "reconciliation-runs.csv", body)
+}
+
+// exportItems streams the matching reconciliation item rows as CSV. run_id is
+// required; result is an exact kind filter.
+func (h *Handler) exportItems(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	query := r.URL.Query()
+	body, err := h.adminExport.ExportItemsCSV(r.Context(), api.ReconciliationItemQuery{
+		RunID:  strings.TrimSpace(query.Get("run_id")),
+		Result: query.Get("result"),
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeCSV(w, "reconciliation-items.csv", body)
+}
+
+// writeCSV sets the CSV content type and disposition and streams the body.
+func writeCSV(w http.ResponseWriter, filename string, body []byte) {
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }

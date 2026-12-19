@@ -13,10 +13,19 @@
 import type {
   LedgerPage,
   LedgerQuery,
+  OrderPage,
+  OrderQuery,
+  RedeemBatch,
   RedeemBatchPage,
   RedeemBatchQuery,
+  RedeemCode,
   RedeemCodePage,
   RedeemCodeQuery,
+  ResolveBatchResult,
+  ResolveItem,
+  SelfLedgerPage,
+  SelfLedgerQuery,
+  WalletAccount,
 } from './contracts'
 
 /** 管理员读轴：分页查看跨用户账本流水、兑换码批次与批次内兑换码（非管理员 403）。 */
@@ -28,4 +37,26 @@ export interface BillingAdminReadPort {
     query?: RedeemCodeQuery,
     signal?: AbortSignal,
   ): Promise<RedeemCodePage>
+}
+
+/** 管理员账单订单读轴：订单列表与单码明细。 */
+export interface BillingAdminOrderReadPort {
+  listOrders(query?: OrderQuery, signal?: AbortSignal): Promise<OrderPage>
+  getRedeemCode(codeId: string, signal?: AbortSignal): Promise<RedeemCode>
+}
+
+/**
+ * 管理员写轴：批次 / 单码禁用、批量核对。操作者身份由后端会话解析，前端只透传
+ * 备注与订单条目，不携带 actor 字段。
+ */
+export interface BillingAdminWritePort {
+  disableBatch(batchId: string, note?: string, signal?: AbortSignal): Promise<RedeemBatch>
+  disableCode(codeId: string, note?: string, signal?: AbortSignal): Promise<RedeemCode>
+  resolveBatch(items: ResolveItem[], signal?: AbortSignal): Promise<ResolveBatchResult>
+}
+
+/** 本人读轴：当前会话账户余额与本人账本流水（非管理员 403）。 */
+export interface BillingSelfReadPort {
+  account(signal?: AbortSignal): Promise<WalletAccount>
+  ledger(query?: SelfLedgerQuery, signal?: AbortSignal): Promise<SelfLedgerPage>
 }

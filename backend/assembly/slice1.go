@@ -725,11 +725,12 @@ func wirePayment(deps Slice1Deps, dialect string, now func() time.Time, newID fu
 	}
 	authorizeAdmin := adminActor(auth)
 	handler, err := paymentsurface.New(paymentsurface.Deps{
-		Pay:        module,
-		Admin:      module,
-		AdminWrite: module,
-		UserID:     sessionUserID(auth),
-		AdminActor: func(r *http.Request) (string, error) { return authorizeAdmin(r.Context(), r) },
+		Pay:         module,
+		Admin:       module,
+		AdminWrite:  module,
+		AdminExport: module,
+		UserID:      sessionUserID(auth),
+		AdminActor:  func(r *http.Request) (string, error) { return authorizeAdmin(r.Context(), r) },
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.payment.surface", "payment http wiring failed", err)

@@ -23,15 +23,23 @@ type ledgerQueries interface {
 type shopQueries interface {
 	ListRedeemBatches(ctx context.Context, status string, limit, offset int) ([]api.RedeemBatch, int64, error)
 	ListRedeemCodes(ctx context.Context, batchID, status string, limit, offset int) ([]api.RedeemCode, int64, error)
+	GetRedeemCode(ctx context.Context, codeID string) (api.RedeemCode, error)
 }
 
-// Deps is the records facade's dependency statement: the two persistence read
+// orderQueries is the administrator billing order read seam, structurally
+// satisfied by the billing store through the api.Orders port.
+type orderQueries interface {
+	ListOrders(ctx context.Context, filter api.OrderFilter, limit, offset int) ([]api.Order, int64, error)
+}
+
+// Deps is the records facade's dependency statement: the persistence read
 // seams plus the wallet's entry_type filter resolver. ResolveFilter is
 // injected (wallet.ResolveEntryFilter in module.go) so the "income" aggregate
 // keeps one definition and records never copies the type list.
 type Deps struct {
 	Ledger        ledgerQueries
 	Shop          shopQueries
+	Orders        orderQueries
 	ResolveFilter func(entryType string) []string
 }
 
@@ -39,18 +47,19 @@ type Deps struct {
 type T struct {
 	ledger        ledgerQueries
 	shop          shopQueries
+	orders        orderQueries
 	resolveFilter func(entryType string) []string
 }
 
 // New validates the seams and freezes them.
 func New(deps Deps) (*T, error) {
-	if deps.Ledger == nil || deps.Shop == nil {
-		return nil, errors.New("billing/records: Deps.Ledger and Deps.Shop are required")
+	if deps.Ledger == nil || deps.Shop == nil || deps.Orders == nil {
+		return nil, errors.New("billing/records: Ledger, Shop and Orders are required")
 	}
 	if deps.ResolveFilter == nil {
 		return nil, errors.New("billing/records: Deps.ResolveFilter is required")
 	}
-	return &T{ledger: deps.Ledger, shop: deps.Shop, resolveFilter: deps.ResolveFilter}, nil
+	return &T{ledger: deps.Ledger, shop: deps.Shop, orders: deps.Orders, resolveFilter: deps.ResolveFilter}, nil
 }
 
 // AdminLedger validates the cross-user ledger query and returns one page.
@@ -122,6 +131,47 @@ func (t *T) ListRedeemCodes(ctx context.Context, batchID string, query api.Redee
 	}
 	return api.RedeemCodePage{
 		Codes:    codes,
+		Total:    total,
+		Page:     normalized.Page,
+		PageSize: normalized.PageSize,
+	}, nil
+}
+
+// GetRedeemCode reads one code detail by id for the administrator surface.
+func (t *T) GetRedeemCode(ctx context.Context, codeID string) (api.RedeemCode, error) {
+	id, err := internal.NormalizeBatchID(codeID)
+	if err != nil {
+		return api.RedeemCode{}, err
+	}
+	code, err := t.shop.GetRedeemCode(ctx, id)
+	if err != nil {
+		return api.RedeemCode{}, internal.StoreError(err)
+	}
+	return code, nil
+}
+
+// ListBillingOrders validates the order list query and returns one page.
+func (t *T) ListBillingOrders(ctx context.Context, query api.OrderQuery) (api.OrderPage, error) {
+	normalized, err := internal.NormalizeOrderQuery(query)
+	if err != nil {
+		return api.OrderPage{}, err
+	}
+	orders, total, err := t.orders.ListOrders(ctx, api.OrderFilter{
+		UserID:     normalized.UserID,
+		Capability: normalized.Capability,
+		Status:     normalized.Status,
+		Keyword:    normalized.Keyword,
+		FromDay:    normalized.From,
+		ToDay:      normalized.To,
+	}, normalized.PageSize, (normalized.Page-1)*normalized.PageSize)
+	if err != nil {
+		return api.OrderPage{}, internal.StoreError(err)
+	}
+	if orders == nil {
+		orders = []api.Order{}
+	}
+	return api.OrderPage{
+		Orders:   orders,
 		Total:    total,
 		Page:     normalized.Page,
 		PageSize: normalized.PageSize,
