@@ -7,7 +7,8 @@
 // The journal stores no approval credential, token, channel secret or raw
 // provider payload beyond the business tool result. It never calls a business
 // provider; the caller performs the provider call between Begin and
-// Complete/Fail. Database/sql adaptation stays in operations/store.
+// Complete/Fail. Database/sql adaptation stays in the operations/store seam,
+// backed by foundation/sqldb.
 package operations
 
 import (
@@ -17,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 )
 
@@ -34,16 +35,6 @@ var (
 	ErrInvalid             = errors.New("agentgateway/operations: invalid operation record")
 	ErrIdempotencyConflict = errors.New("agentgateway/operations: idempotency key was reused with a different request")
 	ErrMissingDB           = errors.New("agentgateway/operations: Deps.DB is required")
-	ErrUnsupportedDialect  = errors.New("agentgateway/operations: unsupported SQL dialect")
-)
-
-// Dialect selects portable SQL placeholder rules. It aliases the shared pure
-// foundation/sqltext vocabulary; Postgres uses $n binds, SQLite keeps ?.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
 )
 
 // Intent is the trusted binding of one operation, written before any business
@@ -79,36 +70,27 @@ type Entry struct {
 
 // Deps is the complete dependency statement of the journal.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
-	Now     func() time.Time
+	DB  tx.DB
+	Now func() time.Time
 }
 
 // T is the immutable operation journal.
 type T struct {
-	db      tx.DB
-	dialect Dialect
-	now     func() time.Time
+	db  tx.DB
+	now func() time.Time
 }
 
-// New validates the dependency statement and returns the journal. The only
-// constructor; the dialect defaults to postgres and Now defaults to time.Now.
+// New validates the dependency statement and returns the journal. The dialect
+// is frozen by sqldb.Open on the injected handle; Now defaults to time.Now.
 func New(deps Deps) (*T, error) {
 	if deps.DB == nil {
 		return nil, ErrMissingDB
-	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, ErrUnsupportedDialect
 	}
 	now := deps.Now
 	if now == nil {
 		now = time.Now
 	}
-	return &T{db: deps.DB, dialect: dialect, now: now}, nil
+	return &T{db: deps.DB, now: now}, nil
 }
 
 // Begin atomically records the intent for one operation if no row exists yet,
@@ -130,7 +112,7 @@ func (t *T) Begin(ctx context.Context, intent Intent) (Entry, bool, error) {
 	entry := Entry{}
 	created := false
 	err := t.db.Atomic(ctx, func(txn tx.Tx) error {
-		rows, execErr := txn.Exec(ctx, t.sql(insertOperationSQL),
+		rows, execErr := txn.Exec(ctx, insertOperationSQL,
 			intent.OwnerUserID, intent.IdemKey, intent.RunID, intent.OperationID,
 			intent.ToolName, intent.ToolVersion, intent.RequestDigest, intent.ScopeJSON,
 			StatusIntent, "", "", timestamp(now), timestamp(now),
@@ -149,7 +131,7 @@ func (t *T) Begin(ctx context.Context, intent Intent) (Entry, bool, error) {
 			}
 			return nil
 		}
-		existing, ok, readErr := getEntry(ctx, txn, t.sql(selectOperationSQL), intent.OwnerUserID, intent.IdemKey)
+		existing, ok, readErr := getEntry(ctx, txn, selectOperationSQL, intent.OwnerUserID, intent.IdemKey)
 		if readErr != nil {
 			return readErr
 		}
@@ -204,14 +186,14 @@ func (t *T) finish(ctx context.Context, ownerUserID, idemKey, requestDigest, sta
 	now := t.now().UTC()
 	entry := Entry{}
 	err := t.db.Atomic(ctx, func(txn tx.Tx) error {
-		_, execErr := txn.Exec(ctx, t.sql(updateOperationSQL),
+		_, execErr := txn.Exec(ctx, updateOperationSQL,
 			status, resultJSON, errorJSON, timestamp(now),
 			ownerUserID, idemKey, requestDigest, StatusIntent,
 		)
 		if execErr != nil {
 			return execErr
 		}
-		existing, ok, readErr := getEntry(ctx, txn, t.sql(selectOperationSQL), ownerUserID, idemKey)
+		existing, ok, readErr := getEntry(ctx, txn, selectOperationSQL, ownerUserID, idemKey)
 		if readErr != nil {
 			return readErr
 		}
@@ -239,7 +221,7 @@ func (t *T) Get(ctx context.Context, ownerUserID, idemKey string) (Entry, bool, 
 	if strings.TrimSpace(ownerUserID) == "" || strings.TrimSpace(idemKey) == "" {
 		return Entry{}, false, ErrInvalid
 	}
-	return getEntry(ctx, t.db, t.sql(selectOperationSQL), ownerUserID, idemKey)
+	return getEntry(ctx, t.db, selectOperationSQL, ownerUserID, idemKey)
 }
 
 // querier is the read half shared by tx.DB and tx.Tx.
@@ -273,11 +255,11 @@ func getEntry(ctx context.Context, q querier, statement, ownerUserID, idemKey st
 	if err := rows.Err(); err != nil {
 		return Entry{}, false, err
 	}
-	created, err := time.Parse(timestampLayout, createdAt)
+	created, err := sqldb.ParseTimeText(createdAt)
 	if err != nil {
 		return Entry{}, false, err
 	}
-	updated, err := time.Parse(timestampLayout, updatedAt)
+	updated, err := sqldb.ParseTimeText(updatedAt)
 	if err != nil {
 		return Entry{}, false, err
 	}
@@ -302,8 +284,6 @@ func sameIntent(existing Entry, intent Intent) bool {
 		existing.RequestDigest == intent.RequestDigest && existing.ScopeJSON == intent.ScopeJSON
 }
 
-func (t *T) sql(statement string) string { return sqltext.Rebind(statement, string(t.dialect)) }
-
 const (
 	insertOperationSQL = `INSERT INTO agent_platform_operations
 	(owner_user_id, idem_key, run_id, operation_id, tool_name, tool_version, request_digest, scope_json, status, result_json, error_json, created_at, updated_at)
@@ -320,7 +300,9 @@ const (
 )
 
 // timestampLayout is fixed width (always nine fractional digits) so stored
-// text sorts by instant. It matches the other capability stores.
+// text sorts by instant. This on-disk layout is a load-bearing invariant, so
+// the writer keeps this local formatter; reads go through sqldb.ParseTimeText,
+// which accepts this fixed-width layout alongside variable-width RFC3339Nano.
 const timestampLayout = "2006-01-02T15:04:05.000000000Z07:00"
 
 func timestamp(at time.Time) string { return at.UTC().Format(timestampLayout) }

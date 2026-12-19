@@ -9,24 +9,13 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"math/big"
-	"strings"
 	"time"
 
 	"bashart/backend/capability/affiliate/api"
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
-)
-
-// Dialect selects SQL placeholder and boolean rules. It is the shared
-// foundation/sqltext vocabulary, not a local copy.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
 )
 
 // Rows is the neutral row cursor (satisfied by *sql.Rows).
@@ -34,17 +23,15 @@ type Rows = tx.Rows
 
 // Deps is the store's complete dependency statement.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
+	DB tx.DB
 	// Now is the injected wall clock; a nil clock is refused by New.
 	Now func() time.Time
 }
 
 // S is the affiliate store.
 type S struct {
-	db      tx.DB
-	dialect Dialect
-	now     func() time.Time
+	db  tx.DB
+	now func() time.Time
 }
 
 var (
@@ -52,11 +39,10 @@ var (
 	ErrMissingDB = errors.New("affiliate/store: Deps.DB is required")
 	// ErrMissingClock is returned when the store is built without a clock.
 	ErrMissingClock = errors.New("affiliate/store: Deps.Now is required")
-	// ErrUnknownDialect is returned for a dialect the store cannot speak.
-	ErrUnknownDialect = errors.New("affiliate/store: Deps.Dialect must be postgres or sqlite")
 )
 
-// New validates the ports and freezes the dialect.
+// New validates the ports. The dialect is frozen by sqldb.Open on the injected
+// handle; the store no longer carries or validates a dialect itself.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, ErrMissingDB
@@ -64,22 +50,13 @@ func New(deps Deps) (*S, error) {
 	if deps.Now == nil {
 		return nil, ErrMissingClock
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, ErrUnknownDialect
-	}
-	return &S{db: deps.DB, dialect: dialect, now: deps.Now}, nil
+	return &S{db: deps.DB, now: deps.Now}, nil
 }
-
-func (s *S) sql(statement string) string { return sqltext.Rebind(statement, string(s.dialect)) }
 
 // Lookup resolves a normalized affiliate code to its owner and per-promoter
 // commission override; a missing code is the zero result and no error.
 func (s *S) Lookup(ctx context.Context, code string) (string, int64, error) {
-	rows, err := s.db.Query(ctx, s.sql(selectProfileSQL), code)
+	rows, err := s.db.Query(ctx, selectProfileSQL, code)
 	if err != nil {
 		return "", 0, err
 	}
@@ -105,7 +82,7 @@ func (s *S) Bind(ctx context.Context, code, referredUserID string, at time.Time)
 	var promoter string
 	var bound bool
 	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
-		rows, err := tx.Query(ctx, s.sql(selectProfileSQL), code)
+		rows, err := tx.Query(ctx, selectProfileSQL, code)
 		if err != nil {
 			return err
 		}
@@ -124,8 +101,8 @@ func (s *S) Bind(ctx context.Context, code, referredUserID string, at time.Time)
 		if !found {
 			return nil
 		}
-		affected, err := tx.Exec(ctx, s.sql(insertBindingSQL),
-			promoter+"-"+referredUserID, promoter, referredUserID, timeText(at))
+		affected, err := tx.Exec(ctx, insertBindingSQL,
+			promoter+"-"+referredUserID, promoter, referredUserID, sqldb.TimeText(at))
 		if err != nil {
 			return err
 		}
@@ -141,7 +118,7 @@ func (s *S) Bind(ctx context.Context, code, referredUserID string, at time.Time)
 // Binding returns the promoter bound to referredUserID and that promoter's
 // commission override. An unbound user is the zero result and no error.
 func (s *S) Binding(ctx context.Context, referredUserID string) (string, int64, error) {
-	rows, err := s.db.Query(ctx, s.sql(selectBindingSQL), referredUserID)
+	rows, err := s.db.Query(ctx, selectBindingSQL, referredUserID)
 	if err != nil {
 		return "", 0, err
 	}
@@ -163,7 +140,7 @@ func (s *S) Binding(ctx context.Context, referredUserID string) (string, int64, 
 // ProfileByUserID resolves the user's promoter code and per-promoter override.
 // A user with no profile is the zero result and no error.
 func (s *S) ProfileByUserID(ctx context.Context, userID string) (string, int64, error) {
-	rows, err := s.db.Query(ctx, s.sql(selectProfileByUserSQL), userID)
+	rows, err := s.db.Query(ctx, selectProfileByUserSQL, userID)
 	if err != nil {
 		return "", 0, err
 	}
@@ -217,7 +194,7 @@ func (s *S) Invitees(ctx context.Context, referrerID string, limit, offset int) 
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.Query(ctx, s.sql(selectInviteesSQL), referrerID, referrerID, limit, offset)
+	rows, err := s.db.Query(ctx, selectInviteesSQL, referrerID, referrerID, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -232,7 +209,7 @@ func (s *S) Invitees(ctx context.Context, referrerID string, limit, offset int) 
 		if err := rows.Scan(&invitee.ReferredUserID, &createdAt, &invitee.CommissionCount, &amount); err != nil {
 			return nil, 0, err
 		}
-		parsed, err := parseTime(createdAt)
+		parsed, err := sqldb.ParseTimeText(createdAt)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -263,7 +240,7 @@ func (s *S) OwnCommissions(ctx context.Context, referrerID string, query api.Com
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.Query(ctx, s.sql(selectCommissionsByReferrerSQL), referrerID, pageSize, (page-1)*pageSize)
+	rows, err := s.db.Query(ctx, selectCommissionsByReferrerSQL, referrerID, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -280,7 +257,7 @@ func (s *S) OwnCommissions(ctx context.Context, referrerID string, query api.Com
 			return nil, 0, err
 		}
 		record.AmountMicrocredits = fromInt64(amount)
-		parsed, err := parseTime(createdAt)
+		parsed, err := sqldb.ParseTimeText(createdAt)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -295,7 +272,7 @@ func (s *S) OwnCommissions(ctx context.Context, referrerID string, query api.Com
 
 // countOne returns the single-row COUNT(*) of one statement bound to referrerID.
 func (s *S) countOne(ctx context.Context, statement, referrerID string) (int64, error) {
-	rows, err := s.db.Query(ctx, s.sql(statement), referrerID)
+	rows, err := s.db.Query(ctx, statement, referrerID)
 	if err != nil {
 		return 0, err
 	}
@@ -312,7 +289,7 @@ func (s *S) countOne(ctx context.Context, statement, referrerID string) (int64, 
 
 // sumOne returns the single-row SUM of one amount statement bound to referrerID.
 func (s *S) sumOne(ctx context.Context, statement, referrerID string) (int64, error) {
-	rows, err := s.db.Query(ctx, s.sql(statement), referrerID)
+	rows, err := s.db.Query(ctx, statement, referrerID)
 	if err != nil {
 		return 0, err
 	}
@@ -334,9 +311,9 @@ func (s *S) Record(ctx context.Context, record api.CommissionRecord) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	affected, err := s.db.Exec(ctx, s.sql(insertCommissionSQL),
+	affected, err := s.db.Exec(ctx, insertCommissionSQL,
 		record.ID, record.ReferrerUserID, record.ReferredUserID, record.OrderID,
-		amount, record.ReferenceKey, timeText(record.CreatedAt))
+		amount, record.ReferenceKey, sqldb.TimeText(record.CreatedAt))
 	if err != nil {
 		return false, err
 	}
@@ -356,7 +333,7 @@ func (s *S) Page(ctx context.Context, query api.CommissionQuery) ([]api.Commissi
 	if pageSize > api.MaxPageSize {
 		pageSize = api.MaxPageSize
 	}
-	countRows, err := s.db.Query(ctx, s.sql(countCommissionsSQL))
+	countRows, err := s.db.Query(ctx, countCommissionsSQL)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -372,7 +349,7 @@ func (s *S) Page(ctx context.Context, query api.CommissionQuery) ([]api.Commissi
 		return nil, 0, err
 	}
 	countRows.Close()
-	rows, err := s.db.Query(ctx, s.sql(selectCommissionsSQL), pageSize, (page-1)*pageSize)
+	rows, err := s.db.Query(ctx, selectCommissionsSQL, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -389,7 +366,7 @@ func (s *S) Page(ctx context.Context, query api.CommissionQuery) ([]api.Commissi
 			return nil, 0, err
 		}
 		record.AmountMicrocredits = fromInt64(amount)
-		parsed, err := parseTime(createdAt)
+		parsed, err := sqldb.ParseTimeText(createdAt)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -417,73 +394,9 @@ func fromInt64(value int64) big.Int {
 	return out
 }
 
-// timeText encodes a timestamp as RFC3339Nano UTC text (the schema stores TEXT).
-func timeText(at time.Time) string {
-	if at.IsZero() {
-		return ""
-	}
-	return at.UTC().Format(time.RFC3339Nano)
-}
-
-func parseTime(raw string) (time.Time, error) {
-	if strings.TrimSpace(raw) == "" {
-		return time.Time{}, nil
-	}
-	return time.Parse(time.RFC3339Nano, raw)
-}
-
-// sqlDB adapts *sql.DB to the neutral tx.DB port. Drivers are registered by
-// cmd/, never here.
-type sqlDB struct{ conn *sql.DB }
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	res, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-// Atomic runs fn inside one transaction; the transaction is committed only when
-// fn returns nil. The closure receives the store's neutral transaction view,
-// never *sql.Tx.
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-// sqlTx is the transactional handle the store hands to its own closure.
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	res, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
-}
-
-// Statements below are the store's whole SQL surface: portable `?` placeholders
-// rebound by foundation/sqltext, text timestamps, and ON CONFLICT arbiters that
-// repeat the partial unique index predicate (WHERE reference_key <> '').
+// Statements below are the store's whole SQL surface: portable `?` placeholders,
+// text timestamps, and ON CONFLICT arbiters that repeat the partial unique
+// index predicate (WHERE reference_key <> '').
 const (
 	selectProfileSQL = `SELECT user_id, commission_bps FROM affiliate_profiles WHERE code = ?`
 

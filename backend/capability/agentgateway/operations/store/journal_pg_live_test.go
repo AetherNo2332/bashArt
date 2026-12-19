@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/agentgateway/operations"
-	opsstore "bashart/backend/capability/agentgateway/operations/store"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 
@@ -66,8 +66,12 @@ func openPGJournal(t *testing.T) *pgJournalFixture {
 	}
 	now := time.Date(2026, 12, 17, 12, 30, 0, 0, time.UTC)
 	clock := &now
+	wrapped, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb.Open: %v", err)
+	}
 	journal, err := operations.New(operations.Deps{
-		DB: opsstore.WrapSQL(db), Dialect: operations.Postgres,
+		DB:  wrapped,
 		Now: func() time.Time { return *clock },
 	})
 	if err != nil {
@@ -152,9 +156,12 @@ func TestPG_Live_AgentGatewayJournalConflictFailedAndOwnerIsolation(t *testing.T
 func TestPG_Live_AgentGatewayJournalTransactionRollback(t *testing.T) {
 	fx := openPGJournal(t)
 	ctx := context.Background()
-	wrapped := opsstore.WrapSQL(fx.db)
+	wrapped, err := sqldb.Open(fx.db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb.Open: %v", err)
+	}
 	boom := errors.New("forced rollback")
-	err := wrapped.Atomic(ctx, func(txn tx.Tx) error {
+	err = wrapped.Atomic(ctx, func(txn tx.Tx) error {
 		if _, err := txn.Exec(ctx, `INSERT INTO agent_platform_operations
 			(owner_user_id, idem_key, run_id, operation_id, tool_name, tool_version, request_digest, scope_json, status, result_json, error_json, created_at, updated_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,

@@ -9,8 +9,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -19,8 +19,8 @@ import (
 	_ "modernc.org/sqlite"
 
 	"bashart/backend/capability/audit/api"
-	"bashart/backend/capability/audit/store/internal/query"
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 )
 
@@ -43,7 +43,11 @@ func openLedger(t *testing.T) (*S, *sql.DB) {
 	if err := migrations.Apply(ctx, db); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
+	wrapped, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb.Open: %v", err)
+	}
+	s, err := New(Deps{DB: wrapped})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
@@ -651,120 +655,6 @@ func TestPage_ConcurrentReadsAndAppendsAreRaceFree(t *testing.T) {
 	}
 }
 
-var placeholderPattern = regexp.MustCompile(`\$(\d+)`)
-
-// placeholders returns the $n numbers of a statement in appearance order.
-func placeholders(statement string) []int {
-	matches := placeholderPattern.FindAllStringSubmatch(statement, -1)
-	out := make([]int, 0, len(matches))
-	for _, match := range matches {
-		n := 0
-		for _, ch := range match[1] {
-			n = n*10 + int(ch-'0')
-		}
-		out = append(out, n)
-	}
-	return out
-}
-
-// TestPostgresDialect_RebindsEveryPlaceholderForEveryFilterArity asserts the
-// statements this package would send to PostgreSQL: `?` becomes $1..$n in order,
-// the LIMIT/OFFSET pair is numbered after the filter arguments, and the SQLite
-// statement keeps `?` with the same bind count. No PostgreSQL connection is
-// involved.
-func TestPostgresDialect_RebindsEveryPlaceholderForEveryFilterArity(t *testing.T) {
-	cases := []struct {
-		name   string
-		filter api.Filter
-	}{
-		{"no filter", api.Filter{}},
-		{"actor", api.Filter{ActorUserID: "admin"}},
-		{"action", api.Filter{Action: "user.suspend"}},
-		{"target type", api.Filter{TargetType: "user"}},
-		{"target id", api.Filter{TargetID: "u9"}},
-		{"actor and target id", api.Filter{ActorUserID: "admin", TargetID: "u9"}},
-		{"three conditions", api.Filter{ActorUserID: "admin", Action: "user.suspend", TargetType: "user"}},
-		{"four conditions", api.Filter{ActorUserID: "admin", Action: "user.suspend", TargetType: "user", TargetID: "u9"}},
-	}
-	for _, tc := range cases {
-		where, args := query.Where(tc.filter)
-		bound := len(args)
-
-		countPG := sqltext.Rebind(countStatement(where), string(Postgres))
-		pagePG := sqltext.Rebind(pageStatement(where), string(Postgres))
-		if strings.Contains(countPG, "?") || strings.Contains(pagePG, "?") {
-			t.Fatalf("%s: postgres statement still holds '?': %q / %q", tc.name, countPG, pagePG)
-		}
-
-		wantCount := make([]int, bound)
-		for i := range wantCount {
-			wantCount[i] = i + 1
-		}
-		for i, n := range placeholders(countPG) {
-			if n != wantCount[i] {
-				t.Fatalf("%s: count placeholders = %v, want %v", tc.name, placeholders(countPG), wantCount)
-			}
-		}
-		if got := len(placeholders(countPG)); got != bound {
-			t.Fatalf("%s: count has %d placeholders for %d arguments", tc.name, got, bound)
-		}
-
-		wantPage := append(append([]int{}, wantCount...), bound+1, bound+2)
-		gotPage := placeholders(pagePG)
-		if len(gotPage) != len(wantPage) {
-			t.Fatalf("%s: page placeholders = %v, want %v", tc.name, gotPage, wantPage)
-		}
-		for i := range wantPage {
-			if gotPage[i] != wantPage[i] {
-				t.Fatalf("%s: page placeholders = %v, want %v", tc.name, gotPage, wantPage)
-			}
-		}
-		if !strings.HasSuffix(pagePG, fmt.Sprintf("LIMIT $%d OFFSET $%d", bound+1, bound+2)) {
-			t.Fatalf("%s: page window not rebound last: %q", tc.name, pagePG)
-		}
-
-		sqlitePage := sqltext.Rebind(pageStatement(where), string(SQLite))
-		if sqlitePage != pageStatement(where) {
-			t.Fatalf("%s: sqlite statement was rebound: %q", tc.name, sqlitePage)
-		}
-		if got := strings.Count(sqlitePage, "?"); got != bound+2 {
-			t.Fatalf("%s: sqlite bind count = %d, want %d", tc.name, got, bound+2)
-		}
-	}
-
-	// The four-condition clause names its columns in the same order the
-	// arguments are appended, which is what makes $1..$4 line up.
-	where, args := query.Where(api.Filter{ActorUserID: "admin", Action: "user.suspend", TargetType: "user", TargetID: "u9"})
-	if where != " WHERE actor_user_id = ? AND action = ? AND target_type = ? AND target_id = ?" {
-		t.Fatalf("where = %q", where)
-	}
-	for i, want := range []string{"admin", "user.suspend", "user", "u9"} {
-		if args[i] != want {
-			t.Fatalf("argument %d = %v, want %q", i, args[i], want)
-		}
-	}
-
-	// A Postgres-dialect store freezes that dialect, so the same insert writes
-	// $1..$11 instead of ?.
-	pgStore, err := New(Deps{DB: WrapSQL(nil), Dialect: Postgres})
-	if err != nil {
-		t.Fatalf("new postgres store: %v", err)
-	}
-	if pgStore.dialect != Postgres {
-		t.Fatalf("dialect = %v, want postgres", pgStore.dialect)
-	}
-	insertPG := sqltext.Rebind(insertSQL, string(pgStore.dialect))
-	if strings.Contains(insertPG, "?") {
-		t.Fatalf("insert statement still holds '?': %q", insertPG)
-	}
-	if got := placeholders(insertPG); len(got) != 11 || got[0] != 1 || got[10] != 11 {
-		t.Fatalf("insert placeholders = %v, want 1..11", got)
-	}
-	if bind := strings.Count(sqltext.Rebind(insertSQL, string(SQLite)), "?"); bind != 11 {
-		t.Fatalf("sqlite insert bind count = %d, want 11", bind)
-	}
-}
-
 // TestAuditEntry_RequestTraceReasonRoundTrip pins the three accountability
 // columns on a real migrated database: the audit row is written with a reason
 // and correlation ids, and the page returns exactly those values.
@@ -800,51 +690,33 @@ func TestAuditEntry_RequestTraceReasonRoundTrip(t *testing.T) {
 	}
 }
 
-// testSQLTx adapts a *sql.Tx to the neutral transaction view. It lives only in
-// this test: production adapters hand their own store transaction to InsertTx.
-type testSQLTx struct{ tx *sql.Tx }
-
-func (a testSQLTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	res, err := a.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (a testSQLTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return a.tx.QueryContext(ctx, statement, args...)
-}
-
 // TestAuditStore_InsertTxCommitsAndRollsBackWithCaller proves the audit write
 // follows the caller's transaction: committed when the caller commits and gone
 // when the caller rolls back. This is the atomicity the business hooks rely on.
 func TestAuditStore_InsertTxCommitsAndRollsBackWithCaller(t *testing.T) {
 	ctx := context.Background()
 	s, db := openLedger(t)
-
-	commitTx, err := db.BeginTx(ctx, nil)
+	wrapped, err := sqldb.Open(db, "sqlite")
 	if err != nil {
-		t.Fatalf("begin: %v", err)
+		t.Fatalf("sqldb.Open: %v", err)
 	}
+
 	committed := ledgerEntry("tx-committed", "admin", "user.suspend", "user", "u1", ledgerBase)
-	if err := s.InsertTx(ctx, testSQLTx{tx: commitTx}, committed); err != nil {
+	if err := wrapped.Atomic(ctx, func(txn tx.Tx) error {
+		return s.InsertTx(ctx, txn, committed)
+	}); err != nil {
 		t.Fatalf("insert tx: %v", err)
 	}
-	if err := commitTx.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
 
-	rollbackTx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatalf("begin rollback: %v", err)
-	}
+	boom := errors.New("forced rollback")
 	rolledBack := ledgerEntry("tx-rolled-back", "admin", "user.suspend", "user", "u2", ledgerBase.Add(time.Second))
-	if err := s.InsertTx(ctx, testSQLTx{tx: rollbackTx}, rolledBack); err != nil {
-		t.Fatalf("insert tx rollback: %v", err)
-	}
-	if err := rollbackTx.Rollback(); err != nil {
-		t.Fatalf("rollback: %v", err)
+	if err := wrapped.Atomic(ctx, func(txn tx.Tx) error {
+		if err := s.InsertTx(ctx, txn, rolledBack); err != nil {
+			return err
+		}
+		return boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("Atomic error = %v, want forced rollback", err)
 	}
 
 	entries, total := mustPage(t, s, api.Filter{Limit: 10})

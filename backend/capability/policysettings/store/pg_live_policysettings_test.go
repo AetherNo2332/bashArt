@@ -28,6 +28,7 @@ import (
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/policysettings/api/contracttest"
 	policystore "bashart/backend/capability/policysettings/store"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -81,10 +82,11 @@ func openPGPolicy(t *testing.T) (*policystore.S, *policysettings.Module, *contra
 	if got := pgPolicyCount(t, db, `SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'system_settings' AND column_name = 'revision'`); got != 1 {
 		t.Fatalf("system_settings.revision column present = %d, want 1", got)
 	}
-	st, err := policystore.New(policystore.Deps{
-		DB:      policystore.WrapSQL(db),
-		Dialect: policystore.Postgres,
-	})
+	wrapped, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb.Open: %v", err)
+	}
+	st, err := policystore.New(policystore.Deps{DB: wrapped})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}

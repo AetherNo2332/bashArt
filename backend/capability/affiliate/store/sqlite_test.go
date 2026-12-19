@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"bashart/backend/capability/affiliate/api"
+	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
@@ -26,7 +28,11 @@ func openSQLite(t *testing.T) (*S, *sql.DB) {
 	if err := migrations.Apply(context.Background(), sqlDB); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(sqlDB), Dialect: SQLite, Now: fixedClock})
+	wrapped, err := sqldb.Open(sqlDB, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb.Open: %v", err)
+	}
+	s, err := New(Deps{DB: wrapped, Now: fixedClock})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
@@ -223,14 +229,24 @@ func TestSQLite_OverviewInviteesAndOwnCommissions(t *testing.T) {
 	}
 }
 
+// fakeDB is a minimal tx.DB double for the constructor validation test; it
+// never executes a statement.
+type fakeDB struct{}
+
+func (fakeDB) Exec(context.Context, string, ...any) (int64, error) { return 0, nil }
+func (fakeDB) Query(context.Context, string, ...any) (tx.Rows, error) {
+	return nil, nil
+}
+func (fakeDB) Atomic(context.Context, func(tx.Tx) error) error { return nil }
+
 func TestNewValidatesDeps(t *testing.T) {
 	if _, err := New(Deps{}); err != ErrMissingDB {
 		t.Fatalf("missing db error = %v", err)
 	}
-	if _, err := New(Deps{DB: WrapSQL(nil)}); err != ErrMissingClock {
+	if _, err := New(Deps{DB: fakeDB{}}); err != ErrMissingClock {
 		t.Fatalf("missing clock error = %v", err)
 	}
-	if _, err := New(Deps{DB: WrapSQL(nil), Now: fixedClock, Dialect: "mysql"}); err != ErrUnknownDialect {
-		t.Fatalf("dialect error = %v", err)
+	if _, err := New(Deps{DB: fakeDB{}, Now: fixedClock}); err != nil {
+		t.Fatalf("valid deps error = %v", err)
 	}
 }
