@@ -6,9 +6,9 @@ import { cn } from './cn'
  * 下拉菜单（Radix 原语）：触发器由调用方给，菜单项走 token。
  * 不在这里塞业务动作——菜单内容一律由调用方声明。
  *
- * 外观对齐老项目覆盖层：面板实底 popover 色、radius 8、1px line 描边、浮层阴影、
- * 无 backdrop-filter；菜单项 min-height 36 / padding 8px 12px / radius 8，
- * hover 前景 6%、selected 前景 12%。
+ * 外观对齐老项目 quiet 菜单：raised 实底、16px 圆角、4px 内边距、短淡入、无边框无投影；
+ * 菜单项 min-height 36 / padding 8px 12px / radius 12，
+ * hover 与 selected 分别取 muted / hover 语义面。
  */
 export function Dropdown(props: {
   trigger: ReactNode
@@ -26,7 +26,7 @@ export function Dropdown(props: {
           side={props.side ?? 'bottom'}
           sideOffset={6}
           className={cn(
-            'z-modal min-w-44 rounded-md border border-line bg-elevated p-1 text-ui shadow-lg',
+            'z-modal min-w-44 bc-quiet rounded-2xl bg-raised p-1 text-ui text-fg',
             props.className,
           )}
         >
@@ -55,8 +55,8 @@ export function DropdownItem(props: {
       data-selected={props.selected ? 'true' : undefined}
       onSelect={() => props.onSelect?.()}
       className={cn(
-        'flex min-h-9 cursor-default select-none items-center gap-2 rounded-md px-3 py-2 text-ui outline-none',
-        'data-[highlighted]:bg-menu-item-hover data-[selected=true]:bg-menu-item-selected',
+        'flex min-h-9 cursor-default select-none items-center gap-2 rounded-xl px-3 py-2 text-ui outline-none',
+        'data-[highlighted]:bg-menu-item-hover data-[selected=true]:data-[highlighted]:bg-menu-item-selected data-[selected=true]:bg-menu-item-selected',
         'data-[disabled]:cursor-not-allowed data-[disabled]:text-muted!',
         props.destructive ? 'text-danger' : 'text-fg',
       )}

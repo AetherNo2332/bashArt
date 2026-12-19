@@ -1,3 +1,7 @@
+import { DRAMA_LIMITS as limits } from '@/contracts/drama-limits'
+export function splitSource(text: string) {
+  return text.split(/^---[ \t]*\r?$/m).map((part) => part.trim())
+}
 import type {
   CastItem,
   CastKind,
@@ -87,16 +91,27 @@ export function groupCast(cast: CastItem[]): Record<CastKind, CastItem[]> {
 }
 
 /** 表单草稿未满足的提交条件（机器码，文案归 messages）。 */
-export type DraftIssue = 'titleEmpty' | 'sourceEmpty'
+export type DraftIssue = 'invalidSplit' | 'invalidTitle' | 'titleEmpty' | 'sourceEmpty'
 
 export function draftIssues(draft: DramaDraft): DraftIssue[] {
   const issues: DraftIssue[] = []
   if (draft.title.trim() === '') issues.push('titleEmpty')
   if (draft.sourceText.trim() === '') issues.push('sourceEmpty')
+  if ([...draft.title.trim()].length > limits.maxNameChars) issues.push('invalidTitle')
+  const parts = splitSource(draft.sourceText)
+  if (
+    !Number.isInteger(draft.chaptersPerEpisode) ||
+    draft.chaptersPerEpisode < limits.minChapters ||
+    draft.chaptersPerEpisode > limits.maxEpisodeChapters ||
+    parts.length > limits.maxChapters ||
+    parts.some((part) => !part || [...part].length > limits.maxEpisodeChars) ||
+    [...draft.sourceText].length > limits.maxBookChars
+  )
+    issues.push('invalidSplit')
   return issues
 }
 
-/** 可创建：表单条件齐备且报价已知。报价未知（B-03）时禁止提交，不造假成功链路。 */
+/** 可创建：按表单约束校验。报价由独立能力提供。 */
 export function canCreate(draft: DramaDraft, quote: DramaQuote): boolean {
   void quote
   return draftIssues(draft).length === 0
@@ -113,7 +128,7 @@ export function initialDraft(): DramaDraft {
     selectedChapterIds: [],
     ratio: '9:16',
     episodeDuration: 60,
-    dialogueLanguage: '',
+    dialogueLanguage: 'zh-CN',
     rhythm: 'sequential',
     continuity: 'lastFrame',
     modelId: null,
@@ -206,4 +221,75 @@ export function stageKeys(): readonly StageKey[] {
 /** 设定分组只读列表。 */
 export function castKinds(): readonly CastKind[] {
   return CAST_KINDS
+}
+
+export const PROJECT_STATUSES = ['running', 'paused', 'completed', 'draft'] as const
+export function projectStatusKey(status: DramaProjectStatus) {
+  return (
+    {
+      running: 'drama.status.running',
+      paused: 'drama.status.paused',
+      draft: 'drama.status.draft',
+      completed: 'drama.status.completed',
+    } as const
+  )[status]
+}
+
+/** 卡片进度只在作品摘要带有真实集计数时计算，不用 0 伪造未知进度。 */
+export function projectProgress(project: DramaProject): number | null {
+  if (
+    project.doneEpisodes === undefined ||
+    project.totalEpisodes === undefined ||
+    project.totalEpisodes <= 0
+  ) {
+    return null
+  }
+  return Math.max(
+    0,
+    Math.min(100, Math.round((project.doneEpisodes / project.totalEpisodes) * 100)),
+  )
+}
+const errors = {
+  'drama.feature_disabled': 'featureDisabled',
+  'drama.denied': 'denied',
+  'drama.unauthenticated': 'unauthenticated',
+  'drama.conflict': 'conflict',
+  'drama.insufficient_balance': 'insufficientBalance',
+  'drama.not_found': 'notFound',
+  'drama.invalid': 'validation',
+  'drama.too_large': 'tooLarge',
+  'drama.deferred': 'deferred',
+  'drama.unavailable': 'unavailable',
+} as const
+export function failureReason(error: unknown): import('./ports').DramaFailureReason {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+  return typeof code === 'string' && Object.hasOwn(errors, code)
+    ? errors[code as keyof typeof errors]
+    : 'unknown'
+}
+export function lifecycle(status: DramaProjectStatus) {
+  return ({ draft: 'start', running: 'pause', paused: 'resume', completed: null } as const)[status]
+}
+export function episodeActions(
+  mode: import('./types').Settings['mode'],
+  episode: import('./types').Context['episode'],
+) {
+  const index = STAGE_KEYS.indexOf(episode.stage)
+  const scope =
+    episode.stage !== 'confirm'
+      ? undefined
+      : mode === 'episode_confirm'
+        ? 'episode'
+        : mode === 'sample_confirm' && episode.index === 1
+          ? 'sample'
+          : undefined
+  return { next: index < 0 ? undefined : STAGE_KEYS[index + 1], scope } as const
+}
+export function promptText(json: string): string | null {
+  try {
+    const value = JSON.parse(json)?.prompt
+    return typeof value === 'string' ? value : null
+  } catch {
+    return null
+  }
 }
