@@ -695,7 +695,20 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     },
   }
   const unusedAudit = { async list() { throw new Error('unused') } }
-  const unusedGroups = { async listGroups() { throw new Error('unused') } }
+  const unusedGroups = {
+    async listGroups() {
+      throw new Error('unused')
+    },
+    async createGroup() {
+      throw new Error('unused')
+    },
+    async updateGroup() {
+      throw new Error('unused')
+    },
+    async deleteGroup() {
+      throw new Error('unused')
+    },
+  }
   const announcementsAdmin = {
     listAnnouncements: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
     listBanners: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
@@ -1462,7 +1475,20 @@ describe('identity admin → admin 目录写端口翻译', () => {
       { async get() { throw new Error('unused') }, async set() { throw new Error('unused') } },
       identity,
       { async list() { throw new Error('unused') } },
-      { async listGroups() { throw new Error('unused') } },
+      {
+        async listGroups() {
+          throw new Error('unused')
+        },
+        async createGroup() {
+          throw new Error('unused')
+        },
+        async updateGroup() {
+          throw new Error('unused')
+        },
+        async deleteGroup() {
+          throw new Error('unused')
+        },
+      },
       {
         async listResources() { throw new Error('unused') },
         async storageStats() { throw new Error('unused') },

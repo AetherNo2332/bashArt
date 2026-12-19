@@ -13,6 +13,7 @@ import { EmptyState } from '@/shared/ui/empty-state'
 import { Notice } from '@/shared/ui/notice'
 import { StatusBadge } from './controls/status-badge'
 import { BannerDialog } from './dialogs/banner-dialog'
+import { GroupDialog } from './dialogs/group-dialog'
 import { AnnouncementDialog } from './dialogs/announcement-dialog'
 import { ExportReconciliationDialog } from './export-reconciliation-dialog'
 import { UpstreamImportDialog } from './upstream-import-dialog'
@@ -42,6 +43,34 @@ function rowActionLabel(actionKey: string, row: AdminRow): MessageKey {
     return row.status === true ? 'admin.action.disable' : 'admin.action.enable'
   }
   return 'admin.action.enable'
+}
+
+/** 直接确认弹窗标题：按 intent 取对应文案（关闭公告 / 删除横幅 / 删除用户分组）。 */
+function confirmTitle(intent: AdminActionIntent): MessageKey {
+  switch (intent) {
+    case 'closeAnnouncement':
+      return 'admin.dialog.announcement.confirmCloseTitle'
+    case 'deleteBanner':
+      return 'admin.dialog.banner.confirmDeleteTitle'
+    case 'deleteUserGroup':
+      return 'admin.dialog.group.confirmDeleteTitle'
+    default:
+      return 'admin.common.delete'
+  }
+}
+
+/** 直接确认弹窗正文：按 intent 取对应文案。 */
+function confirmDescription(intent: AdminActionIntent): MessageKey {
+  switch (intent) {
+    case 'closeAnnouncement':
+      return 'admin.dialog.announcement.confirmCloseBody'
+    case 'deleteBanner':
+      return 'admin.dialog.banner.confirmDeleteBody'
+    case 'deleteUserGroup':
+      return 'admin.dialog.group.confirmDeleteBody'
+    default:
+      return 'admin.dialog.banner.confirmDeleteBody'
+  }
 }
 
 export function ConfigList(props: {
@@ -167,19 +196,19 @@ export function ConfigList(props: {
         onCancel={actionApi.cancelDialog}
       />
 
+      <GroupDialog
+        open={actionApi.groupDialog !== null}
+        initial={actionApi.groupDialog?.row ?? null}
+        submitting={actionApi.groupDialog?.submitting ?? false}
+        onSubmit={actionApi.submitGroup}
+        onCancel={actionApi.cancelDialog}
+      />
+
       {actionApi.confirmState ? (
         <ConfirmDialog
           open
-          title={
-            actionApi.confirmState.intent === 'closeAnnouncement'
-              ? t('admin.dialog.announcement.confirmCloseTitle')
-              : t('admin.dialog.banner.confirmDeleteTitle')
-          }
-          description={
-            actionApi.confirmState.intent === 'closeAnnouncement'
-              ? t('admin.dialog.announcement.confirmCloseBody')
-              : t('admin.dialog.banner.confirmDeleteBody')
-          }
+          title={confirmTitle(actionApi.confirmState.intent)}
+          description={confirmDescription(actionApi.confirmState.intent)}
           confirmLabel={
             actionApi.confirmState.intent === 'closeAnnouncement'
               ? t('admin.common.close')

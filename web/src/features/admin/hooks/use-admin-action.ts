@@ -10,6 +10,7 @@ import {
   type TestRecipientError,
 } from '../model/action'
 import type {
+  AdminActionResult,
   AdminDeleteSummary,
   AdminPorts,
   AdminWriteResult,
@@ -19,6 +20,7 @@ import type {
 import type {
   AdminActionIntent,
   AdminRow,
+  AdminUserGroupDraft,
   AnnouncementWriteInput,
   BannerWriteInput,
   ConfigAction,
@@ -67,9 +69,16 @@ export interface BannerDialogState {
   submitting: boolean
 }
 
-/** 直接行内确认态（关闭公告 / 删除横幅）。 */
+/** 用户分组编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
+export interface GroupDialogState {
+  intent: 'createUserGroup' | 'editUserGroup'
+  row: AdminRow | null
+  submitting: boolean
+}
+
+/** 直接行内确认态（关闭公告 / 删除横幅 / 删除用户分组）。 */
 export interface ConfirmState {
-  intent: 'closeAnnouncement' | 'deleteBanner'
+  intent: 'closeAnnouncement' | 'deleteBanner' | 'deleteUserGroup'
   row: AdminRow
   submitting: boolean
 }
@@ -95,6 +104,7 @@ export interface AdminActionController {
   importDialog: ImportDialogState | null
   announcementDialog: AnnouncementDialogState | null
   bannerDialog: BannerDialogState | null
+  groupDialog: GroupDialogState | null
   confirmState: ConfirmState | null
   notice: AdminActionNotice | null
   triggerAction: (action: ConfigAction | ConfigRowAction, row?: AdminRow | null) => void
@@ -108,6 +118,7 @@ export interface AdminActionController {
   cancelImport: () => void
   submitAnnouncement: (input: AnnouncementWriteInput) => Promise<void>
   submitBanner: (input: BannerWriteInput) => Promise<void>
+  submitGroup: (input: AdminUserGroupDraft) => Promise<void>
   confirmRowAction: () => Promise<void>
   dismissNotice: () => void
   /** 导出指定批次的对账明细 CSV（抽屉上下文携带 runId）。 */
@@ -155,6 +166,7 @@ export function useAdminAction(
   const [importDialog, setImportDialog] = useState<ImportDialogState | null>(null)
   const [announcementDialog, setAnnouncementDialog] = useState<AnnouncementDialogState | null>(null)
   const [bannerDialog, setBannerDialog] = useState<BannerDialogState | null>(null)
+  const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null)
   const [notice, setNotice] = useState<AdminActionNotice | null>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -175,6 +187,7 @@ export function useAdminAction(
     setImportDialog(null)
     setAnnouncementDialog(null)
     setBannerDialog(null)
+    setGroupDialog(null)
     setConfirmState(null)
     setNotice(null)
   }, [])
@@ -289,8 +302,14 @@ export function useAdminAction(
           clearTransient()
           setBannerDialog({ intent, row, submitting: false })
           return
+        case 'createUserGroup':
+        case 'editUserGroup':
+          clearTransient()
+          setGroupDialog({ intent, row, submitting: false })
+          return
         case 'closeAnnouncement':
         case 'deleteBanner':
+        case 'deleteUserGroup':
           if (row === null) return
           clearTransient()
           setConfirmState({ intent, row, submitting: false })
@@ -329,6 +348,7 @@ export function useAdminAction(
     setImportDialog(null)
     setAnnouncementDialog(null)
     setBannerDialog(null)
+    setGroupDialog(null)
     setConfirmState(null)
   }, [])
 
@@ -539,10 +559,57 @@ export function useAdminAction(
     [bannerDialog, ports, resolveWriteResult],
   )
 
+  const submitGroup = useCallback(
+    async (input: AdminUserGroupDraft) => {
+      if (groupDialog === null) return
+      const { intent, row } = groupDialog
+      setGroupDialog({ ...groupDialog, submitting: true })
+      let result: AdminActionResult
+      try {
+        result =
+          row === null
+            ? await ports.createUserGroup(input)
+            : await ports.updateUserGroup(String(row.id), input)
+      } catch {
+        setGroupDialog({ ...groupDialog, submitting: false })
+        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
+        return
+      }
+      if (result.ok) {
+        setGroupDialog(null)
+        setNotice({ tone: 'info', messageKey: 'admin.group.notice.done' })
+        onReload?.()
+        return
+      }
+      setGroupDialog({ ...groupDialog, submitting: false })
+      setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed', detail: result.message })
+    },
+    [groupDialog, ports, onReload],
+  )
+
   const confirmRowAction = useCallback(async () => {
     if (confirmState === null) return
     const { intent, row } = confirmState
     setConfirmState({ ...confirmState, submitting: true })
+    if (intent === 'deleteUserGroup') {
+      let result: AdminActionResult
+      try {
+        result = await ports.deleteUserGroup(String(row.id))
+      } catch {
+        setConfirmState({ ...confirmState, submitting: false })
+        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
+        return
+      }
+      if (result.ok) {
+        setConfirmState(null)
+        setNotice({ tone: 'info', messageKey: 'admin.group.notice.done' })
+        onReload?.()
+        return
+      }
+      setConfirmState({ ...confirmState, submitting: false })
+      setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed', detail: result.message })
+      return
+    }
     let result: AdminWriteResult
     try {
       result =
@@ -555,7 +622,7 @@ export function useAdminAction(
       return
     }
     resolveWriteResult(intent, result, () => setConfirmState(null))
-  }, [confirmState, ports, resolveWriteResult])
+  }, [confirmState, ports, resolveWriteResult, onReload])
 
   const confirmExportReconciliation = useCallback(
     async (dayInput: string) => {
@@ -719,6 +786,7 @@ export function useAdminAction(
     importDialog,
     announcementDialog,
     bannerDialog,
+    groupDialog,
     confirmState,
     notice,
     triggerAction,
@@ -732,6 +800,7 @@ export function useAdminAction(
     cancelImport,
     submitAnnouncement,
     submitBanner,
+    submitGroup,
     confirmRowAction,
     dismissNotice,
     exportItems,
