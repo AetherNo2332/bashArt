@@ -23,7 +23,7 @@ export function EpisodeRail({
   const t = useT()
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col gap-3 border-r border-line bg-surface p-3">
+    <aside className="flex max-h-48 md:max-h-none md:w-64 shrink-0 flex-col gap-3 border-r border-line bg-surface p-3">
       <Input
         placeholder={t('drama.studio.episode.search')}
         aria-label={t('drama.studio.episode.search')}

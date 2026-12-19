@@ -98,8 +98,9 @@ describe('Input / Textarea / InputNumber 输入族', () => {
       expect(el.className).toContain('bg-control-surface')
       expect(el.className).toContain('border-transparent')
       expect(el.className).toContain('focus:shadow-none')
-      expect(el.className).toContain('focus-visible:outline-none!')
+      expect(el.className).toContain('bc-field')
       expect(el.className).toContain('placeholder:text-faint')
+      expect(el.className).toContain('disabled:bg-control-surface-disabled')
     }
     await view.cleanup()
   })
@@ -135,7 +136,10 @@ describe('Switch / Segmented / Tag', () => {
     const { createElement } = await import('react')
     const seen: boolean[] = []
     const view = await render(
-      createElement(Switch, { checked: false, onCheckedChange: (next: boolean) => seen.push(next) }),
+      createElement(Switch, {
+        checked: false,
+        onCheckedChange: (next: boolean) => seen.push(next),
+      }),
     )
     const root = view.container.querySelector('[role="switch"]')
     expect(root?.getAttribute('data-state')).toBe('unchecked')
@@ -187,4 +191,27 @@ describe('Switch / Segmented / Tag', () => {
     expect(tags[1]?.className).toContain('text-body')
     await view.cleanup()
   })
+})
+
+test('select uses a single field surface and disabled controls retain accessible names', async () => {
+  const { createElement } = await import('react')
+  const { Select } = await import('./select')
+  const { Tag } = await import('./tag')
+  const view = await render(
+    createElement(
+      'div',
+      null,
+      createElement(Select, { options: [], disabled: true, 'aria-label': 'Format' }),
+      createElement(Tag, { closable: true, closeLabel: 'Remove filter' }, 'Active'),
+    ),
+  )
+  try {
+    const trigger = view.query('button[aria-label="Format"]')
+    expect(trigger?.hasAttribute('disabled')).toBe(true)
+    expect(trigger?.className).toContain('bc-field')
+    expect(trigger?.className).toContain('disabled:text-muted')
+    expect(view.query('button[aria-label="Remove filter"]')).not.toBeNull()
+  } finally {
+    await view.cleanup()
+  }
 })

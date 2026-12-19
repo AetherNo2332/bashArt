@@ -1,16 +1,9 @@
 import { Clapperboard } from 'lucide-react'
 import { useT } from '@/i18n/react'
-import type { MessageKey } from '@/i18n'
-import { Tag } from '@/shared/ui/tag'
-import { projectStatusTone } from '../../model/rules'
-import type { DramaProject, DramaProjectStatus } from '../../model/types'
 
-const STATUS_KEYS: Record<DramaProjectStatus, MessageKey> = {
-  draft: 'drama.status.draft',
-  running: 'drama.status.running',
-  paused: 'drama.status.paused',
-  completed: 'drama.status.completed',
-}
+import { Tag } from '@/shared/ui/tag'
+import { projectStatusTone, projectStatusKey } from '../../model/rules'
+import type { DramaProject } from '../../model/types'
 
 interface ProjectCardProps {
   project: DramaProject
@@ -46,16 +39,19 @@ export function ProjectCard({ project, onOpen }: ProjectCardProps) {
               {project.style ? ` · ${project.style}` : ''}
             </p>
           </div>
-          <Tag tone={projectStatusTone(project.status)}>{t(STATUS_KEYS[project.status])}</Tag>
+          <Tag tone={projectStatusTone(project.status)}>{t(projectStatusKey(project.status))}</Tag>
         </div>
 
         <div className="flex items-center justify-between gap-2">
-          <span className="text-caption text-muted">
-            {t('drama.list.card.episodes', { done: project.doneEpisodes, total: project.totalEpisodes })}
-          </span>
-          {project.draft ? <Tag tone="warning">{t('drama.list.card.draft')}</Tag> : null}
+          {project.totalEpisodes !== undefined && project.doneEpisodes !== undefined && (
+            <span className="text-caption text-muted">
+              {t('drama.list.card.episodes', {
+                done: project.doneEpisodes,
+                total: project.totalEpisodes,
+              })}
+            </span>
+          )}
         </div>
-
       </div>
     </article>
   )

@@ -14,10 +14,10 @@ export function Textarea({ className, ...rest }: TextareaProps) {
   return (
     <textarea
       className={cn(
-        'w-full resize-none rounded-md border border-transparent bg-control-surface p-3 text-ui text-fg',
+        'w-full resize-none rounded-md bc-field border border-transparent bg-control-surface p-3 text-ui text-fg',
         'leading-[var(--lh-body)] placeholder:text-faint',
         'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
-        'hover:bg-control-surface-hover focus:bg-control-surface-active focus:shadow-none focus-visible:outline-none!',
+        'hover:bg-control-surface-hover focus:bg-control-surface-active focus:shadow-none focus-visible:border-transparent',
         'disabled:bg-control-surface-disabled disabled:text-muted disabled:cursor-not-allowed',
         className,
       )}

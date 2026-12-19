@@ -1,11 +1,137 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { keys } from './queries'
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
-import type { DramaEpisodeReadPort, DramaProjectReadPort, DramaWorkspacePorts } from '../model/ports'
+import type {
+  DramaEpisodeReadPort,
+  DramaProjectReadPort,
+  DramaWorkspacePorts,
+} from '../model/ports'
 import type { useDramaStudio } from './use-drama-studio'
-const win = new Window({ url: 'http://localhost:5274/?lang=zh-CN' }); const scope = globalThis as unknown as Record<string, unknown>
-Object.assign(scope, { window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, HTMLDivElement: win.HTMLDivElement, Element: win.Element, Node: win.Node, Event: win.Event, IS_REACT_ACT_ENVIRONMENT: true }); scope.requestAnimationFrame = (callback: (time: number) => void) => setTimeout(() => callback(Date.now()), 0); scope.cancelAnimationFrame = (handle: number) => clearTimeout(handle)
-type ReactModule = typeof import('react'); let act: ReactModule['act']; let createElement: ReactModule['createElement']; let createRoot: typeof import('react-dom/client')['createRoot']; let useStudio: typeof useDramaStudio
-beforeAll(async () => { const react = await import('react'); act = react.act; createElement = react.createElement; ({ createRoot } = await import('react-dom/client')); ({ useDramaStudio: useStudio } = await import('./use-drama-studio')); await import('@/i18n').then((module) => module.initI18n()) })
-function ports(): DramaWorkspacePorts { const projectRead: DramaProjectReadPort = { listProjects: async () => [], getProject: async () => ({ id: 'p1', title: 'Demo', status: 'running', ratio: '9:16', style: '', updatedAt: 0, doneEpisodes: 0, totalEpisodes: 1, thumbnails: [], draft: false }) }; const episodeRead: DramaEpisodeReadPort = { listEpisodes: async () => [{ id: 'e1', number: 1, title: 'Ep 1', stages: { script: 'done', prompt: 'idle', confirm: 'idle', video: 'idle', render: 'idle', done: 'idle' }, finalCount: 0, totalShots: 0 }] }; return { projectRead, episodeRead } }
-function mount(input: DramaWorkspacePorts) { let api: ReturnType<typeof useStudio> | null = null; function Probe() { api = useStudio(input, 'p1', 'e1'); return createElement('div') }; const host = win.document.createElement('div'); win.document.body.appendChild(host); const root = createRoot(host as unknown as HTMLDivElement); act(() => root.render(createElement(Probe))); return { get api() { return api as ReturnType<typeof useStudio> }, dispose() { act(() => root.unmount()); host.remove() } } }
-describe('useDramaStudio 端口轴契约', () => { test('读轴载入工作和剧集，不伪造镜头数', async () => { const h = mount(ports()); try { await act(async () => {}); expect(h.api.project?.id).toBe('p1'); expect(h.api.episodes[0]?.totalShots).toBe(0); expect(h.api.unavailable).toBe(false) } finally { h.dispose() } }); test('读轴错误进入 error，而非静默吞掉', async () => { const input = ports(); input.projectRead = { listProjects: async () => [], getProject: async () => { throw new Error('feature disabled') } }; const h = mount(input); try { await act(async () => {}); expect(h.api.error).toBe('feature disabled') } finally { h.dispose() } }) })
+const win = new Window({ url: 'http://localhost:5274/?lang=zh-CN' })
+const scope = globalThis as unknown as Record<string, unknown>
+Object.assign(scope, {
+  window: win,
+  document: win.document,
+  navigator: win.navigator,
+  HTMLElement: win.HTMLElement,
+  HTMLDivElement: win.HTMLDivElement,
+  Element: win.Element,
+  Node: win.Node,
+  Event: win.Event,
+  IS_REACT_ACT_ENVIRONMENT: true,
+})
+scope.requestAnimationFrame = (callback: (time: number) => void) =>
+  setTimeout(() => callback(Date.now()), 0)
+scope.cancelAnimationFrame = (handle: number) => clearTimeout(handle)
+type ReactModule = typeof import('react')
+let act: ReactModule['act']
+let createElement: ReactModule['createElement']
+let createRoot: (typeof import('react-dom/client'))['createRoot']
+let useStudio: typeof useDramaStudio
+beforeAll(async () => {
+  const react = await import('react')
+  act = react.act
+  createElement = react.createElement
+  ;({ createRoot } = await import('react-dom/client'))
+  ;({ useDramaStudio: useStudio } = await import('./use-drama-studio'))
+  await import('@/i18n').then((module) => module.initI18n())
+})
+
+test('writes invalidate only the current work, selected episode and user list', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+  const other = [keys.list('other'), keys.detail('me', 'other'), keys.context('me', 'w', 'other')]
+  for (const key of [...other, keys.list('me')]) client.setQueryData(key, [])
+  let reads = 0,
+    contexts = 0
+  const calls: unknown[] = []
+  const input: DramaWorkspacePorts = {
+    userScope: 'me',
+    projectRead: {
+      listProjects: async () => [],
+      getProject: async () => {
+        reads++
+        return {
+          id: 'w',
+          title: 'Demo',
+          status: 'running',
+          ratio: '9:16',
+          style: '',
+          updatedAt: 0,
+          thumbnails: [],
+          draft: false,
+          settings: {
+            title: 'Demo',
+            aspect_ratio: '9:16',
+            language: 'zh-CN',
+            mode: 'sample_confirm',
+            concurrency: 1,
+            prompt_max_chars: 2000,
+          },
+        }
+      },
+    },
+    episodeFlow: {
+      context: async (id, e, signal) => {
+        contexts++
+        expect(signal).toBeDefined()
+        return {
+          work_id: id,
+          shots: [],
+          episode: {
+            id: e,
+            index: 1,
+            work_id: id,
+            title: 'A',
+            stage: 'confirm',
+            status: 'waiting_confirm',
+            chapter_indexes: [1],
+            char_count: 5,
+            revision: 1,
+            created_at: '',
+            updated_at: '',
+          },
+        }
+      },
+      confirm: async (...args) => {
+        calls.push(args)
+      },
+      advance: async (...args) => {
+        calls.push(args)
+      },
+      split: async () => {},
+      create: async () => {},
+      import: async () => {},
+    },
+  }
+  let studio!: ReturnType<typeof useStudio>
+  function Probe() {
+    studio = useStudio(input, 'w', 'e')
+    return null
+  }
+  const root = createRoot(win.document.createElement('div') as unknown as HTMLDivElement)
+  try {
+    await act(async () =>
+      root.render(createElement(QueryClientProvider, { client }, createElement(Probe))),
+    )
+    for (const command of ['confirm', 'advance'] as const) {
+      await act(async () => {
+        await Bun.sleep(20)
+      })
+      await act(async () => {
+        studio[command]!()
+        await Bun.sleep(20)
+      })
+    }
+    expect(calls).toEqual([
+      ['w', 'e', 'sample'],
+      ['w', 'e', 'video'],
+    ])
+    expect([reads, contexts]).toEqual([3, 3])
+    expect(client.getQueryState(keys.list('me'))?.isInvalidated).toBe(true)
+    for (const key of other) expect(client.getQueryState(key)?.isInvalidated).toBe(false)
+  } finally {
+    act(() => root.unmount())
+    client.clear()
+  }
+})

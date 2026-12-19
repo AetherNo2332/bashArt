@@ -212,7 +212,8 @@
   --bc-control-surface-active: rgb(17 17 17 / 0.12);
   --bc-control-surface-disabled: rgb(17 17 17 / 0.05);
   /* 浮层 / 面板（老 globals.css:9751-9802） */
-  --bc-elevated-bg: #ffffff;
+  --bc-elevated-bg: var(--bc-raised);
+  --bc-rim: inset 0 1px 0 rgb(255 255 255 / 0.72);
   /* Tag（老 globals.css:18397-18401：border fg 18% / bg fg 7% / fg fg 76%） */
   --bc-tag-border: rgb(17 17 17 / 0.18);
   --bc-tag-bg: rgb(17 17 17 / 0.07);
@@ -283,7 +284,7 @@
   /* ===== ② 语义色 · dark ===== */
   --bc-bg: #000000;
   --bc-surface: #0a0a0a;
-  --bc-raised: #111111;
+  --bc-raised: #111113;
   --bc-sunken: #18181b;
   --bc-glass: rgb(20 20 20 / 0.72);
   --bc-glass-strong: rgb(20 20 20 / 0.94);
@@ -345,7 +346,8 @@
   --bc-control-surface-active: rgb(255 255 255 / 0.12);
   --bc-control-surface-disabled: rgb(255 255 255 / 0.06);
   /* 浮层 / 面板（老 globals.css:9751-9802） */
-  --bc-elevated-bg: #222226;
+  --bc-elevated-bg: var(--bc-raised);
+  --bc-rim: inset 0 1px 0 rgb(255 255 255 / 0.055);
   /* Tag（fg 18% / 7% / 76%） */
   --bc-tag-border: rgb(255 255 255 / 0.18);
   --bc-tag-bg: rgb(255 255 255 / 0.07);
@@ -982,4 +984,23 @@ select {
   .route-loading-fallback-content {
     animation: none !important;
   }
+}
+@layer components {
+  .bc-popup, .bc-dialog {
+    box-shadow: var(--bc-rim), var(--bc-shadow-lg);
+  }
+  .bc-dialog { box-shadow: var(--bc-rim), var(--bc-shadow-xl); }
+  .bc-field:focus-visible {
+    outline: 1px solid var(--bc-focus);
+    outline-offset: -1px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .bc-popup[data-state="open"] {
+      animation: bc-popup-in var(--motion-dur-instant) var(--motion-ease-out);
+    }
+  }
+}
+@keyframes bc-popup-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }

@@ -103,6 +103,8 @@ describe('Popover 薄封装', () => {
       expect(content.className).toContain('space-y-3')
       expect(content.className).toContain('bg-elevated')
       expect(content.className).toContain('p-3')
+      expect(content.className).toContain('bc-popup')
+      expect(content.className).toContain('border-line-subtle')
     } finally {
       await view.cleanup()
     }

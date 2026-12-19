@@ -17,10 +17,10 @@ export function Input({ className, ...rest }: InputProps) {
   return (
     <input
       className={cn(
-        'h-9 w-full rounded-md border border-transparent bg-control-surface px-3 text-ui text-fg',
+        'h-control w-full rounded-md bc-field border border-transparent bg-control-surface px-3 text-ui text-fg',
         'placeholder:text-faint',
         'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
-        'hover:bg-control-surface-hover focus:bg-control-surface-active focus:shadow-none focus-visible:outline-none!',
+        'hover:bg-control-surface-hover focus:bg-control-surface-active focus:shadow-none focus-visible:border-transparent',
         'disabled:bg-control-surface-disabled disabled:text-muted disabled:cursor-not-allowed',
         className,
       )}

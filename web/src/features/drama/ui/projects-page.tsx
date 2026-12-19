@@ -1,46 +1,34 @@
 import { useT } from '@/i18n/react'
-import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
-import { Select } from '@/shared/ui/select'
 import { Segmented } from '@/shared/ui/segmented'
-import type {
-  DramaProjectReadPort,
-} from '../model/ports'
+import type { DramaProjectReadPort } from '../model/ports'
 import { useDramaList } from '../hooks/use-drama-list'
-import type { DramaProjectStatus } from '../model/types'
 import { CollectionEmpty } from './collection/collection-empty'
 import { ProjectCard } from './collection/project-card'
 
 export interface ProjectsPageProps {
   /** 项目读轴；缺省即不可用，列表渲染空态与 disabled 占位。 */
+  userScope?: string
   projectRead?: DramaProjectReadPort
   /** 装配层路由跳转；缺省时入口按钮仅作占位。 */
   onNavigate?: (to: string) => void
 }
 
-const STATUS_FILTERS: readonly { value: DramaProjectStatus | 'all'; key: MessageKey }[] = [
-  { value: 'all', key: 'drama.list.filter.all' },
-  { value: 'running', key: 'drama.status.running' },
-  { value: 'paused', key: 'drama.status.paused' },
-  { value: 'completed', key: 'drama.status.completed' },
-  { value: 'draft', key: 'drama.status.draft' },
-]
-
-/** 短剧列表（`/projects`）：搜索 / 状态筛选 / 分页 / 卡片 / 删除确认 / 空态流水线。 */
-export function ProjectsPage({ projectRead, onNavigate }: ProjectsPageProps) {
+import { PROJECT_STATUSES, projectStatusKey } from '../model/rules'
+export function ProjectsPage({ userScope, projectRead, onNavigate }: ProjectsPageProps) {
   const t = useT()
-  const list = useDramaList(projectRead)
+  const list = useDramaList(projectRead, userScope)
 
   const showLoading = list.loading && list.projects.length === 0
   const showFeatureDisabled = list.featureDisabled && list.projects.length === 0
   const showError = list.error !== null && !showFeatureDisabled && list.projects.length === 0
   const showStale = list.error !== null && list.stale
 
-  const statusOptions = STATUS_FILTERS.map((entry) => ({
-    value: entry.value,
-    label: t(entry.key),
-  }))
+  const statusOptions = [
+    { value: 'all' as const, label: t('drama.list.filter.all') },
+    ...PROJECT_STATUSES.map((value) => ({ value, label: t(projectStatusKey(value)) })),
+  ]
 
   return (
     <div className="flex h-full flex-col gap-4 p-4">
@@ -54,15 +42,8 @@ export function ProjectsPage({ projectRead, onNavigate }: ProjectsPageProps) {
         </div>
         <div className="flex items-center gap-2">
           <Button
-            variant="outline"
-            disabled={!list.readAvailable}
-            onClick={() => onNavigate?.('/projects/new')}
-          >
-            {t('drama.list.action.upload')}
-          </Button>
-          <Button
             variant="default"
-            disabled={!list.readAvailable}
+            disabled={!list.readAvailable || list.featureDisabled}
             onClick={() => onNavigate?.('/projects/new')}
           >
             {t('drama.list.action.new')}
@@ -83,16 +64,6 @@ export function ProjectsPage({ projectRead, onNavigate }: ProjectsPageProps) {
           value={list.filter.status}
           onValueChange={(value) => list.setFilter({ status: value })}
         />
-        <Select
-          className="max-w-36"
-          disabled={!list.readAvailable}
-          placeholder={t('drama.list.pagination.size', { size: 24 })}
-          options={[
-            { value: '24', label: t('drama.list.pagination.size', { size: 24 }) },
-            { value: '48', label: t('drama.list.pagination.size', { size: 48 }) },
-            { value: '96', label: t('drama.list.pagination.size', { size: 96 }) },
-          ]}
-        />
       </div>
 
       {showLoading ? (
@@ -104,7 +75,10 @@ export function ProjectsPage({ projectRead, onNavigate }: ProjectsPageProps) {
           {t('drama.list.loading')}
         </div>
       ) : showFeatureDisabled ? (
-        <div role="status" className="flex flex-col items-center gap-3 rounded-md border border-line bg-surface p-8 text-center">
+        <div
+          role="status"
+          className="flex flex-col items-center gap-3 rounded-md border border-line bg-surface p-8 text-center"
+        >
           <p className="text-body text-muted">{t('drama.list.featureDisabled')}</p>
         </div>
       ) : showError ? (
@@ -119,9 +93,8 @@ export function ProjectsPage({ projectRead, onNavigate }: ProjectsPageProps) {
         </div>
       ) : list.projects.length === 0 ? (
         <CollectionEmpty
-          disabled={!list.readAvailable}
+          disabled={!list.readAvailable || list.featureDisabled}
           onPaste={() => onNavigate?.('/projects/new')}
-          onUpload={() => onNavigate?.('/projects/new')}
         />
       ) : (
         <div className="flex flex-col gap-3">
@@ -138,13 +111,12 @@ export function ProjectsPage({ projectRead, onNavigate }: ProjectsPageProps) {
               <ProjectCard
                 key={project.id}
                 project={project}
-                onOpen={(id) => onNavigate?.(`/projects/${id}`)}
+                onOpen={(id) => onNavigate?.(`/projects/${encodeURIComponent(id)}`)}
               />
             ))}
           </div>
         </div>
       )}
-
     </div>
   )
 }

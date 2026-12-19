@@ -22,9 +22,9 @@ export interface DramaDraftApi {
   models: ModelOption[]
   /** 模型目录轴是否接入；未接入时 models 为空、模型选择禁用。 */
   modelsAvailable: boolean
-  /** 报价轴是否接入；未接入时报价为未知占位、canCreate 为 false。 */
+  /** 报价轴是否接入；未接入时报价未知。 */
   quoteAvailable: boolean
-  /** 项目命令轴是否接入；未接入时提交 / 存草稿返回 unavailable。 */
+  /** 项目命令轴是否接入；未接入时提交返回 unavailable。 */
   commandAvailable: boolean
   setDraft: (patch: Partial<DramaDraft>) => void
   setModel: (id: string | null) => void
@@ -91,6 +91,7 @@ export function useDramaDraft(
 
   const submit = useCallback(async (): Promise<CreateProjectResult> => {
     if (!projectCommand) return { ok: false, reason: 'unavailable' }
+    if (draftIssues(draft).length) return { ok: false, reason: 'validation' }
     try {
       return await projectCommand.createProject(draft)
     } catch {
@@ -104,7 +105,7 @@ export function useDramaDraft(
   return {
     draft,
     issues,
-    canCreate: ready,
+    canCreate: ready && !!projectCommand,
     quote: quoteState,
     models,
     modelsAvailable: modelCatalog != null,

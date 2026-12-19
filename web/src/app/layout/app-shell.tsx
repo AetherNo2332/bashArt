@@ -81,8 +81,8 @@ function NavItemLink({ item }: { item: NavItem }) {
           // 老项目侧栏导航链接：min-height 40px、圆角 12px、padding-inline 12px（globals.css L2079）。
           'inline-flex min-h-10 items-center gap-2 rounded-lg px-3 text-ui text-muted',
           'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
-          'hover:bg-line-subtle hover:text-fg',
-          isActive && 'bg-control-selected-bg text-control-selected-fg',
+          'hover:bg-menu-item-hover hover:text-fg',
+          isActive && 'bg-menu-item-selected font-medium text-control-selected-fg hover:bg-menu-item-selected',
         )
       }
     >
@@ -117,7 +117,7 @@ export function AppShell() {
   return (
     <div className="flex h-full min-h-0 bg-app text-fg">
       <aside className="flex w-52 shrink-0 flex-col border-r border-line bg-surface">
-        <div className="flex h-14 items-center px-4">
+        <div className="flex h-14 items-center border-b border-line-subtle px-4">
           <span className="text-heading font-semibold tracking-[var(--ls-title)]">
             {t('app.brand.name')}
           </span>
@@ -129,12 +129,12 @@ export function AppShell() {
           {PRIMARY_NAV.map((item) => (
             <NavItemLink key={item.to} item={item} />
           ))}
-          <div className="my-2 h-px bg-line-subtle" role="presentation" />
+          <div className="mx-2 my-3 h-px bg-line" role="presentation" />
           {SECONDARY_NAV.map((item) => (
             <NavItemLink key={item.to} item={item} />
           ))}
         </nav>
-        <div className="flex items-center border-t border-line px-3 py-2">
+        <div className="flex items-center border-t border-line-subtle bg-raised px-4 py-3">
           <ProductControls />
         </div>
       </aside>
